@@ -21409,6 +21409,31 @@ static void emit_exported_specials(Module* m, IrStats* stats) {
     }
 }
 
+// The special members of each instance of an exported class template made here, "template
+// <class T> struct __declspec(dllexport) C {...};" and a "C<int>" laid out: exported, as an
+// exported class's are, as clang-cl does when it instantiates one (its other members only where
+// used). From instance `*scanned` on; true if there was one.
+static bool export_instance_specials(Module* m, IrStats* stats, u32* scanned) {
+    Sema* s = m->s;
+    const Parser* p = s->p;
+    bool any = false;
+    for (; *scanned < s->insts.count; ++*scanned) {
+        u32 i = *scanned;
+        const Inst in = s->insts.data[i];
+        if (i == 0 || in.tmpl == 0 || (in.flags & (kInstDependent | kInstRaw))) continue;
+        const Decl& td = p->decls.data[in.tmpl];
+        if (td.kind != DeclKind::ClassTemplate || td.target == 0) continue;
+        // (Only one laid out already: one only named is not made here.)
+        const RecordLayout* layout = sema_layout_if_done(s, type_record(s, tag_key(s, td.target), i));
+        if (layout == nullptr || layout->inst != i) continue;
+        if (!class_is_exported(s, layout->decl) && !class_is_exported(s, td.target)) continue;
+        if (class_has_declspec(s, layout->decl, str_lit("dllimport"))) continue;
+        export_class_specials(m, layout_type(s, layout), stats, 0);
+        any = true;
+    }
+    return any;
+}
+
 // Whether function `decl` of `inst` is defined in the precompiled prefix's object and not here:
 // one of the prefix's that is exported (IrOptions::prefix_decls).
 static bool in_pch_object(Module* m, u32 decl, u32 inst) {
@@ -21982,6 +22007,7 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
     u32 specials_done = 0;
     u32 deferred_done = 0;
     u32 used_scanned = 0;
+    u32 insts_scanned = 0;
     for (;;) {
         while (wanted_done < m->wanted.count || tables_done < m->tables.count || deleters_done < m->deleters.count || ends_done < m->static_end_names.count ||
                specials_done < m->specials.count) {
@@ -22021,6 +22047,7 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
             more_specials = true;
         }
         if (more_specials) continue;
+        if (export_instance_specials(m, stats, &insts_scanned)) continue;
         // Those that needed a closure from a function not generated then, tried again: while one
         // more is generated each time, and at last without deferring again.
         if (deferred_done == m->deferred.count) break;

@@ -8824,6 +8824,12 @@ OverloadResult constructor_for(Typer* t, QualType type, u32 init, bool direct, u
             // a list among them; made as "T x(a, {b, c})" is. (Not "View v = Array({b});",
             // which makes an Array, converted.)
             first_arg = p->nodes.data[n.first].next;
+        } else if (n.kind == NodeKind::Construct && !direct && n.first != 0 && p->nodes.data[n.first].next != 0 &&
+                   p->nodes.data[p->nodes.data[n.first].next].next != 0 && constructs_self(t, init, self, depth)) {
+            // "T(a, b)" as "T x(a, b)" is made, from the Construct's own children after the
+            // type (where an overloaded function's address is picked by the constructor chosen,
+            // "TAttribute<FText>(this, &S::GetTooltip)").
+            first_arg = p->nodes.data[n.first].next;
         } else if (n.kind == NodeKind::Construct && !direct) {
             // "T x = T(a, b);": the object is what the inner expression makes.
             Expr made = type_expr(t, init, depth + 1);

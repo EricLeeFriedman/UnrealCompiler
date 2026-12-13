@@ -223,6 +223,8 @@ struct Module {
     Array<Entity> wanted;          // functions that are called and that only this module can define (static,
                                    //   inline, in a template's instance): generated after the rest
     HashMap<u64, u32> is_wanted;   // by instance << 32 | declaration
+    HashMap<u64, u32> instantiated_names;  // the hash of each function template instance's name that the
+                                           //   translation unit instantiates explicitly: 2 if it is exported, else 1
     bool too_deep;                 // the function being generated was asked for by a chain of more than 1024
                                    //   others: not generated (a template that instantiates itself without end)
     Array<Entity> deferred;        // functions that needed the closure of a lambda in a function not generated
@@ -17650,6 +17652,11 @@ bool emit_function(Module* m, u32 fn, u32 inst, Str name, const char** why) {
         // A definition's linkage is its first declaration's, which may be the one that says
         // static or inline; either says it here.
         const char* linkage = linkage_of(s, fn, inst, true, &comdat);
+        // (A function template's instance the translation unit instantiates explicitly,
+        // "template void f<int>(int);": kept though nothing here uses it.)
+        if (const u32* explicitly = inst != 0 && linkage[0] == 'l' ? m->instantiated_names.find(hash_str(name)) : nullptr) {
+            linkage = *explicitly == 2 ? "weak_odr dso_local dllexport " : "weak_odr dso_local ";
+        }
         if (m->debug && !has_nodebug(s, member_declaration(s, fn, inst)) && !has_nodebug(s, fn)) debug_begin(e, d.tok, debug_name(s, fn, m->scratch), name, fn, inst);
         putf(e->out, "define %s", linkage);
         if (returned != 0 && !is_unresolved(s, returned)) {
@@ -21038,7 +21045,8 @@ static void instantiate_members(Module* m, const RecordLayout* layout, u32 depth
 
 // The explicit instantiation definitions of class templates' instances, "template struct
 // X<int>;": every member of each (see instantiate_members), and, of one exported, the special
-// members an exported class exports.
+// members an exported class exports. And of function templates' instances, "template void
+// f<int>(int);": each one.
 static void emit_explicit_instantiations(Module* m, IrStats* stats) {
     Sema* s = m->s;
     const Parser* p = s->p;
@@ -21047,6 +21055,24 @@ static void emit_explicit_instantiations(Module* m, IrStats* stats) {
         Entity here = s->instantiated_here.data[i];
         // (One in the precompiled prefix is its object's.)
         if ((here.decl < m->prefix_decls) != m->pch_object) continue;
+        if (p->decls.data[here.decl].kind == DeclKind::Function) {
+            // A function template's instance, "template void f<int>(int);".
+            u32 made = 0;
+            u32 fn = specialized_template(s, here.decl, &made);
+            u32 definition = fn != 0 ? definition_of(s, fn, made) : 0;
+            if (definition == 0 || !has_body(s, definition)) continue;
+            // (Its name, which says it is weak_odr where it is generated: an instance's number
+            // differs from one deduction of it to the next.)
+            u64 name_at = arena_pos(m->scratch);
+            if (!sema_mangle(s, fn, made, m->scratch)) continue;
+            Str name = Str{reinterpret_cast<const char*>(m->scratch->base) + name_at, arena_pos(m->scratch) - name_at};
+            bool exported = sema_declspec(s, fn, str_lit("dllexport")) || class_is_exported(s, here.decl);
+            m->instantiated_names.put(hash_str(name), exported ? 2 : 1);
+            bool added = false;
+            m->is_wanted.find_or_add((u64{made} << 32) | definition, 1, &added);
+            if (added) m->wanted.push(Entity{definition, made});
+            continue;
+        }
         Why why = Why::None;
         const RecordLayout* layout = layout_of(s, p->decls.data[s->insts.data[here.inst].tmpl].target, here.inst, &why);
         if (layout == nullptr) continue;
@@ -21348,6 +21374,7 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
     m->string_of_node.init(scratch, 64);
     m->wanted.init(scratch, 64);
     m->is_wanted.init(scratch, 64);
+    m->instantiated_names.init(scratch, 16);
     m->deferred.init(scratch, 16);
     m->strings.init(scratch, 64);
     m->string_units.init(scratch, 64);

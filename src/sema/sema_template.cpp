@@ -3321,6 +3321,12 @@ u32 shown_args(Sema* s, u32 inst, u32* base, u32* cuts, u32 cap) {
 
 // Whether explicit instantiation `spec` is declared extern: "extern template struct X<int>;".
 static bool declared_extern(Sema* s, u32 spec) {
+    // (A function's: "extern template CORE_API void f<int>(int);", before its specifiers.)
+    if (s->p->decls.data[spec].kind == DeclKind::Function) {
+        const DeclSyntax* sx = syntax_or_null(s, spec);
+        u32 first = sx != nullptr && sx->spec_first != 0 ? sx->spec_first : sx != nullptr ? sx->decl_first : 0;
+        return first >= 2 && kw_at(s, first - 1) == Kw::template_ && kw_at(s, first - 2) == Kw::extern_;
+    }
     for (u32 t = s->p->decls.data[spec].tok, steps = 0; t > 1 && steps < 4; ++steps) {
         --t;
         if (kw_at(s, t) != Kw::template_) continue;
@@ -3336,6 +3342,12 @@ u32 sema_instantiated_here(Sema* s, u32 inst) {
         s->instantiated_here_built = true;
         for (u32 x = 1; x < p->decls.count; ++x) {
             const Decl& d = p->decls.data[x];
+            if (d.kind == DeclKind::Function && (d.reserved & kFunctionInstantiation) && !declared_extern(s, x)) {
+                // A function template's instance: "template void f<int>(int);".
+                u32 made = 0;
+                if (specialized_template(s, x, &made) != 0 && made != 0) s->instantiated_here.push(Entity{x, made});
+                continue;
+            }
             if (d.kind != DeclKind::Class || !(d.reserved & kClassInstantiation) || declared_extern(s, x)) continue;
             if (u32 made = specialization_inst(s, x)) s->instantiated_here.push(Entity{x, made});
         }

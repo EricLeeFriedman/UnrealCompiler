@@ -353,6 +353,10 @@ inline constexpr u8 kDeclProtected = 2 << 4;
 inline constexpr u8 kDeclPublic = 3 << 4;
 inline constexpr u8 kDeclAccessMask = 3 << 4;
 inline constexpr u8 kDeclCLinkage = 1 << 6;
+// ... of a Function: an explicit instantiation of a function template's instance, "template
+// void f<int>(int);" (kDeclSpecialization too). It declares nothing that lookup finds: it says
+// which instance this translation unit defines, made as it would be anyway.
+inline constexpr u8 kFunctionInstantiation = 1 << 7;
 
 // Decl::reserved of a Class: an unnamed struct or union that is a member object of the class
 // it is written in ("union { int a; float b; };").

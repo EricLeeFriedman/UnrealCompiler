@@ -333,6 +333,7 @@ void outside_definitions(Sema* s) {
         if (scope_kind != ScopeKind::Class && (scope_kind != ScopeKind::Namespace || xd.kind != DeclKind::FunctionTemplate)) continue;
         if (xd.kind == DeclKind::Function && xd.parent != 0 && p->decls.data[xd.parent].kind == DeclKind::FunctionTemplate) continue;
         if (xd.flags & (kDeclHidden | kDeclFriend | kDeclLocal)) continue;
+        if (xd.kind == DeclKind::Function && (xd.reserved & kFunctionInstantiation)) continue;  // (it defines nothing)
         u32* head = s->outside_defs.find_or_add((u64{xd.scope} << 32) | xd.name, 0);
         s->outside_list.push(Entity{x, *head});
         *head = static_cast<u32>(s->outside_list.count);
@@ -11919,6 +11920,7 @@ void special_definitions(Sema* s) {
     for (u32 x = 1; x < p->decls.count; ++x) {
         const Decl& xd = p->decls.data[x];
         if (xd.kind != DeclKind::Function || !(xd.flags & kDeclSpecialization) || xd.name == 0 || xd.scope == 0) continue;
+        if (xd.reserved & kFunctionInstantiation) continue;  // (an explicit instantiation specializes nothing)
         u32* head = s->special_defs.find_or_add((u64{xd.scope} << 32) | xd.name, 0);
         s->special_list.push(Entity{x, *head});
         *head = static_cast<u32>(s->special_list.count);

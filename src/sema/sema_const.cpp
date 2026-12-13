@@ -2714,6 +2714,34 @@ static bool construct_base_from(Eval* e, QualType base_type, const Value* args, 
     return true;
 }
 
+// Whether an object of class type `record` made by its default constructor is made as a
+// constant: a constructor that is constexpr, or the class's own (or "= default"), whose bases and
+// members of class type with no default initializer are so made too.
+static bool default_made_constant(Sema* s, QualType record, u32 depth) {
+    const Parser* p = s->p;
+    if (depth > 64) return false;
+    OverloadResult r = resolve_constructor(s, record, nullptr, 0, false, false);
+    if (r.kind == Overload::Chosen && r.implicit == kImplicitNone && p->decls.data[r.decl].init != 0) return is_constexpr_function(s, r.decl);
+    if (r.kind != Overload::None && (r.kind != Overload::Chosen)) return false;
+    const Type c = canonical_type(s, record);
+    Why why = Why::None;
+    const RecordLayout* layout = c.kind == TypeKind::Record ? layout_of(s, c.a, c.d, &why) : nullptr;
+    if (layout == nullptr || layout->vbase_count != 0) return false;
+    for (u32 i = 0; i < layout->base_count; ++i) {
+        const BasePlace b = s->bases.data[layout->first_base + i];
+        if (!default_made_constant(s, type_record(s, b.decl, b.inst), depth + 1)) return false;
+    }
+    for (u32 i = 0; i < layout->field_count; ++i) {
+        u32 field = s->field_decls.data[layout->first_field + i];
+        if (p->decls.data[field].kind != DeclKind::Field || p->decls.data[field].init != 0) continue;
+        QualType type = decl_type(s, field, layout->inst);
+        if (type == 0 || is_unresolved(s, type)) return false;
+        while (canonical_type(s, type).kind == TypeKind::Array) type = canonical_type(s, type).a;
+        if (canonical_type(s, type).kind == TypeKind::Record && !default_made_constant(s, canonical(s, type) & ~kQualMask, depth + 1)) return false;
+    }
+    return true;
+}
+
 bool init_fields(Eval* e, QualType record, u32 body, u32 depth) {
     Sema* s = e->s;
     const Parser* p = s->p;
@@ -2739,10 +2767,13 @@ bool init_fields(Eval* e, QualType record, u32 body, u32 depth) {
                 base_slot += slot_count(s, base_type, 0);
                 continue;
             }
-            Eval in_base = *e;
-            in_base.this_value.bits += base_slot;
-            in_base.this_value.type = base_type;
-            if (!init_fields(&in_base, base_type, 0, depth + 1)) return fail(e, in_base.why == Why::None ? Why::Call : in_base.why);
+            // (By its default constructor, which must be constexpr: "Reg() { ++Count; }" is run
+            // when the program starts.)
+            if (!construct_base(e, base_type, 0, base_slot, depth + 1)) return false;
+        } else if (!default_made_constant(s, base_type, depth + 1)) {
+            // (An empty base, made by its default constructor: one that does something when the
+            // program starts is not a constant's.)
+            return fail(e, Why::Call);
         }
         base_slot += slot_count(s, base_type, 0);
     }
@@ -3028,8 +3059,23 @@ bool construct(Eval* e, QualType type, const Value* args, const Expr* typed, u32
         }
     }
     Temp temp = temp_begin(&s->scratch);
+    // The arguments, and the default arguments of the parameters past those given, each in the
+    // constructor's own instance: "explicit constexpr FCsvWaitStatName(const char* InStatName,
+    // const char* InFormattedStatName = nullptr)" given one.
+    Value* full = push_array<Value>(&s->scratch, kMaxCallArgs);
+    u32 full_count = 0;
+    bool filled = argc <= kMaxCallArgs;
+    for (; filled && full_count < argc; ++full_count) full[full_count] = args[full_count];
+    for (u32 c = p->decls.data[ctor].first_child, i = 0; filled && c != 0; c = p->decls.data[c].next) {
+        const Decl& pd = p->decls.data[c];
+        if (pd.kind != DeclKind::Param || foreign_param(p, c) || (pd.flags & kDeclPack)) continue;
+        if (i++ < argc) continue;
+        Eval given = {s, Env{r.inst, ctor}, Why::None, nullptr, e->calls, e->cells, Value{}};
+        filled = full_count < kMaxCallArgs && pd.init != 0 && eval(&given, pd.init, &full[full_count], depth + 1);
+        ++full_count;
+    }
     Frame frame = {};
-    bool filled = fill_frame(s, ctor, r.inst, args, argc, &frame);
+    filled = filled && fill_frame(s, ctor, r.inst, full, full_count, &frame);
     Eval inner = {s, Env{r.inst, ctor}, Why::None, &frame, e->calls + 1, e->cells};
     inner.this_value = *out;
     Value result = {};

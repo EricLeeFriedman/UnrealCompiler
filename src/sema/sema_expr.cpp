@@ -3076,6 +3076,23 @@ bool resolve_name(Typer* t, const Node& n, u32* decl, u32* inst) {
         }
         return false;
     }
+    if (DeclKind found_kind = s->p->decls.data[n.ref].kind; found_kind == DeclKind::Enum || found_kind == DeclKind::Class) {
+        // A name of a type and of something else in the same scope, "Colamd::Status" the enum
+        // and an enumerator of another enum: as an expression, the other, which hides the type.
+        const Parser* p = s->p;
+        const Decl& named = p->decls.data[n.ref];
+        const u32* latest = named.name != 0 && named.name < kNameSpecial ? p->names.find((u64{named.scope} << 32) | named.name) : nullptr;
+        u32 steps = 0;
+        for (u32 x = latest != nullptr ? *latest : 0; x != 0 && steps < 64; x = p->decls.data[x].prev_named, ++steps) {
+            const Decl& other = p->decls.data[x];
+            if (other.scope != named.scope || (other.flags & kDeclHidden)) continue;
+            if (other.kind == DeclKind::Enumerator || other.kind == DeclKind::Var) {
+                Node again = n;
+                again.ref = x;
+                return resolve_name(t, again, decl, inst);
+            }
+        }
+    }
     if (t->partial_member && t->this_known && t->this_type != 0 && (n.extra == 0 || n.extra == n.tok)) {
         // In a member of a partial specialization defined outside it, a member the parser found
         // in another specialization of the template, "mMatrix" of LexicoArray2<true, Real, R, C>

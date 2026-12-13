@@ -1,0 +1,18 @@
+// "template<> CORE_API uint32& TThreadSingleton<FMemStack>::GetTlsSlot() {...}"
+// (UE_DEFINE_THREAD_SINGLETON_TLS), after "template<> CORE_API uint32&
+// TThreadSingleton<FMemStack>::GetTlsSlot();": the member the instance specializes is defined
+// here and exported, as clang-cl does, so the modules that import it link.
+typedef unsigned int uint32;
+template <class T> struct Single {
+  static uint32& GetTlsSlot() { static uint32 Slot = 7; return Slot; }
+  static uint32 Peek() { return T::GetTlsSlot(); }
+};
+class Stack;
+template <> __declspec(dllexport) uint32& Single<Stack>::GetTlsSlot();
+class Stack : public Single<Stack> { int x; };
+template <> __declspec(dllexport) uint32& Single<Stack>::GetTlsSlot() { static uint32 TlsSlot = 5; return TlsSlot; }
+struct Other : Single<Other> {};
+int run() {
+  Single<Stack>::GetTlsSlot() += 1;
+  return (int)Stack::Peek() * 10 + (int)Other::Peek();
+}

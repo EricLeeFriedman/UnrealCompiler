@@ -7432,6 +7432,8 @@ static QualType trailing_decltype(Sema* s, u32 tok, u32 fn, Env env, u32 operand
                 DeclKind kind = p->decls.data[named].kind;
                 QualType declared = kind == DeclKind::Var || kind == DeclKind::Param || kind == DeclKind::Field ? expr_decl_type(s, named, named_inst) : 0;
                 if (declared != 0 && !is_unresolved(s, declared)) out = declared;
+                // ("-> decltype(T::NumPrealloc)" of an enumerator: its enumeration, the value's type.)
+                if (kind == DeclKind::Enumerator) out = e.type;
             } else if (n.kind == NodeKind::Member) {
                 // ("-> decltype(f->x)": the data member's declared type.)
                 u32 quals = 0;
@@ -8005,6 +8007,12 @@ QualType decltype_type(Sema* s, u32 tok, Env env, bool* invalid) {
             // A function, "using FSplit = decltype(SplitByAxisX);": its function type.
             QualType type = decl_type(s, named, 0);
             return type != 0 && !is_unresolved(s, type) ? type : 0;
+        }
+        if (named != 0 && p->decls.data[named].kind == DeclKind::Enumerator) {
+            // An enumerator, "decltype(ECounters::NumPrealloc)": its enumeration.
+            u32 parent = p->decls.data[named].parent;
+            if (parent == 0 || p->decls.data[parent].kind != DeclKind::Enum || decl_is_dependent(s, parent)) return 0;
+            return type_enum(s, tag_key(s, parent), 0);
         }
         if (named == 0 || p->decls.data[named].kind != DeclKind::Var || named == env.of || (p->decls.data[named].flags & kDeclTemplated)) return 0;
         // (Its first declaration: the one being declared may be the name's latest.)

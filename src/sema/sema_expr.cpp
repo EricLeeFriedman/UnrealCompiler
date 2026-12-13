@@ -4767,6 +4767,7 @@ Expr vector_builtin_call(Typer* t, u32 tok, u32 first_arg, u32 depth) {
         {"pmulhuw128", kSame}, {"pmulhw128", kSame}, {"psrldqi128_byteshift", kSame}, {"pslldqi128_byteshift", kSame},
         {"vec_ext_v16qi", kElement}, {"vec_ext_v8hi", kElement}, {"vec_ext_v4si", kElement}, {"vec_ext_v2di", kElement},
         {"vec_ext_v4sf", kElement}, {"vec_ext_v2df", kElement},
+        {"vec_set_v16qi", kSame}, {"vec_set_v8hi", kSame}, {"vec_set_v4si", kSame}, {"vec_set_v2di", kSame},
         {"sha1rnds4", kSame}, {"sha1nexte", kSame}, {"sha1msg1", kSame}, {"sha1msg2", kSame},
         {"sha256rnds2", kSame}, {"sha256msg1", kSame}, {"sha256msg2", kSame},
         {"aesenc128", kSame}, {"aesenclast128", kSame}, {"aesdec128", kSame}, {"aesdeclast128", kSame},

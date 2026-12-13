@@ -8173,6 +8173,29 @@ Val vector_builtin(Emit* e, Str name, QualType type, const u32* args, u32 argc, 
         putf(e->out, "  %.*s = extractelement %s %.*s, i64 %llu\n", S(v.text), reg_type(a.scalar), S(a.text), static_cast<unsigned long long>(lanes != 0 ? lane % lanes : 0));
         return v;
     }
+    if (ia32 && rest.len > 8 && std::memcmp(rest.data, "vec_set_", 8) == 0 && argc == 3) {
+        // The vector with one lane replaced (_mm_insert_epi8/16/32/64), the value made the lane's type.
+        u64 lane = 0;
+        if (!immediate(args[2], &lane)) return fail(e, "a lane that is not a constant");
+        Val a = rvalue(e, args[0]);
+        if (e->why != nullptr) return Val{};
+        QualType vector_type = canonical(s, body_expr(&e->typer, args[0]).type);
+        const Type vc = canonical_type(s, vector_type);
+        u64 element_size = 0;
+        u32 element_align = 0;
+        Why size_why = Why::None;
+        if (a.scalar.kind != kVector || vc.kind != TypeKind::Vector || !sema_size_align(s, vc.a, &element_size, &element_align, &size_why) || element_size == 0) {
+            return fail(e, "an argument of this type to one of the compiler's own functions");
+        }
+        Val x = convert(e, rvalue(e, args[1]), vc.a, false);
+        if (e->why != nullptr) return Val{};
+        u64 lanes = vc.b / element_size;
+        ensure_block(e);
+        v.text = temp_name(e);
+        putf(e->out, "  %.*s = insertelement %s %.*s, %s %.*s, i64 %llu\n", S(v.text), reg_type(a.scalar), S(a.text), reg_type(x.scalar), S(x.text),
+             static_cast<unsigned long long>(lanes != 0 ? lane % lanes : 0));
+        return v;
+    }
     // The rest are LLVM's intrinsics for the instruction, called with the arguments as they
     // are; an immediate is an integer of the size the instruction takes.
     struct Direct {

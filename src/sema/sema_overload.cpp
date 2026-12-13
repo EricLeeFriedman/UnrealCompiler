@@ -2512,6 +2512,15 @@ int compare_candidates(Sema* s, const Candidate& a, const Candidate& b) {
     // operator==, where each operand becomes the base once as the object and once as the
     // argument): the operator as written.
     if (a.decl != 0 && a.decl == b.decl && a.inst == b.inst && a.reversed != b.reversed && a.implicit == b.implicit) return a.reversed ? 1 : -1;
+    // (Or one template's instance for the same arguments, deduced twice: "get(x) == f" by
+    // MVVM's base "template<bool O> operator==(const TMVVMFieldVariant<O>&)" a using-declaration
+    // brings in, each operand exact as the object and the other through its base. Taken as
+    // the compilers take it, not as ambiguous.)
+    if (a.decl != 0 && a.decl == b.decl && a.tmpl != 0 && a.tmpl == b.tmpl && a.reversed != b.reversed && a.implicit == b.implicit && a.has_object && b.has_object) {
+        QualType at = decl_type(s, a.decl, a.inst);
+        QualType bt = decl_type(s, b.decl, b.inst);
+        if (at != 0 && bt != 0 && !is_unresolved(s, at) && canonical(s, at) == canonical(s, bt)) return a.reversed ? 1 : -1;
+    }
     bool a_better = false;
     bool b_better = false;
     u32 n = min_of(a.conv_count, b.conv_count);
@@ -2646,6 +2655,16 @@ OverloadResult choose(Set* set) {
                 QualType mine = decl_type(s, c.decl, c.inst);
                 QualType theirs = decl_type(s, other.decl, other.inst);
                 if (mine != 0 && theirs != 0 && !is_unresolved(s, mine) && canonical(s, mine) == canonical(s, theirs)) continue;
+            }
+            // (A friend a class template's instance declares, and its definition in the
+            // namespace: "friend FArchive& operator<<(FArchive&, TVolumeLightingSample<SHOrder>&)"
+            // and "FArchive& operator<<(FArchive&, TVolumeLightingSample<2>&)".)
+            if (c.decl != 0 && other.decl != 0 && c.tmpl == 0 && other.tmpl == 0 && c.reversed == other.reversed && c.inst != other.inst &&
+                !c.has_object && !other.has_object && s->p->decls.data[c.decl].name == s->p->decls.data[other.decl].name &&
+                ((s->p->decls.data[c.decl].flags | s->p->decls.data[other.decl].flags) & kDeclFriend)) {
+                QualType mine = decl_type(s, c.decl, c.inst);
+                QualType theirs = decl_type(s, other.decl, other.inst);
+                if (mine != 0 && theirs != 0 && !is_unresolved(s, mine) && !is_unresolved(s, theirs) && canonical(s, mine) == canonical(s, theirs)) continue;
             }
             // A template declared twice: the declaration found first, the later one, stands for both.
             if (k > i && c.tmpl != 0 && other.tmpl != 0 && c.reversed == other.reversed && c.result != 0 && other.result != 0 &&

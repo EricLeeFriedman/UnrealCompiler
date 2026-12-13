@@ -1,0 +1,10 @@
+// A friend a class template's instance declares, defined for one instance in the namespace: one function, not two to choose between.
+struct Ar { int n; };
+template<int N> class Samp {
+public:
+  int v[N];
+  friend Ar& operator<<(Ar& a, Samp<N>& s);
+};
+Ar& operator<<(Ar& a, Samp<2>& s) { a.n += s.v[0] + s.v[1]; return a; }
+template<class T> void ser(Ar& a, T& x) { a << x; }
+int run() { Ar a{0}; Samp<2> s{{3, 4}}; ser(a, s); a << s; return a.n; }

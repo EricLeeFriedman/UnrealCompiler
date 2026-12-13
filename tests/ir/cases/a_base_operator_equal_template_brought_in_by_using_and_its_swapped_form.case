@@ -1,0 +1,10 @@
+// a == b by a base's member operator== template a using-declaration brings in: the call as written and the swapped one are one function, the one as written chosen.
+template<bool C> struct TV {
+  int v;
+  template<bool O> bool operator==(const TV<O>& b) const { return v == b.v; }
+  template<bool O> bool operator!=(const TV<O>& b) const { return !(*this == b); }
+};
+struct FV : TV<false> { using TV<false>::operator==; };
+struct CV : TV<true> { using TV<true>::operator==; CV(int x) { v = x; } CV(const FV& o) { v = o.v; } };
+CV get(int x) { return CV(x); }
+int run() { const CV f(3); auto l = [f](int x) { return get(x) == f; }; return l(3) * 2 + l(4); }

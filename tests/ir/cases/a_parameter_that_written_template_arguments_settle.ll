@@ -43,23 +43,6 @@ $"??$GetSubsystem@UUSub@@@Instance@@QEBAPEAUUSub@@XZ" = comdat any
 
 define linkonce_odr dso_local ptr @"?StaticClass@UGameSub@@SAPEAUUClass@@XZ"() comdat {
 L0:
-  %t0 = load atomic i32, ptr @"?$TSS0@?1??StaticClass@UGameSub@@SAPEAUUClass@@XZ@4HA" unordered, align 4
-  %t1 = call align 4 ptr @llvm.threadlocal.address.p0(ptr align 4 @_Init_thread_epoch)
-  %t2 = load i32, ptr %t1, align 4
-  %t3 = icmp sgt i32 %t0, %t2
-  br i1 %t3, label %L1, label %L3
-L1:
-  call void @_Init_thread_header(ptr @"?$TSS0@?1??StaticClass@UGameSub@@SAPEAUUClass@@XZ@4HA")
-  %t4 = load atomic i32, ptr @"?$TSS0@?1??StaticClass@UGameSub@@SAPEAUUClass@@XZ@4HA" unordered, align 4
-  %t5 = icmp eq i32 %t4, -1
-  br i1 %t5, label %L2, label %L3
-L2:
-  %v22 = getelementptr inbounds i8, ptr @"?c@?1??StaticClass@UGameSub@@SAPEAUUClass@@XZ@4U3@A", i64 0
-  call void @llvm.memset.p0.i64(ptr align 4 %v22, i8 0, i64 4, i1 false)
-  store i32 9, ptr %v22, align 4
-  call void @_Init_thread_footer(ptr @"?$TSS0@?1??StaticClass@UGameSub@@SAPEAUUClass@@XZ@4HA")
-  br label %L3
-L3:
   ret ptr @"?c@?1??StaticClass@UGameSub@@SAPEAUUClass@@XZ@4U3@A"
 }
 
@@ -98,23 +81,6 @@ $"??$GetSubsystem@UUGameSub@@@?$Collection@UUSub@@@@QEBAPEAUUGameSub@@AEBU?$TSub
 
 define linkonce_odr dso_local ptr @"?StaticClass@USub@@SAPEAUUClass@@XZ"() comdat {
 L0:
-  %t0 = load atomic i32, ptr @"?$TSS0@?1??StaticClass@USub@@SAPEAUUClass@@XZ@4HA" unordered, align 4
-  %t1 = call align 4 ptr @llvm.threadlocal.address.p0(ptr align 4 @_Init_thread_epoch)
-  %t2 = load i32, ptr %t1, align 4
-  %t3 = icmp sgt i32 %t0, %t2
-  br i1 %t3, label %L1, label %L3
-L1:
-  call void @_Init_thread_header(ptr @"?$TSS0@?1??StaticClass@USub@@SAPEAUUClass@@XZ@4HA")
-  %t4 = load atomic i32, ptr @"?$TSS0@?1??StaticClass@USub@@SAPEAUUClass@@XZ@4HA" unordered, align 4
-  %t5 = icmp eq i32 %t4, -1
-  br i1 %t5, label %L2, label %L3
-L2:
-  %v18 = getelementptr inbounds i8, ptr @"?c@?1??StaticClass@USub@@SAPEAUUClass@@XZ@4U3@A", i64 0
-  call void @llvm.memset.p0.i64(ptr align 4 %v18, i8 0, i64 4, i1 false)
-  store i32 7, ptr %v18, align 4
-  call void @_Init_thread_footer(ptr @"?$TSS0@?1??StaticClass@USub@@SAPEAUUClass@@XZ@4HA")
-  br label %L3
-L3:
   ret ptr @"?c@?1??StaticClass@USub@@SAPEAUUClass@@XZ@4U3@A"
 }
 
@@ -187,33 +153,15 @@ L0:
 
 $"??B?$TSubclassOf@UUSub@@@@QEBAPEAUUClass@@XZ" = comdat any
 
-@_Init_thread_epoch = external thread_local global i32, align 4
-
-declare dso_local void @_Init_thread_header(ptr)
-
-declare dso_local void @_Init_thread_footer(ptr)
-
-declare nonnull ptr @llvm.threadlocal.address.p0(ptr nonnull)
-
 $"?c@?1??StaticClass@UGameSub@@SAPEAUUClass@@XZ@4U3@A" = comdat any
 
-@"?c@?1??StaticClass@UGameSub@@SAPEAUUClass@@XZ@4U3@A" = linkonce_odr dso_local global [4 x i8] zeroinitializer, comdat, align 4
-
-$"?$TSS0@?1??StaticClass@UGameSub@@SAPEAUUClass@@XZ@4HA" = comdat any
-
-@"?$TSS0@?1??StaticClass@UGameSub@@SAPEAUUClass@@XZ@4HA" = linkonce_odr dso_local global i32 0, comdat, align 4
+@"?c@?1??StaticClass@UGameSub@@SAPEAUUClass@@XZ@4U3@A" = linkonce_odr dso_local global [4 x i8] c"\09\00\00\00", comdat, align 4
 
 $"?c@?1??StaticClass@USub@@SAPEAUUClass@@XZ@4U3@A" = comdat any
 
-@"?c@?1??StaticClass@USub@@SAPEAUUClass@@XZ@4U3@A" = linkonce_odr dso_local global [4 x i8] zeroinitializer, comdat, align 4
-
-$"?$TSS0@?1??StaticClass@USub@@SAPEAUUClass@@XZ@4HA" = comdat any
-
-@"?$TSS0@?1??StaticClass@USub@@SAPEAUUClass@@XZ@4HA" = linkonce_odr dso_local global i32 0, comdat, align 4
+@"?c@?1??StaticClass@USub@@SAPEAUUClass@@XZ@4U3@A" = linkonce_odr dso_local global [4 x i8] c"\07\00\00\00", comdat, align 4
 
 $"?s@?1??GetSubsystemInternal@CollectionBase@@QEBAPEAUUSub@@PEAUUClass@@@Z@4U3@A" = comdat any
 
 @"?s@?1??GetSubsystemInternal@CollectionBase@@QEBAPEAUUSub@@PEAUUClass@@@Z@4U3@A" = linkonce_odr dso_local global [4 x i8] zeroinitializer, comdat, align 4
-
-declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)
 

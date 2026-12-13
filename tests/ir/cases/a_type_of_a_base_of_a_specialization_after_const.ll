@@ -69,48 +69,17 @@ L0:
   %t2 = mul i64 %t1, 4
   %t3 = getelementptr inbounds i8, ptr %t0, i64 %t2
   store ptr %t3, ptr %v27, align 8
-  %t4 = load atomic i32, ptr @"?$TSS0@?1??G@D@@QEAAHXZ@4HA" unordered, align 4
-  %t5 = call align 4 ptr @llvm.threadlocal.address.p0(ptr align 4 @_Init_thread_epoch)
-  %t6 = load i32, ptr %t5, align 4
-  %t7 = icmp sgt i32 %t4, %t6
-  br i1 %t7, label %L1, label %L3
-L1:
-  call void @_Init_thread_header(ptr @"?$TSS0@?1??G@D@@QEAAHXZ@4HA")
-  %t8 = load atomic i32, ptr @"?$TSS0@?1??G@D@@QEAAHXZ@4HA" unordered, align 4
-  %t9 = icmp eq i32 %t8, -1
-  br i1 %t9, label %L2, label %L3
-L2:
-  %v28 = getelementptr inbounds i8, ptr @"?k@?1??G@D@@QEAAHXZ@4UP@V@@B", i64 0
-  call void @llvm.memset.p0.i64(ptr align 4 %v28, i8 0, i64 4, i1 false)
-  store i32 7, ptr %v28, align 4
-  call void @_Init_thread_footer(ptr @"?$TSS0@?1??G@D@@QEAAHXZ@4HA")
-  br label %L3
-L3:
-  %t10 = load ptr, ptr %v27, align 8
-  %t11 = load i32, ptr %t10, align 4
-  %t12 = mul nsw i32 %t11, 10
-  %t13 = load i32, ptr @"?k@?1??G@D@@QEAAHXZ@4UP@V@@B", align 4
-  %t14 = add nsw i32 %t12, %t13
-  ret i32 %t14
+  %t4 = load ptr, ptr %v27, align 8
+  %t5 = load i32, ptr %t4, align 4
+  %t6 = mul nsw i32 %t5, 10
+  %t7 = load i32, ptr @"?k@?1??G@D@@QEAAHXZ@4UP@V@@B", align 4
+  %t8 = add nsw i32 %t6, %t7
+  ret i32 %t8
 }
 
 $"?G@D@@QEAAHXZ" = comdat any
 
-@_Init_thread_epoch = external thread_local global i32, align 4
-
-declare dso_local void @_Init_thread_header(ptr)
-
-declare dso_local void @_Init_thread_footer(ptr)
-
-declare nonnull ptr @llvm.threadlocal.address.p0(ptr nonnull)
-
 $"?k@?1??G@D@@QEAAHXZ@4UP@V@@B" = comdat any
 
-@"?k@?1??G@D@@QEAAHXZ@4UP@V@@B" = linkonce_odr dso_local global [4 x i8] zeroinitializer, comdat, align 4
-
-$"?$TSS0@?1??G@D@@QEAAHXZ@4HA" = comdat any
-
-@"?$TSS0@?1??G@D@@QEAAHXZ@4HA" = linkonce_odr dso_local global i32 0, comdat, align 4
-
-declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)
+@"?k@?1??G@D@@QEAAHXZ@4UP@V@@B" = linkonce_odr dso_local constant [4 x i8] c"\07\00\00\00", comdat, align 4
 

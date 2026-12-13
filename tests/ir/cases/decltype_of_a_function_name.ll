@@ -92,60 +92,29 @@ L0:
   %v28 = alloca [8 x i8], align 4
   store ptr %this, ptr %this.addr, align 8
   store i32 %a0, ptr %v25, align 4
-  %t0 = load atomic i32, ptr @"?$TSS0@?1??calc@?$Ev@H@@QEBAHH@Z@4HA" unordered, align 4
-  %t1 = call align 4 ptr @llvm.threadlocal.address.p0(ptr align 4 @_Init_thread_epoch)
-  %t2 = load i32, ptr %t1, align 4
-  %t3 = icmp sgt i32 %t0, %t2
-  br i1 %t3, label %L1, label %L3
-L1:
-  call void @_Init_thread_header(ptr @"?$TSS0@?1??calc@?$Ev@H@@QEBAHH@Z@4HA")
-  %t4 = load atomic i32, ptr @"?$TSS0@?1??calc@?$Ev@H@@QEBAHH@Z@4HA" unordered, align 4
-  %t5 = icmp eq i32 %t4, -1
-  br i1 %t5, label %L2, label %L3
-L2:
-  %v27 = getelementptr inbounds i8, ptr @"?sep@?1??calc@?$Ev@H@@QEBAHH@Z@4QBQ6A?AUQ@@AEBU3@@ZB", i64 0
-  call void @llvm.memset.p0.i64(ptr align 8 %v27, i8 0, i64 16, i1 false)
-  store ptr @"?byX@@YA?AUQ@@AEBU1@@Z", ptr %v27, align 8
-  %t6 = getelementptr inbounds i8, ptr %v27, i64 8
-  store ptr @"?byY@@YA?AUQ@@AEBU1@@Z", ptr %t6, align 8
-  call void @_Init_thread_footer(ptr @"?$TSS0@?1??calc@?$Ev@H@@QEBAHH@Z@4HA")
-  br label %L3
-L3:
   call void @llvm.memset.p0.i64(ptr align 4 %v28, i8 0, i64 8, i1 false)
-  %t7 = sitofp i32 3 to float
-  store float %t7, ptr %v28, align 4
-  %t8 = getelementptr inbounds i8, ptr %v28, i64 4
-  %t9 = sitofp i32 1 to float
-  store float %t9, ptr %t8, align 4
-  %t10 = load i32, ptr %v25, align 4
-  %t11 = sext i32 %t10 to i64
-  %t12 = mul i64 %t11, 8
-  %t13 = getelementptr inbounds i8, ptr @"?sep@?1??calc@?$Ev@H@@QEBAHH@Z@4QBQ6A?AUQ@@AEBU3@@ZB", i64 %t12
-  %t14 = load ptr, ptr %t13, align 8
-  %t15 = call i64 %t14(ptr %v28)
-  store i64 %t15, ptr %m0, align 4
-  %t16 = load float, ptr %m0, align 4
-  %t17 = fptosi float %t16 to i32
-  ret i32 %t17
+  %t0 = sitofp i32 3 to float
+  store float %t0, ptr %v28, align 4
+  %t1 = getelementptr inbounds i8, ptr %v28, i64 4
+  %t2 = sitofp i32 1 to float
+  store float %t2, ptr %t1, align 4
+  %t3 = load i32, ptr %v25, align 4
+  %t4 = sext i32 %t3 to i64
+  %t5 = mul i64 %t4, 8
+  %t6 = getelementptr inbounds i8, ptr @"?sep@?1??calc@?$Ev@H@@QEBAHH@Z@4QBQ6A?AUQ@@AEBU3@@ZB", i64 %t5
+  %t7 = load ptr, ptr %t6, align 8
+  %t8 = call i64 %t7(ptr %v28)
+  store i64 %t8, ptr %m0, align 4
+  %t9 = load float, ptr %m0, align 4
+  %t10 = fptosi float %t9 to i32
+  ret i32 %t10
 }
 
 $"?calc@?$Ev@H@@QEBAHH@Z" = comdat any
 
-@_Init_thread_epoch = external thread_local global i32, align 4
-
-declare dso_local void @_Init_thread_header(ptr)
-
-declare dso_local void @_Init_thread_footer(ptr)
-
-declare nonnull ptr @llvm.threadlocal.address.p0(ptr nonnull)
-
 $"?sep@?1??calc@?$Ev@H@@QEBAHH@Z@4QBQ6A?AUQ@@AEBU3@@ZB" = comdat any
 
-@"?sep@?1??calc@?$Ev@H@@QEBAHH@Z@4QBQ6A?AUQ@@AEBU3@@ZB" = linkonce_odr dso_local global [16 x i8] zeroinitializer, comdat, align 8
-
-$"?$TSS0@?1??calc@?$Ev@H@@QEBAHH@Z@4HA" = comdat any
-
-@"?$TSS0@?1??calc@?$Ev@H@@QEBAHH@Z@4HA" = linkonce_odr dso_local global i32 0, comdat, align 4
+@"?sep@?1??calc@?$Ev@H@@QEBAHH@Z@4QBQ6A?AUQ@@AEBU3@@ZB" = linkonce_odr dso_local constant <{ ptr, ptr }> <{ ptr @"?byX@@YA?AUQ@@AEBU1@@Z", ptr @"?byY@@YA?AUQ@@AEBU1@@Z" }>, comdat, align 8
 
 declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)
 

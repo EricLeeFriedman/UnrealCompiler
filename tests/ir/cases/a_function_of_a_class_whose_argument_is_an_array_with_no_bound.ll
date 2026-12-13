@@ -112,45 +112,16 @@ L0:
   %v45 = alloca i32, align 4
   store i32 %a0, ptr %v44, align 4
   store i32 %a1, ptr %v45, align 4
-  %t0 = load atomic i32, ptr @"?$TSS0@?1??pick@@YA?AW4E@@HH@Z@4HA" unordered, align 4
-  %t1 = call align 4 ptr @llvm.threadlocal.address.p0(ptr align 4 @_Init_thread_epoch)
-  %t2 = load i32, ptr %t1, align 4
-  %t3 = icmp sgt i32 %t0, %t2
-  br i1 %t3, label %L1, label %L3
-L1:
-  call void @_Init_thread_header(ptr @"?$TSS0@?1??pick@@YA?AW4E@@HH@Z@4HA")
-  %t4 = load atomic i32, ptr @"?$TSS0@?1??pick@@YA?AW4E@@HH@Z@4HA" unordered, align 4
-  %t5 = icmp eq i32 %t4, -1
-  br i1 %t5, label %L2, label %L3
-L2:
-  %v47 = getelementptr inbounds i8, ptr @"?t@?1??pick@@YA?AW4E@@HH@Z@4QAY02$$CBW42@A", i64 0
-  call void @llvm.memset.p0.i64(ptr align 4 %v47, i8 0, i64 24, i1 false)
-  call void @llvm.memset.p0.i64(ptr align 4 %v47, i8 0, i64 12, i1 false)
-  store i32 0, ptr %v47, align 4
-  %t6 = getelementptr inbounds i8, ptr %v47, i64 4
-  store i32 1, ptr %t6, align 4
-  %t7 = getelementptr inbounds i8, ptr %v47, i64 8
-  store i32 0, ptr %t7, align 4
-  %t8 = getelementptr inbounds i8, ptr %v47, i64 12
-  call void @llvm.memset.p0.i64(ptr align 4 %t8, i8 0, i64 12, i1 false)
-  store i32 1, ptr %t8, align 4
-  %t9 = getelementptr inbounds i8, ptr %t8, i64 4
-  store i32 1, ptr %t9, align 4
-  %t10 = getelementptr inbounds i8, ptr %t8, i64 8
-  store i32 0, ptr %t10, align 4
-  call void @_Init_thread_footer(ptr @"?$TSS0@?1??pick@@YA?AW4E@@HH@Z@4HA")
-  br label %L3
-L3:
-  %t11 = load i32, ptr %v44, align 4
-  %t12 = sext i32 %t11 to i64
-  %t13 = mul i64 %t12, 12
-  %t14 = getelementptr inbounds i8, ptr @"?t@?1??pick@@YA?AW4E@@HH@Z@4QAY02$$CBW42@A", i64 %t13
-  %t15 = load i32, ptr %v45, align 4
-  %t16 = sext i32 %t15 to i64
-  %t17 = mul i64 %t16, 4
-  %t18 = getelementptr inbounds i8, ptr %t14, i64 %t17
-  %t19 = load i32, ptr %t18, align 4
-  ret i32 %t19
+  %t0 = load i32, ptr %v44, align 4
+  %t1 = sext i32 %t0 to i64
+  %t2 = mul i64 %t1, 12
+  %t3 = getelementptr inbounds i8, ptr @"?t@?1??pick@@YA?AW4E@@HH@Z@4QAY02$$CBW42@A", i64 %t2
+  %t4 = load i32, ptr %v45, align 4
+  %t5 = sext i32 %t4 to i64
+  %t6 = mul i64 %t5, 4
+  %t7 = getelementptr inbounds i8, ptr %t3, i64 %t6
+  %t8 = load i32, ptr %t7, align 4
+  ret i32 %t8
 }
 
 $"?pick@@YA?AW4E@@HH@Z" = comdat any
@@ -161,47 +132,18 @@ L0:
   %v49 = alloca i32, align 4
   store i32 %a0, ptr %v48, align 4
   store i32 %a1, ptr %v49, align 4
-  %t0 = load atomic i32, ptr @"?$TSS0@?1??pick2@@YAHHH@Z@4HA" unordered, align 4
-  %t1 = call align 4 ptr @llvm.threadlocal.address.p0(ptr align 4 @_Init_thread_epoch)
-  %t2 = load i32, ptr %t1, align 4
-  %t3 = icmp sgt i32 %t0, %t2
-  br i1 %t3, label %L1, label %L3
-L1:
-  call void @_Init_thread_header(ptr @"?$TSS0@?1??pick2@@YAHHH@Z@4HA")
-  %t4 = load atomic i32, ptr @"?$TSS0@?1??pick2@@YAHHH@Z@4HA" unordered, align 4
-  %t5 = icmp eq i32 %t4, -1
-  br i1 %t5, label %L2, label %L3
-L2:
-  %v51 = getelementptr inbounds i8, ptr @"?t@?1??pick2@@YAHHH@Z@4PAY02HA", i64 0
-  call void @llvm.memset.p0.i64(ptr align 4 %v51, i8 0, i64 24, i1 false)
-  call void @llvm.memset.p0.i64(ptr align 4 %v51, i8 0, i64 12, i1 false)
-  store i32 1, ptr %v51, align 4
-  %t6 = getelementptr inbounds i8, ptr %v51, i64 4
-  store i32 2, ptr %t6, align 4
-  %t7 = getelementptr inbounds i8, ptr %v51, i64 8
-  store i32 3, ptr %t7, align 4
-  %t8 = getelementptr inbounds i8, ptr %v51, i64 12
-  call void @llvm.memset.p0.i64(ptr align 4 %t8, i8 0, i64 12, i1 false)
-  store i32 4, ptr %t8, align 4
-  %t9 = getelementptr inbounds i8, ptr %t8, i64 4
-  store i32 5, ptr %t9, align 4
-  %t10 = getelementptr inbounds i8, ptr %t8, i64 8
-  store i32 6, ptr %t10, align 4
-  call void @_Init_thread_footer(ptr @"?$TSS0@?1??pick2@@YAHHH@Z@4HA")
-  br label %L3
-L3:
-  %t11 = load i32, ptr %v48, align 4
-  %t12 = sext i32 %t11 to i64
-  %t13 = mul i64 %t12, 12
-  %t14 = getelementptr inbounds i8, ptr @"?t@?1??pick2@@YAHHH@Z@4PAY02HA", i64 %t13
-  %t15 = load i32, ptr %v49, align 4
-  %t16 = sext i32 %t15 to i64
-  %t17 = mul i64 %t16, 4
-  %t18 = getelementptr inbounds i8, ptr %t14, i64 %t17
-  %t19 = load i32, ptr %t18, align 4
-  %t20 = add nsw i32 %t19, 1
-  store i32 %t20, ptr %t18, align 4
-  ret i32 %t19
+  %t0 = load i32, ptr %v48, align 4
+  %t1 = sext i32 %t0 to i64
+  %t2 = mul i64 %t1, 12
+  %t3 = getelementptr inbounds i8, ptr @"?t@?1??pick2@@YAHHH@Z@4PAY02HA", i64 %t2
+  %t4 = load i32, ptr %v49, align 4
+  %t5 = sext i32 %t4 to i64
+  %t6 = mul i64 %t5, 4
+  %t7 = getelementptr inbounds i8, ptr %t3, i64 %t6
+  %t8 = load i32, ptr %t7, align 4
+  %t9 = add nsw i32 %t8, 1
+  store i32 %t9, ptr %t7, align 4
+  ret i32 %t8
 }
 
 $"?pick2@@YAHHH@Z" = comdat any
@@ -214,57 +156,20 @@ L0:
   store i32 %a0, ptr %v52, align 4
   store i32 %a1, ptr %v53, align 4
   store i32 %a2, ptr %v54, align 4
-  %t0 = load atomic i32, ptr @"?$TSS0@?1??pick3@@YAHHHH@Z@4HA" unordered, align 4
-  %t1 = call align 4 ptr @llvm.threadlocal.address.p0(ptr align 4 @_Init_thread_epoch)
-  %t2 = load i32, ptr %t1, align 4
-  %t3 = icmp sgt i32 %t0, %t2
-  br i1 %t3, label %L1, label %L3
-L1:
-  call void @_Init_thread_header(ptr @"?$TSS0@?1??pick3@@YAHHHH@Z@4HA")
-  %t4 = load atomic i32, ptr @"?$TSS0@?1??pick3@@YAHHHH@Z@4HA" unordered, align 4
-  %t5 = icmp eq i32 %t4, -1
-  br i1 %t5, label %L2, label %L3
-L2:
-  %v56 = getelementptr inbounds i8, ptr @"?t@?1??pick3@@YAHHHH@Z@4QAY111$$CBHA", i64 0
-  call void @llvm.memset.p0.i64(ptr align 4 %v56, i8 0, i64 32, i1 false)
-  call void @llvm.memset.p0.i64(ptr align 4 %v56, i8 0, i64 16, i1 false)
-  call void @llvm.memset.p0.i64(ptr align 4 %v56, i8 0, i64 8, i1 false)
-  store i32 1, ptr %v56, align 4
-  %t6 = getelementptr inbounds i8, ptr %v56, i64 4
-  store i32 2, ptr %t6, align 4
-  %t7 = getelementptr inbounds i8, ptr %v56, i64 8
-  call void @llvm.memset.p0.i64(ptr align 4 %t7, i8 0, i64 8, i1 false)
-  store i32 3, ptr %t7, align 4
-  %t8 = getelementptr inbounds i8, ptr %t7, i64 4
-  store i32 4, ptr %t8, align 4
-  %t9 = getelementptr inbounds i8, ptr %v56, i64 16
-  call void @llvm.memset.p0.i64(ptr align 4 %t9, i8 0, i64 16, i1 false)
-  call void @llvm.memset.p0.i64(ptr align 4 %t9, i8 0, i64 8, i1 false)
-  store i32 5, ptr %t9, align 4
-  %t10 = getelementptr inbounds i8, ptr %t9, i64 4
-  store i32 6, ptr %t10, align 4
-  %t11 = getelementptr inbounds i8, ptr %t9, i64 8
-  call void @llvm.memset.p0.i64(ptr align 4 %t11, i8 0, i64 8, i1 false)
-  store i32 7, ptr %t11, align 4
-  %t12 = getelementptr inbounds i8, ptr %t11, i64 4
-  store i32 8, ptr %t12, align 4
-  call void @_Init_thread_footer(ptr @"?$TSS0@?1??pick3@@YAHHHH@Z@4HA")
-  br label %L3
-L3:
-  %t13 = load i32, ptr %v52, align 4
-  %t14 = sext i32 %t13 to i64
-  %t15 = mul i64 %t14, 16
-  %t16 = getelementptr inbounds i8, ptr @"?t@?1??pick3@@YAHHHH@Z@4QAY111$$CBHA", i64 %t15
-  %t17 = load i32, ptr %v53, align 4
-  %t18 = sext i32 %t17 to i64
-  %t19 = mul i64 %t18, 8
-  %t20 = getelementptr inbounds i8, ptr %t16, i64 %t19
-  %t21 = load i32, ptr %v54, align 4
-  %t22 = sext i32 %t21 to i64
-  %t23 = mul i64 %t22, 4
-  %t24 = getelementptr inbounds i8, ptr %t20, i64 %t23
-  %t25 = load i32, ptr %t24, align 4
-  ret i32 %t25
+  %t0 = load i32, ptr %v52, align 4
+  %t1 = sext i32 %t0 to i64
+  %t2 = mul i64 %t1, 16
+  %t3 = getelementptr inbounds i8, ptr @"?t@?1??pick3@@YAHHHH@Z@4QAY111$$CBHA", i64 %t2
+  %t4 = load i32, ptr %v53, align 4
+  %t5 = sext i32 %t4 to i64
+  %t6 = mul i64 %t5, 8
+  %t7 = getelementptr inbounds i8, ptr %t3, i64 %t6
+  %t8 = load i32, ptr %v54, align 4
+  %t9 = sext i32 %t8 to i64
+  %t10 = mul i64 %t9, 4
+  %t11 = getelementptr inbounds i8, ptr %t7, i64 %t10
+  %t12 = load i32, ptr %t11, align 4
+  ret i32 %t12
 }
 
 $"?pick3@@YAHHHH@Z" = comdat any
@@ -285,37 +190,17 @@ L0:
 
 $"??R?$Del@$$BY0A@D@@QEBAHPEAD@Z" = comdat any
 
-@_Init_thread_epoch = external thread_local global i32, align 4
-
-declare dso_local void @_Init_thread_header(ptr)
-
-declare dso_local void @_Init_thread_footer(ptr)
-
-declare nonnull ptr @llvm.threadlocal.address.p0(ptr nonnull)
-
 $"?t@?1??pick@@YA?AW4E@@HH@Z@4QAY02$$CBW42@A" = comdat any
 
-@"?t@?1??pick@@YA?AW4E@@HH@Z@4QAY02$$CBW42@A" = linkonce_odr dso_local global [24 x i8] zeroinitializer, comdat, align 4
-
-$"?$TSS0@?1??pick@@YA?AW4E@@HH@Z@4HA" = comdat any
-
-@"?$TSS0@?1??pick@@YA?AW4E@@HH@Z@4HA" = linkonce_odr dso_local global i32 0, comdat, align 4
+@"?t@?1??pick@@YA?AW4E@@HH@Z@4QAY02$$CBW42@A" = linkonce_odr dso_local constant [24 x i8] c"\00\00\00\00\01\00\00\00\00\00\00\00\01\00\00\00\01\00\00\00\00\00\00\00", comdat, align 4
 
 $"?t@?1??pick2@@YAHHH@Z@4PAY02HA" = comdat any
 
-@"?t@?1??pick2@@YAHHH@Z@4PAY02HA" = linkonce_odr dso_local global [24 x i8] zeroinitializer, comdat, align 4
-
-$"?$TSS0@?1??pick2@@YAHHH@Z@4HA" = comdat any
-
-@"?$TSS0@?1??pick2@@YAHHH@Z@4HA" = linkonce_odr dso_local global i32 0, comdat, align 4
+@"?t@?1??pick2@@YAHHH@Z@4PAY02HA" = linkonce_odr dso_local global [24 x i8] c"\01\00\00\00\02\00\00\00\03\00\00\00\04\00\00\00\05\00\00\00\06\00\00\00", comdat, align 4
 
 $"?t@?1??pick3@@YAHHHH@Z@4QAY111$$CBHA" = comdat any
 
-@"?t@?1??pick3@@YAHHHH@Z@4QAY111$$CBHA" = linkonce_odr dso_local global [32 x i8] zeroinitializer, comdat, align 4
-
-$"?$TSS0@?1??pick3@@YAHHHH@Z@4HA" = comdat any
-
-@"?$TSS0@?1??pick3@@YAHHHH@Z@4HA" = linkonce_odr dso_local global i32 0, comdat, align 4
+@"?t@?1??pick3@@YAHHHH@Z@4QAY111$$CBHA" = linkonce_odr dso_local global [32 x i8] c"\01\00\00\00\02\00\00\00\03\00\00\00\04\00\00\00\05\00\00\00\06\00\00\00\07\00\00\00\08\00\00\00", comdat, align 4
 
 declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)
 

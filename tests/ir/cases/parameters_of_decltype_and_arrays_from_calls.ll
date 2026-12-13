@@ -71,25 +71,6 @@ L0:
 
 define dso_local ptr @"?Ref@@YAAEBUFR2@@XZ"() {
 L0:
-  %t0 = load atomic i32, ptr @"static.58.0.guard" unordered, align 4
-  %t1 = call align 4 ptr @llvm.threadlocal.address.p0(ptr align 4 @_Init_thread_epoch)
-  %t2 = load i32, ptr %t1, align 4
-  %t3 = icmp sgt i32 %t0, %t2
-  br i1 %t3, label %L1, label %L3
-L1:
-  call void @_Init_thread_header(ptr @"static.58.0.guard")
-  %t4 = load atomic i32, ptr @"static.58.0.guard" unordered, align 4
-  %t5 = icmp eq i32 %t4, -1
-  br i1 %t5, label %L2, label %L3
-L2:
-  %v58 = getelementptr inbounds i8, ptr @"static.58.0", i64 0
-  call void @llvm.memset.p0.i64(ptr align 8 %v58, i8 0, i64 16, i1 false)
-  store ptr null, ptr %v58, align 8
-  %t6 = getelementptr inbounds i8, ptr %v58, i64 8
-  store i32 9, ptr %t6, align 4
-  call void @_Init_thread_footer(ptr @"static.58.0.guard")
-  br label %L3
-L3:
   ret ptr @"static.58.0"
 }
 
@@ -207,17 +188,7 @@ L0:
 
 $"?Front@Ring@Private@Trace@UE@@QEBA?AUFR@234@XZ" = comdat any
 
-@_Init_thread_epoch = external thread_local global i32, align 4
-
-declare dso_local void @_Init_thread_header(ptr)
-
-declare dso_local void @_Init_thread_footer(ptr)
-
-declare nonnull ptr @llvm.threadlocal.address.p0(ptr nonnull)
-
-@"static.58.0" = internal global [16 x i8] zeroinitializer, align 8
-
-@"static.58.0.guard" = internal global i32 0, align 4
+@"static.58.0" = internal global [16 x i8] c"\00\00\00\00\00\00\00\00\09\00\00\00\00\00\00\00", align 8
 
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 

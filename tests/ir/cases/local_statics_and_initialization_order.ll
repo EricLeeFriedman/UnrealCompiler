@@ -60,34 +60,13 @@ L3:
 
 define dso_local i32 @"?konst@@YAHXZ"() {
 L0:
-  %t0 = load atomic i32, ptr @"static.28.0.guard" unordered, align 4
-  %t1 = call align 4 ptr @llvm.threadlocal.address.p0(ptr align 4 @_Init_thread_epoch)
-  %t2 = load i32, ptr %t1, align 4
-  %t3 = icmp sgt i32 %t0, %t2
-  br i1 %t3, label %L1, label %L3
-L1:
-  call void @_Init_thread_header(ptr @"static.28.0.guard")
-  %t4 = load atomic i32, ptr @"static.28.0.guard" unordered, align 4
-  %t5 = icmp eq i32 %t4, -1
-  br i1 %t5, label %L2, label %L3
-L2:
-  %v28 = getelementptr inbounds i8, ptr @"static.28.0", i64 0
-  call void @llvm.memset.p0.i64(ptr align 4 %v28, i8 0, i64 12, i1 false)
-  store i32 4, ptr %v28, align 4
-  %t6 = getelementptr inbounds i8, ptr %v28, i64 4
-  store i32 5, ptr %t6, align 4
-  %t7 = getelementptr inbounds i8, ptr %v28, i64 8
-  store i32 6, ptr %t7, align 4
-  call void @_Init_thread_footer(ptr @"static.28.0.guard")
-  br label %L3
-L3:
-  %t8 = sext i32 2 to i64
-  %t9 = mul i64 %t8, 4
-  %t10 = getelementptr inbounds i8, ptr @"static.28.0", i64 %t9
-  %t11 = load i32, ptr %t10, align 4
-  %t12 = load i32, ptr @"static.29.0", align 4
-  %t13 = add nsw i32 %t11, %t12
-  ret i32 %t13
+  %t0 = sext i32 2 to i64
+  %t1 = mul i64 %t0, 4
+  %t2 = getelementptr inbounds i8, ptr @"static.28.0", i64 %t1
+  %t3 = load i32, ptr %t2, align 4
+  %t4 = load i32, ptr @"static.29.0", align 4
+  %t5 = add nsw i32 %t3, %t4
+  ret i32 %t5
 }
 
 define dso_local i32 @"?run@@YAHXZ"() {
@@ -292,11 +271,7 @@ declare nonnull ptr @llvm.threadlocal.address.p0(ptr nonnull)
 
 @"static.26.0.guard" = internal global i32 0, align 4
 
-@"static.28.0" = internal global [12 x i8] zeroinitializer, align 4
-
-@"static.28.0.guard" = internal global i32 0, align 4
+@"static.28.0" = internal constant [12 x i8] c"\04\00\00\00\05\00\00\00\06\00\00\00", align 4
 
 @"static.29.0" = internal global i32 7, align 4
-
-declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)
 

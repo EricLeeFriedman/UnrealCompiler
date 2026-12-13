@@ -53,49 +53,30 @@ L0:
   store i8 %a1, ptr %v53, align 1
   store i16 %a2, ptr %v54, align 2
   store ptr %a3, ptr %v55, align 8
-  %t0 = load atomic i32, ptr @"?$TSS0@?1??Set@?$VT@HUA@@UB@@@@SAXPEAHUIdx@@GAEBH@Z@4HA" unordered, align 4
-  %t1 = call align 4 ptr @llvm.threadlocal.address.p0(ptr align 4 @_Init_thread_epoch)
-  %t2 = load i32, ptr %t1, align 4
-  %t3 = icmp sgt i32 %t0, %t2
-  br i1 %t3, label %L1, label %L3
+  %t0 = load i8, ptr %v53, align 1
+  %t1 = zext i8 %t0 to i32
+  %t2 = icmp sge i32 %t1, 0
+  br i1 %t2, label %L1, label %L2
 L1:
-  call void @_Init_thread_header(ptr @"?$TSS0@?1??Set@?$VT@HUA@@UB@@@@SAXPEAHUIdx@@GAEBH@Z@4HA")
-  %t4 = load atomic i32, ptr @"?$TSS0@?1??Set@?$VT@HUA@@UB@@@@SAXPEAHUIdx@@GAEBH@Z@4HA" unordered, align 4
-  %t5 = icmp eq i32 %t4, -1
-  br i1 %t5, label %L2, label %L3
+  %t3 = load i8, ptr %v53, align 1
+  %t4 = zext i8 %t3 to i32
+  %t5 = icmp slt i32 %t4, 2
+  br label %L2
 L2:
-  %v61 = getelementptr inbounds i8, ptr @"?Funcs@?1??Set@?$VT@HUA@@UB@@@@SAXPEAHUIdx@@GAEBH@Z@4QBQ6AX0G2@ZB", i64 0
-  call void @llvm.memset.p0.i64(ptr align 8 %v61, i8 0, i64 16, i1 false)
-  store ptr @"?Set@?$PT@UA@@H@@SAXPEAHGAEBH@Z", ptr %v61, align 8
-  %t6 = getelementptr inbounds i8, ptr %v61, i64 8
-  store ptr @"?Set@?$PT@UB@@H@@SAXPEAHGAEBH@Z", ptr %t6, align 8
-  call void @_Init_thread_footer(ptr @"?$TSS0@?1??Set@?$VT@HUA@@UB@@@@SAXPEAHUIdx@@GAEBH@Z@4HA")
-  br label %L3
+  %t6 = phi i1 [ false, %L0 ], [ %t5, %L1 ]
+  br i1 %t6, label %L3, label %L4
 L3:
   %t7 = load i8, ptr %v53, align 1
-  %t8 = zext i8 %t7 to i32
-  %t9 = icmp sge i32 %t8, 0
-  br i1 %t9, label %L4, label %L5
+  %t8 = zext i8 %t7 to i64
+  %t9 = mul i64 %t8, 8
+  %t10 = getelementptr inbounds i8, ptr @"?Funcs@?1??Set@?$VT@HUA@@UB@@@@SAXPEAHUIdx@@GAEBH@Z@4QBQ6AX0G2@ZB", i64 %t9
+  %t11 = load ptr, ptr %t10, align 8
+  %t12 = load ptr, ptr %v52, align 8
+  %t13 = load i16, ptr %v54, align 2
+  %t14 = load ptr, ptr %v55, align 8
+  call void %t11(ptr %t12, i16 %t13, ptr %t14)
+  br label %L4
 L4:
-  %t10 = load i8, ptr %v53, align 1
-  %t11 = zext i8 %t10 to i32
-  %t12 = icmp slt i32 %t11, 2
-  br label %L5
-L5:
-  %t13 = phi i1 [ false, %L3 ], [ %t12, %L4 ]
-  br i1 %t13, label %L6, label %L7
-L6:
-  %t14 = load i8, ptr %v53, align 1
-  %t15 = zext i8 %t14 to i64
-  %t16 = mul i64 %t15, 8
-  %t17 = getelementptr inbounds i8, ptr @"?Funcs@?1??Set@?$VT@HUA@@UB@@@@SAXPEAHUIdx@@GAEBH@Z@4QBQ6AX0G2@ZB", i64 %t16
-  %t18 = load ptr, ptr %t17, align 8
-  %t19 = load ptr, ptr %v52, align 8
-  %t20 = load i16, ptr %v54, align 2
-  %t21 = load ptr, ptr %v55, align 8
-  call void %t18(ptr %t19, i16 %t20, ptr %t21)
-  br label %L7
-L7:
   ret void
 }
 
@@ -151,23 +132,9 @@ L0:
 
 $"?Set@?$PT@UB@@H@@SAXPEAHGAEBH@Z" = comdat any
 
-@_Init_thread_epoch = external thread_local global i32, align 4
-
-declare dso_local void @_Init_thread_header(ptr)
-
-declare dso_local void @_Init_thread_footer(ptr)
-
-declare nonnull ptr @llvm.threadlocal.address.p0(ptr nonnull)
-
 $"?Funcs@?1??Set@?$VT@HUA@@UB@@@@SAXPEAHUIdx@@GAEBH@Z@4QBQ6AX0G2@ZB" = comdat any
 
-@"?Funcs@?1??Set@?$VT@HUA@@UB@@@@SAXPEAHUIdx@@GAEBH@Z@4QBQ6AX0G2@ZB" = linkonce_odr dso_local global [16 x i8] zeroinitializer, comdat, align 8
-
-$"?$TSS0@?1??Set@?$VT@HUA@@UB@@@@SAXPEAHUIdx@@GAEBH@Z@4HA" = comdat any
-
-@"?$TSS0@?1??Set@?$VT@HUA@@UB@@@@SAXPEAHUIdx@@GAEBH@Z@4HA" = linkonce_odr dso_local global i32 0, comdat, align 4
+@"?Funcs@?1??Set@?$VT@HUA@@UB@@@@SAXPEAHUIdx@@GAEBH@Z@4QBQ6AX0G2@ZB" = linkonce_odr dso_local constant <{ ptr, ptr }> <{ ptr @"?Set@?$PT@UA@@H@@SAXPEAHGAEBH@Z", ptr @"?Set@?$PT@UB@@H@@SAXPEAHGAEBH@Z" }>, comdat, align 8
 
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
-
-declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)
 

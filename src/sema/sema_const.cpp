@@ -3511,6 +3511,10 @@ bool run_function_body(Eval* e, u32 chosen, u32 body_inst, QualType fn_type, Val
             canonical_type(s, args[i].type).builtin == Builtin::NullPtr) {
             continue;
         }
+        // (Nor does a null pointer of a pointer type: "(T*)nullptr" for "T*".)
+        if (ct.kind == TypeKind::Pointer && args[i].object == 0 && args[i].bits == 0 && args[i].type != 0 && canonical_type(s, args[i].type).kind == TypeKind::Pointer) {
+            continue;
+        }
         bool ok = false;
         Value converted = convert_to(s, args[i], target, &ok);
         if (!ok) return fail(e, Why::Call);
@@ -3566,7 +3570,8 @@ bool run_function_body(Eval* e, u32 chosen, u32 body_inst, QualType fn_type, Val
         QualType held = rc.kind == TypeKind::LValueRef || rc.kind == TypeKind::RValueRef ? rc.a : ft.a;
         // ("return nullptr;" for a pointer, or the null pointer another call gave: zero.)
         bool null = canonical_type(s, held).kind == TypeKind::Pointer && result.bits == 0 &&
-                    (result.type == 0 || (canonical_type(s, result.type).kind == TypeKind::Builtin && canonical_type(s, result.type).builtin == Builtin::NullPtr));
+                    (result.type == 0 || canonical_type(s, result.type).kind == TypeKind::Pointer ||
+                     (canonical_type(s, result.type).kind == TypeKind::Builtin && canonical_type(s, result.type).builtin == Builtin::NullPtr));
         bool ok = null;
         Value converted = null ? make_value(0, 64, true) : convert_to(s, result, held, &ok);
         if (!ok) return fail(e, Why::Call);
@@ -4004,6 +4009,14 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
             if (ct.kind == TypeKind::Pointer && args[i].object == 0 && args[i].type != 0 && canonical_type(s, args[i].type).kind == TypeKind::Builtin &&
                 canonical_type(s, args[i].type).builtin == Builtin::NullPtr) {
                 continue;  // (nullptr, for a pointer: "TestHasDefaultConfig<T>(nullptr)")
+            }
+            if (ct.kind == TypeKind::Pointer && args[i].object == 0 && args[i].bits == 0 && args[i].type != 0 && canonical_type(s, args[i].type).kind == TypeKind::Pointer) {
+                // (A null pointer of a pointer type, for a parameter of that type or "void*":
+                // "IsCompositePropertyTraits((PropertyTraits*)nullptr)".)
+                QualType given = canonical(s, args[i].type) & ~kQualMask;
+                const Type pointee = canonical_type(s, ct.a);
+                viable = given == (pt & ~kQualMask) || (pointee.kind == TypeKind::Builtin && pointee.builtin == Builtin::Void);
+                continue;
             }
             if (ct.kind == TypeKind::Closure) {
                 // (A lambda, for a parameter of its closure's type, "filter(X, [](L v) {...})".)
@@ -4767,6 +4780,9 @@ static bool cast_number(Eval* e, const Value& v, QualType type, Value* out) {
     if (canonical_type(s, to).kind == TypeKind::Pointer && (v.object != 0 || v.bits == 0)) {
         // (A pointer into an array, or the null pointer, "T*(nullptr)": itself.)
         *out = v.object != 0 ? v : make_value(0, 64, true);
+        // (The null pointer has the type it is cast to: "IsComposite((PropertyTraits*)nullptr)"
+        // deduces T from it.)
+        if (v.object == 0) out->type = canonical(s, to) & ~kQualMask;
         return true;
     }
     bool ok = false;
@@ -5521,6 +5537,18 @@ bool overloads_arg(Sema* s, u32 node, Env env, TArg* out) {
     u32 decl = 0;
     u32 inst = 0;
     if (!resolve_name(&e, n, &decl, &inst) || decl == 0) return false;
+    if (p->decls.data[decl].kind == DeclKind::FunctionTemplate || (p->decls.data[decl].kind == DeclKind::Function && (p->decls.data[decl].flags & kDeclTemplated))) {
+        // (A template among them, "template <A1, A2> static auto Atan2(A1, A2)" beside the
+        // float and double ones: one of those that are not templates stands for the set.)
+        u32 scope = p->decls.data[decl].scope;
+        u32 plain = 0;
+        const u32* named = p->names.find((u64{scope} << 32) | p->decls.data[decl].name);
+        for (u32 x = named != nullptr ? *named : 0; x != 0 && plain == 0; x = p->decls.data[x].prev_named) {
+            if (p->decls.data[x].scope == scope && p->decls.data[x].kind == DeclKind::Function && !(p->decls.data[x].flags & (kDeclTemplated | kDeclSpecialization))) plain = x;
+        }
+        if (plain == 0) return false;
+        decl = plain;
+    }
     const Decl& d = p->decls.data[decl];
     if (d.kind != DeclKind::Function || (d.flags & (kDeclTemplated | kDeclSpecialization))) return false;
     if (p->scopes.data[d.scope].kind == ScopeKind::Class && !is_static_member(s, decl)) return false;
@@ -5554,15 +5582,24 @@ bool overload_of_type(Sema* s, TArg set, QualType target, TArg* out) {
     const Decl& d = p->decls.data[decl];
     const u32* latest = p->names.find((u64{d.scope} << 32) | d.name);
     u32 matching = 0;
+    bool templates = false;
     for (u32 x = latest != nullptr ? *latest : 0, steps = 0; x != 0; x = p->decls.data[x].prev_named) {
         if (p->decls.data[x].scope != d.scope) continue;
-        if (++steps > 16 || p->decls.data[x].kind != DeclKind::Function || (p->decls.data[x].flags & (kDeclTemplated | kDeclSpecialization))) return false;
+        if (++steps > 16) return false;
+        // (A template's specialization is taken only where no function that is not one is of
+        // that type, [over.over]/4: those are looked at first.)
+        if (p->decls.data[x].kind == DeclKind::FunctionTemplate || (p->decls.data[x].kind == DeclKind::Function && (p->decls.data[x].flags & kDeclTemplated))) {
+            templates = true;
+            continue;
+        }
+        if (p->decls.data[x].kind != DeclKind::Function || (p->decls.data[x].flags & kDeclSpecialization)) return false;
         if (p->scopes.data[d.scope].kind == ScopeKind::Class && !is_static_member(s, x)) return false;
         QualType type = decl_type(s, x, inst);
         if (type == 0 || is_unresolved(s, type)) return false;
         if ((canonical(s, type) & ~kQualMask) != (canonical(s, target) & ~kQualMask)) continue;
         if (matching == 0 || p->decls.data[x].init != 0) matching = x;  // (of one declared again, the one with the body)
     }
+    if (matching == 0 && templates) return false;  // (perhaps a template's specialization: not followed)
     if (matching == 0) {
         // (None of that type: the arguments do not fit, which is an answer.)
         *out = {};
@@ -5748,7 +5785,13 @@ bool function_address_to(Sema* s, u32 node, Env env, QualType target, TArg* out,
         u64 size = 0;
         u32 align = 0;
         Why why = Why::None;
-        if (!sema_size_align(s, pointer, &size, &align, &why) || size != 8) return false;
+        if (!sema_size_align(s, pointer, &size, &align, &why)) return false;
+        if (size != 8) {
+            // (Of a class with more than one base and no virtual one: the function and a "this"
+            // adjustment, which the generator works out, "&T::Reset" of a class with two bases.)
+            const RecordLayout* layout = size == 16 ? sema_type_layout(s, cls, &why) : nullptr;
+            if (layout == nullptr || layout->vbase_count != 0) return false;
+        }
         *out = {};
         out->kind = ArgKind::Value;
         out->reserved = kArgFunction;
@@ -5805,7 +5848,28 @@ bool function_address_to(Sema* s, u32 node, Env env, QualType target, TArg* out,
         if (!ok || fn == 0 || made == 0) return false;
         QualType type = decl_type(s, fn, made);
         if (type == 0 || is_unresolved(s, type) || canonical_type(s, type).kind != TypeKind::Function) return false;
-        if (p->scopes.data[p->decls.data[fn].scope].kind == ScopeKind::Class) return false;  // (a member: not followed)
+        if (p->scopes.data[p->decls.data[fn].scope].kind == ScopeKind::Class && !is_static_member(s, fn)) {
+            // A member function template's instance, "&Q::Pop<T>" with the class named: a pointer
+            // to that member function, which is its address (of a class with one line of bases).
+            if (!address_of || n.extra == 0 || n.extra == n.tok) return false;
+            u32 owner = p->scopes.data[p->decls.data[fn].scope].owner;
+            if (owner == 0) return false;
+            bool outside = false;
+            u32 owner_instance = owner_inst(s, fn, made, &outside);
+            if (outside) return false;
+            QualType cls = type_record(s, tag_key(s, owner), owner_instance);
+            QualType pointer = type_member_pointer(s, canonical(s, type) & ~kQualMask, canonical(s, cls) & ~kQualMask);
+            u64 size = 0;
+            u32 align = 0;
+            Why size_why = Why::None;
+            if (!sema_size_align(s, pointer, &size, &align, &size_why) || size != 8) return false;
+            *out = {};
+            out->kind = ArgKind::Value;
+            out->reserved = kArgFunction;
+            out->type = pointer;
+            out->value = (u64{made} << 32) | fn;
+            return true;
+        }
         *out = {};
         out->kind = ArgKind::Value;
         out->reserved = kArgFunction;

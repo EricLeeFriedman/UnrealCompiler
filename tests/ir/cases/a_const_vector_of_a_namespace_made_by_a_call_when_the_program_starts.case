@@ -1,0 +1,11 @@
+typedef long long __m128i __attribute__((__vector_size__(16), __aligned__(16)));
+typedef short __v8hi __attribute__((__vector_size__(16)));
+static inline __m128i set1(short w) { return (__m128i)(__v8hi){w, w, w, w, w, w, w, w}; }
+static const __m128i bias = set1(3);
+static const __m128i plain = {1, 2};
+static inline __m128i add_bias(__m128i a) { return (__m128i)((__v8hi)a + (__v8hi)bias) + plain; }
+int run() {
+  __m128i r = add_bias(set1(4));
+  __v8hi lanes = (__v8hi)r;
+  return lanes[0] + lanes[4] * 100;
+}

@@ -1,0 +1,35 @@
+// "a != b" where an operator!= takes the operands only through constructors, and an
+// operator== template takes them as they are: the rewritten "!(a == b)" is the better, as with
+// Unreal's UEOps.h operator== for "Ptr != nullptr" beside a friend of a class that the pointer's
+// template argument brings in.
+template <typename L, typename R>
+concept CEq = requires(L& l, R& r) { { l.Eq(r) }; };
+
+template <typename L, typename R>
+  requires CEq<L, R> || CEq<R, L>
+constexpr bool operator==(const L& l, const R& r) {
+  if constexpr (CEq<L, R>) return l.Eq(r); else return r.Eq(l);
+}
+
+template <typename T> struct Sp {
+  T* p;
+  bool Eq(decltype(nullptr)) const { return p == nullptr; }
+};
+
+template <typename T> struct Weak;
+struct Ext { int x; };
+template <typename Derived, typename E> struct SetBase { int n; };
+struct Sel : SetBase<Sel, Weak<Ext>> { int y; };
+
+template <typename T> struct Weak {
+  int v;
+  Weak(decltype(nullptr)) : v(1) {}
+  template <typename O> Weak(const Sp<O>& o) : v(o.p != nullptr ? 2 : 1) {}
+  friend bool operator!=(const Weak& a, const Weak& b) { return a.v == b.v; }
+};
+
+int run() {
+  Sel s = {};
+  Weak<Ext> w(nullptr); Sp<const Weak<Ext>> sp = {&w}; (void)s;
+  return sp != nullptr ? 7 : 3;
+}

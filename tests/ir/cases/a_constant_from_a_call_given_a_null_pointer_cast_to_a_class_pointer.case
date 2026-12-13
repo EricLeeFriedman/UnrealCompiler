@@ -1,0 +1,21 @@
+// "static constexpr bool bIsComposite = IsCompositePropertyTraits((PropertyTraits*)nullptr);"
+// (MovieScene's TPropertyComponentHandlerImpl): the null pointer has the type it is cast to, so
+// the template taking "T*" is chosen over the one taking "...", and run.
+struct IProp {};
+struct BoolTraits : IProp { static constexpr bool bIsComposite = false; };
+struct VecTraits : IProp { static constexpr bool bIsComposite = true; };
+struct NoneTraits : IProp {};
+template <typename T, typename U = decltype(T::bIsComposite)> constexpr bool IsComposite(T*) { return T::bIsComposite; }
+constexpr bool IsComposite(...) { return true; }
+template <typename T> constexpr int Which(T*) { return 5; }
+constexpr int Which(...) { return 7; }
+template <typename P> struct Handler {
+  static constexpr bool bIsComposite = IsComposite((P*)nullptr);
+  static constexpr int which = Which((P*)nullptr);
+};
+template <bool B> struct Pick { static constexpr int value = 1; };
+template <> struct Pick<false> { static constexpr int value = 2; };
+int run() {
+  int r = (Handler<BoolTraits>::bIsComposite ? 1 : 0) + (Handler<VecTraits>::bIsComposite ? 10 : 0) + (Handler<NoneTraits>::bIsComposite ? 100 : 0);
+  return r * 100 + Handler<BoolTraits>::which * 10 + Pick<Handler<BoolTraits>::bIsComposite>::value;
+}

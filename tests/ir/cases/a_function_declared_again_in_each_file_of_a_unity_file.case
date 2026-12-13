@@ -1,0 +1,28 @@
+// A unity file takes in hundreds of generated files, each declaring the same functions again
+// (UHT's "UPackage* Z_Construct_UPackage__Script_Engine(ETypeConstructPhase);"). The name is
+// still one function: its address, a cast of it and calls of it.
+struct O { int a; virtual ~O() {} };
+struct Pk : O {};
+enum class Ph : unsigned char { A, B };
+using Fn = O*(Ph);
+struct P { Fn* a; void* (*ops)(); const char* name; int b; };
+int h(int x, int y = 2);
+#define ONE(i) \
+  class Pk; struct O; Pk* f(Ph); O* g(); extern int counter; int h(int x, int y); \
+  namespace N { int k(); struct Q; } \
+  struct S##i { static void* Ops() { return 0; } static const P p; }; \
+  const P S##i::p = { (Fn*)f, &Ops, #i, i }; \
+  static Fn* const fp##i = (Fn*)&f; \
+  int use##i() { Pk* q = f(Ph::B); O* (*gp)() = g; O* (*gp2)() = &g; \
+    return (q != nullptr) + (gp == gp2) + counter + h(1) + N::k() + (fp##i != nullptr) + (S##i::p.a == (Fn*)f); }
+#define TEN(t) ONE(t##0) ONE(t##1) ONE(t##2) ONE(t##3) ONE(t##4) ONE(t##5) ONE(t##6) ONE(t##7) ONE(t##8) ONE(t##9)
+TEN(1) TEN(2) TEN(3) TEN(4) TEN(5) TEN(6) TEN(7) TEN(8) TEN(9)
+TEN(10) TEN(11) TEN(12) TEN(13) TEN(14) TEN(15)
+Pk* f(Ph) { static Pk one; return &one; }
+O* g() { return nullptr; }
+int counter = 7;
+int h(int x, int y) { return x + y; }
+namespace N { int k() { return 1; } }
+int run() {
+  return use10() + use99() * 100 + use159() * 10000 + S10::p.b + S159::p.b * 1000 + (S77::p.a(Ph::A) != nullptr);
+}

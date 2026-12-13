@@ -1,0 +1,20 @@
+// "([&] { TArrayView<T> View(reinterpret_cast<T*>(RawBuffers[i].GetData()), Range); ... }(), ...)"
+// (PCG's ApplyOnMultiAccessorsRange): each element's lambda makes the local of its own element's type.
+template <typename T> struct View {
+  T* p; int n;
+  View(T* InP, int InN) : p(InP), n(InN) {}
+};
+struct Buf { char bytes[16]; char* GetData() { return bytes; } };
+template <typename... T>
+int Apply(Buf* Raw) {
+  int i = 0;
+  int total = 0;
+  ([&] {
+    View<T> v(reinterpret_cast<T*>(Raw[i].GetData()), 1);
+    *v.p = T(i + 2);
+    total += int(*v.p) * (i + 1);
+    ++i;
+  }(), ...);
+  return total;
+}
+int run() { Buf b[2] = {}; return Apply<int, double>(b); }

@@ -1,0 +1,19 @@
+int ended = 0;
+struct alignas(64) Scratch { int a; int pad[3]; ~Scratch() { ++ended; } };
+struct alignas(64) Plain { int a; int pad[3]; };
+struct alignas(16) Pair { long long x, y; ~Pair() { ++ended; } };
+int run() {
+  unsigned long long n = 3;
+  Scratch* s = new Scratch[n];
+  int r = ((unsigned long long)s % 64) == 0 ? 1 : 0;
+  s[2].a = 4;
+  r += s[2].a * 10;
+  delete[] s;
+  Plain* p = new Plain[n];
+  r += ((unsigned long long)p % 64) == 0 ? 100 : 0;
+  delete[] p;
+  Pair* q = new Pair[n];
+  r += ((unsigned long long)q % 16) == 0 ? 1000 : 0;
+  delete[] q;
+  return r + ended * 10000;
+}

@@ -1,0 +1,20 @@
+// "auto DrawFrameMarkers = ([=, this](...) { ... });" (Sequencer's
+// FSequencerTimeSliderController): the lambda in parentheses still makes the variable itself,
+// and the objects it holds by copy are ended once, when the variable is.
+static int ended = 0;
+struct Held {
+  int v;
+  Held(int x) : v(x) {}
+  Held(const Held& o) : v(o.v) {}
+  ~Held() { ++ended; }
+};
+
+int run() {
+  int seen = 0;
+  {
+    Held h(5);
+    auto f = ([=](int k) { return h.v * k; });
+    seen = f(3);
+  }
+  return seen * 10 + ended;
+}

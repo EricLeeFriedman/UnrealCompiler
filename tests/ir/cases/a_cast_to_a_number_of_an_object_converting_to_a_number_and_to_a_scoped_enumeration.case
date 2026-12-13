@@ -1,0 +1,15 @@
+// "static_cast<int32>(InSettings->UPCGSettings::GetCurrentPinTypesID(InPin))" (PCG's
+// UPCGBlueprintBaseElement): FPCGDataTypeIdentifier converts to uint32 and to EPCGDataType, a
+// scoped enumeration, which converts to no number, so the cast is by operator uint32.
+enum class EType : unsigned { A = 1, B = 2 };
+struct Id {
+  unsigned v;
+  operator EType() const { return EType(v); }
+  operator unsigned() const { return v + 10; }
+};
+struct S { Id Get() const { return Id{5}; } };
+int run() {
+  S s = {};
+  const S* p = &s;
+  return static_cast<int>(p->Get());
+}

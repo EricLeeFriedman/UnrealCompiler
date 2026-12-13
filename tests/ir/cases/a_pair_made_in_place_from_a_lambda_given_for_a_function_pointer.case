@@ -1,0 +1,18 @@
+struct S { S(const wchar_t* p) : n(p[0]) {} int n; };
+template <class A, class B> struct Tup {
+  A a; B b;
+  template <class X, class Y> requires (__is_constructible(A, X&&) && __is_constructible(B, Y&&))
+  Tup(X&& x, Y&& y) : a(static_cast<X&&>(x)), b(static_cast<Y&&>(y)) {}
+};
+template <class T> struct Arr {
+  alignas(T) unsigned char buf[sizeof(T) * 4]; int num;
+  template <class... Args> int Emplace(Args&&... args) { new (buf + sizeof(T) * num) T(static_cast<Args&&>(args)...); return num++; }
+};
+inline void* operator new(decltype(sizeof(0)), void* p) noexcept { return p; }
+int run() {
+  Arr<Tup<float (*)(float), S>> a = {};
+  auto L = [](float x) { return x * 2; };
+  a.Emplace(L, L"abc");
+  auto* t = (Tup<float (*)(float), S>*)a.buf;
+  return (int)t->a(3.0f) * 1000 + t->b.n;
+}

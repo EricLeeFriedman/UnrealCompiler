@@ -1,0 +1,16 @@
+// "Path = FSoftClassPath(...)" with FSoftObjectPath's move assignment defaulted (PCG's
+// metadata helpers): the derived temporary's part of the class is moved from, member by member.
+struct S { S() : n(0), p(nullptr) {} S(const S& o) : n(o.n + 1), p(o.p) {} S(S&& o) : n(o.n + 10), p(o.p) { o.p = nullptr; }
+  S& operator=(const S& o) { n = o.n + 100; p = o.p; return *this; }
+  S& operator=(S&& o) { n = o.n + 1000; p = o.p; o.p = nullptr; return *this; }
+  int n; int* p; };
+struct Base { S s; int k; Base() : k(0) {} Base& operator=(Base&&) = default; Base& operator=(const Base&) = default; Base(const Base&) = default; Base(Base&&) = default; };
+struct Derived : Base { int extra; Derived(int v) : extra(v) { k = v; } };
+Derived make(int v) { return Derived(v); }
+int run() {
+  Base b;
+  b = make(7);
+  Base c;
+  c = Derived(3);
+  return b.k * 10 + c.k + (b.s.n >= 1000 ? 100 : 0);
+}

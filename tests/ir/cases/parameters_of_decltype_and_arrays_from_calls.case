@@ -1,0 +1,21 @@
+typedef unsigned long long SIZE_T;
+namespace UE { namespace Trace { namespace Private {
+void* (*AllocHook)(SIZE_T, unsigned);
+void (*FreeHook)(void*, SIZE_T);
+void SetHooks(decltype(AllocHook) Alloc, decltype(FreeHook) Free) { AllocHook = Alloc; FreeHook = Free; }
+static void* A(SIZE_T n, unsigned) { return (void*)n; }
+static void F(void*, SIZE_T) {}
+struct FH {
+    unsigned short Size = (unsigned short)(sizeof(Port) | (3 << 8));
+    unsigned short Port = 7;
+};
+struct FR { int* d; int n; };
+struct Ring { int* Data; int Cursor; FR Back() const { return {Data, 1}; } FR Front() const { return {Data, Cursor}; }
+  int Sum() { FR Ranges[] = { Back(), Front() }; return Ranges[0].n + Ranges[1].n; } };
+} } }
+int Arrays();
+int run() { using namespace UE::Trace::Private; if (Arrays() != 312) return -1; SetHooks(A, F); FH h; Ring r = {nullptr, 5}; return (int)(SIZE_T)AllocHook(3, 0) + h.Size * 10 + r.Sum() * 10000; }
+struct FR2 { int* d; int n; };
+FR2 Mk(int n) { return {nullptr, n}; }
+const FR2& Ref() { static FR2 r = {nullptr, 9}; return r; }
+int Arrays() { FR2 a[] = { Mk(1), Mk(2), Ref() }; return (int)(sizeof(a) / sizeof(a[0])) * 100 + a[0].n + a[1].n + a[2].n; }

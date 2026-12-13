@@ -1,0 +1,10 @@
+struct L { int v; L() : v(5) {} ~L() { v = 0; } };
+static struct
+{
+    L Lock;
+    int n;
+    int Get() const { return Lock.v * 10 + n; }
+}
+GCache;
+namespace N { static struct { int a = 4; int Twice() { return a * 2; } } Inner; }
+int run() { GCache.n = 2; return GCache.Get() + N::Inner.Twice() * 1000; }

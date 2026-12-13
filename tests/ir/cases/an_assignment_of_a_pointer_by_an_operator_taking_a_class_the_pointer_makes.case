@@ -1,0 +1,27 @@
+// "CachedDisplayName = *ProcessedDisplayName;" (RigVM's URigVMPin::GetDisplayName): the cache's
+// operator=(const FName&) takes the TCHAR pointer through FName's constructor; the copy and
+// move assignments the class is given take only the class, which nothing makes of a pointer.
+enum EFind { Add, Find };
+struct Name {
+  int v;
+  Name(const wchar_t* s, EFind f = Add) : v(s[0] + f) {}
+  Name(const char* s, EFind f = Add) : v(s[0] + f + 1000) {}
+};
+template <typename T> struct Opt { T val; bool set; Opt() : val(L"a"), set(false) {} void Emplace(const T& t) { val = t; set = true; } };
+template <typename O, typename V> class Cached {
+public:
+  Cached() : last(0) {}
+  Cached(const O* o) : last(1) { (void)o; }
+  Cached(O* o, const V& v) : last(2) { (void)o; value.Emplace(v); }
+  void Set(const V& v) { value.Emplace(v); last = 3; }
+  Cached& operator=(const V& v) { Set(v); return *this; }
+  Opt<V> value;
+  unsigned last;
+};
+struct Pin { int x; };
+int run() {
+  Cached<Pin, Name> c;
+  const wchar_t* s = L"x";
+  c = s;
+  return c.value.val.v + int(c.last);
+}

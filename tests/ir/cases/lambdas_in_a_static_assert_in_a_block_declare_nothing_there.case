@@ -1,0 +1,24 @@
+// A lambda in a static_assert in a function body (SLATE_ADD_MEMBER_ATTRIBUTE_DEFINITION's
+// "static_assert(... decltype(_Reason) ... || Supported(_Reason))"): its body's variables are
+// its own, not variables of the function around it.
+namespace std { template<class A, class B> struct is_same { static constexpr bool value = false; }; template<class A> struct is_same<A, A> { static constexpr bool value = true; }; }
+enum class R { None, Paint };
+struct W { int mode; bool InEdit() const { return mode != 0; } };
+struct Getter { R (*f)(const W&); };
+struct Attr {
+  template <class L> explicit Attr(L&& l) : g{+l} {}
+  Getter g;
+};
+struct Base { template <class T> static constexpr bool Supported(T) { return true; } };
+struct Init { R last; void Add(int, Attr&& a) { W w{1}; last = a.g.f(w); } };
+#define ADD(_I, _Reason) \
+  static_assert(!std::is_same<decltype(_Reason), R>::value || Base::Supported(_Reason), "x"); \
+  _I.Add(3, Attr{_Reason})
+void Reg(Init& I) {
+  ADD(I, [](const W& w) {
+    const W& t = static_cast<const W&>(w);
+    if (t.InEdit()) { return R::Paint; }
+    return R::None;
+  });
+}
+int run() { Init i{R::None}; Reg(i); return (int)i.last; }

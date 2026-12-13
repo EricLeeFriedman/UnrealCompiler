@@ -1,0 +1,13 @@
+// "ThunkType(Thunk)" of a lambda that captures nothing: the function it converts to (Core's
+// WindowsModuleDiagnostics).
+struct M { int v = 3; void on(int r) { v += r; } };
+int run() {
+  auto Thunk = [](int r, void* ctx) { ((M*)ctx)->on(r); };
+  typedef void (*ThunkType)(int, void*);
+  auto Impl = ThunkType(Thunk);
+  M m;
+  Impl(4, &m);
+  ThunkType p2 = (ThunkType)Thunk;
+  p2(10, &m);
+  return m.v;
+}

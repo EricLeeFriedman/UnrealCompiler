@@ -11265,7 +11265,28 @@ Val cast_expr(Emit* e, u32 node) {
         // class, the base's part of it.
         Val object = expr(e, n.last);
         if (e->why != nullptr) return Val{};
-        if (!object.is_lvalue) return fail(e, "a cast of a value to a reference");
+        if (!object.is_lvalue) {
+            // "(const T&)(uint8)x" of a number: a temporary of T made from it, which the
+            // reference names, as "const T& t = (uint8)x;" binds (Core's AtomicTest). Only to a
+            // const one or an rvalue one, of a number or a pointer.
+            QualType referred = canonical(s, typed.type);
+            Scalar target = scalar_of(s, referred & ~kQualMask);
+            bool binds = typed.category == kXvalue || (qt_quals(referred) & kQualConst);
+            if (!binds || object.scalar.kind == kNone || object.scalar.kind == kVoid || object.scalar.kind == kPair || target.kind == kNone || target.kind == kVoid ||
+                target.kind == kPair || target.kind == kVector) {
+                return fail(e, "a cast of a value to a reference");
+            }
+            Val made = convert(e, object, referred & ~kQualMask, true);
+            if (e->why != nullptr) return Val{};
+            Str holder = temp_slot(e, scalar_align(made.scalar), scalar_align(made.scalar));
+            store(e, made, holder);
+            Val v = {};
+            v.text = holder;
+            v.type = typed.type;
+            v.scalar = target;
+            v.is_lvalue = true;
+            return v;
+        }
         QualType from = canonical(s, object.type) & ~kQualMask;
         QualType to = canonical(s, typed.type) & ~kQualMask;
         Val v = object;
@@ -11564,6 +11585,11 @@ Val expr(Emit* e, u32 node) {
                     zero.scalar = scalar;
                     zero.text = zero_text(s, typed.type, scalar);
                     return zero;
+                }
+                if (!packed && scalar.kind == kPointer) {
+                    // ("ThunkType(Lambda)": the function the lambda converts to.)
+                    Expr from = body_expr(&e->typer, operand);
+                    if (from.type != 0 && canonical_type(s, from.type).kind == TypeKind::Closure) return closure_pointer(e, operand, typed.type);
                 }
                 // (Of an object, its conversion function, an explicit one too: "bool(x)".)
                 u32 before = packed ? body_pack_begin(&e->typer, one_pack, 0) : 0;

@@ -320,6 +320,7 @@ bool convert_arg(Sema* s, u32 tmpl, u32 parent, u32 param, const TArg* bound, u3
                 return false;
             }
             QualType type = value_param_type(s, tmpl, parent, param, bound, count);
+            if (in.reserved == kArgObject && object_arg_converted(s, in, type, out)) return true;
             if (in.reserved == kArgObject) {
                 // An object for a parameter of class type: the class's object made from it.
                 QualType record = class_param_type(s, param, type, in, parent);
@@ -2458,7 +2459,8 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
                 if (type != 0 && !is_unresolved(s, type) && convert_value(s, type, written[i], &converted)) d.slots[i] = converted;
             }
         }
-        if (written[i].reserved == kArgObject && param_kind == DeclKind::TemplateValueParam) {
+        if (written[i].reserved == kArgObject && param_kind == DeclKind::TemplateValueParam &&
+            !object_arg_converted(s, written[i], value_param_type(s, tmpl, parent, d.params[i], d.slots, i), &d.slots[i])) {
             // An object for a parameter of class type: the class's object made from it.
             QualType record = class_param_type(s, d.params[i], value_param_type(s, tmpl, parent, d.params[i], d.slots, i), written[i], parent);
             if (record == 0 || !object_arg(s, record, written[i], &d.slots[i])) return -1;
@@ -3897,6 +3899,11 @@ bool inst_complete(Sema* s, u32 inst, Why* why) {
 
 bool class_pattern(Sema* s, u32 decl, u32 inst, u32* def, u32* member_inst, Why* why) {
     const Parser* p = s->p;
+    if (decl == 0) {
+        // (A lambda's closure as a base, which has no class: BaseSpec.)
+        *why = Why::Incomplete;
+        return false;
+    }
     if (inst != 0) {
         const Inst& in = s->insts.data[inst];
         if (in.flags & kInstDependent) {

@@ -1,0 +1,30 @@
+// A class derived from lambdas' closures, whose calls go to the closure whose function fits the
+// arguments best ("TOverloaded"): made from lambdas written in its list, from closures, and
+// with lambdas that hold "this".
+template <class... Ts> struct Overloaded : Ts... { using Ts::operator()...; };
+template <class... Ts> Overloaded(Ts...) -> Overloaded<Ts...>;
+struct Str { int len; };
+template <class F> int Call(F&& f) { return f(5) + f(Str{7}); }
+template <class F> void Visit(F&& f, int which) {
+  if (which == 0) f(5);
+  else if (which == 1) f(2.5);
+  else f(Str{7});
+}
+struct View {
+  int got;
+  View(int which) : got(0) {
+    Visit(Overloaded{
+      [this](const auto& v) { got = (int)v * 10; },
+      [this](const Str& s) { got = s.len; }
+    }, which);
+  }
+};
+int run() {
+  auto a = [](int v) { return v * 10; };
+  auto b = [](const Str& s) { return s.len; };
+  Overloaded<decltype(a), decltype(b)> named{a, b};
+  int total = named(5) + named(Str{7});
+  total += Call(Overloaded{[](const auto& v) { return (int)v * 100; }, [](const Str& s) { return s.len * 2; }});
+  total += View(0).got + View(1).got + View(2).got;
+  return total == 57 + 514 + 77 ? 0 : total;
+}

@@ -265,6 +265,7 @@ bool eval_node(Sema* s, u32 node, Env env, Value* out, Why* why);
 // The same, of a variable or parameter of a class with one constexpr conversion function to a
 // number: what that function gives.
 bool eval_node_converted(Sema* s, u32 node, Env env, Value* out, Why* why);
+bool object_arg_converted(Sema* s, const TArg& in, QualType to, TArg* out);
 // "noexcept(e)": 1 if evaluating `operand` certainly throws nothing, 0 if it may throw, -1 if
 // that is not told here. Read where `env` is, as a decltype's operand is.
 int noexcept_operand(Sema* s, u32 operand, Env env);
@@ -653,6 +654,11 @@ bool lambda_c_variadic(Sema* s, u32 lambda);
 // The function the Call (or the operator expression) at `node` means, and the instance it is
 // in. False if it is not resolved to a function: a built-in, a closure, a function pointer.
 bool body_callee(Typer* t, u32 node, u32* decl, u32* inst);
+// The closure whose function the Call at `node` calls: a lambda's object called, or that of a
+// class derived from lambdas' closures, "Overloaded(1)". 0 if it is not one.
+QualType body_called_closure(Typer* t, u32 node);
+// Whether a lambda's closure holds nothing, "[](int) {...}": as a base, it takes no bytes.
+bool closure_is_empty(Sema* s, QualType closure);
 // The unnamed struct or union written alone in a block whose member `field` is, directly or
 // through unnamed ones inside it: the local object it is a member of. 0 if it is not one.
 u32 local_anonymous_class(const Parser* p, u32 field);

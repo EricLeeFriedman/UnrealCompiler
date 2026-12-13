@@ -1,0 +1,12 @@
+// A static_cast to a reference to another instance of the same class template makes a
+// temporary through a converting constructor; it is not a cast between bases
+// (NavigationModifier.cpp, TWeakObjectPtr<UObject> to const TWeakObjectPtr<const UObject>&).
+struct UObject { int v; };
+template<class T> struct TWeak {
+  int idx;
+  TWeak() : idx(0) {}
+  template<class O> TWeak(const TWeak<O>& o) : idx(o.idx + 1) {}
+};
+int get(const TWeak<const UObject>& w) { return w.idx; }
+int get(const TWeak<UObject> w) { return get(static_cast<const TWeak<const UObject>&>(w)); }
+int run() { TWeak<UObject> w; w.idx = 5; return get(w); }

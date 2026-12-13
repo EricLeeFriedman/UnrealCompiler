@@ -1,19 +1,22 @@
-// A class with operator bool compared with nullptr: no built-in operator takes a bool and a nullptr, so the class's operator== through its constructor from nullptr.
-template<bool B, class T = int> struct EnIf { using type = T; };
-template<class T> struct EnIf<false, T> {};
-template<class F, class T> constexpr bool conv = __is_convertible_to(F, T);
-struct UO { int a; };
-struct FF { int b; };
-struct FV {
-  void* p;
-  constexpr FV() : p(nullptr) {}
-  FV(const FF* f) : p((void*)f) {}
-  template<class T, typename EnIf<conv<T, const UO*>>::type = 0> FV(T&& o) : p((void*)(const UO*)o) {}
-  constexpr FV(decltype(nullptr)) : FV() {}
-  FV(const FV& o) : p(o.p) {}
-  operator bool() const { return p != nullptr; }
-  bool operator==(const FV& o) const { return p == o.p; }
-  bool operator!=(const FV& o) const { return p != o.p; }
+// "Segment.GetMember() == nullptr" of FFieldVariant, which has operator bool and a constructor from
+// nullptr (WidgetBlueprint.cpp): no built-in operator compares a bool with nullptr, so its
+// operator== is called.
+namespace std { template<bool B, class T = void> struct enable_if {}; template<class T> struct enable_if<true, T> { using type = T; }; template<bool B, class T = void> using enable_if_t = typename enable_if<B, T>::type; template<class F, class T> constexpr bool is_convertible_v = __is_convertible(F, T); }
+using uintptr_t = unsigned long long;
+class UObject { public: int x; };
+class FField { public: int y; };
+class FFieldVariant {
+  union { FField* Field; UObject* Object; } Container;
+public:
+  constexpr FFieldVariant() : Container{nullptr} {}
+  FFieldVariant(const FField* InField) { Container.Field = const_cast<FField*>(InField); }
+  template <typename T, std::enable_if_t<std::is_convertible_v<T, const UObject*>, int> = 0>
+  FFieldVariant(T&& InObject) { Container.Object = (UObject*)((uintptr_t)(const UObject*)InObject | 1); }
+  constexpr FFieldVariant(decltype(nullptr)) : FFieldVariant() {}
+  constexpr FFieldVariant(const FFieldVariant& Other) : Container(Other.Container) {}
+  inline operator bool() const { return Container.Object != nullptr; }
+  bool operator==(const FFieldVariant& Other) const { return Container.Field == Other.Container.Field; }
+  bool operator!=(const FFieldVariant& Other) const { return Container.Field != Other.Container.Field; }
 };
-FV get(FF* f) { return FV(f); }
-int run() { FF f{}; return (get(&f) == nullptr) + (get(nullptr) == nullptr) * 2; }
+FFieldVariant get(int k) { static FField f; return k ? FFieldVariant(&f) : FFieldVariant(); }
+int run() { return (get(0) == nullptr) + (get(1) == nullptr) * 2 + (get(1) != nullptr) * 4; }

@@ -1,0 +1,27 @@
+// With RTTI on (/GR predefines _CPPRTTI), each table of virtual functions has its
+// CompleteObjectLocator before it, and the table's name is an alias of the place after it; the
+// locators name the TypeDescriptor and ClassHierarchyDescriptor of the class, with a
+// BaseClassDescriptor for each base: several bases, a virtual one met twice, a private one, a
+// table in a virtual base with a vtordisp, a class template's instance and a class in a
+// namespace (OpenExrWrapper.cpp is built with RTTI).
+#define _CPPRTTI 1
+namespace N {
+struct A { virtual ~A() {} virtual int f() { return 1; } int a = 1; };
+}
+struct B : virtual N::A { int b = 2; virtual int g() { return 20; } };
+struct C : virtual N::A { int c = 3; C() {} int f() override { return 3; } };
+struct D : B, C { int d = 4; int f() override { return 4; } virtual int h() { return 400; } };
+struct E : private N::A { int e = 5; virtual int k() { return 5000; } };
+template <class T> struct T1 : N::A { T v{}; int f() override { return 6; } };
+int run() {
+  D d;
+  B b;
+  C c;
+  E e;
+  T1<int> t;
+  N::A* as[] = {&d, &b, &c, &t};
+  int sum = 0;
+  for (N::A* p : as) sum = sum * 10 + p->f();
+  B* pb = &d;
+  return sum + pb->g() + d.h() + e.k();
+}

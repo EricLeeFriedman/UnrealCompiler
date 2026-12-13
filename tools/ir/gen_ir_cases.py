@@ -63,6 +63,7 @@ HOST_DIFFERENCES = {
     "a_try_in_a_handler_and_a_try_in_a_try_block": "catching needs the Windows runtime",
     "structured_exceptions_caught_by_filters": "structured exceptions need the Windows runtime",
     "a_filter_that_names_variables_of_its_function": "structured exceptions need the Windows runtime",
+    "dynamic_cast_down_and_across_with_type_information": "dynamic_cast needs the Windows runtime",
 }
 # And with a clang other than the pinned 20 (Ubuntu's 18, say), these too.
 OTHER_CLANG_DIFFERENCES = {

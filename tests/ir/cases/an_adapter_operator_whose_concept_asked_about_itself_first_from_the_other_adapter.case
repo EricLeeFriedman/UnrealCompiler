@@ -1,0 +1,21 @@
+// Core's two adapters between FArchive and structured archive slots: each is enabled only if
+// the other does not apply, and each asks TModels_V about the operator it is itself one of. The
+// deduction that fails while that question is being worked out fails only inside it: "a << v"
+// afterwards finds the adapter (TextHistory.cpp's TTuple serialization).
+namespace std { template <bool B, class T = void> struct enable_if {}; template <class T> struct enable_if<true, T> { using type = T; };
+template <bool B, class T = void> using enable_if_t = typename enable_if<B, T>::type; }
+namespace P {
+template <typename Concept, typename... Ts> static char (&ModelsResolve(decltype(&Concept::template Requires<Ts...>)*))[2];
+template <typename Concept, typename... Ts> static char (&ModelsResolve(...))[1];
+}
+template <typename Concept, typename... Args> constexpr bool TModels_V = sizeof(P::ModelsResolve<Concept, Args...>(0)) == 2;
+template <typename Dest> struct CInsertable { template <typename T> auto Requires(Dest D, T& V) -> decltype(D << V); };
+struct Ar { int n; Ar& operator<<(int& v) { n += v; return *this; } };
+struct Slot { Ar* a; };
+template <typename T, std::enable_if_t<!TModels_V<CInsertable<Ar&>, T> && TModels_V<CInsertable<Slot>, T>, int> = 0>
+Ar& operator<<(Ar& a, T& v) { Slot s = {&a}; s << v; return a; }
+template <typename T, std::enable_if_t<TModels_V<CInsertable<Ar&>, T> && !TModels_V<CInsertable<Slot>, T>, int> = 0>
+void operator<<(Slot s, T& v) { *s.a << v; }
+class Val { public: int x; friend void operator<<(Slot s, Val& v) { s.a->n += 7 * v.x; } };
+void f(Slot s, Val& v) { s << v; }
+int run() { Ar a = {0}; Val v = {1}; int i = 2; Slot s = {&a}; f(s, v); a << v; a << i; s << i; return a.n; }

@@ -1,0 +1,23 @@
+// "if constexpr (!std::is_same<TransformVecF, ESkipOffset>())" in a lambda in a function template
+// (MeshTransforms.cpp): an object of a class made outside any call, and "!" of the bool its
+// conversion function gives.
+namespace std {
+template<class T, T v> struct integral_constant { static constexpr T value = v; constexpr operator T() const noexcept { return v; } };
+template<class A, class B> struct is_same : integral_constant<bool, false> {};
+template<class A> struct is_same<A, A> : integral_constant<bool, true> {};
+}
+namespace L { enum class ESkip { Skip }; }
+template<class F> void each(int n, F f) { for (int i = 0; i < n; ++i) f(i); }
+template<typename P, typename V>
+void apply(int* a, P pos, V vec) {
+  each(3, [a, &pos, &vec](int i) {
+    a[i] = pos(a[i]);
+    if constexpr (!std::is_same<V, L::ESkip>()) { a[i] += vec(i); }
+  });
+}
+int run() {
+  int a[3] = {1, 2, 3};
+  apply(a, [](int x) { return x * 2; }, [](int i) { return i; });
+  apply(a, [](int x) { return x + 1; }, L::ESkip::Skip);
+  return a[0] + a[1] * 10 + a[2] * 100;
+}

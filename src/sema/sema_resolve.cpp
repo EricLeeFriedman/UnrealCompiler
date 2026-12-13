@@ -768,11 +768,12 @@ Named read_name(Reader* r, bool* single_param) {
                     u32 parsed = s->p->tok_ref.data[name_tok];
                     if (cls_inst == 0 && parsed != 0) {
                         member = resolve_decl(s, parsed, 0, name_tok, less != 0);
-                        // (A base's own name, the base an instance: what it names is the
-                        // instance, which the lookup below finds, "Ort::Session::Base".)
+                        resolved = !member.late;
+                        // ("C::TA" of a base's name injected into a template, "Ort::Session::Base"
+                        // of detail::Base<OrtSession>: what it is is the base's instance, which
+                        // the lookup in C finds.)
                         const Decl& pd = s->p->decls.data[parsed];
-                        bool base_name = pd.kind == DeclKind::Class && (pd.flags & kDeclHidden) && pd.target != 0 && member.kind == NamedKind::None;
-                        resolved = !member.late && !base_name;
+                        if (member.kind == NamedKind::None && pd.kind == DeclKind::Class && (pd.flags & kDeclHidden) && pd.target != 0) resolved = false;
                     }
                     if (!resolved) {
                         u32 found = 0;

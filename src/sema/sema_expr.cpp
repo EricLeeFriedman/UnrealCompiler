@@ -4202,6 +4202,98 @@ static QualType overload_of_auto_form(Typer* t, u32 arg, u32 param) {
     return picked;
 }
 
+// How well an argument of `given` fits a parameter of `param`: 0 for the type itself (by
+// reference or by value, with qualifiers added), 1 for a standard conversion between numbers
+// and pointers, 2 for anything else that converts.
+static u32 closure_arg_rank(Sema* s, const Expr& given, QualType param) {
+    const Type pc = canonical_type(s, param);
+    QualType wanted = pc.kind == TypeKind::LValueRef || pc.kind == TypeKind::RValueRef ? canonical(s, pc.a) : canonical(s, param);
+    if ((wanted & ~kQualMask) == (canonical(s, given.type) & ~kQualMask)) return 0;
+    auto scalar = [&](QualType q) {
+        const Type x = canonical_type(s, q);
+        return (x.kind == TypeKind::Builtin && x.builtin != Builtin::Void) || x.kind == TypeKind::Pointer || x.kind == TypeKind::Enum || x.kind == TypeKind::MemberPointer;
+    };
+    return scalar(given.type) && scalar(wanted) ? 1 : 2;
+}
+
+// A call of an object of a class whose bases are lambdas' closures, "template <class... Ts>
+// struct TOverloaded : Ts... { using Ts::operator()...; }": the closure whose call fits the
+// arguments best, each argument ranked as overload resolution ranks it, a lambda with no
+// "auto" parameters before one with them where they fit alike (TypedElementMetaData.cpp).
+// The call is noted for the generator as a call of that closure.
+Expr call_closure_bases(Typer* t, u64 call, u32 callee, u32 argc, u32 depth, const BaseSpec* bases, u32 base_count) {
+    Sema* s = t->s;
+    const Parser* p = s->p;
+    if (argc > kMaxCallArgs) return unknown();
+    Expr args[kMaxCallArgs] = {};
+    u32 at = 0;
+    for (u32 arg = p->nodes.data[callee].next; arg != 0; arg = p->nodes.data[arg].next) {
+        if (p->nodes.data[arg].kind == NodeKind::InitList || !typed_arguments(t, arg, args, &at, depth)) return unknown();
+    }
+    if (at != argc) return unknown();
+    u32 best = ~0u;
+    u32 best_ranks[kMaxCallArgs] = {};
+    bool best_generic = false;
+    bool ambiguous = false;
+    QualType best_function = 0;
+    for (u32 i = 0; i < base_count; ++i) {
+        if (bases[i].decl != 0) continue;
+        QualType closure = bases[i].inst;
+        QualType function = depth < 48 ? body_closure_function(t, closure, args, argc) : 0;
+        if (function == 0) continue;
+        const Type ft = canonical_type(s, function);
+        if (ft.kind != TypeKind::Function || ft.c < argc) continue;
+        u32 ranks[kMaxCallArgs] = {};
+        bool viable = true;
+        for (u32 k = 0; k < argc && viable; ++k) {
+            QualType param = s->type_lists.data[ft.b + k];
+            int converts = expr_converts(s, args[k], param);
+            if (converts < 0) return unknown();
+            viable = converts == 1;
+            if (viable) ranks[k] = closure_arg_rank(s, args[k], param);
+        }
+        if (!viable) continue;
+        const Type cc = canonical_type(s, closure);
+        bool generic = false;
+        for (u32 param = p->nodes.data[cc.a].ref, k = 0; param != 0 && k < p->nodes.data[cc.a].op; param = p->decls.data[param].next, ++k) {
+            QualType declared = expr_decl_type(s, param, cc.d);
+            generic = generic || declared == 0 || (is_unresolved(s, declared) && unresolved_why(s, declared) == Why::Auto);
+        }
+        if (best == ~0u) {
+            best = i;
+            best_generic = generic;
+            best_function = function;
+            for (u32 k = 0; k < argc; ++k) best_ranks[k] = ranks[k];
+            continue;
+        }
+        bool better = false;
+        bool worse = false;
+        for (u32 k = 0; k < argc; ++k) {
+            better = better || ranks[k] < best_ranks[k];
+            worse = worse || ranks[k] > best_ranks[k];
+        }
+        if (!better && !worse) {
+            better = best_generic && !generic;
+            worse = !best_generic && generic;
+        }
+        if (better && !worse) {
+            best = i;
+            best_generic = generic;
+            best_function = function;
+            ambiguous = false;
+            for (u32 k = 0; k < argc; ++k) best_ranks[k] = ranks[k];
+        } else if (better == worse) {
+            ambiguous = true;
+        }
+    }
+    if (best == ~0u || ambiguous) {
+        t->invalid = true;
+        return unknown();
+    }
+    if (call != 0) s->callees.put(call, (u64{0xFFFFFFFDu} << 32) | qt_index(bases[best].inst));
+    return of_declared(s, canonical_type(s, best_function).a, false);
+}
+
 Expr call_object(Typer* t, u64 call, u32 callee, u32 argc, u32 depth, u32 object_node = 0) {
     Sema* s = t->s;
     Expr object = type_expr(t, object_node != 0 ? object_node : callee, depth + 1);
@@ -4297,6 +4389,17 @@ Expr call_object(Typer* t, u64 call, u32 callee, u32 argc, u32 depth, u32 object
         return of_declared(s, *result, false);
     }
     if (c.kind == TypeKind::Record) {
+        u32 closures_def = 0;
+        u32 closures_env = 0;
+        const BaseSpec* closure_bases = nullptr;
+        u32 closure_base_count = 0;
+        Why closures_why = Why::None;
+        bool any_closure = false;
+        if (class_pattern(s, c.a, c.d, &closures_def, &closures_env, &closures_why) &&
+            class_bases(s, closures_def, closures_env, &closure_bases, &closure_base_count, &closures_why)) {
+            for (u32 i = 0; i < closure_base_count; ++i) any_closure = any_closure || closure_bases[i].decl == 0;
+        }
+        if (any_closure) return call_closure_bases(t, call, callee, argc, depth, closure_bases, closure_base_count);
         Expr quick = member_operator(s, Entity{c.a, c.d}, qt_quals(canonical(s, object.type)), kNameOperatorCall, argc, call);
         // (Which function it is may not be told by that, though what it returns is: two that
         // differ in what they take. Then it is chosen below, for whoever generates the call.)
@@ -5687,11 +5790,11 @@ Expr builtin_binary(Sema* s, Tok op, const Expr& a, const Expr& b) {
             } else if (ca.kind == TypeKind::MemberPointer || cb.kind == TypeKind::MemberPointer) {
                 if (op != Tok::EqualEqual && op != Tok::ExclaimEqual) return unknown();
             } else if (!(is_arithmetic(ca) && is_arithmetic(cb))) {
-                // (nullptr and nullptr, or a literal 0; not a bool, "Variant == nullptr" by
-                // FFieldVariant's operator bool, which no built-in operator takes.)
-                bool null_a = ca.kind == TypeKind::Builtin && ca.builtin == Builtin::NullPtr;
-                bool null_b = cb.kind == TypeKind::Builtin && cb.builtin == Builtin::NullPtr;
-                bool nulls = (null_a && (null_b || b.is_null)) || (null_b && a.is_null);
+                // (nullptr with nullptr, or with a null pointer constant, "nullptr == 0"; not with
+                // a bool, "FieldVariant == nullptr" through operator bool.)
+                bool np_a = ca.kind == TypeKind::Builtin && ca.builtin == Builtin::NullPtr;
+                bool np_b = cb.kind == TypeKind::Builtin && cb.builtin == Builtin::NullPtr;
+                bool nulls = ca.kind == TypeKind::Builtin && cb.kind == TypeKind::Builtin && (np_a || np_b) && (np_a || a.is_null) && (np_b || b.is_null);
                 if (!nulls) return unknown();
             }
             return prvalue(type_builtin(s, Builtin::Bool));
@@ -5809,6 +5912,23 @@ Expr operator_expr(Typer* t, Tok op, u32 name, const Expr* operands, u32 count, 
         if (builtin.type == 0) possible = 0;
     } else if (possible == -1 && (to_bool || compares)) {
         builtin = prvalue(type_builtin(s, Builtin::Bool));  // whichever conversion it is
+    }
+    if (!any_class && !any_enum && builtin.type == 0 && t->judging && count == 2 && op != Tok::Plus) {
+        // (Where it is judged whether the expression is well-formed, a number and a pointer
+        // with an operator that takes no such pair, "__s - __i" and "__t == __u" of a long long
+        // and a const char* in std::sized_sentinel_for: it is not.)
+        const Type c0 = canonical_type(s, operands[0].type);
+        const Type c1 = canonical_type(s, operands[1].type);
+        auto number = [&](const Type& c, const Expr& x) {
+            return c.kind == TypeKind::Builtin && (builtin_is_integer(c.builtin) || c.builtin == Builtin::Float || c.builtin == Builtin::Double ||
+                                                   c.builtin == Builtin::LongDouble) &&
+                   (x.category != kPrvalue || !compares);  // (not a null pointer constant)
+        };
+        bool mixed = (c0.kind == TypeKind::Pointer && number(c1, operands[1])) || (c1.kind == TypeKind::Pointer && number(c0, operands[0]));
+        bool no_pair = compares || op == Tok::Star || op == Tok::Slash || op == Tok::Percent || op == Tok::Pipe || op == Tok::Caret ||
+                       op == Tok::LessLess || op == Tok::GreaterGreater || (op == Tok::Amp && count == 2) ||
+                       (op == Tok::Minus && c0.kind != TypeKind::Pointer);
+        if (mixed && no_pair) t->invalid = true;
     }
     if (!any_class && !any_enum) return builtin;
     s->operator_tok = t->op_tok;
@@ -6044,8 +6164,8 @@ Expr unary_expr(Typer* t, const Node& n, u32 depth) {
                     u32 first = p->decls.data[template_key(s, class_tmpl)].target;
                     if (first != 0) class_key = first;
                 }
-                // (Not of a class nested in it, "&TInternalQueue::Priority" in TIoPriorityQueue<T>.)
-                if (class_inst != 0 && class_inst == t->cls_inst && t->cls == parent && t->this_type != 0) {
+                // (Not of a class nested in it, "&In::Priority" in Q<T>, which shares its instance.)
+                if (class_inst != 0 && class_inst == t->cls_inst && t->cls != 0 && tag_key(s, t->cls) == tag_key(s, parent) && t->this_type != 0) {
                     return prvalue(type_member_pointer(s, member_type.type, canonical(s, t->this_type) & ~kQualMask));
                 }
                 return prvalue(type_member_pointer(s, member_type.type, type_record(s, class_key, class_inst)));
@@ -7311,7 +7431,7 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
             return unknown();
         }
         case NodeKind::Noexcept:
-        case NodeKind::Requires:
+        case NodeKind::Requires:  // (a requires-expression, "requires(T& t) { t.fetch_add(p); }")
         case NodeKind::TypeTrait: return prvalue(type_builtin(s, Builtin::Bool));
         case NodeKind::Throw:
         case NodeKind::Delete: return prvalue(type_builtin(s, Builtin::Void));
@@ -7451,9 +7571,13 @@ void typer_begin(Sema* s, Typer* t, u32 function) {
         for (u32 m = p->decls.data[scope.owner].first_child; m != 0 && !in_class; m = p->decls.data[m].next) in_class = m == function;
         u32 own_params = 0;
         for (u32 c = d.first_child; c != 0; c = p->decls.data[c].next) own_params += p->decls.data[c].kind == DeclKind::Param;
+        // (A member template's function is not a function that is not a template: "template <class
+        // A> FBucket& FTable::FindOrCreateBucket(uint32, A&&)" beside a static one of two
+        // parameters, ParkingLot's.)
+        bool own_template = d.parent != 0 && p->decls.data[d.parent].kind == DeclKind::FunctionTemplate;
         for (u32 m = p->decls.data[scope.owner].first_child; m != 0 && !is_static && !in_class; m = p->decls.data[m].next) {
             const Decl& md = p->decls.data[m];
-            if (md.kind != DeclKind::Function || md.name != d.name || m == function) continue;
+            if (md.kind != DeclKind::Function || md.name != d.name || m == function || own_template) continue;
             const DeclSyntax* mx = syntax_or_null(s, m);
             // A static function of that name that takes as many: which one is defined here is
             // not matched up further.
@@ -7826,24 +7950,6 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
                     u32 both = qt_quals(canonical(s, lc.a)) | qt_quals(canonical(s, rc.a));
                     if (plain && expr_converts(s, left, type_pointer(s, ra | both)) == 0 && expr_converts(s, right, type_pointer(s, la | both)) == 0) return 0;
                 }
-            }
-            if (e.type == 0 && n.kind == NodeKind::Binary && left.type != 0) {
-                // "t == u" of a number and a pointer, the number no literal 0: no operator takes
-                // them (std::sentinel_for<long long, const char*>, which string_view's
-                // "(It, Sentinel)" constructor asks).
-                Tok op = static_cast<Tok>(n.op);
-                bool compares = op == Tok::EqualEqual || op == Tok::ExclaimEqual || op == Tok::Less || op == Tok::Greater ||
-                                op == Tok::LessEqual || op == Tok::GreaterEqual || op == Tok::Spaceship;
-                u32 right_node = p->nodes.data[n.first].next;
-                Expr right = compares ? type_expr(t, right_node, 0) : Expr{};
-                Type lc = right.type != 0 ? canonical_type(s, left.type) : Type{};
-                Type rc = right.type != 0 ? canonical_type(s, right.type) : Type{};
-                if (lc.kind == TypeKind::LValueRef || lc.kind == TypeKind::RValueRef) lc = canonical_type(s, lc.a);
-                if (rc.kind == TypeKind::LValueRef || rc.kind == TypeKind::RValueRef) rc = canonical_type(s, rc.a);
-                auto number = [&](const Type& x, u32 at) {
-                    return x.kind == TypeKind::Builtin && x.builtin > Builtin::Void && x.builtin != Builtin::NullPtr && p->nodes.data[at].kind != NodeKind::Number;
-                };
-                if ((lc.kind == TypeKind::Pointer && number(rc, right_node)) || (rc.kind == TypeKind::Pointer && number(lc, n.first))) return 0;
             }
             if (e.type == 0 && n.kind == NodeKind::Unary && left.type != 0) {
                 // "*x" of a number and "-x" or "~x" of a pointer: no operator takes them.
@@ -12028,6 +12134,13 @@ bool body_callee(Typer* t, u32 node, u32* decl, u32* inst) {
     *decl = static_cast<u32>(*chosen);
     *inst = static_cast<u32>(*chosen >> 32);
     return true;
+}
+
+QualType body_called_closure(Typer* t, u32 node) {
+    if (type_expr(t, node, 0).type == 0) return 0;
+    const u64* chosen = t->s->callees.find(node_key(t, node));
+    if (chosen == nullptr || (*chosen >> 32) != 0xFFFFFFFDu) return 0;
+    return QualType{static_cast<u32>(*chosen) << 3};
 }
 
 bool body_operator_reversed(Typer* t, u32 node) {

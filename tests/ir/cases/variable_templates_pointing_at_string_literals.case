@@ -1,0 +1,5 @@
+// Pointers to string literals in a variable template and a static member, which constants now
+// read as addresses into the literals: never written as null.
+template<class T> const char* Name = "abc";
+struct S { static constexpr const char* P = "xyz"; };
+int run() { return Name<int>[1] + S::P[2]; }

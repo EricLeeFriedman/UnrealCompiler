@@ -15880,6 +15880,17 @@ Val closure_call(Emit* e, u32 node, u32 object_node, const TArg* explicit_types,
     // (The closure first: a lambda called where it is written is made, and generated, here.)
     Val object = expr(e, object_node != 0 ? object_node : n.first);
     if (e->why != nullptr) return Val{};
+    if (object_node != 0 && canonical_type(s, object.type).kind == TypeKind::Pointer) {
+        // ("p->operator()(args)": the closure p points to.)
+        QualType pointee = canonical_type(s, object.type).a;
+        Val pointer = object.is_lvalue ? load(e, object) : object;
+        if (e->why != nullptr) return Val{};
+        object = Val{};
+        object.text = pointer.text;
+        object.type = pointee;
+        object.scalar = scalar_of(s, pointee);
+        object.is_lvalue = true;
+    }
     const Type c = canonical_type(s, object.type);
     if (c.kind != TypeKind::Closure || !object.is_lvalue) return fail(e, "a call of something that is not a closure");
     const LambdaInfo* info = nullptr;

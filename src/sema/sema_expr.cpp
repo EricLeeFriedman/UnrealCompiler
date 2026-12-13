@@ -3641,6 +3641,11 @@ Expr call_object(Typer* t, u64 call, u32 callee, u32 argc, u32 depth, u32 object
     Expr object = type_expr(t, object_node != 0 ? object_node : callee, depth + 1);
     if (object.type == 0) return unknown();
     Type c = canonical_type(s, object.type);
+    if (object_node != 0 && c.kind == TypeKind::Pointer && canonical_type(s, c.a).kind == TypeKind::Closure) {
+        // ("p->operator()(args)": the closure p points to.)
+        object = lvalue(c.a);
+        c = canonical_type(s, object.type);
+    }
     if (c.kind == TypeKind::Closure) {
         // A lambda's object: what its body returns, if it takes that many arguments. The
         // result was worked out where the lambda is written.
@@ -4622,10 +4627,16 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
             s->callees.put(node_key(t, node), u64{0xFFFFFFFCu} << 32);  // a destructor by its name
             return prvalue(type_builtin(s, Builtin::Void));
         }
-        if (operator_name_at(s, target->tok) == kNameOperatorCall && target->op == static_cast<u16>(Tok::Period) && target->first != 0) {
+        if (operator_name_at(s, target->tok) == kNameOperatorCall && (target->op == static_cast<u16>(Tok::Period) || target->op == static_cast<u16>(Tok::Arrow)) &&
+            target->first != 0) {
             // "f.operator()(args)" and "f.operator()<T>(args)" of a lambda's closure: a call of
-            // it, with the template arguments written for its own template parameters.
+            // it, with the template arguments written for its own template parameters. (Or
+            // "p->operator()()" of a pointer to one.)
             Expr closure = type_expr(t, target->first, depth + 1);
+            if (closure.type != 0 && target->op == static_cast<u16>(Tok::Arrow)) {
+                const Type pt = canonical_type(s, closure.type);
+                closure.type = pt.kind == TypeKind::Pointer ? pt.a : 0;
+            }
             if (closure.type != 0 && canonical_type(s, closure.type).kind == TypeKind::Closure) {
                 TArg written_types[4] = {};
                 u32 written_count = 0;
@@ -10365,8 +10376,15 @@ bool body_closure_member_call(Typer* t, u32 call, u32* object_node, TArg* explic
     const Node& n = p->nodes.data[call];
     if (n.kind != NodeKind::Call || n.first == 0) return false;
     const Node& member = p->nodes.data[n.first];
-    if (member.kind != NodeKind::Member || member.first == 0 || member.op != static_cast<u16>(Tok::Period) || operator_name_at(s, member.tok) != kNameOperatorCall) return false;
+    bool arrow = member.op == static_cast<u16>(Tok::Arrow);
+    if (member.kind != NodeKind::Member || member.first == 0 || (member.op != static_cast<u16>(Tok::Period) && !arrow) || operator_name_at(s, member.tok) != kNameOperatorCall) {
+        return false;
+    }
     Expr closure = body_expr(t, member.first);
+    if (arrow && closure.type != 0) {
+        const Type pt = canonical_type(s, closure.type);
+        closure.type = pt.kind == TypeKind::Pointer ? pt.a : 0;
+    }
     if (closure.type == 0 || canonical_type(s, closure.type).kind != TypeKind::Closure) return false;
     if (!lambda_explicit_args(t, member, explicit_types, explicit_count)) return false;
     *object_node = member.first;

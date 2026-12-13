@@ -1,0 +1,16 @@
+struct V { double x, y, z; };
+struct Prm { int f; };
+static auto Weight(const Prm& P, float k)
+{
+    V t = {1, 2, 3};
+    return [k, t, &P](int A) { return (float)t.y * k + P.f + A; };
+}
+auto One() { int a = 5; return [a](int x) { return a + x; }; }
+inline auto Two() { return [](int x) { return x * 2; }; }
+template <class F> int Use(F f) { return (int)f(3); }
+int run() {
+    Prm p = {7};
+    auto w = Weight(p, 2.0f);
+    int r = (int)w(1) + One()(2) * 100 + Use(Two()) * 1000 + Use(Weight(p, 1.0f)) * 10000;
+    return r;
+}

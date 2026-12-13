@@ -1,0 +1,22 @@
+// A lambda's class is associated with the namespace around it: a call that depends on lambdas
+// written in Q finds an overload of Q declared after the template that calls it (Chaos' LanczosCG
+// calling the LanczosCG<T> declared further down with its own lambdas).
+template<class T> struct Arr { T* d; int n; };
+namespace Q {
+inline int g = 0;
+template <typename Func, class T>
+void L(Func a, Arr<T>& x, const Arr<T>& y, const int m, const T res = 1e-4, bool chk = false, int mp = 1000)
+{
+    auto b = [](const Arr<T>& p) { return 0; };
+    auto c = [mp](Arr<T>& p) {};
+    L<T>(a, b, c, c, c, x, y, m, res, chk);
+}
+template <typename T, typename TV, typename F1, typename F2, typename F3, typename F4, typename F5>
+void L(F1 a, F2 b, F3 c, F4 e, F5 f, Arr<TV>& x, const Arr<TV>& y, const int m, const T res = T(1e-4), bool chk = false) { a(x); b(x); f(x); g = m * 10 + (chk ? 1 : 2); }
+}
+int run() {
+    float v[2] = {1, 2};
+    Arr<float> x{v, 2};
+    Q::L([](Arr<float>& a) { a.d[0] = 5; }, x, x, 3, 1e-4f, false);
+    return Q::g * 10 + static_cast<int>(v[0]);
+}

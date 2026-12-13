@@ -1,0 +1,23 @@
+// "&Derived::Get" where Derived has "using Base::Get;" and Base has one Get: a pointer to Base's member,
+// converted to one of Derived where a parameter takes that.
+struct Base {
+  int V;
+protected:
+  int Get() { return V + 1; }
+};
+struct Derived : Base {
+  using Base::Get;
+  int W;
+};
+template <class U> struct Holder { U* P; };
+template <class U> struct Ptrs { using TMethod = int (U::*)(); };
+struct W {
+  template <class U> static int Call(Holder<U> H, typename Ptrs<U>::TMethod F) { return (H.P->*F)(); }
+};
+int run() {
+  Derived D;
+  D.V = 4;
+  D.W = 0;
+  Holder<Derived> H = {&D};
+  return W::Call(H, &Derived::Get);
+}

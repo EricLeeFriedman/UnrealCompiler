@@ -247,6 +247,7 @@ void parser_begin(Parser* p, Pp* pp) {
     p->deferred.init(&p->arena);
     p->heads.init(&p->arena);
     p->split_log.init(&p->arena);
+    p->closer_log.init(&p->arena);
     p->diags.init(&p->arena);
     p->guesses.init(&p->arena);
     p->tok_ref.data = push_array_zero<u32>(&p->tok_arena, p->toks.count);
@@ -324,7 +325,7 @@ bool expect(Parser* p, Tok kind, const char* message) {
 Mark look_begin(Parser* p) {
     ++p->tentative;
     ++p->stats.tentative_parses;
-    return Mark{p->pos, p->split_log.count, p->scope, p->scopes.count, p->links.count, p->no_greater, p->head_first, p->head_count};
+    return Mark{p->pos, p->split_log.count, p->closer_log.count, p->scope, p->scopes.count, p->links.count, p->no_greater, p->head_first, p->head_count};
 }
 
 static void restore_state(Parser* p, const Mark& mark) {
@@ -346,12 +347,18 @@ void look_end(Parser* p, const Mark& mark) {
         t->loc -= 1;
         t->length += 1;
     }
+    // (A template argument list that was read only while looking, "a.Max < b || c > d" tried as
+    // "Max<b || c>": semantic analysis is not to find it.)
+    while (p->closer_log.count > mark.closers) p->closers.remove(p->closer_log.pop());
     p->pos = mark.pos;
     restore_state(p, mark);
 }
 
 void look_keep(Parser* p, const Mark& mark) {
-    if (p->tentative == 1) p->split_log.truncate(mark.splits);
+    if (p->tentative == 1) {
+        p->split_log.truncate(mark.splits);
+        p->closer_log.truncate(mark.closers);
+    }
     restore_state(p, mark);
 }
 

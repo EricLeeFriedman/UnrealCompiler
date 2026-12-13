@@ -48,6 +48,7 @@ bool expect(Parser* p, Tok kind, const char* message);
 struct Mark {
     u32 pos;
     u32 splits;
+    u32 closers;
     u32 scope;
     u32 scope_count;
     u32 link_count;

@@ -111,6 +111,13 @@ bool has_keyword(Sema* s, u32 decl, Kw kw) {
             tok = after - 1;
             continue;
         }
+        // (And past "[[deprecated("...")]]": "UE_DEPRECATED(5.5, "...") explicit TSoftObjectPtr(const FString&)".)
+        if (kind == Tok::LSquare && tok + 1 < sx->spec_end && tok_is(s, tok + 1, Tok::LSquare)) {
+            u32 after = skip_group(s, tok, sx->spec_end);
+            if (after <= tok) return false;
+            tok = after - 1;
+            continue;
+        }
         if (kind == Tok::Less || kind == Tok::LParen) return false;
         if (kw_at(s, tok) == kw) return true;
     }
@@ -979,7 +986,7 @@ static bool list_may_make(Sema* s, QualType target, u32 n, bool lists) {
 // "{{TEXT("Name"), Value}}": by a constructor that takes one argument made from the inner list.
 // Not its copy or move constructor, [over.best.ics]/4, nor one taking a number, a pointer or an
 // enum, which several initializers never make. False only where every constructor was seen.
-static bool list_in_list_may_make(Sema* s, QualType target, u32 inner) {
+static bool list_in_list_may_make(Sema* s, QualType target, u32 inner, QualType inner_first) {
     const Parser* p = s->p;
     const Type c = canonical_type(s, target);
     if (c.kind != TypeKind::Record || plain_aggregate(s, target)) return true;
@@ -999,6 +1006,8 @@ static bool list_in_list_may_make(Sema* s, QualType target, u32 inner) {
         u32 fn = d.kind == DeclKind::FunctionTemplate ? d.target : d.kind == DeclKind::Function ? x : 0;
         if (fn == 0) return true;
         if (d.kind == DeclKind::Function && (d.flags & kDeclTemplated)) continue;  // a template's own function, looked at with it
+        // (Nor an explicit one, as list_may_make has it: "explicit TArray(ElementAllocatorType&&)".)
+        if (explicit_token(s, fn) != 0 && !explicit_is_conditional(s, fn)) continue;
         u32 count = 0;
         bool pack = false;
         u32 needed = required_params(s, fn, &count, &pack);
@@ -1030,7 +1039,17 @@ static bool list_in_list_may_make(Sema* s, QualType target, u32 inner) {
             const Type ht = type_of(s, held);
             u32 of = ht.d != 0 ? s->insts.data[ht.d].tmpl : 0;
             Str name = of != 0 && p->decls.data[of].name != 0 && p->decls.data[of].name < kNameSpecial ? ident_text(s, p->decls.data[of].name) : Str{};
-            if (name.len == 16 && std::memcmp(name.data, "initializer_list", 16) == 0) return true;
+            if (name.len == 16 && std::memcmp(name.data, "initializer_list", 16) == 0) {
+                // (It is given the inner list itself, whose first initializer must make an element:
+                // not "TArray<int64>" from "{{DomainID, Keys}}", whose DomainID is no number.)
+                const TArg element = ht.d != 0 && s->insts.data[ht.d].arg_count == 1 ? s->targs.data[s->insts.data[ht.d].first_arg] : TArg{};
+                if (inner_first != 0 && element.kind == ArgKind::Type && element.type != 0 && !is_unresolved(s, element.type)) {
+                    TypeKind element_kind = canonical_type(s, element.type).kind;
+                    bool scalar = element_kind == TypeKind::Builtin || element_kind == TypeKind::Pointer || element_kind == TypeKind::Enum;
+                    if (scalar && convert(s, expr_of_declared(s, inner_first, false), element.type, true, false, 0).rank == Rank::None) continue;
+                }
+                return true;
+            }
             if (!list_may_make(s, held, inner, false)) continue;
         }
         return true;
@@ -1062,6 +1081,17 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
         // "{}", it is a zero: no conversion at all, [over.ics.list]. "LockWrite({})" given a
         // pointer or a TArrayView.)
         TypeKind target_kind = type_of(s, target).kind;
+        if (arg.designated != 0) {
+            // "{.X = 1}" makes only an object of a class that has a member X, [dcl.init.aggr]/3.1:
+            // no number or pointer, and no class without one.
+            if (target_kind != TypeKind::Record) return conv_of(target_kind == TypeKind::Array ? Rank::Unknown : Rank::None);
+            const Type rc = type_of(s, target);
+            u32 member = 0;
+            u32 member_inst = 0;
+            Why why = Why::None;
+            Found found = lookup_in_class(s, rc.a, rc.d, arg.designated, &member, &member_inst, &why, 0);
+            if (found == Found::No || (found == Found::Yes && s->p->decls.data[member].kind != DeclKind::Field)) return conv_of(Rank::None);
+        }
         if (arg.list_count == 0 && (target_kind == TypeKind::Builtin || target_kind == TypeKind::Pointer || target_kind == TypeKind::MemberPointer || target_kind == TypeKind::Enum)) {
             Conv c = conv_of(Rank::Exact);
             c.is_ref = is_ref;
@@ -1205,7 +1235,7 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
             OverloadResult made = constructors_in(s, target & ~kQualMask, elems, arg.list_count, true, true, true, false);
             if (made.kind == Overload::None) return conv_of(Rank::None);
         }
-        if (!to_list && arg.list_count == 1 && arg.list_nested >= 3 && arg.list_nested < 255 && !list_in_list_may_make(s, target, arg.list_nested - 1u)) return conv_of(Rank::None);
+        if (!to_list && arg.list_count == 1 && arg.list_nested >= 3 && arg.list_nested < 255 && !list_in_list_may_make(s, target, arg.list_nested - 1u, arg.list_inner_first)) return conv_of(Rank::None);
         if (!to_list && arg.list_count > 1 && arg.type != 0 && !is_unresolved(s, arg.type) && canonical_type(s, arg.type).builtin != Builtin::Void) {
             // (Several initializers of one class, for a class that is made of them only by a
             // std::initializer_list<E> constructor: not, where they do not convert to E,
@@ -2090,7 +2120,17 @@ void associate_type(Sema* s, Associated* a, QualType type, u32 depth) {
             break;
         }
         case TypeKind::Builtin: break;
-        case TypeKind::Closure: break;  // its function's namespace, strictly: not looked in
+        case TypeKind::Closure: {
+            // The innermost namespace around the lambda's class: the function or variable it is
+            // written in tells where that is. (One whose place is not known adds none.)
+            const u64* fn = s->lambda_functions.find(c.a);
+            u32 written_in = fn != nullptr ? static_cast<u32>(*fn & 0xFFFFFFFFu) : 0;
+            if (written_in == 0) break;
+            u32 sc = p->decls.data[written_in].scope;
+            while (sc > 1 && p->scopes.data[sc].kind != ScopeKind::Namespace) sc = p->scopes.data[sc].parent;
+            if (sc != 0) linked_scopes(p, sc, a->scopes, &a->scope_count, 64);
+            break;
+        }
         default: a->unknown = true; break;
     }
 }
@@ -2287,6 +2327,71 @@ bool function_ends_in_pack(Sema* s, u32 tmpl) {
     return false;
 }
 
+// The parameters of a function template's function, up to `cap`: how many.
+static u32 template_params_of(Sema* s, u32 tmpl, u32* out, u32 cap) {
+    const Parser* p = s->p;
+    u32 fn = p->decls.data[tmpl].kind == DeclKind::FunctionTemplate ? p->decls.data[tmpl].target : tmpl;
+    u32 count = 0;
+    for (u32 c = fn != 0 ? p->decls.data[fn].first_child : 0; c != 0; c = p->decls.data[c].next) {
+        if (p->decls.data[c].kind != DeclKind::Param) continue;
+        if (count == cap) return cap + 1;
+        out[count++] = c;
+    }
+    return count;
+}
+
+// Whether two parameters are written alike, their names aside.
+static bool params_written_alike(Sema* s, u32 x, u32 y) {
+    const DeclSyntax* sx = syntax_or_null(s, x);
+    const DeclSyntax* sy = syntax_or_null(s, y);
+    if (sx == nullptr || sy == nullptr || (s->p->decls.data[x].flags & kDeclPack) || (s->p->decls.data[y].flags & kDeclPack)) return false;
+    u32 tx[64] = {};
+    u32 ty[64] = {};
+    u32 nx = 0;
+    u32 ny = 0;
+    auto list = [&](const DeclSyntax* sd, u32 name_tok, u32* out, u32* n) {
+        for (u32 t = sd->spec_first; t < sd->spec_end && *n < 64; ++t) out[(*n)++] = t;
+        for (u32 t = sd->decl_first; t < sd->decl_end && *n < 64; ++t) {
+            if (t != name_tok) out[(*n)++] = t;
+        }
+        return *n < 64;
+    };
+    if (!list(sx, s->p->decls.data[x].name != 0 ? s->p->decls.data[x].tok : 0, tx, &nx) || !list(sy, s->p->decls.data[y].name != 0 ? s->p->decls.data[y].tok : 0, ty, &ny) || nx != ny || nx == 0) {
+        return false;
+    }
+    for (u32 i = 0; i < nx; ++i) {
+        const PpToken& a = tok_at(s, tx[i]);
+        const PpToken& b = tok_at(s, ty[i]);
+        if (a.kind != b.kind) return false;
+        if (a.kind == Tok::Identifier && a.ident != b.ident) return false;
+        if (a.kind != Tok::Identifier && is_ident(a) != is_ident(b)) return false;
+        if (a.kind == Tok::Number) return false;  // (a value written in the type: not compared)
+    }
+    return true;
+}
+
+// A member template of a class template's instance and a friend template defined in that class,
+// one taken with the operands swapped ("o == a" read as "a == o") and the other as written:
+// whether the friend's parameters are the member's, written alike, with the class itself after
+// them as the object ("friend bool operator==(Arr<T, A>&, const Obs&)" beside
+// "bool operator==(Arr<T, A>&) const"). Then neither is more specialized than the other
+// ([temp.func.order]/3), and the one as written is the better ([over.match.best]/2.8).
+static bool member_mirrors_friend(Sema* s, const Candidate& member, const Candidate& other) {
+    if (member.reversed == other.reversed || !member.has_object || other.has_object || !member.tmpl_of_instance || !other.tmpl_of_instance) return false;
+    if (member.tmpl_owner == 0 || member.tmpl_owner != other.tmpl_owner) return false;
+    u32 mp[2] = {};
+    u32 fp[3] = {};
+    if (template_params_of(s, member.tmpl, mp, 1) != 1 || template_params_of(s, other.tmpl, fp, 2) != 2) return false;
+    // (Swapped, the one or the other, the member's object is the friend's second operand.)
+    if (!params_written_alike(s, mp[0], fp[0])) return false;
+    QualType object = decl_type(s, fp[1], member.tmpl_owner);
+    if (object == 0 || is_unresolved(s, object)) return false;
+    const Type rt = canonical_type(s, object);
+    if (rt.kind != TypeKind::LValueRef || !(qt_quals(canonical(s, rt.a)) & kQualConst)) return false;
+    const Type cls = canonical_type(s, rt.a);
+    return cls.kind == TypeKind::Record && cls.d == member.tmpl_owner;
+}
+
 int compare_candidates(Sema* s, const Candidate& a, const Candidate& b) {
     // One function, as written and with its operands swapped ("a == b" by a base's member
     // operator==, where each operand becomes the base once as the object and once as the
@@ -2324,6 +2429,7 @@ int compare_candidates(Sema* s, const Candidate& a, const Candidate& b) {
             if (order != 0) return order;
             return a.reversed ? 1 : -1;
         }
+        if (member_mirrors_friend(s, a, b) || member_mirrors_friend(s, b, a)) return a.reversed ? 1 : -1;
         // Members of two classes, one as written and one swapped ("a == b" by A's
         // "template <class O> operator==(const O&)" and by B's): with the object as a first
         // parameter of its class, neither's parameters are deduced from the other's (the class
@@ -2561,6 +2667,45 @@ void through_using(Sema* s, u32* decl, u32* inst) {
         *decl = found;
         *inst = found_inst;
     }
+}
+
+bool using_base_function(Sema* s, u32* decl, u32* inst) {
+    const Parser* p = s->p;
+    const Decl& u = p->decls.data[*decl];
+    if (u.kind != DeclKind::UsingDecl || p->scopes.data[u.scope].kind != ScopeKind::Class || p->scopes.data[u.scope].owner == 0) return true;
+    const BaseSpec* bases = nullptr;
+    u32 count = 0;
+    Why why = Why::None;
+    if (!class_bases(s, p->scopes.data[u.scope].owner, *inst, &bases, &count, &why)) return false;
+    u32 found = 0;
+    u32 found_inst = 0;
+    Found in_base = Found::No;
+    for (u32 i = 0; i < count && in_base == Found::No; ++i) in_base = lookup_in_class(s, bases[i].decl, bases[i].inst, u.name, &found, &found_inst, &why, 0);
+    if (in_base != Found::Yes || p->decls.data[found].kind != DeclKind::Function) return false;
+    *decl = found;
+    *inst = found_inst;
+    return true;
+}
+
+bool using_member_function(Sema* s, u32* decl, u32* inst) {
+    const Parser* p = s->p;
+    if (p->decls.data[*decl].kind != DeclKind::UsingDecl) return true;
+    u32 found = *decl;
+    u32 found_inst = *inst;
+    if (!using_base_function(s, &found, &found_inst)) return false;
+    // (One function of that name in the base: of several, which is meant is not chosen here.)
+    const Decl& fd = p->decls.data[found];
+    if (fd.kind != DeclKind::Function) return false;
+    const u32* latest = p->names.find((u64{fd.scope} << 32) | fd.name);
+    u32 same_name = 0;
+    for (u32 x = latest != nullptr ? *latest : 0, steps = 0; x != 0 && steps < 64; x = p->decls.data[x].prev_named, ++steps) {
+        DeclKind kind = p->decls.data[x].kind;
+        if (p->decls.data[x].scope == fd.scope && (kind == DeclKind::Function || kind == DeclKind::FunctionTemplate)) ++same_name;
+    }
+    if (same_name != 1) return false;
+    *decl = found;
+    *inst = found_inst;
+    return true;
 }
 
 const char* overload_why_name(u8 why) {

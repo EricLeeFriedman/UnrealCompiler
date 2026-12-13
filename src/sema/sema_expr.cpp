@@ -5083,13 +5083,23 @@ Expr unary_expr(Typer* t, const Node& n, u32 depth) {
             if (t->judging) t->invalid = true;
             return unknown();
         }
-        // (One with "auto" parameters converts to a pointer to whichever function the pointer's
-        // type picks: not followed.)
+        // One that is a template, with "auto" parameters or "[]<class T>", converts only to a
+        // pointer whose type picks the function: "+" gives none, so it is not valid ("+" of the
+        // template's conversion deduces nothing).
         const Node ln = p->nodes.data[c.a];
+        u32 written_less = skip_group(s, ln.tok, p->toks.count);
+        bool generic = written_less < p->toks.count && tok_is(s, written_less, Tok::Less);
         u32 count = 0;
-        for (u32 param = ln.ref; param != 0 && count < ln.op; param = p->decls.data[param].next, ++count) {
+        for (u32 param = ln.ref; param != 0 && count < ln.op && !generic; param = p->decls.data[param].next, ++count) {
             QualType declared = expr_decl_type(s, param, c.d);
-            if (declared == 0 || is_unresolved(s, declared)) return unknown();
+            if (declared != 0 && !is_unresolved(s, declared)) continue;
+            const DeclSyntax* sx = syntax_or_null(s, param);
+            for (u32 tok = sx != nullptr ? sx->spec_first : 0; sx != nullptr && tok < sx->spec_end && !generic; ++tok) generic = kw_at(s, tok) == Kw::auto_;
+            if (!generic) return unknown();
+        }
+        if (generic) {
+            if (t->judging) t->invalid = true;
+            return unknown();
         }
         Expr none[kMaxCallArgs] = {};
         QualType function = body_closure_function(t, e.type, none, ln.op);

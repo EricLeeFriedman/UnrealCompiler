@@ -4648,6 +4648,13 @@ static bool static_member_named(Emit* e, u32 node, u32* decl, u32* inst) {
     return (object == NodeKind::Name || object == NodeKind::This) && body_member(&e->typer, node, decl, inst);
 }
 
+// Whether the name at `node` is of type `referred` (const aside), so that a reference to that
+// type is bound to what it names and not to a temporary made from it.
+static bool names_referred_type(Emit* e, u32 node, QualType referred) {
+    Expr typed = body_expr(&e->typer, node);
+    return typed.type != 0 && !is_unresolved(e->s, typed.type) && (canonical(e->s, typed.type) & ~kQualMask) == (canonical(e->s, referred) & ~kQualMask);
+}
+
 Val declared_expr(Emit* e, u32 node, u32 decl) {
     Sema* s = e->s;
     const Parser* p = s->p;
@@ -5134,6 +5141,23 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
             Value value = {};
             Why why = Why::None;
             Scalar sc = scalar_of(s, declared);
+            if (node == e->place_of && in_class && d.init != 0 && sc.kind != kNone && has_specifier(s, decl, Kw::constexpr_) && !decl_is_dependent(s, decl)) {
+                // "&C::Max", or a reference bound to it, "Index(InvalidIndex)" for a "const int32&"
+                // member: the variable itself, not its value (a constexpr static member is
+                // inline: each object file that uses it defines it).
+                if (!made_at_start(e, decl, 0, declared)) return fail(e, "a constant that is not made when the program starts");
+                Str global = mangled(e, decl, 0);
+                if (global.len == 0) return fail(e, "a variable with no mangled name yet");
+                char* global_text = static_cast<char*>(arena_push(e->scratch, global.len + 3, 1));
+                global_text[0] = '@';
+                global_text[1] = '"';
+                std::memcpy(global_text + 2, global.data, global.len);
+                global_text[global.len + 2] = '"';
+                v.text = Str{global_text, global.len + 3};
+                v.type = declared;
+                v.scalar = sc;
+                return v;
+            }
             if (sc.kind != kNone && eval_node(s, node, e->typer.env, &value, &why) && value.object == 0) return constant(e, typed.type, value.bits);
             // (A static member named through an object the evaluator does not follow, "Shader->ThreadGroupSizeX"
             // by an operator->: the member's own value. The object is still computed, by the caller.)
@@ -10198,11 +10222,12 @@ void bind_member(Emit* e, QualType field_type, u32 init, Str address) {
             return;
         }
     }
-    // (A name is wanted as its object, "Index(InvalidIndex)" of a constant static member.)
+    // (A name is wanted as its object, "Index(InvalidIndex)" of a constant static member, when
+    // it is of the type the reference refers to.)
     u32 named = init;
     while (p->nodes.data[named].kind == NodeKind::Paren && p->nodes.data[named].first != 0) named = p->nodes.data[named].first;
     u32 outer_place = e->place_of;
-    e->place_of = p->nodes.data[named].kind == NodeKind::Name ? named : 0;
+    e->place_of = p->nodes.data[named].kind == NodeKind::Name && names_referred_type(e, named, canonical_type(s, field_type).a) ? named : 0;
     Val object = expr(e, init);
     e->place_of = outer_place;
     if (e->why != nullptr) return;
@@ -13303,7 +13328,14 @@ void declare_local(Emit* e, u32 decl, bool made_now = false) {
                 return;
             }
         }
+        // (A name of the type referred to: the object it names, a constant's too,
+        // "const double& Scale = Limits::Scale;".)
+        u32 outer_place = e->place_of;
+        u32 named_place = init;
+        while (p->nodes.data[named_place].kind == NodeKind::Paren && p->nodes.data[named_place].first != 0) named_place = p->nodes.data[named_place].first;
+        e->place_of = p->nodes.data[named_place].kind == NodeKind::Name && names_referred_type(e, named_place, canonical_type(s, type).a) ? named_place : 0;
         Val object = with_address(e, expr(e, init));
+        e->place_of = outer_place;
         if (e->why != nullptr) return;
         bool number_held = false;
         if (!object.is_lvalue && object.scalar.kind != kNone && object.scalar.kind != kVoid && object.scalar.kind != kVector) {

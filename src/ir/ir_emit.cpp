@@ -15724,7 +15724,8 @@ i32 lambda_info(Emit* e, u32 lambda) {
         fail(e, "a lambda whose result is not known");
         return -1;
     }
-    info.fn_type = type_function(s, result, params, count, 0);
+    // (One whose parameters end in "...", given more arguments, is called as such a function is.)
+    info.fn_type = type_function(s, result, params, count, lambda_c_variadic(s, lambda) ? kTypeVariadic : 0);
     info.number = m->lambdas.count;
     return static_cast<i32>(m->lambdas.push(info));
 }
@@ -16308,6 +16309,7 @@ bool emit_lambda(Emit* outer, u32 index, const char** why) {
             }
         }
         if (e->why == nullptr && count != ft.c) fail(e, "a function whose parameters are not all declared");
+        if (ft.flags & kTypeVariadic) put(e->out, str_lit(", ..."));
         put(e->out, str_lit(") {\nL0:\n"));
         e->labels = 1;
         e->slots_at = arena_pos(e->out);

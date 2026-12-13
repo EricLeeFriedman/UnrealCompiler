@@ -641,6 +641,8 @@ u32 body_capture_mode(Sema* s, u32 lambda, u32 name);
 bool body_variable_instance(Typer* t, u32 node, u32* pattern, u32* inst);
 QualType body_closure_result(Typer* t, u32 lambda);
 bool body_is_init_capture(Sema* s, u32 decl);
+// Whether a lambda's parameters end in a C ellipsis, "[X](...) { ... }".
+bool lambda_c_variadic(Sema* s, u32 lambda);
 // The function the Call (or the operator expression) at `node` means, and the instance it is
 // in. False if it is not resolved to a function: a built-in, a closure, a function pointer.
 bool body_callee(Typer* t, u32 node, u32* decl, u32* inst);

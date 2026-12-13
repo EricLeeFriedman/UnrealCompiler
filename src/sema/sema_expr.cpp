@@ -1933,7 +1933,29 @@ u32 lambda_pack_param(Sema* s, u32 lambda) {
     return 0;
 }
 
+
 }  // namespace
+
+// Whether the lambda's parameters end in a C ellipsis, "[X](...) { return X; }" (Sequencer's
+// FChannelGroupModel tooltip): it takes any number of arguments past its own.
+bool lambda_c_variadic(Sema* s, u32 lambda) {
+    const Parser* p = s->p;
+    const Node& n = p->nodes.data[lambda];
+    if (lambda_pack_param(s, lambda) != 0) return false;
+    u32 tok = tok_is(s, n.tok, Tok::LSquare) ? skip_group(s, n.tok, p->toks.count) : 0;
+    if (tok != 0 && tok_is(s, tok, Tok::Less)) {
+        // (Its own template parameters, "[]<typename T>(...)".)
+        u32 depth = 0;
+        for (; tok < p->toks.count; ++tok) {
+            if (tok_is(s, tok, Tok::Less)) ++depth;
+            if (tok_is(s, tok, Tok::Greater) && --depth == 0) break;
+        }
+        ++tok;
+    }
+    if (tok == 0 || tok >= p->toks.count || !tok_is(s, tok, Tok::LParen)) return false;
+    u32 close = skip_group(s, tok, p->toks.count);
+    return close > tok + 1 && tok_is(s, close - 1, Tok::RParen) && tok_is(s, close - 2, Tok::Ellipsis);
+}
 
 // The template parameters of the lambda's own ("[]<typename C>(Base<C>& Line)") that its
 // parameters' types name, up to `cap`: how many. Types (not packs of them, which a parameter pack
@@ -3784,7 +3806,8 @@ Expr call_object(Typer* t, u64 call, u32 callee, u32 argc, u32 depth, u32 object
             if (s->p->decls.data[param].init != 0) break;
             ++required;
         }
-        if (lambda_pack_param(s, c.a) == 0 ? (argc > s->p->nodes.data[c.a].op || argc < required) : argc + 1 < s->p->nodes.data[c.a].op) {
+        bool any_more = lambda_c_variadic(s, c.a);
+        if (lambda_pack_param(s, c.a) == 0 ? ((argc > s->p->nodes.data[c.a].op && !any_more) || argc < required) : argc + 1 < s->p->nodes.data[c.a].op) {
             // (A lambda does not take that many: no call, which a requirement or a
             // substitution asks about, "can TUniqueFunction<void(A, B)> hold []() {}".)
             t->invalid = true;

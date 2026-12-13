@@ -1,0 +1,16 @@
+typedef unsigned int uint32;
+template <typename T> constexpr bool IsAligned(T Val, unsigned long long Alignment) { return !((unsigned long long)Val & (Alignment - 1)); }
+struct FPoolDesc {
+    constexpr FPoolDesc(uint32 InSize, const uint32 InNumAllocs) : Size(InSize), NumAllocs(InNumAllocs) {}
+    uint32 Size;
+    uint32 NumAllocs;
+};
+struct Crash { static constexpr uint32 REQUIRED_ALIGNMENT = 16; enum { NUM_POOLS = 3 }; };
+template <uint32 AllocSize>
+constexpr FPoolDesc MakePoolDesc(uint32 NumAllocs) {
+    static_assert(IsAligned(AllocSize, Crash::REQUIRED_ALIGNMENT), "aligned");
+    return FPoolDesc(AllocSize, NumAllocs * 1);
+}
+static constexpr FPoolDesc AllPoolDesc[Crash::NUM_POOLS] = { MakePoolDesc<64>(224), MakePoolDesc<96>(144), MakePoolDesc<128>(80) };
+const FPoolDesc& Get(uint32 i) { return AllPoolDesc[i]; }
+int run() { return (int)(Get(1).Size + Get(2).NumAllocs); }

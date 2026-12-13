@@ -886,11 +886,20 @@ u32 own_special(Sema* s, const RecordLayout* layout, u32 name, bool moving = fal
     u32 inst = layout->inst;
     u32 copy = 0;
     u32 move = 0;
+    bool move_defaulted = false;
     for (u32 child = p->decls.data[def].first_child; child != 0; child = p->decls.data[child].next) {
         const Decl& d = p->decls.data[child];
         // ("friend A::A(const B&);" in B is A's.)
         if (d.kind != DeclKind::Function || d.name != name || (d.flags & kDeclFriend)) continue;
         const DeclSyntax* fx = syntax_or_null(s, child);
+        // (One "= default" is member by member: a defaulted move, beside a copy of the class's
+        // own, is not that copy, "TDelegate& operator=(TDelegate&&) = default;".)
+        if (fx != nullptr && (fx->extra & kSyntaxDefaulted) && !(fx->extra & kSyntaxDeleted) && moving && name != kNameDestructor &&
+            takes_own_class(s, child, inst, self)) {
+            QualType type = decl_type(s, child, inst);
+            const Type ft = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type) : Type{};
+            if (ft.kind == TypeKind::Function && ft.c == 1 && canonical_type(s, s->type_lists.data[ft.b]).kind == TypeKind::RValueRef) move_defaulted = true;
+        }
         if (fx != nullptr && (fx->extra & (kSyntaxDefaulted | kSyntaxDeleted))) continue;
         if (name == kNameDestructor) return child;
         if (!takes_own_class(s, child, inst, self)) continue;
@@ -903,6 +912,7 @@ u32 own_special(Sema* s, const RecordLayout* layout, u32 name, bool moving = fal
         if (taken == TypeKind::LValueRef) copy = child;
         if (taken == TypeKind::RValueRef) move = child;
     }
+    if (moving && move_defaulted) return 0;
     return moving && move != 0 ? move : copy;
 }
 
@@ -17671,10 +17681,20 @@ static bool image_value(Emit* e, ConstImage* image, QualType type, u32 node, u64
         if (!sema_size_align(s, c.a, &size, &align, &why) || size == 0) return false;
         bool of_lists = canonical_type(s, c.a).kind == TypeKind::Record || canonical_type(s, c.a).kind == TypeKind::Array;
         u64 index = 0;
+        bool of_records = canonical_type(s, c.a).kind == TypeKind::Record;
         for (u32 item = p->nodes.data[node].first; item != 0; item = p->nodes.data[item].next, ++index) {
             NodeKind kind = p->nodes.data[item].kind;
-            if (index >= c.b || kind == NodeKind::Designator || kind == NodeKind::Pack || (of_lists && kind != NodeKind::InitList)) return false;
-            if (!image_value(e, image, c.a, item, offset + index * size, depth + 1)) return false;
+            if (index >= c.b || kind == NodeKind::Designator || kind == NodeKind::Pack) return false;
+            if ((!of_lists || kind == NodeKind::InitList) && image_value(e, image, c.a, item, offset + index * size, depth + 1)) continue;
+            // (An object a constexpr constructor or function makes, "MakePoolDesc<64>(224)" or
+            // "FPoolDesc(64, 224)": the evaluator's object, its bytes.)
+            e->why = nullptr;
+            Value made = {};
+            Why made_why = Why::None;
+            if (!of_records || !eval_node(s, item, e->typer.env, &made, &made_why) || !(made.object & kValuePersist) || made.type == 0 ||
+                (canonical(s, made.type) & ~kQualMask) != (canonical(s, c.a) & ~kQualMask) || !constant_object_bytes(s, made, image->bytes + offset + index * size, size)) {
+                return false;
+            }
         }
         // (Elements the list leaves out are zero.)
         return index == c.b || zero_object(s, c.a, 0);

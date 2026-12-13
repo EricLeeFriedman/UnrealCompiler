@@ -1,0 +1,23 @@
+template <class T> T&& MoveTemp(T& x) { return static_cast<T&&>(x); }
+struct Base {
+    int* p;
+    Base() : p(nullptr) {}
+    Base(Base&& o) : p(o.p) { o.p = nullptr; }
+    Base& operator=(Base&& o) { p = o.p; o.p = nullptr; return *this; }
+};
+int copies = 0;
+template <class F> struct Del : Base {
+    Del() {}
+    Del(const Del& o) { CopyFrom(o); }
+    Del& operator=(const Del& o) { CopyFrom(o); return *this; }
+    Del(Del&&) = default;
+    Del& operator=(Del&&) = default;
+    void CopyFrom(const Del& o) {
+        if (&o == this) return;
+        ++copies;
+        Del local;
+        local.p = o.p;
+        *this = MoveTemp(local);
+    }
+};
+int run() { int v = 4; Del<int> a; a.p = &v; Del<int> b; b = a; Del<int> c(a); return *b.p + *c.p + copies * 10; }

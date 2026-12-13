@@ -4495,13 +4495,31 @@ Str static_local(Emit* e, u32 decl, Str* guard = nullptr, u32* bit = nullptr) {
     }
     bool comdat = false;
     const char* function_linkage = linkage_of(s, owner_fn, owner_inst, true, &comdat);
-    // linkonce_odr: the function may be in other object files. (A lambda's function is this
-    // module's own, and so is its static variable: one for each object file, where the
-    // language has one for the program. Unreal's ensure keeps "have I reported this" there.)
-    bool shared = (function_linkage[0] == 'l' || function_linkage[0] == 'w') && e->typer.lambda_count == 0;
+    // In a lambda's body: the lambda's (not generic, nor generated where it is called).
+    u32 lambda = 0;
+    u32 lambda_inst = 0;
+    if (e->typer.lambda_count != 0) {
+        u32 node = e->typer.lambdas[e->typer.lambda_count - 1];
+        for (u32 i = 0; i < m->lambdas.count; ++i) {
+            const LambdaInfo& one = m->lambdas.data[i];
+            if (one.node != node || one.inst != e->typer.body_inst || one.generic || one.remote || one.bind != 0) continue;
+            lambda = node;
+            lambda_inst = one.inst;
+            break;
+        }
+    }
+    // linkonce_odr: the function may be in other object files. So may a lambda of such a
+    // function, whose own function is this module's: its static variable is named in its call
+    // operator as clang names it, so the program has one (Unreal's ensure keeps "have I
+    // reported this" there; a lambda that makes a singleton keeps it there). One that cannot be
+    // named so is this module's own: one for each object file.
+    bool shared = (function_linkage[0] == 'l' || function_linkage[0] == 'w') && (e->typer.lambda_count == 0 || lambda != 0);
     u64 name_at = arena_pos(e->scratch);
     put(e->scratch, str_lit("@\""));
-    if (shared) {
+    if (shared && lambda != 0 && !sema_mangle_static_local(s, decl, owner_fn, lambda_inst, declared_type(e, decl), e->scratch, lambda)) shared = false;
+    if (lambda != 0) {
+        if (!shared) putf(e->scratch, "static.%u.%u", decl, owner_inst);
+    } else if (shared) {
         if (!sema_mangle_static_local(s, decl, owner_fn, owner_inst, declared_type(e, decl), e->scratch)) {
             fail(e, "a static local variable of an inline function with no mangled name yet");
             return Str{};
@@ -5443,7 +5461,9 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
             Value value = {};
             Why why = Why::None;
             Scalar sc = scalar_of(s, declared);
-            if (sc.kind != kNone && eval_node(s, node, e->typer.env, &value, &why) && value.object == 0) return constant(e, typed.type, value.bits);
+            // (Not where its object is wanted, "&V" of "inline const int V = 16;": the variable
+            // the program keeps one of.)
+            if (sc.kind != kNone && node != e->place_of && eval_node(s, node, e->typer.env, &value, &why) && value.object == 0) return constant(e, typed.type, value.bits);
         }
         if (node == e->place_of && p->scopes.data[d.scope].kind == ScopeKind::Class && d.init != 0 && d.parent == p->scopes.data[d.scope].owner &&
             (qt_quals(canonical(s, declared)) & kQualConst) &&

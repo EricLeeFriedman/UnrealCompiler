@@ -8833,7 +8833,9 @@ OverloadResult constructor_for(Typer* t, QualType type, u32 init, bool direct, u
             if (r.kind != Overload::Chosen || r.implicit != kImplicitNone) return unknown_result;
             QualType chosen_type = decl_type(s, r.decl, r.inst);
             const Type ft = chosen_type != 0 && !is_unresolved(s, chosen_type) ? canonical_type(s, chosen_type) : Type{};
-            if (ft.kind != TypeKind::Function || ft.c != 1) return unknown_result;
+            // (Its parameters after the list have defaults, "vector(initializer_list<T>, const
+            // Alloc& = Alloc())": the one argument chose it.)
+            if (ft.kind != TypeKind::Function || ft.c == 0) return unknown_result;
             QualType param = canonical(s, s->type_lists.data[ft.b]);
             Type pc = type_of(s, param);
             if (pc.kind == TypeKind::LValueRef || pc.kind == TypeKind::RValueRef) pc = type_of(s, canonical(s, pc.a));

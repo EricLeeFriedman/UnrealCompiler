@@ -11631,6 +11631,7 @@ Val expr(Emit* e, u32 node) {
         case NodeKind::Bool:
         case NodeKind::Alignof:
         case NodeKind::TypeTrait:
+        case NodeKind::Requires:  // (a requires-expression: whether its requirements are met)
         case NodeKind::Noexcept: {
             Expr typed = body_expr(&e->typer, node);
             if (typed.type == 0) return fail(e, "a constant with no type");

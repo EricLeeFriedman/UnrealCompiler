@@ -1,0 +1,11 @@
+// A requires-expression as a value in a function template, "constexpr bool bHasAtomicFloatFetchAdd =
+// requires(AtomicFloatType& A, float P) { A.fetch_add(P); };" (MeshNormals.cpp): a bool constant.
+struct AF { float v; float fetch_add(float x) { float o = v; v += x; return o; } };
+struct AI { int v; };
+template<typename T> static inline int Add(T& a, float x) {
+  constexpr bool has = requires(T& t, float p) { t.fetch_add(p); };
+  if constexpr (has) { a.fetch_add(x); return 1; }
+  else { a.v += (int)x; return 2; }
+}
+template<typename T> int direct() { return requires(T& t) { t.fetch_add(1.0f); } ? 10 : 20; }
+int run() { AF f{1}; AI i{1}; return Add(f, 2.0f) + Add(i, 3.0f) * 4 + (int)f.v * 100 + i.v * 1000 + direct<AF>() + direct<AI>() * 3; }

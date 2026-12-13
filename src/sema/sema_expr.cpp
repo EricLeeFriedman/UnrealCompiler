@@ -11504,12 +11504,14 @@ void special_definitions(Sema* s) {
     }
 }
 
-u32 specialized_template(Sema* s, u32 spec, u32* inst) {
+u32 specialized_template(Sema* s, u32 spec, u32* inst) { return specialized_member_template(s, spec, 0, inst); }
+
+u32 specialized_member_template(Sema* s, u32 spec, u32 owner, u32* inst) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[spec];
     *inst = 0;
     if (d.kind != DeclKind::Function || !(d.flags & kDeclSpecialization) || d.name == 0 || d.tok == 0) return 0;
-    QualType type = decl_type(s, spec, 0);
+    QualType type = decl_type(s, spec, owner);
     if (type == 0 || is_unresolved(s, type)) return 0;
     const Type ft = canonical_type(s, type);
     if (ft.kind != TypeKind::Function || ft.c > 32) return 0;
@@ -11519,7 +11521,7 @@ u32 specialized_template(Sema* s, u32 spec, u32* inst) {
     Array<TArg> written = {};
     written.init(&s->scratch, 8);
     Why why = Why::None;
-    bool read = !tok_is(s, d.tok + 1, Tok::Less) || read_template_args(s, d.tok + 1, Env{0, spec}, &written, &why);
+    bool read = !tok_is(s, d.tok + 1, Tok::Less) || read_template_args(s, d.tok + 1, Env{owner, spec}, &written, &why);
     Expr args[32] = {};
     for (u32 i = 0; i < ft.c; ++i) args[i] = of_declared(s, s->type_lists.data[ft.b + i], false);
     u32 found = 0;
@@ -11531,7 +11533,7 @@ u32 specialized_template(Sema* s, u32 spec, u32* inst) {
         if (xd.scope != d.scope || xd.kind != DeclKind::FunctionTemplate || xd.target == 0) continue;
         u32 key = x;
         u32 made = 0;
-        if (deduce_call(s, key, 0, written.data, written.count, args, ft.c, &made) != 1 || made == 0) continue;
+        if (deduce_call(s, key, owner, written.data, written.count, args, ft.c, &made) != 1 || made == 0) continue;
         // (The instance's function has the specialization's type: "template <> void f(int)" and
         // "template <> void f(long)" are two.)
         u32 fn = p->decls.data[key].target;

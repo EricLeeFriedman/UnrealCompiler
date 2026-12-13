@@ -20164,6 +20164,13 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
         // other object files may call as they may any function, as clang-cl has it.
         u32 spec_inst = member_inst;
         if (member_inst == 0 && (d.flags & kDeclSpecialization) && specialized_template(s, decl, &spec_inst) == 0) continue;
+        // (A member template's, "template <> template <> int C<int>::f<int>(int)": its instance
+        // in the class's.)
+        if (member_inst != 0 && (d.flags & kDeclSpecialization) && tok_is(s, d.tok + 1, Tok::Less)) {
+            u32 made = 0;
+            if (specialized_member_template(s, decl, member_inst, &made) == 0) continue;
+            spec_inst = made;
+        }
         // One that other object files cannot call waits until something here calls it.
         bool comdat = false;
         const char* linkage = linkage_of(s, decl, spec_inst, true, &comdat);

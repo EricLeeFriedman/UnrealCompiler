@@ -1,0 +1,14 @@
+// (Chaos's "template <> template <> int32 TGeometryParticleHandleImp<FReal, 3, true>::GetPayload<int32>(int32)".)
+template<class T, int d, bool B> struct Handle {
+  int base;
+  template<class P> P payload(int idx);
+  template<class P> P generic(P x) { return x + base; }
+};
+template<> template<> int Handle<double, 3, true>::payload<int>(int idx) { return idx + base; }
+template<> template<> int Handle<double, 3, false>::payload<int>(int idx) { return idx * 2 + base; }
+template<> template<> long Handle<double, 3, false>::generic<long>(long x) { return x * 100; }
+int run() {
+  Handle<double, 3, true> a{1};
+  Handle<double, 3, false> b{2};
+  return a.payload<int>(3) + b.payload<int>(4) * 10 + (int)b.generic<long>(5) + a.generic<int>(6) * 1000;
+}

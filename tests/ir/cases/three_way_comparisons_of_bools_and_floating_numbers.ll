@@ -49,12 +49,12 @@ L0:
   %t5 = trunc i8 %t4 to i1
   %t6 = zext i1 %t3 to i32
   %t7 = zext i1 %t5 to i32
-  %t9 = icmp slt i32 %t6, %t7
-  %t10 = icmp sgt i32 %t6, %t7
+  %t8 = icmp slt i32 %t6, %t7
+  %t9 = icmp sgt i32 %t6, %t7
+  %t10 = zext i1 %t8 to i8
   %t11 = zext i1 %t9 to i8
-  %t12 = zext i1 %t10 to i8
-  %t8 = sub i8 %t12, %t11
-  store i8 %t8, ptr %m1, align 1
+  %t12 = sub i8 %t11, %t10
+  store i8 %t12, ptr %m1, align 1
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %m0, ptr align 1 %m1, i64 1, i1 false)
   %t13 = load i8, ptr %m0, align 1
   ret i8 %t13
@@ -70,13 +70,13 @@ L0:
   store double %a1, ptr %v38, align 8
   %t0 = load double, ptr %v37, align 8
   %t1 = load double, ptr %v38, align 8
-  %t3 = fcmp olt double %t0, %t1
-  %t4 = fcmp ogt double %t0, %t1
-  %t5 = fcmp oeq double %t0, %t1
-  %t6 = select i1 %t5, i8 0, i8 -128
-  %t7 = select i1 %t4, i8 1, i8 %t6
-  %t2 = select i1 %t3, i8 -1, i8 %t7
-  store i8 %t2, ptr %m1, align 1
+  %t2 = fcmp olt double %t0, %t1
+  %t3 = fcmp ogt double %t0, %t1
+  %t4 = fcmp oeq double %t0, %t1
+  %t5 = select i1 %t4, i8 0, i8 -128
+  %t6 = select i1 %t3, i8 1, i8 %t5
+  %t7 = select i1 %t2, i8 -1, i8 %t6
+  store i8 %t7, ptr %m1, align 1
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %m0, ptr align 1 %m1, i64 1, i1 false)
   %t8 = load i8, ptr %m0, align 1
   ret i8 %t8
@@ -93,13 +93,13 @@ L0:
   %t0 = load i32, ptr %v40, align 4
   %t1 = load float, ptr %v41, align 4
   %t2 = sitofp i32 %t0 to float
-  %t4 = fcmp olt float %t2, %t1
-  %t5 = fcmp ogt float %t2, %t1
-  %t6 = fcmp oeq float %t2, %t1
-  %t7 = select i1 %t6, i8 0, i8 -128
-  %t8 = select i1 %t5, i8 1, i8 %t7
-  %t3 = select i1 %t4, i8 -1, i8 %t8
-  store i8 %t3, ptr %m1, align 1
+  %t3 = fcmp olt float %t2, %t1
+  %t4 = fcmp ogt float %t2, %t1
+  %t5 = fcmp oeq float %t2, %t1
+  %t6 = select i1 %t5, i8 0, i8 -128
+  %t7 = select i1 %t4, i8 1, i8 %t6
+  %t8 = select i1 %t3, i8 -1, i8 %t7
+  store i8 %t8, ptr %m1, align 1
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %m0, ptr align 1 %m1, i64 1, i1 false)
   %t9 = load i8, ptr %m0, align 1
   ret i8 %t9

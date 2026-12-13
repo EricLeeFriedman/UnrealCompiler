@@ -5603,13 +5603,14 @@ Val binary_expr(Emit* e, u32 node) {
             if (e->why != nullptr) return Val{};
             bool sg = sc.kind == kInt && sc.is_signed;
             ensure_block(e);
-            Str order = temp_name(e);
+            Str order = {};
             if (sc.kind == kFloat) {
                 Str less = temp_name(e);
                 Str greater = temp_name(e);
                 Str equal = temp_name(e);
                 Str equal_or = temp_name(e);
                 Str greater_or = temp_name(e);
+                order = temp_name(e);
                 putf(e->out, "  %.*s = fcmp olt %s %.*s, %.*s\n", S(less), reg_type(sc), S(x), S(y));
                 putf(e->out, "  %.*s = fcmp ogt %s %.*s, %.*s\n", S(greater), reg_type(sc), S(x), S(y));
                 putf(e->out, "  %.*s = fcmp oeq %s %.*s, %.*s\n", S(equal), reg_type(sc), S(x), S(y));
@@ -5621,6 +5622,7 @@ Val binary_expr(Emit* e, u32 node) {
                 Str greater = temp_name(e);
                 Str less_byte = temp_name(e);
                 Str greater_byte = temp_name(e);
+                order = temp_name(e);
                 putf(e->out, "  %.*s = icmp %s %s %.*s, %.*s\n", S(less), sg ? "slt" : "ult", reg_type(sc), S(x), S(y));
                 putf(e->out, "  %.*s = icmp %s %s %.*s, %.*s\n", S(greater), sg ? "sgt" : "ugt", reg_type(sc), S(x), S(y));
                 putf(e->out, "  %.*s = zext i1 %.*s to i8\n", S(less_byte), S(less));

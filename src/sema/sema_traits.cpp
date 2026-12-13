@@ -1362,7 +1362,13 @@ static Answer implicit_copy_members(Sema* s, u32 decl, u32 inst) {
             QualType operands[2] = {whole, type_reference(s, whole | kQualConst, false)};
             Value v = {};
             Why inner = Why::None;
+            u32 base_facts = 0;
             if (!trait_value(s, Trait::IsConstructible, operands, 2, &v, &inner)) {
+                result = Answer::Unknown;
+            } else if (v.bits == 0 && i < base_count && !(class_facts(s, t.a, t.d, &base_facts, &inner, 0) && (base_facts & kClassDeletedCopy))) {
+                // (A base's copy constructor may be protected, which the class's own copy may
+                // call though is_constructible from outside says no: TSharedFromThis's. Only
+                // one the base deletes, or inherits deleted, is certainly no copy.)
                 result = Answer::Unknown;
             } else if (v.bits == 0) {
                 return Answer::No;

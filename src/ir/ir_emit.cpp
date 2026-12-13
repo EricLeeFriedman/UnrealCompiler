@@ -21226,6 +21226,91 @@ static void hash_long_names(Arena* out, u64 start) {
     arena_reset_to(out, write);
 }
 
+// For sharing inline functions across one DLL's modules (tools/bench/share_inline.py): each
+// `define linkonce_odr dso_local ... comdat` function of the module text from `start` gets a
+// linkage field as wide as "available_externally", so that the field can later be rewritten in
+// place, and a line in `index`: "<field offset> <comdat offset> <body lines> <name>", offsets
+// from `start`.
+// The index's first line is "complete 1", or "complete 0" when some function was not generated.
+// Dynamic initializers and their atexit functions (??__E, ??__F) are left out, as the module's
+// start-up list names them.
+static void share_index(Arena* out, u64 start, Arena* scratch, Arena* index) {
+    static const char kPrefix[] = "define linkonce_odr dso_local ";
+    const u64 prefix_len = sizeof(kPrefix) - 1;
+    const u64 kPad = 8;  // (strlen("available_externally") - strlen("linkonce_odr"))
+    u8* text = out->base;
+    u64 end = arena_pos(out);
+    bool complete = true;
+    // The lines to widen: where each starts, and where its " comdat" is.
+    u64* found = push_array<u64>(scratch, 0);
+    u64 count = 0;
+    u64 at = start;
+    while (at < end) {
+        const u8* line_end = static_cast<const u8*>(std::memchr(text + at, '\n', end - at));
+        u64 stop = line_end == nullptr ? end : static_cast<u64>(line_end - text);
+        u64 line = at;
+        at = stop + 1;
+        if (stop - line > 16 && text[line] == ';' && std::memcmp(text + line, "; not generated", 15) == 0) complete = false;
+        if (stop - line <= prefix_len || std::memcmp(text + line, kPrefix, prefix_len) != 0) continue;
+        const u8* open = static_cast<const u8*>(std::memchr(text + line, '@', stop - line));
+        if (open == nullptr || open + 1 >= text + stop || open[1] != '"') continue;
+        u64 name_at = static_cast<u64>(open - text) + 2;
+        const u8* close = static_cast<const u8*>(std::memchr(text + name_at, '"', stop - name_at));
+        if (close == nullptr) continue;
+        u64 name_end = static_cast<u64>(close - text);
+        if (name_end - name_at >= 5 && text[name_at] == '?' && text[name_at + 1] == '?' && text[name_at + 2] == '_' &&
+            text[name_at + 3] == '_' && (text[name_at + 4] == 'E' || text[name_at + 4] == 'F')) {
+            continue;
+        }
+        // (The last " comdat" followed by a space: after the parameters, before "{" or "personality".)
+        u64 comdat = 0;
+        for (u64 k = stop; k >= name_end + 8; --k) {
+            if (text[k - 1] == ' ' && std::memcmp(text + k - 8, " comdat ", 8) == 0) {
+                comdat = k - 8;
+                break;
+            }
+        }
+        if (comdat == 0) continue;
+        u64* pair = push_array<u64>(scratch, 2);
+        pair[0] = line;
+        pair[1] = comdat;
+        ++count;
+    }
+    putf(index, "complete %d\n", complete ? 1 : 0);
+    if (count == 0) return;
+    // Widen from the last line back, so that each byte moves once.
+    arena_push(out, count * kPad, 1);
+    text = out->base;
+    u64 read_end = end;
+    for (u64 i = count; i-- > 0;) {
+        u64 field = found[2 * i] + 7 + 12;  // (the end of "define linkonce_odr")
+        u64 shift = i * kPad + kPad;
+        std::memmove(text + field + shift, text + field, read_end - field);
+        std::memset(text + field + shift - kPad, ' ', kPad);
+        read_end = field;
+    }
+    for (u64 i = 0; i < count; ++i) {
+        u64 line = found[2 * i] + i * kPad;
+        u64 comdat = found[2 * i + 1] + (i + 1) * kPad;
+        const u8* open = static_cast<const u8*>(std::memchr(text + line, '"', comdat - line));
+        u64 name_at = static_cast<u64>(open - text) + 1;
+        const u8* close = static_cast<const u8*>(std::memchr(text + name_at, '"', comdat - name_at));
+        // (The body's lines, to its "}": about its instructions.)
+        u64 lines = 0;
+        u64 at_line = comdat;
+        u64 text_end = end + count * kPad;
+        while (at_line < text_end) {
+            const u8* next = static_cast<const u8*>(std::memchr(text + at_line, '\n', text_end - at_line));
+            if (next == nullptr) break;
+            at_line = static_cast<u64>(next - text) + 1;
+            if (at_line < text_end && text[at_line] == '}') break;
+            ++lines;
+        }
+        putf(index, "%llu %llu %llu %.*s\n", static_cast<unsigned long long>(line + 7 - start), static_cast<unsigned long long>(comdat - start),
+             static_cast<unsigned long long>(lines), static_cast<int>(close - text - name_at), reinterpret_cast<const char*>(text + name_at));
+    }
+}
+
 Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOptions options) {
     const Parser* p = s->p;
     u64 start = arena_pos(out);
@@ -21606,6 +21691,7 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
     if (m->debug) debug_finish(m, start);
     emit_linker_options(s, out, scratch);
     hash_long_names(out, start);
+    if (options.share_index != nullptr) share_index(out, start, scratch, options.share_index);
     temp_end(temp);
     return Str{reinterpret_cast<const char*>(out->base) + start, arena_pos(out) - start};
 }

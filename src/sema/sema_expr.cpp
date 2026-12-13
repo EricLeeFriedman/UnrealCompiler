@@ -3084,6 +3084,8 @@ u32 bind_auto_subs(Typer* t) {
     return pushed;
 }
 
+static QualType qualified_field_type(Sema* s, const Node& n, Env env);
+
 namespace {
 
 Expr decl_expr(Typer* t, u32 decl, u32 inst, u32 depth) {
@@ -6587,6 +6589,12 @@ QualType node_type(Typer* t, u32 type_node) {
         const Node operand = kept != nullptr && *kept != 0 ? s->p->nodes.data[*kept] : Node{};
         if (operand.kind == NodeKind::Name && operand.ref != 0) {
             const Decl& named = s->p->decls.data[operand.ref];
+            // (A member named with a class template's instance, "decltype(FQuat4f::X)": its type
+            // there, not the function's template arguments put for the class's parameters.)
+            if (named.kind == DeclKind::Field && operand.extra != 0 && operand.extra < operand.tok) {
+                QualType qualified = qualified_field_type(s, operand, t->env);
+                if (qualified != 0) return qualified;
+            }
             if (named.kind == DeclKind::Var || named.kind == DeclKind::Param || named.kind == DeclKind::Field) {
                 QualType declared = expr_decl_type(s, operand.ref, t->body_inst != 0 ? t->env.inst : 0);
                 if (declared != 0 && !is_unresolved(s, declared)) return declared;

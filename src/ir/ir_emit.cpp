@@ -367,6 +367,10 @@ struct Emit {
     u32 pack_first_slot;         //   the number its first element's slot goes by ("%v<n>": past every declaration's),
     u32 pack_count;              //   how many parameters it is in this instance,
     u32 pack_type_at;            //   and where their types are in Sema::type_lists
+    u32 pack2_param;             // a second parameter pack after it, "TRead<M>... InMetaData,
+    u32 pack2_first_slot;        //   TRead<C>... Components": as the first's (its slots after
+    u32 pack2_count;             //   the first's), named alone, not captured
+    u32 pack2_type_at;
     bool lambdas_prepared;       // the closures of the lambdas written in the body are laid out
     bool pack_captured;          // a lambda's function: the pack is the enclosing function's, whose elements
                                  //   it captures; each slot holds the address of the element or its copy
@@ -4808,6 +4812,11 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
         // A parameter pack, named inside "pattern...": the parameter the element being
         // generated is.
         u32 at = e->typer.pack_at;
+        if (decl != 0 && decl == e->pack2_param) {
+            if (at == 0 || at > e->pack2_count) return fail(e, "a parameter pack named where its elements are not gone through");
+            QualType element = s->type_lists.data[e->pack2_type_at + at - 1];
+            return local_value(e, e->pack2_first_slot + at - 1, element);
+        }
         if (decl != e->pack_param || at == 0 || at > e->pack_count) return fail(e, "a parameter pack named where its elements are not gone through");
         QualType element = s->type_lists.data[e->pack_type_at + at - 1];
         if (e->pack_captured && is_reference(s, element)) element = canonical_type(s, element).a;
@@ -8854,7 +8863,9 @@ Val delete_expr(Emit* e, u32 node) {
                     table_at = tables.data[t].offset;
                 }
             }
-            if (by_table && is_array) return fail(e, "delete of an array of objects with virtual destructors");
+            // ("delete[]" of objects whose class is the one written, as it must be for an array:
+            // each is ended by that class's destructor and the memory freed here, as clang does.)
+            if (is_array) by_table = false;
         }
         if (!by_table && own_allocation(s, held, is_array ? kNameOperatorDeleteArray : kNameOperatorDelete)) {
             // The class's own operator delete: through the destructor "delete" calls, which
@@ -9521,12 +9532,14 @@ u32 array_items_into(Emit* e, u32 first_item, Str to, QualType type, bool elided
                 zero.text = zero_text(s, element, zero.scalar);
                 store(e, zero, address);
             } else if (list.first == list.last && p->nodes.data[list.first].kind != NodeKind::InitList) {
-                store(e, convert(e, rvalue(e, list.first), element, false), address);
+                store(e, convert(e, rvalue_for(e, list.first, element), element, false), address);
             } else {
                 fail(e, "a list of initializers for a number");
             }
         } else {
-            Val value = convert(e, rvalue(e, item), c.a & ~kQualMask, false);
+            // (An element named by "&C::f" of several functions: the one of the element's type,
+            // "FuncDef Funcs[] = { &TPropertyTraits<T, S>::SetObjectPropertyValue... }".)
+            Val value = convert(e, rvalue_for(e, item, c.a & ~kQualMask), c.a & ~kQualMask, false);
             store(e, value, address);
         }
         ++index;
@@ -11199,6 +11212,7 @@ Val expr(Emit* e, u32 node) {
                 if (tok_at(s, tok).kind != Tok::Identifier) continue;
                 u32 named = p->tok_ref.data[tok];
                 if (named == e->pack_param) return constant(e, counted.type, e->pack_count);
+                if (named != 0 && named == e->pack2_param) return constant(e, counted.type, e->pack2_count);
                 // (Or of its own template parameter pack that pack's type expands, "sizeof...(TArgs)"
                 // of "TArgs&&... Args".)
                 if (named != 0 && p->decls.data[named].kind == DeclKind::TemplateTypeParam && (p->decls.data[named].flags & kDeclPack)) {
@@ -16718,8 +16732,17 @@ bool emit_function(Module* m, u32 fn, u32 inst, Str name, const char** why) {
                 // VariadicComponents" with no metadata: no parameters, and nothing to expand.)
                 if (elements == 0 && e->pack_param != 0) continue;
                 if (e->pack_param != 0 && e->pack_count != 0) {
-                    fail(e, "a function whose parameters are not all declared");
-                    break;
+                    // (A second one with elements: slots of its own, after the first's.)
+                    if (e->pack2_param != 0) {
+                        fail(e, "a function whose parameters are not all declared");
+                        break;
+                    }
+                    e->pack2_param = child;
+                    e->pack2_first_slot = p->decls.count + 1 + kMaxCallArgs;
+                    e->pack2_count = elements;
+                    e->pack2_type_at = types + first;
+                    for (u32 k = 0; k < elements; ++k) params[count++] = e->pack2_first_slot + k;
+                    continue;
                 }
                 e->pack_param = child;
                 e->pack_first_slot = p->decls.count + 1;

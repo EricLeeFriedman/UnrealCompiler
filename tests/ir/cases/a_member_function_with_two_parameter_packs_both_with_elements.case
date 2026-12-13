@@ -1,0 +1,22 @@
+// "ForEachAllocation(..., TRead<MetaDataTypes>... InMetaData, TRead<CompositeTypes>...
+// VariadicComponents)" (MovieScene's TSetCompositePropertyValuesImpl) with an element in each
+// pack: each pack's parameters have slots of their own.
+template <typename T> struct TRead { T v; };
+template <typename... Ts> struct Meta {};
+template <typename Traits, typename M, typename... C> struct SetImpl;
+template <typename Traits, typename... Ms, typename... Cs> struct SetImpl<Traits, Meta<Ms...>, Cs...> {
+  int Each(int base, TRead<Ms>... InMeta, TRead<Cs>... Comps) const;
+};
+template <typename Traits, typename... Ms, typename... Cs>
+int SetImpl<Traits, Meta<Ms...>, Cs...>::Each(int base, TRead<Ms>... InMeta, TRead<Cs>... Comps) const {
+  int s = base * 1000 + (int)sizeof...(Ms) * 100 + (int)sizeof...(Comps) * 10;
+  ((s += (int)InMeta.v), ...);
+  ((s += (int)Comps.v * 2), ...);
+  return s;
+}
+struct Tr {};
+int run() {
+  SetImpl<Tr, Meta<int>, bool, short> a;
+  SetImpl<Tr, Meta<>, int> b;
+  return a.Each(1, TRead<int>{3}, TRead<bool>{true}, TRead<short>{4}) + b.Each(2, TRead<int>{5});
+}

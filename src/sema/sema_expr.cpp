@@ -2502,6 +2502,56 @@ static void inner_expansions(Sema* s, u32 node, InnerExpansions* out, u32 depth)
     }
 }
 
+// And the template arguments from `first` to `end` that are expansions of their own,
+// "NewComponentType<MetaDataTypes...>(DebugNames)...": each such argument's tokens, added to
+// `out` in order where no expansion there holds them already.
+static void template_argument_expansions(Sema* s, u32 first, u32 end, InnerExpansions* out) {
+    u32 open_kind[16] = {};  // 1 for a template argument list, 2 for a group in brackets
+    u32 arg_start[16] = {};
+    u32 depth = 0;
+    for (u32 tok = first; tok < end && !out->overflow; ++tok) {
+        Tok kind = tok_at(s, tok).kind;
+        if (kind == Tok::Less && tok > first && tok_at(s, tok - 1).kind == Tok::Identifier) {
+            if (depth == 16) return;
+            open_kind[depth] = 1;
+            arg_start[depth++] = tok + 1;
+        } else if (kind == Tok::LParen || kind == Tok::LSquare || kind == Tok::LBrace) {
+            if (depth == 16) return;
+            open_kind[depth++] = 2;
+        } else if (kind == Tok::RParen || kind == Tok::RSquare || kind == Tok::RBrace) {
+            // (A "<" that was a comparison is left behind here.)
+            while (depth != 0 && open_kind[depth - 1] == 1) --depth;
+            if (depth != 0) --depth;
+        } else if (depth != 0 && open_kind[depth - 1] == 1 && kind == Tok::Comma) {
+            arg_start[depth - 1] = tok + 1;
+        } else if (depth != 0 && open_kind[depth - 1] == 1 && (kind == Tok::Greater || kind == Tok::GreaterGreater)) {
+            --depth;
+            if (kind == Tok::GreaterGreater && depth != 0 && open_kind[depth - 1] == 1) --depth;
+        } else if (depth != 0 && open_kind[depth - 1] == 1 && kind == Tok::Ellipsis && tok + 1 < end) {
+            Tok after = tok_at(s, tok + 1).kind;
+            if (after != Tok::Comma && after != Tok::Greater && after != Tok::GreaterGreater) continue;
+            u32 from = arg_start[depth - 1];
+            u32 to = tok + 1;
+            bool held = false;
+            for (u32 i = 0; i < out->count; ++i) held = held || (out->first[i] <= from && to <= out->end[i]) || (from < out->end[i] && out->first[i] < to);
+            if (held || from >= to) continue;
+            if (out->count == 8) {
+                out->overflow = true;
+                return;
+            }
+            u32 at = out->count;
+            while (at != 0 && out->first[at - 1] > from) {
+                out->first[at] = out->first[at - 1];
+                out->end[at] = out->end[at - 1];
+                --at;
+            }
+            out->first[at] = from;
+            out->end[at] = to;
+            ++out->count;
+        }
+    }
+}
+
 bool pack_use_between(Typer* t, u32 first, u32 end, PackUse* out, const InnerExpansions* inner);
 
 bool body_pack_use(Typer* t, u32 pack_node, PackUse* out) {
@@ -2511,6 +2561,7 @@ bool body_pack_use(Typer* t, u32 pack_node, PackUse* out) {
     if (n.kind != NodeKind::Pack || n.first == 0) return false;
     InnerExpansions inner = {};
     inner_expansions(t->s, pack_node, &inner, 0);
+    template_argument_expansions(t->s, first_token(p, n.first, 0), n.tok, &inner);
     if (inner.overflow) return false;
     return pack_use_between(t, first_token(p, n.first, 0), n.tok, out, &inner);
 }

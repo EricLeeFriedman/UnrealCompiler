@@ -1,0 +1,44 @@
+// "Initialize(ComponentRegistry->NewComponentType<MetaDataTypes...>(DebugNames, Flags)...)"
+// (MovieScene's TPropertyMetaDataComponents): the template arguments expand MetaDataTypes
+// whole in each element, and the outer expansion is of DebugNames alone.
+template <typename T, T... I> struct Seq {};
+template <int N, int... I> struct MakeSeqImpl { using type = typename MakeSeqImpl<N - 1, N - 1, I...>::type; };
+template <int... I> struct MakeSeqImpl<0, I...> { using type = Seq<int, I...>; };
+template <typename T, T N> using MakeSeq = typename MakeSeqImpl<N>::type;
+enum class Flags { None = 0, Copy = 1 };
+struct Params { Params() : f(Flags::None) {} Params(Flags x) : f(x) {} Flags f; };
+struct AnyID { int v; };
+template <typename T> struct TypeID : AnyID {};
+struct Registry {
+  int next = 10;
+  template <typename T> TypeID<T> NewType(const char* const Name, const Params& P = Params());
+};
+template <typename T> TypeID<T> Registry::NewType(const char* const Name, const Params& P) { TypeID<T> r; r.v = next++ + (P.f == Flags::Copy ? 100 : 0) + (Name[0] == 'x' ? 1000 : 0); return r; }
+namespace Priv {
+template <typename S, typename... T> struct IDsImpl;
+template <typename... T, int... I> struct IDsImpl<Seq<int, I...>, T...> {
+  void Initialize(TypeID<T>... In) { (..., (Values[I] = In)); }
+  int Sum() const { int s = 0; for (int i = 0; i < (int)sizeof...(T); ++i) s += Values[i].v; return s; }
+protected:
+  static constexpr int SIZE = sizeof...(T);
+  AnyID Values[SIZE];
+};
+}
+template <typename... T> using IDs = Priv::IDsImpl<MakeSeq<int, sizeof...(T)>, T...>;
+template <typename... Ts> struct Meta {};
+template <typename> struct MetaComps;
+template <typename... Ts> struct MetaComps<Meta<Ts...>> : IDs<Ts...> {
+  template <typename T> using Ptr = const char*;
+  using IDs<Ts...>::Initialize;
+  void Initialize(Registry* R, Ptr<Ts>... Names);
+};
+template <typename... Ts> void MetaComps<Meta<Ts...>>::Initialize(Registry* R, Ptr<Ts>... Names) {
+  Initialize(R->NewType<Ts...>(Names, Flags::Copy)...);
+}
+struct A {}; struct B {};
+int run() {
+  Registry r;
+  MetaComps<Meta<A>> one; one.Initialize(&r, "x");
+  MetaComps<Meta<B>> two; two.Initialize(&r, "y");
+  return one.Sum() * 10000 + two.Sum();
+}

@@ -1,0 +1,8 @@
+// Objects of a namespace with a character array member from a string literal, in braces or parentheses, const or not: the characters are the bytes of the constant (not dropped).
+struct Status { int code; char message[16]; void* hook; };
+static Status a{1, "Hi", nullptr};
+static Status b{1, ("Hi"), nullptr};
+const Status c{1, ("Hi"), nullptr};
+struct W { int code; char m[4]; constexpr W(int x) : code(x), m{'a', 'b', 0, 0} {} };
+static W w{2};
+int run() { return a.message[1] + b.message[1] * 2 + c.message[1] * 4 + w.m[1]; }

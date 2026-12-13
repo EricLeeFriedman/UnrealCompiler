@@ -1,0 +1,36 @@
+// Defaulted copy and move: bases, arrays, move-only and copy-only members; which of each member's functions run.
+int copies = 0, moves = 0, copy_assigns = 0, move_assigns = 0;
+struct C { int v; C(int x) : v(x) {} C(const C& o) : v(o.v) { ++copies; } C(C&& o) : v(o.v) { o.v = -1; ++moves; }
+  C& operator=(const C& o) { v = o.v; ++copy_assigns; return *this; } C& operator=(C&& o) { v = o.v; o.v = -1; ++move_assigns; return *this; } };
+struct MoveOnly { int v; MoveOnly(int x) : v(x) {} MoveOnly(MoveOnly&& o) : v(o.v) { o.v = 0; ++moves; } MoveOnly& operator=(MoveOnly&& o) { v = o.v; o.v = 0; ++move_assigns; return *this; } };
+struct CopyOnly { int v; CopyOnly(int x) : v(x) {} CopyOnly(const CopyOnly& o) : v(o.v) { ++copies; } CopyOnly& operator=(const CopyOnly& o) { v = o.v; ++copy_assigns; return *this; } };
+struct Base { C b; Base(int x) : b(x) {} };
+struct D : Base { C arr[2]; MoveOnly m; CopyOnly k; int plain;
+  D(int x) : Base(x), arr{C(x + 1), C(x + 2)}, m(x + 3), k(x + 4), plain(x + 5) {}
+  D(D&&) = default; D& operator=(D&&) = default; };
+struct E : Base { C arr[2]; CopyOnly k; E(int x) : Base(x), arr{C(x), C(x)}, k(x) {} E(const E&) = default; E& operator=(const E&) = default; };
+struct F { C c; F(int x) : c(x) {} };  // implicit copy and move
+int run() {
+  D a(10);
+  copies = moves = copy_assigns = move_assigns = 0;
+  D b(static_cast<D&&>(a));
+  int r = 0;
+  if (moves == 4 && copies == 1 && a.b.v == -1 && a.arr[1].v == -1 && a.m.v == 0 && b.arr[1].v == 12 && b.plain == 15 && b.k.v == 14) r |= 1;
+  D c(0);
+  copies = moves = copy_assigns = move_assigns = 0;
+  c = static_cast<D&&>(b);
+  if (move_assigns == 4 && copy_assigns == 1 && copies == 0 && moves == 0 && b.b.v == -1 && c.b.v == 10 && c.m.v == 13 && b.m.v == 0 && c.plain == 15) r |= 2;
+  E e(3), f(4);
+  copies = moves = copy_assigns = move_assigns = 0;
+  E g(e);
+  f = static_cast<E&&>(e);  // only a copy assignment: the move is not declared
+  if (copies == 4 && copy_assigns == 4 && moves == 0 && move_assigns == 0 && e.b.v == 3 && f.b.v == 3) r |= 4;
+  F x(7), y(8);
+  copies = moves = copy_assigns = move_assigns = 0;
+  F z(static_cast<F&&>(x));
+  y = static_cast<F&&>(z);
+  F w(y);
+  w = y;
+  if (moves == 1 && move_assigns == 1 && copies == 1 && copy_assigns == 1 && x.c.v == -1 && y.c.v == 7 && w.c.v == 7) r |= 8;
+  return r;
+}

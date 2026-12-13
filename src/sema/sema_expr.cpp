@@ -1969,6 +1969,7 @@ QualType auto_param_type(Sema* s, u32 param, const Expr& arg) {
     if (sx == nullptr || arg.type == 0) return 0;
     u32 quals = 0;
     bool is_auto = false;
+    bool constrained = false;
     for (u32 tok = sx->spec_first; tok < sx->spec_end; ++tok) {
         Kw k = kw_at(s, tok);
         // (Or a template parameter of the lambda's own, "[]<typename T>(T* P)": deduced as
@@ -1981,12 +1982,25 @@ QualType auto_param_type(Sema* s, u32 param, const Expr& arg) {
             is_auto = true;
         } else if (k == Kw::const_) {
             quals |= kQualConst;
+        } else if (!is_auto && !own_param && tok_at(s, tok).kind == Tok::ColonColon) {
+            continue;  // (of a concept's name, "N::C auto")
+        } else if (!is_auto && named != 0 && s->p->decls.data[named].kind == DeclKind::Namespace && tok + 1 < sx->spec_end && tok_is(s, tok + 1, Tok::ColonColon)) {
+            continue;
+        } else if (!is_auto && named != 0 && s->p->decls.data[named].kind == DeclKind::Concept) {
+            // "C auto" or "C<U> auto": a constraint on what "auto" deduces, which is deduced as
+            // without it (whether the argument satisfies it is not checked here).
+            constrained = true;
+            if (tok + 1 < sx->spec_end && tok_is(s, tok + 1, Tok::Less)) {
+                u32 after = skip_template_args(s, tok + 1);
+                if (after == 0 || after > sx->spec_end) return 0;
+                tok = after - 1;
+            }
         } else {
             return 0;
         }
     }
     Tok op = Tok::None;
-    if (!is_auto) return 0;
+    if (!is_auto || (constrained && kw_at(s, sx->spec_end - 1) != Kw::auto_ && !(quals != 0 && kw_at(s, sx->spec_end - 2) == Kw::auto_))) return 0;
     if (s->p->decls.data[param].flags & kDeclPack) {
         // "auto&&... Values": the declarator up to the name, the "..." aside.
         u32 end = s->p->decls.data[param].name != 0 ? s->p->decls.data[param].tok : sx->decl_end;

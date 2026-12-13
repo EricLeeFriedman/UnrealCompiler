@@ -1,0 +1,2 @@
+extern "C" { unsigned int _mm_getcsr(void); void _mm_setcsr(unsigned int __i); }
+int run() { unsigned c = _mm_getcsr(); _mm_setcsr(c | 0x8040); unsigned d = _mm_getcsr(); _mm_setcsr(c); return (d & 0x8040) == 0x8040 && (c & 0x1f80) == 0x1f80 ? 0 : 1; }

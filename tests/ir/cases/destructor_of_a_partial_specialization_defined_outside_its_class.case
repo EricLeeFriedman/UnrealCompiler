@@ -1,0 +1,8 @@
+using Index = unsigned;
+template <typename T, Index L> class LeafNode { public: T v; ~LeafNode(); };
+template <Index L> class LeafNode<bool, L> { public: int m; LeafNode(); ~LeafNode(); };
+template <Index L> inline LeafNode<bool, L>::LeafNode() : m(1) {}
+template <Index L> inline LeafNode<bool, L>::~LeafNode() {}
+template <typename T, Index L> inline LeafNode<T, L>::~LeafNode() {}
+int g;
+int run() { LeafNode<bool, 3> a; LeafNode<int, 3> b{}; auto* p = new LeafNode<bool, 3>; delete p; return a.m == 1 ? 0 : 1; }

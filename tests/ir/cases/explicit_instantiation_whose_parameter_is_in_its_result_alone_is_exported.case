@@ -1,0 +1,8 @@
+template <class T> struct P { T* p; };
+struct B { int x; };
+namespace H {
+template <class T> __declspec(dllexport) P<T> Make(const int& o);
+template <class T> P<T> Make(const int& o) { P<T> r = {}; r.p = nullptr; (void)o; return r; }
+template __declspec(dllexport) P<B> Make(const int& o);
+}
+int run() { return 0; }

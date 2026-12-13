@@ -1,0 +1,8 @@
+struct A { A() : x(5), y(6) {} private: int x; int y; };
+template<typename Tag, typename Tag::MemberType Member>
+struct TShim { friend typename Tag::MemberType GetMember(Tag) { return Member; } };
+struct FXTag { typedef int A::*MemberType; friend MemberType GetMember(FXTag); };
+template struct TShim<FXTag, &A::x>;
+struct FYTag { typedef int A::*MemberType; friend MemberType GetMember(FYTag); };
+template struct TShim<FYTag, &A::y>;
+int run() { A a; return a.*GetMember(FXTag()) == 5 && a.*GetMember(FYTag()) == 6 ? 0 : 1; }

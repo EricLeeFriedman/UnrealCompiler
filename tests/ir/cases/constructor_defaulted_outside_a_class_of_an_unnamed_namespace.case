@@ -1,0 +1,10 @@
+namespace {
+struct M { int m = 2; };
+class S { public: S(); ~S(); class List { public: List(); ~List(); int count() const { return n + mm.m; } private: M mm; int n = 1; }; };
+}
+S::S() {}
+S::~S() = default;
+using List = S::List;
+List::List() = default;
+List::~List() { }
+int run() { List l; return l.count() == 3 ? 0 : 1; }

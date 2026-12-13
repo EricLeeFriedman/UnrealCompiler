@@ -41,22 +41,6 @@ L0:
 
 $"??0V@@QEAA@H@Z" = comdat any
 
-define linkonce_odr dso_local ptr @"??0S@@QEAA@H@Z"(ptr %this, i32 %a0) comdat {
-L0:
-  %this.addr = alloca ptr, align 8
-  %v14 = alloca i32, align 4
-  store ptr %this, ptr %this.addr, align 8
-  store i32 %a0, ptr %v14, align 4
-  %t0 = load ptr, ptr %this.addr, align 8
-  %t1 = load ptr, ptr %this.addr, align 8
-  %t2 = load i32, ptr %v14, align 4
-  store i32 %t2, ptr %t1, align 4
-  %t3 = load ptr, ptr %this.addr, align 8
-  ret ptr %t3
-}
-
-$"??0S@@QEAA@H@Z" = comdat any
-
 define linkonce_odr dso_local ptr @"??0V@@QEAA@AEBU0@@Z"(ptr %this, ptr %other) comdat {
 L0:
   %this.addr = alloca ptr, align 8
@@ -84,6 +68,22 @@ L0:
 }
 
 $"??0V@@QEAA@$$QEAU0@@Z" = comdat any
+
+define linkonce_odr dso_local ptr @"??0S@@QEAA@H@Z"(ptr %this, i32 %a0) comdat {
+L0:
+  %this.addr = alloca ptr, align 8
+  %v14 = alloca i32, align 4
+  store ptr %this, ptr %this.addr, align 8
+  store i32 %a0, ptr %v14, align 4
+  %t0 = load ptr, ptr %this.addr, align 8
+  %t1 = load ptr, ptr %this.addr, align 8
+  %t2 = load i32, ptr %v14, align 4
+  store i32 %t2, ptr %t1, align 4
+  %t3 = load ptr, ptr %this.addr, align 8
+  ret ptr %t3
+}
+
+$"??0S@@QEAA@H@Z" = comdat any
 
 define linkonce_odr dso_local ptr @"??0S@@QEAA@AEBU0@@Z"(ptr %this, ptr %a0) comdat {
 L0:

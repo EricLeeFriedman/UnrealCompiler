@@ -1,0 +1,16 @@
+template <bool C, typename T> struct MaybeAddConst { typedef T Type; };
+template <typename T> struct MaybeAddConst<true, T> { typedef const T Type; };
+struct V { int x; V(int a) : x(a) {} ~V() {} private: V(const V&); };
+template <bool Const, typename ValueT> struct GObj {
+    typedef typename MaybeAddConst<Const, ValueT>::Type ValueType;
+    GObj(ValueType& v) : value_(v) {}
+    operator ValueType&() const { return value_; }
+    ValueType& value_;
+};
+const V* address(const V& v) { return &v; }
+GObj<true, V> make(const V& v) { return GObj<true, V>(v); }
+int run() {
+    V v(7);
+    GObj<true, V> o(v);
+    return address(o) == &v && address(make(v)) == &v && &static_cast<const V&>(o) == &v ? 0 : 1;
+}

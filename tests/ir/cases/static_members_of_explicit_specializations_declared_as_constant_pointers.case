@@ -1,0 +1,8 @@
+template <typename T> struct TI;
+template<> struct TI<void> { static const void* const TypeId; static const int N; private: static const void* const TypePtr; };
+const void* const TI<void>::TypePtr = nullptr;
+const void* const TI<void>::TypeId = static_cast<const void* const>(TI<void>::TypePtr);
+const int TI<void>::N = 4;
+struct P { static const void* const Q; };
+const void* const P::Q = nullptr;
+int run() { return 0; }

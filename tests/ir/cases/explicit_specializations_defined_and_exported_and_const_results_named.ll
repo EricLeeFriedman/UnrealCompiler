@@ -28,23 +28,6 @@ L0:
   ret i32 %t1
 }
 
-define dso_local i32 @"?run@@YAHXZ"() {
-L0:
-  %v43 = alloca [4 x i8], align 4
-  call void @llvm.memset.p0.i64(ptr align 4 %v43, i8 0, i64 4, i1 false)
-  store i32 5, ptr %v43, align 4
-  %t0 = call ptr @"??$StaticEnum@W4EColor@@@@YAPEAUUEnum@@XZ"()
-  %t1 = load i32, ptr %t0, align 4
-  %t2 = call i32 @"??$Twice@N@@YAHN@Z"(double 0x4000000000000000)
-  %t3 = add nsw i32 %t1, %t2
-  %t4 = call i32 @"?Count@FVol@@QEBA?BHXZ"(ptr %v43)
-  %t5 = add nsw i32 %t3, %t4
-  %t6 = call ptr @"??$Owner@H@FVol@@QEBAPEAHH@Z"(ptr %v43, i32 1)
-  %t7 = load i32, ptr %t6, align 4
-  %t8 = add nsw i32 %t5, %t7
-  ret i32 %t8
-}
-
 define dso_local dllexport ptr @"??$Owner@H@FVol@@QEBAPEAHH@Z"(ptr %this, i32 %a0) {
 L0:
   %this.addr = alloca ptr, align 8
@@ -62,6 +45,23 @@ L2:
 L3:
   %t3 = phi ptr [ %t2, %L1 ], [ null, %L2 ]
   ret ptr %t3
+}
+
+define dso_local i32 @"?run@@YAHXZ"() {
+L0:
+  %v43 = alloca [4 x i8], align 4
+  call void @llvm.memset.p0.i64(ptr align 4 %v43, i8 0, i64 4, i1 false)
+  store i32 5, ptr %v43, align 4
+  %t0 = call ptr @"??$StaticEnum@W4EColor@@@@YAPEAUUEnum@@XZ"()
+  %t1 = load i32, ptr %t0, align 4
+  %t2 = call i32 @"??$Twice@N@@YAHN@Z"(double 0x4000000000000000)
+  %t3 = add nsw i32 %t1, %t2
+  %t4 = call i32 @"?Count@FVol@@QEBA?BHXZ"(ptr %v43)
+  %t5 = add nsw i32 %t3, %t4
+  %t6 = call ptr @"??$Owner@H@FVol@@QEBAPEAHH@Z"(ptr %v43, i32 1)
+  %t7 = load i32, ptr %t6, align 4
+  %t8 = add nsw i32 %t5, %t7
+  ret i32 %t8
 }
 
 declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)

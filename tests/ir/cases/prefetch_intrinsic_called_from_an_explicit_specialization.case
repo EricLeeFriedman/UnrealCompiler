@@ -1,0 +1,5 @@
+extern "C" void _mm_prefetch(char const* _A, int _Sel);
+typedef const char* SsePrefetchPtrType;
+template <typename T> inline void prefetch(const T* addr) {}
+template <> inline void prefetch<float>(const float* addr) { _mm_prefetch((SsePrefetchPtrType)(addr), 1); }
+int run() { float x[4] = {}; prefetch(x); return 0; }

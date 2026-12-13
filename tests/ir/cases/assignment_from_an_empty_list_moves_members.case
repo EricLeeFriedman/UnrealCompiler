@@ -1,0 +1,14 @@
+struct U {
+  int* p;
+  U() : p(nullptr) {}
+  U(U&& o) : p(o.p) { o.p = nullptr; }
+  U& operator=(U&& o) { p = o.p == nullptr ? reinterpret_cast<int*>(8) : o.p; o.p = nullptr; return *this; }
+  U(const U&) = delete;
+  U& operator=(const U&) = delete;
+  ~U() {}
+};
+struct Q {
+  struct { U u; int* cur = nullptr; bool b = false; void push() { b = true; } } prof;
+  void reset() { prof = {}; }
+};
+int run() { Q q; q.prof.push(); q.reset(); return !q.prof.b && q.prof.u.p == reinterpret_cast<int*>(8) ? 0 : 1; }

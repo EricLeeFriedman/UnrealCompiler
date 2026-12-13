@@ -555,6 +555,19 @@ u32 function_definition(Sema* s, u32 fn, u32 inst) {
         }
     }
     if (d.init != 0 && p->nodes.data[d.init].kind == NodeKind::Body) return fn;
+    if ((d.flags & kDeclLocal) && !is_template && p->scopes.data[pd.scope].kind != ScopeKind::Class) {
+        // A function declared in a block, "extern void appDefragmentTexturePool();": the one of
+        // the namespace around it, defined there ("inline void appDefragmentTexturePool() {}").
+        u32 around = pd.scope;
+        while (around != 0 && p->scopes.data[around].kind != ScopeKind::Namespace) around = p->scopes.data[around].parent;
+        const u32* outer = around != 0 ? p->names.find((u64{around} << 32) | pd.name) : nullptr;
+        u32 outer_steps = 0;
+        for (u32 x = outer != nullptr ? *outer : 0; x != 0 && outer_steps < 256; x = p->decls.data[x].prev_named, ++outer_steps) {
+            const Decl& xd = p->decls.data[x];
+            if (xd.kind != DeclKind::Function || xd.scope != around || (xd.flags & kDeclTemplated)) continue;
+            if (defines(s, fn, x, inst, &type)) return x;
+        }
+    }
     // A later declaration in the same namespace.
     const u32* latest = p->names.find((u64{pd.scope} << 32) | pd.name);
     u32 steps = 0;
@@ -6622,6 +6635,17 @@ Expr assign_expr(Typer* t, const Node& n, u32 depth) {
                 }
                 s->callees.put(t->op_key, note);
             }
+            if (quick.type != 0 && operands[1].type == 0 && t->op_key != 0 && right_node != 0 && s->p->nodes.data[right_node].kind == NodeKind::InitList) {
+                // ("x = {}": a temporary the list makes, moved from if the class is given an
+                // operator= that moves.)
+                QualType self = canonical(s, operands[0].type) & ~kQualMask;
+                bool declares = false;
+                bool can_move = false;
+                bool templates = false;
+                if (assignment_members(s, self, &declares, &can_move, &templates) && !declares && !templates) {
+                    s->callees.put(t->op_key, (u64{can_move ? 0xFFFFFFFAu : 0xFFFFFFFBu} << 32) | qt_index(self));
+                }
+            }
             if (quick.type != 0 || operands[1].type == 0) return quick;
             return operator_expr(t, op, kNameOperatorTok + static_cast<u32>(op), operands, 2, 0);
         }
@@ -7753,7 +7777,11 @@ static u32 qualified_class_inst(Sema* s, u32 function, bool templated) {
     const DeclSyntax* sx = syntax_or_null(s, function);
     if (scope.kind != ScopeKind::Class || scope.owner == 0 || sx == nullptr || (!templated && (d.flags & kDeclTemplated))) return 0;
     u32 first = sx->decl_first;
-    while (first < d.tok && (tok_is(s, first, Tok::Star) || tok_is(s, first, Tok::Amp) || tok_is(s, first, Tok::AmpAmp))) ++first;
+    // (And the qualifiers of a pointer, "const void* const TI<void>::TypePtr".)
+    while (first < d.tok && (tok_is(s, first, Tok::Star) || tok_is(s, first, Tok::Amp) || tok_is(s, first, Tok::AmpAmp) || kw_at(s, first) == Kw::const_ ||
+                             kw_at(s, first) == Kw::volatile_)) {
+        ++first;
+    }
     u32 end = d.tok;
     if (end > first && tok_is(s, end - 1, Tok::Tilde)) --end;  // a destructor's name
     if (end < first + 2 || !tok_is(s, end - 1, Tok::ColonColon)) return 0;
@@ -11979,7 +12007,15 @@ u32 specialized_member_template(Sema* s, u32 spec, u32 owner, u32* inst) {
         if (xd.scope != d.scope || xd.kind != DeclKind::FunctionTemplate || xd.target == 0) continue;
         u32 key = x;
         u32 made = 0;
-        if (deduce_call(s, key, owner, written.data, written.count, args, ft.c, &made) != 1 || made == 0) continue;
+        if (deduce_call(s, key, owner, written.data, written.count, args, ft.c, &made) != 1 || made == 0) {
+            // (Or from the whole function's type, where a parameter is in its result alone:
+            // "template <> int S::G(int&) const" of "template <class T> T G(int&) const"
+            // [temp.deduct.decl].)
+            Expr whole = {};
+            whole.type = canonical(s, type) & ~kQualMask;
+            made = 0;
+            if (deduce_call(s, key, owner, written.data, written.count, &whole, kDeduceAddress, &made) != 1 || made == 0) continue;
+        }
         // (The instance's function has the specialization's type: "template <> void f(int)" and
         // "template <> void f(long)" are two.)
         u32 fn = p->decls.data[key].target;

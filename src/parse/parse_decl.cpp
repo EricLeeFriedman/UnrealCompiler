@@ -107,11 +107,91 @@ static u32 simple_alias_target(Parser* p, u32 t, u32 end) {
     return t;
 }
 
+// The declaration the name written at *at ("N::C", "::N::C" or "C") names, looked up from
+// `scope`, with *at moved past it; 0 if it is not such a name or names nothing known.
+static u32 written_name(Parser* p, u32* at, u32 end, u32 scope) {
+    u32 t = *at;
+    bool global = t < end && p->toks.data[t].kind == Tok::ColonColon;
+    if (global) ++t;
+    if (t >= end || !is_ident(p->toks.data[t])) return 0;
+    u32 found = 0;
+    if (global) {
+        found = lookup_member(p, 1, p->toks.data[t].ident);
+    } else {
+        u32 saved = p->scope;
+        p->scope = scope;
+        found = lookup_unqualified(p, p->toks.data[t].ident);
+        p->scope = saved;
+    }
+    for (++t; found != 0 && t + 1 < end && p->toks.data[t].kind == Tok::ColonColon && is_ident(p->toks.data[t + 1]); t += 2) {
+        bool dependent = false;
+        u32 inner = qualifier_scope(p, found, &dependent);
+        found = inner != 0 ? lookup_member(p, inner, p->toks.data[t + 1].ident) : 0;
+    }
+    if (found != 0) *at = t;
+    return found;
+}
+
+// Whether declarations `x` and `y` are of the same entity: one class declared twice, "struct
+// FAudioBuffer;" and its definition, is one.
+static bool same_entity(const Parser* p, u32 x, u32 y) {
+    if (x == y) return true;
+    const Decl& a = p->decls.data[x];
+    const Decl& b = p->decls.data[y];
+    return a.kind == b.kind && a.name == b.name && a.name != 0 && a.scope == b.scope &&
+           (a.kind == DeclKind::Class || a.kind == DeclKind::ClassTemplate || a.kind == DeclKind::Enum);
+}
+
 // Like same_tokens, but a "::" that begins an argument ("TB<::F>" and "TB<F>") is not compared:
-// the arguments of a specialization written two ways.
-static bool same_arguments(Parser* p, u32 a, u32 a_end, u32 b, u32 b_end) {
+// the arguments of a specialization written two ways. (Nor how a name is qualified,
+// "TArray<FAudioBuffer>" in namespace Metasound and "TArray<Metasound::FAudioBuffer>" outside
+// it: the declarations the names name, from where each is written, `a_scope` and `b_scope`.)
+// The token that closes the list of arguments that `t` is inside (at a "," of it), or 0 if it
+// closes with more lists than its own (">>").
+static u32 list_close(Parser* p, u32 t, u32 end) {
+    u32 level = 0;
+    for (; t < end; ++t) {
+        Tok kind = p->toks.data[t].kind;
+        if (kind == Tok::Less) ++level;
+        if (kind == Tok::GreaterGreater && level < 2) return 0;
+        if (kind == Tok::Greater && level == 0) return t;
+        if (kind == Tok::Greater) --level;
+        if (kind == Tok::GreaterGreater) level -= 2;
+    }
+    return 0;
+}
+
+// Whether the tokens [t, end) stay inside the `depth` lists open at t, closing none of them.
+static bool inside_lists(Parser* p, u32 t, u32 end, u32 depth) {
+    for (; t < end; ++t) {
+        Tok kind = p->toks.data[t].kind;
+        if (kind == Tok::Less) ++depth;
+        if (u32 closed = angles_closed(p->toks.data[t]); closed != 0) {
+            if (depth <= closed) return false;
+            depth -= closed;
+        }
+    }
+    return true;
+}
+
+// (With `defaults`, a list inside the arguments may have more arguments in one than in the
+// other, "TWeakPtr<FDetailTreeNode>" and "TWeakPtr<FDetailTreeNode, ESPMode::ThreadSafe>":
+// those its template's defaults give.)
+static bool same_arguments(Parser* p, u32 a, u32 a_end, u32 a_scope, u32 b, u32 b_end, u32 b_scope, bool defaults) {
     bool argument_starts = true;
+    u32 depth = 0;
     for (;;) {
+        // (A list closed by the ">>" that closes the whole too has no token of its own here:
+        // the rest of the other's is in it.)
+        if (defaults && depth != 0 && a == a_end && b < b_end && p->toks.data[b].kind == Tok::Comma) return inside_lists(p, b, b_end, depth);
+        if (defaults && depth != 0 && b == b_end && a < a_end && p->toks.data[a].kind == Tok::Comma) return inside_lists(p, a, a_end, depth);
+        if (defaults && depth != 0 && a < a_end && b < b_end) {
+            Tok ak = p->toks.data[a].kind;
+            Tok bk = p->toks.data[b].kind;
+            if (ak == Tok::Comma && bk == Tok::Greater) a = list_close(p, a, a_end);
+            if (bk == Tok::Comma && ak == Tok::Greater) b = list_close(p, b, b_end);
+            if (a == 0 || b == 0) return false;
+        }
         if (argument_starts && a < a_end && p->toks.data[a].kind == Tok::ColonColon) ++a;
         if (argument_starts && b < b_end && p->toks.data[b].kind == Tok::ColonColon) ++b;
         if (a == a_end || b == b_end) return a == a_end && b == b_end;
@@ -119,9 +199,22 @@ static bool same_arguments(Parser* p, u32 a, u32 a_end, u32 b, u32 b_end) {
         // "M<FRealDouble, 3>".)
         u32 x = argument_starts ? simple_alias_target(p, a, a_end) : a;
         u32 y = argument_starts ? simple_alias_target(p, b, b_end) : b;
-        if (!same_tokens(p, x, x + 1, y, y + 1)) return false;
+        if (!same_tokens(p, x, x + 1, y, y + 1)) {
+            u32 a_past = a;
+            u32 b_past = b;
+            u32 named_a = is_ident(p->toks.data[a]) ? written_name(p, &a_past, a_end, a_scope) : 0;
+            u32 named_b = named_a != 0 && is_ident(p->toks.data[b]) ? written_name(p, &b_past, b_end, b_scope) : 0;
+            if (named_b == 0 || !same_entity(p, named_a, named_b)) return false;
+            a = a_past;
+            b = b_past;
+            argument_starts = false;
+            continue;
+        }
         Tok kind = p->toks.data[a].kind;
         argument_starts = kind == Tok::Less || kind == Tok::Comma;
+        if (kind == Tok::Less) ++depth;
+        if (kind == Tok::Greater && depth != 0) --depth;
+        if (kind == Tok::GreaterGreater) depth = depth < 2 ? 0 : depth - 2;
         ++a;
         ++b;
     }
@@ -177,6 +270,7 @@ static u32 declared_in_written_specialization(Parser* p, const NameInfo& n, u32*
 // qualifier's; else 0.
 static u32 written_specialization_scope(Parser* p, u32 name_tok, u32 qualifier_scope) {
     u32 t = name_tok;
+    if (t != 0 && p->toks.data[t - 1].kind == Tok::Tilde) --t;  // a destructor's, "D<R, V>::~D()"
     if (t < 3 || qualifier_scope == 0 || p->toks.data[t - 1].kind != Tok::ColonColon || p->toks.data[t - 2].kind != Tok::Greater) return 0;
     u32 close = t - 2;
     u32 depth = 0;
@@ -187,6 +281,7 @@ static u32 written_specialization_scope(Parser* p, u32 name_tok, u32 qualifier_s
         if (kind == Tok::Less && --depth == 0) break;
         if (open == 0) return 0;
     }
+    u32 by_defaults = 0;
     for (u32 l = p->scopes.data[qualifier_scope].first_link; l != 0; l = p->links.data[l].next) {
         u32 candidate = p->links.data[l].scope;
         const Scope& sc = p->scopes.data[candidate];
@@ -205,13 +300,21 @@ static u32 written_specialization_scope(Parser* p, u32 name_tok, u32 qualifier_s
         }
         // (The arguments' names are looked up where the definition is written: in the
         // namespace, outside the class whose member it defines.)
+        // (And the specialization's, in the namespace around it.)
         u32 saved = p->scope;
         while (p->scope != 0 && p->scopes.data[p->scope].kind != ScopeKind::Namespace) p->scope = p->scopes.data[p->scope].parent;
-        bool same = end < p->toks.count && same_arguments(p, spec.tok + 2, end, open + 1, close);
+        u32 spec_scope = sc.parent;
+        while (spec_scope != 0 && p->scopes.data[spec_scope].kind != ScopeKind::Namespace) spec_scope = p->scopes.data[spec_scope].parent;
+        bool same = end < p->toks.count && same_arguments(p, spec.tok + 2, end, spec_scope, open + 1, close, p->scope, false);
+        // (Or, where no specialization is written with the same arguments, the one only whose
+        // arguments differ by those defaults give.)
+        if (!same && end < p->toks.count && same_arguments(p, spec.tok + 2, end, spec_scope, open + 1, close, p->scope, true)) {
+            by_defaults = by_defaults == 0 ? candidate : ~0u;
+        }
         p->scope = saved;
         if (same) return candidate;
     }
-    return 0;
+    return by_defaults != ~0u ? by_defaults : 0;
 }
 
 // "template <int N, class R> R D<R, V<N, R>>::f() { ... }": a member of the specialization of D
@@ -221,6 +324,7 @@ static u32 written_specialization_scope(Parser* p, u32 name_tok, u32 qualifier_s
 // written so.
 static u32 written_partial_specialization_scope(Parser* p, u32 name_tok, u32 qualifier_scope) {
     u32 t = name_tok;
+    if (t != 0 && p->toks.data[t - 1].kind == Tok::Tilde) --t;  // a destructor's, "D<R, V>::~D()"
     if (t < 3 || qualifier_scope == 0 || p->toks.data[t - 1].kind != Tok::ColonColon || p->toks.data[t - 2].kind != Tok::Greater) return 0;
     u32 close = t - 2;
     u32 depth = 0;

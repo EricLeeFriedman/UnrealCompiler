@@ -1163,7 +1163,20 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
                 if (canonical_type(s, arg.type).kind == TypeKind::Record) {
                     u32 fn = 0;
                     u32 fn_inst = 0;
-                    if (scalar_conversion(s, canonical(s, arg.type) & ~kQualMask, false, kConvertAny, &fn, &fn_inst) == 0) return conv_of(Rank::None);
+                    int converts = scalar_conversion(s, canonical(s, arg.type) & ~kQualMask, false, kConvertAny, &fn, &fn_inst);
+                    if (converts == 0) return conv_of(Rank::None);
+                    // (One whose one conversion function makes that very type: that conversion,
+                    // which does not narrow, "unsigned" given {Counter} of a class with an
+                    // "operator uint32", beside a std::initializer_list<Counter>.)
+                    if (converts == 1 && fn != 0) {
+                        QualType made = conversion_target(s, fn, fn_inst);
+                        const Type mc = made != 0 && !is_unresolved(s, made) ? type_of(s, made) : Type{};
+                        QualType plain = mc.kind == TypeKind::LValueRef || mc.kind == TypeKind::RValueRef ? canonical(s, mc.a) : made != 0 ? canonical(s, made) : 0;
+                        if (plain != 0 && (plain & ~kQualMask) == (target & ~kQualMask)) {
+                            Conv c = convert(s, element, target, true, false, 0);
+                            if (c.rank == Rank::User) return c;
+                        }
+                    }
                 }
                 return conv_of(Rank::Unknown);
             }

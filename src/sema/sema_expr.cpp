@@ -7362,9 +7362,13 @@ void typer_begin(Sema* s, Typer* t, u32 function) {
         for (u32 m = p->decls.data[scope.owner].first_child; m != 0 && !in_class; m = p->decls.data[m].next) in_class = m == function;
         u32 own_params = 0;
         for (u32 c = d.first_child; c != 0; c = p->decls.data[c].next) own_params += p->decls.data[c].kind == DeclKind::Param;
+        // (A member template's function is not a function that is not a template: "template <class
+        // A> FBucket& FTable::FindOrCreateBucket(uint32, A&&)" beside a static one of two
+        // parameters, ParkingLot's.)
+        bool own_template = d.parent != 0 && p->decls.data[d.parent].kind == DeclKind::FunctionTemplate;
         for (u32 m = p->decls.data[scope.owner].first_child; m != 0 && !is_static && !in_class; m = p->decls.data[m].next) {
             const Decl& md = p->decls.data[m];
-            if (md.kind != DeclKind::Function || md.name != d.name || m == function) continue;
+            if (md.kind != DeclKind::Function || md.name != d.name || m == function || own_template) continue;
             const DeclSyntax* mx = syntax_or_null(s, m);
             // A static function of that name that takes as many: which one is defined here is
             // not matched up further.

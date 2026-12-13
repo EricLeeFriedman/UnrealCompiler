@@ -9150,12 +9150,13 @@ u32 array_items_into(Emit* e, u32 first_item, Str to, QualType type, bool elided
                 zero.text = zero_text(s, element, zero.scalar);
                 store(e, zero, address);
             } else if (list.first == list.last && p->nodes.data[list.first].kind != NodeKind::InitList) {
-                store(e, convert(e, rvalue(e, list.first), element, false), address);
+                store(e, convert(e, rvalue_for(e, list.first, element), element, false), address);
             } else {
                 fail(e, "a list of initializers for a number");
             }
         } else {
-            Val value = convert(e, rvalue(e, item), c.a & ~kQualMask, false);
+            // (As rvalue_for has it: a lambda or a function's name where a pointer is wanted.)
+            Val value = convert(e, rvalue_for(e, item, c.a & ~kQualMask), c.a & ~kQualMask, false);
             store(e, value, address);
         }
         ++index;

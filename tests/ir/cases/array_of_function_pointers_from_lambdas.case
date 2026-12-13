@@ -1,0 +1,14 @@
+// An array of function pointers made from lambdas that capture nothing, as GeometrySelectionUtil's
+// "constexpr ConvertSelectionFunc ConvertFuncs[6][6] = {{ToTriVtx, ...}}" has, and from an
+// overloaded function's name.
+typedef int (*Fn)(int);
+int twice(int v) { return v * 2; }
+int twice(long v) { return static_cast<int>(v) * 3; }
+int run() {
+    auto up = [](int v) { return v + 1; };
+    auto down = [](int v) { return v - 1; };
+    constexpr Fn grid[2][2] = {{up, down}, {down, up}};
+    const Fn row[3] = {up, twice, {down}};
+    Fn plain[2] = {down, up};
+    return grid[0][1](10) * 1000 + grid[1][1](10) * 10 + row[1](4) + row[2](1) + plain[1](0);
+}

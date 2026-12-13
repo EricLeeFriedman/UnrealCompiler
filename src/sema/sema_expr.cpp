@@ -3051,6 +3051,27 @@ bool resolve_name(Typer* t, const Node& n, u32* decl, u32* inst) {
         }
         return false;
     }
+    if (t->partial_member && t->this_known && t->this_type != 0 && (n.extra == 0 || n.extra == n.tok)) {
+        // In a member of a partial specialization defined outside it, a member the parser found
+        // in another specialization of the template, "mMatrix" of LexicoArray2<true, Real, R, C>
+        // in LexicoArray2<true, Real>::operator(): the partial specialization's own.
+        const Parser* p = s->p;
+        const Decl& named = p->decls.data[n.ref];
+        const PpToken& word = tok_at(s, n.tok);
+        if (named.parent != 0 && named.parent != t->cls && p->decls.data[named.parent].kind == DeclKind::Class &&
+            (p->decls.data[named.parent].flags & (kDeclTemplated | kDeclSpecialization)) && word.kind == Tok::Identifier && word.reserved == 0 &&
+            p->scopes.data[named.scope].kind == ScopeKind::Class) {
+            const Type own = canonical_type(s, t->this_type);
+            Why why = Why::None;
+            u32 member = 0;
+            u32 member_inst = 0;
+            if (own.kind == TypeKind::Record && lookup_in_class(s, own.a, own.d, word.ident, &member, &member_inst, &why, 0) == Found::Yes) {
+                *decl = member;
+                *inst = member_inst;
+                return true;
+            }
+        }
+    }
     bool outside = false;
     *inst = owner_inst(s, n.ref, t->env.inst, &outside);
     *decl = n.ref;
@@ -6871,7 +6892,7 @@ void typer_begin_inst(Sema* s, Typer* t, u32 function, u32 inst) {
             if (p->decls.data[in.tmpl].kind != DeclKind::ClassTemplate || tag_key(s, p->decls.data[in.tmpl].target) != tag_key(s, primary_cls)) continue;
             partial_inst = i;
             t->cls = in.pattern;
-            t->partial_member = true;
+                    t->partial_member = true;
         }
     }
     // The class's own instance: the one, among `inst` and those around it, the class is the

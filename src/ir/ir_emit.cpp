@@ -14916,7 +14916,10 @@ void init_members(Emit* e, u32 body, const RecordLayout* layout, u64 base, u32* 
             const PpToken& name = tok_at(s, written.tok);
             // (The parser may have found something else of that name: a parameter named as the
             // member is, "Data(Data)", or something outside the class.)
-            bool unfound = written.ref == 0 || p->decls.data[written.ref].kind != DeclKind::Field;
+            // (Or, in a member of a partial specialization defined outside it, a member of another
+            // specialization of the template, as resolve_name says.)
+            bool unfound = written.ref == 0 || p->decls.data[written.ref].kind != DeclKind::Field ||
+                           (e->typer.partial_member && p->decls.data[written.ref].parent != fd.parent);
             bool by_name = unfound && name.kind == Tok::Identifier && name.ident == fd.name && written.extra == written.tok + 1;
             if (written.ref == field || by_name) mi = child;
         }

@@ -160,8 +160,7 @@ static bool member_surely_not_template(Parser* p, u32 member, u32 name) {
         for (u32 t = sx.spec_first, level = 0; t < sx.spec_end; ++t) {
             Tok tk = p->toks.data[t].kind;
             if (tk == Tok::Less) ++level;
-            else if (tk == Tok::Greater && level != 0) --level;
-            else if (tk == Tok::GreaterGreater) level = level >= 2 ? level - 2 : 0;
+            else if (u32 closed = angles_closed(p->toks.data[t]); closed != 0) level -= level < closed ? level : closed;
             else if (tk == Tok::Star && level == 0) ++stars;
         }
         if (stars > (arrow && hops == 0 ? 1u : 0u)) return false;
@@ -173,8 +172,7 @@ static bool member_surely_not_template(Parser* p, u32 member, u32 name) {
         for (u32 t = sx.spec_first; t < sx.spec_end; ++t) {
             Tok tk = p->toks.data[t].kind;
             if (tk == Tok::Less) ++depth;
-            else if (tk == Tok::Greater && depth != 0) --depth;
-            else if (tk == Tok::GreaterGreater) depth = depth >= 2 ? depth - 2 : 0;
+            else if (u32 closed = angles_closed(p->toks.data[t]); closed != 0) depth -= depth < closed ? depth : closed;
             else if (depth == 0 && is_ident(p->toks.data[t])) {
                 last = p->tok_ref.data[t];
                 last_tok = t;

@@ -42,6 +42,7 @@ inline constexpr u16 kPpFileLoc = 1 << 5;            // spelled in a file where 
 inline constexpr u16 kPpIgnoredComma = 1 << 6;       // a lone comma from an argument: does not separate arguments (MSVC)
 inline constexpr u16 kPpCommaAfterElided = 1 << 7;   // the comma after this token was dropped with an empty __VA_ARGS__
 inline constexpr u16 kPpStringified = 1 << 8;        // made by # in a macro
+inline constexpr u16 kPpSplitGreater = 1 << 9;       // a '>' left of a ">>" the parser split: it closes two template argument lists
 
 // A preprocessing token. `loc` says where its spelling is: an offset into one of the
 // translation unit's files (each file gets a range of this 32-bit space, see PpTuFile) or into

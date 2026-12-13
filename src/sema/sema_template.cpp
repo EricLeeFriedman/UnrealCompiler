@@ -98,8 +98,7 @@ u32 param_depth(Sema* s, u32 param) {
         u32 t = p->decls.data[param].tok;
         u32 nested = 0;
         for (u32 steps = 0; t > 0 && steps < 4096; --t, ++steps) {
-            if (tok_is(s, t, Tok::Greater)) ++nested;
-            if (tok_is(s, t, Tok::GreaterGreater)) nested += 2;
+            nested += angles_closed(tok_at(s, t));
             if (tok_is(s, t, Tok::Less) && nested-- == 0) break;
         }
         // (t is at the head's '<'.)
@@ -3459,7 +3458,7 @@ static bool expanded_within(Sema* s, u32 t, u32 end) {
             ++depth;
             continue;
         }
-        u32 closes = k == Tok::GreaterGreater ? 2 : (k == Tok::Greater || k == Tok::RParen || k == Tok::RSquare || k == Tok::RBrace) ? 1 : 0;
+        u32 closes = (k == Tok::RParen || k == Tok::RSquare || k == Tok::RBrace) ? 1 : angles_closed(tok_at(s, x));
         if (closes == 0 && !(k == Tok::Comma && depth == 0)) continue;
         if (k == Tok::Comma) {
             if (!checked && tok_is(s, x - 1, Tok::Ellipsis)) return true;

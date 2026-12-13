@@ -1,0 +1,11 @@
+// A constant object holding a null pointer, "{nullptr, 3}" and "V(nullptr, 3)", or a string's first
+// character from a constructor: its other members still read in a constant expression.
+struct V { const char* d; int n; };
+constexpr V Start = {nullptr, 3};
+int arr[Start.n + 1];
+struct W { const char* d; int n; constexpr W(const char* s, int l) : d(s), n(l) {} };
+constexpr W Null = W(nullptr, 2);
+constexpr W Text = W("abc", 3);
+template<int N> struct Builder { char b[N]; };
+struct Holder { Builder<Null.n + Text.n> b; };
+int run() { return sizeof(arr) + sizeof(Holder) * 10 + Text.d[1]; }

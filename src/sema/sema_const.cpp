@@ -383,6 +383,13 @@ Value convert_to(const Sema* s, Value v, QualType t, bool* ok) {
         *ok = true;
         v.type = type_of(s, t).canonical;
         return v;  // the enum's own type: its value stays as it is
+    } else if (c.kind == TypeKind::Pointer && v.object == 0 && v.bits == 0 && v.type != 0 && !is_unresolved(s, v.type) &&
+               (canonical_type(s, v.type).kind == TypeKind::Pointer ||
+                (canonical_type(s, v.type).kind == TypeKind::Builtin && canonical_type(s, v.type).builtin == Builtin::NullPtr))) {
+        // A null pointer, "nullptr" or one of another pointer type, given to a pointer: null.
+        *ok = true;
+        v.type = type_of(s, t).canonical;
+        return v;
     } else {
         *ok = false;
         return v;
@@ -2792,6 +2799,10 @@ bool init_fields(Eval* e, QualType record, u32 body, u32 depth) {
         }
         bool ok = false;
         Value converted = convert_to(s, v, type, &ok);
+        if (!ok && kind == TypeKind::Pointer && v.object != 0) {
+            converted = v;  // (an address the evaluator holds)
+            ok = true;
+        }
         u32 at = 0;
         QualType slot_type = 0;
         u64 have = 0;
@@ -3189,7 +3200,11 @@ static bool local_object_in(Eval* e, QualType type, u32 init, Value* out, u32 de
         if (argc >= kMaxCallArgs || p->nodes.data[arg].kind == NodeKind::InitList) return fail(e, Why::Call);
         if (!eval(e, arg, &args[argc], depth + 1)) return false;
         typed[argc] = value_expr(s, args[argc]);
-        if (typed[argc].type == 0) {
+        if (typed[argc].type == 0 && p->nodes.data[arg].kind == NodeKind::String && args[argc].object != 0) {
+            // (A string literal, held as a pointer to its first character: chosen for as that
+            // pointer, "View(const C* s, int len)" given "// ".)
+            typed[argc].type = type_pointer(s, type_builtin(s, Builtin::Char) | kQualConst);
+        } else if (typed[argc].type == 0) {
             typed[argc].type = expression_type(e, arg, depth + 1);
             typed[argc].category = kLvalue;
         }
@@ -4144,7 +4159,7 @@ static bool string_out(Eval* e, u32 base, Value* out) {
     return true;
 }
 
-bool eval_string(Eval* e, const Node& n, Value* out) {
+bool eval_string(Eval* e, const Node& n, Value* out, u32 depth) {
     Sema* s = e->s;
     Cells* cells = e->cells;
     if (cells == nullptr || cells->count >= cells->cap) return fail(e, Why::Constant);
@@ -4179,14 +4194,20 @@ bool eval_string(Eval* e, const Node& n, Value* out) {
         return true;
     };
     bool ok = true;
+    u32 suffixed = 0;
     for (u32 t = n.tok; t < n.extra && ok; ++t) {
         const PpToken& tok = tok_at(s, t);
-        if (tok.kind != Tok::StringLiteral || (tok.flags & kTokHasUdSuffix)) {
+        if (tok.kind != Tok::StringLiteral || ((tok.flags & kTokHasUdSuffix) && suffixed != 0)) {
             ok = false;
             break;
         }
         Temp temp = temp_begin(&s->scratch);
         Str text = pp_spelling(s->p->pp, &s->scratch, tok);
+        if (tok.flags & kTokHasUdSuffix) {
+            // ("abc"_x: the characters before the suffix.)
+            suffixed = t;
+            while (text.len != 0 && text.data[text.len - 1] != '"') --text.len;
+        }
         ok = text.len >= 2 && text.data[0] == '"' && text.data[text.len - 1] == '"';
         for (u64 at = 1; ok && at + 1 < text.len;) {
             u8 c = static_cast<u8>(text.data[at++]);
@@ -4237,7 +4258,33 @@ bool eval_string(Eval* e, const Node& n, Value* out) {
         return fail(e, Why::Constant);
     }
     cells->data[base] = make_value(length, 64, true);
-    return string_out(e, base, out);
+    if (suffixed == 0) return string_out(e, base, out);
+    // "abc"_PrivateASV: what the literal operator returns for the first character and the
+    // number of characters, without the zero that ends them.
+    Value args[2] = {};
+    if (!string_out(e, base, &args[0])) return false;
+    args[0].type = type_pointer(s, char_type | kQualConst);
+    args[1] = make_value(length - 1, 64, true);
+    args[1].type = type_builtin(s, Builtin::ULongLong);
+    Expr typed[2] = {};
+    for (u32 i = 0; i < 2; ++i) {
+        typed[i].type = args[i].type;
+        typed[i].category = kPrvalue;
+    }
+    Temp temp = temp_begin(&s->scratch);
+    Str spelling = pp_spelling(s->p->pp, &s->scratch, tok_at(s, suffixed));
+    u64 at = spelling.len;
+    while (at != 0 && spelling.data[at - 1] != '"') --at;
+    OverloadResult r = resolve_literal_operator(s, e->env.of, suffixed, Str{spelling.data + at, spelling.len - at}, typed, 2);
+    temp_end(temp);
+    if (r.kind != Overload::Chosen || r.decl == 0) return fail(e, Why::Call);
+    u32 fn = r.decl;
+    u32 defined = definition_of(s, fn, r.inst);
+    if (defined != 0 && s->p->decls.data[defined].init != 0) fn = defined;
+    QualType fn_type = decl_type(s, fn, r.inst);
+    const Type ft = fn_type != 0 && !is_unresolved(s, fn_type) ? canonical_type(s, fn_type) : Type{};
+    if (ft.kind != TypeKind::Function || ft.c != 2 || s->p->decls.data[fn].init == 0 || !is_constexpr_function(s, fn)) return fail(e, Why::Call);
+    return run_function(e, fn, r.inst, fn_type, args, 2, Value{}, out, depth);
 }
 
 // "a[i]" of an array of arrays held flat in an object's slots, as a member is
@@ -4797,7 +4844,7 @@ bool eval(Eval* e, u32 node, Value* out, u32 depth) {
     switch (n.kind) {
         case NodeKind::Number: return eval_number(s, n.tok, out) || eval_floating(s, n.tok, out) || fail(e, Why::Constant);
         case NodeKind::Char: return eval_char(s, n.tok, out) || fail(e, Why::Constant);
-        case NodeKind::String: return eval_string(e, n, out);
+        case NodeKind::String: return eval_string(e, n, out, depth + 1);
         case NodeKind::Bool:
             *out = bool_value(s, kw_at(s, n.tok) == Kw::true_);
             return true;
@@ -5672,6 +5719,22 @@ bool function_address_to(Sema* s, u32 node, Env env, QualType target, TArg* out,
         for (u32 i = 0; i < layout->field_count; ++i) {
             if (s->field_decls.data[layout->first_field + i] == decl) offset = static_cast<i64>(s->field_offsets.data[layout->first_field + i] / 8);
         }
+        // (Of a member of an unnamed union or struct, "&FProperty::NextRef" of "union {
+        // FProperty* NextRef; ... };": its place in the named class around it, which the
+        // pointer is a member of.)
+        for (u32 hops = 0; offset >= 0 && p->decls.data[owner].kind == DeclKind::Class && p->decls.data[owner].name == 0; ++hops) {
+            u32 outer = p->scopes.data[p->decls.data[owner].scope].owner;
+            if (hops == 8 || outer == 0) return false;
+            cls = type_record(s, tag_key(s, outer), owner_instance);
+            layout = sema_type_layout(s, cls, &why);
+            if (layout == nullptr || layout->vbase_count != 0) return false;
+            i64 at = -1;
+            for (u32 i = 0; i < layout->field_count; ++i) {
+                if (s->field_decls.data[layout->first_field + i] == owner) at = static_cast<i64>(s->field_offsets.data[layout->first_field + i] / 8);
+            }
+            offset = at < 0 ? -1 : offset + at;
+            owner = outer;
+        }
         QualType field_type = decl_type(s, decl, owner_instance);
         if (offset < 0 || field_type == 0 || is_unresolved(s, field_type)) return false;
         *out = {};
@@ -5925,7 +5988,7 @@ bool string_arg(Sema* s, u32 node, TArg* out) {
     Eval e = {s, Env{}, Why::None, nullptr, 0, &own};
     Value v = {};
     // (Kept among the constants' objects already, as a string is.)
-    bool ok = eval_string(&e, n, &v) && (v.object & kValuePersist);
+    bool ok = eval_string(&e, n, &v, 0) && (v.object & kValuePersist);
     u64 length = 0;
     ok = ok && block_slots(&e, v.object, &length) != nullptr;
     QualType type = ok ? type_array(s, type_builtin(s, Builtin::Char) | kQualConst, length, false) : 0;

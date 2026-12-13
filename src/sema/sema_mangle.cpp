@@ -2415,6 +2415,14 @@ static bool mangle_uncached(Sema* s, u32 decl, u32 inst, Arena* out) {
         u32 count = sema_redeclarations(s, decl, all, 16);
         for (u32 i = 0; i < count && !c_linkage; ++i) c_linkage = (p->decls.data[all[i]].reserved & kDeclCLinkage) != 0;
     }
+    // (The program's entry points in the global namespace, "int main(int, const char**)": the
+    // name itself, as MSVC has it, whatever their parameters.)
+    if (!c_linkage && d.kind == DeclKind::Function && d.name != 0 && d.name < kNameSpecial && p->scopes.data[d.scope].parent == 0 &&
+        p->scopes.data[d.scope].kind == ScopeKind::Namespace) {
+        Str name = ident_text(s, d.name);
+        c_linkage = str_eq(name, str_lit("main")) || str_eq(name, str_lit("wmain")) || str_eq(name, str_lit("WinMain")) ||
+                    str_eq(name, str_lit("wWinMain")) || str_eq(name, str_lit("DllMain"));
+    }
     // (An operator function's name is not one C has: it is mangled as C++'s in "extern "C"" too.)
     if (c_linkage && (d.name == 0 || d.name >= kNameSpecial)) c_linkage = false;
     if (c_linkage && !internal) {

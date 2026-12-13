@@ -42,4 +42,7 @@ const TypeCase kMangleCases[] = {
     {"member_functions_for_lvalues_and_rvalues",
      "struct S { int v;\n    int a() & { return v; } int a() const & { return v + 1; } int a() && { return v + 2; } int a() const && { return v + 3; }\n    template <unsigned I> int get() & { return v + I; } template <unsigned I> int get() const && { return v - I; } };\nint run() { S s = {1}; const S c = {2}; return s.a() + c.a() + static_cast<S&&>(s).a() + static_cast<const S&&>(c).a() + s.get<2>() + static_cast<const S&&>(c).get<3>(); }\n",
      "\?a@S@@QEGAAHXZ\n\?a@S@@QEGBAHXZ\n\?a@S@@QEHAAHXZ\n\?a@S@@QEHBAHXZ\n\?run@@YAHXZ\n\?\?$get@$01@S@@QEGAAHXZ\n\?\?$get@$02@S@@QEHBAHXZ\n"},
+    {"entry_points_keep_their_names",
+     "namespace N { int main(int, const char**) { return 0; } }\nint main(int argc, const char** argv) { return 0; }\nstruct S { static int WinMain(int); };\nint wmain(int, wchar_t**);\n",
+     "\?main@N@@YAHHPEAPEBD@Z\nmain\n\?WinMain@S@@SAHH@Z\nwmain\n"},
 };

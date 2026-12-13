@@ -482,7 +482,17 @@ QualType expression_type(Eval* e, u32 node, u32 depth) {
             if (n.ref == 0) return 0;
             DeclKind kind = s->p->decls.data[n.ref].kind;
             // (A parameter, named in its function's own declaration: "auto f(T& t) -> char(&)[sizeof(t)]".)
-            if (kind == DeclKind::Param && !(s->p->decls.data[n.ref].flags & kDeclPack)) return decl_type(s, n.ref, e->env.inst);
+            if (kind == DeclKind::Param && !(s->p->decls.data[n.ref].flags & kDeclPack)) {
+                // (A generic lambda's "auto" parameter, bound for one call's types: that type,
+                // "constexpr int n = sizeof(x);".)
+                for (u32 i = s->pack_subs.count; i-- > 0;) {
+                    const PackSub& sub = s->pack_subs.data[i];
+                    if (sub.param != n.ref) continue;
+                    if (sub.arg.kind == ArgKind::Type && sub.arg.type != 0 && !is_unresolved(s, sub.arg.type)) return sub.arg.type;
+                    break;
+                }
+                return decl_type(s, n.ref, e->env.inst);
+            }
             if (kind != DeclKind::Var && kind != DeclKind::Field) return 0;
             bool outside = false;
             u32 owner = owner_inst(s, n.ref, e->env.inst, &outside);
@@ -495,6 +505,13 @@ QualType expression_type(Eval* e, u32 node, u32 depth) {
                     if (is_record_value(s, e->frame->values[i])) return e->frame->values[i].type;
                     break;
                 }
+            }
+            if ((declared == 0 || is_unresolved(s, declared)) && e->frame == nullptr && kind == DeclKind::Var) {
+                // ("auto t = GetParam(); float o[t.outputCount()];": a local of the function the
+                // expression is in, whose type was deduced, as the function's body types it.)
+                bool invalid = false;
+                QualType typed = unevaluated_type(s, node, e->env, &invalid);
+                if (typed != 0) return typed;
             }
             return declared;
         }
@@ -2569,11 +2586,17 @@ static bool fill_array(Eval* e, QualType array, const Node& in, u32 object, u32 
             --index;  // (the loop steps past the last)
             continue;
         }
-        if (it.kind == NodeKind::InitList) return fail(e, Why::Call);
+        // (A number in braces of its own, "Values{ {false} }": that number; "{}" zero.)
+        u32 value_node = item;
+        if (it.kind == NodeKind::InitList) {
+            if (it.first == 0) continue;
+            if (it.first != it.last || p->nodes.data[it.first].kind == NodeKind::InitList) return fail(e, Why::Call);
+            value_node = it.first;
+        }
         bool pointer = canonical_type(s, c.a).kind == TypeKind::Pointer;
-        if (pointer && it.kind == NodeKind::Nullptr) continue;  // (a null pointer: zero)
+        if (pointer && p->nodes.data[value_node].kind == NodeKind::Nullptr) continue;  // (a null pointer: zero)
         Value v = {};
-        if (!eval(e, item, &v, depth + 1)) return false;
+        if (!eval(e, value_node, &v, depth + 1)) return false;
         bool ok = pointer && (v.object != 0 || v.bits == 0);
         Value converted = pointer ? v : convert_to(s, v, c.a, &ok);
         Value* slots = block_slots(e, object, &have);
@@ -3893,6 +3916,8 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
     u32 best_exact = 0;
     bool chosen_by_ellipsis = false;
     bool chosen_by_pack = false;
+    bool chosen_is_template = false;
+    u32 chosen_template = 0;
     u32 scope = p->decls.data[found].scope;
     u32 steps = 0;
     for (u32 x = found; x != 0 && steps < 256; x = p->decls.data[x].prev_named, ++steps) {
@@ -4035,7 +4060,21 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
         if (chosen != 0 && !by_ellipsis && !pack && chosen_by_pack) chosen = 0;
         chosen_by_pack = pack;
         if (chosen != 0 && exact < best_exact) continue;
-        ambiguous = chosen != 0 && exact == best_exact;
+        // (Of two as good, one that is no template's is the better, [over.match.best]/2.4:
+        // "First(TH<void>)" over "template <class O, class... Os> First(TH<O, Os...>)".)
+        bool is_template = d.kind == DeclKind::FunctionTemplate;
+        if (chosen != 0 && exact == best_exact && is_template && !chosen_is_template) continue;
+        bool replaces = chosen != 0 && exact == best_exact && !is_template && chosen_is_template;
+        if (chosen != 0 && exact == best_exact && is_template && chosen_is_template && !ambiguous) {
+            // (Of two templates, the more specialized, [temp.func.order]: "Second<O>(TH<void>)"
+            // over "Second<O, I, Is...>(TH<I, Is...>)".)
+            int order = function_template_order(s, x, chosen_template, argc);
+            if (order > 0) continue;
+            replaces = order < 0;
+        }
+        ambiguous = chosen != 0 && exact == best_exact && !replaces;
+        chosen_is_template = is_template;
+        chosen_template = is_template ? x : 0;
         best_exact = exact;
         chosen = fn;
         body_inst = candidate_inst;
@@ -5175,9 +5214,34 @@ bool enumerator_value(Sema* s, u32 decl, u32 inst, Value* out, Why* why) {
     return ok;
 }
 
+// Whether `decl` is a local of a lambda whose parameters are bound for this reading, a generic
+// lambda's for one call's types ("constexpr bool bUsePointers = !std::is_trivially_copyable_v<T>;"
+// in PCG's "[&]<typename T>(T) {...}"): its value is that call's, read with them, and not kept.
+bool local_of_bound_lambda(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    if (!(p->decls.data[decl].flags & kDeclLocal)) return false;
+    for (u32 i = 0; i < s->pack_subs.count; ++i) {
+        // (A lambda's parameters are declared in a function's body; those of a template's pack
+        // being expanded are not, and are read as the packs are set aside below.)
+        u32 param = s->pack_subs.data[i].param;
+        if (!(p->decls.data[param].flags & kDeclLocal)) continue;
+        u32 owner = p->decls.data[param].parent;
+        if (owner == 0) continue;
+        for (u32 x = p->decls.data[decl].parent, steps = 0; x != 0 && steps < 64; x = p->decls.data[x].parent, ++steps) {
+            if (x == owner) return true;
+        }
+    }
+    return false;
+}
+
 bool variable_value(Sema* s, u32 decl, u32 inst, Value* out, Why* why) {
     const Parser* p = s->p;
-    {
+    bool per_call = local_of_bound_lambda(s, decl);
+    if (per_call && (info_of(s, decl, inst)->state & kInfoValueBusy)) {
+        *why = Why::Cycle;
+        return false;
+    }
+    if (!per_call) {
         DeclInfo* info = info_of(s, decl, inst);
         if ((info->state & kInfoValueDone) && info->reserved == kInfoValueObject) {
             // An object, or a pointer into one, in Sema::const_cells.
@@ -5266,7 +5330,8 @@ bool variable_value(Sema* s, u32 decl, u32 inst, Value* out, Why* why) {
             // (Read where a pack is expanded, one element at a time: the variable's initializer
             // is not in that expansion, and expands the packs it names itself, "{ TSize<Vs>...
             // }".)
-            PacksAside aside = packs_aside_begin(s);
+            PacksAside aside = {};
+            if (!per_call) aside = packs_aside_begin(s);
             u32 init = d.init;
             const Node in = init != 0 ? p->nodes.data[init] : Node{};
             QualType record = is_auto ? 0 : canonical(s, type) & ~kQualMask;
@@ -5326,7 +5391,7 @@ bool variable_value(Sema* s, u32 decl, u32 inst, Value* out, Why* why) {
                 ok = eval(&e, init, &v, 1);
                 reason = e.why;
             }
-            packs_aside_end(s, aside);
+            if (!per_call) packs_aside_end(s, aside);
             info_of(s, decl, inst)->state &= static_cast<u16>(~kInfoValueBusy);
             if (ok && v.object != 0) {
                 // An object or a pointer: as it is, if it outlives the evaluation.
@@ -5345,6 +5410,11 @@ bool variable_value(Sema* s, u32 decl, u32 inst, Value* out, Why* why) {
                 }
             }
         }
+    }
+    if (per_call) {
+        *out = result;
+        if (!ok) *why = reason == Why::None ? Why::Constant : reason;
+        return ok;
     }
     DeclInfo* info = info_of(s, decl, inst);
     if (!ok) {
@@ -5662,7 +5732,15 @@ bool function_address_to(Sema* s, u32 node, Env env, QualType target, TArg* out,
         u32 owner_instance = owner_inst(s, decl, inst, &outside);
         if (outside) return false;
         bool unknown = false;
-        if ((function_facts(s, decl, owner_instance, &unknown) & kFactVirtual) || unknown) return false;
+        bool is_virtual = (function_facts(s, decl, owner_instance, &unknown) & kFactVirtual) != 0;
+        if (unknown) return false;
+        if (is_virtual) {
+            // (A virtual one: the address of the function that calls what the object's table
+            // has at its slot, a slot of the class's first table.)
+            u64 table = 0;
+            u32 slot = 0;
+            if (!sema_vtable_place(s, member_declaration(s, decl, owner_instance), owner_instance, &table, &slot) || table != 0) return false;
+        }
         QualType type = decl_type(s, decl, inst);
         if (type == 0 || is_unresolved(s, type) || canonical_type(s, type).kind != TypeKind::Function) return false;
         QualType cls = type_record(s, tag_key(s, owner), owner_instance);

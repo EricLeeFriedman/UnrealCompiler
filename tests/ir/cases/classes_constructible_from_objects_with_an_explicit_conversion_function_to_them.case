@@ -1,0 +1,47 @@
+namespace std {
+template <bool B, typename T = void> struct enable_if {};
+template <typename T> struct enable_if<true, T> { using type = T; };
+template <bool B, typename T = void> using enable_if_t = typename enable_if<B, T>::type;
+template <typename T, typename... Args> inline constexpr bool is_constructible_v = __is_constructible(T, Args...);
+}  // namespace std
+
+struct Name {
+  int v;
+  Name() = default;
+  Name(int x) : v(x) {}
+};
+
+struct Selector {
+  int id;
+  explicit operator Name() const { return Name(id * 2); }
+};
+
+struct OutputSelector : Selector {
+  int extra;
+};
+
+struct Unrelated {
+  int id;
+};
+
+struct Identifier {
+  Name name;
+  int domain;
+  template <typename T = Name, std::enable_if_t<std::is_constructible_v<Name, T>, bool> = true>
+  Identifier(const T& in, int dom = 1) : name(in), domain(dom) {}
+  Identifier(const Unrelated& u) : name(u.id + 100), domain(0) {}
+};
+
+int Use(Identifier id) { return id.name.v + id.domain; }
+
+int run() {
+  OutputSelector out = {};
+  out.id = 4;
+  int total = Use(out);
+  Selector plain = {7};
+  total += Use(Identifier(plain, 3));
+  total += Use(Unrelated{5});
+  total += std::is_constructible_v<Name, const OutputSelector&> ? 1000 : 0;
+  total += std::is_constructible_v<Name, Unrelated> ? 10000 : 0;
+  return total;
+}

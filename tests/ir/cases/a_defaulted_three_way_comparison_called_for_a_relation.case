@@ -1,0 +1,63 @@
+// "a < b" of a class whose "friend auto operator<=>(const Handle&, const Handle&) = default;"
+// is written in a class nested in a class template (THandleStore<T>::Handle): the defaulted
+// operator<=> generated, the members compared in order, the first two that differ deciding.
+// (Unordered floating numbers give -128, as Microsoft's library has it.)
+namespace std {
+struct partial_ordering {
+  signed char value;
+  static const partial_ordering less, equivalent, greater, unordered;
+  friend constexpr bool operator==(partial_ordering a, partial_ordering b) { return a.value == b.value; }
+  friend constexpr bool operator==(partial_ordering a, int) { return a.value == 0; }
+  friend constexpr bool operator<(partial_ordering o, int) { return o.value == -1; }
+  friend constexpr bool operator>(partial_ordering o, int) { return o.value == 1; }
+  friend constexpr bool operator<=(partial_ordering o, int) { return o.value == -1 || o.value == 0; }
+  friend constexpr bool operator>=(partial_ordering o, int) { return o.value == 0 || o.value == 1; }
+};
+inline constexpr partial_ordering partial_ordering::less{-1}, partial_ordering::equivalent{0}, partial_ordering::greater{1}, partial_ordering::unordered{-128};
+struct strong_ordering {
+  signed char value;
+  static const strong_ordering less, equal, greater, equivalent;
+  constexpr operator partial_ordering() const { return partial_ordering{value}; }
+  friend constexpr bool operator==(strong_ordering a, strong_ordering b) { return a.value == b.value; }
+  friend constexpr bool operator==(strong_ordering a, int) { return a.value == 0; }
+  friend constexpr bool operator<(strong_ordering o, int) { return o.value == -1; }
+  friend constexpr bool operator>(strong_ordering o, int) { return o.value == 1; }
+  friend constexpr bool operator<=(strong_ordering o, int) { return o.value == -1 || o.value == 0; }
+  friend constexpr bool operator>=(strong_ordering o, int) { return o.value == 0 || o.value == 1; }
+};
+inline constexpr strong_ordering strong_ordering::less{-1}, strong_ordering::equal{0}, strong_ordering::greater{1}, strong_ordering::equivalent{0};
+}
+template<class D> struct Store {
+    class Handle {
+    public:
+        Handle() = default;
+        explicit Handle(unsigned long long p) : Packed(p) {}
+        friend auto operator<=>(const Handle&, const Handle&) = default;
+    private:
+        unsigned long long Packed = 5;
+    };
+};
+struct Plain { int a; short b; friend auto operator<=>(const Plain&, const Plain&) = default; };
+struct Mem { int a; const char* p; auto operator<=>(const Mem&) const = default; };
+struct Fl { float x; float y; auto operator<=>(const Fl&) const = default; };
+int run() {
+    Store<int>::Handle a(3), b(3), c(4);
+    Plain p{1, 2}, q{1, 3};
+    const char* text = "ab";
+    Mem m{1, text}, n{1, text + 1};
+    float zero = 0.0f;
+    Fl f{1.0f, 2.0f}, g{1.0f, 1.0f}, h{zero / zero, 0.0f};
+    int r = 0;
+    r += a == b ? 1 : 0;
+    r += a < c ? 2 : 0;
+    r += c > a ? 4 : 0;
+    r += a <= b && a >= b ? 8 : 0;
+    r += p < q ? 16 : 0;
+    r += q > p ? 32 : 0;
+    r += m < n ? 64 : 0;
+    r += f > g ? 128 : 0;
+    r += !(h < f) && !(h > f) && !(h <= f) ? 256 : 0;
+    r += (p <=> q).value == -1 ? 512 : 0;
+    r += (h <=> f).value == -128 ? 1024 : 0;
+    return r;
+}

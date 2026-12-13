@@ -1,0 +1,20 @@
+enum class EBlend { Neighbor, PushPull, Ease, Relative };
+
+template <EBlend F>
+struct Model {
+  int Weight() const { return static_cast<int>(F) * 3 + 1; }
+};
+
+int run() {
+  int total = 0;
+  const auto add = [&total]<EBlend F> {
+    Model<F> model;
+    total = total * 10 + model.Weight();
+  };
+  add.template operator()<EBlend::PushPull>();
+  add.template operator()<EBlend::Relative>();
+  add.operator()<EBlend::Neighbor>();
+  auto scaled = []<int N, typename T>(T v) { return v * N; };
+  auto twice = []<typename T>(T v) { return v + v; };
+  return total + scaled.template operator()<4, long>(5) + twice.template operator()<int>(4);
+}

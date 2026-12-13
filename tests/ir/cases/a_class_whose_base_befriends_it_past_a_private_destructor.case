@@ -1,0 +1,35 @@
+// "struct FArchiveState { private: friend class FArchive; virtual ~FArchiveState() = 0; };" and
+// "class FArchive : private FArchiveState": the base's destructor is private, but the base
+// befriends the class, so the class (and one derived from it) is destructible, and
+// "TOptional<FExportArchive>::Emplace" (requires is_constructible) is called (AsyncLoading2.cpp).
+class Ar;
+struct State {
+private:
+    friend class Ar;
+    State() {}
+    virtual ~State() = 0;
+};
+State::~State() {}
+class Ar : private State {
+public:
+    Ar() {}
+    virtual ~Ar() {}
+    int v = 1;
+};
+struct Mine : Ar { Mine(int x) { v = x; } };
+struct Closed { private: ~Closed() {} };
+struct Other : Closed { int w; };
+template<class T, class... A> constexpr bool constructible = __is_constructible(T, A...);
+template<class T> struct Opt {
+    alignas(T) unsigned char bytes[sizeof(T)];
+    template<class... A> requires constructible<T, A...> T& Emplace(A... a) { return *new (bytes) T(a...); }
+};
+inline void* operator new(unsigned long long, void* p) noexcept { return p; }
+int run() {
+    Opt<Mine> o;
+    Mine& m = o.Emplace(6);
+    int r = m.v;
+    m.~Mine();
+    return r * 100 + (__is_destructible(Ar) ? 1 : 0) + (__is_destructible(Mine) ? 2 : 0) + (__is_destructible(Other) ? 4 : 0) +
+           (__is_constructible(Mine, int) ? 8 : 0);
+}

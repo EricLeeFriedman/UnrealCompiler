@@ -1,0 +1,16 @@
+// "StageIndex == Stage_Compute ? AnalyticalPartialDerivative(...) : FPoison::Get()"
+// (MaterialIREmitter.cpp): a FValueRef, which converts to bool and to FValue*, and a pointer to
+// FPoison, a class derived from FValue. Neither conversion makes the derived pointer; the pointer
+// makes a FValueRef by its constructor. So the conditional is a FValueRef, [expr.cond]/4.
+struct V { int k; };
+struct Poison : V { static Poison* Get() { static Poison p = {}; p.k = 7; return &p; } };
+struct Ref {
+  V* value;
+  Ref(V* v = nullptr) : value(v) {}
+  operator bool() const { return value != nullptr; }
+  operator V*() const { return value; }
+  V* operator->() const { return value; }
+};
+static Ref derive(V* v) { return Ref(v); }
+static int pick(int stage, V* v) { Ref r = stage == 1 ? derive(v) : Poison::Get(); return r->k; }
+int run() { V x = {3}; return pick(1, &x) * 10 + pick(0, &x); }

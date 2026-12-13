@@ -1,0 +1,14 @@
+// "return operator-= <T>(rhs);" in the class's own "operator-=(const vec&)": the template
+// with those arguments, not the function itself again (RigLogic's tdm::vec, which recursed).
+struct V {
+    int x;
+    template<typename U> int f(const U&) { return 1; }
+    int f(const V& r) { return f<V>(r) + 10; }
+    template<typename U> int operator+(const U&) { return 2; }
+    int operator+(const V& r) { return operator+ <V>(r) + 20; }
+    template<typename U> int operator-(const U&) { return 3; }
+    int operator-(const V& r) { return this->operator-<V>(r) + 30; }
+    template<typename U> int operator()(const U&) { return 4; }
+    int operator()(const V& r) { return operator()<V>(r) + 40; }
+};
+int run() { V a{1}; return a.f(a) + (a + a) * 100 + (a - a) * 10000 + a(a) * 1000000; }

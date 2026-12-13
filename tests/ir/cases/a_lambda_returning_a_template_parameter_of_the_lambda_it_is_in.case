@@ -1,0 +1,23 @@
+// "[this, &OperationData]<typename T>(T Dummy) -> bool { return DoUnaryOp<FString>(OperationData,
+// [](const FString& InValue) -> T { ... }); }" (PCGParseString.cpp): a lambda inside a call of a
+// lambda with template parameters, its result written as that one's T. Each call's T is the
+// inner lambda's result: int for one, float for the other.
+template <class T> struct Traits { static T Parse(int v) { return static_cast<T>(v * 2); } };
+template <typename Func> decltype(auto) WithType(unsigned short id, Func cb) {
+  using R = decltype(cb(double{}));
+  switch (id) {
+    case 0: return cb(int{});
+    case 1: return cb(float{});
+    default: return R{};
+  }
+}
+struct E {
+  int base;
+  template <class T, class F> bool Unary(F f) const { return f(base) == static_cast<T>(base * 2); }
+  bool Do(unsigned short id) const {
+    return WithType(id, [this]<typename T>(T) -> bool {
+      return Unary<T>([](const int& v) -> T { return Traits<T>::Parse(v); });
+    });
+  }
+};
+int run() { E e = {3}; return e.Do(0) + e.Do(1) * 2 + e.Do(5) * 4; }

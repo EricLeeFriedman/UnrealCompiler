@@ -1,0 +1,16 @@
+static int copies = 0;
+static int ends = 0;
+struct R { int* p; R() : p(nullptr) {} R(const R& o) : p(o.p) { ++copies; } ~R() { ++ends; } };
+template <class F> static int call(F f) { return f() * 2; }
+int run() {
+  int v = 3;
+  int result = 0;
+  {
+    R arr[3];
+    arr[1].p = &v;
+    R one;
+    one.p = &v;
+    result = call([arr, one]() { return *arr[1].p + *one.p; });
+  }
+  return result * 10000 + copies * 100 + ends;
+}

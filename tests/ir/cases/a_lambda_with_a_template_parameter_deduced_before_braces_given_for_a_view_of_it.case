@@ -1,0 +1,18 @@
+namespace std {
+template <class E> class initializer_list {
+  const E* b; unsigned long long n;
+public:
+  constexpr const E* begin() const noexcept { return b; }
+  constexpr const E* end() const noexcept { return b + n; }
+  constexpr unsigned long long size() const noexcept { return n; }
+};
+}
+template <typename C> struct View { const C* p; View(const C* s) : p(s) {} };
+template <typename E> struct ArrayView { const E* d; unsigned long long n; ArrayView(std::initializer_list<E> l) : d(l.begin()), n(l.size()) {} };
+enum Mode { A, B };
+int run() {
+  const auto test = []<typename T>(const T* v, ArrayView<View<T>> search, const T* left, Mode m = A) {
+    return static_cast<int>(search.n) * 10 + (m == B ? 1 : 0) + (*v == *left ? 100 : 0);
+  };
+  return test(L"Ab", {L"A", L"B"}, L"A") + test(L"Ab", {L"a"}, L"x", B);
+}

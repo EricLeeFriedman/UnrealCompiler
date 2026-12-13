@@ -1,0 +1,11 @@
+// An operator declared "auto operator+(FTime) const = delete;" beside "FTime operator+(FSpan) const":
+// given a span, the second is called, the deleted one judged by its parameter alone.
+struct FSpan { long long T; FSpan(long long t) : T(t) {} };
+struct FTime {
+  long long Cycles = 0;
+  static FTime Now() { return { .Cycles = 5 }; }
+  auto operator+(FTime Other) const = delete;
+  auto operator+=(FTime Other) const = delete;
+  FTime operator+(FSpan Other) const { return { .Cycles = Cycles + Other.T }; }
+};
+int run() { const FSpan S = FSpan(3); const FTime E = FTime::Now() + S; return (int)E.Cycles; }

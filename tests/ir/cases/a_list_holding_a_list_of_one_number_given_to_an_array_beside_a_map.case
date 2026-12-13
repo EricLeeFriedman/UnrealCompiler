@@ -1,0 +1,18 @@
+namespace std {
+template <class E> class initializer_list {
+  const E* b; unsigned long long n;
+public:
+  constexpr initializer_list() noexcept : b(nullptr), n(0) {}
+  constexpr initializer_list(const E* f, unsigned long long c) noexcept : b(f), n(c) {}
+  constexpr unsigned long long size() const noexcept { return n; }
+  constexpr const E* begin() const noexcept { return b; }
+};
+}
+struct Str { const char* p; Str(const char* s) : p(s) {} };
+struct Arg { int v; Arg() = delete; Arg(int x) : v(x) {} Arg(double x) : v((int)x) {} Arg(Str s) : v(s.p[0]) {} Arg(const Arg& o) : v(o.v) {} };
+template <class K, class V> struct PairInit { K Key; V Value; PairInit(K k, V v) : Key(k), Value(v) {} };
+template <class T> struct Arr { int n; T* d; Arr() : n(0), d(nullptr) {} Arr(std::initializer_list<T> l) : n((int)l.size()), d(nullptr) {} Arr(const Arr& o) : n(o.n), d(nullptr) {} Arr(Arr&& o) : n(o.n), d(nullptr) {} };
+template <class K, class V> struct Map { int n; Map() : n(0) {} Map(std::initializer_list<PairInit<const K&, const V&>> l) : n(100 + (int)l.size()) {} Map(const Map& o) : n(o.n) {} };
+static int format(const char*, const Map<Str, Arg>& m) { return m.n; }
+static int format(const char*, const Arr<Arg>& a) { return a.n; }
+int run() { int i = 4; return format("x", {{ i }}) * 10 + format("y", {{ 2.5 }}); }

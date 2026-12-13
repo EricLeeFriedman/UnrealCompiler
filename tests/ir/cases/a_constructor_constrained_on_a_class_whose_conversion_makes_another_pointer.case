@@ -1,0 +1,19 @@
+template<class T> struct NotNull {
+  T p;
+  template<class A> requires (__is_constructible(T, A))
+  explicit(!__is_convertible_to(A, T)) NotNull(A&& a) : p(a) {}
+};
+template<class T> struct NonNull {
+  T* p;
+  NonNull(T* q) : p(q) {}
+  operator T*() const { return p; }
+};
+struct ZP { int x; };
+struct ZO { int y; };
+struct ZId { int k; ZId(NotNull<const ZP*> P) : k(P.p->x) {} ZId(NotNull<const ZO*> O) : k(O.p->y + 100) {} };
+int run() {
+  ZP a{7};
+  NonNull<ZP> P(&a);
+  ZId Id(P);
+  return Id.k + __is_constructible(const ZO*, NonNull<ZP>) * 10 + __is_constructible(const ZP*, NonNull<ZP>) * 20;
+}

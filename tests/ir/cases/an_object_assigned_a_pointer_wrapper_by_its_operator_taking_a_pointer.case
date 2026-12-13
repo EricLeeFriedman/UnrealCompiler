@@ -1,0 +1,22 @@
+// "DestinationReverbEffect = ReverbSettings.ReverbEffect;" (AudioEffect.cpp): FAudioReverbEffect,
+// which declares a default constructor and "operator=(UReverbEffect*)", assigned a
+// TObjectPtr<UReverbEffect>. No constructor of the class takes the wrapper, so the copy and the
+// move it is given are no candidates; its own operator= takes the wrapper by its conversion to a
+// pointer.
+template <class T> struct OPtr {
+  T* p;
+  OPtr() : p(nullptr) {}
+  OPtr(T* q) : p(q) {}
+  operator T*() const { return p; }
+  T* operator->() const { return p; }
+};
+struct Effect { int strength; };
+struct Settings { float volume; OPtr<Effect> effect; };
+struct Reverb {
+  int strength;
+  double time;
+  Reverb() : strength(0), time(0) {}
+  Reverb& operator=(Effect* e) { strength = e ? e->strength : -1; return *this; }
+};
+struct Device { Reverb dest; void Set(const Settings& s) { dest = s.effect; } };
+int run() { Effect e = {6}; Settings s = {1.0f, OPtr<Effect>(&e)}; Device d; d.Set(s); return d.dest.strength; }

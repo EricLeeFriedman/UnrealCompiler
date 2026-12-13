@@ -1,0 +1,26 @@
+namespace std {
+template <class E> class initializer_list {
+  const E* b; unsigned long long n;
+public:
+  constexpr initializer_list() noexcept : b(nullptr), n(0) {}
+  constexpr initializer_list(const E* f, unsigned long long c) noexcept : b(f), n(c) {}
+  constexpr unsigned long long size() const noexcept { return n; }
+  constexpr const E* begin() const noexcept { return b; }
+  constexpr const E* end() const noexcept { return b + n; }
+};
+}
+enum class Kind : unsigned char { A = 1, B = 2, C = 4 };
+struct Field {
+  unsigned char bits;
+  void Add(Kind k) { bits = static_cast<unsigned char>(bits | static_cast<unsigned char>(k)); }
+  template <typename... E> void Add(E... kinds) { for (Kind k : {kinds...}) { Add(k); } }
+  template <typename... E> int Sum(int first, E... rest) { int n = 0; for (int v : {first, rest..., 100}) n += v; return n; }
+};
+struct Box { int v; Box(int x) : v(x) {} Box(const Box& o) : v(o.v + 1) {} ~Box() {} };
+template <typename... T> static int boxes(T... t) { int n = 0; for (const Box& b : {Box(t)...}) n = n * 10 + b.v; return n; }
+int run() {
+  Field f = {0};
+  f.Add(Kind::A, Kind::C);
+  f.Add(Kind::B);
+  return f.bits * 100000 + f.Sum(1, 2, 3) * 100 + f.Sum(5) + boxes(1, 2, 3);
+}

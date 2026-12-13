@@ -1,0 +1,15 @@
+// "auto testData = GetParam(); float outputs[testData.outputCount()];": the static member
+// function is called on a local whose type was deduced (RigLogic's TestConditionalTable.cpp).
+template<unsigned long long I, unsigned long long O>
+struct TD {
+    static constexpr unsigned long long outputCount() { return O; }
+    float in[I];
+};
+using D = TD<3, 4>;
+D get() { return D{{1, 2, 3}}; }
+int run() {
+    auto t = get();
+    float outputs[t.outputCount()] = {};
+    outputs[3] = 2;
+    return static_cast<int>(outputs[3]) + static_cast<int>(sizeof(outputs)) * 10;
+}

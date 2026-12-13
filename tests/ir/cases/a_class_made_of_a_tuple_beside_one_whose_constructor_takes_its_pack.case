@@ -1,0 +1,14 @@
+template<class... T> struct Tup;
+template<class... Types> struct Tup {
+  int n;
+  template<class... Args> requires (__is_constructible(Types, Args&&) && ...)
+  Tup(Args&&... a) : n((int)sizeof...(Args)) {}
+  template<class... O> requires (__is_constructible(Types, const O&) && ...)
+  Tup(const Tup<O...>& o) : n(o.n + 10) {}
+  Tup(const Tup&) = default;
+};
+struct ZA { int a; }; struct ZB { int b; }; struct ZC { int c; };
+template<class... T> struct ZData { int which; ZData(T... In) : which(1) {} ZData(const Tup<T...>& L) : which(L.n) {} };
+int Zf(ZData<ZA, ZB, ZC> d) { return d.which; }
+int Zf(ZData<ZB, ZC> d) { return 100 + d.which; }
+int run() { Tup<ZA, ZB, ZC> t(ZA{1}, ZB{2}, ZC{3}); return Zf(t); }

@@ -1,0 +1,32 @@
+// "TUniquePtr PaintScope = MakeUnique<FSceneViewportPaintScope>(ClientPtr); ... return PaintScope;"
+// (SceneViewport.cpp), the function returning TUniquePtr<FPaintScope>: a local whose type is
+// deduced (from its class template's arguments, or "auto") is moved from when returned, so the
+// converting constructor that takes TUniquePtr<U>&& makes the result. "auto&" is no object of
+// its own and is copied.
+template <class T> T&& mv(T& t) { return static_cast<T&&>(t); }
+template <class From, class To> constexpr bool conv = __is_convertible_to(From, To);
+template <class T> struct UPtr {
+  T* p;
+  UPtr() : p(nullptr) {}
+  explicit UPtr(T* q) : p(q) {}
+  UPtr(UPtr&& o) : p(o.p) { o.p = nullptr; }
+  template <class U> requires conv<U*, T*> UPtr(UPtr<U>&& o) : p(o.p) { o.p = nullptr; }
+  UPtr(const UPtr&) = delete;
+  ~UPtr() { delete p; }
+  T* operator->() const { return p; }
+};
+template <class T, class... A> UPtr<T> MakeU(A... a) { return UPtr<T>(new T(a...)); }
+struct Scope { int v; virtual ~Scope() {} };
+struct Derived final : Scope { explicit Derived(int x) { v = x; } };
+UPtr<Scope> Paint(int x) {
+  UPtr made = MakeU<Derived>(x);
+  made->v += 1;
+  return made;
+}
+UPtr<Scope> PaintAuto(int x) {
+  auto made = MakeU<Derived>(x);
+  return made;
+}
+struct C { int v; C() : v(1) {} C(const C& o) : v(o.v + 10) {} C(C&& o) : v(o.v + 100) {} };
+C id(C& c) { auto& r = c; return r; }
+int run() { UPtr<Scope> s = Paint(4); UPtr<Scope> a = PaintAuto(7); C c; return s->v + a->v * 10 + id(c).v * 100; }

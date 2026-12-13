@@ -1,0 +1,41 @@
+template<class From, class To> concept Conv = __is_convertible_to(From, To);
+template<class F> struct Fn;
+template<class R> struct Fn<R()> {
+  int k;
+  template<class G> requires (Conv<decltype((*(G*)nullptr)()), R>)
+  Fn(G&& g) : k((int)sizeof(G) + (int)g()) {}
+};
+struct EV { EV() : V(0) {} private: enum P : unsigned char { A, B }; EV(P v) : V(v) {} unsigned char V; };
+struct FChoice {
+  int which;
+  int size;
+  FChoice& operator=(Fn<EV()> F) { which = 1; size = F.k; return *this; }
+  FChoice& operator=(Fn<bool()> F) { which = 2; size = F.k; return *this; }
+};
+struct FOne {
+  int which;
+  FOne(int w) : which(w) {}
+  FOne& operator=(Fn<bool()> F) { which = F.k; return *this; }
+};
+template<class T> struct Attr { int set; template<class O> Attr(const O&) : set(1) {} };
+struct FTwo {
+  int which;
+  FTwo(const Attr<bool>&) : which(7) {}
+  FTwo(const Attr<EV>&) : which(8) {}
+  FTwo& operator=(Fn<EV()> F) { which = 1; return *this; }
+  FTwo& operator=(Fn<bool()> F) { which = 2 + F.k; return *this; }
+};
+int run() {
+  FChoice C{0, 0};
+  C = [] { return true; };
+  int r = C.which * 100 + C.size;
+  bool flag = false;
+  long long pad = 5;
+  C = [flag, pad] { return !flag && pad > 0; };
+  r += C.size * 1000;
+  FOne O(3);
+  O = [&flag] { return flag; };
+  FTwo T(Attr<bool>(0));
+  T = [&flag] { if (flag) { return false; } return true; };
+  return r + O.which * 100000 + T.which * 1000000;
+}

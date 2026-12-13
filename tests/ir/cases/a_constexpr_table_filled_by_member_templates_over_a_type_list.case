@@ -1,0 +1,39 @@
+// PCG's FConstructibleTypes: a constexpr table filled in its constructor by member function
+// templates that unroll a type list, "UnrollSecond<OutputType>(AllTypes{})" choosing the more
+// specialized "(TypeHolder<void>)" at the end, and "Values{ {false} }" a number in braces.
+template<class T, class U> constexpr bool is_constructible_v = __is_constructible(T, U);
+template<class T> struct MT;
+template<> struct MT<int> { enum { Id = 0 }; };
+template<> struct MT<double> { enum { Id = 1 }; };
+template<> struct MT<bool> { enum { Id = 2 }; };
+struct S { int x; };
+template<> struct MT<S> { enum { Id = 3 }; };
+using Fn = void (*)(int);
+template<class A, class B> void Conv(int) {}
+struct FConstructibleTypes {
+private:
+    template <typename... T> struct TypeHolder {};
+    using AllTypes = TypeHolder<int, double, bool, S, void>;
+    template <typename OutputType> constexpr void UnrollSecond(TypeHolder<void> InTypeHolder) {}
+    template <typename OutputType, typename InputType, typename... InputTypes>
+    constexpr void UnrollSecond(TypeHolder<InputType, InputTypes...> InTypeHolder) {
+        if constexpr (is_constructible_v<OutputType, InputType>) {
+            Values[MT<OutputType>::Id][MT<InputType>::Id] = true;
+            TransformFuncs[MT<OutputType>::Id][MT<InputType>::Id] = &Conv<InputType, OutputType>;
+        }
+        UnrollSecond<OutputType>(TypeHolder<InputTypes...>{});
+    }
+    template <typename OutputType, typename... OutputTypes>
+    constexpr void UnrollFirst(TypeHolder<OutputType, OutputTypes...> InTypeHolder) {
+        UnrollSecond<OutputType>(AllTypes{});
+        UnrollFirst(TypeHolder<OutputTypes...>{});
+    }
+    constexpr void UnrollFirst(TypeHolder<void> InTypeHolder) {}
+public:
+    constexpr FConstructibleTypes() : Values{ {false} }, TransformFuncs{ {nullptr} } { UnrollFirst(AllTypes{}); }
+    constexpr const bool* operator[](int i) const { return Values[i]; }
+    bool Values[4][4];
+    Fn TransformFuncs[4][4];
+};
+inline static constexpr FConstructibleTypes CT{};
+int run() { int r = 0; if constexpr (CT[1][0]) r += 1; if constexpr (!CT[3][0]) r += 10; if constexpr (CT[0][1]) r += 100; if constexpr (CT[3][3]) r += 1000; return r + (CT.TransformFuncs[2][0] != nullptr) * 10000 + (CT.TransformFuncs[3][0] == nullptr) * 100000; }

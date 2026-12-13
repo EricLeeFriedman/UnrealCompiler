@@ -1,0 +1,32 @@
+// "Attributes.Insert({ &Attribute, SortOrder, MoveTemp(Getter) }, InsertLocation)"
+// (SlateAttributeMetaData.cpp): TArray's "template <typename OtherAllocator> SizeType
+// Insert(TArray<ElementType, OtherAllocator>&& Items, const SizeType InIndex)" deduces nothing
+// from the list, so it is no candidate. Its other parameter, "const SizeType", names a type of
+// the class, which is known in the class's instance; it does not keep deduction open.
+struct Alloc { using SizeType = int; };
+template <class T, class A = Alloc> struct Arr {
+  using SizeType = typename A::SizeType;
+  T* data;
+  SizeType n;
+  template <class OA> SizeType Insert(Arr<T, OA>&& other, const SizeType at) { return 100 + at; }
+  template <class OA> SizeType Insert(const Arr<T, OA>& other, const SizeType at) { return 200 + at; }
+  SizeType Insert(T&& item, SizeType at) { return (SizeType)item.sort + at; }
+  SizeType Insert(const T& item, SizeType at) { return 300 + at; }
+};
+template <class T> T&& mv(T& t) { return static_cast<T&&>(t); }
+struct Box { int* p; explicit Box(int* q) : p(q) {} Box(Box&& o) : p(o.p) { o.p = nullptr; } };
+struct Item {
+  Item(const Item&) = delete;
+  Item(Item&&) = default;
+  Item(int* a, unsigned s, Box&& b) : attr(a), sort(s), box(mv(b)) {}
+  int* attr;
+  unsigned sort;
+  Box box;
+};
+int run() {
+  Arr<Item> items = {};
+  int x = 0;
+  unsigned order = 40;
+  Box b(&x);
+  return items.Insert({ &x, order, mv(b) }, 2);
+}

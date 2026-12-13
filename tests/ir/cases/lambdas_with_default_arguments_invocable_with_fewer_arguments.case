@@ -1,0 +1,37 @@
+// "auto WorldToScreen = [&](const FVector2D& Pos, bool bIsLocal = true) {...};" given to a
+// "TFunctionRef<FVector2D(const FVector2D&)>" whose constructor requires
+// "std::is_invocable_r_v<Ret, std::decay_t<FunctorType>, ParamTypes...>"
+// (WorldPartitionRuntimeSpatialHash.cpp): a lambda is invocable with fewer arguments than it has
+// parameters where the rest have defaults, and not with fewer than that.
+namespace std {
+template <bool B> struct bool_constant { static constexpr bool value = B; };
+template <class T> T&& declval();
+template <class F, class... A> auto test(int) -> decltype(declval<F>()(declval<A>()...), bool_constant<true>{});
+template <class F, class... A> bool_constant<false> test(...);
+template <class F, class... A> constexpr bool is_invocable_v = decltype(test<F, A...>(0))::value;
+}
+struct V { double x, y; };
+template <class Sig> struct Ref;
+template <class R, class P> struct Ref<R(P)> {
+  void* obj;
+  R (*call)(void*, P);
+  template <class F> static R thunk(void* o, P p) { return (*(F*)o)(p); }
+  template <class F> requires (std::is_invocable_v<F&, P>) Ref(F& f) : obj((void*)&f), call(&thunk<F>) {}
+  R operator()(P p) const { return call(obj, p); }
+};
+int use(Ref<V(const V&)> f) { return (int)f(V{2, 5}).x; }
+template <class F> int pick(F&) requires (std::is_invocable_v<F&, int>) { return 1; }
+template <class F> int pick(F&) requires (!std::is_invocable_v<F&, int>) { return 2; }
+struct Grid {
+  int k = 3;
+  int Draw() const {
+    auto W = [&](const V& p, bool local = true) { return V{p.x * k + (local ? 1 : 0), p.y}; };
+    return use(W);
+  }
+};
+int run() {
+  Grid g;
+  auto two = [](int a, int b) { return a + b; };
+  auto one = [](int a, int b = 4) { return a + b; };
+  return g.Draw() * 100 + pick(two) * 10 + pick(one);
+}

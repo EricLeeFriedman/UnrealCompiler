@@ -1,0 +1,10 @@
+struct Base { const int* src; int n; Base() : src(nullptr), n(0) {} Base(const int* p) : src(p), n(p ? *p : -1) {} };
+struct Coll : Base {};
+template <class T> struct TColl : Base {};
+static int count(const Base& b) { return b.n; }
+int run() {
+  int v = 5;
+  Coll a(&v);
+  Coll b{&v};
+  return count(a) + count(b) + count(TColl<int>(&v)) + count(Coll(nullptr));
+}

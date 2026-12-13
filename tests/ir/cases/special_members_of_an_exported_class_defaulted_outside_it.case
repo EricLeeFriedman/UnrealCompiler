@@ -1,0 +1,9 @@
+// Special members of an exported class defaulted outside it: defined here and exported, as clang has them.
+struct C { int v; C(int x) : v(x) {} C(const C& o) : v(o.v) {} C(C&& o) : v(o.v) { o.v = 0; } C& operator=(C&& o) { v = o.v; o.v = 0; return *this; } C& operator=(const C& o) { v = o.v; return *this; } };
+class __declspec(dllexport) Dev { public: C c; Dev(int x) : c(x) {} Dev(Dev&&); Dev(const Dev&); Dev& operator=(Dev&&); Dev& operator=(const Dev&); virtual ~Dev(); };
+Dev::Dev(Dev&&) = default;
+Dev::Dev(const Dev&) = default;
+Dev& Dev::operator=(Dev&&) = default;
+Dev& Dev::operator=(const Dev&) = default;
+Dev::~Dev() = default;
+int run() { Dev a(3); Dev b(static_cast<Dev&&>(a)); Dev c(b); c = static_cast<Dev&&>(b); a = c; return a.c.v * 10 + b.c.v + c.c.v; }

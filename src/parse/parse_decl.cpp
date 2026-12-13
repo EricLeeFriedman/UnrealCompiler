@@ -982,7 +982,18 @@ bool qualifier_names_parameter(Parser* p, u32 name_tok) {
 u32 declare_entity(Parser* p, DeclSpec* ds, Declarator* d, DeclCtx ctx) {
     if (p->tentative != 0) return 0;
     if (p->explicit_instantiation != 0 && !ds->is_typedef) {
-        // "template void f<int>(int a);" declares nothing new, not even a.
+        // "template void f<int>(int a);" declares nothing new, not even a. (It is noted, for
+        // semantic analysis to find the instance it defines: no name finds it.)
+        if (d->is_function && !(d->flags & kNameIsConstructor) && d->name != 0) {
+            u32 scope = d->qualifier_scope != 0 ? d->qualifier_scope : declaring_scope(p, d);
+            u32 noted = declare_unnamed(p, DeclKind::Function, d->name, d->name_tok, scope, kDeclSpecialization);
+            DeclSyntax* syntax = syntax_of(p, noted);
+            syntax->spec_first = ds->first_tok;
+            syntax->spec_end = ds->end_tok;
+            syntax->decl_first = d->first_tok;
+            syntax->decl_end = d->end_tok;
+            p->decls.data[noted].reserved |= kFunctionInstantiation;
+        }
         d->params = {};
         ds->orphans = {};
         return 0;

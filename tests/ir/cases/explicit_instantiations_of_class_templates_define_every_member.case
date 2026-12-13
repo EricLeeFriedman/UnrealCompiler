@@ -1,0 +1,35 @@
+template <class T> struct __declspec(dllexport) Vec {
+  T x;
+  T get() const { return x; }
+  T twice() const;
+  static T zero;
+  static const int k = 3;
+  template <class U> U as() const { return (U)x; }
+  Vec operator+(const Vec& o) const { return Vec{x + o.x}; }
+};
+template <class T> T Vec<T>::twice() const { return x * 2; }
+template <class T> T Vec<T>::zero = T(7);
+template struct Vec<double>;
+
+template <class T> struct Rot {
+  T p;
+  __declspec(dllexport) T inverse() const;
+  T plain() const { return p; }
+  explicit Rot(T v) : p(v) {}
+  static Rot make(T v) { return Rot(v); }
+  struct Part { T z; T get() const { return z + 1; } };
+  static int count;
+  virtual T spin() { return p * 3; }
+};
+template <class T> T Rot<T>::inverse() const { return -p; }
+template <class T> int Rot<T>::count = 5;
+template struct Rot<int>;
+extern template struct Rot<long>;
+template struct Rot<long>;
+
+int run() {
+  Vec<double> v{2.5};
+  Rot<int> r = Rot<int>::make(4);
+  Rot<int>::Part part{6};
+  return (int)v.twice() + (int)Vec<double>::zero + Vec<double>::k + r.inverse() + r.spin() + part.get() + Rot<int>::count + v.as<int>();
+}

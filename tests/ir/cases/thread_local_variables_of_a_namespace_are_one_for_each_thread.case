@@ -1,0 +1,6 @@
+// thread_local variables of a namespace, a number, an array and an object a constexpr constructor makes: thread_local globals (one for each thread), not globals the threads share.
+struct P { int a; int b; constexpr P(int x, int y) : a(x), b(y) {} };
+thread_local int tl = 40;
+static thread_local int arr[3] = {1, 2, 3};
+thread_local P tp{4, 5};
+int run() { ++tl; arr[1] += 1; tp.b += 2; return tl + arr[1] + tp.a * 10 + tp.b; }

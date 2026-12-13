@@ -1,0 +1,23 @@
+template <typename CharType>
+struct StringRef {
+    typedef CharType Ch;
+    StringRef(const CharType* str, unsigned len) : s(str ? str : emptyString), length(len) {}
+    const Ch* const s;
+    const unsigned length;
+    static const Ch table[];
+private:
+    static const Ch emptyString[];
+};
+template <typename CharType>
+const CharType StringRef<CharType>::emptyString[] = { CharType() };
+template <typename CharType>
+const CharType StringRef<CharType>::table[] = { CharType(1), CharType(2), CharType(3) };
+
+struct Plain { static const int t[]; };
+const int Plain::t[] = {1, 2, 3, 4};
+
+int run() {
+  StringRef<char> a(nullptr, 0);
+  StringRef<wchar_t> b(L"xy", 2);
+  return (a.s[0] == 0) + b.length * 10 + StringRef<char>::table[2] * 100 + (int)sizeof(StringRef<int>::table) * 1000 + (int)sizeof(Plain::t) * 100000 + Plain::t[3] * 10000000;
+}

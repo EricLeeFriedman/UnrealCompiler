@@ -32,6 +32,11 @@ struct IrOptions {
     // all, and the module declares them, for the debugger to find by their unique names.
     u32 prefix_decls;
     bool pch_object;
+    // When set, the module's inline functions are made ready to be shared across a DLL
+    // (tools/bench/share_inline.py): each `define linkonce_odr dso_local ... comdat` has its
+    // linkage padded to the width of "available_externally", and this arena gets the index of
+    // them. Nothing else in the module changes.
+    Arena* share_index;
 };
 UC_ASSERT_PLAIN_DATA(IrOptions);
 

@@ -71,6 +71,41 @@ class PlanTests(unittest.TestCase):
         self.assertEqual([a["PrerequisiteActions"] for a in out], [[], [2], [3]])
 
 
+    def test_share_inline_plans_one_share_action_per_dll(self):
+        def compile_(id_, name):
+            return action(id_, "Compile", CLANG_CL, f"/c {name}.cpp /FoX/{name}.cpp.obj", [f"X/{name}.cpp.obj"])
+
+        dll = action(10, "Link", "lld-link.exe", "@X/Mod.dll.rsp", ["X/Mod.dll", "X/Mod.lib"], [1, 2, 3])
+        dll["ResponseFileContents"] = ['"X/A.cpp.obj"', '"X/B.cpp.obj"', '"X/C.cpp.obj"', '/OUT:"X/Mod.dll"']
+        imports = action(11, "Link", "lld-link.exe", "/lib @X/Mod.lib.rsp", ["X/Mod.lib", "X/Mod.exp"], [1, 2, 3])
+        imports["ResponseFileContents"] = ['"X/A.cpp.obj"', '"X/B.cpp.obj"', '"X/C.cpp.obj"', "/DEF"]
+        static = action(12, "Link", "lld-link.exe", "/lib @X/S.lib.rsp", ["X/S.lib"], [3])
+        static["ResponseFileContents"] = ['"X/C.cpp.obj"']
+        actions = [compile_(1, "A"), compile_(2, "B"), compile_(3, "C"), dll, imports, static]
+
+        def fake_job(clang, a, job_file, jobs_dir, predefines):
+            Path(job_file).write_text("main\n")
+            return True
+
+        with tempfile.TemporaryDirectory() as tmp:
+            planned = full_build.plan_actions(actions, Path(tmp), "sema_dump.exe", "clang.exe", write_job=fake_job, share=True)
+            out = {a["Id"]: a for a in planned["actions"]}
+            # (C is in the static library too, so only A and B share.)
+            self.assertEqual(len(planned["share"]), 1)
+            group = planned["share"][0]
+            self.assertEqual(group["link"], 10)
+            self.assertEqual([n.split("_", 2)[2] for n in group["modules"]], ["A.cpp", "B.cpp"])
+            share = out[group["action"]]
+            fronts = {o["name"]: o["frontend"] for o in planned["ours"]}
+            self.assertEqual(share["PrerequisiteActions"], [fronts[n] for n in group["modules"]])
+            self.assertIn("--share-index", out[fronts[group["modules"][0]]]["CommandArguments"])
+            self.assertEqual(out[1]["PrerequisiteActions"], [fronts[group["modules"][0]], group["action"]])
+            self.assertEqual(out[3]["PrerequisiteActions"], [planned["ours"][2]["frontend"]])
+            listed = (Path(tmp) / "share" / "10.txt").read_text().split()
+            self.assertEqual(listed, share["PrerequisiteItems"])
+            json.dumps(planned["actions"])
+
+
 # A fake LLVM step: the object is a COFF header with a time stamp that changes every run, then the
 # module's text. A fake linker: the output is its inputs' bytes after their headers.
 FAKE_CLANG = """import sys, time

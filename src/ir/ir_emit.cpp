@@ -223,6 +223,8 @@ struct Module {
     Array<Entity> wanted;          // functions that are called and that only this module can define (static,
                                    //   inline, in a template's instance): generated after the rest
     HashMap<u64, u32> is_wanted;   // by instance << 32 | declaration
+    HashMap<u64, u32> instantiated_names;  // the hash of each function template instance's name that the
+                                           //   translation unit instantiates explicitly: 2 if it is exported, else 1
     bool too_deep;                 // the function being generated was asked for by a chain of more than 1024
                                    //   others: not generated (a template that instantiates itself without end)
     Array<Entity> deferred;        // functions that needed the closure of a lambda in a function not generated
@@ -270,6 +272,8 @@ struct Module {
     bool uses_guards;              // _Init_thread_header and its kind
     bool uses_atexit;
     bool uses_tlregdtor;           // __tlregdtor, which ends a thread's thread_local objects with it
+    Array<Str> thread_init_names;  // the functions that make a thread_local variable of a namespace,
+                                   //   run for each thread by __tls_init (".CRT$XDU"), not llvm.global_ctors
 };
 
 enum : u32 { kMaxTemps = 2048 };
@@ -4398,7 +4402,7 @@ Val function_address(Emit* e, u32 decl, u32 fn_inst, QualType fn_type) {
     return made;
 }
 
-void emit_global_made(Module* m, u32 var, QualType type, u32 inst);
+void emit_global_made(Module* m, u32 var, QualType type, u32 inst = 0, bool specialized = false);
 Str address_constant(Module* m, u32 node, QualType pointer);
 
 // A variable template's specialization that is an object made when the program starts, by a
@@ -5098,6 +5102,15 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
                 u32 outside = placed && d.init == 0 && !is_reference(s, declared) ? sema_template_member_definition(s, decl) : 0;
                 if (outside != 0 && p->decls.data[outside].init == 0) {
                     if (!made_at_start(e, decl, member_inst, declared)) return fail(e, "a static member of a class template's instance that is not made when the program starts");
+                    defined_here = false;
+                } else if (outside != 0) {
+                    // (With an initializer, "template <typename T> R S<T>::r(sizeof(T));": that
+                    // one's, in the instance, made the same way.)
+                    // (Its type as the definition has it: "static const Ch emptyString[];" has
+                    // its bound from the initializer there.)
+                    QualType defined_type = decl_type(s, outside, member_inst);
+                    if (defined_type == 0 || is_unresolved(s, defined_type)) defined_type = declared;
+                    if (!made_at_start(e, outside, member_inst, defined_type)) return fail(e, "a static member of a class template's instance that is not made when the program starts");
                     defined_here = false;
                 }
                 NodeKind member_init = d.init != 0 ? p->nodes.data[d.init].kind : NodeKind::None;
@@ -15537,6 +15550,43 @@ static bool in_namespace_class_with_no_name(Sema* s, u32 decl) {
     return false;
 }
 
+// Whether class `decl` is declared "__declspec(dllexport)": the word between its key and its name.
+static bool class_is_exported(Sema* s, u32 decl) {
+    u32 name_tok = s->p->decls.data[decl].tok;
+    for (u32 tok = name_tok; tok > 0 && name_tok - tok < 64;) {
+        --tok;
+        Kw k = kw_at(s, tok);
+        if (k == Kw::class_ || k == Kw::struct_ || k == Kw::union_) return false;
+        const PpToken& word = tok_at(s, tok);
+        if (word.kind == Tok::Semi || word.kind == Tok::LBrace || word.kind == Tok::RBrace) return false;
+        if (word.kind == Tok::Identifier && str_eq(ident_text(s, word.ident), str_lit("dllexport"))) return true;
+    }
+    return false;
+}
+
+// For a member `decl` of class template instance `inst` that this translation unit explicitly
+// instantiates: 1 if it is exported (declared so, its class, or the instantiation, "template
+// struct __declspec(dllexport) X<int>;"), else 0; -1 if `inst` is not instantiated so.
+static int instantiation_exports(Sema* s, u32 decl, u32 inst) {
+    u32 here = sema_instantiated_here(s, inst);
+    if (here == 0) return -1;
+    if (sema_declspec(s, decl, str_lit("dllexport")) || class_is_exported(s, here)) return 1;
+    // (A member defined outside its class template is declared so in the class: "CORE_API
+    // TRotator GetInverse() const;".)
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    u32 owner = p->scopes.data[d.scope].owner;
+    if (p->scopes.data[d.scope].kind != ScopeKind::Class || d.parent == owner) return 0;
+    const u32* latest = p->names.find((u64{d.scope} << 32) | d.name);
+    for (u32 x = latest != nullptr ? *latest : 0, steps = 0; x != 0 && steps < 256; x = p->decls.data[x].prev_named, ++steps) {
+        const Decl& o = p->decls.data[x];
+        if (x == decl || o.parent != owner || o.kind != d.kind || o.scope != d.scope) continue;
+        if (o.kind == DeclKind::Function ? definition_of(s, x, inst) != decl : sema_template_member_definition(s, x) != decl) continue;
+        return sema_declspec(s, x, str_lit("dllexport")) ? 1 : 0;
+    }
+    return 0;
+}
+
 static const char* plain_linkage_of(Sema* s, u32 decl, u32 inst, bool is_function, bool* comdat) {
     *comdat = false;
     const Decl& d = s->p->decls.data[decl];
@@ -15612,6 +15662,13 @@ const char* linkage_of(Sema* s, u32 decl, u32 inst, bool is_function, bool* comd
     // (A member of a class template's instance that an exported class derives from is exported
     // with it.)
     if (inst != 0 && is_function && plain[0] == 'l' && sema_exported_base(s, inst)) return "weak_odr dso_local dllexport ";
+    // (So is a member of an instance this translation unit instantiates explicitly, "template
+    // struct X<int>;": weak_odr, kept though nothing here uses it, and exported where it, its
+    // class or the instantiation says so.)
+    if (inst != 0 && plain[0] == 'l' && !(s->p->decls.data[decl].flags & (kDeclLambda | kDeclLocal | kDeclFriend)) &&
+        (is_function || (!declared_inline(s, decl) && !has_specifier(s, decl, Kw::constexpr_))) && instantiation_exports(s, decl, inst) >= 0) {
+        return instantiation_exports(s, decl, inst) > 0 ? "weak_odr dso_local dllexport " : "weak_odr dso_local ";
+    }
     // (A function template's explicit specialization is a function of its own, exported as one
     // where it is declared so.)
     bool specialization = inst != 0 && is_function && (s->p->decls.data[decl].flags & kDeclSpecialization) != 0;
@@ -17595,6 +17652,11 @@ bool emit_function(Module* m, u32 fn, u32 inst, Str name, const char** why) {
         // A definition's linkage is its first declaration's, which may be the one that says
         // static or inline; either says it here.
         const char* linkage = linkage_of(s, fn, inst, true, &comdat);
+        // (A function template's instance the translation unit instantiates explicitly,
+        // "template void f<int>(int);": kept though nothing here uses it.)
+        if (const u32* explicitly = inst != 0 && linkage[0] == 'l' ? m->instantiated_names.find(hash_str(name)) : nullptr) {
+            linkage = *explicitly == 2 ? "weak_odr dso_local dllexport " : "weak_odr dso_local ";
+        }
         if (m->debug && !has_nodebug(s, member_declaration(s, fn, inst)) && !has_nodebug(s, fn)) debug_begin(e, d.tok, debug_name(s, fn, m->scratch), name, fn, inst);
         putf(e->out, "define %s", linkage);
         if (returned != 0 && !is_unresolved(s, returned)) {
@@ -18068,7 +18130,7 @@ void emit_array_variable(Module* m, u32 var, QualType type) {
 }
 
 // A variable of a namespace: its definition if it has a constant initializer or none.
-void emit_global_made(Module* m, u32 var, QualType type, u32 inst = 0);
+void emit_global_made(Module* m, u32 var, QualType type, u32 inst, bool specialized);
 
 // Whether this declaration of a variable says it is defined elsewhere: "extern int x;", or
 // "extern "C" int x;", where the linkage named without braces declares only.
@@ -18078,7 +18140,47 @@ static bool says_extern(Sema* s, u32 var) {
     return sx != nullptr && sx->spec_first >= 2 && tok_is(s, sx->spec_first - 1, Tok::StringLiteral) && kw_at(s, sx->spec_first - 2) == Kw::extern_;
 }
 
+static void emit_variable_here(Module* m, u32 var);
+
+// The definition of `name` written from `from` on, made thread_local: "@"x" = internal
+// thread_local global ...". (Each way a variable is defined writes "global" or "constant" after
+// its linkage.)
+static void definition_per_thread(Module* m, u64 from, Str name) {
+    Arena* out = m->out;
+    char* base = reinterpret_cast<char*>(out->base);
+    u64 end = arena_pos(out);
+    for (u64 at = from; at + name.len + 6 < end; ++at) {
+        if ((at != 0 && base[at - 1] != '\n') || base[at] != '@' || base[at + 1] != '"' || std::memcmp(base + at + 2, name.data, name.len) != 0 ||
+            std::memcmp(base + at + 2 + name.len, "\" = ", 4) != 0) {
+            continue;
+        }
+        u64 word = at + name.len + 6;
+        for (; word < end && base[word] != '\n'; ++word) {
+            if ((word + 7 <= end && std::memcmp(base + word, "global ", 7) == 0) || (word + 9 <= end && std::memcmp(base + word, "constant ", 9) == 0)) break;
+            while (word < end && base[word] != ' ' && base[word] != '\n') ++word;  // (a word of the linkage)
+        }
+        if (word >= end || base[word] == '\n') return;
+        const u64 added = 13;  // "thread_local "
+        arena_push(out, added, 1);
+        base = reinterpret_cast<char*>(out->base);
+        std::memmove(base + word + added, base + word, end - word);
+        std::memcpy(base + word, "thread_local ", added);
+        return;
+    }
+}
+
 void emit_variable(Module* m, u32 var) {
+    u64 from = arena_pos(m->out);
+    emit_variable_here(m, var);
+    Sema* s = m->s;
+    if (!has_specifier(s, var, Kw::thread_local_) || arena_pos(m->out) == from) return;
+    u64 at = arena_pos(m->scratch);
+    if (!sema_mangle(s, var, 0, m->scratch)) return;
+    Str name = Str{reinterpret_cast<const char*>(m->scratch->base) + at, arena_pos(m->scratch) - at};
+    definition_per_thread(m, from, name);
+}
+
+static void emit_variable_here(Module* m, u32 var) {
     Sema* s = m->s;
     const Parser* p = s->p;
     const Decl& d = p->decls.data[var];
@@ -18632,13 +18734,23 @@ bool constant_value_text(Emit* e, bool is_constant, QualType type, u32 var, u32 
 // a constructor, a number from a call): defined as zero bytes, and a function "global.init.<n>"
 // that llvm.global_ctors runs computes it, and has it ended when the program ends if it must
 // be. One that cannot be computed is noted in Module::failed_globals, and is not defined.
-void emit_global_made(Module* m, u32 var, QualType type, u32 inst) {
+void emit_global_made(Module* m, u32 var, QualType type, u32 inst, bool specialized) {
     Sema* s = m->s;
     const Parser* p = s->p;
     const Decl& d = p->decls.data[var];
     // (A variable template's specialization, `inst`, is each object file's that uses it, as an
-    // inline variable is.)
+    // inline variable is. So is a class template's static member `specialized` explicitly, as
+    // clang has it, but "weak_odr": kept though no object file here uses it.)
     bool is_inline = inst != 0 || has_specifier(s, var, Kw::inline_);
+    const char* shared_linkage = !specialized ? "linkonce_odr dso_local " : sema_declspec(s, var, str_lit("dllexport")) ? "weak_odr dso_local dllexport " : "weak_odr dso_local ";
+    // (And a static member of an instance this translation unit instantiates explicitly.)
+    // (Not one declared inline or constexpr, which is each object file's that uses it still.)
+    if (!specialized && inst != 0 && p->scopes.data[d.scope].kind == ScopeKind::Class && !declared_inline(s, var) && !has_specifier(s, var, Kw::constexpr_)) {
+        int exports = instantiation_exports(s, var, inst);
+        if (exports >= 0) shared_linkage = exports > 0 ? "weak_odr dso_local dllexport " : "weak_odr dso_local ";
+    }
+    // (A thread_local one is made for each thread, by __tls_init, and ended by __tlregdtor.)
+    bool per_thread = has_specifier(s, var, Kw::thread_local_);
     // (So is a static member declared constexpr in its class: inline.)
     if (p->scopes.data[d.scope].kind == ScopeKind::Class && d.parent == p->scopes.data[d.scope].owner && has_specifier(s, var, Kw::constexpr_)) is_inline = true;
     if (d.init == 0 && zero_object(s, type, 0) && !is_inline) return;  // (defined above, as zero)
@@ -18687,7 +18799,7 @@ void emit_global_made(Module* m, u32 var, QualType type, u32 inst) {
         QualType element = hc.kind == TypeKind::Array ? canonical(s, hc.a) : canonical(s, type);
         bool is_constant = !destroyed && ((qt_quals(canonical(s, type)) | qt_quals(element)) & kQualConst) != 0;
         bool comdat = is_inline;
-        const char* linkage = is_inline ? "linkonce_odr dso_local " : linkage_of(s, var, 0, false, &comdat);
+        const char* linkage = is_inline ? shared_linkage : linkage_of(s, var, 0, false, &comdat);
         if ((!destroyed || (object && d.init != 0)) && constant_definition(e, name, linkage, comdat, is_constant, held, var, inst, size, align, destroyed)) {
             index = note_used(m, name, var, inst, false);
             m->used.data[index].defined = true;
@@ -18709,7 +18821,11 @@ void emit_global_made(Module* m, u32 var, QualType type, u32 inst) {
         init_name = Str{reinterpret_cast<const char*>(m->scratch->base) + name_at, arena_pos(m->scratch) - name_at};
     } else {
         u64 name_at = arena_pos(m->scratch);
-        putf(m->scratch, "global.init.%u", m->global_inits);
+        if (per_thread) {
+            putf(m->scratch, "tls.init.%u", m->thread_init_names.count);
+        } else {
+            putf(m->scratch, "global.init.%u", m->global_inits);
+        }
         init_name = Str{reinterpret_cast<const char*>(m->scratch->base) + name_at, arena_pos(m->scratch) - name_at};
     }
     // An inline constant of a namespace ("inline constexpr VectorRegister4Float FloatOne = ...;",
@@ -18724,7 +18840,7 @@ void emit_global_made(Module* m, u32 var, QualType type, u32 inst) {
     if (own_copy) is_inline = false;
     bool zero_inline = is_inline && d.init == 0 && zero_object(s, type, 0);
     if (zero_inline) {
-        putf(m->out, "$\"%.*s\" = comdat any\n\n@\"%.*s\" = linkonce_odr dso_local global [%llu x i8] zeroinitializer, comdat, align %u\n\n", S(name), S(name),
+        putf(m->out, "$\"%.*s\" = comdat any\n\n@\"%.*s\" = %sglobal [%llu x i8] zeroinitializer, comdat, align %u\n\n", S(name), S(name), shared_linkage,
              static_cast<unsigned long long>(size), align);
         index = note_used(m, name, var, inst, false);
         m->used.data[index].defined = true;
@@ -18836,10 +18952,14 @@ void emit_global_made(Module* m, u32 var, QualType type, u32 inst) {
     if (e->why == nullptr && (!reference || temporary.len != 0) && needs_destruction(s, held, 0)) {
         ensure_block(e);
         Str registered = temp_name(e);
-        putf(e->out, "  %.*s = call i32 @atexit(ptr @\"static.end.%u\")\n", S(registered), m->static_end_names.count);
+        putf(e->out, "  %.*s = call i32 @%s(ptr @\"static.end.%u\")\n", S(registered), per_thread ? "__tlregdtor" : "atexit", m->static_end_names.count);
         m->static_end_names.push(reference ? temporary : place);
         m->static_end_types.push(held);
-        m->uses_atexit = true;
+        if (per_thread) {
+            m->uses_tlregdtor = true;
+        } else {
+            m->uses_atexit = true;
+        }
     }
     if (e->why == nullptr && e->slot_count != 0) {
         u64 mark = arena_pos(e->scratch);
@@ -18862,9 +18982,13 @@ void emit_global_made(Module* m, u32 var, QualType type, u32 inst) {
     }
     ensure_block(e);
     put(m->out, str_lit("  ret void\n}\n\n"));
-    ++m->global_inits;
-    m->global_init_names.push(init_name);
-    m->global_init_keys.push(is_inline ? name : Str{});
+    if (per_thread) {
+        m->thread_init_names.push(init_name);
+    } else {
+        ++m->global_inits;
+        m->global_init_names.push(init_name);
+        m->global_init_keys.push(is_inline ? name : Str{});
+    }
     if (temporary.len != 0) {
         // (Its own comdat, for an inline reference's.)
         if (is_inline) putf(m->out, "$%.*s = comdat any\n\n", static_cast<int>(temporary.len - 1), temporary.data + 1);
@@ -18876,8 +19000,8 @@ void emit_global_made(Module* m, u32 var, QualType type, u32 inst) {
         return;
     }
     if (is_inline) {
-        putf(m->out, "$\"%.*s\" = comdat any\n\n$\"%.*s\" = comdat any\n\n@\"%.*s\" = linkonce_odr dso_local global [%llu x i8] zeroinitializer, comdat, align %u\n\n",
-             S(init_name), S(name), S(name), static_cast<unsigned long long>(size), align);
+        putf(m->out, "$\"%.*s\" = comdat any\n\n$\"%.*s\" = comdat any\n\n@\"%.*s\" = %sglobal [%llu x i8] zeroinitializer, comdat, align %u\n\n",
+             S(init_name), S(name), S(name), shared_linkage, static_cast<unsigned long long>(size), align);
         index = note_used(m, name, var, inst, false);
         m->used.data[index].defined = true;
         return;
@@ -19442,19 +19566,6 @@ static void emit_table(Module* m, QualType type) {
 // translation unit defines the class defines them, weak_odr in a comdat. Members declared
 // "= default" are exported the same way.
 
-// Whether class `decl` is declared "__declspec(dllexport)": the word between its key and its name.
-static bool class_is_exported(Sema* s, u32 decl) {
-    u32 name_tok = s->p->decls.data[decl].tok;
-    for (u32 tok = name_tok; tok > 0 && name_tok - tok < 64;) {
-        --tok;
-        Kw k = kw_at(s, tok);
-        if (k == Kw::class_ || k == Kw::struct_ || k == Kw::union_) return false;
-        const PpToken& word = tok_at(s, tok);
-        if (word.kind == Tok::Semi || word.kind == Tok::LBrace || word.kind == Tok::RBrace) return false;
-        if (word.kind == Tok::Identifier && str_eq(ident_text(s, word.ident), str_lit("dllexport"))) return true;
-    }
-    return false;
-}
 
 // How many parameters function `fn` must be given: those up to its last one with no default
 // argument (a pack needs none).
@@ -19682,7 +19793,9 @@ static void emit_special(Module* m, QualType type, u32 kind, u32 decl, bool is_v
     u64 shift = destructor && is_virtual && layout != nullptr ? deleter_shift(s, layout) : 0;
     // (`strong`: one defaulted outside its class, "X::X(X&&) = default;", which this object file
     // alone defines.)
-    putf(m->out, "define %s %s @\"%.*s\"(ptr %%this%s%s%s) %s{\nL0:\n", strong ? "dso_local" : exported ? "weak_odr dso_local dllexport" : "linkonce_odr dso_local",
+    // (Exported where its class or its declaration says so, "class CORE_API FOutputDevice".)
+    if (strong && decl != 0 && sema_declspec(s, decl, str_lit("dllexport"))) exported = true;
+    putf(m->out, "define %s %s @\"%.*s\"(ptr %%this%s%s%s) %s{\nL0:\n", strong ? (exported ? "dso_local dllexport" : "dso_local") : exported ? "weak_odr dso_local dllexport" : "linkonce_odr dso_local",
          destructor ? "void" : "ptr", S(name), shift != 0 ? ".in" : "", takes_other ? ", ptr %other" : "", flagged ? ", i32 %is_most_derived" : "", strong ? "" : "comdat ");
     if (shift != 0) putf(m->out, "  %%this = getelementptr inbounds i8, ptr %%this.in, i64 -%llu\n", static_cast<unsigned long long>(shift));
     e->slots_at = arena_pos(e->out);
@@ -20892,6 +21005,82 @@ static void emit_constructor_closure(Module* m, u32 decl, IrStats* stats) {
     ++stats->generated;
 }
 
+// The members of class `cls` (a class template's pattern, or a class inside one) in instance
+// `inst`, which this translation unit instantiates explicitly: each member function defined,
+// each static data member, and those of the classes inside it, as clang-cl makes them.
+static void instantiate_members(Module* m, const RecordLayout* layout, u32 depth) {
+    Sema* s = m->s;
+    const Parser* p = s->p;
+    u32 inst = layout->inst;
+    for (u32 child = p->decls.data[layout->decl].first_child; child != 0; child = p->decls.data[child].next) {
+        const Decl& cd = p->decls.data[child];
+        if (cd.flags & (kDeclTemplated | kDeclFriend | kDeclLocal | kDeclLambda)) continue;
+        if (cd.kind == DeclKind::Class) {
+            if (cd.own_scope == 0 || depth > 8) continue;
+            Why why = Why::None;
+            const RecordLayout* inner = layout_of(s, tag_key(s, child), inst, &why);
+            if (inner != nullptr && inner->decl != layout->decl) instantiate_members(m, inner, depth + 1);
+            continue;
+        }
+        if (cd.kind == DeclKind::Var) {
+            if (p->scopes.data[cd.scope].kind != ScopeKind::Class) continue;
+            // (Defined in the class, or outside it for every instance; one only declared is
+            // defined elsewhere, or by an explicit specialization, which is its own.)
+            u32 outside = cd.init == 0 ? sema_template_member_definition(s, child) : 0;
+            if (cd.init == 0 && outside == 0) continue;
+            u32 made = outside != 0 && p->decls.data[outside].init != 0 ? outside : child;
+            QualType type = decl_type(s, made, inst);
+            if (type == 0 || is_unresolved(s, type) || is_reference(s, type)) continue;
+            made_at_start(m, made, inst, type);
+            continue;
+        }
+        if (cd.kind != DeclKind::Function) continue;
+        u32 definition = definition_of(s, child, inst);
+        if (!has_body(s, definition)) continue;
+        bool added = false;
+        m->is_wanted.find_or_add((u64{inst} << 32) | definition, 1, &added);
+        if (added) m->wanted.push(Entity{definition, inst});
+    }
+}
+
+// The explicit instantiation definitions of class templates' instances, "template struct
+// X<int>;": every member of each (see instantiate_members), and, of one exported, the special
+// members an exported class exports. And of function templates' instances, "template void
+// f<int>(int);": each one.
+static void emit_explicit_instantiations(Module* m, IrStats* stats) {
+    Sema* s = m->s;
+    const Parser* p = s->p;
+    sema_instantiated_here(s, 1);
+    for (u32 i = 0; i < s->instantiated_here.count; ++i) {
+        Entity here = s->instantiated_here.data[i];
+        // (One in the precompiled prefix is its object's.)
+        if ((here.decl < m->prefix_decls) != m->pch_object) continue;
+        if (p->decls.data[here.decl].kind == DeclKind::Function) {
+            // A function template's instance, "template void f<int>(int);".
+            u32 made = 0;
+            u32 fn = specialized_template(s, here.decl, &made);
+            u32 definition = fn != 0 ? definition_of(s, fn, made) : 0;
+            if (definition == 0 || !has_body(s, definition)) continue;
+            // (Its name, which says it is weak_odr where it is generated: an instance's number
+            // differs from one deduction of it to the next.)
+            u64 name_at = arena_pos(m->scratch);
+            if (!sema_mangle(s, fn, made, m->scratch)) continue;
+            Str name = Str{reinterpret_cast<const char*>(m->scratch->base) + name_at, arena_pos(m->scratch) - name_at};
+            bool exported = sema_declspec(s, fn, str_lit("dllexport")) || class_is_exported(s, here.decl);
+            m->instantiated_names.put(hash_str(name), exported ? 2 : 1);
+            bool added = false;
+            m->is_wanted.find_or_add((u64{made} << 32) | definition, 1, &added);
+            if (added) m->wanted.push(Entity{definition, made});
+            continue;
+        }
+        Why why = Why::None;
+        const RecordLayout* layout = layout_of(s, p->decls.data[s->insts.data[here.inst].tmpl].target, here.inst, &why);
+        if (layout == nullptr) continue;
+        instantiate_members(m, layout, 0);
+        if (class_is_exported(s, here.decl) || class_is_exported(s, layout->decl)) export_class_specials(m, layout_type(s, layout), stats, 0);
+    }
+}
+
 // The special members every exported class defined in the translation unit exports.
 static void emit_exported_specials(Module* m, IrStats* stats) {
     Sema* s = m->s;
@@ -21170,6 +21359,91 @@ static void hash_long_names(Arena* out, u64 start) {
     arena_reset_to(out, write);
 }
 
+// For sharing inline functions across one DLL's modules (tools/bench/share_inline.py): each
+// `define linkonce_odr dso_local ... comdat` function of the module text from `start` gets a
+// linkage field as wide as "available_externally", so that the field can later be rewritten in
+// place, and a line in `index`: "<field offset> <comdat offset> <body lines> <name>", offsets
+// from `start`.
+// The index's first line is "complete 1", or "complete 0" when some function was not generated.
+// Dynamic initializers and their atexit functions (??__E, ??__F) are left out, as the module's
+// start-up list names them.
+static void share_index(Arena* out, u64 start, Arena* scratch, Arena* index) {
+    static const char kPrefix[] = "define linkonce_odr dso_local ";
+    const u64 prefix_len = sizeof(kPrefix) - 1;
+    const u64 kPad = 8;  // (strlen("available_externally") - strlen("linkonce_odr"))
+    u8* text = out->base;
+    u64 end = arena_pos(out);
+    bool complete = true;
+    // The lines to widen: where each starts, and where its " comdat" is.
+    u64* found = push_array<u64>(scratch, 0);
+    u64 count = 0;
+    u64 at = start;
+    while (at < end) {
+        const u8* line_end = static_cast<const u8*>(std::memchr(text + at, '\n', end - at));
+        u64 stop = line_end == nullptr ? end : static_cast<u64>(line_end - text);
+        u64 line = at;
+        at = stop + 1;
+        if (stop - line > 16 && text[line] == ';' && std::memcmp(text + line, "; not generated", 15) == 0) complete = false;
+        if (stop - line <= prefix_len || std::memcmp(text + line, kPrefix, prefix_len) != 0) continue;
+        const u8* open = static_cast<const u8*>(std::memchr(text + line, '@', stop - line));
+        if (open == nullptr || open + 1 >= text + stop || open[1] != '"') continue;
+        u64 name_at = static_cast<u64>(open - text) + 2;
+        const u8* close = static_cast<const u8*>(std::memchr(text + name_at, '"', stop - name_at));
+        if (close == nullptr) continue;
+        u64 name_end = static_cast<u64>(close - text);
+        if (name_end - name_at >= 5 && text[name_at] == '?' && text[name_at + 1] == '?' && text[name_at + 2] == '_' &&
+            text[name_at + 3] == '_' && (text[name_at + 4] == 'E' || text[name_at + 4] == 'F')) {
+            continue;
+        }
+        // (The last " comdat" followed by a space: after the parameters, before "{" or "personality".)
+        u64 comdat = 0;
+        for (u64 k = stop; k >= name_end + 8; --k) {
+            if (text[k - 1] == ' ' && std::memcmp(text + k - 8, " comdat ", 8) == 0) {
+                comdat = k - 8;
+                break;
+            }
+        }
+        if (comdat == 0) continue;
+        u64* pair = push_array<u64>(scratch, 2);
+        pair[0] = line;
+        pair[1] = comdat;
+        ++count;
+    }
+    putf(index, "complete %d\n", complete ? 1 : 0);
+    if (count == 0) return;
+    // Widen from the last line back, so that each byte moves once.
+    arena_push(out, count * kPad, 1);
+    text = out->base;
+    u64 read_end = end;
+    for (u64 i = count; i-- > 0;) {
+        u64 field = found[2 * i] + 7 + 12;  // (the end of "define linkonce_odr")
+        u64 shift = i * kPad + kPad;
+        std::memmove(text + field + shift, text + field, read_end - field);
+        std::memset(text + field + shift - kPad, ' ', kPad);
+        read_end = field;
+    }
+    for (u64 i = 0; i < count; ++i) {
+        u64 line = found[2 * i] + i * kPad;
+        u64 comdat = found[2 * i + 1] + (i + 1) * kPad;
+        const u8* open = static_cast<const u8*>(std::memchr(text + line, '"', comdat - line));
+        u64 name_at = static_cast<u64>(open - text) + 1;
+        const u8* close = static_cast<const u8*>(std::memchr(text + name_at, '"', comdat - name_at));
+        // (The body's lines, to its "}": about its instructions.)
+        u64 lines = 0;
+        u64 at_line = comdat;
+        u64 text_end = end + count * kPad;
+        while (at_line < text_end) {
+            const u8* next = static_cast<const u8*>(std::memchr(text + at_line, '\n', text_end - at_line));
+            if (next == nullptr) break;
+            at_line = static_cast<u64>(next - text) + 1;
+            if (at_line < text_end && text[at_line] == '}') break;
+            ++lines;
+        }
+        putf(index, "%llu %llu %llu %.*s\n", static_cast<unsigned long long>(line + 7 - start), static_cast<unsigned long long>(comdat - start),
+             static_cast<unsigned long long>(lines), static_cast<int>(close - text - name_at), reinterpret_cast<const char*>(text + name_at));
+    }
+}
+
 Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOptions options) {
     const Parser* p = s->p;
     u64 start = arena_pos(out);
@@ -21185,6 +21459,7 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
     m->string_of_node.init(scratch, 64);
     m->wanted.init(scratch, 64);
     m->is_wanted.init(scratch, 64);
+    m->instantiated_names.init(scratch, 16);
     m->deferred.init(scratch, 16);
     m->strings.init(scratch, 64);
     m->string_units.init(scratch, 64);
@@ -21207,6 +21482,7 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
     m->failed_globals.init(scratch, 16);
     m->global_init_names.init(scratch, 16);
     m->global_init_keys.init(scratch, 16);
+    m->thread_init_names.init(scratch, 4);
     m->debug = !options.no_debug_info;
     m->prefix_decls = options.prefix_decls;
     m->pch_object = options.pch_object;
@@ -21223,6 +21499,17 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
         ScopeKind where = p->scopes.data[d.scope].kind;
         if (d.kind != DeclKind::Var || (where != ScopeKind::Namespace && where != ScopeKind::Class)) continue;
         // A variable of a namespace, or a static member's definition outside its class.
+        // (Or an explicit specialization of a class template's static member, "template <>
+        // const FVector3d FVector3d::ZeroVector(0, 0, 0);": defined here, for that instance.)
+        if (where == ScopeKind::Class && d.parent != p->scopes.data[d.scope].owner && !(d.flags & kDeclTemplated) &&
+            (p->decls.data[p->scopes.data[d.scope].owner].flags & kDeclTemplated)) {
+            u32 member_inst = specialized_member_inst(s, decl);
+            QualType type = member_inst != 0 ? decl_type(s, decl, member_inst) : 0;
+            // (One with no initializer only declares the specialization, "template <> const
+            // FVector3f FVector3f::ZeroVector;": it is defined where one has.)
+            if (type != 0 && !is_unresolved(s, type) && d.init != 0 && !has_specifier(s, decl, Kw::extern_)) emit_global_made(m, decl, type, member_inst, true);
+            if (member_inst != 0) continue;
+        }
         if (where == ScopeKind::Namespace || d.parent != p->scopes.data[d.scope].owner) emit_variable(m, decl);
     }
     for (u32 decl = 1; decl < p->decls.count; ++decl) {
@@ -21279,6 +21566,7 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
         emit_one(m, decl, spec_inst, stats);
     }
     emit_exported_specials(m, stats);
+    emit_explicit_instantiations(m, stats);
     // The members of the class templates' instances an exported class derives from: exported with
     // it, each one, whether used here or not.
     sema_exported_base(s, 1);
@@ -21405,6 +21693,14 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
             }
         }
         put(out, str_lit("]\n\n"));
+    }
+    if (m->thread_init_names.count != 0) {
+        // What makes the thread_local variables of namespaces, for each thread as it starts:
+        // __tls_init, which the C runtime's ".CRT$XDU" table names, as clang has it.
+        put(out, str_lit("define internal void @__tls_init() {\nL0:\n"));
+        for (u32 i = 0; i < m->thread_init_names.count; ++i) putf(out, "  call void @\"%.*s\"()\n", S(m->thread_init_names.data[i]));
+        put(out, str_lit("  ret void\n}\n\n@\"__tls_init$initializer$\" = internal constant ptr @__tls_init, section \".CRT$XDU\"\n\n"
+                         "@llvm.used = appending global [1 x ptr] [ptr @\"__tls_init$initializer$\"], section \"llvm.metadata\"\n\n"));
     }
     if (m->uses_atexit) put(out, str_lit("declare dso_local i32 @atexit(ptr)\n\n"));
     if (m->uses_tlregdtor) put(out, str_lit("declare dso_local i32 @__tlregdtor(ptr)\n\n"));
@@ -21541,6 +21837,7 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
     if (m->debug) debug_finish(m, start);
     emit_linker_options(s, out, scratch);
     hash_long_names(out, start);
+    if (options.share_index != nullptr) share_index(out, start, scratch, options.share_index);
     temp_end(temp);
     return Str{reinterpret_cast<const char*>(out->base) + start, arena_pos(out) - start};
 }

@@ -5585,8 +5585,9 @@ Val binary_expr(Emit* e, u32 node) {
         case Tok::EqualEqual: case Tok::ExclaimEqual: case Tok::Less: case Tok::Greater: case Tok::LessEqual: case Tok::GreaterEqual:
             return comparison(e, op, a, b, typed.type);
         case Tok::Spaceship: {
-            // "a <=> b" of whole numbers or pointers: a std::strong_ordering, which is one
-            // signed byte: -1, 0 or 1.
+            // "a <=> b" of whole numbers, bools or pointers: a std::strong_ordering, which is one
+            // signed byte: -1, 0 or 1. Of floating numbers a std::partial_ordering, the same
+            // but for -128 where neither is less, greater or equal (MSVC's _Ncmp::_Unordered).
             u64 size = 0;
             u32 align = 0;
             Why why = Why::None;
@@ -5594,23 +5595,38 @@ Val binary_expr(Emit* e, u32 node) {
                 return fail(e, "a three-way comparison that gives this type");
             }
             bool pointers = a.scalar.kind == kPointer && b.scalar.kind == kPointer;
-            if (!pointers && (a.scalar.kind != kInt || b.scalar.kind != kInt)) return fail(e, "a three-way comparison of these");
+            bool numbers = (a.scalar.kind == kInt || a.scalar.kind == kBool || a.scalar.kind == kFloat) && (b.scalar.kind == kInt || b.scalar.kind == kBool || b.scalar.kind == kFloat);
+            if (!pointers && !numbers) return fail(e, "a three-way comparison of these");
             Scalar sc = pointers ? Scalar{kPointer, 64, false} : common_scalar(a.scalar, b.scalar);
             Str x = to_scalar(e, a, sc, false);
             Str y = to_scalar(e, b, sc, false);
             if (e->why != nullptr) return Val{};
             bool sg = sc.kind == kInt && sc.is_signed;
             ensure_block(e);
-            Str less = temp_name(e);
-            Str greater = temp_name(e);
-            Str less_byte = temp_name(e);
-            Str greater_byte = temp_name(e);
             Str order = temp_name(e);
-            putf(e->out, "  %.*s = icmp %s %s %.*s, %.*s\n", S(less), sg ? "slt" : "ult", reg_type(sc), S(x), S(y));
-            putf(e->out, "  %.*s = icmp %s %s %.*s, %.*s\n", S(greater), sg ? "sgt" : "ugt", reg_type(sc), S(x), S(y));
-            putf(e->out, "  %.*s = zext i1 %.*s to i8\n", S(less_byte), S(less));
-            putf(e->out, "  %.*s = zext i1 %.*s to i8\n", S(greater_byte), S(greater));
-            putf(e->out, "  %.*s = sub i8 %.*s, %.*s\n", S(order), S(greater_byte), S(less_byte));
+            if (sc.kind == kFloat) {
+                Str less = temp_name(e);
+                Str greater = temp_name(e);
+                Str equal = temp_name(e);
+                Str equal_or = temp_name(e);
+                Str greater_or = temp_name(e);
+                putf(e->out, "  %.*s = fcmp olt %s %.*s, %.*s\n", S(less), reg_type(sc), S(x), S(y));
+                putf(e->out, "  %.*s = fcmp ogt %s %.*s, %.*s\n", S(greater), reg_type(sc), S(x), S(y));
+                putf(e->out, "  %.*s = fcmp oeq %s %.*s, %.*s\n", S(equal), reg_type(sc), S(x), S(y));
+                putf(e->out, "  %.*s = select i1 %.*s, i8 0, i8 -128\n", S(equal_or), S(equal));
+                putf(e->out, "  %.*s = select i1 %.*s, i8 1, i8 %.*s\n", S(greater_or), S(greater), S(equal_or));
+                putf(e->out, "  %.*s = select i1 %.*s, i8 -1, i8 %.*s\n", S(order), S(less), S(greater_or));
+            } else {
+                Str less = temp_name(e);
+                Str greater = temp_name(e);
+                Str less_byte = temp_name(e);
+                Str greater_byte = temp_name(e);
+                putf(e->out, "  %.*s = icmp %s %s %.*s, %.*s\n", S(less), sg ? "slt" : "ult", reg_type(sc), S(x), S(y));
+                putf(e->out, "  %.*s = icmp %s %s %.*s, %.*s\n", S(greater), sg ? "sgt" : "ugt", reg_type(sc), S(x), S(y));
+                putf(e->out, "  %.*s = zext i1 %.*s to i8\n", S(less_byte), S(less));
+                putf(e->out, "  %.*s = zext i1 %.*s to i8\n", S(greater_byte), S(greater));
+                putf(e->out, "  %.*s = sub i8 %.*s, %.*s\n", S(order), S(greater_byte), S(less_byte));
+            }
             Val made = {};
             made.text = e->into.len != 0 ? e->into : temp_slot(e, 1, 1);
             made.type = typed.type & ~kQualMask;

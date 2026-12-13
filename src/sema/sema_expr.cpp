@@ -5202,18 +5202,21 @@ Expr builtin_binary(Sema* s, Tok op, const Expr& a, const Expr& b) {
             if (scoped) return unknown();
             return prvalue(type_builtin(s, Builtin::Bool));
         case Tok::Spaceship: {
-            // "a <=> b" of two whole numbers of one kind of sign, or of two pointers: a
-            // std::strong_ordering, the class the standard library declares. (Of floating
-            // numbers it is a std::partial_ordering, which is not followed.)
-            bool whole = ca.kind == TypeKind::Builtin && cb.kind == TypeKind::Builtin && builtin_is_integer(ca.builtin) && builtin_is_integer(cb.builtin) &&
-                         ca.builtin != Builtin::Bool && cb.builtin != Builtin::Bool;
-            if (whole) {
+            // "a <=> b" of two whole numbers of one kind of sign, two bools, or two pointers: a
+            // std::strong_ordering, the class the standard library declares. Of numbers one of
+            // them floating, a std::partial_ordering.
+            bool bools = ca.kind == TypeKind::Builtin && cb.kind == TypeKind::Builtin && ca.builtin == Builtin::Bool && cb.builtin == Builtin::Bool;
+            bool numbers = ca.kind == TypeKind::Builtin && cb.kind == TypeKind::Builtin && (builtin_is_integer(ca.builtin) || is_floating(ca.builtin)) &&
+                           (builtin_is_integer(cb.builtin) || is_floating(cb.builtin)) && ca.builtin != Builtin::Bool && cb.builtin != Builtin::Bool;
+            bool floating = false;
+            if (numbers) {
                 Builtin common = common_type(promoted(s, a), promoted(s, b));
-                if (common == Builtin::None || is_floating(common)) return unknown();
-            } else if (!(pointer_a && pointer_b)) {
+                if (common == Builtin::None) return unknown();
+                floating = is_floating(common);
+            } else if (!bools && !(pointer_a && pointer_b)) {
                 return unknown();
             }
-            QualType ordering = std_ordering(s, str_lit("strong_ordering"));
+            QualType ordering = std_ordering(s, floating ? str_lit("partial_ordering") : str_lit("strong_ordering"));
             return ordering != 0 ? prvalue(ordering) : unknown();
         }
         case Tok::EqualEqual: case Tok::ExclaimEqual: case Tok::Less: case Tok::Greater: case Tok::LessEqual: case Tok::GreaterEqual: {

@@ -1,15 +1,9 @@
 target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
 target triple = "x86_64-pc-windows-msvc"
 
+@"?A@@3USet@@B" = internal constant [8 x i8] c"\01\00\00\00\0E\00\00\00", align 8
+
 define internal void @"global.init.0"() {
-L0:
-  %t0 = call ptr @"??$?0D$03@Set@@QEAA@AEAY03$$CBD@Z"(ptr @"?A@@3USet@@B", ptr @.str.0)
-  ret void
-}
-
-@"?A@@3USet@@B" = internal global [8 x i8] zeroinitializer, align 8
-
-define internal void @"global.init.1"() {
 L0:
   %m0 = alloca [8 x i8], align 8
   %m1 = alloca [4 x i8], align 1
@@ -114,9 +108,7 @@ L0:
 
 $"??0Set@@QEAA@_K@Z" = comdat any
 
-@llvm.global_ctors = appending global [2 x { i32, ptr, ptr }] [{ i32, ptr, ptr } { i32 65535, ptr @"global.init.0", ptr null }, { i32, ptr, ptr } { i32 65535, ptr @"global.init.1", ptr null }]
-
-@.str.0 = private unnamed_addr constant [4 x i8] c"abc\00", align 1
+@llvm.global_ctors = appending global [1 x { i32, ptr, ptr }] [{ i32, ptr, ptr } { i32 65535, ptr @"global.init.0", ptr null }]
 
 declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)
 

@@ -3,13 +3,7 @@ target triple = "x86_64-pc-windows-msvc"
 
 @"?G@@3USV@@B" = internal constant <{ ptr, [8 x i8] }> <{ ptr @.str.0, [8 x i8] c"\03\00\00\00\00\00\00\00" }>, align 8
 
-define internal void @"global.init.0"() {
-L0:
-  %t0 = call ptr @"??0WV@@QEAA@PEB_WH@Z"(ptr @"?W@@3UWV@@B", ptr @.str.1, i32 4)
-  ret void
-}
-
-@"?W@@3UWV@@B" = internal global [16 x i8] zeroinitializer, align 8
+@"?W@@3UWV@@B" = internal constant <{ ptr, [8 x i8] }> <{ ptr @.str.1, [8 x i8] c"\04\00\00\00\00\00\00\00" }>, align 8
 
 @"?P@@3UPair@@B" = internal constant <{ ptr, [8 x i8], ptr, [16 x i8] }> <{ ptr @.str.2, [8 x i8] c"\03\00\00\00\00\00\00\00", ptr @.str.3, [16 x i8] c"\03\00\00\00\00\00\00\00\07\00\00\00\00\00\00\00" }>, align 8
 
@@ -74,27 +68,6 @@ L0:
   ret i32 %t55
 }
 
-define linkonce_odr dso_local ptr @"??0WV@@QEAA@PEB_WH@Z"(ptr %this, ptr %a0, i32 %a1) comdat {
-L0:
-  %this.addr = alloca ptr, align 8
-  %v24 = alloca ptr, align 8
-  %v25 = alloca i32, align 4
-  store ptr %this, ptr %this.addr, align 8
-  store ptr %a0, ptr %v24, align 8
-  store i32 %a1, ptr %v25, align 4
-  %t0 = load ptr, ptr %this.addr, align 8
-  %t1 = load ptr, ptr %this.addr, align 8
-  %t2 = load ptr, ptr %v24, align 8
-  store ptr %t2, ptr %t1, align 8
-  %t3 = getelementptr inbounds i8, ptr %t1, i64 8
-  %t4 = load i32, ptr %v25, align 4
-  store i32 %t4, ptr %t3, align 4
-  %t5 = load ptr, ptr %this.addr, align 8
-  ret ptr %t5
-}
-
-$"??0WV@@QEAA@PEB_WH@Z" = comdat any
-
 define linkonce_odr dso_local ptr @"??0SV@@QEAA@PEBDH@Z"(ptr %this, ptr %a0, i32 %a1) comdat {
 L0:
   %this.addr = alloca ptr, align 8
@@ -116,7 +89,7 @@ L0:
 
 $"??0SV@@QEAA@PEBDH@Z" = comdat any
 
-@llvm.global_ctors = appending global [2 x { i32, ptr, ptr }] [{ i32, ptr, ptr } { i32 65535, ptr @"global.init.0", ptr null }, { i32, ptr, ptr } { i32 65535, ptr @"??__E?Tail@?$K@D@@2USV@@B@@YAXXZ", ptr @"?Tail@?$K@D@@2USV@@B" }]
+@llvm.global_ctors = appending global [1 x { i32, ptr, ptr }] [{ i32, ptr, ptr } { i32 65535, ptr @"??__E?Tail@?$K@D@@2USV@@B@@YAXXZ", ptr @"?Tail@?$K@D@@2USV@@B" }]
 
 @.str.0 = private unnamed_addr constant [4 x i8] c"xyz\00", align 1
 

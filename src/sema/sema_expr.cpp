@@ -8597,7 +8597,9 @@ static bool unevaluated_typer(Sema* s, u32 node, Env env, Typer* t) {
     *t = {};
     if (fn == 0) {
         // In no function: a variable template's or a static member's initializer, in an instance.
-        if (env.inst == 0) return false;
+        // (Or a variable's of a namespace or a class, "static constexpr FAsciiSet Path = Name |
+        // FAsciiSet(...)": with no instance.)
+        if (env.inst == 0 && p->decls.data[env.of].kind != DeclKind::Var) return false;
         t->s = s;
         t->env = env;
         t->function = env.of;
@@ -12199,6 +12201,14 @@ Str sema_dump_expression_types(Sema* s, Arena* arena) {
         parse_dump_body(s->p, arena, body.decl, annotate_expression, &a, annotate_branch);
     }
     return Str{reinterpret_cast<const char*>(arena->base) + start, arena->pos - start};
+}
+
+// The type of the string literal at `node`, an array of its characters ("const char[3]" of
+// "ab"); 0 for one with a suffix or one not read here.
+QualType string_literal_type(Sema* s, u32 node) {
+    const Node& n = s->p->nodes.data[node];
+    if (n.kind != NodeKind::String) return 0;
+    return string_type(s, n).type;
 }
 
 }  // namespace uc

@@ -909,14 +909,15 @@ Conv convert(Sema* s, const Expr& arg, QualType to, bool user_ok, bool contextua
 // class none of whose constructors takes that many ("FNullOpt" or "EInPlace" given two).
 bool list_not_deduced(Sema* s, u32 tmpl, const Type& wt, u32 index);
 
-static bool list_may_make(Sema* s, QualType target, u32 n, bool lists) {
+// (`inherited`: only the constructors a class declares, as one that inherits them has them.)
+static bool list_may_make(Sema* s, QualType target, u32 n, bool lists, bool inherited = false, u32 depth = 0) {
     const Parser* p = s->p;
     const Type c = canonical_type(s, target);
     if (c.kind != TypeKind::Record) return true;
     Why why = Why::None;
     const RecordLayout* layout = layout_of(s, c.a, c.d, &why);
     if (layout == nullptr) return true;
-    if (plain_aggregate(s, target)) {
+    if (!inherited && plain_aggregate(s, target)) {
         for (u32 i = 0; i < layout->field_count; ++i) {
             QualType ft = decl_type(s, s->field_decls.data[layout->first_field + i], layout->inst);
             if (ft == 0 || is_unresolved(s, ft)) return true;
@@ -928,10 +929,22 @@ static bool list_may_make(Sema* s, QualType target, u32 n, bool lists) {
     u32 def = 0;
     u32 env = 0;
     if (!class_pattern(s, c.a, c.d, &def, &env, &why)) return true;
-    if (inherits_constructors(s, def)) return true;
+    bool inherits = inherits_constructors(s, def);
+    if (inherits) {
+        // (A class that inherits its bases' constructors: may be made by one of theirs, "using
+        // TJson::TJson" of "TJson(const BaseType&)", which a list of nine numbers is not.)
+        const BaseSpec* bases = nullptr;
+        u32 base_count = 0;
+        if (depth > 8 || !class_bases(s, def, c.d, &bases, &base_count, &why)) return true;
+        for (u32 i = 0; i < base_count; ++i) {
+            if (list_may_make(s, type_record(s, tag_key(s, bases[i].decl), bases[i].inst), n, lists, true, depth + 1)) return true;
+        }
+    }
     u32 scope = p->decls.data[def].own_scope;
     const u32* found = scope != 0 ? p->names.find((u64{scope} << 32) | kNameConstructor) : nullptr;
-    if (found == nullptr) return true;  // (no constructor of its own: perhaps an aggregate with bases)
+    // (No constructor of its own: perhaps an aggregate with bases. Not one that inherits its
+    // bases', nor, for the class that does, such a base.)
+    if (found == nullptr) return !inherits && !inherited;
     u32 steps = 0;
     for (u32 x = *found; x != 0; x = p->decls.data[x].prev_named) {
         const Decl& d = p->decls.data[x];

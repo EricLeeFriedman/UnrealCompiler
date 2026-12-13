@@ -1197,6 +1197,11 @@ u32 declare_entity(Parser* p, DeclSpec* ds, Declarator* d, DeclCtx ctx) {
         if (p->head_count == 0 && d->template_qualifiers != 0 && d->fixed_qualifiers == d->template_qualifiers && !d->has_template_args) {
             u32 spec_scope = written_specialization_scope(p, d->name_tok, scope);
             if (spec_scope != 0) scope = spec_scope;
+        } else if (p->head_count != 0 && d->template_qualifiers != 0 && !d->has_template_args) {
+            // (A member of the partial specialization written so is declared in it, beside
+            // its declaration in the class.)
+            u32 spec_scope = written_partial_specialization_scope(p, d->name_tok, scope);
+            if (spec_scope != 0) scope = spec_scope;
         }
     } else if (ds->is_friend) {
         scope = namespace_scope_around(p, scope);

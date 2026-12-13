@@ -59,6 +59,29 @@ DCPQuery<Real, Line<N, Real>, Line<N, Real> >::operator()(Line<N, Real> const& a
 }
 }  // namespace gte
 
+// (Two partial specializations of a template only declared, each with its own "ResScalar".)
+template <typename T> struct gemv_traits { typedef T R; };
+template <typename I, typename S, int Order, bool Conj>
+struct gmvp;
+template <typename I, typename S, bool Conj>
+struct gmvp<I, S, 0, Conj> {
+    typedef typename gemv_traits<S>::R ResScalar;
+    static void run(I n, ResScalar* res, ResScalar alpha);
+};
+template <typename I, typename S, bool Conj>
+void gmvp<I, S, 0, Conj>::run(I n, ResScalar* res, ResScalar alpha) {
+    for (I i = 0; i < n; ++i) res[i] = alpha;
+}
+template <typename I, typename S, bool Conj>
+struct gmvp<I, S, 1, Conj> {
+    typedef typename gemv_traits<S>::R ResScalar;
+    static void run(I n, ResScalar* res, ResScalar alpha);
+};
+template <typename I, typename S, bool Conj>
+void gmvp<I, S, 1, Conj>::run(I n, ResScalar* res, ResScalar alpha) {
+    for (I i = 0; i < n; ++i) res[i] = alpha * 2;
+}
+
 int run() {
     using namespace gte;
     Vector3<double> p = {{3, 1, 7}};
@@ -71,5 +94,9 @@ int run() {
     if (a.d != 2 || a.e != 7) return 1;
     if (q2(p, r).d != 5) return 2;
     if (q3(l, l).d != 1) return 3;
-    return 0;
+    float f[2] = {};
+    gmvp<long long, float, 0, false>::run(2, f, 3);
+    if (f[1] != 3) return 4;
+    gmvp<long long, float, 1, false>::run(2, f, 3);
+    return f[1] == 6 ? 0 : 5;
 }

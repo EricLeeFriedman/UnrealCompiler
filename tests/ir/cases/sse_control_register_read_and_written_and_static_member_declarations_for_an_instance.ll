@@ -79,7 +79,3 @@ $"??0?$V2@N@@QEAA@NN@Z" = comdat any
 
 @llvm.global_ctors = appending global [1 x { i32, ptr, ptr }] [{ i32, ptr, ptr } { i32 65535, ptr @"??__E?Zero@?$V2@N@@2U1@B@@YAXXZ", ptr @"?Zero@?$V2@N@@2U1@B" }]
 
-declare void @llvm.x86.sse.stmxcsr(ptr)
-
-declare void @llvm.x86.sse.ldmxcsr(ptr)
-

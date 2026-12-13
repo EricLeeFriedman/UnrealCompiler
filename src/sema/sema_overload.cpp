@@ -122,6 +122,13 @@ bool has_keyword(Sema* s, u32 decl, Kw kw) {
             tok = after - 1;
             continue;
         }
+        if (kind == Tok::LBrace) {
+            // (The body of a class defined with it: its members' keywords.)
+            u32 after = skip_group(s, tok, sx->spec_end);
+            if (after <= tok) return false;
+            tok = after - 1;
+            continue;
+        }
         if (kind == Tok::Less || kind == Tok::LParen) return false;
         if (kw_at(s, tok) == kw) return true;
     }

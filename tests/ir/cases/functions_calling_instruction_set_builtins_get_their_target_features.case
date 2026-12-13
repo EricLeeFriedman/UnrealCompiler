@@ -1,0 +1,14 @@
+// A function that calls one of the compiler's own functions for an instruction set past the
+// baseline, as MSVC lets any function do ("_mm_sha1rnds4_epu32" and "_mm_aeskeygenassist_si128"
+// are macros of these): its "target-features" name that set, without which LLVM selects no
+// instruction for the call. (clang itself wants the function to ask for it.)
+typedef int V4i __attribute__((__vector_size__(16)));
+typedef long long V2l __attribute__((__vector_size__(16)));
+#if defined(__clang__)
+#define NEEDS(x) __attribute__((target(x)))
+#else
+#define NEEDS(x)
+#endif
+NEEDS("sha") V4i Rounds(V4i a, V4i b) { return __builtin_ia32_sha1rnds4(a, b, 1); }
+NEEDS("aes") V2l KeyAssist(V2l a) { return __builtin_ia32_aeskeygenassist128(a, 1); }
+int run() { return 0; }

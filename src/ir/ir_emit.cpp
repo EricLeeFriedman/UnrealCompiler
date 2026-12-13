@@ -17272,7 +17272,15 @@ bool emit_function(Module* m, u32 fn, u32 inst, Str name, const char** why) {
             if (!first_param) put(e->out, str_lit(", "));
             first_param = false;
             passed[i] = param_passing(e->m, s, s->type_lists.data[ft.b + i]);
-            if (passed[i].how == kPassBad) {
+            if (passed[i].how == kPassBad && !is_unresolved(s, s->type_lists.data[ft.b + i]) && canonical_type(s, s->type_lists.data[ft.b + i]).kind == TypeKind::Closure) {
+                // A closure of a lambda the module has not come to, "Projection(A, B, C)" given to
+                // Algo::TransformAccumulate: the function it is written in is wanted, and this one
+                // is tried again after it (TargetReceiptBuildWorker.cpp).
+                u32 size = 0;
+                u32 align = 0;
+                if (closure_size(e, s->type_lists.data[ft.b + i], &size, &align)) passed[i] = param_passing(e->m, s, s->type_lists.data[ft.b + i]);
+            }
+            if (passed[i].how == kPassBad && e->why == nullptr) {
                 fail(e, "a parameter of this type");
             } else if (passed[i].how == kPassScalar) {
                 put_signature_type(e, s->type_lists.data[ft.b + i], false);

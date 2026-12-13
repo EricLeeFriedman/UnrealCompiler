@@ -1,0 +1,11 @@
+// A function whose parameter is the closure of a lambda written in a function template's
+// instance that the module has not generated yet: that instance is generated first
+// (TargetReceiptBuildWorker.cpp, Projection(A, B, C) given to Algo::TransformAccumulate).
+template <class F> struct Wrap { F f; int operator()(int x) const { return f(x); } };
+template <class F> auto Make(F f) { return [w = Wrap<F>{f}](int x) { return w(x) + 1; }; }
+inline int Twice(int x) { return x * 2; }
+template <class M> int Apply(M op, int x) { return op(x); }
+int run() {
+  auto* fp = &Apply<decltype(Make(&Twice))>;
+  return fp(Make(&Twice), 20);
+}

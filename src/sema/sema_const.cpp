@@ -3220,7 +3220,10 @@ static bool local_object_in(Eval* e, QualType type, u32 init, Value* out, u32 de
         if (made != 0 && !is_unresolved(s, made) && (canonical(s, made) & ~kQualMask) == (canonical(s, type) & ~kQualMask)) {
             u32 first = tn.next;
             in.kind = NodeKind::ParenInit;
-            if (first != 0 && p->nodes.data[first].kind == NodeKind::InitList && p->nodes.data[first].next == 0) {
+            // ("T{args}", or "T({args})" of an aggregate, which is the same object. Of another
+            // class "T({args})" is one argument, a list: "FAsciiSet({'.', '['})".)
+            if (first != 0 && p->nodes.data[first].kind == NodeKind::InitList && p->nodes.data[first].next == 0 &&
+                (tok_is(s, in.tok, Tok::LBrace) || plain_aggregate(s, type))) {
                 first = p->nodes.data[first].first;
                 in.kind = NodeKind::InitList;
             }

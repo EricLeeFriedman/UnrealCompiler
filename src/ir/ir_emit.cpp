@@ -21583,6 +21583,16 @@ static void instantiate_members(Module* m, const RecordLayout* layout, u32 depth
     u32 inst = layout->inst;
     for (u32 child = p->decls.data[layout->decl].first_child; child != 0; child = p->decls.data[child].next) {
         const Decl& cd = p->decls.data[child];
+        if (cd.kind == DeclKind::Function && (cd.flags & kDeclFriend) && !(cd.flags & (kDeclTemplated | kDeclLocal)) && has_body(s, child)) {
+            // A friend defined in the class, which the instantiation defines too: inline, kept
+            // where it is used ("template struct TBeaconAccessShim<FTag, &A::Member>;" defines
+            // "UnitTestGetBeaconMember(FTag)", declared only in FTag). Ported from
+            // claude/project-thread-hm0r9d 8a13f6d.
+            bool added = false;
+            m->is_wanted.find_or_add((u64{inst} << 32) | child, 1, &added);
+            if (added) m->wanted.push(Entity{child, inst});
+            continue;
+        }
         if (cd.flags & (kDeclTemplated | kDeclFriend | kDeclLocal | kDeclLambda)) continue;
         if (cd.kind == DeclKind::Class) {
             // (Not a member template's specialization, "template <> struct Link<0> {...}" of

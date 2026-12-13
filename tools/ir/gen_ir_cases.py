@@ -61,6 +61,7 @@ HOST_DIFFERENCES = {
     "throw_the_object_made_here_and_the_tables_that_say_what_may_catch_it": "throwing needs the Windows runtime",
     "try_and_catch_by_type_reference_value_and_anything": "catching needs the Windows runtime",
     "structured_exceptions_caught_by_filters": "structured exceptions need the Windows runtime",
+    "a_filter_that_names_variables_of_its_function": "structured exceptions need the Windows runtime",
 }
 # And with a clang other than the pinned 20 (Ubuntu's 18, say), these too.
 OTHER_CLANG_DIFFERENCES = {

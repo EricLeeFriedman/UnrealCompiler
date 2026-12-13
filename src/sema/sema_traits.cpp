@@ -822,6 +822,13 @@ Answer converts(Sema* s, QualType from, QualType to, Why* why) {
         case TypeKind::MemberPointer:
             if (to_bool) return Answer::Yes;
             return tt.kind == TypeKind::MemberPointer ? Answer::Unknown : Answer::No;
+        case TypeKind::Closure: {
+            // A lambda's closure to a pointer to a function, by the conversion a lambda that
+            // captures nothing has: as an argument given to a parameter of that type is judged.
+            Expr value = expr_of_declared(s, from, false);
+            int judged = value.type != 0 ? expr_converts(s, value, ct) : -1;
+            return judged < 0 ? Answer::Unknown : answer(judged == 1);
+        }
         default: return Answer::Unknown;
     }
 }
@@ -1198,6 +1205,19 @@ static Answer implicit_copy_members(Sema* s, u32 decl, u32 inst) {
             while (t.kind == TypeKind::Array) t = canonical_type(s, t.a);
             if (t.kind != TypeKind::Record) continue;
             QualType whole = type_record(s, t.a, t.d);
+            if (i < base_count) {
+                // (A base's copy constructor declared protected, and its destructor, are the
+                // derived class's to call: TSharedFromThis's. Only a deleted one, or none that
+                // takes the base, says no.)
+                Expr from = expr_of_declared(s, type_reference(s, whole | kQualConst, false), false);
+                OverloadResult copy = from.type != 0 ? constructors_for(s, whole, &from, 1, false, false, true) : OverloadResult{};
+                Answer made = from.type != 0 ? chosen_constructor(s, copy, false) : Answer::Unknown;
+                u8 access = made == Answer::Unknown && copy.kind == Overload::Chosen && copy.decl != 0 && copy.implicit == kImplicitNone
+                                ? s->p->decls.data[copy.decl].reserved & kDeclAccessMask
+                                : 0;
+                if (made == Answer::No) return Answer::No;
+                if (made == Answer::Yes || access == kDeclProtected) break;
+            }
             QualType operands[2] = {whole, type_reference(s, whole | kQualConst, false)};
             Value v = {};
             Why inner = Why::None;

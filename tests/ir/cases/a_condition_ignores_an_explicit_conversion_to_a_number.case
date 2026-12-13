@@ -1,0 +1,18 @@
+typedef unsigned long long UPTRINT;
+struct U { int v; bool In() const { return v > 0; } };
+template <class T> struct NP {
+    T* p;
+    explicit operator UPTRINT() const { return (UPTRINT)p; }
+    operator T*() const { return p; }
+    T* operator->() const { return p; }
+};
+int run() {
+    U u = {3};
+    NP<U> a = {&u}, b = {nullptr};
+    int r = 0;
+    if (a) r += 1;
+    if (!b) r += 10;
+    r += (a ? a->In() : false) * 100;
+    r += (b && b->In()) ? 1000 : 0;
+    return r;
+}

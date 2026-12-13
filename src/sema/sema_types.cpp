@@ -283,6 +283,34 @@ bool builtin_is_signed(Builtin b) {
 
 namespace {
 
+bool inheritance_model(Sema* s, QualType cls, u32* model);
+
+// The same, of a class being laid out, "typedef void (G::*Fn)(); Fn Table[8];" in G: from the
+// bases it names, which are complete.
+bool inheritance_model_by_bases(Sema* s, u32 decl, u32 inst, u32* model, u32 depth) {
+    u32 def = 0;
+    u32 env = 0;
+    Why why = Why::None;
+    const BaseSpec* bases = nullptr;
+    u32 count = 0;
+    if (depth > 64 || !class_pattern(s, decl, inst, &def, &env, &why) || !class_bases(s, def, env, &bases, &count, &why)) return false;
+    for (u32 i = 0; i < count; ++i) {
+        if (bases[i].is_virtual) {
+            *model = 2;
+            return true;
+        }
+    }
+    if (count > 1) {
+        *model = 1;
+        return true;
+    }
+    if (count == 0) {
+        *model = 0;
+        return true;
+    }
+    return inheritance_model(s, type_record(s, tag_key(s, bases[0].decl), bases[0].inst), model);
+}
+
 // The inheritance model of a class for its member pointers (MicrosoftCXXABI): 0 single,
 // 1 multiple, 2 virtual; false if the class is not defined.
 bool inheritance_model(Sema* s, QualType cls, u32* model) {
@@ -295,6 +323,7 @@ bool inheritance_model(Sema* s, QualType cls, u32* model) {
     if (c.kind != TypeKind::Record) return false;
     Why why = Why::None;
     const RecordLayout* layout = layout_of(s, c.a, c.d, &why);
+    if (layout == nullptr && why == Why::Cycle) return inheritance_model_by_bases(s, c.a, c.d, model, 0);
     if (layout == nullptr) return false;
     if (layout->vbase_count != 0) {
         *model = 2;

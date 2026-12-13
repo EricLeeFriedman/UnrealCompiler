@@ -1,0 +1,29 @@
+template<bool B, typename T = void> struct EnableIf { using Type = T; };
+template<typename T> struct EnableIf<false, T> {};
+template <typename Concept, typename... Ts> struct Models {
+  template <typename... Us> static char (&Resolve(decltype(&Concept::template Requires<Us...>)*))[2];
+  template <typename... Us> static char (&Resolve(...))[1];
+  static constexpr bool Value = sizeof(Resolve<Ts...>(0)) == 2;
+};
+template <typename Concept, typename... Ts> constexpr bool Models_V = Models<Concept, Ts...>::Value;
+template<typename C>
+struct Counters {
+  struct HasPrealloc { template<typename T> auto Requires() -> decltype(T::NumPrealloc); };
+  template<typename T, typename EnableIf<Models_V<HasPrealloc, T>>::Type* = nullptr>
+  static constexpr int Count() { return (int)T::NumPrealloc; }
+  template<typename T, typename EnableIf<!Models_V<HasPrealloc, T>>::Type* = nullptr>
+  static constexpr int Count() { return (int)T::Max; }
+  int counts[Count<C>()];
+  int last() { return counts[Count<C>() - 1]; }
+};
+enum class WithPrealloc : unsigned char { A, B, Max, NumPrealloc = 6 };
+enum class Without : unsigned char { A, B, Max };
+using Kind = decltype(WithPrealloc::NumPrealloc);
+int run() {
+  Counters<WithPrealloc> m = {};
+  Counters<Without> n = {};
+  m.counts[5] = 7;
+  n.counts[1] = 3;
+  Kind k = WithPrealloc::B;
+  return (int)sizeof(m) * 100 + (int)sizeof(n) + m.last() * 1000 + n.last() * 10000 + (int)k * 100000;
+}

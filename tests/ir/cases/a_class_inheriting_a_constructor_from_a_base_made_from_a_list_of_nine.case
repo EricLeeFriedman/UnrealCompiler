@@ -1,0 +1,13 @@
+template <int N> struct Matrix { float Elements[N]; };
+struct Writer { virtual int Write() const { return 0; } };
+template <typename Base> struct Json : Base, Writer {
+  Json(const Base& other) : Base(other) {}
+  int Write() const override { return (int)Base::Elements[0]; }
+};
+struct Json8 : Json<Matrix<8>> { using Json::Json; };
+struct Json9 : Json<Matrix<9>> { using Json::Json; };
+int run() {
+  Json8 a({1, 0, 0, 1, 1, 1, 1, 2});
+  Json9 b({3, 0, 0, 0, 1, 0, 0, 0, 4});
+  return (int)a.Elements[7] + (int)b.Elements[8] * 10 + b.Write() * 100;
+}

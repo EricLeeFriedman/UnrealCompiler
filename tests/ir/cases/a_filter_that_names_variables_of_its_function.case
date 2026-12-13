@@ -1,0 +1,26 @@
+struct _EXCEPTION_POINTERS;
+extern "C" void* _exception_info(void);
+extern "C" unsigned long _exception_code(void);
+int seen;
+struct Info { int code; const char* text; };
+int decide(int code, int at, const char* text, double scale, const Info& info) {
+    seen += at * 10 + (text[0] == 'x') + (scale > 1.0 ? 100 : 0) + info.code * 1000;
+    return code == 0xC0000005 ? 1 : 0;
+}
+__declspec(noinline) void boom(int at) { *(volatile int*)(long long)at = 1; }
+__declspec(noinline) int calm(int x) { return x + 1; }
+int guarded(int at, const char* text, const Info& info) {
+    double scale = 2.5;
+    int r = 0;
+    __try { r = calm(at); boom(at); r += 100; }
+    __except (decide((int)_exception_code(), at, text, scale, info)) { return r + 7; }
+    return r;
+}
+int quiet(int at, const char* text) {
+    int r = 3;
+    __try { r = at * 2; }
+    __except (decide((int)_exception_code(), at, text, 0.5, Info{1, text})) { r = -1; }
+    return r;
+}
+Info hold = {4, "z"};
+int run() { return guarded(0, "xy", hold) * 100000 + quiet(2, "q") * 10000 + seen; }

@@ -1988,8 +1988,8 @@ u32 lambda_own_params(Sema* s, u32 lambda, u32* out, u32 cap) {
 namespace {
 
 // The template parameters of the lambda's own, "[]<typename S, typename P>()", in the order
-// written, up to `cap`: how many. 0 if it has none that it names, or one that is a pack or a
-// template.
+// written, up to `cap`: how many. 0 if it has none that it names, a template, or a pack before
+// another.
 // (Found by one named in it: they are declared one after another.)
 u32 lambda_template_params(Sema* s, u32 lambda, u32* out, u32 cap) {
     const Parser* p = s->p;
@@ -2026,7 +2026,9 @@ u32 lambda_template_params(Sema* s, u32 lambda, u32* out, u32 cap) {
     while (first > 1 && own(first - 1)) --first;
     u32 count = 0;
     for (u32 x = first; x < p->decls.count && own(x); ++x) {
-        if (p->decls.data[x].kind == DeclKind::TemplateTemplateParam || (p->decls.data[x].flags & kDeclPack) || count == cap) return 0;
+        // (A pack only as the last, "[]<typename... T>()": the arguments from there on.)
+        bool pack = (p->decls.data[x].flags & kDeclPack) != 0;
+        if (p->decls.data[x].kind == DeclKind::TemplateTemplateParam || (pack && own(x + 1)) || count == cap) return 0;
         out[count++] = x;
     }
     return count;
@@ -2142,6 +2144,19 @@ void bind_auto_params(Typer* inner, u32 lambda, const QualType* bound, u64 varia
         u32 written_count = lambda_template_params(s, lambda, written, 8);
         for (u32 k = 0; k < written_count && k < s->explicit_own_count; ++k) {
             const TArg& arg = s->explicit_own[k];
+            if ((p->decls.data[written[k]].flags & kDeclPack) && k + 1 == written_count) {
+                // (A pack, "[]<typename... T>()" called "operator()<A, B, C>()": the arguments
+                // from here on are its elements.)
+                if (inner->own_value_count == 4) break;
+                u32 elements = s->explicit_own_count - k;
+                TArg pack = {};
+                pack.kind = ArgKind::Pack;
+                pack.value = (u64{s->targs.count} << 32) | elements;
+                s->targs.append(&s->explicit_own[k], elements);
+                inner->own_values[inner->own_value_count] = written[k];
+                inner->own_value_args[inner->own_value_count++] = pack;
+                break;
+            }
             if (arg.kind == ArgKind::Value) {
                 // (A value, "f.operator()<EBlend::Push>()".)
                 if (p->decls.data[written[k]].kind != DeclKind::TemplateValueParam || inner->own_value_count == 4) continue;
@@ -10522,6 +10537,7 @@ QualType body_closure_function(Typer* t, QualType closure, const Expr* args, u32
                     u32 written_params[8] = {};
                     u32 written_count = lambda_template_params(s, c.a, written_params, 8);
                     for (u32 i = 0; i < explicit_count && i < written_count; ++i) {
+                        if (p->decls.data[written_params[i]].flags & kDeclPack) break;
                         for (u32 k = 0; k < own_count; ++k) {
                             if (own[k] == written_params[i]) own_slots[k] = explicit_types[i];
                         }

@@ -3179,6 +3179,8 @@ bool local_object(Eval* e, QualType type, u32 init, Value* out, u32 depth) {
     return ok;
 }
 
+static bool list_array(Eval* e, u32 node, Value* out, u32 depth);
+
 static bool local_object_in(Eval* e, QualType type, u32 init, Value* out, u32 depth, Value* args, Expr* typed) {
     Sema* s = e->s;
     const Parser* p = s->p;
@@ -3219,6 +3221,16 @@ static bool local_object_in(Eval* e, QualType type, u32 init, Value* out, u32 de
         if (p->nodes.data[arg].kind == NodeKind::Pack) {
             // "T(V[I]...)": one argument for each of the pack's elements.
             if (!expanded_args(e, arg, args, typed, &argc, kMaxCallArgs, depth)) return fail(e, Why::Call);
+            continue;
+        }
+        if (argc < kMaxCallArgs && p->nodes.data[arg].kind == NodeKind::InitList && p->nodes.data[arg].first != p->nodes.data[arg].last) {
+            // (Braces of numbers of one type, for "const T (&)[N]": the array they make,
+            // "FAsciiSet({'.', '[', ']', '\0'})".)
+            if (!list_array(e, arg, &args[argc], depth)) return false;
+            typed[argc] = {};
+            typed[argc].type = args[argc].type;
+            typed[argc].category = kPrvalue;
+            ++argc;
             continue;
         }
         if (argc >= kMaxCallArgs || p->nodes.data[arg].kind == NodeKind::InitList) return fail(e, Why::Call);

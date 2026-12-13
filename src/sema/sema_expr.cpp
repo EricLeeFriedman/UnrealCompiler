@@ -8597,7 +8597,9 @@ static bool unevaluated_typer(Sema* s, u32 node, Env env, Typer* t) {
     *t = {};
     if (fn == 0) {
         // In no function: a variable template's or a static member's initializer, in an instance.
-        if (env.inst == 0) return false;
+        // (Or a variable's of a namespace or a class, "static constexpr FAsciiSet Path = Name |
+        // FAsciiSet(...)": with no instance.)
+        if (env.inst == 0 && p->decls.data[env.of].kind != DeclKind::Var) return false;
         t->s = s;
         t->env = env;
         t->function = env.of;

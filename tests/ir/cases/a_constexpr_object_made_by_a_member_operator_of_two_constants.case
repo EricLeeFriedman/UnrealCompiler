@@ -1,0 +1,13 @@
+typedef unsigned long long u64;
+struct AS {
+  constexpr AS(u64 L, u64 H) : Lo(L), Hi(H) {}
+  constexpr AS Or(AS o) const { return AS(Lo | o.Lo, Hi | o.Hi); }
+  constexpr AS Or2(const AS& o) const { return AS(Lo | o.Lo, Hi | o.Hi); }
+  constexpr AS operator|(AS o) const { return AS(Lo | o.Lo, Hi | o.Hi); }
+  u64 Lo, Hi;
+};
+static constexpr AS A(1, 2);
+static constexpr AS B1 = A.Or2(A);
+static constexpr AS B2 = A.Or(A);
+static constexpr AS B3 = A | A;
+int run() { return (int)(B1.Lo + B2.Lo * 10 + B3.Hi * 100); }

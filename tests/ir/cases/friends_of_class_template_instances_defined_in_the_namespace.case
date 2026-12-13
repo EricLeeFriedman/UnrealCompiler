@@ -1,0 +1,14 @@
+// A friend declared in a class template, "friend FArchive& operator<<(FArchive&, TVolumeLightingSample<SHOrder>&)",
+// and defined for each instance in the namespace (PrecomputedLightVolume.cpp): one function, not
+// two that tie.
+struct Ar { int n; };
+template<int N> class S {
+public:
+  int v;
+  S() : v(N) {}
+  friend Ar& operator<<(Ar& a, S<N>& s);
+};
+Ar& operator<<(Ar& a, S<2>& s) { a.n += s.v; return a; }
+Ar& operator<<(Ar& a, S<3>& s) { a.n += s.v * 10; return a; }
+template<class T> void ser(Ar& a, T& t) { a << t; }
+int run() { Ar a{0}; S<2> x; S<3> y; ser(a, x); ser(a, y); a << x; return a.n; }

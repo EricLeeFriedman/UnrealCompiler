@@ -1,0 +1,18 @@
+// Whether a class that declares no constructor is made from no arguments, decided by its
+// members: no where one is of a class made only from a key, yes where each has a default
+// constructor or an initializer (DerivedDataCacheReplay.cpp's FCachePutRequest and
+// FCachePutValueRequest).
+struct Key { int k; };
+struct Rec { explicit Rec(const Key& k) : v(k.k) {} int v; };
+struct Val { Val() = default; explicit Val(int a) : x(a) {} template <class T> Val(T*, T*) : x(1) {} int x = 0; };
+struct Pol { Pol() = default; Pol(int b) : x(b) {} int x = 0; };
+struct Base { Base() {} int b; };
+struct Req { const char* Name; Rec Record; Pol Policy = 3; unsigned long long UserData = 0; };
+struct ReqV : Base { const char* Name; Val Value; Pol Policy = 3; int Status; };
+struct RefHolder { int& r; };
+template <class T> constexpr bool dc = __is_constructible(T);
+template <class R> int f() {
+  if constexpr (!dc<R>) return 1;
+  else return 2;
+}
+int run() { return f<Req>() * 100 + f<ReqV>() * 10 + f<RefHolder>(); }

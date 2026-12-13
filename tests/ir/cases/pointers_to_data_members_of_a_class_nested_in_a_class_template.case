@@ -1,0 +1,14 @@
+// "&In::Priority" in a member function of Q<T>, of a class nested in it (IoPriorityQueue.h's
+// "&TInternalQueue::Priority"): a pointer to a member of In, not of Q<T>, whose instance it shares.
+template<class R, class T, class P> int lower(R& r, int v, P proj) { return (r.*proj) == v ? 1 : 0; }
+template<typename T>
+class Q {
+  struct In { In(int p) : Priority(p) {} int Priority; In* Next; };
+  In one{3};
+public:
+  int find(int p) { return lower<In, T>(one, p, &In::Priority); }
+};
+template<typename E, E* E::* Link>
+struct Acc { static E** get(E& e) { return &(e.*Link); } };
+struct Node { Node* Next; int v; };
+int run() { Q<int> q; Node n{}; return q.find(3) + (Acc<Node, &Node::Next>::get(n) != nullptr); }

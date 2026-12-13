@@ -19,6 +19,19 @@
       "cacheVariables": { "CMAKE_BUILD_TYPE": "Release" }
     },
     {
+      "name": "shipping",
+      "displayName": "Ninja, Release with link-time optimization: the build compile times are measured with",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/shipping",
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "Release", "UC_LTO": "ON" }
+    },
+    {
+      "name": "vs-shipping",
+      "displayName": "Visual Studio, link-time optimization of the Release config (build with --config Release)",
+      "binaryDir": "${sourceDir}/build/vs-shipping",
+      "cacheVariables": { "UC_LTO": "ON" }
+    },
+    {
       "name": "asan",
       "displayName": "clang/gcc: AddressSanitizer + UBSan",
       "generator": "Ninja",

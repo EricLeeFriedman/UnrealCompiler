@@ -320,6 +320,7 @@ bool convert_arg(Sema* s, u32 tmpl, u32 parent, u32 param, const TArg* bound, u3
                 return false;
             }
             QualType type = value_param_type(s, tmpl, parent, param, bound, count);
+            if (in.reserved == kArgObject && object_arg_converted(s, in, type, out)) return true;
             if (in.reserved == kArgObject) {
                 // An object for a parameter of class type: the class's object made from it.
                 QualType record = class_param_type(s, param, type, in, parent);
@@ -2458,7 +2459,8 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
                 if (type != 0 && !is_unresolved(s, type) && convert_value(s, type, written[i], &converted)) d.slots[i] = converted;
             }
         }
-        if (written[i].reserved == kArgObject && param_kind == DeclKind::TemplateValueParam) {
+        if (written[i].reserved == kArgObject && param_kind == DeclKind::TemplateValueParam &&
+            !object_arg_converted(s, written[i], value_param_type(s, tmpl, parent, d.params[i], d.slots, i), &d.slots[i])) {
             // An object for a parameter of class type: the class's object made from it.
             QualType record = class_param_type(s, d.params[i], value_param_type(s, tmpl, parent, d.params[i], d.slots, i), written[i], parent);
             if (record == 0 || !object_arg(s, record, written[i], &d.slots[i])) return -1;
@@ -2659,10 +2661,11 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
             // (Given to a pointer, a template's parameter itself, or a specialization of a class
             // template that is not std::initializer_list: nothing is deduced from the list,
             // [temp.deduct.call]/1. A parameter nothing else deduces then has no argument.)
-            u32 list_tmpl = lt.kind == TypeKind::Record && lt.d != 0 ? s->insts.data[lt.d].tmpl : 0;
             // (Through a reference too: "IV&&" given "{q, 1}", where IV's default then says what
-            // the list makes, TMap::Emplace.)
-            TypeKind bare = ht.kind == TypeKind::LValueRef || ht.kind == TypeKind::RValueRef ? canonical_type(s, ht.a).kind : lt.kind;
+            // the list makes, TMap::Emplace; and "TTuple<OtherTypes...>&&" given "{-1, -1}".)
+            const Type bare_type = ht.kind == TypeKind::LValueRef || ht.kind == TypeKind::RValueRef ? canonical_type(s, ht.a) : lt;
+            TypeKind bare = bare_type.kind;
+            u32 list_tmpl = bare_type.kind == TypeKind::Record && bare_type.d != 0 ? s->insts.data[bare_type.d].tmpl : 0;
             bool not_a_list = lt.kind == TypeKind::Pointer || lt.kind == TypeKind::Param || bare == TypeKind::Param ||
                               (list_tmpl != 0 && p->decls.data[list_tmpl].name != 0 && p->decls.data[list_tmpl].name < kNameSpecial &&
                                !str_eq(ident_text(s, p->decls.data[list_tmpl].name), str_lit("initializer_list")));

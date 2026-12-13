@@ -1,0 +1,26 @@
+template<typename T> struct CallTraits { using ParamType = const T&; };
+template<typename... Ts> struct MetaData {};
+template<typename P, typename M, typename... C> struct Impl;
+template<typename P, typename... Ms, typename... Cs>
+struct Impl<P, MetaData<Ms...>, Cs...> {
+  int ForEach(int x, typename CallTraits<Ms>::ParamType... meta, typename CallTraits<Cs>::ParamType... comps) const;
+};
+template<typename P, typename... Ms, typename... Cs>
+int Impl<P, MetaData<Ms...>, Cs...>::ForEach(int x, typename CallTraits<Ms>::ParamType... meta, typename CallTraits<Cs>::ParamType... comps) const {
+  return x + (0 + ... + meta) + (0 + ... + comps);
+}
+
+template<typename... Ms> struct List {};
+template<typename P, typename M, typename... C> struct Two;
+template<typename P, typename... Ms, typename... Cs>
+struct Two<P, List<Ms...>, Cs...> { int F(Ms... meta, Cs... comps) const; };
+template<typename P, typename... Ms, typename... Cs>
+int Two<P, List<Ms...>, Cs...>::F(Ms... meta, Cs... comps) const {
+  return (0 + ... + meta) * 10 + (0 + ... + comps) + (int)sizeof...(meta) * 1000 + (int)sizeof...(comps) * 10000;
+}
+int run() {
+  Impl<int, MetaData<int>, int, int> i;
+  Two<int, List<int, int>, int> t;
+  Two<int, List<>, int, int> e;
+  return i.ForEach(1, 2, 3, 4) + t.F(1, 2, 3) * 100 + e.F(5, 6);
+}

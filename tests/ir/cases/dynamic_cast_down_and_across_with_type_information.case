@@ -1,0 +1,20 @@
+// dynamic_cast down and across, to void* and to a reference, where RTTI is on: __RTDynamicCast
+// and __RTCastToVoid, given the TypeDescriptors of the two classes (OpenExrWrapper.cpp's
+// DynamicCast of an Imf::Attribute to its TypedAttribute<Compression>).
+#define _CPPRTTI 1
+struct A { virtual ~A() {} int a = 1; };
+struct B : A { int b = 2; };
+struct C { virtual void f() {} int c = 3; };
+struct D : C, B { int d = 4; };
+template <class T> struct Typed : A { T value{}; };
+int run() {
+  D d;
+  A* pa = &d;
+  B* pb = dynamic_cast<B*>(pa);
+  D* pd = dynamic_cast<D*>(pa);
+  C* pc = dynamic_cast<C*>(pa);
+  const Typed<int>* pt = dynamic_cast<const Typed<int>*>(pa);
+  void* pv = dynamic_cast<void*>(pa);
+  B& rb = dynamic_cast<B&>(*pa);
+  return (pb ? pb->b : 0) + (pd ? pd->d * 10 : 0) + (pc ? pc->c * 100 : 0) + (pv == &d ? 1000 : 0) + rb.b * 10000 + (pt ? 100000 : 0);
+}

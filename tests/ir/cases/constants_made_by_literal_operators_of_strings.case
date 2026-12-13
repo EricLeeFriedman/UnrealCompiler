@@ -1,0 +1,14 @@
+// "static constexpr FViewType LineDirectiveStart = ANSITEXTVIEW(...)", a string literal with
+// a suffix of the program's own, in a constant ShaderPreprocessTypes.cpp sizes a member by: the
+// literal operator run on the characters and their number.
+typedef unsigned __int64 size_t;
+struct View { const char* d; int n; constexpr View() : d(nullptr), n(0) {} constexpr View(const char* s, int l) : d(s), n(l) {} constexpr int Len() const { return n; } };
+constexpr View operator""_ASV(const char* s, size_t n) { return View(s, (int)n); }
+template<int N> struct Builder { char buf[N]; };
+struct Consts {
+  static constexpr View Start = "#line 1 \""_ASV;
+  static constexpr View End = ("\"\n"_ASV);
+  static constexpr int Len = Start.Len() + End.Len() + 1;
+  Builder<Len> b;
+};
+int run() { return sizeof(Consts) + Consts::Start.d[1]; }

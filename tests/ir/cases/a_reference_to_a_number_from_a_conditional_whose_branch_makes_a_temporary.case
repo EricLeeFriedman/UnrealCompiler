@@ -1,0 +1,10 @@
+// (ControlRig: "const FTypedHandleCombinedId& NewId = NewHitProxy ? NewHitProxy->GetElementHandle().GetId().GetCombinedId() : 0;".)
+static int ended = 0;
+struct Handle { unsigned long long id; ~Handle() { ++ended; } unsigned long long get() const { return id; } };
+struct Proxy { unsigned long long id; Handle handle() const { return Handle{id}; } };
+int pick(const Proxy* p) {
+  const unsigned long long& id = p ? p->handle().get() : 0;
+  int seen = ended;
+  return (int)id * 10 + seen;
+}
+int run() { Proxy q{4}; return pick(&q) + pick(nullptr) * 1000 + ended * 100000; }

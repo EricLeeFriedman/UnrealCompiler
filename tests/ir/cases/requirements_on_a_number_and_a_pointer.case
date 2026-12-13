@@ -1,0 +1,17 @@
+// Requirements on a number and a pointer with an operator that takes no such pair, "__s - __i" in
+// std::sized_sentinel_for<long long, const char*> (std::string_view(p, q - p) in AgentMessage.cpp):
+// not met, so the concept is false.
+template<class T, class U> concept subtracts = requires(const T& t, const U& u) { u - t; };
+template<class T, class U> concept compares = requires(const T& t, const U& u) { t == u; u < t; };
+template<class T> concept nullable = requires(T p) { p == 0; };
+struct View {
+  const char* d; unsigned long long n;
+  View(const char* s, unsigned long long len) : d(s), n(len) {}
+  template<class It, class End> requires (!subtracts<It, End>) View(It, End) : d(nullptr), n(99) {}
+};
+int run() {
+  const char* s = "hello=x";
+  View v(s, (s + 5) - s);
+  return (int)v.n + subtracts<const char*, long long> * 10 + subtracts<const char*, const char*> * 20 +
+         compares<long long, const char*> * 40 + compares<int*, int*> * 80 + nullable<int*> * 160;
+}

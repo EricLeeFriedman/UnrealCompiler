@@ -2020,6 +2020,16 @@ void add_scope_candidates(Set* set, u32 first, u32 inst, const Expr* object, con
                     if (friend_defs[i] != cls || of == 0) continue;
                     bool have = false;
                     for (u32 k = 0; k < i && !have; ++k) have = friend_defs[k] == cls && set->friend_classes[k].inst == of;
+                    // (The instance's friend defined in the namespace too, "operator<<(FArchive&,
+                    // TVolumeLightingSample<2>&)" beside "friend ... operator<<(FArchive&,
+                    // TVolumeLightingSample<SHOrder>&)": one function, found there already.)
+                    QualType type = have ? 0 : expr_decl_type(s, x, of);
+                    for (u32 k = from; k < set->list.count && !have && type != 0 && !is_unresolved(s, type); ++k) {
+                        const Candidate& c = set->list.data[k];
+                        if (c.is_template || p->decls.data[c.decl].kind != DeclKind::Function) continue;
+                        QualType other = expr_decl_type(s, c.decl, c.inst);
+                        have = other != 0 && canonical(s, other) == canonical(s, type);
+                    }
                     if (!have) add_candidate(set, x, of, object, args, argc, reversed);
                 }
                 continue;
@@ -2032,7 +2042,7 @@ void add_scope_candidates(Set* set, u32 first, u32 inst, const Expr* object, con
             for (u32 i = from; i < set->list.count && type != 0 && !is_unresolved(s, type); ++i) {
                 const Candidate& have = set->list.data[i];
                 if (have.is_template || p->decls.data[have.decl].kind != DeclKind::Function) continue;
-                QualType other = expr_decl_type(s, have.decl, inst);
+                QualType other = expr_decl_type(s, have.decl, have.inst);
                 if (other != 0 && canonical(s, other) == canonical(s, type)) again = true;
             }
             if (again) continue;
@@ -2304,7 +2314,10 @@ void associate_class(Sema* s, Associated* a, Entity cls, u32 depth, bool base) {
     // The class it is a member of.
     u32 outer = p->decls.data[def].scope;
     if (base) return;
-    if (p->scopes.data[outer].kind == ScopeKind::Class && p->scopes.data[outer].owner != 0 && cls.inst == 0 &&
+    // (Of a member class template's instance too, where the class around it is no template:
+    // "TRewritable<uint32>" in FOodleNetworkArchiveBase, whose friend operator<< it finds.)
+    if (p->scopes.data[outer].kind == ScopeKind::Class && p->scopes.data[outer].owner != 0 &&
+        (cls.inst == 0 || !(p->decls.data[p->scopes.data[outer].owner].flags & (kDeclTemplated | kDeclSpecialization))) &&
         !decl_is_dependent(s, p->scopes.data[outer].owner)) {
         associate_class(s, a, Entity{tag_key(s, p->scopes.data[outer].owner), 0}, depth + 1, false);
     }
@@ -2500,11 +2513,28 @@ static bool member_mirrors_friend(Sema* s, const Candidate& member, const Candid
     return cls.kind == TypeKind::Record && cls.d == member.tmpl_owner;
 }
 
+// Whether two instances are of one template with the same arguments: a member template's
+// instance deduced once for the operator as written and once for it swapped.
+static bool same_instance(const Sema* s, u32 x, u32 y) {
+    if (x == y) return true;
+    if (x == 0 || y == 0) return false;
+    const Inst& a = s->insts.data[x];
+    const Inst& b = s->insts.data[y];
+    if (a.tmpl != b.tmpl || a.parent != b.parent || a.bind_count != b.bind_count || a.bind_count == 0 || a.pattern != b.pattern) return false;
+    for (u32 i = 0; i < a.bind_count; ++i) {
+        const TArg& p = s->targs.data[a.first_bind + i];
+        const TArg& q = s->targs.data[b.first_bind + i];
+        if (p.kind != q.kind || p.reserved != q.reserved || p.type != q.type || p.value != q.value) return false;
+    }
+    return true;
+}
+
 int compare_candidates(Sema* s, const Candidate& a, const Candidate& b) {
     // One function, as written and with its operands swapped ("a == b" by a base's member
     // operator==, where each operand becomes the base once as the object and once as the
-    // argument): the operator as written.
-    if (a.decl != 0 && a.decl == b.decl && a.inst == b.inst && a.reversed != b.reversed && a.implicit == b.implicit) return a.reversed ? 1 : -1;
+    // argument): the operator as written. (Of a member template, the instance deduced alike
+    // both ways, "template <bool O> bool operator==(const TMVVMFieldVariant<O>&) const".)
+    if (a.decl != 0 && a.decl == b.decl && same_instance(s, a.inst, b.inst) && a.reversed != b.reversed && a.implicit == b.implicit) return a.reversed ? 1 : -1;
     bool a_better = false;
     bool b_better = false;
     u32 n = min_of(a.conv_count, b.conv_count);

@@ -265,6 +265,7 @@ bool eval_node(Sema* s, u32 node, Env env, Value* out, Why* why);
 // The same, of a variable or parameter of a class with one constexpr conversion function to a
 // number: what that function gives.
 bool eval_node_converted(Sema* s, u32 node, Env env, Value* out, Why* why);
+bool object_arg_converted(Sema* s, const TArg& in, QualType to, TArg* out);
 // "noexcept(e)": 1 if evaluating `operand` certainly throws nothing, 0 if it may throw, -1 if
 // that is not told here. Read where `env` is, as a decltype's operand is.
 int noexcept_operand(Sema* s, u32 operand, Env env);
@@ -687,6 +688,9 @@ u32 definition_of(Sema* s, u32 fn, u32 inst);
 // "template <> UEnum* StaticEnum<EColor>() { ... }": the instance of the template it is, in
 // *inst, and the template's function; 0 if that is not known.
 u32 specialized_template(Sema* s, u32 spec, u32* inst);
+// The same for a member template's specialization in instance `owner` of its class template,
+// "template <> template <> int C<int>::f<int>(int)".
+u32 specialized_member_template(Sema* s, u32 spec, u32 owner, u32* inst);
 // Fills Sema::special_defs and special_list with the explicit specializations of function
 // templates, the first time it is called.
 void special_definitions(Sema* s);

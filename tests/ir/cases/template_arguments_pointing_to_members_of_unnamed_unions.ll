@@ -1,0 +1,120 @@
+target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+target triple = "x86_64-pc-windows-msvc"
+
+define dso_local i32 @"?pm@@YAPEQFProperty@@HXZ"() {
+L0:
+  ret i32 24
+}
+
+define dso_local i32 @"?run@@YAHXZ"() {
+L0:
+  %v30 = alloca [32 x i8], align 8
+  %v31 = alloca i32, align 4
+  store ptr @"??_7FField@@6B@", ptr %v30, align 8
+  store ptr @"??_7FProperty@@6B@", ptr %v30, align 8
+  %t0 = getelementptr inbounds i8, ptr %v30, i64 16
+  store ptr null, ptr %t0, align 8
+  %t1 = getelementptr inbounds i8, ptr %v30, i64 16
+  store ptr %v30, ptr %t1, align 8
+  %t2 = call ptr @"?get@?$Acc@VFProperty@@$0BI@@@SAPEAPEAVFProperty@@AEAV2@@Z"(ptr %v30)
+  store ptr %v30, ptr %t2, align 8
+  %t3 = call i32 @"?pm@@YAPEQFProperty@@HXZ"()
+  %t4 = sext i32 %t3 to i64
+  %t5 = getelementptr inbounds i8, ptr %v30, i64 %t4
+  %t6 = load i32, ptr %t5, align 4
+  store i32 %t6, ptr %v31, align 4
+  %t7 = call ptr @"?get@?$Acc@VFProperty@@$0BA@@@SAPEAPEAVFProperty@@AEAV2@@Z"(ptr %v30)
+  %t8 = load ptr, ptr %t7, align 8
+  %t9 = icmp eq ptr %t8, %v30
+  %t10 = getelementptr inbounds i8, ptr %v30, i64 24
+  %t11 = load ptr, ptr %t10, align 8
+  %t12 = icmp eq ptr %t11, %v30
+  %t13 = zext i1 %t12 to i32
+  %t14 = mul nsw i32 %t13, 2
+  %t15 = zext i1 %t9 to i32
+  %t16 = add nsw i32 %t15, %t14
+  %t17 = load i32, ptr %v31, align 4
+  %t18 = icmp ne i32 %t17, 0
+  %t19 = zext i1 %t18 to i32
+  %t20 = mul nsw i32 %t19, 4
+  %t21 = add nsw i32 %t16, %t20
+  call void @"??1FField@@UEAA@XZ"(ptr %v30)
+  ret i32 %t21
+}
+
+define linkonce_odr dso_local ptr @"?get@?$Acc@VFProperty@@$0BI@@@SAPEAPEAVFProperty@@AEAV2@@Z"(ptr %a0) comdat {
+L0:
+  %v16 = alloca ptr, align 8
+  store ptr %a0, ptr %v16, align 8
+  %t0 = load ptr, ptr %v16, align 8
+  %t1 = sext i32 24 to i64
+  %t2 = getelementptr inbounds i8, ptr %t0, i64 %t1
+  ret ptr %t2
+}
+
+$"?get@?$Acc@VFProperty@@$0BI@@@SAPEAPEAVFProperty@@AEAV2@@Z" = comdat any
+
+define linkonce_odr dso_local ptr @"?get@?$Acc@VFProperty@@$0BA@@@SAPEAPEAVFProperty@@AEAV2@@Z"(ptr %a0) comdat {
+L0:
+  %v16 = alloca ptr, align 8
+  store ptr %a0, ptr %v16, align 8
+  %t0 = load ptr, ptr %v16, align 8
+  %t1 = sext i32 16 to i64
+  %t2 = getelementptr inbounds i8, ptr %t0, i64 %t1
+  ret ptr %t2
+}
+
+$"?get@?$Acc@VFProperty@@$0BA@@@SAPEAPEAVFProperty@@AEAV2@@Z" = comdat any
+
+define linkonce_odr dso_local void @"??1FField@@UEAA@XZ"(ptr %this) comdat {
+L0:
+  %this.addr = alloca ptr, align 8
+  store ptr %this, ptr %this.addr, align 8
+  %t0 = load ptr, ptr %this.addr, align 8
+  store ptr @"??_7FField@@6B@", ptr %t0, align 8
+  br label %L1
+L1:
+  %t1 = load ptr, ptr %this.addr, align 8
+  ret void
+}
+
+$"??1FField@@UEAA@XZ" = comdat any
+
+@"??_7FField@@6B@" = linkonce_odr dso_local unnamed_addr constant [1 x ptr] [ptr @"??_GFField@@UEAAPEAXI@Z"], comdat, align 8
+
+$"??_7FField@@6B@" = comdat any
+
+@"??_7FProperty@@6B@" = linkonce_odr dso_local unnamed_addr constant [1 x ptr] [ptr @"??_GFProperty@@UEAAPEAXI@Z"], comdat, align 8
+
+$"??_7FProperty@@6B@" = comdat any
+
+define linkonce_odr dso_local ptr @"??_GFField@@UEAAPEAXI@Z"(ptr %this, i32 %flags) comdat {
+L0:
+  call void @"??1FField@@UEAA@XZ"(ptr %this)
+  %keep = icmp eq i32 %flags, 0
+  br i1 %keep, label %L2, label %L1
+L1:
+  call void @"??3@YAXPEAX_K@Z"(ptr %this, i64 16)
+  br label %L2
+L2:
+  ret ptr %this
+}
+
+$"??_GFField@@UEAAPEAXI@Z" = comdat any
+
+define linkonce_odr dso_local ptr @"??_GFProperty@@UEAAPEAXI@Z"(ptr %this, i32 %flags) comdat {
+L0:
+  call void @"??1FField@@UEAA@XZ"(ptr %this)
+  %keep = icmp eq i32 %flags, 0
+  br i1 %keep, label %L2, label %L1
+L1:
+  call void @"??3@YAXPEAX_K@Z"(ptr %this, i64 32)
+  br label %L2
+L2:
+  ret ptr %this
+}
+
+$"??_GFProperty@@UEAAPEAXI@Z" = comdat any
+
+declare dso_local void @"??3@YAXPEAX_K@Z"(ptr, i64)
+

@@ -1,0 +1,29 @@
+// "new Ort::Session::Base(p)" (NNERuntimeORTUtils.cpp): a name injected into a class template, found
+// through a class deriving from one of its instances, is that instance.
+struct A { int v; };
+struct B : A {};
+template<class T> struct TA { T v; };
+struct C : TA<int> {};
+template<class T> struct D1 : TA<T> {};
+struct D : D1<int> {};
+int run1() { B::A x{1}; C::TA y{2}; D::TA z{3}; return x.v + y.v * 10 + z.v * 100; }
+struct OrtSession { int v; };
+namespace Ort {
+namespace detail {
+template <typename T> struct Base {
+  constexpr Base() = default;
+  constexpr explicit Base(T* p) noexcept : p_{p} {}
+  T* p_{};
+};
+template <typename T> struct ConstSessionImpl : Base<T> { using B = Base<T>; using B::B; };
+template <typename T> struct SessionImpl : ConstSessionImpl<T> { using B = ConstSessionImpl<T>; using B::B; };
+}
+struct Session : detail::SessionImpl<OrtSession> { explicit Session(OrtSession* p) : SessionImpl{p} {} };
+}
+int run() {
+  static OrtSession s{7};
+  Ort::Session* x = static_cast<Ort::Session*>(new Ort::Session::Base(&s));
+  int r = x->p_->v;
+  Ort::Session::Base b(&s);
+  return r + b.p_->v + run1();
+}

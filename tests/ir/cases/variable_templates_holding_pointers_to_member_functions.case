@@ -1,0 +1,15 @@
+// A constant variable template holding a pointer to a member function, read through
+// a static constexpr member of a class template's specialization (DerivedDataCacheReplay.cpp).
+struct S {
+  virtual int Put(int a) { return a + 1; }
+  virtual int Get(int a) { return a * 2; }
+};
+struct D : S { int Get(int a) override { return a * 3; } };
+template <class T> struct F;
+template <> struct F<int> { constexpr static int (S::*Function)(int) = &S::Put; };
+template <> struct F<long> { constexpr static int (S::*Function)(int) = &S::Get; };
+template <class T> inline constexpr auto FunctionFor = F<T>::Function;
+int run() {
+  D d; S& s = d;
+  return (s.*FunctionFor<int>)(4) + (s.*FunctionFor<long>)(5);
+}

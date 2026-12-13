@@ -1,0 +1,17 @@
+// (ControlRig's FRigElementKeyAndIndex: "Index(InvalidIndex)" for a "const int32& Index".)
+struct Key { int a; };
+struct KeyAndIndex {
+  inline static const Key InvalidKey = Key{7};
+  inline static constexpr int InvalidIndex = -1;
+  KeyAndIndex() : key(InvalidKey), index(InvalidIndex) {}
+  KeyAndIndex(const Key& k, const int& i) : key(k), index(i) {}
+  const Key& key; const int& index;
+};
+struct Limits { static constexpr long Max = 40; static constexpr double Scale = 2.5; };
+int run() {
+  KeyAndIndex k;
+  const long* max = &Limits::Max;
+  const double& scale = Limits::Scale;
+  const long& widened = KeyAndIndex::InvalidIndex;
+  return k.index + k.key.a * 10 + (&k.index == &KeyAndIndex::InvalidIndex) * 100 + (int)*max * 1000 + (&scale == &Limits::Scale) * 100000 + (int)widened * 1000000;
+}

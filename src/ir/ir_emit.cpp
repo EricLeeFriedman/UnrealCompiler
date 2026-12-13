@@ -15422,7 +15422,7 @@ static bool static_namespace_function(Sema* s, u32 fn) {
     return has_specifier(s, fn, Kw::static_);
 }
 
-bool names_static_closure(Sema* s, u32 inst, u32 depth) {
+static bool static_closure_walk(Sema* s, u32 inst, u32 depth) {
     for (u32 i = inst; i != 0 && depth < 4; i = s->insts.data[i].parent) {
         const Inst& in = s->insts.data[i];
         for (u32 k = 0; k < in.arg_count + in.bind_count; ++k) {
@@ -15446,13 +15446,13 @@ bool names_static_closure(Sema* s, u32 inst, u32 depth) {
                 u32 fn = s->p->decls.data[c.a].parent;
                 for (u32 steps = 0; fn != 0 && s->p->decls.data[fn].kind != DeclKind::Function && steps < 64; ++steps) fn = s->p->decls.data[fn].parent;
                 if (static_namespace_function(s, fn)) return true;
-                if (c.d != 0 && names_static_closure(s, c.d, depth + 1)) return true;
+                if (c.d != 0 && static_closure_walk(s, c.d, depth + 1)) return true;
             } else if (c.kind == TypeKind::Enum && s->p->decls.data[c.a].name == 0 && !(s->p->decls.data[c.a].flags & kDeclTypedefName)) {
                 // (An enum with no name, which another object file names alike for another:
                 // clang's too. One that is a class's member is the class's, "Traits<T>::Flag".)
                 if (s->p->scopes.data[s->p->decls.data[c.a].scope].kind != ScopeKind::Class) return true;
-                if (c.d != 0 && names_static_closure(s, c.d, depth + 1)) return true;
-            } else if (c.kind == TypeKind::Record && c.d != 0 && names_static_closure(s, c.d, depth + 1)) {
+                if (c.d != 0 && static_closure_walk(s, c.d, depth + 1)) return true;
+            } else if (c.kind == TypeKind::Record && c.d != 0 && static_closure_walk(s, c.d, depth + 1)) {
                 return true;
             }
         }
@@ -15460,11 +15460,22 @@ bool names_static_closure(Sema* s, u32 inst, u32 depth) {
     return false;
 }
 
+// (The answer is kept for each instance, while no more lambdas are known: the generator asks
+// again for every function and local it names.)
+bool names_static_closure(Sema* s, u32 inst) {
+    u64 known = s->lambda_functions.count;
+    const u64* kept = s->static_closures.find(inst);
+    if (kept != nullptr && (*kept >> 1) == known) return (*kept & 1) != 0;
+    bool named = static_closure_walk(s, inst, 0);
+    s->static_closures.put(inst, (known << 1) | (named ? 1 : 0));
+    return named;
+}
+
 // Whether class `decl` of instance `inst` is this object file's alone: an instance for a lambda
 // or class of a static function or variable, or a class declared in a static function. Its
 // tables and the functions only they name are internal, as its member functions are.
 static bool object_file_class(Sema* s, u32 decl, u32 inst) {
-    if (inst != 0 && names_static_closure(s, inst, 0)) return true;
+    if (inst != 0 && names_static_closure(s, inst)) return true;
     if (decl == 0 || !(s->p->decls.data[decl].flags & kDeclLocal)) return false;
     u32 fn = s->p->decls.data[decl].parent;
     for (u32 steps = 0; fn != 0 && s->p->decls.data[fn].kind != DeclKind::Function && steps < 64; ++steps) fn = s->p->decls.data[fn].parent;
@@ -15506,7 +15517,7 @@ static const char* plain_linkage_of(Sema* s, u32 decl, u32 inst, bool is_functio
     *comdat = false;
     const Decl& d = s->p->decls.data[decl];
     // (Of a static variable's lambda: this object file's alone.)
-    if (inst != 0 && names_static_closure(s, inst, 0)) return "internal ";
+    if (inst != 0 && names_static_closure(s, inst)) return "internal ";
     if (is_function && in_namespace_class_with_no_name(s, decl)) return "internal ";
     // (A specialization written in its class, as MSVC allows, is defined there: inline.)
     const bool in_class = s->p->scopes.data[d.scope].kind == ScopeKind::Class && d.parent == s->p->scopes.data[d.scope].owner;

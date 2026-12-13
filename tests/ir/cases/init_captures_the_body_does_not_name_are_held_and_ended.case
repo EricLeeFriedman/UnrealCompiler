@@ -1,0 +1,38 @@
+// "[InQueuedWork, InternalData = InQueuedWork->InternalData, Deleter = ...] { InQueuedWork->DoThreadedWork(); }"
+// (FQueuedLowLevelThreadPool::AddQueuedWork): an init-capture is held by the closure whether or not
+// the body names it, and a closure ended by name, "((F*)Storage)->~F()", ends what it holds.
+int refs = 0;
+struct R {
+  int* p;
+  R() : p(nullptr) {}
+  R(int* q) : p(q) { if (p) ++*p; }
+  R(const R& o) : p(o.p) { if (p) ++*p; }
+  R(R&& o) : p(o.p) { o.p = nullptr; }
+  ~R() { if (p) --*p; }
+};
+template <class T> T&& Fwd(T& t) { return (T&&)t; }
+struct Delegate {
+  alignas(16) unsigned char buf[64];
+  void (*call)(void*, bool);
+  void (*kill)(void*);
+  template <class F> static void Call(void* p, bool b) { (*(F*)p)(b); }
+  template <class F> static void Kill(void* p) { ((F*)p)->~F(); }
+  template <class F> Delegate& operator=(F&& f) { new (buf) F((F&&)f); call = &Call<F>; kill = &Kill<F>; return *this; }
+};
+void* operator new(decltype(sizeof 0), void* p) noexcept;
+struct Task {
+  Delegate Runnable;
+  template <class TRunnable> void Init(TRunnable&& InRunnable) {
+    Runnable = [LocalRunnable = Fwd<TRunnable>(InRunnable)](bool ok) mutable { if (ok) LocalRunnable(); };
+  }
+};
+int seen = 0;
+int run() {
+  R owner(&refs);
+  Task t;
+  t.Init([Internal = owner] { seen = refs; });
+  int after_init = refs;
+  t.Runnable.call(t.Runnable.buf, true);
+  t.Runnable.kill(t.Runnable.buf);
+  return after_init * 100 + seen * 10 + refs;
+}

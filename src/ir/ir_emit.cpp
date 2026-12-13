@@ -10133,6 +10133,10 @@ Val call_expr(Emit* e, u32 node) {
                     } else {
                         destroy_object(e, object.text, ended, 0);
                     }
+                } else if (canonical_type(s, ended).kind == TypeKind::Closure) {
+                    // A lambda's closure, "((F*)Storage)->~F()" of a delegate that holds one:
+                    // the objects it holds copies of.
+                    destroy_object(e, object.text, ended, 0);
                 }
                 Val nothing = {};
                 nothing.type = type_builtin(s, Builtin::Void);

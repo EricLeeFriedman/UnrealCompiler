@@ -1,0 +1,32 @@
+// "[this, Deleter(LowLevelTasks::TDeleter<ThisType, &ThisType::Finish>(this))]" in TPromise<void, C>,
+// a partial specialization: its own name inside it and the class the argument's type names are
+// one class, so the member function fits the template's pointer-to-member parameter.
+int finished = 0;
+namespace LL {
+template <class T, void (T::*Fn)()> struct TDeleter {
+  T* p;
+  TDeleter(T* q) : p(q) {}
+  TDeleter(const TDeleter&) = delete;
+  TDeleter(TDeleter&& o) : p(o.p) { o.p = nullptr; }
+  ~TDeleter() { if (p) (p->*Fn)(); }
+};
+}
+struct Task { template <class F> void Init(const wchar_t*, int, F&& f) { f(); } };
+struct FBase { virtual ~FBase() {} };
+template <class R, class C> class TPromise final : public FBase { public: void Finish() {} };
+template <class C> class TPromise<void, C> final : public FBase {
+  using ThisType = TPromise<void, C>;
+  C Callable;
+  Task T;
+public:
+  template <class CallableT> TPromise(const wchar_t* Name, int Prio, CallableT&& c) : Callable((CallableT&&)c) {
+    T.Init(Name, Prio, [this, Deleter(LL::TDeleter<ThisType, &ThisType::Finish>(this))]() { Callable(); });
+  }
+  inline void Finish() { ++finished; }
+};
+int calls = 0;
+int run() {
+  auto f = [] { ++calls; };
+  TPromise<void, decltype(f)> p(L"x", 1, static_cast<decltype(f)&&>(f));
+  return calls * 10 + finished;
+}

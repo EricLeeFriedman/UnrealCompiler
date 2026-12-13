@@ -540,7 +540,9 @@ Named resolve_decl(Sema* s, u32 decl, u32 inst, u32 tok, bool with_args) {
                 return named_type(s, type_typedef(s, decl, under, owner), tok);
             }
             case DeclKind::UsingDecl:
-                if (d.target != 0 && !decl_is_dependent(s, decl)) {
+                // ("using typename B<false>::Rt;" in a class that is not a template: the parser
+                // found Rt in the template B, which only the instance B<false> gives a type.)
+                if (d.target != 0 && !decl_is_dependent(s, decl) && !decl_is_dependent(s, d.target)) {
                     decl = d.target;
                     continue;
                 }

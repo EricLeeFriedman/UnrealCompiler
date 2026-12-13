@@ -1,0 +1,20 @@
+// (PCG's "[WeakSelf, Member]<typename... T>(T&&... Args) { Invoke(Self->Callbacks.*Member,
+// Forward<T>(Args)...); }": T is a pack of the types the arguments give it.)
+template<class T> struct rr { using type = T; };
+template<class T> struct rr<T&> { using type = T; };
+template<class T> T&& fwd(typename rr<T>::type& t) { return static_cast<T&&>(t); }
+template<class F, class... A> auto inv(F&& f, A&&... a) -> decltype(f(fwd<A>(a)...)) { return f(fwd<A>(a)...); }
+template<class F, class... A> void inv2(F&& f, A&&... a) { f(fwd<A>(a)...); }
+int total;
+struct Fn { void (*p)(int); void operator()(int x) const { p(x); } explicit operator bool() const { return p != nullptr; } };
+struct Cb { Fn a; Fn b; };
+void add(int x) { total += x; }
+template<class L> void call(L& l) { l(4); }
+int run() {
+  Cb cb{{add}, {nullptr}};
+  Cb* self = &cb;
+  Fn Cb::* member = &Cb::a;
+  auto l = [self, member]<typename... T>(T&&... args) { inv(self->*member, fwd<T>(args)...); inv2(add, fwd<T>(args)...); };
+  call(l);
+  return total;
+}

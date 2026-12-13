@@ -2258,6 +2258,43 @@ QualType own_param_type(Sema* s, u32 param, Env env, const u32* own, const TArg*
     return type;
 }
 
+// A pack of the lambda's own types its parameter pack is declared with, "[]<typename... T>(T&&...
+// Args)": an element of it from each of the `count` arguments the parameters take, so that
+// "Forward<T>(Args)..." reads them. (Left unbound where they do not tell it.)
+static void bind_own_type_pack(Typer* inner, u32 lambda, u32 param, const QualType* bound, u32 count) {
+    Sema* s = inner->s;
+    const Parser* p = s->p;
+    const Node& n = p->nodes.data[lambda];
+    const DeclSyntax* sx = syntax_or_null(s, param);
+    if (sx == nullptr || inner->own_value_count == 4 || count > kMaxCallArgs) return;
+    u32 own = 0;
+    u32 end = sx->decl_end > sx->spec_end ? sx->decl_end : sx->spec_end;
+    for (u32 tok = sx->spec_first; tok < end && own == 0; ++tok) {
+        u32 named = tok_at(s, tok).kind == Tok::Identifier ? p->tok_ref.data[tok] : 0;
+        if (named == 0 || p->decls.data[named].kind != DeclKind::TemplateTypeParam || !(p->decls.data[named].flags & kDeclPack)) continue;
+        u32 at = p->decls.data[named].tok;
+        if (at > n.tok && at < p->decls.data[n.ref].tok) own = named;
+    }
+    if (own == 0) return;
+    QualType declared = expr_decl_type(s, param, inner->body_inst != 0 ? inner->env.inst : 0);
+    if (declared == 0 || !is_unresolved(s, declared)) return;
+    TArg elements[kMaxCallArgs] = {};
+    for (u32 k = 0; k < count; ++k) {
+        TArg one = {};
+        Expr given = of_declared(s, bound[k], false);
+        if (given.type == 0 || !deduce_own_params(s, &own, 1, declared, &given, 0, &one)) return;
+        if (one.kind == ArgKind::Pack && static_cast<u32>(one.value) == 1) one = s->targs.data[one.value >> 32];
+        if (one.kind != ArgKind::Type) return;
+        elements[k] = one;
+    }
+    TArg pack = {};
+    pack.kind = ArgKind::Pack;
+    pack.value = (u64{s->targs.count} << 32) | count;
+    s->targs.append(elements, count);
+    inner->own_values[inner->own_value_count] = own;
+    inner->own_value_args[inner->own_value_count++] = pack;
+}
+
 void bind_auto_params(Typer* inner, u32 lambda, const QualType* bound, u64 variant, u32 bound_count) {
     Sema* s = inner->s;
     const Parser* p = s->p;
@@ -2273,6 +2310,7 @@ void bind_auto_params(Typer* inner, u32 lambda, const QualType* bound, u64 varia
             inner->auto_pack_types = s->type_lists.count;
             inner->auto_pack_count = elements;
             for (u32 k = i; k < i + elements; ++k) s->type_lists.push(bound[k]);
+            bind_own_type_pack(inner, lambda, param, bound + i, elements);
             if (after == 0) break;
             // (The parameters after it take the arguments after its elements.)
             u32 shift = elements;
@@ -2305,6 +2343,33 @@ void bind_auto_params(Typer* inner, u32 lambda, const QualType* bound, u64 varia
             // given an lvalue of X makes T an X&.)
             Expr given = of_declared(s, bound[i], false);
             fits = given.type != 0 && deduce_own_params(s, own, own_count, declared, &given, 0, slots);
+        }
+        // (A pack of its own, "[]<typename... T>(T&&... Args)": an element of it from each
+        // argument the pack of parameters takes.)
+        u32 i = 0;
+        for (u32 param = n.ref; param != 0 && i < n.op && fits; param = p->decls.data[param].next, ++i) {
+            if (!(p->decls.data[param].flags & kDeclPack)) continue;
+            QualType declared = expr_decl_type(s, param, inner->body_inst != 0 ? inner->env.inst : 0);
+            u32 which = own_count;
+            for (u32 k = 0; k < own_count; ++k) {
+                if ((p->decls.data[own[k]].flags & kDeclPack) && p->decls.data[own[k]].kind == DeclKind::TemplateTypeParam && slots[k].kind == ArgKind::None) which = k;
+            }
+            if (declared == 0 || !is_unresolved(s, declared) || which == own_count || bound_count - i > kMaxCallArgs) break;
+            TArg elements[kMaxCallArgs] = {};
+            u32 element_count = 0;
+            for (u32 j = i; j < bound_count && fits; ++j) {
+                TArg one[8] = {};
+                Expr given = of_declared(s, bound[j], false);
+                fits = given.type != 0 && deduce_own_params(s, own, own_count, declared, &given, 0, one);
+                if (fits && one[which].kind == ArgKind::Pack && static_cast<u32>(one[which].value) == 1) one[which] = s->targs.data[one[which].value >> 32];
+                fits = fits && one[which].kind == ArgKind::Type;
+                if (fits) elements[element_count++] = one[which];
+            }
+            if (!fits) break;
+            slots[which].kind = ArgKind::Pack;
+            slots[which].value = (u64{s->targs.count} << 32) | element_count;
+            s->targs.append(elements, element_count);
+            break;
         }
         inner->own_value_count = 0;
         for (u32 k = 0; k < own_count && fits; ++k) {

@@ -1,0 +1,21 @@
+// "inline bool UE::Core::operator==(const FVersePath&, const FVersePath&) { ... }" (Unreal's
+// VersePath.h): an inline function of a namespace declared there and defined outside it by a
+// qualified name is defined in each object file that calls it.
+namespace UE::Core {
+class FVersePath { public: int Id; friend bool operator==(const FVersePath&, const FVersePath&); };
+bool operator==(const FVersePath& L, const FVersePath& R);
+bool operator!=(const FVersePath& L, const FVersePath& R);
+unsigned GetTypeHash(const FVersePath& Path);
+}
+namespace NS { unsigned H1(int V); unsigned H2(int V); inline unsigned H3(int V); }
+unsigned NS::H1(int V) { return V; }
+inline unsigned NS::H2(int V) { return V * 2; }
+inline unsigned NS::H3(int V) { return V * 3; }
+inline bool UE::Core::operator==(const FVersePath& L, const FVersePath& R) { return L.Id == R.Id; }
+inline bool UE::Core::operator!=(const FVersePath& L, const FVersePath& R) { return !(L == R); }
+inline unsigned UE::Core::GetTypeHash(const FVersePath& Path) { return Path.Id * 7u; }
+int run() {
+  UE::Core::FVersePath A = {3}, B = {3}, C = {4};
+  bool ok = A == B && A != C && GetTypeHash(C) == 28 && NS::H1(1) + NS::H2(2) + NS::H3(3) == 14;
+  return ok ? 0 : 1;
+}

@@ -339,10 +339,10 @@ void outside_definitions(Sema* s) {
         const Decl& xd = p->decls.data[x];
         if (xd.kind != DeclKind::Function && xd.kind != DeclKind::FunctionTemplate && xd.kind != DeclKind::Var) continue;
         if (xd.scope == 0 || xd.parent == p->scopes.data[xd.scope].owner) continue;
-        // (Of a namespace, only function templates defined by a qualified name,
-        // "template <class T> auto N::f(T)": the parser keeps the rest among the namespace's names.)
+        // (Of a namespace, the functions and function templates defined by a qualified name,
+        // "inline u32 N::f(int)", "template <class T> auto N::f(T)".)
         ScopeKind scope_kind = p->scopes.data[xd.scope].kind;
-        if (scope_kind != ScopeKind::Class && (scope_kind != ScopeKind::Namespace || xd.kind != DeclKind::FunctionTemplate)) continue;
+        if (scope_kind != ScopeKind::Class && (scope_kind != ScopeKind::Namespace || xd.kind == DeclKind::Var)) continue;
         if (xd.kind == DeclKind::Function && xd.parent != 0 && p->decls.data[xd.parent].kind == DeclKind::FunctionTemplate) continue;
         if (xd.flags & (kDeclHidden | kDeclFriend | kDeclLocal)) continue;
         if (xd.kind == DeclKind::Function && (xd.reserved & kFunctionInstantiation)) continue;  // (it defines nothing)
@@ -558,12 +558,16 @@ u32 function_definition(Sema* s, u32 fn, u32 inst) {
         if (defines(s, fn, other, inst, &type)) return other;
     }
     if (p->scopes.data[pd.scope].kind != ScopeKind::Class) {
-        if (!is_template || p->scopes.data[pd.scope].kind != ScopeKind::Namespace) return fn;
-        // A function template of a namespace defined outside it by a qualified name.
+        if (p->scopes.data[pd.scope].kind != ScopeKind::Namespace) return fn;
+        // A function (or function template) of a namespace defined outside it by a qualified
+        // name: "inline bool UE::Core::operator==(const FVersePath&, const FVersePath&) {...}".
         outside_definitions(s);
         const u32* defined = s->outside_defs.find((u64{pd.scope} << 32) | pd.name);
         for (u32 at = defined != nullptr ? *defined : 0; at != 0; at = s->outside_list.data[at - 1].inst) {
-            if (defines(s, fn, p->decls.data[s->outside_list.data[at - 1].decl].target, inst, &type)) return p->decls.data[s->outside_list.data[at - 1].decl].target;
+            const Decl& xd = p->decls.data[s->outside_list.data[at - 1].decl];
+            if (xd.kind != pd.kind) continue;
+            u32 other = is_template ? xd.target : s->outside_list.data[at - 1].decl;
+            if (defines(s, fn, other, inst, &type)) return other;
         }
         return fn;
     }

@@ -1,0 +1,10 @@
+// "EXTERN_C const DEVPROPKEY DECLSPEC_SELECTANY DEVPKEY_Device_Driver = {...}" of <devpropdef.h> under
+// INITGUID: an object declared extern (or extern "C") with an initializer is defined here, and is
+// not internal for being const.
+struct K { unsigned a; unsigned short b; int pid; };
+extern "C" const K __declspec(selectany) KeyA = { 1, 2, 3 };
+extern const K KeyB = { 4, 5, 6 };
+extern "C" const K KeyC;
+extern "C" const K KeyC = { 7, 8, 9 };
+extern const int N1 = 5;
+int run() { return KeyA.pid + KeyB.pid + KeyC.pid + N1 == 23 ? 0 : 1; }

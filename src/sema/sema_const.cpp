@@ -5712,6 +5712,23 @@ bool function_address_to(Sema* s, u32 node, Env env, QualType target, TArg* out,
         }
         QualType field_type = decl_type(s, decl, owner_instance);
         if (offset < 0 || field_type == 0 || is_unresolved(s, field_type)) return false;
+        // (A member of an unnamed union or struct, "&FProperty::NextRef": that class's place in
+        // the one around it, out to a class with a name, which the pointer is a member of.)
+        for (u32 hops = 0; p->decls.data[owner].kind == DeclKind::Class && p->decls.data[owner].name == 0; ++hops) {
+            u32 outer = p->scopes.data[p->decls.data[owner].scope].owner;
+            if (hops == 8 || outer == 0 || p->decls.data[outer].kind != DeclKind::Class) return false;
+            QualType outer_cls = type_record(s, tag_key(s, outer), owner_instance);
+            const RecordLayout* outer_layout = sema_type_layout(s, outer_cls, &why);
+            if (outer_layout == nullptr || outer_layout->vbase_count != 0) return false;
+            i64 at = -1;
+            for (u32 i = 0; i < outer_layout->field_count; ++i) {
+                if (s->field_decls.data[outer_layout->first_field + i] == owner) at = static_cast<i64>(s->field_offsets.data[outer_layout->first_field + i] / 8);
+            }
+            if (at < 0) return false;
+            offset += at;
+            owner = outer;
+            cls = outer_cls;
+        }
         *out = {};
         out->kind = ArgKind::Value;
         out->reserved = kArgMember;

@@ -11061,7 +11061,7 @@ bool template_function_for(Sema* s, u32 found, u32 found_inst, QualType wanted, 
     Expr to = {};
     to.type = wanted;
     u32 matched = 0;
-    for (u32 x = latest != nullptr ? *latest : 0, steps = 0; x != 0 && steps < 64; x = p->decls.data[x].prev_named, ++steps) {
+    for (u32 x = latest != nullptr ? *latest : 0, steps = 0; x != 0 && steps < 4096; x = p->decls.data[x].prev_named, ++steps) {
         const Decl& other = p->decls.data[x];
         if (other.scope != d.scope || other.kind != DeclKind::FunctionTemplate || other.target == 0) continue;
         u32 made = 0;
@@ -11117,7 +11117,9 @@ bool body_function_for(Typer* t, u32 node, QualType target, u32* decl, u32* inst
     }
     const Decl& d = p->decls.data[found];
     const u32* latest = p->names.find((u64{d.scope} << 32) | d.name);
-    for (u32 x = latest != nullptr ? *latest : 0, steps = 0; x != 0 && steps < 64; x = p->decls.data[x].prev_named, ++steps) {
+    // (Through many: a shader parameter struct declares a zzAppendMemberGetPrev for each of its
+    // members, seventy in Niagara's FNiagaraSpriteUniformParameters.)
+    for (u32 x = latest != nullptr ? *latest : 0, steps = 0; x != 0 && steps < 4096; x = p->decls.data[x].prev_named, ++steps) {
         const Decl& other = p->decls.data[x];
         if (other.scope != d.scope || other.kind != DeclKind::Function || (other.flags & kDeclTemplated)) continue;
         QualType type = expr_decl_type(s, x, found_inst);

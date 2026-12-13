@@ -2437,6 +2437,28 @@ bool defaulted_outside(Sema* s, u32 fn) {
     return type != 0 && !is_unresolved(s, type) && canonical_type(s, type).kind == TypeKind::Function && canonical_type(s, type).c == 0;
 }
 
+// The kind of special member `fn` is when it is a copy or move constructor declared "= default"
+// outside its class ("X::X(X&&) = default;"): kSpecialCopy or kSpecialMove, generated as the
+// class's own would be but defined here (it is no inline function); else 0.
+u32 defaulted_copy_outside(Sema* s, u32 fn) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[fn];
+    if (d.kind != DeclKind::Function || d.init != 0 || d.name != kNameConstructor) return 0;
+    const Scope& scope = p->scopes.data[d.scope];
+    if (scope.kind != ScopeKind::Class || d.parent == scope.owner || (d.flags & kDeclFriend)) return 0;
+    const DeclSyntax* fx = syntax_or_null(s, fn);
+    if (fx == nullptr || !(fx->extra & kSyntaxDefaulted) || (fx->extra & kSyntaxDeleted)) return 0;
+    QualType type = decl_type(s, fn, 0);
+    if (type == 0 || is_unresolved(s, type)) return 0;
+    const Type ft = canonical_type(s, type);
+    if (ft.kind != TypeKind::Function || ft.c != 1) return 0;
+    const Type param = canonical_type(s, s->type_lists.data[ft.b]);
+    if (!is_reference(s, s->type_lists.data[ft.b])) return 0;
+    QualType self = canonical(s, type_record(s, scope.owner, 0)) & ~kQualMask;
+    if ((canonical(s, param.a) & ~kQualMask) != self) return 0;
+    return param.kind == TypeKind::RValueRef ? u32{kSpecialMove} : u32{kSpecialCopy};
+}
+
 // Whether the condition at `node` is "std::is_constant_evaluated()" or
 // "__builtin_is_constant_evaluated()", in parentheses or after "!" (*negated) or not.
 static bool constant_evaluated_test(Sema* s, u32 node, bool* negated) {
@@ -2829,7 +2851,9 @@ void copy_object(Emit* e, Str to, Str from, QualType type, bool assign, u32 dept
         copy_bytes(e, to, from, plain_layout(s, type), assign);
         return;
     }
-    u32 own = own_special(s, &layout, assign ? kNameOperatorTok + static_cast<u32>(Tok::Equal) : u32{kNameConstructor}, e->moving);
+    // (Not in the body of that one itself, one defaulted outside its class, "X::X(X&&) = default;":
+    // that is member by member.)
+    u32 own = body ? 0 : own_special(s, &layout, assign ? kNameOperatorTok + static_cast<u32>(Tok::Equal) : u32{kNameConstructor}, e->moving);
     if (own != 0) {
         special_call(e, own, layout.inst, to, from);
         return;
@@ -17356,6 +17380,9 @@ static void defaulted_body(Emit* e, u32 special, const u32* params, u32 count) {
         // An assignment: the bases and members assigned in order, then "*this" returned.
         bool moving = e->moving;
         e->moving = canonical_type(s, last_type).kind == TypeKind::RValueRef;
+        // (Member by member: not by a call of this one, when it is the class's own, defaulted
+        // outside the class, "X& X::operator=(X&&) = default;".)
+        e->special_body = true;
         copy_object(e, self, other, cls, true, 1);
         e->moving = moving;
         if (e->why != nullptr) return;
@@ -19607,7 +19634,7 @@ static bool destructor_virtual(Sema* s, const RecordLayout* layout, u32 depth) {
 
 // Defines the special member `kind` of class `type` (whose own declaration, if it is declared
 // "= default", is `decl`), exported.
-static void emit_special(Module* m, QualType type, u32 kind, u32 decl, bool is_virtual, IrStats* stats, bool exported) {
+static void emit_special(Module* m, QualType type, u32 kind, u32 decl, bool is_virtual, IrStats* stats, bool exported, bool strong = false) {
     Sema* s = m->s;
     ++stats->functions;
     u64 name_at = arena_pos(m->scratch);
@@ -19653,8 +19680,10 @@ static void emit_special(Module* m, QualType type, u32 kind, u32 decl, bool is_v
     // (A virtual destructor that overrides only a virtual base's is given "this" at that base's
     // table.)
     u64 shift = destructor && is_virtual && layout != nullptr ? deleter_shift(s, layout) : 0;
-    putf(m->out, "define %s %s @\"%.*s\"(ptr %%this%s%s%s) comdat {\nL0:\n", exported ? "weak_odr dso_local dllexport" : "linkonce_odr dso_local",
-         destructor ? "void" : "ptr", S(name), shift != 0 ? ".in" : "", takes_other ? ", ptr %other" : "", flagged ? ", i32 %is_most_derived" : "");
+    // (`strong`: one defaulted outside its class, "X::X(X&&) = default;", which this object file
+    // alone defines.)
+    putf(m->out, "define %s %s @\"%.*s\"(ptr %%this%s%s%s) %s{\nL0:\n", strong ? "dso_local" : exported ? "weak_odr dso_local dllexport" : "linkonce_odr dso_local",
+         destructor ? "void" : "ptr", S(name), shift != 0 ? ".in" : "", takes_other ? ", ptr %other" : "", flagged ? ", i32 %is_most_derived" : "", strong ? "" : "comdat ");
     if (shift != 0) putf(m->out, "  %%this = getelementptr inbounds i8, ptr %%this.in, i64 -%llu\n", static_cast<unsigned long long>(shift));
     e->slots_at = arena_pos(e->out);
     put(e->out, str_lit("  %this.addr = alloca ptr, align 8\n  store ptr %this, ptr %this.addr, align 8\n"));
@@ -21212,6 +21241,12 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
                 if (d.kind != DeclKind::Function || d.parent == owner || (d.flags & kDeclTemplated)) continue;
                 member_inst = specialized_member_inst(s, decl);
                 if (member_inst == 0) continue;
+            }
+        }
+        if (where == ScopeKind::Class && member_inst == 0 && !(d.flags & (kDeclTemplated | kDeclLocal | kDeclHidden))) {
+            if (u32 kind = defaulted_copy_outside(s, decl); kind != 0) {
+                emit_special(m, type_record(s, p->scopes.data[d.scope].owner, 0), kind, decl, false, stats, false, true);
+                continue;
             }
         }
         if (d.kind != DeclKind::Function || !has_body(s, decl)) continue;

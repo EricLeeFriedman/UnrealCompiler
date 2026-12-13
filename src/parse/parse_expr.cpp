@@ -792,6 +792,19 @@ bool parse_primary(Parser* p) {
             if (n.kind == NameKind::Type || (n.kind == NameKind::ClassTemplate && (at(p, Tok::LParen) || at(p, Tok::LBrace)))) {
                 return parse_functional_cast_tail(p, node_type(p, first));
             }
+            if ((n.flags & kNameIsDestructor) && n.name_tok >= first + 3 && p->toks.data[n.name_tok - 2].kind == Tok::ColonColon && at(p, Tok::LParen)) {
+                // "Base::~Base()" in a member function: "this->Base::~Base()".
+                u32 self = node_new(p, NodeKind::This, first);
+                u32 made = node_wrap(p, NodeKind::Member, first, self);
+                if (made != 0) {
+                    p->nodes.data[made].op = static_cast<u16>(Tok::Arrow);
+                    p->nodes.data[made].extra = first;
+                    p->nodes.data[made].tok = n.name_tok;
+                    p->nodes.data[made].ref = n.decl;
+                }
+                p->node = made;
+                return true;
+            }
             u32 made = node_new(p, NodeKind::Name, n.name_tok);
             if (made != 0) {
                 p->nodes.data[made].ref = n.decl;

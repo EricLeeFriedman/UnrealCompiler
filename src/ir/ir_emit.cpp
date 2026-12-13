@@ -4758,6 +4758,9 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
             }
         }
         bool object = canonical_type(s, var_type).kind == TypeKind::Record;
+        // (An array, "template <typename T> static constexpr TBinarySignature<T> BinaryCompare[] =
+        // {...}" of PCG's grammar selection: made as a variable of a namespace is.)
+        bool array = var_c.kind == TypeKind::Array && !(var_c.flags & kTypeIncomplete);
         if (object) {
             // An object that is all zeros and needs no ending: one with no table of virtual
             // functions and no destructor to run (std::atomic<uint8>, which "ensure" keeps).
@@ -4766,7 +4769,7 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
             if (var_layout == nullptr || (var_layout->flags & (kLayoutPolymorphic | kLayoutVbptr)) || var_layout->vbase_count != 0 || needs_destruction(s, var_type, 0)) {
                 return fail(e, "a variable template's specialization of this type");
             }
-        } else if (var_scalar.kind == kNone || var_scalar.kind == kVoid) {
+        } else if (!array && (var_scalar.kind == kNone || var_scalar.kind == kVoid)) {
             return fail(e, "a variable template's specialization of this type");
         }
         u32 init = p->decls.data[pattern].init;
@@ -4774,8 +4777,8 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
             Value value = {};
             Why why = Why::None;
             NodeKind init_kind = p->nodes.data[init].kind;
-            bool zero = init_kind == NodeKind::Nullptr || (eval_node(s, init, Env{var_inst, pattern}, &value, &why) && value.bits == 0);
-            if (!zero && !object) return fail(e, "a variable template's specialization with an initializer that is not zero");
+            bool zero = !array && (init_kind == NodeKind::Nullptr || (eval_node(s, init, Env{var_inst, pattern}, &value, &why) && value.bits == 0));
+            if (!zero && !object && !array) return fail(e, "a variable template's specialization with an initializer that is not zero");
             if (!zero && !made_at_start(e, pattern, var_inst, var_type)) return fail(e, "a variable template's specialization that is not made when the program starts");
         }
         Str name = mangled(e, pattern, var_inst);

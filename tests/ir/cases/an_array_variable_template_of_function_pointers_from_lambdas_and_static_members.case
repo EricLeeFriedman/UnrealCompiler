@@ -1,0 +1,28 @@
+// "template <typename T> static constexpr TBinarySignature<T> BinaryCompare[] = {[](...) {...},
+// MetadataTraits<T>::Less, ...}" (PCG's grammar selection), called through by index: the
+// specialization is an array defined as a variable of a namespace is.
+template <typename T> struct Traits {
+  static bool Less(const T& a, const T& b) { return a < b; }
+  static bool Greater(const T& a, const T& b) { return a > b; }
+};
+template <typename T> using Sig = bool (*)(const T&, const T&);
+using SigD = bool (*)(const double&, const double&);
+static constexpr SigD Plain[] = {
+  [](const double&, const double&) { return true; },
+  Traits<double>::Less,
+  Traits<double>::Greater,
+};
+template <typename T>
+static constexpr Sig<T> Compare[] = {
+  [](const T&, const T&) { return true; },
+  Traits<T>::Less,
+  [](const T& a, const T& b) { return a == b; },
+  Traits<T>::Greater,
+};
+int run() {
+  double a = 1, b = 2;
+  int r = 0;
+  for (int i = 0; i < 4; ++i) r = r * 2 + (Compare<double>[i](a, b) ? 1 : 0);
+  for (int i = 0; i < 3; ++i) r = r * 2 + (Plain[i](a, b) ? 1 : 0);
+  return r;
+}

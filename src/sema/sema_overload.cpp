@@ -1082,6 +1082,9 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
             Expr element = expr_of_declared(s, arg.type, false);
             if (target_kind == TypeKind::Builtin) {
                 if ((canonical(s, arg.type) & ~kQualMask) == (target & ~kQualMask)) return conv_of(Rank::Exact);
+                // (A pointer makes no number but a bool: "uint64" given {StaticStruct()}.)
+                TypeKind from_kind = canonical_type(s, arg.type).kind;
+                if ((from_kind == TypeKind::Pointer || from_kind == TypeKind::MemberPointer) && type_of(s, target).builtin != Builtin::Bool) return conv_of(Rank::None);
                 // (An object of a class with no conversion function to a number or a pointer
                 // makes none, "bool" given {FName}.)
                 if (canonical_type(s, arg.type).kind == TypeKind::Record) {

@@ -10742,6 +10742,13 @@ void construct_into(Emit* e, QualType type, u32 init, bool direct, Str to) {
                 from = braces.first;
             }
         }
+        // ("T x({a, b})", "m({a, b})": the T the list makes, by its own constructor, is the
+        // one the copy or the move would be made from, [dcl.init]/17.6.1.)
+        if (p->nodes.data[from].kind == NodeKind::InitList && (plain_layout(s, type)->flags & kLayoutUserCtor)) {
+            e->part = part;
+            construct_into(e, type, from, false, to);
+            return;
+        }
         // (A move: each member that is an object by its class's own constructor that moves, if it has one.)
         if (plain_layout(s, type)->vbase_count != 0) {
             // (A class with virtual bases: copied by its special member, from the object.)

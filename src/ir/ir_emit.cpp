@@ -22979,24 +22979,35 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
                          "declare dso_local void @_Init_thread_footer(ptr)\n\n"));
     }
     if (m->global_inits != 0) {
-        // What runs when the program starts, in the order the variables are declared.
-        // (Those of inline and selectany variables, each kept with its variable, first; then
-        // the rest, as clang has them: its own function for each of the first, and one for the
-        // rest after them.)
-        putf(out, "@llvm.global_ctors = appending global [%u x { i32, ptr, ptr }] [", m->global_inits);
-        u32 written = 0;
-        for (u32 pass = 0; pass < 2; ++pass) {
-            for (u32 i = 0; i < m->global_inits; ++i) {
-                Str key = m->global_init_keys.data[i];
-                if ((key.len != 0) != (pass == 0)) continue;
-                putf(out, "%s{ i32, ptr, ptr } { i32 65535, ptr @\"%.*s\", ", written++ != 0 ? ", " : "", S(m->global_init_names.data[i]));
-                if (key.len != 0) {
-                    putf(out, "ptr @\"%.*s\" }", S(key));
-                } else {
-                    put(out, str_lit("ptr null }"));
-                }
+        // What runs when the program starts: those of inline and selectany variables, each kept
+        // with its variable, and then one function that runs the rest in the order the
+        // variables are declared, as clang has them. (LLVM may run entries of the same
+        // priority in any order: GlobalOpt at -O2 works out later ones that it can before
+        // earlier ones that it cannot.)
+        u32 ordered = 0;
+        u32 keyed = 0;
+        for (u32 i = 0; i < m->global_inits; ++i) {
+            if (m->global_init_keys.data[i].len != 0) {
+                ++keyed;
+            } else {
+                ++ordered;
             }
         }
+        if (ordered != 0) {
+            put(out, str_lit("define internal void @\"global.init.ordered\"() {\nL0:\n"));
+            for (u32 i = 0; i < m->global_inits; ++i) {
+                if (m->global_init_keys.data[i].len == 0) putf(out, "  call void @\"%.*s\"()\n", S(m->global_init_names.data[i]));
+            }
+            put(out, str_lit("  ret void\n}\n\n"));
+        }
+        putf(out, "@llvm.global_ctors = appending global [%u x { i32, ptr, ptr }] [", keyed + (ordered != 0 ? 1 : 0));
+        u32 written = 0;
+        for (u32 i = 0; i < m->global_inits; ++i) {
+            Str key = m->global_init_keys.data[i];
+            if (key.len == 0) continue;
+            putf(out, "%s{ i32, ptr, ptr } { i32 65535, ptr @\"%.*s\", ptr @\"%.*s\" }", written++ != 0 ? ", " : "", S(m->global_init_names.data[i]), S(key));
+        }
+        if (ordered != 0) putf(out, "%s{ i32, ptr, ptr } { i32 65535, ptr @\"global.init.ordered\", ptr null }", written != 0 ? ", " : "");
         put(out, str_lit("]\n\n"));
     }
     if (m->thread_init_names.count != 0) {

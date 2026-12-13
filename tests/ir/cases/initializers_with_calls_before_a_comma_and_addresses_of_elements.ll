@@ -166,5 +166,12 @@ L4:
   ret i32 %t15
 }
 
-@llvm.global_ctors = appending global [4 x { i32, ptr, ptr }] [{ i32, ptr, ptr } { i32 65535, ptr @"global.init.2", ptr @"?Chosen@@3HA" }, { i32, ptr, ptr } { i32 65535, ptr @"??__EShared@@3HA@@YAXXZ", ptr @"?Shared@@3HA" }, { i32, ptr, ptr } { i32 65535, ptr @"global.init.0", ptr null }, { i32, ptr, ptr } { i32 65535, ptr @"global.init.1", ptr null }]
+define internal void @"global.init.ordered"() {
+L0:
+  call void @"global.init.0"()
+  call void @"global.init.1"()
+  ret void
+}
+
+@llvm.global_ctors = appending global [3 x { i32, ptr, ptr }] [{ i32, ptr, ptr } { i32 65535, ptr @"global.init.2", ptr @"?Chosen@@3HA" }, { i32, ptr, ptr } { i32 65535, ptr @"??__EShared@@3HA@@YAXXZ", ptr @"?Shared@@3HA" }, { i32, ptr, ptr } { i32 65535, ptr @"global.init.ordered", ptr null }]
 

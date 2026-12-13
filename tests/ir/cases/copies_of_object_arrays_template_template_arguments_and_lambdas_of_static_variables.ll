@@ -379,7 +379,14 @@ L0:
 
 $"??0?$Base@U?$List@PEAH@@PEAHUIt@@@@QEAA@XZ" = comdat any
 
-@llvm.global_ctors = appending global [2 x { i32, ptr, ptr }] [{ i32, ptr, ptr } { i32 65535, ptr @"global.init.0", ptr null }, { i32, ptr, ptr } { i32 65535, ptr @"global.init.1", ptr null }]
+define internal void @"global.init.ordered"() {
+L0:
+  call void @"global.init.0"()
+  call void @"global.init.1"()
+  ret void
+}
+
+@llvm.global_ctors = appending global [1 x { i32, ptr, ptr }] [{ i32, ptr, ptr } { i32 65535, ptr @"global.init.ordered", ptr null }]
 
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 

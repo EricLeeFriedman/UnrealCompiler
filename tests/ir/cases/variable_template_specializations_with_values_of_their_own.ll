@@ -92,7 +92,13 @@ L2:
 
 $"??8V2@@QEBA_NAEBU0@@Z" = comdat any
 
-@llvm.global_ctors = appending global [1 x { i32, ptr, ptr }] [{ i32, ptr, ptr } { i32 65535, ptr @"??__E?$NeutralOne@UV2@@@M@@3UV2@@B@@YAXXZ", ptr null }]
+define internal void @"global.init.ordered"() {
+L0:
+  call void @"??__E?$NeutralOne@UV2@@@M@@3UV2@@B@@YAXXZ"()
+  ret void
+}
+
+@llvm.global_ctors = appending global [1 x { i32, ptr, ptr }] [{ i32, ptr, ptr } { i32 65535, ptr @"global.init.ordered", ptr null }]
 
 $"??$NeutralOne@M@M@@3MB" = comdat any
 

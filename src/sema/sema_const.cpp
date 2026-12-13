@@ -3242,6 +3242,11 @@ static bool local_object_in(Eval* e, QualType type, u32 init, Value* out, u32 de
             // "U p = 1;" or "T t = other;": made of it by a converting constructor.
             if (v.width == 0 && v.object == 0) return fail(e, Why::Call);
             Expr typed_one = value_expr(s, v);
+            if (typed_one.type == 0 && p->nodes.data[init].kind == NodeKind::String && v.object != 0) {
+                // ("constexpr FLazyName Id = TEXT("Src");": the literal is the array it is, an lvalue.)
+                typed_one.type = string_literal_type(s, init);
+                typed_one.category = kLvalue;
+            }
             if (typed_one.type == 0) return fail(e, Why::Call);
             return construct(e, type, &v, &typed_one, 1, out, depth);
         }

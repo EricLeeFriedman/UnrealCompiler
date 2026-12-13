@@ -233,7 +233,19 @@ bool defines(Sema* s, u32 fn, u32 other, u32 inst, QualType* type) {
     const Parser* p = s->p;
     if (other == 0 || other == fn || p->decls.data[other].kind != DeclKind::Function) return false;
     u32 body = p->decls.data[other].init;
-    if (body == 0 || p->nodes.data[body].kind != NodeKind::Body) return false;
+    if (body == 0) {
+        // (Or "= default" written outside the class, "inline X::~X() = default;": the members'
+        // own, the definition the generator makes.)
+        const Decl& od = p->decls.data[other];
+        const Scope& scope = p->scopes.data[od.scope];
+        const DeclSyntax* ox = syntax_or_null(s, other);
+        if (scope.kind != ScopeKind::Class || od.parent == scope.owner || (od.flags & kDeclFriend) || ox == nullptr || !(ox->extra & kSyntaxDefaulted) ||
+            (ox->extra & kSyntaxDeleted)) {
+            return false;
+        }
+        return same_function(s, fn, other, inst, type);
+    }
+    if (p->nodes.data[body].kind != NodeKind::Body) return false;
     return same_function(s, fn, other, inst, type);
 }
 

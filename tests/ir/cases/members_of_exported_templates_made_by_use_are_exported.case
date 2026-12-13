@@ -1,0 +1,12 @@
+template<int K> struct R { int v; };
+template<int K, typename P> struct F { static __declspec(dllexport) R<K>* Create(); };
+template<int K, typename P> R<K>* F<K, P>::Create() { static R<K> x = {K}; return &x; }
+template<typename T> struct D { __declspec(dllexport) int f(); int g(); };
+template<typename T> int D<T>::f() { return 1; }
+template<typename T> int D<T>::g() { return 1; }
+template<class T> struct W { T* p; };
+template<class T> struct TC { static W<T>& GetInstance(); static int Use() { return GetInstance().p ? 1 : 0; } };
+struct FG { int k; };
+template<> __declspec(dllexport) W<FG>& TC<FG>::GetInstance();
+template<> W<FG>& TC<FG>::GetInstance() { static W<FG> Inst; return Inst; }
+int run() { D<int> d; return F<1, int>::Create()->v + d.f() + d.g() + TC<FG>::Use(); }

@@ -18070,6 +18070,27 @@ void emit_global_made(Module* m, u32 var, QualType type, u32 inst) {
         Why element_why = Why::None;
         if (!sema_size_align(s, element, &element_size, &element_align, &element_why)) fail(e, "a variable with no initializer");
         for (u32 i = 0; i < hc.b && e->why == nullptr; ++i) construct_into(e, element, 0, false, offset_address(e, place, i * element_size));
+    } else if (canonical_type(s, held).kind == TypeKind::Array) {
+        // An array of arrays of objects, or a longer array of them, with no initializer
+        // ("static TArray<FPooledGLUniformBuffer> Pools[3][45][2];"): each object made by its
+        // default constructor in a loop, in order, as the elements of one array.
+        u64 count = 1;
+        QualType element = canonical(s, held) & ~kQualMask;
+        for (u32 depth = 0; depth < 16 && canonical_type(s, element).kind == TypeKind::Array; ++depth) {
+            const Type at = canonical_type(s, element);
+            if (at.b == 0 || (at.flags & kTypeIncomplete)) break;
+            count *= at.b;
+            element = canonical(s, at.a) & ~kQualMask;
+        }
+        u64 element_size = 0;
+        u32 element_align = 0;
+        Why element_why = Why::None;
+        if (canonical_type(s, element).kind != TypeKind::Record || !sema_size_align(s, element, &element_size, &element_align, &element_why) || element_size == 0) {
+            fail(e, "a variable with no initializer");
+        } else {
+            ensure_block(e);
+            construct_each(e, element, 0, place, number_text(e, count), element_size);
+        }
     } else {
         fail(e, "a variable with no initializer");
     }

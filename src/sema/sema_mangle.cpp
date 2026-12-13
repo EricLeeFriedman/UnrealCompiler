@@ -1836,6 +1836,11 @@ bool mangle_variable(Mangler* m, u32 var) {
                                                      c.builtin != Builtin::BFloat16 && c.builtin != Builtin::Void && c.builtin != Builtin::NullPtr);
         bool computed = counted && d.init != 0 && p->nodes.data[d.init].kind != NodeKind::ParenInit && p->nodes.data[d.init].kind != NodeKind::InitList &&
                         (d.flags & kDeclTemplated) == 0 && !eval_node(s, d.init, Env{m->inst, 0}, &value, &why);
+        // (Or a vector made by a call, "static const __m128i c_bias_16 = _mm_set1_epi16(...)".)
+        if (c.kind == TypeKind::Vector && d.init != 0 && p->nodes.data[d.init].kind != NodeKind::ParenInit && p->nodes.data[d.init].kind != NodeKind::InitList &&
+            (d.flags & kDeclTemplated) == 0) {
+            computed = true;
+        }
         if (!computed) return false;
     }
     put(m, '?');

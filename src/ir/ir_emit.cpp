@@ -5154,7 +5154,8 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
             // (A const integer of a namespace that is not constexpr and whose initializer is not
             // a constant, "const int32 StaticModuleId = RegisterModule(...)": the variable itself,
             // made when the program starts, below.)
-            bool computed = (sc.kind == kInt || sc.kind == kBool) && d.init != 0 && !has_specifier(s, decl, Kw::constexpr_) && !plain_constant && !plain_address &&
+            // (Or a const vector made by a call, "static const __m128i c_bias_16 = _mm_set1_epi16(...)".)
+            bool computed = (sc.kind == kInt || sc.kind == kBool || (sc.kind == kVector && !plain_vector)) && d.init != 0 && !has_specifier(s, decl, Kw::constexpr_) && !plain_constant && !plain_address &&
                             p->scopes.data[d.scope].kind == ScopeKind::Namespace && !decl_is_dependent(s, decl);
             if (!computed) {
                 if (d.init == 0 || (number && !plain_init && !plain_vector) || (!number && layout == nullptr) ||

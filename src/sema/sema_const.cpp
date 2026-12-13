@@ -5634,6 +5634,25 @@ bool eval_node(Sema* s, u32 node, Env env, Value* out, Why* why) {
     return false;
 }
 
+bool object_arg_converted(Sema* s, const TArg& in, QualType to, TArg* out) {
+    // An object kept in Sema::const_cells, "constexpr auto index = integral_constant<size_t, I>();"
+    // given to a parameter of a number's type: what its conversion function gives.
+    if (in.reserved != kArgObject || in.type == 0 || to == 0 || is_unresolved(s, to)) return false;
+    const TypeKind kind = canonical_type(s, to).kind;
+    if (kind != TypeKind::Builtin && kind != TypeKind::Enum) return false;
+    Eval e = {s, Env{}, Why::None, nullptr, 0};
+    Value object = {};
+    object.object = static_cast<u32>(in.value);
+    object.type = in.type;
+    Value v = {};
+    if (!cast_by_conversion(&e, object, canonical(s, to) & ~kQualMask, &v, 0) || v.object != 0 || own_kind(s, v)) return false;
+    *out = {};
+    out->kind = ArgKind::Value;
+    out->type = v.type != 0 ? v.type : canonical(s, to) & ~kQualMask;
+    out->value = v.width == 64 || v.is_unsigned ? v.bits : static_cast<u64>(value_signed(v));
+    return true;
+}
+
 bool eval_node_converted(Sema* s, u32 node, Env env, Value* out, Why* why) {
     if (!param_or_variable(s->p, s->p->nodes.data[node])) {
         *why = Why::Constant;

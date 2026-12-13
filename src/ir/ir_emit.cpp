@@ -3911,7 +3911,7 @@ bool inline_member_value(Sema* s, u32 decl, u32 inst, u64* bits) {
     }
     Value value = {};
     Why why = Why::None;
-    if (!eval_node(s, init, Env{inst, decl}, &value, &why) || (sc.kind == kPointer && value.bits != 0)) return false;
+    if (!eval_node(s, init, Env{inst, decl}, &value, &why) || (sc.kind == kPointer && (value.bits != 0 || value.object != 0))) return false;
     *bits = constant_bits(value, sc);
     return true;
 }
@@ -4820,7 +4820,7 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
             Value value = {};
             Why why = Why::None;
             NodeKind init_kind = p->nodes.data[init].kind;
-            bool zero = !array && (init_kind == NodeKind::Nullptr || (eval_node(s, init, Env{var_inst, pattern}, &value, &why) && value.bits == 0));
+            bool zero = !array && (init_kind == NodeKind::Nullptr || (eval_node(s, init, Env{var_inst, pattern}, &value, &why) && value.bits == 0 && value.object == 0));
             if (!zero && !made_at_start(e, pattern, var_inst, var_type)) return fail(e, "a variable template's specialization that is not made when the program starts");
         }
         Str name = mangled(e, pattern, var_inst);
@@ -17582,7 +17582,9 @@ void emit_array_variable(Module* m, u32 var, QualType type) {
             ok = listed < c.b && kind != NodeKind::Designator && kind != NodeKind::InitList &&
                  (address.len != 0 || kind == NodeKind::Nullptr || eval_node(s, item, Env{0, var}, &value, &why));
             u64 bits = constant_bits(value, sc);
-            if (ok && sc.kind == kPointer && bits != 0) ok = false;
+            // (An address the evaluator keeps into an object of its own, a string literal's: not
+            // a null pointer.)
+            if (ok && sc.kind == kPointer && (bits != 0 || value.object != 0)) ok = false;
             if (!ok) break;
             if (listed != 0) put(m->out, str_lit(", "));
             if (address.len != 0) {
@@ -20360,7 +20362,7 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
                 Why value_why = Why::None;
                 bool zero = init == 0 ? zero_object(s, type, 0) || scalar_of(s, type).kind != kNone
                                       : p->nodes.data[init].kind == NodeKind::Nullptr ||
-                                            (scalar_of(s, type).kind != kNone && eval_node(s, init, Env{base.inst, child}, &value, &value_why) && value.bits == 0);
+                                            (scalar_of(s, type).kind != kNone && eval_node(s, init, Env{base.inst, child}, &value, &value_why) && value.bits == 0 && value.object == 0);
                 if (!zero) continue;
                 u64 at = arena_pos(m->scratch);
                 if (!sema_mangle(s, child, base.inst, m->scratch)) continue;

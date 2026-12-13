@@ -2268,6 +2268,41 @@ void bind_auto_params(Typer* inner, u32 lambda, const QualType* bound, u64 varia
     for (u32 k = first; k < inner->auto_count; ++k) inner->auto_variants[k] = inner->variant;
 }
 
+// Whether type `given` has the form of `pattern`, a type with "auto" in it (an Unresolved type
+// for the placeholder): alike but for the placeholders, each of which stands for one type, the
+// same everywhere (*found).
+static bool auto_form_matches(Sema* s, QualType pattern, QualType given, QualType* found, u32 depth) {
+    if (depth > 16) return false;
+    QualType cp = canonical(s, pattern);
+    QualType cg = canonical(s, given);
+    const Type pt = type_of(s, cp);
+    const Type gt = type_of(s, cg);
+    if (pt.kind == TypeKind::Unresolved) {
+        if (unresolved_why(s, cp) != Why::Auto || (qt_quals(cp) & ~qt_quals(cg)) != 0) return false;
+        QualType bare = (cg & ~kQualMask) | (qt_quals(cg) & ~qt_quals(cp));
+        if (*found != 0 && *found != bare) return false;
+        *found = bare;
+        return true;
+    }
+    if (!is_unresolved(s, cp)) return cp == cg;
+    if (pt.kind != gt.kind || qt_quals(cp) != qt_quals(cg)) return false;
+    switch (pt.kind) {
+        case TypeKind::Pointer:
+        case TypeKind::LValueRef:
+        case TypeKind::RValueRef: return auto_form_matches(s, pt.a, gt.a, found, depth + 1);
+        case TypeKind::MemberPointer: return canonical(s, pt.b) == canonical(s, gt.b) && auto_form_matches(s, pt.a, gt.a, found, depth + 1);
+        case TypeKind::Function: {
+            if (pt.c != gt.c || (pt.flags & ~kTypeUnresolvedPart) != (gt.flags & ~kTypeUnresolvedPart)) return false;
+            if (!auto_form_matches(s, pt.a, gt.a, found, depth + 1)) return false;
+            for (u32 i = 0; i < pt.c; ++i) {
+                if (!auto_form_matches(s, s->type_lists.data[pt.b + i], s->type_lists.data[gt.b + i], found, depth + 1)) return false;
+            }
+            return true;
+        }
+        default: return false;
+    }
+}
+
 // What parameter `param`, declared "auto", "const auto&", "auto&&" or "auto*", is declared as
 // when it is given `arg`: as a template's parameter of those forms is deduced. 0 if it is
 // written another way, or cannot take that.
@@ -2314,7 +2349,13 @@ QualType auto_param_type(Sema* s, u32 param, const Expr& arg) {
             return 0;
         }
     } else if (!simple_declarator(s, param, &op)) {
-        return 0;
+        // Any other declarator with "auto" in it, "auto* (C::*Make)(int)": the argument's type,
+        // where it has the declared one's form with a type for each "auto" (one type for all).
+        QualType declared = expr_decl_type(s, param, 0);
+        QualType found = 0;
+        QualType given = canonical(s, arg.type) & ~kQualMask;
+        if (declared == 0 || !auto_form_matches(s, declared, given, &found, 0)) return 0;
+        return given | quals;
     }
     QualType given = canonical(s, arg.type);
     const Type c = type_of(s, given);

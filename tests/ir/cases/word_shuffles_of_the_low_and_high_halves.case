@@ -1,0 +1,10 @@
+// __builtin_ia32_pshuflw and __builtin_ia32_pshufhw (_mm_shufflelo_epi16 and _mm_shufflehi_epi16):
+// four 16-bit lanes of one half shuffled by two bits each, the other half kept (ImageCore's
+// BGRA to RGBA conversion).
+typedef short v8hi __attribute__((vector_size(16)));
+int run() {
+    v8hi a = {10, 11, 12, 13, 14, 15, 16, 17};
+    v8hi lo = __builtin_ia32_pshuflw(a, (3 << 6) | (0 << 4) | (1 << 2) | 2);
+    v8hi hi = __builtin_ia32_pshufhw(a, (0 << 6) | (1 << 4) | (3 << 2) | 2);
+    return lo[0] * 1000000 + lo[2] * 10000 + lo[5] * 100 + hi[4] + hi[7] * 3 + hi[1] * 7;
+}

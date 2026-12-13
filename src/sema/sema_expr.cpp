@@ -3788,7 +3788,7 @@ Expr vector_builtin_call(Typer* t, u32 tok, u32 first_arg, u32 depth) {
         {"minps", kSame}, {"maxps", kSame}, {"minpd", kSame}, {"maxpd", kSame},
         {"minss", kSame}, {"maxss", kSame}, {"minsd", kSame}, {"maxsd", kSame},
         {"rsqrtps", kSame}, {"rcpps", kSame}, {"rsqrtss", kSame}, {"rcpss", kSame},
-        {"pshufd", kSame}, {"blendps", kSame}, {"blendpd", kSame}, {"insertps128", kSame}, {"pshufb128", kSame},
+        {"pshufd", kSame}, {"pshuflw", kSame}, {"pshufhw", kSame}, {"blendps", kSame}, {"blendpd", kSame}, {"insertps128", kSame}, {"pshufb128", kSame},
         {"pslldi128", kSame}, {"psrldi128", kSame}, {"psradi128", kSame}, {"psllwi128", kSame}, {"psrlwi128", kSame},
         {"psrawi128", kSame}, {"psllqi128", kSame}, {"psrlqi128", kSame},
         {"movmskps", kInt}, {"movmskpd", kInt}, {"pmovmskb128", kInt},

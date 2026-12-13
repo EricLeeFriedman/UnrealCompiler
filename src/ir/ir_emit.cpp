@@ -7057,6 +7057,27 @@ Val vector_builtin(Emit* e, Str name, QualType type, const u32* args, u32 argc, 
     }
     bool pshufd = ia32 && str_eq(rest, str_lit("pshufd"));
     bool blend = ia32 && (str_eq(rest, str_lit("blendps")) || str_eq(rest, str_lit("blendpd")));
+    // pshuflw and pshufhw: the low (or high) four of eight 16-bit lanes shuffled among themselves
+    // by two bits each, the other four kept.
+    bool low_words = ia32 && str_eq(rest, str_lit("pshuflw"));
+    bool high_words = ia32 && str_eq(rest, str_lit("pshufhw"));
+    if ((low_words || high_words) && argc == 2) {
+        Val a = rvalue(e, args[0]);
+        u64 imm = 0;
+        if (e->why != nullptr) return Val{};
+        if (!immediate(args[1], &imm)) return fail(e, "a shuffle whose immediate is not a constant");
+        if (a.scalar.kind != kVector || a.scalar.lanes != 8 || sc.lanes != 8) return fail(e, "a shuffle of these");
+        ensure_block(e);
+        v.text = temp_name(e);
+        putf(e->out, "  %.*s = shufflevector %s %.*s, %s poison, <8 x i32> <", S(v.text), ty, S(a.text), ty);
+        u32 base = low_words ? 0u : 4u;
+        for (u32 i = 0; i < 8; ++i) {
+            u32 place = i >= base && i < base + 4 ? base + static_cast<u32>((imm >> (2 * (i - base))) & 3) : i;
+            putf(e->out, "%si32 %u", i != 0 ? ", " : "", static_cast<unsigned>(place));
+        }
+        put(e->out, str_lit(">\n"));
+        return v;
+    }
     if ((pshufd && argc == 2) || (blend && argc == 3)) {
         Val a = rvalue(e, args[0]);
         Val b = blend ? rvalue(e, args[1]) : a;

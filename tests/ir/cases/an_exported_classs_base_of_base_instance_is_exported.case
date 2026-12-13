@@ -1,0 +1,24 @@
+// "class DATAFLOWEDITOR_API FDataflowEditorCommandsImpl : public
+// TInteractiveToolCommands<FDataflowEditorCommandsImpl>", which derives from
+// "TCommands<FDataflowEditorCommandsImpl>": the instance an exported class derives from is
+// exported, and so is the one that instance derives from, every member and the virtual table,
+// as clang-cl does, so the modules that import the class link.
+template <class T> struct Commands {
+  virtual ~Commands() {}
+  virtual int Reg() { return 1; }
+  static int Register() { return 10; }
+  int Get() { return 100; }
+};
+template <class T> struct ToolCommands : Commands<T> {
+  int Reg() override { return 2; }
+  int Find() { return 1000; }
+};
+struct __declspec(dllexport) Impl : ToolCommands<Impl> {
+  Impl();
+};
+Impl::Impl() {}
+int run() {
+  Impl i;
+  Commands<Impl>* c = &i;
+  return c->Reg() + Commands<Impl>::Register() + i.Get();
+}

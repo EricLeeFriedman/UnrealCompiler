@@ -1,0 +1,14 @@
+struct It {
+  int n, i;
+  It(int k) : n(k), i(0) {}
+  It(It&&) = default;
+  It(const It&) = delete;
+  It&& begin() { return static_cast<It&&>(*this); }
+  It end() const { It e(-7); e.i = n; return e; }
+  bool operator!=(const int& o) const { return i < o; }
+  operator int() const { return i; }
+  It& operator++() { ++i; return *this; }
+  int operator*() const { return i * 10; }
+};
+It make(int k) { return It(k); }
+int run() { int s = 0; for (int v : make(4)) s += v; return s; }

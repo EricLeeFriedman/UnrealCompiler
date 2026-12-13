@@ -1722,6 +1722,26 @@ Val convert(Emit* e, Val v, QualType to, bool is_explicit) {
 // object's, or for a reference to a base class the base's part of it.
 Val call_given(Emit* e, u32 node, u32 fn, u32 inst, QualType type, const Val* operands, u32 count, Str into);
 
+// A value given for an argument (a range-based for's "it != end"), of a class, for a parameter
+// of a type that is not a class: what the class's conversion function to it returns
+// ("operator int32()" for "operator!=(const int&)"). Any other is as it is.
+Val given_converted(Emit* e, Val given, QualType to) {
+    Sema* s = e->s;
+    QualType from = given.type != 0 ? canonical(s, given.type) & ~kQualMask : 0;
+    QualType wanted = canonical(s, to) & ~kQualMask;
+    if (from == 0 || canonical_type(s, from).kind != TypeKind::Record || canonical_type(s, wanted).kind == TypeKind::Record || !given.is_lvalue) return given;
+    u32 converter_inst = 0;
+    u32 converter = class_conversion_to(s, from, wanted, &converter_inst, false);
+    QualType returned = converter != 0 ? conversion_target(s, converter, converter_inst) : 0;
+    if (returned == 0) {
+        fail(e, "a value of a class given where one of another type is taken");
+        return given;
+    }
+    Val made = call_given(e, 0, converter, converter_inst, returned, &given, 1, Str{});
+    if (e->why != nullptr || is_reference(s, returned)) return made;
+    return convert(e, made.is_lvalue ? load(e, made) : made, wanted, false);
+}
+
 Str reference_to(Emit* e, Val object, QualType referred) {
     Sema* s = e->s;
     if (e->why != nullptr) return Str{};
@@ -2745,7 +2765,8 @@ void call_special(Emit* e, QualType type, u32 kind, Str to, Str from, bool part)
     Str ignored = temp_name(e);
     putf(e->out, "  %.*s = call ptr @\"%.*s\"(ptr %.*s", S(ignored), S(name), S(to));
     if (kind != kSpecialDefault) putf(e->out, ", ptr %.*s", S(from));
-    if (!assign) putf(e->out, ", i32 %d", part ? 0 : 1);
+    // (Only a constructor of a class with virtual bases is told whether the object is whole.)
+    if (!assign && layout.vbase_count != 0) putf(e->out, ", i32 %d", part ? 0 : 1);
     put(e->out, str_lit(")\n"));
 }
 
@@ -7293,6 +7314,8 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
             } else if (is_reference(s, param)) {
                 Val referred = with_address(e, given_here != nullptr ? given_here[at] : expr(e, arg));
                 if (e->why != nullptr) return Val{};
+                if (given_here != nullptr) referred = given_converted(e, referred, canonical_type(s, param).a);
+                if (e->why != nullptr) return Val{};
                 if (!referred.is_lvalue) {
                     // A reference to a value that is not an object yet: the value is put in a
                     // temporary, as the referred type, and that is what is referred to.
@@ -7313,7 +7336,9 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
                 referred.scalar = Scalar{kPointer, 64, false};
                 args[argc] = referred;
             } else if (pass.how == kPassScalar) {
-                Val value = given_here == nullptr ? rvalue_for(e, arg, param & ~kQualMask) : given_here[at].is_lvalue ? load(e, given_here[at]) : given_here[at];
+                Val value = given_here == nullptr ? rvalue_for(e, arg, param & ~kQualMask) : given_converted(e, given_here[at], param);
+                if (e->why != nullptr) return Val{};
+                if (given_here != nullptr && value.is_lvalue) value = load(e, value);
                 args[argc] = convert(e, value, param & ~kQualMask, false);
             } else {
                 // An object: a copy of it, which is the callee's own.

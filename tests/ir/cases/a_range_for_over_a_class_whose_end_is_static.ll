@@ -12,9 +12,9 @@ L0:
   %t0 = call ptr @"??0It@@QEAA@H@Z"(ptr %m0, i32 4)
   %t1 = sext i32 0 to i64
   %t2 = call ptr @"?begin@It@@QEAAAEAU1@_K@Z"(ptr %m0, i64 %t1)
-  %t3 = call ptr @"??0It@@QEAA@AEBU0@@Z"(ptr %m1, ptr %t2, i32 1)
+  %t3 = call ptr @"??0It@@QEAA@AEBU0@@Z"(ptr %m1, ptr %t2)
   %t4 = call ptr @"?end@It@@SAAEBU1@XZ"()
-  %t5 = call ptr @"??0It@@QEAA@AEBU0@@Z"(ptr %m2, ptr %t4, i32 1)
+  %t5 = call ptr @"??0It@@QEAA@AEBU0@@Z"(ptr %m2, ptr %t4)
   br label %L1
 L1:
   %t6 = call zeroext i1 @"??9It@@QEBA_NAEBU0@@Z"(ptr %m1, ptr %m2)

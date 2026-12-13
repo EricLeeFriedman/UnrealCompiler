@@ -24,7 +24,7 @@ L0:
   store i32 0, ptr %v36, align 4
   call void @"?make@@YA?AUIt@@XZ"(ptr sret([8 x i8]) align 4 %m0)
   %t0 = call ptr @"?begin@It@@QEAA$$QEAU1@XZ"(ptr %m0)
-  %t1 = call ptr @"??0It@@QEAA@$$QEAU0@@Z"(ptr %m1, ptr %t0, i32 1)
+  %t1 = call ptr @"??0It@@QEAA@$$QEAU0@@Z"(ptr %m1, ptr %t0)
   call void @"?end@It@@QEBA?AU1@XZ"(ptr %m0, ptr sret([8 x i8]) align 4 %m2)
   br label %L1
 L1:

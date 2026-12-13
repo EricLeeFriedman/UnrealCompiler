@@ -1,0 +1,26 @@
+// "for (const FString& Filename : GConfig->GetFilenames())": the array returned by value is
+// bound to the loop's hidden range reference, so it is destroyed after the loop, not before it.
+int live = 0;
+struct Str { int n; const wchar_t* d; };
+struct Arr {
+  Str* p; int n;
+  Arr(Str* q, int k) : p(q), n(k) { ++live; }
+  ~Arr() { --live; }
+  Str* begin() const { return p; }
+  Str* end() const { return p + n; }
+};
+Str store[2] = { {1, L"a"}, {1, L"b"} };
+struct Cfg { Arr Get() { return Arr(store, 2); } };
+Cfg cfg;
+Cfg* G = &cfg;
+int loop() {
+  int ok = 0;
+  for (const Str& s : G->Get()) { ok += (live == 1) + (s.d != nullptr) * 10; }
+  return ok + (live == 0) * 100;
+}
+int early() {
+  for (const Str& s : G->Get()) { if (s.d != nullptr) return live; }
+  return -1;
+}
+int after() { for (const Str& s : G->Get()) { (void)s; break; } return live; }
+int run() { return loop() * 100 + early() * 10 + after() + live * 1000; }

@@ -14585,6 +14585,20 @@ void range_for_statement(Emit* e, u32 node) {
         over.is_lvalue = true;
     } else {
         over = expr(e, rf.range);
+        // A temporary the range is, "for (const FString& Filename : GConfig->GetFilenames())",
+        // lasts as long as the loop: "auto&& __range" is bound to it. It is ended with the
+        // iterators, after them, when the statement is left.
+        for (u32 i = e->temp_count; i-- > 0 && e->why == nullptr;) {
+            if (e->temp_flag[i].len != 0 || !str_eq(e->temp_at[i], over.text)) continue;
+            push_clean(e, e->temp_at[i], e->temp_type[i]);
+            for (u32 j = i + 1; j < e->temp_count; ++j) {
+                e->temp_at[j - 1] = e->temp_at[j];
+                e->temp_flag[j - 1] = e->temp_flag[j];
+                e->temp_type[j - 1] = e->temp_type[j];
+            }
+            --e->temp_count;
+            break;
+        }
     }
     if (e->why != nullptr) return;
     if (!over.is_lvalue) {

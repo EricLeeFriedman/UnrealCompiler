@@ -2771,12 +2771,14 @@ bool init_fields(Eval* e, QualType record, u32 body, u32 depth) {
         QualType type = decl_type(s, field, layout->inst);
         if (type == 0 || is_unresolved(s, type)) return fail(e, Why::Call);
         TypeKind kind = canonical_type(s, type).kind;
-        if ((kind == TypeKind::Vector || kind == TypeKind::Record) && init != 0) {
+        if (init != 0 ? kind == TypeKind::Vector || kind == TypeKind::Record : kind == TypeKind::Record && !(layout->flags & kLayoutUnion)) {
             // A vector or an object given one of its type: "XY(InXY)". Its slots, copied.
-            const Node in = p->nodes.data[init];
+            // (An object given nothing is made by its default constructor: "_Atomic_padded<T>
+            // _Storage;" of a std::atomic<T> made by "_Base()".)
+            const Node in = init != 0 ? p->nodes.data[init] : Node{};
             bool listed = in.kind == NodeKind::MemInit || in.kind == NodeKind::InitList || in.kind == NodeKind::ParenInit;
-            if (listed && in.first == 0) return fail(e, Why::Call);
-            u32 value_node = listed && in.first == in.last ? in.first : init;
+            // ("m()" and "m{}" value-initialize it: by its constructor, or as an aggregate.)
+            u32 value_node = listed && in.first != 0 && in.first == in.last ? in.first : init;
             Eval in_class = *e;
             if (mi == 0) {
                 in_class.env = Env{layout->inst, field};
@@ -2786,7 +2788,7 @@ bool init_fields(Eval* e, QualType record, u32 body, u32 depth) {
             // (Arguments that are not one object of its type initialize it as an aggregate, or
             // by its constructor: "_Storage{_Value}" of an _Atomic_padded<bool>, "Element(Value)"
             // of a std::atomic<T>.)
-            bool whole = !listed;
+            bool whole = !listed && init != 0;
             if (value_node != init) {
                 QualType one = expression_type(&in_class, value_node, depth + 1);
                 whole = one != 0 && !is_unresolved(s, one) && (canonical(s, one) & ~kQualMask) == (canonical(s, type) & ~kQualMask);

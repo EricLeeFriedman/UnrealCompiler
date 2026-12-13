@@ -1807,6 +1807,10 @@ bool variable_is_extern(Sema* s, u32 var) {
         for (u32 tok = sx->spec_first; tok < sx->spec_end; ++tok) {
             Tok kind = tok_at(s, tok).kind;
             if (kind == Tok::Less) break;
+            if (kind == Tok::LBrace) {
+                tok = skip_group(s, tok, sx->spec_end) - 1;  // (a class body's: its members')
+                continue;
+            }
             if (kind == Tok::LParen) {
                 // An attribute's or a __declspec's parentheses.
                 u32 depth = 0;

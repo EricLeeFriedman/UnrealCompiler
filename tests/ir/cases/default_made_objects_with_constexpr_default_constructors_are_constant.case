@@ -1,0 +1,43 @@
+// Objects with no initializer, or "()", whose default constructors are constexpr: constant
+// (zeros, or their members' default initializers), not made when the program starts, where
+// another file's start-up code could have changed them first.
+template <class T> struct Padded { T Value; };
+template <class T> struct Storage {
+  Storage() = default;
+  constexpr Storage(T v) : Store{v} {}
+  Padded<T> Store;
+};
+template <class T> struct Base : Storage<T> { using Storage<T>::Storage; };
+template <class T> struct Atomic : Base<T> {
+  using B = Base<T>;
+  template <class U = T, int = 0> constexpr Atomic() noexcept : B() {}
+  constexpr Atomic(T v) : B(v) {}
+};
+template <class T> struct Wrapped {
+  Wrapped() = default;
+  Atomic<T> Element;
+};
+struct Holder { constexpr Holder() : Inner() {} Storage<int> Inner; int Count = 3; };
+struct Chaos { struct State; Atomic<State*> Current; } GChaos;
+
+int SetEarly();
+int Early = SetEarly();  // runs when the program starts, before the objects below
+
+Atomic<unsigned> Counter;
+Wrapped<long long> Max;
+Holder Held;
+static Padded<int> Plain = Padded<int>();
+
+int SetEarly() {
+  Counter.Store.Value = 5;
+  Max.Element.Store.Value = 7;
+  Held.Count += 10;
+  GChaos.Current.Store.Value = reinterpret_cast<Chaos::State*>(&Early);
+  return 1;
+}
+
+int run() {
+  int got = static_cast<int>(Counter.Store.Value) + static_cast<int>(Max.Element.Store.Value) * 10 + Held.Count * 100 + Held.Inner.Store.Value +
+            (GChaos.Current.Store.Value != nullptr ? 10000 : 0) + Plain.Value;
+  return got == 5 + 70 + 1300 + 10000 ? 0 : 1;
+}

@@ -3335,6 +3335,28 @@ static bool declared_extern(Sema* s, u32 spec) {
     return false;
 }
 
+u32 sema_instantiated_member(Sema* s, u32 decl, u32* inst) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    *inst = 0;
+    if (d.kind != DeclKind::Function || !(d.reserved & kFunctionInstantiation) || declared_extern(s, decl)) return 0;
+    u32 cls_inst = specialized_member_inst(s, decl);
+    u32 owner = p->scopes.data[d.scope].owner;
+    if (cls_inst == 0 || owner == 0) return 0;
+    QualType type = decl_type(s, decl, cls_inst);
+    if (type == 0 || is_unresolved(s, type)) return 0;
+    const u32* latest = p->names.find((u64{d.scope} << 32) | d.name);
+    for (u32 x = latest != nullptr ? *latest : 0, steps = 0; x != 0 && steps < 256; x = p->decls.data[x].prev_named, ++steps) {
+        const Decl& o = p->decls.data[x];
+        if (x == decl || o.kind != DeclKind::Function || o.scope != d.scope || o.parent != owner || (o.flags & (kDeclTemplated | kDeclSpecialization))) continue;
+        QualType member = decl_type(s, x, cls_inst);
+        if (member == 0 || is_unresolved(s, member) || canonical(s, member) != canonical(s, type)) continue;
+        *inst = cls_inst;
+        return x;
+    }
+    return 0;
+}
+
 u32 sema_instantiated_here(Sema* s, u32 inst) {
     const Parser* p = s->p;
     if (inst == 0) return 0;

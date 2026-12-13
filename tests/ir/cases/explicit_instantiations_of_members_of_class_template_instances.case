@@ -1,0 +1,13 @@
+template <class T> struct Var {
+  T v;
+  __declspec(dllexport) Var(const char* name, const T& d);
+  T get() const;
+  T other() const { return v; }
+};
+template <class T> Var<T>::Var(const char* name, const T& d) : v(d + (name ? 1 : 0)) {}
+template <class T> T Var<T>::get() const { return v * 2; }
+template __declspec(dllexport) Var<int>::Var(const char*, const int&);
+template float Var<float>::get() const;
+template int Var<int>::other() const;
+extern template long Var<long>::get() const;
+int run() { Var<int> a("x", 4); return a.get(); }

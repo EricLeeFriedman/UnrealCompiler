@@ -21079,6 +21079,23 @@ static void emit_explicit_instantiations(Module* m, IrStats* stats) {
         instantiate_members(m, layout, 0);
         if (class_is_exported(s, here.decl) || class_is_exported(s, layout->decl)) export_class_specials(m, layout_type(s, layout), stats, 0);
     }
+    // A member function of a class template's instance, "template X<int>::X(const int&);".
+    for (u32 x = m->pch_object ? 1 : m->prefix_decls; x < (m->pch_object ? m->prefix_decls : p->decls.count); ++x) {
+        const Decl& d = p->decls.data[x];
+        if (x == 0 || d.kind != DeclKind::Function || !(d.reserved & kFunctionInstantiation)) continue;
+        u32 inst = 0;
+        u32 member = sema_instantiated_member(s, x, &inst);
+        u32 definition = member != 0 ? definition_of(s, member, inst) : 0;
+        if (definition == 0 || !has_body(s, definition)) continue;
+        u64 name_at = arena_pos(m->scratch);
+        if (!sema_mangle(s, member, inst, m->scratch)) continue;
+        Str name = Str{reinterpret_cast<const char*>(m->scratch->base) + name_at, arena_pos(m->scratch) - name_at};
+        bool exported = sema_declspec(s, member, str_lit("dllexport")) || class_is_exported(s, x);
+        m->instantiated_names.put(hash_str(name), exported ? 2 : 1);
+        bool added = false;
+        m->is_wanted.find_or_add((u64{inst} << 32) | definition, 1, &added);
+        if (added) m->wanted.push(Entity{definition, inst});
+    }
 }
 
 // The special members every exported class defined in the translation unit exports.

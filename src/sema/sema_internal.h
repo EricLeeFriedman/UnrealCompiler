@@ -431,6 +431,10 @@ bool sema_exported_base(Sema* s, u32 inst);
 // `inst` in this translation unit (not one declared extern), or 0. Its members are each defined
 // here, and kept though nothing uses them.
 u32 sema_instantiated_here(Sema* s, u32 inst);
+// For an explicit instantiation of a member function of a class template's instance, "template
+// X<int>::X(const int&);" (a Function with kFunctionInstantiation): the member, with the
+// instance in *inst; else 0.
+u32 sema_instantiated_member(Sema* s, u32 decl, u32* inst);
 // The definition outside its class template of static data member `var`, written for every
 // instance ("template <class T> X C<T>::v;"), or 0.
 u32 sema_template_member_definition(Sema* s, u32 var);

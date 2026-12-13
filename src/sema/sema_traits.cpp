@@ -306,6 +306,7 @@ u32 compute_facts(Sema* s, u32 def, u32 inst, u32 depth) {
     }
     if (bases_with_fields > 1) facts |= kClassNotStandardLayout;
     bool own_fields = false;
+    bool own_default = false;
     Entity self = {def, inst};
     for (u32 c = d.first_child; c != 0; c = p->decls.data[c].next) {
         const Decl member = p->decls.data[c];
@@ -378,6 +379,7 @@ u32 compute_facts(Sema* s, u32 def, u32 inst, u32 depth) {
             if (is_ctor && required == 0) {
                 facts |= kClassDefaultCtor;
                 if (provided) facts |= kClassNonTrivialDefault;
+                if (provided) own_default = true;
                 if (extra & kSyntaxDeleted) facts |= kClassDeletedDefault;
             }
             if (ft.c >= 1 && required <= 1) {
@@ -409,6 +411,9 @@ u32 compute_facts(Sema* s, u32 def, u32 inst, u32 depth) {
             facts |= kClassUserCtor;
         }
     }
+    // A default constructor of its own that it provides is not deleted by a base's or member's
+    // (std::vector's, whose _Compressed_pair has none).
+    if (own_default) facts &= ~kClassDeletedDefault;
     // Virtual functions that are not written with "virtual": they override a base's.
     if (!(facts & kClassPolymorphic)) {
         Why layout_why = Why::None;
@@ -1158,6 +1163,8 @@ static Answer chosen_constructor(Sema* s, const OverloadResult& r, bool outside)
 
 // Whether a class (t0, its element `element` if an array) is value-initialized, "T()", for the
 // constructible traits (`trait` which of them).
+static Answer implicit_default_nothrow(Sema* s, u32 decl, u32 inst, u32 depth);
+
 static Answer class_value_init(Sema* s, QualType t0, const Type& element, Trait trait, Why* why, bool outside) {
     Answer result = Answer::Unknown;
     u32 facts = 0;
@@ -1197,6 +1204,12 @@ static Answer class_value_init(Sema* s, QualType t0, const Type& element, Trait 
         // it is declared noexcept ("constexpr allocator() noexcept {}").
         if (!(facts & (kClassUserCtor | kClassDefaultCtor | kClassDeletedDefault | kClassReferenceOrConst | kClassNonTrivialDefault | kClassNonTrivialDtor))) {
             result = Answer::Yes;
+        } else if (!(facts & (kClassUserCtor | kClassDefaultCtor | kClassReferenceOrConst))) {
+            // The implicit one that is not trivial: where each base and member is made without
+            // throwing (std::array<std::vector<int>, 4>), and the class can be made at all.
+            Answer quiet = implicit_default_nothrow(s, element.a, element.d, 0);
+            if (quiet == Answer::No) result = Answer::No;
+            if (quiet == Answer::Yes) result = (facts & kClassDeletedDefault) ? class_value_init(s, t0, element, Trait::IsConstructible, why, outside) : Answer::Yes;
         } else if (facts & kClassDefaultCtor) {
             OverloadResult r = constructors_for(s, t0 & ~kQualMask, nullptr, 0, false, false, true);
             Answer made = chosen_constructor(s, r, outside);
@@ -1252,6 +1265,59 @@ static Answer implicit_move_nothrow(Sema* s, u32 decl, u32 inst, u32 depth) {
             Value v = {};
             Why inner = Why::None;
             if (!trait_value(s, Trait::IsNothrowConstructible, operands, 2, &v, &inner)) {
+                result = Answer::Unknown;
+            } else if (v.bits == 0) {
+                return Answer::No;
+            }
+            if (i < base_count) break;
+        }
+    }
+    return result;
+}
+
+// Whether the default constructor a class is given (it declares no constructor) throws nothing:
+// where each base and member is made without throwing, and each default member initializer is
+// a constant.
+static Answer implicit_default_nothrow(Sema* s, u32 decl, u32 inst, u32 depth) {
+    const Parser* p = s->p;
+    u32 def = 0;
+    u32 env = 0;
+    Why why = Why::None;
+    if (depth > 16 || !class_pattern(s, decl, inst, &def, &env, &why)) return Answer::Unknown;
+    const BaseSpec* bases = nullptr;
+    u32 base_count = 0;
+    if (!class_bases(s, def, env, &bases, &base_count, &why)) return Answer::Unknown;
+    Answer result = Answer::Yes;
+    for (u32 i = 0; i <= base_count; ++i) {
+        // The bases, then the fields.
+        u32 c = i < base_count ? 0 : p->decls.data[def].first_child;
+        for (bool first = true; first || c != 0; first = false) {
+            QualType type = 0;
+            u32 init = 0;
+            if (i < base_count) {
+                type = type_record(s, bases[i].decl, bases[i].inst);
+            } else {
+                while (c != 0 && p->decls.data[c].kind != DeclKind::Field) c = p->decls.data[c].next;
+                if (c == 0) break;
+                type = decl_type(s, c, env);
+                init = p->decls.data[c].init;
+                c = p->decls.data[c].next;
+            }
+            if (type == 0 || is_unresolved(s, type)) return Answer::Unknown;
+            Type t = canonical_type(s, type);
+            if (init != 0) {
+                // (A number or a pointer from a constant throws nothing.)
+                Value known = {};
+                Why known_why = Why::None;
+                if (t.kind == TypeKind::Record || t.kind == TypeKind::Array || !eval_node(s, init, Env{env, def}, &known, &known_why)) result = Answer::Unknown;
+                continue;
+            }
+            while (t.kind == TypeKind::Array) t = canonical_type(s, t.a);
+            if (t.kind != TypeKind::Record) continue;
+            QualType whole = type_record(s, t.a, t.d);
+            Value v = {};
+            Why inner = Why::None;
+            if (!trait_value(s, Trait::IsNothrowConstructible, &whole, 1, &v, &inner)) {
                 result = Answer::Unknown;
             } else if (v.bits == 0) {
                 return Answer::No;
@@ -1459,7 +1525,8 @@ bool trait_value(Sema* s, Trait trait, const QualType* types, u32 count, Value* 
                 } else if (element.kind != TypeKind::Record) {
                     result = Answer::Yes;
                 } else {
-                    result = class_value_init(s, t0, element, trait, why, true);
+                    // (Of an array, its element's: std::vector<int>[4].)
+                    result = class_value_init(s, c0.kind == TypeKind::Array ? type_record(s, element.a, element.d) : t0, element, trait, why, true);
                 }
                 break;
             }
@@ -1568,6 +1635,40 @@ bool trait_value(Sema* s, Trait trait, const QualType* types, u32 count, Value* 
                         }
                         if (quiet) {
                             result = Answer::Yes;
+                            break;
+                        }
+                        // Otherwise each member made from its value, or from nothing past the
+                        // last value, without throwing ("struct E { std::wstring a, b; }" from
+                        // two const wchar_t*: no). (A member with a default member initializer
+                        // or of a class's reference past the values is not followed.)
+                        u32 facts = 0;
+                        Answer each_all = class_facts(s, c0.a, c0.d, &facts, why, 0) && !(facts & (kClassUnknown | kClassThrowingDtor)) ? Answer::Yes : Answer::Unknown;
+                        for (u32 i = 0; i < layout->field_count && each_all != Answer::No; ++i) {
+                            u32 field = s->field_decls.data[layout->first_field + i];
+                            QualType member = decl_type(s, field, layout->inst);
+                            if (member == 0 || is_unresolved(s, member) || (i + 1 >= count && s->p->decls.data[field].init != 0)) {
+                                each_all = Answer::Unknown;
+                                continue;
+                            }
+                            const Type mt = canonical_type(s, member);
+                            const Type given = i + 1 < count ? canonical_type(s, types[i + 1]) : Type{};
+                            const Type given_plain = given.kind == TypeKind::LValueRef || given.kind == TypeKind::RValueRef ? canonical_type(s, given.a) : given;
+                            if (is_scalar_type(mt) && (i + 1 >= count || given_plain.kind != TypeKind::Record)) continue;
+                            if (mt.kind != TypeKind::Record && mt.kind != TypeKind::Array) {
+                                each_all = Answer::Unknown;
+                                continue;
+                            }
+                            QualType operands[2] = {member, i + 1 < count ? types[i + 1] : 0};
+                            Value v = {};
+                            Why inner = Why::None;
+                            if (!trait_value(s, Trait::IsNothrowConstructible, operands, i + 1 < count ? 2 : 1, &v, &inner)) {
+                                each_all = Answer::Unknown;
+                            } else if (v.bits == 0) {
+                                each_all = Answer::No;
+                            }
+                        }
+                        if (each_all != Answer::Unknown) {
+                            result = each_all;
                             break;
                         }
                     }

@@ -5854,7 +5854,6 @@ Expr assign_expr(Typer* t, const Node& n, u32 depth) {
                         if (r.kind == Overload::Chosen && (r.worst == 1 || declares) && !(s->p->decls.data[r.decl].flags & kDeclTemplated)) {
                             note = (u64{r.inst} << 32) | r.decl;
                         } else if (r.kind == Overload::Chosen && !(s->p->decls.data[r.decl].flags & kDeclTemplated) && r.decl != 0 &&
-                                   (canonical_type(s, operands[1].type).kind == TypeKind::Record || canonical_type(s, operands[1].type).kind == TypeKind::Closure) &&
                                    (canonical(s, operands[1].type) & ~kQualMask) != self) {
                             // (Or one the class declares, given an object of another class that is
                             // not derived from it, where the class declares no constructor: the
@@ -5869,7 +5868,9 @@ Expr assign_expr(Typer* t, const Node& n, u32 depth) {
                             u32 env = 0;
                             Why why = Why::None;
                             // (A lambda's closure is derived from no class: "Visibility = [] { ... }" by
-                            // operator=(TFunction<bool()>).)
+                            // operator=(TFunction<bool()>). Nor is a pointer or a number:
+                            // "CachedDisplayName = *String" by RigVM's operator=(const FName&), FName
+                            // made from the TCHAR pointer.)
                             bool related = rc.kind == TypeKind::Record && (!is_base_of(s, Entity{sc.a, sc.d}, Entity{rc.a, rc.d}, &derived, &base_why, 0) || derived);
                             bool constructs = !class_pattern(s, sc.a, sc.d, &def, &env, &why) || declares_constructor(s, def);
                             if (constructs && class_pattern(s, sc.a, sc.d, &def, &env, &why)) {

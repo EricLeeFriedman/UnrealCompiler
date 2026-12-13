@@ -1,0 +1,17 @@
+template <class T> T&& declval_();
+struct Buf { Buf MakeOwned() const { return *this; } int n = 1; };
+struct Obj { void MakeOwned() {} int k = 2; };
+struct Comp { Comp(Buf b) : n(b.n) {} int n; };
+struct Att {
+  int which;
+  template <class B, decltype(Comp(declval_<B>().MakeOwned()))* = nullptr>
+  explicit Att(B&& b) : which(1) {}
+  explicit Att(const Obj& o) : which(2) {}
+};
+template <class T, class = void> struct CanComp { static constexpr bool value = false; };
+template <class T> struct CanComp<T, decltype(void(Comp(declval_<T>().MakeOwned())))> { static constexpr bool value = true; };
+int run() {
+  Obj o;
+  Buf b;
+  return Att(o).which * 100 + Att(b).which * 10 + (CanComp<Obj&>::value ? 4 : 0) + (CanComp<Buf&>::value ? 8 : 0);
+}

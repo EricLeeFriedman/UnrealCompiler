@@ -1,0 +1,19 @@
+// A function parameter pack of a class template's specializations, "TComponentPtr<const
+// ComponentTypes>... ReadKeys", given objects of classes derived from them, TRead<T>s
+// (MovieScene's overlapping entity tracker): each element deduced from the base.
+template <typename T> struct Ptr { T* P; int Tag; };
+template <typename T> struct TRead : Ptr<const T> {};
+template <typename K> struct Tracker {
+  int n;
+  template <typename... Cs> void Visit(int a, Ptr<const Cs>... keys) { n += a + static_cast<int>(sizeof...(Cs)) * 10 + (keys.Tag + ... + 0) * 100; }
+};
+template <typename K, typename... Cs> int Go(Tracker<K>& t, TRead<Cs>... r) { t.Visit(1, r...); return t.n; }
+template <typename... Cs> int V(int a, const Ptr<const Cs>&... keys) { return a + static_cast<int>(sizeof...(Cs)) + (keys.Tag + ... + 0); }
+int run() {
+  Tracker<int> t = {0};
+  TRead<int> a = {};
+  a.Tag = 3;
+  TRead<float> b = {};
+  b.Tag = 4;
+  return Go(t, a, b) + V(2, a, b) * 1000;
+}

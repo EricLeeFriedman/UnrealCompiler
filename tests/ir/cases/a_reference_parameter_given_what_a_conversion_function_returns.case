@@ -1,0 +1,20 @@
+template <class T> struct Ptr {
+  T* p; int copies;
+  Ptr() : p(nullptr), copies(0) {}
+  Ptr(T* q) : p(q), copies(0) {}
+  Ptr(const Ptr& o) : p(o.p), copies(o.copies + 1) {}
+  template <class U> Ptr(const Ptr<U>& o) : p(o.p), copies(o.copies + 10) {}
+  Ptr& operator=(const Ptr& o) { p = o.p; copies = o.copies + 100; return *this; }
+};
+struct Endpoint { int id; };
+struct Builder {
+  int id;
+  operator Ptr<Endpoint>() const { static Endpoint e{0}; e.id = id; return Ptr<Endpoint>(&e); }
+};
+int Take(const Ptr<Endpoint>& p) { return p.p->id * 10 + p.copies; }
+int run() {
+  Ptr<Endpoint> held;
+  held = Builder{7};
+  int a = Take(Builder{4});
+  return a * 1000 + held.p->id * 10 + held.copies / 100;
+}

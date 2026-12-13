@@ -1,0 +1,14 @@
+struct G { int a, b; };
+struct Moved { int v; Moved() : v(0) {} Moved(const Moved& o) : v(o.v) {} Moved(Moved&& o) : v(o.v + 1) { o.v = -1; } Moved& operator=(const Moved& o) { v = o.v * 10; return *this; } Moved& operator=(Moved&& o) { v = o.v + 100; o.v = -1; return *this; } };
+struct R {
+  void* p; G g; int n; Moved m;
+  R() : p(nullptr), g{1, 2}, n(5) {}
+  void Reset() { operator=(R()); }
+  void Take(const R& o) { operator=(o); }
+};
+int run() {
+  R r; r.n = 9; r.m.v = 4; r.Reset();
+  int after_reset = r.n * 1000 + r.m.v;  // 5000 + 100
+  R q; q.n = 7; q.m.v = 3; r.Take(q);
+  return after_reset + r.n * 10 + r.m.v; // 5100 + 70 + 30
+}

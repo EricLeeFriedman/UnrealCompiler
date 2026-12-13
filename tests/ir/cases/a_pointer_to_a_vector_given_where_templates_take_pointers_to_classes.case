@@ -1,0 +1,18 @@
+typedef float m128 __attribute__((__vector_size__(16), __aligned__(16)));
+template <typename T> struct Quat { T x, y, z, w; };
+template <typename T> struct Vec4 { T x, y, z, w; };
+inline m128 Load(const float* p) { m128 r; r[0] = p[0]; r[1] = p[1]; r[2] = p[2]; r[3] = p[3]; return r; }
+template <typename T> m128 Load(const Quat<T>* p) { return Load(&p->x); }
+template <typename T> m128 Load(const Vec4<T>* p) { return Load(&p->x); }
+inline m128 Load(const m128* p) { return *p; }
+int run() {
+  float f[8] = {1, 2, 3, 4, 5, 6, 7, 8};
+  m128 regs[2];
+  regs[0] = Load(f);
+  regs[1] = Load(f + 4);
+  m128* r = regs;
+  m128 v = Load(&r[1]);
+  Quat<float> q = {9, 10, 11, 12};
+  m128 w = Load(&q);
+  return static_cast<int>(v[0] + w[3]);
+}

@@ -1,0 +1,24 @@
+// "return (GeneratingBP->GeneratedClass != NULL) ? GeneratingBP->GeneratedClass : this;"
+// (BlueprintGeneratedClass.cpp): a TObjectPtr<UClass> and a pointer to a class derived from
+// UClass. The wrapper converts to a pointer to the base, which does not become the derived
+// pointer; the derived pointer becomes the wrapper by its constructor template. So the
+// conditional is a wrapper, [expr.cond]/4.
+template <class T, class U> constexpr bool convertible = __is_convertible_to(T, U);
+template <class T> struct OPtr {
+  T* p;
+  OPtr() : p(nullptr) {}
+  OPtr(decltype(nullptr)) : p(nullptr) {}
+  template <class U> requires convertible<U*, T*> OPtr(U* u) : p(u) {}
+  operator T*() const { return p; }
+  T* operator->() const { return p; }
+};
+struct Base { int v; };
+struct Derived : Base { int w; };
+struct Holder { OPtr<Base> gen; };
+Base* pick(Holder* h, Derived* self) { return (h->gen != nullptr) ? h->gen : self; }
+Base* pick2(OPtr<Base> a, Derived* self) { return a ? a : self; }
+int run() {
+  Derived d = {}; d.v = 4; Base b = {9};
+  Holder h1 = {}; Holder h2 = {}; h2.gen = OPtr<Base>(&b);
+  return pick(&h1, &d)->v + pick(&h2, &d)->v * 10 + pick2(OPtr<Base>(), &d)->v * 100;
+}

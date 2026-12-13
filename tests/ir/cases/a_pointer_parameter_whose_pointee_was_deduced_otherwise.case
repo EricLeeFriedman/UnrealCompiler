@@ -1,0 +1,12 @@
+// "const E*" given an int* after E was deduced as char from another argument: no deduction, the call takes another overload ("*os << p" beside operator<<(basic_ostream<E, T>&, const E*)).
+template<class E> struct B {};
+template<class E> int f(B<E>& o, const E* s) { return 9; }
+int f(...) { return 3; }
+template<class E> int g(const E* s, E e) { return 9; }
+int g(...) { return 3; }
+template<class E> int h(E e, const E* s) { return 9; }
+int h(...) { return 3; }
+template<class C> struct Tr {};
+template<class E, class T = Tr<E>> struct BOs { int last = 0; BOs& operator<<(const void* p) { last = 3; return *this; } };
+template<class E, class T> BOs<E, T>& operator<<(BOs<E, T>& o, const E* s) { o.last = 9; return o; }
+int run() { B<char> o; int x = 5; BOs<char> os; os << &x; os << "s"; return f(o, &x) * 1000 + g(&x, 'c') * 100 + h('c', &x) * 10 + os.last; }

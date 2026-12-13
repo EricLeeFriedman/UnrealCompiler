@@ -1,0 +1,17 @@
+// "const decltype(Input)& GetInput(...) const" in the class that declares Input (UAF's latent
+// property getters): the data member's declared type, in the member function's own declaration.
+struct FB { int k; };
+template<class T> struct TB : FB {};
+struct Base { static constexpr int Idx(unsigned long long) { return 0; } };
+#define GETTER(P) const decltype(P)& Get##P(const FB& b) const { constexpr unsigned long long o = __builtin_offsetof(Self, P); constexpr int i = Idx(o); static_assert(i >= 0, ""); return P; }
+struct Pose { int x; };
+struct S : Base {
+    using Self = S;
+    using Super = Base;
+    Pose Input;
+    int Other;
+    GETTER(Input)
+    GETTER(Other)
+};
+struct I {};
+int run() { S s{}; s.Input.x = 4; s.Other = 3; TB<I> b{}; const S* p = &s; return p->GetInput(b).x * 10 + p->GetOther(b); }

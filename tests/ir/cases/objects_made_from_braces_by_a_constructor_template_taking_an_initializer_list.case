@@ -1,0 +1,24 @@
+// "Out = { In };" of "template <typename OtherType> TMultiChannelValue(std::initializer_list<
+// OtherType>)" (MovieSceneMultiChannelBlending.h): braces are given whole to a constructor
+// template from a std::initializer_list, its element type deduced from the initializers, before
+// any other constructor.
+namespace std {
+template <class E> class initializer_list {
+  const E* b; unsigned long long n;
+public:
+  constexpr initializer_list() : b(nullptr), n(0) {}
+  constexpr const E* begin() const { return b; }
+  constexpr const E* end() const { return b + n; }
+  constexpr unsigned long long size() const { return n; }
+};
+}
+template <class T, unsigned char N> struct MCV {
+  MCV() : Mask(0) {}
+  template <class O> MCV(std::initializer_list<O> l) : Mask((1 << N) - 1) { T* c = &Ch[0]; for (auto v : l) *c++ = v; }
+  T Ch[N]; unsigned Mask;
+};
+struct Count { template <class O> Count(std::initializer_list<O> l) : n((int)l.size()) {} Count(int a, int b) : n(a * 100 + b) {} int n; };
+inline void From(int In, MCV<double, 1>& Out) { Out = { In }; }
+inline void From2(float a, float b, MCV<float, 2>& Out) { Out = { a, b }; }
+int two(int a) { Count x = { a, a }; Count y{ a }; Count z(a, a); return x.n + y.n * 10 + z.n * 100; }
+int run() { MCV<double, 1> o; From(7, o); MCV<float, 2> p; From2(1, 2, p); return (int)o.Ch[0] * 10 + (int)p.Ch[1] + (int)p.Mask * 100 + two(3) * 1000; }

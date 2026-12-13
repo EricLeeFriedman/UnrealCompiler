@@ -1,0 +1,14 @@
+// __builtin_ia32_tpause, umwait and umonitor of waitpkgintrin.h, in functions that ask for the instruction set (not run: few processors have it).
+static __attribute__((__target__("waitpkg"))) unsigned char pause_until(unsigned control, unsigned long long counter) {
+    return __builtin_ia32_tpause(control, (unsigned)(counter >> 32), (unsigned)counter);
+}
+static __attribute__((__target__("waitpkg"))) unsigned char wait_on(void* address, unsigned long long counter) {
+    __builtin_ia32_umonitor(address);
+    return __builtin_ia32_umwait(0, (unsigned)(counter >> 32), (unsigned)counter);
+}
+int never = 0;
+int run() {
+    int r = 4;
+    if (never) r += pause_until(0, 100) + wait_on(&never, 100);
+    return r;
+}

@@ -450,19 +450,20 @@ TEST(sema_says_why_a_record_is_not_laid_out) {
     Fixture f = {};
     fixture_begin(&f);
 
-    // A type this stage cannot work out: decltype of an expression.
+    // A type this stage works out: decltype of an expression, outside any template.
     CHECK(analyse(&f, "struct HasDecltype { decltype(1 + 2) x; };\nstruct Fine { int x; };\n"));
-    CHECK(not_laid_out(&f, "decltype", "struct HasDecltype"));
-    CHECK_EQ(f.sema.stats.laid_out, 1u);  // counted by the dump not_laid_out made
+    Str both = layouts(&f);
+    CHECK(std::strstr(push_str(&f.arena, both).data, "struct HasDecltype") != nullptr);
 
     // A constexpr function with a try block, which the evaluator does not follow yet.
     CHECK(analyse(&f, "constexpr int count() { try { return 3; } catch (...) { return 4; } }\nstruct Calls { int a[count()]; };\n"));
     CHECK(not_laid_out(&f, "call", "struct Calls"));
 
     // A type trait that needs more than overload resolution (whether the constructor chosen can
-    // throw, where its noexcept has a condition). The specialization that asks is named with
-    // its arguments, and so is not laid out either.
-    CHECK(analyse(&f, "struct A { A(int) noexcept(sizeof(int) > 2); };\ntemplate <class T> struct Asks { char c[__is_nothrow_constructible(T, int) ? 1 : 2]; };\n"
+    // throw, where its noexcept has a condition the evaluator does not follow). The
+    // specialization that asks is named with its arguments, and so is not laid out either.
+    CHECK(analyse(&f, "constexpr bool quiet() { try { return true; } catch (...) { return false; } }\n"
+                      "struct A { A(int) noexcept(quiet()); };\ntemplate <class T> struct Asks { char c[__is_nothrow_constructible(T, int) ? 1 : 2]; };\n"
                       "struct Uses { Asks<A> a; };\n"));
     CHECK(not_laid_out(&f, "trait", "struct Uses"));
     CHECK(not_laid_out(&f, "trait", "struct Asks<struct A>"));
@@ -480,10 +481,6 @@ TEST(sema_says_why_a_record_is_not_laid_out) {
     CHECK(analyse(&f, "template <class T> void f() { struct Local { T t; }; }\n"));
     CHECK(not_laid_out(&f, "in-template", "struct Local"));
 
-    // A function that may or may not override a virtual one: their parameters are written
-    // differently and neither type is known, so whether they are the same type is not known.
-    CHECK(analyse(&f, "struct Base { virtual void f(decltype(1)&); };\nstruct Maybe : Base { void f(decltype(2)&); int m; };\n"));
-    CHECK(not_laid_out(&f, "override", "struct Maybe"));
     // Through an alias template the two parameters are one type: it does override.
     CHECK(analyse(&f,
                   "template <class T> struct Box { T value; };\ntemplate <class T> using Alias = Box<T>;\n"

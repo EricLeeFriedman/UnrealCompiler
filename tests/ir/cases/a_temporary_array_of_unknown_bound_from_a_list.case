@@ -1,0 +1,26 @@
+int g;
+int f(int x) { g = g * 10 + x; return x; }
+struct F {
+  int bits;
+  F() : bits(0) {}
+  F& include(int x) { bits |= x; return *this; }
+  template <typename... T> F included(T... a) const {
+    F f{*this};
+    using expander = int[];
+    static_cast<void>(expander{0, (static_cast<void>(f.include(a)), 0)...});
+    return f;
+  }
+};
+template <class... T> int h(T... a) {
+  using E = int[];
+  static_cast<void>(E{0, f(a)...});
+  return static_cast<int>(sizeof...(T));
+}
+int run() {
+  using expander = int[];
+  static_cast<void>(expander{0, f(1), f(2)});
+  (void)expander{f(3)};
+  int n = h(4, 5);
+  F x;
+  return g * 100 + n * 10 + x.included(1, 4).bits;
+}

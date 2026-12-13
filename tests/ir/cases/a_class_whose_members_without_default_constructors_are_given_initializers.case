@@ -1,0 +1,12 @@
+struct SV { const wchar_t* p; int n; SV(const wchar_t* s) : p(s), n(0) { while (s[n]) ++n; } };
+struct W { W(SV P) : k(P.n) {} W(const W&) = delete; int k; };
+struct D { W A{L"abc"}; W B{L"defgh"}; };
+template<class T> struct Opt {
+  alignas(T) unsigned char bytes[sizeof(T)];
+  bool set;
+  template<class... A> requires (__is_constructible(T, A...))
+  T& Emplace(A&&... a) { set = true; return *new (bytes) T(static_cast<A&&>(a)...); }
+};
+void* operator new(decltype(sizeof(0)), void* p) noexcept;
+Opt<D> G;
+int run() { D& d = G.Emplace(); return d.A.k * 10 + d.B.k + (__is_constructible(D) ? 100 : 0); }

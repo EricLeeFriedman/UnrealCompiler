@@ -1,0 +1,10 @@
+// "for (const P& c : arr)" in a member function of a class whose base is a specialization
+// B<V> of a template derived from its argument: P is V's nested type, which the parser cannot
+// see, and after "const" a name can only be the type (UE's FNetConnAnalyticsData).
+struct V { struct P { int x; }; P arr[2]; };
+template <class T> struct B : public T {};
+struct D : public B<V> {
+  int F() { int s = 0; for (const P& c : arr) s += c.x; return s; }
+  int G() { const P* q = &arr[1]; static const P k = {7}; return q->x * 10 + k.x; }
+};
+int run() { D d; d.arr[0].x = 1; d.arr[1].x = 2; return d.F() + d.G() * 100; }

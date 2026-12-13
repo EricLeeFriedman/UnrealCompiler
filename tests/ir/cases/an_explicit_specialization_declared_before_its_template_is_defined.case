@@ -1,0 +1,6 @@
+// A function template declared, then specialized for 1, then defined: the specialization is used.
+typedef unsigned long long size_t;
+template<size_t E> float pw(float b);
+template<> inline float pw<1u>(float b) { return b; }
+template<size_t E> inline float pw(float b) { return b * pw<E - 1u>(b); }
+int run() { return static_cast<int>(pw<3>(2.0f)); }

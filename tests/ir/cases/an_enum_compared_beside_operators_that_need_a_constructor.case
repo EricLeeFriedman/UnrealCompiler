@@ -1,0 +1,17 @@
+enum class EV : unsigned char { Void, Struct, Object, Float };
+struct FS;
+struct FT {
+  FT() : V(EV::Void), S(nullptr) {}
+  FT(EV v) : V(v), S(nullptr) {}
+  FT(const FS* s) : V(EV::Struct), S(s) {}
+  EV V; const FS* S;
+};
+inline bool operator==(const FT& a, const FT& b) { return a.V == b.V; }
+inline bool operator!=(const FT& a, const FT& b) { return !operator==(a, b); }
+inline bool operator==(const FT& a, const EV& b) { return a.V == b; }
+inline bool operator!=(const FT& a, const EV& b) { return !operator==(a, b); }
+inline bool operator==(const EV& a, const FT& b) { return a == b.V; }
+inline bool operator!=(const EV& a, const FT& b) { return !operator==(a, b); }
+bool T1(EV a) { return a != EV::Struct; }
+bool T2(EV a) { return a == EV::Struct; }
+int run() { return (T1(EV::Float) ? 10 : 0) + (T2(EV::Struct) ? 1 : 0); }

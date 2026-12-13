@@ -1,0 +1,22 @@
+namespace std {
+template <class E> class initializer_list {
+  const E* b; unsigned long long n;
+public:
+  constexpr initializer_list() noexcept : b(nullptr), n(0) {}
+  constexpr initializer_list(const E* f, unsigned long long c) noexcept : b(f), n(c) {}
+  constexpr unsigned long long size() const noexcept { return n; }
+  constexpr const E* begin() const noexcept { return b; }
+  constexpr const E* end() const noexcept { return b + n; }
+};
+}
+static int one() { return 1; }
+static int two() { return 2; }
+int run() {
+  int n = 0;
+  for (const char* p : { "ab", "cdef", "g" }) n = n * 10 + (p[1] == 0 ? 0 : p[1] - 'a');
+  const wchar_t* last = nullptr;
+  for (const wchar_t* w : { L"/Game/", L"/Engine/" }) last = w;
+  n = n * 10 + (last[1] == L'E' ? 1 : 0);
+  for (auto f : { one, two }) n = n * 10 + f();
+  return n;
+}

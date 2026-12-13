@@ -1,0 +1,19 @@
+// Constructors inherited through an alias of the base, "using Base = ConstArrayView<char>;
+// using Base::ArrayView;", as RigLogic's StringView does: the class is no aggregate.
+typedef unsigned long long size_t;
+template <typename T> class ArrayView {
+public:
+  ArrayView() : p(nullptr), n(0) {}
+  ArrayView(T* ptr, size_t size) : p(ptr), n(size) {}
+  size_t size() const { return n; }
+  T* p; size_t n;
+};
+template <typename T> using ConstArrayView = ArrayView<const T>;
+class StringView : public ConstArrayView<char> {
+public:
+  using Base = ConstArrayView<char>;
+  using Base::ArrayView;
+  const char* c_str() const { return p; }
+};
+StringView get(const char* s) { return {s, 3}; }
+int run() { StringView v = get("abc"); StringView w{"hello", 5}; return (int)v.size() * 10 + (int)w.size(); }

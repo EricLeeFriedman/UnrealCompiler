@@ -43,16 +43,15 @@ L0:
   %t5 = load float, ptr %t4, align 4
   %t6 = fpext float %t5 to double
   %t7 = fadd double %t3, %t6
-  %t8 = load i32, ptr @"?Order@?$Quat@N@@2HB", align 4
-  %t9 = mul nsw i32 %t8, 100
-  %t10 = sitofp i32 %t9 to double
-  %t11 = fadd double %t7, %t10
-  %t12 = load double, ptr @"?Scale@?$Quat@N@@2NA", align 8
-  %t13 = sitofp i32 2 to double
-  %t14 = fmul double %t12, %t13
-  %t15 = fadd double %t11, %t14
-  %t16 = fptosi double %t15 to i32
-  ret i32 %t16
+  %t8 = mul nsw i32 7, 100
+  %t9 = sitofp i32 %t8 to double
+  %t10 = fadd double %t7, %t9
+  %t11 = load double, ptr @"?Scale@?$Quat@N@@2NA", align 8
+  %t12 = sitofp i32 2 to double
+  %t13 = fmul double %t11, %t12
+  %t14 = fadd double %t10, %t13
+  %t15 = fptosi double %t14 to i32
+  ret i32 %t15
 }
 
 define linkonce_odr dso_local ptr @"??0?$Quat@M@@QEAA@MM@Z"(ptr %this, float %a0, float %a1) comdat {

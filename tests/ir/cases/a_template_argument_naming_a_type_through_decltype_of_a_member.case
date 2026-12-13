@@ -1,0 +1,9 @@
+template <class T> struct Lim { static constexpr T max() { return (T)~(T)0; } T v; };
+template <class T> struct Arr { using ElementType = T; T* d; };
+struct RF {
+  Arr<unsigned short> Owning;
+  int Max() { return Lim<decltype(Owning)::ElementType>::max(); }
+  int Local() { Lim<decltype(Owning)::ElementType> l{7}; return l.v; }
+  int Size() { return (int)sizeof(Lim<decltype(Owning)::ElementType>); }
+};
+int run() { RF r; return r.Max() + r.Local() + r.Size(); }

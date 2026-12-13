@@ -1,0 +1,10 @@
+template <class T> struct Decay { typedef T Type; };
+template <class T> struct Decay<T&> { typedef T Type; };
+struct Ch { float f; };
+struct Sec { Ch Translation[2]; Ch Rot; };
+template <class C> struct Val { C c; int idx; template <class U> Val(U&& u, int i) : c{(float)u}, idx(i) {} };
+int run() {
+  Val<Decay<decltype(Sec::Translation[0])>::Type> v(2.5f, 1);
+  Val<decltype(Sec::Rot)> w(3.0f, 2);
+  return (int)v.c.f * 100 + v.idx * 10 + w.idx + (int)sizeof(decltype(Sec::Translation[1]));
+}

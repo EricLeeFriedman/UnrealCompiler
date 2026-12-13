@@ -66,9 +66,9 @@ L0:
 define internal i32 @"lambda.2"(ptr %closure, i8 %a0) {
 L0:
   %v36 = alloca [1 x i8], align 1
-  %v37 = alloca [4 x i32], align 4
+  %v37 = alloca [3 x i32], align 4
   store i8 %a0, ptr %v36, align 1
-  call void @llvm.memset.p0.i64(ptr align 4 %v37, i8 0, i64 16, i1 false)
+  call void @llvm.memset.p0.i64(ptr align 4 %v37, i8 0, i64 12, i1 false)
   store i32 5, ptr %v37, align 4
   %t0 = getelementptr inbounds i8, ptr %v37, i64 4
   store i32 7, ptr %t0, align 4

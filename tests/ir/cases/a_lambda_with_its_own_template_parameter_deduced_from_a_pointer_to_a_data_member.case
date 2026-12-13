@@ -1,0 +1,18 @@
+struct Meta { float ClampMin; float ClampMax; int Unit; };
+struct Names { const int* p; int n; Names(const int& one) : p(&one), n(1) {} };
+struct Owner {
+  Meta m;
+  int Run() {
+    int total = 0;
+    auto treat = [this, &total]<typename PropType>(bool use, PropType(Meta::*member), const PropType& def, const Names& names, const auto& sanitize) {
+      if (!use) this->m.*member = def;
+      total += sanitize(this->m.*member) + names.n;
+    };
+    auto sanitizeFloat = [](float f) -> int { return static_cast<int>(f * 10); };
+    int name = 4;
+    treat(false, &Meta::ClampMin, 2.5f, {name}, sanitizeFloat);
+    treat(true, &Meta::Unit, 7, {name}, [](int u) { return u * 100; });
+    return total;
+  }
+};
+int run() { Owner o = {{1.0f, 2.0f, 3}}; return o.Run(); }

@@ -1,0 +1,4 @@
+struct Name { int id; };
+struct Lazy { int v; operator Name() const { Name n = {v * 2}; return n; } };
+struct Consts { static inline const Lazy Event = Lazy{21}; };
+int run() { const Name& n = Consts::Event; Lazy l = {4}; const Name& m = l; return n.id * 100 + m.id; }

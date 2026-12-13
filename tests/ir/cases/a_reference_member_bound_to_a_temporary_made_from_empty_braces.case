@@ -1,0 +1,19 @@
+// "{Key, {}, EStatus::Error}" of a class whose member is an rvalue reference: "{}" makes a
+// temporary of the type referred to, which lives as long as the object made from the list, to
+// the end of the full expression for a temporary and to the end of the block for a variable
+// (FBuildKeyResolvedParams in DerivedDataBuildInputResolver.h).
+int Log;
+struct Opt { int v; Opt() : v(4) {} ~Opt() { Log = Log * 10 + v; } };
+struct P { int Key; Opt&& Def; int Status = 2; };
+struct F { int operator()(P&& p) const { Log = Log * 10 + 1; return p.Key + p.Def.v * 10 + p.Status * 100; } };
+int g(const F& f, int k) { return f({k, {}, 3}); }
+int h(int k) {
+  int r = 0;
+  {
+    P p{k, {}};
+    Log = Log * 10 + 9;
+    r = p.Def.v + p.Status;
+  }
+  return r;
+}
+int run() { F f; int a = g(f, 5); int at = Log; int b = h(1); return a + at * 1000 + b * 100000 + (Log % 1000) * 1000000; }

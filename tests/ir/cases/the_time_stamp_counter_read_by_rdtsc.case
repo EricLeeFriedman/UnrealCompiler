@@ -1,0 +1,7 @@
+// __rdtsc(): the processor's time-stamp counter, which only goes up.
+int run() {
+    auto read = []() { return __rdtsc(); };
+    unsigned long long a = read();
+    unsigned long long b = __rdtsc();
+    return b >= a ? 3 : 1;
+}

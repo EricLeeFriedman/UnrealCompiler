@@ -1,0 +1,30 @@
+// x86 builtins of the SSE headers: half-precision conversion, string compare, multiply-add, test, byte shifts, lane extract, SHA.
+typedef float v4sf __attribute__((vector_size(16)));
+typedef short v8hi __attribute__((vector_size(16)));
+typedef char v16qi __attribute__((vector_size(16)));
+typedef int v4si __attribute__((vector_size(16)));
+typedef long long v2di __attribute__((vector_size(16)));
+static inline __attribute__((__target__("f16c"))) v4sf cvtph(v8hi a) { return __builtin_ia32_vcvtph2ps(a); }
+static inline __attribute__((__target__("f16c"))) v8hi cvtps(v4sf a) { return __builtin_ia32_vcvtps2ph(a, 0); }
+static inline __attribute__((__target__("sse4.2"))) int cmpc(v16qi a, v16qi b) { return __builtin_ia32_pcmpistric128(a, b, 12); }
+static inline __attribute__((__target__("sse4.1"))) int testz(v2di a, v2di b) { return __builtin_ia32_ptestz128(a, b); }
+static inline __attribute__((__target__("sha"))) v4si sha(v4si a, v4si b) { return __builtin_ia32_sha1rnds4(a, b, 1); }
+int run() {
+    v4sf f = {1.5f, -2.0f, 0.25f, 8.0f};
+    v8hi h = cvtps(f);
+    v4sf back = cvtph(h);
+    v8hi a = {1, 2, 3, 4, 5, 6, 7, 8};
+    v8hi b = {9, 10, 11, 12, 13, 14, 15, 16};
+    v4si madd = __builtin_ia32_pmaddwd128(a, b);
+    v8hi big = {4096, 8192, -12288, 16384, 20480, 24576, 28672, -32768};
+    v8hi hi = __builtin_ia32_pmulhuw128(big, big);
+    v2di bits = (v2di)a;
+    v2di right = __builtin_ia32_psrldqi128_byteshift(bits, 3);
+    v2di left = __builtin_ia32_pslldqi128_byteshift(bits, 5);
+    v16qi s1 = {'a', 'b', 'c', 0};
+    v16qi s2 = {'x', 'b', 0};
+    v4si sh = sha((v4si)a, (v4si)b);
+    int r = (int)back[0] * 2 + (int)back[3] + madd[1] + __builtin_ia32_vec_ext_v8hi(hi, 7) + (int)(right[0] & 0xFF) + (int)((left[0] >> 40) & 0xFF) +
+            cmpc(s1, s2) + testz(bits, bits) * 3 + (sh[0] & 7);
+    return r;
+}

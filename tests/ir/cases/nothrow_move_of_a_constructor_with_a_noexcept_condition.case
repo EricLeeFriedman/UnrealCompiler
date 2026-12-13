@@ -1,0 +1,29 @@
+template <class T> struct is_nothrow_movable { static constexpr bool value = __is_nothrow_constructible(T, T&&); };
+struct Throwing { Throwing() {} Throwing(Throwing&&) {} };
+template <class Derived> struct Base {
+  double m[3];
+  Base() : m{1, 2, 3} {}
+  Base(Base&& o) noexcept : m{o.m[0], o.m[1], o.m[2]} {}
+};
+template <class S, int R> struct Mat : Base<Mat<S, R>> {
+  using B = Base<Mat<S, R>>;
+  Mat() : B() {}
+  Mat(Mat&& o) noexcept(is_nothrow_movable<S>::value) : B(static_cast<B&&>(o)) {}
+};
+struct Vertex {
+  Mat<double, 3> pos;
+  int id;
+};
+struct Odd {
+  Mat<Throwing, 2> pos;
+};
+int run() {
+  int r = 0;
+  if constexpr (__is_nothrow_constructible(Mat<double, 3>, Mat<double, 3>&&)) r |= 1;
+  if constexpr (__is_nothrow_constructible(Mat<Throwing, 3>, Mat<Throwing, 3>&&)) r |= 2;
+  if constexpr (__is_nothrow_constructible(Vertex, Vertex&&)) r |= 4;
+  if constexpr (__is_nothrow_constructible(Odd, Odd&&)) r |= 8;
+  Mat<double, 3> a;
+  Mat<double, 3> b(static_cast<Mat<double, 3>&&>(a));
+  return r * 10 + static_cast<int>(b.m[2]);
+}

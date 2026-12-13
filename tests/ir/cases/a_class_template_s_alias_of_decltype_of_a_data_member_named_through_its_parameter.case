@@ -1,0 +1,13 @@
+template<int N> struct UI;
+template<> struct UI<4> { typedef unsigned Type; };
+template<> struct UI<8> { typedef unsigned long long Type; };
+template<class T> struct Q { T X; };
+struct P { double X; short Y; };
+template<class T> struct FB {
+  using FloatType = decltype(T::X);
+  using UintType = typename UI<sizeof(FloatType)>::Type;
+  struct FQ { UintType X; UintType Y; };
+  static int Size() { return (int)sizeof(FQ); }
+};
+template<class T> struct FY { typedef decltype(T::Y) Small; };
+int run() { return FB<Q<double>>::Size() * 100 + FB<Q<float>>::Size() * 10 + FB<P>::Size() + (int)sizeof(FY<P>::Small) * 1000; }

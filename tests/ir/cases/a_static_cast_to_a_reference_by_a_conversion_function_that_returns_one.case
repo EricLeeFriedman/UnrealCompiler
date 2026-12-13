@@ -1,0 +1,10 @@
+// static_cast<T*&>(x) of a class with "explicit operator T*&()": the pointer it returns a reference to.
+struct O { int v; };
+template<class T> struct P {
+    T* p;
+    operator T*() const { return p; }
+    explicit operator T*&() { return p; }
+};
+template<class T> void h(T*& r) { r = nullptr; }
+template<class T> void g(P<T>& x) { h(static_cast<T*&>(x)); }
+int run() { O o{3}; P<O> a{&o}; g(a); return a.p == nullptr ? 5 : 1; }

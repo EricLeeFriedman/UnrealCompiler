@@ -1,0 +1,23 @@
+namespace std {
+template <class C> struct char_traits {};
+template <class C, class T = char_traits<C>> class basic_ostream { public: int n; basic_ostream& operator<<(int v) { n += v; return *this; } };
+using ostream = basic_ostream<char>;
+}
+namespace testing { namespace internal2 {
+template <typename Char, typename CharTraits, typename T>
+::std::basic_ostream<Char, CharTraits>& operator<<(::std::basic_ostream<Char, CharTraits>& os, const T& x) { os.n += 100; return os; }
+struct Z {};
+int operator+(Z, int a) { return a + 1; }
+} }
+namespace sc { struct S2 { int code; const char* m; }; }
+int P3(const sc::S2& v, std::ostream* os) { using namespace ::testing::internal2; *os << v; return os->n; }
+int P5(std::ostream* os) { using namespace ::testing::internal2; *os << 5; return os->n; }
+namespace q { using namespace ::testing::internal2; int P6(const sc::S2& v, std::ostream* os) { *os << v; return os->n; } }
+
+template <typename T> int Print(const T& v, std::ostream* os) { using namespace ::testing::internal2; *os << v; return os->n; }
+int Later(std::ostream* os) { { using namespace ::testing::internal2; } *os << 2; return os->n; }
+int run() {
+  std::ostream o{0}; sc::S2 s{1, nullptr};
+  P5(&o); q::P6(s, &o); P3(s, &o); Print(s, &o); Later(&o);
+  return o.n;  // 5 + 100 + 100 + 100 + 2
+}

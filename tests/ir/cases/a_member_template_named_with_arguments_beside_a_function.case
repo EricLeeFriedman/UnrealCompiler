@@ -1,0 +1,15 @@
+// "&C::f<P...>" of a member function template beside a function of that name that is not a
+// template, "&ClassName::GetSolverTime<ParamTypes...>" beside "float GetSolverTime()" (Niagara's
+// NDI function binders): the template's specialization.
+struct Ctx { int v; };
+template <typename C> struct Del {
+  C* o; void (C::*f)(Ctx&);
+  template <typename U> void BindU(U* u, void (U::*fn)(Ctx&)) { o = u; f = fn; }
+};
+struct DI {
+  int Solver = 7;
+  template <typename P> void GetSolverTime(Ctx& c) { c.v = Solver + sizeof(P); }
+  inline float GetSolverTime() { return 1.0f; }
+};
+template <typename... Ps> void Bind(DI* d, Del<DI>& out) { out.BindU(d, &DI::GetSolverTime<Ps...>); }
+int run() { DI d; Del<DI> del = {}; Bind<int>(&d, del); Ctx c = {0}; (d.*del.f)(c); return c.v; }

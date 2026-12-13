@@ -1,0 +1,7 @@
+// A parameter of a pointer to a member function of a template's parameters, "R (O::*)(A...)",
+// given a pointer to a function: deduction fails, and the other template takes the call.
+struct W { int v; void F(int x) { v += x; } };
+template <typename O, typename R, typename... A> int Bind(O* o, R (O::*f)(A...)) { (o->*f)(2); return 1; }
+template <typename F> int Bind(W* o, F&& f) { f(*o); return 2; }
+void Free(W& w) { w.v += 10; }
+int run() { W w = {0}; int b = Bind(&w, &Free); return b * 10 + w.v * 100; }

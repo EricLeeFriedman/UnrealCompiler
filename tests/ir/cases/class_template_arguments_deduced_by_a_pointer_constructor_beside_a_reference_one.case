@@ -1,0 +1,48 @@
+// A class template with one constructor taking a pointer to its parameter and another taking a
+// reference to it: given a pointer, the class's argument is deduced by the pointer one, the more
+// specialized; given an object, by the reference one.
+struct FLock {
+  int Count;
+  void Lock() { ++Count; }
+  void Unlock() { Count += 10; }
+};
+
+template <typename LockType>
+class TScopeLock final {
+public:
+  TScopeLock(const TScopeLock&) = delete;
+  TScopeLock& operator=(const TScopeLock&) = delete;
+  explicit TScopeLock(LockType* InLock, bool bTryLock = false, bool bInShouldLock = true)
+      : Lock(InLock), bLocked(false), bShouldLock(bInShouldLock) {
+    if (InLock && bShouldLock && !bTryLock) {
+      InLock->Lock();
+      bLocked = true;
+    }
+  }
+  explicit TScopeLock(LockType& InLock, bool bTryLock = false, bool bInShouldLock = true)
+      : TScopeLock(&InLock, bTryLock, bInShouldLock) {}
+  ~TScopeLock() {
+    if (bLocked && Lock) Lock->Unlock();
+  }
+  bool IsLocked() const { return bLocked; }
+
+private:
+  LockType* Lock;
+  bool bLocked;
+  bool bShouldLock;
+};
+
+int run() {
+  FLock G = {0};
+  FLock* P = &G;
+  int locked = 0;
+  {
+    TScopeLock A(P);
+    locked += A.IsLocked() ? 1 : 0;
+  }
+  {
+    TScopeLock B(G, false, false);
+    locked += B.IsLocked() ? 100 : 0;
+  }
+  return G.Count + locked;
+}

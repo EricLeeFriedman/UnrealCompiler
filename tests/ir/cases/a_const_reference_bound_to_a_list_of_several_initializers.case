@@ -1,0 +1,18 @@
+// "const tdm::coord_sys& src = {static_cast<axis_dir>(x), ..., ...};": a temporary of the class
+// made from the list, which lives as long as the reference (CoordinateSystemConverter::convert).
+enum class ad { a, b, c };
+struct cs { ad x; ad y; ad z; };
+int Ended;
+struct Held { int a; long b; ~Held() { Ended += a; } };
+int f(int a, int b, int c) {
+  const cs& s = {static_cast<ad>(a), static_cast<ad>(b), static_cast<ad>(c)};
+  int r = int(s.x) + int(s.y) * 10 + int(s.z) * 100;
+  {
+    const Held& h = {7, 8};
+    r += Ended * 1000;
+    Held&& m = {5, 6};
+    r += int(h.b + m.b) * 10000;
+  }
+  return r + Ended * 1000000;
+}
+int run() { return f(2, 1, 0); }

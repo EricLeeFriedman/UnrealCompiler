@@ -1,0 +1,14 @@
+// ENQUEUE_RENDER_COMMAND in "CreateLambda([this] { ... })" declares a tag class in the body of a
+// lambda written with no parameters: the class is named with that lambda's call operator, as
+// in one with parameters (FRendererModule::StartupModule, Renderer.cpp).
+struct D { template <class Tag, class L> static int Enqueue(L&& l) { return Tag::Get() + l(1); } };
+template <class F> int call(F f) { return f(); }
+struct M { int v; M(); };
+M::M() {
+  v = call([this] {
+    struct FTag { static int Get() { return 5; } };
+    return D::Enqueue<FTag>([](int x) { return x * 2; });
+  });
+}
+int k() { return call([] { struct FTag { static int Get() { return 50; } }; return FTag::Get(); }); }
+int run() { M m; return m.v + k() * 100; }

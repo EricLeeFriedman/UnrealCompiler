@@ -1,0 +1,28 @@
+struct FDecl { using PayloadType = int; int v; };
+inline constexpr FDecl Err{6};
+inline constexpr FDecl Other{9};
+template<auto N> decltype(N) h() { return N; }
+template<auto D> typename decltype(D)::PayloadType g() { return D.v; }
+template<auto D> int g2() { typename decltype(D)::PayloadType x = D.v; return x; }
+template<auto D> struct S { using P = typename decltype(D)::PayloadType; static int get() { return D.v; } };
+
+struct FP { static constexpr unsigned long long H = 5; int Code; };
+template<class T> concept CCtx = requires { T::H; };
+template<class T> concept CDecl = requires (const T& t, T::PayloadType&& p) {
+  typename T::PayloadType;
+  requires CCtx<typename T::PayloadType>;
+  { t(static_cast<typename T::PayloadType&&>(p)) } -> CCtx;
+};
+struct FPDecl { using PayloadType = FP; FP operator()(FP&& p) const { return p; } };
+inline constexpr FPDecl PErr;
+struct FError {
+  FP stored;
+  template<CCtx T> const T* Get() const { return &stored; }
+  template<CDecl auto D> const decltype(D)::PayloadType* Get() const;
+};
+template<CDecl auto D> const decltype(D)::PayloadType* FError::Get() const { return Get<typename decltype(D)::PayloadType>(); }
+
+int run() {
+  FError e{{4}};
+  return h<5>() + g<Err>() * 10 + g2<Other>() * 100 + (int)sizeof(S<Err>::P) * 1000 + S<Other>::get() + h<Err>().v + e.Get<PErr>()->Code * 10000 + e.Get<FP>()->Code;
+}

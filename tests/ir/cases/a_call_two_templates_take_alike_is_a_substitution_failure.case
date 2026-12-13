@@ -1,0 +1,26 @@
+// A call two templates of a namespace take alike, each as specialized as the other and each
+// constrained by a part of its own, is ambiguous, and so a substitution failure where it is
+// judged: ObjectPtr_Private::CoerceToPointer<T>(TSubclassOf) takes TObjectPtr's UEOpEquals away.
+template <bool B, class T = void> struct enable_if { using type = T; };
+template <class T> struct enable_if<false, T> {};
+template <class T> T&& declval();
+struct UClass {};
+template <class T> struct TSub {
+  UClass* C;
+  UClass* Get() const { return C; }
+  operator UClass*() const { return C; }
+};
+template <class T> struct TObjPtr { T* P; };
+template <class T> struct is_ptr { static constexpr bool value = false; };
+template <class T> struct is_ptr<T*> { static constexpr bool value = true; };
+template <bool B> concept BoolId = B;
+template <typename T> const T* Coerce(const T* o) { return o; }
+template <typename T, typename U> requires (!!(is_ptr<decltype(false ? declval<const T*>() : declval<U>())>::value)) && BoolId<true>
+const T* Coerce(const U& o) { return o; }
+template <typename T, typename U> requires (!!(true)) && BoolId<true>
+auto Coerce(const U& o) -> decltype(o.Get()) { return o.Get(); }
+template <class T, class U, decltype(Coerce<T>(declval<U>()) == declval<const T*>())* = nullptr>
+bool Eq(const TObjPtr<T>& p, const U& o) { return Coerce<T>(o) == p.P; }
+template <class T, class U> constexpr int HasEq(...) { return 1; }
+template <class T, class U, class = decltype(Eq(declval<const TObjPtr<T>&>(), declval<const U&>()))> constexpr int HasEq(int) { return 2; }
+int run() { return HasEq<UClass, TSub<int>>(0); }

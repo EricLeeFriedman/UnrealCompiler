@@ -1,0 +1,18 @@
+// Overloaded static member functions named as template arguments of a function template, for
+// parameters of pointers to functions, "NetDeserializeDeltaDefault<Size(), I::Deserialize,
+// I::FreeDynamicState>" (Iris): each the one of its parameter's type.
+struct Ctx {}; struct FreeArgs {}; struct QT { int a; };
+typedef void (*FreeFn)(Ctx&, const FreeArgs&);
+typedef int (*DFn)(int);
+struct Impl {
+  static int Deserialize(int x) { return x + 1; }
+  static void FreeDynamicState(Ctx&, const FreeArgs&) {}
+  static void FreeDynamicState(Ctx&, QT& Value) {}
+};
+template <DFn D> int Default(int x) { return D(x) * 2; }
+template <unsigned N, DFn D, FreeFn F> int Default(int x) { Ctx c; FreeArgs a; F(c, a); return D(x) * 3 + N; }
+template <typename I> struct B {
+  static constexpr unsigned Size() { return 4; }
+  static DFn Get() { return Default<Size(), I::Deserialize, I::FreeDynamicState>; }
+};
+int run() { return B<Impl>::Get()(5); }

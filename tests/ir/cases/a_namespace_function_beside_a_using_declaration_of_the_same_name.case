@@ -1,0 +1,25 @@
+// A qualified call of a name a namespace declares as a function and also brings in with a
+// using-declaration of another namespace's template, as RigLogic's trimd::sse::andnot is; and of
+// one a namespace brings in only by several using-declarations, as trimd::andnot is.
+namespace trimd {
+namespace fallback {
+template <typename T> struct T256 { T a, b; };
+template <typename T128> inline T256<T128> andnot(const T256<T128>& l, const T256<T128>& r) { return T256<T128>{andnot(l.a, r.a), andnot(l.b, r.b)}; }
+}
+namespace sse {
+struct F128 { int v; F128() : v(0) {} explicit F128(int x) : v(x) {} };
+inline F128 andnot(const F128& l, const F128& r) { return F128{~l.v & r.v}; }
+using F256 = fallback::T256<F128>;
+using fallback::andnot;
+}
+using sse::andnot;
+}
+template <typename V> struct Relu { void operator()(V& s) { const V zero{}; s = trimd::andnot(zero, s); } };
+int run1() { trimd::sse::F128 x{6}; Relu<trimd::sse::F128>{}(x); trimd::sse::F256 y{trimd::sse::F128{3}, trimd::sse::F128{5}}; y = trimd::andnot(y, y); return x.v + y.a.v; }
+namespace trimd2 {
+namespace scalar { struct S { int v; }; inline S andnot(const S& l, const S& r) { return S{~l.v & r.v}; } }
+using trimd::sse::andnot;
+using scalar::andnot;
+}
+int run2() { trimd::sse::F128 x{6}; x = trimd2::andnot(x, x); trimd2::scalar::S s{3}; s = trimd2::andnot(s, s); return x.v + s.v; }
+int run() { return run1() * 10 + run2(); }

@@ -1,0 +1,20 @@
+// "auto ConnectionTo = [](auto& OldNodeInput, FExpressionInput& NewNodeInput, uint32
+// OperationType = SUBSTRATE_MOVE_CONNECTION)" called with two arguments, also from other lambdas
+// (Material.cpp): a lambda with "auto" parameters may be called without the parameters that have
+// defaults; its function still takes them all, each default read where it is called.
+enum Op { Move = 3, Copy = 7 };
+const unsigned kDefault = 9;
+struct In { int v; };
+int run() {
+  int total = 0;
+  auto conn = [](auto& old, In& nw, unsigned op = 3) { nw.v = old.v * 10 + (int)op; };
+  auto conn_enum = [](auto& old, In& nw, Op op = Copy, int scale = -2) { nw.v += old.v * (int)op * scale; };
+  auto conn_global = [](auto old, unsigned op = kDefault) { return old * (int)op; };
+  auto conn2 = [&](In& a, In& b, unsigned op = 5) { conn(a, b, op); total += b.v; conn(a, b); conn_enum(a, b); total += b.v; };
+  In a{4}, b{0};
+  conn(a, b);
+  total += b.v;
+  conn2(a, b);
+  conn_enum(a, b, Move);
+  return total * 100 + b.v + conn_global(2) + conn_global(1, 2u);
+}

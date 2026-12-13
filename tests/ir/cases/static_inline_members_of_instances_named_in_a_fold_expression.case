@@ -1,0 +1,17 @@
+// "(void)(((Bases<IContextCapability>::Id == CapabilityId && (Result = Bases<IContextCapability>::Name, true)) || ...));"
+// (TypedElementQueryContract.h): a static inline member of a class template's instance whose
+// value is computed when the program starts, named inside a pack's expansion. Its instance names
+// every argument, so it is made as anywhere else.
+struct Name { const char* text; int length; };
+int measure(const char* t) { int n = 0; while (t[n]) ++n; return n; }
+template <class T> struct Cap { static inline const Name Value = Name{T::text(), measure(T::text())}; static inline int Id = T::id; };
+struct A { static const char* text() { return "alpha"; } static const int id = 1; };
+struct B { static const char* text() { return "be"; } static const int id = 2; };
+template <class... Ts> struct Contract {
+  static int NameLength(int id) {
+    int result = -1;
+    (void)(((Cap<Ts>::Id == id && (result = Cap<Ts>::Value.length, true)) || ...));
+    return result;
+  }
+};
+int run() { return Contract<A, B>::NameLength(1) * 10 + Contract<A, B>::NameLength(2); }

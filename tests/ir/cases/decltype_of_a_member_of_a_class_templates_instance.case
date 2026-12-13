@@ -1,0 +1,15 @@
+// decltype of a data member named with an alias of a class template's instance,
+// "decltype(FVector::X)" of TVector<double>, at namespace scope and in a base clause (Iris's
+// FVectorNetSerializer): the member's type in that instance.
+template <typename T> struct TVector { T X, Y, Z; };
+using FVector = TVector<double>;
+using D = decltype(FVector::X);
+template <typename T> struct Triplet { typedef T SourceType; static int Get() { return sizeof(T); } };
+struct Impl : public Triplet<decltype(FVector::X)> {};
+template <typename> struct FTypeCheck;
+template <typename U> char TestSrc(FTypeCheck<typename U::SourceType>*);
+template <typename> int TestSrc(...);
+int run() {
+  D d = 2.5;
+  return Impl::Get() + static_cast<int>(sizeof(TestSrc<Impl>(nullptr))) * 100 + static_cast<int>(d * 2) * 1000;
+}

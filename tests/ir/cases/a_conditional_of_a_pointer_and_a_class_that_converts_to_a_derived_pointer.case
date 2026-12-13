@@ -1,0 +1,15 @@
+// "c ? p : x" of a pointer and a class that converts to a pointer to a derived class (or to one the pointer is made from): the pointer's type.
+template<class T> T&& dv();
+struct B { int v; };
+struct D : B {};
+template<class T> struct Base;
+template<class T> struct Base<T*> { operator T*() const { return p; } T* p; };
+template<class T> struct NN : Base<T> { operator bool() const = delete; };
+struct Other { operator int*() const { return nullptr; } };
+template<class T, class U> constexpr bool same = false;
+template<class T> constexpr bool same<T, T> = true;
+template<class T, class U> struct Common { using type = decltype(false ? dv<T>() : dv<U>()); };
+int run() {
+    return (same<typename Common<const B*, NN<D*>>::type, const B*> ? 1 : 0) + (same<typename Common<const NN<D*>&, B*>::type, B*> ? 2 : 0) +
+           (same<typename Common<const void*, Other>::type, const void*> ? 4 : 0);
+}

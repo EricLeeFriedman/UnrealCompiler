@@ -1,0 +1,16 @@
+// "for (TObjectPtr Texture : Textures)" (StaticMeshComponent.cpp): the variable's class
+// template arguments deduced from an element of the range, as "TObjectPtr Texture = *it;" does.
+// ("TBitArray Bits;" and "TBitArray Bits(false, N)": from the defaults and the constructor.)
+struct Alloc {};
+template<class A = Alloc> class Bits { public: int n; Bits() : n(1) {} Bits(bool v, int c) : n(c + v) {} };
+template<class T> struct Ptr { T* p; Ptr(T* q) : p(q) {} };
+struct U { int v; };
+int run() {
+    Bits a;
+    Bits b(false, 5);
+    U u = {3};
+    U* arr[2] = {&u, &u};
+    int s = 0;
+    for (Ptr q : arr) s += q.p->v;
+    return a.n + b.n + s;
+}

@@ -523,6 +523,12 @@ Named resolve_decl(Sema* s, u32 decl, u32 inst, u32 tok, bool with_args) {
                         !(s->p->decls.data[ut.a].flags & kDeclPack)) {
                         return named_type(s, type_typedef(s, decl, under, 0), tok);
                     }
+                    // (Or a specialization of another template with the parameters for its
+                    // arguments, "using VectorType = UE::Math::TVector<T>;", which the guide
+                    // deduces them from.)
+                    if (ut.kind == TypeKind::Record && ut.d != 0 && s->insts.data[ut.d].tmpl != 0) {
+                        return named_type(s, type_typedef(s, decl, under, 0), tok);
+                    }
                 }
                 if (outside) {
                     // (A member of the specialization whose scope the parser lent to the template,
@@ -600,7 +606,11 @@ static QualType specialization_among_bases(Sema* s, u32 cls, u32 inst, u32 tmpl,
     const BaseSpec* bases = nullptr;
     u32 count = 0;
     Why why = Why::None;
-    if (depth > 16 || (info_of(s, cls, inst)->state & kInfoBasesBusy) || !class_bases(s, cls, inst, &bases, &count, &why)) return 0;
+    // (Read where the class is defined: "cls" may be a declaration of it ahead of that.)
+    u32 def = 0;
+    u32 env = 0;
+    if (depth > 16 || !class_pattern(s, cls, inst, &def, &env, &why)) return 0;
+    if ((info_of(s, def, env)->state & kInfoBasesBusy) || !class_bases(s, def, env, &bases, &count, &why)) return 0;
     QualType found = 0;
     for (u32 i = 0; i < count; ++i) {
         const BaseSpec base = bases[i];
@@ -1237,6 +1247,11 @@ bool is_grouping(Reader* r) {
     if (t.kind == Tok::LSquare && n + 1 < r->end && tok_is(s, n + 1, Tok::LSquare)) return true;
     u32 close = skip_group(s, r->pos, r->end);
     if (r->name_tok > r->pos && r->name_tok < close) return true;
+    if (t.kind == Tok::Identifier && close == n + 2 && close < r->end && tok_is(s, close, Tok::LSquare)) {
+        // "V(Transform)[3]": the name a declaration declares, in parentheses of its own, then
+        // an array's bound (no function type is followed by one).
+        return true;
+    }
     if (t.kind == Tok::Identifier || t.kind == Tok::ColonColon) {
         Reader probe = *r;
         probe.pos = n;
@@ -1553,10 +1568,12 @@ QualType read_declarator(Reader* r, QualType base, bool* has_name) {
                 }
                 continue;
             }
-            // (A negative bound makes no type: "int(&)[N * 2 - 1]" is how a header says "N is
-            // false" for SFINAE.)
-            bool negative = !v.is_unsigned && (v.width == 32 ? static_cast<i32>(static_cast<u32>(v.bits)) < 0 : static_cast<i64>(v.bits) < 0);
-            base = negative ? type_unresolved(s, Why::Substitution, one.open) : type_array(s, base, v.bits, false);
+            if (!v.is_unsigned && value_signed(v) < 0) {
+                // A negative bound: no type, "int(&)[!!B * 2 - 1]" failing to substitute.
+                base = type_unresolved(s, Why::Substitution, one.open);
+                continue;
+            }
+            base = type_array(s, base, v.bits, false);
         } else {
             QualType ret = one.trailing != 0 ? one.trailing : base;
             base = read_function(r, one.open, one.close - 1, ret, one.flags);
@@ -1703,6 +1720,23 @@ bool read_template_name(Sema* s, u32 first, u32 end, Env env, u32* tmpl, u32* pa
 // decl_type's work. With `as_written`, for a declaration inside a template that has no
 // arguments: its type is read all the same, and comes out whole if it does not depend on the
 // template's parameters; nothing is remembered in the declaration's DeclInfo.
+// Whether template parameter `param` is a lambda's own, "[]<typename T>(T)": its list opens
+// right after the "]".
+static bool lambda_own_param(Sema* s, u32 param) {
+    i32 depth = 0;
+    for (u32 tok = s->p->decls.data[param].tok, steps = 0; tok > 1 && steps < 256; --tok, ++steps) {
+        Tok kind = tok_at(s, tok - 1).kind;
+        if (kind == Tok::Greater) ++depth;
+        if (kind == Tok::GreaterGreater) depth += 2;
+        if (kind == Tok::Less) {
+            if (depth == 0) return tok >= 2 && tok_is(s, tok - 2, Tok::RSquare);
+            --depth;
+        }
+        if (kind == Tok::Semi || kind == Tok::LBrace || kind == Tok::RBrace) return false;
+    }
+    return false;
+}
+
 static QualType read_decl_type(Sema* s, u32 decl, u32 inst, bool as_written) {
     if (decl == 0 || decl >= s->p->decls.count) return 0;
     DeclInfo* info = info_of(s, decl, inst);
@@ -1713,7 +1747,11 @@ static QualType read_decl_type(Sema* s, u32 decl, u32 inst, bool as_written) {
     // remembered as its type, and what is remembered is not used.)
     bool bound = false;
     if ((d.kind == DeclKind::Var || d.kind == DeclKind::Typedef) && (d.flags & kDeclLocal)) {
-        for (u32 i = 0; i < s->pack_subs.count && !bound; ++i) bound = p->decls.data[s->pack_subs.data[i].param].kind == DeclKind::Param;
+        // (Or its own template parameters, "[]<typename T>(T) { using AT = T; }".)
+        for (u32 i = 0; i < s->pack_subs.count && !bound; ++i) {
+            DeclKind kind = p->decls.data[s->pack_subs.data[i].param].kind;
+            bound = kind == DeclKind::Param || ((kind == DeclKind::TemplateTypeParam || kind == DeclKind::TemplateValueParam) && lambda_own_param(s, s->pack_subs.data[i].param));
+        }
     }
     if (!as_written && !bound) {
         if (info->state & kInfoTypeDone) return info->type;
@@ -1724,7 +1762,8 @@ static QualType read_decl_type(Sema* s, u32 decl, u32 inst, bool as_written) {
     u32 align = 0;
     const DeclSyntax* syntax = syntax_or_null(s, decl);
     Env env = {inst, decl};
-    bool dependent = !as_written && inst == 0 && decl_is_dependent(s, decl);
+    // (One that names the lambda's own template parameters is not dependent while they are bound.)
+    bool dependent = !as_written && !bound && inst == 0 && decl_is_dependent(s, decl);
     switch (d.kind) {
         case DeclKind::Class:
             if ((d.flags & kDeclHidden) && d.target != 0) {
@@ -1802,11 +1841,15 @@ static QualType read_decl_type(Sema* s, u32 decl, u32 inst, bool as_written) {
                 if (d.init != 0) result = array_from_initializer(s, decl, inst, result);
                 if (d.init != 0 && !as_written && result != 0 && is_unresolved(s, result) &&
                     (unresolved_why(s, result) == Why::Auto || unresolved_why(s, result) == Why::Template) &&
-                    p->scopes.data[d.scope].kind == ScopeKind::Namespace && !(d.flags & (kDeclLocal | kDeclTemplated))) {
+                    !(d.flags & (kDeclLocal | kDeclTemplated)) &&
+                    (p->scopes.data[d.scope].kind == ScopeKind::Namespace ||
+                     (p->scopes.data[d.scope].kind == ScopeKind::Class && inst == 0 && p->scopes.data[d.scope].owner != 0 &&
+                      !(p->decls.data[p->scopes.data[d.scope].owner].flags & kDeclTemplated) && !decl_is_dependent(s, p->scopes.data[d.scope].owner)))) {
                     // A variable of a namespace declared "auto x = init;": what its initializer
                     // makes it, const if it is declared const or constexpr. (Declared with a class
                     // template's name, "TStaticArray X = MakeStaticArray(...)": the class its
-                    // arguments are deduced to.)
+                    // arguments are deduced to.) So too a static member of a class that is no
+                    // template's, "constexpr static auto ShouldChooseDefault = [](...) {...};".
                     Typer t = {};
                     body_begin_variable(s, &t, decl);
                     QualType deduced = unresolved_why(s, result) == Why::Auto ? body_auto_type(&t, decl) : deduced_class_variable(&t, decl, 0);

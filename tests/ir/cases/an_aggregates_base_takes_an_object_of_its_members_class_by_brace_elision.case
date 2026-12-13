@@ -1,0 +1,15 @@
+// "B b{ t }" for "struct B : A {}" whose A holds a T: t is not an A, nor does it convert to one,
+// so A's braces are left out and its first member is made from t (UAF's
+// "FBoneTransformAnimationAttribute Output{ Transform }").
+struct T { T() : v(1) {} T(int x) : v(x) {} int v; };
+struct A { T Value; int n; A& operator=(const T& t) { Value = t; return *this; } };
+struct B : public A { using A::operator=; };
+struct C : public A { int extra; };
+int run() {
+  T t(5);
+  B b{ t };
+  const B c{ T(7) };
+  C d{ A{ T(2), 3 }, 4 };
+  C e{ T(6), 8, 9 };
+  return b.Value.v + c.Value.v * 10 + d.Value.v * 100 + d.n * 1000 + d.extra * 10000 + (e.Value.v + e.n + e.extra) * 100000;
+}

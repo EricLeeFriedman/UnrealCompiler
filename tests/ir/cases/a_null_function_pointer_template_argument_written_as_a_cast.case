@@ -1,0 +1,13 @@
+// A function pointer template parameter given "Fn(nullptr)": a null pointer of the parameter's type.
+typedef void (*Fn)(int&);
+typedef int (*Get)();
+struct Impl { static void Bump(int& x) { x += 3; } };
+template<unsigned N, Fn F> int go() {
+    int x = N;
+    if (F != Fn(nullptr)) F(x);
+    return x;
+}
+template<class T, bool B> struct B_;
+template<class T> struct B_<T, true> { static Get get() { return go<2, T::Bump>; } };
+template<class T> struct B_<T, false> { static Get get() { return go<1, Fn(nullptr)>; } };
+int run() { return B_<Impl, true>::get()() * 10 + B_<Impl, false>::get()(); }

@@ -1,0 +1,10 @@
+struct O { int v; bool Flag() const { return v > 2; } };
+int run() {
+  bool b = true;
+  auto f = b ? [](int x) { return x + 1; } : [](int x) { return x * 3; };
+  auto g = !b ? [](int x) { return x + 1; } : [](int x) { return x * 3; };
+  int (*h)(int) = f;
+  auto k = b ? [](const O* o) { return o->Flag(); } : [](const O* o) { return o->v == 0; };
+  O o{3};
+  return k(&o) * 1000 + f(1) * 100 + g(2) * 10 + h(0);
+}

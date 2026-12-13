@@ -144,6 +144,9 @@ enum : u8 {
                        // `type` the pointer's type
     kArgObject = 4,    // ... an object of a class, or an array (a string literal): `value` is where it is in
                        // Sema::const_cells (a Value's `object`), and `type` its type
+    kArgOverloads = 5, // TArg::reserved of a Dependent: the name of functions of several types, "I::Free",
+                       // told apart only by the parameter it is given to; `type` is where one of them is in
+                       // Sema::targs, as a kArgFunction Value
 };
 struct TArg {
     ArgKind kind;
@@ -234,6 +237,7 @@ enum : u16 {
     kLayoutUnion = 1 << 6,
     kLayoutUserCtorDtor = 1 << 7,        // a user-declared constructor or destructor
     kLayoutRecordField = 1 << 8,         // a field's type is a class (not an array of one)
+    kLayoutUserCtor = 1 << 9,            // a user-declared constructor (so not an aggregate)
 };
 
 struct RecordLayout {
@@ -456,7 +460,9 @@ struct Sema {
     bool explicit_instances_built;               //   (sema_explicit_instance), filled when first asked about
     Array<u32> imported_instances;               // classes' instances an "extern template" declaration says
                                                  //   another DLL has, "template class __declspec(dllimport) X<char>"
-    HashMap<u64, u32> body_inst_index;  // instance << 32 | function to its place in body_insts + 1
+    HashMap<u64, u32> body_inst_index;  // a hash of a function and its instance's arguments to the latest of
+                                        // body_insts with that hash, + 1
+    Array<u32> body_inst_next;          // for each of body_insts, the one before it with the same hash, + 1
     HashMap<u32, QualType> written_types;  // a declaration inside a template to its type as written (decl_type_written)
     HashMap<u64, u64> conversions[3];  // by value category: argument type << 32 | parameter type to the
                                        //   implicit conversion sequence between them (sema_overload.cpp)
@@ -469,6 +475,8 @@ struct Sema {
                                         //   calling function names, candidates beside what lookup finds
     u32 lookup_before;                  // for the next resolve_call: the call's token; functions declared
                                         //   after it are not found by unqualified lookup. 0: no limit
+    u32 operator_tok;                   // for the next resolve_operator: the operator's token, for the
+                                        //   using-directives of the blocks open there. 0: none counted
     bool lookup_adl_all;                // with lookup_before: the arguments' namespaces are looked in
     bool contrived_object;              // a call with no object, "T::f(x)" where there is no "this": a member function that takes one fits it as any
     u8 local_directives;                // whether any using-directive is written in a block: 0 not known yet,
@@ -478,11 +486,13 @@ struct Sema {
     QualType deducing_type;             //   parameters' types are there
     u32 deducing_depth;                 // how many such are being worked out, one inside another
                                         //   whole, as for a call in a template's instance
+    bool list_whole;                    // braces being given whole, as one list, to a class's constructors
+                                        //   (list_template_constructor): not again inside that
     u32 models_cut;                     // how many times a concept was asked about inside its own
                                         // question, and whatever asked was left out for it
     u64 eval_stack;                     // where the stack was when the outermost constexpr call being run
                                         //   began (an address), 0 outside one: how deep its calls go
-    QualType explicit_own[4];           // the template arguments written for a call of a lambda with template parameters
+    TArg explicit_own[4];               // the template arguments written for a call of a lambda with template parameters
     u32 explicit_own_count;             //   of its own, "f.operator()<T>()", while that call is typed: how many (bind_auto_params)
     u32 own_pattern;                    // a class template's definition whose constructors are read as guides: its typedefs
                                         //   that are just its parameters are read as those parameters (deduce_class_arguments)

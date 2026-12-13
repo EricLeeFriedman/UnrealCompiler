@@ -1163,7 +1163,7 @@ bool parse_using(Parser* p) {
     if (eat_kw(p, Kw::namespace_)) {
         skip_attributes(p);
         NameInfo n = {};
-        if (!parse_name(p, &n, kNameNoGuess)) return false;
+        if (!parse_name(p, &n, kNameNoGuess | kNameNamespace)) return false;
         u32 directive = declare_unnamed(p, DeclKind::UsingDirective, 0, using_tok, scope, 0);
         if (n.decl != 0 && p->tentative == 0) {
             bool dependent = false;
@@ -1638,6 +1638,8 @@ bool parse_decl_specifiers(Parser* p, DeclSpec* ds, DeclCtx ctx) {
         // every level of template arguments inside one another.)
         NameInfo n = {};
         bool kept = p->tentative != 0;
+        // (After a specifier, "const P& c", a name is the type: nothing else can come there.)
+        bool after_specifier = p->pos > ds->first_tok;
         Mark name_mark = look_begin(p);
         bool named = parse_name(p, &n, name_mode);
         u32 end = p->pos;
@@ -1682,7 +1684,9 @@ bool parse_decl_specifiers(Parser* p, DeclSpec* ds, DeclCtx ctx) {
                     is_type = true;
                     // A dependent name that is called is a constructor-like declarator only
                     // in a class; elsewhere what follows decides nothing more.
-                } else if (is_ident(after)) {
+                } else if (is_ident(after) || (after_specifier && (after.kind == Tok::Amp || after.kind == Tok::AmpAmp || after.kind == Tok::Star))) {
+                    // (A name from a base that is a template's specialization: "const P& c"
+                    // with P a member of the base's own base.)
                     is_type = true;
                     guessed = true;
                 }
@@ -1910,11 +1914,12 @@ bool parse_simple_declaration(Parser* p, DeclCtx ctx, u32 end, bool* range) {
         // Only a type: "struct S { ... };", "friend class X;".
         give(p, &ds.orphans);
         if (!ds.has_type && p->pos == ds.first_tok) return fail(p, "expected a declaration");
-        if (ctx == DeclCtx::Class && ds.defines_tag && ds.tag_decl != 0 && p->tentative == 0) {
-            // "union { int a; float b; };" in a class is a member object of that type.
+        if ((ctx == DeclCtx::Class || ctx == DeclCtx::Block) && ds.defines_tag && ds.tag_decl != 0 && p->tentative == 0) {
+            // "union { int a; float b; };" in a class is a member object of that type. (In a
+            // block, a local object of it, "union { const void* as_void; T as_T; };".)
             Decl* tag = &p->decls.data[ds.tag_decl];
             if (tag->kind == DeclKind::Class && tag->name == 0 && !(tag->flags & kDeclTypedefName)) {
-                tag->reserved = kClassAnonymousMember;
+                tag->reserved = ctx == DeclCtx::Class ? kClassAnonymousMember : kClassAnonymousLocal;
                 // (Its members are the class's own, found by name before any outside it.)
                 if (tag->own_scope != 0) scope_link(p, p->scope, tag->own_scope);
             }

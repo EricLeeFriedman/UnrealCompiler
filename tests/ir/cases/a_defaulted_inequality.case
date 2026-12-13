@@ -1,0 +1,14 @@
+struct In { int a; bool operator==(const In& o) const { return a == o.a; } };
+struct S {
+    int x;
+    In in;
+    float f;
+    bool operator==(const S&) const = default;
+    bool operator!=(const S&) const = default;
+};
+struct F { int v; friend bool operator==(const F&, const F&) = default; friend bool operator!=(const F&, const F&) = default; };
+int run() {
+    S a = {1, {2}, 3.0f}, b = {1, {2}, 3.0f}, c = {1, {5}, 3.0f};
+    F p = {1}, q = {2};
+    return (a != b) * 1 + (a != c) * 10 + (a == b) * 100 + (p != q) * 1000 + (p != p) * 10000;
+}

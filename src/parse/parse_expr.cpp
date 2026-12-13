@@ -310,7 +310,7 @@ bool parse_name(Parser* p, NameInfo* out, u32 mode) {
 
         if (!dependent) {
             decl = qualified ? lookup_member(p, ctx, name) : lookup_unqualified(p, name);
-            if (!qualified && decl != 0 && at(p, Tok::ColonColon)) {
+            if (!qualified && decl != 0 && (at(p, Tok::ColonColon) || (mode & kNameNamespace))) {
                 // Before "::" only a namespace, a type or a template is meant: a function or a
                 // variable of that name nearer by is passed over ("DebugDraw::Shapes()" inside
                 // a member function that is itself named DebugDraw).
@@ -320,7 +320,18 @@ bool parse_name(Parser* p, NameInfo* out, u32 mode) {
                     bool is_value = found_kind == DeclKind::Function || found_kind == DeclKind::FunctionTemplate || found_kind == DeclKind::Var ||
                                     found_kind == DeclKind::Field || found_kind == DeclKind::Param || found_kind == DeclKind::Enumerator;
                     if (!is_value) break;
-                    u32 outer = p->scopes.data[p->decls.data[decl].scope].parent;
+                    // (Past the scope it was found from: a member of a base is found from the
+                    // derived class, whose namespace comes next, "Inputs::MonoIn" in a class
+                    // of namespace Engine with a base that has a member Inputs.)
+                    u32 holder = p->decls.data[decl].scope;
+                    for (u32 sc = p->scope; sc != 0; sc = p->scopes.data[sc].parent) {
+                        if (sc == holder) break;
+                        if (p->scopes.data[sc].kind == ScopeKind::Class && lookup_member(p, sc, name) == decl) {
+                            holder = sc;
+                            break;
+                        }
+                    }
+                    u32 outer = p->scopes.data[holder].parent;
                     if (outer == 0) {
                         decl = 0;
                         break;
@@ -329,6 +340,26 @@ bool parse_name(Parser* p, NameInfo* out, u32 mode) {
                     decl = lookup_unqualified(p, name);
                 }
                 p->scope = saved_scope;
+                if (decl == 0) {
+                    // (Or a namespace a using-directive in a block around names, which the
+                    // lookup from outside the function no longer sees: "FlushState::Everything"
+                    // after "using namespace UE::MovieScene;" in a member function of a class
+                    // with a member FlushState.)
+                    for (u32 sc = p->scope; sc != 0 && decl == 0; sc = p->scopes.data[sc].parent) {
+                        ScopeKind sk = p->scopes.data[sc].kind;
+                        if (sk != ScopeKind::Block && sk != ScopeKind::Function) break;
+                        for (u32 l = p->scopes.data[sc].first_link; l != 0 && decl == 0; l = p->links.data[l].next) {
+                            u32 to = p->links.data[l].scope;
+                            if (p->scopes.data[to].kind != ScopeKind::Namespace) continue;
+                            u32 found = lookup_member(p, to, name);
+                            DeclKind fk = found != 0 ? p->decls.data[found].kind : DeclKind::None;
+                            if (fk == DeclKind::Namespace || fk == DeclKind::NamespaceAlias || fk == DeclKind::Class || fk == DeclKind::Typedef || fk == DeclKind::Enum ||
+                                fk == DeclKind::ClassTemplate || fk == DeclKind::AliasTemplate) {
+                                decl = found;
+                            }
+                        }
+                    }
+                }
             }
             // Also while looking ahead: a reading that is kept with look_keep is not parsed again.
             p->tok_ref.data[out->name_tok] = decl;
@@ -810,8 +841,10 @@ bool parse_primary(Parser* p) {
             bump(p);
             return true;
         case Kw::noop:
+            // "__noop(x)": 0, its arguments neither evaluated nor kept.
             p->node = node_new(p, NodeKind::Builtin, p->pos);
             bump(p);
+            if (at(p, Tok::LParen) && !skip_balanced(p)) return fail(p, "expected ')' after the arguments of __noop");
             return true;
         case Kw::typename_: {
             bump(p);
@@ -1282,6 +1315,10 @@ bool parse_lambda(Parser* p) {
             if (d.proto_scope != 0) {
                 // The parameters' scope sits inside the captures' scope already.
                 p->scope = d.proto_scope;
+            } else if (p->scope != 0 && made != 0) {
+                // ("[] { ... }", with no parameters: the captures' scope is the lambda's, which
+                // is not marked kScopeOfLambda, as it holds what the captures declare.)
+                p->lambda_scopes.put(p->scope, made);
             }
             ok = parse_compound_statement(p);
             node_add(p, made, p->node);

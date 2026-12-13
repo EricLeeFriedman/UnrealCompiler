@@ -1,0 +1,16 @@
+// A constructor that hands the object to another, of a class with virtual bases (std::
+// basic_ofstream(const string&) to basic_ofstream(const char*)): the other is told whether the
+// object is whole, and makes the virtual base only then.
+int made = 0;
+struct VB { int v; VB() : v(7) { ++made; } };
+struct Stream : virtual VB {
+    int n;
+    Stream(const char* s) : n(0) { while (s[n]) ++n; }
+    Stream(int k) : Stream("abc") { n += k; }
+};
+struct Derived : Stream { Derived() : VB(), Stream(10) {} };
+int run() {
+    Stream a(5);
+    Derived d;
+    return a.n * 1000 + d.n * 10 + made + a.v * 100000;
+}

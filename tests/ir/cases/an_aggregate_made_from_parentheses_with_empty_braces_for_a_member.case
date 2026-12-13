@@ -1,0 +1,20 @@
+// "FReq Q(R, EKind::Prim, {}, false, F)" of an aggregate (C++20): each argument makes the member in
+// its place, "{}" an object of that member's class by its default constructor.
+struct FRay { double O; double D; };
+enum class EKind { All, Prim };
+struct FSet { int* Data; int Num; FSet() : Data(nullptr), Num(0) {} };
+struct FFilter { int* Ignore; explicit FFilter(int* I) : Ignore(I) {} FFilter() : Ignore(nullptr) {} };
+struct FReq {
+  FRay Ray;
+  EKind Kind = EKind::All;
+  FSet Custom;
+  bool bWant = false;
+  FFilter Filter;
+};
+int run() {
+  int x = 7;
+  FFilter F(&x);
+  FRay R = FRay{1.0, 2.0};
+  FReq Q(R, EKind::Prim, {}, false, F);
+  return (int)Q.Ray.D + (int)Q.Kind + Q.Custom.Num + (Q.bWant ? 100 : 0) + *Q.Filter.Ignore;
+}

@@ -1,0 +1,25 @@
+template <bool B, typename T = void> struct EnableIf { using Type = T; };
+template <typename T> struct EnableIf<false, T> {};
+template <typename T> struct IsArray { static constexpr bool Value = false; };
+template <typename T, unsigned long long N> struct IsArray<T[N]> { static constexpr bool Value = true; };
+template <typename T> struct RefType { using RealAttributeType = T; using Ref = T*; };
+template <typename T> struct View { T* p; };
+template <typename T> struct RegisterType : RefType<T> { static const unsigned Extent = 1; };
+template <typename T, unsigned long long N> struct RegisterType<T[N]> : RefType<View<T>> { using RealAttributeType = T; static const unsigned Extent = N; };
+enum class Flags { None, Mandatory };
+struct Attrs {
+  int total;
+  template <typename T, typename EnableIf<!IsArray<T>::Value, int>::Type = 0>
+  int Register(int name, int channels = 1, const T& def = T(), Flags f = Flags::None) { total += name + channels; return 1; }
+  template <typename T, typename EnableIf<IsArray<T>::Value, int>::Type = 0>
+  int Register(int name, int channels = 1, const typename RegisterType<T>::RealAttributeType& def = typename RegisterType<T>::RealAttributeType(), Flags f = Flags::None) {
+    total += name * 10 + channels + def * 100 + static_cast<int>(RegisterType<T>::Extent) * 1000;
+    return 2;
+  }
+};
+int run() {
+  Attrs a = {0};
+  int k = a.Register<float>(1, 1, 0.5f, Flags::Mandatory);
+  k += a.Register<int[2]>(2, 1, {3}, Flags::Mandatory);
+  return a.total + k;
+}

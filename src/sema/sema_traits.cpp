@@ -47,6 +47,19 @@ u32 noexcept_condition(Sema* s, u32 fn) {
     return 0;
 }
 
+// Whether function `fn`, in instance `inst`, is declared not to throw: as declared_noexcept, with
+// a "noexcept(condition)" told by the condition, in that instance, where it has a value.
+int noexcept_in(Sema* s, u32 fn, u32 inst) {
+    int declared = declared_noexcept(s, fn);
+    if (declared >= 0) return declared;
+    u32 condition = noexcept_condition(s, fn);
+    if (condition == 0 || s->unevaluated > 8) return -1;
+    Value value = {};
+    Why why = Why::None;
+    if (!eval_node(s, condition, Env{inst, fn}, &value, &why)) return -1;
+    return value.bits != 0 ? 1 : 0;
+}
+
 namespace {
 
 enum class Trait : u32 {
@@ -58,6 +71,7 @@ enum class Trait : u32 {
     IsTrivial, IsPod, IsStandardLayout, HasTrivialConstructor, HasTrivialCopy, HasTrivialAssign, IsTriviallyConstructible,
     IsConstructible, IsNothrowConstructible, IsConvertibleTo, IsDestructible, IsNothrowDestructible, HasVirtualDestructor,
     IsTriviallyAssignable, IsAssignable, IsNothrowAssignable, IsCompleteType, IsLiteral, IsAggregate, HasUniqueObjectRepresentations,
+    IsTriviallyEqualityComparable,
 };
 
 struct TraitName {
@@ -126,6 +140,7 @@ const TraitName kTraits[] = {
     {"__is_literal_type", Trait::IsLiteral},
     {"__is_aggregate", Trait::IsAggregate},
     {"__has_unique_object_representations", Trait::HasUniqueObjectRepresentations},
+    {"__is_trivially_equality_comparable", Trait::IsTriviallyEqualityComparable},
 };
 
 Trait trait_of(Sema* s, u32 ident) {
@@ -219,6 +234,25 @@ bool member_class(Sema* s, QualType type, Entity* out) {
     return true;
 }
 
+// Whether class `base` (a definition) declares the class whose key is `key` its friend, "friend
+// class FArchive;" in FArchiveState, whose destructor is private: what the base keeps private,
+// the friend may use.
+static bool befriends(Sema* s, u32 base, u32 key) {
+    const Parser* p = s->p;
+    const DeclSyntax* sx = syntax_or_null(s, base);
+    if (sx == nullptr || sx->spec_end == 0 || !tok_is(s, sx->spec_end, Tok::LBrace)) return false;
+    for (u32 t = sx->spec_end + 1; t + 2 < sx->decl_end; ++t) {
+        if (kw_at(s, t) != Kw::friend_) continue;
+        Kw k = kw_at(s, t + 1);
+        if (k != Kw::class_ && k != Kw::struct_) continue;
+        u32 name = t + 2;
+        while (name + 2 < sx->decl_end && tok_is(s, name + 1, Tok::ColonColon)) name += 2;
+        u32 named = name < p->tok_ref.count ? p->tok_ref.data[name] : 0;
+        if (named != 0 && p->decls.data[named].kind == DeclKind::Class && tag_key(s, named) == key) return true;
+    }
+    return false;
+}
+
 u32 compute_facts(Sema* s, u32 def, u32 inst, u32 depth) {
     const Parser* p = s->p;
     const Decl d = p->decls.data[def];
@@ -248,8 +282,14 @@ u32 compute_facts(Sema* s, u32 def, u32 inst, u32 depth) {
         u32 base = 0;
         if (!class_facts(s, bases[i].decl, bases[i].inst, &base, &why, depth + 1)) return kClassUnknown;
         facts |= base & kClassInherited;
-        // A base's private destructor deletes the class's own.
-        if (base & kClassPrivateDtor) facts |= kClassDeletedDtor;
+        // A base's private destructor deletes the class's own, unless the base befriends it.
+        if (base & kClassPrivateDtor) {
+            u32 base_def = 0;
+            u32 base_env = 0;
+            Why base_why = Why::None;
+            bool befriended = class_pattern(s, bases[i].decl, bases[i].inst, &base_def, &base_env, &base_why) && befriends(s, base_def, tag_key(s, def));
+            if (!befriended) facts |= kClassDeletedDtor;
+        }
         if (base & (kClassPolymorphic)) facts |= kClassPolymorphic | kClassNonTrivialDefault | kClassNonTrivialCopy | kClassNonTrivialMove |
                                                   kClassNonTrivialCopyAssign | kClassNonTrivialMoveAssign;
         if (base & kClassVirtualDtor) facts |= kClassVirtualDtor | kClassNonTrivialDtor;
@@ -295,7 +335,8 @@ u32 compute_facts(Sema* s, u32 def, u32 inst, u32 depth) {
                 if (inner & (kClassPrivateDtor | kClassProtectedDtor)) facts |= kClassDeletedDtor;
                 if (inner & kClassNotStandardLayout) facts |= kClassNotStandardLayout;
                 // A member with no usable default constructor takes the class's away.
-                if ((inner & kClassUserCtor) && !(inner & kClassDefaultCtor)) facts |= kClassDeletedDefault | kClassNonTrivialDefault;
+                // (Not one given an initializer where it is declared, "W A{TEXTVIEW(...)};": that makes it.)
+                if ((inner & kClassUserCtor) && !(inner & kClassDefaultCtor)) facts |= member.init == 0 ? kClassDeletedDefault | kClassNonTrivialDefault : kClassNonTrivialDefault;
             }
         } else if (member.kind == DeclKind::Function && !(member.flags & kDeclFriend)) {
             const DeclSyntax* fx = syntax_or_null(s, c);
@@ -454,6 +495,81 @@ Type element_type(Sema* s, QualType t, u32* quals) {
     return ty;
 }
 
+Answer class_trait(Sema* s, Trait trait, QualType type, Why* why);
+
+// How many bits of an object of `type` its value is made of, if every one of its bytes is
+// part of its value and two objects of one value are the same bytes (__has_unique_object_representations):
+// -1 if not, -2 if not known.
+static i64 unique_bits(Sema* s, QualType type, Why* why, u32 depth) {
+    if (type == 0 || is_unresolved(s, type) || depth > 32) return -2;
+    const Type c = canonical_type(s, type);
+    switch (c.kind) {
+        case TypeKind::Builtin:
+            switch (c.builtin) {
+                case Builtin::Bool: case Builtin::Char: case Builtin::SChar: case Builtin::UChar: case Builtin::Char8: return 8;
+                case Builtin::WChar: case Builtin::Char16: case Builtin::Short: case Builtin::UShort: return 16;
+                case Builtin::Char32: case Builtin::Int: case Builtin::UInt: case Builtin::Long: case Builtin::ULong: return 32;
+                case Builtin::LongLong: case Builtin::ULongLong: return 64;
+                case Builtin::Int128: case Builtin::UInt128: return 128;
+                case Builtin::Float16: case Builtin::Float: case Builtin::Double: case Builtin::LongDouble: case Builtin::Float128: case Builtin::BFloat16:
+                    return -1;  // (+0 and -0 are equal, and NaNs of other bits)
+                default: return -1;
+            }
+        case TypeKind::Enum: {
+            u64 size = 0;
+            u32 align = 0;
+            if (!sema_size_align(s, type, &size, &align, why)) return -2;
+            return static_cast<i64>(size * 8);
+        }
+        case TypeKind::Pointer: return 64;
+        case TypeKind::Array: {
+            if ((c.flags & kTypeIncomplete) || c.b == 0) return -1;
+            i64 one = unique_bits(s, c.a, why, depth + 1);
+            return one < 0 ? one : one * static_cast<i64>(c.b);
+        }
+        case TypeKind::Record: break;
+        case TypeKind::MemberPointer: return -2;
+        default: return -1;
+    }
+    Answer copyable = class_trait(s, Trait::IsTriviallyCopyable, type, why);
+    if (copyable == Answer::No) return -1;
+    if (copyable != Answer::Yes) return -2;
+    const RecordLayout* layout = layout_of(s, c.a, c.d, why);
+    if (layout == nullptr) return -2;
+    if (layout->flags & kLayoutUnion) return -2;
+    if (layout->vbase_count != 0) return -1;
+    const Parser* p = s->p;
+    i64 total = 0;
+    for (u32 i = 0; i < layout->base_count; ++i) {
+        const BasePlace& base = s->bases.data[layout->first_base + i];
+        i64 bits = unique_bits(s, type_record(s, base.decl, base.inst), why, depth + 1);
+        if (bits < 0) return bits;
+        total += bits;
+    }
+    for (u32 i = 0; i < layout->field_count; ++i) {
+        u32 field = s->field_decls.data[layout->first_field + i];
+        const Decl& fd = p->decls.data[field];
+        if (fd.kind != DeclKind::Field) {
+            i64 bits = unique_bits(s, type_record(s, tag_key(s, field), layout->inst), why, depth + 1);
+            if (bits < 0) return bits;
+            total += bits;
+            continue;
+        }
+        bool is_bit_field = false;
+        u32 width = field_bit_width(s, field, layout->inst, &is_bit_field);
+        if (is_bit_field) {
+            if (width == 0) return -2;
+            total += width;
+            continue;
+        }
+        i64 bits = unique_bits(s, decl_type(s, field, layout->inst), why, depth + 1);
+        if (bits < 0) return bits;
+        total += bits;
+    }
+    // (An empty class is one byte that is no part of its value.)
+    return total == static_cast<i64>(layout->size) * 8 ? total : (total == 0 && layout->field_count == 0 ? 0 : -1);
+}
+
 // A trait of a class's special members: `needs_complete` ones are of the element type.
 Answer class_trait(Sema* s, Trait trait, QualType type, Why* why) {
     u32 quals = 0;
@@ -593,9 +709,21 @@ Answer converts(Sema* s, QualType from, QualType to, Why* why) {
     if (tt.kind == TypeKind::LValueRef || tt.kind == TypeKind::RValueRef) {
         QualType target = canonical(s, tt.a);
         const Type rt = type_of(s, target);
-        bool const_ref = tt.kind == TypeKind::LValueRef && (qt_quals(target) & kQualConst) && !(qt_quals(target) & kQualVolatile);
-        bool quals_ok = (qt_quals(source) & ~qt_quals(target)) == 0;
+        u32 source_quals = qt_quals(source);
+        u32 target_quals = qt_quals(target);
         bool same = (source & ~kQualMask) == (target & ~kQualMask);
+        if (!same && st.kind == TypeKind::Array && rt.kind == TypeKind::Array && st.b == rt.b && ((st.flags ^ rt.flags) & kTypeIncomplete) == 0) {
+            // (An array's qualifiers are its elements': "const int (&)[3]" from an int[3].)
+            QualType source_element = canonical(s, st.a);
+            QualType target_element = canonical(s, rt.a);
+            if ((source_element & ~kQualMask) == (target_element & ~kQualMask)) {
+                same = true;
+                source_quals |= qt_quals(source_element);
+                target_quals |= qt_quals(target_element);
+            }
+        }
+        bool const_ref = tt.kind == TypeKind::LValueRef && (target_quals & kQualConst) && !(target_quals & kQualVolatile);
+        bool quals_ok = (source_quals & ~target_quals) == 0;
         bool derived = false;
         if (!same && st.kind == TypeKind::Record && rt.kind == TypeKind::Record) {
             if (!is_base_of(s, Entity{rt.a, rt.d}, Entity{st.a, st.d}, &derived, why, 0)) return Answer::Unknown;
@@ -780,7 +908,7 @@ Answer assignable_from_scalar(Sema* s, QualType cls, QualType source, Why* why) 
 // operator= with no "&" takes: answered only for a class that declares none.) Answered only where that is
 // certain: by the operator= the class declares, or by the one it is given, which is deleted
 // where it declares a move constructor or a member or base cannot be assigned in the same way.
-Answer class_assignable(Sema* s, QualType cls, QualType source, bool rvalue, bool object, u32 depth) {
+Answer class_assignable(Sema* s, QualType cls, QualType source, bool rvalue, bool object, u32 depth, bool as_base) {
     const Parser* p = s->p;
     const Type c = type_of(s, cls);
     u32 def = 0;
@@ -847,7 +975,9 @@ Answer class_assignable(Sema* s, QualType cls, QualType source, bool rvalue, boo
         u32 owner = p->scopes.data[d.scope].owner;
         if (owner == 0 || tag_key(s, owner) != tag_key(s, def)) return Answer::Unknown;
         u8 access = d.reserved & kDeclAccessMask;
-        if (access == kDeclPrivate || access == kDeclProtected) return Answer::Unknown;
+        // (A base's protected one is the derived class's to call, as its own operator= does:
+        // TDelegate's defaulted move beside TDelegateRegistration's protected one.)
+        if (access == kDeclPrivate || (access == kDeclProtected && !as_base)) return Answer::Unknown;
         const DeclSyntax* fx = syntax_or_null(s, r.decl);
         if (fx != nullptr && (fx->extra & kSyntaxDeleted)) return Answer::No;
         if (!(fx != nullptr && (fx->extra & kSyntaxDefaulted))) return Answer::Yes;
@@ -875,13 +1005,23 @@ Answer class_assignable(Sema* s, QualType cls, QualType source, bool rvalue, boo
     if (!class_bases(s, def, env, &bases, &base_count, &why)) return Answer::Unknown;
     for (u32 i = 0; i < base_count; ++i) {
         if (bases[i].is_virtual) return Answer::Unknown;
-        Answer base = class_assignable(s, canonical(s, type_record(s, bases[i].decl, bases[i].inst)) & ~kQualMask, 0, rvalue, false, depth + 1);
+        Answer base = class_assignable(s, canonical(s, type_record(s, bases[i].decl, bases[i].inst)) & ~kQualMask, 0, rvalue, false, depth + 1, true);
         if (base == Answer::No) return no;
         if (base == Answer::Unknown) result = Answer::Unknown;
     }
     for (u32 child = p->decls.data[def].first_child; child != 0; child = p->decls.data[child].next) {
         const Decl& d = p->decls.data[child];
-        if (d.kind == DeclKind::Class && (d.reserved & kClassAnonymousMember)) return Answer::Unknown;
+        if (d.kind == DeclKind::Class && (d.reserved & kClassAnonymousMember)) {
+            // An anonymous union or struct: assigned bit for bit where all it holds is, as
+            // TObjectPtr's "union { FObjectPtr ObjectPtr; T* DebugPtr; };" is.
+            QualType inner = type_record(s, tag_key(s, child), env);
+            Entity held = {};
+            u32 facts = 0;
+            if (inner == 0 || is_unresolved(s, inner) || !member_class(s, inner, &held) || !class_facts(s, held.decl, held.inst, &facts, &why, 0)) return Answer::Unknown;
+            if (facts & (kClassUnknown | kClassNonTrivialCopyAssign | kClassNonTrivialMoveAssign | kClassDeletedCopy)) return Answer::Unknown;
+            if (facts & kClassReferenceOrConst) return no;
+            continue;
+        }
         if (d.kind != DeclKind::Field) continue;
         QualType member = decl_type(s, child, env);
         if (member == 0 || is_unresolved(s, member)) return Answer::Unknown;
@@ -894,7 +1034,7 @@ Answer class_assignable(Sema* s, QualType cls, QualType source, bool rvalue, boo
             if (quals & kQualConst) return Answer::Unknown;  // (only a const operator= of its own)
             QualType inner = whole;
             while (type_of(s, inner).kind == TypeKind::Array) inner = canonical(s, type_of(s, inner).a);
-            Answer a = class_assignable(s, inner & ~kQualMask, 0, rvalue, false, depth + 1);
+            Answer a = class_assignable(s, inner & ~kQualMask, 0, rvalue, false, depth + 1, false);
             if (a == Answer::No) return no;
             if (a == Answer::Unknown) result = Answer::Unknown;
             continue;
@@ -957,6 +1097,21 @@ static Answer class_value_init(Sema* s, QualType t0, const Type& element, Trait 
         bool hidden = made == Answer::Unknown && r.kind == Overload::Chosen && r.decl != 0 && r.implicit == kImplicitNone;
         result = made == Answer::No ? Answer::No : hidden ? Answer::Unknown : Answer::Yes;
     }
+    if (result == Answer::Unknown && trait == Trait::IsNothrowConstructible && !(facts & (kClassUnknown | kClassDeletedDtor | kClassThrowingDtor))) {
+        // Without throwing: the implicit one where it is trivial; one the class declares where
+        // it is declared noexcept ("constexpr allocator() noexcept {}").
+        if (!(facts & (kClassUserCtor | kClassDefaultCtor | kClassDeletedDefault | kClassReferenceOrConst | kClassNonTrivialDefault | kClassNonTrivialDtor))) {
+            result = Answer::Yes;
+        } else if (facts & kClassDefaultCtor) {
+            OverloadResult r = constructors_for(s, t0 & ~kQualMask, nullptr, 0, false, false, true);
+            Answer made = chosen_constructor(s, r, outside);
+            if (made == Answer::No) result = Answer::No;
+            if (made == Answer::Yes && r.kind == Overload::Chosen && r.decl != 0) {
+                int no_throw = noexcept_in(s, r.decl, r.inst);
+                if (no_throw >= 0) result = answer(no_throw == 1);
+            }
+        }
+    }
     if (result == Answer::Unknown && trait == Trait::IsConstructible && !(facts & (kClassUnknown | kClassDeletedDtor))) {
         // One chosen for no arguments that the class declares: a template's, "template <class...
         // A> T(A&&...)"; no where that one is deleted ("T() = delete;") or not public.
@@ -1002,6 +1157,51 @@ static Answer implicit_move_nothrow(Sema* s, u32 decl, u32 inst, u32 depth) {
             Value v = {};
             Why inner = Why::None;
             if (!trait_value(s, Trait::IsNothrowConstructible, operands, 2, &v, &inner)) {
+                result = Answer::Unknown;
+            } else if (v.bits == 0) {
+                return Answer::No;
+            }
+            if (i < base_count) break;
+        }
+    }
+    return result;
+}
+
+// Whether the copy constructor a class does not declare can copy each base and field from a
+// const lvalue of it: No if one cannot be ("Off(const Off&) = delete" in a member makes the
+// class's own copy deleted), Unknown where one is not told.
+static Answer implicit_copy_members(Sema* s, u32 decl, u32 inst) {
+    const Parser* p = s->p;
+    u32 def = 0;
+    u32 env = 0;
+    Why why = Why::None;
+    if (!class_pattern(s, decl, inst, &def, &env, &why)) return Answer::Unknown;
+    const BaseSpec* bases = nullptr;
+    u32 base_count = 0;
+    if (!class_bases(s, def, env, &bases, &base_count, &why)) return Answer::Unknown;
+    Answer result = Answer::Yes;
+    for (u32 i = 0; i <= base_count; ++i) {
+        // The bases, then the fields.
+        u32 c = i < base_count ? 0 : p->decls.data[def].first_child;
+        for (bool first = true; first || c != 0; first = false) {
+            QualType type = 0;
+            if (i < base_count) {
+                type = type_record(s, bases[i].decl, bases[i].inst);
+            } else {
+                while (c != 0 && p->decls.data[c].kind != DeclKind::Field) c = p->decls.data[c].next;
+                if (c == 0) break;
+                type = decl_type(s, c, env);
+                c = p->decls.data[c].next;
+            }
+            if (type == 0 || is_unresolved(s, type)) return Answer::Unknown;
+            Type t = canonical_type(s, type);
+            while (t.kind == TypeKind::Array) t = canonical_type(s, t.a);
+            if (t.kind != TypeKind::Record) continue;
+            QualType whole = type_record(s, t.a, t.d);
+            QualType operands[2] = {whole, type_reference(s, whole | kQualConst, false)};
+            Value v = {};
+            Why inner = Why::None;
+            if (!trait_value(s, Trait::IsConstructible, operands, 2, &v, &inner)) {
                 result = Answer::Unknown;
             } else if (v.bits == 0) {
                 return Answer::No;
@@ -1197,6 +1397,12 @@ bool trait_value(Sema* s, Trait trait, const QualType* types, u32 count, Value* 
                         result = answer(class_conversion_to(s, class_type, types[0], &converter_inst, true) != 0);
                     } else if (trait == Trait::IsConstructible && converts(s, types[1], types[0], why) == Answer::Yes) {
                         result = Answer::Yes;
+                    } else if (object.type != 0 && class_scalar_conversion(s, object, true, &scalar) == 1 && scalar.type != 0 && !is_unresolved(s, scalar.type) &&
+                               canonical_type(s, types[0]).kind == TypeKind::Pointer && canonical_type(s, scalar.type).kind == TypeKind::Pointer) {
+                        // (Its one conversion function makes a pointer that does not become this
+                        // one: "std::is_constructible_v<const UObject*, TNonNullPtr<FProperty>>".)
+                        Why scalar_why = Why::None;
+                        if (converts(s, canonical(s, scalar.type) & ~kQualMask, types[0], &scalar_why) == Answer::No) result = Answer::No;
                     }
                     break;
                 }
@@ -1205,12 +1411,72 @@ bool trait_value(Sema* s, Trait trait, const QualType* types, u32 count, Value* 
                     result = Answer::Yes;
                 } else if (implicit == Answer::No && !is_ref && !(c0.kind == TypeKind::Enum || plain.kind == TypeKind::Enum || c0.kind == TypeKind::Pointer)) {
                     result = Answer::No;
+                } else if (implicit == Answer::No && (c0.kind == TypeKind::Enum || c0.kind == TypeKind::Builtin) &&
+                           (plain.kind == TypeKind::Enum || plain.kind == TypeKind::Builtin || plain.kind == TypeKind::Pointer)) {
+                    // (An enum from another enum or a number, or a number from a scoped enum or a
+                    // pointer: "T x(v)" is not a cast, it converts as "T x = v" does.
+                    // std::is_constructible_v<EZ, EForceInit>.)
+                    result = Answer::No;
+                } else if (implicit == Answer::No && c0.kind == TypeKind::Pointer && (plain.kind == TypeKind::Enum || plain.kind == TypeKind::Builtin)) {
+                    // (A pointer from an enum or a number, "std::is_constructible_v<UWidget*,
+                    // EForceInit>": no conversion makes one, explicit or not.)
+                    result = Answer::No;
                 } else if (implicit == Answer::No && c0.kind == TypeKind::Pointer && plain.kind == TypeKind::Pointer) {
                     // (A pointer from a pointer: "T x(p)" converts p as "T x = p" does, so not
                     // TNotNull<const B*> from a const A*.)
                     result = Answer::No;
                 }
                 break;
+            }
+            if (count >= 2 && c0.kind == TypeKind::Record && !is_ref && (trait == Trait::IsConstructible || trait == Trait::IsNothrowConstructible) &&
+                plain_aggregate(s, t0 & ~kQualMask)) {
+                // An aggregate from values in parentheses (C++20, [dcl.init]/17.6.2.2): each of its
+                // first members copy-initialized from one, unless one value is of the class itself.
+                const Type source = canonical_type(s, types[1]);
+                const Type plain = source.kind == TypeKind::LValueRef || source.kind == TypeKind::RValueRef ? canonical_type(s, source.a) : source;
+                bool itself = count == 2 && plain.kind == TypeKind::Record && plain.a == c0.a && plain.d == c0.d;
+                Why layout_why = Why::None;
+                const RecordLayout* layout = itself ? nullptr : layout_of(s, c0.a, c0.d, &layout_why);
+                if (layout != nullptr) {
+                    bool union_class = (layout->flags & kLayoutUnion) != 0;
+                    if (count - 1 > layout->field_count || (union_class && count > 2)) {
+                        result = Answer::No;
+                        break;
+                    }
+                    Answer all = Answer::Yes;
+                    for (u32 i = 1; i < count && all != Answer::No; ++i) {
+                        QualType member = decl_type(s, s->field_decls.data[layout->first_field + i - 1], layout->inst);
+                        if (member == 0 || is_unresolved(s, member)) {
+                            all = Answer::Unknown;
+                            continue;
+                        }
+                        Answer each = converts(s, types[i], member, why);
+                        if (each != Answer::Yes) all = each == Answer::No ? Answer::No : Answer::Unknown;
+                    }
+                    if (all == Answer::No || (all == Answer::Yes && trait == Trait::IsConstructible)) {
+                        result = all;
+                        break;
+                    }
+                    if (all == Answer::Yes && trait == Trait::IsNothrowConstructible) {
+                        // Without throwing where every member is a number, a pointer or an enum and
+                        // every value given is not of a class: nothing is called.
+                        bool quiet = true;
+                        for (u32 i = 0; i < layout->field_count && quiet; ++i) {
+                            u32 field = s->field_decls.data[layout->first_field + i];
+                            QualType member = decl_type(s, field, layout->inst);
+                            quiet = member != 0 && !is_unresolved(s, member) && is_scalar_type(canonical_type(s, member)) && s->p->decls.data[field].init == 0;
+                        }
+                        for (u32 i = 1; i < count && quiet; ++i) {
+                            const Type given = canonical_type(s, types[i]);
+                            const Type given_plain = given.kind == TypeKind::LValueRef || given.kind == TypeKind::RValueRef ? canonical_type(s, given.a) : given;
+                            quiet = given_plain.kind != TypeKind::Record;
+                        }
+                        if (quiet) {
+                            result = Answer::Yes;
+                            break;
+                        }
+                    }
+                }
             }
             if (count >= 3 && c0.kind != TypeKind::Array && (is_ref || element.kind != TypeKind::Record)) {
                 // A number, a pointer, an enum or a reference from several arguments: never.
@@ -1238,7 +1504,7 @@ bool trait_value(Sema* s, Trait trait, const QualType* types, u32 count, Value* 
                 if (usable == Answer::Yes && trait == Trait::IsConstructible) result = Answer::Yes;
                 if (usable != Answer::Yes) break;
                 if (chosen.kind == Overload::Chosen && trait == Trait::IsNothrowConstructible && chosen.decl != 0) {
-                    int no_throw = declared_noexcept(s, chosen.decl);
+                    int no_throw = noexcept_in(s, chosen.decl, chosen.inst);
                     if (no_throw == 0) result = Answer::No;
                     // (Destructors do not throw unless declared to.)
                     if (no_throw == 1) result = Answer::Yes;
@@ -1267,6 +1533,23 @@ bool trait_value(Sema* s, Trait trait, const QualType* types, u32 count, Value* 
                     Answer usable = chosen.kind == Overload::Chosen && chosen.implicit != kImplicitNone ? Answer::Yes : chosen_constructor(s, chosen, true);
                     // (Two constructors that take it alike, surely: none is chosen.)
                     if (chosen.kind == Overload::Unknown && chosen.why == kWhyAmbiguous && chosen.surely_ambiguous) usable = Answer::No;
+                    // (An object of another class whose conversion function makes one, an explicit one
+                    // too: "T x(v)" gives the copy or move constructor what it makes,
+                    // [over.match.copy]/1.2. std::is_constructible_v<FName, FPCGAttributePropertySelector>.)
+                    u32 converter_inst = 0;
+                    if (usable == Answer::No && chosen.kind == Overload::None && plain.kind == TypeKind::Record && (plain.a != c0.a || plain.d != c0.d) &&
+                        class_conversion_to(s, canonical(s, source.kind == TypeKind::LValueRef || source.kind == TypeKind::RValueRef ? source.a : types[1]), t0 & ~kQualMask,
+                                            &converter_inst, true) != 0) {
+                        usable = Answer::Yes;
+                    }
+                    // (The copy the class does not declare, from an lvalue of itself, where a base
+                    // or field has a deleted copy: deleted too if that one cannot copy, terse's
+                    // ArchiveOffset in dna::Index.)
+                    if (usable == Answer::Yes && chosen.kind == Overload::Chosen && chosen.implicit != kImplicitNone && source.kind == TypeKind::LValueRef &&
+                        plain.kind == TypeKind::Record && plain.a == c0.a && plain.d == c0.d && class_facts(s, c0.a, c0.d, &facts, why, 0) && (facts & kClassDeletedCopy) &&
+                        implicit_copy_members(s, c0.a, c0.d) == Answer::No) {
+                        usable = Answer::No;
+                    }
                     // (A copy or move the class does not declare is taken as usable: a member's
                     // deleted copy may be one a requires-clause rules out, TOptional's.)
                     if (usable == Answer::Yes && class_facts(s, c0.a, c0.d, &facts, why, 0) && !(facts & (kClassUnknown | kClassDeletedDtor))) {
@@ -1276,7 +1559,7 @@ bool trait_value(Sema* s, Trait trait, const QualType* types, u32 count, Value* 
                             // (one the class does not declare is not followed here, but for the
                             // copy it is given from a const object of itself, which throws where
                             // a member's or base's copy may).
-                            int no_throw = chosen.kind == Overload::Chosen && chosen.decl != 0 ? declared_noexcept(s, chosen.decl) : -1;
+                            int no_throw = chosen.kind == Overload::Chosen && chosen.decl != 0 ? noexcept_in(s, chosen.decl, chosen.inst) : -1;
                             bool const_copy = source.kind == TypeKind::LValueRef && (qt_quals(canonical(s, source.a)) & kQualConst) && plain.a == c0.a && plain.d == c0.d;
                             if (no_throw < 0 && chosen.kind == Overload::Chosen && chosen.implicit != kImplicitNone && const_copy && (facts & kClassThrowingCopy)) no_throw = 0;
                             // (The move it is given, from an rvalue of itself.)
@@ -1321,7 +1604,7 @@ bool trait_value(Sema* s, Trait trait, const QualType* types, u32 count, Value* 
                     // derived from it: by the operator= it is given.
                     QualType from = 0;
                     bool rvalue = false;
-                    if (assigned_from(s, t0 & ~kQualMask, types[1], &from, &rvalue)) result = class_assignable(s, canonical(s, t0) & ~kQualMask, from, rvalue, true, 0);
+                    if (assigned_from(s, t0 & ~kQualMask, types[1], &from, &rvalue)) result = class_assignable(s, canonical(s, t0) & ~kQualMask, from, rvalue, true, 0, false);
                 }
                 break;
             }
@@ -1337,7 +1620,7 @@ bool trait_value(Sema* s, Trait trait, const QualType* types, u32 count, Value* 
                     QualType derived = 0;
                     bool rvalue = false;
                     if (trait == Trait::IsAssignable && assigned_from(s, target & ~kQualMask, types[1], &derived, &rvalue)) {
-                        result = class_assignable(s, target & ~kQualMask, derived, rvalue, false, 0);
+                        result = class_assignable(s, target & ~kQualMask, derived, rvalue, false, 0, false);
                     }
                     break;
                 }
@@ -1365,7 +1648,7 @@ bool trait_value(Sema* s, Trait trait, const QualType* types, u32 count, Value* 
                 }
                 // An assignment of its own, or one it is given that is not the plain one: by
                 // the one chosen, or the members and bases it assigns.
-                if (result == Answer::Unknown && trait == Trait::IsAssignable) result = class_assignable(s, target & ~kQualMask, 0, from.kind != TypeKind::LValueRef, false, 0);
+                if (result == Answer::Unknown && trait == Trait::IsAssignable) result = class_assignable(s, target & ~kQualMask, 0, from.kind != TypeKind::LValueRef, false, 0, false);
                 break;
             }
             if (qt_quals(target) & kQualConst) {
@@ -1378,9 +1661,40 @@ bool trait_value(Sema* s, Trait trait, const QualType* types, u32 count, Value* 
             result = converts(s, types[1], target & ~kQualMask, why);
             break;
         }
+        case Trait::IsTriviallyEqualityComparable: {
+            // Whether "a == b" compares the bytes, as clang's builtin answers it (MSVC's
+            // std::equal asks, for memcmp): integers and pointers yes; floating point (-0.0,
+            // NaN) and enums (which may have an operator== of their own) no; a class that declares
+            // no operator== no.
+            if (count != 1) break;
+            const Type c = canonical_type(s, types[0]);
+            if (c.kind == TypeKind::Builtin) {
+                result = answer(c.builtin != Builtin::Void && !is_floating(c.builtin));
+            } else if (c.kind == TypeKind::Pointer) {
+                result = Answer::Yes;
+            } else if (c.kind == TypeKind::Enum || c.kind == TypeKind::LValueRef || c.kind == TypeKind::RValueRef || c.kind == TypeKind::Function) {
+                result = Answer::No;
+            } else if (c.kind == TypeKind::Record) {
+                u32 def = 0;
+                u32 env = 0;
+                Why own = Why::None;
+                if (class_pattern(s, c.a, c.d, &def, &env, &own) && s->p->decls.data[def].own_scope != 0 &&
+                    s->p->names.find((u64{s->p->decls.data[def].own_scope} << 32) | (kNameOperatorTok + static_cast<u32>(Tok::EqualEqual))) == nullptr) {
+                    result = Answer::No;
+                }
+            }
+            break;
+        }
+        case Trait::HasUniqueObjectRepresentations: {
+            if (count != 1) break;
+            i64 bits = unique_bits(s, types[0], why, 0);
+            // (Not of an empty class: its one byte is no part of its value.)
+            if (bits > 0) result = Answer::Yes;
+            if (bits == -1 || bits == 0) result = Answer::No;
+            break;
+        }
         case Trait::IsCompleteType:
         case Trait::IsAggregate:
-        case Trait::HasUniqueObjectRepresentations:
         case Trait::IsLiteral: break;
         default:
             if (count == 1) result = class_trait(s, trait, types[0], why);
@@ -1406,6 +1720,21 @@ bool ends_trivially(Sema* s, QualType type) {
     u32 facts = 0;
     Why why = Why::None;
     return class_facts(s, c.a, c.d, &facts, &why, 0) && !(facts & (kClassUnknown | kClassNonTrivialDtor | kClassDeletedDtor));
+}
+
+// Whether ending an object of `type` may throw: 0 if its destructor, and its members' and bases',
+// certainly throw nothing, 1 if one is noexcept(false), -1 if not told.
+int ending_throws(Sema* s, QualType type) {
+    if (type == 0 || is_unresolved(s, type)) return -1;
+    Type c = canonical_type(s, type);
+    while (c.kind == TypeKind::Array) c = canonical_type(s, c.a);
+    if (c.kind == TypeKind::Closure) return -1;  // (its captures: not looked into)
+    if (c.kind != TypeKind::Record) return 0;
+    u32 facts = 0;
+    Why why = Why::None;
+    if (!class_facts(s, c.a, c.d, &facts, &why, 0) || (facts & kClassDeletedDtor)) return -1;
+    if (facts & kClassThrowingDtor) return 1;
+    return (facts & kClassUnknown) ? -1 : 0;
 }
 
 bool copies_trivially(Sema* s, QualType type) {

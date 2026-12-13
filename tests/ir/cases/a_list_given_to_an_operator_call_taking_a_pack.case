@@ -1,0 +1,13 @@
+struct Arr { int n; int first; };
+struct Pt { int x; int y; Pt(int a, int b) : x(a), y(b) {} };
+template <class R, class... P> struct Fn {
+  int (*f)(P...);
+  R operator()(P... p) const { return f(p...); }
+};
+int take(const Arr& a, const bool b) { return a.n * 10 + a.first + (b ? 100 : 0); }
+int take_pt(Pt p, int k) { return p.x * p.y + k; }
+int run() {
+  Fn<int, const Arr&, const bool> F = {&take};
+  Fn<int, Pt, int> G = {&take_pt};
+  return F({2, 7}, true) + G({3, 4}, 5) * 1000;
+}

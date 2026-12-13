@@ -1,0 +1,20 @@
+// "v -= 1; v -= {1, 2};": the operator chosen for the number is not the one for the list,
+// which only the class's own "operator-=(const vec&)" takes (RigLogic's TestVec.cpp).
+template<int L, typename T>
+struct vec {
+    T values[L];
+    vec() : values{} {}
+    vec(T a, T b) : values{a, b} {}
+    template<typename U> vec& operator-=(U rhs) { for (int i = 0; i < L; ++i) values[i] -= rhs; return *this; }
+    template<typename U> vec& operator-=(const vec<L, U>& rhs) { for (int i = 0; i < L; ++i) values[i] -= rhs.values[i]; return *this; }
+    vec& operator-=(const vec& rhs) { return operator-= <T>(rhs); }
+};
+int run() {
+    vec<2, long> v{50, 80};
+    v -= 1;
+    v -= {1, 2};
+    vec<2, long> w{50, 80};
+    w -= {3, 4};
+    w -= 2;
+    return static_cast<int>(v.values[0] * 100 + v.values[1] + (w.values[0] * 100 + w.values[1]) * 10000);
+}

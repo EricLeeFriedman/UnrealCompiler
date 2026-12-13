@@ -7,20 +7,18 @@ $"?Min@?$Box@D@@2HB" = comdat any
 
 define dso_local i32 @"?run@@YAHXZ"() {
 L0:
-  %t0 = load i32, ptr @"?Min@?$Box@N@@2HB", align 4
-  %t1 = load i32, ptr @"?Count@?$Box@N@@2HA", align 4
-  %t2 = mul nsw i32 %t1, 10
-  %t3 = add nsw i32 %t0, %t2
-  %t4 = load i32, ptr @"?Undetermined@?$Box@N@@2ULabel@@B", align 4
-  %t5 = mul nsw i32 %t4, 100
-  %t6 = add nsw i32 %t3, %t5
-  %t7 = load i32, ptr @"?Min@?$Box@D@@2HB", align 4
-  %t8 = mul nsw i32 %t7, 1000
-  %t9 = add nsw i32 %t6, %t8
-  %t10 = load i32, ptr @"?Undetermined@?$Box@M@@2ULabel@@B", align 4
-  %t11 = mul nsw i32 %t10, 10000
-  %t12 = add nsw i32 %t9, %t11
-  ret i32 %t12
+  %t0 = load i32, ptr @"?Count@?$Box@N@@2HA", align 4
+  %t1 = mul nsw i32 %t0, 10
+  %t2 = add nsw i32 3, %t1
+  %t3 = load i32, ptr @"?Undetermined@?$Box@N@@2ULabel@@B", align 4
+  %t4 = mul nsw i32 %t3, 100
+  %t5 = add nsw i32 %t2, %t4
+  %t6 = mul nsw i32 9, 1000
+  %t7 = add nsw i32 %t5, %t6
+  %t8 = load i32, ptr @"?Undetermined@?$Box@M@@2ULabel@@B", align 4
+  %t9 = mul nsw i32 %t8, 10000
+  %t10 = add nsw i32 %t7, %t9
+  ret i32 %t10
 }
 
 $"?Min@?$Box@M@@2HB" = comdat any
@@ -60,10 +58,6 @@ L0:
 }
 
 $"??0Label@@QEAA@H@Z" = comdat any
-
-$"?Min@?$Box@N@@2HB" = comdat any
-
-@"?Min@?$Box@N@@2HB" = linkonce_odr dso_local constant [4 x i8] c"\03\00\00\00", comdat, align 4
 
 $"?Count@?$Box@N@@2HA" = comdat any
 

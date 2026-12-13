@@ -1,0 +1,18 @@
+struct Shared;
+struct ConstShared {
+  int s; int m;
+  template <class O> bool operator==(const O& o) const { return s == o.s && m == o.m; }
+  template <class O> bool operator!=(const O& o) const { return !operator==(o); }
+};
+struct Shared {
+  int s; int m;
+  template <class O> bool operator==(const O& o) const { return s == o.s; }
+  template <class O> bool operator!=(const O& o) const { return !operator==(o); }
+};
+static bool same(const Shared& b) { ConstShared a = {1, 2}; return a == b; }
+static bool same_back(const ConstShared& a) { Shared b = {1, 3}; return b == a; }
+int run() {
+  Shared b = {1, 3};
+  ConstShared a = {1, 2};
+  return (same(b) ? 1 : 2) * 100 + (same_back(a) ? 1 : 2) * 10 + (a != b ? 1 : 2);
+}

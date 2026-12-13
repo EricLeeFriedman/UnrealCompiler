@@ -1,0 +1,20 @@
+// decltype of a function's name: its function type, in a body (a static local array of
+// pointers to such functions, in a member function of a class template, as RigLogic's
+// TwistSwingJointsEvaluator has) and in a namespace.
+struct Q { float x, w; };
+static inline Q byX(const Q& in) { return Q{in.x, in.w}; }
+static inline Q byY(const Q& in) { return Q{in.x * 2, in.w}; }
+using Split = decltype(byX);
+Split* chosen = byY;
+template <typename T> struct Ev {
+    int calc(int axis) const {
+        static constexpr decltype(byX)* sep[] = {byX, byY};
+        Q q{3, 1};
+        return (int)sep[axis](q).x;
+    }
+};
+int run() {
+    Ev<int> e{};
+    decltype(byX)* p = byX;
+    return e.calc(0) * 100 + e.calc(1) * 10 + (int)p(Q{4, 1}).x + (int)chosen(Q{1, 1}).x * 1000;
+}

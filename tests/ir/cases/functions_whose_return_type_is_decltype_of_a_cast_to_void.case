@@ -1,0 +1,27 @@
+// "template <typename AppendedCharType> inline auto Add(AppendedCharType Char) ->
+// decltype(AppendChar(Char), (void)0)" (StringBuilder.h, the output of Algo::Transform): a
+// cast to void is well-formed for any value, so the function's type is known, its result void.
+template <bool B, class T = void> struct en {};
+template <class T> struct en<true, T> { using type = T; };
+template <class T> struct IsChar { static constexpr bool Value = false; };
+template <> struct IsChar<char> { static constexpr bool Value = true; };
+template <> struct IsChar<wchar_t> { static constexpr bool Value = true; };
+template <class C> struct SB {
+  C buf[16]; int n = 0;
+  template <class A, typename en<IsChar<A>::Value>::type* = nullptr> SB& AppendChar(A c) { buf[n++] = (C)c; return *this; }
+  template <class A> auto Add(A c) -> decltype(AppendChar(c), (void)0) { AppendChar(c); }
+};
+template <class F, class A> auto Invoke(F&& f, A&& a) -> decltype(f(a)) { return f(a); }
+template <class InT, class OutT, class TrT> void Transform(const InT& in, OutT&& out, TrT tr) { for (int i = 0; i < in.n; ++i) out.Add(Invoke(tr, in.buf[i])); }
+int k = 0;
+auto g1() -> decltype((void)0) { k += 1; }
+template <class A> auto g2(A a) -> decltype((void)0) { k += 2; }
+template <class A> auto g3(A a) -> decltype((void)a) { k += 4; }
+template <class A> auto g4(A a) -> decltype(static_cast<void>(a)) { k += 8; }
+wchar_t Up(wchar_t c) { return c >= L'a' && c <= L'z' ? c - 32 : c; }
+int run() {
+  SB<wchar_t> w; w.AppendChar(L'a'); w.AppendChar(L'b');
+  SB<char> a; Transform(w, a, Up);
+  g1(); g2(1); g3(1); g4(1);
+  return a.buf[0] + a.buf[1] * 2 + a.n + k * 1000;
+}

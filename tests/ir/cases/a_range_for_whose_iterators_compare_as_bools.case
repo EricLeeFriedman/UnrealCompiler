@@ -1,0 +1,8 @@
+// "for (auto& h : view)" where the iterator has no operator!= or operator==, only "operator
+// bool() const" (from its base), false at the end: "it != end" is the built-in comparison of
+// the two bools (Chaos's TParticleView and its TParticleIterator).
+struct H { int v; };
+struct It { H* p; H* e; operator bool() const { return p != e; } It& operator++() { ++p; return *this; } H& operator*() const { return *p; } };
+struct DIt : It { using Base = It; using Base::p; H& operator*() const { return *p; } };
+struct View { H* a; int n; DIt begin() const { DIt i; i.p = a; i.e = a + n; return i; } DIt end() const { DIt i; i.p = a + n; i.e = a + n; return i; } };
+int run() { H hs[3] = {{1}, {2}, {3}}; View v{hs, 3}; int s = 0; for (auto& h : v) { s += h.v; h.v *= 2; } for (const H& h : v) s += h.v * 10; return s; }

@@ -1,0 +1,17 @@
+enum EForceInit { ForceInit };
+enum class E2 : short { A };
+class W;
+struct Alloc { constexpr Alloc() noexcept {} };
+struct Throwing { Throwing() {} };
+struct Plain { int a; };
+struct WithEq { int a; bool operator==(const WithEq&) const = default; };
+template <bool B> int v() { if constexpr (B) return 1; else return 0; }
+struct Agg { const char* a; const char* b; };
+struct AggInit { const char* a; int n = 3; };
+int run2() { return v<__is_nothrow_constructible(Agg, const char*, const char*)>() + v<__is_nothrow_constructible(Agg, const char*)>() * 2; }
+int run() {
+    return v<__is_constructible(W*, EForceInit)>() + v<__is_constructible(int*, int)>() * 2 + v<__is_constructible(int, EForceInit)>() * 4 +
+           v<__is_nothrow_constructible(Alloc)>() * 8 + v<__is_nothrow_constructible(Throwing)>() * 16 + v<__is_nothrow_constructible(Plain)>() * 32 +
+           v<__is_trivially_equality_comparable(int)>() * 64 + v<__is_trivially_equality_comparable(float)>() * 128 +
+           v<__is_trivially_equality_comparable(E2)>() * 256 + v<__is_trivially_equality_comparable(W*)>() * 512 + v<__is_trivially_equality_comparable(Plain)>() * 1024 + run2() * 2048;
+}

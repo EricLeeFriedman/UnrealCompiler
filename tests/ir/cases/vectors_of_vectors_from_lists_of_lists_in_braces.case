@@ -1,0 +1,29 @@
+namespace std { template <class T> class initializer_list { const T* _First; const T* _Last; public: constexpr initializer_list() noexcept : _First(nullptr), _Last(nullptr) {} constexpr initializer_list(const T* f, const T* l) noexcept : _First(f), _Last(l) {} constexpr const T* begin() const noexcept { return _First; } constexpr const T* end() const noexcept { return _Last; } constexpr unsigned long long size() const noexcept { return static_cast<unsigned long long>(_Last - _First); } }; }
+// "const pma::Matrix<std::uint16_t> DecodedV23::jointHierarchy = {{{0, 0, 1}}, ...};" and
+// "animatedMapLODs = {{ {15, 6}, {6}, {15} }};" (RigLogic's test fixtures): a vector of vectors
+// from braces. Where the one list inside the braces makes no element ("{{15, 6}, {6}, {15}}" is
+// no vector of numbers, "{0, 0, 1, 4}" no number), the constructor from a std::initializer_list
+// is given that list itself, [over.match.list]; where it does ("{7}" a number, "{15, 6}" a
+// vector), it is one element.
+template <class T> struct Alloc { Alloc() {} template <class U> Alloc(const Alloc<U>&) {} };
+template <class T, class A = Alloc<T>> struct Vec {
+  int n; int sum;
+  Vec() : n(0), sum(0) {}
+  Vec(std::initializer_list<T> l, const A& a = A()) : n(static_cast<int>(l.size())), sum(0) { for (const T* p = l.begin(); p != l.end(); ++p) sum += weight(*p); }
+  Vec(const Vec& o) : n(o.n), sum(o.sum) {}
+  Vec(Vec&& o) : n(o.n), sum(o.sum + 1000) {}
+  Vec(const Vec& o, const A& a) : n(o.n), sum(o.sum) {}
+  static int weight(const T& t);
+};
+template <class T, class A> int Vec<T, A>::weight(const T& t) { return t.sum * 10 + t.n; }
+template <> int Vec<unsigned short, Alloc<unsigned short>>::weight(const unsigned short& t) { return t; }
+template <> int Vec<int, Alloc<int>>::weight(const int& t) { return t; }
+template <class T> using Matrix = Vec<Vec<T>>;
+struct D { static const Matrix<unsigned short> h; };
+const Matrix<unsigned short> D::h = {{{0, 0, 1, 4}}, {{2, 2}}, {{9, 1}}};
+const Matrix<unsigned short> lods = {{{15, 6}, {6}, {15}}};
+int run() {
+  Vec<int> one = {{7}};
+  Vec<Vec<int>> two = {{1, 2}};
+  return D::h.n + D::h.sum % 100 * 10 + lods.n * 1000 + one.n * 10000 + one.sum * 100000 + two.n * 1000000 + (lods.sum + two.sum) % 100 * 10000000;
+}

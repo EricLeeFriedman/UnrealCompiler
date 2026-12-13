@@ -1,0 +1,14 @@
+// "static const SIZE_T SendDataSize;" in the class and "const SIZE_T C::SendDataSize = ...;"
+// after it: the definition's value is a constant, so "uint8 SendBuf[SendDataSize]{ 0 };" is an
+// array of that many (FUdpPingWorker::SendPings).
+namespace U { constexpr unsigned long long Size = 12; }
+struct W {
+  static const unsigned long long N;
+  static const int K;
+  int f();
+};
+const unsigned long long W::N = U::Size;
+const int W::K = 3;
+int W::f() { unsigned char b[N]{ 0 }; b[N - 1] = 5; return int(sizeof(b)) + b[N - 1] * 100 + b[0]; }
+int g() { int a[W::K * 2] = {1, 2}; return int(sizeof(a) / sizeof(a[0])) + a[1] * 10; }
+int run() { W w; return w.f() + g() * 1000; }

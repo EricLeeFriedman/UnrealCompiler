@@ -1,0 +1,27 @@
+// "new FConsoleVariable(CVar->GetDefaultTypedValue(), ...)" (ConsoleManager.cpp): class template
+// arguments deduced by the constructor of a template first declared as a friend inside a class
+// template ("template <class T2> friend class FConsoleVariable;"), whose parameters are not the
+// ones the constructor is written with.
+template<class T> class Holder { template<class T2> friend class Var; T h; };
+Holder<int>* hp = nullptr;
+enum EFlags { F0 = 0, F1 = 1, FMask = 6 };
+struct IVar { virtual ~IVar() {} virtual int get() = 0; };
+struct VBase : IVar { EFlags Flags; VBase(const char*, EFlags f) : Flags(f) {} bool CanChange() const { return true; } };
+template<class T> struct Ext : VBase { T def; Ext(const T& v, const char* h, EFlags f) : VBase(h, f), def(v) {} T GetDef() { return def; } int get() override { return 0; } int GetFlags() const { return 3; } };
+template<class T> class Var : public Ext<T> {
+    using VBase::CanChange;
+    using VBase::Flags;
+public:
+    Var(T v, const char* h, EFlags Flags, IVar* parent = nullptr) : Ext<T>(v, h, Flags), Data(v) {}
+    int get() override { return (int)Data; }
+    T Data;
+};
+template<class O> struct SP { O* p; template<class X> explicit SP(X* x) : p(x) {} SP() : p(nullptr) {} };
+template<class T> int make(Ext<T>* c) {
+  SP<IVar> v;
+  v = SP<IVar>(new Var(c->GetDef(), "x", (EFlags)(c->GetFlags() & ~FMask), c));
+  int r = v.p->get();
+  delete v.p;
+  return r;
+}
+int run() { Ext<int> e(7, "h", F0); return make(&e); }

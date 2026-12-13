@@ -1,0 +1,6 @@
+struct Box { int e; int Max() const { return e; } };
+struct Sphere { int r; Box BoundingBox() const { return Box{r * 2}; } };
+struct Capsule : Sphere { Box BoundingBox() const { return Box{r * 3}; } };
+template <typename TA, typename TB>
+int Bound(const TA& a, const TB& b) { int x = a.TA::BoundingBox().Max(); int y = b.TB::BoundingBox().Max(); return x * 100 + y; }
+int run() { Sphere s{2}; Capsule c; c.r = 5; return Bound(s, c); }

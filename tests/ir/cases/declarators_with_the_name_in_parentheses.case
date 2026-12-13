@@ -1,0 +1,20 @@
+// A declarator whose name is in parentheses of its own, "FVector4f(Transform)[3]" (a parameter
+// of StaticMeshResources.h's SetInstanceTransformInternal), and a local declared so.
+struct V { float x, y; };
+float f(int i, V(Transform)[3]) { return Transform[i].x; }
+struct D {
+    float sum;
+    template <typename T> void set(int i, V(Transform)[3]) { sum = Transform[i].x + (float)sizeof(T); }
+    void go() {
+        V t[3] = {{1, 2}, {3, 4}, {5, 6}};
+        set<double>(1, t);
+    }
+};
+int run() {
+    V t[3] = {{1, 2}, {3, 4}, {5, 6}};
+    V(local)[2] = {{7, 8}, {9, 10}};
+    int (n) = 4;
+    D d{};
+    d.go();
+    return (int)f(1, t) + (int)local[1].x * 10 + n * 100 + (int)d.sum * 1000;
+}

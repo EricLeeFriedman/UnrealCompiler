@@ -1,0 +1,12 @@
+// "auto [LeftRowCount, RightRowCount] = ForEachRow([&MatchingRows](...) {...});": a lambda in
+// a structured binding's initializer is counted among the function's lambdas and named there,
+// so the TFunction constructor it is given to has a name (AsyncDetailViewDiff.cpp).
+struct P { int a, b; };
+template <class F> struct Fn;
+template <class R, class A> struct Fn<R(A)> {
+  void* p; R (*call)(void*, A);
+  template <class T> Fn(T&& t) : p(&t), call([](void* o, A a) -> R { return (*static_cast<T*>(o))(a); }) {}
+};
+P each(Fn<int(int)> f) { return P{f.call(f.p, 3), f.call(f.p, 4)}; }
+int g(int k) { auto [L, R] = each([k](int x) { return x * k; }); return L + R * 100; }
+int run() { return g(2); }

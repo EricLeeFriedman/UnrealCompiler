@@ -1,0 +1,4 @@
+extern "C" int strcmp(const char*, const char*);
+namespace { struct C { int m() { return strcmp(__FUNCTION__, "(anonymous namespace)::C::m"); } }; int Test() { return strcmp(__FUNCTION__, "(anonymous namespace)::Test") * 10 + strcmp(__func__, "Test"); } namespace In { int T2() { return strcmp(__FUNCTION__, "(anonymous namespace)::In::T2"); } } }
+namespace N { namespace { int T3() { return sizeof(__FUNCTION__) * 100 + strcmp(__FUNCTION__, "N::(anonymous namespace)::T3"); } } }
+int run() { C c; return Test() + c.m() * 1000 + In::T2() * 10000 + N::T3(); }

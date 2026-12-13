@@ -1,0 +1,45 @@
+// The address of an overloaded static member function as a template argument of a pointer to
+// function type, "FSignatureCheck<FreeFn, &U::FreeDynamicState>" of overloaded FreeDynamicStates
+// (Iris's TNetSerializerBuilder): the one of that type, and none of it is a substitution failure.
+template <bool B, class T = void> struct TEnableIf { using Type = T; };
+template <class T> struct TEnableIf<false, T> {};
+struct Ctx {}; struct FreeArgs {}; struct ApplyArgs {}; struct QArgs {};
+typedef void (*FreeFn)(Ctx&, const FreeArgs&);
+typedef void (*ApplyFn)(Ctx&, const ApplyArgs&);
+typedef void (*QFn)(Ctx&, const QArgs&);
+struct QT { int a; };
+struct Impl {
+  static constexpr bool bHasDynamicState = true;
+  static void Quantize(Ctx&, const QArgs&) {}
+  static void FreeDynamicState(Ctx&, const FreeArgs&) {}
+
+  static void FreeDynamicState(Ctx&, QT& Value) {}
+};
+template <typename I> struct Builder {
+  enum class ETrueType : unsigned { Value = 1 };
+  enum class EFalseType : unsigned { Value = 0 };
+  template<typename U, U> struct FSignatureCheck;
+  template<typename U> static ETrueType TestFree(FSignatureCheck<FreeFn, &U::FreeDynamicState>*);
+  template<typename> static EFalseType TestFree(...);
+  template<typename U> static ETrueType TestApply(FSignatureCheck<ApplyFn, &U::Apply>*);
+  template<typename> static EFalseType TestApply(...);
+  template<typename U> static ETrueType TestQ(FSignatureCheck<QFn, &U::Quantize>*);
+  template<typename> static EFalseType TestQ(...);
+  enum ETraits : unsigned {
+    HasFree = unsigned(decltype(TestFree<I>(nullptr))::Value),
+    HasQ = unsigned(decltype(TestQ<I>(nullptr))::Value),
+    HasApply = unsigned(decltype(TestApply<I>(nullptr))::Value),
+  };
+  template<typename T = void, typename U = typename TEnableIf<HasQ, T>::Type, bool V = true>
+  static QFn GetQ() { return I::Quantize; }
+  template<typename T = void, typename U = typename TEnableIf<!HasQ, T>::Type, char V = 0>
+  static QFn GetQ() { return nullptr; }
+  static constexpr int Traits() { int t = 0; t |= (HasApply ? 4 : 0); t |= (HasFree ? 2 : 0); return t; }
+};
+int run() {
+ Builder<Impl> b;
+ QFn q = b.GetQ();
+ int t = b.Traits();
+ int f = Builder<Impl>::HasFree;
+ return t * 10 + (q != nullptr) + f*100;
+}

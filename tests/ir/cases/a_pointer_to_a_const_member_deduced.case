@@ -1,0 +1,6 @@
+// "const E S::*" deduced from a pointer to a member that is not const (MakeConstStridedView(Range, &S::Member)).
+struct V { float x; float y; };
+struct Vertex { V Position; int Index; };
+template<class R, class E, class S> int stride(R& range, const E S::* member) { return (int)sizeof(S) * 10 + (int)sizeof(E) + (int)sizeof(range[1].*member); }
+template<class E, class S> E read(const S& s, const E S::* member) { return s.*member; }
+int run() { Vertex vs[2] = {{{1, 2}, 3}, {{4, 5}, 6}}; return stride(vs, &Vertex::Position) * 100 + stride(vs, &Vertex::Index) + (int)read(vs[1], &Vertex::Position).y + read(vs[0], &Vertex::Index); }

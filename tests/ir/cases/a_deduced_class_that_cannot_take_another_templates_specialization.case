@@ -1,0 +1,19 @@
+// "-> decltype(View(x))" where x is a specialization of another template that no guide of View
+// takes (TElementType_T of it is no type): the deduction fails, so the operator<< whose return
+// type names it is not a candidate, and the one for that template is chosen, though the other
+// would bind the rvalue better ("Builder << UE::String::PascalCase(v)", TStringBuilderBase's
+// "auto operator<<(Builder, CharRangeType&&) -> decltype(Builder.Append(MakeStringView(...)))").
+template <class T> struct Elem {};
+template <> struct Elem<const wchar_t*> { using Type = wchar_t; };
+template <class T> using Elem_T = typename Elem<T>::Type;
+template <class C> struct View {
+  const C* p; int n;
+  template <class R> View(R&& r) : p(r), n(1) {}
+};
+template <class R> View(R&& r) -> View<Elem_T<R>>;
+template <class X> auto Make(const X& x) -> decltype(View(x)) { return View(x); }
+template <class C> struct Base { int n; void Append(View<C> v) { n += 10 * v.n; } };
+template <class C, class R> auto operator<<(Base<C>& b, R&& s) -> decltype(b.Append(Make(static_cast<R&&>(s)))) { b.Append(Make(static_cast<R&&>(s))); }
+namespace U { template <class C> struct Pas { const C* s; }; template <class C> Base<C>& operator<<(Base<C>& b, const Pas<C>& p) { b.n += 1; return b; } }
+template <class C> struct Buf : Base<C> {};
+int run() { Buf<wchar_t> b{}; b << U::Pas<wchar_t>{L"x"}; b << U::Pas<wchar_t>{L"y"}; return b.n; }

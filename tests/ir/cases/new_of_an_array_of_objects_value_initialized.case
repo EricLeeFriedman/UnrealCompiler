@@ -1,0 +1,15 @@
+// "new T[n]()" of a class with a constructor: each element value-initialized, as "T()" is (zeros first where the constructor is not the class's own).
+int made = 0;
+struct Own { int v; Own() : v(7) { ++made; } };
+struct Member { Own o; int z; };
+struct Plain { int a; int b; };
+int run() {
+    Own* a = new Own[3]();
+    Member* m = new Member[2]();
+    Plain* p = new Plain[4]();
+    int r = a[2].v + m[1].o.v + m[1].z * 100 + p[3].b * 1000 + made * 10;
+    delete[] a;
+    delete[] m;
+    delete[] p;
+    return r;
+}

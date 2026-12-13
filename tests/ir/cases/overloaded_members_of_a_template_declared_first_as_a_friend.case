@@ -1,0 +1,18 @@
+// "&Row::Det" of overloaded member functions of a class template's instance, given to a function
+// template that deduces from it, where a friend declaration of the template comes first,
+// "template <typename> friend class SObjectTableRow;" (UMG): pointers to members of the instance.
+struct Entry { template <typename> friend class Row; private: int secret = 5; };
+template <typename T> struct Del {
+  template <typename U> static Del Create(U* u, int (U::*f)(double, float)) { Del d; d.v = (u->*f)(1.0, 2.0f); return d; }
+  int v;
+};
+template <typename T>
+class Row {
+public:
+  int Go() { Del<int> d = Del<int>::Create(this, &Row::Det); return d.v; }
+  int Det(double, float) { Det(); return 3; }
+  int Peek(Entry& e) { return e.secret; }
+protected:
+  virtual void Det() {}
+};
+int run() { Row<int> r; Entry e; return r.Go() + r.Peek(e); }

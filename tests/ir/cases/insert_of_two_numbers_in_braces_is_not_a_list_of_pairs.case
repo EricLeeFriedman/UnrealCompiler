@@ -1,0 +1,22 @@
+namespace std { template <class T> class initializer_list { const T* _First; const T* _Last; public: constexpr initializer_list() noexcept : _First(nullptr), _Last(nullptr) {} constexpr initializer_list(const T* f, const T* l) noexcept : _First(f), _Last(l) {} constexpr const T* begin() const noexcept { return _First; } constexpr const T* end() const noexcept { return _Last; } constexpr unsigned long long size() const noexcept { return static_cast<unsigned long long>(_Last - _First); } }; }
+template <bool B, class T = void> struct enable_if {};
+template <class T> struct enable_if<true, T> { using type = T; };
+template <class A, class B> struct Pair {
+  A first; B second;
+  template <class U1 = A, class U2 = B, typename enable_if<sizeof(U1) != 0, int>::type = 0> Pair(const A& a, const B& b) : first(a), second(b) {}
+  template <class U1, class U2> Pair(U1&& a, U2&& b) : first(static_cast<U1&&>(a)), second(static_cast<U2&&>(b)) {}
+  template <class U1, class U2> Pair(const Pair<U1, U2>& o) : first(o.first), second(o.second) {}
+};
+struct Node { int k; };
+struct Map {
+  int count; int sum;
+  void insert(const Pair<const unsigned short, unsigned short>& v) { ++count; sum += v.first * 10 + v.second; }
+  void insert(Pair<const unsigned short, unsigned short>&& v) { count += 2; sum += v.first * 10 + v.second; }
+  void insert(std::initializer_list<Pair<const unsigned short, unsigned short>> l) { count += 100; }
+  void insert(Node&& n) { count += 1000; }
+};
+int run() {
+  Map m{0, 0};
+  for (unsigned short o = 0, n = 0; o < 3; ++o) { m.insert({o, n}); ++n; }
+  return m.count * 1000 + m.sum;  // 6 * 1000 + (0 + 11 + 22)
+}

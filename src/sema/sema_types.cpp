@@ -189,6 +189,12 @@ QualType add_quals(Sema* s, QualType t, u32 quals) {
         const Type ac = type_of(s, ty.canonical);
         return type_array(s, add_quals(s, ac.a, quals | qt_quals(t)), ac.b, (ac.flags & kTypeIncomplete) != 0);
     }
+    // (A function type or a reference qualified through a name for it, "const T" with T int():
+    // the qualifiers are ignored.)
+    if (ty.kind != TypeKind::Unresolved && ty.kind != TypeKind::Param) {
+        TypeKind ck = ty.canonical != 0 ? type_of(s, ty.canonical).kind : ty.kind;
+        if (ck == TypeKind::Function || ck == TypeKind::LValueRef || ck == TypeKind::RValueRef) return t;
+    }
     return t | quals;
 }
 
@@ -497,6 +503,7 @@ void sema_begin(Sema* s, Parser* p, const SemaOptions& options) {
     s->plain_classes.init(&s->arena, 1 << 8);
     s->body_insts.init(&s->arena, 64);
     s->body_inst_index.init(&s->arena, 1 << 8);
+    s->body_inst_next.init(&s->arena, 64);
     s->outside_defs.init(&s->arena, 1 << 8);
     s->outside_list.init(&s->arena, 64);
     s->exported_bases.init(&s->arena, 16);

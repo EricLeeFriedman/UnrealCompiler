@@ -1,0 +1,23 @@
+// "return GetFastPathWidgetList().GetRoot().Pin();" (SlateInvalidationRoot.cpp), GetRoot returning
+// "const TWeakPtr<SWidget>": TWeakPtr's "Pin() const&" beside "Pin() &&". The const value cannot
+// be moved from, and a function declared "const&" takes it as a const lvalue reference binds an
+// rvalue. On a value that is not const, "&&" is the better.
+template <class T> struct Shared { T* p; int how; };
+template <class T> struct Weak {
+  T* p;
+  Shared<T> Pin() const& { return Shared<T>{p, 1}; }
+  Shared<T> Pin() && { return Shared<T>{p, 2}; }
+};
+struct W { int v; };
+struct List {
+  W* root;
+  const Weak<W> GetRoot() const { return Weak<W>{root}; }
+  Weak<W> GetPlain() const { return Weak<W>{root}; }
+};
+struct Host { List list; const List& GetList() const { return list; } };
+int run() {
+  W w = {4};
+  Host h = {{&w}};
+  Weak<W> k = {&w};
+  return h.GetList().GetRoot().Pin().how * 100 + h.GetList().GetPlain().Pin().how * 10 + k.Pin().how;
+}

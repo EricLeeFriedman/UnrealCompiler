@@ -1,0 +1,12 @@
+// "if (A->Equals(B))" (MaterialIREmitter.cpp): B a FValueRef, which has "operator bool()" and
+// "operator FValue*()", given for "const FValue*". The conversion to a pointer to the same type,
+// less qualified, is the one: what it returns gets the parameter's qualifiers.
+struct V { int k; bool Equals(const V* o) const { return o != nullptr && o->k == k; } };
+struct Ref {
+  V* value;
+  operator bool() const { return value != nullptr; }
+  operator V*() const { return value; }
+  V* operator->() const { return value; }
+};
+static int fold(Ref& a, Ref& b) { if (a->Equals(b)) return 1; return 2; }
+int run() { V x = {3}; V y = {3}; V z = {4}; Ref a = {&x}; Ref b = {&y}; Ref c = {&z}; return fold(a, b) * 10 + fold(a, c); }

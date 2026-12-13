@@ -1,0 +1,13 @@
+// "struct { TSharedRef<SWidget> operator()(const FArguments&) const {...} } DetermineContent;" in
+// SButton::Construct: a class with no name in a function is named by its variable,
+// "<unnamed-type-DetermineContent>", then which of the function's such classes it is and the
+// function's name, "??R<unnamed-type-Det>@?1??Construct@S@@QEAAHAEBUA@@@Z@QEBAH0@Z".
+struct A { int v; };
+struct S { int Construct(const A& a); };
+int S::Construct(const A& a) {
+  struct { int operator()(const A& x) const { return x.v + 1; } } Det;
+  struct { int operator()(int x) const { return x * 2; } } ClearOut;
+  return Det(a) + ClearOut(3) * 100;
+}
+int g() { struct { int k; int get() const { return k; } } u{4}; return u.get(); }
+int run() { S s; return s.Construct(A{6}) + g() * 10000; }

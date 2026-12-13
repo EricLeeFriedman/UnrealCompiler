@@ -1,0 +1,19 @@
+// "static TAutoConsoleVariable CVar(TEXT("gc.Max"), 100, TEXT("Help"), ECVF_Default);"
+// (ReferenceChainSearch.cpp): of the constructors, "(uint32 Flags, const TCHAR* Name, const T&
+// DefaultValue, const TCHAR* Help)" would deduce T from the help text, but a name does not
+// convert to its first parameter, so it is no guide here; "(const TCHAR* Name, const T&
+// DefaultValue, const TCHAR* Help, uint32 Flags = 0)" deduces int.
+enum EFlags { Default = 0, Cheat = 1 };
+template<class T> class Var {
+public:
+    Var(unsigned Flags, const char* Name, const T& Value, const char* Help) : v(Value), f(Flags) {}
+    Var(const char* Name, const T& Value, const char* Help, unsigned Flags = Default) : v(Value), f(Flags + 10) {}
+    T Get() const { return v; }
+    T v;
+    unsigned f;
+};
+static Var Max("gc.Max", 100, "help", Default);
+int run() {
+    Var Local("x", 2.5, "h");
+    return Max.Get() + static_cast<int>(Max.f) + static_cast<int>(Local.Get() * 2);
+}

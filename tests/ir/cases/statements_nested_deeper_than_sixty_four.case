@@ -1,0 +1,171 @@
+// Statements nested deeper than 64, as a long chain of "else if" in macros nests them
+// (UE_LOG and check() inside generated if/else chains, AssertionMacros.h): each one still
+// ends what it declares.
+int Ended;
+struct D { int v; ~D() { Ended += v; } };
+int f(int x) {
+  int r = 0;
+  if (x > 0) { D d{1};
+    if (x > 1) { D d{1};
+      if (x > 2) { D d{1};
+        if (x > 3) { D d{1};
+          if (x > 4) { D d{1};
+            if (x > 5) { D d{1};
+              if (x > 6) { D d{1};
+                if (x > 7) { D d{1};
+                  if (x > 8) { D d{1};
+                    if (x > 9) { D d{1};
+                      if (x > 10) { D d{1};
+                        if (x > 11) { D d{1};
+                          if (x > 12) { D d{1};
+                            if (x > 13) { D d{1};
+                              if (x > 14) { D d{1};
+                                if (x > 15) { D d{1};
+                                  if (x > 16) { D d{1};
+                                    if (x > 17) { D d{1};
+                                      if (x > 18) { D d{1};
+                                        if (x > 19) { D d{1};
+                                          if (x > 20) { D d{1};
+                                            if (x > 21) { D d{1};
+                                              if (x > 22) { D d{1};
+                                                if (x > 23) { D d{1};
+                                                  if (x > 24) { D d{1};
+                                                    if (x > 25) { D d{1};
+                                                      if (x > 26) { D d{1};
+                                                        if (x > 27) { D d{1};
+                                                          if (x > 28) { D d{1};
+                                                            if (x > 29) { D d{1};
+                                                              if (x > 30) { D d{1};
+                                                                if (x > 31) { D d{1};
+                                                                  if (x > 32) { D d{1};
+                                                                    if (x > 33) { D d{1};
+                                                                      if (x > 34) { D d{1};
+                                                                        if (x > 35) { D d{1};
+                                                                          if (x > 36) { D d{1};
+                                                                            if (x > 37) { D d{1};
+                                                                              if (x > 38) { D d{1};
+                                                                                if (x > 39) { D d{1};
+                                                                                  if (x > 40) { D d{1};
+                                                                                    if (x > 41) { D d{1};
+                                                                                      if (x > 42) { D d{1};
+                                                                                        if (x > 43) { D d{1};
+                                                                                          if (x > 44) { D d{1};
+                                                                                            if (x > 45) { D d{1};
+                                                                                              if (x > 46) { D d{1};
+                                                                                                if (x > 47) { D d{1};
+                                                                                                  if (x > 48) { D d{1};
+                                                                                                    if (x > 49) { D d{1};
+                                                                                                      if (x > 50) { D d{1};
+                                                                                                        if (x > 51) { D d{1};
+                                                                                                          if (x > 52) { D d{1};
+                                                                                                            if (x > 53) { D d{1};
+                                                                                                              if (x > 54) { D d{1};
+                                                                                                                if (x > 55) { D d{1};
+                                                                                                                  if (x > 56) { D d{1};
+                                                                                                                    if (x > 57) { D d{1};
+                                                                                                                      if (x > 58) { D d{1};
+                                                                                                                        if (x > 59) { D d{1};
+                                                                                                                          if (x > 60) { D d{1};
+                                                                                                                            if (x > 61) { D d{1};
+                                                                                                                              if (x > 62) { D d{1};
+                                                                                                                                if (x > 63) { D d{1};
+                                                                                                                                  if (x > 64) { D d{1};
+                                                                                                                                    if (x > 65) { D d{1};
+                                                                                                                                      if (x > 66) { D d{1};
+                                                                                                                                        if (x > 67) { D d{1};
+                                                                                                                                          if (x > 68) { D d{1};
+                                                                                                                                            if (x > 69) { D d{1};
+                                                                                                                                              if (x > 70) { D d{1};
+                                                                                                                                                if (x > 71) { D d{1};
+                                                                                                                                                  if (x > 72) { D d{1};
+                                                                                                                                                    if (x > 73) { D d{1};
+                                                                                                                                                      if (x > 74) { D d{1};
+                                                                                                                                                        if (x > 75) { D d{1};
+                                                                                                                                                          if (x > 76) { D d{1};
+                                                                                                                                                            if (x > 77) { D d{1};
+                                                                                                                                                              if (x > 78) { D d{1};
+                                                                                                                                                                if (x > 79) { D d{1};
+                                                                                                                                                                  r = x;
+                                                                                                                                                                }
+                                                                                                                                                              }
+                                                                                                                                                            }
+                                                                                                                                                          }
+                                                                                                                                                        }
+                                                                                                                                                      }
+                                                                                                                                                    }
+                                                                                                                                                  }
+                                                                                                                                                }
+                                                                                                                                              }
+                                                                                                                                            }
+                                                                                                                                          }
+                                                                                                                                        }
+                                                                                                                                      }
+                                                                                                                                    }
+                                                                                                                                  }
+                                                                                                                                }
+                                                                                                                              }
+                                                                                                                            }
+                                                                                                                          }
+                                                                                                                        }
+                                                                                                                      }
+                                                                                                                    }
+                                                                                                                  }
+                                                                                                                }
+                                                                                                              }
+                                                                                                            }
+                                                                                                          }
+                                                                                                        }
+                                                                                                      }
+                                                                                                    }
+                                                                                                  }
+                                                                                                }
+                                                                                              }
+                                                                                            }
+                                                                                          }
+                                                                                        }
+                                                                                      }
+                                                                                    }
+                                                                                  }
+                                                                                }
+                                                                              }
+                                                                            }
+                                                                          }
+                                                                        }
+                                                                      }
+                                                                    }
+                                                                  }
+                                                                }
+                                                              }
+                                                            }
+                                                          }
+                                                        }
+                                                      }
+                                                    }
+                                                  }
+                                                }
+                                              }
+                                            }
+                                          }
+                                        }
+                                      }
+                                    }
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+  return r;
+}
+int run() { int a = f(100); int b = f(50); return a + b * 1000 + Ended * 1000000; }

@@ -1,0 +1,31 @@
+// A lambda whose parameter pack is of the enclosing template's pack, "const TView<T>&... Views":
+// "decltype(Callback(Views[0]..., 0))" in its body is the type of that call, for an if constexpr.
+namespace std {
+template <class A, class B> constexpr bool is_same_v = false;
+template <class A> constexpr bool is_same_v<A, A> = true;
+template <class T> struct remove_reference { using type = T; };
+template <class T> struct remove_reference<T&> { using type = T; };
+template <class T> struct remove_reference<T&&> { using type = T; };
+template <class T> T&& forward(typename remove_reference<T>::type& t) { return static_cast<T&&>(t); }
+template <class T> typename remove_reference<T>::type&& move(T&& t) { return static_cast<typename remove_reference<T>::type&&>(t); }
+}
+template <typename T> struct TView { T* D; T& operator[](int i) const { return D[i]; } };
+template <typename F, typename... A> auto Invoke(F&& f, A&&... a) -> decltype(((F&&)f)((A&&)a...)) { return ((F&&)f)((A&&)a...); }
+template <typename... T, typename Func>
+bool Range(Func&& Cb, int n) { int A[2] = {1, 2}; TView<int> V{A}; return Invoke(Cb, V, 0, n); }
+template <typename... T, typename Func>
+bool Multi(Func&& InCallback) {
+  auto RangeCallback = [Callback = std::forward<Func>(InCallback)](const TView<T>&... Views, int Start, int Count) {
+    using ReturnType = decltype(Callback(Views[0]..., 0));
+    for (int j = 0; j < Count; ++j) {
+      if constexpr (std::is_same_v<ReturnType, bool>) {
+        if (!Callback(std::move(Views[j])..., Start + j)) return false;
+      } else {
+        Callback(std::move(Views[j])..., Start + j);
+      }
+    }
+    if constexpr (std::is_same_v<ReturnType, bool>) { return true; }
+  };
+  return Range<T...>(std::move(RangeCallback), 2);
+}
+int run() { int s = 0; auto L = [&s](int v, int i) -> bool { s += v + i; return true; }; return Multi<int>(L) ? s : -1; }

@@ -1,0 +1,33 @@
+struct Domain {
+  int base[4];
+  int* Get(int n) { return &base[n]; }
+  int Sum(int a, int b) const { return base[a] + base[b]; }
+};
+
+struct Metadata {
+  Domain d;
+  template <typename Func, typename... Args>
+  decltype(auto) With(int id, Func f, Args&&... args);
+  template <typename... Args>
+  auto Add(Args&&... args) const;
+  int* GetMutable(int n);
+};
+
+template <typename Func, typename... Args>
+decltype(auto) Metadata::With(int id, Func f, Args&&... args) {
+  return (d.*f)(static_cast<Args&&>(args)...);
+}
+
+template <typename... Ts>
+auto Metadata::Add(Ts&&... values) const {
+  return d.Sum(static_cast<Ts&&>(values)...);
+}
+
+int* Metadata::GetMutable(int n) { return With(0, &Domain::Get, n); }
+
+int run() {
+  Metadata m = {{{5, 7, 11, 13}}};
+  int* p = m.GetMutable(2);
+  *p += 1;
+  return *p + m.Add(1, 3) + *m.With(0, &Domain::Get, 0);
+}

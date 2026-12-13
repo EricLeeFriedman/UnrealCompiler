@@ -1,0 +1,13 @@
+// "using FVector2d::X;" in a class derived from it, then "(decltype(X))v[0]" in its
+// constructor template: the type the base declares X with (Chaos::TVector<FRealDouble, 2>).
+template <class T> struct V2 { union { struct { T X, Y; }; T XY[2]; }; T operator[](int i) const { return XY[i]; } };
+using V2d = V2<double>;
+template <class T, int N> struct V;
+template <> struct V<double, 2> : V2d {
+  using V2d::X;
+  using V2d::Y;
+  V() { X = 0; Y = 0; }
+  template <class O> V(const V<O, 2>& o) { X = ((decltype(X))o[0]); Y = (decltype(Y))o[1] / 2; }
+};
+template <> struct V<int, 2> { int X, Y; int operator[](int i) const { return i ? Y : X; } };
+int run() { V<int, 2> d{3, 5}; V<double, 2> g(d); return int(g.X * 2 + g.Y * 10); }

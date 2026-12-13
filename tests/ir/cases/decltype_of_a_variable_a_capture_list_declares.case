@@ -1,0 +1,31 @@
+int B1() { int k = 3; auto r = [c = k]() { decltype(c) v = c; return v; }; return r(); }
+int B2() { auto f = [](int x) { return x; }; auto r = [c = f]() { decltype(c) g = c; return g(5); }; return r(); }
+int B3() { auto f = [](int x) { return x; }; auto r = [c = f]() { return c(6); }; return r(); }
+int B4() { auto f = [](int x) { return x; }; auto r = [&c = f]() { decltype(c(1)) v = 7; return v; }; return r(); }
+int B5() { auto f = [](int x) { return x; }; auto r = [f]() { decltype(f(1)) v = 8; return v; }; return r(); }
+
+template <class A, class B> struct is_same { static constexpr bool value = false; };
+template <class A> struct is_same<A, A> { static constexpr bool value = true; };
+template <class T> T&& fwd(T& t) { return static_cast<T&&>(t); }
+template <typename T, typename Func>
+int Apply(const T* vals, int n, Func&& InCallback) {
+  auto Range = [Callback = fwd<Func>(InCallback)](const T* v, int count) {
+    using R = decltype(Callback(T{}, 0));
+    int done = 0;
+    for (int j = 0; j < count; ++j) {
+      if constexpr (is_same<R, bool>::value) { if (!Callback(v[j], j)) return done; }
+      else Callback(v[j], j);
+      ++done;
+    }
+    return done;
+  };
+  return Range(vals, n);
+}
+int run2() {
+  int vals[3] = {4, 5, 6};
+  int sum = 0;
+  int a = Apply(vals, 3, [&sum](int x, int i) { if (x < 0) return; sum += x * (i + 1); });
+  int b = Apply(vals, 3, [&sum](int x, int) { return x < 5; });
+  return sum * 100 + a * 10 + b;
+}
+int run() { return run2() * 100 + B1() + B2() + B3() + B4() + B5(); }

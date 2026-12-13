@@ -1,0 +1,12 @@
+struct R { int v; int w; R(int x) : v(x), w(x + 1) {} int Get() const { return v; } bool Flag() const { return v > 1; } };
+struct Out { int sum; void Write(int x) { sum += x; } void Write(bool b) { sum += b ? 100 : 0; } };
+typedef void (*Fn)(const R&, Out&);
+template<typename T, T (R::*M)() const> Fn From() { return [](const R& r, Out& o) { o.Write((r.*M)()); }; }
+template<int (R::*M)() const> int Direct(const R& r) { return (r.*M)() + (r.*M)(); }
+template<int (R::*M)() const> int Held(const R& r) { int (R::*copy)() const = M; return (r.*copy)(); }
+int run() {
+  R r(3); Out o{0};
+  From<int, &R::Get>()(r, o);
+  From<bool, &R::Flag>()(r, o);
+  return o.sum + Direct<&R::Get>(r) * 1000 + Held<&R::Get>(r) * 10000;
+}

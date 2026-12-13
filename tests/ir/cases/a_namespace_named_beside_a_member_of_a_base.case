@@ -1,0 +1,9 @@
+// "Inputs::MonoIn" in a member function of a class whose base has a member named Inputs: before
+// "::" only a namespace, a type or a template is looked up, so the base's member is passed over
+// and the namespace around the class is found (MetaSound's parameter interfaces).
+struct Base { int Inputs; };
+namespace E {
+namespace Inputs { const int MonoIn = 4; int Var = 5; int fn() { return 6; } }
+struct D : Base { int get() { return Inputs::MonoIn + Inputs::Var * 10 + Inputs::fn() * 100 + Inputs; } };
+}
+int run() { E::D d{}; d.Inputs = 1000; return d.get(); }

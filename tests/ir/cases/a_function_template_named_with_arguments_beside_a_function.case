@@ -1,0 +1,6 @@
+// "G<A>" of a function template beside a function of that name that is not a template, as a
+// value and by its address: the template's specialization.
+template <typename P> int G(int x) { return x + (int)sizeof(P); }
+inline int G() { return 1; }
+template <typename F> int Call(F f) { return f(5); }
+int run() { int (*p)(int) = G<double>; return Call(&G<short>) * 100 + p(1); }

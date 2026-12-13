@@ -1,0 +1,7 @@
+struct P { int v; };
+int run() {
+    auto L = []<typename T>(int a, const P& p) { return p.v + a + (int)sizeof(T); };
+    auto M = []<typename T>(T a, const P& p) { return p.v * 10 + (int)a; };
+    P p = {1};
+    return L.template operator()<int>({}, p) * 100 + M.template operator()<char>({}, p) + L.template operator()<short>(5, p) * 1000;
+}

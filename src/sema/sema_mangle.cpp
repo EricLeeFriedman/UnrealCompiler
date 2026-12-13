@@ -58,10 +58,12 @@ bool put_template_name(Mangler* m, u32 name, u32 inst, bool is_function);
 Str unnamed_type_name(Sema* s, u32 cls) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[cls];
-    if (d.name != 0 || d.kind != DeclKind::Class || (d.flags & (kDeclLocal | kDeclTemplated | kDeclTypedefName))) return Str{};
+    if (d.name != 0 || d.kind != DeclKind::Class || (d.flags & (kDeclTemplated | kDeclTypedefName))) return Str{};
     // (A class's member only: one in a namespace has no linkage, nor what is declared with it,
-    // which are this file's alone, internal, as is not followed here.)
-    if (p->scopes.data[d.scope].kind != ScopeKind::Class) return Str{};
+    // which are this file's alone, internal, as is not followed here. One in a function,
+    // "struct { ... } DetermineContent;", is named by its variable too: put_local_home says where.)
+    bool local = (d.flags & kDeclLocal) != 0 && p->scopes.data[d.scope].kind != ScopeKind::Class;
+    if (p->scopes.data[d.scope].kind != ScopeKind::Class && !local) return Str{};
     QualType own = canonical(s, type_record(s, cls, 0)) & ~kQualMask;
     for (u32 x = d.next, steps = 0; x != 0 && steps < 64; x = p->decls.data[x].next, ++steps) {
         const Decl& xd = p->decls.data[x];
@@ -81,6 +83,7 @@ Str unnamed_type_name(Sema* s, u32 cls) {
         text[14 + var.len] = '>';
         return Str{text, length};
     }
+    if (local) return Str{};
     // An anonymous union or struct, "union { struct { ... } Video; };": "<unnamed-type-$S" and
     // which of the class's anonymous ones it is, from 1. (Clang counts them in the order it
     // names them, through the file: the same where they are the first named, and such a
@@ -142,6 +145,12 @@ bool put_scopes(Mangler* m, u32 sc, u32 inst) {
             Str unnamed = unnamed_type_name(s, scope.owner);
             if (unnamed.len == 0) return false;
             put_name(m, unnamed);
+            if ((owner.flags & kDeclLocal) && p->scopes.data[owner.scope].kind != ScopeKind::Class) {
+                // (Declared in a function: the function's name ends the scopes.)
+                if (!put_local_home(m, tag_key(s, scope.owner), inst)) return false;
+                put(m, '@');
+                return true;
+            }
             sc = owner.scope;
             continue;
         }
@@ -241,6 +250,18 @@ bool lambda_ordinal(const Parser* p, u32 node, u32 lambda, u32* count, u32 depth
     for (u32 at = node; at != 0; at = p->nodes.data[at].next) {
         if (p->nodes.data[at].kind == NodeKind::Lambda) ++*count;
         if (at == lambda) return true;
+        if (p->nodes.data[at].kind == NodeKind::Lambda) {
+            // (Its parameters' default arguments, "[](F x, TFunctionRef<...> Filter = [](...) {...})",
+            // are written where the lambda is, not in its body.)
+            const Node& ln = p->nodes.data[at];
+            u32 param = ln.ref;
+            for (u32 i = 0; i < ln.op && param != 0; ++i, param = p->decls.data[param].next) {
+                if (p->decls.data[param].kind == DeclKind::Param && p->decls.data[param].init != 0 &&
+                    lambda_ordinal(p, p->decls.data[param].init, lambda, count, depth + 1, own)) {
+                    return true;
+                }
+            }
+        }
         if (own && p->nodes.data[at].kind == NodeKind::Lambda) {
             if (depth == 0) break;
             continue;
@@ -250,7 +271,7 @@ bool lambda_ordinal(const Parser* p, u32 node, u32 lambda, u32* count, u32 depth
             const Node& n = p->nodes.data[at];
             for (u32 decl = n.ref; decl < n.extra; ++decl) {
                 const Decl& d = p->decls.data[decl];
-                if (d.kind == DeclKind::Var && d.parent == n.last && d.init != 0 && lambda_ordinal(p, d.init, lambda, count, depth + 1, own)) return true;
+                if ((d.kind == DeclKind::Var || d.kind == DeclKind::Decomposition) && d.parent == n.last && d.init != 0 && lambda_ordinal(p, d.init, lambda, count, depth + 1, own)) return true;
             }
         }
         if (p->nodes.data[at].first != 0 && lambda_ordinal(p, p->nodes.data[at].first, lambda, count, depth + 1, own)) return true;
@@ -270,12 +291,23 @@ bool lambda_around(const Parser* p, u32 node, u32 lambda, u32 outer, u32* around
         }
         const Node& n = p->nodes.data[at];
         if (n.kind == NodeKind::Lambda) {
+            // (A lambda in its parameters' default arguments is around it, not in it.)
+            u32 param = n.ref;
+            for (u32 i = 0; i < n.op && param != 0; ++i, param = p->decls.data[param].next) {
+                if (p->decls.data[param].kind == DeclKind::Param && p->decls.data[param].init != 0 &&
+                    lambda_around(p, p->decls.data[param].init, lambda, outer, around, depth + 1)) {
+                    return true;
+                }
+            }
             if (n.last != 0 && lambda_around(p, n.last, lambda, at, around, depth + 1)) return true;
         } else {
             if (n.kind == NodeKind::DeclStmt) {
                 for (u32 decl = n.ref; decl < n.extra; ++decl) {
                     const Decl& d = p->decls.data[decl];
-                    if (d.kind == DeclKind::Var && d.parent == n.last && d.init != 0 && lambda_around(p, d.init, lambda, outer, around, depth + 1)) return true;
+                    if ((d.kind == DeclKind::Var || d.kind == DeclKind::Decomposition) && d.parent == n.last && d.init != 0 &&
+                        lambda_around(p, d.init, lambda, outer, around, depth + 1)) {
+                        return true;
+                    }
                 }
             }
             if (n.first != 0 && lambda_around(p, n.first, lambda, outer, around, depth + 1)) return true;
@@ -433,9 +465,32 @@ bool put_template_arg(Mangler* m, const TArg& arg, u32 depth) {
                 } else {
                     put(m, str_lit("$1"));
                 }
+                u32 fn = static_cast<u32>(arg.value);
+                u32 fn_inst = static_cast<u32>(arg.value >> 32);
+                const Decl& fd = s->p->decls.data[fn];
+                if (vt.kind == TypeKind::MemberPointer && fd.kind == DeclKind::Function && s->p->scopes.data[fd.scope].kind == ScopeKind::Class) {
+                    // (A virtual member function's: the function that calls what the object's
+                    // table has at its slot, "??_9C@@$B", the slot's place in the table, "AA".)
+                    bool outside = false;
+                    u32 owner_instance = owner_inst(s, fn, fn_inst, &outside);
+                    bool unknown = false;
+                    bool is_virtual = !outside && (function_facts(s, fn, owner_instance, &unknown) & kFactVirtual) != 0;
+                    if (is_virtual || unknown) {
+                        u64 table = 0;
+                        u32 slot = 0;
+                        u32 owner = s->p->scopes.data[fd.scope].owner;
+                        if (unknown || !sema_vtable_place(s, member_declaration(s, fn, owner_instance), owner_instance, &table, &slot) || table != 0) return false;
+                        put(m, str_lit("??_9"));
+                        if (!sema_mangle_class(s, type_record(s, tag_key(s, owner), owner_instance), m->out)) return false;
+                        put(m, str_lit("$B"));
+                        put_number(m, static_cast<i64>(slot) * 8);
+                        put(m, str_lit("AA"));
+                        return true;
+                    }
+                }
                 u32 around = m->inst;
-                m->inst = static_cast<u32>(arg.value >> 32);
-                bool ok = mangle_function(m, static_cast<u32>(arg.value));
+                m->inst = fn_inst;
+                bool ok = mangle_function(m, fn);
                 m->inst = around;
                 return ok;
             }
@@ -705,7 +760,10 @@ bool put_function(Mangler* m, const Type& ft, bool special, u32 fn, bool templat
                 if (written != 0 && !is_unresolved(s, written) && canonical_type(s, written).kind == TypeKind::Array) own |= kQualConst;
                 // Its declared type is the pointer already: the brackets after its name say.
                 const Decl& pd = p->decls.data[declared];
-                if (pd.name != 0 && pd.tok + 1 < p->toks.count && tok_is(s, pd.tok + 1, Tok::LSquare)) own |= kQualConst;
+                // (Or after the parentheses around it, "V(Transform)[3]".)
+                u32 after_name = pd.tok + 1;
+                if (pd.name != 0 && pd.tok > 0 && tok_is(s, pd.tok - 1, Tok::LParen) && after_name < p->toks.count && tok_is(s, after_name, Tok::RParen)) ++after_name;
+                if (pd.name != 0 && after_name < p->toks.count && tok_is(s, after_name, Tok::LSquare)) own |= kQualConst;
                 // "T& __restrict x": a reference's type keeps no qualifier, so the word is
                 // looked for where the parameter is declared.
                 const DeclSyntax* psx = syntax_or_null(s, declared);
@@ -757,9 +815,9 @@ bool put_function(Mangler* m, const Type& ft, bool special, u32 fn, bool templat
     return true;
 }
 
-// Whether a lambda's call operator is one whose name is followed (one not mutable), and where
-// "-> T" is written in it: `arrow` (0 for none, or for "-> auto").
-static bool lambda_call_shape(Sema* s, u32 lambda, u32* arrow) {
+// Whether a lambda's call operator is one whose name is followed, where "-> T" is written in it:
+// `arrow` (0 for none, or for "-> auto"), and whether it is mutable.
+static bool lambda_call_shape(Sema* s, u32 lambda, u32* arrow, bool* is_mutable) {
     u32 limit = s->p->toks.count;
     u32 tok = skip_group(s, s->p->nodes.data[lambda].tok, limit);
     if (tok < limit && tok_is(s, tok, Tok::LParen)) tok = skip_group(s, tok, limit);
@@ -769,7 +827,7 @@ static bool lambda_call_shape(Sema* s, u32 lambda, u32* arrow) {
             if (*arrow != 0 && kw_at(s, *arrow + 1) == Kw::auto_ && *arrow + 2 == tok) *arrow = 0;
             return true;
         }
-        if (kw_of(t) == Kw::mutable_) return false;
+        if (kw_of(t) == Kw::mutable_) *is_mutable = true;
         if (t.kind == Tok::Arrow && *arrow == 0) *arrow = tok;
         if (t.kind == Tok::LParen || t.kind == Tok::LSquare) tok = skip_group(s, tok, limit) - 1;
     }
@@ -777,13 +835,14 @@ static bool lambda_call_shape(Sema* s, u32 lambda, u32* arrow) {
 }
 
 // The whole name of the call operator of the lambda at `lambda` (not generic), in `inst`:
-// "??R<lambda_0>@?0??f@@YAHXZ@" and its type, as clang writes it for one that is not mutable:
-// "QEBA?A?<auto>@@" (or "QEBA@" for a result written), its parameters, and "Z" ("XZ" for none).
+// "??R<lambda_0>@?0??f@@YAHXZ@" and its type, as clang writes it: "QEBA?A?<auto>@@" (or "QEBA@"
+// for a result written; "QEAA" for a mutable one), its parameters, and "Z" ("XZ" for none).
 bool put_lambda_call(Mangler* m, u32 lambda, u32 inst) {
     Sema* s = m->s;
     const Parser* p = s->p;
     u32 arrow = 0;
-    if (!lambda_call_shape(s, lambda, &arrow)) return false;
+    bool is_mutable = false;
+    if (!lambda_call_shape(s, lambda, &arrow, &is_mutable)) return false;
     put(m, str_lit("??R"));
     // (The function's name is numbered apart from what is around it.)
     Mangler outer = *m;
@@ -796,7 +855,8 @@ bool put_lambda_call(Mangler* m, u32 lambda, u32 inst) {
     std::memmove(text, text + 1, m->out->pos - at - 1);
     --m->out->pos;
     // (What it returns, when written, is "@" as clang has it.)
-    put(m, arrow == 0 ? str_lit("QEBA?A?<auto>@@") : str_lit("QEBA@"));
+    put(m, is_mutable ? str_lit("QEAA") : str_lit("QEBA"));
+    put(m, arrow == 0 ? str_lit("?A?<auto>@@") : str_lit("@"));
     const Node& ln = p->nodes.data[lambda];
     u32 param = ln.ref;
     for (u32 i = 0; i < ln.op; ++i, param = p->decls.data[param].next) {
@@ -835,7 +895,9 @@ bool put_local_home(Mangler* m, u32 cls, u32 inst) {
         if (p->scopes.data[sc].kind != ScopeKind::Block) return false;  // (in a class in the function, or a lambda)
         sc = p->scopes.data[sc].parent;
     }
-    if (sc > 1 && p->scopes.data[sc].reserved == kScopeOfLambda) {
+    // (A lambda with no parameters has its body in its captures' scope, unmarked.)
+    bool captures = sc > 1 && p->scopes.data[sc].owner == 0 && p->lambda_scopes.find(sc) != nullptr;
+    if (sc > 1 && (p->scopes.data[sc].reserved == kScopeOfLambda || captures)) {
         // In a lambda's body: its call operator is the function. (The class and the lambda are
         // this file's own.)
         const u32* lambda = p->lambda_scopes.find(sc);
@@ -865,6 +927,21 @@ bool put_local_home(Mangler* m, u32 cls, u32 inst) {
         shared = k == Kw::inline_ || k == Kw::constexpr_ || k == Kw::forceinline;
     }
     u32 number = 0;
+    // (A class with no name in a function no other object file defines, a member function
+    // defined outside its class too: which of the function's classes with no name it is, as
+    // clang numbers them. In one that is inline or a template's, the number of its scope, as a
+    // named one's.)
+    if (d.name == 0) {
+        bool inline_member = p->scopes.data[fd.scope].kind == ScopeKind::Class && fd.parent == p->scopes.data[fd.scope].owner;
+        bool written_inline = false;
+        for (u32 tok = fx != nullptr ? fx->spec_first : 0; fx != nullptr && tok < fx->spec_end && !written_inline; ++tok) {
+            Tok kind = tok_at(s, tok).kind;
+            if (kind == Tok::Less || kind == Tok::LParen) break;
+            Kw k = kw_at(s, tok);
+            written_inline = k == Kw::inline_ || k == Kw::constexpr_ || k == Kw::forceinline;
+        }
+        shared = inst != 0 || (fd.flags & kDeclTemplated) || inline_member || written_inline;
+    }
     if (shared) {
         u32 opened = 0;
         if (!scope_of_local(p, fd.init, cls, 0, &opened, &number, 0) || number == 0) return false;
@@ -947,8 +1024,9 @@ bool put_type(Mangler* m, QualType type, bool is_parameter) {
                 for (;;) {
                     const Type ec = type_of(s, element);
                     if (ec.kind != TypeKind::Array) break;
-                    if (count == 8 || (ec.flags & kTypeIncomplete)) return false;
-                    bounds[count++] = ec.b;
+                    // (Only the first bound can be left out: "T (&)[]", written as a bound of 0.)
+                    if (count == 8 || ((ec.flags & kTypeIncomplete) && count != 0)) return false;
+                    bounds[count++] = (ec.flags & kTypeIncomplete) ? 0 : ec.b;
                     element = canonical(s, ec.a);
                 }
                 put(m, str_lit("AY"));
@@ -1031,6 +1109,13 @@ bool put_type(Mangler* m, QualType type, bool is_parameter) {
                 const char* key = sema_class_keyword(s, c.a);
                 put(m, key[0] == 'u' ? 'T' : key[0] == 'c' ? 'V' : 'U');
                 put_name(m, named);
+                if ((d.flags & kDeclLocal) && p->scopes.data[d.scope].kind != ScopeKind::Class) {
+                    // (In a function: "?", which of its classes with no name it is, "?", and
+                    // the function's whole name, as a named one's.)
+                    if (!put_local_home(m, c.a, c.d)) return false;
+                    put(m, '@');
+                    return true;
+                }
                 return put_scope(m, c.a, 0);
             }
             if (own_name == 0 || own_name >= kNameSpecial) return false;
@@ -2127,7 +2212,18 @@ bool mangle_variable(Mangler* m, u32 var) {
     for (u32 tok = vx != nullptr ? vx->spec_first : 0; vx != nullptr && tok < vx->spec_end && !inline_var; ++tok) inline_var = kw_at(s, tok) == Kw::inline_;
     if (p->scopes.data[d.scope].kind != ScopeKind::Class && own_const && !variable_is_extern(s, var) && !inline_var && c.kind != TypeKind::Record &&
         c.kind != TypeKind::Closure) {
-        return false;
+        // (But one whose value is computed when the program starts, "const int32 Id =
+        // Register(...)", is a variable the module defines, named as any other.)
+        Value value = {};
+        Why why = Why::None;
+        // (A number or an enum: what the evaluator follows. A floating number or a pointer it
+        // may not, and those are computed where they are read, with no variable.)
+        bool counted = c.kind == TypeKind::Enum || (c.kind == TypeKind::Builtin && c.builtin != Builtin::Float && c.builtin != Builtin::Double &&
+                                                     c.builtin != Builtin::LongDouble && c.builtin != Builtin::Float16 && c.builtin != Builtin::Float128 &&
+                                                     c.builtin != Builtin::BFloat16 && c.builtin != Builtin::Void && c.builtin != Builtin::NullPtr);
+        bool computed = counted && d.init != 0 && p->nodes.data[d.init].kind != NodeKind::ParenInit && p->nodes.data[d.init].kind != NodeKind::InitList &&
+                        (d.flags & kDeclTemplated) == 0 && !eval_node(s, d.init, Env{m->inst, 0}, &value, &why);
+        if (!computed) return false;
     }
     put(m, '?');
     const Inst* in = m->inst != 0 ? &s->insts.data[m->inst] : nullptr;

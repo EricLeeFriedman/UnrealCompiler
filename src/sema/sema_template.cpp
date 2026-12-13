@@ -3908,6 +3908,11 @@ bool inst_complete(Sema* s, u32 inst, Why* why) {
 
 bool class_pattern(Sema* s, u32 decl, u32 inst, u32* def, u32* member_inst, Why* why) {
     const Parser* p = s->p;
+    if (decl == 0) {
+        // (A lambda's closure as a base, which has no class: BaseSpec.)
+        *why = Why::Incomplete;
+        return false;
+    }
     if (inst != 0) {
         const Inst& in = s->insts.data[inst];
         if (in.flags & kInstDependent) {

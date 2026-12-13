@@ -4202,6 +4202,98 @@ static QualType overload_of_auto_form(Typer* t, u32 arg, u32 param) {
     return picked;
 }
 
+// How well an argument of `given` fits a parameter of `param`: 0 for the type itself (by
+// reference or by value, with qualifiers added), 1 for a standard conversion between numbers
+// and pointers, 2 for anything else that converts.
+static u32 closure_arg_rank(Sema* s, const Expr& given, QualType param) {
+    const Type pc = canonical_type(s, param);
+    QualType wanted = pc.kind == TypeKind::LValueRef || pc.kind == TypeKind::RValueRef ? canonical(s, pc.a) : canonical(s, param);
+    if ((wanted & ~kQualMask) == (canonical(s, given.type) & ~kQualMask)) return 0;
+    auto scalar = [&](QualType q) {
+        const Type x = canonical_type(s, q);
+        return (x.kind == TypeKind::Builtin && x.builtin != Builtin::Void) || x.kind == TypeKind::Pointer || x.kind == TypeKind::Enum || x.kind == TypeKind::MemberPointer;
+    };
+    return scalar(given.type) && scalar(wanted) ? 1 : 2;
+}
+
+// A call of an object of a class whose bases are lambdas' closures, "template <class... Ts>
+// struct TOverloaded : Ts... { using Ts::operator()...; }": the closure whose call fits the
+// arguments best, each argument ranked as overload resolution ranks it, a lambda with no
+// "auto" parameters before one with them where they fit alike (TypedElementMetaData.cpp).
+// The call is noted for the generator as a call of that closure.
+Expr call_closure_bases(Typer* t, u64 call, u32 callee, u32 argc, u32 depth, const BaseSpec* bases, u32 base_count) {
+    Sema* s = t->s;
+    const Parser* p = s->p;
+    if (argc > kMaxCallArgs) return unknown();
+    Expr args[kMaxCallArgs] = {};
+    u32 at = 0;
+    for (u32 arg = p->nodes.data[callee].next; arg != 0; arg = p->nodes.data[arg].next) {
+        if (p->nodes.data[arg].kind == NodeKind::InitList || !typed_arguments(t, arg, args, &at, depth)) return unknown();
+    }
+    if (at != argc) return unknown();
+    u32 best = ~0u;
+    u32 best_ranks[kMaxCallArgs] = {};
+    bool best_generic = false;
+    bool ambiguous = false;
+    QualType best_function = 0;
+    for (u32 i = 0; i < base_count; ++i) {
+        if (bases[i].decl != 0) continue;
+        QualType closure = bases[i].inst;
+        QualType function = depth < 48 ? body_closure_function(t, closure, args, argc) : 0;
+        if (function == 0) continue;
+        const Type ft = canonical_type(s, function);
+        if (ft.kind != TypeKind::Function || ft.c < argc) continue;
+        u32 ranks[kMaxCallArgs] = {};
+        bool viable = true;
+        for (u32 k = 0; k < argc && viable; ++k) {
+            QualType param = s->type_lists.data[ft.b + k];
+            int converts = expr_converts(s, args[k], param);
+            if (converts < 0) return unknown();
+            viable = converts == 1;
+            if (viable) ranks[k] = closure_arg_rank(s, args[k], param);
+        }
+        if (!viable) continue;
+        const Type cc = canonical_type(s, closure);
+        bool generic = false;
+        for (u32 param = p->nodes.data[cc.a].ref, k = 0; param != 0 && k < p->nodes.data[cc.a].op; param = p->decls.data[param].next, ++k) {
+            QualType declared = expr_decl_type(s, param, cc.d);
+            generic = generic || declared == 0 || (is_unresolved(s, declared) && unresolved_why(s, declared) == Why::Auto);
+        }
+        if (best == ~0u) {
+            best = i;
+            best_generic = generic;
+            best_function = function;
+            for (u32 k = 0; k < argc; ++k) best_ranks[k] = ranks[k];
+            continue;
+        }
+        bool better = false;
+        bool worse = false;
+        for (u32 k = 0; k < argc; ++k) {
+            better = better || ranks[k] < best_ranks[k];
+            worse = worse || ranks[k] > best_ranks[k];
+        }
+        if (!better && !worse) {
+            better = best_generic && !generic;
+            worse = !best_generic && generic;
+        }
+        if (better && !worse) {
+            best = i;
+            best_generic = generic;
+            best_function = function;
+            ambiguous = false;
+            for (u32 k = 0; k < argc; ++k) best_ranks[k] = ranks[k];
+        } else if (better == worse) {
+            ambiguous = true;
+        }
+    }
+    if (best == ~0u || ambiguous) {
+        t->invalid = true;
+        return unknown();
+    }
+    if (call != 0) s->callees.put(call, (u64{0xFFFFFFFDu} << 32) | qt_index(bases[best].inst));
+    return of_declared(s, canonical_type(s, best_function).a, false);
+}
+
 Expr call_object(Typer* t, u64 call, u32 callee, u32 argc, u32 depth, u32 object_node = 0) {
     Sema* s = t->s;
     Expr object = type_expr(t, object_node != 0 ? object_node : callee, depth + 1);
@@ -4297,6 +4389,17 @@ Expr call_object(Typer* t, u64 call, u32 callee, u32 argc, u32 depth, u32 object
         return of_declared(s, *result, false);
     }
     if (c.kind == TypeKind::Record) {
+        u32 closures_def = 0;
+        u32 closures_env = 0;
+        const BaseSpec* closure_bases = nullptr;
+        u32 closure_base_count = 0;
+        Why closures_why = Why::None;
+        bool any_closure = false;
+        if (class_pattern(s, c.a, c.d, &closures_def, &closures_env, &closures_why) &&
+            class_bases(s, closures_def, closures_env, &closure_bases, &closure_base_count, &closures_why)) {
+            for (u32 i = 0; i < closure_base_count; ++i) any_closure = any_closure || closure_bases[i].decl == 0;
+        }
+        if (any_closure) return call_closure_bases(t, call, callee, argc, depth, closure_bases, closure_base_count);
         Expr quick = member_operator(s, Entity{c.a, c.d}, qt_quals(canonical(s, object.type)), kNameOperatorCall, argc, call);
         // (Which function it is may not be told by that, though what it returns is: two that
         // differ in what they take. Then it is chosen below, for whoever generates the call.)
@@ -12028,6 +12131,13 @@ bool body_callee(Typer* t, u32 node, u32* decl, u32* inst) {
     *decl = static_cast<u32>(*chosen);
     *inst = static_cast<u32>(*chosen >> 32);
     return true;
+}
+
+QualType body_called_closure(Typer* t, u32 node) {
+    if (type_expr(t, node, 0).type == 0) return 0;
+    const u64* chosen = t->s->callees.find(node_key(t, node));
+    if (chosen == nullptr || (*chosen >> 32) != 0xFFFFFFFDu) return 0;
+    return QualType{static_cast<u32>(*chosen) << 3};
 }
 
 bool body_operator_reversed(Typer* t, u32 node) {

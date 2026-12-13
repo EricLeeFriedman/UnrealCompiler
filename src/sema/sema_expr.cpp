@@ -204,11 +204,20 @@ static bool own_param(const Parser* p, u32 param, u32 fn) {
 }
 namespace {
 
+bool same_function(Sema* s, u32 fn, u32 other, u32 inst, QualType* type);
+
 bool defines(Sema* s, u32 fn, u32 other, u32 inst, QualType* type) {
     const Parser* p = s->p;
     if (other == 0 || other == fn || p->decls.data[other].kind != DeclKind::Function) return false;
     u32 body = p->decls.data[other].init;
     if (body == 0 || p->nodes.data[body].kind != NodeKind::Body) return false;
+    return same_function(s, fn, other, inst, type);
+}
+
+// Whether function `other` declares `fn` of `inst` again, with a body or not.
+bool same_function(Sema* s, u32 fn, u32 other, u32 inst, QualType* type) {
+    const Parser* p = s->p;
+    if (other == 0 || other == fn || p->decls.data[other].kind != DeclKind::Function) return false;
     // Templates that differ in their template parameters are different templates, though their
     // instances have one type ("template <class T, class = enable_if_t<A<T>>> R f()" and
     // "template <class E, class = enable_if_t<B<E>>, int = 0> R f()").
@@ -422,11 +431,16 @@ u32 function_definition(Sema* s, u32 fn, u32 inst) {
         // template's own.
         outside_definitions(s);
         const u32* head = s->outside_defs.find((u64{pd.scope} << 32) | pd.name);
+        u32 declared = 0;
         for (u32 at = head != nullptr ? *head : 0; at != 0; at = s->outside_list.data[at - 1].inst) {
             u32 x = s->outside_list.data[at - 1].decl;
             if (p->decls.data[x].kind != DeclKind::Function || member_specialization_inst(s, x) != inst) continue;
             if (defines(s, fn, x, inst, &type)) return x;
+            if (declared == 0 && same_function(s, fn, x, inst, &type)) declared = x;
         }
+        // (Or only declared so, "template <> C<int>::C();": defined in another object file, and
+        // not made here from the template's body.)
+        if (declared != 0) return declared;
     }
     if (d.init != 0 && p->nodes.data[d.init].kind == NodeKind::Body) return fn;
     // A later declaration in the same namespace.

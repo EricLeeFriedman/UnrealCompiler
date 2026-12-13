@@ -17350,7 +17350,11 @@ void declare_function(Module* m, const Used& used) {
     Emit emit = {};
     emit.s = s;
     emit.out = m->out;
-    put(m->out, function_is_imported(s, used.decl) ? str_lit("declare dllimport ") : str_lit("declare dso_local "));
+    // (A class template instance's member the program specializes, declared only,
+    // "template <> API C<int>::C();": imported where that declaration says so.)
+    u32 declared = used.inst != 0 && d.kind == DeclKind::Function ? definition_of(s, used.decl, used.inst) : 0;
+    bool imported = function_is_imported(s, used.decl) || (declared != 0 && declared != used.decl && function_is_imported(s, declared));
+    put(m->out, imported ? str_lit("declare dllimport ") : str_lit("declare dso_local "));
     if (d.name == kNameConstructor) {
         put(m->out, str_lit("ptr"));
     } else if (result.how == kPassScalar) {

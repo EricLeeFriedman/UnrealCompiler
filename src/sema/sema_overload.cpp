@@ -979,7 +979,7 @@ static bool list_may_make(Sema* s, QualType target, u32 n, bool lists) {
 // "{{TEXT("Name"), Value}}": by a constructor that takes one argument made from the inner list.
 // Not its copy or move constructor, [over.best.ics]/4, nor one taking a number, a pointer or an
 // enum, which several initializers never make. False only where every constructor was seen.
-static bool list_in_list_may_make(Sema* s, QualType target, u32 inner) {
+static bool list_in_list_may_make(Sema* s, QualType target, u32 inner, QualType inner_first) {
     const Parser* p = s->p;
     const Type c = canonical_type(s, target);
     if (c.kind != TypeKind::Record || plain_aggregate(s, target)) return true;
@@ -999,6 +999,8 @@ static bool list_in_list_may_make(Sema* s, QualType target, u32 inner) {
         u32 fn = d.kind == DeclKind::FunctionTemplate ? d.target : d.kind == DeclKind::Function ? x : 0;
         if (fn == 0) return true;
         if (d.kind == DeclKind::Function && (d.flags & kDeclTemplated)) continue;  // a template's own function, looked at with it
+        // (Nor an explicit one, as list_may_make has it: "explicit TArray(ElementAllocatorType&&)".)
+        if (explicit_token(s, fn) != 0 && !explicit_is_conditional(s, fn)) continue;
         u32 count = 0;
         bool pack = false;
         u32 needed = required_params(s, fn, &count, &pack);
@@ -1030,7 +1032,17 @@ static bool list_in_list_may_make(Sema* s, QualType target, u32 inner) {
             const Type ht = type_of(s, held);
             u32 of = ht.d != 0 ? s->insts.data[ht.d].tmpl : 0;
             Str name = of != 0 && p->decls.data[of].name != 0 && p->decls.data[of].name < kNameSpecial ? ident_text(s, p->decls.data[of].name) : Str{};
-            if (name.len == 16 && std::memcmp(name.data, "initializer_list", 16) == 0) return true;
+            if (name.len == 16 && std::memcmp(name.data, "initializer_list", 16) == 0) {
+                // (It is given the inner list itself, whose first initializer must make an element:
+                // not "TArray<int64>" from "{{DomainID, Keys}}", whose DomainID is no number.)
+                const TArg element = ht.d != 0 && s->insts.data[ht.d].arg_count == 1 ? s->targs.data[s->insts.data[ht.d].first_arg] : TArg{};
+                if (inner_first != 0 && element.kind == ArgKind::Type && element.type != 0 && !is_unresolved(s, element.type)) {
+                    TypeKind element_kind = canonical_type(s, element.type).kind;
+                    bool scalar = element_kind == TypeKind::Builtin || element_kind == TypeKind::Pointer || element_kind == TypeKind::Enum;
+                    if (scalar && convert(s, expr_of_declared(s, inner_first, false), element.type, true, false, 0).rank == Rank::None) continue;
+                }
+                return true;
+            }
             if (!list_may_make(s, held, inner, false)) continue;
         }
         return true;
@@ -1202,7 +1214,7 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
             OverloadResult made = constructors_in(s, target & ~kQualMask, elems, arg.list_count, true, true, true, false);
             if (made.kind == Overload::None) return conv_of(Rank::None);
         }
-        if (!to_list && arg.list_count == 1 && arg.list_nested >= 3 && arg.list_nested < 255 && !list_in_list_may_make(s, target, arg.list_nested - 1u)) return conv_of(Rank::None);
+        if (!to_list && arg.list_count == 1 && arg.list_nested >= 3 && arg.list_nested < 255 && !list_in_list_may_make(s, target, arg.list_nested - 1u, arg.list_inner_first)) return conv_of(Rank::None);
         if (!to_list && arg.list_count > 1 && arg.type != 0 && !is_unresolved(s, arg.type) && canonical_type(s, arg.type).builtin != Builtin::Void) {
             // (Several initializers of one class, for a class that is made of them only by a
             // std::initializer_list<E> constructor: not, where they do not convert to E,

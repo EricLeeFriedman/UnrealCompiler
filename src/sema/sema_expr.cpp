@@ -4172,11 +4172,16 @@ static Expr list_argument(Typer* t, u32 node, u32 depth) {
             list.list_nested = items == 0 && p->nodes.data[item].next == 0 ? static_cast<u8>(inner + 1) : 0;
             u32 only = p->nodes.data[item].first;
             NodeKind only_kind = only != 0 ? p->nodes.data[only].kind : NodeKind::InitList;
-            if (list.list_nested == 2 && only_kind != NodeKind::InitList && only_kind != NodeKind::Designator) {
+            if (list.list_nested >= 2 && list.list_nested < 255 && only_kind != NodeKind::InitList && only_kind != NodeKind::Designator && only_kind != NodeKind::Pack) {
                 Expr one = type_expr(t, only, depth + 1);
                 if (one.type != 0 && !is_unresolved(s, one.type) && !one.is_null && !one.is_list && one.bit_width == 0 && one.address_set == 0) {
                     QualType held = canonical(s, one.type);
-                    list.list_inner = one.category != kPrvalue ? type_reference(s, held, one.category == kXvalue) : held;
+                    QualType as_written = one.category != kPrvalue ? type_reference(s, held, one.category == kXvalue) : held;
+                    if (list.list_nested == 2) {
+                        list.list_inner = as_written;
+                    } else {
+                        list.list_inner_first = as_written;
+                    }
                 }
             }
             if (items == 0 || (list.list_lists != 0 && inner + 1 < list.list_lists)) list.list_lists = static_cast<u8>(inner + 1);

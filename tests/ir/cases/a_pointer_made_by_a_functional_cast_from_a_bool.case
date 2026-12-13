@@ -1,0 +1,11 @@
+// "RetT(false)" with RetT a pointer type (OpenVDB's ValueAccessor::evalFirstPred): a functional
+// cast is a C-style cast, and a bool converts to a pointer as the number it is.
+struct N { int v; };
+template <class T> T made_from_false() { return T(false); }
+template <class T> T made_from(bool b) { return T(b); }
+int run() {
+  N* p = made_from_false<N*>();
+  N* q = made_from<N*>(false);
+  N* r = made_from<N*>(true);
+  return (p == nullptr ? 1 : 0) + (q == nullptr ? 10 : 0) + (r != nullptr ? 100 : 0);
+}

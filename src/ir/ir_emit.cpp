@@ -1385,7 +1385,9 @@ Str to_scalar(Emit* e, Val v, Scalar to, bool is_explicit) {
     if (to.kind == kPointer) {
         if (from.kind == kPointer) return v.text;
         if (from.kind == kInt && str_eq(v.text, str_lit("0"))) return str_lit("null");  // a null pointer constant
-        if (from.kind != kInt || !is_explicit) {
+        // ("RetT(false)" of a pointer type, OpenVDB's ValueAccessor: the number the bool is.)
+        if (from.kind == kBool && is_explicit && str_eq(v.text, str_lit("false"))) return str_lit("null");
+        if ((from.kind != kInt && from.kind != kBool) || !is_explicit) {
             fail(e, "a conversion to a pointer");
             return Str{};
         }

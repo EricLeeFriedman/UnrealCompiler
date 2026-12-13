@@ -129,6 +129,88 @@ static bool args_depend(const Parser* p, u32 first, u32 end) {
     return false;
 }
 
+// Whether the object of "M.Y <", the Node `object`, is a variable whose class is known here, not
+// a template's parameter, and whose class declares `name` as something that is not a template
+// (a data member, a function): then the '<' is less-than, as lookup in the class finds,
+// [basic.lookup.classref]. "MousePosition.Y < (Value + HalfKeyHitSize.Y)" of an FVector2D,
+// where a class elsewhere has a member template Y (SLATE_ATTRIBUTE's).
+static bool member_surely_not_template(Parser* p, u32 member, u32 name) {
+    if (member == 0 || p->nodes.data[member].kind != NodeKind::Member) return false;
+    u32 object = p->nodes.data[member].first;
+    if (object == 0 || p->nodes.data[object].kind != NodeKind::Name) return false;
+    // (After "->", only a pointer declared as one: an object of a class with an operator->,
+    // "CameraShakeClass->GetDefaultObject<T>()" of a TSubclassOf, names a member of another class.)
+    bool arrow = static_cast<Tok>(p->nodes.data[member].op) == Tok::Arrow;
+    u32 decl = p->nodes.data[object].ref;
+    for (u32 hops = 0; hops < 8; ++hops) {
+        if (decl == 0 || decl >= p->syntax.count) return false;
+        DeclKind kind = p->decls.data[decl].kind;
+        if (kind != DeclKind::Var && kind != DeclKind::Param && kind != DeclKind::Field && kind != DeclKind::Typedef) return false;
+        const DeclSyntax& sx = p->syntax.data[decl];
+        if (sx.spec_first == 0 || sx.spec_end <= sx.spec_first) return false;
+        // How many '*' its declarator has (an alias's are in its type, after the class).
+        u32 stars = 0;
+        for (u32 t = sx.decl_first; t < sx.decl_end && kind != DeclKind::Typedef; ++t) {
+            Tok tk = p->toks.data[t].kind;
+            if (tk == Tok::Equal || tk == Tok::LBrace || tk == Tok::LParen) break;  // (its initializer)
+            stars += tk == Tok::Star;
+        }
+        for (u32 t = sx.spec_first; t < sx.spec_end; ++t) stars += p->toks.data[t].kind == Tok::Star;
+        if (stars > (arrow && hops == 0 ? 1u : 0u)) return false;
+        if (arrow && hops == 0 && stars != 1) return false;
+        // The last name outside template arguments: the class, or a typedef to follow.
+        u32 last = 0;
+        u32 last_tok = 0;
+        u32 depth = 0;
+        for (u32 t = sx.spec_first; t < sx.spec_end; ++t) {
+            Tok tk = p->toks.data[t].kind;
+            if (tk == Tok::Less) ++depth;
+            else if (tk == Tok::Greater && depth != 0) --depth;
+            else if (tk == Tok::GreaterGreater) depth = depth >= 2 ? depth - 2 : 0;
+            else if (depth == 0 && is_ident(p->toks.data[t])) {
+                last = p->tok_ref.data[t];
+                last_tok = t;
+            }
+        }
+        if (last == 0) return false;
+        DeclKind lk = p->decls.data[last].kind;
+        if (lk == DeclKind::Typedef) {
+            decl = last;
+            continue;
+        }
+        if (lk != DeclKind::Class && lk != DeclKind::ClassTemplate) return false;
+        // (Not a class template's instance whose arguments name parameters: a specialization of
+        // it may declare anything.)
+        if (lk == DeclKind::ClassTemplate && args_depend(p, last_tok + 1, sx.spec_end)) return false;
+        u32 scope = class_scope_of(p, last);
+        if (scope == 0) return false;
+        u32 found = lookup_local(p, scope, name);
+        // (Or a member of an unnamed union or struct in it, TVector2's "union { struct { T X; T Y; };
+        // T XY[2]; };".)
+        u32 owner = p->scopes.data[scope].owner;
+        for (u32 c = found == 0 && owner != 0 ? p->decls.data[owner].first_child : 0, steps = 0; c != 0 && found == 0 && steps < 256; c = p->decls.data[c].next, ++steps) {
+            const Decl& cd = p->decls.data[c];
+            if (cd.kind != DeclKind::Class || cd.name != 0 || cd.own_scope == 0) continue;
+            found = lookup_local(p, cd.own_scope, name);
+            if (found != 0) scope = cd.own_scope;
+            for (u32 g = found == 0 ? cd.first_child : 0; g != 0 && found == 0; g = p->decls.data[g].next) {
+                const Decl& gd = p->decls.data[g];
+                if (gd.kind != DeclKind::Class || gd.name != 0 || gd.own_scope == 0) continue;
+                found = lookup_local(p, gd.own_scope, name);
+                if (found != 0) scope = gd.own_scope;
+            }
+        }
+        if (found == 0) return false;
+        for (u32 x = found; x != 0; x = p->decls.data[x].prev_named) {
+            if (p->decls.data[x].scope != scope) continue;
+            DeclKind xk = p->decls.data[x].kind;
+            if (xk != DeclKind::Field && xk != DeclKind::Var && xk != DeclKind::Function) return false;
+        }
+        return true;
+    }
+    return false;
+}
+
 bool parse_template_args(Parser* p) {
     u32 open = p->pos;
     if (!expect(p, Tok::Less, "expected '<'")) return false;
@@ -414,7 +496,7 @@ bool parse_name(Parser* p, NameInfo* out, u32 mode) {
                 case NameKind::Unknown:
                     if (template_keyword || (mode & kNameWantType)) {
                         take = true;
-                    } else if (!(mode & kNameNoGuess) &&
+                    } else if (!(mode & kNameNoGuess) && !((mode & kNameMember) && member_surely_not_template(p, p->member_object, name)) &&
                                (p->template_names.contains(name) ||
                                 (kind == NameKind::Unknown && (p->class_depth != 0 || (!qualified && !(mode & kNameMember))))) &&
                                guess_template_args(p)) {
@@ -1055,7 +1137,11 @@ bool parse_postfix(Parser* p) {
                 if (made != 0) p->nodes.data[made].op = static_cast<u16>(tk(p));
                 bump(p);
                 NameInfo n = {};
-                if (!parse_name(p, &n, kNameMember)) return false;
+                u32 saved_object = p->member_object;
+                p->member_object = made;
+                bool named = parse_name(p, &n, kNameMember);
+                p->member_object = saved_object;
+                if (!named) return false;
                 if (made != 0) {
                     p->nodes.data[made].extra = p->nodes.data[made].tok;
                     p->nodes.data[made].tok = n.name_tok;

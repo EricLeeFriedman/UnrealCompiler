@@ -1,0 +1,8 @@
+int made = 0;
+static int storage = 5;
+struct Holder { int* p; Holder(); };
+Holder::Holder() : p(&storage) { ++made; }
+Holder G;
+struct Plain { int a; Plain() = default; };
+Plain P;
+int run() { return *G.p + made * 10 + P.a * 100; }

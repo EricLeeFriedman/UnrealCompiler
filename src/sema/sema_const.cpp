@@ -2996,7 +2996,14 @@ bool construct(Eval* e, QualType type, const Value* args, const Expr* typed, u32
     }
     OverloadResult r = resolve_constructor(s, record, typed, argc, false, false);
     // No arguments, and a constructor that is the class's own or "= default": nothing is set.
-    bool nothing = argc == 0 && (r.kind == Overload::None || (r.kind == Overload::Chosen && (r.implicit != kImplicitNone || p->decls.data[r.decl].init == 0)));
+    // (Not one only declared here, "FTlsValuesHolder();", defined in another place or file: a
+    // user's constructor, which runs when the program starts.)
+    bool defaulted = false;
+    if (r.kind == Overload::Chosen && r.implicit == kImplicitNone && p->decls.data[r.decl].init == 0) {
+        const DeclSyntax* sx = syntax_or_null(s, r.decl);
+        defaulted = sx != nullptr && (sx->extra & kSyntaxDefaulted);
+    }
+    bool nothing = argc == 0 && (r.kind == Overload::None || (r.kind == Overload::Chosen && (r.implicit != kImplicitNone || defaulted)));
     if (!nothing && (r.kind != Overload::Chosen || r.implicit != kImplicitNone)) return fail(e, Why::Call);
     if (!new_block(e, record, length, out)) return fail(e, Why::Call);
     if (nothing) {

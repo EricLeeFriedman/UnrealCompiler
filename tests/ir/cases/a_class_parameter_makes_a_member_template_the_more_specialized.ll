@@ -12,15 +12,12 @@ L0:
   %v48 = alloca [4 x i8], align 4
   call void @llvm.memset.p0.i64(ptr align 4 %v45, i8 0, i64 4, i1 false)
   store i32 4, ptr %v45, align 4
-  call void @llvm.memset.p0.i64(ptr align 1 %m0, i8 0, i64 1, i1 false)
   %t0 = load i8, ptr %m0, align 1
   %t1 = call ptr @"??$?0USteal@@@?$Op@UTree@@$00@@QEAA@AEAUTree@@USteal@@@Z"(ptr %v46, ptr %v45, i8 %t0)
   store i32 0, ptr %v47, align 4
-  call void @llvm.memset.p0.i64(ptr align 1 %m1, i8 0, i64 1, i1 false)
   %t2 = load i8, ptr %m1, align 1
   %t3 = call ptr @"??$?0HUSteal@@@?$Op@UTree@@$0A@@@QEAA@AEAHUSteal@@@Z"(ptr %v48, ptr %v47, i8 %t2)
   %t4 = load i32, ptr %v46, align 4
-  call void @llvm.memset.p0.i64(ptr align 1 %m2, i8 0, i64 1, i1 false)
   %t5 = load i8, ptr %m2, align 1
   %t6 = call i32 @"??$f@USteal@@@?$Op@UTree@@$00@@QEAAHAEAUTree@@USteal@@@Z"(ptr %v46, ptr %v45, i8 %t5)
   %t7 = mul nsw i32 %t6, 1000

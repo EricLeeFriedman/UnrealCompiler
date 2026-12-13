@@ -45,7 +45,6 @@ L4:
 define dso_local i32 @"?run@@YAHXZ"() {
 L0:
   %v28 = alloca [1 x i8], align 1
-  call void @llvm.memset.p0.i64(ptr align 1 %v28, i8 0, i64 1, i1 false)
   %t0 = call i32 @"?bytes@@YAHPEBX_K@Z"(ptr @.str.0, i64 4)
   %t1 = call i32 @"?bytes@@YAHPEBX_K@Z"(ptr @.str.1, i64 2)
   %t2 = add nsw i32 %t0, %t1
@@ -81,6 +80,4 @@ $"?Add@S@@SAHH@Z" = comdat any
 @.str.0 = private unnamed_addr constant [4 x i8] c"tesc", align 4
 
 @.str.1 = private unnamed_addr constant [2 x i8] c"\02\00", align 2
-
-declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)
 

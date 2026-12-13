@@ -10,14 +10,11 @@ L0:
   %v28 = alloca [8 x i8], align 8
   %v29 = alloca i32, align 4
   %v30 = alloca [4 x i8], align 4
-  call void @llvm.memset.p0.i64(ptr align 1 %m0, i8 0, i64 1, i1 false)
   %t0 = load i8, ptr %m0, align 1
   %t1 = call ptr @"??$?0$$V@?$Pair@UEmpty@@PEAH@@QEAA@UZero@@@Z"(ptr %v27, i8 %t0)
-  call void @llvm.memset.p0.i64(ptr align 1 %m1, i8 0, i64 1, i1 false)
   %t2 = load i8, ptr %m1, align 1
   %t3 = call ptr @"??$?0$$V@?$Pair@UEmpty@@_J@@QEAA@UZero@@@Z"(ptr %v28, i8 %t2)
   store i32 7, ptr %v29, align 4
-  call void @llvm.memset.p0.i64(ptr align 1 %m2, i8 0, i64 1, i1 false)
   %t4 = load i8, ptr %m2, align 1
   %t5 = call ptr @"??$?0AEAH@?$Pair@UEmpty@@H@@QEAA@UZero@@AEAH@Z"(ptr %v30, i8 %t4, ptr %v29)
   %t6 = load ptr, ptr %v27, align 8
@@ -45,7 +42,6 @@ L0:
   store ptr %this, ptr %this.addr, align 8
   store i8 %a0, ptr %v20, align 1
   %t0 = load ptr, ptr %this.addr, align 8
-  call void @llvm.memset.p0.i64(ptr align 1 %t0, i8 0, i64 1, i1 false)
   %t1 = load ptr, ptr %this.addr, align 8
   store ptr null, ptr %t1, align 8
   %t2 = load ptr, ptr %this.addr, align 8
@@ -61,7 +57,6 @@ L0:
   store ptr %this, ptr %this.addr, align 8
   store i8 %a0, ptr %v20, align 1
   %t0 = load ptr, ptr %this.addr, align 8
-  call void @llvm.memset.p0.i64(ptr align 1 %t0, i8 0, i64 1, i1 false)
   %t1 = load ptr, ptr %this.addr, align 8
   store i64 0, ptr %t1, align 8
   %t2 = load ptr, ptr %this.addr, align 8
@@ -79,7 +74,6 @@ L0:
   store i8 %a0, ptr %v20, align 1
   store ptr %a1, ptr %v32, align 8
   %t0 = load ptr, ptr %this.addr, align 8
-  call void @llvm.memset.p0.i64(ptr align 1 %t0, i8 0, i64 1, i1 false)
   %t1 = load ptr, ptr %this.addr, align 8
   %t2 = load ptr, ptr %v32, align 8
   %t3 = load i32, ptr %t2, align 4
@@ -89,6 +83,4 @@ L0:
 }
 
 $"??$?0AEAH@?$Pair@UEmpty@@H@@QEAA@UZero@@AEAH@Z" = comdat any
-
-declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)
 

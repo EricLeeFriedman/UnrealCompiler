@@ -13,8 +13,6 @@ L0:
   store ptr %v39, ptr %v40, align 8
   store ptr %v39, ptr %v41, align 8
   store i32 3, ptr %v42, align 4
-  call void @llvm.memset.p0.i64(ptr align 1 %v43, i8 0, i64 1, i1 false)
-  call void @llvm.memset.p0.i64(ptr align 1 %v43, i8 0, i64 1, i1 false)
   %t0 = load ptr, ptr %v40, align 8
   %t1 = call i32 @"??$take@X@@YAHAEAUResp@@@Z"(ptr %t0)
   %t2 = load ptr, ptr %v41, align 8

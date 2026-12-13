@@ -66,7 +66,6 @@ L0:
   call void @llvm.memset.p0.i64(ptr align 8 %t3, i8 0, i64 32, i1 false)
   store ptr null, ptr %t3, align 8
   %t4 = load ptr, ptr %this.addr, align 8
-  call void @llvm.memset.p0.i64(ptr align 1 %m0, i8 0, i64 1, i1 false)
   %t5 = load i8, ptr %m0, align 1
   call void @"??$UnrollFirst@HN_NUS@@X@FConstructibleTypes@@AEAAXU?$TypeHolder@HN_NUS@@X@0@@Z"(ptr %t4, i8 %t5)
   %t6 = load ptr, ptr %this.addr, align 8
@@ -84,11 +83,9 @@ L0:
   store ptr %this, ptr %this.addr, align 8
   store i8 %a0, ptr %v63, align 1
   %t0 = load ptr, ptr %this.addr, align 8
-  call void @llvm.memset.p0.i64(ptr align 1 %m0, i8 0, i64 1, i1 false)
   %t1 = load i8, ptr %m0, align 1
   call void @"??$UnrollSecond@HHN_NUS@@X@FConstructibleTypes@@AEAAXU?$TypeHolder@HN_NUS@@X@0@@Z"(ptr %t0, i8 %t1)
   %t2 = load ptr, ptr %this.addr, align 8
-  call void @llvm.memset.p0.i64(ptr align 1 %m1, i8 0, i64 1, i1 false)
   %t3 = load i8, ptr %m1, align 1
   call void @"??$UnrollFirst@N_NUS@@X@FConstructibleTypes@@AEAAXU?$TypeHolder@N_NUS@@X@0@@Z"(ptr %t2, i8 %t3)
   ret void
@@ -121,7 +118,6 @@ L0:
   %t14 = getelementptr inbounds i8, ptr %t11, i64 %t13
   store ptr @"??$Conv@HH@@YAXH@Z", ptr %t14, align 8
   %t15 = load ptr, ptr %this.addr, align 8
-  call void @llvm.memset.p0.i64(ptr align 1 %m0, i8 0, i64 1, i1 false)
   %t16 = load i8, ptr %m0, align 1
   call void @"??$UnrollSecond@HN_NUS@@X@FConstructibleTypes@@AEAAXU?$TypeHolder@N_NUS@@X@0@@Z"(ptr %t15, i8 %t16)
   ret void
@@ -138,11 +134,9 @@ L0:
   store ptr %this, ptr %this.addr, align 8
   store i8 %a0, ptr %v63, align 1
   %t0 = load ptr, ptr %this.addr, align 8
-  call void @llvm.memset.p0.i64(ptr align 1 %m0, i8 0, i64 1, i1 false)
   %t1 = load i8, ptr %m0, align 1
   call void @"??$UnrollSecond@NHN_NUS@@X@FConstructibleTypes@@AEAAXU?$TypeHolder@HN_NUS@@X@0@@Z"(ptr %t0, i8 %t1)
   %t2 = load ptr, ptr %this.addr, align 8
-  call void @llvm.memset.p0.i64(ptr align 1 %m1, i8 0, i64 1, i1 false)
   %t3 = load i8, ptr %m1, align 1
   call void @"??$UnrollFirst@_NUS@@X@FConstructibleTypes@@AEAAXU?$TypeHolder@_NUS@@X@0@@Z"(ptr %t2, i8 %t3)
   ret void
@@ -184,7 +178,6 @@ L0:
   %t14 = getelementptr inbounds i8, ptr %t11, i64 %t13
   store ptr @"??$Conv@NH@@YAXH@Z", ptr %t14, align 8
   %t15 = load ptr, ptr %this.addr, align 8
-  call void @llvm.memset.p0.i64(ptr align 1 %m0, i8 0, i64 1, i1 false)
   %t16 = load i8, ptr %m0, align 1
   call void @"??$UnrollSecond@H_NUS@@X@FConstructibleTypes@@AEAAXU?$TypeHolder@_NUS@@X@0@@Z"(ptr %t15, i8 %t16)
   ret void
@@ -217,7 +210,6 @@ L0:
   %t14 = getelementptr inbounds i8, ptr %t11, i64 %t13
   store ptr @"??$Conv@HN@@YAXH@Z", ptr %t14, align 8
   %t15 = load ptr, ptr %this.addr, align 8
-  call void @llvm.memset.p0.i64(ptr align 1 %m0, i8 0, i64 1, i1 false)
   %t16 = load i8, ptr %m0, align 1
   call void @"??$UnrollSecond@NN_NUS@@X@FConstructibleTypes@@AEAAXU?$TypeHolder@N_NUS@@X@0@@Z"(ptr %t15, i8 %t16)
   ret void
@@ -234,11 +226,9 @@ L0:
   store ptr %this, ptr %this.addr, align 8
   store i8 %a0, ptr %v63, align 1
   %t0 = load ptr, ptr %this.addr, align 8
-  call void @llvm.memset.p0.i64(ptr align 1 %m0, i8 0, i64 1, i1 false)
   %t1 = load i8, ptr %m0, align 1
   call void @"??$UnrollSecond@_NHN_NUS@@X@FConstructibleTypes@@AEAAXU?$TypeHolder@HN_NUS@@X@0@@Z"(ptr %t0, i8 %t1)
   %t2 = load ptr, ptr %this.addr, align 8
-  call void @llvm.memset.p0.i64(ptr align 1 %m1, i8 0, i64 1, i1 false)
   %t3 = load i8, ptr %m1, align 1
   call void @"??$UnrollFirst@US@@X@FConstructibleTypes@@AEAAXU?$TypeHolder@US@@X@0@@Z"(ptr %t2, i8 %t3)
   ret void
@@ -280,7 +270,6 @@ L0:
   %t14 = getelementptr inbounds i8, ptr %t11, i64 %t13
   store ptr @"??$Conv@_NH@@YAXH@Z", ptr %t14, align 8
   %t15 = load ptr, ptr %this.addr, align 8
-  call void @llvm.memset.p0.i64(ptr align 1 %m0, i8 0, i64 1, i1 false)
   %t16 = load i8, ptr %m0, align 1
   call void @"??$UnrollSecond@HUS@@X@FConstructibleTypes@@AEAAXU?$TypeHolder@US@@X@0@@Z"(ptr %t15, i8 %t16)
   ret void
@@ -322,7 +311,6 @@ L0:
   %t14 = getelementptr inbounds i8, ptr %t11, i64 %t13
   store ptr @"??$Conv@NN@@YAXH@Z", ptr %t14, align 8
   %t15 = load ptr, ptr %this.addr, align 8
-  call void @llvm.memset.p0.i64(ptr align 1 %m0, i8 0, i64 1, i1 false)
   %t16 = load i8, ptr %m0, align 1
   call void @"??$UnrollSecond@N_NUS@@X@FConstructibleTypes@@AEAAXU?$TypeHolder@_NUS@@X@0@@Z"(ptr %t15, i8 %t16)
   ret void
@@ -355,7 +343,6 @@ L0:
   %t14 = getelementptr inbounds i8, ptr %t11, i64 %t13
   store ptr @"??$Conv@H_N@@YAXH@Z", ptr %t14, align 8
   %t15 = load ptr, ptr %this.addr, align 8
-  call void @llvm.memset.p0.i64(ptr align 1 %m0, i8 0, i64 1, i1 false)
   %t16 = load i8, ptr %m0, align 1
   call void @"??$UnrollSecond@_NN_NUS@@X@FConstructibleTypes@@AEAAXU?$TypeHolder@N_NUS@@X@0@@Z"(ptr %t15, i8 %t16)
   ret void
@@ -372,11 +359,9 @@ L0:
   store ptr %this, ptr %this.addr, align 8
   store i8 %a0, ptr %v63, align 1
   %t0 = load ptr, ptr %this.addr, align 8
-  call void @llvm.memset.p0.i64(ptr align 1 %m0, i8 0, i64 1, i1 false)
   %t1 = load i8, ptr %m0, align 1
   call void @"??$UnrollSecond@US@@HN_NU1@X@FConstructibleTypes@@AEAAXU?$TypeHolder@HN_NUS@@X@0@@Z"(ptr %t0, i8 %t1)
   %t2 = load ptr, ptr %this.addr, align 8
-  call void @llvm.memset.p0.i64(ptr align 1 %m1, i8 0, i64 1, i1 false)
   %t3 = load i8, ptr %m1, align 1
   call void @"?UnrollFirst@FConstructibleTypes@@AEAAXU?$TypeHolder@X@1@@Z"(ptr %t2, i8 %t3)
   ret void
@@ -401,7 +386,6 @@ L0:
   store ptr %this, ptr %this.addr, align 8
   store i8 %a0, ptr %v58, align 1
   %t0 = load ptr, ptr %this.addr, align 8
-  call void @llvm.memset.p0.i64(ptr align 1 %m0, i8 0, i64 1, i1 false)
   %t1 = load i8, ptr %m0, align 1
   call void @"??$UnrollSecond@H@FConstructibleTypes@@AEAAXU?$TypeHolder@X@0@@Z"(ptr %t0, i8 %t1)
   ret void
@@ -443,7 +427,6 @@ L0:
   %t14 = getelementptr inbounds i8, ptr %t11, i64 %t13
   store ptr @"??$Conv@_NN@@YAXH@Z", ptr %t14, align 8
   %t15 = load ptr, ptr %this.addr, align 8
-  call void @llvm.memset.p0.i64(ptr align 1 %m0, i8 0, i64 1, i1 false)
   %t16 = load i8, ptr %m0, align 1
   call void @"??$UnrollSecond@NUS@@X@FConstructibleTypes@@AEAAXU?$TypeHolder@US@@X@0@@Z"(ptr %t15, i8 %t16)
   ret void
@@ -485,7 +468,6 @@ L0:
   %t14 = getelementptr inbounds i8, ptr %t11, i64 %t13
   store ptr @"??$Conv@N_N@@YAXH@Z", ptr %t14, align 8
   %t15 = load ptr, ptr %this.addr, align 8
-  call void @llvm.memset.p0.i64(ptr align 1 %m0, i8 0, i64 1, i1 false)
   %t16 = load i8, ptr %m0, align 1
   call void @"??$UnrollSecond@_N_NUS@@X@FConstructibleTypes@@AEAAXU?$TypeHolder@_NUS@@X@0@@Z"(ptr %t15, i8 %t16)
   ret void
@@ -518,7 +500,6 @@ L0:
   %t14 = getelementptr inbounds i8, ptr %t11, i64 %t13
   store ptr @"??$Conv@HUS@@@@YAXH@Z", ptr %t14, align 8
   %t15 = load ptr, ptr %this.addr, align 8
-  call void @llvm.memset.p0.i64(ptr align 1 %m0, i8 0, i64 1, i1 false)
   %t16 = load i8, ptr %m0, align 1
   call void @"??$UnrollSecond@US@@N_NU1@X@FConstructibleTypes@@AEAAXU?$TypeHolder@N_NUS@@X@0@@Z"(ptr %t15, i8 %t16)
   ret void
@@ -565,7 +546,6 @@ L0:
   store ptr %this, ptr %this.addr, align 8
   store i8 %a0, ptr %v58, align 1
   %t0 = load ptr, ptr %this.addr, align 8
-  call void @llvm.memset.p0.i64(ptr align 1 %m0, i8 0, i64 1, i1 false)
   %t1 = load i8, ptr %m0, align 1
   call void @"??$UnrollSecond@N@FConstructibleTypes@@AEAAXU?$TypeHolder@X@0@@Z"(ptr %t0, i8 %t1)
   ret void
@@ -607,7 +587,6 @@ L0:
   %t14 = getelementptr inbounds i8, ptr %t11, i64 %t13
   store ptr @"??$Conv@_N_N@@YAXH@Z", ptr %t14, align 8
   %t15 = load ptr, ptr %this.addr, align 8
-  call void @llvm.memset.p0.i64(ptr align 1 %m0, i8 0, i64 1, i1 false)
   %t16 = load i8, ptr %m0, align 1
   call void @"??$UnrollSecond@_NUS@@X@FConstructibleTypes@@AEAAXU?$TypeHolder@US@@X@0@@Z"(ptr %t15, i8 %t16)
   ret void
@@ -649,7 +628,6 @@ L0:
   %t14 = getelementptr inbounds i8, ptr %t11, i64 %t13
   store ptr @"??$Conv@NUS@@@@YAXH@Z", ptr %t14, align 8
   %t15 = load ptr, ptr %this.addr, align 8
-  call void @llvm.memset.p0.i64(ptr align 1 %m0, i8 0, i64 1, i1 false)
   %t16 = load i8, ptr %m0, align 1
   call void @"??$UnrollSecond@US@@_NU1@X@FConstructibleTypes@@AEAAXU?$TypeHolder@_NUS@@X@0@@Z"(ptr %t15, i8 %t16)
   ret void
@@ -685,7 +663,6 @@ L0:
   store ptr %this, ptr %this.addr, align 8
   store i8 %a0, ptr %v58, align 1
   %t0 = load ptr, ptr %this.addr, align 8
-  call void @llvm.memset.p0.i64(ptr align 1 %m0, i8 0, i64 1, i1 false)
   %t1 = load i8, ptr %m0, align 1
   call void @"??$UnrollSecond@_N@FConstructibleTypes@@AEAAXU?$TypeHolder@X@0@@Z"(ptr %t0, i8 %t1)
   ret void
@@ -727,7 +704,6 @@ L0:
   %t14 = getelementptr inbounds i8, ptr %t11, i64 %t13
   store ptr @"??$Conv@_NUS@@@@YAXH@Z", ptr %t14, align 8
   %t15 = load ptr, ptr %this.addr, align 8
-  call void @llvm.memset.p0.i64(ptr align 1 %m0, i8 0, i64 1, i1 false)
   %t16 = load i8, ptr %m0, align 1
   call void @"??$UnrollSecond@US@@U1@X@FConstructibleTypes@@AEAAXU?$TypeHolder@US@@X@0@@Z"(ptr %t15, i8 %t16)
   ret void
@@ -780,7 +756,6 @@ L0:
   %t14 = getelementptr inbounds i8, ptr %t11, i64 %t13
   store ptr @"??$Conv@US@@U1@@@YAXH@Z", ptr %t14, align 8
   %t15 = load ptr, ptr %this.addr, align 8
-  call void @llvm.memset.p0.i64(ptr align 1 %m0, i8 0, i64 1, i1 false)
   %t16 = load i8, ptr %m0, align 1
   call void @"??$UnrollSecond@US@@@FConstructibleTypes@@AEAAXU?$TypeHolder@X@0@@Z"(ptr %t15, i8 %t16)
   ret void

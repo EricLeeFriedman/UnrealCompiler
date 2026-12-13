@@ -1,0 +1,26 @@
+// An empty member under [[no_unique_address]] shares its byte with another member: making or
+// copying it writes nothing. TOptional<FNameEntryId>'s "UE_NO_UNIQUE_ADDRESS FEmpty bIsSet = {};"
+// sits on its value, ~0 when unset; zeroing that byte made every unset optional look set, and
+// every FName the same comparison index.
+struct FEmpty {};
+struct Id {
+    unsigned V;
+    constexpr explicit Id(unsigned v) : V(v) {}
+};
+struct Optional {
+    union {
+        char Unset;
+        Id Typed;
+    };
+    [[msvc::no_unique_address]] FEmpty bIsSet = {};
+    Optional() : Typed(~0u) {}
+    explicit Optional(unsigned v) : Typed(v) {}
+    bool IsSet() const { return Typed.V != ~0u; }
+};
+static Id Pick(Optional o, unsigned fallback) { return o.IsSet() ? o.Typed : Id(fallback); }
+int run() {
+    Optional unset;
+    Optional set(5);
+    Optional copy = unset;
+    return (unset.IsSet() ? 1 : 0) + (set.IsSet() ? 0 : 2) + (copy.IsSet() ? 4 : 0) + (Pick(unset, 9).V == 9 ? 0 : 8);
+}

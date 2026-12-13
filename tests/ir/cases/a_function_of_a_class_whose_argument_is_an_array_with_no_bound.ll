@@ -97,7 +97,6 @@ L0:
   %m0 = alloca [1 x i8], align 1
   %this.addr = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8
-  call void @llvm.memset.p0.i64(ptr align 1 %m0, i8 0, i64 1, i1 false)
   %t0 = load ptr, ptr %this.addr, align 8
   %t1 = load ptr, ptr %t0, align 8
   %t2 = call i32 @"??R?$Del@$$BY0A@D@@QEBAHPEAD@Z"(ptr %m0, ptr %t1)

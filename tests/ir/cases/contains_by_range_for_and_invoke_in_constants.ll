@@ -73,7 +73,6 @@ L0:
   %t0 = load ptr, ptr %v51, align 8
   %t1 = call ptr @"??$Forward@AEBU?$Arr@H$04@@@@YAAEBU?$Arr@H$04@@AEBU0@@Z"(ptr %t0)
   %t2 = load ptr, ptr %v52, align 8
-  call void @llvm.memset.p0.i64(ptr align 1 %m0, i8 0, i64 1, i1 false)
   %t3 = load i8, ptr %m0, align 1
   %t4 = call ptr @"??$FindBy@AEBU?$Arr@H$04@@HUIdentity@@@@YA?A_PAEBU?$Arr@H$04@@AEBHUIdentity@@@Z"(ptr %t1, ptr %t2, i8 %t3)
   %t5 = icmp ne ptr %t4, null

@@ -11,7 +11,6 @@ L0:
   %v29 = alloca [8 x i8], align 4
   %v30 = alloca [4 x i8], align 4
   %t0 = call ptr @"??0Holder@@QEAA@H@Z"(ptr %v29, i32 4)
-  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %m0, ptr align 1 @"?AcquireLock@UE@@3UFAcquireLock@1@B", i64 1, i1 false)
   %t1 = load i8, ptr %m0, align 1
   %t2 = call ptr @"??0FMutex@UE@@QEAA@UFAcquireLock@1@@Z"(ptr %v30, i8 %t1)
   %t3 = load i32, ptr %v29, align 4
@@ -34,7 +33,6 @@ L0:
   store i32 %a0, ptr %v26, align 4
   %t0 = load ptr, ptr %this.addr, align 8
   %t1 = load ptr, ptr %this.addr, align 8
-  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %m0, ptr align 1 @"?AcquireLock@UE@@3UFAcquireLock@1@B", i64 1, i1 false)
   %t2 = load i8, ptr %m0, align 1
   %t3 = call ptr @"??0FMutex@UE@@QEAA@UFAcquireLock@1@@Z"(ptr %t1, i8 %t2)
   %t4 = getelementptr inbounds i8, ptr %t1, i64 4
@@ -60,6 +58,4 @@ L0:
 }
 
 $"??0FMutex@UE@@QEAA@UFAcquireLock@1@@Z" = comdat any
-
-declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 

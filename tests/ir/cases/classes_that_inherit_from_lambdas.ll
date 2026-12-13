@@ -46,7 +46,6 @@ L0:
   %v45 = alloca i32, align 4
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %v40, ptr align 1 %m0, i64 1, i1 false)
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %v42, ptr align 1 %m1, i64 1, i1 false)
-  call void @llvm.memset.p0.i64(ptr align 1 %v44, i8 0, i64 1, i1 false)
   %t0 = call i32 @"lambda.0"(ptr %v44, i32 5)
   %t1 = getelementptr inbounds i8, ptr %v44, i64 1
   call void @llvm.memset.p0.i64(ptr align 4 %m2, i8 0, i64 4, i1 false)
@@ -54,7 +53,6 @@ L0:
   %t2 = call i32 @"lambda.1"(ptr %t1, ptr %m2)
   %t3 = add nsw i32 %t0, %t2
   store i32 %t3, ptr %v45, align 4
-  call void @llvm.memset.p0.i64(ptr align 1 %m3, i8 0, i64 1, i1 false)
   %t4 = call i32 @"??$Call@U?$Overloaded@V<lambda_3>@?0??run@@YAHXZ@V<lambda_4>@?0??2@YAHXZ@@@@@YAH$$QEAU?$Overloaded@V<lambda_3>@?0??run@@YAHXZ@V<lambda_4>@?0??2@YAHXZ@@@@Z"(ptr %m3)
   %t5 = load i32, ptr %v45, align 4
   %t6 = add nsw i32 %t5, %t4

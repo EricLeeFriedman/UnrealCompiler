@@ -82,8 +82,6 @@ L0:
   %t1 = call i64 @"?GetIndex@?$Var@DHF@@QEBA_KXZ"(ptr %t0)
   %t2 = load ptr, ptr %v115, align 8
   %t3 = call ptr @"??$Forward@V<lambda_1>@?0??run@@YAHXZ@@@YA$$QEAV<lambda_1>@?0??run@@YAHXZ@AEAV0?0??1@YAHXZ@@Z"(ptr %t2)
-  call void @llvm.memset.p0.i64(ptr align 1 %m0, i8 0, i64 1, i1 false)
-  call void @llvm.memset.p0.i64(ptr align 1 %m1, i8 0, i64 1, i1 false)
   %t4 = load ptr, ptr %v138, align 8
   %t5 = call ptr @"??$Forward@AEAU?$Var@DHF@@@@YAAEAU?$Var@DHF@@AEAU0@@Z"(ptr %t4)
   %t6 = call i32 @"??$VisitImpl@V<lambda_1>@?0??run@@YAHXZ@$0A@$00$01$0A@AEAU?$Var@DHF@@@@YA?A_T_K$$QEAV<lambda_1>@?0??run@@YAHXZ@$$QEAU?$Seq@_K$0A@$00$01@@$$QEAU?$Seq@_K$0A@@@AEAU?$Var@DHF@@@Z"(i64 %t1, ptr %t3, ptr %m0, ptr %m1, ptr %t5)
@@ -105,8 +103,6 @@ L0:
   %t1 = call i64 @"?GetIndex@?$Var@DHF@@QEBA_KXZ"(ptr %t0)
   %t2 = load ptr, ptr %v115, align 8
   %t3 = call ptr @"??$Forward@V<lambda_2>@?0??run@@YAHXZ@@@YA$$QEAV<lambda_2>@?0??run@@YAHXZ@AEAV0?0??1@YAHXZ@@Z"(ptr %t2)
-  call void @llvm.memset.p0.i64(ptr align 1 %m0, i8 0, i64 1, i1 false)
-  call void @llvm.memset.p0.i64(ptr align 1 %m1, i8 0, i64 1, i1 false)
   %t4 = load ptr, ptr %v138, align 8
   %t5 = call ptr @"??$Forward@AEAU?$Var@DHF@@@@YAAEAU?$Var@DHF@@AEAU0@@Z"(ptr %t4)
   %t6 = call i32 @"??$VisitImpl@V<lambda_2>@?0??run@@YAHXZ@$0A@$00$01$0A@AEAU?$Var@DHF@@@@YA?A_T_K$$QEAV<lambda_2>@?0??run@@YAHXZ@$$QEAU?$Seq@_K$0A@$00$01@@$$QEAU?$Seq@_K$0A@@@AEAU?$Var@DHF@@@Z"(i64 %t1, ptr %t3, ptr %m0, ptr %m1, ptr %t5)

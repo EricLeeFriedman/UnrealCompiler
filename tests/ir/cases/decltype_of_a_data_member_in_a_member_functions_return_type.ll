@@ -7,7 +7,6 @@ L0:
   %v43 = alloca [4 x i8], align 4
   %v44 = alloca ptr, align 8
   call void @llvm.memset.p0.i64(ptr align 4 %v42, i8 0, i64 8, i1 false)
-  call void @llvm.memset.p0.i64(ptr align 1 %v42, i8 0, i64 1, i1 false)
   store i32 4, ptr %v42, align 4
   %t0 = getelementptr inbounds i8, ptr %v42, i64 4
   store i32 3, ptr %t0, align 4

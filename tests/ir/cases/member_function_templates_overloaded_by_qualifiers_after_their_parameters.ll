@@ -13,7 +13,6 @@ L0:
   %t3 = call i32 @"??$f@H@T@@QEGBAHH@Z"(ptr %t2, i32 0)
   %t4 = mul nsw i32 %t3, 100
   %t5 = add nsw i32 %t1, %t4
-  call void @llvm.memset.p0.i64(ptr align 1 %m0, i8 0, i64 1, i1 false)
   %t6 = call i32 @"??$f@H@T@@QEHAAHH@Z"(ptr %m0, i32 0)
   %t7 = mul nsw i32 %t6, 10
   %t8 = add nsw i32 %t5, %t7
@@ -52,6 +51,4 @@ L0:
 }
 
 $"??$f@H@T@@QEHAAHH@Z" = comdat any
-
-declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)
 

@@ -117,27 +117,21 @@ L0:
   %t22 = call ptr @"?get@?$Two@PEAU?$Fit@H@gte@@$02@gte@@QEAAPEBDXZ"(ptr %v89)
   %t23 = call i32 @"?hash@@YAHPEBD@Z"(ptr %t22)
   %t24 = add nsw i32 %t21, %t23
-  call void @llvm.memset.p0.i64(ptr align 1 %m0, i8 0, i64 1, i1 false)
   %t25 = call ptr @"?g@?$T1@U?$Q@U?$Q@_N@n@@@n@@@@QEAAPEBDXZ"(ptr %m0)
   %t26 = call i32 @"?hash@@YAHPEBD@Z"(ptr %t25)
   %t27 = add nsw i32 %t24, %t26
-  call void @llvm.memset.p0.i64(ptr align 1 %m1, i8 0, i64 1, i1 false)
   %t28 = call ptr @"?g@?$T1@PEBUP@n@@@@QEAAPEBDXZ"(ptr %m1)
   %t29 = call i32 @"?hash@@YAHPEBD@Z"(ptr %t28)
   %t30 = add nsw i32 %t27, %t29
-  call void @llvm.memset.p0.i64(ptr align 1 %m2, i8 0, i64 1, i1 false)
   %t31 = call ptr @"?g@?$T1@W4F@n@@@@QEAAPEBDXZ"(ptr %m2)
   %t32 = call i32 @"?hash@@YAHPEBD@Z"(ptr %t31)
   %t33 = add nsw i32 %t30, %t32
-  call void @llvm.memset.p0.i64(ptr align 1 %m3, i8 0, i64 1, i1 false)
   %t34 = call ptr @"?g@?$T3@$00H@@QEAAPEBDXZ"(ptr %m3)
   %t35 = call i32 @"?hash@@YAHPEBD@Z"(ptr %t34)
   %t36 = add nsw i32 %t33, %t35
-  call void @llvm.memset.p0.i64(ptr align 1 %m4, i8 0, i64 1, i1 false)
   %t37 = call ptr @"?g@?$T1@_K@@QEAAPEBDXZ"(ptr %m4)
   %t38 = call i32 @"?hash@@YAHPEBD@Z"(ptr %t37)
   %t39 = add nsw i32 %t36, %t38
-  call void @llvm.memset.p0.i64(ptr align 1 %m5, i8 0, i64 1, i1 false)
   %t40 = call ptr @"?g@?$Fwd@UP@n@@@@QEAAPEBDXZ"(ptr %m5)
   %t41 = call i32 @"?hash@@YAHPEBD@Z"(ptr %t40)
   %t42 = add nsw i32 %t39, %t41

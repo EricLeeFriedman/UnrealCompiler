@@ -12,10 +12,8 @@ L0:
   store i32 2, ptr %t0, align 4
   %t1 = getelementptr inbounds i8, ptr %v42, i64 8
   store i32 3, ptr %t1, align 4
-  call void @llvm.memset.p0.i64(ptr align 1 %m0, i8 0, i64 1, i1 false)
   %t2 = load i8, ptr %m0, align 1
   %t3 = call i32 @"??$by_parameter@$02@@YAHU?$integral_constant@_K$01@@@Z"(i8 %t2)
-  call void @llvm.memset.p0.i64(ptr align 1 %m1, i8 0, i64 1, i1 false)
   %t4 = load i8, ptr %m1, align 1
   %t5 = call i32 @"??$by_parameter@$00@@YAHU?$integral_constant@_K$01@@@Z"(i8 %t4)
   %t6 = add nsw i32 %t3, %t5
@@ -93,7 +91,6 @@ L0:
   %v37 = alloca ptr, align 8
   %v40 = alloca [1 x i8], align 1
   store ptr %a0, ptr %v37, align 8
-  call void @llvm.memset.p0.i64(ptr align 1 %v40, i8 0, i64 1, i1 false)
   %t0 = load ptr, ptr %v37, align 8
   %t1 = call i32 @"??$at@$01@@YAHAEAY02$$CBH@Z"(ptr %t0)
   %t2 = mul nsw i32 %t1, 16
@@ -109,7 +106,6 @@ L0:
   %v37 = alloca ptr, align 8
   %v40 = alloca [1 x i8], align 1
   store ptr %a0, ptr %v37, align 8
-  call void @llvm.memset.p0.i64(ptr align 1 %v40, i8 0, i64 1, i1 false)
   ret i32 0
 }
 
@@ -127,7 +123,6 @@ L0:
   %m0 = alloca [1 x i8], align 1
   %v25 = alloca [1 x i8], align 1
   store i8 %a0, ptr %v25, align 1
-  call void @llvm.memset.p0.i64(ptr align 1 %m0, i8 0, i64 1, i1 false)
   %t0 = load i8, ptr %m0, align 1
   %t1 = call zeroext i1 @"lambda.2"(ptr %v25, i8 %t0)
   ret i1 %t1
@@ -149,7 +144,6 @@ L0:
   %m0 = alloca [1 x i8], align 1
   %v25 = alloca [1 x i8], align 1
   store i8 %a0, ptr %v25, align 1
-  call void @llvm.memset.p0.i64(ptr align 1 %m0, i8 0, i64 1, i1 false)
   %t0 = load i8, ptr %m0, align 1
   %t1 = call zeroext i1 @"lambda.3"(ptr %v25, i8 %t0)
   ret i1 %t1

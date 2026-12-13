@@ -6,12 +6,10 @@ L0:
   %m0 = alloca [1 x i8], align 1
   %m1 = alloca [1 x i8], align 1
   %v75 = alloca [1 x i8], align 1
-  call void @llvm.memset.p0.i64(ptr align 1 %m0, i8 0, i64 1, i1 false)
   %t0 = call i32 @"?F@?$H@HULeaf@@@@QEBAHXZ"(ptr %m0)
   %t1 = icmp eq i32 %t0, 2
   br i1 %t1, label %L1, label %L2
 L1:
-  call void @llvm.memset.p0.i64(ptr align 1 %m1, i8 0, i64 1, i1 false)
   %t2 = call i32 @"??$G@N@?$H@HULeaf@@@@QEBAHXZ"(ptr %m1)
   %t3 = icmp eq i32 %t2, 8
   br label %L2
@@ -98,6 +96,4 @@ L0:
 }
 
 $"??$Size@N@@YAHXZ" = comdat any
-
-declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)
 

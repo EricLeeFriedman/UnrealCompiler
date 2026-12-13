@@ -8,7 +8,6 @@ L0:
   %v53 = alloca [4 x i8], align 4
   %v54 = alloca [1 x i8], align 1
   call void @llvm.memset.p0.i64(ptr align 4 %v53, i8 0, i64 4, i1 false)
-  call void @llvm.memset.p0.i64(ptr align 1 %m0, i8 0, i64 1, i1 false)
   %t0 = call i32 @"??$run@M$0A@@?$Assignment@UDst@@USrc@@@@SAHAEAU?$SparseMatrix@M$0A@H@@AEBUSrc@@AEBU?$assign_op@MM@@@Z"(ptr %v53, ptr %v54, ptr %m0)
   %t1 = icmp eq i32 %t0, 1
   br i1 %t1, label %L1, label %L2

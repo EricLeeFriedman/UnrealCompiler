@@ -105,7 +105,6 @@ define linkonce_odr dso_local void @"?end@Field@@QEBA?AUSentinel@@XZ"(ptr %this,
 L0:
   %this.addr = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8
-  call void @llvm.memset.p0.i64(ptr align 1 %ret, i8 0, i64 1, i1 false)
   ret void
 }
 

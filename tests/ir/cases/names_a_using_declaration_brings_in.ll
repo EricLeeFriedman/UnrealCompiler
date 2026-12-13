@@ -26,7 +26,6 @@ L3:
   %t7 = add nsw i32 %t0, %t6
   %t8 = fptosi float 0x4000000000000000 to i32
   %t9 = add nsw i32 %t7, %t8
-  call void @llvm.memset.p0.i64(ptr align 1 %m0, i8 0, i64 1, i1 false)
   %t10 = call i32 @"?get@D@@QEBAHXZ"(ptr %m0)
   %t11 = add nsw i32 %t9, %t10
   ret i32 %t11
@@ -42,7 +41,6 @@ L0:
   %t3 = icmp eq i32 %t0, %t2
   br i1 %t3, label %L1, label %L2
 L1:
-  call void @llvm.memset.p0.i64(ptr align 1 %m0, i8 0, i64 1, i1 false)
   %t4 = call i32 @"?pick@?$TD@N@@QEBAHHH@Z"(ptr %m0, i32 1, i32 2)
   %t5 = icmp eq i32 %t4, 1
   br label %L2
@@ -50,7 +48,6 @@ L2:
   %t6 = phi i1 [ false, %L0 ], [ %t5, %L1 ]
   br i1 %t6, label %L3, label %L4
 L3:
-  call void @llvm.memset.p0.i64(ptr align 1 %m1, i8 0, i64 1, i1 false)
   %t7 = call i32 @"?pick@?$TD@D@@QEBAHHH@Z"(ptr %m1, i32 1, i32 2)
   %t8 = icmp eq i32 %t7, 2
   br label %L4
@@ -119,6 +116,4 @@ L3:
 }
 
 $"?pick@?$TD@D@@QEBAHHH@Z" = comdat any
-
-declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)
 

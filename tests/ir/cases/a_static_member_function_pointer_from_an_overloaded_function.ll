@@ -6,7 +6,6 @@ L0:
   %m0 = alloca [1 x i8], align 1
   %v36 = alloca [4 x i8], align 4
   store i32 5, ptr %v36, align 4
-  call void @llvm.memset.p0.i64(ptr align 1 %m0, i8 0, i64 1, i1 false)
   %t0 = call i32 @"??$test@U?$Acc@$00@@@@YAHAEAUF@@AEBU?$Acc@$00@@@Z"(ptr %v36, ptr %m0)
   ret i32 %t0
 }

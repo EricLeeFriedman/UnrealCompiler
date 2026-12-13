@@ -7,20 +7,16 @@ L0:
   %m1 = alloca [1 x i8], align 1
   %m2 = alloca [1 x i8], align 1
   %m3 = alloca [1 x i8], align 1
-  call void @llvm.memset.p0.i64(ptr align 1 %m0, i8 0, i64 1, i1 false)
   %t0 = load i8, ptr %m0, align 1
   %t1 = call i32 @"??$f@$S@@YAHU?$seq@$S@@@Z"(i8 %t0)
-  call void @llvm.memset.p0.i64(ptr align 1 %m1, i8 0, i64 1, i1 false)
   %t2 = load i8, ptr %m1, align 1
   %t3 = call i32 @"??$f@$00@@YAHU?$seq@$00@@@Z"(i8 %t2)
   %t4 = mul nsw i32 %t3, 10
   %t5 = add nsw i32 %t1, %t4
-  call void @llvm.memset.p0.i64(ptr align 1 %m2, i8 0, i64 1, i1 false)
   %t6 = load i8, ptr %m2, align 1
   %t7 = call i32 @"??$g@$S@@YAHU?$seq@$S@@@Z"(i8 %t6)
   %t8 = mul nsw i32 %t7, 100
   %t9 = add nsw i32 %t5, %t8
-  call void @llvm.memset.p0.i64(ptr align 1 %m3, i8 0, i64 1, i1 false)
   %t10 = load i8, ptr %m3, align 1
   %t11 = call i32 @"??$g@$04@@YAHU?$seq@$04@@@Z"(i8 %t10)
   %t12 = mul nsw i32 %t11, 1000
@@ -33,7 +29,6 @@ L0:
   %v32 = alloca [1 x i8], align 1
   %v35 = alloca [1 x i8], align 1
   store i8 %a0, ptr %v32, align 1
-  call void @llvm.memset.p0.i64(ptr align 1 %v35, i8 0, i64 1, i1 false)
   %t0 = trunc i64 0 to i32
   ret i32 %t0
 }
@@ -46,7 +41,6 @@ L0:
   %v32 = alloca [1 x i8], align 1
   %v35 = alloca [1 x i8], align 1
   store i8 %a0, ptr %v32, align 1
-  call void @llvm.memset.p0.i64(ptr align 1 %m0, i8 0, i64 1, i1 false)
   %t0 = load i8, ptr %m0, align 1
   %t1 = call ptr @"??0?$tup@U?$E@H@@@@QEAA@U?$E@H@@@Z"(ptr %v35, i8 %t0)
   %t2 = trunc i64 1 to i32
@@ -60,7 +54,6 @@ L0:
   %v37 = alloca [1 x i8], align 1
   %v40 = alloca [1 x i8], align 1
   store i8 %a0, ptr %v37, align 1
-  call void @llvm.memset.p0.i64(ptr align 1 %v40, i8 0, i64 1, i1 false)
   %t0 = trunc i64 1 to i32
   ret i32 %t0
 }
@@ -87,7 +80,6 @@ L0:
   store i8 %a0, ptr %v20, align 1
   %t0 = load ptr, ptr %this.addr, align 8
   %t1 = load ptr, ptr %this.addr, align 8
-  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %t1, ptr align 1 %v20, i64 1, i1 false)
   %t2 = load ptr, ptr %this.addr, align 8
   ret ptr %t2
 }
@@ -109,8 +101,4 @@ L0:
 }
 
 $"??0?$tup@H@@QEAA@H@Z" = comdat any
-
-declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
-
-declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)
 

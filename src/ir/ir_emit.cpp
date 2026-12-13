@@ -2402,6 +2402,10 @@ void copy_bytes(Emit* e, Str to, Str from, const RecordLayout* layout, bool assi
         copy_object(e, to, from, layout_type(e->s, layout), assign, 0);
         return;
     }
+    // (An empty class has no bytes of its own: its one byte may be another member's, under
+    // [[no_unique_address]], "UE_NO_UNIQUE_ADDRESS FEmpty bIsSet = {};" of TOptional, whose
+    // value it would overwrite. Nothing is written, as clang has it.)
+    if (layout->flags & kLayoutEmpty) return;
     ensure_block(e);
     if (from.len != 0) {
         e->m->uses_memcpy = true;

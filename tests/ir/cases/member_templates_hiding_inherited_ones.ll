@@ -9,7 +9,6 @@ L0:
   store i32 1, ptr %v45, align 4
   %t0 = call ptr @"??0Map@@QEAA@PEAH@Z"(ptr %v46, ptr %v45)
   call void @llvm.memset.p0.i64(ptr align 4 %v47, i8 0, i64 4, i1 false)
-  call void @llvm.memset.p0.i64(ptr align 1 %v47, i8 0, i64 1, i1 false)
   %t1 = call ptr @"??$?4UVec@@@Map@@QEAAAEAU0@AEBU?$DenseBase@UVec@@@@@Z"(ptr %v46, ptr %v47)
   %t2 = call ptr @"??$?YUVec@@@?$MB@UMap@@@@QEAAAEAUMap@@AEBU?$DenseBase@UVec@@@@@Z"(ptr %v46, ptr %v47)
   %t3 = load i32, ptr %v46, align 4

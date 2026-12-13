@@ -11,10 +11,8 @@ L0:
   %v92 = alloca [4 x i8], align 4
   %v93 = alloca i32, align 4
   call void @llvm.memset.p0.i64(ptr align 4 %v91, i8 0, i64 4, i1 false)
-  call void @llvm.memset.p0.i64(ptr align 1 %v91, i8 0, i64 1, i1 false)
   store i32 1, ptr %v91, align 4
   call void @llvm.memset.p0.i64(ptr align 4 %v92, i8 0, i64 4, i1 false)
-  call void @llvm.memset.p0.i64(ptr align 1 %v92, i8 0, i64 1, i1 false)
   store i32 2, ptr %v92, align 4
   store i32 3, ptr %v93, align 4
   call void @"??$Then@AEAH@?$Base@U?$Op@UL@@X@@UL@@X@@QEAA?A_PAEAHH@Z"(ptr %v91, ptr sret([4 x i8]) align 4 %m0, ptr %v93, i32 0)

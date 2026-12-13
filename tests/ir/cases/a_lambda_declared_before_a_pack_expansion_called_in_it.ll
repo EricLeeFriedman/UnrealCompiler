@@ -46,7 +46,6 @@ L0:
   %t12 = getelementptr inbounds i8, ptr %v36, i64 12
   %t13 = sitofp i32 40 to float
   store float %t13, ptr %t12, align 4
-  call void @llvm.memset.p0.i64(ptr align 1 %m0, i8 0, i64 1, i1 false)
   %t14 = load i8, ptr %m0, align 1
   call void @"??$map@V<lambda_1>@?0??run@@YAHXZ@U?$Vec@$03M@@U3@$0A@$00$01$02@@YA?AU?$Vec@$03M@@U?$index_sequence@$0A@$00$01$02@std@@$$QEAV<lambda_1>@?0??run@@YAHXZ@AEBU0@2@Z"(ptr sret([16 x i8]) align 4 %v37, i8 %t14, ptr %m1, ptr %v35, ptr %v36)
   %t15 = call float @"??A?$Vec@$03M@@QEBAMH@Z"(ptr %v37, i32 0)

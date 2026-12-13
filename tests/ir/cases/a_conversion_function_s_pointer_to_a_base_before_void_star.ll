@@ -12,7 +12,6 @@ L0:
   store i32 5, ptr %v49, align 4
   call void @llvm.memset.p0.i64(ptr align 8 %v50, i8 0, i64 8, i1 false)
   store ptr %v49, ptr %v50, align 8
-  call void @llvm.memset.p0.i64(ptr align 1 %v51, i8 0, i64 1, i1 false)
   %t0 = call ptr @"??B?$Ptr@UActor@@@@QEBAPEAUActor@@XZ"(ptr %v50)
   %t1 = call ptr @"??$value@H@Property@@QEBAPEAHPEAUObject@@@Z"(ptr %v51, ptr %t0)
   store ptr %t1, ptr %v52, align 8

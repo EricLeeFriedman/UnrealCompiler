@@ -21,7 +21,6 @@ define dso_local i32 @"?a@@YAHXZ"() {
 L0:
   %m0 = alloca [1 x i8], align 1
   %m1 = alloca [1 x i8], align 1
-  call void @llvm.memset.p0.i64(ptr align 1 %m1, i8 0, i64 1, i1 false)
   %t0 = call i32 @"lambda.1"(ptr %m0, ptr %m1)
   ret i32 %t0
 }
@@ -60,7 +59,6 @@ L0:
   %m1 = alloca [1 x i8], align 1
   %m2 = alloca [4 x i8], align 4
   %m3 = alloca [4 x i8], align 4
-  call void @llvm.memset.p0.i64(ptr align 1 %m1, i8 0, i64 1, i1 false)
   store i32 1, ptr %m2, align 4
   store i32 2, ptr %m3, align 4
   %t0 = call i32 @"lambda.5"(ptr %m0, ptr %m1, ptr %m2, ptr %m3)
@@ -109,6 +107,4 @@ L0:
 }
 
 $"??$fwd@$$QEAH@@YA$$QEAHAEAH@Z" = comdat any
-
-declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)
 

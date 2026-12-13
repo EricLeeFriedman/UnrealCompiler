@@ -6,7 +6,6 @@ L0:
   %m0 = alloca [1 x i8], align 1
   %v66 = alloca [4 x i8], align 4
   store i32 0, ptr %v66, align 4
-  call void @llvm.memset.p0.i64(ptr align 1 %m0, i8 0, i64 1, i1 false)
   %t0 = call ptr @"??$?4UNeg@@@?$Block@H@@QEAAAEAU0@AEBU?$DenseBase@UNeg@@@@@Z"(ptr %v66, ptr %m0)
   %t1 = load i32, ptr %v66, align 4
   ret i32 %t1
@@ -97,6 +96,4 @@ L0:
 }
 
 $"?get@Neg@@QEBAHXZ" = comdat any
-
-declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)
 

@@ -64,7 +64,6 @@ L0:
   %t2 = icmp ne ptr %t1, null
   br i1 %t2, label %L2, label %L3
 L2:
-  call void @llvm.memset.p0.i64(ptr align 1 %m0, i8 0, i64 1, i1 false)
   %t3 = load ptr, ptr %this.addr, align 8
   %t4 = load ptr, ptr %t3, align 8
   call void @"??R?$De@US@@@@QEBAXPEAUS@@@Z"(ptr %m0, ptr %t4)
@@ -81,7 +80,6 @@ $"??1?$SP@US@@U?$De@US@@@@@@QEAA@XZ" = comdat any
 define linkonce_odr dso_local void @"??$mk@US@@U?$Cr@US@@@@U?$De@US@@@@$$VU1@@@YA?AU?$SP@US@@U?$De@US@@@@@@XZ"(ptr sret([8 x i8]) align 8 %ret) comdat {
 L0:
   %m0 = alloca [1 x i8], align 1
-  call void @llvm.memset.p0.i64(ptr align 1 %m0, i8 0, i64 1, i1 false)
   %t0 = call ptr @"??R?$Cr@US@@@@QEBAPEAUS@@XZ"(ptr %m0)
   %t1 = call ptr @"??0?$SP@US@@U?$De@US@@@@@@QEAA@PEAUS@@@Z"(ptr %ret, ptr %t0)
   ret void

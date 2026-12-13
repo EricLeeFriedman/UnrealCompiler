@@ -87,7 +87,6 @@ L0:
   %t2 = icmp ne ptr %t1, null
   br i1 %t2, label %L2, label %L3
 L2:
-  call void @llvm.memset.p0.i64(ptr align 1 %m0, i8 0, i64 1, i1 false)
   %t3 = load ptr, ptr %this.addr, align 8
   %t4 = load ptr, ptr %t3, align 8
   call void @"??R?$del@UB@@@@QEBAXPEAUB@@@Z"(ptr %m0, ptr %t4)
@@ -111,7 +110,6 @@ L0:
   %t2 = icmp ne ptr %t1, null
   br i1 %t2, label %L2, label %L3
 L2:
-  call void @llvm.memset.p0.i64(ptr align 1 %m0, i8 0, i64 1, i1 false)
   %t3 = load ptr, ptr %this.addr, align 8
   %t4 = load ptr, ptr %t3, align 8
   call void @"??R?$del@UDd@@@@QEBAXPEAUDd@@@Z"(ptr %m0, ptr %t4)
@@ -220,6 +218,4 @@ $"??1B@@UEAA@XZ" = comdat any
 declare dso_local void @"??3@YAXPEAX_K@Z"(ptr, i64)
 
 declare dso_local noundef nonnull ptr @"??2@YAPEAX_K@Z"(i64)
-
-declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)
 

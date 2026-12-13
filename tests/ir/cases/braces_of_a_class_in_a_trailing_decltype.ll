@@ -54,7 +54,6 @@ L0:
   %t1 = call ptr @"?data_of@@YAPEBHAEBUArr@@@Z"(ptr %t0)
   %t2 = load ptr, ptr %v53, align 8
   %t3 = call i32 @"?num_of@@YAHAEBUArr@@@Z"(ptr %t2)
-  call void @llvm.memset.p0.i64(ptr align 1 %m0, i8 0, i64 1, i1 false)
   %t4 = load i8, ptr %m0, align 1
   %t5 = call i32 @"??$count_same@HUSame@@@@YAHPEBHHUSame@@@Z"(ptr %t1, i32 %t3, i8 %t4)
   ret i32 %t5

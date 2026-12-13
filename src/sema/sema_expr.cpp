@@ -4542,6 +4542,24 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
                 }
             }
         }
+        // (Or in a member of a class template's instance that the program specializes itself,
+        // "template <> bool TNiagaraHlslTranslator<FDigestBridge>::ValidateTypePins(...)": one
+        // that instance has from its bases, "GetPins(Node)" of GraphBridge.)
+        const Type spec_own = !own_operator && target->ref == 0 && plain && operator_name == 0 && t->this_known && t->this_type != 0 ? canonical_type(s, t->this_type) : Type{};
+        if (spec_own.kind == TypeKind::Record && spec_own.d != 0 && member_specialization_inst(s, t->function) == spec_own.d) {
+            const PpToken& word = tok_at(s, target->tok);
+            Why why = Why::None;
+            u32 member = 0;
+            u32 member_inst = 0;
+            if (word.kind == Tok::Identifier && word.reserved == 0 && lookup_in_class(s, spec_own.a, spec_own.d, word.ident, &member, &member_inst, &why, 0) == Found::Yes) {
+                DeclKind member_kind = p->decls.data[member].kind;
+                if (member_kind == DeclKind::Function || member_kind == DeclKind::FunctionTemplate) {
+                    found = member;
+                    inst = member_inst;
+                    own_operator = true;
+                }
+            }
+        }
         if (!own_operator && target->ref == 0 && plain && operator_name == 0 && !t->in_template) {
             // A name the parser found no declaration for, in a member function of a class:
             // a function the class has from a base that is a template's instance, which the

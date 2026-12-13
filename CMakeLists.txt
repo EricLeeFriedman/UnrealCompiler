@@ -22,6 +22,19 @@ option(UC_WARNINGS_AS_ERRORS "Treat compiler warnings as errors" ON)
 set(UC_SANITIZE "" CACHE STRING "Sanitizer for clang/gcc builds: empty, 'address' (with UBSan) or 'thread'")
 set_property(CACHE UC_SANITIZE PROPERTY STRINGS "" address thread)
 
+# Link-time optimization of the Release config, for the shipping build that compile times are
+# measured with (the "shipping" presets).
+option(UC_LTO "Link-time optimization (/GL + /LTCG, -flto) of the Release config" OFF)
+if(UC_LTO)
+    include(CheckIPOSupported)
+    check_ipo_supported(RESULT uc_ipo_ok OUTPUT uc_ipo_why LANGUAGES CXX)
+    if(uc_ipo_ok)
+        set(CMAKE_INTERPROCEDURAL_OPTIMIZATION_RELEASE ON)
+    else()
+        message(WARNING "UC_LTO: link-time optimization is not supported here: ${uc_ipo_why}")
+    endif()
+endif()
+
 # ---- uc_build_flags: compile options every target in this repo links -----------------------
 
 add_library(uc_build_flags INTERFACE)

@@ -1,0 +1,19 @@
+namespace std {
+template <class E> class initializer_list {
+  const E* b; unsigned long long n;
+public:
+  constexpr initializer_list() noexcept : b(nullptr), n(0) {}
+  constexpr initializer_list(const E* f, unsigned long long c) noexcept : b(f), n(c) {}
+  constexpr unsigned long long size() const noexcept { return n; }
+  constexpr const E* begin() const noexcept { return b; }
+};
+}
+template<typename T> struct Arr {
+  T d[8]; int n;
+  Arr(std::initializer_list<T> l) : n(0) { for (const T* p = l.begin(); p != l.begin() + l.size(); ++p) d[n++] = *p; }
+  int find(T x) const { for (int i = 0; i < n; ++i) if (d[i] == x) return i; return -1; }
+};
+enum class Part : unsigned { A, B, C, D };
+int find_static(Part x) { static const Arr ids({ Part::A, Part::B, Part::C }); return ids.find(x); }
+int find_local(Part x) { const Arr ids({ Part::B, Part::D }); return ids.find(x) + ids.n * 10; }
+int run() { return find_static(Part::C) + find_local(Part::D) * 100 + find_static(Part::D) * 1000; }

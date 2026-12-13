@@ -513,7 +513,7 @@ QualType expression_type(Eval* e, u32 node, u32 depth) {
                     break;
                 }
             }
-            if ((declared == 0 || is_unresolved(s, declared)) && e->frame == nullptr && kind == DeclKind::Var) {
+            if ((declared == 0 || is_unresolved(s, declared)) && kind == DeclKind::Var) {
                 // ("auto t = GetParam(); float o[t.outputCount()];": a local of the function the
                 // expression is in, whose type was deduced, as the function's body types it.)
                 bool invalid = false;
@@ -1784,6 +1784,20 @@ Value* place_of(Eval* e, u32 node, u32 depth) {
             if (at < length) return &slots[at];
         }
     }
+    if (n.kind == NodeKind::Unary && static_cast<Tok>(n.op) == Tok::Star && n.first != 0) {
+        // "*p" of a pointer into an array the evaluator holds: that element, as "p[0]" is.
+        // (std::copy_n's "*_UDest = *_UFirst".)
+        Value base = {};
+        if (!eval(e, n.first, &base, depth + 1)) return nullptr;
+        u64 length = 0;
+        Value* slots = !is_record_value(s, base) && base.object != 0 ? block_slots(e, base.object, &length) : nullptr;
+        // (Of a number or a pointer: by the type "*p" has, or, where that is not known here
+        // ("auto u = p;"), by what the element holds now.)
+        QualType held = slots != nullptr ? expression_type(e, node, depth + 1) : 0;
+        bool scalar = held != 0 && !is_unresolved(s, held) ? slot_count(s, held, 0) == 1 && canonical_type(s, held).kind != TypeKind::Record
+                                                           : slots != nullptr && base.bits < length && slots[base.bits].width != 0 && !is_record_value(s, slots[base.bits]);
+        if (scalar && base.bits < length) return &slots[base.bits];
+    }
     fail(e, Why::Call);
     return nullptr;
 }
@@ -1843,6 +1857,14 @@ bool eval_write(Eval* e, const Node& n, Value* out, u32 depth) {
         if (!apply_binary(s, op == Tok::PlusPlus ? Tok::Plus : Tok::Minus, before, int_value(1), &after)) return fail(e, Why::Call);
         *place = stored_as(before, after);
         *out = n.kind == NodeKind::Postfix ? before : *place;
+        return true;
+    }
+    if (op == Tok::Equal && n.kind == NodeKind::Assign && (value.object != 0 || place->object != 0) && !is_record_value(s, value) && !is_record_value(s, *place) &&
+        !is_closure_value(s, value)) {
+        // A pointer into an array given another, or the null pointer: "_It = _UIt" of MSVC's
+        // _Seek_wrapped.
+        *place = value.object != 0 ? value : make_value(0, 64, true);
+        *out = *place;
         return true;
     }
     if (value.object != 0) return fail(e, Why::Call);
@@ -3982,6 +4004,16 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
                     typed[i].type = (list_args & (1u << i)) ? v.type : array_type_of(e, arg_nodes[i], depth);
                     typed[i].category = kLvalue;
                     if (typed[i].type != 0) continue;
+                    // (A pointer into one, "_Get_unwrapped_n(_Dest, _Count)" given a char*: of the
+                    // pointer's type, an lvalue if it is named. Or a reference to one, a parameter
+                    // "const char (&InName)[N]" given to "copy_n(_InIt, ...)": what it refers to.)
+                    QualType held = !(list_args & (1u << i)) ? expression_type(e, arg_nodes[i], depth + 1) : 0;
+                    if (held != 0 && !is_unresolved(s, held) && canonical_type(s, held).kind == TypeKind::LValueRef) held = canonical_type(s, held).a;
+                    if (held != 0 && !is_unresolved(s, held) && (canonical_type(s, held).kind == TypeKind::Pointer || canonical_type(s, held).kind == TypeKind::Array)) {
+                        typed[i].type = held;
+                        typed[i].category = names_lvalue(p, arg_nodes[i]) ? kLvalue : kPrvalue;
+                        continue;
+                    }
                     all_typed = false;
                 }
                 typed[i].type = v.type != 0 ? v.type : type_builtin(s, v.width == 64 ? (v.is_unsigned ? Builtin::ULongLong : Builtin::LongLong) : (v.is_unsigned ? Builtin::UInt : Builtin::Int));

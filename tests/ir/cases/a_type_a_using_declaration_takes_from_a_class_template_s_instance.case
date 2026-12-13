@@ -1,0 +1,11 @@
+template<typename R, bool C> struct Base { using T = int&; using V = R; };
+template<typename R> struct D : Base<R, false> { using typename Base<R, false>::T; };
+template<> struct D<void> : Base<void, false> { using typename Base<void, false>::T; };
+template<> struct D<char> : Base<long, true> { using typename Base<long, true>::T; using typename Base<long, true>::V; };
+
+template<typename R> int read_through(int seed) { int x = seed; typename D<R>::T p = x; p += 1; return x; }
+
+struct E : Base<short, true> { using Base<short, true>::T; using Base<short, true>::V; };
+int plain(int seed) { int x = seed; E::T p = x; p *= 3; E::V v = static_cast<E::V>(x); return x + v + (int)sizeof(D<char>::V); }
+
+int run() { return read_through<void>(4) + read_through<int>(5) + plain(2); }

@@ -1,0 +1,9 @@
+// (The UCRT's fpclassify, for clang: "__builtin_fpclassify(FP_NAN, FP_INFINITE, FP_NORMAL, FP_SUBNORMAL, FP_ZERO, _X)".)
+int classify(double x) { return __builtin_fpclassify(0, 1, 4, 3, 2, x); }
+int classify_f(float x) { return __builtin_fpclassify(10, 11, 12, 13, 14, x); }
+int run() {
+  double inf = 1e308 * 10;
+  double nan = inf - inf;
+  return classify(1.5) + classify(0.0) * 10 + classify(-inf) * 100 + classify(nan) * 1000 + classify(1e-310) * 10000 +
+         classify_f(2.0f) * 100000 + classify_f(1e-40f) * 1000000;
+}

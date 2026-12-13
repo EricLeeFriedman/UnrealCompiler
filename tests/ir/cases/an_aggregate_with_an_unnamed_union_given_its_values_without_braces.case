@@ -1,0 +1,17 @@
+template<class T> struct conv;
+template<class A, class B> struct type_is { using type = A; };
+typedef double real;
+typedef struct vec2 {
+  union { struct { real x, y; }; real v[2]; };
+  template <typename T, typename S = typename type_is<T, decltype(conv<T>::from(*(const vec2*)nullptr))>::type>
+  operator T() const { return conv<T>::from(*this); }
+} vec2;
+const vec2 zero_vec2 = { 0, 0 };
+const vec2 one_vec2 = { 1, 2 };
+
+// (ufbx's "const ufbx_vec2 ufbx_zero_vec2 = { 0,0 };" of "union { struct { x, y; }; v[2]; }".)
+struct quat { union { struct { real x, y, z, w; }; real v[4]; }; };
+struct pair { int tag; union { struct { short lo, hi; }; int whole; }; };
+const quat identity = { 0, 0, 0, 1 };
+const pair split = { 3, 5, 7 };
+int run() { quat q = { 1, 2, 3, 4 }; return (int)(zero_vec2.x + one_vec2.y * 10 + one_vec2.v[0] * 100 + identity.w * 1000 + q.v[3] * 10000) + split.hi * 100000 + split.tag; }

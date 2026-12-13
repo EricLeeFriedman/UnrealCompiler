@@ -4377,7 +4377,9 @@ Str static_local(Emit* e, u32 decl, Str* guard = nullptr, u32* bit = nullptr) {
             Value v = {};
             ok = init == 0 ? in.first == 0 : p->nodes.data[init].kind == NodeKind::Nullptr || eval_node(s, init, e->typer.env, &v, &why);
             if (ok && sc.kind == kPointer) {
-                ok = v.bits == 0;
+                // (Only a null pointer: an address the evaluator keeps in its cells, "static const
+                // TCHAR* OnValue = TEXT("1");", is made the first time through.)
+                ok = v.bits == 0 && v.object == 0;
                 std::snprintf(value, 32, "null");
             } else if (ok) {
                 u64 bits = sc.bits == 64 ? v.bits : v.bits & ((1ull << sc.bits) - 1);
@@ -4408,7 +4410,7 @@ Str static_local(Emit* e, u32 decl, Str* guard = nullptr, u32* bit = nullptr) {
     // made the first time through.)
     Str constant_text = {};
     bool is_constant = false;
-    if (!ok && !reference && d.init != 0 && (c.kind == TypeKind::Array || c.kind == TypeKind::Record) && !(c.flags & kTypeIncomplete) &&
+    if (!ok && !reference && d.init != 0 && (c.kind == TypeKind::Array || c.kind == TypeKind::Record || sc.kind == kPointer) && !(c.flags & kTypeIncomplete) &&
         sema_size_align(s, type, &size, &align, &why) && !needs_destruction(s, type, 0)) {
         QualType element = c.kind == TypeKind::Array ? canonical(s, c.a) : canonical(s, type);
         is_constant = (((qt_quals(canonical(s, type)) | qt_quals(element)) & kQualConst) != 0 || has_specifier(s, decl, Kw::constexpr_)) && !has_mutable_member(s, type, 0);

@@ -9552,6 +9552,36 @@ void array_into(Emit* e, u32 list, Str to, QualType type) { array_items_into(e, 
 // many items as it has elements; the item after those is returned, 0 if none is left.
 bool takes_elided(Emit* e, u32 item, QualType type);
 u32 list_items_into(Emit* e, u32 first_item, Str to, QualType type, bool elided);
+
+// The node of the string literal `item` is (through parentheses) where it fills an array of
+// characters of type `type`, 0 if it is not that.
+u32 literal_for_array(Emit* e, u32 item, QualType type) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    const Type c = canonical_type(s, type);
+    if (item == 0 || c.kind != TypeKind::Array || scalar_of(s, c.a).kind != kInt) return 0;
+    while (p->nodes.data[item].kind == NodeKind::Paren && p->nodes.data[item].first != 0) item = p->nodes.data[item].first;
+    return p->nodes.data[item].kind == NodeKind::String ? item : 0;
+}
+
+// An array of characters of `size` bytes at `to`, already zero, from string literal `literal`:
+// its characters, as many as fit.
+void literal_into_array(Emit* e, u32 literal, Str to, u64 size, u32 align) {
+    Val text = string_literal(e, literal);
+    if (e->why != nullptr) return;
+    u64 literal_size = 0;
+    u32 literal_align = 0;
+    Why why = Why::None;
+    if (!sema_size_align(e->s, text.type, &literal_size, &literal_align, &why)) {
+        fail(e, "an array from a string literal of this kind");
+        return;
+    }
+    ensure_block(e);
+    e->m->uses_memcpy = true;
+    putf(e->out, "  call void @llvm.memcpy.p0.p0.i64(ptr align %u %.*s, ptr align %u %.*s, i64 %llu, i1 false)\n", align, S(to), literal_align, S(text.text),
+         static_cast<unsigned long long>(literal_size < size ? literal_size : size));
+}
+
 u32 array_items_into(Emit* e, u32 first_item, Str to, QualType type, bool elided) {
     Sema* s = e->s;
     const Parser* p = s->p;
@@ -9569,6 +9599,14 @@ u32 array_items_into(Emit* e, u32 first_item, Str to, QualType type, bool elided
     ensure_block(e);
     e->m->uses_memset = true;
     putf(e->out, "  call void @llvm.memset.p0.i64(ptr align %u %.*s, i8 0, i64 %llu, i1 false)\n", align, S(to), static_cast<unsigned long long>(size));
+    // ("{"name"}" for an array of characters, protobuf's "field_names" of std::array<char, N>
+    // written "{{ "..." }}": the literal's characters. So the literal alone where the array's
+    // braces are left out.)
+    u32 literal = literal_for_array(e, first_item, type);
+    if (literal != 0 && (elided || p->nodes.data[first_item].next == 0)) {
+        literal_into_array(e, literal, to, size, align);
+        return p->nodes.data[first_item].next;
+    }
     u64 index = 0;
     auto element_from = [&](u32 item) {
         if (index >= c.b || p->nodes.data[item].kind == NodeKind::Designator) {
@@ -9880,7 +9918,7 @@ u32 list_items_into(Emit* e, u32 first_item, Str to, QualType type, bool elided)
                 // on ("std::array<int, 2> a{1, 2}"). (Not a string, which an array of characters
                 // is made from as a whole.)
                 Expr given = p->nodes.data[from].kind == NodeKind::Pack ? Expr{} : body_expr(&e->typer, from);
-                if (given.type != 0 && canonical_type(s, given.type).kind == TypeKind::Array) {
+                if (given.type != 0 && canonical_type(s, given.type).kind == TypeKind::Array && literal_for_array(e, from, field_type) == 0) {
                     fail(e, "a list of initializers for an array member from an array");
                     return false;
                 }

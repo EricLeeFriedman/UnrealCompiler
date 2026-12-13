@@ -8706,6 +8706,8 @@ static bool construct_has_list(const Parser* p, u32 node) {
     return false;
 }
 
+static bool static_member_functions(Typer* t, const Node& nn, u32* fns, QualType* pointers, u32* count, u32* inst_out);
+
 // The constructor that initializes an object of class type `type` from what is written at Node
 // `init`: nothing (0), "(a, b)", "{a, b}", or an expression after "=". `direct` for "T x(a)"
 // and "T(a)", not for "T x = a". Overload::None where no constructor is called: an aggregate's
@@ -8748,6 +8750,17 @@ static bool argument_function_set(Typer* t, u32 node, u32* named_out, u32* fns, 
         *count = plain_count;
         *named_out = named;
         return true;
+    } else if (static_member_functions(t, nn, plain, member_pointers, &plain_count, &member_inst)) {
+        // (Or "C::f" of static member functions of C, beside templates of that name:
+        // protobuf's "{::_pbi::TcParser::MiniParse, {}}".)
+        for (u32 i = 0; i < plain_count; ++i) {
+            fns[i] = plain[i];
+            insts[i] = member_inst;
+            pointers[i] = member_pointers[i];
+        }
+        *count = plain_count;
+        *named_out = named;
+        return true;
     } else {
         u32 tmpl = 0;
         u32 tmpl_inst = 0;
@@ -8761,6 +8774,48 @@ static bool argument_function_set(Typer* t, u32 node, u32* named_out, u32* fns, 
     }
     *named_out = named;
     return true;
+}
+
+// The static member functions "C::f" (qualified, no template arguments) stands for, beside
+// function templates of that name, which a pointer to one of the plain functions passes over
+// ([over.over]/4): each once, with the type of a pointer to it. False if the name is not that:
+// one function and no template, or a member function that is not static.
+static bool static_member_functions(Typer* t, const Node& nn, u32* fns, QualType* pointers, u32* count, u32* inst_out) {
+    Sema* s = t->s;
+    const Parser* p = s->p;
+    *count = 0;
+    if (nn.extra == 0 || nn.extra == nn.tok || tok_is(s, nn.tok + 1, Tok::Less)) return false;
+    u32 found = 0;
+    u32 inst = 0;
+    if (!resolve_name(t, nn, &found, &inst) || found == 0 || p->decls.data[found].name == 0) return false;
+    u32 scope = p->decls.data[found].scope;
+    if (p->scopes.data[scope].kind != ScopeKind::Class) return false;
+    const u32* latest = p->names.find((u64{scope} << 32) | p->decls.data[found].name);
+    u32 steps = 0;
+    bool templates = false;
+    for (u32 x = latest != nullptr ? *latest : 0; x != 0; x = p->decls.data[x].prev_named) {
+        const Decl& d = p->decls.data[x];
+        if (d.scope != scope) continue;
+        if (++steps > 64) return false;
+        if (d.kind == DeclKind::FunctionTemplate) {
+            templates = true;
+            continue;
+        }
+        if (d.kind != DeclKind::Function || (d.flags & (kDeclTemplated | kDeclSpecialization | kDeclFriend))) return false;
+        const DeclSyntax* sx = syntax_or_null(s, member_declaration(s, x, inst));
+        if (sx == nullptr || !(sx->extra & kSyntaxStatic)) return false;
+        QualType type = decl_type(s, x, inst);
+        if (type == 0 || is_unresolved(s, type)) return false;
+        QualType pointer = type_pointer(s, canonical(s, type) & ~kQualMask);
+        bool again = false;
+        for (u32 i = 0; i < *count; ++i) again = again || pointers[i] == pointer;
+        if (again) continue;
+        if (*count == 4) return false;
+        pointers[*count] = pointer;
+        fns[(*count)++] = x;
+    }
+    *inst_out = inst;
+    return *count != 0 && (templates || *count > 1);
 }
 
 // Whether the list in braces at `list` makes an array of type `array` (a known bound): no more
@@ -8955,7 +9010,6 @@ OverloadResult constructor_for(Typer* t, QualType type, u32 init, bool direct, u
         if (set_total != 0) {
             // Each choice of one function from each in turn, as pointers to them: the one whose
             // pointers are exactly what the constructor chosen for them takes.
-            if (any_list) return unknown_result;
             u32 combos = 1;
             for (u32 k = 0; k < set_total; ++k) combos *= sets[k].count;
             OverloadResult picked_result = {};
@@ -8989,8 +9043,11 @@ OverloadResult constructor_for(Typer* t, QualType type, u32 init, bool direct, u
                 picked /= sets[k].count;
                 note_callee(s, node_key(t, sets[k].name), sets[k].fns[i], sets[k].insts[i]);
                 judge_chosen(t, sets[k].fns[i]);
+                args[sets[k].at] = prvalue(sets[k].pointers[i]);
             }
-            return picked_result;
+            // (With lists among the arguments, "{MiniParse, {}}": each must make its parameter,
+            // as below, the functions now chosen.)
+            if (!any_list) return picked_result;
         }
         if (any_list && (braces || (!copy_init && argc >= 2)) && plain_aggregate(s, self)) {
             // "T{a, b, {c, d}}" for an aggregate: each initializer makes the member in its place,

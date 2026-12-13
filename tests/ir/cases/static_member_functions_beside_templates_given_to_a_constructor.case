@@ -1,0 +1,20 @@
+// A static member function named beside a function template of that name, given to a
+// constructor that takes a pointer to a function in a list with a list among the arguments:
+// protobuf's "{::_pbi::TcParser::MiniParse, {}}", the plain function, which the pointer's type
+// matches and so passes the template over.
+typedef const char* (*Fn)(int*, const char*);
+struct P {
+  static const char* Mini(int* m, const char* p);
+  template <bool e> static const char* Mini(int* m, const char* p) { return e ? p : nullptr; }
+};
+const char* P::Mini(int* m, const char* p) { return m ? p : nullptr; }
+struct Data { constexpr Data() : d(0) {} constexpr Data(unsigned short a, unsigned char b) : d(a + b) {} unsigned long long d; };
+struct Entry { Fn f; Data bits; Entry() = default; constexpr Entry(Fn f, Data b) : f(f), bits(b) {} };
+struct Table { Entry e[2]; };
+const Table t = {{{P::Mini, {}}, {P::Mini, {8, 1}}}};
+int run() {
+  Entry x(P::Mini, {});
+  Entry y = {P::Mini, {2, 3}};
+  int i = 0;
+  return (t.e[1].f(&i, "a") != nullptr) + (int)t.e[1].bits.d + (int)y.bits.d + (x.f == y.f);
+}

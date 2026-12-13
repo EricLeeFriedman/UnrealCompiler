@@ -1,0 +1,24 @@
+// "typedef void (*FNativeFuncPtr)(UObject* Context, FFrame& Stack, void* const Z_Param__Result);"
+// and "uint8 GRegisterNative(int32 NativeBytecodeIndex, const FNativeFuncPtr& Func)": MSVC keeps
+// a pointer parameter's own "const" in a function type's name, "P6AX...QEAX@Z", though the type
+// is the same as with "void*". Through typedefs and aliases, in parameters, results, variables
+// and pointers to members, as clang-cl names them, so objects clang-cl makes link with ours.
+struct Obj { int v; };
+typedef int (*Native)(Obj* Context, void* const Result);
+using NativeFn = int(Obj* const, int);
+int Twice(Obj* o, void* const r) { return o->v * 2 + (r != nullptr ? 1 : 0); }
+int Add(Obj* const o, int n) { return o->v + n; }
+unsigned char Register(int index, const Native& fn) { return static_cast<unsigned char>(index + (fn != nullptr ? 1 : 0)); }
+int Call(NativeFn* fn, Obj* o) { return fn(o, 3); }
+int (*Kept)(Obj* const, int) = Add;
+Native Pick(int which) { return which != 0 ? Twice : nullptr; }
+struct S {
+  int k;
+  int Get(int* const p) { return *p + k; }
+  int Through(int (S::*m)(int* const), int x) { return (this->*m)(&x); }
+};
+int run() {
+  Obj o = {5};
+  S s = {1};
+  return Register(1, Twice) * 1000 + Call(Add, &o) * 100 + Kept(&o, 1) + Pick(1)(&o, nullptr) + s.Through(&S::Get, 2);
+}

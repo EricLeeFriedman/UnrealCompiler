@@ -4984,7 +4984,8 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
                     Typer around = e->typer;
                     body_begin(s, &e->typer, decl, member_inst);
                     ++e->initializers;
-                    Val made = convert(e, rvalue(e, d.init), declared & ~kQualMask, false);
+                    // (Of overloaded functions, the one of its type, "= &F::AsUuid".)
+                    Val made = convert(e, rvalue_for(e, d.init, declared & ~kQualMask), declared & ~kQualMask, false);
                     --e->initializers;
                     e->typer = around;
                     return made;

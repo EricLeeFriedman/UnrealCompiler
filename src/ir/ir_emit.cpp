@@ -4964,6 +4964,38 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
             Scalar sc = scalar_of(s, declared);
             if (sc.kind != kNone && eval_node(s, node, e->typer.env, &value, &why) && value.object == 0) return constant(e, typed.type, value.bits);
         }
+        if (node == e->place_of && p->scopes.data[d.scope].kind == ScopeKind::Class && d.init != 0 && d.parent == p->scopes.data[d.scope].owner &&
+            (has_specifier(s, decl, Kw::constexpr_) || has_specifier(s, decl, Kw::inline_)) && (qt_quals(canonical(s, declared)) & kQualConst) &&
+            !is_reference(s, declared) && !decl_is_dependent(s, decl)) {
+            // The object of a number that is a static member with its value in its class, wanted
+            // as an object, "Index(InvalidIndex)" for a "const int32&" member or "&C::Max": the
+            // variable itself, inline, which each object file that uses it defines.
+            Scalar sc = scalar_of(s, declared);
+            if (sc.kind == kInt || sc.kind == kBool || sc.kind == kFloat || sc.kind == kPointer) {
+                Str global = mangled(e, decl, 0);
+                if (global.len == 0) return fail(e, "a variable with no mangled name yet");
+                u64 at = arena_pos(e->m->out);
+                emit_variable(e->m, decl);
+                u64 len = arena_pos(e->m->out) - at;
+                if (len != 0) {
+                    char* text = static_cast<char*>(arena_push(e->m->scratch, len, 1));
+                    std::memcpy(text, e->m->out->base + at, len);
+                    arena_reset_to(e->m->out, at);
+                    e->m->static_definitions.push(Str{text, len});
+                }
+                note_used(e->m, global, decl, 0, false);
+                char* global_text = static_cast<char*>(arena_push(e->scratch, global.len + 3, 1));
+                global_text[0] = '@';
+                global_text[1] = '"';
+                std::memcpy(global_text + 2, global.data, global.len);
+                global_text[global.len + 2] = '"';
+                v.text = Str{global_text, global.len + 3};
+                v.type = declared;
+                v.scalar = sc;
+                v.is_lvalue = true;
+                return v;
+            }
+        }
         // (A static member declared "inline" in its class with its value there, which is not a
         // constant known here, "inline static const FName GroupName = "Transform";": each object
         // file that uses it makes it, by a function its comdat keeps, and the program keeps one.)
@@ -9929,7 +9961,13 @@ void bind_member(Emit* e, QualType field_type, u32 init, Str address) {
             return;
         }
     }
+    // (A name is wanted as its object, "Index(InvalidIndex)" of a constant static member.)
+    u32 named = init;
+    while (p->nodes.data[named].kind == NodeKind::Paren && p->nodes.data[named].first != 0) named = p->nodes.data[named].first;
+    u32 outer_place = e->place_of;
+    e->place_of = p->nodes.data[named].kind == NodeKind::Name ? named : 0;
     Val object = expr(e, init);
+    e->place_of = outer_place;
     if (e->why != nullptr) return;
     if (!object.is_lvalue) {
         fail(e, "a member that is a reference bound to a temporary");
@@ -14801,6 +14839,12 @@ static const char* plain_linkage_of(Sema* s, u32 decl, u32 inst, bool is_functio
     if (scope.kind == ScopeKind::Class) {
         // A member function: one for the program, and inline if it is defined in its class.
         if (is_function && (d.parent == scope.owner || declared_inline(s, decl) || has_specifier(s, decl, Kw::constexpr_))) {
+            *comdat = true;
+            return "linkonce_odr dso_local ";
+        }
+        // (A static member with its value in its class, inline or constexpr: inline, each object
+        // file's, kept once by the program.)
+        if (!is_function && d.parent == scope.owner && d.init != 0 && (declared_inline(s, decl) || has_specifier(s, decl, Kw::constexpr_))) {
             *comdat = true;
             return "linkonce_odr dso_local ";
         }

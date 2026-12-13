@@ -5805,7 +5805,28 @@ bool function_address_to(Sema* s, u32 node, Env env, QualType target, TArg* out,
         if (!ok || fn == 0 || made == 0) return false;
         QualType type = decl_type(s, fn, made);
         if (type == 0 || is_unresolved(s, type) || canonical_type(s, type).kind != TypeKind::Function) return false;
-        if (p->scopes.data[p->decls.data[fn].scope].kind == ScopeKind::Class) return false;  // (a member: not followed)
+        if (p->scopes.data[p->decls.data[fn].scope].kind == ScopeKind::Class && !is_static_member(s, fn)) {
+            // A member function template's instance, "&Q::Pop<T>" with the class named: a pointer
+            // to that member function, which is its address (of a class with one line of bases).
+            if (!address_of || n.extra == 0 || n.extra == n.tok) return false;
+            u32 owner = p->scopes.data[p->decls.data[fn].scope].owner;
+            if (owner == 0) return false;
+            bool outside = false;
+            u32 owner_instance = owner_inst(s, fn, made, &outside);
+            if (outside) return false;
+            QualType cls = type_record(s, tag_key(s, owner), owner_instance);
+            QualType pointer = type_member_pointer(s, canonical(s, type) & ~kQualMask, canonical(s, cls) & ~kQualMask);
+            u64 size = 0;
+            u32 align = 0;
+            Why size_why = Why::None;
+            if (!sema_size_align(s, pointer, &size, &align, &size_why) || size != 8) return false;
+            *out = {};
+            out->kind = ArgKind::Value;
+            out->reserved = kArgFunction;
+            out->type = pointer;
+            out->value = (u64{made} << 32) | fn;
+            return true;
+        }
         *out = {};
         out->kind = ArgKind::Value;
         out->reserved = kArgFunction;

@@ -1,0 +1,12 @@
+// A requirement "t == u" of a number and a pointer is not met (no operator takes them), so a
+// constructor template constrained by it is no candidate: string_view(const char*, ptrdiff_t).
+template<class T, class U> concept WEq = requires(const T& t, const U& u) { t == u; u == t; t != u; };
+constexpr bool b1 = WEq<long long, const char*>;
+constexpr bool b2 = WEq<long long, int>;
+constexpr bool b3 = WEq<const char*, const char*>;
+struct View {
+    const char* d; unsigned long long n;
+    View(const char* p, unsigned long long c) : d(p), n(c) {}
+    template<class I, class S> requires WEq<S, I> View(I f, S l) : d(f), n(static_cast<unsigned long long>(l - f) + 100) {}
+};
+int run() { const char* s = "abc=d"; View v(s, s + 3); View w(s, (s + 3) - s); return b1 + b2 * 2 + b3 * 4 + (int)v.n * 8 + (int)w.n * 1000; }

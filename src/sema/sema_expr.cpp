@@ -7822,6 +7822,24 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
                     if (plain && expr_converts(s, left, type_pointer(s, ra | both)) == 0 && expr_converts(s, right, type_pointer(s, la | both)) == 0) return 0;
                 }
             }
+            if (e.type == 0 && n.kind == NodeKind::Binary && left.type != 0) {
+                // "t == u" of a number and a pointer, the number no literal 0: no operator takes
+                // them (std::sentinel_for<long long, const char*>, which string_view's
+                // "(It, Sentinel)" constructor asks).
+                Tok op = static_cast<Tok>(n.op);
+                bool compares = op == Tok::EqualEqual || op == Tok::ExclaimEqual || op == Tok::Less || op == Tok::Greater ||
+                                op == Tok::LessEqual || op == Tok::GreaterEqual || op == Tok::Spaceship;
+                u32 right_node = p->nodes.data[n.first].next;
+                Expr right = compares ? type_expr(t, right_node, 0) : Expr{};
+                Type lc = right.type != 0 ? canonical_type(s, left.type) : Type{};
+                Type rc = right.type != 0 ? canonical_type(s, right.type) : Type{};
+                if (lc.kind == TypeKind::LValueRef || lc.kind == TypeKind::RValueRef) lc = canonical_type(s, lc.a);
+                if (rc.kind == TypeKind::LValueRef || rc.kind == TypeKind::RValueRef) rc = canonical_type(s, rc.a);
+                auto number = [&](const Type& x, u32 at) {
+                    return x.kind == TypeKind::Builtin && x.builtin > Builtin::Void && x.builtin != Builtin::NullPtr && p->nodes.data[at].kind != NodeKind::Number;
+                };
+                if ((lc.kind == TypeKind::Pointer && number(rc, right_node)) || (rc.kind == TypeKind::Pointer && number(lc, n.first))) return 0;
+            }
             if (e.type == 0 && n.kind == NodeKind::Unary && left.type != 0) {
                 // "*x" of a number and "-x" or "~x" of a pointer: no operator takes them.
                 const Type operand = canonical_type(s, left.type);

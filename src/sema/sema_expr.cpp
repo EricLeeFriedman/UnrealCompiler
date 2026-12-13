@@ -5687,7 +5687,11 @@ Expr builtin_binary(Sema* s, Tok op, const Expr& a, const Expr& b) {
             } else if (ca.kind == TypeKind::MemberPointer || cb.kind == TypeKind::MemberPointer) {
                 if (op != Tok::EqualEqual && op != Tok::ExclaimEqual) return unknown();
             } else if (!(is_arithmetic(ca) && is_arithmetic(cb))) {
-                bool nulls = ca.kind == TypeKind::Builtin && cb.kind == TypeKind::Builtin && (ca.builtin == Builtin::NullPtr || cb.builtin == Builtin::NullPtr);
+                // (nullptr and nullptr, or a literal 0; not a bool, "Variant == nullptr" by
+                // FFieldVariant's operator bool, which no built-in operator takes.)
+                bool null_a = ca.kind == TypeKind::Builtin && ca.builtin == Builtin::NullPtr;
+                bool null_b = cb.kind == TypeKind::Builtin && cb.builtin == Builtin::NullPtr;
+                bool nulls = (null_a && (null_b || b.is_null)) || (null_b && a.is_null);
                 if (!nulls) return unknown();
             }
             return prvalue(type_builtin(s, Builtin::Bool));

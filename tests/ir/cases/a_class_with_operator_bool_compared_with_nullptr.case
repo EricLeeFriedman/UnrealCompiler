@@ -1,0 +1,19 @@
+// A class with operator bool compared with nullptr: no built-in operator takes a bool and a nullptr, so the class's operator== through its constructor from nullptr.
+template<bool B, class T = int> struct EnIf { using type = T; };
+template<class T> struct EnIf<false, T> {};
+template<class F, class T> constexpr bool conv = __is_convertible_to(F, T);
+struct UO { int a; };
+struct FF { int b; };
+struct FV {
+  void* p;
+  constexpr FV() : p(nullptr) {}
+  FV(const FF* f) : p((void*)f) {}
+  template<class T, typename EnIf<conv<T, const UO*>>::type = 0> FV(T&& o) : p((void*)(const UO*)o) {}
+  constexpr FV(decltype(nullptr)) : FV() {}
+  FV(const FV& o) : p(o.p) {}
+  operator bool() const { return p != nullptr; }
+  bool operator==(const FV& o) const { return p == o.p; }
+  bool operator!=(const FV& o) const { return p != o.p; }
+};
+FV get(FF* f) { return FV(f); }
+int run() { FF f{}; return (get(&f) == nullptr) + (get(nullptr) == nullptr) * 2; }

@@ -1,0 +1,16 @@
+// "Make(const TArr<const E, Args...>&)" beside "Make(const TArr<E, Args...>&)", given a TArr<int, FAlloc>:
+// the first deduces no E (int is not const E), so the second is called.
+template <typename T, typename A = int> struct TArr { T D[2]; };
+template <typename T> struct TRange { T* P; };
+struct H {
+  template <typename E, typename... Args>
+  static TRange<const E> Make(const TArr<const E, Args...>& In) { return TRange<const E>{&In.D[1]}; }
+  template <typename E, typename... Args>
+  static TRange<const E> Make(const TArr<E, Args...>& In) { return TRange<const E>{&In.D[0]}; }
+};
+struct FAlloc {};
+int run() {
+  TArr<int, FAlloc> K = {{3, 4}};
+  auto F = [](TRange<const int> R) { return *R.P; };
+  return F(H::Make(K));
+}

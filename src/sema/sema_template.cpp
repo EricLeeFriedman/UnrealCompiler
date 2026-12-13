@@ -3941,6 +3941,16 @@ static bool differs_in(Sema* s, QualType pattern, QualType given, u32 depth, boo
                     has += ga.kind == ArgKind::Pack ? static_cast<u32>(ga.value) : 1u;
                 }
                 if (has < least) return true;
+                // (And each argument written before the pack, against the one in its place:
+                // "TArray<const E, Args...>" given a TArray<int, FAlloc> has no E.)
+                bool flat = true;
+                for (u32 i = 0; i < gi.arg_count && flat; ++i) flat = s->targs.data[gi.first_arg + i].kind != ArgKind::Pack;
+                for (u32 i = 0; flat && i < pi.arg_count && i < gi.arg_count; ++i) {
+                    const TArg& pa = s->targs.data[pi.first_arg + i];
+                    const TArg& ga = s->targs.data[gi.first_arg + i];
+                    if (pa.kind == ArgKind::Expansion) break;
+                    if (pa.kind == ArgKind::Type && ga.kind == ArgKind::Type && differs_in(s, pa.type, ga.type, depth + 1, true)) return true;
+                }
             }
             if ((pi.flags & kInstRaw) || (gi.flags & kInstRaw) || pi.arg_count != gi.arg_count) return false;
             for (u32 i = 0; i < pi.arg_count; ++i) {

@@ -6667,7 +6667,19 @@ Str converted_for_reference(Emit* e, u32 arg, QualType to) {
     QualType target = canonical(s, to) & ~kQualMask;
     u64 offset = 0;
     bool down = false;
-    if (from == target || (canonical_type(s, from).kind == TypeKind::Record && class_offset(s, from, target, &offset, &down) && !down)) return Str{};
+    // (Two instances of one template, unrelated, "TWeakObjectPtr<const UObject>" from a
+    // TWeakObjectPtr<UObject>: class_offset takes one for the other by their definition.)
+    bool unrelated = false;
+    if (from != target && canonical_type(s, from).kind == TypeKind::Record) {
+        const Type fc = canonical_type(s, from);
+        const Type tc = canonical_type(s, target);
+        bool up = false;
+        bool down_known = false;
+        Why why = Why::None;
+        unrelated = fc.a == tc.a && fc.d != tc.d && is_base_of(s, Entity{tc.a, tc.d}, Entity{fc.a, fc.d}, &up, &why, 0) &&
+                    is_base_of(s, Entity{fc.a, fc.d}, Entity{tc.a, tc.d}, &down_known, &why, 0) && !up && !down_known;
+    }
+    if (from == target || (!unrelated && canonical_type(s, from).kind == TypeKind::Record && class_offset(s, from, target, &offset, &down) && !down)) return Str{};
     if (canonical_type(s, from).kind == TypeKind::Record) {
         // A base the place of which is not known (a virtual base): bound as it is, not copied
         // into a temporary, whose copy constructor would take it again.

@@ -186,7 +186,9 @@ bool parse_template_args(Parser* p) {
     if (!close_angle(p)) return false;
     // A ">>" that closed two lists is now the second ">": the outer list ends after it, and
     // this one has no closing token of its own.
-    p->closers.put(open, p->pos | (whole ? 0 : kCloserSplit));
+    bool added = false;
+    *p->closers.find_or_add(open, 0, &added) = p->pos | (whole ? 0 : kCloserSplit);
+    if (added && p->tentative != 0) p->closer_log.push(open);
     return true;
 }
 

@@ -7,7 +7,7 @@ $"?DefaultOp@@3V<lambda_1>@0@B" = comdat any
 
 @"?Twice@@3V<lambda_1>@0@B" = internal constant [1 x i8] zeroinitializer, align 1
 
-@"?AddOne@@3V<lambda_1>@0@A" = dso_local global [1 x i8] zeroinitializer, align 1
+@"?AddOne@@3V<lambda_1>@0@A" = internal global [1 x i8] zeroinitializer, align 1
 
 @"?Plus@@3V<lambda_1>@0@A" = linkonce_odr dso_local global [1 x i8] zeroinitializer, comdat, align 1
 

@@ -131,6 +131,9 @@ inline void parent_end(Parser* p, const ParentSave& saved) {
 // B), first to last. Returns how many there are, at most `cap`.
 u32 qualifier_names(const Parser* p, u32 name_tok, u32* out, u32 cap);
 
+// The slot of `name` in `scope` in Parser::names, added (as 0) if it is not there: every name
+// declared goes through here, for lookup_local's quick no.
+u32* name_slot(Parser* p, u32 scope, u32 name);
 u32 lookup_local(Parser* p, u32 scope, u32 name);
 // In `scope`, its bases, and the namespaces it uses or inlines; not in enclosing scopes.
 u32 lookup_member(Parser* p, u32 scope, u32 name);

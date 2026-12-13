@@ -243,6 +243,7 @@ void parser_begin(Parser* p, Pp* pp) {
     p->nodes.push(no_node);
     p->links.init(&p->arena);
     p->names.init(&p->arena, 1 << 16);
+    p->name_scopes.init(&p->arena);
     p->template_names.init(&p->arena, 1 << 12);
     p->deferred.init(&p->arena);
     p->heads.init(&p->arena);
@@ -550,7 +551,7 @@ static u32 add_decl(Parser* p, DeclKind kind, u32 name, u32 tok, u32 scope, u16 
     }
     u32 id = p->decls.count;
     if (enter && name != 0 && scope != 0) {
-        u32* slot = p->names.find_or_add((u64{scope} << 32) | name, 0);
+        u32* slot = name_slot(p, scope, name);
         d.prev_named = *slot;
         *slot = id;
     }
@@ -592,7 +593,7 @@ u32 declare_hidden(Parser* p, DeclKind kind, u32 name, u32 scope, u32 target) {
     d.scope = scope;
     d.target = target;
     u32 id = p->decls.count;
-    u32* slot = p->names.find_or_add((u64{scope} << 32) | name, 0);
+    u32* slot = name_slot(p, scope, name);
     d.prev_named = *slot;
     *slot = id;
     p->decls.push(d);
@@ -632,7 +633,27 @@ void adopt(Parser* p, ChildList* list, u32 parent) {
 
 // ---- lookup ---------------------------------------------------------------------------------
 
+u32* name_slot(Parser* p, u32 scope, u32 name) {
+    bool added = false;
+    u32* slot = p->names.find_or_add((u64{scope} << 32) | name, 0, &added);
+    if (added && name < kNameSpecial) {
+        if (name >= p->name_scopes.count) {
+            u32 more = name + 1 - p->name_scopes.count;
+            std::memset(p->name_scopes.push_n(more), 0, sizeof(NameScopes) * more);
+        }
+        NameScopes* n = &p->name_scopes.data[name];
+        if (n->count < 3) n->scopes[n->count] = scope;
+        ++n->count;
+    }
+    return slot;
+}
+
 u32 lookup_local(Parser* p, u32 scope, u32 name) {
+    if (name < kNameSpecial) {
+        if (name >= p->name_scopes.count) return 0;
+        const NameScopes& n = p->name_scopes.data[name];
+        if (n.count <= 3 && n.scopes[0] != scope && n.scopes[1] != scope && n.scopes[2] != scope) return 0;
+    }
     u32* found = p->names.find((u64{scope} << 32) | name);
     return found != nullptr ? *found : 0;
 }

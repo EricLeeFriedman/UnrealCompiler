@@ -1,0 +1,35 @@
+// "template <class T> struct __declspec(dllexport) C {...};": an instance laid out here exports
+// its implicit special members (constructors, assignments, destructor), as clang-cl does, so
+// other modules that import the instance link. Its other members are exported only where used.
+struct Counter {
+  int* hits;
+  Counter() : hits(nullptr) {}
+  Counter(const Counter& o) : hits(o.hits) { if (hits) ++*hits; }
+  Counter& operator=(const Counter& o) { hits = o.hits; if (hits) *hits += 10; return *this; }
+  ~Counter() { if (hits) *hits += 100; }
+};
+template <class T> struct __declspec(dllexport) Box {
+  T v;
+  Counter c;
+  int get() const { return v; }
+  int unused() const { return -1; }
+};
+template <class T> struct __declspec(dllexport) Plain {
+  T a;
+  T b;
+};
+int run() {
+  int hits = 0;
+  {
+    Box<int> x;
+    x.v = 4;
+    x.c.hits = &hits;
+    Box<int> y = x;
+    Box<int> z;
+    z = y;
+    hits += z.get();
+  }
+  Plain<short> p = {1, 2};
+  Plain<short> q = p;
+  return hits + q.a + q.b;
+}

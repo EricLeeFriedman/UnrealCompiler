@@ -3368,6 +3368,11 @@ u32 sema_instantiated_here(Sema* s, u32 inst) {
                 // A function template's instance: "template void f<int>(int);".
                 u32 made = 0;
                 if (specialized_template(s, x, &made) != 0 && made != 0) s->instantiated_here.push(Entity{x, made});
+                // (Or a member template's of a class template's instance: "template float
+                // G<double, 3>::Lerp<float>(const float&, const double&) const;".)
+                else if (u32 owner = specialized_member_inst(s, x); owner != 0 && specialized_member_template(s, x, owner, &made) != 0 && made != 0) {
+                    s->instantiated_here.push(Entity{x, made});
+                }
                 continue;
             }
             if (d.kind != DeclKind::Class || !(d.reserved & kClassInstantiation) || declared_extern(s, x)) continue;

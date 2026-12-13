@@ -1381,7 +1381,7 @@ bool parse_lambda(Parser* p) {
     // T = (*P)->Last]" reads the P around the lambda twice, [expr.prim.lambda.capture]/6.)
     for (u32 i = 0; i < named_count; ++i) {
         u32 var = named[i];
-        u32* slot = p->names.find_or_add((u64{p->scope} << 32) | p->decls.data[var].name, 0);
+        u32* slot = name_slot(p, p->scope, p->decls.data[var].name);
         p->decls.data[var].prev_named = *slot;
         *slot = var;
     }

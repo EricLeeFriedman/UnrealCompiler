@@ -5521,6 +5521,18 @@ bool overloads_arg(Sema* s, u32 node, Env env, TArg* out) {
     u32 decl = 0;
     u32 inst = 0;
     if (!resolve_name(&e, n, &decl, &inst) || decl == 0) return false;
+    if (p->decls.data[decl].kind == DeclKind::FunctionTemplate || (p->decls.data[decl].kind == DeclKind::Function && (p->decls.data[decl].flags & kDeclTemplated))) {
+        // (A template among them, "template <A1, A2> static auto Atan2(A1, A2)" beside the
+        // float and double ones: one of those that are not templates stands for the set.)
+        u32 scope = p->decls.data[decl].scope;
+        u32 plain = 0;
+        const u32* named = p->names.find((u64{scope} << 32) | p->decls.data[decl].name);
+        for (u32 x = named != nullptr ? *named : 0; x != 0 && plain == 0; x = p->decls.data[x].prev_named) {
+            if (p->decls.data[x].scope == scope && p->decls.data[x].kind == DeclKind::Function && !(p->decls.data[x].flags & (kDeclTemplated | kDeclSpecialization))) plain = x;
+        }
+        if (plain == 0) return false;
+        decl = plain;
+    }
     const Decl& d = p->decls.data[decl];
     if (d.kind != DeclKind::Function || (d.flags & (kDeclTemplated | kDeclSpecialization))) return false;
     if (p->scopes.data[d.scope].kind == ScopeKind::Class && !is_static_member(s, decl)) return false;
@@ -5554,15 +5566,24 @@ bool overload_of_type(Sema* s, TArg set, QualType target, TArg* out) {
     const Decl& d = p->decls.data[decl];
     const u32* latest = p->names.find((u64{d.scope} << 32) | d.name);
     u32 matching = 0;
+    bool templates = false;
     for (u32 x = latest != nullptr ? *latest : 0, steps = 0; x != 0; x = p->decls.data[x].prev_named) {
         if (p->decls.data[x].scope != d.scope) continue;
-        if (++steps > 16 || p->decls.data[x].kind != DeclKind::Function || (p->decls.data[x].flags & (kDeclTemplated | kDeclSpecialization))) return false;
+        if (++steps > 16) return false;
+        // (A template's specialization is taken only where no function that is not one is of
+        // that type, [over.over]/4: those are looked at first.)
+        if (p->decls.data[x].kind == DeclKind::FunctionTemplate || (p->decls.data[x].kind == DeclKind::Function && (p->decls.data[x].flags & kDeclTemplated))) {
+            templates = true;
+            continue;
+        }
+        if (p->decls.data[x].kind != DeclKind::Function || (p->decls.data[x].flags & kDeclSpecialization)) return false;
         if (p->scopes.data[d.scope].kind == ScopeKind::Class && !is_static_member(s, x)) return false;
         QualType type = decl_type(s, x, inst);
         if (type == 0 || is_unresolved(s, type)) return false;
         if ((canonical(s, type) & ~kQualMask) != (canonical(s, target) & ~kQualMask)) continue;
         if (matching == 0 || p->decls.data[x].init != 0) matching = x;  // (of one declared again, the one with the body)
     }
+    if (matching == 0 && templates) return false;  // (perhaps a template's specialization: not followed)
     if (matching == 0) {
         // (None of that type: the arguments do not fit, which is an answer.)
         *out = {};

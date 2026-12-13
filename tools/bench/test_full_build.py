@@ -115,6 +115,18 @@ class PlanTests(unittest.TestCase):
             self.assertEqual(listed, share["PrerequisiteItems"])
             json.dumps(planned["actions"])
 
+            # With a profile: the LLVM steps of the link's modules record what they inline, and
+            # the share action reads the profile the last build left.
+            planned = full_build.plan_actions(actions, Path(tmp), "sema_dump.exe", "clang.exe", write_job=fake_job, share=True, share_profile=True)
+            out = {a["Id"]: a for a in planned["actions"]}
+            group = planned["share"][0]
+            self.assertTrue(group["profile"].endswith("10.profile.json"))
+            self.assertIn("--profile", out[group["action"]]["CommandArguments"])
+            self.assertEqual(out[1]["CommandPath"], sys.executable)
+            self.assertIn("llvm_step.py", out[1]["CommandArguments"])
+            self.assertIn(" clang.exe ", out[1]["CommandArguments"])
+            self.assertEqual(out[3]["CommandPath"], "clang.exe")  # (not in the group)
+
     def test_pch_plans_one_image_per_shared_key(self):
         # Ten compiles share Engine's PCH header (one module's Definitions.h after it differs),
         # two use Core's: only Engine's key has enough compiles for an image.

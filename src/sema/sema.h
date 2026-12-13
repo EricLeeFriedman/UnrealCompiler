@@ -472,6 +472,9 @@ struct Sema {
     Array<Entity> exported_bases;       // the instances of class templates (`decl` their class, `inst`) that a class declared
     bool exported_bases_built;          //   "__declspec(dllexport)" here derives from directly: exported
                                         //   with it. Filled the first time one is asked about.
+    Array<Entity> instantiated_here;    // the instances of class templates (`inst`) this translation unit
+    bool instantiated_here_built;       //   explicitly instantiates, "template struct X<int>;" (`decl` that
+                                        //   declaration), not extern. Filled the first time one is asked about.
     HashMap<u64, u32> body_inst_index;  // a hash of a function and its instance's arguments to the latest of
                                         // body_insts with that hash, + 1
     Array<u32> body_inst_next;          // for each of body_insts, the one before it with the same hash, + 1

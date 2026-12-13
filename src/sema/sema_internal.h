@@ -427,6 +427,10 @@ u32 sema_redeclarations(Sema* s, u32 decl, u32* out, u32 cap);
 // Whether class instance `inst` is a direct base of a class declared "__declspec(dllexport)"
 // here: Microsoft's compilers export such a base with the class.
 bool sema_exported_base(Sema* s, u32 inst);
+// The explicit instantiation definition, "template struct X<int>;", of class template instance
+// `inst` in this translation unit (not one declared extern), or 0. Its members are each defined
+// here, and kept though nothing uses them.
+u32 sema_instantiated_here(Sema* s, u32 inst);
 // The definition outside its class template of static data member `var`, written for every
 // instance ("template <class T> X C<T>::v;"), or 0.
 u32 sema_template_member_definition(Sema* s, u32 var);

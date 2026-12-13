@@ -3319,6 +3319,33 @@ u32 shown_args(Sema* s, u32 inst, u32* base, u32* cuts, u32 cap) {
     return count;
 }
 
+// Whether explicit instantiation `spec` is declared extern: "extern template struct X<int>;".
+static bool declared_extern(Sema* s, u32 spec) {
+    for (u32 t = s->p->decls.data[spec].tok, steps = 0; t > 1 && steps < 4; ++steps) {
+        --t;
+        if (kw_at(s, t) != Kw::template_) continue;
+        return kw_at(s, t - 1) == Kw::extern_;
+    }
+    return false;
+}
+
+u32 sema_instantiated_here(Sema* s, u32 inst) {
+    const Parser* p = s->p;
+    if (inst == 0) return 0;
+    if (!s->instantiated_here_built) {
+        s->instantiated_here_built = true;
+        for (u32 x = 1; x < p->decls.count; ++x) {
+            const Decl& d = p->decls.data[x];
+            if (d.kind != DeclKind::Class || !(d.reserved & kClassInstantiation) || declared_extern(s, x)) continue;
+            if (u32 made = specialization_inst(s, x)) s->instantiated_here.push(Entity{x, made});
+        }
+    }
+    for (u32 i = 0; i < s->instantiated_here.count; ++i) {
+        if (s->instantiated_here.data[i].inst == inst) return s->instantiated_here.data[i].decl;
+    }
+    return 0;
+}
+
 // The explicit specialization ("template <> struct A<int>") that declares an instance, or 0:
 // clang prints such an instance's arguments the way that declaration writes them.
 u32 explicit_specialization_of(Sema* s, u32 inst) {
@@ -3339,14 +3366,7 @@ u32 explicit_specialization_of(Sema* s, u32 inst) {
             // An explicit instantiation's spelling is clang's where it makes the instance: one
             // declared extern, before the instance is used, as Unreal writes them in headers. A
             // definition, "template class X<int>;", comes after (fbxsdk's), and is not taken.
-            bool declared_extern = false;
-            for (u32 t = s->p->decls.data[spec].tok, steps = 0; t > 1 && steps < 4; ++steps) {
-                --t;
-                if (kw_at(s, t) != Kw::template_) continue;
-                declared_extern = kw_at(s, t - 1) == Kw::extern_;
-                break;
-            }
-            if (!declared_extern) continue;
+            if (!declared_extern(s, spec)) continue;
         }
         if (specialization_inst(s, spec) != inst) continue;
         // The definition's spelling, if it has one.

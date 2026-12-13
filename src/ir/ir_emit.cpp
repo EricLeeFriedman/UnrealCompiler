@@ -5104,7 +5104,11 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
                 } else if (outside != 0) {
                     // (With an initializer, "template <typename T> R S<T>::r(sizeof(T));": that
                     // one's, in the instance, made the same way.)
-                    if (!made_at_start(e, outside, member_inst, declared)) return fail(e, "a static member of a class template's instance that is not made when the program starts");
+                    // (Its type as the definition has it: "static const Ch emptyString[];" has
+                    // its bound from the initializer there.)
+                    QualType defined_type = decl_type(s, outside, member_inst);
+                    if (defined_type == 0 || is_unresolved(s, defined_type)) defined_type = declared;
+                    if (!made_at_start(e, outside, member_inst, defined_type)) return fail(e, "a static member of a class template's instance that is not made when the program starts");
                     defined_here = false;
                 }
                 NodeKind member_init = d.init != 0 ? p->nodes.data[d.init].kind : NodeKind::None;
@@ -15544,6 +15548,43 @@ static bool in_namespace_class_with_no_name(Sema* s, u32 decl) {
     return false;
 }
 
+// Whether class `decl` is declared "__declspec(dllexport)": the word between its key and its name.
+static bool class_is_exported(Sema* s, u32 decl) {
+    u32 name_tok = s->p->decls.data[decl].tok;
+    for (u32 tok = name_tok; tok > 0 && name_tok - tok < 64;) {
+        --tok;
+        Kw k = kw_at(s, tok);
+        if (k == Kw::class_ || k == Kw::struct_ || k == Kw::union_) return false;
+        const PpToken& word = tok_at(s, tok);
+        if (word.kind == Tok::Semi || word.kind == Tok::LBrace || word.kind == Tok::RBrace) return false;
+        if (word.kind == Tok::Identifier && str_eq(ident_text(s, word.ident), str_lit("dllexport"))) return true;
+    }
+    return false;
+}
+
+// For a member `decl` of class template instance `inst` that this translation unit explicitly
+// instantiates: 1 if it is exported (declared so, its class, or the instantiation, "template
+// struct __declspec(dllexport) X<int>;"), else 0; -1 if `inst` is not instantiated so.
+static int instantiation_exports(Sema* s, u32 decl, u32 inst) {
+    u32 here = sema_instantiated_here(s, inst);
+    if (here == 0) return -1;
+    if (sema_declspec(s, decl, str_lit("dllexport")) || class_is_exported(s, here)) return 1;
+    // (A member defined outside its class template is declared so in the class: "CORE_API
+    // TRotator GetInverse() const;".)
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    u32 owner = p->scopes.data[d.scope].owner;
+    if (p->scopes.data[d.scope].kind != ScopeKind::Class || d.parent == owner) return 0;
+    const u32* latest = p->names.find((u64{d.scope} << 32) | d.name);
+    for (u32 x = latest != nullptr ? *latest : 0, steps = 0; x != 0 && steps < 256; x = p->decls.data[x].prev_named, ++steps) {
+        const Decl& o = p->decls.data[x];
+        if (x == decl || o.parent != owner || o.kind != d.kind || o.scope != d.scope) continue;
+        if (o.kind == DeclKind::Function ? definition_of(s, x, inst) != decl : sema_template_member_definition(s, x) != decl) continue;
+        return sema_declspec(s, x, str_lit("dllexport")) ? 1 : 0;
+    }
+    return 0;
+}
+
 static const char* plain_linkage_of(Sema* s, u32 decl, u32 inst, bool is_function, bool* comdat) {
     *comdat = false;
     const Decl& d = s->p->decls.data[decl];
@@ -15619,6 +15660,13 @@ const char* linkage_of(Sema* s, u32 decl, u32 inst, bool is_function, bool* comd
     // (A member of a class template's instance that an exported class derives from is exported
     // with it.)
     if (inst != 0 && is_function && plain[0] == 'l' && sema_exported_base(s, inst)) return "weak_odr dso_local dllexport ";
+    // (So is a member of an instance this translation unit instantiates explicitly, "template
+    // struct X<int>;": weak_odr, kept though nothing here uses it, and exported where it, its
+    // class or the instantiation says so.)
+    if (inst != 0 && plain[0] == 'l' && !(s->p->decls.data[decl].flags & (kDeclLambda | kDeclLocal | kDeclFriend)) &&
+        (is_function || (!declared_inline(s, decl) && !has_specifier(s, decl, Kw::constexpr_))) && instantiation_exports(s, decl, inst) >= 0) {
+        return instantiation_exports(s, decl, inst) > 0 ? "weak_odr dso_local dllexport " : "weak_odr dso_local ";
+    }
     // (A function template's explicit specialization is a function of its own, exported as one
     // where it is declared so.)
     bool specialization = inst != 0 && is_function && (s->p->decls.data[decl].flags & kDeclSpecialization) != 0;
@@ -18688,6 +18736,12 @@ void emit_global_made(Module* m, u32 var, QualType type, u32 inst, bool speciali
     // clang has it, but "weak_odr": kept though no object file here uses it.)
     bool is_inline = inst != 0 || has_specifier(s, var, Kw::inline_);
     const char* shared_linkage = !specialized ? "linkonce_odr dso_local " : sema_declspec(s, var, str_lit("dllexport")) ? "weak_odr dso_local dllexport " : "weak_odr dso_local ";
+    // (And a static member of an instance this translation unit instantiates explicitly.)
+    // (Not one declared inline or constexpr, which is each object file's that uses it still.)
+    if (!specialized && inst != 0 && p->scopes.data[d.scope].kind == ScopeKind::Class && !declared_inline(s, var) && !has_specifier(s, var, Kw::constexpr_)) {
+        int exports = instantiation_exports(s, var, inst);
+        if (exports >= 0) shared_linkage = exports > 0 ? "weak_odr dso_local dllexport " : "weak_odr dso_local ";
+    }
     // (A thread_local one is made for each thread, by __tls_init, and ended by __tlregdtor.)
     bool per_thread = has_specifier(s, var, Kw::thread_local_);
     // (So is a static member declared constexpr in its class: inline.)
@@ -19505,19 +19559,6 @@ static void emit_table(Module* m, QualType type) {
 // translation unit defines the class defines them, weak_odr in a comdat. Members declared
 // "= default" are exported the same way.
 
-// Whether class `decl` is declared "__declspec(dllexport)": the word between its key and its name.
-static bool class_is_exported(Sema* s, u32 decl) {
-    u32 name_tok = s->p->decls.data[decl].tok;
-    for (u32 tok = name_tok; tok > 0 && name_tok - tok < 64;) {
-        --tok;
-        Kw k = kw_at(s, tok);
-        if (k == Kw::class_ || k == Kw::struct_ || k == Kw::union_) return false;
-        const PpToken& word = tok_at(s, tok);
-        if (word.kind == Tok::Semi || word.kind == Tok::LBrace || word.kind == Tok::RBrace) return false;
-        if (word.kind == Tok::Identifier && str_eq(ident_text(s, word.ident), str_lit("dllexport"))) return true;
-    }
-    return false;
-}
 
 // How many parameters function `fn` must be given: those up to its last one with no default
 // argument (a pack needs none).
@@ -20957,6 +20998,63 @@ static void emit_constructor_closure(Module* m, u32 decl, IrStats* stats) {
     ++stats->generated;
 }
 
+// The members of class `cls` (a class template's pattern, or a class inside one) in instance
+// `inst`, which this translation unit instantiates explicitly: each member function defined,
+// each static data member, and those of the classes inside it, as clang-cl makes them.
+static void instantiate_members(Module* m, const RecordLayout* layout, u32 depth) {
+    Sema* s = m->s;
+    const Parser* p = s->p;
+    u32 inst = layout->inst;
+    for (u32 child = p->decls.data[layout->decl].first_child; child != 0; child = p->decls.data[child].next) {
+        const Decl& cd = p->decls.data[child];
+        if (cd.flags & (kDeclTemplated | kDeclFriend | kDeclLocal | kDeclLambda)) continue;
+        if (cd.kind == DeclKind::Class) {
+            if (cd.own_scope == 0 || depth > 8) continue;
+            Why why = Why::None;
+            const RecordLayout* inner = layout_of(s, tag_key(s, child), inst, &why);
+            if (inner != nullptr && inner->decl != layout->decl) instantiate_members(m, inner, depth + 1);
+            continue;
+        }
+        if (cd.kind == DeclKind::Var) {
+            if (p->scopes.data[cd.scope].kind != ScopeKind::Class) continue;
+            // (Defined in the class, or outside it for every instance; one only declared is
+            // defined elsewhere, or by an explicit specialization, which is its own.)
+            u32 outside = cd.init == 0 ? sema_template_member_definition(s, child) : 0;
+            if (cd.init == 0 && outside == 0) continue;
+            u32 made = outside != 0 && p->decls.data[outside].init != 0 ? outside : child;
+            QualType type = decl_type(s, made, inst);
+            if (type == 0 || is_unresolved(s, type) || is_reference(s, type)) continue;
+            made_at_start(m, made, inst, type);
+            continue;
+        }
+        if (cd.kind != DeclKind::Function) continue;
+        u32 definition = definition_of(s, child, inst);
+        if (!has_body(s, definition)) continue;
+        bool added = false;
+        m->is_wanted.find_or_add((u64{inst} << 32) | definition, 1, &added);
+        if (added) m->wanted.push(Entity{definition, inst});
+    }
+}
+
+// The explicit instantiation definitions of class templates' instances, "template struct
+// X<int>;": every member of each (see instantiate_members), and, of one exported, the special
+// members an exported class exports.
+static void emit_explicit_instantiations(Module* m, IrStats* stats) {
+    Sema* s = m->s;
+    const Parser* p = s->p;
+    sema_instantiated_here(s, 1);
+    for (u32 i = 0; i < s->instantiated_here.count; ++i) {
+        Entity here = s->instantiated_here.data[i];
+        // (One in the precompiled prefix is its object's.)
+        if ((here.decl < m->prefix_decls) != m->pch_object) continue;
+        Why why = Why::None;
+        const RecordLayout* layout = layout_of(s, p->decls.data[s->insts.data[here.inst].tmpl].target, here.inst, &why);
+        if (layout == nullptr) continue;
+        instantiate_members(m, layout, 0);
+        if (class_is_exported(s, here.decl) || class_is_exported(s, layout->decl)) export_class_specials(m, layout_type(s, layout), stats, 0);
+    }
+}
+
 // The special members every exported class defined in the translation unit exports.
 static void emit_exported_specials(Module* m, IrStats* stats) {
     Sema* s = m->s;
@@ -21295,7 +21393,9 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
             (p->decls.data[p->scopes.data[d.scope].owner].flags & kDeclTemplated)) {
             u32 member_inst = specialized_member_inst(s, decl);
             QualType type = member_inst != 0 ? decl_type(s, decl, member_inst) : 0;
-            if (type != 0 && !is_unresolved(s, type) && !has_specifier(s, decl, Kw::extern_)) emit_global_made(m, decl, type, member_inst, true);
+            // (One with no initializer only declares the specialization, "template <> const
+            // FVector3f FVector3f::ZeroVector;": it is defined where one has.)
+            if (type != 0 && !is_unresolved(s, type) && d.init != 0 && !has_specifier(s, decl, Kw::extern_)) emit_global_made(m, decl, type, member_inst, true);
             if (member_inst != 0) continue;
         }
         if (where == ScopeKind::Namespace || d.parent != p->scopes.data[d.scope].owner) emit_variable(m, decl);
@@ -21354,6 +21454,7 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
         emit_one(m, decl, spec_inst, stats);
     }
     emit_exported_specials(m, stats);
+    emit_explicit_instantiations(m, stats);
     // The members of the class templates' instances an exported class derives from: exported with
     // it, each one, whether used here or not.
     sema_exported_base(s, 1);

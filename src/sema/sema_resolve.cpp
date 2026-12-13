@@ -643,6 +643,28 @@ static QualType inherited_specialization(Sema* s, Env env, u32 tmpl) {
 
 // [::] name [<args>] :: ... name [<args>]: what it names. Stops after the last component.
 // *single_param is set if the whole name is one template parameter.
+// In a member of a partial specialization defined outside it, "Result" of Q<R, V<N, R>,
+// V<N, R>>::operator(): the parser placed the body among the class template's own and found the
+// name there, in another specialization of the template. The partial specialization's instance
+// around `env`, when `named` is a member of another class of the same template; else 0.
+static u32 partial_instance_for(Sema* s, Env env, u32 named) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[named];
+    if (d.parent == 0 || p->scopes.data[d.scope].kind != ScopeKind::Class) return 0;
+    const Decl& owner = p->decls.data[d.parent];
+    if (owner.kind != DeclKind::Class || !(owner.flags & (kDeclTemplated | kDeclSpecialization))) return 0;
+    for (u32 i = env.inst, depth = 0; i != 0 && depth < 4; i = s->insts.data[i].parent, ++depth) {
+        const Inst& in = s->insts.data[i];
+        if (in.pattern == 0 || in.pattern == d.parent || in.tmpl == 0 || p->decls.data[in.pattern].kind != DeclKind::Class ||
+            !(p->decls.data[in.pattern].flags & kDeclSpecialization) || is_explicit_specialization(s, in.pattern)) {
+            continue;
+        }
+        if (p->decls.data[in.tmpl].kind != DeclKind::ClassTemplate || tag_key(s, p->decls.data[in.tmpl].target) != tag_key(s, d.parent)) continue;
+        return i;
+    }
+    return 0;
+}
+
 Named read_name(Reader* r, bool* single_param) {
     Sema* s = r->s;
     u32 first = r->pos;
@@ -719,6 +741,15 @@ Named read_name(Reader* r, bool* single_param) {
         if (!have) {
             u32 decl = s->p->tok_ref.data[name_tok];
             if (decl != 0) cur = resolve_decl(s, decl, r->env.inst, name_tok, less != 0);
+            if (u32 partial = decl != 0 && is_name_token(tok_at(s, name_tok)) ? partial_instance_for(s, r->env, decl) : 0; partial != 0) {
+                u32 found = 0;
+                u32 found_inst = 0;
+                Why why = Why::None;
+                if (lookup_in_class(s, s->insts.data[partial].pattern, partial, ident, &found, &found_inst, &why, 0) == Found::Yes) {
+                    Named own = resolve_decl(s, found, found_inst, name_tok, less != 0);
+                    if (!own.late) cur = own;
+                }
+            }
             if (decl == 0 || cur.late) {
                 // Nothing the parser could see declares it, or a base that is a template's
                 // specialization does: look in the bases as they are in this instance.

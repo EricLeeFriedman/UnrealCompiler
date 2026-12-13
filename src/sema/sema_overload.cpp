@@ -111,6 +111,13 @@ bool has_keyword(Sema* s, u32 decl, Kw kw) {
             tok = after - 1;
             continue;
         }
+        // (And past "[[deprecated("...")]]": "UE_DEPRECATED(5.5, "...") explicit TSoftObjectPtr(const FString&)".)
+        if (kind == Tok::LSquare && tok + 1 < sx->spec_end && tok_is(s, tok + 1, Tok::LSquare)) {
+            u32 after = skip_group(s, tok, sx->spec_end);
+            if (after <= tok) return false;
+            tok = after - 1;
+            continue;
+        }
         if (kind == Tok::Less || kind == Tok::LParen) return false;
         if (kw_at(s, tok) == kw) return true;
     }

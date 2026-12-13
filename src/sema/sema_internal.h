@@ -178,6 +178,13 @@ enum class Found : u8 { No, Yes, Unknown };
 // *decl is the latest declaration of the name and *member_inst the instance it is in.
 Found lookup_in_class(Sema* s, u32 class_decl, u32 inst, u32 name, u32* decl, u32* member_inst, Why* why, u32 depth);
 void through_using(Sema* s, u32* decl, u32* inst);
+// A using-declaration in a class naming a member function of a base, "using FBase::Get;": that
+// function, where the base declares one of that name. True with *decl unchanged if `*decl` is
+// no such using-declaration; false if it is one whose function is not decided here.
+bool using_member_function(Sema* s, u32* decl, u32* inst);
+// The same, whichever of the base's functions of that name it finds first (for the set of them
+// a pointer is chosen from): false if the base declares no function of that name.
+bool using_base_function(Sema* s, u32* decl, u32* inst);
 // A name that the classes around `env.of` inherit: looked for in their bases, as they are in `env.inst`.
 Found lookup_inherited(Sema* s, Env env, u32 name, u32* decl, u32* member_inst, Why* why);
 // The template parameter packs named in tokens [first, end) that have arguments in `env`: their
@@ -326,6 +333,8 @@ struct Expr {
                         // xvalue's "T&&"), 0 for "{}"; 0 if not recorded
     QualType list_inner;  // its only initializer is a list of one initializer that is not a list,
                           // "{{i}}": that one's type, a reference for one that is not a prvalue; 0 if not
+    QualType list_inner_first;  // its only initializer is a list of two or more whose first is not a
+                                // list, "{{K, V}}": that first one's type, as list_inner; 0 if not
     u32 address_set;    // an argument "&f" or "&C::f" naming function templates, no arguments
     u32 address_inst;   // written: one of them and the instance it is in. It has no type of its
                         // own; it converts to a pointer whose type deduces one ([temp.deduct.funcaddr])

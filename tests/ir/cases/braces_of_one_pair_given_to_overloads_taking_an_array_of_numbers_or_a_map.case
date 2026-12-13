@@ -1,0 +1,36 @@
+// "Flatten({{FDomain{3}, E}})" beside Flatten(const TArr<long long>&) and Flatten(const TMap<FDomain, TView<long long>>&):
+// a number is never made from two initializers, nor is the array by its explicit constructor, so only the
+// map's std::initializer_list of pairs takes it.
+namespace std {
+template <class E> class initializer_list {
+  const E* b; decltype(sizeof(0)) n;
+public:
+  constexpr initializer_list() : b(nullptr), n(0) {}
+  constexpr const E* begin() const { return b; }
+  constexpr unsigned long long size() const { return n; }
+};
+}
+struct FDomain { int Id; };
+struct FAlloc { void* Data; FAlloc() : Data(nullptr) {} };
+template <class T> struct TArr {
+  T D[4]; int Num;
+  TArr() : Num(0) {}
+  explicit TArr(FAlloc&& A) : Num(A.Data != nullptr ? 1 : 0) {}
+  TArr(std::initializer_list<T> L) : Num((int)L.size()) { for (int i = 0; i < Num; ++i) D[i] = L.begin()[i]; }
+};
+template <class T> struct TView { const T* P; int Num; TView(const TArr<T>& A) : P(A.D), Num(A.Num) {} };
+template <class K, class V> struct TPairInit { K Key; V Value; TPairInit(const K& InK, const V& InV) : Key(InK), Value(InV) {} };
+template <class K, class V> struct TMap {
+  K Keys[4]; int Sizes[4]; int Num;
+  TMap(std::initializer_list<TPairInit<K, V>> L) : Num((int)L.size()) { for (int i = 0; i < Num; ++i) { Keys[i] = L.begin()[i].Key; Sizes[i] = L.begin()[i].Value.Num; } }
+};
+struct FMeta {
+  int Flatten(const TArr<long long>& Keys) { return Keys.Num; }
+  int Flatten(const TMap<FDomain, TView<long long>>& Map) { return 100 + Map.Sizes[0] + Map.Keys[0].Id * 10; }
+};
+int run() {
+  TArr<long long> E;
+  E.D[0] = 1; E.D[1] = 2; E.Num = 2;
+  FMeta M;
+  return M.Flatten({{FDomain{3}, E}});
+}

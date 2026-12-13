@@ -1,0 +1,27 @@
+// "&Derived::Get" where Derived has "using Base::Get;" (a protected member made public): a pointer to
+// Base's member, converted to one of Derived for a call that takes "int (U::*)()" with U = Derived.
+// Of an overloaded base function too, the one the parameter's type picks.
+struct FMenu { int n; };
+struct Base {
+  int V;
+protected:
+  int Get() { return V + 1; }
+  void Get(FMenu& M) { M.n = V; }
+};
+struct Derived : Base {
+  using Base::Get;
+  int W;
+};
+template <class U> struct Holder { U* P; };
+template <class U, class... Vs> struct Ptrs { using TMethod = int (U::*)(Vs...); };
+struct Del {
+  template <class U, class... Vs> static int Call(Holder<U> H, typename Ptrs<U, Vs...>::TMethod F, Vs... vs) { return (H.P->*F)(vs...); }
+};
+int run() {
+  Derived D;
+  D.V = 4;
+  D.W = 0;
+  Holder<Derived> H = {&D};
+  int (Derived::*F)() = &Derived::Get;
+  return Del::Call(H, &Derived::Get) * 10 + (D.*F)();
+}

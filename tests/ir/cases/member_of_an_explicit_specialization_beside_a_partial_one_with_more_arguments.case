@@ -1,0 +1,9 @@
+template <typename T, T... I> struct TIntegerSequence {};
+struct FAdd { int t; };
+template <typename... T> struct TEntityBuilder;
+template <typename... T> struct TEntityBuilderImpl;
+template <typename... T> struct TEntityBuilder : TEntityBuilderImpl<TIntegerSequence<int>, T...> { TEntityBuilder() {} TEntityBuilder(T... a, bool b) : x(sizeof...(T)) {} int x = 0; };
+template<> struct TEntityBuilderImpl<TIntegerSequence<int>> { TEntityBuilder<FAdd> AddTag(int tag); };
+template <typename... T, int... I> struct TEntityBuilderImpl<TIntegerSequence<int, I...>, T...> { int y; };
+inline TEntityBuilder<FAdd> TEntityBuilderImpl<TIntegerSequence<int>>::AddTag(int tag) { return TEntityBuilder<FAdd>(FAdd{tag}, false); }
+int run() { TEntityBuilder<> b; return b.AddTag(3).x == 1 ? 0 : 1; }

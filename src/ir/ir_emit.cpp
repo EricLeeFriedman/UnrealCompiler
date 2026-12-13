@@ -6233,7 +6233,11 @@ Val assign_expr(Emit* e, u32 node) {
                 if (e->why != nullptr) return Val{};
                 if (!target.is_lvalue) return fail(e, "an assignment to this");
                 if (part_at != 0) target.text = offset_address(e, target.text, part_at);
+                // (Moved from, by the members' own functions that move, where the class's
+                // operator= that moves is the one chosen.)
+                e->moving = body_assignment_moves(&e->typer, node);
                 copy_bytes(e, target.text, made, plain_layout(s, to.type), true);
+                e->moving = false;
                 return target;
             }
             // (From something else its class can be made from, "Type = Name": a temporary of
@@ -6877,6 +6881,21 @@ Str converted_for_reference(Emit* e, u32 arg, QualType to) {
             return place;
         }
     }
+    if (canonical_type(s, from).kind == TypeKind::Record) {
+        // An object of another class whose conversion function returns a reference to one of
+        // this class ("GenericObject<true, V>" as a "const V&", by "operator const V&()"): what
+        // that returns is referred to, not a copy of it, which the class may not allow.
+        u32 converter_inst = 0;
+        u32 converter = class_conversion_to(s, from, target, &converter_inst, false);
+        QualType returned = converter != 0 ? conversion_target(s, converter, converter_inst) : 0;
+        if (returned != 0 && is_reference(s, returned) && (canonical(s, canonical_type(s, returned).a) & ~kQualMask) == target) {
+            Val object = with_address(e, expr(e, arg));
+            if (e->why != nullptr) return Str{};
+            Val made = call_given(e, 0, converter, converter_inst, returned, &object, 1, Str{});
+            if (e->why != nullptr) return Str{};
+            return made.text;
+        }
+    }
     const RecordLayout* layout = plain_layout(s, target);
     if (layout == nullptr) {
         fail(e, "an object of a class that is not plain");
@@ -7371,14 +7390,23 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
     if (!is_virtual && closure == nullptr) {
         // A function only this module can define is generated only if it is called: now it is.
         u32 definition = definition_of(s, callee, callee_inst);
-        const Decl& dd = p->decls.data[definition];
         bool comdat = false;
-        // (Or one "= default" gives a body: see defaulted_special.)
-        bool has_body = (dd.init != 0 && p->nodes.data[dd.init].kind == NodeKind::Body) || defaulted_special(s, definition) != 0;
-        if (has_body && on_demand(s, definition, callee_inst, &comdat)) {
+        // (Or one "= default" gives a body: see defaulted_special. Or one "= default" outside
+        // its class, "List::List() = default;" of a class in an unnamed namespace.)
+        u32 definition_inst = callee_inst;
+        // (Or a friend defined in an instance of a class template explicitly instantiated here,
+        // "friend R GetMember(Tag) { ... }" for "friend R GetMember(FTag);".)
+        if (!has_body(s, definition) && callee_inst == 0) {
+            u32 friend_inst = 0;
+            if (u32 friend_fn = sema_friend_definition(s, definition, &friend_inst)) {
+                definition = friend_fn;
+                definition_inst = friend_inst;
+            }
+        }
+        if (has_body(s, definition) && on_demand(s, definition, definition_inst, &comdat)) {
             bool added = false;
-            e->m->is_wanted.find_or_add((u64{callee_inst} << 32) | definition, 1, &added);
-            if (added) e->m->wanted.push(Entity{definition, callee_inst});
+            e->m->is_wanted.find_or_add((u64{definition_inst} << 32) | definition, 1, &added);
+            if (added) e->m->wanted.push(Entity{definition, definition_inst});
         }
     }
     Val v = {};
@@ -9013,6 +9041,33 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
         nothing.scalar = Scalar{kVoid, 0, false};
         return nothing;
     }
+    if ((str_eq(name, str_lit("_mm_getcsr")) && argc == 0) || (str_eq(name, str_lit("_mm_setcsr")) && argc == 1)) {
+        // The SSE control and status register, through a slot of four bytes: stmxcsr writes
+        // it there, ldmxcsr reads it from there (clang's lowering).
+        bool get = argc == 0;
+        Str value = {};
+        if (!get) {
+            value = to_scalar(e, rvalue(e, args[0]), Scalar{kInt, 32, false, 0, false}, false);
+            if (e->why != nullptr) return Val{};
+        }
+        Str slot = temp_slot(e, 4, 4);
+        if (e->why != nullptr) return Val{};
+        ensure_block(e);
+        if (get) {
+            putf(e->out, "  call void @llvm.x86.sse.stmxcsr(ptr %.*s)\n", S(slot));
+            Val made = {};
+            made.scalar = Scalar{kInt, 32, false, 0, false};
+            made.text = temp_name(e);
+            putf(e->out, "  %.*s = load i32, ptr %.*s, align 4\n", S(made.text), S(slot));
+            return convert(e, made, type, false);
+        }
+        putf(e->out, "  store i32 %.*s, ptr %.*s, align 4\n", S(value), S(slot));
+        putf(e->out, "  call void @llvm.x86.sse.ldmxcsr(ptr %.*s)\n", S(slot));
+        Val nothing = {};
+        nothing.type = type_builtin(s, Builtin::Void);
+        nothing.scalar = Scalar{kVoid, 0, false};
+        return nothing;
+    }
     if (str_eq(name, str_lit("_xgetbv")) && argc == 1) {
         // An extended control register, "_xgetbv(0)": edx:eax.
         Scalar word = {kInt, 32, false, 0, false};
@@ -9973,7 +10028,7 @@ Val call_expr(Emit* e, u32 node) {
                                                    "_BitScanReverse64", "_umul128", "_mul128", "__umulh", "__mulh",
                                                    "_exception_info", "_exception_code", "__rdtsc", "__cpuid", "__cpuidex",
                                                    "_xgetbv", "__readgsqword", "__readgsdword", "__readgsword", "__readgsbyte",
-                                                   "__shiftright128", "__shiftleft128"};
+                                                   "__shiftright128", "__shiftleft128", "_mm_getcsr", "_mm_setcsr", "_mm_prefetch"};
             bool is_declared = false;
             for (const char* one : declared) is_declared = is_declared || str_eq(text, str_from_cstr(one));
             if ((text.len > 12 && std::memcmp(text.data, "_Interlocked", 12) == 0) || (text.len > 19 && std::memcmp(text.data, "__iso_volatile_", 15) == 0) ||
@@ -14403,18 +14458,27 @@ void range_for_statement(Emit* e, u32 node) {
             return home_scope(s->p, fn).kind == ScopeKind::Class && is_static_member(s, member_declaration(s, fn, fn_inst)) ? 0 : 1;
         };
         // (One that returns a reference, "It& begin()", gives an object the slot's is copied from.)
-        auto copied = [&](Val made, Str slot, QualType type) {
+        // (Moved from where it returns one by "&&", "FEntityIterator&& begin()".)
+        auto copied = [&](Val made, Str slot, QualType type, u32 fn, u32 fn_inst) {
             if (pointers || !made.is_lvalue || str_eq(made.text, slot) || e->why != nullptr) return;
+            QualType returns = decl_type(s, fn, fn_inst);
+            bool moved = returns != 0 && !is_unresolved(s, returns) && canonical_type(s, returns).kind == TypeKind::Function &&
+                         canonical_type(s, canonical_type(s, returns).a).kind == TypeKind::RValueRef;
             Expr from = {};
             from.type = type;
-            from.category = kLvalue;
+            from.category = moved ? kXvalue : kLvalue;
             OverloadResult r = resolve_constructor(s, canonical(s, type) & ~kQualMask, &from, 1, true, false);
+            if (r.kind == Overload::Chosen && r.decl != 0 && r.implicit == kImplicitNone) {
+                // (One declared "= default" is the class's own copy or move.)
+                const DeclSyntax* rx = syntax_or_null(s, r.decl);
+                if (rx != nullptr && (rx->extra & kSyntaxDefaulted)) r.implicit = moved ? kImplicitMove : kImplicitCopy;
+            }
             if (r.kind == Overload::Chosen && r.decl != 0 && r.implicit == kImplicitNone) {
                 e->call_given = &made;
                 e->call_given_count = 1;
                 emit_call(e, node, r.decl, r.inst, 0, false, nullptr, 0, false, slot);
-            } else if (r.kind == Overload::Chosen && r.implicit == kImplicitCopy) {
-                call_special(e, canonical(s, type) & ~kQualMask, kSpecialCopy, slot, made.text, false);
+            } else if (r.kind == Overload::Chosen && (r.implicit == kImplicitCopy || r.implicit == kImplicitMove)) {
+                call_special(e, canonical(s, type) & ~kQualMask, r.implicit == kImplicitMove ? kSpecialMove : kSpecialCopy, slot, made.text, false);
             } else {
                 fail(e, "a range-based for's begin or end that returns a reference to an object not copied");
             }
@@ -14422,12 +14486,12 @@ void range_for_statement(Emit* e, u32 node) {
         Val first = call_given(e, node, rf.begin_fn, rf.begin_inst, rf.iterator, &over, given(rf.begin_fn, rf.begin_inst), pointers ? Str{} : it.text);
         if (e->why != nullptr) return;
         if (pointers) store(e, first.is_lvalue ? load(e, first) : first, it.text);
-        copied(first, it.text, rf.iterator);
+        copied(first, it.text, rf.iterator, rf.begin_fn, rf.begin_inst);
         if (e->why != nullptr) return;
         Val last = call_given(e, node, rf.end_fn, rf.end_inst, rf.sentinel, &over, given(rf.end_fn, rf.end_inst), pointers ? Str{} : end.text);
         if (e->why != nullptr) return;
         if (pointers) store(e, last.is_lvalue ? load(e, last) : last, end.text);
-        copied(last, end.text, rf.sentinel);
+        copied(last, end.text, rf.sentinel, rf.end_fn, rf.end_inst);
         if (!pointers) {
             push_clean(e, it.text, rf.iterator);
             push_clean(e, end.text, rf.sentinel);
@@ -15866,6 +15930,10 @@ static const char* plain_linkage_of(Sema* s, u32 decl, u32 inst, bool is_functio
         // A function template's instance the program specializes itself, or a member of a
         // class template's instance that it defines for that instance, is a function like
         // any other: this object file's, unless it is inline.
+        // (Exported where its declaration in the class says so, "DYNAMICMESH_API virtual void
+        // OnRemoveIsolatedTriangle(int);", for "template <> void
+        // TMeshSimplification<FAttrBasedQuadricErrorV2d>::OnRemoveIsolatedTriangle(int) {}".)
+        if (!(d.flags & kDeclSpecialization) && sema_declspec(s, member_declaration(s, decl, inst), str_lit("dllexport"))) return "dso_local dllexport ";
         return "dso_local ";
     }
     // (So is a static data member of a class template's explicit specialization defined
@@ -18541,6 +18609,21 @@ static void emit_variable_here(Module* m, u32 var) {
     if ((d.flags & (kDeclTemplated | kDeclSpecialization | kDeclLocal | kDeclHidden)) || decl_is_dependent(s, var)) return;
     QualType type = decl_type(s, var, 0);
     if (type == 0 || is_unresolved(s, type)) return;
+    if (canonical_type(s, type).kind == TypeKind::Array && (canonical_type(s, type).flags & kTypeIncomplete) && p->scopes.data[d.scope].kind == ScopeKind::Class &&
+        d.parent != p->scopes.data[d.scope].owner) {
+        // A static member array defined outside its class with no bound, "uint8
+        // FShiftBucketParameters::ShiftTagBuckets[] = {};": the bound its declaration in the
+        // class gives.
+        const u32* latest = p->names.find((u64{d.scope} << 32) | d.name);
+        for (u32 x = latest != nullptr ? *latest : 0; x != 0; x = p->decls.data[x].prev_named) {
+            if (x == var || p->decls.data[x].kind != DeclKind::Var || p->decls.data[x].scope != d.scope) continue;
+            QualType declared = decl_type(s, x, 0);
+            if (declared != 0 && !is_unresolved(s, declared) && canonical_type(s, declared).kind == TypeKind::Array && !(canonical_type(s, declared).flags & kTypeIncomplete)) {
+                type = declared;
+                break;
+            }
+        }
+    }
     if (canonical_type(s, type).kind == TypeKind::Array && !(canonical_type(s, type).flags & kTypeIncomplete)) {
         emit_array_variable(m, var, type);
         return;
@@ -18717,6 +18800,21 @@ static Str image_address(Emit* e, u32 node, QualType pointer) {
         return v.text;
     }
     Str named = address_constant(e->m, node, pointer);
+    if (named.len != 0) {
+        // (The address of a static member declared inline in its class, "{&QuantizeSerializerConfig,
+        // ...}": defined here with the first that names it, as where a function names it.)
+        u32 operand = inner;
+        if (operand != 0 && p->nodes.data[operand].kind == NodeKind::Unary && p->nodes.data[operand].op == static_cast<u16>(Tok::Amp)) operand = p->nodes.data[operand].first;
+        for (u32 steps = 0; steps < 8 && operand != 0 && p->nodes.data[operand].kind == NodeKind::Paren; ++steps) operand = p->nodes.data[operand].first;
+        u32 target = operand != 0 && p->nodes.data[operand].kind == NodeKind::Name ? p->nodes.data[operand].ref : 0;
+        const Decl* td = target != 0 ? &p->decls.data[target] : nullptr;
+        if (td != nullptr && td->kind == DeclKind::Var && !(td->flags & kDeclTemplated) && p->scopes.data[td->scope].kind == ScopeKind::Class &&
+            td->parent == p->scopes.data[td->scope].owner && !(p->decls.data[td->parent].flags & (kDeclTemplated | kDeclSpecialization)) &&
+            !decl_is_dependent(s, td->parent) && (has_specifier(s, target, Kw::inline_) || has_specifier(s, target, Kw::constexpr_))) {
+            QualType of = decl_type(s, target, 0);
+            if (of == 0 || is_unresolved(s, of) || !made_at_start(e->m, target, 0, of)) return Str{};
+        }
+    }
     if (named.len == 0 && inner != 0 && p->nodes.data[inner].kind == NodeKind::Name) {
         // An array of a namespace or a static member, named where a pointer is wanted.
         u32 target = p->nodes.data[inner].ref;
@@ -21487,6 +21585,27 @@ static void emit_explicit_instantiations(Module* m, IrStats* stats) {
             if (!sema_mangle(s, fn, made, m->scratch)) continue;
             Str name = Str{reinterpret_cast<const char*>(m->scratch->base) + name_at, arena_pos(m->scratch) - name_at};
             bool exported = sema_declspec(s, fn, str_lit("dllexport")) || class_is_exported(s, here.decl);
+            // (Or the "extern template" before it says so: "extern template ENGINE_API bool
+            // FTraceFilter::IsObjectTraceable<true>(const UObject*);" in the header, "template
+            // bool FTraceFilter::IsObjectTraceable<true>(const UObject*);" in the .cpp.)
+            for (u32 y = 1; y < p->decls.count && !exported; ++y) {
+                const Decl& yd = p->decls.data[y];
+                if (y == here.decl || yd.kind != DeclKind::Function || !(yd.reserved & kFunctionInstantiation) || yd.name != p->decls.data[here.decl].name) continue;
+                if (!sema_declspec(s, y, str_lit("dllexport")) && !class_is_exported(s, y)) continue;
+                u32 other_made = 0;
+                u32 other = specialized_template(s, y, &other_made);
+                if (other == 0) {
+                    u32 owner = specialized_member_inst(s, y);
+                    other = owner != 0 ? specialized_member_template(s, y, owner, &other_made) : 0;
+                }
+                // (Each names its instance afresh: the same one if it is named the same.)
+                if (other != fn || other_made == 0) continue;
+                u64 other_at = arena_pos(m->scratch);
+                if (sema_mangle(s, other, other_made, m->scratch)) {
+                    Str other_name = Str{reinterpret_cast<const char*>(m->scratch->base) + other_at, arena_pos(m->scratch) - other_at};
+                    exported = str_eq(other_name, name);
+                }
+            }
             m->instantiated_names.put(hash_str(name), exported ? 2 : 1);
             bool added = false;
             m->is_wanted.find_or_add((u64{made} << 32) | definition, 1, &added);

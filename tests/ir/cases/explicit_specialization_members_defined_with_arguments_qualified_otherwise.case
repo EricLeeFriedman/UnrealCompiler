@@ -1,0 +1,33 @@
+struct FText { int x; };
+template <typename T> struct TArray { T* p; };
+using FMetasoundDataTypeId = void const* const;
+namespace Metasound {
+template <typename T> struct TDataReferenceTypeInfo;
+template <typename T> struct TVariable { T v; };
+}
+#define CORE(DataType, ModuleApi) \
+	template<> struct ::Metasound::TDataReferenceTypeInfo<DataType> { \
+		static ModuleApi const wchar_t* TypeName; \
+		static ModuleApi const FText& GetTypeDisplayText(); \
+		static ModuleApi ::FMetasoundDataTypeId GetTypeId(); \
+		private: static DataType* TypePtr; };
+namespace Metasound {
+struct FAudioBuffer {};
+CORE(FAudioBuffer, __declspec(dllexport))
+CORE(::Metasound::TVariable<FAudioBuffer>, __declspec(dllexport))
+CORE(TArray<FAudioBuffer>, __declspec(dllexport))
+}
+#define DEF(DataType, DataTypeName) \
+	DataType* ::Metasound::TDataReferenceTypeInfo<DataType>::TypePtr = nullptr; \
+	const wchar_t* ::Metasound::TDataReferenceTypeInfo<DataType>::TypeName = DataTypeName; \
+	const FText& ::Metasound::TDataReferenceTypeInfo<DataType>::GetTypeDisplayText() { static const FText DisplayText = {3}; return DisplayText; } \
+	void const * const ::Metasound::TDataReferenceTypeInfo<DataType>::GetTypeId() { return static_cast<void const * const>(&::Metasound::TDataReferenceTypeInfo<DataType>::TypePtr); }
+DEF(Metasound::FAudioBuffer, L"Audio");
+DEF(::Metasound::TVariable<Metasound::FAudioBuffer>, L"Audio:Variable");
+DEF(TArray<Metasound::FAudioBuffer>, L"Audio:Array");
+int run() {
+    using namespace Metasound;
+    if (TDataReferenceTypeInfo<FAudioBuffer>::TypeName[0] != L'A' || TDataReferenceTypeInfo<TArray<FAudioBuffer>>::TypeName[6] != L'A') return 1;
+    if (TDataReferenceTypeInfo<FAudioBuffer>::GetTypeId() == TDataReferenceTypeInfo<TArray<FAudioBuffer>>::GetTypeId()) return 2;
+    return TDataReferenceTypeInfo<FAudioBuffer>::GetTypeDisplayText().x == 3 ? 0 : 3;
+}

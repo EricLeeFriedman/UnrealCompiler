@@ -1,0 +1,19 @@
+struct UObject;
+struct FMap { const void* Find(const UObject* k) const { return k == nullptr ? nullptr : (const void*)1; } };
+FMap GMap;
+class FTraceFilter {
+public:
+    template<bool bForceThreadSafe = true>
+    static bool IsObjectTraceable(const UObject* InObject);
+};
+extern template __declspec(dllexport) bool FTraceFilter::IsObjectTraceable<true>(const UObject* InObject);
+extern template __declspec(dllexport) bool FTraceFilter::IsObjectTraceable<false>(const UObject* InObject);
+template<bool bForceThreadSafe>
+bool FTraceFilter::IsObjectTraceable(const UObject* InObject)
+{
+    if constexpr (!bForceThreadSafe) { if (!InObject) return false; }
+    return GMap.Find(InObject) == nullptr;
+}
+template bool FTraceFilter::IsObjectTraceable</*bForceThreadSafe = */ false>(const UObject* InObject);
+template bool FTraceFilter::IsObjectTraceable</*bForceThreadSafe = */ true>(const UObject* InObject);
+int run() { return FTraceFilter::IsObjectTraceable(nullptr) && !FTraceFilter::IsObjectTraceable<false>(nullptr) ? 0 : 1; }

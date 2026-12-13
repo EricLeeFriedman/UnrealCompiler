@@ -3417,6 +3417,37 @@ u32 sema_instantiated_here(Sema* s, u32 inst) {
     return 0;
 }
 
+u32 sema_friend_definition(Sema* s, u32 fn, u32* inst) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[fn];
+    *inst = 0;
+    if (d.kind != DeclKind::Function || d.name == 0 || (d.flags & (kDeclTemplated | kDeclSpecialization))) return 0;
+    if (d.init != 0 && p->nodes.data[d.init].kind == NodeKind::Body) return 0;
+    ScopeKind home = p->scopes.data[d.scope].kind;
+    if (home != ScopeKind::Namespace && !(home == ScopeKind::Class && (d.flags & kDeclFriend))) return 0;
+    sema_instantiated_here(s, ~0u);  // (gathers them)
+    QualType type = 0;
+    for (u32 i = 0; i < s->instantiated_here.count; ++i) {
+        u32 cls_inst = s->instantiated_here.data[i].inst;
+        Why why = Why::None;
+        if (p->decls.data[s->instantiated_here.data[i].decl].kind != DeclKind::Class || !inst_complete(s, cls_inst, &why)) continue;
+        const Inst& in = s->insts.data[cls_inst];
+        if (p->decls.data[in.pattern].kind != DeclKind::Class) continue;
+        for (u32 c = p->decls.data[in.pattern].first_child; c != 0; c = p->decls.data[c].next) {
+            const Decl& cd = p->decls.data[c];
+            if (cd.kind != DeclKind::Function || cd.name != d.name || !(cd.flags & kDeclFriend) || (cd.flags & kDeclTemplated)) continue;
+            if (cd.init == 0 || p->nodes.data[cd.init].kind != NodeKind::Body) continue;
+            if (type == 0) type = decl_type(s, fn, 0);
+            if (type == 0 || is_unresolved(s, type)) return 0;
+            QualType made = decl_type(s, c, cls_inst);
+            if (made == 0 || is_unresolved(s, made) || canonical(s, made) != canonical(s, type)) continue;
+            *inst = cls_inst;
+            return c;
+        }
+    }
+    return 0;
+}
+
 // The explicit specialization ("template <> struct A<int>") that declares an instance, or 0:
 // clang prints such an instance's arguments the way that declaration writes them.
 u32 explicit_specialization_of(Sema* s, u32 inst) {

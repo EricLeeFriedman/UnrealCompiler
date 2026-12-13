@@ -1,0 +1,8 @@
+template <typename R> struct TQ { R r; };
+using FQd = TQ<double>;
+template <typename Q> class TSimp { public: virtual ~TSimp() {} __declspec(dllexport) virtual void OnRemove(int t); int n = 0; };
+template <typename Q> void TSimp<Q>::OnRemove(int t) { n = t; }
+template <> void TSimp<FQd>::OnRemove(int t) { n = t + 1; }
+template class __declspec(dllexport) TSimp<FQd>;
+template class __declspec(dllexport) TSimp<TQ<float>>;
+int run() { TSimp<FQd> s; s.OnRemove(1); return s.n == 2 ? 0 : 1; }

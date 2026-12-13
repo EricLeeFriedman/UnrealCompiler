@@ -1,0 +1,6 @@
+template <typename T, int M = 1> struct TWeak { T* p; };
+struct FNode { int v; };
+template <typename T> struct TSpec { virtual ~TSpec() {} virtual bool Inherit(const T& a, const T& b) const { return true; } };
+template <> struct TSpec<TWeak<FNode>> { virtual ~TSpec() {} virtual bool Inherit(const TWeak<FNode>& a, const TWeak<FNode>& b) const; };
+bool TSpec<TWeak<FNode, 1>>::Inherit(const TWeak<FNode>& a, const TWeak<FNode>& b) const { return false; }
+int run() { TSpec<TWeak<FNode>> s; TWeak<FNode> w{}; return s.Inherit(w, w) ? 1 : 0; }

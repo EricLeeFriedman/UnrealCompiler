@@ -1,0 +1,17 @@
+enum class EB : unsigned char { A, B, Max };
+namespace { struct FP { static unsigned char Buckets[(unsigned char)EB::Max]; static int N[(int)EB::Max]; }; unsigned char FP::Buckets[] = {}; int FP::N[] = {}; }
+inline void defrag() {}
+struct FCfg { int a = 3; };
+struct FBase { };
+struct FSer {
+  inline static const FCfg Q;
+  inline static const FCfg Q10;
+  inline static const FCfg* Cfgs[3] = {&Q, &Q10, nullptr};
+};
+int run() {
+  extern void defrag();
+  defrag();
+  int t = ++FP::Buckets[(unsigned char)EB::B];
+  FP::N[1] = 4;
+  return t == 1 && FP::N[1] == 4 && FSer::Cfgs[1]->a == 3 ? 0 : 1;
+}

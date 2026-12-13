@@ -1,0 +1,8 @@
+template <class It> constexpr void fillb(It f, It l, bool v) noexcept;
+template <class It> constexpr int countb(It f, It l, bool v) noexcept;
+template <class T> struct A { int* p; };
+template <class It> void use(It a, It b) { fillb(a, b, true); }
+template <class It> int use2(It a, It b) { return countb(a, b, true); }
+template <class It> constexpr void fillb(It f, const It l, const bool v) noexcept { if (f.p != l.p) *f.p = v; }
+template <class It> constexpr int countb(It f, const It l, const bool v) noexcept { return f.p != l.p && v; }
+int run() { int x = 0; A<int> a{&x}, b{nullptr}; use(a, b); return x == 1 && use2(a, b) == 1 ? 0 : 1; }

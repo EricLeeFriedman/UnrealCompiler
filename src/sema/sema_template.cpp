@@ -240,6 +240,21 @@ u32 intern_inst(Sema* s, u32 tmpl, u32 parent, const TArg* args, u32 count, u8 f
 
 // ---- binding arguments to parameters --------------------------------------------------------
 
+// Whether pointers to members `a` and `b` are of one class and member type, where the class is
+// named two ways: a partial specialization's own name inside it ("TDeleter<ThisType,
+// &ThisType::Finish>" in TPromise<void, C>) is a record of the specialization's declaration, and
+// the class the argument names is one of the primary template's, of the same instance.
+static bool same_member_pointer(Sema* s, QualType a, QualType b) {
+    if (a == 0 || b == 0 || is_unresolved(s, a) || is_unresolved(s, b)) return false;
+    const Type ta = canonical_type(s, a);
+    const Type tb = canonical_type(s, b);
+    if (ta.kind != TypeKind::MemberPointer || tb.kind != TypeKind::MemberPointer) return false;
+    if ((canonical(s, ta.a) & ~kQualMask) != (canonical(s, tb.a) & ~kQualMask)) return false;
+    const Type ca = canonical_type(s, ta.b);
+    const Type cb = canonical_type(s, tb.b);
+    return ca.kind == TypeKind::Record && cb.kind == TypeKind::Record && ca.d != 0 && ca.d == cb.d;
+}
+
 // A value as a template value parameter of type `param_type` holds it. False if the type is one
 // whose values this stage does not carry (a pointer, a class).
 bool convert_value(Sema* s, QualType param_type, const TArg& in, TArg* out) {
@@ -355,7 +370,7 @@ bool convert_arg(Sema* s, u32 tmpl, u32 parent, u32 param, const TArg* bound, u3
                 return true;
             }
             if (in.reserved == kArgFunction && type != 0 && !is_unresolved(s, type) && canonical_type(s, type).kind == TypeKind::MemberPointer &&
-                (canonical(s, type) & ~kQualMask) != (canonical(s, in.type) & ~kQualMask)) {
+                (canonical(s, type) & ~kQualMask) != (canonical(s, in.type) & ~kQualMask) && !same_member_pointer(s, type, in.type)) {
                 // A member function of another type than the parameter's pointer to a member.
                 *why = Why::Substitution;
                 return false;

@@ -3,13 +3,13 @@ target triple = "x86_64-pc-windows-msvc"
 
 define internal i32 @"lambda.0"(ptr %closure, i32 %a0) {
 L0:
-  %v26 = alloca ptr, align 8
   %v25 = alloca ptr, align 8
+  %v26 = alloca ptr, align 8
   %v27 = alloca i32, align 4
   %c0 = getelementptr inbounds i8, ptr %closure, i64 0
-  store ptr %c0, ptr %v26, align 8
+  store ptr %c0, ptr %v25, align 8
   %c1 = getelementptr inbounds i8, ptr %closure, i64 8
-  store ptr %c1, ptr %v25, align 8
+  store ptr %c1, ptr %v26, align 8
   store i32 %a0, ptr %v27, align 4
   %t0 = load ptr, ptr %v26, align 8
   %t1 = load i32, ptr %t0, align 4
@@ -30,11 +30,11 @@ L0:
   %v24 = alloca [16 x i8], align 8
   store ptr %a0, ptr %v22, align 8
   %t0 = load ptr, ptr %v22, align 8
-  %t1 = call ptr @"??CP@@QEBAPEAUD@@XZ"(ptr %t0)
-  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m0, ptr align 4 %t1, i64 4, i1 false)
-  %t2 = getelementptr inbounds i8, ptr %m0, i64 8
-  %t3 = load ptr, ptr %v22, align 8
-  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %t2, ptr align 8 %t3, i64 8, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m0, ptr align 8 %t0, i64 8, i1 false)
+  %t1 = getelementptr inbounds i8, ptr %m0, i64 8
+  %t2 = load ptr, ptr %v22, align 8
+  %t3 = call ptr @"??CP@@QEBAPEAUD@@XZ"(ptr %t2)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %t1, ptr align 4 %t3, i64 4, i1 false)
   call void @llvm.memcpy.p0.p0.i64(ptr align 8 %v24, ptr align 8 %m0, i64 16, i1 false)
   %t4 = call i32 @"lambda.0"(ptr %v24, i32 1)
   ret i32 %t4

@@ -1360,6 +1360,10 @@ bool parse_lambda(Parser* p) {
                     p->node = init;
                 }
                 if (ok && var != 0) p->decls.data[var].init = p->node;
+                // (Its name is the variable, which the closure holds whether or not the body
+                // names it: "[InternalData = InQueuedWork->InternalData, Deleter = ...]" keeps
+                // a reference count and runs a destructor.)
+                if (var != 0 && p->tentative == 0) p->tok_ref.data[name_tok] = var;
                 p->parent = saved_parent;
                 p->orphans = saved_orphans;
                 if (var != 0 && name != 0 && p->scope != 0) {

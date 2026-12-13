@@ -12,12 +12,12 @@ L0:
 
 define internal i32 @"lambda.3"(ptr %closure) {
 L0:
-  %v28 = alloca ptr, align 8
   %v29 = alloca ptr, align 8
+  %v28 = alloca ptr, align 8
   %c0 = getelementptr inbounds i8, ptr %closure, i64 0
-  store ptr %c0, ptr %v28, align 8
+  store ptr %c0, ptr %v29, align 8
   %c1 = getelementptr inbounds i8, ptr %closure, i64 4
-  store ptr %c1, ptr %v29, align 8
+  store ptr %c1, ptr %v28, align 8
   %t0 = load ptr, ptr %v29, align 8
   %t1 = load i32, ptr %t0, align 4
   %t2 = mul nsw i32 %t1, 10
@@ -38,11 +38,11 @@ L0:
   store ptr %this, ptr %this.addr, align 8
   store i32 %a0, ptr %v28, align 4
   call void @llvm.memset.p0.i64(ptr align 4 %m0, i8 0, i64 4, i1 false)
-  %t0 = load i32, ptr %v28, align 4
-  store i32 %t0, ptr %m1, align 4
+  %t0 = load ptr, ptr %this.addr, align 8
+  call void @"?Weak@W@@QEBA?AU1@XZ"(ptr %t0, ptr sret([4 x i8]) align 4 %m1)
   %t1 = getelementptr inbounds i8, ptr %m1, i64 4
-  %t2 = load ptr, ptr %this.addr, align 8
-  call void @"?Weak@W@@QEBA?AU1@XZ"(ptr %t2, ptr sret([4 x i8]) align 4 %t1)
+  %t2 = load i32, ptr %v28, align 4
+  store i32 %t2, ptr %t1, align 4
   %t3 = call ptr @"??$Text_Lambda@V<lambda_1>@?0???R<lambda_1>@?0??Gen@R@@QEAAHXZ@QEBA?A?<auto>@@H@Z@@Args@@QEAAAEAU0@$$QEAV<lambda_1>@?0???R<lambda_1>@?0??Gen@R@@QEAAHXZ@QEBA?A?<auto>@@H@Z@@Z"(ptr %m0, ptr %m1)
   %t4 = load i32, ptr %t3, align 4
   ret i32 %t4
@@ -50,12 +50,12 @@ L0:
 
 define internal i32 @"lambda.4"(ptr %closure) {
 L0:
-  %v32 = alloca ptr, align 8
   %v33 = alloca ptr, align 8
+  %v32 = alloca ptr, align 8
   %c0 = getelementptr inbounds i8, ptr %closure, i64 0
-  store ptr %c0, ptr %v32, align 8
+  store ptr %c0, ptr %v33, align 8
   %c1 = getelementptr inbounds i8, ptr %closure, i64 4
-  store ptr %c1, ptr %v33, align 8
+  store ptr %c1, ptr %v32, align 8
   %t0 = load ptr, ptr %v33, align 8
   %t1 = load i32, ptr %t0, align 4
   %t2 = mul nsw i32 %t1, 10
@@ -76,11 +76,11 @@ L0:
   store ptr %r0, ptr %v30, align 8
   store i32 %a0, ptr %v32, align 4
   call void @llvm.memset.p0.i64(ptr align 4 %m0, i8 0, i64 4, i1 false)
-  %t0 = load i32, ptr %v32, align 4
-  store i32 %t0, ptr %m1, align 4
+  %t0 = load ptr, ptr %v30, align 8
+  call void @"?Weak@W@@QEBA?AU1@XZ"(ptr %t0, ptr sret([4 x i8]) align 4 %m1)
   %t1 = getelementptr inbounds i8, ptr %m1, i64 4
-  %t2 = load ptr, ptr %v30, align 8
-  call void @"?Weak@W@@QEBA?AU1@XZ"(ptr %t2, ptr sret([4 x i8]) align 4 %t1)
+  %t2 = load i32, ptr %v32, align 4
+  store i32 %t2, ptr %t1, align 4
   %t3 = call ptr @"??$Text_Lambda@V<lambda_1>@?0???R<lambda_2>@?0??Gen@R@@QEAAHXZ@QEBA?A?<auto>@@H@Z@@Args@@QEAAAEAU0@$$QEAV<lambda_1>@?0???R<lambda_2>@?0??Gen@R@@QEAAHXZ@QEBA?A?<auto>@@H@Z@@Z"(ptr %m0, ptr %m1)
   %t4 = load i32, ptr %t3, align 4
   ret i32 %t4

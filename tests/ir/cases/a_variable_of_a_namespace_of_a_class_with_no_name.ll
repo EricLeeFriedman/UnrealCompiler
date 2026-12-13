@@ -10,13 +10,7 @@ L0:
 
 @"?GCache@@3U<unnamed-type-GCache>@@A" = internal global [8 x i8] zeroinitializer, align 4
 
-define internal void @"global.init.1"() {
-L0:
-  store i32 4, ptr @"?Inner@N@@3U<unnamed-type-Inner>@1@A", align 4
-  ret void
-}
-
-@"?Inner@N@@3U<unnamed-type-Inner>@1@A" = internal global [4 x i8] zeroinitializer, align 4
+@"?Inner@N@@3U<unnamed-type-Inner>@1@A" = internal global [4 x i8] c"\04\00\00\00", align 4
 
 define dso_local i32 @"?run@@YAHXZ"() {
 L0:
@@ -86,7 +80,7 @@ L1:
 
 $"??1L@@QEAA@XZ" = comdat any
 
-@llvm.global_ctors = appending global [2 x { i32, ptr, ptr }] [{ i32, ptr, ptr } { i32 65535, ptr @"global.init.0", ptr null }, { i32, ptr, ptr } { i32 65535, ptr @"global.init.1", ptr null }]
+@llvm.global_ctors = appending global [1 x { i32, ptr, ptr }] [{ i32, ptr, ptr } { i32 65535, ptr @"global.init.0", ptr null }]
 
 declare dso_local i32 @atexit(ptr)
 

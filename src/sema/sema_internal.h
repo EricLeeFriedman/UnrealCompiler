@@ -259,6 +259,18 @@ const Value* constant_object_slots(const Sema* s, u32 object, u32* length);
 // The bytes of variable `decl` (of class type `type`, `size` bytes), where constant evaluation
 // makes the object its initializer does: by a constexpr constructor, say. False if it does not.
 bool constant_variable_bytes(Sema* s, u32 decl, u32 inst, QualType type, u8* out, u64 size);
+// A pointer in such an object into a string literal's characters: where in the object it is,
+// the characters (`unit` bytes each, with the zero that ends them) and the element it points at.
+struct ConstString {
+    u64 at;
+    u64 element;
+    u32 unit;
+    Str bytes;
+};
+UC_ASSERT_PLAIN_DATA(ConstString);
+// The same, with pointers into string literals too: up to `cap` of them in `strings`, their
+// characters copied into `keep`, and *count how many.
+bool constant_variable_image(Sema* s, u32 decl, u32 inst, QualType type, u8* out, u64 size, Arena* keep, ConstString* strings, u32 cap, u32* count);
 // The value of a constant expression. False with *why if it cannot be evaluated: Dependent if
 // that is because a template parameter has no argument.
 bool eval_node(Sema* s, u32 node, Env env, Value* out, Why* why);

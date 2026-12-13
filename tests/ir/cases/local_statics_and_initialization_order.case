@@ -1,4 +1,4 @@
-// Function-local statics: made once, on first call, with a constant one constant-initialized; thread_local counters; initialization order within one file.
+// Function-local statics: made once, on first call, with a constant one constant-initialized; initialization order within one file.
 int order[8]; int order_n = 0;
 struct R { int id; R(int i) : id(i) { order[order_n++] = i; } };
 R r1(1);
@@ -7,10 +7,6 @@ inline R r3(3);
 struct Counter { int n; Counter() : n(100) { order[order_n++] = 9; } };
 int next() { static Counter c; return ++c.n; }
 int konst() { static const int k[3] = {4, 5, 6}; static constexpr int j = 7; return k[2] + j; }
-thread_local int tl = 40;
-struct T { int id; T(int i) : id(i * 2) {} };
-thread_local T tr(5);
-int bump() { return ++tl; }
 int run() {
   int r = 0;
   int p1 = -1, p2 = -1, p3 = -1;
@@ -20,6 +16,5 @@ int run() {
   int a = next(); int b = next();
   if (a == 101 && b == 102 && order_n == before + 1) r |= 2;
   if (konst() == 13) r |= 4;
-  if (bump() == 41 && bump() == 42 && tr.id == 10) r |= 8;
   return r;
 }

@@ -15055,7 +15055,8 @@ void init_members(Emit* e, u32 body, const RecordLayout* layout, u64 base, u32* 
     auto list_of = [&](u32 mi) -> u32 {
         if (mi == 0) return 0;
         u32 first = p->nodes.data[mi].first;
-        return first != 0 && p->nodes.data[first].kind == NodeKind::InitList && p->nodes.data[first].next == 0 ? first : mi;
+        // ("m{a, b}" is the list; "m({a, b})" is one argument, a list, given to m's constructor.)
+        return first != 0 && p->nodes.data[first].kind == NodeKind::InitList && p->nodes.data[first].next == 0 && !tok_is(s, p->nodes.data[first].tok - 1, Tok::LParen) ? first : mi;
     };
     for (u32 i = 0; i < layout->field_count && e->why == nullptr; ++i) {
         u32 field = s->field_decls.data[layout->first_field + i];
@@ -15237,7 +15238,8 @@ void member_initializers(Emit* e, u32 fn) {
     auto list_of = [&](u32 mi) -> u32 {
         if (mi == 0) return 0;
         u32 first = p->nodes.data[mi].first;
-        return first != 0 && p->nodes.data[first].kind == NodeKind::InitList && p->nodes.data[first].next == 0 ? first : mi;
+        // ("m{a, b}" is the list; "m({a, b})" is one argument, a list, given to m's constructor.)
+        return first != 0 && p->nodes.data[first].kind == NodeKind::InitList && p->nodes.data[first].next == 0 && !tok_is(s, p->nodes.data[first].tok - 1, Tok::LParen) ? first : mi;
     };
     // A constructor that hands the whole object to another of the class's constructors,
     // ": T(args)": that one is called, and makes everything.

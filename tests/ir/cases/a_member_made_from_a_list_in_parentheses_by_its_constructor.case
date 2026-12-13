@@ -1,0 +1,17 @@
+template <typename C> struct Vector4 {
+  C X, Y, Z, W;
+  Vector4(C x, C y, C z, C w) : X(x), Y(y), Z(z), W(w) {}
+};
+struct Writer { virtual int Write() const { return 0; } };
+template <typename Base> struct Json : Base, Writer { Json(const Base& other) : Base(other) {} };
+struct JsonVector4 : Json<Vector4<float>> { using Json::Json; };
+struct LightMap {
+  int Index;
+  JsonVector4 Bias;
+  Vector4<int> Plain;
+  LightMap(int i) : Index(i), Bias({ 1, 2, 0, 0 }), Plain{ 5, 6, 7, 8 } {}
+};
+int run() {
+  LightMap m(3);
+  return (int)m.Bias.Y + m.Plain.W * 10 + m.Index * 1000;
+}

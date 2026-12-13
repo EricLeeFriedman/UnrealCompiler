@@ -1,0 +1,32 @@
+template <class T> struct Padded { T Value; };
+template <class T> struct Storage {
+  Storage() = default;
+  constexpr Storage(const T& v) noexcept : Store{v} {}
+  Padded<T> Store;
+};
+template <class T> struct Integral : Storage<T> {
+  using Base = Storage<T>;
+  using Base::Base;
+  T twice() const { return this->Store.Value * 2; }
+};
+template <class T> struct Facade : Integral<T> {
+  using Base = Integral<T>;
+  using Base::Base;
+};
+template <class T> struct Atomic : Facade<T> {
+  using Base = Facade<T>;
+  constexpr Atomic(T v) noexcept : Base(v) {}
+  T load() const { return this->Store.Value; }
+};
+struct Flags { static Atomic<bool> Enabled; };
+
+int ReadEarly();
+int Early = ReadEarly();  // made when the program starts, before the constants below if they were not constant
+
+Atomic<bool> Flags::Enabled = true;
+Atomic<int> Count(5);
+const Atomic<long long> Big(1ll << 40);
+
+int ReadEarly() { return (Flags::Enabled.load() ? 1 : 0) + Count.load() * 10 + (Big.load() == (1ll << 40) ? 100 : 0); }
+
+int run() { return Early * 10 + Count.twice(); }

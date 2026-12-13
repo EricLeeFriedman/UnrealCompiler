@@ -5075,6 +5075,13 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
             Why why = Why::None;
             Scalar sc = scalar_of(s, declared);
             if (sc.kind != kNone && eval_node(s, node, e->typer.env, &value, &why) && value.object == 0) return constant(e, typed.type, value.bits);
+            // (A static member named through an object the evaluator does not follow, "Shader->ThreadGroupSizeX"
+            // by an operator->: the member's own value. The object is still computed, by the caller.)
+            value = Value{};
+            if (sc.kind != kNone && (sc.kind == kInt || sc.kind == kBool) && p->nodes.data[node].kind == NodeKind::Member && !decl_is_dependent(s, decl) &&
+                decl_value(s, decl, 0, &value, &why) && value.object == 0) {
+                return constant(e, typed.type, value.bits);
+            }
             // A value semantic analysis does not work out (a vector or an object, as the
             // constants of Unreal's math are): what a constexpr variable's initializer
             // computes is computed here, typed where the variable is declared. LLVM folds it.

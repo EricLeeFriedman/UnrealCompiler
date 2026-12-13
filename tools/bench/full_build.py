@@ -247,6 +247,42 @@ def frontend_pass(actions: List[Dict[str, Any]], fronts: set) -> List[Dict[str, 
     return [dict(a, PrerequisiteActions=[p for p in a.get("PrerequisiteActions", []) if p in needed]) for a in actions if a["Id"] in keep]
 
 
+def stop_slow_frontends(process: subprocess.Popen, limit: int) -> List[str]:
+    """Waits for the frontend pass, ending any sema_dump that has run longer than `limit` seconds
+    (ucc-build has no time limit of its own): its compile goes back to clang-cl. The job lists of
+    those ended."""
+    killed: List[str] = []
+    query = ("Get-CimInstance Win32_Process -Filter \"name='sema_dump.exe'\" | ForEach-Object { "
+             "'{0} {1} {2}' -f $_.ProcessId, [int]((Get-Date) - $_.CreationDate).TotalSeconds, $_.CommandLine }")
+    while process.poll() is None:
+        time.sleep(30)
+        if limit <= 0:
+            continue
+        listed = subprocess.run(["powershell", "-NoProfile", "-Command", query], capture_output=True, text=True, errors="replace").stdout
+        for line in listed.splitlines():
+            parts = line.split(" ", 2)
+            if len(parts) == 3 and parts[1].isdigit() and int(parts[1]) > limit:
+                subprocess.run(["taskkill", "/F", "/PID", parts[0]], capture_output=True)
+                killed.append(parts[2].split("--jobs", 1)[-1].split()[0] if "--jobs" in parts[2] else parts[2])
+    return killed
+
+
+LLVM_REJECTED = "full_build: LLVM rejected our module; clang-cl compiles"
+
+
+def backend_or_clang_cl(back: Dict[str, Any], original: Dict[str, Any]) -> Dict[str, Any]:
+    """The LLVM action, and where it fails, the compile as UBT wrote it (with its prerequisites,
+    a PCH), through cmd.exe. The log names each file that went back so."""
+    def quoted(path: str) -> str:
+        return f'"{path}"'
+    chain = (f"{quoted(back['CommandPath'])} {back['CommandArguments']} || (echo {LLVM_REJECTED} {ntpath.basename(back['ProducedItems'][0])}"
+             f" & {quoted(original['CommandPath'])} {original['CommandArguments']})")
+    out = dict(back)
+    out.update({"CommandPath": r"C:\Windows\System32\cmd.exe", "CommandArguments": f'/C "{chain}"',
+                "PrerequisiteActions": sorted(set(back.get("PrerequisiteActions", [])) | set(original.get("PrerequisiteActions", [])))})
+    return out
+
+
 def cmd_build(args) -> int:
     work = Path(args.work)
     plan_path = work / "plan.json"
@@ -265,7 +301,10 @@ def cmd_build(args) -> int:
         (work / "plan-frontend.json").write_text(json.dumps(front_plan), encoding="utf-8")
         front_report = work / "frontend-report.json"
         front_started = time.time()
-        subprocess.run([args.ucc_build, "run", "--jobs", str(args.jobs), "--report", str(front_report), str(work / "plan-frontend.json")])
+        front = subprocess.Popen([args.ucc_build, "run", "--jobs", str(args.jobs), "--report", str(front_report), str(work / "plan-frontend.json")])
+        killed = stop_slow_frontends(front, args.frontend_timeout)
+        if killed:
+            print(f"stopped {len(killed)} frontend runs over {args.frontend_timeout} s: {killed}")
         front_wall = round(time.time() - front_started, 1)
         # A frontend that exited with errors may still have written a module, without the
         # functions it could not read: that compile goes back to clang-cl too.
@@ -285,6 +324,9 @@ def cmd_build(args) -> int:
                 swapped += 1
             else:
                 backends[o["backend"]] = {"object": o["object"], "ll": str(ll)}
+                if not args.incremental:
+                    # A module LLVM rejects goes to clang-cl too, when LLVM says so.
+                    plan["Actions"][by_id[o["backend"]]] = backend_or_clang_cl(plan["Actions"][by_id[o["backend"]]], originals[str(o["backend"])])
         # Shared inline functions, here rather than as actions, among the modules that stay ours
         # (one that went back to clang-cl can't own a function), and before --incremental reads them.
         shares = {g["action"] for g in summary.get("share", [])}
@@ -312,13 +354,15 @@ def cmd_build(args) -> int:
     r = subprocess.run([args.ucc_build, "run", "--jobs", str(args.jobs), "--report", str(report), str(plan_path)],
                        capture_output=True, text=True, errors="replace")
     (work / "build.log").write_text(r.stdout + r.stderr, encoding="utf-8")
-    failed = [line for line in (r.stdout + r.stderr).splitlines() if "error" in line.lower()]
+    # (Not the progress lines of files named "...Error...".)
+    failed = [line for line in (r.stdout + r.stderr).splitlines() if "error:" in line.lower() or "failed with exit code" in line]
     result = {"exit_code": r.returncode, "wall_s": round(time.time() - started, 1), "first_errors": failed[:50], "fallback": args.fallback,
               "incremental": args.incremental}
     if args.fallback or args.incremental:
         result.update({"frontend_pass_wall_s": front_wall, "frontend_failed": len(front_failed)})
     if args.fallback:
-        result["back_to_clang_cl"] = swapped
+        rejected = [line.split(LLVM_REJECTED, 1)[1].strip() for line in (r.stdout + r.stderr).splitlines() if LLVM_REJECTED in line]
+        result.update({"back_to_clang_cl": swapped, "llvm_rejected": rejected})
     if args.incremental:
         built = json.loads(report.read_text(encoding="utf-8")) if report.exists() else None
         result["skipped"] = incremental.finish(prepared, built, work)
@@ -371,6 +415,7 @@ def main() -> int:
     b.add_argument("--ucc-build", default=str(REPO / "build" / "default" / "src" / "exec" / "Release" / "ucc-build.exe"))
     b.add_argument("--jobs", type=int, default=os.cpu_count() or 8)
     b.add_argument("--fallback", action="store_true", help="clang-cl compiles a file where our module is incomplete")
+    b.add_argument("--frontend-timeout", type=int, default=600, help="--fallback: seconds before a frontend run is stopped (0: never)")
     b.add_argument("--incremental", action="store_true",
                    help="skip the LLVM steps and links whose inputs are byte-identical to the last round's (incremental.py)")
     s_ = sub.add_parser("link-step", help="(run by ucc-build in a link's place under --incremental)")
@@ -381,6 +426,7 @@ def main() -> int:
     c.add_argument("--tests", nargs="*", default=["System.Core"])
     c.add_argument("--timeout", type=int, default=1800)
     args = parser.parse_args()
+    args.work = os.path.abspath(args.work)  # (the job files name it to clang-cl, run elsewhere)
     if args.command == "link-step":
         return incremental.link_step(Path(args.work), args.name)
     return {"plan": cmd_plan, "build": cmd_build, "check": cmd_check}[args.command](args)

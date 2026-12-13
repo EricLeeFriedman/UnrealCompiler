@@ -276,6 +276,7 @@ struct Module {
     Array<Str> global_init_keys;   //   and for an inline variable that variable's name, the comdat that keeps it; else empty
     bool uses_guards;              // _Init_thread_header and its kind
     bool uses_atexit;
+    bool uses_tls_guard;           // __tls_guard and __dyn_tls_on_demand_init, which make a thread's thread_local objects late
     bool uses_tlregdtor;           // __tlregdtor, which ends a thread's thread_local objects with it
     Array<Str> thread_init_names;  // the functions that make a thread_local variable of a namespace,
                                    //   run for each thread by __tls_init (".CRT$XDU"), not llvm.global_ctors
@@ -2567,6 +2568,29 @@ u32 defaulted_special(Sema* s, u32 fn) {
 static bool declared_inline(Sema* s, u32 decl);
 bool has_specifier(Sema* s, u32 decl, Kw kw);
 
+// Whether an object of `type` has a member declared mutable, in itself, a member, a base or an
+// element: it is written through a const one ("mutable uint64 PackedName" of a constexpr
+// FLazyName, which Resolve() caches in it), so a const variable of it is not a constant.
+bool has_mutable_member(Sema* s, QualType type, u32 depth) {
+    if (depth > 16 || type == 0 || is_unresolved(s, type)) return false;
+    const Type c = canonical_type(s, type);
+    if (c.kind == TypeKind::Array) return has_mutable_member(s, c.a, depth + 1);
+    if (c.kind != TypeKind::Record) return false;
+    Why why = Why::None;
+    const RecordLayout* layout = layout_of(s, c.a, c.d, &why);
+    if (layout == nullptr) return false;
+    for (u32 i = 0; i < layout->base_count; ++i) {
+        const BasePlace b = s->bases.data[layout->first_base + i];
+        if (has_mutable_member(s, type_record(s, b.decl, b.inst), depth + 1)) return true;
+    }
+    for (u32 i = 0; i < layout->field_count; ++i) {
+        u32 field = s->field_decls.data[layout->first_field + i];
+        if (has_specifier(s, field, Kw::mutable_)) return true;
+        if (has_mutable_member(s, decl_type(s, field, layout->inst), depth + 1)) return true;
+    }
+    return false;
+}
+
 // defaulted_copy_outside of one declared inline, "inline X::X(const X&) = default;" in a
 // header: generated where it is used, linkonce_odr, as the class's own would be.
 // (`fn` may be the declaration in the class: the one outside is found among its redeclarations,
@@ -4214,6 +4238,36 @@ bool function_is_imported(Sema* s, u32 decl) {
 void use_intrinsic(Emit* e, const char* declaration);
 
 // A thread_local variable's address for this thread: LLVM's intrinsic gives it, each time.
+bool constant_value_text(Emit* e, bool is_constant, QualType type, u32 var, u32 inst, u64 size, bool evaluated_only, Str* value_text);
+
+// Whether each thread makes the thread_local variable `var` by code of its own (its
+// initializer is not a constant, or its class has a destructor), as clang decides where it
+// tests __tls_guard before the variable is used.
+bool thread_made_by_code(Emit* e, u32 var) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    QualType type = decl_type(s, var, 0);
+    if (type == 0 || is_unresolved(s, type)) return false;
+    if (needs_destruction(s, type, 0)) return true;
+    u32 def = var;
+    const u32* latest = p->decls.data[var].name != 0 ? p->names.find((u64{p->decls.data[var].scope} << 32) | p->decls.data[var].name) : nullptr;
+    for (u32 x = latest != nullptr ? *latest : 0, steps = 0; x != 0 && steps < 64; x = p->decls.data[x].prev_named, ++steps) {
+        if (p->decls.data[x].kind == DeclKind::Var && p->decls.data[x].init != 0) def = x;
+    }
+    if (p->decls.data[def].init == 0 && zero_object(s, type, 0)) return false;
+    u64 size = 0;
+    u32 align = 0;
+    Why why = Why::None;
+    if (!sema_size_align(s, canonical(s, type) & ~kQualMask, &size, &align, &why)) return true;
+    const char* was = e->why;
+    Temp temp = temp_begin(e->scratch);
+    Str text = {};
+    bool constant = constant_value_text(e, false, canonical(s, type) & ~kQualMask, def, 0, size, false, &text);
+    temp_end(temp);
+    e->why = was;
+    return !constant;
+}
+
 Str thread_address(Emit* e, Str name) {
     use_intrinsic(e, "nonnull ptr @llvm.threadlocal.address.p0(ptr nonnull)");
     ensure_block(e);
@@ -4357,7 +4411,7 @@ Str static_local(Emit* e, u32 decl, Str* guard = nullptr, u32* bit = nullptr) {
     if (!ok && !reference && d.init != 0 && (c.kind == TypeKind::Array || c.kind == TypeKind::Record) && !(c.flags & kTypeIncomplete) &&
         sema_size_align(s, type, &size, &align, &why) && !needs_destruction(s, type, 0)) {
         QualType element = c.kind == TypeKind::Array ? canonical(s, c.a) : canonical(s, type);
-        is_constant = ((qt_quals(canonical(s, type)) | qt_quals(element)) & kQualConst) != 0 || has_specifier(s, decl, Kw::constexpr_);
+        is_constant = (((qt_quals(canonical(s, type)) | qt_quals(element)) & kQualConst) != 0 || has_specifier(s, decl, Kw::constexpr_)) && !has_mutable_member(s, type, 0);
         // (Its lambdas typed first, as for a global: the evaluator does not type them, and a
         // constructor chosen without their types is not chosen again, "static
         // FDelayedAutoRegisterHelper Helper(Phase, [] { ... });".)
@@ -5634,6 +5688,24 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
         Str name = mangled(e, decl, 0);
         if (name.len == 0) return fail(e, "a variable with no mangled name yet");
         note_used(e->m, name, decl, 0, false);
+        if (has_specifier(s, decl, Kw::thread_local_) && thread_made_by_code(e, decl)) {
+            // (One each thread makes by code, "thread_local FTlsValuesHolder TlsValuesHolder;":
+            // a thread that was running before this module was loaded has not made this
+            // module's yet, so it makes them now, as clang has it.)
+            ensure_block(e);
+            Str flag = temp_name(e);
+            Str unmade = temp_name(e);
+            u32 make = e->labels++;
+            u32 done = e->labels++;
+            putf(e->out, "  %.*s = load i8, ptr @__tls_guard, align 1\n", S(flag));
+            putf(e->out, "  %.*s = icmp eq i8 %.*s, 0\n", S(unmade), S(flag));
+            branch_if(e, unmade, make, done);
+            begin_block(e, make);
+            put(e->out, str_lit("  call void @__dyn_tls_on_demand_init()\n"));
+            branch(e, done);
+            begin_block(e, done);
+            e->m->uses_tls_guard = true;
+        }
         char* text = static_cast<char*>(arena_push(e->scratch, name.len + 3, 1));
         text[0] = '@';
         text[1] = '"';
@@ -10931,6 +11003,11 @@ bool default_does_nothing(Emit* e, QualType type, u32 depth) {
     const RecordLayout copy = *plain_layout(s, type);
     for (u32 child = p->decls.data[copy.decl].first_child; child != 0; child = p->decls.data[child].next) {
         const Decl& d = p->decls.data[child];
+        // (An unnamed struct or union: its members, "union { int* l; uint64 Bits = 0; };".)
+        if (d.kind == DeclKind::Class && d.reserved == kClassAnonymousMember) {
+            if (!default_does_nothing(e, type_record(s, tag_key(s, child), copy.inst), depth + 1)) return false;
+            continue;
+        }
         if (d.kind != DeclKind::Field) continue;
         if (d.init != 0 || !default_does_nothing(e, decl_type(s, child, copy.inst), depth + 1)) return false;
     }
@@ -10950,7 +11027,22 @@ void default_member(Emit* e, const RecordLayout* layout, u32 i, Str to) {
     u32 field = s->field_decls.data[layout->first_field + i];
     const Decl& fd = p->decls.data[field];
     u64 bits = s->field_offsets.data[layout->first_field + i];
-    if (fd.kind != DeclKind::Field) return;  // an unnamed struct or union: its members have no initializers followed here
+    if (fd.kind == DeclKind::Class && fd.reserved == kClassAnonymousMember) {
+        // An unnamed struct or union: its members, each made as it would be in a class of its
+        // own ("union { FMapHandle Fixed; FAssetDataTagMap* Loose; uint64 Bits = 0; };").
+        QualType inner_type = type_record(s, tag_key(s, field), layout->inst);
+        const RecordLayout* inner = plain_layout(s, inner_type);
+        if (inner != nullptr && default_does_nothing(e, inner_type, 0)) return;
+        if (inner == nullptr) {
+            fail(e, "an unnamed struct or union member whose layout is not known");
+            return;
+        }
+        const RecordLayout copy = *inner;
+        Str at = offset_address(e, to, bits / 8);
+        for (u32 j = 0; j < copy.field_count && e->why == nullptr; ++j) default_member(e, &copy, j, at);
+        return;
+    }
+    if (fd.kind != DeclKind::Field) return;
     QualType field_type = decl_type(s, field, layout->inst);
     if (field_type == 0 || is_unresolved(s, field_type)) {
         fail(e, "a member with no type");
@@ -11010,13 +11102,10 @@ void default_member(Emit* e, const RecordLayout* layout, u32 i, Str to) {
         return;
     }
     if (fd.init == 0 && kind != TypeKind::Record) return;
-    // (A union's members: only one with an initializer of its own is made, and as a number
-    // or a pointer.)
+    // (A union's members: only the one with an initializer of its own is made: a number, a
+    // pointer or an array of them, "int ABC[3] = { InvalidID, InvalidID, InvalidID };".)
     // (An object with one is made by its constructor: "FSchemaView InnerSchema{NoInit};".)
-    if ((layout->flags & kLayoutUnion) && (fd.init == 0 || kind == TypeKind::Array)) {
-        if (fd.init != 0) fail(e, "a union's member of this kind with an initializer");
-        return;
-    }
+    if ((layout->flags & kLayoutUnion) && fd.init == 0) return;
     Str address = offset_address(e, to, bits / 8);
     // The initializer means what it does in the class (in a class template's instance, there:
     // "Index = kNull"), wherever the object is made: typed there, generated here.
@@ -14496,6 +14585,20 @@ void range_for_statement(Emit* e, u32 node) {
         over.is_lvalue = true;
     } else {
         over = expr(e, rf.range);
+        // A temporary the range is, "for (const FString& Filename : GConfig->GetFilenames())",
+        // lasts as long as the loop: "auto&& __range" is bound to it. It is ended with the
+        // iterators, after them, when the statement is left.
+        for (u32 i = e->temp_count; i-- > 0 && e->why == nullptr;) {
+            if (e->temp_flag[i].len != 0 || !str_eq(e->temp_at[i], over.text)) continue;
+            push_clean(e, e->temp_at[i], e->temp_type[i]);
+            for (u32 j = i + 1; j < e->temp_count; ++j) {
+                e->temp_at[j - 1] = e->temp_at[j];
+                e->temp_flag[j - 1] = e->temp_flag[j];
+                e->temp_type[j - 1] = e->temp_type[j];
+            }
+            --e->temp_count;
+            break;
+        }
     }
     if (e->why != nullptr) return;
     if (!over.is_lvalue) {
@@ -18590,7 +18693,7 @@ void emit_array_variable(Module* m, u32 var, QualType type) {
     bool comdat = false;
     const char* linkage = linkage_of(s, var, 0, false, &comdat);
     // (A const one is a constant, as clang has it: in memory that is not written.)
-    const bool is_constant = ((qt_quals(canonical(s, type)) | qt_quals(canonical(s, c.a))) & kQualConst) != 0;
+    const bool is_constant = ((qt_quals(canonical(s, type)) | qt_quals(canonical(s, c.a))) & kQualConst) != 0 && !has_mutable_member(s, type, 0);
     if (comdat) putf(m->out, "$\"%.*s\" = comdat any\n\n", S(name));
     putf(m->out, "@\"%.*s\" = %s%s [%u x %s] ", S(name), linkage, is_constant ? "constant" : "global", c.b, mem_type(sc));
     u32 listed = 0;
@@ -19426,7 +19529,7 @@ static void emit_global_made_here(Module* m, u32 var, QualType type, u32 inst, b
         bool destroyed = needs_destruction(s, held, 0);
         const Type hc = canonical_type(s, held);
         QualType element = hc.kind == TypeKind::Array ? canonical(s, hc.a) : canonical(s, type);
-        bool is_constant = !destroyed && ((qt_quals(canonical(s, type)) | qt_quals(element)) & kQualConst) != 0;
+        bool is_constant = !destroyed && ((qt_quals(canonical(s, type)) | qt_quals(element)) & kQualConst) != 0 && !has_mutable_member(s, held, 0);
         bool comdat = is_inline;
         const char* linkage = is_inline ? shared_linkage : linkage_of(s, var, explicit_member ? inst : 0, false, &comdat);
         if ((!destroyed || object) && constant_definition(e, name, linkage, comdat, is_constant, held, var, inst, size, align, destroyed)) {
@@ -21951,7 +22054,7 @@ static void put_linker_option(Arena* out, u32 index, Str option) {
 // libraries the compile's runtime flags name (`default_libs`), then its pragmas':
 // "#pragma comment(lib, "x")" is /DEFAULTLIB:x.lib, "#pragma comment(linker, "...")" the text,
 // and "#pragma detect_mismatch("n", "v")" /FAILIFMISMATCH:"n=v".
-static void emit_linker_options(Sema* s, Arena* out, Arena* scratch, Slice<Str> default_libs) {
+static void emit_linker_options(Sema* s, Arena* out, Arena* scratch, Slice<Str> default_libs, bool dynamic_tls) {
     const Parser* p = s->p;
     const u32* words = p->keywords->words;
     u32 count = 0;
@@ -21960,6 +22063,10 @@ static void emit_linker_options(Sema* s, Arena* out, Arena* scratch, Slice<Str> 
         put_linker_option(out, count++, default_lib_option(scratch, default_libs.data[i]));
         temp_end(temp);
     }
+    // (A module that makes thread_local variables when each thread starts, by __tls_init in
+    // ".CRT$XDU", has the C runtime's TLS callback that runs that table linked in, as clang has
+    // it: without it no thread's are made, "thread_local FTlsValuesHolder TlsValuesHolder;".)
+    if (dynamic_tls) put_linker_option(out, count++, str_lit("/include:__dyn_tls_init"));
     for (u32 i = 0; i + 1 < p->linker_pragmas.count; i += 2) {
         Temp temp = temp_begin(scratch);
         const PpToken* t = p->pp->out.data + p->linker_pragmas.data[i];
@@ -22524,6 +22631,10 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
     // inline wmemcmp. LLVM takes a "declare" and a "define" of one name as two definitions.)
     if (m->uses_atexit) declare_once(out, m, str_lit("dso_local i32 @atexit(ptr)"));
     if (m->uses_tlregdtor) declare_once(out, m, str_lit("dso_local i32 @__tlregdtor(ptr)"));
+    if (m->uses_tls_guard) {
+        if (!is_used(m, str_lit("__tls_guard"))) put(out, str_lit("@__tls_guard = external dso_local thread_local global i8\n\n"));
+        declare_once(out, m, str_lit("dso_local void @__dyn_tls_on_demand_init()"));
+    }
     for (u32 i = 0; i < m->intrinsics.count; ++i) declare_once(out, m, m->intrinsics.data[i]);
     if (m->uses_delete) declare_once(out, m, str_lit("dso_local void @\"??3@YAXPEAX_K@Z\"(ptr, i64)"));
     if (m->uses_new_aligned) declare_once(out, m, str_lit("dso_local noundef nonnull ptr @\"??2@YAPEAX_KW4align_val_t@std@@@Z\"(i64, i64)"));
@@ -22649,7 +22760,7 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
         putf(out, ", align %u\n\n", align);
     }
     if (m->debug) debug_finish(m, start);
-    emit_linker_options(s, out, scratch, options.default_libs);
+    emit_linker_options(s, out, scratch, options.default_libs, m->thread_init_names.count != 0);
     hash_long_names(out, start);
     if (options.share_index != nullptr) share_index(out, start, scratch, options.share_index);
     temp_end(temp);

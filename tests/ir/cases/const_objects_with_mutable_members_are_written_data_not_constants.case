@@ -1,0 +1,16 @@
+// A const object with a mutable member (FLazyName's "mutable uint64 PackedName", which Resolve()
+// caches in) is written through, so it is writable data, not a constant: in itself, a member, a
+// base or an element.
+struct Lazy {
+    union U { const char* a; const wchar_t* w; mutable unsigned long long packed = 0; };
+    U e;
+    unsigned char t = 0;
+    template <int N> constexpr Lazy(const wchar_t (&l)[N]) : e{.w = l}, t(3) {}
+    int Resolve() const { if (!(e.packed >> 63)) e.packed = (1ull << 63) | 42; return static_cast<int>(e.packed & 0xFF); }
+};
+struct Counter { mutable int hits = 0; int Get() const { return ++hits; } };
+constexpr Lazy X = L"abc";
+const Counter C;
+namespace Tabs { constexpr Lazy Z = L"fghi"; }
+struct Holder { inline static const Lazy W = L"jk"; };
+int run() { X.Resolve(); C.Get(); return X.Resolve() + Tabs::Z.Resolve() * 0 + Holder::W.Resolve() * 0 + C.Get() * 1000 + X.t * 100; }

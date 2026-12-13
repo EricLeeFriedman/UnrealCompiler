@@ -14,6 +14,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import full_build  # noqa: E402
 import incremental  # noqa: E402
+import share_inline  # noqa: E402
 
 
 def action(id_, type_, command, args, produced, prereqs=()):
@@ -114,6 +115,32 @@ class PlanTests(unittest.TestCase):
             listed = (Path(tmp) / "share" / "10.txt").read_text().split()
             self.assertEqual(listed, share["PrerequisiteItems"])
             json.dumps(planned["actions"])
+
+            # With a profile: A is the link's wave. Its LLVM step records what it inlines; then a
+            # second share action writes the profile and declares in B, whose LLVM step waits on it.
+            saved = share_inline.in_wave
+            share_inline.in_wave = lambda module: module.endswith("_A.cpp")
+            try:
+                planned = full_build.plan_actions(actions, Path(tmp), "sema_dump.exe", "clang.exe", write_job=fake_job, share=True, share_profile=True)
+            finally:
+                share_inline.in_wave = saved
+            out = {a["Id"]: a for a in planned["actions"]}
+            group = planned["share"][0]
+            self.assertTrue(group["profile"].endswith("10.profile.json"))
+            self.assertIn("--profile", out[group["action"]]["CommandArguments"])
+            self.assertEqual(group["wave"], ["00000_X_A.cpp"])
+            after = out[group["after_wave"]]
+            self.assertIn("--after-wave", after["CommandArguments"])
+            self.assertEqual(after["PrerequisiteActions"], [group["action"], 1])
+            self.assertEqual(out[1]["CommandPath"], sys.executable)
+            self.assertIn("llvm_step.py", out[1]["CommandArguments"])
+            self.assertIn(" clang.exe ", out[1]["CommandArguments"])
+            self.assertNotIn(group["after_wave"], out[1]["PrerequisiteActions"])
+            self.assertEqual(out[2]["CommandPath"], "clang.exe")
+            self.assertIn(group["after_wave"], out[2]["PrerequisiteActions"])
+            self.assertEqual(out[3]["CommandPath"], "clang.exe")  # (not in the group)
+            self.assertEqual(len({a["Id"] for a in planned["actions"]}), len(planned["actions"]))
+
 
     def test_pch_plans_one_image_per_shared_key(self):
         # Ten compiles share Engine's PCH header (one module's Definitions.h after it differs),

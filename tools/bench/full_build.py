@@ -26,8 +26,17 @@ editor that comes out starts and runs tests.
 --share-inline (plan; off by default, being measured): each DLL or EXE compiles its shared inline
 functions once. A share action per link, after its modules' frontends and before their LLVM steps,
 picks one module to own each inline function more than one of them defines; the others keep it
-only to inline it, or only declare it (share_inline.py). Modules of static libraries or of more
-than one link are left as they are.
+only to inline it (share_inline.py). Modules of static libraries or of more than one link are left
+as they are.
+
+--share-profile (plan; implies --share-inline): in each link, a fixed tenth of the modules (the
+wave, share_inline.in_wave) go first and record what LLVM inlines (llvm_step.py); then a second
+share action writes the link's profile (work/share/<link>.profile.json) and the other modules
+only declare, outside its owner, each shared function the wave never inlined, so they neither
+optimize nor generate it. A clean build needs no profile from an earlier one. A build that finds
+the profile skips the wave and declares in every module. A profile only ever costs inlining when
+stale, never a link (the owner defines every function); delete the profiles to make them again.
+Under --incremental a link without a profile has no wave (its modules are compared first).
 
 --pch (plan; off by default, being measured): the frontends start from shared images of their
 PCH headers, as clang-cl's start from UBT's PCHs. Compiles whose first forced include (the PCH
@@ -199,7 +208,7 @@ def plan_images(out: List[Dict[str, Any]], ours: List[Dict[str, Any]], work: Pat
 
 def plan_actions(actions: List[Dict[str, Any]], work: Path, sema_dump: str, clang: str, clang_cl: str = r"C:\Program Files\LLVM\bin\clang-cl.exe",
                  debug_info: bool = False, write_job=corpus.write_job, share: bool = False,
-                 share_declare_over: int = share_inline.DEFAULT_DECLARE_OVER, pch: bool = False) -> Dict[str, Any]:
+                 share_declare_over: int = share_inline.DEFAULT_DECLARE_OVER, pch: bool = False, share_profile: bool = False) -> Dict[str, Any]:
     """UBT's actions with each of our compiles split into frontend and LLVM. The LLVM action keeps
     the compile's Id, so the actions that wait on it (a link) wait on the object as before; the
     frontend action takes a new Id and the compile's prerequisites (a PCH it waited on is then
@@ -257,17 +266,40 @@ def plan_actions(actions: List[Dict[str, Any]], work: Path, sema_dump: str, clan
             listing = work / "share" / f"{g['link']}.txt"
             listing.write_text("".join(f"{ll}\n" for ll in lls), encoding="utf-8", newline="\n")
             summary = work / "share" / f"{g['link']}.json"
+            # (With a profile: the one the last build wrote, if there is one; see finish_profiles.)
+            profile = work / "share" / f"{g['link']}.profile.json"
             out.append({"Id": next_id, "Type": "ShareInline", "CommandPath": sys.executable,
                         "CommandArguments": subprocess.list2cmdline([str(HERE / "share_inline.py"), "--declare-over", str(share_declare_over),
+                                                                     *(["--profile", str(profile)] if share_profile else []),
                                                                      "--out", str(summary), f"@{listing}"]),
                         "WorkingDirectory": str(work), "PrerequisiteActions": [m["frontend"] for m in members], "PrerequisiteItems": lls,
                         "ProducedItems": [str(summary)], "StatusDescription": f"{g['name']} (share inline)"})
+            wave = [m for m in members if share_inline.in_wave(m["name"])] if share_profile else []
+            after = next_id + 1 if wave and len(wave) < len(members) else None
             for m in members:
                 back = by_id[m["backend"]]
                 back["PrerequisiteActions"] = [*back["PrerequisiteActions"], next_id]
+                if after is None:
+                    continue
+                if m in wave:
+                    # (It records what it inlined, unless the profile is there already.)
+                    ll = work / "ll" / f"{m['name']}.ll"
+                    back["CommandArguments"] = subprocess.list2cmdline([str(HERE / "llvm_step.py"), "--inlined", str(ll.with_suffix(".inlined")),
+                                                                        "--unless", str(profile), "--", back["CommandPath"]]) + " " + back["CommandArguments"]
+                    back["CommandPath"] = sys.executable
+                else:
+                    back["PrerequisiteActions"] = [*back["PrerequisiteActions"], after]
+            if after is not None:
+                out.append({"Id": after, "Type": "ShareInline", "CommandPath": sys.executable,
+                            "CommandArguments": subprocess.list2cmdline([str(HERE / "share_inline.py"), "--after-wave", "--profile", str(profile), f"@{listing}"]),
+                            "WorkingDirectory": str(work), "PrerequisiteActions": [next_id, *(m["backend"] for m in wave)], "PrerequisiteItems": lls,
+                            "ProducedItems": [str(profile)], "StatusDescription": f"{g['name']} (share inline, after the wave)"})
             g["action"] = next_id
+            g["after_wave"] = after
+            g["wave"] = [m["name"] for m in wave] if after is not None else []
             g["declare_over"] = share_declare_over
-            next_id += 1
+            g["profile"] = str(profile) if share_profile else None
+            next_id += 2 if after is not None else 1
     return {"actions": out, "ours": ours, "kept_compiles": kept, "share": groups, "pch": images}
 
 
@@ -275,7 +307,8 @@ def cmd_plan(args) -> int:
     work = Path(args.work)
     exported = json.loads(Path(args.actions).read_text(encoding="utf-8-sig"))
     planned = plan_actions(exported["Actions"], work, str(Path(args.sema_dump).resolve()), args.clang, args.clang_cl, args.debug_info,
-                           share=args.share_inline, share_declare_over=args.share_declare_over, pch=args.pch)
+                           share=args.share_inline or args.share_profile, share_declare_over=args.share_declare_over, pch=args.pch,
+                           share_profile=args.share_profile)
     plan = dict(exported)
     plan["Actions"] = planned["actions"]
     (work / "plan.json").write_text(json.dumps(plan, indent=1), encoding="utf-8")
@@ -395,17 +428,26 @@ def cmd_build(args) -> int:
                 swapped += 1
             else:
                 backends[o["backend"]] = {"object": o["object"], "ll": str(ll)}
-                if not args.incremental:
-                    # A module LLVM rejects goes to clang-cl too, when LLVM says so.
-                    plan["Actions"][by_id[o["backend"]]] = backend_or_clang_cl(plan["Actions"][by_id[o["backend"]]], originals[str(o["backend"])])
+                # A module LLVM rejects goes to clang-cl too, when LLVM says so. (Under
+                # --incremental as well: the step is skipped by its whole command, this one.)
+                plan["Actions"][by_id[o["backend"]]] = backend_or_clang_cl(plan["Actions"][by_id[o["backend"]]], originals[str(o["backend"])])
         # Shared inline functions, here rather than as actions, among the modules that stay ours
         # (one that went back to clang-cl can't own a function), and before --incremental reads them.
         shares = {g["action"] for g in summary.get("share", [])}
         ours_ll = {o["name"] for o in summary["ours"] if o["backend"] in backends}
         for g in summary.get("share", []):
-            share_inline.share([work / "ll" / f"{n}.ll" for n in g["modules"] if n in ours_ll], declare_over=g["declare_over"])
-        if shares:
-            print(f"share inline: {len(shares)} links")
+            names = share_inline.read_profile(Path(g["profile"]) if g.get("profile") else None)
+            share_inline.share([work / "ll" / f"{n}.ll" for n in g["modules"] if n in ours_ll], declare_over=g["declare_over"], declare_names=names)
+            if g.get("after_wave") is None:
+                continue
+            if names is not None or args.incremental:
+                # (With a profile, share declared from it. Under --incremental the modules are
+                # compared before a wave would change them: no wave, nor profile, this round.)
+                shares.add(g["after_wave"])
+            else:
+                share_inline.forget_wave_records([work / "ll" / f"{n}.ll" for n in g["wave"]])
+        if summary.get("share"):
+            print(f"share inline: {len(summary['share'])} links")
         # (The PCH images were made, and read, in the frontend pass.)
         done = fronts | shares | {i["action"] for i in summary.get("pch", [])}
         plan["Actions"] = [a for a in plan["Actions"] if a["Id"] not in done]
@@ -482,6 +524,9 @@ def main() -> int:
     p.add_argument("--clang-cl", default=r"C:\Program Files\LLVM\bin\clang-cl.exe", help="lists each compile's predefined macros")
     p.add_argument("--debug-info", action="store_true", help="modules with debug info (six times the disk)")
     p.add_argument("--share-inline", action="store_true", help="each DLL compiles its shared inline functions once (share_inline.py)")
+    p.add_argument("--share-profile", action="store_true",
+                   help="--share-inline, and in each link a tenth of the modules record what LLVM inlines first; the others declare, "
+                        "outside their owners, the shared functions those never inlined (and a later build, from the profile, all of them)")
     p.add_argument("--pch", action="store_true", help="the frontends start from shared images of their PCH headers (plan_images)")
     p.add_argument("--share-declare-over", type=int, default=share_inline.DEFAULT_DECLARE_OVER, metavar="N",
                    help="with --share-inline: outside its owner, a shared function of N or more lines is only declared (0: never)")

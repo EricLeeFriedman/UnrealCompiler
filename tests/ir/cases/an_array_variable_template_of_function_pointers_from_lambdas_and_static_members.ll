@@ -134,7 +134,14 @@ L0:
 
 $"?Greater@?$Traits@N@@SA_NAEBN0@Z" = comdat any
 
-@llvm.global_ctors = appending global [2 x { i32, ptr, ptr }] [{ i32, ptr, ptr } { i32 65535, ptr @"global.init.0", ptr null }, { i32, ptr, ptr } { i32 65535, ptr @"??__E?$Compare@N@@3QBQ6A_NAEBN0@ZB@@YAXXZ", ptr null }]
+define internal void @"global.init.ordered"() {
+L0:
+  call void @"global.init.0"()
+  call void @"??__E?$Compare@N@@3QBQ6A_NAEBN0@ZB@@YAXXZ"()
+  ret void
+}
+
+@llvm.global_ctors = appending global [1 x { i32, ptr, ptr }] [{ i32, ptr, ptr } { i32 65535, ptr @"global.init.ordered", ptr null }]
 
 define internal zeroext i1 @"lambda.0.invoke"(ptr %a0, ptr %a1) {
 L0:

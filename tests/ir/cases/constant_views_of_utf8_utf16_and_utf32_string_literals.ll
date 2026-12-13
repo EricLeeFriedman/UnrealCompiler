@@ -96,7 +96,13 @@ L5:
   ret i32 %t15
 }
 
-@llvm.global_ctors = appending global [1 x { i32, ptr, ptr }] [{ i32, ptr, ptr } { i32 65535, ptr @"global.init.0", ptr null }]
+define internal void @"global.init.ordered"() {
+L0:
+  call void @"global.init.0"()
+  ret void
+}
+
+@llvm.global_ctors = appending global [1 x { i32, ptr, ptr }] [{ i32, ptr, ptr } { i32 65535, ptr @"global.init.ordered", ptr null }]
 
 @.str.0 = private unnamed_addr constant [7 x i8] c"Core\C3\A9\00", align 1
 

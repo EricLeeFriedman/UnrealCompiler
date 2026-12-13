@@ -783,7 +783,13 @@ L0:
 
 $"??$UnrollSecond@US@@@FConstructibleTypes@@AEAAXU?$TypeHolder@X@0@@Z" = comdat any
 
-@llvm.global_ctors = appending global [1 x { i32, ptr, ptr }] [{ i32, ptr, ptr } { i32 65535, ptr @"??__ECT@@3UFConstructibleTypes@@B@@YAXXZ", ptr null }]
+define internal void @"global.init.ordered"() {
+L0:
+  call void @"??__ECT@@3UFConstructibleTypes@@B@@YAXXZ"()
+  ret void
+}
+
+@llvm.global_ctors = appending global [1 x { i32, ptr, ptr }] [{ i32, ptr, ptr } { i32 65535, ptr @"global.init.ordered", ptr null }]
 
 declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)
 

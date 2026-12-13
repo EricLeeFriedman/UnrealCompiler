@@ -19415,6 +19415,46 @@ static Str image_address(Emit* e, u32 node, QualType pointer) {
         if (e->why != nullptr || v.text.len == 0) return Str{};
         return v.text;
     }
+    {
+        // An element of such an array at an index that is a constant, "&Table[1]" or
+        // "Table + 1": the array's address and the element's offset, as clang has it.
+        u32 array_node = 0;
+        u32 index_node = 0;
+        const Node& in = p->nodes.data[inner];
+        if (in.kind == NodeKind::Unary && in.op == static_cast<u16>(Tok::Amp) && in.first != 0) {
+            u32 operand = in.first;
+            for (u32 steps = 0; steps < 8 && operand != 0 && p->nodes.data[operand].kind == NodeKind::Paren; ++steps) operand = p->nodes.data[operand].first;
+            if (operand != 0 && p->nodes.data[operand].kind == NodeKind::Subscript && !is_overloaded(e, operand)) {
+                array_node = p->nodes.data[operand].first;
+                index_node = p->nodes.data[operand].last;
+            }
+        } else if (in.kind == NodeKind::Binary && in.op == static_cast<u16>(Tok::Plus) && in.first != 0 && in.first != in.last) {
+            array_node = in.first;
+            index_node = in.last;
+        }
+        u32 array_name = array_node;
+        for (u32 steps = 0; steps < 8 && array_name != 0 && p->nodes.data[array_name].kind == NodeKind::Paren; ++steps) array_name = p->nodes.data[array_name].first;
+        if (array_name != 0 && p->nodes.data[array_name].kind == NodeKind::Name && p->nodes.data[array_name].ref != 0 && index_node != 0) {
+            QualType of = p->decls.data[p->nodes.data[array_name].ref].kind == DeclKind::Var ? decl_type(s, p->nodes.data[array_name].ref, 0) : 0;
+            const Type ac = of != 0 && !is_unresolved(s, of) ? canonical_type(s, of) : Type{};
+            Value index = {};
+            Why why = Why::None;
+            u64 element_size = 0;
+            u32 element_align = 0;
+            if (ac.kind == TypeKind::Array && !(ac.flags & kTypeIncomplete) && sema_size_align(s, ac.a, &element_size, &element_align, &why) &&
+                eval_node(s, index_node, e->typer.env, &index, &why) && index.object == 0) {
+                i64 k = index.is_unsigned || index.width == 64 ? static_cast<i64>(index.bits) : value_signed(index);
+                if (k >= 0 && static_cast<u64>(k) <= ac.b) {
+                    Str base = image_address(e, array_name, pointer);
+                    if (base.len == 0) return Str{};
+                    if (k == 0) return base;
+                    u64 at = arena_pos(e->scratch);
+                    putf(e->scratch, "getelementptr (i8, ptr %.*s, i64 %llu)", S(base), static_cast<unsigned long long>(k) * element_size);
+                    return Str{reinterpret_cast<const char*>(e->scratch->base) + at, arena_pos(e->scratch) - at};
+                }
+            }
+        }
+    }
     Str named = address_constant(e->m, node, pointer);
     if (named.len != 0) {
         // (The address of a static member declared inline in its class, "{&QuantizeSerializerConfig,
@@ -20091,6 +20131,20 @@ static void emit_global_made_here(Module* m, u32 var, QualType type, u32 inst, b
             }
             bound = temporary;
             held = referred;  // (what is ended when the program ends, if anything)
+        }
+        if (e->why == nullptr && temporary.len == 0 && bound.len > 1 && bound.data[0] == '@' && arena_pos(m->out) == e->slots_at && e->slot_count == 0 && e->temp_count == 0) {
+            // Bound to a variable or a string whose address is a constant, nothing computed
+            // ("const FString& Name = Private::Name;", "const TCHAR (&Marker)[5] = TEXT("...");"):
+            // that address, constant, as clang has it. (Made when the program starts, another
+            // object file's initializer that reads it before then would find null.)
+            arena_reset_to(m->out, start);
+            bool comdat = is_inline;
+            const char* linkage = own_copy ? "internal " : is_inline ? shared_linkage : linkage_of(s, var, explicit_member ? inst : 0, false, &comdat);
+            if (comdat) putf(m->out, "$\"%.*s\" = comdat any\n\n", S(name));
+            putf(m->out, "@\"%.*s\" = %sconstant ptr %.*s%s, align 8\n\n", S(name), linkage, S(bound), comdat ? ", comdat" : "");
+            index = note_used(m, name, var, inst, false);
+            m->used.data[index].defined = true;
+            return;
         }
         if (e->why == nullptr) {
             ensure_block(e);
@@ -23075,17 +23129,35 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
                          "declare dso_local void @_Init_thread_footer(ptr)\n\n"));
     }
     if (m->global_inits != 0) {
-        // What runs when the program starts, in the order the variables are declared.
-        putf(out, "@llvm.global_ctors = appending global [%u x { i32, ptr, ptr }] [", m->global_inits);
+        // What runs when the program starts: those of inline and selectany variables, each kept
+        // with its variable, and then one function that runs the rest in the order the
+        // variables are declared, as clang has them. (LLVM may run entries of the same
+        // priority in any order: GlobalOpt at -O2 works out later ones that it can before
+        // earlier ones that it cannot.)
+        u32 ordered = 0;
+        u32 keyed = 0;
         for (u32 i = 0; i < m->global_inits; ++i) {
-            Str key = m->global_init_keys.data[i];
-            putf(out, "%s{ i32, ptr, ptr } { i32 65535, ptr @\"%.*s\", ", i != 0 ? ", " : "", S(m->global_init_names.data[i]));
-            if (key.len != 0) {
-                putf(out, "ptr @\"%.*s\" }", S(key));
+            if (m->global_init_keys.data[i].len != 0) {
+                ++keyed;
             } else {
-                put(out, str_lit("ptr null }"));
+                ++ordered;
             }
         }
+        if (ordered != 0) {
+            put(out, str_lit("define internal void @\"global.init.ordered\"() {\nL0:\n"));
+            for (u32 i = 0; i < m->global_inits; ++i) {
+                if (m->global_init_keys.data[i].len == 0) putf(out, "  call void @\"%.*s\"()\n", S(m->global_init_names.data[i]));
+            }
+            put(out, str_lit("  ret void\n}\n\n"));
+        }
+        putf(out, "@llvm.global_ctors = appending global [%u x { i32, ptr, ptr }] [", keyed + (ordered != 0 ? 1 : 0));
+        u32 written = 0;
+        for (u32 i = 0; i < m->global_inits; ++i) {
+            Str key = m->global_init_keys.data[i];
+            if (key.len == 0) continue;
+            putf(out, "%s{ i32, ptr, ptr } { i32 65535, ptr @\"%.*s\", ptr @\"%.*s\" }", written++ != 0 ? ", " : "", S(m->global_init_names.data[i]), S(key));
+        }
+        if (ordered != 0) putf(out, "%s{ i32, ptr, ptr } { i32 65535, ptr @\"global.init.ordered\", ptr null }", written != 0 ? ", " : "");
         put(out, str_lit("]\n\n"));
     }
     if (m->thread_init_names.count != 0) {

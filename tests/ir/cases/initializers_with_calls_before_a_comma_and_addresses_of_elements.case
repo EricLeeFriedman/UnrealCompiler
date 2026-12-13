@@ -1,0 +1,26 @@
+// Made when the program starts, as clang makes them:
+// - "(f(), 5)": f is called (it was a constant 5, and f never called);
+// - "{&Table[1]}", "{Table + 2}": an element's address is a constant (it was made when the
+//   program starts, read as null by initializers before it);
+// - inline and selectany variables' initializers come first in llvm.global_ctors, each kept
+//   with its variable (they were in the order written). (The order they run in once linked is
+//   the linker's: not read here.)
+static int Log[64]; static int N;
+static void put(int x) { if (N < 64) Log[N++] = x; }
+static int digest() { int h = 0; for (int i = 0; i < N; ++i) h = h * 31 + Log[i]; return h ^ N; }
+static int plus1(int x) { return x + 1; }
+int read_all();
+struct Agg { int a; const int* p; const int* q; };
+static int Early = (put(read_all()), 5);
+int Plain = plus1(1);
+__declspec(selectany) int Chosen = plus1(7);
+constexpr int Table[4] = {10, 20, 30, 40};
+Agg Pointers = {1, &Table[1], Table + 2};
+inline int Shared = plus1(9);
+int read_all() { return Plain * 100 + (Pointers.p ? *Pointers.p : 0) + (Pointers.q ? *Pointers.q : 0); }
+int run() {
+    put(Early);
+    put(read_all());
+    put(Chosen); put(Shared);
+    return digest();
+}

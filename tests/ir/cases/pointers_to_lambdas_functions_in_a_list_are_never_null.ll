@@ -35,7 +35,13 @@ L0:
   ret i32 %t7
 }
 
-@llvm.global_ctors = appending global [2 x { i32, ptr, ptr }] [{ i32, ptr, ptr } { i32 65535, ptr @"global.init.0", ptr null }, { i32, ptr, ptr } { i32 65535, ptr @"??__E?Inline@Holder@@2UOps@@B@@YAXXZ", ptr @"?Inline@Holder@@2UOps@@B" }]
+define internal void @"global.init.ordered"() {
+L0:
+  call void @"global.init.0"()
+  ret void
+}
+
+@llvm.global_ctors = appending global [2 x { i32, ptr, ptr }] [{ i32, ptr, ptr } { i32 65535, ptr @"??__E?Inline@Holder@@2UOps@@B@@YAXXZ", ptr @"?Inline@Holder@@2UOps@@B" }, { i32, ptr, ptr } { i32 65535, ptr @"global.init.ordered", ptr null }]
 
 define internal i32 @"lambda.0.invoke"(i32 %a0) {
 L0:

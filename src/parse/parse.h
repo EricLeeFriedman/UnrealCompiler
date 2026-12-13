@@ -457,6 +457,11 @@ struct Parser {
     Array<PackChange> packs;        // #pragma pack, in token order
     u32 pack_value;                 // the value #pragma pack leaves after the tokens taken so far,
     u32 pack_depth;                 //   and how many pushes are open (parser_append)
+    Array<PackChange> vtordisps;    // #pragma vtordisp, in token order: its mode + 1
+    u32 vtordisp_value;             // the mode + 1 it leaves after the tokens taken so far (0: the
+                                    //   default, 1), and the values pushes kept
+    u32 vtordisp_depth;
+    u32 vtordisp_stack[16];
     u32 pp_count;                   // how many of the preprocessor's tokens were taken
     Array<u32> linker_pragmas;      // #pragma comment(lib | linker, ...) and detect_mismatch: first token in pp->out, count
 

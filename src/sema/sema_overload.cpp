@@ -777,9 +777,17 @@ Conv convert_value(Sema* s, const Expr& arg, QualType to, bool user_ok, bool con
         }
         case TypeKind::Array:
         case TypeKind::Function: return conv_of(Rank::None);
-        // A vector of numbers ("__m128"): not from a number, an enum or a pointer. (From another
-        // vector the same size, a conversion clang allows of some: not judged.)
-        case TypeKind::Vector: return conv_of(f.kind == TypeKind::Vector ? Rank::Unknown : Rank::None);
+        // A vector of numbers ("__m128"): not from a number, an enum or a pointer. From another
+        // vector, only one of integers the same size from one of integers, as clang's
+        // -flax-vector-conversions=integer allows: not "__m128i" from "__m128".
+        case TypeKind::Vector: {
+            if (f.kind != TypeKind::Vector) return conv_of(Rank::None);
+            const Type fe = canonical_type(s, f.a);
+            const Type te = canonical_type(s, t.a);
+            if (fe.kind != TypeKind::Builtin || te.kind != TypeKind::Builtin) return conv_of(Rank::Unknown);
+            if (f.b == t.b && fe.builtin == te.builtin) return conv_of(Rank::Exact);
+            return conv_of(f.b == t.b && builtin_is_integer(fe.builtin) && builtin_is_integer(te.builtin) ? Rank::Conversion : Rank::None);
+        }
         default: return conv_of(Rank::Unknown);
     }
 }

@@ -1,0 +1,20 @@
+typedef float m128 __attribute__((__vector_size__(16), __aligned__(16)));
+typedef long long m128i __attribute__((__vector_size__(16), __aligned__(16)));
+typedef int v4i __attribute__((__vector_size__(16), __aligned__(16)));
+struct P {
+  int kind;
+  P(float) : kind(1) {}
+  P(int) : kind(2) {}
+  P(const m128&) : kind(3) {}
+  P(const m128i&) : kind(4) {}
+};
+static int Take(m128i) { return 10; }
+m128i Round(const m128& v) { m128i r = {(long long)v[0], (long long)v[1]}; return r; }
+int run() {
+  m128 f = {1.5f, 2.5f, 3.5f, 4.5f};
+  v4i i = {1, 2, 3, 4};
+  P a(f);
+  P b(Round(f));
+  P c(2.0f);
+  return a.kind * 1000 + b.kind * 100 + c.kind * 10 + Take(i);
+}

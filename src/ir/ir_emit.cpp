@@ -5074,7 +5074,11 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
                 }
             }
             bool is_array = canonical_type(s, declared).kind == TypeKind::Array;
-            if (!number && (layout != nullptr || is_array) && (d.init != 0 || layout != nullptr) && has_specifier(s, decl, Kw::constexpr_) && !decl_is_dependent(s, decl)) {
+            // (A const vector from its elements in braces, "static const __m128 STBIR_ones = {1.0f,
+            // 1.0f, 1.0f, 1.0f};" in stb_image_resize2: the variable itself, as such an object is.)
+            bool vector_list = sc.kind == kVector && init_kind == NodeKind::InitList && p->scopes.data[d.scope].kind == ScopeKind::Namespace;
+            if (((!number && (layout != nullptr || is_array) && (d.init != 0 || layout != nullptr) && has_specifier(s, decl, Kw::constexpr_)) || vector_list) &&
+                !decl_is_dependent(s, decl)) {
                 // An object or an array: the variable itself, which its address and references
                 // name (a constexpr static member is inline: each object file that uses it
                 // defines it). Made when the program starts, with the function that names it.

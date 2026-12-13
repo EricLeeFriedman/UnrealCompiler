@@ -1,0 +1,12 @@
+// Const vectors of a namespace made from their elements in braces (stb_image_resize2's
+// "static const __m128 STBIR_ones = {1.0f, 1.0f, 1.0f, 1.0f};"): read from the variable.
+typedef float m128 __attribute__((__vector_size__(16), __aligned__(16)));
+typedef long long m128i __attribute__((__vector_size__(16), __aligned__(16)));
+static const m128 ONES = { 1.0f, 1.0f, 1.0f, 1.0f };
+static const m128i SHIFT = { 3, 4 };
+int run() {
+  m128 x = { 1.0f, 2.0f, 3.0f, 4.0f };
+  m128 y = x * ONES + ONES;
+  m128i s = SHIFT;
+  return (int)(y[0] + y[3]) + (int)s[1] * 100;
+}

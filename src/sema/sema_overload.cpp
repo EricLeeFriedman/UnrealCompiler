@@ -1992,7 +1992,17 @@ void associate_type(Sema* s, Associated* a, QualType type, u32 depth) {
             break;
         }
         case TypeKind::Builtin: break;
-        case TypeKind::Closure: break;  // its function's namespace, strictly: not looked in
+        case TypeKind::Closure: {
+            // The innermost namespace around the lambda's class: the function or variable it is
+            // written in tells where that is. (One whose place is not known adds none.)
+            const u64* fn = s->lambda_functions.find(c.a);
+            u32 written_in = fn != nullptr ? static_cast<u32>(*fn & 0xFFFFFFFFu) : 0;
+            if (written_in == 0) break;
+            u32 sc = p->decls.data[written_in].scope;
+            while (sc > 1 && p->scopes.data[sc].kind != ScopeKind::Namespace) sc = p->scopes.data[sc].parent;
+            if (sc != 0) linked_scopes(p, sc, a->scopes, &a->scope_count, 64);
+            break;
+        }
         default: a->unknown = true; break;
     }
 }

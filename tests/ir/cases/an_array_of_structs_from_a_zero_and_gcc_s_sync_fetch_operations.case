@@ -1,0 +1,17 @@
+// (ufbx: "ufbx_real_list vertices[N] = { 0 };" and its refcounts' "__sync_fetch_and_sub(ptr, 1)".)
+typedef struct { double* data; unsigned long long count; } real_list;
+typedef struct { int a; short b; } pair;
+int lists() {
+  real_list v[3] = { 0 };
+  pair p[3] = { 1, 2, 3 };
+  bool nd[4] = { 0 };
+  return (int)v[2].count + (v[0].data == nullptr) + nd[3] + p[0].a * 10 + p[0].b * 100 + p[1].a * 1000 + p[2].b;
+}
+long counters(long* p, unsigned* u) {
+  long a = __sync_fetch_and_sub(p, 1);
+  long b = __sync_fetch_and_add(p, 3);
+  unsigned c = __sync_fetch_and_or(u, 8u);
+  unsigned d = __sync_fetch_and_and(u, 12u);
+  return a + b * 10 + c * 100 + d * 1000;
+}
+int run() { long x = 5; unsigned u = 5; return lists() + (int)counters(&x, &u) + (int)x * 100000 + (int)u * 1000000; }

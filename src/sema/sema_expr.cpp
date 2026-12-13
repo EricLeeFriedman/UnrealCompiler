@@ -4392,6 +4392,16 @@ Expr atomic_builtin_call(Typer* t, u32 tok, u32 first_arg, u32 depth) {
     }
     // (C11's, "__c11_atomic_store(p, v, order)" on what an "_Atomic T*" points to, are the same.)
     bool c11 = text.len > 13 && std::memcmp(text.data, "__c11_atomic_", 13) == 0;
+    if (text.len > 17 && std::memcmp(text.data, "__sync_fetch_and_", 17) == 0) {
+        // GCC's older ones, "__sync_fetch_and_sub(p, 1)": what was there.
+        Expr place = type_expr(t, first_arg, depth + 1);
+        const Type pt = place.type != 0 ? canonical_type(s, place.type) : Type{};
+        if (pt.kind != TypeKind::Pointer) return unknown();
+        QualType held = canonical(s, pt.a) & ~kQualMask;
+        const Type hc = canonical_type(s, held);
+        if (!(hc.kind == TypeKind::Builtin && builtin_is_integer(hc.builtin) && hc.builtin != Builtin::Bool) && hc.kind != TypeKind::Pointer) return unknown();
+        return prvalue(held);
+    }
     if (!c11 && (text.len < 10 || std::memcmp(text.data, "__atomic_", 9) != 0)) return unknown();
     Str rest = c11 ? Str{text.data + 13, text.len - 13} : Str{text.data + 9, text.len - 9};
     if (c11 && (str_eq(rest, str_lit("load")) || str_eq(rest, str_lit("store")) || str_eq(rest, str_lit("exchange")))) rest = str_eq(rest, str_lit("load")) ? str_lit("load_n") : str_eq(rest, str_lit("store")) ? str_lit("store_n") : str_lit("exchange_n");

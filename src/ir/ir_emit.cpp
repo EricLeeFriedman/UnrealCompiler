@@ -8004,6 +8004,25 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
         if (e->why != nullptr) return Val{};
         return convert(e, pointer, type, false);
     }
+    if (name.len > 17 && std::memcmp(name.data, "__sync_fetch_and_", 17) == 0 && argc == 2) {
+        // GCC's older atomic operations, "__sync_fetch_and_sub(p, 1)": what was there, in the
+        // strictest order.
+        Str op = Str{name.data + 17, name.len - 17};
+        const char* operation = str_eq(op, str_lit("add")) ? "add" : str_eq(op, str_lit("sub")) ? "sub" : str_eq(op, str_lit("and")) ? "and"
+                                : str_eq(op, str_lit("or")) ? "or" : str_eq(op, str_lit("xor")) ? "xor" : str_eq(op, str_lit("nand")) ? "nand" : nullptr;
+        const Type pointer = canonical_type(s, body_expr(&e->typer, args[0]).type);
+        if (operation == nullptr || pointer.kind != TypeKind::Pointer) return fail(e, "an atomic operation on this");
+        QualType held = canonical(s, pointer.a) & ~kQualMask;
+        Scalar sc = scalar_of(s, held);
+        if (sc.kind != kInt) return fail(e, "an atomic operation on this");
+        Val place = rvalue(e, args[0]);
+        Val operand = convert(e, rvalue(e, args[1]), held, false);
+        if (e->why != nullptr) return Val{};
+        ensure_block(e);
+        v.text = temp_name(e);
+        putf(e->out, "  %.*s = atomicrmw %s ptr %.*s, %s %.*s seq_cst, align %u\n", S(v.text), operation, S(place.text), reg_type(sc), S(operand.text), scalar_align(sc));
+        return v;
+    }
     bool c11 = name.len > 13 && std::memcmp(name.data, "__c11_atomic_", 13) == 0;
     if (c11 || (name.len > 9 && std::memcmp(name.data, "__atomic_", 9) == 0)) {
         // An atomic operation on what the first argument points to, always in the strictest
@@ -9687,6 +9706,9 @@ Val operator_call(Emit* e, u32 node) {
 u32 array_items_into(Emit* e, u32 first_item, Str to, QualType type, bool elided);
 void array_into(Emit* e, u32 list, Str to, QualType type) { array_items_into(e, e->s->p->nodes.data[list].first, to, type, false); }
 
+bool takes_elided(Emit* e, u32 item, QualType type);
+u32 list_items_into(Emit* e, u32 first_item, Str to, QualType type, bool elided);
+
 // The same from the items of a list from `first_item` on. `elided`: the array is a member of
 // an aggregate written without its own braces ("std::array<int, 2> a{1, 2}"), and takes as
 // many items as it has elements; the item after those is returned, 0 if none is left.
@@ -9768,6 +9790,22 @@ u32 array_items_into(Emit* e, u32 first_item, Str to, QualType type, bool elided
     };
     u32 item = first_item;
     for (; item != 0 && e->why == nullptr && !(elided && index == c.b); item = p->nodes.data[item].next) {
+        if (p->nodes.data[item].kind != NodeKind::Pack && index < c.b && canonical_type(s, c.a).kind == TypeKind::Record &&
+            takes_elided(e, item, c.a & ~kQualMask)) {
+            // An element of a class with its braces left out, "real_list v[3] = { 0 };": its
+            // members are the items from here on.
+            u32 after = list_items_into(e, item, offset_address(e, to, index * element_size), c.a & ~kQualMask, true);
+            ++index;
+            if (after == 0) {
+                item = 0;
+                break;
+            }
+            // (The loop's step goes past the item before `after`.)
+            u32 before_after = item;
+            while (p->nodes.data[before_after].next != after && p->nodes.data[before_after].next != 0) before_after = p->nodes.data[before_after].next;
+            item = before_after;
+            continue;
+        }
         if (p->nodes.data[item].kind != NodeKind::Pack) {
             element_from(item);
             continue;

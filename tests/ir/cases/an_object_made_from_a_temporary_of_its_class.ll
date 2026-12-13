@@ -146,7 +146,7 @@ L0:
   store i32 %a1, ptr %v53, align 4
   %t0 = load ptr, ptr %this.addr, align 8
   %t1 = load ptr, ptr %this.addr, align 8
-  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %t1, ptr align 8 %v52, i64 8, i1 false)
+  call void @"??$?BUBase@@@?$Ser@UDerived@@@@QEBA?AV?$Ser@UBase@@@@XZ"(ptr %v52, ptr sret([8 x i8]) align 8 %t1)
   %t2 = getelementptr inbounds i8, ptr %t1, i64 8
   %t3 = load i32, ptr %v53, align 4
   store i32 %t3, ptr %t2, align 4
@@ -191,6 +191,38 @@ L0:
 }
 
 $"??0?$Ser@UBase@@@@QEAA@XZ" = comdat any
+
+define linkonce_odr dso_local void @"??$?BUBase@@@?$Ser@UDerived@@@@QEBA?AV?$Ser@UBase@@@@XZ"(ptr %this, ptr sret([8 x i8]) align 8 %ret) comdat {
+L0:
+  %this.addr = alloca ptr, align 8
+  %v36 = alloca ptr, align 8
+  %v37 = alloca [8 x i8], align 8
+  store ptr %this, ptr %this.addr, align 8
+  %t0 = load ptr, ptr %this.addr, align 8
+  %t1 = load ptr, ptr %t0, align 8
+  store ptr %t1, ptr %v36, align 8
+  %t2 = call ptr @"??0?$Ser@UBase@@@@QEAA@XZ"(ptr %v37)
+  %t3 = load ptr, ptr %v36, align 8
+  call void @"?Set@?$Ser@UBase@@@@QEAAXPEBUBase@@@Z"(ptr %v37, ptr %t3)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %ret, ptr align 8 %v37, i64 8, i1 false)
+  ret void
+}
+
+$"??$?BUBase@@@?$Ser@UDerived@@@@QEBA?AV?$Ser@UBase@@@@XZ" = comdat any
+
+define linkonce_odr dso_local void @"?Set@?$Ser@UBase@@@@QEAAXPEBUBase@@@Z"(ptr %this, ptr %a0) comdat {
+L0:
+  %this.addr = alloca ptr, align 8
+  %v33 = alloca ptr, align 8
+  store ptr %this, ptr %this.addr, align 8
+  store ptr %a0, ptr %v33, align 8
+  %t0 = load ptr, ptr %v33, align 8
+  %t1 = load ptr, ptr %this.addr, align 8
+  store ptr %t0, ptr %t1, align 8
+  ret void
+}
+
+$"?Set@?$Ser@UBase@@@@QEAAXPEBUBase@@@Z" = comdat any
 
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 

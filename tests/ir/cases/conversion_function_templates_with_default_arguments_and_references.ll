@@ -3,6 +3,7 @@ target triple = "x86_64-pc-windows-msvc"
 
 define dso_local i32 @"?run@@YAHXZ"() {
 L0:
+  %m0 = alloca [16 x i8], align 8
   %v57 = alloca i32, align 4
   %v58 = alloca [4 x i8], align 4
   %v59 = alloca ptr, align 8
@@ -47,17 +48,19 @@ L9:
   %t10 = call ptr @"??0?$Arr@UObjPtr@@@@QEAA@XZ"(ptr %v60)
   %t11 = getelementptr inbounds i8, ptr %v60, i64 8
   store i32 3, ptr %t11, align 4
-  %t12 = call ptr @"??0?$Arr@PEAUObj@@@@QEAA@AEBU0@@Z"(ptr %v61, ptr %v60)
-  %t13 = load i32, ptr %v57, align 4
-  %t14 = load ptr, ptr %v59, align 8
-  %t15 = load i32, ptr %t14, align 4
-  %t16 = mul nsw i32 %t15, 100
-  %t17 = add nsw i32 %t13, %t16
-  %t18 = getelementptr inbounds i8, ptr %v61, i64 8
-  %t19 = load i32, ptr %t18, align 4
-  %t20 = mul nsw i32 %t19, 1000
-  %t21 = add nsw i32 %t17, %t20
-  ret i32 %t21
+  %t12 = call ptr @"??$?BUObjPtr@@$0A@@?$Arr@UObjPtr@@@@QEBAAEBU?$Arr@PEAUObj@@@@XZ"(ptr %v60)
+  %t13 = call ptr @"??0?$Arr@PEAUObj@@@@QEAA@AEBU0@@Z"(ptr %m0, ptr %t12)
+  %t14 = call ptr @"??0?$Arr@PEAUObj@@@@QEAA@AEBU0@@Z"(ptr %v61, ptr %m0)
+  %t15 = load i32, ptr %v57, align 4
+  %t16 = load ptr, ptr %v59, align 8
+  %t17 = load i32, ptr %t16, align 4
+  %t18 = mul nsw i32 %t17, 100
+  %t19 = add nsw i32 %t15, %t18
+  %t20 = getelementptr inbounds i8, ptr %v61, i64 8
+  %t21 = load i32, ptr %t20, align 4
+  %t22 = mul nsw i32 %t21, 1000
+  %t23 = add nsw i32 %t19, %t22
+  ret i32 %t23
 }
 
 define linkonce_odr dso_local ptr @"??$?BUX@@@Box@@QEAAAEAUX@@XZ"(ptr %this) comdat {
@@ -84,6 +87,16 @@ L0:
 }
 
 $"??0?$Arr@UObjPtr@@@@QEAA@XZ" = comdat any
+
+define linkonce_odr dso_local ptr @"??$?BUObjPtr@@$0A@@?$Arr@UObjPtr@@@@QEBAAEBU?$Arr@PEAUObj@@@@XZ"(ptr %this) comdat {
+L0:
+  %this.addr = alloca ptr, align 8
+  store ptr %this, ptr %this.addr, align 8
+  %t0 = load ptr, ptr %this.addr, align 8
+  ret ptr %t0
+}
+
+$"??$?BUObjPtr@@$0A@@?$Arr@UObjPtr@@@@QEBAAEBU?$Arr@PEAUObj@@@@XZ" = comdat any
 
 define linkonce_odr dso_local ptr @"??0?$Arr@PEAUObj@@@@QEAA@AEBU0@@Z"(ptr %this, ptr %a0) comdat {
 L0:

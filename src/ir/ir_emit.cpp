@@ -1475,6 +1475,22 @@ bool class_offset(Sema* s, QualType from, QualType to, u64* offset, bool* down) 
         *down = true;
         return true;
     }
+    // (Not two instances of one template with other arguments, "TWeakObjectPtr<UObject>" and
+    // "TWeakObjectPtr<const UObject>": neither is the other's base.)
+    if (a->decl == b->decl && a->inst != b->inst && a->inst != 0 && b->inst != 0) {
+        const Inst& x = s->insts.data[a->inst];
+        const Inst& y = s->insts.data[b->inst];
+        // (Told apart by a type argument alone: other arguments may be held in other ways
+        // by two instances that are one.)
+        bool other = false;
+        for (u32 i = 0; x.tmpl == y.tmpl && x.bind_count == y.bind_count && i < x.bind_count && !other; ++i) {
+            const TArg& p = s->targs.data[x.first_bind + i];
+            const TArg& q = s->targs.data[y.first_bind + i];
+            other = p.kind == ArgKind::Type && q.kind == ArgKind::Type && p.type != 0 && q.type != 0 && !is_unresolved(s, p.type) &&
+                    !is_unresolved(s, q.type) && canonical(s, p.type) != canonical(s, q.type);
+        }
+        if (other) return false;
+    }
     if (base_place(s, a, b->decl, offset, 0)) return true;
     *down = true;
     return base_place(s, b, a->decl, offset, 0);

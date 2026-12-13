@@ -1,0 +1,12 @@
+namespace std { template <class T> class initializer_list { const T* _First; const T* _Last; public: constexpr initializer_list() noexcept : _First(nullptr), _Last(nullptr) {} constexpr initializer_list(const T* f, const T* l) noexcept : _First(f), _Last(l) {} constexpr const T* begin() const noexcept { return _First; } constexpr const T* end() const noexcept { return _Last; } constexpr unsigned long long size() const noexcept { return static_cast<unsigned long long>(_Last - _First); } }; }
+using u64 = unsigned long long;
+struct View { const u64* p; int n; View(std::initializer_list<u64> l) : p(l.begin()), n((int)l.size()) {} };
+enum class Fl { A = 1, B = 2 };
+struct RView { int how; RView(const u64* r, int c, Fl f) : how(1) {} RView(View r, Fl f) : how(2) {} RView(std::initializer_list<u64> r, Fl f) : how(3 + (int)r.size()) {} };
+struct Arr {
+  int k = 0;
+  void Remove(u64 r) { k += 1; }
+  void Remove(View r) { k += r.n * 10; }
+  void Remove(RView r) { k += r.how * 100; }
+};
+int run() { Arr a; a.Remove({2, 6, 5}); a.Remove(7); a.Remove(RView({1, 2}, Fl::A)); return a.k; }

@@ -2870,6 +2870,7 @@ static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u
     QualType list_element = 0;
     u32 list_constructors = 0;
     u32 list_alone = 0;           // how many of them take the list alone, the others' defaults left
+    u32 list_any_alone = 0;       // the same, of any element type, known or not
     QualType any_element = 0;     // the element type every constructor from a list takes, or kAnyElements if they differ
     const QualType kAnyElements = ~QualType{0};
     bool default_ctor = false;  // one that takes no arguments, or a template that may
@@ -2921,6 +2922,7 @@ static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u
                 ++list_constructors;
                 QualType element_type = element.kind == ArgKind::Type && element.type != 0 && !is_unresolved(s, element.type) ? canonical(s, element.type) : kAnyElements;
                 any_element = any_element == 0 || any_element == element_type ? element_type : kAnyElements;
+                if (needed <= 1) ++list_any_alone;
                 if (element.kind == ArgKind::Type && element.type != 0 && !is_unresolved(s, element.type) && needed <= 1) {
                     ++list_alone;
                     list_constructor = x;
@@ -2967,7 +2969,9 @@ static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u
             out.list_element = list_element;
             return out;
         }
-        if (takes_list && argc != 0) {
+        if (takes_list && argc != 0 && (list_any_alone != 0 || template_lists)) {
+            // (Where every constructor from a list takes more than it, "RView(std::initializer_list<u64>,
+            // EFlags)", none takes the braces alone ([over.match.list]): the others are looked at.)
             // The one constructor from a list, if every argument is something an element is
             // made from: braces mean it before any other. (With an argument that certainly is
             // not, the others are looked at as for parentheses; which of several constructors

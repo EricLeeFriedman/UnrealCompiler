@@ -27,11 +27,11 @@ namespace uc {
 inline constexpr u64 kPchBase = 0x0000200000000000ull;
 
 struct PchHeader {
-    char magic[8];  // "UCPCH02"
+    char magic[8];  // "UCPCH03"
     u64 program;    // where the program is (an address in it), which must be the reader's
-    u64 key;        // the job's options, but for its main file (pch_key)
+    u64 key;        // the job's options that the prefix depends on (pch_key)
     u32 arenas;     // how many arena records follow: (base, pos, offset in the file)
-    u32 reserved;
+    u32 prefix_includes;  // PpOptions::prefix_includes it was made with
 };
 UC_ASSERT_PLAIN_DATA(PchHeader);
 
@@ -44,32 +44,45 @@ inline u64 pch_mix(u64 h, Str s) {
     return (h ^ 0xFF) * 0x100000001B3ull;
 }
 
-// What the prefix depends on: every option but the main file.
-inline u64 pch_key(const Job& job) {
+// What the prefix depends on. Made with every forced include (`prefix_includes` 0): every
+// option but the main file. Made with the first `prefix_includes` of them, the shared PCH
+// header (as MSVC's /Yu checks a PCH): the predefines, the date and time, the packing, those
+// forced includes and the working directory they are named from, but not the search
+// directories, which are the job's own for the rest; the headers of the prefix were found as
+// the job that made it found them.
+inline u64 pch_key(const Job& job, u32 prefix_includes) {
     const PpOptions& o = job.options;
     u64 h = 0xCBF29CE484222325ull;
     h = pch_mix(h, o.cwd);
     h = pch_mix(h, o.predefines);
     h = pch_mix(h, o.date);
     h = pch_mix(h, o.time);
-    for (u64 i = 0; i < o.include_dirs.count; ++i) h = pch_mix(h, o.include_dirs.data[i]);
-    h = pch_mix(h, str_lit("|"));
-    for (u64 i = 0; i < o.system_dirs.count; ++i) h = pch_mix(h, o.system_dirs.data[i]);
-    h = pch_mix(h, str_lit("|"));
-    for (u64 i = 0; i < o.forced_includes.count; ++i) h = pch_mix(h, o.forced_includes.data[i]);
+    u64 includes = o.forced_includes.count;
+    if (prefix_includes == 0) {
+        for (u64 i = 0; i < o.include_dirs.count; ++i) h = pch_mix(h, o.include_dirs.data[i]);
+        h = pch_mix(h, str_lit("|"));
+        for (u64 i = 0; i < o.system_dirs.count; ++i) h = pch_mix(h, o.system_dirs.data[i]);
+        h = pch_mix(h, str_lit("|"));
+    } else {
+        includes = prefix_includes;
+        h = (h ^ prefix_includes) * 0x100000001B3ull;
+    }
+    for (u64 i = 0; i < includes; ++i) h = pch_mix(h, o.forced_includes.data[i]);
     return (h ^ job.pack) * 0x100000001B3ull;
 }
 
-inline u64 pch_program() { return reinterpret_cast<u64>(&pch_key); }
+inline u64 pch_program() { return reinterpret_cast<u64>(&pch_mix); }
 
 // Writes the placed arenas to `path`.
-inline bool pch_write(const char* path, u64 key) {
+inline bool pch_write(const char* path, const Job& job) {
     FILE* f = fopen(path, "wb");
     if (!f) return false;
     PchHeader header = {};
-    std::memcpy(header.magic, "UCPCH02", 8);
+    std::memcpy(header.magic, "UCPCH03", 8);
     header.program = pch_program();
-    header.key = key;
+    header.prefix_includes = job.options.prefix_includes;
+    if (header.prefix_includes > job.options.forced_includes.count) header.prefix_includes = static_cast<u32>(job.options.forced_includes.count);
+    header.key = pch_key(job, header.prefix_includes);
     header.arenas = arena_placed_count();
     bool ok = fwrite(&header, sizeof(header), 1, f) == 1;
     u64 offset = align_up(sizeof(header) + u64{header.arenas} * 24, kPchAlign);
@@ -101,17 +114,17 @@ inline bool pch_write(const char* path, u64 key) {
     return fclose(f) == 0 && ok;
 }
 
-// Puts the image at `path` in place of the placed arenas, if it was made for `key` by this
+// Puts the image at `path` in place of the placed arenas, if it was made for `job` by this
 // program with the same arenas: each arena's bytes are mapped where it is, copy-on-write, so a
 // page is read from the file only when it is touched. False, with nothing changed, if not;
 // false with the arenas lost (`*torn`) if the mapping fails half way.
-inline bool pch_read(const char* path, u64 key, bool* torn) {
+inline bool pch_read(const char* path, const Job& job, bool* torn) {
     *torn = false;
     FILE* f = fopen(path, "rb");
     if (!f) return false;
     PchHeader header = {};
-    bool ok = fread(&header, sizeof(header), 1, f) == 1 && std::memcmp(header.magic, "UCPCH02", 8) == 0 && header.program == pch_program() &&
-              header.key == key && header.arenas == arena_placed_count() && header.arenas <= 64;
+    bool ok = fread(&header, sizeof(header), 1, f) == 1 && std::memcmp(header.magic, "UCPCH03", 8) == 0 && header.program == pch_program() &&
+              header.prefix_includes <= job.options.forced_includes.count && header.key == pch_key(job, header.prefix_includes) && header.arenas == arena_placed_count() && header.arenas <= 64;
     u64 records[64][3] = {};
     for (u32 i = 0; i < header.arenas && ok; ++i) {
         ok = fread(records[i], sizeof(records[i]), 1, f) == 1 && records[i][0] == reinterpret_cast<u64>(arena_placed(i)->base) &&

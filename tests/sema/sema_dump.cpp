@@ -19,6 +19,10 @@
 //       Starts from that image instead, where it was made for the first job's options (every
 //       one but the main file) by this build of the program; otherwise reads every header as
 //       before, and says so.
+//   --prefix-includes <n>, with --pch-out: the prefix is the predefines and the first <n>
+//       forced includes (the shared PCH header) instead of all of them, and the image is for
+//       every job that starts with those, whatever its search directories (as MSVC's /Yu); a
+//       job read from it with --pch reads its other forced includes after it.
 //   --pch-obj, with --ir, with both: the prefix's exported functions (dllexport, on them or on
 //       their class) are defined once, in <file>.ll, which --pch-out then writes too, as
 //       clang-cl does in a /Yc PCH's object; the modules made with --pch only declare them.
@@ -59,6 +63,7 @@ int main(int argc, char** argv) {
     const char* pch_out = nullptr;  // precompile the first job's prefix into this file
     const char* pch_in = nullptr;   // start the first job from this precompiled prefix
     bool pch_obj = false;           // the prefix's exported functions are in its own object
+    u32 prefix_includes = 0;        // --prefix-includes: the prefix is the first n forced includes
     bool share = false;             // with --ir, write <output file>.share (--share-index)
     for (int i = 1; i < argc; ++i) {
         if (strcmp(argv[i], "--jobs") == 0 && i + 1 < argc) {
@@ -79,6 +84,8 @@ int main(int argc, char** argv) {
             pch_out = argv[++i];
         } else if (strcmp(argv[i], "--pch") == 0 && i + 1 < argc) {
             pch_in = argv[++i];
+        } else if (strcmp(argv[i], "--prefix-includes") == 0 && i + 1 < argc) {
+            prefix_includes = static_cast<u32>(atoi(argv[++i]));
         } else if (strcmp(argv[i], "--share-index") == 0) {
             share = true;
         } else if (strcmp(argv[i], "--pch-obj") == 0) {
@@ -172,6 +179,7 @@ int main(int argc, char** argv) {
         }
         Job job = jobs.data[0];
         job.options.prefix_only = true;
+        job.options.prefix_includes = prefix_includes;
         auto t0 = std::chrono::steady_clock::now();
         if (!pp_begin(&pp, job.options)) return 2;
         pp_run(&pp);
@@ -183,7 +191,7 @@ int main(int argc, char** argv) {
             ok = false;
         }
         double parse_seconds = seconds_since(t0);
-        if (!ok || !pch_write(pch_out, pch_key(job))) {
+        if (!ok || !pch_write(pch_out, job)) {
             fprintf(stderr, "sema_dump: cannot precompile %s into %s (errors %u)\n", job.job_path.data, pch_out, parser.error_count + pp.error_count);
             return 1;
         }
@@ -234,19 +242,13 @@ int main(int argc, char** argv) {
             }
             if (pch_in != nullptr && pass == 0 && &job == &jobs.data[0] && image_ok) {
                 bool torn = false;
-                from_pch = pch_read(pch_in, pch_key(job), &torn);
+                from_pch = pch_read(pch_in, job, &torn);
                 if (torn) {
                     fprintf(stderr, "sema_dump: %s ends early\n", pch_in);
                     return 2;
                 }
                 if (from_pch) {
-                    // (The options' text is this process's: the same, as the key says, but at
-                    // other addresses. The search directories' names are those.)
-                    pp.options = job.options;
-                    u32 dir = 0;
-                    for (u64 i = 0; i < job.options.include_dirs.count && dir < pp.search_dirs.count; ++i) pp.search_dirs.data[dir++].name = job.options.include_dirs.data[i];
-                    for (u64 i = 0; i < job.options.system_dirs.count && dir < pp.search_dirs.count; ++i) pp.search_dirs.data[dir++].name = job.options.system_dirs.data[i];
-                    from_pch = pp_enter_main(&pp, job.options.main_file);
+                    from_pch = pp_enter_main(&pp, job.options);
                     if (pch_obj) job_ir_options.prefix_decls = parser.decls.count;
                 } else {
                     printf("pch %s not for this job or this program: the headers are read\n", pch_in);

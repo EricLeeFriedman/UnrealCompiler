@@ -189,6 +189,9 @@ struct PpOptions {
     Str time;                    // __TIME__ without quotes; empty gives "??:??:??"
     bool prefix_only;            // only the predefines and the forced includes: the main file is
                                  //   entered later, by pp_enter_main (a precompiled prefix)
+    u32 prefix_includes;         // with prefix_only, how many of the forced includes the prefix
+                                 //   reads (the shared PCH header); pp_enter_main reads the rest.
+                                 //   0: all of them
 };
 UC_ASSERT_PLAIN_DATA(PpOptions);
 
@@ -321,6 +324,9 @@ struct Pp {
     PpFile predefines;
 
     u32 cwd_node;
+    u32 prefix_includes;   // how many forced includes the predefines read (all but after a prefix_only)
+    u32 forced_tail_tu;    // the forced includes pp_enter_main read after a prefix (a second
+                           //   predefines, as far as the search for quoted includes goes); 0: none
     u32 next_loc_base;
     u32 counter;           // __COUNTER__
     u32 expansion_end;     // location __LINE__ reports inside a macro body: where the outermost call ends
@@ -350,10 +356,13 @@ void pp_next(Pp* pp, PpToken* out);
 // Runs pp_next to the end, appending everything but the final Eof to pp->out.
 void pp_run(Pp* pp);
 
-// After a pp_begin with PpOptions::prefix_only has been run to its end: enters the main file
-// `main_file` (relative to the working directory), whose tokens pp_run then appends. False if
-// it cannot be read.
-bool pp_enter_main(Pp* pp, Str main_file);
+// After a pp_begin with PpOptions::prefix_only has been run to its end: goes on with
+// `options` (whose predefines and first prefix_includes forced includes must be the prefix's):
+// its search directories, its main file (relative to the working directory) and, read before
+// that, the forced includes the prefix did not read; pp_run then appends their tokens. The
+// strings in `options` must stay valid until the next pp_begin. False if the main file cannot
+// be read.
+bool pp_enter_main(Pp* pp, const PpOptions& options);
 
 // The token's spelling: its text with backslash-newlines removed. Points into the file or
 // scratch text when it can; otherwise the cleaned copy is pushed on `arena`.

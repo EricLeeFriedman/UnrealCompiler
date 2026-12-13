@@ -1,0 +1,26 @@
+// Argument-dependent lookup looks in an associated namespace and its inline namespaces, not in
+// the namespaces its using-directives bring in, an unnamed one among them: in a unity file,
+// GLTFDelayedMeshTasks.cpp's unnamed-namespace DoesBufferHasZeroVector is not found for
+// MeshParsingUtilities.cpp's "using namespace Private; DoesBufferHasZeroVector(Tangents)".
+template <class T> struct TArr { T v; };
+namespace { template <class T> int Zero(TArr<T> b, float t = 0.f) { return 1; } }
+namespace N {
+  namespace Private { template <class T> int Zero(TArr<T> b, float t = 0.f) { return 2; } }
+  template <class T> struct P { int Parse(TArr<float>& a) { using namespace Private; return Zero(a); } };
+}
+namespace {
+  struct Local { int v; };
+  int Touch(Local l) { return l.v + 10; }
+}
+namespace Lib {
+  inline namespace V1 { struct Thing { int v; }; int Use(Thing t) { return t.v + 100; } }
+  int Call(Thing t);
+}
+namespace Lib::V1 { int More(Thing t) { return t.v + 1000; } }
+int run() {
+  TArr<float> a{0};
+  N::P<int> p;
+  Local l{3};
+  Lib::Thing t{4};
+  return p.Parse(a) + Touch(l) * 10 + Use(t) * 1000 + More(t) * 100000;
+}

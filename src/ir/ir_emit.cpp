@@ -14460,14 +14460,14 @@ static const char* plain_linkage_of(Sema* s, u32 decl, u32 inst, bool is_functio
             return "linkonce_odr dso_local ";
         }
         QualType type = decl_type(s, decl, 0);
-        // (An array is const where its elements are.)
+        // (An array is const where its elements are. A const volatile one is not "const" so.)
         u32 quals = type != 0 && !is_unresolved(s, type) ? qt_quals(canonical(s, type)) : 0;
         QualType at = type;
         for (u32 steps = 0; quals == 0 && at != 0 && !is_unresolved(s, at) && canonical_type(s, at).kind == TypeKind::Array && steps < 8; ++steps) {
             at = canonical_type(s, at).a;
             quals = qt_quals(canonical(s, at));
         }
-        if ((quals & kQualConst) && !variable_is_extern(s, decl)) return "internal ";
+        if ((quals & kQualConst) && !(quals & kQualVolatile) && !variable_is_extern(s, decl)) return "internal ";
     }
     if (is_function && (declared_inline(s, decl) || has_specifier(s, decl, Kw::constexpr_))) {
         *comdat = true;

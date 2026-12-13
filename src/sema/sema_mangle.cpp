@@ -1430,6 +1430,14 @@ const char* operator_code(u32 name) {
     }
 }
 
+// A variable that is an array of elements with qualifiers `quals`, as a pointer to its element
+// would be: "PA", to a const one "QB", a volatile one "RC", a const volatile one "SD".
+void put_array_pointer(Mangler* m, u32 quals) {
+    u32 cv = (quals & kQualConst ? 1u : 0u) | (quals & kQualVolatile ? 2u : 0u);
+    put(m, "PQRS"[cv]);
+    put(m, "ABCD"[cv]);
+}
+
 // The type of a variable that is an array of arrays, `q`: "PA" (of const elements, "QA"), "Y",
 // how many bounds follow the first and each of them, the element (after "$$CB" if it is
 // const), and "A".
@@ -1848,8 +1856,8 @@ bool mangle_variable(Mangler* m, u32 var) {
         QualType element = canonical(s, c.a);
         u32 quals = qt_quals(element) | qt_quals(q);
         if (type_of(s, element).kind == TypeKind::Array) return put_array_of_arrays(m, q);
-        if (type_of(s, element).kind == TypeKind::Function || (quals & kQualVolatile)) return false;
-        put(m, (quals & kQualConst) ? str_lit("QB") : str_lit("PA"));
+        if (type_of(s, element).kind == TypeKind::Function) return false;
+        put_array_pointer(m, quals);
         if (!put_type(m, type_of(s, element).kind == TypeKind::Pointer ? element : element & ~kQualMask, false)) return false;
         put(m, qualifier_code(quals));
         return true;
@@ -1997,8 +2005,8 @@ bool sema_mangle_static_local(Sema* s, u32 var, u32 fn, u32 inst, QualType type,
             if (type_of(s, element).kind == TypeKind::Array) {
                 ok = put_array_of_arrays(&m, q);
             } else {
-                ok = type_of(s, element).kind != TypeKind::Function && !(quals & kQualVolatile);
-                if (ok) put(&m, (quals & kQualConst) ? str_lit("QB") : str_lit("PA"));
+                ok = type_of(s, element).kind != TypeKind::Function;
+                if (ok) put_array_pointer(&m, quals);
                 // (An element that is a const pointer is written as one, "Q".)
                 ok = ok && put_type(&m, type_of(s, element).kind == TypeKind::Pointer ? element : element & ~kQualMask, false);
                 if (ok) put(&m, qualifier_code(quals));

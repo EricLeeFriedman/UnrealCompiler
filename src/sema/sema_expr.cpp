@@ -361,6 +361,8 @@ u32 member_template_specialization_inst(Sema* s, u32 function);
 // the token after its '<' and its '>'. False if the qualifier has none.
 static bool qualifier_args(Sema* s, u32 member, u32* first, u32* end) {
     u32 tok = s->p->decls.data[member].tok;
+    // (A destructor's name is after its "~": "LeafNode<bool, Log2Dim>::~LeafNode()".)
+    if (tok > 0 && tok_is(s, tok - 1, Tok::Tilde)) --tok;
     if (tok < 3 || !tok_is(s, tok - 1, Tok::ColonColon) || !tok_is(s, tok - 2, Tok::Greater)) return false;
     u32 depth = 0;
     for (u32 t = tok - 2, steps = 0; t > 0 && steps < 512; --t, ++steps) {

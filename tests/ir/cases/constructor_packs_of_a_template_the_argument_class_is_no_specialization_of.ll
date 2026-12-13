@@ -39,8 +39,13 @@ L0:
   %t0 = load ptr, ptr %this.addr, align 8
   %t1 = load ptr, ptr %this.addr, align 8
   call void @llvm.memset.p0.i64(ptr align 4 %t1, i8 0, i64 36, i1 false)
-  %t2 = load ptr, ptr %this.addr, align 8
-  ret ptr %t2
+  %t2 = call ptr @"??0?$vec@$02M@@QEAA@XZ"(ptr %t1)
+  %t3 = getelementptr inbounds i8, ptr %t1, i64 12
+  %t4 = call ptr @"??0?$vec@$02M@@QEAA@XZ"(ptr %t3)
+  %t5 = getelementptr inbounds i8, ptr %t1, i64 24
+  %t6 = call ptr @"??0?$vec@$02M@@QEAA@XZ"(ptr %t5)
+  %t7 = load ptr, ptr %this.addr, align 8
+  ret ptr %t7
 }
 
 $"??0?$mat@$02$02M@@QEAA@XZ" = comdat any
@@ -125,6 +130,19 @@ L0:
 }
 
 $"?take@@YAHU?$mat@$02$02M@@@Z" = comdat any
+
+define linkonce_odr dso_local ptr @"??0?$vec@$02M@@QEAA@XZ"(ptr %this) comdat {
+L0:
+  %this.addr = alloca ptr, align 8
+  store ptr %this, ptr %this.addr, align 8
+  %t0 = load ptr, ptr %this.addr, align 8
+  %t1 = load ptr, ptr %this.addr, align 8
+  call void @llvm.memset.p0.i64(ptr align 4 %t1, i8 0, i64 12, i1 false)
+  %t2 = load ptr, ptr %this.addr, align 8
+  ret ptr %t2
+}
+
+$"??0?$vec@$02M@@QEAA@XZ" = comdat any
 
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 

@@ -1,0 +1,30 @@
+// Arrays of objects whose default constructor does something that is not written: members
+// with initializers, a base's constructor, virtual functions, virtual bases. "M a[3] = {}" left
+// the elements past the list zero (the 5 not stored), "R a[2];" and "static P a[2];" were never
+// made (no base constructor run, no vfptr, so a virtual call jumped through null), and
+// "B b{}" for B with a virtual base was not generated.
+struct M { int x = 5; };
+struct Q { Q() : x(7) {} int x; };
+struct R : Q { int y; };
+struct P { virtual int f() { return 3; } int x; };
+struct A { int a; };
+struct B : virtual A { int b; };
+struct H { M m[3]; R r[2]; P p[2]; int z; };
+int run() {
+    M m1[3] = {}; int h = m1[2].x;
+    M m2[3] = {{1}}; h = h * 31 + m2[0].x + m2[2].x * 10;
+    M m3[2][2] = {{}}; h = h * 31 + m3[1][1].x;
+    M m4[100] = {{1}, {2}}; h = h * 31 + m4[1].x + m4[99].x;
+    R r1[2]; h = h * 31 + r1[1].x;
+    R r2[2] = {}; h = h * 31 + r2[1].x + r2[1].y;
+    P p1[2]; h = h * 31 + p1[1].f();
+    P p2[2] = {}; h = h * 31 + p2[1].f() + p2[1].x;
+    P p3[80]; h = h * 31 + p3[79].f();
+    B b1{}; h = h * 31 + b1.a + b1.b;
+    B b2[2] = {}; h = h * 31 + b2[1].a + b2[1].b;
+    H hs; h = h * 31 + hs.m[2].x + hs.r[1].x + hs.p[1].f();
+    static M sm[3] = {}; h = h * 31 + sm[1].x;
+    static P sp[2]; h = h * 31 + sp[1].f();
+    static R sr[2]; h = h * 31 + sr[1].x;
+    return h;
+}

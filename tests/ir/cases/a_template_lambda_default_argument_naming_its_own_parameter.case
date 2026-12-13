@@ -1,0 +1,12 @@
+// A lambda template's default argument that names its own template parameter, "[]<typename T>(Sub<T> s = T::StaticClass())", left out at a call with explicit template arguments.
+struct A { static int StaticClass() { return 7; } };
+struct B { static int StaticClass() { return 11; } };
+template <typename T> struct Sub { int v; Sub(int x) : v(x) {} };
+int run() {
+    int total = 0;
+    auto make = [&total]<typename T>(int k, Sub<T> s = T::StaticClass()) { total += k * s.v; };
+    make.operator()<A>(1);
+    make.operator()<B>(2);
+    make.operator()<A>(3, Sub<A>(5));
+    return total;
+}

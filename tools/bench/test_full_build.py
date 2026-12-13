@@ -77,7 +77,8 @@ class PlanTests(unittest.TestCase):
 
         dll = action(10, "Link", "lld-link.exe", "@X/Mod.dll.rsp", ["X/Mod.dll", "X/Mod.lib"], [1, 2, 3])
         dll["ResponseFileContents"] = ['"X/A.cpp.obj"', '"X/B.cpp.obj"', '"X/C.cpp.obj"', '/OUT:"X/Mod.dll"']
-        imports = action(11, "Link", "lld-link.exe", "/lib @X/Mod.lib.rsp", ["X/Mod.lib", "X/Mod.exp"], [1, 2, 3])
+        # (UBA's import-library step, as a unity build has it: the .lib alone, no .exp.)
+        imports = action(11, "Link", "UbaObjTool.exe", "/LIB @X/Mod.lib.rsp", ["X/Mod.lib"], [1, 2, 3])
         imports["ResponseFileContents"] = ['"X/A.cpp.obj"', '"X/B.cpp.obj"', '"X/C.cpp.obj"', "/DEF"]
         static = action(12, "Link", "lld-link.exe", "/lib @X/S.lib.rsp", ["X/S.lib"], [3])
         static["ResponseFileContents"] = ['"X/C.cpp.obj"']

@@ -113,7 +113,10 @@ def share_groups(actions: List[Dict[str, Any]], ours: List[Dict[str, Any]]) -> L
             continue
         produced = [p.lower() for p in a.get("ProducedItems", [])]
         final = any(p.endswith((".dll", ".exe")) for p in produced)
-        if not final and any(p.endswith(".exp") for p in produced):
+        # (Nor does UBA's import-library step, "UbaObjTool.exe /LIB ... /DEF", which lists only
+        # the .lib it makes: in a unity build, counting it left every module out.)
+        import_library = "/DEF" in a.get("ResponseFileContents", []) or "ubaobjtool" in a.get("CommandPath", "").lower()
+        if not final and (import_library or any(p.endswith(".exp") for p in produced)):
             continue
         objects = link_objects(a)
         for o in objects:

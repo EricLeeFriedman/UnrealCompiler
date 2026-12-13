@@ -9816,7 +9816,9 @@ bool takes_elided(Emit* e, u32 item, QualType type) {
     const Parser* p = s->p;
     if (p->nodes.data[item].kind == NodeKind::InitList || p->nodes.data[item].kind == NodeKind::Designator) return false;
     const RecordLayout* layout = plain_layout(s, type);
-    if (layout == nullptr || (layout->flags & (kLayoutUserCtor | kLayoutPolymorphic | kLayoutUnion)) || layout->vbase_count != 0) return false;
+    // (A union too, its first member taking them, "{ 0, 0 }" of ufbx_vec2's "union { struct { x, y; };
+    // v[2]; }".)
+    if (layout == nullptr || (layout->flags & (kLayoutUserCtor | kLayoutPolymorphic)) || layout->vbase_count != 0) return false;
     if (p->nodes.data[item].kind == NodeKind::Pack) return true;
     Expr written = body_expr(&e->typer, item);
     if (written.type == 0) return false;

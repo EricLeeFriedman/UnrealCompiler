@@ -4313,7 +4313,7 @@ Expr builtin_call(Sema* s, u32 tok) {
         {"__builtin_round", Builtin::Double},     {"__builtin_roundf", Builtin::Float},    {"__builtin_roundl", Builtin::LongDouble},
         {"__builtin_copysign", Builtin::Double},  {"__builtin_copysignf", Builtin::Float}, {"__builtin_copysignl", Builtin::LongDouble},
         {"__builtin_isnan", Builtin::Int},        {"__builtin_isinf", Builtin::Int},       {"__builtin_isfinite", Builtin::Int},
-        {"__builtin_isnormal", Builtin::Int},     {"__builtin_signbit", Builtin::Int},
+        {"__builtin_isnormal", Builtin::Int},     {"__builtin_signbit", Builtin::Int},     {"__builtin_fpclassify", Builtin::Int},
         {"__rdtsc", Builtin::ULongLong},          {"__builtin_readcyclecounter", Builtin::ULongLong},
         {"__builtin_ia32_tpause", Builtin::UChar}, {"__builtin_ia32_umwait", Builtin::UChar}, {"__builtin_ia32_umonitor", Builtin::Void},
     };

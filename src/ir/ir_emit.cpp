@@ -7819,10 +7819,10 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
     Sema* s = e->s;
     const Parser* p = s->p;
     const Node& n = p->nodes.data[node];
-    u32 args[4] = {};
+    u32 args[6] = {};  // (fpclassify's six)
     u32 argc = 0;
     for (u32 arg = p->nodes.data[n.first].next; arg != 0; arg = p->nodes.data[arg].next) {
-        if (argc < 4) args[argc] = arg;
+        if (argc < 6) args[argc] = arg;
         ++argc;
     }
     *handled = true;
@@ -7943,6 +7943,48 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
             }
             v.text = temp_name(e);
             putf(e->out, "  %.*s = zext i1 %.*s to i32\n", S(v.text), S(truth));
+            return v;
+        }
+        if (str_eq(rest, str_lit("fpclassify")) && argc == 6) {
+            // "__builtin_fpclassify(NaN, Infinite, Normal, Subnormal, Zero, x)" (the UCRT's
+            // fpclassify for clang): which of the first five x is.
+            Str kinds[5] = {};
+            for (u32 k = 0; k < 5; ++k) {
+                Val one = rvalue(e, args[k]);
+                if (e->why != nullptr) return Val{};
+                kinds[k] = to_scalar(e, one, Scalar{kInt, 32, true}, false);
+                if (e->why != nullptr) return Val{};
+            }
+            Val x = rvalue(e, args[5]);
+            if (e->why != nullptr) return Val{};
+            if (x.scalar.kind != kFloat) return fail(e, "a classification of a number that is not floating");
+            bool f32 = x.scalar.bits == 32;
+            const char* ty = f32 ? "float" : "double";
+            Str value = to_scalar(e, x, x.scalar, false);
+            if (e->why != nullptr) return Val{};
+            char* declaration = static_cast<char*>(arena_push(e->scratch, 64, 1));
+            std::snprintf(declaration, 64, "%s @llvm.fabs.%s(%s)", ty, f32 ? "f32" : "f64", ty);
+            use_intrinsic(e, declaration);
+            ensure_block(e);
+            Str magnitude = temp_name(e);
+            putf(e->out, "  %.*s = call %s @llvm.fabs.%s(%s %.*s)\n", S(magnitude), ty, f32 ? "f32" : "f64", ty, S(value));
+            Str is_zero = temp_name(e);
+            Str is_normal = temp_name(e);
+            Str is_inf = temp_name(e);
+            Str is_nan = temp_name(e);
+            putf(e->out, "  %.*s = fcmp oeq %s %.*s, 0.0\n", S(is_zero), ty, S(magnitude));
+            putf(e->out, "  %.*s = fcmp oge %s %.*s, %s\n", S(is_normal), ty, S(magnitude), f32 ? "0x3810000000000000" : "0x0010000000000000");
+            putf(e->out, "  %.*s = fcmp oeq %s %.*s, 0x7FF0000000000000\n", S(is_inf), ty, S(magnitude));
+            putf(e->out, "  %.*s = fcmp uno %s %.*s, %.*s\n", S(is_nan), ty, S(value), S(value));
+            // (From the least to the most particular: subnormal, zero, normal, infinite, NaN.)
+            Str a = temp_name(e);
+            Str b = temp_name(e);
+            Str c = temp_name(e);
+            putf(e->out, "  %.*s = select i1 %.*s, i32 %.*s, i32 %.*s\n", S(a), S(is_zero), S(kinds[4]), S(kinds[3]));
+            putf(e->out, "  %.*s = select i1 %.*s, i32 %.*s, i32 %.*s\n", S(b), S(is_normal), S(kinds[2]), S(a));
+            putf(e->out, "  %.*s = select i1 %.*s, i32 %.*s, i32 %.*s\n", S(c), S(is_inf), S(kinds[1]), S(b));
+            v.text = temp_name(e);
+            putf(e->out, "  %.*s = select i1 %.*s, i32 %.*s, i32 %.*s\n", S(v.text), S(is_nan), S(kinds[0]), S(c));
             return v;
         }
         // memcpy and memmove: LLVM's own, giving the destination.

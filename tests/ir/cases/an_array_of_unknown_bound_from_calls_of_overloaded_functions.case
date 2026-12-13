@@ -1,0 +1,13 @@
+typedef float m128 __attribute__((__vector_size__(16), __aligned__(16)));
+struct D4 { double x[4]; };
+m128 Make(unsigned a, unsigned b, unsigned c, unsigned d) { m128 r = {(float)a, (float)b, (float)c, (float)d}; return r; }
+m128 Make(float a, float b, float c, float d) { m128 r = {a, b, c, d}; return r; }
+D4 Make(double a, double b, double c, double d) { return D4{{a, b, c, d}}; }
+template <class F, class V> int Count() {
+  const V Signs[] = {
+    Make(+1.0f, +1.0f, +1.0f, +1.0f),
+    Make(-1.0f, -1.0f, -1.0f, -1.0f),
+  };
+  return (int)sizeof(Signs);
+}
+int run() { return Count<float, m128>(); }

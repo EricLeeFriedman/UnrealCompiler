@@ -1326,6 +1326,15 @@ static QualType array_from_list(Sema* s, u32 init, Env env, QualType type) {
                 }
                 // (A call of a function that returns the class, "FRange R[] = {Back(), Front()};".)
                 if (k == NodeKind::Call && call_returns(s, clause, inst, c.a)) continue;
+                // (Or of one of several overloads, chosen by the arguments: "MakeVectorRegister(+1.0f,
+                // ...)" beside those of uint32 and of double.)
+                if (k == NodeKind::Call) {
+                    bool invalid = false;
+                    QualType made = unevaluated_type(s, clause, env, &invalid);
+                    const Type mt = made != 0 ? canonical_type(s, made) : Type{};
+                    if (mt.kind == TypeKind::LValueRef || mt.kind == TypeKind::RValueRef) made = mt.a;
+                    if (made != 0 && !invalid && (canonical(s, made) & ~kQualMask) == (canonical(s, c.a) & ~kQualMask)) continue;
+                }
                 if (k != NodeKind::InitList && k != NodeKind::Construct) return type;
             }
         }

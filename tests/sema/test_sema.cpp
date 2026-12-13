@@ -375,6 +375,50 @@ TEST(ir_calls_what_another_dll_exports_through_its_import) {
     fixture_end(&f);
 }
 
+TEST(ir_share_index_pads_inline_functions_and_lists_them) {
+    // With IrOptions::share_index (tools/bench/share_inline.py): each inline function defined in
+    // its COMDAT gets a linkage field as wide as "available_externally", and a line of the index
+    // with where that field and its " comdat" are, its body's lines and its name. A dynamic
+    // initializer is not listed, nor is a function not inline. Without the option the module is
+    // as before.
+    Fixture f = {};
+    fixture_begin(&f);
+    CHECK(analyse(&f, "inline int Twice(int x) { int y = x * 2; return y; }\n"
+                      "int Seed();\n"
+                      "inline int Global = Seed();\n"
+                      "int use() { return Twice(3) + Global; }\n"));
+    IrStats stats = {};
+    IrOptions options = {};
+    options.no_debug_info = true;
+    arena_reset(&f.out_arena);
+    const char* plain = push_str(&f.arena, ir_emit_module(&f.sema, &f.out_arena, &f.arena, &stats, options)).data;
+    Arena index = {};
+    REQUIRE(arena_init(&index, {.reserve_size = megabytes(1), .name = "share index"}));
+    options.share_index = &index;
+    arena_reset(&f.out_arena);
+    Str shared = ir_emit_module(&f.sema, &f.out_arena, &f.arena, &stats, options);
+    const char* text = push_str(&f.arena, shared).data;
+    const char* list = push_str(&f.arena, Str{reinterpret_cast<const char*>(index.base), arena_pos(&index)}).data;
+    CHECK(std::strstr(plain, "define linkonce_odr dso_local i32 @\"?Twice@@YAHH@Z\"(i32 %a0) comdat {") != nullptr);
+    const char* define = std::strstr(text, "define linkonce_odr         dso_local i32 @\"?Twice@@YAHH@Z\"(i32 %a0) comdat {");
+    REQUIRE(define != nullptr);
+    CHECK(std::strstr(text, "define linkonce_odr dso_local void @\"??__EGlobal@@3HA@@YAXXZ\"() comdat {") != nullptr);
+    CHECK(std::strlen(text) == std::strlen(plain) + 8);
+    // "complete 1", then one line: the field's offset, the " comdat" one, the body's lines, the name.
+    unsigned long long field = 0, comdat = 0, lines = 0;
+    char name[64] = {};
+    CHECK(std::strncmp(list, "complete 1\n", 11) == 0);
+    REQUIRE(std::sscanf(list + 11, "%llu %llu %llu %63s", &field, &comdat, &lines, name) == 4);
+    CHECK(std::strcmp(name, "?Twice@@YAHH@Z") == 0);
+    CHECK(field == static_cast<unsigned long long>(define - text) + 7);
+    CHECK(std::strncmp(text + field, "linkonce_odr         dso_local", 30) == 0);
+    CHECK(std::strncmp(text + comdat, " comdat {", 9) == 0);
+    CHECK(lines >= 3);
+    CHECK(std::strchr(list + 11, '\n') == list + std::strlen(list) - 1);  // (one function)
+    arena_destroy(&index);
+    fixture_end(&f);
+}
+
 TEST(sema_expression_types_match_clang_on_every_case) {
     Fixture f = {};
     fixture_begin(&f);

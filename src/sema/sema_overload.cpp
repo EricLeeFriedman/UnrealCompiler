@@ -3133,6 +3133,9 @@ static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u
                 if (d.scope != base_scope) continue;
                 ++base_steps;
                 if (d.kind != DeclKind::Function) continue;
+                // (An explicit one makes no argument's conversion, "explicit TStructTypeBitSet(
+                // std::initializer_list<...>)" beside a TConstArrayView.)
+                if (copy_init && has_keyword(s, x, Kw::explicit_)) continue;
                 QualType type = decl_type(s, x, base_envs[level]);
                 if (type == 0 || is_unresolved(s, type)) continue;
                 const Type ft = canonical_type(s, type);

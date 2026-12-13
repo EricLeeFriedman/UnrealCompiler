@@ -22,6 +22,18 @@ struct Builder {
   int Add(const Mesh* m, const MaterialArray& a = {}, int lod = -1) { return a.Num() * 10 + a.items[0]->v + lod; }
   int Add(const Component* c, const MaterialArray& a = {}, int lod = -1) { return a.Num() * 100; }
 };
+struct BitSetBase {
+  int bits;
+  BitSetBase() : bits(0) {}
+  explicit BitSetBase(std::initializer_list<const Material*> l) : bits((int)l.size()) {}
+};
+struct BitSet : BitSetBase { using BitSetBase::BitSetBase; };
+struct View {
+  const Material* const* data; unsigned long long n;
+  View(std::initializer_list<const Material*> l) : data(l.begin()), n(l.size()) {}
+};
+int create(const View& v) { return (int)v.n * 7; }
+int create(const BitSet& b) { return b.bits * 9; }
 int run() {
   Material mat = {4};
   const Material* p = &mat;
@@ -29,5 +41,5 @@ int run() {
   const Mesh* pm = &mesh;
   Builder b;
   MaterialArray two = { p, p };
-  return b.Add(pm, { p }) + two.Num() * 1000;
+  return b.Add(pm, { p }) + two.Num() * 1000 + create({ p }) * 10000;
 }

@@ -1,6 +1,28 @@
 target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
 target triple = "x86_64-pc-windows-msvc"
 
+define dso_local i32 @"?create@@YAHAEBUView@@@Z"(ptr %a0) {
+L0:
+  %v72 = alloca ptr, align 8
+  store ptr %a0, ptr %v72, align 8
+  %t0 = load ptr, ptr %v72, align 8
+  %t1 = getelementptr inbounds i8, ptr %t0, i64 8
+  %t2 = load i64, ptr %t1, align 8
+  %t3 = trunc i64 %t2 to i32
+  %t4 = mul nsw i32 %t3, 7
+  ret i32 %t4
+}
+
+define dso_local i32 @"?create@@YAHAEBUBitSet@@@Z"(ptr %a0) {
+L0:
+  %v74 = alloca ptr, align 8
+  store ptr %a0, ptr %v74, align 8
+  %t0 = load ptr, ptr %v74, align 8
+  %t1 = load i32, ptr %t0, align 4
+  %t2 = mul nsw i32 %t1, 9
+  ret i32 %t2
+}
+
 define dso_local i32 @"?run@@YAHXZ"() {
 L0:
   %m0 = alloca [16 x i8], align 8
@@ -10,30 +32,34 @@ L0:
   %m4 = alloca [16 x i8], align 8
   %m5 = alloca [8 x i8], align 8
   %m6 = alloca [16 x i8], align 8
-  %v58 = alloca [4 x i8], align 4
-  %v59 = alloca ptr, align 8
-  %v60 = alloca [4 x i8], align 4
-  %v61 = alloca ptr, align 8
-  %v62 = alloca [1 x i8], align 1
-  %v63 = alloca [40 x i8], align 8
-  call void @llvm.memset.p0.i64(ptr align 4 %v58, i8 0, i64 4, i1 false)
-  store i32 4, ptr %v58, align 4
-  store ptr %v58, ptr %v59, align 8
-  call void @llvm.memset.p0.i64(ptr align 4 %v60, i8 0, i64 4, i1 false)
-  store i32 2, ptr %v60, align 4
-  store ptr %v60, ptr %v61, align 8
-  %t0 = load ptr, ptr %v59, align 8
+  %m7 = alloca [16 x i8], align 8
+  %m8 = alloca [16 x i8], align 8
+  %m9 = alloca [8 x i8], align 8
+  %m10 = alloca [16 x i8], align 8
+  %v77 = alloca [4 x i8], align 4
+  %v78 = alloca ptr, align 8
+  %v79 = alloca [4 x i8], align 4
+  %v80 = alloca ptr, align 8
+  %v81 = alloca [1 x i8], align 1
+  %v82 = alloca [40 x i8], align 8
+  call void @llvm.memset.p0.i64(ptr align 4 %v77, i8 0, i64 4, i1 false)
+  store i32 4, ptr %v77, align 4
+  store ptr %v77, ptr %v78, align 8
+  call void @llvm.memset.p0.i64(ptr align 4 %v79, i8 0, i64 4, i1 false)
+  store i32 2, ptr %v79, align 4
+  store ptr %v79, ptr %v80, align 8
+  %t0 = load ptr, ptr %v78, align 8
   store ptr %t0, ptr %m1, align 8
   %t1 = getelementptr inbounds i8, ptr %m1, i64 8
-  %t2 = load ptr, ptr %v59, align 8
+  %t2 = load ptr, ptr %v78, align 8
   store ptr %t2, ptr %t1, align 8
   store ptr %m1, ptr %m0, align 8
   %t3 = getelementptr inbounds i8, ptr %m0, i64 8
   store i64 2, ptr %t3, align 8
   call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m2, ptr align 8 %m0, i64 16, i1 false)
-  %t4 = call ptr @"??0?$Array@PEBUMaterial@@@@QEAA@V?$initializer_list@PEBUMaterial@@@std@@@Z"(ptr %v63, ptr %m2)
-  %t5 = load ptr, ptr %v61, align 8
-  %t6 = load ptr, ptr %v59, align 8
+  %t4 = call ptr @"??0?$Array@PEBUMaterial@@@@QEAA@V?$initializer_list@PEBUMaterial@@@std@@@Z"(ptr %v82, ptr %m2)
+  %t5 = load ptr, ptr %v80, align 8
+  %t6 = load ptr, ptr %v78, align 8
   store ptr %t6, ptr %m5, align 8
   store ptr %m5, ptr %m4, align 8
   %t7 = getelementptr inbounds i8, ptr %m4, i64 8
@@ -41,11 +67,21 @@ L0:
   call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m6, ptr align 8 %m4, i64 16, i1 false)
   %t8 = call ptr @"??0?$Array@PEBUMaterial@@@@QEAA@V?$initializer_list@PEBUMaterial@@@std@@@Z"(ptr %m3, ptr %m6)
   %t9 = sub nsw i32 0, 1
-  %t10 = call i32 @"?Add@Builder@@QEAAHPEBUMesh@@AEBVMaterialArray@@H@Z"(ptr %v62, ptr %t5, ptr %m3, i32 %t9)
-  %t11 = call i32 @"?Num@?$Array@PEBUMaterial@@@@QEBAHXZ"(ptr %v63)
+  %t10 = call i32 @"?Add@Builder@@QEAAHPEBUMesh@@AEBVMaterialArray@@H@Z"(ptr %v81, ptr %t5, ptr %m3, i32 %t9)
+  %t11 = call i32 @"?Num@?$Array@PEBUMaterial@@@@QEBAHXZ"(ptr %v82)
   %t12 = mul nsw i32 %t11, 1000
   %t13 = add nsw i32 %t10, %t12
-  ret i32 %t13
+  %t14 = load ptr, ptr %v78, align 8
+  store ptr %t14, ptr %m9, align 8
+  store ptr %m9, ptr %m8, align 8
+  %t15 = getelementptr inbounds i8, ptr %m8, i64 8
+  store i64 1, ptr %t15, align 8
+  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m10, ptr align 8 %m8, i64 16, i1 false)
+  %t16 = call ptr @"??0View@@QEAA@V?$initializer_list@PEBUMaterial@@@std@@@Z"(ptr %m7, ptr %m10)
+  %t17 = call i32 @"?create@@YAHAEBUView@@@Z"(ptr %m7)
+  %t18 = mul nsw i32 %t17, 10000
+  %t19 = add nsw i32 %t13, %t18
+  ret i32 %t19
 }
 
 define linkonce_odr dso_local ptr @"??0?$Array@PEBUMaterial@@@@QEAA@V?$initializer_list@PEBUMaterial@@@std@@@Z"(ptr %this, ptr %a0) comdat {
@@ -136,6 +172,27 @@ L0:
 }
 
 $"?Num@?$Array@PEBUMaterial@@@@QEBAHXZ" = comdat any
+
+define linkonce_odr dso_local ptr @"??0View@@QEAA@V?$initializer_list@PEBUMaterial@@@std@@@Z"(ptr %this, ptr %a0) comdat {
+L0:
+  %this.addr = alloca ptr, align 8
+  %v70 = alloca ptr, align 8
+  store ptr %this, ptr %this.addr, align 8
+  store ptr %a0, ptr %v70, align 8
+  %t0 = load ptr, ptr %this.addr, align 8
+  %t1 = load ptr, ptr %this.addr, align 8
+  %t2 = load ptr, ptr %v70, align 8
+  %t3 = call ptr @"?begin@?$initializer_list@PEBUMaterial@@@std@@QEBAPEBQEBUMaterial@@XZ"(ptr %t2)
+  store ptr %t3, ptr %t1, align 8
+  %t4 = getelementptr inbounds i8, ptr %t1, i64 8
+  %t5 = load ptr, ptr %v70, align 8
+  %t6 = call i64 @"?size@?$initializer_list@PEBUMaterial@@@std@@QEBA_KXZ"(ptr %t5)
+  store i64 %t6, ptr %t4, align 8
+  %t7 = load ptr, ptr %this.addr, align 8
+  ret ptr %t7
+}
+
+$"??0View@@QEAA@V?$initializer_list@PEBUMaterial@@@std@@@Z" = comdat any
 
 define linkonce_odr dso_local i64 @"?size@?$initializer_list@PEBUMaterial@@@std@@QEBA_KXZ"(ptr %this) comdat {
 L0:

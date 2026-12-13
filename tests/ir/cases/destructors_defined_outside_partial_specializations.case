@@ -1,0 +1,5 @@
+template <class T, unsigned N> struct Leaf { ~Leaf(); T v; };
+template <unsigned N> struct Leaf<bool, N> { Leaf(); ~Leaf(); int x; };
+template <unsigned N> inline Leaf<bool, N>::Leaf() : x(N) {}
+template <unsigned N> inline Leaf<bool, N>::~Leaf() {}
+int run() { Leaf<bool, 3>* p = new Leaf<bool, 3>(); int r = p->x; delete p; return r; }

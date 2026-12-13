@@ -1583,9 +1583,10 @@ bool trait_value(Sema* s, Trait trait, const QualType* types, u32 count, Value* 
                     // (A pointer from an enum or a number, "std::is_constructible_v<UWidget*,
                     // EForceInit>": no conversion makes one, explicit or not.)
                     result = Answer::No;
-                } else if (implicit == Answer::No && c0.kind == TypeKind::Pointer && plain.kind == TypeKind::Pointer) {
+                } else if (implicit == Answer::No && c0.kind == TypeKind::Pointer && (plain.kind == TypeKind::Pointer || plain.kind == TypeKind::Array)) {
                     // (A pointer from a pointer: "T x(p)" converts p as "T x = p" does, so not
-                    // TNotNull<const B*> from a const A*.)
+                    // TNotNull<const B*> from a const A*. Nor from an array, "abc", which is its
+                    // first element's address.)
                     result = Answer::No;
                 }
                 break;

@@ -1,0 +1,22 @@
+struct U { };
+struct F { };
+struct G { };
+namespace M {
+namespace P {
+template <class T, class S = U> struct Reg {
+    int v;
+    Reg() : v(Bad(T())) {}
+    int Get() const { return v + 1; }
+};
+}
+using FReg = P::Reg<F>;
+template <> FReg::Reg();
+template <> int FReg::Get() const;
+template <> P::Reg<G>::Reg();
+}
+int run() { M::FReg r; M::P::Reg<G> g; return r.Get() + g.v; }
+namespace M {
+template <> FReg::Reg() : v(10) {}
+template <> int FReg::Get() const { return v * 3; }
+template <> P::Reg<G>::Reg() : v(200) {}
+}

@@ -186,7 +186,9 @@ bool parse_template_args(Parser* p) {
     if (!close_angle(p)) return false;
     // A ">>" that closed two lists is now the second ">": the outer list ends after it, and
     // this one has no closing token of its own.
-    p->closers.put(open, p->pos | (whole ? 0 : kCloserSplit));
+    bool added = false;
+    *p->closers.find_or_add(open, 0, &added) = p->pos | (whole ? 0 : kCloserSplit);
+    if (added && p->tentative != 0) p->closer_log.push(open);
     return true;
 }
 
@@ -816,6 +818,19 @@ bool parse_primary(Parser* p) {
             if (n.kind == NameKind::Type || (n.kind == NameKind::ClassTemplate && (at(p, Tok::LParen) || at(p, Tok::LBrace)))) {
                 return parse_functional_cast_tail(p, node_type(p, first));
             }
+            if ((n.flags & kNameIsDestructor) && n.name_tok >= first + 3 && p->toks.data[n.name_tok - 2].kind == Tok::ColonColon && at(p, Tok::LParen)) {
+                // "Base::~Base()" in a member function: "this->Base::~Base()".
+                u32 self = node_new(p, NodeKind::This, first);
+                u32 made = node_wrap(p, NodeKind::Member, first, self);
+                if (made != 0) {
+                    p->nodes.data[made].op = static_cast<u16>(Tok::Arrow);
+                    p->nodes.data[made].extra = first;
+                    p->nodes.data[made].tok = n.name_tok;
+                    p->nodes.data[made].ref = n.decl;
+                }
+                p->node = made;
+                return true;
+            }
             u32 made = node_new(p, NodeKind::Name, n.name_tok);
             if (made != 0) {
                 p->nodes.data[made].ref = n.decl;
@@ -1199,6 +1214,8 @@ bool parse_lambda(Parser* p) {
     scope_push(p, ScopeKind::Function, 0);
     bump(p);  // [
     bool ok = true;
+    u32 named[32] = {};  // the init-captures' variables, named after the last capture
+    u32 named_count = 0;
     while (ok && !at(p, Tok::RSquare)) {
         if (at(p, Tok::Amp) || at(p, Tok::Equal)) {
             // A default, or a capture by reference.
@@ -1244,15 +1261,25 @@ bool parse_lambda(Parser* p) {
                 p->parent = saved_parent;
                 p->orphans = saved_orphans;
                 if (var != 0 && name != 0 && p->scope != 0) {
-                    u32* slot = p->names.find_or_add((u64{p->scope} << 32) | name, 0);
-                    p->decls.data[var].prev_named = *slot;
-                    *slot = var;
+                    if (named_count == 32) {
+                        ok = fail(p, "a lambda with this many init-captures");
+                    } else {
+                        named[named_count++] = var;
+                    }
                 }
             }
         } else {
             ok = fail(p, "expected a lambda capture");
         }
         if (!eat(p, Tok::Comma)) break;
+    }
+    // (Named once all are read: neither does the next one's initializer see them, "[P = *P,
+    // T = (*P)->Last]" reads the P around the lambda twice, [expr.prim.lambda.capture]/6.)
+    for (u32 i = 0; i < named_count; ++i) {
+        u32 var = named[i];
+        u32* slot = p->names.find_or_add((u64{p->scope} << 32) | p->decls.data[var].name, 0);
+        p->decls.data[var].prev_named = *slot;
+        *slot = var;
     }
     ok = ok && expect(p, Tok::RSquare, "expected ']' after the lambda's captures");
 

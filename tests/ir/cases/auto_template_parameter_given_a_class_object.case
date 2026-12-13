@@ -1,0 +1,18 @@
+// "template <C auto V>" given a constant object of a class: V is of that class, and
+// decltype(V) names it (UnifiedError's FError::GetErrorContext<CErrorDeclaration auto>()).
+template <class T> concept HasPayload = requires { typename T::PayloadType; };
+struct Payload { int A; };
+struct Declaration { using PayloadType = Payload; int Code; };
+inline constexpr Declaration WithInt{7};
+inline constexpr Declaration WithOther{9};
+struct Error {
+    Payload* p;
+    template <HasPayload auto D> const typename decltype(D)::PayloadType* Get() const { return D.Code == 7 ? p : nullptr; }
+    template <auto D> int CodeOf() const { return D.Code; }
+};
+int run() {
+    Payload payload{5};
+    Error e{&payload};
+    const Payload* got = e.Get<WithInt>();
+    return (got == &payload ? 100 : 0) + (e.Get<WithOther>() == nullptr ? 10 : 0) + e.CodeOf<WithOther>() + got->A * 1000;
+}

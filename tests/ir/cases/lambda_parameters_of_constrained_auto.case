@@ -1,0 +1,13 @@
+// Lambdas with constrained "auto" parameters, "N::C auto", "C auto", "const C auto&" and "C<U> auto":
+// deduced as "auto" is (UnifiedErrorTests' "[](FError E, UE::UnifiedError::CErrorContext auto Context, ...)").
+namespace N { template<class T> concept C = sizeof(T) >= 1; template<class T, class U> concept Same = __is_same(T, U); }
+template<class T> concept D = sizeof(T) >= 1;
+struct S { int a; };
+int run() {
+    auto a = [](N::C auto x) { return x.a; };
+    auto b = [](D auto x, int k) { return x.a * k; };
+    auto c = [](const N::C auto& x) { return x.a; };
+    auto e = [](N::Same<S> auto x) { return x.a; };
+    S s{4};
+    return a(S{1}) * 1000 + b(S{2}, 3) * 100 + c(s) * 10 + e(S{5}) + a(7.5 > 1 ? S{0} : S{0});
+}

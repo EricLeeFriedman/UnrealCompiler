@@ -1,0 +1,15 @@
+// A member operator== template and a friend one defined in the same class template that mirror each
+// other: of "a == o" and "o == a", the one that takes the operands as written is chosen, neither being
+// more specialized (SlateCore's TObservableArray beside TArray).
+template <class T, class A = int> struct Arr { T v; };
+template <class T> struct Obs {
+    Arr<T> a;
+    template <class A> int operator==(Arr<T, A>& o) const { return 10 + o.v; }
+    int operator==(const Obs& o) const { return 20; }
+    template <class A> friend int operator==(Arr<T, A>& o, const Obs& self) { return 30 + o.v + self.a.v; }
+};
+int run() {
+    Arr<int> a{1};
+    Obs<int> o{{2}};
+    return (a == o) * 100 + (o == a);
+}

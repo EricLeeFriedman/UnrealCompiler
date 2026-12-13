@@ -1,0 +1,7 @@
+int run() {
+    int ev[4] = {1, 2, 3, 4};
+    const auto MakeWait = [&ev](int Index) { return [&ev, Index] { return ev[Index] * 10; }; };
+    auto w = MakeWait(2);
+    auto Gen = [](int k) { return [k](int x) { return k + x; }; };
+    return w() + Gen(5)(1) * 100 + MakeWait(1)() * 1000;
+}

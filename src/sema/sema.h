@@ -318,10 +318,13 @@ struct BaseSpec {
     u32 decl;  // the base's Class (the Record type's declaration)
     u32 inst;
     u8 is_virtual;
-    u8 reserved;
+    u8 access;  // kBaseSpecPublic, kBaseSpecProtected or kBaseSpecPrivate
     u16 reserved2;
 };
 UC_ASSERT_PLAIN_DATA(BaseSpec);
+inline constexpr u8 kBaseSpecPublic = 0;
+inline constexpr u8 kBaseSpecProtected = 1;
+inline constexpr u8 kBaseSpecPrivate = 2;
 
 struct SemaStats {
     u64 types;

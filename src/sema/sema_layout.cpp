@@ -75,14 +75,18 @@ bool read_bases(Sema* s, u32 def, u32 inst, BaseSpec* out, u32 cap, u32* count, 
     }
     if (t >= end) return true;
     ++t;
+    // (A base's access: as written, or a class's private and a struct's public.)
+    u8 default_access = kw_at(s, sx->spec_first) == Kw::class_ ? kBaseSpecPrivate : kBaseSpecPublic;
     while (t < end) {
         bool is_virtual = false;
+        u8 access = default_access;
         for (;;) {
             Kw k = kw_at(s, t);
             if (k == Kw::virtual_) {
                 is_virtual = true;
                 ++t;
             } else if (k == Kw::public_ || k == Kw::protected_ || k == Kw::private_) {
+                access = k == Kw::public_ ? kBaseSpecPublic : k == Kw::protected_ ? kBaseSpecProtected : kBaseSpecPrivate;
                 ++t;
             } else if (tok_is(s, t, Tok::LSquare) || k == Kw::declspec || k == Kw::attribute) {
                 t = skip_attribute(s, t, end);
@@ -128,6 +132,7 @@ bool read_bases(Sema* s, u32 def, u32 inst, BaseSpec* out, u32 cap, u32* count, 
             spec.decl = c.a;
             spec.inst = c.d;
             spec.is_virtual = is_virtual ? 1 : 0;
+            spec.access = access;
             out[(*count)++] = spec;
         }
         if (t < end && tok_is(s, t, Tok::Comma)) {

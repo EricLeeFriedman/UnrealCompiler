@@ -4936,6 +4936,21 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
         Scalar known_as = scalar_of(s, declared);
         if ((known_as.kind == kInt || known_as.kind == kBool) && d.init != 0 && eval_node(s, d.init, e->typer.env, &known, &known_why)) return constant(e, typed.type, known.bits);
     }
+    if (!local && d.init != 0 && is_reference(s, declared) && d.kind == DeclKind::Var && !variable_is_extern(s, decl)) {
+        // A reference bound to a string literal, "static inline decltype(auto) Format =
+        // "\\u%04x";" (Core's TCbJsonWriterConstants): the literal, which is where it refers.
+        u32 bound = d.init;
+        while (p->nodes.data[bound].kind == NodeKind::Paren && p->nodes.data[bound].first != 0) bound = p->nodes.data[bound].first;
+        // (Of an array, which binds to the literal itself: not "const FName& G = L"Node";",
+        // bound to a temporary made from it.)
+        if (p->nodes.data[bound].kind == NodeKind::String && canonical_type(s, canonical_type(s, declared).a).kind == TypeKind::Array) {
+            Val literal = expr(e, bound);
+            if (e->why != nullptr) return Val{};
+            literal.type = canonical_type(s, declared).a;
+            literal.scalar = scalar_of(s, literal.type);
+            return literal;
+        }
+    }
     if (!local) {
         if (p->scopes.data[d.scope].kind == ScopeKind::Class) {
             // A static member of a class that is not a template.

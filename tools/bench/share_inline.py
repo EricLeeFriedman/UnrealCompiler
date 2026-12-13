@@ -16,12 +16,19 @@ even optimized there. That saves more (LLVM CPU over the whole corpus: -22.6% at
 but the line count, taken before optimization, does not tell what LLVM inlines: on ControlRig,
 declaring at 100 lines kept 2,141 call sites from being inlined (a format check that folds away,
 a bit-array scan, a hash mix), and at 30 lines 6,185. So it is off by default (0).
-With `--profile FILE` (made by `--make-profile` after a build whose LLVM steps recorded what they
-inlined, llvm_step.py), the shared functions that no module of the link inlined are instead only
+With `--profile FILE`, the shared functions that no module of the link inlined are instead only
 declared outside their owner: LLVM inlined them nowhere, so nothing is lost, and they are neither
 optimized nor generated there. A missing profile, or one that does not name a function, leaves it
 available_externally; a stale one can only cost inlining, as the owner still defines every
-function. (ControlRig: LLVM CPU -23.4% against -10.7% without; Core: -17.7% against -8.1%.)
+function. The profile is made in the build itself, by a wave: a fixed tenth of the link's modules
+(in_wave, by a hash of the module's name) go first and record what LLVM inlined (llvm_step.py);
+then `--after-wave` writes the profile from those records (make_profile) and declares, in the
+other modules, the shared functions the wave defined and never inlined (declare_available). A
+function the wave never inlined, the other modules almost never inline either: of the copies
+declared, 38 of 4,852 on ControlRig and 17 of 6,090 on Core had been inlined somewhere. LLVM CPU against main, file by file: a clean build with no
+profile (the wave's recording included) -19.4% on ControlRig and -13.4% on Core, against -11.6%
+and -8.2% with available_externally alone; a build that finds the profile skips the wave and
+declares in every module (-22.6%, -14.3%).
 A function of fewer than `--min-lines` lines is left as it is: it is mostly inlined everywhere,
 and owning it would make one module keep a copy that nothing may call.
 
@@ -32,6 +39,7 @@ declarations are read. A module whose index says it is incomplete (some function
 generated, so a clang-cl compile may replace it) takes no part, nor does one without an index.
 
     share_inline.py [--min-lines N] [--declare-over N] [--profile FILE] --out share.json <module.ll>... | @<list file>
+    share_inline.py --after-wave --profile FILE <module.ll>... | @<list file>
     share_inline.py --make-profile FILE <module.ll>... | @<list file>
 """
 from __future__ import annotations
@@ -48,6 +56,12 @@ OTHER = b"available_externally"
 COMDAT = b" comdat"
 DEFAULT_MIN_LINES = 10
 DEFAULT_DECLARE_OVER = 0
+WAVE_PER_MILLE = 100  # the share of a link's modules that record what LLVM inlined, for the rest
+
+
+def in_wave(module: str) -> bool:
+    """Whether a module (its name, without ".ll") goes first and records what LLVM inlined."""
+    return int.from_bytes(hashlib.blake2b(module.encode("utf-8", "surrogateescape"), digest_size=8).digest(), "little") % 1000 < WAVE_PER_MILLE
 
 
 def read_index(ll: Path):
@@ -153,25 +167,73 @@ def read_profile(path: Path | None) -> set | None:
         return None
 
 
-def make_profile(modules: list[Path]) -> dict:
-    """The link's shared functions (in the .share indexes) that no module inlined (in the
-    .inlined records llvm_step.py wrote beside them). A function a module without a record
-    defines is left out: what that module inlined is not known."""
-    defined: dict[str, list[Path]] = {}
+def make_profile(modules: list[Path], recorded: list[Path] | None = None) -> dict:
+    """The link's shared functions (in the .share indexes) that a recorded module defines and no
+    recorded module inlined (in the .inlined records llvm_step.py wrote beside them). `recorded`:
+    the modules whose records count, by default those that have one."""
+    defined: dict[str, int] = {}
+    seen = set()
     inlined = set()
-    unrecorded = set()
+    count = 0
     for ll in modules:
         index = read_index(ll)
         if index is None or not index[0]:
             continue
+        names = [name for _, _, _, name in index[1]]
+        for name in names:
+            defined[name] = defined.get(name, 0) + 1
+        if recorded is not None and ll not in recorded:
+            continue
         try:
             inlined.update(ll.with_suffix(".inlined").read_text(encoding="utf-8", errors="surrogateescape").split("\n"))
         except OSError:
-            unrecorded.add(ll)
-        for _, _, _, name in index[1]:
-            defined.setdefault(name, []).append(ll)
-    never = sorted(n for n, lls in defined.items() if len(lls) > 1 and n not in inlined and not any(ll in unrecorded for ll in lls))
-    return {"never_inlined": never, "modules": len(modules), "unrecorded": len(unrecorded)}
+            continue
+        count += 1
+        seen.update(names)
+    never = sorted(n for n in seen if defined[n] > 1 and n not in inlined)
+    return {"never_inlined": never, "modules": len(modules), "recorded": count}
+
+
+def declare_available(modules: list[Path], names: set) -> int:
+    """Declares, in place, each of `names` that a module has made available_externally (share):
+    never an owner's definition, or a function share left alone."""
+    declared = 0
+    for ll in modules:
+        index = read_index(ll)
+        if index is None or not index[0]:
+            continue
+        data = None
+        with open(ll, "r+b") as f:
+            for field, comdat, _, name in index[1]:
+                if name not in names:
+                    continue
+                f.seek(field)
+                if f.read(WIDTH) != OTHER:
+                    continue
+                if data is None:
+                    data = ll.read_bytes()
+                declare(f, data, field, comdat)
+                declared += 1
+    return declared
+
+
+def after_wave(modules: list[Path], profile_path: Path) -> dict | None:
+    """With no profile at `profile_path` yet: writes it from the wave's records, and declares what
+    it names in the modules outside the wave. (With one, share declared from it already.)"""
+    if read_profile(profile_path) is not None:
+        return None
+    wave = [ll for ll in modules if in_wave(ll.stem)]
+    profile = make_profile(modules, wave)
+    profile_path.write_text(json.dumps(profile), encoding="utf-8", errors="surrogateescape")
+    profile["declared"] = declare_available([ll for ll in modules if ll not in wave], set(profile["never_inlined"]))
+    return profile
+
+
+def forget_wave_records(modules: list[Path]) -> None:
+    """Before the wave records: no record left from an earlier build may stand in for its own."""
+    for ll in modules:
+        if in_wave(ll.stem):
+            ll.with_suffix(".inlined").unlink(missing_ok=True)
 
 
 def main() -> int:
@@ -182,6 +244,8 @@ def main() -> int:
     ap.add_argument("--declare-over", type=int, default=DEFAULT_DECLARE_OVER, metavar="N",
                     help=f"outside its owner, a function of N or more lines is only declared; 0: never (default {DEFAULT_DECLARE_OVER})")
     ap.add_argument("--profile", type=Path, help="declare outside their owners the functions this profile says no module inlined")
+    ap.add_argument("--after-wave", action="store_true",
+                    help="with --profile, where it does not exist: write it from the wave's records and declare what it names outside the wave")
     ap.add_argument("--make-profile", type=Path, metavar="FILE", help="write the link's profile from its modules' .inlined records, and change nothing")
     ap.add_argument("modules", nargs="+", type=Path, help="the link's modules (.ll), each with its .share index")
     args = ap.parse_args()
@@ -189,8 +253,20 @@ def main() -> int:
         profile = make_profile(args.modules)
         args.make_profile.write_text(json.dumps(profile), encoding="utf-8", errors="surrogateescape")
         print(f"share_inline: profile of {profile['modules']} modules: {len(profile['never_inlined'])} shared functions never inlined"
-              f" ({profile['unrecorded']} modules had no record)")
+              f" ({profile['recorded']} modules recorded)")
         return 0
+    if args.after_wave:
+        if args.profile is None:
+            ap.error("--after-wave needs --profile")
+        profile = after_wave(args.modules, args.profile)
+        if profile is None:
+            print("share_inline: the profile was there already; nothing to do")
+        else:
+            print(f"share_inline: wave of {profile['recorded']} of {profile['modules']} modules: {len(profile['never_inlined'])} shared "
+                  f"functions never inlined, {profile['declared']} copies declared outside the wave")
+        return 0
+    if args.profile is not None and read_profile(args.profile) is None:
+        forget_wave_records(args.modules)
     summary = share(args.modules, args.min_lines, args.declare_over, read_profile(args.profile))
     if args.out:
         args.out.write_text(json.dumps(summary, indent=1))

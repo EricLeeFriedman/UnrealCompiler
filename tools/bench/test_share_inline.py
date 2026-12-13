@@ -79,17 +79,54 @@ class ShareTests(unittest.TestCase):
             body = declared.read_text().split('@"F"', 1)[1].split('define', 1)[0]
             self.assertTrue(all(line == "" or line.startswith(";") for line in body.split("\n")[1:]))
 
-    def test_missing_record_or_profile_falls_back(self):
+    def test_missing_profile_falls_back(self):
         with tempfile.TemporaryDirectory() as tmp:
             folder = Path(tmp)
             a = write(folder, "a", {"F": 20})
             b = write(folder, "b", {"F": 20})
-            a.with_suffix(".inlined").write_text("")
-            # (b has no record: what it inlined is not known, so F is not in the profile.)
-            self.assertEqual(share_inline.make_profile([a, b])["never_inlined"], [])
             self.assertIsNone(share_inline.read_profile(folder / "none.json"))
             share_inline.share([a, b], declare_names=share_inline.read_profile(folder / "none.json"))
             self.assertEqual(sorted([linkage(a, "F"), linkage(b, "F")]), ["define available_externally", "define weak_odr"])
+
+    def test_wave_profiles_and_declares_outside_the_wave(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            wave = write(folder, "wave", {"F": 20, "G": 20, "H": 20})
+            others = [write(folder, n, {"F": 20, "G": 20, "H": 20, "K": 20}) for n in ("b", "c", "d")]
+            modules = [wave, *others]
+            saved = share_inline.in_wave
+            share_inline.in_wave = lambda module: module == "wave"
+            try:
+                # (A record left from an earlier build is forgotten before the wave records.)
+                stale = others[0].with_suffix(".inlined")
+                stale.write_text("F\n")
+                wave.with_suffix(".inlined").write_text("F\nG\nK\n")
+                share_inline.forget_wave_records(modules)
+                self.assertFalse(wave.with_suffix(".inlined").exists())
+                share_inline.share(modules)
+                wave.with_suffix(".inlined").write_text("G\n")
+                path = folder / "p.json"
+                profile = share_inline.after_wave(modules, path)
+            finally:
+                share_inline.in_wave = saved
+            # (K is not the wave's to judge; only records of the wave count.)
+            self.assertEqual(profile["never_inlined"], ["F", "H"])
+            self.assertEqual(profile["recorded"], 1)
+            self.assertEqual(share_inline.read_profile(path), {"F", "H"})
+            for name in ("F", "H"):
+                kinds = sorted(linkage(m, name) for m in modules)
+                # (The owner keeps its definition; the wave, built already, keeps its copy.)
+                self.assertEqual(kinds.count("define weak_odr"), 1)
+                self.assertEqual(kinds.count("declare"), 3 if linkage(wave, name) == "define weak_odr" else 2)
+                self.assertNotEqual(linkage(wave, name), "declare")
+            for name in ("G", "K"):
+                self.assertNotIn("declare", [linkage(m, name) for m in modules])
+            # (With the profile there, a second run changes nothing.)
+            self.assertIsNone(share_inline.after_wave(modules, path))
+
+    def test_in_wave_takes_about_a_tenth(self):
+        picked = sum(share_inline.in_wave(f"{i:05d}_Engine_Module{i}") for i in range(10000))
+        self.assertTrue(800 < picked < 1200, picked)
 
 
 FAKE_CLANG = """import sys

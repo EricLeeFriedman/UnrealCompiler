@@ -10980,6 +10980,11 @@ bool default_does_nothing(Emit* e, QualType type, u32 depth) {
     const RecordLayout copy = *plain_layout(s, type);
     for (u32 child = p->decls.data[copy.decl].first_child; child != 0; child = p->decls.data[child].next) {
         const Decl& d = p->decls.data[child];
+        // (An unnamed struct or union: its members, "union { int* l; uint64 Bits = 0; };".)
+        if (d.kind == DeclKind::Class && d.reserved == kClassAnonymousMember) {
+            if (!default_does_nothing(e, type_record(s, tag_key(s, child), copy.inst), depth + 1)) return false;
+            continue;
+        }
         if (d.kind != DeclKind::Field) continue;
         if (d.init != 0 || !default_does_nothing(e, decl_type(s, child, copy.inst), depth + 1)) return false;
     }
@@ -10999,7 +11004,22 @@ void default_member(Emit* e, const RecordLayout* layout, u32 i, Str to) {
     u32 field = s->field_decls.data[layout->first_field + i];
     const Decl& fd = p->decls.data[field];
     u64 bits = s->field_offsets.data[layout->first_field + i];
-    if (fd.kind != DeclKind::Field) return;  // an unnamed struct or union: its members have no initializers followed here
+    if (fd.kind == DeclKind::Class && fd.reserved == kClassAnonymousMember) {
+        // An unnamed struct or union: its members, each made as it would be in a class of its
+        // own ("union { FMapHandle Fixed; FAssetDataTagMap* Loose; uint64 Bits = 0; };").
+        QualType inner_type = type_record(s, tag_key(s, field), layout->inst);
+        const RecordLayout* inner = plain_layout(s, inner_type);
+        if (inner != nullptr && default_does_nothing(e, inner_type, 0)) return;
+        if (inner == nullptr) {
+            fail(e, "an unnamed struct or union member whose layout is not known");
+            return;
+        }
+        const RecordLayout copy = *inner;
+        Str at = offset_address(e, to, bits / 8);
+        for (u32 j = 0; j < copy.field_count && e->why == nullptr; ++j) default_member(e, &copy, j, at);
+        return;
+    }
+    if (fd.kind != DeclKind::Field) return;
     QualType field_type = decl_type(s, field, layout->inst);
     if (field_type == 0 || is_unresolved(s, field_type)) {
         fail(e, "a member with no type");
@@ -11059,13 +11079,10 @@ void default_member(Emit* e, const RecordLayout* layout, u32 i, Str to) {
         return;
     }
     if (fd.init == 0 && kind != TypeKind::Record) return;
-    // (A union's members: only one with an initializer of its own is made, and as a number
-    // or a pointer.)
+    // (A union's members: only the one with an initializer of its own is made: a number, a
+    // pointer or an array of them, "int ABC[3] = { InvalidID, InvalidID, InvalidID };".)
     // (An object with one is made by its constructor: "FSchemaView InnerSchema{NoInit};".)
-    if ((layout->flags & kLayoutUnion) && (fd.init == 0 || kind == TypeKind::Array)) {
-        if (fd.init != 0) fail(e, "a union's member of this kind with an initializer");
-        return;
-    }
+    if ((layout->flags & kLayoutUnion) && fd.init == 0) return;
     Str address = offset_address(e, to, bits / 8);
     // The initializer means what it does in the class (in a class template's instance, there:
     // "Index = kNull"), wherever the object is made: typed there, generated here.

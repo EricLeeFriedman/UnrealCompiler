@@ -1,0 +1,22 @@
+// "inline static std::atomic<FTable*> GlobalTable;" and "inline static FWordMutex CreateMutex;"
+// (Unreal's ParkingLot): a static member declared inline in its class with no initializer is
+// defined, made by its default constructor, in each object file that uses it.
+int Made;
+struct Mutex { constexpr Mutex() = default; unsigned long long State = 0; };
+struct Counted { Counted() { ++Made; } int N = 4; };
+template <class T> struct Allocator {
+  static void Lock() { FreeListMutex.State = sizeof(T); }
+  inline static Mutex FreeListMutex;
+};
+struct Table {
+  static Table* Get() { return Global; }
+  static unsigned long long Lock() { CreateMutex.State += 1; Allocator<int>::Lock(); Allocator<double>::Lock(); return CreateMutex.State; }
+  inline static Table* Global;
+  inline static Mutex CreateMutex;
+  inline static Counted Count;
+};
+int run() {
+  bool ok = Table::Lock() == 1 && Table::Get() == nullptr && Allocator<int>::FreeListMutex.State == 4 && Allocator<double>::FreeListMutex.State == 8 &&
+            Table::Count.N == 4 && Made == 1;
+  return ok ? 0 : 1;
+}

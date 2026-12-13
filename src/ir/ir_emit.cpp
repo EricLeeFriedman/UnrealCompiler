@@ -5188,7 +5188,10 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
                 // program starts, "inline static const FName TypeName = FName(...)": each object
                 // file that uses the instance's makes it, by a function its comdat keeps, and the
                 // program keeps one.)
-                if (placed && defined_here && d.init != 0 && !is_reference(s, declared) &&
+                // (Or with no initializer, an object its default constructor makes: "inline static
+                // FWordMutex FreeListMutex;".)
+                bool made_object = d.init == 0 && canonical_type(s, declared).kind == TypeKind::Record && has_specifier(s, decl, Kw::inline_);
+                if (placed && (defined_here || made_object) && (d.init != 0 || made_object) && !is_reference(s, declared) &&
                     (has_specifier(s, decl, Kw::inline_) || has_specifier(s, decl, Kw::constexpr_))) {
                     if (!made_at_start(e, decl, member_inst, declared)) return fail(e, "a static inline member of a class template's instance that is not made when the program starts");
                     defined_here = false;
@@ -5293,8 +5296,10 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
         // (A static member declared "inline" in its class with its value there, which is not a
         // constant known here, "inline static const FName GroupName = "Transform";": each object
         // file that uses it makes it, by a function its comdat keeps, and the program keeps one.)
-        if (p->scopes.data[d.scope].kind == ScopeKind::Class && d.init != 0 && d.parent == p->scopes.data[d.scope].owner && has_specifier(s, decl, Kw::inline_) &&
-            !has_specifier(s, decl, Kw::constexpr_) && !is_reference(s, declared)) {
+        // (Or with no initializer, an object its default constructor makes: "inline static
+        // std::atomic<FTable*> GlobalTable;", "inline static FWordMutex CreateMutex;".)
+        if (p->scopes.data[d.scope].kind == ScopeKind::Class && (d.init != 0 || canonical_type(s, declared).kind == TypeKind::Record) &&
+            d.parent == p->scopes.data[d.scope].owner && has_specifier(s, decl, Kw::inline_) && !has_specifier(s, decl, Kw::constexpr_) && !is_reference(s, declared)) {
             Value value = {};
             Why why = Why::None;
             Scalar sc = scalar_of(s, declared);

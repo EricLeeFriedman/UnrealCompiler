@@ -21012,6 +21012,124 @@ static void emit_linker_options(Sema* s, Arena* out, Arena* scratch) {
     put(out, str_lit("}\n"));
 }
 
+// MD5 of `len` bytes (RFC 1321), for names MSVC hashes.
+static void md5_block(u32 h[4], const u8* block) {
+    static const u32 k[64] = {
+        0xd76aa478, 0xe8c7b756, 0x242070db, 0xc1bdceee, 0xf57c0faf, 0x4787c62a, 0xa8304613, 0xfd469501, 0x698098d8, 0x8b44f7af, 0xffff5bb1,
+        0x895cd7be, 0x6b901122, 0xfd987193, 0xa679438e, 0x49b40821, 0xf61e2562, 0xc040b340, 0x265e5a51, 0xe9b6c7aa, 0xd62f105d, 0x02441453,
+        0xd8a1e681, 0xe7d3fbc8, 0x21e1cde6, 0xc33707d6, 0xf4d50d87, 0x455a14ed, 0xa9e3e905, 0xfcefa3f8, 0x676f02d9, 0x8d2a4c8a, 0xfffa3942,
+        0x8771f681, 0x6d9d6122, 0xfde5380c, 0xa4beea44, 0x4bdecfa9, 0xf6bb4b60, 0xbebfbc70, 0x289b7ec6, 0xeaa127fa, 0xd4ef3085, 0x04881d05,
+        0xd9d4d039, 0xe6db99e5, 0x1fa27cf8, 0xc4ac5665, 0xf4292244, 0x432aff97, 0xab9423a7, 0xfc93a039, 0x655b59c3, 0x8f0ccc92, 0xffeff47d,
+        0x85845dd1, 0x6fa87e4f, 0xfe2ce6e0, 0xa3014314, 0x4e0811a1, 0xf7537e82, 0xbd3af235, 0x2ad7d2bb, 0xeb86d391};
+    static const u8 r[64] = {7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 5, 9,  14, 20, 5, 9,  14, 20, 5, 9,  14, 20, 5, 9,  14, 20,
+                             4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21};
+    u32 w[16] = {};
+    for (u32 i = 0; i < 16; ++i) w[i] = u32{block[i * 4]} | (u32{block[i * 4 + 1]} << 8) | (u32{block[i * 4 + 2]} << 16) | (u32{block[i * 4 + 3]} << 24);
+    u32 a = h[0], b = h[1], c = h[2], d = h[3];
+    for (u32 i = 0; i < 64; ++i) {
+        u32 f = 0;
+        u32 g = 0;
+        if (i < 16) {
+            f = (b & c) | (~b & d);
+            g = i;
+        } else if (i < 32) {
+            f = (d & b) | (~d & c);
+            g = (5 * i + 1) % 16;
+        } else if (i < 48) {
+            f = b ^ c ^ d;
+            g = (3 * i + 5) % 16;
+        } else {
+            f = c ^ (b | ~d);
+            g = (7 * i) % 16;
+        }
+        u32 next = d;
+        d = c;
+        c = b;
+        u32 x = a + f + k[i] + w[g];
+        b = b + ((x << r[i]) | (x >> (32 - r[i])));
+        a = next;
+    }
+    h[0] += a;
+    h[1] += b;
+    h[2] += c;
+    h[3] += d;
+}
+
+static void md5(const u8* data, u64 len, u8 digest[16]) {
+    u32 h[4] = {0x67452301, 0xefcdab89, 0x98badcfe, 0x10325476};
+    u64 whole = len / 64 * 64;
+    for (u64 at = 0; at < whole; at += 64) md5_block(h, data + at);
+    u8 tail[128] = {};
+    u64 rest = len - whole;
+    std::memcpy(tail, data + whole, rest);
+    tail[rest] = 0x80;
+    u64 blocks = rest + 9 <= 64 ? 1 : 2;
+    u64 bits = len * 8;
+    for (u32 i = 0; i < 8; ++i) tail[blocks * 64 - 8 + i] = static_cast<u8>(bits >> (8 * i));
+    for (u64 b = 0; b < blocks; ++b) md5_block(h, tail + b * 64);
+    for (u32 i = 0; i < 16; ++i) digest[i] = static_cast<u8>(h[i / 4] >> (8 * (i % 4)));
+}
+
+// Names of 4096 characters or more, as MSVC and clang-cl write them: "??@" and the MD5 of the
+// name in hexadecimal, then "@". Each `@"name"` and `$"name"` of the module text from `start` is
+// rewritten in place (the text only gets shorter).
+static void hash_long_names(Arena* out, u64 start) {
+    const u64 kLongest = 4095;
+    u8* text = out->base;
+    u64 end = arena_pos(out);
+    u64 read = start;
+    u64 write = start;
+    bool changed = false;
+    // (Quoted text pairs its quotes, as LLVM writes a quote inside one as \22; a comment line,
+    // "; not generated: ...", is passed over whole.)
+    u64 at = start;
+    while (at < end) {
+        if (text[at] == ';' && (at == start || text[at - 1] == '\n')) {
+            const u8* line_end = static_cast<const u8*>(std::memchr(text + at, '\n', end - at));
+            at = line_end == nullptr ? end : static_cast<u64>(line_end - text) + 1;
+            continue;
+        }
+        if (text[at] == '\n') {
+            ++at;
+            continue;
+        }
+        const u8* line_end = static_cast<const u8*>(std::memchr(text + at, '\n', end - at));
+        u64 stop = line_end == nullptr ? end : static_cast<u64>(line_end - text);
+        while (at < stop) {
+            const u8* open = static_cast<const u8*>(std::memchr(text + at, '"', stop - at));
+            if (open == nullptr) break;
+            u64 open_at = static_cast<u64>(open - text);
+            const u8* close = static_cast<const u8*>(std::memchr(text + open_at + 1, '"', stop - open_at - 1));
+            if (close == nullptr) break;
+            u64 close_at = static_cast<u64>(close - text);
+            bool name = open_at > start && (text[open_at - 1] == '@' || text[open_at - 1] == '$');
+            if (name && close_at - open_at - 1 > kLongest) {
+                if (changed) std::memmove(text + write, text + read, open_at + 1 - read);
+                write += open_at + 1 - read;
+                u8 digest[16] = {};
+                md5(text + open_at + 1, close_at - open_at - 1, digest);
+                static const char hex[] = "0123456789abcdef";
+                u8 hashed[36] = {'?', '?', '@'};
+                for (u32 i = 0; i < 16; ++i) {
+                    hashed[3 + 2 * i] = static_cast<u8>(hex[digest[i] >> 4]);
+                    hashed[4 + 2 * i] = static_cast<u8>(hex[digest[i] & 15]);
+                }
+                hashed[35] = '@';
+                std::memcpy(text + write, hashed, sizeof(hashed));
+                write += sizeof(hashed);
+                read = close_at;
+                changed = true;
+            }
+            at = close_at + 1;
+        }
+        at = stop;
+    }
+    if (!changed) return;
+    std::memmove(text + write, text + read, end - read);
+    write += end - read;
+    arena_reset_to(out, write);
+}
+
 Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOptions options) {
     const Parser* p = s->p;
     u64 start = arena_pos(out);
@@ -21376,6 +21494,7 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
     }
     if (m->debug) debug_finish(m, start);
     emit_linker_options(s, out, scratch);
+    hash_long_names(out, start);
     temp_end(temp);
     return Str{reinterpret_cast<const char*>(out->base) + start, arena_pos(out) - start};
 }

@@ -129,6 +129,36 @@ void pragma_pack(Parser* p, PackState* s, const PpToken* t, u32 count) {
     }
 }
 
+// "#pragma vtordisp(...)": the mode MSVC lays out classes defined after it with (whether a
+// virtual base gets a vtordisp in front of it). vtordisp(n), vtordisp(push[, n]),
+// vtordisp(pop), vtordisp() for the default, vtordisp(on | off) for 1 | 0.
+void pragma_vtordisp(Parser* p, const PpToken* t, u32 count) {
+    const u32* words = p->keywords->words;
+    if (count < 3 || t[0].kind != Tok::Identifier || t[0].ident != words[kWord_vtordisp] || t[1].kind != Tok::LParen) return;
+    u32 old = p->vtordisp_value;
+    u32 i = 2;
+    if (t[i].kind == Tok::Identifier && t[i].ident == words[kWord_push]) {
+        if (p->vtordisp_depth < 16) p->vtordisp_stack[p->vtordisp_depth++] = p->vtordisp_value;
+        ++i;
+        if (i + 1 < count && t[i].kind == Tok::Comma) ++i;
+    } else if (t[i].kind == Tok::Identifier && t[i].ident == words[kWord_pop]) {
+        if (p->vtordisp_depth > 0) p->vtordisp_value = p->vtordisp_stack[--p->vtordisp_depth];
+        ++i;
+    }
+    if (t[i].kind == Tok::Number) {
+        u32 mode = pragma_number(p, t[i]);
+        if (mode <= 2) p->vtordisp_value = mode + 1;
+    } else if (t[i].kind == Tok::Identifier && (t[i].ident == words[kWord_on] || t[i].ident == words[kWord_off])) {
+        p->vtordisp_value = t[i].ident == words[kWord_on] ? 2 : 1;
+    } else if (t[i].kind == Tok::RParen && i == 2) {
+        p->vtordisp_value = 0;
+    }
+    if (p->vtordisp_value != old) {
+        PackChange change = {p->toks.count, p->vtordisp_value};
+        p->vtordisps.push(change);
+    }
+}
+
 }  // namespace
 
 // ---- set up ---------------------------------------------------------------------------------
@@ -156,6 +186,7 @@ void take_tokens(Parser* p, u32 from) {
             if (token.kind == Tok::PragmaEnd) {
                 in_pragma = false;
                 pragma_pack(p, &pack, pp->out.data + pragma_first, i - pragma_first);
+                pragma_vtordisp(p, pp->out.data + pragma_first, i - pragma_first);
                 // What the object file tells the linker: kept for the module.
                 const PpToken& word = pp->out.data[pragma_first];
                 const u32* words = keywords->words;
@@ -233,6 +264,9 @@ void parser_begin(Parser* p, Pp* pp) {
 
     p->toks.init(&p->tok_arena, pp->out.count + 1);
     p->packs.init(&p->arena);
+    p->vtordisps.init(&p->arena);
+    p->vtordisp_value = 0;
+    p->vtordisp_depth = 0;
     p->linker_pragmas.init(&p->arena);
     take_tokens(p, 0);
     p->pp_count = pp->out.count;

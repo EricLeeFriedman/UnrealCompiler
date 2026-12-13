@@ -293,6 +293,23 @@ u32 pack_at(const Sema* s, u32 tok) {
     return lo == 0 ? 0 : packs.data[lo - 1].value;
 }
 
+// #pragma vtordisp from token `tok` on: 0, 1 (the default) or 2.
+u32 vtordisp_mode_at(const Sema* s, u32 tok) {
+    const Array<PackChange>& changes = s->p->vtordisps;
+    u32 lo = 0;
+    u32 hi = changes.count;
+    while (lo < hi) {
+        u32 mid = (lo + hi) / 2;
+        if (changes.data[mid].tok <= tok) {
+            lo = mid + 1;
+        } else {
+            hi = mid;
+        }
+    }
+    u32 value = lo == 0 ? 0 : changes.data[lo - 1].value;
+    return value == 0 ? 1 : value - 1;
+}
+
 // The alignment a field's type requires (a typedef or class with an alignment attribute), or 0.
 u32 required_by_type(Sema* s, QualType t) {
     for (u32 steps = 0; t != 0 && steps < 64; ++steps) {
@@ -981,7 +998,19 @@ bool build(Sema* s, u32 def, u32 inst, u32 name_decl, RecordLayout* out, Why* wh
                 if (place.vtordisp) with_vtordisp.push(entity_of(place));
             }
         }
-        if (facts->user_ctor_dtor) {
+        u32 vtordisp_mode = vtordisp_mode_at(s, sx->spec_first);
+        if (vtordisp_mode == 2) {
+            // "#pragma vtordisp(2)" (MSVC's <istream>): every virtual base with a vfptr of its own
+            // or a primary base's has one.
+            for (Entity vb : vbases) {
+                Why w = Why::None;
+                const RecordLayout* bl = layout_of(s, vb.decl, vb.inst, &w);
+                bool extendable = bl != nullptr && ((bl->flags & kLayoutOwnVfptr) || bl->primary_base.decl != 0);
+                bool already = false;
+                for (Entity x : with_vtordisp) already = already || same_entity(x, vb);
+                if (extendable && !already) with_vtordisp.push(vb);
+            }
+        } else if (facts->user_ctor_dtor && vtordisp_mode == 1) {
             // The classes whose virtual functions this class overrides: definitions, with the
             // instance their members are in.
             Array<Entity> marked = {};

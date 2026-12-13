@@ -5279,7 +5279,7 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
             if (sc.kind != kNone && eval_node(s, node, e->typer.env, &value, &why) && value.object == 0) return constant(e, typed.type, value.bits);
         }
         if (node == e->place_of && p->scopes.data[d.scope].kind == ScopeKind::Class && d.init != 0 && d.parent == p->scopes.data[d.scope].owner &&
-            (has_specifier(s, decl, Kw::constexpr_) || has_specifier(s, decl, Kw::inline_)) && (qt_quals(canonical(s, declared)) & kQualConst) &&
+            (qt_quals(canonical(s, declared)) & kQualConst) &&
             !is_reference(s, declared) && !decl_is_dependent(s, decl)) {
             // The object of a number that is a static member with its value in its class, wanted
             // as an object, "Index(InvalidIndex)" for a "const int32&" member or "&C::Max": the
@@ -15797,6 +15797,21 @@ static bool member_declared_exported(Sema* s, u32 decl, u32 inst) {
     return false;
 }
 
+// For a static member's definition outside its class with no value, "const int P::Z;", the
+// declaration in the class that gives it one, "static const int Z = 7;"; else 0.
+static u32 value_in_class(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if (d.init != 0 || p->scopes.data[d.scope].kind != ScopeKind::Class || d.parent == p->scopes.data[d.scope].owner) return 0;
+    u32 all[16] = {};  // plain-data-ok: a variable's redeclarations
+    u32 count = sema_redeclarations(s, decl, all, 16);
+    for (u32 i = 0; i < count; ++i) {
+        const Decl& x = p->decls.data[all[i]];
+        if (all[i] != decl && x.kind == DeclKind::Var && x.init != 0 && x.parent == p->scopes.data[x.scope].owner) return all[i];
+    }
+    return 0;
+}
+
 // Whether `decl` is declared in an unnamed namespace, "namespace { T Instance; }", or in a class
 // inside one: nothing outside this translation unit can name it, so it is this object file's
 // alone, as clang makes it.
@@ -15843,7 +15858,8 @@ static const char* plain_linkage_of(Sema* s, u32 decl, u32 inst, bool is_functio
         }
         // (A static member with its value in its class, inline or constexpr: inline, each object
         // file's, kept once by the program.)
-        if (!is_function && d.parent == scope.owner && d.init != 0 && (declared_inline(s, decl) || has_specifier(s, decl, Kw::constexpr_))) {
+        // (MSVC's "static const int N = 3;" too, as clang-cl has it.)
+        if (!is_function && d.parent == scope.owner && d.init != 0) {
             *comdat = true;
             return "linkonce_odr dso_local ";
         }
@@ -21936,7 +21952,22 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
             if (type != 0 && !is_unresolved(s, type) && d.init != 0 && !has_specifier(s, decl, Kw::extern_)) emit_global_made(m, decl, type, member_inst, true);
             if (member_inst != 0) continue;
         }
-        if (where == ScopeKind::Namespace || d.parent != p->scopes.data[d.scope].owner) emit_variable(m, decl);
+        if (where == ScopeKind::Namespace || d.parent != p->scopes.data[d.scope].owner) {
+            // (Not "const int P::Z;" for "static const int Z = 7;" in its class: that has its
+            // value, and is made where used or where the class is exported, below.)
+            if (where == ScopeKind::Class && d.init == 0 && value_in_class(s, decl) != 0) continue;
+            emit_variable(m, decl);
+            continue;
+        }
+        // (A static member with its value in its exported class, "static constexpr uint32
+        // StoreIndexBits = 14;" in "struct COREUOBJECT_API FMapHandle": exported from each object
+        // file that defines the class, used or not, as clang-cl does, for the modules that import
+        // it to read.)
+        if (d.init != 0 && data_owner != 0 && !(p->decls.data[data_owner].flags & (kDeclTemplated | kDeclSpecialization | kDeclLocal)) &&
+            !(d.flags & kDeclTemplated) && !decl_is_dependent(s, data_owner) && class_is_exported(s, data_owner) &&
+            !class_has_declspec(s, data_owner, str_lit("dllimport")) && !in_unnamed_namespace(s, decl)) {
+            emit_variable(m, decl);
+        }
     }
     for (u32 decl = 1; decl < p->decls.count; ++decl) {
         const Decl& d = p->decls.data[decl];

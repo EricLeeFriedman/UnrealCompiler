@@ -1,0 +1,23 @@
+// "struct COREUOBJECT_API FMapHandle { static constexpr uint32 StoreIndexBits = 14; ... };": a
+// static member with its value in an exported class is defined and exported, weak_odr, by each
+// object file that defines the class, used or not, as clang-cl does, so a module that imports
+// it can read it. MSVC's "static const int N = 3;" is kept once too, and its definition
+// outside the class, "const int P::Z;", takes the value in the class: made where used.
+typedef unsigned int uint32;
+struct __declspec(dllexport) Handle {
+  static constexpr uint32 Bits = 14;
+  static const int Other = 3;
+  static inline int Counter = 4;
+  unsigned short V : Bits;
+  int Get() const;
+};
+int Handle::Get() const { return V; }
+struct Plain {
+  static const int Z = 7;
+};
+const int Plain::Z;
+int run() {
+  const int* z = &Plain::Z;
+  const int* o = &Handle::Other;
+  return *z * 100 + *o * 10 + Handle::Counter;
+}

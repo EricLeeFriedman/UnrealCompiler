@@ -161,6 +161,19 @@ static u32 list_close(Parser* p, u32 t, u32 end) {
     return 0;
 }
 
+// Whether the tokens [t, end) stay inside the `depth` lists open at t, closing none of them.
+static bool inside_lists(Parser* p, u32 t, u32 end, u32 depth) {
+    for (; t < end; ++t) {
+        Tok kind = p->toks.data[t].kind;
+        if (kind == Tok::Less) ++depth;
+        if (u32 closed = angles_closed(p->toks.data[t]); closed != 0) {
+            if (depth <= closed) return false;
+            depth -= closed;
+        }
+    }
+    return true;
+}
+
 // (With `defaults`, a list inside the arguments may have more arguments in one than in the
 // other, "TWeakPtr<FDetailTreeNode>" and "TWeakPtr<FDetailTreeNode, ESPMode::ThreadSafe>":
 // those its template's defaults give.)
@@ -170,8 +183,8 @@ static bool same_arguments(Parser* p, u32 a, u32 a_end, u32 a_scope, u32 b, u32 
     for (;;) {
         // (A list closed by the ">>" that closes the whole too has no token of its own here:
         // the rest of the other's is in it.)
-        if (defaults && depth != 0 && a == a_end && b < b_end && p->toks.data[b].kind == Tok::Comma) return true;
-        if (defaults && depth != 0 && b == b_end && a < a_end && p->toks.data[a].kind == Tok::Comma) return true;
+        if (defaults && depth != 0 && a == a_end && b < b_end && p->toks.data[b].kind == Tok::Comma) return inside_lists(p, b, b_end, depth);
+        if (defaults && depth != 0 && b == b_end && a < a_end && p->toks.data[a].kind == Tok::Comma) return inside_lists(p, a, a_end, depth);
         if (defaults && depth != 0 && a < a_end && b < b_end) {
             Tok ak = p->toks.data[a].kind;
             Tok bk = p->toks.data[b].kind;

@@ -15906,6 +15906,10 @@ static const char* plain_linkage_of(Sema* s, u32 decl, u32 inst, bool is_functio
         // A function template's instance the program specializes itself, or a member of a
         // class template's instance that it defines for that instance, is a function like
         // any other: this object file's, unless it is inline.
+        // (Exported where its declaration in the class says so, "DYNAMICMESH_API virtual void
+        // OnRemoveIsolatedTriangle(int);", for "template <> void
+        // TMeshSimplification<FAttrBasedQuadricErrorV2d>::OnRemoveIsolatedTriangle(int) {}".)
+        if (!(d.flags & kDeclSpecialization) && sema_declspec(s, member_declaration(s, decl, inst), str_lit("dllexport"))) return "dso_local dllexport ";
         return "dso_local ";
     }
     // (So is a static data member of a class template's explicit specialization defined

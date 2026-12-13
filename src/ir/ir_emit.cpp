@@ -8965,6 +8965,95 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
         }
         return convert(e, made, type, false);
     }
+    if ((str_eq(name, str_lit("__cpuid")) && argc == 2) || (str_eq(name, str_lit("__cpuidex")) && argc == 3)) {
+        // "__cpuid(Info, Leaf)" and "__cpuidex(Info, Leaf, SubLeaf)": the processor's
+        // identification, its four registers written to Info[0..3].
+        Scalar word = {kInt, 32, false, 0, false};
+        Val info = rvalue(e, args[0]);
+        Str leaf = to_scalar(e, rvalue(e, args[1]), word, false);
+        Str sub = argc == 3 ? to_scalar(e, rvalue(e, args[2]), word, false) : str_lit("0");
+        if (e->why != nullptr) return Val{};
+        if (info.scalar.kind != kPointer) return fail(e, "a processor identification with nowhere to write it");
+        ensure_block(e);
+        Str regs = temp_name(e);
+        putf(e->out, "  %.*s = call { i32, i32, i32, i32 } asm \"cpuid\", \"={ax},={bx},={cx},={dx},{ax},{cx}\"(i32 %.*s, i32 %.*s)\n", S(regs), S(leaf), S(sub));
+        for (u32 i = 0; i < 4; ++i) {
+            Str one = temp_name(e);
+            Str at = temp_name(e);
+            putf(e->out, "  %.*s = extractvalue { i32, i32, i32, i32 } %.*s, %u\n", S(one), S(regs), i);
+            putf(e->out, "  %.*s = getelementptr inbounds i8, ptr %.*s, i64 %u\n", S(at), S(info.text), i * 4);
+            putf(e->out, "  store i32 %.*s, ptr %.*s, align 4\n", S(one), S(at));
+        }
+        Val nothing = {};
+        nothing.type = type_builtin(s, Builtin::Void);
+        nothing.scalar = Scalar{kVoid, 0, false};
+        return nothing;
+    }
+    if (str_eq(name, str_lit("_xgetbv")) && argc == 1) {
+        // An extended control register, "_xgetbv(0)": edx:eax.
+        Scalar word = {kInt, 32, false, 0, false};
+        Str which = to_scalar(e, rvalue(e, args[0]), word, false);
+        if (e->why != nullptr) return Val{};
+        ensure_block(e);
+        Str regs = temp_name(e);
+        Str low = temp_name(e);
+        Str high = temp_name(e);
+        Str low_wide = temp_name(e);
+        Str high_wide = temp_name(e);
+        Str shifted = temp_name(e);
+        putf(e->out, "  %.*s = call { i32, i32 } asm \"xgetbv\", \"={ax},={dx},{cx}\"(i32 %.*s)\n", S(regs), S(which));
+        putf(e->out, "  %.*s = extractvalue { i32, i32 } %.*s, 0\n", S(low), S(regs));
+        putf(e->out, "  %.*s = extractvalue { i32, i32 } %.*s, 1\n", S(high), S(regs));
+        putf(e->out, "  %.*s = zext i32 %.*s to i64\n", S(low_wide), S(low));
+        putf(e->out, "  %.*s = zext i32 %.*s to i64\n", S(high_wide), S(high));
+        putf(e->out, "  %.*s = shl i64 %.*s, 32\n", S(shifted), S(high_wide));
+        Val made = {};
+        made.scalar = Scalar{kInt, 64, false, 0, false};
+        made.text = temp_name(e);
+        putf(e->out, "  %.*s = or i64 %.*s, %.*s\n", S(made.text), S(shifted), S(low_wide));
+        return convert(e, made, type, false);
+    }
+    {
+        // "__readgsqword(0x30)": what is at that offset of the GS segment (the thread's block).
+        u32 width = str_eq(name, str_lit("__readgsqword")) ? 64 : str_eq(name, str_lit("__readgsdword")) ? 32 : str_eq(name, str_lit("__readgsword")) ? 16
+                    : str_eq(name, str_lit("__readgsbyte")) ? 8 : 0;
+        if (width != 0 && argc == 1) {
+            Scalar wide = {kInt, 64, false, 0, false};
+            Str offset = to_scalar(e, rvalue(e, args[0]), wide, false);
+            if (e->why != nullptr) return Val{};
+            ensure_block(e);
+            Str at = temp_name(e);
+            putf(e->out, "  %.*s = inttoptr i64 %.*s to ptr addrspace(256)\n", S(at), S(offset));
+            Val made = {};
+            made.scalar = Scalar{kInt, static_cast<u8>(width), false, 0, false};
+            made.text = temp_name(e);
+            putf(e->out, "  %.*s = load volatile i%u, ptr addrspace(256) %.*s, align %u\n", S(made.text), width, S(at), width / 8);
+            return convert(e, made, type, false);
+        }
+    }
+    if ((str_eq(name, str_lit("__shiftright128")) || str_eq(name, str_lit("__shiftleft128"))) && argc == 3) {
+        // "__shiftright128(Low, High, Shift)": the low 64 bits of High:Low shifted right by
+        // Shift % 64; "__shiftleft128": the high 64 bits shifted left.
+        bool right = name.data[7] == 'r';
+        Scalar wide = {kInt, 64, false, 0, false};
+        Str low = to_scalar(e, rvalue(e, args[0]), wide, false);
+        Str high = to_scalar(e, rvalue(e, args[1]), wide, false);
+        Scalar byte = {kInt, 8, false, 0, false};
+        Str count = to_scalar(e, rvalue(e, args[2]), byte, false);
+        if (e->why != nullptr) return Val{};
+        ensure_block(e);
+        Str count_wide = temp_name(e);
+        putf(e->out, "  %.*s = zext i8 %.*s to i64\n", S(count_wide), S(count));
+        const char* op = right ? "fshr" : "fshl";
+        char* declaration = static_cast<char*>(arena_push(e->scratch, 64, 1));
+        std::snprintf(declaration, 64, "i64 @llvm.%s.i64(i64, i64, i64)", op);
+        use_intrinsic(e, declaration);
+        Val made = {};
+        made.scalar = wide;
+        made.text = temp_name(e);
+        putf(e->out, "  %.*s = call i64 @llvm.%s.i64(i64 %.*s, i64 %.*s, i64 %.*s)\n", S(made.text), op, S(high), S(low), S(count_wide));
+        return convert(e, made, type, false);
+    }
     if (v.scalar.kind == kVector || (argc != 0 && scalar_of(s, body_expr(&e->typer, args[0]).type).kind == kVector)) {
         bool vector_handled = false;
         Val made = vector_builtin(e, name, type, args, argc, n.first, &vector_handled);
@@ -9858,7 +9947,9 @@ Val call_expr(Emit* e, u32 node) {
             static const char* const declared[] = {"__va_start", "_ReadWriteBarrier", "_ReadBarrier", "_WriteBarrier", "_mm_sfence", "_mm_lfence",
                                                    "_mm_mfence", "_alloca", "_BitScanForward", "_BitScanForward64", "_BitScanReverse",
                                                    "_BitScanReverse64", "_umul128", "_mul128", "__umulh", "__mulh",
-                                                   "_exception_info", "_exception_code"};
+                                                   "_exception_info", "_exception_code", "__rdtsc", "__cpuid", "__cpuidex",
+                                                   "_xgetbv", "__readgsqword", "__readgsdword", "__readgsword", "__readgsbyte",
+                                                   "__shiftright128", "__shiftleft128"};
             bool is_declared = false;
             for (const char* one : declared) is_declared = is_declared || str_eq(text, str_from_cstr(one));
             if ((text.len > 12 && std::memcmp(text.data, "_Interlocked", 12) == 0) || (text.len > 19 && std::memcmp(text.data, "__iso_volatile_", 15) == 0) ||
@@ -18314,7 +18405,9 @@ static void emit_variable_here(Module* m, u32 var) {
         emit_global_made(m, var, type);
         return;
     }
-    bool made_at_start = canonical_type(s, type).kind == TypeKind::Record && !says_extern(s, var) &&
+    // (One declared extern with an initializer is defined here too: "EXTERN_C const DEVPROPKEY
+    // DECLSPEC_SELECTANY DEVPKEY_Device_Driver = {...}" of <devpropdef.h> under INITGUID.)
+    bool made_at_start = canonical_type(s, type).kind == TypeKind::Record && (!says_extern(s, var) || d.init != 0) &&
                          (p->scopes.data[d.scope].kind == ScopeKind::Namespace || static_member);
     if (made_at_start) {
         emit_global_made(m, var, type);

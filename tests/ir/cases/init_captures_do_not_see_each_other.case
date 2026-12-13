@@ -1,0 +1,12 @@
+struct T { int v; };
+struct D { T Last; };
+struct P { D* d; D* operator->() const { return d; } D& operator*() const { return *d; } };
+int Use(P* x) {
+    auto f = [x = *x, R = (*x)->Last](int k) { return R.v * 10 + x->Last.v + k; };
+    return f(1);
+}
+int Two(int a) {
+    auto g = [a = a + 1, b = a * 2]() { return a * 100 + b; };
+    return g();
+}
+int run() { D d = {}; d.Last.v = 4; P p = {&d}; return Use(&p) + Two(3) * 1000; }

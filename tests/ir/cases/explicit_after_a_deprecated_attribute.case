@@ -1,0 +1,21 @@
+// "[[deprecated("...")]] explicit T(const Str&)" is explicit: it does not convert an argument, so
+// the other constructor's parameter takes it (UE_DEPRECATED before TSoftObjectPtr(const FString&),
+// FScopedEditorWorld given an FString beside FStringView and TSoftObjectPtr).
+struct Str { int n; };
+struct View { template <class R> View(const R& r) : n(r.n) {} int n; };
+template <class T> struct Soft {
+    [[deprecated("Construct a path instead")]] [[nodiscard]] explicit Soft(const Str& s) : n(s.n * 100) {}
+    int n;
+};
+struct World {};
+struct Scoped {
+    Scoped(World* w, int a = 0) : n(1) {}
+    Scoped(const View v, int a = 0) : n(v.n + a) {}
+    Scoped(const Soft<World>& s, int a = 0) : n(s.n) {}
+    int n;
+};
+int run() {
+    Str s{7};
+    Scoped one(s, 2);
+    return one.n;
+}

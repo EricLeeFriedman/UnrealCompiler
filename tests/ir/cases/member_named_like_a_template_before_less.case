@@ -1,0 +1,13 @@
+// A member named like a function template elsewhere, compared with "<" before a ">" further on:
+// "R.Max < D && R.A > D" is a comparison, not Max<D && R.A> (the parser's guess failed, and its
+// argument list is not to be found later).
+template <class T> T Max(T a, T b) { return a < b ? b : a; }
+struct Interval { double Min, Max, A; };
+struct Segment { double Extent; };
+bool covers(Interval& r, Segment& c, double d) { return r.Max < c.Extent + d || r.Min > -c.Extent - d; }
+bool both(Interval& r, double d) { return r.Max < d && r.A > d; }
+int run() {
+    Interval r = {-1.0, 4.0, 2.0};
+    Segment c = {2.0};
+    return (covers(r, c, 1.0) ? 1 : 0) + (both(r, 3.0) ? 2 : 0) + (both(r, 1.0) ? 4 : 0) + Max(3, 5);
+}

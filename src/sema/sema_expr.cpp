@@ -204,11 +204,20 @@ static bool own_param(const Parser* p, u32 param, u32 fn) {
 }
 namespace {
 
+bool same_function(Sema* s, u32 fn, u32 other, u32 inst, QualType* type);
+
 bool defines(Sema* s, u32 fn, u32 other, u32 inst, QualType* type) {
     const Parser* p = s->p;
     if (other == 0 || other == fn || p->decls.data[other].kind != DeclKind::Function) return false;
     u32 body = p->decls.data[other].init;
     if (body == 0 || p->nodes.data[body].kind != NodeKind::Body) return false;
+    return same_function(s, fn, other, inst, type);
+}
+
+// Whether function `other` declares `fn` of `inst` again, with a body or not.
+bool same_function(Sema* s, u32 fn, u32 other, u32 inst, QualType* type) {
+    const Parser* p = s->p;
+    if (other == 0 || other == fn || p->decls.data[other].kind != DeclKind::Function) return false;
     // Templates that differ in their template parameters are different templates, though their
     // instances have one type ("template <class T, class = enable_if_t<A<T>>> R f()" and
     // "template <class E, class = enable_if_t<B<E>>, int = 0> R f()").
@@ -443,11 +452,16 @@ u32 function_definition(Sema* s, u32 fn, u32 inst) {
         // template's own.
         outside_definitions(s);
         const u32* head = s->outside_defs.find((u64{pd.scope} << 32) | pd.name);
+        u32 declared = 0;
         for (u32 at = head != nullptr ? *head : 0; at != 0; at = s->outside_list.data[at - 1].inst) {
             u32 x = s->outside_list.data[at - 1].decl;
             if (p->decls.data[x].kind != DeclKind::Function || member_specialization_inst(s, x) != inst) continue;
             if (defines(s, fn, x, inst, &type)) return x;
+            if (declared == 0 && same_function(s, fn, x, inst, &type)) declared = x;
         }
+        // (Or only declared so, "template <> C<int>::C();": defined in another object file, and
+        // not made here from the template's body.)
+        if (declared != 0) return declared;
     }
     if (d.init != 0 && p->nodes.data[d.init].kind == NodeKind::Body) return fn;
     // A later declaration in the same namespace.
@@ -2131,6 +2145,7 @@ QualType auto_param_type(Sema* s, u32 param, const Expr& arg) {
     if (sx == nullptr || arg.type == 0) return 0;
     u32 quals = 0;
     bool is_auto = false;
+    bool constrained = false;
     for (u32 tok = sx->spec_first; tok < sx->spec_end; ++tok) {
         Kw k = kw_at(s, tok);
         // (Or a template parameter of the lambda's own, "[]<typename T>(T* P)": deduced as
@@ -2143,12 +2158,25 @@ QualType auto_param_type(Sema* s, u32 param, const Expr& arg) {
             is_auto = true;
         } else if (k == Kw::const_) {
             quals |= kQualConst;
+        } else if (!is_auto && !own_param && tok_at(s, tok).kind == Tok::ColonColon) {
+            continue;  // (of a concept's name, "N::C auto")
+        } else if (!is_auto && named != 0 && s->p->decls.data[named].kind == DeclKind::Namespace && tok + 1 < sx->spec_end && tok_is(s, tok + 1, Tok::ColonColon)) {
+            continue;
+        } else if (!is_auto && named != 0 && s->p->decls.data[named].kind == DeclKind::Concept) {
+            // "C auto" or "C<U> auto": a constraint on what "auto" deduces, which is deduced as
+            // without it (whether the argument satisfies it is not checked here).
+            constrained = true;
+            if (tok + 1 < sx->spec_end && tok_is(s, tok + 1, Tok::Less)) {
+                u32 after = skip_template_args(s, tok + 1);
+                if (after == 0 || after > sx->spec_end) return 0;
+                tok = after - 1;
+            }
         } else {
             return 0;
         }
     }
     Tok op = Tok::None;
-    if (!is_auto) return 0;
+    if (!is_auto || (constrained && kw_at(s, sx->spec_end - 1) != Kw::auto_ && !(quals != 0 && kw_at(s, sx->spec_end - 2) == Kw::auto_))) return 0;
     if (s->p->decls.data[param].flags & kDeclPack) {
         // "auto&&... Values": the declarator up to the name, the "..." aside.
         u32 end = s->p->decls.data[param].name != 0 ? s->p->decls.data[param].tok : sx->decl_end;
@@ -4040,7 +4068,7 @@ Expr vector_builtin_call(Typer* t, u32 tok, u32 first_arg, u32 depth) {
         {"minps", kSame}, {"maxps", kSame}, {"minpd", kSame}, {"maxpd", kSame},
         {"minss", kSame}, {"maxss", kSame}, {"minsd", kSame}, {"maxsd", kSame},
         {"rsqrtps", kSame}, {"rcpps", kSame}, {"rsqrtss", kSame}, {"rcpss", kSame},
-        {"pshufd", kSame}, {"blendps", kSame}, {"blendpd", kSame}, {"insertps128", kSame}, {"pshufb128", kSame},
+        {"pshufd", kSame}, {"pshuflw", kSame}, {"pshufhw", kSame}, {"blendps", kSame}, {"blendpd", kSame}, {"insertps128", kSame}, {"pshufb128", kSame},
         {"pslldi128", kSame}, {"psrldi128", kSame}, {"psradi128", kSame}, {"psllwi128", kSame}, {"psrlwi128", kSame},
         {"psrawi128", kSame}, {"psllqi128", kSame}, {"psrlqi128", kSame},
         {"movmskps", kInt}, {"movmskpd", kInt}, {"pmovmskb128", kInt},
@@ -4256,6 +4284,10 @@ static Expr list_argument(Typer* t, u32 node, u32 depth) {
         }
     }
     list.list_count = static_cast<u8>(items < 255 ? items : 255);
+    u32 first = p->nodes.data[node].first;
+    if (first != 0 && p->nodes.data[first].kind == NodeKind::Designator && tok_at(s, p->nodes.data[first].tok).kind == Tok::Identifier) {
+        list.designated = tok_at(s, p->nodes.data[first].tok).ident;
+    }
     list.list_uniform = uniform && items != 0 && canonical_type(s, list.type).builtin != Builtin::Void;
     if (items >= 2 && items <= 8 && recorded == items) {
         // (Each initializer's type, for judging a constructor of a parameter's class.)
@@ -5452,13 +5484,23 @@ Expr unary_expr(Typer* t, const Node& n, u32 depth) {
             if (t->judging) t->invalid = true;
             return unknown();
         }
-        // (One with "auto" parameters converts to a pointer to whichever function the pointer's
-        // type picks: not followed.)
+        // One that is a template, with "auto" parameters or "[]<class T>", converts only to a
+        // pointer whose type picks the function: "+" gives none, so it is not valid ("+" of the
+        // template's conversion deduces nothing).
         const Node ln = p->nodes.data[c.a];
+        u32 written_less = skip_group(s, ln.tok, p->toks.count);
+        bool generic = written_less < p->toks.count && tok_is(s, written_less, Tok::Less);
         u32 count = 0;
-        for (u32 param = ln.ref; param != 0 && count < ln.op; param = p->decls.data[param].next, ++count) {
+        for (u32 param = ln.ref; param != 0 && count < ln.op && !generic; param = p->decls.data[param].next, ++count) {
             QualType declared = expr_decl_type(s, param, c.d);
-            if (declared == 0 || is_unresolved(s, declared)) return unknown();
+            if (declared != 0 && !is_unresolved(s, declared)) continue;
+            const DeclSyntax* sx = syntax_or_null(s, param);
+            for (u32 tok = sx != nullptr ? sx->spec_first : 0; sx != nullptr && tok < sx->spec_end && !generic; ++tok) generic = kw_at(s, tok) == Kw::auto_;
+            if (!generic) return unknown();
+        }
+        if (generic) {
+            if (t->judging) t->invalid = true;
+            return unknown();
         }
         Expr none[kMaxCallArgs] = {};
         QualType function = body_closure_function(t, e.type, none, ln.op);
@@ -8485,6 +8527,14 @@ static bool list_makes_array(Typer* t, u32 list, const Type& array, u32 depth) {
     return true;
 }
 
+// Whether the Construct at `node`, "T(...)", makes an object of class `self` (or its type is
+// not known, which is read as it).
+static bool constructs_self(Typer* t, u32 node, QualType self, u32 depth) {
+    Sema* s = t->s;
+    Expr made = type_expr(t, node, depth + 1);
+    return made.type == 0 || is_unresolved(s, made.type) || (canonical(s, made.type) & ~kQualMask) == self;
+}
+
 OverloadResult constructor_for(Typer* t, QualType type, u32 init, bool direct, u32 depth) {
     Sema* s = t->s;
     const Parser* p = s->p;
@@ -8506,9 +8556,10 @@ OverloadResult constructor_for(Typer* t, QualType type, u32 init, bool direct, u
             // (A constructor's "m(a, b)": the arguments are the initializer's children.)
             braces = n.kind == NodeKind::InitList;
             first_arg = n.first;
-        } else if (n.kind == NodeKind::Construct && !direct && construct_has_list(p, init)) {
+        } else if (n.kind == NodeKind::Construct && !direct && construct_has_list(p, init) && constructs_self(t, init, self, depth)) {
             // "T(a, {b, c})": the arguments are the Construct's own children after the type,
-            // a list among them; made as "T x(a, {b, c})" is.
+            // a list among them; made as "T x(a, {b, c})" is. (Not "View v = Array({b});",
+            // which makes an Array, converted.)
             first_arg = p->nodes.data[n.first].next;
         } else if (n.kind == NodeKind::Construct && !direct) {
             // "T x = T(a, b);": the object is what the inner expression makes.

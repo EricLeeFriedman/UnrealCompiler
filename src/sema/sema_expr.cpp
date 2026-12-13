@@ -7656,7 +7656,10 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
                     bool plain = la != ra && lp.kind != TypeKind::Pointer && rp.kind != TypeKind::Pointer && lp.kind != TypeKind::MemberPointer &&
                                  rp.kind != TypeKind::MemberPointer && !(lp.kind == TypeKind::Builtin && lp.builtin == Builtin::Void) &&
                                  !(rp.kind == TypeKind::Builtin && rp.builtin == Builtin::Void);
-                    if (plain && expr_converts(s, left, canonical(s, right.type) & ~kQualMask) == 0 && expr_converts(s, right, canonical(s, left.type) & ~kQualMask) == 0) return 0;
+                    // (Each judged with the cv of both pointees, as the composite pointer type has
+                    // them: "UStruct*" and "const UScriptStruct*" meet in "const UStruct*".)
+                    u32 quals = qt_quals(canonical(s, lc.a)) | qt_quals(canonical(s, rc.a));
+                    if (plain && expr_converts(s, left, type_pointer(s, ra | quals)) == 0 && expr_converts(s, right, type_pointer(s, la | quals)) == 0) return 0;
                 }
             }
             if (e.type == 0 && n.kind == NodeKind::Unary && left.type != 0) {

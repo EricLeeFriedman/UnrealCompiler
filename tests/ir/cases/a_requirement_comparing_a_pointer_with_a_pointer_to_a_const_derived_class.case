@@ -1,0 +1,23 @@
+// (UE's TWeakObjectPtr<UStruct>::HasSameIndexAndSerialNumber given a TWeakObjectPtr<const
+// UScriptStruct>: its template requires "(T*)nullptr == (OtherT*)nullptr", which meets in
+// "const UStruct*". Pointers to unrelated classes still do not compare.)
+template<bool B> concept Always = B;
+struct UStruct { int k; };
+struct UScriptStruct : UStruct { int j; };
+struct Other { int o; };
+template<class T> struct Weak {
+  int idx;
+  bool same(const Weak& o) const { return idx == o.idx; }
+  template<class O> requires (!!(requires { ((T*)nullptr == (O*)nullptr); })) && Always<true>
+  bool same(const Weak<O>& o) const { return idx + 1 == o.idx; }
+};
+template<class T, class O> constexpr bool compares = requires(T* a, O* b) { a == b; };
+int run() {
+  Weak<UStruct> a{1};
+  Weak<const UScriptStruct> b{2};
+  int r = !a.same(b) ? 0 : 1;
+  r += compares<UStruct, const UScriptStruct> ? 2 : 0;
+  r += compares<const UScriptStruct, volatile UStruct> ? 4 : 0;
+  r += compares<UStruct, const Other> ? 8 : 0;
+  return r;
+}

@@ -3288,6 +3288,21 @@ void flush_temps(Emit* e) {
     e->temp_count = 0;
 }
 
+// The parameters a function destroys (those listed since `from`) go first to last, as MSVC
+// destroys them (clang's areArgsDestroyedLeftToRightInCallee): they are listed last to first,
+// as the last listed is destroyed first.
+void params_destroyed_first_to_last(Emit* e, u32 from) {
+    for (u32 lo = from, hi = e->clean_count; hi > lo + 1; ++lo) {
+        --hi;
+        Str at = e->clean_at[lo];
+        QualType type = e->clean_type[lo];
+        e->clean_at[lo] = e->clean_at[hi];
+        e->clean_type[lo] = e->clean_type[hi];
+        e->clean_at[hi] = at;
+        e->clean_type[hi] = type;
+    }
+}
+
 // Destroys the variables made since `down_to` of them were alive, last made first. They stay
 // listed: this is one way out of their block, and there may be others.
 void destroy_down_to(Emit* e, u32 down_to) {
@@ -17921,6 +17936,7 @@ bool emit_lambda(Emit* outer, u32 index, const char** why) {
             e->pack_type_at = info.pack_type_at;
             e->pack_captured = true;
         }
+        u32 params_from = e->clean_count;
         for (u32 i = 0; i < count && e->why == nullptr; ++i) {
             put(e->out, str_lit("  "));
             put_slot(e, params[i]);
@@ -17939,6 +17955,7 @@ bool emit_lambda(Emit* outer, u32 index, const char** why) {
                 push_clean(e, Str{incoming, static_cast<u64>(incoming_len)}, s->type_lists.data[ft.b + i] & ~kQualMask);
             }
         }
+        params_destroyed_first_to_last(e, params_from);
         e->body = ln.last;
         // (Template parameters of values of its own, "[]<uint32... I>(TIntegerSequence<uint32,
         // I...>)", are what this call's types make them all through the body.)
@@ -18621,6 +18638,7 @@ bool emit_function(Module* m, u32 fn, u32 inst, Str name, const char** why) {
             put(e->out, str_lit("  %this.addr = alloca ptr, align 8\n"));
             debug_var(e, 0, type_pointer(s, e->this_class), 1, false);
         }
+        u32 params_from = e->clean_count;
         for (u32 i = 0; i < count && e->why == nullptr; ++i) {
             put(e->out, str_lit("  "));
             put_slot(e, params[i]);
@@ -18645,6 +18663,7 @@ bool emit_function(Module* m, u32 fn, u32 inst, Str name, const char** why) {
                 push_clean(e, Str{incoming, static_cast<u64>(incoming_len)}, s->type_lists.data[ft.b + i] & ~kQualMask);
             }
         }
+        params_destroyed_first_to_last(e, params_from);
         u32 block = 0;
         for (u32 child = p->nodes.data[d.init].first; child != 0; child = p->nodes.data[child].next) {
             if (p->nodes.data[child].kind != NodeKind::MemInit) block = child;

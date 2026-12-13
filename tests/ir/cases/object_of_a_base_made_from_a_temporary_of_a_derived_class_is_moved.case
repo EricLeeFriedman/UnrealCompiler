@@ -1,0 +1,14 @@
+struct R { int* p; R() : p(nullptr) {} R(const R& o) : p(o.p) {} R(R&& o) : p(o.p) { o.p = nullptr; } R& operator=(const R& o) { p = o.p; return *this; } R& operator=(R&& o) { p = o.p; o.p = nullptr; return *this; } ~R() {} };
+struct B { R r; B() = default; };
+struct D : B { int k; };
+D make() { return D(); }
+B f() { return make(); }
+B g() { B b = make(); return b; }
+void h(B b) {}
+int run1() { B x = f(); B y = g(); h(make()); B z(make()); return 0; }
+struct C { R r; int copies; C() : copies(0) {} C(const C& o) : r(o.r), copies(o.copies + 1) {} };
+struct DC : C { int k; };
+DC makec() { return DC(); }
+C fc() { return makec(); }
+int run2() { C c = fc(); D d; B moved = static_cast<D&&>(d); return c.copies - 1; }
+int run() { return run1() + run2(); }

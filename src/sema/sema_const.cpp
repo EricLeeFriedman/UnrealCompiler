@@ -3139,6 +3139,32 @@ bool fill_members(Eval* e, QualType record, u32 object, u32 at, u32* item, u32 d
     // (A destructor of its own keeps it out of a constant.)
     if (layout == nullptr || (layout->flags & kLayoutUserCtorDtor) || !plain_aggregate(s, record)) return fail(e, Why::Call);
     bool is_union = (layout->flags & kLayoutUnion) != 0;
+    if (is_union && *item != 0 && p->nodes.data[*item].kind == NodeKind::Designator && layout->field_count != 0) {
+        // ".m = value" of a union: m's value, where m holds what its first member holds (the
+        // one whose slots a union has, see slot_count): of its type, or a pointer as it is.
+        // "Either{.WideLiteral = Literal}" (FLazyName).
+        const Node& dn = p->nodes.data[*item];
+        const PpToken& word = tok_at(s, dn.tok);
+        if (word.kind != Tok::Identifier || dn.last == 0) return fail(e, Why::Call);
+        u32 first = s->field_decls.data[layout->first_field];
+        if (p->decls.data[first].kind != DeclKind::Field) return fail(e, Why::Call);
+        QualType first_type = decl_type(s, first, layout->inst);
+        for (u32 i = 0; i < layout->field_count; ++i) {
+            u32 field = s->field_decls.data[layout->first_field + i];
+            if (p->decls.data[field].kind != DeclKind::Field || p->decls.data[field].name != word.ident) continue;
+            QualType ft = decl_type(s, field, layout->inst);
+            if (ft == 0 || first_type == 0 || is_unresolved(s, ft) || is_unresolved(s, first_type)) return fail(e, Why::Call);
+            bool same = (canonical(s, ft) & ~kQualMask) == (canonical(s, first_type) & ~kQualMask);
+            bool pointers = canonical_type(s, ft).kind == TypeKind::Pointer && canonical_type(s, first_type).kind == TypeKind::Pointer;
+            if (!same && !pointers) return fail(e, Why::Call);
+            u32 value = dn.last;
+            if (!fill_slots(e, ft, object, at, &value, false, depth + 1)) return false;
+            if (value != 0) return fail(e, Why::Call);
+            *item = dn.next;
+            return true;
+        }
+        return fail(e, Why::Call);
+    }
     u32 offset = 0;
     for (u32 i = 0; i < layout->field_count; ++i) {
         u32 field = s->field_decls.data[layout->first_field + i];

@@ -1,0 +1,8 @@
+class LN { public:
+  constexpr LN() : Either(), Number(0), bWide(false) {}
+  template <int N> constexpr LN(const char (&L)[N]) : Either{.A = L}, Number(0), bWide(false) {}
+  template <int N> constexpr LN(const wchar_t (&L)[N]) : Either{.W = L}, Number(0), bWide(true) {}
+  union U { const char* A; const wchar_t* W; unsigned long long P; } Either; int Number; bool bWide; };
+struct S { static inline const LN Name = L"Exec"; static inline const LN Two = "Two"; };
+const LN G = "G";
+int run() { return S::Name.bWide && S::Two.Either.A[0] == 'T' && G.Either.A[0] == 'G' ? 0 : 1; }

@@ -6603,6 +6603,21 @@ Expr assign_expr(Typer* t, const Node& n, u32 depth) {
                             note = (u64{0xFFFFFFFBu} << 32) | qt_index(self);
                         } else if (same || !is_class) {
                             note = (u64{can_move ? 0xFFFFFFFAu : 0xFFFFFFFBu} << 32) | qt_index(self);
+                        } else {
+                            // (An object of another class, that a constructor of the class makes
+                            // a temporary of: that temporary is moved from, "Attribute =
+                            // EVisibility::Visible" by TAttribute(const OtherType&). Not where the
+                            // constructor is the copy one, given an lvalue of the class a conversion
+                            // function returns.)
+                            OverloadResult made = resolve_constructor(s, self, &operands[1], 1, true, false);
+                            bool temporary = false;
+                            if (made.kind == Overload::Chosen && made.decl != 0) {
+                                QualType ctor = decl_type(s, made.decl, made.inst);
+                                const Type ct = ctor != 0 && !is_unresolved(s, ctor) ? canonical_type(s, ctor) : Type{};
+                                const Type first = ct.kind == TypeKind::Function && ct.c != 0 ? canonical_type(s, s->type_lists.data[ct.b]) : Type{};
+                                temporary = !(first.kind == TypeKind::LValueRef && (canonical(s, first.a) & ~kQualMask) == self);
+                            }
+                            if (temporary) note = (u64{can_move ? 0xFFFFFFFAu : 0xFFFFFFFBu} << 32) | qt_index(self);
                         }
                     } else {
                         OverloadResult r = resolve_operator(s, t->function, kNameOperatorTok + static_cast<u32>(Tok::Equal), operands, 2, false);

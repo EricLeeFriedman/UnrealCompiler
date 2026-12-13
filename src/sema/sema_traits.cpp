@@ -822,6 +822,13 @@ Answer converts(Sema* s, QualType from, QualType to, Why* why) {
         case TypeKind::MemberPointer:
             if (to_bool) return Answer::Yes;
             return tt.kind == TypeKind::MemberPointer ? Answer::Unknown : Answer::No;
+        case TypeKind::Closure: {
+            // A lambda's closure to a pointer to a function, by the conversion a lambda that
+            // captures nothing has: as an argument given to a parameter of that type is judged.
+            Expr value = expr_of_declared(s, from, false);
+            int judged = value.type != 0 ? expr_converts(s, value, ct) : -1;
+            return judged < 0 ? Answer::Unknown : answer(judged == 1);
+        }
         default: return Answer::Unknown;
     }
 }

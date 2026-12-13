@@ -3116,7 +3116,7 @@ Val closure_pointer(Emit* e, u32 node, QualType target);
 i32 generic_lambda_for(Emit* e, u32 index, QualType closure, const Expr* given, u32 given_count, const TArg* explicit_types = nullptr, u32 explicit_count = 0);
 i32 namespace_lambda(Emit* e, const Type& c);
 Val constant_expr(Emit* e, u32 node, QualType type);
-bool constant_value_text(Emit* e, bool is_constant, QualType type, u32 var, u32 inst, u64 size, Str* text);
+bool constant_value_text(Emit* e, bool is_constant, QualType type, u32 var, u32 inst, u64 size, Str* value_text);
 void object_into(Emit* e, u32 node, Str to, QualType type);
 Val declared_expr(Emit* e, u32 node, u32 decl);
 Val local_value(Emit* e, u32 decl, QualType declared);
@@ -18484,7 +18484,7 @@ static void type_lambdas_in(Emit* e, u32 node, u32 depth) {
 // Writes the definition of variable `name` with `linkage` as the constant bytes its
 // initializer `init` gives an object of `type`, if every part of it is a constant. Nothing is
 // written, and false returned, if one is not.
-bool constant_value_text(Emit* e, bool is_constant, QualType type, u32 var, u32 inst, u64 size, Str* text);
+bool constant_value_text(Emit* e, bool is_constant, QualType type, u32 var, u32 inst, u64 size, Str* value_text);
 
 static bool constant_definition(Emit* e, Str name, const char* linkage, bool comdat, bool is_constant, QualType type, u32 var, u32 inst, u64 size, u32 align) {
     Str value = {};
@@ -18498,7 +18498,7 @@ static bool constant_definition(Emit* e, Str name, const char* linkage, bool com
 // The constant an object of `type` (`size` bytes) is that variable `var`'s initializer makes,
 // as LLVM's type and value in e->scratch: "[n x i8] c"..."", or "<{ [n x i8] c"...", ptr @x,
 // ... }>" where it holds addresses. False if a part of it is not a constant.
-bool constant_value_text(Emit* e, bool is_constant, QualType type, u32 var, u32 inst, u64 size, Str* text) {
+bool constant_value_text(Emit* e, bool is_constant, QualType type, u32 var, u32 inst, u64 size, Str* value_text) {
     Sema* s = e->s;
     const Parser* p = s->p;
     u32 init = p->decls.data[var].init;
@@ -18584,7 +18584,7 @@ bool constant_value_text(Emit* e, bool is_constant, QualType type, u32 var, u32 
             if (pass == 0) put(out, str_lit(" "));
         }
     }
-    *text = Str{reinterpret_cast<const char*>(out->base) + text_at, arena_pos(out) - text_at};
+    *value_text = Str{reinterpret_cast<const char*>(out->base) + text_at, arena_pos(out) - text_at};
     return true;
 }
 

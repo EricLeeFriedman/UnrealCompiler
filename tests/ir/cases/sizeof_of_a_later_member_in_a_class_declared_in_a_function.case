@@ -1,0 +1,11 @@
+struct G { int a; };
+unsigned short Port() { return 7; }
+int run() {
+    struct FH {
+        unsigned short Size = (unsigned short)(sizeof(CP) | (3 << 8));
+        unsigned short CP = Port();
+        unsigned short Size2 = (unsigned short)(sizeof(G) | (sizeof(CP) << 8));
+    };
+    FH h;
+    return h.Size + h.CP * 1000 + h.Size2 * 10;
+}

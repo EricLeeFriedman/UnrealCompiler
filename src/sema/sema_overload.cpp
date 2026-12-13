@@ -1799,8 +1799,11 @@ void add_candidate(Set* set, u32 decl, u32 inst, const Expr* object, const Expr*
             r = static_cast<int>(*known & 3) - 1;
             made = static_cast<u32>(*known >> 2);
         } else {
+            // (Not one that failed because a concept it asks about was being worked out further
+            // out, the same as resolve_operator's answers: outside that question it may hold.)
+            u32 cut_before = s->models_cut;
             r = deduce_call(s, decl, inst, set->written, set->written_count, args, argc, &made);
-            if (set->written_count == 0) s->deductions.put(key, (u64{made} << 2) | static_cast<u64>(r + 1));
+            if (set->written_count == 0 && s->models_cut == cut_before) s->deductions.put(key, (u64{made} << 2) | static_cast<u64>(r + 1));
         }
         if (r == 0) return;
         if (r == 1) {

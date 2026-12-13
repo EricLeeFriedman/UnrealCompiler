@@ -2832,14 +2832,17 @@ Expr decl_expr(Typer* t, u32 decl, u32 inst, u32 depth) {
             }
             case DeclKind::Function: {
                 // Only if it is the one function of that name: an overload set has no type.
-                // (Declared again with the same type, it is the same function.)
+                // (Declared again with the same type, it is the same function: a unity file
+                // declares UHT's "Z_Construct_UPackage__Script_Engine" once for each file it
+                // takes in, hundreds of times. The walk stops at the first function of another
+                // type, so it is as long as the declarations of this one.)
                 QualType type = expr_decl_type(s, decl, inst);
                 if (type == 0 || is_unresolved(s, type)) return unknown();
                 const u32* latest = p->names.find((u64{d.scope} << 32) | d.name);
-                for (u32 x = latest != nullptr ? *latest : 0, n = 0; x != 0; x = p->decls.data[x].prev_named, ++n) {
+                for (u32 x = latest != nullptr ? *latest : 0; x != 0; x = p->decls.data[x].prev_named) {
                     DeclKind k = p->decls.data[x].kind;
                     if (x == decl || p->decls.data[x].scope != d.scope || (k != DeclKind::Function && k != DeclKind::FunctionTemplate)) continue;
-                    if (n >= 64 || k == DeclKind::FunctionTemplate) return unknown();
+                    if (k == DeclKind::FunctionTemplate) return unknown();
                     QualType other = expr_decl_type(s, x, inst);
                     if (other == 0 || is_unresolved(s, other) || canonical(s, other) != canonical(s, type)) return unknown();
                 }

@@ -3203,6 +3203,30 @@ Val vector_from_list(Emit* e, QualType type, u32 list) {
     made.type = type & ~kQualMask;
     made.scalar = scalar;
     made.text = str_lit("zeroinitializer");
+    u32 count = 0;
+    for (u32 item = p->nodes.data[list].first; item != 0; item = p->nodes.data[item].next) ++count;
+    u32 bytes = scalar.bits * scalar.lanes / 8u;
+    if (count > scalar.lanes && lane.kind == kInt && scalar.bits > 8 && count <= bytes) {
+        // More initializers than a vector of integers has elements: MSVC's __m128i and __m256i are
+        // unions whose first member is an array of bytes, "{ (char)1, (char)0, ... }", which braces
+        // fill (stb_image_resize's STBIR__CONST_32_TO_8). Each byte, then the bytes as the vector.
+        Str bytes_text = str_lit("zeroinitializer");
+        u32 at = 0;
+        char byte_type[24] = {};
+        std::snprintf(byte_type, sizeof(byte_type), "<%u x i8>", bytes);
+        for (u32 item = p->nodes.data[list].first; item != 0; item = p->nodes.data[item].next, ++at) {
+            Val value = convert(e, rvalue(e, item), type_builtin(s, Builtin::SChar), false);
+            if (e->why != nullptr) return Val{};
+            ensure_block(e);
+            Str next = temp_name(e);
+            putf(e->out, "  %.*s = insertelement %s %.*s, i8 %.*s, i32 %u\n", S(next), byte_type, S(bytes_text), S(value.text), at);
+            bytes_text = next;
+        }
+        Str cast = temp_name(e);
+        putf(e->out, "  %.*s = bitcast %s %.*s to %s\n", S(cast), byte_type, S(bytes_text), reg_type(scalar));
+        made.text = cast;
+        return made;
+    }
     u32 index = 0;
     for (u32 item = p->nodes.data[list].first; item != 0; item = p->nodes.data[item].next, ++index) {
         if (index >= scalar.lanes) return fail(e, "a vector with more initializers than elements");
@@ -4853,6 +4877,15 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
             // "static const float DPI = 96.0f;", which the evaluator does not follow for being
             // a floating number.)
             bool plain_constant = number && sc.kind == kFloat && d.init != 0 && plain_init && literal_arithmetic(p, number_init, 0);
+            // (Or a const vector whose initializers in braces are all plainly constants, "static
+            // const __m128 STBIR_zeroones = { 0.0f, 1.0f, 0.0f, 1.0f };": made from them where it
+            // is read.)
+            bool plain_vector = number && sc.kind == kVector && init_kind == NodeKind::InitList && p->nodes.data[d.init].first != 0;
+            for (u32 item = plain_vector ? p->nodes.data[d.init].first : 0; item != 0 && plain_vector; item = p->nodes.data[item].next) {
+                Value lane_value = {};
+                Why lane_why = Why::None;
+                plain_vector = literal_arithmetic(p, item, 0) || (eval_node(s, item, e->typer.env, &lane_value, &lane_why) && lane_value.object == 0);
+            }
             // (A const pointer that is not constexpr, whose initializer is plainly an address: a
             // string literal, "const TCHAR* const X = TEXT("...")", or "&Y". Such a variable has
             // no name of its own in the module: its initializer is computed where it is read.)
@@ -4880,7 +4913,8 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
             bool computed = (sc.kind == kInt || sc.kind == kBool) && d.init != 0 && !has_specifier(s, decl, Kw::constexpr_) && !plain_constant && !plain_address &&
                             p->scopes.data[d.scope].kind == ScopeKind::Namespace && !decl_is_dependent(s, decl);
             if (!computed) {
-                if (d.init == 0 || (number && !plain_init) || (!number && layout == nullptr) || !(has_specifier(s, decl, Kw::constexpr_) || plain_constant || plain_address) ||
+                if (d.init == 0 || (number && !plain_init && !plain_vector) || (!number && layout == nullptr) ||
+                    !(has_specifier(s, decl, Kw::constexpr_) || plain_constant || plain_address || plain_vector) ||
                     decl_is_dependent(s, decl) || e->initializers >= 4) {
                     return fail(e, "an expression that should be a constant and has no value here");
                 }
@@ -4888,7 +4922,9 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
                 body_begin_variable(s, &e->typer, decl);
                 ++e->initializers;
                 Val made = {};
-                if (number) {
+                if (number && !plain_init && sc.kind == kVector && init_kind == NodeKind::InitList) {
+                    made = vector_from_list(e, declared & ~kQualMask, d.init);
+                } else if (number) {
                     made = convert(e, rvalue(e, number_init), declared & ~kQualMask, false);
                 } else {
                     // An object: made in a temporary slot, as "T(init)" would be.

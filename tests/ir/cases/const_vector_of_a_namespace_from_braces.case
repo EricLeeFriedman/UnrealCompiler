@@ -1,0 +1,13 @@
+// A const vector of a namespace that is not constexpr, from braces of constants: made from them
+// where it is read (stb_image_resize2's "static const __m128 STBIR_zeroones = { 0.0f, 1.0f, ... }").
+typedef float v4sf __attribute__((vector_size(16)));
+typedef int v4si __attribute__((vector_size(16)));
+static const v4sf zeroones = {0.0f, 1.0f, 0.0f, 1.0f};
+static const v4si shifted = {(127 - 13) << 23, (int)(unsigned char)(300 & 255), 3, -4};
+const v4sf halves = {0.5f, 0.5f, 0.5f, 0.5f};
+int run() {
+    v4sf a = {2.0f, 3.0f, 4.0f, 5.0f};
+    v4sf m = a * zeroones + halves;
+    v4si b = shifted;
+    return (int)(m[1] * 10) + (int)m[3] * 100 + (b[0] >> 23) * 1000 + b[1] + b[3];
+}

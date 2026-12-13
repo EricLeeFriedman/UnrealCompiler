@@ -1,0 +1,25 @@
+namespace std {
+template<class E> class initializer_list {
+  const E* b; unsigned long long n;
+public:
+  constexpr initializer_list() noexcept : b(nullptr), n(0) {}
+  constexpr initializer_list(const E* p, unsigned long long c) noexcept : b(p), n(c) {}
+  constexpr const E* begin() const noexcept { return b; }
+  constexpr const E* end() const noexcept { return b + n; }
+  constexpr unsigned long long size() const noexcept { return n; }
+};
+}
+// (MovieScene's TMultiChannelValue<float, 9>, "Out = { T.X, T.Y, T.Z, R.X, ... }".)
+template<typename T, unsigned char N> struct Channels {
+  Channels() : mask(0) {}
+  template<typename O> Channels(std::initializer_list<O> l) : mask((1u << N) - 1) { T* c = &values[0]; for (const O* p = l.begin(); p != l.end(); ++p) *c++ = *p; }
+  T values[N]; unsigned mask;
+};
+struct V { double X, Y, Z; };
+void fill(const V& a, const V& b, Channels<float, 9>& out) { out = { a.X, a.Y, a.Z, b.X, b.Y, b.Z, a.X, b.Y, a.Z }; }
+int run() {
+  Channels<float, 9> m;
+  fill(V{1, 2, 3}, V{4, 5, 6}, m);
+  Channels<int, 10> k = { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10 };
+  return (int)(m.values[4] * 10 + m.values[8]) + (int)(m.mask % 1000) * 100 + k.values[9] * 100000;
+}

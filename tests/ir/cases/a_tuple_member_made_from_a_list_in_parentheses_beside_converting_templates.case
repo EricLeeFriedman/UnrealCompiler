@@ -1,0 +1,24 @@
+// (UE's TTuple: "ReferencedTimeIndicesRange({INDEX_NONE, INDEX_NONE})".)
+template<class T, class U> struct is_same { static constexpr bool value = false; };
+template<class T> struct is_same<T, T> { static constexpr bool value = true; };
+template<class T> struct rmcv { using type = T; };
+template<class T> struct rmcv<const T> { using type = T; };
+template<class T> struct rmref { using type = T; };
+template<class T> struct rmref<T&> { using type = T; };
+template<class T> struct rmref<T&&> { using type = T; };
+template<class T, class U> concept NotSelf = !is_same<typename rmcv<typename rmref<T>::type>::type, U>::value;
+template<class T> T&& fwd(T& t) { return static_cast<T&&>(t); }
+template<class... Types> struct Tup;
+template<> struct Tup<> { constexpr Tup() = default; };
+template<class A, class B> struct Tup<A, B> {
+  A a; B b;
+  template<NotSelf<Tup> X, NotSelf<Tup> Y> requires (__is_constructible(A, X&&) && __is_constructible(B, Y&&))
+  constexpr explicit(!(__is_convertible(X&&, A) && __is_convertible(Y&&, B))) Tup(X&& x, Y&& y) : a(fwd<X>(x)), b(fwd<Y>(y)) {}
+  template<class... O> requires (__is_constructible(A, O&&) && ...) Tup(Tup<O...>&& o) : a(o.a), b(o.b) {}
+  template<class... O> requires (__is_constructible(A, const O&) && ...) Tup(const Tup<O...>& o) : a(o.a), b(o.b) {}
+  constexpr Tup() requires (__is_constructible(A) && __is_constructible(B)) = default;
+  Tup(Tup&&) = default;
+  Tup(const Tup&) = default;
+};
+struct Track { Tup<int, int> range; Tup<int, int> atlas; Track() : range({-1, -2}), atlas({5, 6}) {} };
+int run() { Track s; Tup<int, int> t({3, 4}); return s.range.a + s.range.b * 10 + s.atlas.b * 100 + t.a * 1000 + t.b * 10000; }

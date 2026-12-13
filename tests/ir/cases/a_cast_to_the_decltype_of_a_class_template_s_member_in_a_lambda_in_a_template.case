@@ -1,0 +1,11 @@
+// (Chaos: "decltype(FQuat4f::X)(StepFraction)" in a lambda of a function template whose
+// argument is another lambda's closure.)
+template<class T> struct TQ { T X; };
+using Q = TQ<double>;
+template <typename L> double in_lambda(double f, L ret) { auto in = [ret, f]() { return decltype(Q::X)(f) + ret(1); }; return in(); }
+template <typename L> int size_in_lambda(L) { auto in = []() { return (int)sizeof(decltype(Q::X)(1)); }; return in(); }
+template <typename L> double alone(double f, L) { return decltype(Q::X)(f) * 2; }
+int run() {
+  auto r = [](int i) { return (float)i; };
+  return (int)(in_lambda(2.5, r) * 10) + size_in_lambda('b') * 100 + (int)alone(3.25, 'c') * 1000;
+}

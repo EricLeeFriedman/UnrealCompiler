@@ -4678,6 +4678,13 @@ static bool static_member_named(Emit* e, u32 node, u32* decl, u32* inst) {
     return (object == NodeKind::Name || object == NodeKind::This) && body_member(&e->typer, node, decl, inst);
 }
 
+// Whether the name at `node` is of type `referred` (const aside), so that a reference to that
+// type is bound to what it names and not to a temporary made from it.
+static bool names_referred_type(Emit* e, u32 node, QualType referred) {
+    Expr typed = body_expr(&e->typer, node);
+    return typed.type != 0 && !is_unresolved(e->s, typed.type) && (canonical(e->s, typed.type) & ~kQualMask) == (canonical(e->s, referred) & ~kQualMask);
+}
+
 Val declared_expr(Emit* e, u32 node, u32 decl) {
     Sema* s = e->s;
     const Parser* p = s->p;
@@ -5201,6 +5208,23 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
             Value value = {};
             Why why = Why::None;
             Scalar sc = scalar_of(s, declared);
+            if (node == e->place_of && in_class && d.init != 0 && sc.kind != kNone && has_specifier(s, decl, Kw::constexpr_) && !decl_is_dependent(s, decl)) {
+                // "&C::Max", or a reference bound to it, "Index(InvalidIndex)" for a "const int32&"
+                // member: the variable itself, not its value (a constexpr static member is
+                // inline: each object file that uses it defines it).
+                if (!made_at_start(e, decl, 0, declared)) return fail(e, "a constant that is not made when the program starts");
+                Str global = mangled(e, decl, 0);
+                if (global.len == 0) return fail(e, "a variable with no mangled name yet");
+                char* global_text = static_cast<char*>(arena_push(e->scratch, global.len + 3, 1));
+                global_text[0] = '@';
+                global_text[1] = '"';
+                std::memcpy(global_text + 2, global.data, global.len);
+                global_text[global.len + 2] = '"';
+                v.text = Str{global_text, global.len + 3};
+                v.type = declared;
+                v.scalar = sc;
+                return v;
+            }
             if (sc.kind != kNone && eval_node(s, node, e->typer.env, &value, &why) && value.object == 0) return constant(e, typed.type, value.bits);
             // (A static member named through an object the evaluator does not follow, "Shader->ThreadGroupSizeX"
             // by an operator->: the member's own value. The object is still computed, by the caller.)
@@ -9844,6 +9868,9 @@ Val operator_call(Emit* e, u32 node) {
 u32 array_items_into(Emit* e, u32 first_item, Str to, QualType type, bool elided);
 void array_into(Emit* e, u32 list, Str to, QualType type) { array_items_into(e, e->s->p->nodes.data[list].first, to, type, false); }
 
+bool takes_elided(Emit* e, u32 item, QualType type);
+u32 list_items_into(Emit* e, u32 first_item, Str to, QualType type, bool elided);
+
 // The same from the items of a list from `first_item` on. `elided`: the array is a member of
 // an aggregate written without its own braces ("std::array<int, 2> a{1, 2}"), and takes as
 // many items as it has elements; the item after those is returned, 0 if none is left.
@@ -10407,11 +10434,12 @@ void bind_member(Emit* e, QualType field_type, u32 init, Str address) {
             return;
         }
     }
-    // (A name is wanted as its object, "Index(InvalidIndex)" of a constant static member.)
+    // (A name is wanted as its object, "Index(InvalidIndex)" of a constant static member, when
+    // it is of the type the reference refers to.)
     u32 named = init;
     while (p->nodes.data[named].kind == NodeKind::Paren && p->nodes.data[named].first != 0) named = p->nodes.data[named].first;
     u32 outer_place = e->place_of;
-    e->place_of = p->nodes.data[named].kind == NodeKind::Name ? named : 0;
+    e->place_of = p->nodes.data[named].kind == NodeKind::Name && names_referred_type(e, named, canonical_type(s, field_type).a) ? named : 0;
     Val object = expr(e, init);
     e->place_of = outer_place;
     if (e->why != nullptr) return;
@@ -10950,6 +10978,13 @@ void construct_into(Emit* e, QualType type, u32 init, bool direct, Str to) {
                 (canonical(s, element.type) & ~kQualMask) == (canonical(s, type) & ~kQualMask)) {
                 from = braces.first;
             }
+        }
+        // ("T x({a, b})", "m({a, b})": the T the list makes, by its own constructor, is the
+        // one the copy or the move would be made from, [dcl.init]/17.6.1.)
+        if (p->nodes.data[from].kind == NodeKind::InitList && (plain_layout(s, type)->flags & kLayoutUserCtor)) {
+            e->part = part;
+            construct_into(e, type, from, false, to);
+            return;
         }
         // (A move: each member that is an object by its class's own constructor that moves, if it has one.)
         if (plain_layout(s, type)->vbase_count != 0) {
@@ -13531,7 +13566,14 @@ void declare_local(Emit* e, u32 decl, bool made_now = false) {
                 return;
             }
         }
+        // (A name of the type referred to: the object it names, a constant's too,
+        // "const double& Scale = Limits::Scale;".)
+        u32 outer_place = e->place_of;
+        u32 named_place = init;
+        while (p->nodes.data[named_place].kind == NodeKind::Paren && p->nodes.data[named_place].first != 0) named_place = p->nodes.data[named_place].first;
+        e->place_of = p->nodes.data[named_place].kind == NodeKind::Name && names_referred_type(e, named_place, canonical_type(s, type).a) ? named_place : 0;
         Val object = with_address(e, expr(e, init));
+        e->place_of = outer_place;
         if (e->why != nullptr) return;
         bool number_held = false;
         if (!object.is_lvalue && object.scalar.kind != kNone && object.scalar.kind != kVoid && object.scalar.kind != kVector) {
@@ -20417,6 +20459,13 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
         // other object files may call as they may any function, as clang-cl has it.
         u32 spec_inst = member_inst;
         if (member_inst == 0 && (d.flags & kDeclSpecialization) && specialized_template(s, decl, &spec_inst) == 0) continue;
+        // (A member template's, "template <> template <> int C<int>::f<int>(int)": its instance
+        // in the class's.)
+        if (member_inst != 0 && (d.flags & kDeclSpecialization) && tok_is(s, d.tok + 1, Tok::Less)) {
+            u32 made = 0;
+            if (specialized_member_template(s, decl, member_inst, &made) == 0) continue;
+            spec_inst = made;
+        }
         // One that other object files cannot call waits until something here calls it.
         bool comdat = false;
         const char* linkage = linkage_of(s, decl, spec_inst, true, &comdat);

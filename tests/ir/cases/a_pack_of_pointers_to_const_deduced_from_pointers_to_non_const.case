@@ -1,0 +1,16 @@
+// (TEDS's "template<TColumnType... ColumnType> void SetConstColumns(const ColumnType*... Columns)" given "&ColumnB".)
+template<class T> concept Col = sizeof(T) > 0;
+struct X { int k; int v0() const { return k; } };
+template<class C> int one(const C* c) { return c->k; }
+template<class... C> int many(const C*... c) { return (0 + ... + c->k); }
+struct R {
+  int total;
+  template<Col... C> void setc(const C*... cs) { ((total += cs->v0()), ...); }
+  template<class... C> void setp(const C*... cs) { ((total += (int)sizeof(*cs)), ...); }
+};
+int run() {
+  X a{3}; X b{4}; const X c{1};
+  R r{0};
+  r.setc(&a); r.setc(&a, &b); r.setp(&a); r.setc(&c);
+  return one(&a) + many(&a, &b) + r.total;
+}

@@ -1,0 +1,37 @@
+// (TEDS's "TColumn<FTestDynamicColumn, "StaticMesh">", whose TVariantName is made by MSVC's
+// std::copy_n: iterators unwrapped through forwarding references and returned as "auto", the
+// copy written through "*_UDest", and the destination put back by "_It = _UIt".)
+template<class I, class D> constexpr decltype(auto) unwrap(I&& it, const D off) { return it + 0; }
+template<class I, class U> constexpr void seek(I& it, U&& u) { it = static_cast<U&&>(u); }
+template<class In, class D, class Out> constexpr Out copy_n(In first, D count, Out dest) {
+  D n = count;
+  if (0 < n) {
+    auto from = unwrap(first, n);
+    auto to = unwrap(dest, n);
+    for (;;) {
+      *to = *from;
+      ++to;
+      --n;
+      if (n == 0) break;
+      ++from;
+    }
+    seek(dest, to);
+  }
+  return dest;
+}
+template<int N> struct VName {
+  static constexpr int Size = N;
+  char Name[N > 1 ? (N - 1) : 1];
+  constexpr VName() requires (N == 0) = default;
+  constexpr VName(const char (&in)[N]) requires (N > 0) { copy_n(in, N - 1, Name); }
+  constexpr int get() const { return N > 1 ? Name[0] + Name[N - 2] : 0; }
+};
+template<class T, VName Id = VName<0>()> struct Col { int a; int b() const { return Id.get(); } };
+constexpr int moved() { char a[4] = {}; char* p = a; char* q = a + 2; seek(p, q); *p = 7; auto r = unwrap(p, 1); --r; *r = 5; return a[1] * 10 + a[2]; }
+template<int V> struct Held { static constexpr int v = V; };
+int run() {
+  Col<int, "ab"> c{1};
+  Col<int, "xyz"> d{2};
+  Col<int> e{3};
+  return c.a + d.a + e.a + c.b() + d.b() + e.b() + Held<moved()>::v;
+}

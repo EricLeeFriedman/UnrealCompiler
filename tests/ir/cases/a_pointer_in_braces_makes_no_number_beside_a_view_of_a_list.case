@@ -1,0 +1,27 @@
+namespace std {
+template<class E> class initializer_list {
+  const E* b; unsigned long long n;
+public:
+  constexpr initializer_list() noexcept : b(nullptr), n(0) {}
+  constexpr initializer_list(const E* p, unsigned long long c) noexcept : b(p), n(c) {}
+  constexpr const E* begin() const noexcept { return b; }
+  constexpr const E* end() const noexcept { return b + n; }
+  constexpr unsigned long long size() const noexcept { return n; }
+};
+}
+// (TEDS's "RegisterTable({ FTestColumnA::StaticStruct() }, Name)": the template taking a
+// TableHandle first is no candidate, a pointer making no number in braces.)
+template<class T> concept CConst = __is_const(T);
+struct S { int v; };
+template<class E> struct View {
+  const E* d; int n;
+  View(std::initializer_list<E> l) requires CConst<E> : d(l.begin()), n((int)l.size()) {}
+  template<class O> View(O* p, int c) : d(p), n(c) {}
+};
+struct Name { int i; Name(int x) : i(x) {} };
+struct P {
+  int reg(View<const S* const> cols, const Name& n) { return cols.n + n.i + cols.d[0]->v; }
+  template<class... C> int reg(const Name& n, int opt) { return 0; }
+  template<class... C> int reg(unsigned long long src, const Name& n) { return 1; }
+};
+int run() { S a{4}; S* s = &a; P p; return p.reg({ s }, Name(3)); }

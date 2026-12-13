@@ -1,0 +1,32 @@
+int live = 0;
+struct Str {
+  int* data;
+  Str() : data(nullptr) {}
+  Str(int v) : data(new int(v)) { ++live; }
+  Str(const Str& o) : data(o.data ? new int(*o.data) : nullptr) { if (data) ++live; }
+  Str(Str&& o) : data(o.data) { o.data = nullptr; }
+  Str& operator=(const Str& o) { if (this != &o) { if (data) { delete data; --live; } data = o.data ? new int(*o.data) : nullptr; if (data) ++live; } return *this; }
+  Str& operator=(Str&& o) { if (this != &o) { if (data) { delete data; --live; } data = o.data; o.data = nullptr; } return *this; }
+  ~Str() { if (data) { delete data; --live; } }
+};
+struct ObjectPath {
+  Str Package;
+  Str Asset;
+  ObjectPath() = default;
+  ObjectPath(int a, int b) : Package(a), Asset(b) {}
+  ObjectPath(ObjectPath&&) = default;
+  ObjectPath& operator=(ObjectPath&&) = default;
+  ObjectPath(const ObjectPath&) = default;
+  ObjectPath& operator=(const ObjectPath&) = default;
+};
+struct ClassPath : ObjectPath { using ObjectPath::ObjectPath; };
+ClassPath make(int a) { return ClassPath(a, a + 1); }
+int run() {
+  int r = 0;
+  {
+    ObjectPath p;
+    p = make(4);
+    r = *p.Package.data * 10 + *p.Asset.data + live * 100;
+  }
+  return r + live * 1000;
+}

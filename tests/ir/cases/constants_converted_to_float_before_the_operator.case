@@ -1,0 +1,22 @@
+// A constant "a op b" with a float operand is worked in float: each operand is converted to
+// float first, then the result rounded. The evaluator worked in double, so
+// "16777217 == 16777216.0f" was false (clang: true) and "16777217 + 1.0f" was 16777218 (clang:
+// 16777216). An integer is converted to float directly, not through a double, which can round
+// twice: 2^60 + 2^36 + 1 becomes 2^60 + 2^37, where through a double it was 2^60.
+constexpr bool A = 16777217 == 16777216.0f;
+constexpr bool B = (4294967295LL) == (float)0x1p32f;
+constexpr float C = 16777217 + 1.0f;
+constexpr float D = (float)1152921573326323713LL;
+constexpr float E = 1152921573326323713LL * 1.0f;
+constexpr bool F = 0.1f == 0.1;
+constexpr float G = 33554435u - 0.0f;
+static_assert(A && B && C == 16777216.0f && !F && G == 33554436.0f);
+static_assert(D == 1152921642045800448.0f && E == D);
+volatile long long big = 1152921573326323713LL;
+volatile int odd = 16777217;
+int run() {
+    float d = (float)big;
+    bool a = odd == 16777216.0f;
+    float c = odd + 1.0f;
+    return (A == a ? 1 : 0) + (C == c ? 2 : 0) + (D == d ? 4 : 0) + (B ? 8 : 0) + (E == d ? 16 : 0);
+}

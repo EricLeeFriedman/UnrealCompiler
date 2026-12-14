@@ -1651,6 +1651,9 @@ bool template_param_rejects(Sema* s, QualType param, const Expr& arg) {
     // anything that converts to the class once T is known.
     if (!type_names_deducible(s, param, 0)) return false;
     if (at.kind != TypeKind::Record) return true;
+    // ("C<T>" with C a template template parameter: a specialization of any class template
+    // may be one, deduction tells.)
+    if (pt.d != 0 && s->p->decls.data[s->insts.data[pt.d].tmpl].kind == DeclKind::TemplateTemplateParam) return false;
     // The argument's class and its bases: is any a specialization of the parameter's template?
     Entity stack[64] = {};
     u32 count = 0;

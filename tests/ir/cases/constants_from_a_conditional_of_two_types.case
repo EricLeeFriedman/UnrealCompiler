@@ -1,0 +1,18 @@
+// A constant "c ? a : b" whose operands have different types is of their common type: the
+// branch taken is converted to it before anything else uses it. The evaluator kept the branch's
+// own value and type, so "-1 < (true ? 256 : 5ul)" compared as ints (true) where clang compares
+// as unsigned long (false), and a folded constant differed from the value computed at run time.
+constexpr bool A = -1 < (true ? 256 : 5ul);
+constexpr bool B = -1 < (true ? (char16_t)256 : 4294967265ul);
+constexpr long long C = (true ? -1 : 5u);
+constexpr unsigned long long D = (false ? 1ull : -2) >> 1;
+constexpr double E = (true ? 3 : 0.5) / 2;
+constexpr int F = sizeof(true ? 'a' : 1LL);
+static_assert(!A && !B && C == 4294967295LL && D == 0x7fffffffffffffffull && E == 1.5 && F == 8);
+volatile int one = 1;
+int run() {
+    bool a = -1 < (one ? 256 : 5ul);
+    long long c = (one ? -1 : 5u);
+    double e = (one ? 3 : 0.5) / 2;
+    return (A ? 1 : 0) + (B ? 2 : 0) + (a ? 4 : 0) + (C == c ? 8 : 0) + (D == 0x7fffffffffffffffull ? 16 : 0) + (E == e ? 32 : 0) + F * 64;
+}

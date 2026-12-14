@@ -12666,6 +12666,13 @@ Val expr(Emit* e, u32 node) {
             if (is_overloaded(e, node)) return operator_call(e, node);
             Val old = {};
             increment(e, n.first, tok_at(s, n.tok).kind == Tok::PlusPlus, &old);
+            if (e->why != nullptr) return Val{};
+            // (Of a bit-field: the value it had, which is no bit-field, so of the field's own
+            // type rather than promoted by its width as the field is when read, "s.b++ + 0" of
+            // an "unsigned long long b : 31" an unsigned long long.)
+            QualType made = body_expr(&e->typer, node).type & ~kQualMask;
+            Scalar want = scalar_of(s, made);
+            if (want.kind == kInt && old.scalar.kind == kInt && (want.bits != old.scalar.bits || want.is_signed != old.scalar.is_signed)) old = convert(e, old, made, false);
             return old;
         }
         case NodeKind::Binary: return binary_expr(e, node);
@@ -19735,6 +19742,17 @@ static u32 braced_list_of_construct(Emit* e, u32 node, QualType type) {
     return n.last;
 }
 
+// "T()" of a class T: value-initialised, which for a class with no constructor of its own is
+// what "T{}" makes. (UHT's "CONSTRUCT_RELOAD_VERSION_INFO(FEnumReloadVersionInfo, ...)" is
+// "FEnumReloadVersionInfo()" where there is no reload.)
+static bool is_value_init_construct(Emit* e, u32 node, QualType type) {
+    const Parser* p = e->s->p;
+    const Node& n = p->nodes.data[node];
+    if (n.kind != NodeKind::Construct || n.first == 0 || n.first != n.last) return false;
+    Expr typed = body_expr(&e->typer, node);
+    return typed.type != 0 && !is_unresolved(e->s, typed.type) && (canonical(e->s, typed.type) & ~kQualMask) == (canonical(e->s, type) & ~kQualMask);
+}
+
 static bool image_record(Emit* e, ConstImage* image, QualType type, u32 node, u64 offset, u32 depth) {
     Sema* s = e->s;
     const Parser* p = s->p;
@@ -19745,8 +19763,9 @@ static bool image_record(Emit* e, ConstImage* image, QualType type, u32 node, u6
     const RecordLayout layout = *found;
     u32 scope = p->decls.data[layout.decl].own_scope;
     if (scope == 0 || p->names.find((u64{scope} << 32) | kNameConstructor) != nullptr) return false;
-    if (p->nodes.data[node].kind != NodeKind::InitList) return false;
-    u32 item = p->nodes.data[node].first;
+    bool value_init = is_value_init_construct(e, node, type);
+    if (p->nodes.data[node].kind != NodeKind::InitList && !value_init) return false;
+    u32 item = value_init ? 0 : p->nodes.data[node].first;
     if (layout.flags & kLayoutUnion) {
         // A union: the list's one value is the member it names, or the first one's; the rest
         // of its bytes are zero. ("union { float f[4]; XMVECTOR v; }" of DirectXMath's
@@ -19773,7 +19792,7 @@ static bool image_record(Emit* e, ConstImage* image, QualType type, u32 node, u6
             NodeKind kind = p->nodes.data[value_node].kind;
             if (kind == NodeKind::Designator || kind == NodeKind::Pack) return false;
             Type fc = canonical_type(s, field_type);
-            if (fc.kind == TypeKind::Record && kind == NodeKind::Construct) kind = p->nodes.data[braced_list_of_construct(e, value_node, field_type)].kind;
+            if (fc.kind == TypeKind::Record && kind == NodeKind::Construct) kind = is_value_init_construct(e, value_node, field_type) ? NodeKind::InitList : p->nodes.data[braced_list_of_construct(e, value_node, field_type)].kind;
             if ((fc.kind == TypeKind::Record || fc.kind == TypeKind::Array) && kind != NodeKind::InitList) return false;
             return image_value(e, image, field_type, value_node, offset + s->field_offsets.data[layout.first_field + i] / 8, depth + 1);
         }
@@ -19859,7 +19878,7 @@ static bool image_record(Emit* e, ConstImage* image, QualType type, u32 node, u6
         if (kind == NodeKind::Designator || kind == NodeKind::Pack) return false;
         // (A member that is a class or an array takes a list in braces of its own.)
         Type fc = canonical_type(s, field_type);
-        if (fc.kind == TypeKind::Record && kind == NodeKind::Construct) kind = p->nodes.data[braced_list_of_construct(e, value_node, field_type)].kind;
+        if (fc.kind == TypeKind::Record && kind == NodeKind::Construct) kind = is_value_init_construct(e, value_node, field_type) ? NodeKind::InitList : p->nodes.data[braced_list_of_construct(e, value_node, field_type)].kind;
         if ((fc.kind == TypeKind::Record || fc.kind == TypeKind::Array) && kind != NodeKind::InitList) return false;
         if (!image_value(e, image, field_type, value_node, offset + bits / 8, depth + 1)) return false;
         item = p->nodes.data[item].next;

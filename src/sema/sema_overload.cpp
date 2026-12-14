@@ -1870,8 +1870,11 @@ void add_candidate(Set* set, u32 decl, u32 inst, const Expr* object, const Expr*
             c.inst = made;
             deduced = true;
         }
-    } else if (set->written_count != 0) {
-        return;  // "f<int>(x)" is not a function that is not a template
+    } else if (set->written != nullptr) {
+        // "f<int>(x)" is not a function that is not a template, and neither is "f<>(x)" (UE's
+        // FPropertyBindingPath::ResolveIndirectionsWithValue, which calls the template of its name
+        // so: not itself, forever).
+        return;
     }
     // A function that is not a template, with a requires-clause of its own (a member of a
     // class template, constrained by the class's arguments): not a candidate where it fails.

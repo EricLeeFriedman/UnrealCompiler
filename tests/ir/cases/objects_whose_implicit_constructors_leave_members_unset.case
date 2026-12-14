@@ -1,0 +1,15 @@
+// A namespace's object with no initializer, whose implicit constructor leaves a member with no value (Unreal's trace channels, "UE::Trace::FChannel FooChannelObject;" with "virtual bool OnToggle(...)" and members its Setup gives values): no constant, as clang has it, so made when the program starts (its table's address set, the rest zero).
+struct Channel { virtual int Toggle() { return 7; } Channel* Next; unsigned Len; };
+struct Half { int a = 3; int b; };
+struct Whole { virtual int f() { return 1; } int a = 4; };
+Channel FooObject;
+Channel& Foo = FooObject;
+Half H;
+Whole W;
+int run() {
+  int r = 0;
+  if (Foo.Toggle() == 7 && FooObject.Next == nullptr && FooObject.Len == 0) r |= 1;
+  if (H.a == 3 && H.b == 0) r |= 2;
+  if (W.f() == 1 && W.a == 4) r |= 4;
+  return r;
+}

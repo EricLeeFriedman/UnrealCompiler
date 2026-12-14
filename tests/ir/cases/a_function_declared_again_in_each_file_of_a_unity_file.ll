@@ -5269,6 +5269,8 @@ L1:
   br i1 %t5, label %L2, label %L3
 L2:
   %v3333 = getelementptr inbounds i8, ptr @"static.3333.0", i64 0
+  store ptr @"??_7O@@6B@", ptr %v3333, align 8
+  store ptr @"??_7Pk@@6B@", ptr %v3333, align 8
   %t6 = call i32 @atexit(ptr @"static.end.0")
   call void @_Init_thread_footer(ptr @"static.3333.0.guard")
   br label %L3
@@ -6392,27 +6394,13 @@ L1:
 
 $"??1O@@UEAA@XZ" = comdat any
 
-@"??_7Pk@@6B@" = linkonce_odr dso_local unnamed_addr constant [1 x ptr] [ptr @"??_GPk@@UEAAPEAXI@Z"], comdat, align 8
-
-$"??_7Pk@@6B@" = comdat any
-
 @"??_7O@@6B@" = linkonce_odr dso_local unnamed_addr constant [1 x ptr] [ptr @"??_GO@@UEAAPEAXI@Z"], comdat, align 8
 
 $"??_7O@@6B@" = comdat any
 
-define linkonce_odr dso_local ptr @"??_GPk@@UEAAPEAXI@Z"(ptr %this, i32 %flags) comdat {
-L0:
-  call void @"??1O@@UEAA@XZ"(ptr %this)
-  %keep = icmp eq i32 %flags, 0
-  br i1 %keep, label %L2, label %L1
-L1:
-  call void @"??3@YAXPEAX_K@Z"(ptr %this, i64 16)
-  br label %L2
-L2:
-  ret ptr %this
-}
+@"??_7Pk@@6B@" = linkonce_odr dso_local unnamed_addr constant [1 x ptr] [ptr @"??_GPk@@UEAAPEAXI@Z"], comdat, align 8
 
-$"??_GPk@@UEAAPEAXI@Z" = comdat any
+$"??_7Pk@@6B@" = comdat any
 
 define linkonce_odr dso_local ptr @"??_GO@@UEAAPEAXI@Z"(ptr %this, i32 %flags) comdat {
 L0:
@@ -6427,6 +6415,20 @@ L2:
 }
 
 $"??_GO@@UEAAPEAXI@Z" = comdat any
+
+define linkonce_odr dso_local ptr @"??_GPk@@UEAAPEAXI@Z"(ptr %this, i32 %flags) comdat {
+L0:
+  call void @"??1O@@UEAA@XZ"(ptr %this)
+  %keep = icmp eq i32 %flags, 0
+  br i1 %keep, label %L2, label %L1
+L1:
+  call void @"??3@YAXPEAX_K@Z"(ptr %this, i64 16)
+  br label %L2
+L2:
+  ret ptr %this
+}
+
+$"??_GPk@@UEAAPEAXI@Z" = comdat any
 
 @_Init_thread_epoch = external thread_local global i32, align 4
 
@@ -6740,7 +6742,7 @@ declare dso_local void @"??3@YAXPEAX_K@Z"(ptr, i64)
 
 @.str.149 = private unnamed_addr constant [4 x i8] c"159\00", align 1
 
-@"static.3333.0" = internal global <{ ptr, [8 x i8] }> <{ ptr @"??_7Pk@@6B@", [8 x i8] c"\00\00\00\00\00\00\00\00" }>, align 8
+@"static.3333.0" = internal global [16 x i8] zeroinitializer, align 8
 
 @"static.3333.0.guard" = internal global i32 0, align 4
 

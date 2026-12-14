@@ -8090,13 +8090,27 @@ bool constant_variable_image(Sema* s, u32 decl, u32 inst, QualType type, u8* out
 bool constant_node_image(Sema* s, u32 node, Env env, QualType type, u8* out, u64 size, Arena* keep, ConstString* strings, u32 cap, u32* count) {
     *count = 0;
     QualType record = canonical(s, type) & ~kQualMask;
-    if (node == 0 || canonical_type(s, record).kind != TypeKind::Record) return false;
+    bool pointer = canonical_type(s, record).kind == TypeKind::Pointer;
+    if (node == 0 || (canonical_type(s, record).kind != TypeKind::Record && !pointer)) return false;
     Temp temp = temp_begin(&s->scratch);
     Cells own = {};
     own.cap = 1024;
     own.data = push_array<Value>(&s->scratch, own.cap);
     Eval e = {s, env, Why::None, nullptr, 0, &own};
     Value v = {};
+    if (pointer) {
+        // (A pointer: a string literal's characters or a variable's address a constexpr call
+        // gave, "static const TCHAR* V = CHARTEXT(CharType, "{`");".)
+        bool made = keep != nullptr && size == 8 && eval(&e, node, &v, 1) && v.object != 0;
+        PointerSink sink = {&own, keep, strings, cap, 0};
+        if (made) {
+            std::memset(out, 0, size);
+            made = sink_variable(s, &sink, v, record, 0) || sink_string(s, &sink, v, 0);
+        }
+        *count = sink.count;
+        temp_end(temp);
+        return made;
+    }
     bool ok = local_object(&e, record, node, &v, 1) && is_record_value(s, v) && (canonical(s, v.type) & ~kQualMask) == record;
     u64 have = 0;
     const Value* slots = ok ? block_slots(&e, v.object, &have) : nullptr;

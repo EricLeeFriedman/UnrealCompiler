@@ -431,6 +431,7 @@ Str type_descriptor(Emit* e, QualType type);
 // Whether the class's special member `kind` is trivial (defined with the special members).
 static bool special_trivial(Sema* s, const RecordLayout* layout, u32 kind, u32 depth);
 static bool default_is_zeros(Sema* s, const RecordLayout* layout, u32 depth);
+static bool default_leaves_indeterminate(Sema* s, const RecordLayout* layout, u32 depth);
 
 namespace {
 
@@ -20574,6 +20575,7 @@ static bool holds_lambda(const Parser* p, u32 node, u32 depth) {
 
 static bool image_sunk(Emit* e, ConstImage* image, const ConstString* strings, u32 string_count, u64 offset);
 
+static bool image_evaluated(Emit* e, ConstImage* image, QualType type, u32 node, u64 offset);
 static bool image_scalar(Emit* e, ConstImage* image, QualType type, u32 node, u64 offset, u32 depth = 0) {
     Sema* s = e->s;
     const Parser* p = s->p;
@@ -20799,7 +20801,10 @@ static bool image_scalar(Emit* e, ConstImage* image, QualType type, u32 node, u6
         // (A variable's address, or a member's in it, a constexpr call gave: "TcParser::
         // GetTable<Vertex>()", "&Vertex::_table_.header".)
         ConstString address = {};
-        return constant_pointer_address(s, value, type, &address) && image_sunk(e, image, &address, 1, offset);
+        if (constant_pointer_address(s, value, type, &address)) return image_sunk(e, image, &address, 1, offset);
+        // (Or a string literal's characters, kept only while it was evaluated: evaluated again,
+        // and kept.)
+        return image_evaluated(e, image, type, node, offset);
     }
     if (value.object != 0) return false;
     if (sc.kind == kPointer && value.bits != 0) return false;
@@ -21474,6 +21479,9 @@ bool constant_value_text(Emit* e, bool is_constant, QualType type, u32 var, u32 
     // of one with a destructor, "static FVHACDProfiler VHACDProfiler;" with "virtual
     // ~FVHACDProfiler() {}": that constructor is constexpr, [class.default.ctor]/4.)
     const RecordLayout* polymorphic = init == 0 && canonical_type(s, type).kind == TypeKind::Record ? plain_layout(s, type) : nullptr;
+    // (Not one whose implicit constructor leaves a member with no value, unless it only leaves
+    // zeros: clang makes that when the program starts.)
+    if (polymorphic != nullptr && !default_is_zeros(s, polymorphic, 0) && default_leaves_indeterminate(s, polymorphic, 0)) return false;
     image.default_made = true;
     bool made_by_default = polymorphic != nullptr && (polymorphic->flags & kLayoutPolymorphic) && image_record(e, &image, type, 0, 0, 0);
     image.default_made = false;
@@ -22774,6 +22782,38 @@ static bool default_is_zeros(Sema* s, const RecordLayout* layout, u32 depth) {
         if (inner == nullptr || !default_is_zeros(s, inner, depth + 1)) return false;
     }
     return true;
+}
+
+// Whether making an object of the class by its implicit default constructor leaves a number or a
+// pointer in it with no value: a member of its own or a base's with no initializer, outside a
+// union, and not of a class with a default constructor of its own. clang makes such an object
+// when the program starts, not as a constant (its value is no constant expression), so ours is
+// made so too: "UE::Trace::FChannel FooChannelObject;", whose members its Setup gives values.
+static bool default_leaves_indeterminate(Sema* s, const RecordLayout* layout, u32 depth) {
+    const Parser* p = s->p;
+    if (depth > kMaxObjectNesting) return false;
+    const RecordLayout copy = *layout;
+    if (copy.flags & kLayoutUnion) return false;
+    DeclaredSpecials d = declared_specials(s, &copy);
+    if (d.decl[kSpecialDefault] != 0 && !d.defaulted[kSpecialDefault]) return false;
+    for (u32 i = 0; i < copy.base_count; ++i) {
+        const BasePlace base = s->bases.data[copy.first_base + i];
+        Why why = Why::None;
+        const RecordLayout* inner = layout_of(s, base.decl, base.inst, &why);
+        if (inner != nullptr && default_leaves_indeterminate(s, inner, depth + 1)) return true;
+    }
+    for (u32 child = p->decls.data[copy.decl].first_child; child != 0; child = p->decls.data[child].next) {
+        if (p->decls.data[child].kind != DeclKind::Field || p->decls.data[child].init != 0) continue;
+        QualType member = decl_type(s, child, copy.inst);
+        if (member == 0 || is_unresolved(s, member)) return false;
+        QualType q = canonical(s, member);
+        while (canonical_type(s, q).kind == TypeKind::Array) q = canonical(s, canonical_type(s, q).a);
+        if (canonical_type(s, q).kind != TypeKind::Record) return true;
+        Why why = Why::None;
+        const RecordLayout* inner = sema_type_layout(s, q & ~kQualMask, &why);
+        if (inner != nullptr && default_leaves_indeterminate(s, inner, depth + 1)) return true;
+    }
+    return false;
 }
 
 // Whether the class's destructor is virtual: declared so, or a base's is.

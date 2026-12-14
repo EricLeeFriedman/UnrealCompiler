@@ -1,25 +1,7 @@
 target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
 target triple = "x86_64-pc-windows-msvc"
 
-define internal void @"global.init.0"() {
-L0:
-  %m0 = alloca [8 x i8], align 8
-  %m1 = alloca [8 x i8], align 8
-  call void @llvm.memset.p0.i64(ptr align 8 @"?t@@3UTable@@B", i8 0, i64 32, i1 false)
-  call void @llvm.memset.p0.i64(ptr align 8 @"?t@@3UTable@@B", i8 0, i64 32, i1 false)
-  %t0 = call ptr @"??0Data@@QEAA@XZ"(ptr %m0)
-  %t1 = load i64, ptr %m0, align 8
-  %t2 = call ptr @"??0Entry@@QEAA@P6APEBDPEAHPEBD@ZUData@@@Z"(ptr @"?t@@3UTable@@B", ptr @"?Mini@P@@SAPEBDPEAHPEBD@Z", i64 %t1)
-  %t3 = getelementptr inbounds i8, ptr @"?t@@3UTable@@B", i64 16
-  %t4 = trunc i32 8 to i16
-  %t5 = trunc i32 1 to i8
-  %t6 = call ptr @"??0Data@@QEAA@GE@Z"(ptr %m1, i16 %t4, i8 %t5)
-  %t7 = load i64, ptr %m1, align 8
-  %t8 = call ptr @"??0Entry@@QEAA@P6APEBDPEAHPEBD@ZUData@@@Z"(ptr %t3, ptr @"?Mini@P@@SAPEBDPEAHPEBD@Z", i64 %t7)
-  ret void
-}
-
-@"?t@@3UTable@@B" = internal global [32 x i8] zeroinitializer, align 8
+@"?t@@3UTable@@B" = internal constant <{ ptr, [8 x i8], ptr, [8 x i8] }> <{ ptr @"?Mini@P@@SAPEBDPEAHPEBD@Z", [8 x i8] c"\00\00\00\00\00\00\00\00", ptr @"?Mini@P@@SAPEBDPEAHPEBD@Z", [8 x i8] c"\09\00\00\00\00\00\00\00" }>, align 8
 
 define dso_local ptr @"?Mini@P@@SAPEBDPEAHPEBD@Z"(ptr %a0, ptr %a1) {
 L0:
@@ -139,17 +121,7 @@ L0:
 
 $"??0Data@@QEAA@GE@Z" = comdat any
 
-define internal void @"global.init.ordered"() {
-L0:
-  call void @"global.init.0"()
-  ret void
-}
-
-@llvm.global_ctors = appending global [1 x { i32, ptr, ptr }] [{ i32, ptr, ptr } { i32 65535, ptr @"global.init.ordered", ptr null }]
-
 @.str.0 = private unnamed_addr constant [2 x i8] c"a\00", align 1
 
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
-
-declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)
 

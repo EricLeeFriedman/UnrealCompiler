@@ -1,0 +1,40 @@
+// Constants that hold the addresses of variables whose values are no constants, and of their
+// members, as protobuf's class data does: "&fixed_address_empty_string" (defined in another
+// file), "&_Vertex_default_instance_._instance" (a member of an unnamed union, given to a
+// pointer to a base), "&_table_.header" in a constexpr function, and "Vertex_class_data_.base()"
+// whose body is "return this;". Constants, as clang has them (they were zeros, made when the
+// program started, so an initializer that runs before their line read nothing).
+struct Empty { void* rep; long long size; };
+extern const Empty empty_string;
+struct ClassData { const void* prototype; const void* table; const Empty* empty; int size; };
+struct ClassDataFull : ClassData {
+  constexpr ClassDataFull(ClassData base, const void* methods) : ClassData(base), methods(methods) {}
+  constexpr const ClassData* base() const { return this; }
+  const void* methods;
+};
+struct Header { int has_bits; const ClassData* class_data; };
+struct Table { long long skip; Header header; };
+struct First { virtual ~First() {} long long f = 0; };
+struct Message { virtual int Kind() const { return 2; } long long m = 0; };
+struct Vertex : First, Message { constexpr Vertex() {} int Kind() const override { return 4; } };
+struct VertexDefault { constexpr VertexDefault() : instance() {} ~VertexDefault() {} union { Vertex instance; }; };
+extern VertexDefault vertex_default;
+extern const Table vertex_table;
+extern const int methods;
+constexpr ClassDataFull make_class_data() {
+  return ClassDataFull{ ClassData{ &vertex_default.instance, &vertex_table.header, &empty_string, static_cast<int>(sizeof(Vertex)) }, &methods };
+}
+extern const ClassDataFull vertex_class_data;
+const ClassDataFull vertex_class_data = make_class_data();
+const Message* const default_instances[] = { &vertex_default.instance };
+int read_early() {
+  const ClassData* data = vertex_table.header.class_data;
+  return (data == &vertex_class_data) * 1000 + (data->table == &vertex_table.header) * 100 +
+         (data->empty == &empty_string) * 10 + default_instances[0]->Kind() + (static_cast<const Message*>(data->prototype) != default_instances[0]) * 0;
+}
+int early = read_early();
+const int methods = 3;
+const Empty empty_string = { nullptr, 0 };
+VertexDefault vertex_default;
+const Table vertex_table = { 9, { 1, vertex_class_data.base() } };
+int run() { return early; }

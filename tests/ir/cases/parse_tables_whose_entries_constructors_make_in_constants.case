@@ -1,0 +1,44 @@
+// Tables whose entries constructors make from lists, as protobuf's parse tables are:
+// "{ ::_pbi::TcParser::MiniParse, {} }" (a function overloaded with a function template of
+// its name, and "{}" for a parameter of a class), "{ FastF32S1, {13, 0, 0, 8} }" (a list of
+// numbers for a class's constructor), "{ GetTable<Vertex>() }" for a union whose constructor
+// gives its parameter to a member that is not the first, and "{ 7u }" for another. Constants,
+// as clang has them (they were zeros, made when the program started, so an initializer that
+// runs before their line read nothing).
+using Func = const char* (*)(int);
+struct Parser {
+  static const char* MiniParse(int) { return "mini"; }
+  template <bool b> static const char* MiniParse(int) { return "templ"; }
+  static const char* Fast(int) { return "fast"; }
+  template <typename T> static constexpr auto GetTable() -> decltype(&T::table.header) { return &T::table.header; }
+};
+struct FieldData {
+  unsigned long long data;
+  constexpr FieldData() : data(0) {}
+  constexpr FieldData(unsigned short tag, unsigned char hasbit, unsigned char aux, unsigned short offset)
+      : data(tag | static_cast<unsigned long long>(hasbit) << 16 | static_cast<unsigned long long>(aux) << 24 | static_cast<unsigned long long>(offset) << 48) {}
+};
+struct Entry { Func func; FieldData bits; constexpr Entry(Func f, FieldData b) : func(f), bits(b) {} };
+struct Base { int size; constexpr Base(int s) : size(s) {} };
+union Aux {
+  constexpr Aux() : message(nullptr) {}
+  constexpr Aux(const Base* table) : table(table) {}
+  constexpr Aux(unsigned offset) : offset(offset) {}
+  struct { short start; unsigned short length; } range;
+  unsigned offset;
+  const void* message;
+  const Base* table;
+};
+struct Table { Base header; Entry entries[2]; Aux aux[3]; };
+struct Inner { static const Table table; };
+struct Outer { static const Table table; };
+int read_early();
+int early = read_early();
+const Table Inner::table = { { 8 }, { { Parser::MiniParse, {} }, { Parser::Fast, { 13, 0, 0, 8 } } }, { {}, {}, {} } };
+const Table Outer::table = { { 16 }, { { Parser::MiniParse, {} }, { Parser::Fast, { 21, 1, 0, 12 } } }, { { Parser::GetTable<Inner>() }, {}, { 7u } } };
+int read_early() {
+  const Table& t = Outer::table;
+  return t.header.size + t.aux[0].table->size * 100 + static_cast<int>(t.aux[2].offset) * 1000 + static_cast<int>(t.entries[1].bits.data & 0xff) * 10000 +
+         (t.entries[0].func(0)[0] == 'm') * 1000000;
+}
+int run() { return early; }

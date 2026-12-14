@@ -20226,17 +20226,46 @@ static Str variable_address_text(Emit* e, u32 target) {
         return Str{};
     }
     u64 at = arena_pos(e->scratch);
-    putf(e->scratch, "@\"");
     if (!sema_mangle(s, target, 0, e->scratch)) return Str{};
-    Str name = Str{reinterpret_cast<const char*>(e->scratch->base) + at + 2, arena_pos(e->scratch) - at - 2};
+    Str name = Str{reinterpret_cast<const char*>(e->scratch->base) + at, arena_pos(e->scratch) - at};
+    // (Noted before the text is made: noting a name new to the module keeps a copy of it, in the
+    // same arena.)
     note_used(e->m, name, target, 0, false);
-    putf(e->scratch, "\"");
-    return Str{reinterpret_cast<const char*>(e->scratch->base) + at, arena_pos(e->scratch) - at};
+    u64 text_at = arena_pos(e->scratch);
+    putf(e->scratch, "@\"%.*s\"", S(name));
+    return Str{reinterpret_cast<const char*>(e->scratch->base) + text_at, arena_pos(e->scratch) - text_at};
 }
 
 // Lvalue `node` as a constant address: a variable of a namespace or a static member, a string
 // literal, or a member or an element of one at a constant place ("GObject.Member",
 // "Table[2].Name"). Its base in *base ("@\"name\"", "@.str.3") and the bytes after it in *offset.
+// Where member `field` (no bit-field) is in an object of the class `layout` lays out, in bits:
+// among its own members, or those of the unnamed structs and unions in it ("_instance" of
+// protobuf's "union { Vertex _instance; };").
+static bool field_bits_in(Sema* s, const RecordLayout* layout, u32 field, u64* bits, u32 depth) {
+    const Parser* p = s->p;
+    if (depth > 8) return false;
+    for (u32 i = 0; i < layout->field_count; ++i) {
+        u32 f = s->field_decls.data[layout->first_field + i];
+        u64 at = s->field_offsets.data[layout->first_field + i];
+        const Decl& fd = p->decls.data[f];
+        if (f == field) {
+            bool bit_field = false;
+            (void)field_bit_width(s, field, layout->inst, &bit_field);
+            *bits = at;
+            return !bit_field;
+        }
+        if (fd.kind != DeclKind::Class || fd.reserved != kClassAnonymousMember) continue;
+        const RecordLayout* inner = plain_layout(s, type_record(s, tag_key(s, f), layout->inst));
+        u64 within = 0;
+        if (inner != nullptr && field_bits_in(s, inner, field, &within, depth + 1)) {
+            *bits = at + within;
+            return true;
+        }
+    }
+    return false;
+}
+
 static bool constant_lvalue(Emit* e, u32 node, Str* base, u64* offset, u32 depth) {
     Sema* s = e->s;
     const Parser* p = s->p;
@@ -20285,17 +20314,10 @@ static bool constant_lvalue(Emit* e, u32 node, Str* base, u64* offset, u32 depth
             Expr object = body_expr(&e->typer, n.first);
             if (object.type == 0 || is_unresolved(s, object.type) || canonical_type(s, object.type).kind != TypeKind::Record) return false;
             const RecordLayout* layout = plain_layout(s, canonical(s, object.type) & ~kQualMask);
-            if (layout == nullptr) return false;
-            for (u32 i = 0; i < layout->field_count; ++i) {
-                if (s->field_decls.data[layout->first_field + i] != field) continue;
-                bool bit_field = false;
-                (void)field_bit_width(s, field, layout->inst, &bit_field);
-                u64 bits = s->field_offsets.data[layout->first_field + i];
-                if (bit_field || bits % 8 != 0 || !constant_lvalue(e, n.first, base, offset, depth + 1)) return false;
-                *offset += bits / 8;
-                return true;
-            }
-            return false;
+            u64 bits = 0;
+            if (layout == nullptr || !field_bits_in(s, layout, field, &bits, 0) || bits % 8 != 0 || !constant_lvalue(e, n.first, base, offset, depth + 1)) return false;
+            *offset += bits / 8;
+            return true;
         }
         case NodeKind::Subscript: {
             // "a[k]" of an array a, k a constant.
@@ -20516,6 +20538,8 @@ static bool holds_lambda(const Parser* p, u32 node, u32 depth) {
     return false;
 }
 
+static bool image_sunk(Emit* e, ConstImage* image, const ConstString* strings, u32 string_count, u64 offset);
+
 static bool image_scalar(Emit* e, ConstImage* image, QualType type, u32 node, u64 offset, u32 depth = 0) {
     Sema* s = e->s;
     const Parser* p = s->p;
@@ -20734,6 +20758,12 @@ static bool image_scalar(Emit* e, ConstImage* image, QualType type, u32 node, u6
         for (u32 i = 0; i < bytes; ++i) image->bytes[offset + i] = static_cast<u8>((whole & mask) >> (8 * i));
         return true;
     }
+    if (value.object != 0 && sc.kind == kPointer) {
+        // (A variable's address, or a member's in it, a constexpr call gave: "TcParser::
+        // GetTable<Vertex>()", "&Vertex::_table_.header".)
+        ConstString address = {};
+        return constant_pointer_address(s, value, type, &address) && image_sunk(e, image, &address, 1, offset);
+    }
     if (value.object != 0) return false;
     if (sc.kind == kPointer && value.bits != 0) return false;
     u64 bits = constant_bits(value, sc);
@@ -20795,6 +20825,28 @@ static bool image_sunk(Emit* e, ConstImage* image, const ConstString* strings, u
             }
             image->address_at.push(offset + str.at);
             image->address_of.push(v.text);
+            continue;
+        }
+        if (str.table != 0) {
+            // (A table of virtual functions' address, in an object a constexpr constructor
+            // makes: as image_record has it.)
+            const RecordLayout* found = plain_layout(s, str.table);
+            Array<VTableAt> tables = {};
+            tables.init(e->scratch);
+            if (found == nullptr || !sema_vtables(s, found->decl, found->inst, &tables) || str.element >= tables.count) return false;
+            QualType whole = layout_type(s, found);
+            Str name = table_name(s, whole, tables.data, tables.count, static_cast<u32>(str.element), e->scratch);
+            if (name.len == 0) return false;
+            char* text = static_cast<char*>(arena_push(e->scratch, name.len + 3, 1));
+            text[0] = '@';
+            text[1] = '"';
+            std::memcpy(text + 2, name.data, name.len);
+            text[name.len + 2] = '"';
+            image->address_at.push(offset + str.at);
+            image->address_of.push(Str{text, name.len + 3});
+            bool listed = false;
+            for (u32 k = 0; k < e->m->tables.count; ++k) listed = listed || e->m->tables.data[k] == whole;
+            if (!listed) e->m->tables.push(whole);
             continue;
         }
         if (str.variable != 0) {
@@ -20970,6 +21022,62 @@ static bool image_record(Emit* e, ConstImage* image, QualType type, u32 node, u6
     return image_record_in(e, image, type, node, offset, depth, false);
 }
 
+// A union made by a constructor that gives one member its one parameter, "constexpr
+// FieldAux(const TcParseTableBase* table) : table(table) {}" of protobuf's parse tables, from
+// list `node` of one value: that member, of that value. (The evaluator holds a union as its
+// first member only.)
+static bool image_union_by_constructor(Emit* e, ConstImage* image, const RecordLayout* union_layout, QualType type, u32 node, u64 offset, u32 depth) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    const RecordLayout layout = *union_layout;
+    u32 item = p->nodes.data[node].first;
+    if (item == 0 || p->nodes.data[item].next != 0 || depth > 16) return false;
+    OverloadResult r = body_constructor(&e->typer, type & ~kQualMask, node, true);
+    if (r.kind != Overload::Chosen || r.implicit != kImplicitNone || r.decl == 0) return false;
+    u32 ctor = definition_of(s, r.decl, r.inst);
+    if (ctor == 0 || p->decls.data[ctor].init == 0) ctor = r.decl;
+    const Decl& cd = p->decls.data[ctor];
+    if (cd.init == 0) return false;
+    u32 param = 0;
+    u32 params = 0;
+    for (u32 c = cd.first_child; c != 0; c = p->decls.data[c].next) {
+        if (p->decls.data[c].kind != DeclKind::Param) continue;
+        if (params++ == 0) param = c;
+    }
+    if (params != 1) return false;
+    // Its body: one member initializer, of the parameter itself, and nothing else.
+    u32 mem_init = 0;
+    for (u32 child = p->nodes.data[cd.init].first; child != 0; child = p->nodes.data[child].next) {
+        const Node& c = p->nodes.data[child];
+        if (c.kind == NodeKind::Null || ((c.kind == NodeKind::Compound || c.kind == NodeKind::Body) && c.first == 0)) continue;
+        if (c.kind != NodeKind::MemInit || mem_init != 0) return false;
+        mem_init = child;
+    }
+    if (mem_init == 0) return false;
+    const Node& written = p->nodes.data[mem_init];
+    u32 arg = written.first;
+    if (arg == 0 || arg != written.last || p->nodes.data[arg].kind != NodeKind::Name || p->nodes.data[arg].ref != param) return false;
+    QualType param_type = decl_type(s, param, r.inst);
+    // (The member named, or the parameter of its name the parser found in its place, "table(table)".)
+    bool by_name = written.ref == 0 || p->decls.data[written.ref].kind != DeclKind::Field;
+    const PpToken& member_name = tok_at(s, written.tok);
+    for (u32 i = 0; i < layout.field_count; ++i) {
+        u32 field = s->field_decls.data[layout.first_field + i];
+        bool named = by_name ? member_name.kind == Tok::Identifier && p->decls.data[field].kind == DeclKind::Field && p->decls.data[field].name == member_name.ident : field == written.ref;
+        if (!named) continue;
+        QualType field_type = decl_type(s, field, layout.inst);
+        u64 bits = s->field_offsets.data[layout.first_field + i];
+        bool bit_field = false;
+        (void)field_bit_width(s, field, layout.inst, &bit_field);
+        if (bit_field || bits % 8 != 0 || field_type == 0 || param_type == 0 || is_unresolved(s, field_type) || is_unresolved(s, param_type)) return false;
+        if ((canonical(s, field_type) & ~kQualMask) != (canonical(s, param_type) & ~kQualMask)) return false;
+        TypeKind kind = canonical_type(s, field_type).kind;
+        if (kind != TypeKind::Pointer && kind != TypeKind::Builtin && kind != TypeKind::Enum) return false;
+        return image_value(e, image, field_type, item, offset + bits / 8, depth + 1);
+    }
+    return false;
+}
+
 static bool image_record_in(Emit* e, ConstImage* image, QualType type, u32 node, u64 offset, u32 depth, bool as_base) {
     Sema* s = e->s;
     const Parser* p = s->p;
@@ -20978,6 +21086,12 @@ static bool image_record_in(Emit* e, ConstImage* image, QualType type, u32 node,
     // (Made by its implicit constructor, with no list: a destructor of its own is no matter.)
     bool by_default = image->default_made && node == 0;
     u32 user_flags = by_default ? kLayoutUserCtor : kLayoutUserCtorDtor;
+    // (A list a constructor of its class takes, "{ PROTOBUF_FIELD_OFFSET(...), 0, ... }" of
+    // protobuf's TcParseTableBase: the object as the evaluator makes it.)
+    if (found != nullptr && (found->flags & kLayoutUserCtor) && !as_base && node != 0 && p->nodes.data[node].kind == NodeKind::InitList) {
+        if (image_evaluated(e, image, type, node, offset)) return true;
+        return (found->flags & kLayoutUnion) && image_union_by_constructor(e, image, found, type, node, offset, depth);
+    }
     if (found == nullptr || (found->flags & (user_flags | kLayoutVbptr)) || found->vbase_count != 0) return false;
     if ((!by_default && needs_destruction(s, type, 0)) || offset + found->size > image->size) return false;
     const RecordLayout layout = *found;

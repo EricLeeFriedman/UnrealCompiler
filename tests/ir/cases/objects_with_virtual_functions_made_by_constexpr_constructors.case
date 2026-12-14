@@ -1,0 +1,45 @@
+// Objects of classes with virtual functions that constexpr constructors make, as protobuf's
+// default instances are ("PROTOBUF_CONSTINIT VertexDefaultTypeInternal _Vertex_default_instance_;"):
+// constants holding their tables' addresses, as clang has them (they were zeros, made when the
+// program started, so an initializer that runs before their line read nothing). Their
+// RepeatedField storage is a union whose constructor makes the member that is not its first,
+// "SooRep() : short_rep() {}", and that member's own union gives its second member a default
+// initializer, "std::true_type dummy = {};": zeros, which the first member's are too.
+struct True { static constexpr bool value = true; };
+struct LongRep { unsigned long long elements; int size; int capacity; };
+struct ShortRep {
+  constexpr ShortRep() = default;
+  unsigned long long arena_and_size = 0;
+  union { char data[8]; True dummy = {}; };
+};
+struct SooRep {
+  constexpr SooRep() : short_rep() {}
+  union { LongRep long_rep; ShortRep short_rep; };
+};
+struct MessageLite {
+  constexpr MessageLite() {}
+  virtual ~MessageLite() = default;
+  virtual int Kind() const { return 1; }
+  long long metadata = 0;
+};
+struct Other { virtual int Other1() const { return 7; } int o = 5; };
+struct Vertex : MessageLite, Other {
+  struct Impl { int cached = 0; SooRep values; float x; constexpr Impl(int) : x(2.5f) {} };
+  constexpr Vertex(int tag) : impl(tag) {}
+  int Kind() const override { return 3; }
+  Impl impl;
+};
+struct VertexDefault {
+  constexpr VertexDefault() : instance(0) {}
+  ~VertexDefault() {}
+  union { Vertex instance; };
+};
+extern VertexDefault vertex_default;
+int read_early() {
+  const MessageLite& m = vertex_default.instance;
+  const Other& o = vertex_default.instance;
+  return m.Kind() * 100 + o.Other1() * 10 + o.o + static_cast<int>(vertex_default.instance.impl.x * 2);
+}
+int early = read_early();
+VertexDefault vertex_default;
+int run() { return early; }

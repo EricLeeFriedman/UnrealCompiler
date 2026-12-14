@@ -275,8 +275,12 @@ struct ConstString {
     u32 function;
     u32 function_inst;
     u32 variable;  // or the address of this variable (an array's, in no template's instance), `element` bytes on
+    QualType table;  // or the address of the `element`th table of virtual functions of this class (sema_vtables)
 };
 UC_ASSERT_PLAIN_DATA(ConstString);
+// A pointer `v` the evaluator made, given to a pointer of type `to`, that is a variable's
+// address (or an element's or a member's in it): that address, in *out. False if it is not one.
+bool constant_pointer_address(Sema* s, const Value& v, QualType to, ConstString* out);
 // The same, with pointers into string literals too: up to `cap` of them in `strings`, their
 // characters copied into `keep`, and *count how many.
 bool constant_variable_image(Sema* s, u32 decl, u32 inst, QualType type, u8* out, u64 size, Arena* keep, ConstString* strings, u32 cap, u32* count);

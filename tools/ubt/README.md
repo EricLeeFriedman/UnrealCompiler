@@ -51,7 +51,7 @@ letting the server build snapshots before the TUs that need them. This is also w
 
 ## 3. Custom executor, in use
 
-`tools/engine/install-ucc-executor.ps1` adds an executor to UBT that finds our package
+`tools/engine/install-ucc.ps1` adds an executor to UBT (and `Compiler=Ucc`) that finds our package
 ([docs/packaging.md](../../docs/packaging.md)) and hands every build's actions
 to `ucc-build`, which takes the whole action list of a build from UBT's `-WriteOutdatedActions` export,
 works out groups of translation units with identical settings, PCH use and priorities, and runs

@@ -1,56 +1,99 @@
 # Packaging: our compiler in an Unreal project
 
 How a project or an engine uses our compiler without this repository: a folder named
-`UnrealCompiler` in a ThirdParty folder, and an executor in Unreal Build Tool that finds it.
-The package's own [README](../tools/package/README-package.md) is the short version for users.
+`UnrealCompiler` in a ThirdParty folder, a compiler setting, `Compiler=Ucc`, and a small change
+to Unreal Build Tool that knows both. The package's own
+[README](../tools/package/README-package.md) is the short version for users;
+[ubt-compiler-ucc.md](ubt-compiler-ucc.md) is the UBT change, line by line, for carrying it to a
+new engine version.
 
 ## How it fits together
 
-1. **The package** holds our programs: `ucc-build` (the executor, [ubt-executor.md](ubt-executor.md)),
-   `ucc-shim` with our frontend ([the frontend route](ubt-executor.md#our-frontend-in-a-stock-ubt-build)),
-   and `ucc-server`. It is made by `tools/package/make_package.py`.
-2. **The executor** (`tools/engine/ubt/UccBuildExecutor.cs`) is compiled into UBT. Each build, it
-   looks for the package, checks it, and says in UBT's log whether it is using it and why. With
-   no package, or a broken one, it returns nothing and UBT picks its own executor as usual.
-3. **ucc-build** runs the build's actions. With `--frontend <ucc-shim.exe>` (which the executor
-   passes), every compile whose command is clang-cl runs `ucc-shim.exe` instead, with the same
-   arguments, and with `UCC_REAL_COMPILER` naming that clang-cl.
-4. **ucc-shim** compiles each C++ file to its object with our frontend, and the `clang` beside the
-   real clang-cl turns our module into machine code. Whatever it cannot finish (PCH creation, C
-   files, a file our frontend does not handle yet) goes to the real clang-cl unchanged, so a build
-   always completes. Each compile adds a line to `frontend.log`.
+1. **The package** (`tools/package/make_package.py`) is self-contained: our programs, and in
+   `Win64\toolchain` a complete compiler laid out as an LLVM install, with our frontend as its
+   `clang-cl.exe`. It needs no LLVM, Visual Studio compiler or environment variable of the
+   machine's own; MSVC's libraries and the Windows SDK still come from the machine, as for every
+   Windows build.
+2. **`Compiler=Ucc`** is a `WindowsCompiler` value of its own. UBT treats it as a Clang
+   (`IsClang()`): it writes clang-cl's arguments, makes clang PCHs, and links with `lld-link`.
+   Its toolchain folder is the package's `Win64\toolchain`, found in ThirdParty.
+3. **Our frontend** (`toolchain\bin\clang-cl.exe`, built from `src/server/shim_main.cpp`) compiles
+   each C++ file to its object, and LLVM's clang-cl (`toolchain\llvm\bin\clang-cl.exe`, run as
+   clang with `--driver-mode=gcc`) turns our module into machine code. Whatever ours cannot
+   finish (PCH creation, C files, a file it does not handle yet) goes to that LLVM clang-cl
+   unchanged, so a build always completes. Every compile adds a line to `frontend.log`.
+4. **The executor** (optional, `UccBuildExecutor.cs`) hands the build's actions to `ucc-build`,
+   which schedules them ([ubt-executor.md](ubt-executor.md)). It runs every action as UBT wrote
+   it, so it works with any compiler, ours included.
 
-So the package needs nothing from LLVM or Microsoft. The clang-cl, clang and lld-link a build
-uses are the ones UBT already chose, and the Windows SDK and MSVC headers are the machine's own.
-Nothing in the package is a redistributed third-party file.
+## Using it
+
+1. Put the `UnrealCompiler` folder in a ThirdParty folder (below).
+2. Once per engine: `UnrealCompiler\Engine\install-ucc.ps1`. It finds the engine above the
+   package, applies the UBT change and rebuilds UBT.
+3. Choose the compiler, in the project's `Config\DefaultEngine.ini`:
+
+   ```ini
+   [/Script/WindowsTargetPlatform.WindowsTargetSettings]
+   Compiler=Ucc
+   ```
+
+   or `<WindowsPlatform><Compiler>Ucc</Compiler></WindowsPlatform>` in a `BuildConfiguration.xml`,
+   or `-Compiler=Ucc` on UBT's command line.
+
+UBT's log then has:
+
+```
+Compiler=Ucc: using D:\Dev\HOSSMain\ThirdParty\UnrealCompiler (version 2026-12-14-abc1234)
+```
+
+and, with the package missing or incomplete, a warning that says why, followed by UBT's own
+error that no Ucc toolchain was found.
 
 ## Layout
 
 ```
 UnrealCompiler/
-  ucc-package.txt                 format = 1, version, commit, built, tested_clang_cl
+  ucc-package.txt                 format = 3, version, commit, built, llvm
   README.md
-  Win64/ucc-build.exe
-  Win64/ucc-shim.exe
-  Win64/ucc-server.exe
-  Win64/ucc.cfg                   frontend = 1 (no real_compiler: ucc-build names it)
-  Engine/UccBuildExecutor.cs
-  Engine/install-ucc-executor.ps1
+  Win64/ucc-build.exe             the executor's program
+  Win64/ucc-server.exe            the compile server (optional)
+  Win64/toolchain/
+    bin/clang-cl.exe              our frontend (ucc-shim; its version resource says 20.1.8, as UBT checks)
+    bin/ucc.cfg                   its settings
+    bin/lld-link.exe              LLVM's linker
+    llvm/bin/clang-cl.exe         LLVM 20's compiler
+    lib/clang/20/include          clang's own headers (UBT passes -resource-dir=<toolchain>\lib\clang\20)
+    lib/clang/20/lib/windows      clang's runtime libraries (UBT adds them to the library path)
+    LICENSE-LLVM.TXT
+  Engine/install-ucc.ps1, install_ucc.py, UccPackage.cs, UccBuildExecutor.cs
 ```
 
-The programs are built with the static C runtime (`CMAKE_MSVC_RUNTIME_LIBRARY`), so they need no
-Visual C++ redistributable.
+`ucc.cfg` names LLVM by paths relative to itself and keeps the frontend's cache and log under
+`%LOCALAPPDATA%\UnrealCompiler`, so the package can sit read-only in source control and be moved
+as a whole:
 
-`format` is the contract between the executor and the package: the executor refuses a package
-whose format it does not know, with a message to install the executor from that package. Raise
-it (in `make_package.py` and `UccBuildExecutor.PackageFormat`, together) whenever the executor's
-command line to `ucc-build` or the files it requires change. `test_make_package.py` checks that
-the two agree and that the package has every file the executor requires.
+```
+real_compiler = ..\llvm\bin\clang-cl.exe
+clang = ..\llvm\bin\clang-cl.exe
+frontend = 1
+pch_debug_info = 1
+cache_dir = %LOCALAPPDATA%\UnrealCompiler\cache
+frontend_log = %LOCALAPPDATA%\UnrealCompiler\frontend.log
+```
 
-## Where the executor looks
+The programs are built with the static C runtime, so they need no Visual C++ redistributable.
 
-First match wins, and the first folder that exists decides: a folder that is there but
-incomplete is reported, not skipped for the next, so what a build uses is never a surprise.
+`format` is the contract between the package and the engine change: UBT refuses a package whose
+format it does not know, and says to reinstall the engine change from that package. Raise it (in
+`make_package.py` and `UccPackage.Format`, together) whenever the files UBT requires or how it
+uses them change. `test_make_package.py` checks that the two agree and that a package has every
+file in `UccPackage.RequiredFiles`.
+
+## Where UBT looks
+
+`UccPackage.Find`, first match wins, and the first folder that exists decides: one that is there
+but incomplete is reported, not skipped for the next.
 
 1. `UCC_ROOT`, if set (and nothing else then).
 2. `<project>\ThirdParty\UnrealCompiler`
@@ -59,102 +102,70 @@ incomplete is reported, not skipped for the next, so what a build uses is never 
    `D:\Dev\HOSSMain` (engine and project side by side) this is `D:\Dev\HOSSMain\ThirdParty`.
 5. `<root>\Engine\Source\ThirdParty\UnrealCompiler`
 
-The project is the one UBT builds (`-Project=`, or the target's project). Checks: the host is
-Windows, `ucc-package.txt` exists with a known format, and `Win64\ucc-build.exe`,
-`Win64\ucc-shim.exe` and `Win64\ucc.cfg` exist. The check reads one small file and starts no
-process.
-
-What UBT prints, once per run:
-
-```
-UnrealCompiler: using D:\Dev\HOSSMain\ThirdParty\UnrealCompiler (version 2026-12-14-abc1234), our frontend compiles C++ files and clang-cl the rest
-UnrealCompiler: not used, no package found in D:\Dev\HOSSMain\HOSS\ThirdParty\UnrealCompiler, ...
-UnrealCompiler: not used, D:\...\UnrealCompiler is not a complete package: Win64\ucc-shim.exe is missing
-UnrealCompiler: not used, UCC_BUILD_DISABLE is 1
-```
-
-and `ucc-build` then says how many compiles went to our frontend:
-
-```
-ucc-build: our frontend: 812 of 815 compiles go to it, with C:\Program Files\LLVM\bin\clang-cl.exe for what it cannot compile
-ucc-build: our frontend: not used, this build does not compile with clang-cl (use -Compiler=Clang)
-```
-
-The action file, the timing history, the frontend's cache of predefined macros and
-`frontend.log` go to `<project>\Intermediate\UccBuild\` (the engine's `Intermediate` for a build
-without a project), never into the package folder, which source control may keep read-only.
+For `Compiler=Ucc` the project is the one on UBT's command line (`-Project=`, or a `.uproject`
+argument), since UBT looks for toolchains before it reads targets. The executor uses the target's
+project. Checks: the host is Windows, `ucc-package.txt` has a known format, and every file in
+`UccPackage.RequiredFiles` exists. They read one small file and start no process.
 
 ## The engine change
 
-UBT picks its executor from a fixed list (UBA, XGE, SNDBS, FASTBuild) and plugins cannot add
-one, so one engine change is unavoidable. `install-ucc-executor.ps1` makes it, once per engine:
+UBT has no extension point for compilers or executors, so this edits it. `install_ucc.py` adds
+nine lines, each ending `// UnrealCompiler: ucc`, to four files, and copies two C# files to
+`Engine\Restricted\UnrealCompiler\Source\Programs\UnrealBuildTool\`, which UBT's project
+compiles with its own sources. [ubt-compiler-ucc.md](ubt-compiler-ucc.md) lists every edit and
+how to carry it to a new engine version. `install-ucc.ps1 -Check` says whether everything is in
+place; `-Uninstall` takes it all out. The script clears the read-only flag Perforce leaves; check
+the files out first if the depot should know about the change.
 
-- copies `UccBuildExecutor.cs` to `Engine\Restricted\UnrealCompiler\Source\Programs\UnrealBuildTool\`,
-  which UBT's project compiles with its own sources (`UnrealBuildTool.csproj` includes
-  `Restricted\*\Source\Programs\UnrealBuildTool\**\*.cs`);
-- adds this line at the start of `ExecutorFactory.GetExecutor` and `PrecreateExecutor`:
+Updating the compiler is replacing the package folder; the engine change stays as long as the
+package's format does not change.
 
-  ```csharp
-  { ActionExecutor? uccBuild = UccBuildExecutor.TryCreate(targetDescriptors, logger); if (uccBuild != null) { return uccBuild; } } // UnrealCompiler: ucc-build executor
-  ```
-- rebuilds UBT.
-
-The executor's file and the two lines do not change between packages of the same format, so
-updating the compiler is replacing the package folder. `-Uninstall` removes the file and the two
-lines. The script clears the read-only flag Perforce leaves on `ExecutorFactory.cs`; check the
-file out first if the depot should know about the change.
-
-## Choosing Clang
-
-Our frontend takes clang-cl compiles, so the project must build with Clang. In the project's
-`Config\DefaultEngine.ini`:
-
-```ini
-[/Script/WindowsTargetPlatform.WindowsTargetSettings]
-Compiler=Clang
-```
-
-or `<WindowsPlatform><Compiler>Clang</Compiler></WindowsPlatform>` in a `BuildConfiguration.xml`,
-or `-Compiler=Clang` on the command line. UBT then needs an LLVM install; 20.1.8 is the version
-our objects are checked against (`frontend_check.py`). A build with MSVC still runs through
-`ucc-build` (which schedules it, [ubt-executor.md](ubt-executor.md#against-ubts-own-executor)),
-with every compile as UBT wrote it.
-
-A clang-cl that is already our shim (the `LLVM_CUSTOM_PATH` toolchain of
-`tools/ubt/install-toolchain.ps1 -Frontend`, which has `ucc.cfg` beside it) is left as it is.
-
-## Switching off
+## Switching
 
 | | Effect |
 |---|---|
+| `Compiler=Ucc` | our compiler |
+| `UCC_FRONTEND=0` | the same toolchain, every compile by LLVM's clang-cl (for comparisons) |
 | `UCC_BUILD_DISABLE=1` | UBT's own executor for that build |
-| `UCC_FRONTEND=0` | this executor, every compile as UBT wrote it |
-| `UCC_BUILD_ARGS=...` | more `ucc-build` options, e.g. `--server <package>\Win64\ucc-server.exe` or `--jobs 20` |
-| remove the package folder | UBT's own executor, as if nothing were installed |
-| `install-ucc-executor.ps1 -Uninstall` | the engine as it was |
+| `UCC_BUILD_ARGS=...` | more `ucc-build` options, e.g. `--jobs 20` |
+| `install-ucc.ps1 -Uninstall` | the engine as it was |
 
-Switching does not by itself rebuild anything: UBT compares command lines, and those are the same
-either way, so objects made by our frontend stay until their sources change. Clean the target to
-rebuild everything with the other compiler.
+Changing `Compiler` changes every compile's command line, so UBT rebuilds everything once.
+
+## Licensing
+
+The package redistributes LLVM's `clang-cl.exe`, `lld-link.exe`, clang's headers and runtime
+libraries under LLVM's license (Apache 2.0 with LLVM exceptions), which allows that provided the
+license goes with them: `make_package.py` copies it to `Win64\toolchain\LICENSE-LLVM.TXT` and
+refuses to make a package without it (`--llvm-license` when the LLVM install has no
+`LICENSE.TXT`). Nothing from Microsoft is included: MSVC's libraries and the Windows SDK are the
+build machine's own, as UBT finds them for any Clang build.
 
 ## Making a package
 
 ```powershell
 cmake --preset default
 cmake --build build\default --config Release
-python tools\package\make_package.py --build-dir build\default --dest D:\Dev\HOSSMain\ThirdParty\UnrealCompiler
+python tools\package\make_package.py --build-dir build\default --llvm "C:\Program Files\LLVM" --dest D:\Dev\HOSSMain\ThirdParty\UnrealCompiler
 python tools\package\make_package.py --build-dir build\default --zip dist\UnrealCompiler.zip
 ```
 
-`--dest` replaces an existing package there, and refuses to touch a folder that is not one.
-The version is the commit's date and short hash unless `--version` is given.
+`--llvm` is an LLVM 20 install (default `%ProgramFiles%\LLVM`). `--dest` replaces an existing
+package there, and refuses to touch a folder that is not one. The version is the commit's date
+and short hash unless `--version` is given.
+
+## Other compilers
+
+`Compiler=Ucc` is the only way our compiler gets into a build. With any other `Compiler` setting
+(MSVC, Clang, Intel) UBT runs that compiler as usual, and the executor, if installed, only
+schedules its actions ([ubt-executor.md](ubt-executor.md#inside-ubt)).
 
 ## Limits
 
 - Windows x64 hosts and Win64 targets only.
-- Only clang-cl compiles go to our frontend; MSVC builds keep MSVC.
-- Our frontend runs one file per process, through the shim; the executor does not yet hand it
-  whole groups of files ([ubt-executor.md](ubt-executor.md#limits)).
-- The executor's checks are about files. A package built for another engine version, or an LLVM
-  other than 20.1.8, is not detected; the per-file fallback to clang-cl keeps such a build
-  working, at clang-cl's speed.
+- The backend is an LLVM process per file; linking LLVM into our frontend's process is the next
+  step for speed.
+- Our frontend runs one file per process; the executor does not yet hand it whole groups of
+  files ([ubt-executor.md](ubt-executor.md#limits)).
+- UBT's own executor (UBA) detours the processes it starts; our frontend starts a second process
+  and LLVM. Builds with the executor, or `-NoUBA`, are the tested way so far.

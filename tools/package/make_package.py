@@ -4,20 +4,24 @@
     python tools/package/make_package.py --dest D:/Dev/HOSSMain/ThirdParty/UnrealCompiler
     python tools/package/make_package.py --zip dist/UnrealCompiler.zip
 
-The package holds our programs and the engine-side executor, nothing else:
-
     UnrealCompiler/
-      ucc-package.txt            format, version and commit; the executor checks the format
-      README.md                  how to install, use and remove it
-      Win64/ucc-build.exe        the executor UBT hands each build to
-      Win64/ucc-shim.exe         our frontend; hands what it cannot compile to the build's clang-cl
-      Win64/ucc-server.exe       the compile server (optional, UCC_BUILD_ARGS=--server ...)
-      Win64/ucc.cfg              the shim's settings: frontend on
-      Engine/UccBuildExecutor.cs        the executor's source, compiled into UBT
-      Engine/install-ucc-executor.ps1   puts it into an engine (once per engine)
+      ucc-package.txt                 format, version, commit, LLVM version; UBT checks the format
+      README.md                       how to install, use, update and remove it
+      Win64/ucc-build.exe             the executor UBT hands each build to
+      Win64/ucc-server.exe            the compile server (optional, UCC_BUILD_ARGS=--server ...)
+      Win64/toolchain/                Compiler=Ucc: laid out as an LLVM install, as UBT expects
+        bin/clang-cl.exe              our frontend (ucc-shim, which reports clang-cl's version)
+        bin/ucc.cfg                   its settings: paths relative to it, cache under %LOCALAPPDATA%
+        bin/lld-link.exe              LLVM's linker (UBT links Clang builds with it)
+        llvm/bin/clang-cl.exe         LLVM's compiler: what ours cannot compile, and our backend
+        lib/clang/20/include          clang's own headers (UBT passes -resource-dir here)
+        lib/clang/20/lib/windows      clang's runtime libraries
+        LICENSE-LLVM.TXT              LLVM's license (Apache 2.0 with LLVM exceptions)
+      Engine/                         the engine change: install-ucc.ps1, install_ucc.py and the
+                                      C# files they add to UBT
 
-No LLVM or Microsoft files: the clang-cl, clang and lld-link a build uses are the ones UBT
-already chose (an LLVM install), and our objects are made by that clang. See docs/packaging.md.
+LLVM comes from an LLVM install (--llvm), with its license; nothing from Microsoft is included.
+See docs/packaging.md.
 """
 
 import argparse
@@ -32,14 +36,20 @@ import zipfile
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
-FORMAT = 1  # UccBuildExecutor.PackageFormat: change both together
-PROGRAMS = ["ucc-build", "ucc-shim", "ucc-server"]
+FORMAT = 3  # UccPackage.Format: change both together
+LLVM_MAJOR = "20"  # the LLVM our IR text is written for
+ENGINE_FILES = ["tools/engine/install-ucc.ps1", "tools/engine/install_ucc.py",
+                "tools/engine/ubt/UccPackage.cs", "tools/engine/ubt/UccBuildExecutor.cs"]
 
 SHIM_CONFIG = """\
-# Settings of ucc-shim.exe (src/server/config.h in the UnrealCompiler repository).
-# ucc-build names the real compiler (the clang-cl UBT chose) in UCC_REAL_COMPILER, and the
-# executor puts the cache and frontend.log under the build's Intermediate/UccBuild folder.
+# Settings of our frontend, toolchain\\bin\\clang-cl.exe (src/server/config.h in the UnrealCompiler
+# repository). Paths are relative to this folder; %NAME% is an environment variable.
+real_compiler = ..\\llvm\\bin\\clang-cl.exe
+clang = ..\\llvm\\bin\\clang-cl.exe
 frontend = 1
+pch_debug_info = 1
+cache_dir = %LOCALAPPDATA%\\UnrealCompiler\\cache
+frontend_log = %LOCALAPPDATA%\\UnrealCompiler\\frontend.log
 """
 
 
@@ -68,23 +78,71 @@ def make_writable(path: Path) -> None:
             os.chmod(p, os.stat(p).st_mode | stat.S_IWRITE)
 
 
-def build_package(out: Path, build_dir: Path, config: str, version: str) -> None:
-    (out / "Win64").mkdir(parents=True)
-    (out / "Engine").mkdir()
-    for name in PROGRAMS:
+def default_llvm() -> Path:
+    if os.name == "nt":
+        return Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "LLVM"
+    clang = shutil.which("clang")
+    return Path(clang).resolve().parents[1] if clang else Path("/usr")
+
+
+def llvm_file(llvm: Path, *parts: str) -> Path:
+    """A file of the LLVM install, with .exe where the install has it."""
+    path = llvm.joinpath(*parts)
+    return path.with_name(path.name + ".exe") if path.with_name(path.name + ".exe").exists() else path
+
+
+def copy_llvm(llvm: Path, license_file: Path, toolchain: Path) -> str:
+    """LLVM's clang-cl, lld-link, headers, runtime libraries and license into the toolchain folder.
+    Returns the LLVM version."""
+    clang_cl = llvm_file(llvm, "bin", "clang-cl")
+    lld_link = llvm_file(llvm, "bin", "lld-link")
+    for tool in (clang_cl, lld_link):
+        if not tool.is_file():
+            sys.exit(f"make_package: no {tool.name} in {llvm / 'bin'}; install LLVM {LLVM_MAJOR} or pass --llvm")
+    try:
+        text = subprocess.run([str(clang_cl), "--version"], capture_output=True, text=True, timeout=60).stdout
+    except OSError:
+        text = ""  # (a clang for another host than this one: its resource folder still names the version)
+    words = text.split()
+    version = words[words.index("version") + 1] if "version" in words else LLVM_MAJOR
+    if version.split(".")[0] != LLVM_MAJOR:
+        sys.exit(f"make_package: {clang_cl} is version {version or 'unknown'}; the package needs LLVM {LLVM_MAJOR}")
+    resource = llvm / "lib" / "clang" / LLVM_MAJOR
+    if not (resource / "include").is_dir():
+        sys.exit(f"make_package: no {resource / 'include'}")
+    if not license_file.is_file():
+        sys.exit(f"make_package: LLVM's license is not at {license_file}; pass --llvm-license <LICENSE.TXT> "
+                 "(llvm/LICENSE.TXT of the llvm-project release): it must ship with LLVM's files")
+    (toolchain / "bin").mkdir(parents=True)
+    (toolchain / "llvm" / "bin").mkdir(parents=True)
+    shutil.copy2(clang_cl, toolchain / "llvm" / "bin" / "clang-cl.exe")
+    shutil.copy2(lld_link, toolchain / "bin" / "lld-link.exe")
+    shutil.copytree(resource / "include", toolchain / "lib" / "clang" / LLVM_MAJOR / "include")
+    if (resource / "lib" / "windows").is_dir():
+        shutil.copytree(resource / "lib" / "windows", toolchain / "lib" / "clang" / LLVM_MAJOR / "lib" / "windows")
+    shutil.copy2(license_file, toolchain / "LICENSE-LLVM.TXT")
+    return version
+
+
+def build_package(out: Path, build_dir: Path, config: str, version: str, llvm: Path, license_file: Path) -> None:
+    toolchain = out / "Win64" / "toolchain"
+    llvm_version = copy_llvm(llvm, license_file, toolchain)
+    for name in ("ucc-build", "ucc-server"):
         shutil.copy2(find_program(build_dir, name, config), out / "Win64" / (name + ".exe"))
-    (out / "Win64" / "ucc.cfg").write_text(SHIM_CONFIG, newline="\r\n")
-    shutil.copy2(REPO / "tools/engine/ubt/UccBuildExecutor.cs", out / "Engine")
-    shutil.copy2(REPO / "tools/engine/install-ucc-executor.ps1", out / "Engine")
+    shutil.copy2(find_program(build_dir, "ucc-shim", config), toolchain / "bin" / "clang-cl.exe")
+    (toolchain / "bin" / "ucc.cfg").write_text(SHIM_CONFIG, newline="\r\n")
+    (out / "Engine").mkdir()
+    for name in ENGINE_FILES:
+        shutil.copy2(REPO / name, out / "Engine")
     shutil.copy2(REPO / "tools/package/README-package.md", out / "README.md")
     built = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     manifest = [
-        "# UnrealCompiler package (docs/packaging.md). The executor reads format and version.",
+        "# UnrealCompiler package (docs/packaging.md). UBT reads format and version.",
         f"format = {FORMAT}",
         f"version = {version}",
         f"commit = {git('rev-parse', 'HEAD') or 'unknown'}",
         f"built = {built}",
-        "tested_clang_cl = 20.1.8",
+        f"llvm = {llvm_version}",
     ]
     (out / "ucc-package.txt").write_text("\n".join(manifest) + "\n", newline="\r\n")
 
@@ -96,6 +154,8 @@ def main() -> int:
     parser.add_argument("--dest", type=Path, help="the package folder to create or replace, ending in UnrealCompiler")
     parser.add_argument("--zip", type=Path, help="also write the package as a zip with one UnrealCompiler folder")
     parser.add_argument("--version", help="default: the commit's short hash and date")
+    parser.add_argument("--llvm", type=Path, default=None, help=f"an LLVM {LLVM_MAJOR} install (default: %%ProgramFiles%%\\LLVM)")
+    parser.add_argument("--llvm-license", type=Path, help="LLVM's LICENSE.TXT (default: <llvm>/LICENSE.TXT)")
     args = parser.parse_args()
     if not args.dest and not args.zip:
         parser.error("give --dest, --zip or both")
@@ -103,7 +163,8 @@ def main() -> int:
     version = args.version or "{}-{}".format(git("log", "-1", "--format=%cs") or "0000-00-00", git("rev-parse", "--short", "HEAD") or "local")
     with tempfile.TemporaryDirectory(prefix="ucc-package-") as temp:
         staged = Path(temp) / "UnrealCompiler"
-        build_package(staged, args.build_dir.resolve(), args.config, version)
+        llvm = (args.llvm or default_llvm()).resolve()
+        build_package(staged, args.build_dir.resolve(), args.config, version, llvm, (args.llvm_license or llvm / "LICENSE.TXT").resolve())
         if args.dest:
             dest = args.dest.resolve()
             if dest.exists():

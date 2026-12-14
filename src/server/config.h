@@ -15,6 +15,9 @@
 //   frontend_timeout_s = 600                (optional: then clang-cl compiles instead)
 //   frontend_debug_info = 1                 (optional: our objects with CodeView debug info)
 //
+// Paths may name environment variables (%LOCALAPPDATA%\ucc) and may be relative to the shim's
+// folder (..\llvm\bin\clang-cl.exe); the shim resolves them (resolve_config_path in shim_main.cpp).
+//
 // Parsing is a pure function over the file's bytes: values are UTF-8 spans into the input.
 #pragma once
 

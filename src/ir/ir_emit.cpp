@@ -4632,7 +4632,9 @@ Str static_local(Emit* e, u32 decl, Str* guard = nullptr, u32* bit = nullptr) {
     // "static const FNoneDecoder Decoder;".)
     const RecordLayout* polymorphic = d.init == 0 && c.kind == TypeKind::Record ? plain_layout(s, type) : nullptr;
     bool tables_only = polymorphic != nullptr && (polymorphic->flags & kLayoutPolymorphic) != 0;
-    if (!ok && !reference && (d.init != 0 || tables_only) && (c.kind == TypeKind::Array || c.kind == TypeKind::Record || sc.kind == kPointer) && !(c.flags & kTypeIncomplete) &&
+    // (Or with none, of a class whose implicit constructor gives its members values,
+    // "static FStaticBasicLogDynamicData LOG_Dynamic;" with "std::atomic<bool> b = false;".)
+    if (!ok && !reference && (d.init != 0 || tables_only || c.kind == TypeKind::Record) && (c.kind == TypeKind::Array || c.kind == TypeKind::Record || sc.kind == kPointer) && !(c.flags & kTypeIncomplete) &&
         sema_size_align(s, type, &size, &align, &why) && !needs_destruction(s, type, 0)) {
         QualType element = c.kind == TypeKind::Array ? canonical(s, c.a) : canonical(s, type);
         is_constant = (((qt_quals(canonical(s, type)) | qt_quals(element)) & kQualConst) != 0 || has_specifier(s, decl, Kw::constexpr_)) && !has_mutable_member(s, type, 0);
@@ -7570,7 +7572,14 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
             if (e->why != nullptr) return Val{};
         } else if (!is_static) {
             bool unknown = false;
-            is_virtual = !direct && !object_class_final(e, object_node, arrow, given) &&
+            // (A function declared final is called directly, as MSVC and clang do: no class
+            // overrides it, so the call reads no table, and one through a null pointer reads
+            // none either, "GEditor->GetEditorSubsystem<ULayersSubsystem>()->
+            // RemoveViewFromActorViewVisibility(this)" once the subsystem is gone at exit.)
+            const DeclSyntax* declared_syntax = syntax_or_null(s, declared);
+            bool final = declared_syntax != nullptr && (declared_syntax->extra & kSyntaxFinal) != 0;
+            // (So is any virtual function on an object whose class is final.)
+            is_virtual = !direct && !final && !object_class_final(e, object_node, arrow, given) &&
                          (function_facts(s, declared, class_instance(s, callee_inst), &unknown) & kFactVirtual) != 0;
             if (unknown) return fail(e, "a call of a function that may be virtual");
             u64 table_at = 0;
@@ -21982,6 +21991,19 @@ static void emit_table(Module* m, QualType type) {
                 continue;
             }
             if (slot.kind == kSlotDestructor) {
+                // (A pure one, "virtual ~FBufferReaderBase() = 0;" of its own class: _purecall,
+                // as clang has it, though it has a body.)
+                bool pure = false;
+                for (u32 child = p->decls.data[slot.decl].first_child; child != 0; child = p->decls.data[child].next) {
+                    if (p->decls.data[child].kind != DeclKind::Function || p->decls.data[child].name != kNameDestructor) continue;
+                    const DeclSyntax* sx = syntax_or_null(s, child);
+                    pure = pure || (sx != nullptr && (sx->extra & kSyntaxPure) != 0);
+                }
+                if (pure) {
+                    m->uses_purecall = true;
+                    entries.push(str_lit("_purecall"));
+                    continue;
+                }
                 // The destructor "delete" calls, of the class the slot is for: defined below.
                 Why slot_why = Why::None;
                 const RecordLayout* sl = layout_of(s, slot.decl, slot.inst, &slot_why);

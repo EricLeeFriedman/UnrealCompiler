@@ -3056,7 +3056,8 @@ bool init_fields(Eval* e, QualType record, u32 body, u32 depth) {
             // by its constructor: "_Storage{_Value}" of an _Atomic_padded<bool>, "Element(Value)"
             // of a std::atomic<T>.)
             bool whole = !listed && init != 0;
-            if (value_node != init) {
+            // ("std::atomic<bool> b = false;": copy-initialized by its converting constructor.)
+            if (value_node != init || whole) {
                 QualType one = expression_type(&in_class, value_node, depth + 1);
                 whole = one != 0 && !is_unresolved(s, one) && (canonical(s, one) & ~kQualMask) == (canonical(s, type) & ~kQualMask);
             }
@@ -3431,8 +3432,26 @@ bool fill_members(Eval* e, QualType record, u32 object, u32 at, u32* item, u32 d
         } else if (p->decls.data[field].init != 0) {
             // A default member initializer, of a member that holds one value.
             TypeKind kind = canonical_type(s, ft).kind;
-            if (kind != TypeKind::Builtin && kind != TypeKind::Enum && kind != TypeKind::Pointer) return fail(e, Why::Call);
             u32 init = p->decls.data[field].init;
+            if (kind == TypeKind::Record) {
+                // (Or of an object, "std::atomic<bool> b = false;" in "D d{};": made as the
+                // member's declaration makes it, and its slots copied.)
+                Eval in_class = *e;
+                in_class.env = Env{layout->inst, field};
+                in_class.frame = nullptr;
+                Value v = {};
+                if (!local_object(&in_class, ft, init, &v, depth + 1)) return fail(e, in_class.why == Why::None ? Why::Call : in_class.why);
+                u64 have = 0;
+                u64 have_from = 0;
+                const Value* from = is_record_value(s, v) && (canonical(s, v.type) & ~kQualMask) == (canonical(s, ft) & ~kQualMask) ? block_slots(e, v.object, &have_from) : nullptr;
+                Value* cells = block_slots(e, object, &have);
+                if (from == nullptr || cells == nullptr || v.bits + slots > have_from || at + offset + slots > have) return fail(e, Why::Call);
+                for (u32 k = 0; k < slots; ++k) cells[at + offset + k] = from[v.bits + k];
+                if (is_union) break;
+                offset += slots;
+                continue;
+            }
+            if (kind != TypeKind::Builtin && kind != TypeKind::Enum && kind != TypeKind::Pointer) return fail(e, Why::Call);
             const Node in = p->nodes.data[init];
             if (in.kind == NodeKind::InitList || in.kind == NodeKind::ParenInit) {
                 if (in.first != in.last) return fail(e, Why::Call);
@@ -5563,6 +5582,79 @@ static bool cast_number(Eval* e, const Value& v, QualType type, Value* out) {
 
 // "f", "&f" or "&f<A>" of a function of a namespace or a static member function: its address
 // (see function_address_value). False, with nothing failed, if `node` names no such one.
+// Where class `target` is in an object laid out as `layout`, among its bases that are not
+// virtual (or the class itself).
+static bool plain_base_offset(Sema* s, const RecordLayout* layout, const RecordLayout* target, u64* offset, u32 depth) {
+    if (layout == target) {
+        *offset = 0;
+        return true;
+    }
+    if (depth > 32) return false;
+    for (u32 i = 0; i + layout->vbase_count < layout->base_count; ++i) {
+        const BasePlace& base = s->bases.data[layout->first_base + i];
+        Why why = Why::None;
+        const RecordLayout* inner = layout_of(s, base.decl, base.inst, &why);
+        u64 within = 0;
+        if (inner != nullptr && plain_base_offset(s, inner, target, &within, depth + 1)) {
+            *offset = base.offset + within;
+            return true;
+        }
+    }
+    return false;
+}
+
+// A pointer made from a number, through casts between classes, "static_cast<IFace*>((C*)1)" of
+// UE's VTABLE_OFFSET: the number it is, *bits, moved by where each base is (a null pointer is
+// not moved). Of the expression at `node`, a cast to a pointer; false if it is no such pointer.
+static bool number_address(Eval* e, u32 node, u64* bits, u32 depth) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    while (node != 0 && p->nodes.data[node].kind == NodeKind::Paren) node = p->nodes.data[node].first;
+    if (node == 0 || depth > 8) return false;
+    const Node& n = p->nodes.data[node];
+    if (n.kind != NodeKind::CStyleCast && n.kind != NodeKind::NamedCast) return false;
+    if (n.kind == NodeKind::NamedCast && kw_at(s, n.tok) != Kw::static_cast_ && kw_at(s, n.tok) != Kw::reinterpret_cast_) return false;
+    u32 type_node = n.first;
+    if (type_node == 0 || p->nodes.data[type_node].kind != NodeKind::Type) return false;
+    const Node& tn = p->nodes.data[type_node];
+    u32 operand = tn.next;
+    QualType to = read_type_id(s, tn.tok, tn.extra, e->env);
+    if (operand == 0 || p->nodes.data[operand].next != 0 || to == 0 || is_unresolved(s, to) || canonical_type(s, to).kind != TypeKind::Pointer) return false;
+    QualType to_class = canonical(s, canonical_type(s, to).a) & ~kQualMask;
+    u32 inner = operand;
+    while (inner != 0 && p->nodes.data[inner].kind == NodeKind::Paren) inner = p->nodes.data[inner].first;
+    const Node& in = p->nodes.data[inner];
+    if (in.kind == NodeKind::CStyleCast || in.kind == NodeKind::NamedCast) {
+        const Node& itn = p->nodes.data[in.first];
+        QualType from = in.first != 0 && itn.kind == NodeKind::Type ? read_type_id(s, itn.tok, itn.extra, e->env) : 0;
+        if (from != 0 && !is_unresolved(s, from) && canonical_type(s, from).kind == TypeKind::Pointer) {
+            // A pointer to a pointer: the same number, at its base's place for a derived class.
+            u64 was = 0;
+            if (!number_address(e, inner, &was, depth + 1)) return false;
+            QualType from_class = canonical(s, canonical_type(s, from).a) & ~kQualMask;
+            if (from_class == to_class || was == 0) {
+                *bits = was;
+                return true;
+            }
+            if (canonical_type(s, from_class).kind != TypeKind::Record || canonical_type(s, to_class).kind != TypeKind::Record) return false;
+            Why why = Why::None;
+            const RecordLayout* derived = sema_type_layout(s, from_class, &why);
+            const RecordLayout* base = sema_type_layout(s, to_class, &why);
+            u64 offset = 0;
+            if (derived == nullptr || base == nullptr || !plain_base_offset(s, derived, base, &offset, 0)) return false;
+            *bits = was + offset;
+            return true;
+        }
+    }
+    // A number to a pointer.
+    Value v = {};
+    Eval quiet = *e;
+    if (!eval(&quiet, inner, &v, depth + 1) || v.object != 0 || is_floating(s, v) || function_address_value(s, v)) return false;
+    if (v.type != 0 && (is_unresolved(s, v.type) || canonical_type(s, v.type).kind == TypeKind::Pointer)) return false;
+    *bits = v.is_unsigned || v.width == 64 ? v.bits : static_cast<u64>(value_signed(v));
+    return true;
+}
+
 static bool function_value(Eval* e, u32 node, Value* out) {
     Sema* s = e->s;
     u32 named = node;
@@ -5884,6 +5976,12 @@ bool eval(Eval* e, u32 node, Value* out, u32 depth) {
                 return ok;
             }
             Value v = {};
+            u64 address = 0;
+            if (operand != 0 && made == TypeKind::Builtin && builtin_is_integer(canonical_type(s, type).builtin) && n.kind != NodeKind::Construct &&
+                number_address(e, operand, &address, depth + 1)) {
+                // A pointer made from a number, to a number: "(PTRINT)static_cast<IFace*>((C*)1)".
+                return cast_number(e, make_value(address, 64, true), type, out);
+            }
             if (operand == 0) {
                 // "T()": zero.
                 if (n.kind != NodeKind::Construct) return fail(e, Why::Constant);

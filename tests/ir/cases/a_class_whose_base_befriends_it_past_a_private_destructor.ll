@@ -129,7 +129,7 @@ L0:
 
 $"??0State@@AEAA@XZ" = comdat any
 
-@"??_7State@@6B@" = linkonce_odr dso_local unnamed_addr constant [1 x ptr] [ptr @"??_GState@@EEAAPEAXI@Z"], comdat, align 8
+@"??_7State@@6B@" = linkonce_odr dso_local unnamed_addr constant [1 x ptr] [ptr @"_purecall"], comdat, align 8
 
 $"??_7State@@6B@" = comdat any
 
@@ -140,20 +140,6 @@ $"??_7Mine@@6B@" = comdat any
 @"??_7Ar@@6B@" = linkonce_odr dso_local unnamed_addr constant [1 x ptr] [ptr @"??_GAr@@UEAAPEAXI@Z"], comdat, align 8
 
 $"??_7Ar@@6B@" = comdat any
-
-define linkonce_odr dso_local ptr @"??_GState@@EEAAPEAXI@Z"(ptr %this, i32 %flags) comdat {
-L0:
-  call void @"??1State@@EEAA@XZ"(ptr %this)
-  %keep = icmp eq i32 %flags, 0
-  br i1 %keep, label %L2, label %L1
-L1:
-  call void @"??3@YAXPEAX_K@Z"(ptr %this, i64 8)
-  br label %L2
-L2:
-  ret ptr %this
-}
-
-$"??_GState@@EEAAPEAXI@Z" = comdat any
 
 define linkonce_odr dso_local ptr @"??_GMine@@UEAAPEAXI@Z"(ptr %this, i32 %flags) comdat {
 L0:
@@ -197,6 +183,8 @@ L1:
 }
 
 $"??1Ar@@UEAA@XZ" = comdat any
+
+declare dso_local void @_purecall()
 
 declare dso_local void @"??3@YAXPEAX_K@Z"(ptr, i64)
 

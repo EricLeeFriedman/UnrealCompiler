@@ -1,0 +1,22 @@
+// A member whose declaration gives it a value through a constexpr converting constructor,
+// "std::atomic<bool> b = false;", leaves its object a constant, as clang has it: made before
+// any initializer runs, not again when the program starts, which would undo what an earlier
+// initializer wrote to it ("early" below). Made by the implicit constructor, by "{}" of an
+// aggregate, and in a function's static too.
+struct AB { bool v; constexpr AB(bool x) : v(x) {} };
+struct D { AB b = false; int n = 5; };
+struct E { AB b = true; AB c{false}; };
+extern D dd;
+extern E ee;
+extern D d2;
+int set_early() { dd.b.v = true; dd.n = 9; ee.b.v = false; ee.c.v = true; d2.n = 4; return 1; }
+int early = set_early();
+D dd;
+E ee;
+D d2{};
+int run() {
+  static D local;
+  static E local_e;
+  local.n += 1;
+  return early * 1000000 + dd.b.v * 100000 + dd.n * 10000 + ee.b.v * 1000 + ee.c.v * 100 + d2.n * 10 + local.n + local_e.b.v;
+}

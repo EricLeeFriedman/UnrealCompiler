@@ -1,0 +1,25 @@
+// UE's ~FLevelEditorViewportClient: "ULayersSubsystem* Layers = GEditor->GetEditorSubsystem<...>();
+// Layers->RemoveViewFromActorViewVisibility(this);" where that function is "virtual ... final".
+// MSVC and clang call a final function directly, reading no table; at editor exit the subsystem
+// is gone and Layers is null, which the function never touches. Ours read the table through the
+// null pointer and crashed. (Also through a second base, whose "this" moves.)
+struct Base { virtual ~Base() {} virtual int f(int x) { return x; } int pad; };
+struct Other { virtual int g() { return 1; } long long a; };
+struct Leaf : Base { int f(int x) final { return x + 10; } };
+struct Two : Other, Base { int f(int x) final { return x + 20; } static int calls; };
+int Two::calls = 0;
+struct Quiet { virtual int touch(int x) final { return x * 3; } };
+int run() {
+  int r = 0;
+  Leaf leaf;
+  Leaf* lp = &leaf;
+  if (lp->f(1) == 11) r += 1;
+  Two two;
+  Two* tp = &two;
+  if (tp->f(2) == 22) r += 2;
+  Base* bp = tp;
+  if (bp->f(3) == 23) r += 4;
+  Quiet* none = nullptr;
+  if (none->touch(5) == 15) r += 8;  // (no table is read: the call is direct, as clang's)
+  return r;
+}

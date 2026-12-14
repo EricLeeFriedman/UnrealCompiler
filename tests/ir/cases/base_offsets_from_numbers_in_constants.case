@@ -1,0 +1,16 @@
+// UE's VTABLE_OFFSET, "((PTRINT)static_cast<IFace*>((Class*)1)) - 1": where a base is in a class,
+// from a pointer made of a number. clang folds it, so UHT's "InterfaceParams[]" tables of
+// interfaces are constants; a null pointer stays null.
+typedef long long PTRINT;
+struct I { virtual void f() {} };
+struct J { virtual void h() {} int y; };
+struct A { virtual void g() {} int x; };
+struct C : A, I, J { };
+struct D : C { };
+int F() { return 3; }
+struct P { int (*fn)(); int off; bool b; };
+#define VTABLE_OFFSET(Class, Parent) (((PTRINT) static_cast<Parent*>((Class*)1)) - 1)
+const P arr[] = { { F, (int)VTABLE_OFFSET(C, I), false }, { F, (int)VTABLE_OFFSET(D, J), true }, { nullptr, (int)VTABLE_OFFSET(C, A), false } };
+const int one = (int)VTABLE_OFFSET(C, J);
+const PTRINT null_one = (PTRINT) static_cast<J*>((C*)0);
+int run() { return arr[0].off * 100000 + arr[1].off * 1000 + arr[2].off * 100 + one + (int)null_one + arr[0].fn(); }

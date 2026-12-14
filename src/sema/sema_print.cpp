@@ -724,7 +724,11 @@ void put_type(Sema* s, Buf* out, QualType t, Str declarator, u8 brief) {
             Buf d = buf_new(s);
             put(&d, declarator);
             put(&d, "[");
-            if (!(ty.flags & kTypeIncomplete)) put_u64(&d, ty.b);
+            if (ty.flags & kTypeVariable) {
+                put(&d, "*");  // (as C writes a variable-length array with no bound named)
+            } else if (!(ty.flags & kTypeIncomplete)) {
+                put_u64(&d, ty.b);
+            }
             put(&d, "]");
             put_type(s, out, ty.a | quals, text_of(&d), brief);
             return;

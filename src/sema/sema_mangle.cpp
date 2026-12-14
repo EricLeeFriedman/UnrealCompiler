@@ -29,6 +29,11 @@ struct Mangler {
     u32 type_count;
     u32 inst;            // the instance the declaration being named is a member of, or 0
     bool auto_value;     // the template argument being written is for a parameter declared "auto"
+    // A thunk's name (sema_mangle_thunk): what is written in place of the function's access
+    // letter, and the function whose type is written after it.
+    Str thunk_access;
+    u32 thunk_sig;
+    u32 thunk_sig_inst;
 };
 
 void put(Mangler* m, char c) { *static_cast<char*>(arena_push(m->out, 1, 1)) = c; }
@@ -1709,6 +1714,19 @@ bool mangle_function(Mangler* m, u32 fn) {
     }
     if (is_static) code = static_cast<char>(code + 2);
     if (is_virtual) code = static_cast<char>(code + 4);
+    if (m->thunk_sig != 0) {
+        // A thunk: its adjustment, then the type of the function whose slot it is in.
+        QualType sig = decl_type(s, m->thunk_sig, m->thunk_sig_inst);
+        if (sig == 0 || is_unresolved(s, sig) || is_static) return false;
+        const Type st = canonical_type(s, sig);
+        if (st.kind != TypeKind::Function) return false;
+        put(m, m->thunk_access);
+        put(m, 'E');
+        if (st.flags & kTypeRefLValue) put(m, 'G');
+        if (st.flags & kTypeRefRValue) put(m, 'H');
+        put(m, qualifier_code(((st.flags & kTypeConst) ? u32{kQualConst} : 0u) | ((st.flags & kTypeVolatile) ? u32{kQualVolatile} : 0u)));
+        return put_function(m, st, false, 0, false);
+    }
     put(m, code);
     if (!is_static) {
         put(m, 'E');
@@ -2456,6 +2474,24 @@ bool sema_mangle(Sema* s, u32 decl, u32 inst, Arena* out) {
     s->mangled_text.append(reinterpret_cast<const char*>(out->base) + start, len);
     s->mangled.put(key, (u64{len} << 32) | at);
     return true;
+}
+
+bool sema_mangle_thunk(Sema* s, u32 fn, u32 inst, u32 sig, u32 sig_inst, Str access, Arena* out) {
+    if (u32 own = specialization_member(s, fn, inst); own != 0) fn = own;
+    fn = partial_member_declaration(s, fn, inst);
+    const Decl& d = s->p->decls.data[fn];
+    if (d.kind != DeclKind::Function || sig == 0 || access.len == 0) return false;
+    Mangler m = {};
+    m.s = s;
+    m.out = out;
+    m.inst = inst;
+    m.thunk_access = access;
+    m.thunk_sig = sig;
+    m.thunk_sig_inst = sig_inst;
+    u64 start = out->pos;
+    bool ok = mangle_function(&m, fn);
+    if (!ok) out->pos = start;
+    return ok;
 }
 
 Str sema_dump_mangled(Sema* s, Arena* arena) {

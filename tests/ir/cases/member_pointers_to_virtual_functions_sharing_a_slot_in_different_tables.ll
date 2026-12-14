@@ -255,7 +255,7 @@ $"?g@C2@@UEAAHXZ" = comdat any
 
 $"??_9C2@@$BA@AA" = comdat any
 
-define linkonce_odr dso_local void @"??_9C2@@$BA@AA"(ptr %this, ...) comdat {
+define linkonce_odr dso_local void @"??_9C2@@$BA@AA"(ptr %this, ...) "thunk" comdat {
 L0:
   %table = load ptr, ptr %this, align 8
   %place = getelementptr inbounds ptr, ptr %table, i64 0

@@ -168,7 +168,7 @@ declare dso_local void @"??3@YAXPEAX_K@Z"(ptr, i64)
 
 $"??_9Res@@$B7AA" = comdat any
 
-define linkonce_odr dso_local void @"??_9Res@@$B7AA"(ptr %this, ...) comdat {
+define linkonce_odr dso_local void @"??_9Res@@$B7AA"(ptr %this, ...) "thunk" comdat {
 L0:
   %table = load ptr, ptr %this, align 8
   %place = getelementptr inbounds ptr, ptr %table, i64 1
@@ -179,7 +179,7 @@ L0:
 
 $"??_9Res@@$BBA@AA" = comdat any
 
-define linkonce_odr dso_local void @"??_9Res@@$BBA@AA"(ptr %this, ...) comdat {
+define linkonce_odr dso_local void @"??_9Res@@$BBA@AA"(ptr %this, ...) "thunk" comdat {
 L0:
   %table = load ptr, ptr %this, align 8
   %place = getelementptr inbounds ptr, ptr %table, i64 2
@@ -190,7 +190,7 @@ L0:
 
 $"??_9Base@@$B7AA" = comdat any
 
-define linkonce_odr dso_local void @"??_9Base@@$B7AA"(ptr %this, ...) comdat {
+define linkonce_odr dso_local void @"??_9Base@@$B7AA"(ptr %this, ...) "thunk" comdat {
 L0:
   %table = load ptr, ptr %this, align 8
   %place = getelementptr inbounds ptr, ptr %table, i64 1

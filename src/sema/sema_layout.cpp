@@ -1365,6 +1365,92 @@ static void ordered_virtuals(Sema* s, u32 def, u32 inst, Array<u32>* out, bool* 
     if (out->arena != &s->scratch) temp_end(temp);
 }
 
+// Where the part of `target`'s class is in an object of `layout`'s class, outside its virtual
+// bases.
+static bool nv_part_place(Sema* s, const RecordLayout* layout, const RecordLayout* target, u64* offset, u32 depth) {
+    if (layout == target) {
+        *offset = 0;
+        return true;
+    }
+    if (depth > 32) return false;
+    for (u32 i = 0; i + layout->vbase_count < layout->base_count; ++i) {
+        const BasePlace base = s->bases.data[layout->first_base + i];
+        Why why = Why::None;
+        const RecordLayout* inner = layout_of(s, base.decl, base.inst, &why);
+        u64 within = 0;
+        if (inner != nullptr && nv_part_place(s, inner, target, &within, depth + 1)) {
+            *offset = base.offset + within;
+            return true;
+        }
+    }
+    return false;
+}
+
+// Whether virtual function `f` (in `f_inst`), overriding `o`, returns a pointer or reference to a
+// class whose part of the class `o` returns one to is not at its start, or is in a virtual base:
+// what it returns must be moved to be what `o` returns. (Where a class is not laid out, it is
+// taken as not moved.)
+static bool moves_result(Sema* s, u32 f, u32 f_inst, u32 o, u32 o_inst) {
+    QualType tf = decl_type(s, f, f_inst);
+    QualType to = decl_type(s, o, o_inst);
+    if (tf == 0 || to == 0 || is_unresolved(s, tf) || is_unresolved(s, to)) return false;
+    const Type ff = canonical_type(s, tf);
+    const Type fo = canonical_type(s, to);
+    if (ff.kind != TypeKind::Function || fo.kind != TypeKind::Function || ff.a == 0 || fo.a == 0) return false;
+    const Type rf = canonical_type(s, ff.a);
+    const Type ro = canonical_type(s, fo.a);
+    bool indirect = rf.kind == TypeKind::Pointer || rf.kind == TypeKind::LValueRef || rf.kind == TypeKind::RValueRef;
+    if (!indirect || rf.kind != ro.kind || rf.a == 0 || ro.a == 0) return false;
+    QualType cf = canonical(s, rf.a) & ~kQualMask;
+    QualType co = canonical(s, ro.a) & ~kQualMask;
+    if (cf == co || canonical_type(s, cf).kind != TypeKind::Record || canonical_type(s, co).kind != TypeKind::Record) return false;
+    Why why = Why::None;
+    const RecordLayout* lf = sema_type_layout(s, cf, &why);
+    const RecordLayout* lo = lf != nullptr ? sema_type_layout(s, co, &why) : nullptr;
+    if (lf == nullptr || lo == nullptr) return false;
+    u64 offset = 0;
+    if (nv_part_place(s, lf, lo, &offset, 0)) return offset != 0;
+    for (u32 i = lf->base_count - lf->vbase_count; i < lf->base_count; ++i) {
+        const BasePlace base = s->bases.data[lf->first_base + i];
+        const RecordLayout* inner = layout_of(s, base.decl, base.inst, &why);
+        if (inner != nullptr && nv_part_place(s, inner, lo, &offset, 0)) return true;
+    }
+    return false;
+}
+
+// `slot` (a virtual function of a class) in place of what it overrides among out[from..]: the
+// functions in `overridden`. Where it moves the result of what it overrides, or overrides a slot
+// added that way, that slot keeps its own function's signature (kSlotShadowed: called through a
+// thunk) and the function gets a slot of its own, after the others (kSlotExtra), as MSVC does.
+static void override_slots(Sema* s, Array<VSlot>* out, u32 from, VSlot slot, const Array<Entity>& overridden) {
+    bool added = false;
+    u32 end = out->count;
+    for (Entity o : overridden) {
+        for (u32 k = from; k < end; ++k) {
+            VSlot was = out->data[k];
+            if (was.kind == kSlotDestructor || was.decl != o.decl || was.inst != o.inst) continue;
+            if (was.sig_decl == 0) {
+                was.sig_decl = was.decl;
+                was.sig_inst = was.inst;
+            }
+            bool shadow = !(was.flags & kSlotShadowed) && ((was.flags & kSlotExtra) || moves_result(s, slot.decl, slot.inst, was.decl, was.inst));
+            VSlot next = slot;
+            next.sig_decl = was.sig_decl;
+            next.sig_inst = was.sig_inst;
+            next.flags = static_cast<u8>(was.flags | (shadow ? kSlotShadowed : 0));
+            out->data[k] = next;
+            if (shadow && !added) {
+                added = true;
+                VSlot own = slot;
+                own.flags = kSlotExtra;
+                own.sig_decl = 0;
+                own.sig_inst = 0;
+                out->push(own);
+            }
+        }
+    }
+}
+
 static bool vtable_at(Sema* s, u32 class_decl, u32 inst, u64 offset, Array<VSlot>* out, u32 depth);
 
 // The table at `offset` in an object of the class, worked out once: each slot's function is
@@ -1451,11 +1537,7 @@ static bool vtable_of(Sema* s, u32 class_decl, u32 inst, Array<VSlot>* out, u32 
         }
         // In place of what it overrides, where that is in this table; what it overrides in
         // another base's table is not here.
-        for (Entity o : overridden) {
-            for (u32 k = 0; k < out->count; ++k) {
-                if (out->data[k].kind != kSlotDestructor && out->data[k].decl == o.decl && out->data[k].inst == o.inst) out->data[k] = slot;
-            }
-        }
+        override_slots(s, out, 0, slot, overridden);
     }
     if (out->arena != &s->scratch) temp_end(temp);
     return ok && !unknown;
@@ -1475,7 +1557,7 @@ bool sema_vtable_slot(Sema* s, u32 fn, u32 inst, u32* index) {
         bool destructor = p->decls.data[fn].name == kNameDestructor;
         for (u32 i = 0; i < slots.count && !found; ++i) {
             const VSlot& slot = slots.data[i];
-            bool same = destructor ? slot.kind == kSlotDestructor : slot.kind != kSlotDestructor && slot.decl == fn && slot.inst == inst;
+            bool same = destructor ? slot.kind == kSlotDestructor : slot.kind != kSlotDestructor && !(slot.flags & kSlotShadowed) && slot.decl == fn && slot.inst == inst;
             if (same) {
                 *index = i;
                 found = true;
@@ -1739,11 +1821,11 @@ static bool derives_from(Sema* s, const RecordLayout* layout, const RecordLayout
 
 // The class's own overriders in place of what they override in `out`, and its destructor in
 // place of the destructor.
-static bool apply_overriders(Sema* s, u32 def, u32 env, VSlot* slots, u32 count) {
+static bool apply_overriders(Sema* s, u32 def, u32 env, Array<VSlot>* out, u32 start) {
     const Parser* p = s->p;
     bool unknown = false;
-    for (u32 i = 0; i < count; ++i) {
-        if (slots[i].kind == kSlotDestructor) slots[i] = VSlot{def, env, kSlotDestructor, {}};
+    for (u32 i = start; i < out->count; ++i) {
+        if (out->data[i].kind == kSlotDestructor) out->data[i] = VSlot{def, env, kSlotDestructor, {}};
     }
     Temp temp = temp_begin(&s->scratch);
     Array<u32> virtuals = {};
@@ -1758,13 +1840,9 @@ static bool apply_overriders(Sema* s, u32 def, u32 env, VSlot* slots, u32 count)
         Array<Entity> overridden = {};
         overridden.init(&s->scratch);
         find_overridden(s, def, env, Entity{fn, env}, &overridden, &unknown, 0);
-        for (Entity o : overridden) {
-            for (u32 k = 0; k < count; ++k) {
-                if (slots[k].kind != kSlotDestructor && slots[k].decl == o.decl && slots[k].inst == o.inst) slots[k] = slot;
-            }
-        }
+        override_slots(s, out, start, slot, overridden);
     }
-    temp_end(temp);
+    if (out->arena != &s->scratch) temp_end(temp);
     return !unknown;
 }
 
@@ -1786,19 +1864,25 @@ static bool vbase_vtable(Sema* s, const RecordLayout* layout, const RecordLayout
         Temp temp = temp_begin(&s->scratch);
         Array<VSlot> theirs = {};
         theirs.init(&s->scratch);
-        bool ok = vbase_vtable(s, bl, vbase, offset, &theirs, depth + 1) && theirs.count == count;
+        bool ok = vbase_vtable(s, bl, vbase, offset, &theirs, depth + 1) && theirs.count >= count;
         Array<VSlot> plain = {};
         plain.init(&s->scratch);
         ok = ok && vtable_at(s, vbase->decl, vbase->inst, offset, &plain, depth + 1) && plain.count == count;
         for (u32 k = 0; k < count && ok; ++k) {
             const VSlot a = theirs.data[k];
             const VSlot b = plain.data[k];
-            if (a.decl != b.decl || a.inst != b.inst || a.kind != b.kind) out->data[start + k] = a;
+            if (a.decl != b.decl || a.inst != b.inst || a.kind != b.kind || a.flags != b.flags) out->data[start + k] = a;
         }
-        temp_end(temp);
+        // (The slots a base on the way adds, for results it moves, after the base's; from one
+        // base on the way only.)
+        if (ok && theirs.count > count) {
+            if (out->count != start + count) ok = false;
+            for (u32 k = count; k < theirs.count && ok; ++k) out->push(theirs.data[k]);
+        }
+        if (out->arena != &s->scratch) temp_end(temp);
         if (!ok) return false;
     }
-    return apply_overriders(s, copy.decl, copy.inst, out->data + start, count);
+    return apply_overriders(s, copy.decl, copy.inst, out, start);
 }
 
 static bool vtable_at(Sema* s, u32 class_decl, u32 inst, u64 offset, Array<VSlot>* out, u32 depth) {
@@ -1816,6 +1900,7 @@ static bool vtable_at(Sema* s, u32 class_decl, u32 inst, u64 offset, Array<VSlot
         return vbase_vtable(s, found, bl, offset - base.offset, out, depth + 1);
     }
     // The base the table is in: the one that has a table that far into it.
+    u32 start = out->count;
     bool placed = false;
     for (u32 i = 0; i + layout.vbase_count < layout.base_count && !placed; ++i) {
         const BasePlace base = s->bases.data[layout.first_base + i];
@@ -1835,31 +1920,8 @@ static bool vtable_at(Sema* s, u32 class_decl, u32 inst, u64 offset, Array<VSlot
     // the base's, whether it declares one or not.
     u32 def = layout.decl;
     u32 env = layout.inst;
-    bool unknown = false;
-    for (u32 i = 0; i < out->count; ++i) {
-        if (out->data[i].kind == kSlotDestructor) out->data[i] = VSlot{def, env, kSlotDestructor, {}};
-    }
-    Temp temp = temp_begin(&s->scratch);
-    Array<u32> virtuals = {};
-    virtuals.init(&s->scratch);
-    ordered_virtuals(s, def, env, &virtuals, &unknown);
-    for (u32 i = 0; i < virtuals.count; ++i) {
-        u32 fn = virtuals.data[i];
-        if (p->decls.data[fn].name == kNameDestructor) continue;
-        const DeclSyntax* sx = syntax_or_null(s, fn);
-        bool pure = sx != nullptr && (sx->extra & kSyntaxPure) != 0;
-        VSlot slot = {fn, env, static_cast<u8>(pure ? kSlotPure : kSlotFunction), {}};
-        Array<Entity> overridden = {};
-        overridden.init(&s->scratch);
-        find_overridden(s, def, env, Entity{fn, env}, &overridden, &unknown, 0);
-        for (Entity o : overridden) {
-            for (u32 k = 0; k < out->count; ++k) {
-                if (out->data[k].kind != kSlotDestructor && out->data[k].decl == o.decl && out->data[k].inst == o.inst) out->data[k] = slot;
-            }
-        }
-    }
-    if (out->arena != &s->scratch) temp_end(temp);
-    return !unknown;
+    (void)p;
+    return apply_overriders(s, def, env, out, start);
 }
 
 bool sema_vtable_at(Sema* s, u32 class_decl, u32 inst, u64 offset, Array<VSlot>* out) { return kept_vtable_at(s, class_decl, inst, offset, out, 0); }
@@ -1886,7 +1948,7 @@ bool sema_vtable_place(Sema* s, u32 fn, u32 inst, u64* offset, u32* index) {
             if (!sema_vtable_at(s, cls, inst, tables.data[t].offset, &slots)) break;
             for (u32 i = 0; i < slots.count && !found; ++i) {
                 const VSlot& slot = slots.data[i];
-                bool same = destructor ? slot.kind == kSlotDestructor : slot.kind != kSlotDestructor && slot.decl == fn && slot.inst == inst;
+                bool same = destructor ? slot.kind == kSlotDestructor : slot.kind != kSlotDestructor && !(slot.flags & kSlotShadowed) && slot.decl == fn && slot.inst == inst;
                 if (same) {
                     *offset = tables.data[t].offset;
                     *index = i;

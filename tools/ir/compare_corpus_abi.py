@@ -114,7 +114,14 @@ def compare(args, name):
     with open(base + ".ours.list", "w") as f:
         f.write(f"{job}\t{base}.ours\n")
     subprocess.run([os.path.join(tests, "sema", "sema_dump"), "--jobs", base + ".ours.list", "--ir", "--no-debug-info", "--windows-root", args.windows_root], capture_output=True)
-    c = subprocess.run([args.clang, *CLANG_FLAGS, "-o", base + ".clang.ll", "-x", "c++", base + ".cpp"], capture_output=True)
+    # (The job's packing, /Zp8 for Unreal's: without it clang lays out classes with members of
+    # 16-byte alignment otherwise.)
+    pack = []
+    with open(job, encoding="utf-8", errors="replace") as f:
+        for line in f:
+            if line.startswith("pack "):
+                pack = [f"-fpack-struct={line.split()[1]}"]
+    c = subprocess.run([args.clang, *CLANG_FLAGS, *pack, "-o", base + ".clang.ll", "-x", "c++", base + ".cpp"], capture_output=True)
     if c.returncode != 0:
         return "clang failed: " + c.stderr.decode(errors="replace")[:400]
     with open(base + ".ours.ll", encoding="utf-8", errors="replace") as f:

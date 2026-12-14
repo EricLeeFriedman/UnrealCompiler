@@ -4992,6 +4992,22 @@ static bool eval_operand(Eval* e, u32 node, Tok op, Value* out, u32 depth) {
         *e = own;
         return true;
     }
+    if (!made) {
+        // (Of a type that is not a class, or none: convert_operand would only evaluate it again, which
+        // fails again; and in "a | b | c ..." each operand is the one before's left side, so
+        // that would be twice as long for each operator: 2^n.)
+        QualType type = expression_type(e, node, depth);
+        const Type c = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type) : Type{};
+        const Type held = c.kind == TypeKind::LValueRef || c.kind == TypeKind::RValueRef ? canonical_type(s, c.a) : c;
+        bool known = type != 0 && !is_unresolved(s, type);
+        // (Of no type known here: convert_operand looks further only at a parameter or a
+        // variable, "const auto Idx".)
+        if ((known && held.kind != TypeKind::Record) || (!known && !param_or_variable(s->p, s->p->nodes.data[node]))) {
+            *e = own;
+            if (e->why == Why::None) fail(e, Why::Constant);
+            return false;
+        }
+    }
     Eval converting = *e;
     Value converted = {};
     if (convert_operand(&converting, node, op, &converted, depth) && !is_record_value(s, converted)) {

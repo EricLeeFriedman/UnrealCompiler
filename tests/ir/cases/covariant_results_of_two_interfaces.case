@@ -1,0 +1,10 @@
+struct IA { virtual IA* Self() = 0; virtual int Tag() { return 1; } virtual ~IA() {} };
+struct IB { virtual IB* Self2() = 0; virtual int Tag2() { return 2; } virtual ~IB() {} };
+struct Both : IA, IB { int v = 42; Both* Self() override { return this; } Both* Self2() override { return this; } int Tag() override { return v; } int Tag2() override { return v + 1; } };
+struct More : Both { int w = 3; More* Self2() override { return this; } };
+int run() {
+  More m; IA* a = &m; IB* b = &m; Both* bo = &m;
+  int r = a->Self()->Tag() + b->Self2()->Tag2() * 100 + (b->Self2() == b) * 10000 + (bo->Self2() == static_cast<Both*>(&m)) * 100000;
+  r += static_cast<More*>(bo->Self2())->w * 1000000;
+  return r;
+}

@@ -9869,12 +9869,15 @@ Val new_expr(Emit* e, u32 node) {
         if (where == 0) return fail(e, "new with these placement arguments");
         Expr where_typed = body_expr(&e->typer, where);
         TypeKind where_kind = where_typed.type != 0 ? canonical_type(s, where_typed.type).kind : TypeKind::None;
-        bool given_memory = p->nodes.data[where].next == 0 && (where_kind == TypeKind::Pointer || where_kind == TypeKind::Array);
+        // (Not when the class has an operator new that takes the pointer: that one is called,
+        // "static void* operator new(size_t, void* Mem)" of every FField class.)
+        u32 allocator = 0;
+        u32 allocator_inst = 0;
+        bool by_allocator = body_callee(&e->typer, node, &allocator, &allocator_inst);
+        bool given_memory = !by_allocator && p->nodes.data[where].next == 0 && (where_kind == TypeKind::Pointer || where_kind == TypeKind::Array);
         if (bound != 0) {
             // An array, "new (FMemStack::Get()) T[n]", of elements nothing makes or ends: an
             // operator new[] of the program's, given the bytes and what is written.
-            u32 allocator = 0;
-            u32 allocator_inst = 0;
             // (Objects of a class whose default constructor does something are each made by it,
             // "new (MemStack) FVector3f[n]"; one with a destructor would keep a count in front.)
             bool made_each = !has_init && is_class && !needs_destruction(s, made, 0) && !default_does_nothing(e, made, 0);
@@ -9894,7 +9897,7 @@ Val new_expr(Emit* e, u32 node) {
                 }
                 return v;
             }
-            if (!body_callee(&e->typer, node, &allocator, &allocator_inst)) return fail(e, "new with these placement arguments");
+            if (!by_allocator) return fail(e, "new with these placement arguments");
             u32 given[kMaxCallArgs] = {};
             u32 given_count = 0;
             for (u32 arg = where; arg != 0; arg = p->nodes.data[arg].next) {
@@ -9915,13 +9918,11 @@ Val new_expr(Emit* e, u32 node) {
             if (made_each) construct_each(e, made, 0, v.text, elements, size);
             return v;
         }
-        u32 allocator = 0;
-        u32 allocator_inst = 0;
         if (given_memory) {
             Val given = rvalue(e, where);
             if (e->why != nullptr) return Val{};
             v.text = given.text;
-        } else if (body_callee(&e->typer, node, &allocator, &allocator_inst)) {
+        } else if (by_allocator) {
             // An operator new of the program's, given the size and what is written: the
             // memory is what it returns.
             u32 given[kMaxCallArgs] = {};

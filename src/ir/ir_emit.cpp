@@ -7095,6 +7095,22 @@ Val closure_pointer(Emit* e, u32 node, QualType target) {
 // class derived from it: a temporary `to` is made from the argument, by the constructor or
 // conversion function semantic analysis chooses, and that is what is referred to. Its
 // address; empty if the argument is one the reference binds to as it is.
+// Whether a reference to a number or a pointer is bound not to object `v` itself but to a
+// temporary of the type referred to made from its value: an object of another type. ("const
+// TCHAR* const& Key" given a "TEXT("Attr")" array: a pointer to its characters, not its
+// characters read as a pointer. ImplMakeAnalyticsEventAttributeArray's AddElement.)
+static bool reference_takes_value(Sema* s, Val v, QualType referred) {
+    if (!v.is_lvalue || v.type == 0 || is_unresolved(s, v.type) || is_unresolved(s, referred)) return false;
+    QualType from = canonical(s, v.type) & ~kQualMask;
+    QualType to = canonical(s, referred) & ~kQualMask;
+    if (from == to) return false;
+    TypeKind from_kind = canonical_type(s, from).kind;
+    TypeKind to_kind = canonical_type(s, to).kind;
+    if (from_kind == TypeKind::Record || to_kind == TypeKind::Record || to_kind == TypeKind::Array || to_kind == TypeKind::Function) return false;
+    Scalar held = scalar_of(s, to);
+    return held.kind != kNone && held.kind != kVoid;
+}
+
 Str converted_for_reference(Emit* e, u32 arg, QualType to) {
     Sema* s = e->s;
     if (canonical_type(s, to).kind != TypeKind::Record) return Str{};
@@ -7491,6 +7507,7 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
                 if (e->why != nullptr) return Val{};
                 if (given_here != nullptr) referred = given_converted(e, referred, canonical_type(s, param).a);
                 if (e->why != nullptr) return Val{};
+                if (reference_takes_value(s, referred, canonical_type(s, param).a)) referred = load(e, referred);
                 if (!referred.is_lvalue) {
                     // A reference to a value that is not an object yet: the value is put in a
                     // temporary, as the referred type, and that is what is referred to.
@@ -14450,6 +14467,7 @@ void declare_local(Emit* e, u32 decl, bool made_now = false) {
         Val object = with_address(e, expr(e, init));
         e->place_of = outer_place;
         if (e->why != nullptr) return;
+        if (reference_takes_value(s, object, referred)) object = load(e, object);
         bool number_held = false;
         if (!object.is_lvalue && object.scalar.kind != kNone && object.scalar.kind != kVoid && object.scalar.kind != kVector) {
             // A number or a pointer, "auto&& v = Invoke(Projection, x);": a temporary of the

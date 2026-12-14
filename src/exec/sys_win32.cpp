@@ -136,6 +136,13 @@ Str temp_dir(Arena* arena) {
     return narrow(arena, buffer, n);
 }
 
+i64 stdin_read(void* buffer, u32 size) {
+    DWORD got = 0;
+    if (!ReadFile(GetStdHandle(STD_INPUT_HANDLE), buffer, size, &got, nullptr))
+        return GetLastError() == ERROR_BROKEN_PIPE ? 0 : -1;
+    return got;
+}
+
 void* library_load(Arena* scratch, Str path) {
     Temp temp = temp_begin(scratch);
     HMODULE module = LoadLibraryExW(wide(scratch, path).ptr, nullptr, LOAD_WITH_ALTERED_SEARCH_PATH);

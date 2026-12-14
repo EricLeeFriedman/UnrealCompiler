@@ -14,6 +14,7 @@ using ucc::OsStr;
 static_assert(sizeof(UbaChar) == sizeof(ucc::os_char), "UBA's tchar is the platform's wide or narrow char");
 
 // UbaDefaultConstants.h and UBT's UnrealBuildAcceleratorConfig defaults.
+static const u32 kDemandReportMs = 1000;
 static const u32 kDefaultPort = 1345;
 static const u32 kNetworkWorkers = 192;
 static const u32 kSendSize = 256 * 1024;
@@ -61,6 +62,13 @@ struct Uba {
     void* coordinator;
     ucc::OsThread coordinator_thread;
     bool coordinator_thread_started;
+
+    // UbaOptions::control: agents arrive on standard input, demand goes to standard output.
+    ucc::OsThread reporter_thread;
+    bool reporter_started;
+    ucc::OsThread input_thread;  // never joined: it waits on input that may never end
+    Arena input_arena;
+    u32 adding;  // under `lock`: agents the input thread is connecting to now
 
     // Shared with UBA's threads, which call back from the network.
     Lock lock;
@@ -210,6 +218,95 @@ static void coordinator_main(void* param) {
         if (!uba->stopping) cond_wait_ms(&uba->changed, &uba->lock, kCoordinatorUpdateMs);
     }
     lock_release(&uba->lock);
+}
+
+// UbaOptions::control: tells the program that asks Horde for agents how much remote work waits,
+// once a second when it changes, as "@ucc-uba demand <n>" lines it keeps out of the build log.
+static void reporter_main(void* param) {
+    Uba* uba = static_cast<Uba*>(param);
+    u32 reported = ~0u;
+    lock_acquire(&uba->lock);
+    while (!uba->stopping) {
+        u32 demand = atomic_load(&uba->demand);
+        if (demand != reported) {
+            reported = demand;
+            char line[48] = "@ucc-uba demand ";
+            u32 n = 16;
+            n += format_u64(line + n, demand);
+            line[n++] = '\n';
+            ucc::os_write_stdout({reinterpret_cast<const u8*>(line), n});
+        }
+        cond_wait_ms(&uba->changed, &uba->lock, kDemandReportMs);
+    }
+    lock_release(&uba->lock);
+}
+
+void uba_control_line(Uba* uba, Arena* arena, Str line) {
+    Str words[4] = {};
+    u32 count = 0;
+    for (u64 at = 0; at < line.len && count < 4;) {
+        while (at < line.len && (line.data[at] == ' ' || line.data[at] == '\t')) ++at;
+        u64 start = at;
+        while (at < line.len && line.data[at] != ' ' && line.data[at] != '\t') ++at;
+        if (at > start) words[count++] = Str{line.data + start, at - start};
+    }
+    if (count < 3 || !str_eq(words[0], str_lit("agent"))) return;
+    u32 port = 0;
+    for (u64 i = 0; i < words[2].len && port < 65536; ++i) {
+        char c = words[2].data[i];
+        if (c < '0' || c > '9') return;
+        port = port * 10 + static_cast<u32>(c - '0');
+    }
+    if (port == 0 || port > 65535) return;
+    lock_acquire(&uba->lock);
+    bool stopping = uba->stopping;
+    if (!stopping) ++uba->adding;
+    lock_release(&uba->lock);
+    if (stopping) return;
+    OsStr host = os_str(arena, words[1]);
+    OsStr crypto = os_str(arena, words[3]);
+    atomic_add(&uba->stats.agents, 1u);
+    heap_allow_begin("UbaHost.dll allocates");
+    bool ok = uba->api.NetworkServer_AddClient(uba->network, host.ptr, static_cast<int>(port), crypto.ptr);
+    heap_allow_end();
+    if (!ok) {
+        Text text = {};
+        text_init(&text, arena);
+        put(&text, "ucc-build: could not connect to the UBA agent at ");
+        put(&text, words[1]);
+        put_char(&text, ':');
+        put_u64(&text, port);
+        put_char(&text, '\n');
+        ucc::os_write_stdout({reinterpret_cast<const u8*>(text.chars.data), text.chars.count});
+    }
+    lock_acquire(&uba->lock);
+    --uba->adding;
+    cond_wake_all(&uba->changed);
+    lock_release(&uba->lock);
+}
+
+static void input_main(void* param) {
+    Uba* uba = static_cast<Uba*>(param);
+    char buffer[4096];
+    u32 kept = 0;  // the start of a line not finished yet
+    for (;;) {
+        if (kept == sizeof(buffer)) kept = 0;  // a line this long is not ours
+        i64 got = stdin_read(buffer + kept, static_cast<u32>(sizeof(buffer) - kept));
+        if (got <= 0) return;
+        u32 end = kept + static_cast<u32>(got);
+        u32 start = 0;
+        for (u32 i = kept; i < end; ++i) {
+            if (buffer[i] != '\n') continue;
+            u32 len = i - start;
+            if (len != 0 && buffer[start + len - 1] == '\r') --len;
+            Temp temp = temp_begin(&uba->input_arena);
+            uba_control_line(uba, &uba->input_arena, Str{buffer + start, len});
+            temp_end(temp);
+            start = i + 1;
+        }
+        kept = end - start;
+        for (u32 i = 0; i < kept; ++i) buffer[i] = buffer[start + i];
+    }
 }
 
 // ---------------------------------------------------------------- remote slots
@@ -444,7 +541,7 @@ Uba* uba_start_with(Arena* arena, const UbaOptions& options, u32 action_count, c
         api.SessionServer_SetRemoteProcessAvailable(uba->session, on_remote_available, uba);
         api.SessionServer_SetRemoteProcessReturned(uba->session, on_remote_returned, uba);
         listening = api.NetworkServer_StartListen(uba->network, static_cast<int>(options.port ? options.port : kDefaultPort),
-                                                  kEmpty, kEmpty);
+                                                  kEmpty, os_str(arena, options.crypto).ptr);
     }
     heap_allow_end();
     if (!listening) {
@@ -453,6 +550,11 @@ Uba* uba_start_with(Arena* arena, const UbaOptions& options, u32 action_count, c
         return nullptr;
     }
     if (options.agents.len != 0) add_agents(uba, arena, options.agents);
+    if (options.control) {
+        uba->reporter_started = ucc::os_thread_start(&uba->reporter_thread, reporter_main, uba);
+        if (arena_init(&uba->input_arena, {.reserve_size = megabytes(1), .name = "uba control"}))
+            ucc::os_thread_start(&uba->input_thread, input_main, uba);
+    }
     return uba;
 }
 
@@ -534,7 +636,13 @@ UbaStats uba_stop(Uba* uba, bool print_summary) {
     lock_acquire(&uba->lock);
     uba->stopping = true;
     cond_wake_all(&uba->changed);
+    while (uba->adding != 0) cond_wait(&uba->changed, &uba->lock);  // a connection under way
     lock_release(&uba->lock);
+    if (uba->reporter_started) {
+        ucc::os_thread_join(&uba->reporter_thread);
+        static const char kDone[] = "@ucc-uba done\n";
+        ucc::os_write_stdout({reinterpret_cast<const u8*>(kDone), sizeof(kDone) - 1});
+    }
     heap_allow_begin("UbaHost.dll frees");
     if (uba->coordinator) {
         using Stop = void (*)(void* self);

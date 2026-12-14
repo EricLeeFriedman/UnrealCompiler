@@ -40,6 +40,10 @@ Slice<Str> program_args(Arena* arena, int argc, char** argv);
 // How many actions to run at once when not told: one per physical core, as UBT does.
 u32 default_job_count();
 
+// Reads what is available on this process's standard input, waiting for some: the byte count,
+// 0 at the end of input, -1 on an error.
+i64 stdin_read(void* buffer, u32 size);
+
 // A shared library (a DLL on Windows), loaded for the life of the process: never unloaded.
 // Null if it cannot be loaded. On Windows the libraries it needs are looked for in its own
 // folder first, as the Unreal Build Accelerator's DLLs expect.

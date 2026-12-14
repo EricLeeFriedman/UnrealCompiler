@@ -512,15 +512,6 @@ void os_make_dir(OsStr path) { CreateDirectoryW(path.ptr, nullptr); }
 
 OsStr os_null_device(Arena* arena) { return os_from_cstr(arena, "NUL"); }
 
-OsStr os_temp_dir(Arena* arena) {
-    wchar_t* out = push_array<wchar_t>(arena, MAX_PATH + 2);
-    DWORD n = GetTempPathW(MAX_PATH + 2, out);  // ends with a separator
-    if (n == 0 || n > MAX_PATH + 1) return {};
-    while (n > 3 && (out[n - 1] == L'\\' || out[n - 1] == L'/')) --n;
-    out[n] = 0;
-    return {out, static_cast<u32>(n)};
-}
-
 // UBA starts every process it runs, and every process those start, with UbaDetours.dll injected.
 bool os_uba_detours_loaded() { return GetModuleHandleW(L"UbaDetours.dll") != nullptr; }
 

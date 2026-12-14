@@ -20,10 +20,9 @@
 //     runs again here. UBT retries remote failures locally too, for a narrower set of failures;
 //     one rule for all keeps an agent's problem from failing the build.
 //
-// Agents come from Horde through UbaCoordinatorHorde.dll, Epic's own coordinator, which reads
-// the same Horde settings UBT does from the engine's ini files and BuildConfiguration.xml
-// (it is built with `Build.bat UbaCoordinatorHorde Win64 Development`), or from a list of
-// machines running `UbaAgent.exe -listen`.
+// Agents come from Horde through UBT itself (UccBuildExecutor asks for them with UBT's own login
+// and settings and passes them on: UbaOptions::control), through UbaCoordinatorHorde.dll, Epic's
+// coordinator for C++ hosts, or from a list of machines running `UbaAgent.exe -listen`.
 #pragma once
 
 #include "exec/run.h"
@@ -37,6 +36,12 @@ struct UbaOptions {
     u32 max_remote;    // remote actions at once; 0: kUbaDefaultMaxRemote
     bool horde;        // ask Horde for agents through UbaCoordinatorHorde.dll
     Str agents;        // comma-separated host[:port] of machines running UbaAgent -listen
+    Str crypto;        // the 32-hex-digit key agents' connections are encrypted with; empty: none
+    // Agents come from the program that started ucc-build (UBT's UccBuildExecutor), which asks
+    // Horde for them as UBT would: it writes "agent <host> <port> [<crypto>]" lines to our
+    // standard input, and reads "@ucc-uba demand <n>" lines, the remote-capable actions waiting,
+    // from our standard output.
+    bool control;
 };
 UC_ASSERT_PLAIN_DATA(UbaOptions);
 
@@ -102,7 +107,7 @@ struct UbaCoordinatorApi {
 UC_ASSERT_PLAIN_DATA(UbaCoordinatorApi);
 
 struct UbaStats {
-    u32 agents;     // connections the coordinator or --uba-agent asked for
+    u32 agents;     // connections asked for: by the coordinator, --uba-agents or the control input
     u32 sent;       // actions queued for agents
     u32 ran;        // of those, finished on an agent
     u32 given_back; // given back by an agent, or failed on one: run here instead
@@ -136,5 +141,9 @@ UbaStats uba_stop(Uba* uba, bool print_summary);
 // Exposed for tests: the action a remote process was queued for, from the description it was
 // given ("<status> #<action>"); ~0u if there is none.
 u32 uba_action_from_description(const UbaChar* description);
+
+// Takes one line of --uba-control input ("agent <host> <port> [<crypto>]") and connects to that
+// agent; any other line is ignored. The input thread calls it for each line; tests call it directly.
+void uba_control_line(Uba* uba, Arena* arena, Str line);
 
 }  // namespace uc::exec

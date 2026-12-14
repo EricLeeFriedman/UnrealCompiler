@@ -104,6 +104,68 @@ bool os_start_server(Arena* arena, OsStr server_exe, OsStr endpoint);
 // or -1 with `os_error` set when it could not be started.
 i32 os_run_direct(Arena* arena, OsStr compiler, Bytes args, u32* os_error);
 
+// ---------------------------------------------------------------- the frontend route (cc_compile.h)
+
+OsStr os_exe_path(Arena* arena);  // the running executable
+OsStr os_cwd(Arena* arena);
+// The arguments after the program name, in the form of ClientInfo::args.
+Bytes os_args(Arena* arena, int argc, char** argv);
+// `args` (ClientInfo::args form) with `first` before them. `first` is ASCII and needs no quoting.
+Bytes os_args_prepend(Arena* arena, Bytes args, const char* first);
+// ClientInfo::args form from UTF-8 arguments: on Windows each is quoted as CommandLineToArgvW
+// and clang-cl split them (cc_join), on POSIX a NUL-separated list.
+Bytes os_args_from_list(Arena* arena, Slice<Str> args);
+
+bool os_file_exists(OsStr path);
+bool os_write_file(OsStr path, Bytes bytes);    // creates or truncates
+bool os_append_file(OsStr path, Bytes bytes);   // one write at the end, shared with other writers
+bool os_replace_file(OsStr from, OsStr to);     // a rename that replaces `to`
+void os_delete_file(OsStr path);
+void os_make_dir(OsStr path);                   // one level; an existing directory is fine
+OsStr os_null_device(Arena* arena);
+
+struct OsTime {
+    u32 year, month, day, hour, minute, second;  // month 1 to 12
+};
+OsTime os_local_time();  // POSIX: UTC (test-only platform)
+
+// Seconds since 1970-01-01 UTC as a date and time (H. Hinnant's civil_from_days).
+inline OsTime os_time_from_epoch(u64 epoch) {
+    u64 secs = epoch % 86400;
+    i64 z = static_cast<i64>(epoch / 86400) + 719468;
+    i64 era = z / 146097;
+    i64 doe = z - era * 146097;
+    i64 yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    i64 doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    i64 mp = (5 * doy + 2) / 153;
+    i64 day = doy - (153 * mp + 2) / 5 + 1;
+    i64 month = mp < 10 ? mp + 3 : mp - 9;
+    i64 year = yoe + era * 400 + (month <= 2 ? 1 : 0);
+    return {static_cast<u32>(year), static_cast<u32>(month), static_cast<u32>(day), static_cast<u32>(secs / 3600), static_cast<u32>(secs / 60 % 60),
+            static_cast<u32>(secs % 60)};
+}
+
+// How os_run starts a program. Zero is the default: it inherits this process's stdout and
+// stderr and runs until it exits.
+struct RunOptions {
+    OsStr stdout_path;  // created or truncated; os_null_device() to discard
+    OsStr stderr_path;  // the same, or the same path as stdout_path to share the file
+    u32 timeout_ms;     // then the program, and what it started, is stopped
+};
+
+struct RunResult {
+    bool spawned;
+    bool timed_out;
+    i32 exit_code;  // -1 unless it ran to an exit
+    u32 os_error;   // when not spawned
+};
+
+RunResult os_run(Arena* arena, OsStr program, Bytes args, const RunOptions& options);
+
+UC_ASSERT_PLAIN_DATA(OsTime);
+UC_ASSERT_PLAIN_DATA(RunOptions);
+UC_ASSERT_PLAIN_DATA(RunResult);
+
 // ---------------------------------------------------------------- server side
 
 // Pass all-zero to os_endpoint_open, which fills it in (the POSIX descriptors use -1 for "none",

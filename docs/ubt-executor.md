@@ -6,10 +6,13 @@ it waits on, before the first process starts. That view is what the larger speed
 shows which translation units are compiled with identical settings, which precompiled header
 each one starts from, and which actions the most other work is waiting on.
 
-Our frontend cannot write object files yet, so today every action still runs as the command UBT
-wrote (clang-cl, cl, the linker), with one argument added to PCH compiles
-([PCH debug info](#pch-debug-info)). What exists now is the executor itself, the analysis, and the
-place where our compiler plugs in.
+`ucc-build` runs every action as the command UBT wrote (clang-cl, cl, the linker), with one
+argument added to PCH compiles ([PCH debug info](#pch-debug-info)). Our frontend comes in through
+the compiler, not the executor: with the toolchain installed with `-Frontend`, the clang-cl.exe
+UBT runs is our shim, and it compiles each C++ file with our frontend and LLVM
+([below](#our-frontend-in-a-stock-ubt-build)). That works under UBT's own executor as well as
+this one. What exists here is the executor itself, the analysis, and the place where a frontend
+that takes whole groups at once will plug in.
 
 ## Inside UBT
 
@@ -160,6 +163,69 @@ The server measures each compiler's CPU time and sends it back with the exit cod
 has it as for a spawned compile; it covers the compiler process, not processes it starts (a
 PCH compile's child). On Linux the server cannot take another process's
 pipe as output, so every compile is started directly there.
+
+## Our frontend in a stock UBT build
+
+The headline build: UBT, unchanged, with its own executor (or this one), building the editor
+while every C++ file goes through our frontend. Only the compiler is swapped:
+
+```powershell
+cmake --build build --config Release
+powershell -ExecutionPolicy Bypass -File tools\ubt\install-toolchain.ps1 -Frontend
+set LLVM_CUSTOM_PATH=D:\Dev\UnrealCompiler\ucc-toolchain
+Engine\Build\BatchFiles\Build.bat UnrealEditor Win64 Development -Compiler=ClangCustom -CompilerVersion=20.1.8
+```
+
+`-Frontend` writes `frontend = 1` into the toolchain's `ucc.cfg`. The shim UBT runs as
+`clang-cl.exe @<response file>` then reads the response file the way
+`tools/sema/corpus.py write_job` does (`src/server/cc_args.h`), and when the compile is a `.cpp`
+file to an object, it compiles it itself (`src/server/cc_compile.h`), in a second process of the
+shim (`clang-cl.exe --ucc-frontend <the same arguments>`):
+
+1. The job: the working directory, the source, the include and system directories, the forced
+   includes (UBT's PCH header is one: our frontend reads it as text), `/Zp` and the runtime
+   libraries, as `write_job` writes them.
+2. The predefined macros: the real clang-cl run once per distinct set of flags (`/D`, the target,
+   the language) with `-E -dM`, kept in `ucc-toolchain\bin\ucc-cache\predefines_<hash>.h`, as
+   `full_build.py` keeps one file per set. The first compile with a set pays one clang-cl run
+   for it; the rest read the file.
+3. Our frontend, in that process: preprocessor, parser, semantic analysis, the LLVM module.
+4. LLVM: the real `clang.exe` beside clang-cl makes the object from the module with
+   `full_build.py`'s `BACKEND_FLAGS` (`-O2`, the build's `/Ox`), where `/Fo` says.
+5. The dependency file UBT asked for with `/clang:-MF`: every file the compile read, in the
+   Makefile form clang writes, so UBT's next build knows what the object depends on.
+
+Whatever cannot end in a complete object of ours goes to clang-cl exactly as without the route,
+through the compile server or directly: compiles that create a PCH (`/Yc`), C files, anything
+else that is not one `.cpp` to one `.obj` (preprocessing, listings, `/showIncludes`), and every
+compile where our frontend reports an error, leaves a function or initializer out (`; not
+generated`), LLVM rejects the module, the second process crashes, or it runs past
+`frontend_timeout_s` (600 s, as `full_build.py --frontend-timeout`). A file with a real error
+therefore fails with clang-cl's own messages. Each compile adds a line to `frontend.log` in the
+toolchain folder: `ours` or `clang-cl`, the milliseconds our try took, the source, and why
+clang-cl compiled it; `install-toolchain.ps1 -Check` counts them.
+
+The objects are the ones `full_build.py` makes from the same actions, byte for byte:
+`tools/ubt/frontend_check.py` runs both on a sample of UBT's action file and compares them (ctest
+runs it on a small project wherever a real clang-cl and clang are installed).
+
+```
+python tools\ubt\frontend_check.py --actions bench-results\corpus\actions.json --toolchain ucc-toolchain ^
+    --sema-dump build\default\tests\sema\Release\sema_dump.exe --sample 50
+```
+
+Settings in `ucc.cfg`: `frontend`, `clang` (the LLVM step), `cache_dir`, `frontend_log`,
+`frontend_timeout_s`, `frontend_debug_info` (our objects with CodeView debug info; off by default,
+as in `full_build.py`, because with it a module is about six times the text). Environment:
+`UCC_FRONTEND=0` turns the route off for one build, `UCC_KEEP_IR=1` leaves each module beside its
+object (`<object>.ucc.ll`), and `UCC_VERBOSE=1` prints each compile's times.
+
+What differs from `full_build.py`: nothing in the objects, but the build is UBT's own. A unity
+build (UBT's default) sends its unity files through our frontend, where `full_build.py` plans the
+non-unity build; `__DATE__` and
+`__TIME__` are the time of the compile, as clang-cl gives them (or `SOURCE_DATE_EPOCH`). Not yet
+measured: a whole editor build this way; the second process costs a process start per compile
+(milliseconds against seconds of compile).
 
 ## Against UBT's own executor
 
@@ -333,7 +399,8 @@ output path, so it names the same action in every later export.
 
 ## Limits
 
-- Nothing goes to our frontend yet. Through the compile server, compiles run the same command.
+- The executor sends nothing to our frontend itself: through the compile server, compiles run the
+  command UBT wrote, and our frontend comes in through the shim (`-Frontend`), one file at a time.
 - Without `--history`, costs are a fixed one second per action and priority is chain length.
   The history keeps the last time seen, not an average, and never drops old entries.
 - The job count is fixed apart from the memory brake, which reacts to memory already in use

@@ -312,6 +312,124 @@ i32 os_run_direct(Arena* arena, OsStr compiler, Bytes args, u32* os_error) {
     return exit_code_from_status(status);
 }
 
+// ---------------------------------------------------------------- the frontend route
+
+OsStr os_exe_path(Arena* arena) {
+    char* out = push_array<char>(arena, 4096);
+    ssize_t n = readlink("/proc/self/exe", out, 4095);
+    if (n <= 0) return {};
+    out[n] = 0;
+    return {out, static_cast<u32>(n)};
+}
+
+OsStr os_cwd(Arena* arena) {
+    char* cwd = push_array<char>(arena, 4096);
+    if (!getcwd(cwd, 4096)) cwd[0] = 0;
+    return {cwd, static_cast<u32>(strlen(cwd))};
+}
+
+Bytes os_args(Arena* arena, int argc, char** argv) { return join_nul_separated(arena, argv + 1, argc > 1 ? argc - 1 : 0); }
+
+Bytes os_args_prepend(Arena* arena, Bytes args, const char* first) {
+    u64 first_size = strlen(first) + 1;
+    u8* out = push_array<u8>(arena, first_size + args.size + 1);
+    memcpy(out, first, first_size);
+    if (args.size) memcpy(out + first_size, args.data, args.size);
+    return {out, first_size + args.size};
+}
+
+Bytes os_args_from_list(Arena* arena, Slice<Str> args) {
+    u64 total = 0;
+    for (Str a : args) total += a.len + 1;
+    u8* out = push_array<u8>(arena, total + 1);
+    u64 n = 0;
+    for (Str a : args) {
+        if (a.len) memcpy(out + n, a.data, a.len);
+        n += a.len;
+        out[n++] = 0;
+    }
+    return {out, total};
+}
+
+bool os_file_exists(OsStr path) { return access(path.ptr, F_OK) == 0; }
+
+static bool write_all(int fd, Bytes bytes) {
+    while (bytes.size) {
+        ssize_t n = write(fd, bytes.data, bytes.size);
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) return false;
+        bytes.data += n;
+        bytes.size -= static_cast<u64>(n);
+    }
+    return true;
+}
+
+static bool write_with(OsStr path, Bytes bytes, int flags) {
+    int fd = open(path.ptr, flags | O_WRONLY | O_CREAT | O_CLOEXEC, 0644);
+    if (fd < 0) return false;
+    bool ok = write_all(fd, bytes);
+    return close(fd) == 0 && ok;
+}
+
+bool os_write_file(OsStr path, Bytes bytes) { return write_with(path, bytes, O_TRUNC); }
+bool os_append_file(OsStr path, Bytes bytes) { return write_with(path, bytes, O_APPEND); }
+bool os_replace_file(OsStr from, OsStr to) { return rename(from.ptr, to.ptr) == 0; }
+void os_delete_file(OsStr path) { unlink(path.ptr); }
+void os_make_dir(OsStr path) { mkdir(path.ptr, 0755); }
+OsStr os_null_device(Arena* arena) { return os_from_cstr(arena, "/dev/null"); }
+
+// (localtime_r and gmtime_r read the time zone files, which allocates.)
+OsTime os_local_time() { return os_time_from_epoch(static_cast<u64>(time(nullptr))); }
+
+RunResult os_run(Arena* arena, OsStr program, Bytes args, const RunOptions& options) {
+    RunResult result = {};
+    result.exit_code = -1;
+    char** argv = split_nul_separated(arena, args, program.ptr);
+    // fork and exec rather than posix_spawn, whose file actions allocate.
+    heap_allow_begin("fork: the runtime may allocate in the child before exec");
+    pid_t pid = fork();
+    if (pid != 0) heap_allow_end();  // the parent; the child keeps it until exec or _exit
+    if (pid < 0) {
+        result.os_error = static_cast<u32>(errno);
+        return result;
+    }
+    if (pid == 0) {
+        setpgid(0, 0);  // a group of its own, so that a timeout stops what it started too
+        int out = -1;
+        if (options.stdout_path.len) {
+            out = open(options.stdout_path.ptr, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+            if (out < 0) _exit(127);
+            dup2(out, 1);
+        }
+        if (options.stderr_path.len) {
+            bool same = options.stdout_path.len && strcmp(options.stdout_path.ptr, options.stderr_path.ptr) == 0;
+            int err = same ? out : open(options.stderr_path.ptr, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+            if (err < 0) _exit(127);
+            dup2(err, 2);
+        }
+        execv(program.ptr, argv);
+        _exit(127);
+    }
+    result.spawned = true;
+    u64 deadline = options.timeout_ms ? os_now_ns() + static_cast<u64>(options.timeout_ms) * 1000000ull : 0;
+    int status = 0;
+    for (;;) {
+        pid_t done = waitpid(pid, &status, deadline ? WNOHANG : 0);
+        if (done == pid) break;
+        if (done < 0 && errno != EINTR) return result;
+        if (deadline && os_now_ns() >= deadline) {
+            kill(-pid, SIGKILL);
+            kill(pid, SIGKILL);
+            while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
+            result.timed_out = true;
+            return result;
+        }
+        if (deadline) os_sleep_ms(5);
+    }
+    result.exit_code = exit_code_from_status(status);
+    return result;
+}
+
 // ---------------------------------------------------------------- server side
 
 Claim os_endpoint_open(Endpoint* endpoint, OsStr name) {

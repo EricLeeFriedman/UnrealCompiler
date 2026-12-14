@@ -1,0 +1,15 @@
+// GameplayCameras' CameraAssetAssembleUtils.h: "if constexpr (IsSupportedBlendableParameterType<ValueType>())"
+// in a member function template of a class template, where the static member function template's
+// explicit specializations are written in the class after the use: the specialization for the
+// type deduced, not the primary. (Called directly in a plain member function too.)
+template <typename Derived> struct Base {
+    template <typename V> int set(V) { if constexpr (Supported<V>()) return 1; else return 2; }
+    template <typename V> int value(V) { return Supported<V>() ? 3 : 4; }
+    int other() { return Supported<double>() ? 10 : 20; }
+private:
+    template <typename V> static constexpr bool Supported() { return false; }
+    template <> constexpr bool Supported<double>() { return true; }
+    template <> constexpr bool Supported<float>() { return true; }
+};
+struct D : Base<D> {};
+int run() { D d; return d.set(1.0) * 1000 + d.set(1) * 100 + d.value(1.0f) * 10 + (d.other() == 10 ? 1 : 0); }

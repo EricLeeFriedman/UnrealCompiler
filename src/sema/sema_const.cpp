@@ -458,6 +458,13 @@ Value convert_to(const Sema* s, Value v, QualType t, bool* ok) {
         *ok = true;
         v.type = type_of(s, t).canonical;
         return v;
+    } else if (c.kind == TypeKind::Pointer && v.object == 0 && v.bits == 0 && v.width != 0 && !is_floating(s, v) &&
+               (v.type == 0 || (!is_unresolved(s, v.type) && canonical_type(s, v.type).kind == TypeKind::Builtin && builtin_is_integer(canonical_type(s, v.type).builtin)))) {
+        // A null pointer constant, "SRWLOCK Mutex = { 0 };" (valid code gives a pointer no other
+        // integer): null.
+        *ok = true;
+        v.type = type_of(s, t).canonical;
+        return v;
     } else {
         *ok = false;
         return v;
@@ -3089,6 +3096,32 @@ bool init_fields(Eval* e, QualType record, u32 body, u32 depth) {
             bool zeros = init == 0 || ((in.kind == NodeKind::InitList || in.kind == NodeKind::ParenInit || in.kind == NodeKind::MemInit) && in.first == 0);
             if (zeros && (inner == TypeKind::Builtin || inner == TypeKind::Enum || inner == TypeKind::Pointer)) continue;
             const Type at_type = canonical_type(s, type);
+            if (zeros && at_type.kind == TypeKind::Array && inner == TypeKind::Record) {
+                // An array of objects given nothing or "()": each made as one is by "{}" (its
+                // default constructor, or zeros), the same for each, "Bytes InlineData[64];" of
+                // a TInlineAllocator.
+                Eval in_class = *e;
+                in_class.env = Env{leaf_insts[i], field};
+                in_class.frame = nullptr;
+                Value one = {};
+                if (!local_object(&in_class, canonical(s, element) & ~kQualMask, 0, &one, depth + 1) || !is_record_value(s, one)) {
+                    return fail(e, in_class.why == Why::None ? Why::Call : in_class.why);
+                }
+                u32 each = slot_count(s, element, 0);
+                u32 whole_count = slot_count(s, type, 0);
+                u32 at = 0;
+                QualType slot_type = 0;
+                u64 have = 0;
+                u64 have_from = 0;
+                const Value* from = block_slots(e, one.object, &have_from);
+                Value* to = block_slots(e, e->this_value.object, &have);
+                if (each == 0 || whole_count % each != 0 || !field_slot(s, record, field, &at, &slot_type, 0) || from == nullptr || to == nullptr ||
+                    one.bits + each > have_from || e->this_value.bits + at + whole_count > have) {
+                    return fail(e, Why::Call);
+                }
+                for (u32 k = 0; k < whole_count; ++k) to[e->this_value.bits + at + k] = from[one.bits + k % each];
+                continue;
+            }
             if (at_type.kind == TypeKind::Array && in.kind == NodeKind::InitList && (inner == TypeKind::Builtin || inner == TypeKind::Enum || inner == TypeKind::Pointer)) {
                 // "V{a, b}" or "V{{a}, {b}}" of an array of numbers or pointers: an element from
                 // each, the rest zeros.
@@ -4183,6 +4216,34 @@ static bool is_constant_evaluated_call(const Sema* s, const Node& callee) {
 
 bool string_of_text(Eval* e, Str text, Value* out);
 
+// "__builtin_strlen(p)", "__builtin_wcslen(p)", "__builtin_u8strlen(p)" (std::char_traits'
+// length() in MSVC's library, as it is constant evaluated): how many elements from p to the
+// zero that ends them, of a string the evaluator holds. 1 if it is worked out, -1 if not, 0 for
+// a call that is none of them.
+static int string_length_call(Eval* e, const Node& callee, u32 first_arg, Value* out, u32 depth) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    if (callee.kind != NodeKind::Name || callee.ref != 0 || (callee.extra != 0 && callee.extra != callee.tok)) return 0;
+    const PpToken& word = tok_at(s, callee.tok);
+    Str text = word.kind == Tok::Identifier ? ident_text(s, word.ident) : Str{};
+    if (!str_eq(text, str_lit("__builtin_strlen")) && !str_eq(text, str_lit("__builtin_wcslen")) && !str_eq(text, str_lit("__builtin_u8strlen"))) return 0;
+    if (first_arg == 0 || p->nodes.data[first_arg].next != 0) return -1;
+    Value at = {};
+    if (!eval(e, first_arg, &at, depth + 1) || at.object == 0) return -1;
+    u64 length = 0;
+    const Value* slots = block_slots(e, at.object, &length);
+    if (slots == nullptr) return -1;
+    for (u64 i = at.bits; i < length; ++i) {
+        if (slots[i].object != 0) return -1;
+        if (slots[i].bits == 0) {
+            *out = make_value(i - at.bits, 64, true);
+            out->type = type_builtin(s, Builtin::ULongLong);
+            return 1;
+        }
+    }
+    return -1;  // (no zero: past its end)
+}
+
 // "__builtin_huge_val()", "__builtin_inf()", "__builtin_nan("")" and their float forms
 // (std::numeric_limits<double>::infinity() and quiet_NaN() in MSVC's library): infinity and the
 // quiet NaN, as clang folds them. 1 if it is worked out, -1 if not, 0 for a call that is none of
@@ -4424,6 +4485,8 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
     if (!object_call) {
         int folded = floating_builtin_call(e, callee, first_arg, out);
         if (folded != 0) return folded > 0 || fail(e, Why::Constant);
+        int counted = string_length_call(e, callee, first_arg, out, depth);
+        if (counted != 0) return counted > 0 || fail(e, Why::Constant);
     }
     u32 captured = 0;
     if (QualType closure = !object_call ? callee_closure(e, callee, &captured) : 0; closure != 0) {
@@ -4740,6 +4803,14 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
             if (viable && ct.kind == TypeKind::Builtin && of_builtin(s, args[i], ct.builtin)) ++exact;
         }
         if (!viable) continue;
+        if (p->decls.data[fn].init != 0 && candidate_inst != 0 && p->decls.data[fn].parent != 0 &&
+            p->decls.data[p->decls.data[fn].parent].kind == DeclKind::FunctionTemplate) {
+            // An instance the program specializes itself, "template <> constexpr bool
+            // Supported<double>() { return true; }" in the class after the call (GameplayCameras'
+            // IsSupportedBlendableParameterType): that specialization's body, not the template's.
+            u32 special = definition_of(s, fn, candidate_inst);
+            if (special != 0 && special != fn && p->decls.data[special].init != 0) fn = special;
+        }
         if (p->decls.data[fn].init == 0) {
             // Declared here and defined after, "template <class... A> template <EFlags F>
             // constexpr int32 TInfo<A...>::First() {...}" for a static member's initializer an
@@ -7289,7 +7360,9 @@ bool constant_variable_image(Sema* s, u32 decl, u32 inst, QualType type, u8* out
     if (kind != TypeKind::Record && kind != TypeKind::Vector && !array) return false;
     Temp temp = temp_begin(&s->scratch);
     Cells own = {};
-    own.cap = 1024;
+    // (Room for a slot for each of its bytes, and for what making it takes besides: a TArray
+    // with TInlineAllocator<64> of FGuid holds 1024 bytes in place.)
+    own.cap = static_cast<u32>(1024 + (size < (1u << 20) ? 2 * size : (2u << 20)));
     own.data = push_array<Value>(&s->scratch, own.cap);
     Eval e = {s, Env{inst, decl}, Why::None, nullptr, 0, &own};
     Value v = {};

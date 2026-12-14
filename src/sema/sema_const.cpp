@@ -1595,8 +1595,16 @@ u32 persist_block(Sema* s, QualType type, const Value* slots, u32 length) {
         if (slots[i].object != 0 && !(slots[i].object & kValuePersist)) return 0;
     }
     Array<Value>& cells = s->const_cells;
-    for (u32 at = 0; at < cells.count; at += static_cast<u32>(cells.data[at].bits) + 1) {
-        if (cells.data[at].bits != length || cells.data[at].type != type || cells.data[at].width == kHeadVariable) continue;
+    // (Found by a hash of what is compared: no two of these blocks are the same.)
+    u64 key = hash_u64((u64{type} << 32) | length);
+    for (u32 i = 0; i < length; ++i) {
+        key = hash_u64(key ^ slots[i].bits) ^ hash_u64((u64{slots[i].object} << 32 | u64{slots[i].type}) ^ (u64{slots[i].width} << 56));
+    }
+    if (key == ~0ull) key = 0;
+    u32* head_of = s->const_blocks.find(key);
+    for (u32 b = head_of != nullptr ? *head_of : 0; b != 0; b = s->const_block_list.data[b - 1].next) {
+        u32 at = s->const_block_list.data[b - 1].at;
+        if (cells.data[at].bits != length || cells.data[at].type != type) continue;
         bool same = true;
         for (u32 i = 0; i < length && same; ++i) {
             const Value& a = cells.data[at + 1 + i];
@@ -1609,6 +1617,11 @@ u32 persist_block(Sema* s, QualType type, const Value* slots, u32 length) {
     head.type = type;
     cells.push(head);
     for (u32 i = 0; i < length; ++i) cells.push(slots[i]);
+    ConstBlock block = {};
+    block.at = base;
+    block.next = head_of != nullptr ? *head_of : 0;
+    s->const_block_list.push(block);
+    s->const_blocks.put(key, s->const_block_list.count);
     return (base + 1) | kValuePersist;
 }
 
@@ -1620,9 +1633,9 @@ u32 persist_variable_block(Sema* s, u32 decl, QualType type, const Value* slots,
         if (slots[i].object != 0 && !(slots[i].object & kValuePersist)) return 0;
     }
     Array<Value>& cells = s->const_cells;
-    for (u32 at = 0; at < cells.count; at += static_cast<u32>(cells.data[at].bits) + 1) {
-        if (cells.data[at].width == kHeadVariable && cells.data[at].object == decl) return (at + 1) | kValuePersist;
-    }
+    bool added = false;
+    u32* known = s->const_variable_blocks.find_or_add(decl, cells.count + 1, &added);
+    if (!added) return *known | kValuePersist;
     u32 base = cells.count;
     Value head = make_value(length, kHeadVariable, true);
     head.type = type;

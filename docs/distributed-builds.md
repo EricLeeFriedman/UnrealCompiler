@@ -105,8 +105,9 @@ does from C++. No UBA code is compiled into `ucc-build` (`src/exec/uba.h`).
   coordinator for C++ hosts, and tells it every two seconds how many cores the waiting remote
   work could use (at most `--uba-remote`). It reads the Horde server, pool and auth from the
   engine's ini files and `BuildConfiguration.xml` files, as UBT does; it does not see a
-  project's own ini or UBT's command line. The engine does not ship the DLL prebuilt: build it
-  once with `Engine\Build\BatchFiles\Build.bat UbaCoordinatorHorde Win64 Development`.
+  project's own ini or UBT's command line. The engine does not ship the DLL prebuilt; `install-ucc.ps1` builds it
+  when it is missing (`Engine\Build\BatchFiles\Build.bat UbaCoordinatorHorde Win64 Development`;
+  `-SkipHordeCoordinator` leaves it out).
   `--uba-agents host[:port],...` connects to machines running `UbaAgent.exe -listen` instead,
   without Horde.
 - **At the end** `ucc-build` prints UBA's own summary (not with `--quiet`) and a line with the

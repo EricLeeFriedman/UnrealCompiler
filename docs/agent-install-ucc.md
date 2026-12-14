@@ -69,7 +69,11 @@ powershell -ExecutionPolicy Bypass -File $PKGDIR\Engine\install-ucc.ps1 -Engine 
 Check that:
 
 - The first command prints `install_ucc: installed into <ROOT>`, then "Rebuilding UnrealBuildTool"
-  with no error after it.
+  with no error after it. On an engine without `UbaCoordinatorHorde.dll` it then prints "Building
+  UbaCoordinatorHorde" and builds it (a few minutes); that lets `ucc-build` use Horde agents
+  ([distributed-builds.md](distributed-builds.md)). If that build fails, the installer warns and
+  carries on: report the warning, but the install is still good.
+- The second prints a `Horde coordinator:` line with the DLL's path.
 - The second ends with `install_ucc: <ROOT>: applied` and exits with 0.
 
 If the installer says an edit's anchor was not found, the engine's UBT differs from the one it

@@ -136,6 +136,25 @@ Str temp_dir(Arena* arena) {
     return narrow(arena, buffer, n);
 }
 
+void* library_load(Arena* scratch, Str path) {
+    Temp temp = temp_begin(scratch);
+    HMODULE module = LoadLibraryExW(wide(scratch, path).ptr, nullptr, LOAD_WITH_ALTERED_SEARCH_PATH);
+    temp_end(temp);
+    return module;
+}
+
+void* library_symbol(void* library, const char* name) {
+    return reinterpret_cast<void*>(GetProcAddress(static_cast<HMODULE>(library), name));
+}
+
+Str program_data_dir(Arena* arena) {
+    wchar_t buffer[MAX_PATH + 1];
+    DWORD n = GetEnvironmentVariableW(L"ProgramData", buffer, MAX_PATH + 1);
+    if (n == 0 || n > MAX_PATH) return {};
+    while (n > 0 && (buffer[n - 1] == L'\\' || buffer[n - 1] == L'/')) --n;
+    return narrow(arena, buffer, n);
+}
+
 Slice<Str> program_args(Arena* arena, int argc, char** argv) {
     (void)argv;
     const wchar_t* line = GetCommandLineW();

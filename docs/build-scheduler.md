@@ -146,6 +146,11 @@ that depends on it is skipped while unrelated work carries on (or stops, with
 `--stop-on-error`). Child processes run at below-normal priority in a job that ends them if
 `ucc-build` dies.
 
+With `--uba`, remote slots sit beside the job slots: each sends the most urgent ready action that
+UBT lets run remotely to an Unreal Build Accelerator agent when one asks for work, while the job
+slots keep taking the most urgent action of all
+([distributed-builds.md](distributed-builds.md#ucc-build-as-a-uba-host)).
+
 A cut of the real build, the Core PCH and 48 Core translation units, runs through it in 16.7 s
 on 14 job slots the first time and 10.4 s once the files are in the disk cache.
 
@@ -453,14 +458,16 @@ output path, so it names the same action in every later export.
 - UBT writes the action file in place of running the build, so steps it does after the actions
   (such as its deploy step) do not happen. Run UBT once more afterwards for those; it finds
   everything up to date.
-- Nothing is distributed. A build that UBA would distribute through Horde uses UBT's UBA executor
-  instead ([distributed-builds.md](distributed-builds.md)). Groups are shaped so they can be sent to
-  Horde agents later.
+- Distribution goes through Unreal Build Accelerator: with `--uba`, compiles no local slot has
+  taken run on Horde agents or named UBA agents, one action per process
+  ([distributed-builds.md](distributed-builds.md#ucc-build-as-a-uba-host)). Groups are shaped so
+  one could be sent to an agent as a whole later.
 
 ## Code
 
 `src/exec/`: `json` (a pull reader that walks the file without building a tree), `graph`
 (loading, linking and analysis), `history` (times between builds), `run` (the scheduler),
-`sys_*` (processes, files, locks), `report` and `main`. Tests are in `tests/exec/`: unit tests with a stand-in for process
-spawning, and an end-to-end test that drives `ucc-build` with small scripts as the tools and a
+`sys_*` (processes, files, locks), `uba` (the Unreal Build Accelerator host), `report` and
+`main`. Tests are in `tests/exec/`: unit tests with stand-ins for process spawning and for
+`UbaHost.dll`, and an end-to-end test that drives `ucc-build` with small scripts as the tools and a
 fake UBT.

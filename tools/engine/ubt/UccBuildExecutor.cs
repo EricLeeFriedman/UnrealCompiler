@@ -14,12 +14,15 @@
 // and why.
 //
 // When the build would be distributed through Horde (UBA remote execution: a Horde server is
-// configured and enabled, and nothing turns UBA or its remote agents off), it steps aside, and
-// UBT's own UBA executor runs the build, Compiler=Ucc compiles included, on this machine and on
-// Horde agents. ucc-build compiles on this machine only (docs/distributed-builds.md).
+// configured and enabled, and nothing turns UBA or its remote agents off), ucc-build runs as an
+// Unreal Build Accelerator host (--uba --uba-horde): it schedules the build as always, and Horde
+// agents take compiles this machine has no slot for. That needs UbaCoordinatorHorde.dll beside
+// the engine's UbaHost.dll; without it, the executor steps aside and UBT's own UBA executor runs
+// the build, Compiler=Ucc compiles included (docs/distributed-builds.md).
 //
 // Environment: UCC_BUILD_DISABLE=1 turns it off for a build, UCC_BUILD_ARGS adds options to
-// ucc-build's command line, UCC_BUILD_LOCAL=1 keeps it even when Horde would distribute the build.
+// ucc-build's command line, UCC_BUILD_LOCAL=1 builds on this machine only even when Horde would
+// distribute the build.
 
 using System;
 using System.Collections.Generic;
@@ -67,10 +70,17 @@ namespace UnrealBuildTool
 				return null;
 			}
 			string? horde = Environment.GetEnvironmentVariable("UCC_BUILD_LOCAL") == "1" ? null : HordeDistribution(targetDescriptors, logger);
+			string distribution = "";
 			if (horde != null)
 			{
-				Report(logger, $"UnrealCompiler executor: not used, Unreal Build Accelerator distributes this build through Horde ({horde}); set UCC_BUILD_LOCAL=1 to use ucc-build instead");
-				return null;
+				DirectoryReference uba = DirectoryReference.Combine(Unreal.EngineDirectory, "Binaries", "Win64", "UnrealBuildAccelerator", "x64");
+				FileReference coordinator = FileReference.Combine(uba, "UbaCoordinatorHorde.dll");
+				if (!FileReference.Exists(FileReference.Combine(uba, "UbaHost.dll")) || !FileReference.Exists(coordinator))
+				{
+					Report(logger, $"UnrealCompiler executor: not used, Unreal Build Accelerator distributes this build through Horde ({horde}) and ucc-build needs {coordinator} to do it (Engine\\Build\\BatchFiles\\Build.bat UbaCoordinatorHorde Win64 Development); set UCC_BUILD_LOCAL=1 to use ucc-build on this machine only");
+					return null;
+				}
+				distribution = $"--uba \"{uba}\" --uba-horde";
 			}
 			DirectoryReference? project = targetDescriptors.Select(t => t.ProjectFile?.Directory).FirstOrDefault(d => d != null);
 			DirectoryReference? package = UccPackage.Find(project, out string why);
@@ -80,8 +90,10 @@ namespace UnrealBuildTool
 				return null;
 			}
 			DirectoryReference workDirectory = DirectoryReference.Combine(project ?? Unreal.EngineDirectory, "Intermediate", "UccBuild");
-			Report(logger, $"UnrealCompiler executor: using {package} ({why})");
-			return new UccBuildExecutor(package, workDirectory, Environment.GetEnvironmentVariable("UCC_BUILD_ARGS") ?? "", logger);
+			string through = horde != null ? $", with Horde agents from {horde} through Unreal Build Accelerator" : "";
+			Report(logger, $"UnrealCompiler executor: using {package} ({why}){through}");
+			string extra = $"{distribution} {Environment.GetEnvironmentVariable("UCC_BUILD_ARGS") ?? ""}".Trim();
+			return new UccBuildExecutor(package, workDirectory, extra, logger);
 		}
 
 		/// <summary>

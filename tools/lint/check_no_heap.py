@@ -79,6 +79,7 @@ BANNED_PATTERNS = [
 NEW_EXPRESSION = re.compile(r"\bnew\b")
 PLACEMENT_NEW = re.compile(r"\bnew\s*\(")
 INCLUDE = re.compile(r'^\s*#\s*include\s*[<"]([^>"]+)[>"]')
+CHAR_PREFIX = re.compile(r"(?:^|[^\w])(?:u8|[LuU])$")
 SUPPRESSION = re.compile(r"//\s*heap-ok:\s*\S")
 
 
@@ -126,14 +127,16 @@ def strip_comments_and_literals(text):
             while j < n and text[j] != '"' and text[j] != "\n":
                 j += 2 if text[j] == "\\" else 1
             out.append('""')
-            i = min(j + 1, n)
+            i = j + 1 if j < n and text[j] == '"' else j  # an unclosed literal keeps its line break
             continue
-        if c == "'" and not (i > 0 and text[i - 1].isalnum()):  # skip digit separators 1'000
+        # A quote after a letter or digit is a digit separator (1'000), unless the letters are a
+        # character literal's encoding prefix (L'x', u'x', U'x', u8'x').
+        if c == "'" and not (i > 0 and text[i - 1].isalnum() and not CHAR_PREFIX.search(text, max(0, i - 4), i)):
             j = i + 1
             while j < n and text[j] != "'" and text[j] != "\n":
                 j += 2 if text[j] == "\\" else 1
             out.append("' '")
-            i = min(j + 1, n)
+            i = j + 1 if j < n and text[j] == "'" else j
             continue
         out.append(c)
         i += 1
@@ -235,6 +238,7 @@ SELF_TEST_GOOD = [
     "std::atomic<u64> counter; std::memcpy(a, b, n); std::is_trivially_copyable_v<T>",
     "auto s = R\"(new delete malloc( )\";",
     "delete_node(tree); undelete(x);",
+    "if (c == L'\\\\' || c == L'/') n = u8'\\''; // L'\\\\' once ate the rest of the line, and its line break",
 ]
 
 

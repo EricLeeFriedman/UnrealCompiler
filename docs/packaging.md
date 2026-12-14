@@ -135,7 +135,7 @@ package's format does not change.
 | `UCC_FRONTEND=0` | the same toolchain, every compile by LLVM's clang-cl (for comparisons) |
 | `UCC_BUILD_DISABLE=1` | UBT's own executor for that build, not `ucc-build` |
 | `UCC_BUILD_ARGS=...` | more `ucc-build` options, e.g. `--jobs 20` |
-| `UCC_BUILD_LOCAL=1` | `ucc-build` even when UBA would distribute the build through Horde ([distributed-builds.md](distributed-builds.md)) |
+| `UCC_BUILD_LOCAL=1` | `ucc-build` on this machine only, even when UBA would distribute the build through Horde ([distributed-builds.md](distributed-builds.md)) |
 | `install-ucc.ps1 -Uninstall` | the engine as it was |
 
 Changing `Compiler` changes every compile's command line, so UBT rebuilds everything once.

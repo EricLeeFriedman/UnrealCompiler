@@ -326,6 +326,25 @@ class EndToEnd(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("ucc-build: 0 actions", result.stdout)
 
+    def test_uba_unavailable_builds_here(self):
+        # Without UbaHost.dll in the --uba folder, the build runs on this machine as usual.
+        b = Build(self.root)
+        b.add(["write", self.root / "a.txt", "A"], status="a")
+        result = ucc_build("run", b.write(), "--uba", self.root / "no uba here", "--uba-agents", "helper")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual((self.root / "a.txt").read_text(), "A")
+        self.assertIn("cannot load", result.stderr)
+        self.assertIn("building on this machine only", result.stderr)
+        self.assertNotIn("Unreal Build Accelerator:", result.stdout)
+
+    def test_uba_options_need_uba(self):
+        b = Build(self.root)
+        for option in (["--uba-horde"], ["--uba-agents", "helper"], ["--uba-remote", "8"], ["--uba-port", "1"],
+                       ["--uba-root", self.root]):
+            self.assertEqual(ucc_build("run", b.write(), *option).returncode, 2, option)
+        self.assertEqual(ucc_build("run", b.write(), "--uba", self.root, "--uba-port", "70000").returncode, 2)
+        self.assertEqual(ucc_build("run", b.write(), "--uba", self.root, "--uba-remote", "0").returncode, 2)
+
     def test_bad_input(self):
         self.assertEqual(ucc_build().returncode, 2)
         self.assertEqual(ucc_build("frobnicate", "x").returncode, 2)

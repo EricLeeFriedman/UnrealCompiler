@@ -43,6 +43,8 @@ constexpr u8 kActionShowStatus = 2;            // UBT: bShouldOutputStatusDescri
 constexpr u8 kActionShowLog = 4;               // UBT: bShouldOutputLog
 constexpr u8 kActionReadsIr = 8;   // a prerequisite writes LLVM IR (.ll or .bc) that this action compiles
 constexpr u8 kActionTimed = 16;    // cost_ms comes from an earlier run (history_apply), not an estimate
+constexpr u8 kActionRemote = 32;   // UBT: bCanExecuteRemotely (another machine may run it)
+constexpr u8 kActionInUba = 64;    // UBT: bCanExecuteInUBA (Unreal Build Accelerator may detour it)
 
 // What compiling LLVM IR at -O2 costs before its size is known: about the median of the editor's
 // unity modules (docs/full-build.md, "Order without history"). Once the IR exists, its size says:

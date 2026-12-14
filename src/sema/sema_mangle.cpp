@@ -2691,15 +2691,15 @@ bool sema_mangle_thunk(Sema* s, u32 fn, u32 inst, u32 sig, u32 sig_inst, Str acc
     return ok;
 }
 
-Str sema_dump_mangled(Sema* s, Arena* arena) {
+Str sema_print_mangled(Sema* s, Arena* arena) {
     const Parser* p = s->p;
     u64 start = arena->pos;
     // Every record laid out first, for the specializations that instantiates: their members
     // are named below. What it writes is dropped.
     // Every body typed too, which finds the function templates' specializations that calls
     // resolved to and the classes only a body names.
-    sema_dump_layouts(s, arena);
-    sema_dump_expression_types(s, arena);
+    sema_print_layouts(s, arena);
+    sema_print_expression_types(s, arena);
     arena->pos = start;
     for (u32 decl = 1; decl < p->decls.count; ++decl) {
         const Decl& d = p->decls.data[decl];

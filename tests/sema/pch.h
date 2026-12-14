@@ -9,7 +9,7 @@
 // same arenas in the same order has them at the same addresses, so every pointer in the image
 // is right as it is. The image is mapped there rather than read, so a compile reads only the
 // pages it touches. Pointers into the program itself (string literals) are right too where the
-// program is loaded at its preferred address, which sema_dump is linked to be
+// program is loaded at its preferred address, which ucc-frontend is linked to be
 // (/DYNAMICBASE:NO); the image says where, and is not used elsewhere.
 //
 // Building one is a compile of its own: the harness counts it, as it counts clang-cl's and

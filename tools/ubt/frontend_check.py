@@ -6,7 +6,7 @@ The drop-in is our shim installed as clang-cl.exe with `frontend = 1` (install-t
 (src/server/cc_compile.h). full_build.py makes the same objects by planning the build itself. For
 each compile of UBT's action file this runs both:
 
-  full_build  compile_suite.write_job, sema_dump --ir --no-debug-info, then clang with full_build's
+  full_build  compile_suite.write_job, ucc-frontend --ir --no-debug-info, then clang with full_build's
               BACKEND_FLAGS, as full_build.py plans them
   drop-in     the toolchain's clang-cl.exe on the action's own arguments, with /Fo and
               /clang:-MF moved into --work, as UBT would run it
@@ -25,7 +25,7 @@ With --include-others, the compiles full_build.py leaves to clang-cl (PCHs, C fi
 through the drop-in too and must go to clang-cl (`both-clang-cl`).
 
     python tools\ubt\frontend_check.py --actions bench-results\compile-suite\actions.json ^
-        --toolchain ucc-toolchain --sema-dump build\default\tests\sema\Release\sema_dump.exe --sample 50
+        --toolchain ucc-toolchain --ucc-frontend build\default\tests\sema\Release\ucc-frontend.exe --sample 50
 
 The drop-in's dependency file (/clang:-MF) must exist and name the source; that is checked too.
 """
@@ -84,7 +84,7 @@ def classify(full_build_object: bool, drop_in_object: bool, same: bool) -> str:
     return "both-clang-cl"
 
 
-def run_full_build(a: Dict[str, Any], name: str, work: Path, sema_dump: str, clang: str, clang_cl: str, predefines: Dict) -> Dict[str, Any]:
+def run_full_build(a: Dict[str, Any], name: str, work: Path, ucc_frontend: str, clang: str, clang_cl: str, predefines: Dict) -> Dict[str, Any]:
     """full_build.py's two actions for one compile. The object, or why there is none."""
     jobs = work / "jobs"
     jobs.mkdir(parents=True, exist_ok=True)
@@ -97,10 +97,10 @@ def run_full_build(a: Dict[str, Any], name: str, work: Path, sema_dump: str, cla
     out.parent.mkdir(parents=True, exist_ok=True)
     listing = jobs / f"{name}.txt"
     listing.write_text(f"{job}\t{out}\n", encoding="utf-8", newline="\n")
-    r = subprocess.run([sema_dump, "--jobs", str(listing), "--ir", "--no-debug-info"], capture_output=True, text=True, errors="replace")
+    r = subprocess.run([ucc_frontend, "--jobs", str(listing), "--ir", "--no-debug-info"], capture_output=True, text=True, errors="replace")
     ll = Path(f"{out}.ll")
     if r.returncode != 0 or not ll.exists():
-        return {"object": None, "why": f"sema_dump exit code {r.returncode}"}
+        return {"object": None, "why": f"ucc-frontend exit code {r.returncode}"}
     if any(line.startswith("; not generated") for line in ll.read_text(encoding="utf-8", errors="replace").splitlines()):
         return {"object": None, "why": "incomplete module"}
     # The object keeps the module file's name (its .file symbol), so the module gets the name the
@@ -139,12 +139,12 @@ def run_drop_in(a: Dict[str, Any], name: str, work: Path, shim: str) -> Dict[str
     return result
 
 
-def check(actions: List[Dict[str, Any]], work: Path, shim: str, sema_dump: str, clang: str, clang_cl: str) -> List[Dict[str, Any]]:
+def check(actions: List[Dict[str, Any]], work: Path, shim: str, ucc_frontend: str, clang: str, clang_cl: str) -> List[Dict[str, Any]]:
     predefines: Dict = {}
     rows = []
     for index, a in enumerate(actions):
         name = f"{index:04d}_{ntpath.basename(a['ProducedItems'][0]) if a.get('ProducedItems') else 'compile'}"
-        fb = run_full_build(a, name, work, sema_dump, clang, clang_cl, predefines)
+        fb = run_full_build(a, name, work, ucc_frontend, clang, clang_cl, predefines)
         di = run_drop_in(a, name, work, shim)
         same = bool(fb["object"] and di["object"]) and Path(fb["object"]).read_bytes() == Path(di["object"]).read_bytes()
         result = classify(fb["object"] is not None, di["object"] is not None, same)
@@ -165,7 +165,7 @@ def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--actions", required=True, help="UBT's actions (tools/sema/compile_suite.py export)")
     parser.add_argument("--toolchain", required=True, help="the folder install-toolchain.ps1 -Frontend made (bin\\clang-cl.exe)")
-    parser.add_argument("--sema-dump", required=True)
+    parser.add_argument("--ucc-frontend", "--sema-dump", required=True)
     parser.add_argument("--clang", default=None, help="the LLVM step; default: ucc.cfg's clang, else clang beside the real clang-cl")
     parser.add_argument("--clang-cl", default=None, help="lists the predefined macros; default: ucc.cfg's real_compiler")
     parser.add_argument("--work", default=str(REPO / "bench-results" / "frontend-check"))
@@ -195,7 +195,7 @@ def main(argv=None) -> int:
     work = Path(args.work).resolve()
     if work.exists():
         shutil.rmtree(work)
-    rows = check(picked, work, shim, str(Path(args.sema_dump).resolve()), clang, clang_cl)
+    rows = check(picked, work, shim, str(Path(args.ucc_frontend).resolve()), clang, clang_cl)
     counts: Dict[str, int] = {}
     for row in rows:
         counts[row["result"]] = counts.get(row["result"], 0) + 1

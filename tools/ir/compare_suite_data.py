@@ -270,7 +270,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--work", required=True, help="the compile suite's work directory, with jobs/")
     parser.add_argument("--windows-root", required=True, help="where the unpacked compile suite keeps its drives")
-    parser.add_argument("--build", required=True, help="the build directory, with tests/pp/pp_dump and tests/sema/sema_dump")
+    parser.add_argument("--build", required=True, help="the build directory, with tests/pp/ucc-preprocess and tests/sema/ucc-frontend")
     parser.add_argument("--clang", required=True, help="clang++ 20")
     parser.add_argument("--out", default="/tmp/compare_suite_data", help="where the files compared are written")
     parser.add_argument("--jobs", type=int, default=4)

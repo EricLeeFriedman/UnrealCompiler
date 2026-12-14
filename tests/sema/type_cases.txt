@@ -1,5 +1,5 @@
 Expression type unit-test cases. tools/sema/gen_type_cases.py gives each to clang-cl (C++20,
--ast-dump) and to sema_dump --types, requires that every expression our analysis types has the
+-ast-dump) and to ucc-frontend --types, requires that every expression our analysis types has the
 type and value category clang gave it, and writes tests/sema/sema_type_cases.inc with our lines;
 test_sema.cpp then requires the same lines from our analysis.
 

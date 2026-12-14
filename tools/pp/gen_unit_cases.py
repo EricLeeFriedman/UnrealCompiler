@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 r"""Writes tests/pp/pp_cases.inc from tests/pp/cases.txt: each case with the tokens clang gives.
 
-    python tools/pp/gen_unit_cases.py --pp-dump build/tests/pp/Release/pp_dump.exe
+    python tools/pp/gen_unit_cases.py --ucc-preprocess build/tests/pp/Release/ucc-preprocess.exe
 
 Every case is written to a scratch folder and preprocessed by clang-cl (-E -EP, C++20, include
 directory inc, system include directory sys). clang's output is lexed back into tokens, and the
@@ -70,13 +70,13 @@ def c_string(text):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--pp-dump", required=True)
+    parser.add_argument("--ucc-preprocess", "--pp-dump", required=True)
     parser.add_argument("--clang", default=r"C:\Program Files\LLVM\bin\clang-cl.exe")
     parser.add_argument("--cases", default=os.path.join(HERE, "..", "..", "tests", "pp", "cases.txt"))
     parser.add_argument("--out", default=os.path.join(HERE, "..", "..", "tests", "pp", "pp_cases.inc"))
     args = parser.parse_args()
 
-    args.pp_dump = os.path.abspath(args.pp_dump)
+    args.ucc_preprocess = os.path.abspath(args.ucc_preprocess)
     cases = parse_cases(open(args.cases, encoding="utf-8").read())
     env = dict(os.environ, SOURCE_DATE_EPOCH=SOURCE_DATE_EPOCH)
     work = tempfile.mkdtemp(prefix="uc_pp_cases_")
@@ -98,7 +98,7 @@ def main():
                 sys.exit(f"case {case['name']}: clang failed:\n{result.stderr.decode(errors='replace')}")
             text_path, tok_path = os.path.join(folder, "out.i"), os.path.join(folder, "out.tok")
             open(text_path, "wb").write(result.stdout)
-            subprocess.run([args.pp_dump, "--lex", text_path, tok_path], check=True)
+            subprocess.run([args.ucc_preprocess, "--lex", text_path, tok_path], check=True)
             case["expected"] = " ".join(open(tok_path, encoding="utf-8").read().split("\n")).strip()
     finally:
         shutil.rmtree(work, ignore_errors=True)

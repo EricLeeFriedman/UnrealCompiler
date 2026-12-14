@@ -367,7 +367,7 @@ UC_ASSERT_PLAIN_DATA(SemaStats);
 struct SemaOptions {
     u32 default_pack;  // /Zp: the maximum field alignment when no #pragma pack says otherwise, 0 for none
     Arena* trace;      // if set, each record that cannot be laid out adds a line here saying what stopped it
-    // How sema_dump_layouts prints a specialization's value argument that equals its parameter's
+    // How sema_print_layouts prints a specialization's value argument that equals its parameter's
     // default: clang prints it or not depending on which mention of the specialization it saw
     // first. 0: printed if it was written at the mention this analysis saw first, which is
     // clang's rule but not always clang's order. 1: printed between "`[" and "]`", for a
@@ -652,7 +652,7 @@ u32 sema_print_type_to(Sema* s, QualType t, char* out, u32 cap);
 // Writes the layout of every record that would be laid out, as clang's
 // -fdump-record-layouts-complete does, and for each one that is not, a line
 // "*** Not laid out <reason> <name>". The records of template specializations follow the others.
-Str sema_dump_layouts(Sema* s, Arena* arena);
+Str sema_print_layouts(Sema* s, Arena* arena);
 
 // The table of virtual functions an object of class `class_decl` (in `inst`) has at its start,
 // the Microsoft way: the slots, in order, pushed on `out`. Nothing is pushed for a class with
@@ -691,7 +691,7 @@ bool sema_vtable_place(Sema* s, u32 fn, u32 inst, u64* offset, u32* index);
 // A line for each class that has one table of virtual functions: the table's mangled name
 // ("??_7S@@6B@"), then a tab and the mangled name of each slot's function ("_purecall" for a
 // pure one, "?" for one with no name yet). For checking against the tables in clang's IR.
-Str sema_dump_vtables(Sema* s, Arena* arena);
+Str sema_print_vtables(Sema* s, Arena* arena);
 // The name of a thunk for virtual function `fn` (in `inst`) in a slot of function `sig` (in
 // `sig_inst`): `fn`'s name with `access` ("Q", "W8", "$4...") in place of its access letter, and
 // `sig`'s type after it, as clang-cl names the thunk that moves a covariant result.
@@ -727,17 +727,17 @@ bool sema_mangle_static_local(Sema* s, u32 var, u32 fn, u32 inst, QualType type,
 // A line with sema_mangle's name for each function and variable of a namespace or a class that
 // it can name, of each class template's specialization that was instantiated, and of each
 // function template's specialization a call resolved to. For checking against clang's names.
-Str sema_dump_mangled(Sema* s, Arena* arena);
+Str sema_print_mangled(Sema* s, Arena* arena);
 
-// Writes parse_dump_bodies' line for each function body, with each expression's word followed
+// Writes parse_print_bodies' line for each function body, with each expression's word followed
 // by "@" and the expression's type (spaces as "~", "#L" after an lvalue's and "#X" after an
 // xvalue's), or, where the type is not known, by "@?" and a word for the innermost operand that
 // stopped it ("Call.FunctionTemplate"). For checking against clang's -ast-dump.
-Str sema_dump_expression_types(Sema* s, Arena* arena);
+Str sema_print_expression_types(Sema* s, Arena* arena);
 // The lines after the last function's are for the bodies of template instances that calls
 // resolved to, each "@inst <name> <the function's type>", a tab and the words.
 // Writes a line for each typedef outside templates: its name, a tab, the type it stands for.
-Str sema_dump_typedefs(Sema* s, Arena* arena);
+Str sema_print_typedefs(Sema* s, Arena* arena);
 const char* why_name(Why why);
 
 }  // namespace uc

@@ -87,7 +87,7 @@ def row_commands(args: argparse.Namespace, row: str, cfg: Dict[str, Any], v: "be
     return [
         # UBT writes its action graph and runs UHT, building nothing.
         ("export", ubt(cfg, v, proj, "ours", [f"-WriteOutdatedActions={actions}", f"-Log={work / 'ubt-export.log'}"], args.jobs)),
-        ("plan", [*full_build, "plan", "--actions", str(actions), "--sema-dump", args.sema_dump, "--clang", args.clang, "--clang-cl", args.clang_cl]),
+        ("plan", [*full_build, "plan", "--actions", str(actions), "--ucc-frontend", args.ucc_frontend, "--clang", args.clang, "--clang-cl", args.clang_cl]),
         ("build", build),
     ]
 
@@ -191,7 +191,7 @@ def state_report(args: argparse.Namespace, engine: Path) -> List[Tuple[bool, str
         realtime_off = bool(doc.get("rt"))
         lines.append((realtime_off or not missing, "Defender: " + ("real-time scanning off" if realtime_off else
                                                                 ("folders excluded" if not missing else f"not excluded: {', '.join(missing)}"))))
-    busy = powershell("(Get-Process UnrealBuildTool,clang-cl,clang,cl,link,lld-link,ucc-build,sema_dump -ErrorAction SilentlyContinue | Measure-Object).Count")
+    busy = powershell("(Get-Process UnrealBuildTool,clang-cl,clang,cl,link,lld-link,ucc-build,ucc-frontend -ErrorAction SilentlyContinue | Measure-Object).Count")
     lines.append((busy in ("0", None), f"other build processes running: {busy if busy is not None else 'unknown'}"))
     return lines
 
@@ -232,7 +232,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     r.add_argument("--quiet", action="store_true", help="logs only, no build output on screen")
     r.add_argument("--history", action="store_true",
                    help="ours: ucc-build schedules by the times of earlier runs (results/ucc-build-history.txt) and adds this run's")
-    r.add_argument("--sema-dump", default=str(REPO / "build" / "default" / "tests" / "sema" / "Release" / "sema_dump.exe"))
+    r.add_argument("--ucc-frontend", "--sema-dump", default=str(REPO / "build" / "default" / "tests" / "sema" / "Release" / "ucc-frontend.exe"))
     r.add_argument("--ucc-build", default=str(REPO / "build" / "default" / "src" / "exec" / "Release" / "ucc-build.exe"))
     r.add_argument("--clang", default=r"C:\Program Files\LLVM\bin\clang.exe")
     r.add_argument("--clang-cl", default=r"C:\Program Files\LLVM\bin\clang-cl.exe")

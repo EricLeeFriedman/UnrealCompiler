@@ -69,7 +69,7 @@ bool arena_init(Arena* arena, const ArenaDesc& desc);
 void arena_destroy(Arena* arena);
 
 // Placement, for an image of memory another process can read back at the same addresses (the
-// frontend's precompiled headers: see tests/sema/sema_dump.cpp). Between arena_place_begin and
+// frontend's precompiled headers: see tests/sema/ucc_frontend.cpp). Between arena_place_begin and
 // arena_place_end each arena_init reserves its range at the next fixed address from `address`,
 // in the order of the calls, and is listed; a process that makes the same calls in the same
 // order gets the same addresses. False from arena_place_end if a range was not free (those

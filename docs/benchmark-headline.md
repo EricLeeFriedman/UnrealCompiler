@@ -43,9 +43,9 @@ that folder and `<repo>` is this repository.
   cmake --preset default
   cmake --build build\default --config Release
   ```
-  That makes `build\default\tests\sema\Release\sema_dump.exe` (our frontend) and
+  That makes `build\default\tests\sema\Release\ucc-frontend.exe` (our frontend) and
   `build\default\src\exec\Release\ucc-build.exe` (our build scheduler), the paths `headline.py` uses by
-  default (`--sema-dump`, `--ucc-build` to change them).
+  default (`--ucc-frontend`, `--ucc-build` to change them).
 - **The drop-in toolchain**, for the drop-in row only:
   ```
   powershell -ExecutionPolicy Bypass -File tools\ubt\install-toolchain.ps1 -BuildDir build\default -Frontend
@@ -77,7 +77,7 @@ It checks what it can and prints `FIX` beside anything that is off:
    its actions without knowing their times. `state` reports whether a history file exists; it
    is only read with `run ours --history` (below).
 6. **Nothing else running**: no other build (UnrealBuildTool, clang-cl, cl, link, lld-link,
-   ucc-build, sema_dump processes), no editor, no updates or indexing. `state` counts the build
+   ucc-build, ucc-frontend processes), no editor, no updates or indexing. `state` counts the build
    processes; the rest is up to you.
 
 Not checked, but keep them the same across rows: the engine commit, the drive the engine is on,
@@ -124,7 +124,7 @@ UnrealBuildTool.exe <the clang-cl row's arguments> -WriteOutdatedActions=<work>\
 
 rem 2. Each C++ compile becomes our frontend plus the LLVM step; everything else stays UBT's.
 python tools\bench\full_build.py --work <work> plan --actions <work>\actions.json ^
-    --sema-dump build\default\tests\sema\Release\sema_dump.exe ^
+    --ucc-frontend build\default\tests\sema\Release\ucc-frontend.exe ^
     --clang "C:\Program Files\LLVM\bin\clang.exe" --clang-cl "C:\Program Files\LLVM\bin\clang-cl.exe"
 
 rem 3. ucc-build runs the plan: our frontends first, then what they could not compile goes to

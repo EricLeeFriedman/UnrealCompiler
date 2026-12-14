@@ -19,7 +19,7 @@ PAD = "linkonce_odr        "
 
 
 def module(functions: dict[str, int]) -> tuple[str, str]:
-    """A module as `sema_dump --ir --share-index` writes it, and its index: each function with
+    """A module as `ucc-frontend --ir --share-index` writes it, and its index: each function with
     `lines` lines of body."""
     text = "target triple = \"x86_64-pc-windows-msvc\"\n\n"
     index = "complete 1\n"

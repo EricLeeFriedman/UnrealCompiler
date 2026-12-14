@@ -3,12 +3,12 @@ r"""Compare our parser with clang's on the quick benchmark's compiles: same decl
 
 For every captured compile, clang parses the translation unit and lists every named
 declaration it made (`clang-cl -fsyntax-only -Xclang -ast-list`: one qualified name per line,
-in the order the declarations appear in its syntax tree), and our `parse_dump` tool writes the
+in the order the declarations appear in its syntax tree), and our `ucc-parse` tool writes the
 same list from our parser. The two must be equal line for line once clang's spelling of a few
 things is reduced to what both sides can give without types: template arguments and parameter
 types are dropped from qualifiers, and unnamed things lose their source positions.
 
-    python tools/parse/compare_with_clang.py --parse-dump build/tests/parse/Release/parse_dump.exe ^
+    python tools/parse/compare_with_clang.py --ucc-parse build/tests/parse/Release/ucc-parse.exe ^
         --quick-cache bench-results/quick-cache/ucc
 
 Getting a declaration list right needs most of what a parser does: every declaration found,
@@ -104,7 +104,7 @@ def normalize(line):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--parse-dump", required=True)
+    parser.add_argument("--ucc-parse", "--parse-dump", required=True)
     parser.add_argument("--clang", default=r"C:\Program Files\LLVM\bin\clang-cl.exe")
     parser.add_argument("--quick-cache", required=True)
     parser.add_argument("--work", default=os.path.join("bench-results", "parse-compare"))
@@ -115,7 +115,7 @@ def main():
     parser.add_argument("--reuse-clang", action="store_true", help="keep clang's lists from an earlier run")
     args = parser.parse_args()
 
-    parse_dump = os.path.abspath(args.parse_dump)
+    ucc_parse = os.path.abspath(args.ucc_parse)
     work = os.path.abspath(args.work)
     os.makedirs(work, exist_ok=True)
     capture = json.load(open(os.path.join(args.quick_cache, "capture.json"), encoding="utf-8"))
@@ -176,9 +176,9 @@ def main():
     list_path = os.path.join(work, "jobs.txt")
     with open(list_path, "w", encoding="utf-8", newline="\n") as f:
         f.writelines(f"{job['job_file']}\t{job['ours']}\n" for job in jobs)
-    code, out, err, ours_cpu = run_timed([parse_dump, "--jobs", list_path, "--kinds", "--passes", str(args.passes)], None, subprocess.PIPE)
+    code, out, err, ours_cpu = run_timed([ucc_parse, "--jobs", list_path, "--kinds", "--passes", str(args.passes)], None, subprocess.PIPE)
     if code not in (0, 1):
-        sys.exit(f"parse_dump failed ({code}): {err.decode(errors='replace')[-2000:]}")
+        sys.exit(f"ucc-parse failed ({code}): {err.decode(errors='replace')[-2000:]}")
     lines = out.decode(errors="replace").splitlines()
     problems = [line for line in lines if line.startswith("error ")]
     guesses = {"guessed_member_templates": 0, "guessed_templates": 0, "guessed_types": 0}

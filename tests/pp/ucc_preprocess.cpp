@@ -1,7 +1,7 @@
 // Test tool: preprocesses translation units and writes their tokens as text, one spelling per
 // line, for tools/pp/compare_with_clang.py to compare with clang's.
 //
-//   pp_dump --jobs <list> [--locations] [--passes <n>] [--windows-root <dir>]
+//   ucc-preprocess --jobs <list> [--locations] [--passes <n>] [--windows-root <dir>]
 //       <list> names one job per line: "<job file>\t<output file>". All jobs run in one
 //       session, so a header read by several is read once. Prints one line of timing and
 //       counts per job, then totals. With --passes, everything is preprocessed <n> times (the
@@ -9,9 +9,9 @@
 //       session costs.
 //
 //       --windows-root <dir>: off Windows, read the jobs' paths by Windows rules, with drive X:
-//       at <dir>/X (as sema_dump does).
+//       at <dir>/X (as ucc-frontend does).
 //
-//   pp_dump --lex <text file> <output file>
+//   ucc-preprocess --lex <text file> <output file>
 //       Lexes a file (clang's -E output) and writes its tokens the same way.
 //
 // A job file has one setting per line, a keyword and then the value:
@@ -53,13 +53,13 @@ static void write_line(FILE* out, Str spelling) {
 static int lex_text(const char* in_path, const char* out_path) {
     Arena arena = {};
     Arena token_arena = {};
-    if (!arena_init(&arena, {.reserve_size = gigabytes(8), .name = "pp_dump text"}) ||
-        !arena_init(&token_arena, {.reserve_size = gigabytes(16), .name = "pp_dump tokens"})) {
+    if (!arena_init(&arena, {.reserve_size = gigabytes(8), .name = "ucc-preprocess text"}) ||
+        !arena_init(&token_arena, {.reserve_size = gigabytes(16), .name = "ucc-preprocess tokens"})) {
         return 2;
     }
     Str text = {};
     if (!read_file(&arena, in_path, &text)) {
-        fprintf(stderr, "pp_dump: cannot read %s\n", in_path);
+        fprintf(stderr, "ucc-preprocess: cannot read %s\n", in_path);
         return 2;
     }
     Array<Token> tokens = {};
@@ -67,7 +67,7 @@ static int lex_text(const char* in_path, const char* out_path) {
     lex_file(&tokens, text);
     FILE* out = fopen(out_path, "wb");
     if (!out) {
-        fprintf(stderr, "pp_dump: cannot write %s\n", out_path);
+        fprintf(stderr, "ucc-preprocess: cannot write %s\n", out_path);
         return 2;
     }
     char* cleaned = push_array<char>(&arena, text.len + 1);
@@ -92,7 +92,7 @@ static const char* builtin_name(u32 builtin) {
 static void write_tokens(Pp* pp, Arena* arena, const char* path, bool locations) {
     FILE* out = fopen(path, "wb");
     if (!out) {
-        fprintf(stderr, "pp_dump: cannot write %s\n", path);
+        fprintf(stderr, "ucc-preprocess: cannot write %s\n", path);
         return;
     }
     static char buffer[1 << 20];
@@ -147,7 +147,7 @@ int main(int argc, char** argv) {
         }
     }
     if (!list_path) {
-        fprintf(stderr, "usage: pp_dump --jobs <list> [--locations] [--passes <n>] [--windows-root <dir>]  |  pp_dump --lex <in> <out>\n");
+        fprintf(stderr, "usage: ucc-preprocess --jobs <list> [--locations] [--passes <n>] [--windows-root <dir>]  |  ucc-preprocess --lex <in> <out>\n");
         return 2;
     }
 
@@ -155,19 +155,19 @@ int main(int argc, char** argv) {
     Arena job_arena = {};
     PpSession session = {};
     Pp pp = {};
-    if (!arena_init(&arena, {.reserve_size = gigabytes(4), .name = "pp_dump"}) ||
-        !arena_init(&job_arena, {.reserve_size = gigabytes(1), .name = "pp_dump jobs"}) || !pp_session_init(&session) ||
+    if (!arena_init(&arena, {.reserve_size = gigabytes(4), .name = "ucc-preprocess"}) ||
+        !arena_init(&job_arena, {.reserve_size = gigabytes(1), .name = "ucc-preprocess jobs"}) || !pp_session_init(&session) ||
         !pp_init(&pp, &session)) {
-        fprintf(stderr, "pp_dump: cannot reserve memory\n");
+        fprintf(stderr, "ucc-preprocess: cannot reserve memory\n");
         return 2;
     }
     if (windows_root != nullptr && !file_tree_set_windows_root(&session.tree, Str{windows_root, strlen(windows_root)})) {
-        fprintf(stderr, "pp_dump: --windows-root %s is too long\n", windows_root);
+        fprintf(stderr, "ucc-preprocess: --windows-root %s is too long\n", windows_root);
         return 2;
     }
     Str list = {};
     if (!read_file(&arena, list_path, &list)) {
-        fprintf(stderr, "pp_dump: cannot read %s\n", list_path);
+        fprintf(stderr, "ucc-preprocess: cannot read %s\n", list_path);
         return 2;
     }
     Array<Job> jobs = {};
@@ -181,7 +181,7 @@ int main(int argc, char** argv) {
         job.job_path = push_str(&arena, Str{line.data, tab});
         job.out_path = push_str(&arena, Str{line.data + tab + 1, line.len - tab - 1});
         if (!parse_job(&arena, &job)) {
-            fprintf(stderr, "pp_dump: cannot read job %s\n", job.job_path.data);
+            fprintf(stderr, "ucc-preprocess: cannot read job %s\n", job.job_path.data);
             return 2;
         }
         jobs.push(job);

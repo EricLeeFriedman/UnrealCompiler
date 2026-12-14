@@ -1,20 +1,20 @@
 # Analyses translation units and writes their record layouts as text for
 # tools/sema/compare_layouts.py. A test tool that uses stdio, so it does not link the heap guard.
-add_executable(sema_dump sema_dump.cpp)
-target_include_directories(sema_dump PRIVATE ../pp)
-target_link_libraries(sema_dump PRIVATE uc_sema uc_ir)
+add_executable(ucc-frontend ucc_frontend.cpp)
+target_include_directories(ucc-frontend PRIVATE ../pp)
+target_link_libraries(ucc-frontend PRIVATE uc_sema uc_ir)
 # Loaded at its preferred address, so that a precompiled prefix's pointers into the program (its
 # string literals) are right in the process that reads it back (pch.h).
 # (And with a stack as large as clang's own: generating a deeply nested expression recurses.)
 if(MSVC)
-    target_link_options(sema_dump PRIVATE /DYNAMICBASE:NO /STACK:33554432)
+    target_link_options(ucc-frontend PRIVATE /DYNAMICBASE:NO /STACK:33554432)
 else()
-    target_link_options(sema_dump PRIVATE -no-pie)
+    target_link_options(ucc-frontend PRIVATE -no-pie)
 endif()
 
 # Precompiled headers, end to end.
 add_test(NAME sema.pch
-    COMMAND ${CMAKE_COMMAND} -DSEMA_DUMP=$<TARGET_FILE:sema_dump> -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/pch_test
+    COMMAND ${CMAKE_COMMAND} -DFRONTEND=$<TARGET_FILE:ucc-frontend> -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/pch_test
             -DWORK=${CMAKE_CURRENT_BINARY_DIR}/pch_test_$<CONFIG> -P ${CMAKE_CURRENT_SOURCE_DIR}/pch_test/pch_test.cmake)
 set_tests_properties(sema.pch PROPERTIES TIMEOUT 120 SKIP_REGULAR_EXPRESSION "SKIPPED:")
 
@@ -40,7 +40,7 @@ target_link_libraries(uc_sema_tests PRIVATE uc_sema uc_ir uc_heap_guard Threads:
 if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
     target_compile_options(uc_sema_tests PRIVATE -Wno-clobbered)
 endif()
-# (The IR cases are generated here as sema_dump generates them, so with its stack: a lambda's
+# (The IR cases are generated here as ucc-frontend generates them, so with its stack: a lambda's
 # function is generated inside the one it is written in, each nested lambda a frame deeper.)
 if(MSVC)
     target_link_options(uc_sema_tests PRIVATE /STACK:33554432)

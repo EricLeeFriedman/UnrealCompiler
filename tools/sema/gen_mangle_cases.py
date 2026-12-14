@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 r"""Writes tests/sema/sema_mangle_cases.inc from tests/sema/mangle_cases.txt: each case with the mangled names of its functions and variables.
 
-    python tools/sema/gen_mangle_cases.py --sema-dump build/default/tests/sema/Release/sema_dump.exe
+    python tools/sema/gen_mangle_cases.py --ucc-frontend build/default/tests/sema/Release/ucc-frontend.exe
 
 Every case is written to a scratch folder and given to clang-cl (C++20, -fsyntax-only -Xclang
 -ast-dump=json, which has a "mangledName" for each function and variable) and to
-`sema_dump --mangle`. Every name ours writes must be one of clang's. Then our lines go into the
+`ucc-frontend --mangle`. Every name ours writes must be one of clang's. Then our lines go into the
 generated file with the case's text, and the unit test, which needs no clang, requires the same
 lines. A name of clang's that ours does not write is one we do not mangle yet: they are
 counted, and listed with --show-missing.
@@ -78,7 +78,7 @@ def clang_names(clang, folder):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--sema-dump", required=True)
+    parser.add_argument("--ucc-frontend", "--sema-dump", required=True)
     parser.add_argument("--clang", default=r"C:\Program Files\LLVM\bin\clang-cl.exe")
     parser.add_argument("--cases", default=os.path.join(HERE, "..", "..", "tests", "sema", "mangle_cases.txt"))
     parser.add_argument("--out", default=os.path.join(HERE, "..", "..", "tests", "sema", "sema_mangle_cases.inc"))
@@ -102,9 +102,9 @@ def main():
                 f.write(f"cwd {folder}\nmain main.cpp\npredefines {empty}\ndate Jan  1 2026\ntime 00:00:00\npack 8\n")
             with open(jobs, "w", encoding="utf-8", newline="\n") as f:
                 f.write(f"{job}\t{ours_path}\n")
-            ran = subprocess.run([os.path.abspath(args.sema_dump), "--jobs", jobs, "--mangle"], capture_output=True)
+            ran = subprocess.run([os.path.abspath(args.ucc_frontend), "--jobs", jobs, "--mangle"], capture_output=True)
             if ran.returncode != 0:
-                sys.exit(f"case {case['name']}: sema_dump failed:\n{ran.stdout.decode(errors='replace')}{ran.stderr.decode(errors='replace')}")
+                sys.exit(f"case {case['name']}: ucc-frontend failed:\n{ran.stdout.decode(errors='replace')}{ran.stderr.decode(errors='replace')}")
             case["expected"] = open(ours_path + ".mangled", encoding="utf-8").read()
             ours = {comparable(name) for name in case["expected"].split("\n")} - {""}
             for name in sorted(ours - theirs):

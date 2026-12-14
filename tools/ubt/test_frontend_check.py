@@ -3,8 +3,8 @@
 The pure tests run anywhere:
     python -m unittest discover -s tools/ubt
 
-The end-to-end test needs the built shim and sema_dump (ctest passes them in UCC_TEST_SHIM and
-UCC_TEST_SEMA_DUMP) and a real LLVM: clang-cl and clang from UCC_TEST_LLVM_BIN, or else
+The end-to-end test needs the built shim and ucc-frontend (ctest passes them in UCC_TEST_SHIM and
+UCC_TEST_FRONTEND) and a real LLVM: clang-cl and clang from UCC_TEST_LLVM_BIN, or else
 C:\\Program Files\\LLVM\\bin on Windows and clang on the PATH elsewhere. Without them it is skipped.
 """
 from __future__ import annotations
@@ -72,8 +72,8 @@ SOURCES = {
 }
 
 
-@unittest.skipUnless(os.environ.get("UCC_TEST_SHIM") and os.environ.get("UCC_TEST_SEMA_DUMP") and LLVM,
-                     "needs the built shim and sema_dump (run via ctest) and a real clang-cl and clang")
+@unittest.skipUnless(os.environ.get("UCC_TEST_SHIM") and os.environ.get("UCC_TEST_FRONTEND") and LLVM,
+                     "needs the built shim and ucc-frontend (run via ctest) and a real clang-cl and clang")
 class EndToEndTests(unittest.TestCase):
     def setUp(self):
         self.root = Path(tempfile.mkdtemp(prefix="ucc-fc-")).resolve()
@@ -111,7 +111,7 @@ class EndToEndTests(unittest.TestCase):
     def test_drop_in_makes_full_builds_objects(self):
         buf = io.StringIO()
         with redirect_stdout(buf):
-            code = fc.main(["--actions", str(self.actions), "--toolchain", str(self.root / "toolchain"), "--sema-dump", os.environ["UCC_TEST_SEMA_DUMP"],
+            code = fc.main(["--actions", str(self.actions), "--toolchain", str(self.root / "toolchain"), "--ucc-frontend", os.environ["UCC_TEST_FRONTEND"],
                             "--work", str(self.root / "work"), "--sample", "0", "--include-others"])
         results = json.loads((self.root / "work" / "results.json").read_text())
         rows = {r["name"].split("_", 1)[1]: r for r in results["rows"]}

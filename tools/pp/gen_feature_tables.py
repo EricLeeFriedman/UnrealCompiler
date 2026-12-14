@@ -4,7 +4,7 @@ r"""Writes src/pp/pp_features.inc: clang's answers to __has_feature(x) and its r
 The preprocessor answers these questions from tables instead of knowing every feature,
 attribute, builtin and warning clang has. This script collects the names that are asked
 anywhere in the given source trees (and any names in the existing table, and any
-"unknown-query" lines a pp_dump run printed), asks clang about each with the flags of a
+"unknown-query" lines a ucc-preprocess run printed), asks clang about each with the flags of a
 captured Unreal compile, and writes the table.
 
     python tools/pp/gen_feature_tables.py --quick-cache bench-results/quick-cache/ucc ^
@@ -59,7 +59,7 @@ def main():
     parser.add_argument("--quick-cache", required=True, help="a quick-benchmark cache folder, for the compile flags")
     parser.add_argument("--clang", default=r"C:\Program Files\LLVM\bin\clang-cl.exe")
     parser.add_argument("--tree", action="append", default=[], help="scan this folder for names (repeatable)")
-    parser.add_argument("--unknown", action="append", default=[], help="a file with pp_dump's unknown-query lines")
+    parser.add_argument("--unknown", action="append", default=[], help="a file with ucc-preprocess's unknown-query lines")
     parser.add_argument("--out", default=os.path.join(os.path.dirname(__file__), "..", "..", "src", "pp", "pp_features.inc"))
     args = parser.parse_args()
 

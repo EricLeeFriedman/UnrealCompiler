@@ -2005,11 +2005,11 @@ bool sema_vtable_place(Sema* s, u32 fn, u32 inst, u64* offset, u32* index) {
     return found;
 }
 
-Str sema_dump_vtables(Sema* s, Arena* arena) {
+Str sema_print_vtables(Sema* s, Arena* arena) {
     const Parser* p = s->p;
     u64 start = arena->pos;
     // Every record laid out first; what that writes is dropped.
-    sema_dump_layouts(s, arena);
+    sema_print_layouts(s, arena);
     arena->pos = start;
     for (u32 i = 0; i < s->layouts.count; ++i) {
         const RecordLayout layout = s->layouts.data[i];

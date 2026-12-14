@@ -121,14 +121,14 @@ def modules(args, name):
     tests = os.path.join(args.build, "tests")
     with open(base + ".ours.list", "w") as f:
         f.write(f"{job}\t{base}.ours\n")
-    subprocess.run([os.path.join(tests, "sema", "sema_dump"), "--jobs", base + ".ours.list", "--ir", "--no-debug-info", "--windows-root", args.windows_root],
+    subprocess.run([os.path.join(tests, "sema", "ucc-frontend"), "--jobs", base + ".ours.list", "--ir", "--no-debug-info", "--windows-root", args.windows_root],
                    capture_output=True)
     if not os.path.exists(base + ".clang.ll"):
         with open(base + ".tok.list", "w") as f:
             f.write(f"{job}\t{base}.tok\n")
-        r = subprocess.run([os.path.join(tests, "pp", "pp_dump"), "--jobs", base + ".tok.list", "--locations", "--windows-root", args.windows_root], capture_output=True)
+        r = subprocess.run([os.path.join(tests, "pp", "ucc-preprocess"), "--jobs", base + ".tok.list", "--locations", "--windows-root", args.windows_root], capture_output=True)
         if r.returncode != 0 or not os.path.exists(base + ".tok"):
-            return None, None, "pp_dump failed"
+            return None, None, "ucc-preprocess failed"
         with open(base + ".tok", encoding="utf-8", errors="replace") as f:
             text = compare_suite_abi.join_tokens(f.read().split("\n"))
         os.remove(base + ".tok")
@@ -138,7 +138,7 @@ def modules(args, name):
         if c.returncode != 0:
             return None, None, "clang failed: " + c.stderr.decode(errors="replace")[:300]
     if not os.path.exists(base + ".ours.ll"):
-        return None, None, "sema_dump wrote no module"
+        return None, None, "ucc-frontend wrote no module"
     with open(base + ".ours.ll", encoding="utf-8", errors="replace") as f:
         ours = f.read()
     with open(base + ".clang.ll", encoding="utf-8", errors="replace") as f:

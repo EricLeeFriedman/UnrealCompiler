@@ -20710,9 +20710,10 @@ static bool image_evaluated(Emit* e, ConstImage* image, QualType type, u32 node,
     Why why = Why::None;
     if (!sema_size_align(s, type, &size, &align, &why) || size == 0 || offset + size > image->size) return false;
     u8* bytes = push_array_zero<u8>(e->scratch, size);
-    ConstString strings[16] = {};
+    u32 cap = static_cast<u32>(size / 8 < (1u << 16) ? size / 8 + 1 : (1u << 16));
+    ConstString* strings = push_array_zero<ConstString>(e->scratch, cap);
     u32 count = 0;
-    if (!constant_node_image(s, node, e->typer.env, type, bytes, size, e->scratch, strings, 16, &count)) return false;
+    if (!constant_node_image(s, node, e->typer.env, type, bytes, size, e->scratch, strings, cap, &count)) return false;
     std::memcpy(image->bytes + offset, bytes, size);
     return image_sunk(e, image, strings, count, offset);
 }
@@ -21097,9 +21098,11 @@ bool constant_value_text(Emit* e, bool is_constant, QualType type, u32 var, u32 
         // initializer run when the program starts, of another variable, may read it first.)
         // (With pointers into string literals, "static inline const FAnsiStringView Null =
         // ANSITEXTVIEW("null")": each a private constant of the characters, as clang has it.)
-        ConstString strings[16] = {};
+        // (As many as the object has places for pointers: GNatives' 255 functions' addresses.)
+        u32 string_cap = static_cast<u32>(size / 8 < (1u << 16) ? size / 8 + 1 : (1u << 16));
+        ConstString* strings = push_array_zero<ConstString>(e->scratch, string_cap);
         u32 string_count = 0;
-        if (!constant_variable_image(s, var, inst, type, image.bytes, size, e->scratch, strings, 16, &string_count)) return false;
+        if (!constant_variable_image(s, var, inst, type, image.bytes, size, e->scratch, strings, string_cap, &string_count)) return false;
         if (!image_sunk(e, &image, strings, string_count, 0)) return false;
     }
     Arena* out = e->scratch;

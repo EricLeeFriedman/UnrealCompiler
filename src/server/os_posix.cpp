@@ -377,18 +377,6 @@ bool os_replace_file(OsStr from, OsStr to) { return rename(from.ptr, to.ptr) == 
 void os_delete_file(OsStr path) { unlink(path.ptr); }
 void os_make_dir(OsStr path) { mkdir(path.ptr, 0755); }
 OsStr os_null_device(Arena* arena) { return os_from_cstr(arena, "/dev/null"); }
-
-OsStr os_temp_dir(Arena* arena) {
-    const char* dir = getenv("TMPDIR");
-    if (!dir || !dir[0]) dir = "/tmp";
-    u32 n = static_cast<u32>(strlen(dir));
-    while (n > 1 && dir[n - 1] == '/') --n;
-    char* out = push_array<char>(arena, static_cast<u64>(n) + 1);
-    memcpy(out, dir, n);
-    out[n] = 0;
-    return {out, n};
-}
-
 // The product runs under UBA on Windows only (UCC_UBA=1 stands in for it in tests).
 bool os_uba_detours_loaded() { return false; }
 

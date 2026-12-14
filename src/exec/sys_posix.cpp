@@ -126,6 +126,13 @@ Str temp_dir(Arena* arena) {
     return push_str(arena, text);
 }
 
+i64 stdin_read(void* buffer, u32 size) {
+    for (;;) {
+        ssize_t got = read(0, buffer, size);
+        if (got >= 0 || errno != EINTR) return got;
+    }
+}
+
 void* library_load(Arena* scratch, Str path) {
     Temp temp = temp_begin(scratch);
     heap_allow_begin("dlopen allocates");

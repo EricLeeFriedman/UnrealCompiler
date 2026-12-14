@@ -123,7 +123,6 @@ bool os_replace_file(OsStr from, OsStr to);     // a rename that replaces `to`
 void os_delete_file(OsStr path);
 void os_make_dir(OsStr path);                   // one level; an existing directory is fine
 OsStr os_null_device(Arena* arena);
-OsStr os_temp_dir(Arena* arena);                // the user's temporary folder, no trailing separator
 // Whether Unreal Build Accelerator's detours are loaded in this process: UBA runs it, on this
 // machine or on a remote agent (docs/distributed-builds.md).
 bool os_uba_detours_loaded();

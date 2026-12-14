@@ -1023,6 +1023,16 @@ static void test_uba(Arena* arena) {
     Uba* uba = uba_start_with(arena, options, g->actions.count, fake_uba_api());
     CHECK(uba != nullptr && g_uba.listening && g_uba.clients == 2);
     if (!uba) return;
+    // Agents handed over on --uba-control input; lines that are not one are ignored.
+    uba_control_line(uba, arena, s("agent 10.0.0.7 7002 key"));
+    uba_control_line(uba, arena, s("  agent\thelper-3   7003"));
+    uba_control_line(uba, arena, s("agent helper-4 70x3"));
+    uba_control_line(uba, arena, s("agent helper-4 0"));
+    uba_control_line(uba, arena, s("agent helper-4 65536"));
+    uba_control_line(uba, arena, s("agent helper-4"));
+    uba_control_line(uba, arena, s("agents helper-4 7004"));
+    uba_control_line(uba, arena, s(""));
+    CHECK(g_uba.clients == 4);
 
     FakeRun local = {};
     RunOptions run = {};
@@ -1036,7 +1046,7 @@ static void test_uba(Arena* arena) {
     CHECK(run_graph(g, run, fake_held_local, &local, &results, &summary));
     UbaStats stats = uba_stop(uba, true);
     CHECK(summary.succeeded == 5 && summary.failed == 0);
-    CHECK(stats.agents == 2);
+    CHECK(stats.agents == 4);
     // 0 (local only) is held here; agents get 1 (given back), 2 (fails there) and 3; 1 and 2 then run here.
     CHECK(stats.sent == 3 && stats.ran == 1 && stats.given_back == 2);
     CHECK(summary.remote == 1 && summary.returned == 2);

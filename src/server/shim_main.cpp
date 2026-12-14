@@ -38,9 +38,9 @@
 // (docs/distributed-builds.md). There the shim:
 //   - compiles directly, never through the compile server, whose compilers UBA cannot see and
 //     which a remote agent does not have;
-//   - writes the files nothing reads after the compile (the module our frontend gives LLVM, the
-//     predefines' response file, clang-cl's response file without our PCHs) to the temporary
-//     folder, which UBA keeps in memory and never sends back;
+//   - keeps the files it hands to its children (the module our frontend gives LLVM, the
+//     predefines' and clang-cl's response files) out of the temporary folder: UBA keeps each
+//     process's temporary files to itself, so a child would not find them there;
 //   - writes its frontend log line to a file of the compile's own, in a frontend-uba folder beside
 //     frontend_log, named after the object, as appending to one shared file from remote agents
 //     would send the whole log to and from every agent, and concurrent compiles would lose lines.
@@ -183,7 +183,6 @@ static CcSettings frontend_settings(Shim* shim) {
 #endif
     }
     s.cache_dir = cache_dir(shim);
-    if (shim->uba) s.scratch_dir = os_temp_dir(arena);
     s.debug_info = shim->config.frontend_debug_info != 0;
     s.pch_types = shim->config.pch_debug_info != 0;
     s.keep_ir = env_flag(arena, "UCC_KEEP_IR");
@@ -304,7 +303,7 @@ static Bytes without_our_pchs(Shim* shim, Bytes native) {
     for (u32 pid = os_pid(); count == 0 || pid; pid /= 10) digits[count++] = static_cast<char>('0' + pid % 10);
     while (count) name[n++] = digits[--count];
     memcpy(name + n, ".rsp", 5);
-    OsStr rsp = os_path_join(arena, shim->uba ? os_temp_dir(arena) : cache_dir(shim), name);
+    OsStr rsp = os_path_join(arena, cache_dir(shim), name);
     Str text = cc_join(arena, rewritten);
     if (!os_write_file(rsp, {reinterpret_cast<const u8*>(text.data), text.len})) return native;
     shim->clang_rsp = rsp;

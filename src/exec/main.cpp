@@ -56,6 +56,9 @@ static const char kUsage[] =
     "  --uba-remote <n>   compiles on agents at once (default 576)\n"
     "  --uba-port <n>     the port agents connect to (default 1345)\n"
     "  --uba-root <dir>   UBA's storage (default %ProgramData%\\Epic\\UnrealBuildAccelerator)\n"
+    "  --uba-crypto <key> encrypt agents' connections with this 32-hex-digit key\n"
+    "  --uba-control      take agents from standard input (\"agent <host> <port> [<crypto>]\" lines) and\n"
+    "                     report waiting remote work as \"@ucc-uba demand <n>\" lines (UBT's executor)\n"
     "  --keep-actions     ubt: do not delete the action file afterwards\n"
     "  --actions <file>   ubt: where UBT writes the action file (default: a temporary file)\n";
 
@@ -126,6 +129,10 @@ static bool parse_options(Slice<Str> args, Options* options) {
             if (!parse_u32(args[++i], &options->uba.port) || options->uba.port == 0 || options->uba.port > 65535) return false;
         } else if (str_eq(arg, str_lit("--uba-root")) && has_value) {
             options->uba.root_dir = args[++i];
+        } else if (str_eq(arg, str_lit("--uba-crypto")) && has_value) {
+            options->uba.crypto = args[++i];
+        } else if (str_eq(arg, str_lit("--uba-control"))) {
+            options->uba.control = true;
         } else if (str_eq(arg, str_lit("--stop-on-error"))) {
             options->run.stop_on_error = true;
         } else if (str_eq(arg, str_lit("--no-pch-debug-info"))) {
@@ -142,7 +149,7 @@ static bool parse_options(Slice<Str> args, Options* options) {
     }
     // The UBA options other than --uba mean nothing without it.
     bool uba_settings = options->uba.horde || options->uba.agents.len || options->uba.max_remote || options->uba.port ||
-                        options->uba.root_dir.len;
+                        options->uba.root_dir.len || options->uba.crypto.len || options->uba.control;
     if (uba_settings && options->uba.binaries_dir.len == 0) return false;
     return is_ubt ? options->ubt.count != 0 : options->actions_path.len != 0;
 }

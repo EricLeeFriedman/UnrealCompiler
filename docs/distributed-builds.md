@@ -61,11 +61,13 @@ process it runs, locally or on an agent. `UCC_UBA=1` or `0` overrides the check.
 | Without UBA | Under UBA | Why |
 |---|---|---|
 | The compile server, when one is running or `ucc.cfg` names one | Always compiles in this process tree | UBA cannot see what the server's processes read and write, and an agent has no server |
-| Our module beside the object (`<object>.ucc.ll`), then deleted | In the temporary folder (`ucc-<pid>.ll`) | UBA keeps temporary files in memory and never sends them back; the module beside the object would be written, sent and deleted on the host for every compile |
-| The predefines' response file, and clang-cl's response file when a forced include has a `.pch` of ours, in the cache folder | In the temporary folder | The same |
 | One line appended to `frontend.log` | One file per object in `frontend-uba\` beside `frontend.log`, named by a hash of the object's path | An append from an agent sends the whole log to the agent and back, and concurrent compiles on different agents would overwrite each other's lines. A compile run again replaces its file |
 
-`UCC_KEEP_IR=1` still keeps the module beside the object. The predefines cache itself stays in
+Files the driver hands to its children stay where they are without UBA: our module beside the
+object (`<object>.ucc.ll`, deleted after the LLVM step) and the response files in the cache
+folder. Not the temporary folder: UBA keeps each process's temporary files to itself, so
+`clang-cl` started by `ucc.exe` would not find them there (a first Horde run showed every compile
+of ours falling back that way). The predefines cache itself stays in
 `%LOCALAPPDATA%\UnrealCompiler\cache`: an agent reads the host's copy, and a compile that has to
 make one sends it back for the next.
 
@@ -101,29 +103,40 @@ does from C++. No UBA code is compiled into `ucc-build` (`src/exec/uba.h`).
   cancels the queued copy and runs the action here. An action that fails on an agent also runs
   again here, so an agent's own trouble cannot fail the build and real compile errors are
   reported from this machine. UBT retries a narrower set of remote failures locally.
-- **Agents.** `--uba-horde` loads `UbaCoordinatorHorde.dll` from the same folder, Epic's Horde
-  coordinator for C++ hosts, and tells it every two seconds how many cores the waiting remote
-  work could use (at most `--uba-remote`). It reads the Horde server, pool and auth from the
-  engine's ini files and `BuildConfiguration.xml` files, as UBT does; it does not see a
-  project's own ini or UBT's command line. The engine does not ship the DLL prebuilt; `install-ucc.ps1` builds it
-  when it is missing (`Engine\Build\BatchFiles\Build.bat UbaCoordinatorHorde Win64 Development`;
-  `-SkipHordeCoordinator` leaves it out).
-  `--uba-agents host[:port],...` connects to machines running `UbaAgent.exe -listen` instead,
-  without Horde.
+- **Agents.** Three ways in, all ending in UBA's `NetworkServer_AddClient`:
+  - `--uba-control` (what `UccBuildExecutor` uses): agents arrive on standard input as
+    `agent <host> <port> [<crypto>]` lines, and `ucc-build` reports how many cores its waiting
+    remote work could use as `@ucc-uba demand <n>` lines on standard output (once a second, when
+    the number changes), then `@ucc-uba done` at the end. `--uba-crypto <key>` sets the key the
+    host listens with, so agents started with the same key are accepted.
+  - `--uba-horde` loads `UbaCoordinatorHorde.dll` from the same folder, Epic's Horde coordinator
+    for C++ hosts, for running `ucc-build` without UBT. It reads only engine-wide settings and
+    logs in through `OidcToken.exe`, which can need an interactive sign-in, so the executor does
+    not use it. The engine does not ship the DLL prebuilt; build it with
+    `Engine\Build\BatchFiles\Build.bat UbaCoordinatorHorde Win64 Development`.
+  - `--uba-agents host[:port],...` connects to machines running `UbaAgent.exe -listen`, without
+    Horde.
 - **At the end** `ucc-build` prints UBA's own summary (not with `--quiet`) and a line with the
   agents asked for, the actions they ran and those that came back.
 
 `UccBuildExecutor.TryCreate` checks whether UBA would distribute the build through Horde, reading
 the settings as `UBAExecutor` and `UBAAgentCoordinatorHorde` do, so the benchmark flags (`-NoUBA`,
-`-UBADisableRemote`, `-UBADisableHorde`) keep the build on this machine. When it would, and both
-DLLs are there, it runs `ucc-build` with `--uba <folder> --uba-horde` and UBT's log says:
+`-UBADisableRemote`, `-UBADisableHorde`) keep the build on this machine. When it would, it runs
+`ucc-build` with `--uba <folder> --uba-control` and asks Horde for agents itself, exactly as UBT's
+UBA executor does: the same `AddHorde` sign-in (the token UGS or UBT already holds, or
+`UE_HORDE_TOKEN`), the same pool and limits (`HordeMaxCores`, `HordeDelay`), through UBT's own
+`UBAHordeSession`. Each agent Horde hands out goes to `ucc-build` as an `agent` line, and the
+demand `ucc-build` reports decides how many more to ask for, the way UBT's executor uses its
+queue. Nothing extra is needed: a build that distributes with UBT's UBA executor distributes the
+same way through `ucc-build`. UBT's log says:
 
 ```
-UnrealCompiler executor: using <package> (...), with Horde agents from https://horde.example.com through Unreal Build Accelerator
+UnrealCompiler executor: using <package> (...), with Horde agents from https://horde.example.com (pool <pool>) through Unreal Build Accelerator
 ```
 
-Without `UbaCoordinatorHorde.dll` it steps aside, says which file is missing, and UBT's own UBA
-executor runs the build, `Compiler=Ucc` compiles included. `UCC_BUILD_LOCAL=1` keeps `ucc-build`
+If the Horde session cannot open, the executor logs a warning and `ucc-build` builds on this
+machine. Without `UbaHost.dll` it steps aside and UBT's own executor runs the build.
+`UCC_BUILD_LOCAL=1` keeps `ucc-build`
 on this machine only; `UCC_BUILD_DISABLE=1` still turns it off altogether. The executor is a file
 `install-ucc.ps1` copies into the engine, so an engine set up from an older package keeps the old
 behaviour until `install-ucc.ps1` runs again (`-Check` reports the difference).
@@ -141,7 +154,7 @@ The steps, in order. Each needs only the one before it.
    The summary line shows how many actions ran there; compare outputs with step 1 and start the
    editor ([use-compiler-ucc.md](use-compiler-ucc.md#check-that-it-works)).
 3. **Horde with one helper agent.** The same build with the Horde provider enabled and the second
-   machine in the pool, once through `ucc-build` (`UbaCoordinatorHorde.dll` built) and once
+   machine in the pool, once through `ucc-build` and once
    through UBT's UBA executor (`UCC_BUILD_DISABLE=1`).
 4. **Timing.** A clean build of each of the three (one machine, UBT's UBA executor with Horde,
    `ucc-build` with Horde), two runs each. That also shows what the missing include crawler costs,
@@ -155,5 +168,5 @@ The steps, in order. Each needs only the one before it.
 - On agents, `ucc.exe` and its frontend child get UBA's default rules: no include prefetch.
 - `ucc-build` does not use UBA's cache server or its process racing, and gives agents no
   known-inputs list ahead of a compile.
-- The Horde coordinator reads only engine-wide settings (above).
+- `--uba-horde` (the coordinator DLL, used only without UBT) reads only engine-wide settings.
 - Not yet run on a real Horde pool; the steps above are how it gets checked.

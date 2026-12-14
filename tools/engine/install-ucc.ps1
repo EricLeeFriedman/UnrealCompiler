@@ -8,9 +8,8 @@
     Runs install_ucc.py (beside this script) with the engine's own Python, which:
       - copies UccPackage.cs and UccBuildExecutor.cs to Engine\Restricted\UnrealCompiler\,
       - adds seventeen marked lines to eight UBT files (docs/ubt-compiler-ucc.md lists them),
-    and then runs Engine\Build\BatchFiles\BuildUBT.bat. It also builds UbaCoordinatorHorde.dll
-    (Epic's Horde coordinator for C++ hosts) when the engine lacks it, so ucc-build can get Horde
-    agents for a distributed build (docs/distributed-builds.md).
+    and then runs Engine\Build\BatchFiles\BuildUBT.bat. Distributed builds through Horde need
+    nothing more: the executor signs in to Horde as UBT does (docs/distributed-builds.md).
 
     Works from this repository (tools\engine\) and from inside a package (UnrealCompiler\Engine\),
     where it finds the engine in the folders above the package.
@@ -25,18 +24,13 @@
     Take every edit and file out again.
 
 .PARAMETER SkipUbtBuild
-    Change the files only; build neither UBT nor the Horde coordinator.
-
-.PARAMETER SkipHordeCoordinator
-    Do not build UbaCoordinatorHorde.dll. Builds UBT would distribute through Horde then run with
-    UBT's own executor instead of ucc-build.
+    Change the files only; do not rebuild UBT.
 #>
 param(
     [string]$Engine,
     [switch]$Check,
     [switch]$Uninstall,
-    [switch]$SkipUbtBuild,
-    [switch]$SkipHordeCoordinator
+    [switch]$SkipUbtBuild
 )
 
 $ErrorActionPreference = "Stop"
@@ -64,26 +58,4 @@ if (-not $Check -and -not $SkipUbtBuild) {
     Write-Host "Rebuilding UnrealBuildTool"
     & cmd /c (Join-Path $Engine "Engine\Build\BatchFiles\BuildUBT.bat")
     if ($LASTEXITCODE -ne 0) { throw "BuildUBT.bat failed with exit code $LASTEXITCODE" }
-}
-
-# ucc-build gets Horde agents through Epic's coordinator DLL, which the engine does not ship built.
-# Without it a distributed build still works, through UBT's own executor, so a failure here only
-# warns.
-$coordinator = $null
-if ($Engine) {
-    $uba = Join-Path $Engine "Engine\Binaries\Win64\UnrealBuildAccelerator\x64"
-    $coordinator = Join-Path $uba "UbaCoordinatorHorde.dll"
-}
-if ($coordinator -and -not $Uninstall) {
-    if (Test-Path $coordinator) {
-        Write-Host "Horde coordinator: $coordinator"
-    } elseif ($Check) {
-        Write-Host "Horde coordinator: not built ($coordinator); install-ucc.ps1 builds it"
-    } elseif (-not $SkipUbtBuild -and -not $SkipHordeCoordinator -and (Test-Path (Join-Path $uba "UbaHost.dll"))) {
-        Write-Host "Building UbaCoordinatorHorde (for distributed builds through Horde)"
-        & cmd /c (Join-Path $Engine "Engine\Build\BatchFiles\Build.bat") UbaCoordinatorHorde Win64 Development
-        if ($LASTEXITCODE -ne 0 -or -not (Test-Path $coordinator)) {
-            Write-Warning "UbaCoordinatorHorde did not build (exit code $LASTEXITCODE). Builds distributed through Horde will use UBT's own executor; everything else is installed."
-        }
-    }
 }

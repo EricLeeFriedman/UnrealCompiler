@@ -52,13 +52,10 @@ struct CcSettings {
     OsStr real_compiler;  // clang-cl, for the predefined macros
     OsStr clang;          // clang, for the LLVM step
     OsStr cache_dir;
-    OsStr scratch_dir;    // where files that nothing reads after this compile go (the module and
-                          //   the predefines' response file); empty: beside the object and in
-                          //   cache_dir. Under UBA, the temporary folder (docs/distributed-builds.md)
     bool debug_info;      // modules with CodeView debug info (full_build.py --debug-info)
     bool pch_types;       // with debug_info: precompiled headers describe their types in their
                           //   objects (pch_debug_info), so a module that uses one declares them
-    bool keep_ir;         // leave <object>.ucc.ll (UCC_KEEP_IR), whatever scratch_dir says
+    bool keep_ir;         // leave <object>.ucc.ll (UCC_KEEP_IR)
     bool verbose;         // a line of timings on stderr
 };
 UC_ASSERT_PLAIN_DATA(CcSettings);

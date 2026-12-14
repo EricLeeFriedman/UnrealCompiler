@@ -18475,6 +18475,33 @@ static void defaulted_body(Emit* e, u32 special, const u32* params, u32 count) {
 // writes every function's, and the function's own after them.
 constexpr const char* kBuildFeatures = "+cmov,+crc32,+cx8,+fxsr,+mmx,+popcnt,+sse,+sse2,+sse3,+sse4.1,+sse4.2,+ssse3,+x87";
 
+// How function `fn` is to be inlined, as clang writes it: "alwaysinline" where a declaration
+// says "__forceinline" (Unreal's FORCEINLINE), "noinline" where one says
+// "__declspec(noinline)" or "__attribute__((noinline))" (FORCENOINLINE). Any declaration may
+// say so: "FORCENOINLINE void F();" in a class, defined after it without.
+static void put_inlining(Emit* e, u32 fn) {
+    Sema* s = e->s;
+    u32 all[16] = {};
+    u32 count = sema_redeclarations(s, fn, all, 16);
+    bool forced = false;
+    bool never = false;
+    for (u32 i = 0; i < count; ++i) {
+        if (has_specifier(s, all[i], Kw::forceinline)) forced = true;
+        const DeclSyntax* sx = syntax_or_null(s, all[i]);
+        for (u32 tok = sx != nullptr ? sx->spec_first : 0; sx != nullptr && tok < sx->spec_end && !never; ++tok) {
+            const PpToken& word = tok_at(s, tok);
+            if (word.kind != Tok::Identifier || word.reserved != 0) continue;
+            Str named = ident_text(s, word.ident);
+            never = str_eq(named, str_lit("noinline")) || str_eq(named, str_lit("__noinline__"));
+        }
+    }
+    if (never) {
+        put(e->out, str_lit(" noinline"));
+    } else if (forced) {
+        put(e->out, str_lit(" alwaysinline"));
+    }
+}
+
 static bool put_target_features(Emit* e, u32 fn) {
     Sema* s = e->s;
     const Parser* p = s->p;
@@ -18766,6 +18793,7 @@ bool emit_function(Module* m, u32 fn, u32 inst, Str name, const char** why) {
         if (is_constructor && constructor_takes_flag(s, fn, inst)) put(e->out, str_lit(", i32 %is_most_derived"));
         if (ft.flags & kTypeVariadic) put(e->out, first_param ? str_lit("...") : str_lit(", ..."));
         put(e->out, str_lit(")"));
+        put_inlining(e, fn);
         e->features_at = put_target_features(e, fn) ? 0 : arena_pos(e->out);
         putf(e->out, "%s {\nL0:\n", comdat ? " comdat" : "");
         e->labels = 1;

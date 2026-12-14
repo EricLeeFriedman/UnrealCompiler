@@ -91,7 +91,7 @@ L0:
   ret i32 %t19
 }
 
-define linkonce_odr dso_local i32 @"?forced@@YAHH@Z"(i32 %a0) comdat {
+define linkonce_odr dso_local i32 @"?forced@@YAHH@Z"(i32 %a0) alwaysinline comdat {
 L0:
   %v26 = alloca i32, align 4
   store i32 %a0, ptr %v26, align 4

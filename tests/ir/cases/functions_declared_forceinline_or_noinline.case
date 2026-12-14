@@ -1,0 +1,14 @@
+// "__forceinline" (Unreal's FORCEINLINE) and "__declspec(noinline)" (FORCENOINLINE) are carried
+// to LLVM as clang-cl writes them, "alwaysinline" and "noinline", from any declaration of the
+// function. Without them LLVM chose by itself, so what was inlined, and how long the backend
+// took, differed from clang's.
+struct S {
+    __declspec(noinline) int Cold(int x);
+    __forceinline int Hot(int x) { return x + 1; }
+};
+int S::Cold(int x) { return x * 3; }
+__declspec(noinline) int A(int x) { return x - 1; }
+__attribute__((noinline)) int B(int x) { return x - 2; }
+__forceinline int C(int x) { return x - 3; }
+__attribute__((target("sse4.1"))) __declspec(noinline) int D(int x) { return x * 5; }
+int run() { S s; return s.Cold(1) + s.Hot(2) * 10 + A(3) * 100 + B(4) * 1000 + C(5) * 10000 + D(1); }

@@ -1334,8 +1334,10 @@ const RecordLayout* sema_layout_if_done(Sema* s, QualType record) {
 // ---- tables of virtual functions ---------------------------------------------------------------
 
 // The virtual functions class definition `def` declares, in the order the Microsoft table has
-// them: the functions of one name are together, where the first of that name is declared
-// (virtual or not), and among themselves in the reverse of the order they are declared in.
+// them: the functions of one name are together, where the first thing of that name is declared
+// (a function, virtual or not, or anything else: "using IAnalyticsProvider::StartSession;" puts
+// IAnalyticsProviderET's new StartSession before its new RecordEvents, whose overrides come
+// first), and among themselves in the reverse of the order they are declared in.
 static void ordered_virtuals(Sema* s, u32 def, u32 inst, Array<u32>* out, bool* unknown) {
     const Parser* p = s->p;
     Temp temp = temp_begin(&s->scratch);
@@ -1343,7 +1345,7 @@ static void ordered_virtuals(Sema* s, u32 def, u32 inst, Array<u32>* out, bool* 
     names.init(&s->scratch);
     for (u32 c = p->decls.data[def].first_child; c != 0; c = p->decls.data[c].next) {
         const Decl& d = p->decls.data[c];
-        if ((d.kind != DeclKind::Function && d.kind != DeclKind::FunctionTemplate) || (d.flags & kDeclFriend)) continue;
+        if (d.name == 0 || d.kind == DeclKind::Enumerator || (d.flags & kDeclFriend)) continue;
         bool seen = false;
         for (u32 name : names) seen = seen || name == d.name;
         if (!seen) names.push(d.name);

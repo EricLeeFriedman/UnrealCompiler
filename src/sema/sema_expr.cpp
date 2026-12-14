@@ -12008,6 +12008,9 @@ QualType body_lambda_local_type(Typer* t, u32 decl) {
         if (ref == 0) continue;
         const Decl& rd = p->decls.data[ref];
         if (rd.kind == DeclKind::Typedef && (rd.flags & kDeclLocal) && rd.tok > lambda_tok) names = true;
+        // (Or a constant declared in it, whose value is the call's: "constexpr size_t
+        // RequiredSize = F(Size, HashSize); uint8 TestMemory[RequiredSize];".)
+        if (rd.kind == DeclKind::Var && (rd.flags & kDeclLocal) && rd.tok > lambda_tok) names = true;
         if (ref == t->auto_pack) names = true;
         for (u32 i = 0; i < t->auto_count && !names; ++i) names = t->auto_params[i] == ref;
         // (Or values given for its own template parameters, "Model<F> M;".)

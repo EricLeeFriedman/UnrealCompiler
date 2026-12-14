@@ -1,7 +1,8 @@
 // The traits a TUniquePtr-like move-only class, an abstract interface and classes that are not
 // aggregates answer: a declared move deletes the copy and the copy assignment, an abstract class
 // is made from nothing, and a class is made from an int only by a constructor (or, as an
-// aggregate, its first member or base). "T() = default" does not throw where members do not.
+// aggregate, its first member or base). "T() = default" does not throw where members do not. And
+// which of them are aggregates (UE's CAggregate, TIsImplicitlyConstructible).
 struct MoveOnly { MoveOnly() = default; MoveOnly(MoveOnly&&) = default; MoveOnly& operator=(MoveOnly&&) = default; int* p; };
 struct MoveCtorOnly { MoveCtorOnly() = default; MoveCtorOnly(MoveCtorOnly&&) = default; int x; };
 struct Abstract { virtual void f() = 0; };
@@ -25,5 +26,8 @@ int run() {
            bit<__is_constructible(Virtual, int)>(8) + bit<__is_constructible(Pod, int)>(9) + bit<__is_constructible(DerivedPod, int)>(10) +
            bit<__is_constructible(DerivedFromInt, int)>(11) + bit<__is_constructible(Mixed, int)>(12) +
            bit<__is_constructible(VirtualBase, int)>(13) + bit<__is_nothrow_constructible(MoveOnly)>(14) +
-           bit<__is_nothrow_constructible(Copy)>(15) + bit<__is_nothrow_constructible(Abstract)>(16);
+           bit<__is_nothrow_constructible(Copy)>(15) + bit<__is_nothrow_constructible(Abstract)>(16) +
+           bit<__is_aggregate(Pod)>(17) + bit<__is_aggregate(DerivedPod)>(18) + bit<__is_aggregate(Mixed)>(19) +
+           bit<__is_aggregate(Virtual)>(20) + bit<__is_aggregate(VirtualBase)>(21) + bit<__is_aggregate(Copy)>(22) +
+           bit<__is_aggregate(int[3])>(23) + bit<__is_aggregate(int)>(24) + bit<__is_aggregate(Empty)>(25);
 }

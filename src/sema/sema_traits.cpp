@@ -2083,8 +2083,42 @@ bool trait_value(Sema* s, Trait trait, const QualType* types, u32 count, Value* 
             if (bits == -1 || bits == 0) result = Answer::No;
             break;
         }
+        case Trait::IsAggregate: {
+            // An array, or a class with no constructor declared, nothing virtual, and no
+            // private or protected member or base, nor a virtual one ([dcl.init.aggr]/1).
+            const Type whole = canonical_type(s, types[0]);
+            if (whole.kind == TypeKind::Array) {
+                result = Answer::Yes;
+                break;
+            }
+            if (whole.kind == TypeKind::Unresolved) break;
+            if (whole.kind != TypeKind::Record) {
+                result = Answer::No;
+                break;
+            }
+            u32 facts = 0;
+            if (!class_facts(s, whole.a, whole.d, &facts, why, 0) || (facts & kClassUnknown)) break;
+            if (facts & (kClassUserCtor | kClassPolymorphic | kClassVirtualBases)) {
+                result = Answer::No;
+                break;
+            }
+            u32 def = 0;
+            u32 env = 0;
+            const BaseSpec* bases = nullptr;
+            u32 base_count = 0;
+            Why layout_why = Why::None;
+            const RecordLayout* layout = layout_of(s, whole.a, whole.d, &layout_why);
+            if (layout == nullptr || !class_pattern(s, whole.a, whole.d, &def, &env, why) || !class_bases(s, def, env, &bases, &base_count, why)) break;
+            bool hidden = false;
+            for (u32 i = 0; i < base_count; ++i) hidden = hidden || bases[i].is_virtual || bases[i].access != kBaseSpecPublic;
+            for (u32 i = 0; i < layout->field_count; ++i) {
+                u8 access = s->p->decls.data[s->field_decls.data[layout->first_field + i]].reserved & kDeclAccessMask;
+                if (access == kDeclPrivate || access == kDeclProtected) hidden = true;
+            }
+            result = answer(!hidden);
+            break;
+        }
         case Trait::IsCompleteType:
-        case Trait::IsAggregate:
         case Trait::IsLiteral: break;
         default:
             if (count == 1) result = class_trait(s, trait, types[0], why);

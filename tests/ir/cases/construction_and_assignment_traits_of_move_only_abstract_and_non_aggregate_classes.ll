@@ -36,7 +36,25 @@ L0:
   %t30 = add nsw i32 %t28, %t29
   %t31 = call i32 @"??$bit@$0A@@@YAHH@Z"(i32 16)
   %t32 = add nsw i32 %t30, %t31
-  ret i32 %t32
+  %t33 = call i32 @"??$bit@$00@@YAHH@Z"(i32 17)
+  %t34 = add nsw i32 %t32, %t33
+  %t35 = call i32 @"??$bit@$00@@YAHH@Z"(i32 18)
+  %t36 = add nsw i32 %t34, %t35
+  %t37 = call i32 @"??$bit@$0A@@@YAHH@Z"(i32 19)
+  %t38 = add nsw i32 %t36, %t37
+  %t39 = call i32 @"??$bit@$0A@@@YAHH@Z"(i32 20)
+  %t40 = add nsw i32 %t38, %t39
+  %t41 = call i32 @"??$bit@$0A@@@YAHH@Z"(i32 21)
+  %t42 = add nsw i32 %t40, %t41
+  %t43 = call i32 @"??$bit@$0A@@@YAHH@Z"(i32 22)
+  %t44 = add nsw i32 %t42, %t43
+  %t45 = call i32 @"??$bit@$00@@YAHH@Z"(i32 23)
+  %t46 = add nsw i32 %t44, %t45
+  %t47 = call i32 @"??$bit@$0A@@@YAHH@Z"(i32 24)
+  %t48 = add nsw i32 %t46, %t47
+  %t49 = call i32 @"??$bit@$00@@YAHH@Z"(i32 25)
+  %t50 = add nsw i32 %t48, %t49
+  ret i32 %t50
 }
 
 define linkonce_odr dso_local i32 @"??$bit@$0A@@@YAHH@Z"(i32 %a0) comdat {

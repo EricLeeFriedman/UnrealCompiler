@@ -26,6 +26,7 @@ What it prints for each job is each symbol that differs, as one of:
   file       clang's data points at the name of the file it compiled, which is not the source's
              (the module is made from one file of our preprocessor's tokens): a __builtin_FILE().
              Not compared, and not shown
+  (A "zero" of a name in KNOWN is counted, not shown: see there.)
 
 The guards of statics and thread-local indexes, which are zero in both, are not compared
 differently from the rest. A test tool, run by hand.
@@ -165,6 +166,10 @@ def target(o, symidx, depth, seen):
     return "local:" + hashlib.sha1(data + repr(relocs).encode()).hexdigest()[:12] + f"+{value if naux else 0}"
 
 
+# Differences known and left as they are, not shown: UE_LOG's "static constexpr ... LOG_Static(Format,
+# __builtin_FILE(), __builtin_LINE(), &LOG_Dynamic)", made the first time through by ours (the
+# evaluator holds no variable's address, nor a reference member), a constant by clang's.
+KNOWN = ("?LOG_Static@",)
 FILE_MARKS = []  # (the directory clang's modules are made in, as clang's __builtin_FILE() names it)
 
 
@@ -264,8 +269,9 @@ def main():
             if "error" in r:
                 print(f"== {r['name']}: {r['error']}", flush=True)
                 continue
-            shown = [d for d in r["diffs"] if d[1] != "file"]
-            print(f"== {r['name']}: {len(shown)} differ ({len(r['diffs']) - len(shown)} name the file clang compiled)", flush=True)
+            shown = [d for d in r["diffs"] if d[1] != "file" and not (d[1] == "zero" and d[0].startswith(KNOWN))]
+            known = sum(1 for d in r["diffs"] if d[1] == "zero" and d[0].startswith(KNOWN))
+            print(f"== {r['name']}: {len(shown)} differ ({len(r['diffs']) - len(shown) - known} name the file clang compiled, {known} known)", flush=True)
             for d in shown[:20]:
                 print(f"   {d[1]} {d[0]}: {d[2]}", flush=True)
             if args.summary:

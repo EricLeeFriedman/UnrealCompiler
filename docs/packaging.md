@@ -22,8 +22,8 @@ new engine version.
 3. **Our frontend** (`toolchain\bin\ucc.exe`, built from `src/server/shim_main.cpp`) compiles
    each C++ file to its object, and LLVM's clang-cl (`toolchain\llvm\bin\clang-cl.exe`, run as
    clang with `--driver-mode=gcc`) turns our module into machine code. Whatever ours cannot
-   finish (PCH creation, C files, a file it does not handle yet) goes to that LLVM clang-cl
-   unchanged, so a build always completes. Every compile adds a line to `frontend.log`.
+   finish (C files, a file it does not handle yet) goes to that LLVM clang-cl, so a build
+   always completes. Precompiled headers are ours too ([build-scheduler.md](build-scheduler.md#precompiled-headers-on-the-frontend-route)). Every compile adds a line to `frontend.log`.
 4. **The build scheduler** (optional): a small UBT executor, `UccBuildExecutor.cs`, hands the
    build's actions to `ucc-build`, which schedules them ([build-scheduler.md](build-scheduler.md)).
    It runs every action as UBT wrote it, so it works with any compiler, ours included.

@@ -5,15 +5,16 @@
 // cannot be reached it runs the real compiler itself, so a build never fails because of the
 // server.
 //
-// The command line is forwarded as UBT wrote it, with one exception: when ucc.cfg sets
+// The command line is forwarded as UBT wrote it, with two exceptions: when ucc.cfg sets
 // pch_debug_info, a compile that creates a precompiled header gets kPchDebugInfoArg (args.h)
-// added. That holds on every path, the direct ones included, so a PCH is built the same way
-// whether or not the server was reachable.
+// added; and when a forced include has a .pch our frontend wrote beside it, which clang cannot
+// read, the forced includes are passed to clang itself (cc_without_our_pchs). Both hold on every
+// path, the direct ones included, so a compile is the same whether or not the server was reachable.
 //
-// With `frontend = 1` in ucc.cfg, a compile of a .cpp file to an object is compiled by our
-// frontend and LLVM instead (cc_compile.h), in a second process of this program started as
-// `clang-cl.exe --ucc-frontend <the same arguments>`. When that does not end in an object, the
-// compile goes on as above, so clang-cl compiles it.
+// With `frontend = 1` in ucc.cfg, a compile of a .cpp file to an object (or to a precompiled
+// header and its object) is compiled by our frontend and LLVM instead (cc_compile.h), in a
+// second process of this program started as `clang-cl.exe --ucc-frontend <the same arguments>`.
+// When that does not end in an object, the compile goes on as above, so clang-cl compiles it.
 //
 // Settings come from ucc.cfg next to this executable (see config.h). Environment switches:
 //   UCC_DISABLE=1         skip the server and run the real compiler directly
@@ -64,6 +65,7 @@ struct Shim {
     OsStr endpoint;
     ClientInfo info;
     StdioRelay relay;
+    OsStr clang_rsp;     // the response file without_our_pchs wrote, deleted at exit; empty if none
     bool verbose;
     bool require_server;
     u64 started_ns;
@@ -131,6 +133,15 @@ static void make_dirs(Arena* arena, OsStr path, bool parent_only) {
 
 // ---------------------------------------------------------------- the frontend route
 
+// The cache folder (CcSettings::cache_dir), made if it is missing.
+static OsStr cache_dir(Shim* shim) {
+    Arena* arena = shim->arena;
+    OsStr dir = os_getenv(arena, "UCC_CACHE_DIR");
+    if (dir.empty()) dir = shim->config.cache_dir.size ? resolve_config_path(arena, shim->config.cache_dir) : os_path_join(arena, os_exe_dir(arena), "ucc-cache");
+    make_dirs(arena, dir, false);
+    return dir;
+}
+
 static CcSettings frontend_settings(Shim* shim) {
     Arena* arena = shim->arena;
     CcSettings s = {};
@@ -154,11 +165,7 @@ static CcSettings frontend_settings(Shim* shim) {
         s.clang = sep ? os_path_join(arena, {path, dir}, "clang") : os_from_cstr(arena, "clang");
 #endif
     }
-    OsStr cache_dir = os_getenv(arena, "UCC_CACHE_DIR");
-    if (!cache_dir.empty()) s.cache_dir = cache_dir;
-    else if (shim->config.cache_dir.size) s.cache_dir = resolve_config_path(arena, shim->config.cache_dir);
-    else s.cache_dir = os_path_join(arena, os_exe_dir(arena), "ucc-cache");
-    make_dirs(arena, s.cache_dir, false);
+    s.cache_dir = cache_dir(shim);
     s.debug_info = shim->config.frontend_debug_info != 0;
     s.pch_types = shim->config.pch_debug_info != 0;
     s.keep_ir = env_flag(arena, "UCC_KEEP_IR");
@@ -242,20 +249,53 @@ static void try_frontend(Shim* shim, int argc, char** argv) {
     if (shim->verbose) errf("ucc: %s: %s (exit code %d); clang-cl compiles it\n", source.data, why, r.exit_code);
 }
 
+// The arguments clang-cl is given: as they came, unless a forced include has a .pch of our
+// frontend's beside it, which clang would try to read (cc_without_our_pchs). Then they are
+// rewritten into a response file in the cache folder, as `@file`.
+static Bytes without_our_pchs(Shim* shim, Bytes native) {
+    Arena* arena = shim->arena;
+    Slice<Str> expanded = {}, rewritten = {};
+    Str unreadable = {};
+    if (!cc_expand(arena, cc_args_from_native(arena, native), &expanded, &unreadable) || !cc_without_our_pchs(arena, expanded, &rewritten)) return native;
+    char name[48] = {};
+    memcpy(name, "clang_", 6);
+    u32 n = 6;
+    char digits[12];
+    u32 count = 0;
+    for (u32 pid = os_pid(); count == 0 || pid; pid /= 10) digits[count++] = static_cast<char>('0' + pid % 10);
+    while (count) name[n++] = digits[--count];
+    memcpy(name + n, ".rsp", 5);
+    OsStr rsp = os_path_join(arena, cache_dir(shim), name);
+    Str text = cc_join(arena, rewritten);
+    if (!os_write_file(rsp, {reinterpret_cast<const u8*>(text.data), text.len})) return native;
+    shim->clang_rsp = rsp;
+    const char* path = os_to_utf8(arena, rsp);
+    u64 len = strlen(path);
+    char* at = push_array<char>(arena, len + 2);
+    at[0] = '@';
+    memcpy(at + 1, path, len + 1);
+    Str arg = {at, len + 1};
+    if (shim->verbose) errf("ucc: a forced include has a .pch of ours; clang-cl reads the headers (%s)\n", path);
+    return os_args_from_list(arena, {&arg, 1});
+}
+
 [[noreturn]] static void finish(Shim* shim, i32 code) {
     os_stdio_relay_finish(&shim->relay);
+    if (!shim->clang_rsp.empty()) os_delete_file(shim->clang_rsp);
     os_exit(code);
 }
 
 [[noreturn]] static void compile_directly(Shim* shim, const char* why) {
     os_stdio_relay_finish(&shim->relay);
     if (shim->require_server) {
+        if (!shim->clang_rsp.empty()) os_delete_file(shim->clang_rsp);
         errf("ucc: %s, and UCC_REQUIRE_SERVER is set\n", why);
         os_exit(kShimFailure);
     }
     if (shim->verbose) errf("ucc: %s; running the compiler directly\n", why);
     u32 os_error = 0;
     i32 code = os_run_direct(shim->arena, shim->compiler, shim->info.args, &os_error);
+    if (!shim->clang_rsp.empty()) os_delete_file(shim->clang_rsp);
     if (code == -1 && os_error) {
         errf("ucc: cannot run %s (error %u)\n", os_to_utf8(shim->arena, shim->compiler), os_error);
         os_exit(kShimFailure);
@@ -307,6 +347,7 @@ static int shim_main(int argc, char** argv) {
     if (shim.endpoint.empty()) shim.endpoint = os_default_endpoint(&arena);
 
     os_client_capture(&arena, argc, argv, &shim.info, &shim.relay);
+    shim.info.args = without_our_pchs(&shim, shim.info.args);
     if (shim.config.pch_debug_info && args_create_pch(&arena, shim.info.args))
         shim.info.args = args_append(&arena, shim.info.args, kPchDebugInfoArg);
 

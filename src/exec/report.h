@@ -1,4 +1,4 @@
-// What the executor says about a build: a few lines for the console, and a JSON file with the
+// What ucc-build says about a build: a few lines for the console, and a JSON file with the
 // groups, PCHs and per-action timings for tools that plan from them.
 #pragma once
 

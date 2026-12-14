@@ -6,9 +6,10 @@
 
 - `server/`: the wire protocol, the shim's argument handling, and the shim and server end to end
   against a fake compiler.
-- `exec/`: the build executor: its JSON reader, the action graph and its analysis, the scheduler
-  with a stand-in for process spawning, and `ucc-build` end to end with scripts as the tools.
-  See [docs/ubt-executor.md](../docs/ubt-executor.md).
+- `exec/`: the build scheduler: its JSON reader, the dependency graph and its analysis, the
+  scheduling loop with a stand-in for process spawning, and `ucc-build` end to end with scripts
+  as the tools.
+  See [docs/build-scheduler.md](../docs/build-scheduler.md).
 - `lex/`: unit tests for the lexer, and `lex_dump`, the tool `tools/lex/compare_with_clang.py`
   uses to compare our tokens with clang's on engine source. See
   [docs/frontend.md](../docs/frontend.md).

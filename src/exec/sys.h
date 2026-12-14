@@ -1,8 +1,8 @@
-// What the executor needs from the operating system beyond the compile server's layer
+// What ucc-build needs from the operating system beyond the compile server's layer
 // (server/os.h): whole files, a lock, and child processes whose output is captured.
 //
 // Paths and command lines are UTF-8 here and converted at the call. Windows is the product; the
-// POSIX versions exist so the same executor runs in tests on Linux.
+// POSIX versions exist so the same scheduler runs in tests on Linux.
 #pragma once
 
 #include "base/arena.h"
@@ -43,7 +43,7 @@ u32 default_job_count();
 // ---------------------------------------------------------------- locking
 
 // A mutex and a condition variable. All-zero is not usable: call the init function first. They
-// are never destroyed; the executor's live as long as the process.
+// are never destroyed; ucc-build's live as long as the process.
 struct Lock {
     u64 storage[8];
 };

@@ -1,5 +1,6 @@
-// Runs an action graph: every action after its prerequisites, as many at once as there are job
-// slots, and among the actions that are ready always the one the most remaining work hangs on.
+// Runs a dependency graph of actions: every action after its prerequisites, as many at once as
+// there are job slots, and among the actions that are ready always the one the most remaining
+// work hangs on.
 #pragma once
 
 #include "exec/graph.h"

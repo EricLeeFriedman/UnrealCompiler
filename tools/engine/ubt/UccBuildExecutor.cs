@@ -1,5 +1,5 @@
 // UnrealCompiler: an executor for Unreal Build Tool that hands every action of a build to
-// ucc-build (docs/packaging.md and docs/ubt-executor.md in
+// ucc-build (docs/packaging.md and docs/build-scheduler.md in
 // https://github.com/EricLeeFriedman/UnrealCompiler).
 //
 // This file is not part of the engine. install_ucc.py copies it to

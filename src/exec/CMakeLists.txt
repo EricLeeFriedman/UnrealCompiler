@@ -1,4 +1,4 @@
-# The build executor (ucc-build): runs the whole action list of an Unreal Build Tool build.
+# The build scheduler (ucc-build): runs the whole action list of an Unreal Build Tool build.
 
 add_library(uc_exec_core STATIC
   cmdline.cpp

@@ -50,8 +50,8 @@ It finds the engine in the folders above the package. If the package is not unde
 folder, pass `-Engine <the folder that holds Engine\>`. It runs the installer with the engine's
 own Python and then rebuilds UBT.
 
-The installer adds `Compiler=Ucc` and the `ucc-build` executor. It makes eleven marked edits in five
-UBT files and adds two files:
+The installer adds `Compiler=Ucc` and `ucc-build`, the build scheduler. It makes eleven marked
+edits in five UBT files and adds two files:
 
 - `Engine\Source\Programs\UnrealBuildTool\Platform\Windows\UEBuildWindows.cs`
 - `Engine\Source\Programs\UnrealBuildTool\Platform\Windows\MicrosoftPlatformSDK.cs`
@@ -120,7 +120,7 @@ stops because it found no Ucc toolchain.
   `install-ucc.ps1 -Uninstall`, which also rebuilds UBT.
 - Switching back also compiles everything again, for the same reason as the first Ucc build:
   both compilers share the `Intermediate` folders.
-- The executor only schedules UBT's actions, with whatever compiler the build uses. To use UBT's
+- `ucc-build` only schedules UBT's actions, with whatever compiler the build uses. To use UBT's
   own executor for one build, set `UCC_BUILD_DISABLE=1`.
 
 ## Updating

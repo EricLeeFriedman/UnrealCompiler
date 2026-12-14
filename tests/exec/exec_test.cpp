@@ -1,4 +1,4 @@
-// Unit tests for the build executor: the JSON reader, command-line text, the action graph and
+// Unit tests for the build scheduler: the JSON reader, command-line text, the dependency graph and
 // its analysis, and the scheduler (with a stand-in for running processes). Any platform.
 #include "base/arena.h"
 #include "base/atomic.h"
@@ -177,7 +177,7 @@ static void test_paths(Arena* arena) {
     CHECK(!path_ends_with(s("ch"), s(".pch")));
 }
 
-// ---------------------------------------------------------------- the action graph
+// ---------------------------------------------------------------- the dependency graph
 
 // A small build in the shape UBT exports: a PCH, three translation units that use it (two with
 // the same settings, one with an extra define), one without it, a link and a copy step.

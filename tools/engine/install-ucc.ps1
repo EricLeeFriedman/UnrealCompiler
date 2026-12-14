@@ -1,6 +1,7 @@
 <#
 .SYNOPSIS
-    Adds UnrealCompiler to an engine's Unreal Build Tool (Compiler=Ucc and the ucc-build executor),
+    Adds UnrealCompiler to an engine's Unreal Build Tool (Compiler=Ucc, and a UBT executor that hands
+    each build to ucc-build, the build scheduler),
     then rebuilds UBT. Run once per engine, and again after an engine upgrade.
 
 .DESCRIPTION

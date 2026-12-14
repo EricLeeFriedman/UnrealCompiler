@@ -1,4 +1,4 @@
-// ucc-build: the build executor.
+// ucc-build: the build scheduler.
 //
 // Unreal Build Tool decides what a build has to do; this program does it. UBT is asked to write
 // its outdated actions to a file instead of running them (-WriteOutdatedActions), and ucc-build
@@ -125,7 +125,7 @@ static bool parse_options(Slice<Str> args, Options* options) {
 static int build(Arena* arena, const Options& options, Str path) {
     Graph* graph = push_struct_zero<Graph>(arena);
     if (!graph_init(graph)) {
-        errf("ucc-build: could not reserve memory for the action graph\n");
+        errf("ucc-build: could not reserve memory for the dependency graph\n");
         return 2;
     }
     GraphError error = {};

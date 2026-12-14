@@ -52,7 +52,8 @@ And two files, copied to `Engine/Restricted/UnrealCompiler/Source/Programs/Unrea
 
 - `UccPackage.cs`: finding and checking the package, and the compiler's name (used by edits 4,
   5, 7, 8 and 9).
-- `UccBuildExecutor.cs`: the executor.
+- `UccBuildExecutor.cs`: the UBT executor that hands each build's actions to `ucc-build`, the
+  build scheduler.
 
 If a new UBT stops compiling the Restricted folder, check `UnrealBuildTool.csproj` for the
 `Restricted/*/Source/Programs/UnrealBuildTool/**/*.cs` include; the two files can also go
@@ -88,7 +89,7 @@ After applying and rebuilding UBT:
    `ours` are files our frontend compiled.
 4. Without the package (rename the folder), the same command warns
    `Compiler=Ucc: no package found in ...` and UBT stops with no Ucc toolchain; a build without
-   `Compiler=Ucc` is unaffected and the executor reports `not used`.
+   `Compiler=Ucc` is unaffected and `UccBuildExecutor` reports `not used`.
 
 ## Why an engine change and not a plugin
 

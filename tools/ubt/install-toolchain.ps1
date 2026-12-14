@@ -37,7 +37,7 @@
     is made by our frontend and LLVM (the real clang.exe beside clang-cl.exe, at -O2), and falls
     back to clang-cl where ours cannot make a complete object; PCH creation and C files stay with
     clang-cl. Each compile adds a line to <Dest>\frontend.log saying who compiled it, and why
-    clang-cl did when it did. See docs/ubt-executor.md, "Our frontend in a stock UBT build".
+    clang-cl did when it did. See docs/build-scheduler.md, "Our frontend in a stock UBT build".
 
 .PARAMETER Check
     Report the state of an existing toolchain folder and change nothing.

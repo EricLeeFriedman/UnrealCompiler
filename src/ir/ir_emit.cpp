@@ -3434,6 +3434,7 @@ void converted_into(Emit* e, u32 node, const Expr& source, QualType from, QualTy
 void default_member(Emit* e, const RecordLayout* layout, u32 i, Str to);
 bool default_does_nothing(Emit* e, QualType type, u32 depth);
 void bind_member(Emit* e, QualType field_type, u32 init, Str address);
+Str static_member_of_temporary(Emit* e, u32 init, QualType referred_type);
 void closure_into(Emit* e, u32 init, Str address, QualType type);
 void default_into(Emit* e, QualType type, Str to, bool zero, u32 depth);
 void make_elements(Emit* e, QualType element, Str array, u64 count, u64 element_size);
@@ -7304,6 +7305,40 @@ static bool reference_takes_value(Sema* s, Val v, QualType referred) {
     return held.kind != kNone && held.kind != kVoid;
 }
 
+// What a reference to a number or a pointer, `referred`, given `v` is bound to: `v` itself; its
+// value, of which a temporary is made, when it is of another type (reference_takes_value); or,
+// for an object of a class, what its conversion function gives: the object a reference it
+// returns refers to ("operator double&()"), or else the value it returns ("operator double()"
+// for a "const double&", [dcl.init.ref]/5.4.1), again for a temporary.
+Val referent_for(Emit* e, Val v, QualType referred) {
+    Sema* s = e->s;
+    if (e->why != nullptr) return Val{};
+    if (reference_takes_value(s, v, referred)) return load(e, v);
+    if (!v.is_lvalue || v.type == 0 || is_unresolved(s, v.type) || is_unresolved(s, referred) || canonical_type(s, v.type).kind != TypeKind::Record) return v;
+    QualType to = canonical(s, referred) & ~kQualMask;
+    TypeKind to_kind = canonical_type(s, to).kind;
+    if (to_kind == TypeKind::Record || to_kind == TypeKind::Closure || to_kind == TypeKind::Array || to_kind == TypeKind::Function) return v;
+    Scalar held = scalar_of(s, to);
+    if (held.kind == kNone || held.kind == kVoid) return v;
+    u32 inst = 0;
+    u32 fn = class_conversion_to(s, v.type, to, &inst, false);
+    QualType returned = fn != 0 ? conversion_target(s, fn, inst) : 0;
+    if (returned != 0 && !is_unresolved(s, returned) && is_reference(s, returned)) {
+        QualType returned_to = canonical(s, canonical_type(s, returned).a) & ~kQualMask;
+        if (returned_to == to || similar_pointers(s, returned_to, to)) {
+            Val made = call_given(e, 0, fn, inst, returned, &v, 1, Str{});
+            if (e->why != nullptr) return Val{};
+            Val object = {};
+            object.text = made.text;
+            object.type = returned_to;
+            object.scalar = scalar_of(s, returned_to);
+            object.is_lvalue = true;
+            return object;
+        }
+    }
+    return through_conversion_to(e, v, to);
+}
+
 Str converted_for_reference(Emit* e, u32 arg, QualType to) {
     Sema* s = e->s;
     if (canonical_type(s, to).kind != TypeKind::Record) return Str{};
@@ -7731,7 +7766,7 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
                 if (e->why != nullptr) return Val{};
                 if (given_here != nullptr) referred = given_converted(e, referred, canonical_type(s, param).a);
                 if (e->why != nullptr) return Val{};
-                if (reference_takes_value(s, referred, canonical_type(s, param).a)) referred = load(e, referred);
+                referred = referent_for(e, referred, canonical_type(s, param).a);
                 if (!referred.is_lvalue) {
                     // A reference to a value that is not an object yet: the value is put in a
                     // temporary, as the referred type, and that is what is referred to.
@@ -11529,8 +11564,11 @@ void bind_member(Emit* e, QualType field_type, u32 init, Str address) {
     // (A bit-field, or an object of another type than the one referred to, "{ Int32, Mask.Bit }"
     // for a "const int64&" and a "const int&": its value, which a temporary is made of below.
     // [dcl.init.ref]/5.4)
-    if (object.bit_width != 0 || reference_takes_value(s, object, referred)) {
+    if (object.bit_width != 0) {
         object = load(e, object);
+        if (e->why != nullptr) return;
+    } else {
+        object = referent_for(e, object, referred);
         if (e->why != nullptr) return;
     }
     if (!object.is_lvalue && object.scalar.kind != kNone && object.scalar.kind != kVoid && object.scalar.kind != kVector) {
@@ -14824,6 +14862,16 @@ void declare_local(Emit* e, u32 decl, bool made_now = false) {
                 return;
             }
         }
+        if (e->static_members.len != 0) {
+            Str bound = static_member_of_temporary(e, init, canonical_type(s, type).a);
+            if (e->why != nullptr) return;
+            if (bound.len != 0) {
+                ensure_block(e);
+                putf(e->out, "  store ptr %.*s, ptr %.*s, align 8\n", S(bound), S(address));
+                flush_temps(e);
+                return;
+            }
+        }
         // (A name of the type referred to: the object it names, a constant's too,
         // "const double& Scale = Limits::Scale;".)
         u32 outer_place = e->place_of;
@@ -14833,7 +14881,8 @@ void declare_local(Emit* e, u32 decl, bool made_now = false) {
         Val object = with_address(e, expr(e, init));
         e->place_of = outer_place;
         if (e->why != nullptr) return;
-        if (reference_takes_value(s, object, referred)) object = load(e, object);
+        object = referent_for(e, object, referred);
+        if (e->why != nullptr) return;
         bool number_held = false;
         if (!object.is_lvalue && object.scalar.kind != kNone && object.scalar.kind != kVoid && object.scalar.kind != kVector) {
             // A number or a pointer, "auto&& v = Invoke(Projection, x);": a temporary of the
@@ -14915,6 +14964,70 @@ void declare_local(Emit* e, u32 decl, bool made_now = false) {
         value = convert(e, rvalue_for(e, init, type), type & ~kQualMask, false);
     }
     store(e, value, address);
+}
+
+// A reference of static storage bound to a member of an object made here, "static const T& R =
+// Pr{8, T{8}}.y;": the whole object is made a variable of the module (static_member_temporary)
+// that lives as long as the reference ([class.temporary]/6), not a slot of the function that
+// made it, and ended when the program ends. The address of the member, converted to
+// `referred_type`; empty if `init` is not a member of an object made here.
+Str static_member_of_temporary(Emit* e, u32 init, QualType referred_type) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    QualType referred = canonical(s, referred_type) & ~kQualMask;
+    u32 chain[16] = {};
+    u32 links = 0;
+    u32 base = init;
+    for (;;) {
+        const Node& n = p->nodes.data[base];
+        if (n.kind == NodeKind::Paren && n.first != 0) {
+            base = n.first;
+        } else if (n.kind == NodeKind::Member && n.op != static_cast<u16>(Tok::Arrow) && links < 16) {
+            chain[links++] = base;
+            base = n.first;
+        } else {
+            break;
+        }
+    }
+    if (links == 0) return Str{};
+    Expr whole = body_expr(&e->typer, base);
+    QualType whole_type = whole.type != 0 && !is_unresolved(s, whole.type) ? canonical(s, whole.type) & ~kQualMask : 0;
+    u64 size = 0;
+    u32 align = 0;
+    Why why = Why::None;
+    if (whole_type == 0 || whole.category != kPrvalue || canonical_type(s, whole_type).kind != TypeKind::Record || !sema_size_align(s, whole_type, &size, &align, &why)) {
+        return Str{};
+    }
+    Expr last = body_expr(&e->typer, chain[0]);
+    QualType last_type = last.type != 0 && !is_unresolved(s, last.type) ? canonical(s, last.type) & ~kQualMask : 0;
+    u64 offset = 0;
+    bool down = false;
+    if (last.bit_width != 0 || last_type == 0 ||
+        !(last_type == referred || (canonical_type(s, last_type).kind == TypeKind::Record && class_offset(s, last_type, referred, &offset, &down) && !down))) {
+        return Str{};
+    }
+    for (u32 i = 0; i < links; ++i) {
+        u32 decl = 0;
+        u32 inst = 0;
+        if (!body_member(&e->typer, chain[i], &decl, &inst) || p->decls.data[decl].kind != DeclKind::Field) return Str{};
+        if (is_reference(s, decl_type(s, decl, inst))) return Str{};  // (what a reference member refers to is not the object's)
+    }
+    Str held_at = static_member_temporary(e, size, align);
+    construct_into(e, whole_type, base, false, held_at);
+    if (e->why != nullptr) return Str{};
+    end_static_member_temporary(e, held_at, whole_type);
+    Val object = {};
+    object.text = held_at;
+    object.type = whole_type;
+    object.is_lvalue = true;
+    for (u32 i = links; i-- > 0 && e->why == nullptr;) {
+        u32 decl = 0;
+        u32 inst = 0;
+        body_member(&e->typer, chain[i], &decl, &inst);
+        object = field_of(e, object.text, object.type, decl, body_expr(&e->typer, chain[i]).type, 0);
+    }
+    if (e->why != nullptr) return Str{};
+    return reference_to(e, object, referred_type);
 }
 
 // The names of the structured binding `whole`, once the object they are of is made: each one's
@@ -15388,10 +15501,10 @@ void range_for_statement(Emit* e, u32 node) {
             element = Val{};
         }
     }
-    if (element.text.len != 0 && by_reference && !is_class && reference_takes_value(s, element, held)) {
+    if (element.text.len != 0 && by_reference && !is_class) {
         // An element of another type than the one referred to, "for (const int64& V : Int32s)":
         // its value, which the reference is bound to a temporary of below. ([dcl.init.ref]/5.4)
-        element = load(e, element);
+        element = referent_for(e, element, held);
         if (e->why != nullptr) return;
     }
     if (element.text.len != 0) {
@@ -21042,7 +21155,17 @@ static void emit_global_made_here(Module* m, u32 var, QualType type, u32 inst, b
                      (from == referred || (canonical_type(s, from).kind == TypeKind::Record && canonical_type(s, referred).kind == TypeKind::Record &&
                                            class_offset(s, from, referred, &offset, &down) && !down));
         Str bound = {};
-        if (binds) {
+        if (binds && !per_thread && typed.category == kXvalue) {
+            // (A member of an object made here, "const T& R = Pr{5, T{5}}.y;": that object lives
+            // as long as the reference.)
+            e->static_members = place;
+            e->static_member_count = 0;
+            bound = static_member_of_temporary(e, single, referred);
+            e->static_members = Str{};
+        }
+        if (bound.len != 0 || e->why != nullptr) {
+            // (Bound above, or failed.)
+        } else if (binds) {
             Val referent = with_address(e, expr(e, single));
             if (e->why == nullptr && !referent.is_lvalue) fail(e, "a reference of a namespace bound to a temporary");
             bound = reference_to(e, referent, referred);

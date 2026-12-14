@@ -1,0 +1,20 @@
+// "const double& r = s;" with s of a class whose "operator double() const" returns a value: a
+// temporary double made of what it returns, which a later change to s does not reach
+// ([dcl.init.ref]/5.4.1); not s itself read as a double. With "operator double&()", the double
+// that returns. So too as a parameter, a member of an aggregate and a range-for element.
+struct CvD { int i = 13; operator double() const { return i + 0.5; } };
+struct CvL { double d = 2.25; operator double&() { return d; } };
+struct A { int z; const double& r; };
+static int g(const double& r) { return (int)(r * 4); }
+int run() {
+    CvD s;
+    CvL l;
+    const double& r = s;
+    double& lr = l;
+    A a{1, s};
+    CvD arr[2];
+    int sum = 0;
+    for (const double& e : arr) sum += (int)(e * 2);
+    s.i = 77;
+    return (int)(r * 4) + (&lr == &l.d) * 100 + (int)(a.r * 4) * 1000 + g(s) * 100000 + sum * 100000000;
+}

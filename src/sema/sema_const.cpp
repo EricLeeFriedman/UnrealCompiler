@@ -4675,6 +4675,14 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
             if (viable && ct.kind == TypeKind::Builtin && of_builtin(s, args[i], ct.builtin)) ++exact;
         }
         if (!viable) continue;
+        if (p->decls.data[fn].init != 0 && candidate_inst != 0 && p->decls.data[fn].parent != 0 &&
+            p->decls.data[p->decls.data[fn].parent].kind == DeclKind::FunctionTemplate) {
+            // An instance the program specializes itself, "template <> constexpr bool
+            // Supported<double>() { return true; }" in the class after the call (GameplayCameras'
+            // IsSupportedBlendableParameterType): that specialization's body, not the template's.
+            u32 special = definition_of(s, fn, candidate_inst);
+            if (special != 0 && special != fn && p->decls.data[special].init != 0) fn = special;
+        }
         if (p->decls.data[fn].init == 0) {
             // Declared here and defined after, "template <class... A> template <EFlags F>
             // constexpr int32 TInfo<A...>::First() {...}" for a static member's initializer an

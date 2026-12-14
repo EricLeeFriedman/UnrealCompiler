@@ -57,6 +57,10 @@ sys.path.insert(0, os.path.join(REPO, "tools", "bench"))
 import clang_args  # noqa: E402
 from compare_with_clang import DATE, SOURCE_DATE_EPOCH, TIME, split_job  # noqa: E402
 
+# The objects of the compiles our frontend takes: of a C++ file by any extension clang-cl reads as
+# C++, or of a C file (UBT names an object <file>.<extension>.obj).
+OUR_OBJECTS = (".cpp.obj", ".cc.obj", ".cxx.obj", ".cp.obj", ".c++.obj", ".c.obj")
+
 
 def cmd_export(args) -> int:
     import bench  # (Windows: runs UBT)
@@ -153,10 +157,10 @@ def runtime_libraries(flat) -> list:
 
 def cmd_jobs(args) -> int:
     exported = json.load(open(os.path.join(args.work, "actions.json"), encoding="utf-8-sig"))
-    # A C++ or C compile: its object is <module folder>/<file>.cpp.obj (or .c.obj), and its source
+    # A C++ or C compile: its object is <module folder>/<file>.cpp.obj (or .cc.obj, .c.obj...), and its source
     # is named in its response file.
     compiles = [a for a in exported["Actions"] if a.get("Type") == "Compile" and "clang-cl" in os.path.basename(a.get("CommandPath", "")).lower()
-                and len(a.get("ProducedItems", [])) != 0 and a["ProducedItems"][0].lower().endswith((".cpp.obj", ".c.obj"))]
+                and len(a.get("ProducedItems", [])) != 0 and a["ProducedItems"][0].lower().endswith(OUR_OBJECTS)]
     by_module = collections.defaultdict(list)
     for a in compiles:
         by_module[os.path.basename(os.path.dirname(a["ProducedItems"][0]))].append(a)

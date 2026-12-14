@@ -19,8 +19,16 @@
 //
 // Anything short of a complete object (an error, a function or initializer not generated, LLVM
 // refusing the module, a crash, the time limit) ends the process with a non-zero code, and the
-// shim then hands the compile to clang-cl as it would without the route. A compile that creates
-// a precompiled header (/Yc), a C file or anything else cc_read turns down goes to clang-cl too.
+// shim then hands the compile to clang-cl as it would without the route. A C file or anything
+// else cc_read turns down goes to clang-cl too.
+//
+// A compile that creates a precompiled header (/Yc, /Fp<file>.pch) is ours as well. Its object
+// is the one clang-cl's /Yc makes with -fpch-debuginfo: the header's exported functions, and
+// with debug info every class the header defines (IrOptions::pch_object). Its .pch is not an
+// image of the header but a short file of ours (kCcPchMagic, cc_args.h): our compiles that use
+// the PCH read the header itself. When clang-cl has to compile one of those after all, the shim
+// passes it the forced includes so that clang does not try to read that .pch
+// (cc_without_our_pchs).
 #pragma once
 
 #include "server/cc_args.h"
@@ -44,10 +52,13 @@ struct CcSettings {
     OsStr real_compiler;  // clang-cl, for the predefined macros
     OsStr clang;          // clang, for the LLVM step
     OsStr cache_dir;
+    OsStr scratch_dir;    // where files that nothing reads after this compile go (the module and
+                          //   the predefines' response file); empty: beside the object and in
+                          //   cache_dir. Under UBA, the temporary folder (docs/distributed-builds.md)
     bool debug_info;      // modules with CodeView debug info (full_build.py --debug-info)
     bool pch_types;       // with debug_info: precompiled headers describe their types in their
                           //   objects (pch_debug_info), so a module that uses one declares them
-    bool keep_ir;         // leave <object>.ucc.ll (UCC_KEEP_IR)
+    bool keep_ir;         // leave <object>.ucc.ll (UCC_KEEP_IR), whatever scratch_dir says
     bool verbose;         // a line of timings on stderr
 };
 UC_ASSERT_PLAIN_DATA(CcSettings);

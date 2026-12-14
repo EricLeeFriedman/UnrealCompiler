@@ -144,6 +144,10 @@ static bool read_action(Graph* graph, JsonReader* r) {
             ok = read_flag(r, &action.flags, kActionShowStatus);
         } else if (key_is(key, "bShouldOutputLog")) {
             ok = read_flag(r, &action.flags, kActionShowLog);
+        } else if (key_is(key, "bCanExecuteRemotely")) {
+            ok = read_flag(r, &action.flags, kActionRemote);
+        } else if (key_is(key, "bCanExecuteInUBA")) {
+            ok = read_flag(r, &action.flags, kActionInUba);
         } else if (key_is(key, "PrerequisiteActions")) {
             ok = read_ids(graph, r, &action.prereqs);
         } else if (key_is(key, "ProducedItems")) {

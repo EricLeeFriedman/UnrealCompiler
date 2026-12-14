@@ -12,6 +12,7 @@
 #include "server/os.h"
 
 #include <cerrno>
+#include <dlfcn.h>
 #include <cstdlib>
 #include <fcntl.h>
 #include <poll.h>
@@ -124,6 +125,19 @@ Str temp_dir(Arena* arena) {
     while (text.len > 1 && text.data[text.len - 1] == '/') --text.len;
     return push_str(arena, text);
 }
+
+void* library_load(Arena* scratch, Str path) {
+    Temp temp = temp_begin(scratch);
+    heap_allow_begin("dlopen allocates");
+    void* library = dlopen(push_str(scratch, path).data, RTLD_NOW | RTLD_LOCAL);
+    heap_allow_end();
+    temp_end(temp);
+    return library;
+}
+
+void* library_symbol(void* library, const char* name) { return dlsym(library, name); }
+
+Str program_data_dir(Arena*) { return {}; }
 
 Slice<Str> program_args(Arena* arena, int argc, char** argv) {
     u64 count = argc > 1 ? static_cast<u64>(argc - 1) : 0;

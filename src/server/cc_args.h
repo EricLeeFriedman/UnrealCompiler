@@ -16,6 +16,9 @@ struct CcCompile {
     Str source;               // the one .cpp file
     Str object;               // /Fo
     Str depfile;              // /clang:-MF, empty if none: the Makefile-style list of what was read
+    // /Fp of a compile that creates a precompiled header (/Yc): the .pch it writes. Empty when it
+    // creates none. Our frontend makes such a compile's object and writes kCcPchMagic here.
+    Str pch;
     Slice<Str> include_dirs;  // /I, in order
     Slice<Str> system_dirs;   // -resource-dir=<d> as <d>\include first, then /imsvc, /external:I, -isystem
     Slice<Str> forced_includes;
@@ -47,9 +50,27 @@ Slice<Str> cc_args_from_native(Arena* arena, Bytes args);
 bool cc_expand(Arena* arena, Slice<Str> args, Slice<Str>* out, Str* unreadable);
 
 // Reads the expanded arguments of one compile. A compile goes to our frontend only when it
-// compiles one .cpp file to an object (/c, /Fo<file>.obj) and does nothing else: no PCH
-// creation (/Yc), no preprocessing only (/E, /EP, /P), no listing (/FA, /showIncludes), no C
-// (/TC, /Tc), no analysis.
+// compiles one .cpp file to an object (/c, /Fo<file>.obj), creating a precompiled header (/Yc)
+// only with /Fp naming it, and does nothing else: no preprocessing only (/E, /EP, /P), no listing
+// (/FA, /showIncludes), no C (/TC, /Tc), no analysis.
 CcCompile cc_read(Arena* arena, Slice<Str> args);
+
+// The .pch our frontend writes for a compile that creates a precompiled header (cc_compile.h).
+// It holds no image of the header: our compiles read the header itself. It exists because UBT
+// lists the .pch as an output and as an input of the compiles that use it, and because a compile
+// whose first forced include has a .pch beside it knows that the PCH's object describes the
+// header's classes (CcSettings::pch_types). The magic line is followed by the header's name.
+constexpr char kCcPchMagic[] = "ucc precompiled header 1\n";
+
+// True if the file at `path` (relative to the current directory) is a .pch our frontend wrote.
+bool cc_pch_is_ours(Arena* arena, Str path);
+
+// clang's driver uses X.h.pch for /FI X.h whenever that file exists, and a .pch of ours is not
+// one clang can read. For a compile that clang-cl has to do after all: when a forced include has a
+// .pch of ours beside it, `out` is `args` (expanded) with every forced include passed to clang
+// itself (-Xclang -include -Xclang X.h, in the same order, which the driver does not look beside)
+// and, unless the compile creates a PCH, without /Yu and /Fp. Returns false, leaving `out`
+// alone, when no forced include has one.
+bool cc_without_our_pchs(Arena* arena, Slice<Str> args, Slice<Str>* out);
 
 }  // namespace uc::ucc

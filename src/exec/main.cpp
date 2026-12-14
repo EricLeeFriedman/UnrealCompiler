@@ -19,6 +19,7 @@
 #include "exec/run.h"
 #include "exec/sys.h"
 #include "exec/text.h"
+#include "exec/uba.h"
 #include "server/client.h"
 #include "server/os.h"
 
@@ -47,6 +48,14 @@ static const char kUsage[] =
     "  --report <file>    write groups, PCHs and per-action timings as JSON\n"
     "  --history <file>   schedule by the action times in this file, and add this run's to it\n"
     "  --quiet            print only failures and the summary\n"
+    "  --uba <dir>        run as an Unreal Build Accelerator host with the UbaHost.dll in <dir>\n"
+    "                     (Engine/Binaries/Win64/UnrealBuildAccelerator/x64), so agents on other\n"
+    "                     machines take compiles this machine has no slot for\n"
+    "  --uba-horde        get agents from Horde (needs UbaCoordinatorHorde.dll in the --uba folder)\n"
+    "  --uba-agents <list>  connect to these machines running UbaAgent -listen (host[:port],...)\n"
+    "  --uba-remote <n>   compiles on agents at once (default 576)\n"
+    "  --uba-port <n>     the port agents connect to (default 1345)\n"
+    "  --uba-root <dir>   UBA's storage (default %ProgramData%\\Epic\\UnrealBuildAccelerator)\n"
     "  --keep-actions     ubt: do not delete the action file afterwards\n"
     "  --actions <file>   ubt: where UBT writes the action file (default: a temporary file)\n";
 
@@ -58,6 +67,7 @@ struct Options {
     Str server_exe;
     Str frontend_shim;
     RunOptions run;
+    UbaOptions uba;
     bool keep_actions;
     bool no_pch_debug_info;
     Slice<Str> ubt;  // the UBT executable and its arguments
@@ -104,6 +114,18 @@ static bool parse_options(Slice<Str> args, Options* options) {
             options->history_path = args[++i];
         } else if (str_eq(arg, str_lit("--actions")) && has_value && is_ubt) {
             options->actions_path = args[++i];
+        } else if (str_eq(arg, str_lit("--uba")) && has_value) {
+            options->uba.binaries_dir = args[++i];
+        } else if (str_eq(arg, str_lit("--uba-horde"))) {
+            options->uba.horde = true;
+        } else if (str_eq(arg, str_lit("--uba-agents")) && has_value) {
+            options->uba.agents = args[++i];
+        } else if (str_eq(arg, str_lit("--uba-remote")) && has_value) {
+            if (!parse_u32(args[++i], &options->uba.max_remote) || options->uba.max_remote == 0) return false;
+        } else if (str_eq(arg, str_lit("--uba-port")) && has_value) {
+            if (!parse_u32(args[++i], &options->uba.port) || options->uba.port == 0 || options->uba.port > 65535) return false;
+        } else if (str_eq(arg, str_lit("--uba-root")) && has_value) {
+            options->uba.root_dir = args[++i];
         } else if (str_eq(arg, str_lit("--stop-on-error"))) {
             options->run.stop_on_error = true;
         } else if (str_eq(arg, str_lit("--no-pch-debug-info"))) {
@@ -118,6 +140,10 @@ static bool parse_options(Slice<Str> args, Options* options) {
             return false;
         }
     }
+    // The UBA options other than --uba mean nothing without it.
+    bool uba_settings = options->uba.horde || options->uba.agents.len || options->uba.max_remote || options->uba.port ||
+                        options->uba.root_dir.len;
+    if (uba_settings && options->uba.binaries_dir.len == 0) return false;
     return is_ubt ? options->ubt.count != 0 : options->actions_path.len != 0;
 }
 
@@ -246,8 +272,40 @@ static int build(Arena* arena, const Options& options, Str path) {
             server.server_exe = ucc::os_from_utf8(arena, {reinterpret_cast<const u8*>(options.server_exe.data), options.server_exe.len});
             runner.server = &server;
         }
-        ok = run_graph(graph, options.run, run_action, &runner, &results, &summary);
+        // Opened after the environment is set: the agents' processes see this one's.
+        Uba* uba = nullptr;
+        UbaLocalRunner uba_local = {};
+        RunOptions run_options = options.run;
+        if (options.uba.binaries_dir.len != 0) {
+            uba = uba_start(arena, options.uba, graph->actions.count);
+            if (uba) {
+                run_options.remote = uba_remote_runner(uba);
+                uba_local.runner = &runner;
+                uba_local.uba = uba;
+            } else {
+                errf("ucc-build: building on this machine only\n");
+            }
+        }
+        if (uba) {
+            ok = run_graph(graph, run_options, uba_run_local, &uba_local, &results, &summary);
+        } else {
+            ok = run_graph(graph, run_options, run_action, &runner, &results, &summary);
+        }
         put_run_summary(&text, summary);
+        if (uba) {
+            UbaStats stats = uba_stop(uba, !options.run.quiet);
+            put(&text, "ucc-build: Unreal Build Accelerator: ");
+            put_u64(&text, stats.agents);
+            put(&text, " agents asked for, ");
+            put_u64(&text, stats.ran);
+            put(&text, " actions ran on them");
+            if (stats.given_back != 0) {
+                put(&text, ", ");
+                put_u64(&text, stats.given_back);
+                put(&text, " failed there or were given back and ran here");
+            }
+            put_char(&text, '\n');
+        }
         if (runner.server) {
             put(&text, "ucc-build: the compile server ran ");
             put_u64(&text, server.routed);

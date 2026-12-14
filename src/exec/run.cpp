@@ -8,6 +8,7 @@
 namespace uc::exec {
 
 static const u32 kMaxWorkers = 256;
+static const u32 kMaxRemoteWorkers = 1024;
 static const u64 kWorkerArenaReserve = gigabytes(1);  // one action's captured output
 
 struct Runner;
@@ -16,6 +17,7 @@ struct Worker {
     Runner* runner;
     Arena arena;
     ucc::OsThread thread;
+    bool remote;  // sends actions to agents (RemoteRunner) instead of running them here
 };
 
 // Everything below `lock` is shared by the workers and only touched while holding it.
@@ -29,13 +31,17 @@ struct Runner {
     Lock lock;
     Cond changed;       // an action became ready, or the run finished
     u32* missing;       // per action: prerequisites that have not succeeded yet
-    u32* ready;         // a heap of action indices, the most urgent first
+    u32* ready;         // a heap of action indices, the most urgent first: those that run here
     u32 ready_count;
+    u32* ready_remote;  // the same, for actions an agent could run (RemoteRunner); either may run them here
+    u32 ready_remote_count;
+    u8* local_only;     // per action: an agent gave it back, so it runs here
     ActionResult* results;
     u32 total;
     u32 finished;       // succeeded, failed or skipped
     u32 started;
     u32 running;
+    u32 running_local;  // of `running`, those on this machine (the memory brake counts these)
     bool stopping;
     u32 workers_waiting;  // worker threads that have started and wait for `go`
     bool go;              // every worker has started and the heap is sealed
@@ -59,35 +65,64 @@ static bool more_urgent(const Graph& graph, u32 a, u32 b) {
     return a < b;
 }
 
+static void heap_push(const Graph& graph, u32* heap, u32* count, u32 action) {
+    u32 at = (*count)++;
+    while (at != 0) {
+        u32 parent = (at - 1) / 2;
+        if (!more_urgent(graph, action, heap[parent])) break;
+        heap[at] = heap[parent];
+        at = parent;
+    }
+    heap[at] = action;
+}
+
+static u32 heap_pop(const Graph& graph, u32* heap, u32* count) {
+    u32 top = heap[0];
+    u32 moved = heap[--*count];
+    u32 at = 0;
+    for (;;) {
+        u32 child = at * 2 + 1;
+        if (child >= *count) break;
+        if (child + 1 < *count && more_urgent(graph, heap[child + 1], heap[child])) ++child;
+        if (!more_urgent(graph, heap[child], moved)) break;
+        heap[at] = heap[child];
+        at = child;
+    }
+    if (*count != 0) heap[at] = moved;
+    return top;
+}
+
+// Whether an agent could run the action (RemoteRunner).
+static bool remote_capable(const Runner* r, u32 action) {
+    if (r->options.remote.slots == 0 || r->local_only[action]) return false;
+    const Action& a = r->graph->actions[action];
+    return (a.flags & kActionRemote) && (a.flags & kActionInUba) && a.kind != ActionKind::Link;
+}
+
+static void remote_demand(Runner* r) {
+    if (r->options.remote.demand) r->options.remote.demand(r->options.remote.context, r->ready_remote_count);
+}
+
 static void ready_push(Runner* r, Arena* scratch, u32 action) {
     r->results[action].state = ActionState::Ready;
     // (IR's size is known only now that what writes it has run.)
     Action* a = &r->graph->actions[action];
     if ((a->flags & kActionReadsIr) && !(a->flags & kActionTimed)) graph_estimate_from_inputs(r->graph, scratch, action);
-    u32 at = r->ready_count++;
-    while (at != 0) {
-        u32 parent = (at - 1) / 2;
-        if (!more_urgent(*r->graph, action, r->ready[parent])) break;
-        r->ready[at] = r->ready[parent];
-        at = parent;
+    if (remote_capable(r, action)) {
+        heap_push(*r->graph, r->ready_remote, &r->ready_remote_count, action);
+        remote_demand(r);
+    } else {
+        heap_push(*r->graph, r->ready, &r->ready_count, action);
     }
-    r->ready[at] = action;
 }
 
+// The most urgent ready action of either heap, for a local job slot.
 static u32 ready_pop(Runner* r) {
-    u32 top = r->ready[0];
-    u32 moved = r->ready[--r->ready_count];
-    u32 at = 0;
-    for (;;) {
-        u32 child = at * 2 + 1;
-        if (child >= r->ready_count) break;
-        if (child + 1 < r->ready_count && more_urgent(*r->graph, r->ready[child + 1], r->ready[child])) ++child;
-        if (!more_urgent(*r->graph, r->ready[child], moved)) break;
-        r->ready[at] = r->ready[child];
-        at = child;
-    }
-    if (r->ready_count != 0) r->ready[at] = moved;
-    return top;
+    if (r->ready_count != 0 && (r->ready_remote_count == 0 || more_urgent(*r->graph, r->ready[0], r->ready_remote[0])))
+        return heap_pop(*r->graph, r->ready, &r->ready_count);
+    u32 action = heap_pop(*r->graph, r->ready_remote, &r->ready_remote_count);
+    remote_demand(r);
+    return action;
 }
 
 // ---------------------------------------------------------------- running one action
@@ -176,24 +211,91 @@ static Str report_text(Runner* r, Arena* arena, u32 index, const SpawnResult& sp
     return text_str(&text);
 }
 
-static void worker_main(void* param) {
-    Worker* worker = static_cast<Worker*>(param);
-    Runner* r = worker->runner;
+// Starts the bookkeeping for `index`, which the caller has taken off a heap. Holds the lock.
+static ActionResult* begin_action(Runner* r, u32 index, bool remote) {
+    ActionResult* result = &r->results[index];
+    result->state = ActionState::Running;
+    result->remote = remote;
+    if (result->sequence == 0) result->sequence = ++r->started;
+    result->start_ns = ucc::os_now_ns() - r->started_ns;
+    r->summary.peak_running = max_of(r->summary.peak_running, ++r->running);
+    if (!remote) ++r->running_local;
+    return result;
+}
+
+// Records how `index` ended and readies what waited on it. Takes and releases the lock.
+static void end_action(Runner* r, Arena* arena, u32 index, const SpawnResult& spawn, bool remote) {
     Graph* graph = r->graph;
-    Arena* arena = &worker->arena;
+    bool ok = spawn.started && spawn.exit_code == 0;
+    const Action& action = graph->actions[index];
+    if (!ok && (action.flags & kActionDeleteOutputsOnError)) {
+        // A failed compiler can leave a truncated object file that looks up to date.
+        for (u32 f = action.outputs.first; f < action.outputs.first + action.outputs.count; ++f)
+            file_delete(arena, graph_str(graph, graph->files[f]));
+    }
 
     lock_acquire(&r->lock);
+    ActionResult* result = &r->results[index];
+    result->exit_code = spawn.exit_code;
+    result->os_error = spawn.os_error;
+    result->wall_ns = spawn.wall_ns;
+    result->cpu_ns = spawn.cpu_ns;
+    result->state = ok ? ActionState::Succeeded : ActionState::Failed;
+    r->summary.cpu_ns += spawn.cpu_ns;
+    if (remote) ++r->summary.remote;
+    --r->running;
+    if (!remote) --r->running_local;
+    ++r->finished;
+    // Numbered in the order actions finish, so the numbers on screen count up.
+    Str text = report_text(r, arena, index, spawn, r->finished);
+    if (ok) {
+        ++r->summary.succeeded;
+        for (u32 e = action.dependents.first, e_end = e + action.dependents.count; e < e_end; ++e) {
+            u32 after = graph->reverse_edges[e];
+            // An action skipped because the run is stopping no longer waits on anything.
+            if (--r->missing[after] == 0 && r->results[after].state == ActionState::Waiting) ready_push(r, arena, after);
+        }
+    } else {
+        ++r->summary.failed;
+        skip_dependents(r, arena, index);
+        if (r->options.stop_on_error && !r->stopping) {
+            r->stopping = true;
+            for (u32 i = 0; i < r->total; ++i) {
+                ActionState state = r->results[i].state;
+                if (state == ActionState::Waiting || state == ActionState::Ready) skip(r, i);
+            }
+            r->ready_count = 0;
+            r->ready_remote_count = 0;
+            remote_demand(r);
+        }
+    }
+    // Printed under the lock so the lines of two actions never interleave.
+    if (text.len) ucc::os_write_stdout({reinterpret_cast<const u8*>(text.data), text.len});
+    cond_wake_all(&r->changed);
+    lock_release(&r->lock);
+}
+
+static void wait_for_go(Runner* r) {
     ++r->workers_waiting;
     cond_wake_all(&r->changed);
     while (!r->go) cond_wait(&r->changed, &r->lock);
+}
+
+// A job slot on this machine.
+static void local_worker(Worker* worker) {
+    Runner* r = worker->runner;
+    Arena* arena = &worker->arena;
+
+    lock_acquire(&r->lock);
+    wait_for_go(r);
     for (;;) {
-        while (r->ready_count == 0 && r->finished != r->total) cond_wait(&r->changed, &r->lock);
-        if (r->ready_count == 0) break;  // everything has finished
+        while (r->ready_count == 0 && r->ready_remote_count == 0 && r->finished != r->total) cond_wait(&r->changed, &r->lock);
+        if (r->ready_count == 0 && r->ready_remote_count == 0) break;  // everything has finished
 
         // The memory brake. One action always runs, or a machine that is simply full would
         // never build anything. Nothing wakes a held worker when memory frees up, so it looks
-        // again a few times a second.
-        if (r->running != 0 && r->memory_limit < 100 && r->memory_load() >= r->memory_limit) {
+        // again a few times a second. Actions on agents use no memory here.
+        if (r->running_local != 0 && r->memory_limit < 100 && r->memory_load() >= r->memory_limit) {
             if (!r->holding) ++r->summary.memory_holds;
             r->holding = true;
             cond_wait_ms(&r->changed, &r->lock, 250);
@@ -202,59 +304,70 @@ static void worker_main(void* param) {
         r->holding = false;
 
         u32 index = ready_pop(r);
-        ActionResult* result = &r->results[index];
-        result->state = ActionState::Running;
-        result->sequence = ++r->started;
-        result->start_ns = ucc::os_now_ns() - r->started_ns;
-        r->summary.peak_running = max_of(r->summary.peak_running, ++r->running);
+        begin_action(r, index, false);
         lock_release(&r->lock);
 
-        SpawnResult spawn = r->run_action(r->context, arena, *graph, index);
-        bool ok = spawn.started && spawn.exit_code == 0;
-        const Action& action = graph->actions[index];
-        if (!ok && (action.flags & kActionDeleteOutputsOnError)) {
-            // A failed compiler can leave a truncated object file that looks up to date.
-            for (u32 f = action.outputs.first; f < action.outputs.first + action.outputs.count; ++f)
-                file_delete(arena, graph_str(graph, graph->files[f]));
-        }
-
+        SpawnResult spawn = r->run_action(r->context, arena, *r->graph, index);
+        end_action(r, arena, index, spawn, false);
+        arena_reset(arena);
         lock_acquire(&r->lock);
-        result->exit_code = spawn.exit_code;
-        result->os_error = spawn.os_error;
-        result->wall_ns = spawn.wall_ns;
-        result->cpu_ns = spawn.cpu_ns;
-        result->state = ok ? ActionState::Succeeded : ActionState::Failed;
-        r->summary.cpu_ns += spawn.cpu_ns;
-        --r->running;
-        ++r->finished;
-        // Numbered in the order actions finish, so the numbers on screen count up.
-        Str text = report_text(r, arena, index, spawn, r->finished);
-        if (ok) {
-            ++r->summary.succeeded;
-            for (u32 e = action.dependents.first, e_end = e + action.dependents.count; e < e_end; ++e) {
-                u32 after = graph->reverse_edges[e];
-                // An action skipped because the run is stopping no longer waits on anything.
-                if (--r->missing[after] == 0 && r->results[after].state == ActionState::Waiting) ready_push(r, arena, after);
-            }
-        } else {
-            ++r->summary.failed;
-            skip_dependents(r, arena, index);
-            if (r->options.stop_on_error && !r->stopping) {
-                r->stopping = true;
-                for (u32 i = 0; i < r->total; ++i) {
-                    ActionState state = r->results[i].state;
-                    if (state == ActionState::Waiting || state == ActionState::Ready) skip(r, i);
-                }
-                r->ready_count = 0;
-            }
+    }
+    lock_release(&r->lock);
+    cond_wake_all(&r->changed);
+}
+
+// A slot on the agents: sends the most urgent action no local slot has taken, once an agent
+// wants work. take_slot waits for that without the lock, so the heap is looked at again after.
+static void remote_worker(Worker* worker) {
+    Runner* r = worker->runner;
+    Arena* arena = &worker->arena;
+    const RemoteRunner& remote = r->options.remote;
+    bool have_slot = false;
+
+    lock_acquire(&r->lock);
+    wait_for_go(r);
+    for (;;) {
+        while (r->ready_remote_count == 0 && r->finished != r->total) cond_wait(&r->changed, &r->lock);
+        if (r->ready_remote_count == 0) break;  // everything has finished
+        if (!have_slot) {
+            lock_release(&r->lock);
+            have_slot = remote.take_slot(remote.context, 100);
+            lock_acquire(&r->lock);
+            continue;
         }
-        // Printed under the lock so the lines of two actions never interleave.
-        if (text.len) ucc::os_write_stdout({reinterpret_cast<const u8*>(text.data), text.len});
-        cond_wake_all(&r->changed);
+        have_slot = false;
+        u32 index = heap_pop(*r->graph, r->ready_remote, &r->ready_remote_count);
+        remote_demand(r);
+        begin_action(r, index, true);
+        lock_release(&r->lock);
+
+        SpawnResult spawn = remote.run(remote.context, arena, *r->graph, index);
+        if (spawn.returned) {
+            // Given back (the agent went away): it runs here, after what is ready already.
+            lock_acquire(&r->lock);
+            --r->running;
+            ++r->summary.returned;
+            r->local_only[index] = 1;
+            r->results[index].remote = false;
+            ready_push(r, arena, index);
+            cond_wake_all(&r->changed);
+        } else {
+            end_action(r, arena, index, spawn, true);
+            lock_acquire(&r->lock);
+        }
         arena_reset(arena);
     }
     lock_release(&r->lock);
     cond_wake_all(&r->changed);
+}
+
+static void worker_main(void* param) {
+    Worker* worker = static_cast<Worker*>(param);
+    if (worker->remote) {
+        remote_worker(worker);
+    } else {
+        local_worker(worker);
+    }
 }
 
 bool run_graph(Graph* graph, const RunOptions& options, RunActionFn run_action, void* context,
@@ -265,12 +378,16 @@ bool run_graph(Graph* graph, const RunOptions& options, RunActionFn run_action, 
     r->options = options;
     r->memory_limit = options.memory_limit_percent ? options.memory_limit_percent : kDefaultMemoryLimitPercent;
     r->memory_load = options.memory_load ? options.memory_load : memory_load_percent;
+    u32 remote_slots = options.remote.take_slot && options.remote.run ? min_of(options.remote.slots, kMaxRemoteWorkers) : 0;
+    r->options.remote.slots = remote_slots;
     r->run_action = run_action;
     r->context = context;
     r->total = n;
     r->results = push_array_zero<ActionResult>(&graph->arena, n);  // zero is ActionState::Waiting
     r->missing = push_array<u32>(&graph->arena, u64{n} + 1);
     r->ready = push_array<u32>(&graph->arena, u64{n} + 1);
+    r->ready_remote = push_array<u32>(&graph->arena, u64{n} + 1);
+    r->local_only = push_array_zero<u8>(&graph->arena, u64{n} + 1);
     lock_init(&r->lock);
     cond_init(&r->changed);
     for (u32 i = 0; i < n; ++i) r->missing[i] = graph->actions[i].prereqs.count;
@@ -283,11 +400,12 @@ bool run_graph(Graph* graph, const RunOptions& options, RunActionFn run_action, 
     r->summary.jobs = jobs;
     r->started_ns = ucc::os_now_ns();
 
-    Worker* workers = push_array_zero<Worker>(&graph->arena, jobs);
+    Worker* workers = push_array_zero<Worker>(&graph->arena, u64{jobs} + remote_slots);
     u32 running_workers = 0;
-    for (u32 i = 0; i < jobs && n != 0; ++i) {
+    for (u32 i = 0; i < jobs + remote_slots && n != 0; ++i) {
         Worker* worker = &workers[i];
         worker->runner = r;
+        worker->remote = i >= jobs;
         if (!arena_init(&worker->arena, {.reserve_size = kWorkerArenaReserve, .name = "scheduler worker"})) break;
         if (!ucc::os_thread_start(&worker->thread, worker_main, worker)) {
             arena_destroy(&worker->arena);

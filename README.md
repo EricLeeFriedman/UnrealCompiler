@@ -8,7 +8,7 @@ compile yet goes to LLVM's own clang-cl, which ships in the same package, so a b
 completes.
 
 It plugs into Unreal Build Tool (UBT) as a compiler of its own, `Compiler=Ucc`, with a small
-patch to five UBT files. It also has a build scheduler, `ucc-build`, a standalone program that
+patch to eight UBT files. It also has a build scheduler, `ucc-build`, a standalone program that
 runs a UBT build's whole action list with whatever compiler the build uses
 ([docs/build-scheduler.md](docs/build-scheduler.md)).
 
@@ -16,10 +16,10 @@ runs a UBT build's whole action list with whatever compiler the build uses
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/build-flow-dark.svg">
-  <img src="docs/images/build-flow.svg" width="680" alt="Unreal Build Tool with Compiler=Ucc contains UccBuildExecutor, which hands every action to ucc-build.exe, the build scheduler. ucc-build runs each compile as ucc.exe in driver mode, which picks a route: C++ files go to ucc.exe in frontend mode (parse, analyze, emit LLVM IR) and then the LLVM backend at -O2; C files, PCH creation and fallbacks go to the bundled clang-cl. Both produce .obj files, which lld-link links into DLLs and EXEs.">
+  <img src="docs/images/build-flow.svg" width="680" alt="Unreal Build Tool with Compiler=Ucc contains UccBuildExecutor, which hands every action to ucc-build.exe, the build scheduler. ucc-build runs each compile as ucc.exe in driver mode, which picks a route: C++ files and PCH creation go to ucc.exe in frontend mode (parse, analyze, emit LLVM IR) and then the LLVM backend at -O2; C files and fallbacks go to the bundled clang-cl. Both produce .obj files, which lld-link links into DLLs and EXEs.">
 </picture>
 
-- **Unreal Build Tool (UBT)** decides what has to run. `Compiler=Ucc` (a small patch to five UBT
+- **Unreal Build Tool (UBT)** decides what has to run. `Compiler=Ucc` (a small patch to eight UBT
   files) makes it write each compile as a call to our `ucc.exe`, laid out like a clang-cl
   toolchain.
 - **Executors** are UBT's own concept: the class that runs a build's actions.
@@ -27,10 +27,10 @@ runs a UBT build's whole action list with whatever compiler the build uses
   **`ucc-build.exe`**, our build scheduler, which sees the whole build at once and runs the
   actions with the most work waiting on them first. `ucc-build` can also send compiles to `ucc-server`,
   a compile server that stays up between builds.
-- **`ucc.exe`** is the compiler UBT runs. For a C++ file it starts itself again with
-  `--ucc-frontend`, which runs our frontend and hands the LLVM IR to the bundled clang-cl for
-  LLVM's `-O2` code generation. C files, precompiled-header creation, and any file our frontend
-  can't finish go to the bundled clang-cl unchanged, so a build always completes.
+- **`ucc.exe`** is the compiler UBT runs. For a C++ file, precompiled headers included, it starts
+  itself again with `--ucc-frontend`, which runs our frontend and hands the LLVM IR to the bundled
+  clang-cl for LLVM's `-O2` code generation. C files and any file our frontend can't finish go to
+  the bundled clang-cl, so a build always completes.
 - **Linking** is UBT's own link actions, run with LLVM's `lld-link.exe` from the same package.
 
 ## Status
@@ -57,6 +57,10 @@ To build an Unreal project with our compiler, download the package from the
 [docs/agent-install-ucc.md](docs/agent-install-ucc.md), which has the same steps with a check
 after each and a rollback.
 
+`Compiler=Ucc` keeps its objects in intermediate folders of its own (`UnrealEditorUcc` beside
+`UnrealEditor`), so the first build with it compiles everything once, and switching back and
+forth with your usual compiler afterwards only relinks.
+
 ## Layout
 
 | Path | What lives there |
@@ -80,7 +84,7 @@ after each and a rollback.
 | `tools/engine/` | The engine pin (`engine.lock.json`), `fetch-engine.ps1`, and the UBT patch for `Compiler=Ucc` (`install_ucc.py`, [docs/ubt-compiler-ucc.md](docs/ubt-compiler-ucc.md)) |
 | `tools/package/` | Makes the release package, `UnrealCompiler-Win64.zip` ([docs/packaging.md](docs/packaging.md)) |
 | `projects/BlankCpp/` | Minimal C++ project used as the small benchmark |
-| `docs/` | Install, design, setup and benchmark guides |
+| `docs/` | Install, design, setup and benchmark guides; distributed builds with Horde in [docs/distributed-builds.md](docs/distributed-builds.md) |
 | `engine/` | Engine checkout, fetched locally (gitignored, never committed) |
 | `ucc-toolchain/` | The drop-in toolchain folder, with our driver as `clang-cl.exe`, built locally (gitignored) |
 | `bench-results/` | Benchmark output (gitignored) |

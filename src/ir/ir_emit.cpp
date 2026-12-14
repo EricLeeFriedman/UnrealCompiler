@@ -380,6 +380,8 @@ struct Emit {
     QualType temp_type[kMaxTemps];  //   (an initializer of a few hundred elements has a temporary or more in each)
     Str temp_flag[kMaxTemps];  // for one made where it may not be evaluated ("a && f(T())"): a byte that is
                            //   1 while it is made; empty for the others
+    Str temp_held[kMaxTemps];  // for such a one whose address is a value computed where it was made: the
+                               //   slot that address is kept in, since the end does not see the value
     u32 temp_count;
     u32 loop_clean[64];    // by loop or switch: how many of clean_at were alive when it began (a break leaves those)
     u32 continue_clean[64];  //   and how many when the loop a continue goes back to began
@@ -3440,8 +3442,18 @@ void push_temp(Emit* e, Str address, QualType type) {
         ensure_block(e);
         putf(e->out, "  store i8 1, ptr %.*s, align 1\n", S(flag));
     }
+    // (Its address, if it is an instruction's value ("%t"), is that of a part of something made
+    // there too, such as the element of a braced list in "c ? F({x}) : F({x, y})": the end of the
+    // expression is not dominated by it, so it is kept in a slot.)
+    Str held = {};
+    if (flag.len != 0 && address.len > 2 && address.data[0] == '%' && address.data[1] == 't') {
+        held = temp_slot(e, 8, 8);
+        if (e->why != nullptr) return;
+        putf(e->out, "  store ptr %.*s, ptr %.*s, align 8\n", S(address), S(held));
+    }
     e->temp_at[e->temp_count] = address;
     e->temp_flag[e->temp_count] = flag;
+    e->temp_held[e->temp_count] = held;
     e->temp_type[e->temp_count++] = type;
 }
 
@@ -3465,7 +3477,13 @@ void flush_temps(Emit* e) {
         putf(e->out, "  %.*s = icmp ne i8 %.*s, 0\n", S(made), S(was));
         branch_if(e, made, yes, done);
         begin_block(e, yes);
-        destroy_object(e, e->temp_at[e->temp_count], e->temp_type[e->temp_count], 0);
+        Str at = e->temp_at[e->temp_count];
+        Str held = e->temp_held[e->temp_count];
+        if (held.len != 0) {
+            at = temp_name(e);
+            putf(e->out, "  %.*s = load ptr, ptr %.*s, align 8\n", S(at), S(held));
+        }
+        destroy_object(e, at, e->temp_type[e->temp_count], 0);
         ensure_block(e);
         putf(e->out, "  store i8 0, ptr %.*s, align 1\n", S(flag));
         branch(e, done);
@@ -15280,6 +15298,7 @@ void declare_local(Emit* e, u32 decl, bool made_now = false) {
                 e->temp_at[k - 1] = e->temp_at[k];
                 e->temp_type[k - 1] = e->temp_type[k];
                 e->temp_flag[k - 1] = e->temp_flag[k];
+                e->temp_held[k - 1] = e->temp_held[k];
             }
             --e->temp_count;
             flush_temps(e);
@@ -15705,6 +15724,7 @@ void range_for_statement(Emit* e, u32 node) {
                 e->temp_at[j - 1] = e->temp_at[j];
                 e->temp_flag[j - 1] = e->temp_flag[j];
                 e->temp_type[j - 1] = e->temp_type[j];
+                e->temp_held[j - 1] = e->temp_held[j];
             }
             --e->temp_count;
             break;
@@ -15922,6 +15942,7 @@ void range_for_statement(Emit* e, u32 node) {
                         e->temp_at[k - 1] = e->temp_at[k];
                         e->temp_type[k - 1] = e->temp_type[k];
                         e->temp_flag[k - 1] = e->temp_flag[k];
+                        e->temp_held[k - 1] = e->temp_held[k];
                     }
                     --e->temp_count;
                     flush_temps(e);

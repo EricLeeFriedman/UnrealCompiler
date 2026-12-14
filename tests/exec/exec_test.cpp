@@ -9,6 +9,8 @@
 #include "exec/report.h"
 #include "exec/run.h"
 #include "exec/text.h"
+#include "exec/uba.h"
+#include "server/os.h"
 
 #include <cstdio>
 #include <cstring>
@@ -741,6 +743,341 @@ static void test_run_ir_by_size(Arena* arena) {
     }
 }
 
+// Remote slots (RemoteRunner): actions UBT lets run remotely go to agents when a local slot has
+// not taken them first; links and local-only actions never do; one given back runs here.
+struct FakeRemote {
+    FakeRun local;
+    u32 remote_ran[64];
+    u32 remote_count;  // atomic
+    u32 returned_action;  // this one is given back the first time
+    u32 gave_back;        // atomic
+    u32 slots_taken;      // atomic
+    u32 last_demand;      // atomic
+    u32 hold;             // atomic: while 1, the local slot waits, so the agents get work
+};
+
+static bool fake_take_slot(void* context, u32) {
+    FakeRemote* fake = static_cast<FakeRemote*>(context);
+    atomic_add(&fake->slots_taken, 1u);
+    return true;
+}
+
+static void fake_demand(void* context, u32 ready) { atomic_store(&static_cast<FakeRemote*>(context)->last_demand, ready); }
+
+static SpawnResult fake_remote_run(void* context, Arena* arena, const Graph& graph, u32 action) {
+    FakeRemote* fake = static_cast<FakeRemote*>(context);
+    if (action == fake->returned_action && atomic_add(&fake->gave_back, 1u) == 0) {
+        SpawnResult back = {};
+        back.returned = true;
+        return back;
+    }
+    fake->remote_ran[atomic_add(&fake->remote_count, 1u)] = action;
+    SpawnResult result = fake_run(&fake->local, arena, graph, action);
+    atomic_store(&fake->hold, 0u);
+    return result;
+}
+
+static SpawnResult fake_slow_local(void* context, Arena* arena, const Graph& graph, u32 action) {
+    FakeRemote* fake = static_cast<FakeRemote*>(context);
+    // The first local action waits until an agent has run something, so both kinds of slot get work.
+    for (u32 spins = 0; atomic_load(&fake->hold) != 0 && spins < 2000; ++spins) ucc::os_sleep_ms(1);
+    return fake_run(&fake->local, arena, graph, action);
+}
+
+static void test_run_remote(Arena* arena) {
+    Graph* g = load(arena, R"({"Actions":[
+        {"Id":0,"Type":"Compile","StatusDescription":"a","bCanExecuteRemotely":true,"bCanExecuteInUBA":true},
+        {"Id":1,"Type":"Compile","StatusDescription":"b","bCanExecuteRemotely":true,"bCanExecuteInUBA":true},
+        {"Id":2,"Type":"Compile","StatusDescription":"c","bCanExecuteRemotely":true,"bCanExecuteInUBA":true},
+        {"Id":3,"Type":"Compile","StatusDescription":"d","bCanExecuteRemotely":true,"bCanExecuteInUBA":true},
+        {"Id":4,"Type":"Compile","StatusDescription":"pch","bCanExecuteRemotely":false,"bCanExecuteInUBA":true},
+        {"Id":5,"Type":"Compile","StatusDescription":"no-uba","bCanExecuteRemotely":true,"bCanExecuteInUBA":false},
+        {"Id":6,"Type":"Link","StatusDescription":"link","bCanExecuteRemotely":true,"bCanExecuteInUBA":true,
+         "PrerequisiteActions":[0,1,2,3,4,5]}]})");
+    CHECK((g->actions[0].flags & (kActionRemote | kActionInUba)) == (kActionRemote | kActionInUba));
+    CHECK(!(g->actions[4].flags & kActionRemote) && !(g->actions[5].flags & kActionInUba));
+    FakeRemote fake = {};
+    fake.returned_action = 3;
+    fake.hold = 1;
+    RunOptions options = {};
+    options.jobs = 1;
+    options.quiet = true;
+    options.memory_limit_percent = 100;
+    options.remote.slots = 2;
+    options.remote.take_slot = fake_take_slot;
+    options.remote.run = fake_remote_run;
+    options.remote.demand = fake_demand;
+    options.remote.context = &fake;
+    Slice<ActionResult> results = {};
+    RunSummary summary = {};
+    CHECK(run_graph(g, options, fake_slow_local, &fake, &results, &summary));
+    CHECK(summary.succeeded == 7 && summary.failed == 0);
+    // Whether 3 reaches an agent first depends on which slot takes it; if it does, it comes back.
+    CHECK(summary.returned == fake.gave_back && fake.gave_back <= 1);
+    CHECK(summary.remote == fake.remote_count && fake.remote_count >= 1);
+    for (u32 i = 0; i < fake.remote_count; ++i) CHECK(fake.remote_ran[i] <= 2);  // never 3 (given back), the PCH, no-uba or the link
+    CHECK(!results[3].remote && !results[4].remote && !results[5].remote && !results[6].remote);
+    u32 remote_flags = 0;
+    for (u32 i = 0; i < 7; ++i) remote_flags += results[i].remote;
+    CHECK(remote_flags == summary.remote);
+    CHECK(fake.last_demand == 0);
+    graph_destroy(g);
+
+    // Without take_slot and run, the slots are ignored and everything runs here.
+    g = load(arena, R"({"Actions":[{"Id":0,"bCanExecuteRemotely":true,"bCanExecuteInUBA":true}]})");
+    FakeRun plain = {};
+    RunOptions none = {};
+    none.quiet = true;
+    none.remote.slots = 4;
+    CHECK(run_graph(g, none, fake_run, &plain, &results, &summary));
+    CHECK(plain.count == 1 && summary.remote == 0);
+    graph_destroy(g);
+}
+
+// ucc-build as a UBA host (exec/uba.h), against a stand-in for UbaHost.dll: an "agent" thread
+// asks for work, one action is given back, one fails remotely, and both then run here.
+#if defined(_WIN32)
+#define UBA_TEXT(x) L##x
+#else
+#define UBA_TEXT(x) x
+#endif
+
+struct FakeUbaProcess {
+    const UbaChar* fields[4];  // as ProcessStartInfo begins: application, arguments, working dir, description
+    u32 action;
+    u32 done;       // atomic
+    u32 cancelled;  // atomic
+    u32 exit_code;
+};
+
+struct FakeUba {
+    void (*available)(void*, bool);
+    void* available_user;
+    void (*returned)(void*, void*);
+    void* returned_user;
+    FakeUbaProcess infos[64];
+    u32 info_count;  // atomic
+    FakeUbaProcess processes[64];
+    u32 process_count;  // atomic
+    u32 give_back_action;
+    u32 fail_action;
+    u32 gave_back;   // atomic
+    u32 cancelled;   // atomic
+    u32 requests;    // atomic: the agent's requests for work
+    u32 stop_agent;  // atomic
+    ucc::OsThread agent;
+    bool listening;
+    u32 clients;
+    char registered[4][512];
+    u32 registered_count;  // atomic
+    u32 hold_local;        // atomic: the local slot waits while this is 1
+};
+static FakeUba g_uba;
+
+static void* fake_handle(u64 n) { return reinterpret_cast<void*>(n); }
+static void* fake_writer() { return fake_handle(1); }
+static void* fake_network(void*, u32, u32, u32, bool) { return fake_handle(2); }
+static void fake_agent(void*) {
+    while (atomic_load(&g_uba.stop_agent) == 0) {
+        atomic_add(&g_uba.requests, 1u);
+        g_uba.available(g_uba.available_user, false);
+        ucc::os_sleep_ms(1);
+    }
+}
+static bool fake_listen(void*, int port, const UbaChar*, const UbaChar*) {
+    g_uba.listening = port == 1345;
+    return ucc::os_thread_start(&g_uba.agent, fake_agent, nullptr);
+}
+static bool fake_add_client(void*, const UbaChar*, int, const UbaChar*) { return ++g_uba.clients != 0; }
+static void fake_network_stop(void*) {
+    atomic_store(&g_uba.stop_agent, 1u);
+    ucc::os_thread_join(&g_uba.agent);
+}
+static void fake_destroy(void*) {}
+static void* fake_storage(void*, const UbaChar*, u64, bool, void*, const UbaChar*) { return fake_handle(3); }
+static void* fake_session_info(void*, void*, void*, const UbaChar*, const UbaChar*, bool, bool, bool, bool, bool, bool,
+                               bool, bool) {
+    return fake_handle(4);
+}
+static void* fake_session(void*, const u8*, u32) { return fake_handle(5); }
+static void fake_set_available(void*, void (*available)(void*, bool), void* user) {
+    g_uba.available = available;
+    g_uba.available_user = user;
+}
+static void fake_set_returned(void*, void (*returned)(void*, void*), void* user) {
+    g_uba.returned = returned;
+    g_uba.returned_user = user;
+}
+static bool fake_register(void*, const UbaChar* path) {
+    u32 at = atomic_add(&g_uba.registered_count, 1u);
+    if (at >= 4) return true;
+    u32 i = 0;
+    for (; path[i] && i < 511; ++i) g_uba.registered[at][i] = static_cast<char>(path[i]);
+    g_uba.registered[at][i] = 0;
+    return true;
+}
+static void* fake_start_info(const UbaChar* app, const UbaChar* args, const UbaChar* dir, const UbaChar* desc, u32, u64,
+                             bool, const UbaChar*, void*) {
+    FakeUbaProcess* info = &g_uba.infos[atomic_add(&g_uba.info_count, 1u)];
+    info->fields[0] = app;
+    info->fields[1] = args;
+    info->fields[2] = dir;
+    info->fields[3] = desc;
+    return info;
+}
+static void* fake_run_remote(void*, void* start_info, float, const void*, u32, bool) {
+    FakeUbaProcess* p = &g_uba.processes[atomic_add(&g_uba.process_count, 1u)];
+    *p = *static_cast<FakeUbaProcess*>(start_info);
+    p->action = uba_action_from_description(p->fields[3]);
+    if (p->action == g_uba.give_back_action) {
+        atomic_add(&g_uba.gave_back, 1u);
+        g_uba.returned(p, g_uba.returned_user);  // as UBA does when no agent is connected
+        return p;
+    }
+    p->exit_code = p->action == g_uba.fail_action ? 1 : 0;
+    atomic_store(&p->done, 1u);
+    atomic_store(&g_uba.hold_local, atomic_load(&g_uba.process_count) >= 3 ? 0u : 1u);
+    return p;
+}
+static FakeUbaProcess* fake_process(const void* handle) { return static_cast<FakeUbaProcess*>(const_cast<void*>(handle)); }
+static u32 fake_exit_code(const void* h) {
+    return atomic_load(&fake_process(h)->cancelled) != 0 ? 0x0FFFFFFFu : fake_process(h)->exit_code;
+}
+static const UbaChar* fake_log_line(const void*, u32 index) { return index == 0 ? UBA_TEXT("from the agent") : nullptr; }
+static u64 fake_ticks(const void*) { return 10; }
+static bool fake_wait(const void* h, u32) {
+    return atomic_load(&fake_process(h)->done) != 0 || atomic_load(&fake_process(h)->cancelled) != 0;
+}
+static void fake_cancel(const void* h, bool) {
+    atomic_store(&fake_process(h)->cancelled, 1u);
+    atomic_add(&g_uba.cancelled, 1u);
+}
+static void fake_destroy_const(const void*) {}
+static void fake_summary(void*) {}
+static const void* fake_get_start_info(const void* process) { return process; }
+
+static UbaApi fake_uba_api() {
+    UbaApi api = {};
+    api.LogWriter_GetDefault = fake_writer;
+    api.NetworkServer_Create = fake_network;
+    api.NetworkServer_StartListen = fake_listen;
+    api.NetworkServer_AddClient = fake_add_client;
+    api.NetworkServer_Stop = fake_network_stop;
+    api.NetworkServer_Destroy = fake_destroy;
+    api.StorageServer_Create = fake_storage;
+    api.StorageServer_Destroy = fake_destroy;
+    api.SessionServerCreateInfo_Create = fake_session_info;
+    api.SessionServerCreateInfo_Destroy = fake_destroy;
+    api.SessionServer_Create = fake_session;
+    api.SessionServer_SetRemoteProcessAvailable = fake_set_available;
+    api.SessionServer_SetRemoteProcessReturned = fake_set_returned;
+    api.SessionServer_RegisterNewFile = fake_register;
+    api.SessionServer_RunProcessRemote = fake_run_remote;
+    api.SessionServer_PrintSummary = fake_summary;
+    api.SessionServer_Destroy = fake_destroy;
+    api.ProcessStartInfo_Create = fake_start_info;
+    api.ProcessStartInfo_Destroy = fake_destroy;
+    api.ProcessHandle_GetExitCode = fake_exit_code;
+    api.ProcessHandle_GetLogLine = fake_log_line;
+    api.ProcessHandle_GetTotalProcessorTime = fake_ticks;
+    api.ProcessHandle_GetTotalWallTime = fake_ticks;
+    api.ProcessHandle_WaitForExit = fake_wait;
+    api.ProcessHandle_Cancel = fake_cancel;
+    api.ProcessHandle_Destroy = fake_destroy_const;
+    api.Process_GetStartInfo = fake_get_start_info;
+    return api;
+}
+
+static SpawnResult fake_held_local(void* context, Arena* arena, const Graph& graph, u32 action) {
+    // The local slot holds its first action until agents have had three, so they get work.
+    for (u32 spins = 0; atomic_load(&g_uba.hold_local) != 0 && spins < 5000; ++spins) ucc::os_sleep_ms(1);
+    return fake_run(static_cast<FakeRun*>(context), arena, graph, action);
+}
+
+static void test_uba(Arena* arena) {
+    CHECK(uba_action_from_description(UBA_TEXT("Actor.cpp #12")) == 12);
+    CHECK(uba_action_from_description(UBA_TEXT("#0")) == 0);
+    CHECK(uba_action_from_description(UBA_TEXT("Actor.cpp")) == ~0u);
+    CHECK(uba_action_from_description(UBA_TEXT("Actor.cpp #")) == ~0u);
+    CHECK(uba_action_from_description(UBA_TEXT("12")) == ~0u);
+    CHECK(uba_action_from_description(nullptr) == ~0u);
+
+    Graph* g = load(arena, R"({"Actions":[
+        {"Id":0,"Type":"Compile","StatusDescription":"a","bCanExecuteRemotely":false,"bCanExecuteInUBA":true},
+        {"Id":1,"Type":"Compile","StatusDescription":"b","bCanExecuteRemotely":true,"bCanExecuteInUBA":true},
+        {"Id":2,"Type":"Compile","StatusDescription":"c","bCanExecuteRemotely":true,"bCanExecuteInUBA":true},
+        {"Id":3,"Type":"Compile","StatusDescription":"d","bCanExecuteRemotely":true,"bCanExecuteInUBA":true},
+        {"Id":4,"Type":"Link","StatusDescription":"link","PrerequisiteActions":[0,1,2,3]}]})");
+    g_uba = {};
+    g_uba.give_back_action = 1;
+    g_uba.fail_action = 2;
+    g_uba.hold_local = 1;
+    Text root = {};
+    text_init(&root, arena);
+    put(&root, temp_dir(arena));
+    put(&root, "/ucc-exec-test-uba");
+    UbaOptions options = {};
+    options.root_dir = text_str(&root);
+    options.max_remote = 2;
+    options.agents = s("helper-1, helper-2:7001,");
+    Uba* uba = uba_start_with(arena, options, g->actions.count, fake_uba_api());
+    CHECK(uba != nullptr && g_uba.listening && g_uba.clients == 2);
+    if (!uba) return;
+
+    FakeRun local = {};
+    RunOptions run = {};
+    run.jobs = 1;
+    run.quiet = true;
+    run.memory_limit_percent = 100;
+    run.remote = uba_remote_runner(uba);
+    CHECK(run.remote.slots == 2);
+    Slice<ActionResult> results = {};
+    RunSummary summary = {};
+    CHECK(run_graph(g, run, fake_held_local, &local, &results, &summary));
+    UbaStats stats = uba_stop(uba, true);
+    CHECK(summary.succeeded == 5 && summary.failed == 0);
+    CHECK(stats.agents == 2);
+    // 0 (local only) is held here; agents get 1 (given back), 2 (fails there) and 3; 1 and 2 then run here.
+    CHECK(stats.sent == 3 && stats.ran == 1 && stats.given_back == 2);
+    CHECK(summary.remote == 1 && summary.returned == 2);
+    CHECK(results[3].remote && !results[0].remote && !results[1].remote && !results[2].remote && !results[4].remote);
+    CHECK(g_uba.gave_back == 1 && g_uba.cancelled == 1);
+    CHECK(local.count == 4);  // 0, 1, 2 and the link
+    CHECK(atomic_load(&g_uba.requests) != 0);
+    graph_destroy(g);
+
+#if !defined(_WIN32)
+    // A local action's outputs are registered with the session; one it did not write is not.
+    Text out = {};
+    text_init(&out, arena);
+    put(&out, text_str(&root));
+    put(&out, "/out.txt");
+    Text json = {};
+    text_init(&json, arena);
+    put(&json, R"({"Actions":[{"Id":0,"CommandPath":"/bin/sh","CommandArguments":"-c \"echo hi > ')");
+    put(&json, text_str(&out));
+    put(&json, R"('\"","ProducedItems":[")");
+    put(&json, text_str(&out));
+    put(&json, R"(",")");
+    put(&json, text_str(&root));
+    put(&json, R"(/never.txt"]}]})");
+    put_char(&json, 0);
+    g = load(arena, json.chars.data);
+    g_uba = {};
+    uba = uba_start_with(arena, UbaOptions{.root_dir = text_str(&root)}, g->actions.count, fake_uba_api());
+    CHECK(uba != nullptr);
+    if (!uba) return;
+    ActionRunner runner = {};
+    CHECK(spawner_init(&runner.spawner));
+    UbaLocalRunner uba_local = {&runner, uba};
+    SpawnResult spawned = uba_run_local(&uba_local, arena, *g, 0);
+    uba_stop(uba, false);
+    CHECK(spawned.started && spawned.exit_code == 0);
+    CHECK(g_uba.registered_count == 1 && same(s(g_uba.registered[0]), push_str(arena, text_str(&out)).data));
+    graph_destroy(g);
+#endif
+}
+
 int main() {
     Arena arena = {};
     if (!arena_init(&arena, {.reserve_size = megabytes(256), .name = "exec test"})) return 2;
@@ -760,6 +1097,8 @@ int main() {
     test_run_failure(&arena);
     test_run_empty(&arena);
     test_run_memory_brake(&arena);
+    test_run_remote(&arena);
+    test_uba(&arena);
     test_history(&arena);
     test_run_ir_by_size(&arena);
     arena_destroy(&arena);

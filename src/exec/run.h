@@ -13,6 +13,29 @@ namespace uc::exec {
 // the others into the page file, which costs far more than waiting for one to finish.
 constexpr u32 kDefaultMemoryLimitPercent = 90;
 
+// Carries out one action and waits for it. Called from worker threads, each with its own arena,
+// which holds the returned output until the action has been reported. The default starts the
+// action's command; tests substitute their own.
+using RunActionFn = SpawnResult (*)(void* context, Arena* arena, const Graph& graph, u32 action);
+
+// Running actions on other machines: Unreal Build Accelerator's agents, found through Horde
+// (exec/uba.h, docs/distributed-builds.md). All-zero: everything runs here.
+//
+// The local job slots always take the most urgent ready action, so the critical path stays on
+// this machine. Up to `slots` more workers send what is left to agents: an action UBT lets run
+// remotely (kActionRemote and kActionInUba, not a link), each time `take_slot` says an agent
+// wants work. An action an agent gives back (SpawnResult::returned) runs here instead.
+struct RemoteRunner {
+    u32 slots;  // remote actions at once
+    // Waits up to `wait_ms` for an agent that wants work. True: one does, and the next action this
+    // worker sends is its. Called without the scheduler's lock.
+    bool (*take_slot)(void* context, u32 wait_ms);
+    RunActionFn run;                           // runs the action on an agent and waits
+    void (*demand)(void* context, u32 ready);  // how many remote-capable actions wait; may be null
+    void* context;
+};
+UC_ASSERT_PLAIN_DATA(RemoteRunner);
+
 struct RunOptions {
     u32 jobs;            // actions at once; 0 = default_job_count()
     bool stop_on_error;  // after the first failure start nothing new (running actions finish)
@@ -21,6 +44,7 @@ struct RunOptions {
     // action starts unless none is running. 0 = kDefaultMemoryLimitPercent; 100 = no brake.
     u32 memory_limit_percent;
     u32 (*memory_load)();  // reads the percentage; null = memory_load_percent. For tests.
+    RemoteRunner remote;   // all-zero: no remote execution
 };
 UC_ASSERT_PLAIN_DATA(RunOptions);
 
@@ -38,6 +62,7 @@ struct ActionResult {
     i32 exit_code;
     u32 os_error;
     u32 sequence;  // 1 for the first action started, 2 for the second, ...; 0 if never started
+    bool remote;   // ran on an agent
     u64 start_ns;  // since the run began
     u64 wall_ns;
     u64 cpu_ns;
@@ -51,15 +76,12 @@ struct RunSummary {
     u32 skipped;
     u32 peak_running;
     u32 memory_holds;  // times the memory brake began holding actions back
+    u32 remote;        // actions that ran on agents
+    u32 returned;      // actions agents gave back, which then ran here
     u64 wall_ns;
     u64 cpu_ns;  // of the processes that were run
 };
 UC_ASSERT_PLAIN_DATA(RunSummary);
-
-// Carries out one action and waits for it. Called from worker threads, each with its own arena,
-// which holds the returned output until the action has been reported. The default starts the
-// action's command; tests substitute their own.
-using RunActionFn = SpawnResult (*)(void* context, Arena* arena, const Graph& graph, u32 action);
 
 // What the default RunActionFn needs.
 struct ActionRunner {

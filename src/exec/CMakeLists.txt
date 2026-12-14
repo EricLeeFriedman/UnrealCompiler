@@ -17,6 +17,8 @@ add_library(uc_exec_core STATIC
   sys_posix.cpp
   sys_win32.cpp
   text.h
+  uba.cpp
+  uba.h
 )
 target_link_libraries(uc_exec_core PUBLIC uc_server_core uc_base uc_build_flags)
 

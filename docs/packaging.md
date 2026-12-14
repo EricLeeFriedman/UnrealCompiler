@@ -22,8 +22,8 @@ new engine version.
 3. **Our frontend** (`toolchain\bin\ucc.exe`, built from `src/server/shim_main.cpp`) compiles
    each C++ file to its object, and LLVM's clang-cl (`toolchain\llvm\bin\clang-cl.exe`, run as
    clang with `--driver-mode=gcc`) turns our module into machine code. Whatever ours cannot
-   finish (PCH creation, C files, a file it does not handle yet) goes to that LLVM clang-cl
-   unchanged, so a build always completes. Every compile adds a line to `frontend.log`.
+   finish (C files, a file it does not handle yet) goes to that LLVM clang-cl, so a build
+   always completes. Precompiled headers are ours too ([build-scheduler.md](build-scheduler.md#precompiled-headers-on-the-frontend-route)). Every compile adds a line to `frontend.log`.
 4. **The build scheduler** (optional): a small UBT executor, `UccBuildExecutor.cs`, hands the
    build's actions to `ucc-build`, which schedules them ([build-scheduler.md](build-scheduler.md)).
    It runs every action as UBT wrote it, so it works with any compiler, ours included.
@@ -135,6 +135,7 @@ package's format does not change.
 | `UCC_FRONTEND=0` | the same toolchain, every compile by LLVM's clang-cl (for comparisons) |
 | `UCC_BUILD_DISABLE=1` | UBT's own executor for that build, not `ucc-build` |
 | `UCC_BUILD_ARGS=...` | more `ucc-build` options, e.g. `--jobs 20` |
+| `UCC_BUILD_LOCAL=1` | `ucc-build` on this machine only, even when UBA would distribute the build through Horde ([distributed-builds.md](distributed-builds.md)) |
 | `install-ucc.ps1 -Uninstall` | the engine as it was |
 
 Changing `Compiler` changes every compile's command line, so UBT rebuilds everything once.
@@ -179,4 +180,5 @@ schedules its actions ([build-scheduler.md](build-scheduler.md#inside-ubt)).
 - Our frontend runs one file per process; `ucc-build` does not yet hand it whole groups of
   files ([build-scheduler.md](build-scheduler.md#limits)).
 - UBT's own executor (UBA) detours the processes it starts; our frontend starts a second process
-  and LLVM. Builds through `ucc-build`, or with `-NoUBA`, are the tested way so far.
+  and LLVM. Builds through `ucc-build`, or with `-NoUBA`, are the tested way so far. Distributed
+  builds through Horde: [distributed-builds.md](distributed-builds.md).

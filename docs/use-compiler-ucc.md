@@ -93,7 +93,9 @@ Build as usual, from the IDE or with `Build.bat`. UBT's log says:
 Compiler=Ucc: using D:\Dev\MyGame\ThirdParty\UnrealCompiler (version 2026-12-14-abc1234)
 ```
 
-`%LOCALAPPDATA%\UnrealCompiler\frontend.log` has one line per C++ file:
+`%LOCALAPPDATA%\UnrealCompiler\frontend.log` has one line per C++ file (in a build that UBA
+distributes through Horde, one file per C++ file in `frontend-uba` beside it instead; see
+[distributed-builds.md](distributed-builds.md)):
 
 - `ours` means our frontend compiled the file.
 - Any other line means the package's own LLVM compiled it, and the line says why. A file our

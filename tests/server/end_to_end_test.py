@@ -285,6 +285,33 @@ def run_tests(h: Harness, built_shim: Path) -> None:
     h.check(result.returncode == SHIM_FAILURE and b"UCC_REAL_COMPILER" in result.stderr,
             "without either the shim says what is missing")
 
+    print("- under UBA", flush=True)
+    # Unreal Build Accelerator's processes (UCC_UBA=1 stands in for its detours) compile directly,
+    # even with a server running and UCC_REQUIRE_SERVER set: UBA cannot see a server's compilers.
+    cwd = h.root / "work" / "uba"
+    cwd.mkdir(parents=True)
+    before = h.stats().get("compiles")
+    result = subprocess.run([str(h.shim), "--out", "out.obj", "--exit", "2"], cwd=str(cwd),
+                            env=h.env(UCC_UBA="1", UCC_REQUIRE_SERVER="1"), capture_output=True, timeout=60)
+    h.check(result.returncode == 2 and (cwd / "out.obj").exists(), f"under UBA the shim compiles directly: {result.stderr!r}")
+    h.check(h.stats().get("compiles") == before, "under UBA the server is not asked")
+    # Its frontend log line goes to a file of the compile's own, replaced when it compiles again.
+    logs = h.root / "logs"
+    uba_shim = h.install_shim(built_shim, "uba", settings=["frontend = 1", f"frontend_log = {logs / 'frontend.log'}"])
+    compile_c = ["/c", "plain.c", "/Foplain.obj", "--out", "out.obj"]
+    for _ in range(2):
+        result = subprocess.run([str(uba_shim), *compile_c], cwd=str(cwd), env=h.env(UCC_UBA="1"), capture_output=True,
+                                timeout=60)
+        h.check(result.returncode == 0, f"a compile under UBA through the frontend route: {result.stderr!r}")
+    lines = sorted(logs.glob("frontend-uba/*.log"))
+    h.check(len(lines) == 1 and lines[0].read_text().startswith("clang-cl\t"),
+            f"under UBA each compile has one log file in frontend-uba: {lines}")
+    h.check(not (logs / "frontend.log").exists(), "under UBA the shared frontend log is not appended to")
+    result = subprocess.run([str(uba_shim), *compile_c], cwd=str(cwd), env=h.env(UCC_UBA="0"), capture_output=True,
+                            timeout=60)
+    h.check(result.returncode == 0 and (logs / "frontend.log").read_text().startswith("clang-cl\t"),
+            "UCC_UBA=0: the shared frontend log, as without UBA")
+
     print("- server statistics", flush=True)
     stats = h.stats()
     h.check(int(stats.get("compiles", 0)) >= 64 + 12 + 4, f"stats count the compiles: {stats}")

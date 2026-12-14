@@ -4692,6 +4692,14 @@ Str static_local(Emit* e, u32 decl, Str* guard = nullptr, u32* bit = nullptr) {
             constant_text = Str{};
             if (e->why != nullptr) return Str{};
         }
+        // (Its value may name the variable itself, "static Fn Walk = [](int k) { Walk(k - 1); };":
+        // the lambda's body, made for its address, came here and defined it first.)
+        for (u32 i = 0; i < m->static_keys.count; ++i) {
+            if (m->static_keys.data[i] != key) continue;
+            if (guard != nullptr) *guard = m->static_guards.data[i];
+            if (bit != nullptr) *bit = m->static_bits.data[i];
+            return per_thread ? thread_address(e, m->static_names.data[i]) : m->static_names.data[i];
+        }
     }
     bool guarded = false;
     if (!ok && per_thread && e->thread_bits >= 32) {

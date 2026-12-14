@@ -579,8 +579,10 @@ bool parse_class_specifier(Parser* p, DeclSpec* ds, const ParentSave& outer, boo
         named = true;
     }
     skip_attributes(p);
+    bool is_final = false;
     while ((at_word(p, kWord_final_) || at_word(p, kWord_sealed) || at_word(p, kWord_abstract)) &&
            (peek(p).kind == Tok::LBrace || peek(p).kind == Tok::Colon || is_ident(peek(p)))) {
+        is_final = is_final || !at_word(p, kWord_abstract);
         bump(p);
     }
     ds->has_type = true;
@@ -794,6 +796,7 @@ bool parse_class_specifier(Parser* p, DeclSpec* ds, const ParentSave& outer, boo
         syntax->spec_first = key_tok;
         syntax->spec_end = brace_tok;
         syntax->decl_end = p->pos;
+        if (is_final) syntax->extra |= kSyntaxFinal;
         p->scopes.data[class_scope].flags |= kScopeComplete;
         if (p->class_depth == 0) ok = run_deferred(p, deferred_from);
     }

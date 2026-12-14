@@ -9,15 +9,12 @@ L0:
   %t0 = load i32, ptr %v22, align 4
   %t1 = icmp sgt i32 %t0, 1
   %t2 = call ptr @"??0W@?1??outer@@YAHH@Z@QEAA@_N@Z"(ptr %v30, i1 zeroext %t1)
-  %t3 = load ptr, ptr %v30, align 8
-  %t4 = getelementptr inbounds ptr, ptr %t3, i64 1
-  %t5 = load ptr, ptr %t4, align 8
-  %t6 = call i32 %t5(ptr %v30)
-  %t7 = load i32, ptr %v22, align 4
-  %t8 = mul nsw i32 %t7, 100
-  %t9 = add nsw i32 %t6, %t8
+  %t3 = call i32 @"?go@W@?1??outer@@YAHH@Z@UEAAHXZ"(ptr %v30)
+  %t4 = load i32, ptr %v22, align 4
+  %t5 = mul nsw i32 %t4, 100
+  %t6 = add nsw i32 %t3, %t5
   call void @"??1Base@@UEAA@XZ"(ptr %v30)
-  ret i32 %t9
+  ret i32 %t6
 }
 
 define dso_local i32 @"?run@@YAHXZ"() {
@@ -80,6 +77,19 @@ L3:
 
 $"??0W@?1??outer@@YAHH@Z@QEAA@_N@Z" = comdat any
 
+define linkonce_odr dso_local i32 @"?go@W@?1??outer@@YAHH@Z@UEAAHXZ"(ptr %this) comdat {
+L0:
+  %this.addr = alloca ptr, align 8
+  store ptr %this, ptr %this.addr, align 8
+  %t0 = load ptr, ptr %this.addr, align 8
+  %t1 = getelementptr inbounds i8, ptr %t0, i64 8
+  %t2 = load i64, ptr %t1, align 8
+  %t3 = trunc i64 %t2 to i32
+  ret i32 %t3
+}
+
+$"?go@W@?1??outer@@YAHH@Z@UEAAHXZ" = comdat any
+
 define linkonce_odr dso_local void @"??1Base@@UEAA@XZ"(ptr %this) comdat {
 L0:
   %this.addr = alloca ptr, align 8
@@ -129,19 +139,6 @@ L2:
 }
 
 $"??_GW@?1??outer@@YAHH@Z@UEAAPEAXI@Z" = comdat any
-
-define linkonce_odr dso_local i32 @"?go@W@?1??outer@@YAHH@Z@UEAAHXZ"(ptr %this) comdat {
-L0:
-  %this.addr = alloca ptr, align 8
-  store ptr %this, ptr %this.addr, align 8
-  %t0 = load ptr, ptr %this.addr, align 8
-  %t1 = getelementptr inbounds i8, ptr %t0, i64 8
-  %t2 = load i64, ptr %t1, align 8
-  %t3 = trunc i64 %t2 to i32
-  ret i32 %t3
-}
-
-$"?go@W@?1??outer@@YAHH@Z@UEAAHXZ" = comdat any
 
 declare dso_local void @_purecall()
 

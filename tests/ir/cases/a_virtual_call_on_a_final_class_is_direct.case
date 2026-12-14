@@ -1,0 +1,32 @@
+// A virtual function called on an object whose class is final ("struct X final", or MSVC's
+// "sealed") has no other overrider to find: MSVC and clang call it directly, reading no table
+// (FBinaryArchiveFormatter::TryEnterField calling EnterField). Through a pointer, a reference,
+// "this" and an inherited function too; one through a null pointer reads nothing either.
+struct Base { virtual ~Base() {} virtual int f(int x) { return x; } virtual int g() { return 7; } int pad; };
+struct Mid : Base { int f(int x) override { return x + 100; } };
+struct Leaf final : Mid {
+    int f(int x) override { return x + 10; }
+    int self() { return f(4); }
+};
+struct Other { virtual int h() { return 1; } long long a; };
+struct Two sealed : Other, Base { int f(int x) override { return x + 20; } };
+struct Quiet final { virtual int touch(int x) { return x * 3; } };
+struct Inherits final : Mid {};
+int run() {
+    int r = 0;
+    Leaf leaf;
+    Leaf* lp = &leaf;
+    if (lp->f(1) == 11) r += 1;
+    Leaf& lr = leaf;
+    if (lr.g() == 7) r += 2;
+    if (leaf.self() == 14) r += 4;
+    Two two;
+    Two* tp = &two;
+    if (tp->f(2) == 22) r += 8;
+    Quiet* none = nullptr;
+    if (none->touch(5) == 15) r += 16;  // (no table is read: the call is direct, as clang's)
+    Inherits in;
+    Inherits* ip = &in;
+    if (ip->f(3) == 103) r += 32;
+    return r;
+}

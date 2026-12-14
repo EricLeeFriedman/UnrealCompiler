@@ -7483,6 +7483,35 @@ Str converted_for_reference(Emit* e, u32 arg, QualType to) {
     return holder;
 }
 
+// Whether the class a member function is called on, as the object expression's type says, is
+// final ("struct X final", "sealed") with no virtual bases: nothing overrides what lookup found
+// in it, so a virtual function is called directly, as MSVC and clang do
+// (FBinaryArchiveFormatter::TryEnterField calling EnterField).
+static bool object_class_final(Emit* e, u32 object_node, bool arrow, const Val* given) {
+    if (given != nullptr) return false;
+    Sema* s = e->s;
+    QualType cls = 0;
+    if (object_node == 0) {
+        cls = e->this_class;
+    } else {
+        QualType type = body_expr(&e->typer, object_node).type;
+        if (type == 0 || is_unresolved(s, type)) return false;
+        Type t = canonical_type(s, type);
+        if (arrow || t.kind == TypeKind::LValueRef || t.kind == TypeKind::RValueRef) {
+            if (t.kind != TypeKind::Pointer && t.kind != TypeKind::LValueRef && t.kind != TypeKind::RValueRef) return false;
+            cls = t.a;
+        } else {
+            cls = type;
+        }
+    }
+    if (cls == 0 || canonical_type(s, cls).kind != TypeKind::Record) return false;
+    Why why = Why::None;
+    const RecordLayout* layout = sema_type_layout(s, canonical(s, cls) & ~kQualMask, &why);
+    if (layout == nullptr || layout->vbase_count != 0) return false;
+    const DeclSyntax* syntax = syntax_or_null(s, layout->decl);
+    return syntax != nullptr && (syntax->extra & kSyntaxFinal) != 0;
+}
+
 // A call of function `callee` for the expression at `node`, which is a Call or an overloaded
 // operator. `object_node` is the expression a member function is called on ("a" of "a.f()" or
 // "a + b", the pointer of "p->f()" with `arrow`), 0 for "this"; `arg_nodes` the arguments;
@@ -7541,7 +7570,8 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
             if (e->why != nullptr) return Val{};
         } else if (!is_static) {
             bool unknown = false;
-            is_virtual = !direct && (function_facts(s, declared, class_instance(s, callee_inst), &unknown) & kFactVirtual) != 0;
+            is_virtual = !direct && !object_class_final(e, object_node, arrow, given) &&
+                         (function_facts(s, declared, class_instance(s, callee_inst), &unknown) & kFactVirtual) != 0;
             if (unknown) return fail(e, "a call of a function that may be virtual");
             u64 table_at = 0;
             if (is_virtual && !sema_vtable_place(s, declared, class_instance(s, callee_inst), &table_at, &slot)) {

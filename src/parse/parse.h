@@ -331,7 +331,7 @@ struct DeclSyntax {
     u32 spec_end;
     u32 decl_first;
     u32 decl_end;
-    u32 extra;  // Field: the bit-field width's Node. Function: kSyntax flags.
+    u32 extra;  // Field: the bit-field width's Node. Function: kSyntax flags. Class: kSyntaxFinal.
 };
 UC_ASSERT_PLAIN_DATA(DeclSyntax);
 

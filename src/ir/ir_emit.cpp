@@ -12619,6 +12619,13 @@ Val expr(Emit* e, u32 node) {
             if (is_overloaded(e, node)) return operator_call(e, node);
             Val old = {};
             increment(e, n.first, tok_at(s, n.tok).kind == Tok::PlusPlus, &old);
+            if (e->why != nullptr) return Val{};
+            // (Of a bit-field: the value it had, which is no bit-field, so of the field's own
+            // type rather than promoted by its width as the field is when read, "s.b++ + 0" of
+            // an "unsigned long long b : 31" an unsigned long long.)
+            QualType made = body_expr(&e->typer, node).type & ~kQualMask;
+            Scalar want = scalar_of(s, made);
+            if (want.kind == kInt && old.scalar.kind == kInt && (want.bits != old.scalar.bits || want.is_signed != old.scalar.is_signed)) old = convert(e, old, made, false);
             return old;
         }
         case NodeKind::Binary: return binary_expr(e, node);

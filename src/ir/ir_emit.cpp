@@ -19820,6 +19820,24 @@ static bool image_scalar(Emit* e, ConstImage* image, QualType type, u32 node, u6
         for (u32 i = 0; i < 4; ++i) image->bytes[offset + i] = static_cast<u8>(v >> (8 * i));
         return true;
     }
+    if (tc.kind == TypeKind::MemberPointer && sc.kind == kPointer) {
+        // A pointer to a member function of a class whose pointers are the function alone:
+        // null, or "&C::f", the function's address (or the thunk that calls a virtual one's).
+        u32 inner = node;
+        for (u32 steps = 0; steps < 8 && inner != 0 && p->nodes.data[inner].kind == NodeKind::Paren; ++steps) inner = p->nodes.data[inner].first;
+        if (p->nodes.data[inner].kind == NodeKind::Nullptr) return true;
+        TArg given = {};
+        if (!function_address_to(s, inner, e->typer.env, canonical(s, tc.a) & ~kQualMask, &given, 0) || given.reserved != kArgFunction ||
+            (canonical(s, given.type) & ~kQualMask) != (canonical(s, type) & ~kQualMask)) {
+            return false;
+        }
+        u64 before = arena_pos(e->out);
+        Val v = member_function_value(e, static_cast<u32>(given.value), static_cast<u32>(given.value >> 32), type);
+        if (e->why != nullptr || v.text.len == 0 || v.text.data[0] != '@' || v.scalar.kind != kPointer || arena_pos(e->out) != before) return false;
+        image->address_at.push(offset);
+        image->address_of.push(v.text);
+        return true;
+    }
     if (p->nodes.data[node].kind == NodeKind::Nullptr) return true;
     if (sc.kind == kFloat) {
         // A float's four bytes or a double's eight, of the value the evaluator works out.

@@ -1135,6 +1135,24 @@ QualType read_specifiers(Reader* r) {
                     }
                     if (named != 0 || base != Builtin::None) goto done;
                     r->pos = t + 1 < r->end && tok_is(s, t + 1, Tok::LParen) ? skip_group(s, t + 1, r->end) : t + 1;
+                    if (k != Kw::complex_ && r->pos > t + 3) {
+                        // "_Atomic(T)" is T, laid out the same here; "typeof(T)" is T, and
+                        // "typeof(x)" the type of x without a reference (the parser kept x as
+                        // decltype's operand).
+                        bool invalid = false;
+                        QualType operand = 0;
+                        if (k == Kw::typeof_ && s->p->decltypes.find(t) != nullptr) {
+                            operand = decltype_type(s, t, r->env, &invalid);
+                            if (operand != 0 && !invalid && !is_unresolved(s, operand)) {
+                                const Type& ct = type_of(s, operand);
+                                if (ct.kind == TypeKind::LValueRef || ct.kind == TypeKind::RValueRef) operand = ct.a;
+                            }
+                        } else {
+                            operand = read_type_id(s, t + 2, r->pos - 1, r->env);
+                        }
+                        named = operand != 0 && !invalid ? operand : type_unresolved(s, invalid ? Why::Substitution : Why::Decltype, t);
+                        continue;
+                    }
                     named = type_unresolved(s, Why::Decltype, t);
                     continue;
                 case Kw::super:

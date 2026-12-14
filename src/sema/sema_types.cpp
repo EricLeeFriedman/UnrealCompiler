@@ -589,6 +589,7 @@ void sema_begin(Sema* s, Parser* p, const SemaOptions& options) {
         s->builtin[b] = make(s, TypeKind::Builtin, static_cast<Builtin>(b), 0, 0, 0, 0, nullptr, 0, 0);
     }
     templates_begin(s);
+    if (p->lang_c) c_designated_inits(s);
 }
 
 const char* why_name(Why why) {

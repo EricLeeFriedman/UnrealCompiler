@@ -192,6 +192,8 @@ struct PpOptions {
     u32 prefix_includes;         // with prefix_only, how many of the forced includes the prefix
                                  //   reads (the shared PCH header); pp_enter_main reads the rest.
                                  //   0: all of them
+    bool lang_c;                 // the translation unit is C (a .c file, /TC), not C++: C17 with
+                                 //   clang's GNU and Microsoft extensions
 };
 UC_ASSERT_PLAIN_DATA(PpOptions);
 

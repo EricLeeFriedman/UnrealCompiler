@@ -1088,6 +1088,16 @@ u32 sema_print_type_to(Sema* s, QualType t, char* out, u32 cap) {
     return len;
 }
 
+u32 sema_print_declarator_to(Sema* s, QualType t, Str declarator, char* out, u32 cap) {
+    Temp temp = temp_begin(&s->scratch);
+    Buf b = buf_new(s);
+    put_type(s, &b, t, declarator, 0);
+    u32 len = b.len < cap ? b.len : cap;
+    std::memcpy(out, b.data, len);
+    temp_end(temp);
+    return len;
+}
+
 Str sema_print_typedefs(Sema* s, Arena* arena) {
     u64 start = arena->pos;
     const Parser* p = s->p;

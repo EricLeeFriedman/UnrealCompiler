@@ -566,6 +566,18 @@ bool parse_base_clause(Parser* p, u32 class_scope) {
     }
 }
 
+// In C a struct, union or enum declared inside a struct, and an enumerator, belong to the scope
+// around the outermost struct ("struct Hash { struct _ht { ... } *ht; };" then "struct _ht* e"):
+// its name is found there too.
+static void c_tag_outside(Parser* p, u32 scope, u32 name, u32 decl) {
+    if (!p->lang_c || name == 0 || decl == 0 || p->tentative != 0) return;
+    u32 outside = scope;
+    while (outside > 1 && p->scopes.data[outside].kind == ScopeKind::Class) outside = p->scopes.data[outside].parent;
+    if (outside == scope) return;
+    u32* slot = name_slot(p, outside, name);
+    if (*slot == 0) *slot = decl;
+}
+
 bool parse_class_specifier(Parser* p, DeclSpec* ds, const ParentSave& outer, bool standalone, bool in_statement) {
     u32 key_tok = p->pos;
     bool is_union = at_kw(p, Kw::union_);
@@ -728,6 +740,7 @@ bool parse_class_specifier(Parser* p, DeclSpec* ds, const ParentSave& outer, boo
     claim_set_owner(p, c, cls);
     ds->tag_decl = cls;
     ds->type_decl = cls;
+    c_tag_outside(p, scope, name, cls);
 
     u32 class_scope = scope_push(p, ScopeKind::Class, cls);
     p->decls.data[cls].own_scope = class_scope;
@@ -885,6 +898,7 @@ bool parse_enum_specifier(Parser* p, DeclSpec* ds, const ParentSave& outer) {
     claim_set_owner(p, c, e);
     ds->tag_decl = e;
     ds->type_decl = e;
+    c_tag_outside(p, scope, name, e);
     if (under_first != 0) {
         DeclSyntax* syntax = syntax_of(p, e);
         syntax->spec_first = under_first;
@@ -923,6 +937,7 @@ bool parse_enum_specifier(Parser* p, DeclSpec* ds, const ParentSave& outer) {
         // It is declared after its own value: "A = A" would name an outer A.
         u32 one = declare(p, DeclKind::Enumerator, enumerator_name, enumerator_tok, scoped ? enum_scope : scope, 0);
         if (one != 0) p->decls.data[one].init = value;
+        if (!scoped) c_tag_outside(p, scope, enumerator_name, one);
         if (!scoped) {
             // Also reachable as E::A.
             u32* slot = name_slot(p, enum_scope, enumerator_name);
@@ -1913,10 +1928,27 @@ bool parse_decl_specifiers(Parser* p, DeclSpec* ds, DeclCtx ctx) {
                         done = true;
                         break;
                     }
-                    bump(p);
-                    if (!at(p, Tok::LParen) || !skip_balanced(p)) {
-                        ok = fail(p, "expected '('");
-                        break;
+                    {
+                        // "typeof(type)", "_Atomic(type)", or "typeof(expression)", whose
+                        // expression is kept as decltype's is.
+                        u32 keyword_tok = p->pos;
+                        bump(p);
+                        if (!at(p, Tok::LParen)) {
+                            ok = fail(p, "expected '('");
+                            break;
+                        }
+                        bool type = k == Kw::atomic_ || paren_holds_type(p);
+                        bump(p);
+                        u32 saved = nest_begin(p);
+                        if (type) {
+                            ok = parse_type_id(p, DeclCtx::TypeOnly);
+                        } else {
+                            ok = parse_expression(p);
+                            if (ok && p->tentative == 0 && p->node != 0) p->decltypes.put(keyword_tok, p->node);
+                        }
+                        nest_end(p, saved);
+                        ok = ok && expect(p, Tok::RParen, "expected ')'");
+                        if (!ok) break;
                     }
                     ds->has_type = true;
                     ds->is_dependent = true;

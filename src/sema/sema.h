@@ -648,6 +648,8 @@ u32 sema_print_type_cxx(Sema* s, QualType t, char* out, u32 cap);
 // The same into out[0, cap): how many characters, cap if it did not fit. (For a caller whose
 // text is on the scratch arena, which printing uses.)
 u32 sema_print_type_to(Sema* s, QualType t, char* out, u32 cap);
+// The same with a declarator inside: a function's type around "f" is "int f(char *)".
+u32 sema_print_declarator_to(Sema* s, QualType t, Str declarator, char* out, u32 cap);
 
 // Writes the layout of every record that would be laid out, as clang's
 // -fdump-record-layouts-complete does, and for each one that is not, a line

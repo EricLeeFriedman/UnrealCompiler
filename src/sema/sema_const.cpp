@@ -1871,7 +1871,13 @@ bool has_specifier(Sema* s, u32 decl, Kw kw) {
         }
         if (kind == Tok::LParen) {
             // What is in parentheses is an attribute's or a decltype's, not a specifier:
-            // "__attribute__((...)) static inline void f()".
+            // "__attribute__((...)) static inline void f()". (But "__declspec(thread)" is
+            // thread_local, and GNU's "__thread" too, below.)
+            if (kw == Kw::thread_local_ && tok > sx->spec_first && kw_at(s, tok - 1) == Kw::declspec && tok + 2 < sx->spec_end &&
+                tok_at(s, tok + 1).kind == Tok::Identifier && str_eq(ident_text(s, tok_at(s, tok + 1).ident), str_lit("thread")) &&
+                tok_at(s, tok + 2).kind == Tok::RParen) {
+                return true;
+            }
             u32 depth = 0;
             for (; tok < sx->spec_end; ++tok) {
                 Tok inner = tok_at(s, tok).kind;
@@ -1880,7 +1886,7 @@ bool has_specifier(Sema* s, u32 decl, Kw kw) {
             }
             continue;
         }
-        if (kw_at(s, tok) == kw) return true;
+        if (kw_at(s, tok) == kw || (kw == Kw::thread_local_ && kw_at(s, tok) == Kw::thread)) return true;
     }
     return false;
 }
@@ -4066,8 +4072,8 @@ static bool local_object_in(Eval* e, QualType type, u32 init, Value* out, u32 de
     u32 argc = 0;
     Node in = init != 0 ? p->nodes.data[init] : Node{};
     if (in.kind == NodeKind::MemInit) in.kind = NodeKind::ParenInit;  // (a member's "m(args)")
-    if (in.kind == NodeKind::Construct && in.first != 0 && p->nodes.data[in.first].kind == NodeKind::Type) {
-        // "T(args)" or "T{args}" of this class: made from those, as "(args)" would be.
+    if ((in.kind == NodeKind::Construct || in.kind == NodeKind::CompoundLiteral) && in.first != 0 && p->nodes.data[in.first].kind == NodeKind::Type) {
+        // "T(args)" or "T{args}" of this class (or C's "(T){args}"): made from those, as "(args)" would be.
         const Node tn = p->nodes.data[in.first];
         QualType made = read_type_id(s, tn.tok, tn.extra, e->env);
         if (made == 0 || is_unresolved(s, made)) made = deduced_construct(e, init);
@@ -6955,6 +6961,33 @@ bool eval(Eval* e, u32 node, Value* out, u32 depth) {
             if (throws < 0) return fail(e, Why::Constant);
             *out = bool_value(s, throws == 0);
             return true;
+        }
+        case NodeKind::CompoundLiteral: {
+            // C's "(T){...}": a T made from the list, as "T{...}" makes one ("((T){.a = 1}).a").
+            u32 type_node = n.first;
+            if (type_node == 0 || s->p->nodes.data[type_node].kind != NodeKind::Type || n.last == type_node) return fail(e, Why::Constant);
+            const Node tn = s->p->nodes.data[type_node];
+            QualType type = read_type_id(s, tn.tok, tn.extra, e->env);
+            if (type == 0) return fail(e, Why::Constant);
+            if (is_unresolved(s, type)) return fail(e, unresolved_why(s, type));
+            if (canonical_type(s, type).kind != TypeKind::Record) {
+                const Node& list = s->p->nodes.data[n.last];
+                if (list.kind != NodeKind::InitList || list.first == 0 || list.first != list.last) return fail(e, Why::Constant);
+                Value v = {};
+                if (!eval(e, list.first, &v, depth + 1)) return false;
+                return cast_number(e, v, type, out);
+            }
+            if (e->cells != nullptr) return local_object(e, type, node, out, depth);
+            Temp temp = temp_begin(&s->scratch);
+            Cells own = {};
+            own.cap = 1024;
+            own.data = push_array<Value>(&s->scratch, own.cap);
+            e->cells = &own;
+            bool ok = local_object(e, type, node, out, depth);
+            if (ok && !keep_result(e, out, ~0u)) ok = fail(e, Why::Call);
+            e->cells = nullptr;
+            temp_end(temp);
+            return ok;
         }
         case NodeKind::NamedCast:
         case NodeKind::CStyleCast:

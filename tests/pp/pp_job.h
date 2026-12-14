@@ -108,6 +108,9 @@ inline bool parse_job(Arena* arena, Job* job) {
             return false;
         }
     }
+    // A .c main file is compiled as C, as clang-cl does.
+    Str main = job->options.main_file;
+    job->options.lang_c = main.len > 2 && main.data[main.len - 2] == '.' && (main.data[main.len - 1] == 'c' || main.data[main.len - 1] == 'C');
     job->options.include_dirs = {includes, include_count};
     job->options.system_dirs = {systems, system_count};
     job->options.forced_includes = {forced, forced_count};

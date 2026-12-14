@@ -1,0 +1,26 @@
+// "__builtin_strlen" and "__builtin_wcslen" are worked out while compiling, as clang does: MSVC's
+// std::char_traits<char>::length and <wchar_t>::length call them when constant evaluated, so a
+// "constexpr std::string_view Name = "abc";" or "static constexpr size_t ObjectPtrPrefixLen =
+// std::char_traits<TCHAR>::length(ObjectPtrPrefix);" is a constant, not made when the program
+// starts (where an earlier initializer that reads it would see zero, "early" below).
+typedef unsigned long long size_t;
+struct View {
+  const char* data;
+  size_t size;
+  constexpr View(const char* p) : data(p), size(__builtin_strlen(p)) {}
+};
+struct WView {
+  const wchar_t* data;
+  size_t size;
+  constexpr WView(const wchar_t* p) : data(p), size(__builtin_wcslen(p)) {}
+};
+extern const View name;
+extern const WView wname;
+extern const size_t prefix_len;
+int read_early() { return (int)(name.size * 10000 + wname.size * 100 + prefix_len); }
+int early = read_early();
+extern constexpr View name = "abcde";
+extern constexpr WView wname = L"TObjectPtr<";
+extern constexpr size_t prefix_len = __builtin_strlen("TObjectPtr<U");
+size_t local() { static constexpr size_t n = __builtin_wcslen(L"xyz"); return n; }
+int run() { return early + (int)local() * 1000000; }

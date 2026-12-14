@@ -433,7 +433,9 @@ output path, so it names the same action in every later export.
 - UBT writes the action file in place of running the build, so steps it does after the actions
   (such as its deploy step) do not happen. Run UBT once more afterwards for those; it finds
   everything up to date.
-- Nothing is distributed. Groups are shaped so they can be sent to Horde agents later.
+- Nothing is distributed. A build that UBA would distribute through Horde uses UBT's UBA executor
+  instead ([distributed-builds.md](distributed-builds.md)). Groups are shaped so they can be sent to
+  Horde agents later.
 
 ## Code
 

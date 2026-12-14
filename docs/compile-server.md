@@ -218,7 +218,8 @@ both modes.
 ## Limits at this milestone
 
 - **No UBA.** UBA tracks the file I/O of each process it spawns, and a compiler started by the
-  server is not one of them. Both toolchains above pass `-NoUBA`. `ucc-build`, the build scheduler,
+  server is not one of them. Both toolchains above pass `-NoUBA`, and under UBA the shim never
+  uses the server ([distributed-builds.md](distributed-builds.md)). `ucc-build`, the build scheduler,
   removes the per-action process altogether.
 - **clang-cl only through UBT.** The server will run any compiler it is given, including MSVC's
   `cl.exe`, but UBT only lets the Clang toolchain be redirected without engine changes. MSVC through

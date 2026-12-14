@@ -13,8 +13,13 @@
 // UBT uses its own executor as if this file were not installed. Either way UBT's log says which,
 // and why.
 //
+// When the build would be distributed through Horde (UBA remote execution: a Horde server is
+// configured and enabled, and nothing turns UBA or its remote agents off), it steps aside, and
+// UBT's own UBA executor runs the build, Compiler=Ucc compiles included, on this machine and on
+// Horde agents. ucc-build compiles on this machine only (docs/distributed-builds.md).
+//
 // Environment: UCC_BUILD_DISABLE=1 turns it off for a build, UCC_BUILD_ARGS adds options to
-// ucc-build's command line.
+// ucc-build's command line, UCC_BUILD_LOCAL=1 keeps it even when Horde would distribute the build.
 
 using System;
 using System.Collections.Generic;
@@ -61,6 +66,12 @@ namespace UnrealBuildTool
 				Report(logger, "UnrealCompiler executor: not used, UCC_BUILD_DISABLE is 1");
 				return null;
 			}
+			string? horde = Environment.GetEnvironmentVariable("UCC_BUILD_LOCAL") == "1" ? null : HordeDistribution(targetDescriptors, logger);
+			if (horde != null)
+			{
+				Report(logger, $"UnrealCompiler executor: not used, Unreal Build Accelerator distributes this build through Horde ({horde}); set UCC_BUILD_LOCAL=1 to use ucc-build instead");
+				return null;
+			}
 			DirectoryReference? project = targetDescriptors.Select(t => t.ProjectFile?.Directory).FirstOrDefault(d => d != null);
 			DirectoryReference? package = UccPackage.Find(project, out string why);
 			if (package == null)
@@ -71,6 +82,48 @@ namespace UnrealBuildTool
 			DirectoryReference workDirectory = DirectoryReference.Combine(project ?? Unreal.EngineDirectory, "Intermediate", "UccBuild");
 			Report(logger, $"UnrealCompiler executor: using {package} ({why})");
 			return new UccBuildExecutor(package, workDirectory, Environment.GetEnvironmentVariable("UCC_BUILD_ARGS") ?? "", logger);
+		}
+
+		/// <summary>
+		/// The Horde server UBT's UBA executor would distribute this build through, or null when it
+		/// would build locally. Reads the settings as UBAExecutor and UBAAgentCoordinatorHorde.Init
+		/// do: -NoUBA, -UBANoDetour and -UBADisableRemote keep a build local, and so does a Horde
+		/// provider that is disabled (-UBADisableHorde, Enabled=False) or names no server.
+		/// </summary>
+		static string? HordeDistribution(IEnumerable<TargetDescriptor> targetDescriptors, ILogger logger)
+		{
+			BuildConfiguration build = new BuildConfiguration();
+			XmlConfig.ApplyTo(build);
+			CommandLine.ParseArguments(Environment.GetCommandLineArgs(), build, logger);
+			if (!build.bAllowUBAExecutor)
+			{
+				return null;
+			}
+			UnrealBuildAcceleratorConfig uba = UBAExecutor.GetAppliedConfig(targetDescriptors);
+			if (uba.bDisableRemote || !uba.bAllowDetour)
+			{
+				return null;
+			}
+			IEnumerable<string> providers = Unreal.IsBuildMachine()
+				? [.. uba.BuildMachineProviders, .. uba.IniBuildMachineProviders]
+				: [.. uba.Providers, .. uba.IniProviders];
+			providers = providers.Distinct().Where(x => !String.IsNullOrEmpty(x) && x.StartsWith(UBAAgentCoordinatorHorde.ProviderPrefix, StringComparison.Ordinal));
+			if (!providers.Any())
+			{
+				providers = [UBAAgentCoordinatorHorde.ProviderPrefix];
+			}
+			foreach (string provider in providers)
+			{
+				foreach (TargetDescriptor target in targetDescriptors)
+				{
+					UnrealBuildAcceleratorHordeConfig horde = UBAAgentCoordinatorHorde.CreateHordeConfig(provider, target.AdditionalArguments, target.ProjectFile?.Directory);
+					if (!horde.bDisableHorde && !String.IsNullOrWhiteSpace(horde.HordeServer))
+					{
+						return horde.HordeServer;
+					}
+				}
+			}
+			return null;
 		}
 
 		static void Report(ILogger logger, string message)

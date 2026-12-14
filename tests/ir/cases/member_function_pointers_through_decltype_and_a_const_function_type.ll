@@ -130,6 +130,7 @@ L0:
   %v50 = alloca i32, align 4
   store i32 %a0, ptr %v50, align 4
   call void @llvm.memset.p0.i64(ptr align 4 %m0, i8 0, i64 4, i1 false)
+  store i32 -1, ptr %m0, align 4
   %t0 = load i32, ptr %v50, align 4
   store i32 %t0, ptr %m0, align 4
   %t1 = load i32, ptr %m0, align 4

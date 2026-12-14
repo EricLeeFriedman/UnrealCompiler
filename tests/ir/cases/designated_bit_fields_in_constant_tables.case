@@ -1,0 +1,25 @@
+// ".bits = 1" names a bit-field in a constant's list: the table is constant bytes, as clang has
+// it (it was made when the program started). And a function first named through a constant
+// that holds its address, "Holder::P", in a list made when the program starts, is declared
+// under its own name.
+static int Log[64]; static int N;
+static void put(int x) { if (N < 64) Log[N++] = x; }
+static int digest() { int h = 0; for (int i = 0; i < N; ++i) h = h * 31 + Log[i]; return h ^ N; }
+using Fn = int (*)(int);
+int F1(int x) { return x * 3 - 1; }
+int F2(int x);
+struct Holder { static constexpr Fn P = &F2; };
+struct R { bool f0; Fn f1; const char* f2; int f3 : 8; unsigned f4 : 3; };
+constexpr R T1[2] = { { .f0 = true, .f1 = &F1, .f3 = -3, .f4 = 5 }, { .f2 = "ab", .f4 = 2 } };
+int G();
+struct S { Fn f; int v; };
+S T2[2] = { { nullptr, G() }, { Holder::P, 5 } };
+int G() { return 7; }
+int F2(int x) { return x + 40; }
+int run() {
+    for (int i = 0; i < 2; ++i) {
+        put(T1[i].f0); put(T1[i].f1 ? T1[i].f1(2) : -1); put(T1[i].f2 ? T1[i].f2[1] : -1); put(T1[i].f3); put(T1[i].f4);
+    }
+    put(T2[0].v); put(T2[1].f(1)); put(T2[1].v);
+    return digest();
+}

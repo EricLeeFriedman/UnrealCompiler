@@ -1,0 +1,34 @@
+// A pointer to a data member is null as -1 (MSVC's), not 0: one a list leaves out, one in an
+// object value-initialized ("R r = {};", "new R[2]()", "T()"), and one in static storage with
+// no initializer is -1, as clang has it (they were zero-filled, so read as pointing at the
+// first member).
+static int Log[64]; static int N;
+static void put(int x) { if (N < 64) Log[N++] = x; }
+static int digest() { int h = 0; for (int i = 0; i < N; ++i) h = h * 31 + Log[i]; return h ^ N; }
+struct Obj { int a; short b; };
+struct R { short Obj::* f0; int x; };
+struct B2 : R { int y; };
+struct Big { R rs[3]; char c; };
+constexpr R T1[2] = { { &Obj::b, 1 }, { } };
+R T5[2] = { { &Obj::b, 1 } };
+constexpr R T4 = { .x = 3 };
+R G;
+Big GB;
+R mk() { return {}; }
+template <typename T> T vi() { return T(); }
+inline int chk(const R& r) { return r.f0 ? 1 : 0; }
+int run() {
+    static R s0;
+    R l1 = {};
+    R l3[2] = { { &Obj::b, 1 } };
+    B2 b{};
+    Big bg{};
+    R* p = new R[2]();
+    put(chk(T1[0])); put(chk(T1[1])); put(chk(T5[1])); put(chk(T4)); put(chk(G)); put(chk(GB.rs[2]));
+    put(chk(mk())); put(chk(vi<R>())); put(chk(s0)); put(chk(l1)); put(chk(l3[0])); put(chk(l3[1]));
+    put(chk(b)); put(chk(bg.rs[1])); put(chk(p[1]));
+    Obj o = {4, 6};
+    put(T1[0].f0 ? o.*T1[0].f0 : -1);
+    delete[] p;
+    return digest();
+}

@@ -1,23 +1,11 @@
 target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
 target triple = "x86_64-pc-windows-msvc"
 
+@"?mp1@@3PEQM@N@@HEQ12@" = dso_local global [4 x i8] c"\04\00\00\00", align 4
+
+@"?mp2@@3PERM@N@@HER12@" = dso_local global [4 x i8] c"\00\00\00\00", align 4
+
 define internal void @"global.init.0"() {
-L0:
-  store i32 4, ptr @"?mp1@@3PEQM@N@@HEQ12@", align 4
-  ret void
-}
-
-@"?mp1@@3PEQM@N@@HEQ12@" = dso_local global [4 x i8] zeroinitializer, align 4
-
-define internal void @"global.init.1"() {
-L0:
-  store i32 0, ptr @"?mp2@@3PERM@N@@HER12@", align 4
-  ret void
-}
-
-@"?mp2@@3PERM@N@@HER12@" = dso_local global [4 x i8] zeroinitializer, align 4
-
-define internal void @"global.init.2"() {
 L0:
   store ptr @"?f@M@N@@QEAAHXZ", ptr @"?mf@@3P8M@N@@EAAHXZEQ12@", align 8
   ret void
@@ -25,13 +13,7 @@ L0:
 
 @"?mf@@3P8M@N@@EAAHXZEQ12@" = dso_local global [8 x i8] zeroinitializer, align 8
 
-define internal void @"global.init.3"() {
-L0:
-  store i32 0, ptr @"?sm@K@@2PEQM@N@@HEQ23@", align 4
-  ret void
-}
-
-@"?sm@K@@2PEQM@N@@HEQ23@" = dso_local global [4 x i8] zeroinitializer, align 4
+@"?sm@K@@2PEQM@N@@HEQ23@" = dso_local global [4 x i8] c"\00\00\00\00", align 4
 
 define dso_local i32 @"?run@@YAHXZ"() {
 L0:
@@ -81,9 +63,6 @@ $"?f@M@N@@QEAAHXZ" = comdat any
 define internal void @"global.init.ordered"() {
 L0:
   call void @"global.init.0"()
-  call void @"global.init.1"()
-  call void @"global.init.2"()
-  call void @"global.init.3"()
   ret void
 }
 

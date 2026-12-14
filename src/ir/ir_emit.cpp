@@ -333,6 +333,8 @@ struct Emit {
     bool moving;           // an object is being moved member by member: a member's own function that moves is the one called
     bool variable_members; // a local variable is being made from a list: a temporary its reference member is bound to
                            //   lives as long as it, [class.temporary]/6
+    Str static_members;    // a variable of static storage is being made, "@\"?name\"": a temporary its reference
+    u32 static_member_count; //   member is bound to is a variable of the module that lives as long as it
     bool move_value;       // the object value_into is asked to make next is moved from what it is given
     bool part;             // set for one object made, copied or ended: it is a base's part of a bigger
                            //   object, whose virtual bases are not this one's to make or end
@@ -2470,6 +2472,42 @@ void copy_closure(Emit* e, Str to, Str from, QualType type);
 bool closure_size(Emit* e, QualType type, u32* size, u32* align);
 const LambdaInfo* closure_with_objects(const Module* m, Sema* s, QualType type);
 
+bool member_null_offsets(Sema* s, QualType type, u64 offset, u64* out, u32* count, u32 cap, u32 depth);
+
+// After zeros are written to an object of `type` at `to`: its pointers to data members made
+// null, -1, as value-initialization makes them.
+void store_member_nulls(Emit* e, Str to, QualType type) {
+    if (e->why != nullptr) return;
+    u64 offsets[256];
+    u32 count = 0;
+    // (Where they are not known, as of a class whose base is a lambda's: zeros alone.)
+    if (!member_null_offsets(e->s, type, 0, offsets, &count, 256, 0)) return;
+    for (u32 i = 0; i < count; ++i) {
+        Str at = offset_address(e, to, offsets[i]);
+        putf(e->out, "  store i32 -1, ptr %.*s, align 4\n", S(at));
+    }
+}
+
+static void put_image_bytes(Arena* out, const u8* bytes, u64 from, u64 to);
+
+// "[n x i8] zeroinitializer" for an object of `type` (`size` bytes) in static storage, which
+// starts as zeros: or its bytes, where it holds pointers to data members, whose null is -1.
+void put_static_zero(Arena* out, Sema* s, QualType type, u64 size) {
+    u64 offsets[256];
+    u32 count = 0;
+    if (size == 0 || !member_null_offsets(s, type, 0, offsets, &count, 256, 0) || count == 0) {
+        putf(out, "[%llu x i8] zeroinitializer", static_cast<unsigned long long>(size));
+        return;
+    }
+    Temp temp = temp_begin(&s->scratch);
+    u8* bytes = push_array_zero<u8>(&s->scratch, size);
+    for (u32 i = 0; i < count; ++i) {
+        for (u32 k = 0; k < 4 && offsets[i] + k < size; ++k) bytes[offsets[i] + k] = 0xFF;
+    }
+    put_image_bytes(out, bytes, 0, size);
+    temp_end(temp);
+}
+
 void copy_bytes(Emit* e, Str to, Str from, const RecordLayout* layout, bool assign = false) {
     if (e->why != nullptr || layout->size == 0) return;
     if (from.len != 0 && !bytes_class(e->s, layout, 0)) {
@@ -2499,6 +2537,7 @@ void copy_bytes(Emit* e, Str to, Str from, const RecordLayout* layout, bool assi
     } else {
         e->m->uses_memset = true;
         putf(e->out, "  call void @llvm.memset.p0.i64(ptr align %u %.*s, i8 0, i64 %u, i1 false)\n", layout->align, S(to), layout->size);
+        store_member_nulls(e, to, layout_type(e->s, layout));
     }
 }
 
@@ -4220,6 +4259,8 @@ bool zero_object(Sema* s, QualType type, u32 depth) {
         c = canonical_type(s, q);
     }
     if (c.kind != TypeKind::Record) {
+        // (A pointer to a data member is null as -1, MSVC's, not as zero.)
+        if (c.kind == TypeKind::MemberPointer && canonical_type(s, c.a).kind != TypeKind::Function) return false;
         Scalar sc = scalar_of(s, q);
         return sc.kind != kNone && sc.kind != kVoid && !is_reference(s, q);
     }
@@ -4244,6 +4285,74 @@ bool zero_object(Sema* s, QualType type, u32 depth) {
         Why why = Why::None;
         const RecordLayout* bl = layout_of(s, base.decl, base.inst, &why);
         if (bl == nullptr || !zero_object(s, layout_type(s, bl), depth + 1)) return false;
+    }
+    return true;
+}
+
+// Where, in an object of `type` at `offset`, a zero-filled object needs more than zeros to be
+// as value-initialization makes it: each pointer to a data member, whose null is -1 (MSVC's, a
+// four-byte offset), and not 0. Its offsets go to `out` (at most `cap`, counted in `count`).
+// False if the type has one of another size, or more than `cap`.
+bool member_null_offsets(Sema* s, QualType type, u64 offset, u64* out, u32* count, u32 cap, u32 depth) {
+    const Parser* p = s->p;
+    if (depth > kMaxObjectNesting) return false;
+    QualType q = canonical(s, type) & ~kQualMask;
+    Type c = canonical_type(s, q);
+    if (c.kind == TypeKind::MemberPointer) {
+        if (canonical_type(s, c.a).kind == TypeKind::Function) return true;
+        u64 size = 0;
+        u32 align = 0;
+        Why why = Why::None;
+        if (!sema_size_align(s, q, &size, &align, &why) || size != 4 || *count == cap) return false;
+        out[(*count)++] = offset;
+        return true;
+    }
+    if (c.kind == TypeKind::Array && !(c.flags & kTypeIncomplete)) {
+        u32 before = *count;
+        if (!member_null_offsets(s, c.a, offset, out, count, cap, depth + 1)) return false;
+        if (*count == before || c.b <= 1) return true;
+        u64 size = 0;
+        u32 align = 0;
+        Why why = Why::None;
+        if (!sema_size_align(s, c.a, &size, &align, &why)) return false;
+        u32 each = *count - before;
+        for (u64 k = 1; k < c.b; ++k) {
+            for (u32 j = 0; j < each; ++j) {
+                if (*count == cap) return false;
+                out[(*count)++] = out[before + j] + k * size;
+            }
+        }
+        return true;
+    }
+    if (c.kind != TypeKind::Record) return true;
+    Why why = Why::None;
+    const RecordLayout* layout = sema_type_layout(s, q, &why);
+    if (layout == nullptr) return false;
+    for (u32 i = 0; i < layout->base_count; ++i) {
+        const BasePlace base = s->bases.data[layout->first_base + i];
+        const RecordLayout* bl = layout_of(s, base.decl, base.inst, &why);
+        if (bl == nullptr || !member_null_offsets(s, layout_type(s, bl), offset + base.offset, out, count, cap, depth + 1)) return false;
+    }
+    for (u32 i = 0; i < layout->field_count; ++i) {
+        u32 field = s->field_decls.data[layout->first_field + i];
+        const Decl& fd = p->decls.data[field];
+        u64 at = s->field_offsets.data[layout->first_field + i];
+        QualType ft = 0;
+        if (fd.kind == DeclKind::Class) {
+            if (fd.reserved != kClassAnonymousMember) continue;
+            ft = type_record(s, tag_key(s, field), layout->inst);
+        } else if (fd.kind == DeclKind::Field) {
+            bool bit_field = false;
+            (void)field_bit_width(s, field, layout->inst, &bit_field);
+            if (bit_field) continue;
+            ft = decl_type(s, field, layout->inst);
+        } else {
+            continue;
+        }
+        if (ft == 0 || is_unresolved(s, ft) || at % 8 != 0) return false;
+        // (Of a union, only its first member is made: the rest share its bytes.)
+        if (!member_null_offsets(s, ft, offset + at / 8, out, count, cap, depth + 1)) return false;
+        if (layout->flags & kLayoutUnion) break;
     }
     return true;
 }
@@ -4648,7 +4757,7 @@ Str static_local(Emit* e, u32 decl, Str* guard = nullptr, u32* bit = nullptr) {
     } else if (sc.kind != kNone && sc.kind != kVoid) {
         putf(e->scratch, "%s %s", mem_type(sc), value);
     } else {
-        putf(e->scratch, "[%llu x i8] zeroinitializer", static_cast<unsigned long long>(size));
+        put_static_zero(e->scratch, s, decl_type(s, decl, e->typer.body_inst), size);
     }
     align = max_of(align, sema_decl_align(s, decl, e->typer.body_inst));  // (or as declared, "alignas(64) static float T[4]")
     putf(e->scratch, "%s, align %u\n\n", shared ? ", comdat" : "", align);
@@ -5735,9 +5844,12 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
                         break;
                     }
                 }
+                // (The scratch the address's text took is given back, unless naming it noted a
+                // name the module uses: that name is kept there.)
                 u64 at = arena_pos(e->scratch);
+                u32 used_before = e->m->used.count;
                 plain_address = (inner != 0 && p->nodes.data[inner].kind == NodeKind::String) || address_constant(e->m, number_init, declared).len != 0;
-                arena_reset_to(e->scratch, at);
+                if (e->m->used.count == used_before) arena_reset_to(e->scratch, at);
                 // (Or a number cast to a pointer, "reinterpret_cast<void*>(std::size_t(3))", a
                 // marker that is no address.)
                 if (!plain_address && inner != 0 && (p->nodes.data[inner].kind == NodeKind::CStyleCast || p->nodes.data[inner].kind == NodeKind::NamedCast) &&
@@ -7506,9 +7618,12 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
                     converted = temp_slot(e, made_layout->size, made_layout->align);
                     if (e->why != nullptr) return Val{};
                     bool was = e->variable_members;
+                    Str was_static = e->static_members;
                     e->variable_members = false;
+                    e->static_members = Str{};
                     construct_into(e, made_type, arg, false, converted);
                     e->variable_members = was;
+                    e->static_members = was_static;
                     push_temp(e, converted, made_type);
                 }
             } else if (is_reference(s, param) && given_here == nullptr && !to_function) {
@@ -9841,6 +9956,13 @@ Val new_expr(Emit* e, u32 node) {
             bool counted = false;
             if (is_class) {
                 made_each = !default_does_nothing(e, made, 0);
+                // (Or value-initialized, "new T[n]()", where that writes more than zeros: -1 for
+                // each pointer to a data member.)
+                if (!made_each && has_init && p->nodes.data[init].first == 0 && !zero_object(s, made, 0)) {
+                    u64 nulls[1];
+                    u32 null_count = 0;
+                    made_each = !member_null_offsets(s, made, 0, nulls, &null_count, 1, 0) || null_count != 0;
+                }
                 counted = needs_destruction(s, made, 0);
                 // ("new T[n]()": each value-initialized, as "T()" is.)
                 if (made_each && has_init && p->nodes.data[init].first != 0) return fail(e, "new of an array of objects with a constructor, with initializers");
@@ -10641,6 +10763,39 @@ Val operator_call(Emit* e, u32 node) {
 // The elements of an array from a list of initializers: zeros, then each initializer in its
 // element, in order.
 u32 array_items_into(Emit* e, u32 first_item, Str to, QualType type, bool elided);
+// The place of a temporary that a reference member of a variable of static storage is bound
+// to (UnrealMathTest's "static struct TestItem { const FString& Name; ... } TestItems[] = {
+// {"ZeroEqual", ...}, ... }"): a variable of the module that lives as long as the variable,
+// [class.temporary]/6, "?$RT<n>@" and the variable's name without its "?", as clang names it.
+// It is ended when the program ends, after the variable, which is registered after it.
+Str static_member_temporary(Emit* e, u64 size, u32 align) {
+    Str var = e->static_members;
+    ++e->static_member_count;
+    bool named = var.len > 3 && var.data[2] == '?';  // ("@\"?v@...\"", not "@\"static.<n>.<n>\"")
+    u64 name_at = arena_pos(e->scratch);
+    if (named) {
+        putf(e->scratch, "@\"?$RT%u@%.*s", e->static_member_count, static_cast<int>(var.len - 3), var.data + 3);
+    } else {
+        putf(e->scratch, "%.*s.rt%u\"", static_cast<int>(var.len - 1), var.data, e->static_member_count);
+    }
+    Str place = Str{reinterpret_cast<const char*>(e->scratch->base) + name_at, arena_pos(e->scratch) - name_at};
+    u64 text_at = arena_pos(e->scratch);
+    putf(e->scratch, "%.*s = internal global [%llu x i8] zeroinitializer, align %u\n\n", S(place), static_cast<unsigned long long>(size), align);
+    e->m->static_definitions.push(Str{reinterpret_cast<const char*>(e->scratch->base) + text_at, arena_pos(e->scratch) - text_at});
+    return place;
+}
+
+// Ends the temporary at `place` (from static_member_temporary) when the program ends.
+void end_static_member_temporary(Emit* e, Str place, QualType type) {
+    if (!needs_destruction(e->s, type, 0)) return;
+    ensure_block(e);
+    Str registered = temp_name(e);
+    putf(e->out, "  %.*s = call i32 @atexit(ptr @\"static.end.%u\")\n", S(registered), e->m->static_end_names.count);
+    e->m->static_end_names.push(place);
+    e->m->static_end_types.push(type);
+    e->m->uses_atexit = true;
+}
+
 void array_into(Emit* e, u32 list, Str to, QualType type) { array_items_into(e, e->s->p->nodes.data[list].first, to, type, false); }
 
 bool takes_elided(Emit* e, u32 item, QualType type);
@@ -10710,6 +10865,7 @@ u32 array_items_into(Emit* e, u32 first_item, Str to, QualType type, bool elided
     ensure_block(e);
     e->m->uses_memset = true;
     putf(e->out, "  call void @llvm.memset.p0.i64(ptr align %u %.*s, i8 0, i64 %llu, i1 false)\n", align, S(to), static_cast<unsigned long long>(size));
+    store_member_nulls(e, to, type);
     // ("{"name"}" for an array of characters, protobuf's "field_names" of std::array<char, N>
     // written "{{ "..." }}": the literal's characters. So the literal alone where the array's
     // braces are left out.)
@@ -11202,11 +11358,13 @@ void bind_member(Emit* e, QualType field_type, u32 init, Str address) {
             fail(e, "a reference with no initializer");
             return;
         }
-        Str held_at = temp_slot(e, static_cast<u32>(size), align);
+        Str held_at = e->static_members.len != 0 ? static_member_temporary(e, size, align) : temp_slot(e, static_cast<u32>(size), align);
         if (e->why != nullptr) return;
         construct_into(e, referred & ~kQualMask, init_list, true, held_at);
         if (e->why != nullptr) return;
-        if (e->variable_members) {
+        if (e->static_members.len != 0) {
+            end_static_member_temporary(e, held_at, referred & ~kQualMask);
+        } else if (e->variable_members) {
             push_clean(e, held_at, referred & ~kQualMask);
         } else {
             push_temp(e, held_at, referred & ~kQualMask);
@@ -11240,11 +11398,13 @@ void bind_member(Emit* e, QualType field_type, u32 init, Str address) {
                 fail(e, "an object of a class that is not plain");
                 return;
             }
-            Str held_at = temp_slot(e, layout->size, layout->align);
+            Str held_at = e->static_members.len != 0 ? static_member_temporary(e, layout->size, layout->align) : temp_slot(e, layout->size, layout->align);
             if (e->why != nullptr) return;
             construct_into(e, target, init, false, held_at);
             if (e->why != nullptr) return;
-            if (e->variable_members) {
+            if (e->static_members.len != 0) {
+                end_static_member_temporary(e, held_at, target);
+            } else if (e->variable_members) {
                 push_clean(e, held_at, target);
             } else {
                 push_temp(e, held_at, target);
@@ -14162,7 +14322,10 @@ void declare_local(Emit* e, u32 decl, bool made_now = false) {
         u32 alive = e->clean_count;
         QualType element = 0;
         if (is_initializer_list(s, declared_type(e, decl), &element)) e->list_backing = name;
+        e->static_members = name;
+        e->static_member_count = 0;
         declare_local(e, decl, true);
+        e->static_members = Str{};
         e->list_backing = Str{};
         flush_temps(e);  // (its initializer's temporaries are made only on this path)
         if (e->why != nullptr) return;
@@ -14484,14 +14647,37 @@ void declare_local(Emit* e, u32 decl, bool made_now = false) {
                     fail(e, "a reference bound to a temporary of a class whose size is not known");
                     return;
                 }
-                Str held_at = temp_slot(e, static_cast<u32>(size), align);
+                bool lasting = e->static_members.len != 0;
+                Str held_at = lasting ? static_member_temporary(e, size, align) : temp_slot(e, static_cast<u32>(size), align);
                 // (From a list, "const TArray<UObject*>& Assets = { SelectedAsset };": the list.)
                 construct_into(e, referred, !from_class && p->nodes.data[d.init].kind == NodeKind::InitList ? d.init : init, false, held_at);
                 if (e->why != nullptr) return;
                 ensure_block(e);
                 putf(e->out, "  store ptr %.*s, ptr %.*s, align 8\n", S(held_at), S(address));
                 flush_temps(e);  // (the full expression's other temporaries end with it)
-                push_clean(e, held_at, referred);
+                if (lasting) {
+                    end_static_member_temporary(e, held_at, referred);
+                } else {
+                    push_clean(e, held_at, referred);
+                }
+                return;
+            }
+        }
+        if (e->static_members.len != 0 && canonical_type(s, referred).kind == TypeKind::Record) {
+            // A static one bound to an object made here, "static const FString& Name = FString(...);":
+            // the object is a variable of the module that lives as long as the reference.
+            Expr given = body_expr(&e->typer, init);
+            u64 size = 0;
+            u32 align = 0;
+            Why why = Why::None;
+            if (given.type != 0 && given.category == kPrvalue && (canonical(s, given.type) & ~kQualMask) == referred && sema_size_align(s, referred, &size, &align, &why)) {
+                Str held_at = static_member_temporary(e, size, align);
+                construct_into(e, referred, init, false, held_at);
+                if (e->why != nullptr) return;
+                ensure_block(e);
+                putf(e->out, "  store ptr %.*s, ptr %.*s, align 8\n", S(held_at), S(address));
+                flush_temps(e);
+                end_static_member_temporary(e, held_at, referred);
                 return;
             }
         }
@@ -14519,7 +14705,7 @@ void declare_local(Emit* e, u32 decl, bool made_now = false) {
             }
             Val made = convert(e, object, referred, false);
             if (e->why != nullptr) return;
-            Str held_at = temp_slot(e, static_cast<u32>(size), align);
+            Str held_at = e->static_members.len != 0 ? static_member_temporary(e, size, align) : temp_slot(e, static_cast<u32>(size), align);
             store(e, made, held_at);
             object = Val{};
             object.text = held_at;
@@ -19584,6 +19770,20 @@ static bool constant_lvalue(Emit* e, u32 node, Str* base, u64* offset, u32 depth
     }
 }
 
+// The part of the image of an object of `type` at `offset` that a list leaves out: zeros, which
+// it has, and -1 for each pointer to a data member in it.
+static bool image_zero(Emit* e, ConstImage* image, QualType type, u64 offset) {
+    if (zero_object(e->s, type, 0)) return true;
+    u64 offsets[256];
+    u32 count = 0;
+    if (!member_null_offsets(e->s, type, offset, offsets, &count, 256, 0)) return false;
+    for (u32 i = 0; i < count; ++i) {
+        if (offsets[i] + 4 > image->size) return false;
+        for (u32 k = 0; k < 4; ++k) image->bytes[offsets[i] + k] = 0xFF;
+    }
+    return count != 0;
+}
+
 // The address `node` writes, for a pointer of type `pointer`: a string literal's, a function's or
 // a variable's ("&X", or an array "X" that becomes the address of its first element). Empty if
 // it is not one of those.
@@ -19747,6 +19947,28 @@ static bool image_scalar(Emit* e, ConstImage* image, QualType type, u32 node, u6
     if (sc.kind == kNone || sc.kind == kVoid || sc.kind == kVector || is_reference(s, type) || depth > 8) return false;
     u32 bytes = sc.kind == kPointer ? 8 : sc.kind == kBool ? 1 : sc.bits / 8;
     if (bytes == 0 || offset + bytes > image->size) return false;
+    const Type tc = canonical_type(s, type);
+    if (tc.kind == TypeKind::MemberPointer && canonical_type(s, tc.a).kind != TypeKind::Function) {
+        // A pointer to a data member: null is -1 (MSVC's); "&C::m" is m's offset in C.
+        u32 inner = node;
+        for (u32 steps = 0; steps < 8 && inner != 0 && p->nodes.data[inner].kind == NodeKind::Paren; ++steps) inner = p->nodes.data[inner].first;
+        if (bytes != 4) return false;
+        u64 v = 0;
+        TArg given = {};
+        if (p->nodes.data[inner].kind == NodeKind::Nullptr) {
+            v = 0xFFFFFFFFu;
+        } else if (function_address_to(s, inner, e->typer.env, 0, &given, 0) && given.reserved == kArgMember && given.type != 0 &&
+                   canonical_type(s, given.type).kind == TypeKind::MemberPointer && canonical_type(s, given.type).b == tc.b &&
+                   (canonical(s, canonical_type(s, given.type).a) & ~kQualMask) == (canonical(s, tc.a) & ~kQualMask) &&
+                   (qt_quals(canonical(s, canonical_type(s, given.type).a)) & ~qt_quals(canonical(s, tc.a))) == 0) {
+            // (Or to a const member, "const int C::* p = &C::m": the same offset.)
+            v = given.value;
+        } else {
+            return false;
+        }
+        for (u32 i = 0; i < 4; ++i) image->bytes[offset + i] = static_cast<u8>(v >> (8 * i));
+        return true;
+    }
     if (p->nodes.data[node].kind == NodeKind::Nullptr) return true;
     if (sc.kind == kFloat) {
         // A float's four bytes or a double's eight, of the value the evaluator works out.
@@ -19958,7 +20180,7 @@ static bool image_record(Emit* e, ConstImage* image, QualType type, u32 node, u6
         // A union: the list's one value is the member it names, or the first one's; the rest
         // of its bytes are zero. ("union { float f[4]; XMVECTOR v; }" of DirectXMath's
         // XMVECTORF32 constants.)
-        if (item == 0) return zero_object(s, type, 0);
+        if (item == 0) return image_zero(e, image, type, offset);
         if (p->nodes.data[item].next != 0) return false;
         return image_union_item(e, image, &layout, item, offset, depth);
     }
@@ -19971,7 +20193,7 @@ static bool image_record(Emit* e, ConstImage* image, QualType type, u32 node, u6
         if (bl == nullptr) return false;
         QualType base_type = layout_type(s, bl);
         if (item == 0) {
-            if (!zero_object(s, base_type, 0)) return false;
+            if (!image_zero(e, image, base_type, offset + base.offset)) return false;
             continue;
         }
         if (p->nodes.data[item].kind != NodeKind::InitList || !image_record(e, image, base_type, item, offset + base.offset, depth + 1)) return false;
@@ -19987,7 +20209,7 @@ static bool image_record(Emit* e, ConstImage* image, QualType type, u32 node, u6
             u64 at = s->field_offsets.data[layout.first_field + i];
             if (at % 8 != 0) return false;
             if (item == 0) {
-                if (!zero_object(s, inner, 0)) return false;
+                if (!image_zero(e, image, inner, offset + at / 8)) return false;
                 continue;
             }
             // (An unnamed union given one value of the list itself, ".Opaque = UINT32_MAX" or
@@ -19997,7 +20219,7 @@ static bool image_record(Emit* e, ConstImage* image, QualType type, u32 node, u6
             if (p->nodes.data[item].kind != NodeKind::InitList && inner_layout != nullptr && (inner_layout->flags & kLayoutUnion)) {
                 if (p->nodes.data[item].kind == NodeKind::Designator && (tok_at(s, p->nodes.data[item].tok).kind != Tok::Identifier ||
                                                                        !names_member(s, tag_key(s, field), layout.inst, tok_at(s, p->nodes.data[item].tok).ident))) {
-                    if (!zero_object(s, inner, 0)) return false;
+                    if (!image_zero(e, image, inner, offset + at / 8)) return false;
                     continue;
                 }
                 if (!image_union_item(e, image, inner_layout, item, offset + at / 8, depth + 1)) return false;
@@ -20022,11 +20244,24 @@ static bool image_record(Emit* e, ConstImage* image, QualType type, u32 node, u6
                 if (fd.init != 0) return false;
                 continue;
             }
+            // (".b = value" names it; a designator naming a later member leaves it as no value
+            // were given it.)
+            u32 value_node = item;
+            if (p->nodes.data[item].kind == NodeKind::Designator) {
+                const Node& dn = p->nodes.data[item];
+                if (tok_at(s, dn.tok).kind != Tok::Identifier || dn.last == 0) return false;
+                if (tok_at(s, dn.tok).ident != fd.name) {
+                    if (fd.init != 0) return false;
+                    continue;
+                }
+                value_node = dn.last;
+                if (p->nodes.data[value_node].kind == NodeKind::Designator) return false;
+            }
             Scalar sc = scalar_of(s, field_type);
             Value value = {};
             Why why = Why::None;
             if ((sc.kind != kInt && sc.kind != kBool) || width == 0 || width > 64 || offset * 8 + bits + width > image->size * 8) return false;
-            if (!eval_node(s, item, e->typer.env, &value, &why) || value.object != 0) return false;
+            if (!eval_node(s, value_node, e->typer.env, &value, &why) || value.object != 0) return false;
             u64 v = width == 64 ? value.bits : value.bits & ((u64{1} << width) - 1);
             u64 at = offset * 8 + bits;
             for (u32 k = 0; k < width; ++k) {
@@ -20043,13 +20278,13 @@ static bool image_record(Emit* e, ConstImage* image, QualType type, u32 node, u6
             const Node& dn = p->nodes.data[item];
             if (tok_at(s, dn.tok).kind != Tok::Identifier || dn.last == 0 || fd.name == 0) return false;
             if (tok_at(s, dn.tok).ident != fd.name) {
-                if (fd.init != 0 || !zero_object(s, field_type, 0)) return false;
+                if (fd.init != 0 || !image_zero(e, image, field_type, offset + bits / 8)) return false;
                 continue;
             }
             value_node = dn.last;
         }
         if (item == 0) {
-            if (fd.init != 0 || !zero_object(s, field_type, 0)) return false;
+            if (fd.init != 0 || !image_zero(e, image, field_type, offset + bits / 8)) return false;
             continue;
         }
         NodeKind kind = p->nodes.data[value_node].kind;
@@ -20119,12 +20354,16 @@ static bool image_value(Emit* e, ConstImage* image, QualType type, u32 node, u64
             if (!image_value(e, image, c.a, item, offset + index * size, depth + 1)) return false;
         }
         // (Elements the list leaves out are zero.)
-        return index == c.b || zero_object(s, c.a, 0);
+        if (index == c.b || zero_object(s, c.a, 0)) return true;
+        for (; index < c.b; ++index) {
+            if (!image_zero(e, image, c.a, offset + index * size)) return false;
+        }
+        return true;
     }
     u32 item = node;
     // ("{x}" for a number: x.)
     if (p->nodes.data[item].kind == NodeKind::InitList) {
-        if (p->nodes.data[item].first == 0) return true;
+        if (p->nodes.data[item].first == 0) return image_zero(e, image, type, offset);
         if (p->nodes.data[item].first != p->nodes.data[item].last) return false;
         item = p->nodes.data[item].first;
     }
@@ -20484,10 +20723,16 @@ static void emit_global_made_here(Module* m, u32 var, QualType type, u32 inst, b
     } else if (object) {
         NodeKind kind = init != 0 ? p->nodes.data[init].kind : NodeKind::None;
         bool direct = kind == NodeKind::ParenInit || kind == NodeKind::InitList;
+        e->static_members = per_thread ? Str{} : place;
+        e->static_member_count = 0;
         construct_into(e, held, init, direct, place);
+        e->static_members = Str{};
     } else if (init != 0 && canonical_type(s, held).kind == TypeKind::Array && p->nodes.data[init].kind == NodeKind::InitList) {
         // An array from its list (UHT's metadata pairs).
+        e->static_members = per_thread ? Str{} : place;
+        e->static_member_count = 0;
         array_into(e, init, place, held);
+        e->static_members = Str{};
     } else if (init != 0) {
         const Node& in = p->nodes.data[init];
         if ((in.kind == NodeKind::ParenInit || in.kind == NodeKind::InitList) && in.first != 0 && in.first == in.last) init = in.first;
@@ -20588,14 +20833,17 @@ static void emit_global_made_here(Module* m, u32 var, QualType type, u32 inst, b
         return;
     }
     if (is_inline) {
-        putf(m->out, "$\"%.*s\" = comdat any\n\n$\"%.*s\" = comdat any\n\n@\"%.*s\" = %sglobal [%llu x i8] zeroinitializer, comdat, align %u\n\n",
-             S(init_name), S(name), S(name), shared_linkage, static_cast<unsigned long long>(size), align);
+        putf(m->out, "$\"%.*s\" = comdat any\n\n$\"%.*s\" = comdat any\n\n@\"%.*s\" = %sglobal ", S(init_name), S(name), S(name), shared_linkage);
+        put_static_zero(m->out, s, type, size);
+        putf(m->out, ", comdat, align %u\n\n", align);
         index = note_used(m, name, var, inst, false);
         m->used.data[index].defined = true;
         return;
     }
     if (comdat) putf(m->out, "$\"%.*s\" = comdat any\n\n", S(name));
-    putf(m->out, "@\"%.*s\" = %sglobal [%llu x i8] zeroinitializer%s, align %u\n\n", S(name), linkage, static_cast<unsigned long long>(size), comdat ? ", comdat" : "", align);
+    putf(m->out, "@\"%.*s\" = %sglobal ", S(name), linkage);
+    put_static_zero(m->out, s, type, size);
+    putf(m->out, "%s, align %u\n\n", comdat ? ", comdat" : "", align);
     index = note_used(m, name, var, inst, false);
     m->used.data[index].defined = true;
 }

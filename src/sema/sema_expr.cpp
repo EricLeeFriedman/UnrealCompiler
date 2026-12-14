@@ -3517,15 +3517,29 @@ bool resolve_name(Typer* t, const Node& n, u32* decl, u32* inst) {
         // unnamed struct or union inside the class, whose members are the class's own.
         const PpToken& name = tok_at(s, n.tok);
         bool plain = n.extra == 0 || n.extra == n.tok;
-        if (!plain || t->cls == 0 || !t->this_known || name.kind != Tok::Identifier || name.reserved != 0) return false;
-        const Type own = canonical_type(s, t->this_type != 0 ? t->this_type : type_record(s, tag_key(s, t->cls), 0));
+        const Parser* p = s->p;
+        u32 cls = t->cls != 0 && t->this_known ? t->cls : 0;
+        QualType self = cls != 0 ? (t->this_type != 0 ? t->this_type : type_record(s, tag_key(s, cls), 0)) : 0;
+        if (cls == 0 && t->cls == 0 && t->function != 0) {
+            // (Or in a static member function's default argument, which the parser reads before
+            // the rest of the class: "static F* Create(float Timeout = DefaultTimeout)" with
+            // DefaultTimeout declared below it. Of a class that is no template's.)
+            const Decl& fd = p->decls.data[t->function];
+            const Scope& home = p->scopes.data[fd.scope];
+            if (home.kind == ScopeKind::Class && home.owner != 0 && !(fd.flags & kDeclFriend) && p->decls.data[home.owner].kind == DeclKind::Class &&
+                !decl_is_dependent(s, home.owner)) {
+                cls = home.owner;
+                self = type_record(s, tag_key(s, cls), 0);
+            }
+        }
+        if (!plain || cls == 0 || name.kind != Tok::Identifier || name.reserved != 0) return false;
+        const Type own = canonical_type(s, self);
         Why why = Why::None;
         if (own.kind != TypeKind::Record) return false;
         if (lookup_in_class(s, own.a, own.d, name.ident, decl, inst, &why, 0) == Found::Yes) return true;
         // (Or a member of a class around it declared after it, "unsigned Id = ID_NONE;" in a
         // nested class, which the parser met before that member.)
-        const Parser* p = s->p;
-        for (u32 sc = p->decls.data[t->cls].scope, steps = 0; sc > 1 && steps < 8; sc = p->scopes.data[sc].parent, ++steps) {
+        for (u32 sc = p->decls.data[cls].scope, steps = 0; sc > 1 && steps < 8; sc = p->scopes.data[sc].parent, ++steps) {
             const Scope& scope = p->scopes.data[sc];
             if (scope.kind != ScopeKind::Class || scope.owner == 0 || p->decls.data[scope.owner].kind != DeclKind::Class) continue;
             why = Why::None;

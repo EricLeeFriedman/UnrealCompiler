@@ -1,0 +1,12 @@
+// "static FUntilCommand* Create(..., float InTimeout = DefaultTimeoutInSeconds)" with
+// "static constexpr float DefaultTimeoutInSeconds = 5.0f;" declared below it: the parser reads a
+// default argument before the rest of the class, so the name is found in the class when the call
+// is generated, in a static member function too (ToolsetRegistry's UntilFutureCommand.h).
+struct C {
+  template <typename T> static int Make(T v, float t = Later) { return int(v) + int(t * 10); }
+  static int Plain(int v, int k = Count) { return v * k; }
+  int Member(int v, int k = Count) { return v + k; }
+  static constexpr float Later = 5.0f;
+  static constexpr int Count = 3;
+};
+int run() { C c; return C::Make<int>(2) + C::Plain(4) * 100 + c.Member(1) * 10000; }

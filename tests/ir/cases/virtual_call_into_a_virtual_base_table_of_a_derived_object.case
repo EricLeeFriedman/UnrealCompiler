@@ -1,0 +1,5 @@
+struct VB { int q = 7; virtual int Q() { return q; } virtual ~VB() {} };
+struct M1 : virtual VB { int m1 = 1; int Q() override { return q + 100 * m1; } };
+struct M2 : virtual VB { long long m2 = 2; };
+struct Diamond : M2, M1 { int d = 9; };
+int run() { Diamond d; M1* pm = &d; int r = pm->Q(); M1 m; M1* pm2 = &m; return r * 1000 + pm2->Q(); }

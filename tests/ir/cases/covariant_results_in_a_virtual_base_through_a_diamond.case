@@ -1,0 +1,15 @@
+struct VB { int q = 7; virtual VB* Me() { return this; } virtual VB& MeRef() { return *this; } virtual int Q() { return q; } virtual ~VB() {} };
+struct Pad { long long p[2] = {1, 2}; virtual int P() { return (int)p[1]; } };
+struct M1 : Pad, virtual VB { int m1 = 1; M1* Me() override { return this; } M1& MeRef() override { return *this; } int Q() override { return q + 100 * m1; } };
+struct M2 : virtual VB { int m2 = 2; };
+struct Diamond : M2, M1 { int d = 9; Diamond* Me() override { return this; } int Q() override { return d * q; } };
+struct Leaf : Diamond { int l = 5; int Q() override { return l; } };
+int run() {
+  M1 m; Diamond d; Leaf l;
+  VB* vs[] = {&m, &d, &l};
+  int r = 0;
+  for (VB* v : vs) { VB* me = v->Me(); r = r * 10 + (me == v) + me->Q() % 7; r = r * 3 + (&v->MeRef() == v); }
+  M1* pm = &d; r += (pm->Me() == pm) * 100000 + pm->Me()->m1 * 1000000;
+  M1* pl = &l; r += pl->MeRef().Q() * 10000000;
+  return r;
+}

@@ -79,6 +79,8 @@ bool read_template_name(Sema* s, u32 first, u32 end, Env env, u32* tmpl, u32* pa
 // *why is set if there is an alignas whose operand could not be evaluated.
 u32 read_align_attributes(Sema* s, u32 first, u32 end, Env env, bool* no_unique_address, Why* why);
 const DeclSyntax* syntax_or_null(const Sema* s, u32 decl);
+// Where the attributes written before the token `key` begin ("__declspec(align(16))", "alignas(16)").
+u32 leading_attributes(const Sema* s, u32 key);
 // The token after a type's name written at `tok`: its qualifiers, components and template arguments.
 u32 written_name_end(const Sema* s, u32 tok);
 // Whether two types are the same, where an Unresolved part counts as the same when it is written

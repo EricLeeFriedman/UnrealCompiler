@@ -1,0 +1,5 @@
+// A namespace constant of a long "|" chain whose operands are no constants: made when the program
+// starts. (Each operand evaluated once while trying it as a constant, not twice per operator.)
+static unsigned long long Bit(int i) { return 1ull << i; }
+static const unsigned long long Mask = Bit(0) | Bit(1) | Bit(2) | Bit(3) | Bit(4) | Bit(5) | Bit(6) | Bit(7) | Bit(8) | Bit(9) | Bit(10) | Bit(11) | Bit(12) | Bit(13) | Bit(14) | Bit(15) | Bit(16) | Bit(17) | Bit(18) | Bit(19) | Bit(20) | Bit(21) | Bit(22) | Bit(23) | Bit(24) | Bit(25);
+int run() { return (int)(Mask % 1000003); }

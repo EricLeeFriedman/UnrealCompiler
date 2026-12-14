@@ -57,18 +57,18 @@ L6:
   ret i32 %t23
 }
 
-define dso_local void @"?boom@@YAXH@Z"(i32 %a0) {
+define dso_local void @"?boom@@YAXH@Z"(i32 %a0) noinline {
 L0:
   %v25 = alloca i32, align 4
   store i32 %a0, ptr %v25, align 4
   %t0 = load i32, ptr %v25, align 4
   %t1 = sext i32 %t0 to i64
   %t2 = inttoptr i64 %t1 to ptr
-  store i32 1, ptr %t2, align 4
+  store atomic volatile i32 1, ptr %t2 release, align 4
   ret void
 }
 
-define dso_local i32 @"?calm@@YAHH@Z"(i32 %a0) {
+define dso_local i32 @"?calm@@YAHH@Z"(i32 %a0) noinline {
 L0:
   %v27 = alloca i32, align 4
   store i32 %a0, ptr %v27, align 4

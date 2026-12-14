@@ -1,0 +1,12 @@
+struct B { int b; virtual int H(int x) { return x - b; } };
+template<class Sig> struct TDelegate;
+template<class R, class... P> struct TDelegate<R(P...)> {
+  struct IInst { virtual R Exec(P...) = 0; virtual ~IInst() {} };
+  template<class O> struct TInst : IInst { O* Obj; R (O::*M)(P...); TInst(O* o, R (O::*m)(P...)) : Obj(o), M(m) {} R Exec(P... p) override { return (Obj->*M)(p...); } };
+  IInst* I;
+  TDelegate() : I(nullptr) {}
+  ~TDelegate() { delete I; }
+  template<class O> void BindRaw(O* o, R (O::*m)(P...)) { delete I; I = new TInst<O>(o, m); }
+  R Execute(P... p) const { return I->Exec(p...); }
+};
+int run() { B b; b.b = 2; TDelegate<int(int)> d; d.BindRaw<B>(&b, &B::H); return d.Execute(5); }

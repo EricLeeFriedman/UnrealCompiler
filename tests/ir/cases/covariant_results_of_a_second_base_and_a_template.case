@@ -1,0 +1,17 @@
+struct A { int a = 1; virtual A* Get() { return this; } virtual A& Ref() { return *this; } virtual int Id() const { return a; } virtual ~A() {} };
+struct X { int x[3] = {7, 8, 9}; virtual X* Xs() { return this; } virtual int XId() { return x[1]; } virtual ~X() {} };
+struct B : X, A { int b = 2; B* Get() override { return this; } B& Ref() override { return *this; } int Id() const override { return b * 10; } X* Xs() override { return this; } };
+struct C : B { int c = 3; protected: C* Get() override { return this; } public: C& Ref() override { return *this; } int Id() const override { return c * 100; } };
+struct D : C { int d = 4; D* Get() override { return nullptr; } };
+template<class T> struct TWrap : A { T v; TWrap(T x) : v(x) {} TWrap* Get() override { return this; } int Id() const override { return (int)v; } };
+struct Holder : X, TWrap<long long> { Holder() : TWrap<long long>(55) {} Holder* Get() override { return this; } };
+int run() {
+  B b; C c; D d; Holder h;
+  A* pa[] = {&b, &c, &d, &h};
+  int r = 0;
+  for (A* p : pa) { A* g = p->Get(); r = r * 3 + (g ? g->Id() : -1); A& rf = p->Ref(); r = r * 5 + rf.Id(); r += (g == p) * 1000; }
+  B* pb = &c; r += pb->Get()->b * 7 + pb->Ref().b * 3;
+  X* px = &b; r += px->Xs()->XId();
+  TWrap<long long>* tw = &h; r += tw->Get()->Id() * 11;
+  return r;
+}

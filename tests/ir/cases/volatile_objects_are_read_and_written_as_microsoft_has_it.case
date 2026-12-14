@@ -1,0 +1,27 @@
+// A volatile object is read and written each time the program says so, and by Microsoft's
+// meaning of volatile (clang-cl's /volatile:ms) a read is an acquire and a write a release:
+// "load atomic volatile ... acquire", "store atomic volatile ... release". They were plain loads
+// and stores, which LLVM may merge or move out of a loop ("while (!Flag) {}" waiting for another
+// thread, Unreal's FThreadSafeCounter::GetValue() reading its volatile int32).
+struct Counter { volatile int Value; int Plain; };
+volatile bool Ready;
+int* volatile Shared;
+int Wait(int spins) {
+    int seen = 0;
+    for (int i = 0; i < spins && !Ready; ++i) ++seen;
+    return seen;
+}
+int Read(Counter* c) { return c->Value + c->Value + c->Plain; }
+void Write(Counter* c, volatile long long* wide, volatile float* f) { c->Value = 3; c->Value += 2; ++c->Value; *wide = 7; *f = 1.5f; }
+int run() {
+    Counter c = {};
+    volatile long long wide = 0;
+    volatile float f = 0;
+    Write(&c, &wide, &f);
+    int h = Read(&c) * 31 + (int)wide + (int)(f * 2);
+    Ready = true;
+    h = h * 31 + Wait(5);
+    int x = 9;
+    Shared = &x;
+    return h * 31 + *Shared;
+}

@@ -1,0 +1,15 @@
+static int Alive = 0, Bad = 0;
+struct FTmp { int V; int Guard; FTmp(int v) : V(v), Guard(0x5A5A) { ++Alive; } FTmp(const FTmp& o) : V(o.V), Guard(0x5A5A) { ++Alive; } ~FTmp() { if (Guard != 0x5A5A) ++Bad; Guard = 0; --Alive; } int Get() const { if (Guard != 0x5A5A) ++Bad; return V; } };
+FTmp Make(int v) { return FTmp(v); }
+const FTmp& Pick(const FTmp& a, const FTmp& b, bool f) { return f ? a : b; }
+struct FRange { int N; struct It { int I; FTmp operator*() const { return FTmp(I * I); } It& operator++() { ++I; return *this; } bool operator!=(const It& o) const { return I != o.I; } }; It begin() const { return {0}; } It end() const { return {N}; } };
+int run() {
+  int r = 0;
+  for (int i = 0; i < 4; ++i) { const FTmp& t = Make(i * 10); if (i == 2) continue; r += t.Get(); }
+  for (const FTmp& t : FRange{5}) { const FTmp& u = Make(t.Get() + 1); r += u.Get() * 3; if (t.Get() == 9) break; }
+  { const FTmp& k = true ? Make(7) : Make(8); r += k.Get() * 100; }
+  int sum = 0; for (int i = 0; i < 3; ++i) { FTmp a(i), b(i + 1); sum += Pick(a, b, i & 1).Get(); }
+  r += sum * 1000;
+  int j = 0; while (j < 3) { FTmp&& x = Make(j); ++j; if (j == 2) { r += x.Get() * 10000; continue; } r += x.Get(); }
+  return r + Alive * 1000000 + Bad * 10000000;
+}

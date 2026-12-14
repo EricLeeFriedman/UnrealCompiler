@@ -1,0 +1,26 @@
+// "struct __declspec(empty_bases) X : A, B": X's empty bases take no room, all at its start,
+// as MSVC lays it out (Unreal's PLATFORM_EMPTY_BASES). They were placed as without it, the
+// second a byte in, so the members after them were further on and the class larger.
+#define OFF(T, m) ((int)__builtin_offsetof(T, m))
+struct EA {}; struct EB {}; struct EC : EA {}; struct NE { int x; };
+struct V { virtual int f() { return 1; } };
+struct __declspec(empty_bases) Two : EA, EB { int a; };
+struct __declspec(empty_bases) Mixed : NE, EB, EC { int b; };
+struct __declspec(empty_bases) Only : EA, EB {};
+struct __declspec(empty_bases) Virtual : virtual EA, virtual EB { int c; };
+struct __declspec(empty_bases) Polymorphic : V, EA, EB { int d; };
+#pragma pack(1)
+struct __declspec(empty_bases) Packed : EA, EB { int e; char f; long long g; };
+#pragma pack()
+template <class A, class B> struct __declspec(empty_bases) Pair : A, B { char h; };
+struct Without : EA, EB { int a; };
+int run() {
+    int h = (int)sizeof(Two) + OFF(Two, a) * 3;
+    h = h * 31 + (int)sizeof(Mixed) + OFF(Mixed, b) * 3;
+    h = h * 31 + (int)sizeof(Only) + (int)sizeof(Virtual) * 3;
+    h = h * 31 + (int)sizeof(Polymorphic) + (int)sizeof(Packed) * 3 + OFF(Packed, g) * 5;
+    h = h * 31 + (int)sizeof(Pair<EA, EB>) + (int)sizeof(Without) * 3 + OFF(Without, a) * 5;
+    Polymorphic p = {};
+    p.d = 4;
+    return h * 31 + p.f() + p.d;
+}

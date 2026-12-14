@@ -260,7 +260,7 @@ L0:
   store ptr %t1, ptr %v81, align 8
   %t2 = load i32, ptr %v77, align 4
   %t3 = load ptr, ptr %v81, align 8
-  store i32 %t2, ptr %t3, align 4
+  store atomic volatile i32 %t2, ptr %t3 release, align 4
   ret void
 }
 
@@ -278,7 +278,7 @@ L0:
   store ptr %t1, ptr %v81, align 8
   %t2 = load i32, ptr %v77, align 4
   %t3 = load ptr, ptr %v81, align 8
-  store i32 %t2, ptr %t3, align 4
+  store atomic volatile i32 %t2, ptr %t3 release, align 4
   ret void
 }
 
@@ -410,7 +410,7 @@ L0:
   %t1 = call ptr @"??$as@HW4E@@@@YAPEDHAEBW4E@@@Z"(ptr %t0)
   store ptr %t1, ptr %v79, align 8
   %t2 = load ptr, ptr %v79, align 8
-  %t3 = load i32, ptr %t2, align 4
+  %t3 = load atomic volatile i32, ptr %t2 acquire, align 4
   store i32 %t3, ptr %v80, align 4
   %t4 = load i32, ptr %v80, align 4
   ret i32 %t4
@@ -428,7 +428,7 @@ L0:
   %t1 = call ptr @"??$as@HH@@YAPEDHAEBH@Z"(ptr %t0)
   store ptr %t1, ptr %v79, align 8
   %t2 = load ptr, ptr %v79, align 8
-  %t3 = load i32, ptr %t2, align 4
+  %t3 = load atomic volatile i32, ptr %t2 acquire, align 4
   store i32 %t3, ptr %v80, align 4
   %t4 = load i32, ptr %v80, align 4
   ret i32 %t4

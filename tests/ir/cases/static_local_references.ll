@@ -127,7 +127,7 @@ declare nonnull ptr @llvm.threadlocal.address.p0(ptr nonnull)
 
 @"static.21.0.guard" = internal global i32 0, align 4
 
-@"static.22.0" = internal global [8 x i8] c"\00\00\00\00\00\00\00\00", align 1
+@"static.22.0" = internal global [8 x i8] c"\00\00\00\00\00\00\00\00", align 4
 
 $"?n@?1??count@@YAAEAHXZ@4HA" = comdat any
 

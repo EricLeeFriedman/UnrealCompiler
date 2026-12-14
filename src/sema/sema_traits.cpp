@@ -182,6 +182,10 @@ enum : u32 {
     kClassProtectedDtor = 1 << 22,       // its destructor is declared protected
     kClassThrowingDtor = 1 << 23,        // its destructor, or a member's or base's, is noexcept(false)
     kClassThrowingCopy = 1 << 24,        // it, a member or a base declares a copy constructor that may throw
+    kClassMoveNoCopy = 1 << 25,          // it declares a move constructor or assignment and no copy
+                                         // constructor: the copy it would be given is deleted
+    kClassMoveNoCopyAssign = 1 << 26,    // ... and no copy assignment: the one it would be given is deleted
+    kClassMoveCtorOnly = 1 << 27,        // ... a move constructor and no assignment: none takes an rvalue either
 };
 
 const u32 kClassInherited = kClassUnknown | kClassNonTrivialDefault | kClassNonTrivialCopy | kClassNonTrivialMove |
@@ -307,6 +311,10 @@ u32 compute_facts(Sema* s, u32 def, u32 inst, u32 depth) {
     if (bases_with_fields > 1) facts |= kClassNotStandardLayout;
     bool own_fields = false;
     bool own_default = false;
+    bool declares_move = false;
+    bool declares_move_assign = false;
+    bool declares_copy = false;
+    bool declares_copy_assign = false;
     Entity self = {def, inst};
     for (u32 c = d.first_child; c != 0; c = p->decls.data[c].next) {
         const Decl member = p->decls.data[c];
@@ -399,6 +407,10 @@ u32 compute_facts(Sema* s, u32 def, u32 inst, u32 depth) {
                 }
                 if (!same) continue;
                 bool move = pt.kind == TypeKind::RValueRef;
+                if (by_ref && move && (is_ctor || is_assign)) declares_move = true;
+                if (by_ref && move && is_assign) declares_move_assign = true;
+                if (by_ref && !move && is_ctor) declares_copy = true;
+                if (by_ref && !move && is_assign) declares_copy_assign = true;
                 if (is_ctor && by_ref) {
                     if (provided) facts |= move ? kClassNonTrivialMove : kClassNonTrivialCopy;
                     if (provided && !move && declared_noexcept(s, c) == 0) facts |= kClassThrowingCopy;
@@ -414,6 +426,11 @@ u32 compute_facts(Sema* s, u32 def, u32 inst, u32 depth) {
     // A default constructor of its own that it provides is not deleted by a base's or member's
     // (std::vector's, whose _Compressed_pair has none).
     if (own_default) facts &= ~kClassDeletedDefault;
+    // (A move it declares, and no copy: the copy constructor it is given is deleted,
+    // [class.copy.ctor]/6.)
+    if (declares_move && !declares_copy) facts |= kClassMoveNoCopy;
+    if (declares_move && !declares_copy_assign) facts |= kClassMoveNoCopyAssign;
+    if (declares_move && !declares_copy_assign && !declares_move_assign) facts |= kClassMoveCtorOnly;
     // Virtual functions that are not written with "virtual": they override a base's.
     if (!(facts & kClassPolymorphic)) {
         Why layout_why = Why::None;
@@ -1283,6 +1300,15 @@ static Answer class_value_init(Sema* s, QualType t0, const Type& element, Trait 
             if (made == Answer::No) result = Answer::No;
             if (made == Answer::Yes && r.kind == Overload::Chosen && r.decl != 0) {
                 int no_throw = noexcept_in(s, r.decl, r.inst);
+                // ("T() = default;" with no noexcept written: as the implicit one would be,
+                // [except.spec]/8.)
+                const DeclSyntax* fx = syntax_or_null(s, r.decl);
+                if (no_throw == 0 && fx != nullptr && (fx->extra & kSyntaxDefaulted) && noexcept_condition(s, r.decl) == 0 && !(facts & kClassReferenceOrConst)) {
+                    bool written = false;
+                    for (u32 t = s->p->decls.data[r.decl].tok; t < fx->decl_end && !written; ++t) written = kw_at(s, t) == Kw::noexcept_;
+                    Answer quiet = written ? Answer::No : implicit_default_nothrow(s, element.a, element.d, 0);
+                    no_throw = quiet == Answer::Yes ? 1 : quiet == Answer::No ? 0 : -1;
+                }
                 if (no_throw >= 0) result = answer(no_throw == 1);
             }
         }
@@ -1610,6 +1636,11 @@ bool trait_value(Sema* s, Trait trait, const QualType* types, u32 count, Value* 
                 result = Answer::No;
                 break;
             }
+            if (c0.kind == TypeKind::Record && !is_ref && class_trait(s, Trait::IsAbstract, t0, why) == Answer::Yes) {
+                // An abstract class: no object of it is made, from anything ([class.abstract]/3).
+                result = Answer::No;
+                break;
+            }
             u32 quals = 0;
             const Type element = element_type(s, t0, &quals);
             if (count == 1) {
@@ -1694,6 +1725,15 @@ bool trait_value(Sema* s, Trait trait, const QualType* types, u32 count, Value* 
                 bool itself = count == 2 && plain.kind == TypeKind::Record && plain.a == c0.a && plain.d == c0.d;
                 Why layout_why = Why::None;
                 const RecordLayout* layout = itself ? nullptr : layout_of(s, c0.a, c0.d, &layout_why);
+                if (layout != nullptr) {
+                    // (Not an aggregate where a member is private or protected, [dcl.init.aggr]/1.1.)
+                    bool hidden = false;
+                    for (u32 i = 0; i < layout->field_count; ++i) {
+                        u8 access = s->p->decls.data[s->field_decls.data[layout->first_field + i]].reserved & kDeclAccessMask;
+                        if (access == kDeclPrivate || access == kDeclProtected) hidden = true;
+                    }
+                    if (hidden) layout = nullptr;
+                }
                 if (layout != nullptr) {
                     bool union_class = (layout->flags & kLayoutUnion) != 0;
                     if (count - 1 > layout->field_count || (union_class && count > 2)) {
@@ -1810,7 +1850,10 @@ bool trait_value(Sema* s, Trait trait, const QualType* types, u32 count, Value* 
                 if (plain.kind == TypeKind::Record && plain.a == c0.a && plain.d == c0.d) {
                     u32 facts = 0;
                     if (!class_facts(s, c0.a, c0.d, &facts, why, 0)) break;
-                    if (!(facts & (kClassUnknown | kClassNonTrivialCopy | kClassNonTrivialMove | kClassDeletedCopy | kClassDeletedDtor | kClassNonTrivialDtor))) result = Answer::Yes;
+                    // (Not from an lvalue where it declares a move and no copy: that copy is deleted.)
+                    u32 against = kClassUnknown | kClassNonTrivialCopy | kClassNonTrivialMove | kClassDeletedCopy | kClassDeletedDtor | kClassNonTrivialDtor;
+                    if (source.kind == TypeKind::LValueRef) against |= kClassMoveNoCopy;
+                    if (!(facts & against)) result = Answer::Yes;
                 }
                 if (result == Answer::Unknown && (trait == Trait::IsConstructible || trait == Trait::IsNothrowConstructible) && !is_ref) {
                     // From anything else, or by a copy or a move the class declares: yes if a
@@ -1837,9 +1880,40 @@ bool trait_value(Sema* s, Trait trait, const QualType* types, u32 count, Value* 
                     // or field has a deleted copy: deleted too if that one cannot copy, terse's
                     // ArchiveOffset in dna::Index.)
                     if (usable == Answer::Yes && chosen.kind == Overload::Chosen && chosen.implicit != kImplicitNone && source.kind == TypeKind::LValueRef &&
-                        plain.kind == TypeKind::Record && plain.a == c0.a && plain.d == c0.d && class_facts(s, c0.a, c0.d, &facts, why, 0) && (facts & kClassDeletedCopy) &&
-                        implicit_copy_members(s, c0.a, c0.d) == Answer::No) {
+                        plain.kind == TypeKind::Record && plain.a == c0.a && plain.d == c0.d && class_facts(s, c0.a, c0.d, &facts, why, 0) &&
+                        ((facts & kClassMoveNoCopy) || ((facts & kClassDeletedCopy) && implicit_copy_members(s, c0.a, c0.d) == Answer::No))) {
                         usable = Answer::No;
+                    }
+                    // (The copy or the move from a number, a pointer or an enum: it would be
+                    // given what a constructor makes of it, and that constructor would take the
+                    // value itself and be chosen. So none takes it, unless the class is an
+                    // aggregate made from it in parentheses (C++20), its first base from it.)
+                    if (usable == Answer::Yes && chosen.kind == Overload::Chosen && chosen.implicit != kImplicitNone && plain.kind != TypeKind::Record &&
+                        plain.kind != TypeKind::Unresolved) {
+                        Why layout_why = Why::None;
+                        const RecordLayout* layout = layout_of(s, c0.a, c0.d, &layout_why);
+                        if (layout == nullptr) {
+                            usable = Answer::Unknown;
+                        } else if (layout->base_count == 0 || layout->vbase_count != 0 || (layout->flags & (kLayoutUserCtor | kLayoutPolymorphic | kLayoutVbptr))) {
+                            usable = Answer::No;
+                        } else {
+                            u32 def = 0;
+                            u32 env = 0;
+                            const BaseSpec* bases = nullptr;
+                            u32 base_count = 0;
+                            if (!class_pattern(s, c0.a, c0.d, &def, &env, why) || !class_bases(s, def, env, &bases, &base_count, why) || base_count == 0) {
+                                usable = Answer::Unknown;
+                            } else {
+                                bool hidden = false;
+                                for (u32 i = 0; i < base_count; ++i) hidden = hidden || bases[i].access != kBaseSpecPublic;
+                                for (u32 i = 0; i < layout->field_count; ++i) {
+                                    u8 access = s->p->decls.data[s->field_decls.data[layout->first_field + i]].reserved & kDeclAccessMask;
+                                    if (access == kDeclPrivate || access == kDeclProtected) hidden = true;
+                                }
+                                QualType base = type_record(s, tag_key(s, bases[0].decl), bases[0].inst);
+                                usable = hidden ? Answer::No : base == 0 ? Answer::Unknown : converts(s, types[1], base, why);
+                            }
+                        }
                     }
                     // (A copy or move the class does not declare is taken as usable: a member's
                     // deleted copy may be one a requires-clause rules out, TOptional's.)
@@ -1874,11 +1948,14 @@ bool trait_value(Sema* s, Trait trait, const QualType* types, u32 count, Value* 
                     u32 facts = 0;
                     if (!class_facts(s, c0.a, c0.d, &facts, why, 0)) break;
                     bool move = source.kind != TypeKind::LValueRef;
-                    if (facts & (move ? (kClassNonTrivialMove | kClassNonTrivialCopy) : kClassNonTrivialCopy)) result = Answer::No;
+                    if (facts & (move ? (kClassNonTrivialMove | kClassNonTrivialCopy) : (kClassNonTrivialCopy | kClassMoveNoCopy))) result = Answer::No;
                     if (facts & kClassNonTrivialDtor) result = Answer::No;
                     // The plain ones (nothing declared, nothing deleted, every member and base
                     // the same): trivial.
-                    if (!(facts & (kClassUnknown | kClassNonTrivialCopy | kClassNonTrivialMove | kClassDeletedCopy | kClassDeletedDtor | kClassNonTrivialDtor))) result = Answer::Yes;
+                    // (Not from an lvalue where it declares a move and no copy: that copy is deleted.)
+                    u32 against = kClassUnknown | kClassNonTrivialCopy | kClassNonTrivialMove | kClassDeletedCopy | kClassDeletedDtor | kClassNonTrivialDtor;
+                    if (source.kind == TypeKind::LValueRef) against |= kClassMoveNoCopy;
+                    if (!(facts & against)) result = Answer::Yes;
                 }
             }
             break;
@@ -1937,6 +2014,9 @@ bool trait_value(Sema* s, Trait trait, const QualType* types, u32 count, Value* 
                 if (!(facts & (other | kClassReferenceOrConst))) result = Answer::Yes;
                 // (A const or reference member, and no assignment of the class's own: none.)
                 if ((facts & kClassReferenceOrConst) && !(facts & other)) result = Answer::No;
+                // (A move it declares and no copy assignment: that one is deleted, and takes an
+                // lvalue of the class; an rvalue too where no move assignment is declared.)
+                if (from_plain.kind == TypeKind::Record && (facts & (from.kind == TypeKind::LValueRef ? kClassMoveNoCopyAssign : kClassMoveCtorOnly))) result = Answer::No;
                 if (trait == Trait::IsTriviallyAssignable && !(facts & kClassUnknown)) {
                     // Trivially: not where the assignment taken from it is not the plain one
                     // (std::vector's own move, which _Iter_move_cat asks about).
@@ -2003,8 +2083,42 @@ bool trait_value(Sema* s, Trait trait, const QualType* types, u32 count, Value* 
             if (bits == -1 || bits == 0) result = Answer::No;
             break;
         }
+        case Trait::IsAggregate: {
+            // An array, or a class with no constructor declared, nothing virtual, and no
+            // private or protected member or base, nor a virtual one ([dcl.init.aggr]/1).
+            const Type whole = canonical_type(s, types[0]);
+            if (whole.kind == TypeKind::Array) {
+                result = Answer::Yes;
+                break;
+            }
+            if (whole.kind == TypeKind::Unresolved) break;
+            if (whole.kind != TypeKind::Record) {
+                result = Answer::No;
+                break;
+            }
+            u32 facts = 0;
+            if (!class_facts(s, whole.a, whole.d, &facts, why, 0) || (facts & kClassUnknown)) break;
+            if (facts & (kClassUserCtor | kClassPolymorphic | kClassVirtualBases)) {
+                result = Answer::No;
+                break;
+            }
+            u32 def = 0;
+            u32 env = 0;
+            const BaseSpec* bases = nullptr;
+            u32 base_count = 0;
+            Why layout_why = Why::None;
+            const RecordLayout* layout = layout_of(s, whole.a, whole.d, &layout_why);
+            if (layout == nullptr || !class_pattern(s, whole.a, whole.d, &def, &env, why) || !class_bases(s, def, env, &bases, &base_count, why)) break;
+            bool hidden = false;
+            for (u32 i = 0; i < base_count; ++i) hidden = hidden || bases[i].is_virtual || bases[i].access != kBaseSpecPublic;
+            for (u32 i = 0; i < layout->field_count; ++i) {
+                u8 access = s->p->decls.data[s->field_decls.data[layout->first_field + i]].reserved & kDeclAccessMask;
+                if (access == kDeclPrivate || access == kDeclProtected) hidden = true;
+            }
+            result = answer(!hidden);
+            break;
+        }
         case Trait::IsCompleteType:
-        case Trait::IsAggregate:
         case Trait::IsLiteral: break;
         default:
             if (count == 1) result = class_trait(s, trait, types[0], why);

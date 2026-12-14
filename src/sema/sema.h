@@ -258,11 +258,24 @@ enum : u8 {
     kSlotDestructor,  // the destructor of class `decl` in `inst`, as "delete" calls it
     kSlotPure,        // `decl` in `inst`, which is pure: nothing to call
 };
+// A slot's flags. A function that overrides one whose result it returns moved (a pointer to a
+// base that is a virtual base, or not at the object's start: "covariant" results) gets a slot of
+// its own, as MSVC does: kSlotExtra. The slot it overrides is then kSlotShadowed: its entry is a
+// thunk that calls the overrider and moves its result to what the slot's own function returns.
+enum : u8 {
+    kSlotExtra = 1,
+    kSlotShadowed = 2,
+};
 struct VSlot {
     u32 decl;
     u32 inst;
     u8 kind;
-    u8 reserved[3];
+    u8 flags;
+    u8 reserved[2];
+    // The function whose slot it is, whose signature the slot has (`decl` is what overrides it
+    // last); 0 for `decl` itself.
+    u32 sig_decl;
+    u32 sig_inst;
 };
 UC_ASSERT_PLAIN_DATA(VSlot);
 
@@ -578,6 +591,9 @@ const Type& type_of(const Sema* s, QualType t);
 inline QualType canonical(const Sema* s, QualType t) { return type_of(s, t).canonical | qt_quals(t); }
 // Size and alignment in bytes. False if not known (an Unresolved type, an incomplete class).
 bool sema_size_align(Sema* s, QualType t, u64* size, u32* align, Why* why);
+// The alignment a variable is declared with, "alignas(16) float T[4];" or
+// "__declspec(align(16)) ...", in bytes: 0 if none (its type's then).
+u32 sema_decl_align(Sema* s, u32 var, u32 inst);
 
 // Writes a type as clang prints it in -fdump-record-layouts (C printing rules: "_Bool",
 // "(void)", records with their keyword).
@@ -633,6 +649,10 @@ bool sema_vtable_place(Sema* s, u32 fn, u32 inst, u64* offset, u32* index);
 // ("??_7S@@6B@"), then a tab and the mangled name of each slot's function ("_purecall" for a
 // pure one, "?" for one with no name yet). For checking against the tables in clang's IR.
 Str sema_dump_vtables(Sema* s, Arena* arena);
+// The name of a thunk for virtual function `fn` (in `inst`) in a slot of function `sig` (in
+// `sig_inst`): `fn`'s name with `access` ("Q", "W8", "$4...") in place of its access letter, and
+// `sig`'s type after it, as clang-cl names the thunk that moves a covariant result.
+bool sema_mangle_thunk(Sema* s, u32 fn, u32 inst, u32 sig, u32 sig_inst, Str access, Arena* out);
 // The mangled name of class type `record` as it is inside other names: "S@N@@". False if it
 // has none yet.
 bool sema_mangle_class(Sema* s, QualType record, Arena* out);

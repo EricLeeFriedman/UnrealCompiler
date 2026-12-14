@@ -423,6 +423,9 @@ struct Emit {
 
 // The TypeDescriptor of a type, defined: its name (with the exception tables, below).
 Str type_descriptor(Emit* e, QualType type);
+// Whether the class's special member `kind` is trivial (defined with the special members).
+static bool special_trivial(Sema* s, const RecordLayout* layout, u32 kind, u32 depth);
+static bool default_is_zeros(Sema* s, const RecordLayout* layout, u32 depth);
 
 namespace {
 
@@ -1242,6 +1245,15 @@ Val constant(Emit* e, QualType type, u64 bits) {
     return v;
 }
 
+// Whether the object `lvalue` is volatile.
+static bool is_volatile(Emit* e, Val lvalue) { return lvalue.type != 0 && (qt_quals(canonical(e->s, lvalue.type)) & kQualVolatile) != 0; }
+
+// Whether a volatile object of this kind is read and written as an atomic acquire and release,
+// as clang-cl does by Microsoft's meaning of volatile: what fits in a register, 8 bytes or fewer.
+static bool ms_volatile_atomic(Scalar sc) {
+    return (sc.kind == kInt || sc.kind == kBool || sc.kind == kPointer || sc.kind == kFloat) && sc.bits <= 64;
+}
+
 Val load(Emit* e, Val lvalue) {
     if (e->why != nullptr) return Val{};
     Val v = lvalue;
@@ -1301,7 +1313,15 @@ Val load(Emit* e, Val lvalue) {
         return v;
     }
     Str loaded = temp_name(e);
-    putf(e->out, "  %.*s = load %s, ptr %.*s, align %u\n", S(loaded), mem_type(lvalue.scalar), S(lvalue.text), scalar_align(lvalue.scalar));
+    if (is_volatile(e, lvalue)) {
+        // A volatile object is read each time as written, and with Microsoft's meaning (clang-cl's
+        // /volatile:ms) as an acquire: nothing after it moves before it.
+        bool atomic = ms_volatile_atomic(lvalue.scalar);
+        putf(e->out, "  %.*s = load %s %s, ptr %.*s%s, align %u\n", S(loaded), atomic ? "atomic volatile" : "volatile", mem_type(lvalue.scalar), S(lvalue.text),
+             atomic ? " acquire" : "", scalar_align(lvalue.scalar));
+    } else {
+        putf(e->out, "  %.*s = load %s, ptr %.*s, align %u\n", S(loaded), mem_type(lvalue.scalar), S(lvalue.text), scalar_align(lvalue.scalar));
+    }
     if (lvalue.scalar.kind == kBool) {
         Str bit = temp_name(e);
         putf(e->out, "  %.*s = trunc i8 %.*s to i1\n", S(bit), S(loaded));
@@ -1328,6 +1348,20 @@ void store(Emit* e, Val v, Str address) {
 // the bytes that hold it are read, its bits replaced, and the bytes written back.
 void store_in(Emit* e, Val v, Val to) {
     if (e->why != nullptr) return;
+    if (to.bit_width == 0 && is_volatile(e, to)) {
+        // (In a volatile object, written each time as written, and as a release: nothing before
+        // it moves after it.)
+        ensure_block(e);
+        Str text = v.text;
+        if (v.scalar.kind == kBool) {
+            text = temp_name(e);
+            putf(e->out, "  %.*s = zext i1 %.*s to i8\n", S(text), S(v.text));
+        }
+        bool atomic = ms_volatile_atomic(v.scalar);
+        putf(e->out, "  store %s %s %.*s, ptr %.*s%s, align %u\n", atomic ? "atomic volatile" : "volatile", mem_type(v.scalar), S(text), S(to.text), atomic ? " release" : "",
+             scalar_align(v.scalar));
+        return;
+    }
     if (to.bit_width == 0) {
         store(e, v, to.text);
         return;
@@ -3344,6 +3378,7 @@ bool default_does_nothing(Emit* e, QualType type, u32 depth);
 void bind_member(Emit* e, QualType field_type, u32 init, Str address);
 void closure_into(Emit* e, u32 init, Str address, QualType type);
 void default_into(Emit* e, QualType type, Str to, bool zero, u32 depth);
+void make_elements(Emit* e, QualType element, Str array, u64 count, u64 element_size);
 void array_into(Emit* e, u32 list, Str to, QualType type);
 Val operator_call(Emit* e, u32 node);
 void prepare_lambdas(Emit* e, u32 node, u32 depth);
@@ -4438,14 +4473,15 @@ Str static_local(Emit* e, u32 decl, Str* guard = nullptr, u32* bit = nullptr) {
     } else if (ok && (c.kind == TypeKind::Record || c.kind == TypeKind::Array)) {
         // An object or an array with nothing to make it from: zeros.
         bool empty = d.init == 0 || ((p->nodes.data[d.init].kind == NodeKind::InitList || p->nodes.data[d.init].kind == NodeKind::ParenInit) && p->nodes.data[d.init].first == 0);
-        ok = empty && bytes_type(s, type, 0) && !needs_destruction(s, type, 0) && (c.kind == TypeKind::Array || plain_layout(s, type) != nullptr);
-        if (ok && c.kind == TypeKind::Record) {
-            // (No constructor of its own to run, and no member with an initializer.)
-            const RecordLayout* layout = plain_layout(s, type);
-            ok = !(layout->flags & (kLayoutUserCtorDtor | kLayoutPolymorphic));
-            for (u32 child = ok ? p->decls.data[layout->decl].first_child : 0; child != 0 && ok; child = p->decls.data[child].next) {
-                if (p->decls.data[child].kind == DeclKind::Field && p->decls.data[child].init != 0) ok = false;
-            }
+        ok = empty && bytes_type(s, type, 0) && !needs_destruction(s, type, 0);
+        // (No constructor to run, of the object's or its elements' class, that leaves anything
+        // but zeros: none of its own or of a base's or member's, no member with an initializer
+        // but zero, no virtual function or base.)
+        QualType object = type;
+        while (canonical_type(s, object).kind == TypeKind::Array) object = canonical_type(s, object).a;
+        if (ok && canonical_type(s, object).kind == TypeKind::Record) {
+            const RecordLayout* layout = plain_layout(s, object);
+            ok = layout != nullptr && default_is_zeros(s, layout, 0);
         }
     } else {
         ok = false;
@@ -4614,6 +4650,7 @@ Str static_local(Emit* e, u32 decl, Str* guard = nullptr, u32* bit = nullptr) {
     } else {
         putf(e->scratch, "[%llu x i8] zeroinitializer", static_cast<unsigned long long>(size));
     }
+    align = max_of(align, sema_decl_align(s, decl, e->typer.body_inst));  // (or as declared, "alignas(64) static float T[4]")
     putf(e->scratch, "%s, align %u\n\n", shared ? ", comdat" : "", align);
     if (new_thread_guard) {
         putf(e->scratch, "%.*s = %s thread_local global i32 0%s, align 4\n\n", S(guard_name), shared ? "linkonce_odr" : "internal", shared ? ", comdat" : "");
@@ -5003,7 +5040,7 @@ Val member_function_value(Emit* e, u32 decl, u32 inst, QualType type) {
     }
     u64 text_at = arena_pos(e->scratch);
     putf(e->scratch, "$%.*s = comdat any\n\n", static_cast<int>(name.len - 1), name.data + 1);
-    putf(e->scratch, "define linkonce_odr dso_local void %.*s(ptr %%this, ...) comdat {\nL0:\n", S(name));
+    putf(e->scratch, "define linkonce_odr dso_local void %.*s(ptr %%this, ...) \"thunk\" comdat {\nL0:\n", S(name));
     put(e->scratch, str_lit("  %table = load ptr, ptr %this, align 8\n"));
     putf(e->scratch, "  %%place = getelementptr inbounds ptr, ptr %%table, i64 %u\n", slot);
     put(e->scratch, str_lit("  %function = load ptr, ptr %place, align 8\n"));
@@ -7253,7 +7290,31 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
             }
             object = offset_address(e, object, offset);
             // (And of that part, where the function takes "this": the table its slot is in.)
-            object = offset_address(e, object, is_virtual ? table_at : this_shift(s, callee, callee_inst));
+            const RecordLayout* home_layout = nullptr;
+            if (is_virtual) {
+                Why home_why = Why::None;
+                home_layout = owner_layout != nullptr ? owner_layout : sema_type_layout(s, type_record(s, tag_key(s, home.owner), owner_instance), &home_why);
+            }
+            if (home_layout != nullptr && home_layout->vbase_count != 0 && table_at >= home_layout->nv_size) {
+                // A table in one of the class's virtual bases (an override of that base's
+                // function): where that base is is read from the vbtable, as the part may be
+                // one of an object of a class derived from it, which has the base elsewhere.
+                const RecordLayout copy = *home_layout;
+                bool found = false;
+                for (u32 i = copy.base_count - copy.vbase_count; i < copy.base_count && !found; ++i) {
+                    const BasePlace base = s->bases.data[copy.first_base + i];
+                    Why vb_why = Why::None;
+                    const RecordLayout* bl = layout_of(s, base.decl, base.inst, &vb_why);
+                    u32 index = 0;
+                    if (bl == nullptr || base.offset > table_at || table_at - base.offset >= (bl->vbase_count != 0 ? bl->nv_size : bl->size)) continue;
+                    if (!(copy.flags & kLayoutVbptr) || !vbtable_index(s, &copy, bl, &index, 0)) break;
+                    object = offset_address(e, virtual_base_address(e, object, copy.vbptr_offset, index), table_at - base.offset);
+                    found = true;
+                }
+                if (!found) return fail(e, "a call of a virtual function whose table's place is not known");
+            } else {
+                object = offset_address(e, object, is_virtual ? table_at : this_shift(s, callee, callee_inst));
+            }
             has_object = true;
         }
     } else if (home.kind != ScopeKind::Namespace && !(home.kind == ScopeKind::Block || home.kind == ScopeKind::Function)) {
@@ -8795,6 +8856,44 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
             putf(e->out, "  %.*s = %s %s %.*s, 1\n", S(v.text), up ? "add" : "sub", ty, S(was));
             return v;
         }
+        if (str_eq(name, str_lit("_InterlockedCompareExchange128")) && argc == 4 && sc.kind == kInt) {
+            // (dest, high, low, comparand): 16 bytes exchanged for high:low if they are what
+            // comparand points to, which then holds what was there; whether they were. As
+            // clang-cl makes it, with the cmpxchg16b instruction (Emit::features).
+            Val place = rvalue(e, args[0]);
+            Val high = rvalue(e, args[1]);
+            Val low = rvalue(e, args[2]);
+            Val comparand = rvalue(e, args[3]);
+            if (e->why != nullptr) return Val{};
+            if (place.scalar.kind != kPointer || comparand.scalar.kind != kPointer) return fail(e, "an atomic operation on this");
+            Str high_text = to_scalar(e, high, Scalar{kInt, 64, true}, false);
+            Str low_text = to_scalar(e, low, Scalar{kInt, 64, true}, false);
+            if (e->why != nullptr) return Val{};
+            ensure_block(e);
+            Str wide_high = temp_name(e);
+            Str shifted = temp_name(e);
+            Str wide_low = temp_name(e);
+            Str exchange = temp_name(e);
+            Str expected = temp_name(e);
+            Str pair = temp_name(e);
+            Str was = temp_name(e);
+            Str equal = temp_name(e);
+            putf(e->out, "  %.*s = zext i64 %.*s to i128\n", S(wide_high), S(high_text));
+            putf(e->out, "  %.*s = shl nuw i128 %.*s, 64\n", S(shifted), S(wide_high));
+            putf(e->out, "  %.*s = zext i64 %.*s to i128\n", S(wide_low), S(low_text));
+            putf(e->out, "  %.*s = or i128 %.*s, %.*s\n", S(exchange), S(shifted), S(wide_low));
+            putf(e->out, "  %.*s = load i128, ptr %.*s, align 16\n", S(expected), S(comparand.text));
+            putf(e->out, "  %.*s = cmpxchg volatile ptr %.*s, i128 %.*s, i128 %.*s seq_cst seq_cst, align 16\n", S(pair), S(place.text), S(expected), S(exchange));
+            putf(e->out, "  %.*s = extractvalue { i128, i1 } %.*s, 0\n", S(was), S(pair));
+            putf(e->out, "  store i128 %.*s, ptr %.*s, align 16\n", S(was), S(comparand.text));
+            putf(e->out, "  %.*s = extractvalue { i128, i1 } %.*s, 1\n", S(equal), S(pair));
+            e->features |= 1u << 4;
+            Val made = {};
+            made.scalar = Scalar{kInt, 8, false};
+            made.text = temp_name(e);
+            putf(e->out, "  %.*s = zext i1 %.*s to i8\n", S(made.text), S(equal));
+            return convert(e, made, type, false);
+        }
         if (str_eq(rest, str_lit("CompareExchange")) && argc == 3) {
             Val place = rvalue(e, args[0]);
             Val desired = convert(e, rvalue(e, args[1]), type, false);
@@ -8857,6 +8956,44 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
         ensure_block(e);
         v.text = temp_name(e);
         putf(e->out, "  %.*s = call ptr @llvm.%s(i32 0)\n", S(v.text), frame ? "frameaddress.p0" : "returnaddress");
+        return v;
+    }
+    if (str_eq(name, str_lit("_AddressOfReturnAddress")) && argc == 0) {
+        // Where this function's return address is kept: there is no function of the name.
+        use_intrinsic(e, "ptr @llvm.addressofreturnaddress.p0()");
+        ensure_block(e);
+        v.text = temp_name(e);
+        putf(e->out, "  %.*s = call ptr @llvm.addressofreturnaddress.p0()\n", S(v.text));
+        return v;
+    }
+    if ((str_eq(name, str_lit("__emulu")) || str_eq(name, str_lit("__emul"))) && argc == 2) {
+        // Two 32-bit numbers multiplied to 64 bits, unsigned or signed: there is no function
+        // of the name.
+        bool is_signed = str_eq(name, str_lit("__emul"));
+        Scalar narrow = {kInt, 32, is_signed};
+        Str a = to_scalar(e, rvalue(e, args[0]), narrow, false);
+        Str b = to_scalar(e, rvalue(e, args[1]), narrow, false);
+        if (e->why != nullptr) return Val{};
+        ensure_block(e);
+        Str wide_a = temp_name(e);
+        Str wide_b = temp_name(e);
+        Val made = {};
+        made.scalar = Scalar{kInt, 64, is_signed};
+        made.text = temp_name(e);
+        const char* extend = is_signed ? "sext" : "zext";
+        putf(e->out, "  %.*s = %s i32 %.*s to i64\n", S(wide_a), extend, S(a));
+        putf(e->out, "  %.*s = %s i32 %.*s to i64\n", S(wide_b), extend, S(b));
+        putf(e->out, "  %.*s = mul %s i64 %.*s, %.*s\n", S(made.text), is_signed ? "nsw" : "nuw", S(wide_a), S(wide_b));
+        return convert(e, made, type, false);
+    }
+    if (str_eq(name, str_lit("__fastfail")) && argc == 1) {
+        // The process ends at once, with the code in ecx: "int 0x29", as clang-cl makes it.
+        Str code = to_scalar(e, rvalue(e, args[0]), Scalar{kInt, 32, false}, false);
+        if (e->why != nullptr) return Val{};
+        ensure_block(e);
+        putf(e->out, "  call void asm sideeffect \"int $$0x29\", \"{cx}\"(i32 %.*s)\n", S(code));
+        put(e->out, str_lit("  unreachable\n"));
+        e->terminated = true;
         return v;
     }
     if ((str_eq(name, str_lit("__builtin_ia32_tpause")) || str_eq(name, str_lit("__builtin_ia32_umwait"))) && argc == 3) {
@@ -9409,6 +9546,16 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
         {"__lzcnt64", 64, "ctlz", 5},
         {"__builtin_ia32_tzcnt_u16", 16, "cttz", 5}, {"__builtin_ia32_tzcnt_u32", 32, "cttz", 5},
         {"__builtin_ia32_tzcnt_u64", 64, "cttz", 5},
+        // (MSVC's, which clang-cl makes the same way: there is no function of these names to
+        // call in the runtime for most of them.)
+        {"__popcnt16", 16, "ctpop", 1},
+        {"_byteswap_ushort", 16, "bswap", 4},       {"_byteswap_ulong", 32, "bswap", 4},
+        {"_byteswap_uint64", 64, "bswap", 4},
+        {"_rotl8", 8, "fshl", 2},                   {"_rotr8", 8, "fshr", 2},
+        {"_rotl16", 16, "fshl", 2},                 {"_rotr16", 16, "fshr", 2},
+        {"_rotl", 32, "fshl", 2},                   {"_rotr", 32, "fshr", 2},
+        {"_lrotl", 32, "fshl", 2},                  {"_lrotr", 32, "fshr", 2},
+        {"_rotl64", 64, "fshl", 2},                 {"_rotr64", 64, "fshr", 2},
     };
     for (const Bits& b : bits) {
         if (!str_eq(name, str_from_cstr(b.name))) continue;
@@ -9426,13 +9573,15 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
         Val made = {};
         made.scalar = wide;
         made.text = temp_name(e);
-        const char* ty = b.bits == 16 ? "i16" : b.bits == 32 ? "i32" : "i64";
-        // (The declarations are spelled out: there are few.)
+        const char* ty = b.bits == 8 ? "i8" : b.bits == 16 ? "i16" : b.bits == 32 ? "i32" : "i64";
+        char declared[64];
         if (b.operands == 4) {
-            use_intrinsic(e, b.bits == 16 ? "i16 @llvm.bswap.i16(i16)" : b.bits == 32 ? "i32 @llvm.bswap.i32(i32)" : "i64 @llvm.bswap.i64(i64)");
+            std::snprintf(declared, sizeof(declared), "%s @llvm.bswap.%s(%s)", ty, ty, ty);
+            use_intrinsic(e, declared);
             putf(e->out, "  %.*s = call %s @llvm.bswap.%s(%s %.*s)\n", S(made.text), ty, ty, ty, S(value));
         } else if (b.operands == 1) {
-            use_intrinsic(e, b.bits == 32 ? "i32 @llvm.ctpop.i32(i32)" : "i64 @llvm.ctpop.i64(i64)");
+            std::snprintf(declared, sizeof(declared), "%s @llvm.ctpop.%s(%s)", ty, ty, ty);
+            use_intrinsic(e, declared);
             putf(e->out, "  %.*s = call %s @llvm.%s.%s(%s %.*s)\n", S(made.text), ty, b.op, ty, ty, S(value));
         } else if (b.operands == 5) {
             // (MSVC's "__lzcnt" and the tzcnt builtins: the lzcnt and tzcnt instructions, which
@@ -9447,9 +9596,8 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
                                      : (b.bits == 32 ? "i32 @llvm.cttz.i32(i32, i1)" : "i64 @llvm.cttz.i64(i64, i1)"));
             putf(e->out, "  %.*s = call %s @llvm.%s.%s(%s %.*s, i1 true)\n", S(made.text), ty, b.op, ty, ty, S(value));
         } else {
-            bool left = b.op[3] == 'l';
-            use_intrinsic(e, left ? (b.bits == 32 ? "i32 @llvm.fshl.i32(i32, i32, i32)" : "i64 @llvm.fshl.i64(i64, i64, i64)")
-                                  : (b.bits == 32 ? "i32 @llvm.fshr.i32(i32, i32, i32)" : "i64 @llvm.fshr.i64(i64, i64, i64)"));
+            std::snprintf(declared, sizeof(declared), "%s @llvm.%s.%s(%s, %s, %s)", ty, b.op, ty, ty, ty, ty);
+            use_intrinsic(e, declared);
             putf(e->out, "  %.*s = call %s @llvm.%s.%s(%s %.*s, %s %.*s, %s %.*s)\n", S(made.text), ty, b.op, ty, ty, S(value), ty, S(value), ty, S(count));
         }
         return convert(e, made, type, false);
@@ -10292,7 +10440,11 @@ Val call_expr(Emit* e, u32 node) {
                                                    "_BitScanReverse64", "_umul128", "_mul128", "__umulh", "__mulh",
                                                    "_exception_info", "_exception_code", "__rdtsc", "__cpuid", "__cpuidex",
                                                    "_xgetbv", "__readgsqword", "__readgsdword", "__readgsword", "__readgsbyte",
-                                                   "__shiftright128", "__shiftleft128", "_mm_getcsr", "_mm_setcsr", "_mm_prefetch"};
+                                                   "__shiftright128", "__shiftleft128", "_mm_getcsr", "_mm_setcsr", "_mm_prefetch",
+                                                   // (clang-cl's too, for most of which the runtime has no function.)
+                                                   "_AddressOfReturnAddress", "__emulu", "__emul", "__fastfail", "__popcnt16",
+                                                   "_byteswap_ushort", "_byteswap_ulong", "_byteswap_uint64", "_rotl8", "_rotr8",
+                                                   "_rotl16", "_rotr16", "_rotl", "_rotr", "_lrotl", "_lrotr", "_rotl64", "_rotr64"};
             bool is_declared = false;
             for (const char* one : declared) is_declared = is_declared || str_eq(text, str_from_cstr(one));
             if ((text.len > 12 && std::memcmp(text.data, "_Interlocked", 12) == 0) || (text.len > 19 && std::memcmp(text.data, "__iso_volatile_", 15) == 0) ||
@@ -10529,6 +10681,18 @@ void literal_into_array(Emit* e, u32 literal, Str to, u64 size, u32 align) {
          static_cast<unsigned long long>(literal_size < size ? literal_size : size));
 }
 
+// Makes `count` objects of class `element`, `element_size` bytes apart from `array` on, each
+// as one declared alone would be, in order: a short run one by one, a longer one in a loop
+// ("FString KeyNames[256]").
+void make_elements(Emit* e, QualType element, Str array, u64 count, u64 element_size) {
+    if (count > 64) {
+        ensure_block(e);
+        construct_each(e, element, 0, array, number_text(e, count), element_size);
+        return;
+    }
+    for (u64 i = 0; i < count && e->why == nullptr; ++i) construct_into(e, element, 0, true, offset_address(e, array, i * element_size));
+}
+
 u32 array_items_into(Emit* e, u32 first_item, Str to, QualType type, bool elided) {
     Sema* s = e->s;
     const Parser* p = s->p;
@@ -10641,6 +10805,17 @@ u32 array_items_into(Emit* e, u32 first_item, Str to, QualType type, bool elided
             body_pack_end(&e->typer, use, before);
         }
     }
+    // The elements the list leaves out, already zero: those of a class whose default
+    // constructor does something (members with initializers, a constructor of its own or of a
+    // base's, virtual functions or bases) are made by it, in order.
+    QualType object = c.a;
+    while (canonical_type(s, object).kind == TypeKind::Array) object = canonical_type(s, object).a;
+    u64 object_size = 0;
+    const RecordLayout* object_layout = canonical_type(s, object).kind == TypeKind::Record ? plain_layout(s, object) : nullptr;
+    if (e->why == nullptr && index < c.b && object_layout != nullptr && !special_trivial(s, object_layout, kSpecialDefault, 0) &&
+        sema_size_align(s, object, &object_size, &align, &why) && object_size != 0) {
+        make_elements(e, object & ~kQualMask, offset_address(e, to, index * element_size), (c.b - index) * element_size / object_size, object_size);
+    }
     return item;
 }
 
@@ -10657,9 +10832,9 @@ void list_into(Emit* e, u32 list, Str to, QualType type) {
         if (list_items_into(e, items.first, to, type, true) != 0 && e->why == nullptr) fail(e, "a list of several initializers for a union");
         return;
     }
-    // ("{}" for a class with virtual functions, which is no aggregate: zeros, then what the
-    // constructor it is given without declaring one does.)
-    if (layout != nullptr && items.first == 0 && (layout->flags & kLayoutPolymorphic) && layout->vbase_count == 0) {
+    // ("{}" for a class with virtual functions or virtual bases, which is no aggregate: zeros,
+    // then what the constructor it is given without declaring one does.)
+    if (layout != nullptr && items.first == 0 && ((layout->flags & kLayoutPolymorphic) || layout->vbase_count != 0)) {
         default_into(e, type, to, true, 0);
         return;
     }
@@ -11455,7 +11630,7 @@ void construct_into(Emit* e, QualType type, u32 init, bool direct, Str to) {
         // (Or "{}" for a class with virtual functions and no constructor of its own, which is no
         // aggregate: zeros, then what its constructor given without declaring it does.)
         const Node& braces = p->nodes.data[init];
-        bool polymorphic = (plain_layout(s, type)->flags & kLayoutPolymorphic) && plain_layout(s, type)->vbase_count == 0;
+        bool polymorphic = (plain_layout(s, type)->flags & kLayoutPolymorphic) || plain_layout(s, type)->vbase_count != 0;
         if (empty_pack || (polymorphic && braces.kind == NodeKind::InitList && braces.first == 0)) {
             e->part = part;
             default_into(e, type, to, true, 0);
@@ -14095,10 +14270,7 @@ void declare_local(Emit* e, u32 decl, bool made_now = false) {
         if (canonical_type(s, element).kind == TypeKind::Record) {
             const RecordLayout* layout = plain_layout(s, element);
             OverloadResult r = layout != nullptr ? body_constructor(&e->typer, element & ~kQualMask, 0, true) : OverloadResult{};
-            bool nothing = layout != nullptr && r.kind == Overload::Chosen && r.implicit == kImplicitDefault && !(layout->flags & kLayoutUserCtorDtor);
-            for (u32 child = nothing ? p->decls.data[layout->decl].first_child : 0; child != 0; child = p->decls.data[child].next) {
-                if (p->decls.data[child].kind == DeclKind::Field && p->decls.data[child].init != 0) nothing = false;
-            }
+            bool nothing = layout != nullptr && r.kind == Overload::Chosen && r.implicit == kImplicitDefault && special_trivial(s, layout, kSpecialDefault, 0);
             if (!nothing) {
                 // Each element is made as an object declared alone would be, in order.
                 u64 size = 0;
@@ -14111,44 +14283,7 @@ void declare_local(Emit* e, u32 decl, bool made_now = false) {
                 }
                 char* array_text = static_cast<char*>(arena_push(e->scratch, 16, 1));
                 int array_len = std::snprintf(array_text, 16, "%%v%u", decl);
-                Str array = Str{array_text, static_cast<u64>(array_len)};
-                u64 count = size / element_size;
-                if (count <= 64) {
-                    for (u64 i = 0; i < count && e->why == nullptr; ++i) {
-                        construct_into(e, element & ~kQualMask, 0, true, offset_address(e, array, i * element_size));
-                    }
-                } else {
-                    // (A longer one in a loop, its index counting up: "FString KeyNames[256]".)
-                    Str index = temp_slot(e, 8, 8);
-                    if (e->why != nullptr) return;
-                    ensure_block(e);
-                    putf(e->out, "  store i64 0, ptr %.*s, align 8\n", S(index));
-                    u32 head = e->labels++;
-                    u32 body = e->labels++;
-                    u32 done = e->labels++;
-                    branch(e, head);
-                    begin_block(e, head);
-                    Str at = temp_name(e);
-                    Str more = temp_name(e);
-                    putf(e->out, "  %.*s = load i64, ptr %.*s, align 8\n", S(at), S(index));
-                    putf(e->out, "  %.*s = icmp ult i64 %.*s, %llu\n", S(more), S(at), static_cast<unsigned long long>(count));
-                    branch_if(e, more, body, done);
-                    begin_block(e, body);
-                    Str bytes = temp_name(e);
-                    Str place = temp_name(e);
-                    putf(e->out, "  %.*s = mul i64 %.*s, %llu\n", S(bytes), S(at), static_cast<unsigned long long>(element_size));
-                    putf(e->out, "  %.*s = getelementptr inbounds i8, ptr %.*s, i64 %.*s\n", S(place), S(array), S(bytes));
-                    construct_into(e, element & ~kQualMask, 0, true, place);
-                    if (e->why != nullptr) return;
-                    ensure_block(e);
-                    Str again = temp_name(e);
-                    Str next = temp_name(e);
-                    putf(e->out, "  %.*s = load i64, ptr %.*s, align 8\n", S(again), S(index));
-                    putf(e->out, "  %.*s = add i64 %.*s, 1\n", S(next), S(again));
-                    putf(e->out, "  store i64 %.*s, ptr %.*s, align 8\n", S(next), S(index));
-                    branch(e, head);
-                    begin_block(e, done);
-                }
+                make_elements(e, element & ~kQualMask, Str{array_text, static_cast<u64>(array_len)}, size / element_size, element_size);
             }
         }
         if (ended) push_clean(e, Str{ended_text, static_cast<u64>(ended_len)}, type & ~kQualMask);
@@ -14950,6 +15085,23 @@ void range_for_statement(Emit* e, u32 node) {
                 if (e->why != nullptr) return;
                 ensure_block(e);
                 putf(e->out, "  store ptr %.*s, ptr %.*s, align 8\n", S(address), S(slot));
+                // (An object "*it" returns by value, "for (const FTmp& t : Range)": the
+                // temporary the reference is bound to lives as long as it, for the one pass;
+                // the expression's others end with it.)
+                for (u32 i = 0; is_class && rf.element.category == kPrvalue && i < e->temp_count; ++i) {
+                    if (!str_eq(e->temp_at[i], element.text) || e->temp_flag[i].len != 0) continue;
+                    Str kept_at = e->temp_at[i];
+                    QualType kept_type = e->temp_type[i];
+                    for (u32 k = i + 1; k < e->temp_count; ++k) {
+                        e->temp_at[k - 1] = e->temp_at[k];
+                        e->temp_type[k - 1] = e->temp_type[k];
+                        e->temp_flag[k - 1] = e->temp_flag[k];
+                    }
+                    --e->temp_count;
+                    flush_temps(e);
+                    push_clean(e, kept_at, kept_type);
+                    break;
+                }
             } else if (element.scalar.kind != kNone && element.scalar.kind != kVoid && canonical_type(s, element.type).kind != TypeKind::Record &&
                        (canonical_type(s, var_type).kind == TypeKind::RValueRef || (qt_quals(canonical(s, held)) & kQualConst))) {
                 // A number or a pointer "*it" returns, "for (const auto& Index : Indices)": the
@@ -16137,6 +16289,8 @@ void put_local_slots(Emit* e, u32 node, u32 depth) {
             put(e->out, str_lit(" = alloca "));
             u32 align = 8;
             u32 closure_bytes = 0;
+            // (Or as declared, "alignas(16) float v[4];", "__declspec(align(16)) ...".)
+            u32 declared_align = d.kind == DeclKind::Var ? sema_decl_align(s, decl, e->typer.body_inst) : 0;
             if (is_reference(s, type)) {
                 put(e->out, str_lit("ptr"));
             } else if (canonical_type(s, type).kind == TypeKind::Closure) {
@@ -16151,7 +16305,7 @@ void put_local_slots(Emit* e, u32 node, u32 depth) {
                 Why why = Why::None;
                 u64 size = 0;
                 if (canonical_type(s, type).kind == TypeKind::Record && sema_size_align(s, type, &size, &align, &why)) {
-                    putf(e->out, "[%llu x i8], align %u\n", static_cast<unsigned long long>(size), align);
+                    putf(e->out, "[%llu x i8], align %u\n", static_cast<unsigned long long>(size), max_of(align, declared_align));
                     debug_var(e, decl, type, 0, false);
                     continue;
                 }
@@ -16160,7 +16314,7 @@ void put_local_slots(Emit* e, u32 node, u32 depth) {
                     prepare_lambdas(e, e->body, 0);
                     if (e->why != nullptr) return;
                     if (sema_size_align(s, type, &size, &align, &why)) {
-                        putf(e->out, "[%llu x i8], align %u\n", static_cast<unsigned long long>(size), align);
+                        putf(e->out, "[%llu x i8], align %u\n", static_cast<unsigned long long>(size), max_of(align, declared_align));
                         debug_var(e, decl, type, 0, false);
                         continue;
                     }
@@ -16168,7 +16322,7 @@ void put_local_slots(Emit* e, u32 node, u32 depth) {
                 fail(e, "a local variable of this type");
                 return;
             }
-            putf(e->out, ", align %u\n", align);
+            putf(e->out, ", align %u\n", max_of(align, declared_align));
             debug_var(e, decl, type, 0, false);
         }
         return;
@@ -18380,6 +18534,38 @@ static void defaulted_body(Emit* e, u32 special, const u32* params, u32 count) {
 // The instruction sets a function asks for with "__attribute__((__target__("f16c")))", as
 // clang's headers declare their intrinsics: written after its parameters as LLVM's
 // "target-features" ("+f16c"), without which its instructions are not selected.
+// What the build's backend is given for every function (-msse4.2): a function's own
+// "target-features" replace those rather than add to them, so they are written first, as clang
+// writes every function's, and the function's own after them.
+constexpr const char* kBuildFeatures = "+cmov,+crc32,+cx8,+fxsr,+mmx,+popcnt,+sse,+sse2,+sse3,+sse4.1,+sse4.2,+ssse3,+x87";
+
+// How function `fn` is to be inlined, as clang writes it: "alwaysinline" where a declaration
+// says "__forceinline" (Unreal's FORCEINLINE), "noinline" where one says
+// "__declspec(noinline)" or "__attribute__((noinline))" (FORCENOINLINE). Any declaration may
+// say so: "FORCENOINLINE void F();" in a class, defined after it without.
+static void put_inlining(Emit* e, u32 fn) {
+    Sema* s = e->s;
+    u32 all[16] = {};
+    u32 count = sema_redeclarations(s, fn, all, 16);
+    bool forced = false;
+    bool never = false;
+    for (u32 i = 0; i < count; ++i) {
+        if (has_specifier(s, all[i], Kw::forceinline)) forced = true;
+        const DeclSyntax* sx = syntax_or_null(s, all[i]);
+        for (u32 tok = sx != nullptr ? sx->spec_first : 0; sx != nullptr && tok < sx->spec_end && !never; ++tok) {
+            const PpToken& word = tok_at(s, tok);
+            if (word.kind != Tok::Identifier || word.reserved != 0) continue;
+            Str named = ident_text(s, word.ident);
+            never = str_eq(named, str_lit("noinline")) || str_eq(named, str_lit("__noinline__"));
+        }
+    }
+    if (never) {
+        put(e->out, str_lit(" noinline"));
+    } else if (forced) {
+        put(e->out, str_lit(" alwaysinline"));
+    }
+}
+
 static bool put_target_features(Emit* e, u32 fn) {
     Sema* s = e->s;
     const Parser* p = s->p;
@@ -18393,8 +18579,7 @@ static bool put_target_features(Emit* e, u32 fn) {
         if (!tok_is(s, tok + 1, Tok::LParen) || tok_at(s, tok + 2).kind != Tok::StringLiteral) continue;
         Temp temp = temp_begin(&s->scratch);
         Str spelled = pp_spelling(p->pp, &s->scratch, tok_at(s, tok + 2));
-        put(e->out, str_lit(" \"target-features\"=\""));
-        bool first = true;
+        putf(e->out, " \"target-features\"=\"%s", kBuildFeatures);
         u64 start = 1;
         // (Between the quotes, separated by commas.)
         for (u64 i = 1; i < spelled.len; ++i) {
@@ -18410,8 +18595,7 @@ static bool put_target_features(Emit* e, u32 fn) {
             }
             if (plain) {
                 bool off = item.len > 3 && std::memcmp(item.data, "no-", 3) == 0;
-                putf(e->out, "%s%c%.*s", first ? "" : ",", off ? '-' : '+', static_cast<int>(off ? item.len - 3 : item.len), off ? item.data + 3 : item.data);
-                first = false;
+                putf(e->out, ",%c%.*s", off ? '-' : '+', static_cast<int>(off ? item.len - 3 : item.len), off ? item.data + 3 : item.data);
             }
             if (at_end) break;
         }
@@ -18673,6 +18857,7 @@ bool emit_function(Module* m, u32 fn, u32 inst, Str name, const char** why) {
         if (is_constructor && constructor_takes_flag(s, fn, inst)) put(e->out, str_lit(", i32 %is_most_derived"));
         if (ft.flags & kTypeVariadic) put(e->out, first_param ? str_lit("...") : str_lit(", ..."));
         put(e->out, str_lit(")"));
+        put_inlining(e, fn);
         e->features_at = put_target_features(e, fn) ? 0 : arena_pos(e->out);
         putf(e->out, "%s {\nL0:\n", comdat ? " comdat" : "");
         e->labels = 1;
@@ -18842,15 +19027,13 @@ bool emit_function(Module* m, u32 fn, u32 inst, Str name, const char** why) {
         if (e->why == nullptr && e->features != 0 && e->features_at != 0) {
             // The instruction sets its calls of the compiler's own functions need ("sha1rnds4"
             // through a macro, "_mm_sha1rnds4_epu32"), which a function may use anywhere with
-            // MSVC: without them LLVM selects no instruction for the call.
+            // MSVC: without them LLVM selects no instruction for the call. (After the build's
+            // own, kBuildFeatures.)
             u64 mark = arena_pos(e->scratch);
-            put(e->scratch, str_lit(" \"target-features\"=\""));
-            const char* names[] = {"+sha", "+aes", "+pclmul", "+f16c"};
-            bool first = true;
-            for (u32 i = 0; i < 4; ++i) {
-                if (!(e->features & (1u << i))) continue;
-                putf(e->scratch, "%s%s", first ? "" : ",", names[i]);
-                first = false;
+            putf(e->scratch, " \"target-features\"=\"%s", kBuildFeatures);
+            const char* names[] = {"+sha", "+aes", "+pclmul", "+f16c", "+cx16"};
+            for (u32 i = 0; i < 5; ++i) {
+                if (e->features & (1u << i)) putf(e->scratch, ",%s", names[i]);
             }
             put(e->scratch, str_lit("\""));
             u64 len = arena_pos(e->scratch) - mark;
@@ -18986,7 +19169,8 @@ void emit_array_variable(Module* m, u32 var, QualType type) {
             bool comdat = false;
             const char* linkage = linkage_of(s, var, 0, false, &comdat);
             if (comdat) putf(m->out, "$\"%.*s\" = comdat any\n\n", S(name));
-            putf(m->out, "@\"%.*s\" = %sglobal [%llu x i8] zeroinitializer%s, align %u\n\n", S(name), linkage, static_cast<unsigned long long>(size), comdat ? ", comdat" : "", align);
+            putf(m->out, "@\"%.*s\" = %sglobal [%llu x i8] zeroinitializer%s, align %u\n\n", S(name), linkage, static_cast<unsigned long long>(size), comdat ? ", comdat" : "",
+                 max_of(align, sema_decl_align(s, var, 0)));
             m->used.data[index].defined = true;
             return;
         }
@@ -19057,7 +19241,7 @@ void emit_array_variable(Module* m, u32 var, QualType type) {
         emit_global_made(m, var, type, 0);
         return;
     }
-    putf(m->out, "%s, align %u\n\n", comdat ? ", comdat" : "", scalar_align(sc));
+    putf(m->out, "%s, align %u\n\n", comdat ? ", comdat" : "", max_of(scalar_align(sc), sema_decl_align(s, var, 0)));
     m->used.data[index].defined = true;
 }
 
@@ -19167,7 +19351,8 @@ static void emit_variable_here(Module* m, u32 var) {
             return;
         }
         const RecordLayout* layout = plain_layout(s, type);
-        putf(m->out, "@\"%.*s\" = %sglobal [%u x i8] zeroinitializer%s, align %u\n\n", S(name), linkage, layout->size, comdat ? ", comdat" : "", layout->align);
+        putf(m->out, "@\"%.*s\" = %sglobal [%u x i8] zeroinitializer%s, align %u\n\n", S(name), linkage, layout->size, comdat ? ", comdat" : "",
+             max_of(layout->align, sema_decl_align(s, var, 0)));
         return;
     }
     // (A static member's definition outside its class too, "const T C::Member = {...};".)
@@ -19276,7 +19461,7 @@ static void emit_variable_here(Module* m, u32 var) {
     } else {
         putf(m->out, "%llu", static_cast<unsigned long long>(sc.kind == kBool ? (bits != 0 ? 1 : 0) : bits));
     }
-    putf(m->out, "%s, align %u\n\n", comdat ? ", comdat" : "", scalar_align(sc));
+    putf(m->out, "%s, align %u\n\n", comdat ? ", comdat" : "", max_of(scalar_align(sc), sema_decl_align(s, var, 0)));
     m->used.data[index].defined = true;
 }
 
@@ -19755,6 +19940,7 @@ static bool constant_definition(Emit* e, Str name, const char* linkage, bool com
     if (!constant_value_text(e, is_constant, type, var, inst, size, evaluated_only, &value)) return false;
     Arena* out = e->m->out;
     if (comdat) putf(out, "$\"%.*s\" = comdat any\n\n", S(name));
+    align = max_of(align, sema_decl_align(e->s, var, inst));  // (as declared, "alignas(16) static const float T[4]")
     putf(out, "@\"%.*s\" = %s%s %.*s%s, align %u\n\n", S(name), linkage, is_constant ? "constant" : "global", S(value), comdat ? ", comdat" : "", align);
     return true;
 }
@@ -19912,6 +20098,7 @@ static void emit_global_made_here(Module* m, u32 var, QualType type, u32 inst, b
         m->failed_globals.push(var);
         return;
     }
+    align = max_of(align, sema_decl_align(s, var, inst));  // (or as declared, "alignas(16) T x;")
     u64 start = arena_pos(m->out);
     Emit emit = {};
     Emit* e = &emit;
@@ -20467,12 +20654,80 @@ static Str emit_deleter_thunk(Module* m, QualType type, i64 offset, i32 vtordisp
     return name;
 }
 
+// How a covariant result is moved to the part of the class a slot's function returns
+// (emit_adjustor_thunk): by `offset` bytes, or into virtual base `index` of the vbtable whose
+// pointer is `vbptr` bytes in, and `offset` bytes into that; a pointer that is null stays null.
+struct ResultMove {
+    bool moved;     // not only returned as it is
+    bool pointer;   // a pointer (else a reference: never null)
+    bool virtual_base;
+    u32 index;
+    u64 vbptr;
+    u64 offset;
+};
+UC_ASSERT_PLAIN_DATA(ResultMove);
+
+static bool result_move(Sema* s, u32 fn, u32 inst, u32 sig, u32 sig_inst, ResultMove* move) {
+    QualType tf = decl_type(s, fn, inst);
+    QualType to = decl_type(s, sig, sig_inst);
+    if (tf == 0 || to == 0 || is_unresolved(s, tf) || is_unresolved(s, to)) return false;
+    const Type ff = canonical_type(s, tf);
+    const Type fo = canonical_type(s, to);
+    if (ff.kind != TypeKind::Function || fo.kind != TypeKind::Function) return false;
+    const Type rf = canonical_type(s, ff.a);
+    const Type ro = canonical_type(s, fo.a);
+    bool indirect = rf.kind == TypeKind::Pointer || rf.kind == TypeKind::LValueRef || rf.kind == TypeKind::RValueRef;
+    if (!indirect || rf.kind != ro.kind) return false;
+    move->pointer = rf.kind == TypeKind::Pointer;
+    QualType cf = canonical(s, rf.a) & ~kQualMask;
+    QualType co = canonical(s, ro.a) & ~kQualMask;
+    if (cf == co) return true;
+    Why why = Why::None;
+    const RecordLayout* lf = sema_type_layout(s, cf, &why);
+    const RecordLayout* lo = lf != nullptr ? sema_type_layout(s, co, &why) : nullptr;
+    if (lf == nullptr || lo == nullptr) return false;
+    if (base_layout_place(s, lf, lo, &move->offset, 0)) {
+        move->moved = move->offset != 0;
+        return true;
+    }
+    const RecordLayout* vbase = nullptr;
+    if (!vbase_place(s, lf, 0, lo, &vbase, &move->index, &move->offset)) return false;
+    move->moved = true;
+    move->virtual_base = true;
+    move->vbptr = lf->vbptr_offset;
+    return true;
+}
+
+// The end of a thunk whose call's result is %t1: that result moved as `move` says, returned.
+static void put_result_move(Arena* out, const ResultMove& move) {
+    if (!move.moved) {
+        put(out, str_lit("  ret ptr %t1\n}\n\n"));
+        return;
+    }
+    if (move.pointer) put(out, str_lit("  %r0 = icmp eq ptr %t1, null\n  br i1 %r0, label %L2, label %L1\nL1:\n"));
+    Str from = str_lit("%t1");
+    if (move.virtual_base) {
+        putf(out, "  %%r1 = getelementptr inbounds i8, ptr %%t1, i64 %llu\n", static_cast<unsigned long long>(move.vbptr));
+        putf(out, "  %%r2 = load ptr, ptr %%r1, align 8\n  %%r3 = getelementptr inbounds i8, ptr %%r2, i64 %u\n", move.index * 4);
+        put(out, str_lit("  %r4 = load i32, ptr %r3, align 4\n  %r5 = sext i32 %r4 to i64\n  %r6 = getelementptr inbounds i8, ptr %r1, i64 %r5\n"));
+        from = str_lit("%r6");
+    }
+    putf(out, "  %%r7 = getelementptr inbounds i8, ptr %.*s, i64 %llu\n  ret ptr %%r7\n", S(from), static_cast<unsigned long long>(move.offset));
+    if (move.pointer) put(out, str_lit("L2:\n  ret ptr null\n"));
+    put(out, str_lit("}\n\n"));
+}
+
 // A virtual function's adjustor thunk, for a table `adjust` bytes past where the function
 // takes "this" (an override of functions of two bases, "_getUObject" of each interface): it
 // moves "this" back and calls the function. Named as the function is, with its access letter
 // replaced by the adjustor's and the adjustment ("U" -> "W8"). Its name, on the scratch arena;
 // empty if the function is not one a thunk is made for.
-static Str emit_adjustor_thunk(Module* m, u32 fn, u32 inst, i64 adjust, i32 vtordisp) {
+//
+// With `sig` (the function whose slot it is in, in `sig_inst`), it is the thunk of a slot whose
+// function returns a pointer or reference to a base of the class `fn` returns one to (a
+// covariant result): it also moves the result to that base's part, and is named with `sig`'s
+// type, as clang-cl does ("?Clone@D@@QEAAPEAUB@@XZ"). Then `adjust` may be 0.
+static Str emit_adjustor_thunk(Module* m, u32 fn, u32 inst, i64 adjust, i32 vtordisp, u32 sig = 0, u32 sig_inst = 0) {
     Sema* s = m->s;
     const Parser* p = s->p;
     u64 at = arena_pos(m->scratch);
@@ -20495,12 +20750,31 @@ static Str emit_adjustor_thunk(Module* m, u32 fn, u32 inst, i64 adjust, i32 vtor
     if (ft.kind != TypeKind::Function || (ft.flags & kTypeVariadic)) return Str{};
     Passing result = result_passing(m, s, ft.a, true);
     if (result.how == kPassBad) return Str{};
+    // A covariant result: how it is moved, from the class `fn` returns to `sig`'s.
+    ResultMove move = {};
+    if (sig != 0 && !result_move(s, fn, inst, sig, sig_inst, &move)) return Str{};
     u64 name_at = arena_pos(m->scratch);
-    put(m->scratch, Str{target.data, access_at});
-    if (!put_thunk_adjustment(m->scratch, access, adjust, vtordisp)) return Str{};
-    put(m->scratch, Str{target.data + access_at + 1, target.len - access_at - 1});
+    if (sig != 0) {
+        // (The access letter of the thunk of a result that is moved is public's, as MSVC has it;
+        // with none moved, the function's own.)
+        char letter = move.moved ? 'U' : access;
+        u64 adjust_at = arena_pos(m->scratch);
+        if (adjust == 0 && vtordisp == 0) {
+            put(m->scratch, str_from_cstr(letter == 'U' ? "Q" : letter == 'M' ? "I" : "A"));
+        } else if (!put_thunk_adjustment(m->scratch, letter, adjust, vtordisp)) {
+            return Str{};
+        }
+        Str adjustment = push_str(m->scratch, Str{reinterpret_cast<const char*>(m->scratch->base) + adjust_at, arena_pos(m->scratch) - adjust_at});
+        name_at = arena_pos(m->scratch);
+        if (!sema_mangle_thunk(s, fn, inst, sig, sig_inst, adjustment, m->scratch)) return Str{};
+    } else {
+        put(m->scratch, Str{target.data, access_at});
+        if (!put_thunk_adjustment(m->scratch, access, adjust, vtordisp)) return Str{};
+        put(m->scratch, Str{target.data + access_at + 1, target.len - access_at - 1});
+    }
     Str name = Str{reinterpret_cast<const char*>(m->scratch->base) + name_at, arena_pos(m->scratch) - name_at};
-    u64 key = ((u64{fn} << 32) ^ (u64{inst} << 16) ^ static_cast<u64>(adjust)) ^ (u64{static_cast<u32>(vtordisp)} * 0x9E3779B97F4A7C15ull);
+    u64 key = ((u64{fn} << 32) ^ (u64{inst} << 16) ^ static_cast<u64>(adjust)) ^ (u64{static_cast<u32>(vtordisp)} * 0x9E3779B97F4A7C15ull) ^
+              (u64{sig} * 0xC2B2AE3D27D4EB4Full) ^ (u64{sig_inst} * 0x165667B19E3779F9ull);
     for (u32 i = 0; i < m->thunks.count; ++i) {
         if (m->thunks.data[i] == key) return name;
     }
@@ -20534,11 +20808,13 @@ static Str emit_adjustor_thunk(Module* m, u32 fn, u32 inst, i64 adjust, i32 vtor
     putf(m->out, "define linkonce_odr dso_local %.*s @\"%.*s\"(ptr %%this%s%.*s) comdat {\nL0:\n", S(returned), S(name), sret ? ", ptr %ret" : "", S(params));
     put_thunk_this(m->out, adjust, vtordisp);
     bool value = !str_eq(returned, str_lit("void"));
-    putf(m->out, "  %stail call %.*s @\"%.*s\"(ptr %%t0%s", value ? "%t1 = " : "", S(returned), S(target), sret ? ", ptr %ret" : "");
+    putf(m->out, "  %s%scall %.*s @\"%.*s\"(ptr %%t0%s", value ? "%t1 = " : "", sig != 0 ? "" : "tail ", S(returned), S(target), sret ? ", ptr %ret" : "");
     // (The arguments as the parameters were written, names and all.)
     put(m->out, params);
     put(m->out, str_lit(")\n"));
-    if (value) {
+    if (sig != 0) {
+        put_result_move(m->out, move);
+    } else if (value) {
         // (Returned as its type alone: "zeroext i1" is said of the function, not of the ret.)
         Str plain = returned;
         for (bool more = true; more;) {
@@ -20630,11 +20906,15 @@ static void emit_table(Module* m, QualType type) {
                 if (!listed) m->deleters.push(of);
                 continue;
             }
+            // (A slot of a function whose result its overrider moves: through a thunk that
+            // moves it back.)
+            u32 sig = slot.kind == kSlotFunction && (slot.flags & kSlotShadowed) ? slot.sig_decl : 0;
+            u32 sig_inst = sig != 0 ? slot.sig_inst : 0;
             if (slot.kind == kSlotFunction && offset != 0) {
                 i32 vtordisp = 0;
                 i64 adjust = 0;
                 if (slot_vtordisp(s, found, offset, slot, &vtordisp, &adjust) == kVtordisp) {
-                    entries.push(emit_adjustor_thunk(m, slot.decl, slot.inst, adjust, vtordisp));
+                    entries.push(emit_adjustor_thunk(m, slot.decl, slot.inst, adjust, vtordisp, sig, sig_inst));
                     continue;
                 }
             }
@@ -20651,10 +20931,14 @@ static void emit_table(Module* m, QualType type) {
                     !base_layout_at(s, self, ol, offset - place, 0)) {
                     u64 owner_at = 0;
                     if (base_layout_place(s, self, ol, &owner_at, 0) && owner_at + place < offset) {
-                        entries.push(emit_adjustor_thunk(m, slot.decl, slot.inst, static_cast<i64>(offset - owner_at - place), 0));
+                        entries.push(emit_adjustor_thunk(m, slot.decl, slot.inst, static_cast<i64>(offset - owner_at - place), 0, sig, sig_inst));
                         continue;
                     }
                 }
+            }
+            if (sig != 0) {
+                entries.push(emit_adjustor_thunk(m, slot.decl, slot.inst, 0, 0, sig, sig_inst));
+                continue;
             }
             u64 at = arena_pos(m->scratch);
             if (slot.kind != kSlotFunction || !sema_mangle(s, slot.decl, slot.inst, m->scratch)) {
@@ -20862,7 +21146,7 @@ static bool special_trivial(Sema* s, const RecordLayout* layout, u32 kind, u32 d
     const Parser* p = s->p;
     if (depth > kMaxObjectNesting) return false;
     const RecordLayout copy = *layout;
-    if (copy.flags & kLayoutPolymorphic) return false;
+    if ((copy.flags & kLayoutPolymorphic) || copy.vbase_count != 0) return false;
     DeclaredSpecials d = declared_specials(s, &copy);
     if (d.decl[kind] != 0 && !d.defaulted[kind]) return false;
     // (A move that is the copy: the copy's.)
@@ -20886,6 +21170,53 @@ static bool special_trivial(Sema* s, const RecordLayout* layout, u32 kind, u32 d
         Why why = Why::None;
         const RecordLayout* inner = sema_type_layout(s, q & ~kQualMask, &why);
         if (inner == nullptr || !special_trivial(s, inner, kind, depth + 1)) return false;
+    }
+    return true;
+}
+
+// Whether making an object of the class by its default constructor only leaves zeros where it
+// was already zero: the constructor is trivial but for members whose initializers are zeros
+// ("const int* p = nullptr;", in a base or a member too, as Unreal's stat counters have it).
+static bool default_is_zeros(Sema* s, const RecordLayout* layout, u32 depth) {
+    const Parser* p = s->p;
+    if (depth > kMaxObjectNesting) return false;
+    const RecordLayout copy = *layout;
+    if ((copy.flags & kLayoutPolymorphic) || copy.vbase_count != 0) return false;
+    DeclaredSpecials d = declared_specials(s, &copy);
+    if (d.decl[kSpecialDefault] != 0 && !d.defaulted[kSpecialDefault]) return false;
+    for (u32 i = 0; i < copy.base_count; ++i) {
+        const BasePlace base = s->bases.data[copy.first_base + i];
+        Why why = Why::None;
+        const RecordLayout* inner = layout_of(s, base.decl, base.inst, &why);
+        if (inner == nullptr || !default_is_zeros(s, inner, depth + 1)) return false;
+    }
+    for (u32 child = p->decls.data[copy.decl].first_child; child != 0; child = p->decls.data[child].next) {
+        if (p->decls.data[child].kind != DeclKind::Field) continue;
+        QualType member = decl_type(s, child, copy.inst);
+        if (member == 0 || is_unresolved(s, member)) return false;
+        QualType q = canonical(s, member);
+        while (canonical_type(s, q).kind == TypeKind::Array) q = canonical(s, canonical_type(s, q).a);
+        u32 init = p->decls.data[child].init;
+        if (init != 0) {
+            // (A number or a pointer whose initializer is zero, "= nullptr", "= 0", "{}".)
+            Scalar sc = scalar_of(s, member);
+            if (canonical_type(s, member).kind == TypeKind::Array || !(sc.kind == kInt || sc.kind == kBool || sc.kind == kPointer || sc.kind == kFloat)) return false;
+            const Node& in = p->nodes.data[init];
+            if (in.kind == NodeKind::InitList || in.kind == NodeKind::ParenInit) {
+                if (in.first != in.last) return false;
+                init = in.first;
+                if (init == 0) continue;
+            }
+            if (p->nodes.data[init].kind == NodeKind::Nullptr) continue;
+            Value v = {};
+            Why why = Why::None;
+            if (!eval_node(s, init, Env{copy.inst, child}, &v, &why) || v.bits != 0 || v.object != 0) return false;
+            continue;
+        }
+        if (canonical_type(s, q).kind != TypeKind::Record) continue;
+        Why why = Why::None;
+        const RecordLayout* inner = sema_type_layout(s, q & ~kQualMask, &why);
+        if (inner == nullptr || !default_is_zeros(s, inner, depth + 1)) return false;
     }
     return true;
 }

@@ -85,7 +85,7 @@ after each and a rollback.
 | `tools/parse/` | Compares our parser's declarations and function bodies with clang's on the benchmark's compiles |
 | `src/sema/` | Semantic analysis: types, templates, constants, record layout, overload resolution |
 | `src/ir/` | Code generation: LLVM IR from what semantic analysis typed |
-| `tools/sema/`, `tools/ir/` | Corpus tools: compare our types, IR and objects with clang's ([docs/developing-on-linux.md](docs/developing-on-linux.md), [docs/full-build.md](docs/full-build.md)) |
+| `tools/sema/`, `tools/ir/` | UE compile suite tools: compare our types, IR and objects with clang's ([docs/developing-on-linux.md](docs/developing-on-linux.md), [docs/full-build.md](docs/full-build.md)) |
 | `tests/` | Correctness checks against clang-cl |
 | `tools/bench/` | Benchmark runners: the headline build (`headline.py`), the incremental build matrix (`bench.py`), and the whole build with our frontend (`full_build.py`) |
 | `tools/ubt/` | The drop-in toolchain for stock UBT (`-Compiler=ClangCustom`), and checks that outputs match clang-cl |

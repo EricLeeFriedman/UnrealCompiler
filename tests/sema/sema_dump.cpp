@@ -36,9 +36,9 @@
 //       for tools/bench/share_inline.py.
 //
 //   --windows-root <dir>: off Windows, read the jobs' paths by Windows rules, with drive X: at
-//       <dir>/X (the corpus inputs unpacked on Linux; docs/developing-on-linux.md).
+//       <dir>/X (the compile suite's inputs unpacked on Linux; docs/developing-on-linux.md).
 //   --deps <file>: when done, <file> gets the path of every file the jobs read or an #include
-//       or __has_include found, one per line (what tools/sema/corpus.py pack ships).
+//       or __has_include found, one per line (what tools/sema/compile_suite.py pack ships).
 //
 // A test tool: it uses stdio, which the compiler itself does not.
 #include "pp_job.h"

@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-r"""Is the data our objects start with the data clang-cl's start with? Checked byte by byte, for whole corpus jobs.
+r"""Is the data our objects start with the data clang-cl's start with? Checked byte by byte, for whole compile suite jobs.
 
-    python3 tools/ir/compare_corpus_data.py --work /tmp/corpus --windows-root /tmp/corpus/root \
+    python3 tools/ir/compare_suite_data.py --work /tmp/compile-suite --windows-root /tmp/compile-suite/root \
         --build build/ninja-release --clang /opt/llvm20/bin/clang++ [--jobs 4] [--out <dir>] \
         [--summary <file.json>] [--sample N] [--shard I/N] [<job name>...]
 
 With no job names, every job in <work>/jobs. Each job's two modules are made as
-tools/ir/compare_corpus_abi.py makes them, and each is compiled to a COFF object with every
+tools/ir/compare_suite_abi.py makes them, and each is compiled to a COFF object with every
 variable in a section of its own (-fdata-sections). Then, for every data symbol both objects
 define with the same name (a variable, a static member, a function's static, a string literal,
 a virtual table), the bytes it starts with are compared, and so is each relocation in them: its
@@ -50,7 +50,7 @@ import sys
 from concurrent.futures import ThreadPoolExecutor
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import compare_corpus_abi  # noqa: E402
+import compare_suite_abi  # noqa: E402
 
 BACKEND = ["--target=x86_64-pc-windows-msvc", "-msse4.2", "-w", "-O0", "-c", "-x", "ir", "-fdata-sections"]
 CODE, INITIALIZED, UNINITIALIZED, REMOVE, OVERFLOW = 0x20, 0x40, 0x80, 0x800, 0x01000000
@@ -246,7 +246,7 @@ def diff(ours, theirs):
 def compare(args, name):
     base = os.path.join(args.out, name)
     result = {"name": name}
-    abi = compare_corpus_abi.compare(args, name)
+    abi = compare_suite_abi.compare(args, name)
     for ext in (".tok", ".tok.list", ".ours.list"):
         if os.path.exists(base + ext):
             os.remove(base + ext)
@@ -268,11 +268,11 @@ def compare(args, name):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    parser.add_argument("--work", required=True, help="the corpus directory, with jobs/")
-    parser.add_argument("--windows-root", required=True, help="where the unpacked corpus keeps its drives")
+    parser.add_argument("--work", required=True, help="the compile suite's work directory, with jobs/")
+    parser.add_argument("--windows-root", required=True, help="where the unpacked compile suite keeps its drives")
     parser.add_argument("--build", required=True, help="the build directory, with tests/pp/pp_dump and tests/sema/sema_dump")
     parser.add_argument("--clang", required=True, help="clang++ 20")
-    parser.add_argument("--out", default="/tmp/compare_corpus_data", help="where the files compared are written")
+    parser.add_argument("--out", default="/tmp/compare_suite_data", help="where the files compared are written")
     parser.add_argument("--jobs", type=int, default=4)
     parser.add_argument("--sample", type=int, default=0, help="this many jobs chosen at random (seed 1)")
     parser.add_argument("--shard", default="", help="I/N: only every Nth job, starting with the Ith (from 0)")

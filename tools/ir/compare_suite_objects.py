@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-r"""Would our object files link where clang-cl's do? Checked for whole corpus jobs.
+r"""Would our object files link where clang-cl's do? Checked for whole compile suite jobs.
 
-    python3 tools/ir/compare_corpus_objects.py --work /tmp/corpus --windows-root /tmp/corpus/root \
+    python3 tools/ir/compare_suite_objects.py --work /tmp/compile-suite --windows-root /tmp/compile-suite/root \
         --build build/ninja-release --clang /opt/llvm20/bin/clang++ [--jobs 4] [--out <dir>] \
         [--summary <file.json>] [--sample N] [<job name>...]
 
 With no job names, every job in <work>/jobs. For each job, our module (sema_dump --ir) and
-clang's (from our preprocessor's tokens, as tools/ir/compare_corpus_abi.py makes it) are each
+clang's (from our preprocessor's tokens, as tools/ir/compare_suite_abi.py makes it) are each
 compiled to a COFF object for x86_64-pc-windows-msvc, and their symbols are compared. clang's
 symbols are kept in <out>/<name>.clang.json, so a second run makes only ours:
 
@@ -32,7 +32,7 @@ import sys
 from concurrent.futures import ThreadPoolExecutor
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import compare_corpus_abi  # noqa: E402
+import compare_suite_abi  # noqa: E402
 
 BACKEND = ["--target=x86_64-pc-windows-msvc", "-msse4.2", "-w", "-O0", "-c", "-x", "ir"]
 
@@ -98,7 +98,7 @@ def clang_symbols(args, name, base):
         with open(cache) as f:
             kept = json.load(f)
         return tuple(set(kept[k]) for k in ("strong", "weak", "undefined")), None
-    abi = compare_corpus_abi.compare(args, name)
+    abi = compare_suite_abi.compare(args, name)
     for ext in (".tok", ".cpp", ".tok.list"):
         if os.path.exists(base + ext):
             os.remove(base + ext)
@@ -165,13 +165,13 @@ def compare(args, name):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    parser.add_argument("--work", required=True, help="the corpus directory, with jobs/")
-    parser.add_argument("--windows-root", required=True, help="where the unpacked corpus keeps its drives")
+    parser.add_argument("--work", required=True, help="the compile suite's work directory, with jobs/")
+    parser.add_argument("--windows-root", required=True, help="where the unpacked compile suite keeps its drives")
     parser.add_argument("--build", required=True, help="the build directory, with tests/pp/pp_dump and tests/sema/sema_dump")
     parser.add_argument("--clang", required=True, help="clang++ 20")
     parser.add_argument("--readobj", default="llvm-readobj", help="llvm-readobj (any recent version)")
     parser.add_argument("--undname", default="llvm-undname", help="llvm-undname (any recent version)")
-    parser.add_argument("--out", default="/tmp/compare_corpus_objects", help="where the files compared are written")
+    parser.add_argument("--out", default="/tmp/compare_suite_objects", help="where the files compared are written")
     parser.add_argument("--jobs", type=int, default=4)
     parser.add_argument("--sample", type=int, default=0, help="this many jobs chosen at random (seed 1)")
     parser.add_argument("--keep", action="store_true", help="keep the modules and objects")

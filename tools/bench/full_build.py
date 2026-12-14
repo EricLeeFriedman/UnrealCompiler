@@ -5,10 +5,10 @@ The end-to-end proof that the frontend works: every C++ file of a known-good bui
 by our frontend and LLVM, every module is linked with the build's own lld-link commands, and the
 editor that comes out starts and runs tests.
 
-  plan   From UBT's actions for the build (tools/sema/corpus.py export writes them: the non-unity
+  plan   From UBT's actions for the build (tools/sema/compile_suite.py export writes them: the non-unity
          BlankCpp editor build, clang-cl), a plan for ucc-build: each clang-cl compile of a .cpp
          file becomes two actions, our frontend (sema_dump --ir, from a job file written as
-         corpus.py jobs writes them) and LLVM (clang -c on the module, at the build's own
+         compile_suite.py jobs writes them) and LLVM (clang -c on the module, at the build's own
          optimisation level), writing the object UBT expects where it expects it. Everything else
          runs as UBT wrote it: the precompiled headers (their objects hold what the prefix
          exports), C files, resources and every link. plan.json, and plan-summary.json with how many
@@ -71,7 +71,7 @@ where our module is incomplete (has "; not generated" lines), so that the rest c
 linked and run; it prints how many.
 
 Rules for every UBT command (docs/setup.md section 5): no remote execution or caches, so nothing
-leaves this machine (corpus.py export already runs UBT so).
+leaves this machine (compile_suite.py export already runs UBT so).
 """
 from __future__ import annotations
 
@@ -91,7 +91,7 @@ REPO = HERE.parent.parent
 sys.path.insert(0, str(REPO / "tools" / "sema"))
 sys.path.insert(0, str(REPO / "tools" / "pp"))
 import clang_args  # noqa: E402
-import corpus  # noqa: E402
+import compile_suite  # noqa: E402
 import coff  # noqa: E402
 import incremental  # noqa: E402
 import share_inline  # noqa: E402
@@ -358,7 +358,7 @@ def stub_pchs(out: List[Dict[str, Any]], ours: List[Dict[str, Any]], work: Path)
 
 
 def plan_actions(actions: List[Dict[str, Any]], work: Path, sema_dump: str, clang: str, clang_cl: str = r"C:\Program Files\LLVM\bin\clang-cl.exe",
-                 debug_info: bool = False, write_job=corpus.write_job, share: bool = False,
+                 debug_info: bool = False, write_job=compile_suite.write_job, share: bool = False,
                  share_declare_over: int = share_inline.DEFAULT_DECLARE_OVER, pch: bool = False, share_profile: bool = False,
                  share_min_modules: int = SHARE_MIN_MODULES, stub_pch: bool = False) -> Dict[str, Any]:
     """UBT's actions with each of our compiles split into frontend and LLVM. The LLVM action keeps
@@ -689,11 +689,12 @@ def cmd_check(args) -> int:
 
 
 def main() -> int:
+    compile_suite.move_old_work_dir()
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--work", default=str(REPO / "bench-results" / "full-build"))
     sub = parser.add_subparsers(dest="command", required=True)
     p = sub.add_parser("plan")
-    p.add_argument("--actions", default=str(REPO / "bench-results" / "corpus" / "actions.json"), help="UBT's actions (corpus.py export)")
+    p.add_argument("--actions", default=str(REPO / "bench-results" / "compile-suite" / "actions.json"), help="UBT's actions (compile_suite.py export)")
     p.add_argument("--sema-dump", default=str(REPO / "build" / "default" / "tests" / "sema" / "Release" / "sema_dump.exe"))
     p.add_argument("--clang", default=r"C:\Program Files\LLVM\bin\clang.exe", help="the LLVM step (our module to an object)")
     p.add_argument("--clang-cl", default=r"C:\Program Files\LLVM\bin\clang-cl.exe", help="lists each compile's predefined macros")

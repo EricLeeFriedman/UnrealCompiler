@@ -64,7 +64,7 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--build-dir", required=True, type=Path)
     ap.add_argument("--jobs", required=True, type=Path, help="sema_dump jobs file of the training compiles")
-    ap.add_argument("--windows-root", help="passed to sema_dump (corpus jobs on Linux)")
+    ap.add_argument("--windows-root", help="passed to sema_dump (compile suite jobs on Linux)")
     ap.add_argument("--cmake-arg", action="append", default=[], help="extra argument for the configure steps")
     ap.add_argument("--llvm-profdata", default="llvm-profdata", help="clang/clang-cl: the llvm-profdata of the same LLVM")
     ap.add_argument("--parallel", type=int, default=0, help="training processes at once (default: all CPUs)")

@@ -312,7 +312,7 @@ TEST(file_tree_windows_root_reads_windows_paths_on_any_host) {
     // separator, names in any case, and drive X: at <root>/X.
     FileTree tree = {};
     REQUIRE(file_tree_init(&tree));
-    REQUIRE(file_tree_set_windows_root(&tree, str_lit("/corpus/root/")));
+    REQUIRE(file_tree_set_windows_root(&tree, str_lit("/suite/root/")));
     u32 header = file_tree_add(&tree, str_lit("D:/Proj/Inc/Foo.h"), false);
     CHECK(path_is_absolute(&tree, str_lit("D:\\Proj")));
     CHECK_EQ(file_tree_lookup(&tree, FileTree::kRoot, str_lit("d:\\proj\\INC\\foo.H")), header);
@@ -323,7 +323,7 @@ TEST(file_tree_windows_root_reads_windows_paths_on_any_host) {
 #ifdef _WIN32
     CHECK(str_eq(file_tree_path(&tree, &arena, header), str_lit("D:/Proj/Inc/Foo.h")));  // Windows reads its own drives
 #else
-    CHECK(str_eq(file_tree_path(&tree, &arena, header), str_lit("/corpus/root/D/Proj/Inc/Foo.h")));
+    CHECK(str_eq(file_tree_path(&tree, &arena, header), str_lit("/suite/root/D/Proj/Inc/Foo.h")));
 #endif
     arena_destroy(&arena);
     file_tree_destroy(&tree);

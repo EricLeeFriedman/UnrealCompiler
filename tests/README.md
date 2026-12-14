@@ -27,7 +27,7 @@
 
 Still to come: correctness checks against clang-cl. Every milestone gate is an
 automated differential check: the same TU compiled by clang-cl and by our compiler must agree
-on record layouts, mangled names, calling convention and runtime behaviour. The input corpus is
-the `compile_commands.json` that `tools\bench\bench.bat corpus` captures from UBT.
+on record layouts, mangled names, calling convention and runtime behaviour. The inputs are
+the `compile_commands.json` that `tools\bench\bench.bat compile-db` captures from UBT.
 
 Run everything with `ctest --test-dir build -C Debug --output-on-failure` after building.

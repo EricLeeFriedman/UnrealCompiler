@@ -72,7 +72,7 @@ static void append_decimal(char* out, u32* n, u64 value) {
     while (count) out[(*n)++] = digits[--count];
 }
 
-// The predefined macros clang-cl has for the compile's flags (corpus.py write_job): kept in the
+// The predefined macros clang-cl has for the compile's flags (compile_suite.py write_job): kept in the
 // cache folder, one file per set of flags, made by the first compile that needs it. Concurrent
 // compiles may each make it; each writes its own file and renames it into place.
 static bool predefines(Arena* arena, const CcSettings& settings, Str cwd, Slice<Str> rest, Str* out) {

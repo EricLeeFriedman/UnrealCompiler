@@ -183,7 +183,7 @@ rem Everything (many hours: unity-off editor builds alone are long)
 tools\bench\bench.bat run --label baseline
 
 rem Capture every TU's exact command line (UBT -mode=GenerateClangDatabase)
-tools\bench\bench.bat corpus --projects editor,lyra,blank --toolchains clang --unity off
+tools\bench\bench.bat compile-db --projects editor,lyra,blank --toolchains clang --unity off
 ```
 
 Machine-specific overrides (engine path, a pinned `-CompilerVersion=`, extra collectors) go in

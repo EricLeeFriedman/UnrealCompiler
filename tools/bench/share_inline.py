@@ -12,7 +12,7 @@ kept, in its COMDAT). In the others it becomes `available_externally`, without i
 can still inline it exactly as before, but generates no code for it. (On 40 ControlRig modules,
 all 5,288 function bodies the optimizer kept in both builds came out identical.)
 With `--declare-over N`, one of N or more lines is instead only declared there, so it is not
-even optimized there. That saves more (LLVM CPU over the whole corpus: -22.6% at 100, against -14.1%),
+even optimized there. That saves more (LLVM CPU over the whole compile suite: -22.6% at 100, against -14.1%),
 but the line count, taken before optimization, does not tell what LLVM inlines: on ControlRig,
 declaring at 100 lines kept 2,141 call sites from being inlined (a format check that folds away,
 a bit-array scan, a hash mix), and at 30 lines 6,185. So it is off by default (0).

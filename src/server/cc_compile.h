@@ -6,7 +6,7 @@
 // `clang-cl.exe --ucc-frontend <the same arguments>`, and that process runs cc_compile:
 //
 //   1. The arguments, with their response files, become what a sema_dump job file holds
-//      (tools/sema/corpus.py write_job): the folder, the source, the include and system
+//      (tools/sema/compile_suite.py write_job): the folder, the source, the include and system
 //      directories, the forced includes, the packing and the runtime libraries.
 //   2. The predefined macros come from the real clang-cl for the compile's own flags (/D, the
 //      target, the language), listed once per distinct set of flags and kept in the cache folder

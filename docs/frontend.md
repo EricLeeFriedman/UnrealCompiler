@@ -250,7 +250,7 @@ has its `.pch` beside it (how clang's driver finds a PCH for `-include`) parses 
 apart, then the rest, and declares the classes it defines (`IrOptions::prefix_types`) as above:
 not instances, and not classes in an unnamed namespace, whose unique names carry a hash of the
 main file's name. Its exported functions are still defined in the module. `sema_dump
---pch-types` does the same. On 40 corpus compiles (4 at a time, LLVM at -O2):
+--pch-types` does the same. On 40 compile suite jobs (4 at a time, LLVM at -O2):
 
 | | Frontend CPU | LLVM CPU | `.ll` | `.obj` | `.debug$T` |
 |---|---|---|---|---|---|

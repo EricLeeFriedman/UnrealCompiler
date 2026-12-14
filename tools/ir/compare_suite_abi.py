@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-r"""Compares what our module and clang's say about how functions are called, for whole corpus jobs.
+r"""Compares what our module and clang's say about how functions are called, for whole compile suite jobs.
 
-    python3 tools/ir/compare_corpus_abi.py --work /tmp/corpus --windows-root /tmp/corpus/root \
+    python3 tools/ir/compare_suite_abi.py --work /tmp/compile-suite --windows-root /tmp/compile-suite/root \
         --build build/ninja-release --clang /opt/llvm20/bin/clang++ [--out <dir>] <job name>...
 
 A job name is one in <work>/jobs (with ".job" left off), such as
@@ -123,7 +123,7 @@ def compare(args, name):
         f.write(f"{job}\t{base}.tok\n")
     r = subprocess.run([os.path.join(tests, "pp", "pp_dump"), "--jobs", base + ".tok.list", "--locations", "--windows-root", args.windows_root], capture_output=True)
     if r.returncode != 0 and b".ispc.generated.h" in r.stdout:
-        # (The headers ISPC generates are made by the build, and no corpus has them: both sides
+        # (The headers ISPC generates are made by the build, and no compile suite has them: both sides
         # are compiled as a build without ISPC is, from a copy of the job that turns it off last.)
         # (The header goes in the job's own folder, under the Windows root, where its forced
         # includes are found.)
@@ -206,11 +206,11 @@ def compare(args, name):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    parser.add_argument("--work", required=True, help="the corpus directory, with jobs/")
-    parser.add_argument("--windows-root", required=True, help="where the unpacked corpus keeps its drives")
+    parser.add_argument("--work", required=True, help="the compile suite's work directory, with jobs/")
+    parser.add_argument("--windows-root", required=True, help="where the unpacked compile suite keeps its drives")
     parser.add_argument("--build", required=True, help="the build directory, with tests/pp/pp_dump and tests/sema/sema_dump")
     parser.add_argument("--clang", required=True, help="clang++ 20")
-    parser.add_argument("--out", default="/tmp/compare_corpus_abi", help="where the files compared are written")
+    parser.add_argument("--out", default="/tmp/compare_suite_abi", help="where the files compared are written")
     parser.add_argument("jobs", nargs="+")
     args = parser.parse_args()
     os.makedirs(args.out, exist_ok=True)

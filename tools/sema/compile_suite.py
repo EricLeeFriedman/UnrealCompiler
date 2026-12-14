@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 r"""Our frontend on many more of the editor build's compiles than the quick benchmark's 72.
 
-Three steps, each its own command, each writing into --work (bench-results/corpus):
+Three steps, each its own command, each writing into --work (bench-results/compile-suite):
 
   export  UBT writes the action graph of the quick benchmark's target (the non-unity BlankCpp
           editor build, clang-cl), building nothing: actions.json.
@@ -13,26 +13,26 @@ Three steps, each its own command, each writing into --work (bench-results/corpu
           generated, no errors: an object file that would link), which
           are not and why, and which crash or time out: report.md and results.json.
 
-    python tools/sema/corpus.py export
-    python tools/sema/corpus.py jobs [--per-module 10]
-    python tools/sema/corpus.py run [--jobs 8] [--timeout 120]
+    python tools/sema/compile_suite.py export
+    python tools/sema/compile_suite.py jobs [--per-module 10]
+    python tools/sema/compile_suite.py run [--jobs 8] [--timeout 120]
 
-Two more carry the corpus to a machine without the engine build, MSVC or the Windows SDK
+Two more carry the compile suite to a machine without the engine build, MSVC or the Windows SDK
 (a Linux machine; docs/developing-on-linux.md):
 
   pack    (Windows, after jobs and run) sema_dump --deps lists every file each job reads; those
           files, except the engine's own files that git tracks at the pinned commit, go into
-          corpus-inputs-<engine sha>.tar.gz (split into parts under 1.9 GB) with the job files,
+          compile-suite-inputs-<engine sha>.tar.gz (split into parts under 1.9 GB) with the job files,
           predefines, results.json and manifest.json, under --work/pack.
   unpack  (anywhere) rebuilds a work folder from the archive and an engine clone at the same
           commit. Files keep their Windows paths, drive X: under <work>/root/X, so
           run --windows-root <work>/root reads the job files as they are.
   diff    compares two results.json, job by job.
 
-    python tools/sema/corpus.py pack
-    python3 tools/sema/corpus.py --work /tmp/corpus unpack corpus-inputs-*.tar.gz* --engine ~/UnrealEngine
-    python3 tools/sema/corpus.py --work /tmp/corpus run --sema-dump build/ninja-release/tests/sema/sema_dump --windows-root /tmp/corpus/root
-    python3 tools/sema/corpus.py diff /tmp/corpus/expected-results.json /tmp/corpus/results.json
+    python tools/sema/compile_suite.py pack
+    python3 tools/sema/compile_suite.py --work /tmp/compile-suite unpack *inputs-*.tar.gz* --engine ~/UnrealEngine
+    python3 tools/sema/compile_suite.py --work /tmp/compile-suite run --sema-dump build/ninja-release/tests/sema/sema_dump --windows-root /tmp/compile-suite/root
+    python3 tools/sema/compile_suite.py diff /tmp/compile-suite/expected-results.json /tmp/compile-suite/results.json
 
 The compiles read the engine's own Intermediate folder (generated headers, response files), so
 UBT's makefile and the headers it writes must be there: export writes them. Nothing is built.
@@ -244,7 +244,7 @@ def cmd_run(args) -> int:
     counts = collections.Counter(r["status"] for r in results)
     reasons = collections.Counter(why for r in results for why in r.get("not_generated", []))
     json.dump({"wall_s": wall, "counts": counts, "results": results}, open(os.path.join(args.work, "results.json"), "w"), indent=1)
-    lines = [f"# Frontend corpus: {len(results)} compiles", "",
+    lines = [f"# UE compile suite: {len(results)} compiles", "",
              f"{counts['complete']} complete, {counts['incomplete']} with functions or initializers not generated, {counts['errors']} with errors, "
              + (f"{counts['invalid']} complete but rejected by LLVM, " if args.verify_with else "") +
              f"{counts['crash']} crashed, {counts['timeout']} timed out ({args.timeout} s). Wall {wall:.0f} s at {args.jobs} at a time.", "",
@@ -339,7 +339,7 @@ def cmd_pack(args) -> int:
         else:
             shipped.append((path, key))
 
-    archive = os.path.join(out, f"corpus-inputs-{commit[:10]}.tar.gz")
+    archive = os.path.join(out, f"compile-suite-inputs-{commit[:10]}.tar.gz")
     size = 0
     with tarfile.open(archive, "w:gz", compresslevel=6) as tar:
         for path, key in shipped:
@@ -400,7 +400,7 @@ def cmd_unpack(args) -> int:
     engine = os.path.abspath(args.engine)
     commit = subprocess.run(["git", "-C", engine, "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
     if commit != manifest["engine_commit"]:
-        print(f"the engine clone is at {commit}, the corpus was made at {manifest['engine_commit']}")
+        print(f"the engine clone is at {commit}, the compile suite was made at {manifest['engine_commit']}")
         return 1
     root = os.path.join(work, "root")
     if "engine_root_in_archive" not in manifest:  # (the first archive, 2026-12-07, left it out)
@@ -450,9 +450,19 @@ def cmd_diff(args) -> int:
     return 0
 
 
+def move_old_work_dir() -> None:
+    """bench-results/corpus was this folder's name before; move it once to the new one."""
+    old = os.path.join(REPO, "bench-results", "corpus")
+    new = os.path.join(REPO, "bench-results", "compile-suite")
+    if os.path.isdir(old) and not os.path.exists(new):
+        os.rename(old, new)
+        print(f"moved {old} to {new}")
+
+
 def main() -> int:
+    move_old_work_dir()
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--work", default=os.path.join(REPO, "bench-results", "corpus"))
+    parser.add_argument("--work", default=os.path.join(REPO, "bench-results", "compile-suite"))
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("export").set_defaults(func=cmd_export)
     sp = sub.add_parser("jobs")
@@ -464,7 +474,7 @@ def main() -> int:
     sp.add_argument("--jobs", type=int, default=max(1, (os.cpu_count() or 4) // 2))
     sp.add_argument("--timeout", type=int, default=120)
     sp.add_argument("--only", action="append", default=[])
-    sp.add_argument("--windows-root", help="where an unpacked corpus keeps its drives (off Windows)")
+    sp.add_argument("--windows-root", help="where an unpacked compile suite keeps its drives (off Windows)")
     sp.add_argument("--verify-with", help="a clang to check each complete module with: one LLVM does not take is \"invalid\"")
     sp.set_defaults(func=cmd_run)
     sp = sub.add_parser("pack")

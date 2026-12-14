@@ -86,6 +86,10 @@ int compare_conv(const Conv& a, const Conv& b) {
         return 0;
     }
     if (a.rank == Rank::User || a.rank == Rank::Ellipsis) return 0;
+    // An identity conversion is a proper subsequence of a qualification conversion, which
+    // comes before what the references bind to ([over.ics.rank]/3.2.1): "FSlateBrush*" to
+    // "const OtherType&" with OtherType = FSlateBrush* before to "const FSlateBrush*&&".
+    if (a.rank == Rank::Exact && a.qualifies != b.qualifies) return a.qualifies ? 1 : -1;
     if (a.is_ref && b.is_ref) {
         // An rvalue reference bound to an rvalue beats an lvalue reference bound to it.
         if (a.rref != b.rref) return a.rref ? -1 : 1;

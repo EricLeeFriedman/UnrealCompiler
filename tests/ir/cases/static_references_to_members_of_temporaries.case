@@ -1,0 +1,11 @@
+// "static const T& r = Pr{8, T{8}}.y;": the whole Pr is a variable of the module that lives as
+// long as the reference and is destroyed when the program ends ([class.temporary]/6), not a
+// slot of the function that first ran, which a later call would find overwritten. So too at
+// namespace scope.
+struct T { int v; ~T(); };
+T::~T() {}
+struct Pr { int x; T y; };
+const T& get() { static const T& r = Pr{8, T{8}}.y; return r; }
+const T& gr = Pr{5, T{5}}.y;
+void clobber() { volatile int a[64]; for (int i = 0; i < 64; ++i) a[i] = 99; }
+int run() { get(); clobber(); return get().v + gr.v * 10; }

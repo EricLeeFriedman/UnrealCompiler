@@ -39,3 +39,5 @@ L0:
   ret i32 %t24
 }
 
+@.str.0 = private unnamed_addr constant [3 x i8] c"Hi\00", align 1
+

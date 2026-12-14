@@ -274,6 +274,7 @@ struct ConstString {
     Str bytes;
     u32 function;
     u32 function_inst;
+    u32 variable;  // or the address of this variable (an array's, in no template's instance), `element` bytes on
 };
 UC_ASSERT_PLAIN_DATA(ConstString);
 // The same, with pointers into string literals too: up to `cap` of them in `strings`, their

@@ -2067,6 +2067,12 @@ bool eval_write(Eval* e, const Node& n, Value* out, u32 depth) {
         Value combined = {};
         if (place->width == kWidthUnknown || !apply_binary(s, plain, *place, value, &combined)) return fail(e, Why::Call);
         value = combined;
+    } else if (function_address_value(s, value)) {
+        // A function's address, "Funcs[A][B] = &F<A, B>" of PCG's FBroadcastableTypes: as it is,
+        // with the type that says it is one (stored_as would take the place's).
+        *place = value;
+        *out = *place;
+        return true;
     }
     *place = stored_as(*place, value);
     *out = *place;
@@ -2806,7 +2812,7 @@ static bool fill_array(Eval* e, QualType array, const Node& in, u32 object, u32 
         if (pointer && p->nodes.data[value_node].kind == NodeKind::Nullptr) continue;  // (a null pointer: zero)
         Value v = {};
         if (!eval(e, value_node, &v, depth + 1)) return false;
-        bool ok = pointer && (v.object != 0 || v.bits == 0);
+        bool ok = pointer && (v.object != 0 || v.bits == 0 || function_address_value(s, v));
         Value converted = pointer ? v : convert_to(s, v, c.a, &ok);
         Value* slots = block_slots(e, object, &have);
         if (!ok || slots == nullptr || at + index >= have) return fail(e, Why::Call);

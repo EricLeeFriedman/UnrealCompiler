@@ -29,23 +29,22 @@ L1:
   br i1 %t5, label %L2, label %L3
 L2:
   %v35 = getelementptr inbounds i8, ptr @"static.35.0", i64 0
-  %t6 = call ptr @"??0Q@@QEAA@HPEBD@Z"(ptr %v35, i32 3, ptr @.str.0)
-  %t7 = call i32 @atexit(ptr @"static.end.0")
+  %t6 = call i32 @atexit(ptr @"static.end.0")
   call void @_Init_thread_footer(ptr @"static.35.0.guard")
   br label %L3
 L3:
-  %t8 = load i32, ptr @"static.35.0", align 4
-  %t9 = getelementptr inbounds i8, ptr @"static.35.0", i64 8
-  %t10 = load ptr, ptr %t9, align 8
-  %t11 = sext i32 1 to i64
-  %t12 = getelementptr inbounds i8, ptr %t10, i64 %t11
-  %t13 = load i8, ptr %t12, align 1
-  %t14 = sext i8 %t13 to i32
-  %t15 = add nsw i32 %t8, %t14
-  %t16 = getelementptr inbounds i8, ptr @"static.36.0", i64 4
-  %t17 = load i32, ptr %t16, align 4
-  %t18 = add nsw i32 %t15, %t17
-  ret i32 %t18
+  %t7 = load i32, ptr @"static.35.0", align 4
+  %t8 = getelementptr inbounds i8, ptr @"static.35.0", i64 8
+  %t9 = load ptr, ptr %t8, align 8
+  %t10 = sext i32 1 to i64
+  %t11 = getelementptr inbounds i8, ptr %t9, i64 %t10
+  %t12 = load i8, ptr %t11, align 1
+  %t13 = sext i8 %t12 to i32
+  %t14 = add nsw i32 %t7, %t13
+  %t15 = getelementptr inbounds i8, ptr @"static.36.0", i64 4
+  %t16 = load i32, ptr %t15, align 4
+  %t17 = add nsw i32 %t14, %t16
+  ret i32 %t17
 }
 
 define dso_local i32 @"?h@@YAHH@Z"(i32 %a0) {
@@ -168,27 +167,6 @@ L0:
   ret void
 }
 
-define linkonce_odr dso_local ptr @"??0Q@@QEAA@HPEBD@Z"(ptr %this, i32 %a0, ptr %a1) comdat {
-L0:
-  %this.addr = alloca ptr, align 8
-  %v23 = alloca i32, align 4
-  %v24 = alloca ptr, align 8
-  store ptr %this, ptr %this.addr, align 8
-  store i32 %a0, ptr %v23, align 4
-  store ptr %a1, ptr %v24, align 8
-  %t0 = load ptr, ptr %this.addr, align 8
-  %t1 = load ptr, ptr %this.addr, align 8
-  %t2 = load i32, ptr %v23, align 4
-  store i32 %t2, ptr %t1, align 4
-  %t3 = getelementptr inbounds i8, ptr %t1, i64 8
-  %t4 = load ptr, ptr %v24, align 8
-  store ptr %t4, ptr %t3, align 8
-  %t5 = load ptr, ptr %this.addr, align 8
-  ret ptr %t5
-}
-
-$"??0Q@@QEAA@HPEBD@Z" = comdat any
-
 define linkonce_odr dso_local ptr @"??0R@@QEAA@H@Z"(ptr %this, i32 %a0) comdat {
 L0:
   %this.addr = alloca ptr, align 8
@@ -284,7 +262,7 @@ declare nonnull ptr @llvm.threadlocal.address.p0(ptr nonnull)
 
 @"static.33.0" = internal global [8 x i8] c"\01\00\00\00\02\00\00\00", align 4
 
-@"static.35.0" = internal global [16 x i8] zeroinitializer, align 8
+@"static.35.0" = internal global <{ [8 x i8], ptr }> <{ [8 x i8] c"\03\00\00\00\00\00\00\00", ptr @.str.0 }>, align 8
 
 @"static.35.0.guard" = internal global i32 0, align 4
 

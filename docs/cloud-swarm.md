@@ -44,7 +44,7 @@ For the sampled compiles (`bench-results/corpus/jobs.json`):
 The list of opened files comes from running `clang-cl /showIncludes -E` once per job with the
 job's own flags. That's about 2,800 runs, a few minutes at 16 at a time.
 
-### Steps for the desktop-PC thread (which already has the corpus)
+### Steps for the Ryzen 9 5900X thread (which already has the corpus)
 
 1. Add `corpus.py pack`. It does what's listed above, writes
    `bench-results/corpus/pack/{files/,jobs/,manifest.json}`, and zips it to
@@ -121,11 +121,11 @@ a release asset's limit and quick to download into each container.
 5. **Small PRs, merged often.** A PR fixes one bucket and adds its cases. Before pushing, the
    thread merges `origin/main` and reruns ctest and the IR cases.
 6. **Measure on one machine.** Corpus numbers in PR descriptions come from whoever holds the
-   package. Until the cloud has it, the desktop PC reruns the corpus after each batch of merges and
+   package. Until the cloud has it, the 5900X desktop reruns the corpus after each batch of merges and
    posts the new ranking for the coordinator to hand out.
 
 ### How many threads
 
-Start with **3 cloud threads plus the desktop PC** once the package and the per-file IR cases
+Start with **3 cloud threads plus the 5900X desktop** once the package and the per-file IR cases
 exist, then go to 5 if fewer than one PR in five needs a manual merge. The limits are review
 attention on `ir_emit.cpp` and `sema_*.cpp`, and how fast the corpus can be re-ranked, not CI.

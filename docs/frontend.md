@@ -875,7 +875,7 @@ python tools\sema\compare_layouts.py --sema-dump build\tests\sema\Release\sema_d
 `sema_dump --trace <file>` writes, for each record that could not be laid out, the member or
 base that stopped it and why, which is how the tables below were worked down.
 
-Results on the desktop test machine, clang 20.1.8, 2026-12-03:
+Results on a Ryzen 9 5900X desktop (12 cores, 64 GB), clang 20.1.8, 2026-12-03:
 
 | Records clang laid out, in the 72 compiles | Not specializations | Template specializations |
 |---|---|---|

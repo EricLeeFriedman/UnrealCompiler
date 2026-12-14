@@ -1,0 +1,28 @@
+// A pointer to a data member of a base at another place in its derived class, "int MI::* p =
+// &MI::b1" with b1 in MI's second base: the offset grows by where that base is (and shrinks
+// back for a cast to the base's), null staying -1; in a constant table too (it was not
+// generated). And one that is null in static storage is -1, MSVC's null (it was 0).
+static int Log[64]; static int N;
+static void put(int x) { if (N < 64) Log[N++] = x; }
+static int digest() { int h = 0; for (int i = 0; i < N; ++i) h = h * 31 + Log[i]; return h ^ N; }
+struct A1 { int a1; int f(int x) { return x + a1; } };
+struct B1 { int b1; int b2; };
+struct MI : A1, B1 { int c1; };
+using MID = int MI::*;
+static MID G1 = &MI::b2;
+static const int MI::* G2 = nullptr;
+static int MI::* G5;
+static int MI::* G6 = 0;
+constexpr MID T[3] = { &MI::a1, &MI::b1, &MI::c1 };
+MID pick(int i) { int B1::* p = i ? &B1::b2 : nullptr; return p; }
+int run() {
+    MI mi;
+    mi.a1 = 3; mi.b1 = 7; mi.b2 = 9; mi.c1 = 11;
+    MID l = &MI::b1;
+    int B1::* back = static_cast<int B1::*>(l);
+    B1& b = mi;
+    put(mi.*l); put(mi.*G1); put(b.*back); put(G2 ? 1 : 0); put(G5 ? 1 : 0); put(G6 ? 1 : 0);
+    for (int i = 0; i < 3; ++i) put(mi.*T[i]);
+    put(pick(0) ? 1 : 0); put(mi.*pick(1));
+    return digest();
+}

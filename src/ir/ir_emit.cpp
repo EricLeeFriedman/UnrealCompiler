@@ -1677,8 +1677,25 @@ Val convert(Emit* e, Val v, QualType to, bool is_explicit) {
             bool down = false;
             QualType from_class = canonical(s, from.b) & ~kQualMask;
             QualType to_class = canonical(s, canonical_type(s, to).b) & ~kQualMask;
-            if (from_class != to_class && (!class_offset(s, to_class, from_class, &offset, &down) || down || offset != 0)) {
-                return fail(e, "a pointer to a data member of a base at another place");
+            if (from_class != to_class && !class_offset(s, to_class, from_class, &offset, &down)) {
+                // (Or of a derived class as one of a base, "static_cast<int B::*>(&D::m)": the
+                // offset shrinks by as much.)
+                if (!class_offset(s, from_class, to_class, &offset, &down) || down) return fail(e, "a pointer to a data member of a class that is not a base");
+                down = true;
+            }
+            if (from_class != to_class && offset != 0) {
+                if (offset > 0x7FFFFFFF) return fail(e, "a pointer to a data member of a base this far in");
+                i64 delta = down ? -static_cast<i64>(offset) : static_cast<i64>(offset);
+                Str value = v.text;
+                // (Null stays null, -1.)
+                ensure_block(e);
+                Str is_null = temp_name(e);
+                Str moved = temp_name(e);
+                made.text = temp_name(e);
+                putf(e->out, "  %.*s = icmp eq i32 %.*s, -1\n", S(is_null), S(value));
+                putf(e->out, "  %.*s = add i32 %.*s, %lld\n", S(moved), S(value), static_cast<long long>(delta));
+                putf(e->out, "  %.*s = select i1 %.*s, i32 -1, i32 %.*s\n", S(made.text), S(is_null), S(moved));
+                return made;
             }
         }
     }
@@ -7225,6 +7242,25 @@ Val closure_pointer(Emit* e, u32 node, QualType target) {
 // class derived from it: a temporary `to` is made from the argument, by the constructor or
 // conversion function semantic analysis chooses, and that is what is referred to. Its
 // address; empty if the argument is one the reference binds to as it is.
+// Whether a reference to a number or a pointer is bound not to object `v` itself but to a
+// temporary of the type referred to made from its value: an object of another type. ("const
+// TCHAR* const& Key" given a "TEXT("Attr")" array: a pointer to its characters, not its
+// characters read as a pointer. ImplMakeAnalyticsEventAttributeArray's AddElement.)
+static bool reference_takes_value(Sema* s, Val v, QualType referred) {
+    if (!v.is_lvalue || v.type == 0 || is_unresolved(s, v.type) || is_unresolved(s, referred)) return false;
+    QualType from = canonical(s, v.type) & ~kQualMask;
+    QualType to = canonical(s, referred) & ~kQualMask;
+    if (from == to) return false;
+    TypeKind from_kind = canonical_type(s, from).kind;
+    TypeKind to_kind = canonical_type(s, to).kind;
+    if (from_kind == TypeKind::Record || to_kind == TypeKind::Record || from_kind == TypeKind::Closure || to_kind == TypeKind::Closure || to_kind == TypeKind::Array ||
+        to_kind == TypeKind::Function) {
+        return false;
+    }
+    Scalar held = scalar_of(s, to);
+    return held.kind != kNone && held.kind != kVoid;
+}
+
 Str converted_for_reference(Emit* e, u32 arg, QualType to) {
     Sema* s = e->s;
     if (canonical_type(s, to).kind != TypeKind::Record) return Str{};
@@ -7648,6 +7684,7 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
                 if (e->why != nullptr) return Val{};
                 if (given_here != nullptr) referred = given_converted(e, referred, canonical_type(s, param).a);
                 if (e->why != nullptr) return Val{};
+                if (reference_takes_value(s, referred, canonical_type(s, param).a)) referred = load(e, referred);
                 if (!referred.is_lvalue) {
                     // A reference to a value that is not an object yet: the value is put in a
                     // temporary, as the referred type, and that is what is referred to.
@@ -9832,12 +9869,15 @@ Val new_expr(Emit* e, u32 node) {
         if (where == 0) return fail(e, "new with these placement arguments");
         Expr where_typed = body_expr(&e->typer, where);
         TypeKind where_kind = where_typed.type != 0 ? canonical_type(s, where_typed.type).kind : TypeKind::None;
-        bool given_memory = p->nodes.data[where].next == 0 && (where_kind == TypeKind::Pointer || where_kind == TypeKind::Array);
+        // (Not when the class has an operator new that takes the pointer: that one is called,
+        // "static void* operator new(size_t, void* Mem)" of every FField class.)
+        u32 allocator = 0;
+        u32 allocator_inst = 0;
+        bool by_allocator = body_callee(&e->typer, node, &allocator, &allocator_inst);
+        bool given_memory = !by_allocator && p->nodes.data[where].next == 0 && (where_kind == TypeKind::Pointer || where_kind == TypeKind::Array);
         if (bound != 0) {
             // An array, "new (FMemStack::Get()) T[n]", of elements nothing makes or ends: an
             // operator new[] of the program's, given the bytes and what is written.
-            u32 allocator = 0;
-            u32 allocator_inst = 0;
             // (Objects of a class whose default constructor does something are each made by it,
             // "new (MemStack) FVector3f[n]"; one with a destructor would keep a count in front.)
             bool made_each = !has_init && is_class && !needs_destruction(s, made, 0) && !default_does_nothing(e, made, 0);
@@ -9857,7 +9897,7 @@ Val new_expr(Emit* e, u32 node) {
                 }
                 return v;
             }
-            if (!body_callee(&e->typer, node, &allocator, &allocator_inst)) return fail(e, "new with these placement arguments");
+            if (!by_allocator) return fail(e, "new with these placement arguments");
             u32 given[kMaxCallArgs] = {};
             u32 given_count = 0;
             for (u32 arg = where; arg != 0; arg = p->nodes.data[arg].next) {
@@ -9878,13 +9918,11 @@ Val new_expr(Emit* e, u32 node) {
             if (made_each) construct_each(e, made, 0, v.text, elements, size);
             return v;
         }
-        u32 allocator = 0;
-        u32 allocator_inst = 0;
         if (given_memory) {
             Val given = rvalue(e, where);
             if (e->why != nullptr) return Val{};
             v.text = given.text;
-        } else if (body_callee(&e->typer, node, &allocator, &allocator_inst)) {
+        } else if (by_allocator) {
             // An operator new of the program's, given the size and what is written: the
             // memory is what it returns.
             u32 given[kMaxCallArgs] = {};
@@ -14690,6 +14728,7 @@ void declare_local(Emit* e, u32 decl, bool made_now = false) {
         Val object = with_address(e, expr(e, init));
         e->place_of = outer_place;
         if (e->why != nullptr) return;
+        if (reference_takes_value(s, object, referred)) object = load(e, object);
         bool number_held = false;
         if (!object.is_lvalue && object.scalar.kind != kNone && object.scalar.kind != kVoid && object.scalar.kind != kVector) {
             // A number or a pointer, "auto&& v = Invoke(Projection, x);": a temporary of the
@@ -17562,8 +17601,18 @@ i32 lambda_info(Emit* e, u32 lambda) {
     if (e->why != nullptr) return -1;
     info.capture_count = m->captures.count - info.first_capture;
     info.align = 1;
+    // (The alignment the closure's captures require whatever "#pragma pack" says: an object of
+    // a class with "alignas(16)" in it. A class with the closure as a member places it so, as
+    // Slate's TBaseFunctorDelegateInstance does a lambda that captures an FToolBarStyle.)
+    u32 required = 1;
     for (u32 i = 0; i < info.capture_count; ++i) {
         Capture* c = &m->captures.data[info.first_capture + i];
+        if (!c->by_ref) {
+            u32 by_type = sema_required_align(s, c->type);
+            if (by_type != ~0u && by_type > required) required = by_type;
+            const RecordLayout* inner = canonical_type(s, c->type).kind == TypeKind::Record ? plain_layout(s, c->type) : nullptr;
+            if (inner != nullptr && inner->required_align > required) required = inner->required_align;
+        }
         u32 size = 8;
         u32 align = 8;
         if (!c->by_ref) {
@@ -17621,7 +17670,8 @@ i32 lambda_info(Emit* e, u32 lambda) {
     info.size = (info.size + info.align - 1) / info.align * info.align;
     if (info.size == 0) info.size = 1;
     // (Known to semantic analysis now: a class with a member of the closure's type is laid out.)
-    s->closure_sizes.put(closure_key(lambda, info.inst, info.bind), u64{info.size} | (u64{info.align} << 32) | (info.has_objects ? kClosureHasObjects : 0));
+    s->closure_sizes.put(closure_key(lambda, info.inst, info.bind),
+                         u64{info.size} | (u64{info.align} << 32) | (u64{required} << kClosureRequiredShift) | (info.has_objects ? kClosureHasObjects : 0));
     for (u32 i = 0; i < info.capture_count; ++i) {
         if (m->captures.data[info.first_capture + i].element == 0) continue;
         info.pack_param = e->pack_param;
@@ -17687,7 +17737,7 @@ bool closure_size(Emit* e, QualType type, u32* size, u32* align) {
         // lambda was generated found, if it was, and if it holds no objects.)
         if (const u64* known = e->s->closure_sizes.find(closure_key(c.a, c.d, c.b)); known != nullptr && (*known & kClosureHasObjects) == 0) {
             *size = static_cast<u32>(*known);
-            *align = static_cast<u32>((*known & ~kClosureHasObjects) >> 32);
+            *align = static_cast<u32>((*known >> 32) & kClosureAlignMask);
             return true;
         }
     }
@@ -19151,7 +19201,10 @@ bool emit_function(Module* m, u32 fn, u32 inst, Str name, const char** why) {
             begin_block(e, e->epilogue);
             Str self = this_pointer(e);
             const RecordLayout layout = *plain_layout(s, e->this_class);
-            for (u32 i = layout.field_count; i-- > 0 && e->why == nullptr;) {
+            // (A union's members are not: which of them is there, if any, is its own business,
+            // UE's "union TNoDestroy { ...; constexpr ~TNoDestroy() {} T Value; }".)
+            u32 fields = (layout.flags & kLayoutUnion) ? 0 : layout.field_count;
+            for (u32 i = fields; i-- > 0 && e->why == nullptr;) {
                 u32 field = s->field_decls.data[layout.first_field + i];
                 if (p->decls.data[field].kind != DeclKind::Field) continue;
                 QualType field_type = decl_type(s, field, layout.inst);
@@ -19647,6 +19700,27 @@ static void emit_variable_here(Module* m, u32 var) {
             return;
         }
     }
+    const Type held_type = canonical_type(s, type);
+    if (held_type.kind == TypeKind::MemberPointer && canonical_type(s, held_type.a).kind != TypeKind::Function && sc.kind == kInt) {
+        // A pointer to a data member: null (no initializer, "nullptr" or 0) is -1, MSVC's;
+        // "&C::m" is m's offset, which the evaluator does not give.
+        u32 given = d.init;
+        if (given != 0 && (p->nodes.data[given].kind == NodeKind::ParenInit || p->nodes.data[given].kind == NodeKind::InitList)) {
+            given = p->nodes.data[given].first == p->nodes.data[given].last ? p->nodes.data[given].first : u32{0xFFFFFFFFu};
+        }
+        TArg member = {};
+        if (given == 0 || (given != 0xFFFFFFFFu && p->nodes.data[given].kind == NodeKind::Nullptr)) {
+            bits = 0xFFFFFFFFu;
+        } else if (given != 0xFFFFFFFFu && function_address_to(s, given, Env{0, var}, 0, &member, 0) && member.reserved == kArgMember &&
+                   (canonical(s, member.type) & ~kQualMask) == (canonical(s, type) & ~kQualMask)) {
+            bits = member.value;
+        } else if (given == 0xFFFFFFFFu || !(bits == 0 && p->nodes.data[given].kind == NodeKind::Number)) {
+            emit_global_made(m, var, type);
+            return;
+        } else {
+            bits = 0xFFFFFFFFu;  // (the null pointer constant 0)
+        }
+    }
     bool comdat = false;
     const char* linkage = linkage_of(s, var, 0, false, &comdat);
     if (comdat) putf(m->out, "$\"%.*s\" = comdat any\n\n", S(name));
@@ -19957,16 +20031,39 @@ static bool image_scalar(Emit* e, ConstImage* image, QualType type, u32 node, u6
         TArg given = {};
         if (p->nodes.data[inner].kind == NodeKind::Nullptr) {
             v = 0xFFFFFFFFu;
-        } else if (function_address_to(s, inner, e->typer.env, 0, &given, 0) && given.reserved == kArgMember && given.type != 0 &&
-                   canonical_type(s, given.type).kind == TypeKind::MemberPointer && canonical_type(s, given.type).b == tc.b &&
-                   (canonical(s, canonical_type(s, given.type).a) & ~kQualMask) == (canonical(s, tc.a) & ~kQualMask) &&
-                   (qt_quals(canonical(s, canonical_type(s, given.type).a)) & ~qt_quals(canonical(s, tc.a))) == 0) {
-            // (Or to a const member, "const int C::* p = &C::m": the same offset.)
-            v = given.value;
+        } else if (function_address_to(s, inner, e->typer.env, 0, &given, 0) && given.reserved == kArgMember &&
+                   canonical_type(s, given.type).kind == TypeKind::MemberPointer &&
+                   (canonical(s, canonical_type(s, given.type).a) & ~kQualMask) == (canonical(s, tc.a) & ~kQualMask)) {
+            // (Of a member of a base, "&MI::b" with b in MI's second base: the offset grows by
+            // where that base is.)
+            QualType from_class = canonical(s, canonical_type(s, given.type).b) & ~kQualMask;
+            QualType to_class = canonical(s, tc.b) & ~kQualMask;
+            u64 base_offset = 0;
+            bool down = false;
+            if (from_class != to_class && (!class_offset(s, to_class, from_class, &base_offset, &down) || down)) return false;
+            v = given.value + (from_class != to_class ? base_offset : 0);
         } else {
             return false;
         }
         for (u32 i = 0; i < 4; ++i) image->bytes[offset + i] = static_cast<u8>(v >> (8 * i));
+        return true;
+    }
+    if (tc.kind == TypeKind::MemberPointer && sc.kind == kPointer) {
+        // A pointer to a member function of a class whose pointers are the function alone:
+        // null, or "&C::f", the function's address (or the thunk that calls a virtual one's).
+        u32 inner = node;
+        for (u32 steps = 0; steps < 8 && inner != 0 && p->nodes.data[inner].kind == NodeKind::Paren; ++steps) inner = p->nodes.data[inner].first;
+        if (p->nodes.data[inner].kind == NodeKind::Nullptr) return true;
+        TArg given = {};
+        if (!function_address_to(s, inner, e->typer.env, canonical(s, tc.a) & ~kQualMask, &given, 0) || given.reserved != kArgFunction ||
+            (canonical(s, given.type) & ~kQualMask) != (canonical(s, type) & ~kQualMask)) {
+            return false;
+        }
+        u64 before = arena_pos(e->out);
+        Val v = member_function_value(e, static_cast<u32>(given.value), static_cast<u32>(given.value >> 32), type);
+        if (e->why != nullptr || v.text.len == 0 || v.text.data[0] != '@' || v.scalar.kind != kPointer || arena_pos(e->out) != before) return false;
+        image->address_at.push(offset);
+        image->address_of.push(v.text);
         return true;
     }
     if (p->nodes.data[node].kind == NodeKind::Nullptr) return true;

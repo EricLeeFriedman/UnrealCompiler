@@ -5,13 +5,7 @@ target triple = "x86_64-pc-windows-msvc"
 
 @"?mp2@@3PERM@N@@HER12@" = dso_local global [4 x i8] c"\00\00\00\00", align 4
 
-define internal void @"global.init.0"() {
-L0:
-  store ptr @"?f@M@N@@QEAAHXZ", ptr @"?mf@@3P8M@N@@EAAHXZEQ12@", align 8
-  ret void
-}
-
-@"?mf@@3P8M@N@@EAAHXZEQ12@" = dso_local global [8 x i8] zeroinitializer, align 8
+@"?mf@@3P8M@N@@EAAHXZEQ12@" = dso_local global <{ ptr }> <{ ptr @"?f@M@N@@QEAAHXZ" }>, align 8
 
 @"?sm@K@@2PEQM@N@@HEQ23@" = dso_local global [4 x i8] c"\00\00\00\00", align 4
 
@@ -59,14 +53,6 @@ L0:
 }
 
 $"?f@M@N@@QEAAHXZ" = comdat any
-
-define internal void @"global.init.ordered"() {
-L0:
-  call void @"global.init.0"()
-  ret void
-}
-
-@llvm.global_ctors = appending global [1 x { i32, ptr, ptr }] [{ i32, ptr, ptr } { i32 65535, ptr @"global.init.ordered", ptr null }]
 
 declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)
 

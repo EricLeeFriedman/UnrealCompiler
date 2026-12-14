@@ -44,6 +44,7 @@ struct Conv {
     bool rref;       // an rvalue reference
     u8 ref_quals;    // the qualifiers of the type the reference is to
     bool qualifies;  // a qualification conversion ("T*" to "const T*")
+    bool function;   // binds a reference to a function lvalue
     u8 depth;        // derived-to-base: how many classes up, 0 if none
     bool to_bool;    // a pointer to bool
     bool to_void;    // a pointer to "void*"
@@ -86,9 +87,15 @@ int compare_conv(const Conv& a, const Conv& b) {
         return 0;
     }
     if (a.rank == Rank::User || a.rank == Rank::Ellipsis) return 0;
+    // An identity conversion is a proper subsequence of a qualification conversion, which
+    // comes before what the references bind to ([over.ics.rank]/3.2.1): "FSlateBrush*" to
+    // "const OtherType&" with OtherType = FSlateBrush* before to "const FSlateBrush*&&".
+    if (a.rank == Rank::Exact && a.qualifies != b.qualifies) return a.qualifies ? 1 : -1;
     if (a.is_ref && b.is_ref) {
-        // An rvalue reference bound to an rvalue beats an lvalue reference bound to it.
-        if (a.rref != b.rref) return a.rref ? -1 : 1;
+        // An rvalue reference bound to an rvalue beats an lvalue reference bound to it; an
+        // lvalue reference bound to a function beats an rvalue reference bound to it
+        // ([over.ics.rank]/3.2.4: Forward<F&>'s "T& Forward(T&)" for a function F).
+        if (a.rref != b.rref) return a.rref != (a.function && b.function) ? -1 : 1;
         if (a.depth == b.depth && a.ref_quals != b.ref_quals) {
             if ((a.ref_quals | b.ref_quals) == b.ref_quals) return -1;  // the less qualified
             if ((a.ref_quals | b.ref_quals) == a.ref_quals) return 1;
@@ -863,6 +870,7 @@ Conv convert(Sema* s, const Expr& arg, QualType to, bool user_ok, bool contextua
     bound.is_ref = true;
     bound.ref_quals = static_cast<u8>(tq);
     bound.depth = static_cast<u8>(distance > 0 ? min_of(distance, 255) : 0);
+    bound.function = is_function;
     if (tc.kind == TypeKind::LValueRef) {
         bool const_ref = (tq & kQualConst) != 0 && (tq & kQualVolatile) == 0;
         if (distance >= 0 && qualified_enough && (lvalue || is_function) && (arg.bit_width == 0 || const_ref)) {
@@ -897,7 +905,7 @@ Conv convert(Sema* s, const Expr& arg, QualType to, bool user_ok, bool contextua
     if (distance >= 0) {
         if (lvalue && !is_function) return conv_of(Rank::None);
         if (!qualified_enough) return conv_of(Rank::None);
-        bound.perfect = distance == 0;
+        bound.perfect = distance == 0 && !is_function;  // (an lvalue reference takes a function first)
         return bound;
     }
     if (tt.kind == TypeKind::Record && ft.kind == TypeKind::Record && user_ok && depth <= 4) {
@@ -1477,12 +1485,14 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
         c.to_bool = (bits >> 28 & 1) != 0;
         c.to_void = (bits >> 29 & 1) != 0;
         c.user_at_best = (bits >> 30 & 1) != 0;
+        c.function = (bits >> 31 & 1) != 0;
         return c;
     }
     Conv c = convert(s, arg, to, true, false, 0);
     if (c.user_fn != 0) return c;  // (what tells it from another is more than is kept)
     u64 bits = static_cast<u64>(c.rank) | (u64{c.ref_quals} << 8) | (u64{c.depth} << 16) | (u64{c.perfect} << 24) | (u64{c.is_ref} << 25) |
-               (u64{c.rref} << 26) | (u64{c.qualifies} << 27) | (u64{c.to_bool} << 28) | (u64{c.to_void} << 29) | (u64{c.user_at_best} << 30);
+               (u64{c.rref} << 26) | (u64{c.qualifies} << 27) | (u64{c.to_bool} << 28) | (u64{c.to_void} << 29) | (u64{c.user_at_best} << 30) |
+               (u64{c.function} << 31);
     s->conversions[arg.category].put(key, bits);
     return c;
 }

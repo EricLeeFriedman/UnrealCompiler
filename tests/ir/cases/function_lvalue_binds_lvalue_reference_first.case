@@ -1,0 +1,13 @@
+int f() { return 3; }
+int pick(int (&)()) { return 1; }
+int pick(int (&&)()) { return 2; }
+template <class T> struct RR { typedef T type; };
+template <class T> struct RR<T&> { typedef T type; };
+template <class T> T&& fwd(typename RR<T>::type& x) { return static_cast<T&&>(x); }
+template <class T> T&& fwd(typename RR<T>::type&& x) { return static_cast<T&&>(x); }
+int which = 0;
+int g(int (&)()) { return 10; }
+int run() {
+  int (&r)() = fwd<int (&)()>(f);
+  return pick(f) * 100 + r() + g(r);
+}

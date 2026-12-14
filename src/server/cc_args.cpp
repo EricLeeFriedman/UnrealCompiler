@@ -174,10 +174,10 @@ bool cc_expand(Arena* arena, Slice<Str> args, Slice<Str>* out, Str* unreadable) 
 static bool dropped(Slice<Str> args, u64* i) {
     Str a = args[*i];
     if (is(a, "/c") || is(a, "-c") || is(a, "/Brepro") || is(a, "/nologo")) return true;
-    static const char* const kPrefixes[] = {"/Fo", "-Fo", "/Fp", "-Fp", "/Yu", "-Yu", "/Yc", "-Yc", "/Fd", "-Fd", "/clang:-MF", "/clang:-MT"};
+    static const char* const kPrefixes[] = {"/Fo", "-Fo", "/Fp", "-Fp", "/Yu", "-Yu", "/Yc", "-Yc", "/Yl", "-Yl", "/Fd", "-Fd", "/clang:-MF", "/clang:-MT"};
     for (const char* p : kPrefixes)
         if (starts_with(a, p)) return true;
-    if (is(a, "/clang:-MD") || is(a, "/clang:-MMD")) return true;
+    if (is(a, "/clang:-MD") || is(a, "/clang:-MMD") || is(a, "/clang:-fpch-debuginfo")) return true;
     if (is(a, "-Xclang") && *i + 1 < args.count) {
         Str next = args[*i + 1];
         if (is(next, "-fno-pch-timestamp") || is(next, "-fvalidate-ast-input-files-content") || is(next, "-gcodeview-ghash")) {
@@ -206,11 +206,13 @@ CcCompile cc_read(Arena* arena, Slice<Str> args) {
     CcCompile cc = {};
     bool compile_only = false;
     bool creates_pch = false;
+    Str pch = {};
     const char* other = nullptr;  // something besides compiling to an object
     for (Str a : args) {
         if (is(a, "/c") || is(a, "-c")) compile_only = true;
         else if (starts_with(a, "/Fo") || starts_with(a, "-Fo")) cc.object = after(a, 3);
         else if (starts_with(a, "/Yc") || starts_with(a, "-Yc")) creates_pch = true;
+        else if (starts_with(a, "/Fp") || starts_with(a, "-Fp")) pch = after(a, 3);
         else if (starts_with(a, "/clang:-MF")) cc.depfile = after(a, strlen("/clang:-MF"));
         else if (is(a, "/E") || is(a, "-E") || is(a, "/EP") || is(a, "-EP") || is(a, "/P") || is(a, "-P") || is(a, "/Zs") ||
                  is(a, "-fsyntax-only"))
@@ -310,11 +312,65 @@ CcCompile cc_read(Arena* arena, Slice<Str> args) {
 
     if (sources != 1) cc.not_ours = "does not name one source file";
     else if (!ends_with_nocase(cc.source, ".cpp")) cc.not_ours = "is not a .cpp file";
-    else if (creates_pch) cc.not_ours = "creates a precompiled header";
+    else if (creates_pch && pch.len == 0) cc.not_ours = "creates a precompiled header that /Fp does not name";
     else if (!compile_only) cc.not_ours = "does not stop at an object (/c)";
     else if (!ends_with_nocase(cc.object, ".obj")) cc.not_ours = "writes no /Fo<file>.obj";
     else if (other) cc.not_ours = other;
+    if (creates_pch) cc.pch = pch;
     return cc;
+}
+
+static Str with_pch_suffix(Arena* arena, Str path) { return join(arena, path, ".pch"); }
+
+bool cc_pch_is_ours(Arena* arena, Str path) {
+    Temp temp = temp_begin(arena);
+    Bytes bytes = {};
+    // (A clang PCH is larger than os_read_file reads, and does not start with the magic line.)
+    u64 n = sizeof(kCcPchMagic) - 1;
+    bool ours = os_read_file(arena, os_from_utf8(arena, {reinterpret_cast<const u8*>(path.data), path.len}), &bytes) && bytes.size >= n &&
+                memcmp(bytes.data, kCcPchMagic, n) == 0;
+    temp_end(temp);
+    return ours;
+}
+
+// The value of a forced include at args[*i] (/FI<x>, -FI<x>, or /FI <x>), stepping past a
+// separate value; false if it is not one.
+static bool forced_include(Slice<Str> args, u64* i, Str* value) {
+    Str a = args[*i];
+    if (!starts_with(a, "/FI") && !starts_with(a, "-FI")) return false;
+    *value = after(a, 3);
+    if (value->len == 0 && *i + 1 < args.count) *value = args[++*i];
+    *value = trim(*value);
+    return true;
+}
+
+bool cc_without_our_pchs(Arena* arena, Slice<Str> args, Slice<Str>* out) {
+    bool any = false;
+    bool creates_pch = false;
+    for (u64 i = 0; i < args.count; ++i) {
+        Str value = {};
+        if (starts_with(args[i], "/Yc") || starts_with(args[i], "-Yc")) creates_pch = true;
+        else if (forced_include(args, &i, &value) && !any) any = cc_pch_is_ours(arena, with_pch_suffix(arena, value));
+    }
+    if (!any) return false;
+    Array<Str> list = {};
+    list.init(arena, static_cast<u32>(args.count) + 16);
+    for (u64 i = 0; i < args.count; ++i) {
+        Str a = args[i];
+        Str value = {};
+        if (forced_include(args, &i, &value)) {
+            list.push(str_lit("-Xclang"));
+            list.push(str_lit("-include"));
+            list.push(str_lit("-Xclang"));
+            list.push(value);
+        } else if (!creates_pch && (starts_with(a, "/Yu") || starts_with(a, "-Yu") || starts_with(a, "/Fp") || starts_with(a, "-Fp"))) {
+            continue;
+        } else {
+            list.push(a);
+        }
+    }
+    *out = to_slice(list);
+    return true;
 }
 
 }  // namespace uc::ucc

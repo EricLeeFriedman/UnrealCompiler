@@ -36,5 +36,5 @@
 <path d="M520,376L380,498" fill="none" stroke="#8b949e" stroke-width="1.5" marker-end="url(#a)"/>
 <path d="M340,536V560" fill="none" stroke="#8b949e" stroke-width="1.5" marker-end="url(#a)"/>
 <text x="150" y="304" font-size="12" fill="#8b949e">C++ files</text>
-<text x="560" y="304" font-size="12" fill="#8b949e">C files, PCH, fallback</text>
+<text x="560" y="304" font-size="12" fill="#8b949e">C files, fallback</text>
 </g></svg>

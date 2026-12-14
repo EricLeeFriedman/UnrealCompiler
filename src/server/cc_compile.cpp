@@ -100,17 +100,20 @@ static bool predefines(Arena* arena, const CcSettings& settings, Str cwd, Slice<
     OsStr tmp = cache_file(arena, settings.cache_dir, key, suffix);
 
     Array<Str> args = {};
-    args.init(arena, static_cast<u32>(rest.count) + 4);
+    args.init(arena, static_cast<u32>(rest.count) + 5);
     args.push(utf8_of(arena, empty));
     for (Str a : rest) args.push(a);
-    args.push(str_lit("-E"));
+    // To a file (/P /Fi), not to standard output: under UBA a child's redirected standard output
+    // can end up in the build's own output instead of the file.
+    args.push(str_lit("/P"));
+    args.push(concat(arena, str_lit("/Fi"), utf8_of(arena, tmp)));
     args.push(str_lit("-Xclang"));
     args.push(str_lit("-dM"));
     if (!os_write_file(rsp, bytes_of(cc_join(arena, {args.data, args.count})))) return false;
     Str at_rsp = concat(arena, str_lit("@"), utf8_of(arena, rsp));
     RunOptions run = {};
-    run.stdout_path = tmp;
-    run.stderr_path = os_null_device(arena);
+    run.stdout_path = os_null_device(arena);
+    run.stderr_path = run.stdout_path;
     RunResult r = os_run(arena, settings.real_compiler, os_args_from_list(arena, {&at_rsp, 1}), run);
     os_delete_file(rsp);
     if (!r.spawned || r.exit_code != 0 || !os_read_file(arena, tmp, &text)) {
@@ -309,6 +312,17 @@ i32 cc_compile(Arena* arena, const CcSettings& settings, Slice<Str> raw) {
     Str ll = concat(arena, cc.object, str_lit(".ucc.ll"));
     OsStr ll_path = os_of(arena, ll);
     if (!os_write_file(ll_path, bytes_of(module))) return kCcWriteFailed;
+    Str depfile_text = cc.depfile.len ? dependency_rule(arena, cc.object, &session->tree) : Str{};
+    // The LLVM step is another process, as large as this one again on a big file: give back what
+    // the frontend holds first, so the two never need their memory at the same time. (A UBA agent
+    // takes back the newest compile when the machine's committed memory passes 90%.)
+    sema_destroy(sema);
+    parser_destroy(parser);
+    pp_destroy(pp);
+    pp_session_destroy(session);
+    arena_destroy(scratch);
+    arena_destroy(out_arena);
+    arena_destroy(keyword_arena);
     Array<Str> backend = {};
     backend.init(arena, 16);
     // One LLVM binary serves as clang-cl and clang: named clang-cl, it takes the gcc driver's
@@ -335,7 +349,7 @@ i32 cc_compile(Arena* arena, const CcSettings& settings, Slice<Str> raw) {
     if (!llvm.spawned || llvm.exit_code != 0 || !os_file_exists(os_of(arena, cc.object))) return kCcLlvmFailed;
     u64 done = os_now_ns();
 
-    if (cc.depfile.len && !os_write_file(os_of(arena, cc.depfile), bytes_of(dependency_rule(arena, cc.object, &session->tree)))) return kCcWriteFailed;
+    if (cc.depfile.len && !os_write_file(os_of(arena, cc.depfile), bytes_of(depfile_text))) return kCcWriteFailed;
     // The .pch last: it says the object describes the header's classes (cc_args.h).
     if (creates_pch) {
         Str text = concat(arena, concat(arena, str_from_cstr(kCcPchMagic), cc.source), str_lit("\n"));

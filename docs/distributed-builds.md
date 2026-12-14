@@ -116,6 +116,7 @@ does from C++. No UBA code is compiled into `ucc-build` (`src/exec/uba.h`).
     `Engine\Build\BatchFiles\Build.bat UbaCoordinatorHorde Win64 Development`.
   - `--uba-agents host[:port],...` connects to machines running `UbaAgent.exe -listen`, without
     Horde.
+- **Which ran where.** An action an agent ran ends its `[n/total]` line with ` (remote)`.
 - **At the end** `ucc-build` prints UBA's own summary (not with `--quiet`) and a line with the
   agents asked for, the actions they ran and those that came back.
 

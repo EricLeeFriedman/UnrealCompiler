@@ -440,6 +440,7 @@ bool default_arg(Sema* s, const TemplateInfo* ti, u32 parent, u32 index, const T
             raw.kind = ArgKind::Value;
             raw.type = v.type;
             raw.value = v.width == 64 || v.is_unsigned ? v.bits : static_cast<u64>(value_signed(v));
+            if (is_function_address(s, v)) raw.reserved = kArgFunction;  // (a function's address)
             return convert_arg(s, ti->key, parent, param, bound, count, raw, out, why);
         }
         if (sx == nullptr || sx->spec_first == 0) continue;
@@ -2365,6 +2366,7 @@ int deduce_defaults(Sema* s, Deduction* d, u32 tmpl, u32 parent) {
             value.kind = ArgKind::Value;
             value.type = canonical(s, value_type);
             value.value = v.width == 64 || v.is_unsigned ? v.bits : static_cast<u64>(value_signed(v));
+            if (is_function_address(s, v)) value.reserved = kArgFunction;  // (a function's address)
             d->slots[i] = value;
         } else if (pd.kind == DeclKind::TemplateTemplateParam) {
             // "template <typename> class RowT = SObjectTableRow": the template named.
@@ -3683,6 +3685,7 @@ bool read_one_arg(Sema* s, u32 first, u32 end, Env env, TArg* out, Why* why) {
             out->kind = ArgKind::Value;
             out->type = v.type;
             out->value = v.width == 64 || v.is_unsigned ? v.bits : static_cast<u64>(value_signed(v));
+            if (is_function_address(s, v)) out->reserved = kArgFunction;  // (a function's address)
             if (v.type == 0) out->reserved2 = static_cast<u16>((v.width == 64 ? 3 : 1) + (v.is_unsigned ? 1 : 0));
             return true;
         }
@@ -3702,6 +3705,7 @@ bool read_one_arg(Sema* s, u32 first, u32 end, Env env, TArg* out, Why* why) {
             out->kind = ArgKind::Value;
             out->type = v.type;
             out->value = v.width == 64 || v.is_unsigned ? v.bits : static_cast<u64>(value_signed(v));
+            if (is_function_address(s, v)) out->reserved = kArgFunction;  // (a function's address)
             if (v.type == 0) out->reserved2 = static_cast<u16>((v.width == 64 ? 3 : 1) + (v.is_unsigned ? 1 : 0));
             return true;
         }

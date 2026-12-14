@@ -1,0 +1,23 @@
+// A class whose anonymous union holds an anonymous struct first and an array with a default
+// member initializer second, "union { struct { int A, B; }; int AB[2] = { -1, -1 }; };"
+// (GeometryCore's FIndex2i, FIndex3i, FVector2i), is a constant when a constexpr constructor
+// gives the struct's members values, "FIndex2i(int ValA, int ValB) : A(ValA), B(ValB)": the
+// array's initializer is not used then. As clang has it: "constexpr static FIndex2i
+// InvalidEdge{InvalidID, InvalidID};" and "const FVector2i GridOffsets4[] = {...}" are not made
+// when the program starts, where an earlier initializer that reads them would see zero
+// ("early" below).
+struct Index2 {
+  union {
+    struct { int A, B; };
+    int AB[2] = { -1, -1 };
+  };
+  constexpr Index2() = default;
+  constexpr Index2(int a, int b) : A(a), B(b) {}
+};
+struct Mesh { constexpr static Index2 InvalidEdge{-7, -8}; };
+constexpr Index2 Mesh::InvalidEdge;
+extern const Index2 offsets[4];
+int read_early() { return Mesh::InvalidEdge.A * 1000 + offsets[3].B * 10 + offsets[1].A; }
+int early = read_early();
+const Index2 offsets[4] = { Index2(-1, 0), Index2(1, 0), Index2(0, -1), Index2(0, 1) };
+int run() { return early + (&Mesh::InvalidEdge != nullptr); }

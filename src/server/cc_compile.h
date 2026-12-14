@@ -45,6 +45,8 @@ struct CcSettings {
     OsStr clang;          // clang, for the LLVM step
     OsStr cache_dir;
     bool debug_info;      // modules with CodeView debug info (full_build.py --debug-info)
+    bool pch_types;       // with debug_info: precompiled headers describe their types in their
+                          //   objects (pch_debug_info), so a module that uses one declares them
     bool keep_ir;         // leave <object>.ucc.ll (UCC_KEEP_IR)
     bool verbose;         // a line of timings on stderr
 };

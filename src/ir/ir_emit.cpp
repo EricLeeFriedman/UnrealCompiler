@@ -214,6 +214,7 @@ struct Module {
                                    //   expression or statement last come to, for the comment
     u32 prefix_decls;              // the precompiled prefix's declarations, whose exported
     bool pch_object;               //   functions are its object's, which this is (IrOptions)
+    u32 prefix_types;              // the declarations whose classes another object describes (IrOptions)
     Array<Str> debug_files;        // the files the functions with debug information are in
     Array<DebugFn> debug_fns;      // those functions, by the ";dbgfn <index>" line before each one's definition
     Array<DebugVar> debug_vars;    // their parameters and local variables, by a line "  ;var <index>" after each one's slot
@@ -14000,12 +14001,20 @@ static const char* debug_tag(Sema* s, u32 decl) {
 
 // A record: in full where it is laid out, else declared.
 // Whether class `decl` (no instance's) is defined in the precompiled prefix, whose object
-// describes it for the debugger (IrOptions::prefix_decls): a module made from that prefix does
-// not.
+// describes it for the debugger (IrOptions::prefix_decls, prefix_types): a module made from that
+// prefix does not.
 static bool in_prefix_object(Module* m, u32 decl) {
-    if (m->pch_object || m->prefix_decls == 0) return false;
+    if (m->pch_object || m->prefix_types == 0) return false;
     u32 def = tag_definition(m->s, decl);
-    return def != 0 && def < m->prefix_decls;
+    if (def == 0 || def >= m->prefix_types) return false;
+    // (Not one in an unnamed namespace: its unique name carries a hash of the main file's name,
+    // which the prefix's object, compiled from another main file, does not share.)
+    const Parser* p = m->s->p;
+    for (u32 sc = p->decls.data[def].scope, steps = 0; sc != 0 && steps < 64; sc = p->scopes.data[sc].parent, ++steps) {
+        const Scope& scope = p->scopes.data[sc];
+        if (scope.kind == ScopeKind::Namespace && scope.owner != 0 && p->decls.data[scope.owner].name == kNameAnonNamespace) return false;
+    }
+    return true;
 }
 
 static void debug_record(DebugTypes* t, QualType record, u32 id) {
@@ -14526,7 +14535,7 @@ static void debug_finish(Module* m, u64 start) {
     u32 main_id = debug_file_id(&t, main_file);
     // (A precompiled prefix's object describes every class the prefix defines, used here or not:
     // the modules made from it only declare them.)
-    u32 retained = m->prefix_decls != 0 ? t.next++ : 0;
+    u32 retained = m->prefix_types != 0 ? t.next++ : 0;
     putf(out, "!0 = distinct !DICompileUnit(language: DW_LANG_C_plus_plus_14, file: !%u, producer: \"uc\", isOptimized: true, runtimeVersion: 0, emissionKind: FullDebug, splitDebugInlining: false, nameTableKind: None", main_id);
     if (retained != 0) putf(out, ", retainedTypes: !%u", retained);
     put(out, str_lit(")\n"));
@@ -14580,8 +14589,8 @@ static void debug_finish(Module* m, u64 start) {
         // every class it declares and this compile defines, which the prefix's classes may name
         // and its object cannot describe.
         const Parser* p = s->p;
-        u32 from = m->pch_object ? 1 : m->prefix_decls;
-        u32 to = m->pch_object ? m->prefix_decls : p->decls.count;
+        u32 from = m->pch_object ? 1 : m->prefix_types;
+        u32 to = m->pch_object ? m->prefix_types : p->decls.count;
         for (u32 decl = from; decl < to && decl < p->decls.count; ++decl) {
             const Decl& d = p->decls.data[decl];
             if (d.kind != DeclKind::Class || !(d.flags & kDeclDefinition) || d.name == 0) continue;
@@ -14589,7 +14598,7 @@ static void debug_finish(Module* m, u64 start) {
             ScopeKind where = p->scopes.data[d.scope].kind;
             if ((where != ScopeKind::Namespace && where != ScopeKind::Class) || decl_is_dependent(s, decl)) continue;
             u32 key = tag_key(s, decl);
-            if (!m->pch_object && key >= m->prefix_decls) continue;
+            if (!m->pch_object && key >= m->prefix_types) continue;
             u32 node = debug_type(&t, type_record(s, key, 0));
             if (node != 0) t.retained.push(node);
         }
@@ -24798,6 +24807,7 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
     m->debug = !options.no_debug_info;
     m->prefix_decls = options.prefix_decls;
     m->pch_object = options.pch_object;
+    m->prefix_types = options.prefix_decls != 0 ? options.prefix_decls : options.prefix_types;
     m->debug_files.init(scratch, 16);
     m->debug_fns.init(scratch, 256);
     m->debug_vars.init(scratch, 256);

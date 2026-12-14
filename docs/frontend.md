@@ -240,6 +240,30 @@ only through a prefix class, and is either an instance the PCH could not complet
 a class only declared there) or a class the prefix names in a way that is not a declaration of
 it. The debugger shows those as declared unless another object describes them.
 
+The frontend route (`ucc.exe`, server/cc_compile.cpp) has no image of ours, but under
+`Compiler=Ucc` each compile's first forced include is a PCH that clang-cl built, with
+`-fpch-debuginfo` (`pch_debug_info`), and its object describes every class the PCH defines.
+So with `frontend_debug_info` and `pch_debug_info` both on, a compile whose first forced include
+has its `.pch` beside it (how clang's driver finds a PCH for `-include`) parses that header
+apart, then the rest, and declares the classes it defines (`IrOptions::prefix_types`) as above:
+not instances, and not classes in an unnamed namespace, whose unique names carry a hash of the
+main file's name. Its exported functions are still defined in the module. `sema_dump
+--pch-types` does the same. On 40 corpus compiles (4 at a time, LLVM at -O2):
+
+| | Frontend CPU | LLVM CPU | `.ll` | `.obj` | `.debug$T` |
+|---|---|---|---|---|---|
+| No debug information | 33.2 s | 23.3 s | 61 MB | 8.5 MB | |
+| Every class described | 56.9 s | 123.6 s | 1,824 MB | 659 MB | 526 MB |
+| The PCH's classes declared | 34.6 s | 37.5 s | 177 MB | 54 MB | 26 MB |
+
+Outside the debug metadata the modules are the same on all 40. For one of them
+(SToolPresetManager.cpp, SharedPCH.UnrealEd) the 316 classes it declares that it described
+before are all complete in the PDB of a 5.8.4 editor build's SharedPCH.UnrealEd object, built by
+clang-cl 20.1.8.
+Types it no longer reaches at all are mostly instances that only declarations in the PCH name
+(`TMap<...>::TIterator`, `std::conditional<...>`): clang-cl's own compiles with that PCH do not
+describe them either.
+
 ### How it is checked
 
 `tools/pp/compare_with_clang.py` runs `clang-cl -E` on each of the quick benchmark's 72

@@ -27,6 +27,10 @@
 //       their class) are defined once, in <file>.ll, which --pch-out then writes too, as
 //       clang-cl does in a /Yc PCH's object; the modules made with --pch only declare them.
 //
+//   --pch-types, with --ir: the first forced include (a precompiled header's) is parsed apart and
+//       its classes are only declared in the module, as the frontend route does when the PCH's
+//       object describes them (IrOptions::prefix_types). No image is involved.
+//
 //   --share-index, with --ir: each module's inline functions are made ready to be shared
 //       across its DLL (IrOptions::share_index), and <output file>.share gets their index,
 //       for tools/bench/share_inline.py.
@@ -65,6 +69,7 @@ int main(int argc, char** argv) {
     bool pch_obj = false;           // the prefix's exported functions are in its own object
     u32 prefix_includes = 0;        // --prefix-includes: the prefix is the first n forced includes
     bool share = false;             // with --ir, write <output file>.share (--share-index)
+    bool pch_types = false;         // --pch-types: the first forced include's classes are declared only
     for (int i = 1; i < argc; ++i) {
         if (strcmp(argv[i], "--jobs") == 0 && i + 1 < argc) {
             list_path = argv[++i];
@@ -90,6 +95,8 @@ int main(int argc, char** argv) {
             share = true;
         } else if (strcmp(argv[i], "--pch-obj") == 0) {
             pch_obj = true;
+        } else if (strcmp(argv[i], "--pch-types") == 0) {
+            pch_types = true;
         } else if (strcmp(argv[i], "--windows-root") == 0 && i + 1 < argc) {
             windows_root = argv[++i];
         } else if (strcmp(argv[i], "--deps") == 0 && i + 1 < argc) {
@@ -256,7 +263,16 @@ int main(int argc, char** argv) {
                     printf("pch %s not for this job or this program: the headers are read\n", pch_in);
                 }
             }
-            if (!from_pch && !pp_begin(&pp, job.options)) {
+            // --pch-types, as the frontend route (server/cc_compile.cpp) does for a compile whose
+            // precompiled header's object describes its types: the first forced include parsed
+            // apart, then the rest.
+            bool split = pch_types && !from_pch && job.options.forced_includes.count != 0;
+            PpOptions first_options = job.options;
+            if (split) {
+                first_options.prefix_only = true;
+                first_options.prefix_includes = 1;
+            }
+            if (!from_pch && !pp_begin(&pp, first_options)) {
                 printf("job %s cannot be read\n", job.job_path.data);
                 failed = 1;
                 continue;
@@ -269,6 +285,15 @@ int main(int argc, char** argv) {
                 parser_begin(&parser, &pp);
             }
             bool ok = parse_translation_unit_tokens(&parser);
+            if (split && ok && pp.error_count == 0 && parser.error_count == 0) {
+                job_ir_options.prefix_types = parser.decls.count;
+                ok = pp_enter_main(&pp, job.options);
+                if (ok) {
+                    pp_run(&pp);
+                    parser_append(&parser);
+                    ok = parse_translation_unit_tokens(&parser);
+                }
+            }
             double parse_seconds = seconds_since(t0);
             auto t1 = std::chrono::steady_clock::now();
             SemaOptions options = {};

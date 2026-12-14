@@ -160,6 +160,7 @@ static CcSettings frontend_settings(Shim* shim) {
     else s.cache_dir = os_path_join(arena, os_exe_dir(arena), "ucc-cache");
     make_dirs(arena, s.cache_dir, false);
     s.debug_info = shim->config.frontend_debug_info != 0;
+    s.pch_types = shim->config.pch_debug_info != 0;
     s.keep_ir = env_flag(arena, "UCC_KEEP_IR");
     s.verbose = shim->verbose;
     return s;

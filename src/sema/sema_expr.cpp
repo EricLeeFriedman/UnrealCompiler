@@ -441,7 +441,15 @@ static bool qualifier_is_spec(Sema* s, u32 member, u32 spec) {
 // which instance it is is not known.
 static bool specializes(Sema* s, u32 spec, u32 inst) {
     u32 made = 0;
-    if (const u32* known = s->function_spec_insts.find(spec)) {
+    const Parser* p = s->p;
+    const Scope& scope = p->scopes.data[p->decls.data[spec].scope];
+    u32 owner = s->insts.data[inst].parent;
+    if (owner != 0 && scope.kind == ScopeKind::Class && scope.owner != 0 && (p->decls.data[scope.owner].flags & kDeclTemplated)) {
+        // Written in a class template, "template <> void SkipItem<FMarshalledText>()" in
+        // TSerializer<Version>: an instance of the member template of the class's instance,
+        // which is the instance's own.
+        if (specialized_member_template(s, spec, owner, &made) == 0) made = 0;
+    } else if (const u32* known = s->function_spec_insts.find(spec)) {
         made = *known;
     } else {
         if (specialized_template(s, spec, &made) == 0) made = 0;

@@ -1,0 +1,18 @@
+typedef unsigned long long size_t;
+int calls = 0;
+struct P {
+  int v;
+  P() : v(5) {}
+  static void* operator new(size_t, void* mem) { calls += 10; return mem; }
+  static void operator delete(void*, void*) {}
+};
+struct D : P {
+  D() { v = 7; }
+};
+alignas(8) char buf[16];
+alignas(8) char buf2[16];
+int run() {
+  P* p = new (buf) P;
+  D* d = new (static_cast<void*>(buf2)) D;
+  return calls + p->v * 100 + d->v * 1000;
+}

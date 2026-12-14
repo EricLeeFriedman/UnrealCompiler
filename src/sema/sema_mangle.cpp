@@ -1066,6 +1066,10 @@ bool put_type(Mangler* m, QualType type, bool is_parameter) {
                 put(m, str_lit("AY"));
                 put_number(m, count);
                 for (u32 i = 0; i < count; ++i) put_number(m, static_cast<i64>(bounds[i]));
+                // (An element that is a pointer says its qualifiers in its own letter:
+                // "D* const (&)[13]" is "AEAY0N@QEAUD@@".)
+                const TypeKind element_kind = type_of(s, element).kind;
+                if (element_kind == TypeKind::Pointer || element_kind == TypeKind::MemberPointer) return put_type(m, element, false);
                 if (qt_quals(element) & (kQualConst | kQualVolatile)) {
                     put(m, str_lit("$$C"));
                     put(m, qualifier_code(qt_quals(element)));
@@ -2029,6 +2033,23 @@ bool mangle_variable(Mangler* m, u32 var) {
     if (c.kind == TypeKind::Function) return false;
     // (As written, so that a function pointed to keeps its parameters' qualifiers.)
     if (!put_type(m, type, false)) return false;
+    if (c.kind == TypeKind::MemberPointer) {
+        // A pointer to a member: "E", "Q" (or what qualifies a member object) and the class
+        // again, "?mp@@3PEQM@N@@HEQ12@" as clang-cl names it.
+        QualType member = canonical(s, c.a);
+        u32 mq = type_of(s, member).kind == TypeKind::Function ? 0 : qt_quals(member);
+        put(m, 'E');
+        put(m, static_cast<char>('Q' + ((mq & kQualConst) ? 1 : 0) + ((mq & kQualVolatile) ? 2 : 0)));
+        // (The class as a type is named with a letter for its key first, which is not written here.)
+        u64 at = arena_pos(m->out);
+        if (!put_type(m, canonical(s, c.b) & ~kQualMask, false)) return false;
+        u64 end = arena_pos(m->out);
+        if (end <= at) return false;
+        char* text = reinterpret_cast<char*>(m->out->base) + at;
+        std::memmove(text, text + 1, end - at - 1);
+        arena_reset_to(m->out, end - 1);
+        return true;
+    }
     // After the type: for a pointer or a reference, that it is a 64-bit one and the qualifiers
     // of what it points to; for anything else, the variable's own.
     bool pointer = c.kind == TypeKind::Pointer || c.kind == TypeKind::LValueRef || c.kind == TypeKind::RValueRef;

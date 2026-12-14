@@ -1,0 +1,12 @@
+// A variable whose type is a pointer to a member is named with the class again after the type,
+// "?mp1@@3PEQM@N@@HEQ12@", as clang-cl names it.
+namespace N { struct M { int a; int b; int f() { return a + b; } }; }
+int N::M::*mp1 = &N::M::b;
+const int N::M::*mp2 = &N::M::a;
+int (N::M::*mf)() = &N::M::f;
+struct K { static int N::M::*sm; };
+int N::M::*K::sm = &N::M::a;
+int run() {
+  N::M m = {3, 4};
+  return m.*mp1 + m.*mp2 * 10 + (m.*mf)() * 100 + m.*K::sm * 1000;
+}

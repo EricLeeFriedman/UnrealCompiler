@@ -1,0 +1,44 @@
+// The address of a function, kept by a constexpr constructor ("CF g(fn0, 3)"), through a
+// function that makes the object ("mk(fn0)", "make_tup(&fn0, 7)") or as a base's member, is
+// constant data, as clang has it, and not stored when the program starts. A constructor that
+// names a base, "B0()", or the same template's other instance, "Tup<T...>(r...)", is not one
+// that delegates; and one for each of several bases, "B()...", "El<T, I>(a)...", gives each its
+// own element. And a constexpr pointer to a function, read in code, is the function.
+int fn0(int x) { return x + 1; }
+int fn1(int x) { return x * 2; }
+using Fn = int (*)(int);
+struct CF { Fn f; int k; constexpr CF(Fn p, int kk) : f(p), k(kk) {} };
+CF g1(fn0, 3);
+CF g2(&fn1, 4);
+CF arr[2] = {CF(fn1, 2), {fn0, 3}};
+constexpr CF mk(Fn p) { return CF(p, 5); }
+CF a1 = mk(fn0);
+template <class... T> struct Tup;
+template <> struct Tup<> { constexpr Tup() {} };
+template <class H, class... T> struct Tup<H, T...> : Tup<T...> { H h; constexpr Tup(H x, T... r) : Tup<T...>(r...), h(x) {} };
+template <class... T> constexpr Tup<T...> make_tup(T... v) { return Tup<T...>(v...); }
+Tup<Fn, int> tp = make_tup(&fn0, 7);
+template <auto... F> struct Holder { Tup<decltype(F)...> fns = make_tup(F...); };
+Holder<&fn0, &fn1> h;
+struct B0 { constexpr B0() {} };
+struct D1 : B0 { Fn f; constexpr D1(Fn x) : B0(), f(x) {} };
+D1 d1(fn1);
+struct E0 {};
+struct D3 : E0 { int k; constexpr D3(int x) : k(x) {} };
+D3 d3(6);
+template <class... B> struct Many : B... { int k; constexpr Many(int x) : B()..., k(x) {} };
+Many<B0, E0> many(9);
+template <class T, int I> struct El { T v; constexpr El(T x) : v(x) {} };
+template <int... I> struct Seq {};
+template <class S, class... T> struct TupBase;
+template <int... I, class... T> struct TupBase<Seq<I...>, T...> : El<T, I>... {
+    template <class... A> constexpr TupBase(A... a) : El<T, I>(a)... {}
+};
+TupBase<Seq<0, 1, 2>, int, Fn, long long> each(3, &fn1, 4ll);
+struct Named { static constexpr Fn P = &fn1; };
+constexpr Fn Q = fn0;
+int run() {
+    return g1.f(1) + g2.f(2) + arr[0].f(3) + arr[1].k + a1.f(4) + tp.h(5) + h.fns.h(6) + d1.f(7) + d3.k + many.k +
+           Named::P(8) * 10 + Q(9) * 100 +
+           static_cast<El<int, 0>&>(each).v * 1000 + static_cast<El<Fn, 1>&>(each).v(10) * 10000 + static_cast<int>(static_cast<El<long long, 2>&>(each).v) * 100000;
+}

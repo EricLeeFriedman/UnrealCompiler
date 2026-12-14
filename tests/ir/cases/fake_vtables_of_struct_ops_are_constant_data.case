@@ -1,0 +1,25 @@
+// Unreal's TStructOpsFakeVTableInstance: a constant table of a struct's operations, made by
+// MakeTuple from function addresses its template is given, is constant data, as clang has it;
+// and so is a pointer to it ("&Inst<&f1, &f2>").
+struct Caps { unsigned long long a; int b; char c, d, e, f; };
+struct Base { int flags; Caps caps; };
+template <class... T> struct Tup;
+template <> struct Tup<> { constexpr Tup() {} };
+template <class H, class... T> struct Tup<H, T...> : Tup<T...> { H h; constexpr Tup(H a, T... r) : Tup<T...>(r...), h(a) {} };
+template <class... T> constexpr Tup<T...> MakeTup(T... v) { return Tup<T...>(v...); }
+static int Hits;
+void f1(void*) { Hits += 1; }
+void f2(void*) { Hits += 10; }
+constexpr Caps GetCaps() { return {1ull << 40, 8, 4, 32, 32, 0}; }
+struct Tbl0 : Base { Tup<void (*)(void*), void (*)(void*)> fns; };
+Tbl0 x0 = { { 4, GetCaps() }, MakeTup(&f1, &f2) };
+template <auto... F> struct Tb : Base { Tup<decltype(F)...> fns; };
+template <auto... F> inline constexpr const Tb<F...> Inst = { { 4, GetCaps() }, MakeTup(F...) };
+const Base* p = &Inst<&f1, &f2>;
+const Tb<&f1, &f2>* q = &Inst<&f1, &f2>;
+int run() {
+    x0.fns.h(nullptr);
+    q->fns.h(nullptr);
+    static_cast<const Tup<void (*)(void*)>&>(q->fns).h(nullptr);
+    return Hits + x0.flags + p->flags + static_cast<int>(p->caps.a >> 40) + p->caps.d;
+}

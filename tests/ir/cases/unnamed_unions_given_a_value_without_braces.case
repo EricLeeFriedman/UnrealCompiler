@@ -1,0 +1,20 @@
+// A class with an unnamed union, given its value without braces of the union's own:
+// "static FMaterialCacheDescriptor InvalidMaterialCacheDescriptor = {.Opaque = UINT32_MAX};" of
+// UE's MaterialCacheDescriptor.h. clang-cl writes these as constant data; so do we, so that no
+// initializer of another object file, run before this one's, reads zeros.
+struct D { union { struct { unsigned A : 16; unsigned P : 14; unsigned U : 2; }; unsigned Opaque; }; };
+static D Invalid = {.Opaque = 0xffffffffu};
+struct D1 { union { unsigned A; unsigned Opaque; }; };
+D1 a = {.Opaque = 5};
+D1 f = {6};
+struct E { int a; union { int i; float f; }; int b; };
+E e1 = {1, 2, 3};
+E e2 = {.a = 1, .f = 2.5f, .b = 3};
+E e3 = {.a = 1, .b = 3};
+E e4 = {1, {.f = 1.5f}, 3};
+struct G { union { struct { short lo, hi; }; int all; }; };
+G g1 = {.all = 0x10002};
+G g2 = {{{1, 2}}};
+int run() {
+  return (Invalid.U == 3) + a.Opaque * 2 + f.A * 4 + e1.i + (int)e2.f * 10 + e3.i * 100 + e3.b + (int)(e4.f * 2) * 1000 + g1.hi * 10000 + g2.lo + g2.hi * 7;
+}

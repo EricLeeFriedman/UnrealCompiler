@@ -266,16 +266,22 @@ const Value* constant_object_slots(const Sema* s, u32 object, u32* length);
 bool constant_variable_bytes(Sema* s, u32 decl, u32 inst, QualType type, u8* out, u64 size);
 // A pointer in such an object into a string literal's characters: where in the object it is,
 // the characters (`unit` bytes each, with the zero that ends them) and the element it points at.
+// (Or, where `function` is not 0, a pointer to that function, of instance `function_inst`.)
 struct ConstString {
     u64 at;
     u64 element;
     u32 unit;
     Str bytes;
+    u32 function;
+    u32 function_inst;
 };
 UC_ASSERT_PLAIN_DATA(ConstString);
 // The same, with pointers into string literals too: up to `cap` of them in `strings`, their
 // characters copied into `keep`, and *count how many.
 bool constant_variable_image(Sema* s, u32 decl, u32 inst, QualType type, u8* out, u64 size, Arena* keep, ConstString* strings, u32 cap, u32* count);
+// The same for the object of class type `type` that expression or initializer `node` makes, read
+// in `env`: "GetCapabilities<T>()", "MakeTuple(Funcs...)" given to a member of an aggregate.
+bool constant_node_image(Sema* s, u32 node, Env env, QualType type, u8* out, u64 size, Arena* keep, ConstString* strings, u32 cap, u32* count);
 // The value of a constant expression. False with *why if it cannot be evaluated: Dependent if
 // that is because a template parameter has no argument.
 bool eval_node(Sema* s, u32 node, Env env, Value* out, Why* why);
@@ -302,6 +308,9 @@ bool copies_trivially(Sema* s, QualType type);
 // A template argument that is the address of a function template's instance, "&f<A>", of a
 // member function, "&C::f", or a constant holding one: *out a Value with kArgFunction. False if the node is neither.
 bool function_address_arg(Sema* s, u32 node, Env env, TArg* out, u32 depth);
+// Whether a Value is the address of a function, as the evaluator holds one: a pointer to a
+// function, its bits the function's declaration and instance as a kArgFunction argument's.
+bool is_function_address(const Sema* s, const Value& v);
 // function_address_arg, for an address given to a pointer to a function of type `target`: a
 // template's arguments not written are deduced from it.
 bool function_address_to(Sema* s, u32 node, Env env, QualType target, TArg* out, u32 depth);

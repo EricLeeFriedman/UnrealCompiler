@@ -5,11 +5,11 @@ target triple = "x86_64-pc-windows-msvc"
 
 @"?N@@3HA" = internal global i32 0, align 4
 
-@"?g@@3PEQM@@HA" = internal global [4 x i8] c"\0C\00\00\00", align 4
+@"?g@@3PEQM@@HEQ1@" = internal global [4 x i8] c"\0C\00\00\00", align 4
 
-@"?gf@@3P8M@@EBAHXZA" = internal global <{ ptr }> <{ ptr @"?get@M@@QEBAHXZ" }>, align 8
+@"?gf@@3P8M@@EBAHXZEQ1@" = internal global <{ ptr }> <{ ptr @"?get@M@@QEBAHXZ" }>, align 8
 
-@"?gv@@3P8M@@EBAHXZA" = internal global <{ ptr }> <{ ptr @"??_9M@@$BA@AA" }>, align 8
+@"?gv@@3P8M@@EBAHXZEQ1@" = internal global <{ ptr }> <{ ptr @"??_9M@@$BA@AA" }>, align 8
 
 @"?gp@@3UMP@@A" = internal global <{ [8 x i8], ptr }> <{ [8 x i8] c"\0C\00\00\00\00\00\00\00", ptr @"?get@M@@QEBAHXZ" }>, align 8
 
@@ -24,11 +24,11 @@ L0:
   %t4 = insertvalue { ptr, i32 } %t0, i32 %t3, 1
   %t5 = icmp eq ptr %t1, null
   %t6 = select i1 %t5, { ptr, i32 } zeroinitializer, { ptr, i32 } %t4
-  store { ptr, i32 } %t6, ptr @"?gmi@@3P8MI@@EBAHXZA", align 8
+  store { ptr, i32 } %t6, ptr @"?gmi@@3P8MI@@EBAHXZEQ1@", align 8
   ret void
 }
 
-@"?gmi@@3P8MI@@EBAHXZA" = internal global [16 x i8] zeroinitializer, align 8
+@"?gmi@@3P8MI@@EBAHXZEQ1@" = internal global [16 x i8] zeroinitializer, align 8
 
 define dso_local i32 @"?run@@YAHXZ"() {
 L0:
@@ -47,18 +47,18 @@ L0:
   store i32 5, ptr %t2, align 4
   %t3 = getelementptr inbounds i8, ptr %v49, i64 12
   store i32 6, ptr %t3, align 4
-  %t4 = load i32, ptr @"?g@@3PEQM@@HA", align 4
+  %t4 = load i32, ptr @"?g@@3PEQM@@HEQ1@", align 4
   %t5 = sext i32 %t4 to i64
   %t6 = getelementptr inbounds i8, ptr %v48, i64 %t5
   %t7 = load i32, ptr %t6, align 4
   call void @"?put@@YAXH@Z"(i32 %t7)
-  %t8 = load ptr, ptr @"?gf@@3P8M@@EBAHXZA", align 8
+  %t8 = load ptr, ptr @"?gf@@3P8M@@EBAHXZEQ1@", align 8
   %t9 = call i32 %t8(ptr %v48)
   call void @"?put@@YAXH@Z"(i32 %t9)
-  %t10 = load ptr, ptr @"?gv@@3P8M@@EBAHXZA", align 8
+  %t10 = load ptr, ptr @"?gv@@3P8M@@EBAHXZEQ1@", align 8
   %t11 = call i32 %t10(ptr %v48)
   call void @"?put@@YAXH@Z"(i32 %t11)
-  %t12 = load ptr, ptr @"?gv@@3P8M@@EBAHXZA", align 8
+  %t12 = load ptr, ptr @"?gv@@3P8M@@EBAHXZEQ1@", align 8
   %t13 = call i32 %t12(ptr %v49)
   call void @"?put@@YAXH@Z"(i32 %t13)
   %t14 = load i32, ptr @"?gp@@3UMP@@A", align 4
@@ -134,15 +134,15 @@ L4:
   store i32 7, ptr %v51, align 4
   %t58 = getelementptr inbounds i8, ptr %v51, i64 4
   store i32 8, ptr %t58, align 4
-  %t59 = load { ptr, i32 }, ptr @"?gmi@@3P8MI@@EBAHXZA", align 8
+  %t59 = load { ptr, i32 }, ptr @"?gmi@@3P8MI@@EBAHXZEQ1@", align 8
   %t60 = extractvalue { ptr, i32 } %t59, 0
   %t61 = extractvalue { ptr, i32 } %t59, 1
   %t62 = sext i32 %t61 to i64
   %t63 = getelementptr inbounds i8, ptr %v51, i64 %t62
   %t64 = call i32 %t60(ptr %t63)
   call void @"?put@@YAXH@Z"(i32 %t64)
-  store ptr @"??_9M@@$BA@AA", ptr @"?gf@@3P8M@@EBAHXZA", align 8
-  %t65 = load ptr, ptr @"?gf@@3P8M@@EBAHXZA", align 8
+  store ptr @"??_9M@@$BA@AA", ptr @"?gf@@3P8M@@EBAHXZEQ1@", align 8
+  %t65 = load ptr, ptr @"?gf@@3P8M@@EBAHXZEQ1@", align 8
   %t66 = call i32 %t65(ptr %v49)
   call void @"?put@@YAXH@Z"(i32 %t66)
   %t67 = call i32 @"?digest@@YAHXZ"()

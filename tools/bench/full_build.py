@@ -20,7 +20,7 @@ editor that comes out starts and runs tests.
          UGameEngine does), then runs the automation tests named by --tests
          (default "System.Core"), each with a time limit. check.json.
 
-    python tools/bench/full_build.py plan  [--work bench-results/full-build] [--share-inline] [--pch]
+    python tools/bench/full_build.py plan  [--work bench-results/full-build] [--share-inline] [--no-pch]
     python tools/bench/full_build.py build [--jobs N] [--fallback] [--incremental]
     python tools/bench/full_build.py check [--tests System.Core]
 
@@ -39,7 +39,7 @@ the profile skips the wave and declares in every module. A profile only ever cos
 stale, never a link (the owner defines every function); delete the profiles to make them again.
 Under --incremental a link without a profile has no wave (its modules are compared first).
 
---pch (plan; off by default, being measured): the frontends start from shared images of their
+--pch (plan; on by default, --no-pch turns it off): the frontends start from shared images of their
 PCH headers, as clang-cl's start from UBT's PCHs. Compiles whose first forced include (the PCH
 header), predefined macros, packing, date and time match share an image key (as MSVC's /Yu checks
 a PCH); for each key with at least PCH_MIN_JOBS of them, an image action (sema_dump --pch-out
@@ -528,7 +528,8 @@ def main() -> int:
     p.add_argument("--share-profile", action="store_true",
                    help="--share-inline, and in each link a tenth of the modules record what LLVM inlines first; the others declare, "
                         "outside their owners, the shared functions those never inlined (and a later build, from the profile, all of them)")
-    p.add_argument("--pch", action="store_true", help="the frontends start from shared images of their PCH headers (plan_images)")
+    p.add_argument("--pch", action=argparse.BooleanOptionalAction, default=True,
+                   help="the frontends start from shared images of their PCH headers (plan_images); --no-pch: each reads its headers")
     p.add_argument("--share-declare-over", type=int, default=share_inline.DEFAULT_DECLARE_OVER, metavar="N",
                    help="with --share-inline: outside its owner, a shared function of N or more lines is only declared (0: never)")
     b = sub.add_parser("build")

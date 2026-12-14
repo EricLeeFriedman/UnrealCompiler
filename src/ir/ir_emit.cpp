@@ -21572,11 +21572,16 @@ static Str emit_adjustor_thunk(Module* m, u32 fn, u32 inst, i64 adjust, i32 vtor
     Str returned = Str{reinterpret_cast<const char*>(m->scratch->base) + result_at, arena_pos(m->scratch) - result_at};
     m->thunks.push(key);
     note_used(m, target, fn, inst, true);
+    // (A result made in the caller's memory is "sret" on both sides, so that the thunk, like the
+    // function, gives the memory's address back in rax, as callers MSVC compiled read it.)
     bool sret = result.how == kPassAddress;
-    putf(m->out, "define linkonce_odr dso_local %.*s @\"%.*s\"(ptr %%this%s%.*s) comdat {\nL0:\n", S(returned), S(name), sret ? ", ptr %ret" : "", S(params));
+    u64 ret_at = arena_pos(m->scratch);
+    if (sret) putf(m->scratch, ", ptr sret([%u x i8]) align %u %%ret", result.size, result.align);
+    Str ret = Str{reinterpret_cast<const char*>(m->scratch->base) + ret_at, arena_pos(m->scratch) - ret_at};
+    putf(m->out, "define linkonce_odr dso_local %.*s @\"%.*s\"(ptr %%this%.*s%.*s) comdat {\nL0:\n", S(returned), S(name), S(ret), S(params));
     put_thunk_this(m->out, adjust, vtordisp);
     bool value = !str_eq(returned, str_lit("void"));
-    putf(m->out, "  %s%scall %.*s @\"%.*s\"(ptr %%t0%s", value ? "%t1 = " : "", sig != 0 ? "" : "tail ", S(returned), S(target), sret ? ", ptr %ret" : "");
+    putf(m->out, "  %s%scall %.*s @\"%.*s\"(ptr %%t0%.*s", value ? "%t1 = " : "", sig != 0 ? "" : "tail ", S(returned), S(target), S(ret));
     // (The arguments as the parameters were written, names and all.)
     put(m->out, params);
     put(m->out, str_lit(")\n"));

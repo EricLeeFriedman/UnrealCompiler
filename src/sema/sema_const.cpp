@@ -3598,7 +3598,8 @@ bool fill_slots(Eval* e, QualType type, u32 object, u32 at, u32* item, bool own_
         if (each == 0 || count == 0) return fail(e, Why::Call);
         u32 text = *item;
         for (u32 steps = 0; steps < 8 && text != 0 && p->nodes.data[text].kind == NodeKind::Paren; ++steps) text = p->nodes.data[text].first;
-        if (c.kind == TypeKind::Array && text != 0 && p->nodes.data[text].kind == NodeKind::String) {
+        // (Not one of a user-defined literal, "u8"Win64"_PrivateU8SV" for an element of a class.)
+        if (c.kind == TypeKind::Array && text != 0 && p->nodes.data[text].kind == NodeKind::String && !is_unresolved(s, c.a) && canonical_type(s, c.a).kind == TypeKind::Builtin) {
             // An array of characters from a string literal, "{1, "Hi"}" or "{1, ("Hi")}": its
             // characters, the terminating zero among them, and zeros after them
             // ([dcl.init.string]); not one element from the literal's address.

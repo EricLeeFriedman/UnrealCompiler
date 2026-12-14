@@ -7308,11 +7308,32 @@ Val closure_pointer(Emit* e, u32 node, QualType target) {
 // temporary of the type referred to made from its value: an object of another type. ("const
 // TCHAR* const& Key" given a "TEXT("Attr")" array: a pointer to its characters, not its
 // characters read as a pointer. ImplMakeAnalyticsEventAttributeArray's AddElement.)
+// Whether pointers `a` and `b` are the same but for qualifiers under them, "int*" and "const
+// int* const": a reference to one binds to the other itself. ([conv.qual]/2, [dcl.init.ref]/4)
+static bool similar_pointers(Sema* s, QualType a, QualType b) {
+    for (u32 depth = 0; depth < kMaxObjectNesting; ++depth) {
+        a = canonical(s, a) & ~kQualMask;
+        b = canonical(s, b) & ~kQualMask;
+        if (a == b) return depth != 0;
+        const Type ta = canonical_type(s, a);
+        const Type tb = canonical_type(s, b);
+        if (ta.kind != tb.kind) return false;
+        if (ta.kind == TypeKind::MemberPointer) {
+            if ((canonical(s, ta.b) & ~kQualMask) != (canonical(s, tb.b) & ~kQualMask)) return false;
+        } else if (ta.kind != TypeKind::Pointer) {
+            return false;
+        }
+        a = ta.a;
+        b = tb.a;
+    }
+    return false;
+}
+
 static bool reference_takes_value(Sema* s, Val v, QualType referred) {
     if (!v.is_lvalue || v.type == 0 || is_unresolved(s, v.type) || is_unresolved(s, referred)) return false;
     QualType from = canonical(s, v.type) & ~kQualMask;
     QualType to = canonical(s, referred) & ~kQualMask;
-    if (from == to) return false;
+    if (from == to || similar_pointers(s, from, to)) return false;
     TypeKind from_kind = canonical_type(s, from).kind;
     TypeKind to_kind = canonical_type(s, to).kind;
     if (from_kind == TypeKind::Record || to_kind == TypeKind::Record || from_kind == TypeKind::Closure || to_kind == TypeKind::Closure || to_kind == TypeKind::Array ||
@@ -7363,6 +7384,10 @@ Str converted_for_reference(Emit* e, u32 arg, QualType to) {
             if (e->why != nullptr) return Str{};
             return made.text;
         }
+        // (Or to one of a class derived from this one, "operator Dv&()" for a "B2&" with B2 a
+        // base of Dv: that, whose part is referred to as a reference to the object is.
+        // [dcl.init.ref]/5.1.2)
+        if (converter == 0 && class_conversion_to_base(s, from, target, (canonical(s, written.type) & kQualConst) != 0, &converter_inst) != 0) return Str{};
     }
     const RecordLayout* layout = plain_layout(s, target);
     if (layout == nullptr) {
@@ -11520,9 +11545,39 @@ void bind_member(Emit* e, QualType field_type, u32 init, Str address) {
     while (p->nodes.data[named].kind == NodeKind::Paren && p->nodes.data[named].first != 0) named = p->nodes.data[named].first;
     u32 outer_place = e->place_of;
     e->place_of = p->nodes.data[named].kind == NodeKind::Name && names_referred_type(e, named, canonical_type(s, field_type).a) ? named : 0;
+    u32 temps_before = e->temp_count;
     Val object = expr(e, init);
     e->place_of = outer_place;
     if (e->why != nullptr) return;
+    QualType referred = canonical(s, canonical_type(s, field_type).a);
+    // (A bit-field, or an object of another type than the one referred to, "{ Int32, Mask.Bit }"
+    // for a "const int64&" and a "const int&": its value, which a temporary is made of below.
+    // [dcl.init.ref]/5.4)
+    if (object.bit_width != 0 || reference_takes_value(s, object, referred)) {
+        object = load(e, object);
+        if (e->why != nullptr) return;
+    }
+    if (!object.is_lvalue && object.scalar.kind != kNone && object.scalar.kind != kVoid && object.scalar.kind != kVector) {
+        // A number or a pointer, "{ Count * 2 }" for a "const int&": a temporary of the type
+        // referred to made of it, which lives as long as the object made from the list; one of
+        // a number has nothing to end.
+        Scalar held = scalar_of(s, referred);
+        u64 size = 0;
+        u32 align = 0;
+        Why why = Why::None;
+        if (held.kind == kNone || held.kind == kVoid || held.kind == kVector || !sema_size_align(s, referred, &size, &align, &why) || size > 0xFFFFFFFFull) {
+            fail(e, "a member that is a reference bound to a temporary");
+            return;
+        }
+        Val made = convert(e, object, referred, false);
+        if (e->why != nullptr) return;
+        Str held_at = e->static_members.len != 0 ? static_member_temporary(e, size, align) : temp_slot(e, static_cast<u32>(size), align);
+        if (e->why != nullptr) return;
+        store(e, made, held_at);
+        ensure_block(e);
+        putf(e->out, "  store ptr %.*s, ptr %.*s, align 8\n", S(held_at), S(address));
+        return;
+    }
     if (!object.is_lvalue) {
         fail(e, "a member that is a reference bound to a temporary");
         return;
@@ -11531,6 +11586,18 @@ void bind_member(Emit* e, QualType field_type, u32 init, Str address) {
     if (e->why != nullptr) return;
     ensure_block(e);
     putf(e->out, "  store ptr %.*s, ptr %.*s, align 8\n", S(bound), S(address));
+    // (Bound to a member of a temporary, "{ 1, Pr{6, T(6)}.y }": the temporary lives as long as
+    // the variable made from the list, as the temporaries made for it do. [class.temporary]/6)
+    if (e->variable_members && e->static_members.len == 0 && e->temp_count > temps_before && body_expr(&e->typer, init).category != kLvalue) {
+        for (u32 i = temps_before; i < e->temp_count; ++i) {
+            if (e->temp_flag[i].len != 0) {
+                fail(e, "a member that is a reference bound to a temporary that may not have been made");
+                return;
+            }
+            push_clean(e, e->temp_at[i], e->temp_type[i]);
+        }
+        e->temp_count = temps_before;
+    }
 }
 
 void default_member_from(Emit* e, const RecordLayout* layout, u32 field, QualType field_type, TypeKind kind, u64 bits, Str address);
@@ -15344,6 +15411,12 @@ void range_for_statement(Emit* e, u32 node) {
             push_clean(e, slot, held & ~kQualMask);
             element = Val{};
         }
+    }
+    if (element.text.len != 0 && by_reference && !is_class && reference_takes_value(s, element, held)) {
+        // An element of another type than the one referred to, "for (const int64& V : Int32s)":
+        // its value, which the reference is bound to a temporary of below. ([dcl.init.ref]/5.4)
+        element = load(e, element);
+        if (e->why != nullptr) return;
     }
     if (element.text.len != 0) {
         if (by_reference) {

@@ -1,0 +1,14 @@
+// "for (const int64& V : Int32s)": each element's value converted to a temporary the reference
+// is bound to, not the int read as an int64.
+int run() {
+    int a[3] = { 1, -2, 3 };
+    long long sum = 0;
+    for (const long long& v : a) sum = sum * 100 + v;
+    double d = 0;
+    for (const double& v : a) d += v * 0.5;
+    int q = 4;
+    int* ps[1] = { &q };
+    int same = 0;
+    for (const int* const& p : ps) same = &p == &ps[0];
+    return int(sum) + int(d * 10) * 1000000 + same * 100000000;
+}

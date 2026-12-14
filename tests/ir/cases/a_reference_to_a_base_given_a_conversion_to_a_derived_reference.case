@@ -1,0 +1,14 @@
+// "operator Dv&()" for a "B2&" parameter, with B2 the second base of Dv: the reference is to
+// B2's part of the object the conversion function returns, not to a copy of it.
+// ([dcl.init.ref]/5.1.2)
+struct B1 { int b1 = 11; };
+struct B2 { int b2 = 22; int pad[3] = {1, 2, 3}; };
+struct Dv : B1, B2 { int dv = 5; };
+struct CvB { Dv d; operator Dv&() { return d; } };
+B2* g(B2& r) { return &r; }
+const B2* h(const B2& r) { return &r; }
+int run() {
+    CvB s;
+    B2& l = s;
+    return (g(s) == static_cast<B2*>(&s.d)) + 10 * (&l == static_cast<B2*>(&s.d)) + 100 * (h(s) == static_cast<B2*>(&s.d));
+}

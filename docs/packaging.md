@@ -80,9 +80,14 @@ real_compiler = ..\llvm\bin\clang-cl.exe
 clang = ..\llvm\bin\clang-cl.exe
 frontend = 1
 pch_debug_info = 1
+frontend_debug_info = 1
 cache_dir = %LOCALAPPDATA%\UnrealCompiler\cache
 frontend_log = %LOCALAPPDATA%\UnrealCompiler\frontend.log
 ```
+
+`frontend_debug_info = 1` gives our objects CodeView debug information, as UBT's `/Z7` asks, so
+the editor can be debugged; each object declares the classes of its PCH, whose object describes
+them (`pch_debug_info`). Take the line out for builds without it.
 
 The programs are built with the static C runtime, so they need no Visual C++ redistributable.
 

@@ -32,6 +32,11 @@ struct IrOptions {
     // all, and the module declares them, for the debugger to find by their unique names.
     u32 prefix_decls;
     bool pch_object;
+    // The debug descriptions alone, as prefix_decls has them: the declarations before this one
+    // are a precompiled prefix's whose object describes every class they define (clang-cl's /Yc
+    // with -fpch-debuginfo, docs/compile-server.md), and the module declares those classes. Its
+    // exported functions are still defined here. Ignored when prefix_decls is set.
+    u32 prefix_types;
     // When set, the module's inline functions are made ready to be shared across a DLL
     // (tools/bench/share_inline.py): each `define linkonce_odr dso_local ... comdat` has its
     // linkage padded to the width of "available_externally", and this arena gets the index of

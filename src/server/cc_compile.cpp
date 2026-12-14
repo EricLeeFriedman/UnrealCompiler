@@ -218,6 +218,16 @@ i32 cc_compile(Arena* arena, const CcSettings& settings, Slice<Str> raw) {
     options.forced_includes = copies(arena, cc.forced_includes);
     if (!predefines(arena, settings, cwd, cc.rest, &options.predefines)) return kCcNoPredefines;
     date_and_time(arena, &options.date, &options.time);
+    // A compile that uses a precompiled header whose object describes its types (pch_types): its
+    // first forced include is the header, as clang's driver finds the PCH (the include with
+    // ".pch" after it) and as UBT orders them. That header and what it reads are parsed first,
+    // apart, so that the module can tell the classes they define and declare them only.
+    bool pch_prefix = false;
+    if (settings.debug_info && settings.pch_types && cc.forced_includes.count != 0) {
+        pch_prefix = os_file_exists(os_of(arena, concat(arena, cc.forced_includes.data[0], str_lit(".pch"))));
+    }
+    options.prefix_only = pch_prefix;
+    options.prefix_includes = pch_prefix ? 1 : 0;
     u64 predefined = os_now_ns();
 
     // The frontend, set up as tools/sema_dump sets it up for one job.
@@ -239,6 +249,16 @@ i32 cc_compile(Arena* arena, const CcSettings& settings, Slice<Str> raw) {
     pp_run(pp);
     parser_begin(parser, pp);
     bool parsed = parse_translation_unit_tokens(parser);
+    u32 prefix_decls = 0;
+    if (pch_prefix && parsed && pp->error_count == 0 && parser->error_count == 0) {
+        // (Then the rest, as tools/sema_dump goes on from a precompiled prefix.)
+        prefix_decls = parser->decls.count;
+        options.prefix_only = false;
+        if (!pp_enter_main(pp, options)) return kCcErrors;
+        pp_run(pp);
+        parser_append(parser);
+        parsed = parse_translation_unit_tokens(parser);
+    }
     if (!parsed || pp->error_count != 0 || parser->error_count != 0) {
         if (settings.verbose) errf("ucc: %s: %u errors in our frontend\n", cc.source.data, pp->error_count + parser->error_count);
         return kCcErrors;
@@ -250,6 +270,7 @@ i32 cc_compile(Arena* arena, const CcSettings& settings, Slice<Str> raw) {
     sema_begin(sema, parser, sema_options);
     IrOptions ir_options = {};
     ir_options.no_debug_info = !settings.debug_info;
+    ir_options.prefix_types = prefix_decls;
     ir_options.default_libs = cc.default_libs;
     IrStats stats = {};
     Str module = ir_emit_module(sema, out_arena, scratch, &stats, ir_options);

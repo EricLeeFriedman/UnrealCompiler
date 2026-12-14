@@ -220,8 +220,10 @@ python tools\ubt\frontend_check.py --actions bench-results\corpus\actions.json -
 ```
 
 Settings in `ucc.cfg`: `frontend`, `clang` (the LLVM step), `cache_dir`, `frontend_log`,
-`frontend_timeout_s`, `frontend_debug_info` (our objects with CodeView debug info; off by default,
-as in `full_build.py`, because with it a module is about six times the text). Environment:
+`frontend_timeout_s`, `frontend_debug_info` (our objects with CodeView debug info; off when
+not set, as in `full_build.py`, and on in the package's `ucc.cfg`; with `pch_debug_info` too, a module declares its PCH's classes instead of
+describing them, which takes most of the cost away: [frontend.md](frontend.md), the frontend
+route's paragraph under the precompiled prefix's debug information). Environment:
 `UCC_FRONTEND=0` turns the route off for one build, `UCC_KEEP_IR=1` leaves each module beside its
 object (`<object>.ucc.ll`), and `UCC_VERBOSE=1` prints each compile's times.
 

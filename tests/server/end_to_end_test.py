@@ -266,6 +266,25 @@ def run_tests(h: Harness, built_shim: Path) -> None:
     code, _, err = h.run("server", ["x.cpp"], cwd=h.root, shim=bare)
     h.check(code == SHIM_FAILURE and b"ucc.cfg" in err, "a shim without ucc.cfg fails with a clear message")
 
+    print("- UCC_REAL_COMPILER", flush=True)
+    # The package's shim has no real_compiler: ucc-build names the build's own clang-cl instead.
+    cwd = h.root / "work" / "real-compiler"
+    cwd.mkdir(parents=True)
+    result = subprocess.run([str(missing), "--out", "out.obj"], cwd=str(cwd),
+                            env=h.env(UCC_DISABLE="1", UCC_REAL_COMPILER=str(h.compiler)), capture_output=True, timeout=60)
+    h.check(result.returncode == 0 and (cwd / "out.obj").exists(), "UCC_REAL_COMPILER replaces ucc.cfg's real_compiler")
+    unset = h.root / "unset" / "bin"
+    unset.mkdir(parents=True)
+    shutil.copy2(built_shim, unset / f"ucc-shim{EXE}")
+    (unset / "ucc.cfg").write_text("frontend = 0\n", encoding="utf-8")
+    result = subprocess.run([str(unset / f"ucc-shim{EXE}"), "--out", "out2.obj"], cwd=str(cwd),
+                            env=h.env(UCC_DISABLE="1", UCC_REAL_COMPILER=str(h.compiler)), capture_output=True, timeout=60)
+    h.check(result.returncode == 0 and (cwd / "out2.obj").exists(), "a ucc.cfg without real_compiler works with UCC_REAL_COMPILER")
+    result = subprocess.run([str(unset / f"ucc-shim{EXE}"), "--out", "out3.obj"], cwd=str(cwd), env=h.env(UCC_DISABLE="1"),
+                            capture_output=True, timeout=60)
+    h.check(result.returncode == SHIM_FAILURE and b"UCC_REAL_COMPILER" in result.stderr,
+            "without either the shim says what is missing")
+
     print("- server statistics", flush=True)
     stats = h.stats()
     h.check(int(stats.get("compiles", 0)) >= 64 + 12 + 4, f"stats count the compiles: {stats}")

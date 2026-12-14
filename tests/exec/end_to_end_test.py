@@ -14,6 +14,7 @@ Works on Windows and Linux. Run through ctest, or directly:
 import argparse
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -47,6 +48,9 @@ elif mode == "fail":           # fail <code> <file>: leave a partial output, com
 elif mode == "env":            # env <out> <name>: record a variable and the working directory
     with open(sys.argv[2], "w") as f:
         f.write(os.environ.get(sys.argv[3], "<unset>") + "\n" + os.getcwd())
+elif mode == "who":            # who <out> <name>: record which program ran and a variable
+    with open(sys.argv[2], "w") as f:
+        f.write(os.path.basename(sys.executable) + "\n" + os.environ.get(sys.argv[3], "<unset>"))
 elif mode == "args":           # args <out> <anything>...: record the arguments, one per line
     with open(sys.argv[2], "w", encoding="utf-8") as f:
         f.write("\n".join(sys.argv[3:]))
@@ -372,6 +376,64 @@ class EndToEnd(unittest.TestCase):
         failed = ucc_build("ubt", "--actions", actions, "--", sys.executable, fake_ubt, prepared, "-Fail")
         self.assertEqual(failed.returncode, 6)
         self.assertFalse((self.root / "built.txt").exists())
+
+    def stand_in(self, path: Path) -> Path:
+        """A program at `path` that is this Python under another name."""
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if sys.platform != "win32":
+            os.symlink(sys.executable, path)
+            return path
+        # Windows loads a program's DLLs from the folder it is in, not from a link's target, and a
+        # python.exe that cannot find its DLL stops at a system error box. So: a copy, with the
+        # DLLs beside it, and PYTHONHOME (set by frontend_env) for its standard library.
+        path = path.with_suffix(".exe")
+        shutil.copy2(sys.executable, path)
+        for dll in Path(sys.executable).parent.glob("*.dll"):
+            shutil.copy2(dll, path.parent / dll.name)
+        return path
+
+    @staticmethod
+    def frontend_env() -> dict:
+        env = {k: v for k, v in os.environ.items() if not k.startswith("UCC_")}
+        if sys.platform == "win32":
+            env["PYTHONHOME"] = sys.base_prefix
+        return env
+
+    def test_frontend_route(self):
+        clang_cl = self.stand_in(self.root / "llvm" / "clang-cl")
+        shim = self.stand_in(self.root / "package" / "ucc-shim")
+        b = Build(self.root)
+        first = b.add(["who", self.root / "a.txt", "UCC_REAL_COMPILER"], status="a")
+        second = b.add(["who", self.root / "b.txt", "UCC_REAL_COMPILER"], status="b")
+        b.add(["who", self.root / "cl.txt", "UCC_REAL_COMPILER"], status="cl")  # another compiler
+        link = b.add(["who", self.root / "link.txt", "UCC_REAL_COMPILER"], status="link")
+        for i in (first, second, link):
+            b.actions[i]["CommandPath"] = str(clang_cl)
+        b.actions[link]["Type"] = "Link"
+        env = self.frontend_env()
+        result = ucc_build("run", b.write(), "--frontend", shim, env=env)
+        out = result.stdout.replace("\r\n", "\n")
+        self.assertEqual(result.returncode, 0, out + result.stderr)
+        self.assertIn(f"ucc-build: our frontend: 2 of 3 compiles go to it, with {clang_cl} for what it cannot compile\n", out)
+        for name in ("a.txt", "b.txt"):
+            self.assertEqual((self.root / name).read_text().split("\n"), [shim.name, str(clang_cl)])
+        # Not a clang-cl compile: run as written, and the variable reaches it too.
+        self.assertEqual((self.root / "cl.txt").read_text().split("\n")[0], Path(sys.executable).name)
+        self.assertEqual((self.root / "link.txt").read_text().split("\n")[0], clang_cl.name)
+
+        # A clang-cl with ucc.cfg beside it is our shim already (install-toolchain.ps1): left alone.
+        (clang_cl.parent / "ucc.cfg").write_text("frontend = 1\n")
+        result = ucc_build("run", b.write(), "--frontend", shim, env=env)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("ucc-build: our frontend: the build's clang-cl is already our shim\n", result.stdout)
+        self.assertEqual((self.root / "a.txt").read_text().split("\n"), [clang_cl.name, "<unset>"])
+
+        # No clang-cl compiles at all (an MSVC build): nothing goes to the shim, and it says why.
+        for action in b.actions:
+            action["CommandPath"] = sys.executable
+        result = ucc_build("run", b.write(), "--frontend", shim, env=env)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("our frontend: not used, this build does not compile with clang-cl", result.stdout)
 
     def test_compile_server(self):
         if UCC_SERVER is None:

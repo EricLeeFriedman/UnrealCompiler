@@ -1,48 +1,59 @@
 <#
 .SYNOPSIS
-    Makes Unreal Build Tool run every build through ucc-build.
+    Adds the UnrealCompiler executor to an engine's Unreal Build Tool. Run once per engine.
 
 .DESCRIPTION
-    UBT picks its executor from a fixed list, so this adds ours to the engine checkout:
+    UBT picks its executor from a fixed list and plugins cannot add one, so this is the engine
+    change, kept as small as it can be:
 
-    1. copies tools/engine/ubt/UccBuildExecutor.cs to
-       Engine/Restricted/UnrealCompiler/Source/Programs/UnrealBuildTool/, which UBT's project
+    1. copies UccBuildExecutor.cs to
+       Engine/Restricted/UnrealCompiler/Source/Programs/UnrealBuildTool/, a folder UBT's project
        compiles along with its own sources;
     2. adds one line to the start of ExecutorFactory.GetExecutor and PrecreateExecutor that
-       returns that executor when ucc-build is installed;
-    3. copies the built ucc-build.exe and ucc-server.exe to Engine/Binaries/Win64/UnrealCompiler/;
-    4. rebuilds UBT.
+       returns that executor when it finds an UnrealCompiler package;
+    3. rebuilds UBT.
 
-    Every UBT build, from Build.bat, an IDE or UAT, then hands its actions to ucc-build. Set
-    UCC_BUILD_DISABLE=1 to use UBT's own executor for a build, and UCC_BUILD_ARGS for more ucc-build
-    options (for example "--server <path>\ucc-server.exe"). Run it again after rebuilding ucc-build.
-    -Uninstall takes all of it out again. See docs/ubt-executor.md.
+    The compiler is not copied into the engine. The executor looks for the package folder
+    (UnrealCompiler, made by tools/package/make-package.ps1) in a ThirdParty folder of the
+    project or the engine at every build, and when there is none UBT builds as if nothing were
+    installed. See docs/packaging.md. -Uninstall takes the change out again.
+
+    This script works from this repository (tools/engine/) and from inside a package
+    (UnrealCompiler/Engine/), where UccBuildExecutor.cs sits beside it.
 
 .PARAMETER Engine
-    The engine's root folder. Default: engine\ in this repository.
-
-.PARAMETER Config
-    Which build of ucc-build to copy: Release (default) or Debug.
+    The engine's root folder, the one that holds Engine\. Default: from a package, the first
+    folder above it that holds an engine; from this repository, engine\.
 #>
 param(
     [string]$Engine,
-    [string]$Config = "Release",
     [switch]$Uninstall,
     [switch]$SkipUbtBuild
 )
 
 $ErrorActionPreference = "Stop"
-$repo = Resolve-Path (Join-Path $PSScriptRoot "..\..")
-if (-not $Engine) { $Engine = Join-Path $repo "engine" }
-$ubtSource = Join-Path $Engine "Engine\Source\Programs\UnrealBuildTool"
-$factory = Join-Path $ubtSource "Executors\ExecutorFactory.cs"
-$sourceDir = Join-Path $Engine "Engine\Restricted\UnrealCompiler\Source\Programs\UnrealBuildTool"
-$binDir = Join-Path $Engine "Engine\Binaries\Win64\UnrealCompiler"
-if (-not (Test-Path $factory)) { throw "No UnrealBuildTool source at $ubtSource; is -Engine the engine's root folder?" }
 
-# The line added to each method, and how it is found again.
+function Test-EngineRoot([string]$Dir) {
+    Test-Path (Join-Path $Dir "Engine\Source\Programs\UnrealBuildTool\Executors\ExecutorFactory.cs")
+}
+
+$executorSource = Join-Path $PSScriptRoot "UccBuildExecutor.cs"           # in a package
+if (-not (Test-Path $executorSource)) {
+    $executorSource = Join-Path $PSScriptRoot "ubt\UccBuildExecutor.cs"  # in this repository
+}
+if (-not $Engine) {
+    $dir = (Resolve-Path $PSScriptRoot).Path
+    while ($dir -and -not (Test-EngineRoot $dir)) { $dir = Split-Path $dir -Parent }
+    if ($dir) { $Engine = $dir } else { $Engine = Join-Path $PSScriptRoot "..\..\engine" }
+}
+if (-not (Test-EngineRoot $Engine)) { throw "No UnrealBuildTool source under $Engine; pass -Engine <the folder that holds Engine\>" }
+$Engine = (Resolve-Path $Engine).Path
+$factory = Join-Path $Engine "Engine\Source\Programs\UnrealBuildTool\Executors\ExecutorFactory.cs"
+$sourceDir = Join-Path $Engine "Engine\Restricted\UnrealCompiler\Source\Programs\UnrealBuildTool"
+
+# The line added to each method, and how it is found again (older installs used the same marker).
 $marker = "// UnrealCompiler: ucc-build executor"
-$hook = "`t`t{ ActionExecutor? uccBuild = UccBuildExecutor.TryCreate(logger); if (uccBuild != null) { return uccBuild; } } $marker"
+$hook = "`t`t{ ActionExecutor? uccBuild = UccBuildExecutor.TryCreate(targetDescriptors, logger); if (uccBuild != null) { return uccBuild; } } $marker"
 $methods = @("public ActionExecutor GetExecutor(", "public ActionExecutor? PrecreateExecutor(")
 
 $text = [System.IO.File]::ReadAllText($factory)
@@ -62,27 +73,27 @@ if (-not $Uninstall) {
 }
 $updated = [string]::Join($newline, $lines)
 if ($updated -ne $text) {
+    # Source control may have left the file read-only (Perforce does).
+    Set-ItemProperty -LiteralPath $factory -Name IsReadOnly -Value $false
     [System.IO.File]::WriteAllText($factory, $updated, (New-Object System.Text.UTF8Encoding($text.StartsWith([char]0xFEFF))))
 }
 
+# Earlier installs copied the binaries into the engine; the package replaces that.
+$oldBin = Join-Path $Engine "Engine\Binaries\Win64\UnrealCompiler"
+if (Test-Path $oldBin) { Remove-Item -Recurse -Force $oldBin }
+
 if ($Uninstall) {
-    foreach ($dir in @((Join-Path $Engine "Engine\Restricted\UnrealCompiler"), $binDir)) {
-        if (Test-Path $dir) { Remove-Item -Recurse -Force $dir }
-    }
-    Write-Host "Removed the ucc-build executor from $Engine"
+    $restricted = Join-Path $Engine "Engine\Restricted\UnrealCompiler"
+    if (Test-Path $restricted) { Remove-Item -Recurse -Force $restricted }
+    Write-Host "Removed the UnrealCompiler executor from $Engine"
 } else {
     New-Item -ItemType Directory -Force $sourceDir | Out-Null
-    Copy-Item (Join-Path $PSScriptRoot "ubt\UccBuildExecutor.cs") $sourceDir -Force
-    New-Item -ItemType Directory -Force $binDir | Out-Null
-    $built = $true
-    foreach ($exe in @("exec\$Config\ucc-build.exe", "server\$Config\ucc-server.exe")) {
-        $path = Join-Path $repo "build\src\$exe"
-        if (Test-Path $path) { Copy-Item $path $binDir -Force } else { $built = $false; Write-Warning "$path is not built yet" }
-    }
-    if (-not $built) {
-        Write-Warning "UBT uses its own executor until ucc-build.exe is in ${binDir}: build this repository and run this script again"
-    }
-    Write-Host "Installed the ucc-build executor into $Engine"
+    $target = Join-Path $sourceDir "UccBuildExecutor.cs"
+    if (Test-Path $target) { Set-ItemProperty -LiteralPath $target -Name IsReadOnly -Value $false }
+    Copy-Item $executorSource $target -Force
+    Write-Host "Installed the UnrealCompiler executor into $Engine"
+    Write-Host "UBT uses it when it finds a package: <project>\ThirdParty\UnrealCompiler, <project>\Source\ThirdParty\UnrealCompiler,"
+    Write-Host "$Engine\ThirdParty\UnrealCompiler or $Engine\Engine\Source\ThirdParty\UnrealCompiler (or UCC_ROOT)."
 }
 
 if (-not $SkipUbtBuild) {

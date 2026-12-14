@@ -468,6 +468,35 @@ u32 graph_route_to_server(Graph* graph) {
     return routed;
 }
 
+static bool is_clang_cl(Str command) {
+    return path_ends_with(command, str_lit("clang-cl.exe")) || path_ends_with(command, str_lit("clang-cl"));
+}
+
+Str graph_clang_cl(const Graph* graph) {
+    for (u32 i = 0; i < graph->actions.count; ++i) {
+        const Action& action = graph->actions[i];
+        if (action.kind != ActionKind::Compile) continue;
+        Str command = graph_str(graph, action.command_path);
+        if (is_clang_cl(command)) return command;
+    }
+    return {};
+}
+
+u32 graph_route_to_frontend(Graph* graph, Str clang_cl, Str shim) {
+    if (clang_cl.len == 0) return 0;
+    StrId real = strtab_intern(&graph->strings, clang_cl);
+    StrId ours = strtab_intern(&graph->strings, shim);
+    u32 routed = 0;
+    for (u32 i = 0; i < graph->actions.count; ++i) {
+        Action* action = &graph->actions[i];
+        if (action->kind != ActionKind::Compile || action->command_path != real) continue;
+        action->command_path = ours;
+        action->route = Route::Spawn;
+        ++routed;
+    }
+    return routed;
+}
+
 u32 graph_share_pch_debug_info(Graph* graph) {
     const Str extra = str_lit(ucc::kPchDebugInfoArg);
     u32 changed = 0;
@@ -475,7 +504,7 @@ u32 graph_share_pch_debug_info(Graph* graph) {
         if (!graph->compiles[i].creates_pch) continue;
         Action* action = &graph->actions[i];
         Str command = graph_str(graph, action->command_path);
-        if (!path_ends_with(command, str_lit("clang-cl.exe")) && !path_ends_with(command, str_lit("clang-cl"))) continue;
+        if (!is_clang_cl(command)) continue;
         // Only where clang-cl is asked to make the PCH the way UBT asks (/Yc).
         bool creates = false;
         for (u32 k = action->rsp.first, k_end = k + action->rsp.count; k < k_end; ++k) {

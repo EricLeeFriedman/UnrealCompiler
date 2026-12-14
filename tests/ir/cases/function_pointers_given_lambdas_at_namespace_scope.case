@@ -1,0 +1,27 @@
+// A pointer to a function given a lambda that captures nothing, "UNREALED_API void
+// (*GBeginAsyncCommand)(const FString&, const TArray<FString>&) = [](...) {};": the address of
+// the lambda's function, a constant as clang has it (it was a null pointer, so a call through
+// it crashed). So too in braces, after "+", in an array, of a static local and of a const or
+// constexpr one, whose value is used where it is read; and called by an initializer that runs
+// before the variables' own lines ("early" below).
+struct S { int a; };
+extern int (*twice)(int);
+extern int (*table[3])(int);
+int read_early() { return twice(4) * 100 + table[1](5) * 10 + (table[2] == nullptr ? 1 : 0); }
+int early = read_early();
+void (*begin)(const S&, int) = [](const S&, int) {};
+int (*twice)(int) = [](int x) { return 2 * x; };
+int (*thrice)(int){[](int x) { return 3 * x; }};
+int (*four)(int) = +[](int x) { return 4 * x; };
+int (*table[3])(int) = { [](int x) { return x; }, [](int x) { return x - 1; } };
+constexpr int (*five)(int) = [](int x) { return 5 * x; };
+int (*const six)(int) = [](int x) { return 6 * x; };
+int local() {
+  static int (*seven)(int) = [](int x) { return 7 * x; };
+  return seven(1);
+}
+int run() {
+  S s = {};
+  begin(s, 1);
+  return early * 100 + twice(1) + thrice(1) + four(1) + table[0](1) + (five == nullptr ? 100 : five(1)) + six(1) + local();
+}

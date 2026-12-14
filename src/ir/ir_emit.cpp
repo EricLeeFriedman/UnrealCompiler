@@ -5296,6 +5296,19 @@ static bool names_referred_type(Emit* e, u32 node, QualType referred) {
     return typed.type != 0 && !is_unresolved(e->s, typed.type) && (canonical(e->s, typed.type) & ~kQualMask) == (canonical(e->s, referred) & ~kQualMask);
 }
 
+// Whether an initializer is a lambda (in parentheses, or after "+"), whose closure converts to
+// the pointer to its function the variable holds.
+bool closure_init(Emit* e, u32 init) {
+    const Parser* p = e->s->p;
+    for (u32 steps = 0; init != 0 && steps < 8; ++steps) {
+        const Node& n = p->nodes.data[init];
+        bool around = n.kind == NodeKind::Paren || (n.kind == NodeKind::Unary && static_cast<Tok>(n.op) == Tok::Plus);
+        if (!around) break;
+        init = n.first;
+    }
+    return init != 0 && p->nodes.data[init].kind == NodeKind::Lambda;
+}
+
 Val declared_expr(Emit* e, u32 node, u32 decl) {
     Sema* s = e->s;
     const Parser* p = s->p;
@@ -5986,6 +5999,9 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
                     plain_address = operand != 0 && eval_node(s, operand, e->typer.env, &marker, &marker_why) &&
                                     marker.object == 0;
                 }
+                // (Or a lambda's function, "int (*const F)(int) = [](int x) {...};": the address
+                // of the function its closure converts to.)
+                if (!plain_address) plain_address = closure_init(e, number_init);
             }
             // (A const integer of a namespace that is not constexpr and whose initializer is not
             // a constant, "const int32 StaticModuleId = RegisterModule(...)": the variable itself,
@@ -6005,6 +6021,8 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
                 Val made = {};
                 if (number && !plain_init && sc.kind == kVector && init_kind == NodeKind::InitList) {
                     made = vector_from_list(e, declared & ~kQualMask, d.init);
+                } else if (number && sc.kind == kPointer && closure_init(e, number_init)) {
+                    made = rvalue_for(e, number_init, declared & ~kQualMask);
                 } else if (number) {
                     made = convert(e, rvalue(e, number_init), declared & ~kQualMask, false);
                 } else {
@@ -20640,6 +20658,24 @@ static bool image_scalar(Emit* e, ConstImage* image, QualType type, u32 node, u6
         // (A lambda's closure converted to a pointer to its function is not a null pointer,
         // whatever the evaluator makes of it.)
         Expr typed = body_expr(&e->typer, node);
+        u32 written = node;
+        while (written != 0 && p->nodes.data[written].kind == NodeKind::Paren) written = p->nodes.data[written].first;
+        if (typed.type != 0 && canonical_type(s, typed.type).kind == TypeKind::Closure && written != 0 && p->nodes.data[written].kind == NodeKind::Lambda &&
+            e->why == nullptr) {
+            // A lambda written here that captures nothing, "void (*GBeginAsyncCommand)(...) =
+            // [](...) {};": the address of the function it converts to, as clang has it. (Its
+            // closure is no code to run: anything written for it is taken back.)
+            u64 before = arena_pos(e->out);
+            Val v = closure_pointer(e, written, type);
+            if (arena_pos(e->out) != before) arena_reset_to(e->out, before);
+            if (e->why != nullptr || v.text.len == 0 || v.text.data[0] != '@') {
+                e->why = nullptr;
+                return false;
+            }
+            image->address_at.push(offset);
+            image->address_of.push(v.text);
+            return true;
+        }
         if (typed.type == 0 || canonical_type(s, typed.type).kind == TypeKind::Closure) return false;
         // (Nor is one converted by a "+" before it, "+[](const void* p) { ... }".)
         if (holds_lambda(p, node, 0)) return false;

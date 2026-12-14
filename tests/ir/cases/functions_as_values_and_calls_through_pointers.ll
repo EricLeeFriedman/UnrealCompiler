@@ -158,7 +158,7 @@ L0:
   ret i32 %t3
 }
 
-define internal i32 @"?sub@@YAHHH@Z"(i32 %a0, i32 %a1) {
+define internal i32 @"?sub@@YAHHH@Z"(i32 %a0, i32 %a1) alwaysinline {
 L0:
   %v29 = alloca i32, align 4
   %v30 = alloca i32, align 4
@@ -170,7 +170,7 @@ L0:
   ret i32 %t2
 }
 
-define internal i32 @"?apply3@@YAHP6AHHH@ZHH@Z"(ptr %a0, i32 %a1, i32 %a2) {
+define internal i32 @"?apply3@@YAHP6AHHH@ZHH@Z"(ptr %a0, i32 %a1, i32 %a2) alwaysinline {
 L0:
   %v32 = alloca ptr, align 8
   %v33 = alloca i32, align 4

@@ -20751,8 +20751,12 @@ static bool image_scalar(Emit* e, ConstImage* image, QualType type, u32 node, u6
             return true;
         }
         if (typed.type == 0 || canonical_type(s, typed.type).kind == TypeKind::Closure) return false;
-        // (Nor is one converted by a "+" before it, "+[](const void* p) { ... }".)
-        if (holds_lambda(p, node, 0)) return false;
+        // (Nor is one converted by a "+" before it, "+[](const void* p) { ... }". A lambda
+        // called where it is written is no conversion: CHARTEXT's "[]() -> decltype(auto) {
+        // return x; }()" is what it returns.)
+        u32 callee = written != 0 && p->nodes.data[written].kind == NodeKind::Call ? p->nodes.data[written].first : 0;
+        while (callee != 0 && p->nodes.data[callee].kind == NodeKind::Paren) callee = p->nodes.data[callee].first;
+        if ((callee == 0 || p->nodes.data[callee].kind != NodeKind::Lambda) && holds_lambda(p, node, 0)) return false;
     }
     if (sc.kind == kPointer) {
         // A pointer made from a number, INVALID_HANDLE_VALUE ("(HANDLE)(LONG_PTR)-1"): that
@@ -21366,8 +21370,10 @@ static bool image_value(Emit* e, ConstImage* image, QualType type, u32 node, u64
         u64 index = 0;
         for (u32 item = p->nodes.data[node].first; item != 0; item = p->nodes.data[item].next, ++index) {
             NodeKind kind = p->nodes.data[item].kind;
-            if (kind == NodeKind::Pack && !of_lists) {
-                // ("{ std::is_same_v<Ts, T>... }": an element for each of the pack's.)
+            if (kind == NodeKind::Pack && (!of_lists || p->nodes.data[p->nodes.data[item].first].kind == NodeKind::InitList)) {
+                // ("{ std::is_same_v<Ts, T>... }": an element for each of the pack's. Or an
+                // object's list for each, "{ { &query_fn<Ex, Props>, ... }... }" of asio's
+                // any_executor prop_fns_table.)
                 PackUse use = {};
                 if (!body_pack_use(&e->typer, item, &use)) return false;
                 for (u32 k = 0; k < use.count; ++k, ++index) {

@@ -1,0 +1,17 @@
+// An object a constexpr constructor makes from an array variable that is not const, given whole to a reference to an array (Unreal's "TConstArrayView<FTestPair> ExpectedPaths = StaticExpectedPaths;"): a constant holding the array's address and length, as clang has it.
+template <typename T> struct View {
+  T* Data; int Num;
+  template <typename E, int N> constexpr View(E (&Arr)[N]) : Data(Arr), Num(N) {}
+};
+struct Pair { const char* A; const char* B; };
+static Pair Pairs[] = { {"a", "b"}, {"c", "d"} };
+static int Ints[] = {1, 2, 3};
+View<const Pair> PairView = Pairs;
+View<int> IntView(Ints);
+int run() {
+  int r = 0;
+  if (PairView.Num == 2 && PairView.Data == Pairs && PairView.Data[1].B[0] == 'd') r |= 1;
+  Ints[2] = 7;
+  if (IntView.Num == 3 && IntView.Data[2] == 7) r |= 2;
+  return r;
+}

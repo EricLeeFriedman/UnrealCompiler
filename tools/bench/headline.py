@@ -1,13 +1,12 @@
 #!/usr/bin/env python3
 r"""The headline benchmark: one clean build of the BlankCpp editor target (Win64 Development,
-unity on, no debug info in our modules) in four ways, each timed from its first command to the
+unity on, no debug info in our modules) in three ways, each timed from its first command to the
 build's exit. docs/benchmark-headline.md says how to prepare the machine and read the numbers.
 
   msvc      stock UBT, MSVC
   clang-cl  stock UBT, clang-cl 20.1.8
   ours      our build scheduler and frontend: UBT exports its actions, full_build.py plans them and
             ucc-build runs the plan (full_build.py build --fallback)
-  drop-in   stock UBT, with our clang-cl drop-in (tools/ubt/install-toolchain.ps1 -Frontend)
 
     tools\bench\headline.bat state
     tools\bench\headline.bat run msvc --repeat 3
@@ -40,25 +39,15 @@ import bench  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
-ROWS = ["msvc", "clang-cl", "ours", "drop-in"]
+ROWS = ["msvc", "clang-cl", "ours"]
 PROJECT = "blank"
 JOBS = 12
-# The drop-in is UBT's ClangCustom toolchain pointed at the folder install-toolchain.ps1 -Frontend
-# builds. -NoUBA: as for bench.json's "ucc" toolchain, the shim starts processes of its own,
-# which UBA's per-process file tracking does not follow.
-DROP_IN = {
-    "family": "clang",
-    "compiler": ["-Compiler=ClangCustom", "-CompilerVersion=20.1.8"],
-    "env": {"LLVM_CUSTOM_PATH": "{repo}/ucc-toolchain"},
-    "executor_args": ["-NoUBA"],
-}
-TOOLCHAIN = {"msvc": "msvc", "clang-cl": "clang", "ours": "clang", "drop-in": "drop-in"}
+TOOLCHAIN = {"msvc": "msvc", "clang-cl": "clang", "ours": "clang"}
 FREE_DISK_GB = 150  # a clean editor build with our modules on disk, plus room to spare
 
 
 def setup(args: argparse.Namespace) -> Tuple[Dict[str, Any], "bench.Vars", Dict[str, Any]]:
     cfg = bench.load_config(None)
-    cfg["toolchains"]["drop-in"] = DROP_IN
     engine = bench.resolve_engine_root(argparse.Namespace(engine=args.engine), cfg)
     proj = cfg["projects"][PROJECT]
     v = bench.Vars(engine, bench.project_dir(proj, bench.Vars(engine)))
@@ -98,8 +87,7 @@ def run_once(args: argparse.Namespace, row: str, rep: int, cfg: Dict[str, Any], 
     folder.mkdir(parents=True, exist_ok=True)
     env = bench.toolchain_env(cfg, v, TOOLCHAIN[row])
     runner.say(f"{row}, repetition {rep} of {args.repeat}: clean (not timed)")
-    # UBT reuses its makefile while the command line is unchanged, and the drop-in differs from
-    # clang-cl only in an environment variable: start every run from a fresh one.
+    # UBT reuses its makefile while the command line is unchanged: start every run from a fresh one.
     bench.forget_makefiles(cfg, proj, v, runner)
     code, _ = runner.run(ubt(cfg, v, proj, row, ["-Clean"], args.jobs), folder / "clean.log", env=env)
     if code != 0:

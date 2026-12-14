@@ -1,6 +1,6 @@
 # The headline benchmark
 
-One clean build of the same target in four ways, each timed the same way, so anyone with a
+One clean build of the same target in three ways, each timed the same way, so anyone with a
 Windows machine and the engine can reproduce the numbers. `tools\bench\headline.bat` runs a row
 with one command and prints its wall time; this page says how to prepare the machine, what each
 row runs, and how to check that the build it made works.
@@ -14,7 +14,7 @@ once the new runs finish.
 
 ## What is built
 
-The BlankCpp project's editor target, as the four rows build it:
+The BlankCpp project's editor target, as the three rows build it:
 
 | Setting | Value | Where it comes from |
 |---|---|---|
@@ -34,7 +34,7 @@ that folder and `<repo>` is this repository.
 
 - **MSVC and the Windows SDK** that UBT picks for 5.8.4 (`tools\bench\bench.bat check` lists them).
 - **LLVM 20.1.8** in `C:\Program Files\LLVM` (`clang-cl.exe`, `clang.exe`, `lld-link.exe`). The
-  clang-cl row uses it; our rows use its `clang.exe` for the LLVM step and its clang-cl for what
+  clang-cl row uses it; the ours row uses its `clang.exe` for the LLVM step and its clang-cl for what
   falls back.
 - **Our tools**, built in Release:
   ```
@@ -44,13 +44,6 @@ that folder and `<repo>` is this repository.
   That makes `build\default\tests\sema\Release\ucc-frontend.exe` (our frontend) and
   `build\default\src\exec\Release\ucc-build.exe` (our build scheduler), the paths `headline.py` uses by
   default (`--ucc-frontend`, `--ucc-build` to change them).
-- **The drop-in toolchain**, for the drop-in row only:
-  ```
-  powershell -ExecutionPolicy Bypass -File tools\ubt\install-toolchain.ps1 -BuildDir build\default -Frontend
-  ```
-  It fills `<repo>\ucc-toolchain` with our shim as `clang-cl.exe` and writes `frontend = 1` into its
-  `ucc.cfg`. ([build-scheduler.md](build-scheduler.md#our-frontend-in-a-stock-ubt-build) says what the
-  shim does.)
 
 ## The machine
 
@@ -81,7 +74,7 @@ It checks what it can and prints `FIX` beside anything that is off:
 Not checked, but keep them the same across rows: the engine commit, the drive the engine is on,
 and the machine's temperature (leave a minute between runs on a laptop).
 
-## The four rows
+## The three rows
 
 Each run first deletes the target's UBT makefile and runs UBT `-Clean` on the target with the
 row's toolchain. That is setup and is not timed. Then the row's commands run, and the wall time
@@ -92,7 +85,6 @@ the plan and the build together.
 tools\bench\headline.bat run msvc     --repeat 3
 tools\bench\headline.bat run clang-cl --repeat 3
 tools\bench\headline.bat run ours     --repeat 3
-tools\bench\headline.bat run drop-in  --repeat 3
 ```
 
 `--dry-run` (before `run`) prints every command without running anything; it works on any OS.
@@ -142,14 +134,6 @@ runs and adds this run's times to the file. Report such a run as "with history" 
 runs the file had seen; the headline row is without it. To go back to a first build, delete the
 file.
 
-### 4. Stock UBT with our drop-in
-
-The clang-cl row's command with `-Compiler=ClangCustom -CompilerVersion=20.1.8 -NoUBA`, and
-`LLVM_CUSTOM_PATH=<repo>\ucc-toolchain` in the environment, so UBT's clang-cl is our shim.
-(`-NoUBA` because the shim starts processes of its own, which UBA's per-process file tracking
-does not follow.) Afterwards `install-toolchain.ps1 -Check` counts, from
-`ucc-toolchain\frontend.log`, how many compiles our frontend made and how many went to clang-cl.
-
 ## The numbers
 
 Each run writes `bench-results\headline\<date>-<time>-<row>\`:
@@ -168,15 +152,15 @@ interleaved, so slow drift in the machine affects them alike:
 tools\bench\headline.bat run all --repeat 3
 ```
 
-runs msvc, clang-cl, ours, drop-in, then all four again, and again (several row names work the same
+runs msvc, clang-cl, ours, then all three again, and again (several row names work the same
 way), and prints each row's median. A failed repetition stops its row, which then has no median;
 the other rows go on.
 
 ## Correctness
 
 A fast build only counts if the editor it made works. The editor in `<engine>` is the last row's,
-so check the ours and drop-in rows each straight after a run of that row alone (any repetition
-builds the same editor), and the msvc row once for the test counts to compare with:
+so check the ours row straight after a run of that row alone (any repetition builds the same
+editor), and the msvc row once for the test counts to compare with:
 
 ```
 tools\bench\headline.bat run ours

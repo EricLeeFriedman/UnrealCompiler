@@ -7,6 +7,7 @@
 // looked up in the specialization that is named. What it cannot evaluate (a call of a
 // constexpr function, a parameter that has no argument) fails with the reason.
 #if defined(_MSC_VER) && !defined(__clang__)
+#include <cstdio>
 #include <intrin.h>
 #endif
 #include "sema/sema_internal.h"
@@ -3665,6 +3666,15 @@ bool fill_slots(Eval* e, QualType type, u32 object, u32 at, u32* item, bool own_
         // (Elements of class type it leaves out are made too, as from "{}".)
         bool made_each = canonical_type(s, c.a).kind == TypeKind::Record || canonical_type(s, c.a).kind == TypeKind::Array;
         for (u32 i = 0; i < count && (*item != 0 || made_each); ++i) {
+            if (*item != 0 && p->nodes.data[*item].kind == NodeKind::Pack && each == 1 && !made_each) {
+                // ("{ (TCHAR)Name[Indices]... }" of Unreal's GetGeneratedTypeName: one element for
+                // each of the packs' elements.)
+                u64 index = i;
+                if (!fill_array_pack(e, p->nodes.data[*item], c.a, count, object, at, &index, depth + 1)) return false;
+                *item = p->nodes.data[*item].next;
+                i = static_cast<u32>(index) - 1;  // (the loop steps past the last)
+                continue;
+            }
             if (!fill_slots(e, c.a, object, at + i * each, item, false, depth + 1)) return false;
         }
         return true;
@@ -3845,6 +3855,12 @@ static bool local_object_in(Eval* e, QualType type, u32 init, Value* out, u32 de
             // ("__builtin_FILE()": a pointer to its first character.)
             typed[argc].type = type_pointer(s, type_builtin(s, Builtin::Char) | kQualConst);
             typed[argc].category = kPrvalue;
+        } else if (typed[argc].type == 0 && args[argc].object != 0 && args[argc].type != 0 && !is_unresolved(s, args[argc].type) &&
+                   (canonical_type(s, args[argc].type).kind == TypeKind::Pointer || canonical_type(s, args[argc].type).kind == TypeKind::Array)) {
+            // (A pointer of the type it was made with, "+Nums"; or an array a call returned a
+            // reference to, "Forward<R>(Other)": an lvalue.)
+            typed[argc].type = args[argc].type;
+            typed[argc].category = canonical_type(s, args[argc].type).kind == TypeKind::Array ? kLvalue : kPrvalue;
         } else if (typed[argc].type == 0) {
             typed[argc].type = expression_type(e, arg, depth + 1);
             typed[argc].category = kLvalue;
@@ -4258,6 +4274,14 @@ bool run_function_body(Eval* e, u32 chosen, u32 body_inst, QualType fn_type, Val
         if (!ok) return fail(e, Why::Call);
         result = converted;
     }
+    if (result.object != 0 && result.type == 0 && !is_unresolved(s, ft.a)) {
+        // (An array returned by reference, "T&& Forward(T& a)" of one, or a pointer into one:
+        // of the type returned, which a constructor given it is chosen by.)
+        const Type rc = canonical_type(s, ft.a);
+        QualType held = rc.kind == TypeKind::LValueRef || rc.kind == TypeKind::RValueRef ? rc.a : ft.a;
+        TypeKind kind = !is_unresolved(s, held) ? canonical_type(s, held).kind : TypeKind::None;
+        if (kind == TypeKind::Array || kind == TypeKind::Pointer) result.type = canonical(s, held) & ~kQualMask;
+    }
     *out = result;
     return true;
 }
@@ -4315,6 +4339,25 @@ static int string_length_call(Eval* e, const Node& callee, u32 first_arg, Value*
         }
     }
     return -1;  // (no zero: past its end)
+}
+
+// "__builtin_expect(x, c)" and "__builtin_expect_with_probability(x, c, p)" (Unreal's
+// LIKELY/UNLIKELY, in "check(expr)" of a constexpr constructor, TArrayView's): the value of x.
+// 1 if it is worked out, -1 if not, 0 for a call that is neither.
+static int expect_call(Eval* e, const Node& callee, u32 first_arg, Value* out, u32 depth) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    if (callee.kind != NodeKind::Name || callee.ref != 0 || (callee.extra != 0 && callee.extra != callee.tok)) return 0;
+    const PpToken& word = tok_at(s, callee.tok);
+    Str text = word.kind == Tok::Identifier ? ident_text(s, word.ident) : Str{};
+    if (!str_eq(text, str_lit("__builtin_expect")) && !str_eq(text, str_lit("__builtin_expect_with_probability"))) return 0;
+    if (first_arg == 0 || p->nodes.data[first_arg].next == 0) return -1;
+    Value hint = {};
+    if (!eval(e, p->nodes.data[first_arg].next, &hint, depth + 1) || !eval(e, first_arg, out, depth + 1) || out->object != 0) return -1;
+    // (Of type long, as declared: "long __builtin_expect(long, long)".)
+    bool ok = false;
+    *out = convert_to(s, *out, type_builtin(s, Builtin::Long), &ok);
+    return ok ? 1 : -1;
 }
 
 // "__builtin_huge_val()", "__builtin_inf()", "__builtin_nan("")" and their float forms
@@ -4456,8 +4499,19 @@ static bool list_array(Eval* e, u32 node, Value* out, u32 depth) {
 }
 
 static QualType array_type_of(Eval* e, u32 node, u32 depth) {
+    const Parser* p = e->s->p;
     QualType held = expression_type(e, node, depth + 1);
-    return held != 0 && !is_unresolved(e->s, held) && canonical_type(e->s, held).kind == TypeKind::Array ? held : 0;
+    if (held != 0 && !is_unresolved(e->s, held) && canonical_type(e->s, held).kind == TypeKind::Array) return held;
+    // (An array cast to a reference to its own type, "(T&&)Container" of Unreal's GetDataHelper,
+    // or a parameter that refers to one: the array's type.)
+    u32 operand = node;
+    for (u32 steps = 0; operand != 0 && steps < 8 && p->nodes.data[operand].kind == NodeKind::Paren; ++steps) operand = p->nodes.data[operand].first;
+    if (operand != 0 && (p->nodes.data[operand].kind == NodeKind::CStyleCast || p->nodes.data[operand].kind == NodeKind::NamedCast)) operand = p->nodes.data[operand].last;
+    if (operand == 0 || p->nodes.data[operand].kind != NodeKind::Name) return 0;
+    held = expression_type(e, operand, depth + 1);
+    if (held == 0 || is_unresolved(e->s, held)) return 0;
+    if (canonical_type(e->s, held).kind == TypeKind::LValueRef || canonical_type(e->s, held).kind == TypeKind::RValueRef) held = canonical_type(e->s, held).a;
+    return !is_unresolved(e->s, held) && canonical_type(e->s, held).kind == TypeKind::Array ? held : 0;
 }
 
 // Whether integer `v` is of type `b`: by its type, or with none, by its width and sign.
@@ -4588,6 +4642,8 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
         if (folded != 0) return folded > 0 || fail(e, Why::Constant);
         int counted = string_length_call(e, callee, first_arg, out, depth);
         if (counted != 0) return counted > 0 || fail(e, Why::Constant);
+        int expected = expect_call(e, callee, first_arg, out, depth);
+        if (expected != 0) return expected > 0 || fail(e, Why::Constant);
     }
     u32 captured = 0;
     if (QualType closure = !object_call ? callee_closure(e, callee, &captured) : 0; closure != 0) {
@@ -4816,15 +4872,21 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
                     // (A local array, "f(w)" for "unsigned (&)[M]": of the array's type.)
                     typed[i].type = (list_args & (1u << i)) ? v.type : array_type_of(e, arg_nodes[i], depth);
                     typed[i].category = kLvalue;
+                    // (Or one a call returned a reference to, "Get(Forward<R>(Other))": of the
+                    // type it was returned as.)
+                    if (typed[i].type == 0 && v.type != 0 && !is_unresolved(s, v.type) && canonical_type(s, v.type).kind == TypeKind::Array) typed[i].type = v.type;
                     if (typed[i].type != 0) continue;
                     // (A pointer into one, "_Get_unwrapped_n(_Dest, _Count)" given a char*: of the
                     // pointer's type, an lvalue if it is named. Or a reference to one, a parameter
                     // "const char (&InName)[N]" given to "copy_n(_InIt, ...)": what it refers to.)
                     QualType held = !(list_args & (1u << i)) ? expression_type(e, arg_nodes[i], depth + 1) : 0;
-                    if (held != 0 && !is_unresolved(s, held) && canonical_type(s, held).kind == TypeKind::LValueRef) held = canonical_type(s, held).a;
+                    // (Of a reference to an lvalue, "(T&&)Container" with T "const A(&)[N]" in
+                    // Unreal's GetDataHelper: an lvalue.)
+                    bool lvalue_ref = held != 0 && !is_unresolved(s, held) && canonical_type(s, held).kind == TypeKind::LValueRef;
+                    if (lvalue_ref) held = canonical_type(s, held).a;
                     if (held != 0 && !is_unresolved(s, held) && (canonical_type(s, held).kind == TypeKind::Pointer || canonical_type(s, held).kind == TypeKind::Array)) {
                         typed[i].type = held;
-                        typed[i].category = names_lvalue(p, arg_nodes[i]) ? kLvalue : kPrvalue;
+                        typed[i].category = lvalue_ref || names_lvalue(p, arg_nodes[i]) ? kLvalue : kPrvalue;
                         continue;
                     }
                     all_typed = false;
@@ -5855,6 +5917,12 @@ static bool cast_number(Eval* e, const Value& v, QualType type, Value* out) {
         *out = v;
         return true;
     }
+    if (to != type && canonical_type(s, to).kind == TypeKind::Array && v.object != 0 && !is_record_value(s, v)) {
+        // An array named as a reference to one, "(T&&)Container" of Unreal's GetDataHelper: the
+        // same array.
+        *out = v;
+        return true;
+    }
     if (canonical_type(s, to).kind == TypeKind::Pointer && (v.object != 0 || v.bits == 0)) {
         // (A pointer into an array, or the null pointer, "T*(nullptr)": itself.)
         *out = v.object != 0 ? v : make_value(0, 64, true);
@@ -6043,6 +6111,14 @@ bool eval(Eval* e, u32 node, Value* out, u32 depth) {
             }
             if (static_cast<Tok>(n.op) == Tok::Exclaim && v.object != 0 && !is_record_value(s, v)) {
                 *out = bool_value(s, false);  // ("!p" of a pointer into an array: it is not null)
+                return true;
+            }
+            if (static_cast<Tok>(n.op) == Tok::Plus && v.object != 0 && !is_record_value(s, v) && !is_closure_value(s, v)) {
+                // "+Container" of an array (Unreal's GetDataImpl) or of a pointer into one: that
+                // pointer, to the first element of an array.
+                *out = v;
+                QualType array = v.type != 0 && !is_unresolved(s, v.type) && canonical_type(s, v.type).kind == TypeKind::Array ? v.type : array_type_of(e, n.first, depth);
+                if (array != 0) out->type = type_pointer(s, canonical_type(s, array).a);
                 return true;
             }
             if (static_cast<Tok>(n.op) == Tok::Star && is_record_value(s, v) && s->p->nodes.data[n.first].kind == NodeKind::This) {

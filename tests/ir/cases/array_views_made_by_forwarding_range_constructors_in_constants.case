@@ -1,0 +1,36 @@
+// Unreal's reflection data "static constexpr FRigVMCompiledInFunction RigVMFunctions[] = { {
+// ..., .Parameters = MakeArrayView(Params) } };": MakeArrayView(R&&) makes TArrayView by its
+// range constructor, which takes the array's address through Forward<R>, GetDataHelper's
+// "(T&&)Container" and GetDataImpl's "+Container", its count through GetNum, and checks it with
+// "if (__builtin_expect(...))". A constant, as clang has it (it was zeros, made when the program
+// started: 338 such tables in one ControlRig unity file).
+template <class T> struct RR { using type = T; };
+template <class T> struct RR<T&> { using type = T; };
+template <class T> struct RR<T&&> { using type = T; };
+template <class T> constexpr T&& Forward(typename RR<T>::type& a) { return (T&&)a; }
+template <typename T> constexpr auto GetDataImpl(T&& c) { return +c; }
+template <typename T> constexpr auto GetData(T&& c) -> decltype(GetDataImpl((T&&)c)) { return GetDataImpl((T&&)c); }
+template <typename T> constexpr auto GetDataHelper(T&& a) -> decltype(GetData((T&&)a)) { return GetData((T&&)a); }
+template <typename T, unsigned long long N> constexpr unsigned long long GetNum(T (&)[N]) { return N; }
+template <typename R> struct Compat { template <typename T> static constexpr decltype(auto) Get(T&& a) { return GetDataHelper(Forward<T>(a)); } };
+template <typename E> struct View {
+  E* DataPtr; int ArrayNum;
+  template <typename R> constexpr View(R&& Other) : DataPtr(Compat<R>::Get(Forward<R>(Other))) {
+    const auto InCount = GetNum(Forward<R>(Other));
+    if constexpr (sizeof(InCount) > sizeof(int)) { if (__builtin_expect(!!(!(InCount <= 0x7fffffff)), 0)) { __debugbreak(); } }
+    ArrayNum = (int)InCount;
+  }
+};
+template <typename R> constexpr auto MakeArrayView(R&& Other) { return View<const int>(Forward<R>(Other)); }
+struct Arg { const char* name; int dir; };
+template <typename R> constexpr auto MakeArgView(R&& Other) { return View<const Arg>(Forward<R>(Other)); }
+struct Func { const char* name; View<const int> params; View<const Arg> args; };
+struct Statics {
+  static constexpr int Nums[] = { 4, 5 };
+  static constexpr Arg Args[] = { { "Item", 1 }, { "Space", 2 }, { "Bone", 3 } };
+  static constexpr Func Funcs[] = { { "f", MakeArrayView(Nums), MakeArgView(Args) } };
+};
+int read_early();
+int early = read_early();
+int read_early() { return Statics::Funcs[0].params.ArrayNum * 1000 + Statics::Funcs[0].params.DataPtr[1] * 100 + Statics::Funcs[0].args.ArrayNum * 10 + Statics::Funcs[0].args.DataPtr[2].dir; }
+int run() { return early; }

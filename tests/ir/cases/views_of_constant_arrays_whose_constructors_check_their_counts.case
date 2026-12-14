@@ -1,0 +1,21 @@
+// A view of a constant array made in a constant, as Unreal's TArrayView is: its constructor
+// checks its count with "check(ArrayNum >= 0)", which is "if (__builtin_expect(!!(!(x)), 0))
+// {...}". A constant, as clang has it: the view holds the array's address (it was zeros, made
+// when the program started, so an initializer that runs before its line read nothing). So too
+// of the address "+Nums" gives.
+bool Failed(const char*, int) { return false; }
+struct Arg { const char* name; int dir; };
+template <typename E> struct View {
+  E* DataPtr; int ArrayNum;
+  constexpr View(E* d, int n) : DataPtr(d), ArrayNum(n) {
+    { if (__builtin_expect(!!(!(ArrayNum >= 0)), 0)) { if (Failed("ArrayNum >= 0", __LINE__)) { __debugbreak(); } } }
+  }
+};
+constexpr Arg Params[] = { { "Item", 1 }, { "Space", 2 } };
+constexpr int Nums[] = { 4, 5, 6 };
+struct Func { const char* method; View<const Arg> params; View<const int> nums; };
+extern const Func Funcs[];
+int read_early() { return Funcs[0].params.ArrayNum * 100 + Funcs[0].params.DataPtr[1].dir * 10 + Funcs[0].nums.DataPtr[2]; }
+int early = read_early();
+constexpr Func Funcs[] = { { "Exec", View<const Arg>(Params, 2), View<const int>(+Nums, 3) } };
+int run() { return early; }

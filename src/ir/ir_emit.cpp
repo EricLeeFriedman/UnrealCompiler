@@ -20801,13 +20801,13 @@ static bool image_sunk(Emit* e, ConstImage* image, const ConstString* strings, u
             // (An array variable's address, and an element's offset in it,
             // "MakeArrayView(RigVMFunctionParameters_Execute)": that variable, defined or
             // declared in the module as its other uses are.)
-            u64 at = arena_pos(e->scratch);
-            if (!sema_mangle(s, str.variable, 0, e->scratch)) return false;
-            Str name = Str{reinterpret_cast<const char*>(e->scratch->base) + at, arena_pos(e->scratch) - at};
-            note_used(e->m, name, str.variable, 0, false);
+            // (A static member declared inline in its class, "static constexpr Arg Params[]",
+            // named only here: made with the module, as every object file that names it does.)
+            Str name = variable_address_text(e, str.variable);
+            if (name.len == 0) return false;
             char* text = static_cast<char*>(arena_push(e->scratch, name.len + 96, 1));
-            int len = str.element == 0 ? std::snprintf(text, name.len + 96, "@\"%.*s\"", S(name))
-                                       : std::snprintf(text, name.len + 96, "getelementptr inbounds (i8, ptr @\"%.*s\", i64 %llu)", S(name),
+            int len = str.element == 0 ? std::snprintf(text, name.len + 96, "%.*s", S(name))
+                                       : std::snprintf(text, name.len + 96, "getelementptr inbounds (i8, ptr %.*s, i64 %llu)", S(name),
                                                        static_cast<unsigned long long>(str.element));
             image->address_at.push(offset + str.at);
             image->address_of.push(Str{text, static_cast<u64>(len)});

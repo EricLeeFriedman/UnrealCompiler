@@ -1,0 +1,43 @@
+// Unreal's GetGeneratedTypeName<T>(): "static constexpr auto Result =
+// TypeSubstrToCharArray<T>(...)", whose list is "{ (TCHAR)GetTypeSubstr<T>()[Indices]... }", one
+// element for each index of a pack, read from __PRETTY_FUNCTION__. A constant, as clang has it
+// (it was made the first time through, one store for each character: 84 such functions in
+// MovieSceneTracks took LLVM 13 s more than clang's module).
+typedef unsigned int uint32;
+typedef wchar_t TCHAR;
+template <typename T, T... Is> struct TIntegerSequence {};
+template <typename T, T N> using TMakeIntegerSequence = __make_integer_seq<TIntegerSequence, T, N>;
+namespace P {
+struct FSubstr {
+  const char* Ptr; uint32 Length;
+  constexpr char operator[](uint32 Index) const { return Ptr[Index]; }
+  constexpr uint32 Len() const { return Length; }
+  constexpr FSubstr PopFront(int Num = 1) const { return { Ptr + Num, Len() - Num }; }
+  constexpr FSubstr PopBack(int Num = 1) const { return { Ptr, Len() - Num }; }
+  constexpr FSubstr PopFrontAll(char Ch) const { return (Len() > 0 && Ptr[0] == Ch) ? PopFront().PopFrontAll(Ch) : *this; }
+  constexpr FSubstr PopFrontAllNot(char Ch) const { return (Len() > 0 && Ptr[0] != Ch) ? PopFront().PopFrontAllNot(Ch) : *this; }
+  constexpr FSubstr PopBackAll(char Ch) const { return (Len() > 0 && Ptr[Len() - 1] == Ch) ? PopBack().PopBackAll(Ch) : *this; }
+  constexpr FSubstr PopBackAllNot(char Ch) const { return (Len() > 0 && Ptr[Len() - 1] != Ch) ? PopBack().PopBackAllNot(Ch) : *this; }
+};
+template <typename T> constexpr FSubstr GetTypeSubstr() {
+  return FSubstr{ __PRETTY_FUNCTION__, sizeof(__PRETTY_FUNCTION__) - 1 }.PopFrontAllNot('=').PopBackAllNot(']').PopFront().PopBack().PopFrontAll(' ').PopBackAll(' ');
+}
+template <uint32 N> struct TCharArray { TCHAR Array[N + 1]; };
+template <typename T, uint32... I> constexpr TCharArray<sizeof...(I)> TypeSubstrToCharArray(TIntegerSequence<uint32, I...>) {
+  return TCharArray<sizeof...(I)>{ { (TCHAR)GetTypeSubstr<T>()[I]... } };
+}
+}
+template <typename T> inline const TCHAR* GetGeneratedTypeName() {
+  static constexpr auto Result = P::TypeSubstrToCharArray<T>(TMakeIntegerSequence<uint32, P::GetTypeSubstr<T>().Len()>());
+  return Result.Array;
+}
+struct Thing {};
+template <typename A, typename B> struct Pair {};
+int run() {
+  const TCHAR* a = GetGeneratedTypeName<Thing>();
+  const TCHAR* b = GetGeneratedTypeName<Pair<int, Thing>>();
+  int sum = 0;
+  for (int i = 0; a[i] != 0; ++i) sum += a[i] * (i + 1);
+  for (int i = 0; b[i] != 0; ++i) sum += b[i] * (i + 1);
+  return sum;
+}

@@ -1,0 +1,15 @@
+// A static local pointer to a function given a lambda that calls through it, Object Mixer's
+// "static LambdaType SetSoloPerRowRecursively = [](...) { ... SetSoloPerRowRecursively(...); };":
+// one variable, defined once (the lambda's body, made for its address while the variable was
+// being defined, defined it a second time and LLVM rejected the module).
+using Walker = void (*)(int, int*);
+int sum_down(int n) {
+  int total = 0;
+  static Walker walk = [](int k, int* out) {
+    *out += k;
+    if (k > 0) walk(k - 1, out);
+  };
+  walk(n, &total);
+  return total;
+}
+int run() { return sum_down(4) * 100 + sum_down(3); }

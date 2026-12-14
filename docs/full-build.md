@@ -182,3 +182,9 @@ Measured on Linux (gcc 13; this machine's clang has no profile runtime): trained
 runnable editor unity files and evaluated on the other 119, LTO+PGO took 251 s against 269 s for
 LTO alone (−6.5%), with identical IR. `-march=x86-64-v3` (AVX2) on top gained 1.5%, within the
 noise, so the presets leave it out.
+
+`tools/bench/llvm_ab.py` times the LLVM step itself with two or more clang builds on the same
+modules (the largest of a build's `<work>/ll`), in turns, and checks their objects are the same
+bytes. It is how to tell whether a clang trained on our modules would be faster than the one
+installed. The official Windows release of LLVM has been built with PGO since LLVM 18, so the
+comparison that matters is that one against a clang trained on our modules, not against a plain build.

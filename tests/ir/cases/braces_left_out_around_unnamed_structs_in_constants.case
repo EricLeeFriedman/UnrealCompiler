@@ -1,0 +1,23 @@
+// A list whose braces around an unnamed struct are left out, and around the union holding it,
+// "static const ufbx_vec3 ufbxi_one_vec3 = { 1.0f, 1.0f, 1.0f };" for "struct ufbx_vec3 {
+// union { struct { ufbx_real x, y, z; }; ufbx_real v[3]; }; }" (and "const ufbx_quat
+// ufbx_identity_quat = { 0,0,0,1 };"), gives the struct's members its values in order: a
+// constant, as clang has it, not zero until the program starts (where an earlier initializer
+// that reads it would see zero, "early" below). Members the list leaves out are zero.
+typedef double real;
+struct vec3 { union { struct { real x, y, z; }; real v[3]; }; };
+struct quat { union { struct { real x, y, z, w; }; real v[4]; }; };
+struct pair { struct { int a, b; }; int c; };
+extern const vec3 one;
+extern const quat identity;
+extern const pair two;
+extern const vec3 partial;
+int read_early() {
+  return (int)(one.x + one.z) * 100000 + (int)identity.w * 10000 + two.b * 1000 + two.c * 100 + (int)partial.y * 10 + (int)partial.z;
+}
+int early = read_early();
+const vec3 one = { 1.0f, 1.0f, 1.0f };
+const quat identity = { 0, 0, 0, 1 };
+const pair two = { 4, 5, 6 };
+const vec3 partial = { 9, 7 };
+int run() { return early; }

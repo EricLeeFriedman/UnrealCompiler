@@ -1,15 +1,27 @@
 # UnrealCompiler
 
-A Windows C++ compiler for Unreal Engine 5.8 Development Editor builds. It runs as a warm compile
-server that parses engine headers once and forks every translation unit from that snapshot. The
-internals are data-oriented, with arenas and no heap allocation after startup. Our frontend and IR
-feed LLVM first; our own optimizer replaces LLVM later. Anything the server can't compile yet falls
-back to clang-cl, so it is usable early.
+A Windows C++ compiler for Unreal Engine 5.8 Development Editor builds. Our own frontend
+(preprocessor, parser, semantic analysis and LLVM IR generation) compiles each C++ file, and
+LLVM 20 optimizes it and writes the object. The internals are data-oriented, with arenas and no
+heap allocation. Our own optimizer is meant to replace LLVM later. Any file our frontend can't
+compile yet goes to LLVM's own clang-cl, which ships in the same package, so a build always
+completes.
 
-Current milestones: **M0, measure UE 5.8 builds**, and **M1, the compile server**, which passes every
-compile through to clang-cl for now ([docs/compile-server.md](docs/compile-server.md)). Our own
-frontend has its first three stages: the lexer, the preprocessor and the parser
-([docs/frontend.md](docs/frontend.md)).
+It plugs into Unreal Build Tool (UBT) as a compiler of its own, `Compiler=Ucc`, with a small
+patch to five UBT files. It also has a build executor, `ucc-build`, a standalone scheduler that
+runs a UBT build's whole action list with whatever compiler the build uses
+([docs/ubt-executor.md](docs/ubt-executor.md)).
+
+## Status
+
+- The full UE 5.8 editor automation test suite, run on an editor we compiled, gives the same
+  results as one built by stock clang-cl: no test fails on ours that passes on clang-cl's.
+- A real project, HOSS, builds and runs on `Compiler=Ucc`.
+- Our objects carry CodeView debug info by default, so the editor can be debugged.
+- Headline clean editor build on the MainGear machine, without debug info: about 21 minutes
+  with our compiler, against about 65 minutes with clang-cl and about 2.5 hours with MSVC.
+  **These numbers are preliminary**: a rerun on a cleaned machine is in progress.
+  [docs/benchmark-headline.md](docs/benchmark-headline.md) has the method.
 
 ## Use it in a project
 
@@ -23,8 +35,9 @@ after each and a rollback.
 
 | Path | What lives there |
 |---|---|
-| `src/` | The compiler, compile server and driver shim |
-| `src/server/` | The compile server (`ucc-server`) and the driver shim UBT runs as `clang-cl.exe` |
+| `src/` | The compiler, compile server, executor and driver |
+| `src/base/` | Arenas, arrays, hash tables and the other building blocks ([docs/memory.md](docs/memory.md)) |
+| `src/server/` | The driver UBT runs (`ucc.exe` under `Compiler=Ucc`, `clang-cl.exe` in the drop-in toolchain), and the compile server (`ucc-server`) |
 | `src/exec/` | The build executor (`ucc-build`): runs the whole action list of a UBT build ([docs/ubt-executor.md](docs/ubt-executor.md)) |
 | `src/lex/` | The lexer |
 | `tools/lex/` | Compares our lexer with clang's on engine source |
@@ -32,14 +45,18 @@ after each and a rollback.
 | `tools/pp/` | Compares our preprocessor with `clang -E` on the benchmark's compiles |
 | `src/parse/` | The parser: declarations, scopes, and the syntax tree of statements and expressions |
 | `tools/parse/` | Compares our parser's declarations and function bodies with clang's on the benchmark's compiles |
+| `src/sema/` | Semantic analysis: types, templates, constants, record layout, overload resolution |
+| `src/ir/` | Code generation: LLVM IR from what semantic analysis typed |
+| `tools/sema/`, `tools/ir/` | Corpus tools: compare our types, IR and objects with clang's ([docs/cloud-swarm.md](docs/cloud-swarm.md), [docs/full-build.md](docs/full-build.md)) |
 | `tests/` | Correctness checks against clang-cl |
-| `tools/bench/` | The M0 benchmark runner (`bench.py`, `bench.json`) |
-| `tools/ubt/` | The UBT hook: builds the toolchain folder UBT uses, and checks outputs match clang-cl |
-| `tools/engine/` | The engine pin (`engine.lock.json`) and `fetch-engine.ps1` |
+| `tools/bench/` | Benchmark runners: the headline build (`headline.py`), the M0 matrix (`bench.py`), and the whole build with our frontend (`full_build.py`) |
+| `tools/ubt/` | The drop-in toolchain for stock UBT (`-Compiler=ClangCustom`), and checks that outputs match clang-cl |
+| `tools/engine/` | The engine pin (`engine.lock.json`), `fetch-engine.ps1`, and the UBT patch for `Compiler=Ucc` (`install_ucc.py`, [docs/ubt-compiler-ucc.md](docs/ubt-compiler-ucc.md)) |
+| `tools/package/` | Makes the release package, `UnrealCompiler-Win64.zip` ([docs/packaging.md](docs/packaging.md)) |
 | `projects/BlankCpp/` | Minimal C++ project used as the small benchmark |
-| `docs/` | Setup and benchmark guides |
+| `docs/` | Install, design, setup and benchmark guides |
 | `engine/` | Engine checkout, fetched locally (gitignored, never committed) |
-| `ucc-toolchain/` | Toolchain folder with our shim as `clang-cl.exe`, built locally (gitignored) |
+| `ucc-toolchain/` | The drop-in toolchain folder, with our driver as `clang-cl.exe`, built locally (gitignored) |
 | `bench-results/` | Benchmark output (gitignored) |
 
 ## Quick start
@@ -60,3 +77,8 @@ Engine source is never committed here. Epic's EULA allows sharing it only with o
 through Epic's GitHub fork network, and it is over 100 GB with dependencies. Instead,
 `tools/engine/engine.lock.json` pins one commit of a private fork of `EpicGames/UnrealEngine`,
 and `tools/engine/fetch-engine.ps1` checks it out and runs `Setup.bat`.
+
+## License
+
+There is no license file: all rights reserved. LLVM, which the package redistributes, keeps its
+own license ([docs/packaging.md](docs/packaging.md#licensing)).

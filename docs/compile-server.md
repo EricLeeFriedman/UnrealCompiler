@@ -1,13 +1,15 @@
 # The compile server and the UBT hook (M1)
 
-UBT runs our driver shim in place of `clang-cl.exe`. The shim hands each compile to a compile
-server that stays up between builds. At this milestone the server passes every compile through
-to the real clang-cl, so the outputs are the ones clang-cl would have produced. What this proves
-is the plumbing, and what it measures is the cost of going through the server.
+UBT runs our driver shim in place of the compiler. The shim can hand each compile to a compile
+server that stays up between builds. The server passes every compile it gets through to the real
+clang-cl, so the outputs are the ones clang-cl would have produced. What it proves is the
+plumbing, and what it measures is the cost of going through the server.
 
-With `frontend = 1` in `ucc.cfg` (`install-toolchain.ps1 -Frontend`) the shim compiles C++ files
-with our frontend itself and only the rest reaches the server: see
-[ubt-executor.md](ubt-executor.md#our-frontend-in-a-stock-ubt-build).
+Our frontend does not run in the server. With `frontend = 1` in `ucc.cfg` (set in the release
+package for `Compiler=Ucc`, and by `install-toolchain.ps1 -Frontend` for the drop-in toolchain)
+the shim compiles C++ files with our frontend itself, and only the rest reaches the server or
+clang-cl: see [ubt-executor.md](ubt-executor.md#our-frontend-in-a-stock-ubt-build) and
+[packaging.md](packaging.md).
 
 There is one deliberate exception, on by default: compiles that create a precompiled header get
 one extra flag, which moves type debug info out of every translation unit and into the PCH's
@@ -223,8 +225,9 @@ both modes.
   the server needs the custom toolchain step.
 - **Rebuilding the shim rebuilds everything.** UBT treats the compiler executable as an input of
   every action.
-- **Not yet run under UBT.** CI builds and tests the server and shim on Windows against a fake
-  compiler. A real UBT build through it, and the overhead numbers, need the benchmark machine.
+- **Optional.** `Compiler=Ucc` builds do not start the server. CI tests the server and shim on
+  Windows and Linux against a fake compiler, and a full unity editor build has gone through it
+  under `ucc-build` ([ubt-executor.md](ubt-executor.md#through-the-compile-server)).
 
 ## Tests
 

@@ -1,9 +1,11 @@
 # The frontend
 
-Our own C++ frontend, built one stage at a time. Until every stage exists, the compile server
-still hands each compile to clang-cl ([compile-server.md](compile-server.md)), so the quick
-benchmark does not move while this is being built. Each stage is instead checked and measured on
-its own, against clang, on the files the benchmark compiles.
+Our own C++ frontend. Every stage now exists, from the lexer to LLVM IR, and it compiles whole
+Unreal Engine 5.8 builds: an editor built this way passes the engine's automation tests as one
+built by clang-cl does, and it ships as `Compiler=Ucc` ([use-compiler-ucc.md](use-compiler-ucc.md)).
+A file it cannot compile yet goes to LLVM's clang-cl, so a build always completes. Each stage was
+built and checked on its own, against clang, on the files the benchmark compiles; the sections
+below say how. [full-build.md](full-build.md) covers the whole build.
 
 | Stage | State | Checked against |
 |---|---|---|
@@ -17,8 +19,8 @@ its own, against clang, on the files the benchmark compiles.
 | Semantic analysis: overload resolution | done, with template arguments deduced for calls of function templates | the same dump |
 | Semantic analysis: the bodies of template instances | done for the functions calls and operators resolve to | clang's dump of the bodies it instantiated |
 | Semantic analysis: constructors | done for the variables a function declares and the objects `T(a)` and `new T(a)` make | the constructor clang's dump names for each |
-| Semantic analysis: conversions, destructors, closure types, constexpr | next | the same dump, the specializations still missing, mangled names, diagnostics |
-| Code generation: LLVM IR | about half of the benchmark's functions: numbers, pointers, classes with constructors and destructors, member and virtual functions, overloaded operators, templates' instances | running each module against clang's own compile of the same source |
+| Semantic analysis: conversions, destructors, closure types, constexpr | done as far as the build needs them | the same dump, and running the code (below) |
+| Code generation: LLVM IR | done: whole UE editor builds, with CodeView debug info | running each module against clang's own compile of the same source; the objects' symbols against clang-cl's ([full-build.md](full-build.md)); the editor's automation tests |
 
 The target dialect is the one Unreal's clang-cl command lines select: C++20 with Microsoft
 extensions and compatibility (`/std:c++20`, `-fms-compatibility-version=19.50`).
@@ -1271,16 +1273,6 @@ clang does and ours leaves out, so the two numbers say little yet.
 - **`__ptr32`, `__sptr`, `__uptr` and `__unaligned`** on a pointer are not part of its type.
 - **An unnamed class written by a macro** is named by the line in the macro's definition, not
   the line the macro is used on.
-
-## Next: conversions and closure types
-
-Which conversions an argument goes through (clang's dump names them: the constructor or
-conversion function, and the kind of each standard conversion),
-destructors, the return type of a function declared `auto`, parameter packs in
-deduction, closure types for lambdas, then constexpr evaluation proper and requires-expressions.
-The checks stay the same: the 14,981 expressions without a type and the 2.6 million specializations clang instantiates from
-function bodies are what it will be measured on, and the records still not laid out say which
-piece each needs. After them, mangled names, diagnostics and finally the object file.
 
 ## Code generation (`src/ir`)
 

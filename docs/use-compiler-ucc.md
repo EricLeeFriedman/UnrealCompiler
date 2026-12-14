@@ -16,8 +16,8 @@ You need:
 ## 1. Download the package
 
 Get `UnrealCompiler-Win64.zip` from this repository's
-[latest release](https://github.com/EricLeeFriedman/UnrealCompiler/releases/latest). The repository
-is private, so sign in to GitHub first, or use the GitHub CLI:
+[latest release](https://github.com/EricLeeFriedman/UnrealCompiler/releases/latest), in a browser
+or with the GitHub CLI:
 
 ```powershell
 gh release download --repo EricLeeFriedman/UnrealCompiler --pattern UnrealCompiler-Win64.zip

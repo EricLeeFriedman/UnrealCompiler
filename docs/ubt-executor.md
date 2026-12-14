@@ -8,8 +8,9 @@ each one starts from, and which actions the most other work is waiting on.
 
 `ucc-build` runs every action as the command UBT wrote (clang-cl, cl, the linker), with one
 argument added to PCH compiles ([PCH debug info](#pch-debug-info)). Our frontend comes in through
-the compiler, not the executor: with the toolchain installed with `-Frontend`, the clang-cl.exe
-UBT runs is our shim, and it compiles each C++ file with our frontend and LLVM
+the compiler, not the executor: under `Compiler=Ucc` the compiler UBT runs is our shim as
+`ucc.exe` ([packaging.md](packaging.md)), and in the drop-in toolchain installed with
+`-Frontend` it is our shim as `clang-cl.exe`. Either way it compiles each C++ file with our frontend and LLVM
 ([below](#our-frontend-in-a-stock-ubt-build)). That works under UBT's own executor as well as
 this one. What exists here is the executor itself, the analysis, and the place where a frontend
 that takes whole groups at once will plug in.
@@ -230,9 +231,10 @@ object (`<object>.ucc.ll`), and `UCC_VERBOSE=1` prints each compile's times.
 What differs from `full_build.py`: nothing in the objects, but the build is UBT's own. A unity
 build (UBT's default) sends its unity files through our frontend, where `full_build.py` plans the
 non-unity build; `__DATE__` and
-`__TIME__` are the time of the compile, as clang-cl gives them (or `SOURCE_DATE_EPOCH`). Not yet
-measured: a whole editor build this way; the second process costs a process start per compile
-(milliseconds against seconds of compile).
+`__TIME__` are the time of the compile, as clang-cl gives them (or `SOURCE_DATE_EPOCH`). The second
+process costs a process start per compile (milliseconds against seconds of compile). The same
+shim, shipped as `ucc.exe`, built the whole HOSS editor under `Compiler=Ucc` (1,848 compiles, full
+debug info, 60 minutes on 14 cores, [use-compiler-ucc.md](use-compiler-ucc.md)).
 
 ## Against UBT's own executor
 

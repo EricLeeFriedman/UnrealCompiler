@@ -267,6 +267,7 @@ struct Module {
     Array<Str> static_definitions; //   and its definition's text
     Array<Str> static_guards;      //   and, for one made the first time through, its guard's name; else empty
     Array<u32> static_bits;        //   and for a thread_local one, its bit in that guard; else 0
+    Array<u8> static_made;         //   and 1 if its bytes are its value and the guard only registers its end
     Array<Str> static_end_names;   // the static locals to end when the program does: each one's name,
     Array<QualType> static_end_types;  //   and its type
     Array<u32> failed_globals;     // the variables of namespaces whose value is computed when the program
@@ -4522,7 +4523,7 @@ Str thread_address(Emit* e, Str name) {
 i32 lambda_info(Emit* e, u32 lambda);
 bool emit_lambda(Emit* e, u32 index, const char** why);
 
-Str static_local(Emit* e, u32 decl, Str* guard = nullptr, u32* bit = nullptr) {
+Str static_local(Emit* e, u32 decl, Str* guard = nullptr, u32* bit = nullptr, bool* made = nullptr) {
     Sema* s = e->s;
     const Parser* p = s->p;
     Module* m = e->m;
@@ -4534,6 +4535,7 @@ Str static_local(Emit* e, u32 decl, Str* guard = nullptr, u32* bit = nullptr) {
         if (m->static_keys.data[i] != key) continue;
         if (guard != nullptr) *guard = m->static_guards.data[i];
         if (bit != nullptr) *bit = m->static_bits.data[i];
+        if (made != nullptr) *made = m->static_made.data[i] != 0;
         return per_thread ? thread_address(e, m->static_names.data[i]) : m->static_names.data[i];
     }
     if (has_specifier(s, decl, Kw::extern_)) {
@@ -4678,10 +4680,15 @@ Str static_local(Emit* e, u32 decl, Str* guard = nullptr, u32* bit = nullptr) {
     bool tables_only = polymorphic != nullptr && (polymorphic->flags & kLayoutPolymorphic) != 0;
     // (Or with none, of a class whose implicit constructor gives its members values,
     // "static FStaticBasicLogDynamicData LOG_Dynamic;" with "std::atomic<bool> b = false;".)
+    // (Or one that is ended when the program is, "static const FPCGMetadataAttributeDesc TypedDesc{
+    // .ValueType = ... };" with a TArray in it: its bytes from the start all the same, as clang
+    // has them, and only its ending registered the first time through. It is written then, so
+    // it is no constant.)
+    bool destroyed = !ok && !per_thread && needs_destruction(s, type, 0);
     if (!ok && !reference && (d.init != 0 || tables_only || c.kind == TypeKind::Record) && (c.kind == TypeKind::Array || c.kind == TypeKind::Record || sc.kind == kPointer) && !(c.flags & kTypeIncomplete) &&
-        sema_size_align(s, type, &size, &align, &why) && !needs_destruction(s, type, 0)) {
+        sema_size_align(s, type, &size, &align, &why) && (destroyed || !needs_destruction(s, type, 0))) {
         QualType element = c.kind == TypeKind::Array ? canonical(s, c.a) : canonical(s, type);
-        is_constant = (((qt_quals(canonical(s, type)) | qt_quals(element)) & kQualConst) != 0 || has_specifier(s, decl, Kw::constexpr_)) && !has_mutable_member(s, type, 0);
+        is_constant = !destroyed && (((qt_quals(canonical(s, type)) | qt_quals(element)) & kQualConst) != 0 || has_specifier(s, decl, Kw::constexpr_)) && !has_mutable_member(s, type, 0);
         // (Its lambdas typed first, as for a global: the evaluator does not type them, and a
         // constructor chosen without their types is not chosen again, "static
         // FDelayedAutoRegisterHelper Helper(Phase, [] { ... });".)
@@ -4698,10 +4705,11 @@ Str static_local(Emit* e, u32 decl, Str* guard = nullptr, u32* bit = nullptr) {
             if (m->static_keys.data[i] != key) continue;
             if (guard != nullptr) *guard = m->static_guards.data[i];
             if (bit != nullptr) *bit = m->static_bits.data[i];
+            if (made != nullptr) *made = m->static_made.data[i] != 0;
             return per_thread ? thread_address(e, m->static_names.data[i]) : m->static_names.data[i];
         }
     }
-    bool guarded = false;
+    bool guarded = ok && destroyed;
     if (!ok && per_thread && e->thread_bits >= 32) {
         fail(e, "a thread_local local variable made the first time through, of this type");
         return Str{};
@@ -4866,8 +4874,10 @@ Str static_local(Emit* e, u32 decl, Str* guard = nullptr, u32* bit = nullptr) {
     m->static_definitions.push(text);
     m->static_guards.push(guard_name);
     m->static_bits.push(guard_bit);
+    m->static_made.push(ok && destroyed ? 1 : 0);
     if (guard != nullptr) *guard = guard_name;
     if (bit != nullptr) *bit = guard_bit;
+    if (made != nullptr) *made = ok && destroyed;
     return per_thread ? thread_address(e, name) : name;
 }
 
@@ -14626,7 +14636,8 @@ void declare_local(Emit* e, u32 decl, bool made_now = false) {
         // this one must, and _Init_thread_footer marks it made.
         Str guard = {};
         u32 bit = 0;
-        Str name = static_local(e, decl, &guard, &bit);
+        bool bytes_made = false;
+        Str name = static_local(e, decl, &guard, &bit, &bytes_made);
         if (e->why != nullptr || guard.len == 0) return;
         Module* m = e->m;
         if (bit != 0) {
@@ -14700,7 +14711,7 @@ void declare_local(Emit* e, u32 decl, bool made_now = false) {
         if (is_initializer_list(s, declared_type(e, decl), &element)) e->list_backing = name;
         e->static_members = name;
         e->static_member_count = 0;
-        declare_local(e, decl, true);
+        if (!bytes_made) declare_local(e, decl, true);  // (one whose bytes are its value: only its end)
         e->static_members = Str{};
         e->list_backing = Str{};
         flush_temps(e);  // (its initializer's temporaries are made only on this path)
@@ -24630,6 +24641,7 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
     m->static_definitions.init(scratch, 16);
     m->static_guards.init(scratch, 16);
     m->static_bits.init(scratch, 16);
+    m->static_made.init(scratch, 16);
     m->static_end_names.init(scratch, 16);
     m->static_end_types.init(scratch, 16);
     m->captures.init(scratch, 32);

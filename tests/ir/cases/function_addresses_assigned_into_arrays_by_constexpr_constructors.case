@@ -1,0 +1,32 @@
+// Function addresses a constexpr constructor puts in an array member, from its braces or assigned in its body (PCG's FBroadcastableTypes, "TransformFuncs[A][B] = &GetValuesWithBroadcast_Internal<A, B>"): the object is a constant with those addresses in it.
+using Fn = int (*)(int);
+template <typename A, typename B> int Twice(int x) { return x * 2 + static_cast<int>(sizeof(A) + sizeof(B)); }
+int Plain(int x) { return x + 1; }
+template <typename T> struct Id;
+template <> struct Id<char> { static constexpr int Value = 0; };
+template <> struct Id<short> { static constexpr int Value = 1; };
+template <> struct Id<int> { static constexpr int Value = 2; };
+struct Table {
+  static constexpr int Count = 3;
+  template <typename A, typename B> constexpr void Set() {
+    Ok[Id<A>::Value][Id<B>::Value] = true;
+    Funcs[Id<A>::Value][Id<B>::Value] = &Twice<A, B>;
+  }
+  constexpr Table() : Ok{ {false} }, Funcs{ {nullptr} } {
+    for (int i = 0; i < Count; ++i) Ok[i][i] = true;
+    Set<char, short>();
+    Set<short, int>();
+  }
+  bool Ok[Count][Count];
+  Fn Funcs[Count][Count];
+};
+struct Listed { Fn Funcs[2]; int n; constexpr Listed() : Funcs{&Plain, nullptr}, n(2) {} };
+inline static constexpr Table T{};
+constexpr Listed L{};
+int run() {
+  int r = 0;
+  if (T.Ok[0][1] && T.Ok[1][2] && T.Ok[2][2] && !T.Ok[1][0] && T.Funcs[0][0] == nullptr) r |= 1;
+  if (T.Funcs[0][1](5) == 13 && T.Funcs[1][2](1) == 8) r |= 2;
+  if (L.Funcs[0](4) == 5 && L.Funcs[1] == nullptr && L.n == 2) r |= 4;
+  return r;
+}

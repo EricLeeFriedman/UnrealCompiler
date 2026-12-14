@@ -1,0 +1,16 @@
+// A static local whose class needs ending, made by designated initializers and constexpr constructors (PCG's GetDefaultAttributeDesc "static const FPCGMetadataAttributeDesc TypedDesc{.ValueType = ...}" with a TArray in it): its bytes are its value from the start, as clang has them; the first call only registers its ending.
+enum class E : unsigned char { Unknown, Float, Double };
+int ended = 0;
+struct Arr { int* p; int n; constexpr Arr() : p(nullptr), n(0) {} ~Arr() { ++ended; } };
+template <typename T> struct Ptr { T* o; constexpr Ptr(decltype(nullptr)) : o(nullptr) {} };
+struct Desc { int Name = 0; E ValueType = E::Unknown; Arr Items; Ptr<const int> Object = nullptr; E Key = E::Unknown; };
+template <typename T> const Desc& Get();
+template <> inline const Desc& Get<float>() { static const Desc TypedDesc{.ValueType = E::Float}; return TypedDesc; }
+template <> inline const Desc& Get<double>() { static const Desc TypedDesc{.ValueType = E::Double, .Key = E::Float}; return TypedDesc; }
+int run() {
+  int r = 0;
+  if (Get<float>().ValueType == E::Float && Get<float>().Key == E::Unknown) r |= 1;
+  if (Get<double>().ValueType == E::Double && Get<double>().Key == E::Float && &Get<double>() == &Get<double>()) r |= 2;
+  if (Get<float>().Items.p == nullptr && ended == 0) r |= 4;
+  return r;
+}

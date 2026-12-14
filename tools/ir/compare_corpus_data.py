@@ -147,7 +147,7 @@ def content(o, si, start, end, depth, seen):
 def target(o, symidx, depth, seen):
     name, value, secnum, storage, naux = o.symbols[symidx]
     if secnum <= 0 or storage == 2 and not name.startswith("??_C@") or o.sections[secnum - 1]["chars"] & CODE and not naux:
-        return name  # (a function by its name, whether it is internal or not: clang makes some internal that ours does not)
+        return same_name(name)  # (a function by its name, whether it is internal or not: clang makes some internal that ours does not)
     if depth > 3 or (secnum, value) in seen:
         return "local"
     seen = seen | {(secnum, value)}

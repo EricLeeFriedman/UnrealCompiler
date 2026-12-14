@@ -1,0 +1,18 @@
+// A template template parameter deduced from a call's argument: "template <template <class>
+// class C, class T> f(const C<T>&)" given a TBase<char>, a TDer<char> (C is TDer), or a class
+// that is no specialization but derives from one (C is its base's template). Two parameters too.
+template<class T> struct TBase { int Val = 5; int Get() const { return Val + (int)sizeof(T); } };
+template<class T> struct TDer : TBase<T> { int Twice() const { return this->Get() * 2; } };
+struct FPlain : TBase<double> { };
+template<class K, class V> struct TMap2 { K k; V v; };
+template<template<class> class C, class T> int Wrap(const C<T>& c) { return c.Get() + (int)sizeof(T) * 1000; }
+template<template<class> class C, class T> int Twice(C<T>& c) { return c.Twice(); }
+template<template<class, class> class M, class K, class V> int Pair(M<K, V>& m) { return (int)sizeof(K) * 10 + (int)sizeof(V); }
+
+int run() {
+    TBase<char> b;
+    TDer<char> d;
+    FPlain p;
+    TMap2<short, long long> m{};
+    return Wrap(b) + Wrap(d) * 10 + Twice(d) * 100 + Wrap(p) * 10000 + Pair(m) * 100000000;
+}

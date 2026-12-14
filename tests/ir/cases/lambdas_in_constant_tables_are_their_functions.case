@@ -1,0 +1,24 @@
+// A lambda that captures nothing, in a constant table of function pointers (UHT's PartialInfo,
+// "{ [](ETypeConstructPhase) -> FPartialClass* { return &..._PartialParams; }, TEXT(...), ...}"),
+// is the function it converts to: the table is constant data, as clang has it. (Made when the
+// program started, a registration another initializer runs could read a null pointer from it.)
+enum ETypeConstructPhase { Phase0, Phase1 };
+struct FPartialClass { int x; };
+struct FInfo { int n; };
+struct FVersion {};
+struct FPartialRegisterCompiledInInfo { FPartialClass* (*OuterRegister)(ETypeConstructPhase); const char* Name; FInfo* Info; FVersion Version; };
+FPartialClass Params = {5};
+FPartialClass Other = {40};
+FInfo Info1;
+struct Statics {
+    static constexpr FPartialRegisterCompiledInInfo PartialInfo[] = {
+        { [](ETypeConstructPhase) -> FPartialClass* { return &Params; }, "P", &Info1, FVersion() },
+        { [](ETypeConstructPhase Phase) -> FPartialClass* { return Phase == Phase1 ? &Other : &Params; }, "Q", &Info1, FVersion() },
+    };
+};
+using Fn = int (*)(int);
+struct S { Fn f; int k; };
+S s1 = { [](int x) { return x + 2; }, 3 };
+struct Reg { FPartialClass* (*first)(ETypeConstructPhase); Reg(const FPartialRegisterCompiledInInfo* i) : first(i->OuterRegister) {} };
+static Reg R(Statics::PartialInfo);
+int run() { return R.first(Phase0)->x + Statics::PartialInfo[1].OuterRegister(Phase1)->x + s1.f(1) + s1.k; }

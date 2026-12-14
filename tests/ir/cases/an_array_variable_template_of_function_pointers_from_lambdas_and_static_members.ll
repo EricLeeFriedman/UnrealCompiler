@@ -10,19 +10,7 @@ L0:
   ret i1 true
 }
 
-define internal void @"global.init.0"() {
-L0:
-  %m0 = alloca [1 x i8], align 1
-  call void @llvm.memset.p0.i64(ptr align 8 @"?Plain@@3QBQ6A_NAEBN0@ZB", i8 0, i64 24, i1 false)
-  store ptr @"lambda.0.invoke", ptr @"?Plain@@3QBQ6A_NAEBN0@ZB", align 8
-  %t0 = getelementptr inbounds i8, ptr @"?Plain@@3QBQ6A_NAEBN0@ZB", i64 8
-  store ptr @"?Less@?$Traits@N@@SA_NAEBN0@Z", ptr %t0, align 8
-  %t1 = getelementptr inbounds i8, ptr @"?Plain@@3QBQ6A_NAEBN0@ZB", i64 16
-  store ptr @"?Greater@?$Traits@N@@SA_NAEBN0@Z", ptr %t1, align 8
-  ret void
-}
-
-@"?Plain@@3QBQ6A_NAEBN0@ZB" = internal global [24 x i8] zeroinitializer, align 8
+@"?Plain@@3QBQ6A_NAEBN0@ZB" = internal constant <{ ptr, ptr, ptr }> <{ ptr @"lambda.0.invoke", ptr @"?Less@?$Traits@N@@SA_NAEBN0@Z", ptr @"?Greater@?$Traits@N@@SA_NAEBN0@Z" }>, align 8
 
 define dso_local i32 @"?run@@YAHXZ"() {
 L0:
@@ -134,15 +122,6 @@ L0:
 
 $"?Greater@?$Traits@N@@SA_NAEBN0@Z" = comdat any
 
-define internal void @"global.init.ordered"() {
-L0:
-  call void @"global.init.0"()
-  call void @"??__E?$Compare@N@@3QBQ6A_NAEBN0@ZB@@YAXXZ"()
-  ret void
-}
-
-@llvm.global_ctors = appending global [1 x { i32, ptr, ptr }] [{ i32, ptr, ptr } { i32 65535, ptr @"global.init.ordered", ptr null }]
-
 define internal zeroext i1 @"lambda.0.invoke"(ptr %a0, ptr %a1) {
 L0:
   %r = call zeroext i1 @"lambda.0"(ptr null, ptr %a0, ptr %a1)
@@ -184,22 +163,7 @@ L0:
   ret i1 %t4
 }
 
-define internal void @"??__E?$Compare@N@@3QBQ6A_NAEBN0@ZB@@YAXXZ"() {
-L0:
-  %m0 = alloca [1 x i8], align 1
-  %m1 = alloca [1 x i8], align 1
-  call void @llvm.memset.p0.i64(ptr align 8 @"??$Compare@N@@3QBQ6A_NAEBN0@ZB", i8 0, i64 32, i1 false)
-  store ptr @"lambda.1.invoke", ptr @"??$Compare@N@@3QBQ6A_NAEBN0@ZB", align 8
-  %t0 = getelementptr inbounds i8, ptr @"??$Compare@N@@3QBQ6A_NAEBN0@ZB", i64 8
-  store ptr @"?Less@?$Traits@N@@SA_NAEBN0@Z", ptr %t0, align 8
-  %t1 = getelementptr inbounds i8, ptr @"??$Compare@N@@3QBQ6A_NAEBN0@ZB", i64 16
-  store ptr @"lambda.2.invoke", ptr %t1, align 8
-  %t2 = getelementptr inbounds i8, ptr @"??$Compare@N@@3QBQ6A_NAEBN0@ZB", i64 24
-  store ptr @"?Greater@?$Traits@N@@SA_NAEBN0@Z", ptr %t2, align 8
-  ret void
-}
+$"??$Compare@N@@3QBQ6A_NAEBN0@ZB" = comdat any
 
-@"??$Compare@N@@3QBQ6A_NAEBN0@ZB" = internal global [32 x i8] zeroinitializer, align 8
-
-declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)
+@"??$Compare@N@@3QBQ6A_NAEBN0@ZB" = linkonce_odr dso_local constant <{ ptr, ptr, ptr, ptr }> <{ ptr @"lambda.1.invoke", ptr @"?Less@?$Traits@N@@SA_NAEBN0@Z", ptr @"lambda.2.invoke", ptr @"?Greater@?$Traits@N@@SA_NAEBN0@Z" }>, comdat, align 8
 

@@ -35,8 +35,6 @@ L0:
 
 $"??$Make@UD@@HH@@YAPEBUImpl@@HH@Z" = comdat any
 
-@llvm.global_ctors = appending global [1 x { i32, ptr, ptr }] [{ i32, ptr, ptr } { i32 65535, ptr @"??__E?Instance@?$Iface@UD@@$01@@2UImpl@@B@@YAXXZ", ptr @"?Instance@?$Iface@UD@@$01@@2UImpl@@B" }]
-
 define internal i32 @"lambda.0.invoke"(ptr %a0) {
 L0:
   %r = call i32 @"lambda.0"(ptr null, ptr %a0)
@@ -73,26 +71,9 @@ L0:
   ret void
 }
 
-define linkonce_odr dso_local void @"??__E?Instance@?$Iface@UD@@$01@@2UImpl@@B@@YAXXZ"() comdat {
-L0:
-  %m0 = alloca [1 x i8], align 1
-  %m1 = alloca [1 x i8], align 1
-  call void @llvm.memset.p0.i64(ptr align 8 @"?Instance@?$Iface@UD@@$01@@2UImpl@@B", i8 0, i64 24, i1 false)
-  %t0 = trunc i64 4 to i32
-  %t1 = mul i32 %t0, 2
-  store i32 %t1, ptr @"?Instance@?$Iface@UD@@$01@@2UImpl@@B", align 4
-  %t2 = getelementptr inbounds i8, ptr @"?Instance@?$Iface@UD@@$01@@2UImpl@@B", i64 8
-  store ptr @"lambda.0.invoke", ptr %t2, align 8
-  %t3 = getelementptr inbounds i8, ptr @"?Instance@?$Iface@UD@@$01@@2UImpl@@B", i64 16
-  store ptr @"lambda.1.invoke", ptr %t3, align 8
-  ret void
-}
-
-$"??__E?Instance@?$Iface@UD@@$01@@2UImpl@@B@@YAXXZ" = comdat any
-
 $"?Instance@?$Iface@UD@@$01@@2UImpl@@B" = comdat any
 
-@"?Instance@?$Iface@UD@@$01@@2UImpl@@B" = linkonce_odr dso_local global [24 x i8] zeroinitializer, comdat, align 8
+@"?Instance@?$Iface@UD@@$01@@2UImpl@@B" = linkonce_odr dso_local constant <{ [8 x i8], ptr, ptr }> <{ [8 x i8] c"\08\00\00\00\00\00\00\00", ptr @"lambda.0.invoke", ptr @"lambda.1.invoke" }>, comdat, align 8
 
 declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)
 

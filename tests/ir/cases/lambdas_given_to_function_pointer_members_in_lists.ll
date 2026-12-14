@@ -55,6 +55,7 @@ L0:
   %m2 = alloca [1 x i8], align 1
   %m3 = alloca [1 x i8], align 1
   %m4 = alloca [1 x i8], align 1
+  %m5 = alloca [1 x i8], align 1
   %v34 = alloca [24 x i8], align 8
   %v38 = alloca [16 x i8], align 8
   %t0 = load atomic i32, ptr @"static.30.0.guard" unordered, align 4
@@ -138,15 +139,15 @@ declare dso_local void @_Init_thread_footer(ptr)
 
 declare nonnull ptr @llvm.threadlocal.address.p0(ptr nonnull)
 
-@"static.30.0" = internal global [24 x i8] zeroinitializer, align 8
-
-@"static.30.0.guard" = internal global i32 0, align 4
-
 define internal ptr @"lambda.0.invoke"(i64 %a0, ptr %a1) {
 L0:
   %r = call ptr @"lambda.0"(ptr null, i64 %a0, ptr %a1)
   ret ptr %r
 }
+
+@"static.30.0" = internal global [24 x i8] zeroinitializer, align 8
+
+@"static.30.0.guard" = internal global i32 0, align 4
 
 define internal i32 @"lambda.1.invoke"(i32 %a0) {
 L0:

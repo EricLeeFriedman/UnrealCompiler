@@ -126,6 +126,129 @@ Str unnamed_type_name(Sema* s, u32 cls) {
 // function, an unnamed namespace, or a template that `inst` has no arguments for.
 bool put_local_home(Mangler* m, u32 cls, u32 inst);
 
+// clang's xxh3_64bits (XXH3, 64 bits, seed 0, the default secret), which names an unnamed
+// namespace after the main file: "?A0x" and the low 32 bits of this of the file's name.
+const u8 kXxh3Secret[192] = {
+    0xb8, 0xfe, 0x6c, 0x39, 0x23, 0xa4, 0x4b, 0xbe, 0x7c, 0x01, 0x81, 0x2c, 0xf7, 0x21, 0xad, 0x1c,
+    0xde, 0xd4, 0x6d, 0xe9, 0x83, 0x90, 0x97, 0xdb, 0x72, 0x40, 0xa4, 0xa4, 0xb7, 0xb3, 0x67, 0x1f,
+    0xcb, 0x79, 0xe6, 0x4e, 0xcc, 0xc0, 0xe5, 0x78, 0x82, 0x5a, 0xd0, 0x7d, 0xcc, 0xff, 0x72, 0x21,
+    0xb8, 0x08, 0x46, 0x74, 0xf7, 0x43, 0x24, 0x8e, 0xe0, 0x35, 0x90, 0xe6, 0x81, 0x3a, 0x26, 0x4c,
+    0x3c, 0x28, 0x52, 0xbb, 0x91, 0xc3, 0x00, 0xcb, 0x88, 0xd0, 0x65, 0x8b, 0x1b, 0x53, 0x2e, 0xa3,
+    0x71, 0x64, 0x48, 0x97, 0xa2, 0x0d, 0xf9, 0x4e, 0x38, 0x19, 0xef, 0x46, 0xa9, 0xde, 0xac, 0xd8,
+    0xa8, 0xfa, 0x76, 0x3f, 0xe3, 0x9c, 0x34, 0x3f, 0xf9, 0xdc, 0xbb, 0xc7, 0xc7, 0x0b, 0x4f, 0x1d,
+    0x8a, 0x51, 0xe0, 0x4b, 0xcd, 0xb4, 0x59, 0x31, 0xc8, 0x9f, 0x7e, 0xc9, 0xd9, 0x78, 0x73, 0x64,
+    0xea, 0xc5, 0xac, 0x83, 0x34, 0xd3, 0xeb, 0xc3, 0xc5, 0x81, 0xa0, 0xff, 0xfa, 0x13, 0x63, 0xeb,
+    0x17, 0x0d, 0xdd, 0x51, 0xb7, 0xf0, 0xda, 0x49, 0xd3, 0x16, 0x55, 0x26, 0x29, 0xd4, 0x68, 0x9e,
+    0x2b, 0x16, 0xbe, 0x58, 0x7d, 0x47, 0xa1, 0xfc, 0x8f, 0xf8, 0xb8, 0xd1, 0x7a, 0xd0, 0x31, 0xce,
+    0x45, 0xcb, 0x3a, 0x8f, 0x95, 0x16, 0x04, 0x28, 0xaf, 0xd7, 0xfb, 0xca, 0xbb, 0x4b, 0x40, 0x7e,
+};
+constexpr u64 kXxhPrime32_1 = 0x9E3779B1u;
+constexpr u64 kXxhPrime32_2 = 0x85EBCA77u;
+constexpr u64 kXxhPrime32_3 = 0xC2B2AE3Du;
+constexpr u64 kXxhPrime64_1 = 0x9E3779B185EBCA87ull;
+constexpr u64 kXxhPrime64_2 = 0xC2B2AE3D27D4EB4Full;
+constexpr u64 kXxhPrime64_3 = 0x165667B19E3779F9ull;
+constexpr u64 kXxhPrime64_4 = 0x85EBCA77C2B2AE63ull;
+constexpr u64 kXxhPrime64_5 = 0x27D4EB2F165667C5ull;
+constexpr u64 kXxhPrimeMx1 = 0x165667919E3779F9ull;
+constexpr u64 kXxhPrimeMx2 = 0x9FB21C651E98DF25ull;
+
+u64 xxh_rotl(u64 v, u32 r) { return (v << r) | (v >> (64 - r)); }
+u64 xxh_swap64(u64 v) {
+    u64 out = 0;
+    for (u32 i = 0; i < 8; ++i) out = (out << 8) | ((v >> (8 * i)) & 0xFF);
+    return out;
+}
+u64 xxh64_avalanche(u64 h) {
+    h ^= h >> 33;
+    h *= kXxhPrime64_2;
+    h ^= h >> 29;
+    h *= kXxhPrime64_3;
+    return h ^ (h >> 32);
+}
+u64 xxh3_avalanche(u64 h) {
+    h ^= h >> 37;
+    h *= kXxhPrimeMx1;
+    return h ^ (h >> 32);
+}
+u64 xxh3_mix16(const u8* in, const u8* secret) {
+    return detail::hash_mum(detail::hash_read64(in) ^ detail::hash_read64(secret), detail::hash_read64(in + 8) ^ detail::hash_read64(secret + 8));
+}
+void xxh3_stripe(u64* acc, const u8* in, const u8* secret) {
+    for (u32 i = 0; i < 8; ++i) {
+        u64 value = detail::hash_read64(in + 8 * i);
+        u64 key = value ^ detail::hash_read64(secret + 8 * i);
+        acc[i ^ 1] += value;
+        acc[i] += (key & 0xFFFFFFFFull) * (key >> 32);
+    }
+}
+u64 xxh3_64(const u8* in, u64 len) {
+    const u8* secret = kXxh3Secret;
+    if (len == 0) return xxh64_avalanche(detail::hash_read64(secret + 56) ^ detail::hash_read64(secret + 64));
+    if (len <= 3) {
+        u32 combined = (u32{in[0]} << 16) | (u32{in[len >> 1]} << 24) | u32{in[len - 1]} | (static_cast<u32>(len) << 8);
+        return xxh64_avalanche(u64{combined} ^ (detail::hash_read32(secret) ^ detail::hash_read32(secret + 4)));
+    }
+    if (len <= 8) {
+        u64 joined = detail::hash_read32(in + len - 4) + (detail::hash_read32(in) << 32);
+        u64 h = joined ^ (detail::hash_read64(secret + 8) ^ detail::hash_read64(secret + 16));
+        h ^= xxh_rotl(h, 49) ^ xxh_rotl(h, 24);
+        h *= kXxhPrimeMx2;
+        h ^= (h >> 35) + len;
+        h *= kXxhPrimeMx2;
+        return h ^ (h >> 28);
+    }
+    if (len <= 16) {
+        u64 lo = detail::hash_read64(in) ^ (detail::hash_read64(secret + 24) ^ detail::hash_read64(secret + 32));
+        u64 hi = detail::hash_read64(in + len - 8) ^ (detail::hash_read64(secret + 40) ^ detail::hash_read64(secret + 48));
+        return xxh3_avalanche(len + xxh_swap64(lo) + hi + detail::hash_mum(lo, hi));
+    }
+    u64 acc = len * kXxhPrime64_1;
+    if (len <= 128) {
+        if (len > 32) {
+            if (len > 64) {
+                if (len > 96) {
+                    acc += xxh3_mix16(in + 48, secret + 96);
+                    acc += xxh3_mix16(in + len - 64, secret + 112);
+                }
+                acc += xxh3_mix16(in + 32, secret + 64);
+                acc += xxh3_mix16(in + len - 48, secret + 80);
+            }
+            acc += xxh3_mix16(in + 16, secret + 32);
+            acc += xxh3_mix16(in + len - 32, secret + 48);
+        }
+        acc += xxh3_mix16(in, secret);
+        acc += xxh3_mix16(in + len - 16, secret + 16);
+        return xxh3_avalanche(acc);
+    }
+    if (len <= 240) {
+        for (u32 i = 0; i < 8; ++i) acc += xxh3_mix16(in + 16 * i, secret + 16 * i);
+        acc = xxh3_avalanche(acc);
+        for (u64 i = 8; i < len / 16; ++i) acc += xxh3_mix16(in + 16 * i, secret + 16 * (i - 8) + 3);
+        acc += xxh3_mix16(in + len - 16, secret + 136 - 17);
+        return xxh3_avalanche(acc);
+    }
+    // (Longer: stripes of 64 bytes into eight lanes, scrambled after each block of 16.)
+    u64 lanes[8] = {kXxhPrime32_3, kXxhPrime64_1, kXxhPrime64_2, kXxhPrime64_3, kXxhPrime64_4, kXxhPrime32_2, kXxhPrime64_5, kXxhPrime32_1};
+    const u64 block = 64 * 16;
+    u64 blocks = (len - 1) / block;
+    for (u64 b = 0; b < blocks; ++b) {
+        for (u32 n = 0; n < 16; ++n) xxh3_stripe(lanes, in + b * block + 64 * n, secret + 8 * n);
+        for (u32 i = 0; i < 8; ++i) {
+            u64 a = lanes[i];
+            a ^= a >> 47;
+            a ^= detail::hash_read64(secret + 192 - 64 + 8 * i);
+            lanes[i] = a * kXxhPrime32_1;
+        }
+    }
+    u64 stripes = ((len - 1) - block * blocks) / 64;
+    for (u64 n = 0; n < stripes; ++n) xxh3_stripe(lanes, in + blocks * block + 64 * n, secret + 8 * n);
+    xxh3_stripe(lanes, in + len - 64, secret + 192 - 64 - 7);
+    u64 result = len * kXxhPrime64_1;
+    for (u32 i = 0; i < 4; ++i) result += detail::hash_mum(lanes[2 * i] ^ detail::hash_read64(secret + 11 + 16 * i), lanes[2 * i + 1] ^ detail::hash_read64(secret + 11 + 16 * i + 8));
+    return xxh3_avalanche(result);
+}
+
 bool put_scopes(Mangler* m, u32 sc, u32 inst) {
     Sema* s = m->s;
     const Parser* p = s->p;
@@ -135,14 +258,19 @@ bool put_scopes(Mangler* m, u32 sc, u32 inst) {
         if (scope.kind != ScopeKind::Namespace && scope.kind != ScopeKind::Class) return false;
         const Decl& owner = p->decls.data[scope.owner];
         if (owner.name == kNameAnonNamespace && scope.kind == ScopeKind::Namespace) {
-            // An unnamed namespace: "?A0x" and eight digits that tell this translation unit's
-            // from another's, here from the name of its file. (clang's digits are another
-            // hash of that name; nothing outside the translation unit can name what is inside,
-            // so no two compilers need agree.)
+            // An unnamed namespace: "?A0x" and the digits that tell this translation unit's
+            // from another's, clang's: the low 32 bits of xxh3_64 of the main file's name as it
+            // was given, in hexadecimal without leading zeros ("0" with no file). Type
+            // descriptors' names carry them, so typeid's names are clang's.
             Str file = p->pp != nullptr ? p->pp->options.main_file : Str{};
-            u32 digits = static_cast<u32>(hash_str(file));
+            u32 digits = file.len != 0 ? static_cast<u32>(xxh3_64(reinterpret_cast<const u8*>(file.data), file.len)) : 0;
             put(m, str_lit("?A0x"));
-            for (u32 i = 0; i < 8; ++i) put(m, "0123456789ABCDEF"[(digits >> (28 - 4 * i)) & 15]);
+            u32 shift = 28;
+            while (shift != 0 && ((digits >> shift) & 15) == 0) shift -= 4;
+            for (;; shift -= 4) {
+                put(m, "0123456789ABCDEF"[(digits >> shift) & 15]);
+                if (shift == 0) break;
+            }
             put(m, '@');
             sc = owner.scope;
             continue;

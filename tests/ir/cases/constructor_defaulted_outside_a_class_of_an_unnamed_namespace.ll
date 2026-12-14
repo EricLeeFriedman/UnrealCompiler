@@ -4,8 +4,8 @@ target triple = "x86_64-pc-windows-msvc"
 define dso_local i32 @"?run@@YAHXZ"() {
 L0:
   %v32 = alloca [8 x i8], align 4
-  %t0 = call ptr @"??0List@S@?A0x7FC3D3CA@@QEAA@XZ"(ptr %v32)
-  %t1 = call i32 @"?count@List@S@?A0x7FC3D3CA@@QEBAHXZ"(ptr %v32)
+  %t0 = call ptr @"??0List@S@?A0x74C3D617@@QEAA@XZ"(ptr %v32)
+  %t1 = call i32 @"?count@List@S@?A0x74C3D617@@QEBAHXZ"(ptr %v32)
   %t2 = icmp eq i32 %t1, 3
   br i1 %t2, label %L1, label %L2
 L1:
@@ -14,11 +14,11 @@ L2:
   br label %L3
 L3:
   %t3 = phi i32 [ 0, %L1 ], [ 1, %L2 ]
-  call void @"??1List@S@?A0x7FC3D3CA@@QEAA@XZ"(ptr %v32)
+  call void @"??1List@S@?A0x74C3D617@@QEAA@XZ"(ptr %v32)
   ret i32 %t3
 }
 
-define internal ptr @"??0List@S@?A0x7FC3D3CA@@QEAA@XZ"(ptr %this) {
+define internal ptr @"??0List@S@?A0x74C3D617@@QEAA@XZ"(ptr %this) {
 L0:
   %this.addr = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8
@@ -31,7 +31,7 @@ L0:
   ret ptr %t3
 }
 
-define internal i32 @"?count@List@S@?A0x7FC3D3CA@@QEBAHXZ"(ptr %this) {
+define internal i32 @"?count@List@S@?A0x74C3D617@@QEBAHXZ"(ptr %this) {
 L0:
   %this.addr = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8
@@ -44,7 +44,7 @@ L0:
   ret i32 %t5
 }
 
-define internal void @"??1List@S@?A0x7FC3D3CA@@QEAA@XZ"(ptr %this) {
+define internal void @"??1List@S@?A0x74C3D617@@QEAA@XZ"(ptr %this) {
 L0:
   %this.addr = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8

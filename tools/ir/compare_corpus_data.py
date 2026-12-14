@@ -170,7 +170,7 @@ def target(o, symidx, depth, seen):
 # __builtin_FILE(), __builtin_LINE(), &LOG_Dynamic)", made the first time through by ours (the
 # evaluator holds no variable's address, nor a reference member), a constant by clang's.
 KNOWN = ("?LOG_Static@",)
-FILE_MARKS = []  # (the directory clang's modules are made in, as clang's __builtin_FILE() names it)
+FILE_MARKS = []  # (the directory clang's modules are made in, and the jobs' main files, as clang's __builtin_FILE() names them)
 
 
 def same_name(name):
@@ -262,6 +262,13 @@ def main():
     if args.shard:
         i, n = (int(x) for x in args.shard.split("/"))
         names = names[i::n]
+    # (clang is given each job's source under the main file's name as the job gives it, which
+    # its __builtin_FILE() then names: that name marks clang's data too.)
+    for name in names:
+        with open(os.path.join(args.work, "jobs", name + ".job"), encoding="utf-8", errors="replace") as f:
+            for line in f:
+                if line.startswith("main "):
+                    FILE_MARKS.extend([line[5:].rstrip("\n").encode(), line[5:].rstrip("\n").encode("utf-16-le")])
     rows = []
     with ThreadPoolExecutor(max_workers=args.jobs) as pool:
         for r in pool.map(lambda n: compare(args, n), names):

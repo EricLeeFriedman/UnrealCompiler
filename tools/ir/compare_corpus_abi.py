@@ -24,6 +24,7 @@ A test tool, run by hand.
 import argparse
 import os
 import re
+import shutil
 import subprocess
 import sys
 
@@ -117,11 +118,25 @@ def compare(args, name):
     # (The job's packing, /Zp8 for Unreal's: without it clang lays out classes with members of
     # 16-byte alignment otherwise.)
     pack = []
+    main = None
     with open(job, encoding="utf-8", errors="replace") as f:
         for line in f:
             if line.startswith("pack "):
                 pack = [f"-fpack-struct={line.split()[1]}"]
-    c = subprocess.run([args.clang, *CLANG_FLAGS, *pack, "-o", base + ".clang.ll", "-x", "c++", base + ".cpp"], capture_output=True)
+            if line.startswith("main "):
+                main = line[5:].rstrip("\n")
+    # (Given to clang under the main file's name as the job gives it, from a folder of its own:
+    # clang names an unnamed namespace "?A0x<digits>" from that name, as ours does.)
+    source, folder = base + ".cpp", None
+    if main and not os.path.isabs(main) and ".." not in main.replace("\\", "/").split("/"):
+        folder = base + ".src"
+        shutil.rmtree(folder, ignore_errors=True)
+        source = os.path.join(folder, main)
+        os.makedirs(os.path.dirname(source) or folder, exist_ok=True)
+        os.link(base + ".cpp", source)
+    c = subprocess.run([args.clang, *CLANG_FLAGS, *pack, "-o", os.path.abspath(base + ".clang.ll"), "-x", "c++", main if folder else source], capture_output=True, cwd=folder)
+    if folder:
+        shutil.rmtree(folder, ignore_errors=True)
     if c.returncode != 0:
         return "clang failed: " + c.stderr.decode(errors="replace")[:400]
     with open(base + ".ours.ll", encoding="utf-8", errors="replace") as f:

@@ -4,19 +4,19 @@ target triple = "x86_64-pc-windows-msvc"
 define dso_local i32 @"?run@@YAHXZ"() {
 L0:
   %v25 = alloca [1 x i8], align 1
-  %t0 = call i32 @"?Test@?A0x7FC3D3CA@@YAHXZ"()
-  %t1 = call i32 @"?m@C@?A0x7FC3D3CA@@QEAAHXZ"(ptr %v25)
+  %t0 = call i32 @"?Test@?A0x74C3D617@@YAHXZ"()
+  %t1 = call i32 @"?m@C@?A0x74C3D617@@QEAAHXZ"(ptr %v25)
   %t2 = mul nsw i32 %t1, 1000
   %t3 = add nsw i32 %t0, %t2
-  %t4 = call i32 @"?T2@In@?A0x7FC3D3CA@@YAHXZ"()
+  %t4 = call i32 @"?T2@In@?A0x74C3D617@@YAHXZ"()
   %t5 = mul nsw i32 %t4, 10000
   %t6 = add nsw i32 %t3, %t5
-  %t7 = call i32 @"?T3@?A0x7FC3D3CA@N@@YAHXZ"()
+  %t7 = call i32 @"?T3@?A0x74C3D617@N@@YAHXZ"()
   %t8 = add nsw i32 %t6, %t7
   ret i32 %t8
 }
 
-define internal i32 @"?Test@?A0x7FC3D3CA@@YAHXZ"() {
+define internal i32 @"?Test@?A0x74C3D617@@YAHXZ"() {
 L0:
   %t0 = call i32 @"strcmp"(ptr @.str.0, ptr @.str.1)
   %t1 = mul nsw i32 %t0, 10
@@ -25,7 +25,7 @@ L0:
   ret i32 %t3
 }
 
-define internal i32 @"?m@C@?A0x7FC3D3CA@@QEAAHXZ"(ptr %this) {
+define internal i32 @"?m@C@?A0x74C3D617@@QEAAHXZ"(ptr %this) {
 L0:
   %this.addr = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8
@@ -33,13 +33,13 @@ L0:
   ret i32 %t0
 }
 
-define internal i32 @"?T2@In@?A0x7FC3D3CA@@YAHXZ"() {
+define internal i32 @"?T2@In@?A0x74C3D617@@YAHXZ"() {
 L0:
   %t0 = call i32 @"strcmp"(ptr @.str.6, ptr @.str.7)
   ret i32 %t0
 }
 
-define internal i32 @"?T3@?A0x7FC3D3CA@N@@YAHXZ"() {
+define internal i32 @"?T3@?A0x74C3D617@N@@YAHXZ"() {
 L0:
   %t0 = sext i32 100 to i64
   %t1 = mul i64 29, %t0

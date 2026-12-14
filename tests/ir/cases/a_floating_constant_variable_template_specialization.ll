@@ -13,22 +13,22 @@ L0:
 
 define dso_local i32 @"?run@@YAHXZ"() {
 L0:
-  %t0 = load float, ptr @"??$DefaultMax@M@?A0x7FC3D3CA@@3MB", align 4
+  %t0 = load float, ptr @"??$DefaultMax@M@?A0x74C3D617@@3MB", align 4
   %t1 = call float @"?g@@YAMM@Z"(float %t0)
   %t2 = sitofp i32 10 to float
   %t3 = fmul float %t1, %t2
   %t4 = fptosi float %t3 to i32
-  %t5 = load double, ptr @"??$DefaultMax@N@?A0x7FC3D3CA@@3NB", align 8
+  %t5 = load double, ptr @"??$DefaultMax@N@?A0x74C3D617@@3NB", align 8
   %t6 = fptosi double %t5 to i32
   %t7 = add nsw i32 %t4, %t6
   ret i32 %t7
 }
 
-$"??$DefaultMax@M@?A0x7FC3D3CA@@3MB" = comdat any
+$"??$DefaultMax@M@?A0x74C3D617@@3MB" = comdat any
 
-@"??$DefaultMax@M@?A0x7FC3D3CA@@3MB" = linkonce_odr dso_local constant [4 x i8] c"\00\00`@", comdat, align 4
+@"??$DefaultMax@M@?A0x74C3D617@@3MB" = linkonce_odr dso_local constant [4 x i8] c"\00\00`@", comdat, align 4
 
-$"??$DefaultMax@N@?A0x7FC3D3CA@@3NB" = comdat any
+$"??$DefaultMax@N@?A0x74C3D617@@3NB" = comdat any
 
-@"??$DefaultMax@N@?A0x7FC3D3CA@@3NB" = linkonce_odr dso_local constant [8 x i8] c"\00\00\00\00\00\00\0C@", comdat, align 8
+@"??$DefaultMax@N@?A0x74C3D617@@3NB" = linkonce_odr dso_local constant [8 x i8] c"\00\00\00\00\00\00\0C@", comdat, align 8
 

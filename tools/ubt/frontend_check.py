@@ -6,13 +6,13 @@ The drop-in is our shim installed as clang-cl.exe with `frontend = 1` (install-t
 (src/server/cc_compile.h). full_build.py makes the same objects by planning the build itself. For
 each compile of UBT's action file this runs both:
 
-  full_build  corpus.write_job, sema_dump --ir --no-debug-info, then clang with full_build's
+  full_build  compile_suite.write_job, sema_dump --ir --no-debug-info, then clang with full_build's
               BACKEND_FLAGS, as full_build.py plans them
   drop-in     the toolchain's clang-cl.exe on the action's own arguments, with /Fo and
               /clang:-MF moved into --work, as UBT would run it
 
 and compares the two objects byte for byte. Both use __DATE__ "Jan  1 2026" (SOURCE_DATE_EPOCH),
-as corpus jobs do. Results:
+as compile suite jobs do. Results:
 
   identical       both made an object of ours, and they are the same bytes
   different       both made one, and they differ: a bug
@@ -24,7 +24,7 @@ as corpus jobs do. Results:
 With --include-others, the compiles full_build.py leaves to clang-cl (PCHs, C files) are run
 through the drop-in too and must go to clang-cl (`both-clang-cl`).
 
-    python tools\ubt\frontend_check.py --actions bench-results\corpus\actions.json ^
+    python tools\ubt\frontend_check.py --actions bench-results\compile-suite\actions.json ^
         --toolchain ucc-toolchain --sema-dump build\default\tests\sema\Release\sema_dump.exe --sample 50
 
 The drop-in's dependency file (/clang:-MF) must exist and name the source; that is checked too.
@@ -48,7 +48,7 @@ sys.path.insert(0, str(REPO / "tools" / "sema"))
 sys.path.insert(0, str(REPO / "tools" / "pp"))
 sys.path.insert(0, str(REPO / "tools" / "bench"))
 import clang_args  # noqa: E402
-import corpus  # noqa: E402
+import compile_suite  # noqa: E402
 from compare_with_clang import SOURCE_DATE_EPOCH  # noqa: E402
 from full_build import BACKEND_FLAGS, is_our_compile  # noqa: E402
 
@@ -91,7 +91,7 @@ def run_full_build(a: Dict[str, Any], name: str, work: Path, sema_dump: str, cla
     job = jobs / f"{name}.job"
     if not is_our_compile(a):
         return {"object": None, "why": "full_build.py leaves it to clang-cl"}
-    if not corpus.write_job(clang_cl, a, str(job), str(jobs), predefines):
+    if not compile_suite.write_job(clang_cl, a, str(job), str(jobs), predefines):
         return {"object": None, "why": "no job"}
     out = work / "full_build" / name
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -134,7 +134,7 @@ def run_drop_in(a: Dict[str, Any], name: str, work: Path, shim: str) -> Dict[str
               "stderr": r.stderr[-2000:]}
     if any(arg.startswith("/clang:-MF") for arg in args):
         text = dep.read_text(encoding="utf-8", errors="replace") if dep.exists() else ""
-        source = corpus.action_source(a) or ""
+        source = compile_suite.action_source(a) or ""
         result["depfile_ok"] = bool(text) and ntpath.basename(source).replace(" ", "\\ ").lower() in text.lower()
     return result
 
@@ -161,8 +161,9 @@ def check(actions: List[Dict[str, Any]], work: Path, shim: str, sema_dump: str, 
 
 
 def main(argv=None) -> int:
+    compile_suite.move_old_work_dir()
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    parser.add_argument("--actions", required=True, help="UBT's actions (tools/sema/corpus.py export)")
+    parser.add_argument("--actions", required=True, help="UBT's actions (tools/sema/compile_suite.py export)")
     parser.add_argument("--toolchain", required=True, help="the folder install-toolchain.ps1 -Frontend made (bin\\clang-cl.exe)")
     parser.add_argument("--sema-dump", required=True)
     parser.add_argument("--clang", default=None, help="the LLVM step; default: ucc.cfg's clang, else clang beside the real clang-cl")

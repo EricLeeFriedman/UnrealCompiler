@@ -2,12 +2,12 @@
 r"""Which constructors, assignments and destructors do our functions call, and clang's? For unity files.
 
     python3 tools/ir/compare_special_members.py --build build/ninja-release --clang /opt/llvm20/bin/clang++ \
-        --work /tmp/corpus --windows-root /tmp/corpus-u/root --unity /mnt/project-files/unity/unity_includes \
+        --work /tmp/compile-suite --windows-root /tmp/compile-suite-u/root --unity /mnt/project-files/unity/unity_includes \
         --out <dir> [--jobs 4] [--summary <file.json>] <unity list name>...
 
 Each name is a unity include list, such as Module.Core.2.cpp. Its job is made from the module's first
-corpus job, as tools/unity-gate does it, and both modules are written from our preprocessor's tokens, as
-tools/ir/compare_corpus_abi.py does it. clang's module is kept in <out>, so a second run makes only ours.
+compile suite job, as tools/unity-gate does it, and both modules are written from our preprocessor's tokens, as
+tools/ir/compare_suite_abi.py does it. clang's module is kept in <out>, so a second run makes only ours.
 
 For every function both modules define, the special members it calls (constructors ??0, destructors
 ??1, assignments ??4, and the deleting and vector destructors) are compared as multisets:
@@ -34,7 +34,7 @@ import sys
 from concurrent.futures import ThreadPoolExecutor
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import compare_corpus_abi  # noqa: E402
+import compare_suite_abi  # noqa: E402
 
 DEFINE = re.compile(r'^define [^@]*@("(?:[^"\\]|\\.)*"|[\w.$]+)\(')
 CALL = re.compile(r'(?:call|invoke) [^@]*@("(?:[^"\\]|\\.)*"|[\w.$]+)\(')
@@ -94,7 +94,7 @@ def initializers(text):
 
 
 def unity_job(args, name):
-    """The job for unity list `name`: its module's first corpus job, compiling the list instead."""
+    """The job for unity list `name`: its module's first compile suite job, compiling the list instead."""
     mod = re.sub(r'^Module\.([A-Za-z0-9_]+?)(\.[0-9]+)?\.cpp$', r'\1', name)
     jobs = sorted(j for j in os.listdir(os.path.join(args.work, "jobs")) if f"_{mod}_" in j)
     if not jobs:
@@ -117,7 +117,7 @@ def modules(args, name):
     base = os.path.join(args.out, name)
     job = unity_job(args, name)
     if job is None:
-        return None, None, "no corpus job for the module"
+        return None, None, "no compile suite job for the module"
     tests = os.path.join(args.build, "tests")
     with open(base + ".ours.list", "w") as f:
         f.write(f"{job}\t{base}.ours\n")
@@ -130,11 +130,11 @@ def modules(args, name):
         if r.returncode != 0 or not os.path.exists(base + ".tok"):
             return None, None, "pp_dump failed"
         with open(base + ".tok", encoding="utf-8", errors="replace") as f:
-            text = compare_corpus_abi.join_tokens(f.read().split("\n"))
+            text = compare_suite_abi.join_tokens(f.read().split("\n"))
         os.remove(base + ".tok")
         with open(base + ".cpp", "w", encoding="utf-8") as f:
             f.write(text)
-        c = subprocess.run([args.clang, *compare_corpus_abi.CLANG_FLAGS, "-o", base + ".clang.ll", "-x", "c++", base + ".cpp"], capture_output=True)
+        c = subprocess.run([args.clang, *compare_suite_abi.CLANG_FLAGS, "-o", base + ".clang.ll", "-x", "c++", base + ".cpp"], capture_output=True)
         if c.returncode != 0:
             return None, None, "clang failed: " + c.stderr.decode(errors="replace")[:300]
     if not os.path.exists(base + ".ours.ll"):

@@ -311,7 +311,7 @@ static bool same_list(Slice<Str> got, std::initializer_list<const char*> want) {
 }
 
 // The frontend route's reading of clang-cl arguments (cc_args.h), checked against what
-// tools/pp/clang_args.py and tools/sema/corpus.py write_job make of the same arguments.
+// tools/pp/clang_args.py and tools/sema/compile_suite.py write_job make of the same arguments.
 static void test_cc_args(Arena* arena) {
     // clang_args.split_command_line.
     CHECK(same_list(cc_split(arena, str_lit("  /c  \"a b.cpp\"\t/DX=\"1 2\"\r\n/I\"inc\"")), {"/c", "a b.cpp", "/DX=1 2", "/Iinc"}));

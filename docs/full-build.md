@@ -7,7 +7,7 @@ build. Two tools check it.
 
 ## Before linking: our objects against clang-cl's (Linux or Windows)
 
-`tools/ir/compare_corpus_objects.py` takes corpus jobs (docs/developing-on-linux.md), compiles our module
+`tools/ir/compare_suite_objects.py` takes compile suite jobs (docs/developing-on-linux.md), compiles our module
 and clang's for each to COFF objects, and compares their symbols:
 
 - **missing**: what clang's object defines, outside a COMDAT, that ours does not. Another object
@@ -19,7 +19,7 @@ and clang's for each to COFF objects, and compares their symbols:
   ours generates and clang's does not. It links only if some DLL exports what it calls.
 
 ```
-python3 tools/ir/compare_corpus_objects.py --work /tmp/corpus --windows-root /tmp/corpus/root \
+python3 tools/ir/compare_suite_objects.py --work /tmp/compile-suite --windows-root /tmp/compile-suite/root \
     --build build/ninja-release --clang /opt/llvm20/bin/clang++ --readobj llvm-readobj-18 \
     --undname llvm-undname-18 [--sample 100] [--summary out.json] [<job>...]
 ```
@@ -34,8 +34,8 @@ these functions through the import (`function_is_imported` in `src/ir/ir_emit.cp
 
 ## The build itself (Windows)
 
-`tools/bench/full_build.py` runs the non-unity BlankCpp editor build (the corpus's build,
-`tools/sema/corpus.py export`) with our frontend:
+`tools/bench/full_build.py` runs the non-unity BlankCpp editor build (the compile suite's build,
+`tools/sema/compile_suite.py export`) with our frontend:
 
 ```
 python tools/bench/full_build.py plan
@@ -61,7 +61,7 @@ python tools/bench/full_build.py check --engine <engine> --project <BlankCpp.upr
   keep it only to inline it (`available_externally`), so the optimized code is the same (5,288 of
   5,288 function bodies identical on ControlRig) and only the copies the linker would throw away
   are not generated. Functions under 10 lines are left alone. Modules in a static library or in
-  more than one link take no part. On the whole cloud corpus (965 module groups, 23,080 files),
+  more than one link take no part. On the whole UE compile suite (965 module groups, 23,080 files),
   LLVM's CPU time went from 14,361 s to 12,337 s (-14.1%), and no symbol went unresolved, no
   duplicate definition appeared and no export changed.
   `--share-declare-over N` also turns shared functions of N or more lines into declarations outside

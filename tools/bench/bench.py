@@ -11,7 +11,7 @@ Usage (from the repo root, on Windows):
     tools\\bench\\bench.bat check
     tools\\bench\\bench.bat run --dry-run
     tools\\bench\\bench.bat run --projects blank --toolchains msvc --unity on
-    tools\\bench\\bench.bat corpus --projects lyra --toolchains clang --unity off
+    tools\\bench\\bench.bat compile-db --projects lyra --toolchains clang --unity off
     tools\\bench\\bench.bat quick --toolchains msvc,clang
 
 `quick` (quick.py) replays a fixed sample of compile actions in a few minutes instead of
@@ -854,12 +854,12 @@ def cmd_run(args, cfg) -> int:
     return 1 if failed else 0
 
 
-def cmd_corpus(args, cfg) -> int:
+def cmd_compile_db(args, cfg) -> int:
     """Capture every TU's exact command line with UBT's GenerateClangDatabase mode."""
     engine = resolve_engine_root(args, cfg)
     sel = selection(args, cfg)
     runner = Runner(args.dry_run, args.quiet)
-    out = new_results_dir(args, cfg, "corpus")
+    out = new_results_dir(args, cfg, "compile-db")
     print(f"Results: {out}")
     code = 0
     for project in sel["projects"]:
@@ -869,7 +869,7 @@ def cmd_corpus(args, cfg) -> int:
             for unity in sel["unity"]:
                 d = out / project / f"{toolchain}-unity-{unity}"
                 d.mkdir(parents=True, exist_ok=True)
-                print(f"- corpus {project} / {toolchain} / unity {unity}")
+                print(f"- compile-db {project} / {toolchain} / unity {unity}")
                 cmd = ubt_command(cfg, v, proj, toolchain, unity, timing=False,
                                   extra=["-mode=GenerateClangDatabase", f"-OutputDir={d}", f"-Log={d / 'ubt.log'}"])
                 (d / "command.txt").write_text(subprocess.list2cmdline(cmd) + "\n", encoding="utf-8")
@@ -1111,10 +1111,10 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--force", action="store_true", help="run even if preflight fails")
     sp.set_defaults(func=cmd_run)
 
-    sp = sub.add_parser("corpus", help="capture compile_commands.json via GenerateClangDatabase")
+    sp = sub.add_parser("compile-db", aliases=["corpus"], help="capture compile_commands.json via GenerateClangDatabase")
     common(sp, False)
     output(sp)
-    sp.set_defaults(func=cmd_corpus)
+    sp.set_defaults(func=cmd_compile_db)
 
     sp = sub.add_parser("quick", help="replay a fixed sample of compile actions (minutes, repeatable)")
     sp.add_argument("--config", type=Path, help="extra JSON config merged over bench.json")

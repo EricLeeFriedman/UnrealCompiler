@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Check that compiling through the compile server changes nothing, and measure what it costs.
 
-Takes compile commands from a UBT compile database (tools\\bench\\bench.bat corpus) and runs each
+Takes compile commands from a UBT compile database (tools\\bench\\bench.bat compile-db) and runs each
 one three ways:
 
   direct    the real compiler, exactly as the database has it
@@ -18,8 +18,8 @@ two runs are compared again with the COFF timestamp masked, and are reported as 
 
 Usage (after one normal build, so generated headers and output folders exist):
 
-  tools\\bench\\bench.bat corpus --projects blank --toolchains clang --unity off
-  python tools\\ubt\\passthrough_check.py --commands bench-results\\<corpus>\\blank\\clang-unity-off\\compile_commands.json --sample 50
+  tools\\bench\\bench.bat compile-db --projects blank --toolchains clang --unity off
+  python tools\\ubt\\passthrough_check.py --commands bench-results\\<compile-db>\\blank\\clang-unity-off\\compile_commands.json --sample 50
 
 The commands rewrite the object files they name, so UBT relinks those modules on its next build.
 """

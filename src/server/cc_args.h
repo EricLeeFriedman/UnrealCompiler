@@ -1,4 +1,4 @@
-// Reading a clang-cl compile's arguments the way tools/sema/corpus.py write_job reads UBT's: what
+// Reading a clang-cl compile's arguments the way tools/sema/compile_suite.py write_job reads UBT's: what
 // the frontend route needs to compile it (cc_compile.h), or why it goes to clang-cl instead.
 //
 // The steps match the Python ones so that a job made here is the job tools/bench/full_build.py
@@ -23,7 +23,7 @@ struct CcCompile {
     // given to list its predefined macros for this compile (/D, /U, the target and language flags).
     Slice<Str> rest;
     u32 pack;                 // /Zp<n>; a bare /Zp is 1; 0 if none
-    Slice<Str> default_libs;  // corpus.py runtime_libraries: libcmt (or msvcrt, ...) and oldnames
+    Slice<Str> default_libs;  // compile_suite.py runtime_libraries: libcmt (or msvcrt, ...) and oldnames
     // 0 when our frontend takes it; otherwise why clang-cl compiles it, for the log.
     const char* not_ours;
 };

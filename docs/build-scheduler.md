@@ -194,7 +194,7 @@ Engine\Build\BatchFiles\Build.bat UnrealEditor Win64 Development -Compiler=Clang
 
 `-Frontend` writes `frontend = 1` into the toolchain's `ucc.cfg`. The shim UBT runs as
 `clang-cl.exe @<response file>` then reads the response file the way
-`tools/sema/corpus.py write_job` does (`src/server/cc_args.h`), and when the compile is a `.cpp`
+`tools/sema/compile_suite.py write_job` does (`src/server/cc_args.h`), and when the compile is a `.cpp`
 file to an object, it compiles it itself (`src/server/cc_compile.h`), in a second process of the
 shim (`clang-cl.exe --ucc-frontend <the same arguments>`):
 
@@ -226,7 +226,7 @@ The objects are the ones `full_build.py` makes from the same actions, byte for b
 runs it on a small project wherever a real clang-cl and clang are installed).
 
 ```
-python tools\ubt\frontend_check.py --actions bench-results\corpus\actions.json --toolchain ucc-toolchain ^
+python tools\ubt\frontend_check.py --actions bench-results\compile-suite\actions.json --toolchain ucc-toolchain ^
     --sema-dump build\default\tests\sema\Release\sema_dump.exe --sample 50
 ```
 

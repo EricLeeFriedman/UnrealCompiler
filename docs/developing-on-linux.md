@@ -1,7 +1,7 @@
 # Developing the frontend on Linux
 
 The compiler's target is Windows, but most frontend work can be done on Linux: CI builds and
-tests there, and the corpus of real editor compiles can be carried over and run there.
+tests there, and the compile suite of real editor compiles can be carried over and run there.
 
 ## Build and test
 
@@ -26,31 +26,31 @@ Windows, both modules are retargeted to the host (see the script), and the modul
 byte for byte the same as on Windows. With clang 20 (LLVM's Linux release), all but the cases in
 `HOST_DIFFERENCES` are checked in full; older clangs skip a few more.
 
-## The corpus on Linux
+## The compile suite on Linux
 
-The corpus (`tools/sema/corpus.py`) runs our frontend on a sample of the editor build's
+The compile suite (`tools/sema/compile_suite.py`) runs our frontend on a sample of the editor build's
 compiles. Those compiles read MSVC STL, Windows SDK and UBT-generated headers, which a Linux
 machine does not have, so the inputs are packed once on Windows and unpacked elsewhere:
 
-1. On Windows, after `corpus.py jobs` and `run`: `corpus.py pack`. `sema_dump --deps` lists every
+1. On Windows, after `compile_suite.py jobs` and `run`: `compile_suite.py pack`. `sema_dump --deps` lists every
    file each job reads. Those files, except the engine's own files that git tracks at the pinned
-   commit, go into `corpus-inputs-<engine sha>.tar.gz` with the job files, predefines,
+   commit, go into `compile-suite-inputs-<engine sha>.tar.gz` with the job files, predefines,
    `results.json` and `manifest.json`.
 2. On Linux, with an engine clone at the same commit:
 
    ```sh
-   python3 tools/sema/corpus.py --work /tmp/corpus unpack corpus-inputs-*.tar.gz* --engine ~/UnrealEngine
-   python3 tools/sema/corpus.py --work /tmp/corpus run \
-       --sema-dump build/ninja-release/tests/sema/sema_dump --windows-root /tmp/corpus/root
-   python3 tools/sema/corpus.py diff /tmp/corpus/expected-results.json /tmp/corpus/results.json
-   python3 tools/sema/group_compile_errors.py /tmp/corpus/results.json report.md
+   python3 tools/sema/compile_suite.py --work /tmp/compile-suite unpack *inputs-*.tar.gz* --engine ~/UnrealEngine
+   python3 tools/sema/compile_suite.py --work /tmp/compile-suite run \
+       --sema-dump build/ninja-release/tests/sema/sema_dump --windows-root /tmp/compile-suite/root
+   python3 tools/sema/compile_suite.py diff /tmp/compile-suite/expected-results.json /tmp/compile-suite/results.json
+   python3 tools/sema/group_compile_errors.py /tmp/compile-suite/results.json report.md
    ```
 
 Files keep their Windows paths, with drive `X:` under `<work>/root/X`. `--windows-root` makes the
 frontend read paths by Windows rules: case folded, `\` accepted, and drive letters mapped under
 the root.
 
-## Licensing of the corpus inputs
+## Licensing of the compile suite's inputs
 
 - This repository is public. No engine code, generated headers or Microsoft headers go here.
 - The engine fork is visible to Epic's GitHub organization, so Microsoft's headers stay out of

@@ -156,8 +156,8 @@ runs each one directly, through the shim alone, and through the server. It compa
 stdout, stderr and every file the compiler wrote, then times repeated runs.
 
 ```bat
-tools\bench\bench.bat corpus --projects blank --toolchains clang --unity off
-python tools\ubt\passthrough_check.py --commands bench-results\<corpus>\blank\clang-unity-off\compile_commands.json --sample 50 --out bench-results\passthrough
+tools\bench\bench.bat compile-db --projects blank --toolchains clang --unity off
+python tools\ubt\passthrough_check.py --commands bench-results\<compile-db>\blank\clang-unity-off\compile_commands.json --sample 50 --out bench-results\passthrough
 ```
 
 With `pch_debug_info` on, a compile that creates a PCH is expected to differ from a direct run (its

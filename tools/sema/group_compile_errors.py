@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Groups a corpus.py results.json by cause: one row per (reason, source location), by number of jobs.
+"""Groups a compile_suite.py results.json by cause: one row per (reason, source location), by number of jobs.
 
     python group_compile_errors.py results.json out.md [--top 150]
 
@@ -46,7 +46,7 @@ def main():
         for i in r.get("initializers_not_generated", []):
             var, _, why = i.partition(": ")
             by_init[why].append((r["name"], var))
-    lines = [f"# Full corpus buckets ({len(rs)} compiles)", "",
+    lines = [f"# UE compile suite by cause ({len(rs)} compiles)", "",
              ", ".join(f"{k} {v}" for k, v in counts.items()), "",
              "Jobs are numbered by the prefix of the job name (job file `<number>_<Module>_<File>.job`).", "",
              f"## By reason and source location (top {a.top} of {len(by_place)})", "",

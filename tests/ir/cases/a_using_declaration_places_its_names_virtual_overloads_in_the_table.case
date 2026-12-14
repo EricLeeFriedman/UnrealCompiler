@@ -1,0 +1,47 @@
+// UE's IAnalyticsProviderET: "using IAnalyticsProvider::StartSession;" comes before the
+// RecordEvent overrides, so the Microsoft table has the class's new StartSession before its new
+// RecordEvents: the functions of one name are placed where the first thing of that name in the
+// class is declared, a using-declaration too. Ours put RecordEvent first, so a call of
+// RecordEvent(FString&&, Attributes) from our objects took clang-cl's slot for the overload with
+// a Mode, and the editor asserted "Please, implement new modes here".
+struct Name {};
+struct Attrs {};
+struct Provider {
+  virtual ~Provider() {}
+  virtual bool StartSession(const Attrs&) = 0;
+  virtual void RecordEvent(const Name&, const Attrs&) = 0;
+  virtual void RecordEvent(const Name&, const Attrs&, int mode) { RecordEvent(Name(), Attrs()); }
+};
+struct ProviderET : Provider {
+  using Provider::StartSession;
+  using Provider::RecordEvent;
+  typedef int Mode;
+  void RecordEvent(const Name& n, const Attrs& a) override { RecordEvent(Name(), a, 1); }
+  bool StartSession(const Attrs& a) override { return StartSession(1, a); }
+  virtual void Flush() = 0;
+  virtual bool StartSession(int id, const Attrs&) = 0;
+  virtual void RecordEvent(Name&&, const Attrs&, int mode) = 0;
+  virtual void RecordEvent(Name&&, const Attrs&) = 0;
+  virtual int Mode2() { return 0; }
+};
+struct Real : ProviderET {
+  int last = 0;
+  void Flush() override { last = 9; }
+  bool StartSession(int id, const Attrs&) override { last = 10 + id; return true; }
+  void RecordEvent(Name&&, const Attrs&, int mode) override { last = 20 + mode; }
+  void RecordEvent(Name&&, const Attrs&) override { last = 30; }
+};
+int run() {
+  Real real;
+  ProviderET& p = real;
+  int r = 0;
+  p.RecordEvent(Name(), Attrs());
+  if (real.last == 30) r += 1;
+  p.RecordEvent(Name(), Attrs(), 2);
+  if (real.last == 22) r += 2;
+  p.StartSession(Attrs());
+  if (real.last == 11) r += 4;
+  p.Flush();
+  if (real.last == 9) r += 8;
+  return r;
+}

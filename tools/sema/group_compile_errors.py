@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Bucket a corpus.py results.json: one row per (reason, source location), by number of jobs.
+"""Groups a corpus.py results.json by cause: one row per (reason, source location), by number of jobs.
 
-    python bucket_corpus.py results.json out.md [--top 150]
+    python group_compile_errors.py results.json out.md [--top 150]
 
 Row: jobs, reason, location, 3 sample job numbers, the first "not generated" name of a sample.
 Then the same by reason alone, the initializer reasons, and the jobs with errors or crashes.

@@ -5,7 +5,7 @@ Windows machine and the engine can reproduce the numbers. `tools\bench\headline.
 with one command and prints its wall time; this page says how to prepare the machine, what each
 row runs, and how to check that the build it made works.
 
-(The older M0 matrix of incremental scenarios and quick mode is [benchmark.md](benchmark.md).)
+(The incremental build matrix and quick mode are in [benchmark.md](benchmark.md).)
 
 ## Results so far (preliminary)
 

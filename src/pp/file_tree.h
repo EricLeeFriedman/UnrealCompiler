@@ -10,7 +10,7 @@
 //
 // Names compare without regard to ASCII case on Windows and exactly elsewhere, unless the tree
 // is given a Windows root: then Windows rules hold on any host, which is how a Linux machine
-// reads compiles recorded on Windows (docs/cloud-swarm.md). `..` is resolved
+// reads compiles recorded on Windows (docs/developing-on-linux.md). `..` is resolved
 // by name, not through symbolic links. A listing is never refreshed: a file created after its
 // directory was listed is not seen (the compile server will need an invalidation rule for
 // generated headers; a single compile does not).

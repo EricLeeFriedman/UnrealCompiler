@@ -1,4 +1,4 @@
-# The compile server and the UBT hook (M1)
+# The compile server and the UBT hook
 
 UBT runs our driver shim in place of the compiler. The shim can hand each compile to a compile
 server that stays up between builds. The server passes every compile it gets through to the real

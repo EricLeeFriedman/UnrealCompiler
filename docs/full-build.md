@@ -7,7 +7,7 @@ build. Two tools check it.
 
 ## Before linking: our objects against clang-cl's (Linux or Windows)
 
-`tools/ir/compare_corpus_objects.py` takes corpus jobs (docs/cloud-swarm.md), compiles our module
+`tools/ir/compare_corpus_objects.py` takes corpus jobs (docs/developing-on-linux.md), compiles our module
 and clang's for each to COFF objects, and compares their symbols:
 
 - **missing**: what clang's object defines, outside a COMDAT, that ours does not. Another object
@@ -121,7 +121,6 @@ run first, and the IR is compiled largest first. In a 12-slot model of those 179
 (frontend and LLVM times measured here), that finishes in 178.6 s, against 212.1 s in file order
 and 177.9 s with exact times (the bound is 177.5 s). Source size is no use for this: included
 source bytes rank LLVM time at only 0.33, and ordering by it took 231.6 s.
-(The measurements are in the project files, perf/llvm-wall.md.)
 
 ## Rounds after a frontend change (`build --incremental`)
 

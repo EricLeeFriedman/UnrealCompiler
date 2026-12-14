@@ -177,7 +177,7 @@ module: `pp_enter_main` reads its other forced includes after the image, with it
 directories, as if they still came first. The prefix's headers were found through the include
 directories of the job that made the image, as MSVC's are through the PCH compile's. The editor
 build has 29 keys; the 23 with 8 or more compiles cover 23,058 of the 23,080
-(`tools/bench/full_build.py plan` makes one image action per such key, unless given `--no-pch`).
+(`tools/bench/full_build.py plan --pch` makes one image action per such key).
 
 On 314 compiles sampled across those 23 keys, each read from the image of another module's job,
 every module came out byte for byte the same as without it, and preprocessing and parsing went

@@ -7732,9 +7732,16 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
             // RemoveViewFromActorViewVisibility(this)" once the subsystem is gone at exit.)
             const DeclSyntax* declared_syntax = syntax_or_null(s, declared);
             bool final = declared_syntax != nullptr && (declared_syntax->extra & kSyntaxFinal) != 0;
-            // (So is any virtual function on an object whose class is final.)
-            is_virtual = !direct && !final && !object_class_final(e, object_node, arrow, given) &&
-                         (function_facts(s, declared, class_instance(s, callee_inst), &unknown) & kFactVirtual) != 0;
+            // (So is any virtual function on an object whose class is final: asked about only for
+            // one that is, or may be, virtual, since it lays the class out.)
+            if (!direct && !final) {
+                bool may_be = false;
+                u8 facts = function_facts(s, declared, class_instance(s, callee_inst), &may_be);
+                if (((facts & kFactVirtual) != 0 || may_be) && !object_class_final(e, object_node, arrow, given)) {
+                    is_virtual = (facts & kFactVirtual) != 0;
+                    unknown = may_be;
+                }
+            }
             if (unknown) return fail(e, "a call of a function that may be virtual");
             u64 table_at = 0;
             if (is_virtual && !sema_vtable_place(s, declared, class_instance(s, callee_inst), &table_at, &slot)) {

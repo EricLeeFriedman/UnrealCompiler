@@ -308,9 +308,18 @@ u32 tag_key(Sema* s, u32 decl) {
     return key;
 }
 
+static u32 find_tag_definition(Sema* s, u32 decl);
+
 u32 tag_definition(Sema* s, u32 decl) {
+    if (s->p->decls.data[decl].flags & kDeclDefinition) return decl;
+    // (Declarations are not added to after parsing: what is found once stays so.)
+    u32* known = &s->tag_defs.data[decl];
+    if (*known == 0) *known = find_tag_definition(s, decl) + 1;
+    return *known - 1;
+}
+
+static u32 find_tag_definition(Sema* s, u32 decl) {
     const Parser* p = s->p;
-    if (p->decls.data[decl].flags & kDeclDefinition) return decl;
     u32 key = tag_key(s, decl);
     const Decl& k = p->decls.data[key];
     if (k.flags & kDeclDefinition) return key;

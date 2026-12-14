@@ -195,6 +195,39 @@ bool same_signature(Sema* s, Entity a, Entity b, bool* unknown) {
 
 u8 method_facts(Sema* s, u32 fn, u32 inst, bool* unknown);
 
+// The first of the functions named `name` that class definition `cls` declares, in
+// Sema::member_fn_list, + 1; 0 if it declares none. (Listed once for each class: a class with
+// hundreds of members is asked about for each function of each class derived from it.)
+static u32 member_functions(Sema* s, u32 cls, u32 name) {
+    const Parser* p = s->p;
+    bool added = false;
+    s->member_fns_listed.find_or_add(cls, 1, &added);
+    if (added) {
+        // (Each name's list is made from the last declared back, so that it starts with the first.)
+        u32 count = 0;
+        for (u32 m = p->decls.data[cls].first_child; m != 0; m = p->decls.data[m].next) {
+            if (p->decls.data[m].kind == DeclKind::Function) ++count;
+        }
+        Temp temp = temp_begin(&s->scratch);
+        u32* fns = push_array<u32>(&s->scratch, count);
+        u32 at = 0;
+        for (u32 m = p->decls.data[cls].first_child; m != 0; m = p->decls.data[m].next) {
+            if (p->decls.data[m].kind == DeclKind::Function) fns[at++] = m;
+        }
+        while (at > 0) {
+            u32 m = fns[--at];
+            u32* head = s->member_fns.find_or_add((u64{cls} << 32) | p->decls.data[m].name, 0);
+            MemberFn one = {};
+            one.decl = m;
+            one.next = *head;
+            *head = s->member_fn_list.push(one) + 1;
+        }
+        temp_end(temp);
+    }
+    const u32* head = s->member_fns.find((u64{cls} << 32) | name);
+    return head != nullptr ? *head : 0;
+}
+
 // Adds to `out` the methods of the bases of class definition `cls` (in `inst`) that `fn`
 // overrides: on each path up, the first class that declares a matching virtual function.
 void find_overridden(Sema* s, u32 cls, u32 inst, Entity fn, Array<Entity>* out, bool* unknown, u32 depth) {
@@ -216,9 +249,10 @@ void find_overridden(Sema* s, u32 cls, u32 inst, Entity fn, Array<Entity>* out, 
             continue;
         }
         bool found = false;
-        for (u32 m = p->decls.data[base].first_child; m != 0; m = p->decls.data[m].next) {
-            const Decl& md = p->decls.data[m];
-            if (md.kind != DeclKind::Function || md.name != name || (md.flags & kDeclFriend)) continue;
+        u32 first = member_functions(s, base, name);
+        for (u32 at = first; at != 0; at = s->member_fn_list.data[at - 1].next) {
+            u32 m = s->member_fn_list.data[at - 1].decl;
+            if (p->decls.data[m].flags & kDeclFriend) continue;
             Entity method = {m, base_inst};
             if (name == kNameDestructor || same_signature(s, fn, method, unknown)) {
                 if (method_facts(s, m, base_inst, unknown) & kFactVirtual) {
@@ -230,11 +264,7 @@ void find_overridden(Sema* s, u32 cls, u32 inst, Entity fn, Array<Entity>* out, 
         if (!found) {
             if (name == kNameDestructor) {
                 // An implicit destructor is virtual if a base's is.
-                bool declared = false;
-                for (u32 m = p->decls.data[base].first_child; m != 0; m = p->decls.data[m].next) {
-                    if (p->decls.data[m].kind == DeclKind::Function && p->decls.data[m].name == kNameDestructor) declared = true;
-                }
-                if (declared) continue;
+                if (first != 0) continue;  // (one declared)
             }
             find_overridden(s, base, base_inst, fn, out, unknown, depth + 1);
         }

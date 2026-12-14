@@ -257,6 +257,7 @@ struct Module {
     bool uses_delete_array_sized_aligned;
     bool uses_delete_aligned;
     bool uses_memcpy;
+    bool uses_stacksave;  // a variable-length array: llvm.stacksave and llvm.stackrestore
     bool uses_memset;
     bool uses_purecall;
     bool rtti;                     // compiled with run-time type information (_CPPRTTI): tables have locators
@@ -376,6 +377,9 @@ struct Emit {
     u32 clean_made_as[128];    //   and which of them all each is, counted from 1
     u32 clean_count;
     u32 clean_made;            // how many have been made in the function
+    u32 variable_bounds[32];   // the variable-length arrays declared so far: the node of each bound,
+    Str variable_counts[32];   //   and how many elements it was evaluated to where it was declared
+    u32 variable_count;
     Str temp_at[kMaxTemps];  // the temporaries of the expression being generated that have destructors to run
     QualType temp_type[kMaxTemps];  //   (an initializer of a few hundred elements has a temporary or more in each)
     Str temp_flag[kMaxTemps];  // for one made where it may not be evaluated ("a && f(T())"): a byte that is
@@ -1294,6 +1298,12 @@ u32 slot_vtordisp(Sema* s, const RecordLayout* layout, u64 offset, const VSlot& 
     return kVtordisp;
 }
 
+// Whether `type` is a C variable-length array, "unsigned bits[n]".
+bool is_variable_array(Sema* s, QualType type) {
+    const Type c = canonical_type(s, type);
+    return c.kind == TypeKind::Array && (c.flags & kTypeVariable) != 0;
+}
+
 // The type of an object in memory, written to `a`: a scalar's, an array's of them, or so many
 // bytes for a plain class. False if it is none of those.
 bool put_object_type(Sema* s, Arena* a, QualType type, u32* align) {
@@ -1306,7 +1316,7 @@ bool put_object_type(Sema* s, Arena* a, QualType type, u32* align) {
         return true;
     }
     if (c.kind == TypeKind::Array) {
-        if (c.flags & kTypeIncomplete) return false;
+        if (c.flags & (kTypeIncomplete | kTypeVariable)) return false;
         putf(a, "[%u x ", c.b);
         if (!put_object_type(s, a, c.a, align)) return false;
         put(a, str_lit("]"));
@@ -3425,6 +3435,19 @@ void push_clean(Emit* e, Str address, QualType type) {
     e->clean_type[e->clean_count++] = type;
 }
 
+// Notes that the stack kept in the slot `saved` is to be restored when the block is left: what
+// a variable-length array was allocated from. (Listed as an object with no type.)
+void push_stack_restore(Emit* e, Str saved) {
+    if (e->why != nullptr) return;
+    if (e->clean_count == 128) {
+        fail(e, "this many objects with destructors alive at once");
+        return;
+    }
+    e->clean_at[e->clean_count] = saved;
+    e->clean_made_as[e->clean_count] = ++e->clean_made;
+    e->clean_type[e->clean_count++] = 0;
+}
+
 // Notes that the temporary of `type` at `address` is to be destroyed when the expression is done.
 void push_temp(Emit* e, Str address, QualType type) {
     if (e->why != nullptr || (!needs_destruction(e->s, type, 0) && closure_with_objects(e->m, e->s, type) == nullptr)) return;
@@ -3512,6 +3535,13 @@ void params_destroyed_first_to_last(Emit* e, u32 from) {
 void destroy_down_to(Emit* e, u32 down_to) {
     for (u32 i = e->clean_count; i-- > down_to && e->why == nullptr;) {
         if (e->kept.len != 0 && str_eq(e->clean_at[i], e->kept)) continue;  // (it is the result)
+        if (e->clean_type[i] == 0) {
+            ensure_block(e);
+            Str stack = temp_name(e);
+            putf(e->out, "  %.*s = load ptr, ptr %.*s, align 8\n", S(stack), S(e->clean_at[i]));
+            putf(e->out, "  call void @llvm.stackrestore.p0(ptr %.*s)\n", S(stack));
+            continue;
+        }
         destroy_object(e, e->clean_at[i], e->clean_type[i], 0);
     }
 }
@@ -3790,6 +3820,7 @@ Val constant_expr(Emit* e, u32 node, QualType type) {
 
 Val rvalue(Emit* e, u32 node);
 Val convert(Emit* e, Val v, QualType to, bool is_explicit);
+bool variable_array_size(Emit* e, QualType type, Val* size);
 
 // A vector from a list of its elements, "{a, b, c, d}": those, and zeros after them.
 Val vector_from_list(Emit* e, QualType type, u32 list) {
@@ -13326,6 +13357,8 @@ Val expr(Emit* e, u32 node) {
             Expr operand = n.first != 0 && p->nodes.data[n.first].kind != NodeKind::Type ? body_expr(&e->typer, n.first) : Expr{};
             u64 size = 0;
             u32 align = 0;
+            Val counted = {};
+            if (p->lang_c && variable_array_size(e, operand.type, &counted)) return convert(e, counted, typed.type, false);
             if (operand.type == 0 || !sema_size_align(s, operand.type, &size, &align, &why)) return fail(e, "a sizeof with no value here");
             return constant(e, typed.type, size);
         }
@@ -14727,6 +14760,77 @@ static void debug_finish(Module* m, u64 start) {
 // The slot of a local variable or a parameter.
 void put_slot(Emit* e, u32 decl) { putf(e->out, "%%v%u", decl); }
 
+// A C variable-length array, "unsigned bits[n];": its bound is evaluated and its elements are
+// allocated where it is declared, on the stack as it was before, which is restored when its block
+// is left (as clang does: llvm.stacksave, a dynamic alloca, llvm.stackrestore).
+void variable_array(Emit* e, u32 decl, QualType type) {
+    Sema* s = e->s;
+    const Type c = canonical_type(s, type);
+    if (s->p->decls.data[decl].init != 0) {
+        fail(e, "a variable-length array with an initializer");
+        return;
+    }
+    QualType element = c.a;
+    u32 align = 0;
+    u64 at = arena_pos(e->out);
+    if (!put_object_type(s, e->out, element, &align)) {
+        fail(e, "a variable-length array of elements whose size is not known");
+        return;
+    }
+    Str element_type = Str{reinterpret_cast<const char*>(e->out->base) + at, arena_pos(e->out) - at};
+    char* kept = static_cast<char*>(arena_push(e->scratch, element_type.len, 1));
+    std::memcpy(kept, element_type.data, element_type.len);
+    element_type = Str{kept, element_type.len};
+    arena_reset_to(e->out, at);
+    Val bound = rvalue(e, c.b);
+    if (e->why != nullptr) return;
+    if (bound.scalar.kind != kInt) {
+        fail(e, "a variable-length array whose bound is not an integer");
+        return;
+    }
+    Str count = to_scalar(e, bound, Scalar{kInt, 64, bound.scalar.is_signed}, false);
+    if (e->why != nullptr) return;
+    flush_temps(e);
+    ensure_block(e);
+    // (The stack as it was, kept in a slot: the ways out of the block load it.)
+    Str saved = temp_slot(e, 8, 8);
+    if (e->why != nullptr) return;
+    Str stack = temp_name(e);
+    putf(e->out, "  %.*s = call ptr @llvm.stacksave.p0()\n", S(stack));
+    putf(e->out, "  store ptr %.*s, ptr %.*s, align 8\n", S(stack), S(saved));
+    putf(e->out, "  %%v%u = alloca %.*s, i64 %.*s, align %u\n", decl, S(element_type), S(count), max_of(align, 16u));
+    e->m->uses_stacksave = true;
+    push_stack_restore(e, saved);
+    if (e->variable_count < 32) {
+        e->variable_bounds[e->variable_count] = c.b;
+        e->variable_counts[e->variable_count++] = count;
+    }
+}
+
+// "sizeof a" of a variable-length array declared in the function: its elements' size times how
+// many there are. False if `type` is not one.
+bool variable_array_size(Emit* e, QualType type, Val* size) {
+    Sema* s = e->s;
+    if (type == 0 || !is_variable_array(s, type)) return false;
+    const Type c = canonical_type(s, type);
+    Str count = {};
+    for (u32 i = 0; i < e->variable_count; ++i) {
+        if (e->variable_bounds[i] == c.b) count = e->variable_counts[i];
+    }
+    u64 element = 0;
+    u32 align = 0;
+    Why why = Why::None;
+    if (count.len == 0 || !sema_size_align(s, c.a, &element, &align, &why)) return false;
+    ensure_block(e);
+    Val v = {};
+    v.text = temp_name(e);
+    v.type = type_builtin(s, Builtin::ULongLong);
+    v.scalar = scalar_of(s, v.type);
+    putf(e->out, "  %.*s = mul i64 %.*s, %llu\n", S(v.text), S(count), static_cast<unsigned long long>(element));
+    *size = v;
+    return true;
+}
+
 // A variable's declaration: its initializer is stored in its slot.
 // Whether an expression under `node` names the declaration `decl`. (What a declaration's own
 // initializer names counts: the nodes of a DeclStmt's variables are looked into.)
@@ -14883,6 +14987,10 @@ void declare_local(Emit* e, u32 decl, bool made_now = false) {
     QualType type = declared_type(e, decl);
     if (type == 0 || is_unresolved(s, type)) {
         fail(e, "a local variable with no type");
+        return;
+    }
+    if (is_variable_array(s, type)) {
+        variable_array(e, decl, type);
         return;
     }
     if (canonical_type(s, type).kind == TypeKind::Closure) {
@@ -17249,6 +17357,7 @@ void put_local_slots(Emit* e, u32 node, u32 depth) {
                 fail(e, "a local variable with no type");
                 return;
             }
+            if (is_variable_array(s, type)) continue;  // (made where it is declared)
             if (made_in_result(e, decl)) {
                 // (Made where the result is, which the return statements return.)
                 putf(e->out, "  %%v%u = getelementptr inbounds i8, ptr %%ret, i64 0\n", decl);
@@ -25582,6 +25691,7 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
     }
     for (u32 i = 0; i < m->static_definitions.count; ++i) put(out, m->static_definitions.data[i]);
     if (m->uses_memcpy) put(out, str_lit("declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)\n\n"));
+    if (m->uses_stacksave) put(out, str_lit("declare ptr @llvm.stacksave.p0()\n\ndeclare void @llvm.stackrestore.p0(ptr)\n\n"));
     if (m->uses_memset) put(out, str_lit("declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)\n\n"));
     // What is used and not defined here is declared.
     for (u32 i = 0; i < m->used.count; ++i) {

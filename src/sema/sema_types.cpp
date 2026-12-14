@@ -146,6 +146,12 @@ QualType type_typedef(Sema* s, u32 typedef_decl, QualType underlying, u32 inst) 
     return make(s, TypeKind::Typedef, Builtin::None, 0, typedef_decl, underlying, 0, nullptr, 0, c, inst);
 }
 
+QualType type_variable_array(Sema* s, QualType element, u32 bound_node) {
+    QualType canon = canonical(s, element);
+    QualType c = canon == element ? 0 : type_variable_array(s, canon, bound_node);
+    return make(s, TypeKind::Array, Builtin::None, kTypeVariable, element, bound_node, 0, nullptr, 0, c);
+}
+
 QualType type_param(Sema* s, u32 param) { return make(s, TypeKind::Param, Builtin::None, 0, param, 0, 0, nullptr, 0, 0); }
 
 QualType type_dependent_array(Sema* s, QualType element, u32 param) {
@@ -394,6 +400,11 @@ bool sema_size_align(Sema* s, QualType t, u64* size, u32* align, Why* why) {
         case TypeKind::Array: {
             u64 element = 0;
             if (!sema_size_align(s, ty.a, &element, align, why)) return false;
+            if (ty.flags & kTypeVariable) {
+                // (A variable-length array: its size is known only where it is declared.)
+                *why = Why::Constant;
+                return false;
+            }
             *size = (ty.flags & kTypeIncomplete) ? 0 : element * ty.b;
             return true;
         }

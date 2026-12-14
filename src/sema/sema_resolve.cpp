@@ -1629,6 +1629,9 @@ QualType read_declarator(Reader* r, QualType base, bool* has_name) {
                     u32 param = 0;
                     if (n.kind == NodeKind::Name && n.ref != 0 && s->p->decls.data[n.ref].kind == DeclKind::TemplateValueParam) param = n.ref;
                     base = type_dependent_array(s, base, param);
+                } else if (s->p->lang_c && why != Why::Substitution) {
+                    // C: a bound that is not a constant makes a variable-length array.
+                    base = type_variable_array(s, base, *node);
                 } else {
                     base = type_unresolved(s, why == Why::None ? Why::Constant : why, one.open);
                 }

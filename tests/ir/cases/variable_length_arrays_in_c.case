@@ -1,0 +1,49 @@
+// C's variable-length arrays ("unsigned bits[n];", as libpas declares one): the bound is
+// evaluated where the array is declared and its elements are allocated on the stack then, which is
+// restored when the block is left by any way out (the end, break, continue, return), so a loop
+// that declares one does not use more stack each time round. "sizeof" of one is its count then
+// times its element's size, even if the bound's variables change afterwards.
+static int filled(int n) {
+    int a[n];
+    for (int i = 0; i < n; ++i) a[i] = i * 3;
+    int* p = a;
+    int t = 0;
+    for (int i = 0; i < n; ++i) t += p[i];
+    return t;
+}
+
+static int in_a_loop(int n) {
+    int total = 0;
+    for (int k = 0; k < 20000; ++k) {
+        unsigned char buf[n + (k & 7)];
+        buf[0] = (unsigned char)k;
+        buf[n - 1] = (unsigned char)(k >> 3);
+        if (k == 19999) {
+            total += buf[0];
+            break;
+        }
+        if (k & 1) continue;
+        total += buf[n - 1];
+    }
+    return total;
+}
+
+static int returned_from_a_block(int n) {
+    {
+        long long b[n];
+        b[0] = 5;
+        if (n > 2) return (int)b[0] + n;
+    }
+    return -1;
+}
+
+static int sized(int n) {
+    double d[n * 2];
+    n = 1;
+    int (*row)[n + 2] = 0;
+    return (int)sizeof d + (int)sizeof(d[0]) + n + (row == 0);
+}
+
+int run(void) {
+    return filled(10) + in_a_loop(4000) % 1000 + returned_from_a_block(4) * 7 + returned_from_a_block(1) + sized(5);
+}

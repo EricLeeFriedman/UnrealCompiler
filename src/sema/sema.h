@@ -69,6 +69,8 @@ enum : u16 {
     kTypeRefLValue = 1 << 4,   // Function: &
     kTypeRefRValue = 1 << 5,   // Function: &&
     kTypeNoProto = 1 << 6,     // Function: written with no parameter list at all (never in C++)
+    kTypeVariable = 1 << 7,    // Array, in C: a variable-length array, b the node of its bound, which is
+                               //   evaluated where it is declared
     kTypeUnresolvedPart = 1 << 15,  // an Unresolved type, or a parameter without an argument, is part of it
 };
 

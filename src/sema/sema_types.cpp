@@ -421,7 +421,7 @@ bool sema_size_align(Sema* s, QualType t, u64* size, u32* align, Why* why) {
                 return false;
             }
             *size = *known & 0xFFFFFFFFu;
-            *align = static_cast<u32>((*known & ~kClosureHasObjects) >> 32);
+            *align = static_cast<u32>((*known >> 32) & kClosureAlignMask);
             return true;
         }
         case TypeKind::Enum: {

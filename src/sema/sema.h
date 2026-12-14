@@ -75,6 +75,10 @@ enum : u16 {
 // Why a type, a value or a layout is not known.
 // In Sema::closure_sizes: the closure holds a copy of an object with a constructor or a destructor.
 inline constexpr u64 kClosureHasObjects = u64{1} << 63;
+// (closure_sizes: the size in bits 0-31, the alignment in bits 32-47, the alignment its
+// captures require whatever "#pragma pack" says in bits 48-62.)
+inline constexpr u64 kClosureAlignMask = 0xFFFF;
+inline constexpr u32 kClosureRequiredShift = 48;
 
 // The key a closure's class is kept by, in Sema::closure_sizes and closure_results: its Lambda
 // node, and the instance it is typed in or, written inside a lambda with "auto" parameters, the

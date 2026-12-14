@@ -20,7 +20,7 @@ BEGIN
             VALUE "FileDescription", "UnrealCompiler driver shim (forwards to the compile server)"
             VALUE "FileVersion", "@UCC_CLANG_VERSION@"
             VALUE "InternalName", "ucc-shim"
-            VALUE "OriginalFilename", "clang-cl.exe"
+            VALUE "OriginalFilename", "ucc.exe"
             VALUE "ProductName", "UnrealCompiler"
             VALUE "ProductVersion", "@UCC_CLANG_VERSION@"
         END

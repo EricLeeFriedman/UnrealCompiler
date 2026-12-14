@@ -10,7 +10,7 @@
       Win64/ucc-build.exe             the executor UBT hands each build to
       Win64/ucc-server.exe            the compile server (optional, UCC_BUILD_ARGS=--server ...)
       Win64/toolchain/                Compiler=Ucc: laid out as an LLVM install, as UBT expects
-        bin/clang-cl.exe              our frontend (ucc-shim, which reports clang-cl's version)
+        bin/ucc.exe                   our frontend (ucc-shim); UBT runs it as the Ucc compiler
         bin/ucc.cfg                   its settings: paths relative to it, cache under %LOCALAPPDATA%
         bin/lld-link.exe              LLVM's linker (UBT links Clang builds with it)
         llvm/bin/clang-cl.exe         LLVM's compiler: what ours cannot compile, and our backend
@@ -36,13 +36,13 @@ import zipfile
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
-FORMAT = 3  # UccPackage.Format: change both together
+FORMAT = 4  # UccPackage.Format: change both together
 LLVM_MAJOR = "20"  # the LLVM our IR text is written for
 ENGINE_FILES = ["tools/engine/install-ucc.ps1", "tools/engine/install_ucc.py",
                 "tools/engine/ubt/UccPackage.cs", "tools/engine/ubt/UccBuildExecutor.cs"]
 
 SHIM_CONFIG = """\
-# Settings of our frontend, toolchain\\bin\\clang-cl.exe (src/server/config.h in the UnrealCompiler
+# Settings of our frontend, toolchain\\bin\\ucc.exe (src/server/config.h in the UnrealCompiler
 # repository). Paths are relative to this folder; %NAME% is an environment variable.
 real_compiler = ..\\llvm\\bin\\clang-cl.exe
 clang = ..\\llvm\\bin\\clang-cl.exe
@@ -129,7 +129,7 @@ def build_package(out: Path, build_dir: Path, config: str, version: str, llvm: P
     llvm_version = copy_llvm(llvm, license_file, toolchain)
     for name in ("ucc-build", "ucc-server"):
         shutil.copy2(find_program(build_dir, name, config), out / "Win64" / (name + ".exe"))
-    shutil.copy2(find_program(build_dir, "ucc-shim", config), toolchain / "bin" / "clang-cl.exe")
+    shutil.copy2(find_program(build_dir, "ucc-shim", config), toolchain / "bin" / "ucc.exe")
     (toolchain / "bin" / "ucc.cfg").write_text(SHIM_CONFIG, newline="\r\n")
     (out / "Engine").mkdir()
     for name in ENGINE_FILES:

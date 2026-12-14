@@ -11,14 +11,15 @@ new engine version.
 ## How it fits together
 
 1. **The package** (`tools/package/make_package.py`) is self-contained: our programs, and in
-   `Win64\toolchain` a complete compiler laid out as an LLVM install, with our frontend as its
-   `clang-cl.exe`. It needs no LLVM, Visual Studio compiler or environment variable of the
+   `Win64\toolchain` a complete compiler laid out as an LLVM install, with our frontend as
+   `bin\ucc.exe`. It needs no LLVM, Visual Studio compiler or environment variable of the
    machine's own; MSVC's libraries and the Windows SDK still come from the machine, as for every
    Windows build.
 2. **`Compiler=Ucc`** is a `WindowsCompiler` value of its own. UBT treats it as a Clang
    (`IsClang()`): it writes clang-cl's arguments, makes clang PCHs, and links with `lld-link`.
-   Its toolchain folder is the package's `Win64\toolchain`, found in ThirdParty.
-3. **Our frontend** (`toolchain\bin\clang-cl.exe`, built from `src/server/shim_main.cpp`) compiles
+   Its toolchain folder is the package's `Win64\toolchain`, found in ThirdParty, and the compiler
+   UBT runs is `bin\ucc.exe` in it, by its own name (live coding knows that name too).
+3. **Our frontend** (`toolchain\bin\ucc.exe`, built from `src/server/shim_main.cpp`) compiles
    each C++ file to its object, and LLVM's clang-cl (`toolchain\llvm\bin\clang-cl.exe`, run as
    clang with `--driver-mode=gcc`) turns our module into machine code. Whatever ours cannot
    finish (PCH creation, C files, a file it does not handle yet) goes to that LLVM clang-cl
@@ -60,7 +61,7 @@ UnrealCompiler/
   Win64/ucc-build.exe             the executor's program
   Win64/ucc-server.exe            the compile server (optional)
   Win64/toolchain/
-    bin/clang-cl.exe              our frontend (ucc-shim; its version resource says 20.1.8, as UBT checks)
+    bin/ucc.exe                   our frontend (ucc-shim; its version resource says 20.1.8, as UBT checks)
     bin/ucc.cfg                   its settings
     bin/lld-link.exe              LLVM's linker
     llvm/bin/clang-cl.exe         LLVM 20's compiler
@@ -111,7 +112,7 @@ project. Checks: the host is Windows, `ucc-package.txt` has a known format, and 
 ## The engine change
 
 UBT has no extension point for compilers or executors, so this edits it. `install_ucc.py` adds
-nine lines, each ending `// UnrealCompiler: ucc`, to four files, and copies two C# files to
+nine lines, each ending `// UnrealCompiler: ucc`, to five files, and copies two C# files to
 `Engine\Restricted\UnrealCompiler\Source\Programs\UnrealBuildTool\`, which UBT's project
 compiles with its own sources. [ubt-compiler-ucc.md](ubt-compiler-ucc.md) lists every edit and
 how to carry it to a new engine version. `install-ucc.ps1 -Check` says whether everything is in

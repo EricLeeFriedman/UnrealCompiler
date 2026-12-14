@@ -83,6 +83,35 @@ FILES = {
 		}
 }
 """,
+    "System/HotReload.cs": """class HotReload
+{
+		static bool IsLiveCodingAction(LinkedAction Action)
+		{
+			return Action.ActionType == ActionType.Compile &&
+				(Action.CommandPath.GetFileName().Equals("cl-filter.exe", StringComparison.OrdinalIgnoreCase)
+					|| Action.CommandPath.GetFileName().Equals("cl.exe", StringComparison.OrdinalIgnoreCase)
+					|| Action.CommandPath.GetFileName().Equals("clang-cl.exe", StringComparison.OrdinalIgnoreCase)
+					|| Action.CommandPath.GetFileName().Equals("verse-clang-cl.exe", StringComparison.OrdinalIgnoreCase)
+				);
+		}
+		public static void PatchActionGraphForLiveCoding(IEnumerable<LinkedAction> Actions, Dictionary<FileReference, FileReference> OriginalFileToPatchedFile, HotReloadMode hotReloadMode, ILogger Logger)
+		{
+					if (!Action.CommandPath.GetFileName().Equals("cl-filter.exe", StringComparison.OrdinalIgnoreCase)
+						&& !Action.CommandPath.GetFileName().Equals("cl.exe", StringComparison.OrdinalIgnoreCase)
+						&& !Action.CommandPath.GetFileName().Equals("clang-cl.exe", StringComparison.OrdinalIgnoreCase)
+						&& !Action.CommandPath.GetFileName().Equals("verse-clang-cl.exe", StringComparison.OrdinalIgnoreCase)
+						)
+					{
+					}
+					// Update dependency file path for cl or clang-cl which is in the response file
+					if (Action.CommandPath.GetFileName().Equals("cl.exe", StringComparison.OrdinalIgnoreCase)
+					    || Action.CommandPath.GetFileName().Equals("clang-cl.exe", StringComparison.OrdinalIgnoreCase)
+						|| Action.CommandPath.GetFileName().Equals("verse-clang-cl.exe", StringComparison.OrdinalIgnoreCase))
+					{
+					}
+		}
+}
+""",
     "Executors/ExecutorFactory.cs": """internal class ExecutorFactory : IExecutorFactory
 {
 	public ActionExecutor GetExecutor(BuildConfiguration buildConfiguration, int actionCount, IEnumerable<TargetDescriptor> targetDescriptors, ILogger logger)
@@ -142,8 +171,19 @@ class InstallUcc(unittest.TestCase):
         self.assertIn("UccPackage.FindToolChainDirectory(Logger)", sdk[at])
         self.assertIn("else if (Compiler == WindowsCompiler.Intel)", sdk[at + 1])
 
+        self.assertIn("UccPackage.CompilerFile(UccDir)", sdk[at])  # bin/ucc.exe, not bin/clang-cl.exe
+
         env = self.text("Platform/Windows/VCEnvironment.cs")
         self.assertEqual(env.count("WindowsCompiler.Ucc"), 2)
+        self.assertIn("return UccPackage.CompilerFile(CompilerDir);", env)
+
+        # Live coding knows ucc.exe wherever it knows clang-cl.exe: the line after each one.
+        reload = self.text("System/HotReload.cs").split("\r\n")
+        clang = [i for i, l in enumerate(reload) if '"clang-cl.exe"' in l]
+        self.assertEqual(len(clang), 3)
+        for i in clang:
+            self.assertIn("UccPackage.CompilerFileName", reload[i + 1])
+            self.assertEqual(reload[i + 1].split("Action.")[0].strip(), reload[i].split("Action.")[0].strip())  # same || or && !
         factory = self.text("Executors/ExecutorFactory.cs")
         self.assertEqual(factory.count("UccBuildExecutor.TryCreate(targetDescriptors, logger)"), 2)
         self.assertNotIn("TryCreate(logger)", factory)  # an older install's hook is replaced

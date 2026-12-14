@@ -68,7 +68,7 @@ build's actions whatever the compiler is, and never changes them.
 | `ucc-package.txt` | format and version; UBT refuses a format it does not know |
 | `Win64\ucc-build.exe` | the executor UBT hands each build to |
 | `Win64\ucc-server.exe` | the compile server (optional: `UCC_BUILD_ARGS=--server <path>`) |
-| `Win64\toolchain\` | `Compiler=Ucc`: our frontend as `bin\clang-cl.exe` with `bin\ucc.cfg`, LLVM's `lld-link.exe`, LLVM 20's clang-cl and clang's headers |
+| `Win64\toolchain\` | `Compiler=Ucc`: our frontend as `bin\ucc.exe` with `bin\ucc.cfg`, LLVM's `lld-link.exe`, LLVM 20's clang-cl and clang's headers |
 | `Engine\` | the engine change and its installer |
 
 LLVM is redistributed under its license, Apache 2.0 with LLVM exceptions

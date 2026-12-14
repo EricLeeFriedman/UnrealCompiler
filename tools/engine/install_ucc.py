@@ -59,17 +59,28 @@ EDITS = [
          within="public string GetVisualStudioCompilerVersionName()", why="GetVisualStudioCompilerVersionName"),
     # 4. Where its toolchain is: the package's Win64/toolchain, found by UccPackage.
     Edit("Platform/Windows/MicrosoftPlatformSDK.cs", "else if (Compiler == WindowsCompiler.Intel)",
-         ["\t\t\t\t\telse if (Compiler == WindowsCompiler.Ucc) { DirectoryReference? UccDir = UccPackage.FindToolChainDirectory(Logger); if (UccDir != null) { AddClangToolChain(Compiler, UccDir, ToolChains, IsAutoSdk: false, Logger); } } " + MARKER],
+         ["\t\t\t\t\telse if (Compiler == WindowsCompiler.Ucc) { DirectoryReference? UccDir = UccPackage.FindToolChainDirectory(Logger); if (UccDir != null) { AddClangToolChain(UccDir, UccPackage.CompilerFile(UccDir), ToolChains, IsAutoSdk: false, Logger); } } " + MARKER],
          after=False, within="static List<ToolChainInstallation> FindToolChainInstallations(", why="toolchain discovery"),
-    # 5. Its compiler: bin/clang-cl.exe in the toolchain, as for ClangCustom.
+    # 5. Its compiler: bin/ucc.exe in the toolchain (UccPackage.CompilerFile).
     Edit("Platform/Windows/VCEnvironment.cs", "else if (Compiler == WindowsCompiler.ClangCustom)",
-         ["\t\t\telse if (Compiler == WindowsCompiler.Ucc) { return FileReference.Combine(CompilerDir, \"bin\", \"clang-cl.exe\"); } " + MARKER],
+         ["\t\t\telse if (Compiler == WindowsCompiler.Ucc) { return UccPackage.CompilerFile(CompilerDir); } " + MARKER],
          after=False, within="static FileReference GetCompilerToolPath(", why="the compiler's path"),
     # 6. Its linker: lld-link.exe beside it, when UBT links with the Clang linker (the default).
     Edit("Platform/Windows/VCEnvironment.cs", "WindowsCompiler.ClangCustom) && bAllowClangLinker)",
          ["\t\t\telse if (Compiler == WindowsCompiler.Ucc && bAllowClangLinker) { return FileReference.Combine(GetClangToolPath(CompilerDir), \"lld-link.exe\"); } " + MARKER],
          after=False, within="FileReference GetLinkerToolPath(", why="the linker's path"),
-    # 7. The executor: the first thing both factory methods try.
+    # 7. Live coding: it patches only the compiles of compilers it knows by file name, and ours is
+    #    ucc.exe. Each line goes after the matching clang-cl.exe line.
+    Edit("System/HotReload.cs", '"clang-cl.exe"',
+         ["\t\t\t\t\t|| Action.CommandPath.GetFileName().Equals(UccPackage.CompilerFileName, StringComparison.OrdinalIgnoreCase) " + MARKER],
+         within="static bool IsLiveCodingAction(", why="live coding compiles"),
+    Edit("System/HotReload.cs", '"clang-cl.exe"',
+         ["\t\t\t\t\t\t&& !Action.CommandPath.GetFileName().Equals(UccPackage.CompilerFileName, StringComparison.OrdinalIgnoreCase) " + MARKER],
+         within="public static void PatchActionGraphForLiveCoding(", why="live coding patches its compiles"),
+    Edit("System/HotReload.cs", '"clang-cl.exe"',
+         ["\t\t\t\t\t\t|| Action.CommandPath.GetFileName().Equals(UccPackage.CompilerFileName, StringComparison.OrdinalIgnoreCase) " + MARKER],
+         within="// Update dependency file path for cl or clang-cl", why="live coding's dependency files"),
+    # 8. The executor: the first thing both factory methods try.
     Edit("Executors/ExecutorFactory.cs", "public ActionExecutor GetExecutor(",
          ["\t\t{ ActionExecutor? uccBuild = UccBuildExecutor.TryCreate(targetDescriptors, logger); if (uccBuild != null) { return uccBuild; } } " + MARKER],
          brace=True, why="the executor in GetExecutor"),

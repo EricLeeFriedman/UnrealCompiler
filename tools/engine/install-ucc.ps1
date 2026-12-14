@@ -6,7 +6,7 @@
 .DESCRIPTION
     Runs install_ucc.py (beside this script) with the engine's own Python, which:
       - copies UccPackage.cs and UccBuildExecutor.cs to Engine\Restricted\UnrealCompiler\,
-      - adds nine marked lines to four UBT files (docs/ubt-compiler-ucc.md lists them),
+      - adds twelve marked lines to five UBT files (docs/ubt-compiler-ucc.md lists them),
     and then runs Engine\Build\BatchFiles\BuildUBT.bat.
 
     Works from this repository (tools\engine\) and from inside a package (UnrealCompiler\Engine\),

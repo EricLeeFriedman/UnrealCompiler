@@ -1,0 +1,33 @@
+// "static constexpr InvokeFn Invokers[] = { WrapperType::template FuncPtr<I>... };" of
+// TVariant's Visit: a table of the function addresses that constants (static members and
+// variable templates) hold, constant bytes as clang has them (it was made the first time through,
+// behind a guard). A pointer that is not constant is still read when the table is made.
+static int Log[64]; static int N;
+static void put(int x) { if (N < 64) Log[N++] = x; }
+static int digest() { int h = 0; for (int i = 0; i < N; ++i) h = h * 31 + Log[i]; return h ^ N; }
+using Fn = int (*)(int);
+template <int K> int Apply(int x) { return x * 10 + K; }
+template <int... I> struct Seq {};
+struct Wrapper { template <int K> static constexpr Fn FuncPtr = &Apply<K>; };
+template <int K> constexpr Fn VT = &Apply<K>;
+struct Held { static constexpr Fn P = &Apply<5>; };
+Fn Changing = &Apply<6>;
+template <typename W, int... I> inline int Visit(int which, int x, Seq<I...>) {
+    static constexpr Fn Invokers[] = { W::template FuncPtr<I>... };
+    return Invokers[which](x);
+}
+template <int... I> inline int ByTemplate(int which, Seq<I...>) {
+    static constexpr Fn T[] = { VT<I>... };
+    return T[which](1);
+}
+inline int Members(int which) { static const Fn T[] = { Held::P, Wrapper::FuncPtr<9> }; return T[which](2); }
+inline int NotConstant() { static const Fn T[] = { Changing }; return T[0](3); }
+int run() {
+    for (int i = 0; i < 4; ++i) put(Visit<Wrapper>(i, 4, Seq<0, 1, 2, 3>{}));
+    put(ByTemplate(1, Seq<3, 4>{}));
+    put(Members(0)); put(Members(1));
+    put(NotConstant());
+    Changing = &Apply<7>;
+    put(NotConstant());
+    return digest();
+}

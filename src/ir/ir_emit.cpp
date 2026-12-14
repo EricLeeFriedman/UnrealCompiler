@@ -19662,6 +19662,38 @@ static bool image_scalar(Emit* e, ConstImage* image, QualType type, u32 node, u6
                 image->address_of.push(v.text);
                 return true;
             }
+            // A constant that holds a function's address, a static member's or a variable
+            // template's: "{ W::template FuncPtr<I>... }" of TVariant's Visit, what it holds.
+            u32 held = named != 0 && p->nodes.data[named].kind == NodeKind::Name ? p->nodes.data[named].ref : 0;
+            DeclKind held_kind = held != 0 ? p->decls.data[held].kind : DeclKind::Var;
+            TArg given = {};
+            u32 held_var = held != 0 && held_kind == DeclKind::VarTemplate ? p->decls.data[held].target : held;
+            u32 from = node;
+            Env from_env = e->typer.env;
+            if (named != 0 && p->nodes.data[named].kind == NodeKind::Name && (held == 0 || held_kind == DeclKind::VarTemplate)) {
+                // (A variable template's specialization, "W::template FuncPtr<I>" of a class a
+                // parameter names too: its initializer, in that instance.)
+                u32 pattern = 0;
+                u32 var_inst = 0;
+                from = 0;
+                if (body_variable_instance(&e->typer, named, &pattern, &var_inst) && pattern != 0 && p->decls.data[pattern].kind == DeclKind::Var &&
+                    p->decls.data[pattern].init != 0 && p->nodes.data[p->decls.data[pattern].init].kind != NodeKind::InitList) {
+                    from = p->decls.data[pattern].init;
+                    from_env = Env{var_inst, pattern};
+                    held_kind = DeclKind::VarTemplate;
+                    held_var = pattern;
+                }
+            }
+            if (held_var != 0 && from != 0 && (held_kind == DeclKind::Var || held_kind == DeclKind::VarTemplate) && has_specifier(s, held_var, Kw::constexpr_) &&
+                pc.kind == TypeKind::Pointer && canonical_type(s, pc.a).kind == TypeKind::Function &&
+                function_address_to(s, from, from_env, canonical(s, pc.a) & ~kQualMask, &given, 0) && given.reserved == kArgFunction &&
+                canonical_type(s, given.type).kind == TypeKind::Pointer) {
+                Val v = function_address(e, static_cast<u32>(given.value), static_cast<u32>(given.value >> 32), canonical(s, canonical_type(s, given.type).a) & ~kQualMask);
+                if (e->why != nullptr || v.text.len == 0) return false;
+                image->address_at.push(offset);
+                image->address_of.push(v.text);
+                return true;
+            }
         }
         // Another const pointer of a namespace, "= COLOR_DARK_WHITE": what it holds.
         u32 inner = node;

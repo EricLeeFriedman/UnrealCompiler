@@ -79,6 +79,7 @@ void history_apply(Graph* graph, Str history) {
         u32* ms = times.find(history_key(*graph, i));
         if (!ms) continue;
         actions[i].cost_ms = max_of<u32>(*ms, 1);
+        actions[i].flags |= kActionTimed;
         timed[i] = true;
         ++graph->timed_count;
     }
@@ -97,6 +98,7 @@ void history_apply(Graph* graph, Str history) {
         for (u32 next = graph->groups[g].first; next != 0; next = graph->compiles[next - 1].next_in_group) {
             if (timed[next - 1]) continue;
             actions[next - 1].cost_ms = average;
+            actions[next - 1].flags |= kActionTimed;
             ++graph->estimated_count;
         }
     }

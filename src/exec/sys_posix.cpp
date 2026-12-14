@@ -54,6 +54,15 @@ bool file_read(Arena* arena, Str path, Str* out) {
     return got == want;
 }
 
+bool file_size(Arena* scratch, Str path, u64* size) {
+    Temp temp = temp_begin(scratch);
+    struct stat info = {};
+    bool ok = stat(push_str(scratch, path).data, &info) == 0 && info.st_size >= 0;
+    temp_end(temp);
+    if (ok) *size = static_cast<u64>(info.st_size);
+    return ok;
+}
+
 bool file_write(Arena* scratch, Str path, Str data) {
     Temp temp = temp_begin(scratch);
     int fd = open(push_str(scratch, path).data, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);

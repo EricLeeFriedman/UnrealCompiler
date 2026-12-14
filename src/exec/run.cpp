@@ -59,8 +59,11 @@ static bool more_urgent(const Graph& graph, u32 a, u32 b) {
     return a < b;
 }
 
-static void ready_push(Runner* r, u32 action) {
+static void ready_push(Runner* r, Arena* scratch, u32 action) {
     r->results[action].state = ActionState::Ready;
+    // (IR's size is known only now that what writes it has run.)
+    Action* a = &r->graph->actions[action];
+    if ((a->flags & kActionReadsIr) && !(a->flags & kActionTimed)) graph_estimate_from_inputs(r->graph, scratch, action);
     u32 at = r->ready_count++;
     while (at != 0) {
         u32 parent = (at - 1) / 2;
@@ -231,7 +234,7 @@ static void worker_main(void* param) {
             for (u32 e = action.dependents.first, e_end = e + action.dependents.count; e < e_end; ++e) {
                 u32 after = graph->reverse_edges[e];
                 // An action skipped because the run is stopping no longer waits on anything.
-                if (--r->missing[after] == 0 && r->results[after].state == ActionState::Waiting) ready_push(r, after);
+                if (--r->missing[after] == 0 && r->results[after].state == ActionState::Waiting) ready_push(r, arena, after);
             }
         } else {
             ++r->summary.failed;
@@ -272,7 +275,7 @@ bool run_graph(Graph* graph, const RunOptions& options, RunActionFn run_action, 
     cond_init(&r->changed);
     for (u32 i = 0; i < n; ++i) r->missing[i] = graph->actions[i].prereqs.count;
     for (u32 i = 0; i < n; ++i) {
-        if (r->missing[i] == 0) ready_push(r, i);
+        if (r->missing[i] == 0) ready_push(r, &graph->scratch, i);
     }
 
     u32 jobs = options.jobs ? options.jobs : default_job_count();

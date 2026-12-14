@@ -41,6 +41,14 @@ enum class Route : u8 {
 constexpr u8 kActionDeleteOutputsOnError = 1;  // UBT: bDeleteProducedItemsOnError
 constexpr u8 kActionShowStatus = 2;            // UBT: bShouldOutputStatusDescription
 constexpr u8 kActionShowLog = 4;               // UBT: bShouldOutputLog
+constexpr u8 kActionReadsIr = 8;   // a prerequisite writes LLVM IR (.ll or .bc) that this action compiles
+constexpr u8 kActionTimed = 16;    // cost_ms comes from an earlier run (history_apply), not an estimate
+
+// What compiling LLVM IR at -O2 costs before its size is known: about the median of the editor's
+// unity modules (docs/full-build.md, "Order without history"). Once the IR exists, its size says:
+// clang 20 takes about 0.54 s per MB of IR text, with a rank correlation of 0.96 over 179 modules.
+constexpr u32 kIrDefaultCostMs = 8000;
+constexpr u32 kIrBytesPerMs = 1850;
 
 struct Action {
     u32 id;  // the Id UBT gave it; prerequisites are named by it in the file
@@ -140,6 +148,11 @@ bool graph_link(Graph* graph, GraphError* error);
 // Works out every action's priority, the critical path and the total cost from the actions'
 // `cost_ms`. graph_link does this; call it again after changing costs.
 void graph_prioritize(Graph* graph);
+
+// For an action that compiles LLVM IR (kActionReadsIr) without a measured time, once its
+// prerequisites have run: its cost from the size of the IR they wrote, and its priority moved by
+// the difference. Only the action's own entries change. `scratch` holds temporaries.
+void graph_estimate_from_inputs(Graph* graph, Arena* scratch, u32 action);
 
 // Fills `compiles` and `groups`: finds each compile's source, its settings group and its PCH.
 // Call after graph_link.

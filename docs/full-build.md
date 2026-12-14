@@ -107,6 +107,22 @@ The same compiles also run inside a stock UBT build, with only clang-cl swapped 
 (`install-toolchain.ps1 -Frontend`; [ubt-executor.md](ubt-executor.md#our-frontend-in-a-stock-ubt-build)).
 `tools/ubt/frontend_check.py` checks that its objects are the ones `plan` makes.
 
+### Order without history
+
+ucc-build starts, among the ready actions, the one with the costliest chain behind it. Costs come
+from the history file of an earlier run. A first build has none, and by default each action costs
+the same, so the LLVM steps would run in file order and the largest modules could start last.
+
+Without a measured time, an action that compiles LLVM IR another action writes (a `.ll` or `.bc`
+prerequisite output) costs `kIrDefaultCostMs` (8 s, about the median unity module) until the IR
+exists. Then its cost is the IR's size at `kIrBytesPerMs`: clang 20 at -O2 takes about 0.54 s per
+MB of IR text, with a rank correlation of 0.96 over the 179 cloud unity modules. So the frontends
+run first, and the IR is compiled largest first. In a 12-slot model of those 179 modules
+(frontend and LLVM times measured here), that finishes in 178.6 s, against 212.1 s in file order
+and 177.9 s with exact times (the bound is 177.5 s). Source size is no use for this: included
+source bytes rank LLVM time at only 0.33, and ordering by it took 231.6 s.
+(The measurements are in the project files, perf/llvm-wall.md.)
+
 ## Rounds after a frontend change (`build --incremental`)
 
 A frontend fix changes some modules, not all, and a link whose inputs did not change makes the

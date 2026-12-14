@@ -1,0 +1,8 @@
+// "&K" of a const floating variable of a namespace, which has no name others can use: an
+// object of the module's own with its value (as "&M" of "const int M = 5;" is), not a failure.
+const float KF = 0.3f;
+const double KG = 0.7f;
+const double KH = 2;
+float rf(const float* p) { return *p; }
+double rd(const double* p) { return *p; }
+int run() { volatile float a = 0.3f, b = 0.7f; return (rf(&KF) == a) + (rd(&KG) == (double)b) * 2 + (rd(&KH) == 2.0) * 4; }

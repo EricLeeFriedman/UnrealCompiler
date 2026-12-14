@@ -1,0 +1,20 @@
+// "class FAssetEditorToolkit : IAssetEditorInstance, FBaseToolkit": the first base has the table
+// at the start and a destructor that is not virtual; the second's is. The class's destructor
+// overrides that one, in its table: not a new slot at the end of the first table (which moved
+// every later virtual one slot on, unlike clang-cl's, in UE's asset editors).
+struct I { virtual int a() { return 1; } protected: ~I() = default; };
+struct T { virtual ~T() {} virtual int t() { return 2; } };
+struct B : T { ~B() override {} };
+struct E : I, B { ~E() override { ++*count; } virtual int e() { return 30; } int* count; };
+struct F : E { int e() override { return 40; } ~F() override { *count += 10; } };
+int call_e(E* p) { return p->e(); }
+int run() {
+    int n = 0;
+    F f; f.count = &n; E e; e.count = &n;
+    E* heap = new F; heap->count = &n;
+    B* as_b = heap;
+    delete as_b;
+    E* other = new F; other->count = &n;
+    delete other;
+    return call_e(&f) * 100 + call_e(&e) + f.a() * 1000 + n * 10000;
+}

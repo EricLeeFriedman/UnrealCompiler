@@ -1531,10 +1531,12 @@ static bool vtable_of(Sema* s, u32 class_decl, u32 inst, Array<VSlot>* out, u32 
                 out->data[k] = VSlot{def, env, kSlotDestructor, {}};
                 replaced = true;
             }
-            // (One that overrides a virtual base's destructor has its slot in that base's table.)
+            // (One that overrides the destructor of a base other than the primary one, virtual or
+            // not, has its slot in that base's table: "class FAssetEditorToolkit :
+            // IAssetEditorInstance, FBaseToolkit", whose first base's destructor is not virtual.)
             Array<Entity> overridden = {};
             overridden.init(&s->scratch);
-            if (!replaced && layout->vbase_count != 0) find_overridden(s, def, env, Entity{fn, env}, &overridden, &unknown, 0);
+            if (!replaced) find_overridden(s, def, env, Entity{fn, env}, &overridden, &unknown, 0);
             if (!replaced && overridden.count == 0) out->push(VSlot{def, env, kSlotDestructor, {}});
             continue;
         }

@@ -3740,6 +3740,7 @@ bool float_text(Sema* s, Arena* scratch, u32 tok, u32 bits, bool negative, Str* 
     u32 count = 0;
     bool hex = text.len > 1 && text.data[0] == '0' && (text.data[1] == 'x' || text.data[1] == 'X');
     bool exponent = false;  // (in hexadecimal, past the "p": "0x1p-24f" ends in a suffix)
+    bool is_float = false;  // (an "f" suffix)
     for (u64 i = 0; i < text.len && count + 1 < sizeof(digits); ++i) {
         char c = text.data[i];
         if (c == '\'') continue;
@@ -3748,14 +3749,19 @@ bool float_text(Sema* s, Arena* scratch, u32 tok, u32 bits, bool negative, Str* 
         bool letter = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
         bool number_letter = hex ? ((c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F') || c == 'p' || c == 'P' || c == 'x' || c == 'X') : (c == 'e' || c == 'E');
         bool suffix = c == 'l' || c == 'L' || ((c == 'f' || c == 'F') && (!hex || exponent)) || c == '_' || (letter && !number_letter);
-        if (suffix) break;
+        if (suffix) {
+            is_float = (c == 'f' || c == 'F') && (!hex || exponent);
+            break;
+        }
         digits[count++] = c;
     }
     char* end = nullptr;
     double value = std::strtod(digits, &end);
     if (end == digits || *end != 0) return false;
     if (negative) value = -value;
-    if (bits == 32) value = static_cast<double>(static_cast<float>(value));
+    // (A float literal is a float before it is anything wider: "double X = 0.8f;" holds
+    // 0.800000011920929, as clang's does.)
+    if (bits == 32 || is_float) value = static_cast<double>(static_cast<float>(value));
     u64 pattern = 0;
     std::memcpy(&pattern, &value, sizeof(pattern));
     char* out = static_cast<char*>(arena_push(scratch, 24, 1));
@@ -5824,10 +5830,22 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
             Scalar sc = scalar_of(s, declared);
             u64 size = 0;
             u32 align = 0;
-            if ((sc.kind == kInt || sc.kind == kBool) && eval_node(s, node, e->typer.env, &value, &why) && value.object == 0 &&
-                sema_size_align(s, declared, &size, &align, &why) && size != 0 && size <= 8) {
+            // (A floating one, "&K" of "const double K = 0.9;": its bytes as that type's.)
+            bool floating = sc.kind == kFloat && (sc.bits == 32 || sc.bits == 64);
+            double d = 0;
+            bool known = floating ? eval_floating_node(s, node, e->typer.env, &d) : (sc.kind == kInt || sc.kind == kBool) && eval_node(s, node, e->typer.env, &value, &why) && value.object == 0;
+            if (known && sema_size_align(s, declared, &size, &align, &why) && size != 0 && size <= 8) {
+                u64 bits = value.bits;
+                if (floating && sc.bits == 32) {
+                    float f = static_cast<float>(d);
+                    u32 b32 = 0;
+                    std::memcpy(&b32, &f, sizeof(b32));
+                    bits = b32;
+                } else if (floating) {
+                    std::memcpy(&bits, &d, sizeof(bits));
+                }
                 u8* bytes = static_cast<u8*>(arena_push(e->scratch, size, 1));
-                for (u64 i = 0; i < size; ++i) bytes[i] = static_cast<u8>(value.bits >> (8 * i));
+                for (u64 i = 0; i < size; ++i) bytes[i] = static_cast<u8>(bits >> (8 * i));
                 u32 index = e->m->strings.push(Str{reinterpret_cast<const char*>(bytes), size});
                 e->m->string_units.push(static_cast<u8>(0x80 | align));
                 char* name = static_cast<char*>(arena_push(e->scratch, 24, 1));

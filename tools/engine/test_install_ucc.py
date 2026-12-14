@@ -112,6 +112,67 @@ FILES = {
 		}
 }
 """,
+    "Configuration/UEBuildTarget.cs": """namespace UnrealBuildTool
+{
+	public enum UnrealIntermediateEnvironment
+	{
+		Default,
+		IWYU,
+		NonUnity,
+		ProfilingCompile,
+	}
+	class UEBuildTarget
+	{
+		public static string GetTargetIntermediateFolderName(string TargetName, UnrealIntermediateEnvironment IntermediateEnvironment)
+		{
+			string TargetFolderName = TargetName;
+			switch (IntermediateEnvironment)
+			{
+				case UnrealIntermediateEnvironment.NonUnity:
+					TargetFolderName += "NU";
+					break;
+				case UnrealIntermediateEnvironment.ProfilingCompile:
+					TargetFolderName += "Prof";
+					break;
+			}
+			return TargetFolderName;
+		}
+	}
+}
+""",
+    "Configuration/Rules/TargetRules.cs": """class TargetRules
+{
+	TargetRules()
+	{
+			if (StaticAnalyzer != StaticAnalyzer.None)
+			{
+				IntermediateEnvironment = UnrealIntermediateEnvironment.Analyze;
+			}
+			else if (IntermediateEnvironment == UnrealIntermediateEnvironment.Default)
+			{
+				if (bIWYU)
+				{
+					IntermediateEnvironment = UnrealIntermediateEnvironment.IWYU;
+				}
+			}
+	}
+}
+""",
+    "Configuration/Descriptors/TargetDescriptor.cs": """class TargetDescriptor
+{
+		public UnrealIntermediateEnvironment IntermediateEnvironment
+		{
+			get
+			{
+				if (bProfilingCompile)
+				{
+					return UnrealIntermediateEnvironment.ProfilingCompile;
+				}
+				return UnrealIntermediateEnvironment.Default;
+			}
+		}
+}
+""",
     "Executors/ExecutorFactory.cs": """internal class ExecutorFactory : IExecutorFactory
 {
 	public ActionExecutor GetExecutor(BuildConfiguration buildConfiguration, int actionCount, IEnumerable<TargetDescriptor> targetDescriptors, ILogger logger)
@@ -184,6 +245,20 @@ class InstallUcc(unittest.TestCase):
         for i in clang:
             self.assertIn("UccPackage.CompilerFileName", reload[i + 1])
             self.assertEqual(reload[i + 1].split("Action.")[0].strip(), reload[i].split("Action.")[0].strip())  # same || or && !
+        # Its own intermediate folders: the environment, its folder name, and who picks it.
+        target = self.text("Configuration/UEBuildTarget.cs").split("\r\n")
+        self.assertLess(target.index("\t\tUcc, " + install_ucc.MARKER), target.index("\t}"))  # in the enum
+        folder = next(i for i, l in enumerate(target) if "case UnrealIntermediateEnvironment.Ucc:" in l)
+        self.assertIn('TargetFolderName += "Ucc"; break;', target[folder])
+        self.assertIn("case UnrealIntermediateEnvironment.ProfilingCompile:", target[folder + 1])
+        rules = self.text("Configuration/Rules/TargetRules.cs").split("\r\n")
+        picks = next(i for i, l in enumerate(rules) if "IntermediateEnvironment = UnrealIntermediateEnvironment.Ucc;" in l)
+        self.assertIn("WindowsCompiler.Ucc", rules[picks])
+        self.assertEqual(rules[picks + 1].strip(), "if (bIWYU)")  # IWYU and non-unity still win
+        descriptor = self.text("Configuration/Descriptors/TargetDescriptor.cs").split("\r\n")
+        at = next(i for i, l in enumerate(descriptor) if "UccPackage.UsesUcc(this)" in l)
+        self.assertEqual(descriptor[at + 1].strip(), "return UnrealIntermediateEnvironment.Default;")
+
         factory = self.text("Executors/ExecutorFactory.cs")
         self.assertEqual(factory.count("UccBuildExecutor.TryCreate(targetDescriptors, logger)"), 2)
         self.assertNotIn("TryCreate(logger)", factory)  # an older install's hook is replaced

@@ -117,7 +117,7 @@ project. Checks: the host is Windows, `ucc-package.txt` has a known format, and 
 ## The engine change
 
 UBT has no extension point for compilers or executors, so this edits it. `install_ucc.py` adds
-nine lines, each ending `// UnrealCompiler: ucc`, to five files, and copies two C# files to
+seventeen lines, each ending `// UnrealCompiler: ucc`, to eight files, and copies two C# files to
 `Engine\Restricted\UnrealCompiler\Source\Programs\UnrealBuildTool\`, which UBT's project
 compiles with its own sources. [ubt-compiler-ucc.md](ubt-compiler-ucc.md) lists every edit and
 how to carry it to a new engine version. `install-ucc.ps1 -Check` says whether everything is in

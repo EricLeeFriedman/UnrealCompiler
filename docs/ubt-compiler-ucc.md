@@ -44,14 +44,18 @@ All paths are under `Engine/Source/Programs/UnrealBuildTool/`.
 | 5 | `Platform/Windows/VCEnvironment.cs` | in `GetCompilerToolPath(`, `else if (Compiler == WindowsCompiler.ClangCustom)` | before it: `else if (Compiler == WindowsCompiler.Ucc) { return UccPackage.CompilerFile(CompilerDir); }` (`bin\ucc.exe`) | the compiler UBT runs, by its own name |
 | 6 | same | in `GetLinkerToolPath(`, the line ending `WindowsCompiler.ClangCustom) && bAllowClangLinker)` | before it: `else if (Compiler == WindowsCompiler.Ucc && bAllowClangLinker) { return <bin>\lld-link.exe; }` | the linker, when UBT links Clang builds with lld-link (its default) |
 | 7 | `System/HotReload.cs` | in `IsLiveCodingAction(`, in `PatchActionGraphForLiveCoding(` and after `// Update dependency file path for cl or clang-cl`: the first line with `"clang-cl.exe"` | after each: the same test for `UccPackage.CompilerFileName` (`ucc.exe`), with the same `\|\|` or `&& !` | live coding patches only compiles of compilers it knows by file name |
-| 8 | `Executors/ExecutorFactory.cs` | `public ActionExecutor GetExecutor(` | first line of its body: `{ ActionExecutor? uccBuild = UccBuildExecutor.TryCreate(targetDescriptors, logger); if (uccBuild != null) { return uccBuild; } }` | the ucc-build executor, when a package is found |
-| 9 | same | `public ActionExecutor? PrecreateExecutor(` | the same line | UBT asks here first for most builds |
+| 8 | `Configuration/UEBuildTarget.cs` | in `public enum UnrealIntermediateEnvironment`, `ProfilingCompile,` | after it: `Ucc,` (with a `<summary>` line) | Ucc's own intermediate environment, as IWYU and non-unity builds have theirs |
+| 9 | same | in `GetTargetIntermediateFolderName(`, `case UnrealIntermediateEnvironment.ProfilingCompile:` | before it: `case UnrealIntermediateEnvironment.Ucc: TargetFolderName += "Ucc"; break;` | its folders: `Intermediate/Build/Win64/x64/UnrealEditorUcc`, so Ucc and MSVC objects never overwrite each other |
+| 10 | `Configuration/Rules/TargetRules.cs` | `else if (IntermediateEnvironment == UnrealIntermediateEnvironment.Default)` | first line of its body: `if (Platform == UnrealTargetPlatform.Win64 && WindowsPlatform.Compiler == WindowsCompiler.Ucc) { IntermediateEnvironment = UnrealIntermediateEnvironment.Ucc; }` | the target uses it when its compiler is Ucc; IWYU and non-unity, set just after, still win |
+| 11 | `Configuration/Descriptors/TargetDescriptor.cs` | in `public UnrealIntermediateEnvironment IntermediateEnvironment`, `return UnrealIntermediateEnvironment.Default;` | before it: `if (UccPackage.UsesUcc(this)) { return UnrealIntermediateEnvironment.Ucc; }` | UBT finds a target's makefile with the descriptor's environment, before the rules exist. `UsesUcc` reads the compiler as `WindowsTargetRules` does: the command line, then BuildConfiguration.xml, then the project's Engine ini |
+| 12 | `Executors/ExecutorFactory.cs` | `public ActionExecutor GetExecutor(` | first line of its body: `{ ActionExecutor? uccBuild = UccBuildExecutor.TryCreate(targetDescriptors, logger); if (uccBuild != null) { return uccBuild; } }` | the ucc-build executor, when a package is found |
+| 13 | same | `public ActionExecutor? PrecreateExecutor(` | the same line | UBT asks here first for most builds |
 
 And two files, copied to `Engine/Restricted/UnrealCompiler/Source/Programs/UnrealBuildTool/`
 (UBT's project compiles `Restricted/*/Source/Programs/UnrealBuildTool/**/*.cs`):
 
-- `UccPackage.cs`: finding and checking the package, and the compiler's name (used by edits 4,
-  5, 7, 8 and 9).
+- `UccPackage.cs`: finding and checking the package, the compiler's name, and whether a target
+  builds with Ucc (used by edits 4, 5, 7, 11, 12 and 13).
 - `UccBuildExecutor.cs`: the UBT executor that hands each build's actions to `ucc-build`, the
   build scheduler.
 

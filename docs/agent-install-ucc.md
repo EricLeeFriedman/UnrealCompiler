@@ -53,10 +53,10 @@ Check that:
 
 ## 3. Apply the engine change
 
-If the engine is in Perforce, open the five files first:
+If the engine is in Perforce, open the eight files first:
 
 ```powershell
-p4 edit Engine/Source/Programs/UnrealBuildTool/Platform/Windows/UEBuildWindows.cs Engine/Source/Programs/UnrealBuildTool/Platform/Windows/MicrosoftPlatformSDK.cs Engine/Source/Programs/UnrealBuildTool/Platform/Windows/VCEnvironment.cs Engine/Source/Programs/UnrealBuildTool/Executors/ExecutorFactory.cs Engine/Source/Programs/UnrealBuildTool/System/HotReload.cs
+p4 edit Engine/Source/Programs/UnrealBuildTool/Platform/Windows/UEBuildWindows.cs Engine/Source/Programs/UnrealBuildTool/Platform/Windows/MicrosoftPlatformSDK.cs Engine/Source/Programs/UnrealBuildTool/Platform/Windows/VCEnvironment.cs Engine/Source/Programs/UnrealBuildTool/Executors/ExecutorFactory.cs Engine/Source/Programs/UnrealBuildTool/System/HotReload.cs Engine/Source/Programs/UnrealBuildTool/Configuration/UEBuildTarget.cs Engine/Source/Programs/UnrealBuildTool/Configuration/Rules/TargetRules.cs Engine/Source/Programs/UnrealBuildTool/Configuration/Descriptors/TargetDescriptor.cs
 ```
 
 Then run the installer:
@@ -90,10 +90,12 @@ Check that:
 - In `ucc-check.json`, the `CommandPath` of compile actions is
   `<PKGDIR>\Win64\toolchain\bin\ucc.exe`.
 
-Expect `ucc-check.json` to list every compile and link of the target. Ucc shares the
-`Intermediate` folders with the previous compiler, so its first build compiles everything again.
-That is not a failure. After an update to a new package, this list can be longer than what the
-build then runs.
+- Compile outputs (`ProducedItems`) are under `Intermediate\Build\Win64\x64\<Target>Ucc\`,
+  for example `UnrealEditorUcc`: Ucc's own folders, apart from the other compiler's.
+
+Expect `ucc-check.json` to list every compile and link of the target on the first install: its
+folders start empty. That is not a failure. After an update to a new package, this list can be
+longer than what the build then runs.
 
 ## 5. Build once with Compiler=Ucc
 
@@ -140,10 +142,11 @@ Undo only the steps that you did, in reverse order:
 1. Take the `Compiler=Ucc` line out of `DefaultEngine.ini`, or restore the line it replaced.
 2. Run `powershell -ExecutionPolicy Bypass -File $PKGDIR\Engine\install-ucc.ps1 -Engine $ROOT -Uninstall`.
    It prints `install_ucc: removed from <ROOT>` and rebuilds UBT. Then the same command with
-   `-Check` must list every edit as `not applied`. Under Perforce, also `p4 revert` the five
+   `-Check` must list every edit as `not applied`. Under Perforce, also `p4 revert` the eight
    files you opened in step 3.
 3. Delete `PKGDIR`, and put `PKGDIR.old` back if you moved one aside.
 4. Repeat step 1 (record the starting state). It must report the same compiler as before.
 
-The next build with the old compiler compiles everything again, because both compilers share the
-`Intermediate` folders. Tell the person before they start it.
+The next build with the old compiler relinks every module, but its objects are untouched in its
+own folders, so it compiles only what changed meanwhile. The `<Target>Ucc` intermediate folders
+can be deleted.

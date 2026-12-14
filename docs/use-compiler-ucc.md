@@ -50,18 +50,21 @@ It finds the engine in the folders above the package. If the package is not unde
 folder, pass `-Engine <the folder that holds Engine\>`. It runs the installer with the engine's
 own Python and then rebuilds UBT.
 
-The installer adds `Compiler=Ucc` and `ucc-build`, the build scheduler. It makes eleven marked
-edits in five UBT files and adds two files:
+The installer adds `Compiler=Ucc` and `ucc-build`, the build scheduler. It makes fifteen marked
+edits in eight UBT files and adds two files:
 
 - `Engine\Source\Programs\UnrealBuildTool\Platform\Windows\UEBuildWindows.cs`
 - `Engine\Source\Programs\UnrealBuildTool\Platform\Windows\MicrosoftPlatformSDK.cs`
 - `Engine\Source\Programs\UnrealBuildTool\Platform\Windows\VCEnvironment.cs`
 - `Engine\Source\Programs\UnrealBuildTool\Executors\ExecutorFactory.cs`
 - `Engine\Source\Programs\UnrealBuildTool\System\HotReload.cs`
+- `Engine\Source\Programs\UnrealBuildTool\Configuration\UEBuildTarget.cs`
+- `Engine\Source\Programs\UnrealBuildTool\Configuration\Rules\TargetRules.cs`
+- `Engine\Source\Programs\UnrealBuildTool\Configuration\Descriptors\TargetDescriptor.cs`
 - new: `Engine\Restricted\UnrealCompiler\Source\Programs\UnrealBuildTool\UccPackage.cs` and
   `UccBuildExecutor.cs`
 
-If the engine is in Perforce, check those five files out first (`p4 edit`). The installer clears
+If the engine is in Perforce, check those eight files out first (`p4 edit`). The installer clears
 the read-only flag on them anyway, so that the build works before you submit. Running it again
 changes nothing. `-Check` reports whether every edit is in place.
 
@@ -96,10 +99,12 @@ Compiler=Ucc: using D:\Dev\MyGame\ThirdParty\UnrealCompiler (version 2026-12-14-
 - Any other line means the package's own LLVM compiled it, and the line says why. A file our
   frontend can't handle yet still compiles, so the build completes either way.
 
-The first build with Ucc compiles everything again. Ucc writes its objects to the same
-`Intermediate` folders as the compiler you used before, and objects from another compiler don't
-count. Expect about the time of a full clean build: a real-world UE editor (1,848 compiles, full debug
-info) took 60 minutes on a 14-core machine. Later builds are incremental as usual.
+Ucc keeps its objects in folders of their own: `Intermediate\Build\Win64\x64\UnrealEditorUcc`
+next to `UnrealEditor` (as IWYU builds use `UnrealEditorIWYU`). So the first build with Ucc
+compiles everything once. Expect about the time of a full clean build: a real-world UE editor
+(1,848 compiles, full debug info) took 60 minutes on a 14-core machine. Later builds are
+incremental as usual, and switching between Ucc and your usual compiler compiles nothing again.
+Each switch relinks, because both write the same binaries: about 2 minutes for that editor.
 
 To check the result, start the editor once without a window:
 
@@ -118,8 +123,9 @@ stops because it found no Ucc toolchain.
 - For good, take `Compiler=Ucc` out of the config. You can leave the engine change in: builds
   without `Compiler=Ucc` don't use it. To take the change out too, run
   `install-ucc.ps1 -Uninstall`, which also rebuilds UBT.
-- Switching back also compiles everything again, for the same reason as the first Ucc build:
-  both compilers share the `Intermediate` folders.
+- Switching back compiles nothing that the other compiler built before: its objects are still in
+  its own folders. Every module is relinked once.
+- The `UnrealEditorUcc` folders can be deleted to get the disk space back.
 - `ucc-build` only schedules UBT's actions, with whatever compiler the build uses. To use UBT's
   own executor for one build, set `UCC_BUILD_DISABLE=1`.
 

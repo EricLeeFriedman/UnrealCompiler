@@ -81,7 +81,24 @@ EDITS = [
     Edit("System/HotReload.cs", '"clang-cl.exe"',
          ["\t\t\t\t\t\t|| Action.CommandPath.GetFileName().Equals(UccPackage.CompilerFileName, StringComparison.OrdinalIgnoreCase) " + MARKER],
          within="// Update dependency file path for cl or clang-cl", why="live coding's dependency files"),
-    # 8. UccBuildExecutor, the UBT executor that hands builds to ucc-build: the first thing both
+    # 8. Its own intermediate folders (<Target>Ucc, as IWYU builds get <Target>IWYU), so Ucc and
+    #    MSVC objects never overwrite each other and switching compilers rebuilds nothing.
+    Edit("Configuration/UEBuildTarget.cs", "ProfilingCompile,",
+         ["\t\t/// <summary>Compiler=Ucc: its objects in folders of their own</summary> " + MARKER,
+          "\t\tUcc, " + MARKER],
+         within="public enum UnrealIntermediateEnvironment", why="the Ucc intermediate environment"),
+    Edit("Configuration/UEBuildTarget.cs", "case UnrealIntermediateEnvironment.ProfilingCompile:",
+         ["\t\t\t\tcase UnrealIntermediateEnvironment.Ucc: TargetFolderName += \"Ucc\"; break; " + MARKER],
+         after=False, within="public static string GetTargetIntermediateFolderName(", why="the Ucc intermediate folder name"),
+    #    The target's rules pick it when the compiler is Ucc; IWYU and non-unity builds keep theirs.
+    Edit("Configuration/Rules/TargetRules.cs", "else if (IntermediateEnvironment == UnrealIntermediateEnvironment.Default)",
+         ["\t\t\t\tif (Platform == UnrealTargetPlatform.Win64 && WindowsPlatform.Compiler == WindowsCompiler.Ucc) { IntermediateEnvironment = UnrealIntermediateEnvironment.Ucc; } " + MARKER],
+         brace=True, why="the target picks the Ucc environment"),
+    #    The descriptor too: UBT finds the target's makefile with it, before the rules exist.
+    Edit("Configuration/Descriptors/TargetDescriptor.cs", "return UnrealIntermediateEnvironment.Default;",
+         ["\t\t\t\tif (UccPackage.UsesUcc(this)) { return UnrealIntermediateEnvironment.Ucc; } " + MARKER],
+         after=False, within="public UnrealIntermediateEnvironment IntermediateEnvironment", why="the descriptor picks the Ucc environment"),
+    # 9. UccBuildExecutor, the UBT executor that hands builds to ucc-build: the first thing both
     # factory methods try.
     Edit("Executors/ExecutorFactory.cs", "public ActionExecutor GetExecutor(",
          ["\t\t{ ActionExecutor? uccBuild = UccBuildExecutor.TryCreate(targetDescriptors, logger); if (uccBuild != null) { return uccBuild; } } " + MARKER],

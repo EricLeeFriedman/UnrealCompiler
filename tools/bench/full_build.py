@@ -553,6 +553,12 @@ def backend_or_clang_cl(back: Dict[str, Any], original: Dict[str, Any]) -> Dict[
     return out
 
 
+def history_args(args) -> list:
+    """ucc-build's --history: schedule by the times of earlier runs and add this run's. Off by
+    default, so a build is a first build. Both passes share one file; their actions differ."""
+    return ["--history", str(Path(args.history))] if getattr(args, "history", None) else []
+
+
 def cmd_build(args) -> int:
     work = Path(args.work)
     plan_path = work / "plan.json"
@@ -571,7 +577,8 @@ def cmd_build(args) -> int:
         (work / "plan-frontend.json").write_text(json.dumps(front_plan), encoding="utf-8")
         front_report = work / "frontend-report.json"
         front_started = time.time()
-        front = subprocess.Popen([args.ucc_build, "run", "--jobs", str(args.jobs), "--report", str(front_report), str(work / "plan-frontend.json")])
+        front = subprocess.Popen([args.ucc_build, "run", "--jobs", str(args.jobs), *history_args(args), "--report", str(front_report),
+                                  str(work / "plan-frontend.json")])
         killed = stop_slow_frontends(front, args.frontend_timeout)
         if killed:
             print(f"stopped {len(killed)} frontend runs over {args.frontend_timeout} s: {killed}")
@@ -632,7 +639,7 @@ def cmd_build(args) -> int:
                   f"(our module is incomplete, or the frontend failed: {len(front_failed)})")
     report = work / "build-report.json"
     started = time.time()
-    r = subprocess.run([args.ucc_build, "run", "--jobs", str(args.jobs), "--report", str(report), str(plan_path)],
+    r = subprocess.run([args.ucc_build, "run", "--jobs", str(args.jobs), *history_args(args), "--report", str(report), str(plan_path)],
                        capture_output=True, text=True, errors="replace")
     (work / "build.log").write_text(r.stdout + r.stderr, encoding="utf-8")
     # (Not the progress lines of files named "...Error...".)
@@ -660,6 +667,8 @@ def cmd_check(args) -> int:
     runs = [("start and quit", common + ["-ExecCmds=QUIT_EDITOR"])]
     for test in args.tests:
         runs.append((f"tests {test}", common + [f"-ExecCmds=Automation RunTests {test};QUIT_EDITOR", "-TestExit=Automation Test Queue Empty"]))
+    for f in args.filters:
+        runs.append((f"filter {f}", common + [f"-ExecCmds=Automation RunFilter {f};QUIT_EDITOR", "-TestExit=Automation Test Queue Empty"]))
     results = []
     for label, command in runs:
         started = time.time()
@@ -704,6 +713,8 @@ def main() -> int:
     b.add_argument("--jobs", type=int, default=os.cpu_count() or 8)
     b.add_argument("--fallback", action="store_true", help="clang-cl compiles a file where our module is incomplete")
     b.add_argument("--frontend-timeout", type=int, default=600, help="--fallback: seconds before a frontend run is stopped (0: never)")
+    b.add_argument("--history", metavar="FILE",
+                   help="ucc-build schedules by the action times in FILE and adds this run's (default: none, a first build)")
     b.add_argument("--incremental", action="store_true",
                    help="skip the LLVM steps and links whose inputs are byte-identical to the last round's (incremental.py)")
     s_ = sub.add_parser("link-step", help="(run by ucc-build in a link's place under --incremental)")
@@ -712,6 +723,7 @@ def main() -> int:
     c.add_argument("--engine", required=True, help="the engine checkout that was built")
     c.add_argument("--project", required=True, help="the .uproject the editor opens (BlankCpp)")
     c.add_argument("--tests", nargs="*", default=["System.Core"])
+    c.add_argument("--filters", nargs="*", default=[], help="test filters to run too (Automation RunFilter), e.g. Smoke")
     c.add_argument("--timeout", type=int, default=1800)
     args = parser.parse_args()
     args.work = os.path.abspath(args.work)  # (the job files name it to clang-cl, run elsewhere)

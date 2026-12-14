@@ -20198,6 +20198,10 @@ struct ConstImage {
     u64 size;
     Array<u64> address_at;  // where an address goes, in bytes from the start
     Array<Str> address_of;  // and what it is the address of: "@.str.3", "@\"name\""
+    // Made by implicit default constructors, which may be of classes with destructors: those
+    // constructors are constexpr all the same ([class.default.ctor]/4), and the destructors run
+    // when the program ends.
+    bool default_made;
 };
 UC_ASSERT_PLAIN_DATA(ConstImage);
 
@@ -20971,8 +20975,11 @@ static bool image_record_in(Emit* e, ConstImage* image, QualType type, u32 node,
     const Parser* p = s->p;
     if (node != 0) node = braced_list_of_construct(e, node, type);
     const RecordLayout* found = plain_layout(s, type);
-    if (found == nullptr || (found->flags & (kLayoutUserCtorDtor | kLayoutVbptr)) || found->vbase_count != 0) return false;
-    if (needs_destruction(s, type, 0) || offset + found->size > image->size) return false;
+    // (Made by its implicit constructor, with no list: a destructor of its own is no matter.)
+    bool by_default = image->default_made && node == 0;
+    u32 user_flags = by_default ? kLayoutUserCtor : kLayoutUserCtorDtor;
+    if (found == nullptr || (found->flags & (user_flags | kLayoutVbptr)) || found->vbase_count != 0) return false;
+    if ((!by_default && needs_destruction(s, type, 0)) || offset + found->size > image->size) return false;
     const RecordLayout layout = *found;
     u32 scope = p->decls.data[layout.decl].own_scope;
     if (scope == 0 || p->names.find((u64{scope} << 32) | kNameConstructor) != nullptr) return false;
@@ -21312,10 +21319,13 @@ bool constant_value_text(Emit* e, bool is_constant, QualType type, u32 var, u32 
     bool listed = init != 0 && (p->nodes.data[init].kind == NodeKind::InitList || p->nodes.data[init].kind == NodeKind::String ||
                                 (held.kind != kNone && held.kind != kVoid && held.kind != kVector));
     // (Or none, for an object of a class with virtual functions that its implicit constructor
-    // makes: its tables' addresses, and the values its members' declarations give them.)
+    // makes: its tables' addresses, and the values its members' declarations give them. So too
+    // of one with a destructor, "static FVHACDProfiler VHACDProfiler;" with "virtual
+    // ~FVHACDProfiler() {}": that constructor is constexpr, [class.default.ctor]/4.)
     const RecordLayout* polymorphic = init == 0 && canonical_type(s, type).kind == TypeKind::Record ? plain_layout(s, type) : nullptr;
-    bool made_by_default = polymorphic != nullptr && (polymorphic->flags & kLayoutPolymorphic) && !evaluated_only &&
-                           image_record(e, &image, type, 0, 0, 0);
+    image.default_made = true;
+    bool made_by_default = polymorphic != nullptr && (polymorphic->flags & kLayoutPolymorphic) && image_record(e, &image, type, 0, 0, 0);
+    image.default_made = false;
     if (!made_by_default && (evaluated_only || !listed || !image_value(e, &image, type, init, 0, 0))) {
         // (The string literals it wrote stay, unused: LLVM drops them.)
         e->why = nullptr;

@@ -2667,30 +2667,6 @@ u32 defaulted_special(Sema* s, u32 fn) {
 }
 
 static bool declared_inline(Sema* s, u32 decl);
-bool has_specifier(Sema* s, u32 decl, Kw kw);
-
-// Whether an object of `type` has a member declared mutable, in itself, a member, a base or an
-// element: it is written through a const one ("mutable uint64 PackedName" of a constexpr
-// FLazyName, which Resolve() caches in it), so a const variable of it is not a constant.
-bool has_mutable_member(Sema* s, QualType type, u32 depth) {
-    if (depth > 16 || type == 0 || is_unresolved(s, type)) return false;
-    const Type c = canonical_type(s, type);
-    if (c.kind == TypeKind::Array) return has_mutable_member(s, c.a, depth + 1);
-    if (c.kind != TypeKind::Record) return false;
-    Why why = Why::None;
-    const RecordLayout* layout = layout_of(s, c.a, c.d, &why);
-    if (layout == nullptr) return false;
-    for (u32 i = 0; i < layout->base_count; ++i) {
-        const BasePlace b = s->bases.data[layout->first_base + i];
-        if (has_mutable_member(s, type_record(s, b.decl, b.inst), depth + 1)) return true;
-    }
-    for (u32 i = 0; i < layout->field_count; ++i) {
-        u32 field = s->field_decls.data[layout->first_field + i];
-        if (has_specifier(s, field, Kw::mutable_)) return true;
-        if (has_mutable_member(s, decl_type(s, field, layout->inst), depth + 1)) return true;
-    }
-    return false;
-}
 
 // defaulted_copy_outside of one declared inline, "inline X::X(const X&) = default;" in a
 // header: generated where it is used, linkonce_odr, as the class's own would be.
@@ -4157,41 +4133,6 @@ u32 class_instance(Sema* s, u32 inst) {
     if (inst == 0) return 0;
     const Inst& in = s->insts.data[inst];
     return in.tmpl != 0 && s->p->decls.data[in.tmpl].kind == DeclKind::FunctionTemplate ? in.parent : inst;
-}
-
-bool has_specifier(Sema* s, u32 decl, Kw kw) {
-    const DeclSyntax* sx = syntax_or_null(s, decl);
-    if (sx == nullptr) return false;
-    for (u32 tok = sx->spec_first; tok < sx->spec_end; ++tok) {
-        Tok kind = tok_at(s, tok).kind;
-        if (kind == Tok::Less) {
-            // (A specifier may follow the type: "TDesc<N, Ts...> static const D(...)". What is
-            // between the angle brackets is the type's.)
-            u32 after = skip_template_args(s, tok);
-            if (after == 0 || after > sx->spec_end) return false;
-            tok = after - 1;
-            continue;
-        }
-        if (kind == Tok::LBrace) {
-            // (The body of a class defined with it, "struct A { static constexpr int K = 1; } a;":
-            // its members' specifiers.)
-            tok = skip_group(s, tok, sx->spec_end) - 1;
-            continue;
-        }
-        if (kind == Tok::LParen) {
-            // What is in parentheses is an attribute's or a decltype's, not a specifier:
-            // "__attribute__((...)) static inline void f()".
-            u32 depth = 0;
-            for (; tok < sx->spec_end; ++tok) {
-                Tok inner = tok_at(s, tok).kind;
-                if (inner == Tok::LParen) ++depth;
-                if (inner == Tok::RParen && --depth == 0) break;
-            }
-            continue;
-        }
-        if (kw_at(s, tok) == kw) return true;
-    }
-    return false;
 }
 
 const char* linkage_of(Sema* s, u32 decl, u32 inst, bool is_function, bool* comdat);

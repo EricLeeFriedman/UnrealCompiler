@@ -1577,6 +1577,10 @@ bool copy_object(Eval* e, const Value& given, Value* out) {
     u32 length = slot_count(s, from.type, 0);
     u64 have = 0;
     if (length == 0 || block_slots(e, from.object, &have) == nullptr || from.bits + length > have) return false;
+    // (Not one made before this evaluation with a member declared mutable: reading that member
+    // is no constant, so "const FLazyName EditorName = IMetasoundEditorModule::ModuleName;" is
+    // made when the program starts, as clang makes it.)
+    if ((from.object & kValuePersist) && has_mutable_member(s, from.type, 0)) return false;
     if (!new_block(e, canonical(s, from.type) & ~kQualMask, length, out)) return false;
     const Value* source = block_slots(e, from.object, &have) + from.bits;  // (after the block is made: the cells may have moved)
     Value* target = e->cells->data + out->object;
@@ -1831,6 +1835,68 @@ bool eval_member(Eval* e, u32 node, Value* out, u32 depth) {
     return out->width != kWidthUnknown || fail(e, Why::Constant);
 }
 
+}  // namespace
+
+bool has_specifier(Sema* s, u32 decl, Kw kw) {
+    const DeclSyntax* sx = syntax_or_null(s, decl);
+    if (sx == nullptr) return false;
+    for (u32 tok = sx->spec_first; tok < sx->spec_end; ++tok) {
+        Tok kind = tok_at(s, tok).kind;
+        if (kind == Tok::Less) {
+            // (A specifier may follow the type: "TDesc<N, Ts...> static const D(...)". What is
+            // between the angle brackets is the type's.)
+            u32 after = skip_template_args(s, tok);
+            if (after == 0 || after > sx->spec_end) return false;
+            tok = after - 1;
+            continue;
+        }
+        if (kind == Tok::LBrace) {
+            // (The body of a class defined with it, "struct A { static constexpr int K = 1; } a;":
+            // its members' specifiers.)
+            tok = skip_group(s, tok, sx->spec_end) - 1;
+            continue;
+        }
+        if (kind == Tok::LParen) {
+            // What is in parentheses is an attribute's or a decltype's, not a specifier:
+            // "__attribute__((...)) static inline void f()".
+            u32 depth = 0;
+            for (; tok < sx->spec_end; ++tok) {
+                Tok inner = tok_at(s, tok).kind;
+                if (inner == Tok::LParen) ++depth;
+                if (inner == Tok::RParen && --depth == 0) break;
+            }
+            continue;
+        }
+        if (kw_at(s, tok) == kw) return true;
+    }
+    return false;
+}
+
+// Whether an object of `type` has a member declared mutable, in itself, a member, a base or an
+// element: it is written through a const one ("mutable uint64 PackedName" of a constexpr
+// FLazyName, which Resolve() caches in it), so a const variable of it is not a constant.
+bool has_mutable_member(Sema* s, QualType type, u32 depth) {
+    if (depth > 16 || type == 0 || is_unresolved(s, type)) return false;
+    const Type c = canonical_type(s, type);
+    if (c.kind == TypeKind::Array) return has_mutable_member(s, c.a, depth + 1);
+    if (c.kind != TypeKind::Record) return false;
+    Why why = Why::None;
+    const RecordLayout* layout = layout_of(s, c.a, c.d, &why);
+    if (layout == nullptr) return false;
+    for (u32 i = 0; i < layout->base_count; ++i) {
+        const BasePlace b = s->bases.data[layout->first_base + i];
+        if (has_mutable_member(s, type_record(s, b.decl, b.inst), depth + 1)) return true;
+    }
+    for (u32 i = 0; i < layout->field_count; ++i) {
+        u32 field = s->field_decls.data[layout->first_field + i];
+        if (has_specifier(s, field, Kw::mutable_)) return true;
+        if (has_mutable_member(s, decl_type(s, field, layout->inst), depth + 1)) return true;
+    }
+    return false;
+}
+
+namespace {
+
 // Pointer arithmetic and comparison: a pointer into an array and an integer, or two pointers.
 bool pointer_binary(Eval* e, Tok op, Value a, Value b, Value* out) {
     Sema* s = e->s;
@@ -1841,12 +1907,15 @@ bool pointer_binary(Eval* e, Tok op, Value a, Value b, Value* out) {
     if (a.object != 0 && b.object == 0 && (op == Tok::Plus || op == Tok::Minus)) {
         *out = a;
         out->bits = op == Tok::Plus ? a.bits + offset(b) : a.bits - offset(b);
-        return true;
+        // (Never before the array's first element: "Name + InOutLen - 1" of Unreal's
+        // ParseNumberFromName given "" is no constant, so clang makes FLazyName("") when the
+        // program starts.)
+        return static_cast<i64>(out->bits) >= 0 || fail(e, Why::Constant);
     }
     if (a.object == 0 && b.object != 0 && op == Tok::Plus) {
         *out = b;
         out->bits = b.bits + offset(a);
-        return true;
+        return static_cast<i64>(out->bits) >= 0 || fail(e, Why::Constant);
     }
     if (a.object != 0 && b.object != 0 && a.object == b.object) {
         if (op == Tok::Minus) {

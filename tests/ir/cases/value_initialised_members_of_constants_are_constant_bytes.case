@@ -1,0 +1,25 @@
+// UHT's "static constexpr FEnumRegisterCompiledInInfo EnumInfo[] = { { Construct, TEXT("E"),
+// &Info, FEnumReloadVersionInfo() } };" where there is no reload: "T()" of a class with no
+// constructor of its own is value-initialised, a constant, as clang has it. It was made when the
+// program started, and FoundationTests registered the table while it was still all zeros.
+struct E;
+enum class Phase { A };
+struct Info { int x; };
+struct Version { };
+struct Counted { unsigned hash; };
+struct Reg { E* (*outer)(Phase); const wchar_t* name; Info* info; Version version; Counted counted; };
+E* construct(Phase) { return nullptr; }
+Info info;
+struct Statics {
+  static constexpr Reg table[] = {
+    { construct, L"ELifetimeCondition", &info, Version(), Counted() },
+  };
+};
+const Counted zero = Counted();
+int run() {
+  int r = 0;
+  if (Statics::table[0].outer == construct && Statics::table[0].info == &info) r += 1;
+  if (Statics::table[0].name[1] == L'L' && Statics::table[0].counted.hash == 0) r += 2;
+  if (zero.hash == 0) r += 4;
+  return r;
+}

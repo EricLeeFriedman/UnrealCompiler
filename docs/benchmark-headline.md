@@ -7,12 +7,10 @@ row runs, and how to check that the build it made works.
 
 (The incremental build matrix and quick mode are in [benchmark.md](benchmark.md).)
 
-## Results so far (preliminary)
+## Results
 
-On a Ryzen 9 5900X desktop (12 cores, 64 GB), a clean editor build without debug info took about 21 minutes with our
-compiler, about 65 minutes with clang-cl and about 2.5 hours with MSVC. These are preliminary: a
-rerun on a cleaned machine is in progress, and its medians, from the commands below, will
-replace them.
+Benchmarks are being re-measured. The medians from the commands below will be published here
+once the new runs finish.
 
 ## What is built
 

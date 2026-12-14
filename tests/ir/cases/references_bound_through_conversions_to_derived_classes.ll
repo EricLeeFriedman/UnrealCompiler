@@ -12,8 +12,6 @@ L0:
 
 define dso_local i32 @"?run@@YAHXZ"() {
 L0:
-  %m0 = alloca [4 x i8], align 4
-  %m1 = alloca [4 x i8], align 4
   %v39 = alloca [20 x i8], align 4
   %v40 = alloca [32 x i8], align 8
   %v41 = alloca [32 x i8], align 8
@@ -38,14 +36,12 @@ L0:
   %t7 = getelementptr inbounds i8, ptr %v40, i64 24
   %t8 = call ptr @"??BEvBase@@QEAAAEAUSM@@XZ"(ptr %t7)
   %t9 = getelementptr inbounds i8, ptr %t8, i64 12
-  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m0, ptr align 4 %t9, i64 4, i1 false)
-  %t10 = call ptr @"??0It@@QEAA@AEBUSCB@@H@Z"(ptr %v42, ptr %m0, i32 2)
+  %t10 = call ptr @"??0It@@QEAA@AEBUSCB@@H@Z"(ptr %v42, ptr %t9, i32 2)
   %t11 = load i32, ptr %v42, align 4
   %t12 = getelementptr inbounds i8, ptr %v41, i64 24
   %t13 = call ptr @"??BEvBase@@QEBAAEBUSM@@XZ"(ptr %t12)
   %t14 = getelementptr inbounds i8, ptr %t13, i64 12
-  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m1, ptr align 4 %t14, i64 4, i1 false)
-  %t15 = call i32 @"?g@@YAHAEBUSCB@@@Z"(ptr %m1)
+  %t15 = call i32 @"?g@@YAHAEBUSCB@@@Z"(ptr %t14)
   %t16 = mul nsw i32 %t15, 10
   %t17 = add nsw i32 %t11, %t16
   ret i32 %t17

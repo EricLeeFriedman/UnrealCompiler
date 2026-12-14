@@ -5464,8 +5464,19 @@ bool eval(Eval* e, u32 node, Value* out, u32 depth) {
             if (!eval(e, n.first, &c, depth + 1)) return false;
             u32 yes = s->p->nodes.data[n.first].next;
             u32 no = yes != 0 ? s->p->nodes.data[yes].next : 0;
-            // Only the branch taken has to be a constant.
-            return eval(e, is_true(c) ? yes : no, out, depth + 1);
+            // Only the branch taken has to be a constant. A number is converted to the type of
+            // the whole ("-1 < (b ? (char16_t)256 : 0ul)": unsigned long, so -1 is no less).
+            if (!eval(e, is_true(c) ? yes : no, out, depth + 1)) return false;
+            if (out->object == 0 && (out->type == 0 || canonical_type(s, out->type).kind != TypeKind::Record)) {
+                bool invalid = false;
+                QualType type = unevaluated_type(s, node, e->env, &invalid);
+                if (!invalid && type != 0 && !is_unresolved(s, type) && canonical_type(s, type).kind == TypeKind::Builtin) {
+                    bool ok = false;
+                    Value converted = convert_to(s, *out, type, &ok);
+                    if (ok) *out = converted;
+                }
+            }
+            return true;
         }
         case NodeKind::Comma:
             // (What stands before the last must be valid too: "(static_cast<void>(T::query(P{})),

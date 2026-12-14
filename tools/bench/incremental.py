@@ -195,7 +195,7 @@ def prepare(actions: List[Dict[str, Any]], backends: Dict[int, Dict[str, Any]], 
     for id_ in candidates:
         obj = backends[id_]["object"]
         # (Only an object that is whole: a stopped build left 14 half-written objects that were
-        # linked, "unknown file type", on MainGear, 2026-12-13.)
+        # linked, "unknown file type", on the desktop test machine, 2026-12-13.)
         if objs_now.get(obj) is not None and objs_now[obj] == objects[key_name(obj)].get("object") and is_coff_object(obj):
             skip.add(id_)
 

@@ -12,7 +12,7 @@ the `ucc` toolchain. They are investigation tools, not part of the benchmark.
 | `compare_code.py <a> <b>` | Compares two sets of objects with the debug sections left out: section names, flags, sizes, contents, relocations by symbol name, and external symbols. |
 | `compare_pdb_types.py ...` | Links one module's sample objects and its PCH object into a PDB for each of two variants and compares the complete class, struct, union and enum definitions. |
 
-## What was found (Alienware, clang-cl 20.1.8, 2026-12-02)
+## What was found (i9-12900HK laptop, clang-cl 20.1.8, 2026-12-02)
 
 Time traces of the unchanged commands, summed over the 72 compiles (597 s in all): `DebugType`
 305 s and `DebugGlobalVariable` 264 s (largely the same time, nested), against `Frontend` 160 s and

@@ -64,7 +64,7 @@ python tools\lex\compare_with_clang.py --lex-dump build\tests\lex\Release\lex_du
 python tools\lex\compare_with_clang.py --lex-dump build\tests\lex\Release\lex_dump.exe --tree engine\Engine\Source\Runtime --bench 5
 ```
 
-Results on the Alienware, clang 20.1.8, 2026-12-02:
+Results on the i9-12900HK laptop, clang 20.1.8, 2026-12-02:
 
 | Files | Count | Tokens | Files that differ |
 |---|---|---|---|
@@ -875,7 +875,7 @@ python tools\sema\compare_layouts.py --sema-dump build\tests\sema\Release\sema_d
 `sema_dump --trace <file>` writes, for each record that could not be laid out, the member or
 base that stopped it and why, which is how the tables below were worked down.
 
-Results on the MainGear desktop, clang 20.1.8, 2026-12-03:
+Results on the desktop test machine, clang 20.1.8, 2026-12-03:
 
 | Records clang laid out, in the 72 compiles | Not specializations | Template specializations |
 |---|---|---|

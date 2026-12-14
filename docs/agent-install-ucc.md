@@ -101,7 +101,7 @@ build then runs.
 Engine\Build\BatchFiles\Build.bat $TARGET Win64 Development -Project="$PROJECT" -Compiler=Ucc
 ```
 
-This is a full build: plan for roughly a clean build's time (the HOSS editor, 1,848 compiles
+This is a full build: plan for roughly a clean build's time (a real-world UE editor, 1,848 compiles
 with full debug info, took 60 minutes on 14 cores). Run it in the background and wait for it.
 
 Report:

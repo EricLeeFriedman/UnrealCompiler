@@ -98,7 +98,7 @@ Compiler=Ucc: using D:\Dev\MyGame\ThirdParty\UnrealCompiler (version 2026-12-14-
 
 The first build with Ucc compiles everything again. Ucc writes its objects to the same
 `Intermediate` folders as the compiler you used before, and objects from another compiler don't
-count. Expect about the time of a full clean build: the HOSS editor (1,848 compiles, full debug
+count. Expect about the time of a full clean build: a real-world UE editor (1,848 compiles, full debug
 info) took 60 minutes on a 14-core machine. Later builds are incremental as usual.
 
 To check the result, start the editor once without a window:

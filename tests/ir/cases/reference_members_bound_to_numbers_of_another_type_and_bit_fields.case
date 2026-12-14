@@ -1,0 +1,18 @@
+// "{ Int32, Mask.Bit }" for a struct of a "const long long&" and a "const int&": each is bound
+// to a temporary made of the value, as clang-cl has it, not to the int or the bit-field's byte
+// read as another type. A "const int* const&" given an "int*" is bound to that pointer itself.
+struct Bits { int a : 3; int b : 5; };
+struct Refs { const long long& wide; const int& bit; const double& real; const int* const& p; };
+int run() {
+    int i = 7;
+    Bits m = { 1, 9 };
+    float f = 2.5f;
+    int q = 4;
+    int* ptr = &q;
+    Refs r = { i, m.b, f, ptr };
+    i = 100;
+    m.b = 3;
+    int* before = ptr;
+    ptr = nullptr;
+    return int(r.wide) + r.bit * 10 + int(r.real * 100) + (r.p == nullptr ? 1000 : 0) + (before == &q ? 10000 : 0);
+}

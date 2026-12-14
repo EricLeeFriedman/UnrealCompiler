@@ -1,0 +1,14 @@
+// "{ 1, Pr{6, T(6)}.y }": a reference member bound to a member of a temporary keeps the
+// whole temporary alive as long as the variable made from the list. ([class.temporary]/6)
+int dead = 0;
+struct T { int v; ~T() { dead += v; } };
+struct Pr { int x; T y; };
+struct A { int z; const T& r; };
+int run() {
+    int seen = 0;
+    {
+        A a{1, Pr{6, T{6}}.y};
+        seen = a.r.v * 10 + dead;
+    }
+    return seen + dead * 1000;
+}

@@ -99,14 +99,14 @@ def copy_llvm(llvm: Path, license_file: Path, toolchain: Path) -> str:
     for tool in (clang_cl, lld_link):
         if not tool.is_file():
             sys.exit(f"make_package: no {tool.name} in {llvm / 'bin'}; install LLVM {LLVM_MAJOR} or pass --llvm")
-    try:
-        text = subprocess.run([str(clang_cl), "--version"], capture_output=True, text=True, timeout=60).stdout
-    except OSError:
-        text = ""  # (a clang for another host than this one: its resource folder still names the version)
-    words = text.split()
-    version = words[words.index("version") + 1] if "version" in words else LLVM_MAJOR
-    if version.split(".")[0] != LLVM_MAJOR:
-        sys.exit(f"make_package: {clang_cl} is version {version or 'unknown'}; the package needs LLVM {LLVM_MAJOR}")
+    # The version is the name of clang's resource folder: LLVM 20 keeps its headers in
+    # lib/clang/20. (Running clang-cl to ask would need a program for this host; a Windows
+    # package can be made on Linux, and a broken program on Windows can wait on an error box.)
+    versions = sorted(p.name for p in (llvm / "lib" / "clang").glob("*") if p.is_dir())
+    if LLVM_MAJOR not in versions:
+        found = ", ".join(versions) or "none"
+        sys.exit(f"make_package: {llvm} is not LLVM {LLVM_MAJOR} (clang resource folders: {found}); the package needs LLVM {LLVM_MAJOR}")
+    version = LLVM_MAJOR
     resource = llvm / "lib" / "clang" / LLVM_MAJOR
     if not (resource / "include").is_dir():
         sys.exit(f"make_package: no {resource / 'include'}")

@@ -1,0 +1,23 @@
+// An array of objects of a class with a destructor, given a list of constants, "inline
+// FConfigLayer GConfigLayers[] = { { TEXT("AbsoluteBase"), TEXT("{ENGINE}/Config/Base.ini"),
+// EConfigLayerFlags::NoExpand }, ... };" where FConfigLayer has a "const FString" member (whose
+// constructor is constexpr): its bytes from the start, as clang has it, not zero until the
+// program starts ("early" below reads it first); each element is ended when the program ends.
+struct Text {
+  const wchar_t* data = nullptr; int size = 0;
+  constexpr Text() {}
+  ~Text() { if (data != nullptr) size = -1; }
+};
+struct Layer { const wchar_t* name; const wchar_t* path; int flag; const Text message; unsigned char checked = 0; };
+struct Pair { int a; Text t; int b = 7; };
+extern Layer layers[];
+extern Pair pairs[3];
+int read_early() { return layers[1].flag * 1000 + (layers[2].name[0] == L'P' ? 100 : 0) + pairs[1].a * 10 + pairs[2].b; }
+int early = read_early();
+inline Layer layers[] = {
+  { L"Base", L"{ENGINE}/Base.ini", 1 },
+  { L"Project", L"{PROJECT}/Default.ini", 4 },
+  { L"Plugin", L"{PLUGIN}/Base.ini", 8 },
+};
+Pair pairs[3] = { { 1 }, { 2 } };
+int run() { return early * 10 + layers[0].message.size + (pairs[0].t.data == nullptr ? 1 : 0); }

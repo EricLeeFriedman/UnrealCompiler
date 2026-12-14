@@ -21396,7 +21396,10 @@ static void emit_global_made_here(Module* m, u32 var, QualType type, u32 inst, b
         bool is_constant = !destroyed && ((qt_quals(canonical(s, type)) | qt_quals(element)) & kQualConst) != 0 && !has_mutable_member(s, held, 0);
         bool comdat = is_inline;
         const char* linkage = is_inline ? shared_linkage : linkage_of(s, var, explicit_member ? inst : 0, false, &comdat);
-        if ((!destroyed || object) && constant_definition(e, name, linkage, comdat, is_constant, held, var, inst, size, align, destroyed)) {
+        // (An array of such objects too, "inline FConfigLayer GConfigLayers[] = {...}" of a class
+        // with a "const FString" member: its bytes, and each element ended when the program ends.)
+        bool records = hc.kind == TypeKind::Array && canonical_type(s, element).kind == TypeKind::Record;
+        if ((!destroyed || object || records) && constant_definition(e, name, linkage, comdat, is_constant, held, var, inst, size, align, destroyed)) {
             index = note_used(m, name, var, inst, false);
             m->used.data[index].defined = true;
             if (!destroyed) return;

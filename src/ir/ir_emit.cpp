@@ -4453,6 +4453,40 @@ bool thread_made_by_code(Emit* e, u32 var) {
     for (u32 x = latest != nullptr ? *latest : 0, steps = 0; x != 0 && steps < 64; x = p->decls.data[x].prev_named, ++steps) {
         if (p->decls.data[x].kind == DeclKind::Var && p->decls.data[x].init != 0) def = x;
     }
+    // (Defined here: a declaration that is not "extern", or for a static member, its definition
+    // outside its class, "thread_local T* C::P = nullptr;", which is not among the class's names.)
+    bool defined = false;
+    const Decl& d = p->decls.data[var];
+    const Scope& home = p->scopes.data[d.scope];
+    if (d.scope != 0 && home.kind == ScopeKind::Class) {
+        outside_definitions(s);
+        const u32* head = s->outside_defs.find((u64{d.scope} << 32) | d.name);
+        for (u32 at = head != nullptr ? *head : 0; at != 0; at = s->outside_list.data[at - 1].inst) {
+            u32 x = s->outside_list.data[at - 1].decl;
+            if (p->decls.data[x].kind != DeclKind::Var || (p->decls.data[x].flags & kDeclTemplated)) continue;
+            defined = true;
+            if (p->decls.data[x].init != 0) def = x;
+        }
+        defined = defined || d.init != 0 || has_specifier(s, var, Kw::inline_) || has_specifier(s, var, Kw::constexpr_);
+    } else {
+        for (u32 x = latest != nullptr ? *latest : 0, steps = 0; x != 0 && steps < 64 && !defined; x = p->decls.data[x].prev_named, ++steps) {
+            defined = p->decls.data[x].kind == DeclKind::Var && !variable_is_extern(s, x);
+        }
+        defined = defined || !variable_is_extern(s, var);
+    }
+    if (p->decls.data[def].init == 0) {
+        // With no initializer seen: where it is only declared here, "extern thread_local int X;"
+        // or "static thread_local T* P;" in its class, clang-cl asks for this module's thread
+        // objects anyway (its definition may be made by code); where it is defined here, a
+        // number is zero, and so is an object whose constructor is trivial, but that one is
+        // asked for too, as clang-cl has it.
+        if (!defined) return true;
+        QualType object = canonical(s, type) & ~kQualMask;
+        while (canonical_type(s, object).kind == TypeKind::Array) object = canonical(s, canonical_type(s, object).a) & ~kQualMask;
+        if (canonical_type(s, object).kind != TypeKind::Record) return false;
+        const RecordLayout* layout = plain_layout(s, object);
+        if (layout == nullptr || special_trivial(s, layout, kSpecialDefault, 0)) return true;
+    }
     if (p->decls.data[def].init == 0 && zero_object(s, type, 0)) return false;
     u64 size = 0;
     u32 align = 0;
@@ -4461,7 +4495,11 @@ bool thread_made_by_code(Emit* e, u32 var) {
     const char* was = e->why;
     Temp temp = temp_begin(e->scratch);
     Str text = {};
+    // (Its initializer typed as the variable's, not as the function's that names it.)
+    Typer around = e->typer;
+    body_begin_variable(s, &e->typer, def);
     bool constant = constant_value_text(e, false, canonical(s, type) & ~kQualMask, def, 0, size, false, &text);
+    e->typer = around;
     temp_end(temp);
     e->why = was;
     return !constant;

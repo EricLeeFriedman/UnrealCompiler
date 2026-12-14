@@ -120,7 +120,11 @@ bool is_floating(const Sema* s, const Value& v) { return v.object == 0 && is_flo
 // The evaluator's own kinds of value, which what asks it for a value does not read: a floating
 // one, and a vector ("__m128"), which it holds as its elements.
 bool own_kind(const Sema* s, const Value& v) {
-    return is_floating(s, v) || (v.object != 0 && v.type != 0 && !is_unresolved(s, v.type) && canonical_type(s, v.type).kind == TypeKind::Vector);
+    // (And a lambda's closure: an object, not a number, though one that captures nothing holds
+    // no bits; read as a number it would be a null pointer, "void (*F)() = [] {};".)
+    if (v.type == 0 || is_unresolved(s, v.type)) return is_floating(s, v);
+    const TypeKind kind = canonical_type(s, v.type).kind;
+    return is_floating(s, v) || kind == TypeKind::Closure || (v.object != 0 && kind == TypeKind::Vector);
 }
 
 double as_double(const Value& v) {
@@ -5924,6 +5928,9 @@ bool eval(Eval* e, u32 node, Value* out, u32 depth) {
                 return true;
             }
             if (v.object != 0) return fail(e, Why::Constant);
+            // (A lambda's closure: "+[] {...}" is a pointer to its function, which is not a number
+            // here, and "!" of it is of that pointer.)
+            if (is_closure_value(s, v)) return fail(e, Why::Constant);
             if (is_floating(s, v)) {
                 // (+x, -x and !x of a floating x.)
                 switch (static_cast<Tok>(n.op)) {

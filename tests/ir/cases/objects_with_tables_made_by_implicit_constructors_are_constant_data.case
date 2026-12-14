@@ -1,0 +1,24 @@
+// An object of a class with virtual functions in static storage, made by its implicit
+// constructor ("static const FNoneDecoder NoneDecoder;" of UE's CompressedBuffer.cpp): the
+// addresses of its tables, and the values its members' declarations give them, as constant data,
+// as clang has it (it was made the first time through, behind a guard). One whose member's
+// value is computed is still made then.
+static int Log[64]; static int N;
+static void put(int x) { if (N < 64) Log[N++] = x; }
+static int digest() { int h = 0; for (int i = 0; i < N; ++i) h = h * 31 + Log[i]; return h ^ N; }
+struct Dec { virtual int run() const { return 1; } };
+struct NoneDec : Dec { int run() const override { return 2; } };
+struct BlockDec : Dec { int k = 5; int run() const override { return k; } };
+struct Two { virtual int a() const { return 7; } };
+struct Multi : Dec, Two { int run() const override { return 9; } };
+const Dec* get(int i) {
+  static const NoneDec n; static const BlockDec b; static const Multi m;
+  return i == 0 ? (const Dec*)&n : i == 1 ? (const Dec*)&b : (const Dec*)&m;
+}
+static const NoneDec G;
+int ext() ;
+struct Rt : Dec { int k = ext(); int run() const override { return k; } };
+struct Named : Dec { const char* name = "nm"; int run() const override { return name[0]; } };
+int ext() { return 42; }
+const Dec* get2(int i) { static const Rt r; static const Named nm; return i ? (const Dec*)&r : (const Dec*)&nm; }
+int run() { for (int i = 0; i < 3; ++i) put(get(i)->run()); put(G.run()); put(get2(0)->run()); put(get2(1)->run()); return digest(); }

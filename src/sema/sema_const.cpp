@@ -145,14 +145,24 @@ Value floating_value(const Sema* s, double d, QualType type) {
     return v;
 }
 
-// "a op b" where either is floating: in the floating type of the two that is wider.
+// What a value is converted to floating type `type`: rounded to a float once if that is a
+// float, an integer straight to it (not through a double, which could round it twice).
+double number_in(const Sema* s, const Value& v, QualType type) {
+    if (canonical_type(s, type).builtin != Builtin::Float) return number_double(s, v);
+    if (is_floating(s, v)) return static_cast<double>(static_cast<float>(as_double(v)));
+    if (v.width == 64) return v.is_unsigned ? static_cast<double>(static_cast<float>(v.bits)) : static_cast<double>(static_cast<float>(static_cast<i64>(v.bits)));
+    return v.is_unsigned ? static_cast<double>(static_cast<float>(static_cast<u32>(v.bits))) : static_cast<double>(static_cast<float>(value_signed(v)));
+}
+
+// "a op b" where either is floating: in the floating type of the two that is wider, each
+// operand converted to it first ("16777217 == 16777216.0f" is true).
 bool floating_binary(Sema* s, Tok op, Value a, Value b, Value* out) {
     QualType type = 0;
     if (is_floating(s, a)) type = a.type;
     if (is_floating(s, b) && (type == 0 || canonical_type(s, b.type).builtin != Builtin::Float)) type = b.type;
     if (a.object != 0 || b.object != 0 || type == 0) return false;
-    double x = number_double(s, a);
-    double y = number_double(s, b);
+    double x = number_in(s, a, type);
+    double y = number_in(s, b, type);
     switch (op) {
         case Tok::Plus: *out = floating_value(s, x + y, type); return true;
         case Tok::Minus: *out = floating_value(s, x - y, type); return true;
@@ -421,7 +431,7 @@ Value convert_to(const Sema* s, Value v, QualType t, bool* ok) {
             return v;
         }
         *ok = true;
-        return floating_value(s, number_double(s, v), type_of(s, t).canonical);
+        return floating_value(s, number_in(s, v, type_of(s, t).canonical), type_of(s, t).canonical);
     }
     if (!builtin_is_integer(b)) {
         *ok = false;

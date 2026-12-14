@@ -9,14 +9,15 @@ the work.
 UBT already knows how to distribute compiles: its UBA executor asks a Horde server for agents,
 starts UBA on them, and sends them compiles. Nothing about the compiler is installed on an agent;
 UBA serves every file a remote process reads, the compiler's own executables included, from the
-machine that started the build. So the plan is:
+machine that started the build. On top of that:
 
-1. **Now.** When a build would be distributed through Horde, `UccBuildExecutor` steps aside and
-   UBT's own UBA executor runs the build. `Compiler=Ucc` compiles go to Horde agents like any
-   clang-cl compile. `ucc.exe` notices UBA and behaves in the ways UBA needs (below).
-2. **Next, after measuring.** Teach UBA that `ucc.exe` is a clang-cl-style compiler, so it
-   prefetches includes and keeps outputs in memory as it does for clang-cl, and decide whether
-   `ucc-build` should become a UBA host itself (its own scheduling and groups, UBA's agents).
+1. `ucc.exe` notices UBA and behaves in the ways UBA needs (below), whoever runs it.
+2. `ucc-build` is a UBA host itself (`--uba`): it keeps its own scheduling (history-based order,
+   memory brake, the compile server and our frontend on this machine) and hands the compiles no
+   local slot has taken to Horde agents through `UbaHost.dll`. `UccBuildExecutor` uses it for a
+   build UBT would distribute.
+3. Next, after measuring: teach UBA that `ucc.exe` is a clang-cl-style compiler, so it prefetches
+   includes and keeps outputs in memory as it does for clang-cl.
 
 ## How UBT and UBA distribute a build
 
@@ -74,33 +75,57 @@ To count our compiles in a distributed build:
 Get-Content $env:LOCALAPPDATA\UnrealCompiler\frontend-uba\*.log | ForEach-Object { $_.Split("`t")[0] } | Group-Object | Select-Object Name, Count
 ```
 
-## ucc-build and Horde
+## ucc-build as a UBA host
 
-`ucc-build` schedules on one machine. When `UccBuildExecutor.TryCreate` finds that UBA would
-distribute the build through Horde, it returns nothing and UBT's log says:
+`ucc-build --uba <folder>` loads `UbaHost.dll` from the engine's
+`Engine\Binaries\Win64\UnrealBuildAccelerator\x64` at run time and drives it through its C
+interface (`Host/Public/UbaHost.h`), as UBT does through `EpicGames.UBA` and Epic's `UbaNinja`
+does from C++. No UBA code is compiled into `ucc-build` (`src/exec/uba.h`).
+
+- **The session.** The same one UBT's executor opens: storage in
+  `%ProgramData%\Epic\UnrealBuildAccelerator` (40 GB, compressed), port 1345, outputs written to
+  disk, this process's environment for remote processes. If another UBA host on the machine holds
+  that storage, `ucc-build` uses `<storage>-ucc-build` instead.
+- **Local actions** run exactly as without `--uba`: the scheduler's job slots, the memory brake,
+  the compile server, our frontend. When one succeeds, its outputs are registered with the
+  session (`SessionServer_RegisterNewFile`), so an agent that reads a PCH or generated file later
+  gets the new contents. UBT does the same for actions it runs without detours.
+- **Remote actions.** The scheduler (`RemoteRunner` in `src/exec/run.h`) gets up to 576 remote
+  slots (`--uba-remote`) beside its local ones. Local slots always take the most urgent ready
+  action, so the critical path stays here; a remote slot takes the most urgent action left that
+  UBT lets run remotely (`bCanExecuteRemotely` and `bCanExecuteInUBA`, not a link). An agent asks
+  the host for work when it has a free core; UBA calls `ucc-build` back, and a remote slot queues
+  an action for it right then (`SessionServer_RunProcessRemote`), so the agent gets it in the
+  same answer.
+- **Given back or failed.** An agent that disconnects gives its processes back; `ucc-build`
+  cancels the queued copy and runs the action here. An action that fails on an agent also runs
+  again here, so an agent's own trouble cannot fail the build and real compile errors are
+  reported from this machine. UBT retries a narrower set of remote failures locally.
+- **Agents.** `--uba-horde` loads `UbaCoordinatorHorde.dll` from the same folder, Epic's Horde
+  coordinator for C++ hosts, and tells it every two seconds how many cores the waiting remote
+  work could use (at most `--uba-remote`). It reads the Horde server, pool and auth from the
+  engine's ini files and `BuildConfiguration.xml` files, as UBT does; it does not see a
+  project's own ini or UBT's command line. The engine does not ship the DLL prebuilt: build it
+  once with `Engine\Build\BatchFiles\Build.bat UbaCoordinatorHorde Win64 Development`.
+  `--uba-agents host[:port],...` connects to machines running `UbaAgent.exe -listen` instead,
+  without Horde.
+- **At the end** `ucc-build` prints UBA's own summary (not with `--quiet`) and a line with the
+  agents asked for, the actions they ran and those that came back.
+
+`UccBuildExecutor.TryCreate` checks whether UBA would distribute the build through Horde, reading
+the settings as `UBAExecutor` and `UBAAgentCoordinatorHorde` do, so the benchmark flags (`-NoUBA`,
+`-UBADisableRemote`, `-UBADisableHorde`) keep the build on this machine. When it would, and both
+DLLs are there, it runs `ucc-build` with `--uba <folder> --uba-horde` and UBT's log says:
 
 ```
-UnrealCompiler executor: not used, Unreal Build Accelerator distributes this build through Horde (https://horde.example.com); set UCC_BUILD_LOCAL=1 to use ucc-build instead
+UnrealCompiler executor: using <package> (...), with Horde agents from https://horde.example.com through Unreal Build Accelerator
 ```
 
-It reads the settings as `UBAExecutor` and `UBAAgentCoordinatorHorde` do, so the benchmark flags
-(`-NoUBA`, `-UBADisableRemote`, `-UBADisableHorde`) keep `ucc-build` in use as before.
-`UCC_BUILD_LOCAL=1` keeps it for a build that would otherwise be distributed (it then compiles on
-this machine only); `UCC_BUILD_DISABLE=1` still turns it off altogether. The executor is a file
-`install-ucc.ps1` copies into the engine, so an engine set up from an older package keeps using
-`ucc-build` for every build until `install-ucc.ps1` runs again (`-Check` reports the difference).
-
-Why not have `ucc-build` send work to Horde itself, as #536 first proposed? UBA is the part that
-makes remote compiles work: the file system it serves to agents, its content-addressed transfers
-and cache, and its detours. Reimplementing that is far more work than using it, and UBT already
-drives it. The choice that remains is who schedules:
-
-- **UBT's UBA executor** (now): no new code, the path Epic tests, Horde's agent allocation and UBA's
-  cache included. It does not use `ucc-build`'s history-based order, its groups or its memory brake.
-- **`ucc-build` as a UBA host** (later, if measurements show the scheduling matters): `ucc-build`
-  loads `UbaHost.dll` and uses its C API, as UBT does through `EpicGames.UBA`, and starts a Horde
-  coordinator. It keeps its own scheduling and could send a group of files to an agent as one
-  process once our frontend compiles groups.
+Without `UbaCoordinatorHorde.dll` it steps aside, says which file is missing, and UBT's own UBA
+executor runs the build, `Compiler=Ucc` compiles included. `UCC_BUILD_LOCAL=1` keeps `ucc-build`
+on this machine only; `UCC_BUILD_DISABLE=1` still turns it off altogether. The executor is a file
+`install-ucc.ps1` copies into the engine, so an engine set up from an older package keeps the old
+behaviour until `install-ucc.ps1` runs again (`-Check` reports the difference).
 
 ## Testing
 
@@ -110,18 +135,24 @@ The steps, in order. Each needs only the one before it.
    (`UCC_BUILD_DISABLE=1`, `-UBADisableRemote`). This runs every compile detoured, children
    included, and checks objects, dependency files and `frontend-uba` lines. Compare its object
    count and `ours` count with a `ucc-build` build of the same target.
-2. **Horde with one helper agent.** The same build with the Horde provider enabled and a second
-   machine in the pool. UBA's summary (`-UBAPrintSummary`) shows how many processes ran remotely;
-   compare outputs with step 1 and start the editor
-   ([use-compiler-ucc.md](use-compiler-ucc.md#check-that-it-works)).
-3. **Timing.** A clean build with Horde against the same build on one machine, two runs each, to
-   see what the missing include crawler costs. That decides whether the UBA rules change comes
-   next.
+2. **`ucc-build` with one named agent.** `UbaAgent.exe -listen` on a second machine and
+   `UCC_BUILD_ARGS=--uba <folder> --uba-agents <machine>`: checks the host side without Horde.
+   The summary line shows how many actions ran there; compare outputs with step 1 and start the
+   editor ([use-compiler-ucc.md](use-compiler-ucc.md#check-that-it-works)).
+3. **Horde with one helper agent.** The same build with the Horde provider enabled and the second
+   machine in the pool, once through `ucc-build` (`UbaCoordinatorHorde.dll` built) and once
+   through UBT's UBA executor (`UCC_BUILD_DISABLE=1`).
+4. **Timing.** A clean build of each of the three (one machine, UBT's UBA executor with Horde,
+   `ucc-build` with Horde), two runs each. That also shows what the missing include crawler costs,
+   which decides whether the UBA rules change comes next.
 
 ## Limits
 
 - `bUseVFS` (UBT's experimental virtual paths) is not supported: clang-cl reads its overlay
   through arguments our frontend does not take. It is off by default.
-- PCH creation runs on the host (UBT's choice for every compiler).
+- PCH creation and links run on the host (UBT's choice for every compiler).
 - On agents, `ucc.exe` and its frontend child get UBA's default rules: no include prefetch.
+- `ucc-build` does not use UBA's cache server or its process racing, and gives agents no
+  known-inputs list ahead of a compile.
+- The Horde coordinator reads only engine-wide settings (above).
 - Not yet run on a real Horde pool; the steps above are how it gets checked.

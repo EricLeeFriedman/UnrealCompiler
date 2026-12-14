@@ -40,6 +40,16 @@ Slice<Str> program_args(Arena* arena, int argc, char** argv);
 // How many actions to run at once when not told: one per physical core, as UBT does.
 u32 default_job_count();
 
+// A shared library (a DLL on Windows), loaded for the life of the process: never unloaded.
+// Null if it cannot be loaded. On Windows the libraries it needs are looked for in its own
+// folder first, as the Unreal Build Accelerator's DLLs expect.
+void* library_load(Arena* scratch, Str path);
+// A function the library exports, or null.
+void* library_symbol(void* library, const char* name);
+// The program data folder for all users (Windows: %ProgramData%), without a trailing slash.
+// Empty where there is none.
+Str program_data_dir(Arena* arena);
+
 // ---------------------------------------------------------------- locking
 
 // A mutex and a condition variable. All-zero is not usable: call the init function first. They
@@ -95,6 +105,7 @@ struct SpawnResult {
     u64 wall_ns;
     u64 cpu_ns;     // user and kernel time of the process and, on Windows, those it started; 0 if unknown
     Str output;     // in the arena passed to spawn_and_wait
+    bool returned;  // a remote run that its agent gave back unfinished (exec/uba.h): run it here
 };
 UC_ASSERT_PLAIN_DATA(SpawnDesc);
 UC_ASSERT_PLAIN_DATA(SpawnResult);

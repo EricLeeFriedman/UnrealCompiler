@@ -39,8 +39,8 @@
 //   - compiles directly, never through the compile server, whose compilers UBA cannot see and
 //     which a remote agent does not have;
 //   - writes the files nothing reads after the compile (the module our frontend gives LLVM, the
-//     predefines' response file, clang-cl's response file without our PCHs) to the temporary folder, which UBA keeps in memory and never
-//     sends back;
+//     predefines' response file, clang-cl's response file without our PCHs) to the temporary
+//     folder, which UBA keeps in memory and never sends back;
 //   - writes its frontend log line to a file of the compile's own, in a frontend-uba folder beside
 //     frontend_log, named after the object, as appending to one shared file from remote agents
 //     would send the whole log to and from every agent, and concurrent compiles would lose lines.

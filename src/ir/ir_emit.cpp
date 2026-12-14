@@ -333,6 +333,8 @@ struct Emit {
     bool moving;           // an object is being moved member by member: a member's own function that moves is the one called
     bool variable_members; // a local variable is being made from a list: a temporary its reference member is bound to
                            //   lives as long as it, [class.temporary]/6
+    Str static_members;    // a variable of static storage is being made, "@\"?name\"": a temporary its reference
+    u32 static_member_count; //   member is bound to is a variable of the module that lives as long as it
     bool move_value;       // the object value_into is asked to make next is moved from what it is given
     bool part;             // set for one object made, copied or ended: it is a base's part of a bigger
                            //   object, whose virtual bases are not this one's to make or end
@@ -7616,9 +7618,12 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
                     converted = temp_slot(e, made_layout->size, made_layout->align);
                     if (e->why != nullptr) return Val{};
                     bool was = e->variable_members;
+                    Str was_static = e->static_members;
                     e->variable_members = false;
+                    e->static_members = Str{};
                     construct_into(e, made_type, arg, false, converted);
                     e->variable_members = was;
+                    e->static_members = was_static;
                     push_temp(e, converted, made_type);
                 }
             } else if (is_reference(s, param) && given_here == nullptr && !to_function) {
@@ -10758,6 +10763,39 @@ Val operator_call(Emit* e, u32 node) {
 // The elements of an array from a list of initializers: zeros, then each initializer in its
 // element, in order.
 u32 array_items_into(Emit* e, u32 first_item, Str to, QualType type, bool elided);
+// The place of a temporary that a reference member of a variable of static storage is bound
+// to (UnrealMathTest's "static struct TestItem { const FString& Name; ... } TestItems[] = {
+// {"ZeroEqual", ...}, ... }"): a variable of the module that lives as long as the variable,
+// [class.temporary]/6, "?$RT<n>@" and the variable's name without its "?", as clang names it.
+// It is ended when the program ends, after the variable, which is registered after it.
+Str static_member_temporary(Emit* e, u64 size, u32 align) {
+    Str var = e->static_members;
+    ++e->static_member_count;
+    bool named = var.len > 3 && var.data[2] == '?';  // ("@\"?v@...\"", not "@\"static.<n>.<n>\"")
+    u64 name_at = arena_pos(e->scratch);
+    if (named) {
+        putf(e->scratch, "@\"?$RT%u@%.*s", e->static_member_count, static_cast<int>(var.len - 3), var.data + 3);
+    } else {
+        putf(e->scratch, "%.*s.rt%u\"", static_cast<int>(var.len - 1), var.data, e->static_member_count);
+    }
+    Str place = Str{reinterpret_cast<const char*>(e->scratch->base) + name_at, arena_pos(e->scratch) - name_at};
+    u64 text_at = arena_pos(e->scratch);
+    putf(e->scratch, "%.*s = internal global [%llu x i8] zeroinitializer, align %u\n\n", S(place), static_cast<unsigned long long>(size), align);
+    e->m->static_definitions.push(Str{reinterpret_cast<const char*>(e->scratch->base) + text_at, arena_pos(e->scratch) - text_at});
+    return place;
+}
+
+// Ends the temporary at `place` (from static_member_temporary) when the program ends.
+void end_static_member_temporary(Emit* e, Str place, QualType type) {
+    if (!needs_destruction(e->s, type, 0)) return;
+    ensure_block(e);
+    Str registered = temp_name(e);
+    putf(e->out, "  %.*s = call i32 @atexit(ptr @\"static.end.%u\")\n", S(registered), e->m->static_end_names.count);
+    e->m->static_end_names.push(place);
+    e->m->static_end_types.push(type);
+    e->m->uses_atexit = true;
+}
+
 void array_into(Emit* e, u32 list, Str to, QualType type) { array_items_into(e, e->s->p->nodes.data[list].first, to, type, false); }
 
 bool takes_elided(Emit* e, u32 item, QualType type);
@@ -11320,11 +11358,13 @@ void bind_member(Emit* e, QualType field_type, u32 init, Str address) {
             fail(e, "a reference with no initializer");
             return;
         }
-        Str held_at = temp_slot(e, static_cast<u32>(size), align);
+        Str held_at = e->static_members.len != 0 ? static_member_temporary(e, size, align) : temp_slot(e, static_cast<u32>(size), align);
         if (e->why != nullptr) return;
         construct_into(e, referred & ~kQualMask, init_list, true, held_at);
         if (e->why != nullptr) return;
-        if (e->variable_members) {
+        if (e->static_members.len != 0) {
+            end_static_member_temporary(e, held_at, referred & ~kQualMask);
+        } else if (e->variable_members) {
             push_clean(e, held_at, referred & ~kQualMask);
         } else {
             push_temp(e, held_at, referred & ~kQualMask);
@@ -11358,11 +11398,13 @@ void bind_member(Emit* e, QualType field_type, u32 init, Str address) {
                 fail(e, "an object of a class that is not plain");
                 return;
             }
-            Str held_at = temp_slot(e, layout->size, layout->align);
+            Str held_at = e->static_members.len != 0 ? static_member_temporary(e, layout->size, layout->align) : temp_slot(e, layout->size, layout->align);
             if (e->why != nullptr) return;
             construct_into(e, target, init, false, held_at);
             if (e->why != nullptr) return;
-            if (e->variable_members) {
+            if (e->static_members.len != 0) {
+                end_static_member_temporary(e, held_at, target);
+            } else if (e->variable_members) {
                 push_clean(e, held_at, target);
             } else {
                 push_temp(e, held_at, target);
@@ -14280,7 +14322,10 @@ void declare_local(Emit* e, u32 decl, bool made_now = false) {
         u32 alive = e->clean_count;
         QualType element = 0;
         if (is_initializer_list(s, declared_type(e, decl), &element)) e->list_backing = name;
+        e->static_members = name;
+        e->static_member_count = 0;
         declare_local(e, decl, true);
+        e->static_members = Str{};
         e->list_backing = Str{};
         flush_temps(e);  // (its initializer's temporaries are made only on this path)
         if (e->why != nullptr) return;
@@ -14602,14 +14647,37 @@ void declare_local(Emit* e, u32 decl, bool made_now = false) {
                     fail(e, "a reference bound to a temporary of a class whose size is not known");
                     return;
                 }
-                Str held_at = temp_slot(e, static_cast<u32>(size), align);
+                bool lasting = e->static_members.len != 0;
+                Str held_at = lasting ? static_member_temporary(e, size, align) : temp_slot(e, static_cast<u32>(size), align);
                 // (From a list, "const TArray<UObject*>& Assets = { SelectedAsset };": the list.)
                 construct_into(e, referred, !from_class && p->nodes.data[d.init].kind == NodeKind::InitList ? d.init : init, false, held_at);
                 if (e->why != nullptr) return;
                 ensure_block(e);
                 putf(e->out, "  store ptr %.*s, ptr %.*s, align 8\n", S(held_at), S(address));
                 flush_temps(e);  // (the full expression's other temporaries end with it)
-                push_clean(e, held_at, referred);
+                if (lasting) {
+                    end_static_member_temporary(e, held_at, referred);
+                } else {
+                    push_clean(e, held_at, referred);
+                }
+                return;
+            }
+        }
+        if (e->static_members.len != 0 && canonical_type(s, referred).kind == TypeKind::Record) {
+            // A static one bound to an object made here, "static const FString& Name = FString(...);":
+            // the object is a variable of the module that lives as long as the reference.
+            Expr given = body_expr(&e->typer, init);
+            u64 size = 0;
+            u32 align = 0;
+            Why why = Why::None;
+            if (given.type != 0 && given.category == kPrvalue && (canonical(s, given.type) & ~kQualMask) == referred && sema_size_align(s, referred, &size, &align, &why)) {
+                Str held_at = static_member_temporary(e, size, align);
+                construct_into(e, referred, init, false, held_at);
+                if (e->why != nullptr) return;
+                ensure_block(e);
+                putf(e->out, "  store ptr %.*s, ptr %.*s, align 8\n", S(held_at), S(address));
+                flush_temps(e);
+                end_static_member_temporary(e, held_at, referred);
                 return;
             }
         }
@@ -14637,7 +14705,7 @@ void declare_local(Emit* e, u32 decl, bool made_now = false) {
             }
             Val made = convert(e, object, referred, false);
             if (e->why != nullptr) return;
-            Str held_at = temp_slot(e, static_cast<u32>(size), align);
+            Str held_at = e->static_members.len != 0 ? static_member_temporary(e, size, align) : temp_slot(e, static_cast<u32>(size), align);
             store(e, made, held_at);
             object = Val{};
             object.text = held_at;
@@ -20480,10 +20548,16 @@ static void emit_global_made_here(Module* m, u32 var, QualType type, u32 inst, b
     } else if (object) {
         NodeKind kind = init != 0 ? p->nodes.data[init].kind : NodeKind::None;
         bool direct = kind == NodeKind::ParenInit || kind == NodeKind::InitList;
+        e->static_members = per_thread ? Str{} : place;
+        e->static_member_count = 0;
         construct_into(e, held, init, direct, place);
+        e->static_members = Str{};
     } else if (init != 0 && canonical_type(s, held).kind == TypeKind::Array && p->nodes.data[init].kind == NodeKind::InitList) {
         // An array from its list (UHT's metadata pairs).
+        e->static_members = per_thread ? Str{} : place;
+        e->static_member_count = 0;
         array_into(e, init, place, held);
+        e->static_members = Str{};
     } else if (init != 0) {
         const Node& in = p->nodes.data[init];
         if ((in.kind == NodeKind::ParenInit || in.kind == NodeKind::InitList) && in.first != 0 && in.first == in.last) init = in.first;

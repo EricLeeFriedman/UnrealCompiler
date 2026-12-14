@@ -44,7 +44,7 @@ new engine version.
 UBT's log then has:
 
 ```
-Compiler=Ucc: using D:\Dev\HOSSMain\ThirdParty\UnrealCompiler (version 2026-12-14-abc1234)
+Compiler=Ucc: using D:\Dev\MyGame\ThirdParty\UnrealCompiler (version 2026-12-14-abc1234)
 ```
 
 and, with the package missing or incomplete, a warning that says why, followed by UBT's own
@@ -99,7 +99,7 @@ but incomplete is reported, not skipped for the next.
 2. `<project>\ThirdParty\UnrealCompiler`
 3. `<project>\Source\ThirdParty\UnrealCompiler`
 4. `<root>\ThirdParty\UnrealCompiler`, where `<root>` holds `Engine\`. In a tree like
-   `D:\Dev\HOSSMain` (engine and project side by side) this is `D:\Dev\HOSSMain\ThirdParty`.
+   `D:\Dev\MyGame` (engine and project side by side) this is `D:\Dev\MyGame\ThirdParty`.
 5. `<root>\Engine\Source\ThirdParty\UnrealCompiler`
 
 For `Compiler=Ucc` the project is the one on UBT's command line (`-Project=`, or a `.uproject`
@@ -146,7 +146,7 @@ build machine's own, as UBT finds them for any Clang build.
 ```powershell
 cmake --preset default
 cmake --build build\default --config Release
-python tools\package\make_package.py --build-dir build\default --llvm "C:\Program Files\LLVM" --dest D:\Dev\HOSSMain\ThirdParty\UnrealCompiler
+python tools\package\make_package.py --build-dir build\default --llvm "C:\Program Files\LLVM" --dest D:\Dev\MyGame\ThirdParty\UnrealCompiler
 python tools\package\make_package.py --build-dir build\default --zip dist\UnrealCompiler.zip
 ```
 

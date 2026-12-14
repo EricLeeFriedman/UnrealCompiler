@@ -41,7 +41,7 @@ it as `Compiler=Ucc`. Built for Unreal Engine 5.8 on Windows x64. Full documenta
 With `Compiler=Ucc`, UBT prints which package it uses:
 
 ```
-Compiler=Ucc: using D:\Dev\HOSSMain\ThirdParty\UnrealCompiler (version 2026-12-14-abc1234)
+Compiler=Ucc: using D:\Dev\MyGame\ThirdParty\UnrealCompiler (version 2026-12-14-abc1234)
 ```
 
 Our frontend compiles each C++ file to its object, and LLVM, shipped in this package, makes the

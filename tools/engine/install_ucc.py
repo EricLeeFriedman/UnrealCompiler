@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Adds UnrealCompiler to an engine's Unreal Build Tool: the Ucc compiler and the ucc-build executor.
 
-    python install_ucc.py --engine D:/Dev/HOSSMain             apply (idempotent)
-    python install_ucc.py --engine D:/Dev/HOSSMain --check     report, change nothing; exit 1 if not applied
-    python install_ucc.py --engine D:/Dev/HOSSMain --uninstall take every change out
+    python install_ucc.py --engine D:/Dev/MyGame             apply (idempotent)
+    python install_ucc.py --engine D:/Dev/MyGame --check     report, change nothing; exit 1 if not applied
+    python install_ucc.py --engine D:/Dev/MyGame --uninstall take every change out
 
 install-ucc.ps1 runs this with the engine's own Python and then rebuilds UBT. The edits are
 listed below (EDITS) and in docs/ubt-compiler-ucc.md, which says how to carry them to a new engine

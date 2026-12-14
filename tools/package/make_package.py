@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Makes the UnrealCompiler package: the folder a project or engine puts in ThirdParty.
 
-    python tools/package/make_package.py --dest D:/Dev/HOSSMain/ThirdParty/UnrealCompiler
+    python tools/package/make_package.py --dest D:/Dev/MyGame/ThirdParty/UnrealCompiler
     python tools/package/make_package.py --zip dist/UnrealCompiler.zip
 
     UnrealCompiler/

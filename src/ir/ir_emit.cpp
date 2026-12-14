@@ -4619,14 +4619,18 @@ Str static_local(Emit* e, u32 decl, Str* guard = nullptr, u32* bit = nullptr) {
     // made the first time through.)
     Str constant_text = {};
     bool is_constant = false;
-    if (!ok && !reference && d.init != 0 && (c.kind == TypeKind::Array || c.kind == TypeKind::Record || sc.kind == kPointer) && !(c.flags & kTypeIncomplete) &&
+    // (Or with none, of a class with virtual functions that its implicit constructor makes:
+    // "static const FNoneDecoder Decoder;".)
+    const RecordLayout* polymorphic = d.init == 0 && c.kind == TypeKind::Record ? plain_layout(s, type) : nullptr;
+    bool tables_only = polymorphic != nullptr && (polymorphic->flags & kLayoutPolymorphic) != 0;
+    if (!ok && !reference && (d.init != 0 || tables_only) && (c.kind == TypeKind::Array || c.kind == TypeKind::Record || sc.kind == kPointer) && !(c.flags & kTypeIncomplete) &&
         sema_size_align(s, type, &size, &align, &why) && !needs_destruction(s, type, 0)) {
         QualType element = c.kind == TypeKind::Array ? canonical(s, c.a) : canonical(s, type);
         is_constant = (((qt_quals(canonical(s, type)) | qt_quals(element)) & kQualConst) != 0 || has_specifier(s, decl, Kw::constexpr_)) && !has_mutable_member(s, type, 0);
         // (Its lambdas typed first, as for a global: the evaluator does not type them, and a
         // constructor chosen without their types is not chosen again, "static
         // FDelayedAutoRegisterHelper Helper(Phase, [] { ... });".)
-        type_lambdas_in(e, d.init, 0);
+        if (d.init != 0) type_lambdas_in(e, d.init, 0);
         if (constant_value_text(e, is_constant, type, decl, e->inst, size, false, &constant_text)) {
             ok = true;
         } else {
@@ -20289,6 +20293,17 @@ static bool is_value_init_construct(Emit* e, u32 node, QualType type) {
     return typed.type != 0 && !is_unresolved(e->s, typed.type) && (canonical(e->s, typed.type) & ~kQualMask) == (canonical(e->s, type) & ~kQualMask);
 }
 
+// A member a list leaves out: zeros (and -1 for pointers to data members), or the value its
+// declaration in its class gives it ("int K = 5;", of a class that is no template's instance).
+static bool image_left_out(Emit* e, ConstImage* image, u32 inst, QualType type, u32 member_init, u64 offset, u32 depth) {
+    if (member_init == 0) return image_zero(e, image, type, offset);
+    if (inst != 0) return false;
+    return image_value(e, image, type, member_init, offset, depth + 1);
+}
+
+// (`node` 0: an object with no initializer, made by its implicit default constructor. `as_base`:
+// a base's part of an object, whose tables the whole object's are.)
+static bool image_record_in(Emit* e, ConstImage* image, QualType type, u32 node, u64 offset, u32 depth, bool as_base);
 // The addresses an evaluated object holds (see ConstString), put in `image` with the object at
 // `offset` of it: a string literal's characters, made private constants of the module, or a
 // function's address. False where one cannot be written as a constant.
@@ -20398,18 +20413,44 @@ static bool image_union_item(Emit* e, ConstImage* image, const RecordLayout* uni
 }
 
 static bool image_record(Emit* e, ConstImage* image, QualType type, u32 node, u64 offset, u32 depth) {
+    return image_record_in(e, image, type, node, offset, depth, false);
+}
+
+static bool image_record_in(Emit* e, ConstImage* image, QualType type, u32 node, u64 offset, u32 depth, bool as_base) {
     Sema* s = e->s;
     const Parser* p = s->p;
-    node = braced_list_of_construct(e, node, type);
+    if (node != 0) node = braced_list_of_construct(e, node, type);
     const RecordLayout* found = plain_layout(s, type);
-    if (found == nullptr || (found->flags & (kLayoutUserCtorDtor | kLayoutPolymorphic | kLayoutVbptr)) || found->vbase_count != 0) return false;
+    if (found == nullptr || (found->flags & (kLayoutUserCtorDtor | kLayoutVbptr)) || found->vbase_count != 0) return false;
     if (needs_destruction(s, type, 0) || offset + found->size > image->size) return false;
     const RecordLayout layout = *found;
     u32 scope = p->decls.data[layout.decl].own_scope;
     if (scope == 0 || p->names.find((u64{scope} << 32) | kNameConstructor) != nullptr) return false;
-    bool value_init = is_value_init_construct(e, node, type);
-    if (p->nodes.data[node].kind != NodeKind::InitList && !value_init) return false;
-    u32 item = value_init ? 0 : p->nodes.data[node].first;
+    bool value_init = node != 0 && is_value_init_construct(e, node, type);
+    if (node != 0 && p->nodes.data[node].kind != NodeKind::InitList && !value_init) return false;
+    u32 item = value_init || node == 0 ? 0 : p->nodes.data[node].first;
+    if ((layout.flags & kLayoutPolymorphic) && !as_base) {
+        // An object of a class with virtual functions: the addresses of its tables, where the
+        // implicit constructor puts them, as clang has them ("static const FNoneDecoder D;").
+        Array<VTableAt> tables = {};
+        tables.init(e->scratch);
+        if (!sema_vtables(s, layout.decl, layout.inst, &tables) || tables.count == 0) return false;
+        QualType whole = layout_type(s, found);
+        for (u32 t = 0; t < tables.count; ++t) {
+            Str name = table_name(s, whole, tables.data, tables.count, t, e->scratch);
+            if (name.len == 0 || offset + tables.data[t].offset + 8 > image->size) return false;
+            char* text = static_cast<char*>(arena_push(e->scratch, name.len + 3, 1));
+            text[0] = '@';
+            text[1] = '"';
+            std::memcpy(text + 2, name.data, name.len);
+            text[name.len + 2] = '"';
+            image->address_at.push(offset + tables.data[t].offset);
+            image->address_of.push(Str{text, name.len + 3});
+        }
+        bool listed = false;
+        for (u32 i = 0; i < e->m->tables.count; ++i) listed = listed || e->m->tables.data[i] == whole;
+        if (!listed) e->m->tables.push(whole);
+    }
     if (layout.flags & kLayoutUnion) {
         // A union: the list's one value is the member it names, or the first one's; the rest
         // of its bytes are zero. ("union { float f[4]; XMVECTOR v; }" of DirectXMath's
@@ -20427,10 +20468,15 @@ static bool image_record(Emit* e, ConstImage* image, QualType type, u32 node, u6
         if (bl == nullptr) return false;
         QualType base_type = layout_type(s, bl);
         if (item == 0) {
+            // (A base with virtual functions: made by its implicit constructor, as the class's.)
+            if (bl->flags & kLayoutPolymorphic) {
+                if (!image_record_in(e, image, base_type, 0, offset + base.offset, depth + 1, true)) return false;
+                continue;
+            }
             if (!image_zero(e, image, base_type, offset + base.offset)) return false;
             continue;
         }
-        if (p->nodes.data[item].kind != NodeKind::InitList || !image_record(e, image, base_type, item, offset + base.offset, depth + 1)) return false;
+        if (p->nodes.data[item].kind != NodeKind::InitList || !image_record_in(e, image, base_type, item, offset + base.offset, depth + 1, true)) return false;
         item = p->nodes.data[item].next;
     }
     for (u32 i = 0; i < layout.field_count; ++i) {
@@ -20512,13 +20558,13 @@ static bool image_record(Emit* e, ConstImage* image, QualType type, u32 node, u6
             const Node& dn = p->nodes.data[item];
             if (tok_at(s, dn.tok).kind != Tok::Identifier || dn.last == 0 || fd.name == 0) return false;
             if (tok_at(s, dn.tok).ident != fd.name) {
-                if (fd.init != 0 || !image_zero(e, image, field_type, offset + bits / 8)) return false;
+                if (!image_left_out(e, image, layout.inst, field_type, fd.init, offset + bits / 8, depth)) return false;
                 continue;
             }
             value_node = dn.last;
         }
         if (item == 0) {
-            if (fd.init != 0 || !image_zero(e, image, field_type, offset + bits / 8)) return false;
+            if (!image_left_out(e, image, layout.inst, field_type, fd.init, offset + bits / 8, depth)) return false;
             continue;
         }
         NodeKind kind = p->nodes.data[value_node].kind;
@@ -20673,7 +20719,12 @@ bool constant_value_text(Emit* e, bool is_constant, QualType type, u32 var, u32 
     // (Or a string literal, for an array of characters: = TEXT("TArray<").)
     bool listed = init != 0 && (p->nodes.data[init].kind == NodeKind::InitList || p->nodes.data[init].kind == NodeKind::String ||
                                 (held.kind != kNone && held.kind != kVoid && held.kind != kVector));
-    if (evaluated_only || !listed || !image_value(e, &image, type, init, 0, 0)) {
+    // (Or none, for an object of a class with virtual functions that its implicit constructor
+    // makes: its tables' addresses, and the values its members' declarations give them.)
+    const RecordLayout* polymorphic = init == 0 && canonical_type(s, type).kind == TypeKind::Record ? plain_layout(s, type) : nullptr;
+    bool made_by_default = polymorphic != nullptr && (polymorphic->flags & kLayoutPolymorphic) && !evaluated_only &&
+                           image_record(e, &image, type, 0, 0, 0);
+    if (!made_by_default && (evaluated_only || !listed || !image_value(e, &image, type, init, 0, 0))) {
         // (The string literals it wrote stay, unused: LLVM drops them.)
         e->why = nullptr;
         image.address_at.count = 0;

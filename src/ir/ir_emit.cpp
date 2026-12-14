@@ -7106,7 +7106,10 @@ static bool reference_takes_value(Sema* s, Val v, QualType referred) {
     if (from == to) return false;
     TypeKind from_kind = canonical_type(s, from).kind;
     TypeKind to_kind = canonical_type(s, to).kind;
-    if (from_kind == TypeKind::Record || to_kind == TypeKind::Record || to_kind == TypeKind::Array || to_kind == TypeKind::Function) return false;
+    if (from_kind == TypeKind::Record || to_kind == TypeKind::Record || from_kind == TypeKind::Closure || to_kind == TypeKind::Closure || to_kind == TypeKind::Array ||
+        to_kind == TypeKind::Function) {
+        return false;
+    }
     Scalar held = scalar_of(s, to);
     return held.kind != kNone && held.kind != kVoid;
 }

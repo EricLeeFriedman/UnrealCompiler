@@ -167,37 +167,16 @@ L0:
   store ptr %a2, ptr %v102, align 8
   store ptr %a3, ptr %v103, align 8
   store ptr %a4, ptr %v138, align 8
-  %t0 = load atomic i32, ptr @"?$TSS0@?1???$VisitImpl@V<lambda_1>@?0??run@@YAHXZ@$0A@$00$01$0A@AEAU?$Var@DHF@@@@YA?A_T_K$$QEAV<lambda_1>@?0??run@@YAHXZ@$$QEAU?$Seq@_K$0A@$00$01@@$$QEAU?$Seq@_K$0A@@@AEAU?$Var@DHF@@@Z@4HA" unordered, align 4
-  %t1 = call align 4 ptr @llvm.threadlocal.address.p0(ptr align 4 @_Init_thread_epoch)
-  %t2 = load i32, ptr %t1, align 4
-  %t3 = icmp sgt i32 %t0, %t2
-  br i1 %t3, label %L1, label %L3
-L1:
-  call void @_Init_thread_header(ptr @"?$TSS0@?1???$VisitImpl@V<lambda_1>@?0??run@@YAHXZ@$0A@$00$01$0A@AEAU?$Var@DHF@@@@YA?A_T_K$$QEAV<lambda_1>@?0??run@@YAHXZ@$$QEAU?$Seq@_K$0A@$00$01@@$$QEAU?$Seq@_K$0A@@@AEAU?$Var@DHF@@@Z@4HA")
-  %t4 = load atomic i32, ptr @"?$TSS0@?1???$VisitImpl@V<lambda_1>@?0??run@@YAHXZ@$0A@$00$01$0A@AEAU?$Var@DHF@@@@YA?A_T_K$$QEAV<lambda_1>@?0??run@@YAHXZ@$$QEAU?$Seq@_K$0A@$00$01@@$$QEAU?$Seq@_K$0A@@@AEAU?$Var@DHF@@@Z@4HA" unordered, align 4
-  %t5 = icmp eq i32 %t4, -1
-  br i1 %t5, label %L2, label %L3
-L2:
-  %v112 = getelementptr inbounds i8, ptr @"?Invokers@?1???$VisitImpl@V<lambda_1>@?0??run@@YAHXZ@$0A@$00$01$0A@AEAU?$Var@DHF@@@@YA?A_T_K$$QEAV<lambda_1>@?0??run@@YAHXZ@$$QEAU?$Seq@_K$0A@$00$01@@$$QEAU?$Seq@_K$0A@@@AEAU?$Var@DHF@@@Z@4QBQ6AH14@ZB", i64 0
-  call void @llvm.memset.p0.i64(ptr align 8 %v112, i8 0, i64 24, i1 false)
-  store ptr @"??$Apply@$0A@$0A@V<lambda_1>@?0??run@@YAHXZ@AEAU?$Var@DHF@@@@YA?A_T$$QEAV<lambda_1>@?0??run@@YAHXZ@AEAU?$Var@DHF@@@Z", ptr %v112, align 8
-  %t6 = getelementptr inbounds i8, ptr %v112, i64 8
-  store ptr @"??$Apply@$00$0A@V<lambda_1>@?0??run@@YAHXZ@AEAU?$Var@DHF@@@@YA?A_T$$QEAV<lambda_1>@?0??run@@YAHXZ@AEAU?$Var@DHF@@@Z", ptr %t6, align 8
-  %t7 = getelementptr inbounds i8, ptr %v112, i64 16
-  store ptr @"??$Apply@$01$0A@V<lambda_1>@?0??run@@YAHXZ@AEAU?$Var@DHF@@@@YA?A_T$$QEAV<lambda_1>@?0??run@@YAHXZ@AEAU?$Var@DHF@@@Z", ptr %t7, align 8
-  call void @_Init_thread_footer(ptr @"?$TSS0@?1???$VisitImpl@V<lambda_1>@?0??run@@YAHXZ@$0A@$00$01$0A@AEAU?$Var@DHF@@@@YA?A_T_K$$QEAV<lambda_1>@?0??run@@YAHXZ@$$QEAU?$Seq@_K$0A@$00$01@@$$QEAU?$Seq@_K$0A@@@AEAU?$Var@DHF@@@Z@4HA")
-  br label %L3
-L3:
-  %t8 = load i64, ptr %v100, align 8
-  %t9 = mul i64 %t8, 8
-  %t10 = getelementptr inbounds i8, ptr @"?Invokers@?1???$VisitImpl@V<lambda_1>@?0??run@@YAHXZ@$0A@$00$01$0A@AEAU?$Var@DHF@@@@YA?A_T_K$$QEAV<lambda_1>@?0??run@@YAHXZ@$$QEAU?$Seq@_K$0A@$00$01@@$$QEAU?$Seq@_K$0A@@@AEAU?$Var@DHF@@@Z@4QBQ6AH14@ZB", i64 %t9
-  %t11 = load ptr, ptr %t10, align 8
-  %t12 = load ptr, ptr %v101, align 8
-  %t13 = call ptr @"??$Forward@V<lambda_1>@?0??run@@YAHXZ@@@YA$$QEAV<lambda_1>@?0??run@@YAHXZ@AEAV0?0??1@YAHXZ@@Z"(ptr %t12)
-  %t14 = load ptr, ptr %v138, align 8
-  %t15 = call ptr @"??$Forward@AEAU?$Var@DHF@@@@YAAEAU?$Var@DHF@@AEAU0@@Z"(ptr %t14)
-  %t16 = call i32 %t11(ptr %t13, ptr %t15)
-  ret i32 %t16
+  %t0 = load i64, ptr %v100, align 8
+  %t1 = mul i64 %t0, 8
+  %t2 = getelementptr inbounds i8, ptr @"?Invokers@?1???$VisitImpl@V<lambda_1>@?0??run@@YAHXZ@$0A@$00$01$0A@AEAU?$Var@DHF@@@@YA?A_T_K$$QEAV<lambda_1>@?0??run@@YAHXZ@$$QEAU?$Seq@_K$0A@$00$01@@$$QEAU?$Seq@_K$0A@@@AEAU?$Var@DHF@@@Z@4QBQ6AH14@ZB", i64 %t1
+  %t3 = load ptr, ptr %t2, align 8
+  %t4 = load ptr, ptr %v101, align 8
+  %t5 = call ptr @"??$Forward@V<lambda_1>@?0??run@@YAHXZ@@@YA$$QEAV<lambda_1>@?0??run@@YAHXZ@AEAV0?0??1@YAHXZ@@Z"(ptr %t4)
+  %t6 = load ptr, ptr %v138, align 8
+  %t7 = call ptr @"??$Forward@AEAU?$Var@DHF@@@@YAAEAU?$Var@DHF@@AEAU0@@Z"(ptr %t6)
+  %t8 = call i32 %t3(ptr %t5, ptr %t7)
+  ret i32 %t8
 }
 
 $"??$VisitImpl@V<lambda_1>@?0??run@@YAHXZ@$0A@$00$01$0A@AEAU?$Var@DHF@@@@YA?A_T_K$$QEAV<lambda_1>@?0??run@@YAHXZ@$$QEAU?$Seq@_K$0A@$00$01@@$$QEAU?$Seq@_K$0A@@@AEAU?$Var@DHF@@@Z" = comdat any
@@ -224,37 +203,16 @@ L0:
   store ptr %a2, ptr %v102, align 8
   store ptr %a3, ptr %v103, align 8
   store ptr %a4, ptr %v138, align 8
-  %t0 = load atomic i32, ptr @"?$TSS0@?1???$VisitImpl@V<lambda_2>@?0??run@@YAHXZ@$0A@$00$01$0A@AEAU?$Var@DHF@@@@YA?A_T_K$$QEAV<lambda_2>@?0??run@@YAHXZ@$$QEAU?$Seq@_K$0A@$00$01@@$$QEAU?$Seq@_K$0A@@@AEAU?$Var@DHF@@@Z@4HA" unordered, align 4
-  %t1 = call align 4 ptr @llvm.threadlocal.address.p0(ptr align 4 @_Init_thread_epoch)
-  %t2 = load i32, ptr %t1, align 4
-  %t3 = icmp sgt i32 %t0, %t2
-  br i1 %t3, label %L1, label %L3
-L1:
-  call void @_Init_thread_header(ptr @"?$TSS0@?1???$VisitImpl@V<lambda_2>@?0??run@@YAHXZ@$0A@$00$01$0A@AEAU?$Var@DHF@@@@YA?A_T_K$$QEAV<lambda_2>@?0??run@@YAHXZ@$$QEAU?$Seq@_K$0A@$00$01@@$$QEAU?$Seq@_K$0A@@@AEAU?$Var@DHF@@@Z@4HA")
-  %t4 = load atomic i32, ptr @"?$TSS0@?1???$VisitImpl@V<lambda_2>@?0??run@@YAHXZ@$0A@$00$01$0A@AEAU?$Var@DHF@@@@YA?A_T_K$$QEAV<lambda_2>@?0??run@@YAHXZ@$$QEAU?$Seq@_K$0A@$00$01@@$$QEAU?$Seq@_K$0A@@@AEAU?$Var@DHF@@@Z@4HA" unordered, align 4
-  %t5 = icmp eq i32 %t4, -1
-  br i1 %t5, label %L2, label %L3
-L2:
-  %v112 = getelementptr inbounds i8, ptr @"?Invokers@?1???$VisitImpl@V<lambda_2>@?0??run@@YAHXZ@$0A@$00$01$0A@AEAU?$Var@DHF@@@@YA?A_T_K$$QEAV<lambda_2>@?0??run@@YAHXZ@$$QEAU?$Seq@_K$0A@$00$01@@$$QEAU?$Seq@_K$0A@@@AEAU?$Var@DHF@@@Z@4QBQ6AH14@ZB", i64 0
-  call void @llvm.memset.p0.i64(ptr align 8 %v112, i8 0, i64 24, i1 false)
-  store ptr @"??$Apply@$0A@$0A@V<lambda_2>@?0??run@@YAHXZ@AEAU?$Var@DHF@@@@YA?A_T$$QEAV<lambda_2>@?0??run@@YAHXZ@AEAU?$Var@DHF@@@Z", ptr %v112, align 8
-  %t6 = getelementptr inbounds i8, ptr %v112, i64 8
-  store ptr @"??$Apply@$00$0A@V<lambda_2>@?0??run@@YAHXZ@AEAU?$Var@DHF@@@@YA?A_T$$QEAV<lambda_2>@?0??run@@YAHXZ@AEAU?$Var@DHF@@@Z", ptr %t6, align 8
-  %t7 = getelementptr inbounds i8, ptr %v112, i64 16
-  store ptr @"??$Apply@$01$0A@V<lambda_2>@?0??run@@YAHXZ@AEAU?$Var@DHF@@@@YA?A_T$$QEAV<lambda_2>@?0??run@@YAHXZ@AEAU?$Var@DHF@@@Z", ptr %t7, align 8
-  call void @_Init_thread_footer(ptr @"?$TSS0@?1???$VisitImpl@V<lambda_2>@?0??run@@YAHXZ@$0A@$00$01$0A@AEAU?$Var@DHF@@@@YA?A_T_K$$QEAV<lambda_2>@?0??run@@YAHXZ@$$QEAU?$Seq@_K$0A@$00$01@@$$QEAU?$Seq@_K$0A@@@AEAU?$Var@DHF@@@Z@4HA")
-  br label %L3
-L3:
-  %t8 = load i64, ptr %v100, align 8
-  %t9 = mul i64 %t8, 8
-  %t10 = getelementptr inbounds i8, ptr @"?Invokers@?1???$VisitImpl@V<lambda_2>@?0??run@@YAHXZ@$0A@$00$01$0A@AEAU?$Var@DHF@@@@YA?A_T_K$$QEAV<lambda_2>@?0??run@@YAHXZ@$$QEAU?$Seq@_K$0A@$00$01@@$$QEAU?$Seq@_K$0A@@@AEAU?$Var@DHF@@@Z@4QBQ6AH14@ZB", i64 %t9
-  %t11 = load ptr, ptr %t10, align 8
-  %t12 = load ptr, ptr %v101, align 8
-  %t13 = call ptr @"??$Forward@V<lambda_2>@?0??run@@YAHXZ@@@YA$$QEAV<lambda_2>@?0??run@@YAHXZ@AEAV0?0??1@YAHXZ@@Z"(ptr %t12)
-  %t14 = load ptr, ptr %v138, align 8
-  %t15 = call ptr @"??$Forward@AEAU?$Var@DHF@@@@YAAEAU?$Var@DHF@@AEAU0@@Z"(ptr %t14)
-  %t16 = call i32 %t11(ptr %t13, ptr %t15)
-  ret i32 %t16
+  %t0 = load i64, ptr %v100, align 8
+  %t1 = mul i64 %t0, 8
+  %t2 = getelementptr inbounds i8, ptr @"?Invokers@?1???$VisitImpl@V<lambda_2>@?0??run@@YAHXZ@$0A@$00$01$0A@AEAU?$Var@DHF@@@@YA?A_T_K$$QEAV<lambda_2>@?0??run@@YAHXZ@$$QEAU?$Seq@_K$0A@$00$01@@$$QEAU?$Seq@_K$0A@@@AEAU?$Var@DHF@@@Z@4QBQ6AH14@ZB", i64 %t1
+  %t3 = load ptr, ptr %t2, align 8
+  %t4 = load ptr, ptr %v101, align 8
+  %t5 = call ptr @"??$Forward@V<lambda_2>@?0??run@@YAHXZ@@@YA$$QEAV<lambda_2>@?0??run@@YAHXZ@AEAV0?0??1@YAHXZ@@Z"(ptr %t4)
+  %t6 = load ptr, ptr %v138, align 8
+  %t7 = call ptr @"??$Forward@AEAU?$Var@DHF@@@@YAAEAU?$Var@DHF@@AEAU0@@Z"(ptr %t6)
+  %t8 = call i32 %t3(ptr %t5, ptr %t7)
+  ret i32 %t8
 }
 
 $"??$VisitImpl@V<lambda_2>@?0??run@@YAHXZ@$0A@$00$01$0A@AEAU?$Var@DHF@@@@YA?A_T_K$$QEAV<lambda_2>@?0??run@@YAHXZ@$$QEAU?$Seq@_K$0A@$00$01@@$$QEAU?$Seq@_K$0A@@@AEAU?$Var@DHF@@@Z" = comdat any
@@ -461,29 +419,13 @@ L0:
 
 $"??$Get@$00@?$Storage@DHF@@QEGAAAEA_PXZ" = comdat any
 
-@_Init_thread_epoch = external thread_local global i32, align 4
-
-declare dso_local void @_Init_thread_header(ptr)
-
-declare dso_local void @_Init_thread_footer(ptr)
-
-declare nonnull ptr @llvm.threadlocal.address.p0(ptr nonnull)
-
 $"?Invokers@?1???$VisitImpl@V<lambda_1>@?0??run@@YAHXZ@$0A@$00$01$0A@AEAU?$Var@DHF@@@@YA?A_T_K$$QEAV<lambda_1>@?0??run@@YAHXZ@$$QEAU?$Seq@_K$0A@$00$01@@$$QEAU?$Seq@_K$0A@@@AEAU?$Var@DHF@@@Z@4QBQ6AH14@ZB" = comdat any
 
-@"?Invokers@?1???$VisitImpl@V<lambda_1>@?0??run@@YAHXZ@$0A@$00$01$0A@AEAU?$Var@DHF@@@@YA?A_T_K$$QEAV<lambda_1>@?0??run@@YAHXZ@$$QEAU?$Seq@_K$0A@$00$01@@$$QEAU?$Seq@_K$0A@@@AEAU?$Var@DHF@@@Z@4QBQ6AH14@ZB" = linkonce_odr dso_local global [24 x i8] zeroinitializer, comdat, align 8
-
-$"?$TSS0@?1???$VisitImpl@V<lambda_1>@?0??run@@YAHXZ@$0A@$00$01$0A@AEAU?$Var@DHF@@@@YA?A_T_K$$QEAV<lambda_1>@?0??run@@YAHXZ@$$QEAU?$Seq@_K$0A@$00$01@@$$QEAU?$Seq@_K$0A@@@AEAU?$Var@DHF@@@Z@4HA" = comdat any
-
-@"?$TSS0@?1???$VisitImpl@V<lambda_1>@?0??run@@YAHXZ@$0A@$00$01$0A@AEAU?$Var@DHF@@@@YA?A_T_K$$QEAV<lambda_1>@?0??run@@YAHXZ@$$QEAU?$Seq@_K$0A@$00$01@@$$QEAU?$Seq@_K$0A@@@AEAU?$Var@DHF@@@Z@4HA" = linkonce_odr dso_local global i32 0, comdat, align 4
+@"?Invokers@?1???$VisitImpl@V<lambda_1>@?0??run@@YAHXZ@$0A@$00$01$0A@AEAU?$Var@DHF@@@@YA?A_T_K$$QEAV<lambda_1>@?0??run@@YAHXZ@$$QEAU?$Seq@_K$0A@$00$01@@$$QEAU?$Seq@_K$0A@@@AEAU?$Var@DHF@@@Z@4QBQ6AH14@ZB" = linkonce_odr dso_local constant <{ ptr, ptr, ptr }> <{ ptr @"??$Apply@$0A@$0A@V<lambda_1>@?0??run@@YAHXZ@AEAU?$Var@DHF@@@@YA?A_T$$QEAV<lambda_1>@?0??run@@YAHXZ@AEAU?$Var@DHF@@@Z", ptr @"??$Apply@$00$0A@V<lambda_1>@?0??run@@YAHXZ@AEAU?$Var@DHF@@@@YA?A_T$$QEAV<lambda_1>@?0??run@@YAHXZ@AEAU?$Var@DHF@@@Z", ptr @"??$Apply@$01$0A@V<lambda_1>@?0??run@@YAHXZ@AEAU?$Var@DHF@@@@YA?A_T$$QEAV<lambda_1>@?0??run@@YAHXZ@AEAU?$Var@DHF@@@Z" }>, comdat, align 8
 
 $"?Invokers@?1???$VisitImpl@V<lambda_2>@?0??run@@YAHXZ@$0A@$00$01$0A@AEAU?$Var@DHF@@@@YA?A_T_K$$QEAV<lambda_2>@?0??run@@YAHXZ@$$QEAU?$Seq@_K$0A@$00$01@@$$QEAU?$Seq@_K$0A@@@AEAU?$Var@DHF@@@Z@4QBQ6AH14@ZB" = comdat any
 
-@"?Invokers@?1???$VisitImpl@V<lambda_2>@?0??run@@YAHXZ@$0A@$00$01$0A@AEAU?$Var@DHF@@@@YA?A_T_K$$QEAV<lambda_2>@?0??run@@YAHXZ@$$QEAU?$Seq@_K$0A@$00$01@@$$QEAU?$Seq@_K$0A@@@AEAU?$Var@DHF@@@Z@4QBQ6AH14@ZB" = linkonce_odr dso_local global [24 x i8] zeroinitializer, comdat, align 8
-
-$"?$TSS0@?1???$VisitImpl@V<lambda_2>@?0??run@@YAHXZ@$0A@$00$01$0A@AEAU?$Var@DHF@@@@YA?A_T_K$$QEAV<lambda_2>@?0??run@@YAHXZ@$$QEAU?$Seq@_K$0A@$00$01@@$$QEAU?$Seq@_K$0A@@@AEAU?$Var@DHF@@@Z@4HA" = comdat any
-
-@"?$TSS0@?1???$VisitImpl@V<lambda_2>@?0??run@@YAHXZ@$0A@$00$01$0A@AEAU?$Var@DHF@@@@YA?A_T_K$$QEAV<lambda_2>@?0??run@@YAHXZ@$$QEAU?$Seq@_K$0A@$00$01@@$$QEAU?$Seq@_K$0A@@@AEAU?$Var@DHF@@@Z@4HA" = linkonce_odr dso_local global i32 0, comdat, align 4
+@"?Invokers@?1???$VisitImpl@V<lambda_2>@?0??run@@YAHXZ@$0A@$00$01$0A@AEAU?$Var@DHF@@@@YA?A_T_K$$QEAV<lambda_2>@?0??run@@YAHXZ@$$QEAU?$Seq@_K$0A@$00$01@@$$QEAU?$Seq@_K$0A@@@AEAU?$Var@DHF@@@Z@4QBQ6AH14@ZB" = linkonce_odr dso_local constant <{ ptr, ptr, ptr }> <{ ptr @"??$Apply@$0A@$0A@V<lambda_2>@?0??run@@YAHXZ@AEAU?$Var@DHF@@@@YA?A_T$$QEAV<lambda_2>@?0??run@@YAHXZ@AEAU?$Var@DHF@@@Z", ptr @"??$Apply@$00$0A@V<lambda_2>@?0??run@@YAHXZ@AEAU?$Var@DHF@@@@YA?A_T$$QEAV<lambda_2>@?0??run@@YAHXZ@AEAU?$Var@DHF@@@Z", ptr @"??$Apply@$01$0A@V<lambda_2>@?0??run@@YAHXZ@AEAU?$Var@DHF@@@@YA?A_T$$QEAV<lambda_2>@?0??run@@YAHXZ@AEAU?$Var@DHF@@@Z" }>, comdat, align 8
 
 declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)
 

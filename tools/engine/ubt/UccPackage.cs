@@ -1,0 +1,164 @@
+// UnrealCompiler: finding the package folder (docs/packaging.md in
+// https://github.com/EricLeeFriedman/UnrealCompiler). Used by the Ucc compiler (Compiler=Ucc,
+// whose toolchain is the package's Win64/toolchain folder) and by the ucc-build executor.
+//
+// This file is not part of the engine. install_ucc.py copies it to
+// Engine/Restricted/UnrealCompiler/Source/Programs/UnrealBuildTool/, a folder UnrealBuildTool's
+// project compiles as its own.
+//
+// Where it looks, first match wins:
+//   UCC_ROOT                                   (an environment variable naming the package)
+//   <project>/ThirdParty/UnrealCompiler
+//   <project>/Source/ThirdParty/UnrealCompiler
+//   <root>/ThirdParty/UnrealCompiler           (the folder that holds Engine/)
+//   <root>/Engine/Source/ThirdParty/UnrealCompiler
+// The first folder that exists decides: one that is there but incomplete is reported, not
+// skipped for the next, so what a build uses is never a surprise.
+
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using EpicGames.Core;
+using Microsoft.Extensions.Logging;
+using UnrealBuildBase;
+
+namespace UnrealBuildTool
+{
+	static class UccPackage
+	{
+		/// <summary>The package format this engine change reads (ucc-package.txt's "format").</summary>
+		public const int Format = 3;
+
+		/// <summary>
+		/// The package to use, or null. `why` names the package and its version, or says why there is none.
+		/// `project` is the project being built when the caller knows it; otherwise it comes from
+		/// UBT's command line (-Project=, or a .uproject argument).
+		/// </summary>
+		public static DirectoryReference? Find(DirectoryReference? project, out string why)
+		{
+			if (!OperatingSystem.IsWindows())
+			{
+				why = "the package is for Windows hosts only";
+				return null;
+			}
+			project ??= ProjectFromCommandLine();
+
+			List<DirectoryReference> candidates = new List<DirectoryReference>();
+			string? named = Environment.GetEnvironmentVariable("UCC_ROOT");
+			if (!String.IsNullOrEmpty(named))
+			{
+				candidates.Add(new DirectoryReference(named));
+			}
+			else
+			{
+				if (project != null)
+				{
+					candidates.Add(DirectoryReference.Combine(project, "ThirdParty", "UnrealCompiler"));
+					candidates.Add(DirectoryReference.Combine(project, "Source", "ThirdParty", "UnrealCompiler"));
+				}
+				candidates.Add(DirectoryReference.Combine(Unreal.RootDirectory, "ThirdParty", "UnrealCompiler"));
+				candidates.Add(DirectoryReference.Combine(Unreal.EngineDirectory, "Source", "ThirdParty", "UnrealCompiler"));
+			}
+
+			foreach (DirectoryReference candidate in candidates.Distinct())
+			{
+				if (!DirectoryReference.Exists(candidate))
+				{
+					continue;
+				}
+				string? problem = Check(candidate, out string version);
+				if (problem != null)
+				{
+					why = $"{candidate} is not a complete package: {problem}";
+					return null;
+				}
+				why = $"version {version}";
+				return candidate;
+			}
+			why = String.IsNullOrEmpty(named)
+				? "no package found in " + String.Join(", ", candidates.Distinct())
+				: $"UCC_ROOT names {named}, which does not exist";
+			return null;
+		}
+
+		/// <summary>The Compiler=Ucc toolchain: a folder laid out as an LLVM install.</summary>
+		public static DirectoryReference ToolChainDirectory(DirectoryReference package) => DirectoryReference.Combine(package, "Win64", "toolchain");
+
+		/// <summary>The files a package must have; paths below the package folder.</summary>
+		public static readonly string[] RequiredFiles =
+		{
+			"Win64/ucc-build.exe",
+			"Win64/toolchain/bin/clang-cl.exe",
+			"Win64/toolchain/bin/ucc.cfg",
+			"Win64/toolchain/bin/lld-link.exe",
+			"Win64/toolchain/llvm/bin/clang-cl.exe",
+		};
+
+		/// <summary>Null when `package` is complete, else what is wrong.</summary>
+		static string? Check(DirectoryReference package, out string version)
+		{
+			version = "unknown";
+			FileReference manifest = FileReference.Combine(package, "ucc-package.txt");
+			if (!FileReference.Exists(manifest))
+			{
+				return "no ucc-package.txt";
+			}
+			Dictionary<string, string> fields = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+			foreach (string line in FileReference.ReadAllLines(manifest))
+			{
+				int equals = line.IndexOf('=');
+				if (equals > 0 && !line.TrimStart().StartsWith('#'))
+				{
+					fields[line.Substring(0, equals).Trim()] = line.Substring(equals + 1).Trim();
+				}
+			}
+			if (!fields.TryGetValue("format", out string? format) || format != Format.ToString())
+			{
+				return $"ucc-package.txt has format {format ?? "(none)"}, this engine reads format {Format}; install the engine change from the same package (Engine/install-ucc.ps1)";
+			}
+			if (fields.TryGetValue("version", out string? named))
+			{
+				version = named;
+			}
+			foreach (string file in RequiredFiles)
+			{
+				if (!FileReference.Exists(FileReference.Combine(package, file)))
+				{
+					return $"{file} is missing";
+				}
+			}
+			return null;
+		}
+
+		/// <summary>The project named on UBT's command line, if any.</summary>
+		static DirectoryReference? ProjectFromCommandLine()
+		{
+			foreach (string arg in Environment.GetCommandLineArgs())
+			{
+				string path = arg.StartsWith("-Project=", StringComparison.OrdinalIgnoreCase) ? arg.Substring("-Project=".Length).Trim('"') : arg;
+				if (path.EndsWith(".uproject", StringComparison.OrdinalIgnoreCase))
+				{
+					return new FileReference(Path.GetFullPath(path)).Directory;
+				}
+			}
+			return null;
+		}
+
+		/// <summary>
+		/// For MicrosoftPlatformSDK.FindToolChainInstallations: the Compiler=Ucc toolchain folder,
+		/// or null (and a warning saying why) when there is no usable package.
+		/// </summary>
+		public static DirectoryReference? FindToolChainDirectory(ILogger logger)
+		{
+			DirectoryReference? package = Find(null, out string why);
+			if (package == null)
+			{
+				logger.LogWarning("Compiler=Ucc: {Why}", why);
+				return null;
+			}
+			logger.LogInformation("Compiler=Ucc: using {Package} ({Why})", package, why);
+			return ToolChainDirectory(package);
+		}
+	}
+}

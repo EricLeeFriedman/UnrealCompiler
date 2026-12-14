@@ -151,6 +151,36 @@ class EndToEndTests(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertNotIn("our frontend", r.stderr)
 
+    def test_self_contained_toolchain(self):
+        """The package's Compiler=Ucc toolchain (docs/packaging.md): ucc.cfg names LLVM by paths
+        relative to the shim and its cache by an environment variable, and one LLVM binary named
+        clang-cl serves as the real compiler and, with --driver-mode=gcc, as the backend."""
+        clang_cl, _ = LLVM
+        toolchain = self.root / "moved" / "toolchain"
+        (toolchain / "bin").mkdir(parents=True)
+        (toolchain / "llvm" / "bin").mkdir(parents=True)
+        real = toolchain / "llvm" / "bin" / f"clang-cl{EXE}"
+        if WINDOWS:
+            shutil.copy2(clang_cl, real)
+        else:
+            os.symlink(clang_cl, real)
+        shim = toolchain / "bin" / f"clang-cl{EXE}"
+        shutil.copy2(os.environ["UCC_TEST_SHIM"], shim)
+        sep = "\\" if WINDOWS else "/"
+        (toolchain / "bin" / "ucc.cfg").write_text(
+            f"real_compiler = ..{sep}llvm{sep}bin{sep}clang-cl{EXE}\nclang = ..{sep}llvm{sep}bin{sep}clang-cl{EXE}\nfrontend = 1\n"
+            f"cache_dir = %UCC_TEST_HOME%{sep}cache\nfrontend_log = %UCC_TEST_HOME%{sep}frontend.log\n", encoding="utf-8")
+        home = self.root / "home"
+        obj = self.root / "out" / "a.cpp.obj"
+        obj.parent.mkdir(exist_ok=True)
+        env = dict(os.environ, UCC_DISABLE="1", UCC_TEST_HOME=str(home))
+        r = subprocess.run([str(shim), "@a.cpp.rsp"], cwd=self.root / "src", capture_output=True, text=True, env=env)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertTrue(obj.exists())
+        self.assertEqual((home / "frontend.log").read_text(encoding="utf-8").split("\t")[0], "ours")
+        self.assertEqual(len(list((home / "cache").glob("predefines_*.h"))), 1)
+        self.assertFalse((toolchain / "bin" / "ucc-cache").exists())
+
 
 if __name__ == "__main__":
     unittest.main()

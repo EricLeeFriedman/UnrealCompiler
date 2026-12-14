@@ -25,6 +25,7 @@
 //   UCC_KEEP_IR=1         the frontend route leaves its module beside the object (<object>.ucc.ll)
 //   UCC_REAL_COMPILER=X   the compiler to pass through to, in place of ucc.cfg's real_compiler
 //                         (ucc-build sets it to the clang-cl UBT chose, see docs/packaging.md)
+//   UCC_CLANG=X           in place of ucc.cfg's clang, the LLVM step
 //   UCC_CACHE_DIR=X       in place of ucc.cfg's cache_dir
 //   UCC_FRONTEND_LOG=X    in place of ucc.cfg's frontend_log
 #include "base/arena.h"
@@ -68,14 +69,77 @@ struct Shim {
     u64 started_ns;
 };
 
+// A path from ucc.cfg: %NAME% replaced by the environment variable, and a relative path taken from
+// the shim's own folder, so that a toolchain folder can be moved as a whole (docs/packaging.md).
+static OsStr resolve_config_path(Arena* arena, Bytes value) {
+    char* out = push_array<char>(arena, 32768);
+    u64 n = 0;
+    const char* text = reinterpret_cast<const char*>(value.data);
+    for (u64 i = 0; i < value.size && n < 32000; ++i) {
+        if (text[i] == '%') {
+            u64 end = i + 1;
+            while (end < value.size && text[end] != '%') ++end;
+            if (end < value.size && end > i + 1) {
+                char name[256] = {};
+                u64 len = end - i - 1 < sizeof(name) - 1 ? end - i - 1 : sizeof(name) - 1;
+                memcpy(name, text + i + 1, len);
+                const char* expanded = os_to_utf8(arena, os_getenv(arena, name));
+                for (u64 k = 0; expanded[k] && n < 32000; ++k) out[n++] = expanded[k];
+                i = end;
+                continue;
+            }
+        }
+        out[n++] = text[i];
+    }
+    out[n] = 0;
+    bool absolute = n > 0 && (out[0] == '/' || out[0] == '\\' || (n > 1 && out[1] == ':'));
+    if (absolute || n == 0) return os_from_utf8(arena, {reinterpret_cast<const u8*>(out), n});
+    const char* dir = os_to_utf8(arena, os_exe_dir(arena));
+    u64 dir_len = strlen(dir);
+    char* joined = push_array<char>(arena, dir_len + 1 + n + 1);
+    memcpy(joined, dir, dir_len);
+#ifdef _WIN32
+    joined[dir_len] = '\\';
+#else
+    joined[dir_len] = '/';
+#endif
+    memcpy(joined + dir_len + 1, out, n + 1);
+    return os_from_utf8(arena, {reinterpret_cast<const u8*>(joined), dir_len + 1 + n});
+}
+
+// Creates `path` and every folder above it that is missing. With `parent_only`, stops at the
+// folder that holds it (for a file). Paths from ucc.cfg may name folders that do not exist yet,
+// such as one under %LOCALAPPDATA%.
+static void make_dirs(Arena* arena, OsStr path, bool parent_only) {
+    u32 end = path.len;
+    if (parent_only) {
+        while (end > 0 && path.ptr[end - 1] != '\\' && path.ptr[end - 1] != '/') --end;
+        if (end > 0) --end;
+    }
+    os_char* copy = push_array<os_char>(arena, static_cast<u64>(end) + 1);
+    for (u32 i = 0; i < end; ++i) copy[i] = path.ptr[i];
+    copy[end] = 0;
+    for (u32 i = 1; i <= end; ++i) {
+        if (i < end && copy[i] != '\\' && copy[i] != '/') continue;
+        if (i < end && i > 0 && copy[i - 1] == ':') continue;  // "C:\"
+        os_char saved = copy[i];
+        copy[i] = 0;
+        os_make_dir({copy, i});
+        copy[i] = saved;
+    }
+}
+
 // ---------------------------------------------------------------- the frontend route
 
 static CcSettings frontend_settings(Shim* shim) {
     Arena* arena = shim->arena;
     CcSettings s = {};
     s.real_compiler = shim->compiler;
-    if (shim->config.clang.size) {
-        s.clang = os_from_utf8(arena, shim->config.clang);
+    OsStr clang = os_getenv(arena, "UCC_CLANG");
+    if (!clang.empty()) {
+        s.clang = clang;
+    } else if (shim->config.clang.size) {
+        s.clang = resolve_config_path(arena, shim->config.clang);
     } else {
         // clang beside clang-cl: the folder of real_compiler, without its last separator.
         u32 sep = shim->compiler.len;
@@ -92,8 +156,9 @@ static CcSettings frontend_settings(Shim* shim) {
     }
     OsStr cache_dir = os_getenv(arena, "UCC_CACHE_DIR");
     if (!cache_dir.empty()) s.cache_dir = cache_dir;
-    else if (shim->config.cache_dir.size) s.cache_dir = os_from_utf8(arena, shim->config.cache_dir);
+    else if (shim->config.cache_dir.size) s.cache_dir = resolve_config_path(arena, shim->config.cache_dir);
     else s.cache_dir = os_path_join(arena, os_exe_dir(arena), "ucc-cache");
+    make_dirs(arena, s.cache_dir, false);
     s.debug_info = shim->config.frontend_debug_info != 0;
     s.keep_ir = env_flag(arena, "UCC_KEEP_IR");
     s.verbose = shim->verbose;
@@ -227,10 +292,11 @@ static int shim_main(int argc, char** argv) {
             errf("ucc: %s does not set real_compiler, and UCC_REAL_COMPILER is not set\n", os_to_utf8(&arena, config_path));
             return kShimFailure;
         }
-        shim.compiler = os_from_utf8(&arena, shim.config.real_compiler);
+        shim.compiler = resolve_config_path(&arena, shim.config.real_compiler);
     }
     shim.frontend_log = os_getenv(&arena, "UCC_FRONTEND_LOG");
-    if (shim.frontend_log.empty() && shim.config.frontend_log.size) shim.frontend_log = os_from_utf8(&arena, shim.config.frontend_log);
+    if (shim.frontend_log.empty() && shim.config.frontend_log.size) shim.frontend_log = resolve_config_path(&arena, shim.config.frontend_log);
+    if (!shim.frontend_log.empty()) make_dirs(&arena, shim.frontend_log, true);
 
     if (argc > 1 && strcmp(argv[1], kFrontendFlag) == 0) return frontend_child(&shim, argc, argv);
     if (shim.config.frontend && !env_off(&arena, "UCC_FRONTEND")) try_frontend(&shim, argc, argv);
@@ -265,7 +331,7 @@ static int shim_main(int argc, char** argv) {
     Exchange result = exchange(&arena, shim.endpoint, request, true, kBusyTimeoutMs, &reply);
     if (result == Exchange::NoServer) {
         if (shim.config.server.size == 0) compile_directly(&shim, "no server is running and ucc.cfg names none to start");
-        OsStr server = os_from_utf8(&arena, shim.config.server);
+        OsStr server = resolve_config_path(&arena, shim.config.server);
         if (!os_start_server(&arena, server, shim.endpoint)) compile_directly(&shim, "the server could not be started");
         // Only the first compiles of a cold start wait here, for as long as the server takes to open its pipe.
         u64 deadline = os_now_ns() + static_cast<u64>(shim.config.start_timeout_ms) * 1000000ull;

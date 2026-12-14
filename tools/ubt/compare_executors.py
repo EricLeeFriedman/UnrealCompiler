@@ -71,7 +71,7 @@ def run_once(label, command, files, log_dir: Path, index: int):
     delete_outputs(files)
     log = log_dir / f"{label}-{index}.log"
     started = time.perf_counter()
-    # UBT must use its own executor, not the ucc-build one tools/engine/install-ucc-executor.ps1 adds.
+    # UBT must use its own executor, not the ucc-build one tools/engine/install-ucc.ps1 adds.
     env = {**os.environ, "UCC_BUILD_DISABLE": "1"}
     with open(log, "w", encoding="utf-8", errors="replace") as out:
         code = subprocess.run(command, stdout=out, stderr=subprocess.STDOUT, env=env).returncode

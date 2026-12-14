@@ -264,6 +264,13 @@ i32 cc_compile(Arena* arena, const CcSettings& settings, Slice<Str> raw) {
     if (!os_write_file(ll_path, bytes_of(module))) return kCcWriteFailed;
     Array<Str> backend = {};
     backend.init(arena, 16);
+    // One LLVM binary serves as clang-cl and clang: named clang-cl, it takes the gcc driver's
+    // arguments after --driver-mode=gcc (the package ships it once, docs/packaging.md).
+    Str clang_name = utf8_of(arena, settings.clang);
+    u64 leaf = clang_name.len;
+    while (leaf > 0 && clang_name.data[leaf - 1] != '\\' && clang_name.data[leaf - 1] != '/') --leaf;
+    Str clang_leaf = {clang_name.data + leaf, clang_name.len - leaf};
+    if (clang_leaf.len >= 8 && memcmp(clang_leaf.data, "clang-cl", 8) == 0) backend.push(str_lit("--driver-mode=gcc"));
     for (const char* flag : kCcBackendFlags) backend.push(str_from_cstr(flag));
     backend.push(str_lit("-c"));
     backend.push(str_lit("-x"));

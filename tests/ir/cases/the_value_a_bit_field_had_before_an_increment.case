@@ -1,0 +1,17 @@
+// "s.b++" of a bit-field is the value the field had, which is no bit-field: it is of the
+// field's declared type, not promoted by its width as reading the field is ("s.b + 0" of an
+// "unsigned long long b : 31" is an int, "s.b++ + 0" an unsigned long long). The old value
+// was the promoted read, an i32 where an i64 was wanted, and the sum was not generated.
+struct S { unsigned long long c : 31; long long b : 40; unsigned u : 32; int i : 5; };
+static_assert(sizeof(S{}.c + 0) == 4);
+int run() {
+    S s = {};
+    s.c = 0x7fffffff;
+    s.i = -3;
+    unsigned long long a = s.c++ + 0;
+    auto b = s.c-- - 1;
+    auto c = s.i++ * 2u;
+    auto d = s.b-- + 0;
+    static_assert(sizeof(s.c++ + 0) == 8 && sizeof(++s.c + 0) == 4 && sizeof(s.i++ + 0u) == 4);
+    return (int)(a >> 20) + (int)(b >> 40) + (int)(c >> 28) + (int)(d >> 32) + (int)s.c + s.i * 1000;
+}

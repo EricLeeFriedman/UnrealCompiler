@@ -39,8 +39,8 @@ these functions through the import (`function_is_imported` in `src/ir/ir_emit.cp
 
 ```
 python tools/bench/full_build.py plan
-python tools/bench/full_build.py build [--fallback]
-python tools/bench/full_build.py check --engine <engine> --project <BlankCpp.uproject>
+python tools/bench/full_build.py build [--fallback] [--history <file>]
+python tools/bench/full_build.py check --engine <engine> --project <BlankCpp.uproject> [--filters Smoke]
 ```
 
 - **plan.** Each clang-cl compile of a `.cpp` file becomes our frontend (`sema_dump --ir`), then

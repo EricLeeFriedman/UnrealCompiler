@@ -1,5 +1,8 @@
 # The M0 benchmark
 
+The headline number (one clean editor build: MSVC, clang-cl, our executor and frontend, and our
+drop-in) has its own page and runner: [benchmark-headline.md](benchmark-headline.md).
+
 `tools/bench/bench.py` measures UE 5.8 builds so we know where the time goes before writing
 compiler code. Run it through `tools\bench\bench.bat`, which picks the engine's bundled Python
 when no other is set (`UC_PYTHON` overrides).

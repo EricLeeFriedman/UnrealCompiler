@@ -40,16 +40,18 @@ All paths are under `Engine/Source/Programs/UnrealBuildTool/`.
 | 1 | `Platform/Windows/UEBuildWindows.cs` | in `public enum WindowsCompiler`, the line `ClangCustom,` | after it: `Ucc,` (with a `<summary>` line) | the compiler's name. It must come before `VisualStudio2022`: `IsMSVC()` is `Compiler >= VisualStudio2022`, and `VisualStudioUnsupported` must stay last |
 | 2 | same | `public static bool IsClang(this WindowsCompiler Compiler)` | first line of its body: `if (Compiler == WindowsCompiler.Ucc) { return true; }` | UBT writes clang-cl's arguments, makes clang PCHs, adds clang's runtime libraries and `-resource-dir` |
 | 3 | same | in `GetVisualStudioCompilerVersionName()`, `case WindowsCompiler.ClangCustom:` | after it: `case WindowsCompiler.Ucc:` | that switch throws for a compiler it does not list |
-| 4 | `Platform/Windows/MicrosoftPlatformSDK.cs` | in `FindToolChainInstallations(`, `else if (Compiler == WindowsCompiler.Intel)` | before it: `else if (Compiler == WindowsCompiler.Ucc) { ... UccPackage.FindToolChainDirectory(Logger) ... AddClangToolChain(Compiler, UccDir, ...) }` | where the toolchain is. `AddClangToolChain` reads `bin\clang-cl.exe`'s file version (our frontend reports 20.1.8) and checks it is an x64 program |
-| 5 | `Platform/Windows/VCEnvironment.cs` | in `GetCompilerToolPath(`, `else if (Compiler == WindowsCompiler.ClangCustom)` | before it: `else if (Compiler == WindowsCompiler.Ucc) { return <CompilerDir>\bin\clang-cl.exe; }` | the compiler UBT runs |
+| 4 | `Platform/Windows/MicrosoftPlatformSDK.cs` | in `FindToolChainInstallations(`, `else if (Compiler == WindowsCompiler.Intel)` | before it: `else if (Compiler == WindowsCompiler.Ucc) { ... UccPackage.FindToolChainDirectory(Logger) ... AddClangToolChain(UccDir, UccPackage.CompilerFile(UccDir), ...) }` | where the toolchain is. `AddClangToolChain` reads `bin\ucc.exe`'s file version (our frontend reports 20.1.8) and checks it is an x64 program |
+| 5 | `Platform/Windows/VCEnvironment.cs` | in `GetCompilerToolPath(`, `else if (Compiler == WindowsCompiler.ClangCustom)` | before it: `else if (Compiler == WindowsCompiler.Ucc) { return UccPackage.CompilerFile(CompilerDir); }` (`bin\ucc.exe`) | the compiler UBT runs, by its own name |
 | 6 | same | in `GetLinkerToolPath(`, the line ending `WindowsCompiler.ClangCustom) && bAllowClangLinker)` | before it: `else if (Compiler == WindowsCompiler.Ucc && bAllowClangLinker) { return <bin>\lld-link.exe; }` | the linker, when UBT links Clang builds with lld-link (its default) |
-| 7 | `Executors/ExecutorFactory.cs` | `public ActionExecutor GetExecutor(` | first line of its body: `{ ActionExecutor? uccBuild = UccBuildExecutor.TryCreate(targetDescriptors, logger); if (uccBuild != null) { return uccBuild; } }` | the ucc-build executor, when a package is found |
-| 8 | same | `public ActionExecutor? PrecreateExecutor(` | the same line | UBT asks here first for most builds |
+| 7 | `System/HotReload.cs` | in `IsLiveCodingAction(`, in `PatchActionGraphForLiveCoding(` and after `// Update dependency file path for cl or clang-cl`: the first line with `"clang-cl.exe"` | after each: the same test for `UccPackage.CompilerFileName` (`ucc.exe`), with the same `\|\|` or `&& !` | live coding patches only compiles of compilers it knows by file name |
+| 8 | `Executors/ExecutorFactory.cs` | `public ActionExecutor GetExecutor(` | first line of its body: `{ ActionExecutor? uccBuild = UccBuildExecutor.TryCreate(targetDescriptors, logger); if (uccBuild != null) { return uccBuild; } }` | the ucc-build executor, when a package is found |
+| 9 | same | `public ActionExecutor? PrecreateExecutor(` | the same line | UBT asks here first for most builds |
 
 And two files, copied to `Engine/Restricted/UnrealCompiler/Source/Programs/UnrealBuildTool/`
 (UBT's project compiles `Restricted/*/Source/Programs/UnrealBuildTool/**/*.cs`):
 
-- `UccPackage.cs`: finding and checking the package (used by edits 4, 7 and 8).
+- `UccPackage.cs`: finding and checking the package, and the compiler's name (used by edits 4,
+  5, 7, 8 and 9).
 - `UccBuildExecutor.cs`: the executor.
 
 If a new UBT stops compiling the Restricted folder, check `UnrealBuildTool.csproj` for the
@@ -81,7 +83,7 @@ After applying and rebuilding UBT:
    ```
 
    UBT's log has `Compiler=Ucc: using <package> (version ...)`, and every compile in
-   `ucc-check.json` has `CommandPath` `<package>\Win64\toolchain\bin\clang-cl.exe`.
+   `ucc-check.json` has `CommandPath` `<package>\Win64\toolchain\bin\ucc.exe`.
 3. Build one module, then look at `%LOCALAPPDATA%\UnrealCompiler\frontend.log`: lines starting
    `ours` are files our frontend compiled.
 4. Without the package (rename the folder), the same command warns

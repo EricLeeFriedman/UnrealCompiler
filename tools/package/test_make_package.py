@@ -70,7 +70,8 @@ class MakePackage(unittest.TestCase):
         # The toolchain: our frontend as clang-cl, LLVM's clang-cl behind it, laid out as UBT
         # expects an LLVM install (bin, lib/clang/<major>).
         toolchain = dest / "Win64" / "toolchain"
-        self.assertEqual((toolchain / "bin" / "clang-cl.exe").read_bytes(), b"ucc-shim")
+        self.assertEqual((toolchain / "bin" / "ucc.exe").read_bytes(), b"ucc-shim")
+        self.assertFalse((toolchain / "bin" / "clang-cl.exe").exists())  # UBT runs ours by its own name
         self.assertEqual((toolchain / "llvm" / "bin" / "clang-cl.exe").read_bytes(), b"clang-cl")
         self.assertEqual((toolchain / "bin" / "lld-link.exe").read_bytes(), b"lld-link")
         self.assertTrue((toolchain / "lib" / "clang" / "20" / "include" / "intrin.h").is_file())

@@ -50,17 +50,18 @@ It finds the engine in the folders above the package. If the package is not unde
 folder, pass `-Engine <the folder that holds Engine\>`. It runs the installer with the engine's
 own Python and then rebuilds UBT.
 
-The installer adds `Compiler=Ucc` and the `ucc-build` executor. It makes eight marked edits in four
+The installer adds `Compiler=Ucc` and the `ucc-build` executor. It makes eleven marked edits in five
 UBT files and adds two files:
 
 - `Engine\Source\Programs\UnrealBuildTool\Platform\Windows\UEBuildWindows.cs`
 - `Engine\Source\Programs\UnrealBuildTool\Platform\Windows\MicrosoftPlatformSDK.cs`
 - `Engine\Source\Programs\UnrealBuildTool\Platform\Windows\VCEnvironment.cs`
 - `Engine\Source\Programs\UnrealBuildTool\Executors\ExecutorFactory.cs`
+- `Engine\Source\Programs\UnrealBuildTool\System\HotReload.cs`
 - new: `Engine\Restricted\UnrealCompiler\Source\Programs\UnrealBuildTool\UccPackage.cs` and
   `UccBuildExecutor.cs`
 
-If the engine is in Perforce, check those four files out first (`p4 edit`). The installer clears
+If the engine is in Perforce, check those five files out first (`p4 edit`). The installer clears
 the read-only flag on them anyway, so that the build works before you submit. Running it again
 changes nothing. `-Check` reports whether every edit is in place.
 

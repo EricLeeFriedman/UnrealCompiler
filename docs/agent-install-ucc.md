@@ -48,15 +48,15 @@ package and a new one.
 Check that:
 
 - `PKGDIR\ucc-package.txt` exists and has a `format =` line.
-- `PKGDIR\Win64\toolchain\bin\clang-cl.exe`, `PKGDIR\Win64\toolchain\llvm\bin\clang-cl.exe` and
+- `PKGDIR\Win64\toolchain\bin\ucc.exe`, `PKGDIR\Win64\toolchain\llvm\bin\clang-cl.exe` and
   `PKGDIR\Engine\install-ucc.ps1` exist.
 
 ## 3. Apply the engine change
 
-If the engine is in Perforce, open the four files first:
+If the engine is in Perforce, open the five files first:
 
 ```powershell
-p4 edit Engine/Source/Programs/UnrealBuildTool/Platform/Windows/UEBuildWindows.cs Engine/Source/Programs/UnrealBuildTool/Platform/Windows/MicrosoftPlatformSDK.cs Engine/Source/Programs/UnrealBuildTool/Platform/Windows/VCEnvironment.cs Engine/Source/Programs/UnrealBuildTool/Executors/ExecutorFactory.cs
+p4 edit Engine/Source/Programs/UnrealBuildTool/Platform/Windows/UEBuildWindows.cs Engine/Source/Programs/UnrealBuildTool/Platform/Windows/MicrosoftPlatformSDK.cs Engine/Source/Programs/UnrealBuildTool/Platform/Windows/VCEnvironment.cs Engine/Source/Programs/UnrealBuildTool/Executors/ExecutorFactory.cs Engine/Source/Programs/UnrealBuildTool/System/HotReload.cs
 ```
 
 Then run the installer:
@@ -88,7 +88,7 @@ Check that:
 
 - The log has `Compiler=Ucc: using <PKGDIR> (version ...)`.
 - In `ucc-check.json`, the `CommandPath` of compile actions is
-  `<PKGDIR>\Win64\toolchain\bin\clang-cl.exe`.
+  `<PKGDIR>\Win64\toolchain\bin\ucc.exe`.
 
 ## 5. Build once with Compiler=Ucc
 
@@ -123,7 +123,7 @@ Undo only the steps that you did, in reverse order:
 1. Take the `Compiler=Ucc` line out of `DefaultEngine.ini`, or restore the line it replaced.
 2. Run `powershell -ExecutionPolicy Bypass -File $PKGDIR\Engine\install-ucc.ps1 -Engine $ROOT -Uninstall`.
    It prints `install_ucc: removed from <ROOT>` and rebuilds UBT. Then the same command with
-   `-Check` must list every edit as `not applied`. Under Perforce, also `p4 revert` the four
+   `-Check` must list every edit as `not applied`. Under Perforce, also `p4 revert` the five
    files you opened in step 3.
 3. Delete `PKGDIR`, and put `PKGDIR.old` back if you moved one aside.
 4. Repeat step 1 (record the starting state). It must report the same compiler as before.

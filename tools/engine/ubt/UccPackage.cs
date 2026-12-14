@@ -28,7 +28,7 @@ namespace UnrealBuildTool
 	static class UccPackage
 	{
 		/// <summary>The package format this engine change reads (ucc-package.txt's "format").</summary>
-		public const int Format = 3;
+		public const int Format = 4;
 
 		/// <summary>
 		/// The package to use, or null. `why` names the package and its version, or says why there is none.
@@ -85,11 +85,20 @@ namespace UnrealBuildTool
 		/// <summary>The Compiler=Ucc toolchain: a folder laid out as an LLVM install.</summary>
 		public static DirectoryReference ToolChainDirectory(DirectoryReference package) => DirectoryReference.Combine(package, "Win64", "toolchain");
 
+		/// <summary>
+		/// Our frontend's file name. UBT runs it as the compiler; it compiles what it can and hands the
+		/// rest to LLVM's clang-cl in the toolchain's llvm/bin. Live coding knows it by this name too.
+		/// </summary>
+		public const string CompilerFileName = "ucc.exe";
+
+		/// <summary>The compiler UBT runs for Compiler=Ucc: bin/ucc.exe in the toolchain folder.</summary>
+		public static FileReference CompilerFile(DirectoryReference toolChain) => FileReference.Combine(toolChain, "bin", CompilerFileName);
+
 		/// <summary>The files a package must have; paths below the package folder.</summary>
 		public static readonly string[] RequiredFiles =
 		{
 			"Win64/ucc-build.exe",
-			"Win64/toolchain/bin/clang-cl.exe",
+			"Win64/toolchain/bin/ucc.exe", // CompilerFileName
 			"Win64/toolchain/bin/ucc.cfg",
 			"Win64/toolchain/bin/lld-link.exe",
 			"Win64/toolchain/llvm/bin/clang-cl.exe",

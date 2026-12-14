@@ -1,0 +1,17 @@
+// An array of a class's objects, each from a user-defined string literal, "static constexpr
+// FUtf8StringView HostPlatforms[]{UTF8TEXTVIEW("Win64")};" (u8"Win64"_PrivateU8SV), and an
+// array of pointers given one string literal in a constexpr function's list, "S{{"ab"}, 3}":
+// each element from its literal, a constant as clang has it, not zero until the program starts
+// ("early" below reads them first). (The literal was read as an array of characters' own.)
+typedef unsigned long long size_t;
+struct View { const char8_t* p; int n; constexpr View(const char8_t* s, int k) : p(s), n(k) {} };
+constexpr View operator""_SV(const char8_t* s, size_t n) { return View(s, (int)n); }
+struct S { const char* a[4]; int n; };
+constexpr S make() { return S{{"ab"}, 3}; }
+extern const View platforms[2];
+extern const S made;
+int read_early() { return platforms[1].n * 1000 + platforms[0].p[0] + made.a[0][1] * 10 + made.n + (made.a[1] == nullptr ? 1 : 0); }
+int early = read_early();
+constexpr View platforms[2]{u8"Win64"_SV, u8"Linux"_SV};
+constexpr S made = make();
+int run() { return early; }

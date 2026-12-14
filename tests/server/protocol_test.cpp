@@ -1,6 +1,7 @@
 // Unit tests for the wire protocol, the config parser and the argument reader. Any platform.
 #include "base/arena.h"
 #include "server/args.h"
+#include "server/cc_args.h"
 #include "server/config.h"
 #include "server/protocol.h"
 
@@ -225,6 +226,13 @@ static void test_config() {
 
     c = parse_config(raw("= value\n"));
     CHECK(c.error_line == 1);
+
+    c = parse_config(raw("frontend = 1\nclang = C:\\LLVM\\bin\\clang.exe\ncache_dir = D:\\c\nfrontend_log = D:\\f.log\n"
+                         "frontend_timeout_s = 30\nfrontend_debug_info = 1\n"));
+    CHECK(c.error_line == 0 && c.frontend == 1 && c.frontend_timeout_s == 30 && c.frontend_debug_info == 1);
+    CHECK(same(c.clang, "C:\\LLVM\\bin\\clang.exe") && same(c.cache_dir, "D:\\c") && same(c.frontend_log, "D:\\f.log"));
+    c = parse_config(raw("frontend = on\n"));
+    CHECK(c.error_line == 1 && c.frontend == 0);
 }
 
 // Arguments in the form the shim captures them on this platform.
@@ -294,6 +302,87 @@ static void test_args(Arena* arena) {
     CHECK(args_create_pch(arena, args_append(arena, make_args(arena, {"/c"}), "/Ycpch.h")));
 }
 
+static bool same_list(Slice<Str> got, std::initializer_list<const char*> want) {
+    if (got.count != want.size()) return false;
+    u64 i = 0;
+    for (const char* w : want)
+        if (!str_eq(got[i++], str_from_cstr(w))) return false;
+    return true;
+}
+
+// The frontend route's reading of clang-cl arguments (cc_args.h), checked against what
+// tools/pp/clang_args.py and tools/sema/corpus.py write_job make of the same arguments.
+static void test_cc_args(Arena* arena) {
+    // clang_args.split_command_line.
+    CHECK(same_list(cc_split(arena, str_lit("  /c  \"a b.cpp\"\t/DX=\"1 2\"\r\n/I\"inc\"")), {"/c", "a b.cpp", "/DX=1 2", "/Iinc"}));
+    CHECK(same_list(cc_split(arena, str_lit("a\\\\b \"c\\\"d\" e\\\\\\\\\"f g\" \"\"")), {"a\\\\b", "c\"d", "e\\\\f g", ""}));
+    CHECK(same_list(cc_split(arena, str_lit("")), {}));
+
+    // cc_join quotes so that cc_split gives the same arguments back.
+    const char* awkward[] = {"plain", "with space", "", "quote\"in", "trail\\", "trail space\\", "D:\\dir\\", "\\\\\"x"};
+    Str list[8] = {};
+    for (u32 i = 0; i < 8; ++i) list[i] = str_from_cstr(awkward[i]);
+    Slice<Str> back = cc_split(arena, cc_join(arena, {list, 8}));
+    CHECK(back.count == 8);
+    for (u32 i = 0; i < 8 && i < back.count; ++i) CHECK(str_eq(back[i], list[i]));
+
+    // A UBT compile: response file, then the outputs UBT adds outside it.
+    write_file("ucc_cc_test.rsp", "\xEF\xBB\xBF\"Private/a.cpp\"\r\n/I \"Public\"\r\n/I\"Classes\"\r\n/imsvc \"C:/VS/include\"\r\n"
+                                  "/FI\"SharedPCH.h\"\r\n/Yu\"SharedPCH.h\"\r\n/Fp\"SharedPCH.h.pch\"\r\n/DWITH_X=1\r\n/Zp8\r\n/MD\r\n"
+                                  "-Xclang -fno-pch-timestamp\r\n-Xclang -ffp-contract=off\r\n-resource-dir=C:/LLVM/lib/clang/20\r\n");
+    Slice<Str> expanded = {};
+    Str bad = {};
+    Str raw[] = {str_lit("@ucc_cc_test.rsp"), str_lit("/c"), str_lit("/Foout/a.cpp.obj"), str_lit("/clang:-MD"), str_lit("/clang:-MFout/a.cpp.d")};
+    CHECK(cc_expand(arena, {raw, 5}, &expanded, &bad));
+    CcCompile cc = cc_read(arena, expanded);
+    CHECK(cc.not_ours == nullptr);
+    CHECK(str_eq(cc.source, str_lit("Private/a.cpp")));
+    CHECK(str_eq(cc.object, str_lit("out/a.cpp.obj")));
+    CHECK(str_eq(cc.depfile, str_lit("out/a.cpp.d")));
+    CHECK(same_list(cc.include_dirs, {"Public", "Classes"}));
+#ifdef _WIN32
+    CHECK(same_list(cc.system_dirs, {"C:/LLVM/lib/clang/20\\include", "C:/VS/include"}));
+#else
+    CHECK(same_list(cc.system_dirs, {"C:/LLVM/lib/clang/20/include", "C:/VS/include"}));
+#endif
+    CHECK(same_list(cc.forced_includes, {"SharedPCH.h"}));
+    CHECK(same_list(cc.rest, {"/DWITH_X=1", "/Zp8", "/MD", "-Xclang", "-ffp-contract=off", "-resource-dir=C:/LLVM/lib/clang/20"}));
+    CHECK(cc.pack == 8);
+    CHECK(same_list(cc.default_libs, {"msvcrt", "oldnames"}));
+
+    Str missing[] = {str_lit("@ucc_cc_test_missing.rsp")};
+    CHECK(!cc_expand(arena, {missing, 1}, &expanded, &bad) && str_eq(bad, str_lit("ucc_cc_test_missing.rsp")));
+    remove("ucc_cc_test.rsp");
+
+    // What goes to clang-cl, and the defaults.
+    auto read = [&](std::initializer_list<const char*> args) {
+        Str* list_of = push_array<Str>(arena, args.size());
+        u64 n = 0;
+        for (const char* a : args) list_of[n++] = str_from_cstr(a);
+        return cc_read(arena, {list_of, n});
+    };
+    cc = read({"/c", "a.cpp", "/Foa.obj", "/Zp", "/Zl"});
+    CHECK(cc.not_ours == nullptr && cc.pack == 1 && cc.default_libs.count == 0);
+    cc = read({"/c", "a.cpp", "/Foa.obj"});
+    CHECK(cc.pack == 0 && same_list(cc.default_libs, {"libcmt", "oldnames"}));
+    CHECK(read({"/c", "pch.cpp", "/Ycpch.h", "/Fopch.obj"}).not_ours != nullptr);
+    CHECK(read({"/c", "a.c", "/Foa.obj"}).not_ours != nullptr);
+    CHECK(read({"/c", "a.cpp", "b.cpp", "/Foa.obj"}).not_ours != nullptr);
+    CHECK(read({"a.cpp", "/Foa.obj"}).not_ours != nullptr);
+    CHECK(read({"/c", "a.cpp", "/Foa.o"}).not_ours != nullptr);
+    CHECK(read({"/c", "a.cpp", "/Foa.obj", "/P"}).not_ours != nullptr);
+    CHECK(read({"/c", "a.cpp", "/Foa.obj", "/TC"}).not_ours != nullptr);
+    CHECK(read({"/c", "a.cpp", "/Foa.obj", "/FAs", "/Faa.asm"}).not_ours != nullptr);
+    CHECK(read({"/c", "a.cpp", "/Foa.obj", "/showIncludes"}).not_ours != nullptr);
+    CHECK(read({"/c", "A.CPP", "/FoA.OBJ", "/TP"}).not_ours == nullptr);
+
+    // os_args_from_list and os_args_prepend give the shim's own argument form back.
+    Str two[] = {str_lit("/c"), str_lit("a b.cpp")};
+    Bytes native = os_args_from_list(arena, {two, 2});
+    CHECK(same_list(cc_args_from_native(arena, native), {"/c", "a b.cpp"}));
+    CHECK(same_list(cc_args_from_native(arena, os_args_prepend(arena, native, "--first")), {"--first", "/c", "a b.cpp"}));
+}
+
 int main() {
     Arena arena = {};
     ArenaDesc desc = {16ull << 20, 64 * 1024, "protocol test"};
@@ -305,6 +394,7 @@ int main() {
     test_response(&arena);
     test_config();
     test_args(&arena);
+    test_cc_args(&arena);
     if (g_failures) {
         printf("%d check(s) failed\n", g_failures);
         return 1;

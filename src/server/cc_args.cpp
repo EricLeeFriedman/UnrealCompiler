@@ -1,0 +1,320 @@
+#include "server/cc_args.h"
+
+#include "base/array.h"
+
+#include <cstring>
+
+namespace uc::ucc {
+
+static bool is_space(char c) { return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\v' || c == '\f'; }
+
+static bool starts_with(Str s, const char* prefix) {
+    u64 n = strlen(prefix);
+    return s.len >= n && memcmp(s.data, prefix, n) == 0;
+}
+
+static bool is(Str s, const char* text) { return str_eq(s, str_from_cstr(text)); }
+
+static Str after(Str s, u64 n) { return {s.data + n, s.len - n}; }
+
+static char lower(char c) { return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c; }
+
+static bool ends_with_nocase(Str s, const char* suffix) {
+    u64 n = strlen(suffix);
+    if (s.len < n) return false;
+    for (u64 i = 0; i < n; ++i)
+        if (lower(s.data[s.len - n + i]) != lower(suffix[i])) return false;
+    return true;
+}
+
+static bool starts_with_nocase(Str s, const char* prefix) {
+    u64 n = strlen(prefix);
+    if (s.len < n) return false;
+    for (u64 i = 0; i < n; ++i)
+        if (lower(s.data[i]) != lower(prefix[i])) return false;
+    return true;
+}
+
+static Slice<Str> to_slice(const Array<Str>& a) { return {a.data, a.count}; }
+
+Slice<Str> cc_split(Arena* arena, Str text) {
+    // Each argument is written once into `out`, with a NUL after it; none is longer than its text.
+    char* out = push_array<char>(arena, 2 * text.len + 2);
+    u64 used = 0;
+    u64 start = 0;
+    Array<Str> args = {};
+    args.init(arena);
+    bool quoted = false;
+    bool started = false;
+    for (u64 i = 0; i < text.len;) {
+        char c = text.data[i];
+        if (c == '\\') {
+            u64 j = i;
+            while (j < text.len && text.data[j] == '\\') ++j;
+            u64 count = j - i;
+            if (j < text.len && text.data[j] == '"') {
+                for (u64 k = 0; k < count / 2; ++k) out[used++] = '\\';
+                if (count % 2) {
+                    out[used++] = '"';
+                    ++j;
+                }
+            } else {
+                for (u64 k = 0; k < count; ++k) out[used++] = '\\';
+            }
+            i = j;
+            started = true;
+            continue;
+        }
+        if (c == '"') {
+            quoted = !quoted;
+            started = true;
+        } else if (is_space(c) && !quoted) {
+            if (started) {
+                args.push({out + start, used - start});
+                out[used++] = 0;
+                start = used;
+            }
+            started = false;
+        } else {
+            out[used++] = c;
+            started = true;
+        }
+        ++i;
+    }
+    if (started) {
+        args.push({out + start, used - start});
+        out[used++] = 0;
+    }
+    return to_slice(args);
+}
+
+Str cc_join(Arena* arena, Slice<Str> args) {
+    u64 size = 1;
+    for (Str a : args) size += 2 * a.len + 3;  // every character doubled at worst, quotes and a space
+    char* out = push_array<char>(arena, size);
+    u64 n = 0;
+    for (Str a : args) {
+        if (n) out[n++] = ' ';
+        bool plain = a.len > 0;
+        for (u64 i = 0; i < a.len && plain; ++i)
+            if (is_space(a.data[i]) || a.data[i] == '"') plain = false;
+        if (plain) {
+            memcpy(out + n, a.data, a.len);
+            n += a.len;
+            continue;
+        }
+        out[n++] = '"';
+        for (u64 i = 0;; ++i) {
+            u64 slashes = 0;
+            while (i < a.len && a.data[i] == '\\') {
+                ++slashes;
+                ++i;
+            }
+            if (i == a.len) {
+                for (u64 k = 0; k < 2 * slashes; ++k) out[n++] = '\\';  // the closing quote must not be escaped
+                break;
+            }
+            u64 count = a.data[i] == '"' ? 2 * slashes + 1 : slashes;
+            for (u64 k = 0; k < count; ++k) out[n++] = '\\';
+            out[n++] = a.data[i];
+        }
+        out[n++] = '"';
+    }
+    out[n] = 0;
+    return {out, n};
+}
+
+Slice<Str> cc_args_from_native(Arena* arena, Bytes args) {
+#ifdef _WIN32
+    u32 chars = args.size ? static_cast<u32>(args.size / sizeof(wchar_t)) - 1 : 0;  // less the terminator
+    const char* utf8 = os_to_utf8(arena, {reinterpret_cast<const wchar_t*>(args.data), chars});
+    return cc_split(arena, str_from_cstr(utf8));
+#else
+    Array<Str> out = {};
+    out.init(arena);
+    const char* at = reinterpret_cast<const char*>(args.data);
+    const char* end = at + args.size;
+    while (at < end) {
+        u64 len = strlen(at);
+        out.push({at, len});
+        at += len + 1;
+    }
+    return to_slice(out);
+#endif
+}
+
+static bool expand_into(Arena* arena, Slice<Str> args, Array<Str>* out, Str* unreadable, u32 depth) {
+    for (Str arg : args) {
+        if (arg.len < 2 || arg.data[0] != '@') {
+            out->push(arg);
+            continue;
+        }
+        Str path = after(arg, 1);
+        Bytes bytes = {};
+        if (depth > 16 || !os_read_file(arena, os_from_utf8(arena, {reinterpret_cast<const u8*>(path.data), path.len}), &bytes)) {
+            *unreadable = path;
+            return false;
+        }
+        Str text = {reinterpret_cast<const char*>(bytes.data), bytes.size};
+        if (text.len >= 3 && memcmp(text.data, "\xEF\xBB\xBF", 3) == 0) text = after(text, 3);
+        if (!expand_into(arena, cc_split(arena, text), out, unreadable, depth + 1)) return false;
+    }
+    return true;
+}
+
+bool cc_expand(Arena* arena, Slice<Str> args, Slice<Str>* out, Str* unreadable) {
+    Array<Str> list = {};
+    list.init(arena, static_cast<u32>(args.count) + 64);
+    bool ok = expand_into(arena, args, &list, unreadable, 0);
+    *out = to_slice(list);
+    return ok;
+}
+
+// clang_args.preprocess_only: what belongs to code generation, outputs and precompiled headers.
+static bool dropped(Slice<Str> args, u64* i) {
+    Str a = args[*i];
+    if (is(a, "/c") || is(a, "-c") || is(a, "/Brepro") || is(a, "/nologo")) return true;
+    static const char* const kPrefixes[] = {"/Fo", "-Fo", "/Fp", "-Fp", "/Yu", "-Yu", "/Yc", "-Yc", "/Fd", "-Fd", "/clang:-MF", "/clang:-MT"};
+    for (const char* p : kPrefixes)
+        if (starts_with(a, p)) return true;
+    if (is(a, "/clang:-MD") || is(a, "/clang:-MMD")) return true;
+    if (is(a, "-Xclang") && *i + 1 < args.count) {
+        Str next = args[*i + 1];
+        if (is(next, "-fno-pch-timestamp") || is(next, "-fvalidate-ast-input-files-content") || is(next, "-gcodeview-ghash")) {
+            ++*i;
+            return true;
+        }
+    }
+    return starts_with_nocase(a, "/sourcedependencies");
+}
+
+static Str trim(Str s) {
+    while (s.len && is_space(s.data[0])) s = after(s, 1);
+    while (s.len && is_space(s.data[s.len - 1])) --s.len;
+    return s;
+}
+
+static Str join(Arena* arena, Str a, const char* b) {
+    u64 n = strlen(b);
+    char* out = push_array<char>(arena, a.len + n + 1);
+    memcpy(out, a.data, a.len);
+    memcpy(out + a.len, b, n + 1);
+    return {out, a.len + n};
+}
+
+CcCompile cc_read(Arena* arena, Slice<Str> args) {
+    CcCompile cc = {};
+    bool compile_only = false;
+    bool creates_pch = false;
+    const char* other = nullptr;  // something besides compiling to an object
+    for (Str a : args) {
+        if (is(a, "/c") || is(a, "-c")) compile_only = true;
+        else if (starts_with(a, "/Fo") || starts_with(a, "-Fo")) cc.object = after(a, 3);
+        else if (starts_with(a, "/Yc") || starts_with(a, "-Yc")) creates_pch = true;
+        else if (starts_with(a, "/clang:-MF")) cc.depfile = after(a, strlen("/clang:-MF"));
+        else if (is(a, "/E") || is(a, "-E") || is(a, "/EP") || is(a, "-EP") || is(a, "/P") || is(a, "-P") || is(a, "/Zs") ||
+                 is(a, "-fsyntax-only"))
+            other = "preprocesses or checks only";
+        else if (starts_with(a, "/FA") || starts_with(a, "-FA") || starts_with(a, "/Fa") || starts_with(a, "-Fa") || starts_with(a, "/Fi") ||
+                 starts_with(a, "-Fi") || starts_with_nocase(a, "/showIncludes") || starts_with_nocase(a, "-showIncludes"))
+            other = "writes a listing";
+        else if (a.len >= 3 && (a.data[0] == '/' || a.data[0] == '-') && a.data[1] == 'T' && (a.data[2] == 'c' || a.data[2] == 'C' || a.data[2] == 'p'))
+            other = "names its language or source with /T";
+        else if (starts_with(a, "/analyze") || starts_with(a, "-analyze") || starts_with(a, "--analyze"))
+            other = "analyses";
+    }
+
+    // compare_with_clang.split_job on the arguments preprocess_only keeps.
+    Array<Str> includes = {}, systems = {}, forced = {}, rest = {}, flat = {};
+    includes.init(arena);
+    systems.init(arena);
+    forced.init(arena);
+    rest.init(arena);
+    flat.init(arena, static_cast<u32>(args.count));
+    for (u64 i = 0; i < args.count; ++i)
+        if (!dropped(args, &i)) flat.push(args[i]);
+    u32 sources = 0;
+    struct Prefix {
+        const char* text;
+        Array<Str>* target;
+    };
+    const Prefix prefixes[] = {{"/imsvc", &systems}, {"-imsvc", &systems}, {"/external:I", &systems}, {"-isystem", &systems},
+                               {"/FI", &forced},     {"-FI", &forced},     {"/I", &includes},          {"-I", &includes}};
+    for (u32 i = 0; i < flat.count; ++i) {
+        Str a = flat[i];
+        bool taken = false;
+        for (const Prefix& p : prefixes) {
+            if (!starts_with(a, p.text)) continue;
+            Str value = after(a, strlen(p.text));
+            if (value.len == 0 && i + 1 < flat.count) value = flat[++i];
+            p.target->push(trim(value));
+            taken = true;
+            break;
+        }
+        if (taken) continue;
+        if ((is(a, "-Xclang") || is(a, "-vctoolsdir") || is(a, "-resource-dir")) && i + 1 < flat.count) {
+            rest.push(a);
+            rest.push(flat[++i]);
+        } else if (a.len && a.data[0] != '/' && a.data[0] != '-' && cc.source.len == 0) {
+            cc.source = a;
+            ++sources;
+        } else {
+            if (a.len && a.data[0] != '/' && a.data[0] != '-') ++sources;
+            rest.push(a);
+        }
+    }
+    // clang searches its own headers (stddef.h, the intrinsics) before the system directories.
+    for (Str a : rest) {
+        if (!starts_with(a, "-resource-dir=")) continue;
+#ifdef _WIN32
+        Str dir = join(arena, after(a, strlen("-resource-dir=")), "\\include");
+#else
+        Str dir = join(arena, after(a, strlen("-resource-dir=")), "/include");
+#endif
+        systems.push(dir);
+        for (u32 k = systems.count - 1; k > 0; --k) systems[k] = systems[k - 1];
+        systems[0] = dir;
+    }
+    // write_job's /Zp, and runtime_libraries.
+    const char* runtime = "libcmt";
+    bool no_default_libs = false;
+    for (Str a : flat) {
+        if (starts_with(a, "/Zp") || starts_with(a, "-Zp")) {
+            Str digits = after(a, 3);
+            u32 n = 0;
+            bool number = digits.len > 0;
+            for (u64 k = 0; k < digits.len; ++k) {
+                if (digits.data[k] < '0' || digits.data[k] > '9') number = false;
+                else n = n * 10 + static_cast<u32>(digits.data[k] - '0');
+            }
+            cc.pack = number ? n : 1;
+        }
+        if (a.len < 2 || (a.data[0] != '/' && a.data[0] != '-')) continue;
+        Str flag = after(a, 1);
+        if (is(flag, "Zl")) no_default_libs = true;
+        else if (is(flag, "MD")) runtime = "msvcrt";
+        else if (is(flag, "MDd")) runtime = "msvcrtd";
+        else if (is(flag, "MT")) runtime = "libcmt";
+        else if (is(flag, "MTd")) runtime = "libcmtd";
+    }
+    if (!no_default_libs) {
+        Str* libs = push_array<Str>(arena, 2);
+        libs[0] = str_from_cstr(runtime);
+        libs[1] = str_lit("oldnames");
+        cc.default_libs = {libs, 2};
+    }
+    cc.include_dirs = to_slice(includes);
+    cc.system_dirs = to_slice(systems);
+    cc.forced_includes = to_slice(forced);
+    cc.rest = to_slice(rest);
+
+    if (sources != 1) cc.not_ours = "does not name one source file";
+    else if (!ends_with_nocase(cc.source, ".cpp")) cc.not_ours = "is not a .cpp file";
+    else if (creates_pch) cc.not_ours = "creates a precompiled header";
+    else if (!compile_only) cc.not_ours = "does not stop at an object (/c)";
+    else if (!ends_with_nocase(cc.object, ".obj")) cc.not_ours = "writes no /Fo<file>.obj";
+    else if (other) cc.not_ours = other;
+    return cc;
+}
+
+}  // namespace uc::ucc

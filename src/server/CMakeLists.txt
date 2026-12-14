@@ -6,6 +6,7 @@ set(UCC_CLANG_VERSION "20.1.8" CACHE STRING "clang-cl version the driver shim st
 
 add_library(uc_server_core STATIC
   args.cpp
+  cc_args.cpp
   client.cpp
   config.cpp
   os_posix.cpp
@@ -20,8 +21,16 @@ endif()
 add_executable(ucc-server server_main.cpp)
 target_link_libraries(ucc-server PRIVATE uc_server_core uc_heap_guard)
 
+# The frontend route (cc_compile.h): our frontend, run inside the shim's second process.
+add_library(uc_cc STATIC cc_compile.cpp)
+target_link_libraries(uc_cc PUBLIC uc_server_core uc_sema uc_ir)
+
 add_executable(ucc-shim shim_main.cpp)
-target_link_libraries(ucc-shim PRIVATE uc_server_core uc_heap_guard)
+target_link_libraries(ucc-shim PRIVATE uc_cc uc_heap_guard)
+# (With a stack as large as sema_dump's: generating a deeply nested expression recurses.)
+if(MSVC)
+  target_link_options(ucc-shim PRIVATE /STACK:33554432)
+endif()
 
 if(WIN32)
   enable_language(RC)
@@ -52,10 +61,11 @@ if(Python3_FOUND)
   set_tests_properties(ucc_end_to_end PROPERTIES TIMEOUT 120)
 endif()
 
-# The identical-output and overhead checker, run here against the fake compiler.
+# The identical-output and overhead checker, run here against the fake compiler, and the frontend
+# route's check against full_build.py (frontend_check.py: needs a real clang-cl and clang, else skipped).
 if(Python3_FOUND)
   add_test(NAME ucc_passthrough_check
     COMMAND ${Python3_EXECUTABLE} -m unittest discover -s ${CMAKE_SOURCE_DIR}/tools/ubt -v)
   set_tests_properties(ucc_passthrough_check PROPERTIES TIMEOUT 120 ENVIRONMENT
-    "UCC_TEST_SERVER=$<TARGET_FILE:ucc-server>;UCC_TEST_SHIM=$<TARGET_FILE:ucc-shim>;UCC_TEST_COMPILER=$<TARGET_FILE:ucc_fake_compiler>")
+    "UCC_TEST_SERVER=$<TARGET_FILE:ucc-server>;UCC_TEST_SHIM=$<TARGET_FILE:ucc-shim>;UCC_TEST_COMPILER=$<TARGET_FILE:ucc_fake_compiler>;UCC_TEST_SEMA_DUMP=$<TARGET_FILE:sema_dump>")
 endif()

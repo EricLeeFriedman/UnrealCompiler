@@ -59,6 +59,15 @@ Config parse_config(Bytes text) {
             if (!parse_u32(value, &cfg.start_timeout_ms) && !cfg.error_line) cfg.error_line = line_no;
         } else if (key_is(key, "pch_debug_info")) {
             if (!parse_u32(value, &cfg.pch_debug_info) && !cfg.error_line) cfg.error_line = line_no;
+        } else if (key_is(key, "frontend")) {
+            if (!parse_u32(value, &cfg.frontend) && !cfg.error_line) cfg.error_line = line_no;
+        } else if (key_is(key, "clang")) cfg.clang = value;
+        else if (key_is(key, "cache_dir")) cfg.cache_dir = value;
+        else if (key_is(key, "frontend_log")) cfg.frontend_log = value;
+        else if (key_is(key, "frontend_timeout_s")) {
+            if (!parse_u32(value, &cfg.frontend_timeout_s) && !cfg.error_line) cfg.error_line = line_no;
+        } else if (key_is(key, "frontend_debug_info")) {
+            if (!parse_u32(value, &cfg.frontend_debug_info) && !cfg.error_line) cfg.error_line = line_no;
         }
     }
     return cfg;

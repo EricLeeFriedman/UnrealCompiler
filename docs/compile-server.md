@@ -5,6 +5,10 @@ server that stays up between builds. At this milestone the server passes every c
 to the real clang-cl, so the outputs are the ones clang-cl would have produced. What this proves
 is the plumbing, and what it measures is the cost of going through the server.
 
+With `frontend = 1` in `ucc.cfg` (`install-toolchain.ps1 -Frontend`) the shim compiles C++ files
+with our frontend itself and only the rest reaches the server: see
+[ubt-executor.md](ubt-executor.md#our-frontend-in-a-stock-ubt-build).
+
 There is one deliberate exception, on by default: compiles that create a precompiled header get
 one extra flag, which moves type debug info out of every translation unit and into the PCH's
 object file. See [PCH debug info](#pch-debug-info).

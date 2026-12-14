@@ -88,6 +88,10 @@ python tools/bench/full_build.py check --engine <engine> --project <BlankCpp.upr
 - **check.** The editor starts with no window and quits, then runs the automation tests named
   by `--tests` (by default `System.Core`).
 
+The same compiles also run inside a stock UBT build, with only clang-cl swapped for our shim
+(`install-toolchain.ps1 -Frontend`; [ubt-executor.md](ubt-executor.md#our-frontend-in-a-stock-ubt-build)).
+`tools/ubt/frontend_check.py` checks that its objects are the ones `plan` makes.
+
 ## Rounds after a frontend change (`build --incremental`)
 
 A frontend fix changes some modules, not all, and a link whose inputs did not change makes the

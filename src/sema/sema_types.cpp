@@ -516,7 +516,12 @@ void sema_begin(Sema* s, Parser* p, const SemaOptions& options) {
     std::memset(static_cast<void*>(infos), 0, u64{p->decls.count} * sizeof(DeclInfo));
     s->tag_keys.init(&s->arena, p->decls.count);
     std::memset(static_cast<void*>(s->tag_keys.push_n(p->decls.count)), 0, u64{p->decls.count} * sizeof(u32));
+    s->tag_defs.init(&s->arena, p->decls.count);
+    std::memset(static_cast<void*>(s->tag_defs.push_n(p->decls.count)), 0, u64{p->decls.count} * sizeof(u32));
     s->info_index.init(&s->arena, 1 << 12);
+    s->member_fns_listed.init(&s->arena, 1 << 8);
+    s->member_fns.init(&s->arena, 1 << 10);
+    s->member_fn_list.init(&s->arena, 1 << 10);
     s->layouts.init(&s->layout_arena, 1 << 10);
     s->field_decls.init(&s->arena, 1 << 12);
     s->field_offsets.init(&s->arena, 1 << 12);

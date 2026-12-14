@@ -388,6 +388,13 @@ struct Value {
 };
 UC_ASSERT_PLAIN_DATA(Value);
 
+// A member function of a class among those of the same name (Sema::member_fns).
+struct MemberFn {
+    u32 decl;
+    u32 next;  // the next one declared with that name in the class, + 1
+};
+UC_ASSERT_PLAIN_DATA(MemberFn);
+
 // A block of Sema::const_cells among those whose contents hash alike (Sema::const_blocks).
 struct ConstBlock {
     u32 at;    // its head
@@ -455,6 +462,10 @@ struct Sema {
     Array<DeclInfo> info;         // by declaration, then one for each (declaration, instance) asked about
     HashMap<u64, u32> info_index; // instance << 32 | declaration to its DeclInfo
     Array<u32> tag_keys;          // by declaration: its tag_key + 1, once asked for
+    Array<u32> tag_defs;          // by declaration: its tag_definition + 1, once asked for
+    HashMap<u32, u32> member_fns_listed;  // a class definition whose functions are in member_fns: 1
+    HashMap<u64, u32> member_fns;  // class << 32 | name to the first of its functions of that name in
+    Array<MemberFn> member_fn_list;  //   member_fn_list, + 1, in the order declared (sema_layout.cpp)
     Array<RecordLayout> layouts;
     Array<u32> field_decls;       // by layout, the fields in order (an anonymous member's Class too)
     Array<u64> field_offsets;     // in bits

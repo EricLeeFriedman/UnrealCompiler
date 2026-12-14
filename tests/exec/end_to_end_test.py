@@ -379,13 +379,24 @@ class EndToEnd(unittest.TestCase):
     def stand_in(self, path: Path) -> Path:
         """A program at `path` that is this Python under another name."""
         path.parent.mkdir(parents=True, exist_ok=True)
-        if sys.platform == "win32":
-            path = path.with_suffix(".exe")
-        try:
+        if sys.platform != "win32":
             os.symlink(sys.executable, path)
-        except OSError as e:
-            self.skipTest(f"cannot link {path} to Python: {e}")
+            return path
+        # Windows loads a program's DLLs from the folder it is in, not from a link's target, and a
+        # python.exe that cannot find its DLL stops at a system error box. So: a copy, with the
+        # DLLs beside it, and PYTHONHOME (set by frontend_env) for its standard library.
+        path = path.with_suffix(".exe")
+        shutil.copy2(sys.executable, path)
+        for dll in Path(sys.executable).parent.glob("*.dll"):
+            shutil.copy2(dll, path.parent / dll.name)
         return path
+
+    @staticmethod
+    def frontend_env() -> dict:
+        env = {k: v for k, v in os.environ.items() if not k.startswith("UCC_")}
+        if sys.platform == "win32":
+            env["PYTHONHOME"] = sys.base_prefix
+        return env
 
     def test_frontend_route(self):
         clang_cl = self.stand_in(self.root / "llvm" / "clang-cl")
@@ -398,7 +409,7 @@ class EndToEnd(unittest.TestCase):
         for i in (first, second, link):
             b.actions[i]["CommandPath"] = str(clang_cl)
         b.actions[link]["Type"] = "Link"
-        env = {k: v for k, v in os.environ.items() if not k.startswith("UCC_")}
+        env = self.frontend_env()
         result = ucc_build("run", b.write(), "--frontend", shim, env=env)
         out = result.stdout.replace("\r\n", "\n")
         self.assertEqual(result.returncode, 0, out + result.stderr)

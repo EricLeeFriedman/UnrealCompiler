@@ -11,6 +11,14 @@ compile through to clang-cl for now ([docs/compile-server.md](docs/compile-serve
 frontend has its first three stages: the lexer, the preprocessor and the parser
 ([docs/frontend.md](docs/frontend.md)).
 
+## Use it in a project
+
+To build an Unreal project with our compiler, download the package from the
+[latest release](https://github.com/EricLeeFriedman/UnrealCompiler/releases/latest) and follow
+[docs/use-compiler-ucc.md](docs/use-compiler-ucc.md). To have an agent do it, point the agent at
+[docs/agent-install-ucc.md](docs/agent-install-ucc.md), which has the same steps with a check
+after each and a rollback.
+
 ## Layout
 
 | Path | What lives there |

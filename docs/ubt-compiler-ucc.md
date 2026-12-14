@@ -65,6 +65,12 @@ does not get them either.
 
 ## Verify
 
+CI's "UBT with Compiler=Ucc" job applies the change to the pinned engine's UBT
+(`tools/engine/engine.lock.json`) and compiles it, on every change to `tools/engine/`. It needs the
+repository secret `UE_FORK_TOKEN`, a token that can read the engine fork; without it the job warns
+and passes. When moving to a new engine version, update the lock file first and let that job
+show what no longer applies or compiles. On a machine:
+
 After applying and rebuilding UBT:
 
 1. `install_ucc.py --check` prints `applied`.

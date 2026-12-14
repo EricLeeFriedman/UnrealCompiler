@@ -7541,7 +7541,13 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
             if (e->why != nullptr) return Val{};
         } else if (!is_static) {
             bool unknown = false;
-            is_virtual = !direct && (function_facts(s, declared, class_instance(s, callee_inst), &unknown) & kFactVirtual) != 0;
+            // (A function declared final is called directly, as MSVC and clang do: no class
+            // overrides it, so the call reads no table, and one through a null pointer reads
+            // none either, "GEditor->GetEditorSubsystem<ULayersSubsystem>()->
+            // RemoveViewFromActorViewVisibility(this)" once the subsystem is gone at exit.)
+            const DeclSyntax* declared_syntax = syntax_or_null(s, declared);
+            bool final = declared_syntax != nullptr && (declared_syntax->extra & kSyntaxFinal) != 0;
+            is_virtual = !direct && !final && (function_facts(s, declared, class_instance(s, callee_inst), &unknown) & kFactVirtual) != 0;
             if (unknown) return fail(e, "a call of a function that may be virtual");
             u64 table_at = 0;
             if (is_virtual && !sema_vtable_place(s, declared, class_instance(s, callee_inst), &table_at, &slot)) {

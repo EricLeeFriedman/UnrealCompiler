@@ -17,8 +17,8 @@ the compiler, not the scheduler: under `Compiler=Ucc` the compiler UBT runs is o
 `ucc.exe` ([packaging.md](packaging.md)), and in the drop-in toolchain installed with
 `-Frontend` it is our shim as `clang-cl.exe`. Either way it compiles each C++ file with our frontend and LLVM
 ([below](#our-frontend-in-a-stock-ubt-build)). That works under UBT's own executors as well as
-under `ucc-build`. What exists here is the scheduler itself, the analysis, and the place where a frontend
-that takes whole groups at once will plug in.
+under `ucc-build`. What lives here is the scheduler itself, its analysis of the build, and a
+route for handing our frontend whole groups of files at once, which is not used yet.
 
 ## Inside UBT
 
@@ -136,9 +136,9 @@ of action, each PCH, the costliest groups and the slowest actions.
 
 One worker thread per job slot takes the highest-priority ready action and runs it. Each action
 has a `Route`. `Spawn` starts the command UBT wrote. `Server` sends it to the compile server
-([below](#through-the-compile-server)). `Frontend` is the hook for our compiler: once it can
-write object files, the analysis marks the compiles it accepts and `ucc-build` hands those
-over, a group at a time, instead of starting a process for each.
+([below](#through-the-compile-server)). `Frontend` is reserved for handing our
+frontend a group of compiles in one process instead of starting a process for each. It is not
+used yet: today each compile reaches our frontend through `ucc.exe`, as UBT wrote it.
 
 A spawned action's output is captured and printed with its progress line, so lines from two
 actions never mix. On failure, its outputs are deleted when UBT asked for that, and everything

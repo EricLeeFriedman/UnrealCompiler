@@ -2760,10 +2760,11 @@ interfaces) takes "this" where the first is; the later table holds an adjustor t
 as the function with its access letter replaced by the adjustor's and the adjustment
 ("?_get@T@@W7EBA..."), which moves "this" back and calls the function.
 
-**Not yet.** Classes with virtual bases,
-the rest of the compiler's own functions, `dllexport` and `dllimport` on functions and classes,
-closures passed to templates, functions defined to take any number of arguments, exceptions,
-and initializers that are not constants.
+The sections below cover the rest, up to what whole editor builds need: classes with virtual
+bases, `dllexport` and `dllimport`, closures and dynamic initializers among them.
+What is still left out is named in the module, function by function (`; not generated: ...`),
+and such a file goes to clang-cl. The UE compile suite ([developing-on-linux.md](developing-on-linux.md))
+counts those files and groups them by cause.
 
 ### How it is checked
 

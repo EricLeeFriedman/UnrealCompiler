@@ -1,0 +1,22 @@
+namespace std {
+template <class E> class initializer_list {
+  const E* b; unsigned long long n;
+public:
+  constexpr initializer_list() noexcept : b(nullptr), n(0) {}
+  constexpr initializer_list(const E* f, unsigned long long c) noexcept : b(f), n(c) {}
+  constexpr unsigned long long size() const noexcept { return n; }
+  constexpr const E* begin() const noexcept { return b; }
+};
+}
+int live = 0;
+int ended = 0;
+struct Str { int* p; Str() : p(&live) { ++live; } Str(const Str& o) : p(o.p) { ++live; } ~Str() { --live; ++ended; } };
+struct Arg { int type; long long i; Str s; Arg(int x) : type(0), i(x) {} Arg(Str x) : type(1), i(0), s(x) {} };
+int Format(const char* f, std::initializer_list<Arg> l) { return static_cast<int>(l.size()) * 10 + l.begin()->type; }
+int pick(bool b, const Str& x, int n) { return b ? Format("a", {n}) : Format("b", {x, n}); }
+int run() {
+  Str x;
+  int a = pick(true, x, 3);
+  int b = pick(false, x, 4);
+  return a * 100000 + b * 1000 + live * 100 + ended;
+}

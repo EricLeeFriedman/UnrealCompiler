@@ -2,8 +2,9 @@
 
 How a project or an engine uses our compiler without this repository: a folder named
 `UnrealCompiler` in a ThirdParty folder, a compiler setting, `Compiler=Ucc`, and a small change
-to Unreal Build Tool that knows both. The package's own
-[README](../tools/package/README-package.md) is the short version for users;
+to Unreal Build Tool that knows both. To switch a project over, see
+[use-compiler-ucc.md](use-compiler-ucc.md), or [agent-install-ucc.md](agent-install-ucc.md) for an
+agent. The package's own [README](../tools/package/README-package.md) is the short version;
 [ubt-compiler-ucc.md](ubt-compiler-ucc.md) is the UBT change, line by line, for carrying it to a
 new engine version.
 
@@ -142,6 +143,10 @@ refuses to make a package without it (`--llvm-license` when the LLVM install has
 build machine's own, as UBT finds them for any Clang build.
 
 ## Making a package
+
+CI makes the package on every change to `main` that touches it, and publishes it as a GitHub
+Release (`UnrealCompiler-Win64.zip`, with LLVM 20.1.8 from LLVM's own release). Pull requests
+keep it as a build artifact. To make one by hand:
 
 ```powershell
 cmake --preset default

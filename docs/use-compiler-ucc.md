@@ -1,0 +1,114 @@
+# Use Compiler=Ucc in your project
+
+How to switch an Unreal Engine 5.8 project on Windows to our compiler, and back. It takes three
+steps: download the package, apply a small change to the engine's Unreal Build Tool (UBT), and set
+`Compiler=Ucc`. An agent can follow [agent-install-ucc.md](agent-install-ucc.md) for the same
+steps, with a check after each one. The details are in [packaging.md](packaging.md).
+
+You need:
+
+- Unreal Engine 5.8 built from source, with Windows x64 as the host. The UBT change was made
+  against 5.8.4.
+- The Windows SDK and MSVC's libraries, which every Windows build of the engine uses already.
+  The package brings its own compiler and linker (LLVM 20.1.8). It does not use a Visual Studio
+  or LLVM compiler installed on the machine.
+
+## 1. Download the package
+
+Get `UnrealCompiler-Win64.zip` from this repository's
+[latest release](https://github.com/EricLeeFriedman/UnrealCompiler/releases/latest). The repository
+is private, so sign in to GitHub first, or use the GitHub CLI:
+
+```powershell
+gh release download --repo EricLeeFriedman/UnrealCompiler --pattern UnrealCompiler-Win64.zip
+```
+
+Unzip it so that the `UnrealCompiler` folder sits in one of these places (the first that exists
+wins):
+
+| Where | When |
+|---|---|
+| `<project>\ThirdParty\UnrealCompiler` | one project |
+| `<project>\Source\ThirdParty\UnrealCompiler` | one project, with its other source |
+| `<root>\ThirdParty\UnrealCompiler` | every project of an engine; `<root>` is the folder that holds `Engine\` |
+| `<root>\Engine\Source\ThirdParty\UnrealCompiler` | the same, inside the engine |
+| anywhere, named by the environment variable `UCC_ROOT` | testing a package |
+
+`<project>` is the folder that holds the `.uproject` file. With the engine and the project side by
+side in one folder, such as `D:\Dev\MyGame\Engine` and `D:\Dev\MyGame\MyGame`, use
+`D:\Dev\MyGame\ThirdParty\UnrealCompiler`.
+
+To build the package yourself instead, see [packaging.md](packaging.md#making-a-package).
+
+## 2. Apply the engine change, once per engine
+
+```powershell
+powershell -ExecutionPolicy Bypass -File <package>\Engine\install-ucc.ps1
+```
+
+It finds the engine in the folders above the package. If the package is not under the engine's
+folder, pass `-Engine <the folder that holds Engine\>`. It runs the installer with the engine's
+own Python and then rebuilds UBT.
+
+The installer adds `Compiler=Ucc` and the `ucc-build` executor. It makes eight marked edits in four
+UBT files and adds two files:
+
+- `Engine\Source\Programs\UnrealBuildTool\Platform\Windows\UEBuildWindows.cs`
+- `Engine\Source\Programs\UnrealBuildTool\Platform\Windows\MicrosoftPlatformSDK.cs`
+- `Engine\Source\Programs\UnrealBuildTool\Platform\Windows\VCEnvironment.cs`
+- `Engine\Source\Programs\UnrealBuildTool\Executors\ExecutorFactory.cs`
+- new: `Engine\Restricted\UnrealCompiler\Source\Programs\UnrealBuildTool\UccPackage.cs` and
+  `UccBuildExecutor.cs`
+
+If the engine is in Perforce, check those four files out first (`p4 edit`). The installer clears
+the read-only flag on them anyway, so that the build works before you submit. Running it again
+changes nothing. `-Check` reports whether every edit is in place.
+
+After an engine upgrade, run it again. If an edit no longer finds its place in the new UBT, the
+installer stops, changes nothing and names the edit. [ubt-compiler-ucc.md](ubt-compiler-ucc.md)
+explains how to fix it.
+
+## 3. Choose the compiler
+
+In the project's `Config\DefaultEngine.ini`:
+
+```ini
+[/Script/WindowsTargetPlatform.WindowsTargetSettings]
+Compiler=Ucc
+```
+
+Alternatively, set `<WindowsPlatform><Compiler>Ucc</Compiler></WindowsPlatform>` in
+`BuildConfiguration.xml`, which applies to every project on the machine, or pass `-Compiler=Ucc`
+on one build's command line.
+
+## Check that it works
+
+Build as usual, from the IDE or with `Build.bat`. UBT's log says:
+
+```
+Compiler=Ucc: using D:\Dev\MyGame\ThirdParty\UnrealCompiler (version 2026-12-14-abc1234)
+```
+
+`%LOCALAPPDATA%\UnrealCompiler\frontend.log` has one line per C++ file:
+
+- `ours` means our frontend compiled the file.
+- Any other line means the package's own LLVM compiled it, and the line says why. A file our
+  frontend can't handle yet still compiles, so the build completes either way.
+
+If the package is missing or incomplete, UBT warns `Compiler=Ucc: ...` with the reason, then
+stops because it found no Ucc toolchain.
+
+## Switch back
+
+- For one build, pass `-Compiler=VisualStudio2022` (or your usual compiler).
+- For good, take `Compiler=Ucc` out of the config. You can leave the engine change in: builds
+  without `Compiler=Ucc` don't use it. To take the change out too, run
+  `install-ucc.ps1 -Uninstall`, which also rebuilds UBT.
+- The executor only schedules UBT's actions, with whatever compiler the build uses. To use UBT's
+  own executor for one build, set `UCC_BUILD_DISABLE=1`.
+
+## Updating
+
+Download the new release and replace the `UnrealCompiler` folder. If the new release's
+`ucc-package.txt` has a different `format` from the old one, run `install-ucc.ps1` again. UBT's
+warning says so when this is needed.

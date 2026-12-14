@@ -20,6 +20,7 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       build: ${{ steps.diff.outputs.build }}
+      package: ${{ steps.diff.outputs.package }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -28,11 +29,18 @@ jobs:
         name: Does this change anything CI builds or tests?
         run: |
           if [ "${{ github.event_name }}" = "pull_request" ]; then base="${{ github.event.pull_request.base.sha }}"; else base="${{ github.event.before }}"; fi
-          if ! git cat-file -e "$base^{commit}" 2>/dev/null; then echo "build=true" >> "$GITHUB_OUTPUT"; exit 0; fi
-          if git diff --name-only "$base" HEAD | grep -qE '^(src/|tests/|tools/lint/|CMakeLists\.txt$|CMakePresets\.json$|\.github/workflows/ci\.yml$)'; then
+          if ! git cat-file -e "$base^{commit}" 2>/dev/null; then echo "build=true" >> "$GITHUB_OUTPUT"; echo "package=true" >> "$GITHUB_OUTPUT"; exit 0; fi
+          changed="$(git diff --name-only "$base" HEAD)"
+          if echo "$changed" | grep -qE '^(src/|tests/|tools/lint/|CMakeLists\.txt$|CMakePresets\.json$|\.github/workflows/ci\.yml$)'; then
             echo "build=true" >> "$GITHUB_OUTPUT"
           else
             echo "build=false" >> "$GITHUB_OUTPUT"
+          fi
+          # The package and the engine change: what a project downloads to use Compiler=Ucc.
+          if echo "$changed" | grep -qE '^(src/|tools/package/|tools/engine/|CMakeLists\.txt$|\.github/workflows/ci\.yml$)'; then
+            echo "package=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "package=false" >> "$GITHUB_OUTPUT"
           fi
 
   windows:
@@ -88,10 +96,127 @@ jobs:
       - name: Test
         run: ctest --test-dir build --output-on-failure
 
+  # Compiles Unreal Build Tool, as pinned in tools/engine/engine.lock.json, with our engine change
+  # (tools/engine/install_ucc.py) applied: the C# it adds is checked nowhere else. The engine fork
+  # is private, so this needs the secret UE_FORK_TOKEN, a token that can read it; without one the
+  # job says so and passes. Only UBT's sources and the few dependency files its build needs are
+  # fetched, not the whole engine.
+  ubt:
+    name: UBT with Compiler=Ucc
+    needs: changes
+    if: needs.changes.outputs.package == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      UE_FORK_TOKEN: ${{ secrets.UE_FORK_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Is there a token for the engine fork?
+        id: token
+        shell: pwsh
+        run: |
+          if ($env:UE_FORK_TOKEN) { "have=true" >> $env:GITHUB_OUTPUT }
+          else {
+            "have=false" >> $env:GITHUB_OUTPUT
+            Write-Output "::warning title=UBT not compiled::Add the repository secret UE_FORK_TOKEN (read access to the engine fork) to compile UBT with the engine change."
+          }
+      - name: Fetch UBT's sources at the pinned commit
+        if: steps.token.outputs.have == 'true'
+        shell: pwsh
+        run: |
+          $lock = Get-Content tools/engine/engine.lock.json -Raw | ConvertFrom-Json
+          $url = $lock.repo -replace '^https://', "https://x-access-token:$($env:UE_FORK_TOKEN)@"
+          git init -q engine
+          git -C engine remote add origin $url
+          git -C engine config core.sparseCheckout true
+          git -C engine sparse-checkout set --no-cone /Engine/Source/Programs/Shared/ /Engine/Source/Programs/UnrealBuildTool/ /Engine/Build/Build.version /Engine/Build/Commit.gitdeps.xml /Engine/Build/BatchFiles/
+          git -C engine fetch -q --depth 1 --filter=blob:none origin $lock.commit
+          git -C engine checkout -q FETCH_HEAD
+          git -C engine log --oneline -1
+      - name: Fetch the dependency files UBT's build needs
+        if: steps.token.outputs.have == 'true'
+        run: >
+          python tools/engine/fetch_gitdeps.py --engine engine
+          Directory.Build.
+          Engine/Source/Programs/Shared/
+          Engine/Source/Programs/UnrealBuildTool/
+          Engine/Binaries/DotNET/EpicGames.Perforce.Native/win-x64/
+          Engine/Binaries/ThirdParty/AppLocalDependencies/Win64/Microsoft.VC.CRT/
+          Engine/Binaries/Win64/UnrealBuildAccelerator/x64/
+      - uses: actions/setup-dotnet@v4
+        if: steps.token.outputs.have == 'true'
+        with:
+          dotnet-version: "10.0.x"
+      - name: Apply the engine change
+        if: steps.token.outputs.have == 'true'
+        run: |
+          python tools/engine/install_ucc.py --engine engine
+          python tools/engine/install_ucc.py --engine engine --check
+      - name: Compile UBT
+        if: steps.token.outputs.have == 'true'
+        run: dotnet build engine/Engine/Source/Programs/UnrealBuildTool/UnrealBuildTool.csproj -c Development -nologo
+
+  # Builds the package a project puts in ThirdParty (tools/package/make_package.py) with LLVM 20.1.8
+  # from LLVM's own release, and keeps it as this run's artifact. On main it is also published as
+  # a GitHub Release, the download docs/use-compiler-ucc.md points to.
+  package:
+    name: Package
+    needs: changes
+    if: needs.changes.outputs.package == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    env:
+      LLVM_VERSION: "20.1.8"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Build
+        run: |
+          cmake -S . -B build -A x64
+          cmake --build build --config Release --parallel --target ucc-build ucc-server ucc-shim
+      - uses: actions/cache@v4
+        id: llvm
+        with:
+          path: llvm
+          key: llvm-${{ env.LLVM_VERSION }}-win64
+      - name: Fetch LLVM ${{ env.LLVM_VERSION }} and its license
+        if: steps.llvm.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          $base = "https://github.com/llvm/llvm-project/releases/download/llvmorg-$($env:LLVM_VERSION)"
+          Invoke-WebRequest "$base/LLVM-$($env:LLVM_VERSION)-win64.exe" -OutFile llvm-setup.exe
+          7z x llvm-setup.exe -ollvm -y | Out-Null
+          Invoke-WebRequest "https://raw.githubusercontent.com/llvm/llvm-project/llvmorg-$($env:LLVM_VERSION)/llvm/LICENSE.TXT" -OutFile llvm/LICENSE.TXT
+          Get-ChildItem llvm/bin/clang-cl.exe, llvm/bin/lld-link.exe, llvm/lib/clang
+      - name: Make the package
+        id: make
+        shell: pwsh
+        run: |
+          $version = "$(git log -1 --format=%cd --date=format:%Y-%m-%d)-$(git rev-parse --short HEAD)"
+          python tools/package/make_package.py --build-dir build --llvm llvm --llvm-license llvm/LICENSE.TXT --version $version --zip dist/UnrealCompiler-Win64.zip
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "version=$version" >> $env:GITHUB_OUTPUT
+      - uses: actions/upload-artifact@v4
+        with:
+          name: UnrealCompiler-Win64
+          path: dist/UnrealCompiler-Win64.zip
+      - name: Publish a release (main only)
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = "ucc-${{ steps.make.outputs.version }}"
+          $notes = "UnrealCompiler package $tag for Unreal Engine 5.8 on Win64, with LLVM $($env:LLVM_VERSION). Unzip into <project>\ThirdParty, then follow docs/use-compiler-ucc.md."
+          gh release create $tag dist/UnrealCompiler-Win64.zip --target $env:GITHUB_SHA --title "UnrealCompiler $tag" --notes $notes
+
   # The one check main requires: every build passed, or none was needed.
   passed:
     name: CI passed
-    needs: [changes, windows, linux]
+    needs: [changes, windows, linux, ubt, package]
     if: always()
     runs-on: ubuntu-24.04
     steps:

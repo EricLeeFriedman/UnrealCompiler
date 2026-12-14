@@ -1,0 +1,44 @@
+struct Key {
+  int v;
+  int copies;
+  Key(int x) : v(x), copies(0) {}
+  Key(const Key& o) : v(o.v), copies(o.copies + 1) {}
+};
+template <class T> struct Retained {
+  const T& ref;
+  Retained(const T& r) : ref(r) {}
+  operator const T&() const { return ref; }
+};
+struct Mutable {
+  Key* p;
+  operator Key&() const { return *p; }
+};
+struct Iter {
+  const Key& key;
+  explicit Iter(Retained<Key> k) : key(k) {}
+};
+struct Writer {
+  Key& key;
+  explicit Writer(Mutable m) : key(m) {}
+};
+struct Moved { Key k; operator Key&&() { return static_cast<Key&&>(k); } };
+struct HoldsRvalue { int z; Key&& r; };
+struct InitsRvalue { Key&& r; InitsRvalue(Moved&& m) : r(static_cast<Moved&&>(m)) {} };
+struct Pair {
+  const Key& a;
+  int n;
+};
+int run() {
+  Key k(7);
+  Iter it(k);
+  Mutable m = {&k};
+  Writer w(m);
+  w.key.v = 9;
+  Pair pr = {Retained<Key>(k), 1};
+  Moved mv = {Key(3)};
+  HoldsRvalue hr{2, static_cast<Moved&&>(mv)};
+  Moved mv2 = {Key(4)};
+  InitsRvalue ir(static_cast<Moved&&>(mv2));
+  int rvalues = (&hr.r == &mv.k) * 10000 + (&ir.r == &mv2.k) * 100000;
+  return rvalues + (&it.key == &k) * 1000 + (&w.key == &k) * 100 + (&pr.a == &k) * 10 + it.key.v - 9 + it.key.copies + pr.a.copies;
+}

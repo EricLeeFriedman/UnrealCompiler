@@ -11477,6 +11477,22 @@ void bind_member(Emit* e, QualType field_type, u32 init, Str address) {
         u64 offset = 0;
         bool down = false;
         bool binds = from == target || (canonical_type(s, from).kind == TypeKind::Record && class_offset(s, from, target, &offset, &down) && !down);
+        if (written.type != 0 && !binds && canonical_type(s, from).kind == TypeKind::Record) {
+            // An object of another class whose conversion function returns a reference to one
+            // of this class: what that returns is referred to, not a temporary copy of it that
+            // ends with the constructor ("Key(InKey)" of TSet's TBaseKeyIterator, given a
+            // TRetainedRef<const KeyType>, by its "operator const T&()").
+            u32 converter_inst = 0;
+            u32 converter = class_conversion_to(s, from, target, &converter_inst, false);
+            QualType returned = converter != 0 ? conversion_target(s, converter, converter_inst) : 0;
+            if (returned != 0 && is_reference(s, returned) && (canonical(s, canonical_type(s, returned).a) & ~kQualMask) == target) {
+                Str converted = converted_for_reference(e, init, target);
+                if (e->why != nullptr) return;
+                ensure_block(e);
+                putf(e->out, "  store ptr %.*s, ptr %.*s, align 8\n", S(converted), S(address));
+                return;
+            }
+        }
         if (written.type != 0 && (written.category == kPrvalue || !binds)) {
             const RecordLayout* layout = plain_layout(s, target);
             if (layout == nullptr) {

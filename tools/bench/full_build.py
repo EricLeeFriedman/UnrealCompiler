@@ -20,7 +20,7 @@ editor that comes out starts and runs tests.
          UGameEngine does), then runs the automation tests named by --tests
          (default "System.Core"), each with a time limit. check.json.
 
-    python tools/bench/full_build.py plan  [--work bench-results/full-build] [--share-inline] [--pch]
+    python tools/bench/full_build.py plan  [--work bench-results/full-build] [--share-inline] [--pch] [--stub-pch]
     python tools/bench/full_build.py build [--jobs N] [--fallback] [--incremental]
     python tools/bench/full_build.py check [--tests System.Core]
 
@@ -49,6 +49,18 @@ frontends wait on it and read it (--pch). The rest of each compile's forced incl
 Definitions.h) is read after the image, with the compile's own include directories. Images are
 about 350 MB each, in pch/.
 
+--stub-pch (plan; off by default, being measured): an empty object stands in for each PCH's
+(pch_stub.py), in place of clang-cl's /Yc compile, and no .pch is made. Our compiles never read a
+.pch, and what the PCH's object gives a link (the dllexport inline functions a /Yu compile leaves
+to it) our objects of the same module define themselves: they are compiled without one. The plan
+checks the PCH's object from an earlier build (or what it recorded of it, work/pch-stub/): it
+fails if that object defines a symbol outside a COMDAT, or exports one where no compile of ours is
+in the link; the stub action fails, before the link, if no module of ours in the link defines an
+export. A create is kept where a compile that stays clang-cl waits on it (it may read the .pch),
+and where there is no earlier object to check. The stub deletes the old .pch: clang-cl uses a
+forced include's .pch when one is beside it, and a compile that goes back to clang-cl
+(--fallback) must read the header itself.
+
 --incremental, for rounds after a frontend change: the frontend still runs on every file, but the
 LLVM step and the links run only where their inputs differ, byte for byte, from their last
 successful run (incremental.py; docs/full-build.md).
@@ -67,11 +79,12 @@ import argparse
 import json
 import ntpath
 import os
+import struct
 import subprocess
 import sys
 import time
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent.parent
@@ -79,6 +92,7 @@ sys.path.insert(0, str(REPO / "tools" / "sema"))
 sys.path.insert(0, str(REPO / "tools" / "pp"))
 import clang_args  # noqa: E402
 import corpus  # noqa: E402
+import coff  # noqa: E402
 import incremental  # noqa: E402
 import share_inline  # noqa: E402
 
@@ -99,6 +113,27 @@ def is_our_compile(a: Dict[str, Any]) -> bool:
         return False
     flat = clang_args.flatten(a["CommandArguments"], a["WorkingDirectory"])
     return not any(arg.startswith(("/Yc", "-Yc")) for arg in flat)
+
+
+def compile_arguments(a: Dict[str, Any]) -> List[str]:
+    """A compile's arguments, response files read (UBT's ResponseFileContents, where it gave them)."""
+    lines = a.get("ResponseFileContents")
+    if lines:
+        return ([arg for arg in clang_args.split_command_line(a.get("CommandArguments", "")) if not arg.startswith("@")]
+                + [arg for line in lines for arg in clang_args.split_command_line(line)])
+    try:
+        return clang_args.expand_response_files(clang_args.split_command_line(a.get("CommandArguments", "")), a.get("WorkingDirectory") or "")
+    except OSError:
+        return []
+
+
+def is_clang_cl_compile(a: Dict[str, Any]) -> bool:
+    return a.get("Type") == "Compile" and "clang-cl" in ntpath.basename(a.get("CommandPath", "")).lower()
+
+
+def is_pch_create(a: Dict[str, Any]) -> bool:
+    """A clang-cl /Yc compile: a PCH and the object that goes with it."""
+    return is_clang_cl_compile(a) and any(arg.startswith(("/Yc", "-Yc")) for arg in compile_arguments(a))
 
 
 def norm_path(path: str, cwd: str = "") -> str:
@@ -215,10 +250,117 @@ def plan_images(out: List[Dict[str, Any]], ours: List[Dict[str, Any]], work: Pat
     return images
 
 
+class PlanError(Exception):
+    pass
+
+
+def on_disk(path: str, cwd: str) -> str:
+    """An action's path as this machine opens it (relative to the action's folder, on Windows)."""
+    return ntpath.join(cwd, path) if os.name == "nt" else path
+
+
+def pch_object_record(obj: str, cache: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """What a PCH's object from an earlier build holds that a stub would drop: its definitions
+    outside a COMDAT ("strong") and its exports. Read from the object, or, where the object is a
+    stub, from what was recorded when it was last read (`cache`). None when neither is there."""
+    key = norm_path(obj)
+    try:
+        data = Path(obj).read_bytes()
+    except OSError:
+        return cache.get(key)
+    if coff.is_empty(data):
+        return cache.get(key)
+    try:
+        parsed = coff.read(data)
+    except (ValueError, struct.error, IndexError):
+        return None
+    record = {"strong": sorted(n for n, comdat in coff.definitions(parsed).items() if not comdat), "exports": sorted(set(coff.exports(data, parsed)))}
+    cache[key] = record
+    return record
+
+
+def stub_pchs(out: List[Dict[str, Any]], ours: List[Dict[str, Any]], work: Path) -> List[Dict[str, Any]]:
+    """For --stub-pch: each PCH create that can go becomes a stub action (pch_stub.py) with the
+    create's Id, which the links wait on as before; our actions stop waiting on it. Raises
+    PlanError where the PCH's object from an earlier build has what a stub would lose."""
+    our_ids = {o["frontend"] for o in ours} | {o["backend"] for o in ours}
+    creates = {a["Id"]: a for a in out if a["Id"] not in our_ids and is_pch_create(a)}
+    # A create stays where a compile that stays clang-cl waits on it (and so on up a chain of PCHs).
+    stub = set(creates)
+    changed = True
+    while changed:
+        changed = False
+        for a in out:
+            if a["Id"] in our_ids or a["Id"] in stub or not is_clang_cl_compile(a):
+                continue
+            for p in a.get("PrerequisiteActions", []):
+                if p in stub:
+                    stub.discard(p)
+                    changed = True
+    folder = work / "pch-stub"
+    folder.mkdir(parents=True, exist_ok=True)
+    cache_path = folder / "objects.json"
+    cache = json.loads(cache_path.read_text(encoding="utf-8")) if cache_path.exists() else {}
+    links = [(a, link_objects(a)) for a in out if a.get("Type") == "Link"]
+    by_object = {norm_path(o["object"], o["original"].get("WorkingDirectory") or ""): o for o in ours}
+    fronts = {o["name"]: o["frontend"] for o in ours}
+    index = {a["Id"]: i for i, a in enumerate(out)}
+    stubs = []
+    problems = []
+    for id_ in sorted(stub):
+        a = creates[id_]
+        cwd = a.get("WorkingDirectory") or ""
+        objects = [p for p in a.get("ProducedItems", []) if p.lower().endswith(".obj")]
+        pchs = [p for p in a.get("ProducedItems", []) if p.lower().endswith(".pch")]
+        if len(objects) != 1:
+            continue
+        obj = objects[0]
+        record = pch_object_record(on_disk(obj, cwd), cache)
+        if record is None:
+            print(f"--stub-pch: kept {ntpath.basename(obj)}: no earlier object to check")
+            continue
+        if record["strong"]:
+            problems.append(f"{obj} defines {len(record['strong'])} symbols outside a COMDAT, e.g. {record['strong'][:3]}")
+            continue
+        groups = []
+        for link, inputs in links:
+            if norm_path(obj, cwd) not in inputs:
+                continue
+            members = [by_object[i] for i in sorted(inputs) if i in by_object]
+            if record["exports"] and not members:
+                problems.append(f"{obj} exports {len(record['exports'])} symbols into {link['ProducedItems'][0]}, which has no compile of ours to define them")
+            groups.append({"link": link["ProducedItems"][0], "modules": [m["name"] for m in members],
+                           "lls": [str(work / "ll" / f"{m['name']}.ll") for m in members]})
+        spec = {"object": on_disk(obj, cwd), "pchs": [on_disk(p, cwd) for p in pchs],
+                "exports": record["exports"] if groups else [], "links": groups if record["exports"] else []}
+        spec_path = folder / f"{id_}.json"
+        spec_path.write_text(json.dumps(spec, indent=1), encoding="utf-8")
+        waits = sorted({fronts[n] for g in spec["links"] for n in g["modules"]})
+        stubs.append({"action": id_, "object": obj, "pchs": pchs, "spec": str(spec_path), "modules": sorted({n for g in spec["links"] for n in g["modules"]})})
+        out[index[id_]] = dict(a, Type="PchStub", CommandPath=sys.executable,
+                               CommandArguments=subprocess.list2cmdline([str(HERE / "pch_stub.py"), str(spec_path)]),
+                               PrerequisiteActions=waits, PrerequisiteItems=sorted({ll for g in spec["links"] for ll in g["lls"]}), ProducedItems=[obj],
+                               StatusDescription=a.get("StatusDescription", ntpath.basename(obj)) + " (PCH stub)", bIsClangCompiler=False)
+    cache_path.write_text(json.dumps(cache, indent=1), encoding="utf-8")
+    if problems:
+        raise PlanError("--stub-pch: a stub would lose what these PCH objects give their links:\n  " + "\n  ".join(problems))
+    gone = {s["action"] for s in stubs}
+    gone_items = {norm_path(p, creates[s["action"]].get("WorkingDirectory") or "") for s in stubs for p in s["pchs"]}
+    by_id = {a["Id"]: a for a in out}
+    for o in ours:
+        o["original"] = dict(o["original"])
+        for a in (by_id[o["frontend"]], by_id[o["backend"]], o["original"]):
+            a["PrerequisiteItems"] = [p for p in a.get("PrerequisiteItems", []) if norm_path(p, a.get("WorkingDirectory") or "") not in gone_items]
+            if a is not o["original"]:
+                # (A compile that goes back to clang-cl still waits on the stub: it deletes the old .pch.)
+                a["PrerequisiteActions"] = [p for p in a.get("PrerequisiteActions", []) if p not in gone]
+    return stubs
+
+
 def plan_actions(actions: List[Dict[str, Any]], work: Path, sema_dump: str, clang: str, clang_cl: str = r"C:\Program Files\LLVM\bin\clang-cl.exe",
                  debug_info: bool = False, write_job=corpus.write_job, share: bool = False,
                  share_declare_over: int = share_inline.DEFAULT_DECLARE_OVER, pch: bool = False, share_profile: bool = False,
-                 share_min_modules: int = SHARE_MIN_MODULES) -> Dict[str, Any]:
+                 share_min_modules: int = SHARE_MIN_MODULES, stub_pch: bool = False) -> Dict[str, Any]:
     """UBT's actions with each of our compiles split into frontend and LLVM. The LLVM action keeps
     the compile's Id, so the actions that wait on it (a link) wait on the object as before; the
     frontend action takes a new Id and the compile's prerequisites (a PCH it waited on is then
@@ -264,6 +406,7 @@ def plan_actions(actions: List[Dict[str, Any]], work: Path, sema_dump: str, clan
         out += [front, back]
         ours.append({"name": name, "object": obj, "frontend": next_id, "backend": a["Id"], "original": a})
         next_id += 1
+    stubs = stub_pchs(out, ours, work) if stub_pch else []
     images = plan_images(out, ours, work, sema_dump, next_id) if pch else []
     next_id += len(images)
     groups = share_groups(out, ours, share_min_modules) if share else []
@@ -311,28 +454,40 @@ def plan_actions(actions: List[Dict[str, Any]], work: Path, sema_dump: str, clan
             g["declare_over"] = share_declare_over
             g["profile"] = str(profile) if share_profile else None
             next_id += 2 if after is not None else 1
-    return {"actions": out, "ours": ours, "kept_compiles": kept, "share": groups, "pch": images}
+    if stubs and groups:
+        # (A share action rewrites its modules' .ll files, which a stub reads.)
+        by_id = {a["Id"]: a for a in out}
+        for st in stubs:
+            names = set(st["modules"])
+            waits = [g["action"] for g in groups if names & set(g["modules"])]
+            by_id[st["action"]]["PrerequisiteActions"] = sorted(set(by_id[st["action"]]["PrerequisiteActions"]) | set(waits))
+    return {"actions": out, "ours": ours, "kept_compiles": kept - len(stubs), "share": groups, "pch": images, "stubs": stubs}
 
 
 def cmd_plan(args) -> int:
     work = Path(args.work)
     exported = json.loads(Path(args.actions).read_text(encoding="utf-8-sig"))
-    planned = plan_actions(exported["Actions"], work, str(Path(args.sema_dump).resolve()), args.clang, args.clang_cl, args.debug_info,
-                           share=args.share_inline or args.share_profile, share_declare_over=args.share_declare_over, pch=args.pch,
-                           share_profile=args.share_profile, share_min_modules=args.share_min_modules)
+    try:
+        planned = plan_actions(exported["Actions"], work, str(Path(args.sema_dump).resolve()), args.clang, args.clang_cl, args.debug_info,
+                               share=args.share_inline or args.share_profile, share_declare_over=args.share_declare_over, pch=args.pch,
+                               share_profile=args.share_profile, share_min_modules=args.share_min_modules, stub_pch=args.stub_pch)
+    except PlanError as e:
+        print(e, file=sys.stderr)
+        return 1
     plan = dict(exported)
     plan["Actions"] = planned["actions"]
     (work / "plan.json").write_text(json.dumps(plan, indent=1), encoding="utf-8")
     summary = {"compiles_ours": len(planned["ours"]), "compiles_kept": planned["kept_compiles"],
                "links": sum(1 for a in planned["actions"] if a.get("Type") == "Link"),
                "ours": [{k: v for k, v in o.items() if k != "original"} for o in planned["ours"]], "share": planned["share"],
-               "pch": planned["pch"]}
+               "pch": planned["pch"], "stubs": planned["stubs"]}
     (work / "plan-summary.json").write_text(json.dumps(summary, indent=1), encoding="utf-8")
     originals = {o["backend"]: o["original"] for o in planned["ours"]}
     (work / "originals.json").write_text(json.dumps(originals), encoding="utf-8")
     print(f"{summary['compiles_ours']} compiles ours, {summary['compiles_kept']} kept as UBT wrote them (PCHs, C files), {summary['links']} links"
           + (f", {len(planned['share'])} links share inline functions" if args.share_inline else "")
-          + (f", {len(planned['pch'])} PCH images for {sum(i['jobs'] for i in planned['pch'])} compiles" if args.pch else ""))
+          + (f", {len(planned['pch'])} PCH images for {sum(i['jobs'] for i in planned['pch'])} compiles" if args.pch else "")
+          + (f", {len(planned['stubs'])} PCH creates stubbed" if args.stub_pch else ""))
     return 0
 
 
@@ -539,6 +694,7 @@ def main() -> int:
                    help="--share-inline, and in each link a tenth of the modules record what LLVM inlines first; the others declare, "
                         "outside their owners, the shared functions those never inlined (and a later build, from the profile, all of them)")
     p.add_argument("--pch", action="store_true", help="the frontends start from shared images of their PCH headers (plan_images)")
+    p.add_argument("--stub-pch", action="store_true", help="an empty object in place of each PCH's, no .pch (stub_pchs)")
     p.add_argument("--share-min-modules", type=int, default=SHARE_MIN_MODULES, metavar="N",
                    help="with --share-inline: only links with at least N modules of ours share (smaller ones got slower)")
     p.add_argument("--share-declare-over", type=int, default=share_inline.DEFAULT_DECLARE_OVER, metavar="N",

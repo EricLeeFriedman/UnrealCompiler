@@ -1,9 +1,9 @@
 target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
 target triple = "x86_64-pc-windows-msvc"
 
-@"?current@@3UStatus@?A0x7FC3D3CA@@A" = internal thread_local global [32 x i8] c"\00\00\00\00Ok\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00", align 8
+@"?current@@3UStatus@?A0x74C3D617@@A" = internal thread_local global [32 x i8] c"\00\00\00\00Ok\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00", align 8
 
-@"?other@@3UStatus@?A0x7FC3D3CA@@A" = internal global [32 x i8] c"\01\00\00\00Hi\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00", align 8
+@"?other@@3UStatus@?A0x74C3D617@@A" = internal global [32 x i8] c"\01\00\00\00Hi\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00", align 8
 
 define dso_local i32 @"?sum@@YAHPEBDH@Z"(ptr %a0, i32 %a1) {
 L0:
@@ -95,12 +95,12 @@ L0:
 
 define dso_local i32 @"?run@@YAHXZ"() {
 L0:
-  store i32 3, ptr @"?current@@3UStatus@?A0x7FC3D3CA@@A", align 4
-  %t0 = load i32, ptr @"?current@@3UStatus@?A0x7FC3D3CA@@A", align 4
-  %t1 = getelementptr inbounds i8, ptr @"?current@@3UStatus@?A0x7FC3D3CA@@A", i64 4
+  store i32 3, ptr @"?current@@3UStatus@?A0x74C3D617@@A", align 4
+  %t0 = load i32, ptr @"?current@@3UStatus@?A0x74C3D617@@A", align 4
+  %t1 = getelementptr inbounds i8, ptr @"?current@@3UStatus@?A0x74C3D617@@A", i64 4
   %t2 = call i32 @"?sum@@YAHPEBDH@Z"(ptr %t1, i32 16)
   %t3 = add nsw i32 %t0, %t2
-  %t4 = getelementptr inbounds i8, ptr @"?other@@3UStatus@?A0x7FC3D3CA@@A", i64 4
+  %t4 = getelementptr inbounds i8, ptr @"?other@@3UStatus@?A0x74C3D617@@A", i64 4
   %t5 = call i32 @"?sum@@YAHPEBDH@Z"(ptr %t4, i32 4)
   %t6 = add nsw i32 %t3, %t5
   %t7 = call i32 @"?local@@YAHH@Z"(i32 2)

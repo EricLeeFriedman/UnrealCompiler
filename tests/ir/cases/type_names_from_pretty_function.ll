@@ -13,7 +13,7 @@ L0:
   %t4 = call i32 @"??$Sum@U?$TPair@UInner@Outer@@H@Parts@Game@@@TypeName@@YAIXZ"()
   %t5 = mul i32 %t4, 5
   %t6 = add i32 %t3, %t5
-  %t7 = call i32 @"??$Sum@UHidden@?A0x7FC3D3CA@@@TypeName@@YAIXZ"()
+  %t7 = call i32 @"??$Sum@UHidden@?A0x74C3D617@@@TypeName@@YAIXZ"()
   %t8 = mul i32 %t7, 7
   %t9 = add i32 %t6, %t8
   %t10 = call i32 @"??$Sum@PEBD@TypeName@@YAIXZ"()
@@ -183,12 +183,12 @@ L4:
 
 $"??$Sum@U?$TPair@UInner@Outer@@H@Parts@Game@@@TypeName@@YAIXZ" = comdat any
 
-define linkonce_odr dso_local i32 @"??$Sum@UHidden@?A0x7FC3D3CA@@@TypeName@@YAIXZ"() comdat {
+define linkonce_odr dso_local i32 @"??$Sum@UHidden@?A0x74C3D617@@@TypeName@@YAIXZ"() comdat {
 L0:
   %v37 = alloca [16 x i8], align 8
   %v41 = alloca i32, align 4
   %v42 = alloca i32, align 4
-  call void @"??$GetTypeSubstr@UHidden@?A0x7FC3D3CA@@@TypeName@@YA?AUFSubstr@0@XZ"(ptr sret([16 x i8]) align 8 %v37)
+  call void @"??$GetTypeSubstr@UHidden@?A0x74C3D617@@@TypeName@@YA?AUFSubstr@0@XZ"(ptr sret([16 x i8]) align 8 %v37)
   %t0 = mul i32 29, 1000
   %t1 = add i32 %t0, 40
   store i32 %t1, ptr %v41, align 4
@@ -220,7 +220,7 @@ L4:
   ret i32 %t15
 }
 
-$"??$Sum@UHidden@?A0x7FC3D3CA@@@TypeName@@YAIXZ" = comdat any
+$"??$Sum@UHidden@?A0x74C3D617@@@TypeName@@YAIXZ" = comdat any
 
 define linkonce_odr dso_local i32 @"??$Sum@PEBD@TypeName@@YAIXZ"() comdat {
 L0:
@@ -492,7 +492,7 @@ L0:
 
 $"??$GetTypeSubstr@U?$TPair@UInner@Outer@@H@Parts@Game@@@TypeName@@YA?AUFSubstr@0@XZ" = comdat any
 
-define linkonce_odr dso_local void @"??$GetTypeSubstr@UHidden@?A0x7FC3D3CA@@@TypeName@@YA?AUFSubstr@0@XZ"(ptr sret([16 x i8]) align 8 %ret) comdat {
+define linkonce_odr dso_local void @"??$GetTypeSubstr@UHidden@?A0x74C3D617@@@TypeName@@YA?AUFSubstr@0@XZ"(ptr sret([16 x i8]) align 8 %ret) comdat {
 L0:
   %m0 = alloca [16 x i8], align 8
   %m1 = alloca [16 x i8], align 8
@@ -516,7 +516,7 @@ L0:
   ret void
 }
 
-$"??$GetTypeSubstr@UHidden@?A0x7FC3D3CA@@@TypeName@@YA?AUFSubstr@0@XZ" = comdat any
+$"??$GetTypeSubstr@UHidden@?A0x74C3D617@@@TypeName@@YA?AUFSubstr@0@XZ" = comdat any
 
 define linkonce_odr dso_local void @"??$GetTypeSubstr@PEBD@TypeName@@YA?AUFSubstr@0@XZ"(ptr sret([16 x i8]) align 8 %ret) comdat {
 L0:

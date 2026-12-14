@@ -6,13 +6,13 @@ target triple = "x86_64-pc-windows-msvc"
 define dso_local i32 @"?run@@YAHXZ"() {
 L0:
   %v26 = alloca ptr, align 8
-  store ptr @"??$Shown@H@?A0x7FC3D3CA@@3UText@@A", ptr %v26, align 8
-  %t0 = load i32, ptr @"??$Shown@J@?A0x7FC3D3CA@@3UText@@A", align 4
+  store ptr @"??$Shown@H@?A0x74C3D617@@3UText@@A", ptr %v26, align 8
+  %t0 = load i32, ptr @"??$Shown@J@?A0x74C3D617@@3UText@@A", align 4
   %t1 = add nsw i32 %t0, 1
-  store i32 %t1, ptr @"??$Shown@J@?A0x7FC3D3CA@@3UText@@A", align 4
+  store i32 %t1, ptr @"??$Shown@J@?A0x74C3D617@@3UText@@A", align 4
   %t2 = load ptr, ptr %v26, align 8
   %t3 = load i32, ptr %t2, align 4
-  %t4 = load i32, ptr @"??$Shown@J@?A0x7FC3D3CA@@3UText@@A", align 4
+  %t4 = load i32, ptr @"??$Shown@J@?A0x74C3D617@@3UText@@A", align 4
   %t5 = mul nsw i32 %t4, 1000
   %t6 = add nsw i32 %t3, %t5
   %t7 = load i32, ptr @"?ended@@3HA", align 4
@@ -23,13 +23,13 @@ L0:
 
 define internal void @"static.end.0"() {
 L0:
-  call void @"??1Text@@QEAA@XZ"(ptr @"??$Shown@H@?A0x7FC3D3CA@@3UText@@A")
+  call void @"??1Text@@QEAA@XZ"(ptr @"??$Shown@H@?A0x74C3D617@@3UText@@A")
   ret void
 }
 
 define internal void @"static.end.1"() {
 L0:
-  call void @"??1Text@@QEAA@XZ"(ptr @"??$Shown@J@?A0x7FC3D3CA@@3UText@@A")
+  call void @"??1Text@@QEAA@XZ"(ptr @"??$Shown@J@?A0x74C3D617@@3UText@@A")
   ret void
 }
 
@@ -65,35 +65,35 @@ L1:
 
 $"??1Text@@QEAA@XZ" = comdat any
 
-@llvm.global_ctors = appending global [2 x { i32, ptr, ptr }] [{ i32, ptr, ptr } { i32 65535, ptr @"??__E?$Shown@H@?A0x7FC3D3CA@@3UText@@A@@YAXXZ", ptr @"??$Shown@H@?A0x7FC3D3CA@@3UText@@A" }, { i32, ptr, ptr } { i32 65535, ptr @"??__E?$Shown@J@?A0x7FC3D3CA@@3UText@@A@@YAXXZ", ptr @"??$Shown@J@?A0x7FC3D3CA@@3UText@@A" }]
+@llvm.global_ctors = appending global [2 x { i32, ptr, ptr }] [{ i32, ptr, ptr } { i32 65535, ptr @"??__E?$Shown@H@?A0x74C3D617@@3UText@@A@@YAXXZ", ptr @"??$Shown@H@?A0x74C3D617@@3UText@@A" }, { i32, ptr, ptr } { i32 65535, ptr @"??__E?$Shown@J@?A0x74C3D617@@3UText@@A@@YAXXZ", ptr @"??$Shown@J@?A0x74C3D617@@3UText@@A" }]
 
 declare dso_local i32 @atexit(ptr)
 
-define linkonce_odr dso_local void @"??__E?$Shown@H@?A0x7FC3D3CA@@3UText@@A@@YAXXZ"() comdat {
+define linkonce_odr dso_local void @"??__E?$Shown@H@?A0x74C3D617@@3UText@@A@@YAXXZ"() comdat {
 L0:
   %t0 = add nsw i32 41, 1
-  %t1 = call ptr @"??0Text@@QEAA@H@Z"(ptr @"??$Shown@H@?A0x7FC3D3CA@@3UText@@A", i32 %t0)
+  %t1 = call ptr @"??0Text@@QEAA@H@Z"(ptr @"??$Shown@H@?A0x74C3D617@@3UText@@A", i32 %t0)
   %t2 = call i32 @atexit(ptr @"static.end.0")
   ret void
 }
 
-$"??__E?$Shown@H@?A0x7FC3D3CA@@3UText@@A@@YAXXZ" = comdat any
+$"??__E?$Shown@H@?A0x74C3D617@@3UText@@A@@YAXXZ" = comdat any
 
-$"??$Shown@H@?A0x7FC3D3CA@@3UText@@A" = comdat any
+$"??$Shown@H@?A0x74C3D617@@3UText@@A" = comdat any
 
-@"??$Shown@H@?A0x7FC3D3CA@@3UText@@A" = linkonce_odr dso_local global [4 x i8] zeroinitializer, comdat, align 4
+@"??$Shown@H@?A0x74C3D617@@3UText@@A" = linkonce_odr dso_local global [4 x i8] zeroinitializer, comdat, align 4
 
-define linkonce_odr dso_local void @"??__E?$Shown@J@?A0x7FC3D3CA@@3UText@@A@@YAXXZ"() comdat {
+define linkonce_odr dso_local void @"??__E?$Shown@J@?A0x74C3D617@@3UText@@A@@YAXXZ"() comdat {
 L0:
   %t0 = add nsw i32 41, 1
-  %t1 = call ptr @"??0Text@@QEAA@H@Z"(ptr @"??$Shown@J@?A0x7FC3D3CA@@3UText@@A", i32 %t0)
+  %t1 = call ptr @"??0Text@@QEAA@H@Z"(ptr @"??$Shown@J@?A0x74C3D617@@3UText@@A", i32 %t0)
   %t2 = call i32 @atexit(ptr @"static.end.1")
   ret void
 }
 
-$"??__E?$Shown@J@?A0x7FC3D3CA@@3UText@@A@@YAXXZ" = comdat any
+$"??__E?$Shown@J@?A0x74C3D617@@3UText@@A@@YAXXZ" = comdat any
 
-$"??$Shown@J@?A0x7FC3D3CA@@3UText@@A" = comdat any
+$"??$Shown@J@?A0x74C3D617@@3UText@@A" = comdat any
 
-@"??$Shown@J@?A0x7FC3D3CA@@3UText@@A" = linkonce_odr dso_local global [4 x i8] zeroinitializer, comdat, align 4
+@"??$Shown@J@?A0x74C3D617@@3UText@@A" = linkonce_odr dso_local global [4 x i8] zeroinitializer, comdat, align 4
 

@@ -38,7 +38,7 @@ L0:
   %t1 = call i32 @"?Parse@?$P@H@N@@QEAAHAEAU?$TArr@M@@@Z"(ptr %v57, ptr %v56)
   call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m0, ptr align 4 %v58, i64 4, i1 false)
   %t2 = load i32, ptr %m0, align 4
-  %t3 = call i32 @"?Touch@?A0x7FC3D3CA@@YAHULocal@?A0x7FC3D3CA@@@Z"(i32 %t2)
+  %t3 = call i32 @"?Touch@?A0x74C3D617@@YAHULocal@?A0x74C3D617@@@Z"(i32 %t2)
   %t4 = mul nsw i32 %t3, 10
   %t5 = add nsw i32 %t1, %t4
   call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m1, ptr align 4 %v59, i64 4, i1 false)
@@ -70,7 +70,7 @@ L0:
 
 $"?Parse@?$P@H@N@@QEAAHAEAU?$TArr@M@@@Z" = comdat any
 
-define internal i32 @"?Touch@?A0x7FC3D3CA@@YAHULocal@?A0x7FC3D3CA@@@Z"(i32 %a0) {
+define internal i32 @"?Touch@?A0x74C3D617@@YAHULocal@?A0x74C3D617@@@Z"(i32 %a0) {
 L0:
   %v40 = alloca [4 x i8], align 4
   store i32 %a0, ptr %v40, align 4

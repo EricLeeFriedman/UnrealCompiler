@@ -25,11 +25,11 @@ L0:
   %t4 = getelementptr inbounds i8, ptr %v69, i64 1
   %t5 = zext i1 false to i8
   store i8 %t5, ptr %t4, align 1
-  %t6 = call float @"??$First@UFloatChannel@@@?A0x7FC3D3CA@@YAMAEBUFloatChannel@@@Z"(ptr %v68)
+  %t6 = call float @"??$First@UFloatChannel@@@?A0x74C3D617@@YAMAEBUFloatChannel@@@Z"(ptr %v68)
   %t7 = sitofp i32 2 to float
   %t8 = fmul float %t6, %t7
   %t9 = fptosi float %t8 to i32
-  %t10 = call zeroext i1 @"??$First@UBoolChannel@@@?A0x7FC3D3CA@@YA_NAEBUBoolChannel@@@Z"(ptr %v69)
+  %t10 = call zeroext i1 @"??$First@UBoolChannel@@@?A0x74C3D617@@YA_NAEBUBoolChannel@@@Z"(ptr %v69)
   br i1 %t10, label %L1, label %L2
 L1:
   br label %L3
@@ -41,7 +41,7 @@ L3:
   ret i32 %t12
 }
 
-define internal float @"??$First@UFloatChannel@@@?A0x7FC3D3CA@@YAMAEBUFloatChannel@@@Z"(ptr %a0) {
+define internal float @"??$First@UFloatChannel@@@?A0x74C3D617@@YAMAEBUFloatChannel@@@Z"(ptr %a0) {
 L0:
   %v64 = alloca ptr, align 8
   store ptr %a0, ptr %v64, align 8
@@ -55,14 +55,14 @@ L2:
   %t3 = load ptr, ptr %v64, align 8
   %t4 = call ptr @"?GetValues@FloatChannel@@QEBAAEBU?$Values@UFloatValue@@@@XZ"(ptr %t3)
   %t5 = call ptr @"??A?$Values@UFloatValue@@@@QEBAAEBUFloatValue@@H@Z"(ptr %t4, i32 0)
-  %t6 = call float @"??$Unwrap@UFloatValue@@@?A0x7FC3D3CA@@YAMAEBUFloatValue@@@Z"(ptr %t5)
+  %t6 = call float @"??$Unwrap@UFloatValue@@@?A0x74C3D617@@YAMAEBUFloatValue@@@Z"(ptr %t5)
   br label %L3
 L3:
   %t7 = phi float [ 0.0, %L1 ], [ %t6, %L2 ]
   ret float %t7
 }
 
-define internal zeroext i1 @"??$First@UBoolChannel@@@?A0x7FC3D3CA@@YA_NAEBUBoolChannel@@@Z"(ptr %a0) {
+define internal zeroext i1 @"??$First@UBoolChannel@@@?A0x74C3D617@@YA_NAEBUBoolChannel@@@Z"(ptr %a0) {
 L0:
   %v64 = alloca ptr, align 8
   store ptr %a0, ptr %v64, align 8
@@ -78,7 +78,7 @@ L2:
   %t5 = call ptr @"??A?$Values@_N@@QEBAAEB_NH@Z"(ptr %t4, i32 0)
   %t6 = load i8, ptr %t5, align 1
   %t7 = trunc i8 %t6 to i1
-  %t8 = call zeroext i1 @"??$Unwrap@_N@?A0x7FC3D3CA@@YA_N_N@Z"(i1 zeroext %t7)
+  %t8 = call zeroext i1 @"??$Unwrap@_N@?A0x74C3D617@@YA_N_N@Z"(i1 zeroext %t7)
   br label %L3
 L3:
   %t9 = phi i1 [ false, %L1 ], [ %t8, %L2 ]
@@ -120,7 +120,7 @@ L0:
 
 $"??A?$Values@UFloatValue@@@@QEBAAEBUFloatValue@@H@Z" = comdat any
 
-define internal float @"??$Unwrap@UFloatValue@@@?A0x7FC3D3CA@@YAMAEBUFloatValue@@@Z"(ptr %a0) {
+define internal float @"??$Unwrap@UFloatValue@@@?A0x74C3D617@@YAMAEBUFloatValue@@@Z"(ptr %a0) {
 L0:
   %v57 = alloca ptr, align 8
   store ptr %a0, ptr %v57, align 8
@@ -163,7 +163,7 @@ L0:
 
 $"??A?$Values@_N@@QEBAAEB_NH@Z" = comdat any
 
-define internal zeroext i1 @"??$Unwrap@_N@?A0x7FC3D3CA@@YA_N_N@Z"(i1 zeroext %a0) {
+define internal zeroext i1 @"??$Unwrap@_N@?A0x74C3D617@@YA_N_N@Z"(i1 zeroext %a0) {
 L0:
   %v53 = alloca i8, align 1
   %t0 = zext i1 %a0 to i8

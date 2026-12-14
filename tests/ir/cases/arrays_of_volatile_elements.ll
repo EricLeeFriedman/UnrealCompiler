@@ -1,7 +1,7 @@
 target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
 target triple = "x86_64-pc-windows-msvc"
 
-@"?g_lvl@?A0x7FC3D3CA@@3RCHC" = internal global [2 x i32] zeroinitializer, align 4
+@"?g_lvl@?A0x74C3D617@@3RCHC" = internal global [2 x i32] zeroinitializer, align 4
 
 @"?g_open@@3RCJC" = dso_local global [3 x i32] zeroinitializer, align 4
 
@@ -25,7 +25,7 @@ define dso_local i32 @"?run@@YAHXZ"() {
 L0:
   %t0 = sext i32 1 to i64
   %t1 = mul i64 %t0, 4
-  %t2 = getelementptr inbounds i8, ptr @"?g_lvl@?A0x7FC3D3CA@@3RCHC", i64 %t1
+  %t2 = getelementptr inbounds i8, ptr @"?g_lvl@?A0x74C3D617@@3RCHC", i64 %t1
   store atomic volatile i32 4, ptr %t2 release, align 4
   %t3 = sext i32 2 to i64
   %t4 = mul i64 %t3, 4
@@ -33,7 +33,7 @@ L0:
   store atomic volatile i32 5, ptr %t5 release, align 4
   %t6 = sext i32 1 to i64
   %t7 = mul i64 %t6, 4
-  %t8 = getelementptr inbounds i8, ptr @"?g_lvl@?A0x7FC3D3CA@@3RCHC", i64 %t7
+  %t8 = getelementptr inbounds i8, ptr @"?g_lvl@?A0x74C3D617@@3RCHC", i64 %t7
   %t9 = load atomic volatile i32, ptr %t8 acquire, align 4
   %t10 = sext i32 1 to i64
   %t11 = mul i64 %t10, 2

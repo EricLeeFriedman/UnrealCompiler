@@ -4,15 +4,14 @@ target triple = "x86_64-pc-windows-msvc"
 define dso_local i32 @"?kept@@YAHXZ"() {
 L0:
   %v25 = alloca [2 x [4 x i8]], align 4
-  %t0 = getelementptr inbounds i8, ptr %v25, i64 4
-  %t1 = sext i32 0 to i64
-  %t2 = mul i64 %t1, 4
-  %t3 = getelementptr inbounds i8, ptr %v25, i64 %t2
-  %t4 = load i32, ptr %t3, align 4
-  %t5 = getelementptr inbounds i8, ptr %v25, i64 4
-  call void @"??1Kept@@QEAA@XZ"(ptr %t5)
+  %t0 = sext i32 0 to i64
+  %t1 = mul i64 %t0, 4
+  %t2 = getelementptr inbounds i8, ptr %v25, i64 %t1
+  %t3 = load i32, ptr %t2, align 4
+  %t4 = getelementptr inbounds i8, ptr %v25, i64 4
+  call void @"??1Kept@@QEAA@XZ"(ptr %t4)
   call void @"??1Kept@@QEAA@XZ"(ptr %v25)
-  ret i32 %t4
+  ret i32 %t3
 }
 
 define dso_local i32 @"?made@@YAHXZ"() {

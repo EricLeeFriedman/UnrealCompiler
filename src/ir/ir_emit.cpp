@@ -423,6 +423,9 @@ struct Emit {
 
 // The TypeDescriptor of a type, defined: its name (with the exception tables, below).
 Str type_descriptor(Emit* e, QualType type);
+// Whether the class's special member `kind` is trivial (defined with the special members).
+static bool special_trivial(Sema* s, const RecordLayout* layout, u32 kind, u32 depth);
+static bool default_is_zeros(Sema* s, const RecordLayout* layout, u32 depth);
 
 namespace {
 
@@ -3375,6 +3378,7 @@ bool default_does_nothing(Emit* e, QualType type, u32 depth);
 void bind_member(Emit* e, QualType field_type, u32 init, Str address);
 void closure_into(Emit* e, u32 init, Str address, QualType type);
 void default_into(Emit* e, QualType type, Str to, bool zero, u32 depth);
+void make_elements(Emit* e, QualType element, Str array, u64 count, u64 element_size);
 void array_into(Emit* e, u32 list, Str to, QualType type);
 Val operator_call(Emit* e, u32 node);
 void prepare_lambdas(Emit* e, u32 node, u32 depth);
@@ -4451,14 +4455,15 @@ Str static_local(Emit* e, u32 decl, Str* guard = nullptr, u32* bit = nullptr) {
     } else if (ok && (c.kind == TypeKind::Record || c.kind == TypeKind::Array)) {
         // An object or an array with nothing to make it from: zeros.
         bool empty = d.init == 0 || ((p->nodes.data[d.init].kind == NodeKind::InitList || p->nodes.data[d.init].kind == NodeKind::ParenInit) && p->nodes.data[d.init].first == 0);
-        ok = empty && bytes_type(s, type, 0) && !needs_destruction(s, type, 0) && (c.kind == TypeKind::Array || plain_layout(s, type) != nullptr);
-        if (ok && c.kind == TypeKind::Record) {
-            // (No constructor of its own to run, and no member with an initializer.)
-            const RecordLayout* layout = plain_layout(s, type);
-            ok = !(layout->flags & (kLayoutUserCtorDtor | kLayoutPolymorphic));
-            for (u32 child = ok ? p->decls.data[layout->decl].first_child : 0; child != 0 && ok; child = p->decls.data[child].next) {
-                if (p->decls.data[child].kind == DeclKind::Field && p->decls.data[child].init != 0) ok = false;
-            }
+        ok = empty && bytes_type(s, type, 0) && !needs_destruction(s, type, 0);
+        // (No constructor to run, of the object's or its elements' class, that leaves anything
+        // but zeros: none of its own or of a base's or member's, no member with an initializer
+        // but zero, no virtual function or base.)
+        QualType object = type;
+        while (canonical_type(s, object).kind == TypeKind::Array) object = canonical_type(s, object).a;
+        if (ok && canonical_type(s, object).kind == TypeKind::Record) {
+            const RecordLayout* layout = plain_layout(s, object);
+            ok = layout != nullptr && default_is_zeros(s, layout, 0);
         }
     } else {
         ok = false;
@@ -10634,6 +10639,18 @@ void literal_into_array(Emit* e, u32 literal, Str to, u64 size, u32 align) {
          static_cast<unsigned long long>(literal_size < size ? literal_size : size));
 }
 
+// Makes `count` objects of class `element`, `element_size` bytes apart from `array` on, each
+// as one declared alone would be, in order: a short run one by one, a longer one in a loop
+// ("FString KeyNames[256]").
+void make_elements(Emit* e, QualType element, Str array, u64 count, u64 element_size) {
+    if (count > 64) {
+        ensure_block(e);
+        construct_each(e, element, 0, array, number_text(e, count), element_size);
+        return;
+    }
+    for (u64 i = 0; i < count && e->why == nullptr; ++i) construct_into(e, element, 0, true, offset_address(e, array, i * element_size));
+}
+
 u32 array_items_into(Emit* e, u32 first_item, Str to, QualType type, bool elided) {
     Sema* s = e->s;
     const Parser* p = s->p;
@@ -10746,6 +10763,17 @@ u32 array_items_into(Emit* e, u32 first_item, Str to, QualType type, bool elided
             body_pack_end(&e->typer, use, before);
         }
     }
+    // The elements the list leaves out, already zero: those of a class whose default
+    // constructor does something (members with initializers, a constructor of its own or of a
+    // base's, virtual functions or bases) are made by it, in order.
+    QualType object = c.a;
+    while (canonical_type(s, object).kind == TypeKind::Array) object = canonical_type(s, object).a;
+    u64 object_size = 0;
+    const RecordLayout* object_layout = canonical_type(s, object).kind == TypeKind::Record ? plain_layout(s, object) : nullptr;
+    if (e->why == nullptr && index < c.b && object_layout != nullptr && !special_trivial(s, object_layout, kSpecialDefault, 0) &&
+        sema_size_align(s, object, &object_size, &align, &why) && object_size != 0) {
+        make_elements(e, object & ~kQualMask, offset_address(e, to, index * element_size), (c.b - index) * element_size / object_size, object_size);
+    }
     return item;
 }
 
@@ -10762,9 +10790,9 @@ void list_into(Emit* e, u32 list, Str to, QualType type) {
         if (list_items_into(e, items.first, to, type, true) != 0 && e->why == nullptr) fail(e, "a list of several initializers for a union");
         return;
     }
-    // ("{}" for a class with virtual functions, which is no aggregate: zeros, then what the
-    // constructor it is given without declaring one does.)
-    if (layout != nullptr && items.first == 0 && (layout->flags & kLayoutPolymorphic) && layout->vbase_count == 0) {
+    // ("{}" for a class with virtual functions or virtual bases, which is no aggregate: zeros,
+    // then what the constructor it is given without declaring one does.)
+    if (layout != nullptr && items.first == 0 && ((layout->flags & kLayoutPolymorphic) || layout->vbase_count != 0)) {
         default_into(e, type, to, true, 0);
         return;
     }
@@ -11555,7 +11583,7 @@ void construct_into(Emit* e, QualType type, u32 init, bool direct, Str to) {
         // (Or "{}" for a class with virtual functions and no constructor of its own, which is no
         // aggregate: zeros, then what its constructor given without declaring it does.)
         const Node& braces = p->nodes.data[init];
-        bool polymorphic = (plain_layout(s, type)->flags & kLayoutPolymorphic) && plain_layout(s, type)->vbase_count == 0;
+        bool polymorphic = (plain_layout(s, type)->flags & kLayoutPolymorphic) || plain_layout(s, type)->vbase_count != 0;
         if (empty_pack || (polymorphic && braces.kind == NodeKind::InitList && braces.first == 0)) {
             e->part = part;
             default_into(e, type, to, true, 0);
@@ -14195,10 +14223,7 @@ void declare_local(Emit* e, u32 decl, bool made_now = false) {
         if (canonical_type(s, element).kind == TypeKind::Record) {
             const RecordLayout* layout = plain_layout(s, element);
             OverloadResult r = layout != nullptr ? body_constructor(&e->typer, element & ~kQualMask, 0, true) : OverloadResult{};
-            bool nothing = layout != nullptr && r.kind == Overload::Chosen && r.implicit == kImplicitDefault && !(layout->flags & kLayoutUserCtorDtor);
-            for (u32 child = nothing ? p->decls.data[layout->decl].first_child : 0; child != 0; child = p->decls.data[child].next) {
-                if (p->decls.data[child].kind == DeclKind::Field && p->decls.data[child].init != 0) nothing = false;
-            }
+            bool nothing = layout != nullptr && r.kind == Overload::Chosen && r.implicit == kImplicitDefault && special_trivial(s, layout, kSpecialDefault, 0);
             if (!nothing) {
                 // Each element is made as an object declared alone would be, in order.
                 u64 size = 0;
@@ -14211,44 +14236,7 @@ void declare_local(Emit* e, u32 decl, bool made_now = false) {
                 }
                 char* array_text = static_cast<char*>(arena_push(e->scratch, 16, 1));
                 int array_len = std::snprintf(array_text, 16, "%%v%u", decl);
-                Str array = Str{array_text, static_cast<u64>(array_len)};
-                u64 count = size / element_size;
-                if (count <= 64) {
-                    for (u64 i = 0; i < count && e->why == nullptr; ++i) {
-                        construct_into(e, element & ~kQualMask, 0, true, offset_address(e, array, i * element_size));
-                    }
-                } else {
-                    // (A longer one in a loop, its index counting up: "FString KeyNames[256]".)
-                    Str index = temp_slot(e, 8, 8);
-                    if (e->why != nullptr) return;
-                    ensure_block(e);
-                    putf(e->out, "  store i64 0, ptr %.*s, align 8\n", S(index));
-                    u32 head = e->labels++;
-                    u32 body = e->labels++;
-                    u32 done = e->labels++;
-                    branch(e, head);
-                    begin_block(e, head);
-                    Str at = temp_name(e);
-                    Str more = temp_name(e);
-                    putf(e->out, "  %.*s = load i64, ptr %.*s, align 8\n", S(at), S(index));
-                    putf(e->out, "  %.*s = icmp ult i64 %.*s, %llu\n", S(more), S(at), static_cast<unsigned long long>(count));
-                    branch_if(e, more, body, done);
-                    begin_block(e, body);
-                    Str bytes = temp_name(e);
-                    Str place = temp_name(e);
-                    putf(e->out, "  %.*s = mul i64 %.*s, %llu\n", S(bytes), S(at), static_cast<unsigned long long>(element_size));
-                    putf(e->out, "  %.*s = getelementptr inbounds i8, ptr %.*s, i64 %.*s\n", S(place), S(array), S(bytes));
-                    construct_into(e, element & ~kQualMask, 0, true, place);
-                    if (e->why != nullptr) return;
-                    ensure_block(e);
-                    Str again = temp_name(e);
-                    Str next = temp_name(e);
-                    putf(e->out, "  %.*s = load i64, ptr %.*s, align 8\n", S(again), S(index));
-                    putf(e->out, "  %.*s = add i64 %.*s, 1\n", S(next), S(again));
-                    putf(e->out, "  store i64 %.*s, ptr %.*s, align 8\n", S(next), S(index));
-                    branch(e, head);
-                    begin_block(e, done);
-                }
+                make_elements(e, element & ~kQualMask, Str{array_text, static_cast<u64>(array_len)}, size / element_size, element_size);
             }
         }
         if (ended) push_clean(e, Str{ended_text, static_cast<u64>(ended_len)}, type & ~kQualMask);
@@ -20956,7 +20944,7 @@ static bool special_trivial(Sema* s, const RecordLayout* layout, u32 kind, u32 d
     const Parser* p = s->p;
     if (depth > kMaxObjectNesting) return false;
     const RecordLayout copy = *layout;
-    if (copy.flags & kLayoutPolymorphic) return false;
+    if ((copy.flags & kLayoutPolymorphic) || copy.vbase_count != 0) return false;
     DeclaredSpecials d = declared_specials(s, &copy);
     if (d.decl[kind] != 0 && !d.defaulted[kind]) return false;
     // (A move that is the copy: the copy's.)
@@ -20980,6 +20968,53 @@ static bool special_trivial(Sema* s, const RecordLayout* layout, u32 kind, u32 d
         Why why = Why::None;
         const RecordLayout* inner = sema_type_layout(s, q & ~kQualMask, &why);
         if (inner == nullptr || !special_trivial(s, inner, kind, depth + 1)) return false;
+    }
+    return true;
+}
+
+// Whether making an object of the class by its default constructor only leaves zeros where it
+// was already zero: the constructor is trivial but for members whose initializers are zeros
+// ("const int* p = nullptr;", in a base or a member too, as Unreal's stat counters have it).
+static bool default_is_zeros(Sema* s, const RecordLayout* layout, u32 depth) {
+    const Parser* p = s->p;
+    if (depth > kMaxObjectNesting) return false;
+    const RecordLayout copy = *layout;
+    if ((copy.flags & kLayoutPolymorphic) || copy.vbase_count != 0) return false;
+    DeclaredSpecials d = declared_specials(s, &copy);
+    if (d.decl[kSpecialDefault] != 0 && !d.defaulted[kSpecialDefault]) return false;
+    for (u32 i = 0; i < copy.base_count; ++i) {
+        const BasePlace base = s->bases.data[copy.first_base + i];
+        Why why = Why::None;
+        const RecordLayout* inner = layout_of(s, base.decl, base.inst, &why);
+        if (inner == nullptr || !default_is_zeros(s, inner, depth + 1)) return false;
+    }
+    for (u32 child = p->decls.data[copy.decl].first_child; child != 0; child = p->decls.data[child].next) {
+        if (p->decls.data[child].kind != DeclKind::Field) continue;
+        QualType member = decl_type(s, child, copy.inst);
+        if (member == 0 || is_unresolved(s, member)) return false;
+        QualType q = canonical(s, member);
+        while (canonical_type(s, q).kind == TypeKind::Array) q = canonical(s, canonical_type(s, q).a);
+        u32 init = p->decls.data[child].init;
+        if (init != 0) {
+            // (A number or a pointer whose initializer is zero, "= nullptr", "= 0", "{}".)
+            Scalar sc = scalar_of(s, member);
+            if (canonical_type(s, member).kind == TypeKind::Array || !(sc.kind == kInt || sc.kind == kBool || sc.kind == kPointer || sc.kind == kFloat)) return false;
+            const Node& in = p->nodes.data[init];
+            if (in.kind == NodeKind::InitList || in.kind == NodeKind::ParenInit) {
+                if (in.first != in.last) return false;
+                init = in.first;
+                if (init == 0) continue;
+            }
+            if (p->nodes.data[init].kind == NodeKind::Nullptr) continue;
+            Value v = {};
+            Why why = Why::None;
+            if (!eval_node(s, init, Env{copy.inst, child}, &v, &why) || v.bits != 0 || v.object != 0) return false;
+            continue;
+        }
+        if (canonical_type(s, q).kind != TypeKind::Record) continue;
+        Why why = Why::None;
+        const RecordLayout* inner = sema_type_layout(s, q & ~kQualMask, &why);
+        if (inner == nullptr || !default_is_zeros(s, inner, depth + 1)) return false;
     }
     return true;
 }

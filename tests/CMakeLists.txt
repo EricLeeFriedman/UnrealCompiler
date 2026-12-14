@@ -8,6 +8,9 @@ add_subdirectory(sema)
 if(Python3_FOUND)
     add_test(NAME package.layout
         COMMAND "${Python3_EXECUTABLE}" -m unittest discover -s "${PROJECT_SOURCE_DIR}/tools/package" -v)
+    # The UBT edits for Compiler=Ucc and the executor (tools/engine/install_ucc.py).
+    add_test(NAME engine.install
+        COMMAND "${Python3_EXECUTABLE}" -m unittest discover -s "${PROJECT_SOURCE_DIR}/tools/engine" -p "test_*.py" -v)
 endif()
 
 # Static check: nothing under src/ may name the heap or a heap-backed std type.

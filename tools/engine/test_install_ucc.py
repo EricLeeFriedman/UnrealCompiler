@@ -1,0 +1,177 @@
+#!/usr/bin/env python3
+"""Tests install_ucc.py on a stand-in UBT made of the lines its edits anchor to, as they read in
+UE 5.8.4. A real engine check: python install_ucc.py --engine <engine> --check.
+
+    python -m unittest discover -s tools/engine -p "test_*.py"
+"""
+
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import install_ucc  # noqa: E402
+
+FILES = {
+    "Platform/Windows/UEBuildWindows.cs": """﻿namespace UnrealBuildTool
+{
+	public enum WindowsCompiler
+	{
+		Default,
+		Clang,
+		ClangCustom,
+		Intel,
+		VisualStudio2022,
+	}
+	public static class WindowsCompilerExtensions
+	{
+		public static bool IsClang(this WindowsCompiler Compiler)
+		{
+			return Compiler == WindowsCompiler.Clang || Compiler == WindowsCompiler.ClangCustom;
+		}
+	}
+	class WindowsPlatform
+	{
+		public string GetVisualStudioCompilerVersionName()
+		{
+			switch (Compiler)
+			{
+				case WindowsCompiler.Clang:
+				case WindowsCompiler.ClangCustom:
+				case WindowsCompiler.VisualStudio2022:
+					return "2015";
+			}
+		}
+	}
+}
+""",
+    "Platform/Windows/MicrosoftPlatformSDK.cs": """class MicrosoftPlatformSDK
+{
+		static List<ToolChainInstallation> FindToolChainInstallations(WindowsCompiler Compiler, ILogger Logger)
+		{
+					if (Compiler == WindowsCompiler.Clang)
+					{
+					}
+					else if (Compiler == WindowsCompiler.Intel)
+					{
+					}
+		}
+}
+""",
+    "Platform/Windows/VCEnvironment.cs": """class VCEnvironment
+{
+		static FileReference GetCompilerToolPath(WindowsCompiler Compiler, UnrealArch Architecture, DirectoryReference CompilerDir)
+		{
+			if (Compiler == WindowsCompiler.Clang)
+			{
+			}
+			else if (Compiler == WindowsCompiler.ClangCustom)
+			{
+			}
+		}
+		FileReference GetLinkerToolPath(WindowsCompiler Compiler, UnrealArch Architecture, DirectoryReference CompilerDir, DirectoryReference ToochainDir)
+		{
+			if (bAllowRadLinker)
+			{
+			}
+			else if ((Compiler == WindowsCompiler.Clang || Compiler == WindowsCompiler.ClangCustom) && bAllowClangLinker)
+			{
+			}
+		}
+}
+""",
+    "Executors/ExecutorFactory.cs": """internal class ExecutorFactory : IExecutorFactory
+{
+	public ActionExecutor GetExecutor(BuildConfiguration buildConfiguration, int actionCount, IEnumerable<TargetDescriptor> targetDescriptors, ILogger logger)
+	{
+		{ ActionExecutor? uccBuild = UccBuildExecutor.TryCreate(logger); if (uccBuild != null) { return uccBuild; } } // UnrealCompiler: ucc-build executor
+		return null;
+	}
+	public ActionExecutor? PrecreateExecutor(BuildConfiguration buildConfiguration, IEnumerable<TargetDescriptor> targetDescriptors, ILogger logger)
+	{
+		return null;
+	}
+}
+""",
+}
+
+
+def run(*args):
+    return subprocess.run([sys.executable, str(HERE / "install_ucc.py"), *args], capture_output=True, text=True, timeout=60)
+
+
+class InstallUcc(unittest.TestCase):
+    def setUp(self):
+        self._temp = tempfile.TemporaryDirectory(prefix="ucc engine ")
+        self.engine = Path(self._temp.name)
+        self.originals = {}
+        for name, text in FILES.items():
+            path = self.engine / install_ucc.UBT / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            data = text.replace("\n", "\r\n").encode("utf-8")  # as the engine has them
+            path.write_bytes(data)
+            self.originals[name] = data
+
+    def tearDown(self):
+        self._temp.cleanup()
+
+    def text(self, name):
+        return (self.engine / install_ucc.UBT / name).read_bytes().decode("utf-8")
+
+    def test_apply_check_uninstall(self):
+        self.assertEqual(run("--engine", str(self.engine), "--check").returncode, 1)
+        result = run("--engine", str(self.engine))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(run("--engine", str(self.engine), "--check").returncode, 0)
+
+        windows = self.text("Platform/Windows/UEBuildWindows.cs")
+        self.assertTrue(windows.startswith("﻿"))  # the byte order mark is kept
+        lines = windows.split("\r\n")
+        self.assertIn("\t\tUcc, " + install_ucc.MARKER, lines)
+        self.assertLess(lines.index("\t\tUcc, " + install_ucc.MARKER), lines.index("\t\tIntel,"))  # before IsMSVC's range
+        self.assertEqual(lines[lines.index("\t\tpublic static bool IsClang(this WindowsCompiler Compiler)") + 2],
+                         "\t\t\tif (Compiler == WindowsCompiler.Ucc) { return true; } " + install_ucc.MARKER)
+        self.assertIn("\t\t\t\tcase WindowsCompiler.Ucc: " + install_ucc.MARKER, lines)
+        self.assertNotIn("\n", windows.replace("\r\n", ""))  # line ends stay CRLF
+
+        sdk = self.text("Platform/Windows/MicrosoftPlatformSDK.cs").split("\r\n")
+        at = next(i for i, l in enumerate(sdk) if "WindowsCompiler.Ucc" in l)
+        self.assertIn("UccPackage.FindToolChainDirectory(Logger)", sdk[at])
+        self.assertIn("else if (Compiler == WindowsCompiler.Intel)", sdk[at + 1])
+
+        env = self.text("Platform/Windows/VCEnvironment.cs")
+        self.assertEqual(env.count("WindowsCompiler.Ucc"), 2)
+        factory = self.text("Executors/ExecutorFactory.cs")
+        self.assertEqual(factory.count("UccBuildExecutor.TryCreate(targetDescriptors, logger)"), 2)
+        self.assertNotIn("TryCreate(logger)", factory)  # an older install's hook is replaced
+        restricted = self.engine / install_ucc.RESTRICTED
+        self.assertTrue((restricted / "UccPackage.cs").is_file() and (restricted / "UccBuildExecutor.cs").is_file())
+
+        # Again: nothing doubles.
+        self.assertEqual(run("--engine", str(self.engine)).returncode, 0)
+        self.assertEqual(self.text("Executors/ExecutorFactory.cs").count("TryCreate("), 2)
+
+        # Out again: every file as it was, less the old install's line.
+        result = run("--engine", str(self.engine), "--uninstall")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        for name, data in self.originals.items():
+            expected = data if name != "Executors/ExecutorFactory.cs" else b"\r\n".join(
+                line for line in data.split(b"\r\n") if b"ucc-build executor" not in line)
+            self.assertEqual((self.engine / install_ucc.UBT / name).read_bytes(), expected, name)
+        self.assertFalse((self.engine / "Engine/Restricted/UnrealCompiler").exists())
+
+    def test_missing_anchor_changes_nothing(self):
+        path = self.engine / install_ucc.UBT / "Platform/Windows/VCEnvironment.cs"
+        path.write_bytes(path.read_bytes().replace(b"ClangCustom) && bAllowClangLinker", b"Renamed) && bAllowClangLinker"))
+        before = {p: p.read_bytes() for p in self.engine.rglob("*.cs")}
+        result = run("--engine", str(self.engine))
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("the linker's path", result.stderr)
+        self.assertEqual({p: p.read_bytes() for p in self.engine.rglob("*.cs")}, before)
+
+
+if __name__ == "__main__":
+    unittest.main()

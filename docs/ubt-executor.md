@@ -17,27 +17,28 @@ that takes whole groups at once will plug in.
 ## Inside UBT
 
 The usual way. Once installed, every UBT build (Build.bat, an IDE's build command, UAT) hands
-its actions to `ucc-build`, with nothing else to change. The compiler goes into the project or
-engine as a package folder, and the engine gets a small executor that finds it
-([packaging.md](packaging.md)):
+its actions to `ucc-build`, with nothing else to change. The executor is a scheduler only: it
+runs the commands UBT wrote, with whatever compiler the build chose. Our compiler comes in
+separately, as `Compiler=Ucc` ([packaging.md](packaging.md)). Both are installed from the
+package, which goes into the project's or the engine's `ThirdParty` folder:
 
 ```powershell
 cmake --build build --config Release
-python tools\package\make_package.py --dest <engine root>\Engine\Source\ThirdParty\UnrealCompiler
-powershell -ExecutionPolicy Bypass -File tools\engine\install-ucc-executor.ps1
+python tools\package\make_package.py --build-dir build\default --dest <project>\ThirdParty\UnrealCompiler
+powershell -ExecutionPolicy Bypass -File <project>\ThirdParty\UnrealCompiler\Engine\install-ucc.ps1
 ```
 
 UBT picks its executor from a fixed list (UBA, XGE, SNDBS, FASTBuild), and plugins cannot add
-one, so the script changes the engine checkout. It copies our executor,
-`tools/engine/ubt/UccBuildExecutor.cs`, to
-`Engine/Restricted/UnrealCompiler/Source/Programs/UnrealBuildTool/`, a folder UBT's project
-compiles with its own sources, adds one line to the start of `ExecutorFactory.GetExecutor`
-and `PrecreateExecutor` that returns our executor when it finds a package, and rebuilds UBT. No
-engine source goes into this repository. Rebuilding `ucc-build` means making the package again;
-`-Uninstall` takes the executor out.
+one, so the script changes the engine checkout. It copies `tools/engine/ubt/UccPackage.cs` and
+`UccBuildExecutor.cs` to `Engine/Restricted/UnrealCompiler/Source/Programs/UnrealBuildTool/`, a
+folder UBT's project compiles with its own sources, makes the edits listed in
+[ubt-compiler-ucc.md](ubt-compiler-ucc.md) (one line each at the start of
+`ExecutorFactory.GetExecutor` and `PrecreateExecutor` for the executor, the rest for
+`Compiler=Ucc`), and rebuilds UBT. No engine source goes into this repository. `-Uninstall`
+takes it all out.
 
 The executor writes the actions in the format of `-WriteOutdatedActions` (below) and runs
-`ucc-build run --frontend <package>\Win64\ucc-shim.exe` on them, with each build's times kept in
+`ucc-build run` on them from the package's `Win64` folder, with each build's times kept in
 `<project>/Intermediate/UccBuild/history.txt`. `ucc-build`'s output goes through UBT's log parser,
 so errors are reported as with UBT's own executors, and UBT checks the outputs afterwards as
 usual. A one-file change through the engine's own Build.bat:
@@ -403,8 +404,9 @@ output path, so it names the same action in every later export.
 
 ## Limits
 
-- The executor does not run our frontend itself: with `--frontend` it starts the shim in place of
-  clang-cl, and our frontend compiles one file per process there. Through the compile server,
+- The executor does not run our frontend itself: with `Compiler=Ucc` UBT's commands name our
+  frontend, which compiles one file per process. (`ucc-build --frontend <shim>` can also put it in
+  place of a clang-cl build's compiler by hand; the executor does not do that.) Through the compile server,
   compiles run the command UBT wrote.
 - Without `--history`, costs are a fixed one second per action and priority is chain length.
   The history keeps the last time seen, not an average, and never drops old entries.

@@ -45,8 +45,8 @@ function(uc_version_resource target name description)
   endif()
 endfunction()
 
-uc_version_resource(ucc-shim ucc "UnrealCompiler compiler (ucc)")
-uc_version_resource(ucc-server ucc-server "UnrealCompiler compile server")
+uc_version_resource(ucc-shim ucc "ucc.exe")
+uc_version_resource(ucc-server ucc-server "ucc-server.exe")
 
 # ---------------------------------------------------------------- tests
 

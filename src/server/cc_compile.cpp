@@ -72,6 +72,11 @@ static void append_decimal(char* out, u32* n, u64 value) {
     while (count) out[(*n)++] = digits[--count];
 }
 
+// A predefines listing as clang-cl writes it: not empty, and ending with its last line's line
+// break. An empty or cut-short file in the cache (an earlier run whose listing went astray) is
+// made again rather than used.
+static bool whole_listing(Bytes text) { return text.size != 0 && text.data[text.size - 1] == '\n'; }
+
 // The predefined macros clang-cl has for the compile's flags (compile_suite.py write_job): kept in the
 // cache folder, one file per set of flags, made by the first compile that needs it. Concurrent
 // compiles may each make it; each writes its own file and renames it into place.
@@ -83,7 +88,7 @@ static bool predefines(Arena* arena, const CcSettings& settings, Str cwd, Slice<
     if (lang_c) key = hash_str(str_lit("C"), key + 1);
     OsStr path = cache_file(arena, settings.cache_dir, key, ".h");
     Bytes text = {};
-    if (os_read_file(arena, path, &text)) {
+    if (os_read_file(arena, path, &text) && whole_listing(text)) {
         *out = str_of(text);
         return true;
     }
@@ -116,7 +121,7 @@ static bool predefines(Arena* arena, const CcSettings& settings, Str cwd, Slice<
     run.stderr_path = run.stdout_path;
     RunResult r = os_run(arena, settings.real_compiler, os_args_from_list(arena, {&at_rsp, 1}), run);
     os_delete_file(rsp);
-    if (!r.spawned || r.exit_code != 0 || !os_read_file(arena, tmp, &text)) {
+    if (!r.spawned || r.exit_code != 0 || !os_read_file(arena, tmp, &text) || !whole_listing(text)) {
         os_delete_file(tmp);
         return false;
     }

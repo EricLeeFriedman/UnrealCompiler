@@ -14,20 +14,10 @@ runs a UBT build's whole action list with whatever compiler the build uses
 
 ## How a build runs
 
-```mermaid
-flowchart TD
-    UBT["Unreal Build Tool<br/>(Compiler=Ucc)"]
-    UBT --> UBE["UccBuildExecutor<br/>(our UBT executor class)"]
-    UBE --> SCHED["ucc-build.exe<br/>(build scheduler)"]
-    SCHED --> UCC["ucc.exe<br/>(compiler driver)"]
-    UCC -->|"C++ files"| FE["Our frontend<br/>(C++ → LLVM IR)"]
-    FE --> BE["LLVM backend<br/>(bundled clang-cl -x ir -O2)"]
-    UCC -->|"C files, PCH creation,<br/>fallback"| CL["Bundled clang-cl"]
-    BE --> OBJ[".obj files"]
-    CL --> OBJ
-    OBJ --> LINK["lld-link"]
-    LINK --> OUT["DLLs and EXEs"]
-```
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/build-flow-dark.svg">
+  <img src="docs/images/build-flow.svg" width="680" alt="Unreal Build Tool with Compiler=Ucc contains UccBuildExecutor, which hands every action to ucc-build.exe, the build scheduler. ucc-build runs each compile as ucc.exe in driver mode, which picks a route: C++ files go to ucc.exe in frontend mode (parse, analyze, emit LLVM IR) and then the LLVM backend at -O2; C files, PCH creation and fallbacks go to the bundled clang-cl. Both produce .obj files, which lld-link links into DLLs and EXEs.">
+</picture>
 
 - **Unreal Build Tool (UBT)** decides what has to run. `Compiler=Ucc` (a small patch to five UBT
   files) makes it write each compile as a call to our `ucc.exe`, laid out like a clang-cl

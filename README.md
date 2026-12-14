@@ -12,6 +12,44 @@ patch to five UBT files. It also has a build scheduler, `ucc-build`, a standalon
 runs a UBT build's whole action list with whatever compiler the build uses
 ([docs/build-scheduler.md](docs/build-scheduler.md)).
 
+## How a build runs
+
+```mermaid
+flowchart TD
+    UBT["Unreal Build Tool<br/>Compiler=Ucc: plans the build's actions"]
+    UBT -->|"installed and package found"| UBE["UccBuildExecutor<br/>(our UBT executor class)"]
+    UBT -->|"otherwise, or UCC_BUILD_DISABLE=1"| UBA["UBT's own executor<br/>(UBA by default)"]
+    UBE -->|"hands over every action"| UB["ucc-build.exe<br/>(build scheduler)"]
+    UB --> Compile
+    UBA --> Compile
+    Compile["Compile actions:<br/>ucc.exe (our compiler driver)"]
+    Compile -->|"C++ file to an object"| FE["ucc.exe --ucc-frontend<br/>our frontend: preprocess, parse,<br/>semantic analysis, LLVM IR"]
+    FE -->|"IR module"| LLVM["bundled clang-cl -x ir -O2<br/>(LLVM backend)"]
+    Compile -->|"C file, PCH creation,<br/>or anything our frontend rejects"| CL["bundled clang-cl"]
+    FE -. "error or incomplete module" .-> CL
+    LLVM --> OBJ[".obj files"]
+    CL --> OBJ
+    OBJ --> Link["Link actions: lld-link.exe"]
+    UB --> Link
+    UBA --> Link
+    Link --> OUT["DLLs and EXEs"]
+```
+
+- **Unreal Build Tool (UBT)** decides what has to run. `Compiler=Ucc` (a small patch to five UBT
+  files) makes it write each compile as a call to our `ucc.exe`, laid out like a clang-cl
+  toolchain.
+- **Executors** are UBT's own concept: the class that runs a build's actions.
+  `UccBuildExecutor` is the one we add. It does nothing but hand every action to
+  **`ucc-build.exe`**, our build scheduler, which sees the whole build at once and runs the
+  actions with the most work waiting on them first. Without it, UBT's own executor runs the same
+  actions, and the compiler is still ours. `ucc-build` can also send compiles to `ucc-server`,
+  a compile server that stays up between builds.
+- **`ucc.exe`** is the compiler UBT runs. For a C++ file it starts itself again with
+  `--ucc-frontend`, which runs our frontend and hands the LLVM IR to the bundled clang-cl for
+  LLVM's `-O2` code generation. C files, precompiled-header creation, and any file our frontend
+  can't finish go to the bundled clang-cl unchanged, so a build always completes.
+- **Linking** is UBT's own link actions, run with LLVM's `lld-link.exe` from the same package.
+
 ## Status
 
 The frontend is complete enough to build Unreal Engine end to end. What remains is coverage of

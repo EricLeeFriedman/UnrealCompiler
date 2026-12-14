@@ -50,7 +50,3 @@ Engine source is never committed here. Epic's EULA allows sharing it only with o
 through Epic's GitHub fork network, and it is over 100 GB with dependencies. Instead,
 `tools/engine/engine.lock.json` pins one commit of a private fork of `EpicGames/UnrealEngine`,
 and `tools/engine/fetch-engine.ps1` checks it out and runs `Setup.bat`.
-
-## License
-
-Proprietary, all rights reserved. See [LICENSE](LICENSE).

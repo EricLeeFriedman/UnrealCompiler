@@ -7344,6 +7344,10 @@ Str converted_for_reference(Emit* e, u32 arg, QualType to) {
             if (e->why != nullptr) return Str{};
             return made.text;
         }
+        // (Or to one of a class derived from this one, "operator Dv&()" for a "B2&" with B2 a
+        // base of Dv: that, whose part is referred to as a reference to the object is.
+        // [dcl.init.ref]/5.1.2)
+        if (converter == 0 && class_conversion_to_base(s, from, target, (canonical(s, written.type) & kQualConst) != 0, &converter_inst) != 0) return Str{};
     }
     const RecordLayout* layout = plain_layout(s, target);
     if (layout == nullptr) {

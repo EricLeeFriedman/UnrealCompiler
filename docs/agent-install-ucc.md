@@ -42,7 +42,7 @@ gh release download --repo EricLeeFriedman/UnrealCompiler --pattern UnrealCompil
 Expand-Archive $env:TEMP\ucc\UnrealCompiler-Win64.zip -DestinationPath (Split-Path $PKGDIR) -Force
 ```
 
-If `PKGDIR` already exists, move it aside first, for example to `PKGDIR.old`. Don't merge an old
+Don't add `PKGDIR` to Perforce or git: it is a download. If `PKGDIR` already exists, move it aside first, for example to `PKGDIR.old`. Don't merge an old
 package and a new one.
 
 Check that:
@@ -90,11 +90,19 @@ Check that:
 - In `ucc-check.json`, the `CommandPath` of compile actions is
   `<PKGDIR>\Win64\toolchain\bin\ucc.exe`.
 
+Expect `ucc-check.json` to list every compile and link of the target. Ucc shares the
+`Intermediate` folders with the previous compiler, so its first build compiles everything again.
+That is not a failure. After an update to a new package, this list can be longer than what the
+build then runs.
+
 ## 5. Build once with Compiler=Ucc
 
 ```powershell
 Engine\Build\BatchFiles\Build.bat $TARGET Win64 Development -Project="$PROJECT" -Compiler=Ucc
 ```
+
+This is a full build: plan for roughly a clean build's time (the HOSS editor, 1,848 compiles
+with full debug info, took 60 minutes on 14 cores). Run it in the background and wait for it.
 
 Report:
 
@@ -104,6 +112,15 @@ Report:
 
 A build error that the normal compiler does not give is a finding. Report the file and the error
 message.
+
+Then start the editor once without a window, from `ROOT`:
+
+```powershell
+Engine\Binaries\Win64\UnrealEditor-Cmd.exe "$PROJECT" -nullrhi -unattended -nosplash -ExecCmds="QUIT_EDITOR" -abslog="$env:TEMP\ucc-editor.log"
+```
+
+It must exit with 0, and `ucc-editor.log` must have `Engine is initialized` and no `Error:` lines.
+A crash or an error here that a build with the normal compiler does not have is a finding.
 
 ## 6. Make it the project's compiler
 
@@ -127,3 +144,6 @@ Undo only the steps that you did, in reverse order:
    files you opened in step 3.
 3. Delete `PKGDIR`, and put `PKGDIR.old` back if you moved one aside.
 4. Repeat step 1 (record the starting state). It must report the same compiler as before.
+
+The next build with the old compiler compiles everything again, because both compilers share the
+`Intermediate` folders. Tell the person before they start it.

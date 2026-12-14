@@ -96,6 +96,19 @@ Compiler=Ucc: using D:\Dev\MyGame\ThirdParty\UnrealCompiler (version 2026-12-14-
 - Any other line means the package's own LLVM compiled it, and the line says why. A file our
   frontend can't handle yet still compiles, so the build completes either way.
 
+The first build with Ucc compiles everything again. Ucc writes its objects to the same
+`Intermediate` folders as the compiler you used before, and objects from another compiler don't
+count. Expect about the time of a full clean build: the HOSS editor (1,848 compiles, full debug
+info) took 60 minutes on a 14-core machine. Later builds are incremental as usual.
+
+To check the result, start the editor once without a window:
+
+```powershell
+Engine\Binaries\Win64\UnrealEditor-Cmd.exe <path to .uproject> -nullrhi -unattended -nosplash -ExecCmds="QUIT_EDITOR"
+```
+
+It should exit with 0, and its log should have `Engine is initialized` and no `Error:` lines.
+
 If the package is missing or incomplete, UBT warns `Compiler=Ucc: ...` with the reason, then
 stops because it found no Ucc toolchain.
 
@@ -105,6 +118,8 @@ stops because it found no Ucc toolchain.
 - For good, take `Compiler=Ucc` out of the config. You can leave the engine change in: builds
   without `Compiler=Ucc` don't use it. To take the change out too, run
   `install-ucc.ps1 -Uninstall`, which also rebuilds UBT.
+- Switching back also compiles everything again, for the same reason as the first Ucc build:
+  both compilers share the `Intermediate` folders.
 - The executor only schedules UBT's actions, with whatever compiler the build uses. To use UBT's
   own executor for one build, set `UCC_BUILD_DISABLE=1`.
 
@@ -112,4 +127,10 @@ stops because it found no Ucc toolchain.
 
 Download the new release and replace the `UnrealCompiler` folder. If the new release's
 `ucc-package.txt` has a different `format` from the old one, run `install-ucc.ps1` again. UBT's
-warning says so when this is needed.
+warning says so when this is needed. Under Perforce, check the UBT files out first, as in step 2.
+
+A new release usually costs only the files it compiles differently. A release that changes the
+compiler's path (format 4 renamed it from `bin\clang-cl.exe` to `bin\ucc.exe`) relinks every
+module once.
+
+The package folder is a download, not source: don't add it to Perforce or git.

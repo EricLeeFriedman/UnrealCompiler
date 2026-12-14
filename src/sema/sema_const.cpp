@@ -2468,6 +2468,11 @@ Flow exec(Eval* e, u32 node, Value* result, u32 depth) {
             }
             return Flow::Next;
         case NodeKind::Return:
+            if (n.first == 0) {
+                // ("return;" of a function that returns nothing, MSVC's basic_string::_Construct.)
+                *result = Value{};
+                return Flow::Return;
+            }
             if (e->returned_place != nullptr) {
                 // (A reference returned to be assigned through: the place it names.)
                 Value* place = n.first != 0 ? place_of(e, n.first, depth + 1) : nullptr;
@@ -2603,6 +2608,13 @@ Flow exec(Eval* e, u32 node, Value* result, u32 depth) {
                 if ((in.kind == NodeKind::InitList || in.kind == NodeKind::ParenInit) && in.first != 0 && in.first == in.last) init = in.first;
                 Value v = {};
                 if (!eval(e, init, &v, depth + 1)) return Flow::Fail;
+                // (A reference to an object of a class, "auto& _My_data = _Mypair._Myval2;" of MSVC's
+                // basic_string: that object, which writes through it change. Never a copy.)
+                if (type != 0 && is_record_value(s, v) && (type_of(s, type).kind == TypeKind::LValueRef || type_of(s, type).kind == TypeKind::RValueRef)) {
+                    e->frame->decls[e->frame->count] = decl;
+                    e->frame->values[e->frame->count++] = v;
+                    continue;
+                }
                 // (A reference to const, "const T& Value = InArray[i];": what it refers to, which it
                 // cannot change. An object of a class is the same object.)
                 if (type != 0 && !is_unresolved(s, type) && canonical_type(s, type).kind == TypeKind::LValueRef && (canonical_type(s, type).a & kQualConst) &&
@@ -4663,6 +4675,51 @@ static int string_length_call(Eval* e, const Node& callee, u32 first_arg, Value*
     return -1;  // (no zero: past its end)
 }
 
+// "__builtin_memcpy(d, s, n)" and "__builtin_memmove(d, s, n)" (std::char_traits' copy() and
+// move() in MSVC's library, as they are constant evaluated): n bytes of elements of scalar type
+// from one array the evaluator holds to another, d as the result. 1 if done, -1 if not, 0 for a
+// call that is neither.
+static int copy_bytes_call(Eval* e, const Node& callee, u32 first_arg, Value* out, u32 depth) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    if (callee.kind != NodeKind::Name || callee.ref != 0 || (callee.extra != 0 && callee.extra != callee.tok)) return 0;
+    const PpToken& word = tok_at(s, callee.tok);
+    Str text = word.kind == Tok::Identifier ? ident_text(s, word.ident) : Str{};
+    if (!str_eq(text, str_lit("__builtin_memcpy")) && !str_eq(text, str_lit("__builtin_memmove"))) return 0;
+    u32 from_node = first_arg != 0 ? p->nodes.data[first_arg].next : 0;
+    u32 count_node = from_node != 0 ? p->nodes.data[from_node].next : 0;
+    if (count_node == 0 || p->nodes.data[count_node].next != 0) return -1;
+    Value to = {};
+    Value from = {};
+    Value bytes = {};
+    if (!eval(e, first_arg, &to, depth + 1) || !eval(e, from_node, &from, depth + 1) || !eval(e, count_node, &bytes, depth + 1)) return -1;
+    if (to.object == 0 || from.object == 0 || is_record_value(s, to) || is_record_value(s, from) || bytes.object != 0) return -1;
+    // (Each slot an element, of the type the destination points to.)
+    QualType pointer = expression_type(e, first_arg, depth + 1);
+    if (pointer == 0 || is_unresolved(s, pointer) || canonical_type(s, pointer).kind != TypeKind::Pointer) return -1;
+    QualType element = canonical(s, canonical_type(s, pointer).a) & ~kQualMask;
+    u64 size = 0;
+    u32 align = 0;
+    Why why = Why::None;
+    if (!sema_size_align(s, element, &size, &align, &why) || size == 0 || bytes.bits % size != 0 || slot_count(s, element, 0) != 1) return -1;
+    u64 count = bytes.bits / size;
+    u64 to_length = 0;
+    u64 from_length = 0;
+    Value* target = block_slots(e, to.object, &to_length);
+    const Value* source = block_slots(e, from.object, &from_length);
+    if (target == nullptr || source == nullptr || to.bits + count > to_length || from.bits + count > from_length) return -1;
+    if (count != 0 && is_persistent_slot(s, target)) return -1;  // (a constant's object)
+    if (count > 0x100000) return -1;
+    // (memmove's overlap: copied through scratch.)
+    Temp temp = temp_begin(&s->scratch);
+    Value* held = push_array<Value>(&s->scratch, count + 1);
+    for (u64 i = 0; i < count; ++i) held[i] = source[from.bits + i];
+    for (u64 i = 0; i < count; ++i) target[to.bits + i] = held[i];
+    temp_end(temp);
+    *out = to;
+    return 1;
+}
+
 // "__builtin_expect(x, c)" and "__builtin_expect_with_probability(x, c, p)" (Unreal's
 // LIKELY/UNLIKELY, in "check(expr)" of a constexpr constructor, TArrayView's): the value of x.
 // 1 if it is worked out, -1 if not, 0 for a call that is neither.
@@ -4946,6 +5003,9 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
     u32 found = 0;
     u32 inst = 0;
     Value this_value = {};
+    // (Whether the object a member function is called on is const: of member functions that
+    // differ only in that, "_Getal()" and "_Getal() const" of MSVC's basic_string, the one for it.)
+    bool const_object = false;
     bool object_call = callee.kind != NodeKind::Name && callee.kind != NodeKind::Member;
     if (object_call) {
         int done = object_operator_call(e, callee_node, first_arg, &found, &inst, &this_value, out, depth);
@@ -4964,6 +5024,8 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
         if (folded != 0) return folded > 0 || fail(e, Why::Constant);
         int counted = string_length_call(e, callee, first_arg, out, depth);
         if (counted != 0) return counted > 0 || fail(e, Why::Constant);
+        int copied = copy_bytes_call(e, callee, first_arg, out, depth);
+        if (copied != 0) return copied > 0 || fail(e, Why::Constant);
         int expected = expect_call(e, callee, first_arg, out, depth);
         if (expected != 0) return expected > 0 || fail(e, Why::Constant);
     }
@@ -4998,7 +5060,11 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
         }
         QualType object_type = object.kind == NodeKind::Name ? expression_type(e, callee.first, depth + 1) : made.type;
         Type oc = object_type != 0 && !is_unresolved(s, object_type) ? canonical_type(s, object_type) : Type{};
-        if (oc.kind == TypeKind::LValueRef || oc.kind == TypeKind::RValueRef) oc = canonical_type(s, oc.a);
+        const_object = object_type != 0 && !is_unresolved(s, object_type) && (qt_quals(canonical(s, object_type)) & kQualConst);
+        if (oc.kind == TypeKind::LValueRef || oc.kind == TypeKind::RValueRef) {
+            const_object = (qt_quals(canonical(s, oc.a)) & kQualConst) != 0;
+            oc = canonical_type(s, oc.a);
+        }
         if (oc.kind != TypeKind::Record && object.kind == NodeKind::Name) oc = held_class(e, callee.first, depth);
         Why why = Why::None;
         if (oc.kind != TypeKind::Record || lookup_in_class(s, oc.a, oc.d, name.ident, &found, &inst, &why, 0) != Found::Yes) return fail(e, Why::Call);
@@ -5026,7 +5092,15 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
             return false;
         }
         // ("f()" naming a member function, in another of the same object's: that object.)
-        if (found != 0 && p->scopes.data[p->decls.data[found].scope].kind == ScopeKind::Class && is_record_value(s, e->this_value)) this_value = e->this_value;
+        if (found != 0 && p->scopes.data[p->decls.data[found].scope].kind == ScopeKind::Class && is_record_value(s, e->this_value)) {
+            this_value = e->this_value;
+            // (Its object is that function's, const in a const member function.)
+            u32 of = e->env.of;
+            if (of != 0 && p->decls.data[of].kind == DeclKind::Function) {
+                QualType of_type = decl_type(s, of, e->env.inst);
+                const_object = of_type != 0 && !is_unresolved(s, of_type) && (canonical_type(s, of_type).flags & kTypeConst);
+            }
+        }
         if (found != 0 && callee.extra != 0 && callee.extra != callee.tok && p->scopes.data[p->decls.data[found].scope].kind == ScopeKind::Class &&
             !(p->decls.data[found].flags & kDeclFriend) && no_this_here(s, e->env.of)) {
             // "Q::value()" of member functions none of which is static, from where there is no
@@ -5144,7 +5218,18 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
     bool chosen_by_ellipsis = false;
     bool chosen_by_pack = false;
     bool chosen_is_template = false;
+    bool chosen_const = false;
     u32 chosen_template = 0;
+    // (A using-declaration in a class, "using _Primary_char_traits::copy;" of MSVC's
+    // _Narrow_char_traits: the base's functions of that name, in the base's instance.)
+    if (p->decls.data[found].kind == DeclKind::UsingDecl && p->scopes.data[p->decls.data[found].scope].kind == ScopeKind::Class) {
+        u32 named = found;
+        u32 named_inst = inst;
+        if (using_base_function(s, &named, &named_inst)) {
+            found = named;
+            inst = named_inst;
+        }
+    }
     u32 scope = p->decls.data[found].scope;
     u32 steps = 0;
     // (Each candidate there is taken away by substitution failing, in its deduction or its
@@ -5376,6 +5461,12 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
         bool is_template = d.kind == DeclKind::FunctionTemplate;
         if (chosen != 0 && exact == best_exact && is_template && !chosen_is_template) continue;
         bool replaces = chosen != 0 && exact == best_exact && !is_template && chosen_is_template;
+        bool is_const = (ft.flags & kTypeConst) != 0;
+        if (chosen != 0 && exact == best_exact && is_template == chosen_is_template && is_const != chosen_const && is_record_value(s, this_value)) {
+            // (Member functions that differ in "const" alone: the one for the object's.)
+            if (is_const != const_object) continue;
+            replaces = true;
+        }
         if (chosen != 0 && exact == best_exact && is_template && chosen_is_template && !ambiguous) {
             // (Of two templates, the more specialized, [temp.func.order]: "Second<O>(TH<void>)"
             // over "Second<O, I, Is...>(TH<I, Is...>)".)
@@ -5385,6 +5476,7 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
         }
         ambiguous = chosen != 0 && exact == best_exact && !replaces;
         chosen_is_template = is_template;
+        chosen_const = is_const;
         chosen_template = is_template ? x : 0;
         best_exact = exact;
         chosen = fn;
@@ -6008,7 +6100,13 @@ static bool class_assign(Eval* e, u32 node, const Node& n, Value* out, u32 depth
     if (!eval(e, n.first, &left, depth + 1)) return false;
     if (!is_record_value(s, left)) return fail(e, Why::Call);
     Value given = {};
-    if (!eval(e, right, &given, depth + 1)) return false;
+    if (p->nodes.data[right].kind == NodeKind::InitList) {
+        // ("_Mtx_storage._Critical_section = {};" of MSVC's constexpr mutex: an object of the
+        // left's class made from the braces.)
+        if (!local_object(e, canonical(s, left.type) & ~kQualMask, right, &given, depth + 1)) return false;
+    } else if (!eval(e, right, &given, depth + 1)) {
+        return false;
+    }
     u32 fn = 0;
     u32 fn_inst = 0;
     bool chosen = operator_function(s, node, e->env, &fn, &fn_inst);

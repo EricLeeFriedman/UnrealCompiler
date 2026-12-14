@@ -21,7 +21,8 @@
 //   date <text>        time <text>
 //
 // A pragma is written as the tokens "#" and "pragma" followed by its own, which is what
-// lexing clang's "#pragma ..." line gives.
+// lexing clang's "#pragma ..." line gives. With --locations, the location of "pragma" ends with
+// " pragma-tokens=N", the number of its own tokens after it.
 //
 // A test tool: it uses stdio, which the compiler itself does not.
 #include "lex/lexer.h"
@@ -96,10 +97,13 @@ static void write_tokens(Pp* pp, Arena* arena, const char* path, bool locations)
     }
     static char buffer[1 << 20];
     setvbuf(out, buffer, _IOFBF, sizeof(buffer));
-    for (const PpToken& token : pp->out) {
+    for (u64 at = 0; at < pp->out.count; ++at) {
+        const PpToken& token = pp->out.data[at];
         if (token.kind == Tok::PragmaEnd) continue;
+        u64 pragma_tokens = 0;
         if (token.kind == Tok::PragmaBegin) {
             fputs("#\npragma", out);
+            while (at + 1 + pragma_tokens < pp->out.count && pp->out.data[at + 1 + pragma_tokens].kind != Tok::PragmaEnd) ++pragma_tokens;
         } else {
             Temp temp = temp_begin(arena);
             write_line(out, pp_spelling(pp, arena, token));
@@ -113,6 +117,9 @@ static void write_tokens(Pp* pp, Arena* arena, const char* path, bool locations)
             } else {
                 fputs("\t<scratch>", out);
             }
+            // (How many tokens the pragma has, up to its end: one from _Pragma in a macro has the
+            // same location as the tokens after it.)
+            if (token.kind == Tok::PragmaBegin) fprintf(out, " pragma-tokens=%llu", static_cast<unsigned long long>(pragma_tokens));
         }
         fputc('\n', out);
     }

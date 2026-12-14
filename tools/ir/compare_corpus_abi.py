@@ -33,6 +33,10 @@ import gen_ir_cases  # noqa: E402
 
 CLANG_FLAGS = ["--target=x86_64-pc-windows-msvc", "-std=c++20", "-fms-extensions", "-fms-compatibility", "-fms-compatibility-version=19.50",
                "-fdelayed-template-parsing", "-fcxx-exceptions", "-fexceptions", "-msse4.2", "-Xclang", "-fno-rtti-data", "-w", "-O0", "-S", "-emit-llvm",
+               # (As clang-cl takes them: narrowing in a list is a warning under MSVC's rules, and
+               # Unreal's YieldCycles calls _tpause, which needs WAITPKG, where it checks for it at
+               # run time.)
+               "-Wno-c++11-narrowing", "-mwaitpkg",
                "-Xclang", "-disable-llvm-passes"]
 LINKAGES = ("internal", "private", "linkonce_odr", "weak_odr", "external", "linkonce", "weak", "common", "available_externally")
 
@@ -54,6 +58,12 @@ def join_tokens(lines):
     i = 0
     n = len(toks)
     while i < n:
+        if toks[i][0] == "#" and i + 1 < n and toks[i + 1][0] == "pragma" and " pragma-tokens=" in toks[i + 1][1]:
+            # (pp_dump says how many tokens it has.)
+            count = int(toks[i + 1][1].rpartition(" pragma-tokens=")[2])
+            out.append("__pragma(" + " ".join(t[0] for t in toks[i + 2:i + 2 + count]) + ")")
+            i += 2 + count
+            continue
         if toks[i][0] == "#" and i + 1 < n and toks[i + 1][0] == "pragma":
             loc = toks[i + 2][1] if i + 2 < n else ""
             j = i + 2
@@ -70,6 +80,12 @@ def join_tokens(lines):
                 j += 1
             out.append("__pragma(" + " ".join(parts) + ")")
             i = j
+            continue
+        if toks[i][0] == '""' and out and out[-1] == "operator" and i + 1 < n:
+            # (A literal operator: its suffix written against the quotes, 'operator ""if', as
+            # a keyword after a space is no suffix.)
+            out.append('""' + toks[i + 1][0])
+            i += 2
             continue
         out.append(toks[i][0])
         i += 1
@@ -106,8 +122,26 @@ def compare(args, name):
     with open(base + ".tok.list", "w") as f:
         f.write(f"{job}\t{base}.tok\n")
     r = subprocess.run([os.path.join(tests, "pp", "pp_dump"), "--jobs", base + ".tok.list", "--locations", "--windows-root", args.windows_root], capture_output=True)
+    if r.returncode != 0 and b".ispc.generated.h" in r.stdout:
+        # (The headers ISPC generates are made by the build, and no corpus has them: both sides
+        # are compiled as a build without ISPC is, from a copy of the job that turns it off last.)
+        # (The header goes in the job's own folder, under the Windows root, where its forced
+        # includes are found.)
+        with open(job, encoding="utf-8", errors="replace") as f:
+            text = f.read()
+        cwd = next((line[4:].strip() for line in text.split("\n") if line.startswith("cwd ")), "")
+        drive, _, rest = cwd.replace("\\", "/").partition(":")
+        with open(os.path.join(args.windows_root, drive, rest.lstrip("/"), "UcNoIspc.h"), "w") as f:
+            f.write("#undef INTEL_ISPC\n#define INTEL_ISPC 0\n")
+        job = base + ".no-ispc.job"
+        with open(job, "w", encoding="utf-8") as f:
+            f.write(text.rstrip("\n") + "\nFI UcNoIspc.h\n")
+        with open(base + ".tok.list", "w") as f:
+            f.write(f"{job}\t{base}.tok\n")
+        r = subprocess.run([os.path.join(tests, "pp", "pp_dump"), "--jobs", base + ".tok.list", "--locations", "--windows-root", args.windows_root], capture_output=True)
     if r.returncode != 0 or not os.path.exists(base + ".tok"):
-        return "pp_dump failed: " + r.stderr.decode(errors="replace")[-300:]
+        said = [line for line in r.stdout.decode(errors="replace").split("\n") if line.startswith("error ")]
+        return "pp_dump failed: " + ("; ".join(said[:3]) or r.stderr.decode(errors="replace"))[-300:]
     with open(base + ".tok", encoding="utf-8", errors="replace") as f:
         text = join_tokens(f.read().split("\n"))
     with open(base + ".cpp", "w", encoding="utf-8") as f:
@@ -135,6 +169,12 @@ def compare(args, name):
         os.makedirs(os.path.dirname(source) or folder, exist_ok=True)
         os.link(base + ".cpp", source)
     c = subprocess.run([args.clang, *CLANG_FLAGS, *pack, "-o", os.path.abspath(base + ".clang.ll"), "-x", "c++", main if folder else source], capture_output=True, cwd=folder)
+    if c.returncode != 0 and b"is ambiguous" in c.stderr:
+        # (Templates parsed at the end of the file see a "using namespace" written after them, in a
+        # later file of a unity file: Cast's "GetTypeName<To>()" against UE::Dataflow's, which a
+        # name looked up where the template is written does not see. Then parsed where written.)
+        c = subprocess.run([args.clang, *CLANG_FLAGS, "-fno-delayed-template-parsing", *pack, "-o", os.path.abspath(base + ".clang.ll"), "-x", "c++", main if folder else source],
+                           capture_output=True, cwd=folder)
     if folder:
         shutil.rmtree(folder, ignore_errors=True)
     if c.returncode != 0:

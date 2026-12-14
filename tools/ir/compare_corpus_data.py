@@ -201,6 +201,11 @@ def diff(ours, theirs):
             out.append([name, "size", f"ours {len(da)} clang {len(db)}"])
             continue
         za, zb = not any(da) and not ra, not any(db) and not rb
+        if za and any(t == "FILE" for _, _, t in rb):
+            # (A UE_LOG record whose name is too long to keep, "??@<md5>@", made the first time
+            # through by ours as its LOG_Static is (KNOWN): its data names the file clang compiled.)
+            out.append([name, "file", "clang's data names the file it compiled (__builtin_FILE): not compared"])
+            continue
         if za != zb:
             out.append([name, "zero", "ours zero" if za else "clang zero"])
             continue

@@ -134,7 +134,7 @@ def modules(args, name):
         os.remove(base + ".tok")
         with open(base + ".cpp", "w", encoding="utf-8") as f:
             f.write(text)
-        c = subprocess.run([args.clang, *compare_corpus_abi.CLANG_FLAGS, "-mwaitpkg", "-o", base + ".clang.ll", "-x", "c++", base + ".cpp"], capture_output=True)
+        c = subprocess.run([args.clang, *compare_corpus_abi.CLANG_FLAGS, "-o", base + ".clang.ll", "-x", "c++", base + ".cpp"], capture_output=True)
         if c.returncode != 0:
             return None, None, "clang failed: " + c.stderr.decode(errors="replace")[:300]
     if not os.path.exists(base + ".ours.ll"):

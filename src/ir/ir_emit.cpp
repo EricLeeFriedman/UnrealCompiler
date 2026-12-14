@@ -4569,6 +4569,9 @@ Str static_local(Emit* e, u32 decl, Str* guard = nullptr, u32* bit = nullptr, bo
                 ok = v.bits == 0 && v.object == 0;
                 std::snprintf(value, 32, "null");
             } else if (ok) {
+                // (As the variable's type has it: "static int64 LastHitchFrame = -Lag;" of an
+                // int32 Lag is -10 in all 64 bits.)
+                if (sc.kind == kInt) v = value_convert(s, v, type);
                 u64 bits = sc.bits == 64 ? v.bits : v.bits & ((1ull << sc.bits) - 1);
                 std::snprintf(value, 32, "%llu", static_cast<unsigned long long>(sc.kind == kBool ? (v.bits != 0 ? 1 : 0) : bits));
             }
@@ -4626,8 +4629,11 @@ Str static_local(Emit* e, u32 decl, Str* guard = nullptr, u32* bit = nullptr, bo
     // .ValueType = ... };" with a TArray in it: its bytes from the start all the same, as clang
     // has them, and only its ending registered the first time through. It is written then, so
     // it is no constant.)
-    bool destroyed = !ok && !per_thread && needs_destruction(s, type, 0);
-    if (!ok && !reference && (d.init != 0 || tables_only || c.kind == TypeKind::Record) && (c.kind == TypeKind::Array || c.kind == TypeKind::Record || sc.kind == kPointer) && !(c.flags & kTypeIncomplete) &&
+    // (A thread_local one too, "UE_AUTORTFM_DECLARE_THREAD_LOCAL_VAR(FLocalNetAnalyticsStructMap,
+    // LocalNetAnalyticsMap)": its bytes in each thread's copy from the start, its ending registered
+    // the first time through in that thread.)
+    bool destroyed = !ok && needs_destruction(s, type, 0);
+    if (!ok && !reference && (d.init != 0 || tables_only || c.kind == TypeKind::Record) && (c.kind == TypeKind::Array || c.kind == TypeKind::Record || c.kind == TypeKind::Vector || sc.kind == kPointer) && !(c.flags & kTypeIncomplete) &&
         sema_size_align(s, type, &size, &align, &why) && (destroyed || !needs_destruction(s, type, 0))) {
         QualType element = c.kind == TypeKind::Array ? canonical(s, c.a) : canonical(s, type);
         is_constant = !destroyed && (((qt_quals(canonical(s, type)) | qt_quals(element)) & kQualConst) != 0 || has_specifier(s, decl, Kw::constexpr_)) && !has_mutable_member(s, type, 0);
@@ -14603,7 +14609,7 @@ void declare_local(Emit* e, u32 decl, bool made_now = false) {
             putf(e->out, "  store i32 %.*s, ptr %.*s, align 4\n", S(marked), S(word_at));
             putf(e->out, "  %%v%u = getelementptr inbounds i8, ptr %.*s, i64 0\n", decl, S(name));
             u32 alive = e->clean_count;
-            declare_local(e, decl, true);
+            if (!bytes_made) declare_local(e, decl, true);  // (one whose bytes are its value: only its end)
             flush_temps(e);  // (its initializer's temporaries are made only on this path)
             if (e->why != nullptr) return;
             e->clean_count = alive;  // it is ended when the thread is, not with the block

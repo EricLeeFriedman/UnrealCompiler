@@ -64,7 +64,7 @@ toolchains the repetitions alternate, so slow drift affects them alike.
 are restricted to the performance cores. A compile costs roughly twice the CPU time on an
 efficiency core, so which files land on which kind of core decides the result, and that changes
 every run. It also leaves the efficiency cores for whatever else the machine is doing. On the
-Alienware (i9-12900HK, 6P + 8E) this took run-to-run variation from 20 to 30 % down to a few
+an i9-12900HK laptop (6P + 8E) this took run-to-run variation from 20 to 30 % down to a few
 percent, and six compiles on the performance cores finish sooner than fourteen spread over all of
 them. `--all-cores` turns it off. On a CPU with one kind of core it changes nothing.
 
@@ -88,7 +88,7 @@ measurement of the compiler. The threshold is `quick.noisy_extra_cores` in `benc
 For each toolchain the summary gives the mean and the run-to-run variation over the remaining
 repetitions: cv % (standard deviation over mean) and range % (max minus min, over mean).
 
-**How steady it is.** On the Alienware, with its usual background load of about 3 cores (browser,
+**How steady it is.** On the i9-12900HK laptop, with its usual background load of about 3 cores (browser,
 launcher, vendor services), repetitions of the same toolchain agree to within a few percent. An undisturbed run of five gave
 MSVC 469.5 CPU s (cv 1.0 %) and 56.8 s wall (cv 2.0 %), clang-cl 603.0 CPU s (cv 3.0 %) and 105.8 s
 wall (cv 3.3 %); two undisturbed runs of three stayed under 4 % and 8 %. When another build ran on the machine at

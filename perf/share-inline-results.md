@@ -1,4 +1,4 @@
-# Share-inline A/B on MainGear: unity BlankCpp editor build (2026-12-13)
+# Share-inline A/B on the desktop test machine: unity BlankCpp editor build (2026-12-13)
 
 ## Setup
 
@@ -84,6 +84,6 @@ command: 35 s (2.4%).
 
 ## Raw data
 
-On MainGear: `bench-results/ab-base` and `bench-results/ab-share` (`build.json`,
+On the desktop test machine: `bench-results/ab-base` and `bench-results/ab-share` (`build.json`,
 `build-report.json`, `frontend-report.json`, `build.log`, `check.json`), and
 `bench-results/ab-times.txt`.

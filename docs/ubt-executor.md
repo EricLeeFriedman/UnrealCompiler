@@ -233,7 +233,7 @@ build (UBT's default) sends its unity files through our frontend, where `full_bu
 non-unity build; `__DATE__` and
 `__TIME__` are the time of the compile, as clang-cl gives them (or `SOURCE_DATE_EPOCH`). The second
 process costs a process start per compile (milliseconds against seconds of compile). The same
-shim, shipped as `ucc.exe`, built the whole HOSS editor under `Compiler=Ucc` (1,848 compiles, full
+shim, shipped as `ucc.exe`, built a whole real-world UE editor under `Compiler=Ucc` (1,848 compiles, full
 debug info, 60 minutes on 14 cores, [use-compiler-ucc.md](use-compiler-ucc.md)).
 
 ## Against UBT's own executor
@@ -241,7 +241,7 @@ debug info, 60 minutes on 14 cores, [use-compiler-ucc.md](use-compiler-ucc.md)).
 `tools/ubt/compare_executors.py` times the two executors on one action file, deleting every
 output before each run and checking they all exist after it.
 
-The full unity editor build, 3,936 actions, on the Alienware (14 job slots, clang-cl 20.1.8).
+The full unity editor build, 3,936 actions, on the i9-12900HK laptop (14 job slots, clang-cl 20.1.8).
 Two pairs of runs, one starting with each executor:
 
 | Executor | Pair 1 (UBT first) | Pair 2 (`ucc-build` first) |

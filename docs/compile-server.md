@@ -186,7 +186,7 @@ compilers alone, so the server path's CPU can be split into compilers, server an
 
 ## Measured overhead (open question)
 
-Measured on the Alienware (i9-12900HK) on 2026-12-01 and 02. The investigation is paused, not
+Measured on the i9-12900HK laptop on 2026-12-01 and 02. The investigation is paused, not
 finished. The scripts are in [tools/bench/investigations/server-overhead](../tools/bench/investigations/server-overhead/README.md).
 
 - **Quick mode** (`bench.bat quick --toolchains clang-custom,ucc --repeat 5`, 72 files, 6 jobs on

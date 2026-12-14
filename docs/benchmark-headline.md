@@ -9,7 +9,7 @@ row runs, and how to check that the build it made works.
 
 ## Results so far (preliminary)
 
-On the MainGear machine, a clean editor build without debug info took about 21 minutes with our
+On the desktop test machine, a clean editor build without debug info took about 21 minutes with our
 compiler, about 65 minutes with clang-cl and about 2.5 hours with MSVC. These are preliminary: a
 rerun on a cleaned machine is in progress, and its medians, from the commands below, will
 replace them.

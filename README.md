@@ -16,9 +16,9 @@ runs a UBT build's whole action list with whatever compiler the build uses
 
 - The full UE 5.8 editor automation test suite, run on an editor we compiled, gives the same
   results as one built by stock clang-cl: no test fails on ours that passes on clang-cl's.
-- A real project, HOSS, builds and runs on `Compiler=Ucc`.
+- A real-world UE project builds and runs on `Compiler=Ucc`.
 - Our objects carry CodeView debug info by default, so the editor can be debugged.
-- Headline clean editor build on the MainGear machine, without debug info: about 21 minutes
+- Headline clean editor build on the desktop test machine, without debug info: about 21 minutes
   with our compiler, against about 65 minutes with clang-cl and about 2.5 hours with MSVC.
   **These numbers are preliminary**: a rerun on a cleaned machine is in progress.
   [docs/benchmark-headline.md](docs/benchmark-headline.md) has the method.

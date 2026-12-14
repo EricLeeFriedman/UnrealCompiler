@@ -2917,13 +2917,30 @@ static bool holds_default_init(Sema* s, const RecordLayout* layout, u32 field, u
     return false;
 }
 
-static bool member_leaves(Sema* s, const RecordLayout* layout, u32* out, u32* insts, u32 cap, u32* count, u32 depth) {
+static bool member_leaves(Sema* s, const RecordLayout* layout, u32* out, u32* insts, u32 cap, u32* count, u32 depth, u32 body = 0) {
     const Parser* p = s->p;
     if (depth > 8) return false;
     bool is_union = (layout->flags & kLayoutUnion) != 0;
     // (A union whose initialized member is not its first, "union { int* l; uint64 bits = 7; }",
-    // "union { struct { int A, B, C; }; int ABC[3] = {...}; }": its slots hold only the first.)
-    for (u32 i = 1; is_union && i < layout->field_count; ++i) {
+    // "union { struct { int A, B, C; }; int ABC[3] = {...}; }": its slots hold only the first.
+    // Unless the constructor gives the first a value, "FIndex2i(int ValA, int ValB) : A(ValA),
+    // B(ValB)", which leaves the other's default initializer unused.)
+    bool first_given = false;
+    if (is_union && body != 0 && layout->field_count != 0 && *count < cap) {
+        u32 before = *count;
+        RecordLayout first_only = *layout;
+        first_only.field_count = 1;
+        first_only.flags &= ~kLayoutUnion;
+        if (member_leaves(s, &first_only, out, insts, cap, count, depth + 1)) {
+            for (u32 child = p->nodes.data[body].first; child != 0 && !first_given; child = p->nodes.data[child].next) {
+                const Node& written = p->nodes.data[child];
+                if (written.kind != NodeKind::MemInit || written.ref == 0) continue;
+                for (u32 k = before; k < *count; ++k) first_given = first_given || out[k] == written.ref;
+            }
+        }
+        *count = before;
+    }
+    for (u32 i = 1; is_union && !first_given && i < layout->field_count; ++i) {
         if (holds_default_init(s, layout, s->field_decls.data[layout->first_field + i], depth)) return false;
     }
     for (u32 i = 0; i < layout->field_count; ++i) {
@@ -2933,7 +2950,7 @@ static bool member_leaves(Sema* s, const RecordLayout* layout, u32* out, u32* in
             Why why = Why::None;
             const Type ac = canonical_type(s, member_type(s, layout, field));
             const RecordLayout* inner = ac.kind == TypeKind::Record ? layout_of(s, ac.a, ac.d, &why) : nullptr;
-            if (inner == nullptr || inner->base_count != 0 || inner->vbase_count != 0 || !member_leaves(s, inner, out, insts, cap, count, depth + 1)) return false;
+            if (inner == nullptr || inner->base_count != 0 || inner->vbase_count != 0 || !member_leaves(s, inner, out, insts, cap, count, depth + 1, body)) return false;
         } else {
             if (*count == cap) return false;
             out[*count] = field;
@@ -3019,7 +3036,7 @@ bool init_fields(Eval* e, QualType record, u32 body, u32 depth) {
     u32 leaves[64] = {};
     u32 leaf_insts[64] = {};
     u32 leaf_count = 0;
-    if (!member_leaves(s, layout, leaves, leaf_insts, 64, &leaf_count, 0)) return fail(e, Why::Call);
+    if (!member_leaves(s, layout, leaves, leaf_insts, 64, &leaf_count, 0, body)) return fail(e, Why::Call);
     for (u32 i = 0; i < leaf_count; ++i) {
         u32 field = leaves[i];
         const Decl& fd = p->decls.data[field];

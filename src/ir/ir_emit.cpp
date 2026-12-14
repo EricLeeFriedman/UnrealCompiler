@@ -20777,6 +20777,37 @@ static bool names_member(Sema* s, u32 key, u32 inst, u32 name) {
     return false;
 }
 
+// The unnamed struct `type` (at `offset`) of plain members given values from the items of the
+// list from *item on, its braces left out: "{ 1.0f, 1.0f, 1.0f }" of ufbx's "struct { union {
+// struct { ufbx_real x, y, z; }; ufbx_real v[3]; }; }". *item moves past those it takes; the
+// members the list leaves out are zero.
+static bool image_elided_struct(Emit* e, ConstImage* image, QualType type, u32* item, u64 offset, u32 depth) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    const RecordLayout* found = plain_layout(s, type);
+    if (found == nullptr || (found->flags & kLayoutUnion) || found->base_count != 0 || (found->flags & kLayoutPolymorphic)) return false;
+    const RecordLayout layout = *found;
+    for (u32 i = 0; i < layout.field_count; ++i) {
+        u32 field = s->field_decls.data[layout.first_field + i];
+        const Decl& fd = p->decls.data[field];
+        if (fd.kind != DeclKind::Field) return false;
+        bool bit_field = false;
+        (void)field_bit_width(s, field, layout.inst, &bit_field);
+        QualType field_type = decl_type(s, field, layout.inst);
+        if (bit_field || field_type == 0 || is_unresolved(s, field_type)) return false;
+        const Type fc = canonical_type(s, field_type);
+        if (fc.kind == TypeKind::Record || fc.kind == TypeKind::Array) return false;
+        u64 at = s->field_offsets.data[layout.first_field + i];
+        if (at % 8 != 0) return false;
+        if (*item == 0) continue;  // (zero, as the image starts)
+        NodeKind kind = p->nodes.data[*item].kind;
+        if (kind == NodeKind::Designator || kind == NodeKind::Pack || kind == NodeKind::InitList) return false;
+        if (!image_value(e, image, field_type, *item, offset + at / 8, depth + 1)) return false;
+        *item = p->nodes.data[*item].next;
+    }
+    return true;
+}
+
 // The value of union `layout` (at `offset`) from list item `item`: the member it designates,
 // ".Opaque = UINT32_MAX", or else the first named one; the rest of its bytes are zero.
 static bool image_union_item(Emit* e, ConstImage* image, const RecordLayout* union_layout, u32 item, u64 offset, u32 depth) {
@@ -20902,6 +20933,26 @@ static bool image_record_in(Emit* e, ConstImage* image, QualType type, u32 node,
             // "{ 5 }", the braces left out: that value is its member's. A member named after it
             // leaves it zero.)
             const RecordLayout* inner_layout = plain_layout(s, inner);
+            if (p->nodes.data[item].kind != NodeKind::InitList && p->nodes.data[item].kind != NodeKind::Designator && inner_layout != nullptr &&
+                inner_layout->field_count != 0) {
+                // (Its braces left out, and those of the union's first member, an unnamed
+                // struct: "{ 1.0f, 1.0f, 1.0f }" for "union { struct { real x, y, z; }; real
+                // v[3]; }". Its members take the list's values from this one on.)
+                u32 first = s->field_decls.data[inner_layout->first_field];
+                const Decl& ffd = p->decls.data[first];
+                QualType elided = 0;
+                u64 first_at = s->field_offsets.data[inner_layout->first_field];
+                if (!(inner_layout->flags & kLayoutUnion)) {
+                    elided = inner;
+                    first_at = 0;
+                } else if (ffd.kind == DeclKind::Class && ffd.reserved == kClassAnonymousMember) {
+                    elided = type_record(s, tag_key(s, first), inner_layout->inst);
+                }
+                if (elided != 0 && first_at % 8 == 0) {
+                    if (!image_elided_struct(e, image, elided, &item, offset + at / 8 + first_at / 8, depth + 1)) return false;
+                    continue;
+                }
+            }
             if (p->nodes.data[item].kind != NodeKind::InitList && inner_layout != nullptr && (inner_layout->flags & kLayoutUnion)) {
                 if (p->nodes.data[item].kind == NodeKind::Designator && (tok_at(s, p->nodes.data[item].tok).kind != Tok::Identifier ||
                                                                        !names_member(s, tag_key(s, field), layout.inst, tok_at(s, p->nodes.data[item].tok).ident))) {

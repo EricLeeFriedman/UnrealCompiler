@@ -1,20 +1,7 @@
 target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
 target triple = "x86_64-pc-windows-msvc"
 
-define internal void @"global.init.0"() {
-L0:
-  call void @llvm.memset.p0.i64(ptr align 8 @"?H@E@@3U?$V2@N@@B", i8 0, i64 16, i1 false)
-  call void @llvm.memset.p0.i64(ptr align 8 @"?H@E@@3U?$V2@N@@B", i8 0, i64 16, i1 false)
-  call void @llvm.memset.p0.i64(ptr align 8 @"?H@E@@3U?$V2@N@@B", i8 0, i64 16, i1 false)
-  %t0 = sitofp i32 4 to double
-  store double %t0, ptr @"?H@E@@3U?$V2@N@@B", align 8
-  %t1 = getelementptr inbounds i8, ptr @"?H@E@@3U?$V2@N@@B", i64 8
-  %t2 = sitofp i32 5 to double
-  store double %t2, ptr %t1, align 8
-  ret void
-}
-
-@"?H@E@@3U?$V2@N@@B" = internal global [16 x i8] zeroinitializer, align 8
+@"?H@E@@3U?$V2@N@@B" = internal constant [16 x i8] c"\00\00\00\00\00\00\10@\00\00\00\00\00\00\14@", align 8
 
 define dso_local zeroext i1 @"?Hit@Ed@E@@QEBA_NAEBU?$V2@N@@@Z"(ptr %this, ptr %a0) {
 L0:
@@ -106,14 +93,6 @@ L3:
   %t4 = phi i32 [ 1, %L1 ], [ 2, %L2 ]
   ret i32 %t4
 }
-
-define internal void @"global.init.ordered"() {
-L0:
-  call void @"global.init.0"()
-  ret void
-}
-
-@llvm.global_ctors = appending global [1 x { i32, ptr, ptr }] [{ i32, ptr, ptr } { i32 65535, ptr @"global.init.ordered", ptr null }]
 
 declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)
 

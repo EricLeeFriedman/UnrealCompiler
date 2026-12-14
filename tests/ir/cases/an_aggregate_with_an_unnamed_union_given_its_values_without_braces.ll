@@ -1,73 +1,13 @@
 target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
 target triple = "x86_64-pc-windows-msvc"
 
-define internal void @"global.init.0"() {
-L0:
-  call void @llvm.memset.p0.i64(ptr align 8 @"?zero_vec2@@3Uvec2@@B", i8 0, i64 16, i1 false)
-  call void @llvm.memset.p0.i64(ptr align 8 @"?zero_vec2@@3Uvec2@@B", i8 0, i64 16, i1 false)
-  call void @llvm.memset.p0.i64(ptr align 8 @"?zero_vec2@@3Uvec2@@B", i8 0, i64 16, i1 false)
-  %t0 = sitofp i32 0 to double
-  store double %t0, ptr @"?zero_vec2@@3Uvec2@@B", align 8
-  %t1 = getelementptr inbounds i8, ptr @"?zero_vec2@@3Uvec2@@B", i64 8
-  %t2 = sitofp i32 0 to double
-  store double %t2, ptr %t1, align 8
-  ret void
-}
+@"?zero_vec2@@3Uvec2@@B" = internal constant [16 x i8] c"\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00", align 8
 
-@"?zero_vec2@@3Uvec2@@B" = internal global [16 x i8] zeroinitializer, align 8
+@"?one_vec2@@3Uvec2@@B" = internal constant [16 x i8] c"\00\00\00\00\00\00\F0?\00\00\00\00\00\00\00@", align 8
 
-define internal void @"global.init.1"() {
-L0:
-  call void @llvm.memset.p0.i64(ptr align 8 @"?one_vec2@@3Uvec2@@B", i8 0, i64 16, i1 false)
-  call void @llvm.memset.p0.i64(ptr align 8 @"?one_vec2@@3Uvec2@@B", i8 0, i64 16, i1 false)
-  call void @llvm.memset.p0.i64(ptr align 8 @"?one_vec2@@3Uvec2@@B", i8 0, i64 16, i1 false)
-  %t0 = sitofp i32 1 to double
-  store double %t0, ptr @"?one_vec2@@3Uvec2@@B", align 8
-  %t1 = getelementptr inbounds i8, ptr @"?one_vec2@@3Uvec2@@B", i64 8
-  %t2 = sitofp i32 2 to double
-  store double %t2, ptr %t1, align 8
-  ret void
-}
+@"?identity@@3Uquat@@B" = internal constant [32 x i8] c"\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\F0?", align 8
 
-@"?one_vec2@@3Uvec2@@B" = internal global [16 x i8] zeroinitializer, align 8
-
-define internal void @"global.init.2"() {
-L0:
-  call void @llvm.memset.p0.i64(ptr align 8 @"?identity@@3Uquat@@B", i8 0, i64 32, i1 false)
-  call void @llvm.memset.p0.i64(ptr align 8 @"?identity@@3Uquat@@B", i8 0, i64 32, i1 false)
-  call void @llvm.memset.p0.i64(ptr align 8 @"?identity@@3Uquat@@B", i8 0, i64 32, i1 false)
-  %t0 = sitofp i32 0 to double
-  store double %t0, ptr @"?identity@@3Uquat@@B", align 8
-  %t1 = getelementptr inbounds i8, ptr @"?identity@@3Uquat@@B", i64 8
-  %t2 = sitofp i32 0 to double
-  store double %t2, ptr %t1, align 8
-  %t3 = getelementptr inbounds i8, ptr @"?identity@@3Uquat@@B", i64 16
-  %t4 = sitofp i32 0 to double
-  store double %t4, ptr %t3, align 8
-  %t5 = getelementptr inbounds i8, ptr @"?identity@@3Uquat@@B", i64 24
-  %t6 = sitofp i32 1 to double
-  store double %t6, ptr %t5, align 8
-  ret void
-}
-
-@"?identity@@3Uquat@@B" = internal global [32 x i8] zeroinitializer, align 8
-
-define internal void @"global.init.3"() {
-L0:
-  call void @llvm.memset.p0.i64(ptr align 4 @"?split@@3Upair@@B", i8 0, i64 8, i1 false)
-  store i32 3, ptr @"?split@@3Upair@@B", align 4
-  %t0 = getelementptr inbounds i8, ptr @"?split@@3Upair@@B", i64 4
-  call void @llvm.memset.p0.i64(ptr align 4 %t0, i8 0, i64 4, i1 false)
-  call void @llvm.memset.p0.i64(ptr align 2 %t0, i8 0, i64 4, i1 false)
-  %t1 = trunc i32 5 to i16
-  store i16 %t1, ptr %t0, align 2
-  %t2 = getelementptr inbounds i8, ptr %t0, i64 2
-  %t3 = trunc i32 7 to i16
-  store i16 %t3, ptr %t2, align 2
-  ret void
-}
-
-@"?split@@3Upair@@B" = internal global [8 x i8] zeroinitializer, align 4
+@"?split@@3Upair@@B" = internal constant [8 x i8] c"\03\00\00\00\05\00\07\00", align 4
 
 define dso_local i32 @"?run@@YAHXZ"() {
 L0:
@@ -121,17 +61,6 @@ L0:
   %t39 = add nsw i32 %t37, %t38
   ret i32 %t39
 }
-
-define internal void @"global.init.ordered"() {
-L0:
-  call void @"global.init.0"()
-  call void @"global.init.1"()
-  call void @"global.init.2"()
-  call void @"global.init.3"()
-  ret void
-}
-
-@llvm.global_ctors = appending global [1 x { i32, ptr, ptr }] [{ i32, ptr, ptr } { i32 65535, ptr @"global.init.ordered", ptr null }]
 
 declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)
 

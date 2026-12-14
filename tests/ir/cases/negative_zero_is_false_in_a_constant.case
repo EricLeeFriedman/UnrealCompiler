@@ -1,0 +1,11 @@
+// -0.0 is false wherever a constant is tested: "-0.0 ? a : b", "!-0.0", "-0.0 && x", "if
+// (-0.0)" in a constexpr function. The evaluator tested the value's bits, and -0.0 has the
+// sign bit set, so it was true.
+constexpr double NegZero = -0.0;
+constexpr int A = NegZero ? 1 : 2;
+constexpr bool B = !NegZero;
+constexpr bool C = NegZero || -0.0f;
+constexpr int D() { if (-0.0f) return 1; return 2; }
+static_assert(A == 2 && B && !C && D() == 2);
+volatile double z = -0.0;
+int run() { return A + (B ? 10 : 0) + (C ? 100 : 0) + D() * 1000 + (z ? 10000 : 0); }

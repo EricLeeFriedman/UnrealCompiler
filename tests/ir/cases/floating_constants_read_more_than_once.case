@@ -1,0 +1,15 @@
+// A constexpr floating variable read again after its value is known: its value is kept as the
+// bits of its double, and was read back as an integer of those bits converted to double, so
+// the second read of "constexpr double N = -1.5;" was -4.6e18 and "N == -1.5" was false.
+constexpr double N = -1.5;
+constexpr float F = 0.25f;
+constexpr double Big = 1e300;
+char First[N == -1.5 ? 1 : 2];
+constexpr int A = N == -1.5 ? 1 : 2;
+constexpr bool B = F * 4 == 1.0f && Big > 1e299;
+constexpr double C = N + F;
+static_assert(sizeof(First) == 1 && A == 1 && B && C == -1.25);
+struct S { static constexpr float Half = 0.5f; static constexpr float Twice = Half * 2; };
+static_assert(S::Twice == 1.0f && S::Half == 0.5f);
+volatile double one = 1.0;
+int run() { return A + (B ? 10 : 0) + (int)(C * 100) * 100 + (int)(S::Twice * one) * 100000 + (int)sizeof(First); }

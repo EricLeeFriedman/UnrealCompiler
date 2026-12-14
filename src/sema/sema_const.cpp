@@ -232,7 +232,8 @@ bool eval_floating(Sema* s, u32 tok, Value* out) {
     return true;
 }
 
-bool is_true(Value v) { return v.bits != 0; }
+// (A floating value is false at zero, -0.0 too.)
+bool is_true(const Sema* s, Value v) { return is_floating(s, v) ? as_double(v) != 0 : v.bits != 0; }
 
 // An integer literal: its value and type (int, long long or their unsigned forms; long is
 // 32 bits here, as int is).
@@ -780,13 +781,13 @@ static bool eval_constraint(Sema* s, u32 node, Env env, Value* out, Why* why, u3
         Value a = {};
         if (!eval_constraint(s, n.first, env, &a, why, depth + 1)) return false;
         bool either = op == Tok::PipePipe;
-        if (is_true(a) == either) {
+        if (is_true(s, a) == either) {
             *out = bool_value(s, either);
             return true;
         }
         Value b = {};
         if (!eval_constraint(s, right, env, &b, why, depth + 1)) return false;
-        *out = bool_value(s, is_true(b));
+        *out = bool_value(s, is_true(s, b));
         return true;
     }
     Why inner = Why::None;
@@ -1169,11 +1170,11 @@ bool eval_binary_fold(Eval* e, const Node& n, Value* out, u32 depth) {
     Value acc = {};
     if (!eval(e, pack_first ? n.last : n.first, &acc, depth + 1)) return false;
     bool logical = op == Tok::AmpAmp || op == Tok::PipePipe;
-    if (logical) acc = bool_value(s, is_true(acc));
+    if (logical) acc = bool_value(s, is_true(s, acc));
     for (u32 k = 0; k < count; ++k) {
         // (A logical operator stops at the operand that decides it, which for "pack && ... &&
         // init" is the first element, so the elements are read from the first then too.)
-        if (logical && is_true(acc) == (op == Tok::PipePipe) && !pack_first) break;
+        if (logical && is_true(s, acc) == (op == Tok::PipePipe) && !pack_first) break;
         u32 i = pack_first && !logical ? count - 1 - k : k;
         pack_begin(s, packs, found, e->env, i);
         Value one = {};
@@ -1181,7 +1182,7 @@ bool eval_binary_fold(Eval* e, const Node& n, Value* out, u32 depth) {
         pack_end(s, found);
         if (!ok) return false;
         if (logical) {
-            bool truth = is_true(one);
+            bool truth = is_true(s, one);
             if (pack_first && truth == (op == Tok::PipePipe)) {
                 *out = bool_value(s, truth);
                 return true;
@@ -1240,7 +1241,7 @@ bool eval_fold(Eval* e, const Node& n, Value* out, u32 depth) {
         pack_end(s, found);
         if (!ok) return false;
         if (op == Tok::AmpAmp || op == Tok::PipePipe) {
-            bool truth = is_true(one);
+            bool truth = is_true(s, one);
             acc = bool_value(s, truth);
             if (truth == (op == Tok::PipePipe)) break;
         } else if (i == 0 || op == Tok::Comma) {
@@ -2299,7 +2300,7 @@ Flow exec(Eval* e, u32 node, Value* result, u32 depth) {
                 }
                 Value cond = {};
                 if (!eval(e, child, &cond, depth + 1)) return Flow::Fail;
-                taken = is_true(cond);
+                taken = is_true(s, cond);
                 child = p->nodes.data[child].next;
             }
             u32 then_node = child;
@@ -2533,7 +2534,7 @@ Flow exec(Eval* e, u32 node, Value* result, u32 depth) {
                         fail(e, Why::Call);
                         return Flow::Fail;
                     }
-                    if (!is_true(holds)) {
+                    if (!is_true(s, holds)) {
                         if (e->frame != nullptr) e->frame->count = declared;
                         break;
                     }
@@ -5228,22 +5229,22 @@ static bool eval_binary_plain(Eval* e, u32 node, const Node& n, Value* out, u32 
             if (e->why != Why::Substitution) e->why = first;
             return false;
         }
-        if (is_true(b) != (op == Tok::PipePipe)) return fail(e, first);
-        *out = bool_value(s, is_true(b));
+        if (is_true(s, b) != (op == Tok::PipePipe)) return fail(e, first);
+        *out = bool_value(s, is_true(s, b));
         return true;
     }
-    if (op == Tok::AmpAmp && !is_true(a)) {
+    if (op == Tok::AmpAmp && !is_true(s, a)) {
         *out = bool_value(s, false);
         return true;
     }
-    if (op == Tok::PipePipe && is_true(a)) {
+    if (op == Tok::PipePipe && is_true(s, a)) {
         *out = bool_value(s, true);
         return true;
     }
     Value b = {};
     if (!eval_operand(e, right, op, &b, depth + 1)) return false;
     if (op == Tok::AmpAmp || op == Tok::PipePipe) {
-        *out = bool_value(s, is_true(b));
+        *out = bool_value(s, is_true(s, b));
         return true;
     }
     if (is_record_value(s, a) || is_record_value(s, b)) {
@@ -5453,7 +5454,7 @@ bool eval(Eval* e, u32 node, Value* out, u32 depth) {
                     return true;
                 case Tok::Minus: *out = make_value(0 - v.bits, v.width, v.is_unsigned); return true;
                 case Tok::Tilde: *out = make_value(~v.bits, v.width, v.is_unsigned); return true;
-                case Tok::Exclaim: *out = bool_value(s, !is_true(v)); return true;
+                case Tok::Exclaim: *out = bool_value(s, !is_true(s, v)); return true;
                 default: return fail(e, Why::Constant);
             }
         }
@@ -5492,7 +5493,7 @@ bool eval(Eval* e, u32 node, Value* out, u32 depth) {
             u32 no = yes != 0 ? s->p->nodes.data[yes].next : 0;
             // Only the branch taken has to be a constant. A number is converted to the type of
             // the whole ("-1 < (b ? (char16_t)256 : 0ul)": unsigned long, so -1 is no less).
-            if (!eval(e, is_true(c) ? yes : no, out, depth + 1)) return false;
+            if (!eval(e, is_true(s, c) ? yes : no, out, depth + 1)) return false;
             if (out->object == 0 && (out->type == 0 || canonical_type(s, out->type).kind != TypeKind::Record)) {
                 bool invalid = false;
                 QualType type = unevaluated_type(s, node, e->env, &invalid);
@@ -5865,7 +5866,11 @@ bool variable_value(Sema* s, u32 decl, u32 inst, Value* out, Why* why) {
         if (info->state & kInfoValueDone) {
             *out = make_value(info->value, 64, false);
             bool ok = false;
-            if (info->value_type != 0) {
+            if (is_floating_type(s, info->value_type)) {
+                // (A floating value is kept as the bits of its double: those again, not an
+                // integer of those bits converted, "constexpr double N = -1.5;" read twice.)
+                out->type = info->value_type;
+            } else if (info->value_type != 0) {
                 Value typed = convert_to(s, *out, info->value_type, &ok);
                 if (ok) *out = typed;
             }

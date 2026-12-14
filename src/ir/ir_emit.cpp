@@ -6394,6 +6394,31 @@ Val binary_expr(Emit* e, u32 node) {
     Val a = compares ? pointer_operand(e, n.first, n.last) : rvalue(e, n.first);
     Val b = compares ? pointer_operand(e, n.last, n.first) : rvalue(e, n.last);
     if (e->why != nullptr) return Val{};
+    if (compares && a.scalar.kind == kPointer && b.scalar.kind == kPointer && a.type != 0 && b.type != 0) {
+        // Pointers to two classes, one a base of the other ("Owner->Editor == this" in a class
+        // whose IEditor base is not at its start): both as pointers to the base, the derived
+        // one moved to its base's part (null kept null), as the composite pointer type has it.
+        const Type pa = canonical_type(s, a.type);
+        const Type pb = canonical_type(s, b.type);
+        if (pa.kind == TypeKind::Pointer && pb.kind == TypeKind::Pointer) {
+            QualType ca = canonical(s, pa.a) & ~kQualMask;
+            QualType cb = canonical(s, pb.a) & ~kQualMask;
+            u64 offset = 0;
+            bool down = false;
+            if (ca != cb && canonical_type(s, ca).kind == TypeKind::Record && canonical_type(s, cb).kind == TypeKind::Record) {
+                // (A virtual base's part is not at a fixed offset: in_virtual_base says which.)
+                bool related = class_offset(s, ca, cb, &offset, &down);
+                if (!related && in_virtual_base(s, ca, cb)) related = true;
+                if (!related && in_virtual_base(s, cb, ca)) related = down = true;
+                if (related && down) {
+                    b = convert(e, b, a.type & ~kQualMask, false);
+                } else if (related) {
+                    a = convert(e, a, b.type & ~kQualMask, false);
+                }
+                if (e->why != nullptr) return Val{};
+            }
+        }
+    }
     if ((op == Tok::EqualEqual || op == Tok::ExclaimEqual) && a.type != 0 && b.type != 0) {
         // A pointer to a data member compared with null: with -1.
         bool a_member = canonical_type(s, a.type).kind == TypeKind::MemberPointer && a.scalar.kind == kInt;
@@ -7042,6 +7067,17 @@ Val fold_expr(Emit* e, u32 node) {
 }
 
 // (`into`: where the object it makes is wanted, if somewhere; else in a temporary.)
+// Whether `from` and `to` are pointers to two different classes (to the base of the other, it
+// will be, where a conversion between them is wanted).
+static bool pointer_to_other_class(Sema* s, QualType from, QualType to) {
+    const Type pf = canonical_type(s, from);
+    const Type pt = canonical_type(s, to);
+    if (pf.kind != TypeKind::Pointer || pt.kind != TypeKind::Pointer) return false;
+    QualType cf = canonical(s, pf.a) & ~kQualMask;
+    QualType ct = canonical(s, pt.a) & ~kQualMask;
+    return cf != ct && canonical_type(s, cf).kind == TypeKind::Record && canonical_type(s, ct).kind == TypeKind::Record;
+}
+
 Val conditional_made(Emit* e, u32 node, Str into) {
     Sema* s = e->s;
     const Node& n = s->p->nodes.data[node];
@@ -7106,6 +7142,10 @@ Val conditional_made(Emit* e, u32 node, Str into) {
             if (e->why == nullptr && sc.kind != kVoid && canonical_type(s, typed.type).kind == TypeKind::MemberPointer) {
                 // (A null pointer constant on the other side, "c ? &T::m : 0": the null of a
                 // pointer to a data member is -1.)
+                values[i] = convert(e, v, typed.type & ~kQualMask, false).text;
+            } else if (e->why == nullptr && sc.kind == kPointer && v.scalar.kind == kPointer && v.type != 0 && pointer_to_other_class(s, v.type, typed.type)) {
+                // (A pointer to a class derived from the one the result points to, "c ? Derived
+                // : Base": moved to its base's part.)
                 values[i] = convert(e, v, typed.type & ~kQualMask, false).text;
             } else if (e->why == nullptr && sc.kind != kVoid) {
                 values[i] = to_scalar(e, v, sc, false);

@@ -1,0 +1,35 @@
+struct A { virtual ~A() {} long long a = 1; };
+struct I { virtual void f() {} };
+struct H { I* p; };
+struct S : A, I {
+  H* h;
+  void set() { h->p = this; }
+  bool same() { return h->p == this; }
+  bool same2() { return this == h->p; }
+  bool differs() { return h->p != this; }
+  ~S() { if (h->p) { if (!(h->p == this)) __debugbreak(); h->p = nullptr; } }
+};
+struct V { virtual ~V() {} int v = 3; };
+struct W : virtual V { int w = 4; };
+struct X : A, W { };
+bool eq(const I* i, S* s) { return i == s; }
+bool ne(S* s, I* i) { return s != i; }
+bool le(I* i, S* s) { return i <= s && s >= i; }
+bool through_virtual(V* v, X* x) { return v == x; }
+I* pick(bool c, S* s, I* i) { return c ? s : i; }
+int run() {
+  H h{nullptr};
+  S* s = new S;
+  s->h = &h;
+  s->set();
+  int r = 0;
+  if (!s->same() || !s->same2() || s->differs()) r |= 1;
+  if (!eq(s, s) || ne(s, s) || !le(s, s)) r |= 2;
+  if (eq(nullptr, nullptr) == false || ne(nullptr, nullptr)) r |= 4;
+  if (pick(true, s, nullptr) != s) r |= 8;
+  X x;
+  if (!through_virtual(&x, &x)) r |= 16;
+  delete s;
+  if (h.p != nullptr) r |= 32;
+  return r;
+}

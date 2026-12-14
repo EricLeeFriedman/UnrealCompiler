@@ -7,11 +7,11 @@ editor that comes out starts and runs tests.
 
   plan   From UBT's actions for the build (tools/sema/compile_suite.py export writes them: the non-unity
          BlankCpp editor build, clang-cl), a plan for ucc-build: each clang-cl compile of a .cpp
-         file becomes two actions, our frontend (ucc-frontend --ir, from a job file written as
+         or .c file becomes two actions, our frontend (ucc-frontend --ir, from a job file written as
          compile_suite.py jobs writes them) and LLVM (clang -c on the module, at the build's own
          optimisation level), writing the object UBT expects where it expects it. Everything else
          runs as UBT wrote it: the precompiled headers (their objects hold what the prefix
-         exports), C files, resources and every link. plan.json, and plan-summary.json with how many
+         exports), resources and every link. plan.json, and plan-summary.json with how many
          compiles are ours.
   build  ucc-build runs the plan. The engine's binaries are overwritten, as a build would. Writes
          build.json: ucc-build's exit code, the time, and the first error lines.
@@ -105,11 +105,11 @@ BACKEND_FLAGS = ["--target=x86_64-pc-windows-msvc", "-msse4.2", "-w", "-O2", "-f
 
 
 def is_our_compile(a: Dict[str, Any]) -> bool:
-    """A clang-cl compile of one C++ file into an object, not a precompiled header's (/Yc)."""
+    """A clang-cl compile of one C++ or C file into an object, not a precompiled header's (/Yc)."""
     if a.get("Type") != "Compile" or "clang-cl" not in ntpath.basename(a.get("CommandPath", "")).lower():
         return False
     produced = a.get("ProducedItems", [])
-    if not produced or not produced[0].lower().endswith(".cpp.obj"):
+    if not produced or not produced[0].lower().endswith((".cpp.obj", ".c.obj")):
         return False
     flat = clang_args.flatten(a["CommandArguments"], a["WorkingDirectory"])
     return not any(arg.startswith(("/Yc", "-Yc")) for arg in flat)
@@ -484,7 +484,7 @@ def cmd_plan(args) -> int:
     (work / "plan-summary.json").write_text(json.dumps(summary, indent=1), encoding="utf-8")
     originals = {o["backend"]: o["original"] for o in planned["ours"]}
     (work / "originals.json").write_text(json.dumps(originals), encoding="utf-8")
-    print(f"{summary['compiles_ours']} compiles ours, {summary['compiles_kept']} kept as UBT wrote them (PCHs, C files), {summary['links']} links"
+    print(f"{summary['compiles_ours']} compiles ours, {summary['compiles_kept']} kept as UBT wrote them (PCHs), {summary['links']} links"
           + (f", {len(planned['share'])} links share inline functions" if args.share_inline else "")
           + (f", {len(planned['pch'])} PCH images for {sum(i['jobs'] for i in planned['pch'])} compiles" if args.pch else "")
           + (f", {len(planned['stubs'])} PCH creates stubbed" if args.stub_pch else ""))

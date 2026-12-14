@@ -44,9 +44,8 @@ With `Compiler=Ucc`, UBT prints which package it uses:
 Compiler=Ucc: using D:\Dev\MyGame\ThirdParty\UnrealCompiler (version 2026-12-14-abc1234)
 ```
 
-Our frontend compiles each C++ file to its object, and LLVM, shipped in this package, makes the
-machine code and links. Anything our frontend cannot compile yet (precompiled header creation,
-C files) goes to the package's own LLVM clang-cl, so the build always completes. Nothing comes
+Our frontend compiles each C++ and C file to its object, and LLVM, shipped in this package, makes the
+machine code and links. Anything our frontend cannot compile yet goes to the package's own LLVM clang-cl, so the build always completes. Nothing comes
 from an LLVM or Visual Studio compiler on the machine; MSVC's libraries and the Windows SDK do,
 as for every Windows build. `%LOCALAPPDATA%\UnrealCompiler\frontend.log` says who compiled each
 file and why.

@@ -21,7 +21,7 @@ as compile suite jobs do. Results:
   only-drop-in    the drop-in made one where full_build's module was incomplete
 
 `fell-back`, `only-drop-in` and `different` are mismatches; the exit code is 1 if there is any.
-With --include-others, the compiles full_build.py leaves to clang-cl (PCHs, C files) are run
+With --include-others, the compiles full_build.py leaves to clang-cl (PCH creation) are run
 through the drop-in too and must go to clang-cl (`both-clang-cl`).
 
     python tools\ubt\frontend_check.py --actions bench-results\compile-suite\actions.json ^

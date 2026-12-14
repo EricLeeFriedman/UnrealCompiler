@@ -30,8 +30,8 @@ To build through it: set `LLVM_CUSTOM_PATH` to the folder and pass
 `-Compiler=ClangCustom -CompilerVersion=20.1.8 -NoUBA`.
 The benchmark's `ucc` toolchain does exactly that.
 
-With `-Frontend`, the shim compiles each `.cpp` file to its object with our frontend and LLVM
-itself, and gives clang-cl the rest (PCH creation, C files, anything ours cannot complete), so
+With `-Frontend`, the shim compiles each `.cpp` and `.c` file to its object with our frontend and LLVM
+itself, and gives clang-cl the rest (anything ours cannot complete), so
 stock UBT builds through our frontend with only the compiler swapped. `frontend_check.py` checks
 its objects against `tools/bench/full_build.py`'s. See
 [docs/build-scheduler.md](../../docs/build-scheduler.md#our-frontend-in-a-stock-ubt-build).

@@ -13,7 +13,7 @@
 namespace uc::ucc {
 
 struct CcCompile {
-    Str source;               // the one .cpp file
+    Str source;               // the one .cpp or .c file
     Str object;               // /Fo
     Str depfile;              // /clang:-MF, empty if none: the Makefile-style list of what was read
     // /Fp of a compile that creates a precompiled header (/Yc): the .pch it writes. Empty when it
@@ -29,6 +29,7 @@ struct CcCompile {
     Slice<Str> default_libs;  // compile_suite.py runtime_libraries: libcmt (or msvcrt, ...) and oldnames
     // 0 when our frontend takes it; otherwise why clang-cl compiles it, for the log.
     const char* not_ours;
+    bool lang_c;  // a C compile: a .c file (not /TP), or /TC
 };
 UC_ASSERT_PLAIN_DATA(CcCompile);
 
@@ -50,9 +51,10 @@ Slice<Str> cc_args_from_native(Arena* arena, Bytes args);
 bool cc_expand(Arena* arena, Slice<Str> args, Slice<Str>* out, Str* unreadable);
 
 // Reads the expanded arguments of one compile. A compile goes to our frontend only when it
-// compiles one .cpp file to an object (/c, /Fo<file>.obj), creating a precompiled header (/Yc)
-// only with /Fp naming it, and does nothing else: no preprocessing only (/E, /EP, /P), no listing
-// (/FA, /showIncludes), no C (/TC, /Tc), no analysis.
+// compiles one .cpp file (C++) or .c file (C, or C++ with /TP; /TC makes either C) to an object
+// (/c, /Fo<file>.obj), creating a precompiled header (/Yc) only with /Fp naming it and only of
+// C++, and does nothing else: no preprocessing only (/E, /EP, /P), no listing (/FA,
+// /showIncludes), no source named by /Tc or /Tp, no analysis.
 CcCompile cc_read(Arena* arena, Slice<Str> args);
 
 // The .pch our frontend writes for a compile that creates a precompiled header (cc_compile.h).

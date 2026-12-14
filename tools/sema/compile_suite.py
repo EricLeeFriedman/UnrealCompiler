@@ -102,9 +102,11 @@ def write_job(clang: str, a, job_file: str, predefines_dir: str, predefines: dic
         if arg.startswith(("/Zp", "-Zp")):
             pack = int(arg[3:]) if arg[3:].isdigit() else 1
     deplibs = runtime_libraries(flat)
-    key = (cwd, tuple(rest))
+    lang_c = is_c_compile(flat, source)
+    key = (cwd, tuple(rest), lang_c)
     if key not in predefines:
-        empty = os.path.join(predefines_dir, "empty.cpp")
+        # (C's macros from an empty .c file: C has its own.)
+        empty = os.path.join(predefines_dir, "empty.c" if lang_c else "empty.cpp")
         if not os.path.exists(empty):
             open(empty, "w").close()
         path = os.path.join(predefines_dir, f"predefines_{len(predefines)}.h")
@@ -121,7 +123,20 @@ def write_job(clang: str, a, job_file: str, predefines_dir: str, predefines: dic
         f.writelines(f"S {d}\n" for d in systems)
         f.writelines(f"FI {d}\n" for d in forced)
         f.writelines(f"deplib {d}\n" for d in deplibs)
+        f.write(f"lang {'c' if lang_c else 'c++'}\n")
     return True
+
+
+def is_c_compile(flat, source: str) -> bool:
+    """Whether clang-cl compiles `source` as C: /TC, or a .c file without /TP (the last of the two
+    counts), as src/server/cc_args.cpp reads it."""
+    lang_c = source.lower().endswith(".c")
+    for arg in flat:
+        if arg in ("/TC", "-TC"):
+            lang_c = True
+        elif arg in ("/TP", "-TP"):
+            lang_c = False
+    return lang_c
 
 
 def runtime_libraries(flat) -> list:
@@ -138,10 +153,10 @@ def runtime_libraries(flat) -> list:
 
 def cmd_jobs(args) -> int:
     exported = json.load(open(os.path.join(args.work, "actions.json"), encoding="utf-8-sig"))
-    # A C++ compile: its object is <module folder>/<file>.cpp.obj, and its source is named in its
-    # response file.
+    # A C++ or C compile: its object is <module folder>/<file>.cpp.obj (or .c.obj), and its source
+    # is named in its response file.
     compiles = [a for a in exported["Actions"] if a.get("Type") == "Compile" and "clang-cl" in os.path.basename(a.get("CommandPath", "")).lower()
-                and len(a.get("ProducedItems", [])) != 0 and a["ProducedItems"][0].lower().endswith(".cpp.obj")]
+                and len(a.get("ProducedItems", [])) != 0 and a["ProducedItems"][0].lower().endswith((".cpp.obj", ".c.obj"))]
     by_module = collections.defaultdict(list)
     for a in compiles:
         by_module[os.path.basename(os.path.dirname(a["ProducedItems"][0]))].append(a)

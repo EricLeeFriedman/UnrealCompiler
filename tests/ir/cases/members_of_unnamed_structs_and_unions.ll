@@ -258,7 +258,7 @@ L0:
 
 $"??0Named@@QEAA@H@Z" = comdat any
 
-define internal void @"?quiet@@YAXXZ"() {
+define internal void @"?quiet@@YAXXZ"() alwaysinline {
 L0:
   call void asm sideeffect "nop", "~{dirflag},~{fpsr},~{flags}"()
   ret void

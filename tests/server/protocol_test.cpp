@@ -366,12 +366,20 @@ static void test_cc_args(Arena* arena) {
     cc = read({"/c", "a.cpp", "/Foa.obj"});
     CHECK(cc.pack == 0 && same_list(cc.default_libs, {"libcmt", "oldnames"}));
     CHECK(read({"/c", "pch.cpp", "/Ycpch.h", "/Fopch.obj"}).not_ours != nullptr);
-    CHECK(read({"/c", "a.c", "/Foa.obj"}).not_ours != nullptr);
+    // C: a .c file, or /TC; /TP makes a .c file C++, and the last of the two counts.
+    cc = read({"/c", "a.c", "/Foa.obj"});
+    CHECK(cc.not_ours == nullptr && cc.lang_c);
+    CHECK(read({"/c", "a.cpp", "/Foa.obj", "/TC"}).lang_c);
+    CHECK(!read({"/c", "a.c", "/Foa.obj", "/TP"}).lang_c);
+    CHECK(read({"/c", "a.c", "/Foa.obj", "/TP", "/TC"}).lang_c);
+    CHECK(!read({"/c", "a.cpp", "/Foa.obj"}).lang_c);
+    CHECK(read({"/c", "a.c", "/Yca.h", "/Fpa.pch", "/Foa.obj"}).not_ours != nullptr);  // (a C precompiled header)
+    CHECK(read({"/c", "/Tca.c", "/Foa.obj"}).not_ours != nullptr);
+    CHECK(read({"/c", "a.m", "/Foa.obj"}).not_ours != nullptr);
     CHECK(read({"/c", "a.cpp", "b.cpp", "/Foa.obj"}).not_ours != nullptr);
     CHECK(read({"a.cpp", "/Foa.obj"}).not_ours != nullptr);
     CHECK(read({"/c", "a.cpp", "/Foa.o"}).not_ours != nullptr);
     CHECK(read({"/c", "a.cpp", "/Foa.obj", "/P"}).not_ours != nullptr);
-    CHECK(read({"/c", "a.cpp", "/Foa.obj", "/TC"}).not_ours != nullptr);
     CHECK(read({"/c", "a.cpp", "/Foa.obj", "/FAs", "/Faa.asm"}).not_ours != nullptr);
     CHECK(read({"/c", "a.cpp", "/Foa.obj", "/showIncludes"}).not_ours != nullptr);
     CHECK(read({"/c", "A.CPP", "/FoA.OBJ", "/TP"}).not_ours == nullptr);

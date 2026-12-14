@@ -29,11 +29,15 @@ CLANG_CL = "C:/Program Files/LLVM/bin/clang-cl.exe"
 
 
 class PlanTests(unittest.TestCase):
+    def test_c_files_are_ours_too(self):
+        self.assertTrue(full_build.is_our_compile(action(1, "Compile", CLANG_CL, "/c b.c /FoX/b.c.obj", ["X/b.c.obj"])))
+        self.assertFalse(full_build.is_our_compile(action(2, "Compile", CLANG_CL, "/c b.cc /FoX/b.cc.obj", ["X/b.cc.obj"])))
+
     def test_compiles_split_others_kept(self):
         actions = [
             action(1, "Compile", CLANG_CL, "/c /YcSharedPCH.h Core.cpp /FoX/SharedPCH.h.obj", ["X/SharedPCH.h.obj", "X/SharedPCH.h.pch"]),
             action(2, "Compile", CLANG_CL, "/c /YuSharedPCH.h A.cpp /FoX/A.cpp.obj", ["X/A.cpp.obj"], [1]),
-            action(3, "Compile", CLANG_CL, "/c b.c /FoX/b.c.obj", ["X/b.c.obj"]),
+            action(3, "Compile", CLANG_CL, "/c b.cc /FoX/b.cc.obj", ["X/b.cc.obj"]),
             action(4, "Link", "lld-link.exe", "@X/Mod.dll.rsp", ["X/Mod.dll"], [1, 2, 3]),
         ]
         written = []
@@ -47,7 +51,7 @@ class PlanTests(unittest.TestCase):
             planned = full_build.plan_actions(actions, Path(tmp), "ucc-frontend.exe", "clang.exe", write_job=fake_job)
             out = planned["actions"]
             self.assertEqual(len(written), 1)
-            self.assertEqual(planned["kept_compiles"], 2)  # (the PCH and the C file)
+            self.assertEqual(planned["kept_compiles"], 2)  # (the PCH and the .cc file)
             self.assertEqual([a["Id"] for a in out], [1, 5, 2, 3, 4])
             front, back = out[1], out[2]
             self.assertEqual(front["CommandPath"], "ucc-frontend.exe")
@@ -292,8 +296,8 @@ class StubPchTests(unittest.TestCase):
             self.assertEqual(planned["stubs"], [])
             self.assertEqual(planned["kept_compiles"], 1)
         with tempfile.TemporaryDirectory() as tmp:
-            # (A compile we don't take, a .c file reading the PCH: the create stays.)
-            c_file = action(3, "Compile", CLANG_CL, "/c /FIPCH.Mod.h b.c", ["X/b.c.obj"], [1])
+            # (A compile we don't take, a .cc file reading the PCH: the create stays.)
+            c_file = action(3, "Compile", CLANG_CL, "/c /FIPCH.Mod.h b.cc", ["X/b.cc.obj"], [1])
             planned, _, _ = self.plan(tmp, coff_object([("?Inline@@YAXXZ", True)]), [c_file])
             self.assertEqual(planned["stubs"], [])
             self.assertEqual({a["Id"]: a for a in planned["actions"]}[1]["Type"], "Compile")

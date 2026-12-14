@@ -1,0 +1,22 @@
+// Addresses in C's static data, constants as clang folds them: a member found with a cast to
+// bytes and offsetof (mimalloc's tables), pointer arithmetic, an array member decaying, an object
+// that points into itself.
+typedef unsigned char u8;
+typedef struct { int a; int stats[3]; int os; } T;
+static const T g_t = { 1, { 2, 3, 4 }, 5 };
+const int* g_os = (int*)((u8*)&g_t + __builtin_offsetof(T, os));
+const int* g_third = (const int*)&g_t + 3;
+const int* g_back = &g_t.os - 1;
+typedef struct { u8 sizes[4]; unsigned short dirs[4]; } Support;
+Support g_support = { { 1, 2, 3, 4 }, { 10, 20, 30, 40 } };
+typedef struct { u8* sizes; unsigned short* dirs; int* self_a; } Heap;
+struct Self { struct Self* me; int* inner; int vals[2]; };
+struct Self g_self = { &g_self, &g_self.vals[1], { 6, 7 } };
+Heap g_heap = { .sizes = (g_support).sizes, .dirs = g_support.dirs + 1 };
+
+int run(void) {
+    int acc = *g_os + *g_third + *g_back;
+    acc = acc * 31 + g_heap.sizes[2] + g_heap.dirs[0] + (g_heap.self_a == 0);
+    acc = acc * 31 + (g_self.me == &g_self) + *g_self.inner;
+    return acc;
+}

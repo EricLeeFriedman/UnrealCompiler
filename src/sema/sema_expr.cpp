@@ -958,6 +958,8 @@ Expr char_type(Sema* s, u32 tok) {
         case Tok::Utf32CharConstant: return prvalue(type_builtin(s, Builtin::Char32));
         default: break;
     }
+    // (In C every 'a' is an int.)
+    if (s->p->lang_c) return prvalue(type_builtin(s, Builtin::Int));
     // 'ab' is an int.
     Temp temp = temp_begin(&s->scratch);
     Str text = pp_spelling(s->p->pp, &s->scratch, t);
@@ -7512,6 +7514,8 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
             // temporary of that type.
             QualType type = node_type(t, n.first);
             if (type == 0 || (canonical_type(s, type).flags & kTypeIncomplete)) return unknown();
+            // (In C it is an object of the block it is written in, an lvalue: "&(T){...}".)
+            if (p->lang_c && canonical_type(s, type).kind == TypeKind::Record) return lvalue(type);
             return prvalue(type);
         }
         case NodeKind::Sizeof:

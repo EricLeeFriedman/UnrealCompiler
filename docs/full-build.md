@@ -43,9 +43,9 @@ python tools/bench/full_build.py build [--fallback] [--history <file>]
 python tools/bench/full_build.py check --engine <engine> --project <BlankCpp.uproject> [--filters Smoke]
 ```
 
-- **plan.** Each clang-cl compile of a `.cpp` file becomes our frontend (`ucc-frontend --ir`), then
+- **plan.** Each clang-cl compile of a `.cpp` or `.c` file becomes our frontend (`ucc-frontend --ir`), then
   LLVM at the build's `/Ox` (`-O2`), writing the object where UBT expects it. Precompiled
-  headers, C files, resources and links run as UBT wrote them. A PCH's object still holds what
+  headers, resources and links run as UBT wrote them. A PCH's object still holds what
   the prefix exports, and our objects define everything else they use. The modules have no
   debug info unless `--debug-info` is given: with it they average about 32 MB of text a file, so
   the 23,080 files would need some 750 GB of disk (all of them exist at once under `--fallback`).

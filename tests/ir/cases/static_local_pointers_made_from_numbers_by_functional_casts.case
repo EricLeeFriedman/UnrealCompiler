@@ -1,0 +1,14 @@
+// A static local pointer made from a number by a functional cast through an alias (TBB's concurrent_hash_map "static const segment_ptr_type is_allocating = segment_ptr_type(2);"): its value from the start, as clang has it, with no guard.
+struct Bucket { int x; };
+template <typename T> struct Table {
+  using segment_ptr_type = Bucket*;
+  segment_ptr_type allocating() { static const segment_ptr_type is_allocating = segment_ptr_type(2); return is_allocating; }
+};
+using Handle = void*;
+Handle invalid() { static const Handle h = Handle(static_cast<long long>(-1)); return h; }
+int run() {
+  int r = 0;
+  if (reinterpret_cast<unsigned long long>(Table<int>().allocating()) == 2) r |= 1;
+  if (reinterpret_cast<long long>(invalid()) == -1) r |= 2;
+  return r;
+}

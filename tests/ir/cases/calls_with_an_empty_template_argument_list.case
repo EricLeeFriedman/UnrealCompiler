@@ -1,0 +1,14 @@
+// "return ResolveIndirectionsWithValue<>(View, Out, ...);" in the function of that name that is not
+// a template (UE's FPropertyBindingPath): "<>" names only templates, so it calls the template,
+// not itself. It called itself, forever: the editor's PropertyBindingUtils and StateTree tests hung.
+struct P {
+    template <typename A> int Resolve(A a, int depth = 0) const { return a * 10 + depth; }
+    int Resolve(int a, int depth = 0) const;
+    template <typename A> static int S(A a) { return a + 1000; }
+    static int S(int a);
+};
+int P::Resolve(int a, int depth) const { return depth > 3 ? -1 : Resolve<>(a, depth + 1); }
+int P::S(int a) { return S<>(a) + 1; }
+template <typename T> int g(T t) { return t * 2; }
+int g(int t) { return t > 100 ? -1 : g<>(t + 1); }
+int run() { P p; return p.Resolve(4) + P::S(2) * 100 + g(5) * 10000; }

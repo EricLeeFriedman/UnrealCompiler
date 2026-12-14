@@ -4216,6 +4216,34 @@ static bool is_constant_evaluated_call(const Sema* s, const Node& callee) {
 
 bool string_of_text(Eval* e, Str text, Value* out);
 
+// "__builtin_strlen(p)", "__builtin_wcslen(p)", "__builtin_u8strlen(p)" (std::char_traits'
+// length() in MSVC's library, as it is constant evaluated): how many elements from p to the
+// zero that ends them, of a string the evaluator holds. 1 if it is worked out, -1 if not, 0 for
+// a call that is none of them.
+static int string_length_call(Eval* e, const Node& callee, u32 first_arg, Value* out, u32 depth) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    if (callee.kind != NodeKind::Name || callee.ref != 0 || (callee.extra != 0 && callee.extra != callee.tok)) return 0;
+    const PpToken& word = tok_at(s, callee.tok);
+    Str text = word.kind == Tok::Identifier ? ident_text(s, word.ident) : Str{};
+    if (!str_eq(text, str_lit("__builtin_strlen")) && !str_eq(text, str_lit("__builtin_wcslen")) && !str_eq(text, str_lit("__builtin_u8strlen"))) return 0;
+    if (first_arg == 0 || p->nodes.data[first_arg].next != 0) return -1;
+    Value at = {};
+    if (!eval(e, first_arg, &at, depth + 1) || at.object == 0) return -1;
+    u64 length = 0;
+    const Value* slots = block_slots(e, at.object, &length);
+    if (slots == nullptr) return -1;
+    for (u64 i = at.bits; i < length; ++i) {
+        if (slots[i].object != 0) return -1;
+        if (slots[i].bits == 0) {
+            *out = make_value(i - at.bits, 64, true);
+            out->type = type_builtin(s, Builtin::ULongLong);
+            return 1;
+        }
+    }
+    return -1;  // (no zero: past its end)
+}
+
 // "__builtin_huge_val()", "__builtin_inf()", "__builtin_nan("")" and their float forms
 // (std::numeric_limits<double>::infinity() and quiet_NaN() in MSVC's library): infinity and the
 // quiet NaN, as clang folds them. 1 if it is worked out, -1 if not, 0 for a call that is none of
@@ -4457,6 +4485,8 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
     if (!object_call) {
         int folded = floating_builtin_call(e, callee, first_arg, out);
         if (folded != 0) return folded > 0 || fail(e, Why::Constant);
+        int counted = string_length_call(e, callee, first_arg, out, depth);
+        if (counted != 0) return counted > 0 || fail(e, Why::Constant);
     }
     u32 captured = 0;
     if (QualType closure = !object_call ? callee_closure(e, callee, &captured) : 0; closure != 0) {

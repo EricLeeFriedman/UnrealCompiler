@@ -1,0 +1,39 @@
+// A constant made through a string view, "static constexpr FConstExprUID TypeUID =
+// FConstExprUID::MakeFromString(TEXT("FNotifyDispatchEvent"));" whose MakeFromString hashes
+// "MakeStringView(InName)": a constant, as clang has it, not zero until the program starts
+// ("early" below reads them first). The view is of a class template named without its
+// arguments, "TStringView(Ptr)" (as MakeStringView's return type writes it); it is made from a
+// parameter that is a reference to an array; and a string or a pointer given for a parameter
+// of the view's class is made into one by its constructor.
+template <typename C> constexpr int length(const C* s) { int n = 0; while (*s++) ++n; return n; }
+template <typename C> struct View {
+  const C* data; int size;
+  constexpr View(const C* p) : data(p), size(length(p)) {}
+  constexpr const C* begin() const { return data; }
+  constexpr const C* end() const { return data + size; }
+};
+template <typename C> View(const C*) -> View<C>;
+template <typename R> constexpr auto make_view(const R& r) -> decltype(View(r)) { return View(r); }
+constexpr View<wchar_t> from_array(const wchar_t (&r)[4]) { return View<wchar_t>(r); }
+template <typename C> constexpr unsigned hash(View<C> v) {
+  unsigned h = 0x811c9dc5u;
+  for (C c : v) { h ^= static_cast<unsigned>(c) & 0xff; h *= 0x01000193u; }
+  return h;
+}
+constexpr int sum(View<wchar_t> v) { int n = 0; for (wchar_t c : v) n += c; return n; }
+constexpr int sum_of(const wchar_t* p) { return sum(p); }
+struct Uid {
+  unsigned id; const wchar_t* name;
+  static constexpr Uid make(const wchar_t* n) { return Uid{hash(make_view(n)), n}; }
+};
+struct Event { static constexpr Uid type = Uid::make(L"Dispatch"); };
+extern const int a, b, c, d;
+extern const Uid* const event;
+int read_early() { return (a + b + c + d) * 10 + (event->id == 0 ? 1 : 0); }
+int early = read_early();
+const int a = View(L"abcde").size;
+const int b = from_array(L"xyz").size;
+const int c = sum(L"ab");
+const int d = sum_of(L"cd");
+const Uid* const event = &Event::type;
+int run() { return early * 10 + (Event::type.id == hash(View<wchar_t>(L"Dispatch")) ? 1 : 0); }

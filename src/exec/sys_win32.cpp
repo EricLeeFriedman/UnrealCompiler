@@ -57,6 +57,15 @@ bool file_read(Arena* arena, Str path, Str* out) {
     return got == want;
 }
 
+bool file_size(Arena* scratch, Str path, u64* size) {
+    Temp temp = temp_begin(scratch);
+    WIN32_FILE_ATTRIBUTE_DATA info = {};
+    bool ok = GetFileAttributesExW(wide(scratch, path).ptr, GetFileExInfoStandard, &info) != 0;
+    temp_end(temp);
+    if (ok) *size = (u64{info.nFileSizeHigh} << 32) | info.nFileSizeLow;
+    return ok;
+}
+
 bool file_write(Arena* scratch, Str path, Str data) {
     Temp temp = temp_begin(scratch);
     OsStr wide_path = wide(scratch, path);

@@ -4,6 +4,7 @@
 #include "base/hash_map.h"
 #include "exec/cmdline.h"
 #include "exec/json.h"
+#include "exec/sys.h"
 #include "server/args.h"
 
 namespace uc::exec {
@@ -284,8 +285,46 @@ bool graph_link(Graph* graph, GraphError* error) {
     }
 
     temp_end(temp);
-    if (ok) graph_prioritize(graph);
-    return ok;
+    if (!ok) return false;
+
+    // An action that compiles IR an earlier action writes costs about what a typical module's
+    // -O2 does, not the default: what writes the IR then ranks above most of what compiles it,
+    // so the frontends run first and the IR they write is compiled largest first
+    // (graph_estimate_from_inputs), instead of in file order.
+    for (u32 i = 0; i < n; ++i) {
+        for (u32 e = actions[i].prereqs.first, e_end = e + actions[i].prereqs.count; e < e_end && !(actions[i].flags & kActionReadsIr); ++e) {
+            const Action& before = actions[graph->edges[e]];
+            for (u32 f = before.outputs.first, f_end = f + before.outputs.count; f < f_end; ++f) {
+                Str file = graph_str(graph, graph->files[f]);
+                if (path_ends_with(file, str_lit(".ll")) || path_ends_with(file, str_lit(".bc"))) actions[i].flags |= kActionReadsIr;
+            }
+        }
+        if ((actions[i].flags & kActionReadsIr) && actions[i].cost_ms == kDefaultCostMs) actions[i].cost_ms = kIrDefaultCostMs;
+    }
+    graph_prioritize(graph);
+    return true;
+}
+
+void graph_estimate_from_inputs(Graph* graph, Arena* scratch, u32 action) {
+    Action* a = &graph->actions[action];
+    u64 bytes = 0;
+    for (u32 e = a->prereqs.first, e_end = e + a->prereqs.count; e < e_end; ++e) {
+        const Action& before = graph->actions[graph->edges[e]];
+        Str cwd = graph_str(graph, before.working_dir);
+        for (u32 f = before.outputs.first, f_end = f + before.outputs.count; f < f_end; ++f) {
+            Str file = graph_str(graph, graph->files[f]);
+            if (!path_ends_with(file, str_lit(".ll")) && !path_ends_with(file, str_lit(".bc"))) continue;
+            Temp temp = temp_begin(scratch);
+            u64 size = 0;
+            if (file_size(scratch, path_normalize(scratch, cwd, file), &size)) bytes += size;
+            temp_end(temp);
+        }
+    }
+    if (bytes == 0) return;  // not written, or not found: the estimate stands
+    u32 cost = static_cast<u32>(min_of<u64>(max_of<u64>(bytes / kIrBytesPerMs, 1), 0xFFFFFFFFull));
+    u64 rest = a->priority - a->cost_ms;  // the chain after it
+    a->priority = static_cast<u32>(min_of<u64>(rest + cost, 0xFFFFFFFFull));
+    a->cost_ms = cost;
 }
 
 void graph_prioritize(Graph* graph) {

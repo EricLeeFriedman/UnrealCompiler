@@ -16,6 +16,8 @@ namespace uc::exec {
 bool file_read(Arena* arena, Str path, Str* out);
 // Creates or replaces a file.
 bool file_write(Arena* scratch, Str path, Str data);
+// The size of a file in bytes. False if it cannot be found.
+bool file_size(Arena* scratch, Str path, u64* size);
 // Deletes a file. True if it is gone afterwards, including when it was never there.
 bool file_delete(Arena* scratch, Str path);
 

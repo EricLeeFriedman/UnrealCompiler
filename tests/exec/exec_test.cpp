@@ -662,6 +662,85 @@ static void test_history(Arena* arena) {
     graph_destroy(plain);
 }
 
+
+// Without history, what writes LLVM IR runs before what compiles it, and the IR is then compiled
+// largest first, by the size each module turned out to have; with history, by its times.
+static void test_run_ir_by_size(Arena* arena) {
+    Str dir = temp_dir(arena);
+    const u64 sizes[3] = {10000, 60000, 30000};
+    Text json = {};
+    text_init(&json, arena);
+    put(&json, "{\"Actions\":[");
+    for (u32 m = 0; m < 3; ++m) {
+        // The IR is already there: the stand-in runner writes nothing.
+        Text path = {};
+        text_init(&path, arena);
+        put(&path, dir);
+        put(&path, "/uc_exec_test_ir");
+        put_u64(&path, m);
+        put(&path, ".ll");
+        Str ll = text_str(&path);
+        char* bytes = push_array_zero<char>(arena, sizes[m]);
+        CHECK(file_write(arena, ll, Str{bytes, sizes[m]}));
+        char line[512];
+        int n = snprintf(line, sizeof(line), "%s{\"Id\":%u,\"StatusDescription\":\"front %u\",\"ProducedItems\":[\"", m ? "," : "", m, m);
+        put(&json, Str{line, static_cast<u64>(n)});
+        for (u64 i = 0; i < ll.len; ++i) {
+            if (ll.data[i] == '\\') put_char(&json, '\\');
+            put_char(&json, ll.data[i]);
+        }
+        n = snprintf(line, sizeof(line), "\"]},{\"Id\":%u,\"StatusDescription\":\"llvm %u\",\"PrerequisiteActions\":[%u],\"ProducedItems\":[\"m%u.obj\"]}",
+                     m + 3, m, m, m);
+        put(&json, Str{line, static_cast<u64>(n)});
+    }
+    put(&json, ",{\"Id\":6,\"StatusDescription\":\"link\",\"PrerequisiteActions\":[3,4,5]}]}");
+    put_char(&json, '\0');
+
+    Graph* g = load(arena, json.chars.data);
+    // (In file order: each frontend, then its LLVM step; the link last.)
+    for (u32 m = 0; m < 3; ++m) {
+        CHECK(!(g->actions[2 * m].flags & kActionReadsIr) && (g->actions[2 * m + 1].flags & kActionReadsIr));
+        CHECK(g->actions[2 * m + 1].cost_ms == kIrDefaultCostMs && g->actions[2 * m].priority == 1000 + kIrDefaultCostMs + 1000);
+    }
+    FakeRun fake = {};
+    RunOptions options = {};
+    options.jobs = 1;
+    options.quiet = true;
+    Slice<ActionResult> results = {};
+    RunSummary summary = {};
+    CHECK(run_graph(g, options, fake_run, &fake, &results, &summary));
+    const u32 expected[7] = {0, 2, 4, 3, 5, 1, 6};
+    for (u32 i = 0; i < 7; ++i) CHECK(fake.started[i] == expected[i]);
+    CHECK(g->actions[3].cost_ms == 60000 / kIrBytesPerMs && g->actions[3].priority == 60000 / kIrBytesPerMs + 1000);
+    graph_destroy(g);
+
+    // Measured times win over sizes: here the smallest module was the slowest.
+    Graph* timed = load(arena, json.chars.data);
+    Text history = {};
+    text_init(&history, arena);
+    put(&history, "ucc-build history 1\n");
+    const u32 ms[3] = {9000, 2000, 3000};
+    for (u32 m = 0; m < 3; ++m) put_history_line(&history, history_key(*timed, 2 * m + 1), ms[m]);
+    history_apply(timed, text_str(&history));
+    FakeRun again = {};
+    CHECK(run_graph(timed, options, fake_run, &again, &results, &summary));
+    // (Frontend 0 heads the costliest chain; 1 and 2's LLVM steps tie, and file order decides.)
+    const u32 by_time[7] = {0, 1, 4, 2, 5, 3, 6};
+    for (u32 i = 0; i < 7; ++i) CHECK(again.started[i] == by_time[i]);
+    CHECK(timed->actions[1].cost_ms == 9000);
+    graph_destroy(timed);
+
+    for (u32 m = 0; m < 3; ++m) {
+        Text path = {};
+        text_init(&path, arena);
+        put(&path, dir);
+        put(&path, "/uc_exec_test_ir");
+        put_u64(&path, m);
+        put(&path, ".ll");
+        file_delete(arena, text_str(&path));
+    }
+}
+
 int main() {
     Arena arena = {};
     if (!arena_init(&arena, {.reserve_size = megabytes(256), .name = "exec test"})) return 2;
@@ -682,6 +761,7 @@ int main() {
     test_run_empty(&arena);
     test_run_memory_brake(&arena);
     test_history(&arena);
+    test_run_ir_by_size(&arena);
     arena_destroy(&arena);
     if (g_failures) {
         printf("%d check(s) failed\n", g_failures);

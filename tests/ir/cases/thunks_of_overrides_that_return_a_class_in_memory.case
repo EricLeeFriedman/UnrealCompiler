@@ -1,0 +1,14 @@
+struct Big { long long a, b, c; };
+struct Left { virtual ~Left() {} virtual Big make(int x) { return Big{x, 1, 1}; } long long l = 5; };
+struct Right { virtual ~Right() {} virtual Big make(int x) { return Big{x, 0, 0}; } long long r = 7; };
+struct Both : Left, Right {
+  Big make(int x) override { return Big{x, x * 2, r + l}; }
+};
+int run() {
+  Both b;
+  Right* r = &b;
+  Left* l = &b;
+  Big g = r->make(3);
+  Big h = l->make(4);
+  return g.a == 3 && g.b == 6 && g.c == 12 && h.b == 8 ? 0 : 1;
+}

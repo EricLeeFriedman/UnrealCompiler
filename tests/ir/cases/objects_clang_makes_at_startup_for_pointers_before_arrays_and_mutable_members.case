@@ -1,0 +1,23 @@
+// Constant-looking objects clang makes when the program starts (Unreal's FLazyName): one whose constexpr constructor steps a pointer before the start of the literal it is given ("ParseNumberFromName" of ""), and a copy of a constexpr object whose union has a member declared mutable ("const FLazyName EditorName = IMetasoundEditorModule::ModuleName;"). Others stay constants.
+template <typename C> constexpr unsigned Parse(const C* Name, int Len) {
+  int Digits = 0;
+  for (const C* It = Name + Len - 1; It >= Name && *It >= '0' && *It <= '9'; --It) ++Digits;
+  return Digits;
+}
+struct L {
+  union U { const char* A; mutable unsigned long long P = 0; };
+  constexpr L() = default;
+  template <int N> constexpr L(const char (&Lit)[N]) : E{.A = Lit}, Num(Parse(Lit, N - 1)) {}
+  U E; unsigned Num = 0;
+};
+static const L Empty("");
+static const L One("a_1");
+struct M { static constexpr L Name = "Mod"; };
+const L Copy = M::Name;
+int run() {
+  int r = 0;
+  if (Empty.E.A[0] == 0 && Empty.Num == 0) r |= 1;
+  if (Copy.E.A[0] == 'M') r |= 2;
+  if (One.Num == 1) r |= 4;
+  return r;
+}

@@ -1,0 +1,27 @@
+// UE's FSceneRenderBuilder final : ISceneRenderBuilder overrides AddRenderer and writes "using
+// ISceneRenderBuilder::AddRenderer;" for the base's other overloads. The using-declaration does
+// not bring the one the class itself declares with the same parameters ([namespace.udecl]/14):
+// a call names the class's override, called directly on the final class, never the base's pure
+// function, which is defined nowhere.
+struct Builder {
+    virtual ~Builder() {}
+    virtual int add(int x, int&& y) = 0;
+    int add(int x) { return add(x, 100); }
+    virtual int other(int x) { return x; }
+};
+struct Concrete final : Builder {
+    int add(int x, int&& y) override { return x + y + 1000; }
+    using Builder::add;
+    int other(int x) override { return x + 7; }
+    using Builder::other;
+};
+struct Open : Builder {
+    int add(int x, int&& y) override { return x + y + 2000; }
+    using Builder::add;
+};
+int run() {
+    Concrete c;
+    Open o;
+    Open& r = o;
+    return c.add(1, 2) + c.add(3) * 10 + c.other(1) * 100 + r.add(1, 1) * 1000;
+}

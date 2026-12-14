@@ -2077,12 +2077,14 @@ void add_scope_candidates(Set* set, u32 first, u32 inst, const Expr* object, con
             }
         }
         if (d.kind == DeclKind::Function) {
-            // Declared before in this scope with the same type?
+            // Declared before in this scope with the same type? (Not a base's function a
+            // using-declaration written further down brought in: the one declared here hides
+            // that, below, rather than being taken for a redeclaration of it.)
             QualType type = expr_decl_type(s, x, inst);
             bool again = false;
             for (u32 i = from; i < set->list.count && type != 0 && !is_unresolved(s, type); ++i) {
                 const Candidate& have = set->list.data[i];
-                if (have.is_template || p->decls.data[have.decl].kind != DeclKind::Function) continue;
+                if (have.inherited || have.is_template || p->decls.data[have.decl].kind != DeclKind::Function) continue;
                 QualType other = expr_decl_type(s, have.decl, have.inst);
                 if (other != 0 && canonical(s, other) == canonical(s, type)) again = true;
             }

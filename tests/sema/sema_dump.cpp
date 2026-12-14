@@ -36,7 +36,7 @@
 //       for tools/bench/share_inline.py.
 //
 //   --windows-root <dir>: off Windows, read the jobs' paths by Windows rules, with drive X: at
-//       <dir>/X (the corpus inputs unpacked on Linux; docs/cloud-swarm.md).
+//       <dir>/X (the corpus inputs unpacked on Linux; docs/developing-on-linux.md).
 //   --deps <file>: when done, <file> gets the path of every file the jobs read or an #include
 //       or __has_include found, one per line (what tools/sema/corpus.py pack ships).
 //

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""M0 build benchmark runner for Unreal Engine 5.8 on Windows.
+"""Incremental build benchmark runner for Unreal Engine 5.8 on Windows.
 
 Runs each project (engine editor, Lyra, blank C++) through the scenarios
 (clean full build, touch a game .cpp, touch a widely included game header,

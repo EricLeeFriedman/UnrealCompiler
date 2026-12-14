@@ -17,8 +17,8 @@ Three steps, each its own command, each writing into --work (bench-results/corpu
     python tools/sema/corpus.py jobs [--per-module 10]
     python tools/sema/corpus.py run [--jobs 8] [--timeout 120]
 
-Two more carry the corpus to a machine without the engine build, MSVC or the Windows SDK (a
-Linux cloud container; docs/cloud-swarm.md):
+Two more carry the corpus to a machine without the engine build, MSVC or the Windows SDK
+(a Linux machine; docs/developing-on-linux.md):
 
   pack    (Windows, after jobs and run) sema_dump --deps lists every file each job reads; those
           files, except the engine's own files that git tracks at the pinned commit, go into

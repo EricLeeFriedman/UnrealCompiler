@@ -1,4 +1,4 @@
-# Machine and engine setup for M0
+# Machine and engine setup
 
 Everything here happens once per benchmark machine. Versions and UBT flags were checked against
 the pinned 5.8.4 source (`Engine/Config/Windows/Windows_SDK.json` and the UBT sources).

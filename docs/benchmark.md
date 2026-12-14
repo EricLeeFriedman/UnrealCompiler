@@ -1,10 +1,10 @@
-# The M0 benchmark
+# The incremental build benchmark
 
 The headline number (one clean editor build: MSVC, clang-cl, our build scheduler and frontend, and our
 drop-in) has its own page and runner: [benchmark-headline.md](benchmark-headline.md).
 
-`tools/bench/bench.py` measures UE 5.8 builds so we know where the time goes before writing
-compiler code. Run it through `tools\bench\bench.bat`, which picks the engine's bundled Python
+`tools/bench/bench.py` measures UE 5.8 builds scenario by scenario, to show where the time goes in
+each build. Run it through `tools\bench\bench.bat`, which picks the engine's bundled Python
 when no other is set (`UC_PYTHON` overrides).
 
 ## The matrix
@@ -210,7 +210,7 @@ Open `.uba` files in UbaVisualizer and `slowest/*.json` in Perfetto or `chrome:/
 
 ## What the numbers are for
 
-The output of M0 is one table per scenario splitting time into preprocess, parse and semantic
+The output is one table per scenario splitting time into preprocess, parse and semantic
 analysis, templates, optimize and codegen, debug info and link. Those become the targets for the
 compile server.
 

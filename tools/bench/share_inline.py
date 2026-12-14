@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Compile each inline function of one DLL (or EXE) once: the share step of `full_build.py plan
---share-inline` (design: the project's perf/share-inline.md).
+--share-inline`.
 
 Every module defines, as `linkonce_odr` in its own COMDAT, each inline function and template
 instance it uses, and LLVM optimizes and code-generates them in every module, while the linker

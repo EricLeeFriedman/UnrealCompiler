@@ -7212,8 +7212,10 @@ Val conditional_made(Emit* e, u32 node, Str into) {
     u32 third = second != 0 ? s->p->nodes.data[second].next : 0;
     if (third == 0) return fail(e, "a conditional without its middle operand");
     Scalar sc = scalar_of(s, typed.type);
-    bool is_lvalue = typed.category == kLvalue;
-    // An object of a plain class: one of two objects where both operands are lvalues, else
+    // (Two xvalues of one type, "c ? MoveTemp(a) : MoveTemp(b)", are one of the two objects
+    // too: whoever takes the result moves from it, not from a temporary made from it first.)
+    bool is_lvalue = typed.category == kLvalue || typed.category == kXvalue;
+    // An object of a plain class: one of two objects where both operands are glvalues, else
     // made in a temporary slot by whichever operand is chosen.
     const RecordLayout* layout = sc.kind == kNone ? plain_layout(s, typed.type) : nullptr;
     // (Of two arrays that are lvalues, one of them.)

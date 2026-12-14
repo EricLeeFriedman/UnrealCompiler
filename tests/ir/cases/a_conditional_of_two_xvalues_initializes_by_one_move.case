@@ -1,0 +1,40 @@
+// TSlateAttributeBase(SWidget&, TAttribute<T>&&, T&&) initializes its value from
+// "cond ? MoveTemp(Attribute.Steal().Get<T>()) : MoveTemp(InitialValue)". Both operands are
+// xvalues of the same class, so the conditional is an xvalue and the member is move-constructed
+// from it once (Slate.Attribute counts the moves), not from a temporary moved into first.
+template <class T> struct Plain { typedef T Type; };
+template <class T> struct Plain<T&> { typedef T Type; };
+template <class T> typename Plain<T>::Type&& move_it(T&& x) { return static_cast<typename Plain<T>::Type&&>(x); }
+static int moves;
+static int copies;
+struct Counted {
+    int v;
+    Counted(int a) : v(a) {}
+    Counted(const Counted& o) : v(o.v) { ++copies; }
+    Counted(Counted&& o) : v(o.v) { ++moves; }
+};
+struct Holder {
+    Counted c;
+    Counted& get() { return c; }
+};
+Holder steal(Holder& h) { return move_it(h); }
+struct Attr {
+    Counted value;
+    Attr(bool set, Holder&& a, Counted&& init) : value(set ? move_it(steal(a).get()) : move_it(init)) {}
+};
+int run() {
+    Holder a{Counted(1)};
+    Counted init(20);
+    moves = 0;
+    copies = 0;
+    Attr x(false, move_it(a), move_it(init));
+    int r = moves * 100 + copies * 10;
+    moves = 0;
+    Attr y(true, move_it(a), move_it(init));
+    // (And a reference bound to one names that object, not a copy of it.)
+    int p = 1;
+    int q = 2;
+    int&& named = y.value.v > 0 ? static_cast<int&&>(p) : static_cast<int&&>(q);
+    named = 400000;
+    return r + p + moves * 1000 + copies * 10000 + x.value.v + y.value.v;
+}

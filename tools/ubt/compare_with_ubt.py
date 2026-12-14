@@ -6,7 +6,7 @@ Both are given one action file (written by UBT's -WriteOutdatedActions): UBT rep
 and after it they must all exist again, so each run does all of the work and is checked to have
 done it. Runs alternate between the two so that drift in the machine's load hits both.
 
-  python compare_executors.py --actions actions.json --ucc-build path/to/ucc-build.exe
+  python compare_with_ubt.py --actions actions.json --ucc-build path/to/ucc-build.exe
       --ubt engine/Engine/Binaries/DotNET/UnrealBuildTool/UnrealBuildTool.exe [--repeats 3]
       -- UnrealEditor Win64 Development -NoUBA
 
@@ -71,7 +71,7 @@ def run_once(label, command, files, log_dir: Path, index: int):
     delete_outputs(files)
     log = log_dir / f"{label}-{index}.log"
     started = time.perf_counter()
-    # UBT must use its own executor, not the ucc-build one tools/engine/install-ucc.ps1 adds.
+    # UBT must use its own executor, not UccBuildExecutor (which tools/engine/install-ucc.ps1 adds).
     env = {**os.environ, "UCC_BUILD_DISABLE": "1"}
     with open(log, "w", encoding="utf-8", errors="replace") as out:
         code = subprocess.run(command, stdout=out, stderr=subprocess.STDOUT, env=env).returncode
@@ -99,7 +99,7 @@ def main() -> int:
 
     stay_awake()
     count, files = produced_items(args.actions)
-    log_dir = args.logs or Path(tempfile.mkdtemp(prefix="compare-executors-"))
+    log_dir = args.logs or Path(tempfile.mkdtemp(prefix="compare-with-ubt-"))
     log_dir.mkdir(parents=True, exist_ok=True)
     print(f"{count} actions, {len(files)} output files; logs in {log_dir}")
 

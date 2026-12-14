@@ -1,7 +1,7 @@
-// The action graph of one build: everything Unreal Build Tool decided has to run, read from the
-// file its -WriteOutdatedActions option writes, plus what we work out from it.
+// The dependency graph of one build's actions: everything Unreal Build Tool decided has to run,
+// read from the file its -WriteOutdatedActions option writes, plus what we work out from it.
 //
-// Having the whole build in hand before the first process starts is the point of the executor.
+// Having the whole build in hand before the first process starts is the point of the scheduler.
 // The per-action view UBT gives a compiler ("here is one command line") hides what this shows:
 // which translation units are compiled with identical settings, which precompiled header each
 // one starts from, and which actions the most other work is waiting on.

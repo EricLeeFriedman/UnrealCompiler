@@ -20,7 +20,7 @@ Four steps, each its own command, each writing JSON into --work (bench-results/f
                reads the wall and CPU time of every process. Our frontend also reports its own
                split into preprocessing, parsing, and sema + IR (sema is lazy, so most of it runs
                while the module is written).
-             * Whole set, through the executors: stock UBT (-Mode=Execute, its default local
+             * Whole set, through a runner: stock UBT (-Mode=Execute, its default local
                executor, remote execution and caches off) runs the clang-cl and MSVC actions, and
                ucc-build runs ours (frontend action, then the LLVM action that waits on it), so the
                headline is our whole stack against stock UBT with each compiler. ucc-build also runs
@@ -615,7 +615,7 @@ def plan_outputs(plan: Path) -> List[str]:
 
 
 def run_set(label: str, command: List[str], outputs: List[str], log: Path) -> Dict[str, Any]:
-    """One whole run of an executor: outputs deleted before, all present after."""
+    """One whole run of a runner (UBT or ucc-build): outputs deleted before, all present after."""
     for name in outputs:
         try:
             os.remove(name)
@@ -688,8 +688,8 @@ def cmd_time(args) -> int:
     ubt = [args.ubt, "-Mode=Execute"]
     ubt_tail = ["UnrealEditor", "Win64", "Development", *UBT_LOCAL_ONLY]
     for spec in args.runs.split(","):
-        executor, toolchain = spec.split(":")
-        if executor == "ubt":
+        runner, toolchain = spec.split(":")
+        if runner == "ubt":
             for_ubt = work / "plans" / f"{toolchain}-for-ubt.json"
             doc = json.loads(plans[toolchain].read_text(encoding="utf-8"))
             produced = {a["Id"]: a["ProducedItems"] for a in doc["Actions"]}
@@ -775,10 +775,10 @@ def cmd_report(args) -> int:
         lines.append("")
     timing = load(work, "time.json") if (work / "time.json").exists() else None
     if timing:
-        lines += ["## Whole set through the executors", "",
+        lines += ["## Whole set through UBT or ucc-build", "",
                   f"{len(timing['files'])} compiles; median of {timing['repeats']} runs after one warm-up run that is not counted. "
-                  "CPU is every process the executor started.", "",
-                  "| executor : compiler | wall s | CPU s | runs |", "|---|---|---|---|"]
+                  "CPU is every process the runner started.", "",
+                  "| runner : compiler | wall s | CPU s | runs |", "|---|---|---|---|"]
         for spec, runs in timing["sets"].items():
             c = counted(runs)
             lines.append(f"| {spec} | {fmt(median([r['wall_s'] for r in c]), 2)} | {fmt(median([r['cpu_s'] for r in c]))} | {len(c)} of {sum(1 for r in runs if not r.get('warmup'))} |")
@@ -844,9 +844,9 @@ def main() -> int:
                         help="processes at once for objects and per-file runs (default: one per physical core)")
     parser.add_argument("--repeats", type=int, default=3)
     parser.add_argument("--runs", default="ubt:msvc,ubt:clang,ucc-build:ours,ucc-build:msvc,ucc-build:clang",
-                        help="whole-set runs, executor:compiler, comma separated")
+                        help="whole-set runs, runner:compiler (runner is ubt or ucc-build), comma separated")
     parser.add_argument("--complete-only", action="store_true", help="only the files whose module is complete")
-    parser.add_argument("--no-sets", action="store_true", help="time: skip the whole-set executor runs")
+    parser.add_argument("--no-sets", action="store_true", help="time: skip the whole-set runs")
     parser.add_argument("--no-per-file", action="store_true", help="time: skip the per-file runs")
     parser.add_argument("--with-pch", action="store_true", help="time: build and count every toolchain's precompiled headers in every run, ours included")
     parser.add_argument("--no-debug", action="store_true", help="time: no toolchain writes debug information (implies --with-pch)")

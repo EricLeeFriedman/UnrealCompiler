@@ -245,7 +245,7 @@ class Runner:
             return 0, 0.0
         self.say(f"  $ {shown}")
         start = time.perf_counter()
-        # UBT keeps its own executor even where the ucc-build executor is installed
+        # UBT keeps its own executor even where UccBuildExecutor (ucc-build) is installed
         # (tools/engine/install-ucc.ps1), so toolchains are compared on equal terms.
         with open(log_path, "w", encoding="utf-8", errors="replace") as log:
             proc = subprocess.Popen(cmd, cwd=str(cwd) if cwd else None, stdout=subprocess.PIPE,

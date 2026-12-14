@@ -1,4 +1,9 @@
-# The build executor (`ucc-build`)
+# The build scheduler (`ucc-build`)
+
+"Executor" in these docs means Unreal Build Tool's own concept: the `ActionExecutor` classes UBT
+picks from (UBA, XGE, SNDBS, FASTBuild) and the `ExecutorFactory` that picks them. Our program,
+`ucc-build`, is the build scheduler. `UccBuildExecutor.cs` is the small UBT executor we add, which
+does nothing but hand a build's actions to `ucc-build`.
 
 Unreal Build Tool normally hands a compiler one command line at a time. `ucc-build` takes the
 whole build instead: every action UBT decided has to run, with its command, its outputs and what
@@ -8,17 +13,17 @@ each one starts from, and which actions the most other work is waiting on.
 
 `ucc-build` runs every action as the command UBT wrote (clang-cl, cl, the linker), with one
 argument added to PCH compiles ([PCH debug info](#pch-debug-info)). Our frontend comes in through
-the compiler, not the executor: under `Compiler=Ucc` the compiler UBT runs is our shim as
+the compiler, not the scheduler: under `Compiler=Ucc` the compiler UBT runs is our shim as
 `ucc.exe` ([packaging.md](packaging.md)), and in the drop-in toolchain installed with
 `-Frontend` it is our shim as `clang-cl.exe`. Either way it compiles each C++ file with our frontend and LLVM
-([below](#our-frontend-in-a-stock-ubt-build)). That works under UBT's own executor as well as
-this one. What exists here is the executor itself, the analysis, and the place where a frontend
+([below](#our-frontend-in-a-stock-ubt-build)). That works under UBT's own executors as well as
+under `ucc-build`. What exists here is the scheduler itself, the analysis, and the place where a frontend
 that takes whole groups at once will plug in.
 
 ## Inside UBT
 
 The usual way. Once installed, every UBT build (Build.bat, an IDE's build command, UAT) hands
-its actions to `ucc-build`, with nothing else to change. The executor is a scheduler only: it
+its actions to `ucc-build`, with nothing else to change. `ucc-build` is a scheduler only: it
 runs the commands UBT wrote, with whatever compiler the build chose. Our compiler comes in
 separately, as `Compiler=Ucc` ([packaging.md](packaging.md)). Both are installed from the
 package, which goes into the project's or the engine's `ThirdParty` folder:
@@ -34,11 +39,12 @@ one, so the script changes the engine checkout. It copies `tools/engine/ubt/UccP
 `UccBuildExecutor.cs` to `Engine/Restricted/UnrealCompiler/Source/Programs/UnrealBuildTool/`, a
 folder UBT's project compiles with its own sources, makes the edits listed in
 [ubt-compiler-ucc.md](ubt-compiler-ucc.md) (one line each at the start of
-`ExecutorFactory.GetExecutor` and `PrecreateExecutor` for the executor, the rest for
+`ExecutorFactory.GetExecutor` and `PrecreateExecutor` for the UBT executor, the rest for
 `Compiler=Ucc`), and rebuilds UBT. No engine source goes into this repository. `-Uninstall`
 takes it all out.
 
-The executor writes the actions in the format of `-WriteOutdatedActions` (below) and runs
+The UBT executor (`UccBuildExecutor.cs`) writes the actions in the format of
+`-WriteOutdatedActions` (below) and runs
 `ucc-build run` on them from the package's `Win64` folder, with each build's times kept in
 `<project>/Intermediate/UccBuild/history.txt`. `ucc-build`'s output goes through UBT's log parser,
 so errors are reported as with UBT's own executors, and UBT checks the outputs afterwards as
@@ -50,8 +56,11 @@ ucc-build: 5 succeeded, 0 failed, 0 skipped in 8.246 s (8.609 CPU s, 5 jobs)
 Total time in ucc-build executor: 8.50 seconds
 ```
 
+The first and last lines are UBT's own: it names the executor it picked, and `UccBuildExecutor`
+gives its name as `ucc-build`.
+
 Environment variables: `UCC_BUILD_DISABLE=1` gives a build UBT's own executor again (the
-benchmark and `compare_executors.py` set it for UBT's runs), `UCC_FRONTEND=0` runs every compile
+benchmark and `compare_with_ubt.py` set it for UBT's runs), `UCC_FRONTEND=0` runs every compile
 as UBT wrote it, `UCC_BUILD_ARGS` adds `ucc-build` options such as
 `--server <path>\ucc-server.exe` or `--jobs 20`, and `UCC_ROOT` names the package to use.
 
@@ -59,7 +68,7 @@ as UBT wrote it, `UCC_BUILD_ARGS` adds `ucc-build` options such as
 
 UBT 5.8 has `-WriteOutdatedActions=<file>`: it plans the build as usual, deletes outputs that
 are out of date, writes every outdated action to a JSON file and runs nothing. `ucc-build`
-reads that file. This needs no engine change, and the executor inside UBT hands its actions
+reads that file. This needs no engine change, and the UBT executor we install hands its actions
 over the same way.
 
 ```
@@ -101,7 +110,7 @@ The full BlankCppEditor build with clang-cl 20.1.8, planned both ways:
 Unity is the default and the case that matters. There UBT has already merged most of a module's
 files into a few large translation units, so a group is small: what is left to share between
 group members is mostly gone, and the gain has to come from each unity file's own compile and
-from the PCH it starts from. The non-unity plan is the stress case for the executor and shows
+from the PCH it starts from. The non-unity plan is the stress case for the scheduler and shows
 the per-file view our own compiler could take instead of unity files. The numbers in the list
 below are from the non-unity plan; loading and analysing its 92 MB file takes 0.3 s.
 
@@ -128,7 +137,7 @@ of action, each PCH, the costliest groups and the slowest actions.
 One worker thread per job slot takes the highest-priority ready action and runs it. Each action
 has a `Route`. `Spawn` starts the command UBT wrote. `Server` sends it to the compile server
 ([below](#through-the-compile-server)). `Frontend` is the hook for our compiler: once it can
-write object files, the analysis marks the compiles it accepts and the executor hands those
+write object files, the analysis marks the compiles it accepts and `ucc-build` hands those
 over, a group at a time, instead of starting a process for each.
 
 A spawned action's output is captured and printed with its progress line, so lines from two
@@ -172,8 +181,9 @@ pipe as output, so every compile is started directly there.
 
 ## Our frontend in a stock UBT build
 
-The headline build: UBT, unchanged, with its own executor (or this one), building the editor
-while every C++ file goes through our frontend. Only the compiler is swapped:
+The headline build: UBT, unchanged, with its own executor (or handing its actions to
+`ucc-build`), building the editor while every C++ file goes through our frontend. Only
+the compiler is swapped:
 
 ```powershell
 cmake --build build --config Release
@@ -238,19 +248,19 @@ debug info, 60 minutes on 14 cores, [use-compiler-ucc.md](use-compiler-ucc.md)).
 
 ## Against UBT's own executor
 
-`tools/ubt/compare_executors.py` times the two executors on one action file, deleting every
-output before each run and checking they all exist after it.
+`tools/ubt/compare_with_ubt.py` times `ucc-build` against UBT's own executor on one action file,
+deleting every output before each run and checking they all exist after it.
 
 The full unity editor build, 3,936 actions, on the i9-12900HK laptop (14 job slots, clang-cl 20.1.8).
-Two pairs of runs, one starting with each executor:
+Two pairs of runs, one starting with each:
 
-| Executor | Pair 1 (UBT first) | Pair 2 (`ucc-build` first) |
+| Scheduler | Pair 1 (UBT first) | Pair 2 (`ucc-build` first) |
 |---|---|---|
 | UBT (`-Mode=Execute -NoUBA`) | 5,772 s | 5,679 s |
 | `ucc-build run` | 4,572 s | 4,545 s |
 | `ucc-build` as a share of UBT | 79% | 80% |
 
-Every action succeeded in all four runs. Both executors start the same commands with the same
+Every action succeeded in all four runs. Both start the same commands with the same
 job count, so a fifth less time was not expected. `ucc-build` kept 13.3 of 14 job slots busy on
 average, which leaves little room for a better order to matter. The likely cause is memory:
 UBT's executor (UBA, even with `-NoUBA`) stops starting actions while the machine's memory load
@@ -278,7 +288,7 @@ The same build with MSVC (UBT's default toolchain, cl 14.50; 3,725 actions: 1,79
 1,929 links), one run each: UBT 5,478 s, `ucc-build` 4,854 s, 89% of UBT's time. All actions
 succeeded, and afterwards UBT planned nothing to do, so it takes what `ucc-build` built as its
 own. A first `ucc-build` run of that plan took 4,870 s on 76,200 CPU s; MSVC keeps more than one
-core busy per compile (15.7 cores busy on 14 job slots), which leaves an executor less to gain.
+core busy per compile (15.7 cores busy on 14 job slots), which leaves a scheduler less to gain.
 The PCH debug info change below does not apply: cl has no equivalent argument.
 
 More jobs than cores: the clang build (PCH debug info shared, order from earlier times) on 20
@@ -318,8 +328,9 @@ MSVC's `link.exe` (UBT links clang-cl objects with `lld-link`).
 
 ## Same output as UBT's executor
 
-Three full clang unity builds of the editor from clean, run inside UBT (the installed executor),
-with every output copied after each one (7,361 files each time):
+Three full clang unity builds of the editor from clean, run inside UBT (the installed UBT
+executor handing them to `ucc-build`), with every output copied after each one (7,361 files each
+time):
 
 1. UBT's own executor (`UCC_BUILD_DISABLE=1`): 5,358 s.
 2. `ucc-build --no-pch-debug-info`, so every command exactly as UBT wrote it.
@@ -408,9 +419,9 @@ output path, so it names the same action in every later export.
 
 ## Limits
 
-- The executor does not run our frontend itself: with `Compiler=Ucc` UBT's commands name our
+- `ucc-build` does not run our frontend itself: with `Compiler=Ucc` UBT's commands name our
   frontend, which compiles one file per process. (`ucc-build --frontend <shim>` can also put it in
-  place of a clang-cl build's compiler by hand; the executor does not do that.) Through the compile server,
+  place of a clang-cl build's compiler by hand; `ucc-build` does not do that.) Through the compile server,
   compiles run the command UBT wrote.
 - Without `--history`, costs are a fixed one second per action and priority is chain length.
   The history keeps the last time seen, not an average, and never drops old entries.

@@ -5,7 +5,7 @@ build's exit. docs/benchmark-headline.md says how to prepare the machine and rea
 
   msvc      stock UBT, MSVC
   clang-cl  stock UBT, clang-cl 20.1.8
-  ours      our executor and frontend: UBT exports its actions, full_build.py plans them and
+  ours      our build scheduler and frontend: UBT exports its actions, full_build.py plans them and
             ucc-build runs the plan (full_build.py build --fallback)
   drop-in   stock UBT, with our clang-cl drop-in (tools/ubt/install-toolchain.ps1 -Frontend)
 

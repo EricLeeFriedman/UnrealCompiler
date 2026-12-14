@@ -8,7 +8,7 @@ plumbing, and what it measures is the cost of going through the server.
 Our frontend does not run in the server. With `frontend = 1` in `ucc.cfg` (set in the release
 package for `Compiler=Ucc`, and by `install-toolchain.ps1 -Frontend` for the drop-in toolchain)
 the shim compiles C++ files with our frontend itself, and only the rest reaches the server or
-clang-cl: see [ubt-executor.md](ubt-executor.md#our-frontend-in-a-stock-ubt-build) and
+clang-cl: see [build-scheduler.md](build-scheduler.md#our-frontend-in-a-stock-ubt-build) and
 [packaging.md](packaging.md).
 
 There is one deliberate exception, on by default: compiles that create a precompiled header get
@@ -218,7 +218,7 @@ both modes.
 ## Limits at this milestone
 
 - **No UBA.** UBA tracks the file I/O of each process it spawns, and a compiler started by the
-  server is not one of them. Both toolchains above pass `-NoUBA`. The plan's custom executor
+  server is not one of them. Both toolchains above pass `-NoUBA`. `ucc-build`, the build scheduler,
   removes the per-action process altogether.
 - **clang-cl only through UBT.** The server will run any compiler it is given, including MSVC's
   `cl.exe`, but UBT only lets the Clang toolchain be redirected without engine changes. MSVC through
@@ -227,7 +227,7 @@ both modes.
   every action.
 - **Optional.** `Compiler=Ucc` builds do not start the server. CI tests the server and shim on
   Windows and Linux against a fake compiler, and a full unity editor build has gone through it
-  under `ucc-build` ([ubt-executor.md](ubt-executor.md#through-the-compile-server)).
+  under `ucc-build` ([build-scheduler.md](build-scheduler.md#through-the-compile-server)).
 
 ## Tests
 

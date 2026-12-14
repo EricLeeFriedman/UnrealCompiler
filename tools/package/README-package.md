@@ -14,7 +14,7 @@ it as `Compiler=Ucc`. Built for Unreal Engine 5.8 on Windows x64. Full documenta
    - `<engine root>\Engine\Source\ThirdParty\UnrealCompiler`
    - or anywhere, with the environment variable `UCC_ROOT` naming it
 
-2. Once per engine, add `Compiler=Ucc` and the executor to Unreal Build Tool:
+2. Once per engine, add `Compiler=Ucc` and the build scheduler to Unreal Build Tool:
 
    ```
    powershell -ExecutionPolicy Bypass -File UnrealCompiler\Engine\install-ucc.ps1
@@ -51,7 +51,7 @@ from an LLVM or Visual Studio compiler on the machine; MSVC's libraries and the 
 as for every Windows build. `%LOCALAPPDATA%\UnrealCompiler\frontend.log` says who compiled each
 file and why.
 
-Any other `Compiler` setting builds with that compiler as usual. The executor schedules the
+Any other `Compiler` setting builds with that compiler as usual. `ucc-build` schedules the
 build's actions whatever the compiler is, and never changes them.
 
 ## Switching off
@@ -66,7 +66,7 @@ build's actions whatever the compiler is, and never changes them.
 | File | What it is |
 |---|---|
 | `ucc-package.txt` | format and version; UBT refuses a format it does not know |
-| `Win64\ucc-build.exe` | the executor UBT hands each build to |
+| `Win64\ucc-build.exe` | the build scheduler UBT hands each build to |
 | `Win64\ucc-server.exe` | the compile server (optional: `UCC_BUILD_ARGS=--server <path>`) |
 | `Win64\toolchain\` | `Compiler=Ucc`: our frontend as `bin\ucc.exe` with `bin\ucc.cfg`, LLVM's `lld-link.exe`, LLVM 20's clang-cl and clang's headers |
 | `Engine\` | the engine change and its installer |

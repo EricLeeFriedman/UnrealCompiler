@@ -1,6 +1,6 @@
 # The incremental build benchmark
 
-The headline number (one clean editor build: MSVC, clang-cl, our executor and frontend, and our
+The headline number (one clean editor build: MSVC, clang-cl, our build scheduler and frontend, and our
 drop-in) has its own page and runner: [benchmark-headline.md](benchmark-headline.md).
 
 `tools/bench/bench.py` measures UE 5.8 builds scenario by scenario, to show where the time goes in

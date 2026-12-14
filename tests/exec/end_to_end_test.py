@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""End-to-end test of ucc-build, the build executor.
+"""End-to-end test of ucc-build, the build scheduler.
 
 Writes action files in the format of UBT's -WriteOutdatedActions, whose tools are small Python
 scripts, and runs the real ucc-build on them. Covers: order by dependency, captured output,

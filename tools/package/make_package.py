@@ -7,7 +7,7 @@
     UnrealCompiler/
       ucc-package.txt                 format, version, commit, LLVM version; UBT checks the format
       README.md                       how to install, use, update and remove it
-      Win64/ucc-build.exe             the executor UBT hands each build to
+      Win64/ucc-build.exe             the build scheduler UBT hands each build to
       Win64/ucc-server.exe            the compile server (optional, UCC_BUILD_ARGS=--server ...)
       Win64/toolchain/                Compiler=Ucc: laid out as an LLVM install, as UBT expects
         bin/ucc.exe                   our frontend (ucc-shim); UBT runs it as the Ucc compiler

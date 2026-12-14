@@ -4,11 +4,11 @@ add_subdirectory(pp)
 add_subdirectory(parse)
 add_subdirectory(sema)
 
-# The package a project puts in ThirdParty (tools/package): its layout against the executor's checks.
+# The package a project puts in ThirdParty (tools/package): its layout against what UccBuildExecutor.cs checks.
 if(Python3_FOUND)
     add_test(NAME package.layout
         COMMAND "${Python3_EXECUTABLE}" -m unittest discover -s "${PROJECT_SOURCE_DIR}/tools/package" -v)
-    # The UBT edits for Compiler=Ucc and the executor (tools/engine/install_ucc.py).
+    # The UBT edits for Compiler=Ucc and the UBT executor hook (tools/engine/install_ucc.py).
     add_test(NAME engine.install
         COMMAND "${Python3_EXECUTABLE}" -m unittest discover -s "${PROJECT_SOURCE_DIR}/tools/engine" -p "test_*.py" -v)
 endif()

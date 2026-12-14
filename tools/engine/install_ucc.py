@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Adds UnrealCompiler to an engine's Unreal Build Tool: the Ucc compiler and the ucc-build executor.
+"""Adds UnrealCompiler to an engine's Unreal Build Tool: the Ucc compiler, and a UBT executor
+(UccBuildExecutor) that hands each build to ucc-build, the build scheduler.
 
     python install_ucc.py --engine D:/Dev/MyGame             apply (idempotent)
     python install_ucc.py --engine D:/Dev/MyGame --check     report, change nothing; exit 1 if not applied
@@ -80,7 +81,8 @@ EDITS = [
     Edit("System/HotReload.cs", '"clang-cl.exe"',
          ["\t\t\t\t\t\t|| Action.CommandPath.GetFileName().Equals(UccPackage.CompilerFileName, StringComparison.OrdinalIgnoreCase) " + MARKER],
          within="// Update dependency file path for cl or clang-cl", why="live coding's dependency files"),
-    # 8. The executor: the first thing both factory methods try.
+    # 8. UccBuildExecutor, the UBT executor that hands builds to ucc-build: the first thing both
+    # factory methods try.
     Edit("Executors/ExecutorFactory.cs", "public ActionExecutor GetExecutor(",
          ["\t\t{ ActionExecutor? uccBuild = UccBuildExecutor.TryCreate(targetDescriptors, logger); if (uccBuild != null) { return uccBuild; } } " + MARKER],
          brace=True, why="the executor in GetExecutor"),

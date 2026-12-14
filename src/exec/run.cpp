@@ -288,7 +288,7 @@ bool run_graph(Graph* graph, const RunOptions& options, RunActionFn run_action, 
     for (u32 i = 0; i < jobs && n != 0; ++i) {
         Worker* worker = &workers[i];
         worker->runner = r;
-        if (!arena_init(&worker->arena, {.reserve_size = kWorkerArenaReserve, .name = "executor worker"})) break;
+        if (!arena_init(&worker->arena, {.reserve_size = kWorkerArenaReserve, .name = "scheduler worker"})) break;
         if (!ucc::os_thread_start(&worker->thread, worker_main, worker)) {
             arena_destroy(&worker->arena);
             break;

@@ -16,24 +16,21 @@ runs a UBT build's whole action list with whatever compiler the build uses
 
 ```mermaid
 flowchart TD
-    UBT["Unreal Build Tool<br/>Compiler=Ucc: plans the build's actions"]
-    UBT -->|"installed and package found"| UBE["UccBuildExecutor<br/>(our UBT executor class)"]
-    UBT -->|"otherwise, or UCC_BUILD_DISABLE=1"| UBA["UBT's own executor<br/>(UBA by default)"]
-    UBE -->|"hands over every action"| UB["ucc-build.exe<br/>(build scheduler)"]
-    UB --> Compile
-    UBA --> Compile
-    Compile["Compile actions:<br/>ucc.exe (our compiler driver)"]
-    Compile -->|"C++ file to an object"| FE["ucc.exe --ucc-frontend<br/>our frontend: preprocess, parse,<br/>semantic analysis, LLVM IR"]
-    FE -->|"IR module"| LLVM["bundled clang-cl -x ir -O2<br/>(LLVM backend)"]
-    Compile -->|"C file, PCH creation,<br/>or anything our frontend rejects"| CL["bundled clang-cl"]
-    FE -. "error or incomplete module" .-> CL
-    LLVM --> OBJ[".obj files"]
+    UBT["Unreal Build Tool<br/>(Compiler=Ucc)"]
+    UBT --> SCHED["UccBuildExecutor → ucc-build.exe<br/>(build scheduler, optional)"]
+    SCHED --> UCC["ucc.exe<br/>(compiler driver)"]
+    UCC -->|"C++ files"| FE["Our frontend<br/>(C++ → LLVM IR)"]
+    FE --> BE["LLVM backend<br/>(bundled clang-cl -x ir -O2)"]
+    UCC -->|"C files, PCH creation,<br/>fallback"| CL["Bundled clang-cl"]
+    BE --> OBJ[".obj files"]
     CL --> OBJ
-    OBJ --> Link["Link actions: lld-link.exe"]
-    UB --> Link
-    UBA --> Link
-    Link --> OUT["DLLs and EXEs"]
+    OBJ --> LINK["lld-link"]
+    LINK --> OUT["DLLs and EXEs"]
 ```
+
+The build scheduler is optional: `UccBuildExecutor`, the UBT executor class we install, hands
+the build's actions to `ucc-build.exe`, and without it UBT's own executor runs the same actions
+straight into `ucc.exe`.
 
 - **Unreal Build Tool (UBT)** decides what has to run. `Compiler=Ucc` (a small patch to five UBT
   files) makes it write each compile as a call to our `ucc.exe`, laid out like a clang-cl

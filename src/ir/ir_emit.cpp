@@ -333,6 +333,8 @@ struct Emit {
     bool moving;           // an object is being moved member by member: a member's own function that moves is the one called
     bool variable_members; // a local variable is being made from a list: a temporary its reference member is bound to
                            //   lives as long as it, [class.temporary]/6
+    Str static_members;    // a variable of static storage is being made, "@\"?name\"": a temporary its reference
+    u32 static_member_count; //   member is bound to is a variable of the module that lives as long as it
     bool move_value;       // the object value_into is asked to make next is moved from what it is given
     bool part;             // set for one object made, copied or ended: it is a base's part of a bigger
                            //   object, whose virtual bases are not this one's to make or end
@@ -7240,6 +7242,25 @@ Val closure_pointer(Emit* e, u32 node, QualType target) {
 // class derived from it: a temporary `to` is made from the argument, by the constructor or
 // conversion function semantic analysis chooses, and that is what is referred to. Its
 // address; empty if the argument is one the reference binds to as it is.
+// Whether a reference to a number or a pointer is bound not to object `v` itself but to a
+// temporary of the type referred to made from its value: an object of another type. ("const
+// TCHAR* const& Key" given a "TEXT("Attr")" array: a pointer to its characters, not its
+// characters read as a pointer. ImplMakeAnalyticsEventAttributeArray's AddElement.)
+static bool reference_takes_value(Sema* s, Val v, QualType referred) {
+    if (!v.is_lvalue || v.type == 0 || is_unresolved(s, v.type) || is_unresolved(s, referred)) return false;
+    QualType from = canonical(s, v.type) & ~kQualMask;
+    QualType to = canonical(s, referred) & ~kQualMask;
+    if (from == to) return false;
+    TypeKind from_kind = canonical_type(s, from).kind;
+    TypeKind to_kind = canonical_type(s, to).kind;
+    if (from_kind == TypeKind::Record || to_kind == TypeKind::Record || from_kind == TypeKind::Closure || to_kind == TypeKind::Closure || to_kind == TypeKind::Array ||
+        to_kind == TypeKind::Function) {
+        return false;
+    }
+    Scalar held = scalar_of(s, to);
+    return held.kind != kNone && held.kind != kVoid;
+}
+
 Str converted_for_reference(Emit* e, u32 arg, QualType to) {
     Sema* s = e->s;
     if (canonical_type(s, to).kind != TypeKind::Record) return Str{};
@@ -7633,9 +7654,12 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
                     converted = temp_slot(e, made_layout->size, made_layout->align);
                     if (e->why != nullptr) return Val{};
                     bool was = e->variable_members;
+                    Str was_static = e->static_members;
                     e->variable_members = false;
+                    e->static_members = Str{};
                     construct_into(e, made_type, arg, false, converted);
                     e->variable_members = was;
+                    e->static_members = was_static;
                     push_temp(e, converted, made_type);
                 }
             } else if (is_reference(s, param) && given_here == nullptr && !to_function) {
@@ -7660,6 +7684,7 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
                 if (e->why != nullptr) return Val{};
                 if (given_here != nullptr) referred = given_converted(e, referred, canonical_type(s, param).a);
                 if (e->why != nullptr) return Val{};
+                if (reference_takes_value(s, referred, canonical_type(s, param).a)) referred = load(e, referred);
                 if (!referred.is_lvalue) {
                     // A reference to a value that is not an object yet: the value is put in a
                     // temporary, as the referred type, and that is what is referred to.
@@ -10775,6 +10800,39 @@ Val operator_call(Emit* e, u32 node) {
 // The elements of an array from a list of initializers: zeros, then each initializer in its
 // element, in order.
 u32 array_items_into(Emit* e, u32 first_item, Str to, QualType type, bool elided);
+// The place of a temporary that a reference member of a variable of static storage is bound
+// to (UnrealMathTest's "static struct TestItem { const FString& Name; ... } TestItems[] = {
+// {"ZeroEqual", ...}, ... }"): a variable of the module that lives as long as the variable,
+// [class.temporary]/6, "?$RT<n>@" and the variable's name without its "?", as clang names it.
+// It is ended when the program ends, after the variable, which is registered after it.
+Str static_member_temporary(Emit* e, u64 size, u32 align) {
+    Str var = e->static_members;
+    ++e->static_member_count;
+    bool named = var.len > 3 && var.data[2] == '?';  // ("@\"?v@...\"", not "@\"static.<n>.<n>\"")
+    u64 name_at = arena_pos(e->scratch);
+    if (named) {
+        putf(e->scratch, "@\"?$RT%u@%.*s", e->static_member_count, static_cast<int>(var.len - 3), var.data + 3);
+    } else {
+        putf(e->scratch, "%.*s.rt%u\"", static_cast<int>(var.len - 1), var.data, e->static_member_count);
+    }
+    Str place = Str{reinterpret_cast<const char*>(e->scratch->base) + name_at, arena_pos(e->scratch) - name_at};
+    u64 text_at = arena_pos(e->scratch);
+    putf(e->scratch, "%.*s = internal global [%llu x i8] zeroinitializer, align %u\n\n", S(place), static_cast<unsigned long long>(size), align);
+    e->m->static_definitions.push(Str{reinterpret_cast<const char*>(e->scratch->base) + text_at, arena_pos(e->scratch) - text_at});
+    return place;
+}
+
+// Ends the temporary at `place` (from static_member_temporary) when the program ends.
+void end_static_member_temporary(Emit* e, Str place, QualType type) {
+    if (!needs_destruction(e->s, type, 0)) return;
+    ensure_block(e);
+    Str registered = temp_name(e);
+    putf(e->out, "  %.*s = call i32 @atexit(ptr @\"static.end.%u\")\n", S(registered), e->m->static_end_names.count);
+    e->m->static_end_names.push(place);
+    e->m->static_end_types.push(type);
+    e->m->uses_atexit = true;
+}
+
 void array_into(Emit* e, u32 list, Str to, QualType type) { array_items_into(e, e->s->p->nodes.data[list].first, to, type, false); }
 
 bool takes_elided(Emit* e, u32 item, QualType type);
@@ -11337,11 +11395,13 @@ void bind_member(Emit* e, QualType field_type, u32 init, Str address) {
             fail(e, "a reference with no initializer");
             return;
         }
-        Str held_at = temp_slot(e, static_cast<u32>(size), align);
+        Str held_at = e->static_members.len != 0 ? static_member_temporary(e, size, align) : temp_slot(e, static_cast<u32>(size), align);
         if (e->why != nullptr) return;
         construct_into(e, referred & ~kQualMask, init_list, true, held_at);
         if (e->why != nullptr) return;
-        if (e->variable_members) {
+        if (e->static_members.len != 0) {
+            end_static_member_temporary(e, held_at, referred & ~kQualMask);
+        } else if (e->variable_members) {
             push_clean(e, held_at, referred & ~kQualMask);
         } else {
             push_temp(e, held_at, referred & ~kQualMask);
@@ -11375,11 +11435,13 @@ void bind_member(Emit* e, QualType field_type, u32 init, Str address) {
                 fail(e, "an object of a class that is not plain");
                 return;
             }
-            Str held_at = temp_slot(e, layout->size, layout->align);
+            Str held_at = e->static_members.len != 0 ? static_member_temporary(e, layout->size, layout->align) : temp_slot(e, layout->size, layout->align);
             if (e->why != nullptr) return;
             construct_into(e, target, init, false, held_at);
             if (e->why != nullptr) return;
-            if (e->variable_members) {
+            if (e->static_members.len != 0) {
+                end_static_member_temporary(e, held_at, target);
+            } else if (e->variable_members) {
                 push_clean(e, held_at, target);
             } else {
                 push_temp(e, held_at, target);
@@ -14297,7 +14359,10 @@ void declare_local(Emit* e, u32 decl, bool made_now = false) {
         u32 alive = e->clean_count;
         QualType element = 0;
         if (is_initializer_list(s, declared_type(e, decl), &element)) e->list_backing = name;
+        e->static_members = name;
+        e->static_member_count = 0;
         declare_local(e, decl, true);
+        e->static_members = Str{};
         e->list_backing = Str{};
         flush_temps(e);  // (its initializer's temporaries are made only on this path)
         if (e->why != nullptr) return;
@@ -14619,14 +14684,37 @@ void declare_local(Emit* e, u32 decl, bool made_now = false) {
                     fail(e, "a reference bound to a temporary of a class whose size is not known");
                     return;
                 }
-                Str held_at = temp_slot(e, static_cast<u32>(size), align);
+                bool lasting = e->static_members.len != 0;
+                Str held_at = lasting ? static_member_temporary(e, size, align) : temp_slot(e, static_cast<u32>(size), align);
                 // (From a list, "const TArray<UObject*>& Assets = { SelectedAsset };": the list.)
                 construct_into(e, referred, !from_class && p->nodes.data[d.init].kind == NodeKind::InitList ? d.init : init, false, held_at);
                 if (e->why != nullptr) return;
                 ensure_block(e);
                 putf(e->out, "  store ptr %.*s, ptr %.*s, align 8\n", S(held_at), S(address));
                 flush_temps(e);  // (the full expression's other temporaries end with it)
-                push_clean(e, held_at, referred);
+                if (lasting) {
+                    end_static_member_temporary(e, held_at, referred);
+                } else {
+                    push_clean(e, held_at, referred);
+                }
+                return;
+            }
+        }
+        if (e->static_members.len != 0 && canonical_type(s, referred).kind == TypeKind::Record) {
+            // A static one bound to an object made here, "static const FString& Name = FString(...);":
+            // the object is a variable of the module that lives as long as the reference.
+            Expr given = body_expr(&e->typer, init);
+            u64 size = 0;
+            u32 align = 0;
+            Why why = Why::None;
+            if (given.type != 0 && given.category == kPrvalue && (canonical(s, given.type) & ~kQualMask) == referred && sema_size_align(s, referred, &size, &align, &why)) {
+                Str held_at = static_member_temporary(e, size, align);
+                construct_into(e, referred, init, false, held_at);
+                if (e->why != nullptr) return;
+                ensure_block(e);
+                putf(e->out, "  store ptr %.*s, ptr %.*s, align 8\n", S(held_at), S(address));
+                flush_temps(e);
+                end_static_member_temporary(e, held_at, referred);
                 return;
             }
         }
@@ -14639,6 +14727,7 @@ void declare_local(Emit* e, u32 decl, bool made_now = false) {
         Val object = with_address(e, expr(e, init));
         e->place_of = outer_place;
         if (e->why != nullptr) return;
+        if (reference_takes_value(s, object, referred)) object = load(e, object);
         bool number_held = false;
         if (!object.is_lvalue && object.scalar.kind != kNone && object.scalar.kind != kVoid && object.scalar.kind != kVector) {
             // A number or a pointer, "auto&& v = Invoke(Projection, x);": a temporary of the
@@ -14654,7 +14743,7 @@ void declare_local(Emit* e, u32 decl, bool made_now = false) {
             }
             Val made = convert(e, object, referred, false);
             if (e->why != nullptr) return;
-            Str held_at = temp_slot(e, static_cast<u32>(size), align);
+            Str held_at = e->static_members.len != 0 ? static_member_temporary(e, size, align) : temp_slot(e, static_cast<u32>(size), align);
             store(e, made, held_at);
             object = Val{};
             object.text = held_at;
@@ -17511,8 +17600,18 @@ i32 lambda_info(Emit* e, u32 lambda) {
     if (e->why != nullptr) return -1;
     info.capture_count = m->captures.count - info.first_capture;
     info.align = 1;
+    // (The alignment the closure's captures require whatever "#pragma pack" says: an object of
+    // a class with "alignas(16)" in it. A class with the closure as a member places it so, as
+    // Slate's TBaseFunctorDelegateInstance does a lambda that captures an FToolBarStyle.)
+    u32 required = 1;
     for (u32 i = 0; i < info.capture_count; ++i) {
         Capture* c = &m->captures.data[info.first_capture + i];
+        if (!c->by_ref) {
+            u32 by_type = sema_required_align(s, c->type);
+            if (by_type != ~0u && by_type > required) required = by_type;
+            const RecordLayout* inner = canonical_type(s, c->type).kind == TypeKind::Record ? plain_layout(s, c->type) : nullptr;
+            if (inner != nullptr && inner->required_align > required) required = inner->required_align;
+        }
         u32 size = 8;
         u32 align = 8;
         if (!c->by_ref) {
@@ -17570,7 +17669,8 @@ i32 lambda_info(Emit* e, u32 lambda) {
     info.size = (info.size + info.align - 1) / info.align * info.align;
     if (info.size == 0) info.size = 1;
     // (Known to semantic analysis now: a class with a member of the closure's type is laid out.)
-    s->closure_sizes.put(closure_key(lambda, info.inst, info.bind), u64{info.size} | (u64{info.align} << 32) | (info.has_objects ? kClosureHasObjects : 0));
+    s->closure_sizes.put(closure_key(lambda, info.inst, info.bind),
+                         u64{info.size} | (u64{info.align} << 32) | (u64{required} << kClosureRequiredShift) | (info.has_objects ? kClosureHasObjects : 0));
     for (u32 i = 0; i < info.capture_count; ++i) {
         if (m->captures.data[info.first_capture + i].element == 0) continue;
         info.pack_param = e->pack_param;
@@ -17636,7 +17736,7 @@ bool closure_size(Emit* e, QualType type, u32* size, u32* align) {
         // lambda was generated found, if it was, and if it holds no objects.)
         if (const u64* known = e->s->closure_sizes.find(closure_key(c.a, c.d, c.b)); known != nullptr && (*known & kClosureHasObjects) == 0) {
             *size = static_cast<u32>(*known);
-            *align = static_cast<u32>((*known & ~kClosureHasObjects) >> 32);
+            *align = static_cast<u32>((*known >> 32) & kClosureAlignMask);
             return true;
         }
     }
@@ -19100,7 +19200,10 @@ bool emit_function(Module* m, u32 fn, u32 inst, Str name, const char** why) {
             begin_block(e, e->epilogue);
             Str self = this_pointer(e);
             const RecordLayout layout = *plain_layout(s, e->this_class);
-            for (u32 i = layout.field_count; i-- > 0 && e->why == nullptr;) {
+            // (A union's members are not: which of them is there, if any, is its own business,
+            // UE's "union TNoDestroy { ...; constexpr ~TNoDestroy() {} T Value; }".)
+            u32 fields = (layout.flags & kLayoutUnion) ? 0 : layout.field_count;
+            for (u32 i = fields; i-- > 0 && e->why == nullptr;) {
                 u32 field = s->field_decls.data[layout.first_field + i];
                 if (p->decls.data[field].kind != DeclKind::Field) continue;
                 QualType field_type = decl_type(s, field, layout.inst);
@@ -20544,10 +20647,16 @@ static void emit_global_made_here(Module* m, u32 var, QualType type, u32 inst, b
     } else if (object) {
         NodeKind kind = init != 0 ? p->nodes.data[init].kind : NodeKind::None;
         bool direct = kind == NodeKind::ParenInit || kind == NodeKind::InitList;
+        e->static_members = per_thread ? Str{} : place;
+        e->static_member_count = 0;
         construct_into(e, held, init, direct, place);
+        e->static_members = Str{};
     } else if (init != 0 && canonical_type(s, held).kind == TypeKind::Array && p->nodes.data[init].kind == NodeKind::InitList) {
         // An array from its list (UHT's metadata pairs).
+        e->static_members = per_thread ? Str{} : place;
+        e->static_member_count = 0;
         array_into(e, init, place, held);
+        e->static_members = Str{};
     } else if (init != 0) {
         const Node& in = p->nodes.data[init];
         if ((in.kind == NodeKind::ParenInit || in.kind == NodeKind::InitList) && in.first != 0 && in.first == in.last) init = in.first;

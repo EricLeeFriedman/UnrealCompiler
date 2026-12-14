@@ -1,0 +1,33 @@
+// UnrealMathTest's "static struct TestItem { const FString& Name; ... } TestItems[] = {
+// {"ZeroEqual", ...}, ... }": the FStrings made for the reference members live as long as the
+// static array, [class.temporary]/6, as variables of the module, "?$RT<n>@...", ended when the
+// program ends. They were slots of the function, ended as soon as the array was made, and the
+// editor's IsNearlyEqualByULP smoke test read them freed. So too a static reference bound to an
+// object made for it, and a namespace variable's members.
+int alive = 0;
+struct Name {
+  const char* text;
+  Name(const char* t) : text(t) { ++alive; }
+  Name(const Name& o) : text(o.text) { ++alive; }
+  ~Name() { --alive; text = nullptr; }
+};
+struct Item { const Name& name; int value; };
+Item spread[] = { { "g", 1 }, { "h", 2 } };
+Item single = { "i", 3 };
+int letters() {
+  static Item items[] = { { "a", 1 }, { "b", 2 } };
+  static const Name& kept = Name("c");
+  static const Name& made = "d";
+  int r = 0;
+  for (const Item& item : items) r += item.name.text != nullptr && item.name.text[0] == 'a' + item.value - 1;
+  r += kept.text != nullptr && kept.text[0] == 'c';
+  r += made.text != nullptr && made.text[0] == 'd';
+  return r;
+}
+int run() {
+  int r = letters() == 4 ? 1 : 0;
+  if (letters() == 4) r += 2;
+  if (alive == 7) r += 4;
+  if (spread[1].name.text != nullptr && spread[1].name.text[0] == 'h' && single.name.text[0] == 'i') r += 8;
+  return r;
+}

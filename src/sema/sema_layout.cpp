@@ -325,6 +325,12 @@ u32 required_by_type(Sema* s, QualType t) {
             }
             case TypeKind::Written: t = ty.a; break;
             case TypeKind::Array: t = ty.a; break;
+            case TypeKind::Closure: {
+                // What its captures require, as the generator laid it out.
+                const u64* known = s->closure_sizes.find(closure_key(ty.a, ty.d, ty.b));
+                u32 required = known != nullptr ? static_cast<u32>((*known & ~kClosureHasObjects) >> kClosureRequiredShift) : 0;
+                return required > 1 ? required : 0;
+            }
             case TypeKind::Record: {
                 Why why = Why::None;
                 const RecordLayout* layout = layout_of(s, ty.a, ty.d, &why);
@@ -645,6 +651,8 @@ bool requires_vtordisp(Sema* s, Entity base, const Array<Entity>& marked, u32 de
 
 }  // namespace
 
+u32 sema_required_align(Sema* s, QualType t) { return required_by_type(s, t); }
+
 // The first of the attributes and specifier keywords written just before the class-key at
 // `key`: "MS_ALIGN(16) struct X" puts __declspec(align(16)) there, and it applies to X.
 u32 leading_attributes(const Sema* s, u32 key) {
@@ -712,7 +720,8 @@ const RecordLayout* closure_base_layout(Sema* s, QualType closure, Why* why) {
     RecordLayout* made = push_struct_zero<RecordLayout>(&s->scratch);
     made->size = static_cast<u32>(size);
     made->align = align;
-    made->required_align = 1;
+    u32 required = required_by_type(s, closure);
+    made->required_align = required > 1 ? required : 1;
     made->nv_size = empty ? 0 : static_cast<u32>(size);
     made->data_size = made->nv_size;
     made->vbptr_offset = ~0u;
@@ -1334,8 +1343,10 @@ const RecordLayout* sema_layout_if_done(Sema* s, QualType record) {
 // ---- tables of virtual functions ---------------------------------------------------------------
 
 // The virtual functions class definition `def` declares, in the order the Microsoft table has
-// them: the functions of one name are together, where the first of that name is declared
-// (virtual or not), and among themselves in the reverse of the order they are declared in.
+// them: the functions of one name are together, where the first thing of that name is declared
+// (a function, virtual or not, or anything else: "using IAnalyticsProvider::StartSession;" puts
+// IAnalyticsProviderET's new StartSession before its new RecordEvents, whose overrides come
+// first), and among themselves in the reverse of the order they are declared in.
 static void ordered_virtuals(Sema* s, u32 def, u32 inst, Array<u32>* out, bool* unknown) {
     const Parser* p = s->p;
     Temp temp = temp_begin(&s->scratch);
@@ -1343,7 +1354,7 @@ static void ordered_virtuals(Sema* s, u32 def, u32 inst, Array<u32>* out, bool* 
     names.init(&s->scratch);
     for (u32 c = p->decls.data[def].first_child; c != 0; c = p->decls.data[c].next) {
         const Decl& d = p->decls.data[c];
-        if ((d.kind != DeclKind::Function && d.kind != DeclKind::FunctionTemplate) || (d.flags & kDeclFriend)) continue;
+        if (d.name == 0 || d.kind == DeclKind::Enumerator || (d.flags & kDeclFriend)) continue;
         bool seen = false;
         for (u32 name : names) seen = seen || name == d.name;
         if (!seen) names.push(d.name);

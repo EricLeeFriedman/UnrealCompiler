@@ -1,0 +1,16 @@
+struct B { int v; };
+template <class T> struct Attr {
+  int which;
+  template <class O> Attr(const O&) : which(1) {}
+  Attr(T&&) : which(2) {}
+};
+B g = {7};
+B* get() { return &g; }
+int pick(const int*&&) { return 2; }
+int pick(int* const&) { return 1; }
+int run() {
+  Attr<const B*> a(get());
+  int x = 0;
+  int* px = &x;
+  return a.which * 10 + pick(static_cast<int*&&>(px));
+}

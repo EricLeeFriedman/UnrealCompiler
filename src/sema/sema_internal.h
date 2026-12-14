@@ -223,6 +223,9 @@ bool arg_is_dependent(const Sema* s, const TArg& a);
 // ---- classes (sema_layout.cpp) --------------------------------------------------------------
 
 const RecordLayout* layout_of(Sema* s, u32 class_decl, u32 inst, Why* why);
+// The alignment a field of type `t` requires whatever "#pragma pack" says (an alignment attribute on
+// its typedef or class, or what a closure's captures require), 0 if none; ~0u if not known yet.
+u32 sema_required_align(Sema* s, QualType t);
 // The direct bases of a class in an instance: its definition's base clause, read once.
 bool class_bases(Sema* s, u32 def, u32 inst, const BaseSpec** out, u32* count, Why* why);
 // The type conversion function `fn` converts to, read in `inst`: what is written after

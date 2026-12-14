@@ -1,0 +1,24 @@
+// "Forward<F>(Func)" of a function lvalue (TFunctionRef's constructor from a function): of
+// "Forward(RemoveRefT<T>&)" and "Forward(RemoveRefT<T>&&)", two templates and not one declared
+// twice, the lvalue-reference one, as for a function lvalue binding first to an lvalue reference.
+template<typename T> struct RemoveRef { typedef T Type; };
+template<typename T> struct RemoveRef<T&> { typedef T Type; };
+template<typename T> struct RemoveRef<T&&> { typedef T Type; };
+template<typename T> using RemoveRefT = typename RemoveRef<T>::Type;
+int picked = 0;
+template<typename T> T&& Forward(RemoveRefT<T>& obj) { picked += 1; return (T&&)obj; }
+template<typename T> T&& Forward(RemoveRefT<T>&& obj) { picked += 10; return (T&&)obj; }
+template<typename T> void Take(T& obj) { picked += 100; }
+template<typename T> void Take(T&& obj) { picked += 1000; }
+template<typename T> void Typed(typename RemoveRef<T>::Type& obj) { picked += 10000; }
+template<typename T> void Typed(typename RemoveRef<T>::Type&& obj) { picked += 100000; }
+int seven() { return 7; }
+template<typename F> int call(F&& f) { return Forward<F>(f)(); }
+int run() {
+    int a = call(seven);
+    int b = Forward<int(&)()>(seven)();
+    Take<int()>(seven);
+    Typed<int()>(seven);
+    Typed<int(&)()>(seven);
+    return a + b * 10 + picked * 100;
+}

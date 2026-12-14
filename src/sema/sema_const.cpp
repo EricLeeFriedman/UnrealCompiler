@@ -4183,6 +4183,46 @@ static bool is_constant_evaluated_call(const Sema* s, const Node& callee) {
 
 bool string_of_text(Eval* e, Str text, Value* out);
 
+// "__builtin_huge_val()", "__builtin_inf()", "__builtin_nan("")" and their float forms
+// (std::numeric_limits<double>::infinity() and quiet_NaN() in MSVC's library): infinity and the
+// quiet NaN, as clang folds them. 1 if it is worked out, -1 if not, 0 for a call that is none of
+// them. (A NaN with a payload, "__builtin_nan("1")", is not followed.)
+static int floating_builtin_call(Eval* e, const Node& callee, u32 first_arg, Value* out) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    if (callee.kind != NodeKind::Name || callee.ref != 0 || (callee.extra != 0 && callee.extra != callee.tok)) return 0;
+    const PpToken& word = tok_at(s, callee.tok);
+    Str text = word.kind == Tok::Identifier ? ident_text(s, word.ident) : Str{};
+    bool is_float = text.len != 0 && text.data[text.len - 1] == 'f';
+    Str stem = is_float ? Str{text.data, text.len - 1} : text;
+    bool infinite = str_eq(stem, str_lit("__builtin_huge_val")) || str_eq(stem, str_lit("__builtin_inf"));
+    bool nan = str_eq(stem, str_lit("__builtin_nan"));
+    if (!infinite && !nan) return 0;
+    QualType type = type_builtin(s, is_float ? Builtin::Float : Builtin::Double);
+    if (infinite) {
+        if (first_arg != 0) return -1;
+        u64 bits = 0x7FF0000000000000ull;
+        double infinity = 0;
+        std::memcpy(&infinity, &bits, sizeof(bits));
+        *out = floating_value(s, infinity, type);
+        return 1;
+    }
+    // (The payload is a string: "" or "0" is none.)
+    if (first_arg == 0 || p->nodes.data[first_arg].next != 0 || p->nodes.data[first_arg].kind != NodeKind::String) return -1;
+    const PpToken& literal = tok_at(s, p->nodes.data[first_arg].tok);
+    if (literal.kind != Tok::StringLiteral || p->nodes.data[first_arg].extra != p->nodes.data[first_arg].tok + 1) return -1;
+    Temp temp = temp_begin(&s->scratch);
+    Str quoted = pp_spelling(p->pp, &s->scratch, literal);
+    bool plain = str_eq(quoted, str_lit("\"\"")) || str_eq(quoted, str_lit("\"0\""));
+    temp_end(temp);
+    if (!plain) return -1;
+    u64 bits = 0x7FF8000000000000ull;
+    double quiet = 0;
+    std::memcpy(&quiet, &bits, sizeof(bits));
+    *out = floating_value(s, quiet, type);
+    return 1;
+}
+
 // "__builtin_FILE()", "__builtin_LINE()", "__builtin_COLUMN()" written where they are called
 // (UE's ensure records, "static constexpr FStaticEnsureRecord ENSURE_Static(..., __builtin_FILE(),
 // __builtin_LINE(), ...)"): where the call is written, as the code generator has it. 1 if it is
@@ -4380,6 +4420,10 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
     if (first_arg == 0 && !object_call) {
         int placed = place_call(e, callee, out);
         if (placed != 0) return placed > 0;
+    }
+    if (!object_call) {
+        int folded = floating_builtin_call(e, callee, first_arg, out);
+        if (folded != 0) return folded > 0 || fail(e, Why::Constant);
     }
     u32 captured = 0;
     if (QualType closure = !object_call ? callee_closure(e, callee, &captured) : 0; closure != 0) {

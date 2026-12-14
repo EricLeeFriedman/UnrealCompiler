@@ -6394,7 +6394,7 @@ Val binary_expr(Emit* e, u32 node) {
     Val a = compares ? pointer_operand(e, n.first, n.last) : rvalue(e, n.first);
     Val b = compares ? pointer_operand(e, n.last, n.first) : rvalue(e, n.last);
     if (e->why != nullptr) return Val{};
-    if (compares && a.scalar.kind == kPointer && b.scalar.kind == kPointer && a.type != 0 && b.type != 0) {
+    if ((compares || op == Tok::Spaceship) && a.scalar.kind == kPointer && b.scalar.kind == kPointer && a.type != 0 && b.type != 0) {
         // Pointers to two classes, one a base of the other ("Owner->Editor == this" in a class
         // whose IEditor base is not at its start): both as pointers to the base, the derived
         // one moved to its base's part (null kept null), as the composite pointer type has it.

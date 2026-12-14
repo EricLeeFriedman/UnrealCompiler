@@ -17,6 +17,7 @@ bool ne(S* s, I* i) { return s != i; }
 bool le(I* i, S* s) { return i <= s && s >= i; }
 bool through_virtual(V* v, X* x) { return v == x; }
 I* pick(bool c, S* s, I* i) { return c ? s : i; }
+int singleton();
 int run() {
   H h{nullptr};
   S* s = new S;
@@ -31,5 +32,17 @@ int run() {
   if (!through_virtual(&x, &x)) r |= 16;
   delete s;
   if (h.p != nullptr) r |= 32;
+  if (singleton() != 1111) r |= 64;
+  return r;
+}
+struct IFace { virtual void f() {} int i; };
+struct Obj { virtual void g() {} long long a; long long b; };
+struct Impl : public Obj, public IFace { virtual ~Impl() {} bool mine() { return Singleton == this; } static IFace* Singleton; };
+IFace* Impl::Singleton;
+int singleton() {
+  Impl* m = new Impl;
+  Impl::Singleton = m;
+  int r = (Impl::Singleton == m ? 100 : 0) + (m != Impl::Singleton ? 0 : 10) + (static_cast<IFace*>(m) == Impl::Singleton ? 1 : 0) + (m->mine() ? 1000 : 0);
+  delete m;
   return r;
 }

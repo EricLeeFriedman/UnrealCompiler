@@ -45,13 +45,18 @@ flowchart TD
 
 ## Status
 
+The frontend is complete enough to build Unreal Engine end to end. What remains is coverage of
+rarer constructs (the files that still fall back to clang-cl), our own optimizer, and
+confirmed benchmark numbers.
+
+- The full UE 5.8 editor builds with `Compiler=Ucc`, every C++ file our frontend accepts compiled
+  by it, the rest by the bundled clang-cl.
 - The full UE 5.8 editor automation test suite, run on an editor we compiled, gives the same
   results as one built by stock clang-cl: no test fails on ours that passes on clang-cl's.
 - A real-world UE project builds and runs on `Compiler=Ucc`.
 - Our objects carry CodeView debug info by default, so the editor can be debugged.
-- Headline clean editor build on a Ryzen 9 5900X desktop (12 cores, 64 GB), without debug info: about 21 minutes
-  with our compiler, against about 65 minutes with clang-cl and about 2.5 hours with MSVC.
-  **These numbers are preliminary**: a rerun on a cleaned machine is in progress.
+- Benchmarks are being re-measured. The clean editor build comparison against clang-cl and
+  MSVC will be published here once the new runs finish.
   [docs/benchmark-headline.md](docs/benchmark-headline.md) has the method.
 
 ## Use it in a project

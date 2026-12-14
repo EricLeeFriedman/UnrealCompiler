@@ -1,0 +1,15 @@
+// "const B& r = D();" with B a virtual base of D: the temporary D, which lives as long as the
+// reference, and its B part, found through its vbtable, is what is referred to; not a B made
+// from the D.
+int ended = 0;
+struct B { int b = 1; virtual ~B() { ++ended; } virtual int who() const { return 10; } };
+struct P { int p = 9; };
+struct D : P, virtual B { int d = 2; ~D() { ended += 10; } int who() const { return 20; } };
+D make() { return D(); }
+int run() {
+  int seen = 0;
+  { const B& r = D(); seen = r.b + r.who() + ended * 100; }
+  { const B& r2 = make(); seen = seen * 1000 + r2.b + r2.who() + ended * 100; }
+  { B&& r3 = D{}; seen = seen * 10 + r3.b; }
+  return seen + ended * 1000000;
+}

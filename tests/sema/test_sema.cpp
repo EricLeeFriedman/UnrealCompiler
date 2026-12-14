@@ -397,6 +397,31 @@ TEST(ir_calls_what_another_dll_exports_through_its_import) {
     fixture_end(&f);
 }
 
+TEST(ir_makes_an_inline_thread_local_variable_once_per_thread) {
+    // "inline thread_local L ti(4);" in a header: the function that makes it for each thread has
+    // its own ".CRT$XDU" entry in the variable's comdat, as clang-cl has it, so the program keeps
+    // one; not a call from this object file's __tls_init, which every object file defining it has
+    // (each thread would make it, and register its destructor, once for each). One that is not
+    // inline stays in __tls_init. (Not an IR case: a test without the Windows runtime cannot
+    // make a thread_local variable when a thread starts.)
+    Fixture f = {};
+    fixture_begin(&f);
+    CHECK(analyse(&f, "struct L { int v; L(int x) : v(x) {} ~L(); };\n"
+                      "thread_local L t1(2);\n"
+                      "inline thread_local L ti(4);\n"
+                      "int use() { return t1.v + ti.v; }\n"));
+    arena_reset(&f.out_arena);
+    IrStats stats = {};
+    IrOptions options = {};
+    options.no_debug_info = true;
+    const char* text = push_str(&f.arena, ir_emit_module(&f.sema, &f.out_arena, &f.arena, &stats, options)).data;
+    CHECK(std::strstr(text, "@\"??__Eti@@3UL@@A@@YAXXZ$initializer$\" = internal constant ptr @\"??__Eti@@3UL@@A@@YAXXZ\", section \".CRT$XDU\", comdat($\"?ti@@3UL@@A\")") != nullptr);
+    CHECK(std::strstr(text, "  call void @\"??__Eti@@3UL@@A@@YAXXZ\"()") == nullptr);
+    CHECK(std::strstr(text, "  call void @\"tls.init.0\"()") != nullptr);
+    CHECK(std::strstr(text, "@llvm.used = appending global [2 x ptr] [ptr @\"??__Eti@@3UL@@A@@YAXXZ$initializer$\", ptr @\"__tls_init$initializer$\"]") != nullptr);
+    fixture_end(&f);
+}
+
 TEST(ir_share_index_pads_inline_functions_and_lists_them) {
     // With IrOptions::share_index (tools/bench/share_inline.py): each inline function defined in
     // its COMDAT gets a linkage field as wide as "available_externally", and a line of the index

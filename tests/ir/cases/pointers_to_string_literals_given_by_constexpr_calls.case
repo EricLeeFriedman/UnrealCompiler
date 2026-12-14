@@ -1,0 +1,14 @@
+// A pointer a constexpr call gives a string literal's address, as a static local or a global (Unreal's "static const CharType* ValidEscapeChars = CHARTEXT(CharType, "{`");"): the literal's address from the start, as clang has it.
+template <typename T> struct Lit;
+template <> struct Lit<char> { static constexpr const char* Select(const char* a, const wchar_t*) { return a; } };
+template <> struct Lit<wchar_t> { static constexpr const wchar_t* Select(const char*, const wchar_t* w) { return w; } };
+constexpr const char* Pick(const char* a, int skip) { return a + skip; }
+template <typename C> const C* Escapes() { static const C* V = Lit<C>::Select("{`", L"{`"); return V; }
+const char* Global = Pick("hello", 2);
+int run() {
+  int r = 0;
+  if (Escapes<char>()[0] == '{' && Escapes<char>()[1] == '`' && Escapes<char>() == Escapes<char>()) r |= 1;
+  if (Escapes<wchar_t>()[1] == L'`') r |= 2;
+  if (Global[0] == 'l' && Global[2] == 'o') r |= 4;
+  return r;
+}

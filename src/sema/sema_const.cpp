@@ -3089,6 +3089,32 @@ bool init_fields(Eval* e, QualType record, u32 body, u32 depth) {
             bool zeros = init == 0 || ((in.kind == NodeKind::InitList || in.kind == NodeKind::ParenInit || in.kind == NodeKind::MemInit) && in.first == 0);
             if (zeros && (inner == TypeKind::Builtin || inner == TypeKind::Enum || inner == TypeKind::Pointer)) continue;
             const Type at_type = canonical_type(s, type);
+            if (zeros && at_type.kind == TypeKind::Array && inner == TypeKind::Record) {
+                // An array of objects given nothing or "()": each made as one is by "{}" (its
+                // default constructor, or zeros), the same for each, "Bytes InlineData[64];" of
+                // a TInlineAllocator.
+                Eval in_class = *e;
+                in_class.env = Env{leaf_insts[i], field};
+                in_class.frame = nullptr;
+                Value one = {};
+                if (!local_object(&in_class, canonical(s, element) & ~kQualMask, 0, &one, depth + 1) || !is_record_value(s, one)) {
+                    return fail(e, in_class.why == Why::None ? Why::Call : in_class.why);
+                }
+                u32 each = slot_count(s, element, 0);
+                u32 whole_count = slot_count(s, type, 0);
+                u32 at = 0;
+                QualType slot_type = 0;
+                u64 have = 0;
+                u64 have_from = 0;
+                const Value* from = block_slots(e, one.object, &have_from);
+                Value* to = block_slots(e, e->this_value.object, &have);
+                if (each == 0 || whole_count % each != 0 || !field_slot(s, record, field, &at, &slot_type, 0) || from == nullptr || to == nullptr ||
+                    one.bits + each > have_from || e->this_value.bits + at + whole_count > have) {
+                    return fail(e, Why::Call);
+                }
+                for (u32 k = 0; k < whole_count; ++k) to[e->this_value.bits + at + k] = from[one.bits + k % each];
+                continue;
+            }
             if (at_type.kind == TypeKind::Array && in.kind == NodeKind::InitList && (inner == TypeKind::Builtin || inner == TypeKind::Enum || inner == TypeKind::Pointer)) {
                 // "V{a, b}" or "V{{a}, {b}}" of an array of numbers or pointers: an element from
                 // each, the rest zeros.
@@ -7289,7 +7315,9 @@ bool constant_variable_image(Sema* s, u32 decl, u32 inst, QualType type, u8* out
     if (kind != TypeKind::Record && kind != TypeKind::Vector && !array) return false;
     Temp temp = temp_begin(&s->scratch);
     Cells own = {};
-    own.cap = 1024;
+    // (Room for a slot for each of its bytes, and for what making it takes besides: a TArray
+    // with TInlineAllocator<64> of FGuid holds 1024 bytes in place.)
+    own.cap = static_cast<u32>(1024 + (size < (1u << 20) ? 2 * size : (2u << 20)));
     own.data = push_array<Value>(&s->scratch, own.cap);
     Eval e = {s, Env{inst, decl}, Why::None, nullptr, 0, &own};
     Value v = {};

@@ -1677,8 +1677,25 @@ Val convert(Emit* e, Val v, QualType to, bool is_explicit) {
             bool down = false;
             QualType from_class = canonical(s, from.b) & ~kQualMask;
             QualType to_class = canonical(s, canonical_type(s, to).b) & ~kQualMask;
-            if (from_class != to_class && (!class_offset(s, to_class, from_class, &offset, &down) || down || offset != 0)) {
-                return fail(e, "a pointer to a data member of a base at another place");
+            if (from_class != to_class && !class_offset(s, to_class, from_class, &offset, &down)) {
+                // (Or of a derived class as one of a base, "static_cast<int B::*>(&D::m)": the
+                // offset shrinks by as much.)
+                if (!class_offset(s, from_class, to_class, &offset, &down) || down) return fail(e, "a pointer to a data member of a class that is not a base");
+                down = true;
+            }
+            if (from_class != to_class && offset != 0) {
+                if (offset > 0x7FFFFFFF) return fail(e, "a pointer to a data member of a base this far in");
+                i64 delta = down ? -static_cast<i64>(offset) : static_cast<i64>(offset);
+                Str value = v.text;
+                // (Null stays null, -1.)
+                ensure_block(e);
+                Str is_null = temp_name(e);
+                Str moved = temp_name(e);
+                made.text = temp_name(e);
+                putf(e->out, "  %.*s = icmp eq i32 %.*s, -1\n", S(is_null), S(value));
+                putf(e->out, "  %.*s = add i32 %.*s, %lld\n", S(moved), S(value), static_cast<long long>(delta));
+                putf(e->out, "  %.*s = select i1 %.*s, i32 -1, i32 %.*s\n", S(made.text), S(is_null), S(moved));
+                return made;
             }
         }
     }
@@ -19682,6 +19699,27 @@ static void emit_variable_here(Module* m, u32 var) {
             return;
         }
     }
+    const Type held_type = canonical_type(s, type);
+    if (held_type.kind == TypeKind::MemberPointer && canonical_type(s, held_type.a).kind != TypeKind::Function && sc.kind == kInt) {
+        // A pointer to a data member: null (no initializer, "nullptr" or 0) is -1, MSVC's;
+        // "&C::m" is m's offset, which the evaluator does not give.
+        u32 given = d.init;
+        if (given != 0 && (p->nodes.data[given].kind == NodeKind::ParenInit || p->nodes.data[given].kind == NodeKind::InitList)) {
+            given = p->nodes.data[given].first == p->nodes.data[given].last ? p->nodes.data[given].first : u32{0xFFFFFFFFu};
+        }
+        TArg member = {};
+        if (given == 0 || (given != 0xFFFFFFFFu && p->nodes.data[given].kind == NodeKind::Nullptr)) {
+            bits = 0xFFFFFFFFu;
+        } else if (given != 0xFFFFFFFFu && function_address_to(s, given, Env{0, var}, 0, &member, 0) && member.reserved == kArgMember &&
+                   (canonical(s, member.type) & ~kQualMask) == (canonical(s, type) & ~kQualMask)) {
+            bits = member.value;
+        } else if (given == 0xFFFFFFFFu || !(bits == 0 && p->nodes.data[given].kind == NodeKind::Number)) {
+            emit_global_made(m, var, type);
+            return;
+        } else {
+            bits = 0xFFFFFFFFu;  // (the null pointer constant 0)
+        }
+    }
     bool comdat = false;
     const char* linkage = linkage_of(s, var, 0, false, &comdat);
     if (comdat) putf(m->out, "$\"%.*s\" = comdat any\n\n", S(name));
@@ -19869,12 +19907,38 @@ static bool image_scalar(Emit* e, ConstImage* image, QualType type, u32 node, u6
         if (p->nodes.data[inner].kind == NodeKind::Nullptr) {
             v = 0xFFFFFFFFu;
         } else if (function_address_to(s, inner, e->typer.env, 0, &given, 0) && given.reserved == kArgMember &&
-                   (canonical(s, given.type) & ~kQualMask) == (canonical(s, type) & ~kQualMask)) {
-            v = given.value;
+                   canonical_type(s, given.type).kind == TypeKind::MemberPointer &&
+                   (canonical(s, canonical_type(s, given.type).a) & ~kQualMask) == (canonical(s, tc.a) & ~kQualMask)) {
+            // (Of a member of a base, "&MI::b" with b in MI's second base: the offset grows by
+            // where that base is.)
+            QualType from_class = canonical(s, canonical_type(s, given.type).b) & ~kQualMask;
+            QualType to_class = canonical(s, tc.b) & ~kQualMask;
+            u64 base_offset = 0;
+            bool down = false;
+            if (from_class != to_class && (!class_offset(s, to_class, from_class, &base_offset, &down) || down)) return false;
+            v = given.value + (from_class != to_class ? base_offset : 0);
         } else {
             return false;
         }
         for (u32 i = 0; i < 4; ++i) image->bytes[offset + i] = static_cast<u8>(v >> (8 * i));
+        return true;
+    }
+    if (tc.kind == TypeKind::MemberPointer && sc.kind == kPointer) {
+        // A pointer to a member function of a class whose pointers are the function alone:
+        // null, or "&C::f", the function's address (or the thunk that calls a virtual one's).
+        u32 inner = node;
+        for (u32 steps = 0; steps < 8 && inner != 0 && p->nodes.data[inner].kind == NodeKind::Paren; ++steps) inner = p->nodes.data[inner].first;
+        if (p->nodes.data[inner].kind == NodeKind::Nullptr) return true;
+        TArg given = {};
+        if (!function_address_to(s, inner, e->typer.env, canonical(s, tc.a) & ~kQualMask, &given, 0) || given.reserved != kArgFunction ||
+            (canonical(s, given.type) & ~kQualMask) != (canonical(s, type) & ~kQualMask)) {
+            return false;
+        }
+        u64 before = arena_pos(e->out);
+        Val v = member_function_value(e, static_cast<u32>(given.value), static_cast<u32>(given.value >> 32), type);
+        if (e->why != nullptr || v.text.len == 0 || v.text.data[0] != '@' || v.scalar.kind != kPointer || arena_pos(e->out) != before) return false;
+        image->address_at.push(offset);
+        image->address_of.push(v.text);
         return true;
     }
     if (p->nodes.data[node].kind == NodeKind::Nullptr) return true;

@@ -1,0 +1,27 @@
+// Pointers to members held by variables in static storage, "int M::* g = &M::b;", "int
+// (M::*gf)() const = &M::get;" (a virtual one's: the thunk that calls through the table) and
+// tables of them, are constant data, as clang has them (they were made when the program
+// started). One of a class with two bases is still made then.
+static int Log[64]; static int N;
+static void put(int x) { if (N < 64) Log[N++] = x; }
+static int digest() { int h = 0; for (int i = 0; i < N; ++i) h = h * 31 + Log[i]; return h ^ N; }
+struct M { int a; int b; int get() const { return a + b; } virtual int v() const { return a * b; } };
+struct D : M { int v() const override { return 100; } };
+struct A1 { int x; int fa() const { return x; } };
+struct B1 { int y; int fb() const { return y * 2; } };
+struct MI : A1, B1 {};
+static int M::*g = &M::b;
+static int (M::*gf)() const = &M::get;
+static int (M::*gv)() const = &M::v;
+struct MP { int M::* d; int (M::*f)() const; };
+static MP gp = { &M::b, &M::get };
+static const MP tp[3] = { { &M::a, &M::get }, { nullptr, nullptr }, { &M::b, &M::v } };
+static int (MI::*gmi)() const = &MI::fb;
+int run() {
+  M m; m.a = 3; m.b = 4; D d; d.a = 5; d.b = 6;
+  put(m.*g); put((m.*gf)()); put((m.*gv)()); put((d.*gv)()); put(m.*gp.d); put((m.*gp.f)());
+  for (int i = 0; i < 3; ++i) { put(tp[i].d ? m.*tp[i].d : -1); put(tp[i].f ? (d.*tp[i].f)() : -1); }
+  MI mi; mi.x = 7; mi.y = 8; put((mi.*gmi)());
+  gf = &M::v; put((d.*gf)());
+  return digest();
+}

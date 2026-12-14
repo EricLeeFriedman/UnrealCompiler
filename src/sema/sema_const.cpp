@@ -6078,6 +6078,15 @@ bool local_of_bound_lambda(Sema* s, u32 decl) {
         // being expanded are not, and are read as the packs are set aside below.)
         u32 param = s->pack_subs.data[i].param;
         if (!(p->decls.data[param].flags & kDeclLocal)) continue;
+        // (Only a lambda declares template parameters in a function's body, local classes have
+        // no member templates. Those of "[]<uint32 Size, uint32 HashSize = Size>()" belong to
+        // the variable the lambda initializes, not to an enclosing declaration of its locals, so
+        // a local written after them is the lambda's, "constexpr size_t RequiredSize =
+        // F(Size, HashSize);", read again for each operator()<...> called.)
+        DeclKind kind = p->decls.data[param].kind;
+        bool template_param = kind == DeclKind::TemplateTypeParam || kind == DeclKind::TemplateValueParam ||
+                              kind == DeclKind::TemplateTemplateParam;
+        if (template_param && p->decls.data[decl].tok > p->decls.data[param].tok) return true;
         u32 owner = p->decls.data[param].parent;
         if (owner == 0) continue;
         for (u32 x = p->decls.data[decl].parent, steps = 0; x != 0 && steps < 64; x = p->decls.data[x].parent, ++steps) {

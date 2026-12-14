@@ -1,0 +1,25 @@
+// UE's CompactHashTableTests: "[]<uint32 Size, uint32 HashSize = Size>() { constexpr size_t
+// RequiredSize = GetMemoryRequiredInBytes(Size, HashSize); uint8 TestMemory[RequiredSize]; ...}"
+// called as operator()<16>() and then operator()<16, 32>(). Ours kept the first call's value of
+// RequiredSize, so the second call's array was too small and the hash table written past it
+// (the editor's System.Core smoke test crashed in FCompactHashTableView::Add).
+constexpr unsigned long long required(unsigned a, unsigned b) { return a * 2 + b; }
+int run() {
+  auto sized = []<unsigned S, unsigned H = S>() {
+    constexpr unsigned long long R = required(S, H);
+    unsigned char memory[R];
+    memory[R - 1] = 1;
+    return static_cast<int>(sizeof(memory)) + memory[R - 1] - 1;
+  };
+  auto plus_one = []<unsigned S>() {
+    constexpr unsigned R = S + 1;
+    char memory[R];
+    return static_cast<int>(sizeof(memory)) * 1000 + static_cast<int>(R);
+  };
+  int r = 0;
+  if (sized.operator()<16>() == 48) r += 1;
+  if (sized.operator()<16, 32>() == 64) r += 2;
+  if (plus_one.operator()<4>() == 5005) r += 4;
+  if (plus_one.operator()<8>() == 9009) r += 8;
+  return r;
+}

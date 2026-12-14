@@ -1,6 +1,7 @@
-// UBT identifies a Clang toolchain by the file version of its clang-cl.exe
-// (MicrosoftPlatformSDK.AddClangToolChain), so the shim carries the version of the compiler it
-// forwards to.
+// The version resource of each of our programs (uc_version_resource in CMakeLists.txt): the name
+// Task Manager and Explorer show, and a version. UBT identifies a Clang toolchain by the file
+// version of its clang-cl.exe (MicrosoftPlatformSDK.AddClangToolChain), so every program carries
+// the version of the clang-cl ucc.exe stands in for.
 #include <winver.h>
 
 VS_VERSION_INFO VERSIONINFO
@@ -17,10 +18,10 @@ BEGIN
         BLOCK "040904b0"
         BEGIN
             VALUE "CompanyName", "UnrealCompiler"
-            VALUE "FileDescription", "UnrealCompiler driver shim (forwards to the compile server)"
+            VALUE "FileDescription", "@UC_RC_DESCRIPTION@"
             VALUE "FileVersion", "@UCC_CLANG_VERSION@"
-            VALUE "InternalName", "ucc-shim"
-            VALUE "OriginalFilename", "ucc.exe"
+            VALUE "InternalName", "@UC_RC_NAME@"
+            VALUE "OriginalFilename", "@UC_RC_NAME@.exe"
             VALUE "ProductName", "UnrealCompiler"
             VALUE "ProductVersion", "@UCC_CLANG_VERSION@"
         END

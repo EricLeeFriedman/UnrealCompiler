@@ -1,0 +1,28 @@
+// "static constexpr FStaticEnsureRecord ENSURE_Static(TEXT(...), #e, __builtin_FILE(),
+// __builtin_LINE(), false);" in UE's ensure(), in a lambda in an inline function: constant
+// bytes, as clang has them (it was made by a guarded initializer when first reached; where the
+// linker kept clang-cl's read-only copy, that initializer wrote to it).
+static int Log[64]; static int N;
+static void put(int x) { if (N < 64) Log[N++] = x; }
+static int digest() { int h = 0; for (int i = 0; i < N; ++i) h = h * 31 + Log[i]; return h ^ N; }
+struct FStaticEnsureRecord {
+    const wchar_t* Format = nullptr; const char* Expression = nullptr; const char* File = nullptr; int Line = 0; bool bAlways = false;
+    constexpr FStaticEnsureRecord(const wchar_t* InFormat, const char* InExpression, const char* InFile, int InLine, bool bInAlways)
+        : Format(InFormat), Expression(InExpression), File(InFile), Line(InLine), bAlways(bInAlways) {}
+};
+static int Use(const FStaticEnsureRecord* r) { return r->Line + r->Expression[0] + (r->Format ? r->Format[0] : 0) + r->bAlways + r->File[0]; }
+#define ENSURE(e) [&]() { static constexpr FStaticEnsureRecord ENSURE_Static(L"fmt", #e, __builtin_FILE(), __builtin_LINE(), false); return Use(&ENSURE_Static); }()
+struct Detector {
+    int x = 3;
+    inline int Check() {
+        auto inner = [this]() { return ENSURE(x > 2) + x; };
+        return inner();
+    }
+};
+inline int Free() { static constexpr FStaticEnsureRecord R(nullptr, "y", __builtin_FILE(), __builtin_LINE(), true); return Use(&R); }
+int run() {
+    Detector d;
+    put(d.Check());
+    put(Free());
+    return digest();
+}

@@ -1,0 +1,16 @@
+// A list for an object made at run time ("S s = {1, 2, 3};", a member's "{...}"): an unnamed
+// bit-field takes no value from it, so the next value is the next named member's (it went to
+// the unnamed one, and the last member was left zero).
+static int Log[64]; static int N;
+static void put(int x) { if (N < 64) Log[N++] = x; }
+static int digest() { int h = 0; for (int i = 0; i < N; ++i) h = h * 31 + Log[i]; return h ^ N; }
+struct S0 { int a : 17; int b : 19; signed char : 0; int c : 27; unsigned : 3; int d; };
+struct S1 { S0 inner; short e; };
+int run() {
+    int k = N + 5;
+    S0 x = {k, k + 1, k + 2, k + 3};
+    put(x.a); put(x.b); put(x.c); put(x.d);
+    S1 y = {{k, -k, 266, 9}, 4};
+    put(y.inner.c); put(y.inner.d); put(y.e);
+    return digest();
+}

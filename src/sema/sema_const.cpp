@@ -46,6 +46,7 @@ struct Eval {
     Value this_value;  // inside a constructor: the object it makes; else `object` is 0
     Value** returned_place;  // for a call whose result is assigned to, "r[i] = v" by a class's
                              // operator[]: where its return statement puts the place it names
+    bool in_default_argument;  // a parameter's default argument: where a call is written is not known
 };
 
 // A parameter declared inside a function's body, not one of the function's own: a
@@ -3206,6 +3207,7 @@ bool construct(Eval* e, QualType type, const Value* args, const Expr* typed, u32
         if (pd.kind != DeclKind::Param || foreign_param(p, c) || (pd.flags & kDeclPack)) continue;
         if (i++ < argc) continue;
         Eval given = {s, Env{r.inst, ctor}, Why::None, nullptr, e->calls, e->cells, Value{}};
+        given.in_default_argument = true;
         filled = full_count < kMaxCallArgs && pd.init != 0 && eval(&given, pd.init, &full[full_count], depth + 1);
         ++full_count;
     }
@@ -3497,6 +3499,18 @@ static bool expanded_args(Eval* e, u32 node, Value* args, Expr* typed, u32* argc
 }
 
 // local_object with room for the arguments of its constructor (kMaxCallArgs each).
+// Whether `node` is a call of "__builtin_FILE()" or "__builtin_FUNCTION()", whose value is a string.
+static bool place_string_call(const Sema* s, u32 node) {
+    const Parser* p = s->p;
+    const Node& n = p->nodes.data[node];
+    if (n.kind != NodeKind::Call || n.first == 0 || p->nodes.data[n.first].next != 0) return false;
+    const Node& callee = p->nodes.data[n.first];
+    if (callee.kind != NodeKind::Name || callee.ref != 0) return false;
+    const PpToken& word = tok_at(s, callee.tok);
+    Str text = word.kind == Tok::Identifier ? ident_text(s, word.ident) : Str{};
+    return str_eq(text, str_lit("__builtin_FILE")) || str_eq(text, str_lit("__builtin_FUNCTION"));
+}
+
 static bool local_object_in(Eval* e, QualType type, u32 init, Value* out, u32 depth, Value* args, Expr* typed);
 
 // A local variable of class type `type` from its initializer: nothing, "(args)", "{args}" or
@@ -3588,6 +3602,10 @@ static bool local_object_in(Eval* e, QualType type, u32 init, Value* out, u32 de
                 typed[argc].type = type_pointer(s, type_builtin(s, Builtin::Char) | kQualConst);
                 typed[argc].category = kPrvalue;
             }
+        } else if (typed[argc].type == 0 && args[argc].object != 0 && place_string_call(s, arg)) {
+            // ("__builtin_FILE()": a pointer to its first character.)
+            typed[argc].type = type_pointer(s, type_builtin(s, Builtin::Char) | kQualConst);
+            typed[argc].category = kPrvalue;
         } else if (typed[argc].type == 0) {
             typed[argc].type = expression_type(e, arg, depth + 1);
             typed[argc].category = kLvalue;
@@ -4005,6 +4023,39 @@ static bool is_constant_evaluated_call(const Sema* s, const Node& callee) {
     return text.len == 31 && std::memcmp(text.data, "__builtin_is_constant_evaluated", 31) == 0;
 }
 
+bool string_of_text(Eval* e, Str text, Value* out);
+
+// "__builtin_FILE()", "__builtin_LINE()", "__builtin_COLUMN()" written where they are called
+// (UE's ensure records, "static constexpr FStaticEnsureRecord ENSURE_Static(..., __builtin_FILE(),
+// __builtin_LINE(), ...)"): where the call is written, as the code generator has it. 1 if it is
+// worked out, -1 if not, 0 for a call that is none of them. (In a default argument, where the
+// call that leaves it out is written is not followed: no constant.)
+static int place_call(Eval* e, const Node& callee, Value* out) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    if (callee.kind != NodeKind::Name || callee.ref != 0 || (callee.extra != 0 && callee.extra != callee.tok)) return false;
+    const PpToken& word = tok_at(s, callee.tok);
+    Str text = word.kind == Tok::Identifier ? ident_text(s, word.ident) : Str{};
+    bool file = str_eq(text, str_lit("__builtin_FILE"));
+    bool line = str_eq(text, str_lit("__builtin_LINE"));
+    bool column = str_eq(text, str_lit("__builtin_COLUMN"));
+    if (!file && !line && !column) return 0;
+    if (e->in_default_argument) return fail(e, Why::Constant) ? 1 : -1;
+    // (In what a macro expands to, where the macro is used: the nearest token before it that the
+    // file itself spells.)
+    u32 at = callee.tok;
+    for (u32 steps = 0; at > 0 && steps < 65536 && !(p->toks.data[at].flags & kPpFileLoc); ++steps) --at;
+    Str name = {};
+    u32 number = 0;
+    if (!pp_presumed(p->pp, p->toks.data[at].loc, &name, &number)) return fail(e, Why::Constant) ? 1 : -1;
+    if (column && !pp_column(p->pp, p->toks.data[at].loc, &number)) return fail(e, Why::Constant) ? 1 : -1;
+    if (!file) {
+        *out = make_value(number, 32, true);
+        return 1;
+    }
+    return string_of_text(e, name, out) || fail(e, Why::Constant) ? 1 : -1;
+}
+
 // The class of the object a local holds, for one declared "auto y = x;"; no Record if it holds
 // none.
 static Type held_class(Eval* e, u32 node, u32 depth) {
@@ -4167,6 +4218,10 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
     if (first_arg == 0 && !object_call && is_constant_evaluated_call(s, callee)) {
         *out = bool_value(s, true);
         return true;
+    }
+    if (first_arg == 0 && !object_call) {
+        int placed = place_call(e, callee, out);
+        if (placed != 0) return placed > 0;
     }
     u32 captured = 0;
     if (QualType closure = !object_call ? callee_closure(e, callee, &captured) : 0; closure != 0) {
@@ -4525,6 +4580,7 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
         if (i++ < argc) continue;
         if (argc >= 16 || p->decls.data[c].init == 0) return fail(e, Why::Call);
         Eval inner = {s, Env{body_inst, chosen}, Why::None, nullptr, e->calls, e->cells, Value{}};
+        inner.in_default_argument = true;
         if (!eval(&inner, p->decls.data[c].init, &args[argc], depth + 1)) return fail(e, inner.why == Why::None ? Why::Call : inner.why);
         arg_nodes[argc] = 0;
         ++argc;
@@ -4565,6 +4621,34 @@ static bool string_out(Eval* e, u32 base, Value* out, Builtin element = Builtin:
     *out = make_value(0, 64, true);
     out->object = kept;
     return true;
+}
+
+// A string of `text`'s characters, as a string literal is.
+bool string_of_text(Eval* e, Str text, Value* out) {
+    Sema* s = e->s;
+    Cells* cells = e->cells;
+    if (cells == nullptr) {
+        Temp temp = temp_begin(&s->scratch);
+        Cells own = {};
+        own.cap = 1024;
+        own.data = push_array<Value>(&s->scratch, own.cap);
+        e->cells = &own;
+        bool ok = string_of_text(e, text, out);
+        if (ok && is_record_value(s, *out) && !keep_result(e, out, ~0u)) ok = fail(e, Why::Call);
+        e->cells = nullptr;
+        temp_end(temp);
+        return ok;
+    }
+    if (cells->count + text.len + 2 > cells->cap) return fail(e, Why::Constant);
+    QualType char_type = type_builtin(s, Builtin::Char);
+    u32 base = cells->count;
+    cells->data[cells->count++] = make_value(text.len + 1, 64, true);  // (with the zero that ends it)
+    for (u64 i = 0; i <= text.len; ++i) {
+        Value v = make_value(i < text.len ? static_cast<u64>(static_cast<i64>(static_cast<i8>(text.data[i]))) : 0, 32, false);
+        v.type = char_type;
+        cells->data[cells->count++] = v;
+    }
+    return string_out(e, base, out);
 }
 
 bool eval_string(Eval* e, const Node& n, Value* out, u32 depth) {

@@ -4417,6 +4417,24 @@ Str static_local(Emit* e, u32 decl, Str* guard = nullptr, u32* bit = nullptr) {
         } else {
             std::snprintf(value, 32, "0");
         }
+    } else if (ok && sc.kind == kFloat && (sc.bits == 32 || sc.bits == 64)) {
+        // A float or a double whose initializer is a constant, "static const float Scale =
+        // 2.0f * PI;": its value from the start, as clang has it (it was made the first time
+        // through, behind a guard: where the linker kept clang-cl's read-only copy of one in an
+        // inline function, that wrote to it).
+        double number = 0.0;
+        if (d.init != 0) {
+            u32 init = d.init;
+            const Node& in = p->nodes.data[init];
+            if (in.kind == NodeKind::InitList || in.kind == NodeKind::ParenInit) init = in.first == in.last ? in.first : 0;
+            ok = init == 0 ? in.first == 0 : eval_floating_node(s, init, e->typer.env, &number);
+        }
+        if (ok) {
+            if (sc.bits == 32) number = static_cast<double>(static_cast<float>(number));
+            u64 pattern = 0;
+            std::memcpy(&pattern, &number, sizeof(pattern));
+            std::snprintf(value, 32, "0x%016llX", static_cast<unsigned long long>(pattern));
+        }
     } else if (ok && (c.kind == TypeKind::Record || c.kind == TypeKind::Array)) {
         // An object or an array with nothing to make it from: zeros.
         bool empty = d.init == 0 || ((p->nodes.data[d.init].kind == NodeKind::InitList || p->nodes.data[d.init].kind == NodeKind::ParenInit) && p->nodes.data[d.init].first == 0);

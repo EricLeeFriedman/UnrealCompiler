@@ -172,7 +172,8 @@ static void skip_dependents(Runner* r, Arena* arena, u32 failed) {
 }
 
 // The lines printed for a finished action: "[3/120] Compile [x64] Actor.cpp", then its output.
-static Str report_text(Runner* r, Arena* arena, u32 index, const SpawnResult& spawn, u32 sequence) {
+// One an agent ran ends " (remote)".
+static Str report_text(Runner* r, Arena* arena, u32 index, const SpawnResult& spawn, u32 sequence, bool remote) {
     const Graph& graph = *r->graph;
     const Action& action = graph.actions[index];
     bool failed = !spawn.started || spawn.exit_code != 0;
@@ -189,6 +190,7 @@ static Str report_text(Runner* r, Arena* arena, u32 index, const SpawnResult& sp
         put(&text, graph_str(&graph, action.description));
         put_char(&text, ' ');
         put(&text, graph_str(&graph, action.status));
+        if (remote) put(&text, " (remote)");
         put_char(&text, '\n');
     }
     if (show_log && spawn.output.len != 0) {
@@ -247,7 +249,7 @@ static void end_action(Runner* r, Arena* arena, u32 index, const SpawnResult& sp
     if (!remote) --r->running_local;
     ++r->finished;
     // Numbered in the order actions finish, so the numbers on screen count up.
-    Str text = report_text(r, arena, index, spawn, r->finished);
+    Str text = report_text(r, arena, index, spawn, r->finished, remote);
     if (ok) {
         ++r->summary.succeeded;
         for (u32 e = action.dependents.first, e_end = e + action.dependents.count; e < e_end; ++e) {

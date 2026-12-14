@@ -1,0 +1,29 @@
+// TArgumentInfo<Args...>::SetMutableColumns expands "([&]{ using ArgumentType = TArgument<Args>;
+// if constexpr (...) { ... } }(), ...)": each lambda of the expansion is made for its own element
+// of the pack. The editor's TQueryFunction tests with a const and a mutable column took the first
+// element's branch for every element, and stored a column where none goes.
+template <class T> struct Arg { static constexpr int size = sizeof(T); };
+template <class... Ts> int through_alias() {
+    int n = 0;
+    ([&] {
+        using A = Arg<Ts>;
+        if constexpr (A::size == 4) {
+            n += 1;
+        } else {
+            n += 100;
+        }
+    }(), ...);
+    return n;
+}
+template <class... Ts> int directly() {
+    int n = 0;
+    ([&] {
+        if constexpr (sizeof(Ts) == 4) {
+            n += 10000;
+        } else {
+            n += 1000000;
+        }
+    }(), ...);
+    return n;
+}
+int run() { return through_alias<int, double, char>() + directly<double, int>(); }

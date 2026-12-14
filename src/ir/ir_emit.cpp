@@ -2667,30 +2667,6 @@ u32 defaulted_special(Sema* s, u32 fn) {
 }
 
 static bool declared_inline(Sema* s, u32 decl);
-bool has_specifier(Sema* s, u32 decl, Kw kw);
-
-// Whether an object of `type` has a member declared mutable, in itself, a member, a base or an
-// element: it is written through a const one ("mutable uint64 PackedName" of a constexpr
-// FLazyName, which Resolve() caches in it), so a const variable of it is not a constant.
-bool has_mutable_member(Sema* s, QualType type, u32 depth) {
-    if (depth > 16 || type == 0 || is_unresolved(s, type)) return false;
-    const Type c = canonical_type(s, type);
-    if (c.kind == TypeKind::Array) return has_mutable_member(s, c.a, depth + 1);
-    if (c.kind != TypeKind::Record) return false;
-    Why why = Why::None;
-    const RecordLayout* layout = layout_of(s, c.a, c.d, &why);
-    if (layout == nullptr) return false;
-    for (u32 i = 0; i < layout->base_count; ++i) {
-        const BasePlace b = s->bases.data[layout->first_base + i];
-        if (has_mutable_member(s, type_record(s, b.decl, b.inst), depth + 1)) return true;
-    }
-    for (u32 i = 0; i < layout->field_count; ++i) {
-        u32 field = s->field_decls.data[layout->first_field + i];
-        if (has_specifier(s, field, Kw::mutable_)) return true;
-        if (has_mutable_member(s, decl_type(s, field, layout->inst), depth + 1)) return true;
-    }
-    return false;
-}
 
 // defaulted_copy_outside of one declared inline, "inline X::X(const X&) = default;" in a
 // header: generated where it is used, linkonce_odr, as the class's own would be.
@@ -4157,41 +4133,6 @@ u32 class_instance(Sema* s, u32 inst) {
     if (inst == 0) return 0;
     const Inst& in = s->insts.data[inst];
     return in.tmpl != 0 && s->p->decls.data[in.tmpl].kind == DeclKind::FunctionTemplate ? in.parent : inst;
-}
-
-bool has_specifier(Sema* s, u32 decl, Kw kw) {
-    const DeclSyntax* sx = syntax_or_null(s, decl);
-    if (sx == nullptr) return false;
-    for (u32 tok = sx->spec_first; tok < sx->spec_end; ++tok) {
-        Tok kind = tok_at(s, tok).kind;
-        if (kind == Tok::Less) {
-            // (A specifier may follow the type: "TDesc<N, Ts...> static const D(...)". What is
-            // between the angle brackets is the type's.)
-            u32 after = skip_template_args(s, tok);
-            if (after == 0 || after > sx->spec_end) return false;
-            tok = after - 1;
-            continue;
-        }
-        if (kind == Tok::LBrace) {
-            // (The body of a class defined with it, "struct A { static constexpr int K = 1; } a;":
-            // its members' specifiers.)
-            tok = skip_group(s, tok, sx->spec_end) - 1;
-            continue;
-        }
-        if (kind == Tok::LParen) {
-            // What is in parentheses is an attribute's or a decltype's, not a specifier:
-            // "__attribute__((...)) static inline void f()".
-            u32 depth = 0;
-            for (; tok < sx->spec_end; ++tok) {
-                Tok inner = tok_at(s, tok).kind;
-                if (inner == Tok::LParen) ++depth;
-                if (inner == Tok::RParen && --depth == 0) break;
-            }
-            continue;
-        }
-        if (kw_at(s, tok) == kw) return true;
-    }
-    return false;
 }
 
 const char* linkage_of(Sema* s, u32 decl, u32 inst, bool is_function, bool* comdat);
@@ -7212,8 +7153,10 @@ Val conditional_made(Emit* e, u32 node, Str into) {
     u32 third = second != 0 ? s->p->nodes.data[second].next : 0;
     if (third == 0) return fail(e, "a conditional without its middle operand");
     Scalar sc = scalar_of(s, typed.type);
-    bool is_lvalue = typed.category == kLvalue;
-    // An object of a plain class: one of two objects where both operands are lvalues, else
+    // (Two xvalues of one type, "c ? MoveTemp(a) : MoveTemp(b)", are one of the two objects
+    // too: whoever takes the result moves from it, not from a temporary made from it first.)
+    bool is_lvalue = typed.category == kLvalue || typed.category == kXvalue;
+    // An object of a plain class: one of two objects where both operands are glvalues, else
     // made in a temporary slot by whichever operand is chosen.
     const RecordLayout* layout = sc.kind == kNone ? plain_layout(s, typed.type) : nullptr;
     // (Of two arrays that are lvalues, one of them.)
@@ -20749,8 +20692,12 @@ static bool image_scalar(Emit* e, ConstImage* image, QualType type, u32 node, u6
             return true;
         }
         if (typed.type == 0 || canonical_type(s, typed.type).kind == TypeKind::Closure) return false;
-        // (Nor is one converted by a "+" before it, "+[](const void* p) { ... }".)
-        if (holds_lambda(p, node, 0)) return false;
+        // (Nor is one converted by a "+" before it, "+[](const void* p) { ... }". A lambda
+        // called where it is written is no conversion: CHARTEXT's "[]() -> decltype(auto) {
+        // return x; }()" is what it returns.)
+        u32 callee = written != 0 && p->nodes.data[written].kind == NodeKind::Call ? p->nodes.data[written].first : 0;
+        while (callee != 0 && p->nodes.data[callee].kind == NodeKind::Paren) callee = p->nodes.data[callee].first;
+        if ((callee == 0 || p->nodes.data[callee].kind != NodeKind::Lambda) && holds_lambda(p, node, 0)) return false;
     }
     if (sc.kind == kPointer) {
         // A pointer made from a number, INVALID_HANDLE_VALUE ("(HANDLE)(LONG_PTR)-1"): that
@@ -21364,8 +21311,10 @@ static bool image_value(Emit* e, ConstImage* image, QualType type, u32 node, u64
         u64 index = 0;
         for (u32 item = p->nodes.data[node].first; item != 0; item = p->nodes.data[item].next, ++index) {
             NodeKind kind = p->nodes.data[item].kind;
-            if (kind == NodeKind::Pack && !of_lists) {
-                // ("{ std::is_same_v<Ts, T>... }": an element for each of the pack's.)
+            if (kind == NodeKind::Pack && (!of_lists || p->nodes.data[p->nodes.data[item].first].kind == NodeKind::InitList)) {
+                // ("{ std::is_same_v<Ts, T>... }": an element for each of the pack's. Or an
+                // object's list for each, "{ { &query_fn<Ex, Props>, ... }... }" of asio's
+                // any_executor prop_fns_table.)
                 PackUse use = {};
                 if (!body_pack_use(&e->typer, item, &use)) return false;
                 for (u32 k = 0; k < use.count; ++k, ++index) {

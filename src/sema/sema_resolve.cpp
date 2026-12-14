@@ -1767,6 +1767,16 @@ static bool lambda_own_param(Sema* s, u32 param) {
     return false;
 }
 
+// Whether the declaration of `decl` writes a pack expansion, "...".
+static bool expands_a_pack(Sema* s, u32 decl) {
+    const DeclSyntax* sx = syntax_or_null(s, decl);
+    if (sx == nullptr) return false;
+    for (u32 tok = sx->spec_first; tok < sx->decl_end; ++tok) {
+        if (tok_is(s, tok, Tok::Ellipsis)) return true;
+    }
+    return false;
+}
+
 static QualType read_decl_type(Sema* s, u32 decl, u32 inst, bool as_written) {
     if (decl == 0 || decl >= s->p->decls.count) return 0;
     DeclInfo* info = info_of(s, decl, inst);
@@ -1781,6 +1791,12 @@ static QualType read_decl_type(Sema* s, u32 decl, u32 inst, bool as_written) {
         for (u32 i = 0; i < s->pack_subs.count && !bound; ++i) {
             DeclKind kind = p->decls.data[s->pack_subs.data[i].param].kind;
             bound = kind == DeclKind::Param || ((kind == DeclKind::TemplateTypeParam || kind == DeclKind::TemplateValueParam) && lambda_own_param(s, s->pack_subs.data[i].param));
+            // (Or, for an alias, one element of a template parameter pack that is being expanded:
+            // "([&] { using ArgumentType = TArgument<Args>; ... }(), ...)" names a different type
+            // for each. Not one that expands the pack itself, "Seq<Is...>", which is the same.)
+            bound = bound || (d.kind == DeclKind::Typedef && (kind == DeclKind::TemplateTypeParam || kind == DeclKind::TemplateValueParam) &&
+                              (p->decls.data[s->pack_subs.data[i].param].flags & kDeclPack) && s->pack_subs.data[i].arg.kind != ArgKind::Pack &&
+                              !expands_a_pack(s, decl));
         }
     }
     if (!as_written && !bound) {

@@ -1577,6 +1577,10 @@ bool copy_object(Eval* e, const Value& given, Value* out) {
     u32 length = slot_count(s, from.type, 0);
     u64 have = 0;
     if (length == 0 || block_slots(e, from.object, &have) == nullptr || from.bits + length > have) return false;
+    // (Not one made before this evaluation with a member declared mutable: reading that member
+    // is no constant, so "const FLazyName EditorName = IMetasoundEditorModule::ModuleName;" is
+    // made when the program starts, as clang makes it.)
+    if ((from.object & kValuePersist) && has_mutable_member(s, from.type, 0)) return false;
     if (!new_block(e, canonical(s, from.type) & ~kQualMask, length, out)) return false;
     const Value* source = block_slots(e, from.object, &have) + from.bits;  // (after the block is made: the cells may have moved)
     Value* target = e->cells->data + out->object;
@@ -1650,6 +1654,37 @@ static bool addressable_array_var(Sema* s, u32 decl, u32 inst) {
     for (u32 t = syntax != nullptr ? syntax->spec_first : 0; syntax != nullptr && t < syntax->spec_end; ++t) {
         if (kw_at(s, t) == Kw::thread_local_) return false;
     }
+    return true;
+}
+
+// A name of an array variable of static storage whose elements are not known here ("static
+// FTestPair StaticPaths[] = {...};", not const): a pointer to its first element, into a block
+// of the variable's own that holds nothing (see opaque_variable_block), and in *whole its type.
+// False if `node` names no such array.
+static bool opaque_array_name(Eval* e, u32 node, Value* out, QualType* whole) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    while (node != 0 && p->nodes.data[node].kind == NodeKind::Paren) node = p->nodes.data[node].first;
+    if (node == 0 || p->nodes.data[node].kind != NodeKind::Name || p->nodes.data[node].ref == 0) return false;
+    u32 decl = 0;
+    u32 inst = 0;
+    Eval probe = *e;
+    if (!resolve_name(&probe, p->nodes.data[node], &decl, &inst)) return false;
+    decl = value_decl(s, decl);
+    if (!addressable_array_var(s, decl, inst)) return false;
+    QualType type = decl_type(s, decl, 0);
+    if (type == 0 || is_unresolved(s, type)) return false;
+    const Type c = canonical_type(s, type);
+    if (c.kind != TypeKind::Array || (c.flags & kTypeIncomplete) || is_unresolved(s, c.a) || (qt_quals(canonical(s, c.a)) & kQualConst)) return false;
+    // (One whose elements the evaluator holds has a block of them: not this.)
+    u32 at = persist_variable_block(s, decl, canonical(s, type) & ~kQualMask, nullptr, 0);
+    if (at == 0 || !opaque_variable_block(s, at)) return false;
+    *out = make_value(0, 64, true);
+    out->object = at;
+    // (Of the array's type, as one a call returns a reference to is: a template's parameter
+    // "T&&" deduces it, "Forward<R>(Other)" of TArrayView's constructor.)
+    out->type = canonical(s, type) & ~kQualMask;
+    *whole = type;
     return true;
 }
 
@@ -1800,6 +1835,68 @@ bool eval_member(Eval* e, u32 node, Value* out, u32 depth) {
     return out->width != kWidthUnknown || fail(e, Why::Constant);
 }
 
+}  // namespace
+
+bool has_specifier(Sema* s, u32 decl, Kw kw) {
+    const DeclSyntax* sx = syntax_or_null(s, decl);
+    if (sx == nullptr) return false;
+    for (u32 tok = sx->spec_first; tok < sx->spec_end; ++tok) {
+        Tok kind = tok_at(s, tok).kind;
+        if (kind == Tok::Less) {
+            // (A specifier may follow the type: "TDesc<N, Ts...> static const D(...)". What is
+            // between the angle brackets is the type's.)
+            u32 after = skip_template_args(s, tok);
+            if (after == 0 || after > sx->spec_end) return false;
+            tok = after - 1;
+            continue;
+        }
+        if (kind == Tok::LBrace) {
+            // (The body of a class defined with it, "struct A { static constexpr int K = 1; } a;":
+            // its members' specifiers.)
+            tok = skip_group(s, tok, sx->spec_end) - 1;
+            continue;
+        }
+        if (kind == Tok::LParen) {
+            // What is in parentheses is an attribute's or a decltype's, not a specifier:
+            // "__attribute__((...)) static inline void f()".
+            u32 depth = 0;
+            for (; tok < sx->spec_end; ++tok) {
+                Tok inner = tok_at(s, tok).kind;
+                if (inner == Tok::LParen) ++depth;
+                if (inner == Tok::RParen && --depth == 0) break;
+            }
+            continue;
+        }
+        if (kw_at(s, tok) == kw) return true;
+    }
+    return false;
+}
+
+// Whether an object of `type` has a member declared mutable, in itself, a member, a base or an
+// element: it is written through a const one ("mutable uint64 PackedName" of a constexpr
+// FLazyName, which Resolve() caches in it), so a const variable of it is not a constant.
+bool has_mutable_member(Sema* s, QualType type, u32 depth) {
+    if (depth > 16 || type == 0 || is_unresolved(s, type)) return false;
+    const Type c = canonical_type(s, type);
+    if (c.kind == TypeKind::Array) return has_mutable_member(s, c.a, depth + 1);
+    if (c.kind != TypeKind::Record) return false;
+    Why why = Why::None;
+    const RecordLayout* layout = layout_of(s, c.a, c.d, &why);
+    if (layout == nullptr) return false;
+    for (u32 i = 0; i < layout->base_count; ++i) {
+        const BasePlace b = s->bases.data[layout->first_base + i];
+        if (has_mutable_member(s, type_record(s, b.decl, b.inst), depth + 1)) return true;
+    }
+    for (u32 i = 0; i < layout->field_count; ++i) {
+        u32 field = s->field_decls.data[layout->first_field + i];
+        if (has_specifier(s, field, Kw::mutable_)) return true;
+        if (has_mutable_member(s, decl_type(s, field, layout->inst), depth + 1)) return true;
+    }
+    return false;
+}
+
+namespace {
+
 // Pointer arithmetic and comparison: a pointer into an array and an integer, or two pointers.
 bool pointer_binary(Eval* e, Tok op, Value a, Value b, Value* out) {
     Sema* s = e->s;
@@ -1810,12 +1907,15 @@ bool pointer_binary(Eval* e, Tok op, Value a, Value b, Value* out) {
     if (a.object != 0 && b.object == 0 && (op == Tok::Plus || op == Tok::Minus)) {
         *out = a;
         out->bits = op == Tok::Plus ? a.bits + offset(b) : a.bits - offset(b);
-        return true;
+        // (Never before the array's first element: "Name + InOutLen - 1" of Unreal's
+        // ParseNumberFromName given "" is no constant, so clang makes FLazyName("") when the
+        // program starts.)
+        return static_cast<i64>(out->bits) >= 0 || fail(e, Why::Constant);
     }
     if (a.object == 0 && b.object != 0 && op == Tok::Plus) {
         *out = b;
         out->bits = b.bits + offset(a);
-        return true;
+        return static_cast<i64>(out->bits) >= 0 || fail(e, Why::Constant);
     }
     if (a.object != 0 && b.object != 0 && a.object == b.object) {
         if (op == Tok::Minus) {
@@ -3965,7 +4065,17 @@ static bool local_object_in(Eval* e, QualType type, u32 init, Value* out, u32 de
     }
     if (init != 0 && in.kind != NodeKind::ParenInit && in.kind != NodeKind::InitList) {
         Value v = {};
-        if (!eval(e, init, &v, depth + 1)) return false;
+        QualType whole = 0;
+        if (!eval(e, init, &v, depth + 1)) {
+            // ("TConstArrayView<FTestPair> Paths = StaticPaths;" of an array whose elements are
+            // not known: its address, to a converting constructor.)
+            if (!opaque_array_name(e, init, &v, &whole)) return false;
+            e->why = Why::None;
+            Expr typed_array = {};
+            typed_array.type = whole;
+            typed_array.category = kLvalue;
+            return construct(e, type, &v, &typed_array, 1, out, depth);
+        }
         if (!is_record_value(s, v) || (canonical(s, v.type) & ~kQualMask) != (canonical(s, type) & ~kQualMask)) {
             // "U p = 1;" or "T t = other;": made of it by a converting constructor.
             if (v.width == 0 && v.object == 0) return fail(e, Why::Call);
@@ -4020,7 +4130,18 @@ static bool local_object_in(Eval* e, QualType type, u32 init, Value* out, u32 de
             continue;
         }
         if (argc >= kMaxCallArgs || p->nodes.data[arg].kind == NodeKind::InitList) return fail(e, Why::Call);
-        if (!eval(e, arg, &args[argc], depth + 1)) return false;
+        if (!eval(e, arg, &args[argc], depth + 1)) {
+            // (Or an array variable whose elements are not known, given whole to a reference to an
+            // array, "TConstArrayView<FTestPair> Paths = StaticPaths;": its address.)
+            QualType whole = 0;
+            if (!opaque_array_name(e, arg, &args[argc], &whole)) return false;
+            e->why = Why::None;
+            typed[argc] = {};
+            typed[argc].type = whole;
+            typed[argc].category = kLvalue;
+            ++argc;
+            continue;
+        }
         typed[argc] = value_expr(s, args[argc]);
         if (typed[argc].type == 0 && p->nodes.data[arg].kind == NodeKind::String && args[argc].object != 0) {
             // (A string literal, held as a pointer to its first character: chosen for as the
@@ -7842,7 +7963,9 @@ bool sink_variable(Sema* s, PointerSink* sink, const Value& v, QualType to, u64 
         // Given to a pointer to a base of the class it points at, that base's.)
         u64 bytes = v.bits;
         Why why = Why::None;
-        if (v.type == 0 || is_unresolved(s, v.type) || canonical_type(s, v.type).kind != TypeKind::Pointer || canonical_type(s, to).kind != TypeKind::Pointer) return false;
+        // (An array named whole, opaque_array_name: its first element.)
+        bool whole = v.type != 0 && !is_unresolved(s, v.type) && canonical_type(s, v.type).kind == TypeKind::Array;
+        if (v.type == 0 || is_unresolved(s, v.type) || (canonical_type(s, v.type).kind != TypeKind::Pointer && !whole) || canonical_type(s, to).kind != TypeKind::Pointer) return false;
         QualType from_class = canonical(s, canonical_type(s, v.type).a) & ~kQualMask;
         QualType to_class = canonical(s, canonical_type(s, to).a) & ~kQualMask;
         if (from_class != to_class && canonical_type(s, from_class).kind == TypeKind::Record && canonical_type(s, to_class).kind == TypeKind::Record) {
@@ -8065,8 +8188,11 @@ bool constant_variable_image(Sema* s, u32 decl, u32 inst, QualType type, u8* out
     Temp temp = temp_begin(&s->scratch);
     Cells own = {};
     // (Room for a slot for each of its bytes, and for what making it takes besides: a TArray
-    // with TInlineAllocator<64> of FGuid holds 1024 bytes in place.)
-    own.cap = static_cast<u32>(1024 + (size < (1u << 20) ? 2 * size : (2u << 20)));
+    // with TInlineAllocator<64> of FGuid holds 1024 bytes in place. A class whose bases each
+    // make it in turn, TMap over TSortableMapBase over TMapBase, has a copy of its members for
+    // each: a TMap with TInlineSetAllocator<32> takes some three times its slots, and one with
+    // TInlineSetAllocator<64> and a key of FGuid, FStaticCustomVersionRegistry's, still more.)
+    own.cap = static_cast<u32>(1024 + (size < (1u << 16) ? 32 * size : (2u << 20)));
     own.data = push_array<Value>(&s->scratch, own.cap);
     Eval e = {s, Env{inst, decl}, Why::None, nullptr, 0, &own};
     Value v = {};

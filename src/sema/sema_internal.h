@@ -942,6 +942,10 @@ u32 skip_group(const Sema* s, u32 tok, u32 end);
 u32 skip_template_args(const Sema* s, u32 tok);
 // At a template argument list's "<": the token after its last argument, or 0.
 u32 template_args_end(const Sema* s, u32 tok);
+// Whether a declaration is written with the specifier `kw` ("static", "constexpr", "mutable").
+bool has_specifier(Sema* s, u32 decl, Kw kw);
+// Whether an object of `type` has a member declared mutable (sema_const.cpp).
+bool has_mutable_member(Sema* s, QualType type, u32 depth);
 // Attributes at `tok` ([[...]], __declspec, __attribute__, alignas): the token after them.
 u32 skip_attribute(const Sema* s, u32 tok, u32 end);
 Str ident_text(const Sema* s, u32 ident);

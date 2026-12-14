@@ -1331,6 +1331,9 @@ bool deduce_from_argument(Deduction* d, QualType param, const Expr& arg) {
     if (pct.kind == TypeKind::Record && fct.kind == TypeKind::Record) {
         // A base of the argument's class that is a specialization of the parameter's template.
         u32 quals = pointers ? (qt_quals(canonical(s, fpt.a)) | qt_quals(canonical(s, ppt.a))) : qt_quals(from);
+        // ("C<T>" with C a template template parameter: a base that is a specialization of any
+        // class template.)
+        bool any_template = pct.d != 0 && s->p->decls.data[s->insts.data[pct.d].tmpl].kind == DeclKind::TemplateTemplateParam;
         Entity stack[64] = {};
         u32 count = 0;
         stack[count++] = Entity{fct.a, fct.d};
@@ -1343,7 +1346,7 @@ bool deduce_from_argument(Deduction* d, QualType param, const Expr& arg) {
             u32 base_count = 0;
             if (!class_bases(s, def, env, &bases, &base_count, &why)) return false;
             for (u32 i = 0; i < base_count; ++i) {
-                if (bases[i].decl == pct.a) {
+                if (bases[i].decl == pct.a || (any_template && bases[i].inst != 0)) {
                     QualType base = type_record(s, bases[i].decl, bases[i].inst) | quals;
                     if (deduce_type(d, pattern, pointers ? type_pointer(s, base) | qt_quals(from) : base, 0)) return true;
                     std::memcpy(static_cast<void*>(d->slots), saved, sizeof(saved));

@@ -441,25 +441,131 @@ void put(Arena* a, Str text) {
     if (text.len != 0) std::memcpy(arena_push(a, text.len, 1), text.data, text.len);
 }
 
+// Whether putf writes `format` itself: the conversions the module's text is written with.
+// (Others, if any are ever written, go through vsnprintf.)
+bool plain_format(const char* format) {
+    for (const char* c = format; *c != 0; ++c) {
+        if (*c != '%') continue;
+        ++c;
+        if (*c == '%' || *c == 's' || *c == 'u' || *c == 'd' || *c == 'c') continue;
+        if (c[0] == '.' && c[1] == '*' && c[2] == 's') {
+            c += 2;
+        } else if (c[0] == 'l' && c[1] == 'l' && (c[2] == 'u' || c[2] == 'd')) {
+            c += 2;
+        } else if (c[0] == '0' && c[1] == '2' && c[2] == 'X') {
+            c += 2;
+        } else if (c[0] == '0' && c[1] == '1' && c[2] == '6' && c[3] == 'l' && c[4] == 'l' && c[5] == 'X') {
+            c += 5;
+        } else {
+            return false;
+        }
+    }
+    return true;
+}
+
+// `value` in decimal, or in upper-case hexadecimal with at least `digits` digits.
+void put_unsigned(Arena* a, u64 value, bool hex, u32 digits) {
+    char text[24];  // plain-data-ok: filled from the end
+    u32 at = sizeof(text);
+    do {
+        u32 digit = hex ? static_cast<u32>(value & 15) : static_cast<u32>(value % 10);
+        text[--at] = static_cast<char>(digit < 10 ? '0' + digit : 'A' + digit - 10);
+        value = hex ? value >> 4 : value / 10;
+    } while (value != 0);
+    while (sizeof(text) - at < digits) text[--at] = '0';
+    put(a, Str{text + at, sizeof(text) - at});
+}
+
+void put_signed(Arena* a, i64 value) {
+    if (value < 0) {
+        put(a, str_lit("-"));
+        put_unsigned(a, u64{0} - static_cast<u64>(value), false, 0);
+    } else {
+        put_unsigned(a, static_cast<u64>(value), false, 0);
+    }
+}
+
 #if defined(__GNUC__) || defined(__clang__)
 __attribute__((format(printf, 2, 3)))
 #endif
 void putf(Arena* a, const char* format, ...) {
-    char buffer[512];  // plain-data-ok: vsnprintf fills it
     va_list args;
     va_start(args, format);
+    if (plain_format(format)) {
+        // Written here as vsnprintf would: the module's text is most of what is written.
+        const char* run = format;
+        const char* c = format;
+        for (; *c != 0; ++c) {
+            if (*c != '%') continue;
+            put(a, Str{run, static_cast<u64>(c - run)});
+            ++c;
+            switch (*c) {
+                case '%': put(a, str_lit("%")); break;
+                case 's': {
+                    const char* text = va_arg(args, const char*);
+                    if (text == nullptr) text = "(null)";
+                    put(a, Str{text, strlen(text)});
+                    break;
+                }
+                case 'u': put_unsigned(a, va_arg(args, unsigned), false, 0); break;
+                case 'd': put_signed(a, va_arg(args, int)); break;
+                case 'c': {
+                    char one = static_cast<char>(va_arg(args, int));
+                    put(a, Str{&one, 1});
+                    break;
+                }
+                case '.': {
+                    // "%.*s": at most that many characters, up to a zero.
+                    int most = va_arg(args, int);
+                    const char* text = va_arg(args, const char*);
+                    if (text == nullptr) text = "(null)";
+                    u64 len = most < 0 ? strlen(text) : strnlen(text, static_cast<u64>(most));
+                    put(a, Str{text, len});
+                    c += 2;
+                    break;
+                }
+                case 'l':
+                    if (c[2] == 'u') {
+                        put_unsigned(a, va_arg(args, unsigned long long), false, 0);
+                    } else {
+                        put_signed(a, va_arg(args, long long));
+                    }
+                    c += 2;
+                    break;
+                default:
+                    if (c[1] == '2') {
+                        put_unsigned(a, va_arg(args, unsigned), true, 2);
+                        c += 2;
+                    } else {
+                        put_unsigned(a, va_arg(args, unsigned long long), true, 16);
+                        c += 5;
+                    }
+                    break;
+            }
+            run = c + 1;
+        }
+        put(a, Str{run, static_cast<u64>(c - run)});
+        va_end(args);
+        return;
+    }
+    char buffer[512];  // plain-data-ok: vsnprintf fills it
+    va_list again;
+    va_copy(again, args);
     int n = std::vsnprintf(buffer, sizeof(buffer), format, args);
     va_end(args);
-    if (n < 0) return;
+    if (n < 0) {
+        va_end(again);
+        return;
+    }
     if (static_cast<u64>(n) < sizeof(buffer)) {
         put(a, Str{buffer, static_cast<u64>(n)});
+        va_end(again);
         return;
     }
     // Longer than the buffer (a long mangled name): written in place.
     char* at = static_cast<char*>(arena_push(a, static_cast<u64>(n) + 1, 1));
-    va_start(args, format);
-    std::vsnprintf(at, static_cast<u64>(n) + 1, format, args);
-    va_end(args);
+    std::vsnprintf(at, static_cast<u64>(n) + 1, format, again);
+    va_end(again);
     arena_reset_to(a, arena_pos(a) - 1);  // the terminating zero
 }
 
@@ -472,9 +578,12 @@ Val fail(Emit* e, const char* why) {
 }
 
 Str temp_name(Emit* e) {
-    char* text = static_cast<char*>(arena_push(e->scratch, 16, 1));
-    int n = std::snprintf(text, 16, "%%t%u", e->temps++);
-    return Str{text, static_cast<u64>(n)};
+    u64 at = arena_pos(e->scratch);
+    put(e->scratch, str_lit("%t"));
+    put_unsigned(e->scratch, e->temps++, false, 0);
+    u64 len = arena_pos(e->scratch) - at;
+    *static_cast<char*>(arena_push(e->scratch, 1, 1)) = 0;  // (ended as a C string too)
+    return Str{reinterpret_cast<const char*>(e->scratch->base) + at, len};
 }
 
 Str number_text(Emit* e, u64 value) {

@@ -285,8 +285,14 @@ u32 tag_key(Sema* s, u32 decl) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
     if (d.name == 0) return decl;
+    // (Declarations are not added to after parsing: what is found once stays so.)
+    u32* known = &s->tag_keys.data[decl];
+    if (*known != 0) return *known - 1;
     const u32* latest = p->names.find((u64{d.scope} << 32) | d.name);
-    if (latest == nullptr) return decl;
+    if (latest == nullptr) {
+        *known = decl + 1;
+        return decl;
+    }
     u32 key = decl;
     u32 steps = 0;
     bool seen = false;
@@ -297,7 +303,9 @@ u32 tag_key(Sema* s, u32 decl) {
             seen = true;
         }
     }
-    return seen ? key : decl;
+    if (!seen) key = decl;
+    *known = key + 1;
+    return key;
 }
 
 u32 tag_definition(Sema* s, u32 decl) {

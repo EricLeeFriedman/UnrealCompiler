@@ -388,6 +388,13 @@ struct Value {
 };
 UC_ASSERT_PLAIN_DATA(Value);
 
+// A block of Sema::const_cells among those whose contents hash alike (Sema::const_blocks).
+struct ConstBlock {
+    u32 at;    // its head
+    u32 next;  // the one before it with the same hash, + 1
+};
+UC_ASSERT_PLAIN_DATA(ConstBlock);
+
 // A call's result kept for the rest of the translation unit (Sema::const_calls).
 struct ConstCall {
     u32 fn;
@@ -447,6 +454,7 @@ struct Sema {
     Array<QualType> type_lists;   // function parameter types
     Array<DeclInfo> info;         // by declaration, then one for each (declaration, instance) asked about
     HashMap<u64, u32> info_index; // instance << 32 | declaration to its DeclInfo
+    Array<u32> tag_keys;          // by declaration: its tag_key + 1, once asked for
     Array<RecordLayout> layouts;
     Array<u32> field_decls;       // by layout, the fields in order (an anonymous member's Class too)
     Array<u64> field_offsets;     // in bits
@@ -573,6 +581,9 @@ struct Sema {
     Array<ClosureBind> closure_bind_list;
     Array<Value> const_cells;     // objects of classes and arrays that constants hold, past the call that
                                   //   made them: each a cell holding its length and type, then its slots
+    HashMap<u64, u32> const_blocks;  // a hash of a block's type and slots to the latest of
+    Array<ConstBlock> const_block_list;  //   const_block_list with that hash, + 1 (not a variable's own)
+    HashMap<u32, u32> const_variable_blocks;  // a variable to the head of its own block + 1
     HashMap<u64, u32> const_calls;   // a hash of a function and its instance's arguments to the latest
     Array<ConstCall> const_call_list;  //   of const_call_list with that hash, + 1: results of calls that
                                        //   are always the same (sema_const.cpp keeps_result)

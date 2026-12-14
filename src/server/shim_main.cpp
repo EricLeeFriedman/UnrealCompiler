@@ -29,7 +29,23 @@
 //   UCC_CLANG=X           in place of ucc.cfg's clang, the LLVM step
 //   UCC_CACHE_DIR=X       in place of ucc.cfg's cache_dir
 //   UCC_FRONTEND_LOG=X    in place of ucc.cfg's frontend_log
+//   UCC_UBA=1 or 0        behave as under Unreal Build Accelerator, or not, whatever the process
+//                         looks like (tests; see "Under UBA" below)
+//
+// Under UBA. Unreal Build Accelerator runs UBT's actions, on this machine or on remote agents
+// (Horde), with its detours in every process: it sees each file a compile reads and writes, sends
+// the reads from the machine that started the build and the writes back to it
+// (docs/distributed-builds.md). There the shim:
+//   - compiles directly, never through the compile server, whose compilers UBA cannot see and
+//     which a remote agent does not have;
+//   - writes the files nothing reads after the compile (the module our frontend gives LLVM, the
+//     predefines' response file, clang-cl's response file without our PCHs) to the temporary folder, which UBA keeps in memory and never
+//     sends back;
+//   - writes its frontend log line to a file of the compile's own, in a frontend-uba folder beside
+//     frontend_log, named after the object, as appending to one shared file from remote agents
+//     would send the whole log to and from every agent, and concurrent compiles would lose lines.
 #include "base/arena.h"
+#include "base/hash.h"
 #include "base/heap_guard.h"
 #include "server/args.h"
 #include "server/cc_compile.h"
@@ -68,6 +84,7 @@ struct Shim {
     OsStr clang_rsp;     // the response file without_our_pchs wrote, deleted at exit; empty if none
     bool verbose;
     bool require_server;
+    bool uba;  // under Unreal Build Accelerator (see above)
     u64 started_ns;
 };
 
@@ -166,6 +183,7 @@ static CcSettings frontend_settings(Shim* shim) {
 #endif
     }
     s.cache_dir = cache_dir(shim);
+    if (shim->uba) s.scratch_dir = os_temp_dir(arena);
     s.debug_info = shim->config.frontend_debug_info != 0;
     s.pch_types = shim->config.pch_debug_info != 0;
     s.keep_ir = env_flag(arena, "UCC_KEEP_IR");
@@ -175,7 +193,7 @@ static CcSettings frontend_settings(Shim* shim) {
 
 // One line in the frontend log: who compiled it, how long our try took, the source, and why
 // clang-cl compiled it when it did. The writes of concurrent compiles do not interleave.
-static void frontend_log(Shim* shim, const char* who, u64 ns, Str source, const char* why) {
+static void frontend_log(Shim* shim, const char* who, u64 ns, Str source, Str object, const char* why) {
     if (shim->frontend_log.empty()) return;
     char line[4096];
     u64 n = 0;
@@ -197,7 +215,26 @@ static void frontend_log(Shim* shim, const char* who, u64 ns, Str source, const 
     put("\t", 1);
     put(why, strlen(why));
     put("\n", 1);
-    os_append_file(shim->frontend_log, {reinterpret_cast<const u8*>(line), n});
+    Bytes text = {reinterpret_cast<const u8*>(line), n};
+    if (!shim->uba) {
+        os_append_file(shim->frontend_log, text);
+        return;
+    }
+    // <folder of frontend_log>\frontend-uba\<hash of the object's path>.log: a compile run again
+    // replaces its line.
+    Arena* arena = shim->arena;
+    OsStr log = shim->frontend_log;
+    u32 dir = log.len;
+    while (dir > 0 && log.ptr[dir - 1] != '\\' && log.ptr[dir - 1] != '/') --dir;
+    os_char* folder = push_array<os_char>(arena, dir + 1);
+    for (u32 i = 0; i + 1 < dir; ++i) folder[i] = log.ptr[i];
+    OsStr uba_dir = dir ? os_path_join(arena, {folder, dir - 1}, "frontend-uba") : os_from_cstr(arena, "frontend-uba");
+    os_make_dir(uba_dir);
+    char leaf[24] = {};
+    u64 key = hash_str(object.len ? object : source);
+    for (int shift = 60, k = 0; shift >= 0; shift -= 4, ++k) leaf[k] = "0123456789abcdef"[(key >> shift) & 15];
+    memcpy(leaf + 16, ".log", 5);
+    os_write_file(os_path_join(arena, uba_dir, leaf), text);
 }
 
 // The process started with kFrontendFlag: compiles in this process and exits with 0 or a reason.
@@ -222,16 +259,18 @@ static void try_frontend(Shim* shim, int argc, char** argv) {
     Slice<Str> expanded = {};
     Str unreadable = {};
     Str source = {};
+    Str object = {};
     const char* why = nullptr;
     if (!cc_expand(arena, cc_args_from_native(arena, native), &expanded, &unreadable)) {
         why = "a response file cannot be read";
     } else {
         CcCompile cc = cc_read(arena, expanded);
         source = cc.source;
+        object = cc.object;
         why = cc.not_ours;
     }
     if (why) {
-        frontend_log(shim, "clang-cl", 0, source, why);
+        frontend_log(shim, "clang-cl", 0, source, object, why);
         return;
     }
     u64 started = os_now_ns();
@@ -240,18 +279,18 @@ static void try_frontend(Shim* shim, int argc, char** argv) {
     RunResult r = os_run(arena, os_exe_path(arena), os_args_prepend(arena, native, kFrontendFlag), run);
     u64 took = os_now_ns() - started;
     if (r.spawned && !r.timed_out && r.exit_code == 0) {
-        frontend_log(shim, "ours", took, source, "");
+        frontend_log(shim, "ours", took, source, object, "");
         if (shim->verbose) errf("ucc: %s compiled by our frontend in %.1f ms\n", source.data, took / 1e6);
         os_exit(0);
     }
     why = !r.spawned ? "the frontend could not be started" : r.timed_out ? "the frontend ran out of time" : cc_exit_reason(r.exit_code);
-    frontend_log(shim, "clang-cl", took, source, why);
+    frontend_log(shim, "clang-cl", took, source, object, why);
     if (shim->verbose) errf("ucc: %s: %s (exit code %d); clang-cl compiles it\n", source.data, why, r.exit_code);
 }
 
 // The arguments clang-cl is given: as they came, unless a forced include has a .pch of our
 // frontend's beside it, which clang would try to read (cc_without_our_pchs). Then they are
-// rewritten into a response file in the cache folder, as `@file`.
+// rewritten into a response file in the cache folder (under UBA, the temporary folder), as `@file`.
 static Bytes without_our_pchs(Shim* shim, Bytes native) {
     Arena* arena = shim->arena;
     Slice<Str> expanded = {}, rewritten = {};
@@ -265,7 +304,7 @@ static Bytes without_our_pchs(Shim* shim, Bytes native) {
     for (u32 pid = os_pid(); count == 0 || pid; pid /= 10) digits[count++] = static_cast<char>('0' + pid % 10);
     while (count) name[n++] = digits[--count];
     memcpy(name + n, ".rsp", 5);
-    OsStr rsp = os_path_join(arena, cache_dir(shim), name);
+    OsStr rsp = os_path_join(arena, shim->uba ? os_temp_dir(arena) : cache_dir(shim), name);
     Str text = cc_join(arena, rewritten);
     if (!os_write_file(rsp, {reinterpret_cast<const u8*>(text.data), text.len})) return native;
     shim->clang_rsp = rsp;
@@ -314,6 +353,7 @@ static int shim_main(int argc, char** argv) {
     shim.started_ns = os_now_ns();
     shim.verbose = env_flag(&arena, "UCC_VERBOSE");
     shim.require_server = env_flag(&arena, "UCC_REQUIRE_SERVER");
+    shim.uba = env_flag(&arena, "UCC_UBA") || (!env_off(&arena, "UCC_UBA") && os_uba_detours_loaded());
 
     OsStr dir = os_exe_dir(&arena);
     OsStr config_path = os_path_join(&arena, dir, "ucc.cfg");
@@ -354,6 +394,10 @@ static int shim_main(int argc, char** argv) {
     if (env_flag(&arena, "UCC_DISABLE")) {
         shim.require_server = false;
         compile_directly(&shim, "UCC_DISABLE is set");
+    }
+    if (shim.uba) {
+        shim.require_server = false;
+        compile_directly(&shim, "Unreal Build Accelerator runs this compile");
     }
 
     RequestFields fields = {};

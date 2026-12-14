@@ -93,7 +93,7 @@ static bool predefines(Arena* arena, const CcSettings& settings, Str cwd, Slice<
     suffix[n++] = '.';
     append_decimal(suffix, &n, os_pid());
     memcpy(suffix + n, ".rsp", 5);
-    OsStr rsp = cache_file(arena, settings.cache_dir, key, suffix);
+    OsStr rsp = cache_file(arena, settings.scratch_dir.empty() ? settings.cache_dir : settings.scratch_dir, key, suffix);
     memcpy(suffix + n, ".tmp", 5);
     OsStr tmp = cache_file(arena, settings.cache_dir, key, suffix);
 
@@ -288,7 +288,18 @@ i32 cc_compile(Arena* arena, const CcSettings& settings, Slice<Str> raw) {
     }
     u64 emitted = os_now_ns();
 
-    Str ll = concat(arena, cc.object, str_lit(".ucc.ll"));
+    // Beside the object, or in the scratch folder under a name of this process's own.
+    Str ll = {};
+    if (settings.keep_ir || settings.scratch_dir.empty()) {
+        ll = concat(arena, cc.object, str_lit(".ucc.ll"));
+    } else {
+        char leaf[32] = {};
+        memcpy(leaf, "ucc-", 4);
+        u32 n = 4;
+        append_decimal(leaf, &n, os_pid());
+        memcpy(leaf + n, ".ll", 4);
+        ll = utf8_of(arena, os_path_join(arena, settings.scratch_dir, leaf));
+    }
     OsStr ll_path = os_of(arena, ll);
     if (!os_write_file(ll_path, bytes_of(module))) return kCcWriteFailed;
     Array<Str> backend = {};

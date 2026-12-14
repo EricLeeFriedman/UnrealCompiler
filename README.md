@@ -84,7 +84,7 @@ forth with your usual compiler afterwards only relinks.
 | `tools/engine/` | The engine pin (`engine.lock.json`), `fetch-engine.ps1`, and the UBT patch for `Compiler=Ucc` (`install_ucc.py`, [docs/ubt-compiler-ucc.md](docs/ubt-compiler-ucc.md)) |
 | `tools/package/` | Makes the release package, `UnrealCompiler-Win64.zip` ([docs/packaging.md](docs/packaging.md)) |
 | `projects/BlankCpp/` | Minimal C++ project used as the small benchmark |
-| `docs/` | Install, design, setup and benchmark guides |
+| `docs/` | Install, design, setup and benchmark guides; distributed builds with Horde in [docs/distributed-builds.md](docs/distributed-builds.md) |
 | `engine/` | Engine checkout, fetched locally (gitignored, never committed) |
 | `ucc-toolchain/` | The drop-in toolchain folder, with our driver as `clang-cl.exe`, built locally (gitignored) |
 | `bench-results/` | Benchmark output (gitignored) |

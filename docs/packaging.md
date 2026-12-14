@@ -135,6 +135,7 @@ package's format does not change.
 | `UCC_FRONTEND=0` | the same toolchain, every compile by LLVM's clang-cl (for comparisons) |
 | `UCC_BUILD_DISABLE=1` | UBT's own executor for that build, not `ucc-build` |
 | `UCC_BUILD_ARGS=...` | more `ucc-build` options, e.g. `--jobs 20` |
+| `UCC_BUILD_LOCAL=1` | `ucc-build` even when UBA would distribute the build through Horde ([distributed-builds.md](distributed-builds.md)) |
 | `install-ucc.ps1 -Uninstall` | the engine as it was |
 
 Changing `Compiler` changes every compile's command line, so UBT rebuilds everything once.
@@ -179,4 +180,5 @@ schedules its actions ([build-scheduler.md](build-scheduler.md#inside-ubt)).
 - Our frontend runs one file per process; `ucc-build` does not yet hand it whole groups of
   files ([build-scheduler.md](build-scheduler.md#limits)).
 - UBT's own executor (UBA) detours the processes it starts; our frontend starts a second process
-  and LLVM. Builds through `ucc-build`, or with `-NoUBA`, are the tested way so far.
+  and LLVM. Builds through `ucc-build`, or with `-NoUBA`, are the tested way so far. Distributed
+  builds through Horde: [distributed-builds.md](distributed-builds.md).

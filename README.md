@@ -16,23 +16,17 @@ runs a UBT build's whole action list with whatever compiler the build uses
 
 ```mermaid
 flowchart TD
-    UBT["Unreal Build Tool<br/>Compiler=Ucc: plans the build's actions"]
-    UBT -->|"installed and package found"| UBE["UccBuildExecutor<br/>(our UBT executor class)"]
-    UBT -->|"otherwise, or UCC_BUILD_DISABLE=1"| UBA["UBT's own executor<br/>(UBA by default)"]
-    UBE -->|"hands over every action"| UB["ucc-build.exe<br/>(build scheduler)"]
-    UB --> Compile
-    UBA --> Compile
-    Compile["Compile actions:<br/>ucc.exe (our compiler driver)"]
-    Compile -->|"C++ file to an object"| FE["ucc.exe --ucc-frontend<br/>our frontend: preprocess, parse,<br/>semantic analysis, LLVM IR"]
-    FE -->|"IR module"| LLVM["bundled clang-cl -x ir -O2<br/>(LLVM backend)"]
-    Compile -->|"C file, PCH creation,<br/>or anything our frontend rejects"| CL["bundled clang-cl"]
-    FE -. "error or incomplete module" .-> CL
-    LLVM --> OBJ[".obj files"]
+    UBT["Unreal Build Tool<br/>(Compiler=Ucc)"]
+    UBT --> UBE["UccBuildExecutor<br/>(our UBT executor class)"]
+    UBE --> SCHED["ucc-build.exe<br/>(build scheduler)"]
+    SCHED --> UCC["ucc.exe<br/>(compiler driver)"]
+    UCC -->|"C++ files"| FE["Our frontend<br/>(C++ → LLVM IR)"]
+    FE --> BE["LLVM backend<br/>(bundled clang-cl -x ir -O2)"]
+    UCC -->|"C files, PCH creation,<br/>fallback"| CL["Bundled clang-cl"]
+    BE --> OBJ[".obj files"]
     CL --> OBJ
-    OBJ --> Link["Link actions: lld-link.exe"]
-    UB --> Link
-    UBA --> Link
-    Link --> OUT["DLLs and EXEs"]
+    OBJ --> LINK["lld-link"]
+    LINK --> OUT["DLLs and EXEs"]
 ```
 
 - **Unreal Build Tool (UBT)** decides what has to run. `Compiler=Ucc` (a small patch to five UBT
@@ -41,8 +35,7 @@ flowchart TD
 - **Executors** are UBT's own concept: the class that runs a build's actions.
   `UccBuildExecutor` is the one we add. It does nothing but hand every action to
   **`ucc-build.exe`**, our build scheduler, which sees the whole build at once and runs the
-  actions with the most work waiting on them first. Without it, UBT's own executor runs the same
-  actions, and the compiler is still ours. `ucc-build` can also send compiles to `ucc-server`,
+  actions with the most work waiting on them first. `ucc-build` can also send compiles to `ucc-server`,
   a compile server that stays up between builds.
 - **`ucc.exe`** is the compiler UBT runs. For a C++ file it starts itself again with
   `--ucc-frontend`, which runs our frontend and hands the LLVM IR to the bundled clang-cl for

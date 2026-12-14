@@ -1,0 +1,33 @@
+// Objects a constexpr constructor makes that hold more than a thousand slots are constants, as
+// clang has them, not zero until the program starts: a TArray<FGuid, TInlineAllocator<64>>
+// ("static TArray<FGuid, TInlineAllocator<64>> GDevVersions;", which other files' initializers
+// add to: "early" below), and a table of a hundred objects each naming a string
+// ("FPixelFormatInfo GPixelFormats[PF_MAX] = { FPixelFormatInfo(PF_Unknown, TEXT("unknown"), ...),
+// ... }").
+struct Guid { unsigned a, b, c, d; };
+struct Bytes { alignas(4) unsigned char pad[16]; };
+struct Inline {
+  Bytes data[64];
+  int num;
+  int max;
+  constexpr Inline() : data(), num(0), max(64) {}
+};
+extern Inline versions;
+int add_early() { versions.num = 3; return 1; }
+int early = add_early();
+Inline versions;
+struct Format {
+  const char* name;
+  int x, y, z, bytes, components;
+  unsigned flags = 0;
+  constexpr Format(const char* n, int b) : name(n), x(1), y(1), z(1), bytes(b), components(4) {}
+};
+#define F(n) Format("f" #n, n)
+#define F10(t) F(t##0), F(t##1), F(t##2), F(t##3), F(t##4), F(t##5), F(t##6), F(t##7), F(t##8), F(t##9)
+extern Format formats[100];
+int set_early() { formats[42].flags = 7; return 1; }
+int early_f = set_early();
+Format formats[100] = { F10(), F10(1), F10(2), F10(3), F10(4), F10(5), F10(6), F10(7), F10(8), F10(9) };
+int run() {
+  return early * 1000000 + versions.num * 100000 + versions.max * 1000 + formats[42].flags * 100 + formats[99].bytes + formats[99].name[2] - '9';
+}

@@ -422,6 +422,53 @@ TEST(ir_makes_an_inline_thread_local_variable_once_per_thread) {
     fixture_end(&f);
 }
 
+TEST(ir_asks_for_a_threads_objects_where_clang_cl_does) {
+    // A thread that was running before a DLL was loaded has not made the DLL's thread_local
+    // objects; MSVC's runtime makes them when such a variable is first used, through the
+    // __tls_guard check clang-cl puts before each use. It does so where the variable's value may
+    // be made by code: one only declared here ("extern thread_local int X;", or a static member
+    // declared in its class, "static thread_local T* OverriddenProperties;"), and an object
+    // defined here whose constructor is trivial or not constant. Not one with a constant
+    // initializer, nor a number defined here with none (zero).
+    Fixture f = {};
+    fixture_begin(&f);
+    CHECK(analyse(&f, "thread_local int ci = 5;\n"
+                      "extern thread_local int ext;\n"
+                      "thread_local int noinit;\n"
+                      "struct P { static thread_local int* sp; static thread_local int* sp2; };\n"
+                      "thread_local int* P::sp2 = nullptr;\n"
+                      "struct Z { int a; };\n"
+                      "thread_local Z zz;\n"
+                      "struct C { constexpr C() : a(1) {} int a; };\n"
+                      "thread_local C cc;\n"
+                      "int a() { return ci; }\n"
+                      "int b() { return ext; }\n"
+                      "int c() { return noinit; }\n"
+                      "int d() { return *P::sp; }\n"
+                      "int e() { return *P::sp2; }\n"
+                      "int g() { return zz.a; }\n"
+                      "int h() { return cc.a; }\n"));
+    arena_reset(&f.out_arena);
+    IrStats stats = {};
+    IrOptions options = {};
+    options.no_debug_info = true;
+    const char* text = push_str(&f.arena, ir_emit_module(&f.sema, &f.out_arena, &f.arena, &stats, options)).data;
+    const char* names[] = {"a", "b", "c", "d", "e", "g", "h"};
+    const bool asks[] = {false, true, false, true, false, true, false};
+    for (u32 i = 0; i < 7; ++i) {
+        char head[64];
+        std::snprintf(head, sizeof(head), "@\"?%s@@YAHXZ\"()", names[i]);
+        const char* at = std::strstr(text, head);
+        CHECK(at != nullptr);
+        if (at == nullptr) continue;
+        const char* end = std::strstr(at, "\n}\n");
+        const char* call = std::strstr(at, "call void @__dyn_tls_on_demand_init()");
+        bool asked = call != nullptr && end != nullptr && call < end;
+        if (asked != asks[i]) fail(__FILE__, __LINE__, names[i]);
+    }
+    fixture_end(&f);
+}
+
 TEST(ir_share_index_pads_inline_functions_and_lists_them) {
     // With IrOptions::share_index (tools/bench/share_inline.py): each inline function defined in
     // its COMDAT gets a linkage field as wide as "available_externally", and a line of the index

@@ -1,0 +1,30 @@
+// Globals of a number or a pointer whose initializers clang folds are constants, as clang has
+// them, not zero until an initializer runs when the program starts (where an earlier
+// initializer that reads them would see zero, "early" below): an integer from a floating
+// number ("static int32 GNetPingICMPInterval = 5.0;"), infinity and NaN from
+// std::numeric_limits (__builtin_huge_val, __builtin_nan("")), a double given in parentheses
+// ("const double X(T + 0.1);"), and a pointer made from a number (INVALID_HANDLE_VALUE).
+typedef void* HANDLE;
+extern int interval;
+extern unsigned short port;
+extern bool on;
+extern double inf;
+extern float inf_f;
+extern double nan_d;
+extern HANDLE invalid;
+struct Tol { static const double T; static const double P; };
+int read_early() {
+  return interval * 10000000 + port * 100000 + on * 10000 + (inf > 1e308) * 1000 + (inf_f > 1e38f) * 100 +
+         (nan_d != nan_d) * 10 + (invalid == (HANDLE)(long long)-1) + (Tol::P > 0.55 ? 1 : 0) * 100000000;
+}
+int early = read_early();
+int interval = 5.0;
+unsigned short port = 7.9;
+bool on = 0.5;
+double inf = __builtin_huge_val();
+float inf_f = __builtin_huge_valf();
+double nan_d = __builtin_nan("");
+HANDLE invalid = ((HANDLE)(long long)-1);
+const double Tol::T = 0.5;
+const double Tol::P(T + 0.1);
+int run() { return early; }

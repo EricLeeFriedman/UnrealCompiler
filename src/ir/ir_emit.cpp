@@ -4453,6 +4453,40 @@ bool thread_made_by_code(Emit* e, u32 var) {
     for (u32 x = latest != nullptr ? *latest : 0, steps = 0; x != 0 && steps < 64; x = p->decls.data[x].prev_named, ++steps) {
         if (p->decls.data[x].kind == DeclKind::Var && p->decls.data[x].init != 0) def = x;
     }
+    // (Defined here: a declaration that is not "extern", or for a static member, its definition
+    // outside its class, "thread_local T* C::P = nullptr;", which is not among the class's names.)
+    bool defined = false;
+    const Decl& d = p->decls.data[var];
+    const Scope& home = p->scopes.data[d.scope];
+    if (d.scope != 0 && home.kind == ScopeKind::Class) {
+        outside_definitions(s);
+        const u32* head = s->outside_defs.find((u64{d.scope} << 32) | d.name);
+        for (u32 at = head != nullptr ? *head : 0; at != 0; at = s->outside_list.data[at - 1].inst) {
+            u32 x = s->outside_list.data[at - 1].decl;
+            if (p->decls.data[x].kind != DeclKind::Var || (p->decls.data[x].flags & kDeclTemplated)) continue;
+            defined = true;
+            if (p->decls.data[x].init != 0) def = x;
+        }
+        defined = defined || d.init != 0 || has_specifier(s, var, Kw::inline_) || has_specifier(s, var, Kw::constexpr_);
+    } else {
+        for (u32 x = latest != nullptr ? *latest : 0, steps = 0; x != 0 && steps < 64 && !defined; x = p->decls.data[x].prev_named, ++steps) {
+            defined = p->decls.data[x].kind == DeclKind::Var && !variable_is_extern(s, x);
+        }
+        defined = defined || !variable_is_extern(s, var);
+    }
+    if (p->decls.data[def].init == 0) {
+        // With no initializer seen: where it is only declared here, "extern thread_local int X;"
+        // or "static thread_local T* P;" in its class, clang-cl asks for this module's thread
+        // objects anyway (its definition may be made by code); where it is defined here, a
+        // number is zero, and so is an object whose constructor is trivial, but that one is
+        // asked for too, as clang-cl has it.
+        if (!defined) return true;
+        QualType object = canonical(s, type) & ~kQualMask;
+        while (canonical_type(s, object).kind == TypeKind::Array) object = canonical(s, canonical_type(s, object).a) & ~kQualMask;
+        if (canonical_type(s, object).kind != TypeKind::Record) return false;
+        const RecordLayout* layout = plain_layout(s, object);
+        if (layout == nullptr || special_trivial(s, layout, kSpecialDefault, 0)) return true;
+    }
     if (p->decls.data[def].init == 0 && zero_object(s, type, 0)) return false;
     u64 size = 0;
     u32 align = 0;
@@ -4461,7 +4495,11 @@ bool thread_made_by_code(Emit* e, u32 var) {
     const char* was = e->why;
     Temp temp = temp_begin(e->scratch);
     Str text = {};
+    // (Its initializer typed as the variable's, not as the function's that names it.)
+    Typer around = e->typer;
+    body_begin_variable(s, &e->typer, def);
     bool constant = constant_value_text(e, false, canonical(s, type) & ~kQualMask, def, 0, size, false, &text);
+    e->typer = around;
     temp_end(temp);
     e->why = was;
     return !constant;
@@ -20588,7 +20626,49 @@ static bool image_scalar(Emit* e, ConstImage* image, QualType type, u32 node, u6
         // (Nor is one converted by a "+" before it, "+[](const void* p) { ... }".)
         if (holds_lambda(p, node, 0)) return false;
     }
-    if (!eval_node(s, node, e->typer.env, &value, &why) || value.object != 0) return false;
+    if (sc.kind == kPointer) {
+        // A pointer made from a number, INVALID_HANDLE_VALUE ("(HANDLE)(LONG_PTR)-1"): that
+        // number, as clang folds it (the evaluator holds no such pointer: it is no constant
+        // expression).
+        u32 cast = node;
+        while (cast != 0 && p->nodes.data[cast].kind == NodeKind::Paren) cast = p->nodes.data[cast].first;
+        const Node cn = p->nodes.data[cast];
+        bool by_cast = cast != 0 && cn.last != 0 && (cn.kind == NodeKind::CStyleCast || (cn.kind == NodeKind::NamedCast && kw_at(s, cn.tok) == Kw::reinterpret_cast_));
+        Expr from = by_cast ? body_expr(&e->typer, cn.last) : Expr{};
+        const Type fc = from.type != 0 && !is_unresolved(s, from.type) ? canonical_type(s, from.type) : Type{};
+        if ((fc.kind == TypeKind::Builtin && builtin_is_integer(fc.builtin)) || fc.kind == TypeKind::Enum) {
+            if (!eval_node(s, cn.last, e->typer.env, &value, &why) || value.object != 0) return false;
+            Scalar wide = {};
+            wide.kind = kInt;
+            wide.bits = 64;
+            u64 address = constant_bits(value, wide);
+            for (u32 i = 0; i < bytes; ++i) image->bytes[offset + i] = static_cast<u8>(address >> (8 * i));
+            return true;
+        }
+    }
+    if (!eval_node(s, node, e->typer.env, &value, &why)) {
+        // A number of floating type for an integer, "static int32 GNetPingICMPInterval = 5.0;":
+        // its whole part, where it fits (the evaluator keeps floating values to itself).
+        double d = 0;
+        if ((sc.kind != kInt && sc.kind != kBool) || !eval_floating_node(s, node, e->typer.env, &d)) return false;
+        u64 whole = 0;
+        if (sc.kind == kBool) {
+            whole = d != 0 ? 1 : 0;
+        } else {
+            double limit = sc.bits == 64 ? 18446744073709551616.0 : static_cast<double>(1ull << sc.bits);
+            // (Above the lowest less one, below the highest plus one: what truncates into range.
+            // Not NaN.)
+            double low = sc.is_signed ? -limit / 2 - 1.0 : -1.0;
+            double high = sc.is_signed ? limit / 2 : limit;
+            if (!(d > low && d < high)) return false;
+            // (Converted toward zero, as the conversion does.)
+            whole = sc.is_signed ? static_cast<u64>(static_cast<i64>(d)) : static_cast<u64>(d);
+        }
+        u64 mask = sc.bits >= 64 || sc.kind == kBool ? ~0ull : (1ull << sc.bits) - 1;
+        for (u32 i = 0; i < bytes; ++i) image->bytes[offset + i] = static_cast<u8>((whole & mask) >> (8 * i));
+        return true;
+    }
+    if (value.object != 0) return false;
     if (sc.kind == kPointer && value.bits != 0) return false;
     u64 bits = constant_bits(value, sc);
     for (u32 i = 0; i < bytes; ++i) image->bytes[offset + i] = static_cast<u8>(bits >> (8 * i));
@@ -20672,9 +20752,10 @@ static bool image_evaluated(Emit* e, ConstImage* image, QualType type, u32 node,
     Why why = Why::None;
     if (!sema_size_align(s, type, &size, &align, &why) || size == 0 || offset + size > image->size) return false;
     u8* bytes = push_array_zero<u8>(e->scratch, size);
-    ConstString strings[16] = {};
+    u32 cap = static_cast<u32>(size / 8 < (1u << 16) ? size / 8 + 1 : (1u << 16));
+    ConstString* strings = push_array_zero<ConstString>(e->scratch, cap);
     u32 count = 0;
-    if (!constant_node_image(s, node, e->typer.env, type, bytes, size, e->scratch, strings, 16, &count)) return false;
+    if (!constant_node_image(s, node, e->typer.env, type, bytes, size, e->scratch, strings, cap, &count)) return false;
     std::memcpy(image->bytes + offset, bytes, size);
     return image_sunk(e, image, strings, count, offset);
 }
@@ -20973,6 +21054,11 @@ static bool image_value(Emit* e, ConstImage* image, QualType type, u32 node, u64
         return true;
     }
     u32 item = node;
+    // ("(x)" for a number, "const double X(T + 0.1);": x.)
+    if (p->nodes.data[item].kind == NodeKind::ParenInit) {
+        if (p->nodes.data[item].first == 0 || p->nodes.data[item].first != p->nodes.data[item].last) return false;
+        item = p->nodes.data[item].first;
+    }
     // ("{x}" for a number: x.)
     if (p->nodes.data[item].kind == NodeKind::InitList) {
         if (p->nodes.data[item].first == 0) return image_zero(e, image, type, offset);
@@ -21059,9 +21145,11 @@ bool constant_value_text(Emit* e, bool is_constant, QualType type, u32 var, u32 
         // initializer run when the program starts, of another variable, may read it first.)
         // (With pointers into string literals, "static inline const FAnsiStringView Null =
         // ANSITEXTVIEW("null")": each a private constant of the characters, as clang has it.)
-        ConstString strings[16] = {};
+        // (As many as the object has places for pointers: GNatives' 255 functions' addresses.)
+        u32 string_cap = static_cast<u32>(size / 8 < (1u << 16) ? size / 8 + 1 : (1u << 16));
+        ConstString* strings = push_array_zero<ConstString>(e->scratch, string_cap);
         u32 string_count = 0;
-        if (!constant_variable_image(s, var, inst, type, image.bytes, size, e->scratch, strings, 16, &string_count)) return false;
+        if (!constant_variable_image(s, var, inst, type, image.bytes, size, e->scratch, strings, string_cap, &string_count)) return false;
         if (!image_sunk(e, &image, strings, string_count, 0)) return false;
     }
     Arena* out = e->scratch;

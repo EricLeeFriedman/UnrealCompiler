@@ -4902,6 +4902,14 @@ bool made_at_start(Emit* e, u32 pattern, u32 var_inst, QualType type) { return m
 // to ("int (*p)(int) = f;").
 Val member_function_value(Emit* e, u32 decl, u32 inst, QualType type);
 
+// Whether member function `fn` (in `inst`) is const-qualified, "operator const T*() const".
+static bool function_is_const(Sema* s, u32 fn, u32 inst) {
+    QualType type = decl_type(s, fn, inst);
+    if (type == 0 || is_unresolved(s, type)) return false;
+    const Type ft = canonical_type(s, type);
+    return ft.kind == TypeKind::Function && (ft.flags & kTypeConst) != 0;
+}
+
 Val rvalue_for(Emit* e, u32 node, QualType target) {
     Sema* s = e->s;
     const Parser* p = s->p;
@@ -4940,7 +4948,19 @@ Val rvalue_for(Emit* e, u32 node, QualType target) {
         QualType plainer = target_c.kind == TypeKind::Pointer && qt_quals(canonical(s, target_c.a)) != 0 ? type_pointer(s, canonical(s, target_c.a) & ~kQualMask) : 0;
         for (u32 depth = 0; depth < 8 && holder != 0; ++depth) {
             converter = class_conversion_to(s, holder, target, &converter_inst, false);
-            if (converter == 0 && plainer != 0) converter = class_conversion_to(s, holder, plainer, &converter_inst, false);
+            if (plainer != 0 && (converter == 0 || !(qt_quals(typed.type) & kQualConst))) {
+                // (For an object that is not const, one that is not const before a const one, which
+                // the implicit object's binding decides before what follows the conversion
+                // ([over.match.best]): "operator FEntityAllocation*()" before "operator const
+                // FEntityAllocation*() const" for a "const FEntityAllocation*".)
+                u32 less_inst = 0;
+                u32 less = class_conversion_to(s, holder, plainer, &less_inst, false);
+                bool less_better = less != 0 && (converter == 0 || (!function_is_const(s, less, less_inst) && function_is_const(s, converter, converter_inst)));
+                if (less_better) {
+                    converter = less;
+                    converter_inst = less_inst;
+                }
+            }
             if (converter != 0) break;
             const RecordLayout* hl = plain_layout(s, holder);
             QualType next = 0;

@@ -1,0 +1,17 @@
+struct Alloc { int v; };
+struct Proxy {
+  Alloc* a;
+  operator const Alloc*() const { return a ? reinterpret_cast<const Alloc*>(reinterpret_cast<const char*>(a) + 0) : nullptr; }
+  operator Alloc*() { a->v += 10; return a; }
+};
+int take(const Alloc* p) { return p->v; }
+struct Task {
+  int run(Proxy item) const { return take(item) + take(item); }
+  int run_const(const Proxy& item) const { return take(item) * 100; }
+};
+int run() {
+  Alloc al = {1};
+  Proxy p = {&al};
+  Task t;
+  return t.run(p) + t.run_const(p);
+}

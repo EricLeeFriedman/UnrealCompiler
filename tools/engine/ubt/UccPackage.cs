@@ -95,6 +95,44 @@ namespace UnrealBuildTool
 		/// <summary>The compiler UBT runs for Compiler=Ucc: bin/ucc.exe in the toolchain folder.</summary>
 		public static FileReference CompilerFile(DirectoryReference toolChain) => FileReference.Combine(toolChain, "bin", CompilerFileName);
 
+		/// <summary>
+		/// Whether `target` builds with Compiler=Ucc, decided the way WindowsTargetRules.Compiler is
+		/// set: the command line, else BuildConfiguration.xml, else the project's Engine ini. The
+		/// target descriptor needs this before the target's rules exist, to find the target's
+		/// intermediate folder (Ucc builds have their own, such as UnrealEditorUcc) and its makefile in it.
+		/// </summary>
+		public static bool UsesUcc(TargetDescriptor target)
+		{
+			if (target.Platform != UnrealTargetPlatform.Win64)
+			{
+				return false;
+			}
+			string? named = target.AdditionalArguments.GetStringOrDefault("-Compiler=", null);
+			if (named != null)
+			{
+				return IsUcc(named);
+			}
+			if (target.AdditionalArguments.HasOption("-2022") || target.AdditionalArguments.HasOption("-2026"))
+			{
+				return false;
+			}
+			try
+			{
+				if (XmlConfig.TryGetValue(typeof(WindowsTargetRules), nameof(WindowsTargetRules.Compiler), out object? fromXml))
+				{
+					return IsUcc(fromXml.ToString() ?? "");
+				}
+			}
+			catch (NullReferenceException)
+			{
+				// BuildConfiguration.xml not read yet: the ini decides.
+			}
+			ConfigHierarchy ini = ConfigCache.ReadHierarchy(ConfigHierarchyType.Engine, target.ProjectFile?.Directory, UnrealTargetPlatform.Win64);
+			return ini.TryGetValue("/Script/WindowsTargetPlatform.WindowsTargetSettings", "Compiler", out string? fromIni) && IsUcc(fromIni);
+		}
+
+		static bool IsUcc(string compiler) => compiler.Trim().Equals(nameof(WindowsCompiler.Ucc), StringComparison.OrdinalIgnoreCase);
+
 		/// <summary>The files a package must have; paths below the package folder.</summary>
 		public static readonly string[] RequiredFiles =
 		{

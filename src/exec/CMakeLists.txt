@@ -24,6 +24,7 @@ target_link_libraries(uc_exec_core PUBLIC uc_server_core uc_base uc_build_flags)
 
 add_executable(ucc-build main.cpp)
 target_link_libraries(ucc-build PRIVATE uc_exec_core uc_heap_guard)
+uc_version_resource(ucc-build ucc-build "ucc-build.exe")
 
 # ---------------------------------------------------------------- tests
 

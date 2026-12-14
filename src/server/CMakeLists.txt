@@ -32,12 +32,21 @@ if(MSVC)
   target_link_options(ucc-shim PRIVATE /STACK:33554432)
 endif()
 
-if(WIN32)
-  enable_language(RC)
-  string(REPLACE "." "," UCC_CLANG_VERSION_COMMAS "${UCC_CLANG_VERSION}")
-  configure_file(shim_version.rc.in ${CMAKE_CURRENT_BINARY_DIR}/shim_version.rc @ONLY)
-  target_sources(ucc-shim PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/shim_version.rc)
-endif()
+# The name and version Windows shows for a program of ours (version.rc.in). `name` is the file
+# the package installs it as.
+function(uc_version_resource target name description)
+  if(WIN32)
+    enable_language(RC)
+    string(REPLACE "." "," UCC_CLANG_VERSION_COMMAS "${UCC_CLANG_VERSION}")
+    set(UC_RC_NAME "${name}")
+    set(UC_RC_DESCRIPTION "${description}")
+    configure_file(${PROJECT_SOURCE_DIR}/src/server/version.rc.in ${CMAKE_CURRENT_BINARY_DIR}/${target}_version.rc @ONLY)
+    target_sources(${target} PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/${target}_version.rc)
+  endif()
+endfunction()
+
+uc_version_resource(ucc-shim ucc "ucc.exe")
+uc_version_resource(ucc-server ucc-server "ucc-server.exe")
 
 # ---------------------------------------------------------------- tests
 

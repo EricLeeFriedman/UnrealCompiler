@@ -15425,6 +15425,21 @@ Str declared_condition(Emit* e, u32 node) {
         fail(e, "a condition that declares more than a variable");
         return Str{};
     }
+    {
+        // "if (constexpr bool bUseLocalization = true)" (UE's ObjectTools): a constexpr variable no
+        // expression names is not made (declare_local), so the condition is its value.
+        const Decl& d = p->decls.data[variable];
+        Value known = {};
+        Why why = Why::None;
+        QualType type = declared_type(e, variable);
+        Scalar sc = type != 0 ? scalar_of(s, type) : Scalar{};
+        if (has_specifier(s, variable, Kw::constexpr_) && d.init != 0 && (sc.kind == kInt || sc.kind == kBool) && eval_node(s, d.init, e->typer.env, &known, &why) &&
+            known.object == 0) {
+            declaration_statement(e, n);
+            if (e->why != nullptr) return Str{};
+            return known.bits != 0 ? str_lit("true") : str_lit("false");
+        }
+    }
     declaration_statement(e, n);
     if (e->why != nullptr) return Str{};
     Val v = local_value(e, variable, declared_type(e, variable));
@@ -15613,7 +15628,7 @@ void range_for_statement(Emit* e, u32 node) {
         // (One that returns a reference, "It& begin()", gives an object the slot's is copied from.)
         // (Moved from where it returns one by "&&", "FEntityIterator&& begin()".)
         auto copied = [&](Val made, Str slot, QualType type, u32 fn, u32 fn_inst) {
-            if (pointers || !made.is_lvalue || str_eq(made.text, slot) || e->why != nullptr) return;
+            if (!made.is_lvalue || str_eq(made.text, slot) || e->why != nullptr) return;
             QualType returns = decl_type(s, fn, fn_inst);
             bool moved = returns != 0 && !is_unresolved(s, returns) && canonical_type(s, returns).kind == TypeKind::Function &&
                          canonical_type(s, canonical_type(s, returns).a).kind == TypeKind::RValueRef;
@@ -15636,19 +15651,27 @@ void range_for_statement(Emit* e, u32 node) {
                 fail(e, "a range-based for's begin or end that returns a reference to an object not copied");
             }
         };
-        Val first = call_given(e, node, rf.begin_fn, rf.begin_inst, rf.iterator, &over, given(rf.begin_fn, rf.begin_inst), pointers ? Str{} : it.text);
+        // (Each a value of its own: an iterator of a class may be ended by a pointer,
+        // "TEnumerateRange::end()" of UE's EnumerateRange, whose value is stored in its slot.)
+        bool it_scalar = it.scalar.kind != kNone;
+        bool end_scalar = end.scalar.kind != kNone;
+        Val first = call_given(e, node, rf.begin_fn, rf.begin_inst, rf.iterator, &over, given(rf.begin_fn, rf.begin_inst), it_scalar ? Str{} : it.text);
         if (e->why != nullptr) return;
-        if (pointers) store(e, first.is_lvalue ? load(e, first) : first, it.text);
-        copied(first, it.text, rf.iterator, rf.begin_fn, rf.begin_inst);
-        if (e->why != nullptr) return;
-        Val last = call_given(e, node, rf.end_fn, rf.end_inst, rf.sentinel, &over, given(rf.end_fn, rf.end_inst), pointers ? Str{} : end.text);
-        if (e->why != nullptr) return;
-        if (pointers) store(e, last.is_lvalue ? load(e, last) : last, end.text);
-        copied(last, end.text, rf.sentinel, rf.end_fn, rf.end_inst);
-        if (!pointers) {
-            push_clean(e, it.text, rf.iterator);
-            push_clean(e, end.text, rf.sentinel);
+        if (it_scalar) {
+            store(e, first.is_lvalue ? load(e, first) : first, it.text);
+        } else {
+            copied(first, it.text, rf.iterator, rf.begin_fn, rf.begin_inst);
         }
+        if (e->why != nullptr) return;
+        Val last = call_given(e, node, rf.end_fn, rf.end_inst, rf.sentinel, &over, given(rf.end_fn, rf.end_inst), end_scalar ? Str{} : end.text);
+        if (e->why != nullptr) return;
+        if (end_scalar) {
+            store(e, last.is_lvalue ? load(e, last) : last, end.text);
+        } else {
+            copied(last, end.text, rf.sentinel, rf.end_fn, rf.end_inst);
+        }
+        if (!it_scalar) push_clean(e, it.text, rf.iterator);
+        if (!end_scalar) push_clean(e, end.text, rf.sentinel);
         flush_temps(e);
     }
     u32 top = e->labels++;

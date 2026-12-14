@@ -1,0 +1,20 @@
+// "if (constexpr bool bUseLocalization = true)" (UE's ObjectTools::GetUserFacingFunctionName): the
+// variable, which no expression names, was never made, so the branch read an undefined byte;
+// LLVM made that unreachable, an int3 in the editor's Blueprints.Compiler.TypeToOperator test.
+static int g;
+int f(int x) {
+    if (x != 0) {
+        static const int K{ 5 };
+        int r = 1;
+        if (constexpr bool b = true) {
+            const int* p = &K;
+            for (; *p > 100; p = nullptr);
+            if (x == 7) return 70;
+        }
+        const bool u = x > 2 && g == 0;
+        if (u) return 30 + r;
+        return K;
+    }
+    return 0;
+}
+int run() { return f(7) * 10000 + f(3) * 100 + f(1); }

@@ -1,0 +1,12 @@
+// "for (auto Segment : EnumerateRange(View))" (UE's FPropertyBindingPath::ToString): an iterator
+// of a class whose end is a pointer. The pointer end() returned was not kept, so the loop
+// compared with a slot never written: the editor's PropertyBindingUtils and StateTree tests hung.
+struct It { const int* p; int i; bool operator!=(const int* e) const { return p != e; } void operator++() { ++p; ++i; } int operator*() const { return *p * (i + 1); } };
+struct Range { const int* b; const int* e; It begin() const { return It{b, 0}; } const int* end() const { return e; } };
+int run() {
+    int a[] = {1, 2, 3, 4};
+    int sum = 0;
+    for (int v : Range{a, a + 4}) sum += v;
+    for (int v : Range{a + 1, a + 2}) sum += v * 100;
+    return sum;
+}

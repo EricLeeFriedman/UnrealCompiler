@@ -684,9 +684,9 @@ Answer class_trait(Sema* s, Trait trait, QualType type, Why* why) {
                         if (slots.data[i].kind != kSlotDestructor) continue;
                         // (Or a pure destructor, "virtual ~X() = 0;", of the class it is for.)
                         const Parser* sp = s->p;
-                        for (u32 c = sp->decls.data[slots.data[i].decl].first_child; c != 0; c = sp->decls.data[c].next) {
-                            if (sp->decls.data[c].kind != DeclKind::Function || sp->decls.data[c].name != kNameDestructor) continue;
-                            const DeclSyntax* sx = syntax_or_null(s, c);
+                        for (u32 child = sp->decls.data[slots.data[i].decl].first_child; child != 0; child = sp->decls.data[child].next) {
+                            if (sp->decls.data[child].kind != DeclKind::Function || sp->decls.data[child].name != kNameDestructor) continue;
+                            const DeclSyntax* sx = syntax_or_null(s, child);
                             if (sx != nullptr && (sx->extra & kSyntaxPure) != 0) found = Answer::Yes;
                         }
                     }

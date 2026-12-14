@@ -28,6 +28,13 @@ What it prints for each job is each symbol that differs, as one of:
              Not compared, and not shown
   (A "zero" of a name in KNOWN is counted, not shown: see there.)
 
+A relocation to a captureless lambda's static invoker matches one to the other side's by its
+place alone, since the two sides name it differently (LAMBDA_INVOKER says why).
+
+--summary writes every job's result, and a "total" line last: the jobs compared, those that
+could not be (errors), and the differences shown, so a sweep with nothing left reads
+"differences": 0 and any later regression is a number above it.
+
 The guards of statics and thread-local indexes, which are zero in both, are not compared
 differently from the rest. A test tool, run by hand.
 """
@@ -147,7 +154,7 @@ def content(o, si, start, end, depth, seen):
 def target(o, symidx, depth, seen):
     name, value, secnum, storage, naux = o.symbols[symidx]
     if secnum <= 0 or storage == 2 and not name.startswith("??_C@") or o.sections[secnum - 1]["chars"] & CODE and not naux:
-        return same_name(name)  # (a function by its name, whether it is internal or not: clang makes some internal that ours does not)
+        return function_name(same_name(name))  # (a function by its name, whether it is internal or not: clang makes some internal that ours does not)
     if depth > 3 or (secnum, value) in seen:
         return "local"
     seen = seen | {(secnum, value)}
@@ -171,6 +178,20 @@ def target(o, symidx, depth, seen):
 # evaluator holds no variable's address, nor a reference member), a constant by clang's.
 KNOWN = ("?LOG_Static@",)
 FILE_MARKS = []  # (the directory clang's modules are made in, and the jobs' main files, as clang's __builtin_FILE() names them)
+
+
+# A captureless lambda's static invoker, the function its conversion to a function pointer gives:
+# clang names it as a member of the lambda's class, "?__invoke@<lambda_N>@<scope>@@CA...", ours is
+# "lambda.N.invoke", internal to its object, as all of ours lambdas' functions are. The two are
+# not compared by name: a relocation to either is "<lambda invoker>", so two relocations match
+# when they are in the same place, of the same type, and both point at a lambda's invoker (by
+# position). Which lambda is not checked; the code is not compared anywhere in this tool.
+LAMBDA_INVOKER = re.compile(r"^(lambda\.\d+\.invoke|\?__invoke@<lambda_\d+>@.*)$")
+
+
+def function_name(name):
+    """A function's name as compared: a lambda's invoker by what it is (LAMBDA_INVOKER)."""
+    return "<lambda invoker>" if LAMBDA_INVOKER.match(name) else name
 
 
 def same_name(name):
@@ -280,16 +301,37 @@ def main():
             rows.append(r)
             if "error" in r:
                 print(f"== {r['name']}: {r['error']}", flush=True)
-                continue
-            shown = [d for d in r["diffs"] if d[1] != "file" and not (d[1] == "zero" and d[0].startswith(KNOWN))]
-            known = sum(1 for d in r["diffs"] if d[1] == "zero" and d[0].startswith(KNOWN))
-            print(f"== {r['name']}: {len(shown)} differ ({len(r['diffs']) - len(shown) - known} name the file clang compiled, {known} known)", flush=True)
-            for d in shown[:20]:
-                print(f"   {d[1]} {d[0]}: {d[2]}", flush=True)
+            else:
+                shown = shown_diffs(r)
+                known = sum(1 for d in r["diffs"] if d[1] == "zero" and d[0].startswith(KNOWN))
+                print(f"== {r['name']}: {len(shown)} differ ({len(r['diffs']) - len(shown) - known} name the file clang compiled, {known} known)", flush=True)
+                for d in shown[:20]:
+                    print(f"   {d[1]} {d[0]}: {d[2]}", flush=True)
             if args.summary:
-                with open(args.summary, "w") as f:
-                    json.dump(rows, f)
+                write_summary(args.summary, rows)
+    t = total(rows)
+    print(f"total: {t['differences']} differences in {t['compared']} jobs compared ({t['errors']} not compared)", flush=True)
+    return 1 if t["differences"] else 0
+
+
+def shown_diffs(r):
+    """A job's differences that count: not the file clang compiled, nor a KNOWN "zero"."""
+    return [d for d in r.get("diffs", []) if d[1] != "file" and not (d[1] == "zero" and d[0].startswith(KNOWN))]
+
+
+def total(rows):
+    """The sweep in one line: jobs compared, jobs that could not be, and the differences shown."""
+    compared = [r for r in rows if "error" not in r]
+    return {"total": True, "compared": len(compared), "errors": len(rows) - len(compared),
+            "differences": sum(len(shown_diffs(r)) for r in compared),
+            "jobs_with_differences": sum(1 for r in compared if shown_diffs(r))}
+
+
+def write_summary(path, rows):
+    """Every job's result, then the total (the last entry, "total": true)."""
+    with open(path, "w") as f:
+        json.dump(rows + [total(rows)], f)
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

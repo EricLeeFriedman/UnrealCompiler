@@ -33,7 +33,7 @@ L0:
   %t0 = load ptr, ptr %v37, align 8
   %t1 = load i32, ptr %t0, align 4
   store i32 %t1, ptr %m0, align 4
-  call void @"??$Enqueue@UFTag_12@?1???R<lambda_1>@?0??AddRender@B@@QEAAXH@Z@QEAA?A?<auto>@@XZ@V<lambda_1>@?0???R<lambda_1>@?0??AddRender@B@@QEAAXH@Z@QEAA?A?<auto>@@XZ@@Dispatcher@@SAX$$QEAV<lambda_1>@?0???R<lambda_1>@?0??AddRender@B@@QEAAXH@Z@QEAA?A?<auto>@@XZ@@Z"(ptr %m0)
+  call void @"??$Enqueue@UFTag_12@?1???R<lambda_1>@?0??AddRender@B@@QEAAXH@Z@QEAA?A?<auto>@@XZ@V2?0???R2?0??34@QEAAXH@Z@QEAA?A?5@XZ@@Dispatcher@@SAX$$QEAV<lambda_1>@?0???R1?0??AddRender@B@@QEAAXH@Z@QEAA?A?<auto>@@XZ@@Z"(ptr %m0)
   ret void
 }
 
@@ -53,7 +53,7 @@ L0:
 
 $"?AddRender@B@@QEAAXH@Z" = comdat any
 
-define linkonce_odr dso_local void @"??$Enqueue@UFTag_12@?1???R<lambda_1>@?0??AddRender@B@@QEAAXH@Z@QEAA?A?<auto>@@XZ@V<lambda_1>@?0???R<lambda_1>@?0??AddRender@B@@QEAAXH@Z@QEAA?A?<auto>@@XZ@@Dispatcher@@SAX$$QEAV<lambda_1>@?0???R<lambda_1>@?0??AddRender@B@@QEAAXH@Z@QEAA?A?<auto>@@XZ@@Z"(ptr %a0) comdat {
+define linkonce_odr dso_local void @"??$Enqueue@UFTag_12@?1???R<lambda_1>@?0??AddRender@B@@QEAAXH@Z@QEAA?A?<auto>@@XZ@V2?0???R2?0??34@QEAAXH@Z@QEAA?A?5@XZ@@Dispatcher@@SAX$$QEAV<lambda_1>@?0???R1?0??AddRender@B@@QEAAXH@Z@QEAA?A?<auto>@@XZ@@Z"(ptr %a0) comdat {
 L0:
   %v25 = alloca ptr, align 8
   store ptr %a0, ptr %v25, align 8
@@ -63,7 +63,7 @@ L0:
   ret void
 }
 
-$"??$Enqueue@UFTag_12@?1???R<lambda_1>@?0??AddRender@B@@QEAAXH@Z@QEAA?A?<auto>@@XZ@V<lambda_1>@?0???R<lambda_1>@?0??AddRender@B@@QEAAXH@Z@QEAA?A?<auto>@@XZ@@Dispatcher@@SAX$$QEAV<lambda_1>@?0???R<lambda_1>@?0??AddRender@B@@QEAAXH@Z@QEAA?A?<auto>@@XZ@@Z" = comdat any
+$"??$Enqueue@UFTag_12@?1???R<lambda_1>@?0??AddRender@B@@QEAAXH@Z@QEAA?A?<auto>@@XZ@V2?0???R2?0??34@QEAAXH@Z@QEAA?A?5@XZ@@Dispatcher@@SAX$$QEAV<lambda_1>@?0???R1?0??AddRender@B@@QEAAXH@Z@QEAA?A?<auto>@@XZ@@Z" = comdat any
 
 define linkonce_odr dso_local void @"??$AddCommandL@V<lambda_1>@?0??AddRender@B@@QEAAXH@Z@@B@@QEAAX$$QEAV<lambda_1>@?0??AddRender@0@QEAAXH@Z@@Z"(ptr %this, ptr %a0) comdat {
 L0:

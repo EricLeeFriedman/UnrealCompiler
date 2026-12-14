@@ -222,8 +222,12 @@ i32 cc_compile(Arena* arena, const CcSettings& settings, Slice<Str> raw) {
     // first forced include is the header, as clang's driver finds the PCH (the include with
     // ".pch" after it) and as UBT orders them. That header and what it reads are parsed first,
     // apart, so that the module can tell the classes they define and declare them only.
+    // A compile that creates one (/Yc) is the header alone (UBT's PCH.<header>.cpp includes it
+    // and nothing else), so its whole translation unit is the prefix, and its object is that
+    // prefix's, as clang-cl's /Yc object is (IrOptions::pch_object).
+    bool creates_pch = cc.pch.len != 0;
     bool pch_prefix = false;
-    if (settings.debug_info && settings.pch_types && cc.forced_includes.count != 0) {
+    if (!creates_pch && settings.debug_info && settings.pch_types && cc.forced_includes.count != 0) {
         pch_prefix = os_file_exists(os_of(arena, concat(arena, cc.forced_includes.data[0], str_lit(".pch"))));
     }
     options.prefix_only = pch_prefix;
@@ -271,6 +275,10 @@ i32 cc_compile(Arena* arena, const CcSettings& settings, Slice<Str> raw) {
     IrOptions ir_options = {};
     ir_options.no_debug_info = !settings.debug_info;
     ir_options.prefix_types = prefix_decls;
+    if (creates_pch) {
+        ir_options.prefix_decls = parser->decls.count;
+        ir_options.pch_object = true;
+    }
     ir_options.default_libs = cc.default_libs;
     IrStats stats = {};
     Str module = ir_emit_module(sema, out_arena, scratch, &stats, ir_options);
@@ -321,6 +329,11 @@ i32 cc_compile(Arena* arena, const CcSettings& settings, Slice<Str> raw) {
     u64 done = os_now_ns();
 
     if (cc.depfile.len && !os_write_file(os_of(arena, cc.depfile), bytes_of(dependency_rule(arena, cc.object, &session->tree)))) return kCcWriteFailed;
+    // The .pch last: it says the object describes the header's classes (cc_args.h).
+    if (creates_pch) {
+        Str text = concat(arena, concat(arena, str_from_cstr(kCcPchMagic), cc.source), str_lit("\n"));
+        if (!os_write_file(os_of(arena, cc.pch), bytes_of(text))) return kCcWriteFailed;
+    }
     if (settings.verbose)
         errf("ucc: %s by our frontend: predefines %.1f ms, preprocess and parse %.1f ms, sema and IR %.1f ms, LLVM %.1f ms\n", cc.source.data,
              (predefined - started) / 1e6, (parsed_at - predefined) / 1e6, (emitted - parsed_at) / 1e6, (done - emitted) / 1e6);

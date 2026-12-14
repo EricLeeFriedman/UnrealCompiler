@@ -61,7 +61,7 @@ process it runs, locally or on an agent. `UCC_UBA=1` or `0` overrides the check.
 |---|---|---|
 | The compile server, when one is running or `ucc.cfg` names one | Always compiles in this process tree | UBA cannot see what the server's processes read and write, and an agent has no server |
 | Our module beside the object (`<object>.ucc.ll`), then deleted | In the temporary folder (`ucc-<pid>.ll`) | UBA keeps temporary files in memory and never sends them back; the module beside the object would be written, sent and deleted on the host for every compile |
-| The predefines' response file in the cache folder | In the temporary folder | The same |
+| The predefines' response file, and clang-cl's response file when a forced include has a `.pch` of ours, in the cache folder | In the temporary folder | The same |
 | One line appended to `frontend.log` | One file per object in `frontend-uba\` beside `frontend.log`, named by a hash of the object's path | An append from an agent sends the whole log to the agent and back, and concurrent compiles on different agents would overwrite each other's lines. A compile run again replaces its file |
 
 `UCC_KEEP_IR=1` still keeps the module beside the object. The predefines cache itself stays in

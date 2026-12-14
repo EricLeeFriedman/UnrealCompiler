@@ -19,8 +19,16 @@
 //
 // Anything short of a complete object (an error, a function or initializer not generated, LLVM
 // refusing the module, a crash, the time limit) ends the process with a non-zero code, and the
-// shim then hands the compile to clang-cl as it would without the route. A compile that creates
-// a precompiled header (/Yc), a C file or anything else cc_read turns down goes to clang-cl too.
+// shim then hands the compile to clang-cl as it would without the route. A C file or anything
+// else cc_read turns down goes to clang-cl too.
+//
+// A compile that creates a precompiled header (/Yc, /Fp<file>.pch) is ours as well. Its object
+// is the one clang-cl's /Yc makes with -fpch-debuginfo: the header's exported functions, and
+// with debug info every class the header defines (IrOptions::pch_object). Its .pch is not an
+// image of the header but a short file of ours (kCcPchMagic, cc_args.h): our compiles that use
+// the PCH read the header itself. When clang-cl has to compile one of those after all, the shim
+// passes it the forced includes so that clang does not try to read that .pch
+// (cc_without_our_pchs).
 #pragma once
 
 #include "server/cc_args.h"

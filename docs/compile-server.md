@@ -215,7 +215,7 @@ Side finding: on this machine one compile per P-core (affinity 0x555, so no two 
 core's hyperthreads) was about 8 % faster than using all 12 P-core threads (0xfff), at 6 jobs, in
 both modes.
 
-## Limits at this milestone
+## Limits
 
 - **No UBA.** UBA tracks the file I/O of each process it spawns, and a compiler started by the
   server is not one of them. Both toolchains above pass `-NoUBA`, and under UBA the shim never

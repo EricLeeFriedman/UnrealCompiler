@@ -195,7 +195,7 @@ Engine\Build\BatchFiles\Build.bat UnrealEditor Win64 Development -Compiler=Clang
 `-Frontend` writes `frontend = 1` into the toolchain's `ucc.cfg`. The shim UBT runs as
 `clang-cl.exe @<response file>` then reads the response file the way
 `tools/sema/compile_suite.py write_job` does (`src/server/cc_args.h`), and when the compile is a `.cpp`
-file to an object, it compiles it itself (`src/server/cc_compile.h`), in a second process of the
+file to an object (or to a precompiled header and its object, below), it compiles it itself (`src/server/cc_compile.h`), in a second process of the
 shim (`clang-cl.exe --ucc-frontend <the same arguments>`):
 
 1. The job: the working directory, the source, the include and system directories, the forced
@@ -212,7 +212,7 @@ shim (`clang-cl.exe --ucc-frontend <the same arguments>`):
    Makefile form clang writes, so UBT's next build knows what the object depends on.
 
 Whatever cannot end in a complete object of ours goes to clang-cl exactly as without the route,
-through the compile server or directly: compiles that create a PCH (`/Yc`), C files, anything
+through the compile server or directly: C files, anything
 else that is not one `.cpp` to one `.obj` (preprocessing, listings, `/showIncludes`), and every
 compile where our frontend reports an error, leaves a function or initializer out (`; not
 generated`), LLVM rejects the module, the second process crashes, or it runs past
@@ -237,6 +237,26 @@ describing them, which takes most of the cost away: [frontend.md](frontend.md), 
 route's paragraph under the precompiled prefix's debug information). Environment:
 `UCC_FRONTEND=0` turns the route off for one build, `UCC_KEEP_IR=1` leaves each module beside its
 object (`<object>.ucc.ll`), and `UCC_VERBOSE=1` prints each compile's times.
+
+### Precompiled headers on the frontend route
+
+A compile that creates a PCH (`/Yc`, with `/Fp` naming the `.pch`) is ours too. UBT's
+`PCH.<header>.cpp` includes the header and nothing else, so the whole translation unit is the
+header, and our object is the one clang-cl's `/Yc` makes (with `-fpch-debuginfo`): the header's
+exported functions and, with debug info, every class the header defines (`IrOptions::pch_object`,
+[frontend.md](frontend.md)). The `.pch` is not an image of the header: our compiles that use the
+PCH read the header as text, as they did when clang-cl made it. It is a short file
+(`kCcPchMagic`) that exists because UBT lists the `.pch` as the create's output and as an input
+of every compile that uses it, and because a compile whose first forced include has a `.pch`
+beside it declares the header's classes (`pch_debug_info`).
+
+clang's driver reads `X.h.pch` whenever it force-includes `X.h`, and it cannot read ours. So when
+a compile that force-includes such a header goes to clang-cl after all (our frontend gave up on
+it, or `UCC_FRONTEND=0`), the shim passes every forced include to clang itself, in the same order
+(`-Xclang -include -Xclang X.h`, which the driver does not look beside), and drops `/Yu` and
+`/Fp`, in a response file in the cache folder that it deletes when the compile ends
+(`cc_without_our_pchs`). That compile then reads the header itself and describes its own types.
+If our frontend gives up on the create, clang-cl makes a real `.pch` in its place.
 
 What differs from `full_build.py`: nothing in the objects, but the build is UBT's own. A unity
 build (UBT's default) sends its unity files through our frontend, where `full_build.py` plans the

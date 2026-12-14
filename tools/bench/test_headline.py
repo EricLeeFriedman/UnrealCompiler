@@ -29,7 +29,7 @@ def dry_run(row: str, *extra: str) -> dict:
 
 class RowTests(unittest.TestCase):
     def test_stock_rows_are_one_ubt_build(self):
-        for row, compiler in (("msvc", []), ("clang-cl", ["-Compiler=Clang"]), ("drop-in", ["-Compiler=ClangCustom"])):
+        for row, compiler in (("msvc", []), ("clang-cl", ["-Compiler=Clang"])):
             (rep,) = dry_run(row)["reps"]
             (step,) = rep["steps"]
             command = step["command"]

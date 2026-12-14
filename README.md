@@ -94,7 +94,7 @@ after each and a rollback.
    tools\bench\bench.bat run --dry-run
    ```
 3. Run a small slice first, then the full matrix: [docs/benchmark.md](docs/benchmark.md).
-4. The headline clean-build comparison (MSVC, clang-cl, ours, drop-in), one command per row:
+4. The headline clean-build comparison (MSVC, clang-cl, ours), one command per row:
    [docs/benchmark-headline.md](docs/benchmark-headline.md).
 
 ## Engine source

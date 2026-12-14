@@ -5832,17 +5832,17 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
             u32 align = 0;
             // (A floating one, "&K" of "const double K = 0.9;": its bytes as that type's.)
             bool floating = sc.kind == kFloat && (sc.bits == 32 || sc.bits == 64);
-            double d = 0;
-            bool known = floating ? eval_floating_node(s, node, e->typer.env, &d) : (sc.kind == kInt || sc.kind == kBool) && eval_node(s, node, e->typer.env, &value, &why) && value.object == 0;
+            double number = 0;
+            bool known = floating ? eval_floating_node(s, node, e->typer.env, &number) : (sc.kind == kInt || sc.kind == kBool) && eval_node(s, node, e->typer.env, &value, &why) && value.object == 0;
             if (known && sema_size_align(s, declared, &size, &align, &why) && size != 0 && size <= 8) {
                 u64 bits = value.bits;
                 if (floating && sc.bits == 32) {
-                    float f = static_cast<float>(d);
+                    float f = static_cast<float>(number);
                     u32 b32 = 0;
                     std::memcpy(&b32, &f, sizeof(b32));
                     bits = b32;
                 } else if (floating) {
-                    std::memcpy(&bits, &d, sizeof(bits));
+                    std::memcpy(&bits, &number, sizeof(bits));
                 }
                 u8* bytes = static_cast<u8*>(arena_push(e->scratch, size, 1));
                 for (u64 i = 0; i < size; ++i) bytes[i] = static_cast<u8>(bits >> (8 * i));

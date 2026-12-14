@@ -1066,6 +1066,10 @@ bool put_type(Mangler* m, QualType type, bool is_parameter) {
                 put(m, str_lit("AY"));
                 put_number(m, count);
                 for (u32 i = 0; i < count; ++i) put_number(m, static_cast<i64>(bounds[i]));
+                // (An element that is a pointer says its qualifiers in its own letter:
+                // "D* const (&)[13]" is "AEAY0N@QEAUD@@".)
+                const TypeKind element_kind = type_of(s, element).kind;
+                if (element_kind == TypeKind::Pointer || element_kind == TypeKind::MemberPointer) return put_type(m, element, false);
                 if (qt_quals(element) & (kQualConst | kQualVolatile)) {
                     put(m, str_lit("$$C"));
                     put(m, qualifier_code(qt_quals(element)));

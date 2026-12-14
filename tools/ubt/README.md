@@ -34,7 +34,7 @@ With `-Frontend`, the shim compiles each `.cpp` file to its object with our fron
 itself, and gives clang-cl the rest (PCH creation, C files, anything ours cannot complete), so
 stock UBT builds through our frontend with only the compiler swapped. `frontend_check.py` checks
 its objects against `tools/bench/full_build.py`'s. See
-[docs/ubt-executor.md](../../docs/ubt-executor.md#our-frontend-in-a-stock-ubt-build).
+[docs/build-scheduler.md](../../docs/build-scheduler.md#our-frontend-in-a-stock-ubt-build).
 
 `passthrough_check.py` verifies that outputs through the server match a direct compile and measures
 the overhead per compile. See [docs/compile-server.md](../../docs/compile-server.md).
@@ -49,15 +49,15 @@ Subclass the Windows toolchain so actions carry PCH relationships, module and in
 letting the server build snapshots before the TUs that need them. This is also what lets MSVC
 `cl.exe` actions go through the server.
 
-## 3. Custom executor, in use
+## 3. Build scheduler (`ucc-build`), in use
 
-`tools/engine/install-ucc.ps1` adds an executor to UBT (and `Compiler=Ucc`) that finds our package
+`tools/engine/install-ucc.ps1` adds a small executor to UBT (and `Compiler=Ucc`) that finds our package
 ([docs/packaging.md](../../docs/packaging.md)) and hands every build's actions
 to `ucc-build`, which takes the whole action list of a build from UBT's `-WriteOutdatedActions` export,
 works out groups of translation units with identical settings, PCH use and priorities, and runs
 the actions itself. With `--server` it sends every compile to the compile server, which still
 runs the command UBT wrote; handing groups to our frontend there is what comes once it writes
-object files. `compare_executors.py` times it against
+object files. `compare_with_ubt.py` times it against
 UBT's own executor on the same action file, and `build_report.py` summarises where a run's time
 went from its `--report` file. See
-[docs/ubt-executor.md](../../docs/ubt-executor.md).
+[docs/build-scheduler.md](../../docs/build-scheduler.md).

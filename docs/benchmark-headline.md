@@ -44,14 +44,14 @@ that folder and `<repo>` is this repository.
   cmake --build build\default --config Release
   ```
   That makes `build\default\tests\sema\Release\sema_dump.exe` (our frontend) and
-  `build\default\src\exec\Release\ucc-build.exe` (our executor), the paths `headline.py` uses by
+  `build\default\src\exec\Release\ucc-build.exe` (our build scheduler), the paths `headline.py` uses by
   default (`--sema-dump`, `--ucc-build` to change them).
 - **The drop-in toolchain**, for the drop-in row only:
   ```
   powershell -ExecutionPolicy Bypass -File tools\ubt\install-toolchain.ps1 -BuildDir build\default -Frontend
   ```
   It fills `<repo>\ucc-toolchain` with our shim as `clang-cl.exe` and writes `frontend = 1` into its
-  `ucc.cfg`. ([ubt-executor.md](ubt-executor.md#our-frontend-in-a-stock-ubt-build) says what the
+  `ucc.cfg`. ([build-scheduler.md](build-scheduler.md#our-frontend-in-a-stock-ubt-build) says what the
   shim does.)
 
 ## The machine
@@ -114,7 +114,7 @@ UBT chooses the MSVC toolset itself (no `-Compiler`), as it does for anyone buil
 
 The same command with `-Compiler=Clang -CompilerVersion=20.1.8` after `-Timestamps`.
 
-### 3. Our executor and our frontend
+### 3. Our build scheduler and our frontend
 
 Three commands, timed together:
 

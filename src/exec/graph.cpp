@@ -12,8 +12,8 @@ namespace uc::exec {
 static const u32 kDefaultCostMs = 1000;
 
 bool graph_init(Graph* graph) {
-    if (!arena_init(&graph->arena, {.reserve_size = gigabytes(8), .name = "action graph"})) return false;
-    if (!arena_init(&graph->scratch, {.reserve_size = gigabytes(4), .name = "action graph scratch"})) return false;
+    if (!arena_init(&graph->arena, {.reserve_size = gigabytes(8), .name = "dependency graph"})) return false;
+    if (!arena_init(&graph->scratch, {.reserve_size = gigabytes(4), .name = "dependency graph scratch"})) return false;
     if (!strtab_init(&graph->strings)) return false;
     graph->env.init(&graph->arena);
     graph->actions.init(&graph->arena);

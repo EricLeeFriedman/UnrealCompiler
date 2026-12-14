@@ -8,9 +8,9 @@ compile yet goes to LLVM's own clang-cl, which ships in the same package, so a b
 completes.
 
 It plugs into Unreal Build Tool (UBT) as a compiler of its own, `Compiler=Ucc`, with a small
-patch to five UBT files. It also has a build executor, `ucc-build`, a standalone scheduler that
+patch to five UBT files. It also has a build scheduler, `ucc-build`, a standalone program that
 runs a UBT build's whole action list with whatever compiler the build uses
-([docs/ubt-executor.md](docs/ubt-executor.md)).
+([docs/build-scheduler.md](docs/build-scheduler.md)).
 
 ## Status
 
@@ -35,10 +35,10 @@ after each and a rollback.
 
 | Path | What lives there |
 |---|---|
-| `src/` | The compiler, compile server, executor and driver |
+| `src/` | The compiler, compile server, build scheduler and driver |
 | `src/base/` | Arenas, arrays, hash tables and the other building blocks ([docs/memory.md](docs/memory.md)) |
 | `src/server/` | The driver UBT runs (`ucc.exe` under `Compiler=Ucc`, `clang-cl.exe` in the drop-in toolchain), and the compile server (`ucc-server`) |
-| `src/exec/` | The build executor (`ucc-build`): runs the whole action list of a UBT build ([docs/ubt-executor.md](docs/ubt-executor.md)) |
+| `src/exec/` | The build scheduler (`ucc-build`): runs the whole action list of a UBT build ([docs/build-scheduler.md](docs/build-scheduler.md)) |
 | `src/lex/` | The lexer |
 | `tools/lex/` | Compares our lexer with clang's on engine source |
 | `src/pp/` | The preprocessor |

@@ -104,7 +104,7 @@ python tools/bench/full_build.py check --engine <engine> --project <BlankCpp.upr
   by `--tests` (by default `System.Core`).
 
 The same compiles also run inside a stock UBT build, with only clang-cl swapped for our shim
-(`install-toolchain.ps1 -Frontend`; [ubt-executor.md](ubt-executor.md#our-frontend-in-a-stock-ubt-build)).
+(`install-toolchain.ps1 -Frontend`; [build-scheduler.md](build-scheduler.md#our-frontend-in-a-stock-ubt-build)).
 `tools/ubt/frontend_check.py` checks that its objects are the ones `plan` makes.
 
 ### Order without history

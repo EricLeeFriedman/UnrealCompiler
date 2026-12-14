@@ -24,9 +24,9 @@ new engine version.
    clang with `--driver-mode=gcc`) turns our module into machine code. Whatever ours cannot
    finish (PCH creation, C files, a file it does not handle yet) goes to that LLVM clang-cl
    unchanged, so a build always completes. Every compile adds a line to `frontend.log`.
-4. **The executor** (optional, `UccBuildExecutor.cs`) hands the build's actions to `ucc-build`,
-   which schedules them ([ubt-executor.md](ubt-executor.md)). It runs every action as UBT wrote
-   it, so it works with any compiler, ours included.
+4. **The build scheduler** (optional): a small UBT executor, `UccBuildExecutor.cs`, hands the
+   build's actions to `ucc-build`, which schedules them ([build-scheduler.md](build-scheduler.md)).
+   It runs every action as UBT wrote it, so it works with any compiler, ours included.
 
 ## Using it
 
@@ -58,7 +58,7 @@ error that no Ucc toolchain was found.
 UnrealCompiler/
   ucc-package.txt                 format = 3, version, commit, built, llvm
   README.md
-  Win64/ucc-build.exe             the executor's program
+  Win64/ucc-build.exe             the build scheduler
   Win64/ucc-server.exe            the compile server (optional)
   Win64/toolchain/
     bin/ucc.exe                   our frontend (ucc-shim; its version resource says 20.1.8, as UBT checks)
@@ -110,7 +110,7 @@ but incomplete is reported, not skipped for the next.
 5. `<root>\Engine\Source\ThirdParty\UnrealCompiler`
 
 For `Compiler=Ucc` the project is the one on UBT's command line (`-Project=`, or a `.uproject`
-argument), since UBT looks for toolchains before it reads targets. The executor uses the target's
+argument), since UBT looks for toolchains before it reads targets. The UBT executor uses the target's
 project. Checks: the host is Windows, `ucc-package.txt` has a known format, and every file in
 `UccPackage.RequiredFiles` exists. They read one small file and start no process.
 
@@ -133,7 +133,7 @@ package's format does not change.
 |---|---|
 | `Compiler=Ucc` | our compiler |
 | `UCC_FRONTEND=0` | the same toolchain, every compile by LLVM's clang-cl (for comparisons) |
-| `UCC_BUILD_DISABLE=1` | UBT's own executor for that build |
+| `UCC_BUILD_DISABLE=1` | UBT's own executor for that build, not `ucc-build` |
 | `UCC_BUILD_ARGS=...` | more `ucc-build` options, e.g. `--jobs 20` |
 | `install-ucc.ps1 -Uninstall` | the engine as it was |
 
@@ -168,15 +168,15 @@ and short hash unless `--version` is given.
 ## Other compilers
 
 `Compiler=Ucc` is the only way our compiler gets into a build. With any other `Compiler` setting
-(MSVC, Clang, Intel) UBT runs that compiler as usual, and the executor, if installed, only
-schedules its actions ([ubt-executor.md](ubt-executor.md#inside-ubt)).
+(MSVC, Clang, Intel) UBT runs that compiler as usual, and `ucc-build`, if installed, only
+schedules its actions ([build-scheduler.md](build-scheduler.md#inside-ubt)).
 
 ## Limits
 
 - Windows x64 hosts and Win64 targets only.
 - The backend is an LLVM process per file; linking LLVM into our frontend's process is the next
   step for speed.
-- Our frontend runs one file per process; the executor does not yet hand it whole groups of
-  files ([ubt-executor.md](ubt-executor.md#limits)).
+- Our frontend runs one file per process; `ucc-build` does not yet hand it whole groups of
+  files ([build-scheduler.md](build-scheduler.md#limits)).
 - UBT's own executor (UBA) detours the processes it starts; our frontend starts a second process
-  and LLVM. Builds with the executor, or `-NoUBA`, are the tested way so far.
+  and LLVM. Builds through `ucc-build`, or with `-NoUBA`, are the tested way so far.

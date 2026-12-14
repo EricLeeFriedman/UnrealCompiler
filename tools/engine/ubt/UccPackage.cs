@@ -1,6 +1,7 @@
 // UnrealCompiler: finding the package folder (docs/packaging.md in
 // https://github.com/EricLeeFriedman/UnrealCompiler). Used by the Ucc compiler (Compiler=Ucc,
-// whose toolchain is the package's Win64/toolchain folder) and by the ucc-build executor.
+// whose toolchain is the package's Win64/toolchain folder) and by UccBuildExecutor, which hands
+// builds to ucc-build.
 //
 // This file is not part of the engine. install_ucc.py copies it to
 // Engine/Restricted/UnrealCompiler/Source/Programs/UnrealBuildTool/, a folder UnrealBuildTool's

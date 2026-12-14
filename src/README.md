@@ -8,9 +8,9 @@ The compiler lives here.
 - `server/`: the compile server and the driver shim UBT runs (`ucc.exe` under
   `Compiler=Ucc`, `clang-cl.exe` in the drop-in toolchain). See
   [docs/compile-server.md](../docs/compile-server.md).
-- `exec/`: the build executor, `ucc-build`. It takes every action of an Unreal Build Tool build
+- `exec/`: the build scheduler, `ucc-build`. It takes every action of an Unreal Build Tool build
   up front, groups translation units with identical settings, and runs the actions. See
-  [docs/ubt-executor.md](../docs/ubt-executor.md).
+  [docs/build-scheduler.md](../docs/build-scheduler.md).
 - `lex/`: the lexer, the first stage of our own frontend. See
   [docs/frontend.md](../docs/frontend.md).
 - `pp/`: the preprocessor, with the directory cache and the per-file tables that translation

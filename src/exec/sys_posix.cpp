@@ -1,4 +1,4 @@
-// POSIX side of exec/sys.h. Linux is where CI runs the executor's tests; it is not a product
+// POSIX side of exec/sys.h. Linux is where CI runs ucc-build's tests; it is not a product
 // target.
 #ifndef _WIN32
 

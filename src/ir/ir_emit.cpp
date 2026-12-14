@@ -20793,6 +20793,22 @@ static bool image_sunk(Emit* e, ConstImage* image, const ConstString* strings, u
             image->address_of.push(v.text);
             continue;
         }
+        if (str.variable != 0) {
+            // (An array variable's address, and an element's offset in it,
+            // "MakeArrayView(RigVMFunctionParameters_Execute)": that variable, defined or
+            // declared in the module as its other uses are.)
+            u64 at = arena_pos(e->scratch);
+            if (!sema_mangle(s, str.variable, 0, e->scratch)) return false;
+            Str name = Str{reinterpret_cast<const char*>(e->scratch->base) + at, arena_pos(e->scratch) - at};
+            note_used(e->m, name, str.variable, 0, false);
+            char* text = static_cast<char*>(arena_push(e->scratch, name.len + 96, 1));
+            int len = str.element == 0 ? std::snprintf(text, name.len + 96, "@\"%.*s\"", S(name))
+                                       : std::snprintf(text, name.len + 96, "getelementptr inbounds (i8, ptr @\"%.*s\", i64 %llu)", S(name),
+                                                       static_cast<unsigned long long>(str.element));
+            image->address_at.push(offset + str.at);
+            image->address_of.push(Str{text, static_cast<u64>(len)});
+            continue;
+        }
         u32 index = e->m->strings.push(str.bytes);
         e->m->string_units.push(static_cast<u8>(str.unit));
         char* text = static_cast<char*>(arena_push(e->scratch, 96, 1));
@@ -20807,6 +20823,41 @@ static bool image_sunk(Emit* e, ConstImage* image, const ConstString* strings, u
 
 // Member `type` of an object at `offset` of `image`, made by expression `node` that is no list:
 // "GetCapabilities<T>()", "MakeTuple(Funcs...)". Its bytes as the evaluator works them out.
+static bool image_value(Emit* e, ConstImage* image, QualType type, u32 node, u64 offset, u32 depth);
+
+// `node` naming a const variable of a namespace or a class's static one, of class `type` and
+// given a list, "featureDesc" for "static const VpFeatureDesc featureDesc = { [](...) {...}, ... };":
+// that list's values written as the variable's own would be. False (and nothing said) if it is
+// not one, or its list is not all constants.
+static bool image_const_copy(Emit* e, ConstImage* image, QualType type, u32 node, u64 offset, u32 depth) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    for (u32 steps = 0; node != 0 && steps < 8 && p->nodes.data[node].kind == NodeKind::Paren; ++steps) node = p->nodes.data[node].first;
+    if (node == 0 || depth > 8 || p->nodes.data[node].kind != NodeKind::Name) return false;
+    u32 var = p->nodes.data[node].ref;
+    if (var == 0 || p->decls.data[var].kind != DeclKind::Var) return false;
+    const Decl& d = p->decls.data[var];
+    if ((d.flags & (kDeclTemplated | kDeclLocal)) || decl_is_dependent(s, var) || d.init == 0 || p->nodes.data[d.init].kind != NodeKind::InitList) return false;
+    if (has_specifier(s, var, Kw::thread_local_)) return false;
+    ScopeKind where = p->scopes.data[d.scope].kind;
+    if (where != ScopeKind::Namespace && where != ScopeKind::Class) return false;
+    QualType declared = decl_type(s, var, 0);
+    if (declared == 0 || is_unresolved(s, declared) || !(qt_quals(canonical(s, declared)) & kQualConst)) return false;
+    if ((canonical(s, declared) & ~kQualMask) != (canonical(s, type) & ~kQualMask)) return false;
+    Typer around = e->typer;
+    body_begin_variable(s, &e->typer, var);
+    u32 marks = image->address_at.count;
+    bool made = image_value(e, image, type, d.init, offset, depth + 1);
+    e->typer = around;
+    if (!made || e->why != nullptr) {
+        e->why = nullptr;
+        image->address_at.count = marks;
+        image->address_of.count = marks;
+        return false;
+    }
+    return true;
+}
+
 static bool image_evaluated(Emit* e, ConstImage* image, QualType type, u32 node, u64 offset) {
     Sema* s = e->s;
     u64 size = 0;
@@ -21094,11 +21145,19 @@ static bool image_record_in(Emit* e, ConstImage* image, QualType type, u32 node,
         if (fc.kind == TypeKind::Record && kind != NodeKind::InitList) {
             // (An object a call or a constructor makes, "{ { Flags, GetCapabilities<T>() },
             // MakeTuple(Funcs...) }" of UE's TStructOpsFakeVTableInstance: as the evaluator makes it.)
+            // (Or a copy of a const one given a list, "blocks::baseline::featureDesc" of Vulkan's
+            // profiles, whose members are lambdas' functions: that list's values.)
+            if (image_const_copy(e, image, field_type, value_node, offset + bits / 8, depth)) {
+                item = p->nodes.data[item].next;
+                continue;
+            }
             if (!image_evaluated(e, image, field_type, value_node, offset + bits / 8)) return false;
             item = p->nodes.data[item].next;
             continue;
         }
-        if (fc.kind == TypeKind::Array && kind != NodeKind::InitList) return false;
+        // (Or of characters, a string literal: "{ "baseline", 0, nullptr, ... }" of Vulkan's
+        // profiles for "char blockName[N]".)
+        if (fc.kind == TypeKind::Array && kind != NodeKind::InitList && kind != NodeKind::String) return false;
         if (!image_value(e, image, field_type, value_node, offset + bits / 8, depth + 1)) return false;
         item = p->nodes.data[item].next;
     }
@@ -21156,7 +21215,16 @@ static bool image_value(Emit* e, ConstImage* image, QualType type, u32 node, u64
                 --index;
                 continue;
             }
-            if (index >= c.b || kind == NodeKind::Designator || kind == NodeKind::Pack || (of_lists && kind != NodeKind::InitList)) return false;
+            // (An element that is an object may be "T{...}" of its class, "VpProfileDesc{ ... }"
+            // of Vulkan's profiles: its list. An element that is an array of characters may be
+            // a string literal.)
+            bool listed = kind == NodeKind::InitList;
+            if (!listed && kind == NodeKind::Construct && canonical_type(s, c.a).kind == TypeKind::Record) {
+                u32 braced = braced_list_of_construct(e, item, c.a);
+                listed = braced != item && p->nodes.data[braced].kind == NodeKind::InitList;
+            }
+            if (!listed && kind == NodeKind::String && canonical_type(s, c.a).kind == TypeKind::Array) listed = true;
+            if (index >= c.b || kind == NodeKind::Designator || kind == NodeKind::Pack || (of_lists && !listed)) return false;
             if (!image_value(e, image, c.a, item, offset + index * size, depth + 1)) return false;
         }
         // (Elements the list leaves out are zero.)

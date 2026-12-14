@@ -1,0 +1,43 @@
+// Tables of descriptions as Vulkan's profiles (vulkan_profiles_ue.h) write them: "static const
+// VpVariantDesc variants[] = { { "baseline", 0, nullptr, ..., blocks::baseline::featureDesc,
+// ... } };" with a name in characters, the address of another table, and a copy of a const
+// object given a list of lambdas' functions; and "static const VpCapabilitiesDesc
+// capabilities[] = { { variantCount, variants } };". All constants, as clang has them, not
+// zero until the program starts ("early" below reads them first, through the pointers). A
+// count is "static_cast<uint32_t>(std::size(featureStructTypes))" of a const array that is no
+// constant itself: the function only refers to it.
+typedef unsigned long long size_t;
+template <class T, size_t N> constexpr size_t count_of(const T (&)[N]) noexcept { return N; }
+struct Fill { void (*fill)(int*); bool (*check)(int*); };
+struct Variant { char name[16]; unsigned count; const int* values; Fill feature; };
+struct Capabilities { unsigned count; const Variant* variants; };
+static void fill_one(int* p) { *p = 1; }
+static bool check_one(int* p) { return *p == 1; }
+static const Fill by_function = { fill_one, check_one };
+static const Fill by_lambda = { [](int* p) { *p = 20; }, [](int* p) -> bool { return *p == 20; } };
+static const int values[] = { 5, 6 };
+static const Variant variants[] = {
+  { "baseline", static_cast<unsigned>(count_of(values)), values, by_lambda },
+  { "extra", 0, nullptr, by_function },
+  { "listed", 1, values + 1, { fill_one, check_one } },
+};
+static const Capabilities capabilities[] = { { 3, variants }, { 1, &variants[2] } };
+static const unsigned capability_count = static_cast<unsigned>(count_of(capabilities));
+// (And "static const VpProfileDesc profiles[] = { VpProfileDesc{ VpProfileProperties{ NAME, 1 },
+// ..., capabilityCount, capabilities, ... } };": elements written as "T{...}".)
+struct Properties { char name[16]; unsigned version; };
+struct Profile { Properties props; const Variant* merged; unsigned count; const Capabilities* capabilities; };
+static const Profile profiles[] = {
+  Profile{ Properties{ "SM5", 5 }, variants, capability_count, capabilities },
+  Profile{ { "SM6", 6 }, &variants[1], 1, &capabilities[1] },
+};
+int read_early() {
+  int x = 0;
+  capabilities[0].variants[0].feature.fill(&x);
+  int y = 0;
+  capabilities[0].variants[1].feature.fill(&y);
+  return x * 1000 + y * 100 + capabilities[1].variants->values[0] * 10 + (capabilities[0].variants[0].feature.check(&x) ? 1 : 0) +
+         capabilities[0].variants[1].name[1] + static_cast<int>(capabilities[0].variants[0].count) * 10000;
+}
+int early = read_early() + profiles[1].capabilities->variants->values[0] * 100000 + static_cast<int>(profiles[0].count + profiles[1].props.version) * 1000000;
+int run() { return early; }

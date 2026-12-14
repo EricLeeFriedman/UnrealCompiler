@@ -66,6 +66,10 @@ bool fail(Eval* e, Why why) {
 // ("Funcs[i] = &Convert<A, B>;" in a constexpr constructor): the object is still made, and
 // reading that slot fails. (Not null, so that it is never constant data either.)
 enum : u8 { kWidthUnknown = 1 };
+// The width of the head of a block in Sema::const_cells that is a variable's own storage (its
+// object is the variable): a pointer into it is the variable's address. (Any other block's head
+// is 64 wide.)
+enum : u8 { kHeadVariable = 63 };
 Value unknown_value() {
     Value v = {};
     v.bits = 1;
@@ -1585,7 +1589,7 @@ u32 persist_block(Sema* s, QualType type, const Value* slots, u32 length) {
     }
     Array<Value>& cells = s->const_cells;
     for (u32 at = 0; at < cells.count; at += static_cast<u32>(cells.data[at].bits) + 1) {
-        if (cells.data[at].bits != length || cells.data[at].type != type) continue;
+        if (cells.data[at].bits != length || cells.data[at].type != type || cells.data[at].width == kHeadVariable) continue;
         bool same = true;
         for (u32 i = 0; i < length && same; ++i) {
             const Value& a = cells.data[at + 1 + i];
@@ -1599,6 +1603,40 @@ u32 persist_block(Sema* s, QualType type, const Value* slots, u32 length) {
     cells.push(head);
     for (u32 i = 0; i < length; ++i) cells.push(slots[i]);
     return (base + 1) | kValuePersist;
+}
+
+// The same for the storage of array variable `decl` (of static storage, in no template's
+// instance): a block of its own, which a pointer into is its address ("MakeArrayView(Params)"
+// kept as a pointer to Params, not to a copy). The one block for it, if it has one already.
+u32 persist_variable_block(Sema* s, u32 decl, QualType type, const Value* slots, u32 length) {
+    for (u32 i = 0; i < length; ++i) {
+        if (slots[i].object != 0 && !(slots[i].object & kValuePersist)) return 0;
+    }
+    Array<Value>& cells = s->const_cells;
+    for (u32 at = 0; at < cells.count; at += static_cast<u32>(cells.data[at].bits) + 1) {
+        if (cells.data[at].width == kHeadVariable && cells.data[at].object == decl) return (at + 1) | kValuePersist;
+    }
+    u32 base = cells.count;
+    Value head = make_value(length, kHeadVariable, true);
+    head.type = type;
+    head.object = decl;
+    cells.push(head);
+    for (u32 i = 0; i < length; ++i) cells.push(slots[i]);
+    return (base + 1) | kValuePersist;
+}
+
+// Whether array variable `decl` in `inst` has storage of its own a constant may point into: of
+// a namespace or a class's static member, in no template's instance, and not one each thread has.
+static bool addressable_array_var(Sema* s, u32 decl, u32 inst) {
+    const Parser* p = s->p;
+    if (inst != 0 || decl == 0 || p->decls.data[decl].kind != DeclKind::Var || (p->decls.data[decl].flags & (kDeclTemplated | kDeclLocal))) return false;
+    ScopeKind where = p->scopes.data[p->decls.data[decl].scope].kind;
+    if (where != ScopeKind::Namespace && where != ScopeKind::Class) return false;
+    const DeclSyntax* syntax = syntax_or_null(s, decl);
+    for (u32 t = syntax != nullptr ? syntax->spec_first : 0; syntax != nullptr && t < syntax->spec_end; ++t) {
+        if (kw_at(s, t) == Kw::thread_local_) return false;
+    }
+    return true;
 }
 
 // The elements of an array of numbers, from its braces "{a, b}", or "{sizeof(Ts)...}" and
@@ -4499,6 +4537,14 @@ static Expr pointer_arg_expr(Eval* e, u32 node, u32 depth) {
     return x;
 }
 
+// Whether `decl` is a variable of static storage: of a namespace, or a class's static member.
+static bool static_storage_var(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    if (decl == 0 || p->decls.data[decl].kind != DeclKind::Var) return false;
+    ScopeKind where = p->scopes.data[p->decls.data[decl].scope].kind;
+    return where == ScopeKind::Namespace || where == ScopeKind::Class;
+}
+
 bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
     Sema* s = e->s;
     const Parser* p = s->p;
@@ -4623,6 +4669,7 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
     u32 arg_nodes[16];  // plain-data-ok: filled below up to `argc`
     u32 argc = 0;
     u32 list_args = 0;  // which are braces made an array (list_array)
+    u32 unread_args = 0;  // which are arrays of static storage, only referred to (not read)
     for (u32 arg = first_arg; arg != 0; arg = p->nodes.data[arg].next) {
         if (p->nodes.data[arg].kind == NodeKind::Pack) {
             // "f(Args...)": an argument for each of the pack's elements.
@@ -4656,6 +4703,22 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
                 e->why = Why::None;
                 args[argc] = {};
                 args[argc].type = canonical(s, held) & ~kQualMask;
+                ++argc;
+                continue;
+            }
+            // An array of static storage that is not a constant ("static const int T[] = {...}"),
+            // for a reference to an array, "std::size(T)": its type alone, for a function that
+            // only counts it. (Reading it fails; for any other parameter the call fails, below.)
+            u32 named = arg;
+            for (u32 steps = 0; named != 0 && steps < 8 && p->nodes.data[named].kind == NodeKind::Paren; ++steps) named = p->nodes.data[named].first;
+            const Type ht = held != 0 && !is_unresolved(s, held) ? canonical_type(s, held) : Type{};
+            QualType array = ht.kind == TypeKind::LValueRef ? canonical(s, ht.a) : (ht.kind == TypeKind::Array ? canonical(s, held) : 0);
+            if (array != 0 && canonical_type(s, array).kind == TypeKind::Array && !(canonical_type(s, array).flags & kTypeIncomplete) && named != 0 &&
+                p->nodes.data[named].kind == NodeKind::Name && static_storage_var(s, p->nodes.data[named].ref)) {
+                e->why = Why::None;
+                args[argc] = {};
+                args[argc].type = array & ~kQualMask;
+                unread_args |= 1u << argc;
                 ++argc;
                 continue;
             }
@@ -4740,6 +4803,13 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
             bool all_typed = true;
             for (u32 i = 0; i < argc; ++i) {
                 const Value& v = args[i];
+                if (unread_args & (1u << i)) {
+                    // (An array only referred to: of its type, an lvalue.)
+                    typed[i].type = array_type_of(e, arg_nodes[i], depth);
+                    if (typed[i].type == 0) typed[i].type = v.type;
+                    typed[i].category = kLvalue;
+                    continue;
+                }
                 // (An object of a class: of its type, as a temporary is, "query(tracked_t())"
                 // deducing P of "P&&".)
                 if (v.object != 0 && !is_record_value(s, v) && !is_closure_value(s, v)) {
@@ -4784,6 +4854,14 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
             // (A reference of the argument's kind is the better: "Forward(T&)" over
             // "Forward(T&&)" for a variable, [over.ics.rank]/3.2.3.)
             if (ct.kind == TypeKind::LValueRef || ct.kind == TypeKind::RValueRef) exact += (ct.kind == TypeKind::LValueRef) == names_lvalue(p, arg_nodes[i]) ? 1 : 0;
+            if (unread_args & (1u << i)) {
+                // (An array only referred to, for a reference to an array of its type.)
+                const Type written_as = type_of(s, pt);
+                const Type given = canonical_type(s, args[i].type);
+                const Type referred = written_as.kind == TypeKind::LValueRef || written_as.kind == TypeKind::RValueRef ? canonical_type(s, written_as.a) : Type{};
+                viable = referred.kind == TypeKind::Array && referred.b == given.b && (canonical(s, referred.a) & ~kQualMask) == (canonical(s, given.a) & ~kQualMask);
+                continue;
+            }
             if (ct.kind == TypeKind::LValueRef || ct.kind == TypeKind::RValueRef) ct = canonical_type(s, ct.a);
             if (is_record_value(s, args[i]) || ct.kind == TypeKind::Record || ct.kind == TypeKind::Vector) {
                 // (An object of the parameter's class, or a vector of its vector type.)
@@ -6596,7 +6674,34 @@ bool variable_value(Sema* s, u32 decl, u32 inst, Value* out, Why* why) {
                 }
                 ok = ok && (bound == 0 || length == bound);
                 QualType kept = ok ? type_array(s, array.a, static_cast<u32>(length), false) : 0;
-                u32 at = ok ? persist_block(s, kept, own.data, static_cast<u32>(length)) : 0;
+                // (Its own storage, where a pointer into it is its address.)
+                bool own_storage = addressable_array_var(s, decl, inst);
+                u32 at = !ok ? 0 : own_storage ? persist_variable_block(s, decl, kept, own.data, static_cast<u32>(length)) : persist_block(s, kept, own.data, static_cast<u32>(length));
+                temp_end(temp);
+                ok = at != 0;
+                if (ok) {
+                    v = make_value(0, 64, true);
+                    v.object = at;
+                }
+                reason = ok ? Why::None : e.why == Why::None ? Why::Constant : e.why;
+            } else if (kind == TypeKind::Array && in.kind == NodeKind::InitList && !(array.flags & kTypeIncomplete) && !is_unresolved(s, array.a) &&
+                       canonical_type(s, array.a).kind == TypeKind::Record && addressable_array_var(s, decl, inst)) {
+                // An array of objects, "static inline constexpr FRigVMCompiledInFunctionArgument
+                // RigVMFunctionParameters_Execute[] = { { .Name = TEXT("Item"), ... }, ... };": its
+                // elements made in cells of their own, and kept as its own storage, which a pointer
+                // into is its address ("MakeArrayView(RigVMFunctionParameters_Execute)").
+                Temp temp = temp_begin(&s->scratch);
+                Cells own = {};
+                own.cap = 1024 + 2 * slot_count(s, record, 0);
+                own.data = push_array<Value>(&s->scratch, own.cap);
+                Eval e = {s, Env{inst, decl}, Why::None, nullptr, 0, &own};
+                Value made = {};
+                ok = aggregate_object(&e, record, in.first, &made, 1);
+                u32 length = ok ? slot_count(s, record, 0) : 0;
+                u64 have = 0;
+                const Value* slots = ok ? block_slots(&e, made.object, &have) : nullptr;
+                ok = ok && slots != nullptr && made.bits + length <= have;
+                u32 at = ok ? persist_variable_block(s, decl, record, slots + made.bits, length) : 0;
                 temp_end(temp);
                 ok = at != 0;
                 if (ok) {
@@ -7284,6 +7389,31 @@ bool sink_string(Sema* s, PointerSink* sink, const Value& v, u64 offset) {
     return true;
 }
 
+// A pointer `v` into the storage of an array variable (persist_variable_block), at an element:
+// put in `sink` at `offset` as that variable's address and the element's byte offset. False if
+// it is no such pointer.
+bool sink_variable(Sema* s, PointerSink* sink, const Value& v, u64 offset) {
+    if (sink == nullptr || sink->count == sink->cap || !(v.object & kValuePersist)) return false;
+    u32 base = (v.object & ~kValuePersist) - 1;
+    if (base >= s->const_cells.count) return false;
+    const Value head = s->const_cells.data[base];
+    if (head.width != kHeadVariable || head.object == 0 || head.type == 0 || is_unresolved(s, head.type)) return false;
+    const Type array = canonical_type(s, head.type);
+    if (array.kind != TypeKind::Array || is_unresolved(s, array.a)) return false;
+    u32 each = slot_count(s, array.a, 0);
+    u64 element_size = 0;
+    u32 element_align = 0;
+    Why why = Why::None;
+    if (each == 0 || v.bits % each != 0 || v.bits / each > array.b || !sema_size_align(s, array.a, &element_size, &element_align, &why)) return false;
+    ConstString& made = sink->strings[sink->count++];
+    made = {};
+    made.at = offset;
+    made.variable = head.object;
+    made.element = (v.bits / each) * element_size;
+    made.unit = 1;
+    return true;
+}
+
 // The bytes of an object of type `t` at `offset` in `out`, from its slots from *at on.
 bool write_object(Sema* s, QualType t, const Value* slots, u32 length, u32* at, u8* out, u64 size, u64 offset, u32 depth, PointerSink* sink) {
     if (t == 0 || depth > 16 || is_unresolved(s, t)) return false;
@@ -7297,6 +7427,7 @@ bool write_object(Sema* s, QualType t, const Value* slots, u32 length, u32* at, 
             Why why = Why::None;
             if (*at >= length || !sema_size_align(s, t, &bytes, &align, &why) || bytes > 8 || offset + bytes > size) return false;
             const Value v = slots[(*at)++];
+            if (c.kind == TypeKind::Pointer && v.object != 0 && bytes == 8 && sink_variable(s, sink, v, offset)) return true;  // (a variable's address)
             if (c.kind == TypeKind::Pointer && v.object != 0 && bytes == 8) return sink_string(s, sink, v, offset);  // (its bytes are the address's)
             if (c.kind == TypeKind::Pointer && function_address_value(s, v) && bytes == 8) {
                 // A function's address: put in `sink` too, for the module to write.

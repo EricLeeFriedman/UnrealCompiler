@@ -1,0 +1,27 @@
+// A constant object holding the address of a constant array, or of one of its elements, made
+// by a constexpr function: Unreal's reflection data "static constexpr FFunction Funcs[] = { {
+// ..., MakeView(Params) } };" names its parameters' table. The address of that variable, a
+// constant as clang has it (it was left as zeros, made by nothing). So too of a namespace's
+// array, an element past the first, and read by an initializer that runs before the tables'
+// own lines ("early" below).
+template <typename T> struct View { T* data; int num; constexpr View(T* d, int n) : data(d), num(n) {} };
+template <typename T, int N> constexpr View<const T> MakeView(const T (&a)[N]) { return View<const T>(a, N); }
+struct Arg { const char* name; int dir; };
+using Fn = int (*)();
+struct Func { const char* method; Fn fn; View<const Arg> params; const Arg* last; };
+struct Unit { static int Exec() { return 3; } };
+struct Statics;
+int read_early();
+int early = read_early();
+struct Statics {
+  static constexpr Arg Params[] = { { "Item", 1 }, { "Space", 2 } };
+  static constexpr Func Funcs[] = { { "Unit::Exec", &Unit::Exec, MakeView(Params), &Params[1] } };
+};
+constexpr int Numbers[] = { 5, 6, 7 };
+struct Span { const int* first; int count; };
+constexpr Span Tail = { &Numbers[1], 2 };
+int read_early() { return Statics::Funcs[0].params.num * 10 + Statics::Funcs[0].last->dir + Tail.first[1]; }
+int run() {
+  const Func& f = Statics::Funcs[0];
+  return early * 1000 + f.fn() * 100 + (f.params.data == Statics::Params ? 10 : 0) + (Tail.first == Numbers + 1 ? 1 : 0);
+}

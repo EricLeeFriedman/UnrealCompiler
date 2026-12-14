@@ -11,19 +11,19 @@ L0:
   %v16 = alloca i32, align 4
   %v17 = alloca i32, align 4
   call void @llvm.memset.p0.i64(ptr align 1 %v13, i8 0, i64 24, i1 false)
-  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %v13, ptr align 1 @.str.0, i64 3, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %v13, ptr align 1 @.str.3, i64 3, i1 false)
   %t0 = getelementptr inbounds i8, ptr %v13, i64 8
-  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %t0, ptr align 1 @.str.1, i64 4, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %t0, ptr align 1 @.str.4, i64 4, i1 false)
   %t1 = getelementptr inbounds i8, ptr %v13, i64 16
-  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %t1, ptr align 1 @.str.2, i64 2, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %t1, ptr align 1 @.str.5, i64 2, i1 false)
   call void @llvm.memset.p0.i64(ptr align 2 %v14, i8 0, i64 16, i1 false)
-  call void @llvm.memcpy.p0.p0.i64(ptr align 2 %v14, ptr align 2 @.str.3, i64 6, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 2 %v14, ptr align 2 @.str.6, i64 6, i1 false)
   %t2 = getelementptr inbounds i8, ptr %v14, i64 8
-  call void @llvm.memcpy.p0.p0.i64(ptr align 2 %t2, ptr align 2 @.str.4, i64 4, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 2 %t2, ptr align 2 @.str.7, i64 4, i1 false)
   call void @llvm.memset.p0.i64(ptr align 1 %v15, i8 0, i64 15, i1 false)
-  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %v15, ptr align 1 @.str.5, i64 5, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %v15, ptr align 1 @.str.8, i64 5, i1 false)
   %t3 = getelementptr inbounds i8, ptr %v15, i64 5
-  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %t3, ptr align 1 @.str.6, i64 2, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %t3, ptr align 1 @.str.9, i64 2, i1 false)
   store i32 0, ptr %v16, align 4
   store i32 0, ptr %v17, align 4
   br label %L1
@@ -119,13 +119,19 @@ L4:
 
 @.str.2 = private unnamed_addr constant [2 x i8] c"f\00", align 1
 
-@.str.3 = private unnamed_addr constant [3 x i16] [i16 120, i16 121, i16 0], align 2
+@.str.3 = private unnamed_addr constant [3 x i8] c"ab\00", align 1
 
-@.str.4 = private unnamed_addr constant [2 x i16] [i16 122, i16 0], align 2
+@.str.4 = private unnamed_addr constant [4 x i8] c"cde\00", align 1
 
-@.str.5 = private unnamed_addr constant [5 x i8] c"abcd\00", align 1
+@.str.5 = private unnamed_addr constant [2 x i8] c"f\00", align 1
 
-@.str.6 = private unnamed_addr constant [2 x i8] c"e\00", align 1
+@.str.6 = private unnamed_addr constant [3 x i16] [i16 120, i16 121, i16 0], align 2
+
+@.str.7 = private unnamed_addr constant [2 x i16] [i16 122, i16 0], align 2
+
+@.str.8 = private unnamed_addr constant [5 x i8] c"abcd\00", align 1
+
+@.str.9 = private unnamed_addr constant [2 x i8] c"e\00", align 1
 
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 

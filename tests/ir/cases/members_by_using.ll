@@ -22,21 +22,22 @@ L1:
   %t11 = load ptr, ptr %v31, align 8
   %t12 = call i32 @"?own@Archive@@QEAAHXZ"(ptr %t11)
   %t13 = add nsw i32 %t10, %t12
-  %t14 = call i32 @"?shared@State@@SAHH@Z"(i32 2)
-  %t15 = add nsw i32 %t13, %t14
-  %t16 = load ptr, ptr %v31, align 8
-  %t17 = call zeroext i1 @"?IsLoading@State@@QEBA_NH@Z"(ptr %t16, i32 1)
-  %t18 = zext i1 %t17 to i32
-  %t19 = add nsw i32 %t15, %t18
+  %t14 = load ptr, ptr %v31, align 8
+  %t15 = call i32 @"?shared@State@@SAHH@Z"(i32 2)
+  %t16 = add nsw i32 %t13, %t15
+  %t17 = load ptr, ptr %v31, align 8
+  %t18 = call zeroext i1 @"?IsLoading@State@@QEBA_NH@Z"(ptr %t17, i32 1)
+  %t19 = zext i1 %t18 to i32
+  %t20 = add nsw i32 %t16, %t19
   br label %L3
 L2:
-  %t20 = load ptr, ptr %v31, align 8
-  %t21 = getelementptr inbounds i8, ptr %t20, i64 12
-  %t22 = load i32, ptr %t21, align 4
+  %t21 = load ptr, ptr %v31, align 8
+  %t22 = getelementptr inbounds i8, ptr %t21, i64 12
+  %t23 = load i32, ptr %t22, align 4
   br label %L3
 L3:
-  %t23 = phi i32 [ %t19, %L1 ], [ %t22, %L2 ]
-  ret i32 %t23
+  %t24 = phi i32 [ %t20, %L1 ], [ %t23, %L2 ]
+  ret i32 %t24
 }
 
 define dso_local i32 @"?sparse@@YAHXZ"() {

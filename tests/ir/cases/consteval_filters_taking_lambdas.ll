@@ -92,26 +92,27 @@ L0:
   br label %L1
 L1:
   %t0 = load i32, ptr %v36, align 4
-  %t1 = call i32 @"?Num@?$Arr@W4Layout@@$01@@SAIXZ"()
-  %t2 = icmp ult i32 %t0, %t1
-  br i1 %t2, label %L2, label %L4
+  %t1 = load ptr, ptr %v32, align 8
+  %t2 = call i32 @"?Num@?$Arr@W4Layout@@$01@@SAIXZ"()
+  %t3 = icmp ult i32 %t0, %t2
+  br i1 %t3, label %L2, label %L4
 L2:
-  %t3 = load ptr, ptr %v32, align 8
-  %t4 = load i32, ptr %v36, align 4
-  %t5 = call ptr @"??A?$Arr@W4Layout@@$01@@QEBAAEBW4Layout@@I@Z"(ptr %t3, i32 %t4)
-  %t6 = load i32, ptr %t5, align 4
-  %t7 = load ptr, ptr %v33, align 8
-  %t8 = load i32, ptr %t7, align 4
-  %t9 = icmp eq i32 %t6, %t8
-  br i1 %t9, label %L5, label %L6
+  %t4 = load ptr, ptr %v32, align 8
+  %t5 = load i32, ptr %v36, align 4
+  %t6 = call ptr @"??A?$Arr@W4Layout@@$01@@QEBAAEBW4Layout@@I@Z"(ptr %t4, i32 %t5)
+  %t7 = load i32, ptr %t6, align 4
+  %t8 = load ptr, ptr %v33, align 8
+  %t9 = load i32, ptr %t8, align 4
+  %t10 = icmp eq i32 %t7, %t9
+  br i1 %t10, label %L5, label %L6
 L5:
   ret i1 true
 L6:
   br label %L3
 L3:
-  %t10 = load i32, ptr %v36, align 4
-  %t11 = add i32 %t10, 1
-  store i32 %t11, ptr %v36, align 4
+  %t11 = load i32, ptr %v36, align 4
+  %t12 = add i32 %t11, 1
+  store i32 %t12, ptr %v36, align 4
   br label %L1
 L4:
   ret i1 false

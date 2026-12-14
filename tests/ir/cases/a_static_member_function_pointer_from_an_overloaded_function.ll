@@ -21,19 +21,21 @@ L0:
   call void @llvm.memset.p0.i64(ptr align 4 %v34, i8 0, i64 4, i1 false)
   store i32 2, ptr %v34, align 4
   %t0 = load ptr, ptr %v30, align 8
+  %t1 = load ptr, ptr %v31, align 8
   call void @"?As@F@@QEAA?AUG@@AEBU2@@Z"(ptr %t0, ptr sret([4 x i8]) align 4 %m0, ptr %v34)
-  %t1 = load i32, ptr %m0, align 4
-  %t2 = load ptr, ptr %v30, align 8
-  %t3 = call zeroext i1 @"?Is@F@@QEBA_NXZ"(ptr %t2)
-  br i1 %t3, label %L1, label %L2
+  %t2 = load i32, ptr %m0, align 4
+  %t3 = load ptr, ptr %v30, align 8
+  %t4 = load ptr, ptr %v31, align 8
+  %t5 = call zeroext i1 @"?Is@F@@QEBA_NXZ"(ptr %t3)
+  br i1 %t5, label %L1, label %L2
 L1:
   br label %L3
 L2:
   br label %L3
 L3:
-  %t4 = phi i32 [ 100, %L1 ], [ 0, %L2 ]
-  %t5 = add nsw i32 %t1, %t4
-  ret i32 %t5
+  %t6 = phi i32 [ 100, %L1 ], [ 0, %L2 ]
+  %t7 = add nsw i32 %t2, %t6
+  ret i32 %t7
 }
 
 $"??$test@U?$Acc@$00@@@@YAHAEAUF@@AEBU?$Acc@$00@@@Z" = comdat any

@@ -25,7 +25,7 @@ L4:
 L5:
   br label %L6
 L6:
-  %t4 = phi ptr [ @"static.37.0", %L4 ], [ @"static.38.0", %L5 ]
+  %t4 = phi ptr [ @"static.37.1", %L4 ], [ @"static.38.2", %L5 ]
   br label %L3
 L3:
   %t5 = phi ptr [ @"static.36.0", %L1 ], [ %t4, %L6 ]
@@ -41,24 +41,24 @@ define dso_local ptr @"?get2@@YAPEBUDec@@H@Z"(i32 %a0) {
 L0:
   %v50 = alloca i32, align 4
   store i32 %a0, ptr %v50, align 4
-  %t0 = load atomic i32, ptr @"static.52.0.guard" unordered, align 4
+  %t0 = load atomic i32, ptr @"static.52.3.guard" unordered, align 4
   %t1 = call align 4 ptr @llvm.threadlocal.address.p0(ptr align 4 @_Init_thread_epoch)
   %t2 = load i32, ptr %t1, align 4
   %t3 = icmp sgt i32 %t0, %t2
   br i1 %t3, label %L1, label %L3
 L1:
-  call void @_Init_thread_header(ptr @"static.52.0.guard")
-  %t4 = load atomic i32, ptr @"static.52.0.guard" unordered, align 4
+  call void @_Init_thread_header(ptr @"static.52.3.guard")
+  %t4 = load atomic i32, ptr @"static.52.3.guard" unordered, align 4
   %t5 = icmp eq i32 %t4, -1
   br i1 %t5, label %L2, label %L3
 L2:
-  %v52 = getelementptr inbounds i8, ptr @"static.52.0", i64 0
+  %v52 = getelementptr inbounds i8, ptr @"static.52.3", i64 0
   store ptr @"??_7Dec@@6B@", ptr %v52, align 8
   store ptr @"??_7Rt@@6B@", ptr %v52, align 8
   %t6 = getelementptr inbounds i8, ptr %v52, i64 8
   %t7 = call i32 @"?ext@@YAHXZ"()
   store i32 %t7, ptr %t6, align 4
-  call void @_Init_thread_footer(ptr @"static.52.0.guard")
+  call void @_Init_thread_footer(ptr @"static.52.3.guard")
   br label %L3
 L3:
   %t8 = load i32, ptr %v50, align 4
@@ -69,7 +69,7 @@ L4:
 L5:
   br label %L6
 L6:
-  %t10 = phi ptr [ @"static.52.0", %L4 ], [ @"static.53.0", %L5 ]
+  %t10 = phi ptr [ @"static.52.3", %L4 ], [ @"static.53.4", %L5 ]
   ret ptr %t10
 }
 
@@ -290,13 +290,13 @@ declare nonnull ptr @llvm.threadlocal.address.p0(ptr nonnull)
 
 @"static.36.0" = internal constant <{ ptr }> <{ ptr @"??_7NoneDec@@6B@" }>, align 8
 
-@"static.37.0" = internal constant <{ ptr, [8 x i8] }> <{ ptr @"??_7BlockDec@@6B@", [8 x i8] c"\05\00\00\00\00\00\00\00" }>, align 8
+@"static.37.1" = internal constant <{ ptr, [8 x i8] }> <{ ptr @"??_7BlockDec@@6B@", [8 x i8] c"\05\00\00\00\00\00\00\00" }>, align 8
 
-@"static.38.0" = internal constant <{ ptr, ptr }> <{ ptr @"??_7Multi@@6BDec@@@", ptr @"??_7Multi@@6BTwo@@@" }>, align 8
+@"static.38.2" = internal constant <{ ptr, ptr }> <{ ptr @"??_7Multi@@6BDec@@@", ptr @"??_7Multi@@6BTwo@@@" }>, align 8
 
-@"static.52.0" = internal global [16 x i8] zeroinitializer, align 8
+@"static.52.3" = internal global [16 x i8] zeroinitializer, align 8
 
-@"static.52.0.guard" = internal global i32 0, align 4
+@"static.52.3.guard" = internal global i32 0, align 4
 
-@"static.53.0" = internal constant <{ ptr, ptr }> <{ ptr @"??_7Named@@6B@", ptr @.str.0 }>, align 8
+@"static.53.4" = internal constant <{ ptr, ptr }> <{ ptr @"??_7Named@@6B@", ptr @.str.0 }>, align 8
 

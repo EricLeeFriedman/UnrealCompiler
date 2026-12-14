@@ -15,7 +15,7 @@ target triple = "x86_64-pc-windows-msvc"
 
 define dso_local dllexport ptr @"?GetTypeDisplayText@?$TDataReferenceTypeInfo@UFAudioBuffer@Metasound@@@Metasound@@SAAEBUFText@@XZ"() {
 L0:
-  ret ptr @"static.53.1"
+  ret ptr @"static.53.0"
 }
 
 define dso_local dllexport ptr @"?GetTypeId@?$TDataReferenceTypeInfo@UFAudioBuffer@Metasound@@@Metasound@@SAQEBXXZ"() {
@@ -25,7 +25,7 @@ L0:
 
 define dso_local dllexport ptr @"?GetTypeDisplayText@?$TDataReferenceTypeInfo@U?$TVariable@UFAudioBuffer@Metasound@@@Metasound@@@Metasound@@SAAEBUFText@@XZ"() {
 L0:
-  ret ptr @"static.58.4"
+  ret ptr @"static.58.1"
 }
 
 define dso_local dllexport ptr @"?GetTypeId@?$TDataReferenceTypeInfo@U?$TVariable@UFAudioBuffer@Metasound@@@Metasound@@@Metasound@@SAQEBXXZ"() {
@@ -35,7 +35,7 @@ L0:
 
 define dso_local dllexport ptr @"?GetTypeDisplayText@?$TDataReferenceTypeInfo@U?$TArray@UFAudioBuffer@Metasound@@@@@Metasound@@SAAEBUFText@@XZ"() {
 L0:
-  ret ptr @"static.63.5"
+  ret ptr @"static.63.2"
 }
 
 define dso_local dllexport ptr @"?GetTypeId@?$TDataReferenceTypeInfo@U?$TArray@UFAudioBuffer@Metasound@@@@@Metasound@@SAQEBXXZ"() {
@@ -96,9 +96,9 @@ L9:
 
 @.str.2 = private unnamed_addr constant [12 x i16] [i16 65, i16 117, i16 100, i16 105, i16 111, i16 58, i16 65, i16 114, i16 114, i16 97, i16 121, i16 0], align 2
 
-@"static.53.1" = internal constant [4 x i8] c"\03\00\00\00", align 4
+@"static.53.0" = internal constant [4 x i8] c"\03\00\00\00", align 4
 
-@"static.58.4" = internal constant [4 x i8] c"\03\00\00\00", align 4
+@"static.58.1" = internal constant [4 x i8] c"\03\00\00\00", align 4
 
-@"static.63.5" = internal constant [4 x i8] c"\03\00\00\00", align 4
+@"static.63.2" = internal constant [4 x i8] c"\03\00\00\00", align 4
 

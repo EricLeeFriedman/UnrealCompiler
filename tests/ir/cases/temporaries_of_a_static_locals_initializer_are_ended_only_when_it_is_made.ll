@@ -71,8 +71,8 @@ L3:
 define dso_local i32 @"?size@@YAHXZ"() {
 L0:
   %m0 = alloca [4 x i8], align 4
-  %t0 = call ptr @llvm.threadlocal.address.p0(ptr @"static.34.0")
-  %t1 = call ptr @llvm.threadlocal.address.p0(ptr @"static.34.0.thread")
+  %t0 = call ptr @llvm.threadlocal.address.p0(ptr @"static.34.1")
+  %t1 = call ptr @llvm.threadlocal.address.p0(ptr @"static.34.1.thread")
   %t2 = load i32, ptr %t1, align 4
   %t3 = and i32 %t2, 1
   %t4 = icmp eq i32 %t3, 0
@@ -88,7 +88,7 @@ L1:
   call void @"??1T@@QEAA@XZ"(ptr %m0)
   br label %L2
 L2:
-  %t7 = call ptr @llvm.threadlocal.address.p0(ptr @"static.34.0")
+  %t7 = call ptr @llvm.threadlocal.address.p0(ptr @"static.34.1")
   %t8 = load i32, ptr %t7, align 4
   ret i32 %t8
 }
@@ -249,9 +249,9 @@ declare dso_local noundef nonnull ptr @"??2@YAPEAX_K@Z"(i64)
 
 @"static.32.0.guard" = internal global i32 0, align 4
 
-@"static.34.0" = internal thread_local global i32 0, align 4
+@"static.34.1" = internal thread_local global i32 0, align 4
 
-@"static.34.0.thread" = internal thread_local global i32 0, align 4
+@"static.34.1.thread" = internal thread_local global i32 0, align 4
 
 declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)
 

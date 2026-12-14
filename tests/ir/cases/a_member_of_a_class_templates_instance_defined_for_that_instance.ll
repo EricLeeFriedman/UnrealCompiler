@@ -3,17 +3,17 @@ target triple = "x86_64-pc-windows-msvc"
 
 define dso_local ptr @"?GetStaticType@?$Shader@UPolicyA@@@@SAAEAUMeta@@XZ"() {
 L0:
-  ret ptr @"static.35.2"
+  ret ptr @"static.35.0"
 }
 
 define dso_local ptr @"?GetStaticType@?$Shader@UPolicyB@@@@SAAEAUMeta@@XZ"() {
 L0:
-  ret ptr @"static.38.4"
+  ret ptr @"static.38.1"
 }
 
 define dso_local ptr @"?GetStaticType@?$Shader@UPolicyC@@@@SAAEAUMeta@@XZ"() {
 L0:
-  ret ptr @"static.40.3"
+  ret ptr @"static.40.2"
 }
 
 define dso_local i32 @"?Twice@?$Shader@UPolicyC@@@@SAHH@Z"(i32 %a0) {
@@ -112,9 +112,9 @@ $"?Member@?$Shader@UPolicyA@@@@QEBAHH@Z" = comdat any
 
 @.str.2 = private unnamed_addr constant [2 x i16] [i16 67, i16 0], align 2
 
-@"static.35.2" = internal global <{ ptr, [8 x i8] }> <{ ptr @.str.0, [8 x i8] c"\01\00\00\00\00\00\00\00" }>, align 8
+@"static.35.0" = internal global <{ ptr, [8 x i8] }> <{ ptr @.str.0, [8 x i8] c"\01\00\00\00\00\00\00\00" }>, align 8
 
-@"static.38.4" = internal global <{ ptr, [8 x i8] }> <{ ptr @.str.1, [8 x i8] c"\02\00\00\00\00\00\00\00" }>, align 8
+@"static.38.1" = internal global <{ ptr, [8 x i8] }> <{ ptr @.str.1, [8 x i8] c"\02\00\00\00\00\00\00\00" }>, align 8
 
-@"static.40.3" = internal global <{ ptr, [8 x i8] }> <{ ptr @.str.2, [8 x i8] c"\03\00\00\00\00\00\00\00" }>, align 8
+@"static.40.2" = internal global <{ ptr, [8 x i8] }> <{ ptr @.str.2, [8 x i8] c"\03\00\00\00\00\00\00\00" }>, align 8
 

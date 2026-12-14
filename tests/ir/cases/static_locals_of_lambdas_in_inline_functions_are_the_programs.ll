@@ -143,10 +143,10 @@ $"?Bump@Holder@@QEAAHXZ" = comdat any
 
 define internal i32 @"lambda.4"(ptr %closure) {
 L0:
-  %t0 = load i32, ptr @"static.27.0", align 4
+  %t0 = load i32, ptr @"static.27.5", align 4
   %t1 = add nsw i32 %t0, 1
-  store i32 %t1, ptr @"static.27.0", align 4
-  %t2 = load i32, ptr @"static.27.0", align 4
+  store i32 %t1, ptr @"static.27.5", align 4
+  %t2 = load i32, ptr @"static.27.5", align 4
   ret i32 %t2
 }
 
@@ -201,7 +201,7 @@ $"?w@?1???R<lambda_1>@?0??Bump@Holder@@QEAAHXZ@QEBA?A?<auto>@@XZ@4HA" = comdat a
 
 @"?w@?1???R<lambda_1>@?0??Bump@Holder@@QEAAHXZ@QEBA?A?<auto>@@XZ@4HA" = linkonce_odr dso_local global i32 50, comdat, align 4
 
-@"static.27.0" = internal global i32 7, align 4
+@"static.27.5" = internal global i32 7, align 4
 
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 

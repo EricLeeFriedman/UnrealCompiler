@@ -5,24 +5,24 @@ define dso_local i32 @"?f@@YAHH@Z"(i32 %a0) {
 L0:
   %v23 = alloca i32, align 4
   store i32 %a0, ptr %v23, align 4
-  %t0 = load atomic i32, ptr @"static.26.0.guard" unordered, align 4
+  %t0 = load atomic i32, ptr @"static.26.1.guard" unordered, align 4
   %t1 = call align 4 ptr @llvm.threadlocal.address.p0(ptr align 4 @_Init_thread_epoch)
   %t2 = load i32, ptr %t1, align 4
   %t3 = icmp sgt i32 %t0, %t2
   br i1 %t3, label %L1, label %L3
 L1:
-  call void @_Init_thread_header(ptr @"static.26.0.guard")
-  %t4 = load atomic i32, ptr @"static.26.0.guard" unordered, align 4
+  call void @_Init_thread_header(ptr @"static.26.1.guard")
+  %t4 = load atomic i32, ptr @"static.26.1.guard" unordered, align 4
   %t5 = icmp eq i32 %t4, -1
   br i1 %t5, label %L2, label %L3
 L2:
-  %v26 = getelementptr inbounds i8, ptr @"static.26.0", i64 0
+  %v26 = getelementptr inbounds i8, ptr @"static.26.1", i64 0
   call void @llvm.memset.p0.i64(ptr align 4 %v26, i8 0, i64 8, i1 false)
   %t6 = call ptr @"??0N@@QEAA@PEBD@Z"(ptr %v26, ptr @.str.3)
   %t7 = getelementptr inbounds i8, ptr %v26, i64 4
   %t8 = call ptr @"??0N@@QEAA@PEBD@Z"(ptr %t7, ptr @.str.4)
   %t9 = call i32 @atexit(ptr @"static.end.0")
-  call void @_Init_thread_footer(ptr @"static.26.0.guard")
+  call void @_Init_thread_footer(ptr @"static.26.1.guard")
   br label %L3
 L3:
   %t10 = load i32, ptr %v23, align 4
@@ -33,7 +33,7 @@ L3:
   %t15 = load i32, ptr %t14, align 4
   %t16 = sext i32 1 to i64
   %t17 = mul i64 %t16, 4
-  %t18 = getelementptr inbounds i8, ptr @"static.26.0", i64 %t17
+  %t18 = getelementptr inbounds i8, ptr @"static.26.1", i64 %t17
   %t19 = load i32, ptr %t18, align 4
   %t20 = add nsw i32 %t15, %t19
   ret i32 %t20
@@ -53,7 +53,7 @@ L0:
   %v27 = alloca i32, align 4
   store i32 %a0, ptr %v27, align 4
   %t0 = load i32, ptr %v27, align 4
-  %t1 = call zeroext i1 @"lambda.0"(ptr @"static.29.0", i32 %t0)
+  %t1 = call zeroext i1 @"lambda.0"(ptr @"static.29.2", i32 %t0)
   %t2 = zext i1 %t1 to i32
   ret i32 %t2
 }
@@ -70,9 +70,9 @@ L0:
 
 define internal void @"static.end.0"() {
 L0:
-  %t0 = getelementptr inbounds i8, ptr @"static.26.0", i64 4
+  %t0 = getelementptr inbounds i8, ptr @"static.26.1", i64 4
   call void @"??1N@@QEAA@XZ"(ptr %t0)
-  call void @"??1N@@QEAA@XZ"(ptr @"static.26.0")
+  call void @"??1N@@QEAA@XZ"(ptr @"static.26.1")
   ret void
 }
 
@@ -150,11 +150,11 @@ declare nonnull ptr @llvm.threadlocal.address.p0(ptr nonnull)
 
 @"static.25.0" = internal constant <{ ptr, [8 x i8], ptr, [8 x i8], ptr, [8 x i8] }> <{ ptr @.str.0, [8 x i8] c"\01\00\00\00\00\00\00\00", ptr @.str.1, [8 x i8] c"\02\00\00\00\00\00\00\00", ptr @.str.2, [8 x i8] c"\03\00\00\00\00\00\00\00" }>, align 8
 
-@"static.26.0" = internal global [8 x i8] zeroinitializer, align 4
+@"static.26.1" = internal global [8 x i8] zeroinitializer, align 4
 
-@"static.26.0.guard" = internal global i32 0, align 4
+@"static.26.1.guard" = internal global i32 0, align 4
 
-@"static.29.0" = internal global [1 x i8] zeroinitializer, align 1
+@"static.29.2" = internal global [1 x i8] zeroinitializer, align 1
 
 $"?twice@?1??h@@YAHH@Z@4V<lambda_1>@?0??1@YAHH@Z@A" = comdat any
 

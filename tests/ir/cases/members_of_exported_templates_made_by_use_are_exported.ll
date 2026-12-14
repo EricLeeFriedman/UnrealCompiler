@@ -3,7 +3,7 @@ target triple = "x86_64-pc-windows-msvc"
 
 define dso_local dllexport ptr @"?GetInstance@?$TC@UFG@@@@SAAEAU?$W@UFG@@@@XZ"() {
 L0:
-  ret ptr @"static.52.4"
+  ret ptr @"static.52.0"
 }
 
 define dso_local i32 @"?run@@YAHXZ"() {
@@ -62,7 +62,7 @@ L3:
 
 $"?Use@?$TC@UFG@@@@SAHXZ" = comdat any
 
-@"static.52.4" = internal global [8 x i8] zeroinitializer, align 8
+@"static.52.0" = internal global [8 x i8] zeroinitializer, align 8
 
 $"?x@?1??Create@?$F@$00H@@SAPEAU?$R@$00@@XZ@4U3@A" = comdat any
 

@@ -47,24 +47,24 @@ L0:
   %t2 = trunc i8 %t1 to i1
   br i1 %t2, label %L1, label %L2
 L1:
-  %t3 = load atomic i32, ptr @"static.46.0.guard" unordered, align 4
+  %t3 = load atomic i32, ptr @"static.46.1.guard" unordered, align 4
   %t4 = call align 4 ptr @llvm.threadlocal.address.p0(ptr align 4 @_Init_thread_epoch)
   %t5 = load i32, ptr %t4, align 4
   %t6 = icmp sgt i32 %t3, %t5
   br i1 %t6, label %L3, label %L5
 L3:
-  call void @_Init_thread_header(ptr @"static.46.0.guard")
-  %t7 = load atomic i32, ptr @"static.46.0.guard" unordered, align 4
+  call void @_Init_thread_header(ptr @"static.46.1.guard")
+  %t7 = load atomic i32, ptr @"static.46.1.guard" unordered, align 4
   %t8 = icmp eq i32 %t7, -1
   br i1 %t8, label %L4, label %L5
 L4:
-  %v46 = getelementptr inbounds i8, ptr @"static.46.0", i64 0
+  %v46 = getelementptr inbounds i8, ptr @"static.46.1", i64 0
   %t9 = call i32 @"?next@@YAHXZ"()
   store i32 %t9, ptr %v46, align 4
-  call void @_Init_thread_footer(ptr @"static.46.0.guard")
+  call void @_Init_thread_footer(ptr @"static.46.1.guard")
   br label %L5
 L5:
-  %t10 = load i32, ptr @"static.46.0", align 4
+  %t10 = load i32, ptr @"static.46.1", align 4
   ret i32 %t10
 L2:
   %t11 = sub nsw i32 0, 1
@@ -73,26 +73,26 @@ L2:
 
 define dso_local float @"?ratio@@YAMXZ"() {
 L0:
-  %t0 = load atomic i32, ptr @"static.48.0.guard" unordered, align 4
+  %t0 = load atomic i32, ptr @"static.48.2.guard" unordered, align 4
   %t1 = call align 4 ptr @llvm.threadlocal.address.p0(ptr align 4 @_Init_thread_epoch)
   %t2 = load i32, ptr %t1, align 4
   %t3 = icmp sgt i32 %t0, %t2
   br i1 %t3, label %L1, label %L3
 L1:
-  call void @_Init_thread_header(ptr @"static.48.0.guard")
-  %t4 = load atomic i32, ptr @"static.48.0.guard" unordered, align 4
+  call void @_Init_thread_header(ptr @"static.48.2.guard")
+  %t4 = load atomic i32, ptr @"static.48.2.guard" unordered, align 4
   %t5 = icmp eq i32 %t4, -1
   br i1 %t5, label %L2, label %L3
 L2:
-  %v48 = getelementptr inbounds i8, ptr @"static.48.0", i64 0
+  %v48 = getelementptr inbounds i8, ptr @"static.48.2", i64 0
   %t6 = call i32 @"?next@@YAHXZ"()
   %t7 = sitofp i32 %t6 to float
   %t8 = fdiv float %t7, 0x4010000000000000
   store float %t8, ptr %v48, align 4
-  call void @_Init_thread_footer(ptr @"static.48.0.guard")
+  call void @_Init_thread_footer(ptr @"static.48.2.guard")
   br label %L3
 L3:
-  %t9 = load float, ptr @"static.48.0", align 4
+  %t9 = load float, ptr @"static.48.2", align 4
   ret float %t9
 }
 
@@ -395,13 +395,13 @@ declare nonnull ptr @llvm.threadlocal.address.p0(ptr nonnull)
 
 @"static.26.0.guard" = internal global i32 0, align 4
 
-@"static.46.0" = internal global i32 0, align 4
+@"static.46.1" = internal global i32 0, align 4
 
-@"static.46.0.guard" = internal global i32 0, align 4
+@"static.46.1.guard" = internal global i32 0, align 4
 
-@"static.48.0" = internal global float 0.0, align 4
+@"static.48.2" = internal global float 0.0, align 4
 
-@"static.48.0.guard" = internal global i32 0, align 4
+@"static.48.2.guard" = internal global i32 0, align 4
 
 $"?n@?1??name@@YAAEBUName@@XZ@4U2@B" = comdat any
 

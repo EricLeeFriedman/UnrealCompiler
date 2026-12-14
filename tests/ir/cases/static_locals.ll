@@ -3,9 +3,9 @@ target triple = "x86_64-pc-windows-msvc"
 
 define dso_local i32 @"?plain@@YAHXZ"() {
 L0:
-  %t0 = load i32, ptr @"static.29.0", align 4
+  %t0 = load i32, ptr @"static.29.1", align 4
   %t1 = add nsw i32 %t0, 1
-  store i32 %t1, ptr @"static.29.0", align 4
+  store i32 %t1, ptr @"static.29.1", align 4
   %t2 = load i32, ptr @"static.28.0", align 4
   %t3 = add nsw i32 %t2, 1
   store i32 %t3, ptr @"static.28.0", align 4
@@ -143,14 +143,14 @@ $"?slot@@YAPEAHXZ" = comdat any
 define internal i32 @"?hidden@@YAHXZ"() {
 L0:
   %t0 = sext i32 1 to i64
-  %t1 = getelementptr inbounds i8, ptr @"static.31.0", i64 %t0
+  %t1 = getelementptr inbounds i8, ptr @"static.31.9", i64 %t0
   %t2 = load i8, ptr %t1, align 1
   %t3 = zext i8 %t2 to i32
   %t4 = add nsw i32 %t3, 3
   %t5 = trunc i32 %t4 to i8
   store i8 %t5, ptr %t1, align 1
   %t6 = sext i32 1 to i64
-  %t7 = getelementptr inbounds i8, ptr @"static.31.0", i64 %t6
+  %t7 = getelementptr inbounds i8, ptr @"static.31.9", i64 %t6
   %t8 = load i8, ptr %t7, align 1
   %t9 = zext i8 %t8 to i32
   ret i32 %t9
@@ -204,7 +204,7 @@ $"??$tick@_J@@YA_JXZ" = comdat any
 
 @"static.28.0" = internal global i32 5, align 4
 
-@"static.29.0" = internal global i32 7, align 4
+@"static.29.1" = internal global i32 7, align 4
 
 $"?n@?1??counter@@YAHXZ@4HA" = comdat any
 
@@ -234,7 +234,7 @@ $"?value@?1??slot@@YAPEAHXZ@4HA" = comdat any
 
 @"?value@?1??slot@@YAPEAHXZ@4HA" = linkonce_odr dso_local global i32 0, comdat, align 4
 
-@"static.31.0" = internal global [4 x i8] zeroinitializer, align 1
+@"static.31.9" = internal global [4 x i8] zeroinitializer, align 1
 
 $"?inner@?1??get@C@@SAHXZ@4HA" = comdat any
 

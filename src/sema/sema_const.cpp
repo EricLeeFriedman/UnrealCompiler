@@ -1965,6 +1965,7 @@ static Value* member_element(Eval* e, u32 array_node, u32 index_node, u32 depth,
 
 static bool subscript_operator(Sema* s, u32 found, u32 inst, bool reading, u32* chosen, QualType* fn_type);
 bool run_function(Eval* e, u32 chosen, u32 body_inst, QualType fn_type, Value* args, u32 argc, Value this_value, Value* out, u32 depth);
+static bool run_function_impl(Eval* e, u32 chosen, u32 body_inst, QualType fn_type, Value* args, u32 argc, Value this_value, Value* out, u32 depth);
 
 // The element "r[i]" names for an object of a class with an operator[] that returns a
 // reference: where that function's return statement points, "return data[i];". Null, having
@@ -4477,7 +4478,73 @@ enum : u64 { kEvalStackBytes = u64{4} << 20 };
 enum : u64 { kEvalStackBytes = u64{1} << 20 };
 #endif
 
+// Whether a call's result can be kept for the rest of the translation unit (Sema::const_calls):
+// a call given nothing, of a constexpr function that is no member and returns a value, as
+// "GetTypeSubstr<T>()" is called once for each character of a type's name by
+// "TypeSubstrToCharArray<T>". Its body reads nothing but its template's arguments and constants.
+static bool keeps_result(Eval* e, u32 chosen, QualType fn_type, u32 argc, const Value& this_value) {
+    Sema* s = e->s;
+    if (argc != 0 || this_value.object != 0 || e->returned_place != nullptr || e->in_default_argument || is_unresolved(s, fn_type)) return false;
+    const Type ft = canonical_type(s, fn_type);
+    if (ft.kind != TypeKind::Function || ft.c != 0 || is_unresolved(s, ft.a)) return false;
+    const Type rt = canonical_type(s, ft.a);
+    if (rt.kind == TypeKind::LValueRef || rt.kind == TypeKind::RValueRef || (rt.kind == TypeKind::Builtin && rt.builtin == Builtin::Void)) return false;
+    return is_constexpr_function(s, chosen);
+}
+
+// The result kept for such a call, as the caller's own copy. False if there is none to give.
+static bool kept_call_result(Eval* e, u32 fn, u32 inst, u64 key, Value* out) {
+    Sema* s = e->s;
+    const u32* head = s->const_calls.find(key);
+    for (u32 i = head != nullptr ? *head : 0; i != 0; i = s->const_call_list.data[i - 1].next) {
+        const ConstCall& c = s->const_call_list.data[i - 1];
+        if (c.fn != fn || !same_inst_args(s, c.inst, inst)) continue;
+        if (!is_record_value(s, c.value)) {
+            *out = c.value;
+            return true;
+        }
+        return e->cells != nullptr && copy_object(e, c.value, out);
+    }
+    return false;
+}
+
+// Keeps a call's result where it holds nothing of the call's cells but a whole object of its own
+// (kept in Sema::const_cells).
+static void keep_call_result(Eval* e, u32 fn, u32 inst, u64 key, const Value& result) {
+    Sema* s = e->s;
+    ConstCall c = {};
+    c.fn = fn;
+    c.inst = inst;
+    c.value = result;
+    if (result.object != 0 && !(result.object & kValuePersist)) {
+        if (!is_record_value(s, result) || result.bits != 0) return;
+        u64 length = 0;
+        const Value* slots = block_slots(e, result.object, &length);
+        if (slots == nullptr || length != slot_count(s, result.type, 0)) return;
+        c.value.object = persist_block(s, canonical(s, result.type) & ~kQualMask, slots, static_cast<u32>(length));
+        if (c.value.object == 0) return;
+    }
+    const u32* head = s->const_calls.find(key);
+    c.next = head != nullptr ? *head : 0;
+    s->const_call_list.push(c);
+    s->const_calls.put(key, s->const_call_list.count);
+}
+
 bool run_function(Eval* e, u32 chosen, u32 body_inst, QualType fn_type, Value* args, u32 argc, Value this_value, Value* out, u32 depth) {
+    Sema* s = e->s;
+    if (keeps_result(e, chosen, fn_type, argc, this_value)) {
+        u64 key = function_inst_key(s, chosen, body_inst);
+        if (kept_call_result(e, chosen, body_inst, key, out)) return true;
+        Value result = {};
+        if (!run_function_impl(e, chosen, body_inst, fn_type, args, argc, this_value, &result, depth)) return false;
+        keep_call_result(e, chosen, body_inst, key, result);
+        *out = result;
+        return true;
+    }
+    return run_function_impl(e, chosen, body_inst, fn_type, args, argc, this_value, out, depth);
+}
+
+static bool run_function_impl(Eval* e, u32 chosen, u32 body_inst, QualType fn_type, Value* args, u32 argc, Value this_value, Value* out, u32 depth) {
     Sema* s = e->s;
     // (The frame's own address: a local's may be elsewhere, where AddressSanitizer keeps it.)
 #if defined(_MSC_VER) && !defined(__clang__)

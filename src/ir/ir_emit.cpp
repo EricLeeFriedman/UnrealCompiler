@@ -4719,18 +4719,21 @@ Str static_local(Emit* e, u32 decl, Str* guard = nullptr, u32* bit = nullptr, bo
     // reported this" there; a lambda that makes a singleton keeps it there). One that cannot be
     // named so is this module's own: one for each object file.
     bool shared = (function_linkage[0] == 'l' || function_linkage[0] == 'w') && (e->typer.lambda_count == 0 || lambda != 0);
+    // (This module's own is numbered by the order the module makes them in, not by its instance:
+    // how many instances there are is sema's business, and the module's text stays the same.)
+    u32 own_number = m->static_keys.count;
     u64 name_at = arena_pos(e->scratch);
     put(e->scratch, str_lit("@\""));
     if (shared && lambda != 0 && !sema_mangle_static_local(s, decl, owner_fn, lambda_inst, declared_type(e, decl), e->scratch, lambda)) shared = false;
     if (lambda != 0) {
-        if (!shared) putf(e->scratch, "static.%u.%u", decl, owner_inst);
+        if (!shared) putf(e->scratch, "static.%u.%u", decl, own_number);
     } else if (shared) {
         if (!sema_mangle_static_local(s, decl, owner_fn, owner_inst, declared_type(e, decl), e->scratch)) {
             fail(e, "a static local variable of an inline function with no mangled name yet");
             return Str{};
         }
     } else {
-        putf(e->scratch, "static.%u.%u", decl, owner_inst);
+        putf(e->scratch, "static.%u.%u", decl, own_number);
     }
     put(e->scratch, str_lit("\""));
     Str name = Str{reinterpret_cast<const char*>(e->scratch->base) + name_at, arena_pos(e->scratch) - name_at};
@@ -4752,7 +4755,7 @@ Str static_local(Emit* e, u32 decl, Str* guard = nullptr, u32* bit = nullptr, bo
             if (shared && first + 1 < last && last < name.len) {
                 putf(e->scratch, "@\"??__J%.*s@51\"", static_cast<int>(last - first - 1), name.data + first + 1);
             } else {
-                putf(e->scratch, "@\"static.%u.%u.thread\"", decl, e->inst);
+                putf(e->scratch, "@\"static.%u.%u.thread\"", decl, own_number);
             }
             e->thread_guard = Str{reinterpret_cast<const char*>(e->scratch->base) + guard_at, arena_pos(e->scratch) - guard_at};
             new_thread_guard = true;
@@ -4783,7 +4786,7 @@ Str static_local(Emit* e, u32 decl, Str* guard = nullptr, u32* bit = nullptr, bo
         } else if (shared && first < last && last < name.len) {
             putf(e->scratch, "@\"?$TSS%u%.*s@4HA\"", e->guards, static_cast<int>(last - first), name.data + first);
         } else {
-            putf(e->scratch, "@\"static.%u.%u.guard\"", decl, e->inst);
+            putf(e->scratch, "@\"static.%u.%u.guard\"", decl, own_number);
         }
         guard_name = Str{reinterpret_cast<const char*>(e->scratch->base) + guard_at, arena_pos(e->scratch) - guard_at};
         ++e->guards;

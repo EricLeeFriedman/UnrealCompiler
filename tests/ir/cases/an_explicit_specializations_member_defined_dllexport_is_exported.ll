@@ -3,7 +3,7 @@ target triple = "x86_64-pc-windows-msvc"
 
 define dso_local dllexport ptr @"?GetTlsSlot@?$Single@VStack@@@@SAAEAIXZ"() {
 L0:
-  ret ptr @"static.25.1"
+  ret ptr @"static.25.0"
 }
 
 define dso_local i32 @"?run@@YAHXZ"() {
@@ -44,7 +44,7 @@ L0:
 
 $"?GetTlsSlot@?$Single@UOther@@@@SAAEAIXZ" = comdat any
 
-@"static.25.1" = internal global i32 5, align 4
+@"static.25.0" = internal global i32 5, align 4
 
 $"?Slot@?1??GetTlsSlot@?$Single@UOther@@@@SAAEAIXZ@4IA" = comdat any
 

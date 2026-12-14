@@ -17,31 +17,31 @@ L0:
 
 define dso_local i32 @"?g@@YAHXZ"() {
 L0:
-  %t0 = load atomic i32, ptr @"static.35.0.guard" unordered, align 4
+  %t0 = load atomic i32, ptr @"static.35.1.guard" unordered, align 4
   %t1 = call align 4 ptr @llvm.threadlocal.address.p0(ptr align 4 @_Init_thread_epoch)
   %t2 = load i32, ptr %t1, align 4
   %t3 = icmp sgt i32 %t0, %t2
   br i1 %t3, label %L1, label %L3
 L1:
-  call void @_Init_thread_header(ptr @"static.35.0.guard")
-  %t4 = load atomic i32, ptr @"static.35.0.guard" unordered, align 4
+  call void @_Init_thread_header(ptr @"static.35.1.guard")
+  %t4 = load atomic i32, ptr @"static.35.1.guard" unordered, align 4
   %t5 = icmp eq i32 %t4, -1
   br i1 %t5, label %L2, label %L3
 L2:
-  %v35 = getelementptr inbounds i8, ptr @"static.35.0", i64 0
+  %v35 = getelementptr inbounds i8, ptr @"static.35.1", i64 0
   %t6 = call i32 @atexit(ptr @"static.end.0")
-  call void @_Init_thread_footer(ptr @"static.35.0.guard")
+  call void @_Init_thread_footer(ptr @"static.35.1.guard")
   br label %L3
 L3:
-  %t7 = load i32, ptr @"static.35.0", align 4
-  %t8 = getelementptr inbounds i8, ptr @"static.35.0", i64 8
+  %t7 = load i32, ptr @"static.35.1", align 4
+  %t8 = getelementptr inbounds i8, ptr @"static.35.1", i64 8
   %t9 = load ptr, ptr %t8, align 8
   %t10 = sext i32 1 to i64
   %t11 = getelementptr inbounds i8, ptr %t9, i64 %t10
   %t12 = load i8, ptr %t11, align 1
   %t13 = sext i8 %t12 to i32
   %t14 = add nsw i32 %t7, %t13
-  %t15 = getelementptr inbounds i8, ptr @"static.36.0", i64 4
+  %t15 = getelementptr inbounds i8, ptr @"static.36.2", i64 4
   %t16 = load i32, ptr %t15, align 4
   %t17 = add nsw i32 %t14, %t16
   ret i32 %t17
@@ -51,24 +51,24 @@ define dso_local i32 @"?h@@YAHH@Z"(i32 %a0) {
 L0:
   %v37 = alloca i32, align 4
   store i32 %a0, ptr %v37, align 4
-  %t0 = load atomic i32, ptr @"static.39.0.guard" unordered, align 4
+  %t0 = load atomic i32, ptr @"static.39.3.guard" unordered, align 4
   %t1 = call align 4 ptr @llvm.threadlocal.address.p0(ptr align 4 @_Init_thread_epoch)
   %t2 = load i32, ptr %t1, align 4
   %t3 = icmp sgt i32 %t0, %t2
   br i1 %t3, label %L1, label %L3
 L1:
-  call void @_Init_thread_header(ptr @"static.39.0.guard")
-  %t4 = load atomic i32, ptr @"static.39.0.guard" unordered, align 4
+  call void @_Init_thread_header(ptr @"static.39.3.guard")
+  %t4 = load atomic i32, ptr @"static.39.3.guard" unordered, align 4
   %t5 = icmp eq i32 %t4, -1
   br i1 %t5, label %L2, label %L3
 L2:
-  %v39 = getelementptr inbounds i8, ptr @"static.39.0", i64 0
+  %v39 = getelementptr inbounds i8, ptr @"static.39.3", i64 0
   %t6 = load i32, ptr %v37, align 4
   %t7 = call ptr @"??0R@@QEAA@H@Z"(ptr %v39, i32 %t6)
-  call void @_Init_thread_footer(ptr @"static.39.0.guard")
+  call void @_Init_thread_footer(ptr @"static.39.3.guard")
   br label %L3
 L3:
-  %t8 = load i32, ptr @"static.39.0", align 4
+  %t8 = load i32, ptr @"static.39.3", align 4
   ret i32 %t8
 }
 
@@ -163,7 +163,7 @@ L20:
 
 define internal void @"static.end.0"() {
 L0:
-  call void @"??1Q@@QEAA@XZ"(ptr @"static.35.0")
+  call void @"??1Q@@QEAA@XZ"(ptr @"static.35.1")
   ret void
 }
 
@@ -262,15 +262,15 @@ declare nonnull ptr @llvm.threadlocal.address.p0(ptr nonnull)
 
 @"static.33.0" = internal global [8 x i8] c"\01\00\00\00\02\00\00\00", align 4
 
-@"static.35.0" = internal global <{ [8 x i8], ptr }> <{ [8 x i8] c"\03\00\00\00\00\00\00\00", ptr @.str.0 }>, align 8
+@"static.35.1" = internal global <{ [8 x i8], ptr }> <{ [8 x i8] c"\03\00\00\00\00\00\00\00", ptr @.str.0 }>, align 8
 
-@"static.35.0.guard" = internal global i32 0, align 4
+@"static.35.1.guard" = internal global i32 0, align 4
 
-@"static.36.0" = internal constant [8 x i8] c"\04\00\00\00\05\00\00\00", align 4
+@"static.36.2" = internal constant [8 x i8] c"\04\00\00\00\05\00\00\00", align 4
 
-@"static.39.0" = internal global [4 x i8] zeroinitializer, align 4
+@"static.39.3" = internal global [4 x i8] zeroinitializer, align 4
 
-@"static.39.0.guard" = internal global i32 0, align 4
+@"static.39.3.guard" = internal global i32 0, align 4
 
 $"?r@?1???$t@D@@YAHXZ@4UR@@A" = comdat any
 

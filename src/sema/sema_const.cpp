@@ -3703,6 +3703,15 @@ static bool place_string_call(const Sema* s, u32 node) {
 
 static bool local_object_in(Eval* e, QualType type, u32 init, Value* out, u32 depth, Value* args, Expr* typed);
 
+// "TStringView(Ptr)", a class template named without arguments: the class the arguments deduce,
+// as the expression is typed. 0 if none.
+static QualType deduced_construct(Eval* e, u32 node) {
+    bool invalid = false;
+    QualType deduced = unevaluated_type(e->s, node, e->env, &invalid);
+    if (deduced == 0 || invalid || is_unresolved(e->s, deduced) || canonical_type(e->s, deduced).kind != TypeKind::Record) return 0;
+    return deduced;
+}
+
 // A local variable of class type `type` from its initializer: nothing, "(args)", "{args}" or
 // an expression. (The arguments are kept on the scratch arena: as many as a call takes, and
 // "TStaticArray<T, N>(V[I]...)" can be many, which would not fit the stack of every call.)
@@ -3728,6 +3737,7 @@ static bool local_object_in(Eval* e, QualType type, u32 init, Value* out, u32 de
         // "T(args)" or "T{args}" of this class: made from those, as "(args)" would be.
         const Node tn = p->nodes.data[in.first];
         QualType made = read_type_id(s, tn.tok, tn.extra, e->env);
+        if (made == 0 || is_unresolved(s, made)) made = deduced_construct(e, init);
         if (made != 0 && !is_unresolved(s, made) && (canonical(s, made) & ~kQualMask) == (canonical(s, type) & ~kQualMask)) {
             u32 first = tn.next;
             in.kind = NodeKind::ParenInit;
@@ -3799,6 +3809,9 @@ static bool local_object_in(Eval* e, QualType type, u32 init, Value* out, u32 de
         } else if (typed[argc].type == 0) {
             typed[argc].type = expression_type(e, arg, depth + 1);
             typed[argc].category = kLvalue;
+            // (Of a reference, what it refers to: a parameter "const C (&In)[N]" is an array.)
+            const Type held = typed[argc].type != 0 && !is_unresolved(s, typed[argc].type) ? canonical_type(s, typed[argc].type) : Type{};
+            if (held.kind == TypeKind::LValueRef || held.kind == TypeKind::RValueRef) typed[argc].type = held.a;
         }
         ++argc;
     }
@@ -4465,6 +4478,26 @@ static int object_operator_call(Eval* e, u32 callee_node, u32 first_arg, u32* fo
     return -1;
 }
 
+// The type of argument `node`, a string literal or a pointer, as a converting constructor takes it:
+// the literal's array (an lvalue), else what the expression's type holds. Type 0 if not known.
+static Expr pointer_arg_expr(Eval* e, u32 node, u32 depth) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    Expr x = {};
+    x.category = kLvalue;
+    for (u32 steps = 0; node != 0 && steps < 8 && p->nodes.data[node].kind == NodeKind::Paren; ++steps) node = p->nodes.data[node].first;
+    if (node == 0) return x;
+    if (p->nodes.data[node].kind == NodeKind::String) {
+        x.type = string_literal_type(s, node);
+        return x;
+    }
+    QualType type = expression_type(e, node, depth + 1);
+    if (type == 0 || is_unresolved(s, type)) return x;
+    const Type c = canonical_type(s, type);
+    x.type = c.kind == TypeKind::LValueRef || c.kind == TypeKind::RValueRef ? c.a : type;
+    return x;
+}
+
 bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
     Sema* s = e->s;
     const Parser* p = s->p;
@@ -4753,6 +4786,14 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
             if (ct.kind == TypeKind::LValueRef || ct.kind == TypeKind::RValueRef) ct = canonical_type(s, ct.a);
             if (is_record_value(s, args[i]) || ct.kind == TypeKind::Record || ct.kind == TypeKind::Vector) {
                 // (An object of the parameter's class, or a vector of its vector type.)
+                if (ct.kind == TypeKind::Record && !is_record_value(s, args[i]) && args[i].object != 0 && e->cells != nullptr) {
+                    // (A string or a pointer, for a parameter of a class that converts from it by
+                    // a constructor, "Count(TEXT("ab"))" for "FStringView": made from it as the
+                    // function is run.)
+                    Expr given = pointer_arg_expr(e, arg_nodes[i], depth);
+                    viable = given.type != 0 && expr_converts(s, given, type_record(s, ct.a, ct.d)) == 1;
+                    continue;
+                }
                 if (ct.kind == TypeKind::Record) {
                     viable = is_record_value(s, args[i]) && ct.kind == TypeKind::Record && ct.a == canonical_type(s, args[i].type).a && ct.d == canonical_type(s, args[i].type).d;
                     if (!viable && is_record_value(s, args[i]) && (e->cells != nullptr) && canonical_type(s, args[i].type).kind == TypeKind::Record) {
@@ -4898,11 +4939,22 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
     for (u32 i = 0; i < argc; ++i) {
         if (list_args & (1u << i)) args[i].type = 0;  // (a pointer to the array's first, as passed)
     }
+    const Type ft = canonical_type(s, fn_type);
+    for (u32 i = 0; i < argc && i < ft.c; ++i) {
+        // (A string or a pointer for a parameter of a class: the object its converting
+        // constructor makes of it, as viable above.)
+        if (is_record_value(s, args[i]) || args[i].object == 0 || e->cells == nullptr || is_unresolved(s, s->type_lists.data[ft.b + i])) continue;
+        Type pc = canonical_type(s, s->type_lists.data[ft.b + i]);
+        if (pc.kind == TypeKind::LValueRef || pc.kind == TypeKind::RValueRef) pc = canonical_type(s, pc.a);
+        if (pc.kind != TypeKind::Record) continue;
+        Value from = args[i];
+        Expr typed_from = pointer_arg_expr(e, arg_nodes[i], depth);
+        if (typed_from.type == 0 || !construct(e, type_record(s, pc.a, pc.d), &from, &typed_from, 1, &args[i], depth + 1)) return fail(e, Why::Call);
+    }
     Value given[16];  // plain-data-ok: copied below up to `argc`
     for (u32 i = 0; i < argc; ++i) given[i] = args[i];
     if (!run_function(e, chosen, body_inst, fn_type, args, argc, this_value, out, depth)) return false;
     // What the function wrote through a reference, into the argument's place.
-    const Type ft = canonical_type(s, fn_type);
     for (u32 i = 0; i < argc && i < ft.c; ++i) {
         if (!writes_through(s, s->type_lists.data[ft.b + i]) || is_record_value(s, given[i]) || (list_args & (1u << i))) continue;
         const Value& now = args[i];
@@ -6114,6 +6166,10 @@ bool eval(Eval* e, u32 node, Value* out, u32 depth) {
             const Node tn = s->p->nodes.data[type_node];
             u32 operand = tn.next;
             QualType type = read_type_id(s, tn.tok, tn.extra, e->env);
+            if (n.kind == NodeKind::Construct && (type == 0 || is_unresolved(s, type))) {
+                QualType deduced = deduced_construct(e, node);
+                if (deduced != 0) type = deduced;
+            }
             if (type == 0) return fail(e, Why::Constant);
             if (is_unresolved(s, type)) return fail(e, unresolved_why(s, type));
             TypeKind made = canonical_type(s, type).kind;

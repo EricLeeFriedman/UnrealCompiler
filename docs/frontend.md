@@ -223,7 +223,9 @@ object, and it needs nothing new from elsewhere.
 `--pch-obj` does the same for debug information, which was most of the time left. The PCH's
 object describes every class the prefix defines, whether it is used or not, and keeps them
 all (the compile unit's `retainedTypes`). It also describes in full the template instances
-those classes name, made or not. A module built from the PCH declares those classes
+those classes name, made or not, but only declares the instances that only such an unmade
+instance names: those can go on without end (Eigen's `Transpose<Transpose<...>>`, which ran
+ResonanceAudio's PCH out of memory), and a module that makes one describes it itself. A module built from the PCH declares those classes
 (`DIFlagFwdDecl`, with their unique names), so the debugger finds them in the PCH's object, as
 it does for any class declared in one object and defined in another. The module still
 describes, in full, its own classes, the instances it makes, and the classes the prefix

@@ -19943,6 +19943,26 @@ static Str image_address(Emit* e, u32 node, QualType pointer) {
         }
     }
     {
+        // A lambda that captures nothing, as the function it converts to (UHT's PartialInfo
+        // tables, "{ [](ETypeConstructPhase) -> FPartialClass* { return &...; }, ...}"): that
+        // function's address, as clang has it. (Made when the program starts, the table could be
+        // read before it is: by the registration another initializer runs.)
+        u32 lambda = inner;
+        if (lambda != 0 && p->nodes.data[lambda].kind == NodeKind::Unary && p->nodes.data[lambda].op == static_cast<u16>(Tok::Plus)) lambda = p->nodes.data[lambda].first;
+        for (u32 steps = 0; steps < 8 && lambda != 0 && p->nodes.data[lambda].kind == NodeKind::Paren; ++steps) lambda = p->nodes.data[lambda].first;
+        const Type pc = canonical_type(s, pointer);
+        if (lambda != 0 && p->nodes.data[lambda].kind == NodeKind::Lambda && pc.kind == TypeKind::Pointer && canonical_type(s, pc.a).kind == TypeKind::Function) {
+            u64 before = arena_pos(e->out);
+            Val v = closure_pointer(e, lambda, pointer);
+            // (The lambda's function, defined now if it was not: written whole, before the
+            // global.)
+            Str written = Str{reinterpret_cast<const char*>(e->out->base) + before, arena_pos(e->out) - before};
+            bool defined_only = written.len == 0 || (written.len > 7 && std::memcmp(written.data, "define ", 7) == 0);
+            if (e->why != nullptr || v.text.len == 0 || v.text.data[0] != '@' || !defined_only) return Str{};
+            return v.text;
+        }
+    }
+    {
         // An element of such an array at an index that is a constant, "&Table[1]" or
         // "Table + 1": the array's address and the element's offset, as clang has it.
         u32 array_node = 0;

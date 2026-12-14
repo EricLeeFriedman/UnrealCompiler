@@ -4649,6 +4649,15 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
             u32 defined = definition_of(s, fn, candidate_inst);
             if (defined == 0 || defined == fn || p->decls.data[defined].init == 0) continue;
             fn = defined;
+            // (The same function as one chosen already, found again by its definition: not
+            // another candidate.)
+            if (fn == chosen) continue;
+        } else if (fn == chosen) {
+            // (Its definition, after a declaration of it was chosen, "constexpr int h(int);
+            // constexpr int h(int a) {...}": the one, read in its own instance.)
+            body_inst = candidate_inst;
+            fn_type = type;
+            continue;
         }
         // (A match by "..." is worse than any other, [over.ics.rank]/2.)
         bool by_ellipsis = ft.c != argc;

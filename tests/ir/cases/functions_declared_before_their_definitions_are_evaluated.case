@@ -1,0 +1,19 @@
+// A constexpr function, or function template, declared before it is defined is one function: a
+// call of it is evaluated by its definition, and the global it initializes is constant data, as
+// clang has it. (Unreal's MakeTuple is declared so, and every TStructOpsFakeVTableInstance table
+// is made by it.)
+constexpr int h(int a);
+constexpr int h(int a) { return a + 1; }
+int z1 = h(5);
+template <class T> constexpr int g(T a);
+template <class T> constexpr int g(T a) { return a * 3; }
+int z2 = g(5);
+int z3 = g<long long>(6);
+template <class T> constexpr T&& Fw(T& o) { return static_cast<T&&>(o); }
+template <class A, class B> struct Pair { A a; B b; constexpr Pair(A x, B y) : a(x), b(y) {} };
+template <class A, class B> constexpr Pair<A, B> MakePair(A&& x, B&& y);
+template <class A, class B> constexpr Pair<A, B> MakePair(A&& x, B&& y) { return Pair<A, B>(Fw<A>(x), Fw<B>(y)); }
+int f1(int x) { return x + 100; }
+using Fn = int (*)(int);
+Pair<int, Fn> z4 = MakePair(7, &f1);
+int run() { return z1 + z2 + z3 + z4.a + z4.b(1); }

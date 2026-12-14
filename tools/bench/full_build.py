@@ -16,7 +16,8 @@ editor that comes out starts and runs tests.
   build  ucc-build runs the plan. The engine's binaries are overwritten, as a build would. Writes
          build.json: ucc-build's exit code, the time, and the first error lines.
   check  Runs the editor that was built: it starts with no window and quits
-         (-nullrhi -unattended -ExecCmds=Quit), then runs the automation tests named by --tests
+         (-nullrhi -unattended -ExecCmds=QUIT_EDITOR: the editor has no "Quit" command, only
+         UGameEngine does), then runs the automation tests named by --tests
          (default "System.Core"), each with a time limit. check.json.
 
     python tools/bench/full_build.py plan  [--work bench-results/full-build] [--share-inline] [--pch]
@@ -491,9 +492,9 @@ def cmd_check(args) -> int:
     work = Path(args.work)
     editor = Path(args.engine) / "Engine" / "Binaries" / "Win64" / "UnrealEditor-Cmd.exe"
     common = [str(editor), args.project, "-nullrhi", "-unattended", "-nosplash", "-nosound", "-stdout", "-NoXGE", "-nop4", "-ddc=NoShared"]
-    runs = [("start and quit", common + ["-ExecCmds=Quit"])]
+    runs = [("start and quit", common + ["-ExecCmds=QUIT_EDITOR"])]
     for test in args.tests:
-        runs.append((f"tests {test}", common + [f"-ExecCmds=Automation RunTests {test};Quit", "-TestExit=Automation Test Queue Empty"]))
+        runs.append((f"tests {test}", common + [f"-ExecCmds=Automation RunTests {test};QUIT_EDITOR", "-TestExit=Automation Test Queue Empty"]))
     results = []
     for label, command in runs:
         started = time.time()

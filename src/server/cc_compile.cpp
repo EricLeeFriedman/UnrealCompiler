@@ -289,7 +289,20 @@ i32 cc_compile(Arena* arena, const CcSettings& settings, Slice<Str> raw) {
     IrStats stats = {};
     Str module = ir_emit_module(sema, out_arena, scratch, &stats, ir_options);
     if (has_line_starting(module, "; not generated")) {
-        if (settings.verbose) errf("ucc: %s: %u of %u functions generated\n", cc.source.data, stats.generated, stats.functions);
+        if (settings.verbose) {
+            errf("ucc: %s: %u of %u functions generated\n", cc.source.data, stats.generated, stats.functions);
+            // (Each one left out, and why: the module's "; not generated" lines.)
+            const char* prefix = "; not generated";
+            u64 n = strlen(prefix);
+            for (u64 at = 0; at < module.len;) {
+                const void* nl = memchr(module.data + at, '\n', module.len - at);
+                u64 end = nl ? static_cast<u64>(static_cast<const char*>(nl) - module.data) : module.len;
+                if (end - at >= n && memcmp(module.data + at, prefix, n) == 0) errf("ucc:   %.*s\n", static_cast<int>(end - at), module.data + at);
+                at = end + 1;
+            }
+        }
+        // (With keep_ir, the module is left for a look at what is missing.)
+        if (settings.keep_ir) os_write_file(os_of(arena, concat(arena, cc.object, str_lit(".ucc.ll"))), bytes_of(module));
         return kCcIncomplete;
     }
     u64 emitted = os_now_ns();

@@ -13897,6 +13897,16 @@ struct DebugTypes {
     u32 depth;
     Array<u32> pending;        // the classes and enums named and not yet described: (QualType, node) pairs
     Array<u32> retained;       // classes described that nothing here may name (the compile unit's retainedTypes)
+    // A precompiled prefix's object (Module::pch_object) describes in full the instances its
+    // classes name, made or not, but not the ones only such an unmade instance names: those can
+    // go on without end (Eigen's Transpose<Transpose<...>>). While describing an unmade instance,
+    // `naming_unmade` is set, and the classes it names first are in `declared_only` (by node).
+    // Made means chosen before the descriptions began (`chosen`, one byte per instance then):
+    // laying an instance out to describe it chooses the instances its declarations name.
+    bool naming_unmade;
+    HashMap<u64, u32> declared_only;
+    u8* chosen;
+    u32 chosen_count;
 };
 UC_ASSERT_PLAIN_DATA(DebugTypes);
 
@@ -14143,10 +14153,14 @@ static void debug_record(DebugTypes* t, QualType record, u32 id) {
     u32 file = debug_place(t, p->decls.data[rc.a].tok, &line);
     // In full where the program has the class complete: one that is no template's, or an
     // instance that was made (a class of an instance, where that instance was); else declared.
-    bool complete = true;
+    bool made = true;
+    for (u32 inst = rc.d; inst != 0 && made; inst = s->insts.data[inst].parent) {
+        made = t->m->pch_object ? inst < t->chosen_count && t->chosen[inst] != 0 : (s->insts.data[inst].flags & kInstChosen) != 0;
+    }
     // (A precompiled prefix's object describes the instances its classes name in full, made or
-    // not: the modules made from it do not reach them through those classes.)
-    for (u32 inst = rc.d; inst != 0 && complete && !t->m->pch_object; inst = s->insts.data[inst].parent) complete = (s->insts.data[inst].flags & kInstChosen) != 0;
+    // not: the modules made from it do not reach them through those classes. Not the ones only
+    // an unmade instance names, DebugTypes::naming_unmade.)
+    bool complete = made || (t->m->pch_object && t->declared_only.find(id) == nullptr);
     // (A class the precompiled prefix defines is described in the prefix's object, and declared
     // here: the debugger finds it by its unique name.)
     if (complete && unique && rc.d == 0 && in_prefix_object(t->m, rc.a)) complete = false;
@@ -14154,6 +14168,8 @@ static void debug_record(DebugTypes* t, QualType record, u32 id) {
     const RecordLayout* found = complete ? sema_type_layout(s, record, &why) : nullptr;
     Array<u32> elements = {};
     elements.init(scratch, 16);
+    bool naming_unmade = t->naming_unmade;
+    t->naming_unmade = !made;
     if (found != nullptr) {
         ++t->depth;
         const RecordLayout layout = *found;
@@ -14262,6 +14278,7 @@ static void debug_record(DebugTypes* t, QualType record, u32 id) {
         }
         --t->depth;
     }
+    t->naming_unmade = naming_unmade;
     putf(t->out, "!%u = distinct !DICompositeType(tag: %s, ", id, tag);
     if (name.len != 0) {
         put_debug_name(t->out, "name", name);
@@ -14463,6 +14480,7 @@ static u32 debug_type(DebugTypes* t, QualType q) {
             t->types.put(q, id);
             t->pending.push(q);
             t->pending.push(id);
+            if (t->naming_unmade) t->declared_only.put(id, 1);
             return id;
         }
         case TypeKind::Enum: {
@@ -14635,6 +14653,12 @@ static void debug_finish(Module* m, u64 start) {
     t.file_list.init(scratch, 64);
     t.pending.init(scratch, 256);
     t.retained.init(scratch, 256);
+    t.declared_only.init(scratch, 256);
+    if (m->pch_object) {
+        t.chosen_count = s->insts.count;
+        t.chosen = push_array<u8>(scratch, t.chosen_count + 1);
+        for (u32 i = 0; i < t.chosen_count; ++i) t.chosen[i] = (s->insts.data[i].flags & kInstChosen) != 0;
+    }
     putf(out, "!llvm.dbg.cu = !{!0}\n!llvm.module.flags = !{!1, !2, !%u}\n\n", ghash);
     u32 main_id = debug_file_id(&t, main_file);
     // (A precompiled prefix's object describes every class the prefix defines, used here or not:

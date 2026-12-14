@@ -96,6 +96,14 @@ endif()
 if(NOT module MATCHES "DICompositeType[^\n]*name: \"Forward\"[^\n]*elements:")
     message(FATAL_ERROR "${WORK}/obj.ll does not describe Forward")
 endif()
+# An unmade instance named by a class of the prefix is described there; the instances only such
+# an instance names are declared, or Chain<Chain<...>> would go on without end.
+if(NOT object MATCHES "DICompositeType[^\n]*name: \"Chain<int>\"[^\n]*elements:")
+    message(FATAL_ERROR "${WORK}/t.pch.ll does not describe Chain<int>")
+endif()
+if(NOT object MATCHES "DICompositeType[^\n]*name: \"Chain<struct Chain<int> >\"[^\n]*DIFlagFwdDecl")
+    message(FATAL_ERROR "${WORK}/t.pch.ll should only declare Chain<Chain<int>>")
+endif()
 # The shared image: made by a's job, read by b's; refused (and the headers read) for c's, whose
 # packing differs.
 run(--jobs "${WORK}/a.txt" --pch-out "${WORK}/shared.pch" --prefix-includes 1)

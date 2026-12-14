@@ -1,0 +1,32 @@
+// Constant evaluation of the shapes MSVC's constexpr std::string and std::mutex constructors use: a reference local to a member written through ("auto& _My_data = _Mypair._Myval2;"), "return;" in a function that returns nothing, a base's function named by a using-declaration ("using _Primary_char_traits::copy;"), member functions that differ only in const ("_Getal()"), __builtin_memcpy between arrays, and a member given empty braces ("_Critical_section = {};"). Each object is a constant, as clang has it.
+struct Base { static constexpr char* copy(char* d, const char* s, unsigned long long n) { __builtin_memcpy(d, s, n); return d; } };
+struct Traits : private Base { using Base::copy; };
+struct Crit { void* a; void* b; };
+struct Alloc { int Id; };
+struct Val { char Buf[16]; unsigned long long Size; unsigned long long Res; };
+struct Str {
+  Val V;
+  Alloc Al;
+  constexpr Alloc& Getal() { return Al; }
+  constexpr const Alloc& Getal() const { return Al; }
+  constexpr void Construct(const char* p, unsigned long long n) {
+    auto& d = V;
+    auto& al = Getal();
+    al.Id = 3;
+    if (n < 16) { d.Size = n; d.Res = 15; Traits::copy(d.Buf, p, n + 1); return; }
+    d.Size = 99;
+  }
+  constexpr Str(const char* p) : V(), Al() { unsigned long long n = 0; while (p[n]) ++n; Construct(p, n); }
+};
+struct Mutex {
+  struct { Crit Cs; long Id; int Type; } S;
+  constexpr Mutex() : S() { S.Cs = {}; S.Id = -1; S.Type = 2; }
+};
+extern const Str Name = "visible";
+Mutex Lock;
+int run() {
+  int r = 0;
+  if (Name.V.Size == 7 && Name.V.Buf[0] == 'v' && Name.V.Buf[7] == 0 && Name.Al.Id == 3) r |= 1;
+  if (Lock.S.Id == -1 && Lock.S.Type == 2) r |= 2;
+  return r;
+}

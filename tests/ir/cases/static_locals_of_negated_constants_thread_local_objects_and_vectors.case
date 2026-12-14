@@ -1,0 +1,14 @@
+// Static locals clang makes constants: a 64-bit one given a negated 32-bit constant ("static int64 LastHitchFrame = -ScreenshotFrameLag;", all 64 bits of -10), a thread_local one whose constexpr constructor leaves it a constant and whose destructor is registered the first time through in each thread (Unreal's TLS TMap of NetAnalytics), and one of a vector type made by a constexpr function ("static constexpr VectorRegister4Int Multiplier = MakeVectorRegisterIntConstant(...)").
+typedef int V4 __attribute__((vector_size(16)));
+constexpr V4 Make(int X, int Y, int Z, int W) { return V4{X, Y, Z, W}; }
+struct Hitch { static constexpr int Lag = 10; static long long last(long long f) { static long long Last = -Lag; long long r = Last; Last = f; return r; } };
+struct Map { int* Data; int Num; int Max; constexpr Map() : Data(nullptr), Num(0), Max(-1) {} ~Map() { Num = 0; } };
+int* local_map() { thread_local static Map M; return &M.Max; }
+int hash(int x) { static constexpr V4 Mul = Make(73856093, 19349663, 83492791, 67867979); return x * Mul[1]; }
+int run() {
+  int r = 0;
+  if (Hitch::last(5) == -10 && Hitch::last(6) == 5) r |= 1;
+  if (*local_map() == -1) r |= 2;
+  if (hash(1) == 19349663) r |= 4;
+  return r;
+}

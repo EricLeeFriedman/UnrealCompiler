@@ -1,4 +1,4 @@
-// Shared by the test tools that preprocess the compiles of a job list (pp_dump, parse_dump):
+// Shared by the test tools that preprocess the compiles of a job list (ucc-preprocess, ucc-parse):
 // reading a file, and reading a job file into PpOptions.
 //
 // A job file has one setting per line, a keyword and then the value:
@@ -6,9 +6,9 @@
 //   cwd <dir>          main <file>        I <dir>        S <system dir>
 //   FI <forced include>                   predefines <file of #define lines>
 //   date <text>        time <text>
-//   pack <n>           the /Zp value, for semantic analysis (sema_dump)
+//   pack <n>           the /Zp value, for semantic analysis (ucc-frontend)
 //   deplib <name>      a library the object names for the linker, as clang-cl's runtime flags do
-//                      (/MD: msvcrt and oldnames), before its #pragma comment(lib) ones (sema_dump --ir)
+//                      (/MD: msvcrt and oldnames), before its #pragma comment(lib) ones (ucc-frontend --ir)
 #pragma once
 
 #include "pp/pp.h"

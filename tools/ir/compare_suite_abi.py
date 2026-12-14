@@ -5,9 +5,9 @@ r"""Compares what our module and clang's say about how functions are called, for
         --build build/ninja-release --clang /opt/llvm20/bin/clang++ [--out <dir>] <job name>...
 
 A job name is one in <work>/jobs (with ".job" left off), such as
-0001_10XSCA_N10XSourceCodeAccessModule.cpp. For each job, our preprocessor's tokens (pp_dump)
+0001_10XSCA_N10XSourceCodeAccessModule.cpp. For each job, our preprocessor's tokens (ucc-preprocess)
 are joined back into one file that clang compiles for x86_64-pc-windows-msvc, as clang-cl
-would with /GR- (no RTTI data in the tables), and sema_dump writes our module for the same job.
+would with /GR- (no RTTI data in the tables), and ucc-frontend writes our module for the same job.
 Then, for every function both modules define or declare, the machine types of its result and
 parameters must be the same (as tools/ir/gen_ir_cases.py compares them), and for every
 variable both define, its linkage, whether it is a constant, and for a virtual table the
@@ -42,7 +42,7 @@ LINKAGES = ("internal", "private", "linkonce_odr", "weak_odr", "external", "link
 
 
 def join_tokens(lines):
-    """Our tokens, one "spelling<TAB>file:line" per line (pp_dump --locations), as one line of
+    """Our tokens, one "spelling<TAB>file:line" per line (ucc-preprocess --locations), as one line of
     text. A pragma ("#", "pragma", then its own tokens) becomes "__pragma(...)", which may stand
     anywhere: its tokens are those of the line it was written on (one from a macro has the
     macro's location, so a group in parentheses is taken whole), up to a ")" it did not open."""
@@ -59,7 +59,7 @@ def join_tokens(lines):
     n = len(toks)
     while i < n:
         if toks[i][0] == "#" and i + 1 < n and toks[i + 1][0] == "pragma" and " pragma-tokens=" in toks[i + 1][1]:
-            # (pp_dump says how many tokens it has.)
+            # (ucc-preprocess says how many tokens it has.)
             count = int(toks[i + 1][1].rpartition(" pragma-tokens=")[2])
             out.append("__pragma(" + " ".join(t[0] for t in toks[i + 2:i + 2 + count]) + ")")
             i += 2 + count
@@ -121,7 +121,7 @@ def compare(args, name):
     tests = os.path.join(args.build, "tests")
     with open(base + ".tok.list", "w") as f:
         f.write(f"{job}\t{base}.tok\n")
-    r = subprocess.run([os.path.join(tests, "pp", "pp_dump"), "--jobs", base + ".tok.list", "--locations", "--windows-root", args.windows_root], capture_output=True)
+    r = subprocess.run([os.path.join(tests, "pp", "ucc-preprocess"), "--jobs", base + ".tok.list", "--locations", "--windows-root", args.windows_root], capture_output=True)
     if r.returncode != 0 and b".ispc.generated.h" in r.stdout:
         # (The headers ISPC generates are made by the build, and no compile suite has them: both sides
         # are compiled as a build without ISPC is, from a copy of the job that turns it off last.)
@@ -138,17 +138,17 @@ def compare(args, name):
             f.write(text.rstrip("\n") + "\nFI UcNoIspc.h\n")
         with open(base + ".tok.list", "w") as f:
             f.write(f"{job}\t{base}.tok\n")
-        r = subprocess.run([os.path.join(tests, "pp", "pp_dump"), "--jobs", base + ".tok.list", "--locations", "--windows-root", args.windows_root], capture_output=True)
+        r = subprocess.run([os.path.join(tests, "pp", "ucc-preprocess"), "--jobs", base + ".tok.list", "--locations", "--windows-root", args.windows_root], capture_output=True)
     if r.returncode != 0 or not os.path.exists(base + ".tok"):
         said = [line for line in r.stdout.decode(errors="replace").split("\n") if line.startswith("error ")]
-        return "pp_dump failed: " + ("; ".join(said[:3]) or r.stderr.decode(errors="replace"))[-300:]
+        return "ucc-preprocess failed: " + ("; ".join(said[:3]) or r.stderr.decode(errors="replace"))[-300:]
     with open(base + ".tok", encoding="utf-8", errors="replace") as f:
         text = join_tokens(f.read().split("\n"))
     with open(base + ".cpp", "w", encoding="utf-8") as f:
         f.write(text)
     with open(base + ".ours.list", "w") as f:
         f.write(f"{job}\t{base}.ours\n")
-    subprocess.run([os.path.join(tests, "sema", "sema_dump"), "--jobs", base + ".ours.list", "--ir", "--no-debug-info", "--windows-root", args.windows_root], capture_output=True)
+    subprocess.run([os.path.join(tests, "sema", "ucc-frontend"), "--jobs", base + ".ours.list", "--ir", "--no-debug-info", "--windows-root", args.windows_root], capture_output=True)
     # (The job's packing, /Zp8 for Unreal's: without it clang lays out classes with members of
     # 16-byte alignment otherwise.)
     pack = []
@@ -208,7 +208,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--work", required=True, help="the compile suite's work directory, with jobs/")
     parser.add_argument("--windows-root", required=True, help="where the unpacked compile suite keeps its drives")
-    parser.add_argument("--build", required=True, help="the build directory, with tests/pp/pp_dump and tests/sema/sema_dump")
+    parser.add_argument("--build", required=True, help="the build directory, with tests/pp/ucc-preprocess and tests/sema/ucc-frontend")
     parser.add_argument("--clang", required=True, help="clang++ 20")
     parser.add_argument("--out", default="/tmp/compare_suite_abi", help="where the files compared are written")
     parser.add_argument("jobs", nargs="+")

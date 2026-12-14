@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
-"""Times builds of sema_dump against each other on the same compiles, and checks their IR is the same.
+"""Times builds of ucc-frontend against each other on the same compiles, and checks their IR is the same.
 
     python tools/bench/time_jobs.py --jobs eval-jobs.txt --out <scratch dir> \
-        msvc=build/ship-msvc/tests/sema/sema_dump.exe clang-cl=build/ship-clang-cl/tests/sema/sema_dump.exe
+        msvc=build/ship-msvc/tests/sema/ucc-frontend.exe clang-cl=build/ship-clang-cl/tests/sema/ucc-frontend.exe
 
---jobs is a sema_dump jobs file (a line per compile: the job file, a tab, an output path; the
+--jobs is a ucc-frontend jobs file (a line per compile: the job file, a tab, an output path; the
 output path is replaced). For each compile, every build runs in turn, so they see the same file
 cache; --parallel compiles run at once. Prints each build's pp, parse and sema seconds summed over
-the compiles (sema_dump's "parse" includes pp), and how many compiles' IR differs between builds.
+the compiles (ucc-frontend's "parse" includes pp), and how many compiles' IR differs between builds.
 Evaluate on files the profile was not trained on (tools/bench/pgo.py).
 """
 
@@ -48,13 +48,13 @@ def main() -> int:
     ap.add_argument("--out", required=True, type=Path, help="scratch directory for the modules")
     ap.add_argument("--windows-root")
     ap.add_argument("--parallel", type=int, default=2)
-    ap.add_argument("builds", nargs="+", help="name=path of a sema_dump")
+    ap.add_argument("builds", nargs="+", help="name=path of a ucc-frontend")
     args = ap.parse_args()
     builds = []
     for b in args.builds:
         name, _, path = b.partition("=")
         if not path or not os.path.exists(path):
-            sys.exit(f"time_jobs.py: expected name=path of an existing sema_dump, not {b}")
+            sys.exit(f"time_jobs.py: expected name=path of an existing ucc-frontend, not {b}")
         builds.append((name, os.path.abspath(path)))
     jobs = [l.split("\t")[0] for l in args.jobs.read_text(encoding="utf-8").splitlines() if l.strip()]
     totals = {name: {"pp": 0.0, "parse": 0.0, "sema": 0.0} for name, _ in builds}

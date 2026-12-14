@@ -3,7 +3,7 @@ r"""Our frontend + LLVM against clang-cl and MSVC on the quick benchmark's 72 co
 
 Four steps, each its own command, each writing JSON into --work (bench-results/frontend-vs-compilers):
 
-  objects  Our frontend (sema_dump --ir) writes each job's LLVM module, and clang turns it into an
+  objects  Our frontend (ucc-frontend --ir) writes each job's LLVM module, and clang turns it into an
            object file at the real build's optimisation level (/Ox /Gy /Gw, so -O2
            -ffunction-sections -fdata-sections). It reports which modules are complete: those with
            no "; not generated" line, where every function the translation unit needs was written.
@@ -35,7 +35,7 @@ information (/Z7; ours by default). Ours read every header as text each time. Fo
 like, time takes:
   --with-pch   the precompiled headers the 72 compiles use are built in every run, before the
                compiles that use them, and counted: clang-cl's and MSVC's from UBT's actions, and
-               ours with sema_dump --pch-out, one for each set of compiles that share every option
+               ours with ucc-frontend --pch-out, one for each set of compiles that share every option
                but the main file;
   --no-debug   no toolchain writes debug information: ours is given --no-debug-info, and /Z7 and
                the other debug flags are taken out of copies of clang-cl's and MSVC's response
@@ -52,7 +52,7 @@ Rules for every UBT command (docs/setup.md section 5): -NoXGE -NoSNDBS -NoFASTBu
 
 Needs: the quick benchmark's captures for clang and msvc with their setup done (bench.py quick),
 the jobs compare_layouts.py writes into bench-results/sema-compare, the non-unity editor build's
-action file and objects for the link step, and Release builds of sema_dump and ucc-build.
+action file and objects for the link step, and Release builds of ucc-frontend and ucc-build.
 """
 from __future__ import annotations
 
@@ -133,12 +133,12 @@ def write_job_lists(work: Path, jobs: List[Dict[str, Any]]) -> None:
     (work / "obj").mkdir(parents=True, exist_ok=True)
     for job in jobs:
         p = our_paths(work, job)
-        stem = windows_path(p["ll"])[:-3]  # sema_dump adds .ll
+        stem = windows_path(p["ll"])[:-3]  # ucc-frontend adds .ll
         p["list"].write_text(f"{job['job_file']}\t{stem}\n", encoding="utf-8", newline="\n")
 
 
 def frontend_command(args, work: Path, job: Dict[str, Any]) -> List[str]:
-    command = [str(Path(args.sema_dump).resolve()), "--jobs", windows_path(our_paths(work, job)["list"]), "--ir"]
+    command = [str(Path(args.ucc_frontend).resolve()), "--jobs", windows_path(our_paths(work, job)["list"]), "--ir"]
     if job.get("our_pch"):
         command += ["--pch", windows_path(job["our_pch"]), "--pch-obj"]
     if getattr(args, "no_debug", False):
@@ -529,7 +529,7 @@ def prepare_like_for_like(args, work: Path, jobs: List[Dict[str, Any]]) -> Dict[
 
 def our_pch_groups(jobs: List[Dict[str, Any]]) -> List[List[Dict[str, Any]]]:
     """The jobs that share every option but their main file, in order: each set shares one of our
-    precompiled headers (sema_dump --pch-out makes it from any one job of the set)."""
+    precompiled headers (ucc-frontend --pch-out makes it from any one job of the set)."""
     groups: Dict[Tuple[str, ...], List[Dict[str, Any]]] = {}
     for job in jobs:
         lines = Path(job["job_file"]).read_text(encoding="utf-8").splitlines()
@@ -550,7 +550,7 @@ def prepare_our_pch(args, work: Path, jobs: List[Dict[str, Any]]) -> List[Dict[s
             job["our_pch"] = image
         # (--ir --pch-obj: the prefix's exported functions go once into <image>.ll, compiled and
         # linked like any other module, and not into each compile that starts from it.)
-        command = [str(Path(args.sema_dump).resolve()), "--jobs", windows_path(our_paths(work, group[0])["list"]),
+        command = [str(Path(args.ucc_frontend).resolve()), "--jobs", windows_path(our_paths(work, group[0])["list"]),
                    "--pch-out", windows_path(image), "--ir", "--pch-obj"]
         if getattr(args, "no_debug", False):
             command.append("--no-debug-info")
@@ -812,7 +812,7 @@ def cmd_report(args) -> int:
                 "the precompiled headers built before. "
                 if with_pch else "- clang-cl and MSVC run the command lines UBT wrote, with their precompiled headers already built (not counted). ")
     lines += ["", "## Rules", "",
-              pch_rule + ("Ours is sema_dump --pch-out, one for each set of compiles that share every option but the main file."
+              pch_rule + ("Ours is ucc-frontend --pch-out, one for each set of compiles that share every option but the main file."
                           if with_pch and pchs.get("ours") else "Our frontend reads every header as text, every time."),
               "- No toolchain writes debug information (ours runs with --no-debug-info; clang-cl and MSVC run copies of their response files without /Z7)."
               if no_debug else "- All three write CodeView debug information (/Z7).",
@@ -833,7 +833,7 @@ def main() -> int:
     parser.add_argument("--work", default=str(REPO / "bench-results" / "frontend-vs-compilers"))
     parser.add_argument("--jobs-dir", default=str(REPO / "bench-results" / "sema-compare"))
     parser.add_argument("--quick-cache", default=str(REPO / "bench-results" / "quick-cache"))
-    parser.add_argument("--sema-dump", default=str(REPO / "build" / "default" / "tests" / "sema" / "Release" / "sema_dump.exe"))
+    parser.add_argument("--ucc-frontend", "--sema-dump", default=str(REPO / "build" / "default" / "tests" / "sema" / "Release" / "ucc-frontend.exe"))
     parser.add_argument("--ucc-build", default=str(REPO / "build" / "default" / "src" / "exec" / "Release" / "ucc-build.exe"))
     parser.add_argument("--server", default=None, help="ucc-build sends the clang-cl and cl compiles to this compile server")
     parser.add_argument("--clang", default=r"C:\Program Files\LLVM\bin\clang++.exe", help="the LLVM backend for our modules")

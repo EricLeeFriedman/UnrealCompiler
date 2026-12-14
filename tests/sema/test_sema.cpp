@@ -35,12 +35,12 @@ struct Case {
 struct TypeCase {
     const char* name;
     const char* text;
-    const char* expected;  // sema_dump_expression_types' lines, checked against clang's -ast-dump when generated
+    const char* expected;  // sema_print_expression_types' lines, checked against clang's -ast-dump when generated
 };
 
 #include "sema_type_cases.inc"
 
-// The same shape: `expected` is sema_dump_mangled's lines, checked against clang's names when generated.
+// The same shape: `expected` is sema_print_mangled's lines, checked against clang's names when generated.
 #include "sema_mangle_cases.inc"
 #include "sema_vtable_cases.inc"
 
@@ -52,7 +52,7 @@ const char kRoot[] = "/uct";
 
 struct Fixture {
     Arena arena;
-    Arena out_arena;  // sema_dump_layouts wants an arena nothing else pushes on while it runs
+    Arena out_arena;  // sema_print_layouts wants an arena nothing else pushes on while it runs
     PpSession session;
     Pp pp;
     KeywordTable keywords;
@@ -176,7 +176,7 @@ void put_normalized(Arena* out, const char* line, u32 len) {
 // records sorted, each followed by an empty line. The "Not laid out" lines are left out.
 Str layouts(Fixture* f) {
     arena_reset(&f->out_arena);
-    Str dump = sema_dump_layouts(&f->sema, &f->out_arena);
+    Str dump = sema_print_layouts(&f->sema, &f->out_arena);
     // Split into records.
     Line* records = push_array<Line>(&f->arena, 4096);
     u32 count = 0;
@@ -234,7 +234,7 @@ Str layouts(Fixture* f) {
 // The "*** Not laid out" line of the record named `name`, or null.
 bool not_laid_out(Fixture* f, const char* why, const char* name) {
     arena_reset(&f->out_arena);
-    Str dump = sema_dump_layouts(&f->sema, &f->out_arena);
+    Str dump = sema_print_layouts(&f->sema, &f->out_arena);
     char wanted[256];
     snprintf(wanted, sizeof(wanted), "*** Not laid out %s %s\n", why, name);
     Str w = to_str(wanted);
@@ -267,7 +267,7 @@ TEST(sema_mangled_names_match_clang_on_every_case) {
     for (const TypeCase& c : kMangleCases) {
         bool ok = analyse(&f, c.text);
         arena_reset(&f.out_arena);
-        Str actual = sema_dump_mangled(&f.sema, &f.out_arena);
+        Str actual = sema_print_mangled(&f.sema, &f.out_arena);
         if (!ok || !str_eq(actual, to_str(c.expected))) {
             fail(__FILE__, __LINE__, c.name);
             fail(__FILE__, __LINE__, c.expected);
@@ -283,7 +283,7 @@ TEST(sema_vtables_match_clang_on_every_case) {
     for (const TypeCase& c : kVtableCases) {
         bool ok = analyse(&f, c.text);
         arena_reset(&f.out_arena);
-        Str actual = sema_dump_vtables(&f.sema, &f.out_arena);
+        Str actual = sema_print_vtables(&f.sema, &f.out_arena);
         if (!ok || !str_eq(actual, to_str(c.expected))) {
             fail(__FILE__, __LINE__, c.name);
             fail(__FILE__, __LINE__, c.expected);
@@ -519,7 +519,7 @@ TEST(sema_expression_types_match_clang_on_every_case) {
     for (const TypeCase& c : kTypeCases) {
         bool ok = analyse(&f, c.text);
         arena_reset(&f.out_arena);
-        Str actual = sema_dump_expression_types(&f.sema, &f.out_arena);
+        Str actual = sema_print_expression_types(&f.sema, &f.out_arena);
         if (!ok || !str_eq(actual, to_str(c.expected))) {
             fail(__FILE__, __LINE__, c.name);
             fail(__FILE__, __LINE__, c.expected);
@@ -535,7 +535,7 @@ TEST(sema_gives_an_array_its_bound_from_its_initializer) {
     CHECK(analyse(&f, "const char text[] = \"abcd\";\nint numbers[] = {1, 2, 3};\nconst wchar_t wide[] = L\"ab\";\nextern int open[];\n"
                       "void f() { sizeof(text); sizeof(numbers); sizeof(wide); }\n"));
     arena_reset(&f.out_arena);
-    Str actual = sema_dump_expression_types(&f.sema, &f.out_arena);
+    Str actual = sema_print_expression_types(&f.sema, &f.out_arena);
     CHECK(str_eq(actual, str_lit("f\tCompound Sizeof@unsigned~long~long Sizeof@unsigned~long~long Sizeof@unsigned~long~long\n")));
     // The declared types themselves.
     u32 found = 0;

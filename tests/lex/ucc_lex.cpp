@@ -1,9 +1,9 @@
 // Test tool: lexes a list of files and writes their tokens as text, or times the lexer.
 //
-//   lex_dump <list> <out>          for every path in <list> (one per line), write to <out>:
+//   ucc-lex <list> <out>          for every path in <list> (one per line), write to <out>:
 //                                      F <token count> <path>
 //                                      <kind> <offset> <length> <flags>      one line per token
-//   lex_dump <list> --bench <n>    read every file, then lex them all <n> times and report
+//   ucc-lex <list> --bench <n>    read every file, then lex them all <n> times and report
 //                                  bytes, tokens and the best time
 //
 // tools/lex/compare_with_clang.py compares the first form with clang's own raw token dump.
@@ -44,7 +44,7 @@ static bool read_file(Arena* arena, const char* path, Str* out) {
 
 int main(int argc, char** argv) {
     if (argc < 3) {
-        fprintf(stderr, "usage: lex_dump <list> <out>  |  lex_dump <list> --bench <n>\n");
+        fprintf(stderr, "usage: ucc-lex <list> <out>  |  ucc-lex <list> --bench <n>\n");
         return 2;
     }
     bool bench = strcmp(argv[2], "--bench") == 0;
@@ -53,16 +53,16 @@ int main(int argc, char** argv) {
     Arena files = {};
     Arena token_arena = {};
     Arena source_arena = {};
-    if (!arena_init(&files, {.reserve_size = gigabytes(16), .name = "lex_dump files"}) ||
-        !arena_init(&token_arena, {.reserve_size = gigabytes(32), .name = "lex_dump tokens"}) ||
-        !arena_init(&source_arena, {.reserve_size = gigabytes(1), .name = "lex_dump sources"})) {
-        fprintf(stderr, "lex_dump: cannot reserve memory\n");
+    if (!arena_init(&files, {.reserve_size = gigabytes(16), .name = "ucc-lex files"}) ||
+        !arena_init(&token_arena, {.reserve_size = gigabytes(32), .name = "ucc-lex tokens"}) ||
+        !arena_init(&source_arena, {.reserve_size = gigabytes(1), .name = "ucc-lex sources"})) {
+        fprintf(stderr, "ucc-lex: cannot reserve memory\n");
         return 2;
     }
 
     Str list = {};
     if (!read_file(&files, argv[1], &list)) {
-        fprintf(stderr, "lex_dump: cannot read %s\n", argv[1]);
+        fprintf(stderr, "ucc-lex: cannot read %s\n", argv[1]);
         return 2;
     }
     Array<Source> sources = {};
@@ -84,7 +84,7 @@ int main(int argc, char** argv) {
                 *sources.push_n(1) = source;
                 total_bytes += source.text.len;
             } else {
-                fprintf(stderr, "lex_dump: cannot read %s\n", path);
+                fprintf(stderr, "ucc-lex: cannot read %s\n", path);
                 ++unreadable;
             }
         }
@@ -114,7 +114,7 @@ int main(int argc, char** argv) {
 
     FILE* out = fopen(argv[2], "wb");
     if (!out) {
-        fprintf(stderr, "lex_dump: cannot write %s\n", argv[2]);
+        fprintf(stderr, "ucc-lex: cannot write %s\n", argv[2]);
         return 2;
     }
     for (const Source& source : sources) {

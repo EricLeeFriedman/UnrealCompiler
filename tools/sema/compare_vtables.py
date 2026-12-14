@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 r"""Compares our tables of virtual functions with clang's, on the quick benchmark's compiles.
 
-    python tools/sema/compare_vtables.py --sema-dump build/default/tests/sema/Release/sema_dump.exe ^
+    python tools/sema/compare_vtables.py --ucc-frontend build/default/tests/sema/Release/ucc-frontend.exe ^
         --quick-cache bench-results/quick-cache/clang [--only NAME] [--reuse-clang] [--show N]
 
 Run tools/sema/compare_layouts.py first: this uses the job files it leaves in --work.
@@ -9,7 +9,7 @@ Run tools/sema/compare_layouts.py first: this uses the job files it leaves in --
 Each compile is given to clang-cl as the benchmark gives it, but to write its IR as text
 (-Xclang -emit-llvm) instead of an object file. The IR has every table of virtual functions
 the compile emits, as a constant with the functions' mangled names in slot order under the
-table's name. `sema_dump --vtables` writes the same for each class that has one table.
+table's name. `ucc-frontend --vtables` writes the same for each class that has one table.
 
 A table falls in one group:
 
@@ -43,7 +43,7 @@ cases = load("gen_vtable_cases", os.path.join(HERE, "gen_vtable_cases.py"))
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--sema-dump", required=True)
+    parser.add_argument("--ucc-frontend", "--sema-dump", required=True)
     parser.add_argument("--clang", default=r"C:\Program Files\LLVM\bin\clang-cl.exe")
     parser.add_argument("--quick-cache", required=True)
     parser.add_argument("--work", default=os.path.join("bench-results", "sema-compare"))
@@ -90,9 +90,9 @@ def main():
     list_path = os.path.join(work, "vtable_jobs.txt")
     with open(list_path, "w", encoding="utf-8", newline="\n") as f:
         f.writelines(f"{job['job_file']}\t{job['ours']}\n" for job in jobs)
-    ran = subprocess.run([os.path.abspath(args.sema_dump), "--jobs", list_path, "--vtables"], capture_output=True)
+    ran = subprocess.run([os.path.abspath(args.ucc_frontend), "--jobs", list_path, "--vtables"], capture_output=True)
     if ran.returncode not in (0, 1):
-        sys.exit(f"sema_dump failed ({ran.returncode}): {ran.stderr.decode(errors='replace')[-2000:]}")
+        sys.exit(f"ucc-frontend failed ({ran.returncode}): {ran.stderr.decode(errors='replace')[-2000:]}")
 
     totals = collections.Counter()
     shown = 0

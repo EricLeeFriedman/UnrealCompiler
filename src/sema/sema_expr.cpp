@@ -9996,7 +9996,7 @@ static void put_constructor(Sema* s, QualType cls, const OverloadResult& r, Aren
     put_text(out, str_lit(")"));
 }
 
-// What sema_dump_expression_types writes after "DeclStmt": "@" and, for each variable the
+// What sema_print_expression_types writes after "DeclStmt": "@" and, for each variable the
 // statement declares, "|" between them: the parameter types of the constructor that initializes
 // it, "(const~T~&)"; "-" if none does (not a class, a reference, an aggregate's braces, a value
 // that is the object); "?" if it is not known; "*" in a template that has no arguments.
@@ -10101,7 +10101,7 @@ static Str annotate_declarations(Sema* s, Typer* t, u32 node, Arena* scratch) {
     return Str{reinterpret_cast<const char*>(scratch->base) + start, scratch->pos - start};
 }
 
-// What sema_dump_expression_types writes where an object of class type is made by an
+// What sema_print_expression_types writes where an object of class type is made by an
 // expression, "T(a, b)" or "new T(a, b)": " Make@" and the chosen constructor's parameter types
 // as after DeclStmt, or " Make@?" if it is not known. Nothing if no constructor is called, or
 // the type is not a class.
@@ -10157,7 +10157,7 @@ static Str annotate_construction(Sema* s, Typer* t, u32 node, Arena* scratch) {
 }
 
 // (" Call@*" for a call of one of the compiler's built-in functions, which is not compared.)
-// What sema_dump_expression_types writes for a call: " Call@(" and, for each argument, the type
+// What sema_print_expression_types writes for a call: " Call@(" and, for each argument, the type
 // the chosen function's parameter gives it (what the parameter is, or refers to), then ")";
 // " Call@?" if the function is not known.
 static Str annotate_call(Sema* s, Typer* t, u32 node, Arena* scratch) {
@@ -10318,7 +10318,7 @@ static void put_operator(Sema* s, Typer* t, u32 node, Arena* out) {
     put_text(out, str_lit(")"));
 }
 
-// What sema_dump_expression_types writes after an expression's word: "@", its type as
+// What sema_print_expression_types writes after an expression's word: "@", its type as
 // sema_print_type writes it with "~" for each space, and "#L" for an lvalue or "#X" for an
 // xvalue. "@?" if the type is not known.
 static Str annotate_expression_word(void* context, u32 node, u32 function, const u32* lambdas, u32 lambda_count, Arena* scratch);
@@ -12290,7 +12290,7 @@ bool body_operator_reversed(Typer* t, u32 node) {
     return t->s->callees.find(reversed_key(node_key(t, node))) != nullptr;
 }
 
-Str sema_dump_expression_types(Sema* s, Arena* arena) {
+Str sema_print_expression_types(Sema* s, Arena* arena) {
     const Parser* p = s->p;
     expression_tables_begin(s);
     // A string literal that initializes an array of characters is not the array the literal
@@ -12307,7 +12307,7 @@ Str sema_dump_expression_types(Sema* s, Arena* arena) {
     Annotation a = {};
     a.s = s;
     u64 start = arena->pos;
-    parse_dump_bodies(s->p, arena, annotate_expression, &a);
+    parse_print_bodies(s->p, arena, annotate_expression, &a);
     // The bodies of the template instances that calls resolved to: typing one may ask for more.
     for (u32 i = 0; i < s->body_insts.count; ++i) {
         Entity body = s->body_insts.data[i];
@@ -12338,7 +12338,7 @@ Str sema_dump_expression_types(Sema* s, Arena* arena) {
         *static_cast<char*>(arena_push(arena, 1, 1)) = ' ';
         a.function = 0;
         a.inst = body.inst;
-        parse_dump_body(s->p, arena, body.decl, annotate_expression, &a, annotate_branch);
+        parse_print_body(s->p, arena, body.decl, annotate_expression, &a, annotate_branch);
     }
     return Str{reinterpret_cast<const char*>(arena->base) + start, arena->pos - start};
 }

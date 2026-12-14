@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 r"""Writes tests/sema/sema_vtable_cases.inc from tests/sema/vtable_cases.txt: each case with its classes' tables of virtual functions.
 
-    python tools/sema/gen_vtable_cases.py --sema-dump build/default/tests/sema/Release/sema_dump.exe
+    python tools/sema/gen_vtable_cases.py --ucc-frontend build/default/tests/sema/Release/ucc-frontend.exe
 
 Every case is given to clang (C++20, the Microsoft ABI, -emit-llvm), whose IR has each table it
 emits as a constant: the functions' mangled names in slot order, under the table's own name
-("??_7S@@6B@"). `sema_dump --vtables` writes the same for each class that has one table. Every
+("??_7S@@6B@"). `ucc-frontend --vtables` writes the same for each class that has one table. Every
 table ours writes that clang emitted must be the same, slot for slot. Then our lines go into
 the generated file with the case's text, and the unit test, which needs no clang, requires the
 same lines.
@@ -77,7 +77,7 @@ def parse_cases(text):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--sema-dump", required=True)
+    parser.add_argument("--ucc-frontend", "--sema-dump", required=True)
     parser.add_argument("--clang", default=r"C:\Program Files\LLVM\bin\clang++.exe")
     parser.add_argument("--cases", default=os.path.join(HERE, "..", "..", "tests", "sema", "vtable_cases.txt"))
     parser.add_argument("--out", default=os.path.join(HERE, "..", "..", "tests", "sema", "sema_vtable_cases.inc"))
@@ -103,9 +103,9 @@ def main():
                 f.write(f"cwd {folder}\nmain main.cpp\npredefines {os.path.join(folder, 'predefines.h')}\ndate Jan  1 2026\ntime 00:00:00\npack 8\n")
             with open(jobs, "w", encoding="utf-8", newline="\n") as f:
                 f.write(f"{job}\t{ours_path}\n")
-            ran = subprocess.run([os.path.abspath(args.sema_dump), "--jobs", jobs, "--vtables"], capture_output=True)
+            ran = subprocess.run([os.path.abspath(args.ucc_frontend), "--jobs", jobs, "--vtables"], capture_output=True)
             if ran.returncode != 0:
-                sys.exit(f"case {case['name']}: sema_dump failed:\n{ran.stdout.decode(errors='replace')}{ran.stderr.decode(errors='replace')}")
+                sys.exit(f"case {case['name']}: ucc-frontend failed:\n{ran.stdout.decode(errors='replace')}{ran.stderr.decode(errors='replace')}")
             case["expected"] = open(ours_path + ".vtables", encoding="utf-8").read()
             for name, slots in our_tables(case["expected"]).items():
                 if name not in theirs:

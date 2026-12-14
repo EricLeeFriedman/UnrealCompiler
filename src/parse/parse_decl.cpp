@@ -1371,7 +1371,7 @@ u32 declare_entity(Parser* p, DeclSpec* ds, Declarator* d, DeclCtx ctx) {
     if (ds->is_virtual) syntax->extra |= kSyntaxVirtual;
     if (ds->is_static) syntax->extra |= kSyntaxStatic;
     Decl* made = &p->decls.data[decl];
-    // "friend int f<>(int);": for parse_dump_declarations.
+    // "friend int f<>(int);": for parse_print_declarations.
     if (ds->is_friend && d->has_template_args && kind == DeclKind::Function) made->reserved |= 2;
     if (guide_for != 0) made->target = guide_for;
     // A specialization of a variable template: semantic analysis finds it from the template.
@@ -1637,7 +1637,7 @@ bool parse_using(Parser* p) {
                    : constructors ? declare_unnamed(p, DeclKind::UsingDecl, n.name, n.name_tok, scope, flags | kDeclInheriting)
                                   : declare(p, DeclKind::UsingDecl, n.name, n.name_tok, scope, flags);
         if (decl != 0) p->decls.data[decl].target = n.decl;
-        if (decl != 0 && constructors) p->decls.data[decl].reserved |= 1;  // for parse_dump_declarations
+        if (decl != 0 && constructors) p->decls.data[decl].reserved |= 1;  // for parse_print_declarations
         if (decl != 0 && constructors && heir == 0) {
             // In a template they go by the name of the class inherited from, whatever alias named
             // it here: `target` is the class the first name stands for, if it is an alias.

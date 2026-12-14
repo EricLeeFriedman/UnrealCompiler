@@ -3,10 +3,10 @@ r"""Compare our preprocessor with clang's, token for token, on the quick benchma
 
 For every captured compile, clang preprocesses the translation unit (`clang-cl -E`, with the
 precompiled header switched off so the forced includes are read as text) and so does our
-`pp_dump` tool. clang's output text is lexed back into tokens, and the two token sequences
+`ucc-preprocess` tool. clang's output text is lexed back into tokens, and the two token sequences
 must be equal: same spellings in the same order.
 
-    python tools/pp/compare_with_clang.py --pp-dump build/tests/pp/Release/pp_dump.exe ^
+    python tools/pp/compare_with_clang.py --ucc-preprocess build/tests/pp/Release/ucc-preprocess.exe ^
         --quick-cache bench-results/quick-cache/ucc
 
 It also reports the CPU time each side took, which is the first number of ours that can be
@@ -75,7 +75,7 @@ def split_job(args):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--pp-dump", required=True)
+    parser.add_argument("--ucc-preprocess", "--pp-dump", required=True)
     parser.add_argument("--clang", default=r"C:\Program Files\LLVM\bin\clang-cl.exe")
     parser.add_argument("--quick-cache", required=True)
     parser.add_argument("--work", default=os.path.join("bench-results", "pp-compare"))
@@ -86,7 +86,7 @@ def main():
     parser.add_argument("--reuse-clang", action="store_true", help="keep clang's output from an earlier run")
     args = parser.parse_args()
 
-    pp_dump = os.path.abspath(args.pp_dump)
+    ucc_preprocess = os.path.abspath(args.ucc_preprocess)
     work = os.path.abspath(args.work)
     os.makedirs(work, exist_ok=True)
     capture = json.load(open(os.path.join(args.quick_cache, "capture.json"), encoding="utf-8"))
@@ -133,7 +133,7 @@ def main():
             code, _, err, cpu = run_timed([args.clang, *job["flat"], "-E", "-EP"], job["cwd"], out, env)
         if code != 0:
             return job, cpu, err.decode(errors="replace")[:2000]
-        subprocess.run([pp_dump, "--lex", job["clang_out"], job["clang_tok"]], check=True)
+        subprocess.run([ucc_preprocess, "--lex", job["clang_out"], job["clang_tok"]], check=True)
         return job, cpu, None
 
     clang_cpu, clang_start = 0.0, time.time()
@@ -147,9 +147,9 @@ def main():
     list_path = os.path.join(work, "jobs.txt")
     with open(list_path, "w", encoding="utf-8", newline="\n") as f:
         f.writelines(f"{job['job_file']}\t{job['ours_tok']}\n" for job in jobs)
-    code, out, err, ours_cpu = run_timed([pp_dump, "--jobs", list_path, "--passes", str(args.passes)], None, subprocess.PIPE)
+    code, out, err, ours_cpu = run_timed([ucc_preprocess, "--jobs", list_path, "--passes", str(args.passes)], None, subprocess.PIPE)
     if code not in (0, 1):
-        sys.exit(f"pp_dump failed ({code}): {err.decode(errors='replace')[-2000:]}")
+        sys.exit(f"ucc-preprocess failed ({code}): {err.decode(errors='replace')[-2000:]}")
     lines = out.decode(errors="replace").splitlines()
     problems = [line for line in lines if line.startswith(("error ", "unknown-query "))]
     passes = [line for line in lines if line.startswith("pass ")]
@@ -173,7 +173,7 @@ def main():
         one = os.path.join(work, "one.txt")
         located = job["ours_tok"] + ".loc"
         open(one, "w", encoding="utf-8", newline="\n").write(f"{job['job_file']}\t{located}\n")
-        subprocess.run([pp_dump, "--jobs", one, "--locations"], capture_output=True)
+        subprocess.run([ucc_preprocess, "--jobs", one, "--locations"], capture_output=True)
         where = open(located, "rb").read().split(b"\n")
         print(f"\n{job['source']}: token {at} of {len(theirs)} differs")
         for k in range(max(0, at - 6), min(at + 6, max(len(ours), len(theirs)))):

@@ -1,9 +1,9 @@
 # Parses translation units and writes their declarations as text for
 # tools/parse/compare_with_clang.py, and times the parser. A test tool that uses stdio, so it
 # does not link the heap guard.
-add_executable(parse_dump parse_dump.cpp)
-target_include_directories(parse_dump PRIVATE ../pp)
-target_link_libraries(parse_dump PRIVATE uc_parse)
+add_executable(ucc-parse ucc_parse.cpp)
+target_include_directories(ucc-parse PRIVATE ../pp)
+target_link_libraries(ucc-parse PRIVATE uc_parse)
 
 # Unit tests for the parser, on the same heap-sealing runner as the base tests.
 add_executable(uc_parse_tests

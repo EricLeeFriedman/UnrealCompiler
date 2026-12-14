@@ -2,7 +2,7 @@
 add_library(uc_sema STATIC
     sema.h
     sema_const.cpp
-    sema_dump.cpp
+    sema_print.cpp
     sema_internal.h
     sema_layout.cpp
     sema_mangle.cpp

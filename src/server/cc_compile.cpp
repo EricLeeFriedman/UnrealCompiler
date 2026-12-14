@@ -230,7 +230,7 @@ i32 cc_compile(Arena* arena, const CcSettings& settings, Slice<Str> raw) {
     options.prefix_includes = pch_prefix ? 1 : 0;
     u64 predefined = os_now_ns();
 
-    // The frontend, set up as tools/sema_dump sets it up for one job.
+    // The frontend, set up as tools/ucc-frontend sets it up for one job.
     Arena* keyword_arena = push_struct_zero<Arena>(arena);
     Arena* out_arena = push_struct_zero<Arena>(arena);
     Arena* scratch = push_struct_zero<Arena>(arena);
@@ -251,7 +251,7 @@ i32 cc_compile(Arena* arena, const CcSettings& settings, Slice<Str> raw) {
     bool parsed = parse_translation_unit_tokens(parser);
     u32 prefix_decls = 0;
     if (pch_prefix && parsed && pp->error_count == 0 && parser->error_count == 0) {
-        // (Then the rest, as tools/sema_dump goes on from a precompiled prefix.)
+        // (Then the rest, as tools/ucc-frontend goes on from a precompiled prefix.)
         prefix_decls = parser->decls.count;
         options.prefix_only = false;
         if (!pp_enter_main(pp, options)) return kCcErrors;

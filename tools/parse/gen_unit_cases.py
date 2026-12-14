@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 r"""Writes tests/parse/parse_cases.inc from tests/parse/cases.txt: each case with what clang makes of it.
 
-    python tools/parse/gen_unit_cases.py [--parse-dump build/tests/parse/Release/parse_dump.exe]
+    python tools/parse/gen_unit_cases.py [--ucc-parse build/tests/parse/Release/ucc-parse.exe]
 
 Every case is written to a scratch folder and parsed by clang-cl twice (C++20, -fsyntax-only):
 with -Xclang -ast-list for its declarations, normalized the way compare_with_clang.py does it,
@@ -9,7 +9,7 @@ and with -Xclang -ast-dump for its function bodies, reduced to a line each the w
 compare_bodies.py does it. The case's text and both go into the generated file. The unit test
 needs no clang: it runs our parser on the same text, held in memory, and compares.
 
-With --parse-dump, our parser is run on each case too and every case it disagrees on is shown:
+With --ucc-parse, our parser is run on each case too and every case it disagrees on is shown:
 the quick way to find out what a new case exercises.
 
 Run it again after changing cases.txt. A case clang reports an error for stops the run.
@@ -49,7 +49,7 @@ def parse_cases(text):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--parse-dump")
+    parser.add_argument("--ucc-parse", "--parse-dump")
     parser.add_argument("--clang", default=r"C:\Program Files\LLVM\bin\clang-cl.exe")
     parser.add_argument("--cases", default=os.path.join(HERE, "..", "..", "tests", "parse", "cases.txt"))
     parser.add_argument("--out", default=os.path.join(HERE, "..", "..", "tests", "parse", "parse_cases.inc"))
@@ -78,7 +78,7 @@ def main():
             if any(words is None for _, words in bodies):
                 sys.exit(f"case {case['name']}: clang reorders the operands of an expression in it, so its bodies cannot be compared")
             case["bodies"] = "".join(name + "\t" + " ".join(words) + "\n" for name, words in bodies)
-            if args.parse_dump:
+            if args.ucc_parse:
                 empty = os.path.join(folder, "predefines.h")
                 open(empty, "w").close()
                 job, jobs, ours = (os.path.join(folder, name) for name in ("job.txt", "jobs.txt", "ours.txt"))
@@ -86,7 +86,7 @@ def main():
                     f.write(f"cwd {folder}\nmain {main_file}\npredefines {empty}\ndate Jan  1 2026\ntime 00:00:00\n")
                 with open(jobs, "w", encoding="utf-8", newline="\n") as f:
                     f.write(f"{job}\t{ours}\n")
-                run = subprocess.run([os.path.abspath(args.parse_dump), "--jobs", jobs, "--bodies"], capture_output=True)
+                run = subprocess.run([os.path.abspath(args.ucc_parse), "--jobs", jobs, "--bodies"], capture_output=True)
                 notes = [l for l in run.stdout.decode(errors="replace").splitlines() if l.startswith(("error", "guess"))]
                 got = open(ours, encoding="utf-8", errors="replace").read() if os.path.exists(ours) else ""
                 if got != case["expected"] or notes:
@@ -122,7 +122,7 @@ def main():
         for case in cases:
             f.write(f"    {{{c_string(case['name'])},\n     {c_string(case['text'])},\n     {c_string(case['expected'])},\n     {c_string(case['bodies'])}}},\n")
         f.write("};\n")
-    print(f"{len(cases)} cases written to {os.path.normpath(args.out)}" + (f", {differing} of them differ from our parser" if args.parse_dump else ""))
+    print(f"{len(cases)} cases written to {os.path.normpath(args.out)}" + (f", {differing} of them differ from our parser" if args.ucc_parse else ""))
 
 
 if __name__ == "__main__":

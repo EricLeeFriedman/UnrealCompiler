@@ -5,7 +5,7 @@
 // `frontend = 1` and cc_read says the compile is one it can do. It starts itself again as
 // `clang-cl.exe --ucc-frontend <the same arguments>`, and that process runs cc_compile:
 //
-//   1. The arguments, with their response files, become what a sema_dump job file holds
+//   1. The arguments, with their response files, become what a ucc-frontend job file holds
 //      (tools/sema/compile_suite.py write_job): the folder, the source, the include and system
 //      directories, the forced includes, the packing and the runtime libraries.
 //   2. The predefined macros come from the real clang-cl for the compile's own flags (/D, the

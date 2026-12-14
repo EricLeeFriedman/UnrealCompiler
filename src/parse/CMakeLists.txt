@@ -5,7 +5,7 @@ add_library(uc_parse STATIC
     parse.h
     parse_core.cpp
     parse_decl.cpp
-    parse_dump.cpp
+    parse_print.cpp
     parse_expr.cpp
     parse_internal.h
     parse_stmt.cpp

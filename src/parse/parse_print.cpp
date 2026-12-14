@@ -261,7 +261,7 @@ static const char* const kKindNames[] = {
     "Concept",   "Binding",   "Decomposition",
 };
 
-Str parse_dump_declarations(Parser* p, Arena* arena, bool kinds) {
+Str parse_print_declarations(Parser* p, Arena* arena, bool kinds) {
     Out out = {};
     out.arena = arena;
     out.scratch = &p->arena;
@@ -572,7 +572,7 @@ static void put_function(Parser* p, Out* out, u32 decl, BodyAnnotation annotate,
     put(out, str_lit("\n"));
 }
 
-Str parse_dump_body(Parser* p, Arena* arena, u32 function, BodyAnnotation annotate, void* context, BodyBranch branch) {
+Str parse_print_body(Parser* p, Arena* arena, u32 function, BodyAnnotation annotate, void* context, BodyBranch branch) {
     Out out = {};
     out.arena = arena;
     out.scratch = &p->arena;
@@ -582,7 +582,7 @@ Str parse_dump_body(Parser* p, Arena* arena, u32 function, BodyAnnotation annota
     return Str{out.data, out.len};
 }
 
-Str parse_dump_bodies(Parser* p, Arena* arena, BodyAnnotation annotate, void* context) {
+Str parse_print_bodies(Parser* p, Arena* arena, BodyAnnotation annotate, void* context) {
     Out out = {};
     out.arena = arena;
     out.scratch = &p->arena;

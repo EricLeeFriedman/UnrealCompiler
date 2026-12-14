@@ -17,7 +17,7 @@ On 4 cores the build takes under a minute. `ctest` includes `lint.no_heap` and
 ## IR cases
 
 ```sh
-python3 tools/ir/gen_ir_cases.py --sema-dump build/ninja-release/tests/sema/sema_dump \
+python3 tools/ir/gen_ir_cases.py --ucc-frontend build/ninja-release/tests/sema/ucc-frontend \
     --clang <llvm 20>/bin/clang++ [--only <name>]
 ```
 
@@ -32,7 +32,7 @@ The compile suite (`tools/sema/compile_suite.py`) runs our frontend on a sample 
 compiles. Those compiles read MSVC STL, Windows SDK and UBT-generated headers, which a Linux
 machine does not have, so the inputs are packed once on Windows and unpacked elsewhere:
 
-1. On Windows, after `compile_suite.py jobs` and `run`: `compile_suite.py pack`. `sema_dump --deps` lists every
+1. On Windows, after `compile_suite.py jobs` and `run`: `compile_suite.py pack`. `ucc-frontend --deps` lists every
    file each job reads. Those files, except the engine's own files that git tracks at the pinned
    commit, go into `compile-suite-inputs-<engine sha>.tar.gz` with the job files, predefines,
    `results.json` and `manifest.json`.
@@ -41,7 +41,7 @@ machine does not have, so the inputs are packed once on Windows and unpacked els
    ```sh
    python3 tools/sema/compile_suite.py --work /tmp/compile-suite unpack *inputs-*.tar.gz* --engine ~/UnrealEngine
    python3 tools/sema/compile_suite.py --work /tmp/compile-suite run \
-       --sema-dump build/ninja-release/tests/sema/sema_dump --windows-root /tmp/compile-suite/root
+       --ucc-frontend build/ninja-release/tests/sema/ucc-frontend --windows-root /tmp/compile-suite/root
    python3 tools/sema/compile_suite.py diff /tmp/compile-suite/expected-results.json /tmp/compile-suite/results.json
    python3 tools/sema/group_compile_errors.py /tmp/compile-suite/results.json report.md
    ```

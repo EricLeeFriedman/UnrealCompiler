@@ -22,7 +22,7 @@ struct Case {
     const char* name;
     const char* text;
     const char* expected;  // clang's declarations, one per line
-    const char* bodies;    // clang's function bodies, one per line, as parse_dump_bodies writes them
+    const char* bodies;    // clang's function bodies, one per line, as parse_print_bodies writes them
 };
 
 #include "parse_cases.inc"
@@ -35,7 +35,7 @@ const char kRoot[] = "/uct";
 
 struct Fixture {
     Arena arena;
-    Arena body_arena;  // parse_dump_bodies wants an arena nothing else pushes on
+    Arena body_arena;  // parse_print_bodies wants an arena nothing else pushes on
     PpSession session;
     Pp pp;
     KeywordTable keywords;
@@ -90,9 +90,9 @@ bool parse_text(Fixture* f, const char* text) {
     return parse_translation_unit(&f->parser, &f->pp) && f->pp.error_count == 0;
 }
 
-// The declarations of the unit just parsed, as parse_dump_declarations writes them.
+// The declarations of the unit just parsed, as parse_print_declarations writes them.
 Str declarations(Fixture* f) {
-    Str text = parse_dump_declarations(&f->parser, &f->arena, false);
+    Str text = parse_print_declarations(&f->parser, &f->arena, false);
     char* out = push_array<char>(&f->arena, text.len + 1);
     if (text.len != 0) memcpy(out, text.data, text.len);
     out[text.len] = 0;
@@ -136,7 +136,7 @@ TEST(parse_matches_clang_on_every_case) {
             for (const ParseDiag& diag : f.parser.diags) fail(__FILE__, __LINE__, diag.message);
         }
         arena_reset(&f.body_arena);
-        Str bodies = parse_dump_bodies(&f.parser, &f.body_arena);
+        Str bodies = parse_print_bodies(&f.parser, &f.body_arena);
         if (ok && !str_eq(bodies, to_str(c.bodies))) {
             fail(__FILE__, __LINE__, c.name);
             fail(__FILE__, __LINE__, c.bodies);

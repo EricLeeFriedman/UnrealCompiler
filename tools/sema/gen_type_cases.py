@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 r"""Writes tests/sema/sema_type_cases.inc from tests/sema/type_cases.txt: each case with the types of its expressions.
 
-    python tools/sema/gen_type_cases.py --sema-dump build/default/tests/sema/Release/sema_dump.exe
+    python tools/sema/gen_type_cases.py --ucc-frontend build/default/tests/sema/Release/ucc-frontend.exe
 
 Every case is written to a scratch folder and given to clang-cl (C++20, -fsyntax-only -Xclang
--ast-dump) and to `sema_dump --types`. The two are compared as tools/sema/compare_types.py
+-ast-dump) and to `ucc-frontend --types`. The two are compared as tools/sema/compare_types.py
 compares whole translation units: every function body must pair up, and every expression our
 analysis gives a type must have the type and value category clang gave it. Then our lines go
 into the generated file with the case's text, and the unit test, which needs no clang, requires
@@ -53,7 +53,7 @@ def parse_cases(text):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--sema-dump", required=True)
+    parser.add_argument("--ucc-frontend", "--sema-dump", required=True)
     parser.add_argument("--clang", default=r"C:\Program Files\LLVM\bin\clang-cl.exe")
     parser.add_argument("--cases", default=os.path.join(HERE, "..", "..", "tests", "sema", "type_cases.txt"))
     parser.add_argument("--out", default=os.path.join(HERE, "..", "..", "tests", "sema", "sema_type_cases.inc"))
@@ -85,9 +85,9 @@ def main():
                 f.write(f"cwd {folder}\nmain main.cpp\npredefines {empty}\ndate Jan  1 2026\ntime 00:00:00\npack 8\n")
             with open(jobs, "w", encoding="utf-8", newline="\n") as f:
                 f.write(f"{job}\t{ours_path}\n")
-            ran = subprocess.run([os.path.abspath(args.sema_dump), "--jobs", jobs, "--types"], capture_output=True)
+            ran = subprocess.run([os.path.abspath(args.ucc_frontend), "--jobs", jobs, "--types"], capture_output=True)
             if ran.returncode != 0:
-                sys.exit(f"case {case['name']}: sema_dump failed:\n{ran.stdout.decode(errors='replace')}{ran.stderr.decode(errors='replace')}")
+                sys.exit(f"case {case['name']}: ucc-frontend failed:\n{ran.stdout.decode(errors='replace')}{ran.stderr.decode(errors='replace')}")
             case["expected"] = open(ours_path + ".types", encoding="utf-8").read()
             theirs = load(clang_path)
             ours = load(ours_path + ".types")

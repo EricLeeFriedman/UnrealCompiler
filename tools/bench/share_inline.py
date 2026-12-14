@@ -4,7 +4,7 @@
 
 Every module defines, as `linkonce_odr` in its own COMDAT, each inline function and template
 instance it uses, and LLVM optimizes and code-generates them in every module, while the linker
-keeps one copy. Here, for the modules of one link, made by `sema_dump --ir --share-index` (their
+keeps one copy. Here, for the modules of one link, made by `ucc-frontend --ir --share-index` (their
 `.ll` and `.share` index side by side), each function that more than one of them defines gets one
 owner: of the modules that define it, the one with the smallest hash of (function name, module
 name), so a rebuild picks the same one. In the owner the function becomes `weak_odr` (always

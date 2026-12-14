@@ -1,11 +1,11 @@
 """Compares our record layouts with clang's on the quick benchmark's compiles.
 
-    python tools/sema/compare_layouts.py --sema-dump build/tests/sema/Release/sema_dump.exe ^
+    python tools/sema/compare_layouts.py --ucc-frontend build/tests/sema/Release/ucc-frontend.exe ^
         --quick-cache bench-results/quick-cache/clang
 
 clang-cl -fsyntax-only -Xclang -fdump-record-layouts-complete prints the layout of every record
 it completed: the offset of each field and base, the vfptr and vbptr, size and alignment, with
-the types of the fields spelled out. sema_dump prints the same for the records our semantic
+the types of the fields spelled out. ucc-frontend prints the same for the records our semantic
 analysis can lay out, and names the ones it cannot, with the reason.
 
 The forced includes are passed to clang as "-Xclang -include" so that clang reads them as text:
@@ -112,7 +112,7 @@ OPEN, CLOSE = "`[", "]`"
 
 
 def forms(text):
-    """Every way a line of ours can read. sema_dump writes a specialization's value argument
+    """Every way a line of ours can read. ucc-frontend writes a specialization's value argument
     that equals its parameter's default between `[ and ]`: clang prints such an argument or
     leaves it out depending on which mention of the specialization it saw first."""
     if OPEN not in text:
@@ -203,7 +203,7 @@ def classify(theirs, ours, skipped):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--sema-dump", required=True)
+    parser.add_argument("--ucc-frontend", "--sema-dump", required=True)
     parser.add_argument("--clang", default=r"C:\Program Files\LLVM\bin\clang-cl.exe")
     parser.add_argument("--quick-cache", required=True)
     parser.add_argument("--work", default=os.path.join("bench-results", "sema-compare"))
@@ -213,7 +213,7 @@ def main():
     parser.add_argument("--reuse-clang", action="store_true", help="keep clang's dumps from an earlier run")
     args = parser.parse_args()
 
-    sema_dump = os.path.abspath(args.sema_dump)
+    ucc_frontend = os.path.abspath(args.ucc_frontend)
     work = os.path.abspath(args.work)
     os.makedirs(work, exist_ok=True)
     capture = json.load(open(os.path.join(args.quick_cache, "capture.json"), encoding="utf-8"))
@@ -282,9 +282,9 @@ def main():
     with open(list_path, "w", encoding="utf-8", newline="\n") as f:
         f.writelines(f"{job['job_file']}\t{job['ours']}\n" for job in jobs)
     started = time.time()
-    code, out, err, ours_cpu = run_timed([sema_dump, "--jobs", list_path], None, subprocess.PIPE)
+    code, out, err, ours_cpu = run_timed([ucc_frontend, "--jobs", list_path], None, subprocess.PIPE)
     if code not in (0, 1):
-        sys.exit(f"sema_dump failed ({code}): {err.decode(errors='replace')[-2000:]}")
+        sys.exit(f"ucc-frontend failed ({code}): {err.decode(errors='replace')[-2000:]}")
     lines = out.decode(errors="replace").splitlines()
     for line in lines:
         if line.startswith("job ") and " errors 0" not in line:

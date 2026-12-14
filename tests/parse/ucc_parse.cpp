@@ -1,7 +1,7 @@
 // Test tool: parses translation units and writes the declarations found, one qualified name
 // per line in clang's -ast-list order, for tools/parse/compare_with_clang.py.
 //
-//   parse_dump --jobs <list> [--passes <n>] [--kinds]
+//   ucc-parse --jobs <list> [--passes <n>] [--kinds]
 //       <list> names one job per line: "<job file>\t<output file>" (see tests/pp/pp_job.h).
 //       All jobs run in one session. Prints one line of timing and counts per job, the first
 //       syntax errors of each, then totals. With --kinds, each line of output is followed by
@@ -42,7 +42,7 @@ int main(int argc, char** argv) {
         }
     }
     if (!list_path) {
-        fprintf(stderr, "usage: parse_dump --jobs <list> [--passes <n>]\n");
+        fprintf(stderr, "usage: ucc-parse --jobs <list> [--passes <n>]\n");
         return 2;
     }
 
@@ -53,21 +53,21 @@ int main(int argc, char** argv) {
     Pp pp = {};
     Parser parser = {};
     KeywordTable keywords = {};
-    if (!arena_init(&arena, {.reserve_size = gigabytes(4), .name = "parse_dump"}) ||
-        !arena_init(&job_arena, {.reserve_size = gigabytes(1), .name = "parse_dump jobs"}) ||
-        !arena_init(&out_arena, {.reserve_size = gigabytes(4), .name = "parse_dump output"}) || !pp_session_init(&session) ||
+    if (!arena_init(&arena, {.reserve_size = gigabytes(4), .name = "ucc-parse"}) ||
+        !arena_init(&job_arena, {.reserve_size = gigabytes(1), .name = "ucc-parse jobs"}) ||
+        !arena_init(&out_arena, {.reserve_size = gigabytes(4), .name = "ucc-parse output"}) || !pp_session_init(&session) ||
         !pp_init(&pp, &session)) {
-        fprintf(stderr, "parse_dump: cannot reserve memory\n");
+        fprintf(stderr, "ucc-parse: cannot reserve memory\n");
         return 2;
     }
     keyword_table_init(&keywords, &session, &arena);
     if (!parser_init(&parser, &keywords)) {
-        fprintf(stderr, "parse_dump: cannot reserve memory\n");
+        fprintf(stderr, "ucc-parse: cannot reserve memory\n");
         return 2;
     }
     Str list = {};
     if (!read_file(&arena, list_path, &list)) {
-        fprintf(stderr, "parse_dump: cannot read %s\n", list_path);
+        fprintf(stderr, "ucc-parse: cannot read %s\n", list_path);
         return 2;
     }
     Array<Job> jobs = {};
@@ -81,7 +81,7 @@ int main(int argc, char** argv) {
         job.job_path = push_str(&arena, Str{line.data, tab});
         job.out_path = push_str(&arena, Str{line.data + tab + 1, line.len - tab - 1});
         if (!parse_job(&arena, &job)) {
-            fprintf(stderr, "parse_dump: cannot read job %s\n", job.job_path.data);
+            fprintf(stderr, "ucc-parse: cannot read job %s\n", job.job_path.data);
             return 2;
         }
         jobs.push(job);
@@ -143,10 +143,10 @@ int main(int argc, char** argv) {
             }
             if (!ok || pp.error_count != 0) failed = 1;
             arena_reset(&out_arena);
-            Str text = parse_dump_declarations(&parser, &out_arena, kinds);
+            Str text = parse_print_declarations(&parser, &out_arena, kinds);
             FILE* out = fopen(job.out_path.data, "wb");
             if (!out) {
-                fprintf(stderr, "parse_dump: cannot write %s\n", job.out_path.data);
+                fprintf(stderr, "ucc-parse: cannot write %s\n", job.out_path.data);
                 return 2;
             }
             fwrite(text.data, 1, text.len, out);
@@ -154,14 +154,14 @@ int main(int argc, char** argv) {
             if (bodies) {
                 // Next to the declarations: "<out>.bodies".
                 arena_reset(&out_arena);
-                text = parse_dump_bodies(&parser, &out_arena);
+                text = parse_print_bodies(&parser, &out_arena);
                 Temp temp = temp_begin(&arena);
                 char* path = push_array<char>(&arena, job.out_path.len + 8);
                 memcpy(path, job.out_path.data, job.out_path.len);
                 memcpy(path + job.out_path.len, ".bodies", 8);
                 out = fopen(path, "wb");
                 if (!out) {
-                    fprintf(stderr, "parse_dump: cannot write %s\n", path);
+                    fprintf(stderr, "ucc-parse: cannot write %s\n", path);
                     return 2;
                 }
                 fwrite(text.data, 1, text.len, out);

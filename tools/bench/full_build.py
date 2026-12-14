@@ -7,7 +7,7 @@ editor that comes out starts and runs tests.
 
   plan   From UBT's actions for the build (tools/sema/compile_suite.py export writes them: the non-unity
          BlankCpp editor build, clang-cl), a plan for ucc-build: each clang-cl compile of a .cpp
-         file becomes two actions, our frontend (sema_dump --ir, from a job file written as
+         file becomes two actions, our frontend (ucc-frontend --ir, from a job file written as
          compile_suite.py jobs writes them) and LLVM (clang -c on the module, at the build's own
          optimisation level), writing the object UBT expects where it expects it. Everything else
          runs as UBT wrote it: the precompiled headers (their objects hold what the prefix
@@ -43,7 +43,7 @@ Under --incremental a link without a profile has no wave (its modules are compar
 --pch (plan; off by default, being measured): the frontends start from shared images of their
 PCH headers, as clang-cl's start from UBT's PCHs. Compiles whose first forced include (the PCH
 header), predefined macros, packing, date and time match share an image key (as MSVC's /Yu checks
-a PCH); for each key with at least PCH_MIN_JOBS of them, an image action (sema_dump --pch-out
+a PCH); for each key with at least PCH_MIN_JOBS of them, an image action (ucc-frontend --pch-out
 --prefix-includes 1, from the key's first job) runs after that job's prerequisites, and those
 frontends wait on it and read it (--pch). The rest of each compile's forced includes (its module's
 Definitions.h) is read after the image, with the compile's own include directories. Images are
@@ -215,7 +215,7 @@ def image_key(job_file: Path) -> Any:
     return (fields.get("cwd"), fields.get("predefines"), fields.get("pack"), fields.get("date"), fields.get("time"), first)
 
 
-def plan_images(out: List[Dict[str, Any]], ours: List[Dict[str, Any]], work: Path, sema_dump: str, next_id: int) -> List[Dict[str, Any]]:
+def plan_images(out: List[Dict[str, Any]], ours: List[Dict[str, Any]], work: Path, ucc_frontend: str, next_id: int) -> List[Dict[str, Any]]:
     """For --pch: an image action per key that at least PCH_MIN_JOBS of our compiles share, made
     from the key's first job after that job's prerequisites; those compiles' frontends wait on it
     and read it."""
@@ -235,7 +235,7 @@ def plan_images(out: List[Dict[str, Any]], ours: List[Dict[str, Any]], work: Pat
         listing = work / "pch" / f"{first['name']}.txt"
         listing.write_text(f"{work / 'jobs' / (first['name'] + '.job')}\t{work / 'pch' / first['name']}\n", encoding="utf-8", newline="\n")
         front = by_id[first["frontend"]]
-        out.append({"Id": next_id, "Type": "PchImage", "CommandPath": sema_dump,
+        out.append({"Id": next_id, "Type": "PchImage", "CommandPath": ucc_frontend,
                     "CommandArguments": subprocess.list2cmdline(["--jobs", str(listing), "--pch-out", str(image), "--prefix-includes", "1"]),
                     "WorkingDirectory": front.get("WorkingDirectory", str(work)), "PrerequisiteActions": list(front.get("PrerequisiteActions", [])),
                     "PrerequisiteItems": list(front.get("PrerequisiteItems", [])), "ProducedItems": [str(image)],
@@ -357,7 +357,7 @@ def stub_pchs(out: List[Dict[str, Any]], ours: List[Dict[str, Any]], work: Path)
     return stubs
 
 
-def plan_actions(actions: List[Dict[str, Any]], work: Path, sema_dump: str, clang: str, clang_cl: str = r"C:\Program Files\LLVM\bin\clang-cl.exe",
+def plan_actions(actions: List[Dict[str, Any]], work: Path, ucc_frontend: str, clang: str, clang_cl: str = r"C:\Program Files\LLVM\bin\clang-cl.exe",
                  debug_info: bool = False, write_job=compile_suite.write_job, share: bool = False,
                  share_declare_over: int = share_inline.DEFAULT_DECLARE_OVER, pch: bool = False, share_profile: bool = False,
                  share_min_modules: int = SHARE_MIN_MODULES, stub_pch: bool = False) -> Dict[str, Any]:
@@ -396,7 +396,7 @@ def plan_actions(actions: List[Dict[str, Any]], work: Path, sema_dump: str, clan
         listing = jobs_dir / f"{name}.txt"
         listing.write_text(f"{job_file}\t{str(ll)[:-3]}\n", encoding="utf-8", newline="\n")
         front = dict(a)
-        front.update({"Id": next_id, "CommandPath": sema_dump, "CommandArguments": subprocess.list2cmdline(["--jobs", str(listing), "--ir", *([] if debug_info else ["--no-debug-info"]),
+        front.update({"Id": next_id, "CommandPath": ucc_frontend, "CommandArguments": subprocess.list2cmdline(["--jobs", str(listing), "--ir", *([] if debug_info else ["--no-debug-info"]),
                                                                                                     *(["--share-index"] if share else [])]),
                       "ProducedItems": [str(ll)], "StatusDescription": a.get("StatusDescription", name) + " (frontend)",
                       "bIsClangCompiler": False, "bProducesImportLibrary": False})
@@ -407,7 +407,7 @@ def plan_actions(actions: List[Dict[str, Any]], work: Path, sema_dump: str, clan
         ours.append({"name": name, "object": obj, "frontend": next_id, "backend": a["Id"], "original": a})
         next_id += 1
     stubs = stub_pchs(out, ours, work) if stub_pch else []
-    images = plan_images(out, ours, work, sema_dump, next_id) if pch else []
+    images = plan_images(out, ours, work, ucc_frontend, next_id) if pch else []
     next_id += len(images)
     groups = share_groups(out, ours, share_min_modules) if share else []
     if groups:
@@ -468,7 +468,7 @@ def cmd_plan(args) -> int:
     work = Path(args.work)
     exported = json.loads(Path(args.actions).read_text(encoding="utf-8-sig"))
     try:
-        planned = plan_actions(exported["Actions"], work, str(Path(args.sema_dump).resolve()), args.clang, args.clang_cl, args.debug_info,
+        planned = plan_actions(exported["Actions"], work, str(Path(args.ucc_frontend).resolve()), args.clang, args.clang_cl, args.debug_info,
                                share=args.share_inline or args.share_profile, share_declare_over=args.share_declare_over, pch=args.pch,
                                share_profile=args.share_profile, share_min_modules=args.share_min_modules, stub_pch=args.stub_pch)
     except PlanError as e:
@@ -518,11 +518,11 @@ def frontend_pass(actions: List[Dict[str, Any]], fronts: set) -> List[Dict[str, 
 
 
 def stop_slow_frontends(process: subprocess.Popen, limit: int) -> List[str]:
-    """Waits for the frontend pass, ending any sema_dump that has run longer than `limit` seconds
+    """Waits for the frontend pass, ending any ucc-frontend that has run longer than `limit` seconds
     (ucc-build has no time limit of its own): its compile goes back to clang-cl. The job lists of
     those ended."""
     killed: List[str] = []
-    query = ("Get-CimInstance Win32_Process -Filter \"name='sema_dump.exe'\" | ForEach-Object { "
+    query = ("Get-CimInstance Win32_Process -Filter \"name='ucc-frontend.exe'\" | ForEach-Object { "
              "'{0} {1} {2}' -f $_.ProcessId, [int]((Get-Date) - $_.CreationDate).TotalSeconds, $_.CommandLine }")
     while process.poll() is None:
         time.sleep(30)
@@ -695,7 +695,7 @@ def main() -> int:
     sub = parser.add_subparsers(dest="command", required=True)
     p = sub.add_parser("plan")
     p.add_argument("--actions", default=str(REPO / "bench-results" / "compile-suite" / "actions.json"), help="UBT's actions (compile_suite.py export)")
-    p.add_argument("--sema-dump", default=str(REPO / "build" / "default" / "tests" / "sema" / "Release" / "sema_dump.exe"))
+    p.add_argument("--ucc-frontend", "--sema-dump", default=str(REPO / "build" / "default" / "tests" / "sema" / "Release" / "ucc-frontend.exe"))
     p.add_argument("--clang", default=r"C:\Program Files\LLVM\bin\clang.exe", help="the LLVM step (our module to an object)")
     p.add_argument("--clang-cl", default=r"C:\Program Files\LLVM\bin\clang-cl.exe", help="lists each compile's predefined macros")
     p.add_argument("--debug-info", action="store_true", help="modules with debug info (six times the disk)")

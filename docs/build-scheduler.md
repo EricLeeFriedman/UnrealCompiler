@@ -227,7 +227,7 @@ runs it on a small project wherever a real clang-cl and clang are installed).
 
 ```
 python tools\ubt\frontend_check.py --actions bench-results\compile-suite\actions.json --toolchain ucc-toolchain ^
-    --sema-dump build\default\tests\sema\Release\sema_dump.exe --sample 50
+    --ucc-frontend build\default\tests\sema\Release\ucc-frontend.exe --sample 50
 ```
 
 Settings in `ucc.cfg`: `frontend`, `clang` (the LLVM step), `cache_dir`, `frontend_log`,

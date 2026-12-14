@@ -923,7 +923,7 @@ bool eval_type_trait(Sema* s, u32 node, Env env, Value* out, Why* why);
 // as __is_assignable says: 1, 0, or -1 where that is not decided.
 int assignable_types(Sema* s, QualType target, QualType source);
 
-// ---- printing (sema_dump.cpp) ---------------------------------------------------------------
+// ---- printing (sema_print.cpp) --------------------------------------------------------------
 
 // "struct", "class", "union" or "__interface": the key class `def` is declared with.
 const char* sema_class_keyword(Sema* s, u32 def);

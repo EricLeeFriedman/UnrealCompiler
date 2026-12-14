@@ -1,4 +1,4 @@
-# The frontend's precompiled headers, end to end (tests/sema/pch.h): sema_dump precompiles
+# The frontend's precompiled headers, end to end (tests/sema/pch.h): ucc-frontend precompiles
 # prefix.h, then compiles main.cpp from it, and the module must be the one it makes without it.
 # With --pch-obj, the prefix's exported function is defined in the precompiled prefix's own
 # module and only declared in main.cpp's. A shared image (--prefix-includes 1: only the first
@@ -7,7 +7,7 @@
 # With --pch-types (no image: the frontend route, when the PCH's object describes its types), the
 # prefix's classes are only declared for the debugger, and everything else is as without it.
 #
-#   cmake -DSEMA_DUMP=<sema_dump> -DSOURCE=<this folder> -DWORK=<scratch folder> -P pch_test.cmake
+#   cmake -DFRONTEND=<ucc-frontend> -DSOURCE=<this folder> -DWORK=<scratch folder> -P pch_test.cmake
 file(REMOVE_RECURSE "${WORK}")
 file(MAKE_DIRECTORY "${WORK}")
 file(WRITE "${WORK}/t.job" "cwd ${SOURCE}\nmain main.cpp\npredefines ${SOURCE}/predefines.h\npack 8\nFI ${SOURCE}/prefix.h\n")
@@ -24,9 +24,9 @@ foreach(name plain pch obj types)
 endforeach()
 
 function(run)
-    execute_process(COMMAND "${SEMA_DUMP}" ${ARGN} RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error)
+    execute_process(COMMAND "${FRONTEND}" ${ARGN} RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error)
     if(NOT result STREQUAL "0" OR output MATCHES "not for this job")
-        message(FATAL_ERROR "sema_dump ${ARGN} failed (${result}):\n${output}${error}")
+        message(FATAL_ERROR "ucc-frontend ${ARGN} failed (${result}):\n${output}${error}")
     endif()
 endfunction()
 
@@ -54,14 +54,14 @@ if(NOT plain_code STREQUAL types_code)
     message(FATAL_ERROR "--pch-types changed the code, not only the debug descriptions: compare ${WORK}/plain.ll and ${WORK}/types.ll")
 endif()
 # (Where a sanitizer keeps its own memory at the image's addresses there is no image.)
-execute_process(COMMAND "${SEMA_DUMP}" --jobs "${WORK}/plain.txt" --ir --pch-obj --pch-out "${WORK}/t.pch"
+execute_process(COMMAND "${FRONTEND}" --jobs "${WORK}/plain.txt" --ir --pch-obj --pch-out "${WORK}/t.pch"
                 RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error)
 if(error MATCHES "cannot place the arenas")
     message("SKIPPED: ${error}")
     return()
 endif()
 if(NOT result STREQUAL "0")
-    message(FATAL_ERROR "sema_dump --pch-out failed (${result}):\n${output}${error}")
+    message(FATAL_ERROR "ucc-frontend --pch-out failed (${result}):\n${output}${error}")
 endif()
 run(--jobs "${WORK}/pch.txt" --ir --pch "${WORK}/t.pch")
 run(--jobs "${WORK}/obj.txt" --ir --pch-obj --pch "${WORK}/t.pch")
@@ -109,7 +109,7 @@ endif()
 if(NOT pch MATCHES "ret i32 7" OR NOT pch MATCHES "use_b")
     message(FATAL_ERROR "${WORK}/b_pch.ll does not have module_value() and use_b()")
 endif()
-execute_process(COMMAND "${SEMA_DUMP}" --jobs "${WORK}/c.txt" --ir --pch "${WORK}/shared.pch" RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error)
+execute_process(COMMAND "${FRONTEND}" --jobs "${WORK}/c.txt" --ir --pch "${WORK}/shared.pch" RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error)
 if(NOT result STREQUAL "0" OR NOT output MATCHES "not for this job")
     message(FATAL_ERROR "the shared image should be refused for c's job (${result}):\n${output}${error}")
 endif()

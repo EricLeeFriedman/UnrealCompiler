@@ -885,7 +885,7 @@ void put_simple_name(Sema* s, Arena* out, u32 def) {
     }
 }
 
-void dump_record(Sema* s, Arena* out, u32 decl, u32 inst, u64 offset, u32 indent, Str description, bool size_info, bool vbases, bool later,
+void print_record(Sema* s, Arena* out, u32 decl, u32 inst, u64 offset, u32 indent, Str description, bool size_info, bool vbases, bool later,
                  u32 depth) {
     Why why = Why::None;
     const RecordLayout* layout = layout_of(s, decl, inst, &why);
@@ -931,7 +931,7 @@ void dump_record(Sema* s, Arena* out, u32 decl, u32 inst, u64 offset, u32 indent
     for (u32 i = 0; i < nv; ++i) {
         bool is_primary = sorted[i].decl == primary.decl && sorted[i].inst == primary.inst;
         Str desc = is_primary ? str_lit("(primary base)") : str_lit("(base)");
-        dump_record(s, out, sorted[i].decl, sorted[i].inst, offset + sorted[i].offset, indent, desc, false, false, true, depth + 1);
+        print_record(s, out, sorted[i].decl, sorted[i].inst, offset + sorted[i].offset, indent, desc, false, false, true, depth + 1);
     }
     layout = layout_of(s, decl, inst, &why);
     if ((layout->flags & kLayoutVbptr) && layout->shared_vbptr_base.decl == 0) {
@@ -953,7 +953,7 @@ void dump_record(Sema* s, Arena* out, u32 decl, u32 inst, u64 offset, u32 indent
         Str field_name = str_lit("");
         if (fd.kind == DeclKind::Field && fd.name != 0 && fd.name < kNameSpecial) field_name = ident_text(s, fd.name);
         if (c.kind == TypeKind::Record) {
-            dump_record(s, out, c.a, c.d, field_offset, indent, field_name, false, true, true, depth + 1);
+            print_record(s, out, c.a, c.d, field_offset, indent, field_name, false, true, true, depth + 1);
             continue;
         }
         const DeclSyntax* sx = syntax_or_null(s, field);
@@ -999,7 +999,7 @@ void dump_record(Sema* s, Arena* out, u32 decl, u32 inst, u64 offset, u32 indent
                 put_simple_name(s, out, class_pattern(s, vb.decl, vb.inst, &vb_def, &vb_inst, &vb_why) ? vb_def : vb.decl);
                 put(out, ")\n");
             }
-            dump_record(s, out, vb.decl, vb.inst, offset + vb.offset, indent, str_lit("(virtual base)"), false, false, true, depth + 1);
+            print_record(s, out, vb.decl, vb.inst, offset + vb.offset, indent, str_lit("(virtual base)"), false, false, true, depth + 1);
         }
     }
     if (!size_info) return;
@@ -1088,7 +1088,7 @@ u32 sema_print_type_to(Sema* s, QualType t, char* out, u32 cap) {
     return len;
 }
 
-Str sema_dump_typedefs(Sema* s, Arena* arena) {
+Str sema_print_typedefs(Sema* s, Arena* arena) {
     u64 start = arena->pos;
     const Parser* p = s->p;
     for (u32 decl = 1; decl < p->decls.count; ++decl) {
@@ -1118,7 +1118,7 @@ Str sema_dump_typedefs(Sema* s, Arena* arena) {
     return Str{reinterpret_cast<const char*>(arena->base) + start, arena->pos - start};
 }
 
-Str sema_dump_layouts(Sema* s, Arena* arena) {
+Str sema_print_layouts(Sema* s, Arena* arena) {
     u64 start = arena->pos;
     const Parser* p = s->p;
     // The counts are of this dump.
@@ -1165,7 +1165,7 @@ Str sema_dump_layouts(Sema* s, Arena* arena) {
         }
         ++s->stats.laid_out;
         put(arena, "\n*** Dumping AST Record Layout\n");
-        dump_record(s, arena, decl, 0, 0, 0, Str{}, true, true, false, 0);
+        print_record(s, arena, decl, 0, 0, 0, Str{}, true, true, false, 0);
     }
     // The records of instances: each class whose definition something needed. Laying one out
     // can need more, which join the end of the list.
@@ -1181,7 +1181,7 @@ Str sema_dump_layouts(Sema* s, Arena* arena) {
         }
         ++s->stats.instance_laid_out;
         put(arena, "\n*** Dumping AST Record Layout\n");
-        dump_record(s, arena, e.decl, e.inst, 0, 0, Str{}, true, true, false, 0);
+        print_record(s, arena, e.decl, e.inst, 0, 0, Str{}, true, true, false, 0);
     }
     return Str{reinterpret_cast<const char*>(arena->base) + start, arena->pos - start};
 }

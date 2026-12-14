@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 r"""Writes tests/sema/sema_cases.inc from tests/sema/cases.txt: each case with clang's layouts.
 
-    python tools/sema/gen_unit_cases.py [--sema-dump build/tests/sema/Release/sema_dump.exe]
+    python tools/sema/gen_unit_cases.py [--ucc-frontend build/tests/sema/Release/ucc-frontend.exe]
 
 Every case is written to a scratch folder and given to clang-cl (C++20, /Zp8 as Unreal's
 command lines have it, -fsyntax-only -Xclang -fdump-record-layouts-complete). The layouts it
@@ -9,7 +9,7 @@ prints, without lambdas and with unnamed classes named as compare_layouts.py nam
 the generated file with the case's text. The unit test
 needs no clang: it runs our semantic analysis on the same text, held in memory, and compares.
 
-With --sema-dump, our side is run on each case too and every case it disagrees on is shown.
+With --ucc-frontend, our side is run on each case too and every case it disagrees on is shown.
 
 Run it again after changing cases.txt. A case clang reports an error for stops the run.
 """
@@ -58,7 +58,7 @@ def layouts(path):
 
 
 def same_layouts(ours, clang):
-    """Whether our text is clang's, line for line in any order. sema_dump marks the value
+    """Whether our text is clang's, line for line in any order. ucc-frontend marks the value
     arguments that clang may print or leave out (compare_layouts.forms); the unit test itself
     runs without the marks."""
     unmatched = clang.split("\n")
@@ -72,7 +72,7 @@ def same_layouts(ours, clang):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--sema-dump")
+    parser.add_argument("--ucc-frontend", "--sema-dump")
     parser.add_argument("--clang", default=r"C:\Program Files\LLVM\bin\clang-cl.exe")
     parser.add_argument("--cases", default=os.path.join(HERE, "..", "..", "tests", "sema", "cases.txt"))
     parser.add_argument("--out", default=os.path.join(HERE, "..", "..", "tests", "sema", "sema_cases.inc"))
@@ -95,7 +95,7 @@ def main():
             if result.returncode != 0:
                 sys.exit(f"case {case['name']}: clang failed:\n{result.stderr.decode(errors='replace')}")
             case["expected"] = layouts(clang_out)
-            if args.sema_dump:
+            if args.ucc_frontend:
                 empty = os.path.join(folder, "predefines.h")
                 open(empty, "w").close()
                 job, jobs, ours = (os.path.join(folder, name) for name in ("job.txt", "jobs.txt", "ours.txt"))
@@ -103,7 +103,7 @@ def main():
                     f.write(f"cwd {folder}\nmain main.cpp\npredefines {empty}\ndate Jan  1 2026\ntime 00:00:00\npack 8\n")
                 with open(jobs, "w", encoding="utf-8", newline="\n") as f:
                     f.write(f"{job}\t{ours}\n")
-                subprocess.run([os.path.abspath(args.sema_dump), "--jobs", jobs], capture_output=True)
+                subprocess.run([os.path.abspath(args.ucc_frontend), "--jobs", jobs], capture_output=True)
                 got = layouts(ours)
                 if not same_layouts(got, case["expected"]):
                     differing += 1
@@ -124,7 +124,7 @@ def main():
         for case in cases:
             f.write(f"    {{{c_string(case['name'])},\n     {c_string(case['text'])},\n     {c_string(case['expected'])}}},\n")
         f.write("};\n")
-    print(f"{len(cases)} cases written to {os.path.normpath(args.out)}" + (f", {differing} of them differ from ours" if args.sema_dump else ""))
+    print(f"{len(cases)} cases written to {os.path.normpath(args.out)}" + (f", {differing} of them differ from ours" if args.ucc_frontend else ""))
 
 
 if __name__ == "__main__":

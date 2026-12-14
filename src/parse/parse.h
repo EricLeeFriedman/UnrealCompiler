@@ -347,7 +347,7 @@ enum : u32 {
 
 // Decl::reserved of a Function, FunctionTemplate, Var or Field, in its high bits: the access it
 // is declared with in its class (0 outside a class), and whether it is declared with C linkage.
-// The low bits are parse_dump's notes.
+// The low bits are ucc-parse's notes.
 inline constexpr u8 kDeclPrivate = 1 << 4;
 inline constexpr u8 kDeclProtected = 2 << 4;
 inline constexpr u8 kDeclPublic = 3 << 4;
@@ -507,7 +507,7 @@ void parser_append(Parser* p);
 // Writes the declarations as lines, in the order and with the names clang's -ast-list gives
 // (after tools/parse/compare_with_clang.py's normalisation). For checking against clang.
 // With `kinds`, each line is followed by a tab and the kind of declaration.
-Str parse_dump_declarations(Parser* p, Arena* arena, bool kinds);
+Str parse_print_declarations(Parser* p, Arena* arena, bool kinds);
 // Writes one line for each function body that is not inside another function: the function's
 // name, a tab, and the body's statements, operators and literals in the order they are
 // written. tools/parse/compare_bodies.py makes the same lines from clang's -ast-dump.
@@ -518,13 +518,13 @@ Str parse_dump_declarations(Parser* p, Arena* arena, bool kinds);
 // no word of their own: what it returns for one is a word and all (" Call@(int;char)"), or
 // nothing; and about each DeclStmt, for what follows that word.
 using BodyAnnotation = Str (*)(void* context, u32 node, u32 function, const u32* lambdas, u32 lambda_count, Arena* scratch);
-Str parse_dump_bodies(Parser* p, Arena* arena, BodyAnnotation annotate = nullptr, void* context = nullptr);
+Str parse_print_bodies(Parser* p, Arena* arena, BodyAnnotation annotate = nullptr, void* context = nullptr);
 // Which branch of the "if constexpr" at `node` is taken: 1 the first, 2 the other (or none,
 // if it has no else), 0 if that is not known. The branch not taken is written as clang has it
 // in an instance, as an empty "Compound", and the function is asked nothing about what is in it.
 using BodyBranch = int (*)(void* context, u32 node, u32 function);
 // The same line for one function that has a body, whatever it is inside.
-Str parse_dump_body(Parser* p, Arena* arena, u32 function, BodyAnnotation annotate, void* context, BodyBranch branch = nullptr);
+Str parse_print_body(Parser* p, Arena* arena, u32 function, BodyAnnotation annotate, void* context, BodyBranch branch = nullptr);
 
 // "file:line" of a token, for messages.
 void parse_token_place(Parser* p, u32 tok, Str* file, u32* line);

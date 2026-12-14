@@ -232,7 +232,7 @@ bool find_include_node(Pp* pp, Str name, bool angled, u32 search_from, Found* ou
     return true;
 }
 
-// Marks what it finds kFsFound: the files a compile needs, for sema_dump --deps.
+// Marks what it finds kFsFound: the files a compile needs, for ucc-frontend --deps.
 bool find_include(Pp* pp, Str name, bool angled, u32 search_from, Found* out) {
     if (!find_include_node(pp, name, angled, search_from, out)) return false;
     pp->session->tree.nodes.data[out->node].flags |= kFsFound;

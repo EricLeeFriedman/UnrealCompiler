@@ -2,15 +2,15 @@
 r"""Compare our lexer with clang's, token for token, on real source files.
 
 For every file, clang's raw lexer is run (`clang -cc1 -dump-raw-tokens`) and its tokens are
-compared with the ones `lex_dump` writes: kind, position, length, whether the token starts a
+compared with the ones `ucc-lex` writes: kind, position, length, whether the token starts a
 line, and whether it holds a backslash-newline. Any difference is a bug on our side or a
 difference we have decided to live with; docs/frontend.md lists the latter.
 
-    python tools/lex/compare_with_clang.py --lex-dump build/tests/lex/Release/lex_dump.exe ^
+    python tools/lex/compare_with_clang.py --ucc-lex build/tests/lex/Release/ucc-lex.exe ^
         --quick-cache bench-results/quick-cache/ucc
 
-    python tools/lex/compare_with_clang.py --lex-dump ... file1.cpp file2.h
-    python tools/lex/compare_with_clang.py --lex-dump ... --tree engine/Engine/Source/Runtime
+    python tools/lex/compare_with_clang.py --ucc-lex ... file1.cpp file2.h
+    python tools/lex/compare_with_clang.py --ucc-lex ... --tree engine/Engine/Source/Runtime
 
 --quick-cache takes the files from the quick benchmark's captured compiles: the sources, and
 every header their .d files name. That is every file those compiles read.
@@ -121,7 +121,7 @@ def clang_tokens(clang, path, data):
 
 
 def our_tokens(dump_path):
-    """{path: [(kind, offset, length, flags)]} from lex_dump's output, eof dropped."""
+    """{path: [(kind, offset, length, flags)]} from ucc-lex's output, eof dropped."""
     result, current = {}, None
     with open(dump_path, "rb") as f:
         for line in f:
@@ -153,7 +153,7 @@ def first_difference(path, data, ours, theirs):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("files", nargs="*")
-    parser.add_argument("--lex-dump", required=True, help="the lex_dump test tool")
+    parser.add_argument("--ucc-lex", "--lex-dump", required=True, help="the ucc-lex test tool")
     parser.add_argument("--clang", default=r"C:\Program Files\LLVM\bin\clang.exe")
     parser.add_argument("--quick-cache", help="take the files from this quick-benchmark cache folder")
     parser.add_argument("--tree", action="append", default=[],
@@ -163,7 +163,7 @@ def main():
     parser.add_argument("--bench", type=int, default=0, help="also time our lexer over the files, this many passes")
     args = parser.parse_args()
 
-    args.lex_dump = os.path.abspath(args.lex_dump)
+    args.ucc_lex = os.path.abspath(args.ucc_lex)
     files = [os.path.abspath(f) for f in args.files]
     if args.quick_cache:
         files += files_from_quick_cache(args.quick_cache)
@@ -179,10 +179,10 @@ def main():
         with open(list_path, "w", encoding="utf-8", newline="\n") as f:
             f.write("\n".join(files) + "\n")
         dump_path = os.path.join(tmp, "ours.txt")
-        subprocess.run([args.lex_dump, list_path, dump_path], check=True)
+        subprocess.run([args.ucc_lex, list_path, dump_path], check=True)
         ours = our_tokens(dump_path)
         if args.bench:
-            print(subprocess.run([args.lex_dump, list_path, "--bench", str(args.bench)], check=True,
+            print(subprocess.run([args.ucc_lex, list_path, "--bench", str(args.bench)], check=True,
                                  capture_output=True, text=True).stdout.strip())
 
     def compare(path):

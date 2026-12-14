@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 r"""Compares the statements and expressions our parser builds with clang's, on the quick benchmark's compiles.
 
-    python tools/parse/compare_bodies.py --parse-dump build/tests/parse/Release/parse_dump.exe
+    python tools/parse/compare_bodies.py --ucc-parse build/tests/parse/Release/ucc-parse.exe
         --quick-cache bench-results/quick-cache/ucc [--only NAME] [--reuse-clang] [--show N]
 
 Run tools/parse/compare_with_clang.py first: this uses the job files it leaves in --work.
@@ -10,7 +10,7 @@ Each compile is given to `clang-cl -fsyntax-only -Xclang -ast-dump`. The compile
 precompiled header, and clang dumps only what is not in it: the translation unit's own code,
 which is what this checks. For every function body there that is not inside another function
 and was written, not instantiated, the dump is reduced to one line: the statements, operators
-and literals in the order they are written. `parse_dump --bodies` writes the same line from our
+and literals in the order they are written. `ucc-parse --bodies` writes the same line from our
 tree, and the two are compared, function by function from the end of the translation unit
 backwards (the end is where both certainly are at the same place).
 
@@ -325,7 +325,7 @@ def walk(root, out, types=False):
 
 
 def function_name(text):
-    """The name on a function declaration's line, as parse_dump writes it."""
+    """The name on a function declaration's line, as ucc-parse writes it."""
     head = text.split("'", 1)[0].rstrip()
     if " operator" in head:
         return "operator"
@@ -438,7 +438,7 @@ def bodies_of(lines, types=False):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--parse-dump", required=True)
+    parser.add_argument("--ucc-parse", "--parse-dump", required=True)
     parser.add_argument("--clang", default=r"C:\Program Files\LLVM\bin\clang-cl.exe")
     parser.add_argument("--quick-cache", required=True)
     parser.add_argument("--work", default=os.path.join("bench-results", "parse-compare"))
@@ -515,9 +515,9 @@ def main():
     list_path = os.path.join(work, "body_jobs.txt")
     with open(list_path, "w", encoding="utf-8", newline="\n") as f:
         f.writelines(f"{job['job_file']}\t{job['ours']}\n" for job in jobs)
-    result = subprocess.run([os.path.abspath(args.parse_dump), "--jobs", list_path, "--kinds", "--bodies"], capture_output=True)
+    result = subprocess.run([os.path.abspath(args.ucc_parse), "--jobs", list_path, "--kinds", "--bodies"], capture_output=True)
     if result.returncode not in (0, 1):
-        sys.exit(f"parse_dump failed ({result.returncode}): {result.stderr.decode(errors='replace')[-2000:]}")
+        sys.exit(f"ucc-parse failed ({result.returncode}): {result.stderr.decode(errors='replace')[-2000:]}")
 
     def load(path):
         rows = []

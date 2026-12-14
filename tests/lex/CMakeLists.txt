@@ -14,5 +14,5 @@ set_tests_properties(lex.unit PROPERTIES TIMEOUT 120)
 
 # Writes our tokens as text for tools/lex/compare_with_clang.py, and times the lexer. A test
 # tool that reads files through stdio, so it does not link the heap guard.
-add_executable(lex_dump lex_dump.cpp)
-target_link_libraries(lex_dump PRIVATE uc_lex)
+add_executable(ucc-lex ucc_lex.cpp)
+target_link_libraries(ucc-lex PRIVATE uc_lex)

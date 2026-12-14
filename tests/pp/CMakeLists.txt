@@ -1,8 +1,8 @@
 # Preprocesses translation units and writes their tokens as text for
 # tools/pp/compare_with_clang.py, and times the preprocessor. A test tool that uses stdio, so it
 # does not link the heap guard.
-add_executable(pp_dump pp_dump.cpp)
-target_link_libraries(pp_dump PRIVATE uc_pp)
+add_executable(ucc-preprocess ucc_preprocess.cpp)
+target_link_libraries(ucc-preprocess PRIVATE uc_pp)
 
 # Unit tests for the preprocessor, on the same heap-sealing runner as the base tests.
 add_executable(uc_pp_tests

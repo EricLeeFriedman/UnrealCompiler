@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 r"""Compares the types our semantic analysis gives expressions with clang's, on the quick benchmark's compiles.
 
-    python tools/sema/compare_types.py --sema-dump build/default/tests/sema/Release/sema_dump.exe ^
+    python tools/sema/compare_types.py --ucc-frontend build/default/tests/sema/Release/ucc-frontend.exe ^
         --quick-cache bench-results/quick-cache/clang [--only NAME] [--reuse-clang] [--show N]
 
 Run tools/sema/compare_layouts.py first: this uses the job files it leaves in --work.
@@ -9,7 +9,7 @@ Run tools/sema/compare_layouts.py first: this uses the job files it leaves in --
 Each compile is given to `clang-cl -fsyntax-only -Xclang -ast-dump`, as tools/parse/compare_bodies.py
 does, and every written function body is reduced to the same line of words. Here each word that
 stands for an expression (a literal, an operator, a cast, sizeof, new, this) also carries the type
-and value category clang gave it; `sema_dump --types` writes the same line from our analysis.
+and value category clang gave it; `ucc-frontend --types` writes the same line from our analysis.
 Bodies are paired as compare_bodies.py pairs them, and where the words of a pair agree, the
 types are compared word by word.
 
@@ -19,7 +19,7 @@ Each expression clang typed falls in one group:
   same by names    the same once the names clang printed as they were written are looked up.
                    clang's dump takes the typedefs off only the outside of a type: for a
                    "const TCHAR *" it prints that, not "const wchar_t *". Such a name is looked
-                   up among the typedefs our analysis found (`sema_dump --types` lists them),
+                   up among the typedefs our analysis found (`ucc-frontend --types` lists them),
                    and a name clang wrote without its namespace is taken for the one we print
                    with it.
   different        neither
@@ -444,7 +444,7 @@ def describe(name, a, at, verdict, mine, my_category, their, their_category):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--sema-dump", required=True)
+    parser.add_argument("--ucc-frontend", "--sema-dump", required=True)
     parser.add_argument("--clang", default=r"C:\Program Files\LLVM\bin\clang-cl.exe")
     parser.add_argument("--quick-cache", required=True)
     parser.add_argument("--work", default=os.path.join("bench-results", "sema-compare"))
@@ -494,12 +494,12 @@ def main():
     list_path = os.path.join(work, "type_jobs.txt")
     with open(list_path, "w", encoding="utf-8", newline="\n") as f:
         f.writelines(f"{job['job_file']}\t{job['ours']}\n" for job in jobs)
-    result = subprocess.run([os.path.abspath(args.sema_dump), "--jobs", list_path, "--types"], capture_output=True)
+    result = subprocess.run([os.path.abspath(args.ucc_frontend), "--jobs", list_path, "--types"], capture_output=True)
     if result.returncode not in (0, 1):
-        sys.exit(f"sema_dump failed ({result.returncode}): {result.stderr.decode(errors='replace')[-2000:]}")
+        sys.exit(f"ucc-frontend failed ({result.returncode}): {result.stderr.decode(errors='replace')[-2000:]}")
     for line in result.stdout.decode(errors="replace").splitlines():
         if line.startswith("pass "):
-            print("sema_dump: " + line)
+            print("ucc-frontend: " + line)
 
     counts = collections.Counter()
     call_counts = collections.Counter()

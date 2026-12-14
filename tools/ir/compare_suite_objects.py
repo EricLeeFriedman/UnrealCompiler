@@ -5,7 +5,7 @@ r"""Would our object files link where clang-cl's do? Checked for whole compile s
         --build build/ninja-release --clang /opt/llvm20/bin/clang++ [--jobs 4] [--out <dir>] \
         [--summary <file.json>] [--sample N] [<job name>...]
 
-With no job names, every job in <work>/jobs. For each job, our module (sema_dump --ir) and
+With no job names, every job in <work>/jobs. For each job, our module (ucc-frontend --ir) and
 clang's (from our preprocessor's tokens, as tools/ir/compare_suite_abi.py makes it) are each
 compiled to a COFF object for x86_64-pc-windows-msvc, and their symbols are compared. clang's
 symbols are kept in <out>/<name>.clang.json, so a second run makes only ours:
@@ -103,7 +103,7 @@ def clang_symbols(args, name, base):
         if os.path.exists(base + ext):
             os.remove(base + ext)
     if os.path.exists(base + ".ours.ll"):
-        os.remove(base + ".ours.ll")  # (made again, by this run's sema_dump)
+        os.remove(base + ".ours.ll")  # (made again, by this run's ucc-frontend)
     if not os.path.exists(base + ".clang.ll"):
         return None, abi.splitlines()[0] if abi else "no module"
     r = subprocess.run([args.backend, *BACKEND, base + ".clang.ll", "-o", base + ".clang.obj"], capture_output=True)
@@ -125,7 +125,7 @@ def compare(args, name):
     job = os.path.join(args.work, "jobs", name + ".job")
     with open(base + ".ours.list", "w") as f:
         f.write(f"{job}\t{base}.ours\n")
-    subprocess.run([os.path.join(args.build, "tests", "sema", "sema_dump"), "--jobs", base + ".ours.list", "--ir", "--no-debug-info",
+    subprocess.run([os.path.join(args.build, "tests", "sema", "ucc-frontend"), "--jobs", base + ".ours.list", "--ir", "--no-debug-info",
                     "--windows-root", args.windows_root], capture_output=True)
     os.remove(base + ".ours.list")
     if not os.path.exists(base + ".ours.ll"):
@@ -167,7 +167,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--work", required=True, help="the compile suite's work directory, with jobs/")
     parser.add_argument("--windows-root", required=True, help="where the unpacked compile suite keeps its drives")
-    parser.add_argument("--build", required=True, help="the build directory, with tests/pp/pp_dump and tests/sema/sema_dump")
+    parser.add_argument("--build", required=True, help="the build directory, with tests/pp/ucc-preprocess and tests/sema/ucc-frontend")
     parser.add_argument("--clang", required=True, help="clang++ 20")
     parser.add_argument("--readobj", default="llvm-readobj", help="llvm-readobj (any recent version)")
     parser.add_argument("--undname", default="llvm-undname", help="llvm-undname (any recent version)")

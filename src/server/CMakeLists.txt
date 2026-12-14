@@ -27,7 +27,7 @@ target_link_libraries(uc_cc PUBLIC uc_server_core uc_sema uc_ir)
 
 add_executable(ucc-shim shim_main.cpp)
 target_link_libraries(ucc-shim PRIVATE uc_cc uc_heap_guard)
-# (With a stack as large as sema_dump's: generating a deeply nested expression recurses.)
+# (With a stack as large as ucc-frontend's: generating a deeply nested expression recurses.)
 if(MSVC)
   target_link_options(ucc-shim PRIVATE /STACK:33554432)
 endif()
@@ -67,5 +67,5 @@ if(Python3_FOUND)
   add_test(NAME ucc_passthrough_check
     COMMAND ${Python3_EXECUTABLE} -m unittest discover -s ${CMAKE_SOURCE_DIR}/tools/ubt -v)
   set_tests_properties(ucc_passthrough_check PROPERTIES TIMEOUT 120 ENVIRONMENT
-    "UCC_TEST_SERVER=$<TARGET_FILE:ucc-server>;UCC_TEST_SHIM=$<TARGET_FILE:ucc-shim>;UCC_TEST_COMPILER=$<TARGET_FILE:ucc_fake_compiler>;UCC_TEST_SEMA_DUMP=$<TARGET_FILE:sema_dump>")
+    "UCC_TEST_SERVER=$<TARGET_FILE:ucc-server>;UCC_TEST_SHIM=$<TARGET_FILE:ucc-shim>;UCC_TEST_COMPILER=$<TARGET_FILE:ucc_fake_compiler>;UCC_TEST_FRONTEND=$<TARGET_FILE:ucc-frontend>")
 endif()

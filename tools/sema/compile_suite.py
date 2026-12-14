@@ -5,10 +5,10 @@ Three steps, each its own command, each writing into --work (bench-results/compi
 
   export  UBT writes the action graph of the quick benchmark's target (the non-unity BlankCpp
           editor build, clang-cl), building nothing: actions.json.
-  jobs    A sample of its C++ compiles is turned into sema_dump job files, as
+  jobs    A sample of its C++ compiles is turned into ucc-frontend job files, as
           tools/sema/compare_layouts.py does for the 72: per module, the files ordered by the
           SHA-1 of their name and the first --per-module taken (0: all of them).
-  run     sema_dump --ir runs on each job (--jobs at a time, each with a time limit) and the
+  run     ucc-frontend --ir runs on each job (--jobs at a time, each with a time limit) and the
           report says which compiles are complete (every function and every variable's initializer
           generated, no errors: an object file that would link), which
           are not and why, and which crash or time out: report.md and results.json.
@@ -20,7 +20,7 @@ Three steps, each its own command, each writing into --work (bench-results/compi
 Two more carry the compile suite to a machine without the engine build, MSVC or the Windows SDK
 (a Linux machine; docs/developing-on-linux.md):
 
-  pack    (Windows, after jobs and run) sema_dump --deps lists every file each job reads; those
+  pack    (Windows, after jobs and run) ucc-frontend --deps lists every file each job reads; those
           files, except the engine's own files that git tracks at the pinned commit, go into
           compile-suite-inputs-<engine sha>.tar.gz (split into parts under 1.9 GB) with the job files,
           predefines, results.json and manifest.json, under --work/pack.
@@ -31,7 +31,7 @@ Two more carry the compile suite to a machine without the engine build, MSVC or 
 
     python tools/sema/compile_suite.py pack
     python3 tools/sema/compile_suite.py --work /tmp/compile-suite unpack *inputs-*.tar.gz* --engine ~/UnrealEngine
-    python3 tools/sema/compile_suite.py --work /tmp/compile-suite run --sema-dump build/ninja-release/tests/sema/sema_dump --windows-root /tmp/compile-suite/root
+    python3 tools/sema/compile_suite.py --work /tmp/compile-suite run --ucc-frontend build/ninja-release/tests/sema/ucc-frontend --windows-root /tmp/compile-suite/root
     python3 tools/sema/compile_suite.py diff /tmp/compile-suite/expected-results.json /tmp/compile-suite/results.json
 
 The compiles read the engine's own Intermediate folder (generated headers, response files), so
@@ -85,7 +85,7 @@ def action_source(a) -> str | None:
 
 
 def write_job(clang: str, a, job_file: str, predefines_dir: str, predefines: dict) -> bool:
-    """A sema_dump job file for UBT's compile action `a` (clang-cl): its folder, source, search
+    """A ucc-frontend job file for UBT's compile action `a` (clang-cl): its folder, source, search
     directories, forced includes, packing, and clang's own predefined macros for its flags, written
     once for each set of flags into predefines_dir (`predefines` remembers them). False, with a
     message, where clang cannot list those."""
@@ -182,7 +182,7 @@ def verify_module(clang: str, ll: str) -> str:
     return (errors[0] if errors else r.stderr.strip()[-300:] or "rejected")[:300]
 
 
-def run_one(sema_dump: str, work: str, name: str, timeout: int, extra=(), verify_clang: str = ""):
+def run_one(ucc_frontend: str, work: str, name: str, timeout: int, extra=(), verify_clang: str = ""):
     jobs_dir = os.path.join(work, "jobs")
     out_dir = os.path.join(work, "out")
     listing = os.path.join(out_dir, name + ".list")
@@ -190,7 +190,7 @@ def run_one(sema_dump: str, work: str, name: str, timeout: int, extra=(), verify
         f.write(os.path.join(jobs_dir, name + ".job") + "\t" + os.path.join(out_dir, name) + "\n")
     start = time.time()
     try:
-        r = subprocess.run([sema_dump, "--jobs", listing, "--ir", "--no-debug-info", *extra], capture_output=True, text=True, timeout=timeout, errors="replace")
+        r = subprocess.run([ucc_frontend, "--jobs", listing, "--ir", "--no-debug-info", *extra], capture_output=True, text=True, timeout=timeout, errors="replace")
     except subprocess.TimeoutExpired:
         return {"name": name, "status": "timeout", "seconds": timeout}
     seconds = time.time() - start
@@ -235,11 +235,11 @@ def cmd_run(args) -> int:
     if args.only:
         names = [n for n in names if any(o in n for o in args.only)]
     os.makedirs(os.path.join(args.work, "out"), exist_ok=True)
-    sema_dump = os.path.abspath(args.sema_dump)
+    ucc_frontend = os.path.abspath(args.ucc_frontend)
     start = time.time()
     with concurrent.futures.ThreadPoolExecutor(args.jobs) as pool:
         extra = ["--windows-root", os.path.abspath(args.windows_root)] if args.windows_root else []
-        results = list(pool.map(lambda n: run_one(sema_dump, args.work, n, args.timeout, extra, args.verify_with or ""), names))
+        results = list(pool.map(lambda n: run_one(ucc_frontend, args.work, n, args.timeout, extra, args.verify_with or ""), names))
     wall = time.time() - start
     counts = collections.Counter(r["status"] for r in results)
     reasons = collections.Counter(why for r in results for why in r.get("not_generated", []))
@@ -300,7 +300,7 @@ def cmd_pack(args) -> int:
     out = os.path.join(work, "pack")
     deps_dir = os.path.join(out, "deps")
     os.makedirs(deps_dir, exist_ok=True)
-    sema_dump = os.path.abspath(args.sema_dump)
+    ucc_frontend = os.path.abspath(args.ucc_frontend)
 
     def deps_of(name):
         listing = os.path.join(deps_dir, name + ".list")
@@ -308,7 +308,7 @@ def cmd_pack(args) -> int:
         with open(listing, "w", encoding="utf-8") as f:
             f.write(os.path.join(work, "jobs", name + ".job") + "\t" + os.path.join(deps_dir, name) + "\n")
         try:
-            subprocess.run([sema_dump, "--jobs", listing, "--deps", deps], capture_output=True, timeout=args.timeout)
+            subprocess.run([ucc_frontend, "--jobs", listing, "--deps", deps], capture_output=True, timeout=args.timeout)
         except subprocess.TimeoutExpired:
             pass  # what it read before the limit is listed only if it finished: say so below
         if not os.path.exists(deps):
@@ -470,7 +470,7 @@ def main() -> int:
     sp.add_argument("--clang", default=r"C:\Program Files\LLVM\bin\clang-cl.exe")
     sp.set_defaults(func=cmd_jobs)
     sp = sub.add_parser("run")
-    sp.add_argument("--sema-dump", default=os.path.join(REPO, "build", "default", "tests", "sema", "Release", "sema_dump.exe"))
+    sp.add_argument("--ucc-frontend", "--sema-dump", default=os.path.join(REPO, "build", "default", "tests", "sema", "Release", "ucc-frontend.exe"))
     sp.add_argument("--jobs", type=int, default=max(1, (os.cpu_count() or 4) // 2))
     sp.add_argument("--timeout", type=int, default=120)
     sp.add_argument("--only", action="append", default=[])
@@ -478,7 +478,7 @@ def main() -> int:
     sp.add_argument("--verify-with", help="a clang to check each complete module with: one LLVM does not take is \"invalid\"")
     sp.set_defaults(func=cmd_run)
     sp = sub.add_parser("pack")
-    sp.add_argument("--sema-dump", default=os.path.join(REPO, "build", "default", "tests", "sema", "Release", "sema_dump.exe"))
+    sp.add_argument("--ucc-frontend", "--sema-dump", default=os.path.join(REPO, "build", "default", "tests", "sema", "Release", "ucc-frontend.exe"))
     sp.add_argument("--engine", help="the engine checkout the jobs read (default: bench.json's)")
     sp.add_argument("--jobs", type=int, default=max(1, (os.cpu_count() or 4) // 2))
     sp.add_argument("--timeout", type=int, default=300)
@@ -492,7 +492,7 @@ def main() -> int:
     sp.add_argument("after")
     sp.set_defaults(func=cmd_diff)
     args = parser.parse_args()
-    # Absolute: clang and sema_dump run in the engine's folders, and job files name their
+    # Absolute: clang and ucc-frontend run in the engine's folders, and job files name their
     # predefines by this path.
     args.work = os.path.abspath(args.work)
     return args.func(args)

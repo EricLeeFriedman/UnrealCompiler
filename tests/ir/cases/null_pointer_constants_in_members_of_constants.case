@@ -1,0 +1,17 @@
+// A pointer member given the null pointer constant 0, "Windows::SRWLOCK Mutex = { 0 };" of
+// FWindowsSharedMutex (FRWLock), leaves its object a constant, as clang has it: a class holding
+// an FRWLock and other members ("static FCreatePackageDefaultFlagsMap
+// GCreatePackageDefaultFlagsMap;") is not made again when the program starts, which would undo
+// what an earlier initializer wrote to it ("early" below).
+namespace W { struct SRWLOCK { void* Ptr; }; }
+class Mutex { public: Mutex() = default; ~Mutex() {} void* held() const { return m.Ptr; } private: W::SRWLOCK m = { 0 }; };
+class Lock { public: Mutex mutex; };
+struct FlagsMap { Lock lock; int count = 3; };
+struct Plain { W::SRWLOCK a = {0}; void* b = 0; int n = 4; };
+extern FlagsMap flags;
+extern Plain plain;
+int set_early() { flags.count = 8; plain.n = 9; return 1; }
+int early = set_early();
+FlagsMap flags;
+Plain plain;
+int run() { return early * 1000 + flags.count * 100 + plain.n * 10 + (flags.lock.mutex.held() == nullptr) + (plain.b == nullptr); }

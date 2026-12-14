@@ -458,6 +458,13 @@ Value convert_to(const Sema* s, Value v, QualType t, bool* ok) {
         *ok = true;
         v.type = type_of(s, t).canonical;
         return v;
+    } else if (c.kind == TypeKind::Pointer && v.object == 0 && v.bits == 0 && v.width != 0 && !is_floating(s, v) &&
+               (v.type == 0 || (!is_unresolved(s, v.type) && canonical_type(s, v.type).kind == TypeKind::Builtin && builtin_is_integer(canonical_type(s, v.type).builtin)))) {
+        // A null pointer constant, "SRWLOCK Mutex = { 0 };" (valid code gives a pointer no other
+        // integer): null.
+        *ok = true;
+        v.type = type_of(s, t).canonical;
+        return v;
     } else {
         *ok = false;
         return v;

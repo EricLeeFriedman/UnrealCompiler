@@ -1,0 +1,6 @@
+struct D { int v; };
+template <class T> unsigned long long count_of(const T& a) { return sizeof(a) / sizeof(a[0]); }
+D* arr[13];
+const int* carr[3];
+int D::* members[2];
+int run() { return (int)(count_of(arr) * 100 + count_of(carr) * 10 + count_of(members)); }

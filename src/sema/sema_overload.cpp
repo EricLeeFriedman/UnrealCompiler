@@ -571,6 +571,8 @@ QualType closure_function_type(Sema* s, QualType closure) {
 
 namespace {
 
+Conv convert_value_cxx(Sema* s, const Expr& arg, QualType from, Type f, QualType to, Type t, bool contextual);
+
 Conv convert_value(Sema* s, const Expr& arg, QualType to, bool user_ok, bool contextual, u32 depth) {
     QualType from = canonical(s, arg.type) & ~kQualMask;
     to = canonical(s, to) & ~kQualMask;
@@ -664,6 +666,22 @@ Conv convert_value(Sema* s, const Expr& arg, QualType to, bool user_ok, bool con
         }
         return made;
     }
+    if (s->p->lang_c) {
+        bool from_number = is_number(f);
+        // C converts more without a cast (C17 6.5.16.1, which clang only warns about): a number
+        // to an enum, and any pointer to an object or a function to any other ("void*" to
+        // "T*", "char*" to "unsigned char*", "const T*" to "T*").
+        if (t.kind == TypeKind::Enum && (from_number || f.kind == TypeKind::Enum)) return conv_of(Rank::Conversion);
+        if (t.kind == TypeKind::Pointer && f.kind == TypeKind::Pointer) {
+            Conv c = convert_value_cxx(s, arg, from, f, to, t, contextual);
+            return c.rank == Rank::None || c.rank == Rank::Unknown ? conv_of(Rank::Conversion) : c;
+        }
+    }
+    return convert_value_cxx(s, arg, from, f, to, t, contextual);
+}
+
+// convert_value's conversions as C++ has them, after an array or a function has become a pointer.
+Conv convert_value_cxx(Sema* s, const Expr& arg, QualType from, Type f, QualType to, Type t, bool contextual) {
     bool from_number = is_number(f);
     bool from_unscoped = f.kind == TypeKind::Enum && !expr_is_scoped_enum(s, f);
     bool from_null = arg.is_null || (f.kind == TypeKind::Builtin && f.builtin == Builtin::NullPtr);

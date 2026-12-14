@@ -27,6 +27,9 @@ finds the imported names there).
 A function that is not generated is a failure, except in a case whose name starts with
 "not_generated": those record what is left out and why.
 
+A case whose name ends in "_in_c" is C, not C++ (main.c, as clang-cl compiles a .c file), and
+defines `int run(void)`.
+
 Off Windows (a Linux cloud container, say) both programs are built for the host instead: see
 retarget(). The modules ucc-frontend writes are the same on every host, so the files written are too.
 A few cases cannot match there (HOST_DIFFERENCES, and more with a clang other than the pinned
@@ -90,6 +93,15 @@ def host_name(windows_name):
 
 
 HOST_DRIVER = '#include <stdio.h>\nint run() __asm__("' + host_name("?run@@YAHXZ") + '");\nint main() { printf("%d\\n", run()); return 0; }\n'
+# (A C case's run() has C's name.)
+DRIVER_C = '#include <stdio.h>\nextern "C" int run();\nint main() { printf("%d\\n", run()); return 0; }\n'
+HOST_DRIVER_C = DRIVER_C
+
+
+def language(source):
+    """clang's flags for `source`: C for a .c file, else C++20. (clang++ takes a .c file as C++
+    unless told; "-x none" after it puts the files that follow back to their own.)"""
+    return ["-x", "c", "-std=gnu17", source, "-x", "none"] if source.endswith(".c") else ["-std=c++20", source]
 HOST_RUNTIME = r"""#include <stdlib.h>
 extern "C" {
 int _fltused;
@@ -204,8 +216,8 @@ def linkages(text):
     return found
 
 
-def clang_ir(clang, folder):
-    command = [clang, "--target=x86_64-pc-windows-msvc", "-msse4.2", "-std=c++20", "-w", "-O0", "-S", "-emit-llvm", "-o", "theirs.ll", "main.cpp"]
+def clang_ir(clang, folder, main):
+    command = [clang, "--target=x86_64-pc-windows-msvc", "-msse4.2", "-w", "-O0", "-S", "-emit-llvm", "-o", "theirs.ll", *language(main)]
     built = subprocess.run(command, cwd=folder, capture_output=True, encoding="utf-8", errors="replace")
     if built.returncode != 0:
         sys.exit(f"clang could not write its IR:\n{built.stderr}")
@@ -225,8 +237,8 @@ def counted(case):
 
 def retarget(clang, folder, source, name):
     """`source` (a case, or a module) as a module for the host: `name`."""
-    if source.endswith(".cpp"):
-        command = [clang, "--target=x86_64-pc-windows-msvc", "-msse4.2", "-std=c++20", "-w", "-O0", "-S", "-emit-llvm", "-o", name + ".win.ll", source]
+    if source.endswith((".cpp", ".c")):
+        command = [clang, "--target=x86_64-pc-windows-msvc", "-msse4.2", "-w", "-O0", "-S", "-emit-llvm", "-o", name + ".win.ll", *language(source)]
         built = subprocess.run(command, cwd=folder, capture_output=True, encoding="utf-8", errors="replace")
         if built.returncode != 0:
             return built.stderr
@@ -250,7 +262,7 @@ def build_and_run(clang, folder, source, exe, optimize):
     level = "-O2" if optimize else "-O0"
     dll = os.path.exists(os.path.join(folder, "dll.cpp"))
     if os.name == "nt":
-        command = [clang, "--target=x86_64-pc-windows-msvc", "-msse4.2", "-std=c++20", "-w", level, source, "driver.cpp", "-o", exe] + (["dll.cpp"] if dll else [])
+        command = [clang, "--target=x86_64-pc-windows-msvc", "-msse4.2", "-w", level, *language(source), "-std=c++20", "driver.cpp", "-o", exe] + (["dll.cpp"] if dll else [])
     else:
         error = retarget(clang, folder, source, exe + ".ll") or (retarget(clang, folder, "dll.cpp", "dll.ll") if dll else "")
         if error:
@@ -291,8 +303,10 @@ def main():
         for index, case in enumerate(cases):
             folder = os.path.join(work, f"{index:03d}")
             os.makedirs(folder)
-            for name, text in (("main.cpp", case["text"]), ("driver.cpp", DRIVER), ("predefines.h", ""),
-                               ("host_driver.cpp", HOST_DRIVER), ("host_runtime.cpp", HOST_RUNTIME)):
+            in_c = case["name"].endswith("_in_c")
+            main_file = "main.c" if in_c else "main.cpp"
+            for name, text in ((main_file, case["text"]), ("driver.cpp", DRIVER_C if in_c else DRIVER), ("predefines.h", ""),
+                               ("host_driver.cpp", HOST_DRIVER_C if in_c else HOST_DRIVER), ("host_runtime.cpp", HOST_RUNTIME)):
                 with open(os.path.join(folder, name), "w", encoding="utf-8", newline="\n") as f:
                     f.write(text)
             if case["dll"] is not None:
@@ -300,7 +314,7 @@ def main():
                     f.write(case["dll"])
             job, jobs, ours_path = (os.path.join(folder, name) for name in ("job.txt", "jobs.txt", "ours"))
             with open(job, "w", encoding="utf-8", newline="\n") as f:
-                f.write(f"cwd {folder}\nmain main.cpp\npredefines {os.path.join(folder, 'predefines.h')}\ndate Jan  1 2026\ntime 00:00:00\npack 8\n")
+                f.write(f"cwd {folder}\nmain {main_file}\npredefines {os.path.join(folder, 'predefines.h')}\ndate Jan  1 2026\ntime 00:00:00\npack 8\n")
             with open(jobs, "w", encoding="utf-8", newline="\n") as f:
                 f.write(f"{job}\t{ours_path}\n")
             ran = subprocess.run([os.path.abspath(args.ucc_frontend), "--jobs", jobs, "--ir", "--no-debug-info"], capture_output=True)
@@ -313,7 +327,7 @@ def main():
                 failures += counted(case)
                 print(f"case {case['name']}: " + "\n    ".join(left_out))
                 continue
-            their_ir = clang_ir(args.clang, folder)
+            their_ir = clang_ir(args.clang, folder, main_file)
             theirs = signatures(their_ir)
             for name, shape in signatures(case["expected"]).items():
                 if name not in theirs:
@@ -340,7 +354,7 @@ def main():
                 elif mine is not None and mine != kind:
                     failures += counted(case)
                     print(f"case {case['name']}: {name} is {mine}; clang's is {kind}")
-            wanted, error = build_and_run(args.clang, folder, "main.cpp", "theirs.exe", False)
+            wanted, error = build_and_run(args.clang, folder, main_file, "theirs.exe", False)
             if wanted is None:
                 failures += counted(case)
                 print(f"case {case['name']}: clang could not build or run the case itself:\n{error[-600:]}")

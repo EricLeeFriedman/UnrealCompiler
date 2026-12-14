@@ -234,8 +234,8 @@ Value parse_unary(Expr* e, bool evaluate) {
                 advance(e);
                 return value;
             }
-            // true is 1; every other identifier left after expansion is 0.
-            value.bits = t.ident == kPpName_true_ ? 1 : 0;
+            // true is 1 (in C++; C has no such word); every other identifier left after expansion is 0.
+            value.bits = t.ident == kPpName_true_ && !e->pp->options.lang_c ? 1 : 0;
             advance(e);
             return value;
         }

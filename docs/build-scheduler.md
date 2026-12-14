@@ -217,8 +217,8 @@ shim (`clang-cl.exe --ucc-frontend <the same arguments>`):
    Makefile form clang writes, so UBT's next build knows what the object depends on.
 
 Whatever cannot end in a complete object of ours goes to clang-cl exactly as without the route,
-through the compile server or directly: C files, anything
-else that is not one `.cpp` to one `.obj` (preprocessing, listings, `/showIncludes`), and every
+through the compile server or directly: anything
+that is not one `.cpp` or `.c` to one `.obj` (preprocessing, listings, `/showIncludes`), and every
 compile where our frontend reports an error, leaves a function or initializer out (`; not
 generated`), LLVM rejects the module, the second process crashes, or it runs past
 `frontend_timeout_s` (600 s, as `full_build.py --frontend-timeout`). A file with a real error

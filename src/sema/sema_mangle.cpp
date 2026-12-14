@@ -2640,8 +2640,9 @@ static bool mangle_uncached(Sema* s, u32 decl, u32 inst, Arena* out) {
     }
     // (An operator function's name is not one C has: it is mangled as C++'s in "extern "C"" too.)
     if (c_linkage && (d.name == 0 || d.name >= kNameSpecial)) c_linkage = false;
-    if (c_linkage && !internal) {
-        // C linkage: the name itself.
+    if (c_linkage && (!internal || p->lang_c)) {
+        // C linkage: the name itself. (In C, a static function's too, as clang names it: the
+        // file has one function of each name.)
         if (d.name != 0 && d.name < kNameSpecial && p->scopes.data[d.scope].kind == ScopeKind::Namespace) {
             put(&m, ident_text(s, d.name));
             ok = true;

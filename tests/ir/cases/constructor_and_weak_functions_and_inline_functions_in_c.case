@@ -1,0 +1,14 @@
+// A function declared "__attribute__((constructor))" runs when the program starts (mimalloc's
+// _mi_process_init); one declared "__attribute__((weak))" gives way to another definition.
+// C's inline functions: "static inline" is this file's own, "inline" with an "extern"
+// declaration is defined here for the program.
+static int started;
+static void __attribute__((constructor)) at_start(void) { started = 42; }
+int __attribute__((weak)) hook(void) { return 7; }
+static inline int sq(int x) { return x * x; }
+inline int cube(int x) { return x * x * x; }
+extern inline int cube(int x);
+
+int run(void) {
+    return started * 1000 + hook() * 100 + sq(3) + cube(2);
+}

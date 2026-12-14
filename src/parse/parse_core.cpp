@@ -50,6 +50,35 @@ void keyword_table_init(KeywordTable* table, PpSession* session, Arena* arena) {
     for (const Spelling& s : kSpellings) {
         table->kw_of[strtab_intern(idents, str_from_cstr(s.text)).value] = static_cast<u8>(s.kw);
     }
+    // C's keywords: C++'s, less the ones only C++ has, which are identifiers in C ("new", "class",
+    // and "bool" and "wchar_t", which C's headers define as macros and typedefs; _Bool and the
+    // other spellings with an underscore stay), and with C's "restrict" and GNU's "typeof". The
+    // alternative tokens ("and", "not") are <iso646.h>'s macros in C.
+    table->c_kw_of = push_array_zero<u8>(arena, table->limit);
+    for (const Spelling& s : kSpellings) {
+        Kw kw = s.kw;
+        bool underscore = s.text[0] == '_';
+        switch (kw) {
+            case Kw::alignas_: case Kw::alignof_: case Kw::bool_: case Kw::static_assert_: case Kw::thread_local_:
+                if (!underscore) kw = Kw::none;
+                break;
+            case Kw::catch_: case Kw::char8_t_: case Kw::char16_t_: case Kw::char32_t_: case Kw::class_: case Kw::concept_:
+            case Kw::consteval_: case Kw::constexpr_: case Kw::constinit_: case Kw::const_cast_: case Kw::co_await_:
+            case Kw::co_return_: case Kw::co_yield_: case Kw::decltype_: case Kw::delete_: case Kw::dynamic_cast_:
+            case Kw::explicit_: case Kw::export_: case Kw::false_: case Kw::friend_: case Kw::mutable_: case Kw::namespace_:
+            case Kw::new_: case Kw::noexcept_: case Kw::nullptr_: case Kw::operator_: case Kw::private_: case Kw::protected_:
+            case Kw::public_: case Kw::reinterpret_cast_: case Kw::requires_: case Kw::static_cast_: case Kw::template_:
+            case Kw::this_: case Kw::throw_: case Kw::true_: case Kw::try_: case Kw::typeid_: case Kw::typename_:
+            case Kw::using_: case Kw::virtual_: case Kw::wchar_t_: case Kw::interface_: case Kw::super:
+            case Kw::if_exists: case Kw::if_not_exists: case Kw::type_trait:
+                kw = Kw::none;
+                break;
+            default: break;
+        }
+        table->c_kw_of[strtab_intern(idents, str_from_cstr(s.text)).value] = static_cast<u8>(kw);
+    }
+    table->c_kw_of[table->words[kWord_restrict_word]] = static_cast<u8>(Kw::restrict_);
+    table->c_kw_of[table->words[kWord_typeof_word]] = static_cast<u8>(Kw::typeof_);
     for (const AltToken& a : kAltTokens) {
         table->tok_of[strtab_intern(idents, str_from_cstr(a.text)).value] = static_cast<u8>(a.kind);
     }
@@ -200,7 +229,9 @@ void take_tokens(Parser* p, u32 from) {
         PpToken t = token;
         t.reserved = 0;
         if (t.kind == Tok::Identifier && t.ident < keywords->limit) {
-            if (u8 alt = keywords->tok_of[t.ident]) {
+            if (p->lang_c) {
+                t.reserved = keywords->c_kw_of[t.ident];
+            } else if (u8 alt = keywords->tok_of[t.ident]) {
                 t.kind = static_cast<Tok>(alt);
             } else {
                 t.reserved = keywords->kw_of[t.ident];
@@ -261,6 +292,9 @@ void parser_begin(Parser* p, Pp* pp) {
     arena_reset(&p->scope_arena);
     arena_reset(&p->node_arena);
     p->pp = pp;
+    // In C every name a declaration gives linkage has C's linkage, as in extern "C".
+    p->lang_c = pp->options.lang_c;
+    p->c_linkage = p->lang_c ? 1 : 0;
 
     p->toks.init(&p->tok_arena, pp->out.count + 1);
     p->packs.init(&p->arena);

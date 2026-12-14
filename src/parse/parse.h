@@ -31,6 +31,7 @@ enum ContextWord : u32 {
 // Which identifiers are keywords, for one session's identifier table.
 struct KeywordTable {
     u8* kw_of;   // by identifier id below `limit`: the Kw, or 0
+    u8* c_kw_of; // the same in C
     u8* tok_of;  // by identifier id below `limit`: the operator an alternative token stands for, or 0
     u32 limit;
     u32 words[kWordCount];  // the identifier ids of UC_CONTEXT_WORDS
@@ -172,7 +173,9 @@ enum class NodeKind : u8 {
     Lambda,        // init-captures' initializers, then the body; `ref` is its first parameter's
                    // declaration and `op` how many it has (they follow one another by Decl::next)
     InitList,
-    Designator,    // ".name = value" or "[index] = value" in an InitList; the value is the last child
+    Designator,    // ".name = value" or "[index] = value" in an InitList; the value is the last child.
+                   // In C, a chain ".a[1] = value" nests (the value of ".a" is the "[1]" designator),
+                   // and op 1 marks GNU's range "[first ... last]" (two index children).
     Throw,
     CoAwait,
     CoYield,
@@ -471,7 +474,8 @@ struct Parser {
     ChildList* orphans; // if set, new declarations are collected here instead (a declarator's parameters)
     ChildList* late_tags;  // if set, where "class X" in a type declares X (inside a base clause)
     u32 tentative;      // > 0: looking ahead; nothing is declared and errors only fail the attempt
-    u32 c_linkage;      // > 0: inside extern "C"
+    u32 c_linkage;      // > 0: inside extern "C" (in C, everywhere)
+    bool lang_c;        // the translation unit is C (PpOptions::lang_c)
     u32 class_depth;    // classes being defined around the current token
     u32 template_depth; // template parameter lists around the current token
     u32 no_greater;     // > 0: a top-level '>' ends the expression (inside template arguments)

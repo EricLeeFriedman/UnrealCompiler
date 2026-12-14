@@ -75,10 +75,12 @@ static void append_decimal(char* out, u32* n, u64 value) {
 // The predefined macros clang-cl has for the compile's flags (compile_suite.py write_job): kept in the
 // cache folder, one file per set of flags, made by the first compile that needs it. Concurrent
 // compiles may each make it; each writes its own file and renames it into place.
-static bool predefines(Arena* arena, const CcSettings& settings, Str cwd, Slice<Str> rest, Str* out) {
+// (Of C, from an empty .c file: C has its own, and not C++'s.)
+static bool predefines(Arena* arena, const CcSettings& settings, Str cwd, Slice<Str> rest, bool lang_c, Str* out) {
     u64 key = hash_str(utf8_of(arena, settings.real_compiler));
     key = hash_str(cwd, key);
     for (Str a : rest) key = hash_str(a, key + 1);
+    if (lang_c) key = hash_str(str_lit("C"), key + 1);
     OsStr path = cache_file(arena, settings.cache_dir, key, ".h");
     Bytes text = {};
     if (os_read_file(arena, path, &text)) {
@@ -86,7 +88,7 @@ static bool predefines(Arena* arena, const CcSettings& settings, Str cwd, Slice<
         return true;
     }
     os_make_dir(settings.cache_dir);
-    OsStr empty = os_path_join(arena, settings.cache_dir, "empty.cpp");
+    OsStr empty = os_path_join(arena, settings.cache_dir, lang_c ? "empty.c" : "empty.cpp");
     if (!os_file_exists(empty)) os_write_file(empty, {});
     char suffix[48] = {};
     u32 n = 0;
@@ -216,7 +218,8 @@ i32 cc_compile(Arena* arena, const CcSettings& settings, Slice<Str> raw) {
     options.include_dirs = copies(arena, cc.include_dirs);
     options.system_dirs = copies(arena, cc.system_dirs);
     options.forced_includes = copies(arena, cc.forced_includes);
-    if (!predefines(arena, settings, cwd, cc.rest, &options.predefines)) return kCcNoPredefines;
+    if (!predefines(arena, settings, cwd, cc.rest, cc.lang_c, &options.predefines)) return kCcNoPredefines;
+    options.lang_c = cc.lang_c;
     date_and_time(arena, &options.date, &options.time);
     // A compile that uses a precompiled header whose object describes its types (pch_types): its
     // first forced include is the header, as clang's driver finds the PCH (the include with
@@ -227,7 +230,7 @@ i32 cc_compile(Arena* arena, const CcSettings& settings, Slice<Str> raw) {
     // prefix's, as clang-cl's /Yc object is (IrOptions::pch_object).
     bool creates_pch = cc.pch.len != 0;
     bool pch_prefix = false;
-    if (!creates_pch && settings.debug_info && settings.pch_types && cc.forced_includes.count != 0) {
+    if (!creates_pch && !cc.lang_c && settings.debug_info && settings.pch_types && cc.forced_includes.count != 0) {
         pch_prefix = os_file_exists(os_of(arena, concat(arena, cc.forced_includes.data[0], str_lit(".pch"))));
     }
     options.prefix_only = pch_prefix;

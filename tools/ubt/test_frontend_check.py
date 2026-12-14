@@ -67,8 +67,8 @@ SOURCES = {
     "a.cpp": '#include "shape.h"\nint corners_of(Shape s) { return s.corners() + 1; }\nconst char* built() { return __DATE__ " " __TIME__; }\n',
     # A file with an error: clang-cl compiles it after our route gives up, and fails.
     "bad.cpp": "int broken( { return 0; }\n",
-    # A C file: always clang-cl's.
-    "c.c": "int c_function(int x) { return x + 2; }\n",
+    # A C file: ours too, as C.
+    "c.c": "struct P { int x, y; };\nstatic const struct P origin = { .y = 2 };\nint c_function(int x) { return x + origin.y + (int)sizeof('a'); }\n",
 }
 
 
@@ -120,12 +120,11 @@ class EndToEndTests(unittest.TestCase):
         self.assertTrue(rows["a.cpp.obj"]["depfile_ok"])
         self.assertEqual(rows["bad.cpp.obj"]["result"], "both-clang-cl")
         self.assertNotEqual(rows["bad.cpp.obj"]["drop_in_exit_code"], 0)  # clang-cl's error, as without the route
-        self.assertEqual(rows["c.c.obj"]["result"], "both-clang-cl")
+        self.assertEqual(rows["c.c.obj"]["result"], "identical")
         self.assertEqual(rows["c.c.obj"]["drop_in_exit_code"], 0)
         # One line per compile: who compiled it, and why clang-cl did.
         log = [line.split("\t") for line in self.log.read_text(encoding="utf-8").splitlines()]
-        self.assertEqual([(line[0], line[2]) for line in log], [("ours", "a.cpp"), ("clang-cl", "bad.cpp"), ("clang-cl", "c.c")])
-        self.assertEqual(log[2][3], "is not a .cpp file")
+        self.assertEqual([(line[0], line[2]) for line in log], [("ours", "a.cpp"), ("clang-cl", "bad.cpp"), ("ours", "c.c")])
 
     def test_drop_in_alone(self):
         """UBT's own way: the shim on the response file, the object where /Fo says, the predefined

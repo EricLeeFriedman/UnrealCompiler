@@ -958,6 +958,8 @@ Expr char_type(Sema* s, u32 tok) {
         case Tok::Utf32CharConstant: return prvalue(type_builtin(s, Builtin::Char32));
         default: break;
     }
+    // (In C every 'a' is an int.)
+    if (s->p->lang_c) return prvalue(type_builtin(s, Builtin::Int));
     // 'ab' is an int.
     Temp temp = temp_begin(&s->scratch);
     Str text = pp_spelling(s->p->pp, &s->scratch, t);
@@ -1239,6 +1241,36 @@ bool function_name_place(Typer* t, u32* owner, Str* prefix, u32* owner_inst) {
     return true;
 }
 
+// In C, "__FUNCSIG__", "__PRETTY_FUNCTION__" and "__FUNCDNAME__" in function `fn`, as clang-cl
+// spells them: "int __cdecl f(char *)", "int f(char *)" and "f". Empty for the others.
+static Str c_function_name(Sema* s, u32 fn, Str spelled, Arena* arena) {
+    const Parser* p = s->p;
+    if (!p->lang_c || fn == 0) return Str{};
+    const Decl& d = p->decls.data[fn];
+    if (d.kind != DeclKind::Function || d.name == 0 || d.name >= kNameSpecial) return Str{};
+    Str name = ident_text(s, d.name);
+    bool signature = str_eq(spelled, str_lit("__FUNCSIG__"));
+    if (!signature && !str_eq(spelled, str_lit("__PRETTY_FUNCTION__"))) {
+        if (!str_eq(spelled, str_lit("__FUNCDNAME__"))) return Str{};
+        return push_str(arena, name);
+    }
+    QualType type = decl_type(s, fn, 0);
+    if (type == 0 || is_unresolved(s, type)) return Str{};
+    char declarator[512];  // plain-data-ok: filled below
+    u32 len = 0;
+    if (signature) {
+        std::memcpy(declarator, "__cdecl ", 8);
+        len = 8;
+    }
+    if (len + name.len > sizeof(declarator)) return Str{};
+    std::memcpy(declarator + len, name.data, name.len);
+    len += static_cast<u32>(name.len);
+    char text[2048];  // plain-data-ok: filled below
+    u32 n = sema_print_declarator_to(s, type, Str{declarator, len}, text, sizeof(text));
+    if (n == 0 || n == sizeof(text)) return Str{};
+    return push_str(arena, Str{text, n});
+}
+
 // "__FUNCTION__", "__func__" and "L__FUNCTION__" alone: an array of as many characters as the
 // name of the function the expression is in has, and one. __FUNCTION__ is the name with its
 // namespaces and classes, as clang-cl has it; the other two are the name alone. Only for a
@@ -1249,6 +1281,12 @@ Expr function_name_type(Typer* t, const Node& n) {
     const Parser* p = s->p;
     if (n.extra != n.tok + 1 || kw_at(s, n.tok) != Kw::func_name) return unknown();
     Str spelled = ident_text(s, tok_at(s, n.tok).ident);
+    if (p->lang_c) {
+        Temp temp = temp_begin(&s->scratch);
+        u64 length = c_function_name(s, t->function, spelled, &s->scratch).len;
+        temp_end(temp);
+        if (length != 0) return lvalue(type_array(s, type_builtin(s, Builtin::Char) | kQualConst, length + 1, false));
+    }
     // (In a lambda, "__func__" and "L__FUNCTION__" are "operator()", the function it is in;
     // "__FUNCTION__" is that with the functions around it, lambda_function_name.)
     if (t->function != 0 && t->lambda_count != 0 && str_eq(spelled, str_lit("__func__"))) return lvalue(type_array(s, type_builtin(s, Builtin::Char) | kQualConst, 11, false));
@@ -4562,6 +4600,12 @@ Expr builtin_call(Sema* s, u32 tok) {
         {"__builtin_nans", Builtin::Double},      {"__builtin_nansf", Builtin::Float},
         {"__builtin_add_overflow", Builtin::Bool}, {"__builtin_sub_overflow", Builtin::Bool},
         {"__builtin_mul_overflow", Builtin::Bool},
+        {"__builtin_sadd_overflow", Builtin::Bool}, {"__builtin_saddl_overflow", Builtin::Bool}, {"__builtin_saddll_overflow", Builtin::Bool},
+        {"__builtin_uadd_overflow", Builtin::Bool}, {"__builtin_uaddl_overflow", Builtin::Bool}, {"__builtin_uaddll_overflow", Builtin::Bool},
+        {"__builtin_ssub_overflow", Builtin::Bool}, {"__builtin_ssubl_overflow", Builtin::Bool}, {"__builtin_ssubll_overflow", Builtin::Bool},
+        {"__builtin_usub_overflow", Builtin::Bool}, {"__builtin_usubl_overflow", Builtin::Bool}, {"__builtin_usubll_overflow", Builtin::Bool},
+        {"__builtin_smul_overflow", Builtin::Bool}, {"__builtin_smull_overflow", Builtin::Bool}, {"__builtin_smulll_overflow", Builtin::Bool},
+        {"__builtin_umul_overflow", Builtin::Bool}, {"__builtin_umull_overflow", Builtin::Bool}, {"__builtin_umulll_overflow", Builtin::Bool},
         {"__builtin_rotateleft32", Builtin::UInt}, {"__builtin_rotateright32", Builtin::UInt},
         {"__builtin_rotateleft64", Builtin::ULongLong}, {"__builtin_rotateright64", Builtin::ULongLong},
         {"__builtin_popcount", Builtin::Int},     {"__builtin_popcountll", Builtin::Int},
@@ -4610,6 +4654,8 @@ Expr builtin_call(Sema* s, u32 tok) {
         str_eq(text, str_lit("_AddressOfReturnAddress"))) {
         return prvalue(type_pointer(s, type_builtin(s, Builtin::Void)));
     }
+    // (It returns the pointer it is given, as a void*.)
+    if (str_eq(text, str_lit("__builtin_assume_aligned"))) return prvalue(type_pointer(s, type_builtin(s, Builtin::Void)));
     // (They return the destination.)
     if (str_eq(text, str_lit("__builtin_memcpy")) || str_eq(text, str_lit("__builtin_memmove"))) return prvalue(type_pointer(s, type_builtin(s, Builtin::Void)));
     // (It returns where the character is, in the string it is given.)
@@ -7468,6 +7514,8 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
             // temporary of that type.
             QualType type = node_type(t, n.first);
             if (type == 0 || (canonical_type(s, type).flags & kTypeIncomplete)) return unknown();
+            // (In C it is an object of the block it is written in, an lvalue: "&(T){...}".)
+            if (p->lang_c && canonical_type(s, type).kind == TypeKind::Record) return lvalue(type);
             return prvalue(type);
         }
         case NodeKind::Sizeof:
@@ -11876,6 +11924,10 @@ Str function_name_of(Typer* t, const Node& n, Arena* arena) {
     const Parser* p = s->p;
     if (function_name_type(t, n).type == 0) return Str{};
     Str spelled = ident_text(s, tok_at(s, n.tok).ident);
+    if (p->lang_c) {
+        Str c_name = c_function_name(s, t->function, spelled, arena);
+        if (c_name.len != 0) return c_name;
+    }
     if (str_eq(spelled, str_lit("__PRETTY_FUNCTION__"))) return pretty_function_text(s, t->function, t->body_inst, arena);
     if (t->lambda_count != 0 && str_eq(spelled, str_lit("__FUNCTION__"))) return lambda_function_name(t, n, arena);
     if (t->lambda_count != 0) {

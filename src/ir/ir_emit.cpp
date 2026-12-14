@@ -276,6 +276,7 @@ struct Module {
     u32 global_inits;              // how many functions there are that llvm.global_ctors runs when the program starts:
     Array<Str> global_init_names;  //   each one's name ("global.init.<n>", or for an inline variable "??__E" and its name),
     Array<Str> global_init_keys;   //   and for an inline variable that variable's name, the comdat that keeps it; else empty
+    Array<Str> attribute_ctors;    // C functions declared "__attribute__((constructor))", which run when the program starts too
     bool uses_guards;              // _Init_thread_header and its kind
     bool uses_atexit;
     bool uses_tls_guard;           // __tls_guard and __dyn_tls_on_demand_init, which make a thread's thread_local objects late
@@ -287,6 +288,9 @@ struct Module {
 };
 
 enum : u32 { kMaxTemps = 2048 };
+
+// The labels a function may have (C's, a goto to each, as SQLite's interpreter loop has them).
+const u32 kMaxGotoLabels = 128;
 
 struct Emit {
     Module* m;
@@ -357,15 +361,15 @@ struct Emit {
     u32 scope_nodes[256];  //   and the statement itself
     u32 scope_depth;
     u32 scope_next;
-    u32 goto_names[16];    // the labels of the function met so far, where they are or in a goto: the
-    u32 goto_labels[16];   //   identifier, the block,
-    u32 goto_clean[16];    //   how many objects are alive there (for one not reached yet: at the gotos),
-    u32 goto_last[16];     //   which was made last of them (clean_made, 0 for none),
-    u32 goto_scope[16];    //   for one reached: the statement it is in,
-    bool goto_placed[16];  //   and whether the label itself has been reached
-    u32 goto_chain[16][16];        // for a label reached: the statements it is in, outermost first,
-    u32 goto_chain_clean[16][16];  //   with the objects alive where each began, and how many
-    u32 goto_depth[16];
+    u32 goto_names[kMaxGotoLabels];    // the labels of the function met so far, where they are or in a goto: the
+    u32 goto_labels[kMaxGotoLabels];   //   identifier, the block,
+    u32 goto_clean[kMaxGotoLabels];    //   how many objects are alive there (for one not reached yet: at the gotos),
+    u32 goto_last[kMaxGotoLabels];     //   which was made last of them (clean_made, 0 for none),
+    u32 goto_scope[kMaxGotoLabels];    //   for one reached: the statement it is in,
+    bool goto_placed[kMaxGotoLabels];  //   and whether the label itself has been reached
+    u32 goto_chain[kMaxGotoLabels][16];        // for a label reached: the statements it is in, outermost first,
+    u32 goto_chain_clean[kMaxGotoLabels][16];  //   with the objects alive where each began, and how many
+    u32 goto_depth[kMaxGotoLabels];
     u32 goto_count;
     Str clean_at[128];     // the objects alive that have destructors to run, in the order they were made:
     QualType clean_type[128];  //   variables and parameters
@@ -4846,7 +4850,9 @@ Str static_local(Emit* e, u32 decl, Str* guard = nullptr, u32* bit = nullptr, bo
     // operator as clang names it, so the program has one (Unreal's ensure keeps "have I
     // reported this" there; a lambda that makes a singleton keeps it there). One that cannot be
     // named so is this module's own: one for each object file.
-    bool shared = (function_linkage[0] == 'l' || function_linkage[0] == 'w') && (e->typer.lambda_count == 0 || lambda != 0);
+    // (In C a static local is its function's own in each object file, as clang has it, inline
+    // or not.)
+    bool shared = (function_linkage[0] == 'l' || function_linkage[0] == 'w') && (e->typer.lambda_count == 0 || lambda != 0) && !p->lang_c;
     // (This module's own is numbered by the order the module makes them in, not by its instance:
     // how many instances there are is sema's business, and the module's text stays the same.)
     u32 own_number = m->static_keys.count;
@@ -6305,10 +6311,13 @@ Val name_expr(Emit* e, u32 node) {
     return declared_expr(e, node, decl);
 }
 
-// The size of what a pointer type points to, or 0.
+// The size of what a pointer type points to, or 0. (GNU's arithmetic on a "void*" or a pointer
+// to a function counts bytes: 1.)
 u64 pointee_size(Emit* e, QualType pointer) {
     const Type c = canonical_type(e->s, pointer);
     if (c.kind != TypeKind::Pointer) return 0;
+    const Type pointee = canonical_type(e->s, c.a);
+    if ((pointee.kind == TypeKind::Builtin && pointee.builtin == Builtin::Void) || pointee.kind == TypeKind::Function) return 1;
     u64 size = 0;
     u32 align = 0;
     Why why = Why::None;
@@ -9472,6 +9481,15 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
         if (e->why != nullptr) return Val{};
         return convert(e, value, type, false);
     }
+    if (str_eq(name, str_lit("__builtin_assume_aligned")) && (argc == 2 || argc == 3)) {
+        // "__builtin_assume_aligned(p, n)": p, which the program promises is aligned so. (The
+        // promise is a hint only, left out; the alignment and any offset are not evaluated.)
+        Val where = rvalue(e, args[0]);
+        if (e->why != nullptr) return Val{};
+        if (where.scalar.kind != kPointer) return fail(e, "an alignment promise of something that is not a pointer");
+        v.text = where.text;
+        return v;
+    }
     if (((str_eq(name, str_lit("__builtin_return_address")) || str_eq(name, str_lit("__builtin_frame_address"))) && argc == 1) ||
         (str_eq(name, str_lit("_ReturnAddress")) && argc == 0)) {
         // (Of this function only, level 0: what clang-cl emits for _ReturnAddress too.)
@@ -9690,6 +9708,41 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
         putf(e->out, "  %.*s = extractvalue { %s, i1 } %.*s, 0\n  store %s %.*s, ptr %.*s, align %u\n", S(sum), ty, S(pair), ty, S(sum), S(out.text), scalar_align(sc));
         putf(e->out, "  %.*s = extractvalue { %s, i1 } %.*s, 1\n", S(v.text), ty, S(pair));
         return v;
+    }
+    if (argc == 3 && name.len >= 23 && std::memcmp(name.data, "__builtin_", 10) == 0 && (name.data[10] == 's' || name.data[10] == 'u') &&
+        str_eq(Str{name.data + name.len - 9, 9}, str_lit("_overflow"))) {
+        // "__builtin_uaddll_overflow(a, b, &r)" and the like: the operation on int, long or long
+        // long, signed or unsigned as the name says, a and b converted to that type.
+        Str word = Str{name.data + 11, name.len - 20};  // "addll"
+        const char* op = nullptr;
+        if (word.len >= 3 && std::memcmp(word.data, "add", 3) == 0) op = "add";
+        if (word.len >= 3 && std::memcmp(word.data, "sub", 3) == 0) op = "sub";
+        if (word.len >= 3 && std::memcmp(word.data, "mul", 3) == 0) op = "mul";
+        Str longs = word.len >= 3 ? Str{word.data + 3, word.len - 3} : Str{};
+        bool known = op != nullptr && (longs.len == 0 || str_eq(longs, str_lit("l")) || str_eq(longs, str_lit("ll")));
+        if (known) {
+            bool is_signed = name.data[10] == 's';
+            Scalar sc = Scalar{kInt, static_cast<u8>(longs.len == 2 ? 64 : 32), is_signed};  // (long is 32 bits on Windows)
+            Str a = to_scalar(e, rvalue(e, args[0]), sc, false);
+            if (e->why != nullptr) return Val{};
+            Str b = to_scalar(e, rvalue(e, args[1]), sc, false);
+            if (e->why != nullptr) return Val{};
+            Val out = rvalue(e, args[2]);
+            if (e->why != nullptr) return Val{};
+            if (out.scalar.kind != kPointer) return fail(e, "an arithmetic with overflow of these types");
+            const char* ty = reg_type(sc);
+            char declaration[96] = {};  // plain-data-ok: snprintf fills it
+            std::snprintf(declaration, sizeof(declaration), "{ %s, i1 } @llvm.%c%s.with.overflow.%s(%s, %s)", ty, is_signed ? 's' : 'u', op, ty, ty, ty);
+            use_intrinsic(e, declaration);
+            ensure_block(e);
+            Str pair = temp_name(e);
+            Str sum = temp_name(e);
+            v.text = temp_name(e);
+            putf(e->out, "  %.*s = call { %s, i1 } @llvm.%c%s.with.overflow.%s(%s %.*s, %s %.*s)\n", S(pair), ty, is_signed ? 's' : 'u', op, ty, ty, S(a), ty, S(b));
+            putf(e->out, "  %.*s = extractvalue { %s, i1 } %.*s, 0\n  store %s %.*s, ptr %.*s, align %u\n", S(sum), ty, S(pair), ty, S(sum), S(out.text), scalar_align(sc));
+            putf(e->out, "  %.*s = extractvalue { %s, i1 } %.*s, 1\n", S(v.text), ty, S(pair));
+            return v;
+        }
     }
     if ((str_eq(name, str_lit("__builtin_assume")) || str_eq(name, str_lit("__assume"))) && argc == 1) {
         // What the program promises is true: nothing is made of it, and it is not evaluated.
@@ -16024,6 +16077,7 @@ void gnu_asm(Emit* e, u32 node) {
     enum : u32 { kMaxOperands = 8 };
     Str constraints[kMaxOperands] = {};
     bool is_output[kMaxOperands] = {};
+    u32 names[kMaxOperands] = {};  // "[name]": the identifier, or 0
     u32 operand_count = 0;
     Str clobbers[16] = {};
     u32 clobber_count = 0;
@@ -16038,9 +16092,16 @@ void gnu_asm(Emit* e, u32 node) {
             ++tok;
             continue;
         }
+        u32 name = 0;
         if (tok_is(s, tok, Tok::LSquare)) {
-            fail(e, "assembly with named operands");
-            return;
+            // "[name]" "constraint" (expression): the text may say "%[name]" for it.
+            if (section == 0 || section > 2 || tok + 2 >= end || tok_at(s, tok + 1).kind != Tok::Identifier || !tok_is(s, tok + 2, Tok::RSquare) ||
+                operand_count == kMaxOperands) {
+                fail(e, "assembly with named operands written in a way not followed");
+                return;
+            }
+            name = tok_at(s, tok + 1).ident;
+            tok += 3;
         }
         if (tok_at(s, tok).kind != Tok::StringLiteral || section == 0 || section > 3) {
             fail(e, "assembly written in a way not followed");
@@ -16071,6 +16132,7 @@ void gnu_asm(Emit* e, u32 node) {
             }
         }
         constraints[operand_count] = inner;
+        names[operand_count] = name;
         is_output[operand_count++] = section == 1;
     }
     u32 children[kMaxOperands] = {};
@@ -16087,12 +16149,19 @@ void gnu_asm(Emit* e, u32 node) {
     char cbuf[256] = {};  // plain-data-ok: filled by the appends below
     u32 clen = 0;
     bool first = true;
-    Val outs[kMaxOperands] = {};
+    Val outs[kMaxOperands] = {};  // the outputs in registers, which the call returns
     u32 outputs = 0;
+    Val memory_outs[kMaxOperands] = {};  // the outputs in memory ("=m", "+m"): their addresses, given first
+    u32 memory_sizes[kMaxOperands] = {};
+    u32 memory_count = 0;
+    u32 output_operands = 0;  // outputs of either kind so far: what a digit names
+    u32 register_of[kMaxOperands] = {};  // by output operand: its place in outs, or ~0u in memory
     Val inputs[kMaxOperands] = {};
+    u32 input_sizes[kMaxOperands] = {};  // an input in memory ("m"): its size; 0 for one in a register
     u32 input_count = 0;
-    Val tied[kMaxOperands] = {};  // the values "+" outputs start with
-    u32 tied_to[kMaxOperands] = {};
+    Val tied[kMaxOperands] = {};  // the values "+" outputs start with (or a "+m" output's address)
+    u32 tied_to[kMaxOperands] = {};  // the output operand each is tied to
+    u32 tied_sizes[kMaxOperands] = {};  // a "+m" output's size; 0 for one in a register
     u32 tied_count = 0;
     for (u32 i = 0; i < operand_count && e->why == nullptr; ++i) {
         Str c = constraints[i];
@@ -16107,6 +16176,24 @@ void gnu_asm(Emit* e, u32 node) {
             if (l != 'r' && l != 'm' && l != 'g' && l != 'q' && l != 'x' && l != 'i' && l != 'n') reg = false;
             if (l < '0' || l > '9') digits = false;
         }
+        // (An input tied to a named output, "[name]": as its number.)
+        u32 tied_named = ~0u;
+        if (!is_output[i] && letters.len > 2 && letters.data[0] == '[' && letters.data[letters.len - 1] == ']') {
+            Str wanted = Str{letters.data + 1, letters.len - 2};
+            for (u32 k = 0, out_k = 0; k < i; ++k) {
+                if (!is_output[k]) continue;
+                if (names[k] != 0 && str_eq(ident_text(s, names[k]), wanted)) tied_named = out_k;
+                ++out_k;
+            }
+            if (tied_named == ~0u) {
+                fail(e, "assembly with an input tied to no output");
+                return;
+            }
+            digits = true;
+            reg = false;
+        }
+        // A memory operand, "m" alone: given by its address, as clang gives it ("=*m", "*m").
+        bool memory = letters.len == 1 && letters.data[0] == 'm';
         const char* fixed = nullptr;
         if (letters.len == 1) {
             switch (letters.data[0]) {
@@ -16128,6 +16215,27 @@ void gnu_asm(Emit* e, u32 node) {
         if (is_output[i]) {
             Val place = expr(e, children[i]);
             if (e->why != nullptr) return;
+            if (memory) {
+                u64 size = 0;
+                u32 align = 0;
+                Why why = Why::None;
+                if (!place.is_lvalue || place.bit_width != 0 || !sema_size_align(s, place.type, &size, &align, &why) || size == 0) {
+                    fail(e, "assembly whose output in memory is not an object");
+                    return;
+                }
+                clen = cons_add(cbuf, clen, "%s=*m", first ? "" : ",");
+                first = false;
+                memory_sizes[memory_count] = static_cast<u32>(size);
+                memory_outs[memory_count++] = place;
+                register_of[output_operands] = ~0u;
+                if (plus) {
+                    tied[tied_count] = place;
+                    tied_sizes[tied_count] = static_cast<u32>(size);
+                    tied_to[tied_count++] = output_operands;
+                }
+                ++output_operands;
+                continue;
+            }
             if (!place.is_lvalue || place.scalar.kind == kNone || place.scalar.kind == kVoid) {
                 fail(e, "assembly whose output is not a number or a pointer");
                 return;
@@ -16136,9 +16244,26 @@ void gnu_asm(Emit* e, u32 node) {
             first = false;
             if (plus) {
                 tied[tied_count] = load(e, place);
-                tied_to[tied_count++] = outputs;
+                tied_to[tied_count++] = output_operands;
             }
+            register_of[output_operands++] = outputs;
             outs[outputs++] = place;
+            continue;
+        }
+        if (memory) {
+            Val place = expr(e, children[i]);
+            if (e->why != nullptr) return;
+            u64 size = 0;
+            u32 align = 0;
+            Why why = Why::None;
+            if (!place.is_lvalue || place.bit_width != 0 || !sema_size_align(s, place.type, &size, &align, &why) || size == 0) {
+                fail(e, "assembly whose input in memory is not an object");
+                return;
+            }
+            clen = cons_add(cbuf, clen, "%s*m", first ? "" : ",");
+            first = false;
+            input_sizes[input_count] = static_cast<u32>(size);
+            inputs[input_count++] = place;
             continue;
         }
         Val value = rvalue(e, children[i]);
@@ -16149,13 +16274,16 @@ void gnu_asm(Emit* e, u32 node) {
         }
         if (digits) {
             // (Tied to an output: given as that output's type.)
-            u32 number = 0;
-            for (u64 k = 0; k < letters.len; ++k) number = number * 10 + static_cast<u32>(letters.data[k] - '0');
-            if (number >= outputs) {
+            u32 number = tied_named;
+            if (number == ~0u) {
+                number = 0;
+                for (u64 k = 0; k < letters.len; ++k) number = number * 10 + static_cast<u32>(letters.data[k] - '0');
+            }
+            if (number >= output_operands || register_of[number] == ~0u) {
                 fail(e, "assembly with an input tied to no output");
                 return;
             }
-            value = convert(e, value, outs[number].type & ~kQualMask, false);
+            value = convert(e, value, outs[register_of[number]].type & ~kQualMask, false);
             if (e->why != nullptr) return;
             clen = cons_add(cbuf, clen, "%s%u", first ? "" : ",", number);
         } else {
@@ -16165,8 +16293,16 @@ void gnu_asm(Emit* e, u32 node) {
         first = false;
     }
     if (e->why != nullptr) return;
-    // The inputs of "+" outputs come after the others, tied to their output by its number.
-    for (u32 k = 0; k < tied_count; ++k) clen = cons_add(cbuf, clen, ",%u", tied_to[k]);
+    // The inputs of "+" outputs come after the others, tied to their output by its number (one
+    // in memory by its address again).
+    for (u32 k = 0; k < tied_count; ++k) {
+        if (tied_sizes[k] != 0) {
+            clen = cons_add(cbuf, clen, "%s*m", first ? "" : ",");
+        } else {
+            clen = cons_add(cbuf, clen, "%s%u", first ? "" : ",", tied_to[k]);
+        }
+        first = false;
+    }
     for (u32 i = 0; i < clobber_count; ++i) {
         Str c = clobbers[i];
         if (str_eq(c, str_lit("cc"))) continue;  // (the flags, clobbered always)
@@ -16181,13 +16317,13 @@ void gnu_asm(Emit* e, u32 node) {
     u64 shape_at = arena_pos(e->scratch);
     if (outputs > 1) {
         put(e->scratch, str_lit("{ "));
-        for (u32 k = 0; k < outputs; ++k) putf(e->scratch, "%s%s", k == 0 ? "" : ", ", reg_type(outs[k].scalar));
+        for (u32 k = 0; k < outputs; ++k) putf(e->scratch, "%s%s", k == 0 ? "" : ", ", outs[k].scalar.kind == kBool ? "i8" : reg_type(outs[k].scalar));
         put(e->scratch, str_lit(" }"));
     }
     Str shape = Str{reinterpret_cast<const char*>(e->scratch->base) + shape_at, arena_pos(e->scratch) - shape_at};
     if (outputs == 1) {
         result = temp_name(e);
-        putf(e->out, "  %.*s = call %s asm sideeffect \"", S(result), reg_type(outs[0].scalar));
+        putf(e->out, "  %.*s = call %s asm sideeffect \"", S(result), outs[0].scalar.kind == kBool ? "i8" : reg_type(outs[0].scalar));
     } else if (outputs > 1) {
         result = temp_name(e);
         putf(e->out, "  %.*s = call %.*s asm sideeffect \"", S(result), S(shape));
@@ -16199,6 +16335,27 @@ void gnu_asm(Emit* e, u32 node) {
         if (c == '%' && i + 1 < text.len && text.data[i + 1] == '%') {
             put(e->out, str_lit("%"));
             ++i;
+        } else if (c == '%' && i + 2 < text.len && (text.data[i + 1] == '[' || (text.data[i + 2] == '[' && ((text.data[i + 1] >= 'a' && text.data[i + 1] <= 'z') || (text.data[i + 1] >= 'A' && text.data[i + 1] <= 'Z'))))) {
+            // A named operand, "%[name]" or with a modifier "%w[name]": by its number.
+            char modifier = text.data[i + 1] == '[' ? 0 : text.data[i + 1];
+            u64 open = modifier != 0 ? i + 2 : i + 1;
+            u64 close = open + 1;
+            while (close < text.len && text.data[close] != ']') ++close;
+            Str wanted = Str{text.data + open + 1, close - open - 1};
+            u32 number = ~0u;
+            for (u32 k = 0; k < operand_count && number == ~0u; ++k) {
+                if (names[k] != 0 && str_eq(ident_text(s, names[k]), wanted)) number = k;
+            }
+            if (close >= text.len || number == ~0u) {
+                fail(e, "assembly naming an operand it does not have");
+                return;
+            }
+            if (modifier != 0) {
+                putf(e->out, "${%u:%c}", number, modifier);
+            } else {
+                putf(e->out, "$%u", number);
+            }
+            i = close;
         } else if (c == '%' && i + 2 < text.len && ((text.data[i + 1] >= 'a' && text.data[i + 1] <= 'z') || (text.data[i + 1] >= 'A' && text.data[i + 1] <= 'Z')) &&
                    text.data[i + 2] >= '0' && text.data[i + 2] <= '9') {
             // An operand with a modifier, "%q1": "${1:q}".
@@ -16219,14 +16376,27 @@ void gnu_asm(Emit* e, u32 node) {
         }
     }
     putf(e->out, "\", \"%.*s\"(", S(cons));
-    // The inputs in order, then the values the "+" outputs start with.
+    // The outputs in memory, by address; the inputs in order; then the values the "+" outputs
+    // start with.
     bool comma = false;
+    for (u32 k = 0; k < memory_count; ++k) {
+        putf(e->out, "%sptr elementtype([%u x i8]) %.*s", comma ? ", " : "", memory_sizes[k], S(memory_outs[k].text));
+        comma = true;
+    }
     for (u32 k = 0; k < input_count; ++k) {
-        putf(e->out, "%s%s %.*s", comma ? ", " : "", reg_type(inputs[k].scalar), S(inputs[k].text));
+        if (input_sizes[k] != 0) {
+            putf(e->out, "%sptr elementtype([%u x i8]) %.*s", comma ? ", " : "", input_sizes[k], S(inputs[k].text));
+        } else {
+            putf(e->out, "%s%s %.*s", comma ? ", " : "", reg_type(inputs[k].scalar), S(inputs[k].text));
+        }
         comma = true;
     }
     for (u32 k = 0; k < tied_count; ++k) {
-        putf(e->out, "%s%s %.*s", comma ? ", " : "", reg_type(tied[k].scalar), S(tied[k].text));
+        if (tied_sizes[k] != 0) {
+            putf(e->out, "%sptr elementtype([%u x i8]) %.*s", comma ? ", " : "", tied_sizes[k], S(tied[k].text));
+        } else {
+            putf(e->out, "%s%s %.*s", comma ? ", " : "", reg_type(tied[k].scalar), S(tied[k].text));
+        }
         comma = true;
     }
     put(e->out, str_lit(")\n"));
@@ -16236,6 +16406,12 @@ void gnu_asm(Emit* e, u32 node) {
         if (outputs > 1) {
             made.text = temp_name(e);
             putf(e->out, "  %.*s = extractvalue %.*s %.*s, %u\n", S(made.text), S(shape), S(result), k);
+        }
+        if (outs[k].scalar.kind == kBool) {
+            // (A bool is given in a byte register, as clang gives it: its low bit, stored.)
+            Str bit = temp_name(e);
+            putf(e->out, "  %.*s = and i8 %.*s, 1\n  store i8 %.*s, ptr %.*s, align 1\n", S(bit), S(made.text), S(bit), S(outs[k].text));
+            continue;
         }
         made.scalar = outs[k].scalar;
         made.type = outs[k].type;
@@ -16649,7 +16825,7 @@ void statement_inner(Emit* e, u32 node) {
             while (at < e->goto_count && e->goto_names[at] != name) ++at;
             bool is_new = at == e->goto_count;
             if (is_new) {
-                if (at == 16) {
+                if (at == kMaxGotoLabels) {
                     fail(e, "a function with this many labels");
                     return;
                 }
@@ -17428,7 +17604,8 @@ static const char* plain_linkage_of(Sema* s, u32 decl, u32 inst, bool is_functio
         }
         // (So is a constexpr one of a namespace, "constexpr FLazyName HLSLSourceID = ...;": const.)
         bool namespace_constexpr = has_specifier(s, decl, Kw::constexpr_) && s->p->scopes.data[d.scope].kind == ScopeKind::Namespace;
-        if ((((quals & kQualConst) && !(quals & kQualVolatile)) || namespace_constexpr) && !variable_is_extern(s, decl)) return "internal ";
+        // (Not in C, where a const variable has external linkage like any other.)
+        if ((((quals & kQualConst) && !(quals & kQualVolatile)) || namespace_constexpr) && !variable_is_extern(s, decl) && !s->p->lang_c) return "internal ";
     }
     if (is_function && (declared_inline(s, decl) || has_specifier(s, decl, Kw::constexpr_))) {
         *comdat = true;
@@ -17458,8 +17635,35 @@ static bool member_of_explicit_specialization(Sema* s, u32 decl) {
            is_explicit_specialization(s, owner);
 }
 
+// Whether a declaration of `decl` says "__attribute__((word))" (or "__word__"), among its
+// specifiers: "weak", "constructor".
+static bool gnu_attribute(Sema* s, u32 decl, Str word) {
+    u32 all[16] = {};
+    u32 count = sema_redeclarations(s, decl, all, 16);
+    for (u32 i = 0; i < count; ++i) {
+        const DeclSyntax* sx = syntax_or_null(s, all[i]);
+        for (u32 tok = sx != nullptr ? sx->spec_first : 0; sx != nullptr && tok < sx->spec_end; ++tok) {
+            const PpToken& t = tok_at(s, tok);
+            if (t.kind != Tok::Identifier || t.reserved != 0) continue;
+            Str named = ident_text(s, t.ident);
+            if (named.len == word.len + 4 && named.data[0] == '_' && named.data[1] == '_' && std::memcmp(named.data + 2, word.data, word.len) == 0 &&
+                named.data[named.len - 1] == '_' && named.data[named.len - 2] == '_') {
+                named = Str{named.data + 2, word.len};
+            }
+            if (str_eq(named, word) && tok > 0 && (tok_is(s, tok - 1, Tok::LParen) || tok_is(s, tok - 1, Tok::Comma))) return true;
+        }
+    }
+    return false;
+}
+
 const char* linkage_of(Sema* s, u32 decl, u32 inst, bool is_function, bool* comdat) {
     const char* plain = plain_linkage_of(s, decl, inst, is_function, comdat);
+    // (A C function declared "__attribute__((weak))": one the linker drops for another
+    // definition, as clang has it.)
+    if (s->p->lang_c && is_function && plain[0] == 'd' && gnu_attribute(s, decl, str_lit("weak"))) {
+        *comdat = false;
+        return "weak dso_local ";
+    }
     // (A member of a class template's instance that an exported class derives from is exported
     // with it.)
     if (inst != 0 && is_function && plain[0] == 'l' && sema_exported_base(s, inst)) return "weak_odr dso_local dllexport ";
@@ -19366,7 +19570,8 @@ constexpr const char* kBuildFeatures = "+cmov,+crc32,+cx8,+fxsr,+mmx,+popcnt,+ss
 
 // How function `fn` is to be inlined, as clang writes it: "alwaysinline" where a declaration
 // says "__forceinline" (Unreal's FORCEINLINE), "noinline" where one says
-// "__declspec(noinline)" or "__attribute__((noinline))" (FORCENOINLINE). Any declaration may
+// "__declspec(noinline)" or "__attribute__((noinline))" (FORCENOINLINE), and "alwaysinline" for
+// "__attribute__((always_inline))" too. Any declaration may
 // say so: "FORCENOINLINE void F();" in a class, defined after it without.
 static void put_inlining(Emit* e, u32 fn) {
     Sema* s = e->s;
@@ -19382,6 +19587,8 @@ static void put_inlining(Emit* e, u32 fn) {
             if (word.kind != Tok::Identifier || word.reserved != 0) continue;
             Str named = ident_text(s, word.ident);
             never = str_eq(named, str_lit("noinline")) || str_eq(named, str_lit("__noinline__"));
+            // ("__attribute__((always_inline))", as "__forceinline".)
+            if (str_eq(named, str_lit("always_inline")) || str_eq(named, str_lit("__always_inline__"))) forced = true;
         }
     }
     if (never) {
@@ -20119,6 +20326,16 @@ static void definition_per_thread(Module* m, u64 from, Str name) {
     }
 }
 
+// Whether another declaration of variable `var`'s name in its scope gives it a value.
+static bool initialized_elsewhere(const Parser* p, u32 var) {
+    const Decl& d = p->decls.data[var];
+    const u32* latest = p->names.find((u64{d.scope} << 32) | d.name);
+    for (u32 x = latest != nullptr ? *latest : 0; x != 0; x = p->decls.data[x].prev_named) {
+        if (x != var && p->decls.data[x].kind == DeclKind::Var && p->decls.data[x].init != 0) return true;
+    }
+    return false;
+}
+
 void emit_variable(Module* m, u32 var) {
     u64 from = arena_pos(m->out);
     emit_variable_here(m, var);
@@ -20499,6 +20716,51 @@ static Str image_address(Emit* e, u32 node, QualType pointer) {
         if (e->why != nullptr || v.text.len == 0) return Str{};
         return v.text;
     }
+    if (p->lang_c && inner != 0) {
+        // C's address constants made with casts and pointer arithmetic, "(T*)((uint8_t*)&x +
+        // offsetof(X, m))" (mimalloc's tables): the address cast, and moved by the constant
+        // times the size of what the pointer points to.
+        const Node& in = p->nodes.data[inner];
+        if (in.kind == NodeKind::CStyleCast && in.first != 0 && p->nodes.data[in.first].kind == NodeKind::Type && p->nodes.data[in.first].next != 0) {
+            u32 operand = p->nodes.data[in.first].next;
+            Expr typed = body_expr(&e->typer, operand);
+            const Type tc = typed.type != 0 && !is_unresolved(s, typed.type) ? canonical_type(s, typed.type) : Type{};
+            if (tc.kind == TypeKind::Pointer) return image_address(e, operand, canonical(s, typed.type) & ~kQualMask);
+            if (tc.kind == TypeKind::Array) return image_address(e, operand, type_pointer(s, canonical(s, tc.a)));
+            return Str{};
+        }
+        bool plus = in.kind == NodeKind::Binary && in.op == static_cast<u16>(Tok::Plus);
+        bool minus = in.kind == NodeKind::Binary && in.op == static_cast<u16>(Tok::Minus);
+        if ((plus || minus) && in.first != 0 && in.first != in.last) {
+            u32 left = in.first;
+            u32 right = in.last;
+            Expr lt = body_expr(&e->typer, left);
+            if (plus && (lt.type == 0 || canonical_type(s, lt.type).kind != TypeKind::Pointer)) {
+                left = in.last;
+                right = in.first;
+                lt = body_expr(&e->typer, left);
+            }
+            const Type pc = lt.type != 0 && !is_unresolved(s, lt.type) ? canonical_type(s, lt.type) : Type{};
+            if (pc.kind == TypeKind::Pointer) {
+                Value index = {};
+                Why why = Why::None;
+                u64 element_size = 1;
+                u32 element_align = 0;
+                const Type ec = canonical_type(s, pc.a);
+                bool bytes = ec.kind == TypeKind::Function || (ec.kind == TypeKind::Builtin && ec.builtin == Builtin::Void);
+                if ((bytes || sema_size_align(s, pc.a, &element_size, &element_align, &why)) && eval_node(s, right, e->typer.env, &index, &why) && index.object == 0) {
+                    i64 k = index.is_unsigned || index.width == 64 ? static_cast<i64>(index.bits) : value_signed(index);
+                    if (minus) k = -k;
+                    Str base = image_address(e, left, canonical(s, lt.type) & ~kQualMask);
+                    if (base.len == 0) return Str{};
+                    if (k == 0) return base;
+                    u64 at = arena_pos(e->scratch);
+                    putf(e->scratch, "getelementptr (i8, ptr %.*s, i64 %lld)", S(base), static_cast<long long>(k) * static_cast<long long>(element_size));
+                    return Str{reinterpret_cast<const char*>(e->scratch->base) + at, arena_pos(e->scratch) - at};
+                }
+            }
+        }
+    }
     if (inner != 0 && p->nodes.data[inner].kind == NodeKind::Call && p->nodes.data[inner].first != 0 && p->nodes.data[p->nodes.data[inner].first].next == 0 &&
         p->nodes.data[p->nodes.data[inner].first].kind == NodeKind::Name && p->nodes.data[p->nodes.data[inner].first].ref == 0) {
         // "__builtin_FILE()", "__builtin_FUNCTION()" (UE's ensure records): the string of
@@ -20618,6 +20880,11 @@ static Str image_address(Emit* e, u32 node, QualType pointer) {
         bool address_of = in.kind == NodeKind::Unary && in.op == static_cast<u16>(Tok::Amp) && in.first != 0 && !is_overloaded(e, inner);
         bool plus = in.kind == NodeKind::Binary && in.op == static_cast<u16>(Tok::Plus) && in.first != 0 && in.first != in.last && !is_overloaded(e, inner);
         u32 lvalue = address_of ? in.first : plus ? in.first : 0;
+        // (Or an array member, which becomes the address of its first element: "= Table.Rows".)
+        if (lvalue == 0 && (in.kind == NodeKind::Member || in.kind == NodeKind::Subscript) && !is_overloaded(e, inner)) {
+            Expr whole = body_expr(&e->typer, inner);
+            if (whole.type != 0 && !is_unresolved(s, whole.type) && canonical_type(s, whole.type).kind == TypeKind::Array) lvalue = inner;
+        }
         Expr typed = lvalue != 0 ? body_expr(&e->typer, lvalue) : Expr{};
         const Type lt = typed.type != 0 && !is_unresolved(s, typed.type) ? canonical_type(s, typed.type) : Type{};
         // (The address is that of what `pointer` points to: of the lvalue's own type, or of an
@@ -20674,7 +20941,100 @@ static bool holds_lambda(const Parser* p, u32 node, u32 depth) {
 static bool image_sunk(Emit* e, ConstImage* image, const ConstString* strings, u32 string_count, u64 offset);
 
 static bool image_evaluated(Emit* e, ConstImage* image, QualType type, u32 node, u64 offset);
+static u32 literal_member(Emit* e, u32 node, QualType* member_type, u32 depth);
+
+// The list of initializers that gives the value of C's expression `node`, of a struct, when it
+// is a compound literal "(T){...}", or a member of one, "((T){...}).base": 0 if it is not.
+// *type is the struct's type.
+static u32 literal_list_of(Emit* e, u32 node, QualType* type, u32 depth) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    u32 inner = node;
+    for (u32 steps = 0; steps < 8 && inner != 0 && p->nodes.data[inner].kind == NodeKind::Paren; ++steps) inner = p->nodes.data[inner].first;
+    if (inner == 0 || depth > 8) return 0;
+    const Node lit = p->nodes.data[inner];
+    if (lit.kind == NodeKind::CompoundLiteral) {
+        if (lit.first == 0 || lit.last == 0 || p->nodes.data[lit.last].kind != NodeKind::InitList) return 0;
+        const Node t = p->nodes.data[lit.first];
+        if (t.kind != NodeKind::Type) return 0;
+        *type = read_type_id(s, t.tok, t.extra, e->typer.env);
+        return *type != 0 && !is_unresolved(s, *type) ? lit.last : 0;
+    }
+    QualType member_type = 0;
+    u32 item = literal_member(e, inner, &member_type, depth + 1);
+    if (item == 0 || item == ~0u) return 0;
+    if (p->nodes.data[item].kind == NodeKind::InitList) {
+        *type = member_type;
+        return item;
+    }
+    // (A member given a compound literal of its own type.)
+    QualType of = 0;
+    u32 list = literal_list_of(e, item, &of, depth + 1);
+    if (list == 0 || (canonical(s, of) & ~kQualMask) != (canonical(s, member_type) & ~kQualMask)) return 0;
+    *type = member_type;
+    return list;
+}
+
+// C's "((T){...}).m" (GNU folds it to a constant): the initializer the literal's list gives
+// member m, 0 if the list gives it none, or ~0u if it is not that. *member_type is m's type.
+static u32 literal_member(Emit* e, u32 node, QualType* member_type, u32 depth) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    u32 inner = node;
+    for (u32 steps = 0; steps < 8 && inner != 0 && p->nodes.data[inner].kind == NodeKind::Paren; ++steps) inner = p->nodes.data[inner].first;
+    const Node member = p->nodes.data[inner];
+    if (member.kind != NodeKind::Member || member.op != static_cast<u16>(Tok::Period) || member.first == 0 || depth > 8) return ~0u;
+    QualType record = 0;
+    u32 list = literal_list_of(e, member.first, &record, depth + 1);
+    if (list == 0) return ~0u;
+    const Type rc = canonical_type(s, record);
+    if (rc.kind != TypeKind::Record) return ~0u;
+    Why why = Why::None;
+    const RecordLayout* layout = layout_of(s, rc.a, rc.d, &why);
+    if (layout == nullptr || (layout->flags & kLayoutUnion)) return ~0u;
+    const PpToken& word = tok_at(s, member.tok);
+    u32 item = p->nodes.data[list].first;
+    for (u32 i = 0; i < layout->field_count; ++i) {
+        u32 field = s->field_decls.data[layout->first_field + i];
+        const Decl& d = p->decls.data[field];
+        if (d.kind != DeclKind::Field) return ~0u;
+        if (d.name == 0) continue;  // (an unnamed bit-field takes no initializer)
+        QualType ft = decl_type(s, field, layout->inst);
+        if (ft == 0 || is_unresolved(s, ft)) return ~0u;
+        if (item != 0 && p->nodes.data[item].kind == NodeKind::Designator) return ~0u;
+        if (d.name == word.ident) {
+            *member_type = ft;
+            return item;
+        }
+        // (Each member before it takes one initializer: a list for one that is an aggregate.)
+        TypeKind kind = canonical_type(s, ft).kind;
+        if (item != 0 && (kind == TypeKind::Array || kind == TypeKind::Record) && p->nodes.data[item].kind != NodeKind::InitList) {
+            QualType of = 0;
+            if (kind != TypeKind::Record || literal_list_of(e, item, &of, depth + 1) == 0 || (canonical(s, of) & ~kQualMask) != (canonical(s, ft) & ~kQualMask)) return ~0u;
+        }
+        if (item != 0) item = p->nodes.data[item].next;
+    }
+    return ~0u;
+}
+
 static bool image_scalar(Emit* e, ConstImage* image, QualType type, u32 node, u64 offset, u32 depth = 0) {
+    if (e->s->p->lang_c && depth <= 8) {
+        QualType member_type = 0;
+        u32 item = literal_member(e, node, &member_type, 0);
+        if (item == 0) return true;  // (no initializer: zero)
+        if (item != ~0u) {
+            const Node& in = e->s->p->nodes.data[item];
+            if (in.kind == NodeKind::InitList) {
+                if (in.first == 0) return true;
+                if (in.first != in.last) return false;
+                item = in.first;
+            }
+            bool same = (canonical(e->s, member_type) & ~kQualMask) == (canonical(e->s, type) & ~kQualMask);
+            bool pointers = scalar_of(e->s, member_type).kind == kPointer && scalar_of(e->s, type).kind == kPointer;
+            if (!same && !pointers) return false;
+            return image_scalar(e, image, member_type, item, offset, depth + 1);
+        }
+    }
     Sema* s = e->s;
     const Parser* p = s->p;
     Scalar sc = scalar_of(s, type);
@@ -21376,6 +21736,19 @@ static bool image_record_in(Emit* e, ConstImage* image, QualType type, u32 node,
             Value value = {};
             Why why = Why::None;
             if ((sc.kind != kInt && sc.kind != kBool) || width == 0 || width > 64 || offset * 8 + bits + width > image->size * 8) return false;
+            // (C's "((T){...}).m": the value T's list gives m.)
+            for (u32 steps = 0; p->lang_c && value_node != 0 && steps < 8; ++steps) {
+                QualType member_type = 0;
+                u32 given = literal_member(e, value_node, &member_type, 0);
+                if (given == ~0u) break;
+                if (given != 0 && p->nodes.data[given].kind == NodeKind::InitList) given = p->nodes.data[given].first == p->nodes.data[given].last ? p->nodes.data[given].first : ~0u;
+                if (given == ~0u) return false;
+                value_node = given;
+            }
+            if (value_node == 0) {
+                item = p->nodes.data[item].next;
+                continue;
+            }
             if (!eval_node(s, value_node, e->typer.env, &value, &why) || value.object != 0) return false;
             u64 v = width == 64 ? value.bits : value.bits & ((u64{1} << width) - 1);
             u64 at = offset * 8 + bits;
@@ -21756,6 +22129,14 @@ static void emit_global_made_here(Module* m, u32 var, QualType type, u32 inst, b
             start = arena_pos(m->out);
             e->fn_start = start;
         }
+    }
+    // (C makes nothing when the program starts: a variable's initializer is constants, which a
+    // program may read before anything runs, as an allocator's tables are.)
+    if (p->lang_c && !constant_made) {
+        arena_reset_to(m->out, start);
+        putf(m->out, "; not generated: the initializer of %.*s: %s\n\n", S(name), e->why != nullptr ? e->why : "an initializer of C that is not made of constants");
+        m->failed_globals.push(var);
+        return;
     }
     // An inline variable is each object file's that uses it, kept once in the program by its
     // comdat, which keeps the function that makes it too ("??__E" and the variable's name).
@@ -24029,12 +24410,16 @@ void seh_try_statement(Emit* e, u32 node) {
             if (parent.data[i] == '?' || parent.data[i] == '$') plain = false;
             if (parent.data[i] == '@' && parent.data[i + 1] == '@') end = i + 2;
         }
-        if (!plain || end == 0) {
+        // (A function with C's name, "f": "?filt$0@0@f@@", as clang names it.)
+        bool c_name = parent.len != 0 && parent.data[0] != '?' && parent.data[0] != '"';
+        if (!c_name && (!plain || end == 0)) {
             fail(e, "a __try with a filter in a function of this name");
             return;
         }
-        char* text = static_cast<char*>(arena_push(e->scratch, end + 32, 1));
-        int len = std::snprintf(text, end + 32, "?filt$%u@0@%.*s", e->seh_filters++, static_cast<int>(end - 1), parent.data + 1);
+        u64 room = (c_name ? parent.len + 2 : end) + 32;
+        char* text = static_cast<char*>(arena_push(e->scratch, room, 1));
+        int len = c_name ? std::snprintf(text, room, "?filt$%u@0@%.*s@@", e->seh_filters++, static_cast<int>(parent.len), parent.data)
+                         : std::snprintf(text, room, "?filt$%u@0@%.*s", e->seh_filters++, static_cast<int>(end - 1), parent.data + 1);
         filter_name = Str{text, static_cast<u64>(len)};
         filter_from = e->fn_start;
         if (!emit_seh_filter(e, filter, filter_name)) return;
@@ -24821,6 +25206,7 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
     m->thunks.init(scratch, 16);
     m->failed_globals.init(scratch, 16);
     m->global_init_names.init(scratch, 16);
+    m->attribute_ctors.init(scratch, 4);
     m->global_init_keys.init(scratch, 16);
     m->thread_init_names.init(scratch, 4);
     m->thread_init_keys.init(scratch, 4);
@@ -24856,6 +25242,11 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
             // FVector3f FVector3f::ZeroVector;": it is defined where one has.)
             if (type != 0 && !is_unresolved(s, type) && d.init != 0 && !has_specifier(s, decl, Kw::extern_)) emit_global_made(m, decl, type, member_inst, true);
             if (member_inst != 0) continue;
+        }
+        if (where == ScopeKind::Namespace && p->lang_c && d.init == 0 && initialized_elsewhere(p, decl)) {
+            // A tentative definition in C, "int x;" with "int x = 4;" elsewhere in the file:
+            // the one with the value defines it.
+            continue;
         }
         if (where == ScopeKind::Namespace || d.parent != p->scopes.data[d.scope].owner) {
             // (Not "const int P::Z;" for "static const int Z = 7;" in its class: that has its
@@ -24924,6 +25315,14 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
         // One that other object files cannot call waits until something here calls it.
         bool comdat = false;
         const char* linkage = linkage_of(s, decl, spec_inst, true, &comdat);
+        // (Or a C function declared "__attribute__((constructor))", which the program runs when
+        // it starts, as it runs llvm.global_ctors: mimalloc's _mi_process_init.)
+        if (p->lang_c && member_inst == 0 && gnu_attribute(s, decl, str_lit("constructor"))) {
+            u64 at = arena_pos(m->scratch);
+            if (sema_mangle(s, decl, 0, m->scratch)) m->attribute_ctors.push(Str{reinterpret_cast<const char*>(m->scratch->base) + at, arena_pos(m->scratch) - at});
+            emit_one(m, decl, 0, stats);
+            continue;
+        }
         if (linkage[0] != 'd' && linkage[0] != 'w') continue;
         // (The precompiled prefix's object: only its exported functions, and what they need.)
         if (m->pch_object && std::strstr(linkage, "dllexport") == nullptr) continue;
@@ -25066,7 +25465,7 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
         put(out, str_lit("@_Init_thread_epoch = external thread_local global i32, align 4\n\ndeclare dso_local void @_Init_thread_header(ptr)\n\n"
                          "declare dso_local void @_Init_thread_footer(ptr)\n\n"));
     }
-    if (m->global_inits != 0) {
+    if (m->global_inits != 0 || m->attribute_ctors.count != 0) {
         // What runs when the program starts: those of inline and selectany variables, each kept
         // with its variable, and then one function that runs the rest in the order the
         // variables are declared, as clang has them. (LLVM may run entries of the same
@@ -25088,8 +25487,11 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
             }
             put(out, str_lit("  ret void\n}\n\n"));
         }
-        putf(out, "@llvm.global_ctors = appending global [%u x { i32, ptr, ptr }] [", keyed + (ordered != 0 ? 1 : 0));
+        putf(out, "@llvm.global_ctors = appending global [%u x { i32, ptr, ptr }] [", keyed + (ordered != 0 ? 1 : 0) + m->attribute_ctors.count);
         u32 written = 0;
+        for (u32 i = 0; i < m->attribute_ctors.count; ++i) {
+            putf(out, "%s{ i32, ptr, ptr } { i32 65535, ptr @\"%.*s\", ptr null }", written++ != 0 ? ", " : "", S(m->attribute_ctors.data[i]));
+        }
         for (u32 i = 0; i < m->global_inits; ++i) {
             Str key = m->global_init_keys.data[i];
             if (key.len == 0) continue;

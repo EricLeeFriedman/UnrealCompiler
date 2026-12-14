@@ -875,6 +875,11 @@ QualType decltype_type(Sema* s, u32 tok, Env env, bool* invalid);
 // The type of the expression at `node`, which is not evaluated ("sizeof(f((T*)nullptr))"),
 // read in `env`. 0 if it is not known; *invalid if it is ill-formed there.
 QualType unevaluated_type(Sema* s, u32 node, Env env, bool* invalid);
+
+// ---- C (sema_c_init.cpp) ----
+// Rewrites each initializer list of a C translation unit that has designators into a
+// positional one, as sema and the emitter read lists (sema_begin calls it).
+void c_designated_inits(Sema* s);
 // The operator function the operator expression at `node` calls in `env` (its declaration and
 // instance), as typing it chooses. False for a built-in operator or one not decided.
 bool unevaluated_invalid(Sema* s, u32 node, Env env);

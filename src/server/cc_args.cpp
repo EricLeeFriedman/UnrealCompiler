@@ -207,6 +207,8 @@ CcCompile cc_read(Arena* arena, Slice<Str> args) {
     bool compile_only = false;
     bool creates_pch = false;
     Str pch = {};
+    bool as_c = false;    // /TC: every source is C
+    bool as_cpp = false;  // /TP: every source is C++
     const char* other = nullptr;  // something besides compiling to an object
     for (Str a : args) {
         if (is(a, "/c") || is(a, "-c")) compile_only = true;
@@ -220,8 +222,10 @@ CcCompile cc_read(Arena* arena, Slice<Str> args) {
         else if (starts_with(a, "/FA") || starts_with(a, "-FA") || starts_with(a, "/Fa") || starts_with(a, "-Fa") || starts_with(a, "/Fi") ||
                  starts_with(a, "-Fi") || starts_with_nocase(a, "/showIncludes") || starts_with_nocase(a, "-showIncludes"))
             other = "writes a listing";
-        else if (a.len >= 3 && (a.data[0] == '/' || a.data[0] == '-') && a.data[1] == 'T' && (a.data[2] == 'c' || a.data[2] == 'C' || a.data[2] == 'p'))
-            other = "names its language or source with /T";
+        else if (is(a, "/TC") || is(a, "-TC")) as_c = true;
+        else if (is(a, "/TP") || is(a, "-TP")) as_cpp = true;
+        else if (a.len >= 3 && (a.data[0] == '/' || a.data[0] == '-') && a.data[1] == 'T' && (a.data[2] == 'c' || a.data[2] == 'p'))
+            other = "names its source with /Tc or /Tp";
         else if (starts_with(a, "/analyze") || starts_with(a, "-analyze") || starts_with(a, "--analyze"))
             other = "analyses";
     }
@@ -310,8 +314,18 @@ CcCompile cc_read(Arena* arena, Slice<Str> args) {
     cc.forced_includes = to_slice(forced);
     cc.rest = to_slice(rest);
 
+    // (The last of /TC and /TP counts, as for clang-cl; with neither, the file's extension.)
+    bool c_file = ends_with_nocase(cc.source, ".c");
+    cc.lang_c = as_c || (c_file && !as_cpp);
+    if (as_c && as_cpp) {
+        for (Str a : args) {
+            if (is(a, "/TC") || is(a, "-TC")) cc.lang_c = true;
+            else if (is(a, "/TP") || is(a, "-TP")) cc.lang_c = false;
+        }
+    }
     if (sources != 1) cc.not_ours = "does not name one source file";
-    else if (!ends_with_nocase(cc.source, ".cpp")) cc.not_ours = "is not a .cpp file";
+    else if (!ends_with_nocase(cc.source, ".cpp") && !c_file) cc.not_ours = "is not a .cpp or .c file";
+    else if (creates_pch && cc.lang_c) cc.not_ours = "creates a precompiled header of C";
     else if (creates_pch && pch.len == 0) cc.not_ours = "creates a precompiled header that /Fp does not name";
     else if (!compile_only) cc.not_ours = "does not stop at an object (/c)";
     else if (!ends_with_nocase(cc.object, ".obj")) cc.not_ours = "writes no /Fo<file>.obj";

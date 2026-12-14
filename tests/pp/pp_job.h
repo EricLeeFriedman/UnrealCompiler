@@ -9,6 +9,7 @@
 //   pack <n>           the /Zp value, for semantic analysis (ucc-frontend)
 //   deplib <name>      a library the object names for the linker, as clang-cl's runtime flags do
 //                      (/MD: msvcrt and oldnames), before its #pragma comment(lib) ones (ucc-frontend --ir)
+//   lang <c|c++>       the language, as /TC or /TP give it; without it, C for a .c main file
 #pragma once
 
 #include "pp/pp.h"
@@ -73,6 +74,7 @@ inline bool parse_job(Arena* arena, Job* job) {
     Str* forced = push_array<Str>(arena, forced_count);
     Str* libs = push_array<Str>(arena, lib_count);
     include_count = system_count = forced_count = lib_count = 0;
+    u32 language = 0;  // 1 C, 2 C++: a "lang" line
     for (u64 at = 0; at < text.len;) {
         Str line = next_line(text, &at);
         u64 space = 0;
@@ -98,6 +100,8 @@ inline bool parse_job(Arena* arena, Job* job) {
             job->pack = static_cast<u32>(atoi(value.data));
         } else if (str_eq(key, str_lit("deplib"))) {
             libs[lib_count++] = value;
+        } else if (str_eq(key, str_lit("lang"))) {
+            language = str_eq(value, str_lit("c")) ? 1 : 2;
         } else if (str_eq(key, str_lit("predefines"))) {
             if (!read_file(arena, value.data, &job->options.predefines)) {
                 fprintf(stderr, "cannot read %s\n", value.data);
@@ -108,6 +112,10 @@ inline bool parse_job(Arena* arena, Job* job) {
             return false;
         }
     }
+    // A .c main file is compiled as C, as clang-cl does.
+    Str main = job->options.main_file;
+    job->options.lang_c = main.len > 2 && main.data[main.len - 2] == '.' && (main.data[main.len - 1] == 'c' || main.data[main.len - 1] == 'C');
+    if (language != 0) job->options.lang_c = language == 1;
     job->options.include_dirs = {includes, include_count};
     job->options.system_dirs = {systems, system_count};
     job->options.forced_includes = {forced, forced_count};

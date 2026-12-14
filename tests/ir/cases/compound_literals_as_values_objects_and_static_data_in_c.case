@@ -1,0 +1,33 @@
+// C's compound literals, "(T){...}": a value, an object whose address is taken (it lasts to the
+// end of its block), and in static data a constant: GNU folds "((T){...}).m" and initializes an
+// object from a literal of its type, as libpas's configuration tables are written.
+typedef struct { int x, y; } Pt;
+typedef struct { const void* ptr; int kind; Pt at; } Base;
+typedef struct { Base base; int extra; unsigned bits : 4; } Config;
+extern int g_target;
+int g_target = 40;
+#define CONFIG(v) ((Config){ .base = { .ptr = &g_target, .kind = (v), .at = (Pt){ .y = v } }, .extra = 2 * (v), .bits = 3 })
+
+const Config g_config = CONFIG(5);
+const void* g_table[2] = { (CONFIG(1)).base.ptr, CONFIG(2).base.ptr };
+int g_kind = CONFIG(6).base.kind + CONFIG(1).base.at.y;
+struct { int k; unsigned bits : 4; } g_with_bits = { .bits = CONFIG(7).bits, .k = 1 };
+
+static int sum(const Pt* p) { return p->x * 10 + p->y; }
+
+int run(void) {
+    int acc = g_config.base.kind + g_config.extra + g_config.base.at.y + *(const int*)g_config.base.ptr;
+    acc = acc * 31 + (g_table[0] == &g_target) + (g_table[1] == &g_target) + g_kind + g_with_bits.bits + g_with_bits.k;
+    const Pt* p = &(Pt){ .y = 3 };
+    acc = acc * 31 + sum(p);
+    acc = acc * 31 + ((Pt){ 5, 6 }).y + sum(&(Pt){ 1, 2 });
+    Pt q = (Pt){ .x = 4 };
+    acc = acc * 31 + sum(&q);
+    for (int i = 0; i < 3; ++i) {
+        Pt* each = &(Pt){ i, i + 1 };
+        acc = acc * 7 + sum(each);
+    }
+    Config local = CONFIG(9);
+    acc = acc * 31 + local.base.at.y + local.extra + local.bits;
+    return acc;
+}

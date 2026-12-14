@@ -597,6 +597,14 @@ bool peek_name(Parser* p, NameInfo* out, u32 mode, u32* end_pos) {
 
 // ---- expressions ----------------------------------------------------------------------------
 
+bool paren_holds_type(Parser* p) {
+    Mark mark = look_begin(p);
+    bump(p);
+    bool ok = parse_type_id(p, DeclCtx::TypeId) && at(p, Tok::RParen);
+    look_end(p, mark);
+    return ok;
+}
+
 namespace {
 
 int binary_precedence(Tok kind) {
@@ -647,14 +655,6 @@ u32 node_binary(Parser* p, NodeKind kind, u32 op_tok, u32 left, u32 right) {
     return id;
 }
 
-// "(" type-id ")" starts here, with only a known type inside.
-bool paren_holds_type(Parser* p) {
-    Mark mark = look_begin(p);
-    bump(p);
-    bool ok = parse_type_id(p, DeclCtx::TypeId) && at(p, Tok::RParen);
-    look_end(p, mark);
-    return ok;
-}
 
 // "(T) x": a type in parentheses with something after it that a cast can apply to.
 // "(T());" is T() in parentheses: nothing follows for it to convert.
@@ -1677,6 +1677,42 @@ bool parse_braced_init_list(Parser* p) {
     while (ok && !at(p, Tok::RBrace)) {
         // Designators: .name = value, .name{value}, [index] = value.
         u32 designator = 0;
+        if (p->lang_c && (at(p, Tok::LSquare) || (at(p, Tok::Period) && is_ident(peek(p))))) {
+            // C's designations: a chain of them, ".a.b[2] = value", and GNU's ranges,
+            // "[first ... last] = value". Each designator after the first is the last child of
+            // the one before it, and the value the last child of the last (see c_init.cpp).
+            u32 inner = 0;
+            while (ok && (at(p, Tok::LSquare) || (at(p, Tok::Period) && is_ident(peek(p))))) {
+                u32 made_one = 0;
+                if (at(p, Tok::Period)) {
+                    bump(p);
+                    made_one = node_new(p, NodeKind::Designator, p->pos);
+                    bump(p);
+                } else {
+                    made_one = node_new(p, NodeKind::Designator, p->pos);
+                    bump(p);
+                    ok = parse_constant_expression(p);
+                    node_add(p, made_one, p->node);
+                    if (ok && at(p, Tok::Ellipsis)) {
+                        bump(p);
+                        ok = parse_constant_expression(p);
+                        node_add(p, made_one, p->node);
+                        if (made_one != 0) p->nodes.data[made_one].op = 1;
+                    }
+                    ok = ok && expect(p, Tok::RSquare, "expected ']'");
+                }
+                if (inner != 0) node_add(p, inner, made_one);
+                if (designator == 0) designator = made_one;
+                inner = made_one;
+            }
+            ok = ok && expect(p, Tok::Equal, "expected '='");
+            if (!ok) break;
+            ok = parse_initializer_clause(p);
+            node_add(p, inner, p->node);
+            if (ok) node_add(p, made, designator);
+            if (!eat(p, Tok::Comma)) break;
+            continue;
+        }
         if (at(p, Tok::Period) && is_ident(peek(p))) {
             bump(p);
             designator = node_new(p, NodeKind::Designator, p->pos);

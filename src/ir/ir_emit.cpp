@@ -20208,8 +20208,8 @@ static void emit_global_made_here(Module* m, u32 var, QualType type, u32 inst, b
         bool imported = false;
         if (bound.len > 3 && bound.data[0] == '@' && bound.data[1] == '"' && bound.data[bound.len - 1] == '"') {
             Str target = {bound.data + 2, bound.len - 3};
-            const u32* at = m->used_index.find(hash_str(target));
-            if (at != nullptr && *at != 0 && str_eq(m->used.data[*at - 1].name, target)) imported = is_imported(s, m->used.data[*at - 1].decl);
+            const u32* used = m->used_index.find(hash_str(target));
+            if (used != nullptr && *used != 0 && str_eq(m->used.data[*used - 1].name, target)) imported = is_imported(s, m->used.data[*used - 1].decl);
         }
         if (e->why == nullptr && temporary.len == 0 && !imported && bound.len > 1 && bound.data[0] == '@' && arena_pos(m->out) == e->slots_at && e->slot_count == 0 && e->temp_count == 0) {
             // Bound to a variable or a string whose address is a constant, nothing computed

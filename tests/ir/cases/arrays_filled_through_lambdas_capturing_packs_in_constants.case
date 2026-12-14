@@ -1,0 +1,38 @@
+// An array a constexpr constructor fills through a lambda that captures a pack whole,
+// "[&Args...](uint32) { return E(Args...); }", once for each element of an index sequence
+// (Unreal's TStaticArray(InPlace, ...)), is a constant, as clang has it: "constinit
+// TStaticArray<FNativeFuncPtr, EX_Max> GNatives(InPlace, &UObject::execUndefined);" holds 255
+// functions' addresses before any initializer runs, so what an earlier initializer registers
+// in it ("early" below) is not undone when the program starts. Folds and "T(Args...)" over a
+// function's parameter pack are read too.
+template <typename T, T... I> struct Seq {};
+template <typename T, T N> using MakeSeq = __make_integer_seq<Seq, T, N>;
+enum EInPlace { InPlace };
+template <typename E, unsigned N>
+class SA {
+public:
+  E Elements[N];
+  constexpr SA() = default;
+  template <typename... A>
+  constexpr explicit SA(EInPlace, A&&... Args)
+    : SA{InPlace, MakeSeq<unsigned, N>(), [&Args...](unsigned) { return E(Args...); }} {}
+private:
+  template <unsigned... I, typename G>
+  constexpr explicit SA(EInPlace, Seq<unsigned, I...>, G Gen) : Elements{Gen(I)...} {}
+};
+struct Obj {
+  static int undefined(int x) { return x; }
+  static int doubled(int x) { return 2 * x; }
+};
+typedef int (*Native)(int);
+extern SA<Native, 255> natives;
+int register_early() { natives.Elements[7] = &Obj::doubled; return 1; }
+int early = register_early();
+constinit SA<Native, 255> natives(InPlace, &Obj::undefined);
+template <typename... A> constexpr int sum(A... a) { return (a + ... + 0); }
+template <typename... A> constexpr int one(A... a) { return int(a...); }
+constinit SA<int, 3> sums(InPlace, sum(1, 2, 3));
+constinit SA<int, 2> ones(InPlace, one(9));
+int run() {
+  return early * 100000 + natives.Elements[7](10) * 1000 + natives.Elements[254](3) * 100 + sums.Elements[2] * 10 + ones.Elements[1];
+}

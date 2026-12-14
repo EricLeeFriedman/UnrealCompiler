@@ -8,16 +8,18 @@ L0:
   store i64 %a0, ptr %v27, align 8
   store i32 %a1, ptr %v28, align 4
   %t0 = load i32, ptr %v28, align 4
-  %t1 = call i32 @"??$DivideAndRoundUp@I@@YAIII@Z"(i32 %t0, i32 64)
+  %t1 = call ptr @"??C?$Ref@UShader@@@@QEBAPEAUShader@@XZ"(ptr %v27)
+  %t2 = call i32 @"??$DivideAndRoundUp@I@@YAIII@Z"(i32 %t0, i32 64)
+  %t3 = call ptr @"??C?$Ref@UShader@@@@QEBAPEAUShader@@XZ"(ptr %v27)
   br i1 true, label %L1, label %L2
 L1:
   br label %L3
 L2:
   br label %L3
 L3:
-  %t2 = phi i32 [ 1000, %L1 ], [ 0, %L2 ]
-  %t3 = add i32 %t1, %t2
-  ret i32 %t3
+  %t4 = phi i32 [ 1000, %L1 ], [ 0, %L2 ]
+  %t5 = add i32 %t2, %t4
+  ret i32 %t5
 }
 
 define dso_local i32 @"?run@@YAHXZ"() {
@@ -34,6 +36,17 @@ L0:
   %t1 = call i32 @"?groups@@YAIU?$Ref@UShader@@@@I@Z"(i64 %t0, i32 130)
   ret i32 %t1
 }
+
+define linkonce_odr dso_local ptr @"??C?$Ref@UShader@@@@QEBAPEAUShader@@XZ"(ptr %this) comdat {
+L0:
+  %this.addr = alloca ptr, align 8
+  store ptr %this, ptr %this.addr, align 8
+  %t0 = load ptr, ptr %this.addr, align 8
+  %t1 = load ptr, ptr %t0, align 8
+  ret ptr %t1
+}
+
+$"??C?$Ref@UShader@@@@QEBAPEAUShader@@XZ" = comdat any
 
 define linkonce_odr dso_local i32 @"??$DivideAndRoundUp@I@@YAIII@Z"(i32 %a0, i32 %a1) comdat {
 L0:

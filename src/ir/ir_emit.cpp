@@ -3534,7 +3534,13 @@ Val member_expr(Emit* e, u32 node) {
         if (eval_node(s, node, e->typer.env, &value, &why) || decl_value(s, decl, inst, &value, &why)) return constant_of(e, typed.type, value);
         return fail(e, "an expression that should be a constant and has no value here");
     }
-    if (d.kind == DeclKind::Var || (d.kind == DeclKind::Function && is_static_member(s, decl))) return declared_expr(e, node, decl);  // a static member: "a.m" is the class's m
+    if (d.kind == DeclKind::Var || (d.kind == DeclKind::Function && is_static_member(s, decl))) {
+        // A static member: "a.m" is the class's m, with "a" still evaluated for its effects.
+        if (n.op == static_cast<u16>(Tok::Arrow)) arrow_object(e, n.first);
+        else expr(e, n.first);
+        if (e->why != nullptr) return Val{};
+        return declared_expr(e, node, decl);
+    }
     if (d.kind != DeclKind::Field) return fail(e, "a member that is not a field");
     bool arrow = n.op == static_cast<u16>(Tok::Arrow);
     Val object = arrow ? arrow_object(e, n.first) : expr(e, n.first);
@@ -7527,6 +7533,12 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
         if (constructed.len != 0) {
             object = constructed;
             has_object = true;
+        } else if (is_static && object_node != 0 && given == nullptr) {
+            // A static member called through an object: "FVisualLogger::Get().IsRecording()"
+            // still evaluates the object expression, for its effects.
+            if (arrow) arrow_object(e, object_node);
+            else expr(e, object_node);
+            if (e->why != nullptr) return Val{};
         } else if (!is_static) {
             bool unknown = false;
             is_virtual = !direct && (function_facts(s, declared, class_instance(s, callee_inst), &unknown) & kFactVirtual) != 0;

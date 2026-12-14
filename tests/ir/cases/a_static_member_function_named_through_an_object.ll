@@ -10,20 +10,21 @@ L0:
   %v39 = alloca [1 x i8], align 1
   store ptr @"?IsValid@Lib@@SA_NPEBUObj@@@Z", ptr %v35, align 8
   store ptr %v33, ptr %v36, align 8
+  %t0 = load ptr, ptr %v36, align 8
   store ptr @"?IsValid@Lib@@SA_NPEBUObj@@@Z", ptr %v38, align 8
-  %t0 = load ptr, ptr %v35, align 8
-  %t1 = call zeroext i1 %t0(ptr null)
-  %t2 = load ptr, ptr %v38, align 8
-  %t3 = call zeroext i1 %t2(ptr %v39)
-  %t4 = zext i1 %t3 to i32
-  %t5 = mul nsw i32 %t4, 2
-  %t6 = zext i1 %t1 to i32
-  %t7 = add nsw i32 %t6, %t5
-  %t8 = add nsw i32 %t7, 4
-  %t9 = trunc i64 1 to i32
-  %t10 = mul nsw i32 %t9, 8
-  %t11 = add nsw i32 %t8, %t10
-  ret i32 %t11
+  %t1 = load ptr, ptr %v35, align 8
+  %t2 = call zeroext i1 %t1(ptr null)
+  %t3 = load ptr, ptr %v38, align 8
+  %t4 = call zeroext i1 %t3(ptr %v39)
+  %t5 = zext i1 %t4 to i32
+  %t6 = mul nsw i32 %t5, 2
+  %t7 = zext i1 %t2 to i32
+  %t8 = add nsw i32 %t7, %t6
+  %t9 = add nsw i32 %t8, 4
+  %t10 = trunc i64 1 to i32
+  %t11 = mul nsw i32 %t10, 8
+  %t12 = add nsw i32 %t9, %t11
+  ret i32 %t12
 }
 
 define linkonce_odr dso_local zeroext i1 @"?IsValid@Lib@@SA_NPEBUObj@@@Z"(ptr %a0) comdat {

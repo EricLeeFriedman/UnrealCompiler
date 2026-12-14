@@ -43,7 +43,7 @@ L0:
   %t1 = getelementptr inbounds i8, ptr %m1, i64 4
   %t2 = load i32, ptr %v28, align 4
   store i32 %t2, ptr %t1, align 4
-  %t3 = call ptr @"??$Text_Lambda@V<lambda_1>@?0???R<lambda_1>@?0??Gen@R@@QEAAHXZ@QEBA?A?<auto>@@H@Z@@Args@@QEAAAEAU0@$$QEAV<lambda_1>@?0???R<lambda_1>@?0??Gen@R@@QEAAHXZ@QEBA?A?<auto>@@H@Z@@Z"(ptr %m0, ptr %m1)
+  %t3 = call ptr @"??$Text_Lambda@V<lambda_1>@?0???R1?0??Gen@R@@QEAAHXZ@QEBA?A?<auto>@@H@Z@@Args@@QEAAAEAU0@$$QEAV<lambda_1>@?0???R1?0??Gen@R@@QEAAHXZ@QEBA?A?<auto>@@H@Z@@Z"(ptr %m0, ptr %m1)
   %t4 = load i32, ptr %t3, align 4
   ret i32 %t4
 }
@@ -167,7 +167,7 @@ L0:
 
 $"?Weak@W@@QEBA?AU1@XZ" = comdat any
 
-define linkonce_odr dso_local ptr @"??$Text_Lambda@V<lambda_1>@?0???R<lambda_1>@?0??Gen@R@@QEAAHXZ@QEBA?A?<auto>@@H@Z@@Args@@QEAAAEAU0@$$QEAV<lambda_1>@?0???R<lambda_1>@?0??Gen@R@@QEAAHXZ@QEBA?A?<auto>@@H@Z@@Z"(ptr %this, ptr %a0) comdat {
+define linkonce_odr dso_local ptr @"??$Text_Lambda@V<lambda_1>@?0???R1?0??Gen@R@@QEAAHXZ@QEBA?A?<auto>@@H@Z@@Args@@QEAAAEAU0@$$QEAV<lambda_1>@?0???R1?0??Gen@R@@QEAAHXZ@QEBA?A?<auto>@@H@Z@@Z"(ptr %this, ptr %a0) comdat {
 L0:
   %this.addr = alloca ptr, align 8
   %v20 = alloca ptr, align 8
@@ -181,7 +181,7 @@ L0:
   ret ptr %t3
 }
 
-$"??$Text_Lambda@V<lambda_1>@?0???R<lambda_1>@?0??Gen@R@@QEAAHXZ@QEBA?A?<auto>@@H@Z@@Args@@QEAAAEAU0@$$QEAV<lambda_1>@?0???R<lambda_1>@?0??Gen@R@@QEAAHXZ@QEBA?A?<auto>@@H@Z@@Z" = comdat any
+$"??$Text_Lambda@V<lambda_1>@?0???R1?0??Gen@R@@QEAAHXZ@QEBA?A?<auto>@@H@Z@@Args@@QEAAAEAU0@$$QEAV<lambda_1>@?0???R1?0??Gen@R@@QEAAHXZ@QEBA?A?<auto>@@H@Z@@Z" = comdat any
 
 define linkonce_odr dso_local ptr @"??$Text_Lambda@V<lambda_1>@?0???R<lambda_2>@?0??Gen@R@@QEAAHXZ@QEBA?A?<auto>@@H@Z@@Args@@QEAAAEAU0@$$QEAV<lambda_1>@?0???R<lambda_2>@?0??Gen@R@@QEAAHXZ@QEBA?A?<auto>@@H@Z@@Z"(ptr %this, ptr %a0) comdat {
 L0:

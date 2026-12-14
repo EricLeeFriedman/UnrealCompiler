@@ -997,10 +997,8 @@ bool put_lambda_call(Mangler* m, u32 lambda, u32 inst, bool generic = false) {
     }
     if (is_generic && !generic) return false;
     put(m, is_generic ? str_lit("??$?R<auto>@") : str_lit("??R"));
-    // (The function's name is numbered apart from what is around it.)
-    Mangler outer = *m;
-    m->name_count = 0;
-    m->type_count = 0;
+    // (Its names and types are numbered with those around it, as clang's are, and the ones it
+    // adds count after it: "?Visit@V@?1???R<lambda_0>@?0??0P@@UEAA_NPEB_W_N@Z@QEBA?A?<auto>@@XZ@UEAA_N01@Z".)
     u64 at = m->out->pos;
     if (!put_type(m, type_closure(s, lambda, inst), false) || m->out->pos <= at + 1) return false;
     // (The class's name without the "V" that makes it a type.)
@@ -1009,7 +1007,14 @@ bool put_lambda_call(Mangler* m, u32 lambda, u32 inst, bool generic = false) {
     --m->out->pos;
     // (What it returns, when written, is "@" as clang has it.)
     put(m, is_mutable ? str_lit("QEAA") : str_lit("QEBA"));
-    put(m, arrow == 0 ? str_lit("?A?<auto>@@") : str_lit("@"));
+    if (arrow == 0) {
+        // (A name like any other: "?A?6@" where "<auto>" was written before.)
+        put(m, str_lit("?A?"));
+        put_name(m, str_lit("<auto>"));
+        put(m, '@');
+    } else {
+        put(m, '@');
+    }
     const Node& ln = p->nodes.data[lambda];
     u32 param = ln.ref;
     for (u32 i = 0; i < ln.op; ++i, param = p->decls.data[param].next) {
@@ -1034,10 +1039,6 @@ bool put_lambda_call(Mangler* m, u32 lambda, u32 inst, bool generic = false) {
         if (m->out->pos - before > 1 && m->type_count < 10) m->types[m->type_count++] = key;
     }
     put(m, ln.op == 0 ? str_lit("XZ") : str_lit("@Z"));
-    m->name_count = outer.name_count;
-    m->type_count = outer.type_count;
-    for (u32 i = 0; i < outer.name_count; ++i) m->names[i] = outer.names[i];
-    for (u32 i = 0; i < outer.type_count; ++i) m->types[i] = outer.types[i];
     return true;
 }
 

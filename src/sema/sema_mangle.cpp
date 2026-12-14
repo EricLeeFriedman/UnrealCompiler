@@ -1845,6 +1845,53 @@ u32 sema_redeclarations(Sema* s, u32 decl, u32* out, u32 cap) {
         return count;
     }
     const u32* latest = p->names.find((u64{d.scope} << 32) | d.name);
+    if (is_function) {
+        // (A function: the functions of its name in its scope are listed once, with their types,
+        // so that a name with hundreds of overloads there, "operator==", is not read again for
+        // each one asked about. The same ones, in the same order, as the walk below.)
+        u64 key = (u64{d.scope} << 32) | d.name;
+        bool added = false;
+        u32* at = s->overload_index.find_or_add(key, 0, &added);
+        if (added) {
+            u32 start = s->overload_list.count;
+            s->overload_list.push(0);
+            u32 listed = 0;
+            u32 steps = 0;
+            for (u32 x = latest != nullptr ? *latest : 0; x != 0 && steps < 4096; x = p->decls.data[x].prev_named, ++steps) {
+                const Decl& o = p->decls.data[x];
+                if (o.kind != DeclKind::Function || o.scope != d.scope || (o.flags & (kDeclTemplated | kDeclSpecialization))) continue;
+                QualType other = x == decl ? type : decl_type(s, x, 0);
+                s->overload_list.push(x);
+                s->overload_list.push(other == 0 || is_unresolved(s, other) ? 0 : canonical(s, other));
+                ++listed;
+            }
+            s->overload_list.data[start] = listed;
+            at = s->overload_index.find(key);  // (the table may have grown)
+            *at = start + 1;
+        }
+        QualType want = canonical(s, type);
+        u32 start = *at - 1;
+        u32 listed = s->overload_list.data[start];
+        for (u32 i = 0; i < listed && count < cap; ++i) {
+            u32 x = s->overload_list.data[start + 1 + 2 * i];
+            if (x == decl) continue;
+            QualType other = s->overload_list.data[start + 2 + 2 * i];
+            if (other == 0) {
+                // (Not known when listed, perhaps being read then: asked again.)
+                QualType now = decl_type(s, x, 0);
+                if (now == 0 || is_unresolved(s, now)) continue;
+                other = canonical(s, now);
+            }
+            if (other != want) continue;
+            if (d.name == kNameConversion) {
+                QualType a = conversion_target(s, decl, 0);
+                QualType b = conversion_target(s, x, 0);
+                if (a == 0 || b == 0 || canonical(s, a) != canonical(s, b)) continue;
+            }
+            out[count++] = x;
+        }
+        return count;
+    }
     u32 steps = 0;
     for (u32 x = latest != nullptr ? *latest : 0; x != 0 && count < cap && steps < 4096; x = p->decls.data[x].prev_named, ++steps) {
         const Decl& o = p->decls.data[x];

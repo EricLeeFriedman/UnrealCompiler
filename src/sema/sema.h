@@ -506,6 +506,9 @@ struct Sema {
                                         // body_insts with that hash, + 1
     Array<u32> body_inst_next;          // for each of body_insts, the one before it with the same hash, + 1
     HashMap<u32, QualType> written_types;  // a declaration inside a template to its type as written (decl_type_written)
+    HashMap<u64, u32> overload_index;   // a scope << 32 | a name to its functions in overload_list, + 1, for
+    Array<u32> overload_list;           //   sema_redeclarations: how many, then for each its declaration
+                                        //   and canonical type (0 where not known when listed)
     HashMap<u64, u64> conversions[3];  // by value category: argument type << 32 | parameter type to the
                                        //   implicit conversion sequence between them (sema_overload.cpp)
     HashMap<u64, u32> operator_results;  // a hash of an operator's name, the namespace it is used in and

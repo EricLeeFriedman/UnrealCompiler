@@ -17583,8 +17583,18 @@ i32 lambda_info(Emit* e, u32 lambda) {
     if (e->why != nullptr) return -1;
     info.capture_count = m->captures.count - info.first_capture;
     info.align = 1;
+    // (The alignment the closure's captures require whatever "#pragma pack" says: an object of
+    // a class with "alignas(16)" in it. A class with the closure as a member places it so, as
+    // Slate's TBaseFunctorDelegateInstance does a lambda that captures an FToolBarStyle.)
+    u32 required = 1;
     for (u32 i = 0; i < info.capture_count; ++i) {
         Capture* c = &m->captures.data[info.first_capture + i];
+        if (!c->by_ref) {
+            u32 by_type = sema_required_align(s, c->type);
+            if (by_type != ~0u && by_type > required) required = by_type;
+            const RecordLayout* inner = canonical_type(s, c->type).kind == TypeKind::Record ? plain_layout(s, c->type) : nullptr;
+            if (inner != nullptr && inner->required_align > required) required = inner->required_align;
+        }
         u32 size = 8;
         u32 align = 8;
         if (!c->by_ref) {
@@ -17642,7 +17652,8 @@ i32 lambda_info(Emit* e, u32 lambda) {
     info.size = (info.size + info.align - 1) / info.align * info.align;
     if (info.size == 0) info.size = 1;
     // (Known to semantic analysis now: a class with a member of the closure's type is laid out.)
-    s->closure_sizes.put(closure_key(lambda, info.inst, info.bind), u64{info.size} | (u64{info.align} << 32) | (info.has_objects ? kClosureHasObjects : 0));
+    s->closure_sizes.put(closure_key(lambda, info.inst, info.bind),
+                         u64{info.size} | (u64{info.align} << 32) | (u64{required} << kClosureRequiredShift) | (info.has_objects ? kClosureHasObjects : 0));
     for (u32 i = 0; i < info.capture_count; ++i) {
         if (m->captures.data[info.first_capture + i].element == 0) continue;
         info.pack_param = e->pack_param;
@@ -17708,7 +17719,7 @@ bool closure_size(Emit* e, QualType type, u32* size, u32* align) {
         // lambda was generated found, if it was, and if it holds no objects.)
         if (const u64* known = e->s->closure_sizes.find(closure_key(c.a, c.d, c.b)); known != nullptr && (*known & kClosureHasObjects) == 0) {
             *size = static_cast<u32>(*known);
-            *align = static_cast<u32>((*known & ~kClosureHasObjects) >> 32);
+            *align = static_cast<u32>((*known >> 32) & kClosureAlignMask);
             return true;
         }
     }

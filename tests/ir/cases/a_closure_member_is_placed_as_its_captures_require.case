@@ -1,0 +1,24 @@
+// Slate's TBaseFunctorDelegateInstance holds a lambda that captures an FToolBarStyle, a class
+// that requires 16-byte alignment: the closure, as a member, is placed at a multiple of 16
+// whatever "#pragma pack(8)" says, as clang has it. Ours placed it at 24, and SlateCore's copy
+// constructor (clang-cl's) faulted copying it with aligned moves.
+#pragma pack(push, 8)
+struct alignas(16) Style { float v[4]; Style() : v{1, 2, 3, 4} {} Style(const Style& o) : v{o.v[0], o.v[1], o.v[2], o.v[3]} {} };
+struct State { void* table; long long handle; char tag; };
+template <typename F> struct Instance : State {
+  F functor;
+  Instance(F&& f) : State{}, functor(static_cast<F&&>(f)) {}
+};
+#pragma pack(pop)
+int run() {
+  Style style;
+  bool shown = true;
+  auto get = [shown, style]() { return shown ? style.v[2] : 0.0f; };
+  Instance<decltype(get)> held(static_cast<decltype(get)&&>(get));
+  int r = 0;
+  if (sizeof(held) == 48) r += 1;
+  if (reinterpret_cast<unsigned long long>(&held.functor) % 16 == 0) r += 2;
+  if ((char*)&held.functor - (char*)&held == 32) r += 4;
+  if (held.functor() == 3.0f) r += 8;
+  return r;
+}

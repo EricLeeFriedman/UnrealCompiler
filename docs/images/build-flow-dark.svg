@@ -1,0 +1,40 @@
+<svg viewBox="0 0 680 620" width="680" height="620" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="title">
+<title id="title">How a build runs with UnrealCompiler</title>
+<defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0L10,5L0,10z" fill="#8b949e"/></marker></defs>
+<rect width="680" height="620" fill="#0d1117"/>
+<g font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" text-anchor="middle">
+<rect x="150" y="10" width="380" height="110" rx="10" fill="#161b22" stroke="#6e7681" stroke-width="1.5"/>
+<text x="340" y="34" font-size="14" font-weight="600" fill="#e6edf3">Unreal Build Tool (Compiler=Ucc)</text>
+<rect x="200" y="50" width="280" height="56" rx="8" fill="#271a40" stroke="#a371f7" stroke-width="1.5"/>
+<text x="340" y="74" font-size="14" font-weight="600" fill="#e2d2ff">UccBuildExecutor</text>
+<text x="340" y="94" font-size="12" fill="#c8a8ff">hands every action to ucc-build</text>
+<rect x="190" y="146" width="300" height="56" rx="8" fill="#271a40" stroke="#a371f7" stroke-width="1.5"/>
+<text x="340" y="170" font-size="14" font-weight="600" fill="#e2d2ff">ucc-build.exe (build scheduler)</text>
+<text x="340" y="190" font-size="12" fill="#c8a8ff">runs actions in parallel, biggest first</text>
+<rect x="190" y="228" width="300" height="56" rx="8" fill="#0c2d4f" stroke="#4493f8" stroke-width="1.5"/>
+<text x="340" y="252" font-size="14" font-weight="600" fill="#cae8ff">ucc.exe (driver mode)</text>
+<text x="340" y="272" font-size="12" fill="#a5d6ff">picks the route for each compile</text>
+<rect x="20" y="320" width="280" height="56" rx="8" fill="#0b2e2a" stroke="#2bb3a0" stroke-width="1.5"/>
+<text x="160" y="344" font-size="14" font-weight="600" fill="#c7f5ec">ucc.exe (frontend mode)</text>
+<text x="160" y="364" font-size="12" fill="#8fe0d2">parse, analyze, emit LLVM IR</text>
+<rect x="20" y="402" width="280" height="56" rx="8" fill="#0b2e2a" stroke="#2bb3a0" stroke-width="1.5"/>
+<text x="160" y="426" font-size="14" font-weight="600" fill="#c7f5ec">LLVM backend (-O2)</text>
+<text x="160" y="446" font-size="12" fill="#8fe0d2">optimize and generate code</text>
+<rect x="380" y="320" width="280" height="56" rx="8" fill="#2e2205" stroke="#d29922" stroke-width="1.5"/>
+<text x="520" y="344" font-size="14" font-weight="600" fill="#ffe9a8">Bundled clang-cl</text>
+<text x="520" y="364" font-size="12" fill="#f2cc60">full compile</text>
+<rect x="240" y="500" width="200" height="36" rx="8" fill="#161b22" stroke="#6e7681" stroke-width="1.5"/>
+<text x="340" y="523" font-size="14" font-weight="600" fill="#e6edf3">.obj files</text>
+<rect x="190" y="562" width="300" height="44" rx="8" fill="#0f2d19" stroke="#3fb950" stroke-width="1.5"/>
+<text x="340" y="589" font-size="14" font-weight="600" fill="#c8f5d2">lld-link → DLLs and EXEs</text>
+<path d="M340,120V144" fill="none" stroke="#8b949e" stroke-width="1.5" marker-end="url(#a)"/>
+<path d="M340,202V226" fill="none" stroke="#8b949e" stroke-width="1.5" marker-end="url(#a)"/>
+<path d="M270,284L160,318" fill="none" stroke="#8b949e" stroke-width="1.5" marker-end="url(#a)"/>
+<path d="M410,284L520,318" fill="none" stroke="#8b949e" stroke-width="1.5" marker-end="url(#a)"/>
+<path d="M160,376V400" fill="none" stroke="#8b949e" stroke-width="1.5" marker-end="url(#a)"/>
+<path d="M160,458L300,498" fill="none" stroke="#8b949e" stroke-width="1.5" marker-end="url(#a)"/>
+<path d="M520,376L380,498" fill="none" stroke="#8b949e" stroke-width="1.5" marker-end="url(#a)"/>
+<path d="M340,536V560" fill="none" stroke="#8b949e" stroke-width="1.5" marker-end="url(#a)"/>
+<text x="150" y="304" font-size="12" fill="#8b949e">C++ files</text>
+<text x="560" y="304" font-size="12" fill="#8b949e">C files, PCH, fallback</text>
+</g></svg>

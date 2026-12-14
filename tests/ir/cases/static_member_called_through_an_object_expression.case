@@ -1,0 +1,18 @@
+// A static member function called through an object expression still evaluates the expression.
+int counter = 0;
+struct Logger {
+    static Logger& get() { ++counter; static Logger it; return it; }
+    static int recording() { return counter; }
+    int value;
+    static int limit;
+};
+Logger make() { counter += 10; return Logger{3}; }
+int Logger::limit = 7;
+int run() {
+    int a = Logger::get().recording();
+    Logger* p = &Logger::get();
+    int b = (counter += 100, p)->recording();
+    int c = make().recording();
+    int d = Logger::get().limit + (counter += 1000000, p)->limit;
+    return a + b * 1000 + c * 100000 + d * 10000000 + counter;
+}

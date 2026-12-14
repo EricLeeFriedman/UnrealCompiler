@@ -234,7 +234,14 @@ bool eval_floating(Sema* s, u32 tok, Value* out) {
 }
 
 // (A floating value is false at zero, -0.0 too.)
-bool is_true(const Sema* s, Value v) { return is_floating(s, v) ? as_double(v) != 0 : v.bits != 0; }
+bool is_record_value(const Sema* s, const Value& v);
+
+// (A pointer into an array is never null, at its first element too: "if (InString)" of a
+// string literal's characters, whose `bits` are the index 0.)
+bool is_true(const Sema* s, Value v) {
+    if (v.object != 0 && !is_record_value(s, v)) return true;
+    return is_floating(s, v) ? as_double(v) != 0 : v.bits != 0;
+}
 
 // An integer literal: its value and type (int, long long or their unsigned forms; long is
 // 32 bits here, as int is).
@@ -430,6 +437,13 @@ Value convert_to(const Sema* s, Value v, QualType t, bool* ok) {
         }
         v.type = type_of(s, t).canonical;
         return v;
+    }
+    if (c.kind == TypeKind::Builtin && c.builtin == Builtin::Bool && v.object != 0 && !is_record_value(s, v)) {
+        // A pointer into an array, to bool: true, at its first element too ("bool b = Str;").
+        *ok = true;
+        Value r = int_value(1);
+        r.type = type_of(s, t).canonical;
+        return r;
     }
     if (c.kind == TypeKind::Builtin) {
         b = c.builtin;

@@ -58,10 +58,11 @@ L0:
   %this.addr = alloca ptr, align 8
   %v26 = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8
+  %t0 = load ptr, ptr %this.addr, align 8
   store ptr @"?Add@S@@SAHH@Z", ptr %v26, align 8
-  %t0 = load ptr, ptr %v26, align 8
-  %t1 = call i32 %t0(i32 4)
-  ret i32 %t1
+  %t1 = load ptr, ptr %v26, align 8
+  %t2 = call i32 %t1(i32 4)
+  ret i32 %t2
 }
 
 $"?g@S@@QEAAHXZ" = comdat any

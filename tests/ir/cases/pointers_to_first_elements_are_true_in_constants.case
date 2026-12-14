@@ -1,0 +1,19 @@
+// A pointer to a string literal's first character is not null in constant evaluation:
+// "if (InString)" of UE's StringLength, which TStringView's constructor runs, so the static
+// FAnsiStringView tables of SecureHashTest are made with their lengths, not 0; and "s ? a : b",
+// "s && *s" and "bool b = s;" too.
+constexpr int Len(const char* s) { int n = 0; if (s) { while (*s++) ++n; } return n; }
+constexpr bool NonNull(const char* s) { return s && *s; }
+constexpr int Tern(const char* s) { return s ? 7 : 3; }
+constexpr bool AsBool(const char* s) { bool b = s; return b; }
+constexpr int Arr() { int a[3] = {1, 2, 3}; const int* p = a; int n = 0; while (p && n < 3) { n += *p; ++p; } return n; }
+struct SV { const char* p; int n; constexpr SV(const char* d) : p(d), n(Len(d)) {} };
+struct FA { SV h; SV i; };
+const SV g("hello");
+constexpr int k = NonNull("x") * 1000 + Tern("y") * 100 + AsBool("z") * 10;
+int run() {
+  static const SV s("sixsix");
+  static const FA t[] = { { "a9993e364706816aba3e25717850c26c9cd0d89d", "abc" }, { "", "q" } };
+  static const int a = Arr();
+  return g.n * 10 + s.n + t[0].h.n * 100 + t[0].i.n * 10000 + t[1].h.n * 100000 + k * 1000000 + a;
+}

@@ -3534,7 +3534,13 @@ Val member_expr(Emit* e, u32 node) {
         if (eval_node(s, node, e->typer.env, &value, &why) || decl_value(s, decl, inst, &value, &why)) return constant_of(e, typed.type, value);
         return fail(e, "an expression that should be a constant and has no value here");
     }
-    if (d.kind == DeclKind::Var || (d.kind == DeclKind::Function && is_static_member(s, decl))) return declared_expr(e, node, decl);  // a static member: "a.m" is the class's m
+    if (d.kind == DeclKind::Var || (d.kind == DeclKind::Function && is_static_member(s, decl))) {
+        // A static member: "a.m" is the class's m, with "a" still evaluated for its effects.
+        if (n.op == static_cast<u16>(Tok::Arrow)) arrow_object(e, n.first);
+        else expr(e, n.first);
+        if (e->why != nullptr) return Val{};
+        return declared_expr(e, node, decl);
+    }
     if (d.kind != DeclKind::Field) return fail(e, "a member that is not a field");
     bool arrow = n.op == static_cast<u16>(Tok::Arrow);
     Val object = arrow ? arrow_object(e, n.first) : expr(e, n.first);
@@ -4905,6 +4911,14 @@ bool made_at_start(Emit* e, u32 pattern, u32 var_inst, QualType type) { return m
 // to ("int (*p)(int) = f;").
 Val member_function_value(Emit* e, u32 decl, u32 inst, QualType type);
 
+// Whether member function `fn` (in `inst`) is const-qualified, "operator const T*() const".
+static bool function_is_const(Sema* s, u32 fn, u32 inst) {
+    QualType type = decl_type(s, fn, inst);
+    if (type == 0 || is_unresolved(s, type)) return false;
+    const Type ft = canonical_type(s, type);
+    return ft.kind == TypeKind::Function && (ft.flags & kTypeConst) != 0;
+}
+
 Val rvalue_for(Emit* e, u32 node, QualType target) {
     Sema* s = e->s;
     const Parser* p = s->p;
@@ -4943,7 +4957,19 @@ Val rvalue_for(Emit* e, u32 node, QualType target) {
         QualType plainer = target_c.kind == TypeKind::Pointer && qt_quals(canonical(s, target_c.a)) != 0 ? type_pointer(s, canonical(s, target_c.a) & ~kQualMask) : 0;
         for (u32 depth = 0; depth < 8 && holder != 0; ++depth) {
             converter = class_conversion_to(s, holder, target, &converter_inst, false);
-            if (converter == 0 && plainer != 0) converter = class_conversion_to(s, holder, plainer, &converter_inst, false);
+            if (plainer != 0 && (converter == 0 || !(qt_quals(typed.type) & kQualConst))) {
+                // (For an object that is not const, one that is not const before a const one, which
+                // the implicit object's binding decides before what follows the conversion
+                // ([over.match.best]): "operator FEntityAllocation*()" before "operator const
+                // FEntityAllocation*() const" for a "const FEntityAllocation*".)
+                u32 less_inst = 0;
+                u32 less = class_conversion_to(s, holder, plainer, &less_inst, false);
+                bool less_better = less != 0 && (converter == 0 || (!function_is_const(s, less, less_inst) && function_is_const(s, converter, converter_inst)));
+                if (less_better) {
+                    converter = less;
+                    converter_inst = less_inst;
+                }
+            }
             if (converter != 0) break;
             const RecordLayout* hl = plain_layout(s, holder);
             QualType next = 0;
@@ -7507,6 +7533,12 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
         if (constructed.len != 0) {
             object = constructed;
             has_object = true;
+        } else if (is_static && object_node != 0 && given == nullptr) {
+            // A static member called through an object: "FVisualLogger::Get().IsRecording()"
+            // still evaluates the object expression, for its effects.
+            if (arrow) arrow_object(e, object_node);
+            else expr(e, object_node);
+            if (e->why != nullptr) return Val{};
         } else if (!is_static) {
             bool unknown = false;
             is_virtual = !direct && (function_facts(s, declared, class_instance(s, callee_inst), &unknown) & kFactVirtual) != 0;
@@ -14861,7 +14893,17 @@ void declare_local(Emit* e, u32 decl, bool made_now = false) {
                                 class_conversion_to(s, from, referred, &converter_inst, false) : 0;
             QualType converts_to = converter != 0 ? conversion_target(s, converter, converter_inst) : 0;
             bool by_value = converts_to != 0 && !is_unresolved(s, converts_to) && !is_reference(s, converts_to);
-            if (from != 0 && from != referred && canonical_type(s, referred).kind == TypeKind::Record &&
+            // (Not one of a class with this one as a virtual base, "const C0& r = C1();": that
+            // part of the temporary is what is referred to.)
+            bool virtual_base = false;
+            if (from_class && from != referred && canonical_type(s, referred).kind == TypeKind::Record) {
+                const Type fc = canonical_type(s, from);
+                const Type tc = canonical_type(s, referred);
+                Why base_why = Why::None;
+                bool is_base = false;
+                virtual_base = is_base_of(s, Entity{tc.a, tc.d}, Entity{fc.a, fc.d}, &is_base, &base_why, 0) && is_base;
+            }
+            if (from != 0 && from != referred && canonical_type(s, referred).kind == TypeKind::Record && !virtual_base &&
                 (!from_class || (!(class_offset(s, from, referred, &offset, &down) && !down) && (converter == 0 || by_value)))) {
                 u64 size = 0;
                 u32 align = 0;

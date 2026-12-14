@@ -10,19 +10,29 @@
 // added. That holds on every path, the direct ones included, so a PCH is built the same way
 // whether or not the server was reachable.
 //
+// With `frontend = 1` in ucc.cfg, a compile of a .cpp file to an object is compiled by our
+// frontend and LLVM instead (cc_compile.h), in a second process of this program started as
+// `clang-cl.exe --ucc-frontend <the same arguments>`. When that does not end in an object, the
+// compile goes on as above, so clang-cl compiles it.
+//
 // Settings come from ucc.cfg next to this executable (see config.h). Environment switches:
 //   UCC_DISABLE=1         skip the server and run the real compiler directly
 //   UCC_REQUIRE_SERVER=1  fail instead of falling back (benchmarks use this so a silent fallback
 //                         cannot be mistaken for a server measurement)
 //   UCC_ENDPOINT=NAME     override the pipe name
 //   UCC_VERBOSE=1         print one line per compile on stderr
+//   UCC_FRONTEND=0        no frontend route, whatever ucc.cfg says
+//   UCC_KEEP_IR=1         the frontend route leaves its module beside the object (<object>.ucc.ll)
 #include "base/arena.h"
 #include "base/heap_guard.h"
 #include "server/args.h"
+#include "server/cc_compile.h"
 #include "server/client.h"
 #include "server/config.h"
 #include "server/os.h"
 #include "server/protocol.h"
+
+#include <cstring>
 
 namespace uc::ucc {
 
@@ -33,6 +43,13 @@ static bool env_flag(Arena* arena, const char* name) {
     OsStr value = os_getenv(arena, name);
     return !value.empty() && !(value.len == 1 && value.ptr[0] == '0');
 }
+
+static bool env_off(Arena* arena, const char* name) {
+    OsStr value = os_getenv(arena, name);
+    return value.len == 1 && value.ptr[0] == '0';
+}
+
+static const char kFrontendFlag[] = "--ucc-frontend";
 
 struct Shim {
     Arena* arena;
@@ -45,6 +62,111 @@ struct Shim {
     bool require_server;
     u64 started_ns;
 };
+
+// ---------------------------------------------------------------- the frontend route
+
+static CcSettings frontend_settings(Shim* shim) {
+    Arena* arena = shim->arena;
+    CcSettings s = {};
+    s.real_compiler = shim->compiler;
+    if (shim->config.clang.size) {
+        s.clang = os_from_utf8(arena, shim->config.clang);
+    } else {
+        // clang beside clang-cl: the folder of real_compiler, without its last separator.
+        u32 sep = shim->compiler.len;
+        while (sep > 0 && shim->compiler.ptr[sep - 1] != '\\' && shim->compiler.ptr[sep - 1] != '/') --sep;
+        u32 dir = sep ? sep - 1 : 0;
+        os_char* path = push_array<os_char>(arena, static_cast<u64>(dir) + 1);
+        for (u32 i = 0; i < dir; ++i) path[i] = shim->compiler.ptr[i];
+        path[dir] = 0;
+#ifdef _WIN32
+        s.clang = sep ? os_path_join(arena, {path, dir}, "clang.exe") : os_from_cstr(arena, "clang.exe");
+#else
+        s.clang = sep ? os_path_join(arena, {path, dir}, "clang") : os_from_cstr(arena, "clang");
+#endif
+    }
+    s.cache_dir = shim->config.cache_dir.size ? os_from_utf8(arena, shim->config.cache_dir) : os_path_join(arena, os_exe_dir(arena), "ucc-cache");
+    s.debug_info = shim->config.frontend_debug_info != 0;
+    s.keep_ir = env_flag(arena, "UCC_KEEP_IR");
+    s.verbose = shim->verbose;
+    return s;
+}
+
+// One line in the frontend log: who compiled it, how long our try took, the source, and why
+// clang-cl compiled it when it did. The writes of concurrent compiles do not interleave.
+static void frontend_log(Shim* shim, const char* who, u64 ns, Str source, const char* why) {
+    if (shim->config.frontend_log.size == 0) return;
+    char line[4096];
+    u64 n = 0;
+    auto put = [&](const char* text, u64 len) {
+        for (u64 i = 0; i < len && n < sizeof(line) - 1; ++i) line[n++] = text[i];
+    };
+    put(who, strlen(who));
+    put("\t", 1);
+    char ms[24];
+    u32 digits = 0;
+    u64 value = ns / 1000000;
+    do {
+        ms[digits++] = static_cast<char>('0' + value % 10);
+        value /= 10;
+    } while (value);
+    while (digits) put(&ms[--digits], 1);
+    put("\t", 1);
+    put(source.len ? source.data : "-", source.len ? source.len : 1);
+    put("\t", 1);
+    put(why, strlen(why));
+    put("\n", 1);
+    os_append_file(os_from_utf8(shim->arena, shim->config.frontend_log), {reinterpret_cast<const u8*>(line), n});
+}
+
+// The process started with kFrontendFlag: compiles in this process and exits with 0 or a reason.
+static int frontend_child(Shim* shim, int argc, char** argv) {
+    Slice<Str> args = cc_args_from_native(shim->arena, os_args(shim->arena, argc, argv));
+    if (args.count == 0) return kCcNotOurs;
+#ifndef _WIN32
+    // The preprocessor lists directories with opendir there, and the C library allocates the DIR.
+    heap_allow_begin("opendir in the frontend's directory listing (POSIX)");
+#endif
+    i32 code = cc_compile(shim->arena, frontend_settings(shim), {args.data + 1, args.count - 1});
+#ifndef _WIN32
+    heap_allow_end();
+#endif
+    return code;
+}
+
+// Exits when our frontend made the object; returns when clang-cl has to compile it.
+static void try_frontend(Shim* shim, int argc, char** argv) {
+    Arena* arena = shim->arena;
+    Bytes native = os_args(arena, argc, argv);
+    Slice<Str> expanded = {};
+    Str unreadable = {};
+    Str source = {};
+    const char* why = nullptr;
+    if (!cc_expand(arena, cc_args_from_native(arena, native), &expanded, &unreadable)) {
+        why = "a response file cannot be read";
+    } else {
+        CcCompile cc = cc_read(arena, expanded);
+        source = cc.source;
+        why = cc.not_ours;
+    }
+    if (why) {
+        frontend_log(shim, "clang-cl", 0, source, why);
+        return;
+    }
+    u64 started = os_now_ns();
+    RunOptions run = {};
+    run.timeout_ms = (shim->config.frontend_timeout_s ? shim->config.frontend_timeout_s : kDefaultFrontendTimeoutS) * 1000;
+    RunResult r = os_run(arena, os_exe_path(arena), os_args_prepend(arena, native, kFrontendFlag), run);
+    u64 took = os_now_ns() - started;
+    if (r.spawned && !r.timed_out && r.exit_code == 0) {
+        frontend_log(shim, "ours", took, source, "");
+        if (shim->verbose) errf("ucc: %s compiled by our frontend in %.1f ms\n", source.data, took / 1e6);
+        os_exit(0);
+    }
+    why = !r.spawned ? "the frontend could not be started" : r.timed_out ? "the frontend ran out of time" : cc_exit_reason(r.exit_code);
+    frontend_log(shim, "clang-cl", took, source, why);
+    if (shim->verbose) errf("ucc: %s: %s (exit code %d); clang-cl compiles it\n", source.data, why, r.exit_code);
+}
 
 [[noreturn]] static void finish(Shim* shim, i32 code) {
     os_stdio_relay_finish(&shim->relay);
@@ -96,6 +218,9 @@ static int shim_main(int argc, char** argv) {
         return kShimFailure;
     }
     shim.compiler = os_from_utf8(&arena, shim.config.real_compiler);
+
+    if (argc > 1 && strcmp(argv[1], kFrontendFlag) == 0) return frontend_child(&shim, argc, argv);
+    if (shim.config.frontend && !env_off(&arena, "UCC_FRONTEND")) try_frontend(&shim, argc, argv);
 
     shim.endpoint = os_getenv(&arena, "UCC_ENDPOINT");
     if (shim.endpoint.empty() && shim.config.endpoint.size) shim.endpoint = os_from_utf8(&arena, shim.config.endpoint);

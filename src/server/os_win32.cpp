@@ -9,6 +9,7 @@
 #endif
 #include <windows.h>
 
+#include "server/cc_args.h"
 #include "server/os.h"
 
 #include <cstring>
@@ -422,6 +423,169 @@ i32 os_run_direct(Arena* arena, OsStr compiler, Bytes args, u32* os_error) {
     GetExitCodeProcess(process.hProcess, &code);
     CloseHandle(process.hProcess);
     return static_cast<i32>(code);
+}
+
+// ---------------------------------------------------------------- the frontend route
+
+OsStr os_exe_path(Arena* arena) {
+    const DWORD capacity = 32768;
+    wchar_t* out = push_array<wchar_t>(arena, capacity);
+    DWORD n = GetModuleFileNameW(nullptr, out, capacity);
+    if (n == 0 || n >= capacity) return {};
+    out[n] = 0;
+    return {out, static_cast<u32>(n)};
+}
+
+OsStr os_cwd(Arena* arena) {
+    DWORD capacity = GetCurrentDirectoryW(0, nullptr);  // includes the terminator
+    wchar_t* cwd = push_array<wchar_t>(arena, static_cast<u64>(capacity) + 1);
+    DWORD len = GetCurrentDirectoryW(capacity, cwd);
+    if (len >= capacity) len = 0;
+    cwd[len] = 0;
+    return {cwd, static_cast<u32>(len)};
+}
+
+Bytes os_args(Arena* arena, int, char**) {
+    const wchar_t* tail = command_line_tail();
+    u32 tail_len = wide_length(tail);
+    wchar_t* args = push_array<wchar_t>(arena, static_cast<u64>(tail_len) + 1);
+    memcpy(args, tail, (static_cast<u64>(tail_len) + 1) * sizeof(wchar_t));
+    return {reinterpret_cast<const u8*>(args), (static_cast<u64>(tail_len) + 1) * sizeof(wchar_t)};
+}
+
+Bytes os_args_prepend(Arena* arena, Bytes args, const char* first) {
+    u64 old_chars = args.size ? args.size / sizeof(wchar_t) - 1 : 0;  // less the terminator
+    u64 first_len = strlen(first);
+    wchar_t* out = push_array<wchar_t>(arena, first_len + old_chars + 3);
+    u64 n = 0;
+    out[n++] = L' ';
+    for (u64 i = 0; i < first_len; ++i) out[n++] = static_cast<wchar_t>(first[i]);
+    out[n++] = L' ';
+    if (old_chars) memcpy(out + n, args.data, old_chars * sizeof(wchar_t));
+    n += old_chars;
+    out[n++] = 0;
+    return {reinterpret_cast<const u8*>(out), n * sizeof(wchar_t)};
+}
+
+Bytes os_args_from_list(Arena* arena, Slice<Str> args) {
+    Str line = cc_join(arena, args);
+    OsStr wide = os_from_utf8(arena, {reinterpret_cast<const u8*>(line.data), line.len});
+    wchar_t* out = push_array<wchar_t>(arena, static_cast<u64>(wide.len) + 2);
+    out[0] = L' ';
+    memcpy(out + 1, wide.ptr, (static_cast<u64>(wide.len) + 1) * sizeof(wchar_t));
+    return {reinterpret_cast<const u8*>(out), (static_cast<u64>(wide.len) + 2) * sizeof(wchar_t)};
+}
+
+bool os_file_exists(OsStr path) { return GetFileAttributesW(path.ptr) != INVALID_FILE_ATTRIBUTES; }
+
+static bool write_all(HANDLE file, Bytes bytes) {
+    while (bytes.size) {
+        DWORD n = 0;
+        DWORD chunk = bytes.size > (1u << 30) ? (1u << 30) : static_cast<DWORD>(bytes.size);
+        if (!WriteFile(file, bytes.data, chunk, &n, nullptr) || n == 0) return false;
+        bytes.data += n;
+        bytes.size -= n;
+    }
+    return true;
+}
+
+bool os_write_file(OsStr path, Bytes bytes) {
+    HANDLE file = CreateFileW(path.ptr, GENERIC_WRITE, FILE_SHARE_READ, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file == INVALID_HANDLE_VALUE) return false;
+    bool ok = write_all(file, bytes);
+    return CloseHandle(file) && ok;
+}
+
+bool os_append_file(OsStr path, Bytes bytes) {
+    HANDLE file = CreateFileW(path.ptr, FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_ALWAYS,
+                              FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file == INVALID_HANDLE_VALUE) return false;
+    bool ok = write_all(file, bytes);
+    return CloseHandle(file) && ok;
+}
+
+bool os_replace_file(OsStr from, OsStr to) { return MoveFileExW(from.ptr, to.ptr, MOVEFILE_REPLACE_EXISTING) != 0; }
+
+void os_delete_file(OsStr path) { DeleteFileW(path.ptr); }
+
+void os_make_dir(OsStr path) { CreateDirectoryW(path.ptr, nullptr); }
+
+OsStr os_null_device(Arena* arena) { return os_from_cstr(arena, "NUL"); }
+
+OsTime os_local_time() {
+    SYSTEMTIME t = {};
+    GetLocalTime(&t);
+    return {t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond};
+}
+
+static HANDLE open_output(OsStr path) {
+    SECURITY_ATTRIBUTES inherit = {sizeof(inherit), nullptr, TRUE};
+    return CreateFileW(path.ptr, GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, &inherit, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+}
+
+static bool same_path(OsStr a, OsStr b) { return a.len == b.len && a.len && memcmp(a.ptr, b.ptr, a.len * sizeof(wchar_t)) == 0; }
+
+RunResult os_run(Arena* arena, OsStr program, Bytes args, const RunOptions& options) {
+    RunResult result = {};
+    result.exit_code = -1;
+    const wchar_t* tail = reinterpret_cast<const wchar_t*>(args.data);
+    u32 tail_len = args.size ? static_cast<u32>(args.size / sizeof(wchar_t)) - 1 : 0;
+    wchar_t* command = make_command_line(arena, program.ptr, program.len, tail, tail_len);
+
+    STARTUPINFOW startup = {};
+    startup.cb = sizeof(startup);
+    HANDLE out = nullptr;
+    HANDLE err = nullptr;
+    if (options.stdout_path.len || options.stderr_path.len) {
+        startup.dwFlags = STARTF_USESTDHANDLES;
+        startup.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
+        if (options.stdout_path.len) out = open_output(options.stdout_path);
+        if (options.stderr_path.len) err = same_path(options.stdout_path, options.stderr_path) ? out : open_output(options.stderr_path);
+        if (out == INVALID_HANDLE_VALUE || err == INVALID_HANDLE_VALUE) {
+            result.os_error = GetLastError();
+            if (out && out != INVALID_HANDLE_VALUE) CloseHandle(out);
+            if (err && err != out && err != INVALID_HANDLE_VALUE) CloseHandle(err);
+            return result;
+        }
+        startup.hStdOutput = out ? out : GetStdHandle(STD_OUTPUT_HANDLE);
+        startup.hStdError = err ? err : GetStdHandle(STD_ERROR_HANDLE);
+    }
+    // In a job of its own, so that a timeout stops what it started too. Without one (the job
+    // cannot be made, or the process cannot join it) a timeout stops only the program.
+    HANDLE job = options.timeout_ms ? CreateJobObjectW(nullptr, nullptr) : nullptr;
+    if (job) {
+        JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits = {};
+        limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        SetInformationJobObject(job, JobObjectExtendedLimitInformation, &limits, sizeof(limits));
+    }
+    PROCESS_INFORMATION process = {};
+    BOOL started = CreateProcessW(program.ptr, command, nullptr, nullptr, TRUE, job ? CREATE_SUSPENDED : 0, nullptr, nullptr, &startup, &process);
+    if (out) CloseHandle(out);
+    if (err && err != out) CloseHandle(err);
+    if (!started) {
+        result.os_error = GetLastError();
+        if (job) CloseHandle(job);
+        return result;
+    }
+    result.spawned = true;
+    if (job) {
+        AssignProcessToJobObject(job, process.hProcess);
+        ResumeThread(process.hThread);
+    }
+    CloseHandle(process.hThread);
+    if (WaitForSingleObject(process.hProcess, options.timeout_ms ? options.timeout_ms : INFINITE) == WAIT_TIMEOUT) {
+        result.timed_out = true;
+        if (job) TerminateJobObject(job, 1);
+        TerminateProcess(process.hProcess, 1);
+        WaitForSingleObject(process.hProcess, INFINITE);
+    } else {
+        DWORD code = 0;
+        GetExitCodeProcess(process.hProcess, &code);
+        result.exit_code = static_cast<i32>(code);
+    }
+    CloseHandle(process.hProcess);
+    if (job) CloseHandle(job);
+    return result;
 }
 
 // ---------------------------------------------------------------- server side

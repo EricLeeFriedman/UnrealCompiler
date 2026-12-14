@@ -1,0 +1,291 @@
+#include "server/cc_compile.h"
+
+#include "base/array.h"
+#include "base/hash.h"
+#include "ir/ir.h"
+#include "parse/parse.h"
+#include "pp/pp.h"
+#include "sema/sema.h"
+#include "server/client.h"
+
+#include <cstring>
+
+namespace uc::ucc {
+
+const char* const kCcBackendFlags[7] = {"--target=x86_64-pc-windows-msvc", "-msse4.2", "-w", "-O2", "-ffunction-sections", "-fdata-sections",
+                                        "-mno-incremental-linker-compatible"};
+
+const char* cc_exit_reason(i32 code) {
+    switch (code) {
+        case 0: return "compiled";
+        case kCcNotOurs: return "not a compile the frontend takes";
+        case kCcSetupFailed: return "a response file, the cache folder or memory could not be had";
+        case kCcNoPredefines: return "clang-cl could not list the predefined macros";
+        case kCcErrors: return "our frontend reported errors";
+        case kCcIncomplete: return "our module is incomplete";
+        case kCcLlvmFailed: return "LLVM did not make the object";
+        case kCcWriteFailed: return "the module or the dependency file could not be written";
+        default: return "the frontend crashed";
+    }
+}
+
+static Bytes bytes_of(Str s) { return {reinterpret_cast<const u8*>(s.data), s.len}; }
+static Str str_of(Bytes b) { return {reinterpret_cast<const char*>(b.data), b.size}; }
+static OsStr os_of(Arena* arena, Str s) { return os_from_utf8(arena, bytes_of(s)); }
+static Str utf8_of(Arena* arena, OsStr s) { return str_from_cstr(os_to_utf8(arena, s)); }
+
+static Str concat(Arena* arena, Str a, Str b) {
+    char* out = push_array<char>(arena, a.len + b.len + 1);
+    if (a.len) memcpy(out, a.data, a.len);
+    if (b.len) memcpy(out + a.len, b.data, b.len);
+    out[a.len + b.len] = 0;
+    return {out, a.len + b.len};
+}
+
+static Slice<Str> copies(Arena* arena, Slice<Str> list) {
+    Str* out = push_array<Str>(arena, list.count);
+    for (u64 i = 0; i < list.count; ++i) out[i] = push_str(arena, list[i]);
+    return {out, list.count};
+}
+
+// "predefines_<16 hex digits><suffix>" in the cache folder.
+static OsStr cache_file(Arena* arena, OsStr dir, u64 key, const char* suffix) {
+    char name[96] = {};
+    const char* prefix = "predefines_";
+    u32 n = 0;
+    while (prefix[n]) {
+        name[n] = prefix[n];
+        ++n;
+    }
+    for (int shift = 60; shift >= 0; shift -= 4) name[n++] = "0123456789abcdef"[(key >> shift) & 15];
+    for (u32 i = 0; suffix[i] && n < sizeof(name) - 1; ++i) name[n++] = suffix[i];
+    return os_path_join(arena, dir, name);
+}
+
+static void append_decimal(char* out, u32* n, u64 value) {
+    char digits[20];
+    u32 count = 0;
+    do {
+        digits[count++] = static_cast<char>('0' + value % 10);
+        value /= 10;
+    } while (value);
+    while (count) out[(*n)++] = digits[--count];
+}
+
+// The predefined macros clang-cl has for the compile's flags (corpus.py write_job): kept in the
+// cache folder, one file per set of flags, made by the first compile that needs it. Concurrent
+// compiles may each make it; each writes its own file and renames it into place.
+static bool predefines(Arena* arena, const CcSettings& settings, Str cwd, Slice<Str> rest, Str* out) {
+    u64 key = hash_str(utf8_of(arena, settings.real_compiler));
+    key = hash_str(cwd, key);
+    for (Str a : rest) key = hash_str(a, key + 1);
+    OsStr path = cache_file(arena, settings.cache_dir, key, ".h");
+    Bytes text = {};
+    if (os_read_file(arena, path, &text)) {
+        *out = str_of(text);
+        return true;
+    }
+    os_make_dir(settings.cache_dir);
+    OsStr empty = os_path_join(arena, settings.cache_dir, "empty.cpp");
+    if (!os_file_exists(empty)) os_write_file(empty, {});
+    char suffix[48] = {};
+    u32 n = 0;
+    suffix[n++] = '.';
+    append_decimal(suffix, &n, os_pid());
+    memcpy(suffix + n, ".rsp", 5);
+    OsStr rsp = cache_file(arena, settings.cache_dir, key, suffix);
+    memcpy(suffix + n, ".tmp", 5);
+    OsStr tmp = cache_file(arena, settings.cache_dir, key, suffix);
+
+    Array<Str> args = {};
+    args.init(arena, static_cast<u32>(rest.count) + 4);
+    args.push(utf8_of(arena, empty));
+    for (Str a : rest) args.push(a);
+    args.push(str_lit("-E"));
+    args.push(str_lit("-Xclang"));
+    args.push(str_lit("-dM"));
+    if (!os_write_file(rsp, bytes_of(cc_join(arena, {args.data, args.count})))) return false;
+    Str at_rsp = concat(arena, str_lit("@"), utf8_of(arena, rsp));
+    RunOptions run = {};
+    run.stdout_path = tmp;
+    run.stderr_path = os_null_device(arena);
+    RunResult r = os_run(arena, settings.real_compiler, os_args_from_list(arena, {&at_rsp, 1}), run);
+    os_delete_file(rsp);
+    if (!r.spawned || r.exit_code != 0 || !os_read_file(arena, tmp, &text)) {
+        os_delete_file(tmp);
+        return false;
+    }
+    // (As full_build.py writes it: "\n" line ends.)
+    u8* lf = push_array<u8>(arena, text.size + 1);
+    u64 m = 0;
+    for (u64 i = 0; i < text.size; ++i)
+        if (!(text.data[i] == '\r' && i + 1 < text.size && text.data[i + 1] == '\n')) lf[m++] = text.data[i];
+    lf[m] = 0;
+    text = {lf, m};
+    if (!os_write_file(tmp, text) || !os_replace_file(tmp, path)) os_delete_file(tmp);  // (another compile's is there)
+    *out = str_of(text);
+    return true;
+}
+
+// __DATE__ and __TIME__ as clang gives them: now, or SOURCE_DATE_EPOCH (UTC) when it is set.
+static void date_and_time(Arena* arena, Str* date, Str* time) {
+    OsTime t = os_local_time();
+    Str epoch_text = utf8_of(arena, os_getenv(arena, "SOURCE_DATE_EPOCH"));
+    if (epoch_text.len) {
+        u64 epoch = 0;
+        for (u64 i = 0; i < epoch_text.len && epoch_text.data[i] >= '0' && epoch_text.data[i] <= '9'; ++i) epoch = epoch * 10 + (epoch_text.data[i] - '0');
+        t = os_time_from_epoch(epoch);
+    }
+    static const char kMonths[] = "JanFebMarAprMayJunJulAugSepOctNovDec";
+    char* d = push_array<char>(arena, 12);
+    u32 month = t.month >= 1 && t.month <= 12 ? t.month - 1 : 0;
+    memcpy(d, kMonths + 3 * month, 3);
+    d[3] = ' ';
+    d[4] = t.day >= 10 ? static_cast<char>('0' + t.day / 10) : ' ';
+    d[5] = static_cast<char>('0' + t.day % 10);
+    d[6] = ' ';
+    for (u32 i = 0, y = t.year; i < 4; ++i, y /= 10) d[10 - i] = static_cast<char>('0' + y % 10);
+    d[11] = 0;
+    char* h = push_array<char>(arena, 9);
+    u32 parts[3] = {t.hour, t.minute, t.second};
+    for (u32 i = 0; i < 3; ++i) {
+        h[3 * i] = static_cast<char>('0' + parts[i] / 10 % 10);
+        h[3 * i + 1] = static_cast<char>('0' + parts[i] % 10);
+        if (i < 2) h[3 * i + 2] = ':';
+    }
+    h[8] = 0;
+    *date = {d, 11};
+    *time = {h, 8};
+}
+
+static bool has_line_starting(Str text, const char* prefix) {
+    u64 n = strlen(prefix);
+    for (u64 at = 0; at + n <= text.len;) {
+        if (memcmp(text.data + at, prefix, n) == 0) return true;
+        const void* nl = memchr(text.data + at, '\n', text.len - at);
+        if (!nl) break;
+        at = static_cast<u64>(static_cast<const char*>(nl) - text.data) + 1;
+    }
+    return false;
+}
+
+// A Makefile rule, as clang's -MD writes it and UBT reads it (CppDependencyCache): the object,
+// then every file the compile read, a space in a path written "\ ".
+static Str dependency_rule(Arena* arena, Str object, const FileTree* tree) {
+    Array<Str> paths = {};
+    paths.init(arena);
+    u64 size = 2 * object.len + 4;
+    for (u32 node = FileTree::kRoot + 1; node < tree->nodes.count; ++node) {
+        const FsNode& n = tree->nodes.data[node];
+        if (n.file == 0 || (n.flags & (kFsVirtual | kFsDirectory))) continue;
+        Str path = file_tree_path(tree, arena, node);
+        paths.push(path);
+        size += 2 * path.len + 6;
+    }
+    char* out = push_array<char>(arena, size + 1);
+    u64 used = 0;
+    auto put = [&](Str s) {
+        for (u64 i = 0; i < s.len; ++i) {
+            if (s.data[i] == ' ') out[used++] = '\\';
+            out[used++] = s.data[i];
+        }
+    };
+    put(object);
+    out[used++] = ':';
+    for (Str p : paths) {
+        memcpy(out + used, " \\\n  ", 5);
+        used += 5;
+        put(p);
+    }
+    out[used++] = '\n';
+    return {out, used};
+}
+
+i32 cc_compile(Arena* arena, const CcSettings& settings, Slice<Str> raw) {
+    u64 started = os_now_ns();
+    Slice<Str> args = {};
+    Str unreadable = {};
+    if (!cc_expand(arena, raw, &args, &unreadable)) return kCcSetupFailed;
+    CcCompile cc = cc_read(arena, args);
+    if (cc.not_ours) return kCcNotOurs;
+    Str cwd = utf8_of(arena, os_cwd(arena));
+
+    PpOptions options = {};
+    options.cwd = cwd;
+    options.main_file = push_str(arena, cc.source);
+    options.include_dirs = copies(arena, cc.include_dirs);
+    options.system_dirs = copies(arena, cc.system_dirs);
+    options.forced_includes = copies(arena, cc.forced_includes);
+    if (!predefines(arena, settings, cwd, cc.rest, &options.predefines)) return kCcNoPredefines;
+    date_and_time(arena, &options.date, &options.time);
+    u64 predefined = os_now_ns();
+
+    // The frontend, set up as tools/sema_dump sets it up for one job.
+    Arena* keyword_arena = push_struct_zero<Arena>(arena);
+    Arena* out_arena = push_struct_zero<Arena>(arena);
+    Arena* scratch = push_struct_zero<Arena>(arena);
+    PpSession* session = push_struct_zero<PpSession>(arena);
+    Pp* pp = push_struct_zero<Pp>(arena);
+    Parser* parser = push_struct_zero<Parser>(arena);
+    KeywordTable* keywords = push_struct_zero<KeywordTable>(arena);
+    Sema* sema = push_struct_zero<Sema>(arena);
+    if (!pp_session_init(session) || !pp_init(pp, session) || !arena_init(keyword_arena, {.reserve_size = megabytes(64), .name = "ucc keywords"}) ||
+        !arena_init(out_arena, {.reserve_size = gigabytes(4), .name = "ucc module"}) ||
+        !arena_init(scratch, {.reserve_size = gigabytes(4), .name = "ucc scratch"}))
+        return kCcSetupFailed;
+    keyword_table_init(keywords, session, keyword_arena);
+    if (!parser_init(parser, keywords) || !sema_init(sema)) return kCcSetupFailed;
+    if (!pp_begin(pp, options)) return kCcErrors;
+    pp_run(pp);
+    parser_begin(parser, pp);
+    bool parsed = parse_translation_unit_tokens(parser);
+    if (!parsed || pp->error_count != 0 || parser->error_count != 0) {
+        if (settings.verbose) errf("ucc: %s: %u errors in our frontend\n", cc.source.data, pp->error_count + parser->error_count);
+        return kCcErrors;
+    }
+    u64 parsed_at = os_now_ns();
+    SemaOptions sema_options = {};
+    sema_options.default_pack = cc.pack;
+    sema_options.mark_defaulted_values = 1;
+    sema_begin(sema, parser, sema_options);
+    IrOptions ir_options = {};
+    ir_options.no_debug_info = !settings.debug_info;
+    ir_options.default_libs = cc.default_libs;
+    IrStats stats = {};
+    Str module = ir_emit_module(sema, out_arena, scratch, &stats, ir_options);
+    if (has_line_starting(module, "; not generated")) {
+        if (settings.verbose) errf("ucc: %s: %u of %u functions generated\n", cc.source.data, stats.generated, stats.functions);
+        return kCcIncomplete;
+    }
+    u64 emitted = os_now_ns();
+
+    Str ll = concat(arena, cc.object, str_lit(".ucc.ll"));
+    OsStr ll_path = os_of(arena, ll);
+    if (!os_write_file(ll_path, bytes_of(module))) return kCcWriteFailed;
+    Array<Str> backend = {};
+    backend.init(arena, 16);
+    for (const char* flag : kCcBackendFlags) backend.push(str_from_cstr(flag));
+    backend.push(str_lit("-c"));
+    backend.push(str_lit("-x"));
+    backend.push(str_lit("ir"));
+    backend.push(ll);
+    backend.push(str_lit("-o"));
+    backend.push(cc.object);
+    RunOptions quiet = {};
+    if (!settings.verbose) {
+        quiet.stdout_path = os_null_device(arena);
+        quiet.stderr_path = quiet.stdout_path;
+    }
+    RunResult llvm = os_run(arena, settings.clang, os_args_from_list(arena, {backend.data, backend.count}), quiet);
+    if (!settings.keep_ir) os_delete_file(ll_path);
+    if (!llvm.spawned || llvm.exit_code != 0 || !os_file_exists(os_of(arena, cc.object))) return kCcLlvmFailed;
+    u64 done = os_now_ns();
+
+    if (cc.depfile.len && !os_write_file(os_of(arena, cc.depfile), bytes_of(dependency_rule(arena, cc.object, &session->tree)))) return kCcWriteFailed;
+    if (settings.verbose)
+        errf("ucc: %s by our frontend: predefines %.1f ms, preprocess and parse %.1f ms, sema and IR %.1f ms, LLVM %.1f ms\n", cc.source.data,
+             (predefined - started) / 1e6, (parsed_at - predefined) / 1e6, (emitted - parsed_at) / 1e6, (done - emitted) / 1e6);
+    return 0;
+}
+
+}  // namespace uc::ucc

@@ -32,6 +32,13 @@
     the shim adds /clang:-fpch-debuginfo to compiles that create a precompiled header (see
     docs/compile-server.md). Rebuild the PCHs after changing this.
 
+.PARAMETER Frontend
+    Our frontend compiles: ucc.cfg gets frontend = 1, so each compile of a .cpp file to an object
+    is made by our frontend and LLVM (the real clang.exe beside clang-cl.exe, at -O2), and falls
+    back to clang-cl where ours cannot make a complete object; PCH creation and C files stay with
+    clang-cl. Each compile adds a line to <Dest>\frontend.log saying who compiled it, and why
+    clang-cl did when it did. See docs/ubt-executor.md, "Our frontend in a stock UBT build".
+
 .PARAMETER Check
     Report the state of an existing toolchain folder and change nothing.
 
@@ -45,6 +52,7 @@ param(
     [string]$LlvmDir = "",
     [string]$Dest = "",
     [switch]$NoPchDebugInfo,
+    [switch]$Frontend,
     [switch]$Check
 )
 
@@ -81,6 +89,8 @@ function Find-Built([string]$Name) {
 
 $RealClang = Join-Path $LlvmDir 'bin\clang-cl.exe'
 $RealLinker = Join-Path $LlvmDir 'bin\lld-link.exe'
+$RealBackend = Join-Path $LlvmDir 'bin\clang.exe'
+$FrontendLog = Join-Path $Dest 'frontend.log'
 $RealLib = Join-Path $LlvmDir 'lib'
 $Shim = Join-Path $Bin 'clang-cl.exe'
 $Server = Join-Path $Bin 'ucc-server.exe'
@@ -98,11 +108,17 @@ if ($Check) {
         Write-Host "  shim reports clang-cl $(Get-FileVersion $Shim); real clang-cl is $(Get-FileVersion $RealClang)"
         Invoke-Server '--ping'
         Write-Host ("  server: {0}" -f $(if ($LASTEXITCODE -eq 0) { 'running' } else { 'not running (the shim starts it on demand)' }))
+        if (Test-Path -LiteralPath $FrontendLog) {
+            $counts = Get-Content -LiteralPath $FrontendLog | ForEach-Object { ($_ -split "`t")[0] } | Group-Object | ForEach-Object { "$($_.Name) $($_.Count)" }
+            Write-Host "  frontend.log: $($counts -join ', ')"
+        }
     }
     exit $(if ($ok) { 0 } else { 1 })
 }
 
-foreach ($needed in @($RealClang, $RealLinker, $RealLib)) {
+$needs = @($RealClang, $RealLinker, $RealLib)
+if ($Frontend) { $needs += $RealBackend }
+foreach ($needed in $needs) {
     if (-not (Test-Path -LiteralPath $needed)) { throw "$needed not found. Install LLVM, or pass -LlvmDir." }
 }
 $BuiltShim = Find-Built 'ucc-shim.exe'
@@ -157,11 +173,13 @@ $lines = @(
     "server = $Server"
 )
 if (-not $NoPchDebugInfo) { $lines += 'pch_debug_info = 1' }
+if ($Frontend) { $lines += @('frontend = 1', "clang = $RealBackend", "frontend_log = $FrontendLog") }
 [System.IO.File]::WriteAllLines($Config, $lines, (New-Object System.Text.UTF8Encoding($false)))
 
 Write-Host "Toolchain folder ready: $Dest"
 Write-Host "  clang-cl.exe   driver shim, reports clang-cl $shimVersion"
 Write-Host "  real compiler  $RealClang"
+if ($Frontend) { Write-Host "  frontend       ours, LLVM step $RealBackend, log $FrontendLog" }
 Write-Host ""
 Write-Host "Build with it (the benchmark does this for the 'ucc' toolchain):"
 Write-Host "  set LLVM_CUSTOM_PATH=$Dest"

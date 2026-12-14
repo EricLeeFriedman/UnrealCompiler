@@ -1,0 +1,156 @@
+"""Tests for frontend_check.py, and through it for the shim's frontend route (cc_compile.h).
+
+The pure tests run anywhere:
+    python -m unittest discover -s tools/ubt
+
+The end-to-end test needs the built shim and sema_dump (ctest passes them in UCC_TEST_SHIM and
+UCC_TEST_SEMA_DUMP) and a real LLVM: clang-cl and clang from UCC_TEST_LLVM_BIN, or else
+C:\\Program Files\\LLVM\\bin on Windows and clang on the PATH elsewhere. Without them it is skipped.
+"""
+from __future__ import annotations
+
+import io
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from contextlib import redirect_stdout
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import frontend_check as fc  # noqa: E402
+
+WINDOWS = os.name == "nt"
+EXE = ".exe" if WINDOWS else ""
+
+
+class PureTests(unittest.TestCase):
+    def test_redirect_outputs(self):
+        self.assertEqual(fc.redirect_outputs(["/c", "a.cpp", "/Fo..\\x\\a.cpp.obj", "/clang:-MD", "/clang:-MF..\\x\\a.cpp.d", "-Fob.obj"], "o", "d"),
+                         ["/c", "a.cpp", "/Foo", "/clang:-MD", "/clang:-MFd", "/Foo"])
+
+    def test_classify(self):
+        self.assertEqual(fc.classify(True, True, True), "identical")
+        self.assertEqual(fc.classify(True, True, False), "different")
+        self.assertEqual(fc.classify(True, False, False), "fell-back")
+        self.assertEqual(fc.classify(False, True, False), "only-drop-in")
+        self.assertEqual(fc.classify(False, False, False), "both-clang-cl")
+
+
+def find_llvm():
+    """(clang-cl, clang) of a real LLVM, or None."""
+    given = os.environ.get("UCC_TEST_LLVM_BIN")
+    if given:
+        return str(Path(given) / f"clang-cl{EXE}"), str(Path(given) / f"clang{EXE}")
+    if WINDOWS:
+        bin_dir = Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "LLVM" / "bin"
+        if (bin_dir / "clang-cl.exe").exists() and (bin_dir / "clang.exe").exists():
+            return str(bin_dir / "clang-cl.exe"), str(bin_dir / "clang.exe")
+        return None
+    clang = shutil.which("clang")
+    return (clang, clang) if clang else None
+
+
+LLVM = find_llvm()
+
+HEADER = """#pragma once
+struct Shape {
+    int sides;
+    int corners() const { return sides * SCALE; }
+};
+"""
+SOURCES = {
+    # Ours: a function, an inline member it calls, a string with the date.
+    "a.cpp": '#include "shape.h"\nint corners_of(Shape s) { return s.corners() + 1; }\nconst char* built() { return __DATE__ " " __TIME__; }\n',
+    # A file with an error: clang-cl compiles it after our route gives up, and fails.
+    "bad.cpp": "int broken( { return 0; }\n",
+    # A C file: always clang-cl's.
+    "c.c": "int c_function(int x) { return x + 2; }\n",
+}
+
+
+@unittest.skipUnless(os.environ.get("UCC_TEST_SHIM") and os.environ.get("UCC_TEST_SEMA_DUMP") and LLVM,
+                     "needs the built shim and sema_dump (run via ctest) and a real clang-cl and clang")
+class EndToEndTests(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp(prefix="ucc-fc-")).resolve()
+        clang_cl, clang = LLVM
+        if not WINDOWS:
+            # clang takes its cl mode from the name it is run by.
+            llvm = self.root / "llvm"
+            llvm.mkdir()
+            os.symlink(clang_cl, llvm / "clang-cl")
+            os.symlink(clang, llvm / "clang")
+            clang_cl, clang = str(llvm / "clang-cl"), str(llvm / "clang")
+        bin_dir = self.root / "toolchain" / "bin"
+        bin_dir.mkdir(parents=True)
+        shutil.copy2(os.environ["UCC_TEST_SHIM"], bin_dir / f"clang-cl{EXE}")
+        self.log = self.root / "toolchain" / "frontend.log"
+        (bin_dir / "ucc.cfg").write_text(f"real_compiler = {clang_cl}\nclang = {clang}\nfrontend = 1\nfrontend_log = {self.log}\n", encoding="utf-8")
+        src = self.root / "src"
+        (src / "inc").mkdir(parents=True)
+        (src / "inc" / "shape.h").write_text(HEADER, encoding="utf-8")
+        actions = []
+        for index, (name, text) in enumerate(SOURCES.items()):
+            (src / name).write_text(text, encoding="utf-8")
+            obj = self.root / "out" / f"{name}.obj"
+            rsp = src / f"{name}.rsp"
+            # As UBT writes them: the source and its settings in a response file, quoted.
+            rsp.write_text(f'"{name}"\n/I "inc"\n/DSCALE=2\n/Zp8\n/MD\n/c\n/Fo"{obj}"\n/clang:-MD\n/clang:-MF"{obj}.d"\n', encoding="utf-8")
+            actions.append({"Id": index + 1, "Type": "Compile", "CommandPath": r"C:\LLVM\bin\clang-cl.exe", "CommandArguments": f'@"{rsp}"',
+                            "WorkingDirectory": str(src), "ProducedItems": [str(obj)]})
+        self.actions = self.root / "actions.json"
+        self.actions.write_text(json.dumps({"Actions": actions}), encoding="utf-8")
+
+    def tearDown(self):
+        shutil.rmtree(self.root, ignore_errors=True)
+
+    def test_drop_in_makes_full_builds_objects(self):
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            code = fc.main(["--actions", str(self.actions), "--toolchain", str(self.root / "toolchain"), "--sema-dump", os.environ["UCC_TEST_SEMA_DUMP"],
+                            "--work", str(self.root / "work"), "--sample", "0", "--include-others"])
+        results = json.loads((self.root / "work" / "results.json").read_text())
+        rows = {r["name"].split("_", 1)[1]: r for r in results["rows"]}
+        self.assertEqual(code, 0, buf.getvalue() + json.dumps(results, indent=1))
+        self.assertEqual(rows["a.cpp.obj"]["result"], "identical")
+        self.assertTrue(rows["a.cpp.obj"]["depfile_ok"])
+        self.assertEqual(rows["bad.cpp.obj"]["result"], "both-clang-cl")
+        self.assertNotEqual(rows["bad.cpp.obj"]["drop_in_exit_code"], 0)  # clang-cl's error, as without the route
+        self.assertEqual(rows["c.c.obj"]["result"], "both-clang-cl")
+        self.assertEqual(rows["c.c.obj"]["drop_in_exit_code"], 0)
+        # One line per compile: who compiled it, and why clang-cl did.
+        log = [line.split("\t") for line in self.log.read_text(encoding="utf-8").splitlines()]
+        self.assertEqual([(line[0], line[2]) for line in log], [("ours", "a.cpp"), ("clang-cl", "bad.cpp"), ("clang-cl", "c.c")])
+        self.assertEqual(log[2][3], "is not a .cpp file")
+
+    def test_drop_in_alone(self):
+        """UBT's own way: the shim on the response file, the object where /Fo says, the predefined
+        macros made once and reused, and UCC_FRONTEND=0 turning the route off."""
+        src = self.root / "src"
+        shim = str(self.root / "toolchain" / "bin" / f"clang-cl{EXE}")
+        obj = self.root / "out" / "a.cpp.obj"
+        obj.parent.mkdir(exist_ok=True)
+        env = dict(os.environ, UCC_DISABLE="1", UCC_VERBOSE="1")
+        for _ in range(2):
+            r = subprocess.run([shim, "@a.cpp.rsp"], cwd=src, capture_output=True, text=True, env=env)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn("compiled by our frontend", r.stderr)
+            self.assertTrue(obj.exists())
+            self.assertFalse(Path(f"{obj}.ucc.ll").exists())
+        cache = self.root / "toolchain" / "bin" / "ucc-cache"
+        self.assertEqual(len(list(cache.glob("predefines_*.h"))), 1)
+        self.assertEqual(list(cache.glob("*.tmp")) + list(cache.glob("*.rsp")), [])
+        dep = Path(f"{obj}.d").read_text(encoding="utf-8")
+        self.assertTrue(dep.startswith(f"{obj}:".replace(" ", "\\ ")), dep)
+        self.assertIn("shape.h", dep)
+        r = subprocess.run([shim, "@a.cpp.rsp"], cwd=src, capture_output=True, text=True, env=dict(env, UCC_FRONTEND="0"))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertNotIn("our frontend", r.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()

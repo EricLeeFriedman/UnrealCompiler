@@ -21922,6 +21922,19 @@ static void emit_table(Module* m, QualType type) {
                 continue;
             }
             if (slot.kind == kSlotDestructor) {
+                // (A pure one, "virtual ~FBufferReaderBase() = 0;" of its own class: _purecall,
+                // as clang has it, though it has a body.)
+                bool pure = false;
+                for (u32 c = p->decls.data[slot.decl].first_child; c != 0; c = p->decls.data[c].next) {
+                    if (p->decls.data[c].kind != DeclKind::Function || p->decls.data[c].name != kNameDestructor) continue;
+                    const DeclSyntax* sx = syntax_or_null(s, c);
+                    pure = pure || (sx != nullptr && (sx->extra & kSyntaxPure) != 0);
+                }
+                if (pure) {
+                    m->uses_purecall = true;
+                    entries.push(str_lit("_purecall"));
+                    continue;
+                }
                 // The destructor "delete" calls, of the class the slot is for: defined below.
                 Why slot_why = Why::None;
                 const RecordLayout* sl = layout_of(s, slot.decl, slot.inst, &slot_why);

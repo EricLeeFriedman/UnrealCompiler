@@ -1,0 +1,14 @@
+// A class's own pure virtual destructor, "virtual ~FBufferReaderBase() = 0;" (with a body, as it
+// must have): its table's destructor slot is _purecall, as clang has it, and the class is
+// abstract. A class derived from it, with a destructor of its own or the implicit one, is not.
+struct B { virtual ~B() = 0; virtual int f() { return 1; } };
+B::~B() {}
+struct D : B { ~D() override {} int f() override { return 2; } };
+struct C : B {};
+int run() {
+  D d;
+  C c;
+  B* b = &d;
+  B* bc = &c;
+  return b->f() * 1000 + bc->f() * 100 + __is_abstract(B) * 10 + __is_abstract(C) + __is_abstract(D);
+}

@@ -3056,7 +3056,8 @@ bool init_fields(Eval* e, QualType record, u32 body, u32 depth) {
             // by its constructor: "_Storage{_Value}" of an _Atomic_padded<bool>, "Element(Value)"
             // of a std::atomic<T>.)
             bool whole = !listed && init != 0;
-            if (value_node != init) {
+            // ("std::atomic<bool> b = false;": copy-initialized by its converting constructor.)
+            if (value_node != init || whole) {
                 QualType one = expression_type(&in_class, value_node, depth + 1);
                 whole = one != 0 && !is_unresolved(s, one) && (canonical(s, one) & ~kQualMask) == (canonical(s, type) & ~kQualMask);
             }
@@ -3431,8 +3432,26 @@ bool fill_members(Eval* e, QualType record, u32 object, u32 at, u32* item, u32 d
         } else if (p->decls.data[field].init != 0) {
             // A default member initializer, of a member that holds one value.
             TypeKind kind = canonical_type(s, ft).kind;
-            if (kind != TypeKind::Builtin && kind != TypeKind::Enum && kind != TypeKind::Pointer) return fail(e, Why::Call);
             u32 init = p->decls.data[field].init;
+            if (kind == TypeKind::Record) {
+                // (Or of an object, "std::atomic<bool> b = false;" in "D d{};": made as the
+                // member's declaration makes it, and its slots copied.)
+                Eval in_class = *e;
+                in_class.env = Env{layout->inst, field};
+                in_class.frame = nullptr;
+                Value v = {};
+                if (!local_object(&in_class, ft, init, &v, depth + 1)) return fail(e, in_class.why == Why::None ? Why::Call : in_class.why);
+                u64 have = 0;
+                u64 have_from = 0;
+                const Value* from = is_record_value(s, v) && (canonical(s, v.type) & ~kQualMask) == (canonical(s, ft) & ~kQualMask) ? block_slots(e, v.object, &have_from) : nullptr;
+                Value* cells = block_slots(e, object, &have);
+                if (from == nullptr || cells == nullptr || v.bits + slots > have_from || at + offset + slots > have) return fail(e, Why::Call);
+                for (u32 k = 0; k < slots; ++k) cells[at + offset + k] = from[v.bits + k];
+                if (is_union) break;
+                offset += slots;
+                continue;
+            }
+            if (kind != TypeKind::Builtin && kind != TypeKind::Enum && kind != TypeKind::Pointer) return fail(e, Why::Call);
             const Node in = p->nodes.data[init];
             if (in.kind == NodeKind::InitList || in.kind == NodeKind::ParenInit) {
                 if (in.first != in.last) return fail(e, Why::Call);

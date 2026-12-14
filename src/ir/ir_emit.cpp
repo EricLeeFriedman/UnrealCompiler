@@ -4626,7 +4626,9 @@ Str static_local(Emit* e, u32 decl, Str* guard = nullptr, u32* bit = nullptr) {
     // "static const FNoneDecoder Decoder;".)
     const RecordLayout* polymorphic = d.init == 0 && c.kind == TypeKind::Record ? plain_layout(s, type) : nullptr;
     bool tables_only = polymorphic != nullptr && (polymorphic->flags & kLayoutPolymorphic) != 0;
-    if (!ok && !reference && (d.init != 0 || tables_only) && (c.kind == TypeKind::Array || c.kind == TypeKind::Record || sc.kind == kPointer) && !(c.flags & kTypeIncomplete) &&
+    // (Or with none, of a class whose implicit constructor gives its members values,
+    // "static FStaticBasicLogDynamicData LOG_Dynamic;" with "std::atomic<bool> b = false;".)
+    if (!ok && !reference && (d.init != 0 || tables_only || c.kind == TypeKind::Record) && (c.kind == TypeKind::Array || c.kind == TypeKind::Record || sc.kind == kPointer) && !(c.flags & kTypeIncomplete) &&
         sema_size_align(s, type, &size, &align, &why) && !needs_destruction(s, type, 0)) {
         QualType element = c.kind == TypeKind::Array ? canonical(s, c.a) : canonical(s, type);
         is_constant = (((qt_quals(canonical(s, type)) | qt_quals(element)) & kQualConst) != 0 || has_specifier(s, decl, Kw::constexpr_)) && !has_mutable_member(s, type, 0);

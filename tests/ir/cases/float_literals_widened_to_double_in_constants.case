@@ -1,0 +1,16 @@
+// "double LongPressSeconds = 0.800f;" (Slate's FGestureDetector): a float literal is a float,
+// so the double holds 0.800000011920929, not 0.8. Globals, statics and sums of floats.
+double D = 0.800f;
+float F = 0.8f;
+double G = 0.1f + 0.2f;
+static double H = 0.3f;
+struct S { static double M; };
+double S::M = 0.6f;
+const double K = 0.9f;
+double read_k(const double* p) { return *p; }
+int run() {
+    static double L = 0.7f;
+    volatile float a = 0.8f, b = 0.1f, c = 0.2f, d = 0.3f, e = 0.7f, f = 0.6f, g = 0.9f;
+    return (D == (double)a) + (F == a) * 2 + (G == (double)(b + c)) * 4 + (H == (double)d) * 8 + (L == (double)e) * 16
+         + (S::M == (double)f) * 32 + (read_k(&K) == (double)g) * 64;
+}

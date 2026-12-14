@@ -14,6 +14,7 @@ Works on Windows and Linux. Run through ctest, or directly:
 import argparse
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile

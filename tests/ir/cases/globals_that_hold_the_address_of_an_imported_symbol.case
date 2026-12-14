@@ -1,0 +1,13 @@
+// A variable holding the address of what another DLL defines, as UHT's tables hold
+// "Z_Construct_UClass_UObject" and UE's module boilerplate binds "GDebuggingState" to Core's
+// "GCoreDebuggingState": clang-cl sets it when the program starts, reading the address from the
+// import table, where no constant can name it.
+namespace N { struct S { int x; }; }
+extern __declspec(dllimport) N::S* GCore;
+__declspec(dllimport) int Imported();
+static int Local() { return 2; }
+N::S*& GRef = GCore;
+N::S** GAddress = &GCore;
+int (*const Table[2])() = {Local, Imported};
+int (*const Own[1])() = {Local};
+int run() { return Table[0]() + Table[1]() * 10 + Own[0]() + GRef->x * 100 + (GAddress == &GCore) + (&GRef == &GCore) * 1000; }

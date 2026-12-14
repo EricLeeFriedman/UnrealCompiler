@@ -19098,6 +19098,10 @@ Str address_constant(Module* m, u32 node, QualType pointer) {
                 if (p->decls.data[x].kind == DeclKind::FunctionTemplate || (other != 0 && fn_type != 0 && canonical(s, other) != canonical(s, fn_type))) one = false;
             }
             if (!one || fn_type == 0 || is_unresolved(s, fn_type)) return Str{};
+            // (Not another DLL's: its address is read from the import table when the program
+            // starts, as clang-cl reads it. The name alone would be the import thunk's address,
+            // and for a variable no address the linker can give.)
+            if (is_imported(s, fn)) return Str{};
             u64 at = arena_pos(m->scratch);
             if (!sema_mangle(s, fn, 0, m->scratch)) return Str{};
             Str name = Str{reinterpret_cast<const char*>(m->scratch->base) + at, arena_pos(m->scratch) - at};
@@ -19123,6 +19127,7 @@ Str address_constant(Module* m, u32 node, QualType pointer) {
     bool static_member = home == ScopeKind::Class && has_specifier(s, member_declaration(s, target, 0), Kw::static_);
     if (home != ScopeKind::Namespace && !static_member) return Str{};
     if ((td.flags & kDeclTemplated) || (home == ScopeKind::Class && decl_is_dependent(s, td.parent))) return Str{};
+    if (is_imported(s, target)) return Str{};  // (another DLL's, as above)
     // (A cast between classes keeps the address only where one is not a base of the other at
     // another place.)
     QualType of = decl_type(s, target, 0);
@@ -19655,7 +19660,8 @@ static bool image_scalar(Emit* e, ConstImage* image, QualType type, u32 node, u6
             // (Of overloaded functions, the one of the pointer's type.)
             if (named != 0 && p->nodes.data[named].kind == NodeKind::Name && pc.kind == TypeKind::Pointer && canonical_type(s, pc.a).kind == TypeKind::Function &&
                 body_function_for(&e->typer, named, type, &fn, &fn_inst) && fn != 0 && p->decls.data[fn].kind == DeclKind::Function &&
-                !is_unresolved(s, decl_type(s, fn, fn_inst)) && (p->scopes.data[p->decls.data[fn].scope].kind != ScopeKind::Class || is_static_member(s, fn))) {
+                !is_unresolved(s, decl_type(s, fn, fn_inst)) && (p->scopes.data[p->decls.data[fn].scope].kind != ScopeKind::Class || is_static_member(s, fn)) &&
+                !is_imported(s, fn)) {
                 Val v = function_address(e, fn, fn_inst, decl_type(s, fn, fn_inst));
                 if (e->why != nullptr || v.text.len == 0) return false;
                 image->address_at.push(offset);
@@ -20276,7 +20282,16 @@ static void emit_global_made_here(Module* m, u32 var, QualType type, u32 inst, b
             bound = temporary;
             held = referred;  // (what is ended when the program ends, if anything)
         }
-        if (e->why == nullptr && temporary.len == 0 && bound.len > 1 && bound.data[0] == '@' && arena_pos(m->out) == e->slots_at && e->slot_count == 0 && e->temp_count == 0) {
+        // (Bound to another DLL's variable, "T*& GDebuggingState = GCoreDebuggingState;", it is
+        // bound when the program starts, as clang-cl binds it: its address is read from the
+        // import table then, which no constant can name.)
+        bool imported = false;
+        if (bound.len > 3 && bound.data[0] == '@' && bound.data[1] == '"' && bound.data[bound.len - 1] == '"') {
+            Str target = {bound.data + 2, bound.len - 3};
+            const u32* used = m->used_index.find(hash_str(target));
+            if (used != nullptr && *used != 0 && str_eq(m->used.data[*used - 1].name, target)) imported = is_imported(s, m->used.data[*used - 1].decl);
+        }
+        if (e->why == nullptr && temporary.len == 0 && !imported && bound.len > 1 && bound.data[0] == '@' && arena_pos(m->out) == e->slots_at && e->slot_count == 0 && e->temp_count == 0) {
             // Bound to a variable or a string whose address is a constant, nothing computed
             // ("const FString& Name = Private::Name;", "const TCHAR (&Marker)[5] = TEXT("...");"):
             // that address, constant, as clang has it. (Made when the program starts, another

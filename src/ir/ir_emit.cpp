@@ -20726,8 +20726,12 @@ static bool image_scalar(Emit* e, ConstImage* image, QualType type, u32 node, u6
             return true;
         }
         if (typed.type == 0 || canonical_type(s, typed.type).kind == TypeKind::Closure) return false;
-        // (Nor is one converted by a "+" before it, "+[](const void* p) { ... }".)
-        if (holds_lambda(p, node, 0)) return false;
+        // (Nor is one converted by a "+" before it, "+[](const void* p) { ... }". A lambda
+        // called where it is written is no conversion: CHARTEXT's "[]() -> decltype(auto) {
+        // return x; }()" is what it returns.)
+        u32 callee = written != 0 && p->nodes.data[written].kind == NodeKind::Call ? p->nodes.data[written].first : 0;
+        while (callee != 0 && p->nodes.data[callee].kind == NodeKind::Paren) callee = p->nodes.data[callee].first;
+        if ((callee == 0 || p->nodes.data[callee].kind != NodeKind::Lambda) && holds_lambda(p, node, 0)) return false;
     }
     if (sc.kind == kPointer) {
         // A pointer made from a number, INVALID_HANDLE_VALUE ("(HANDLE)(LONG_PTR)-1"): that

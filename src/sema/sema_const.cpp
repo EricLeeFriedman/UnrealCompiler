@@ -1677,7 +1677,9 @@ static bool opaque_array_name(Eval* e, u32 node, Value* out, QualType* whole) {
     if (at == 0 || !opaque_variable_block(s, at)) return false;
     *out = make_value(0, 64, true);
     out->object = at;
-    out->type = type_pointer(s, c.a);
+    // (Of the array's type, as one a call returns a reference to is: a template's parameter
+    // "T&&" deduces it, "Forward<R>(Other)" of TArrayView's constructor.)
+    out->type = canonical(s, type) & ~kQualMask;
     *whole = type;
     return true;
 }
@@ -7892,7 +7894,9 @@ bool sink_variable(Sema* s, PointerSink* sink, const Value& v, QualType to, u64 
         // Given to a pointer to a base of the class it points at, that base's.)
         u64 bytes = v.bits;
         Why why = Why::None;
-        if (v.type == 0 || is_unresolved(s, v.type) || canonical_type(s, v.type).kind != TypeKind::Pointer || canonical_type(s, to).kind != TypeKind::Pointer) return false;
+        // (An array named whole, opaque_array_name: its first element.)
+        bool whole = v.type != 0 && !is_unresolved(s, v.type) && canonical_type(s, v.type).kind == TypeKind::Array;
+        if (v.type == 0 || is_unresolved(s, v.type) || (canonical_type(s, v.type).kind != TypeKind::Pointer && !whole) || canonical_type(s, to).kind != TypeKind::Pointer) return false;
         QualType from_class = canonical(s, canonical_type(s, v.type).a) & ~kQualMask;
         QualType to_class = canonical(s, canonical_type(s, to).a) & ~kQualMask;
         if (from_class != to_class && canonical_type(s, from_class).kind == TypeKind::Record && canonical_type(s, to_class).kind == TypeKind::Record) {
@@ -8117,8 +8121,9 @@ bool constant_variable_image(Sema* s, u32 decl, u32 inst, QualType type, u8* out
     // (Room for a slot for each of its bytes, and for what making it takes besides: a TArray
     // with TInlineAllocator<64> of FGuid holds 1024 bytes in place. A class whose bases each
     // make it in turn, TMap over TSortableMapBase over TMapBase, has a copy of its members for
-    // each: a TMap with TInlineSetAllocator<32> takes some three times its slots.)
-    own.cap = static_cast<u32>(1024 + (size < (1u << 18) ? 8 * size : (2u << 20)));
+    // each: a TMap with TInlineSetAllocator<32> takes some three times its slots, and one with
+    // TInlineSetAllocator<64> and a key of FGuid, FStaticCustomVersionRegistry's, still more.)
+    own.cap = static_cast<u32>(1024 + (size < (1u << 16) ? 32 * size : (2u << 20)));
     own.data = push_array<Value>(&s->scratch, own.cap);
     Eval e = {s, Env{inst, decl}, Why::None, nullptr, 0, &own};
     Value v = {};

@@ -1,0 +1,13 @@
+// A static local pointer given by a lambda called where it is written, whose result is a string literal (Unreal's CHARTEXT, "static const CharType* ValidEscapeChars = CHARTEXT(CharType, "{`");"): a constant pointing at the literal, as clang has it, not one made the first time through.
+template <typename C> const C* escapes() {
+  static const C* Chars = ([]() -> decltype(auto) {
+    if constexpr (sizeof(C) == 1) return "{`"; else return L"{`";
+  }());
+  return Chars;
+}
+int run() {
+  int r = 0;
+  if (escapes<char>()[1] == '`') r |= 1;
+  if (escapes<wchar_t>()[0] == L'{') r |= 2;
+  return r;
+}

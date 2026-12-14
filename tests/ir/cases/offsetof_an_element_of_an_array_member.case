@@ -1,0 +1,10 @@
+// "offsetof(T, Member[2])", "offsetof(T, A[I][1].B)": the element's place, a constant.
+typedef unsigned long long size_t;
+struct S { int a; short b; long long c; int d[3]; };
+struct T { S arr[4][2]; int z; };
+constexpr int I = 3;
+size_t first = __builtin_offsetof(S, d[2]);
+size_t deep = __builtin_offsetof(T, arr[2][1].d[1]);
+size_t by_constant = __builtin_offsetof(T, arr[I][0]);
+static_assert(__builtin_offsetof(T, arr[1][1].c) == 104, "");
+int run() { return (int)(first + deep * 1000 + by_constant * 1000000); }

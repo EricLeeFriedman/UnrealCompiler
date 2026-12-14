@@ -20,6 +20,10 @@ each parameter, and which parameter is the pointer a result is returned through.
 The module is then written beside the case, and the unit test (sema.unit), which needs no
 clang, requires the same module.
 
+A case that uses what another DLL defines ("__declspec(dllimport)") has it defined in
+<name>.exports, C++ that clang compiles and links with both programs (there is no DLL: the linker
+finds the imported names there).
+
 A function that is not generated is a failure, except in a case whose name starts with
 "not_generated": those record what is left out and why.
 
@@ -126,7 +130,9 @@ def read_cases(folder, only):
             continue
         name = file[:-5]
         recorded = os.path.join(folder, name + ".ll")
+        other = os.path.join(folder, name + ".exports")
         cases.append({"name": name, "text": open(os.path.join(folder, file), encoding="utf-8").read(),
+                      "dll": open(other, encoding="utf-8").read() if os.path.exists(other) else None,
                       "recorded": open(recorded, encoding="utf-8").read() if os.path.exists(recorded) else None})
     return cases
 
@@ -242,13 +248,14 @@ def retarget(clang, folder, source, name):
 
 def build_and_run(clang, folder, source, exe, optimize):
     level = "-O2" if optimize else "-O0"
+    dll = os.path.exists(os.path.join(folder, "dll.cpp"))
     if os.name == "nt":
-        command = [clang, "--target=x86_64-pc-windows-msvc", "-msse4.2", "-std=c++20", "-w", level, source, "driver.cpp", "-o", exe]
+        command = [clang, "--target=x86_64-pc-windows-msvc", "-msse4.2", "-std=c++20", "-w", level, source, "driver.cpp", "-o", exe] + (["dll.cpp"] if dll else [])
     else:
-        error = retarget(clang, folder, source, exe + ".ll")
+        error = retarget(clang, folder, source, exe + ".ll") or (retarget(clang, folder, "dll.cpp", "dll.ll") if dll else "")
         if error:
             return None, error
-        command = [clang, "-msse4.2", "-w", "-no-pie", level, exe + ".ll", "host_driver.cpp", "host_runtime.cpp", "-o", exe]
+        command = [clang, "-msse4.2", "-w", "-no-pie", level, exe + ".ll", "host_driver.cpp", "host_runtime.cpp", "-o", exe] + (["dll.ll"] if dll else [])
     built = subprocess.run(command, cwd=folder, capture_output=True, encoding="utf-8", errors="replace")
     if built.returncode != 0:
         return None, built.stderr
@@ -288,6 +295,9 @@ def main():
                                ("host_driver.cpp", HOST_DRIVER), ("host_runtime.cpp", HOST_RUNTIME)):
                 with open(os.path.join(folder, name), "w", encoding="utf-8", newline="\n") as f:
                     f.write(text)
+            if case["dll"] is not None:
+                with open(os.path.join(folder, "dll.cpp"), "w", encoding="utf-8", newline="\n") as f:
+                    f.write(case["dll"])
             job, jobs, ours_path = (os.path.join(folder, name) for name in ("job.txt", "jobs.txt", "ours"))
             with open(job, "w", encoding="utf-8", newline="\n") as f:
                 f.write(f"cwd {folder}\nmain main.cpp\npredefines {os.path.join(folder, 'predefines.h')}\ndate Jan  1 2026\ntime 00:00:00\npack 8\n")

@@ -1,0 +1,5 @@
+// What the case imports, as the DLL that exports it would define it.
+namespace N { struct S { int x; }; }
+static N::S Object = {7};
+__declspec(dllexport) N::S* GCore = &Object;
+__declspec(dllexport) int Imported() { return 5; }

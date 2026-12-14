@@ -20734,7 +20734,10 @@ static bool image_scalar(Emit* e, ConstImage* image, QualType type, u32 node, u6
         u32 cast = node;
         while (cast != 0 && p->nodes.data[cast].kind == NodeKind::Paren) cast = p->nodes.data[cast].first;
         const Node cn = p->nodes.data[cast];
-        bool by_cast = cast != 0 && cn.last != 0 && (cn.kind == NodeKind::CStyleCast || (cn.kind == NodeKind::NamedCast && kw_at(s, cn.tok) == Kw::reinterpret_cast_));
+        // (Or by a functional cast of one operand, "segment_ptr_type(2)" of TBB's
+        // concurrent_hash_map is_allocating.)
+        bool by_construct = cn.kind == NodeKind::Construct && cn.first != 0 && cn.last != 0 && cn.last != cn.first && p->nodes.data[cn.first].next == cn.last;
+        bool by_cast = cast != 0 && cn.last != 0 && (cn.kind == NodeKind::CStyleCast || by_construct || (cn.kind == NodeKind::NamedCast && kw_at(s, cn.tok) == Kw::reinterpret_cast_));
         Expr from = by_cast ? body_expr(&e->typer, cn.last) : Expr{};
         const Type fc = from.type != 0 && !is_unresolved(s, from.type) ? canonical_type(s, from.type) : Type{};
         if ((fc.kind == TypeKind::Builtin && builtin_is_integer(fc.builtin)) || fc.kind == TypeKind::Enum) {

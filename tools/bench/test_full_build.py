@@ -6,12 +6,15 @@ from __future__ import annotations
 
 import json
 import os
+import struct
+import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import coff  # noqa: E402
 import full_build  # noqa: E402
 import incremental  # noqa: E402
 import share_inline  # noqa: E402
@@ -187,6 +190,123 @@ class PlanTests(unittest.TestCase):
 
 # A fake LLVM step: the object is a COFF header with a time stamp that changes every run, then the
 # module's text. A fake linker: the output is its inputs' bytes after their headers.
+def coff_object(definitions, exports=()):
+    """An x64 COFF object that defines `definitions` ((name, in a COMDAT), one section each)
+    and exports `exports` from its .drectve, with a long name in the string table."""
+    directives = "".join(f" /EXPORT:{n}" for n in exports).encode()
+    sections = [(b".text$mn", 0x60501020 if comdat else 0x60500020, b"\xc3") for _, comdat in definitions] + [(b".drectve", 0x00100A00, directives)]
+    header_size = 20 + 40 * len(sections)
+    body = b""
+    headers = b""
+    for name, flags, data in sections:
+        headers += struct.pack("<8sIIIIIIHHI", name, 0, 0, len(data), header_size + len(body), 0, 0, 0, 0, flags)
+        body += data
+    strings = b""
+    symbols = b""
+    for i, (name, _) in enumerate(definitions):
+        raw = name.encode()
+        if len(raw) > 8:
+            field = struct.pack("<II", 0, 4 + len(strings))
+            strings += raw + b"\x00"
+        else:
+            field = raw.ljust(8, b"\x00")
+        symbols += field + struct.pack("<IhHBB", 0, i + 1, 0x20, coff.SYM_CLASS_EXTERNAL, 0)
+    symtab = header_size + len(body)
+    head = struct.pack("<HHIIIHH", coff.MACHINE_AMD64, len(sections), 0, symtab, len(definitions), 0, 0)
+    return head + headers + body + symbols + struct.pack("<I", 4 + len(strings)) + strings
+
+
+class StubPchTests(unittest.TestCase):
+    def plan(self, tmp, earlier, extra=()):
+        obj = str(Path(tmp) / "X" / "PCH.Mod.h.obj")
+        pch = str(Path(tmp) / "X" / "PCH.Mod.h.pch")
+        (Path(tmp) / "X").mkdir(exist_ok=True)
+        if earlier is not None:
+            Path(obj).write_bytes(earlier)
+        Path(pch).write_bytes(b"old")
+        a_obj = str(Path(tmp) / "X" / "A.cpp.obj")
+        create = action(1, "Compile", CLANG_CL, "/c /YcPCH.Mod.h PCH.Mod.cpp", [obj, pch])
+        compile_a = action(2, "Compile", CLANG_CL, "/c /FIPCH.Mod.h A.cpp", [a_obj], [1])
+        compile_a["PrerequisiteItems"] = ["A.cpp", pch]
+        link = action(4, "Link", "lld-link.exe", "@X/Mod.dll.rsp", [str(Path(tmp) / "X" / "Mod.dll")], [1, 2])
+        link["ResponseFileContents"] = [f'"{obj}"', f'"{a_obj}"']
+        actions = [create, compile_a, *extra, link]
+
+        def fake_job(clang, a, job_file, jobs_dir, predefines):
+            Path(job_file).write_text("main A.cpp\n")
+            return True
+
+        return full_build.plan_actions(actions, Path(tmp) / "work", "sema_dump.exe", "clang.exe", write_job=fake_job, stub_pch=True), obj, pch
+
+    def test_stub_replaces_create_and_checks_exports(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            earlier = coff_object([("?Exported@@YAXXZ", True), ("?Inline@@YAXXZ", True)], ["?Exported@@YAXXZ"])
+            planned, obj, pch = self.plan(tmp, earlier)
+            out = {a["Id"]: a for a in planned["actions"]}
+            self.assertEqual(len(planned["stubs"]), 1)
+            self.assertEqual(planned["kept_compiles"], 0)
+            stub = out[1]
+            self.assertEqual(stub["Type"], "PchStub")
+            self.assertEqual(stub["ProducedItems"], [obj])
+            front_id = planned["ours"][0]["frontend"]
+            self.assertEqual(stub["PrerequisiteActions"], [front_id])  # (it reads our module's exports)
+            self.assertEqual(out[front_id]["PrerequisiteActions"], [])
+            self.assertNotIn(pch, out[front_id]["PrerequisiteItems"])
+            self.assertEqual(planned["ours"][0]["original"]["PrerequisiteActions"], [1])  # (back to clang-cl: after the stub)
+            self.assertEqual(out[4]["PrerequisiteActions"], [1, 2])
+            spec = json.loads(Path(planned["stubs"][0]["spec"]).read_text())
+            self.assertEqual(spec["exports"], ["?Exported@@YAXXZ"])
+
+            # The stub action: our module defines the export, so the empty object is written
+            # and the old .pch is gone.
+            ll = Path(spec["links"][0]["lls"][0])
+            ll.parent.mkdir(parents=True, exist_ok=True)
+            ll.write_text('define weak_odr dso_local dllexport void @"?Exported@@YAXXZ"() comdat {\n')
+            stub_py = str(Path(full_build.__file__).parent / "pch_stub.py")
+            r = subprocess.run([sys.executable, stub_py, planned["stubs"][0]["spec"]], capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertTrue(coff.is_empty(Path(obj).read_bytes()))
+            self.assertFalse(Path(pch).exists())
+
+            # Planned again over the stub, it checks what it recorded of the real object.
+            planned, _, _ = self.plan(tmp, None)
+            self.assertEqual(len(planned["stubs"]), 1)
+            self.assertEqual(json.loads(Path(planned["stubs"][0]["spec"]).read_text())["exports"], ["?Exported@@YAXXZ"])
+
+            # Our module no longer defines it: the stub fails, naming it, and writes no object.
+            ll.write_text('declare dllimport void @"?Exported@@YAXXZ"()\n')
+            r = subprocess.run([sys.executable, stub_py, planned["stubs"][0]["spec"]], capture_output=True, text=True)
+            self.assertEqual(r.returncode, 1)
+            self.assertIn("?Exported@@YAXXZ", r.stderr)
+            self.assertFalse(Path(obj).exists())
+
+    def test_strong_definition_refuses(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaises(full_build.PlanError) as e:
+                self.plan(tmp, coff_object([("__@@_PchSym_@00@PCHModSymbolName", False), ("?Inline@@YAXXZ", True)]))
+            self.assertIn("__@@_PchSym_", str(e.exception))
+
+    def test_kept_without_earlier_object_or_with_a_clang_cl_user(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            planned, _, _ = self.plan(tmp, None)
+            self.assertEqual(planned["stubs"], [])
+            self.assertEqual(planned["kept_compiles"], 1)
+        with tempfile.TemporaryDirectory() as tmp:
+            # (A compile we don't take, a .c file reading the PCH: the create stays.)
+            c_file = action(3, "Compile", CLANG_CL, "/c /FIPCH.Mod.h b.c", ["X/b.c.obj"], [1])
+            planned, _, _ = self.plan(tmp, coff_object([("?Inline@@YAXXZ", True)]), [c_file])
+            self.assertEqual(planned["stubs"], [])
+            self.assertEqual({a["Id"]: a for a in planned["actions"]}[1]["Type"], "Compile")
+
+    def test_coff_reader(self):
+        data = coff_object([("short", False), ("?AVeryLongName@@YAXXZ", True)], ["?AVeryLongName@@YAXXZ", "short"])
+        parsed = coff.read(data)
+        self.assertEqual(coff.definitions(parsed), {"short": False, "?AVeryLongName@@YAXXZ": True})
+        self.assertEqual(coff.exports(data, parsed), ["?AVeryLongName@@YAXXZ", "short"])
+        self.assertTrue(coff.is_empty(coff.EMPTY))
+        self.assertEqual(coff.read(coff.EMPTY), {"sections": [], "symbols": []})
+
+
 FAKE_CLANG = """import sys, time
 src, out = sys.argv[sys.argv.index('-x') + 2], sys.argv[sys.argv.index('-o') + 1]
 data = open(src, 'rb').read()

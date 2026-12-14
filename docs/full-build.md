@@ -85,6 +85,21 @@ python tools/bench/full_build.py check --engine <engine> --project <BlankCpp.upr
   `available_externally`: a stale profile can cost inlining, never a link. Delete
   `share/*.profile.json` under the work folder to record again. Under `build --incremental`, a
   DLL with no profile has no wave.
+- **plan --stub-pch** (off by default until MainGear measures it). An empty object
+  (`tools/bench/pch_stub.py`) takes the place of each PCH create (clang-cl `/Yc`), and no .pch
+  is made. Our compiles never read a .pch. UBT links the PCH's object into every module that uses
+  it, but all that object holds that a link could need is the dllexport inline functions a `/Yu`
+  compile leaves to it, and our compiles, made without a PCH, define those themselves. Checked in
+  the cloud: the CoreUObject private PCH object exports 23 names, and our object of
+  PropertyTag.cpp defines all 23. The Engine shared PCH object, built with every `*_API` as
+  dllimport, exports nothing. Neither defines anything outside a COMDAT.
+  The plan reads each PCH's object from an earlier build, or what it recorded of it in
+  `pch-stub/objects.json` once that object is a stub. It fails if the object defines a symbol
+  outside a COMDAT, or exports into a link that has no compile of ours. Before the link runs, the
+  stub action checks that our modules in the link define every name the object exported. A create
+  stays where there is no earlier object to check, and where a compile that stays clang-cl waits
+  on it. The stub also deletes the old .pch: clang-cl uses `X.h.pch` when it force-includes `X.h`,
+  so a compile that goes back to clang-cl under `--fallback` then reads the header itself.
 - **check.** The editor starts with no window and quits, then runs the automation tests named
   by `--tests` (by default `System.Core`).
 

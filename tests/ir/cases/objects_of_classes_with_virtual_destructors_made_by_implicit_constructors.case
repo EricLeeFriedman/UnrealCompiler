@@ -1,0 +1,16 @@
+// An object of a class with virtual functions and a destructor of its own, made by its implicit
+// constructor, "static FVHACDProfiler VHACDProfiler;" with "virtual ~FVHACDProfiler() {}": its
+// tables' addresses and its members' values are constants, as clang has them (that constructor
+// is constexpr), and the destructor runs when the program ends. It was zeros until the program
+// started, so an initializer that runs before its line ("early" below) called through a null
+// table. One with a constructor of its own is still made when the program starts.
+int ended = 0;
+struct Base { virtual ~Base() { ++ended; } virtual int tag() { return 1; } };
+struct Derived : Base { ~Derived() override {} int tag() override { return 2; } int extra = 5; };
+struct WithCtor : Base { WithCtor() : n(7) {} ~WithCtor() override {} int n; };
+int read_early();
+int early = read_early();
+static Derived profiler;
+static WithCtor counted;
+int read_early() { return profiler.tag() * 10 + profiler.extra; }
+int run() { return early * 100 + counted.n * 10 + counted.tag() + ended; }

@@ -1,0 +1,26 @@
+// "const KeyType& Key" with KeyType "const TCHAR*", given a "TEXT("Attr")" array (UE's
+// ImplMakeAnalyticsEventAttributeArray::AddElement): the reference is bound to a temporary
+// pointer to the array's first character, not to the characters themselves. The editor's
+// AnalyticsETEventCache smoke test read the characters as a pointer and crashed.
+template <typename K> __declspec(noinline) int first(const K& key) { return key[0]; }
+template <typename T> T&& forward_it(T& t) { return static_cast<T&&>(t); }
+template <typename K> int pass(K&& key) { return first<const wchar_t*>(forward_it<K>(key)); }
+int widened(const long long& v) { return static_cast<int>(v); }
+// (A closure given to a "const F&" of its own type is bound as it is, not made a value.)
+template <typename F> int call_it(const F& f) { return f(); }
+template <typename T> struct no_ref { using type = T; };
+template <typename T> struct no_ref<T&> { using type = T; };
+template <typename F> int store(F&& f) { return call_it<typename no_ref<F>::type>(f); }
+int run() {
+  int r = 0;
+  if (pass(L"Attr") == L'A') r += 1;
+  const wchar_t* const& bound = L"xy";
+  if (bound[1] == L'y') r += 2;
+  int i = 40;
+  if (widened(i) == 40) r += 4;
+  const long long& wide = i;
+  i = 1;
+  if (wide == 40) r += 8;
+  if (store([] { return 16; }) == 16) r += 16;
+  return r;
+}

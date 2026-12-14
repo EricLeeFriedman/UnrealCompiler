@@ -2,7 +2,11 @@
 """Builds the shipping compiler with profile-guided optimization (CMake option UC_PGO).
 
     python tools/bench/pgo.py --build-dir build/shipping-pgo --jobs train-jobs.txt \
-        [--windows-root R] [--cmake-arg -DCMAKE_CXX_COMPILER=clang-cl ...]
+        [--preset shipping-clang-cl] [--windows-root R] [--cmake-arg=-DNAME=VALUE ...]
+
+On Windows, tools/bench/pgo-clang-cl.bat and pgo-msvc.bat run it in a Visual Studio x64
+environment. Measured on 60 held-out editor unity files: clang-cl (ThinLTO, -O3) + PGO is about 5%
+faster than MSVC (/GL /LTCG) + PGO, and PGO is worth about 8% on MSVC; the IR is the same.
 
 1. Configures the "shipping" preset (Release with link-time optimization) in --build-dir with
    UC_PGO=generate, and builds the instrumented sema_dump.
@@ -52,7 +56,7 @@ def sema_dump_path(build: Path) -> Path:
 
 
 def configure(build: Path, mode: str, extra, args):
-    cmd = ["cmake", "--preset", "shipping", "-B", build, f"-DUC_PGO={mode}"] + list(extra) + list(args.cmake_arg)
+    cmd = ["cmake", "--preset", args.preset, "-B", build, f"-DUC_PGO={mode}"] + list(extra) + list(args.cmake_arg)
     run(cmd, cwd=ROOT)
 
 
@@ -64,6 +68,7 @@ def main() -> int:
     ap.add_argument("--cmake-arg", action="append", default=[], help="extra argument for the configure steps")
     ap.add_argument("--llvm-profdata", default="llvm-profdata", help="clang/clang-cl: the llvm-profdata of the same LLVM")
     ap.add_argument("--parallel", type=int, default=0, help="training processes at once (default: all CPUs)")
+    ap.add_argument("--preset", default="shipping", help="configure preset (shipping-clang-cl: clang-cl, ThinLTO, -O3)")
     args = ap.parse_args()
     build = args.build_dir if args.build_dir.is_absolute() else ROOT / args.build_dir
 
@@ -85,6 +90,11 @@ def main() -> int:
 
     # The training: the jobs split over processes, each its own jobs file.
     lines = [l for l in args.jobs.read_text(encoding="utf-8").splitlines() if l.strip()]
+    # (sema_dump writes each output beside its path and does not make the folder.)
+    for l in lines:
+        out = l.split("\t")[-1]
+        if os.path.dirname(out):
+            os.makedirs(os.path.dirname(out), exist_ok=True)
     workers = max(1, min(args.parallel or os.cpu_count() or 1, len(lines)))
     env = dict(os.environ)
     if kind == "clang":

@@ -21341,8 +21341,10 @@ static bool image_value(Emit* e, ConstImage* image, QualType type, u32 node, u64
         u64 index = 0;
         for (u32 item = p->nodes.data[node].first; item != 0; item = p->nodes.data[item].next, ++index) {
             NodeKind kind = p->nodes.data[item].kind;
-            if (kind == NodeKind::Pack && !of_lists) {
-                // ("{ std::is_same_v<Ts, T>... }": an element for each of the pack's.)
+            if (kind == NodeKind::Pack && (!of_lists || p->nodes.data[p->nodes.data[item].first].kind == NodeKind::InitList)) {
+                // ("{ std::is_same_v<Ts, T>... }": an element for each of the pack's. Or an
+                // object's list for each, "{ { &query_fn<Ex, Props>, ... }... }" of asio's
+                // any_executor prop_fns_table.)
                 PackUse use = {};
                 if (!body_pack_use(&e->typer, item, &use)) return false;
                 for (u32 k = 0; k < use.count; ++k, ++index) {

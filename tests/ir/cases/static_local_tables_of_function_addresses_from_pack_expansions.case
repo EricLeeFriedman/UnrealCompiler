@@ -1,0 +1,20 @@
+// A static local array of objects, one for each element of a pack, each from its own braces of function addresses (asio's any_executor "static const prop_fns<any_executor> fns[] = { { &query_fn<Ex, Props>, ... }... };"): a constant, as clang has it.
+struct Base {
+  template <typename Ex, typename P> static int query_fn(int x) { return x + static_cast<int>(sizeof(P)); }
+};
+struct P1 { char c; };
+struct P2 { int i; double d; };
+template <typename... Props> struct AnyEx : Base {
+  struct prop_fns { int (*query)(int); int tag; };
+  template <typename Ex> static const prop_fns* table() {
+    static const prop_fns fns[] = { { &Base::query_fn<Ex, Props>, static_cast<int>(sizeof(Props)) }... };
+    return fns;
+  }
+};
+int run() {
+  int r = 0;
+  const auto* t = AnyEx<P1, P2>::table<int>();
+  if (t[0].query(1) == 2 && t[0].tag == 1) r |= 1;
+  if (t[1].query(1) == 17 && t[1].tag == 16 && t == AnyEx<P1, P2>::table<int>()) r |= 2;
+  return r;
+}

@@ -1653,6 +1653,35 @@ static bool addressable_array_var(Sema* s, u32 decl, u32 inst) {
     return true;
 }
 
+// A name of an array variable of static storage whose elements are not known here ("static
+// FTestPair StaticPaths[] = {...};", not const): a pointer to its first element, into a block
+// of the variable's own that holds nothing (see opaque_variable_block), and in *whole its type.
+// False if `node` names no such array.
+static bool opaque_array_name(Eval* e, u32 node, Value* out, QualType* whole) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    while (node != 0 && p->nodes.data[node].kind == NodeKind::Paren) node = p->nodes.data[node].first;
+    if (node == 0 || p->nodes.data[node].kind != NodeKind::Name || p->nodes.data[node].ref == 0) return false;
+    u32 decl = 0;
+    u32 inst = 0;
+    Eval probe = *e;
+    if (!resolve_name(&probe, p->nodes.data[node], &decl, &inst)) return false;
+    decl = value_decl(s, decl);
+    if (!addressable_array_var(s, decl, inst)) return false;
+    QualType type = decl_type(s, decl, 0);
+    if (type == 0 || is_unresolved(s, type)) return false;
+    const Type c = canonical_type(s, type);
+    if (c.kind != TypeKind::Array || (c.flags & kTypeIncomplete) || is_unresolved(s, c.a) || (qt_quals(canonical(s, c.a)) & kQualConst)) return false;
+    // (One whose elements the evaluator holds has a block of them: not this.)
+    u32 at = persist_variable_block(s, decl, canonical(s, type) & ~kQualMask, nullptr, 0);
+    if (at == 0 || !opaque_variable_block(s, at)) return false;
+    *out = make_value(0, 64, true);
+    out->object = at;
+    out->type = type_pointer(s, c.a);
+    *whole = type;
+    return true;
+}
+
 // The elements of an array of numbers, from its braces "{a, b}", or "{sizeof(Ts)...}" and
 // "{TSize<Ts>...}" with one element for each of the pack's: pushed onto e->cells, converted to
 // `element`, and in *length how many.
@@ -3965,7 +3994,17 @@ static bool local_object_in(Eval* e, QualType type, u32 init, Value* out, u32 de
     }
     if (init != 0 && in.kind != NodeKind::ParenInit && in.kind != NodeKind::InitList) {
         Value v = {};
-        if (!eval(e, init, &v, depth + 1)) return false;
+        QualType whole = 0;
+        if (!eval(e, init, &v, depth + 1)) {
+            // ("TConstArrayView<FTestPair> Paths = StaticPaths;" of an array whose elements are
+            // not known: its address, to a converting constructor.)
+            if (!opaque_array_name(e, init, &v, &whole)) return false;
+            e->why = Why::None;
+            Expr typed_array = {};
+            typed_array.type = whole;
+            typed_array.category = kLvalue;
+            return construct(e, type, &v, &typed_array, 1, out, depth);
+        }
         if (!is_record_value(s, v) || (canonical(s, v.type) & ~kQualMask) != (canonical(s, type) & ~kQualMask)) {
             // "U p = 1;" or "T t = other;": made of it by a converting constructor.
             if (v.width == 0 && v.object == 0) return fail(e, Why::Call);
@@ -4020,7 +4059,18 @@ static bool local_object_in(Eval* e, QualType type, u32 init, Value* out, u32 de
             continue;
         }
         if (argc >= kMaxCallArgs || p->nodes.data[arg].kind == NodeKind::InitList) return fail(e, Why::Call);
-        if (!eval(e, arg, &args[argc], depth + 1)) return false;
+        if (!eval(e, arg, &args[argc], depth + 1)) {
+            // (Or an array variable whose elements are not known, given whole to a reference to an
+            // array, "TConstArrayView<FTestPair> Paths = StaticPaths;": its address.)
+            QualType whole = 0;
+            if (!opaque_array_name(e, arg, &args[argc], &whole)) return false;
+            e->why = Why::None;
+            typed[argc] = {};
+            typed[argc].type = whole;
+            typed[argc].category = kLvalue;
+            ++argc;
+            continue;
+        }
         typed[argc] = value_expr(s, args[argc]);
         if (typed[argc].type == 0 && p->nodes.data[arg].kind == NodeKind::String && args[argc].object != 0) {
             // (A string literal, held as a pointer to its first character: chosen for as the
@@ -8065,8 +8115,10 @@ bool constant_variable_image(Sema* s, u32 decl, u32 inst, QualType type, u8* out
     Temp temp = temp_begin(&s->scratch);
     Cells own = {};
     // (Room for a slot for each of its bytes, and for what making it takes besides: a TArray
-    // with TInlineAllocator<64> of FGuid holds 1024 bytes in place.)
-    own.cap = static_cast<u32>(1024 + (size < (1u << 20) ? 2 * size : (2u << 20)));
+    // with TInlineAllocator<64> of FGuid holds 1024 bytes in place. A class whose bases each
+    // make it in turn, TMap over TSortableMapBase over TMapBase, has a copy of its members for
+    // each: a TMap with TInlineSetAllocator<32> takes some three times its slots.)
+    own.cap = static_cast<u32>(1024 + (size < (1u << 18) ? 8 * size : (2u << 20)));
     own.data = push_array<Value>(&s->scratch, own.cap);
     Eval e = {s, Env{inst, decl}, Why::None, nullptr, 0, &own};
     Value v = {};

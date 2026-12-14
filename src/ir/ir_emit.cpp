@@ -14861,7 +14861,17 @@ void declare_local(Emit* e, u32 decl, bool made_now = false) {
                                 class_conversion_to(s, from, referred, &converter_inst, false) : 0;
             QualType converts_to = converter != 0 ? conversion_target(s, converter, converter_inst) : 0;
             bool by_value = converts_to != 0 && !is_unresolved(s, converts_to) && !is_reference(s, converts_to);
-            if (from != 0 && from != referred && canonical_type(s, referred).kind == TypeKind::Record &&
+            // (Not one of a class with this one as a virtual base, "const C0& r = C1();": that
+            // part of the temporary is what is referred to.)
+            bool virtual_base = false;
+            if (from_class && from != referred && canonical_type(s, referred).kind == TypeKind::Record) {
+                const Type fc = canonical_type(s, from);
+                const Type tc = canonical_type(s, referred);
+                Why base_why = Why::None;
+                bool is_base = false;
+                virtual_base = is_base_of(s, Entity{tc.a, tc.d}, Entity{fc.a, fc.d}, &is_base, &base_why, 0) && is_base;
+            }
+            if (from != 0 && from != referred && canonical_type(s, referred).kind == TypeKind::Record && !virtual_base &&
                 (!from_class || (!(class_offset(s, from, referred, &offset, &down) && !down) && (converter == 0 || by_value)))) {
                 u64 size = 0;
                 u32 align = 0;

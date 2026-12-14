@@ -2107,6 +2107,13 @@ bool function_template_again(Sema* s, u32 a, u32 b) {
     }
     if (a_clause != 0 && !clauses_alike(s, a_clause, p->decls.data[a_fn].tok, da, b_clause, p->decls.data[b_fn].tok, db)) return false;
     if (at.c == 0) return true;
+    // (A parameter "T&" in one and "T&&" in the other: overloads, "Forward(RemoveRef<T>&)" and
+    // "Forward(RemoveRef<T>&&)", each deducible from the other.)
+    for (u32 i = 0; i < at.c; ++i) {
+        TypeKind ak = canonical_type(s, s->type_lists.data[at.b + i]).kind;
+        TypeKind bk = canonical_type(s, s->type_lists.data[bt.b + i]).kind;
+        if ((ak == TypeKind::LValueRef || ak == TypeKind::RValueRef || bk == TypeKind::LValueRef || bk == TypeKind::RValueRef) && ak != bk) return false;
+    }
     return deducible_from(s, a, b, at.c) && deducible_from(s, b, a, at.c) && reference_qualifier_order(s, a, b, at.c) == 0;
 }
 

@@ -19172,7 +19172,10 @@ bool emit_function(Module* m, u32 fn, u32 inst, Str name, const char** why) {
             begin_block(e, e->epilogue);
             Str self = this_pointer(e);
             const RecordLayout layout = *plain_layout(s, e->this_class);
-            for (u32 i = layout.field_count; i-- > 0 && e->why == nullptr;) {
+            // (A union's members are not: which of them is there, if any, is its own business,
+            // UE's "union TNoDestroy { ...; constexpr ~TNoDestroy() {} T Value; }".)
+            u32 fields = (layout.flags & kLayoutUnion) ? 0 : layout.field_count;
+            for (u32 i = fields; i-- > 0 && e->why == nullptr;) {
                 u32 field = s->field_decls.data[layout.first_field + i];
                 if (p->decls.data[field].kind != DeclKind::Field) continue;
                 QualType field_type = decl_type(s, field, layout.inst);

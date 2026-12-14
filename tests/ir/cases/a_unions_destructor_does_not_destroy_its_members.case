@@ -1,0 +1,21 @@
+// UE's "union TNoDestroy { ...; constexpr ~TNoDestroy() {} T Value; }": a union's destructor
+// does not destroy its members, [class.dtor]/13 (only non-variant members are). Ours destroyed
+// Value, and the editor's NoDestroy smoke test failed.
+int ended = 0;
+struct Counted { int v; Counted(int x) : v(x) {} ~Counted() { ++ended; } };
+template <typename T> union NoDestroy {
+  template <typename... A> explicit constexpr NoDestroy(A&&... a) : Value(static_cast<A&&>(a)...) {}
+  constexpr ~NoDestroy() {}
+  T Value;
+};
+int run() {
+  int r = 0;
+  {
+    NoDestroy<Counted> kept{21};
+    if (kept.Value.v == 21) r += 1;
+  }
+  if (ended == 0) r += 2;
+  { Counted plain{1}; }
+  if (ended == 1) r += 4;
+  return r;
+}

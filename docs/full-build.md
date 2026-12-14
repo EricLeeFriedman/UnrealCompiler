@@ -54,7 +54,7 @@ python tools/bench/full_build.py check --engine <engine> --project <BlankCpp.upr
   rest can still be linked and run. The frontend pass also runs the actions that make headers
   the files include (ISPC headers, `.tlh` files). `plan-summary.json` and the log say how many files are ours.
 - **build --incremental.** For rounds after a frontend change (below).
-- **plan --share-inline** (off by default until the desktop A/B). Each DLL or EXE compiles its
+- **plan --share-inline** (off by default until the 5900X A/B). Each DLL or EXE compiles its
   shared inline functions once. After the frontends of a link's modules, a share action
   (`tools/bench/share_inline.py`) gives each inline function that more than one of them defines
   an owner, picked by a hash so rebuilds agree. The owner keeps it (`weak_odr`); the other modules
@@ -85,7 +85,7 @@ python tools/bench/full_build.py check --engine <engine> --project <BlankCpp.upr
   `available_externally`: a stale profile can cost inlining, never a link. Delete
   `share/*.profile.json` under the work folder to record again. Under `build --incremental`, a
   DLL with no profile has no wave.
-- **plan --stub-pch** (off by default until the desktop PC measures it). An empty object
+- **plan --stub-pch** (off by default until the 5900X desktop measures it). An empty object
   (`tools/bench/pch_stub.py`) takes the place of each PCH create (clang-cl `/Yc`), and no .pch
   is made. Our compiles never read a .pch. UBT links the PCH's object into every module that uses
   it, but all that object holds that a link could need is the dllexport inline functions a `/Yu`

@@ -388,6 +388,15 @@ struct Value {
 };
 UC_ASSERT_PLAIN_DATA(Value);
 
+// A call's result kept for the rest of the translation unit (Sema::const_calls).
+struct ConstCall {
+    u32 fn;
+    u32 inst;
+    u32 next;  // the one before it with the same hash, + 1
+    Value value;
+};
+UC_ASSERT_PLAIN_DATA(ConstCall);
+
 // While a pack expansion is read once for each element: a parameter pack and its element.
 struct PackSub {
     u32 param;
@@ -564,6 +573,11 @@ struct Sema {
     Array<ClosureBind> closure_bind_list;
     Array<Value> const_cells;     // objects of classes and arrays that constants hold, past the call that
                                   //   made them: each a cell holding its length and type, then its slots
+    HashMap<u64, u32> const_calls;   // a hash of a function and its instance's arguments to the latest
+    Array<ConstCall> const_call_list;  //   of const_call_list with that hash, + 1: results of calls that
+                                       //   are always the same (sema_const.cpp keeps_result)
+    Array<u32> lambda_nodes;      // the Lambda nodes among the first lambda_nodes_seen nodes, in order
+    u32 lambda_nodes_seen;        //   (sema_expr.cpp lambdas_around)
     HashMap<u32, u32> trait_ids;  // an identifier to the type trait it names
     u32 depth;                    // instantiations in progress, to stop a runaway
     // Expressions, by Node, once asked about (sema_expr.cpp).

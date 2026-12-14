@@ -67,7 +67,7 @@ L0:
   %t29 = getelementptr inbounds i8, ptr @"static.33.0", i64 4
   %t30 = load i32, ptr %t29, align 4
   %t31 = add nsw i32 %t28, %t30
-  %t32 = load i8, ptr @"static.34.0", align 1
+  %t32 = load i8, ptr @"static.34.1", align 1
   %t33 = trunc i8 %t32 to i1
   %t34 = zext i1 %t33 to i32
   %t35 = add nsw i32 %t31, %t34
@@ -84,5 +84,5 @@ L0:
 
 @"static.33.0" = internal global [8 x i8] c"\00\00\00\00\05\00\00\00", align 4
 
-@"static.34.0" = internal global [2 x i8] c"\01\00", align 1
+@"static.34.1" = internal global [2 x i8] c"\01\00", align 1
 

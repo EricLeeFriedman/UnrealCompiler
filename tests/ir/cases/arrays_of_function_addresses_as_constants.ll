@@ -31,7 +31,7 @@ L1:
 L2:
   br label %L3
 L3:
-  %t2 = phi ptr [ @"static.21.0", %L1 ], [ null, %L2 ]
+  %t2 = phi ptr [ @"static.21.1", %L1 ], [ null, %L2 ]
   ret ptr %t2
 }
 
@@ -65,5 +65,5 @@ L0:
 
 @"static.18.0" = internal global [4 x i8] c"\02\00\00\00", align 4
 
-@"static.21.0" = internal global [4 x i8] c"\01\00\00\00", align 4
+@"static.21.1" = internal global [4 x i8] c"\01\00\00\00", align 4
 

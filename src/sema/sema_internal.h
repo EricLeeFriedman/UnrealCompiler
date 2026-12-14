@@ -946,6 +946,11 @@ u32 template_args_end(const Sema* s, u32 tok);
 bool has_specifier(Sema* s, u32 decl, Kw kw);
 // Whether an object of `type` has a member declared mutable (sema_const.cpp).
 bool has_mutable_member(Sema* s, QualType type, u32 depth);
+// A hash of function `fn` in instance `inst` that two instances with the same arguments share
+// (sema_expr.cpp body_key), and whether two instances have the same arguments: deduction makes
+// a new instance for each call.
+u64 function_inst_key(Sema* s, u32 fn, u32 inst);
+bool same_inst_args(Sema* s, u32 x, u32 y);
 // Attributes at `tok` ([[...]], __declspec, __attribute__, alignas): the token after them.
 u32 skip_attribute(const Sema* s, u32 tok, u32 end);
 Str ident_text(const Sema* s, u32 ident);

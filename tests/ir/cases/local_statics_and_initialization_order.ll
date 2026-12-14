@@ -62,9 +62,9 @@ define dso_local i32 @"?konst@@YAHXZ"() {
 L0:
   %t0 = sext i32 2 to i64
   %t1 = mul i64 %t0, 4
-  %t2 = getelementptr inbounds i8, ptr @"static.28.0", i64 %t1
+  %t2 = getelementptr inbounds i8, ptr @"static.28.1", i64 %t1
   %t3 = load i32, ptr %t2, align 4
-  %t4 = load i32, ptr @"static.29.0", align 4
+  %t4 = load i32, ptr @"static.29.2", align 4
   %t5 = add nsw i32 %t3, %t4
   ret i32 %t5
 }
@@ -278,7 +278,7 @@ declare nonnull ptr @llvm.threadlocal.address.p0(ptr nonnull)
 
 @"static.26.0.guard" = internal global i32 0, align 4
 
-@"static.28.0" = internal constant [12 x i8] c"\04\00\00\00\05\00\00\00\06\00\00\00", align 4
+@"static.28.1" = internal constant [12 x i8] c"\04\00\00\00\05\00\00\00\06\00\00\00", align 4
 
-@"static.29.0" = internal global i32 7, align 4
+@"static.29.2" = internal global i32 7, align 4
 

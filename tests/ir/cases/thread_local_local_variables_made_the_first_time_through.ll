@@ -17,7 +17,7 @@ L1:
   store i32 %t6, ptr %v13, align 4
   br label %L2
 L2:
-  %t7 = call ptr @llvm.threadlocal.address.p0(ptr @"static.14.0")
+  %t7 = call ptr @llvm.threadlocal.address.p0(ptr @"static.14.1")
   %t8 = call ptr @llvm.threadlocal.address.p0(ptr @"static.13.0.thread")
   %t9 = load i32, ptr %t8, align 4
   %t10 = and i32 %t9, 2
@@ -37,7 +37,7 @@ L4:
   %t17 = add nsw i32 %t16, 1
   store i32 %t17, ptr %t15, align 4
   %t18 = load i32, ptr %t15, align 4
-  %t19 = call ptr @llvm.threadlocal.address.p0(ptr @"static.14.0")
+  %t19 = call ptr @llvm.threadlocal.address.p0(ptr @"static.14.1")
   %t20 = load i32, ptr %t19, align 4
   %t21 = add nsw i32 %t18, %t20
   ret i32 %t21
@@ -104,7 +104,7 @@ declare nonnull ptr @llvm.threadlocal.address.p0(ptr nonnull)
 
 @"static.13.0.thread" = internal thread_local global i32 0, align 4
 
-@"static.14.0" = internal thread_local global i32 0, align 4
+@"static.14.1" = internal thread_local global i32 0, align 4
 
 $"?p@?1??g@@YAHXZ@4HA" = comdat any
 

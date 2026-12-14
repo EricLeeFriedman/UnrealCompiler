@@ -4,7 +4,7 @@ target triple = "x86_64-pc-windows-msvc"
 define internal ptr @"lambda.0"(ptr %closure) {
 L0:
   %v23 = alloca ptr, align 8
-  store ptr @"static.22.0", ptr %v23, align 8
+  store ptr @"static.22.1", ptr %v23, align 8
   %t0 = load ptr, ptr %v23, align 8
   store i32 12, ptr %t0, align 4
   %t1 = call ptr @"?count@@YAAEAHXZ"()
@@ -127,7 +127,7 @@ declare nonnull ptr @llvm.threadlocal.address.p0(ptr nonnull)
 
 @"static.21.0.guard" = internal global i32 0, align 4
 
-@"static.22.0" = internal global [8 x i8] c"\00\00\00\00\00\00\00\00", align 4
+@"static.22.1" = internal global [8 x i8] c"\00\00\00\00\00\00\00\00", align 4
 
 $"?n@?1??count@@YAAEAHXZ@4HA" = comdat any
 

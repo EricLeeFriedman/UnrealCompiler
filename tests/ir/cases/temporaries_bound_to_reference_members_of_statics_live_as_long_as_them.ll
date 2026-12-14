@@ -72,40 +72,40 @@ L2:
   call void @_Init_thread_footer(ptr @"static.27.0.guard")
   br label %L3
 L3:
-  %t13 = load atomic i32, ptr @"static.28.0.guard" unordered, align 4
+  %t13 = load atomic i32, ptr @"static.28.1.guard" unordered, align 4
   %t14 = call align 4 ptr @llvm.threadlocal.address.p0(ptr align 4 @_Init_thread_epoch)
   %t15 = load i32, ptr %t14, align 4
   %t16 = icmp sgt i32 %t13, %t15
   br i1 %t16, label %L4, label %L6
 L4:
-  call void @_Init_thread_header(ptr @"static.28.0.guard")
-  %t17 = load atomic i32, ptr @"static.28.0.guard" unordered, align 4
+  call void @_Init_thread_header(ptr @"static.28.1.guard")
+  %t17 = load atomic i32, ptr @"static.28.1.guard" unordered, align 4
   %t18 = icmp eq i32 %t17, -1
   br i1 %t18, label %L5, label %L6
 L5:
-  %v28 = getelementptr inbounds i8, ptr @"static.28.0", i64 0
-  %t19 = call ptr @"??0Name@@QEAA@PEBD@Z"(ptr @"static.28.0.rt1", ptr @.str.5)
-  store ptr @"static.28.0.rt1", ptr %v28, align 8
+  %v28 = getelementptr inbounds i8, ptr @"static.28.1", i64 0
+  %t19 = call ptr @"??0Name@@QEAA@PEBD@Z"(ptr @"static.28.1.rt1", ptr @.str.5)
+  store ptr @"static.28.1.rt1", ptr %v28, align 8
   %t20 = call i32 @atexit(ptr @"static.end.5")
-  call void @_Init_thread_footer(ptr @"static.28.0.guard")
+  call void @_Init_thread_footer(ptr @"static.28.1.guard")
   br label %L6
 L6:
-  %t21 = load atomic i32, ptr @"static.29.0.guard" unordered, align 4
+  %t21 = load atomic i32, ptr @"static.29.2.guard" unordered, align 4
   %t22 = call align 4 ptr @llvm.threadlocal.address.p0(ptr align 4 @_Init_thread_epoch)
   %t23 = load i32, ptr %t22, align 4
   %t24 = icmp sgt i32 %t21, %t23
   br i1 %t24, label %L7, label %L9
 L7:
-  call void @_Init_thread_header(ptr @"static.29.0.guard")
-  %t25 = load atomic i32, ptr @"static.29.0.guard" unordered, align 4
+  call void @_Init_thread_header(ptr @"static.29.2.guard")
+  %t25 = load atomic i32, ptr @"static.29.2.guard" unordered, align 4
   %t26 = icmp eq i32 %t25, -1
   br i1 %t26, label %L8, label %L9
 L8:
-  %v29 = getelementptr inbounds i8, ptr @"static.29.0", i64 0
-  %t27 = call ptr @"??0Name@@QEAA@PEBD@Z"(ptr @"static.29.0.rt1", ptr @.str.6)
-  store ptr @"static.29.0.rt1", ptr %v29, align 8
+  %v29 = getelementptr inbounds i8, ptr @"static.29.2", i64 0
+  %t27 = call ptr @"??0Name@@QEAA@PEBD@Z"(ptr @"static.29.2.rt1", ptr @.str.6)
+  store ptr @"static.29.2.rt1", ptr %v29, align 8
   %t28 = call i32 @atexit(ptr @"static.end.6")
-  call void @_Init_thread_footer(ptr @"static.29.0.guard")
+  call void @_Init_thread_footer(ptr @"static.29.2.guard")
   br label %L9
 L9:
   store i32 0, ptr %v30, align 4
@@ -155,12 +155,12 @@ L12:
   store ptr %t57, ptr %m0, align 8
   br label %L10
 L13:
-  %t58 = load ptr, ptr @"static.28.0", align 8
+  %t58 = load ptr, ptr @"static.28.1", align 8
   %t59 = load ptr, ptr %t58, align 8
   %t60 = icmp ne ptr %t59, null
   br i1 %t60, label %L16, label %L17
 L16:
-  %t61 = load ptr, ptr @"static.28.0", align 8
+  %t61 = load ptr, ptr @"static.28.1", align 8
   %t62 = load ptr, ptr %t61, align 8
   %t63 = sext i32 0 to i64
   %t64 = getelementptr inbounds i8, ptr %t62, i64 %t63
@@ -175,12 +175,12 @@ L17:
   %t71 = zext i1 %t69 to i32
   %t72 = add nsw i32 %t70, %t71
   store i32 %t72, ptr %v30, align 4
-  %t73 = load ptr, ptr @"static.29.0", align 8
+  %t73 = load ptr, ptr @"static.29.2", align 8
   %t74 = load ptr, ptr %t73, align 8
   %t75 = icmp ne ptr %t74, null
   br i1 %t75, label %L18, label %L19
 L18:
-  %t76 = load ptr, ptr @"static.29.0", align 8
+  %t76 = load ptr, ptr @"static.29.2", align 8
   %t77 = load ptr, ptr %t76, align 8
   %t78 = sext i32 0 to i64
   %t79 = getelementptr inbounds i8, ptr %t77, i64 %t78
@@ -308,13 +308,13 @@ L0:
 
 define internal void @"static.end.5"() {
 L0:
-  call void @"??1Name@@QEAA@XZ"(ptr @"static.28.0.rt1")
+  call void @"??1Name@@QEAA@XZ"(ptr @"static.28.1.rt1")
   ret void
 }
 
 define internal void @"static.end.6"() {
 L0:
-  call void @"??1Name@@QEAA@XZ"(ptr @"static.29.0.rt1")
+  call void @"??1Name@@QEAA@XZ"(ptr @"static.29.2.rt1")
   ret void
 }
 
@@ -401,17 +401,17 @@ declare nonnull ptr @llvm.threadlocal.address.p0(ptr nonnull)
 
 @"static.27.0.rt2" = internal global [8 x i8] zeroinitializer, align 8
 
-@"static.28.0" = internal global ptr null, align 8
+@"static.28.1" = internal global ptr null, align 8
 
-@"static.28.0.guard" = internal global i32 0, align 4
+@"static.28.1.guard" = internal global i32 0, align 4
 
-@"static.28.0.rt1" = internal global [8 x i8] zeroinitializer, align 8
+@"static.28.1.rt1" = internal global [8 x i8] zeroinitializer, align 8
 
-@"static.29.0" = internal global ptr null, align 8
+@"static.29.2" = internal global ptr null, align 8
 
-@"static.29.0.guard" = internal global i32 0, align 4
+@"static.29.2.guard" = internal global i32 0, align 4
 
-@"static.29.0.rt1" = internal global [8 x i8] zeroinitializer, align 8
+@"static.29.2.rt1" = internal global [8 x i8] zeroinitializer, align 8
 
 declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)
 

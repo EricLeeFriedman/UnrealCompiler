@@ -28,7 +28,7 @@ L0:
   %t0 = load i32, ptr %v33, align 4
   %t1 = sext i32 1 to i64
   %t2 = mul i64 %t1, 4
-  %t3 = getelementptr inbounds i8, ptr @"static.35.0", i64 %t2
+  %t3 = getelementptr inbounds i8, ptr @"static.35.1", i64 %t2
   %t4 = load i32, ptr %t3, align 4
   %t5 = mul nsw i32 %t0, %t4
   ret i32 %t5
@@ -127,7 +127,7 @@ declare nonnull ptr @llvm.threadlocal.address.p0(ptr nonnull)
 
 @"static.32.0.thread" = internal thread_local global i32 0, align 4
 
-@"static.35.0" = internal constant [16 x i8] c"]\F4f\04\9F@'\01\B7\FF\F9\04K\95\0B\04", align 16
+@"static.35.1" = internal constant [16 x i8] c"]\F4f\04\9F@'\01\B7\FF\F9\04K\95\0B\04", align 16
 
 $"?Last@?1??last@Hitch@@SA_J_J@Z@4_JA" = comdat any
 

@@ -3,7 +3,7 @@ target triple = "x86_64-pc-windows-msvc"
 
 define dso_local ptr @"?Static@?$SLayout@$0A@@@SAAEAUDesc@@XZ"() {
 L0:
-  ret ptr @"static.25.2"
+  ret ptr @"static.25.0"
 }
 
 define dso_local ptr @"?Get@?$SLayout@$0A@@@UEBAAEBUDesc@@XZ"(ptr %this) {
@@ -16,7 +16,7 @@ L0:
 
 define dso_local ptr @"?Static@?$SLayout@$00@@SAAEAUDesc@@XZ"() {
 L0:
-  ret ptr @"static.28.6"
+  ret ptr @"static.28.1"
 }
 
 define dso_local ptr @"?Get@?$SLayout@$00@@UEBAAEBUDesc@@XZ"(ptr %this) {
@@ -34,7 +34,7 @@ L0:
   ret i32 %t1
 }
 
-@"static.25.2" = internal global [4 x i8] c"\01\00\00\00", align 4
+@"static.25.0" = internal global [4 x i8] c"\01\00\00\00", align 4
 
-@"static.28.6" = internal global [4 x i8] c"\02\00\00\00", align 4
+@"static.28.1" = internal global [4 x i8] c"\02\00\00\00", align 4
 

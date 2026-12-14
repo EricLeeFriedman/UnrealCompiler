@@ -27,10 +27,10 @@ L7:
 L8:
   br label %L9
 L9:
-  %t6 = phi ptr [ @"static.21.0", %L7 ], [ @"static.20.0", %L8 ]
+  %t6 = phi ptr [ @"static.21.3", %L7 ], [ @"static.20.2", %L8 ]
   br label %L6
 L6:
-  %t7 = phi ptr [ @"static.19.0", %L4 ], [ %t6, %L9 ]
+  %t7 = phi ptr [ @"static.19.1", %L4 ], [ %t6, %L9 ]
   br label %L3
 L3:
   %t8 = phi ptr [ @"static.18.0", %L1 ], [ %t7, %L6 ]
@@ -125,11 +125,11 @@ L0:
 
 @"static.18.0" = internal global <{ ptr }> <{ ptr @.str.1 }>, align 8
 
-@"static.19.0" = internal global <{ ptr }> <{ ptr @.str.2 }>, align 8
+@"static.19.1" = internal global <{ ptr }> <{ ptr @.str.2 }>, align 8
 
-@"static.20.0" = internal global ptr null, align 8
+@"static.20.2" = internal global ptr null, align 8
 
-@"static.21.0" = internal constant <{ ptr }> <{ ptr @.str.3 }>, align 8
+@"static.21.3" = internal constant <{ ptr }> <{ ptr @.str.3 }>, align 8
 
 $"?S@C@@2PEB_WEB" = comdat any
 

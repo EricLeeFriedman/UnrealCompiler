@@ -676,6 +676,21 @@ static u64 body_key(Sema* s, u32 fn, const Inst& in) {
     return key;
 }
 
+}  // namespace
+
+u64 function_inst_key(Sema* s, u32 fn, u32 inst) { return body_key(s, fn, s->insts.data[inst]); }
+
+bool same_inst_args(Sema* s, u32 x, u32 y) {
+    if (x == y) return true;
+    const Inst& a = s->insts.data[x];
+    const Inst& b = s->insts.data[y];
+    return a.tmpl == b.tmpl && a.parent == b.parent && a.bind_count == b.bind_count && a.arg_count == b.arg_count &&
+           same_args(s, s->targs.data + a.first_bind, a.bind_count, s->targs.data + b.first_bind, b.bind_count) &&
+           same_args(s, s->targs.data + a.first_arg, a.arg_count, s->targs.data + b.first_arg, b.arg_count);
+}
+
+namespace {
+
 void want_body(Sema* s, u32 fn, u32 inst) {
     const Parser* p = s->p;
     if (s->unevaluated != 0 || inst == 0) return;
@@ -688,13 +703,7 @@ void want_body(Sema* s, u32 fn, u32 inst) {
     for (u32 i = head != nullptr ? *head : 0; i != 0; i = s->body_inst_next.data[i - 1]) {
         const Entity& have = s->body_insts.data[i - 1];
         if (have.decl != fn) continue;
-        if (have.inst == inst) return;
-        const Inst& a = s->insts.data[have.inst];
-        if (a.tmpl == b.tmpl && a.parent == b.parent && a.bind_count == b.bind_count && a.arg_count == b.arg_count &&
-            same_args(s, s->targs.data + a.first_bind, a.bind_count, s->targs.data + b.first_bind, b.bind_count) &&
-            same_args(s, s->targs.data + a.first_arg, a.arg_count, s->targs.data + b.first_arg, b.arg_count)) {
-            return;
-        }
+        if (same_inst_args(s, have.inst, inst)) return;
     }
     if (s->body_insts.count >= 100000) return;
     s->body_insts.push(Entity{fn, inst});
@@ -8854,13 +8863,20 @@ static bool names_init_capture(Sema* s, u32 node, u32 depth) {
 }
 
 // The Lambda nodes whose bodies token `tok` is in, outermost first: how many. (Looked for
-// through every node: a lambda in a variable's initializer is not a child of the statement.)
+// through every Lambda node, Sema::lambda_nodes: a lambda in a variable's initializer is not a
+// child of the statement.)
 static u32 lambdas_around(Sema* s, u32 tok, u32* out) {
     const Parser* p = s->p;
+    u32 seen = s->lambda_nodes_seen == 0 ? 1 : s->lambda_nodes_seen;
+    for (; seen < p->nodes.count; ++seen) {
+        if (p->nodes.data[seen].kind == NodeKind::Lambda) s->lambda_nodes.push(seen);
+    }
+    s->lambda_nodes_seen = seen;
     u32 count = 0;
-    for (u32 x = 1; x < p->nodes.count; ++x) {
+    for (u32 i = 0; i < s->lambda_nodes.count; ++i) {
+        u32 x = s->lambda_nodes.data[i];
         const Node& n = p->nodes.data[x];
-        if (n.kind != NodeKind::Lambda || n.tok >= tok || n.last == 0 || p->nodes.data[n.last].kind != NodeKind::Compound) continue;
+        if (n.tok >= tok || n.last == 0 || p->nodes.data[n.last].kind != NodeKind::Compound) continue;
         u32 open = p->nodes.data[n.last].tok;
         u32 close = tok_is(s, open, Tok::LBrace) ? skip_group(s, open, p->toks.count) : 0;
         if (close == 0 || tok <= open || tok >= close) continue;

@@ -13,14 +13,14 @@ L0:
   %t5 = add nsw i32 %t2, %t4
   %t6 = sext i32 0 to i64
   %t7 = mul i64 %t6, 32
-  %t8 = getelementptr inbounds i8, ptr @"static.39.0", i64 %t7
+  %t8 = getelementptr inbounds i8, ptr @"static.39.1", i64 %t7
   %t9 = getelementptr inbounds i8, ptr %t8, i64 8
   %t10 = load i32, ptr %t9, align 4
   %t11 = mul nsw i32 %t10, 100
   %t12 = add nsw i32 %t5, %t11
   %t13 = sext i32 0 to i64
   %t14 = mul i64 %t13, 32
-  %t15 = getelementptr inbounds i8, ptr @"static.39.0", i64 %t14
+  %t15 = getelementptr inbounds i8, ptr @"static.39.1", i64 %t14
   %t16 = getelementptr inbounds i8, ptr %t15, i64 16
   %t17 = getelementptr inbounds i8, ptr %t16, i64 8
   %t18 = load i32, ptr %t17, align 4
@@ -28,14 +28,14 @@ L0:
   %t20 = add nsw i32 %t12, %t19
   %t21 = sext i32 1 to i64
   %t22 = mul i64 %t21, 32
-  %t23 = getelementptr inbounds i8, ptr @"static.39.0", i64 %t22
+  %t23 = getelementptr inbounds i8, ptr @"static.39.1", i64 %t22
   %t24 = getelementptr inbounds i8, ptr %t23, i64 8
   %t25 = load i32, ptr %t24, align 4
   %t26 = mul nsw i32 %t25, 100000
   %t27 = add nsw i32 %t20, %t26
   %t28 = mul nsw i32 1710, 1000000
   %t29 = add nsw i32 %t27, %t28
-  %t30 = load i32, ptr @"static.40.0", align 4
+  %t30 = load i32, ptr @"static.40.2", align 4
   %t31 = add nsw i32 %t29, %t30
   ret i32 %t31
 }
@@ -54,7 +54,7 @@ L0:
 
 @"static.38.0" = internal constant <{ ptr, [8 x i8] }> <{ ptr @.str.1, [8 x i8] c"\06\00\00\00\00\00\00\00" }>, align 8
 
-@"static.39.0" = internal constant <{ ptr, [8 x i8], ptr, [8 x i8], ptr, [8 x i8], ptr, [8 x i8] }> <{ ptr @.str.2, [8 x i8] c"(\00\00\00\00\00\00\00", ptr @.str.3, [8 x i8] c"\03\00\00\00\00\00\00\00", ptr @.str.4, [8 x i8] c"\00\00\00\00\00\00\00\00", ptr @.str.5, [8 x i8] c"\01\00\00\00\00\00\00\00" }>, align 8
+@"static.39.1" = internal constant <{ ptr, [8 x i8], ptr, [8 x i8], ptr, [8 x i8], ptr, [8 x i8] }> <{ ptr @.str.2, [8 x i8] c"(\00\00\00\00\00\00\00", ptr @.str.3, [8 x i8] c"\03\00\00\00\00\00\00\00", ptr @.str.4, [8 x i8] c"\00\00\00\00\00\00\00\00", ptr @.str.5, [8 x i8] c"\01\00\00\00\00\00\00\00" }>, align 8
 
-@"static.40.0" = internal global i32 3, align 4
+@"static.40.2" = internal global i32 3, align 4
 

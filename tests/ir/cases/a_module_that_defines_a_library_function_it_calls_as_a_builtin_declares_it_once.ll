@@ -4,10 +4,10 @@ target triple = "x86_64-pc-windows-msvc"
 define dso_local i32 @"?run@@YAHXZ"() {
 L0:
   %t0 = sext i32 2 to i64
-  %t1 = call i32 @"wmemcmp"(ptr @"static.18.0", ptr @"static.19.0", i64 %t0)
+  %t1 = call i32 @"wmemcmp"(ptr @"static.18.0", ptr @"static.19.1", i64 %t0)
   %t2 = mul nsw i32 %t1, 10
   %t3 = sext i32 2 to i64
-  %t4 = call i32 @wmemcmp(ptr @"static.19.0", ptr @"static.18.0", i64 %t3)
+  %t4 = call i32 @wmemcmp(ptr @"static.19.1", ptr @"static.18.0", i64 %t3)
   %t5 = add nsw i32 %t2, %t4
   %t6 = add nsw i32 %t5, 5
   ret i32 %t6
@@ -87,5 +87,5 @@ $"wmemcmp" = comdat any
 
 @"static.18.0" = internal constant [6 x i8] c"a\00b\00\00\00", align 2
 
-@"static.19.0" = internal constant [6 x i8] c"a\00c\00\00\00", align 2
+@"static.19.1" = internal constant [6 x i8] c"a\00c\00\00\00", align 2
 

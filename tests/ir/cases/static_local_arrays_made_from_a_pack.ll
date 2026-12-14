@@ -85,7 +85,7 @@ L0:
   %t0 = load i32, ptr %v35, align 4
   %t1 = sext i32 %t0 to i64
   %t2 = mul i64 %t1, 4
-  %t3 = getelementptr inbounds i8, ptr @"static.37.0", i64 %t2
+  %t3 = getelementptr inbounds i8, ptr @"static.37.2", i64 %t2
   %t4 = load i32, ptr %t3, align 4
   ret i32 %t4
 }
@@ -128,7 +128,7 @@ $"?Matches@?1???$Is@UBig@@@?$Same@HUBig@@D@@SA_N_K@Z@4QB_NB" = comdat any
 
 @"?Matches@?1???$Is@UBig@@@?$Same@HUBig@@D@@SA_N_K@Z@4QB_NB" = linkonce_odr dso_local constant [3 x i8] c"\00\01\00", comdat, align 1
 
-@"static.37.0" = internal constant [20 x i8] c"\00\00\00\00\01\00\00\00\04\00\00\00\09\00\00\00\10\00\00\00", align 4
+@"static.37.2" = internal constant [20 x i8] c"\00\00\00\00\01\00\00\00\04\00\00\00\09\00\00\00\10\00\00\00", align 4
 
 declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)
 

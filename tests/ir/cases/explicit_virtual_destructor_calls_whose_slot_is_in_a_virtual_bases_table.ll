@@ -34,8 +34,8 @@ L0:
   %t18 = getelementptr inbounds ptr, ptr %t17, i64 0
   %t19 = load ptr, ptr %t18, align 8
   %t20 = call ptr %t19(ptr %t16, i32 0)
-  %t21 = call ptr @"??0E@@QEAA@XZ"(ptr @"static.55.0", i32 1)
-  store ptr @"static.55.0", ptr %v56, align 8
+  %t21 = call ptr @"??0E@@QEAA@XZ"(ptr @"static.55.1", i32 1)
+  store ptr @"static.55.1", ptr %v56, align 8
   %t22 = load ptr, ptr %v56, align 8
   %t23 = load ptr, ptr %t22, align 8
   %t24 = getelementptr inbounds i8, ptr %t23, i64 4
@@ -597,7 +597,7 @@ declare dso_local void @"??3@YAXPEAX_K@Z"(ptr, i64)
 
 @"static.52.0" = internal global [88 x i8] zeroinitializer, align 16
 
-@"static.55.0" = internal global [24 x i8] zeroinitializer, align 16
+@"static.55.1" = internal global [24 x i8] zeroinitializer, align 16
 
 $"??_8C4@@7B@" = comdat any
 

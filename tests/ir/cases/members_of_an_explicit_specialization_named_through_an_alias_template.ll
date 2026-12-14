@@ -12,7 +12,7 @@ L0:
 
 define dso_local dllexport ptr @"?Do@?$Helper@U?$PtrBase@UShader@@PEAU1@@@@@SAAEBHXZ"() {
 L0:
-  ret ptr @"static.38.3"
+  ret ptr @"static.38.0"
 }
 
 define dso_local i32 @"?run@@YAHXZ"() {
@@ -36,7 +36,7 @@ L0:
 
 $"?Do@?$Helper@H@@SAAEBHXZ" = comdat any
 
-@"static.38.3" = internal global i32 5, align 4
+@"static.38.0" = internal global i32 5, align 4
 
 $"?x@?1??Do@?$Helper@H@@SAAEBHXZ@4HA" = comdat any
 

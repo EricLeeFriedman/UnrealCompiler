@@ -5775,8 +5775,9 @@ bool eval(Eval* e, u32 node, Value* out, u32 depth) {
         case NodeKind::Call: return eval_call(e, n, out, depth);
         case NodeKind::Builtin: {
             // "offsetof(T, m)": how far into a T its member m is, in bytes.
-            if (kw_at(s, n.tok) != Kw::builtin_offsetof || n.first == 0 || n.first != n.last) return fail(e, Why::Constant);
+            if (kw_at(s, n.tok) != Kw::builtin_offsetof || n.first == 0) return fail(e, Why::Constant);
             const Node& tn = s->p->nodes.data[n.first];
+            u32 next_index = tn.next;  // (the expressions in "[...]", in order)
             QualType cls = read_type_id(s, tn.tok, tn.extra, e->env);
             if (cls != 0 && is_unresolved(s, cls)) return fail(e, unresolved_why(s, cls));
             const Type cc = cls != 0 ? canonical_type(s, cls) : Type{};
@@ -5799,9 +5800,30 @@ bool eval(Eval* e, u32 node, Value* out, u32 depth) {
                 u64 offset = 0;
                 if (layout == nullptr || !field_place(s, layout, member, &offset, 0)) return fail(e, why == Why::None ? Why::Constant : why);
                 total += offset;
+                within = decl_type(s, member, member_inst);
+                // (An element of an array member, "offsetof(S, Data[2])", "offsetof(S, A[I][1])".)
+                while (tok_is(s, tok + 1, Tok::LSquare)) {
+                    const Type ac = within != 0 && !is_unresolved(s, within) ? canonical_type(s, within) : Type{};
+                    u64 element = 0;
+                    u32 align = 0;
+                    Value index = {};
+                    if (next_index == 0 || ac.kind != TypeKind::Array || !sema_size_align(s, ac.a, &element, &align, &why)) return fail(e, Why::Constant);
+                    if (!eval(e, next_index, &index, depth + 1) || index.object != 0 || is_floating(s, index)) return false;
+                    next_index = s->p->nodes.data[next_index].next;
+                    total += (index.is_unsigned || index.width == 64 ? index.bits : static_cast<u64>(value_signed(index))) * element;
+                    within = ac.a;
+                    // (Past the brackets: to the "]" that closes them.)
+                    u32 nesting = 0;
+                    u32 close = tok + 1;
+                    for (u32 k = 0; k < 4096; ++k, ++close) {
+                        if (tok_is(s, close, Tok::LSquare)) ++nesting;
+                        if (tok_is(s, close, Tok::RSquare) && --nesting == 0) break;
+                    }
+                    if (!tok_is(s, close, Tok::RSquare)) return fail(e, Why::Constant);
+                    tok = close;
+                }
                 if (tok_is(s, tok + 1, Tok::RParen)) break;
                 if (!tok_is(s, tok + 1, Tok::Period)) return fail(e, Why::Constant);
-                within = decl_type(s, member, member_inst);
             }
             *out = make_value(total, 64, true);
             return true;

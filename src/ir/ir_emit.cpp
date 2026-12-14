@@ -12874,7 +12874,7 @@ Val expr(Emit* e, u32 node) {
                 zero.scalar = Scalar{kInt, 32, true};
                 return zero;
             }
-            if (kw_at(s, n.tok) == Kw::builtin_offsetof && n.first != 0 && n.first == n.last) {
+            if (kw_at(s, n.tok) == Kw::builtin_offsetof && n.first != 0) {
                 // "offsetof(T, m)": how far into a T its member m is, which is where m would
                 // be in a T at address 0.
                 const Node& tn = s->p->nodes.data[n.first];
@@ -19494,6 +19494,96 @@ UC_ASSERT_PLAIN_DATA(ConstImage);
 
 static bool image_value(Emit* e, ConstImage* image, QualType type, u32 node, u64 offset, u32 depth);
 
+// The name of variable `target` of a namespace, or static member, whose address is a constant
+// here: "@\"name\"" on the scratch arena, or empty. (Not another DLL's, whose address is read
+// when the program starts; nor a static member declared inline in its class that is not made
+// with the module.)
+static Str variable_address_text(Emit* e, u32 target) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    if (target == 0 || p->decls.data[target].kind != DeclKind::Var || (p->decls.data[target].flags & (kDeclTemplated | kDeclLocal))) return Str{};
+    const Decl& td = p->decls.data[target];
+    ScopeKind home = p->scopes.data[td.scope].kind;
+    bool static_member = home == ScopeKind::Class && has_specifier(s, member_declaration(s, target, 0), Kw::static_) && !decl_is_dependent(s, td.parent);
+    if ((home != ScopeKind::Namespace && !static_member) || is_imported(s, target)) return Str{};
+    QualType of = decl_type(s, target, 0);
+    if (of == 0 || is_unresolved(s, of)) return Str{};
+    if (static_member && td.parent == p->scopes.data[td.scope].owner && (has_specifier(s, target, Kw::inline_) || has_specifier(s, target, Kw::constexpr_)) &&
+        !made_at_start(e->m, target, 0, of)) {
+        return Str{};
+    }
+    u64 at = arena_pos(e->scratch);
+    putf(e->scratch, "@\"");
+    if (!sema_mangle(s, target, 0, e->scratch)) return Str{};
+    Str name = Str{reinterpret_cast<const char*>(e->scratch->base) + at + 2, arena_pos(e->scratch) - at - 2};
+    note_used(e->m, name, target, 0, false);
+    putf(e->scratch, "\"");
+    return Str{reinterpret_cast<const char*>(e->scratch->base) + at, arena_pos(e->scratch) - at};
+}
+
+// Lvalue `node` as a constant address: a variable of a namespace or a static member, a string
+// literal, or a member or an element of one at a constant place ("GObject.Member",
+// "Table[2].Name"). Its base in *base ("@\"name\"", "@.str.3") and the bytes after it in *offset.
+static bool constant_lvalue(Emit* e, u32 node, Str* base, u64* offset, u32 depth) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    if (node == 0 || depth > 16) return false;
+    const Node& n = p->nodes.data[node];
+    switch (n.kind) {
+        case NodeKind::Paren: return constant_lvalue(e, n.first, base, offset, depth + 1);
+        case NodeKind::String: {
+            Val v = string_literal(e, node);
+            if (e->why != nullptr || v.text.len == 0 || v.text.data[0] != '@') return false;
+            *base = v.text;
+            *offset = 0;
+            return true;
+        }
+        case NodeKind::Name: {
+            *base = variable_address_text(e, n.ref);
+            *offset = 0;
+            return base->len != 0;
+        }
+        case NodeKind::Member: {
+            // "x.m" of a field of x's own class, not a bit-field.
+            if (n.op != static_cast<u16>(Tok::Period)) return false;
+            u32 field = 0;
+            u32 inst = 0;
+            if (!body_member(&e->typer, node, &field, &inst) || field == 0 || p->decls.data[field].kind != DeclKind::Field) return false;
+            Expr object = body_expr(&e->typer, n.first);
+            if (object.type == 0 || is_unresolved(s, object.type) || canonical_type(s, object.type).kind != TypeKind::Record) return false;
+            const RecordLayout* layout = plain_layout(s, canonical(s, object.type) & ~kQualMask);
+            if (layout == nullptr) return false;
+            for (u32 i = 0; i < layout->field_count; ++i) {
+                if (s->field_decls.data[layout->first_field + i] != field) continue;
+                bool bit_field = false;
+                (void)field_bit_width(s, field, layout->inst, &bit_field);
+                u64 bits = s->field_offsets.data[layout->first_field + i];
+                if (bit_field || bits % 8 != 0 || !constant_lvalue(e, n.first, base, offset, depth + 1)) return false;
+                *offset += bits / 8;
+                return true;
+            }
+            return false;
+        }
+        case NodeKind::Subscript: {
+            // "a[k]" of an array a, k a constant.
+            if (is_overloaded(e, node) || n.first == 0 || n.first == n.last) return false;
+            Expr array = body_expr(&e->typer, n.first);
+            const Type ac = array.type != 0 && !is_unresolved(s, array.type) ? canonical_type(s, array.type) : Type{};
+            u64 element_size = 0;
+            u32 element_align = 0;
+            Why why = Why::None;
+            Value index = {};
+            if (ac.kind != TypeKind::Array || !sema_size_align(s, ac.a, &element_size, &element_align, &why)) return false;
+            if (!eval_node(s, n.last, e->typer.env, &index, &why) || index.object != 0) return false;
+            i64 k = index.is_unsigned || index.width == 64 ? static_cast<i64>(index.bits) : value_signed(index);
+            if (k < 0 || static_cast<u64>(k) > ac.b || !constant_lvalue(e, n.first, base, offset, depth + 1)) return false;
+            *offset += static_cast<u64>(k) * element_size;
+            return true;
+        }
+        default: return false;
+    }
+}
+
 // The address `node` writes, for a pointer of type `pointer`: a string literal's, a function's or
 // a variable's ("&X", or an array "X" that becomes the address of its first element). Empty if
 // it is not one of those.
@@ -19597,7 +19687,41 @@ static Str image_address(Emit* e, u32 node, QualType pointer) {
         named = Str{reinterpret_cast<const char*>(e->scratch->base) + at, arena_pos(e->scratch) - at};
         note_used(e->m, named, target, 0, false);
     }
-    if (named.len == 0) return Str{};
+    if (named.len == 0) {
+        // "&GObject.Member", "&Table[1].Name", "TEXT("abc") + 1": a member or an element of a
+        // variable, or of a string literal, at a place that is a constant, as clang has it.
+        Str base = {};
+        u64 at = 0;
+        const Node& in = p->nodes.data[inner];
+        bool address_of = in.kind == NodeKind::Unary && in.op == static_cast<u16>(Tok::Amp) && in.first != 0 && !is_overloaded(e, inner);
+        bool plus = in.kind == NodeKind::Binary && in.op == static_cast<u16>(Tok::Plus) && in.first != 0 && in.first != in.last && !is_overloaded(e, inner);
+        u32 lvalue = address_of ? in.first : plus ? in.first : 0;
+        Expr typed = lvalue != 0 ? body_expr(&e->typer, lvalue) : Expr{};
+        const Type lt = typed.type != 0 && !is_unresolved(s, typed.type) ? canonical_type(s, typed.type) : Type{};
+        // (The address is that of what `pointer` points to: of the lvalue's own type, or of an
+        // array's element, or void. A cast between classes is not followed here.)
+        const Type pc = canonical_type(s, pointer);
+        QualType pointee = pc.kind == TypeKind::Pointer ? canonical(s, pc.a) & ~kQualMask : 0;
+        QualType own = address_of ? canonical(s, typed.type) & ~kQualMask : lt.kind == TypeKind::Array ? canonical(s, lt.a) & ~kQualMask : 0;
+        bool fits = pointee != 0 && own != 0 && (pointee == own || (canonical_type(s, pointee).kind == TypeKind::Builtin && canonical_type(s, pointee).builtin == Builtin::Void));
+        if (fits && constant_lvalue(e, lvalue, &base, &at, 0)) {
+            if (plus) {
+                u64 element_size = 0;
+                u32 element_align = 0;
+                Why why = Why::None;
+                Value index = {};
+                if (!sema_size_align(s, lt.a, &element_size, &element_align, &why) || !eval_node(s, in.last, e->typer.env, &index, &why) || index.object != 0) return Str{};
+                i64 k = index.is_unsigned || index.width == 64 ? static_cast<i64>(index.bits) : value_signed(index);
+                if (k < 0 || static_cast<u64>(k) > lt.b) return Str{};
+                at += static_cast<u64>(k) * element_size;
+            }
+            if (at == 0) return base;
+            u64 text_at = arena_pos(e->scratch);
+            putf(e->scratch, "getelementptr (i8, ptr %.*s, i64 %llu)", S(base), static_cast<unsigned long long>(at));
+            return Str{reinterpret_cast<const char*>(e->scratch->base) + text_at, arena_pos(e->scratch) - text_at};
+        }
+        return Str{};
+    }
     char* text = static_cast<char*>(arena_push(e->scratch, named.len + 3, 1));
     text[0] = '@';
     text[1] = '"';
@@ -19759,6 +19883,64 @@ static bool is_value_init_construct(Emit* e, u32 node, QualType type) {
     return typed.type != 0 && !is_unresolved(e->s, typed.type) && (canonical(e->s, typed.type) & ~kQualMask) == (canonical(e->s, type) & ~kQualMask);
 }
 
+static bool image_record(Emit* e, ConstImage* image, QualType type, u32 node, u64 offset, u32 depth);
+
+// Whether the unnamed struct or union `key` (of instance `inst`) has a member named `name`,
+// its own or one of an unnamed struct or union in it.
+static bool names_member(Sema* s, u32 key, u32 inst, u32 name) {
+    const Parser* p = s->p;
+    const RecordLayout* layout = plain_layout(s, type_record(s, key, inst));
+    if (layout == nullptr) return false;
+    for (u32 i = 0; i < layout->field_count; ++i) {
+        u32 field = s->field_decls.data[layout->first_field + i];
+        const Decl& fd = p->decls.data[field];
+        if (fd.kind == DeclKind::Field && fd.name == name) return true;
+        if (fd.kind == DeclKind::Class && fd.reserved == kClassAnonymousMember && names_member(s, tag_key(s, field), layout->inst, name)) return true;
+    }
+    return false;
+}
+
+// The value of union `layout` (at `offset`) from list item `item`: the member it designates,
+// ".Opaque = UINT32_MAX", or else the first named one; the rest of its bytes are zero.
+static bool image_union_item(Emit* e, ConstImage* image, const RecordLayout* union_layout, u32 item, u64 offset, u32 depth) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    const RecordLayout layout = *union_layout;
+    u32 value_node = item;
+    u32 wanted = 0;
+    if (p->nodes.data[item].kind == NodeKind::Designator) {
+        const Node& dn = p->nodes.data[item];
+        if (tok_at(s, dn.tok).kind != Tok::Identifier || dn.last == 0) return false;
+        wanted = tok_at(s, dn.tok).ident;
+        value_node = dn.last;
+    }
+    for (u32 i = 0; i < layout.field_count; ++i) {
+        u32 field = s->field_decls.data[layout.first_field + i];
+        const Decl& fd = p->decls.data[field];
+        // (An unnamed struct in the union, "union { struct { uint32 A : 16; ... }; uint32
+        // Opaque; }": passed over for a member named after it.)
+        if (fd.kind == DeclKind::Class && fd.reserved == kClassAnonymousMember && wanted != 0 && !names_member(s, tag_key(s, field), layout.inst, wanted)) continue;
+        // (Or the first member, given a list of its own: "{ { 1, 2 } }".)
+        if (fd.kind == DeclKind::Class && fd.reserved == kClassAnonymousMember && wanted == 0 && p->nodes.data[value_node].kind == NodeKind::InitList) {
+            u64 at = s->field_offsets.data[layout.first_field + i];
+            return at % 8 == 0 && image_record(e, image, type_record(s, tag_key(s, field), layout.inst), value_node, offset + at / 8, depth + 1);
+        }
+        if (fd.kind != DeclKind::Field) return false;
+        if (fd.name == 0 || (wanted != 0 && fd.name != wanted)) continue;
+        bool bit_field = false;
+        (void)field_bit_width(s, field, layout.inst, &bit_field);
+        QualType field_type = decl_type(s, field, layout.inst);
+        if (bit_field || field_type == 0 || is_unresolved(s, field_type)) return false;
+        NodeKind kind = p->nodes.data[value_node].kind;
+        if (kind == NodeKind::Designator || kind == NodeKind::Pack) return false;
+        Type fc = canonical_type(s, field_type);
+        if (fc.kind == TypeKind::Record && kind == NodeKind::Construct) kind = is_value_init_construct(e, value_node, field_type) ? NodeKind::InitList : p->nodes.data[braced_list_of_construct(e, value_node, field_type)].kind;
+        if ((fc.kind == TypeKind::Record || fc.kind == TypeKind::Array) && kind != NodeKind::InitList) return false;
+        return image_value(e, image, field_type, value_node, offset + s->field_offsets.data[layout.first_field + i] / 8, depth + 1);
+    }
+    return false;
+}
+
 static bool image_record(Emit* e, ConstImage* image, QualType type, u32 node, u64 offset, u32 depth) {
     Sema* s = e->s;
     const Parser* p = s->p;
@@ -19777,32 +19959,8 @@ static bool image_record(Emit* e, ConstImage* image, QualType type, u32 node, u6
         // of its bytes are zero. ("union { float f[4]; XMVECTOR v; }" of DirectXMath's
         // XMVECTORF32 constants.)
         if (item == 0) return zero_object(s, type, 0);
-        u32 value_node = item;
-        u32 wanted = 0;
-        if (p->nodes.data[item].kind == NodeKind::Designator) {
-            const Node& dn = p->nodes.data[item];
-            if (tok_at(s, dn.tok).kind != Tok::Identifier || dn.last == 0) return false;
-            wanted = tok_at(s, dn.tok).ident;
-            value_node = dn.last;
-        }
         if (p->nodes.data[item].next != 0) return false;
-        for (u32 i = 0; i < layout.field_count; ++i) {
-            u32 field = s->field_decls.data[layout.first_field + i];
-            const Decl& fd = p->decls.data[field];
-            if (fd.kind != DeclKind::Field) return false;  // (an unnamed struct in a union)
-            if (fd.name == 0 || (wanted != 0 && fd.name != wanted)) continue;
-            bool bit_field = false;
-            (void)field_bit_width(s, field, layout.inst, &bit_field);
-            QualType field_type = decl_type(s, field, layout.inst);
-            if (bit_field || field_type == 0 || is_unresolved(s, field_type)) return false;
-            NodeKind kind = p->nodes.data[value_node].kind;
-            if (kind == NodeKind::Designator || kind == NodeKind::Pack) return false;
-            Type fc = canonical_type(s, field_type);
-            if (fc.kind == TypeKind::Record && kind == NodeKind::Construct) kind = is_value_init_construct(e, value_node, field_type) ? NodeKind::InitList : p->nodes.data[braced_list_of_construct(e, value_node, field_type)].kind;
-            if ((fc.kind == TypeKind::Record || fc.kind == TypeKind::Array) && kind != NodeKind::InitList) return false;
-            return image_value(e, image, field_type, value_node, offset + s->field_offsets.data[layout.first_field + i] / 8, depth + 1);
-        }
-        return false;
+        return image_union_item(e, image, &layout, item, offset, depth);
     }
     // Bases first, each from a list of its own; then the members in order. What the list leaves
     // out is zero, where nothing else is said of it.
@@ -19830,6 +19988,20 @@ static bool image_record(Emit* e, ConstImage* image, QualType type, u32 node, u6
             if (at % 8 != 0) return false;
             if (item == 0) {
                 if (!zero_object(s, inner, 0)) return false;
+                continue;
+            }
+            // (An unnamed union given one value of the list itself, ".Opaque = UINT32_MAX" or
+            // "{ 5 }", the braces left out: that value is its member's. A member named after it
+            // leaves it zero.)
+            const RecordLayout* inner_layout = plain_layout(s, inner);
+            if (p->nodes.data[item].kind != NodeKind::InitList && inner_layout != nullptr && (inner_layout->flags & kLayoutUnion)) {
+                if (p->nodes.data[item].kind == NodeKind::Designator && (tok_at(s, p->nodes.data[item].tok).kind != Tok::Identifier ||
+                                                                       !names_member(s, tag_key(s, field), layout.inst, tok_at(s, p->nodes.data[item].tok).ident))) {
+                    if (!zero_object(s, inner, 0)) return false;
+                    continue;
+                }
+                if (!image_union_item(e, image, inner_layout, item, offset + at / 8, depth + 1)) return false;
+                item = p->nodes.data[item].next;
                 continue;
             }
             if (p->nodes.data[item].kind != NodeKind::InitList || !image_record(e, image, inner, item, offset + at / 8, depth + 1)) return false;

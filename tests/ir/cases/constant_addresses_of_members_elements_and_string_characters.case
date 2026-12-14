@@ -1,0 +1,17 @@
+// Pointers a global holds to a member or an element of another global, or into a string
+// literal: constant data, as clang-cl writes them, so that no initializer of another object
+// file, run first, reads null.
+struct S { int a; short b; long long c; int d[3]; };
+struct Outer { S inner[2]; const char* name; };
+S s = {1, 2, 33, {4, 5, 6}};
+Outer o = {{{7, 8, 9, {10, 11, 12}}, {13, 14, 15, {16, 17, 18}}}, "outer"};
+long long* to_member = &s.c;
+int* to_element = &s.d[1];
+int* to_nested = &o.inner[1].d[2];
+void* as_void = &o.inner[1];
+const char* into_literal = "tuv" + 1;
+char text[8] = "abcdefg";
+char* into_array = text + 3;
+int run() {
+  return (int)*to_member + *to_element * 100 + *to_nested * 1000 + (as_void == &o.inner[1]) * 7 + into_literal[0] + *into_array;
+}

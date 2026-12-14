@@ -88,37 +88,21 @@ L8:
 
 define internal zeroext i1 @"lambda.0"(ptr %closure) {
 L0:
-  %t0 = load atomic i32, ptr @"static.27.0.guard" unordered, align 4
-  %t1 = call align 4 ptr @llvm.threadlocal.address.p0(ptr align 4 @_Init_thread_epoch)
-  %t2 = load i32, ptr %t1, align 4
-  %t3 = icmp sgt i32 %t0, %t2
-  br i1 %t3, label %L1, label %L3
+  %t0 = getelementptr inbounds i8, ptr @"static.27.0", i64 8
+  %t1 = load i32, ptr %t0, align 4
+  %t2 = icmp eq i32 %t1, 7
+  br i1 %t2, label %L1, label %L2
 L1:
-  call void @_Init_thread_header(ptr @"static.27.0.guard")
-  %t4 = load atomic i32, ptr @"static.27.0.guard" unordered, align 4
-  %t5 = icmp eq i32 %t4, -1
-  br i1 %t5, label %L2, label %L3
+  %t3 = load ptr, ptr @"static.27.0", align 8
+  %t4 = sext i32 0 to i64
+  %t5 = getelementptr inbounds i8, ptr %t3, i64 %t4
+  %t6 = load i8, ptr %t5, align 1
+  %t7 = sext i8 %t6 to i32
+  %t8 = icmp ne i32 %t7, 0
+  br label %L2
 L2:
-  %v27 = getelementptr inbounds i8, ptr @"static.27.0", i64 0
-  %t6 = call ptr @"??0Rec@@QEAA@PEBDH@Z"(ptr %v27, ptr @.str.3, i32 7)
-  call void @_Init_thread_footer(ptr @"static.27.0.guard")
-  br label %L3
-L3:
-  %t7 = getelementptr inbounds i8, ptr @"static.27.0", i64 8
-  %t8 = load i32, ptr %t7, align 4
-  %t9 = icmp eq i32 %t8, 7
-  br i1 %t9, label %L4, label %L5
-L4:
-  %t10 = load ptr, ptr @"static.27.0", align 8
-  %t11 = sext i32 0 to i64
-  %t12 = getelementptr inbounds i8, ptr %t10, i64 %t11
-  %t13 = load i8, ptr %t12, align 1
-  %t14 = sext i8 %t13 to i32
-  %t15 = icmp ne i32 %t14, 0
-  br label %L5
-L5:
-  %t16 = phi i1 [ false, %L3 ], [ %t15, %L4 ]
-  ret i1 %t16
+  %t9 = phi i1 [ false, %L0 ], [ %t8, %L1 ]
+  ret i1 %t9
 }
 
 define dso_local zeroext i1 @"?lam@@YA_NH@Z"(i32 %a0) {
@@ -178,14 +162,6 @@ L0:
 
 $"??0Rec@@QEAA@PEBDH@Z" = comdat any
 
-@_Init_thread_epoch = external thread_local global i32, align 4
-
-declare dso_local void @_Init_thread_header(ptr)
-
-declare dso_local void @_Init_thread_footer(ptr)
-
-declare nonnull ptr @llvm.threadlocal.address.p0(ptr nonnull)
-
 @.str.0 = private unnamed_addr constant [9 x i8] c"main.cpp\00", align 1
 
 @.str.1 = private unnamed_addr constant [9 x i8] c"main.cpp\00", align 1
@@ -194,7 +170,5 @@ declare nonnull ptr @llvm.threadlocal.address.p0(ptr nonnull)
 
 @.str.3 = private unnamed_addr constant [9 x i8] c"main.cpp\00", align 1
 
-@"static.27.0" = internal global [16 x i8] zeroinitializer, align 8
-
-@"static.27.0.guard" = internal global i32 0, align 4
+@"static.27.0" = internal constant <{ ptr, [8 x i8] }> <{ ptr @.str.3, [8 x i8] c"\07\00\00\00\00\00\00\00" }>, align 8
 

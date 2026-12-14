@@ -10820,6 +10820,11 @@ u32 list_items_into(Emit* e, u32 first_item, Str to, QualType type, bool elided)
         }
         // One member from `from` (`own`: the item as written, not an element of a pack).
         auto field_from = [&](u32 from, bool own) -> bool {
+            // (An unnamed bit-field takes no value from the list.)
+            while (index < layout->field_count && p->decls.data[s->field_decls.data[layout->first_field + index]].kind == DeclKind::Field &&
+                   p->decls.data[s->field_decls.data[layout->first_field + index]].name == 0) {
+                ++index;
+            }
             if (index >= layout->field_count) {
                 fail(e, "a list of initializers of this form");
                 return false;
@@ -19286,6 +19291,19 @@ static Str image_address(Emit* e, u32 node, QualType pointer) {
         Val v = string_literal(e, inner);
         if (e->why != nullptr || v.text.len == 0) return Str{};
         return v.text;
+    }
+    if (inner != 0 && p->nodes.data[inner].kind == NodeKind::Call && p->nodes.data[inner].first != 0 && p->nodes.data[p->nodes.data[inner].first].next == 0 &&
+        p->nodes.data[p->nodes.data[inner].first].kind == NodeKind::Name && p->nodes.data[p->nodes.data[inner].first].ref == 0) {
+        // "__builtin_FILE()", "__builtin_FUNCTION()" (UE's ensure records): the string of
+        // where the call is written, a constant address as a string literal's is.
+        const PpToken& word = tok_at(s, p->nodes.data[p->nodes.data[inner].first].tok);
+        Str text = word.kind == Tok::Identifier ? ident_text(s, word.ident) : Str{};
+        if (str_eq(text, str_lit("__builtin_FILE")) || str_eq(text, str_lit("__builtin_FUNCTION"))) {
+            u64 before = arena_pos(e->out);
+            Val v = expr(e, inner);
+            if (e->why != nullptr || v.text.len == 0 || v.text.data[0] != '@' || arena_pos(e->out) != before) return Str{};
+            return v.text;
+        }
     }
     {
         // An element of such an array at an index that is a constant, "&Table[1]" or

@@ -280,6 +280,8 @@ struct Module {
     bool uses_tlregdtor;           // __tlregdtor, which ends a thread's thread_local objects with it
     Array<Str> thread_init_names;  // the functions that make a thread_local variable of a namespace,
                                    //   run for each thread by __tls_init (".CRT$XDU"), not llvm.global_ctors
+    Array<Str> thread_init_keys;   //   and for each, an inline one's name, whose comdat holds its own
+                                   //   ".CRT$XDU" entry instead (empty for the rest)
 };
 
 enum : u32 { kMaxTemps = 2048 };
@@ -21311,6 +21313,7 @@ static void emit_global_made_here(Module* m, u32 var, QualType type, u32 inst, b
     if (per_thread) comdat = false;
     if (per_thread) {
         m->thread_init_names.push(init_name);
+        m->thread_init_keys.push(is_inline ? name : Str{});
     } else {
         ++m->global_inits;
         m->global_init_names.push(init_name);
@@ -24109,6 +24112,7 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
     m->global_init_names.init(scratch, 16);
     m->global_init_keys.init(scratch, 16);
     m->thread_init_names.init(scratch, 4);
+    m->thread_init_keys.init(scratch, 4);
     m->debug = !options.no_debug_info;
     m->prefix_decls = options.prefix_decls;
     m->pch_object = options.pch_object;
@@ -24384,11 +24388,32 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
     }
     if (m->thread_init_names.count != 0) {
         // What makes the thread_local variables of namespaces, for each thread as it starts:
-        // __tls_init, which the C runtime's ".CRT$XDU" table names, as clang has it.
-        put(out, str_lit("define internal void @__tls_init() {\nL0:\n"));
-        for (u32 i = 0; i < m->thread_init_names.count; ++i) putf(out, "  call void @\"%.*s\"()\n", S(m->thread_init_names.data[i]));
-        put(out, str_lit("  ret void\n}\n\n@\"__tls_init$initializer$\" = internal constant ptr @__tls_init, section \".CRT$XDU\"\n\n"
-                         "@llvm.used = appending global [1 x ptr] [ptr @\"__tls_init$initializer$\"], section \"llvm.metadata\"\n\n"));
+        // __tls_init, which the C runtime's ".CRT$XDU" table names, as clang has it. An inline
+        // one's function has an entry of its own in that table, in the variable's comdat, so that
+        // the program keeps one, not one in each object file's __tls_init, which would make it
+        // again for each object file that defines it.
+        u32 keyed = 0;
+        for (u32 i = 0; i < m->thread_init_names.count; ++i) {
+            if (m->thread_init_keys.data[i].len == 0) continue;
+            ++keyed;
+            putf(out, "@\"%.*s$initializer$\" = internal constant ptr @\"%.*s\", section \".CRT$XDU\", comdat($\"%.*s\")\n\n", S(m->thread_init_names.data[i]),
+                 S(m->thread_init_names.data[i]), S(m->thread_init_keys.data[i]));
+        }
+        bool shared = keyed != m->thread_init_names.count;
+        if (shared) {
+            put(out, str_lit("define internal void @__tls_init() {\nL0:\n"));
+            for (u32 i = 0; i < m->thread_init_names.count; ++i) {
+                if (m->thread_init_keys.data[i].len == 0) putf(out, "  call void @\"%.*s\"()\n", S(m->thread_init_names.data[i]));
+            }
+            put(out, str_lit("  ret void\n}\n\n@\"__tls_init$initializer$\" = internal constant ptr @__tls_init, section \".CRT$XDU\"\n\n"));
+        }
+        putf(out, "@llvm.used = appending global [%u x ptr] [", keyed + (shared ? 1 : 0));
+        u32 written = 0;
+        for (u32 i = 0; i < m->thread_init_names.count; ++i) {
+            if (m->thread_init_keys.data[i].len != 0) putf(out, "%sptr @\"%.*s$initializer$\"", written++ != 0 ? ", " : "", S(m->thread_init_names.data[i]));
+        }
+        if (shared) putf(out, "%sptr @\"__tls_init$initializer$\"", written != 0 ? ", " : "");
+        put(out, str_lit("], section \"llvm.metadata\"\n\n"));
     }
     // (Each only where the module does not use that function by name itself, defining or
     // declaring it: "operator new[]" defined by a module's boilerplate, the C library's

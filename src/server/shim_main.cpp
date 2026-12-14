@@ -23,6 +23,10 @@
 //   UCC_VERBOSE=1         print one line per compile on stderr
 //   UCC_FRONTEND=0        no frontend route, whatever ucc.cfg says
 //   UCC_KEEP_IR=1         the frontend route leaves its module beside the object (<object>.ucc.ll)
+//   UCC_REAL_COMPILER=X   the compiler to pass through to, in place of ucc.cfg's real_compiler
+//                         (ucc-build sets it to the clang-cl UBT chose, see docs/packaging.md)
+//   UCC_CACHE_DIR=X       in place of ucc.cfg's cache_dir
+//   UCC_FRONTEND_LOG=X    in place of ucc.cfg's frontend_log
 #include "base/arena.h"
 #include "base/heap_guard.h"
 #include "server/args.h"
@@ -55,6 +59,7 @@ struct Shim {
     Arena* arena;
     Config config;
     OsStr compiler;
+    OsStr frontend_log;  // empty: no log
     OsStr endpoint;
     ClientInfo info;
     StdioRelay relay;
@@ -85,7 +90,10 @@ static CcSettings frontend_settings(Shim* shim) {
         s.clang = sep ? os_path_join(arena, {path, dir}, "clang") : os_from_cstr(arena, "clang");
 #endif
     }
-    s.cache_dir = shim->config.cache_dir.size ? os_from_utf8(arena, shim->config.cache_dir) : os_path_join(arena, os_exe_dir(arena), "ucc-cache");
+    OsStr cache_dir = os_getenv(arena, "UCC_CACHE_DIR");
+    if (!cache_dir.empty()) s.cache_dir = cache_dir;
+    else if (shim->config.cache_dir.size) s.cache_dir = os_from_utf8(arena, shim->config.cache_dir);
+    else s.cache_dir = os_path_join(arena, os_exe_dir(arena), "ucc-cache");
     s.debug_info = shim->config.frontend_debug_info != 0;
     s.keep_ir = env_flag(arena, "UCC_KEEP_IR");
     s.verbose = shim->verbose;
@@ -95,7 +103,7 @@ static CcSettings frontend_settings(Shim* shim) {
 // One line in the frontend log: who compiled it, how long our try took, the source, and why
 // clang-cl compiled it when it did. The writes of concurrent compiles do not interleave.
 static void frontend_log(Shim* shim, const char* who, u64 ns, Str source, const char* why) {
-    if (shim->config.frontend_log.size == 0) return;
+    if (shim->frontend_log.empty()) return;
     char line[4096];
     u64 n = 0;
     auto put = [&](const char* text, u64 len) {
@@ -116,7 +124,7 @@ static void frontend_log(Shim* shim, const char* who, u64 ns, Str source, const 
     put("\t", 1);
     put(why, strlen(why));
     put("\n", 1);
-    os_append_file(os_from_utf8(shim->arena, shim->config.frontend_log), {reinterpret_cast<const u8*>(line), n});
+    os_append_file(shim->frontend_log, {reinterpret_cast<const u8*>(line), n});
 }
 
 // The process started with kFrontendFlag: compiles in this process and exits with 0 or a reason.
@@ -213,11 +221,16 @@ static int shim_main(int argc, char** argv) {
         errf("ucc: %s line %u is not 'key = value'\n", os_to_utf8(&arena, config_path), shim.config.error_line);
         return kShimFailure;
     }
-    if (shim.config.real_compiler.size == 0) {
-        errf("ucc: %s does not set real_compiler\n", os_to_utf8(&arena, config_path));
-        return kShimFailure;
+    shim.compiler = os_getenv(&arena, "UCC_REAL_COMPILER");
+    if (shim.compiler.empty()) {
+        if (shim.config.real_compiler.size == 0) {
+            errf("ucc: %s does not set real_compiler, and UCC_REAL_COMPILER is not set\n", os_to_utf8(&arena, config_path));
+            return kShimFailure;
+        }
+        shim.compiler = os_from_utf8(&arena, shim.config.real_compiler);
     }
-    shim.compiler = os_from_utf8(&arena, shim.config.real_compiler);
+    shim.frontend_log = os_getenv(&arena, "UCC_FRONTEND_LOG");
+    if (shim.frontend_log.empty() && shim.config.frontend_log.size) shim.frontend_log = os_from_utf8(&arena, shim.config.frontend_log);
 
     if (argc > 1 && strcmp(argv[1], kFrontendFlag) == 0) return frontend_child(&shim, argc, argv);
     if (shim.config.frontend && !env_off(&arena, "UCC_FRONTEND")) try_frontend(&shim, argc, argv);

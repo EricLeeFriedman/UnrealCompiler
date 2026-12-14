@@ -8,7 +8,9 @@
 // in one process, the ones the most work is waiting on first.
 //
 // Every action is run as the command UBT wrote, which is the fallback compiler (clang-cl or
-// cl) for compiles. Route::Frontend in exec/graph.h is where our own compiler takes over.
+// cl) for compiles. With --frontend, clang-cl compiles go to ucc-shim instead, which compiles
+// each C++ file with our frontend and hands the rest to that clang-cl (docs/packaging.md).
+// Route::Frontend in exec/graph.h is where our own compiler will take whole groups at once.
 #include "base/arena.h"
 #include "exec/cmdline.h"
 #include "exec/graph.h"
@@ -40,6 +42,8 @@ static const char kUsage[] =
     "  --stop-on-error    start nothing new after the first failure\n"
     "  --no-pch-debug-info  run PCH compiles exactly as UBT wrote them\n"
     "  --server <exe>     send compiles to the compile server, starting this one if none runs\n"
+    "  --frontend <shim>  clang-cl compiles go to this ucc-shim, which compiles C++ files with our\n"
+    "                     frontend and passes the rest to the build's clang-cl\n"
     "  --report <file>    write groups, PCHs and per-action timings as JSON\n"
     "  --history <file>   schedule by the action times in this file, and add this run's to it\n"
     "  --quiet            print only failures and the summary\n"
@@ -52,6 +56,7 @@ struct Options {
     Str report_path;
     Str history_path;
     Str server_exe;
+    Str frontend_shim;
     RunOptions run;
     bool keep_actions;
     bool no_pch_debug_info;
@@ -93,6 +98,8 @@ static bool parse_options(Slice<Str> args, Options* options) {
             options->report_path = args[++i];
         } else if (str_eq(arg, str_lit("--server")) && has_value) {
             options->server_exe = args[++i];
+        } else if (str_eq(arg, str_lit("--frontend")) && has_value) {
+            options->frontend_shim = args[++i];
         } else if (str_eq(arg, str_lit("--history")) && has_value) {
             options->history_path = args[++i];
         } else if (str_eq(arg, str_lit("--actions")) && has_value && is_ubt) {
@@ -143,6 +150,28 @@ static int build(Arena* arena, const Options& options, Str path) {
     graph_analyze(graph);
     u32 pch_debug_info = options.no_pch_debug_info ? 0 : graph_share_pch_debug_info(graph);
     if (options.server_exe.len != 0) graph_route_to_server(graph);
+    Str clang_cl = {};
+    bool clang_cl_is_shim = false;
+    u32 frontend = 0;
+    if (options.frontend_shim.len != 0) {
+        clang_cl = push_str(arena, graph_clang_cl(graph));
+        // A build whose clang-cl is already our shim (the LLVM_CUSTOM_PATH toolchain of
+        // tools/ubt/install-toolchain.ps1, which keeps ucc.cfg beside it) has our frontend
+        // through it; routing it again would make the shim its own real compiler.
+        if (clang_cl.len != 0) {
+            Str dir = Str{clang_cl.data, clang_cl.len - path_leaf(clang_cl).len};
+            Text cfg = {};
+            text_init(&cfg, arena);
+            put(&cfg, dir);
+            put(&cfg, "ucc.cfg");
+            Str cfg_path = text_str(&cfg);
+            clang_cl_is_shim = ucc::os_file_exists(ucc::os_from_utf8(arena, {reinterpret_cast<const u8*>(cfg_path.data), cfg_path.len}));
+        }
+        if (clang_cl.len != 0 && !clang_cl_is_shim) {
+            frontend = graph_route_to_frontend(graph, clang_cl, options.frontend_shim);
+            env_set(arena, str_lit("UCC_REAL_COMPILER"), clang_cl);
+        }
+    }
     // A history file that does not exist yet is the first run with one.
     Str history = {};
     if (options.history_path.len != 0 && file_read(arena, options.history_path, &history))
@@ -158,6 +187,25 @@ static int build(Arena* arena, const Options& options, Str path) {
             put(&text, "ucc-build: ");
             put_u64(&text, pch_debug_info);
             put(&text, " precompiled headers will hold the debug info of their types\n");
+        }
+        if (options.frontend_shim.len != 0) {
+            u32 compiles = 0;
+            for (u32 i = 0; i < graph->actions.count; ++i) compiles += graph->actions[i].kind == ActionKind::Compile;
+            put(&text, "ucc-build: our frontend: ");
+            if (frontend != 0) {
+                put_u64(&text, frontend);
+                put(&text, " of ");
+                put_u64(&text, compiles);
+                put(&text, " compiles go to it, with ");
+                put(&text, clang_cl);
+                put(&text, " for what it cannot compile\n");
+            } else if (clang_cl_is_shim) {
+                put(&text, "the build's clang-cl is already our shim\n");
+            } else if (compiles != 0) {
+                put(&text, "not used, this build does not compile with clang-cl (use -Compiler=Clang)\n");
+            } else {
+                put(&text, "no compiles\n");
+            }
         }
     }
     print(text_str(&text));

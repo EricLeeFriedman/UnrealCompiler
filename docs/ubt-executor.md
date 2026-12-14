@@ -17,10 +17,13 @@ that takes whole groups at once will plug in.
 ## Inside UBT
 
 The usual way. Once installed, every UBT build (Build.bat, an IDE's build command, UAT) hands
-its actions to `ucc-build`, with nothing else to change:
+its actions to `ucc-build`, with nothing else to change. The compiler goes into the project or
+engine as a package folder, and the engine gets a small executor that finds it
+([packaging.md](packaging.md)):
 
 ```powershell
 cmake --build build --config Release
+python tools\package\make_package.py --dest <engine root>\Engine\Source\ThirdParty\UnrealCompiler
 powershell -ExecutionPolicy Bypass -File tools\engine\install-ucc-executor.ps1
 ```
 
@@ -28,15 +31,14 @@ UBT picks its executor from a fixed list (UBA, XGE, SNDBS, FASTBuild), and plugi
 one, so the script changes the engine checkout. It copies our executor,
 `tools/engine/ubt/UccBuildExecutor.cs`, to
 `Engine/Restricted/UnrealCompiler/Source/Programs/UnrealBuildTool/`, a folder UBT's project
-compiles with its own sources. It adds one line to the start of `ExecutorFactory.GetExecutor`
-and `PrecreateExecutor` that returns our executor when `ucc-build.exe` is installed, copies
-`ucc-build.exe` and `ucc-server.exe` to `Engine/Binaries/Win64/UnrealCompiler/`, and rebuilds
-UBT. No engine source goes into this repository. Run it again after rebuilding `ucc-build`;
-`-Uninstall` takes it all out.
+compiles with its own sources, adds one line to the start of `ExecutorFactory.GetExecutor`
+and `PrecreateExecutor` that returns our executor when it finds a package, and rebuilds UBT. No
+engine source goes into this repository. Rebuilding `ucc-build` means making the package again;
+`-Uninstall` takes the executor out.
 
 The executor writes the actions in the format of `-WriteOutdatedActions` (below) and runs
-`ucc-build run` on them, with each build's times kept in
-`Engine/Intermediate/UccBuild/history.txt`. `ucc-build`'s output goes through UBT's log parser,
+`ucc-build run --frontend <package>\Win64\ucc-shim.exe` on them, with each build's times kept in
+`<project>/Intermediate/UccBuild/history.txt`. `ucc-build`'s output goes through UBT's log parser,
 so errors are reported as with UBT's own executors, and UBT checks the outputs afterwards as
 usual. A one-file change through the engine's own Build.bat:
 
@@ -47,9 +49,9 @@ Total time in ucc-build executor: 8.50 seconds
 ```
 
 Environment variables: `UCC_BUILD_DISABLE=1` gives a build UBT's own executor again (the
-benchmark and `compare_executors.py` set it for UBT's runs), `UCC_BUILD_ARGS` adds `ucc-build`
-options such as `--server <path>\ucc-server.exe` or `--jobs 20`, and `UCC_BUILD_EXE` uses another
-`ucc-build.exe`.
+benchmark and `compare_executors.py` set it for UBT's runs), `UCC_FRONTEND=0` runs every compile
+as UBT wrote it, `UCC_BUILD_ARGS` adds `ucc-build` options such as
+`--server <path>\ucc-server.exe` or `--jobs 20`, and `UCC_ROOT` names the package to use.
 
 ## How it gets the actions
 
@@ -76,7 +78,9 @@ lists, runs the actions and exits with 0 if all succeeded, 1 if an action failed
 or load error, or UBT's own exit code if planning failed.
 
 Options: `--jobs <n>` (default one per physical core), `--stop-on-error`, `--report <file>`,
-`--history <file>`, `--memory-limit <percent>`, `--no-pch-debug-info`, `--server <exe>`, `--quiet`, and for `ubt` `--keep-actions` and `--actions <file>`.
+`--history <file>`, `--memory-limit <percent>`, `--no-pch-debug-info`, `--server <exe>`,
+`--frontend <ucc-shim>` ([packaging.md](packaging.md#how-it-fits-together)), `--quiet`, and for
+`ubt` `--keep-actions` and `--actions <file>`.
 
 ## What it works out
 
@@ -399,8 +403,9 @@ output path, so it names the same action in every later export.
 
 ## Limits
 
-- The executor sends nothing to our frontend itself: through the compile server, compiles run the
-  command UBT wrote, and our frontend comes in through the shim (`-Frontend`), one file at a time.
+- The executor does not run our frontend itself: with `--frontend` it starts the shim in place of
+  clang-cl, and our frontend compiles one file per process there. Through the compile server,
+  compiles run the command UBT wrote.
 - Without `--history`, costs are a fixed one second per action and priority is chain length.
   The history keeps the last time seen, not an average, and never drops old entries.
 - The job count is fixed apart from the memory brake, which reacts to memory already in use

@@ -4,6 +4,12 @@ add_subdirectory(pp)
 add_subdirectory(parse)
 add_subdirectory(sema)
 
+# The package a project puts in ThirdParty (tools/package): its layout against the executor's checks.
+if(Python3_FOUND)
+    add_test(NAME package.layout
+        COMMAND "${Python3_EXECUTABLE}" -m unittest discover -s "${PROJECT_SOURCE_DIR}/tools/package" -v)
+endif()
+
 # Static check: nothing under src/ may name the heap or a heap-backed std type.
 if(Python3_FOUND)
     add_test(NAME lint.no_heap

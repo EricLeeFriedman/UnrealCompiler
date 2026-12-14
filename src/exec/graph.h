@@ -158,6 +158,18 @@ u32 graph_share_pch_debug_info(Graph* graph);
 // live in. Returns how many actions now go to the server.
 u32 graph_route_to_server(Graph* graph);
 
+// The command of the first clang-cl compile (clang-cl.exe, or clang-cl off Windows), or empty if
+// the build has none, for example because it compiles with MSVC's cl.
+Str graph_clang_cl(const Graph* graph);
+
+// Hands every compile whose command is `clang_cl` to our frontend: the command becomes `shim`,
+// ucc-shim built with our frontend, with the same arguments. The shim compiles each C++ file to
+// its object itself and gives everything else to the real clang-cl, which the caller names to it
+// in UCC_REAL_COMPILER (docs/packaging.md). These compiles are started here, never sent to the
+// compile server, since the shim uses the server itself for what it passes on. Returns how many
+// compiles were handed over.
+u32 graph_route_to_frontend(Graph* graph, Str clang_cl, Str shim);
+
 inline Str graph_str(const Graph* graph, StrId id) { return strtab_get(&graph->strings, id); }
 
 }  // namespace uc::exec

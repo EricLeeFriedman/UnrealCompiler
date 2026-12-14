@@ -80,9 +80,10 @@ always available) and lets the engine live anywhere. If you prefer a submodule l
 To move to a new engine commit, change `commit` in the lock file and rerun the script. Results
 from different commits are not comparable.
 
-To have every UBT build run through our executor, build this repository and run
-`tools\engine\install-ucc-executor.ps1` (see [ubt-executor.md](ubt-executor.md#inside-ubt)).
-It changes the engine checkout and rebuilds UBT; run it again after fetching a new engine commit.
+To have every UBT build run through our executor and frontend, build this repository, make the
+package (`tools\package\make_package.py`) and run `tools\engine\install-ucc-executor.ps1` (see
+[packaging.md](packaging.md)). The script changes the engine checkout and rebuilds UBT; run it
+again after fetching a new engine commit.
 
 ## 4. Projects
 

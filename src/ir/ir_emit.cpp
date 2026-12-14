@@ -20626,7 +20626,49 @@ static bool image_scalar(Emit* e, ConstImage* image, QualType type, u32 node, u6
         // (Nor is one converted by a "+" before it, "+[](const void* p) { ... }".)
         if (holds_lambda(p, node, 0)) return false;
     }
-    if (!eval_node(s, node, e->typer.env, &value, &why) || value.object != 0) return false;
+    if (sc.kind == kPointer) {
+        // A pointer made from a number, INVALID_HANDLE_VALUE ("(HANDLE)(LONG_PTR)-1"): that
+        // number, as clang folds it (the evaluator holds no such pointer: it is no constant
+        // expression).
+        u32 cast = node;
+        while (cast != 0 && p->nodes.data[cast].kind == NodeKind::Paren) cast = p->nodes.data[cast].first;
+        const Node cn = p->nodes.data[cast];
+        bool by_cast = cast != 0 && cn.last != 0 && (cn.kind == NodeKind::CStyleCast || (cn.kind == NodeKind::NamedCast && kw_at(s, cn.tok) == Kw::reinterpret_cast_));
+        Expr from = by_cast ? body_expr(&e->typer, cn.last) : Expr{};
+        const Type fc = from.type != 0 && !is_unresolved(s, from.type) ? canonical_type(s, from.type) : Type{};
+        if ((fc.kind == TypeKind::Builtin && builtin_is_integer(fc.builtin)) || fc.kind == TypeKind::Enum) {
+            if (!eval_node(s, cn.last, e->typer.env, &value, &why) || value.object != 0) return false;
+            Scalar wide = {};
+            wide.kind = kInt;
+            wide.bits = 64;
+            u64 address = constant_bits(value, wide);
+            for (u32 i = 0; i < bytes; ++i) image->bytes[offset + i] = static_cast<u8>(address >> (8 * i));
+            return true;
+        }
+    }
+    if (!eval_node(s, node, e->typer.env, &value, &why)) {
+        // A number of floating type for an integer, "static int32 GNetPingICMPInterval = 5.0;":
+        // its whole part, where it fits (the evaluator keeps floating values to itself).
+        double d = 0;
+        if ((sc.kind != kInt && sc.kind != kBool) || !eval_floating_node(s, node, e->typer.env, &d)) return false;
+        u64 whole = 0;
+        if (sc.kind == kBool) {
+            whole = d != 0 ? 1 : 0;
+        } else {
+            double limit = sc.bits == 64 ? 18446744073709551616.0 : static_cast<double>(1ull << sc.bits);
+            // (Above the lowest less one, below the highest plus one: what truncates into range.
+            // Not NaN.)
+            double low = sc.is_signed ? -limit / 2 - 1.0 : -1.0;
+            double high = sc.is_signed ? limit / 2 : limit;
+            if (!(d > low && d < high)) return false;
+            // (Converted toward zero, as the conversion does.)
+            whole = sc.is_signed ? static_cast<u64>(static_cast<i64>(d)) : static_cast<u64>(d);
+        }
+        u64 mask = sc.bits >= 64 || sc.kind == kBool ? ~0ull : (1ull << sc.bits) - 1;
+        for (u32 i = 0; i < bytes; ++i) image->bytes[offset + i] = static_cast<u8>((whole & mask) >> (8 * i));
+        return true;
+    }
+    if (value.object != 0) return false;
     if (sc.kind == kPointer && value.bits != 0) return false;
     u64 bits = constant_bits(value, sc);
     for (u32 i = 0; i < bytes; ++i) image->bytes[offset + i] = static_cast<u8>(bits >> (8 * i));
@@ -21012,6 +21054,11 @@ static bool image_value(Emit* e, ConstImage* image, QualType type, u32 node, u64
         return true;
     }
     u32 item = node;
+    // ("(x)" for a number, "const double X(T + 0.1);": x.)
+    if (p->nodes.data[item].kind == NodeKind::ParenInit) {
+        if (p->nodes.data[item].first == 0 || p->nodes.data[item].first != p->nodes.data[item].last) return false;
+        item = p->nodes.data[item].first;
+    }
     // ("{x}" for a number: x.)
     if (p->nodes.data[item].kind == NodeKind::InitList) {
         if (p->nodes.data[item].first == 0) return image_zero(e, image, type, offset);

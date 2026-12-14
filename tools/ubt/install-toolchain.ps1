@@ -33,7 +33,7 @@
     docs/compile-server.md). Rebuild the PCHs after changing this.
 
 .PARAMETER Frontend
-    Our frontend compiles: ucc.cfg gets frontend = 1, so each compile of a .cpp or .c file to an
+    Our frontend compiles: ucc.cfg gets frontend = 1, so each compile of a C++ or C file to an
     object is made by our frontend and LLVM (the real clang.exe beside clang-cl.exe, at -O2), and
     falls back to clang-cl where ours cannot make a complete object. Each compile adds a line to
     <Dest>\frontend.log saying who compiled it, and why clang-cl did when it did. See

@@ -109,7 +109,7 @@ def is_our_compile(a: Dict[str, Any]) -> bool:
     if a.get("Type") != "Compile" or "clang-cl" not in ntpath.basename(a.get("CommandPath", "")).lower():
         return False
     produced = a.get("ProducedItems", [])
-    if not produced or not produced[0].lower().endswith((".cpp.obj", ".c.obj")):
+    if not produced or not produced[0].lower().endswith(compile_suite.OUR_OBJECTS):
         return False
     flat = clang_args.flatten(a["CommandArguments"], a["WorkingDirectory"])
     return not any(arg.startswith(("/Yc", "-Yc")) for arg in flat)

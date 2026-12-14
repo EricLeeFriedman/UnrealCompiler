@@ -376,6 +376,15 @@ static void test_cc_args(Arena* arena) {
     CHECK(read({"/c", "a.c", "/Yca.h", "/Fpa.pch", "/Foa.obj"}).not_ours != nullptr);  // (a C precompiled header)
     CHECK(read({"/c", "/Tca.c", "/Foa.obj"}).not_ours != nullptr);
     CHECK(read({"/c", "a.m", "/Foa.obj"}).not_ours != nullptr);
+    // C++ by any extension clang-cl reads as C++, or any file with /TP or /TC.
+    for (const char* name : {"a.cc", "a.CXX", "a.cp", "a.c++"}) {
+        cc = read({"/c", name, "/Foa.obj"});
+        CHECK(cc.not_ours == nullptr && !cc.lang_c);
+    }
+    cc = read({"/c", "a.inl", "/TP", "/Foa.obj"});
+    CHECK(cc.not_ours == nullptr && !cc.lang_c);
+    cc = read({"/c", "a.inl", "/TC", "/Foa.obj"});
+    CHECK(cc.not_ours == nullptr && cc.lang_c);
     CHECK(read({"/c", "a.cpp", "b.cpp", "/Foa.obj"}).not_ours != nullptr);
     CHECK(read({"a.cpp", "/Foa.obj"}).not_ours != nullptr);
     CHECK(read({"/c", "a.cpp", "/Foa.o"}).not_ours != nullptr);

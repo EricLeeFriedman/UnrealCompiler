@@ -13,7 +13,7 @@
 namespace uc::ucc {
 
 struct CcCompile {
-    Str source;               // the one .cpp or .c file
+    Str source;               // the one C++ or C file
     Str object;               // /Fo
     Str depfile;              // /clang:-MF, empty if none: the Makefile-style list of what was read
     // /Fp of a compile that creates a precompiled header (/Yc): the .pch it writes. Empty when it

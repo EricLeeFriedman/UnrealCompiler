@@ -323,8 +323,12 @@ CcCompile cc_read(Arena* arena, Slice<Str> args) {
             else if (is(a, "/TP") || is(a, "-TP")) cc.lang_c = false;
         }
     }
+    // (A file is C++ by its extension as clang-cl reads it, ".cpp", ".cc", ".cxx", ".cp" or
+    // ".c++"; or whatever its extension, with /TP or /TC.)
+    bool cpp_file = ends_with_nocase(cc.source, ".cpp") || ends_with_nocase(cc.source, ".cc") || ends_with_nocase(cc.source, ".cxx") ||
+                    ends_with_nocase(cc.source, ".cp") || ends_with_nocase(cc.source, ".c++");
     if (sources != 1) cc.not_ours = "does not name one source file";
-    else if (!ends_with_nocase(cc.source, ".cpp") && !c_file) cc.not_ours = "is not a .cpp or .c file";
+    else if (!cpp_file && !c_file && !as_c && !as_cpp) cc.not_ours = "is not a C++ or C file";
     else if (creates_pch && cc.lang_c) cc.not_ours = "creates a precompiled header of C";
     else if (creates_pch && pch.len == 0) cc.not_ours = "creates a precompiled header that /Fp does not name";
     else if (!compile_only) cc.not_ours = "does not stop at an object (/c)";

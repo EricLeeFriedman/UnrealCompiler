@@ -99,7 +99,11 @@ class PlanTests(unittest.TestCase):
             return True
 
         with tempfile.TemporaryDirectory() as tmp:
+            # (By default a link of two modules of ours does not share: too few to pay.)
             planned = full_build.plan_actions(actions, Path(tmp), "sema_dump.exe", "clang.exe", write_job=fake_job, share=True)
+            self.assertEqual(planned["share"], [])
+            self.assertNotIn("ShareInline", [a.get("Type") for a in planned["actions"]])
+            planned = full_build.plan_actions(actions, Path(tmp), "sema_dump.exe", "clang.exe", write_job=fake_job, share=True, share_min_modules=2)
             out = {a["Id"]: a for a in planned["actions"]}
             # (C is in the static library too, so only A and B share.)
             self.assertEqual(len(planned["share"]), 1)
@@ -121,7 +125,8 @@ class PlanTests(unittest.TestCase):
             saved = share_inline.in_wave
             share_inline.in_wave = lambda module: module.endswith("_A.cpp")
             try:
-                planned = full_build.plan_actions(actions, Path(tmp), "sema_dump.exe", "clang.exe", write_job=fake_job, share=True, share_profile=True)
+                planned = full_build.plan_actions(actions, Path(tmp), "sema_dump.exe", "clang.exe", write_job=fake_job, share=True, share_profile=True,
+                                                  share_min_modules=2)
             finally:
                 share_inline.in_wave = saved
             out = {a["Id"]: a for a in planned["actions"]}

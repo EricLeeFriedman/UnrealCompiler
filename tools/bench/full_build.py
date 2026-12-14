@@ -28,7 +28,8 @@ editor that comes out starts and runs tests.
 functions once. A share action per link, after its modules' frontends and before their LLVM steps,
 picks one module to own each inline function more than one of them defines; the others keep it
 only to inline it (share_inline.py). Modules of static libraries or of more than one link are left
-as they are.
+as they are, and so are links with fewer than --share-min-modules of ours (default
+SHARE_MIN_MODULES): there the owners' copies cost more than the others save.
 
 --share-profile (plan; implies --share-inline): in each link, a fixed tenth of the modules (the
 wave, share_inline.in_wave) go first and record what LLVM inlines (llvm_step.py); then a second
@@ -119,7 +120,14 @@ def link_objects(a: Dict[str, Any]) -> set:
     return {norm_path(item, cwd) for item in [*a.get("PrerequisiteItems", []), *args] if item.lower().endswith(".obj")}
 
 
-def share_groups(actions: List[Dict[str, Any]], ours: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+# The fewest modules of ours a link shares inline functions among. An owner keeps its copy of each
+# function it owns even where every call to it was inlined, which the others' savings only pay for
+# in a bigger link. LLVM CPU on the cloud unity sample (2026-12-14, best of 2): 2 modules +0.4% to
+# +3.3%, 3 modules +2.4%, 4 -4.5%, 6 -6.5%, 12 -8.2%.
+SHARE_MIN_MODULES = 4
+
+
+def share_groups(actions: List[Dict[str, Any]], ours: List[Dict[str, Any]], min_modules: int = SHARE_MIN_MODULES) -> List[Dict[str, Any]]:
     """For --share-inline: each DLL or EXE link's modules of ours that only it reads. A module
     also in a static library, or in another link, is left out: a library's object is only linked
     where something else needs it, so it cannot be the one that keeps a function. (A link that
@@ -145,7 +153,7 @@ def share_groups(actions: List[Dict[str, Any]], ours: List[Dict[str, Any]]) -> L
     groups = []
     for a, objects in finals:
         members = [by_object[o] for o in sorted(objects) if o in by_object and links_of[o] == 1]
-        if len(members) > 1:
+        if len(members) >= max(2, min_modules):
             groups.append({"link": a["Id"], "name": ntpath.basename(a["ProducedItems"][0]), "modules": [m["name"] for m in members]})
     return groups
 
@@ -209,7 +217,8 @@ def plan_images(out: List[Dict[str, Any]], ours: List[Dict[str, Any]], work: Pat
 
 def plan_actions(actions: List[Dict[str, Any]], work: Path, sema_dump: str, clang: str, clang_cl: str = r"C:\Program Files\LLVM\bin\clang-cl.exe",
                  debug_info: bool = False, write_job=corpus.write_job, share: bool = False,
-                 share_declare_over: int = share_inline.DEFAULT_DECLARE_OVER, pch: bool = False, share_profile: bool = False) -> Dict[str, Any]:
+                 share_declare_over: int = share_inline.DEFAULT_DECLARE_OVER, pch: bool = False, share_profile: bool = False,
+                 share_min_modules: int = SHARE_MIN_MODULES) -> Dict[str, Any]:
     """UBT's actions with each of our compiles split into frontend and LLVM. The LLVM action keeps
     the compile's Id, so the actions that wait on it (a link) wait on the object as before; the
     frontend action takes a new Id and the compile's prerequisites (a PCH it waited on is then
@@ -218,7 +227,8 @@ def plan_actions(actions: List[Dict[str, Any]], work: Path, sema_dump: str, clan
     Without `debug_info` the modules have none: with it they average about 32 MB of text a file
     (some 750 GB for the editor build's 23,080 files, all on disk at once under --fallback), without
     it about a sixth of that. With `share`, a share action per DLL or EXE link (share_groups)
-    waits on its modules' frontends, and their LLVM actions wait on it. With `pch`, shared
+    waits on its modules' frontends, and their LLVM actions wait on it (in links of at least
+    `share_min_modules` of ours). With `pch`, shared
     images of the PCH headers (plan_images)."""
     jobs_dir = work / "jobs"
     jobs_dir.mkdir(parents=True, exist_ok=True)
@@ -256,7 +266,7 @@ def plan_actions(actions: List[Dict[str, Any]], work: Path, sema_dump: str, clan
         next_id += 1
     images = plan_images(out, ours, work, sema_dump, next_id) if pch else []
     next_id += len(images)
-    groups = share_groups(out, ours) if share else []
+    groups = share_groups(out, ours, share_min_modules) if share else []
     if groups:
         by_name = {o["name"]: o for o in ours}
         by_id = {a["Id"]: a for a in out}
@@ -309,7 +319,7 @@ def cmd_plan(args) -> int:
     exported = json.loads(Path(args.actions).read_text(encoding="utf-8-sig"))
     planned = plan_actions(exported["Actions"], work, str(Path(args.sema_dump).resolve()), args.clang, args.clang_cl, args.debug_info,
                            share=args.share_inline or args.share_profile, share_declare_over=args.share_declare_over, pch=args.pch,
-                           share_profile=args.share_profile)
+                           share_profile=args.share_profile, share_min_modules=args.share_min_modules)
     plan = dict(exported)
     plan["Actions"] = planned["actions"]
     (work / "plan.json").write_text(json.dumps(plan, indent=1), encoding="utf-8")
@@ -529,6 +539,8 @@ def main() -> int:
                    help="--share-inline, and in each link a tenth of the modules record what LLVM inlines first; the others declare, "
                         "outside their owners, the shared functions those never inlined (and a later build, from the profile, all of them)")
     p.add_argument("--pch", action="store_true", help="the frontends start from shared images of their PCH headers (plan_images)")
+    p.add_argument("--share-min-modules", type=int, default=SHARE_MIN_MODULES, metavar="N",
+                   help="with --share-inline: only links with at least N modules of ours share (smaller ones got slower)")
     p.add_argument("--share-declare-over", type=int, default=share_inline.DEFAULT_DECLARE_OVER, metavar="N",
                    help="with --share-inline: outside its owner, a shared function of N or more lines is only declared (0: never)")
     b = sub.add_parser("build")

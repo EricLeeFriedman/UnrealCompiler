@@ -47,7 +47,30 @@ int main() {
 
 using namespace uc;
 
+// Where the kernel returns to after a signal handler: the rt_sigreturn system call.
+__asm__(R"(
+    .pushsection .text
+    .globl uc_objrun_sigreturn
+    .type uc_objrun_sigreturn, @function
+uc_objrun_sigreturn:
+    mov $15, %eax
+    syscall
+    .size uc_objrun_sigreturn, .-uc_objrun_sigreturn
+    .popsection
+)");
+extern "C" void uc_objrun_sigreturn();
+
 namespace {
+
+// rt_sigaction's argument, as the kernel lays it out.
+struct KernelAction {
+    void (*handler)(int, siginfo_t*, void*);
+    unsigned long flags;
+    void (*restorer)();
+    unsigned long mask;
+};
+UC_ASSERT_PLAIN_DATA(KernelAction);
+constexpr unsigned long KERNEL_SA_RESTORER = 0x04000000;
 
 // ---- the COFF object format -------------------------------------------------------------------
 
@@ -550,16 +573,7 @@ void on_fault(int signal_number, siginfo_t* info, void* context) {
     }
     fflush(stdout);
     if (n > 0 && write(2, line, static_cast<u64>(n)) < 0) n = 0;
-    // Back to the default action, then return: the instruction faults again and the program ends by this
-    // signal. (Asked of the kernel itself: a sanitizer's runtime stands between sigaction and the kernel,
-    // and under it the handler would otherwise be called again without end.)
-    struct KernelAction {
-        void* handler;
-        unsigned long flags;
-        void* restorer;
-        unsigned long mask;
-    } default_action = {};
-    syscall(SYS_rt_sigaction, signal_number, &default_action, nullptr, sizeof(default_action.mask));
+    // (Installed for one delivery: returning faults again, and the program ends by this signal.)
 }
 
 u8 g_fault_stack[64 * 1024];
@@ -721,10 +735,14 @@ int main(int argc, char** argv, char** envp) {
     fault_stack.ss_sp = g_fault_stack;
     fault_stack.ss_size = sizeof(g_fault_stack);
     sigaltstack(&fault_stack, nullptr);
-    struct sigaction action = {};
-    action.sa_sigaction = on_fault;
-    action.sa_flags = SA_SIGINFO | SA_ONSTACK;
-    for (int signal_number : {SIGSEGV, SIGILL, SIGFPE, SIGBUS, SIGTRAP}) sigaction(signal_number, &action, nullptr);
+    // The handler is given to the kernel itself, not to sigaction: a sanitizer's runtime stands in front of
+    // sigaction and may hold a fault's handler back for later, and a fault that is not handled at once
+    // happens again without end. (So the kernel is also told how to return from it: uc_objrun_sigreturn.)
+    KernelAction action = {};
+    action.handler = on_fault;
+    action.flags = SA_SIGINFO | SA_ONSTACK | SA_RESETHAND | KERNEL_SA_RESTORER;
+    action.restorer = uc_objrun_sigreturn;
+    for (int signal_number : {SIGSEGV, SIGILL, SIGFPE, SIGBUS, SIGTRAP}) syscall(SYS_rt_sigaction, signal_number, &action, nullptr, sizeof(action.mask));
 
     rt_run(start);
 }

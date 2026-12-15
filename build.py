@@ -1,0 +1,638 @@
+#!/usr/bin/env python3
+"""Builds UnrealCompiler and runs its tests. The whole build, every time: no configure step, no
+build files, nothing to go stale.
+
+    python build.py [--compiler C] [--config debug|release|relwithdebinfo] [--out DIR] [options]
+    python build.py test [--out DIR] [NAME_REGEX ...]        run the tests of a build
+    python build.py all ...                                  build, then run the tests
+    python build.py selfhost [--compiler BOOTSTRAP]          our compiler builds itself, twice (Windows)
+
+The compiler (--compiler, or the environment variable CXX):
+    cl        MSVC                  clang-cl   clang-cl and lld-link
+    clang++   clang                 g++        gcc
+    ucc       our own compiler: the ucc.exe of an earlier build (--ucc), with clang-cl beside it
+              for the LLVM step and lld-link to link (docs/self-host.md)
+    a path    to any of these; the kind comes from its name
+Default: cl on Windows when it is on PATH, else clang-cl; c++ elsewhere.
+
+Options:
+    --config C        debug, release (default) or relwithdebinfo
+    --out DIR         where objects and programs go (default build/<compiler>-<config>)
+    --jobs N          parallel compiles and tests (default: every core)
+    --sanitize S      clang/gcc: address (with UBSan) or thread
+    --lto             link-time optimization of the release config (/GL + /LTCG, -flto=thin, -flto)
+    --pgo generate|use [--pgo-profile FILE]
+                      profile-guided optimization (tools/bench/pgo.py runs the whole sequence)
+    --no-werror       warnings are not errors
+    --clang-version V the clang-cl version the programs' version resource names (default 20.1.8)
+    --ucc PATH        with --compiler ucc: the ucc.exe (ucc-shim.exe) that compiles
+    --real-clang-cl P with --compiler ucc: the clang-cl it hands the LLVM step and anything it
+                      cannot compile to (default: clang-cl on PATH)
+    --strict          with --compiler ucc: fail unless our frontend compiled every file
+
+The programs land in <out>/bin. <out>/compile_commands.json lists every compile, for editors.
+"""
+
+import argparse
+import concurrent.futures
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parent
+WINDOWS = os.name == "nt"
+EXE = ".exe" if WINDOWS else ""
+
+# ---- what is built ------------------------------------------------------------------------------
+#
+# Components: a name, its sources (under the repo), the components it depends on, and include
+# directories of its own besides src/. Every source is compiled once; a program links the objects
+# of the components it names and of everything they depend on.
+
+COMPONENTS = {
+    "base": (["src/base/" + f for f in ("arena.cpp", "core.cpp", "hash_index.cpp", "heap_guard.cpp", "os.cpp",
+                                        "string_table.cpp", "thread_arenas.cpp")], []),
+    # The operator new / malloc hooks (base/heap_guard.h): linked into every program that seals the heap.
+    "heap_guard": (["src/base/heap_hooks.cpp"], ["base"]),
+    "lex": (["src/lex/lexer.cpp"], ["base"]),
+    "pp": (["src/pp/" + f for f in ("file_tree.cpp", "os_files.cpp", "pp.cpp", "pp_expr.cpp", "pp_features.cpp",
+                                    "pp_prepare.cpp")], ["lex"]),
+    "parse": (["src/parse/" + f for f in ("parse_core.cpp", "parse_decl.cpp", "parse_print.cpp", "parse_expr.cpp",
+                                          "parse_stmt.cpp")], ["pp"]),
+    "sema": (["src/sema/" + f for f in ("sema_c_init.cpp", "sema_const.cpp", "sema_print.cpp", "sema_layout.cpp",
+                                        "sema_mangle.cpp", "sema_resolve.cpp", "sema_template.cpp", "sema_expr.cpp",
+                                        "sema_overload.cpp", "sema_traits.cpp", "sema_types.cpp")], ["parse"]),
+    "ir": (["src/ir/ir_emit.cpp"], ["sema"]),
+    "server_core": (["src/server/" + f for f in ("args.cpp", "cc_args.cpp", "client.cpp", "config.cpp", "os_posix.cpp",
+                                                 "os_win32.cpp", "protocol.cpp")], ["base"]),
+    "cc": (["src/server/cc_compile.cpp"], ["server_core", "sema", "ir"]),
+    "exec_core": (["src/exec/" + f for f in ("cmdline.cpp", "graph.cpp", "history.cpp", "json.cpp", "report.cpp",
+                                             "run.cpp", "sys_posix.cpp", "sys_win32.cpp", "uba.cpp")],
+                  ["server_core", "base"]),
+}
+
+# (What CMake linked every Windows program with.)
+WINDOWS_LIBS = ["kernel32.lib", "user32.lib", "gdi32.lib", "winspool.lib", "shell32.lib", "ole32.lib", "oleaut32.lib",
+                "uuid.lib", "comdlg32.lib", "advapi32.lib"]
+BIG_STACK = 32 << 20  # as large as clang's own: generating a deeply nested expression recurses
+
+
+class Program:
+    def __init__(self, name, sources, deps, includes=(), version=None, stack=0, fixed_base=False,
+                 tool=False, gcc_flags=(), defines=()):
+        self.name = name
+        self.sources = sources        # the program's own sources
+        self.deps = deps              # components
+        self.includes = list(includes)
+        self.version = version        # (file name, description): a Windows version resource
+        self.stack = stack
+        self.fixed_base = fixed_base  # loaded at its preferred address (tests/sema/pch.h)
+        self.tool = tool              # a test tool that uses the standard library: no warning flags
+        self.gcc_flags = list(gcc_flags)
+        self.defines = list(defines)
+
+
+NO_CLOBBERED = ["-Wno-clobbered"]  # CHECK_FATAL uses setjmp on purpose; gcc's clobber analysis is too coarse
+TEST_MAIN = ["tests/base/test_main.cpp"]
+
+PROGRAMS = [
+    # The compiler: the driver UBT runs (installed as ucc.exe), the compile server and the build scheduler.
+    Program("ucc-shim", ["src/server/shim_main.cpp"], ["cc", "heap_guard"], version=("ucc", "ucc.exe"), stack=BIG_STACK),
+    Program("ucc-server", ["src/server/server_main.cpp"], ["server_core", "heap_guard"],
+            version=("ucc-server", "ucc-server.exe")),
+    Program("ucc-build", ["src/exec/main.cpp"], ["exec_core", "heap_guard"], version=("ucc-build", "ucc-build.exe")),
+    # Test programs.
+    Program("uc_base_tests", TEST_MAIN + ["tests/base/" + f for f in (
+        "test_arena.cpp", "test_array.cpp", "test_hash.cpp", "test_hash_map.cpp", "test_heap_guard.cpp", "test_os.cpp",
+        "test_steady_state.cpp", "test_string_table.cpp", "test_thread_arenas.cpp")], ["heap_guard"],
+        gcc_flags=NO_CLOBBERED),
+    Program("uc_abort_test", ["tests/base/abort_main.cpp"], ["heap_guard"]),
+    Program("uc_lex_tests", TEST_MAIN + ["tests/lex/test_lexer.cpp"], ["lex", "heap_guard"], includes=["tests/base"],
+            gcc_flags=NO_CLOBBERED),
+    Program("ucc-lex", ["tests/lex/ucc_lex.cpp"], ["lex"]),
+    Program("uc_pp_tests", TEST_MAIN + ["tests/pp/test_pp.cpp"], ["pp", "heap_guard"], includes=["tests/base"],
+            gcc_flags=NO_CLOBBERED),
+    Program("ucc-preprocess", ["tests/pp/ucc_preprocess.cpp"], ["pp"]),
+    Program("uc_parse_tests", TEST_MAIN + ["tests/parse/test_parse.cpp"], ["parse", "heap_guard"],
+            includes=["tests/base"], gcc_flags=NO_CLOBBERED),
+    Program("ucc-parse", ["tests/parse/ucc_parse.cpp"], ["parse"], includes=["tests/pp"]),
+    Program("ucc-frontend", ["tests/sema/ucc_frontend.cpp"], ["sema", "ir"], includes=["tests/pp"], stack=BIG_STACK,
+            fixed_base=True),
+    # (The IR cases are generated as ucc-frontend generates them, so with its stack.)
+    Program("uc_sema_tests", TEST_MAIN + ["tests/sema/test_sema.cpp"], ["sema", "ir", "heap_guard"],
+            includes=["tests/base", "<gen>"], stack=BIG_STACK, gcc_flags=NO_CLOBBERED,
+            defines=['UC_IR_CASES_DIR="%s"' % (REPO / "tests/ir/cases").as_posix()]),
+    Program("uc_exec_test", ["tests/exec/exec_test.cpp"], ["exec_core", "heap_guard"]),
+    Program("ucc_protocol_test", ["tests/server/protocol_test.cpp"], ["server_core", "heap_guard"]),
+    # Stands in for clang-cl in the end-to-end tests: records how it was run and writes an "object".
+    Program("ucc_fake_compiler", ["tests/server/fake_compiler.cpp"], [], tool=True),
+]
+
+# ---- the compiler -------------------------------------------------------------------------------
+
+
+class Toolchain:
+    """How to run one compiler: kind is msvc (cl.exe and anything that takes its flags) or gnu."""
+
+    def __init__(self, args):
+        name = args.compiler or os.environ.get("CXX") or ""
+        if not name:
+            name = ("cl" if shutil.which("cl") else "clang-cl") if WINDOWS else "c++"
+        base = Path(name).name.lower()
+        base = base[:-4] if base.endswith(".exe") else base
+        self.id = ("ucc" if base in ("ucc", "ucc-shim") else "clang-cl" if "clang-cl" in base else
+                   "cl" if base == "cl" else "gcc" if ("g++" in base or base in ("c++", "gcc")) and not _is_clang(name)
+                   else "clang")
+        self.msvc = self.id in ("cl", "clang-cl", "ucc")
+        if self.id == "ucc":
+            if not args.ucc:
+                sys.exit("build.py: --compiler ucc needs --ucc <path to the ucc.exe (ucc-shim.exe) of an earlier build>")
+            self.cxx = str(Path(args.ucc).resolve())
+        else:
+            self.cxx = shutil.which(name) or name
+        self.label = self.id
+        self.linker = None
+        if self.id == "cl":
+            self.linker = shutil.which("link") or "link"
+            self.lib = shutil.which("lib") or "lib"
+        elif self.id == "clang-cl":
+            self.linker = _beside(self.cxx, "lld-link") or "lld-link"
+            self.lib = _beside(self.linker, "llvm-lib") or "llvm-lib"
+        elif self.msvc:
+            self.linker = _beside(args.real_clang_cl or shutil.which("clang-cl") or "", "lld-link") or "lld-link"
+            self.lib = _beside(self.linker, "llvm-lib") or "llvm-lib"
+        self.rc = None
+        if WINDOWS:
+            self.rc = (shutil.which("rc") if self.id == "cl" else None) or _beside(self.linker or "", "llvm-rc") or shutil.which("rc")
+        self.nm = None
+        if self.msvc:
+            self.nm = _beside(self.linker or "", "llvm-nm") or shutil.which("llvm-nm")
+        else:
+            self.nm = shutil.which("nm") or shutil.which("llvm-nm")
+
+
+def _is_clang(name):
+    try:
+        out = subprocess.run([name, "--version"], capture_output=True, text=True).stdout
+    except OSError:
+        return False
+    return "clang" in out.lower()
+
+
+def _beside(tool, name):
+    """`name` in the same folder as `tool`, or on PATH."""
+    if tool:
+        found = Path(tool).with_name(name + EXE)
+        if found.is_file():
+            return str(found)
+    return shutil.which(name)
+
+
+def compile_flags(tc, args, program):
+    """The flags every compile of `program`'s sources gets (besides the source and the object)."""
+    debug = args.config == "debug"
+    release = args.config == "release"
+    reldeb = args.config == "relwithdebinfo"
+    includes = [REPO / "src"] + [args.gen if i == "<gen>" else REPO / i for i in program.includes]
+    if tc.msvc:
+        f = ["/nologo", "/c", "/std:c++20", "/permissive-", "/utf-8", "/GR-", "/EHs-c-", "/Zc:__cplusplus",
+             "/DWIN32", "/D_WINDOWS", "/D_HAS_EXCEPTIONS=0", "/DNOMINMAX", "/DWIN32_LEAN_AND_MEAN",
+             "/D_CRT_SECURE_NO_WARNINGS"]
+        if not program.tool:
+            f += ["/W4", "/wd4577"]  # 4577: 'noexcept' used with no exception handling mode. Expected.
+            if tc.id != "cl":
+                f += ["-Wno-missing-field-initializers"]
+            if not args.no_werror:
+                f += ["/WX"]
+        f += ["/MTd", "/Od", "/Z7", "/RTC1"] if debug else ["/MT", "/O2", "/Ob2", "/DNDEBUG"] if release else \
+             ["/MT", "/O2", "/Ob1", "/Z7", "/DNDEBUG"]
+        if release and tc.id == "clang-cl":
+            f += ["/clang:-O3"]
+        if args.lto and release:
+            f += ["/GL"] if tc.id == "cl" else ["-flto=thin"]
+        if args.pgo and release and tc.id == "clang-cl":
+            f += ["-fprofile-instr-generate"] if args.pgo == "generate" else \
+                 ["-fprofile-instr-use=" + args.pgo_profile, "-Wno-profile-instr-unprofiled",
+                  "-Wno-profile-instr-out-of-date", "-Wno-profile-instr-missing", "-Wno-backend-plugin"]
+        f += ["/I" + str(i) for i in includes] + ["/D" + d for d in program.defines]
+        return f
+    f = ["-c", "-std=c++20", "-fno-exceptions", "-fno-rtti"]
+    if not program.tool:
+        f += ["-Wall", "-Wextra", "-Wno-missing-field-initializers"]
+        if tc.id == "gcc":
+            f += program.gcc_flags
+        if not args.no_werror:
+            f += ["-Werror"]
+    f += ["-O0", "-g"] if debug else ["-O3", "-DNDEBUG"] if release else ["-O2", "-g", "-DNDEBUG"]
+    if args.sanitize == "address":
+        f += ["-fsanitize=address,undefined", "-fno-sanitize-recover=all", "-fno-omit-frame-pointer"]
+    elif args.sanitize == "thread":
+        f += ["-fsanitize=thread", "-fno-omit-frame-pointer"]
+    if args.lto and release:
+        f += ["-flto=thin"] if tc.id == "clang" else ["-flto=auto"]
+    if args.pgo and release:
+        if tc.id == "clang":
+            f += ["-fprofile-instr-generate"] if args.pgo == "generate" else \
+                 ["-fprofile-instr-use=" + args.pgo_profile, "-Wno-profile-instr-unprofiled",
+                  "-Wno-profile-instr-out-of-date", "-Wno-profile-instr-missing", "-Wno-backend-plugin"]
+        else:
+            f += ["-fprofile-generate", "-fprofile-update=atomic"] if args.pgo == "generate" else \
+                 ["-fprofile-use", "-fprofile-partial-training", "-Wno-missing-profile", "-Wno-coverage-mismatch"]
+    f += ["-I" + str(i) for i in includes] + ["-D" + d for d in program.defines]
+    return f
+
+
+def link_command(tc, args, program, objects, out):
+    release = args.config == "release"
+    debug_info = args.config != "release"
+    if tc.msvc:
+        cmd = [tc.linker, "/nologo", "/OUT:" + str(out), "/INCREMENTAL:NO", "/SUBSYSTEM:CONSOLE"]
+        cmd += ["/DEBUG"] if debug_info else []
+        if program.stack:
+            cmd += ["/STACK:%d" % program.stack]
+        if program.fixed_base:
+            cmd += ["/DYNAMICBASE:NO"]
+        if args.lto and release and tc.id == "cl":
+            cmd += ["/LTCG"]
+            if args.pgo:
+                cmd += ["/GENPROFILE" if args.pgo == "generate" else "/USEPROFILE"]
+        if args.pgo == "generate" and release and tc.id == "clang-cl":
+            resource = subprocess.run([tc.cxx, "/clang:-print-resource-dir"], capture_output=True, text=True).stdout.strip()
+            cmd += ["/LIBPATH:" + str(Path(resource) / "lib" / "windows"), "clang_rt.profile-x86_64.lib"]
+        return cmd + [str(o) for o in objects] + WINDOWS_LIBS
+    cmd = [tc.cxx, "-o", str(out)] + [str(o) for o in objects] + ["-pthread"]
+    if program.fixed_base:
+        cmd += ["-no-pie"]
+    if args.sanitize == "address":
+        cmd += ["-fsanitize=address,undefined"]
+    elif args.sanitize == "thread":
+        cmd += ["-fsanitize=thread"]
+    if args.lto and release:
+        cmd += ["-flto=thin"] if tc.id == "clang" else ["-flto=auto"]
+    if args.pgo and release:
+        cmd += ["-fprofile-instr-generate"] if (tc.id == "clang" and args.pgo == "generate") else \
+               ["-fprofile-generate"] if args.pgo == "generate" else ["-fprofile-use"] if tc.id == "gcc" else []
+    return cmd
+
+
+# ---- building -----------------------------------------------------------------------------------
+
+
+def closure(names):
+    seen, order = set(), []
+
+    def visit(n):
+        if n in seen:
+            return
+        seen.add(n)
+        for d in COMPONENTS[n][1]:
+            visit(d)
+        order.append(n)
+    for n in names:
+        visit(n)
+    return order
+
+
+def object_path(out, source):
+    return out / "obj" / (source.replace("/", "_") + (".obj" if WINDOWS else ".o"))
+
+
+def run(cmd, cwd=None, env=None):
+    started = time.monotonic()
+    p = subprocess.run(cmd, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                       errors="replace")
+    return p.returncode, p.stdout, time.monotonic() - started
+
+
+def write_generated(gen):
+    """ir_case_names.inc: the IR cases test_sema.cpp reads, a file each in tests/ir/cases."""
+    gen.mkdir(parents=True, exist_ok=True)
+    names = sorted(p.stem for p in (REPO / "tests/ir/cases").glob("*.case"))
+    text = "".join('    "%s",\n' % n for n in names)
+    path = gen / "ir_case_names.inc"
+    if not path.is_file() or path.read_text() != text:
+        path.write_text(text)
+
+
+def version_resource(tc, args, program, out):
+    """<out>/obj/<name>.res: the name and version Windows shows for the program (version.rc.in)."""
+    name, description = program.version
+    text = (REPO / "src/server/version.rc.in").read_text()
+    for key, value in (("UCC_CLANG_VERSION_COMMAS", args.clang_version.replace(".", ",")),
+                       ("UCC_CLANG_VERSION", args.clang_version), ("UC_RC_NAME", name), ("UC_RC_DESCRIPTION", description)):
+        text = text.replace("@%s@" % key, value)
+    rc = out / "obj" / (program.name + "_version.rc")
+    rc.write_text(text)
+    res = rc.with_suffix(".res")
+    return [tc.rc, "/nologo", "/fo", str(res), str(rc)], res
+
+
+def build(args):
+    tc = Toolchain(args)
+    out = args.out
+    (out / "obj").mkdir(parents=True, exist_ok=True)
+    (out / "bin").mkdir(parents=True, exist_ok=True)
+    args.gen = out / "gen"
+    write_generated(args.gen)
+    env = os.environ.copy()
+    if tc.id == "ucc":
+        env.update(ucc_environment(tc, args, out))
+
+    # One compile per source: a program's own sources with its flags, the components' with the common ones.
+    compiles = {}
+    for program in PROGRAMS:
+        for source in program.sources:
+            compiles.setdefault(source, compile_flags(tc, args, program))
+        for comp in closure(program.deps):
+            for source in COMPONENTS[comp][0]:
+                compiles.setdefault(source, compile_flags(tc, args, Program("", [], [])))
+    commands = {}
+    for source, flags in compiles.items():
+        obj = object_path(out, source)
+        commands[source] = [tc.cxx] + flags + (["/Fo" + str(obj)] if tc.msvc else ["-o", str(obj)]) + [str(REPO / source)]
+    (out / "compile_commands.json").write_text(json.dumps(
+        [{"directory": str(REPO), "file": str(REPO / s), "arguments": c} for s, c in commands.items()], indent=1))
+
+    started = time.monotonic()
+    failed = []
+    with concurrent.futures.ThreadPoolExecutor(args.jobs) as pool:
+        jobs = {pool.submit(run, cmd, REPO, env): src for src, cmd in commands.items()}
+        if WINDOWS:
+            for program in PROGRAMS:
+                if program.version and tc.rc:
+                    cmd, _ = version_resource(tc, args, program, out)
+                    jobs[pool.submit(run, cmd, REPO, env)] = program.name + " version resource"
+        for job in concurrent.futures.as_completed(jobs):
+            code, text, _ = job.result()
+            if code != 0 or (text.strip() and args.verbose):
+                print("--- %s%s\n%s" % (jobs[job], "" if code == 0 else " FAILED (%d)" % code, text.rstrip()))
+            if code != 0:
+                failed.append(jobs[job])
+    compiled = time.monotonic() - started
+    if failed:
+        sys.exit("build.py: %d compile(s) failed: %s" % (len(failed), ", ".join(sorted(failed))))
+
+    started = time.monotonic()
+    with concurrent.futures.ThreadPoolExecutor(args.jobs) as pool:
+        jobs = {}
+        for program in PROGRAMS:
+            objects = [object_path(out, s) for s in program.sources]
+            for comp in closure(program.deps):
+                objects += [object_path(out, s) for s in COMPONENTS[comp][0]]
+            if WINDOWS and program.version and tc.rc:
+                objects.append(out / "obj" / (program.name + "_version.res"))
+            jobs[pool.submit(run, link_command(tc, args, program, objects, out / "bin" / (program.name + EXE)), REPO, env)] = program.name
+        for job in concurrent.futures.as_completed(jobs):
+            code, text, _ = job.result()
+            if code != 0:
+                print("--- link %s FAILED (%d)\n%s" % (jobs[job], code, text.rstrip()))
+                failed.append(jobs[job])
+    linked = time.monotonic() - started
+    if failed:
+        sys.exit("build.py: %d link(s) failed: %s" % (len(failed), ", ".join(sorted(failed))))
+    print("build.py: %s %s: %d compiles in %.1f s, %d programs linked in %.1f s, in %s"
+          % (tc.label, args.config, len(commands), compiled, len(PROGRAMS), linked, out / "bin"))
+    if tc.id == "ucc":
+        check_frontend_log(args, out, len(commands))
+    (out / "build.json").write_text(json.dumps({"compiler": tc.id, "config": args.config, "sanitize": args.sanitize,
+                                                "nm": tc.nm, "objects": {k: str(object_path(out, k)) for k in commands}}))
+
+
+# ---- our own compiler ---------------------------------------------------------------------------
+
+
+def ucc_environment(tc, args, out):
+    """The shim's settings for a self-build (src/server/config.h): our frontend compiles every file,
+    clang-cl (beside it, or --real-clang-cl) lists the predefined macros and is the fallback, and every
+    compile gets a line in <out>/frontend.log."""
+    real = args.real_clang_cl or shutil.which("clang-cl")
+    if not real:
+        sys.exit("build.py: --compiler ucc needs clang-cl (--real-clang-cl, or on PATH) for the LLVM step")
+    cfg = Path(tc.cxx).with_name("ucc.cfg")
+    cfg.write_text("real_compiler = %s\nfrontend = 1\n" % real)
+    log = out / "frontend.log"
+    if log.exists():
+        log.unlink()
+    env = {"UCC_REAL_COMPILER": real, "UCC_CLANG": str(Path(real).with_name("clang" + EXE)),
+           "UCC_FRONTEND_LOG": str(log), "UCC_CACHE_DIR": str(out / "ucc-cache"), "UCC_DISABLE": "1"}
+    if args.keep_ir:
+        env["UCC_KEEP_IR"] = "1"
+    return env
+
+
+def check_frontend_log(args, out, compiles):
+    log = out / "frontend.log"
+    lines = log.read_text(errors="replace").splitlines() if log.is_file() else []
+    ours = [l for l in lines if l.startswith("ours")]
+    other = [l for l in lines if not l.startswith("ours")]
+    print("build.py: our frontend compiled %d of %d files" % (len(ours), compiles))
+    for l in other:
+        print("  not ours: " + l)
+    if args.strict and (other or len(ours) != compiles):
+        sys.exit("build.py: --strict: clang-cl compiled %d file(s)" % (compiles - len(ours)))
+
+
+# ---- tests --------------------------------------------------------------------------------------
+
+
+def tests(bin_dir, info, out):
+    """name -> (command, options). Options: timeout, env, skip (a regex of the output that means
+    skipped), skip_code."""
+    py = sys.executable
+    b = lambda n: str(bin_dir / (n + EXE))
+    t = {}
+    t["base.unit"] = ([b("uc_base_tests")], {})
+    for name, arg, expect in (("sealed_heap", "heap", "heap allocation of 48 bytes while the heap is sealed"),
+                              ("arena_exhausted", "arena", "arena exhausted.*death-test-arena"),
+                              ("check_failed", "check", "check failed: zero == 1")):
+        t["base.abort." + name] = ([py, str(REPO / "build.py"), "expect-abort", b("uc_abort_test"), arg, expect], {})
+    base_objects = [info["objects"][s] for s in COMPONENTS["base"][0]]
+    t["base.no_heap_symbols"] = ([py, str(REPO / "tools/lint/check_no_heap_symbols.py"), *base_objects,
+                                  "--nm=" + (info.get("nm") or "")], {"skip_code": 77})
+    t["lex.unit"] = ([b("uc_lex_tests")], {})
+    t["pp.unit"] = ([b("uc_pp_tests")], {})
+    t["parse.unit"] = ([b("uc_parse_tests")], {})
+    t["sema.unit"] = ([b("uc_sema_tests")], {})
+    t["sema.pch"] = ([py, str(REPO / "tests/sema/pch_test/pch_test.py"), b("ucc-frontend"), str(out / "tests" / "pch")],
+                     {"skip": "SKIPPED:"})
+    t["exec.unit"] = ([b("uc_exec_test")], {})
+    t["exec.end_to_end"] = ([py, str(REPO / "tests/exec/end_to_end_test.py"), "--ucc-build", b("ucc-build"),
+                             "--ucc-server", b("ucc-server")], {})
+    t["ucc_protocol"] = ([b("ucc_protocol_test")], {})
+    t["ucc_end_to_end"] = ([py, str(REPO / "tests/server/end_to_end_test.py"), "--server", b("ucc-server"),
+                            "--shim", b("ucc-shim"), "--compiler", b("ucc_fake_compiler")], {})
+    t["ucc_passthrough_check"] = ([py, "-m", "unittest", "discover", "-s", str(REPO / "tools/ubt"), "-v"],
+                                  {"env": {"UCC_TEST_SERVER": b("ucc-server"), "UCC_TEST_SHIM": b("ucc-shim"),
+                                           "UCC_TEST_COMPILER": b("ucc_fake_compiler"),
+                                           "UCC_TEST_FRONTEND": b("ucc-frontend")}})
+    t["package.layout"] = ([py, "-m", "unittest", "discover", "-s", str(REPO / "tools/package"), "-v"], {})
+    t["engine.install"] = ([py, "-m", "unittest", "discover", "-s", str(REPO / "tools/engine"), "-p", "test_*.py", "-v"], {})
+    t["lint.no_heap"] = ([py, str(REPO / "tools/lint/check_no_heap.py"), str(REPO / "src")], {})
+    t["lint.no_heap.self_test"] = ([py, str(REPO / "tools/lint/check_no_heap.py"), "--self-test"], {})
+    t["lint.plain_data"] = ([py, str(REPO / "tools/lint/check_plain_data.py"), str(REPO / "src"), str(REPO / "tests")], {})
+    t["lint.plain_data.self_test"] = ([py, str(REPO / "tools/lint/check_plain_data.py"), "--self-test"], {})
+    return t
+
+
+def run_tests(args):
+    out = args.out
+    info_path = out / "build.json"
+    if not info_path.is_file():
+        sys.exit("build.py: %s has no build; run `python build.py --out %s` first" % (out, out))
+    info = json.loads(info_path.read_text())
+    table = tests(out / "bin", info, out)
+    names = [n for n in table if not args.filters or any(re.search(f, n) for f in args.filters)]
+    started = time.monotonic()
+    results = {}
+
+    def one(name):
+        cmd, opts = table[name]
+        env = os.environ.copy()
+        env.update(opts.get("env", {}))
+        t0 = time.monotonic()
+        try:
+            p = subprocess.run(cmd, cwd=str(out), env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                               text=True, errors="replace", timeout=opts.get("timeout", 120))
+            code, text = p.returncode, p.stdout
+        except subprocess.TimeoutExpired as e:
+            code, text = None, (e.output or b"").decode(errors="replace") if isinstance(e.output, bytes) else (e.output or "")
+        took = time.monotonic() - t0
+        if code is None:
+            status = "TIMEOUT"
+        elif code == opts.get("skip_code", -1) or (code == 0 and opts.get("skip") and re.search(opts["skip"], text)):
+            status = "skipped"
+        else:
+            status = "passed" if code == 0 else "FAILED (%d)" % code
+        return name, status, took, text
+
+    with concurrent.futures.ThreadPoolExecutor(args.jobs) as pool:
+        for name, status, took, text in pool.map(one, names):
+            results[name] = status
+            print("%-28s %-12s %6.2f s" % (name, status, took))
+            if status not in ("passed", "skipped") or args.verbose:
+                print(text.rstrip())
+    bad = [n for n, s in results.items() if s not in ("passed", "skipped")]
+    print("build.py: %d tests, %d passed, %d skipped, %d failed in %.1f s"
+          % (len(results), sum(s == "passed" for s in results.values()), sum(s == "skipped" for s in results.values()),
+             len(bad), time.monotonic() - started))
+    if bad:
+        sys.exit("build.py: failed: " + ", ".join(bad))
+
+
+def compare_ir(a, b):
+    """The modules two builds' frontends wrote (<object>.ucc.ll) must be the same, file for file,
+    but for the build folder's own name."""
+    differ, missing = [], []
+    files = sorted((a / "obj").glob("*.ucc.ll"))
+    for fa in files:
+        fb = b / "obj" / fa.name
+        if not fb.is_file():
+            missing.append(fa.name)
+            continue
+        ta = fa.read_bytes().replace(str(a).encode(), b"<build>")
+        tb = fb.read_bytes().replace(str(b).encode(), b"<build>")
+        if ta != tb:
+            differ.append(fa.name)
+    print("build.py: %d modules compared: %d differ, %d missing" % (len(files), len(differ), len(missing)))
+    for name in differ:
+        print("  differs: " + name)
+    for name in missing:
+        print("  missing from %s: %s" % (b, name))
+    return not differ and not missing and files
+
+
+def selfhost(args):
+    """Our compiler builds itself. Stage 1 is built by the bootstrap compiler (--compiler: clang-cl
+    by default, or a release of ours), stage 2 by stage 1's ucc.exe and stage 3 by stage 2's, each
+    with every file through our frontend (--strict). Stage 2's tests must pass, and stage 2 and
+    stage 3 must have made the same module of every file: a compiler that miscompiled itself
+    would not, as a rule, make the same output as a correct one."""
+    root = args.out
+    real = args.real_clang_cl or shutil.which("clang-cl")
+    if not real:
+        sys.exit("build.py selfhost: needs clang-cl (--real-clang-cl, or on PATH)")
+    stages = [root / "stage1", root / "stage2", root / "stage3"]
+    started = time.monotonic()
+
+    def stage(n, **changes):
+        a = argparse.Namespace(**vars(args))
+        for k, v in changes.items():
+            setattr(a, k, v)
+        a.out = stages[n - 1]
+        print("build.py selfhost: stage %d (%s)" % (n, a.ucc or a.compiler), flush=True)
+        build(a)
+        return a
+
+    stage(1, compiler=args.compiler or real, ucc=None, strict=False, keep_ir=False)
+    shim = lambda n: str(stages[n - 1] / "bin" / ("ucc-shim" + EXE))
+    s2 = stage(2, compiler="ucc", ucc=shim(1), real_clang_cl=real, strict=True, keep_ir=True)
+    run_tests(s2)
+    stage(3, compiler="ucc", ucc=shim(2), real_clang_cl=real, strict=True, keep_ir=True)
+    if not compare_ir(stages[1], stages[2]):
+        sys.exit("build.py selfhost: stage 2 and stage 3 differ: stage 1 or stage 2 was miscompiled")
+    print("build.py selfhost: stages 2 and 3 agree, stage 2 passed its tests (%.0f s)" % (time.monotonic() - started))
+
+
+def expect_abort(argv):
+    """expect-abort PROGRAM ARG REGEX: passes only if PROGRAM ARG dies (non-zero or a signal) with
+    stderr matching REGEX: the default handlers must stop the process with a clear message."""
+    program, arg, expect = argv
+    p = subprocess.run([program, arg], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, errors="replace")
+    if p.returncode == 0:
+        sys.exit("expected '%s %s' to die, but it exited with 0. stderr: %s" % (program, arg, p.stderr))
+    if not re.search(expect, p.stderr):
+        sys.exit("'%s %s' died (%d) without the expected message '%s'. stderr: %s" % (program, arg, p.returncode, expect, p.stderr))
+    print("died as expected (%d): %s" % (p.returncode, p.stderr.strip()))
+
+
+# ---- command line -------------------------------------------------------------------------------
+
+
+def main():
+    argv = sys.argv[1:]
+    if argv[:1] == ["expect-abort"]:
+        return expect_abort(argv[1:])
+    action = "build"
+    if argv[:1] and argv[0] in ("build", "test", "all", "selfhost"):
+        action, argv = argv[0], argv[1:]
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--compiler")
+    ap.add_argument("--config", default="release", type=str.lower, choices=["debug", "release", "relwithdebinfo"])
+    ap.add_argument("--out", type=Path)
+    ap.add_argument("--jobs", type=int, default=os.cpu_count() or 4)
+    ap.add_argument("--sanitize", choices=["address", "thread"])
+    ap.add_argument("--lto", action="store_true")
+    ap.add_argument("--pgo", choices=["generate", "use"])
+    ap.add_argument("--pgo-profile", default="")
+    ap.add_argument("--no-werror", action="store_true")
+    ap.add_argument("--clang-version", default="20.1.8")
+    ap.add_argument("--ucc")
+    ap.add_argument("--real-clang-cl")
+    ap.add_argument("--strict", action="store_true")
+    ap.add_argument("--keep-ir", action="store_true", help="with --compiler ucc: keep each module beside its object")
+    ap.add_argument("--verbose", "-v", action="store_true")
+    ap.add_argument("filters", nargs="*", help="test: only tests whose names match one of these")
+    args = ap.parse_args(argv)
+    if args.pgo and not args.lto:
+        sys.exit("build.py: --pgo needs --lto")
+    if args.out is None and action == "selfhost":
+        args.out = REPO / "build" / "selfhost"
+    if args.out is None:
+        name = Path(args.compiler or os.environ.get("CXX") or "default").stem
+        args.out = REPO / "build" / ("%s-%s%s" % (name, args.config, "-" + args.sanitize if args.sanitize else ""))
+    args.out = args.out.resolve()
+    if action == "selfhost":
+        return selfhost(args)
+    if action in ("build", "all"):
+        build(args)
+    if action in ("test", "all"):
+        run_tests(args)
+
+
+if __name__ == "__main__":
+    main()

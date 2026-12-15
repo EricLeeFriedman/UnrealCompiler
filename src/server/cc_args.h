@@ -57,6 +57,14 @@ bool cc_expand(Arena* arena, Slice<Str> args, Slice<Str>* out, Str* unreadable);
 // /showIncludes), no source named by /Tc or /Tp, no analysis.
 CcCompile cc_read(Arena* arena, Slice<Str> args);
 
+// The system directories clang-cl searches, given those the command line names (cc.system_dirs):
+// clang's own headers, `resource_include` (<resource dir>\include; empty if unknown), first unless
+// the command line names -resource-dir; then the command line's; then, unless /X, the
+// ';'-separated directories of the environment variables INCLUDE and EXTERNAL_INCLUDE, as clang-cl
+// reads them. UBT names every directory itself; a compile from a developer command prompt or a
+// build script relies on the environment. A directory already in the list is not repeated.
+Slice<Str> cc_system_dirs(Arena* arena, const CcCompile& cc, Str resource_include, Str env_include, Str env_external);
+
 // The .pch our frontend writes for a compile that creates a precompiled header (cc_compile.h).
 // It holds no image of the header: our compiles read the header itself. It exists because UBT
 // lists the .pch as an output and as an input of the compiles that use it, and because a compile

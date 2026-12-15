@@ -338,6 +338,49 @@ CcCompile cc_read(Arena* arena, Slice<Str> args) {
     return cc;
 }
 
+static bool same_dir(Str a, Str b) {
+    if (a.len != b.len) return false;
+    for (u64 i = 0; i < a.len; ++i) {
+        char x = a.data[i] == '\\' ? '/' : lower(a.data[i]);
+        char y = b.data[i] == '\\' ? '/' : lower(b.data[i]);
+        if (x != y) return false;
+    }
+    return true;
+}
+
+static void push_new_dir(Array<Str>* dirs, Str dir) {
+    dir = trim(dir);
+    if (dir.len == 0) return;
+    for (Str d : *dirs)
+        if (same_dir(d, dir)) return;
+    dirs->push(dir);
+}
+
+Slice<Str> cc_system_dirs(Arena* arena, const CcCompile& cc, Str resource_include, Str env_include, Str env_external) {
+    bool named_resource = false;
+    bool no_env = false;
+    for (Str a : cc.rest) {
+        if (starts_with(a, "-resource-dir")) named_resource = true;
+        else if (is(a, "/X") || is(a, "-X")) no_env = true;
+    }
+    Array<Str> dirs = {};
+    dirs.init(arena, static_cast<u32>(cc.system_dirs.count) + 16);
+    if (!named_resource) push_new_dir(&dirs, resource_include);
+    for (Str d : cc.system_dirs) dirs.push(d);
+    if (!no_env) {
+        const Str lists[] = {env_include, env_external};
+        for (Str list : lists) {
+            u64 start = 0;
+            for (u64 i = 0; i <= list.len; ++i) {
+                if (i < list.len && list.data[i] != ';') continue;
+                push_new_dir(&dirs, {list.data + start, i - start});
+                start = i + 1;
+            }
+        }
+    }
+    return to_slice(dirs);
+}
+
 static Str with_pch_suffix(Arena* arena, Str path) { return join(arena, path, ".pch"); }
 
 bool cc_pch_is_ours(Arena* arena, Str path) {

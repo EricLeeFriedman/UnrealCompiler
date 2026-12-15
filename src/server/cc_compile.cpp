@@ -137,6 +137,39 @@ static bool predefines(Arena* arena, const CcSettings& settings, Str cwd, Slice<
     return true;
 }
 
+static Str path_join(Arena* arena, Str dir, Str leaf) {
+#ifdef _WIN32
+    return concat(arena, concat(arena, dir, str_lit("\\")), leaf);
+#else
+    return concat(arena, concat(arena, dir, str_lit("/")), leaf);
+#endif
+}
+
+// clang's own headers (stddef.h, the intrinsics) beside the real clang-cl: <llvm>\lib\clang\<major>\include,
+// the major version from the predefined macros. Empty when that folder has no stddef.h.
+static Str clang_include_dir(Arena* arena, OsStr real_compiler, Str predefined) {
+    const char* key = "#define __clang_major__ ";
+    u64 key_len = strlen(key);
+    Str major = {};
+    for (u64 i = 0; i + key_len <= predefined.len; ++i) {
+        if ((i != 0 && predefined.data[i - 1] != '\n') || memcmp(predefined.data + i, key, key_len) != 0) continue;
+        u64 end = i + key_len;
+        while (end < predefined.len && predefined.data[end] >= '0' && predefined.data[end] <= '9') ++end;
+        major = {predefined.data + i + key_len, end - i - key_len};
+        break;
+    }
+    if (major.len == 0) return {};
+    Str path = utf8_of(arena, real_compiler);
+    for (u32 up = 0; up < 2; ++up) {  // <llvm>\bin\clang-cl.exe to <llvm>
+        while (path.len && path.data[path.len - 1] != '\\' && path.data[path.len - 1] != '/') --path.len;
+        if (path.len) --path.len;
+    }
+    if (path.len == 0) return {};
+    Str dir = path_join(arena, path_join(arena, path_join(arena, path_join(arena, path, str_lit("lib")), str_lit("clang")), major), str_lit("include"));
+    Str probe = path_join(arena, dir, str_lit("stddef.h"));
+    return os_file_exists(os_of(arena, probe)) ? dir : Str{};
+}
+
 // __DATE__ and __TIME__ as clang gives them: now, or SOURCE_DATE_EPOCH (UTC) when it is set.
 static void date_and_time(Arena* arena, Str* date, Str* time) {
     OsTime t = os_local_time();
@@ -224,9 +257,11 @@ i32 cc_compile(Arena* arena, const CcSettings& settings, Slice<Str> raw) {
     options.cwd = cwd;
     options.main_file = push_str(arena, cc.source);
     options.include_dirs = copies(arena, cc.include_dirs);
-    options.system_dirs = copies(arena, cc.system_dirs);
     options.forced_includes = copies(arena, cc.forced_includes);
     if (!predefines(arena, settings, cwd, cc.rest, cc.lang_c, &options.predefines)) return kCcNoPredefines;
+    Str resource_include = clang_include_dir(arena, settings.real_compiler, options.predefines);
+    options.system_dirs = copies(arena, cc_system_dirs(arena, cc, resource_include, utf8_of(arena, os_getenv(arena, "INCLUDE")),
+                                                       utf8_of(arena, os_getenv(arena, "EXTERNAL_INCLUDE"))));
     options.lang_c = cc.lang_c;
     date_and_time(arena, &options.date, &options.time);
     // A compile that uses a precompiled header whose object describes its types (pch_types): its

@@ -178,7 +178,9 @@ bool floating_binary(Sema* s, Tok op, Value a, Value b, Value* out) {
         case Tok::Minus: *out = floating_value(s, x - y, type); return true;
         case Tok::Star: *out = floating_value(s, x * y, type); return true;
         case Tok::Slash:
-            if (y == 0) return false;  // (not a constant)
+            // (Not a constant in C++. In C, IEEE's infinity or NaN, as clang folds "0.0 / 0.0" in
+            // a static's initializer: C17 F.8.4.)
+            if (y == 0 && !s->p->lang_c) return false;
             *out = floating_value(s, x / y, type);
             return true;
         case Tok::EqualEqual: *out = bool_value(s, x == y); return true;
@@ -4836,11 +4838,14 @@ static int floating_builtin_call(Eval* e, const Node& callee, u32 first_arg, Val
     const PpToken& word = tok_at(s, callee.tok);
     Str text = word.kind == Tok::Identifier ? ident_text(s, word.ident) : Str{};
     bool is_float = text.len != 0 && text.data[text.len - 1] == 'f';
-    Str stem = is_float ? Str{text.data, text.len - 1} : text;
+    // (A long double is a double here: "__builtin_infl()", "__builtin_huge_vall()". Not
+    // "__builtin_huge_val" itself.)
+    bool is_long = text.len != 0 && text.data[text.len - 1] == 'l' && !str_eq(text, str_lit("__builtin_huge_val"));
+    Str stem = is_float || is_long ? Str{text.data, text.len - 1} : text;
     bool infinite = str_eq(stem, str_lit("__builtin_huge_val")) || str_eq(stem, str_lit("__builtin_inf"));
     bool nan = str_eq(stem, str_lit("__builtin_nan"));
     if (!infinite && !nan) return 0;
-    QualType type = type_builtin(s, is_float ? Builtin::Float : Builtin::Double);
+    QualType type = type_builtin(s, is_float ? Builtin::Float : is_long ? Builtin::LongDouble : Builtin::Double);
     if (infinite) {
         if (first_arg != 0) return -1;
         u64 bits = 0x7FF0000000000000ull;

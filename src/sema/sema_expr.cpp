@@ -4623,6 +4623,12 @@ Expr builtin_call(Sema* s, u32 tok) {
         {"__builtin_rotateleft32", Builtin::UInt}, {"__builtin_rotateright32", Builtin::UInt},
         {"__builtin_rotateleft64", Builtin::ULongLong}, {"__builtin_rotateright64", Builtin::ULongLong},
         {"__builtin_popcount", Builtin::Int},     {"__builtin_popcountll", Builtin::Int},
+        {"__builtin_popcountl", Builtin::Int},    {"__builtin_clzl", Builtin::Int},       {"__builtin_ctzl", Builtin::Int},
+        {"__builtin_ffs", Builtin::Int},          {"__builtin_ffsl", Builtin::Int},       {"__builtin_ffsll", Builtin::Int},
+        {"__builtin_clrsb", Builtin::Int},        {"__builtin_clrsbl", Builtin::Int},     {"__builtin_clrsbll", Builtin::Int},
+        {"__builtin_parity", Builtin::Int},       {"__builtin_parityl", Builtin::Int},    {"__builtin_parityll", Builtin::Int},
+        {"__builtin_constant_p", Builtin::Int},
+        {"__builtin_huge_vall", Builtin::LongDouble}, {"__builtin_infl", Builtin::LongDouble}, {"__builtin_nanl", Builtin::LongDouble},
         {"__popcnt", Builtin::UInt},              {"__popcnt64", Builtin::ULongLong},
         {"__lzcnt16", Builtin::UShort},           {"__lzcnt", Builtin::UInt},
         {"__lzcnt64", Builtin::ULongLong},
@@ -4668,6 +4674,8 @@ Expr builtin_call(Sema* s, u32 tok) {
         str_eq(text, str_lit("_AddressOfReturnAddress"))) {
         return prvalue(type_pointer(s, type_builtin(s, Builtin::Void)));
     }
+    // (Bytes in the caller's frame.)
+    if (str_eq(text, str_lit("__builtin_alloca"))) return prvalue(type_pointer(s, type_builtin(s, Builtin::Void)));
     // (It returns the pointer it is given, as a void*.)
     if (str_eq(text, str_lit("__builtin_assume_aligned"))) return prvalue(type_pointer(s, type_builtin(s, Builtin::Void)));
     // (They return the destination.)

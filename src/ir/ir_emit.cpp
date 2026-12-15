@@ -9036,6 +9036,29 @@ Val vector_builtin(Emit* e, Str name, QualType type, const u32* args, u32 argc, 
 
 // A call of one of the compiler's own functions, which semantic analysis types and names no
 // function for. *handled is false if `name` is not one generated here.
+// Whether expression `node` names a variable or parameter that is not const, or calls,
+// assigns or increments: what __builtin_constant_p does not take for a constant.
+static bool names_changing(Sema* s, u32 node, u32 depth) {
+    const Parser* p = s->p;
+    if (node == 0) return false;
+    if (depth > 64) return true;
+    const Node& n = p->nodes.data[node];
+    if (n.kind == NodeKind::Call || n.kind == NodeKind::Assign || n.kind == NodeKind::Postfix) return true;
+    if (n.kind == NodeKind::Unary && (tok_at(s, n.tok).kind == Tok::PlusPlus || tok_at(s, n.tok).kind == Tok::MinusMinus)) return true;
+    if (n.kind == NodeKind::Name && n.ref != 0) {
+        const Decl& d = p->decls.data[n.ref];
+        if (d.kind == DeclKind::Param) return true;
+        if (d.kind == DeclKind::Var) {
+            QualType type = decl_type(s, n.ref, 0);
+            if (type == 0 || !(qt_quals(canonical(s, type)) & kQualConst)) return true;
+        }
+    }
+    for (u32 child = n.first; child != 0; child = p->nodes.data[child].next) {
+        if (names_changing(s, child, depth + 1)) return true;
+    }
+    return false;
+}
+
 Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
     Sema* s = e->s;
     const Parser* p = s->p;
@@ -9053,8 +9076,8 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
     {
         // Infinity, and the quiet NaN "__builtin_nan(\"0\")" and "(\"\")" give: constants.
         bool is_inf = str_eq(name, str_lit("__builtin_huge_val")) || str_eq(name, str_lit("__builtin_huge_valf")) || str_eq(name, str_lit("__builtin_inf")) ||
-                      str_eq(name, str_lit("__builtin_inff"));
-        bool is_nan = str_eq(name, str_lit("__builtin_nan")) || str_eq(name, str_lit("__builtin_nanf"));
+                      str_eq(name, str_lit("__builtin_inff")) || str_eq(name, str_lit("__builtin_huge_vall")) || str_eq(name, str_lit("__builtin_infl"));
+        bool is_nan = str_eq(name, str_lit("__builtin_nan")) || str_eq(name, str_lit("__builtin_nanf")) || str_eq(name, str_lit("__builtin_nanl"));
         bool signaling = str_eq(name, str_lit("__builtin_nans")) || str_eq(name, str_lit("__builtin_nansf"));
         if (signaling && argc == 1) {
             // The signaling NaN with the payload written in decimal ("1", as <limits> has it),
@@ -9119,6 +9142,51 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
                 putf(e->out, "  %.*s = call %s @llvm.%s.%s(%s %.*s)\n", S(v.text), ty, rounding[i], f32 ? "f32" : "f64", ty, S(texts[0]));
             }
             return v;
+        }
+        // isgreater, isgreaterequal, isless, islessequal, islessgreater and isunordered: an
+        // int, 1 or 0, of the comparison that raises nothing for a NaN, in the type the two share.
+        static const char* const compares[][2] = {{"isgreater", "ogt"}, {"isgreaterequal", "oge"}, {"isless", "olt"},
+                                                  {"islessequal", "ole"}, {"islessgreater", "one"}, {"isunordered", "uno"}};
+        for (u32 i = 0; i < 6; ++i) {
+            if (!str_eq(rest, str_from_cstr(compares[i][0]))) continue;
+            if (argc != 2) break;
+            Val x = rvalue(e, args[0]);
+            Val y = rvalue(e, args[1]);
+            if (e->why != nullptr) return Val{};
+            if (x.scalar.kind != kFloat && y.scalar.kind != kFloat) return fail(e, "a comparison of numbers that are not floating");
+            Scalar both = common_scalar(x.scalar, y.scalar);
+            Str a = to_scalar(e, x, both, false);
+            Str b = to_scalar(e, y, both, false);
+            if (e->why != nullptr) return Val{};
+            ensure_block(e);
+            Str truth = temp_name(e);
+            putf(e->out, "  %.*s = fcmp %s %s %.*s, %.*s\n", S(truth), compares[i][1], both.bits == 32 ? "float" : "double", S(a), S(b));
+            v.text = temp_name(e);
+            putf(e->out, "  %.*s = zext i1 %.*s to i32\n", S(v.text), S(truth));
+            return v;
+        }
+        if (str_eq(rest, str_lit("alloca")) && argc == 1) {
+            // Bytes in the frame until the function returns, aligned as clang aligns them.
+            Val size = rvalue(e, args[0]);
+            Str bytes = to_scalar(e, size, Scalar{kInt, 64, false}, false);
+            if (e->why != nullptr) return Val{};
+            ensure_block(e);
+            v.text = temp_name(e);
+            putf(e->out, "  %.*s = alloca i8, i64 %.*s, align 16\n", S(v.text), S(bytes));
+            return v;
+        }
+        if (str_eq(rest, str_lit("constant_p")) && argc == 1) {
+            // 1 where the argument is a constant the evaluator knows, else 0, as clang has it
+            // without optimizing. (Not evaluated.)
+            // (A string literal is one, "hi"; a variable that is not const is not, though the
+            // evaluator may know the value it starts with.)
+            u32 inner = args[0];
+            while (inner != 0 && p->nodes.data[inner].kind == NodeKind::Paren) inner = p->nodes.data[inner].first;
+            if (inner != 0 && p->nodes.data[inner].kind == NodeKind::String) return constant(e, type, 1);
+            Value value = {};
+            Why why = Why::None;
+            bool known = !names_changing(s, args[0], 0) && eval_node(s, args[0], e->typer.env, &value, &why) && value.object == 0;
+            return constant(e, type, known ? 1 : 0);
         }
         // isnan, isinf, isfinite, isnormal and signbit of a float or a double: an int, 1 or 0.
         bool isnan = str_eq(rest, str_lit("isnan"));
@@ -10201,6 +10269,16 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
     };
     static const Bits bits[] = {
         {"__builtin_popcount", 32, "ctpop", 1},     {"__builtin_popcountll", 64, "ctpop", 1},
+        {"__builtin_popcountl", 32, "ctpop", 1},    {"__builtin_clzl", 32, "ctlz", 3},
+        {"__builtin_ctzl", 32, "cttz", 3},
+        // (GCC's ffs, clrsb and parity, as clang makes them: the first set bit counted from 1,
+        // 0 for none; the redundant sign bits; whether the set bits are odd.)
+        {"__builtin_ffs", 32, "cttz", 6},           {"__builtin_ffsl", 32, "cttz", 6},
+        {"__builtin_ffsll", 64, "cttz", 6},
+        {"__builtin_clrsb", 32, "ctlz", 7},         {"__builtin_clrsbl", 32, "ctlz", 7},
+        {"__builtin_clrsbll", 64, "ctlz", 7},
+        {"__builtin_parity", 32, "ctpop", 8},       {"__builtin_parityl", 32, "ctpop", 8},
+        {"__builtin_parityll", 64, "ctpop", 8},
         {"__popcnt", 32, "ctpop", 1},               {"__popcnt64", 64, "ctpop", 1},
         {"__builtin_clz", 32, "ctlz", 3},           {"__builtin_clzll", 64, "ctlz", 3},
         {"__builtin_ctz", 32, "cttz", 3},           {"__builtin_ctzll", 64, "cttz", 3},
@@ -10241,7 +10319,36 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
         made.text = temp_name(e);
         const char* ty = b.bits == 8 ? "i8" : b.bits == 16 ? "i16" : b.bits == 32 ? "i32" : "i64";
         char declared[64];
-        if (b.operands == 4) {
+        if (b.operands == 6) {
+            // ffs: cttz(x) + 1, or 0 for 0.
+            std::snprintf(declared, sizeof(declared), "%s @llvm.cttz.%s(%s, i1)", ty, ty, ty);
+            use_intrinsic(e, declared);
+            Str count_at = temp_name(e);
+            Str plus = temp_name(e);
+            Str zero = temp_name(e);
+            putf(e->out, "  %.*s = call %s @llvm.cttz.%s(%s %.*s, i1 true)\n", S(count_at), ty, ty, ty, S(value));
+            putf(e->out, "  %.*s = add %s %.*s, 1\n", S(plus), ty, S(count_at));
+            putf(e->out, "  %.*s = icmp eq %s %.*s, 0\n", S(zero), ty, S(value));
+            putf(e->out, "  %.*s = select i1 %.*s, %s 0, %s %.*s\n", S(made.text), S(zero), ty, ty, S(plus));
+        } else if (b.operands == 7) {
+            // clrsb: ctlz(x ^ (x >> (width - 1))) - 1, the sign shifted in.
+            std::snprintf(declared, sizeof(declared), "%s @llvm.ctlz.%s(%s, i1)", ty, ty, ty);
+            use_intrinsic(e, declared);
+            Str sign = temp_name(e);
+            Str flipped = temp_name(e);
+            Str leading = temp_name(e);
+            putf(e->out, "  %.*s = ashr %s %.*s, %u\n", S(sign), ty, S(value), b.bits - 1u);
+            putf(e->out, "  %.*s = xor %s %.*s, %.*s\n", S(flipped), ty, S(value), S(sign));
+            putf(e->out, "  %.*s = call %s @llvm.ctlz.%s(%s %.*s, i1 false)\n", S(leading), ty, ty, ty, S(flipped));
+            putf(e->out, "  %.*s = sub %s %.*s, 1\n", S(made.text), ty, S(leading));
+        } else if (b.operands == 8) {
+            // parity: ctpop(x) & 1.
+            std::snprintf(declared, sizeof(declared), "%s @llvm.ctpop.%s(%s)", ty, ty, ty);
+            use_intrinsic(e, declared);
+            Str ones = temp_name(e);
+            putf(e->out, "  %.*s = call %s @llvm.ctpop.%s(%s %.*s)\n", S(ones), ty, ty, ty, S(value));
+            putf(e->out, "  %.*s = and %s %.*s, 1\n", S(made.text), ty, S(ones));
+        } else if (b.operands == 4) {
             std::snprintf(declared, sizeof(declared), "%s @llvm.bswap.%s(%s)", ty, ty, ty);
             use_intrinsic(e, declared);
             putf(e->out, "  %.*s = call %s @llvm.bswap.%s(%s %.*s)\n", S(made.text), ty, ty, ty, S(value));

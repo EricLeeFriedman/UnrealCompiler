@@ -207,6 +207,25 @@ struct DebugVar {
 };
 UC_ASSERT_PLAIN_DATA(DebugVar);
 
+// Where a call unwinds to if what it calls throws, the code a ";eh <code>" line in a function's
+// text gives for the calls after it: 0, to the caller; kEhDispatch | a label, the catchswitch of a
+// try there; otherwise 1 + the index of an EhNode, a cleanup pad.
+const u32 kEhDispatch = 0x80000000u;
+
+// A cleanup pad: what destroys one object as an exception passes it, within the funclet `pad`
+// (1 + the label of a handler's catchpad; 0, none), and then unwinds to `next` (a code as above).
+// Its block is the label `label`.
+struct EhNode {
+    Str at;          // the object's address
+    Str flag;        // a temporary made where it may not be: the byte that says it was; else empty
+    Str held;        //   and the slot its address is kept in, where that is a value made there
+    QualType type;
+    u32 pad;
+    u32 next;
+    u32 label;
+};
+UC_ASSERT_PLAIN_DATA(EhNode);
+
 struct Module {
     Sema* s;
     Arena* out;
@@ -265,6 +284,8 @@ struct Module {
     bool rtti;                     // compiled with run-time type information (_CPPRTTI): tables have locators
     bool unwind;                   // compiled with C++ exceptions (/EHsc, which predefines _CPPUNWIND): an
                                    //   exception that passes an object with a destructor destroys it
+    Array<EhNode> eh_pool;         // the cleanup pads of the functions being generated (a lambda's
+    u32 eh_pool_used;              //   inside its function's): each function's from where it began
     Array<Str> intrinsics;         // the declarations of the LLVM intrinsics called, each once
     Array<LambdaInfo> lambdas;
     Array<Capture> captures;
@@ -323,24 +344,6 @@ struct EmitStacks {
 };
 UC_ASSERT_PLAIN_DATA(EmitStacks);
 
-// Where a call unwinds to if what it calls throws, the code a ";eh <code>" line in a function's
-// text gives for the calls after it: 0, to the caller; kEhDispatch | a label, the catchswitch of a
-// try there; otherwise 1 + the index of an EhNode, a cleanup pad.
-const u32 kEhDispatch = 0x80000000u;
-
-// A cleanup pad: what destroys one object as an exception passes it, within the funclet `pad`
-// (1 + the label of a handler's catchpad; 0, none), and then unwinds to `next` (a code as above).
-// Its block is the label `label`.
-struct EhNode {
-    Str at;          // the object's address
-    Str flag;        // a temporary made where it may not be: the byte that says it was; else empty
-    Str held;        //   and the slot its address is kept in, where that is a value made there
-    QualType type;
-    u32 pad;
-    u32 next;
-    u32 label;
-};
-UC_ASSERT_PLAIN_DATA(EhNode);
 
 // A part of a function an exception may leave: the whole function, a try block, or a handler.
 // The objects made in it since it began (those listed past these counts) are destroyed as the
@@ -496,7 +499,9 @@ struct Emit {
     u32 eh_region_count;         //   (0: none are followed, as in a function made for a variable)
     u32 eh_written;              // the code the last ";eh" line written gives
     bool eh_lines;               // a ";eh" line has been written in the function
-    Array<EhNode> eh_nodes;      // the function's cleanup pads (reserved when it begins: never grown)
+    bool eh_begun;               // eh_begin has run: the pool is given back as the function ends
+    u32 eh_first;                // the function's cleanup pads: Module::eh_pool from here,
+    u32 eh_count;                //   so many
     const char* why;       // not null: the function cannot be generated, and this is what stopped it
     EmitStacks stacks;     // last: emit_clear zeroes everything before it
 };
@@ -20687,6 +20692,7 @@ bool emit_lambda(Emit* outer, u32 index, const char** why) {
         }
         put(e->out, str_lit("}\n\n"));
     }
+    if (e->eh_begun) e->m->eh_pool_used = e->eh_first;
     bool ok = e->why == nullptr;
     if (!ok) {
         *why = e->why;
@@ -21564,6 +21570,7 @@ bool emit_function(Module* m, u32 fn, u32 inst, Str name, const char** why) {
         }
         if (e->why == nullptr && comdat) putf(e->out, "$\"%.*s\" = comdat any\n\n", S(name));
     }
+    if (e->eh_begun) e->m->eh_pool_used = e->eh_first;
     bool ok = e->why == nullptr;
     if (!ok) {
         *why = e->why;
@@ -26097,20 +26104,22 @@ static void eh_funclet(Emit* e, u64 from, u32 pad) {
 // generated, a line ";eh <code>" is written wherever that changes (eh_mark); when it is done,
 // eh_end makes the calls after each such line invokes, and writes the pads.
 
-static u32 eh_label_of(const Emit* e, u32 code) { return (code & kEhDispatch) ? code & ~kEhDispatch : e->eh_nodes.data[code - 1].label; }
+static u32 eh_label_of(const Emit* e, u32 code) { return (code & kEhDispatch) ? code & ~kEhDispatch : e->m->eh_pool.data[e->eh_first + code - 1].label; }
 
 static u32 eh_node(Emit* e, Str at, Str flag, Str held, QualType type, u32 pad, u32 next) {
     // (Among the last few: those the cache in eh_target_now does not keep are made again.)
-    for (u32 i = e->eh_nodes.count, seen = 0; i-- > 0 && seen < 16; ++seen) {
-        const EhNode& n = e->eh_nodes.data[i];
+    Module* m = e->m;
+    for (u32 i = e->eh_count, seen = 0; i-- > 0 && seen < 16; ++seen) {
+        const EhNode& n = m->eh_pool.data[e->eh_first + i];
         if (n.type == type && n.pad == pad && n.next == next && str_eq(n.at, at) && str_eq(n.flag, flag) && str_eq(n.held, held)) return i + 1;
     }
-    if (e->eh_nodes.count == e->eh_nodes.capacity) {
+    if (e->eh_first + e->eh_count >= m->eh_pool.capacity) {
         fail(e, "this many objects to destroy as an exception passes");
         return 0;
     }
-    EhNode n = {at, flag, held, type, pad, next, e->labels++};
-    return e->eh_nodes.push(n) + 1;
+    m->eh_pool.data[e->eh_first + e->eh_count] = EhNode{at, flag, held, type, pad, next, e->labels++};
+    m->eh_pool_used = e->eh_first + ++e->eh_count;
+    return e->eh_count;
 }
 
 // Where a call made now unwinds to.
@@ -26196,7 +26205,9 @@ static void eh_begin(Emit* e) {
     e->eh_regions[0] = EhRegion{};
     e->eh_written = 0;
     e->eh_lines = false;
-    if (e->m->unwind) e->eh_nodes.init(e->scratch, 16384);
+    e->eh_begun = true;
+    e->eh_first = e->m->eh_pool_used;
+    e->eh_count = 0;
 }
 
 // Whether the call on `line` may throw: not a destructor's, nor under /EHsc a C function's.
@@ -26293,11 +26304,11 @@ static void eh_end(Emit* e) {
         put(e->out, Str{line, nl != nullptr ? len + 1 : len});
     }
     e->labels = label;
-    if (e->eh_nodes.count != 0 && !put_personality(e, false)) return;
+    if (e->eh_count != 0 && !put_personality(e, false)) return;
     // The pads: each destroys its object, as the end of its block or expression would, and
     // goes on.
-    for (u32 i = 0; i < e->eh_nodes.count && e->why == nullptr; ++i) {
-        const EhNode n = e->eh_nodes.data[i];
+    for (u32 i = 0; i < e->eh_count && e->why == nullptr; ++i) {
+        const EhNode n = e->m->eh_pool.data[e->eh_first + i];
         putf(e->out, "L%u:\n  %%cl%u = cleanuppad within ", n.label, n.label);
         if (n.pad != 0) {
             putf(e->out, "%%cp%u []\n", n.pad - 1);
@@ -27361,6 +27372,7 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
     m->s = s;
     m->rtti = rtti_on(s);
     m->unwind = macro_defined(s, str_lit("_CPPUNWIND"));
+    m->eh_pool.init(scratch, m->unwind ? 65536 : 1024);  // (try blocks alone make none)
     m->out = out;
     m->scratch = scratch;
     m->used.init(scratch, 64);

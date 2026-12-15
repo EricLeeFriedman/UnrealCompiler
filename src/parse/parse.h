@@ -343,6 +343,7 @@ enum : u32 {
     kSyntaxPure = 1 << 1,      // "= 0"
     kSyntaxOverride = 1 << 2,  // override
     kSyntaxFinal = 1 << 6,     // final, sealed
+    kSyntaxImplicitC = 1 << 7, // Function: declared by a C call of a name never declared, "int f()"
     kSyntaxStatic = 1 << 3,
     kSyntaxDefaulted = 1 << 4, // "= default"
     kSyntaxDeleted = 1 << 5,   // "= delete"

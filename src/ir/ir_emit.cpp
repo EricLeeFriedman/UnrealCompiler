@@ -8186,8 +8186,9 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
                 args[argc] = v;
             }
         } else {
-            // Past the parameters of a function that takes any number: the default promotions.
-            if (!(ft.flags & kTypeVariadic)) return fail(e, "a call with more arguments than parameters");
+            // Past the parameters of a function that takes any number, or of a C function with
+            // no prototype: the default promotions.
+            if (!(ft.flags & (kTypeVariadic | kTypeNoProto))) return fail(e, "a call with more arguments than parameters");
             if (given_here != nullptr) return fail(e, "a call with more arguments than parameters");
             Expr extra = body_expr(&e->typer, arg);
             if (extra.type != 0 && !is_unresolved(s, extra.type) && canonical_type(s, extra.type).kind == TypeKind::Record) {
@@ -22593,7 +22594,8 @@ void declare_function(Module* m, const Used& used) {
         }
     }
     if (constructor_takes_flag(s, used.decl, used.inst)) put(m->out, str_lit(", i32"));
-    if (ft.flags & kTypeVariadic) put(m->out, first ? str_lit("...") : str_lit(", ..."));
+    // (A C function with no prototype is declared as one that takes any arguments, as clang does.)
+    if (ft.flags & (kTypeVariadic | kTypeNoProto)) put(m->out, first ? str_lit("...") : str_lit(", ..."));
     put(m->out, str_lit(")\n\n"));
 }
 

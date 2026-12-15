@@ -1108,6 +1108,30 @@ bool parse_primary(Parser* p) {
     return fail(p, "expected an expression");
 }
 
+// In C before C23, a call of a name that was never declared declares it, "int f()" with no
+// prototype, as clang does (C89 6.3.2.2; clang warns, -Wimplicit-function-declaration). It is
+// declared in the translation unit's scope, so later calls find it too. The built-ins clang-cl
+// knows by name ("__builtin_...") are typed where they are called.
+static void implicit_c_declaration(Parser* p, u32 callee) {
+    if (!p->lang_c || p->tentative != 0 || callee == 0) return;
+    const Node& n = p->nodes.data[callee];
+    if (n.kind != NodeKind::Name || n.ref != 0 || n.extra != n.tok) return;
+    const PpToken& t = p->toks.data[n.tok];
+    if (t.kind != Tok::Identifier || t.ident == 0) return;
+    Str text = strtab_get(&p->pp->session->idents, StrId{t.ident});
+    if (text.len >= 2 && text.data[0] == '_' && text.data[1] == '_') return;
+    if (text.len > 4 && memcmp(text.data, "_mm_", 4) == 0) return;
+    u32 parent = p->parent;
+    ChildList* orphans = p->orphans;
+    p->parent = p->global_decl;
+    p->orphans = nullptr;
+    u32 decl = declare(p, DeclKind::Function, t.ident, n.tok, 1, 0);
+    p->parent = parent;
+    p->orphans = orphans;
+    syntax_of(p, decl)->extra = kSyntaxImplicitC;
+    p->nodes.data[callee].ref = decl;
+}
+
 bool parse_postfix(Parser* p) {
     if (!parse_primary(p)) return false;
     u32 left = p->node;
@@ -1127,6 +1151,7 @@ bool parse_postfix(Parser* p) {
                 break;
             }
             case Tok::LParen: {
+                implicit_c_declaration(p, left);
                 u32 made = node_wrap(p, NodeKind::Call, p->pos, left);
                 bump(p);
                 u32 saved = nest_begin(p);

@@ -1396,7 +1396,8 @@ QualType read_function(Reader* r, u32 open, u32 close, QualType ret, u16 flags) 
     u32 count = 0;
     u32 first = open + 1;
     if (close == first) {
-        // "()"
+        // "()": in C, no prototype (C17 6.7.6.3): a call may pass any arguments, promoted.
+        if (s->p->lang_c) flags |= kTypeNoProto;
     } else if (close == first + 1 && kw_at(s, first) == Kw::void_) {
         // "(void)"
     } else {
@@ -1876,6 +1877,11 @@ static QualType read_decl_type(Sema* s, u32 decl, u32 inst, bool as_written) {
         case DeclKind::TemplateValueParam: {
             if (dependent) {
                 result = type_unresolved(s, (d.flags & kDeclTemplated) ? Why::Template : Why::Dependent, d.tok);
+                break;
+            }
+            if (d.kind == DeclKind::Function && syntax != nullptr && (syntax->extra & kSyntaxImplicitC)) {
+                // Declared by a call in C, "int f()" (parse_postfix).
+                result = type_function(s, type_builtin(s, Builtin::Int), nullptr, 0, kTypeNoProto);
                 break;
             }
             if (syntax == nullptr || (syntax->spec_first == 0 && syntax->decl_end == 0)) {

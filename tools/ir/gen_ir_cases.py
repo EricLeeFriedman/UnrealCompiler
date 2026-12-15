@@ -100,8 +100,9 @@ HOST_DRIVER_C = DRIVER_C
 
 def language(source):
     """clang's flags for `source`: C for a .c file, else C++20. (clang++ takes a .c file as C++
-    unless told; "-x none" after it puts the files that follow back to their own.)"""
-    return ["-x", "c", "-std=gnu17", source, "-x", "none"] if source.endswith(".c") else ["-std=c++20", source]
+    unless told; "-x none" after it puts the files that follow back to their own. C89's implicit
+    declarations, an error in clang since 16, stay a warning, as clang-cl has them for a .c file.)"""
+    return ["-x", "c", "-std=gnu17", "-Wno-error=implicit-function-declaration", source, "-x", "none"] if source.endswith(".c") else ["-std=c++20", source]
 HOST_RUNTIME = r"""#include <stdlib.h>
 extern "C" {
 int _fltused;

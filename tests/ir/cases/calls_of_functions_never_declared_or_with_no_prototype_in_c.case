@@ -1,0 +1,10 @@
+int twice();
+int run(void) {
+    int a = twice(4);
+    int b = sum3(1, 2, 3);
+    if (a != 8 || b != 6) return -1;
+    return a * 100 + b + later(5);
+}
+int twice(int x) { return x * 2; }
+int sum3(int a, int b, int c) { return a + b + c; }
+int later(int x) { return x + 1000; }

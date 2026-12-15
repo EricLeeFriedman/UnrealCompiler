@@ -2631,6 +2631,27 @@ static bool same_instance(const Sema* s, u32 x, u32 y) {
     return true;
 }
 
+// Whether two functions that are not templates take alike parameters, and, as members, are
+// alike in const, volatile and & or &&: what they return aside.
+static bool same_params(Sema* s, const Candidate& a, const Candidate& b) {
+    const Parser* p = s->p;
+    if (p->decls.data[a.decl].scope != p->decls.data[b.decl].scope) return false;
+    QualType at = expr_decl_type(s, a.decl, a.inst);
+    QualType bt = expr_decl_type(s, b.decl, b.inst);
+    if (at == 0 || bt == 0) return false;
+    const Type fa = canonical_type(s, at);
+    const Type fb = canonical_type(s, bt);
+    if (fa.kind != TypeKind::Function || fb.kind != TypeKind::Function || fa.c != fb.c) return false;
+    u32 quals = kTypeConst | kTypeVolatile | kTypeRefLValue | kTypeRefRValue | kTypeVariadic;
+    if ((fa.flags & quals) != (fb.flags & quals)) return false;
+    for (u32 i = 0; i < fa.c; ++i) {
+        QualType x = s->type_lists.data[fa.b + i];
+        QualType y = s->type_lists.data[fb.b + i];
+        if (is_unresolved(s, x) || canonical(s, x) != canonical(s, y)) return false;
+    }
+    return true;
+}
+
 int compare_candidates(Sema* s, const Candidate& a, const Candidate& b) {
     // One function, as written and with its operands swapped ("a == b" by a base's member
     // operator==, where each operand becomes the base once as the object and once as the
@@ -2656,6 +2677,14 @@ int compare_candidates(Sema* s, const Candidate& a, const Candidate& b) {
     // A function that is not a template before one that is; of two templates, the more
     // specialized, where that can be told.
     if (a.is_template != b.is_template) return a.is_template ? 1 : -1;
+    // Of two functions that are not templates, alike in what they take, one with a
+    // requires-clause (which holds, or it is no candidate) and one with none: the constrained
+    // one, [over.match.best]/2.6 ("operator--() & requires at_least<bidi>" beside an
+    // unconstrained one that fails if used).
+    if (!a.is_template && a.decl != 0 && b.decl != 0 && a.decl != b.decl && !a.reversed && !b.reversed && a.has_object == b.has_object) {
+        bool a_constrained = has_trailing_requires(s, a.decl);
+        if (a_constrained != has_trailing_requires(s, b.decl) && same_params(s, a, b)) return a_constrained ? -1 : 1;
+    }
     if (a.is_template) {
         if (a.tmpl == 0 || b.tmpl == 0 || a.conv_count != b.conv_count) return 0;
         // One template, as written and with its operands swapped ("a == b" where both are the

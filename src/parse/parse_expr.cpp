@@ -1108,27 +1108,75 @@ bool parse_primary(Parser* p) {
     return fail(p, "expected an expression");
 }
 
-// In C before C23, a call of a name that was never declared declares it, "int f()" with no
+}  // namespace
+
+// The C library functions clang knows by name, which "__builtin_<name>" calls too, by their
+// types: the result, then the parameters, each a letter (v void, c char, i int, l long, L long
+// long, z size_t, d double, f float), C after it for const, and * for each pointer; "." last
+// for "...". (Those semantic analysis types itself, such as __builtin_memcpy, are not here.)
+struct CLibraryFunction {
+    const char* name;
+    const char* signature;
+};
+static const CLibraryFunction kCLibrary[] = {
+    {"abort", "v"},          {"exit", "vi"},          {"_Exit", "vi"},           {"malloc", "v*z"},
+    {"calloc", "v*zz"},      {"realloc", "v*v*z"},    {"free", "vv*"},           {"memset", "v*v*iz"},
+    {"memchr", "v*vC*iz"},   {"strcpy", "c*c*cC*"},   {"strncpy", "c*c*cC*z"},   {"strcat", "c*c*cC*"},
+    {"strncat", "c*c*cC*z"}, {"strcmp", "icC*cC*"},   {"strncmp", "icC*cC*z"},   {"strchr", "c*cC*i"},
+    {"strrchr", "c*cC*i"},   {"strstr", "c*cC*cC*"},  {"strspn", "zcC*cC*"},     {"strcspn", "zcC*cC*"},
+    {"strpbrk", "c*cC*cC*"}, {"printf", "icC*."},     {"sprintf", "ic*cC*."},    {"snprintf", "ic*zcC*."},
+    {"puts", "icC*"},        {"putchar", "ii"},       {"abs", "ii"},             {"labs", "ll"},
+    {"llabs", "LL"},         {"fabs", "dd"},          {"fabsf", "ff"},           {"sqrt", "dd"},
+    {"sqrtf", "ff"},         {"fmod", "ddd"},         {"pow", "ddd"},            {"exp", "dd"},
+    {"log", "dd"},           {"sin", "dd"},           {"cos", "dd"},             {"ldexp", "ddi"},
+};
+
+const char* c_library_signature(u32 index) {
+    return index < sizeof(kCLibrary) / sizeof(kCLibrary[0]) ? kCLibrary[index].signature : nullptr;
+}
+
+namespace {
+
+// A call of a name that was never declared, in C before C23, declares it "int f()" with no
 // prototype, as clang does (C89 6.3.2.2; clang warns, -Wimplicit-function-declaration). It is
-// declared in the translation unit's scope, so later calls find it too. The built-ins clang-cl
-// knows by name ("__builtin_...") are typed where they are called.
+// declared in the translation unit's scope, so later calls find it too. And in C or C++,
+// "__builtin_abort()" and the like call the C library's function: the one declared, or one
+// declared here with its type (kCLibrary), which lookup does not find. The other built-ins are
+// typed where they are called.
 static void implicit_c_declaration(Parser* p, u32 callee) {
-    if (!p->lang_c || p->tentative != 0 || callee == 0) return;
+    if (p->tentative != 0 || callee == 0) return;
     const Node& n = p->nodes.data[callee];
     if (n.kind != NodeKind::Name || n.ref != 0 || n.extra != n.tok) return;
     const PpToken& t = p->toks.data[n.tok];
     if (t.kind != Tok::Identifier || t.ident == 0) return;
-    Str text = strtab_get(&p->pp->session->idents, StrId{t.ident});
-    if (text.len >= 2 && text.data[0] == '_' && text.data[1] == '_') return;
-    if (text.len > 4 && memcmp(text.data, "_mm_", 4) == 0) return;
+    StringTable* idents = &p->pp->session->idents;
+    Str text = strtab_get(idents, StrId{t.ident});
+    u32 library = 0;  // kCLibrary's index + 1
+    u32 name = t.ident;
+    if (text.len > 10 && std::memcmp(text.data, "__builtin_", 10) == 0) {
+        Str rest = Str{text.data + 10, text.len - 10};
+        for (u32 i = 0; i < sizeof(kCLibrary) / sizeof(kCLibrary[0]) && library == 0; ++i) {
+            if (rest.len == std::strlen(kCLibrary[i].name) && std::memcmp(rest.data, kCLibrary[i].name, rest.len) == 0) library = i + 1;
+        }
+        if (library == 0) return;
+        name = strtab_intern(idents, rest).value;
+        u32 declared = lookup_unqualified(p, name);
+        if (declared != 0 && p->decls.data[declared].kind == DeclKind::Function) {
+            p->nodes.data[callee].ref = declared;
+            return;
+        }
+    } else if (!p->lang_c || (text.len >= 2 && text.data[0] == '_' && text.data[1] == '_') || (text.len > 4 && std::memcmp(text.data, "_mm_", 4) == 0)) {
+        return;
+    }
     u32 parent = p->parent;
     ChildList* orphans = p->orphans;
     p->parent = p->global_decl;
     p->orphans = nullptr;
-    u32 decl = declare(p, DeclKind::Function, t.ident, n.tok, 1, 0);
+    u32 decl = library != 0 ? declare_unnamed(p, DeclKind::Function, name, n.tok, 1, 0) : declare(p, DeclKind::Function, name, n.tok, 1, 0);
     p->parent = parent;
     p->orphans = orphans;
-    syntax_of(p, decl)->extra = kSyntaxImplicitC;
+    p->decls.data[decl].reserved = static_cast<u8>(p->decls.data[decl].reserved | kDeclCLinkage);
+    syntax_of(p, decl)->extra = kSyntaxImplicitC | (library << 8);
     p->nodes.data[callee].ref = decl;
 }
 

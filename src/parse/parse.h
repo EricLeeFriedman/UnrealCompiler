@@ -343,7 +343,8 @@ enum : u32 {
     kSyntaxPure = 1 << 1,      // "= 0"
     kSyntaxOverride = 1 << 2,  // override
     kSyntaxFinal = 1 << 6,     // final, sealed
-    kSyntaxImplicitC = 1 << 7, // Function: declared by a C call of a name never declared, "int f()"
+    kSyntaxImplicitC = 1 << 7, // Function: declared by a call: in C of a name never declared, "int f()",
+                               // or of "__builtin_<f>", with c_library_signature(extra >> 8 - 1)
     kSyntaxStatic = 1 << 3,
     kSyntaxDefaulted = 1 << 4, // "= default"
     kSyntaxDeleted = 1 << 5,   // "= delete"
@@ -492,6 +493,10 @@ struct Parser {
     ParseStats stats;
 };
 UC_ASSERT_PLAIN_DATA(Parser);
+
+// The type of a C library function that "__builtin_<name>" calls (kSyntaxImplicitC), as
+// parse_expr.cpp spells it; nullptr past the last.
+const char* c_library_signature(u32 index);
 
 bool parser_init(Parser* p, const KeywordTable* keywords);
 void parser_destroy(Parser* p);

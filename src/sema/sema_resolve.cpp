@@ -1816,6 +1816,42 @@ static bool expands_a_pack(Sema* s, u32 decl) {
     return false;
 }
 
+// A function declared by a call (kSyntaxImplicitC, parse_expr.cpp): with `library` 0, C's
+// "int f()"; else the C library's function c_library_signature(library - 1) spells.
+static QualType implicit_function_type(Sema* s, u32 library) {
+    const char* spelled = library != 0 ? c_library_signature(library - 1) : nullptr;
+    if (spelled == nullptr) return type_function(s, type_builtin(s, Builtin::Int), nullptr, 0, kTypeNoProto);
+    QualType types[8] = {};
+    u32 count = 0;
+    u16 flags = 0;
+    for (const char* c = spelled; *c != 0;) {
+        if (*c == '.') {
+            flags |= kTypeVariadic;
+            ++c;
+            continue;
+        }
+        Builtin b = Builtin::Void;
+        switch (*c++) {
+            case 'c': b = Builtin::Char; break;
+            case 'i': b = Builtin::Int; break;
+            case 'l': b = Builtin::Long; break;
+            case 'L': b = Builtin::LongLong; break;
+            case 'z': b = Builtin::ULongLong; break;
+            case 'd': b = Builtin::Double; break;
+            case 'f': b = Builtin::Float; break;
+            default: break;
+        }
+        QualType type = type_builtin(s, b);
+        if (*c == 'C') {
+            type |= kQualConst;
+            ++c;
+        }
+        for (; *c == '*'; ++c) type = type_pointer(s, type);
+        if (count < 8) types[count++] = type;
+    }
+    return type_function(s, types[0], types + 1, count - 1, flags);
+}
+
 static QualType read_decl_type(Sema* s, u32 decl, u32 inst, bool as_written) {
     if (decl == 0 || decl >= s->p->decls.count) return 0;
     DeclInfo* info = info_of(s, decl, inst);
@@ -1880,8 +1916,7 @@ static QualType read_decl_type(Sema* s, u32 decl, u32 inst, bool as_written) {
                 break;
             }
             if (d.kind == DeclKind::Function && syntax != nullptr && (syntax->extra & kSyntaxImplicitC)) {
-                // Declared by a call in C, "int f()" (parse_postfix).
-                result = type_function(s, type_builtin(s, Builtin::Int), nullptr, 0, kTypeNoProto);
+                result = implicit_function_type(s, syntax->extra >> 8);
                 break;
             }
             if (syntax == nullptr || (syntax->spec_first == 0 && syntax->decl_end == 0)) {

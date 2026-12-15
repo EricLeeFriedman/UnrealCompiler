@@ -1,40 +1,99 @@
-<svg viewBox="0 0 680 620" width="680" height="620" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="title">
+<svg viewBox="0 0 800 820" width="800" height="820" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="title">
 <title id="title">How a build runs with UnrealCompiler</title>
-<defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0L10,5L0,10z" fill="#57606a"/></marker></defs>
-<rect width="680" height="620" fill="#ffffff"/>
-<g font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" text-anchor="middle">
-<rect x="150" y="10" width="380" height="110" rx="10" fill="#f6f8fa" stroke="#8c959f" stroke-width="1.5"/>
-<text x="340" y="34" font-size="14" font-weight="600" fill="#1f2328">Unreal Build Tool (Compiler=Ucc)</text>
-<rect x="200" y="50" width="280" height="56" rx="8" fill="#fbefff" stroke="#8250df" stroke-width="1.5"/>
-<text x="340" y="74" font-size="14" font-weight="600" fill="#3e1f79">UccBuildExecutor</text>
-<text x="340" y="94" font-size="12" fill="#6639ba">hands every action to ucc-build</text>
-<rect x="190" y="146" width="300" height="56" rx="8" fill="#fbefff" stroke="#8250df" stroke-width="1.5"/>
-<text x="340" y="170" font-size="14" font-weight="600" fill="#3e1f79">ucc-build.exe (build scheduler)</text>
-<text x="340" y="190" font-size="12" fill="#6639ba">runs actions in parallel, biggest first</text>
-<rect x="190" y="228" width="300" height="56" rx="8" fill="#ddf4ff" stroke="#0969da" stroke-width="1.5"/>
-<text x="340" y="252" font-size="14" font-weight="600" fill="#0a3069">ucc.exe (driver mode)</text>
-<text x="340" y="272" font-size="12" fill="#0550ae">picks the route for each compile</text>
-<rect x="20" y="320" width="280" height="56" rx="8" fill="#d8f7f0" stroke="#1a7f72" stroke-width="1.5"/>
-<text x="160" y="344" font-size="14" font-weight="600" fill="#0b4a42">ucc.exe (frontend mode)</text>
-<text x="160" y="364" font-size="12" fill="#14665c">parse, analyze, emit LLVM IR</text>
-<rect x="20" y="402" width="280" height="56" rx="8" fill="#d8f7f0" stroke="#1a7f72" stroke-width="1.5"/>
-<text x="160" y="426" font-size="14" font-weight="600" fill="#0b4a42">LLVM backend (-O2)</text>
-<text x="160" y="446" font-size="12" fill="#14665c">optimize and generate code</text>
-<rect x="380" y="320" width="280" height="56" rx="8" fill="#fff8c5" stroke="#bf8700" stroke-width="1.5"/>
-<text x="520" y="344" font-size="14" font-weight="600" fill="#4d2d00">Bundled clang-cl</text>
-<text x="520" y="364" font-size="12" fill="#7d4e00">full compile</text>
-<rect x="240" y="500" width="200" height="36" rx="8" fill="#f6f8fa" stroke="#8c959f" stroke-width="1.5"/>
-<text x="340" y="523" font-size="14" font-weight="600" fill="#1f2328">.obj files</text>
-<rect x="190" y="562" width="300" height="44" rx="8" fill="#dafbe1" stroke="#1a7f37" stroke-width="1.5"/>
-<text x="340" y="589" font-size="14" font-weight="600" fill="#044f1e">lld-link → DLLs and EXEs</text>
-<path d="M340,120V144" fill="none" stroke="#57606a" stroke-width="1.5" marker-end="url(#a)"/>
-<path d="M340,202V226" fill="none" stroke="#57606a" stroke-width="1.5" marker-end="url(#a)"/>
-<path d="M270,284L160,318" fill="none" stroke="#57606a" stroke-width="1.5" marker-end="url(#a)"/>
-<path d="M410,284L520,318" fill="none" stroke="#57606a" stroke-width="1.5" marker-end="url(#a)"/>
-<path d="M160,376V400" fill="none" stroke="#57606a" stroke-width="1.5" marker-end="url(#a)"/>
-<path d="M160,458L300,498" fill="none" stroke="#57606a" stroke-width="1.5" marker-end="url(#a)"/>
-<path d="M520,376L380,498" fill="none" stroke="#57606a" stroke-width="1.5" marker-end="url(#a)"/>
-<path d="M340,536V560" fill="none" stroke="#57606a" stroke-width="1.5" marker-end="url(#a)"/>
-<text x="140" y="304" font-size="12" fill="#57606a">C++ and C files</text>
-<text x="560" y="304" font-size="12" fill="#57606a">fallback</text>
-</g></svg>
+<defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0L10,5L0,10z" fill="#57606a" stroke="none" stroke-dasharray="none"/></marker></defs>
+<style>
+.t{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif;text-anchor:middle}
+.h{font-size:14px;font-weight:600}.s{font-size:12px}.l{text-anchor:start}.r{text-anchor:end}
+rect{stroke-width:1.5}.dash{stroke-dasharray:6 4}
+.ln path{fill:none;stroke:#57606a;stroke-width:1.5;marker-end:url(#a)}.ln path.nm{marker-end:none}
+.b-n{fill:#f6f8fa;stroke:#8c959f}.n1{fill:#1f2328}.n2{fill:#57606a}
+.b-p{fill:#fbefff;stroke:#8250df}.p1{fill:#3e1f79}.p2{fill:#6639ba}
+.b-b{fill:#ddf4ff;stroke:#0969da}.b1{fill:#0a3069}.b2{fill:#0550ae}
+.b-t{fill:#d8f7f0;stroke:#1a7f72}.t1{fill:#0b4a42}.t2{fill:#14665c}
+.b-g{fill:#f1fbf9;stroke:#1a7f72}
+.b-y{fill:#fff8c5;stroke:#bf8700}.y1{fill:#4d2d00}.y2{fill:#7d4e00}
+.b-gr{fill:#dafbe1;stroke:#1a7f37}.g1{fill:#044f1e}
+</style>
+<rect width="800" height="820" fill="#ffffff" stroke="none"/>
+<g class="t">
+<!-- Unreal Build Tool and our executor -->
+<rect class="b-n" x="210" y="12" width="380" height="110" rx="10"/>
+<text class="h n1" x="400" y="36">Unreal Build Tool (Compiler=Ucc)</text>
+<rect class="b-p" x="260" y="52" width="280" height="56" rx="8"/>
+<text class="h p1" x="400" y="76">UccBuildExecutor</text>
+<text class="s p2" x="400" y="96">hands every action to ucc-build</text>
+
+<!-- Build scheduler -->
+<rect class="b-p" x="250" y="148" width="300" height="56" rx="8"/>
+<text class="h p1" x="400" y="172">ucc-build.exe (build scheduler)</text>
+<text class="s p2" x="400" y="192">runs actions in parallel, biggest first</text>
+
+<!-- Driver -->
+<rect class="b-b" x="250" y="230" width="300" height="56" rx="8"/>
+<text class="h b1" x="400" y="254">ucc.exe (driver mode)</text>
+<text class="s b2" x="400" y="274">picks the route for each compile</text>
+
+<!-- Frontend -->
+<rect class="b-t" x="24" y="332" width="280" height="56" rx="8"/>
+<text class="h t1" x="164" y="356">ucc.exe (frontend mode)</text>
+<text class="s t2" x="164" y="376">parse, analyze, emit IR</text>
+
+<!-- Our backend -->
+<rect class="b-g" x="24" y="422" width="280" height="238" rx="10"/>
+<text class="h t1" x="164" y="447">Our backend</text>
+<rect class="b-t" x="40" y="462" width="248" height="50" rx="8"/>
+<text class="h t1" x="164" y="483">Optimizer</text>
+<text class="s t2" x="164" y="501">a short, fixed list of passes</text>
+<rect class="b-t" x="40" y="528" width="248" height="50" rx="8"/>
+<text class="h t1" x="164" y="549">Code generation</text>
+<text class="s t2" x="164" y="567">x64 machine code in one pass</text>
+<rect class="b-t" x="40" y="594" width="248" height="50" rx="8"/>
+<text class="h t1" x="164" y="615">Object writer</text>
+<text class="s t2" x="164" y="633">COFF, unwind tables, CodeView</text>
+
+<!-- LLVM, kept as a fallback -->
+<rect class="b-n dash" x="330" y="492" width="220" height="74" rx="8"/>
+<text class="h n1" x="440" y="516">LLVM backend (-O2)</text>
+<text class="s n2" x="440" y="536">Shipping builds, and any module</text>
+<text class="s n2" x="440" y="552">our backend can't take</text>
+
+<!-- clang-cl, kept as a fallback -->
+<rect class="b-y dash" x="580" y="332" width="196" height="56" rx="8"/>
+<text class="h y1" x="678" y="356">Bundled clang-cl</text>
+<text class="s y2" x="678" y="376">full compile</text>
+
+<!-- Objects and link -->
+<rect class="b-n" x="300" y="700" width="200" height="36" rx="8"/>
+<text class="h n1" x="400" y="723">.obj files</text>
+<rect class="b-gr" x="250" y="762" width="300" height="44" rx="8"/>
+<text class="h g1" x="400" y="789">lld-link → DLLs and EXEs</text>
+
+<!-- Normal route -->
+<g class="ln">
+<path d="M400,122V146"/>
+<path d="M400,204V228"/>
+<path d="M250,258H172Q164,258 164,266V330"/>
+<path d="M164,388V420"/>
+<path d="M164,512V526"/>
+<path d="M164,578V592"/>
+<path d="M164,660V710Q164,718 172,718H298"/>
+<path d="M400,736V760"/>
+</g>
+<!-- Fallback routes -->
+<g class="ln dash">
+<path d="M550,258H670Q678,258 678,266V330"/>
+<path d="M304,360H432Q440,360 440,368V490"/>
+<path d="M440,566V698"/>
+<path d="M678,388V710Q678,718 670,718H502"/>
+</g>
+
+<text class="s n2 l" x="176" y="308">C++ and C files</text>
+<text class="s n2 r" x="666" y="308">files the frontend can't finish</text>
+
+<!-- Legend -->
+<g class="ln"><path class="nm" d="M632,30H672"/></g>
+<g class="ln dash"><path class="nm" d="M632,52H672"/></g>
+<text class="s n2 l" x="682" y="34">normal route</text>
+<text class="s n2 l" x="682" y="56">fallback</text>
+</g>
+</svg>

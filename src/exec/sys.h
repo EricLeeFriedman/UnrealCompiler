@@ -110,6 +110,7 @@ struct SpawnResult {
     u64 cpu_ns;     // user and kernel time of the process and, on Windows, those it started; 0 if unknown
     Str output;     // in the arena passed to spawn_and_wait
     bool returned;  // a remote run that its agent gave back unfinished (exec/uba.h): run it here
+    u64 peak_bytes; // the most memory it used, where known (a remote run's, from its agent); 0 if not
 };
 UC_ASSERT_PLAIN_DATA(SpawnDesc);
 UC_ASSERT_PLAIN_DATA(SpawnResult);

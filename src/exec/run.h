@@ -66,6 +66,7 @@ struct ActionResult {
     u64 start_ns;  // since the run began
     u64 wall_ns;
     u64 cpu_ns;
+    u64 peak_bytes;  // SpawnResult::peak_bytes
 };
 UC_ASSERT_PLAIN_DATA(ActionResult);
 

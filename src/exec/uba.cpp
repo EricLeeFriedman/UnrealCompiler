@@ -335,6 +335,15 @@ static bool take_slot(void* context, u32 wait_ms) {
 
 static void set_demand(void* context, u32 ready) { atomic_store(&static_cast<Uba*>(context)->demand, ready); }
 
+float uba_remote_weight(u32 peak_mb) {
+    // An agent runs as many processes as it has logical processors, each weighing 1, and kills the
+    // newest when memory runs out, which then runs here: a compile that peaked above
+    // kUbaMbPerWeight on an agent before weighs that much more, so the agent runs fewer of them.
+    if (peak_mb <= kUbaMbPerWeight) return 1.0f;
+    float weight = static_cast<float>(peak_mb) / static_cast<float>(kUbaMbPerWeight);
+    return weight < kUbaMaxWeight ? weight : kUbaMaxWeight;
+}
+
 // The lines of an agent's output a failure there shows.
 constexpr u32 kFailureLines = 12;
 
@@ -358,7 +367,7 @@ static SpawnResult run_remote(void* context, Arena* arena, const Graph& graph, u
     heap_allow_begin("UbaHost.dll allocates");
     void* start_info = api.ProcessStartInfo_Create(application.ptr, arguments.ptr, working_dir.ptr, desc.ptr,
                                                    kBelowNormalPriority, 0, false, kEmpty, nullptr);
-    void* process = api.SessionServer_RunProcessRemote(uba->session, start_info, 1.0f, nullptr, 0, false);
+    void* process = api.SessionServer_RunProcessRemote(uba->session, start_info, uba_remote_weight(action.peak_mb), nullptr, 0, false);
     heap_allow_end();
     atomic_add(&uba->stats.sent, 1u);
     lock_acquire(&uba->lock);
@@ -413,6 +422,7 @@ static SpawnResult run_remote(void* context, Arena* arena, const Graph& graph, u
         u64 agent_wall = api.ProcessHandle_GetTotalWallTime(process) * 100;
         result.wall_ns = agent_wall != 0 ? agent_wall : wall;
         result.cpu_ns = api.ProcessHandle_GetTotalProcessorTime(process) * 100;
+        if (api.ProcessHandle_GetPeakMemory) result.peak_bytes = api.ProcessHandle_GetPeakMemory(process);
         Text output = {};
         text_init(&output, arena);
         for (u32 i = 0;; ++i) {
@@ -647,6 +657,8 @@ Uba* uba_start(Arena* arena, const UbaOptions& options, u32 action_count) {
     UC_UBA_FUNCTION(ProcessHandle_Destroy)
     UC_UBA_FUNCTION(Process_GetStartInfo)
 #undef UC_UBA_FUNCTION
+    api.ProcessHandle_GetPeakMemory =
+        reinterpret_cast<decltype(api.ProcessHandle_GetPeakMemory)>(library_symbol(module, "ProcessHandle_GetPeakMemory"));
     api.Uba_GetExclusiveAccess = reinterpret_cast<decltype(api.Uba_GetExclusiveAccess)>(library_symbol(module, "Uba_GetExclusiveAccess"));
     if (!complete) return nullptr;
 

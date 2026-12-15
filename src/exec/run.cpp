@@ -255,6 +255,7 @@ static void end_action(Runner* r, Arena* arena, u32 index, const SpawnResult& sp
     result->os_error = spawn.os_error;
     result->wall_ns = spawn.wall_ns;
     result->cpu_ns = spawn.cpu_ns;
+    result->peak_bytes = spawn.peak_bytes;
     result->state = ok ? ActionState::Succeeded : ActionState::Failed;
     r->summary.cpu_ns += spawn.cpu_ns;
     if (remote) ++r->summary.remote;

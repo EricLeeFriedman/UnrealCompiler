@@ -609,10 +609,18 @@ static void test_history(Arena* arena) {
     put_history_line(&old, 0x1234, 77);  // an action that is not part of this build
     put(&old, "\r\n");
     put_history_line(&old, history_key(*g, 5), 2000);
+    put(&old, "00000000000000aa 5 6 7\n00000000000000ab 5 \n");  // not entries
+    {
+        // The memory an agent measured, after the time.
+        char line[64];
+        int n = snprintf(line, sizeof(line), "%016llx 1000 5120\n", static_cast<unsigned long long>(history_key(*g, 0)));
+        put(&old, Str{line, static_cast<u64>(n)});
+    }
     history_apply(g, text_str(&old));
 
     const Action* a = g->actions.data;
-    CHECK(g->timed_count == 3 && g->estimated_count == 1);
+    CHECK(a[0].peak_mb == 5120 && a[1].peak_mb == 0);
+    CHECK(g->timed_count == 4 && g->estimated_count == 1);
     CHECK(a[0].cost_ms == 1000 && a[1].cost_ms == 4000 && a[2].cost_ms == 4000 && a[3].cost_ms == 1000);
     CHECK(a[4].cost_ms == 9000 && a[5].cost_ms == 2000 && a[6].cost_ms == 1000);
     CHECK(a[6].priority == 1000 && a[5].priority == 3000 && a[1].priority == 7000 && a[2].priority == 7000);
@@ -623,7 +631,7 @@ static void test_history(Arena* arena) {
     text_init(&summary_text, arena);
     put_timing_summary(&summary_text, *g);
     put_char(&summary_text, '\0');
-    CHECK(strstr(summary_text.chars.data, "for 3 actions, 1 more estimated from their group; 22.000 s of work, "
+    CHECK(strstr(summary_text.chars.data, "for 4 actions, 1 more estimated from their group; 22.000 s of work, "
                                           "critical path 12.000 s") != nullptr);
 
     // The slow file with nothing before it now starts ahead of the PCH.
@@ -639,6 +647,7 @@ static void test_history(Arena* arena) {
 
     // Every action ran, so every one gets a new time; the entry of the absent action is kept.
     results[3].state = ActionState::Failed;
+    results[2].peak_bytes = 3000ull << 20;  // as an agent measured it
     Text fresh = {};
     text_init(&fresh, arena);
     put_history(&fresh, g, results, text_str(&old));
@@ -655,6 +664,8 @@ static void test_history(Arena* arena) {
     history_apply(again, Str{fresh.chars.data, fresh.chars.count - 1});
     CHECK(again->timed_count == 6 && again->estimated_count == 0);
     CHECK(again->actions[1].cost_ms == 1 && again->actions[3].cost_ms == 1000);
+    // The peak measured this time, or else the one kept from before.
+    CHECK(again->actions[2].peak_mb == 3000 && again->actions[0].peak_mb == 5120 && again->actions[1].peak_mb == 0);
     graph_destroy(again);
 
     // An empty history changes nothing.
@@ -946,6 +957,7 @@ static u32 fake_exit_code(const void* h) {
 }
 static const UbaChar* fake_log_line(const void*, u32 index) { return index == 0 ? UBA_TEXT("from the agent") : nullptr; }
 static u64 fake_ticks(const void*) { return 10; }
+static u64 fake_peak(const void*) { return 3ull << 30; }
 static bool fake_wait(const void* h, u32) {
     return atomic_load(&fake_process(h)->done) != 0 || atomic_load(&fake_process(h)->cancelled) != 0;
 }
@@ -983,6 +995,7 @@ static UbaApi fake_uba_api() {
     api.ProcessHandle_GetLogLine = fake_log_line;
     api.ProcessHandle_GetTotalProcessorTime = fake_ticks;
     api.ProcessHandle_GetTotalWallTime = fake_ticks;
+    api.ProcessHandle_GetPeakMemory = fake_peak;
     api.ProcessHandle_WaitForExit = fake_wait;
     api.ProcessHandle_Cancel = fake_cancel;
     api.ProcessHandle_Destroy = fake_destroy_const;
@@ -997,6 +1010,9 @@ static SpawnResult fake_held_local(void* context, Arena* arena, const Graph& gra
 }
 
 static void test_uba(Arena* arena) {
+    CHECK(uba_remote_weight(0) == 1.0f && uba_remote_weight(kUbaMbPerWeight) == 1.0f);
+    CHECK(uba_remote_weight(kUbaMbPerWeight * 3 / 2) == 1.5f && uba_remote_weight(1u << 30) == kUbaMaxWeight);
+
     CHECK(uba_action_from_description(UBA_TEXT("Actor.cpp #12")) == 12);
     CHECK(uba_action_from_description(UBA_TEXT("#0")) == 0);
     CHECK(uba_action_from_description(UBA_TEXT("Actor.cpp")) == ~0u);
@@ -1052,6 +1068,7 @@ static void test_uba(Arena* arena) {
     // 0 (local only) is held here; agents get 1 (given back), 2 (fails there) and 3; 1 and 2 then run here.
     CHECK(stats.sent == 3 && stats.ran == 1 && stats.given_back == 1 && stats.failed == 1);
     CHECK(summary.remote == 1 && summary.returned == 2);
+    CHECK(results[3].peak_bytes == 3ull << 30 && results[0].peak_bytes == 0);
     CHECK(results[3].remote && !results[0].remote && !results[1].remote && !results[2].remote && !results[4].remote);
     CHECK(g_uba.gave_back == 1 && g_uba.cancelled == 1);
     CHECK(local.count == 4);  // 0, 1, 2 and the link

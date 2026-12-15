@@ -92,6 +92,7 @@ struct UbaApi {
     const UbaChar* (*ProcessHandle_GetLogLine)(const void* handle, u32 index);
     u64 (*ProcessHandle_GetTotalProcessorTime)(const void* handle);  // 100 ns ticks
     u64 (*ProcessHandle_GetTotalWallTime)(const void* handle);       // 100 ns ticks
+    u64 (*ProcessHandle_GetPeakMemory)(const void* handle);          // bytes; may be null (older engines)
     bool (*ProcessHandle_WaitForExit)(const void* handle, u32 timeout_ms);
     void (*ProcessHandle_Cancel)(const void* handle, bool terminate);
     void (*ProcessHandle_Destroy)(const void* handle);
@@ -102,6 +103,13 @@ UC_ASSERT_PLAIN_DATA(UbaApi);
 
 // Epic's coordinator interface (UbaCoordinator.h): a C++ object whose virtual functions are
 // called through its table. `create_info` is a UbaCoordinatorCreateInfo.
+// The weight UBA gives a remote action that peaked at `peak_mb` on an agent before (0: unknown):
+// 1 up to kUbaMbPerWeight, more above it, at most kUbaMaxWeight. Agents commonly have about 2 GB
+// of memory for each logical processor.
+constexpr u32 kUbaMbPerWeight = 2048;
+constexpr float kUbaMaxWeight = 4.0f;
+float uba_remote_weight(u32 peak_mb);
+
 struct UbaCoordinatorApi {
     void* (*create)(const void* create_info);
     void (*destroy)(void* coordinator);

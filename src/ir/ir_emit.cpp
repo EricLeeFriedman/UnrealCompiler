@@ -19865,6 +19865,23 @@ bool consteval_body_inert(Emit* e, u32 node, u32 depth) {
     return true;
 }
 
+// The type a parameter of an old-style C function, "f(c) char c; {...}", has in the body, where
+// its function's type has it promoted (read_function): 0 where they are the same.
+static QualType knr_parameter_type(Emit* e, const Type& ft, u32 param) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    if (!p->lang_c || !(ft.flags & kTypeNoProto) || param == 0 || param >= p->decls.count || p->decls.data[param].kind != DeclKind::Param) return 0;
+    QualType own = decl_type(s, param, 0);
+    if (own == 0 || is_unresolved(s, own)) return 0;
+    const Type t = canonical_type(s, own);
+    if (t.kind != TypeKind::Builtin) return 0;
+    switch (t.builtin) {
+        case Builtin::Bool: case Builtin::Char: case Builtin::SChar: case Builtin::UChar:
+        case Builtin::Short: case Builtin::UShort: case Builtin::Float: return own;
+        default: return 0;
+    }
+}
+
 bool emit_function(Module* m, u32 fn, u32 inst, Str name, const char** why) {
     Sema* s = m->s;
     const Parser* p = s->p;
@@ -20046,7 +20063,13 @@ bool emit_function(Module* m, u32 fn, u32 inst, Str name, const char** why) {
             put(e->out, str_lit("  "));
             put_slot(e, params[i]);
             QualType param_type = s->type_lists.data[ft.b + i];
-            if (passed[i].how == kPassScalar) {
+            QualType own = knr_parameter_type(e, ft, params[i]);
+            if (own != 0) {
+                // (A parameter of an old-style C function, passed promoted: kept as its own type.)
+                Scalar kept = scalar_of(s, own);
+                putf(e->out, " = alloca %s, align %u\n", mem_type(kept), scalar_align(kept));
+                debug_var(e, params[i], own, i + 1 + (has_this ? 1 : 0), false);
+            } else if (passed[i].how == kPassScalar) {
                 putf(e->out, " = alloca %s, align %u\n", mem_type(passed[i].scalar), scalar_align(passed[i].scalar));
                 debug_var(e, params[i], param_type, i + 1 + (has_this ? 1 : 0), false);
             } else if (passed[i].how == kPassCoerced) {
@@ -20105,6 +20128,11 @@ bool emit_function(Module* m, u32 fn, u32 inst, Str name, const char** why) {
                 arg.text = Str{text, static_cast<u64>(len)};
                 char slot[16] = {};
                 int slot_len = std::snprintf(slot, sizeof(slot), "%%v%u", params[i]);
+                QualType own = knr_parameter_type(e, ft, params[i]);
+                if (own != 0) {
+                    arg.type = s->type_lists.data[ft.b + i];
+                    arg = convert(e, arg, own, false);
+                }
                 store(e, arg, Str{slot, static_cast<u64>(slot_len)});
             } else if (passed[i].how == kPassCoerced) {
                 putf(e->out, "  store %s %%a%u, ptr %%v%u, align %u\n", reg_type(passed[i].scalar), i, params[i], passed[i].align);

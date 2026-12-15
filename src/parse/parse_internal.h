@@ -265,6 +265,7 @@ struct Declarator {
     bool is_binding;
     bool auto_params;     // a parameter's type is a placeholder: an abbreviated function template
     u32 first_bound;      // the Node of the first array bound that has one
+    u32 knr_open;         // in C, the "(" of an identifier list, "f(a, b)" (K&R), or 0
     u32 first_tok;        // where the declarator starts
     u32 end_tok;          // the token after it
 };

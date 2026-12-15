@@ -191,6 +191,7 @@ Parser/declspec-supported.c
 Parser/diag-crash.c
 Parser/gh30908-scope-balance-on-invalid-var-direct-init-2.cpp
 Parser/if-scope-c90.c
+Parser/knr_parameter_attributes.c
 Parser/ms-inline-asm-nested-braces.c
 Parser/namelookup-bug-1.c
 Parser/namelookup-bug-2.c

@@ -53,19 +53,19 @@ x86, and tests with no `%clang_cc1 -verify` line.
 
 ## Where they stand
 
-On 2026-12-15, with C's implicit declarations (#637), the C library's `__builtin_` names (#642), and C89's implicit int and functions that end without a value (#645):
+On 2026-12-15, with C's implicit declarations (#637), the C library's `__builtin_` names (#642), and C89's implicit int and functions that end without a value (#645), and old-style function definitions (#647):
 
 | Suite | Tests | Counted | Pass | |
 |---|---|---|---|---|
-| GCC torture (`gcc.c-torture/execute`) | 1,708 | 1,437 | 1,197 | 83.3% |
-| clang `-verify`, C and C++ | 3,963 | 3,541 | 535 | 15.1% |
+| GCC torture (`gcc.c-torture/execute`) | 1,708 | 1,437 | 1,279 | 89.0% |
+| clang `-verify`, C and C++ | 3,963 | 3,541 | 536 | 15.1% |
 
 Before those changes 523 passed (36.4%): 691 tests called a function that was never declared,
 which C89 allows (most call `abort()` and `exit()` with no header), and 248 called a library
-function by its built-in name (`__builtin_abort`, `__builtin_memset`). Of those that still fail, 137
+function by its built-in name (`__builtin_abort`, `__builtin_memset`). Of those that still fail, 121
 have a function our frontend does not generate (GNU extensions such as statement expressions and
-label values, bit-field arithmetic, `_Complex`), 84 stop at an error (nearly all old-style K&R
-function definitions), and 19 build a program that fails or does not link.
+label values, bit-field arithmetic, `_Complex`), 18 stop at an error, and 19 build a program that
+fails or does not link.
 
 Of clang's tests that fail, 2,272 expect an error we do not give and 643 expect a warning. The
 frontend has no diagnostics yet (#595, #167, #174): it reports only some parse errors, and gives up

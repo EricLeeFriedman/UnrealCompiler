@@ -955,7 +955,18 @@ bool parse_enum_specifier(Parser* p, DeclSpec* ds, const ParentSave& outer) {
 
 // ---- declarators ----------------------------------------------------------------------------
 
+// In C, "f(a, b)": an identifier list (K&R), whose parameters are typed by the declarations
+// between it and the body, or are int. An identifier that names a type is a parameter's type.
+static bool at_identifier_list_name(Parser* p) {
+    if (!p->lang_c || !at_ident(p) || (peek(p).kind != Tok::Comma && peek(p).kind != Tok::RParen)) return false;
+    u32 found = lookup_unqualified(p, cur(p).ident);
+    if (found == 0) return true;
+    DeclKind kind = p->decls.data[found].kind;
+    return kind != DeclKind::Typedef && kind != DeclKind::Class && kind != DeclKind::Enum;
+}
+
 bool parameter_clause(Parser* p, Declarator* d, bool strict, u32* proto_out) {
+    u32 open = p->pos;
     if (!expect(p, Tok::LParen, "expected '('")) return false;
     u32 saved_greater = nest_begin(p);
     u32 outer_scope = p->scope;
@@ -970,6 +981,22 @@ bool parameter_clause(Parser* p, Declarator* d, bool strict, u32* proto_out) {
         if (eat(p, Tok::Ellipsis)) break;
         skip_attributes(p);
         eat_kw(p, Kw::this_);
+        if (at_identifier_list_name(p)) {
+            // (Its type, int until a declaration says otherwise, is read from no specifiers.)
+            u32 name_tok = p->pos;
+            u32 param = declare(p, DeclKind::Param, cur(p).ident, name_tok, proto, 0);
+            if (param != 0) {
+                DeclSyntax* syntax = syntax_of(p, param);
+                syntax->spec_first = name_tok;
+                syntax->spec_end = name_tok;
+                syntax->decl_first = name_tok + 1;
+                syntax->decl_end = name_tok + 1;
+            }
+            d->knr_open = open;
+            bump(p);
+            if (!eat(p, Tok::Comma)) break;
+            continue;
+        }
         DeclSpec ds = {};
         if (!parse_decl_specifiers(p, &ds, strict ? DeclCtx::ParamStrict : DeclCtx::Param) || !ds.has_type) {
             ok = fail(p, "expected a parameter's type");
@@ -2288,6 +2315,34 @@ bool run_deferred(Parser* p, u32 from) {
     return ok;
 }
 
+// In C, after "f(a, b)" and before the body: the declarations that type its parameters,
+// "int a; char* b;" (K&R). Each gives the parameter of its name these tokens as its syntax.
+static bool knr_declarations(Parser* p, u32 fn, u32 open) {
+    if (p->tentative == 0) p->knr_lists.put(open, fn);
+    while (!at(p, Tok::LBrace) && !at(p, Tok::Semi) && !at(p, Tok::Comma) && !at(p, Tok::Equal) && !at(p, Tok::Eof)) {
+        DeclSpec ds = {};
+        if (!parse_decl_specifiers(p, &ds, DeclCtx::Param)) return false;
+        for (;;) {
+            Declarator pd = {};
+            if (!parse_declarator(p, &pd, kDeclaratorNamed)) return false;
+            u32 param = 0;
+            for (u32 c = p->decls.data[fn].first_child; c != 0 && param == 0; c = p->decls.data[c].next) {
+                if (p->decls.data[c].kind == DeclKind::Param && p->decls.data[c].name == pd.name) param = c;
+            }
+            if (param == 0) return fail(p, "a declaration of a name that is not a parameter");
+            adopt(p, &pd.params, param);
+            DeclSyntax* syntax = syntax_of(p, param);
+            syntax->spec_first = ds.first_tok;
+            syntax->spec_end = ds.end_tok;
+            syntax->decl_first = pd.first_tok;
+            syntax->decl_end = pd.end_tok;
+            if (!eat(p, Tok::Comma)) break;
+        }
+        if (!expect(p, Tok::Semi, "expected ';' after a parameter's declaration")) return false;
+    }
+    return true;
+}
+
 bool parse_simple_declaration(Parser* p, DeclCtx ctx, u32 end, bool* range) {
     DeclSpec ds = {};
     if (!parse_decl_specifiers(p, &ds, ctx)) return false;
@@ -2374,6 +2429,7 @@ bool parse_simple_declaration(Parser* p, DeclCtx ctx, u32 end, bool* range) {
                 return fail(p, "expected a type");
             }
             u32 decl = declare_entity(p, &ds, &d, ctx);
+            if (d.knr_open != 0 && d.is_function && !ds.is_typedef && decl != 0 && !knr_declarations(p, decl, d.knr_open)) return false;
             bool ok = true;
             if (d.is_function && !ds.is_typedef) {
                 for (;;) {

@@ -66,6 +66,7 @@ CXX/dcl.dcl/dcl.spec/dcl.type/dcl.type.decltype/p1.cpp
 CXX/dcl.decl/dcl.init/dcl.init.aggr/p7.cpp
 CXX/dcl.decl/dcl.init/dcl.init.general/p16-cxx20.cpp
 CXX/dcl.decl/dcl.init/dcl.init.ref/basic.cpp
+CXX/dcl.decl/dcl.init/dcl.init.string/p1.cpp
 CXX/dcl.decl/dcl.meaning/dcl.fct.default/p2.cpp
 CXX/drs/cwg273.cpp
 CXX/drs/cwg722.cpp
@@ -101,6 +102,7 @@ CXX/over/over.built/p9.cpp
 CXX/over/over.match/over.match.best/over.ics.rank/p3-0x.cpp
 CXX/over/over.match/over.match.best/p1.cpp
 CXX/over/over.match/over.match.funcs/over.match.ref/p1.cpp
+CXX/over/over.oper/over.literal/p7.cpp
 CXX/special/class.conv/class.conv.ctor/p1.cpp
 CXX/special/class.copy/p12-0x.cpp
 CXX/special/class.copy/p15-0x.cpp
@@ -126,9 +128,11 @@ CXX/temp/temp.decls/temp.variadic/injected-class-name.cpp
 CXX/temp/temp.decls/temp.variadic/partial-ordering.cpp
 CXX/temp/temp.deduct.guide/p2.cpp
 CXX/temp/temp.fct.spec/temp.arg.explicit/p3-0x.cpp
+CXX/temp/temp.fct.spec/temp.arg.explicit/p9-0x.cpp
 CXX/temp/temp.fct.spec/temp.deduct/sfinae-1.cpp
 CXX/temp/temp.fct.spec/temp.deduct/temp.deduct.call/p2.cpp
 CXX/temp/temp.fct.spec/temp.deduct/temp.deduct.partial/p3.cpp
+CXX/temp/temp.fct.spec/temp.deduct/temp.deduct.partial/p9-0x.cpp
 CXX/temp/temp.fct.spec/temp.deduct/temp.deduct.type/p10-0x.cpp
 CXX/temp/temp.fct.spec/temp.deduct/temp.deduct.type/p2-0x.cpp
 CXX/temp/temp.fct.spec/temp.deduct/temp.deduct.type/p21.cpp
@@ -244,6 +248,7 @@ Sema/enum-constant-type.cpp
 Sema/enum-increment.c
 Sema/enum-packed.c
 Sema/eval-info.c
+Sema/ext-typecheck-comparison-of-pointer-integer.c
 Sema/flexible-array-in-union.c
 Sema/format-string-percentm.c
 Sema/format-strings-bitfield-promotion.cxx
@@ -314,6 +319,7 @@ SemaCXX/PR22637.cpp
 SemaCXX/PR23334.cpp
 SemaCXX/PR29152.cpp
 SemaCXX/PR35832.cpp
+SemaCXX/PR41139.cpp
 SemaCXX/PR5086-ambig-resolution-enum.cpp
 SemaCXX/PR51712-large-array-constexpr-check-oom.cpp
 SemaCXX/PR57778.cpp
@@ -336,6 +342,7 @@ SemaCXX/attr-nodebug.cpp
 SemaCXX/attr-notail.cpp
 SemaCXX/bitfield.cpp
 SemaCXX/bool-increment-SFINAE.cpp
+SemaCXX/builtin-exception-spec.cpp
 SemaCXX/builtin-std-move-nobuiltin.cpp
 SemaCXX/builtin_objc_msgSend.cpp
 SemaCXX/builtins-elementwise-math.cpp
@@ -395,6 +402,7 @@ SemaCXX/nothrow-as-noexcept-ctor.cpp
 SemaCXX/nullptr-98.cpp
 SemaCXX/overload-value-dep-arg.cpp
 SemaCXX/overloaded-builtin-operators-0x.cpp
+SemaCXX/override-in-system-header.cpp
 SemaCXX/placement-new-ms-__noop.cpp
 SemaCXX/pr62174.cpp
 SemaCXX/pr98102.cpp
@@ -429,6 +437,7 @@ SemaCXX/vararg-default-arg.cpp
 SemaCXX/vtordisp-mode.cpp
 SemaCXX/warn-inline-namespace-reopened-noninline-disable.cpp
 SemaCXX/warn-new-overaligned-2.cpp
+SemaCXX/warn-new-overaligned-3.cpp
 SemaCXX/warn-self-assign-overloaded-disable.cpp
 SemaCXX/warn-static-const-float.cpp
 SemaCXX/warn-unused-private-field-delayed-template.cpp

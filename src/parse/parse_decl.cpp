@@ -1173,11 +1173,15 @@ bool declarator_level(Parser* p, Declarator* d, u32 flags, u8* first, bool top) 
             return fail(p, "expected a name in the declaration");
         }
     }
+    bool after_bound = false;
     for (;;) {
         if (at(p, Tok::LParen)) {
             if (flags & (kDeclaratorConversion | kDeclaratorNew)) break;
             bool strict = (flags & kDeclaratorStrict) != 0;
             if ((flags & kDeclaratorMaybeInit) && top && d->has_name && *first == 0 && !looks_like_parameters(p, strict)) break;
+            // (After an array's bound, "char x[](\"hello\")": an initializer, there being no arrays
+            // of functions.)
+            if ((flags & kDeclaratorMaybeInit) && top && d->has_name && after_bound) break;
             u32 proto = 0;
             if (!parameter_clause(p, d, strict, &proto)) return false;
             if (*first == 0) *first = 1;
@@ -1241,6 +1245,7 @@ bool declarator_level(Parser* p, Declarator* d, u32 flags, u8* first, bool top) 
             if (d->first_bound == 0) d->first_bound = p->node;
             if (p->node != 0) p->bounds.put(open_tok, p->node);
             if (*first == 0) *first = 2;
+            after_bound = true;
         } else if (skip_attributes(p)) {
             continue;
         } else {
@@ -1476,13 +1481,18 @@ bool parse_initializer(Parser* p, u32 decl) {
     } else if (at(p, Tok::LBrace)) {
         ok = parse_braced_init_list(p);
     } else if (at(p, Tok::LParen)) {
+        u32 made_tok = p->pos;
         u32 made = node_new(p, NodeKind::ParenInit, p->pos);
         bump(p);
         u32 saved_greater = nest_begin(p);
         ok = parse_expression_list(p, Tok::RParen);
         nest_end(p, saved_greater);
-        node_add(p, made, p->node);
+        u32 list = p->node;
+        node_add(p, made, list);
         p->node = made;
+        // (An array's string in parentheses, "char x[](\"hello\")": as "= \"hello\"".)
+        bool array = made_tok > 0 && p->toks.data[made_tok - 1].kind == Tok::RSquare;
+        if (ok && array && list != 0 && p->nodes.data[made].first == p->nodes.data[made].last && p->nodes.data[list].kind == NodeKind::String) p->node = list;
     }
     if (ok && decl != 0) p->decls.data[decl].init = p->node;
     parent_end(p, saved);

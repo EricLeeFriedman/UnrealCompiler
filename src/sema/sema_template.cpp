@@ -546,6 +546,8 @@ struct Deduction {
                              //   makes "T&&" of an lvalue reference
     bool class_params;       // the parameters are a class template's, deduced from its constructors:
                              //   "T&&" of one is not a forwarding reference, [temp.deduct.call]/3
+    u64 written_packs;       // the packs (by slot) whose first elements are written, "f<int>(t)":
+                             //   a longer pack deduced that starts with them extends them
 };
 
 int slot_of(Deduction* d, u32 param) {
@@ -567,6 +569,14 @@ bool bind_slot(Deduction* d, int slot, const TArg& arg) {
     // (A type written for the parameter, "f<C>(x)", may be as written, not its canonical form:
     // the same type all the same.)
     if (have->kind == ArgKind::Type && arg.kind == ArgKind::Type && have->type != arg.type) return canonical(d->s, have->type) == canonical(d->s, arg.type);
+    // (A pack whose first elements are written, "accept_tuple<int>(t3)" of a tuple<int, float,
+    // double>: the deduced pack, if it starts with them, [temp.arg.explicit]/9.)
+    if (slot < 64 && (d->written_packs & (u64{1} << slot)) && have->kind == ArgKind::Pack && arg.kind == ArgKind::Pack && pack_count(arg) >= pack_count(*have)) {
+        if (!args_equal(d->s, d->s->targs.data + pack_first(*have), pack_count(*have), d->s->targs.data + pack_first(arg), pack_count(*have))) return false;
+        *have = arg;
+        d->written_packs &= ~(u64{1} << slot);
+        return true;
+    }
     return args_equal(d->s, have, 1, &arg, 1);
 }
 
@@ -1770,8 +1780,11 @@ QualType deduce_class_arguments(Sema* s, u32 tmpl, u32 parent, const Expr* args,
         for (u32 i = 0; i < deduction.count && fits; ++i) fits = deduction.slots[i].kind != ArgKind::None;
         if (!fits) continue;
         QualType made = 0;
-        if (pack) {
-            // (The arguments as they would be written, the pack's elements in its place.)
+        bool any_pack = pack;
+        for (u32 i = 0; i < deduction.count; ++i) any_pack = any_pack || deduction.slots[i].kind == ArgKind::Pack;
+        if (any_pack) {
+            // (The arguments as they would be written, the pack's elements in its place: a pack
+            // deduced by its own constructor parameter, or inside another, "S(R(*)(Args...))".)
             Temp temp = temp_begin(&s->scratch);
             Array<TArg> flat = {};
             flat.init(&s->scratch, 8);
@@ -1994,7 +2007,8 @@ bool deducible_from(Sema* s, u32 general, u32 special, u32 argc, bool swap = fal
 }
 
 // For two function templates each deducible from the other: which has the more qualifiers
-// under its reference parameters, where both parameters are references. -1 if `a` has more
+// under its reference parameters, where both parameters are references (or which has an lvalue
+// reference where the other has an rvalue one). -1 if `a` has more
 // somewhere and fewer nowhere, which makes it the more specialized (`const volatile T&` takes
 // less than `const T&` does); 1 if `b`; 0 if they are alike; 2 if each has more somewhere.
 int reference_qualifier_order(Sema* s, u32 a, u32 b, u32 argc, bool swap = false) {
@@ -2009,6 +2023,16 @@ int reference_qualifier_order(Sema* s, u32 a, u32 b, u32 argc, bool swap = false
         bool a_ref = ap.kind == TypeKind::LValueRef || ap.kind == TypeKind::RValueRef;
         bool b_ref = bp.kind == TypeKind::LValueRef || bp.kind == TypeKind::RValueRef;
         if (!a_ref || !b_ref) continue;
+        // (An lvalue reference beside an rvalue one, "T&" and "T&&": the lvalue reference is the
+        // more specialized, [temp.deduct.partial]/9.)
+        if (ap.kind != bp.kind) {
+            if (ap.kind == TypeKind::LValueRef) {
+                b_fewer = true;
+            } else {
+                a_fewer = true;
+            }
+            continue;
+        }
         u32 aq = canonical(s, ap.a) & kQualMask;
         u32 bq = canonical(s, bp.a) & kQualMask;
         if (aq == bq) continue;
@@ -2475,6 +2499,7 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
             }
             for (u32 k = i; k < written_count; ++k) s->targs.push(written[k]);
             d.slots[i] = pack;
+            if (i < 64) d.written_packs |= u64{1} << i;
             break;
         }
         if (written[i].kind == ArgKind::Dependent && written[i].reserved == kArgOverloads && p->decls.data[d.params[i]].kind == DeclKind::TemplateValueParam) {

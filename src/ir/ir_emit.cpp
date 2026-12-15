@@ -14069,6 +14069,7 @@ Val subscript_expr(Emit* e, u32 node) {
 }  // namespace
 Val throw_expr(Emit* e, u32 node);  // (below, with the special members it makes)
 void try_statement(Emit* e, u32 node);
+void try_block(Emit* e, u32 block, u32 ctor, bool rethrow);
 void seh_try_statement(Emit* e, u32 node);
 namespace {
 
@@ -21279,23 +21280,28 @@ bool emit_function(Module* m, u32 fn, u32 inst, Str name, const char** why) {
             }
         }
         params_destroyed_first_to_last(e, params_from);
+        // (Of a function-try-block, the block before the handlers.)
         u32 block = 0;
-        for (u32 child = p->nodes.data[d.init].first; child != 0; child = p->nodes.data[child].next) {
+        for (u32 child = p->nodes.data[d.init].first; child != 0 && block == 0; child = p->nodes.data[child].next) {
             if (p->nodes.data[child].kind != NodeKind::MemInit) block = child;
         }
+        bool function_try = p->nodes.data[d.init].op != 0;
         e->is_constructor = is_constructor;
         e->is_destructor = d.name == kNameDestructor;
         if (e->is_destructor) {
             e->epilogue = e->labels++;
             if (plain_layout(s, e->this_class) == nullptr) fail(e, "a destructor of a class that is not plain");
         }
-        if (p->nodes.data[d.init].op != 0) fail(e, "a function-try-block");
+        if (function_try && (e->is_destructor || block == 0)) fail(e, "a function-try-block of a destructor");
         // (A consteval constructor whose body leaves the object as its member initializers made
         // it: that body is not generated.)
         if (is_constructor && block != 0 && has_specifier(s, fn, Kw::consteval_) && consteval_body_inert(e, block, 0)) block = 0;
         e->body = block;
         find_named_returns(e, block);
         put_local_slots(e, block, 0);
+        if (function_try) {
+            for (u32 handler = p->nodes.data[block].next; handler != 0; handler = p->nodes.data[handler].next) put_local_slots(e, handler, 0);
+        }
         e->escape_at = arena_pos(e->out);
         if (has_this && e->why == nullptr) {
             // (An override of a function of a base that is not at the object's start is given
@@ -21330,7 +21336,7 @@ bool emit_function(Module* m, u32 fn, u32 inst, Str name, const char** why) {
             }
         }
         if (p->lang_c) params_variable_bounds(e, params, count);
-        if (is_constructor) member_initializers(e, fn);
+        if (is_constructor && !function_try) member_initializers(e, fn);
         if (e->is_destructor && e->why == nullptr) {
             // While it is being destroyed the object is one of this class: its table says so.
             const RecordLayout* own = plain_layout(s, e->this_class);
@@ -21341,6 +21347,10 @@ bool emit_function(Module* m, u32 fn, u32 inst, Str name, const char** why) {
         }
         if (u32 special = defaulted_special(s, fn); special != 0 && e->why == nullptr) {
             defaulted_body(e, special, params, count);
+        } else if (function_try && e->why == nullptr) {
+            // "void f() try { ... } catch (...) { ... }": the body, and a constructor's member
+            // initializers, in a try.
+            try_block(e, block, is_constructor ? fn : 0, is_constructor);
         } else if (block != 0) {
             statement(e, block);
         }
@@ -25498,21 +25508,39 @@ static Str rtti_locator(Module* m, const RecordLayout* layout, Str table, u64 of
     return col;
 }
 
+// Where a catchable type's object is in the thrown one: `offset` bytes into it, or into the
+// virtual base whose offset is in the vbtable the vbptr at `vbptr` points to, at byte
+// `vbtable_at` of it (vbptr -1: not in a virtual base).
+struct EhPlace {
+    u64 offset;
+    i64 vbptr;
+    u32 vbtable_at;
+};
+UC_ASSERT_PLAIN_DATA(EhPlace);
+
 // One catchable type: its TypeDescriptor and CatchableType, defined; the CatchableType's name.
-static Str eh_catchable(Emit* e, QualType type, u64 offset, bool simple, Str copy, u64 size) {
+// (`flags`: 1, a scalar copied as bytes; 4, a class with virtual bases.)
+static Str eh_catchable(Emit* e, QualType type, EhPlace at, u32 flags, Str copy, u64 size) {
     Module* m = e->m;
     Arena* a = m->scratch;
     Str td = eh_type_descriptor(e, type);
     if (e->why != nullptr) return Str{};
     u64 ct_at = arena_pos(a);
-    putf(a, "_CT%.*s%.*s", S(td), S(copy));
-    if (offset != 0) putf(a, "%llu", static_cast<unsigned long long>(offset));
+    // (Named as clang names it: the size, then where the object is.)
+    putf(a, "_CT%.*s", S(td));
+    if (copy.len != 0) putf(a, "%.*s", S(copy));
     putf(a, "%llu", static_cast<unsigned long long>(size));
+    if (at.vbptr >= 0) {
+        putf(a, "%llu%lld%u", static_cast<unsigned long long>(at.offset), static_cast<long long>(at.vbptr), at.vbtable_at);
+    } else if (at.offset != 0) {
+        putf(a, "%llu", static_cast<unsigned long long>(at.offset));
+    }
     Str ct = Str{reinterpret_cast<const char*>(a->base) + ct_at, arena_pos(a) - ct_at};
     u64 text_at = arena_pos(a);
-    putf(a, "$\"%.*s\" = comdat any\n\n@\"%.*s\" = linkonce_odr unnamed_addr constant { i32, i32, i32, i32, i32, i32, i32 } { i32 %u, ", S(ct), S(ct), simple ? 1u : 0u);
+    putf(a, "$\"%.*s\" = comdat any\n\n@\"%.*s\" = linkonce_odr unnamed_addr constant { i32, i32, i32, i32, i32, i32, i32 } { i32 %u, ", S(ct), S(ct), flags);
     put_rva(a, td);
-    putf(a, ", i32 %llu, i32 -1, i32 0, i32 %llu, ", static_cast<unsigned long long>(offset), static_cast<unsigned long long>(size));
+    putf(a, ", i32 %llu, i32 %lld, i32 %u, i32 %llu, ", static_cast<unsigned long long>(at.offset), static_cast<long long>(at.vbptr), at.vbtable_at,
+         static_cast<unsigned long long>(size));
     if (copy.len != 0) {
         put_rva(a, copy);
     } else {
@@ -25523,25 +25551,56 @@ static Str eh_catchable(Emit* e, QualType type, u64 offset, bool simple, Str cop
     return ct;
 }
 
-// The bases of class `type` as catchable types, at `offset` in the thrown object, appended to
-// `list`; false if one is virtual (whose place is found at run time, not followed here).
-static bool eh_bases(Emit* e, QualType type, u64 offset, Str* list, u32* count, u32 depth) {
+// One base of a thrown object as a catchable type: the class itself, or for a thrown pointer, a
+// pointer to it. Not one already listed (a virtual base reached twice).
+static bool eh_base(Emit* e, QualType base_type, const RecordLayout* bl, EhPlace at, bool pointer, Str* list, u32* count) {
+    if (*count == 32) return false;
+    Str ct = {};
+    if (pointer) {
+        ct = eh_catchable(e, type_pointer(e->s, base_type), at, 1, Str{}, 8);
+    } else {
+        Str copy = eh_special(e, base_type, kSpecialCopy);
+        if (e->why != nullptr) return false;
+        ct = eh_catchable(e, base_type, at, 0, copy, bl->size);
+    }
+    if (e->why != nullptr) return false;
+    for (u32 i = 0; i < *count; ++i) {
+        if (str_eq(list[i], ct)) return true;
+    }
+    list[(*count)++] = ct;
+    return true;
+}
+
+// The bases of class `type` as catchable types, at `at` in the thrown object (or, for a thrown
+// pointer, pointers to them), appended to `list`. At the top, also the virtual bases of the
+// thrown class, which are found through its vbptr, and their own bases.
+static bool eh_bases(Emit* e, QualType type, EhPlace at, bool pointer, Str* list, u32* count, u32 depth) {
     Sema* s = e->s;
     Why why = Why::None;
     const RecordLayout* found = depth < 16 ? sema_type_layout(s, type, &why) : nullptr;
     if (found == nullptr) return false;
     const RecordLayout layout = *found;
-    if (layout.vbase_count != 0 || (layout.flags & kLayoutVbptr)) return false;
-    for (u32 i = 0; i < layout.base_count; ++i) {
+    u32 direct = layout.base_count - layout.vbase_count;
+    for (u32 i = 0; i < direct; ++i) {
         const BasePlace base = s->bases.data[layout.first_base + i];
         Why base_why = Why::None;
         const RecordLayout* bl = layout_of(s, base.decl, base.inst, &base_why);
-        if (bl == nullptr || *count == 32) return false;
+        if (bl == nullptr) return false;
         QualType base_type = layout_type(s, bl);
-        Str copy = eh_special(e, base_type, kSpecialCopy);
-        if (e->why != nullptr) return false;
-        list[(*count)++] = eh_catchable(e, base_type, offset + base.offset, false, copy, bl->size);
-        if (e->why != nullptr || !eh_bases(e, base_type, offset + base.offset, list, count, depth + 1)) return false;
+        EhPlace inner = at;
+        inner.offset += base.offset;
+        if (!eh_base(e, base_type, bl, inner, pointer, list, count) || !eh_bases(e, base_type, inner, pointer, list, count, depth + 1)) return false;
+    }
+    if (depth != 0) return true;
+    for (u32 i = 0; i < layout.vbase_count; ++i) {
+        const BasePlace base = s->bases.data[layout.first_base + direct + i];
+        Why base_why = Why::None;
+        const RecordLayout* bl = layout_of(s, base.decl, base.inst, &base_why);
+        u32 index = 0;
+        if (bl == nullptr || !(layout.flags & kLayoutVbptr) || !vbtable_index(s, &layout, bl, &index, 0)) return false;
+        QualType base_type = layout_type(s, bl);
+        EhPlace inner = {0, static_cast<i64>(layout.vbptr_offset), index * 4};
+        if (!eh_base(e, base_type, bl, inner, pointer, list, count) || !eh_bases(e, base_type, inner, pointer, list, count, depth + 1)) return false;
     }
     return true;
 }
@@ -25568,6 +25627,13 @@ Val throw_expr(Emit* e, u32 node) {
     if (tc.kind == TypeKind::Array) type = type_pointer(s, tc.a);
     if (tc.kind == TypeKind::Function) type = type_pointer(s, type);
     tc = canonical_type(s, type);
+    // (A pointer's pointee is caught whatever its qualifiers: they are the ThrowInfo's, "_TIC".)
+    u32 pointee_quals = 0;
+    if (tc.kind == TypeKind::Pointer && qt_quals(canonical(s, tc.a)) != 0) {
+        pointee_quals = qt_quals(canonical(s, tc.a)) & (kQualConst | kQualVolatile);
+        type = type_pointer(s, canonical(s, tc.a) & ~kQualMask);
+        tc = canonical_type(s, type);
+    }
     eh_define(m, str_lit("__ImageBase"), str_lit("@__ImageBase = external dso_local constant i8\n\n"));
     eh_define(m, str_lit("??_7type_info@@6B@"), str_lit("@\"??_7type_info@@6B@\" = external constant ptr\n\n"));
     Str list[32] = {};
@@ -25582,8 +25648,9 @@ Val throw_expr(Emit* e, u32 node) {
         Str copy = eh_special(e, type, kSpecialCopy);
         destructor = eh_special(e, type, kSpecialDestructor);
         if (e->why != nullptr) return Val{};
-        list[count++] = eh_catchable(e, type, 0, false, copy, layout.size);
-        if (e->why == nullptr && !eh_bases(e, type, 0, list, &count, 0)) return fail(e, "a thrown object of a class with a virtual base");
+        EhPlace whole = {0, -1, 0};
+        list[count++] = eh_catchable(e, type, whole, layout.vbase_count != 0 ? 4 : 0, copy, layout.size);
+        if (e->why == nullptr && !eh_bases(e, type, whole, false, list, &count, 0)) return fail(e, "a thrown object of a class whose bases are not followed");
         if (e->why != nullptr) return Val{};
         slot = temp_slot(e, layout.size != 0 ? layout.size : 1, layout.align);
         if (e->why != nullptr) return Val{};
@@ -25591,14 +25658,27 @@ Val throw_expr(Emit* e, u32 node) {
     } else {
         Scalar sc = scalar_of(s, type);
         if (sc.kind == kNone || sc.kind == kVoid || sc.kind == kPair) return fail(e, "a thrown object of this type");
-        if (tc.kind == TypeKind::Pointer && canonical_type(s, tc.a).kind == TypeKind::Record) return fail(e, "a thrown pointer to a class");
         u64 size = 0;
         u32 align = 0;
         Why why = Why::None;
         if (!sema_size_align(s, type, &size, &align, &why)) return fail(e, "a thrown object of this type");
-        list[count++] = eh_catchable(e, type, 0, true, Str{}, size);
+        EhPlace whole = {0, -1, 0};
+        // (A pointer to a class: and as a pointer to each of its bases, where that base is in
+        // the object it points to.)
+        QualType pointee = tc.kind == TypeKind::Pointer ? canonical(s, tc.a) : 0;
+        bool to_class = pointee != 0 && canonical_type(s, pointee).kind == TypeKind::Record;
+        const RecordLayout* pointee_layout = nullptr;
+        if (to_class) {
+            Why pointee_why = Why::None;
+            pointee_layout = sema_type_layout(s, pointee & ~kQualMask, &pointee_why);
+            if (pointee_layout == nullptr) return fail(e, "a thrown pointer to a class whose layout is not known");
+        }
+        list[count++] = eh_catchable(e, type, whole, pointee_layout != nullptr && pointee_layout->vbase_count != 0 ? 5 : 1, Str{}, size);
+        if (e->why == nullptr && to_class && !eh_bases(e, pointee & ~kQualMask, whole, true, list, &count, 0)) {
+            return fail(e, "a thrown pointer to a class whose bases are not followed");
+        }
         // (A pointer may be caught as void* too.)
-        if (e->why == nullptr && tc.kind == TypeKind::Pointer) list[count++] = eh_catchable(e, type_pointer(s, type_builtin(s, Builtin::Void)), 0, true, Str{}, size);
+        if (e->why == nullptr && tc.kind == TypeKind::Pointer) list[count++] = eh_catchable(e, type_pointer(s, type_builtin(s, Builtin::Void)), whole, 1, Str{}, size);
         if (e->why != nullptr) return Val{};
         slot = temp_slot(e, static_cast<u32>(size), align);
         Val value = convert(e, rvalue(e, n.first), type, false);
@@ -25624,10 +25704,11 @@ Val throw_expr(Emit* e, u32 node) {
     put(a, str_lit("] }, section \".xdata\", comdat\n\n"));
     eh_define(m, cta, Str{reinterpret_cast<const char*>(a->base) + text_at, arena_pos(a) - text_at});
     u64 ti_at = arena_pos(a);
-    putf(a, "_TI%u%.*s", count, S(code));
+    putf(a, "_TI%s%s%u%.*s", (pointee_quals & kQualConst) ? "C" : "", (pointee_quals & kQualVolatile) ? "V" : "", count, S(code));
     Str ti = Str{reinterpret_cast<const char*>(a->base) + ti_at, arena_pos(a) - ti_at};
     text_at = arena_pos(a);
-    putf(a, "$\"%.*s\" = comdat any\n\n@\"%.*s\" = linkonce_odr unnamed_addr constant { i32, i32, i32, i32 } { i32 0, ", S(ti), S(ti));
+    putf(a, "$\"%.*s\" = comdat any\n\n@\"%.*s\" = linkonce_odr unnamed_addr constant { i32, i32, i32, i32 } { i32 %u, ", S(ti), S(ti),
+         ((pointee_quals & kQualConst) ? 1u : 0u) | ((pointee_quals & kQualVolatile) ? 2u : 0u));
     if (destructor.len != 0) {
         put_rva(a, destructor);
     } else {
@@ -25895,12 +25976,18 @@ static void eh_funclet(Emit* e, u64 from, u32 pad) {
 }
 
 void try_statement(Emit* e, u32 node) {
+    try_block(e, e->s->p->nodes.data[node].first, 0, false);
+}
+
+// A try block, the statement `block`, and the handlers after it. For a constructor's
+// function-try-block, `ctor`'s member initializers run in it too; and a handler of a
+// constructor or a destructor that ends throws the exception again ([except.handle]/14).
+void try_block(Emit* e, u32 block, u32 ctor, bool rethrow) {
     Sema* s = e->s;
     const Parser* p = s->p;
-    const Node& n = p->nodes.data[node];
     u32 handlers[64] = {};
     u32 count = 0;
-    for (u32 child = p->nodes.data[n.first].next; child != 0; child = p->nodes.data[child].next) {
+    for (u32 child = p->nodes.data[block].next; child != 0; child = p->nodes.data[child].next) {
         if (count == 64) {
             fail(e, "a try with this many handlers");
             return;
@@ -25908,6 +25995,7 @@ void try_statement(Emit* e, u32 node) {
         handlers[count++] = child;
     }
     if (!put_personality(e, false)) return;
+    if (rethrow) use_intrinsic(e, "void @_CxxThrowException(ptr, ptr)");
     ensure_block(e);
     u32 dispatch = e->labels++;
     u32 after = e->labels++;
@@ -25917,7 +26005,8 @@ void try_statement(Emit* e, u32 node) {
     u32 outer_pad = e->eh_pad;
     ++e->try_depth;
     e->eh_dispatch = dispatch + 1;
-    statement(e, n.first);
+    if (ctor != 0) member_initializers(e, ctor);
+    statement(e, block);
     e->eh_dispatch = outer_dispatch;
     --e->try_depth;
     if (e->why != nullptr) return;
@@ -25941,12 +26030,12 @@ void try_statement(Emit* e, u32 node) {
     }
     for (u32 i = 0; i < count && e->why == nullptr; ++i) {
         const Node& h = p->nodes.data[handlers[i]];
-        u32 block = h.first;
+        u32 handler_block = h.first;
         u32 decl = 0;
-        if (block != 0 && p->nodes.data[block].kind == NodeKind::DeclStmt) {
-            const Node& ds = p->nodes.data[block];
+        if (handler_block != 0 && p->nodes.data[handler_block].kind == NodeKind::DeclStmt) {
+            const Node& ds = p->nodes.data[handler_block];
             if (ds.extra > ds.ref) decl = ds.ref;
-            block = ds.next;
+            handler_block = ds.next;
         }
         u32 pad = first_pad + i;
         putf(e->out, "L%u:\n", pad);
@@ -25969,13 +26058,12 @@ void try_statement(Emit* e, u32 node) {
             }
             Type ct = canonical_type(s, caught);
             if (ct.kind == TypeKind::Pointer) {
+                // (The pointee's qualifiers are the flags', and its TypeDescriptor's is the
+                // unqualified type's, as the ThrowInfo's: "const char*" is "PEAD" and 1.)
                 QualType pointee = canonical(s, ct.a);
                 if (pointee & kQualConst) flags |= 1;
                 if (pointee & kQualVolatile) flags |= 2;
-            }
-            if (!(flags & 8) && ct.kind == TypeKind::Record && needs_destruction(s, caught, 0)) {
-                fail(e, "a class caught by value that has a destructor");
-                return;
+                caught = type_pointer(s, pointee & ~kQualMask);
             }
             Str td = eh_type_descriptor(e, caught);
             if (e->why != nullptr) return;
@@ -25991,7 +26079,25 @@ void try_statement(Emit* e, u32 node) {
         u64 from = arena_pos(e->out) - e->fn_start;
         ++e->try_depth;
         e->eh_pad = pad + 1;
-        statement(e, block);
+        // (A class caught by value, which the runtime copied into the handler's variable: that
+        // variable is destroyed as the handler is left.)
+        u32 alive = e->clean_count;
+        if (decl != 0 && p->decls.data[decl].name != 0) {
+            QualType type = declared_type(e, decl);
+            if (!is_reference(s, type)) {
+                u64 at = arena_pos(e->scratch);
+                putf(e->scratch, "%%v%u", decl);
+                push_clean(e, Str{reinterpret_cast<const char*>(e->scratch->base) + at, arena_pos(e->scratch) - at}, type);
+            }
+        }
+        statement(e, handler_block);
+        if (e->why == nullptr && !e->terminated) destroy_down_to(e, alive);
+        e->clean_count = alive;
+        if (rethrow && e->why == nullptr && !e->terminated) {
+            ensure_block(e);
+            put(e->out, str_lit("  call void @_CxxThrowException(ptr null, ptr null)\n  unreachable\n"));
+            e->terminated = true;
+        }
         e->eh_pad = outer_pad;
         --e->try_depth;
         if (e->why != nullptr) return;

@@ -13292,6 +13292,61 @@ void try_statement(Emit* e, u32 node);
 void seh_try_statement(Emit* e, u32 node);
 namespace {
 
+// GNU's statement expression "({ int t = 2; t; })": its block's statements, then the value of
+// the last if that is an expression (stmt_expr_value), as a temporary where it is an
+// object. Of type void otherwise.
+void statement(Emit* e, u32 node);
+static Val statement_expr(Emit* e, u32 node) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    u32 block = p->nodes.data[node].first;
+    u32 last = stmt_expr_value(p, node);
+    Expr typed = body_expr(&e->typer, node);
+    if (block == 0 || typed.type == 0) return fail(e, "a statement expression with no type");
+    // (Its statements end the temporaries made before them, as each full expression does: none
+    // that need ending may be waiting.)
+    if (e->temp_count != 0) return fail(e, "a statement expression after temporaries with destructors");
+    if (e->scope_depth == 256) return fail(e, "statements nested this deep");
+    u32 alive = e->clean_count;
+    e->scope_clean[e->scope_depth] = e->clean_count;
+    e->scope_nodes[e->scope_depth] = block;
+    e->scope_ids[e->scope_depth++] = ++e->scope_next;
+    for (u32 child = p->nodes.data[block].first; child != 0 && child != last; child = p->nodes.data[child].next) statement(e, child);
+    Val result = {};
+    result.type = type_builtin(s, Builtin::Void);
+    result.scalar = Scalar{kVoid, 0, false};
+    Scalar sc = scalar_of(s, typed.type);
+    if (last != 0 && e->why == nullptr && e->terminated) {
+        fail(e, "a statement expression that leaves before its value");
+    } else if (last != 0 && e->why == nullptr && sc.kind != kNone && sc.kind != kVoid) {
+        result = rvalue_for(e, last, typed.type);
+    } else if (last != 0 && e->why == nullptr && sc.kind == kNone) {
+        // (An object, "({ struct large t; t.x = 2; t; }).x": a copy of its bytes, made before
+        // the block's variables end.)
+        const RecordLayout* layout = plain_layout(s, typed.type);
+        Val made = expr(e, last);
+        if (layout == nullptr || needs_destruction(s, typed.type, 0) || !bytes_class(s, layout, 0)) {
+            fail(e, "a statement expression whose value is an object of this type");
+        } else if (e->why == nullptr && made.is_lvalue) {
+            result = {};
+            result.text = temp_slot(e, layout->size, layout->align);
+            result.type = typed.type;
+            result.is_lvalue = true;
+            copy_bytes(e, result.text, made.text, layout);
+        } else if (e->why == nullptr) {
+            fail(e, "a statement expression whose value is an object of this type");
+        }
+    } else if (last != 0) {
+        expr(e, last);
+    }
+    flush_temps(e);
+    --e->scope_depth;
+    if (e->why != nullptr) return Val{};
+    if (!e->terminated) destroy_down_to(e, alive);
+    e->clean_count = alive;
+    return result;
+}
+
 Val expr(Emit* e, u32 node) {
     if (e->why != nullptr) return Val{};
     Sema* s = e->s;
@@ -13547,6 +13602,7 @@ Val expr(Emit* e, u32 node) {
             }
             return v;
         }
+        case NodeKind::StmtExpr: return statement_expr(e, node);
         case NodeKind::CompoundLiteral: {
             // "(T){a, b}", which the vector headers are written with: a vector with those
             // elements and zeros after them, a number, or a plain class in a temporary slot.
@@ -17437,6 +17493,12 @@ void put_local_slots(Emit* e, u32 node, u32 depth) {
             }
             putf(e->out, ", align %u\n", max_of(align, declared_align));
             debug_var(e, decl, type, 0, false);
+        }
+        // (And those its initializers declare, in GNU statement expressions: "int m = ({ int
+        // a = 3; a; });".)
+        for (u32 decl = n.ref; decl < n.extra && e->why == nullptr; ++decl) {
+            const Decl& d = p->decls.data[decl];
+            if (d.kind == DeclKind::Var && d.parent == n.last && d.init != 0 && p->lang_c) put_local_slots(e, d.init, depth + 1);
         }
         return;
     }

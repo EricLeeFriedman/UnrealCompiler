@@ -1,0 +1,11 @@
+struct Large { int x, y[9]; };
+static int calls;
+static int next(void) { return ++calls; }
+int run(void) {
+    int fixed = ({ int a = 2; a; }) - ({ int b = 1; b; });
+    int high = ({ int a = 3, b = 4; a > b ? a : b; });
+    int picked = ({ struct Large t; t.x = 7; t.y[2] = 9; t; }).y[2];
+    ({ calls += 10; });
+    int seq = ({ int total = 0; for (int i = 0; i < 4; ++i) total += next(); total; });
+    return fixed + high * 10 + picked * 100 + seq * 1000 + calls * 100000;
+}

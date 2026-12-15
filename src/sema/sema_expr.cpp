@@ -4635,7 +4635,9 @@ Expr builtin_call(Sema* s, u32 tok) {
         {"_rotl", Builtin::UInt},                 {"_rotr", Builtin::UInt},
         {"_lrotl", Builtin::ULong},               {"_lrotr", Builtin::ULong},
         {"_rotl64", Builtin::ULongLong},          {"_rotr64", Builtin::ULongLong},
-        {"__builtin_nans", Builtin::Double},      {"__builtin_nansf", Builtin::Float},
+        {"__builtin_nans", Builtin::Double},      {"__builtin_nansf", Builtin::Float},     {"__builtin_nansl", Builtin::LongDouble},
+        {"__builtin_issignaling", Builtin::Int},  {"__builtin_issubnormal", Builtin::Int}, {"__builtin_iszero", Builtin::Int},
+        {"__builtin_isfpclass", Builtin::Int},
         {"__builtin_add_overflow", Builtin::Bool}, {"__builtin_sub_overflow", Builtin::Bool},
         {"__builtin_mul_overflow", Builtin::Bool},
         {"__builtin_sadd_overflow", Builtin::Bool}, {"__builtin_saddl_overflow", Builtin::Bool}, {"__builtin_saddll_overflow", Builtin::Bool},
@@ -6892,6 +6894,17 @@ Expr conditional_expr(Typer* t, const Node& n, u32 depth) {
     Sema* s = t->s;
     u32 yes = s->p->nodes.data[n.first].next;
     u32 no = yes != 0 ? s->p->nodes.data[yes].next : 0;
+    if (yes != 0 && no == 0 && s->p->nodes.data[yes].kind != NodeKind::Throw) {
+        // GNU's "a ?: b": a's value if it is true, else b.
+        Expr a = type_expr(t, n.first, depth + 1);
+        Expr b = type_expr(t, yes, depth + 1);
+        if (a.type == 0 || b.type == 0) return unknown();
+        a = prvalue(decayed(s, a));
+        bool invalid = false;
+        Expr e = conditional_of(s, a, b, &invalid);
+        if (invalid) t->invalid = true;
+        return e;
+    }
     if (yes == 0 || no == 0) return unknown();
     bool throw_yes = s->p->nodes.data[yes].kind == NodeKind::Throw;
     bool throw_no = s->p->nodes.data[no].kind == NodeKind::Throw;

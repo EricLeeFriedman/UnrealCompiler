@@ -19,6 +19,12 @@ Suites:
   clang-accept   Of those, the tests that expect no diagnostics, compiled by `ucc-frontend --ir`
                  for each such RUN line: no error, and every function generated. Valid code is
                  accepted and compiled, not only not rejected.
+  singlesource   llvm-test-suite's other single-file C programs (SingleSource: UnitTests,
+                 Regression/C, Benchmarks), each compiled by `ucc-frontend --ir`, linked and run:
+                 it passes when its output and exit status are the reference program's. Programs
+                 for other targets (other CPUs' vector extensions, Objective-C) are not run, and
+                 a program whose reference fails (a header the small C library lacks) is not
+                 counted.
 
 The suites are not copied into this repository: `fetch` clones them at the commits pinned below.
 The programs are compiled for x86_64-pc-windows-msvc, as everything we compile is, with the small
@@ -48,14 +54,32 @@ import gen_ir_cases  # noqa: E402  (retargeting and the host runtime)
 
 PINS = {
     "llvm-project": ("https://github.com/llvm/llvm-project.git", "llvmorg-20.1.8", ["clang/test"]),
-    "llvm-test-suite": ("https://github.com/llvm/llvm-test-suite.git", "60bd4450dcab9491c2ba2c36e69e66c992e16a33", ["SingleSource/Regression/C/gcc-c-torture"]),
+    "llvm-test-suite": ("https://github.com/llvm/llvm-test-suite.git", "60bd4450dcab9491c2ba2c36e69e66c992e16a33",
+                        ["SingleSource/Regression", "SingleSource/UnitTests", "SingleSource/Benchmarks"]),
 }
 TORTURE = "llvm-test-suite/SingleSource/Regression/C/gcc-c-torture/execute"
+SINGLE_SOURCE = "llvm-test-suite/SingleSource"
+SINGLE_SOURCE_DIRS = ("UnitTests", "Regression/C", "Benchmarks")
+# Folders of programs for other targets and languages, and programs that print a long double with
+# the host's "%Lf": on Windows a long double is a double, so what is printed is no number.
+SINGLE_SOURCE_SKIP = re.compile(r"gcc-c-torture|/(AArch64|Mips|ObjC|ObjC\+\+|LASX|LSX|Altivec|NEON|HVX|SVE|RISCV|PowerPC)/|/2008-01-07-LongDouble\.c$")
 CLANG_TEST = "llvm-project/clang/test"
 VERIFY_DIRS = ("Lexer", "Preprocessor", "Parser", "Sema", "SemaCXX", "SemaTemplate", "CXX", "C", "AST", "Misc", "FixIt", "Layout")
 # Flags llvm-test-suite compiles the torture tests with: they are old C.
 TORTURE_FLAGS = ["-w", "-Wno-implicit-int", "-Wno-int-conversion", "-Wno-implicit-function-declaration",
                  "-Wno-error=incompatible-pointer-types", "-Wno-return-type"]
+
+
+def host_clang_major(clang="clang"):
+    try:
+        out = subprocess.run([clang, "--version"], capture_output=True, encoding="utf-8").stdout
+    except OSError:
+        return 0
+    m = re.search(r"clang version (\d+)", out)
+    return int(m.group(1)) if m else 0
+
+
+HOST_CLANG_MAJOR = host_clang_major()
 
 
 def sh(command, cwd, timeout=60):
@@ -104,6 +128,9 @@ def retarget(source, target):
     text = re.sub(r'^target datalayout = ".*"$', "", text, flags=re.M)
     text = re.sub(r'^target triple = ".*"$', f'target triple = "{gen_ir_cases.HOST_TRIPLE}"', text, flags=re.M)
     text = text.replace("ptrtoint (ptr @__ImageBase to i64)", "0")
+    # (The host's clang may be older than the pinned one, which names va_start's address space.)
+    if HOST_CLANG_MAJOR < 19:
+        text = re.sub(r"@llvm\.va_(start|end|copy)\.p0\b", r"@llvm.va_\1", text)
     text = re.sub(r"= comdat (largest|exactmatch|samesize)$", "= comdat any", text, flags=re.M)
     text = re.sub(r'%"[^"]*"|(?<![\w.$])c"[^"]*"|([@$])"([^"]*)"',
                   lambda m: m.group(0) if m.group(1) is None else m.group(1) + '"' + gen_ir_cases.host_name(m.group(2)) + '"', text)
@@ -123,6 +150,56 @@ def link_and_run(clang, folder, module, exe):
     if rc != 0:
         return "run", f"exit {rc}\n{out[-800:]}"
     return "pass", ""
+
+
+def compile_and_run(clang, folder, module, exe, level="-O0"):
+    """(status, exit status and output): status "pass" when the program ran (whatever it exited with)."""
+    if os.name == "nt":
+        rc, out = sh([clang, "-w", level, module, "-o", exe + ".exe", "-lm"], folder)
+    else:
+        retarget(os.path.join(folder, module), os.path.join(folder, exe + ".host.ll"))
+        rc, out = sh([clang, "-w", "-no-pie", level, exe + ".host.ll", "-o", exe, "-lm"], folder)
+    if rc != 0:
+        return "link", out[-1500:]
+    rc, out = sh([os.path.join(folder, exe)], folder, 30)
+    if rc is None:
+        return "run", "timed out"
+    return "pass", f"exit {rc}\n{out}"
+
+
+def run_single_source_test(args, path):
+    folder = tempfile.mkdtemp(prefix="uc-conf-")
+    try:
+        command = [args.clang, "--target=x86_64-pc-windows-msvc", "-nostdinc", "-isystem", os.path.join(SYSROOT, "include"),
+                   "-I", os.path.dirname(path), "-w", "-O0", "-S", "-emit-llvm", "-fno-builtin", "-o", "ref.ll", "-x", "c", "-std=gnu17", path]
+        rc, out = sh(command, folder)
+        if rc != 0:
+            return "not-counted", "clang: " + out[-800:]
+        # (The benchmarks run for long unoptimised: both programs are optimised alike.)
+        level = "-O2" if "Benchmarks/" in path.replace(os.sep, "/") else "-O0"
+        status, expected = compile_and_run(args.clang, folder, "ref.ll", "ref", level)
+        if status != "pass":
+            return "not-counted", f"clang's program: {status} {expected[-800:]}"
+        write_job(folder, path, "c", includes=[os.path.dirname(path)])
+        rc, out = run_frontend(args.ucc_frontend, folder, ir=True)
+        if rc is None:
+            return "crash", out[-800:]
+        errors = [line.strip() for line in out.splitlines() if line.strip().startswith("error ")]
+        if errors:
+            return "error", "\n".join(errors)[:800]
+        counts = re.search(r"functions (\d+) generated (\d+)", out)
+        if counts and counts.group(1) != counts.group(2):
+            return "not-generated", not_generated_reasons(folder)
+        status, got = compile_and_run(args.clang, folder, "ucc.ll", "ucc", level)
+        if status != "pass":
+            return status, got
+        if got != expected:
+            first = next((i for i, (a, b) in enumerate(zip(got.splitlines(), expected.splitlines())) if a != b), None)
+            where = f"line {first + 1}: got {got.splitlines()[first]!r}, expected {expected.splitlines()[first]!r}" if first is not None else "output lengths differ"
+            return "output", where[:800]
+        return "pass", ""
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
 
 
 def not_generated_reasons(folder):
@@ -308,6 +385,12 @@ def run(args):
         tests = sorted(os.path.relpath(os.path.join(f, n), root).replace(os.sep, "/")
                        for f, _, names in os.walk(root) for n in names if n.endswith(".c"))
         one = lambda t: run_torture_test(args, os.path.join(root, t))
+    elif args.suite == "singlesource":
+        root = os.path.join(args.cache, SINGLE_SOURCE)
+        tests = sorted(os.path.relpath(os.path.join(f, n), root).replace(os.sep, "/")
+                       for top in SINGLE_SOURCE_DIRS for f, _, names in os.walk(os.path.join(root, top))
+                       for n in names if n.endswith(".c") and not SINGLE_SOURCE_SKIP.search("/" + os.path.relpath(os.path.join(f, n), root).replace(os.sep, "/")))
+        one = lambda t: run_single_source_test(args, os.path.join(root, t))
     elif args.suite == "clang-accept":
         tests = verify_tests(args.cache)
         one = lambda t: run_accept_test(args, t)
@@ -361,7 +444,7 @@ def main():
     p = sub.add_parser("fetch")
     p.add_argument("--cache", required=True)
     p = sub.add_parser("run")
-    p.add_argument("suite", choices=["torture", "clang-verify", "clang-accept"])
+    p.add_argument("suite", choices=["torture", "singlesource", "clang-verify", "clang-accept"])
     p.add_argument("--cache", required=True)
     p.add_argument("--ucc-frontend", required=True)
     p.add_argument("--clang", default="clang")

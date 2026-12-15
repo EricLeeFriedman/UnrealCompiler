@@ -568,14 +568,11 @@ bool parse_base_clause(Parser* p, u32 class_scope) {
 
 // In C a struct, union or enum declared inside a struct, and an enumerator, belong to the scope
 // around the outermost struct ("struct Hash { struct _ht { ... } *ht; };" then "struct _ht* e"):
-// its name is found there too.
-static void c_tag_outside(Parser* p, u32 scope, u32 name, u32 decl) {
-    if (!p->lang_c || name == 0 || decl == 0 || p->tentative != 0) return;
-    u32 outside = scope;
-    while (outside > 1 && p->scopes.data[outside].kind == ScopeKind::Class) outside = p->scopes.data[outside].parent;
-    if (outside == scope) return;
-    u32* slot = name_slot(p, outside, name);
-    if (*slot == 0) *slot = decl;
+// they are declared there, beside any variable of the same name.
+static u32 c_tag_scope(const Parser* p, u32 scope) {
+    if (!p->lang_c) return scope;
+    while (scope > 1 && p->scopes.data[scope].kind == ScopeKind::Class) scope = p->scopes.data[scope].parent;
+    return scope;
 }
 
 bool parse_class_specifier(Parser* p, DeclSpec* ds, const ParentSave& outer, bool standalone, bool in_statement) {
@@ -695,7 +692,7 @@ bool parse_class_specifier(Parser* p, DeclSpec* ds, const ParentSave& outer, boo
         return at(p, Tok::LBrace) && skip_balanced(p);
     }
     u32 outer_scope = p->scope;
-    u32 scope = scope_for_declaration(p, p->scope);
+    u32 scope = c_tag_scope(p, scope_for_declaration(p, p->scope));
     u32 found = find_tag(p, n.decl, false);
     if (qualified && n.scope != 0) {
         scope = n.scope;
@@ -749,7 +746,6 @@ bool parse_class_specifier(Parser* p, DeclSpec* ds, const ParentSave& outer, boo
     claim_set_owner(p, c, cls);
     ds->tag_decl = cls;
     ds->type_decl = cls;
-    c_tag_outside(p, scope, name, cls);
 
     u32 class_scope = scope_push(p, ScopeKind::Class, cls);
     p->decls.data[cls].own_scope = class_scope;
@@ -866,7 +862,7 @@ bool parse_enum_specifier(Parser* p, DeclSpec* ds, const ParentSave& outer) {
     u32 tok = named ? n.name_tok : key_tok;
     u32 name = named ? n.name : 0;
     u32 found = find_tag(p, n.decl, true);
-    u32 scope = scope_for_declaration(p, p->scope);
+    u32 scope = c_tag_scope(p, scope_for_declaration(p, p->scope));
     if (qualified && n.scope != 0) scope = n.scope;
     ChildList* my_orphans = p->orphans;
     u32 my_parent = p->parent;
@@ -907,7 +903,6 @@ bool parse_enum_specifier(Parser* p, DeclSpec* ds, const ParentSave& outer) {
     claim_set_owner(p, c, e);
     ds->tag_decl = e;
     ds->type_decl = e;
-    c_tag_outside(p, scope, name, e);
     if (under_first != 0) {
         DeclSyntax* syntax = syntax_of(p, e);
         syntax->spec_first = under_first;
@@ -946,7 +941,6 @@ bool parse_enum_specifier(Parser* p, DeclSpec* ds, const ParentSave& outer) {
         // It is declared after its own value: "A = A" would name an outer A.
         u32 one = declare(p, DeclKind::Enumerator, enumerator_name, enumerator_tok, scoped ? enum_scope : scope, 0);
         if (one != 0) p->decls.data[one].init = value;
-        if (!scoped) c_tag_outside(p, scope, enumerator_name, one);
         if (!scoped) {
             // Also reachable as E::A.
             u32* slot = name_slot(p, enum_scope, enumerator_name);

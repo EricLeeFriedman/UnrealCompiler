@@ -251,6 +251,7 @@ Sema/fp-eval-pragma-with-float-double_t-1.c
 Sema/fp-eval-pragma-with-float-double_t-2.c
 Sema/fp-eval-pragma-with-float-double_t-3.c
 Sema/gnu-attributes.c
+Sema/gnu-flags.c
 Sema/i386-linux-android.c
 Sema/implicit-builtin-freestanding.c
 Sema/implicit-int-conversion.c

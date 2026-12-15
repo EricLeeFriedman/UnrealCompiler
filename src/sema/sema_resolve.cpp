@@ -1236,7 +1236,8 @@ QualType read_specifiers(Reader* r) {
         }
         if (tok.kind == Tok::Identifier || tok.kind == Tok::ColonColon) {
             // A name is the type only if there is none yet; otherwise it is the declarator's.
-            if (named != 0 || base != Builtin::None || saw_int || longs || shorts || is_signed || is_unsigned) break;
+            // (In C "_Complex z" is of double: z is the declarator's.)
+            if (named != 0 || base != Builtin::None || saw_int || longs || shorts || is_signed || is_unsigned || (complex && s->p->lang_c)) break;
             named = read_name_type(r);
             continue;
         }

@@ -248,11 +248,14 @@ Sema/mms-bitfields.c
 Sema/negative-shift-wrapv.c
 Sema/no-warn-missing-prototype.c
 Sema/no-warn-unused-const-variables.c
+Sema/no-warn-void-ptr-uneval.c
 Sema/no_stack_protector.cpp
 Sema/outof-range-enum-constant-compare.c
 Sema/pid_t.c
+Sema/pragma-align-mac68k.c
 Sema/pragma-align-no-header-change-warning.c
 Sema/pragma-align-packed.c
+Sema/pragma-pack-2.c
 Sema/pragma-pack-3.c
 Sema/pragma-pack-4.c
 Sema/pragma-pack-5.c

@@ -10,7 +10,7 @@ L0:
   %v24 = alloca double, align 8
   store double 0x7FF0000000000000, ptr %v24, align 8
   %t0 = call i32 @"compare"(double 0x3FF0000000000000, double 0x4000000000000000)
-  %t1 = fdiv double 0x0000000000000000, 0x0000000000000000
+  %t1 = load double, ptr @"nan_c", align 8
   %t2 = call i32 @"compare"(double %t1, double 0x3FF0000000000000)
   %t3 = mul nsw i32 %t2, 64
   %t4 = add nsw i32 %t0, %t3
@@ -28,7 +28,7 @@ L0:
   %t16 = zext i1 %t15 to i32
   %t17 = mul nsw i32 %t16, 1000000000
   %t18 = add nsw i32 %t13, %t17
-  %t19 = fdiv double 0x3FF0000000000000, 0x0000000000000000
+  %t19 = load double, ptr @"inf_c", align 8
   %t20 = fcmp ogt double %t19, 0x7FE1CCF385EBC8A0
   %t21 = zext i1 %t20 to i32
   %t22 = add nsw i32 %t18, %t21

@@ -2643,7 +2643,8 @@ static bool mangle_uncached(Sema* s, u32 decl, u32 inst, Arena* out) {
     if (c_linkage && (!internal || p->lang_c)) {
         // C linkage: the name itself. (In C, a static function's too, as clang names it: the
         // file has one function of each name.)
-        if (d.name != 0 && d.name < kNameSpecial && p->scopes.data[d.scope].kind == ScopeKind::Namespace) {
+        // (One declared in a block, "extern void abort(void);" in main: the namespace's.)
+        if (d.name != 0 && d.name < kNameSpecial && (p->scopes.data[d.scope].kind == ScopeKind::Namespace || local_function || local_extern)) {
             put(&m, ident_text(s, d.name));
             ok = true;
         }

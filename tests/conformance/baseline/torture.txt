@@ -3,6 +3,7 @@
 20000121-1.c
 20000205-1.c
 20000217-1.c
+20000223-1.c
 20000224-1.c
 20000225-1.c
 20000227-1.c
@@ -268,6 +269,9 @@
 20040705-2.c
 20040706-1.c
 20040707-1.c
+20040709-1.c
+20040709-2.c
+20040709-3.c
 20040805-1.c
 20040811-1.c
 20040820-1.c
@@ -305,6 +309,7 @@
 20050410-1.c
 20050502-1.c
 20050502-2.c
+20050604-1.c
 20050607-1.c
 20050613-1.c
 20050713-1.c
@@ -323,6 +328,7 @@
 20060110-2.c
 20060127-1.c
 20060412-1.c
+20060420-1.c
 20060905-1.c
 20060910-1.c
 20060929-1.c
@@ -337,6 +343,7 @@
 20070212-3.c
 20070424-1.c
 20070517-1.c
+20070614-1.c
 20070623-1.c
 20070724-1.c
 20070824-1.c
@@ -501,6 +508,7 @@
 930526-1.c
 930527-1.c
 930529-1.c
+930603-1.c
 930603-2.c
 930603-3.c
 930608-1.c
@@ -690,6 +698,7 @@ alias-4.c
 alias-access-path-1.c
 align-1.c
 align-2.c
+align-3.c
 alloca-1.c
 anon-1.c
 arith-1.c
@@ -710,6 +719,7 @@ bitfld-6.c
 bitfld-7.c
 bswap-1.c
 bswap-2.c
+built-in-setjmp.c
 builtin-bitops-1.c
 builtin-constant.c
 builtin-prefetch-2.c
@@ -717,6 +727,7 @@ builtin-prefetch-3.c
 builtin-prefetch-4.c
 builtin-prefetch-5.c
 builtin-prefetch-6.c
+builtin-types-compatible-p.c
 call-trap-1.c
 cbrt.c
 cmpdi-1.c
@@ -752,6 +763,7 @@ doloop-1.c
 doloop-2.c
 enum-1.c
 enum-2.c
+enum-3.c
 extzvsi.c
 ffs-1.c
 ffs-2.c
@@ -1051,6 +1063,7 @@ pr45070.c
 pr45262.c
 pr45695.c
 pr46019.c
+pr46309.c
 pr46316.c
 pr46909-1.c
 pr46909-2.c
@@ -1134,6 +1147,7 @@ pr57875.c
 pr57876.c
 pr57877.c
 pr58209.c
+pr58277-1.c
 pr58277-2.c
 pr58364.c
 pr58365.c
@@ -1162,6 +1176,7 @@ pr59388.c
 pr59413.c
 pr59643.c
 pr59747.c
+pr60003.c
 pr60017.c
 pr60062.c
 pr60072.c
@@ -1183,6 +1198,7 @@ pr63641.c
 pr63659.c
 pr63843.c
 pr64006.c
+pr64242.c
 pr64255.c
 pr64260.c
 pr64682.c
@@ -1304,6 +1320,7 @@ pr83383.c
 pr83477.c
 pr84339.c
 pr84478.c
+pr84521.c
 pr84524.c
 pr84748.c
 pr85095.c
@@ -1371,11 +1388,13 @@ string-opt-5.c
 strlen-1.c
 strlen-2.c
 strlen-3.c
+strlen-4.c
 strlen-5.c
 strlen-6.c
 strlen-7.c
 strncmp-1.c
 struct-aliasing-1.c
+struct-cpy-1.c
 struct-ini-1.c
 struct-ini-2.c
 struct-ini-3.c

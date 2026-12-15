@@ -4651,7 +4651,7 @@ Expr builtin_call(Sema* s, u32 tok) {
         {"__builtin_ffs", Builtin::Int},          {"__builtin_ffsl", Builtin::Int},       {"__builtin_ffsll", Builtin::Int},
         {"__builtin_clrsb", Builtin::Int},        {"__builtin_clrsbl", Builtin::Int},     {"__builtin_clrsbll", Builtin::Int},
         {"__builtin_parity", Builtin::Int},       {"__builtin_parityl", Builtin::Int},    {"__builtin_parityll", Builtin::Int},
-        {"__builtin_constant_p", Builtin::Int},
+        {"__builtin_constant_p", Builtin::Int}, {"__builtin_classify_type", Builtin::Int},
         {"__builtin_huge_vall", Builtin::LongDouble}, {"__builtin_infl", Builtin::LongDouble}, {"__builtin_nanl", Builtin::LongDouble},
         {"__popcnt", Builtin::UInt},              {"__popcnt64", Builtin::ULongLong},
         {"__lzcnt16", Builtin::UShort},           {"__lzcnt", Builtin::UInt},
@@ -4686,7 +4686,7 @@ Expr builtin_call(Sema* s, u32 tok) {
         {"__builtin_copysign", Builtin::Double},  {"__builtin_copysignf", Builtin::Float}, {"__builtin_copysignl", Builtin::LongDouble},
         {"__builtin_isnan", Builtin::Int},        {"__builtin_isinf", Builtin::Int},       {"__builtin_isfinite", Builtin::Int},
         {"__builtin_isnormal", Builtin::Int},     {"__builtin_signbit", Builtin::Int},     {"__builtin_fpclassify", Builtin::Int},
-        {"__builtin_prefetch", Builtin::Void},
+        {"__builtin_prefetch", Builtin::Void}, {"__builtin_setjmp", Builtin::Int}, {"__builtin_longjmp", Builtin::Void},
         {"__rdtsc", Builtin::ULongLong},          {"__builtin_readcyclecounter", Builtin::ULongLong},
         {"__builtin_ia32_tpause", Builtin::UChar}, {"__builtin_ia32_umwait", Builtin::UChar}, {"__builtin_ia32_umonitor", Builtin::Void},
     };
@@ -5957,6 +5957,11 @@ Expr builtin_binary(Sema* s, Tok op, const Expr& a, const Expr& b) {
                 if (element == Builtin::None) return unknown();
                 return prvalue(type_vector(s, type_builtin(s, element), static_cast<u32>(vc.b)));
             }
+            case Tok::PlusEqual: case Tok::MinusEqual: case Tok::StarEqual: case Tok::SlashEqual: case Tok::AmpEqual: case Tok::PipeEqual:
+            case Tok::CaretEqual: case Tok::PercentEqual: case Tok::LessLessEqual: case Tok::GreaterGreaterEqual:
+                // "v += w", "v *= 2": the vector assigned.
+                if (ca.kind != TypeKind::Vector || a.category != kLvalue || va != vb) return unknown();
+                return lvalue(canonical(s, a.type));
             default: break;
         }
     }
@@ -7069,6 +7074,19 @@ Expr conditional_of(Sema* s, const Expr& a, const Expr& b, bool* invalid) {
             derived = false;
             if (is_base_of(s, Entity{cb2.a, cb2.d}, Entity{ca2.a, ca2.d}, &derived, &why, 0) && derived) return prvalue(type_pointer(s, (to_b & ~kQualMask) | quals));
         }
+        if (s->p->lang_c) {
+            // C's compatible types: an enum and the integer type it is stored as, "c ? (enum
+            // e*)q : (int*)p", to that integer type (the composite type, C11 6.2.7).
+            if (ca2.kind == TypeKind::Enum && cb2.kind == TypeKind::Builtin && promoted(s, prvalue(to_a)) == cb2.builtin) return prvalue(type_pointer(s, (to_b & ~kQualMask) | quals));
+            if (cb2.kind == TypeKind::Enum && ca2.kind == TypeKind::Builtin && promoted(s, prvalue(to_b)) == ca2.builtin) return prvalue(type_pointer(s, (to_a & ~kQualMask) | quals));
+            // (Others, which C does not allow, are void pointers as clang makes them, with its
+            // warning.)
+            if (ca2.kind != TypeKind::Function && cb2.kind != TypeKind::Function) return prvalue(type_pointer(s, type_builtin(s, Builtin::Void) | quals));
+        }
+    }
+    if (s->p->lang_c && ((ca.kind == TypeKind::Builtin && ca.builtin == Builtin::Void) || (cb.kind == TypeKind::Builtin && cb.builtin == Builtin::Void))) {
+        // GNU C: one side void, "c ? abort() : 0": void.
+        return prvalue(type_builtin(s, Builtin::Void));
     }
     return unknown();
 }
@@ -9110,6 +9128,11 @@ QualType decltype_type(Sema* s, u32 tok, Env env, bool* invalid) {
     // after them: the function's own parameters are not named there, and its type is not made yet.)
     const DeclSyntax* head = fn != 0 ? syntax_or_null(s, fn) : nullptr;
     bool in_head = head != nullptr && tok < head->spec_first && env.inst != 0;
+    if (p->lang_c && p->nodes.data[*kept].kind == NodeKind::Name && p->nodes.data[*kept].ref != 0 &&
+        p->decls.data[p->nodes.data[*kept].ref].kind == DeclKind::Enumerator) {
+        // C's "typeof(hot)" of an enumerator: an int, as C's enumerators are.
+        return type_builtin(s, Builtin::Int);
+    }
     if (fn == 0 && env.inst == 0) {
         // In no function and no template: "decltype(x) x;" defining a variable of a namespace
         // declared before, an unparenthesized name of a variable is that variable's type.

@@ -1,0 +1,46 @@
+typedef float v4 __attribute__((vector_size(16)));
+typedef enum { hot, dog } dingos;
+typedef enum { janette, laura } cranberry;
+union both { int i; float f; };
+struct pair { int a, b; };
+const int unset;
+static void* jump_buffer[5];
+static int levels;
+static void jump_back(void) { __builtin_longjmp(jump_buffer, 1); }
+static int classify(void) {
+    union both u = {0};
+    struct pair s = {0};
+    int* p = 0;
+    return (__builtin_classify_type(1) == 1) + (__builtin_classify_type(1.5) == 8) * 2 + (__builtin_classify_type(p) == 5) * 4 +
+           (__builtin_classify_type(s) == 12) * 8 + (__builtin_classify_type(u) == 13) * 16;
+}
+static int compatible(void) {
+    return __builtin_types_compatible_p(int, const int) + __builtin_types_compatible_p(typeof(hot), typeof(laura)) * 2 +
+           __builtin_types_compatible_p(int[5], int[]) * 4 + !__builtin_types_compatible_p(dingos, cranberry) * 8 +
+           !__builtin_types_compatible_p(char*, const char*) * 16;
+}
+static _Complex twice(_Complex z) { return z + z; }
+int run(void) {
+    extern void abort(void);
+    int r = classify() == 31;
+    r += (compatible() == 31) * 2;
+    v4 a = {1, 2, 3, 4};
+    a += a;
+    a *= (v4){2, 2, 2, 2};
+    r += (a[3] == 16.0f) * 4;
+    enum e { low = -5 } x = low;
+    int n = 3;
+    int* ip = &n;
+    enum e* ep = &x;
+    r += (*(1 ? ep : ip) < 0) * 8;
+    n ? (void)0 : abort();
+    r += (sizeof(void) == 1 && __alignof__(void) == 1) * 16;
+    r += (unset == 0) * 32;
+    if (__builtin_setjmp(jump_buffer) == 0) {
+        ++levels;
+        jump_back();
+    }
+    r += (levels == 1) * 64;
+    r += (__real__ twice(1.5) == 3.0) * 128;
+    return r;
+}

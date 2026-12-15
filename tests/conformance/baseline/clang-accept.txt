@@ -351,6 +351,7 @@ SemaCXX/gnu-flags.cpp
 SemaCXX/has_unique_object_reps_member_ptr.cpp
 SemaCXX/has_unique_object_reps_no_unique_addr.cpp
 SemaCXX/imaginary-constants.cpp
+SemaCXX/indirect-goto.cpp
 SemaCXX/issue547.cpp
 SemaCXX/lambda-expressions-gh56071.cpp
 SemaCXX/lambdas-implicit-explicit-template.cpp

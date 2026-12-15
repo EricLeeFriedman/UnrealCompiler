@@ -6212,6 +6212,8 @@ Expr operator_expr(Typer* t, Tok op, u32 name, const Expr* operands, u32 count, 
 Expr unary_expr(Typer* t, const Node& n, u32 depth) {
     Sema* s = t->s;
     Tok op = static_cast<Tok>(n.op);
+    // GNU's "&&label": the label's address, a void*.
+    if (op == Tok::AmpAmp) return prvalue(type_pointer(s, type_builtin(s, Builtin::Void)));
     if (op == Tok::Amp) {
         // "&X::member" of a member that is not static is a pointer to member.
         const Parser* p = s->p;

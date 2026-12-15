@@ -383,6 +383,7 @@ struct Emit {
     u32 goto_last[kMaxGotoLabels];     //   which was made last of them (clean_made, 0 for none),
     u32 goto_scope[kMaxGotoLabels];    //   for one reached: the statement it is in,
     bool goto_placed[kMaxGotoLabels];  //   and whether the label itself has been reached
+    bool goto_addressed[kMaxGotoLabels];  //   and whether "&&label" takes its address (GNU's label values)
     u32 goto_depth[kMaxGotoLabels];
     u32 goto_count;
     Str clean_at[128];     // the objects alive that have destructors to run, in the order they were made:
@@ -7022,6 +7023,7 @@ Val increment(Emit* e, u32 operand, bool up, Val* old) {
     return left;
 }
 
+static u32 addressed_label(Emit* e, u32 name);
 Val unary_expr(Emit* e, u32 node) {
     Sema* s = e->s;
     const Node& n = s->p->nodes.data[node];
@@ -7032,6 +7034,18 @@ Val unary_expr(Emit* e, u32 node) {
     Val v = {};
     v.type = typed.type;
     v.scalar = scalar_of(s, typed.type);
+    if (op == Tok::AmpAmp) {
+        // GNU's "&&label": the address of the label's block.
+        const Node& named = s->p->nodes.data[n.first];
+        if (n.first == 0 || named.kind != NodeKind::Name || tok_at(s, named.tok).kind != Tok::Identifier) return fail(e, "the address of a label written this way");
+        u32 at = addressed_label(e, tok_at(s, named.tok).ident);
+        Str fn = mangled(e, e->fn, e->inst);
+        if (e->why != nullptr || fn.len == 0) return fail(e, "the address of a label in a function with no mangled name");
+        u64 mark = arena_pos(e->scratch);
+        putf(e->scratch, "blockaddress(@\"%.*s\", %%L%u)", S(fn), e->goto_labels[at]);
+        v.text = Str{reinterpret_cast<const char*>(e->scratch->base) + mark, arena_pos(e->scratch) - mark};
+        return v;
+    }
     if (op == Tok::Plus) {
         // "+lambda": the pointer to the function it converts to.
         Expr operand = body_expr(&e->typer, n.first);
@@ -16620,6 +16634,74 @@ void gnu_asm(Emit* e, u32 node) {
     }
 }
 
+// The label named `name` that "&&name" takes the address of: its place among the function's
+// labels (goto_names), made if it is not met yet, as a goto forward to it from where nothing is
+// alive would.
+static u32 addressed_label(Emit* e, u32 name) {
+    u32 at = 0;
+    while (at < e->goto_count && e->goto_names[at] != name) ++at;
+    if (at == e->goto_count) {
+        if (at == kMaxGotoLabels) {
+            fail(e, "a function with this many labels");
+            return 0;
+        }
+        e->goto_names[at] = name;
+        e->goto_labels[at] = e->labels++;
+        e->goto_clean[at] = 0;
+        e->goto_last[at] = 0;
+        ++e->goto_count;
+    }
+    e->goto_addressed[at] = true;
+    return at;
+}
+
+// The labels "&&label" names anywhere in `node`: addressed_label for each.
+static void find_addressed_labels(Emit* e, u32 node, u32 depth) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    if (node == 0 || depth > 400 || e->why != nullptr) return;
+    const Node& n = p->nodes.data[node];
+    if (n.kind == NodeKind::Lambda) return;
+    if (n.kind == NodeKind::Unary && tok_at(s, n.tok).kind == Tok::AmpAmp && n.first != 0 && p->nodes.data[n.first].kind == NodeKind::Name) {
+        addressed_label(e, tok_at(s, p->nodes.data[n.first].tok).ident);
+        return;
+    }
+    if (n.kind == NodeKind::DeclStmt) {
+        for (u32 decl = n.ref; decl < n.extra; ++decl) {
+            if (p->decls.data[decl].kind == DeclKind::Var && p->decls.data[decl].parent == n.last) find_addressed_labels(e, p->decls.data[decl].init, depth + 1);
+        }
+        return;
+    }
+    for (u32 child = n.first; child != 0; child = p->nodes.data[child].next) find_addressed_labels(e, child, depth + 1);
+}
+
+// GNU's "goto *p": to the label whose address p is, one of those "&&label" names in the
+// function. (Not from where objects with destructors are alive, which it would have to end.)
+static void computed_goto(Emit* e, u32 target) {
+    if (e->clean_count != 0) {
+        fail(e, "a goto to a computed place where objects with destructors are alive");
+        return;
+    }
+    Val to = rvalue(e, target);
+    if (e->why != nullptr) return;
+    if (to.scalar.kind != kPointer) {
+        fail(e, "a goto to a computed place that is not a pointer");
+        return;
+    }
+    find_addressed_labels(e, e->body, 0);
+    if (e->why != nullptr) return;
+    ensure_block(e);
+    putf(e->out, "  indirectbr ptr %.*s, [", S(to.text));
+    bool first = true;
+    for (u32 i = 0; i < e->goto_count; ++i) {
+        if (!e->goto_addressed[i]) continue;
+        putf(e->out, "%slabel %%L%u", first ? "" : ", ", e->goto_labels[i]);
+        first = false;
+    }
+    put(e->out, str_lit("]\n"));
+    e->terminated = true;
+}
+
 void statement_inner(Emit* e, u32 node) {
     if (e->why != nullptr || node == 0) return;
     Sema* s = e->s;
@@ -17027,7 +17109,7 @@ void statement_inner(Emit* e, u32 node) {
             // enter a statement, or pass a declaration of an object with a destructor going
             // forward, is not followed.
             if (n.kind == NodeKind::Goto && n.op != 0) {
-                fail(e, "a goto to a computed place");
+                computed_goto(e, n.first);
                 return;
             }
             u32 name = p->toks.data[n.kind == NodeKind::Label ? n.tok : n.extra].ident;
@@ -20962,6 +21044,14 @@ static Str image_address(Emit* e, u32 node, QualType pointer) {
     const Parser* p = s->p;
     u32 inner = node;
     for (u32 steps = 0; steps < 8 && inner != 0 && p->nodes.data[inner].kind == NodeKind::Paren; ++steps) inner = p->nodes.data[inner].first;
+    if (inner != 0 && p->nodes.data[inner].kind == NodeKind::Unary && tok_at(s, p->nodes.data[inner].tok).kind == Tok::AmpAmp) {
+        // GNU's "&&label", in a static local's initializer, "static void* Table[] = { &&a,
+        // &&b };": the address of that label's block of the function being generated.
+        if (e->body == 0 || p->decls.data[e->fn].kind != DeclKind::Function) return Str{};
+        Val v = unary_expr(e, inner);
+        if (e->why != nullptr) return Str{};
+        return v.text;
+    }
     if (inner != 0 && p->nodes.data[inner].kind == NodeKind::String) {
         Val v = string_literal(e, inner);
         if (e->why != nullptr || v.text.len == 0) return Str{};

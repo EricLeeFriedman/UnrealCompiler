@@ -87,9 +87,11 @@ needs to be:
    first. This is #595.
 4. **Warnings.** The warnings clang's tests expect, by line (#174 covers the ones Unreal treats as
    errors).
-5. **Notes and wording.** The notes, then each message's wording, which is what `-verify` compares.
-   Where our message is better for an Unreal developer, we keep ours and change the test's
-   expected text: that is the one kind of rewrite the clang tests get.
+5. **Notes, and which diagnostic it is.** The notes, then whether each one is the right diagnostic.
+   Our messages are our own, written for us, and not clang's wording. Each diagnostic has a stable
+   code (as MSVC's C2065 is), and `tests/conformance` keeps a table from the text a clang test
+   expects to the code that says the same thing. A test then passes when each expected line gets
+   a diagnostic with that code. clang's test files are not changed: the table is the rewrite.
 6. **Code generation.** clang's `CodeGen` and `CodeGenCXX` tests check clang's IR text line by
    line, which our modules will not match. Those for the Microsoft ABI (about 300) are rewritten
    to check what must match: mangled names, linkage, record layouts and calling conventions.

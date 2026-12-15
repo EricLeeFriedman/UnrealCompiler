@@ -108,7 +108,7 @@ runner.
 |---|---|
 | the same | Both programs exit 0 with the same output |
 | different | They do not. The run exits 1 |
-| timed out | The other program did not end in three times `--timeout`. Slower code is not wrong code, so this is counted apart and is not a difference |
+| timed out | The other program did not end, even in three times `--timeout`. Slower code is not wrong code, so this is counted apart and is not a difference |
 | fallback | The backend under test could not compile a module |
 | not counted | The reference build did not compile, link, or finish in `--timeout` seconds |
 

@@ -61,6 +61,7 @@
 #include "ir/ir.h"
 
 #include <cstdarg>
+#include <cstddef>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -293,6 +294,22 @@ enum : u32 { kMaxTemps = 2048 };
 // The labels a function may have (C's, a goto to each, as SQLite's interpreter loop has them).
 const u32 kMaxGotoLabels = 128;
 
+// The stacks of a function being generated whose entries are read only below their counts (in
+// Emit) and written in full when pushed: most of Emit's size, which emit_clear leaves as it is.
+struct EmitStacks {
+    u32 case_nodes[1024];   // the Case and Default nodes of the switches being generated, innermost last
+    u32 case_labels[1024];  //   (Emit::case_count)
+    u32 goto_chain[kMaxGotoLabels][16];        // for a label reached: the statements it is in, outermost first,
+    u32 goto_chain_clean[kMaxGotoLabels][16];  //   with the objects alive where each began (Emit::goto_depth)
+    Str temp_at[kMaxTemps];  // (Emit::temp_count) the temporaries of the expression being generated that have destructors to run
+    QualType temp_type[kMaxTemps];  //   (an initializer of a few hundred elements has a temporary or more in each)
+    Str temp_flag[kMaxTemps];  // for one made where it may not be evaluated ("a && f(T())"): a byte that is
+                           //   1 while it is made; empty for the others
+    Str temp_held[kMaxTemps];  // for such a one whose address is a value computed where it was made: the
+                               //   slot that address is kept in, since the end does not see the value
+};
+UC_ASSERT_PLAIN_DATA(EmitStacks);
+
 struct Emit {
     Module* m;
     Sema* s;
@@ -316,8 +333,6 @@ struct Emit {
     u32 continue_to[64];   // kNoLabel in a switch outside every loop
     u32 loop_depth;
     u32 conversion_depth;  // temporaries being made for references, one inside another's making
-    u32 case_nodes[1024];   // the Case and Default nodes of the switches being generated, innermost last
-    u32 case_labels[1024];
     u32 case_count;
     u32 indirect[kMaxCallArgs];  // the parameters whose slot holds the address of the object, not the object
     u32 indirect_count;
@@ -368,8 +383,6 @@ struct Emit {
     u32 goto_last[kMaxGotoLabels];     //   which was made last of them (clean_made, 0 for none),
     u32 goto_scope[kMaxGotoLabels];    //   for one reached: the statement it is in,
     bool goto_placed[kMaxGotoLabels];  //   and whether the label itself has been reached
-    u32 goto_chain[kMaxGotoLabels][16];        // for a label reached: the statements it is in, outermost first,
-    u32 goto_chain_clean[kMaxGotoLabels][16];  //   with the objects alive where each began, and how many
     u32 goto_depth[kMaxGotoLabels];
     u32 goto_count;
     Str clean_at[128];     // the objects alive that have destructors to run, in the order they were made:
@@ -380,12 +393,6 @@ struct Emit {
     u32 variable_bounds[32];   // the variable-length arrays declared so far: the node of each bound,
     Str variable_counts[32];   //   and how many elements it was evaluated to where it was declared
     u32 variable_count;
-    Str temp_at[kMaxTemps];  // the temporaries of the expression being generated that have destructors to run
-    QualType temp_type[kMaxTemps];  //   (an initializer of a few hundred elements has a temporary or more in each)
-    Str temp_flag[kMaxTemps];  // for one made where it may not be evaluated ("a && f(T())"): a byte that is
-                           //   1 while it is made; empty for the others
-    Str temp_held[kMaxTemps];  // for such a one whose address is a value computed where it was made: the
-                               //   slot that address is kept in, since the end does not see the value
     u32 temp_count;
     u32 loop_clean[64];    // by loop or switch: how many of clean_at were alive when it began (a break leaves those)
     u32 continue_clean[64];  //   and how many when the loop a continue goes back to began
@@ -433,7 +440,12 @@ struct Emit {
     Str seh_parent_name;         //   by its mangled name,
     Str seh_frame;               //   and that one's frame, recovered (empty until a variable is named)
     const char* why;       // not null: the function cannot be generated, and this is what stopped it
+    EmitStacks stacks;     // last: emit_clear zeroes everything before it
 };
+
+// Makes `e` an empty Emit, as `= {}` would, but for its stacks, which are read only below their
+// counts: zeroing them took about a quarter of the frontend's instructions on large unity files.
+void emit_clear(Emit* e) { std::memset(static_cast<void*>(e), 0, offsetof(Emit, stacks)); }
 
 }  // namespace
 
@@ -3474,10 +3486,10 @@ void push_temp(Emit* e, Str address, QualType type) {
         if (e->why != nullptr) return;
         putf(e->out, "  store ptr %.*s, ptr %.*s, align 8\n", S(address), S(held));
     }
-    e->temp_at[e->temp_count] = address;
-    e->temp_flag[e->temp_count] = flag;
-    e->temp_held[e->temp_count] = held;
-    e->temp_type[e->temp_count++] = type;
+    e->stacks.temp_at[e->temp_count] = address;
+    e->stacks.temp_flag[e->temp_count] = flag;
+    e->stacks.temp_held[e->temp_count] = held;
+    e->stacks.temp_type[e->temp_count++] = type;
 }
 
 // The end of an expression that is not part of another: its temporaries are destroyed, last
@@ -3486,9 +3498,9 @@ void flush_temps(Emit* e) {
     while (e->temp_count != 0 && e->why == nullptr) {
         --e->temp_count;
         if (e->terminated) continue;
-        Str flag = e->temp_flag[e->temp_count];
+        Str flag = e->stacks.temp_flag[e->temp_count];
         if (flag.len == 0) {
-            destroy_object(e, e->temp_at[e->temp_count], e->temp_type[e->temp_count], 0);
+            destroy_object(e, e->stacks.temp_at[e->temp_count], e->stacks.temp_type[e->temp_count], 0);
             continue;
         }
         ensure_block(e);
@@ -3500,13 +3512,13 @@ void flush_temps(Emit* e) {
         putf(e->out, "  %.*s = icmp ne i8 %.*s, 0\n", S(made), S(was));
         branch_if(e, made, yes, done);
         begin_block(e, yes);
-        Str at = e->temp_at[e->temp_count];
-        Str held = e->temp_held[e->temp_count];
+        Str at = e->stacks.temp_at[e->temp_count];
+        Str held = e->stacks.temp_held[e->temp_count];
         if (held.len != 0) {
             at = temp_name(e);
             putf(e->out, "  %.*s = load ptr, ptr %.*s, align 8\n", S(at), S(held));
         }
-        destroy_object(e, at, e->temp_type[e->temp_count], 0);
+        destroy_object(e, at, e->stacks.temp_type[e->temp_count], 0);
         ensure_block(e);
         putf(e->out, "  store i8 0, ptr %.*s, align 1\n", S(flag));
         branch(e, done);
@@ -11798,8 +11810,8 @@ void closure_into(Emit* e, u32 init, Str address, QualType type) {
         fail(e, "a member that is a lambda's closure made from something else");
         return;
     }
-    if (closure_with_objects(e->m, s, type) != nullptr && e->temp_count != 0 && str_eq(e->temp_at[e->temp_count - 1], from.text) &&
-        e->temp_flag[e->temp_count - 1].len == 0) {
+    if (closure_with_objects(e->m, s, type) != nullptr && e->temp_count != 0 && str_eq(e->stacks.temp_at[e->temp_count - 1], from.text) &&
+        e->stacks.temp_flag[e->temp_count - 1].len == 0) {
         // The lambda written here: the objects it holds are the member's now, and the
         // temporary is not ended.
         --e->temp_count;
@@ -11981,11 +11993,11 @@ void bind_member(Emit* e, QualType field_type, u32 init, Str address) {
     // the variable made from the list, as the temporaries made for it do. [class.temporary]/6)
     if (e->variable_members && e->static_members.len == 0 && e->temp_count > temps_before && body_expr(&e->typer, init).category != kLvalue) {
         for (u32 i = temps_before; i < e->temp_count; ++i) {
-            if (e->temp_flag[i].len != 0) {
+            if (e->stacks.temp_flag[i].len != 0) {
                 fail(e, "a member that is a reference bound to a temporary that may not have been made");
                 return;
             }
-            push_clean(e, e->temp_at[i], e->temp_type[i]);
+            push_clean(e, e->stacks.temp_at[i], e->stacks.temp_type[i]);
         }
         e->temp_count = temps_before;
     }
@@ -15048,7 +15060,7 @@ void declare_local(Emit* e, u32 decl, bool made_now = false) {
             // A temporary, the lambda itself or a closure a call returned ("auto m = w.Maker();"):
             // the objects it holds are the variable's now, the temporary is not ended, and the
             // variable is when its block is left.
-            if (e->temp_count != 0 && str_eq(e->temp_at[e->temp_count - 1], made.text) && e->temp_flag[e->temp_count - 1].len == 0) {
+            if (e->temp_count != 0 && str_eq(e->stacks.temp_at[e->temp_count - 1], made.text) && e->stacks.temp_flag[e->temp_count - 1].len == 0) {
                 --e->temp_count;
                 e->m->uses_memcpy = true;
                 putf(e->out, "  call void @llvm.memcpy.p0.p0.i64(ptr align %u %%v%u, ptr align %u %.*s, i64 %u, i1 false)\n", align, decl, align, S(made.text), size);
@@ -15423,14 +15435,14 @@ void declare_local(Emit* e, u32 decl, bool made_now = false) {
         // (Bound to one temporary, the value of "F(G())" or "c ? F(G()) : H()": that one lives as
         // long as the reference, and the others end with the expression, made or not.)
         for (u32 i = 0; i < e->temp_count; ++i) {
-            if (!str_eq(e->temp_at[i], object.text) || e->temp_flag[i].len != 0) continue;
-            Str kept_at = e->temp_at[i];
-            QualType kept_type = e->temp_type[i];
+            if (!str_eq(e->stacks.temp_at[i], object.text) || e->stacks.temp_flag[i].len != 0) continue;
+            Str kept_at = e->stacks.temp_at[i];
+            QualType kept_type = e->stacks.temp_type[i];
             for (u32 k = i + 1; k < e->temp_count; ++k) {
-                e->temp_at[k - 1] = e->temp_at[k];
-                e->temp_type[k - 1] = e->temp_type[k];
-                e->temp_flag[k - 1] = e->temp_flag[k];
-                e->temp_held[k - 1] = e->temp_held[k];
+                e->stacks.temp_at[k - 1] = e->stacks.temp_at[k];
+                e->stacks.temp_type[k - 1] = e->stacks.temp_type[k];
+                e->stacks.temp_flag[k - 1] = e->stacks.temp_flag[k];
+                e->stacks.temp_held[k - 1] = e->stacks.temp_held[k];
             }
             --e->temp_count;
             flush_temps(e);
@@ -15439,11 +15451,11 @@ void declare_local(Emit* e, u32 decl, bool made_now = false) {
         }
         // A temporary a reference is bound to lives as long as the reference.
         for (u32 i = 0; i < e->temp_count; ++i) {
-            if (e->temp_flag[i].len != 0) {
+            if (e->stacks.temp_flag[i].len != 0) {
                 fail(e, "a reference bound to a temporary that may not have been made");
                 return;
             }
-            push_clean(e, e->temp_at[i], e->temp_type[i]);
+            push_clean(e, e->stacks.temp_at[i], e->stacks.temp_type[i]);
         }
         e->temp_count = 0;
         return;
@@ -15850,13 +15862,13 @@ void range_for_statement(Emit* e, u32 node) {
         // lasts as long as the loop: "auto&& __range" is bound to it. It is ended with the
         // iterators, after them, when the statement is left.
         for (u32 i = e->temp_count; i-- > 0 && e->why == nullptr;) {
-            if (e->temp_flag[i].len != 0 || !str_eq(e->temp_at[i], over.text)) continue;
-            push_clean(e, e->temp_at[i], e->temp_type[i]);
+            if (e->stacks.temp_flag[i].len != 0 || !str_eq(e->stacks.temp_at[i], over.text)) continue;
+            push_clean(e, e->stacks.temp_at[i], e->stacks.temp_type[i]);
             for (u32 j = i + 1; j < e->temp_count; ++j) {
-                e->temp_at[j - 1] = e->temp_at[j];
-                e->temp_flag[j - 1] = e->temp_flag[j];
-                e->temp_type[j - 1] = e->temp_type[j];
-                e->temp_held[j - 1] = e->temp_held[j];
+                e->stacks.temp_at[j - 1] = e->stacks.temp_at[j];
+                e->stacks.temp_flag[j - 1] = e->stacks.temp_flag[j];
+                e->stacks.temp_type[j - 1] = e->stacks.temp_type[j];
+                e->stacks.temp_held[j - 1] = e->stacks.temp_held[j];
             }
             --e->temp_count;
             break;
@@ -16067,14 +16079,14 @@ void range_for_statement(Emit* e, u32 node) {
                 // temporary the reference is bound to lives as long as it, for the one pass;
                 // the expression's others end with it.)
                 for (u32 i = 0; is_class && rf.element.category == kPrvalue && i < e->temp_count; ++i) {
-                    if (!str_eq(e->temp_at[i], element.text) || e->temp_flag[i].len != 0) continue;
-                    Str kept_at = e->temp_at[i];
-                    QualType kept_type = e->temp_type[i];
+                    if (!str_eq(e->stacks.temp_at[i], element.text) || e->stacks.temp_flag[i].len != 0) continue;
+                    Str kept_at = e->stacks.temp_at[i];
+                    QualType kept_type = e->stacks.temp_type[i];
                     for (u32 k = i + 1; k < e->temp_count; ++k) {
-                        e->temp_at[k - 1] = e->temp_at[k];
-                        e->temp_type[k - 1] = e->temp_type[k];
-                        e->temp_flag[k - 1] = e->temp_flag[k];
-                        e->temp_held[k - 1] = e->temp_held[k];
+                        e->stacks.temp_at[k - 1] = e->stacks.temp_at[k];
+                        e->stacks.temp_type[k - 1] = e->stacks.temp_type[k];
+                        e->stacks.temp_flag[k - 1] = e->stacks.temp_flag[k];
+                        e->stacks.temp_held[k - 1] = e->stacks.temp_held[k];
                     }
                     --e->temp_count;
                     flush_temps(e);
@@ -16816,7 +16828,7 @@ void statement_inner(Emit* e, u32 node) {
                 Str into = pass.how == kPassAddress ? str_lit("%ret") : temp_slot(e, pass.size, pass.align);
                 // (A temporary, "return [t] { ... };": it is the result, its objects not copied
                 // or ended, as clang makes it where the result is.)
-                bool temporary = e->temp_count != 0 && str_eq(e->temp_at[e->temp_count - 1], from.text) && e->temp_flag[e->temp_count - 1].len == 0;
+                bool temporary = e->temp_count != 0 && str_eq(e->stacks.temp_at[e->temp_count - 1], from.text) && e->stacks.temp_flag[e->temp_count - 1].len == 0;
                 if (temporary) --e->temp_count;
                 if (closure_with_objects(e->m, s, e->result) != nullptr && !temporary) {
                     e->moving = body_expr(&e->typer, n.first).category == kXvalue;
@@ -16931,7 +16943,7 @@ void statement_inner(Emit* e, u32 node) {
             // Its label was given when the switch began.
             u32 label = kNoLabel;
             for (u32 i = e->case_count; i-- > 0 && label == kNoLabel;) {
-                if (e->case_nodes[i] == node) label = e->case_labels[i];
+                if (e->stacks.case_nodes[i] == node) label = e->stacks.case_labels[i];
             }
             if (label == kNoLabel) {
                 fail(e, "a case outside a switch");
@@ -16982,8 +16994,8 @@ void statement_inner(Emit* e, u32 node) {
                 e->goto_scope[at] = scope;
                 e->goto_depth[at] = e->scope_depth < 16 ? e->scope_depth : 16;
                 for (u32 i = 0; i < e->goto_depth[at]; ++i) {
-                    e->goto_chain[at][i] = e->scope_ids[i];
-                    e->goto_chain_clean[at][i] = e->scope_clean[i];
+                    e->stacks.goto_chain[at][i] = e->scope_ids[i];
+                    e->stacks.goto_chain_clean[at][i] = e->scope_clean[i];
                 }
                 if (!e->terminated) branch(e, e->goto_labels[at]);
                 begin_block(e, e->goto_labels[at]);
@@ -16998,8 +17010,8 @@ void statement_inner(Emit* e, u32 node) {
                     // (Or back into a statement that has ended, where nothing declared in it
                     // was alive at the label: the statements both are in, and below them none.)
                     u32 common = 0;
-                    while (common < e->goto_depth[at] && common < e->scope_depth && e->goto_chain[at][common] == e->scope_ids[common]) ++common;
-                    open = common < e->goto_depth[at] && e->goto_chain_clean[at][common] == e->goto_clean[at];
+                    while (common < e->goto_depth[at] && common < e->scope_depth && e->stacks.goto_chain[at][common] == e->scope_ids[common]) ++common;
+                    open = common < e->goto_depth[at] && e->stacks.goto_chain_clean[at][common] == e->goto_clean[at];
                 }
                 if (!open || e->goto_clean[at] > e->clean_count) {
                     fail(e, "a goto into a statement");
@@ -17118,8 +17130,8 @@ void collect_cases(Emit* e, u32 node, Scalar sc, u32* default_label, u32 depth) 
             return;
         }
         u32 label = e->labels++;
-        e->case_nodes[e->case_count] = node;
-        e->case_labels[e->case_count++] = label;
+        e->stacks.case_nodes[e->case_count] = node;
+        e->stacks.case_labels[e->case_count++] = label;
         if (n.kind == NodeKind::Default) {
             *default_label = label;
         } else {
@@ -19167,7 +19179,8 @@ bool emit_lambda(Emit* outer, u32 index, const char** why) {
     char* saved = static_cast<char*>(arena_push(m->scratch, kept != 0 ? kept : 1, 1));
     std::memcpy(saved, m->out->base + from, kept);
     arena_reset_to(m->out, from);
-    Emit emit = {};
+    Emit emit;  // plain-data-ok: emit_clear zeroes all but the stacks, read only below their counts
+    emit_clear(&emit);
     Emit* e = &emit;
     e->m = m;
     e->s = s;
@@ -19862,7 +19875,8 @@ bool emit_function(Module* m, u32 fn, u32 inst, Str name, const char** why) {
     u32 lambdas_before = m->lambdas.count;
     // (The operands' names stay on `scratch` until the module is done: the module's own list
     // of what is used grows there too, while functions are generated.)
-    Emit emit = {};
+    Emit emit;  // plain-data-ok: emit_clear zeroes all but the stacks, read only below their counts
+    emit_clear(&emit);
     Emit* e = &emit;
     e->m = m;
     e->s = s;
@@ -22223,7 +22237,8 @@ static void emit_global_made_here(Module* m, u32 var, QualType type, u32 inst, b
     }
     align = max_of(align, sema_decl_align(s, var, inst));  // (or as declared, "alignas(16) T x;")
     u64 start = arena_pos(m->out);
-    Emit emit = {};
+    Emit emit;  // plain-data-ok: emit_clear zeroes all but the stacks, read only below their counts
+    emit_clear(&emit);
     Emit* e = &emit;
     e->m = m;
     e->s = s;
@@ -22554,7 +22569,8 @@ void declare_function(Module* m, const Used& used) {
         if (used.by_address) putf(m->out, "declare dso_local void @\"%.*s\"()\n\n", S(used.name));
         return;
     }
-    Emit emit = {};
+    Emit emit;  // plain-data-ok: emit_clear zeroes all but the stacks, read only below their counts
+    emit_clear(&emit);
     emit.s = s;
     emit.out = m->out;
     // (A class template instance's member the program specializes, declared only,
@@ -22645,7 +22661,8 @@ static void emit_deleter(Module* m, QualType type) {
         return;
     }
     u64 start = arena_pos(m->out);
-    Emit emit = {};
+    Emit emit;  // plain-data-ok: emit_clear zeroes all but the stacks, read only below their counts
+    emit_clear(&emit);
     Emit* e = &emit;
     e->m = m;
     e->s = s;
@@ -22718,7 +22735,8 @@ static void emit_deleter(Module* m, QualType type) {
 
 // The function that ends static local `index` of those to end with the program: atexit calls it.
 static void emit_static_end(Module* m, u32 index) {
-    Emit emit = {};
+    Emit emit;  // plain-data-ok: emit_clear zeroes all but the stacks, read only below their counts
+    emit_clear(&emit);
     Emit* e = &emit;
     e->m = m;
     e->s = m->s;
@@ -22942,7 +22960,8 @@ static Str emit_adjustor_thunk(Module* m, u32 fn, u32 inst, i64 adjust, i32 vtor
         if (m->thunks.data[i] == key) return name;
     }
     // The parameters' types, as the function takes them.
-    Emit emit = {};
+    Emit emit;  // plain-data-ok: emit_clear zeroes all but the stacks, read only below their counts
+    emit_clear(&emit);
     emit.s = s;
     emit.out = m->scratch;
     u64 params_at = arena_pos(m->scratch);
@@ -23473,7 +23492,8 @@ static void emit_special(Module* m, QualType type, u32 kind, u32 decl, bool is_v
     }
     const RecordLayout* layout = plain_layout(s, type);
     u64 start = arena_pos(m->out);
-    Emit emit = {};
+    Emit emit;  // plain-data-ok: emit_clear zeroes all but the stacks, read only below their counts
+    emit_clear(&emit);
     Emit* e = &emit;
     e->m = m;
     e->s = s;
@@ -24464,7 +24484,8 @@ static bool emit_seh_filter(Emit* outer, u32 filter, Str name) {
     char* saved = static_cast<char*>(arena_push(m->scratch, kept != 0 ? kept : 1, 1));
     std::memcpy(saved, m->out->base + from, kept);
     arena_reset_to(m->out, from);
-    Emit emit = {};
+    Emit emit;  // plain-data-ok: emit_clear zeroes all but the stacks, read only below their counts
+    emit_clear(&emit);
     Emit* e = &emit;
     e->m = m;
     e->s = outer->s;
@@ -24627,7 +24648,8 @@ static void export_class_specials(Module* m, QualType type, IrStats* stats, u32 
     }
     if (layout.vbase_count != 0 && depth == 0) {
         // Its vbtables, exported with it whether or not a constructor here stores them.
-        Emit emit = {};
+        Emit emit;  // plain-data-ok: emit_clear zeroes all but the stacks, read only below their counts
+    emit_clear(&emit);
         emit.m = m;
         emit.s = s;
         emit.out = m->out;
@@ -24682,7 +24704,8 @@ static void emit_constructor_closure(Module* m, u32 decl, IrStats* stats) {
     if (m->used.data[index].defined) return;
     ++stats->functions;
     u64 start = arena_pos(m->out);
-    Emit emit = {};
+    Emit emit;  // plain-data-ok: emit_clear zeroes all but the stacks, read only below their counts
+    emit_clear(&emit);
     Emit* e = &emit;
     e->m = m;
     e->s = s;

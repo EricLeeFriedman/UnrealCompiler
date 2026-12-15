@@ -45,6 +45,7 @@ Regression/C++/2011-03-28-Bitfield.cpp
 Regression/C++/BuiltinTypeInfo.cpp
 Regression/C++/EH/ConditionalExpr.cpp
 Regression/C++/EH/class_hierarchy.cpp
+Regression/C++/EH/ctor_dtor_count-2.cpp
 Regression/C++/EH/dead_try_block.cpp
 Regression/C++/EH/recursive-throw.cpp
 Regression/C++/EH/simple_rethrow.cpp
@@ -80,6 +81,7 @@ UnitTests/Vectorizer/any-of.cpp
 UnitTests/Vectorizer/find-last.cpp
 UnitTests/Vectorizer/fmax-reduction.cpp
 UnitTests/Vectorizer/recurrences.cpp
+UnitTests/X86/dyn_stack_alloc_realign.cpp
 UnitTests/X86/dyn_stack_alloc_realign2.cpp
 UnitTests/block-byref-cxxobj-test.cpp
 UnitTests/block-call-r7674133.cpp

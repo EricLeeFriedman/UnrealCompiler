@@ -1,0 +1,102 @@
+// (Compiled as with /EHsc, which predefines this.)
+#define _CPPUNWIND 1
+
+static int ended[16];
+static int count = 0;
+struct D {
+    int id;
+    D(int i) : id(i) {}
+    ~D() { ended[count++] = id; }
+};
+
+int thrower(int x) {
+    if (x != 0) throw x;
+    return 0;
+}
+
+int locals() {
+    count = 0;
+    try {
+        D a(1);
+        {
+            D b(2);
+            thrower(1);
+        }
+    } catch (int) {
+    }
+    return count == 2 && ended[0] == 2 && ended[1] == 1;
+}
+
+D make(int i) { return D(i); }
+
+int temporaries() {
+    count = 0;
+    try {
+        int k = make(3).id + thrower(1);
+        (void)k;
+    } catch (int) {
+    }
+    return count == 1 && ended[0] == 3;
+}
+
+struct Pair {
+    D first;
+    D second;
+    Pair() : first(4), second(thrower(1)) {}
+};
+
+int members() {
+    count = 0;
+    try {
+        Pair p;
+    } catch (int) {
+    }
+    return count == 1 && ended[0] == 4;
+}
+
+int in_a_handler() {
+    count = 0;
+    try {
+        try {
+            thrower(1);
+        } catch (int) {
+            D h(6);
+            thrower(2);
+        }
+    } catch (int) {
+    }
+    return count == 1 && ended[0] == 6;
+}
+
+int out_of_a_handler() {
+    count = 0;
+    try {
+        D outer(7);
+        try {
+            thrower(1);
+        } catch (int) {
+            thrower(2);
+        }
+    } catch (int v) {
+        return count == 1 && ended[0] == 7 && v == 2;
+    }
+    return 0;
+}
+
+int through_a_caller_helper() {
+    D here(8);
+    return thrower(1);
+}
+
+int through_a_caller() {
+    count = 0;
+    try {
+        through_a_caller_helper();
+    } catch (int) {
+    }
+    return count == 1 && ended[0] == 8;
+}
+
+int run(void) {
+    return locals() + temporaries() * 2 + members() * 4 + in_a_handler() * 8 + out_of_a_handler() * 16 + through_a_caller() * 32;
+}

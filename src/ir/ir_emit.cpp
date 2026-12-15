@@ -263,6 +263,8 @@ struct Module {
     bool uses_memset;
     bool uses_purecall;
     bool rtti;                     // compiled with run-time type information (_CPPRTTI): tables have locators
+    bool unwind;                   // compiled with C++ exceptions (/EHsc, which predefines _CPPUNWIND): an
+                                   //   exception that passes an object with a destructor destroys it
     Array<Str> intrinsics;         // the declarations of the LLVM intrinsics called, each once
     Array<LambdaInfo> lambdas;
     Array<Capture> captures;
@@ -313,8 +315,43 @@ struct EmitStacks {
                            //   1 while it is made; empty for the others
     Str temp_held[kMaxTemps];  // for such a one whose address is a value computed where it was made: the
                                //   slot that address is kept in, since the end does not see the value
+    u8 temp_made[kMaxTemps];   // 1 once the expression that made it is done: an exception after that
+                               //   destroys it (one is listed before its constructor runs)
+    u32 temp_eh_in[kMaxTemps];   // the cleanup pad last made for it (eh_target_now): what an exception
+    u32 temp_eh_out[kMaxTemps];  //   went on to after it, the pad's code, and the address it was made
+    const char* temp_eh_key[kMaxTemps];  //   for (another temporary in its place is another object)
 };
 UC_ASSERT_PLAIN_DATA(EmitStacks);
+
+// Where a call unwinds to if what it calls throws, the code a ";eh <code>" line in a function's
+// text gives for the calls after it: 0, to the caller; kEhDispatch | a label, the catchswitch of a
+// try there; otherwise 1 + the index of an EhNode, a cleanup pad.
+const u32 kEhDispatch = 0x80000000u;
+
+// A cleanup pad: what destroys one object as an exception passes it, within the funclet `pad`
+// (1 + the label of a handler's catchpad; 0, none), and then unwinds to `next` (a code as above).
+// Its block is the label `label`.
+struct EhNode {
+    Str at;          // the object's address
+    Str flag;        // a temporary made where it may not be: the byte that says it was; else empty
+    Str held;        //   and the slot its address is kept in, where that is a value made there
+    QualType type;
+    u32 pad;
+    u32 next;
+    u32 label;
+};
+UC_ASSERT_PLAIN_DATA(EhNode);
+
+// A part of a function an exception may leave: the whole function, a try block, or a handler.
+// The objects made in it since it began (those listed past these counts) are destroyed as the
+// exception leaves it, within funclet `pad`, and then it goes on to `next`.
+struct EhRegion {
+    u32 base_clean;
+    u32 base_temp;
+    u32 pad;
+    u32 next;
+};
+UC_ASSERT_PLAIN_DATA(EhRegion);
 
 struct Emit {
     Module* m;
@@ -446,6 +483,20 @@ struct Emit {
     Emit* seh_parent;            // a filter's function: the function its "__except" is in,
     Str seh_parent_name;         //   by its mangled name,
     Str seh_frame;               //   and that one's frame, recovered (empty until a variable is named)
+    u32 clean_eh_in[128];        // for each of clean_at: the cleanup pad last made for it, as for
+    u32 clean_eh_out[128];       //   EmitStacks::temp_eh_in, and which object it was made for
+    u32 clean_eh_key[128];       //   (clean_made_as; 0 for none)
+    u32 part_eh_in[64];
+    u32 part_eh_out[64];
+    Str part_at[64];             // in a constructor: the bases and members made so far that have
+    QualType part_type[64];      //   destructors, which an exception that leaves it destroys
+    u32 part_region[64];         //   (each with the region it was made in)
+    u32 part_count;
+    EhRegion eh_regions[64];     // where an exception goes from what is generated: innermost last
+    u32 eh_region_count;         //   (0: none are followed, as in a function made for a variable)
+    u32 eh_written;              // the code the last ";eh" line written gives
+    bool eh_lines;               // a ";eh" line has been written in the function
+    Array<EhNode> eh_nodes;      // the function's cleanup pads (reserved when it begins: never grown)
     const char* why;       // not null: the function cannot be generated, and this is what stopped it
     EmitStacks stacks;     // last: emit_clear zeroes everything before it
 };
@@ -454,7 +505,13 @@ struct Emit {
 // counts: zeroing them took about a quarter of the frontend's instructions on large unity files.
 void emit_clear(Emit* e) { std::memset(static_cast<void*>(e), 0, offsetof(Emit, stacks)); }
 
+
 }  // namespace
+
+void eh_mark(Emit* e);  // (with the try statements, below)
+void eh_part(Emit* e, Str at, QualType type);
+static void eh_begin(Emit* e);
+static void eh_end(Emit* e);
 
 // The TypeDescriptor of a type, defined: its name (with the exception tables, below).
 Str type_descriptor(Emit* e, QualType type);
@@ -3589,6 +3646,7 @@ void push_clean(Emit* e, Str address, QualType type) {
     e->clean_at[e->clean_count] = address;
     e->clean_made_as[e->clean_count] = ++e->clean_made;
     e->clean_type[e->clean_count++] = type;
+    eh_mark(e);
 }
 
 // Notes that the stack kept in the slot `saved` is to be restored when the block is left: what
@@ -3633,7 +3691,10 @@ void push_temp(Emit* e, Str address, QualType type) {
     e->stacks.temp_at[e->temp_count] = address;
     e->stacks.temp_flag[e->temp_count] = flag;
     e->stacks.temp_held[e->temp_count] = held;
+    e->stacks.temp_made[e->temp_count] = 0;
+    e->stacks.temp_eh_key[e->temp_count] = nullptr;
     e->stacks.temp_type[e->temp_count++] = type;
+    eh_mark(e);
 }
 
 // The end of an expression that is not part of another: its temporaries are destroyed, last
@@ -3669,6 +3730,7 @@ void flush_temps(Emit* e) {
         begin_block(e, done);
     }
     e->temp_count = 0;
+    eh_mark(e);
 }
 
 // The parameters a function destroys (those listed since `from`) go first to last, as MSVC
@@ -12538,6 +12600,7 @@ void closure_into(Emit* e, u32 init, Str address, QualType type) {
         // The lambda written here: the objects it holds are the member's now, and the
         // temporary is not ended.
         --e->temp_count;
+        eh_mark(e);
     } else if (closure_with_objects(e->m, s, type) != nullptr) {
         // Another closure: copied, or moved from one that is about to end.
         bool was = e->moving;
@@ -12723,6 +12786,7 @@ void bind_member(Emit* e, QualType field_type, u32 init, Str address) {
             push_clean(e, e->stacks.temp_at[i], e->stacks.temp_type[i]);
         }
         e->temp_count = temps_before;
+        eh_mark(e);
     }
 }
 
@@ -14132,6 +14196,7 @@ static Val statement_expr(Emit* e, u32 node) {
                     fail(e, "a statement expression whose value is an object of this type");
                 } else {
                     --e->temp_count;
+                    eh_mark(e);
                     kept = true;
                 }
             }
@@ -14146,13 +14211,32 @@ static Val statement_expr(Emit* e, u32 node) {
     if (e->why != nullptr) return Val{};
     if (!e->terminated) destroy_down_to(e, alive);
     e->clean_count = alive;
+    eh_mark(e);
     if (kept) push_temp(e, result.text, typed.type & ~kQualMask);
     return result;
 }
 
 static bool complex_constant(Emit* e, u32 node, double* re, double* im, u32 depth);
 
+static Val expr_here(Emit* e, u32 node);
+
+// The value of the expression at `node`. (The temporaries it made are made once it is done: an
+// exception after that destroys them.)
 Val expr(Emit* e, u32 node) {
+    u32 temps = e->temp_count;
+    Val v = expr_here(e, node);
+    if (e->temp_count > temps && e->m->unwind && e->eh_region_count != 0) {
+        bool newly = false;
+        for (u32 i = temps; i < e->temp_count; ++i) {
+            newly = newly || !e->stacks.temp_made[i];
+            e->stacks.temp_made[i] = 1;
+        }
+        if (newly) eh_mark(e);
+    }
+    return v;
+}
+
+static Val expr_here(Emit* e, u32 node) {
     if (e->why != nullptr) return Val{};
     Sema* s = e->s;
     const Parser* p = s->p;
@@ -15949,6 +16033,7 @@ void declare_local(Emit* e, u32 decl, bool made_now = false) {
             flush_temps(e);  // (its initializer's temporaries are made only on this path)
             if (e->why != nullptr) return;
             e->clean_count = alive;  // it is ended when the thread is, not with the block
+            eh_mark(e);
             ensure_block(e);
             QualType made = declared_type(e, decl);
             if (needs_destruction(s, made, 0)) {
@@ -16003,6 +16088,7 @@ void declare_local(Emit* e, u32 decl, bool made_now = false) {
         flush_temps(e);  // (its initializer's temporaries are made only on this path)
         if (e->why != nullptr) return;
         e->clean_count = alive;  // it is ended when the program is, not with the block
+        eh_mark(e);
         QualType made = declared_type(e, decl);
         ensure_block(e);
         if (needs_destruction(s, made, 0)) {
@@ -16059,6 +16145,7 @@ void declare_local(Emit* e, u32 decl, bool made_now = false) {
             // variable is when its block is left.
             if (e->temp_count != 0 && str_eq(e->stacks.temp_at[e->temp_count - 1], made.text) && e->stacks.temp_flag[e->temp_count - 1].len == 0) {
                 --e->temp_count;
+                eh_mark(e);
                 e->m->uses_memcpy = true;
                 putf(e->out, "  call void @llvm.memcpy.p0.p0.i64(ptr align %u %%v%u, ptr align %u %.*s, i64 %u, i1 false)\n", align, decl, align, S(made.text), size);
             } else if (p->nodes.data[init].kind != NodeKind::Lambda) {
@@ -16440,8 +16527,10 @@ void declare_local(Emit* e, u32 decl, bool made_now = false) {
                 e->stacks.temp_type[k - 1] = e->stacks.temp_type[k];
                 e->stacks.temp_flag[k - 1] = e->stacks.temp_flag[k];
                 e->stacks.temp_held[k - 1] = e->stacks.temp_held[k];
+                e->stacks.temp_made[k - 1] = e->stacks.temp_made[k];
             }
             --e->temp_count;
+            eh_mark(e);
             flush_temps(e);
             push_clean(e, kept_at, kept_type);
             return;
@@ -16455,6 +16544,7 @@ void declare_local(Emit* e, u32 decl, bool made_now = false) {
             push_clean(e, e->stacks.temp_at[i], e->stacks.temp_type[i]);
         }
         e->temp_count = 0;
+        eh_mark(e);
         return;
     }
     Scalar sc = scalar_of(s, type);
@@ -16699,6 +16789,7 @@ void statement(Emit* e, u32 node) {
         case NodeKind::Compound: case NodeKind::If: case NodeKind::Switch: case NodeKind::While: case NodeKind::Do: case NodeKind::For: case NodeKind::RangeFor:
             if (!e->terminated) destroy_down_to(e, alive);
             e->clean_count = alive;
+            eh_mark(e);
             break;
         case NodeKind::Case: case NodeKind::Default: case NodeKind::Return: case NodeKind::Break: case NodeKind::Continue: case NodeKind::None:
         case NodeKind::Null: case NodeKind::DeclStmt:
@@ -16885,8 +16976,10 @@ void range_for_statement(Emit* e, u32 node) {
                 e->stacks.temp_flag[j - 1] = e->stacks.temp_flag[j];
                 e->stacks.temp_type[j - 1] = e->stacks.temp_type[j];
                 e->stacks.temp_held[j - 1] = e->stacks.temp_held[j];
+                e->stacks.temp_made[j - 1] = e->stacks.temp_made[j];
             }
             --e->temp_count;
+            eh_mark(e);
             break;
         }
     }
@@ -17103,8 +17196,10 @@ void range_for_statement(Emit* e, u32 node) {
                         e->stacks.temp_type[k - 1] = e->stacks.temp_type[k];
                         e->stacks.temp_flag[k - 1] = e->stacks.temp_flag[k];
                         e->stacks.temp_held[k - 1] = e->stacks.temp_held[k];
+                        e->stacks.temp_made[k - 1] = e->stacks.temp_made[k];
                     }
                     --e->temp_count;
+                    eh_mark(e);
                     flush_temps(e);
                     push_clean(e, kept_at, kept_type);
                     break;
@@ -17177,6 +17272,7 @@ void range_for_statement(Emit* e, u32 node) {
     --e->loop_depth;
     if (!e->terminated) destroy_down_to(e, alive);
     e->clean_count = alive;
+    eh_mark(e);
     begin_block(e, step);
     if (rf.next_fn == 0) {
         Val was = load(e, it);
@@ -17756,6 +17852,7 @@ void statement_inner(Emit* e, u32 node) {
             }
             begin_block(e, end);
             if (ended) e->clean_count = alive;
+            eh_mark(e);
             return;
         }
         case NodeKind::Do: {
@@ -17840,6 +17937,7 @@ void statement_inner(Emit* e, u32 node) {
             }
             begin_block(e, end);
             if (ended) e->clean_count = alive;
+            eh_mark(e);
             return;
         }
         case NodeKind::Return: {
@@ -17923,6 +18021,7 @@ void statement_inner(Emit* e, u32 node) {
                 // or ended, as clang makes it where the result is.)
                 bool temporary = e->temp_count != 0 && str_eq(e->stacks.temp_at[e->temp_count - 1], from.text) && e->stacks.temp_flag[e->temp_count - 1].len == 0;
                 if (temporary) --e->temp_count;
+                eh_mark(e);
                 if (closure_with_objects(e->m, s, e->result) != nullptr && !temporary) {
                     e->moving = body_expr(&e->typer, n.first).category == kXvalue;
                     copy_closure(e, into, from.text, e->result & ~kQualMask);
@@ -19179,6 +19278,7 @@ void init_members(Emit* e, u32 body, const RecordLayout* layout, u64 base, u32* 
             NodeKind init_kind = init != 0 ? p->nodes.data[init].kind : NodeKind::None;
             bool direct = init_kind == NodeKind::ParenInit || init_kind == NodeKind::InitList || init_kind == NodeKind::MemInit;
             construct_into(e, field_type & ~kQualMask, init, direct, address);
+            if (!in_union) eh_part(e, address, field_type & ~kQualMask);
             continue;
         }
         const Node& in = p->nodes.data[init];
@@ -19351,6 +19451,7 @@ void member_initializers(Emit* e, u32 fn) {
         e->delegate = layout->vbase_count != 0;
         construct_into(e, e->this_class & ~kQualMask, list_of(child), true, self);
         flush_temps(e);
+        if (layout->vbase_count == 0) eh_part(e, self, e->this_class & ~kQualMask);  // (made whole: the body's exception ends it)
         return;
     }
     u32 used = 0;
@@ -19409,8 +19510,11 @@ void member_initializers(Emit* e, u32 fn) {
         PackUse use = expansion;
         u32 pack_before = one_of_many ? body_pack_begin(&e->typer, use, element) : 0;
         e->part = true;
-        construct_into(e, layout_type(s, bl), list_of(mi), true, offset_address(e, self, base.offset));
+        Str base_at = offset_address(e, self, base.offset);
+        construct_into(e, layout_type(s, bl), list_of(mi), true, base_at);
         flush_temps(e);
+        // (One with virtual bases of its own is ended without them: not followed here.)
+        if (bl->vbase_count == 0) eh_part(e, base_at, layout_type(s, bl));
         if (one_of_many) body_pack_end(&e->typer, use, pack_before);
         layout = plain_layout(s, e->this_class);
     }
@@ -20464,6 +20568,7 @@ bool emit_lambda(Emit* outer, u32 index, const char** why) {
         put(e->out, str_lit(") {\nL0:\n"));
         e->labels = 1;
         e->slots_at = arena_pos(e->out);
+        eh_begin(e);
         if (e->this_class != 0) put(e->out, str_lit("  %this.addr = alloca ptr, align 8\n"));
         for (u32 i = 0; i < info.capture_count && e->why == nullptr; ++i) {
             if (e->captured_count == 64) {
@@ -20563,6 +20668,11 @@ bool emit_lambda(Emit* outer, u32 index, const char** why) {
         s->pack_subs.truncate(s->pack_subs.count - own_values);
         labels_placed(e);
         if (e->why == nullptr && !e->terminated) leave(e);
+        if (e->why == nullptr && !e->terminated) {
+            put(e->out, scalar_of(s, ft.a).kind == kVoid ? str_lit("  ret void\n") : str_lit("  unreachable\n"));
+            e->terminated = true;
+        }
+        eh_end(e);
         if (e->why == nullptr && e->slot_count != 0) {
             u64 mark = arena_pos(e->scratch);
             for (u32 i = 0; i < e->slot_count; ++i) {
@@ -20574,9 +20684,6 @@ bool emit_lambda(Emit* outer, u32 index, const char** why) {
             arena_push(e->out, len, 1);
             std::memmove(e->out->base + e->slots_at + len, e->out->base + e->slots_at, tail);
             std::memcpy(e->out->base + e->slots_at, e->scratch->base + mark, len);
-        }
-        if (e->why == nullptr && !e->terminated) {
-            put(e->out, scalar_of(s, ft.a).kind == kVoid ? str_lit("  ret void\n") : str_lit("  unreachable\n"));
         }
         put(e->out, str_lit("}\n\n"));
     }
@@ -21244,6 +21351,7 @@ bool emit_function(Module* m, u32 fn, u32 inst, Str name, const char** why) {
         putf(e->out, "%s {\nL0:\n", comdat ? " comdat" : "");
         e->labels = 1;
         e->slots_at = arena_pos(e->out);  // where the temporaries' slots go once they are known
+        eh_begin(e);
         if (has_this) {
             put(e->out, str_lit("  %this.addr = alloca ptr, align 8\n"));
             debug_var(e, 0, type_pointer(s, e->this_class), 1, false);
@@ -21391,33 +21499,6 @@ bool emit_function(Module* m, u32 fn, u32 inst, Str name, const char** why) {
             putf(e->out, "  ret ptr %.*s\n", S(self));
             e->terminated = true;
         }
-        if (e->why == nullptr && e->seh_escaped_count != 0) {
-            // The variables its filters name, handed to them: at the end of the first block's
-            // slots, which the temporaries' go before.
-            use_intrinsic(e, "void @llvm.localescape(...)");
-            u64 mark = arena_pos(e->scratch);
-            put(e->scratch, str_lit("  call void (...) @llvm.localescape("));
-            for (u32 i = 0; i < e->seh_escaped_count; ++i) putf(e->scratch, "%sptr %%v%u", i == 0 ? "" : ", ", e->seh_escaped[i]);
-            put(e->scratch, str_lit(")\n"));
-            u64 len = arena_pos(e->scratch) - mark;
-            u64 tail = arena_pos(e->out) - e->escape_at;
-            arena_push(e->out, len, 1);
-            std::memmove(e->out->base + e->escape_at + len, e->out->base + e->escape_at, tail);
-            std::memcpy(e->out->base + e->escape_at, e->scratch->base + mark, len);
-        }
-        if (e->why == nullptr && e->slot_count != 0) {
-            // The temporaries' slots, put in before everything after the block's label.
-            u64 mark = arena_pos(e->scratch);
-            for (u32 i = 0; i < e->slot_count; ++i) {
-                putf(e->scratch, "  %%m%u = alloca [%u x i8], align %u\n", i, e->slot_sizes[i], e->slot_aligns[i] & ~kSlotZeroed);
-                if (e->slot_aligns[i] & kSlotZeroed) putf(e->scratch, "  store i8 0, ptr %%m%u, align 1\n", i);
-            }
-            u64 len = arena_pos(e->scratch) - mark;
-            u64 tail = arena_pos(e->out) - e->slots_at;
-            arena_push(e->out, len, 1);
-            std::memmove(e->out->base + e->slots_at + len, e->out->base + e->slots_at, tail);
-            std::memcpy(e->out->base + e->slots_at, e->scratch->base + mark, len);
-        }
         if (e->why == nullptr && !e->terminated) {
             Scalar sc = scalar_of(s, returned);
             if (sc.kind == kVoid) {
@@ -21432,6 +21513,35 @@ bool emit_function(Module* m, u32 fn, u32 inst, Str name, const char** why) {
             } else {
                 put(e->out, str_lit("  unreachable\n"));  // flowing off the end has no meaning
             }
+            e->terminated = true;
+        }
+        if (e->why == nullptr && e->seh_escaped_count != 0) {
+            // The variables its filters name, handed to them: at the end of the first block's
+            // slots, which the temporaries' go before.
+            use_intrinsic(e, "void @llvm.localescape(...)");
+            u64 mark = arena_pos(e->scratch);
+            put(e->scratch, str_lit("  call void (...) @llvm.localescape("));
+            for (u32 i = 0; i < e->seh_escaped_count; ++i) putf(e->scratch, "%sptr %%v%u", i == 0 ? "" : ", ", e->seh_escaped[i]);
+            put(e->scratch, str_lit(")\n"));
+            u64 len = arena_pos(e->scratch) - mark;
+            u64 tail = arena_pos(e->out) - e->escape_at;
+            arena_push(e->out, len, 1);
+            std::memmove(e->out->base + e->escape_at + len, e->out->base + e->escape_at, tail);
+            std::memcpy(e->out->base + e->escape_at, e->scratch->base + mark, len);
+        }
+        eh_end(e);
+        if (e->why == nullptr && e->slot_count != 0) {
+            // The temporaries' slots, put in before everything after the block's label.
+            u64 mark = arena_pos(e->scratch);
+            for (u32 i = 0; i < e->slot_count; ++i) {
+                putf(e->scratch, "  %%m%u = alloca [%u x i8], align %u\n", i, e->slot_sizes[i], e->slot_aligns[i] & ~kSlotZeroed);
+                if (e->slot_aligns[i] & kSlotZeroed) putf(e->scratch, "  store i8 0, ptr %%m%u, align 1\n", i);
+            }
+            u64 len = arena_pos(e->scratch) - mark;
+            u64 tail = arena_pos(e->out) - e->slots_at;
+            arena_push(e->out, len, 1);
+            std::memmove(e->out->base + e->slots_at + len, e->out->base + e->slots_at, tail);
+            std::memcpy(e->out->base + e->slots_at, e->scratch->base + mark, len);
         }
         put(e->out, str_lit("}\n\n"));
         if (e->why == nullptr && e->features != 0 && e->features_at != 0) {
@@ -25282,13 +25392,16 @@ Str type_descriptor(Emit* e, QualType type) { return eh_type_descriptor(e, type)
 // bases, a virtual one wherever it is reached), each by a BaseClassDescriptor that says where
 // it is. dynamic_cast reads them through __RTDynamicCast. As clang-cl lays them out.
 
-// Whether the translation unit is compiled with RTTI.
-static bool rtti_on(Sema* s) {
+// Whether the macro `name` is defined at the end of the translation unit.
+static bool macro_defined(Sema* s, Str name) {
     const Pp* pp = s->p->pp;
     StrId id = {};
-    if (pp == nullptr || pp->session == nullptr || !strtab_find(&pp->session->idents, str_lit("_CPPRTTI"), &id)) return false;
+    if (pp == nullptr || pp->session == nullptr || !strtab_find(&pp->session->idents, name, &id)) return false;
     return id.value < pp->macro_of.count && pp->macro_of.data[id.value] != 0;
 }
+
+// Whether the translation unit is compiled with RTTI.
+static bool rtti_on(Sema* s) { return macro_defined(s, str_lit("_CPPRTTI")); }
 
 // One class of a hierarchy, in the order the BaseClassDescriptors are.
 struct RttiClass {
@@ -25975,6 +26088,272 @@ static void eh_funclet(Emit* e, u64 from, u32 pad) {
     }
 }
 
+// ---- unwinding ---------------------------------------------------------------------------------
+//
+// Where an exception goes from each call, as clang-cl has it under /EHsc: a call made while
+// objects with destructors are alive, or in a try block, is an invoke. It unwinds to a cleanup pad
+// that destroys the newest of those objects and goes on to the pad of the one before it, and so
+// on, then to the catchswitch of the try the call is in, or to the caller. As the function is
+// generated, a line ";eh <code>" is written wherever that changes (eh_mark); when it is done,
+// eh_end makes the calls after each such line invokes, and writes the pads.
+
+static u32 eh_label_of(const Emit* e, u32 code) { return (code & kEhDispatch) ? code & ~kEhDispatch : e->eh_nodes.data[code - 1].label; }
+
+static u32 eh_node(Emit* e, Str at, Str flag, Str held, QualType type, u32 pad, u32 next) {
+    // (Among the last few: those the cache in eh_target_now does not keep are made again.)
+    for (u32 i = e->eh_nodes.count, seen = 0; i-- > 0 && seen < 16; ++seen) {
+        const EhNode& n = e->eh_nodes.data[i];
+        if (n.type == type && n.pad == pad && n.next == next && str_eq(n.at, at) && str_eq(n.flag, flag) && str_eq(n.held, held)) return i + 1;
+    }
+    if (e->eh_nodes.count == e->eh_nodes.capacity) {
+        fail(e, "this many objects to destroy as an exception passes");
+        return 0;
+    }
+    EhNode n = {at, flag, held, type, pad, next, e->labels++};
+    return e->eh_nodes.push(n) + 1;
+}
+
+// Where a call made now unwinds to.
+static u32 eh_target_now(Emit* e) {
+    if (e->eh_region_count == 0) return 0;
+    const EhRegion r = e->eh_regions[e->eh_region_count - 1];
+    u32 code = r.next;
+    if (!e->m->unwind) return code;
+    // (Each object's pad is kept with it, and made again only when what comes before it changed:
+    // a function may have a few thousand temporaries in one expression, Slate's.)
+    for (u32 i = 0; i < e->part_count && e->why == nullptr; ++i) {
+        if (e->part_region[i] != e->eh_region_count - 1) continue;
+        if (e->part_eh_out[i] == 0 || e->part_eh_in[i] != code) {
+            e->part_eh_in[i] = code;
+            e->part_eh_out[i] = eh_node(e, e->part_at[i], Str{}, Str{}, e->part_type[i], r.pad, code);
+        }
+        code = e->part_eh_out[i];
+    }
+    for (u32 i = r.base_clean; i < e->clean_count && e->why == nullptr; ++i) {
+        if (e->clean_type[i] == 0) continue;  // (a stack to restore: nothing to destroy)
+        if (e->kept.len != 0 && str_eq(e->clean_at[i], e->kept)) continue;  // (the result, made where the caller says)
+        if (e->clean_eh_key[i] != e->clean_made_as[i] || e->clean_eh_in[i] != code) {
+            e->clean_eh_key[i] = e->clean_made_as[i];
+            e->clean_eh_in[i] = code;
+            e->clean_eh_out[i] = eh_node(e, e->clean_at[i], Str{}, Str{}, e->clean_type[i], r.pad, code);
+        }
+        code = e->clean_eh_out[i];
+    }
+    for (u32 i = r.base_temp; i < e->temp_count && e->why == nullptr; ++i) {
+        if (!e->stacks.temp_made[i]) continue;
+        if (e->stacks.temp_eh_key[i] != e->stacks.temp_at[i].data || e->stacks.temp_eh_in[i] != code) {
+            e->stacks.temp_eh_key[i] = e->stacks.temp_at[i].data;
+            e->stacks.temp_eh_in[i] = code;
+            e->stacks.temp_eh_out[i] = eh_node(e, e->stacks.temp_at[i], e->stacks.temp_flag[i], e->stacks.temp_held[i], e->stacks.temp_type[i], r.pad, code);
+        }
+        code = e->stacks.temp_eh_out[i];
+    }
+    return code;
+}
+
+void eh_mark(Emit* e) {
+    if (e->eh_region_count == 0 || e->why != nullptr) return;
+    u32 code = eh_target_now(e);
+    if (code == e->eh_written || e->why != nullptr) return;
+    putf(e->out, "  ;eh %u\n", code);
+    e->eh_written = code;
+    e->eh_lines = true;
+}
+
+// In a constructor: a base or a member at `at` has been made, which an exception that leaves the
+// constructor destroys.
+void eh_part(Emit* e, Str at, QualType type) {
+    if (!e->m->unwind || e->eh_region_count == 0 || e->why != nullptr || !needs_destruction(e->s, type, 0)) return;
+    if (e->part_count == 64) {
+        fail(e, "this many members with destructors");
+        return;
+    }
+    e->part_at[e->part_count] = at;
+    e->part_type[e->part_count] = type;
+    e->part_region[e->part_count++] = e->eh_region_count - 1;
+    eh_mark(e);
+}
+
+// A part of the function an exception leaves through `next`, within funclet `pad`, begins.
+static bool eh_push(Emit* e, u32 pad, u32 next) {
+    if (e->eh_region_count == 0 || e->eh_region_count == 64) {
+        fail(e, "a try here");
+        return false;
+    }
+    e->eh_regions[e->eh_region_count++] = EhRegion{e->clean_count, e->temp_count, pad, next};
+    eh_mark(e);
+    return true;
+}
+
+static void eh_pop(Emit* e) {
+    if (e->eh_region_count > 1) --e->eh_region_count;
+    eh_mark(e);
+}
+
+// A function begins: an exception leaves it to the caller.
+static void eh_begin(Emit* e) {
+    e->eh_region_count = 1;
+    e->eh_regions[0] = EhRegion{};
+    e->eh_written = 0;
+    e->eh_lines = false;
+    if (e->m->unwind) e->eh_nodes.init(e->scratch, 16384);
+}
+
+// Whether the call on `line` may throw: not a destructor's, nor under /EHsc a C function's.
+static bool eh_may_throw(const Emit* e, const char* line, u64 len, u64 call_at) {
+    // (The callee is what stands just before the arguments' "(": "call i32 (ptr, ...) @printf(".)
+    const char* limit = line + len;
+    const char* open = line + call_at;
+    while (open < limit && !(*open == '(' && open[-1] != ' ')) ++open;
+    if (open >= limit) return true;
+    const char* name = open;
+    while (name > line + call_at && name[-1] != ' ') --name;
+    if (name >= open || *name != '@') return true;  // (through a pointer)
+    ++name;
+    if (name < open && *name == '"') ++name;
+    if (open - name >= 3 && name[0] == '?' && name[1] == '?' && (name[2] == '1' || (name[2] == '_' && open - name >= 4 && name[3] == 'D'))) return false;
+    if (e->m->unwind && name < open && name[0] != '?' && !(open - name >= 18 && std::memcmp(name, "_CxxThrowException", 18) == 0)) return false;
+    return true;
+}
+
+// The function is done: each call after a ";eh" line that names somewhere to unwind to is an
+// invoke that does, and the cleanup pads are written. (Before its "}", and before the
+// temporaries' slots go in, which the pads may add to.)
+static void eh_end(Emit* e) {
+    if (!e->eh_lines || e->why != nullptr) return;
+    if (e->seh_personality) {
+        fail(e, "objects to destroy as an exception passes, in a function with a __try");
+        return;
+    }
+    u32 used = 0;
+    Str text = eh_take(e, e->slots_at - e->fn_start);
+    u32 first_new = e->labels;
+    u32* last = static_cast<u32*>(arena_push(e->scratch, (u64{first_new} + 1) * sizeof(u32), alignof(u32)));
+    for (u32 i = 0; i < first_new; ++i) last[i] = i;
+    u32 current = 0;
+    u32 next = first_new;
+    u32 code = 0;
+    for (u64 at = 0; at < text.len;) {
+        const char* line = text.data + at;
+        const char* nl = static_cast<const char*>(std::memchr(line, '\n', text.len - at));
+        u64 len = nl != nullptr ? static_cast<u64>(nl - line) : text.len - at;
+        at += len + 1;
+        const char* end = nullptr;
+        u64 call_at = 0;
+        if (len > 2 && line[0] == 'L' && line[len - 1] == ':') {
+            u32 label = eh_label_at(line + 1, line + len - 1, &end);
+            if (label < first_new) current = label;
+        } else if (eh_starts(line, len, "  ;eh ")) {
+            code = static_cast<u32>(std::strtoul(line + 6, nullptr, 10));
+        } else if (code != 0 && eh_call(line, len, &call_at, false) && eh_may_throw(e, line, len, call_at)) {
+            if (current < first_new) last[current] = next;
+            ++next;
+        }
+    }
+    u32 label = first_new;
+    code = 0;
+    for (u64 at = 0; at < text.len;) {
+        const char* line = text.data + at;
+        const char* nl = static_cast<const char*>(std::memchr(line, '\n', text.len - at));
+        u64 len = nl != nullptr ? static_cast<u64>(nl - line) : text.len - at;
+        at += len + 1;
+        u64 call_at = 0;
+        if (eh_starts(line, len, "  ;eh ")) {
+            code = static_cast<u32>(std::strtoul(line + 6, nullptr, 10));
+            continue;
+        }
+        if (code != 0 && eh_call(line, len, &call_at, false) && eh_may_throw(e, line, len, call_at)) {
+            put(e->out, Str{line, call_at});
+            putf(e->out, "invoke %.*s\n          to label %%L%u unwind label %%L%u\nL%u:\n", static_cast<int>(len - call_at - 5), line + call_at + 5, label,
+                 eh_label_of(e, code), label);
+            ++label;
+            ++used;
+            continue;
+        }
+        if (eh_find(line, len, " = phi ") != nullptr) {
+            const char* c = line;
+            const char* limit = line + len;
+            while (c < limit) {
+                const char* found = eh_find(c, static_cast<u64>(limit - c), "%L");
+                if (found == nullptr) break;
+                put(e->out, Str{c, static_cast<u64>(found - c)});
+                const char* end = nullptr;
+                u32 n = eh_label_at(found + 2, limit, &end);
+                if (n < first_new && end + 2 <= limit && end[0] == ' ' && end[1] == ']') {
+                    putf(e->out, "%%L%u", last[n]);
+                } else {
+                    put(e->out, Str{found, static_cast<u64>(end - found)});
+                }
+                c = end;
+            }
+            put(e->out, Str{c, static_cast<u64>(limit - c)});
+            put(e->out, str_lit("\n"));
+            continue;
+        }
+        put(e->out, Str{line, nl != nullptr ? len + 1 : len});
+    }
+    e->labels = label;
+    if (e->eh_nodes.count != 0 && !put_personality(e, false)) return;
+    // The pads: each destroys its object, as the end of its block or expression would, and
+    // goes on.
+    for (u32 i = 0; i < e->eh_nodes.count && e->why == nullptr; ++i) {
+        const EhNode n = e->eh_nodes.data[i];
+        putf(e->out, "L%u:\n  %%cl%u = cleanuppad within ", n.label, n.label);
+        if (n.pad != 0) {
+            putf(e->out, "%%cp%u []\n", n.pad - 1);
+        } else {
+            put(e->out, str_lit("none []\n"));
+        }
+        u64 from = arena_pos(e->out) - e->fn_start;
+        e->block = n.label;
+        e->terminated = false;
+        u32 done = 0;
+        Str at = n.at;
+        if (n.flag.len != 0) {
+            Str was = temp_name(e);
+            Str made = temp_name(e);
+            u32 yes = e->labels++;
+            done = e->labels++;
+            putf(e->out, "  %.*s = load i8, ptr %.*s, align 1\n  %.*s = icmp ne i8 %.*s, 0\n", S(was), S(n.flag), S(made), S(was));
+            branch_if(e, made, yes, done);
+            begin_block(e, yes);
+            if (n.held.len != 0) {
+                at = temp_name(e);
+                putf(e->out, "  %.*s = load ptr, ptr %.*s, align 8\n", S(at), S(n.held));
+            }
+        }
+        destroy_object(e, at, n.type, 0);
+        if (e->why != nullptr) return;
+        if (done != 0) {
+            ensure_block(e);
+            branch(e, done);
+            begin_block(e, done);
+        }
+        ensure_block(e);
+        if (n.next == 0) {
+            putf(e->out, "  cleanupret from %%cl%u unwind to caller\n", n.label);
+        } else {
+            putf(e->out, "  cleanupret from %%cl%u unwind label %%L%u\n", n.label, eh_label_of(e, n.next));
+        }
+        e->terminated = true;
+        // (Its calls are in its funclet.)
+        Str pad_text = eh_take(e, from);
+        for (u64 at_line = 0; at_line < pad_text.len;) {
+            const char* line = pad_text.data + at_line;
+            const char* nl = static_cast<const char*>(std::memchr(line, '\n', pad_text.len - at_line));
+            u64 len = nl != nullptr ? static_cast<u64>(nl - line) : pad_text.len - at_line;
+            at_line += len + 1;
+            u64 call_at = 0;
+            if (eh_call(line, len, &call_at, true) && line[len - 1] == ')') {
+                putf(e->out, "%.*s [ \"funclet\"(token %%cl%u) ]\n", static_cast<int>(len), line, n.label);
+            } else {
+                put(e->out, Str{line, nl != nullptr ? len + 1 : len});
+            }
+        }
+    }
+    (void)used;
+}
+
 void try_statement(Emit* e, u32 node) {
     try_block(e, e->s->p->nodes.data[node].first, 0, false);
 }
@@ -25999,19 +26378,21 @@ void try_block(Emit* e, u32 block, u32 ctor, bool rethrow) {
     ensure_block(e);
     u32 dispatch = e->labels++;
     u32 after = e->labels++;
-    u32 start_block = e->block;
-    u64 body_from = arena_pos(e->out) - e->fn_start;
     u32 outer_dispatch = e->eh_dispatch;
     u32 outer_pad = e->eh_pad;
+    // (What the try's catchswitch unwinds to, as an exception that no handler takes, or that
+    // leaves a handler, goes on: the objects alive here, and where they go.)
+    u32 outer = eh_target_now(e);
     ++e->try_depth;
     e->eh_dispatch = dispatch + 1;
+    if (!eh_push(e, outer_pad, kEhDispatch | dispatch)) return;
     if (ctor != 0) member_initializers(e, ctor);
     statement(e, block);
+    eh_pop(e);
     e->eh_dispatch = outer_dispatch;
     --e->try_depth;
     if (e->why != nullptr) return;
     if (!e->terminated) branch(e, after);
-    eh_invokes(e, body_from, start_block, dispatch);
     u32 first_pad = e->labels;
     e->labels += count;
     // Within the handler the try is in, if it is in one; unwinding to the try whose block it is
@@ -26023,8 +26404,8 @@ void try_block(Emit* e, u32 block, u32 ctor, bool rethrow) {
         put(e->out, str_lit("none ["));
     }
     for (u32 i = 0; i < count; ++i) putf(e->out, "%slabel %%L%u", i != 0 ? ", " : "", first_pad + i);
-    if (outer_dispatch != 0) {
-        putf(e->out, "] unwind label %%L%u\n", outer_dispatch - 1);
+    if (outer != 0) {
+        putf(e->out, "] unwind label %%L%u\n", eh_label_of(e, outer));
     } else {
         put(e->out, str_lit("] unwind to caller\n"));
     }
@@ -26082,6 +26463,7 @@ void try_block(Emit* e, u32 block, u32 ctor, bool rethrow) {
         // (A class caught by value, which the runtime copied into the handler's variable: that
         // variable is destroyed as the handler is left.)
         u32 alive = e->clean_count;
+        if (!eh_push(e, pad + 1, outer)) return;
         if (decl != 0 && p->decls.data[decl].name != 0) {
             QualType type = declared_type(e, decl);
             if (!is_reference(s, type)) {
@@ -26093,11 +26475,13 @@ void try_block(Emit* e, u32 block, u32 ctor, bool rethrow) {
         statement(e, handler_block);
         if (e->why == nullptr && !e->terminated) destroy_down_to(e, alive);
         e->clean_count = alive;
+        eh_mark(e);
         if (rethrow && e->why == nullptr && !e->terminated) {
             ensure_block(e);
             put(e->out, str_lit("  call void @_CxxThrowException(ptr null, ptr null)\n  unreachable\n"));
             e->terminated = true;
         }
+        eh_pop(e);
         e->eh_pad = outer_pad;
         --e->try_depth;
         if (e->why != nullptr) return;
@@ -26976,6 +27360,7 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
     Module* m = &module;
     m->s = s;
     m->rtti = rtti_on(s);
+    m->unwind = macro_defined(s, str_lit("_CPPUNWIND"));
     m->out = out;
     m->scratch = scratch;
     m->used.init(scratch, 64);

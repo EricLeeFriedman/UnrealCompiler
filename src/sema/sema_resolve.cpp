@@ -1392,6 +1392,36 @@ QualType read_parameter(Reader* r, u32 start, u32 stop, bool* expands) {
 // The parameters between "(" at `open` and ")" at `close`.
 QualType read_function(Reader* r, u32 open, u32 close, QualType ret, u16 flags) {
     Sema* s = r->s;
+    if (const u32* knr = s->p->lang_c ? s->p->knr_lists.find(open) : nullptr) {
+        // "f(a, b) int a; char* b; {...}": the parameters' types are their declarations' (K&R).
+        // The function has no prototype: a call may pass other arguments. (Within the translation
+        // unit callers see these types; a caller elsewhere passes the promoted arguments.)
+        const Parser* p = s->p;
+        Temp temp = temp_begin(&s->scratch);
+        u32 count = 0;
+        for (u32 c = p->decls.data[*knr].first_child; c != 0; c = p->decls.data[c].next) count += p->decls.data[c].kind == DeclKind::Param;
+        QualType* params = push_array<QualType>(&s->scratch, count + 1);
+        count = 0;
+        for (u32 c = p->decls.data[*knr].first_child; c != 0; c = p->decls.data[c].next) {
+            if (p->decls.data[c].kind != DeclKind::Param) continue;
+            // (Passed promoted, as a call with no prototype passes it: a char or short as an int,
+            // a float as a double. The body converts it to the parameter's own type.)
+            QualType type = adjust_parameter(s, decl_type(s, c, r->env.inst));
+            const Type t = canonical_type(s, type);
+            if (t.kind == TypeKind::Builtin) {
+                switch (t.builtin) {
+                    case Builtin::Bool: case Builtin::Char: case Builtin::SChar: case Builtin::UChar:
+                    case Builtin::Short: case Builtin::UShort: type = type_builtin(s, Builtin::Int); break;
+                    case Builtin::Float: type = type_builtin(s, Builtin::Double); break;
+                    default: break;
+                }
+            }
+            params[count++] = type;
+        }
+        QualType result = type_function(s, ret, params, count, flags | kTypeNoProto);
+        temp_end(temp);
+        return result;
+    }
     Temp temp = temp_begin(&s->scratch);
     const u32 cap = 256;
     QualType* params = push_array<QualType>(&s->scratch, cap);

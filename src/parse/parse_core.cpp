@@ -329,6 +329,7 @@ void parser_begin(Parser* p, Pp* pp) {
     p->targ_nodes.init(&p->arena, 1 << 12);
     p->requires_clauses.init(&p->arena, 1 << 8);
     p->decltypes.init(&p->arena, 1 << 8);
+    p->knr_lists.init(&p->arena, 1 << 4);
     p->noexcepts.init(&p->arena, 1 << 8);
     p->lambda_scopes.init(&p->arena, 1 << 8);
     Decl none = {};

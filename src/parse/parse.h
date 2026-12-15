@@ -456,6 +456,8 @@ struct Parser {
                                     //   its Node (0 if it was only parsed while looking ahead)
     HashMap<u32, u32> requires_clauses;  // a requires-clause's "requires" token to its expression's Node
     HashMap<u32, u32> decltypes;    // a decl-specifier's "decltype" token to its operand's Node
+    HashMap<u32, u32> knr_lists;    // in C, an identifier list's "(" to the function it declares,
+                                    //   "f(a, b) int a; char* b; {...}": its parameters' types are theirs
     HashMap<u32, u32> noexcepts;    // a function declarator's "noexcept" token, where a condition
                                     //   follows it, to the condition's Node
     HashMap<u32, u32> lambda_scopes;  // a lambda's parameters' scope (kScopeOfLambda) to its Node

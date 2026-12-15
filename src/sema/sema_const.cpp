@@ -944,8 +944,8 @@ int type_constraint_holds(Eval* e, const Node& r, QualType of_expression) {
         if (tok_is(s, tok, Tok::Less) && skip_template_args(s, tok) != 0) less = tok;
     }
     u32 concept_tok = less != 0 ? less - 1 : r.extra - 1;
-    u32 concept_decl = concept_tok < p->tok_ref.count ? p->tok_ref.data[concept_tok] : 0;
-    if (concept_decl == 0 || p->decls.data[concept_decl].kind != DeclKind::Concept) {
+    u32 concept_decl = named_concept(p, concept_tok < p->tok_ref.count ? p->tok_ref.data[concept_tok] : 0);
+    if (concept_decl == 0) {
         fail(e, Why::Constraint);
         return -1;
     }
@@ -1125,7 +1125,7 @@ bool eval_name(Eval* e, const Node& n, Value* out, u32 depth) {
             }
         }
     }
-    if (n.ref != 0 && p->decls.data[n.ref].kind == DeclKind::Concept) {
+    if (u32 concept_decl = named_concept(p, n.ref)) {
         // "C<T, 3>": the concept's expression with the arguments for its parameters.
         u32 less = name_tok + 1;
         if (!tok_is(s, less, Tok::Less) || skip_template_args(s, less) == 0) return fail(e, Why::Constraint);
@@ -1134,7 +1134,7 @@ bool eval_name(Eval* e, const Node& n, Value* out, u32 depth) {
         args.init(&s->scratch, 8);
         Why why = Why::None;
         bool ok = read_template_args(s, less, e->env, &args, &why);
-        bool held = ok && eval_concept(e, n.ref, args.data, args.count, out);
+        bool held = ok && eval_concept(e, concept_decl, args.data, args.count, out);
         temp_end(temp);
         if (!ok) return fail(e, why == Why::None ? Why::Constraint : why);
         return held;
@@ -7906,8 +7906,8 @@ int param_constraint_holds(Sema* s, u32 param, const TArg& argument, Env env) {
         if (less == 0 || skip_template_args(s, less) != last + 1) return -1;
         concept_tok = less - 1;
     }
-    u32 concept_decl = concept_tok < p->tok_ref.count ? p->tok_ref.data[concept_tok] : 0;
-    if (concept_decl == 0 || p->decls.data[concept_decl].kind != DeclKind::Concept) return -1;
+    u32 concept_decl = named_concept(p, concept_tok < p->tok_ref.count ? p->tok_ref.data[concept_tok] : 0);
+    if (concept_decl == 0) return -1;
     Eval e = {s, env, Why::None, nullptr, 0};
     Temp temp = temp_begin(&s->scratch);
     Array<TArg> args = {};

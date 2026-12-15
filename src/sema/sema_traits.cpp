@@ -11,6 +11,18 @@
 
 namespace uc {
 
+// The concept that `decl` names: itself, or the concept a using-declaration brings in ("using
+// std::derived_from;"). 0 when it names no concept.
+u32 named_concept(const Parser* p, u32 decl) {
+    for (u32 steps = 0; decl != 0 && steps < 8; ++steps) {
+        const Decl& d = p->decls.data[decl];
+        if (d.kind == DeclKind::Concept) return decl;
+        if (d.kind != DeclKind::UsingDecl) return 0;
+        decl = d.target;
+    }
+    return 0;
+}
+
 // Whether function `fn` is declared not to throw: 1 for "noexcept" or "noexcept(true)", 0 for
 // neither (or "noexcept(false)"), -1 for a condition not read here.
 int declared_noexcept(Sema* s, u32 fn) {

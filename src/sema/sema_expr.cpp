@@ -2654,7 +2654,7 @@ QualType auto_param_type(Sema* s, u32 param, const Expr& arg) {
             continue;  // (of a concept's name, "N::C auto")
         } else if (!is_auto && named != 0 && s->p->decls.data[named].kind == DeclKind::Namespace && tok + 1 < sx->spec_end && tok_is(s, tok + 1, Tok::ColonColon)) {
             continue;
-        } else if (!is_auto && named != 0 && s->p->decls.data[named].kind == DeclKind::Concept) {
+        } else if (!is_auto && named_concept(s->p, named) != 0) {
             // "C auto" or "C<U> auto": a constraint on what "auto" deduces, which is deduced as
             // without it (whether the argument satisfies it is not checked here).
             constrained = true;
@@ -5195,6 +5195,56 @@ static bool lists_make_parameters(Typer* t, const OverloadResult& r, const Expr*
     return made;
 }
 
+
+// How operand `from` (a number or an enum) is taken by a parameter of type `param`: 0 exactly, 1
+// promoted to its enum's underlying type, 2 otherwise promoted, 3 converted.
+static int operand_conversion(Sema* s, const Expr& from, QualType param) {
+    Type pc = canonical_type(s, param);
+    if (pc.kind == TypeKind::LValueRef || pc.kind == TypeKind::RValueRef) param = pc.a;
+    QualType to = canonical(s, param) & ~kQualMask;
+    QualType given = canonical(s, from.type) & ~kQualMask;
+    if (to == given) return 0;
+    const Type fc = canonical_type(s, given);
+    if (fc.kind == TypeKind::Enum) {
+        u32 def = tag_definition(s, fc.a);
+        QualType under = decl_type(s, def != 0 ? def : fc.a, fc.d);
+        if (under != 0 && !is_unresolved(s, under) && (canonical(s, under) & ~kQualMask) == to) return 1;
+    }
+    const Type tc = canonical_type(s, to);
+    Expr plain = from;
+    plain.type = given;
+    if (tc.kind == TypeKind::Builtin && expr_promoted(s, plain) == tc.builtin) return 2;
+    if (fc.kind == TypeKind::Builtin && fc.builtin == Builtin::Float && tc.kind == TypeKind::Builtin && tc.builtin == Builtin::Double) return 2;
+    return 3;
+}
+
+// The operator function `r` chose for two operands, numbers or enums, each by a standard
+// conversion, against the built-in operator (which takes each as it is if it is its own
+// promoted type, else promoted): 1 if the function is the better, -1 if the built-in one is, 0
+// if neither or not told.
+static int operator_against_builtin(Sema* s, const OverloadResult& r, const Expr* operands) {
+    QualType fn_type = r.decl != 0 ? expr_decl_type(s, r.decl, r.inst) : 0;
+    const Type ft = fn_type != 0 && !is_unresolved(s, fn_type) ? canonical_type(s, fn_type) : Type{};
+    if (ft.kind != TypeKind::Function || ft.c != 2) return 0;
+    bool function_better = false;
+    bool builtin_better = false;
+    for (u32 i = 0; i < 2; ++i) {
+        const Expr& operand = operands[i];
+        const Type oc = operand.type != 0 ? canonical_type(s, operand.type) : Type{};
+        if (oc.kind != TypeKind::Builtin && oc.kind != TypeKind::Enum) return 0;
+        QualType param = s->type_lists.data[ft.b + (r.reversed ? 1 - i : i)];
+        int by_function = operand_conversion(s, operand, param);
+        Expr plain = operand;
+        plain.type = canonical(s, operand.type) & ~kQualMask;
+        int by_builtin = oc.kind == TypeKind::Builtin && expr_promoted(s, plain) == oc.builtin ? 0 : 2;
+        if (by_function < by_builtin) function_better = true;
+        if (by_builtin < by_function) builtin_better = true;
+    }
+    if (function_better && !builtin_better) return 1;
+    if (builtin_better && !function_better) return -1;
+    return 0;
+}
+
 static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
     Sema* s = t->s;
     const Parser* p = s->p;
@@ -6312,6 +6362,19 @@ Expr operator_expr(Typer* t, Tok op, u32 name, const Expr* operands, u32 count, 
                         return r.value;
                     }
                 }
+            }
+            // Numbers and enums only, each taken by a standard conversion: ranked operand by
+            // operand against the built-in operator, which takes each as it promotes
+            // ("short_e == bad_short_e" by operator==(short, bad_short_e): an enum of a fixed
+            // underlying type promoted to that type is better than to int, [over.ics.rank]/4.2).
+            if (!any_class && possible == 1 && r.user_operands == 0 && count == 2) {
+                int better = operator_against_builtin(s, r, operands);
+                if (better > 0) {
+                    want_body(s, r.decl, r.inst);
+                    note_operator(t, r.decl, r.inst, kWhyNone, r.reversed);
+                    return r.value;
+                }
+                if (better < 0) return builtin;
             }
             note_operator(t, 0, 0, kWhyConversion);  // the function or the built-in operator: not decided
             return same_result(s, r.value, builtin) ? r.value : unknown();
@@ -8810,14 +8873,16 @@ static int expression_throws(Typer* t, u32 node, u32 depth) {
             int found = callee_of(&fn, &inst);
             if (found < 0) return -1;
             // (A built-in operator only where no operand could have an operator function of its
-            // own: the table names no function for some that do, a class's copy assignment.)
+            // own: the table names no function for some that do, a class's copy assignment. An
+            // enum's are all declared, and the table names the one chosen: "i == e" of an int and
+            // an enum with none is the built-in one.)
             if (found == 0) {
                 for (u32 c = n.first; c != 0; c = p->nodes.data[c].next) {
                     Expr operand = type_expr(t, c, 0);
                     if (operand.type == 0) return -1;
                     Type oc = canonical_type(s, operand.type);
                     if (oc.kind == TypeKind::LValueRef || oc.kind == TypeKind::RValueRef) oc = canonical_type(s, oc.a);
-                    if (oc.kind == TypeKind::Record || oc.kind == TypeKind::Closure || oc.kind == TypeKind::Enum) return -1;
+                    if (oc.kind == TypeKind::Record || oc.kind == TypeKind::Closure) return -1;
                 }
             }
             if (found == 1) {

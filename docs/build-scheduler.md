@@ -223,7 +223,9 @@ through the compile server or directly: anything
 that is not one `.cpp` or `.c` to one `.obj` (preprocessing, listings, `/showIncludes`), and every
 compile where our frontend reports an error, leaves a function or initializer out (`; not
 generated`), LLVM rejects the module, the second process crashes, or it runs past
-`frontend_timeout_s` (600 s, as `full_build.py --frontend-timeout`). A file with a real error
+`frontend_timeout_s` (600 s of processor time, the frontend's and its LLVM step's, so that a machine
+running more compiles than it has cores does not cut slow files short; or 4 times that on the clock,
+for a hang). A file with a real error
 therefore fails with clang-cl's own messages. Each compile adds a line to `frontend.log` in the
 toolchain folder: `ours` or `clang-cl`, the milliseconds our try took, the source, and why
 clang-cl compiled it; `install-toolchain.ps1 -Check` counts them.

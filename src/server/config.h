@@ -42,7 +42,9 @@ struct Config {
 UC_ASSERT_PLAIN_DATA(Config);
 
 constexpr u32 kDefaultStartTimeoutMs = 5000;
-constexpr u32 kDefaultFrontendTimeoutS = 600;  // as tools/bench/full_build.py --frontend-timeout
+// Seconds of processor time (the frontend and its LLVM step; RunOptions::timeout_cpu), or 4 times
+// as many on the clock. (full_build.py --frontend-timeout counts the clock.)
+constexpr u32 kDefaultFrontendTimeoutS = 600;
 
 // Unknown keys are ignored so newer files work with older shims.
 Config parse_config(Bytes text);

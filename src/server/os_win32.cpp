@@ -576,7 +576,24 @@ RunResult os_run(Arena* arena, OsStr program, Bytes args, const RunOptions& opti
         ResumeThread(process.hThread);
     }
     CloseHandle(process.hThread);
-    if (WaitForSingleObject(process.hProcess, options.timeout_ms ? options.timeout_ms : INFINITE) == WAIT_TIMEOUT) {
+    bool out_of_time = false;
+    if (job && options.timeout_ms && options.timeout_cpu) {
+        // (Every second: the processor time of the job, the program and what it started,
+        // those that ended included.)
+        u64 wall_deadline = os_now_ns() + 4ull * options.timeout_ms * 1000000ull;
+        while (WaitForSingleObject(process.hProcess, 1000) == WAIT_TIMEOUT) {
+            JOBOBJECT_BASIC_ACCOUNTING_INFORMATION used = {};
+            bool known = QueryInformationJobObject(job, JobObjectBasicAccountingInformation, &used, sizeof(used), nullptr) != 0;
+            u64 cpu_ms = known ? static_cast<u64>(used.TotalUserTime.QuadPart + used.TotalKernelTime.QuadPart) / 10000 : 0;
+            if (cpu_ms >= options.timeout_ms || os_now_ns() >= wall_deadline) {
+                out_of_time = true;
+                break;
+            }
+        }
+    } else {
+        out_of_time = WaitForSingleObject(process.hProcess, options.timeout_ms ? options.timeout_ms : INFINITE) == WAIT_TIMEOUT;
+    }
+    if (out_of_time) {
         result.timed_out = true;
         if (job) TerminateJobObject(job, 1);
         TerminateProcess(process.hProcess, 1);

@@ -275,6 +275,7 @@ static void try_frontend(Shim* shim, int argc, char** argv) {
     u64 started = os_now_ns();
     RunOptions run = {};
     run.timeout_ms = (shim->config.frontend_timeout_s ? shim->config.frontend_timeout_s : kDefaultFrontendTimeoutS) * 1000;
+    run.timeout_cpu = true;  // (A machine running more than it has cores for is no reason to give up.)
     RunResult r = os_run(arena, os_exe_path(arena), os_args_prepend(arena, native, kFrontendFlag), run);
     u64 took = os_now_ns() - started;
     if (r.spawned && !r.timed_out && r.exit_code == 0) {

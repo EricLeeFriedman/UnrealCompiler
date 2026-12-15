@@ -154,6 +154,11 @@ struct RunOptions {
     OsStr stdout_path;  // created or truncated; os_null_device() to discard
     OsStr stderr_path;  // the same, or the same path as stdout_path to share the file
     u32 timeout_ms;     // then the program, and what it started, is stopped
+    // With timeout_ms: count the processor time of the program and what it started, not the
+    // time on the clock, so that a machine running more than it has cores for does not stop a
+    // program that is only waiting its turn. The clock still stops it at 4 times timeout_ms, for
+    // a program that hangs without working. (Windows; elsewhere the clock, as without it.)
+    bool timeout_cpu;
 };
 
 struct RunResult {

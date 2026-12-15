@@ -53,6 +53,14 @@ are linked by clang-cl and run, and the exit status and output must match. A pro
 hands to clang-cl is a `fallback`, which fails. A program clang-cl's own build of fails is not
 counted.
 
+**The MSVC STL's tests** (`msvc-stl`, Windows only). microsoft/STL's `tests/std`, at the commit
+whose `_MSVC_STL_UPDATE` is the one in the runner's own `<yvals_core.h>` (`fetch-stl` finds it), so
+the tests match the headers they run against. Each test is built once, with the first clang-cl
+configuration of its `env.lst` matrix (C++20 if there is one), without warnings. clang-cl's build is
+the reference: a test it cannot build or run is not counted. Ours is built through `ucc.exe` with
+the same command line and must run and exit 0 (or, for a `.compile.pass.cpp` test, compile). Tests
+built by their own scripts are not counted. CI runs it in two halves (`--shard`).
+
 **Valid code** (`clang-accept`). clang's tests that say `expected-no-diagnostics`, each RUN line
 as a job with `--ir`: no error, and every function generated.
 
@@ -77,6 +85,7 @@ On 2026-12-15, with C's implicit declarations (#637), the C library's `__builtin
 | GCC torture (`gcc.c-torture/execute`) | 1,708 | 1,437 | 1,433 | 99.7% |
 | llvm-test-suite `SingleSource`, C | 391 | 231 | 230 | 99.6% |
 | llvm-test-suite `SingleSource`, C++ (Windows) | 123 | 102 | 102 | 100% |
+| MSVC STL `tests/std` (Windows) | 822 | 762 | 353 | 46.3% |
 | clang `-verify`, C and C++ | 3,963 | 3,540 | 557 | 15.7% |
 | clang, valid code compiled (`clang-accept`) | 3,963 | 610 | 501 | 82.1% |
 

@@ -347,9 +347,60 @@ jobs:
           name: conformance-windows-results
           path: "*.json"
 
+  conformance-msvc-stl:
+    name: MSVC STL tests (${{ matrix.shard }})
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ["0/2", "1/2"]
+    needs: changes
+    if: needs.changes.outputs.build == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 75
+    env:
+      LLVM_VERSION: "20.1.8"
+    steps:
+      - uses: actions/checkout@v4
+      - name: MSVC environment
+        shell: pwsh
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          cmd /c "`"$vs\VC\Auxiliary\Build\vcvars64.bat`" >nul && set" | ForEach-Object { if ($_ -match '^([^=]+)=(.*)$') { "$($matches[1])=$($matches[2])" >> $env:GITHUB_ENV } }
+      - uses: actions/cache@v4
+        id: llvm
+        with:
+          path: llvm
+          key: llvm-${{ env.LLVM_VERSION }}-win64
+      - name: Fetch LLVM ${{ env.LLVM_VERSION }}
+        if: steps.llvm.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          $base = "https://github.com/llvm/llvm-project/releases/download/llvmorg-$($env:LLVM_VERSION)"
+          Invoke-WebRequest "$base/LLVM-$($env:LLVM_VERSION)-win64.exe" -OutFile llvm-setup.exe
+          7z x llvm-setup.exe -ollvm -y | Out-Null
+          Invoke-WebRequest "https://raw.githubusercontent.com/llvm/llvm-project/llvmorg-$($env:LLVM_VERSION)/llvm/LICENSE.TXT" -OutFile llvm/LICENSE.TXT
+      - name: Build ucc.exe
+        shell: pwsh
+        run: python build.py --compiler "$PWD\llvm\bin\clang-cl.exe" --config release --out build
+      - name: Fetch the MSVC STL's tests for the runner's STL
+        run: python tests/conformance/conformance.py fetch-stl --cache stl-cache
+      - name: MSVC STL tests
+        shell: pwsh
+        run: |
+          python tests/conformance/conformance.py run msvc-stl --shard "${{ matrix.shard }}" --cache stl-cache --ucc build\bin\ucc-shim.exe --clang-cl "$PWD\llvm\bin\clang-cl.exe" --out msvc-stl.json
+          python tests/conformance/conformance.py check msvc-stl.json
+      - name: What does not pass, and why
+        if: always()
+        run: python tests/conformance/conformance.py show msvc-stl.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: msvc-stl-results-${{ strategy.job-index }}
+          path: "*.json"
+
   passed:
     name: CI passed
-    needs: [changes, windows, linux, self-host, ubt, package, conformance, conformance-windows]
+    needs: [changes, windows, linux, self-host, ubt, package, conformance, conformance-windows, conformance-msvc-stl]
     if: always()
     runs-on: ubuntu-24.04
     steps:

@@ -17,7 +17,9 @@ and by the other (--bad), and both programs are run. Both generators make progra
 undefined behaviour that print a checksum of their variables, so the two must print the same.
 
 A program whose reference build does not compile, link or finish in --timeout seconds is not
-counted. A module the other backend cannot compile is a "fallback", counted apart. A difference
+counted. The other build's program gets three times as long, and one that still has not ended is
+"timed out", counted apart and not a difference: slower code is not wrong code, and a program
+cannot tell the two apart. A module the other backend cannot compile is a "fallback", counted apart. A difference
 is saved under <work>/failures/<generator>-<seed>-<frontend>, with the sources, the modules and
 what each program printed, then bisected to a function (bisect_backends.py): report.md there
 names it. With --file-issues <owner/repo>, the first few differences of a run are filed as
@@ -66,6 +68,10 @@ CSMITH_PREFIX = "#undef _MSC_VER\nfloat ldexpf(float, int);\n"
 # YARPGen's arrays of more dimensions come to over 2 GB of variables, which no program built for the
 # small code model (ours, and Windows's) can hold.
 YARPGEN_ARRAY_DIMS = 2
+# The backend under test may make slower code than the reference (LLVM -O0 against -O2 does, by a
+# loop -O2 removes), and a busy machine slows either: its program gets this many times the
+# reference's --timeout, and past that the program is "timed out", which is not a difference.
+PATIENCE = 3
 EXE = ".exe" if os.name == "nt" else ""
 
 
@@ -145,6 +151,7 @@ class Program:
         if args.runner:
             self.modules = modules
             self.test = bisect_backends.program_test(None, args.runner, folder, args.timeout)
+            self.patient_test = bisect_backends.program_test(None, args.runner, folder, args.timeout * PATIENCE)
         else:
             self.modules = []
             for module in modules:
@@ -153,8 +160,9 @@ class Program:
                 self.modules.append(host)
             link = '"%s" -w %s{objects} -o {exe} -lm' % (args.clang, "" if os.name == "nt" else "-no-pie ")
             self.test = bisect_backends.program_test(link, None, folder, args.timeout)
+            self.patient_test = bisect_backends.program_test(link, None, folder, args.timeout * PATIENCE)
 
-    def build_and_run(self, backend, name):
+    def build_and_run(self, backend, name, test):
         """What the program built by one backend did: ("does not compile", log), or what
         bisect_backends.program_test sees."""
         objects = []
@@ -164,20 +172,22 @@ class Program:
             if not ok:
                 return ("does not compile", out[-600:])
             objects.append(obj)
-        return self.test(objects)
+        return test(objects)
 
 
 def compare(args, folder, modules):
-    """(verdict, detail, program): "same", "different", "fallback" or "not counted"."""
+    """(verdict, detail, program): "same", "different", "fallback", "timed out" or "not counted"."""
     program = Program(args, folder, modules)
-    good = program.build_and_run(args.good_backend, "good")
+    good = program.build_and_run(args.good_backend, "good", program.test)
     if good[0] != "exit 0" and not (good[0].startswith("exit ") and args.any_exit):
         return "not counted", "the reference build: " + good[0], program
-    bad = program.build_and_run(args.bad_backend, "bad")
+    bad = program.build_and_run(args.bad_backend, "bad", program.patient_test)
     if bad[0] == "does not compile":
         return "fallback", bad[1], program
     if bad == good:
         return "same", "", program
+    if bad[0] == "timed out":
+        return "timed out", "", program
     for name, seen in (("good", good), ("bad", bad)):
         with open(os.path.join(folder, name + ".txt"), "w", encoding="utf-8", errors="replace") as f:
             f.write(seen[0] + "\n" + seen[1])
@@ -220,7 +230,7 @@ def save_failure(args, generator, seed, frontend, folder, sources, program, deta
     modules = [os.path.join(kept, os.path.basename(m)) for m in program.modules]
     log = []
     try:
-        result = bisect_backends.Bisector(modules, args.good_backend, args.bad_backend, program.test, os.path.join(kept, "bisect"),
+        result = bisect_backends.Bisector(modules, args.good_backend, args.bad_backend, program.patient_test, os.path.join(kept, "bisect"),
                                           jobs=2, log=log.append, max_tests=args.max_bisect_tests).run()
         found = bisect_backends.describe(result)
     except Exception as e:  # a failure to bisect must not lose the failure
@@ -340,8 +350,8 @@ def run(args):
     took = time.monotonic() - started
     for key in sorted(counts):
         c = counts[key]
-        print("%-14s %5d programs: %d the same, %d different, %d fallbacks, %d not counted"
-              % (key, sum(c.values()), c.get("same", 0), c.get("different", 0), c.get("fallback", 0), c.get("not counted", 0)))
+        print("%-14s %5d programs: %d the same, %d different, %d fallbacks, %d timed out, %d not counted"
+              % (key, sum(c.values()), c.get("same", 0), c.get("different", 0), c.get("fallback", 0), c.get("timed out", 0), c.get("not counted", 0)))
     print("%d programs in %.0f s, seeds %d to %d" % (next_index[0], took, args.seed, args.seed + max(0, (next_index[0] - 1) // len(generators))))
     with open(os.path.join(args.work, "summary.json"), "w", encoding="utf-8") as f:
         json.dump({"good": args.good, "bad": args.bad, "seed": args.seed, "programs": next_index[0], "seconds": round(took), "counts": counts,

@@ -6,12 +6,14 @@ script applies the change, rebuilds, runs the tests, and restores the file. A mu
 "killed" if the build or any test fails. A mutant that survives is a bug the test suite would
 not have noticed, which means a test is missing.
 
-    python tools/mutation/mutate_base.py --build build/dbg --build build/rel-gcc
-    python tools/mutation/mutate_base.py --build build/dbg 12 40 41     # only these mutants
+    python tools/mutation/mutate_base.py --build build/debug --build build/release
+    python tools/mutation/mutate_base.py --build build/debug 12 40 41     # only these mutants
 
-The build directories must already be configured (see docs/memory.md). Use one Debug and one
-Release directory: some checks exist only in one of them. A full run takes 15 to 30 minutes,
-so this is run by hand after changing src/base or its tests, not as part of ctest.
+Each --build is a folder build.py built (python build.py --config debug, and again with
+--config release; see docs/memory.md): each mutant is built and tested again the same way there.
+Use one debug and one release build: some checks exist only in one of them. Every mutant is a
+whole build, so a full run takes an hour or more; it is run by hand after changing src/base or
+its tests, not as part of build.py test.
 
 Exit code 0 means every mutant was killed. "STALE" means the text to replace is no longer in
 the file exactly once: the source changed and the entry needs updating (also exit code 1).
@@ -23,6 +25,7 @@ The script edits source files in place and restores them, including on Ctrl-C. D
 src/base while it runs, and commit your work first.
 """
 
+import json
 import os
 import signal
 import subprocess
@@ -368,13 +371,30 @@ def run(command, timeout):
         return 124, "timeout"
 
 
-def killed_by(build_dir, config):
+def strip_out(argv):
+    """build.json's arguments without --out and its folder (given here as the build directory)."""
+    out = []
+    skip = False
+    for a in argv:
+        if skip:
+            skip = False
+        elif a == "--out":
+            skip = True
+        elif not a.startswith("--out="):
+            out.append(a)
+    return out
+
+
+def killed_by(build_dir):
     """Returns a short reason if this build directory catches the current mutant, else None."""
-    build = ["cmake", "--build", build_dir]
-    test = ["ctest", "--test-dir", build_dir, "--timeout", "120"]
-    if config:
-        build += ["--config", config]
-        test += ["-C", config]
+    info = os.path.join(build_dir, "build.json")
+    if not os.path.isfile(info):
+        return "no build.py build in %s" % build_dir
+    with open(info, encoding="utf-8") as handle:
+        argv = json.load(handle).get("argv", [])
+    script = os.path.join(ROOT, "build.py")
+    build = [sys.executable, script, "build", "--out", build_dir] + strip_out(argv)
+    test = [sys.executable, script, "test", "--out", build_dir]
     code, _ = run(build, 900)
     if code != 0:
         return "does not compile"
@@ -386,15 +406,12 @@ def killed_by(build_dir, config):
 
 def main(argv):
     builds = []
-    config = None
     selected = set()
     args = argv[1:]
     while args:
         arg = args.pop(0)
         if arg == "--build" and args:
             builds.append(args.pop(0))
-        elif arg == "--config" and args:
-            config = args.pop(0)
         elif arg.isdigit():
             selected.add(int(arg))
         else:
@@ -406,7 +423,7 @@ def main(argv):
 
     # The unmodified tree must pass, or every mutant would look killed.
     for build_dir in builds:
-        reason = killed_by(build_dir, config)
+        reason = killed_by(build_dir)
         if reason:
             print("baseline is broken in %s (%s); fix that first" % (build_dir, reason))
             return 2
@@ -429,7 +446,7 @@ def main(argv):
         try:
             reason = None
             for build_dir in builds:
-                reason = killed_by(build_dir, config)
+                reason = killed_by(build_dir)
                 if reason:
                     break
         finally:
@@ -444,7 +461,7 @@ def main(argv):
 
     # Leave the build directories matching the restored sources.
     for build_dir in builds:
-        killed_by(build_dir, config)
+        killed_by(build_dir)
 
     print("mutants: %d killed, %d survived %s, %d stale %s"
           % (killed, len(survived), survived, len(stale), stale))

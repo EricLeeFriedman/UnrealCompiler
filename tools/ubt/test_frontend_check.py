@@ -3,7 +3,7 @@
 The pure tests run anywhere:
     python -m unittest discover -s tools/ubt
 
-The end-to-end test needs the built shim and ucc-frontend (ctest passes them in UCC_TEST_SHIM and
+The end-to-end test needs the built shim and ucc-frontend (build.py test passes them in UCC_TEST_SHIM and
 UCC_TEST_FRONTEND) and a real LLVM: clang-cl and clang from UCC_TEST_LLVM_BIN, or else
 C:\\Program Files\\LLVM\\bin on Windows and clang on the PATH elsewhere. Without them it is skipped.
 """
@@ -73,7 +73,7 @@ SOURCES = {
 
 
 @unittest.skipUnless(os.environ.get("UCC_TEST_SHIM") and os.environ.get("UCC_TEST_FRONTEND") and LLVM,
-                     "needs the built shim and ucc-frontend (run via ctest) and a real clang-cl and clang")
+                     "needs the built shim and ucc-frontend (run via build.py test) and a real clang-cl and clang")
 class EndToEndTests(unittest.TestCase):
     def setUp(self):
         self.root = Path(tempfile.mkdtemp(prefix="ucc-fc-")).resolve()

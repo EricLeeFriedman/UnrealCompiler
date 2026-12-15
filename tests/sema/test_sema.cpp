@@ -300,7 +300,7 @@ TEST(sema_vtables_match_clang_on_every_case) {
 
 // Each module is the one tools/ir/gen_ir_cases.py recorded, after running it against clang's
 // own compile of the case.
-// tests/ir/cases/<name>.case, gathered by CMake.
+// tests/ir/cases/<name>.case, gathered by build.py (ir_case_names.inc).
 const char* const kIrCaseNames[] = {
 #include "ir_case_names.inc"
 };

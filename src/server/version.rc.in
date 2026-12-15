@@ -1,4 +1,4 @@
-// The version resource of each of our programs (uc_version_resource in CMakeLists.txt): the name
+// The version resource of each of our programs (version_resource in build.py): the name
 // Task Manager and Explorer show, and a version. UBT identifies a Clang toolchain by the file
 // version of its clang-cl.exe (MicrosoftPlatformSDK.AddClangToolChain), so every program carries
 // the version of the clang-cl ucc.exe stands in for.

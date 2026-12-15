@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 r"""Compares the types our semantic analysis gives expressions with clang's, on the quick benchmark's compiles.
 
-    python tools/sema/compare_types.py --ucc-frontend build/default/tests/sema/Release/ucc-frontend.exe ^
+    python tools/sema/compare_types.py --ucc-frontend build/release/bin/ucc-frontend.exe ^
         --quick-cache bench-results/quick-cache/clang [--only NAME] [--reuse-clang] [--show N]
 
 Run tools/sema/compare_layouts.py first: this uses the job files it leaves in --work.

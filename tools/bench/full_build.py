@@ -695,7 +695,7 @@ def main() -> int:
     sub = parser.add_subparsers(dest="command", required=True)
     p = sub.add_parser("plan")
     p.add_argument("--actions", default=str(REPO / "bench-results" / "compile-suite" / "actions.json"), help="UBT's actions (compile_suite.py export)")
-    p.add_argument("--ucc-frontend", "--sema-dump", default=str(REPO / "build" / "default" / "tests" / "sema" / "Release" / "ucc-frontend.exe"))
+    p.add_argument("--ucc-frontend", "--sema-dump", default=str(REPO / "build" / "release" / "bin" / ("ucc-frontend.exe" if os.name == "nt" else "ucc-frontend")))
     p.add_argument("--clang", default=r"C:\Program Files\LLVM\bin\clang.exe", help="the LLVM step (our module to an object)")
     p.add_argument("--clang-cl", default=r"C:\Program Files\LLVM\bin\clang-cl.exe", help="lists each compile's predefined macros")
     p.add_argument("--debug-info", action="store_true", help="modules with debug info (six times the disk)")

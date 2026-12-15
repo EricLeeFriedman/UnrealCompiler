@@ -2,7 +2,7 @@
 
 Rules for everything under `src/`, and for `tests/` except where noted. They exist to keep the
 compiler fast and its behaviour visible: the cost of a line of code should be readable from
-that line. `ctest` enforces the first four.
+that line. `python build.py test` enforces the first four.
 
 1. **No heap.** Memory comes from arenas. See [memory.md](memory.md).
 2. **No exceptions, no RTTI.**
@@ -124,6 +124,6 @@ What remains in the tree today:
   that other code builds on.
 - `tools/lint/check_plain_data.py` scans `src/` and `tests/` for constructors, destructors,
   default member initializers, `virtual`, placement new, `std::atomic` and similar std types,
-  and uninitialised locals of project types. It runs in `ctest` as `lint.plain_data`.
+  and uninitialised locals of project types. It runs in `build.py test` as `lint.plain_data`.
 - `tools/lint/check_no_heap.py` and the runtime heap guard cover rule 1; the build flags cover
   rule 2.

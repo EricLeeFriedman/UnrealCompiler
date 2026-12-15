@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 r"""Records the LLVM module generated for each case in tests/ir/cases: <name>.case gets <name>.ll.
 
-    python tools/ir/gen_ir_cases.py --ucc-frontend build/default/tests/sema/Release/ucc-frontend.exe [--only <name>]
+    python tools/ir/gen_ir_cases.py --ucc-frontend build/release/bin/ucc-frontend.exe [--only <name>]
 
 A case is a file of its own, so that changes adding cases at the same time do not conflict. Only
 modules that changed are written. --only checks just the cases whose file name has that in it.
@@ -35,7 +35,7 @@ retarget(). The modules ucc-frontend writes are the same on every host, so the f
 A few cases cannot match there (HOST_DIFFERENCES, and more with a clang other than the pinned
 20: OTHER_CLANG_DIFFERENCES); Windows still checks those in full.
 
-    python3 tools/ir/gen_ir_cases.py --ucc-frontend build/ninja-release/tests/sema/ucc-frontend --clang <llvm 20>/bin/clang++
+    python3 tools/ir/gen_ir_cases.py --ucc-frontend build/release/bin/ucc-frontend --clang <llvm 20>/bin/clang++
 """
 import argparse
 import os

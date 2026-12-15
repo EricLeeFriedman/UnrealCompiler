@@ -335,6 +335,9 @@ static bool take_slot(void* context, u32 wait_ms) {
 
 static void set_demand(void* context, u32 ready) { atomic_store(&static_cast<Uba*>(context)->demand, ready); }
 
+// The lines of an agent's output a failure there shows.
+constexpr u32 kFailureLines = 12;
+
 static SpawnResult run_remote(void* context, Arena* arena, const Graph& graph, u32 index) {
     Uba* uba = static_cast<Uba*>(context);
     const UbaApi& api = uba->api;
@@ -378,9 +381,32 @@ static SpawnResult run_remote(void* context, Arena* arena, const Graph& graph, u
     u32 exit_code = api.ProcessHandle_GetExitCode(process);
     // A failure on an agent runs again here, as does what an agent gave back: a compile error is
     // then reported from this machine, and an agent's own trouble does not fail the build.
-    if (atomic_exchange(&uba->given_back[index], 0u) != 0 || exit_code != 0) {
+    bool given_back = atomic_exchange(&uba->given_back[index], 0u) != 0;
+    if (given_back || exit_code != 0) {
         result.returned = true;
-        atomic_add(&uba->stats.given_back, 1u);
+        atomic_add(given_back ? &uba->stats.given_back : &uba->stats.failed, 1u);
+        if (!given_back) {
+            // What the agent said, so that a failure there that never fails here still has a
+            // cause in the log (its last lines: a compile's error, or the agent's own trouble).
+            u32 lines = 0;
+            while (api.ProcessHandle_GetLogLine(process, lines)) ++lines;
+            Text said = {};
+            text_init(&said, arena);
+            put(&said, "ucc-build: ");
+            put(&said, graph_str(&graph, action.status));
+            put(&said, " failed on an agent (exit code ");
+            put_u64(&said, exit_code);
+            put(&said, "); it runs here instead");
+            put(&said, lines != 0 ? ". The agent's output ends:\n" : ", and the agent wrote nothing\n");
+            for (u32 i = lines > kFailureLines ? lines - kFailureLines : 0; i < lines; ++i) {
+                const UbaChar* line = api.ProcessHandle_GetLogLine(process, i);
+                put(&said, "  ");
+                put(&said, ucc::os_to_utf8(arena, OsStr{line, uba_strlen(line)}));
+                put_char(&said, '\n');
+            }
+            Str text = text_str(&said);
+            errf("%.*s", static_cast<int>(text.len), text.data);
+        }
     } else {
         result.started = true;
         result.exit_code = 0;

@@ -112,7 +112,8 @@ struct UbaStats {
     u32 agents;     // connections asked for: by the coordinator, --uba-agents or the control input
     u32 sent;       // actions queued for agents
     u32 ran;        // of those, finished on an agent
-    u32 given_back; // given back by an agent, or failed on one: run here instead
+    u32 given_back; // given back unfinished by an agent (it disconnected): run here instead
+    u32 failed;     // failed on an agent: run here instead, its output in the log
 };
 UC_ASSERT_PLAIN_DATA(UbaStats);
 

@@ -70,7 +70,7 @@ COMPONENTS = {
     "ir": (["src/ir/ir_emit.cpp"], ["sema"]),
     "server_core": (["src/server/" + f for f in ("args.cpp", "cc_args.cpp", "client.cpp", "config.cpp", "os_posix.cpp",
                                                  "os_win32.cpp", "protocol.cpp")], ["base"]),
-    "cc": (["src/server/cc_compile.cpp"], ["server_core", "sema", "ir"]),
+    "cc": (["src/server/cc_compile.cpp", "src/server/cc_share.cpp"], ["server_core", "sema", "ir"]),
     "exec_core": (["src/exec/" + f for f in ("cmdline.cpp", "graph.cpp", "history.cpp", "json.cpp", "report.cpp",
                                              "run.cpp", "sys_posix.cpp", "sys_win32.cpp", "uba.cpp")],
                   ["server_core", "base"]),
@@ -485,7 +485,7 @@ def tests(bin_dir, info, out):
     t["ucc_passthrough_check"] = ([py, "-m", "unittest", "discover", "-s", str(REPO / "tools/ubt"), "-v"],
                                   {"env": {"UCC_TEST_SERVER": b("ucc-server"), "UCC_TEST_SHIM": b("ucc-shim"),
                                            "UCC_TEST_COMPILER": b("ucc_fake_compiler"),
-                                           "UCC_TEST_FRONTEND": b("ucc-frontend")}})
+                                           "UCC_TEST_FRONTEND": b("ucc-frontend"), "UCC_TEST_BUILD": b("ucc-build")}})
     t["package.layout"] = ([py, "-m", "unittest", "discover", "-s", str(REPO / "tools/package"), "-v"], {})
     t["engine.install"] = ([py, "-m", "unittest", "discover", "-s", str(REPO / "tools/engine"), "-p", "test_*.py", "-v"], {})
     t["lint.no_heap"] = ([py, str(REPO / "tools/lint/check_no_heap.py"), str(REPO / "src")], {})

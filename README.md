@@ -45,6 +45,11 @@ confirmed benchmark numbers.
   results as one built by stock clang-cl: no test fails on ours that passes on clang-cl's.
 - A real-world UE project builds and runs on `Compiler=Ucc`.
 - Our objects carry CodeView debug info by default, so the editor can be debugged.
+- Our compiler builds itself: CI compiles it with its own `ucc.exe` in three stages, every file
+  through our frontend, and checks that the last two stages make the same module of every file
+  ([docs/self-host.md](docs/self-host.md)).
+- C files go through our frontend too, checked against the GCC torture tests, llvm-test-suite's
+  C programs and clang's own tests ([docs/conformance.md](docs/conformance.md)).
 - Benchmarks are being re-measured. The clean editor build comparison against clang-cl and
   MSVC will be published here once the new runs finish.
   [docs/benchmark-headline.md](docs/benchmark-headline.md) has the method.

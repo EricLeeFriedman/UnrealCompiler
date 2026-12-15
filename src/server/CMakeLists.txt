@@ -22,7 +22,7 @@ add_executable(ucc-server server_main.cpp)
 target_link_libraries(ucc-server PRIVATE uc_server_core uc_heap_guard)
 
 # The frontend route (cc_compile.h): our frontend, run inside the shim's second process.
-add_library(uc_cc STATIC cc_compile.cpp)
+add_library(uc_cc STATIC cc_compile.cpp cc_share.cpp)
 target_link_libraries(uc_cc PUBLIC uc_server_core uc_sema uc_ir)
 
 add_executable(ucc-shim shim_main.cpp)
@@ -80,5 +80,5 @@ if(Python3_FOUND)
   add_test(NAME ucc_passthrough_check
     COMMAND ${Python3_EXECUTABLE} -m unittest discover -s ${CMAKE_SOURCE_DIR}/tools/ubt -v)
   set_tests_properties(ucc_passthrough_check PROPERTIES TIMEOUT 120 ENVIRONMENT
-    "UCC_TEST_SERVER=$<TARGET_FILE:ucc-server>;UCC_TEST_SHIM=$<TARGET_FILE:ucc-shim>;UCC_TEST_COMPILER=$<TARGET_FILE:ucc_fake_compiler>;UCC_TEST_FRONTEND=$<TARGET_FILE:ucc-frontend>")
+    "UCC_TEST_SERVER=$<TARGET_FILE:ucc-server>;UCC_TEST_SHIM=$<TARGET_FILE:ucc-shim>;UCC_TEST_COMPILER=$<TARGET_FILE:ucc_fake_compiler>;UCC_TEST_FRONTEND=$<TARGET_FILE:ucc-frontend>;UCC_TEST_BUILD=$<TARGET_FILE:ucc-build>")
 endif()

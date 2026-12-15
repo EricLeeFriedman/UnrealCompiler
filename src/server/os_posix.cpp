@@ -338,6 +338,13 @@ Bytes os_args_prepend(Arena* arena, Bytes args, const char* first) {
     return {out, first_size + args.size};
 }
 
+Bytes os_args_drop_first(Arena*, Bytes args) {
+    const void* end = memchr(args.data, 0, args.size);
+    if (end == nullptr) return {};
+    u64 skip = static_cast<u64>(static_cast<const u8*>(end) - args.data) + 1;
+    return {args.data + skip, args.size - skip};
+}
+
 Bytes os_args_from_list(Arena* arena, Slice<Str> args) {
     u64 total = 0;
     for (Str a : args) total += a.len + 1;

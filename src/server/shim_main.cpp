@@ -49,6 +49,7 @@
 #include "base/heap_guard.h"
 #include "server/args.h"
 #include "server/cc_compile.h"
+#include "server/cc_share.h"
 #include "server/client.h"
 #include "server/config.h"
 #include "server/os.h"
@@ -72,6 +73,9 @@ static bool env_off(Arena* arena, const char* name) {
 }
 
 static const char kFrontendFlag[] = "--ucc-frontend";
+static const char kStageIrFlag[] = "--ucc-stage=ir";
+static const char kStageLlvmFlag[] = "--ucc-stage=llvm";
+static const char kShareFlag[] = "--ucc-share";
 
 struct Shim {
     Arena* arena;
@@ -85,6 +89,8 @@ struct Shim {
     bool verbose;
     bool require_server;
     bool uba;  // under Unreal Build Accelerator (see above)
+    u32 stage;  // 0, or the half of a split compile this is (kCcStageIr, kCcStageLlvm)
+    Bytes args;  // the compile's command line (os_args), without the stage flag
     u64 started_ns;
 };
 
@@ -188,6 +194,7 @@ static CcSettings frontend_settings(Shim* shim) {
     s.keep_ir = env_flag(arena, "UCC_KEEP_IR");
     s.no_pch_image = shim->config.no_pch_image != 0 || env_flag(arena, "UCC_NO_PCH_IMAGE");
     s.verbose = shim->verbose;
+    s.stage = shim->stage;
     return s;
 }
 
@@ -237,25 +244,85 @@ static void frontend_log(Shim* shim, const char* who, u64 ns, Str source, Str ob
     os_write_file(os_path_join(arena, uba_dir, leaf), text);
 }
 
-// The process started with kFrontendFlag: compiles in this process and exits with 0 or a reason.
+// The stage flag at argv[at], if there is one: kCcStageIr, kCcStageLlvm or 0.
+static u32 stage_flag(int argc, char** argv, int at) {
+    if (argc <= at) return 0;
+    if (strcmp(argv[at], kStageIrFlag) == 0) return kCcStageIr;
+    if (strcmp(argv[at], kStageLlvmFlag) == 0) return kCcStageLlvm;
+    return 0;
+}
+
+// The process started with kFrontendFlag (and the stage flag of a split compile, if any):
+// compiles in this process and exits with 0 or a reason.
 static int frontend_child(Shim* shim, int argc, char** argv) {
     Slice<Str> args = cc_args_from_native(shim->arena, os_args(shim->arena, argc, argv));
-    if (args.count == 0) return kCcNotOurs;
+    shim->stage = stage_flag(argc, argv, 2);
+    u64 skip = shim->stage != 0 ? 2 : 1;
+    if (args.count < skip) return kCcNotOurs;
 #ifndef _WIN32
     // The preprocessor lists directories with opendir there, and the C library allocates the DIR.
     heap_allow_begin("opendir in the frontend's directory listing (POSIX)");
 #endif
-    i32 code = cc_compile(shim->arena, frontend_settings(shim), {args.data + 1, args.count - 1});
+    i32 code = cc_compile(shim->arena, frontend_settings(shim), {args.data + skip, args.count - skip});
 #ifndef _WIN32
     heap_allow_end();
 #endif
     return code;
 }
 
-// Exits when our frontend made the object; returns when clang-cl has to compile it.
-static void try_frontend(Shim* shim, int argc, char** argv) {
+// `a` and then `b`, NUL-terminated.
+static Str concat_cstr(Arena* arena, Str a, const char* b) {
+    u64 n = strlen(b);
+    char* out = push_array<char>(arena, a.len + n + 1);
+    if (a.len != 0) memcpy(out, a.data, a.len);
+    memcpy(out + a.len, b, n + 1);
+    return {out, a.len + n};
+}
+
+// Deletes what the first half of a split compile leaves beside `object` for the second.
+static void forget_module(Arena* arena, Str object) {
+    if (object.len == 0) return;
+    static const char* const kSuffixes[] = {".ucc.ll", ".ucc.share", ".ucc.shared"};
+    for (const char* suffix : kSuffixes) {
+        Str path = concat_cstr(arena, object, suffix);
+        os_delete_file(os_from_utf8(arena, {reinterpret_cast<const u8*>(path.data), path.len}));
+    }
+}
+
+// The object the compile writes (/Fo), or empty.
+static Str object_of(Shim* shim) {
+    Slice<Str> expanded = {};
+    Str unreadable = {};
+    if (!cc_expand(shim->arena, cc_args_from_native(shim->arena, shim->args), &expanded, &unreadable)) return {};
+    return cc_read(shim->arena, expanded).object;
+}
+
+// The share step (cc_share.h), started as `clang-cl.exe --ucc-share <object>...` or with a
+// response file: one line per object.
+static int share_main(Shim* shim, int argc, char** argv) {
     Arena* arena = shim->arena;
-    Bytes native = os_args(arena, argc, argv);
+    Slice<Str> args = cc_args_from_native(arena, os_args(arena, argc, argv));
+    Slice<Str> objects = {};
+    Str unreadable = {};
+    if (!cc_expand(arena, {args.data + 1, args.count - 1}, &objects, &unreadable)) {
+        errf("ucc: the share step cannot read %.*s\n", static_cast<int>(unreadable.len), unreadable.data);
+        return kShimFailure;
+    }
+    CcShareStats stats = {};
+    u64 started = os_now_ns();
+    bool ok = cc_share(arena, objects, &stats);
+    if (shim->verbose || !ok)
+        errf("ucc: share step over %u modules (%u left out): %llu functions shared, %llu copies owned, %llu made available_externally, %.1f ms%s\n",
+             stats.modules, stats.left_out, static_cast<unsigned long long>(stats.functions), static_cast<unsigned long long>(stats.owned),
+             static_cast<unsigned long long>(stats.available), (os_now_ns() - started) / 1e6, ok ? "" : "; a decision file could not be written");
+    // (A module without its decisions is compiled unshared, which is always right.)
+    return 0;
+}
+
+// Exits when our frontend made the object; returns when clang-cl has to compile it.
+static void try_frontend(Shim* shim) {
+    Arena* arena = shim->arena;
+    Bytes native = shim->args;
     Slice<Str> expanded = {};
     Str unreadable = {};
     Str source = {};
@@ -277,13 +344,18 @@ static void try_frontend(Shim* shim, int argc, char** argv) {
     RunOptions run = {};
     run.timeout_ms = (shim->config.frontend_timeout_s ? shim->config.frontend_timeout_s : kDefaultFrontendTimeoutS) * 1000;
     run.timeout_cpu = true;  // (A machine running more than it has cores for is no reason to give up.)
-    RunResult r = os_run(arena, os_exe_path(arena), os_args_prepend(arena, native, kFrontendFlag), run);
+    Bytes child = native;
+    if (shim->stage != 0) child = os_args_prepend(arena, child, shim->stage == kCcStageIr ? kStageIrFlag : kStageLlvmFlag);
+    RunResult r = os_run(arena, os_exe_path(arena), os_args_prepend(arena, child, kFrontendFlag), run);
     u64 took = os_now_ns() - started;
     if (r.spawned && !r.timed_out && r.exit_code == 0) {
         frontend_log(shim, "ours", took, source, object, "");
         if (shim->verbose) errf("ucc: %s compiled by our frontend in %.1f ms\n", source.data, took / 1e6);
         os_exit(0);
     }
+    // (clang-cl makes the object now, in the first half of a split compile too: the second must
+    // not find a module of an earlier build to compile over it.)
+    if (shim->stage == kCcStageIr) forget_module(arena, object);
     why = !r.spawned ? "the frontend could not be started" : r.timed_out ? "the frontend ran out of time" : cc_exit_reason(r.exit_code);
     frontend_log(shim, "clang-cl", took, source, object, why);
     if (shim->verbose) errf("ucc: %s: %s (exit code %d); clang-cl compiles it\n", source.data, why, r.exit_code);
@@ -381,13 +453,33 @@ static int shim_main(int argc, char** argv) {
     if (!shim.frontend_log.empty()) make_dirs(&arena, shim.frontend_log, true);
 
     if (argc > 1 && strcmp(argv[1], kFrontendFlag) == 0) return frontend_child(&shim, argc, argv);
-    if (shim.config.frontend && !env_off(&arena, "UCC_FRONTEND")) try_frontend(&shim, argc, argv);
+    if (argc > 1 && strcmp(argv[1], kShareFlag) == 0) return share_main(&shim, argc, argv);
+    // A half of a split compile: the rest is the compile's own command line.
+    shim.stage = stage_flag(argc, argv, 1);
+    shim.args = os_args(&arena, argc, argv);
+    if (shim.stage != 0) shim.args = os_args_drop_first(&arena, shim.args);
+    // The second half has nothing to do where the first left no module: clang-cl made the object
+    // there (our frontend gave up, or the compile is not one it takes).
+    if (shim.stage == kCcStageLlvm) {
+        Str object = object_of(&shim);
+        Str ll = concat_cstr(&arena, object, ".ucc.ll");
+        if (object.len != 0 && !os_file_exists(os_from_utf8(&arena, {reinterpret_cast<const u8*>(ll.data), ll.len})) &&
+            os_file_exists(os_from_utf8(&arena, {reinterpret_cast<const u8*>(object.data), object.len}))) {
+            if (shim.verbose) errf("ucc: %s was made in the compile's first half\n", object.data);
+            return 0;
+        }
+    }
+    // (The second half is ours whatever ucc.cfg says: the first half wrote the module, or made
+    // the object, and clang-cl compiles only what LLVM could not.)
+    if (shim.stage == kCcStageLlvm || (shim.config.frontend && !env_off(&arena, "UCC_FRONTEND"))) try_frontend(&shim);
+    else if (shim.stage == kCcStageIr) forget_module(&arena, object_of(&shim));
 
     shim.endpoint = os_getenv(&arena, "UCC_ENDPOINT");
     if (shim.endpoint.empty() && shim.config.endpoint.size) shim.endpoint = os_from_utf8(&arena, shim.config.endpoint);
     if (shim.endpoint.empty()) shim.endpoint = os_default_endpoint(&arena);
 
     os_client_capture(&arena, argc, argv, &shim.info, &shim.relay);
+    shim.info.args = shim.args;
     shim.info.args = without_our_pchs(&shim, shim.info.args);
     if (shim.config.pch_debug_info && args_create_pch(&arena, shim.info.args))
         shim.info.args = args_append(&arena, shim.info.args, kPchDebugInfoArg);

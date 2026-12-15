@@ -185,6 +185,17 @@ Str graph_clang_cl(const Graph* graph);
 // compiles were handed over.
 u32 graph_route_to_frontend(Graph* graph, Str clang_cl, Str shim);
 
+// Splits the compiles of each link that our frontend runs into their halves, with the share step
+// between them (ucc::cc_share, src/server/cc_share.h): each compile whose command is one of
+// `shims` (ucc.exe, or ucc-shim as --frontend routes to it) and whose object goes to one link
+// only becomes `<shim> --ucc-stage=ir <its arguments>`; one action per link, after those,
+// runs `<shim> --ucc-share @<list>`, the list being written beside the link's first such
+// object (<link output's name>.ucc-share.rsp); and after that, `<shim> --ucc-stage=llvm <its arguments>` makes each object,
+// which the link then waits on. A link with fewer than `min_compiles` such compiles is left as
+// it is, as is a compile that creates a precompiled header. Relinks the graph and returns how
+// many links were split; 0 if a list cannot be written, with nothing changed.
+u32 graph_split_for_sharing(Graph* graph, Slice<StrId> shims, u32 min_compiles);
+
 inline Str graph_str(const Graph* graph, StrId id) { return strtab_get(&graph->strings, id); }
 
 }  // namespace uc::exec

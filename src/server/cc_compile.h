@@ -55,6 +55,18 @@ enum : i32 {
     kCcWriteFailed = 76,    // the module or the dependency file could not be written
 };
 
+// A compile split in two, so that the share step (cc_share.h) can run between its halves, over
+// every module of a link. The first half (`--ucc-stage=ir` on the shim's command line) writes the
+// module beside the object (<object>.ucc.ll), its index (<object>.ucc.share) and the dependency
+// file; the second (`--ucc-stage=llvm`) applies the share step's decisions and has LLVM make the
+// object. When the first half falls back to clang-cl, clang-cl makes the object there and the
+// second finds no module and does nothing. A compile that creates a precompiled header is not
+// split.
+enum : u32 {
+    kCcStageIr = 1,
+    kCcStageLlvm = 2,
+};
+
 // Where the route finds its tools. Zero values are not usable: the shim fills every path in.
 struct CcSettings {
     OsStr real_compiler;  // clang-cl, for the predefined macros
@@ -67,6 +79,7 @@ struct CcSettings {
     bool no_pch_image;    // our .pch files are not images of the header (pch_image = 0 in
                           //   ucc.cfg, or UCC_NO_PCH_IMAGE)
     bool verbose;         // a line of timings on stderr
+    u32 stage;            // 0: the whole compile; kCcStageIr or kCcStageLlvm: one half of it
 };
 UC_ASSERT_PLAIN_DATA(CcSettings);
 

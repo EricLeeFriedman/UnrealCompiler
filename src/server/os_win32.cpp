@@ -467,6 +467,18 @@ Bytes os_args_prepend(Arena* arena, Bytes args, const char* first) {
     return {reinterpret_cast<const u8*>(out), n * sizeof(wchar_t)};
 }
 
+Bytes os_args_drop_first(Arena* arena, Bytes args) {
+    const wchar_t* text = reinterpret_cast<const wchar_t*>(args.data);
+    u64 chars = args.size ? args.size / sizeof(wchar_t) - 1 : 0;  // less the terminator
+    u64 at = 0;
+    while (at < chars && (text[at] == L' ' || text[at] == L'\t')) ++at;
+    while (at < chars && text[at] != L' ' && text[at] != L'\t') ++at;
+    wchar_t* out = push_array<wchar_t>(arena, chars - at + 1);
+    if (chars > at) memcpy(out, text + at, (chars - at) * sizeof(wchar_t));
+    out[chars - at] = 0;
+    return {reinterpret_cast<const u8*>(out), (chars - at + 1) * sizeof(wchar_t)};
+}
+
 Bytes os_args_from_list(Arena* arena, Slice<Str> args) {
     Str line = cc_join(arena, args);
     OsStr wide = os_from_utf8(arena, {reinterpret_cast<const u8*>(line.data), line.len});

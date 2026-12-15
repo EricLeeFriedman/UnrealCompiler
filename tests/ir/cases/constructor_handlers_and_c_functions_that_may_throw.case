@@ -48,6 +48,32 @@ int c_function_that_may_throw() {
     return count == 1 && ended[0] == 4;
 }
 
+// longjmp unwinds through the functions it leaves, destroying their objects, and leaves alone
+// those still alive where setjmp returns. (As <setjmp.h> declares them on x64.)
+struct alignas(16) JumpSlot {
+    unsigned long long part[2];
+};
+typedef JumpSlot jmp_buf[16];
+extern "C" int _setjmp(jmp_buf);
+extern "C" __declspec(noreturn) void longjmp(jmp_buf, int) noexcept(false);
+static jmp_buf jump;
+
+void jumps_back() {
+    D a(5);
+    longjmp(jump, 1);
+}
+
+int longjmp_through_objects() {
+    count = 0;
+    int alive = 0;
+    {
+        D b(6);
+        if (_setjmp(jump) == 0) jumps_back();
+        alive = count;
+    }
+    return alive == 1 && ended[0] == 5 && count == 2 && ended[1] == 6;
+}
+
 int run(void) {
-    return constructor_handler() + c_function_that_may_throw() * 2;
+    return constructor_handler() + c_function_that_may_throw() * 2 + longjmp_through_objects() * 4;
 }

@@ -1,0 +1,333 @@
+#!/usr/bin/env python3
+r"""Runs public compiler test suites against our frontend (docs/conformance.md).
+
+    python3 tests/conformance/conformance.py fetch --cache <dir>
+    python3 tests/conformance/conformance.py run <suite> --cache <dir> --ucc-frontend <exe> --out <results.json>
+    python3 tests/conformance/conformance.py check <results.json> [--update]
+
+Suites:
+  torture        GCC's C torture tests (gcc.c-torture/execute, as llvm-test-suite carries them).
+                 Each program is compiled by `ucc-frontend --ir`, linked and run; exit status 0
+                 passes. clang compiles the same program the same way as the reference: a test
+                 whose reference fails (a GCC extension clang rejects, say) is not counted.
+  clang-verify   clang's -verify tests (clang/test: Lexer, Preprocessor, Parser, Sema, SemaCXX,
+                 SemaTemplate, CXX, C, AST, Misc, FixIt, Layout), in C and C++. Each
+                 `%clang_cc1 ... -verify` RUN line is one ucc job. Today's check: every line that
+                 expects an error or a warning gets one of that kind from us, and no other line
+                 does; a test that says expected-no-diagnostics gets none. Notes and wording are
+                 not compared yet.
+
+The suites are not copied into this repository: `fetch` clones them at the commits pinned below.
+The programs are compiled for x86_64-pc-windows-msvc, as everything we compile is, with the small
+C library headers in sysroot/include, and off Windows the module is retargeted to the host to run
+(as tools/ir/gen_ir_cases.py does).
+
+`check` compares a run with baseline/<suite>.txt, the tests that passed when it was last updated:
+it fails if any of those no longer passes, and lists the ones that pass now and did not. With
+--update it rewrites the baseline (do that in the change that makes them pass).
+"""
+import argparse
+import collections
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+from concurrent.futures import ThreadPoolExecutor
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+REPO = os.path.dirname(os.path.dirname(HERE))
+SYSROOT = os.path.join(HERE, "sysroot")
+sys.path.insert(0, os.path.join(REPO, "tools", "ir"))
+import gen_ir_cases  # noqa: E402  (retargeting and the host runtime)
+
+PINS = {
+    "llvm-project": ("https://github.com/llvm/llvm-project.git", "llvmorg-20.1.8", ["clang/test"]),
+    "llvm-test-suite": ("https://github.com/llvm/llvm-test-suite.git", "60bd4450dcab9491c2ba2c36e69e66c992e16a33", ["SingleSource/Regression/C/gcc-c-torture"]),
+}
+TORTURE = "llvm-test-suite/SingleSource/Regression/C/gcc-c-torture/execute"
+CLANG_TEST = "llvm-project/clang/test"
+VERIFY_DIRS = ("Lexer", "Preprocessor", "Parser", "Sema", "SemaCXX", "SemaTemplate", "CXX", "C", "AST", "Misc", "FixIt", "Layout")
+# Flags llvm-test-suite compiles the torture tests with: they are old C.
+TORTURE_FLAGS = ["-w", "-Wno-implicit-int", "-Wno-int-conversion", "-Wno-implicit-function-declaration",
+                 "-Wno-error=incompatible-pointer-types", "-Wno-return-type"]
+
+
+def sh(command, cwd, timeout=60):
+    try:
+        r = subprocess.run(command, cwd=cwd, capture_output=True, encoding="utf-8", errors="replace", timeout=timeout)
+        return r.returncode, r.stdout + r.stderr
+    except subprocess.TimeoutExpired:
+        return None, "timed out"
+
+
+def fetch(args):
+    os.makedirs(args.cache, exist_ok=True)
+    for name, (url, ref, paths) in PINS.items():
+        folder = os.path.join(args.cache, name)
+        if not os.path.isdir(os.path.join(folder, ".git")):
+            subprocess.check_call(["git", "init", "-q", folder])
+            subprocess.check_call(["git", "-C", folder, "remote", "add", "origin", url])
+        subprocess.check_call(["git", "-C", folder, "sparse-checkout", "set", *paths])
+        subprocess.check_call(["git", "-C", folder, "fetch", "-q", "--depth", "1", "--filter=blob:none", "origin", ref])
+        subprocess.check_call(["git", "-C", folder, "checkout", "-q", "FETCH_HEAD"])
+        print(f"{name} at {ref}")
+
+
+def write_job(folder, main, language, predefines_extra="", includes=()):
+    predefines = open(os.path.join(SYSROOT, "predefines_cxx.h" if language == "c++" else "predefines_c.h")).read()
+    with open(os.path.join(folder, "predefines.h"), "w") as f:
+        f.write(predefines + predefines_extra)
+    lines = [f"cwd {os.path.dirname(main)}", f"main {main}"] + [f"I {i}" for i in includes]
+    lines += [f"S {os.path.join(SYSROOT, 'include')}", f"predefines {os.path.join(folder, 'predefines.h')}", f"lang {language}"]
+    with open(os.path.join(folder, "t.job"), "w") as f:
+        f.write("\n".join(lines) + "\n")
+    with open(os.path.join(folder, "t.list"), "w") as f:
+        f.write(f"{os.path.join(folder, 't.job')}\t{os.path.join(folder, 'ucc')}\n")
+
+
+def run_frontend(exe, folder, ir):
+    """(status, stdout): status None when the frontend crashed or timed out."""
+    rc, out = sh([exe, "--jobs", "t.list"] + (["--ir", "--no-debug-info"] if ir else []), folder)
+    if rc not in (0, 1) or not re.search(r" errors \d+", out):
+        return None, out
+    return rc, out
+
+
+def retarget(source, target):
+    text = open(source, encoding="utf-8", errors="replace").read()
+    text = re.sub(r'^target datalayout = ".*"$', "", text, flags=re.M)
+    text = re.sub(r'^target triple = ".*"$', f'target triple = "{gen_ir_cases.HOST_TRIPLE}"', text, flags=re.M)
+    text = text.replace("ptrtoint (ptr @__ImageBase to i64)", "0")
+    text = re.sub(r"= comdat (largest|exactmatch|samesize)$", "= comdat any", text, flags=re.M)
+    text = re.sub(r'%"[^"]*"|(?<![\w.$])c"[^"]*"|([@$])"([^"]*)"',
+                  lambda m: m.group(0) if m.group(1) is None else m.group(1) + '"' + gen_ir_cases.host_name(m.group(2)) + '"', text)
+    with open(target, "w", encoding="utf-8") as f:
+        f.write(text)
+
+
+def link_and_run(clang, folder, module, exe):
+    if os.name == "nt":
+        rc, out = sh([clang, "-w", "-O0", module, "-o", exe + ".exe"], folder)
+    else:
+        retarget(os.path.join(folder, module), os.path.join(folder, exe + ".host.ll"))
+        rc, out = sh([clang, "-w", "-no-pie", "-O0", exe + ".host.ll", "-o", exe, "-lm"], folder)
+    if rc != 0:
+        return "link", out[-1500:]
+    rc, out = sh([os.path.join(folder, exe)], folder, 30)
+    if rc != 0:
+        return "run", f"exit {rc}\n{out[-800:]}"
+    return "pass", ""
+
+
+def not_generated_reasons(folder):
+    text = open(os.path.join(folder, "ucc.ll"), encoding="utf-8", errors="replace").read()
+    return "\n".join(re.findall(r"^; not generated: [^:]*: (.*)$", text, re.M))
+
+
+def run_torture_test(args, path):
+    folder = tempfile.mkdtemp(prefix="uc-conf-")
+    try:
+        command = [args.clang, "--target=x86_64-pc-windows-msvc", "-nostdinc", "-isystem", os.path.join(SYSROOT, "include"),
+                   *TORTURE_FLAGS, "-O0", "-S", "-emit-llvm", "-fno-builtin", "-o", "ref.ll", "-x", "c", "-std=gnu17", path]
+        rc, out = sh(command, folder)
+        if rc != 0:
+            return "not-counted", "clang: " + out[-800:]
+        status, detail = link_and_run(args.clang, folder, "ref.ll", "ref")
+        if status != "pass":
+            return "not-counted", f"clang's program: {status} {detail}"
+        write_job(folder, path, "c")
+        rc, out = run_frontend(args.ucc_frontend, folder, ir=True)
+        if rc is None:
+            return "crash", out[-800:]
+        errors = [line.strip() for line in out.splitlines() if line.strip().startswith("error ")]
+        if errors:
+            return "error", "\n".join(errors)[:800]
+        counts = re.search(r"functions (\d+) generated (\d+)", out)
+        if counts and counts.group(1) != counts.group(2):
+            return "not-generated", not_generated_reasons(folder)
+        status, detail = link_and_run(args.clang, folder, "ucc.ll", "ucc")
+        return ("pass", "") if status == "pass" else (status, detail)
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+
+
+def run_lines(text):
+    lines, current = [], ""
+    for line in text.splitlines():
+        m = re.search(r"RUN:(.*)$", line)
+        if not m:
+            continue
+        part = m.group(1).rstrip()
+        if part.endswith("\\"):
+            current += part[:-1] + " "
+            continue
+        lines.append(current + part)
+        current = ""
+    return lines
+
+
+DIRECTIVE = re.compile(r"\b([\w-]+?)-(error|warning|note|remark)(-re)?(?:@([+-]?\d+|\*|[\w./-]+:\d+|[\w./-]+:\*))?\s*(\d+\+?|\+)?\s*\{\{")
+
+
+CHECKED = ("error", "warning")  # notes and wording are not compared yet
+
+
+def expected_diagnostics(text, prefixes):
+    """({(severity, line of the main file): count}, whether some are expected in another file or anywhere)."""
+    found, elsewhere = collections.Counter(), False
+    for number, line in enumerate(text.splitlines(), 1):
+        for m in DIRECTIVE.finditer(line):
+            if m.group(1) not in prefixes or m.group(2) not in CHECKED:
+                continue
+            at, target = m.group(4), number
+            if at and at.startswith(("+", "-")):
+                target = number + int(at)
+            elif at and at.isdigit():
+                target = int(at)
+            elif at:
+                elsewhere = True
+                continue
+            found[(m.group(2), target)] += 1
+    return found, elsewhere
+
+
+UNSUPPORTED_MODE = re.compile(r"-x\s*(objective|cl|cuda|hip|hlsl)|-fobjc|-cl-std|-fopenmp|-fsycl|-fcuda|-emit-|-ast-|-fmodules|-triple\s+(?!x86_64|i[3-6]86)")
+
+
+def run_verify_test(args, relative):
+    path = os.path.join(args.cache, CLANG_TEST, relative)
+    text = open(path, encoding="utf-8", errors="replace").read()
+    runs = [r for r in run_lines(text) if "%clang_cc1" in r and "-verify" in r and "|" not in r and not r.strip().startswith("not ")]
+    if not runs:
+        return "not-counted", "no %clang_cc1 -verify RUN line"
+    if any(UNSUPPORTED_MODE.search(r) for r in runs):
+        return "not-counted", "a language, target or mode we do not compile"
+    no_diagnostics = "expected-no-diagnostics" in text
+    folder = tempfile.mkdtemp(prefix="uc-conf-")
+    try:
+        for run in runs:
+            cxx = bool(re.search(r"-x\s*c\+\+|-std=(c|gnu)\+\+", run)) or not path.endswith(".c")
+            prefixes = set()
+            for value in re.findall(r"-verify(?:=(\S+))?", run):
+                prefixes |= set(value.split(",")) if value else {"expected"}
+            expected, elsewhere = expected_diagnostics(text, prefixes)
+            extra = "".join(f"#define {m.group(1)} {m.group(2) if m.group(2) is not None else 1}\n"
+                            for m in re.finditer(r"\s-D\s*([^\s=]+)(?:=(\S*))?", run))
+            extra += "".join(f"#undef {m.group(1)}\n" for m in re.finditer(r"\s-U\s*(\S+)", run))
+            includes = [os.path.normpath(os.path.join(os.path.dirname(path), i.replace("%S", ".").replace("%p", ".")))
+                        for i in re.findall(r"\s-I\s*(\S+)", run)] + [os.path.dirname(path)]
+            write_job(folder, path, "c++" if cxx else "c", extra, includes)
+            rc, out = run_frontend(args.ucc_frontend, folder, ir=False)
+            if rc is None:
+                return "crash", out[-800:]
+            got, other_files = collections.Counter(), 0
+            for m in re.finditer(r"^\s*(error|warning) (.*?)\((\d+)\): (.*)$", out, re.M):
+                if os.path.realpath(m.group(2)) == os.path.realpath(path):
+                    got[(m.group(1), int(m.group(3)))] += 1
+                else:
+                    other_files += 1
+            for severity in CHECKED:
+                missing = sorted(line for s, line in set(expected) - set(got) if s == severity)
+                if missing:
+                    return "missing-" + severity, f"no {severity} on lines {missing[:12]}; we gave {sorted(got)[:12]}"
+            if (set(got) - set(expected) or other_files) and not elsewhere:
+                return "unexpected-diagnostic", "\n".join(l.strip() for l in out.splitlines() if l.strip().startswith(("error ", "warning ")))[:800]
+        return "pass", ""
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+
+
+def verify_tests(cache):
+    root = os.path.join(cache, CLANG_TEST)
+    found = []
+    for top in VERIFY_DIRS:
+        for folder, dirs, files in os.walk(os.path.join(root, top)):
+            dirs[:] = [d for d in dirs if d != "Inputs"]
+            for name in files:
+                if os.path.splitext(name)[1] in (".c", ".cpp", ".cc", ".cxx"):
+                    found.append(os.path.relpath(os.path.join(folder, name), root).replace(os.sep, "/"))
+    return sorted(found)
+
+
+def run(args):
+    args.ucc_frontend = os.path.abspath(args.ucc_frontend)
+    args.cache = os.path.abspath(args.cache)
+    if args.suite == "torture":
+        root = os.path.join(args.cache, TORTURE)
+        tests = sorted(os.path.relpath(os.path.join(f, n), root).replace(os.sep, "/")
+                       for f, _, names in os.walk(root) for n in names if n.endswith(".c"))
+        one = lambda t: run_torture_test(args, os.path.join(root, t))
+    else:
+        tests = verify_tests(args.cache)
+        one = lambda t: run_verify_test(args, t)
+    if args.only:
+        tests = [t for t in tests if args.only in t]
+    with ThreadPoolExecutor(args.jobs) as pool:
+        results = list(pool.map(one, tests))
+    out = {"suite": args.suite, "tests": {t: {"status": s, "detail": d} for t, (s, d) in zip(tests, results)}}
+    with open(args.out, "w", encoding="utf-8") as f:
+        json.dump(out, f, indent=1, sort_keys=True)
+    summarize(out)
+
+
+def summarize(results):
+    counts = collections.Counter(r["status"] for r in results["tests"].values())
+    counted = sum(n for s, n in counts.items() if s != "not-counted")
+    print(f"{results['suite']}: {counts['pass']} of {counted} pass ({100 * counts['pass'] / max(counted, 1):.1f}%), "
+          f"{counts['not-counted']} not counted; " + ", ".join(f"{s} {n}" for s, n in counts.most_common() if s not in ("pass", "not-counted")))
+
+
+def check(args):
+    results = json.load(open(args.results, encoding="utf-8"))
+    baseline_path = os.path.join(HERE, "baseline", results["suite"] + ".txt")
+    passing = sorted(t for t, r in results["tests"].items() if r["status"] == "pass")
+    if args.update:
+        with open(baseline_path, "w", encoding="utf-8", newline="\n") as f:
+            f.write("".join(t + "\n" for t in passing))
+        summarize(results)
+        print(f"wrote {baseline_path}")
+        return 0
+    before = set(open(baseline_path, encoding="utf-8").read().split()) if os.path.exists(baseline_path) else set()
+    now = set(passing)
+    lost = sorted(t for t in before - now if args.only is None or args.only in t)
+    summarize(results)
+    for t in sorted(now - before):
+        print(f"now passes: {t}")
+    for t in lost:
+        r = results["tests"].get(t, {"status": "missing", "detail": ""})
+        print(f"REGRESSED: {t}: {r['status']}\n    " + r["detail"].replace("\n", "\n    "))
+    if now - before:
+        print(f"{len(now - before)} more pass: run with --update to record them")
+    return 1 if lost else 0
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = parser.add_subparsers(dest="command", required=True)
+    p = sub.add_parser("fetch")
+    p.add_argument("--cache", required=True)
+    p = sub.add_parser("run")
+    p.add_argument("suite", choices=["torture", "clang-verify"])
+    p.add_argument("--cache", required=True)
+    p.add_argument("--ucc-frontend", required=True)
+    p.add_argument("--clang", default="clang")
+    p.add_argument("--out", required=True)
+    p.add_argument("--only")
+    p.add_argument("--jobs", type=int, default=os.cpu_count())
+    p = sub.add_parser("check")
+    p.add_argument("results")
+    p.add_argument("--update", action="store_true")
+    p.add_argument("--only", help=argparse.SUPPRESS)
+    args = parser.parse_args()
+    if args.command == "fetch":
+        return fetch(args)
+    if args.command == "run":
+        return run(args)
+    return check(args)
+
+
+if __name__ == "__main__":
+    sys.exit(main() or 0)

@@ -26,7 +26,12 @@ it as `Compiler=Ucc`. Built for Unreal Engine 5.8 on Windows x64. Full documenta
    are in. After an engine upgrade, run it again; if an edit no longer fits, the steps are in
    `docs/ubt-compiler-ucc.md`.
 
-3. Choose the compiler, in the project's `Config\DefaultEngine.ini`:
+   It also makes Ucc the compiler for every build of the engine on this machine (in
+   `Engine\Saved\UnrealBuildTool\BuildConfiguration.xml`), so UGS, the IDE and Build.bat use it with
+   nothing else to set. `-NoCompilerSetting` leaves the compiler alone.
+
+3. Optional: to share the choice with the whole team, set it in the project's
+   `Config\DefaultEngine.ini`:
 
    ```
    [/Script/WindowsTargetPlatform.WindowsTargetSettings]

@@ -33,7 +33,10 @@ new engine version.
 1. Put the `UnrealCompiler` folder in a ThirdParty folder (below).
 2. Once per engine: `UnrealCompiler\Engine\install-ucc.ps1`. It finds the engine above the
    package, applies the UBT change and rebuilds UBT.
-3. Choose the compiler, in the project's `Config\DefaultEngine.ini`:
+   It also sets `<WindowsPlatform><Compiler>Ucc</Compiler></WindowsPlatform>` in
+   `Engine\Saved\UnrealBuildTool\BuildConfiguration.xml` (merged; `-NoCompilerSetting` skips it), so
+   every build of the engine on that machine uses Ucc with no argument.
+3. Optional, to share the choice through source control: the project's `Config\DefaultEngine.ini`:
 
    ```ini
    [/Script/WindowsTargetPlatform.WindowsTargetSettings]

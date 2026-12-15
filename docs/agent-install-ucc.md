@@ -71,7 +71,19 @@ Check that:
 - The first command prints `install_ucc: installed into <ROOT>`, then "Rebuilding UnrealBuildTool"
   with no error after it. Nothing else is needed for distributed builds through Horde: the
   executor signs in to Horde the way UBT does ([distributed-builds.md](distributed-builds.md)).
-- The second ends with `install_ucc: <ROOT>: applied` and exits with 0.
+- The second ends with `install_ucc: <ROOT>: applied` and exits with 0, followed by
+  `install_ucc: compiler: Ucc, set in <ROOT>\Engine\Saved\UnrealBuildTool\BuildConfiguration.xml`.
+
+The installer makes Ucc the compiler for every build of this engine, so UGS, the IDE and
+`Build.bat` use it with no `-Compiler=` argument. It does this in
+`ROOT\Engine\Saved\UnrealBuildTool\BuildConfiguration.xml`, merged into whatever that file already
+holds; the value it replaced is kept in a comment for uninstalling. Pass `-NoCompilerSetting` to
+leave that file alone, only if the person asked for Ucc to be opt-in.
+
+If `-Check` instead reports another compiler `set in` some other file (a per-user
+`BuildConfiguration.xml` under AppData or Documents, which UBT ranks above the engine's), builds
+will not use Ucc. Report the file and its setting and ask the person before changing it. Pass
+`-Project $PROJECT` to `-Check` to include the project's own `Saved\UnrealBuildTool\BuildConfiguration.xml`.
 
 If the installer says an edit's anchor was not found, the engine's UBT differs from the one it
 knows. The installer has changed nothing, so stop and report its message. The fix is in
@@ -81,8 +93,10 @@ If UBT fails to compile, report the C# errors as they are. Then roll back (below
 
 ## 4. Plan a build with Compiler=Ucc
 
+The same command as step 1, with no `-Compiler=` argument: the build must pick Ucc by itself.
+
 ```powershell
-Engine\Build\BatchFiles\Build.bat $TARGET Win64 Development -Project="$PROJECT" -Compiler=Ucc -WriteOutdatedActions="$env:TEMP\ucc-check.json"
+Engine\Build\BatchFiles\Build.bat $TARGET Win64 Development -Project="$PROJECT" -WriteOutdatedActions="$env:TEMP\ucc-check.json"
 ```
 
 Check that:
@@ -101,7 +115,7 @@ longer than what the build then runs.
 ## 5. Build once with Compiler=Ucc
 
 ```powershell
-Engine\Build\BatchFiles\Build.bat $TARGET Win64 Development -Project="$PROJECT" -Compiler=Ucc
+Engine\Build\BatchFiles\Build.bat $TARGET Win64 Development -Project="$PROJECT"
 ```
 
 This is a full build: plan for roughly a clean build's time (a real-world UE editor, 1,848 compiles
@@ -125,14 +139,13 @@ Engine\Binaries\Win64\UnrealEditor-Cmd.exe "$PROJECT" -nullrhi -unattended -nosp
 It must exit with 0, and `ucc-editor.log` must have `Engine is initialized` and no `Error:` lines.
 A crash or an error here that a build with the normal compiler does not have is a finding.
 
-## 6. Make it the project's compiler
+## 6. Sharing it with the team (only if asked)
 
-Do this only if the person asked for it, and only after step 5 succeeded. In
-`<folder of PROJECT>\Config\DefaultEngine.ini`, under
-`[/Script/WindowsTargetPlatform.WindowsTargetSettings]`, set `Compiler=Ucc`. Create the section if
-it is missing, and replace any `Compiler=` line already in that section.
-
-Check: step 4 without `-Compiler=Ucc` still logs `Compiler=Ucc: using ...`.
+`Engine\Saved` is per machine and not under source control, so step 3's setting covers this
+machine only. To make Ucc the project's compiler for everyone, and only after step 5 succeeded,
+set `Compiler=Ucc` under `[/Script/WindowsTargetPlatform.WindowsTargetSettings]` in
+`<folder of PROJECT>\Config\DefaultEngine.ini` (create the section if it is missing, and replace any
+`Compiler=` line in it). Every machine still needs step 3 for the engine change.
 
 Don't submit or commit anything unless the person asks you to.
 
@@ -140,9 +153,12 @@ Don't submit or commit anything unless the person asks you to.
 
 Undo only the steps that you did, in reverse order:
 
-1. Take the `Compiler=Ucc` line out of `DefaultEngine.ini`, or restore the line it replaced.
+1. If you did step 6, take the `Compiler=Ucc` line out of `DefaultEngine.ini`, or restore the line
+   it replaced.
 2. Run `powershell -ExecutionPolicy Bypass -File $PKGDIR\Engine\install-ucc.ps1 -Engine $ROOT -Uninstall`.
-   It prints `install_ucc: removed from <ROOT>` and rebuilds UBT. Then the same command with
+   It prints `install_ucc: removed from <ROOT>`, puts back the compiler setting that
+   `Engine\Saved\UnrealBuildTool\BuildConfiguration.xml` had before (or deletes the file if the
+   installer made it), and rebuilds UBT. Then the same command with
    `-Check` must list every edit as `not applied`. Under Perforce, also `p4 revert` the eight
    files you opened in step 3.
 3. Delete `PKGDIR`, and put `PKGDIR.old` back if you moved one aside.

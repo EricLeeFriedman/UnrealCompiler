@@ -304,6 +304,9 @@ int noexcept_operand(Sema* s, u32 operand, Env env);
 int declared_noexcept(Sema* s, u32 fn);
 // Whether `fn` says outright that it may throw: "noexcept(false)" or "throw(...)".
 bool declared_may_throw(Sema* s, u32 fn);
+// The concept that `decl` names: itself, or the concept a using-declaration brings in. 0 when
+// it names no concept.
+u32 named_concept(const Parser* p, u32 decl);
 // The Node of the condition of `fn`'s "noexcept(condition)", or 0.
 u32 noexcept_condition(Sema* s, u32 fn);
 int noexcept_in(Sema* s, u32 fn, u32 inst);

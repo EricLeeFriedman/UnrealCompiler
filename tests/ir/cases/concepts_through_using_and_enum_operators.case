@@ -1,0 +1,43 @@
+namespace lib {
+    template <class A, class B> concept same_as = __is_same(A, B);
+    template <class D, class B> concept derived_from = __is_base_of(B, D);
+}
+
+struct in_tag {};
+struct fwd_tag : in_tag {};
+
+// A concept brought in by a using-declaration, in a member's constraint and in "if constexpr".
+namespace test {
+    using lib::derived_from;
+
+    template <class Category>
+    struct iter {
+        int at;
+        int operator++(int) requires lib::same_as<Category, in_tag> { return at + 1; }
+        int operator++(int) requires derived_from<Category, fwd_tag> { return at + 2; }
+    };
+
+    template <class C> int depth() {
+        if constexpr (derived_from<C, fwd_tag>) return 2;
+        else return 1;
+    }
+}
+
+// An enum compared with an int: the built-in operator, which does not throw.
+enum Small : short { small_one = 1 };
+int compare_noexcept(int& a, Small& b) { return noexcept(a == b) ? 1 : 0; }
+
+// The built-in operator for two enums against a user operator for one of them: the user operator,
+// whose first parameter the promotion to the fixed underlying type matches better than int.
+enum Odd : short { odd_one = 1 };
+int operator==(short, Odd) { return 7; }
+int compare_enums(Small a, Odd b) { return a == b; }
+
+int run(void) {
+    test::iter<in_tag> a = {10};
+    test::iter<fwd_tag> b = {20};
+    Small s = small_one;
+    int i = 1;
+    int r = a++ + b++ + test::depth<in_tag>() * 100 + test::depth<fwd_tag>() * 1000;
+    return r + compare_noexcept(i, s) * 10000 + compare_enums(s, odd_one) * 100000;
+}

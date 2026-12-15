@@ -2154,7 +2154,7 @@ static bool constraint_has_own_atom(const Sema* s, u32 node, u32 depth) {
         return constraint_has_own_atom(s, n.first, depth + 1) || constraint_has_own_atom(s, n.last, depth + 1);
     }
     if (n.kind == NodeKind::Binary && static_cast<Tok>(n.op) == Tok::PipePipe) return false;
-    if (n.kind == NodeKind::Name && n.ref != 0 && p->decls.data[n.ref].kind == DeclKind::Concept) return false;
+    if (n.kind == NodeKind::Name && named_concept(p, n.ref) != 0) return false;
     return n.kind != NodeKind::Name;
 }
 

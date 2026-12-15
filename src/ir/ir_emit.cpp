@@ -21977,12 +21977,87 @@ static bool image_record_in(Emit* e, ConstImage* image, QualType type, u32 node,
     return item == 0;
 }
 
+// The elements C's flexible array member, an array of no bound last in a struct, takes from
+// `node`: "{ 2, 0, 2, 3 }" or "wx" (with its ending zero). False if `node` is no such value.
+static bool flexible_elements(Emit* e, QualType element, u32 node, u64* count) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    if (node == 0) return false;
+    u32 literal = node;
+    if (p->nodes.data[literal].kind == NodeKind::InitList && p->nodes.data[literal].first != 0 && p->nodes.data[literal].first == p->nodes.data[literal].last) {
+        literal = p->nodes.data[literal].first;
+    }
+    Scalar sc = scalar_of(s, element);
+    if (p->nodes.data[literal].kind == NodeKind::String && sc.kind == kInt) {
+        Val chars = string_literal(e, literal);
+        const u32* known = e->m->string_of_node.find(u64{literal});
+        if (e->why != nullptr || chars.text.len == 0 || known == nullptr || *known == 0) return false;
+        u32 unit = e->m->string_units.data[*known - 1];
+        if (unit == 0 || unit * 8u != sc.bits) return false;
+        *count = e->m->strings.data[*known - 1].len / unit;
+        return true;
+    }
+    if (p->nodes.data[node].kind != NodeKind::InitList) return false;
+    u64 n = 0;
+    for (u32 item = p->nodes.data[node].first; item != 0; item = p->nodes.data[item].next, ++n) {
+        NodeKind kind = p->nodes.data[item].kind;
+        if (kind == NodeKind::Designator || kind == NodeKind::Pack) return false;
+    }
+    *count = n;
+    return true;
+}
+
+// The bytes a C struct variable takes whose flexible array member its list gives elements,
+// "struct { int n; int items[]; } x = { 2, { 1, 2 } };" (GNU's extension, as clang has it): past
+// `size` where they reach further. `size` if the list gives that member none.
+static u64 size_with_flexible_member(Emit* e, QualType held, u32 init, u64 size) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    if (!p->lang_c || init == 0 || p->nodes.data[init].kind != NodeKind::InitList) return size;
+    const RecordLayout* layout = plain_layout(s, held);
+    if (layout == nullptr || layout->field_count == 0 || layout->base_count != 0 || (layout->flags & kLayoutUnion)) return size;
+    u32 last = layout->first_field + layout->field_count - 1;
+    u32 field = s->field_decls.data[last];
+    const Decl& fd = p->decls.data[field];
+    if (fd.kind != DeclKind::Field) return size;
+    QualType field_type = decl_type(s, field, layout->inst);
+    if (field_type == 0 || is_unresolved(s, field_type)) return size;
+    const Type fc = canonical_type(s, field_type);
+    if (fc.kind != TypeKind::Array || !(fc.flags & kTypeIncomplete)) return size;
+    // Its value: the one a designator names it for, else the list's member for member last.
+    u32 value = 0;
+    u32 items = 0;
+    bool designated = false;
+    for (u32 item = p->nodes.data[init].first; item != 0; item = p->nodes.data[item].next, ++items) {
+        const Node& n = p->nodes.data[item];
+        if (n.kind != NodeKind::Designator) continue;
+        designated = true;
+        if (tok_at(s, n.tok).kind == Tok::Identifier && tok_at(s, n.tok).ident == fd.name) value = n.last;
+    }
+    if (!designated && items == layout->field_count) value = p->nodes.data[init].last;
+    u64 count = 0;
+    u64 each = 0;
+    u32 align = 0;
+    Why why = Why::None;
+    if (value == 0 || !flexible_elements(e, fc.a, value, &count) || !sema_size_align(s, fc.a, &each, &align, &why)) return size;
+    u64 end = s->field_offsets.data[last] / 8 + count * each;
+    return end > size ? end : size;
+}
+
 static bool image_value(Emit* e, ConstImage* image, QualType type, u32 node, u64 offset, u32 depth) {
     Sema* s = e->s;
     const Parser* p = s->p;
     if (depth > 16 || node == 0) return false;
     const Type c = canonical_type(s, type);
     if (c.kind == TypeKind::Record) return image_record(e, image, type, node, offset, depth);
+    if (c.kind == TypeKind::Array && (c.flags & kTypeIncomplete) && p->lang_c) {
+        // (C's flexible array member given elements, size_with_flexible_member: as an array of
+        // that many.)
+        u64 count = 0;
+        if (!flexible_elements(e, c.a, node, &count)) return false;
+        if (count == 0) return true;
+        return image_value(e, image, type_array(s, c.a, count, false), node, offset, depth + 1);
+    }
     if (c.kind == TypeKind::Array) {
         if (c.flags & kTypeIncomplete) return false;
         // An array of characters from a string literal, "= TEXT("TArray<")" or "= {"abc"}": its
@@ -22278,6 +22353,7 @@ static void emit_global_made_here(Module* m, u32 var, QualType type, u32 inst, b
     pack_end(s, s->pack_subs.count);
     body_begin(s, &e->typer, var, inst);
     type_lambdas_in(e, d.init, 0);
+    if (object) size = size_with_flexible_member(e, held, d.init, size);
     // One whose initializer is all constants is those bytes, as clang has it: nothing made
     // when the program starts.
     // (So is one with a destructor, whose constructor is constexpr: its bytes, and a function

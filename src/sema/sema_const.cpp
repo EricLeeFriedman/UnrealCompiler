@@ -6574,6 +6574,38 @@ static bool field_byte_offset(Sema* s, QualType record, u32 field, u64* bytes, Q
     return false;
 }
 
+// "Items + 1" or "Items", of an array variable opaque_array_name finds: a pointer to that
+// element, in the variable's block, in *out (of a pointer to the element's type). False if
+// `node` is no such expression.
+static bool opaque_array_offset(Eval* e, u32 node, Value* out) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    while (node != 0 && p->nodes.data[node].kind == NodeKind::Paren) node = p->nodes.data[node].first;
+    if (node == 0) return false;
+    const Node& n = p->nodes.data[node];
+    QualType whole = 0;
+    if (opaque_array_name(e, node, out, &whole)) {
+        out->type = type_pointer(s, canonical_type(s, whole).a);
+        return true;
+    }
+    Tok op = static_cast<Tok>(n.op);
+    if (n.kind != NodeKind::Binary || (op != Tok::Plus && op != Tok::Minus) || n.first == 0) return false;
+    u32 right = p->nodes.data[n.first].next;
+    if (right == 0 || !opaque_array_offset(e, n.first, out)) return false;
+    Value count = {};
+    Eval probe = *e;
+    if (!eval(&probe, right, &count, 1) || count.object != 0 || count.width == 0 || count.width == kWidthUnknown) return false;
+    u64 size = 0;
+    u32 align = 0;
+    Why why = Why::None;
+    QualType element = canonical_type(s, out->type).a;
+    if (!sema_size_align(s, element, &size, &align, &why)) return false;
+    u64 steps = count.bits;
+    if (!count.is_unsigned && count.width == 32) steps = static_cast<u64>(static_cast<i64>(static_cast<i32>(steps)));
+    out->bits += (op == Tok::Plus ? steps : 0 - steps) * size;
+    return true;
+}
+
 // "&fixed_address_empty_string" (protobuf's default string), "&_Vertex_default_instance_.
 // _instance", "&_table_.header": the address of a variable of static storage (an extern one,
 // defined in another file; one made with constants that point at each other), or of a member
@@ -6586,6 +6618,7 @@ static bool variable_address(Eval* e, u32 node, Value* out) {
     u32 members[8] = {};
     u32 member_count = 0;
     u32 root = node;
+    bool through_pointer = false;  // the innermost member is named through "->"
     for (u32 steps = 0; root != 0 && steps < 16; ++steps) {
         const Node& n = p->nodes.data[root];
         if (n.kind == NodeKind::Paren) {
@@ -6593,11 +6626,49 @@ static bool variable_address(Eval* e, u32 node, Value* out) {
             continue;
         }
         if (n.kind != NodeKind::Member) break;
-        if (n.op != static_cast<u16>(Tok::Period) || n.first == 0 || member_count == 8) return false;
+        bool arrow = n.op == static_cast<u16>(Tok::Arrow);
+        if ((!arrow && n.op != static_cast<u16>(Tok::Period)) || n.first == 0 || member_count == 8) return false;
         members[member_count++] = root;
         root = n.first;
+        if (arrow) {
+            through_pointer = true;
+            break;
+        }
     }
     if (root == 0) return false;
+    if (through_pointer) {
+        // "&(Items + 1)->Id": the member of the object a constant address points to.
+        Value base = {};
+        Eval probe = *e;
+        if (!opaque_array_offset(&probe, root, &base) &&
+            (!eval(&probe, root, &base, 1) || base.object == 0 || base.type == 0 || !opaque_variable_block(s, base.object))) {
+            return false;
+        }
+        const Type pc = canonical_type(s, base.type);
+        if (pc.kind != TypeKind::Pointer) return false;
+        u64 offset = base.bits;
+        QualType at_type = pc.a;
+        for (u32 i = member_count; i-- > 0;) {
+            const PpToken& name = tok_at(s, p->nodes.data[members[i]].tok);
+            const Type c = canonical_type(s, at_type);
+            if (c.kind != TypeKind::Record || name.kind != Tok::Identifier || name.reserved != 0) return false;
+            u32 field = 0;
+            u32 member_inst = 0;
+            u64 bytes = 0;
+            QualType field_type = 0;
+            Why why = Why::None;
+            if (lookup_in_class(s, c.a, c.d, name.ident, &field, &member_inst, &why, 0) != Found::Yes || p->decls.data[field].kind != DeclKind::Field) return false;
+            if (!field_byte_offset(s, canonical(s, at_type) & ~kQualMask, field, &bytes, &field_type, 0) || is_unresolved(s, field_type)) return false;
+            const Type fc = canonical_type(s, field_type);
+            if (fc.kind == TypeKind::LValueRef || fc.kind == TypeKind::RValueRef) return false;
+            offset += bytes;
+            at_type = field_type;
+        }
+        *out = make_value(offset, 64, true);
+        out->object = base.object;
+        out->type = type_pointer(s, at_type);
+        return true;
+    }
     const Node& n = p->nodes.data[root];
     // (Or a name in a template the parser could not look up, "&T::_table_.header" of protobuf's
     // TcParser::GetTable<T>(): the one it names in this instance.)

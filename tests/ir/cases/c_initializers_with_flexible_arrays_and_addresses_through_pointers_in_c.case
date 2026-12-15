@@ -1,0 +1,20 @@
+struct Item { int id; const char *name; };
+struct Item items[] = { {1, "1"}, {2, "2"}, {0, 0} };
+int *second_id = (int *) &((items + 1)->id);
+int *first_id = &(items)->id;
+const char **last_name = &(items + 2 - 1)->name;
+struct Counts { int n; int each[]; };
+struct Counts counts = { 3, { 4, 5, 6 } };
+struct Named { char tag; char text[]; };
+struct Named named = { 'o', "wx" };
+struct Empty { int a; int b; int z[]; };
+struct Empty empty = { .b = 40, .z = {} };
+void abort(void);
+extern void abort();
+int add(int, int);
+int add();
+int run(void) {
+    if (*second_id != 2 || *first_id != 1) abort();
+    return add(counts.each[2], named.text[1]) + empty.b + (*last_name)[0];
+}
+int add(int a, int b) { return a + b; }

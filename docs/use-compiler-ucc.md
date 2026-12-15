@@ -43,7 +43,7 @@ To build the package yourself instead, see [packaging.md](packaging.md#making-a-
 ## 2. Apply the engine change, once per engine
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File <package>\Engine\install-ucc.ps1
+powershell -ExecutionPolicy Bypass -File <package>\Engine\install-ucc.ps1 -Project <path to .uproject>
 ```
 
 It finds the engine in the folders above the package. If the package is not under the engine's
@@ -64,35 +64,34 @@ edits in eight UBT files and adds two files:
 - new: `Engine\Restricted\UnrealCompiler\Source\Programs\UnrealBuildTool\UccPackage.cs` and
   `UccBuildExecutor.cs`
 
-It also makes Ucc the compiler for every build of this engine on this machine, by setting
-`<WindowsPlatform><Compiler>Ucc</Compiler></WindowsPlatform>` in
-`Engine\Saved\UnrealBuildTool\BuildConfiguration.xml`, merged into whatever that file already holds.
-That file outranks the project's ini, so UGS, the IDE and `Build.bat` all use Ucc with nothing else
-to set. Pass `-NoCompilerSetting` to leave the compiler alone and choose it yourself (step 3).
+With `-Project`, it also makes Ucc the project's compiler (step 3). Without it, it changes no
+setting, and you choose the compiler yourself.
 
 If the engine is in Perforce, check those eight files out first (`p4 edit`). The installer clears
 the read-only flag on them anyway, so that the build works before you submit. Running it again
-changes nothing. `-Check` reports whether every edit is in place, and which compiler builds will
-use and which file sets it. A per-user `BuildConfiguration.xml` (in AppData or Documents) outranks
-the engine's, so if `-Check` names one with another compiler, change or remove that setting.
+changes nothing. `-Check` reports whether every edit is in place; with `-Project`, it also says which
+compiler the project's builds will use and which file sets it.
 
 After an engine upgrade, run it again. If an edit no longer finds its place in the new UBT, the
 installer stops, changes nothing and names the edit. [ubt-compiler-ucc.md](ubt-compiler-ucc.md)
 explains how to fix it.
 
-## 3. Choose the compiler (optional)
+## 3. Choose the compiler
 
-Step 2 already did this for this machine. To share the choice with everyone who builds the project
-instead, or after `-NoCompilerSetting`, set it in the project's `Config\DefaultEngine.ini`:
+`-Project` in step 2 does this: in the project's `Config\DefaultEngine.ini` it sets (keeping the line
+it replaces, often `Compiler=Default`, as a comment):
 
 ```ini
 [/Script/WindowsTargetPlatform.WindowsTargetSettings]
 Compiler=Ucc
 ```
 
-Alternatively, set `<WindowsPlatform><Compiler>Ucc</Compiler></WindowsPlatform>` in
-`BuildConfiguration.xml`, which applies to every project on the machine, or pass `-Compiler=Ucc`
-on one build's command line.
+This is where Epic expects a project to choose its compiler. Check it in with the engine change and
+the package, and every machine, UGS and Horde build the project with Ucc, with no argument; other
+projects on the same engine keep their own setting. For one build only, pass `-Compiler=Ucc`.
+
+A `<WindowsPlatform><Compiler>` in any `BuildConfiguration.xml` (per user, or the engine's or
+project's `Saved` folder) outranks the ini; `-Check -Project` names such a file if one is in the way.
 
 ## Check that it works
 
@@ -131,10 +130,10 @@ stops because it found no Ucc toolchain.
 ## Switch back
 
 - For one build, pass `-Compiler=VisualStudio2022` (or your usual compiler).
-- For good, run `install-ucc.ps1 -Uninstall`. It takes the engine change out, puts back the
-  compiler setting `Engine\Saved\UnrealBuildTool\BuildConfiguration.xml` had before, and rebuilds
-  UBT. To keep the engine change but stop using Ucc, change `Compiler` in that file instead (and
-  take `Compiler=Ucc` out of `DefaultEngine.ini` if you set it there).
+- For good, put back the project's old `Compiler=` line (the comment above `Compiler=Ucc` has
+  it). You can leave the engine change in: builds without `Compiler=Ucc` don't use it. To take
+  everything out, run `install-ucc.ps1 -Project <path to .uproject> -Uninstall`, which restores the
+  line and rebuilds UBT.
 - Switching back compiles nothing that the other compiler built before: its objects are still in
   its own folders. Every module is relinked once.
 - The `UnrealEditorUcc` folders can be deleted to get the disk space back.

@@ -7,7 +7,6 @@ UE 5.8.4. A real engine check: python install_ucc.py --engine <engine> --check.
 
 import os
 import subprocess
-import xml.etree.ElementTree as ET
 import sys
 import tempfile
 import unittest
@@ -203,15 +202,20 @@ def run(*args, home=None):
     return subprocess.run([sys.executable, str(HERE / "install_ucc.py"), *args], capture_output=True, text=True, timeout=60, env=env)
 
 
-EXISTING_CONFIG = """<?xml version="1.0" encoding="utf-8" ?>
+EXISTING_INI = """[/Script/EngineSettings.GameMapsSettings]
+GameDefaultMap=/Game/Main
+
+[/Script/WindowsTargetPlatform.WindowsTargetSettings]
+DefaultGraphicsRHI=DefaultGraphicsRHI_DX12
+Compiler=Default
+
+[/Script/Engine.RendererSettings]
+r.Nanite=1
+"""
+USER_XML = """<?xml version="1.0" encoding="utf-8" ?>
 <Configuration xmlns="https://www.unrealengine.com/BuildConfiguration">
-  <!-- the studio's settings -->
-  <BuildConfiguration>
-    <MaxParallelActions>24</MaxParallelActions>
-  </BuildConfiguration>
   <WindowsPlatform>
     <Compiler>VisualStudio2022</Compiler>
-    <bStrictConformanceMode>true</bStrictConformanceMode>
   </WindowsPlatform>
 </Configuration>
 """
@@ -302,64 +306,66 @@ class InstallUcc(unittest.TestCase):
             self.assertEqual((self.engine / install_ucc.UBT / name).read_bytes(), expected, name)
         self.assertFalse((self.engine / "Engine/Restricted/UnrealCompiler").exists())
 
-    def config(self):
-        return self.engine / install_ucc.ENGINE_CONFIG
+    def project(self, ini=None):
+        project = self.engine / "MyGame"
+        (project / "Config").mkdir(parents=True)
+        (project / "MyGame.uproject").write_text("{}")
+        if ini is not None:
+            (project / "Config" / "DefaultEngine.ini").write_bytes(ini.replace("\n", "\r\n").encode("utf-8"))
+        return project / "MyGame.uproject"
 
-    def compiler_values(self, path):
-        root = ET.parse(path).getroot()
-        ns = "{" + install_ucc.NS + "}"
-        return [e.text for e in root.iter(ns + "Compiler")]
+    def ini(self, uproject):
+        return (uproject.parent / "Config" / "DefaultEngine.ini").read_bytes()
 
-    def test_compiler_setting_new_file(self):
-        """No BuildConfiguration.xml yet: the installer makes one that picks Ucc, -Check says so,
-        and uninstalling deletes it again."""
+    def test_project_compiler_replaces_and_restores(self):
+        """--project sets Compiler=Ucc in the project's ini, keeping every other line and the line
+        it replaced (as a comment); --uninstall --project puts the file back as it was."""
+        uproject = self.project(EXISTING_INI)
+        before = self.ini(uproject)
         home = self.engine / "home"
-        result = run("--engine", str(self.engine), home=home)
+        result = run("--engine", str(self.engine), "--project", str(uproject), home=home)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertEqual(self.compiler_values(self.config()), ["Ucc"])
-        check = run("--engine", str(self.engine), "--check", home=home)
+        text = self.ini(uproject).decode("utf-8")
+        self.assertIn("; UnrealCompiler: was Compiler=Default\r\nCompiler=Ucc\r\n", text)
+        self.assertIn("DefaultGraphicsRHI=DefaultGraphicsRHI_DX12", text)
+        self.assertIn("r.Nanite=1", text)
+        self.assertIn("compiler: Ucc, set in", result.stdout)
+        self.assertEqual(run("--engine", str(self.engine), "--project", str(uproject), home=home).returncode, 0)
+        self.assertEqual(self.ini(uproject).decode("utf-8").count("Compiler=Ucc"), 1)  # again: nothing doubles
+        check = run("--engine", str(self.engine), "--check", "--project", str(uproject), home=home)
         self.assertEqual(check.returncode, 0, check.stdout)
         self.assertIn("compiler: Ucc, set in", check.stdout)
-        self.assertEqual(run("--engine", str(self.engine), "--uninstall", home=home).returncode, 0)
-        self.assertFalse(self.config().exists())
+        self.assertIn("DefaultEngine.ini", check.stdout)
+        self.assertEqual(run("--engine", str(self.engine), "--uninstall", "--project", str(uproject), home=home).returncode, 0)
+        self.assertEqual(self.ini(uproject), before)
 
-    def test_compiler_setting_merges(self):
-        """An existing file keeps every other setting and its comments; uninstalling puts back the
-        compiler it had."""
-        self.config().parent.mkdir(parents=True)
-        self.config().write_text(EXISTING_CONFIG, encoding="utf-8")
+    def test_project_compiler_new_section(self):
+        uproject = self.project()
+        self.assertEqual(run("--engine", str(self.engine), "--project", str(uproject.parent), home=self.engine / "home").returncode, 0)
+        self.assertEqual(self.ini(uproject).decode("utf-8").split("\r\n")[:2],
+                         ["[/Script/WindowsTargetPlatform.WindowsTargetSettings]", "Compiler=Ucc"])
+        self.assertEqual(run("--engine", str(self.engine), "--uninstall", "--project", str(uproject), home=self.engine / "home").returncode, 0)
+        self.assertNotIn("Compiler", self.ini(uproject).decode("utf-8"))
+
+    def test_without_project_no_config_changes(self):
+        uproject = self.project(EXISTING_INI)
+        before = self.ini(uproject)
         home = self.engine / "home"
         self.assertEqual(run("--engine", str(self.engine), home=home).returncode, 0)
-        text = self.config().read_text(encoding="utf-8")
-        self.assertEqual(self.compiler_values(self.config()), ["Ucc"])
-        for kept in ("<MaxParallelActions>24</MaxParallelActions>", "<bStrictConformanceMode>true</bStrictConformanceMode>",
-                     "the studio's settings", "UnrealCompiler: was VisualStudio2022"):
-            self.assertIn(kept, text)
-        self.assertNotIn("ns0:", text)  # the default namespace stays the default
-        self.assertEqual(run("--engine", str(self.engine), home=home).returncode, 0)  # again: no second comment
-        self.assertEqual(self.config().read_text(encoding="utf-8").count("UnrealCompiler: was"), 1)
-        self.assertEqual(run("--engine", str(self.engine), "--uninstall", home=home).returncode, 0)
-        text = self.config().read_text(encoding="utf-8")
-        self.assertEqual(self.compiler_values(self.config()), ["VisualStudio2022"])
-        self.assertNotIn("UnrealCompiler", text)
-        self.assertIn("<MaxParallelActions>24</MaxParallelActions>", text)
-
-    def test_no_compiler_setting(self):
-        home = self.engine / "home"
-        self.assertEqual(run("--engine", str(self.engine), "--no-compiler-setting", home=home).returncode, 0)
-        self.assertFalse(self.config().exists())
-        check = run("--engine", str(self.engine), "--check", home=home)
-        self.assertEqual(check.returncode, 0)  # the edits are in; the compiler is reported, not required
-        self.assertIn("compiler: not set in any BuildConfiguration.xml", check.stdout)
+        self.assertEqual(self.ini(uproject), before)
+        self.assertFalse((self.engine / "Engine" / "Saved").exists())
+        check = run("--engine", str(self.engine), "--check", "--project", str(uproject), home=home)
+        self.assertIn("compiler: Default, set in", check.stdout)
 
     def test_check_names_an_overriding_file(self):
-        """A per-user BuildConfiguration.xml outranks the engine's: -Check names it."""
+        """A BuildConfiguration.xml outranks the project's ini: -Check names it."""
+        uproject = self.project(EXISTING_INI)
         home = self.engine / "home"
-        self.assertEqual(run("--engine", str(self.engine), home=home).returncode, 0)
+        self.assertEqual(run("--engine", str(self.engine), "--project", str(uproject), home=home).returncode, 0)
         user = home / "APPDATA" / "Unreal Engine" / "UnrealBuildTool" / "BuildConfiguration.xml"
         user.parent.mkdir(parents=True)
-        user.write_text(EXISTING_CONFIG, encoding="utf-8")
-        check = run("--engine", str(self.engine), "--check", home=home)
+        user.write_text(USER_XML, encoding="utf-8")
+        check = run("--engine", str(self.engine), "--check", "--project", str(uproject), home=home)
         self.assertIn("compiler: VisualStudio2022, set in", check.stdout)
         self.assertIn("APPDATA", check.stdout)
 

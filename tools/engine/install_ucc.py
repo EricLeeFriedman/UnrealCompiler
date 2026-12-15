@@ -5,7 +5,7 @@
     python install_ucc.py --engine D:/Dev/MyGame             apply (idempotent)
     python install_ucc.py --engine D:/Dev/MyGame --check     report, change nothing; exit 1 if not applied
     python install_ucc.py --engine D:/Dev/MyGame --uninstall take every change out
-    python install_ucc.py --engine D:/Dev/MyGame --no-compiler-setting   apply, but leave the compiler as it is
+    python install_ucc.py --engine D:/Dev/MyGame --project D:/Dev/MyGame/MyGame/MyGame.uproject   apply, and make Ucc the project's compiler
 
 install-ucc.ps1 runs this with the engine's own Python and then rebuilds UBT. The edits are
 listed below (EDITS) and in docs/ubt-compiler-ucc.md, which says how to carry them to a new engine
@@ -15,10 +15,10 @@ those lines and nothing else.
 Files:
   Engine/Restricted/UnrealCompiler/Source/Programs/UnrealBuildTool/  UccPackage.cs, UccBuildExecutor.cs
   (UBT's project compiles Restricted/*/Source/Programs/UnrealBuildTool/**.cs as its own.)
-  Engine/Saved/UnrealBuildTool/BuildConfiguration.xml  <WindowsPlatform><Compiler>Ucc</Compiler>, merged
-  into what is there, so every build of the engine (UGS, the IDE, Build.bat) uses Ucc with no
-  -Compiler= argument. BuildConfiguration.xml outranks the ini's Compiler setting. Uninstalling puts
-  back the value it replaced. --no-compiler-setting leaves it alone.
+  With --project <.uproject>: Compiler=Ucc in the project's Config/DefaultEngine.ini, under
+  [/Script/WindowsTargetPlatform.WindowsTargetSettings], where Epic expects a project to choose its
+  compiler. Check it in, and every machine, UGS and Horde builds with Ucc. --uninstall --project puts
+  back the line it replaced.
 """
 
 import argparse
@@ -221,145 +221,159 @@ def check(engine: Path) -> list:
 
 
 # ---------------------------------------------------------------- the compiler setting
+#
+# Which compiler a build uses is the project's choice, made where Epic expects it: Compiler= under
+# [/Script/WindowsTargetPlatform.WindowsTargetSettings] in the project's Config/DefaultEngine.ini,
+# checked in, so every machine, UGS and Horde build the same way. --project sets it there; the line
+# it replaced is kept as a comment, and --uninstall --project puts it back.
 
-ENGINE_CONFIG = Path("Engine/Saved/UnrealBuildTool/BuildConfiguration.xml")
+SECTION = "[/Script/WindowsTargetPlatform.WindowsTargetSettings]"
+WAS = "; UnrealCompiler: was "  # the line before ours: the Compiler= line it replaced
 NS = "https://www.unrealengine.com/BuildConfiguration"
-WAS = "UnrealCompiler: was "        # comment before our Compiler element: the value it replaced
-CREATED = "UnrealCompiler: created"  # comment in a file this script made
-NEW_CONFIG = f"""<?xml version="1.0" encoding="utf-8"?>
-<Configuration xmlns="{NS}">
-	<!--{CREATED}-->
-	<WindowsPlatform>
-		<Compiler>Ucc</Compiler>
-	</WindowsPlatform>
-</Configuration>
-"""
 
 
-def tag(name: str) -> str:
-    return f"{{{NS}}}{name}"
+def project_dir(project: Path) -> Path:
+    return project.parent if project.suffix.lower() == ".uproject" else project
 
 
-def read_config(path: Path):
-    """The parsed file (comments kept), or an error message."""
-    try:
-        parser = ET.XMLParser(target=ET.TreeBuilder(insert_comments=True))
-        root = ET.fromstring(path.read_bytes(), parser=parser)
-    except (OSError, ET.ParseError) as e:
-        return f"{path} could not be read: {e}"
-    if root.tag != tag("Configuration"):
-        return f"{path} is not a BuildConfiguration.xml (its root is {root.tag})"
-    return root
+def read_ini(path: Path):
+    data = path.read_bytes() if path.is_file() else b""
+    bom = data.startswith(b"\xef\xbb\xbf")
+    text = data[3 if bom else 0:].decode("utf-8", errors="replace")
+    newline = "\r\n" if "\r\n" in text or not text else "\n"
+    lines = text.split(newline) if text else []
+    if lines and lines[-1] == "":
+        lines.pop()
+    return lines, newline, bom
 
 
-def write_config(path: Path, root) -> None:
-    ET.register_namespace("", NS)
-    ET.indent(root, space="\t")
+def write_ini(path: Path, lines, newline, bom) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
     if path.exists():
-        path.chmod(path.stat().st_mode | stat.S_IWRITE)
-    path.write_bytes(ET.tostring(root, encoding="utf-8", xml_declaration=True) + b"\n")
+        path.chmod(path.stat().st_mode | stat.S_IWRITE)  # Perforce leaves files read-only
+    path.write_bytes((b"\xef\xbb\xbf" if bom else b"") + (newline.join(lines) + newline).encode("utf-8"))
 
 
-def is_comment(e) -> bool:
-    return e.tag is ET.Comment
-
-
-def set_compiler(engine: Path):
-    """Makes Ucc the compiler in the engine's BuildConfiguration.xml. None, or an error message."""
-    path = engine / ENGINE_CONFIG
-    if not path.exists():
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(NEW_CONFIG, encoding="utf-8")
+def section_range(lines, section: str):
+    """(start, end) of the section's lines after its header, or None."""
+    start = next((i for i, line in enumerate(lines) if line.strip().lower() == section.lower()), -1)
+    if start < 0:
         return None
-    root = read_config(path)
-    if isinstance(root, str):
-        return root
-    platform = root.find(tag("WindowsPlatform"))
-    if platform is None:
-        platform = ET.SubElement(root, tag("WindowsPlatform"))
-    compiler = platform.find(tag("Compiler"))
-    if compiler is not None and (compiler.text or "").strip() == "Ucc":
+    end = next((i for i in range(start + 1, len(lines)) if lines[i].strip().startswith("[")), len(lines))
+    return start + 1, end
+
+
+def ini_value(lines, section: str, key: str):
+    """The last value of key in section, as UBT reads it (later lines win), or None."""
+    span = section_range(lines, section)
+    if span is None:
         return None
-    if compiler is None:
-        compiler = ET.SubElement(platform, tag("Compiler"))
+    value = None
+    for line in lines[span[0]:span[1]]:
+        name, sep, rest = line.strip().partition("=")
+        if sep and name.strip().lstrip("+").lower() == key.lower():
+            value = rest.strip()
+    return value
+
+
+def set_project_compiler(project: Path) -> str:
+    """Sets Compiler=Ucc in the project's DefaultEngine.ini. Returns what it did."""
+    path = project_dir(project) / "Config" / "DefaultEngine.ini"
+    lines, newline, bom = read_ini(path)
+    span = section_range(lines, SECTION)
+    if span is None:
+        if lines and lines[-1].strip():
+            lines.append("")
+        lines += [SECTION, "Compiler=Ucc"]
     else:
-        index = list(platform).index(compiler)
-        platform.insert(index, ET.Comment(WAS + (compiler.text or "").strip()))
-    compiler.text = "Ucc"
-    write_config(path, root)
-    return None
+        start, end = span
+        at = [i for i in range(start, end) if lines[i].strip().partition("=")[0].strip().lstrip("+").lower() == "compiler"
+              and "=" in lines[i]]
+        if at and lines[at[-1]].strip().partition("=")[2].strip() == "Ucc":
+            return f"{path}: Compiler=Ucc already"
+        if at:
+            old = lines[at[-1]]
+            lines[at[-1]:at[-1] + 1] = [WAS + old.strip(), "Compiler=Ucc"]
+        else:
+            lines.insert(start, "Compiler=Ucc")
+    write_ini(path, lines, newline, bom)
+    return f"{path}: Compiler=Ucc"
 
 
-def unset_compiler(engine: Path):
-    """Takes our Compiler setting out again, putting back the value it replaced. None, or an error."""
-    path = engine / ENGINE_CONFIG
-    if not path.exists():
-        return None
-    root = read_config(path)
-    if isinstance(root, str):
-        return root
-    platform = root.find(tag("WindowsPlatform"))
-    compiler = platform.find(tag("Compiler")) if platform is not None else None
-    if compiler is None or (compiler.text or "").strip() != "Ucc":
-        return None  # someone changed it since: theirs now
-    children = list(platform)
-    index = children.index(compiler)
-    before = children[index - 1] if index > 0 else None
-    if before is not None and is_comment(before) and (before.text or "").startswith(WAS):
-        compiler.text = before.text[len(WAS):]
-        platform.remove(before)
+def unset_project_compiler(project: Path) -> str:
+    """Puts back the Compiler= line set_project_compiler replaced, or removes ours."""
+    path = project_dir(project) / "Config" / "DefaultEngine.ini"
+    lines, newline, bom = read_ini(path)
+    span = section_range(lines, SECTION)
+    if span is None:
+        return f"{path}: no Compiler=Ucc"
+    start, end = span
+    ours = [i for i in range(start, end) if lines[i].strip() == "Compiler=Ucc"]
+    if not ours:
+        return f"{path}: no Compiler=Ucc"
+    i = ours[-1]
+    if i > 0 and lines[i - 1].startswith(WAS):
+        lines[i - 1:i + 1] = [lines[i - 1][len(WAS):]]
     else:
-        platform.remove(compiler)
-        if not list(platform):
-            root.remove(platform)
-    left = [e for e in root if not (is_comment(e) and e.text == CREATED)]
-    if not left and any(is_comment(e) and e.text == CREATED for e in root):
-        path.chmod(path.stat().st_mode | stat.S_IWRITE)
-        path.unlink()
-        return None
-    write_config(path, root)
-    return None
+        del lines[i]
+    write_ini(path, lines, newline, bom)
+    return f"{path}: Compiler=Ucc taken out"
 
 
-def config_files(engine: Path, project: Path | None) -> list:
+def xml_files(engine: Path, project: Path | None) -> list:
     """The BuildConfiguration.xml files UBT reads, lowest priority first (XmlConfig.cs, UE 5.8)."""
-    files = [(engine / "Engine/Restricted/NotForLicensees/Programs/UnrealBuildTool/BuildConfiguration.xml"),
-             engine / ENGINE_CONFIG]
+    files = [engine / "Engine/Restricted/NotForLicensees/Programs/UnrealBuildTool/BuildConfiguration.xml",
+             engine / "Engine/Saved/UnrealBuildTool/BuildConfiguration.xml"]
     for var in ("PROGRAMDATA", "APPDATA", "LOCALAPPDATA"):
         if os.environ.get(var):
             files.append(Path(os.environ[var]) / "Unreal Engine/UnrealBuildTool/BuildConfiguration.xml")
     if os.environ.get("USERPROFILE"):
         files.append(Path(os.environ["USERPROFILE"]) / "Documents/Unreal Engine/UnrealBuildTool/BuildConfiguration.xml")
     if project is not None:
-        files.append(project / "Saved/UnrealBuildTool/BuildConfiguration.xml")
+        files.append(project_dir(project) / "Saved/UnrealBuildTool/BuildConfiguration.xml")
+    return files
+
+
+def ini_files(engine: Path, project: Path | None) -> list:
+    """The engine config files that can set Compiler, lowest priority first."""
+    files = [engine / "Engine/Config/BaseEngine.ini", engine / "Engine/Config/Windows/BaseWindowsEngine.ini",
+             engine / "Engine/Config/Windows/WindowsEngine.ini"]
+    if project is not None:
+        files += [project_dir(project) / "Config/DefaultEngine.ini", project_dir(project) / "Config/Windows/WindowsEngine.ini"]
     return files
 
 
 def active_compiler(engine: Path, project: Path | None = None):
-    """(compiler, the file that sets it), from the last BuildConfiguration.xml that sets one;
-    (None, None) when none does, and then the ini's Compiler setting or UBT's default decides."""
+    """(compiler, the file that sets it) as UBT resolves it: the ini files, then
+    BuildConfiguration.xml, which UBT applies after them (TargetRules.cs). (None, None) if unset."""
     found = (None, None)
-    for path in config_files(engine, project):
+    for path in ini_files(engine, project):
+        if path.is_file():
+            value = ini_value(read_ini(path)[0], SECTION, "Compiler")
+            if value:
+                found = (value, path)
+    for path in xml_files(engine, project):
         if not path.is_file():
             continue
-        root = read_config(path)
-        if isinstance(root, str):
+        try:
+            root = ET.parse(path).getroot()
+        except (OSError, ET.ParseError):
             continue
-        compiler = root.find(f"{tag('WindowsPlatform')}/{tag('Compiler')}")
+        compiler = root.find(f"{{{NS}}}WindowsPlatform/{{{NS}}}Compiler")
         if compiler is not None and (compiler.text or "").strip():
             found = ((compiler.text or "").strip(), path)
     return found
 
 
-def compiler_line(engine: Path, project: Path | None = None) -> str:
+def compiler_line(engine: Path, project: Path | None) -> str:
+    if project is None:
+        return "compiler: pass --project <.uproject> to see which compiler its builds use"
     compiler, source = active_compiler(engine, project)
-    if compiler == "Ucc":
+    if compiler is None:
+        return "compiler: not set, so UBT's default (Visual Studio); set Compiler=Ucc with --project"
+    if compiler.lower() == "ucc":
         return f"compiler: Ucc, set in {source}"
-    if compiler:
-        return (f"compiler: {compiler}, set in {source}; builds use Ucc only with -Compiler=Ucc "
-                "(that file outranks the engine's own BuildConfiguration.xml)")
-    return ("compiler: not set in any BuildConfiguration.xml; the project's DefaultEngine.ini or UBT's "
-            "default decides, so builds use Ucc only with Compiler=Ucc there or -Compiler=Ucc")
+    return f"compiler: {compiler}, set in {source}; builds use Ucc only with -Compiler=Ucc"
 
 
 def find_engine() -> Path:
@@ -374,9 +388,8 @@ def main() -> int:
     parser.add_argument("--engine", type=Path, help="the folder that holds Engine/ (default: the first above this script)")
     parser.add_argument("--check", action="store_true")
     parser.add_argument("--uninstall", action="store_true")
-    parser.add_argument("--no-compiler-setting", action="store_true",
-                        help=f"do not make Ucc the compiler in {ENGINE_CONFIG.as_posix()}")
-    parser.add_argument("--project", type=Path, help="with --check: the .uproject or its folder, to include its own BuildConfiguration.xml")
+    parser.add_argument("--project", type=Path,
+                        help="the .uproject (or its folder): set Compiler=Ucc in its DefaultEngine.ini; with --check, report its compiler")
     args = parser.parse_args()
     engine = (args.engine or find_engine()).resolve()
     if not (engine / UBT).is_dir():
@@ -387,10 +400,7 @@ def main() -> int:
         for p in problems:
             print(f"install_ucc: {p}")
         print(f"install_ucc: {engine}: " + ("applied" if not problems else f"{len(problems)} problem(s)"))
-        project = args.project
-        if project is not None and project.suffix == ".uproject":
-            project = project.parent
-        print(f"install_ucc: {compiler_line(engine, project)}")
+        print(f"install_ucc: {compiler_line(engine, args.project)}")
         return 1 if problems else 0
     problems = apply(engine, args.uninstall)
     if problems:
@@ -399,16 +409,11 @@ def main() -> int:
         print("install_ucc: nothing changed; see docs/ubt-compiler-ucc.md for carrying the edits to this engine version", file=sys.stderr)
         return 1
     print(f"install_ucc: {'removed from' if args.uninstall else 'installed into'} {engine}")
-    if args.uninstall:
-        error = unset_compiler(engine)
-    elif not args.no_compiler_setting:
-        error = set_compiler(engine)
-    else:
-        error = None
-    if error:
-        print(f"install_ucc: {error}; set <WindowsPlatform><Compiler>Ucc</Compiler></WindowsPlatform> there by hand", file=sys.stderr)
-        return 1
-    print(f"install_ucc: {compiler_line(engine)}")
+    if args.project is not None:
+        did = unset_project_compiler(args.project) if args.uninstall else set_project_compiler(args.project)
+        print(f"install_ucc: {did}")
+        if not args.uninstall:
+            print(f"install_ucc: {compiler_line(engine, args.project)}")
     return 0
 
 

@@ -6633,7 +6633,9 @@ Str complex_arithmetic(Emit* e, Tok op, Val a, Val b, Scalar* result) {
     // Smith: where |c| >= |d|, r = d/c, n = c + dr, the quotient ((a + br) + (b - ar)i) / n;
     // else r = c/d, n = cr + d, the quotient ((ar + b) + (br - a)i) / n. Both are worked out
     // and the one wanted chosen.
-    Str wide = arithmetic(e, Tok::Minus, part, float_magnitude(e, part, br), float_magnitude(e, part, bi));
+    Str c_size = float_magnitude(e, part, br);
+    Str d_size = float_magnitude(e, part, bi);
+    Str wide = arithmetic(e, Tok::Minus, part, c_size, d_size);
     ensure_block(e);
     Str by_c = temp_name(e);
     putf(e->out, "  %.*s = fcmp oge %s %.*s, 0.0\n", S(by_c), reg_type(part), S(wide));

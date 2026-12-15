@@ -207,11 +207,11 @@ def compile_flags(tc, args, program):
             f += ["/W4", "/wd4577"]  # 4577: 'noexcept' used with no exception handling mode. Expected.
             if tc.id != "cl":
                 f += ["-Wno-missing-field-initializers"]
+            if not args.no_werror:
+                f += ["/WX"]
         if tc.id != "cl":
             # A newer MSVC STL than the clang it is used with (as UE's own clang-cl builds allow).
             f += ["/D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH"]
-            if not args.no_werror:
-                f += ["/WX"]
         f += ["/MTd", "/Od", "/Z7", "/RTC1"] if debug else ["/MT", "/O2", "/Ob2", "/DNDEBUG"] if release else \
              ["/MT", "/O2", "/Ob1", "/Z7", "/DNDEBUG"]
         if release and tc.id == "clang-cl":

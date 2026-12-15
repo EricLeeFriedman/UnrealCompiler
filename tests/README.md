@@ -28,6 +28,10 @@
 - `conformance/`: public compiler test suites (GCC's torture tests, clang's `-verify` tests) run
   against our frontend, and the baseline of the tests that pass. See
   [docs/conformance.md](../docs/conformance.md).
+- `objrun/`: `ucc-objrun`, which loads Windows x64 objects on Linux x86-64 and runs them against
+  a stand-in C runtime, and its tests. The backend suites of `conformance/` use it to compare the
+  object one backend writes with the object another writes. See
+  [docs/backend-testing.md](../docs/backend-testing.md).
 
 Still to come: correctness checks against clang-cl. Every milestone gate is an
 automated differential check: the same TU compiled by clang-cl and by our compiler must agree

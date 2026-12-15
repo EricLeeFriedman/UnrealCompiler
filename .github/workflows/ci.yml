@@ -293,6 +293,59 @@ jobs:
           name: conformance-results
           path: "*.json"
 
+  # The backend's suites (docs/backend-testing.md): each module is compiled to a Windows object by a
+  # reference backend and by a candidate, both objects are run by ucc-objrun and must do the same.
+  # Until our backend exists the two are LLVM at -O2 and at -O0, which proves the runner and the
+  # driver: no test in tests/conformance/baseline/backend-*.txt may stop passing.
+  backend:
+    name: Backend suites
+    needs: changes
+    if: needs.changes.outputs.build == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: ~/conformance-cache
+          key: conformance-${{ hashFiles('tests/conformance/conformance.py') }}
+      - name: Build the frontend and the object runner
+        run: python3 build.py --compiler clang++ --config release --out build
+      - name: The object runner's own tests
+        run: python3 tests/objrun/objrun_test.py build/bin/ucc-objrun
+      - name: Fetch the suites at their pinned commits
+        run: python3 tests/conformance/conformance.py fetch --cache ~/conformance-cache
+      - name: GCC torture, clang's modules
+        if: always()
+        run: |
+          python3 tests/conformance/conformance.py run backend-torture --cache ~/conformance-cache --objrun build/bin/ucc-objrun --out backend-torture.json
+          python3 tests/conformance/conformance.py check backend-torture.json
+      - name: llvm-test-suite SingleSource, clang's modules
+        if: always()
+        run: |
+          python3 tests/conformance/conformance.py run backend-singlesource --cache ~/conformance-cache --objrun build/bin/ucc-objrun --out backend-singlesource.json
+          python3 tests/conformance/conformance.py check backend-singlesource.json
+      - name: The recorded modules of tests/ir/cases
+        if: always()
+        run: |
+          python3 tests/conformance/conformance.py run backend-cases --cache ~/conformance-cache --objrun build/bin/ucc-objrun --out backend-cases.json
+          python3 tests/conformance/conformance.py check backend-cases.json
+      - name: GCC torture, our frontend's modules
+        if: always()
+        run: |
+          python3 tests/conformance/conformance.py run backend-torture --ir ucc --cache ~/conformance-cache --objrun build/bin/ucc-objrun --ucc-frontend build/bin/ucc-frontend --out backend-torture-ucc.json
+          python3 tests/conformance/conformance.py check backend-torture-ucc.json
+      - name: llvm-test-suite SingleSource, our frontend's modules
+        if: always()
+        run: |
+          python3 tests/conformance/conformance.py run backend-singlesource --ir ucc --cache ~/conformance-cache --objrun build/bin/ucc-objrun --ucc-frontend build/bin/ucc-frontend --out backend-singlesource-ucc.json
+          python3 tests/conformance/conformance.py check backend-singlesource-ucc.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: backend-results
+          path: "backend-*.json"
+
   # llvm-test-suite's C++ programs, which need a C++ standard library: on Windows, against the
   # runner's own Visual Studio headers and libraries, nothing of them kept in this repository.
   # clang-cl (LLVM ${{ env.LLVM_VERSION }}, as self-host) compiles the reference; ucc.exe compiles ours.
@@ -436,7 +489,7 @@ jobs:
 
   passed:
     name: CI passed
-    needs: [changes, windows, linux, self-host, ubt, package, conformance, conformance-windows, conformance-msvc-stl, backend-fuzz]
+    needs: [changes, windows, linux, self-host, ubt, package, conformance, backend, conformance-windows, conformance-msvc-stl, backend-fuzz]
     if: always()
     runs-on: ubuntu-24.04
     steps:

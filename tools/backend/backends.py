@@ -1,0 +1,131 @@
+#!/usr/bin/env python3
+r"""The two steps every backend test is made of: a module to an object, and objects to a result.
+
+    compile_module(backend, ll_path, obj_path) -> (ok, log)
+    run_objects([obj, ...], timeout=60, args=(), entry=None) -> (exit status, stdout, stderr)
+
+A backend is "llvm-O0", "llvm-O1" or "llvm-O2" (clang compiling the module for
+x86_64-pc-windows-msvc at that level: the reference), or a command with {in} and {out} in it,
+which is how our own backend is named until it has a name here:
+
+    "build/release/bin/ucc-backend {in} -o {out}"
+
+Objects are run by ucc-objrun (tests/objrun), which loads Windows x64 objects on Linux x86-64: no
+Windows and no linker. The exit status is the program's; negative when a signal ended it; None
+when it ran out of time. 120 means ucc-objrun could not load the objects and 121 that the
+program needed what its stand-in runtime lacks; either way the reason is on stderr, on a line
+that starts with "ucc-objrun:".
+
+As a command, it does both for one module and prints the result:
+
+    python3 tools/backend/backends.py llvm-O2 module.ll [--entry <symbol>] [--objrun <exe>]
+"""
+import argparse
+import os
+import re
+import shlex
+import subprocess
+import sys
+
+REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+TRIPLE = "x86_64-pc-windows-msvc"
+LLVM_BACKENDS = {"llvm-O0": "-O0", "llvm-O1": "-O1", "llvm-O2": "-O2"}
+REFUSED, UNSUPPORTED = 120, 121
+
+_clang_major = {}
+
+
+def clang_major(clang):
+    if clang not in _clang_major:
+        try:
+            out = subprocess.run([clang, "--version"], capture_output=True, encoding="utf-8").stdout
+        except OSError:
+            out = ""
+        m = re.search(r"clang version (\d+)", out)
+        _clang_major[clang] = int(m.group(1)) if m else 0
+    return _clang_major[clang]
+
+
+def for_older_clang(text, major):
+    """A module written for the pinned LLVM (20), as an older clang reads it."""
+    if major and major < 19:
+        text = re.sub(r"@llvm\.va_(start|end|copy)\.p0\b", r"@llvm.va_\1", text)
+    return text
+
+
+def compile_module(backend, ll_path, obj_path, clang="clang", timeout=600):
+    """(ok, log): `ll_path` compiled to the COFF object `obj_path` by `backend`."""
+    source = ll_path
+    if backend in LLVM_BACKENDS:
+        major = clang_major(clang)
+        if major and major < 19:
+            text = open(ll_path, encoding="utf-8", errors="replace").read()
+            adapted = for_older_clang(text, major)
+            if adapted != text:
+                source = obj_path + ".older.ll"
+                with open(source, "w", encoding="utf-8") as f:
+                    f.write(adapted)
+        command = [clang, f"--target={TRIPLE}", "-c", LLVM_BACKENDS[backend], "-w", "-x", "ir", source, "-o", obj_path]
+    else:
+        command = [part.replace("{in}", ll_path).replace("{out}", obj_path) for part in shlex.split(backend, posix=os.name != "nt")]
+        if not any("{in}" in part for part in shlex.split(backend, posix=os.name != "nt")):
+            return False, f"not a backend: {backend!r} (llvm-O0, llvm-O1, llvm-O2, or a command with {{in}} and {{out}})"
+    try:
+        r = subprocess.run(command, capture_output=True, stdin=subprocess.DEVNULL, encoding="utf-8", errors="replace", timeout=timeout)
+    except subprocess.TimeoutExpired:
+        return False, "timed out"
+    except OSError as e:
+        return False, str(e)
+    return r.returncode == 0 and os.path.exists(obj_path), (r.stdout + r.stderr)
+
+
+def default_objrun():
+    found = os.environ.get("UCC_OBJRUN")
+    if found:
+        return found
+    for config in ("release", "relwithdebinfo", "debug", ""):
+        candidate = os.path.join(REPO, "build", config, "bin", "ucc-objrun")
+        if os.path.exists(candidate):
+            return candidate
+    return "ucc-objrun"
+
+
+def run_objects(objects, timeout=60, args=(), entry=None, objrun=None, cwd=None):
+    """(exit status, stdout, stderr) of the program the objects make; the status is None on a timeout."""
+    command = [objrun or default_objrun()] + (["--entry", entry] if entry else []) + list(objects) + (["--", *args] if args else [])
+    try:
+        r = subprocess.run(command, capture_output=True, stdin=subprocess.DEVNULL, encoding="utf-8", errors="replace", timeout=timeout, cwd=cwd)
+    except subprocess.TimeoutExpired as e:
+        text = lambda b: b.decode("utf-8", "replace") if isinstance(b, bytes) else (b or "")
+        return None, text(e.stdout), text(e.stderr)
+    return r.returncode, r.stdout, r.stderr
+
+
+def runner_lines(stderr):
+    """(what the program wrote to stderr, what ucc-objrun said)."""
+    lines = stderr.splitlines(keepends=True)
+    return "".join(l for l in lines if not l.startswith("ucc-objrun:")), "".join(l for l in lines if l.startswith("ucc-objrun:"))
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("backend")
+    parser.add_argument("module")
+    parser.add_argument("--entry")
+    parser.add_argument("--objrun")
+    parser.add_argument("--clang", default="clang")
+    parser.add_argument("--out", help="where the object goes (default: beside the module)")
+    args = parser.parse_args()
+    obj = args.out or os.path.splitext(args.module)[0] + ".obj"
+    ok, log = compile_module(args.backend, args.module, obj, args.clang)
+    if not ok:
+        sys.exit(f"backends.py: {args.backend} did not compile {args.module}:\n{log}")
+    status, out, err = run_objects([obj], entry=args.entry, objrun=args.objrun)
+    sys.stdout.write(out)
+    sys.stderr.write(err)
+    print(f"exit status: {'timed out' if status is None else status}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

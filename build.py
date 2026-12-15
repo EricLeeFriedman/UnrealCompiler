@@ -134,6 +134,9 @@ PROGRAMS = [
     Program("ucc_protocol_test", ["tests/server/protocol_test.cpp"], ["server_core", "heap_guard"]),
     # Stands in for clang-cl in the end-to-end tests: records how it was run and writes an "object".
     Program("ucc_fake_compiler", ["tests/server/fake_compiler.cpp"], [], tool=True),
+    # Loads Windows x64 objects on Linux x86-64 and runs them, for the backend's tests (elsewhere it only says so).
+    # (At a fixed low address, so that the heap the loaded program allocates from is below 4 GB: objrun.cpp.)
+    Program("ucc-objrun", ["tests/objrun/objrun.cpp", "tests/objrun/objrun_runtime.cpp"], ["base"], fixed_base=True),
 ]
 
 # ---- the compiler -------------------------------------------------------------------------------
@@ -480,6 +483,7 @@ def tests(bin_dir, info, out):
     t["exec.unit"] = ([b("uc_exec_test")], {})
     t["exec.end_to_end"] = ([py, str(REPO / "tests/exec/end_to_end_test.py"), "--ucc-build", b("ucc-build"),
                              "--ucc-server", b("ucc-server")], {})
+    t["objrun"] = ([py, str(REPO / "tests/objrun/objrun_test.py"), b("ucc-objrun")], {"skip": "SKIPPED:"})
     t["ucc_protocol"] = ([b("ucc_protocol_test")], {})
     t["ucc_end_to_end"] = ([py, str(REPO / "tests/server/end_to_end_test.py"), "--server", b("ucc-server"),
                             "--shim", b("ucc-shim"), "--compiler", b("ucc_fake_compiler")], {})

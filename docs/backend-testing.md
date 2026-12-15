@@ -1,0 +1,176 @@
+# Testing a backend: the object runner and the differential driver
+
+Our own backend takes a module and writes a Windows x64 object. LLVM does the same today, so for
+every module there is a reference answer: the object LLVM writes. This page describes the two
+tools that use it. They need no Windows, no linker and no Unreal build, and run in seconds on any
+Linux x86-64 machine.
+
+- `ucc-objrun` loads Windows x64 COFF objects on Linux and runs them.
+- The backend suites of `tests/conformance/conformance.py` compile each module with a reference
+  backend and with a candidate, run both objects, and report the first difference.
+
+Until our backend exists, the candidate is LLVM at `-O0` and the reference is LLVM at `-O2`. Two
+code generators that share little are compared on every program, which proves the tools before
+they are pointed at our own code.
+
+## Running it
+
+```sh
+python3 build.py --compiler clang++
+python3 tests/conformance/conformance.py fetch --cache ~/conformance-cache
+python3 tests/conformance/conformance.py run backend-torture --cache ~/conformance-cache --out bt.json
+python3 tests/conformance/conformance.py check bt.json
+python3 tests/conformance/conformance.py show bt.json      # every test that did not pass, with why
+```
+
+| Suite | Modules |
+|---|---|
+| `backend-torture` | GCC's C torture tests |
+| `backend-singlesource` | llvm-test-suite's single-file C programs |
+| `backend-cases` | the modules recorded in `tests/ir/cases`, each run through its `run()` |
+
+Options:
+
+- `--reference B` and `--candidate B`: a backend is `llvm-O0`, `llvm-O1`, `llvm-O2`, or a command
+  with `{in}` and `{out}` in it, such as `"build/release/bin/ucc-backend {in} -o {out}"`. A command
+  needs `--candidate-name`, which names its baseline. The defaults are `llvm-O2` and `llvm-O0`.
+- `--ir clang` (the default) or `--ir ucc`: whose module of each C program the backends compile.
+  With clang's module a backend fault cannot be taken for a frontend fault. With ours
+  (`--ucc-frontend`), the backend sees the IR it will see in a real build.
+- `--only <text>`, `--jobs N`, `--objrun <exe>`.
+
+`check` compares a run with `tests/conformance/baseline/<suite>.<ir>.<candidate>.txt`, the tests
+that passed when it was last updated, and fails if any of them no longer passes. `check --update`
+records the ones that pass now. CI runs all five combinations on every pull request (the "Backend
+suites" job).
+
+One module by hand:
+
+```sh
+python3 tools/backend/backends.py llvm-O2 module.ll [--entry '?run@@YAHXZ']
+build/release/bin/ucc-objrun a.obj b.obj -- program arguments
+```
+
+## What a test's result means
+
+The reference object is run twice. A test is **not counted** when it says nothing about the
+candidate: clang rejects the program, the reference object does not load (it needs a function the
+runner's C library lacks), the reference is ended by a signal or runs out of time, or its two runs
+differ. Every other test is counted, and its candidate must exit with the same status and write
+the same output.
+
+| Status | Meaning |
+|---|---|
+| `pass` | same exit status, same stdout and stderr |
+| `compile` | the candidate did not write an object |
+| `load` | the runner refused the candidate's object: an undefined or twice defined symbol, a malformed object |
+| `crash` | the candidate's program was ended by a signal; the detail names the function it was in |
+| `timeout` | still running after 180 seconds |
+| `exit` | a different exit status |
+| `output` | different output; the detail has the first line that differs |
+| `unsupported` | the candidate's program threw a C++ exception, which the runner cannot unwind |
+
+## The object runner
+
+```
+ucc-objrun [--entry <symbol>] <a.obj> [<b.obj> ...] [-- <program arguments>]
+```
+
+It places the objects in one block of memory as a linker would, binds what they leave undefined
+to a stand-in C runtime, runs the initializers and calls `main`. With `--entry` it calls the named
+function as `int f(void)` and prints what it returns. The source is `tests/objrun`.
+
+What it does as a linker does:
+
+- Several objects, with one copy of each COMDAT section kept (the first, or the largest when the
+  section asks for that), associative sections following the section they name, common symbols,
+  weak externals and `__imp_` imports resolved among the objects.
+- Sections ordered by name, so `.CRT$XCA` to `.CRT$XCZ` and `.tls$` are contiguous. The functions
+  in `.CRT$XI*`, `.CRT$XC*` and `.CRT$XD*` run before `main`, in that order.
+- Relocations `ADDR64`, `ADDR32NB`, `REL32` to `REL32_5` and `SECREL`. Objects in the "bigobj"
+  format and sections with more than 65,535 relocations are read.
+- Thread-local variables, found through `gs:[0x58]` and `_tls_index` as Windows code finds them.
+
+The stand-in runtime (`objrun_runtime.cpp`) is the C library that
+`tests/conformance/sysroot/include` declares, plus what a compiler calls on its own: `__chkstk`,
+128-bit division and conversions, complex multiplication and division, `operator new` and
+`delete`, the guards of function-local statics, `atexit`. Every function takes its arguments the
+Windows way. Where Windows and Linux differ, Windows wins: `long` is 32 bits, a `va_list` is a
+pointer to 8-byte slots (so `printf` and `sscanf` read their arguments themselves), `rand()` is the
+Windows runtime's generator, and callbacks such as `qsort`'s comparison are called the Windows way.
+
+Two choices make runs repeatable:
+
+- **Clocks count readings.** `clock`, `time`, `gettimeofday` and `clock_gettime` return one
+  millisecond more on each reading, from a fixed start. A benchmark that prints how long it took
+  prints the same on every run.
+- **Fixed addresses.** The image is placed at `0x40000000` when that is free, and the runner is
+  linked at a fixed low address so that `malloc` returns addresses below 4 GB. Old C that keeps a
+  pointer in an `int` runs, and a program that prints an address prints the same one twice.
+
+Exit status: the program's own; 120 when the objects could not be loaded; 121 when the program
+needed what the runtime does not have. The runner's own messages go to stderr and start with
+`ucc-objrun:`. A program that faults is reported like this, and then ends by the same signal:
+
+```
+ucc-objrun: SIGSEGV in read_through+0x4 (main.c.obj), touching a null pointer
+```
+
+### What it does not do
+
+- **Exceptions.** `.pdata` and `.xdata` are loaded, but nothing unwinds through them. A C++ `throw`
+  ends the program with status 121, and structured exceptions are not caught. Exception tests
+  run on Windows CI.
+- **Threads.** There is one thread.
+- **RTTI helpers.** `dynamic_cast` and `typeid` need the Windows runtime.
+- **The rest of the C library.** A function that is missing is an undefined symbol, and the test is
+  not counted. Add it to the table at the end of `objrun_runtime.cpp`, with a case in
+  `tests/objrun/objrun_test.py`.
+- **Other hosts.** It runs on Linux x86-64. On Windows, link the objects and run the program.
+
+`tests/objrun/objrun_test.py` (the `objrun` test of `build.py test`) checks the runner against
+programs whose output is written out in the test, at `-O0` and `-O2`.
+
+## Where the suites stand
+
+On 2026-12-15, LLVM `-O0` against LLVM `-O2`, with Ubuntu 24.04's clang 18:
+
+| Suite | Modules from | Tests | Counted | Pass |
+|---|---|---|---|---|
+| GCC torture | clang | 1,708 | 1,483 | 1,480 |
+| GCC torture | our frontend | 1,708 | 1,489 | 1,484 |
+| llvm-test-suite C | clang | 391 | 229 | 229 |
+| llvm-test-suite C | our frontend | 391 | 247 | 244 |
+| Recorded modules (`tests/ir/cases`) | our frontend | 1,450 | 1,438 | 1,437 |
+
+Two runs of every suite gave the same status for every test.
+
+The tests that are counted and do not pass are differences between LLVM's own two levels, not
+faults of the tools:
+
+- `ieee/fp-cmp-7.c` and `medce-1.c` call a function that is never defined and rely on the
+  optimizer removing the call. At `-O0` the call stays and the object does not load.
+- `20031003-1.c` converts a `float` that is out of range to an `int`, which is undefined.
+- With our frontend's modules, `20021127-1.c` defines its own `llabs`, which `-O2` replaces with
+  the built-in because our modules do not mark calls `nobuiltin`; and clang 18 crashes at `-O0`
+  on `builtin-prefetch-1.c`.
+- With our frontend's modules, `2008-07-13-InlineSetjmp.c` prints 10 at `-O0` (the right answer)
+  and 1 at `-O2`: our modules do not mark the call of `setjmp` `returns_twice`. `mandel.c` prints
+  a different number at the two levels, and `chomp.c` calls `scanf`, which the runtime lacks and
+  only the `-O0` object still needs.
+- `gnu_builtins_of_types_and_jumps_and_c_typing_rules_in_c` prints a different number at `-O0`.
+
+Most tests that are not counted are not standalone programs (GCC's `builtins` folder needs a
+second file), are rejected by clang (GNU extensions, K&R definitions clang 18 refuses), or have
+undefined behaviour that makes the `-O2` reference abort.
+
+To prove that a wrong backend is caught, a candidate that turns every signed `<` into `<=` before
+handing the module to LLVM was run over GCC torture: 146 of the 1,483 counted tests failed.
+
+## What comes next
+
+- Mixed objects (rung 4 of the plan): half the functions from each backend in one program, using
+  `tools/backend/split_module.py`.
+- A baseline for our own backend, as soon as it writes its first object.
+- Byte comparison of data sections, symbols and relocations between the two backends' objects
+  (rung 5).

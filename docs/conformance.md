@@ -60,15 +60,15 @@ On 2026-12-15, with C's implicit declarations (#637), the C library's `__builtin
 
 | Suite | Tests | Counted | Pass | |
 |---|---|---|---|---|
-| GCC torture (`gcc.c-torture/execute`) | 1,708 | 1,437 | 1,300 | 90.5% |
+| GCC torture (`gcc.c-torture/execute`) | 1,708 | 1,437 | 1,328 | 92.4% |
 | clang `-verify`, C and C++ | 3,963 | 3,541 | 536 | 15.1% |
 | clang, valid code compiled (`clang-accept`) | 3,963 | 611 | 464 | 75.9% |
 
 Before those changes 523 passed (36.4%): 691 tests called a function that was never declared,
 which C89 allows (most call `abort()` and `exit()` with no header), and 248 called a library
-function by its built-in name (`__builtin_abort`, `__builtin_memset`). Of those that still fail, 98
+function by its built-in name (`__builtin_abort`, `__builtin_memset`). Of those that still fail, 70
 have a function our frontend does not generate (GNU extensions such as vectors and `__builtin_setjmp`,
-bit-field arithmetic, `_Complex`), 18 stop at an error, and 21 build a program that
+bit-field arithmetic, `_Complex`), 18 stop at an error, and 20 build a program that
 fails or does not link.
 
 Of clang's tests that fail, 2,272 expect an error we do not give and 643 expect a warning. The

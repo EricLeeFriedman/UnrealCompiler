@@ -31,7 +31,7 @@ Two more carry the compile suite to a machine without the engine build, MSVC or 
 
     python tools/sema/compile_suite.py pack
     python3 tools/sema/compile_suite.py --work /tmp/compile-suite unpack *inputs-*.tar.gz* --engine ~/UnrealEngine
-    python3 tools/sema/compile_suite.py --work /tmp/compile-suite run --ucc-frontend build/ninja-release/tests/sema/ucc-frontend --windows-root /tmp/compile-suite/root
+    python3 tools/sema/compile_suite.py --work /tmp/compile-suite run --ucc-frontend build/release/bin/ucc-frontend --windows-root /tmp/compile-suite/root
     python3 tools/sema/compile_suite.py diff /tmp/compile-suite/expected-results.json /tmp/compile-suite/results.json
 
 The compiles read the engine's own Intermediate folder (generated headers, response files), so
@@ -489,7 +489,7 @@ def main() -> int:
     sp.add_argument("--clang", default=r"C:\Program Files\LLVM\bin\clang-cl.exe")
     sp.set_defaults(func=cmd_jobs)
     sp = sub.add_parser("run")
-    sp.add_argument("--ucc-frontend", "--sema-dump", default=os.path.join(REPO, "build", "default", "tests", "sema", "Release", "ucc-frontend.exe"))
+    sp.add_argument("--ucc-frontend", "--sema-dump", default=os.path.join(REPO, "build", "release", "bin", "ucc-frontend.exe" if os.name == "nt" else "ucc-frontend"))
     sp.add_argument("--jobs", type=int, default=max(1, (os.cpu_count() or 4) // 2))
     sp.add_argument("--timeout", type=int, default=120)
     sp.add_argument("--only", action="append", default=[])
@@ -497,7 +497,7 @@ def main() -> int:
     sp.add_argument("--verify-with", help="a clang to check each complete module with: one LLVM does not take is \"invalid\"")
     sp.set_defaults(func=cmd_run)
     sp = sub.add_parser("pack")
-    sp.add_argument("--ucc-frontend", "--sema-dump", default=os.path.join(REPO, "build", "default", "tests", "sema", "Release", "ucc-frontend.exe"))
+    sp.add_argument("--ucc-frontend", "--sema-dump", default=os.path.join(REPO, "build", "release", "bin", "ucc-frontend.exe" if os.name == "nt" else "ucc-frontend"))
     sp.add_argument("--engine", help="the engine checkout the jobs read (default: bench.json's)")
     sp.add_argument("--jobs", type=int, default=max(1, (os.cpu_count() or 4) // 2))
     sp.add_argument("--timeout", type=int, default=300)

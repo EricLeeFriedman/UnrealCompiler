@@ -2,7 +2,7 @@
 r"""Compares what our module and clang's say about how functions are called, for whole compile suite jobs.
 
     python3 tools/ir/compare_suite_abi.py --work /tmp/compile-suite --windows-root /tmp/compile-suite/root \
-        --build build/ninja-release --clang /opt/llvm20/bin/clang++ [--out <dir>] <job name>...
+        --build build/release --clang /opt/llvm20/bin/clang++ [--out <dir>] <job name>...
 
 A job name is one in <work>/jobs (with ".job" left off), such as
 0001_10XSCA_N10XSourceCodeAccessModule.cpp. For each job, our preprocessor's tokens (ucc-preprocess)
@@ -118,10 +118,9 @@ def variables(text):
 def compare(args, name):
     job = os.path.join(args.work, "jobs", name + ".job")
     base = os.path.join(args.out, name)
-    tests = os.path.join(args.build, "tests")
     with open(base + ".tok.list", "w") as f:
         f.write(f"{job}\t{base}.tok\n")
-    r = subprocess.run([os.path.join(tests, "pp", "ucc-preprocess"), "--jobs", base + ".tok.list", "--locations", "--windows-root", args.windows_root], capture_output=True)
+    r = subprocess.run([os.path.join(args.build, "bin", "ucc-preprocess"), "--jobs", base + ".tok.list", "--locations", "--windows-root", args.windows_root], capture_output=True)
     if r.returncode != 0 and b".ispc.generated.h" in r.stdout:
         # (The headers ISPC generates are made by the build, and no compile suite has them: both sides
         # are compiled as a build without ISPC is, from a copy of the job that turns it off last.)
@@ -138,7 +137,7 @@ def compare(args, name):
             f.write(text.rstrip("\n") + "\nFI UcNoIspc.h\n")
         with open(base + ".tok.list", "w") as f:
             f.write(f"{job}\t{base}.tok\n")
-        r = subprocess.run([os.path.join(tests, "pp", "ucc-preprocess"), "--jobs", base + ".tok.list", "--locations", "--windows-root", args.windows_root], capture_output=True)
+        r = subprocess.run([os.path.join(args.build, "bin", "ucc-preprocess"), "--jobs", base + ".tok.list", "--locations", "--windows-root", args.windows_root], capture_output=True)
     if r.returncode != 0 or not os.path.exists(base + ".tok"):
         said = [line for line in r.stdout.decode(errors="replace").split("\n") if line.startswith("error ")]
         return "ucc-preprocess failed: " + ("; ".join(said[:3]) or r.stderr.decode(errors="replace"))[-300:]
@@ -148,7 +147,7 @@ def compare(args, name):
         f.write(text)
     with open(base + ".ours.list", "w") as f:
         f.write(f"{job}\t{base}.ours\n")
-    subprocess.run([os.path.join(tests, "sema", "ucc-frontend"), "--jobs", base + ".ours.list", "--ir", "--no-debug-info", "--windows-root", args.windows_root], capture_output=True)
+    subprocess.run([os.path.join(args.build, "bin", "ucc-frontend"), "--jobs", base + ".ours.list", "--ir", "--no-debug-info", "--windows-root", args.windows_root], capture_output=True)
     # (The job's packing, /Zp8 for Unreal's: without it clang lays out classes with members of
     # 16-byte alignment otherwise.)
     pack = []
@@ -208,7 +207,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--work", required=True, help="the compile suite's work directory, with jobs/")
     parser.add_argument("--windows-root", required=True, help="where the unpacked compile suite keeps its drives")
-    parser.add_argument("--build", required=True, help="the build directory, with tests/pp/ucc-preprocess and tests/sema/ucc-frontend")
+    parser.add_argument("--build", required=True, help="the build directory (build.py --out), with bin/ucc-preprocess and bin/ucc-frontend")
     parser.add_argument("--clang", required=True, help="clang++ 20")
     parser.add_argument("--out", default="/tmp/compare_suite_abi", help="where the files compared are written")
     parser.add_argument("jobs", nargs="+")

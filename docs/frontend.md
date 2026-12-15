@@ -50,7 +50,7 @@ Microsoft rules; digraphs and the `<::` exception; `#@`; and `^Z` ending the fil
 
 ### How it is checked
 
-1. **Unit tests** (`tests/lex/test_lexer.cpp`, `lex.unit` in ctest) state the tokens and flags for
+1. **Unit tests** (`tests/lex/test_lexer.cpp`, the `lex.unit` test) state the tokens and flags for
    small inputs covering each rule above, and lex random text to check that tokens stay in
    order and inside the file. Under ASan that run also shows the lexer never reads past the
    terminating zero.

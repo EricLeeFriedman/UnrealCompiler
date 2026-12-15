@@ -15,11 +15,10 @@
     Nothing in the engine or in the LLVM install is changed. Run it again after rebuilding.
 
 .PARAMETER BuildDir
-    Where CMake built ucc-shim.exe and ucc-server.exe. Default: <repo>\build
+    Where build.py built ucc-shim.exe and ucc-server.exe (searched for the newest). Default: <repo>\build
 
 .PARAMETER Config
-    Which configuration to take when the build folder holds several (Visual Studio generators).
-    Default: Release
+    The folder name to prefer when the build folder holds several builds. Default: Release
 
 .PARAMETER LlvmDir
     The real LLVM install. Default: %ProgramFiles%\LLVM
@@ -76,11 +75,11 @@ function Invoke-Server([string]$Flag) {
 }
 
 function Find-Built([string]$Name) {
-    # Ninja puts it in <build>\src\server, Visual Studio generators add a configuration folder.
+    # build.py puts it in <build>\<config>\bin.
     $hits = @(Get-ChildItem -LiteralPath $BuildDir -Recurse -Filter $Name -File -ErrorAction SilentlyContinue |
         Sort-Object LastWriteTime -Descending)
     if ($hits.Count -eq 0) {
-        throw "$Name not found under $BuildDir. Build first (cmake --build build --config $Config), or pass -BuildDir."
+        throw "$Name not found under $BuildDir. Build first (python build.py --config release), or pass -BuildDir."
     }
     $preferred = @($hits | Where-Object { $_.Directory.Name -eq $Config })
     if ($preferred.Count -gt 0) { return $preferred[0].FullName }
@@ -129,7 +128,7 @@ $BuiltServer = Find-Built 'ucc-server.exe'
 $realVersion = Get-FileVersion $RealClang
 $shimVersion = Get-FileVersion $BuiltShim
 if ($realVersion -ne $shimVersion) {
-    throw "The shim was built as clang-cl $shimVersion but $RealClang is $realVersion. Reconfigure with: cmake -DUCC_CLANG_VERSION=$realVersion <build dir>, then rebuild."
+    throw "The shim was built as clang-cl $shimVersion but $RealClang is $realVersion. Rebuild with: python build.py --clang-version $realVersion"
 }
 
 # A server from an earlier install keeps its executable locked; ask it to exit.

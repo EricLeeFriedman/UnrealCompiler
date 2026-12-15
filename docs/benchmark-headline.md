@@ -38,11 +38,10 @@ that folder and `<repo>` is this repository.
   falls back.
 - **Our tools**, built in Release:
   ```
-  cmake --preset default
-  cmake --build build\default --config Release
+  python build.py
   ```
-  That makes `build\default\tests\sema\Release\ucc-frontend.exe` (our frontend) and
-  `build\default\src\exec\Release\ucc-build.exe` (our build scheduler), the paths `headline.py` uses by
+  That makes `build\release\bin\ucc-frontend.exe` (our frontend) and
+  `build\release\bin\ucc-build.exe` (our build scheduler), the paths `headline.py` uses by
   default (`--ucc-frontend`, `--ucc-build` to change them).
 
 ## The machine
@@ -114,13 +113,13 @@ UnrealBuildTool.exe <the clang-cl row's arguments> -WriteOutdatedActions=<work>\
 
 rem 2. Each C++ compile becomes our frontend plus the LLVM step; everything else stays UBT's.
 python tools\bench\full_build.py --work <work> plan --actions <work>\actions.json ^
-    --ucc-frontend build\default\tests\sema\Release\ucc-frontend.exe ^
+    --ucc-frontend build\release\bin\ucc-frontend.exe ^
     --clang "C:\Program Files\LLVM\bin\clang.exe" --clang-cl "C:\Program Files\LLVM\bin\clang-cl.exe"
 
 rem 3. ucc-build runs the plan: our frontends first, then what they could not compile goes to
 rem    clang-cl, then the LLVM steps, links and the rest.
 python tools\bench\full_build.py --work <work> build --jobs 12 --fallback ^
-    --ucc-build build\default\src\exec\Release\ucc-build.exe
+    --ucc-build build\release\bin\ucc-build.exe
 ```
 
 The headline number uses none of `plan`'s `--pch`, `--stub-pch` or `--share-inline`; they are

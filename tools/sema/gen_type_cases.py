@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 r"""Writes tests/sema/sema_type_cases.inc from tests/sema/type_cases.txt: each case with the types of its expressions.
 
-    python tools/sema/gen_type_cases.py --ucc-frontend build/default/tests/sema/Release/ucc-frontend.exe
+    python tools/sema/gen_type_cases.py --ucc-frontend build/release/bin/ucc-frontend.exe
 
 Every case is written to a scratch folder and given to clang-cl (C++20, -fsyntax-only -Xclang
 -ast-dump) and to `ucc-frontend --types`. The two are compared as tools/sema/compare_types.py

@@ -1,4 +1,4 @@
-// Helper for the death tests in CMakeLists.txt: each mode must end the process with a
+// Helper for the death tests in build.py (base.abort.*): each mode must end the process with a
 // message on stderr, using the default (unreplaced) handlers.
 //
 //   uc_abort_test heap    allocate while the heap is sealed

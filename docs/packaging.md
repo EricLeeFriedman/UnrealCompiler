@@ -156,10 +156,9 @@ Release (`UnrealCompiler-Win64.zip`, with LLVM 20.1.8 from LLVM's own release). 
 keep it as a build artifact. To make one by hand:
 
 ```powershell
-cmake --preset default
-cmake --build build\default --config Release
-python tools\package\make_package.py --build-dir build\default --llvm "C:\Program Files\LLVM" --dest D:\Dev\MyGame\ThirdParty\UnrealCompiler
-python tools\package\make_package.py --build-dir build\default --zip dist\UnrealCompiler.zip
+python build.py
+python tools\package\make_package.py --build-dir build\release --llvm "C:\Program Files\LLVM" --dest D:\Dev\MyGame\ThirdParty\UnrealCompiler
+python tools\package\make_package.py --build-dir build\release --zip dist\UnrealCompiler.zip
 ```
 
 `--llvm` is an LLVM 20 install (default `%ProgramFiles%\LLVM`). `--dest` replaces an existing

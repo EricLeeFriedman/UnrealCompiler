@@ -63,12 +63,10 @@ workers exist, and each request lives in its worker's arena. The shim allocates 
 
 ## Build, install, run
 
-From an "x64 Native Tools Command Prompt for VS" (see [memory.md](memory.md) for other generators):
+From an "x64 Native Tools Command Prompt for VS" (see [memory.md](memory.md) for other compilers):
 
 ```bat
-cmake -S . -B build
-cmake --build build --config Release
-ctest --test-dir build -C Release --output-on-failure
+python build.py all
 powershell -ExecutionPolicy Bypass -File tools\ubt\install-toolchain.ps1
 ```
 

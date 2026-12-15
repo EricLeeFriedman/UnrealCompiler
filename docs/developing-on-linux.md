@@ -6,18 +6,16 @@ tests there, and the compile suite of real editor compiles can be carried over a
 ## Build and test
 
 ```sh
-cmake --preset ninja-release -DCMAKE_CXX_COMPILER=clang++
-cmake --build build/ninja-release
-ctest --test-dir build/ninja-release
+python3 build.py all --compiler clang++
 ```
 
-On 4 cores the build takes under a minute. `ctest` includes `lint.no_heap` and
+On 4 cores the build takes under a minute. The tests include `lint.no_heap` and
 `lint.plain_data`.
 
 ## IR cases
 
 ```sh
-python3 tools/ir/gen_ir_cases.py --ucc-frontend build/ninja-release/tests/sema/ucc-frontend \
+python3 tools/ir/gen_ir_cases.py --ucc-frontend build/release/bin/ucc-frontend \
     --clang <llvm 20>/bin/clang++ [--only <name>]
 ```
 
@@ -41,7 +39,7 @@ machine does not have, so the inputs are packed once on Windows and unpacked els
    ```sh
    python3 tools/sema/compile_suite.py --work /tmp/compile-suite unpack *inputs-*.tar.gz* --engine ~/UnrealEngine
    python3 tools/sema/compile_suite.py --work /tmp/compile-suite run \
-       --ucc-frontend build/ninja-release/tests/sema/ucc-frontend --windows-root /tmp/compile-suite/root
+       --ucc-frontend build/release/bin/ucc-frontend --windows-root /tmp/compile-suite/root
    python3 tools/sema/compile_suite.py diff /tmp/compile-suite/expected-results.json /tmp/compile-suite/results.json
    python3 tools/sema/group_compile_errors.py /tmp/compile-suite/results.json report.md
    ```

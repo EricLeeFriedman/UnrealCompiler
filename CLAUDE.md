@@ -22,6 +22,7 @@ that are easiest to break by habit:
 
 Put `UC_ASSERT_PLAIN_DATA(T);` after each new type that other code builds on.
 
-Before finishing, build and run `ctest`. It includes `lint.no_heap` and `lint.plain_data`,
+Before finishing, build and run the tests with `python build.py all` (build.py replaced CMake;
+a new source file goes in its COMPONENTS or PROGRAMS). The tests include `lint.no_heap` and `lint.plain_data`,
 which reject most violations of the above. After changing `src/base`, check that
 `tools/mutation/mutate_base.py` has no stale entries.

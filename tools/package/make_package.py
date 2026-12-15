@@ -60,7 +60,7 @@ def find_program(build_dir: Path, name: str, config: str) -> Path:
     hits = sorted(build_dir.rglob(exe), key=lambda p: p.stat().st_mtime, reverse=True)
     hits = [h for h in hits if h.is_file()]
     if not hits:
-        sys.exit(f"make_package: {exe} not found under {build_dir}; build first (cmake --build ... --config {config})")
+        sys.exit(f"make_package: {exe} not found under {build_dir}; build first (python build.py --config release)")
     preferred = [h for h in hits if h.parent.name == config]
     return (preferred or hits)[0]
 
@@ -150,8 +150,8 @@ def build_package(out: Path, build_dir: Path, config: str, version: str, llvm: P
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--build-dir", type=Path, default=REPO / "build", help="where CMake built the programs")
-    parser.add_argument("--config", default="Release", help="configuration folder to prefer (Visual Studio generators)")
+    parser.add_argument("--build-dir", type=Path, default=REPO / "build", help="where build.py built the programs (searched for the newest of each)")
+    parser.add_argument("--config", default="Release", help="folder name to prefer where the build folder holds several builds")
     parser.add_argument("--dest", type=Path, help="the package folder to create or replace, ending in UnrealCompiler")
     parser.add_argument("--zip", type=Path, help="also write the package as a zip with one UnrealCompiler folder")
     parser.add_argument("--version", help="default: the commit's short hash and date")

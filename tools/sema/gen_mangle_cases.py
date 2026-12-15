@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 r"""Writes tests/sema/sema_mangle_cases.inc from tests/sema/mangle_cases.txt: each case with the mangled names of its functions and variables.
 
-    python tools/sema/gen_mangle_cases.py --ucc-frontend build/default/tests/sema/Release/ucc-frontend.exe
+    python tools/sema/gen_mangle_cases.py --ucc-frontend build/release/bin/ucc-frontend.exe
 
 Every case is written to a scratch folder and given to clang-cl (C++20, -fsyntax-only -Xclang
 -ast-dump=json, which has a "mangledName" for each function and variable) and to

@@ -1,0 +1,32 @@
+// The trivial traits of a class that deletes its copy: no trivial copy, of it or of a class
+// derived from it; a trivial move and move assignment where it defaults them.
+struct no_copy {
+    no_copy() = default;
+    no_copy(const no_copy&) = delete;
+    no_copy(no_copy&&) = default;
+    no_copy& operator=(const no_copy&) = delete;
+    no_copy& operator=(no_copy&&) = delete;
+};
+struct is_odd : no_copy {
+    bool operator()(int i) const { return i % 2 != 0; }
+};
+struct move_only {
+    long long value;
+    explicit move_only(long long v) : value(v) {}
+    move_only(const move_only&) = delete;
+    move_only(move_only&&) = default;
+    move_only& operator=(const move_only&) = delete;
+    move_only& operator=(move_only&&) = default;
+};
+static_assert(!__is_trivially_constructible(no_copy, const no_copy&) && !__is_trivially_constructible(is_odd, const is_odd&));
+static_assert(__is_trivially_constructible(move_only, move_only&&) && __is_trivially_assignable(move_only&, move_only&&));
+static_assert(!__is_trivially_constructible(move_only, const move_only&));
+
+template <bool B> int pick() { return B ? 1 : 2; }
+int run(void) {
+    int r = 0;
+    if constexpr (!__is_trivially_constructible(is_odd, const is_odd&)) r += pick<true>();
+    if constexpr (__is_trivially_constructible(move_only, move_only&&)) r += 10;
+    if constexpr (__is_trivially_assignable(move_only&, move_only&&)) r += 100;
+    return r;
+}

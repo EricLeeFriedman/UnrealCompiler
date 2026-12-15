@@ -212,6 +212,8 @@ enum : u32 {
                                          // constructor: the copy it would be given is deleted
     kClassMoveNoCopyAssign = 1 << 26,    // ... and no copy assignment: the one it would be given is deleted
     kClassMoveCtorOnly = 1 << 27,        // ... a move constructor and no assignment: none takes an rvalue either
+    kClassDefaultedMove = 1 << 28,       // it declares its move constructor "= default" (not inherited)
+    kClassDefaultedMoveAssign = 1 << 29, // ... its move assignment "= default"
 };
 
 const u32 kClassInherited = kClassUnknown | kClassNonTrivialDefault | kClassNonTrivialCopy | kClassNonTrivialMove |
@@ -441,8 +443,10 @@ u32 compute_facts(Sema* s, u32 def, u32 inst, u32 depth) {
                     if (provided) facts |= move ? kClassNonTrivialMove : kClassNonTrivialCopy;
                     if (provided && !move && declared_noexcept(s, c) == 0) facts |= kClassThrowingCopy;
                     if ((extra & kSyntaxDeleted) && !move) facts |= kClassDeletedCopy;
+                    if ((extra & kSyntaxDefaulted) && !(extra & kSyntaxDeleted) && move) facts |= kClassDefaultedMove;
                 } else if (is_assign) {
                     if (provided) facts |= move ? kClassNonTrivialMoveAssign : kClassNonTrivialCopyAssign;
+                    if ((extra & kSyntaxDefaulted) && !(extra & kSyntaxDeleted) && move) facts |= kClassDefaultedMoveAssign;
                 }
             }
         } else if (member.kind == DeclKind::FunctionTemplate && member.name == kNameConstructor) {
@@ -2041,11 +2045,18 @@ bool trait_value(Sema* s, Trait trait, const QualType* types, u32 count, Value* 
                     bool move = source.kind != TypeKind::LValueRef;
                     if (facts & (move ? (kClassNonTrivialMove | kClassNonTrivialCopy) : (kClassNonTrivialCopy | kClassMoveNoCopy))) result = Answer::No;
                     if (facts & kClassNonTrivialDtor) result = Answer::No;
+                    // (A copy it deletes, or a base's deleted copy that deletes its own: no copy
+                    // at all, "struct is_odd : no_copy" of a function object that must not be copied.)
+                    if (!move && (facts & kClassDeletedCopy) && !(facts & kClassUnknown)) result = Answer::No;
                     // The plain ones (nothing declared, nothing deleted, every member and base
                     // the same): trivial.
                     // (Not from an lvalue where it declares a move and no copy: that copy is deleted.)
                     u32 against = kClassUnknown | kClassNonTrivialCopy | kClassNonTrivialMove | kClassDeletedCopy | kClassDeletedDtor | kClassNonTrivialDtor;
                     if (source.kind == TypeKind::LValueRef) against |= kClassMoveNoCopy;
+                    // (Moved by a move constructor it defaults, its copy deleted: the move is the
+                    // plain one where nothing else is in the way, "M(const M&) = delete; M(M&&) =
+                    // default;" of a move-only type.)
+                    if (move && (facts & kClassDefaultedMove)) against &= ~kClassDeletedCopy;
                     if (!(facts & against)) result = Answer::Yes;
                 }
             }
@@ -2144,6 +2155,8 @@ bool trait_value(Sema* s, Trait trait, const QualType* types, u32 count, Value* 
                 u32 facts = 0;
                 if (!class_facts(s, tt.a, tt.d, &facts, why, 0)) break;
                 u32 other = kClassUnknown | kClassNonTrivialCopyAssign | kClassNonTrivialMoveAssign | kClassDeletedCopy;
+                // (From an rvalue, by a move assignment it defaults: its deleted copy is no matter.)
+                if (from.kind != TypeKind::LValueRef && (facts & kClassDefaultedMoveAssign)) other &= ~kClassDeletedCopy;
                 if (!(facts & (other | kClassReferenceOrConst))) result = Answer::Yes;
                 // (A const or reference member, and no assignment of the class's own: none.)
                 if ((facts & kClassReferenceOrConst) && !(facts & other)) result = Answer::No;

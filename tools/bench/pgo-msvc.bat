@@ -10,4 +10,4 @@ set "PATH=%ProgramFiles(x86)%\Microsoft Visual Studio\Installer;%PATH%"
 for /f "usebackq delims=" %%i in (`vswhere -latest -products * -property installationPath`) do set "VS=%%i"
 call "%VS%\VC\Auxiliary\Build\vcvars64.bat" >nul || exit /b 1
 cd /d "%~dp0..\.."
-"%PYTHON%" tools\bench\pgo.py --build-dir "%BUILD%" --jobs "%~1"
+"%PYTHON%" tools\bench\pgo.py --compiler cl --build-dir "%BUILD%" --jobs "%~1"

@@ -1,4 +1,4 @@
-// The main file of the precompiled-header test (pch_test.cmake): it completes a class the
+// The main file of the precompiled-header test (pch_test.py): it completes a class the
 // prefix declares, and uses what the prefix defines.
 struct Forward {
     char c;

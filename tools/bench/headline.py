@@ -220,7 +220,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     r.add_argument("--quiet", action="store_true", help="logs only, no build output on screen")
     r.add_argument("--history", action="store_true",
                    help="ours: ucc-build schedules by the times of earlier runs (results/ucc-build-history.txt) and adds this run's")
-    r.add_argument("--ucc-frontend", "--sema-dump", default=str(REPO / "build" / "default" / "tests" / "sema" / "Release" / "ucc-frontend.exe"))
+    r.add_argument("--ucc-frontend", "--sema-dump", default=str(REPO / "build" / "release" / "bin" / ("ucc-frontend.exe" if os.name == "nt" else "ucc-frontend")))
     r.add_argument("--ucc-build", default=str(REPO / "build" / "default" / "src" / "exec" / "Release" / "ucc-build.exe"))
     r.add_argument("--clang", default=r"C:\Program Files\LLVM\bin\clang.exe")
     r.add_argument("--clang-cl", default=r"C:\Program Files\LLVM\bin\clang-cl.exe")

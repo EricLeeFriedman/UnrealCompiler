@@ -9,10 +9,10 @@ that applies to us passing.
 ## Running them
 
 ```sh
-cmake --build build/ninja-release --target ucc-frontend
+python3 build.py --compiler clang++
 python3 tests/conformance/conformance.py fetch --cache ~/conformance-cache
 python3 tests/conformance/conformance.py run torture --cache ~/conformance-cache \
-    --ucc-frontend build/ninja-release/tests/sema/ucc-frontend --out torture.json
+    --ucc-frontend build/release/bin/ucc-frontend --out torture.json
 python3 tests/conformance/conformance.py check torture.json
 ```
 

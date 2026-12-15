@@ -29,5 +29,5 @@ Still to come: our own IR and optimizer in place of LLVM, and the server's snaps
 
 Rules for all code under `src/`: no heap (arenas only), no exceptions, no RTTI, plain-data
 types with no constructors or destructors, data referred to by 32-bit index or `Id<Tag>`
-instead of pointer. `ctest` enforces the first four. The full list, with reasons, is in
+instead of pointer. `python build.py test` enforces the first four. The full list, with reasons, is in
 [docs/coding-standards.md](../docs/coding-standards.md).

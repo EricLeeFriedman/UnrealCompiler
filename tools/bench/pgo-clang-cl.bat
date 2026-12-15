@@ -13,4 +13,4 @@ set "PATH=%ProgramFiles(x86)%\Microsoft Visual Studio\Installer;%LLVM%;%PATH%"
 for /f "usebackq delims=" %%i in (`vswhere -latest -products * -property installationPath`) do set "VS=%%i"
 call "%VS%\VC\Auxiliary\Build\vcvars64.bat" >nul || exit /b 1
 cd /d "%~dp0..\.."
-"%PYTHON%" tools\bench\pgo.py --preset shipping-clang-cl --build-dir "%BUILD%" --jobs "%~1" --llvm-profdata "%LLVM%\llvm-profdata.exe"
+"%PYTHON%" tools\bench\pgo.py --compiler clang-cl --build-dir "%BUILD%" --jobs "%~1" --llvm-profdata "%LLVM%\llvm-profdata.exe"

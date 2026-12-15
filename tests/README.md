@@ -34,4 +34,5 @@ automated differential check: the same TU compiled by clang-cl and by our compil
 on record layouts, mangled names, calling convention and runtime behaviour. The inputs are
 the `compile_commands.json` that `tools\bench\bench.bat compile-db` captures from UBT.
 
-Run everything with `ctest --test-dir build -C Debug --output-on-failure` after building.
+Build and run everything with `python build.py all` (or `python build.py test` after a build;
+add test name patterns to run only those).

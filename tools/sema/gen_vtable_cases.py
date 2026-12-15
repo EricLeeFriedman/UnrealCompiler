@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 r"""Writes tests/sema/sema_vtable_cases.inc from tests/sema/vtable_cases.txt: each case with its classes' tables of virtual functions.
 
-    python tools/sema/gen_vtable_cases.py --ucc-frontend build/default/tests/sema/Release/ucc-frontend.exe
+    python tools/sema/gen_vtable_cases.py --ucc-frontend build/release/bin/ucc-frontend.exe
 
 Every case is given to clang (C++20, the Microsoft ABI, -emit-llvm), whose IR has each table it
 emits as a constant: the functions' mangled names in slot order, under the table's own name

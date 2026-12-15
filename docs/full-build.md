@@ -20,7 +20,7 @@ and clang's for each to COFF objects, and compares their symbols:
 
 ```
 python3 tools/ir/compare_suite_objects.py --work /tmp/compile-suite --windows-root /tmp/compile-suite/root \
-    --build build/ninja-release --clang /opt/llvm20/bin/clang++ --readobj llvm-readobj-18 \
+    --build build/release --clang /opt/llvm20/bin/clang++ --readobj llvm-readobj-18 \
     --undname llvm-undname-18 [--sample 100] [--summary out.json] [<job>...]
 ```
 
@@ -157,16 +157,16 @@ started). Before measuring compile times, run a round without `--incremental`.
 ## The compiler the timings are measured with
 
 Compile times for the headline come from the shipping build of our compiler: Release with
-link-time optimization (`cmake --preset shipping`, `UC_LTO=ON`) and profile-guided optimization
+link-time optimization (`build.py --lto`) and profile-guided optimization
 trained on the editor's unity files. `tools/bench/pgo.py` builds it in one go:
 
 ```
 python tools/bench/pgo.py --build-dir build/shipping-pgo --jobs train-jobs.txt [--windows-root R] \
-    [--cmake-arg=-DCMAKE_CXX_COMPILER=clang-cl --llvm-profdata <LLVM>/bin/llvm-profdata.exe]
+    [--compiler clang-cl --llvm-profdata <LLVM>/bin/llvm-profdata.exe]
 ```
 
-It builds the instrumented `ucc-frontend` (`UC_PGO=generate`), runs it on the training compiles with
-`--ir --no-debug-info` as the build does, then builds again from what it wrote (`UC_PGO=use`):
+It builds the instrumented `ucc-frontend` (`build.py --pgo generate`), runs it on the training compiles with
+`--ir --no-debug-info` as the build does, then builds again from what it wrote (`--pgo use`):
 
 - clang and clang-cl merge their `.profraw` files with `llvm-profdata`, which must come from the
   same LLVM as the compiler.
@@ -180,7 +180,7 @@ different files.
 Measured on Linux (gcc 13; this machine's clang has no profile runtime): trained on 60 of the 179
 runnable editor unity files and evaluated on the other 119, LTO+PGO took 251 s against 269 s for
 LTO alone (−6.5%), with identical IR. `-march=x86-64-v3` (AVX2) on top gained 1.5%, within the
-noise, so the presets leave it out.
+noise, so build.py leaves it out.
 
 `tools/bench/llvm_ab.py` times the LLVM step itself with two or more clang builds on the same
 modules (the largest of a build's `<work>/ll`), in turns, and checks their objects are the same

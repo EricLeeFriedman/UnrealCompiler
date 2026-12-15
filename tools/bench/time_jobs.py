@@ -2,7 +2,7 @@
 """Times builds of ucc-frontend against each other on the same compiles, and checks their IR is the same.
 
     python tools/bench/time_jobs.py --jobs eval-jobs.txt --out <scratch dir> \
-        msvc=build/ship-msvc/tests/sema/ucc-frontend.exe clang-cl=build/ship-clang-cl/tests/sema/ucc-frontend.exe
+        msvc=build/ship-msvc/bin/ucc-frontend.exe clang-cl=build/ship-clang-cl/bin/ucc-frontend.exe
 
 --jobs is a ucc-frontend jobs file (a line per compile: the job file, a tab, an output path; the
 output path is replaced). For each compile, every build runs in turn, so they see the same file

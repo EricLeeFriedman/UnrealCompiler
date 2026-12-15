@@ -315,7 +315,15 @@ class EndToEndTests(unittest.TestCase):
             "assert sorted(kinds) == ['available_externally', 'weak_odr', 'weak_odr'], kinds\n"
             "(out / 'linked').write_text('ok')\n", encoding="utf-8")
         actions.append({"Id": 4, "Type": "Link", "CommandPath": sys.executable, "CommandArguments": f'"{check}" "{out}" m1 m2 m3',
-                        "WorkingDirectory": str(src), "PrerequisiteActions": [1, 2, 3], "ProducedItems": [str(out / "linked.dll")]})
+                        "WorkingDirectory": str(src), "PrerequisiteActions": [1, 2, 3, 5], "ProducedItems": [str(out / "linked.dll")]})
+        # As UBT plans a DLL on Windows: its import library is made from the same objects first.
+        lib_check = self.root / "lib_check.py"
+        lib_check.write_text("import sys, pathlib\nout = pathlib.Path(sys.argv[1])\n"
+                             "assert all((out / (n + '.obj')).exists() for n in sys.argv[2:])\n(out / 'linked.lib').write_text('lib')\n",
+                             encoding="utf-8")
+        actions.append({"Id": 5, "Type": "Link", "CommandPath": sys.executable, "CommandArguments": f'"{lib_check}" "{out}" m1 m2 m3',
+                        "WorkingDirectory": str(src), "PrerequisiteActions": [1, 2, 3],
+                        "ProducedItems": [str(out / "linked.lib"), str(out / "linked.exp")]})
         (self.root / "share-actions.json").write_text(json.dumps({"Actions": actions}), encoding="utf-8")
         env = dict(os.environ, UCC_DISABLE="1", UCC_KEEP_IR="1")
         r = subprocess.run([os.environ["UCC_TEST_BUILD"], "run", "--share-inline", "--jobs", "2", str(self.root / "share-actions.json")],

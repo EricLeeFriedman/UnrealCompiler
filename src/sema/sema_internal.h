@@ -802,6 +802,11 @@ enum class Overload : u8 {
     Chosen,     // `value` is what the chosen function returns
     AllReturn,  // which is chosen is not decided, but every one that could be returns `value`
 };
+// How deep operands that are only judged (Sema::unevaluated) may nest before one is not judged:
+// deep enough for a range adaptor's constraint that asks whether its view's call is noexcept,
+// which asks of the view's constructor ("lst | views::take(n)" of MSVC's STL).
+enum : u32 { kMaxUnevaluated = 16 };
+
 struct OverloadResult {
     Overload kind;
     u8 worst;   // Chosen: 1 if every argument fits exactly, 2 if some is promoted or converted, 3 if

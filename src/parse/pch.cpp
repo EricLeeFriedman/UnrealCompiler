@@ -57,7 +57,7 @@ bool pch_write(const char* path, Str prelude, const Pp* pp, const PpOptions& opt
     if (prelude.len > kPchHeaderAt || arenas > kMaxArenas) return false;
     // The prelude, the header and the records, padded to where the first arena's bytes go.
     alignas(8) u8 head[kPchHeaderAt + sizeof(PchHeader) + kMaxArenas * 24] = {};
-    std::memcpy(head, prelude.data, prelude.len);
+    if (prelude.len != 0) std::memcpy(head, prelude.data, prelude.len);
     PchHeader header = {};
     std::memcpy(header.magic, kMagic, sizeof(kMagic));
     header.program = pch_program();

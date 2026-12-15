@@ -314,7 +314,10 @@ i32 cc_compile(Arena* arena, const CcSettings& settings, Slice<Str> raw) {
         // frontend of its own that goes before the one that makes the object (which reads the
         // header from the source file, as clang-cl's /Yc does).
         Frontend image = {};
-        if (frontend_init(arena, &image, true) && image.placed) {
+        bool made = frontend_init(arena, &image, true);
+        // (Where a sanitizer keeps its own memory at the image's addresses there is no image.)
+        if (made && !image.placed && settings.verbose) errf("ucc: %s: the image's addresses are taken\n", cc.source.data);
+        if (made && image.placed) {
             PpOptions prefix = options;
             prefix.forced_includes = {&image_header, 1};
             prefix.prefix_only = true;

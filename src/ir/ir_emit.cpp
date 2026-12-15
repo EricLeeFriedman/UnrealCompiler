@@ -26196,6 +26196,8 @@ static bool eh_push(Emit* e, u32 pad, u32 next) {
 
 static void eh_pop(Emit* e) {
     if (e->eh_region_count > 1) --e->eh_region_count;
+    // (A constructor's parts made in the try are destroyed before its handlers run.)
+    while (e->part_count != 0 && e->part_region[e->part_count - 1] >= e->eh_region_count) --e->part_count;
     eh_mark(e);
 }
 
@@ -26223,7 +26225,24 @@ static bool eh_may_throw(const Emit* e, const char* line, u64 len, u64 call_at) 
     ++name;
     if (name < open && *name == '"') ++name;
     if (open - name >= 3 && name[0] == '?' && name[1] == '?' && (name[2] == '1' || (name[2] == '_' && open - name >= 4 && name[3] == 'D'))) return false;
-    if (e->m->unwind && name < open && name[0] != '?' && !(open - name >= 18 && std::memcmp(name, "_CxxThrowException", 18) == 0)) return false;
+    if (e->m->unwind && name < open && name[0] != '?' && !(open - name >= 18 && std::memcmp(name, "_CxxThrowException", 18) == 0)) {
+        // (A C function throws only if it says so, as longjmp does: "noexcept(false)".)
+        u64 n = static_cast<u64>(open - name);
+        if (n != 0 && name[n - 1] == '"') --n;
+        const Str callee = Str{name, n};
+        const u32* at = e->m->used_index.find(hash_str(callee));
+        if (at == nullptr || *at == 0) return false;
+        u32 index = *at - 1;
+        if (!str_eq(e->m->used.data[index].name, callee)) {
+            index = e->m->used.count;
+            for (u32 i = 0; i < e->m->used.count; ++i) {
+                if (str_eq(e->m->used.data[i].name, callee)) index = i;
+            }
+            if (index == e->m->used.count) return false;
+        }
+        const Used& used = e->m->used.data[index];
+        return used.is_function && used.decl != 0 && declared_may_throw(e->s, used.decl);
+    }
     return true;
 }
 

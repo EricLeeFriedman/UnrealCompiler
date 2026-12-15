@@ -1,0 +1,37 @@
+typedef unsigned long long u64;
+typedef long long i64;
+
+struct Wide {
+    u64 w[2];
+    constexpr Wide() : w{} {}
+    template <class T> constexpr Wide(const T v) : w{static_cast<u64>(v)} {}
+    friend constexpr bool operator==(const Wide& a, const Wide& b) { return a.w[0] == b.w[0] && a.w[1] == b.w[1]; }
+    friend constexpr Wide operator&(const Wide& a, const Wide& b) {
+        Wide x;
+        x.w[0] = a.w[0] & b.w[0];
+        x.w[1] = a.w[1] & b.w[1];
+        return x;
+    }
+};
+
+// A number for a parameter of a class, made by its converting constructor.
+constexpr u64 low(const Wide& x) { return x.w[0]; }
+constexpr Wide same(Wide x) { return x; }
+
+// A local number given no initializer (C++20), written before it is read.
+constexpr int written_later(int n) {
+    i64 t;
+    t = n;
+    t -= 1;
+    return static_cast<int>(t);
+}
+
+int run(void) {
+    int r = 0;
+    if constexpr (low(5) == 5) r += 1;
+    if constexpr (same(6).w[0] == 6) r += 2;
+    if constexpr ((Wide{4} & Wide{3}) == 0) r += 4;
+    constexpr int seven = written_later(8);
+    if constexpr (seven == 7) r += 8;
+    return r;
+}

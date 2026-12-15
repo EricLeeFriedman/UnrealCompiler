@@ -7167,14 +7167,14 @@ bool eval(Eval* e, u32 node, Value* out, u32 depth) {
                 // "__attribute__((aligned(256)))".
                 u32 inner = child;
                 while (inner != 0 && s->p->nodes.data[inner].kind == NodeKind::Paren) inner = s->p->nodes.data[inner].first;
-                u32 named = inner != 0 && s->p->nodes.data[inner].kind == NodeKind::Name ? s->p->nodes.data[inner].ref : 0;
-                if (named != 0 && (s->p->decls.data[named].kind == DeclKind::Var || s->p->decls.data[named].kind == DeclKind::Function)) {
+                u32 aligned_decl = inner != 0 && s->p->nodes.data[inner].kind == NodeKind::Name ? s->p->nodes.data[inner].ref : 0;
+                if (aligned_decl != 0 && (s->p->decls.data[aligned_decl].kind == DeclKind::Var || s->p->decls.data[aligned_decl].kind == DeclKind::Function)) {
                     // (Any of its declarations may say so: "void f(void) __attribute__((aligned(256)));"
                     // before its definition.)
                     u32 all[16] = {};
-                    u32 count = sema_redeclarations(s, named, all, 16);
+                    u32 count = sema_redeclarations(s, aligned_decl, all, 16);
                     for (u32 i = 0; i < count; ++i) align = max_of(align, sema_decl_align(s, all[i], e->env.inst));
-                    align = max_of(align, sema_decl_align(s, named, e->env.inst));
+                    align = max_of(align, sema_decl_align(s, aligned_decl, e->env.inst));
                 }
             }
             *out = make_value(n.kind == NodeKind::Sizeof ? size : align, 64, true);

@@ -372,7 +372,10 @@ i32 cc_compile(Arena* arena, const CcSettings& settings, Slice<Str> raw) {
         }
         else if (settings.verbose && !front.from_image) errf("ucc: %s: %s is not an image for this compile\n", cc.source.data, image_path.data);
         if (front.from_image) {
-            // (Then the rest, as tools/ucc-frontend goes on from a precompiled prefix.)
+            // (Then the rest, as tools/ucc-frontend goes on from a precompiled prefix. The image's
+            // directory listings are from when the PCH was made, before the actions between it
+            // and this compile wrote their headers.)
+            file_tree_forget_listings(&session->tree);
             prefix_decls = parser->decls.count;
             if (!pp_enter_main(pp, options)) return kCcErrors;
             pp_run(pp);

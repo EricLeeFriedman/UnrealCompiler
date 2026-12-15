@@ -257,6 +257,7 @@ int main(int argc, char** argv) {
                     return 2;
                 }
                 if (from_pch) {
+                    file_tree_forget_listings(&session.tree);  // (files made since the image)
                     from_pch = pp_enter_main(&pp, job.options);
                     if (pch_obj) job_ir_options.prefix_decls = parser.decls.count;
                 } else {

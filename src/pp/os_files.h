@@ -18,4 +18,13 @@ using OsDirVisitor = void (*)(void* user, Str name, bool is_directory);
 // if the directory cannot be listed (it does not exist, or is a file).
 bool os_dir_list(Str path, OsDirVisitor visit, void* user);
 
+// The time now, on the clock file times are kept by: 100 ns units since 1601 on Windows,
+// nanoseconds since 1970 elsewhere.
+u64 os_file_clock();
+
+// When the entries of the directory (or the file) at `path` last changed, on os_file_clock's
+// clock: a directory's time moves when an entry is made, removed or renamed in it. 0 if it
+// cannot be read.
+u64 os_path_changed(Str path);
+
 }  // namespace uc

@@ -165,8 +165,9 @@ class EndToEndTests(unittest.TestCase):
         common = f'/I "inc"\n/DSCALE=2\n/Zp8\n/MD\n/c\n'
         (src / "pch.rsp").write_text(f'"..{os.sep}out{os.sep}Pch.cpp"\n{common}/Yc"Pch.h"\n/Fp"{out / "Pch.h.pch"}"\n/Fo"{out / "Pch.h.obj"}"\n'
                                      f'/clang:-MD\n/clang:-MF"{out / "Pch.h.obj.d"}"\n', encoding="utf-8")
-        (src / "use.cpp").write_text("int use(Shape s) { return s.corners() + Exported().f(); }\n", encoding="utf-8")
-        (src / "use.rsp").write_text(f'"use.cpp"\n{common}/FI"{out / "Pch.h"}"\n/Fo"{out / "use.cpp.obj"}"\n', encoding="utf-8")
+        # late.h is made after the PCH, in the folder the image listed, as UBT's ISPC headers are.
+        (src / "use.cpp").write_text('#include "late.h"\nint use(Shape s) { return s.corners() + Exported().f() + LATE; }\n', encoding="utf-8")
+        (src / "use.rsp").write_text(f'"use.cpp"\n{common}/I "{out}"\n/FI"{out / "Pch.h"}"\n/Fo"{out / "use.cpp.obj"}"\n', encoding="utf-8")
         env = dict(os.environ, UCC_DISABLE="1", UCC_VERBOSE="1", UCC_KEEP_IR="1")
 
         r = subprocess.run([shim, "@pch.rsp"], cwd=src, capture_output=True, text=True, env=env)
@@ -186,6 +187,7 @@ class EndToEndTests(unittest.TestCase):
         self.assertIn("define weak_odr dso_local dllexport", ll)
         self.assertNotIn("corners", ll)
 
+        (out / "late.h").write_text("#define LATE 3\n", encoding="utf-8")
         r = subprocess.run([shim, "@use.rsp"], cwd=src, capture_output=True, text=True, env=env)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("compiled by our frontend", r.stderr)
@@ -199,7 +201,7 @@ class EndToEndTests(unittest.TestCase):
         self.assertNotIn("from the image", r.stderr)
         self.assertEqual(Path(f"{out / 'use.cpp.obj'}.ucc.ll").read_bytes(), from_image)
         # A compile with other predefines reads the header itself.
-        (src / "other.rsp").write_text(f'"use.cpp"\n{common}/DOTHER=1\n/FI"{out / "Pch.h"}"\n/Fo"{out / "other.cpp.obj"}"\n', encoding="utf-8")
+        (src / "other.rsp").write_text(f'"use.cpp"\n{common}/DOTHER=1\n/I "{out}"\n/FI"{out / "Pch.h"}"\n/Fo"{out / "other.cpp.obj"}"\n', encoding="utf-8")
         r = subprocess.run([shim, "@other.rsp"], cwd=src, capture_output=True, text=True, env=env)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("compiled by our frontend", r.stderr)

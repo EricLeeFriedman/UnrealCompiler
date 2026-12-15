@@ -492,10 +492,16 @@ Named resolve_using(Sema* s, u32 decl, u32 inst, u32 tok, bool with_args) {
     u32 name_tok = d.tok;
     if (name_tok < 2 || !tok_is(s, name_tok - 1, Tok::ColonColon) || d.name == 0 || d.name >= kNameSpecial) return named_none(s, Why::Syntax, tok);
     u32 first = name_tok;
+    u32 nested = 0;  // closing brackets passed, of template arguments or decltype(...)
     for (u32 steps = 0; first > 0 && steps < 4096; ++steps) {
         Kw k = kw_at(s, first - 1);
         Tok kind = tok_at(s, first - 1).kind;
-        if (k == Kw::using_ || k == Kw::typename_) break;
+        // (Or the comma before a later name of one declaration, "using a::h, a::less;", but not
+        // one between template arguments, "using B<int, char>::f;".)
+        if (k == Kw::using_ || k == Kw::typename_ || (kind == Tok::Comma && nested == 0)) break;
+        if (kind == Tok::Greater || kind == Tok::RParen) ++nested;
+        if (kind == Tok::GreaterGreater) nested += 2;
+        if ((kind == Tok::Less || kind == Tok::LParen) && nested > 0) --nested;
         if (kind == Tok::Semi || kind == Tok::LBrace || kind == Tok::RBrace) return named_none(s, Why::Syntax, tok);
         --first;
     }

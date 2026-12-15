@@ -5251,6 +5251,24 @@ static int operator_against_builtin(Sema* s, const OverloadResult& r, const Expr
     return 0;
 }
 
+// The class a static member function being typed is a member of, as a type; 0 if it is in
+// none, or the class depends on parameters not bound here.
+static QualType static_member_class(Typer* t) {
+    Sema* s = t->s;
+    const Parser* p = s->p;
+    if (t->function == 0 || t->in_template) return 0;
+    const Decl& d = p->decls.data[t->function];
+    const Scope& scope = p->scopes.data[d.scope];
+    if (scope.kind != ScopeKind::Class || scope.owner == 0 || (d.flags & kDeclFriend)) return 0;
+    bool outside = false;
+    u32 cls_inst = owner_inst(s, t->function, t->env.inst, &outside);
+    if (outside) return 0;
+    if (cls_inst == 0) return decl_is_dependent(s, scope.owner) ? 0 : type_record(s, tag_key(s, scope.owner), 0);
+    const Inst& in = s->insts.data[cls_inst];
+    if (in.pattern != scope.owner || in.tmpl == 0 || p->decls.data[in.tmpl].kind != DeclKind::ClassTemplate) return 0;
+    return type_record(s, p->decls.data[in.tmpl].target, cls_inst);
+}
+
 static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
     Sema* s = t->s;
     const Parser* p = s->p;
@@ -5422,9 +5440,12 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
         }
         if (target->ref == 0 && plain) {
             operator_name = operator_name_at(s, target->tok);
-            if (operator_name != 0 && t->cls != 0) {
-                if (!t->this_known) return unknown();
-                const Type own = canonical_type(s, t->this_type != 0 ? t->this_type : type_record(s, tag_key(s, t->cls), 0));
+            // (In a static member function, which has no object: its class's, "operator()(w, n)"
+            // in the static call operator of ranges::advance.)
+            QualType static_own = operator_name != 0 && t->cls == 0 ? static_member_class(t) : 0;
+            if (operator_name != 0 && (t->cls != 0 || static_own != 0)) {
+                if (t->cls != 0 && !t->this_known) return unknown();
+                const Type own = canonical_type(s, static_own != 0 ? static_own : t->this_type != 0 ? t->this_type : type_record(s, tag_key(s, t->cls), 0));
                 Why why = Why::None;
                 Found in_class = lookup_in_class(s, own.a, own.d, operator_name, &found, &inst, &why, 0);
                 if (in_class == Found::Unknown) return unknown();
@@ -8652,6 +8673,40 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
                 OverloadResult r = resolve_constructor(s, canonical(s, object.type) & ~kQualMask, &other, 1, true, false);
                 if (r.kind == Overload::None || (r.kind == Overload::Unknown && r.why == kWhyNoCandidate)) return 0;
             }
+            if (ca.kind == TypeKind::Record && cb.kind == TypeKind::Record && (ca.a != cb.a || ca.d != cb.d)) {
+                // Two classes: none in common where neither converts to the other, by a
+                // conversion function (neither has any) or a constructor that is not explicit
+                // (an iterator and its sentinel, std::common_reference's test).
+                auto converts = [&](const Expr& from, const Type& cf, const Type& ct, QualType to) {
+                    // (To a base, or what cannot be told.)
+                    bool derived = false;
+                    Why why = Why::None;
+                    if (!is_base_of(s, Entity{ct.a, ct.d}, Entity{cf.a, cf.d}, &derived, &why, 0) || derived) return true;
+                    // (By a conversion function to the class, or to one derived from it.)
+                    u32 found = 0;
+                    u32 inst = 0;
+                    Found looked = lookup_in_class(s, cf.a, cf.d, kNameConversion, &found, &inst, &why, 0);
+                    if (looked == Found::Unknown) return true;
+                    u32 scope = looked == Found::Yes ? p->decls.data[found].scope : 0;
+                    for (u32 x = scope != 0 ? found : 0, steps = 0; x != 0; x = p->decls.data[x].prev_named, ++steps) {
+                        const Decl& d = p->decls.data[x];
+                        if (steps >= 64) return true;
+                        if (d.scope != scope || d.name != kNameConversion) continue;
+                        if (d.kind != DeclKind::Function) return true;
+                        QualType target = conversion_target(s, x, inst);
+                        if (target == 0 || is_unresolved(s, target)) return true;
+                        Type tc = canonical_type(s, target);
+                        if (tc.kind == TypeKind::LValueRef || tc.kind == TypeKind::RValueRef) tc = canonical_type(s, tc.a);
+                        if (tc.kind != TypeKind::Record) continue;
+                        if (!is_base_of(s, Entity{ct.a, ct.d}, Entity{tc.a, tc.d}, &derived, &why, 0) || derived) return true;
+                    }
+                    u32 base_inst = 0;
+                    if (looked == Found::Yes && class_conversion_to(s, from.type, to, &base_inst, false) != 0) return true;
+                    OverloadResult r = resolve_constructor(s, canonical(s, to) & ~kQualMask, &from, 1, true, false);
+                    return !(r.kind == Overload::None || (r.kind == Overload::Unknown && r.why == kWhyNoCandidate));
+                };
+                if (!converts(a, ca, cb, b.type) && !converts(b, cb, ca, a.type)) return 0;
+            }
             return -1;
         }
         default: return -1;
@@ -8909,8 +8964,14 @@ static int expression_throws(Typer* t, u32 node, u32 depth) {
             return result;
         }
         case NodeKind::NamedCast:
-        case NodeKind::CStyleCast: {
+        case NodeKind::CStyleCast:
+        case NodeKind::Construct: {
             // To a reference, a pointer or a number, of a value that is not a class: no call.
+            // ("bool(x)" is a cast too, of its one argument.)
+            if (n.kind == NodeKind::Construct) {
+                u32 only = n.first != 0 ? p->nodes.data[n.first].next : 0;
+                if (only == 0 || p->nodes.data[only].next != 0 || p->nodes.data[only].kind == NodeKind::InitList) return -1;
+            }
             if (n.kind == NodeKind::NamedCast && kw_at(s, n.tok) == Kw::dynamic_cast_) return -1;
             // (A class made by the cast is made by a constructor: not followed.)
             Type to = canonical_type(s, typed.type);
@@ -8921,7 +8982,18 @@ static int expression_throws(Typer* t, u32 node, u32 depth) {
             Type fc = canonical_type(s, from.type);
             if (fc.kind == TypeKind::LValueRef || fc.kind == TypeKind::RValueRef) fc = canonical_type(s, fc.a);
             bool to_reference = typed.category != kPrvalue;
-            if ((fc.kind == TypeKind::Record || fc.kind == TypeKind::Closure) && !to_reference) return -1;  // a conversion function
+            if (fc.kind == TypeKind::Closure && !to_reference) return -1;
+            if (fc.kind == TypeKind::Record && !to_reference) {
+                // By a conversion function: to the type exactly, else the class's one to a
+                // number or pointer ("static_cast<bool>(a == b)" of a class with "operator bool").
+                u32 inst = 0;
+                u32 fn = class_conversion_to(s, from.type, typed.type, &inst, true);
+                if (fn == 0) fn = class_scalar_function(s, from.type, true, &inst);
+                if (fn == 0) return -1;
+                int r = function_throws(s, fn, inst, depth);
+                if (r == 1) return 1;
+                if (r < 0) result = -1;
+            }
             child(operand);
             return result;
         }

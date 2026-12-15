@@ -1,0 +1,42 @@
+// Overloads alike but for a requires-clause: the constrained one, beside one whose deduced
+// return type is not worked out for overload resolution. Later names of one
+// using-declaration in a template's body; noexcept of a conversion to bool; the conditional
+// of two unrelated classes in a constraint; a static operator() that calls its other overload
+// by name.
+template <class T> constexpr bool is_big = sizeof(T) > 2;
+template <class T>
+struct counter {
+    int n;
+    auto operator--() & { return n; }
+    constexpr counter& operator--() & noexcept requires is_big<T> { n -= 2; return *this; }
+};
+namespace lib { struct tag { int v; }; constexpr int use(tag t) { return t.v; } }
+namespace other { struct tag { int w; }; }
+using namespace other;
+template <class T> constexpr int via_using() { using lib::use, lib::tag; return use(tag{T(5)}); }
+struct truth { bool v; constexpr operator bool() const noexcept { return v; } };
+struct maybe { bool v; constexpr operator bool() const { return v; } };
+template <class T> T&& make() noexcept;
+struct first { int a; };
+struct second { int b; };
+template <class A, class B> constexpr int common() { return 1; }
+template <class A, class B> requires requires { true ? make<const A&>() : make<const B&>(); } constexpr int common() { return 2; }
+struct advance {
+    static constexpr int operator()(int*& w, long long n) { w += n; return 1; }
+    template <class S> requires (sizeof(S) == 1) static constexpr int operator()(int*& w, S) { return operator()(w, 2LL) + 10; }
+};
+
+int run(void) {
+    counter<int> c{10};
+    --c;
+    int r = c.n;
+    r += via_using<int>() * 100;
+    if constexpr (noexcept(static_cast<bool>(make<truth>())) && noexcept(bool(make<truth>()))) r += 1000;
+    if constexpr (!noexcept(static_cast<bool>(make<maybe>()))) r += 2000;
+    r += common<first, second>() * 10000;
+    r += common<first, first>() * 100000;
+    int x[4] = {};
+    int* p = x;
+    r += advance{}(p, 'c') * 1000000;
+    return r + static_cast<int>(p - x);
+}

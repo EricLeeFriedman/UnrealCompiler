@@ -9541,6 +9541,28 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
         putf(e->out, "  %.*s = call ptr @llvm.%s(i32 0)\n", S(v.text), frame ? "frameaddress.p0" : "returnaddress");
         return v;
     }
+    if ((str_eq(name, str_lit("_setjmp")) || str_eq(name, str_lit("_setjmpex"))) && argc == 1) {
+        // setjmp (<setjmp.h> makes it _setjmp), called as clang-cl calls it on x64: with this
+        // function's frame address as a second argument, which the runtime keeps in the buffer
+        // for longjmp's unwinding to stop at, and as a call that returns twice, so that nothing
+        // is kept in a register across the second return. (Called as declared, with the buffer
+        // alone, the frame in the buffer is whatever the register held: longjmp's unwinding
+        // then fails, STATUS_BAD_STACK.)
+        bool ex = name.len == 9;
+        Val buffer = rvalue(e, args[0]);
+        if (e->why != nullptr) return Val{};
+        if (buffer.scalar.kind != kPointer) return fail(e, "a setjmp of something that is not a jump buffer");
+        if (v.scalar.kind != kInt || v.scalar.bits != 32) return fail(e, "a setjmp whose result is not an int");
+        use_intrinsic(e, "ptr @llvm.frameaddress.p0(i32)");
+        use_intrinsic(e, ex ? "i32 @\"_setjmpex\"(ptr, ptr, ...) returns_twice" : "i32 @\"_setjmp\"(ptr, ptr, ...) returns_twice");
+        ensure_block(e);
+        Str frame = temp_name(e);
+        putf(e->out, "  %.*s = call ptr @llvm.frameaddress.p0(i32 0)\n", S(frame));
+        v.text = temp_name(e);
+        putf(e->out, "  %.*s = call i32 (ptr, ptr, ...) @\"%s\"(ptr %.*s, ptr %.*s) returns_twice\n", S(v.text), ex ? "_setjmpex" : "_setjmp", S(buffer.text),
+             S(frame));
+        return v;
+    }
     if (str_eq(name, str_lit("_AddressOfReturnAddress")) && argc == 0) {
         // Where this function's return address is kept: there is no function of the name.
         use_intrinsic(e, "ptr @llvm.addressofreturnaddress.p0()");
@@ -11063,7 +11085,7 @@ Val call_expr(Emit* e, u32 node) {
             Str text = ident_text(s, cd.name);
             static const char* const declared[] = {"__va_start", "_ReadWriteBarrier", "_ReadBarrier", "_WriteBarrier", "_mm_sfence", "_mm_lfence",
                                                    "_mm_mfence", "_mm_pause", "_alloca", "_BitScanForward", "_BitScanForward64", "_BitScanReverse",
-                                                   "_BitScanReverse64", "_umul128", "_mul128", "__umulh", "__mulh",
+                                                   "_BitScanReverse64", "_umul128", "_mul128", "__umulh", "__mulh", "_setjmp", "_setjmpex",
                                                    "_exception_info", "_exception_code", "__rdtsc", "__cpuid", "__cpuidex",
                                                    "_xgetbv", "__readgsqword", "__readgsdword", "__readgsword", "__readgsbyte",
                                                    "__shiftright128", "__shiftleft128", "_mm_getcsr", "_mm_setcsr", "_mm_prefetch",

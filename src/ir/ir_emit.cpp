@@ -91,17 +91,18 @@ static DeclaredSpecials declared_specials(Sema* s, const RecordLayout* layout);
 namespace {
 
 // kPair: a pointer to a member function of a class with more than one base, the function's address
-// and the adjustment of "this", { ptr, i32 }.
-enum : u8 { kNone, kVoid, kBool, kInt, kFloat, kPointer, kVector, kPair };
+// and the adjustment of "this", { ptr, i32 }. kComplex: C's "_Complex T", its real and imaginary
+// parts side by side, { T, T }.
+enum : u8 { kNone, kVoid, kBool, kInt, kFloat, kPointer, kVector, kPair, kComplex };
 enum : u32 { kNoLabel = 0xFFFFFFFFu };
 
 // What a type is to the machine. A bool is one bit as a value and a byte in memory.
 struct Scalar {
     u8 kind;
-    u8 bits;         // kInt and kFloat: 8, 16, 32 or 64; kVector: of one element
-    bool is_signed;  // kInt, and a kVector's elements if they are integers
+    u8 bits;         // kInt and kFloat: 8, 16, 32 or 64; kVector and kComplex: of one element
+    bool is_signed;  // kInt, and a kVector's or kComplex's elements if they are integers
     u8 lanes;        // kVector: how many elements
-    bool lane_float; // kVector: the elements are floating
+    bool lane_float; // kVector and kComplex: the elements are floating
 };
 UC_ASSERT_PLAIN_DATA(Scalar);
 
@@ -667,6 +668,17 @@ Scalar scalar_of(Sema* s, QualType type) {
             v.lane_float = element.kind == kFloat;
             return v;
         }
+        case TypeKind::Complex: {
+            // (Of integers too, GNU's "_Complex int".)
+            Scalar element = scalar_of(s, c.a);
+            if (element.kind != kInt && element.kind != kFloat) return none;
+            Scalar v = {};
+            v.kind = kComplex;
+            v.bits = element.bits;
+            v.is_signed = element.is_signed;
+            v.lane_float = element.kind == kFloat;
+            return v;
+        }
         case TypeKind::Enum: {
             u32 def = tag_definition(s, c.a);
             QualType under = decl_type(s, def != 0 ? def : c.a, c.d);
@@ -709,6 +721,10 @@ const char* reg_type(Scalar sc) {
         case kBool: return "i1";
         case kPointer: return "ptr";
         case kPair: return "{ ptr, i32 }";
+        case kComplex: {
+            if (sc.lane_float) return sc.bits == 32 ? "{ float, float }" : "{ double, double }";
+            return sc.bits == 8 ? "{ i8, i8 }" : sc.bits == 16 ? "{ i16, i16 }" : sc.bits == 32 ? "{ i32, i32 }" : "{ i64, i64 }";
+        }
         case kFloat: return sc.bits == 32 ? "float" : "double";
         case kInt: return sc.bits == 8 ? "i8" : sc.bits == 16 ? "i16" : sc.bits == 32 ? "i32" : "i64";
         case kVector: {
@@ -1562,6 +1578,43 @@ void store_member(Emit* e, Val value, Str address, const RecordLayout* layout, u
 // An lvalue whose address something will take: a bit-field has none, and is its value.
 Val with_address(Emit* e, Val v) { return v.is_lvalue && v.bit_width != 0 ? load(e, v) : v; }
 
+// The type of each part of a complex number, and the complex number of parts of a type.
+Scalar complex_part(Scalar sc) { return Scalar{sc.lane_float ? kFloat : kInt, sc.bits, sc.is_signed}; }
+Scalar complex_of(Scalar part) {
+    Scalar c = {};
+    c.kind = kComplex;
+    c.bits = part.bits;
+    c.is_signed = part.is_signed;
+    c.lane_float = part.kind == kFloat;
+    return c;
+}
+
+// Part `index` of the complex number `value`: 0 its real part, 1 its imaginary part.
+Str complex_get(Emit* e, Scalar sc, Str value, u32 index) {
+    ensure_block(e);
+    Str made = temp_name(e);
+    putf(e->out, "  %.*s = extractvalue %s %.*s, %u\n", S(made), reg_type(sc), S(value), index);
+    return made;
+}
+
+// The complex number of these parts.
+Str complex_make(Emit* e, Scalar sc, Str re, Str im) {
+    ensure_block(e);
+    Str half = temp_name(e);
+    Str made = temp_name(e);
+    const char* part = reg_type(complex_part(sc));
+    putf(e->out, "  %.*s = insertvalue %s poison, %s %.*s, 0\n", S(half), reg_type(sc), part, S(re));
+    putf(e->out, "  %.*s = insertvalue %s %.*s, %s %.*s, 1\n", S(made), reg_type(sc), S(half), part, S(im));
+    return made;
+}
+
+Val complex_part_val(Emit* e, Scalar sc, Str value, u32 index) {
+    Val v = {};
+    v.scalar = complex_part(sc);
+    v.text = complex_get(e, sc, value, index);
+    return v;
+}
+
 // The value `v` as a value of the machine type `to`. `is_explicit` for a cast that is written,
 // which may turn a pointer into an integer or back.
 Str to_scalar(Emit* e, Val v, Scalar to, bool is_explicit) {
@@ -1583,6 +1636,34 @@ Str to_scalar(Emit* e, Val v, Scalar to, bool is_explicit) {
         Str made = temp_name(e);
         putf(e->out, "  %.*s = bitcast %s %.*s to %s\n", S(made), reg_type(from), S(v.text), reg_type(to));
         return made;
+    }
+    if (from.kind == kComplex || to.kind == kComplex) {
+        // A complex number as another, part by part; as a real number, its real part; as a bool,
+        // whether either part is not zero. A real number as one has no imaginary part.
+        if (from.kind == kComplex && to.kind == kComplex) {
+            if (from.bits == to.bits && from.lane_float == to.lane_float) return v.text;
+            Str x = to_scalar(e, complex_part_val(e, from, v.text, 0), complex_part(to), is_explicit);
+            Str y = to_scalar(e, complex_part_val(e, from, v.text, 1), complex_part(to), is_explicit);
+            if (e->why != nullptr) return Str{};
+            return complex_make(e, to, x, y);
+        }
+        if (from.kind == kComplex) {
+            Val re = complex_part_val(e, from, v.text, 0);
+            if (to.kind != kBool) return to_scalar(e, re, to, is_explicit);
+            Str x = to_scalar(e, re, to, false);
+            Str y = to_scalar(e, complex_part_val(e, from, v.text, 1), to, false);
+            if (e->why != nullptr) return Str{};
+            Str made = temp_name(e);
+            putf(e->out, "  %.*s = or i1 %.*s, %.*s\n", S(made), S(x), S(y));
+            return made;
+        }
+        if (from.kind != kInt && from.kind != kFloat && from.kind != kBool) {
+            fail(e, "a conversion of this type to a complex number");
+            return Str{};
+        }
+        Str x = to_scalar(e, v, complex_part(to), is_explicit);
+        if (e->why != nullptr) return Str{};
+        return complex_make(e, to, x, to.lane_float ? str_lit("0.0") : str_lit("0"));
     }
     if (from.kind == kPair || to.kind == kPair) {
         // A pointer to a member function and its adjustment: true where the function is not
@@ -1792,7 +1873,7 @@ static bool computed_alike(Sema* s, u32 node, u32 depth, bool callee) {
 // The value of a number or a pointer that is zero-initialized: for a pointer to a data member,
 // -1, its null (0 is a first member's offset).
 Str zero_text(Sema* s, QualType type, Scalar sc) {
-    if (sc.kind == kVector || sc.kind == kPair) return str_lit("zeroinitializer");
+    if (sc.kind == kVector || sc.kind == kPair || sc.kind == kComplex) return str_lit("zeroinitializer");
     if (sc.kind == kPointer) return str_lit("null");
     if (sc.kind == kFloat) return str_lit("0.0");
     if (sc.kind == kBool) return str_lit("false");
@@ -2049,6 +2130,18 @@ bool member_data_of_incomplete(Sema* s, QualType type) {
     return canonical_type(s, c.b).kind == TypeKind::Record && !sema_size_align(s, c.b, &size, &align, &why);
 }
 
+// A complex number travels as a class of its two parts does: as an integer of its size where
+// that is 2, 4 or 8 bytes, else by the address of a copy (a result, where the caller says).
+void complex_passing(Passing* pass) {
+    if (pass->scalar.kind != kComplex) return;
+    u32 size = pass->scalar.bits / 4u;
+    bool small = size == 2 || size == 4 || size == 8;
+    pass->size = size;
+    pass->align = pass->scalar.bits / 8u;
+    pass->how = small ? kPassCoerced : kPassAddress;
+    pass->scalar = small ? Scalar{kInt, static_cast<u8>(size * 8), false} : Scalar{};
+}
+
 Passing param_passing(Sema* s, QualType type) {
     Passing pass = {};
     if (type == 0 || is_unresolved(s, type)) return pass;
@@ -2080,6 +2173,7 @@ Passing param_passing(Sema* s, QualType type) {
         pass.size = 16;
         pass.align = 8;
     }
+    complex_passing(&pass);
     return pass;
 }
 
@@ -2223,6 +2317,7 @@ Passing result_passing(Sema* s, QualType type, bool with_this) {
             pass.size = 16;
             pass.align = 8;
         }
+        complex_passing(&pass);
         return pass;
     }
     pass = param_passing(s, type);
@@ -6429,6 +6524,162 @@ Str arithmetic(Emit* e, Tok op, Scalar sc, Str a, Str b) {
 
 bool is_shift(Tok op) { return op == Tok::LessLess || op == Tok::GreaterGreater; }
 
+// |x| of a floating number of the type `sc`.
+Str float_magnitude(Emit* e, Scalar sc, Str x) {
+    ensure_block(e);
+    Str negated = temp_name(e);
+    Str below = temp_name(e);
+    Str made = temp_name(e);
+    putf(e->out, "  %.*s = fneg %s %.*s\n", S(negated), reg_type(sc), S(x));
+    putf(e->out, "  %.*s = fcmp olt %s %.*s, 0.0\n", S(below), reg_type(sc), S(x));
+    putf(e->out, "  %.*s = select i1 %.*s, %s %.*s, %s %.*s\n", S(made), S(below), reg_type(sc), S(negated), reg_type(sc), S(x));
+    return made;
+}
+
+// a op b where either is a complex number, op one of + - * /. A real operand stays real where
+// the result's parts can be had from it alone, as GCC and clang have it (an infinity times a
+// real number keeps its imaginary part 0). A product is (ac - bd) + (ad + bc)i, and a quotient
+// of floating numbers is by Smith's way, which keeps the intermediate values in range.
+Str complex_arithmetic(Emit* e, Tok op, Val a, Val b, Scalar* result) {
+    bool a_complex = a.scalar.kind == kComplex;
+    bool b_complex = b.scalar.kind == kComplex;
+    Scalar pa = a_complex ? complex_part(a.scalar) : a.scalar;
+    Scalar pb = b_complex ? complex_part(b.scalar) : b.scalar;
+    if ((pa.kind != kInt && pa.kind != kFloat && pa.kind != kBool) || (pb.kind != kInt && pb.kind != kFloat && pb.kind != kBool) ||
+        (op != Tok::Plus && op != Tok::Minus && op != Tok::Star && op != Tok::Slash)) {
+        fail(e, "this operator on a complex number");
+        return Str{};
+    }
+    Scalar part = common_scalar(pa, pb);
+    Scalar sc = complex_of(part);
+    *result = sc;
+    if (op == Tok::Slash && b_complex) a_complex = true;  // (by a real number: each part divided by it)
+    Str ar = {};
+    Str ai = {};
+    Str br = {};
+    Str bi = {};
+    if (a_complex) {
+        Str x = to_scalar(e, a, sc, false);
+        if (e->why != nullptr) return Str{};
+        ar = complex_get(e, sc, x, 0);
+        ai = complex_get(e, sc, x, 1);
+    } else {
+        ar = to_scalar(e, a, part, false);
+    }
+    if (b_complex) {
+        Str y = to_scalar(e, b, sc, false);
+        if (e->why != nullptr) return Str{};
+        br = complex_get(e, sc, y, 0);
+        bi = complex_get(e, sc, y, 1);
+    } else {
+        br = to_scalar(e, b, part, false);
+    }
+    if (e->why != nullptr) return Str{};
+    bool fl = part.kind == kFloat;
+    if (op == Tok::Plus || op == Tok::Minus) {
+        Str re = arithmetic(e, op, part, ar, br);
+        Str im = {};
+        if (!a_complex && op == Tok::Plus) {
+            im = bi;  // (a real number plus a complex one: its imaginary part)
+        } else if (!a_complex) {
+            ensure_block(e);
+            im = temp_name(e);
+            if (fl) {
+                putf(e->out, "  %.*s = fneg %s %.*s\n", S(im), reg_type(part), S(bi));
+            } else {
+                putf(e->out, "  %.*s = sub %s 0, %.*s\n", S(im), reg_type(part), S(bi));
+            }
+        } else if (!b_complex) {
+            im = ai;
+        } else {
+            im = arithmetic(e, op, part, ai, bi);
+        }
+        return complex_make(e, sc, re, im);
+    }
+    if (op == Tok::Star && (!a_complex || !b_complex)) {
+        // A real number times a complex one: each part times it.
+        Str r = a_complex ? br : ar;
+        Str re = arithmetic(e, Tok::Star, part, a_complex ? ar : br, r);
+        Str im = arithmetic(e, Tok::Star, part, a_complex ? ai : bi, r);
+        return complex_make(e, sc, re, im);
+    }
+    if (op == Tok::Slash && !b_complex) {
+        Str re = arithmetic(e, Tok::Slash, part, ar, br);
+        Str im = arithmetic(e, Tok::Slash, part, ai, br);
+        return complex_make(e, sc, re, im);
+    }
+    if (op == Tok::Star) {
+        Str ac = arithmetic(e, Tok::Star, part, ar, br);
+        Str bd = arithmetic(e, Tok::Star, part, ai, bi);
+        Str ad = arithmetic(e, Tok::Star, part, ar, bi);
+        Str bc = arithmetic(e, Tok::Star, part, ai, br);
+        Str re = arithmetic(e, Tok::Minus, part, ac, bd);
+        Str im = arithmetic(e, Tok::Plus, part, ad, bc);
+        return complex_make(e, sc, re, im);
+    }
+    if (!fl) {
+        // (a + bi) / (c + di) = ((ac + bd) + (bc - ad)i) / (cc + dd), of integers.
+        Str ac = arithmetic(e, Tok::Star, part, ar, br);
+        Str bd = arithmetic(e, Tok::Star, part, ai, bi);
+        Str bc = arithmetic(e, Tok::Star, part, ai, br);
+        Str ad = arithmetic(e, Tok::Star, part, ar, bi);
+        Str cc = arithmetic(e, Tok::Star, part, br, br);
+        Str dd = arithmetic(e, Tok::Star, part, bi, bi);
+        Str den = arithmetic(e, Tok::Plus, part, cc, dd);
+        Str re = arithmetic(e, Tok::Slash, part, arithmetic(e, Tok::Plus, part, ac, bd), den);
+        Str im = arithmetic(e, Tok::Slash, part, arithmetic(e, Tok::Minus, part, bc, ad), den);
+        return complex_make(e, sc, re, im);
+    }
+    // Smith: where |c| >= |d|, r = d/c, n = c + dr, the quotient ((a + br) + (b - ar)i) / n;
+    // else r = c/d, n = cr + d, the quotient ((ar + b) + (br - a)i) / n. Both are worked out
+    // and the one wanted chosen.
+    Str c_size = float_magnitude(e, part, br);
+    Str d_size = float_magnitude(e, part, bi);
+    Str wide = arithmetic(e, Tok::Minus, part, c_size, d_size);
+    ensure_block(e);
+    Str by_c = temp_name(e);
+    putf(e->out, "  %.*s = fcmp oge %s %.*s, 0.0\n", S(by_c), reg_type(part), S(wide));
+    Str r1 = arithmetic(e, Tok::Slash, part, bi, br);
+    Str n1 = arithmetic(e, Tok::Plus, part, br, arithmetic(e, Tok::Star, part, bi, r1));
+    Str re1 = arithmetic(e, Tok::Slash, part, arithmetic(e, Tok::Plus, part, ar, arithmetic(e, Tok::Star, part, ai, r1)), n1);
+    Str im1 = arithmetic(e, Tok::Slash, part, arithmetic(e, Tok::Minus, part, ai, arithmetic(e, Tok::Star, part, ar, r1)), n1);
+    Str r2 = arithmetic(e, Tok::Slash, part, br, bi);
+    Str n2 = arithmetic(e, Tok::Plus, part, arithmetic(e, Tok::Star, part, br, r2), bi);
+    Str re2 = arithmetic(e, Tok::Slash, part, arithmetic(e, Tok::Plus, part, arithmetic(e, Tok::Star, part, ar, r2), ai), n2);
+    Str im2 = arithmetic(e, Tok::Slash, part, arithmetic(e, Tok::Minus, part, arithmetic(e, Tok::Star, part, ai, r2), ar), n2);
+    ensure_block(e);
+    Str re = temp_name(e);
+    Str im = temp_name(e);
+    const char* ty = reg_type(part);
+    putf(e->out, "  %.*s = select i1 %.*s, %s %.*s, %s %.*s\n", S(re), S(by_c), ty, S(re1), ty, S(re2));
+    putf(e->out, "  %.*s = select i1 %.*s, %s %.*s, %s %.*s\n", S(im), S(by_c), ty, S(im1), ty, S(im2));
+    return complex_make(e, sc, re, im);
+}
+
+// a == b or a != b where either is a complex number: both parts equal.
+Str complex_equal(Emit* e, Tok op, Val a, Val b) {
+    Scalar pa = a.scalar.kind == kComplex ? complex_part(a.scalar) : a.scalar;
+    Scalar pb = b.scalar.kind == kComplex ? complex_part(b.scalar) : b.scalar;
+    Scalar sc = complex_of(common_scalar(pa, pb));
+    Str x = to_scalar(e, a, sc, false);
+    Str y = to_scalar(e, b, sc, false);
+    if (e->why != nullptr) return Str{};
+    bool equal = op == Tok::EqualEqual;
+    const char* cmp = sc.lane_float ? (equal ? "fcmp oeq" : "fcmp une") : (equal ? "icmp eq" : "icmp ne");
+    const char* ty = reg_type(complex_part(sc));
+    Str re = complex_get(e, sc, x, 0);
+    Str re2 = complex_get(e, sc, y, 0);
+    Str im = complex_get(e, sc, x, 1);
+    Str im2 = complex_get(e, sc, y, 1);
+    Str c1 = temp_name(e);
+    Str c2 = temp_name(e);
+    Str made = temp_name(e);
+    putf(e->out, "  %.*s = %s %s %.*s, %.*s\n", S(c1), cmp, ty, S(re), S(re2));
+    putf(e->out, "  %.*s = %s %s %.*s, %.*s\n", S(c2), cmp, ty, S(im), S(im2));
+    putf(e->out, "  %.*s = %s i1 %.*s, %.*s\n", S(made), equal ? "and" : "or", S(c1), S(c2));
+    return made;
+}
+
 // a op b for the arithmetic operators, by the built-in rules: the result as a value of the
 // machine type *result.
 Str binary_arithmetic(Emit* e, Tok op, Val a, Val b, Scalar* result) {
@@ -6474,6 +6725,7 @@ Str binary_arithmetic(Emit* e, Tok op, Val a, Val b, Scalar* result) {
         Str y = to_scalar(e, b, Scalar{kInt, sc.bits, false}, false);
         return arithmetic(e, op, sc, x, y);
     }
+    if (a.scalar.kind == kComplex || b.scalar.kind == kComplex) return complex_arithmetic(e, op, a, b, result);
     if (a.scalar.kind == kVector || b.scalar.kind == kVector) {
         // Element by element, on two vectors of the same kind.
         if (a.scalar.kind != kVector || b.scalar.kind != kVector) {
@@ -6725,6 +6977,14 @@ Val binary_expr(Emit* e, u32 node) {
             }
             return convert(e, result, typed.type, false);
         }
+    }
+    if ((op == Tok::EqualEqual || op == Tok::ExclaimEqual) && (a.scalar.kind == kComplex || b.scalar.kind == kComplex)) {
+        Val result = {};
+        result.type = type_builtin(s, Builtin::Bool);
+        result.scalar = Scalar{kBool, 1, false};
+        result.text = complex_equal(e, op, a, b);
+        if (e->why != nullptr) return Val{};
+        return convert(e, result, typed.type, false);
     }
     switch (op) {
         case Tok::EqualEqual: case Tok::ExclaimEqual: case Tok::Less: case Tok::Greater: case Tok::LessEqual: case Tok::GreaterEqual:
@@ -7145,6 +7405,30 @@ Val unary_expr(Emit* e, u32 node) {
                 } else {
                     putf(e->out, "  %.*s = xor %s %.*s, splat (i%u -1)\n", S(v.text), ty, S(operand.text), static_cast<unsigned>(v.scalar.bits));
                 }
+                return v;
+            }
+            if (v.scalar.kind == kComplex) {
+                // Of a complex number: "-z" each part negated, "~z" its conjugate.
+                Str x = to_scalar(e, operand, v.scalar, false);
+                if (e->why != nullptr) return Val{};
+                if (op == Tok::Plus) {
+                    v.text = x;
+                    return v;
+                }
+                Scalar part = complex_part(v.scalar);
+                Str re = complex_get(e, v.scalar, x, 0);
+                Str im = complex_get(e, v.scalar, x, 1);
+                Str parts[2] = {re, im};
+                for (u32 i = op == Tok::Minus ? 0 : 1; i < 2; ++i) {
+                    Str negated = temp_name(e);
+                    if (part.kind == kFloat) {
+                        putf(e->out, "  %.*s = fneg %s %.*s\n", S(negated), reg_type(part), S(parts[i]));
+                    } else {
+                        putf(e->out, "  %.*s = sub %s 0, %.*s\n", S(negated), reg_type(part), S(parts[i]));
+                    }
+                    parts[i] = negated;
+                }
+                v.text = complex_make(e, v.scalar, parts[0], parts[1]);
                 return v;
             }
             if (v.scalar.kind != kInt && v.scalar.kind != kFloat) return fail(e, "a unary operator on this type");
@@ -8168,8 +8452,9 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
                     if (!null) return fail(e, "a pointer to a member of a class not defined here that is not null");
                     ensure_block(e);
                     putf(e->out, "  store { i32, i32, i32 } { i32 0, i32 0, i32 -1 }, ptr %.*s, align 4\n", S(copy));
-                } else if (pass.scalar.kind == kPair) {
-                    // (A pointer to a member function of 16 bytes: its value, stored there.)
+                } else if (pass.scalar.kind == kPair || scalar_of(s, param).kind == kComplex) {
+                    // (A pointer to a member function of 16 bytes, or a complex number: its value,
+                    // stored there.)
                     Val value = given_here == nullptr ? rvalue_for(e, arg, param & ~kQualMask) : given_here[at].is_lvalue ? load(e, given_here[at]) : given_here[at];
                     store(e, convert(e, value, param & ~kQualMask, false), copy);
                 } else if (given_here == nullptr && closure_with_objects(e->m, s, param) != nullptr) {
@@ -8389,7 +8674,8 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
     }
     if (made.len != 0) {
         v.text = made;
-        v.scalar = result.scalar.kind == kPair ? result.scalar : Scalar{};
+        Scalar own = scalar_of(s, v.type);
+        v.scalar = own.kind == kPair || own.kind == kComplex ? own : Scalar{};
     }
     return v;
 }
@@ -9059,6 +9345,19 @@ static bool names_changing(Sema* s, u32 node, u32 depth) {
     return false;
 }
 
+// Which of C's functions of complex numbers the name is, with or without "__builtin_": 1
+// conj, 2 creal, 3 cimag (each with an f or l after it too); else 0.
+u32 complex_library(Str name) {
+    if (name.len > 10 && std::memcmp(name.data, "__builtin_", 10) == 0) name = Str{name.data + 10, name.len - 10};
+    static const char* const names[] = {"conj", "creal", "cimag"};
+    for (u32 i = 0; i < 3; ++i) {
+        Str one = str_from_cstr(names[i]);
+        bool suffixed = name.len == one.len + 1 && (name.data[one.len] == 'f' || name.data[one.len] == 'l');
+        if ((name.len == one.len || suffixed) && std::memcmp(name.data, one.data, one.len) == 0) return i + 1;
+    }
+    return 0;
+}
+
 Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
     Sema* s = e->s;
     const Parser* p = s->p;
@@ -9073,6 +9372,25 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
     Val v = {};
     v.type = type;
     v.scalar = scalar_of(s, type);
+    if (u32 which = complex_library(name); which != 0) {
+        // "conj(z)", "creal(z)", "cimag(z)", and their float and long double forms.
+        Scalar part = Scalar{kFloat, static_cast<u8>(name.data[name.len - 1] == 'f' ? 32 : 64), false};
+        Scalar sc = complex_of(part);
+        if (argc != 1) return fail(e, "a call of a complex function with this many arguments");
+        Str z = to_scalar(e, rvalue(e, args[0]), sc, false);
+        if (e->why != nullptr) return Val{};
+        if (which != 1) {
+            v.text = complex_get(e, sc, z, which == 2 ? 0 : 1);
+            v.scalar = part;
+            return v;
+        }
+        Str negated = temp_name(e);
+        Str im = complex_get(e, sc, z, 1);
+        putf(e->out, "  %.*s = fneg %s %.*s\n", S(negated), reg_type(part), S(im));
+        v.text = complex_make(e, sc, complex_get(e, sc, z, 0), negated);
+        v.scalar = sc;
+        return v;
+    }
     {
         // Infinity, and the quiet NaN "__builtin_nan(\"0\")" and "(\"\")" give: constants.
         bool is_inf = str_eq(name, str_lit("__builtin_huge_val")) || str_eq(name, str_lit("__builtin_huge_valf")) || str_eq(name, str_lit("__builtin_inf")) ||
@@ -11228,6 +11546,8 @@ Val call_expr(Emit* e, u32 node) {
                                                    "_rotl16", "_rotr16", "_rotl", "_rotr", "_lrotl", "_lrotr", "_rotl64", "_rotr64"};
             bool is_declared = false;
             for (const char* one : declared) is_declared = is_declared || str_eq(text, str_from_cstr(one));
+            // (And in C, conj, creal and cimag, which clang makes instructions too.)
+            if (p->lang_c && complex_library(text) != 0 && scalar_of(s, body_expr(&e->typer, node).type).kind != kNone) is_declared = true;
             if ((text.len > 12 && std::memcmp(text.data, "_Interlocked", 12) == 0) || (text.len > 19 && std::memcmp(text.data, "__iso_volatile_", 15) == 0) ||
                 is_declared) {
                 bool handled = false;
@@ -13516,10 +13836,40 @@ Val expr(Emit* e, u32 node) {
     if (n.tok != 0) e->at_tok = n.tok;
     switch (n.kind) {
         case NodeKind::Paren: return n.first != 0 ? expr(e, n.first) : fail(e, "empty parentheses");
-        case NodeKind::Extension:
+        case NodeKind::Extension: {
             // "__extension__ x" is x.
-            if (n.first == 0 || kw_at(s, n.tok) != Kw::extension) return fail(e, "the real or imaginary part of a number");
-            return expr(e, n.first);
+            if (n.first == 0) return fail(e, "an extension with no operand");
+            Kw kw = kw_at(s, n.tok);
+            if (kw == Kw::extension) return expr(e, n.first);
+            if (kw != Kw::real && kw != Kw::imag) return fail(e, "the real or imaginary part of a number");
+            // "__real__ z" and "__imag__ z": a part of a complex number, an object where the
+            // number is. Of a real number, the number itself and 0.
+            Val operand = expr(e, n.first);
+            Expr typed = body_expr(&e->typer, node);
+            if (e->why != nullptr) return Val{};
+            if (typed.type == 0) return fail(e, "the real or imaginary part of a number with no type");
+            if (operand.scalar.kind != kComplex) {
+                if (kw == Kw::real) return operand;
+                Val zero = {};
+                zero.type = typed.type & ~kQualMask;
+                zero.scalar = scalar_of(s, typed.type);
+                zero.text = zero_text(s, typed.type, zero.scalar);
+                return zero;
+            }
+            u32 index = kw == Kw::real ? 0 : 1;
+            Val made = {};
+            made.type = typed.type;
+            made.scalar = complex_part(operand.scalar);
+            if (operand.is_lvalue && operand.bit_width == 0) {
+                ensure_block(e);
+                made.text = temp_name(e);
+                made.is_lvalue = true;
+                putf(e->out, "  %.*s = getelementptr inbounds %s, ptr %.*s, i32 0, i32 %u\n", S(made.text), reg_type(operand.scalar), S(operand.text), index);
+                return made;
+            }
+            made.text = complex_get(e, operand.scalar, operand.text, index);
+            return made;
+        }
         case NodeKind::Number: {
             Expr typed = body_expr(&e->typer, node);
             if (typed.type == 0) return fail(e, "a literal with no type");
@@ -13527,6 +13877,16 @@ Val expr(Emit* e, u32 node) {
             u32 inst = 0;
             if (body_number_literal_operator(&e->typer, node, &fn, &inst)) return number_with_suffix(e, node, fn, inst, typed.type);
             if (scalar_of(s, typed.type).kind == kFloat) return float_literal(e, n.tok, typed.type);
+            if (Scalar sc = scalar_of(s, typed.type); sc.kind == kComplex && sc.lane_float) {
+                // An imaginary literal, "2.0i": no real part.
+                Val v = {};
+                v.type = typed.type;
+                v.scalar = sc;
+                Str im = {};
+                if (!float_text(s, e->scratch, n.tok, sc.bits, false, &im)) return fail(e, "an imaginary literal of this form");
+                v.text = complex_make(e, sc, str_lit("0.0"), im);
+                return v;
+            }
             return constant_expr(e, node, typed.type);
         }
         case NodeKind::SizeofPack: {
@@ -17192,6 +17552,25 @@ void statement_inner(Emit* e, u32 node) {
             }
             Val value = rvalue_for(e, n.first, e->result & ~kQualMask);
             if (e->why != nullptr) return;
+            if (sc.kind == kComplex) {
+                // A complex number: stored where the caller said, or handed back as an integer.
+                Val made = convert(e, value, e->result & ~kQualMask, false);
+                if (e->why != nullptr) return;
+                Passing pass = result_passing(s, e->result, false);
+                Str into = pass.how == kPassAddress ? str_lit("%ret") : temp_slot(e, pass.size, pass.align);
+                store(e, made, into);
+                leave(e);
+                ensure_block(e);
+                if (pass.how == kPassAddress) {
+                    put(e->out, str_lit("  ret void\n"));
+                } else {
+                    Str bits = temp_name(e);
+                    putf(e->out, "  %.*s = load %s, ptr %.*s, align %u\n", S(bits), reg_type(pass.scalar), S(into), pass.align);
+                    putf(e->out, "  ret %s %.*s\n", reg_type(pass.scalar), S(bits));
+                }
+                e->terminated = true;
+                return;
+            }
             if (sc.kind == kPair) {
                 // A pointer to a member function of 16 bytes: stored where the caller said.
                 Val made = convert(e, value, e->result & ~kQualMask, false);
@@ -21012,6 +21391,13 @@ static void emit_variable_here(Module* m, u32 var) {
         put(m->out, str_lit("null"));
     } else if (sc.kind == kFloat) {
         put(m->out, floating);
+    } else if (sc.kind == kVector || sc.kind == kComplex || sc.kind == kPair) {
+        // (Of more than one part: only zero comes here.)
+        if (bits != 0) {
+            emit_global_made(m, var, type);
+            return;
+        }
+        put(m->out, str_lit("zeroinitializer"));
     } else {
         putf(m->out, "%llu", static_cast<unsigned long long>(sc.kind == kBool ? (bits != 0 ? 1 : 0) : bits));
     }
@@ -21508,6 +21894,47 @@ static u32 literal_member(Emit* e, u32 node, QualType* member_type, u32 depth) {
     return ~0u;
 }
 
+// The value of a complex constant written of literals, "1.0 + 2.0i", "-3.0fi", "(_Complex
+// double) 2": its real and imaginary parts.
+static bool complex_constant(Emit* e, u32 node, double* re, double* im, u32 depth) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    if (node == 0 || depth > 32) return false;
+    const Node& n = p->nodes.data[node];
+    if (n.kind == NodeKind::Paren) return complex_constant(e, n.first, re, im, depth + 1);
+    Expr typed = body_expr(&e->typer, node);
+    if (typed.type == 0 || is_unresolved(s, typed.type)) return false;
+    if (canonical_type(s, typed.type).kind != TypeKind::Complex) {
+        *im = 0;
+        return eval_floating_node(s, node, e->typer.env, re);
+    }
+    if (n.kind == NodeKind::Number) {
+        // (An imaginary literal: its digits.)
+        Str text = {};
+        if (!float_text(s, e->scratch, n.tok, scalar_of(s, typed.type).bits, false, &text) || text.len < 3) return false;
+        u64 bits = std::strtoull(text.data + 2, nullptr, 16);
+        std::memcpy(im, &bits, sizeof(bits));
+        *re = 0;
+        return true;
+    }
+    if (n.kind == NodeKind::CStyleCast) return complex_constant(e, n.last, re, im, depth + 1);
+    if (n.kind == NodeKind::Unary && (n.op == static_cast<u32>(Tok::Minus) || n.op == static_cast<u32>(Tok::Plus) || n.op == static_cast<u32>(Tok::Tilde))) {
+        if (!complex_constant(e, n.first, re, im, depth + 1)) return false;
+        if (n.op != static_cast<u32>(Tok::Plus)) *im = -*im;
+        if (n.op == static_cast<u32>(Tok::Minus)) *re = -*re;
+        return true;
+    }
+    if (n.kind != NodeKind::Binary) return false;
+    double ar = 0, ai = 0, br = 0, bi = 0;
+    if (!complex_constant(e, n.first, &ar, &ai, depth + 1) || !complex_constant(e, n.last, &br, &bi, depth + 1)) return false;
+    switch (static_cast<Tok>(n.op)) {
+        case Tok::Plus: *re = ar + br; *im = ai + bi; return true;
+        case Tok::Minus: *re = ar - br; *im = ai - bi; return true;
+        case Tok::Star: *re = ar * br - ai * bi; *im = ar * bi + ai * br; return true;
+        default: return false;
+    }
+}
+
 static bool image_scalar(Emit* e, ConstImage* image, QualType type, u32 node, u64 offset, u32 depth = 0) {
     if (e->s->p->lang_c && depth <= 8) {
         QualType member_type = 0;
@@ -21578,6 +22005,24 @@ static bool image_scalar(Emit* e, ConstImage* image, QualType type, u32 node, u6
         return true;
     }
     if (p->nodes.data[node].kind == NodeKind::Nullptr) return true;
+    if (sc.kind == kComplex) {
+        // A complex number of floating parts: each part's bytes.
+        double parts[2] = {};
+        if (!sc.lane_float || offset + 2 * bytes > image->size || !complex_constant(e, node, &parts[0], &parts[1], 0)) return false;
+        for (u32 k = 0; k < 2; ++k) {
+            u64 bits = 0;
+            if (bytes == 4) {
+                float f = static_cast<float>(parts[k]);
+                u32 b32 = 0;
+                std::memcpy(&b32, &f, sizeof(b32));
+                bits = b32;
+            } else {
+                std::memcpy(&bits, &parts[k], sizeof(bits));
+            }
+            for (u32 i = 0; i < bytes; ++i) image->bytes[offset + k * bytes + i] = static_cast<u8>(bits >> (8 * i));
+        }
+        return true;
+    }
     if (sc.kind == kFloat) {
         // A float's four bytes or a double's eight, of the value the evaluator works out.
         double d = 0;

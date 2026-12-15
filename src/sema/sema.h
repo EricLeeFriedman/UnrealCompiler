@@ -54,6 +54,8 @@ enum class TypeKind : u8 {
                     // is typed in, b: written inside a lambda with "auto" parameters, 1 + the
                     // ClosureBind it was typed with in Sema::closure_bind_list (one class for each
                     // call of that one), or 0. Nothing is known of it but how it is called.
+    Complex,        // C's "_Complex T": a: T, a floating (or GNU's integer) type. Two of T, the
+                    // real part first.
 };
 
 enum class Builtin : u8 {

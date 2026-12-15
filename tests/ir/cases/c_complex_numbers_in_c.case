@@ -1,0 +1,35 @@
+_Complex double constant_part = 1.0 + 2.0i;
+__complex__ float zero_float;
+_Complex double scale(_Complex double z, double k) { return z * k + 1.0; }
+_Complex float quotient(_Complex float a, _Complex float b) { return a / b - a; }
+_Complex double product(_Complex double a, _Complex double b) { return a * b; }
+double parts(_Complex double z) { return __real__ z - __imag__ z; }
+int same(_Complex double a, _Complex double b) { return a == b && !(a != b); }
+void set_parts(_Complex double *z) {
+    __real__ *z = 3.0;
+    __imag__ *z += 4.0;
+}
+_Complex double negate_and_conjugate(_Complex double z) { return -z + ~z + __builtin_conj(z); }
+int nonzero(_Complex float z) { return z ? 1 : 0; }
+double as_real(_Complex double z) { return (double)z + __builtin_cimag(z); }
+int run(void) {
+    _Complex double a = 1.0 + 2.0i;
+    _Complex double b = 3.0 - 1.0i;
+    _Complex double p = product(a, b);  /* 5 + 5i */
+    /* (quotient is not called: clang calls the runtime's __divsc3 for it, whose ABI on the
+       host this case runs on is not the one the module is written for) */
+    _Complex double s = scale(a, 2.0);  /* 3 + 4i */
+    _Complex double z = 0;
+    set_parts(&z);
+    _Complex double n = negate_and_conjugate(a);  /* (-1 - 2i) + (1 - 2i) + (1 - 2i) = 1 - 6i */
+    int r = 0;
+    r += __real__ p == 5.0 && __imag__ p == 5.0;
+    r += (s == 3.0 + 4.0i) * 4;
+    r += (z == 3.0 + 4.0i) * 8;
+    r += (__real__ n == 1.0 && __imag__ n == -6.0) * 16;
+    r += same(a, a) * 32 + same(a, b) * 64;
+    r += nonzero(zero_float) * 128 + nonzero(1.0fi) * 256;
+    r += (parts(constant_part) == -1.0) * 512;
+    r += (as_real(b) == 2.0) * 1024;
+    return r;
+}

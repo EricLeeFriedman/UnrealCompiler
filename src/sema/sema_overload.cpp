@@ -673,6 +673,12 @@ Conv convert_value(Sema* s, const Expr& arg, QualType to, bool user_ok, bool con
         // to an enum, and any pointer to an object or a function to any other ("void*" to
         // "T*", "char*" to "unsigned char*", "const T*" to "T*").
         if (t.kind == TypeKind::Enum && (from_number || f.kind == TypeKind::Enum)) return conv_of(Rank::Conversion);
+        // (A complex number from a real one or another complex one, and a real number or a
+        // bool from a complex one, its real part.)
+        bool to_number = is_number(t);
+        if ((t.kind == TypeKind::Complex && (from_number || f.kind == TypeKind::Enum || f.kind == TypeKind::Complex)) || (f.kind == TypeKind::Complex && to_number)) {
+            return conv_of(Rank::Conversion);
+        }
         if (t.kind == TypeKind::Pointer && f.kind == TypeKind::Pointer) {
             Conv c = convert_value_cxx(s, arg, from, f, to, t, contextual);
             return c.rank == Rank::None || c.rank == Rank::Unknown ? conv_of(Rank::Conversion) : c;
@@ -2295,7 +2301,7 @@ void associate_type(Sema* s, Associated* a, QualType type, u32 depth) {
     const Type c = canonical_type(s, type);
     switch (c.kind) {
         case TypeKind::Pointer: case TypeKind::LValueRef: case TypeKind::RValueRef: case TypeKind::Array:
-        case TypeKind::Vector:  // (a vector of numbers: nothing is associated)
+        case TypeKind::Vector: case TypeKind::Complex:  // (a vector or a complex number: nothing is associated)
             associate_type(s, a, c.a, depth + 1);
             break;
         case TypeKind::MemberPointer:

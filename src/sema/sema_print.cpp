@@ -777,6 +777,14 @@ void put_type(Sema* s, Buf* out, QualType t, Str declarator, u8 brief) {
             break;
         }
         case TypeKind::Typedef: put_qualified(s, out, ty.a, ty.d, false, brief); break;
+        case TypeKind::Complex:
+            put(out, "_Complex ");
+            put_type(s, out, ty.a, Str{}, brief);
+            if (quals != 0) {
+                put(out, " ");
+                put_quals(out, quals);
+            }
+            break;
         case TypeKind::Vector: {
             // A GNU vector, as clang spells one: the element count is of its size in bytes.
             u64 element = 0;

@@ -60,7 +60,7 @@ QualType make(Sema* s, TypeKind kind, Builtin builtin, u16 flags, u32 a, u32 b, 
     // Whether an unresolved type is part of it.
     bool unresolved = kind == TypeKind::Unresolved;
     switch (kind) {
-        case TypeKind::Pointer: case TypeKind::LValueRef: case TypeKind::RValueRef: case TypeKind::Array: case TypeKind::Vector:
+        case TypeKind::Pointer: case TypeKind::LValueRef: case TypeKind::RValueRef: case TypeKind::Array: case TypeKind::Vector: case TypeKind::Complex:
             unresolved = part_unresolved(s, a);
             break;
         case TypeKind::Param: case TypeKind::DependentArray: case TypeKind::PackExpansion: unresolved = true; break;
@@ -174,6 +174,12 @@ QualType type_vector(Sema* s, QualType element, u32 bytes) {
     return make(s, TypeKind::Vector, Builtin::None, 0, element, bytes, 0, nullptr, 0, c);
 }
 
+QualType type_complex(Sema* s, QualType element) {
+    QualType canon = canonical(s, element) & ~kQualMask;
+    QualType c = canon == element ? 0 : type_complex(s, canon);
+    return make(s, TypeKind::Complex, Builtin::None, 0, element, 0, 0, nullptr, 0, c);
+}
+
 QualType type_written(Sema* s, QualType type, u32 first, u32 end, u32 inst) {
     if (type == 0) return 0;
     return make(s, TypeKind::Written, Builtin::None, 0, type, first, end, nullptr, 0, canonical(s, type), inst);
@@ -230,7 +236,7 @@ Why unresolved_why(const Sema* s, QualType t) {
                 return Why::None;
             }
             case TypeKind::DependentArray: case TypeKind::PackExpansion:
-            case TypeKind::Pointer: case TypeKind::LValueRef: case TypeKind::RValueRef: case TypeKind::Array: case TypeKind::Vector:
+            case TypeKind::Pointer: case TypeKind::LValueRef: case TypeKind::RValueRef: case TypeKind::Array: case TypeKind::Vector: case TypeKind::Complex:
                 if ((ty.kind == TypeKind::DependentArray || ty.kind == TypeKind::PackExpansion) && !part_unresolved(s, ty.a)) return Why::Dependent;
                 t = ty.a;
                 break;
@@ -406,6 +412,13 @@ bool sema_size_align(Sema* s, QualType t, u64* size, u32* align, Why* why) {
                 return false;
             }
             *size = (ty.flags & kTypeIncomplete) ? 0 : element * ty.b;
+            return true;
+        }
+        case TypeKind::Complex: {
+            // (Two of its element, aligned as one is.)
+            u64 element = 0;
+            if (!sema_size_align(s, ty.a, &element, align, why)) return false;
+            *size = element * 2;
             return true;
         }
         case TypeKind::Vector: {

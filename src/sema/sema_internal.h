@@ -26,6 +26,7 @@ QualType type_record(Sema* s, u32 class_decl, u32 inst);
 QualType type_enum(Sema* s, u32 enum_decl, u32 inst);
 QualType type_typedef(Sema* s, u32 typedef_decl, QualType underlying, u32 inst);
 QualType type_vector(Sema* s, QualType element, u32 bytes);
+QualType type_complex(Sema* s, QualType element);
 QualType type_unresolved(Sema* s, Why why, u32 tok);
 QualType type_param(Sema* s, u32 param);
 QualType type_dependent_array(Sema* s, QualType element, u32 param);

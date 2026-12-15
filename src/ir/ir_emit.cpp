@@ -20063,12 +20063,12 @@ bool emit_function(Module* m, u32 fn, u32 inst, Str name, const char** why) {
             put(e->out, str_lit("  "));
             put_slot(e, params[i]);
             QualType param_type = s->type_lists.data[ft.b + i];
-            QualType own = knr_parameter_type(e, ft, params[i]);
-            if (own != 0) {
+            QualType knr_own = knr_parameter_type(e, ft, params[i]);
+            if (knr_own != 0) {
                 // (A parameter of an old-style C function, passed promoted: kept as its own type.)
-                Scalar kept = scalar_of(s, own);
+                Scalar kept = scalar_of(s, knr_own);
                 putf(e->out, " = alloca %s, align %u\n", mem_type(kept), scalar_align(kept));
-                debug_var(e, params[i], own, i + 1 + (has_this ? 1 : 0), false);
+                debug_var(e, params[i], knr_own, i + 1 + (has_this ? 1 : 0), false);
             } else if (passed[i].how == kPassScalar) {
                 putf(e->out, " = alloca %s, align %u\n", mem_type(passed[i].scalar), scalar_align(passed[i].scalar));
                 debug_var(e, params[i], param_type, i + 1 + (has_this ? 1 : 0), false);
@@ -20128,10 +20128,10 @@ bool emit_function(Module* m, u32 fn, u32 inst, Str name, const char** why) {
                 arg.text = Str{text, static_cast<u64>(len)};
                 char slot[16] = {};
                 int slot_len = std::snprintf(slot, sizeof(slot), "%%v%u", params[i]);
-                QualType own = knr_parameter_type(e, ft, params[i]);
-                if (own != 0) {
+                QualType knr_own = knr_parameter_type(e, ft, params[i]);
+                if (knr_own != 0) {
                     arg.type = s->type_lists.data[ft.b + i];
-                    arg = convert(e, arg, own, false);
+                    arg = convert(e, arg, knr_own, false);
                 }
                 store(e, arg, Str{slot, static_cast<u64>(slot_len)});
             } else if (passed[i].how == kPassCoerced) {

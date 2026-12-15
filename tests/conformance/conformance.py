@@ -482,6 +482,15 @@ def summarize(results):
           f"{counts['not-counted']} not counted; " + ", ".join(f"{s} {n}" for s, n in counts.most_common() if s not in ("pass", "not-counted")))
 
 
+def show(args):
+    """Every test that does not pass, with why: for a run whose results file cannot be fetched."""
+    results = json.load(open(args.results, encoding="utf-8"))
+    for t, r in sorted(results["tests"].items(), key=lambda x: (x[1]["status"], x[0])):
+        if r["status"] != "pass":
+            print(f"{r['status']}: {t}\n    " + r["detail"].strip().replace("\n", "\n    "))
+    return 0
+
+
 def check(args):
     results = json.load(open(args.results, encoding="utf-8"))
     baseline_path = os.path.join(HERE, "baseline", results["suite"] + ".txt")
@@ -521,6 +530,8 @@ def main():
     p.add_argument("--out", required=True)
     p.add_argument("--only")
     p.add_argument("--jobs", type=int, default=os.cpu_count())
+    p = sub.add_parser("show")
+    p.add_argument("results")
     p = sub.add_parser("check")
     p.add_argument("results")
     p.add_argument("--update", action="store_true")
@@ -530,6 +541,8 @@ def main():
         return fetch(args)
     if args.command == "run":
         return run(args)
+    if args.command == "show":
+        return show(args)
     return check(args)
 
 

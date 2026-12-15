@@ -338,6 +338,9 @@ jobs:
         run: |
           python tests/conformance/conformance.py run singlesource-cxx --cache conformance-cache --ucc build\bin\ucc-shim.exe --clang-cl "$PWD\llvm\bin\clang-cl.exe" --out singlesource-cxx.json
           python tests/conformance/conformance.py check singlesource-cxx.json
+      - name: What does not pass, and why
+        if: always()
+        run: python tests/conformance/conformance.py show singlesource-cxx.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:

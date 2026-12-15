@@ -44,6 +44,14 @@ output are the reference's. The benchmarks are optimised (`-O2`), ours and the r
 so they finish in time. Folders for other targets (AArch64, PowerPC, ...) and Objective-C are
 left out, as is one program that prints a `long double` with the host's `%Lf`.
 
+**C++ programs** (`singlesource-cxx`, Windows only). llvm-test-suite's `SingleSource` C++
+programs need a C++ standard library, so they run on a Windows CI runner against its own Visual
+Studio headers and libraries, which are not kept here. clang-cl compiles the reference program and
+`ucc.exe` (our frontend on) compiles ours with the same command line (`/std:c++20 /EHsc`); both
+are linked by clang-cl and run, and the exit status and output must match. A program our frontend
+hands to clang-cl is a `fallback`, which fails. A program clang-cl's own build of fails is not
+counted.
+
 **Valid code** (`clang-accept`). clang's tests that say `expected-no-diagnostics`, each RUN line
 as a job with `--ir`: no error, and every function generated.
 
@@ -61,12 +69,13 @@ x86, and tests with no `%clang_cc1 -verify` line.
 
 ## Where they stand
 
-On 2026-12-15, with C's implicit declarations (#637), the C library's `__builtin_` names (#642), and C89's implicit int and functions that end without a value (#645), old-style function definitions (#647), C23's `#embed` (#682), C11's `_Generic` (#684), GNU case ranges (#686), the C extensions llvm-test-suite's programs use (#688), and some of clang's valid C++ (#690):
+On 2026-12-15, with C's implicit declarations (#637), the C library's `__builtin_` names (#642), and C89's implicit int and functions that end without a value (#645), old-style function definitions (#647), C23's `#embed` (#682), C11's `_Generic` (#684), GNU case ranges (#686), the C extensions llvm-test-suite's programs use (#688), some of clang's valid C++ (#690), and the C++ programs on Windows (#694):
 
 | Suite | Tests | Counted | Pass | |
 |---|---|---|---|---|
 | GCC torture (`gcc.c-torture/execute`) | 1,708 | 1,437 | 1,433 | 99.7% |
 | llvm-test-suite `SingleSource`, C | 391 | 231 | 230 | 99.6% |
+| llvm-test-suite `SingleSource`, C++ (Windows) | 123 | 49 | 41 | 83.7% |
 | clang `-verify`, C and C++ | 3,963 | 3,540 | 557 | 15.7% |
 | clang, valid code compiled (`clang-accept`) | 3,963 | 610 | 501 | 82.1% |
 

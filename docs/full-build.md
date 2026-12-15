@@ -43,7 +43,7 @@ python tools/bench/full_build.py build [--fallback] [--history <file>]
 python tools/bench/full_build.py check --engine <engine> --project <BlankCpp.uproject> [--filters Smoke]
 ```
 
-- **plan.** Each clang-cl compile of a `.cpp` or `.c` file becomes our frontend (`ucc-frontend --ir`), then
+- **plan.** Each clang-cl compile of a C++ or C file (`.cpp`, `.cc`, `.cxx`, `.cp`, `.c++` or `.c`) becomes our frontend (`ucc-frontend --ir`), then
   LLVM at the build's `/Ox` (`-O2`), writing the object where UBT expects it. Precompiled
   headers, resources and links run as UBT wrote them. A PCH's object still holds what
   the prefix exports, and our objects define everything else they use. The modules have no

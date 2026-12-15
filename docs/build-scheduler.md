@@ -199,8 +199,8 @@ Engine\Build\BatchFiles\Build.bat UnrealEditor Win64 Development -Compiler=Clang
 
 `-Frontend` writes `frontend = 1` into the toolchain's `ucc.cfg`. The shim UBT runs as
 `clang-cl.exe @<response file>` then reads the response file the way
-`tools/sema/compile_suite.py write_job` does (`src/server/cc_args.h`), and when the compile is a `.cpp`
-file to an object (or to a precompiled header and its object, below), it compiles it itself (`src/server/cc_compile.h`), in a second process of the
+`tools/sema/compile_suite.py write_job` does (`src/server/cc_args.h`), and when the compile is a C++ or C
+file to an object (`.cpp`, `.cc`, `.cxx`, `.cp`, `.c++` or `.c`, or any extension with `/TP` or `/TC`) (or to a precompiled header and its object, below), it compiles it itself (`src/server/cc_compile.h`), in a second process of the
 shim (`clang-cl.exe --ucc-frontend <the same arguments>`):
 
 1. The job: the working directory, the source, the include and system directories, the forced
@@ -220,7 +220,7 @@ shim (`clang-cl.exe --ucc-frontend <the same arguments>`):
 
 Whatever cannot end in a complete object of ours goes to clang-cl exactly as without the route,
 through the compile server or directly: anything
-that is not one `.cpp` or `.c` to one `.obj` (preprocessing, listings, `/showIncludes`), and every
+that is not one C++ or C source to one `.obj` (preprocessing, listings, `/showIncludes`), and every
 compile where our frontend reports an error, leaves a function or initializer out (`; not
 generated`), LLVM rejects the module, the second process crashes, or it runs past
 `frontend_timeout_s` (600 s, as `full_build.py --frontend-timeout`). A file with a real error

@@ -1,0 +1,26 @@
+typedef int v2si __attribute__((vector_size(8)));
+int target_value = 7;
+extern int alias_value __attribute__((alias("target_value")));
+static int helper();
+static int helper(int i) { return i + 1; }
+char empty_items[] = {};
+v2si pairs[2] = {(v2si){1, 2}, {3, 4}};
+_Complex float numbers[] = {1.0f, 2.0f};
+static int* next_slot(void) {
+    static int slots[4];
+    static int* cursor = slots;
+    static int* last = &slots[3];
+    return cursor == last ? cursor : cursor++;
+}
+int run(void) {
+    int r = 0;
+    alias_value = 9;
+    r += target_value == 9;
+    r += (helper(1) == 2) * 2;
+    r += (sizeof(empty_items) == 0) * 4;
+    r += (pairs[1][0] == 3 && pairs[0][1] == 2) * 8;
+    r += (sizeof(numbers) == 2 * sizeof(_Complex float)) * 16;
+    next_slot();
+    r += (next_slot() - next_slot() == -1) * 32;
+    return r;
+}

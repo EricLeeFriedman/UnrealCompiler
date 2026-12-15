@@ -21154,13 +21154,33 @@ Str address_constant(Module* m, u32 node, QualType pointer) {
 
 // A variable of a namespace that is an array of whole numbers or of pointers: its definition
 // if it has no initializer, or a list of constants (null, or a variable's address, for pointers).
+static bool says_extern(Sema* s, u32 var);
+
 void emit_array_variable(Module* m, u32 var, QualType type) {
     Sema* s = m->s;
     const Parser* p = s->p;
     const Decl& d = p->decls.data[var];
     const Type c = canonical_type(s, type);
     Scalar sc = scalar_of(s, c.a);
-    if (c.b == 0) return;
+    if (c.b == 0) {
+        // GNU's array of no elements, "int i0[0];" or "static int d[][8] = {};": defined, of no
+        // bytes, as clang does in C.
+        if (!p->lang_c || (says_extern(s, var) && d.init == 0)) return;
+        u64 at = arena_pos(m->scratch);
+        if (!sema_mangle(s, var, 0, m->scratch)) return;
+        Str name = Str{reinterpret_cast<const char*>(m->scratch->base) + at, arena_pos(m->scratch) - at};
+        u32 index = note_used(m, name, var, 0, false);
+        if (m->used.data[index].defined) return;
+        bool comdat = false;
+        const char* linkage = linkage_of(s, var, 0, false, &comdat);
+        u64 size = 0;
+        u32 align = 1;
+        Why why = Why::None;
+        if (!sema_size_align(s, c.a, &size, &align, &why)) align = 1;
+        putf(m->out, "@\"%.*s\" = %sglobal [0 x i8] zeroinitializer, align %u\n\n", S(name), linkage, max_of(align, sema_decl_align(s, var, 0)));
+        m->used.data[index].defined = true;
+        return;
+    }
     if ((sc.kind != kInt && sc.kind != kBool && sc.kind != kPointer) || c.b > 4096) {
         // An array of floating numbers, of objects or of arrays ("static const float Mono[] =
         // {...}", "const FVector Corners[8] = {...}"): its bytes where its initializer is all
@@ -21340,6 +21360,12 @@ static void emit_variable_here(Module* m, u32 var) {
         }
     }
     if (canonical_type(s, type).kind == TypeKind::Array && !(canonical_type(s, type).flags & kTypeIncomplete)) {
+        emit_array_variable(m, var, type);
+        return;
+    }
+    if (canonical_type(s, type).kind == TypeKind::Array && p->lang_c && d.init != 0 && p->nodes.data[d.init].kind == NodeKind::InitList &&
+        p->nodes.data[d.init].first == 0) {
+        // ("static int d[][8] = {};": of no elements.)
         emit_array_variable(m, var, type);
         return;
     }
@@ -21698,6 +21724,25 @@ static Str image_address(Emit* e, u32 node, QualType pointer) {
         Val v = unary_expr(e, inner);
         if (e->why != nullptr) return Str{};
         return v.text;
+    }
+    if (inner != 0 && e->body != 0) {
+        // A static local of the function being generated, "static int gx[100]; static int* hx =
+        // gx;" (or "&ix"): its global, a constant address, as clang has it.
+        u32 operand = inner;
+        bool address_of = p->nodes.data[operand].kind == NodeKind::Unary && p->nodes.data[operand].op == static_cast<u16>(Tok::Amp) && !is_overloaded(e, operand);
+        if (address_of) operand = p->nodes.data[operand].first;
+        for (u32 steps = 0; steps < 8 && operand != 0 && p->nodes.data[operand].kind == NodeKind::Paren; ++steps) operand = p->nodes.data[operand].first;
+        u32 target = operand != 0 && p->nodes.data[operand].kind == NodeKind::Name ? p->nodes.data[operand].ref : 0;
+        if (target != 0 && p->decls.data[target].kind == DeclKind::Var && (p->decls.data[target].flags & kDeclLocal) && has_specifier(s, target, Kw::static_) &&
+            !has_specifier(s, target, Kw::thread_local_)) {
+            QualType of = decl_type(s, target, e->inst);
+            const Type oc = of != 0 && !is_unresolved(s, of) ? canonical_type(s, of) : Type{};
+            if (address_of || oc.kind == TypeKind::Array) {
+                Str name = static_local(e, target);
+                if (e->why != nullptr) return Str{};
+                return name;
+            }
+        }
     }
     if (inner != 0 && p->nodes.data[inner].kind == NodeKind::String) {
         Val v = string_literal(e, inner);
@@ -22067,6 +22112,21 @@ static bool image_scalar(Emit* e, ConstImage* image, QualType type, u32 node, u6
     Sema* s = e->s;
     const Parser* p = s->p;
     Scalar sc = scalar_of(s, type);
+    if (sc.kind == kVector && depth <= 8) {
+        // A vector from a list, "(UV){1, 2, 3, 4}" or "{1, 2, 3, 4}": each element in its place,
+        // the rest zero.
+        u32 list = node;
+        while (list != 0 && p->nodes.data[list].kind == NodeKind::Paren) list = p->nodes.data[list].first;
+        if (list != 0 && p->nodes.data[list].kind == NodeKind::CompoundLiteral) list = p->nodes.data[list].last;
+        if (list == 0 || p->nodes.data[list].kind != NodeKind::InitList) return false;
+        QualType element = canonical_type(s, type).a;
+        u32 element_bytes = sc.bits / 8u;
+        u32 index = 0;
+        for (u32 item = p->nodes.data[list].first; item != 0; item = p->nodes.data[item].next, ++index) {
+            if (index >= sc.lanes || !image_scalar(e, image, element, item, offset + u64{index} * element_bytes, depth + 1)) return false;
+        }
+        return true;
+    }
     if (sc.kind == kNone || sc.kind == kVoid || sc.kind == kVector || is_reference(s, type) || depth > 8) return false;
     u32 bytes = sc.kind == kPointer ? 8 : sc.kind == kBool ? 1 : sc.bits / 8;
     if (bytes == 0 || offset + bytes > image->size) return false;
@@ -23005,8 +23065,8 @@ static bool image_value(Emit* e, ConstImage* image, QualType type, u32 node, u64
         if (p->nodes.data[item].first == 0 || p->nodes.data[item].first != p->nodes.data[item].last) return false;
         item = p->nodes.data[item].first;
     }
-    // ("{x}" for a number: x.)
-    if (p->nodes.data[item].kind == NodeKind::InitList) {
+    // ("{x}" for a number: x. A vector's list is its elements, image_scalar.)
+    if (p->nodes.data[item].kind == NodeKind::InitList && c.kind != TypeKind::Vector) {
         if (p->nodes.data[item].first == 0) return image_zero(e, image, type, offset);
         if (p->nodes.data[item].first != p->nodes.data[item].last) return false;
         item = p->nodes.data[item].first;
@@ -23075,7 +23135,8 @@ bool constant_value_text(Emit* e, bool is_constant, QualType type, u32 var, u32 
     Scalar held = scalar_of(s, type);
     // (Or a string literal, for an array of characters: = TEXT("TArray<").)
     bool listed = init != 0 && (p->nodes.data[init].kind == NodeKind::InitList || p->nodes.data[init].kind == NodeKind::String ||
-                                (held.kind != kNone && held.kind != kVoid && held.kind != kVector));
+                                (held.kind != kNone && held.kind != kVoid && held.kind != kVector) ||
+                                (held.kind == kVector && p->nodes.data[init].kind == NodeKind::CompoundLiteral));
     // (Or none, for an object of a class with virtual functions that its implicit constructor
     // makes: its tables' addresses, and the values its members' declarations give them. So too
     // of one with a destructor, "static FVHACDProfiler VHACDProfiler;" with "virtual
@@ -23595,6 +23656,25 @@ void declare_function(Module* m, const Used& used) {
 
 }  // namespace
 
+
+// The name in a variable's "__attribute__((alias("name")))", or nothing.
+static Str alias_target(Module* m, u32 decl) {
+    Sema* s = m->s;
+    const Parser* p = s->p;
+    const DeclSyntax* sx = decl != 0 ? syntax_or_null(s, decl) : nullptr;
+    if (sx == nullptr || !p->lang_c) return Str{};
+    for (u32 k = sx->spec_first; k + 3 < sx->decl_end; ++k) {
+        const PpToken& word = p->toks.data[k];
+        if (word.kind != Tok::Identifier || !str_eq(ident_text(s, word.ident), str_lit("alias")) || p->toks.data[k + 1].kind != Tok::LParen ||
+            p->toks.data[k + 2].kind != Tok::StringLiteral) {
+            continue;
+        }
+        Str text = pp_spelling(p->pp, m->scratch, p->toks.data[k + 2]);
+        if (text.len < 3 || text.data[0] != '"') return Str{};
+        return Str{text.data + 1, text.len - 2};
+    }
+    return Str{};
+}
 
 // The destructor "delete" calls for class `type`: it destroys the object and then, if its
 // second argument is not 0, frees it; it returns the object's address.
@@ -26783,6 +26863,22 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
             }
             putf(out, " zeroinitializer, comdat, align %u\n\n", var_align);
             continue;
+        }
+        {
+            // GNU's "extern int b[10] __attribute__((alias("a")));": another name of a variable
+            // defined here.
+            Str target = alias_target(m, used.decl);
+            if (target.len != 0) {
+                putf(out, "@\"%.*s\" = alias ", S(used.name));
+                u64 type_at = arena_pos(out);
+                u32 alias_align = 1;
+                if (!put_object_type(s, out, decl_type(s, used.decl, used.inst), &alias_align)) {
+                    arena_reset_to(out, type_at);
+                    put(out, str_lit("i8"));
+                }
+                putf(out, ", ptr @\"%.*s\"\n\n", S(target));
+                continue;
+            }
         }
         // A variable defined elsewhere: its type here only says how it is aligned, and one
         // that is not plain bytes (an object with a constructor) is named as a byte.

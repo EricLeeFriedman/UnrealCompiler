@@ -598,6 +598,9 @@ u32 function_definition(Sema* s, u32 fn, u32 inst) {
     for (u32 x = latest != nullptr ? *latest : 0; x != 0 && steps < 256; x = p->decls.data[x].prev_named, ++steps) {
         const Decl& xd = p->decls.data[x];
         if (x == placed || xd.kind != pd.kind || xd.scope != pd.scope) continue;
+        // (In C a name is one function, whatever its declarations' types: "static void f();"
+        // and then "static void f(int i) { ... }".)
+        if (p->lang_c && !is_template && xd.init != 0 && p->nodes.data[xd.init].kind == NodeKind::Body) return x;
         u32 other = is_template ? xd.target : x;
         if (defines(s, fn, other, inst, &type)) return other;
     }
@@ -1611,7 +1614,9 @@ static QualType array_from_list(Sema* s, u32 init, Env env, QualType type) {
             u32 scope = p->decls.data[def].own_scope;
             whole = scope != 0 && p->names.find((u64{scope} << 32) | kNameConstructor) != nullptr;
         }
-        if (kind != TypeKind::Builtin && kind != TypeKind::Pointer && kind != TypeKind::Enum && kind != TypeKind::MemberPointer && !whole) {
+        // (A vector or a complex number is one clause too, "UV u[] = {(UV){1, 2}, ...}".)
+        if (kind != TypeKind::Builtin && kind != TypeKind::Pointer && kind != TypeKind::Enum && kind != TypeKind::MemberPointer && kind != TypeKind::Vector &&
+            kind != TypeKind::Complex && !whole) {
             for (u32 child = n.first; child != 0; child = p->nodes.data[child].next) {
                 // ("T(x)" is one element too, and "T(xs)..." one for each.)
                 u32 clause = child;

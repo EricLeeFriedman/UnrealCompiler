@@ -1,0 +1,26 @@
+static int digits(unsigned long long x) {
+    switch (x) {
+        case 0 ... 9: return 1;
+        case 10 ... 99: return 2;
+        case 1000000000000000000ULL ... 9999999999999999999ULL: return 19;
+        default: return 0;
+    }
+}
+static int sign(int x) {
+    switch (x) {
+        case -1000 ... -1: return -1;
+        case 0: return 0;
+        case 5 ... 3: return 99;
+        case 1 ... 1000: return 1;
+    }
+    return 7;
+}
+int run(void) {
+    int r = digits(5) == 1;
+    r += (digits(50) == 2) * 2;
+    r += (digits(500) == 0) * 4;
+    r += (digits(1234567890123456789ULL) == 19) * 8;
+    r += (sign(-500) == -1 && sign(0) == 0 && sign(4) == 1) * 16;
+    r += (sign(2000) == 7 && sign(-2000) == 7) * 32;
+    return r;
+}

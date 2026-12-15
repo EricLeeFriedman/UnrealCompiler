@@ -56,19 +56,19 @@ x86, and tests with no `%clang_cc1 -verify` line.
 
 ## Where they stand
 
-On 2026-12-15, with C's implicit declarations (#637), the C library's `__builtin_` names (#642), and C89's implicit int and functions that end without a value (#645), old-style function definitions (#647), C23's `#embed` (#682), and C11's `_Generic` (#684):
+On 2026-12-15, with C's implicit declarations (#637), the C library's `__builtin_` names (#642), and C89's implicit int and functions that end without a value (#645), old-style function definitions (#647), C23's `#embed` (#682), C11's `_Generic` (#684), and GNU case ranges (#686):
 
 | Suite | Tests | Counted | Pass | |
 |---|---|---|---|---|
-| GCC torture (`gcc.c-torture/execute`) | 1,708 | 1,437 | 1,430 | 99.5% |
+| GCC torture (`gcc.c-torture/execute`) | 1,708 | 1,437 | 1,431 | 99.6% |
 | clang `-verify`, C and C++ | 3,963 | 3,540 | 554 | 15.6% |
-| clang, valid code compiled (`clang-accept`) | 3,963 | 610 | 490 | 80.3% |
+| clang, valid code compiled (`clang-accept`) | 3,963 | 610 | 491 | 80.5% |
 
 Before those changes 523 passed (36.4%): 691 tests called a function that was never declared,
 which C89 allows (most call `abort()` and `exit()` with no header), and 248 called a library
-function by its built-in name (`__builtin_abort`, `__builtin_memset`). Of those that still fail, 3
-have a function our frontend does not generate (GNU case ranges, a return address of a level above
-0, and an assembly constraint), 1 times out, and 3 do not link (a static local made of label
+function by its built-in name (`__builtin_abort`, `__builtin_memset`). Of those that still fail, 2
+have a function our frontend does not generate (a return address of a level above 0, and an
+assembly constraint), 1 times out, and 3 do not link (a static local made of label
 differences, a host clang 18 crash, and `va_start` on a `va_list` laid out for Windows when the
 module is retargeted to Linux).
 

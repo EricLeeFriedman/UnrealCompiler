@@ -1,0 +1,46 @@
+struct Counted {
+    static int count;
+    int order;
+    Counted() { order = count++; }
+};
+int Counted::count;
+
+Counted late;
+Counted early __attribute__((init_priority(1000)));
+
+struct A {
+    int i;
+    A(int j) : i(j) {}
+    A(const A& j) : i(j.i) {}
+    A& operator=(const A& j) { i = -1; return *this; }
+    ~A() {}
+};
+
+A pick(int j) { return ({ j ? A(1) : A(0); }); }
+
+_Complex int same(_Complex int v) { return v; }
+
+int global = 1;
+int& chosen() { return global; }
+void bump(int& v) { ++v; }
+
+int sum_to(int n) {
+    int table[n];
+    for (int i = 0; i < n; ++i) table[i] = i;
+    int sum = 0;
+    for (int i = 0; i < n; ++i) sum += table[i];
+    return sum;
+}
+
+int run(void) {
+    int r = (early.order == 0 && late.order == 1);
+    A b = ({ A a(1); A a1(2); a1; a; });
+    r += (b.i == 1 && pick(1).i == 1) * 2;
+    _Complex int c = 1 + 2i;
+    r += (__real__ same(c) == 1 && __imag__ same(c) == 2) * 4;
+    int other = 10;
+    bump(chosen() ?: other);
+    r += (global == 2) * 8;
+    r += (sum_to(5) == 10) * 16;
+    return r;
+}

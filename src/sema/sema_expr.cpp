@@ -884,10 +884,10 @@ Expr number_type(Sema* s, u32 tok) {
             --end;
         }
         Str suffix = Str{text.data + end, text.len - end};
-        // (In C, GNU's imaginary suffix, "2.0i" or "1.5fi": a complex number of no real part.)
+        // (GNU's imaginary suffix, "2.0i" or "1.5fi": a complex number of no real part.)
         bool imaginary = false;
         char rest[2] = {};
-        if (s->p->lang_c && suffix.len >= 1 && suffix.len <= 2) {
+        if (suffix.len >= 1 && suffix.len <= 2) {
             for (u64 k = 0; k < suffix.len; ++k) {
                 char c = suffix.data[k];
                 if (!imaginary && (c == 'i' || c == 'I' || c == 'j' || c == 'J')) {
@@ -910,7 +910,7 @@ Expr number_type(Sema* s, u32 tok) {
         bool is_unsigned = false;
         u32 longs = 0;
         u32 microsoft = 0;  // "i8", "i16": the width the suffix names
-        bool imaginary = false;  // (C's GNU "200i": a complex number of integer parts)
+        bool imaginary = false;  // (GNU's "200i": a complex number of integer parts)
         bool ok = true;
         for (; i < text.len && ok; ++i) {
             char c = text.data[i];
@@ -929,7 +929,7 @@ Expr number_type(Sema* s, u32 tok) {
             } else if ((c == 'i' || c == 'I') && i + 1 < text.len && text.data[i + 1] == '8') {
                 microsoft = 8;
                 i += 1;
-            } else if (s->p->lang_c && !imaginary && (c == 'i' || c == 'I' || c == 'j' || c == 'J')) {
+            } else if (!imaginary && (c == 'i' || c == 'I' || c == 'j' || c == 'J')) {
                 imaginary = true;
             } else {
                 ok = false;  // size_t's z, a user-defined literal
@@ -6925,7 +6925,11 @@ Expr conditional_expr(Typer* t, const Node& n, u32 depth) {
         Expr a = type_expr(t, n.first, depth + 1);
         Expr b = type_expr(t, yes, depth + 1);
         if (a.type == 0 || b.type == 0) return unknown();
-        a = prvalue(decayed(s, a));
+        // (In C++, of two lvalues of one type, one of the two objects: "f() ?: x" may be
+        // incremented, as clang has it.)
+        bool one_of_two = !s->p->lang_c && a.category != kPrvalue && a.category == b.category &&
+                          (canonical(s, a.type) & ~kQualMask) == (canonical(s, b.type) & ~kQualMask);
+        if (!one_of_two) a = prvalue(decayed(s, a));
         bool invalid = false;
         Expr e = conditional_of(s, a, b, &invalid);
         if (invalid) t->invalid = true;
@@ -7457,6 +7461,12 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
     switch (n.kind) {
         case NodeKind::Number: {
             Expr e = number_type(s, n.tok);
+            // (In C++, "2i" is std::complex_literals' where a literal operator "i" is found, and
+            // GNU's imaginary number only where none is, as clang has it.)
+            if (e.type != 0 && !p->lang_c && canonical_type(s, e.type).kind == TypeKind::Complex) {
+                OverloadResult r = number_literal_operator(t, n);
+                if (r.kind == Overload::Chosen) return r.value;
+            }
             if (e.type != 0) return e;
             OverloadResult r = number_literal_operator(t, n);
             return r.kind == Overload::Chosen ? r.value : unknown();

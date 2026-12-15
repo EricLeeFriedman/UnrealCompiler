@@ -389,7 +389,9 @@ def verify_tests(cache):
 # headers and libraries (the INCLUDE and LIB of a developer prompt): clang-cl's program is the
 # reference, and ours is compiled by ucc.exe (the shim, which sends a compile to our frontend)
 # with the same command line. Nothing of Microsoft's is kept here: the runner has it.
-CXX_FLAGS = ["/nologo", "/std:c++20", "/EHsc", "/w"]
+# (The runner's newest STL asks for a newer clang than the suite's LLVM, and stops at its version
+# check unless told to go on: both compilers are told, so both read the same headers.)
+CXX_FLAGS = ["/nologo", "/std:c++20", "/EHsc", "/w", "/D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH"]
 
 
 def cxx_compile_and_run(args, folder, compiler, name, path, level, env=None):

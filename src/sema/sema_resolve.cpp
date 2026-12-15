@@ -412,6 +412,8 @@ struct Reader {
     u32 name_tok;  // the declaration's own name, to tell "T (x)" from "T (int)"
     Env env;
     bool ellipsis;  // read_declarator: "..." stood where the name goes
+    bool local_object;  // the declarator is a block's own variable's: in C++ too, as clang has it,
+                        //   an array bound that is not a constant makes a variable-length array
 };
 
 QualType read_declarator(Reader* r, QualType base, bool* has_name);
@@ -1735,7 +1737,7 @@ QualType read_declarator(Reader* r, QualType base, bool* has_name) {
                     u32 param = 0;
                     if (n.kind == NodeKind::Name && n.ref != 0 && s->p->decls.data[n.ref].kind == DeclKind::TemplateValueParam) param = n.ref;
                     base = type_dependent_array(s, base, param);
-                } else if (s->p->lang_c && why != Why::Substitution) {
+                } else if ((s->p->lang_c || r->local_object) && why != Why::Substitution) {
                     // C: a bound that is not a constant makes a variable-length array.
                     base = type_variable_array(s, base, *node);
                 } else {
@@ -2062,6 +2064,10 @@ static QualType read_decl_type(Sema* s, u32 decl, u32 inst, bool as_written) {
                 unknown->why = align_why;
             }
             Reader dr = {s, syntax->decl_first, syntax->decl_end, d.name != 0 ? d.tok : 0, env, false};
+            if (d.kind == DeclKind::Var && d.scope != 0) {
+                ScopeKind where = s->p->scopes.data[d.scope].kind;
+                dr.local_object = (where == ScopeKind::Block || where == ScopeKind::Function) && !has_specifier(s, decl, Kw::static_) && !has_specifier(s, decl, Kw::extern_);
+            }
             bool named = false;
             result = read_declarator(&dr, base, &named);
             if (in_class) --s->incomplete_count;

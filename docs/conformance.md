@@ -39,6 +39,9 @@ linked and run: exit status 0 passes. Off Windows the module is retargeted to th
 same headers, linked and run the same way, is the reference: a test whose reference fails is not
 counted (a GCC extension clang rejects, such as nested functions, or a test that needs Linux).
 
+**Valid code** (`clang-accept`). clang's tests that say `expected-no-diagnostics`, each RUN line
+as a job with `--ir`: no error, and every function generated.
+
 **Diagnostics** (clang's `-verify` tests). Each `%clang_cc1 ... -verify` RUN line becomes one job,
 with that line's `-D`, `-U` and `-I`, as C or C++. The test's `expected-error` and
 `expected-warning` directives (with the prefixes that line's `-verify=` names, and `@+N`, `@-N`
@@ -59,6 +62,7 @@ On 2026-12-15, with C's implicit declarations (#637), the C library's `__builtin
 |---|---|---|---|---|
 | GCC torture (`gcc.c-torture/execute`) | 1,708 | 1,437 | 1,279 | 89.0% |
 | clang `-verify`, C and C++ | 3,963 | 3,541 | 536 | 15.1% |
+| clang, valid code compiled (`clang-accept`) | 3,963 | 611 | 463 | 75.8% |
 
 Before those changes 523 passed (36.4%): 691 tests called a function that was never declared,
 which C89 allows (most call `abort()` and `exit()` with no header), and 248 called a library
@@ -82,8 +86,9 @@ needs to be:
    `SingleSource` (its unit tests, regression tests and small benchmarks, C and C++, compared with
    their reference output). These run unchanged. Windows-only behaviour (varargs, exceptions,
    SEH) runs on Windows.
-2. **Valid code is accepted and compiled.** clang's tests that expect no diagnostics, and its
-   `-fsyntax-only` tests with no `-verify`: no error, and with `--ir`, every function generated.
+2. **Valid code is accepted and compiled.** clang's tests that expect no diagnostics
+   (`clang-accept`), then its `-fsyntax-only` tests with no `-verify`: no error, and with `--ir`,
+   every function generated.
 3. **Errors.** A diagnostics engine in the frontend, then clang's errors by line, most common
    first. This is #595.
 4. **Warnings.** The warnings clang's tests expect, by line (#174 covers the ones Unreal treats as

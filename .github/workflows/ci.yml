@@ -243,6 +243,11 @@ jobs:
         run: |
           python3 tests/conformance/conformance.py run clang-verify --cache ~/conformance-cache --ucc-frontend build/tests/sema/ucc-frontend --out clang-verify.json
           python3 tests/conformance/conformance.py check clang-verify.json
+      - name: clang, valid code compiled
+        if: always()
+        run: |
+          python3 tests/conformance/conformance.py run clang-accept --cache ~/conformance-cache --ucc-frontend build/tests/sema/ucc-frontend --out clang-accept.json
+          python3 tests/conformance/conformance.py check clang-accept.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:

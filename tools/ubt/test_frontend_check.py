@@ -205,14 +205,14 @@ class EndToEndTests(unittest.TestCase):
         self.assertEqual(Path(f"{out / 'use.cpp.obj'}.ucc.ll").read_bytes(), from_image)
         # An image that is not the one the .pch names is not read: the header may have changed
         # since it was made, with the same options.
-        text = (out / "Pch.h.pch").read_text(encoding="utf-8")
-        stamp = text.split("\n")[2][6:]
-        (out / "Pch.h.pch").write_text(text.replace(stamp, f"{int(stamp, 16) ^ 1:016x}"), encoding="utf-8")
+        text = (out / "Pch.h.pch").read_bytes()
+        stamp = text.split(b"\n")[2][6:]
+        (out / "Pch.h.pch").write_bytes(text.replace(stamp, f"{int(stamp, 16) ^ 1:016x}".encode()))
         r = subprocess.run([shim, "@use.rsp"], cwd=src, capture_output=True, text=True, env=env)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("is not an image for this compile", r.stderr)
         self.assertEqual(Path(f"{out / 'use.cpp.obj'}.ucc.ll").read_bytes(), from_image)
-        (out / "Pch.h.pch").write_text(text, encoding="utf-8")
+        (out / "Pch.h.pch").write_bytes(text)
         # A compile with other predefines reads the header itself.
         (src / "other.rsp").write_text(f'"use.cpp"\n{common}/DOTHER=1\n/I "{out}"\n/FI"{out / "Pch.h"}"\n/Fo"{out / "other.cpp.obj"}"\n', encoding="utf-8")
         r = subprocess.run([shim, "@other.rsp"], cwd=src, capture_output=True, text=True, env=env)

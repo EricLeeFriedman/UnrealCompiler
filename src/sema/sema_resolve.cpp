@@ -1245,6 +1245,22 @@ QualType read_specifiers(Reader* r) {
             // A name is the type only if there is none yet; otherwise it is the declarator's.
             // (In C "_Complex z" is of double: z is the declarator's.)
             if (named != 0 || base != Builtin::None || saw_int || longs || shorts || is_signed || is_unsigned || (complex && s->p->lang_c)) break;
+            {
+                // A type-constraint, "std::same_as<int> auto x": the concept's name (and its
+                // arguments) before the placeholder, which is the type.
+                u32 at = t;
+                u32 last = 0;
+                while (at < r->end && (tok_is(s, at, Tok::ColonColon) || (tok_at(s, at).kind == Tok::Identifier && tok_at(s, at).reserved == 0))) {
+                    if (tok_at(s, at).kind == Tok::Identifier) last = at;
+                    ++at;
+                }
+                if (at < r->end && last != 0 && tok_is(s, at, Tok::Less)) at = skip_template_args(s, at);
+                if (at != 0 && at < r->end && named_concept(s->p, last != 0 ? s->p->tok_ref.data[last] : 0) != 0 &&
+                    (kw_at(s, at) == Kw::auto_ || kw_at(s, at) == Kw::decltype_)) {
+                    r->pos = at;
+                    continue;
+                }
+            }
             named = read_name_type(r);
             continue;
         }

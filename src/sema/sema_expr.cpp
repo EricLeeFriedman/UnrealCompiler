@@ -1998,13 +1998,25 @@ Expr auto_variable(Typer* t, u32 decl, u32 depth) {
         packs_aside_end(s, kept);
         return value;
     }
-    // Only "auto" and "const auto".
+    // Only "auto" and "const auto", constrained or not ("const std::same_as<int> auto").
     u32 quals = 0;
     bool is_auto = false;
     for (u32 tok = sx->spec_first; tok < sx->spec_end; ++tok) {
         Kw k = kw_at(s, tok);
+        u32 named = tok_at(s, tok).kind == Tok::Identifier ? s->p->tok_ref.data[tok] : 0;
         if (k == Kw::auto_ && !is_auto) {
             is_auto = true;
+        } else if (!is_auto && tok_at(s, tok).kind == Tok::ColonColon) {
+            continue;  // (of a concept's name, "N::C auto")
+        } else if (!is_auto && named != 0 && s->p->decls.data[named].kind == DeclKind::Namespace && tok + 1 < sx->spec_end && tok_is(s, tok + 1, Tok::ColonColon)) {
+            continue;
+        } else if (!is_auto && named_concept(s->p, named) != 0) {
+            // (Whether the value satisfies the constraint is not checked here.)
+            if (tok + 1 < sx->spec_end && tok_is(s, tok + 1, Tok::Less)) {
+                u32 after = skip_template_args(s, tok + 1);
+                if (after == 0 || after > sx->spec_end) return unknown();
+                tok = after - 1;
+            }
         } else if (k == Kw::const_) {
             quals |= kQualConst;
         } else if (k == Kw::static_ || k == Kw::constexpr_ || k == Kw::inline_) {

@@ -6422,8 +6422,9 @@ static bool makes_object(Sema* s, u32 node) {
         if (n.kind == NodeKind::Call || n.kind == NodeKind::Construct) return true;
         // (A cast, which makes an object of a class from a number, "static_cast<_Signed128>(-1)".)
         if (n.kind == NodeKind::NamedCast || n.kind == NodeKind::CStyleCast) return true;
-        // (A constant of a class, read into cells: "less == less" of std::strong_ordering's.)
-        if (n.kind == NodeKind::Name && n.ref != 0 && s->p->decls.data[n.ref].kind == DeclKind::Var && !(s->p->decls.data[n.ref].flags & kDeclTemplated)) {
+        // (A constant of a class, of a namespace or a static member, read into cells: "less ==
+        // less" of std::strong_ordering's. Not a local, whose type is not asked for here.)
+        if (n.kind == NodeKind::Name && n.ref != 0 && s->p->decls.data[n.ref].kind == DeclKind::Var && !(s->p->decls.data[n.ref].flags & (kDeclTemplated | kDeclLocal))) {
             QualType type = decl_type(s, n.ref, 0);
             return type != 0 && !is_unresolved(s, type) && canonical_type(s, type).kind == TypeKind::Record;
         }
@@ -6704,10 +6705,12 @@ static bool eval_binary_plain(Eval* e, u32 node, const Node& n, Value* out, u32 
             if (ran && negated) *out = bool_value(s, !is_true(s, *out));
             return ran;
         }
-        Temp temp = temp_begin(&s->scratch);
+        // (Cells of its own, on the scratch arena, only outside any call, as eval_call makes them.)
         Cells own = {};
         Cells* outer = e->cells;
+        Temp temp = {};
         if (outer == nullptr) {
+            temp = temp_begin(&s->scratch);
             own.cap = 1024;
             own.data = push_array<Value>(&s->scratch, own.cap);
             e->cells = &own;
@@ -6753,8 +6756,8 @@ static bool eval_binary_plain(Eval* e, u32 node, const Node& n, Value* out, u32 
         if (outer == nullptr) {
             if (ok && !keep_result(e, out, ~0u)) ok = fail(e, Why::Call);
             e->cells = nullptr;
+            temp_end(temp);
         }
-        temp_end(temp);
         return ok;
     }
     if (op == Tok::Spaceship && a.object == 0 && b.object == 0) {

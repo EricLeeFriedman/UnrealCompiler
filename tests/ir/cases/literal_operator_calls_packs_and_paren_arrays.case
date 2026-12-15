@@ -1,0 +1,32 @@
+constexpr int operator""_first(const char* c) { return c[0]; }
+int operator""_length(const char*, unsigned long long n) { return static_cast<int>(n); }
+static_assert(operator""_first("foo") == 'f', "");
+
+template <typename T> int which(T&) { return 1; }
+template <typename T> int which(T&&) { return 2; }
+
+template <typename... Types> struct tuple {};
+template <typename... Types> int count(tuple<Types...>) { return sizeof...(Types); }
+template <typename R, typename... P> int arity(R (*)(P...)) { return sizeof...(P); }
+
+int three(int, float, double) { return 3; }
+int one(unsigned) { return 1; }
+template <class R, class... Args> struct Holder {
+    Holder(R (*)(Args...)) {}
+    int size() { return sizeof...(Args); }
+};
+
+char greeting[]("hello");
+
+int run(void) {
+    int r = operator""_first("x") == 'x';
+    r += (operator"" _length("abc", 3) == 3) * 2;
+    int i = 0;
+    r += (which(i) == 1 && which(5) == 2) * 4;
+    r += (count<int>(tuple<int, float, double>{}) == 3) * 8;
+    r += (arity<int, int>(three) == 3) * 16;
+    Holder h(one);
+    r += (h.size() == 1) * 32;
+    r += (sizeof greeting == 6 && greeting[4] == 'o') * 64;
+    return r;
+}

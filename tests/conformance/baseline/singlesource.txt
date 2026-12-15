@@ -5,6 +5,7 @@ Benchmarks/BenchmarkGame/partialsums.c
 Benchmarks/BenchmarkGame/puzzle.c
 Benchmarks/BenchmarkGame/recursive.c
 Benchmarks/BenchmarkGame/spectral-norm.c
+Benchmarks/CoyoteBench/huffbench.c
 Benchmarks/CoyoteBench/lpbench.c
 Benchmarks/Linpack/linpack-pc.c
 Benchmarks/McGill/queens.c

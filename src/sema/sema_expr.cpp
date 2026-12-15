@@ -5442,6 +5442,27 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
                 }
             }
         }
+        if (target->ref == 0 && kw_at(s, target->tok) == Kw::operator_ && tok_is(s, target->tok + 1, Tok::StringLiteral)) {
+            // "operator\"\"_x(\"a\")", a literal operator called by its name, which the parser
+            // looks nothing up for: the one with that suffix.
+            if (argc == 0 || argc > kMaxCallArgs || listed != argc) return unknown();
+            Expr literal_args[kMaxCallArgs] = {};
+            for (u32 i = 0; i < argc; ++i) {
+                literal_args[i] = arg_type(i);
+                if (literal_args[i].type == 0) return unknown();
+            }
+            Temp temp = temp_begin(&s->scratch);
+            Str spelling = pp_spelling(p->pp, &s->scratch, tok_at(s, target->tok + 1));
+            Str suffix = spelling.len > 2 ? Str{spelling.data + 2, spelling.len - 2} : Str{};
+            if (spelling.len == 2 && tok_at(s, target->tok + 2).kind == Tok::Identifier) suffix = ident_text(s, tok_at(s, target->tok + 2).ident);
+            OverloadResult r = resolve_literal_operator(s, t->function, target->tok, suffix, literal_args, argc);
+            temp_end(temp);
+            if (r.kind == Overload::None) t->invalid = true;
+            if (r.kind == Overload::Chosen) judge_chosen(t, r.decl);
+            if (r.kind == Overload::Chosen) note_callee(s, node_key(t, node), r.decl, r.inst);
+            if (r.kind != Overload::Chosen) s->callees.put(node_key(t, node), (u64{0xFFFFFFFFu} << 32) | r.why);
+            return r.kind == Overload::Chosen || r.kind == Overload::AllReturn ? r.value : unknown();
+        }
         if (!own_operator && target->ref == 0 && (plain || operator_name != 0)) {
             Expr builtin = operator_name == 0 ? builtin_call(s, target->tok) : unknown();
             if (builtin.type == 0 && operator_name == 0) builtin = vector_builtin_call(t, target->tok, callee.next, depth);
@@ -6021,6 +6042,11 @@ Expr builtin_binary(Sema* s, Tok op, const Expr& a, const Expr& b) {
             } else if (pointer_a || pointer_b) {
                 bool null_a = a.is_null || (ca.kind == TypeKind::Builtin && ca.builtin == Builtin::NullPtr);
                 bool null_b = b.is_null || (cb.kind == TypeKind::Builtin && cb.builtin == Builtin::NullPtr);
+                // (C compares a pointer with any whole number, "integer != pointer", as GNU C has it.)
+                if (s->p->lang_c) {
+                    null_a = null_a || (ca.kind == TypeKind::Builtin && builtin_is_integer(ca.builtin));
+                    null_b = null_b || (cb.kind == TypeKind::Builtin && builtin_is_integer(cb.builtin));
+                }
                 if (!((pointer_a || null_a) && (pointer_b || null_b))) return unknown();
             } else if (ca.kind == TypeKind::MemberPointer || cb.kind == TypeKind::MemberPointer) {
                 if (op != Tok::EqualEqual && op != Tok::ExclaimEqual) return unknown();

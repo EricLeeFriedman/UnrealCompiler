@@ -67,6 +67,7 @@ CXX/dcl.decl/dcl.init/dcl.init.aggr/p7.cpp
 CXX/dcl.decl/dcl.init/dcl.init.general/p16-cxx20.cpp
 CXX/dcl.decl/dcl.init/dcl.init.ref/basic.cpp
 CXX/dcl.decl/dcl.init/dcl.init.ref/p1.cpp
+CXX/dcl.decl/dcl.init/dcl.init.string/p1.cpp
 CXX/dcl.decl/dcl.meaning/dcl.fct.default/p2.cpp
 CXX/dcl.decl/dcl.name/p1.cpp
 CXX/drs/cwg273.cpp
@@ -375,6 +376,7 @@ SemaCXX/attr-exclude_from_explicit_instantiation.explicit_instantiation.cpp
 SemaCXX/attr-nodebug.cpp
 SemaCXX/attr-notail.cpp
 SemaCXX/bitfield.cpp
+SemaCXX/builtin-exception-spec.cpp
 SemaCXX/builtin-ptrtomember-overload.cpp
 SemaCXX/builtin-std-move-nobuiltin.cpp
 SemaCXX/builtin_objc_msgSend.cpp
@@ -446,6 +448,7 @@ SemaCXX/nothrow-as-noexcept-ctor.cpp
 SemaCXX/nullptr-98.cpp
 SemaCXX/overload-value-dep-arg.cpp
 SemaCXX/overloaded-builtin-operators-0x.cpp
+SemaCXX/override-in-system-header.cpp
 SemaCXX/placement-new-ms-__noop.cpp
 SemaCXX/pr50497-crash-typeid.cpp
 SemaCXX/pr62174.cpp

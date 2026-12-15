@@ -550,7 +550,16 @@ void on_fault(int signal_number, siginfo_t* info, void* context) {
     }
     fflush(stdout);
     if (n > 0 && write(2, line, static_cast<u64>(n)) < 0) n = 0;
-    // (The handler was installed for one delivery: returning faults again and ends the program by this signal.)
+    // Back to the default action, then return: the instruction faults again and the program ends by this
+    // signal. (Asked of the kernel itself: a sanitizer's runtime stands between sigaction and the kernel,
+    // and under it the handler would otherwise be called again without end.)
+    struct KernelAction {
+        void* handler;
+        unsigned long flags;
+        void* restorer;
+        unsigned long mask;
+    } default_action = {};
+    syscall(SYS_rt_sigaction, signal_number, &default_action, nullptr, sizeof(default_action.mask));
 }
 
 u8 g_fault_stack[64 * 1024];
@@ -714,7 +723,7 @@ int main(int argc, char** argv, char** envp) {
     sigaltstack(&fault_stack, nullptr);
     struct sigaction action = {};
     action.sa_sigaction = on_fault;
-    action.sa_flags = SA_SIGINFO | SA_ONSTACK | SA_RESETHAND;
+    action.sa_flags = SA_SIGINFO | SA_ONSTACK;
     for (int signal_number : {SIGSEGV, SIGILL, SIGFPE, SIGBUS, SIGTRAP}) sigaction(signal_number, &action, nullptr);
 
     rt_run(start);

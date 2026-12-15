@@ -16,6 +16,9 @@ Suites:
                  expects an error or a warning gets one of that kind from us, and no other line
                  does; a test that says expected-no-diagnostics gets none. Notes and wording are
                  not compared yet.
+  clang-accept   Of those, the tests that expect no diagnostics, compiled by `ucc-frontend --ir`
+                 for each such RUN line: no error, and every function generated. Valid code is
+                 accepted and compiled, not only not rejected.
 
 The suites are not copied into this repository: `fetch` clones them at the commits pinned below.
 The programs are compiled for x86_64-pc-windows-msvc, as everything we compile is, with the small
@@ -240,6 +243,40 @@ def run_verify_test(args, relative):
         shutil.rmtree(folder, ignore_errors=True)
 
 
+def run_accept_test(args, relative):
+    path = os.path.join(args.cache, CLANG_TEST, relative)
+    text = open(path, encoding="utf-8", errors="replace").read()
+    if "expected-no-diagnostics" not in text:
+        return "not-counted", "expects diagnostics"
+    runs = [r for r in run_lines(text) if "%clang_cc1" in r and "-verify" in r and "|" not in r and not r.strip().startswith("not ")]
+    if not runs:
+        return "not-counted", "no %clang_cc1 -verify RUN line"
+    if any(UNSUPPORTED_MODE.search(r) for r in runs):
+        return "not-counted", "a language, target or mode we do not compile"
+    folder = tempfile.mkdtemp(prefix="uc-conf-")
+    try:
+        for run in runs:
+            cxx = bool(re.search(r"-x\s*c\+\+|-std=(c|gnu)\+\+", run)) or not path.endswith(".c")
+            extra = "".join(f"#define {m.group(1)} {m.group(2) if m.group(2) is not None else 1}\n"
+                            for m in re.finditer(r"\s-D\s*([^\s=]+)(?:=(\S*))?", run))
+            extra += "".join(f"#undef {m.group(1)}\n" for m in re.finditer(r"\s-U\s*(\S+)", run))
+            includes = [os.path.normpath(os.path.join(os.path.dirname(path), i.replace("%S", ".").replace("%p", ".")))
+                        for i in re.findall(r"\s-I\s*(\S+)", run)] + [os.path.dirname(path)]
+            write_job(folder, path, "c++" if cxx else "c", extra, includes)
+            rc, out = run_frontend(args.ucc_frontend, folder, ir=True)
+            if rc is None:
+                return "crash", out[-800:]
+            errors = [line.strip() for line in out.splitlines() if line.strip().startswith("error ")]
+            if errors:
+                return "error", "\n".join(errors)[:800]
+            counts = re.search(r"functions (\d+) generated (\d+)", out)
+            if counts and counts.group(1) != counts.group(2):
+                return "not-generated", not_generated_reasons(folder)
+        return "pass", ""
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+
+
 def verify_tests(cache):
     root = os.path.join(cache, CLANG_TEST)
     found = []
@@ -260,6 +297,9 @@ def run(args):
         tests = sorted(os.path.relpath(os.path.join(f, n), root).replace(os.sep, "/")
                        for f, _, names in os.walk(root) for n in names if n.endswith(".c"))
         one = lambda t: run_torture_test(args, os.path.join(root, t))
+    elif args.suite == "clang-accept":
+        tests = verify_tests(args.cache)
+        one = lambda t: run_accept_test(args, t)
     else:
         tests = verify_tests(args.cache)
         one = lambda t: run_verify_test(args, t)
@@ -310,7 +350,7 @@ def main():
     p = sub.add_parser("fetch")
     p.add_argument("--cache", required=True)
     p = sub.add_parser("run")
-    p.add_argument("suite", choices=["torture", "clang-verify"])
+    p.add_argument("suite", choices=["torture", "clang-verify", "clang-accept"])
     p.add_argument("--cache", required=True)
     p.add_argument("--ucc-frontend", required=True)
     p.add_argument("--clang", default="clang")

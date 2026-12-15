@@ -41,8 +41,6 @@
 # Build directories
 [Bb]uild/
 [Bb]uild-*/
-Makefile
-install_manifest.txt
 compile_commands.json
 
 # Temporary files
@@ -57,8 +55,7 @@ vcpkg_installed/
 # debug information files
 *.dwo
 
-# test output & cache
-Testing/
+# clangd cache
 .cache/
 
 # --- UnrealCompiler ---

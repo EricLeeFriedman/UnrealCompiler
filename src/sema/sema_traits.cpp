@@ -79,7 +79,7 @@ int noexcept_in(Sema* s, u32 fn, u32 inst) {
     int declared = declared_noexcept(s, fn);
     if (declared >= 0) return declared;
     u32 condition = noexcept_condition(s, fn);
-    if (condition == 0 || s->unevaluated > 8) return -1;
+    if (condition == 0 || s->unevaluated > kMaxUnevaluated) return -1;
     Value value = {};
     Why why = Why::None;
     if (!eval_node(s, condition, Env{inst, fn}, &value, &why)) return -1;
@@ -1407,8 +1407,8 @@ bool trait_value(Sema* s, Trait trait, const QualType* types, u32 count, Value* 
 
 // Whether the move constructor a class is given (it declares none) throws nothing: where each
 // base and member is moved without throwing, a number or a pointer or a class whose own move does
-// not throw.
-static Answer implicit_move_nothrow(Sema* s, u32 decl, u32 inst, u32 depth) {
+// not throw. (With `copy`, the copy constructor it is given, from a const lvalue of each.)
+static Answer implicit_move_nothrow(Sema* s, u32 decl, u32 inst, u32 depth, bool copy = false) {
     const Parser* p = s->p;
     u32 def = 0;
     u32 env = 0;
@@ -1436,7 +1436,7 @@ static Answer implicit_move_nothrow(Sema* s, u32 decl, u32 inst, u32 depth) {
             while (t.kind == TypeKind::Array) t = canonical_type(s, t.a);
             if (t.kind != TypeKind::Record) continue;
             QualType whole = type_record(s, t.a, t.d);
-            QualType operands[2] = {whole, type_reference(s, whole, true)};
+            QualType operands[2] = {whole, copy ? type_reference(s, whole | kQualConst, false) : type_reference(s, whole, true)};
             Value v = {};
             Why inner = Why::None;
             if (!trait_value(s, Trait::IsNothrowConstructible, operands, 2, &v, &inner)) {
@@ -2011,6 +2011,13 @@ bool trait_value(Sema* s, Trait trait, const QualType* types, u32 count, Value* 
                             int no_throw = chosen.kind == Overload::Chosen && chosen.decl != 0 ? noexcept_in(s, chosen.decl, chosen.inst) : -1;
                             bool const_copy = source.kind == TypeKind::LValueRef && (qt_quals(canonical(s, source.a)) & kQualConst) && plain.a == c0.a && plain.d == c0.d;
                             if (no_throw < 0 && chosen.kind == Overload::Chosen && chosen.implicit != kImplicitNone && const_copy && (facts & kClassThrowingCopy)) no_throw = 0;
+                            // (Else that copy throws nothing where each base's and member's copy
+                            // does not: a base with a copy constructor of its own declared noexcept,
+                            // _Iterator_base12 of MSVC's iterators.)
+                            if (no_throw < 0 && chosen.kind == Overload::Chosen && chosen.implicit != kImplicitNone && const_copy && !(facts & kClassThrowingDtor)) {
+                                Answer quiet = implicit_move_nothrow(s, c0.a, c0.d, 0, true);
+                                if (quiet != Answer::Unknown) no_throw = quiet == Answer::Yes ? 1 : 0;
+                            }
                             // (The move it is given, from an rvalue of itself.)
                             bool moved = source.kind != TypeKind::LValueRef && !(qt_quals(canonical(s, types[1])) & kQualConst) && plain.a == c0.a && plain.d == c0.d;
                             if (no_throw < 0 && chosen.kind == Overload::Chosen && chosen.implicit != kImplicitNone && moved && !(facts & kClassThrowingDtor)) {

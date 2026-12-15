@@ -9069,13 +9069,21 @@ static int expression_throws(Typer* t, u32 node, u32 depth) {
                 for (u32 a = first; a != 0; a = p->nodes.data[a].next) child(a);
                 return result;
             }
+            u32 operand = n.first != 0 ? p->nodes.data[n.first].next : 0;
             if (n.kind == NodeKind::Construct) {
-                u32 only = n.first != 0 ? p->nodes.data[n.first].next : 0;
-                if (only == 0 || p->nodes.data[only].next != 0 || p->nodes.data[only].kind == NodeKind::InitList) return -1;
+                if (operand == 0 || p->nodes.data[operand].next != 0) return -1;
+                if (p->nodes.data[operand].kind == NodeKind::InitList && to.kind != TypeKind::Closure && typed.category == kPrvalue) {
+                    // ("long{0}" of a number, "range_difference_t<R>{0}" in MSVC's views::take: its
+                    // one value, or none.)
+                    operand = p->nodes.data[operand].first;
+                    if (operand == 0) return result;
+                    if (p->nodes.data[operand].next != 0 || p->nodes.data[operand].kind == NodeKind::InitList) return -1;
+                } else if (p->nodes.data[operand].kind == NodeKind::InitList) {
+                    return -1;
+                }
             }
             // (A closure made by the cast: not followed.)
             if (typed.category == kPrvalue && to.kind == TypeKind::Closure) return -1;
-            u32 operand = n.first != 0 ? p->nodes.data[n.first].next : 0;
             Expr from = operand != 0 ? type_expr(t, operand, 0) : Expr{};
             if (from.type == 0) return -1;
             Type fc = canonical_type(s, from.type);
@@ -9186,7 +9194,7 @@ static int expression_throws(Typer* t, u32 node, u32 depth) {
 
 int noexcept_operand(Sema* s, u32 operand, Env env) {
     const Parser* p = s->p;
-    if (operand == 0 || s->unevaluated > 8) return -1;
+    if (operand == 0 || s->unevaluated > kMaxUnevaluated) return -1;
     u32 fn = env.of;
     while (fn != 0 && p->decls.data[fn].kind != DeclKind::Function) fn = p->decls.data[fn].parent;
     Typer t = {};
@@ -9220,7 +9228,7 @@ int noexcept_operand(Sema* s, u32 operand, Env env) {
 // is none: in the function's own declaration, which the typer cannot begin in.
 static bool unevaluated_typer(Sema* s, u32 node, Env env, Typer* t) {
     const Parser* p = s->p;
-    if (node == 0 || env.of == 0 || s->unevaluated > 8) return false;
+    if (node == 0 || env.of == 0 || s->unevaluated > kMaxUnevaluated) return false;
     u32 around = env.of;
     while (around != 0 && p->decls.data[around].kind != DeclKind::Function) around = p->decls.data[around].parent;
     if (p->decls.data[env.of].kind == DeclKind::Field && around != 0) {
@@ -9440,7 +9448,7 @@ QualType decltype_type(Sema* s, u32 tok, Env env, bool* invalid) {
     const Parser* p = s->p;
     *invalid = false;
     const u32* kept = p->decltypes.find(tok);
-    if (kept == nullptr || *kept == 0 || s->unevaluated > 8) return 0;
+    if (kept == nullptr || *kept == 0 || s->unevaluated > kMaxUnevaluated) return 0;
     // The function it is written in: its parameters and locals are what the operand names.
     u32 fn = env.of;
     while (fn != 0 && p->decls.data[fn].kind != DeclKind::Function) fn = p->decls.data[fn].parent;
@@ -9759,7 +9767,7 @@ QualType decltype_type(Sema* s, u32 tok, Env env, bool* invalid) {
 }
 
 int requirement_expr(Sema* s, u32 node, Env env, QualType* of_expression) {
-    if (node == 0 || s->unevaluated > 8) return -1;
+    if (node == 0 || s->unevaluated > kMaxUnevaluated) return -1;
     // A typer with no function: the names the expression can use are the requires-expression's
     // own parameters and what is declared around the concept, which is where lookup starts.
     Typer t = {};
@@ -9811,7 +9819,7 @@ int requirement_expr(Sema* s, u32 node, Env env, QualType* of_expression) {
 int body_requires(Typer* t, u32 node) {
     Sema* s = t->s;
     const Parser* p = s->p;
-    if (node == 0 || p->nodes.data[node].kind != NodeKind::Requires || s->unevaluated > 8) return -1;
+    if (node == 0 || p->nodes.data[node].kind != NodeKind::Requires || s->unevaluated > kMaxUnevaluated) return -1;
     int all = 1;
     for (u32 child = p->nodes.data[node].first; child != 0; child = p->nodes.data[child].next) {
         const Node r = p->nodes.data[child];
@@ -9839,7 +9847,7 @@ int body_requires(Typer* t, u32 node) {
 int function_requires(Sema* s, u32 node, Env env) {
     const Parser* p = s->p;
     u32 fn = env.of;
-    if (node == 0 || fn == 0 || p->decls.data[fn].kind != DeclKind::Function || s->unevaluated > 8) return -1;
+    if (node == 0 || fn == 0 || p->decls.data[fn].kind != DeclKind::Function || s->unevaluated > kMaxUnevaluated) return -1;
     if (env.inst == 0 && decl_is_dependent(s, fn)) return -1;
     // (Not in the function's own declaration, which the typer reads to begin.)
     const DeclSyntax* sx = syntax_or_null(s, fn);

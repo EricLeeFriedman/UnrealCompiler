@@ -488,6 +488,7 @@ def tests(bin_dir, info, out):
                                            "UCC_TEST_COMPILER": b("ucc_fake_compiler"),
                                            "UCC_TEST_FRONTEND": b("ucc-frontend"), "UCC_TEST_BUILD": b("ucc-build")}})
     t["package.layout"] = ([py, "-m", "unittest", "discover", "-s", str(REPO / "tools/package"), "-v"], {})
+    t["backend.tools"] = ([py, "-m", "unittest", "discover", "-s", str(REPO / "tools/backend"), "-p", "test_*.py", "-v"], {})
     t["engine.install"] = ([py, "-m", "unittest", "discover", "-s", str(REPO / "tools/engine"), "-p", "test_*.py", "-v"], {})
     t["lint.no_heap"] = ([py, str(REPO / "tools/lint/check_no_heap.py"), str(REPO / "src")], {})
     t["lint.no_heap.self_test"] = ([py, str(REPO / "tools/lint/check_no_heap.py"), "--self-test"], {})

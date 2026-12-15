@@ -2700,9 +2700,24 @@ value by the function that was called, as the Microsoft convention has it, which
 such an object is always passed by address. A destructor's definition runs its body and
 then destroys the members and the bases, last made first; a `return` in it goes there. A
 copy calls the class's copy constructor, or with none of its own copies base by base and
-member by member; an assignment likewise. Nothing is generated for exceptions: Unreal is
-compiled without them. Not yet: a temporary with a destructor made in a branch of `?:` or
-after `&&` and `||`, and arrays of objects with destructors.
+member by member; an assignment likewise.
+
+Exceptions are generated as clang-cl generates them for the Microsoft model. `throw` calls
+`_CxxThrowException` with a ThrowInfo that lists what may catch the object: the class and each
+of its bases (a virtual base by its vbptr and vbtable entry), or for a pointer, a pointer to
+each and `void*`, its pointee's qualifiers in the ThrowInfo. A try block's calls are invokes that
+unwind to a `catchswitch` with a `catchpad` for each handler (`__CxxFrameHandler3`); a handler
+is a funclet left by `catchret`, and a class caught by value is destroyed as it is left. A
+function-try-block puts the body, and a constructor's member initializers, in a try, and a
+constructor's handler that ends throws again. Under `/EHsc` (which predefines `_CPPUNWIND`, and
+which UBT gives every module of an editor build) an exception also destroys what it passes: a
+call made while locals, temporaries or a constructor's finished bases and members have
+destructors to run is an invoke whose cleanup pad destroys them, newest first, and goes on to
+the try's `catchswitch` or the caller (`eh_mark`, `eh_end`). Calls of destructors and, as `/EHsc`
+allows, of C functions are plain calls. `__try`/`__except`/`__leave` use `__C_specific_handler`.
+Not yet: cleanups for an array of objects partly made, for `new` whose constructor throws, and for
+a function with both objects to destroy and a `__try` (which clang-cl refuses too); a destructor's
+function-try-block.
 
 A virtual destructor has one slot in the class's table, and what is there is not the
 destructor but the function `delete` calls (`??_G`): it destroys the object and then, if its

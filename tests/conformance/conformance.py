@@ -397,6 +397,8 @@ CXX_FLAGS = ["/nologo", "/std:c++20", "/EHsc", "/w", "/D_ALLOW_COMPILER_AND_STL_
 def cxx_compile_and_run(args, folder, compiler, name, path, level, env=None):
     """(status, detail): status "pass" with the exit status and output, or what went wrong."""
     rc, out = sh([compiler, *CXX_FLAGS, level, "/I", os.path.dirname(path), "/c", path, f"/Fo{name}.obj"], folder, 300, env)
+    with open(os.path.join(folder, name + ".compile.txt"), "w", encoding="utf-8") as f:
+        f.write(out or "")
     if rc != 0:
         return "error", out[-1500:]
     rc, out = sh([args.clang_cl, "/nologo", f"{name}.obj", f"/Fe{name}.exe"], folder, 120)
@@ -417,12 +419,16 @@ def run_single_source_cxx_test(args, path):
             return "not-counted", f"clang-cl's program: {status} {expected[-800:]}"
         log = os.path.join(folder, "frontend.log")
         env = {"UCC_REAL_COMPILER": args.clang_cl, "UCC_CLANG": os.path.join(os.path.dirname(args.clang_cl), "clang.exe"),
-               "UCC_FRONTEND_LOG": log, "UCC_CACHE_DIR": os.path.join(folder, "cache"), "UCC_DISABLE": "1"}
+               "UCC_FRONTEND_LOG": log, "UCC_CACHE_DIR": os.path.join(folder, "cache"), "UCC_DISABLE": "1", "UCC_VERBOSE": "1"}
         status, got = cxx_compile_and_run(args, folder, args.ucc, "ucc", path, level, env)
         lines = open(log, encoding="utf-8", errors="replace").read().splitlines() if os.path.exists(log) else []
         # (Compiled by clang-cl, not by us: why our frontend did not make the object.)
         if not any(line.startswith("ours") for line in lines):
-            return "fallback", "\n".join(line.split("\t")[-1] for line in lines)[:800] or "no frontend log"
+            # (With the functions our module left out, and why: what UCC_VERBOSE prints.)
+            compiled = open(os.path.join(folder, "ucc.compile.txt"), encoding="utf-8", errors="replace").read()
+            missing = [line.strip() for line in compiled.splitlines() if "not generated" in line]
+            why = "\n".join([line.split("\t")[-1] for line in lines] + missing)
+            return "fallback", why[:800] or "no frontend log"
         if status != "pass":
             return status, got
         if got != expected:

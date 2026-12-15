@@ -64,8 +64,8 @@ L0:
   store i32 %a0, ptr %v24, align 4
   %t0 = load i32, ptr %v24, align 4
   %t1 = invoke i32 @"?maybe@@YAHH@Z"(i32 %t0)
-          to label %L5 unwind label %L1
-L5:
+          to label %L7 unwind label %L1
+L7:
   %t2 = load i32, ptr %v24, align 4
   %t3 = icmp sgt i32 %t2, 3
   br i1 %t3, label %L3, label %L4
@@ -75,16 +75,16 @@ L4:
   %t4 = load i32, ptr %v24, align 4
   %t5 = add nsw i32 %t4, 1
   %t6 = invoke i32 @"?maybe@@YAHH@Z"(i32 %t5)
-          to label %L6 unwind label %L1
-L6:
+          to label %L8 unwind label %L1
+L8:
   br label %L2
 L1:
-  %cs1 = catchswitch within none [label %L7] unwind to caller
-L7:
-  %cp7 = catchpad within %cs1 [ptr null, i32 64, ptr null]
+  %cs1 = catchswitch within none [label %L5] unwind to caller
+L5:
+  %cp5 = catchpad within %cs1 [ptr null, i32 64, ptr null]
   store i1 false, ptr %m0
-  catchret from %cp7 to label %L8
-L8:
+  catchret from %cp5 to label %L6
+L6:
   %t7 = load i1, ptr %m0
   ret i1 %t7
 L2:
@@ -103,55 +103,55 @@ L0:
   store i32 %a0, ptr %v26, align 4
   %t0 = load i32, ptr %v26, align 4
   %t1 = invoke i32 @"?maybe@@YAHH@Z"(i32 %t0)
-          to label %L5 unwind label %L1
-L5:
+          to label %L11 unwind label %L1
+L11:
   %t2 = icmp ne i32 %t1, 0
   br i1 %t2, label %L3, label %L4
 L3:
   %t3 = load i32, ptr %v26, align 4
   %t4 = add nsw i32 %t3, 1
   %t5 = invoke i32 @"?number@@YAHH@Z"(i32 %t4)
-          to label %L6 unwind label %L1
-L6:
+          to label %L12 unwind label %L1
+L12:
   %t6 = icmp ne i32 %t5, 0
   br label %L4
 L4:
-  %t7 = phi i1 [ false, %L5 ], [ %t6, %L6 ]
+  %t7 = phi i1 [ false, %L11 ], [ %t6, %L12 ]
   %t8 = zext i1 %t7 to i32
   ret i32 %t8
 L1:
-  %cs1 = catchswitch within none [label %L7, label %L8, label %L9] unwind to caller
-L7:
-  %cp7 = catchpad within %cs1 [ptr @"??_R0?AUError@@@8", i32 8, ptr %v28]
+  %cs1 = catchswitch within none [label %L5, label %L6, label %L7] unwind to caller
+L5:
+  %cp5 = catchpad within %cs1 [ptr @"??_R0?AUError@@@8", i32 8, ptr %v28]
   %t9 = load ptr, ptr %v28, align 8
   %t10 = load ptr, ptr %t9, align 8
   %t11 = getelementptr inbounds ptr, ptr %t10, i64 1
   %t12 = load ptr, ptr %t11, align 8
-  %t13 = call i32 %t12(ptr %t9) [ "funclet"(token %cp7) ]
+  %t13 = call i32 %t12(ptr %t9) [ "funclet"(token %cp5) ]
   %t14 = sub nsw i32 0, %t13
   store i32 %t14, ptr %m0
-  catchret from %cp7 to label %L10
-L10:
+  catchret from %cp5 to label %L8
+L8:
   %t15 = load i32, ptr %m0
   ret i32 %t15
-L8:
-  %cp8 = catchpad within %cs1 [ptr @"??_R0H@8", i32 0, ptr %v29]
+L6:
+  %cp6 = catchpad within %cs1 [ptr @"??_R0H@8", i32 0, ptr %v29]
   %t16 = load i32, ptr %v29, align 4
   store i32 %t16, ptr %m1
-  catchret from %cp8 to label %L11
-L11:
+  catchret from %cp6 to label %L9
+L9:
   %t17 = load i32, ptr %m1
   ret i32 %t17
-L9:
-  %cp9 = catchpad within %cs1 [ptr @"??_R0PEAD@8", i32 1, ptr %v30]
+L7:
+  %cp7 = catchpad within %cs1 [ptr @"??_R0PEAD@8", i32 1, ptr %v30]
   %t18 = load ptr, ptr %v30, align 8
   %t19 = sext i32 0 to i64
   %t20 = getelementptr inbounds i8, ptr %t18, i64 %t19
   %t21 = load i8, ptr %t20, align 1
   %t22 = sext i8 %t21 to i32
   store i32 %t22, ptr %m2
-  catchret from %cp9 to label %L12
-L12:
+  catchret from %cp7 to label %L10
+L10:
   %t23 = load i32, ptr %m2
   ret i32 %t23
 L2:
@@ -177,23 +177,23 @@ L2:
   %t3 = load i32, ptr %v34, align 4
   %t4 = mul nsw i32 %t3, 60
   %t5 = invoke i32 @"?text@@YAHH@Z"(i32 %t4)
-          to label %L7 unwind label %L5
-L7:
+          to label %L10 unwind label %L5
+L10:
   %t6 = load i32, ptr %v33, align 4
   %t7 = add nsw i32 %t6, %t5
   store i32 %t7, ptr %v33, align 4
   br label %L6
 L5:
-  %cs5 = catchswitch within none [label %L8] unwind to caller
-L8:
-  %cp8 = catchpad within %cs5 [ptr @"??_R0PEAD@8", i32 1, ptr null]
+  %cs5 = catchswitch within none [label %L7] unwind to caller
+L7:
+  %cp7 = catchpad within %cs5 [ptr @"??_R0PEAD@8", i32 1, ptr null]
   %t8 = load i32, ptr %v34, align 4
   %t9 = icmp sgt i32 %t8, 4
-  br i1 %t9, label %L9, label %L10
+  br i1 %t9, label %L8, label %L9
+L8:
+  catchret from %cp7 to label %L4
 L9:
-  catchret from %cp8 to label %L4
-L10:
-  catchret from %cp8 to label %L3
+  catchret from %cp7 to label %L3
 L6:
   %t10 = load i32, ptr %v33, align 4
   %t11 = add nsw i32 %t10, 1
@@ -215,14 +215,14 @@ L0:
   store i32 %a0, ptr %v36, align 4
   %t0 = load i32, ptr %v36, align 4
   %t1 = invoke i32 @"?number@@YAHH@Z"(i32 %t0)
-          to label %L3 unwind label %L1
-L3:
+          to label %L4 unwind label %L1
+L4:
   br label %L2
 L1:
-  %cs1 = catchswitch within none [label %L4] unwind to caller
-L4:
-  %cp4 = catchpad within %cs1 [ptr null, i32 64, ptr null]
-  call void @_CxxThrowException(ptr null, ptr null) [ "funclet"(token %cp4) ]
+  %cs1 = catchswitch within none [label %L3] unwind to caller
+L3:
+  %cp3 = catchpad within %cs1 [ptr null, i32 64, ptr null]
+  call void @_CxxThrowException(ptr null, ptr null) [ "funclet"(token %cp3) ]
   unreachable
 L2:
   ret void
@@ -243,23 +243,23 @@ L3:
   store ptr @"??_7Error@@6B@", ptr %m0, align 8
   store ptr @"??_7Bad@@6B@", ptr %m0, align 8
   invoke void @_CxxThrowException(ptr %m0, ptr @"_TI2?AUBad@@")
-          to label %L5 unwind label %L1
-L5:
+          to label %L7 unwind label %L1
+L7:
   unreachable
 L4:
   ret i32 1
 L1:
-  %cs1 = catchswitch within none [label %L6] unwind to caller
-L6:
-  %cp6 = catchpad within %cs1 [ptr @"??_R0?AUError@@@8", i32 8, ptr %v40]
+  %cs1 = catchswitch within none [label %L5] unwind to caller
+L5:
+  %cp5 = catchpad within %cs1 [ptr @"??_R0?AUError@@@8", i32 8, ptr %v40]
   %t2 = load ptr, ptr %v40, align 8
   %t3 = load ptr, ptr %t2, align 8
   %t4 = getelementptr inbounds ptr, ptr %t3, i64 1
   %t5 = load ptr, ptr %t4, align 8
-  %t6 = call i32 %t5(ptr %t2) [ "funclet"(token %cp6) ]
+  %t6 = call i32 %t5(ptr %t2) [ "funclet"(token %cp5) ]
   store i32 %t6, ptr %m1
-  catchret from %cp6 to label %L7
-L7:
+  catchret from %cp5 to label %L6
+L6:
   %t7 = load i32, ptr %m1
   ret i32 %t7
 L2:

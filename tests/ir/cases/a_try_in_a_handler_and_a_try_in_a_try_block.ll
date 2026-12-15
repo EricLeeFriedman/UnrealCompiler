@@ -32,34 +32,34 @@ L0:
   store i32 0, ptr %v18, align 4
   %t0 = load i32, ptr %v16, align 4
   %t1 = invoke i32 @"?maybe@@YAHH@Z"(i32 %t0)
-          to label %L3 unwind label %L1
-L3:
+          to label %L14 unwind label %L1
+L14:
   br label %L2
 L1:
-  %cs1 = catchswitch within none [label %L4] unwind to caller
-L4:
-  %cp4 = catchpad within %cs1 [ptr @"??_R0?AUBad@@@8", i32 8, ptr null]
+  %cs1 = catchswitch within none [label %L3] unwind to caller
+L3:
+  %cp3 = catchpad within %cs1 [ptr @"??_R0?AUBad@@@8", i32 8, ptr null]
   %t2 = load i32, ptr %v16, align 4
   %t3 = icmp slt i32 %t2, 0
-  br i1 %t3, label %L5, label %L6
-L5:
+  br i1 %t3, label %L4, label %L5
+L4:
   %t4 = sub nsw i32 0, 1
   store i32 %t4, ptr %m1
-  catchret from %cp4 to label %L14
-L14:
+  catchret from %cp3 to label %L12
+L12:
   %t18 = load i32, ptr %m1
   ret i32 %t18
-L6:
+L5:
   %t5 = load i32, ptr %v16, align 4
   %t6 = sub nsw i32 %t5, 1
-  %t7 = invoke i32 @"?maybe@@YAHH@Z"(i32 %t6) [ "funclet"(token %cp4) ]
-          to label %L9 unwind label %L7
-L9:
-  br label %L8
-L7:
-  %cs7 = catchswitch within %cp4 [label %L10] unwind to caller
-L10:
-  %cp10 = catchpad within %cs7 [ptr @"??_R0?AUBad@@@8", i32 8, ptr %v20]
+  %t7 = invoke i32 @"?maybe@@YAHH@Z"(i32 %t6) [ "funclet"(token %cp3) ]
+          to label %L15 unwind label %L6
+L15:
+  br label %L7
+L6:
+  %cs6 = catchswitch within %cp3 [label %L8] unwind to caller
+L8:
+  %cp8 = catchpad within %cs6 [ptr @"??_R0?AUBad@@@8", i32 8, ptr %v20]
   %t8 = load ptr, ptr %v20, align 8
   %t9 = load i32, ptr %t8, align 4
   %t10 = load i32, ptr %v18, align 4
@@ -67,25 +67,25 @@ L10:
   store i32 %t11, ptr %v18, align 4
   %t12 = load i32, ptr %v18, align 4
   %t13 = icmp sgt i32 %t12, 1000
-  br i1 %t13, label %L11, label %L12
-L11:
+  br i1 %t13, label %L9, label %L10
+L9:
   %t14 = load i32, ptr %v18, align 4
   store i32 %t14, ptr %m0
-  catchret from %cp10 to label %L13
-L13:
+  catchret from %cp8 to label %L11
+L11:
   %t15 = load i32, ptr %m0
   store i32 %t15, ptr %m1
-  catchret from %cp4 to label %L15
-L15:
+  catchret from %cp3 to label %L13
+L13:
   %t19 = load i32, ptr %m1
   ret i32 %t19
-L12:
-  catchret from %cp10 to label %L8
-L8:
+L10:
+  catchret from %cp8 to label %L7
+L7:
   %t16 = load i32, ptr %v18, align 4
   %t17 = add nsw i32 %t16, 1
   store i32 %t17, ptr %v18, align 4
-  catchret from %cp4 to label %L2
+  catchret from %cp3 to label %L2
 L2:
   %t20 = load i32, ptr %v18, align 4
   ret i32 %t20
@@ -100,37 +100,37 @@ L0:
   store i32 %a0, ptr %v21, align 4
   %t0 = load i32, ptr %v21, align 4
   %t1 = invoke i32 @"?maybe@@YAHH@Z"(i32 %t0)
-          to label %L5 unwind label %L3
-L5:
+          to label %L9 unwind label %L3
+L9:
   br label %L4
 L3:
-  %cs3 = catchswitch within none [label %L6] unwind label %L1
-L6:
-  %cp6 = catchpad within %cs3 [ptr @"??_R0H@8", i32 0, ptr null]
+  %cs3 = catchswitch within none [label %L5] unwind label %L1
+L5:
+  %cp5 = catchpad within %cs3 [ptr @"??_R0H@8", i32 0, ptr null]
   %t2 = load i32, ptr %v21, align 4
   %t3 = add nsw i32 %t2, 1
-  %t4 = invoke i32 @"?maybe@@YAHH@Z"(i32 %t3) [ "funclet"(token %cp6) ]
-          to label %L8 unwind label %L1
-L8:
+  %t4 = invoke i32 @"?maybe@@YAHH@Z"(i32 %t3) [ "funclet"(token %cp5) ]
+          to label %L10 unwind label %L1
+L10:
   store i32 2, ptr %m0
-  catchret from %cp6 to label %L7
-L7:
+  catchret from %cp5 to label %L6
+L6:
   %t5 = load i32, ptr %m0
   ret i32 %t5
 L4:
   %t6 = load i32, ptr %v21, align 4
   %t7 = add nsw i32 %t6, 2
   %t8 = invoke i32 @"?maybe@@YAHH@Z"(i32 %t7)
-          to label %L9 unwind label %L1
-L9:
+          to label %L11 unwind label %L1
+L11:
   br label %L2
 L1:
-  %cs1 = catchswitch within none [label %L10] unwind to caller
-L10:
-  %cp10 = catchpad within %cs1 [ptr null, i32 64, ptr null]
+  %cs1 = catchswitch within none [label %L7] unwind to caller
+L7:
+  %cp7 = catchpad within %cs1 [ptr null, i32 64, ptr null]
   store i32 1, ptr %m1
-  catchret from %cp10 to label %L11
-L11:
+  catchret from %cp7 to label %L8
+L8:
   %t9 = load i32, ptr %m1
   ret i32 %t9
 L2:

@@ -201,9 +201,9 @@ def compile_flags(tc, args, program):
     includes = [REPO / "src"] + [args.gen if i == "<gen>" else REPO / i for i in program.includes]
     if tc.msvc:
         f = ["/nologo", "/c", "/std:c++20", "/permissive-", "/utf-8", "/GR-", "/EHs-c-", "/Zc:__cplusplus",
-             "/DWIN32", "/D_WINDOWS", "/D_HAS_EXCEPTIONS=0", "/DNOMINMAX", "/DWIN32_LEAN_AND_MEAN",
-             "/D_CRT_SECURE_NO_WARNINGS"]
+             "/DWIN32", "/D_WINDOWS", "/D_HAS_EXCEPTIONS=0"]
         if not program.tool:
+            f += ["/DNOMINMAX", "/DWIN32_LEAN_AND_MEAN", "/D_CRT_SECURE_NO_WARNINGS"]
             f += ["/W4", "/wd4577"]  # 4577: 'noexcept' used with no exception handling mode. Expected.
             if tc.id != "cl":
                 f += ["-Wno-missing-field-initializers"]

@@ -2164,6 +2164,9 @@ bool trait_value(Sema* s, Trait trait, const QualType* types, u32 count, Value* 
                         if (fx == nullptr || (fx->extra & kSyntaxDefaulted)) defaulted = true;
                     }
                     if (equals == nullptr || (declared && !defaulted)) result = Answer::No;
+                    // (A defaulted one of an empty class: its one byte is no part of its value,
+                    // so comparing it is not comparing the bytes, as clang has it.)
+                    if (result == Answer::Unknown && defaulted && class_trait(s, Trait::IsEmpty, types[0], why) == Answer::Yes) result = Answer::No;
                 }
             }
             break;

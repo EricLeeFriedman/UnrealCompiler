@@ -242,6 +242,7 @@ struct Module {
     Array<Used> used;
     HashMap<u64, u32> used_index;  // a name's hash to its place in `used`, + 1
     HashMap<u64, u32> string_of_node;  // a string literal's node to its place in `strings`, + 1: one object for it
+    HashMap<u64, u32> const_object_of_decl;  // a const variable of a namespace with no name, whose address is taken: its place in `strings`
     Array<Entity> wanted;          // functions that are called and that only this module can define (static,
                                    //   inline, in a template's instance): generated after the rest
     HashMap<u64, u32> is_wanted;   // by instance << 32 | declaration
@@ -6257,7 +6258,19 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
         }
         if (const_object && !variable_is_extern(s, decl) && !elsewhere && !kept && node == e->place_of && p->scopes.data[d.scope].kind == ScopeKind::Namespace) {
             // "&M" of "const int M = 5;", which has no name others can use: an object of this
-            // module's own with its value (Recast's "io->write(&CSET_MAGIC, ...)").
+            // module's own with its value (Recast's "io->write(&CSET_MAGIC, ...)"), one however
+            // often its address is taken. (Or a null pointer's, "&P" of "constexpr T* P =
+            // nullptr;".)
+            if (const u32* made = e->m->const_object_of_decl.find(u64{decl})) {
+                char* name = static_cast<char*>(arena_push(e->scratch, 24, 1));
+                int len = std::snprintf(name, 24, "@.str.%u", *made);
+                Val object = {};
+                object.text = Str{name, static_cast<u64>(len)};
+                object.type = typed.type;
+                object.scalar = scalar_of(s, declared);
+                object.is_lvalue = true;
+                return object;
+            }
             Value value = {};
             Why why = Why::None;
             Scalar sc = scalar_of(s, declared);
@@ -6266,7 +6279,7 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
             // (A floating one, "&K" of "const double K = 0.9;": its bytes as that type's.)
             bool floating = sc.kind == kFloat && (sc.bits == 32 || sc.bits == 64);
             double number = 0;
-            bool known = floating ? eval_floating_node(s, node, e->typer.env, &number) : (sc.kind == kInt || sc.kind == kBool) && eval_node(s, node, e->typer.env, &value, &why) && value.object == 0;
+            bool known = floating ? eval_floating_node(s, node, e->typer.env, &number) : (sc.kind == kInt || sc.kind == kBool || sc.kind == kPointer) && eval_node(s, node, e->typer.env, &value, &why) && value.object == 0;
             if (known && sema_size_align(s, declared, &size, &align, &why) && size != 0 && size <= 8) {
                 u64 bits = value.bits;
                 if (floating && sc.bits == 32) {
@@ -6281,6 +6294,7 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
                 for (u64 i = 0; i < size; ++i) bytes[i] = static_cast<u8>(bits >> (8 * i));
                 u32 index = e->m->strings.push(Str{reinterpret_cast<const char*>(bytes), size});
                 e->m->string_units.push(static_cast<u8>(0x80 | align));
+                e->m->const_object_of_decl.put(u64{decl}, index);
                 char* name = static_cast<char*>(arena_push(e->scratch, 24, 1));
                 int len = std::snprintf(name, 24, "@.str.%u", index);
                 Val object = {};
@@ -27451,6 +27465,7 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
     m->used.init(scratch, 64);
     m->used_index.init(scratch, 64);
     m->string_of_node.init(scratch, 64);
+    m->const_object_of_decl.init(scratch, 16);
     m->wanted.init(scratch, 64);
     m->is_wanted.init(scratch, 64);
     m->instantiated_names.init(scratch, 16);

@@ -1,0 +1,177 @@
+# Build-speed decisions
+
+Every choice we make to build Unreal Engine faster is written down here: what it does, when it is
+on, how to turn it off, and what it could cost in correctness, behaviour or binary size. When a
+build misbehaves or a binary grows, this is the list of things to switch off first.
+
+**The rule.** A change that makes builds faster by doing something a plain compile would not
+(skipping work, sharing work between compiles, generating different code, or relying on how Unreal
+is built) adds or updates an entry here in the same pull request. An entry needs all six fields. A
+choice with no way to turn it off says so, and says why that is safe.
+
+**Finding a culprit.** Turn off the entries marked *changes the objects* one at a time, cheapest
+first, and rebuild. Entries marked *output-neutral* have a check that proves the objects are the
+same bytes with and without them; run that check before suspecting them.
+
+## Entry form
+
+```
+### <name>
+- **What it does:**
+- **When it is on:**
+- **Turn it off:**
+- **Effect on the output:** output-neutral (and the check that proves it) | changes the objects (how)
+- **Risks:** correctness / behaviour / binary size
+- **Measured:** the saving, where, and the doc or pull request with the numbers
+```
+
+## In the build today
+
+### Our frontend in place of clang-cl's, with clang-cl as the fallback
+- **What it does:** each C or C++ compile runs our frontend and then the LLVM step. A compile
+  our frontend cannot finish (an error, a function or initializer left out, a module LLVM rejects,
+  a crash, or the time limit) is compiled by clang-cl instead.
+- **When it is on:** `frontend = 1` in `ucc.cfg` (the package's default).
+- **Turn it off:** `UCC_FRONTEND=0` for one build, or `frontend = 0`.
+- **Effect on the output:** changes the objects (our code generation, not clang's).
+- **Risks:** correctness: any frontend miscompile. One link can hold objects from both frontends,
+  so they must agree on names, layouts and inline functions; `tools/ir/compare_suite_*.py` check
+  that. Behaviour: a fallback hides a frontend gap unless `frontend.log` is read. Binary size: not
+  compared build-wide yet.
+- **Measured:** [full-build.md](full-build.md), [benchmark-headline.md](benchmark-headline.md).
+
+### Frontend time limit
+- **What it does:** a compile whose frontend and LLVM step pass 600 s of processor time (or four
+  times that on the clock) is stopped and compiled by clang-cl.
+- **When it is on:** always on the frontend route.
+- **Turn it off:** raise `frontend_timeout_s` in `ucc.cfg`.
+- **Effect on the output:** changes which compiler made an object, never the object our frontend
+  would have made.
+- **Risks:** behaviour: on a slow or overloaded machine more files fall back, so two machines can
+  build different mixes of objects from the same source.
+- **Measured:** [build-scheduler.md](build-scheduler.md).
+
+### Precompiled header image
+- **What it does:** a PCH create writes an image of our frontend's state after the header. A
+  compile whose first forced include is that header maps the image and skips preprocessing and
+  parsing it.
+- **When it is on:** by default on the frontend route, on the machine that made the image.
+  Compiles on a remote agent read the header as text.
+- **Turn it off:** `pch_image = 0` in `ucc.cfg`, or `UCC_NO_PCH_IMAGE=1`.
+- **Effect on the output:** output-neutral. A compile's module is the same bytes with the image
+  as without (checked on 179 sampled editor unity files).
+- **Risks:** correctness: an image used for a compile it does not fit (other predefines, packing,
+  language, working folder, compiler build, or `__DATE__`/`__TIME__` in the header). Each of these
+  is checked and falls back to text; a missed condition would be a silent wrong parse. Disk: over
+  3 GB for an editor build.
+- **Measured:** preprocessing and parsing 119 s to 28 s on the 179 files
+  ([build-scheduler.md](build-scheduler.md)).
+
+### A PCH's debug types described once
+- **What it does:** the PCH's object describes every class the header defines, and compiles that
+  use the PCH only declare them (`-fpch-debuginfo` for clang-cl, the same in ours).
+- **When it is on:** `pch_debug_info = 1` (the package's default), in builds with debug info.
+- **Turn it off:** take `pch_debug_info` out of `ucc.cfg` (`install-toolchain.ps1 -NoPchDebugInfo`).
+- **Effect on the output:** changes the objects (debug sections only; code is the same).
+- **Risks:** behaviour: the debugger shows a type as incomplete if the PCH's object is not in the
+  link. Correctness of the program: none. Binary size: objects and PDB input get smaller.
+- **Measured:** [compile-server.md](compile-server.md), [build-scheduler.md](build-scheduler.md).
+
+### Calls that cannot throw are plain calls
+- **What it does:** under `/EHsc`, a call to a function declared `noexcept`, to a destructor, or
+  to a C function gets no exception edge, as clang-cl does. Fewer edges is less work for the
+  LLVM step.
+- **When it is on:** always.
+- **Turn it off:** no switch. It is the language's rule for `noexcept` and clang-cl's for the
+  rest, and the same objects come from clang-cl.
+- **Effect on the output:** changes the objects (fewer cleanup paths).
+- **Risks:** correctness: a C function that does throw (a callback into C++ that throws through C
+  code) skips the destructors of the frames it passes, exactly as with clang-cl and MSVC `/EHsc`.
+  Binary size: smaller.
+- **Measured:** about 13% fewer exception edges and 15% of LLVM time on five editor unity files
+  (issue #705).
+
+### Virtual calls on final classes and functions are direct
+- **What it does:** a call of a virtual function declared `final`, or on an object whose class is
+  `final`, calls the function itself and not through the table, as MSVC and clang do.
+- **When it is on:** always.
+- **Turn it off:** no switch; it matches both reference compilers.
+- **Effect on the output:** changes the objects.
+- **Risks:** correctness: a direct call needs the function's definition at link time where a
+  table call did not, which once exposed a missing definition in a link. Behaviour: none known.
+- **Measured:** not measured on its own.
+
+### The LLVM step's flags
+- **What it does:** the module is compiled at `-O2` for the build's `/Ox`, for SSE 4.2 (Unreal's
+  minimum) plus the instruction sets the compile asks for, with each function and variable in its
+  own section. `__forceinline` and `noinline` are passed on as clang-cl passes them.
+- **When it is on:** always on the frontend route.
+- **Turn it off:** `UCC_FRONTEND=0` gives clang-cl's own flags from UBT.
+- **Effect on the output:** changes the objects.
+- **Risks:** correctness: code that needs an instruction set UBT asks for and we do not pass on
+  fails in the LLVM step (seen once with `_tpause`). Binary size: own-section functions let the
+  linker drop what is unused.
+- **Measured:** [full-build.md](full-build.md).
+
+### Build order, job count and the memory brake (`ucc-build`)
+- **What it does:** runs every action of the build from one scheduler: costliest chain first,
+  from the last build's times or from the size of each module, with a brake on memory.
+- **When it is on:** builds run through `ucc-build`.
+- **Turn it off:** `UCC_BUILD_DISABLE=1` gives UBT's own executor.
+- **Effect on the output:** output-neutral: the same commands run, in another order
+  (`compare_with_ubt.py`).
+- **Risks:** correctness: a missing dependency between two actions shows up as a race here where
+  UBT's order happened to hide it. Behaviour and binary size: none.
+- **Measured:** [build-scheduler.md](build-scheduler.md).
+
+## Off by default
+
+### Each inline function once per DLL (`--share-inline`)
+- **What it does:** in a link with at least three of our compiles, each inline function of ten
+  lines or more that three or more modules define is generated in two owner modules
+  (`weak_odr`) and kept only for inlining elsewhere (`available_externally`).
+- **When it is on:** only when asked: `UCC_BUILD_ARGS=--share-inline`, or `plan --share-inline`.
+  Not with remote agents.
+- **Turn it off:** leave the option out.
+- **Effect on the output:** changes the objects (which objects hold each shared function). The
+  optimized bodies are the same (5,288 of 5,288 identical on one module).
+- **Risks:** correctness: if an owner's LLVM step fails or the owner falls back to clang-cl, the
+  function could be defined nowhere; two owners and a retry guard this, and a link error is how a
+  miss shows. Where two modules hold different bodies under one name (different macros or
+  packing), the owner's body wins for the whole DLL, where the linker would also have picked one.
+  Behaviour: none expected. Binary size: none expected in the DLL; objects are smaller.
+- **Measured:** LLVM CPU -14.1% over the whole compile suite ([full-build.md](full-build.md)).
+
+### Shared functions declared outside their owner (`--share-declare-over N`, `--share-profile`)
+- **What it does:** on top of sharing, modules that are not an owner only declare the larger
+  shared functions (by line count, or by a profile of what LLVM inlined in a tenth of the DLL's
+  modules), so LLVM neither optimizes nor generates them there.
+- **When it is on:** only when asked.
+- **Turn it off:** leave the options out; delete `share/*.profile.json` to drop a profile.
+- **Effect on the output:** changes the objects and the generated code.
+- **Risks:** behaviour: lost inlining makes the program slower (at 100 lines, 2,141 call sites in
+  40 files of one module stopped being inlined; with the profile, 38 of 4,852). A stale profile can
+  cost inlining, never a link. Correctness: as for sharing. Binary size: can shrink.
+- **Measured:** LLVM CPU -19% to -23% on two modules ([full-build.md](full-build.md)).
+
+### Empty objects in place of clang-cl PCH creates (`--stub-pch`)
+- **What it does:** our compiles never read clang-cl's `.pch`, so each create is replaced by an
+  empty object where the link needs nothing from it.
+- **When it is on:** only when asked (`plan --stub-pch`).
+- **Turn it off:** leave the option out.
+- **Effect on the output:** changes one object per PCH; the linked DLL should hold the same
+  definitions.
+- **Risks:** correctness: a symbol only the PCH's object defined would go missing; the plan
+  refuses when the old object defines anything outside a COMDAT or exports into a link with no
+  compile of ours, and checks every exported name before the link. A compile that falls back to
+  clang-cl reads the header as text and is slower.
+- **Measured:** about 358 of 10,254 CPU seconds on one clean editor build
+  ([full-build.md](full-build.md)).
+
+## Our own backend (branch `backend`)
+
+Entries are added on the `backend` branch as each choice lands, and arrive here with the cutover.
+Expected ones, none built yet: each unique function compiled once per build, machine code stored
+with the shared PCH image, cold code compiled without optimization, a fast path for UHT-generated
+files, per-module optimization tiers from UBT's settings, and functions of one module compiled on
+several threads.

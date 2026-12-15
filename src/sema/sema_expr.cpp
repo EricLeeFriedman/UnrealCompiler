@@ -1706,13 +1706,29 @@ static void keep_type(Typer* t, u32 node, Expr e);
 
 // The tokens of a declaration's declarator before its name: "&", "*", "&&" or nothing.
 // Returns false if it is anything else.
+// Whether a declarator's name ends it, but for attributes after it: "x [[maybe_unused]]".
+static bool name_ends_declarator(Sema* s, u32 name, u32 end) {
+    u32 tok = name + 1;
+    while (tok + 1 < end && tok_is(s, tok, Tok::LSquare) && tok_is(s, tok + 1, Tok::LSquare)) {
+        u32 depth = 0;
+        u32 at = tok;
+        for (; at < end; ++at) {
+            if (tok_is(s, at, Tok::LSquare)) ++depth;
+            if (tok_is(s, at, Tok::RSquare) && --depth == 0) break;
+        }
+        if (at >= end) return false;
+        tok = at + 1;
+    }
+    return tok == end;
+}
+
 bool simple_declarator(Sema* s, u32 decl, Tok* op) {
     const DeclSyntax* sx = syntax_or_null(s, decl);
     if (sx == nullptr) return false;
     u32 name = s->p->decls.data[decl].tok;
     *op = Tok::None;
-    if (sx->decl_first == name) return sx->decl_end == name + 1;
-    if (sx->decl_first < name && sx->decl_end == name + 1) {
+    if (sx->decl_first == name) return name_ends_declarator(s, name, sx->decl_end);
+    if (sx->decl_first < name && name_ends_declarator(s, name, sx->decl_end)) {
         // ("auto& __restrict x": the words between that change nothing of the type.)
         for (u32 tok = sx->decl_first + 1; tok < name; ++tok) {
             Kw k = kw_at(s, tok);
@@ -1734,7 +1750,7 @@ static bool pointer_declarator(Sema* s, u32 decl, u32* quals, u32* count, Tok* r
     const DeclSyntax* sx = syntax_or_null(s, decl);
     if (sx == nullptr) return false;
     u32 name = s->p->decls.data[decl].tok;
-    if (sx->decl_first >= name || sx->decl_end != name + 1) return false;
+    if (sx->decl_first >= name || !name_ends_declarator(s, name, sx->decl_end)) return false;
     *count = 0;
     *ref = Tok::None;
     for (u32 tok = sx->decl_first; tok < name; ++tok) {
@@ -9042,7 +9058,19 @@ static int expression_throws(Typer* t, u32 node, u32 depth) {
                     if (param_class && (pc.a != gc.a || pc.d != gc.d || pc.kind != gc.kind)) return false;  // (a base, or a conversion)
                     // (A class by value: copied or moved from the argument, unless the argument is
                     // a value of it already, which is the parameter itself.)
-                    if (param_class && !by_reference && given.category != kPrvalue && !copies_trivially(s, param)) return false;
+                    // (By a constructor the class declares: as it throws, "f(std::move(it))" of an
+                    // iterator whose move constructor is noexcept.)
+                    if (param_class && !by_reference && given.category != kPrvalue && !copies_trivially(s, param)) {
+                        if (pc.kind != TypeKind::Record) return false;
+                        OverloadResult made = resolve_constructor(s, canonical(s, param) & ~kQualMask, &given, 1, true, false);
+                        if (made.kind != Overload::Chosen || made.implicit != 0 || made.decl == 0) return false;
+                        int r = function_throws(s, made.decl, made.inst, depth);
+                        if (r == 1) {
+                            result = 1;
+                            return true;
+                        }
+                        if (r < 0) return false;
+                    }
                 }
                 child(arg);
                 return true;
@@ -11595,6 +11623,8 @@ static QualType deduce_return(Sema* s, u32 fn, u32 inst, bool as_decltype, QualT
             DeclKind kind = named != 0 ? p->decls.data[named].kind : DeclKind::Var;
             if (named == 0 || (kind != DeclKind::Var && kind != DeclKind::Param) || (p->decls.data[named].flags & kDeclPack)) return 0;
             QualType declared = expr_decl_type(s, named, inst);
+            // (A local declared with auto, "auto t = *this; return t;": as the body deduces it.)
+            if ((declared == 0 || is_unresolved(s, declared)) && kind == DeclKind::Var && (p->decls.data[named].flags & kDeclLocal)) declared = body_auto_type(&t, named);
             return declared != 0 && !is_unresolved(s, declared) ? declared : 0;
         }
         if (returned == NodeKind::Member) {

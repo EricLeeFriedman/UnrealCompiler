@@ -2367,7 +2367,9 @@ bool parse_simple_declaration(Parser* p, DeclCtx ctx, u32 end, bool* range) {
                 // (The check above was made before the name was known to be qualified only
                 // for block scope, where it cannot be.)
             }
-            if (!ds.has_type && !(d.flags & (kNameIsConstructor | kNameIsDestructor | kNameIsConversion)) && !d.is_function) {
+            // (In C a declaration whose specifiers name no type has C89's implicit int: "static x;".)
+            bool implicit_int = p->lang_c && ds.end_tok > ds.first_tok;
+            if (!ds.has_type && !implicit_int && !(d.flags & (kNameIsConstructor | kNameIsDestructor | kNameIsConversion)) && !d.is_function) {
                 declarator_leave(p, &d);
                 return fail(p, "expected a type");
             }

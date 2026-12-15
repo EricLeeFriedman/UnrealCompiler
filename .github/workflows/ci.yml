@@ -331,16 +331,6 @@ jobs:
       - name: Build ucc.exe
         shell: pwsh
         run: python build.py --compiler "$PWD\llvm\bin\clang-cl.exe" --config release --out build
-      - name: TEMP dump headers
-        shell: pwsh
-        run: |
-          $inc = Join-Path $env:VCToolsInstallDir include
-          Write-Output "VCTools $env:VCToolsInstallDir"
-          Get-Content (Join-Path $inc __msvc_int128.hpp) | ForEach-Object { "I128| $_" }
-          Get-Content (Join-Path $inc compare) | Select-Object -First 320 | ForEach-Object { "CMP| $_" }
-          $r = Get-Content (Join-Path $inc random); $i = ($r | Select-String -Pattern 'struct _Urbg_gen_can_params' | Select-Object -First 1).LineNumber
-          $r[($i-5)..($i+140)] | ForEach-Object { "RND| $_" }
-          echo '' | & llvm\bin\clang-cl.exe /std:c++20 /EHsc -E -Xclang -dM /TP - 2>&1 | Select-String -Pattern '_MSC|__clang_major' | ForEach-Object { "DEF| $_" }
       - name: Fetch the suites at their pinned commits
         run: python tests/conformance/conformance.py fetch --cache conformance-cache
       - name: llvm-test-suite SingleSource, C++

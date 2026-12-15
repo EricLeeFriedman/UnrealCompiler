@@ -22,6 +22,10 @@ that are easiest to break by habit:
 
 Put `UC_ASSERT_PLAIN_DATA(T);` after each new type that other code builds on.
 
+A change that makes builds faster by skipping, sharing or changing what a plain compile would do
+adds or updates an entry in [docs/speed-decisions.md](docs/speed-decisions.md) in the same pull
+request: what it does, when it is on, how to turn it off, and its risks.
+
 Before finishing, build and run the tests with `python build.py all` (a new
 source file goes in build.py's COMPONENTS or PROGRAMS). The tests include `lint.no_heap` and `lint.plain_data`,
 which reject most violations of the above. After changing `src/base`, check that

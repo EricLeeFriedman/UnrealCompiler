@@ -18056,9 +18056,20 @@ bool decided_branch(Emit* e, u32 node, u32* taken, u32* init) {
     return true;
 }
 
+// A switch's GNU case ranges too wide to list value by value: tested in turn where the switch
+// finds no value of its list.
+struct CaseRanges {
+    u64 low[32];
+    u64 span[32];  // high - low, in the switch's type
+    u32 label[32];
+    u32 count;
+};
+UC_ASSERT_PLAIN_DATA(CaseRanges);
+
 // The Case and Default statements of a switch's body, not those of a switch inside it: each
-// gets a label, and a Case's value is written into the switch's list.
-void collect_cases(Emit* e, u32 node, Scalar sc, u32* default_label, u32 depth) {
+// gets a label, and a Case's value is written into the switch's list (a range's values, or for
+// a wide one an entry in `ranges`).
+void collect_cases(Emit* e, u32 node, Scalar sc, u32* default_label, CaseRanges* ranges, u32 depth) {
     if (e->why != nullptr || node == 0) return;
     const Parser* p = e->s->p;
     const Node& n = p->nodes.data[node];
@@ -18078,20 +18089,41 @@ void collect_cases(Emit* e, u32 node, Scalar sc, u32* default_label, u32 depth) 
         if (n.kind == NodeKind::Default) {
             *default_label = label;
         } else {
-            if (n.op != 0) {
-                fail(e, "a case that is a range");
-                return;
-            }
             Value value = {};
+            Value high = {};
             Why why = Why::None;
-            if (!eval_node(e->s, n.first, e->typer.env, &value, &why)) {
+            u32 high_node = n.op != 0 && n.first != 0 ? p->nodes.data[n.first].next : 0;
+            if (!eval_node(e->s, n.first, e->typer.env, &value, &why) || (n.op != 0 && !eval_node(e->s, high_node, e->typer.env, &high, &why))) {
                 fail(e, "a case whose value is not known here");
                 return;
             }
             u64 bits = constant_bits(value, sc);
-            putf(e->out, "    %s %llu, label %%L%u\n", reg_type(sc), static_cast<unsigned long long>(bits), label);
+            if (n.op == 0) {
+                putf(e->out, "    %s %llu, label %%L%u\n", reg_type(sc), static_cast<unsigned long long>(bits), label);
+            } else {
+                // GNU's "case low ... high": each value, or past a few the range tested apart.
+                u64 mask = sc.bits >= 64 ? ~0ull : (1ull << sc.bits) - 1;
+                u64 span = (constant_bits(high, sc) - bits) & mask;  // (as the switch's type has them)
+                u64 top = constant_bits(high, sc);
+                u32 shift = sc.bits >= 64 ? 0 : 64 - sc.bits;
+                bool empty = sc.is_signed ? static_cast<i64>(top << shift) < static_cast<i64>(bits << shift) : top < bits;
+                if (empty) {
+                    // (An empty range matches nothing.)
+                } else if (span < 64) {
+                    for (u64 k = 0; k <= span; ++k) {
+                        putf(e->out, "    %s %llu, label %%L%u\n", reg_type(sc), static_cast<unsigned long long>((bits + k) & mask), label);
+                    }
+                } else if (ranges->count == 32) {
+                    fail(e, "a switch with this many wide case ranges");
+                    return;
+                } else {
+                    ranges->low[ranges->count] = bits;
+                    ranges->span[ranges->count] = span;
+                    ranges->label[ranges->count++] = label;
+                }
+            }
         }
-        collect_cases(e, n.last, sc, default_label, depth + 1);  // "case 1: case 2: ..."
+        collect_cases(e, n.last, sc, default_label, ranges, depth + 1);  // "case 1: case 2: ..."
         return;
     }
     switch (n.kind) {
@@ -18100,7 +18132,7 @@ void collect_cases(Emit* e, u32 node, Scalar sc, u32* default_label, u32 depth) 
             break;
         default: return;  // an expression or a declaration: no statement inside
     }
-    for (u32 child = n.first; child != 0; child = p->nodes.data[child].next) collect_cases(e, child, sc, default_label, depth + 1);
+    for (u32 child = n.first; child != 0; child = p->nodes.data[child].next) collect_cases(e, child, sc, default_label, ranges, depth + 1);
 }
 
 void switch_statement(Emit* e, const Node& n) {
@@ -18165,16 +18197,28 @@ void switch_statement(Emit* e, const Node& n) {
     u32 default_label = end;
     u32 first_case = e->case_count;
     u64 list_at = arena_pos(e->out);
-    collect_cases(e, n.last, sc, &default_label, 0);
+    CaseRanges ranges = {};
+    collect_cases(e, n.last, sc, &default_label, &ranges, 0);
     if (e->why != nullptr) return;
     u64 list_len = arena_pos(e->out) - list_at;
     char* list = static_cast<char*>(arena_push(e->scratch, list_len + 1, 1));
     std::memcpy(list, e->out->base + list_at, list_len);
     arena_reset_to(e->out, list_at);
-    putf(e->out, "  switch %s %.*s, label %%L%u [\n", reg_type(sc), S(operand), default_label);
+    u32 otherwise = ranges.count != 0 ? e->labels++ : default_label;
+    putf(e->out, "  switch %s %.*s, label %%L%u [\n", reg_type(sc), S(operand), otherwise);
     put(e->out, Str{list, list_len});
     put(e->out, str_lit("  ]\n"));
     e->terminated = true;
+    for (u32 i = 0, at = otherwise; i < ranges.count; ++i) {
+        // A wide range: "operand - low <= high - low", unsigned.
+        begin_block(e, at);
+        Str offset = temp_name(e);
+        putf(e->out, "  %.*s = sub %s %.*s, %llu\n", S(offset), reg_type(sc), S(operand), static_cast<unsigned long long>(ranges.low[i]));
+        Str inside = temp_name(e);
+        putf(e->out, "  %.*s = icmp ule %s %.*s, %llu\n", S(inside), reg_type(sc), S(offset), static_cast<unsigned long long>(ranges.span[i]));
+        at = i + 1 < ranges.count ? e->labels++ : default_label;
+        branch_if(e, inside, ranges.label[i], at);
+    }
     e->loop_clean[e->loop_depth] = e->clean_count;
     e->continue_clean[e->loop_depth] = e->loop_depth != 0 ? e->continue_clean[e->loop_depth - 1] : 0;
     e->break_to[e->loop_depth] = end;

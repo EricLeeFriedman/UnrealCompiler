@@ -310,7 +310,7 @@ static int share_main(Shim* shim, int argc, char** argv) {
     }
     CcShareStats stats = {};
     u64 started = os_now_ns();
-    bool ok = cc_share(arena, objects, &stats);
+    bool ok = cc_share(objects, &stats);
     if (shim->verbose || !ok)
         errf("ucc: share step over %u modules (%u left out): %llu functions shared, %llu copies owned, %llu made available_externally, %.1f ms%s\n",
              stats.modules, stats.left_out, static_cast<unsigned long long>(stats.functions), static_cast<unsigned long long>(stats.owned),

@@ -92,11 +92,12 @@ OsStr os_path_join(Arena* arena, OsStr dir, const char* leaf) {
     return {out, static_cast<u32>(dir.len + 1 + leaf_len)};
 }
 
-bool os_read_file(Arena* arena, OsStr path, Bytes* out) {
+bool os_read_file(Arena* arena, OsStr path, Bytes* out, u64 limit) {
+    if (limit == 0) limit = 1 << 20;
     int fd = open(path.ptr, O_RDONLY | O_CLOEXEC);
     if (fd < 0) return false;
     struct stat st;
-    if (fstat(fd, &st) != 0 || st.st_size < 0 || st.st_size > (1 << 20)) {
+    if (fstat(fd, &st) != 0 || st.st_size < 0 || static_cast<u64>(st.st_size) > limit) {
         close(fd);
         return false;
     }

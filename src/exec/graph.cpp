@@ -593,11 +593,31 @@ static Str object_output(const Graph* graph, const Action& a) {
     return {};
 }
 
+// The one link among the compile's dependents that makes a DLL or an executable, if every other
+// dependent makes only a .lib or .exp (an import library); otherwise ~0u. An import library is made from the
+// same objects, but which module defines an inline function does not change what it exports.
+static u32 the_image_link(const Graph* graph, const Action& compile) {
+    u32 found = ~0u;
+    for (u32 e = compile.dependents.first, e_end = e + compile.dependents.count; e < e_end; ++e) {
+        u32 d = graph->reverse_edges[e];
+        const Action& after = graph->actions[d];
+        bool library = after.outputs.count != 0;
+        for (u32 f = after.outputs.first, f_end = f + after.outputs.count; f < f_end; ++f)
+            library &= path_ends_with(graph_str(graph, graph->files[f]), str_lit(".lib")) || path_ends_with(graph_str(graph, graph->files[f]), str_lit(".exp"));
+        if (library) continue;
+        if (after.kind != ActionKind::Link || found != ~0u) return ~0u;
+        found = d;
+    }
+    return found;
+}
+
 u32 graph_split_for_sharing(Graph* graph, Slice<StrId> shims, u32 min_compiles) {
     u32 n = graph->actions.count;
     Temp temp = temp_begin(&graph->scratch);
-    // Which compiles each link takes: those that are ours, make an object, create no PCH and feed
-    // that link alone. (`chosen` holds each link's, one after another; `first` where each starts.)
+    // Which compiles each link takes: those that are ours, make an object, create no PCH and
+    // have this link as their one image link (the_image_link): on Windows a module's objects
+    // also feed the action that makes its import library, which waits on the objects as the
+    // link does. (`chosen` holds each link's, one after another; `first` where each starts.)
     u32* first = push_array_zero<u32>(&graph->scratch, u64{n} + 1);
     u32* chosen = push_array<u32>(&graph->scratch, u64{n} + 1);
     u32 chosen_count = 0;
@@ -612,7 +632,7 @@ u32 graph_split_for_sharing(Graph* graph, Slice<StrId> shims, u32 min_compiles) 
             const Action& compile = graph->actions[c];
             bool ours = false;
             for (StrId shim : shims) ours |= compile.command_path == shim;
-            if (!ours || compile.kind != ActionKind::Compile || graph->compiles[c].creates_pch || compile.dependents.count != 1 ||
+            if (!ours || compile.kind != ActionKind::Compile || graph->compiles[c].creates_pch || the_image_link(graph, compile) != l ||
                 object_output(graph, compile).len == 0)
                 continue;
             chosen[chosen_count++] = c;
@@ -709,8 +729,8 @@ u32 graph_split_for_sharing(Graph* graph, Slice<StrId> shims, u32 min_compiles) 
             ir->outputs = {};  // the LLVM half makes the object (and is what the history times by it)
         }
     }
-    // Every action's prerequisites again, as ids, for graph_link: the link waits on the LLVM
-    // halves instead of the compiles, each LLVM half on its share step, the share step on the
+    // Every action's prerequisites again, as ids, for graph_link: the links (and import
+    // libraries) wait on the LLVM halves instead of the compiles, each LLVM half on its share step, the share step on the
     // compiles.
     u32 total = graph->actions.count;
     u32 old_edges = graph->edges.count;
@@ -722,7 +742,7 @@ u32 graph_split_for_sharing(Graph* graph, Slice<StrId> shims, u32 min_compiles) 
         prereqs[i].first = at;
         for (u32 e = a.prereqs.first, e_end = e + a.prereqs.count; e < e_end; ++e) {
             u32 before = graph->edges[e];
-            ids[at++] = llvm_of[before] != 0 && a.kind == ActionKind::Link ? graph->actions[llvm_of[before] - 1].id : graph->actions[before].id;
+            ids[at++] = llvm_of[before] != 0 ? graph->actions[llvm_of[before] - 1].id : graph->actions[before].id;
         }
         prereqs[i].count = at - prereqs[i].first;
     }

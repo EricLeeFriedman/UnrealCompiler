@@ -293,9 +293,63 @@ jobs:
           name: conformance-results
           path: "*.json"
 
+  # llvm-test-suite's C++ programs, which need a C++ standard library: on Windows, against the
+  # runner's own Visual Studio headers and libraries, nothing of them kept in this repository.
+  # clang-cl (LLVM ${{ env.LLVM_VERSION }}, as self-host) compiles the reference; ucc.exe compiles ours.
+  conformance-windows:
+    name: Conformance suites (Windows C++)
+    needs: changes
+    if: needs.changes.outputs.build == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 40
+    env:
+      LLVM_VERSION: "20.1.8"
+    steps:
+      - uses: actions/checkout@v4
+      - name: MSVC environment
+        shell: pwsh
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          cmd /c "`"$vs\VC\Auxiliary\Build\vcvars64.bat`" >nul && set" | ForEach-Object { if ($_ -match '^([^=]+)=(.*)$') { "$($matches[1])=$($matches[2])" >> $env:GITHUB_ENV } }
+      - uses: actions/cache@v4
+        id: llvm
+        with:
+          path: llvm
+          key: llvm-${{ env.LLVM_VERSION }}-win64
+      - name: Fetch LLVM ${{ env.LLVM_VERSION }}
+        if: steps.llvm.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          $base = "https://github.com/llvm/llvm-project/releases/download/llvmorg-$($env:LLVM_VERSION)"
+          Invoke-WebRequest "$base/LLVM-$($env:LLVM_VERSION)-win64.exe" -OutFile llvm-setup.exe
+          7z x llvm-setup.exe -ollvm -y | Out-Null
+          Invoke-WebRequest "https://raw.githubusercontent.com/llvm/llvm-project/llvmorg-$($env:LLVM_VERSION)/llvm/LICENSE.TXT" -OutFile llvm/LICENSE.TXT
+      - uses: actions/cache@v4
+        with:
+          path: conformance-cache
+          key: conformance-win-${{ hashFiles('tests/conformance/conformance.py') }}
+      - name: Build ucc.exe
+        shell: pwsh
+        run: python build.py --compiler "$PWD\llvm\bin\clang-cl.exe" --config release --out build
+      - name: Fetch the suites at their pinned commits
+        run: python tests/conformance/conformance.py fetch --cache conformance-cache
+      - name: llvm-test-suite SingleSource, C++
+        shell: pwsh
+        run: |
+          python tests/conformance/conformance.py run singlesource-cxx --cache conformance-cache --ucc build\bin\ucc-shim.exe --clang-cl "$PWD\llvm\bin\clang-cl.exe" --out singlesource-cxx.json
+          python tests/conformance/conformance.py check singlesource-cxx.json
+      - name: What does not pass, and why
+        if: always()
+        run: python tests/conformance/conformance.py show singlesource-cxx.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: conformance-windows-results
+          path: "*.json"
+
   passed:
     name: CI passed
-    needs: [changes, windows, linux, self-host, ubt, package, conformance]
+    needs: [changes, windows, linux, self-host, ubt, package, conformance, conformance-windows]
     if: always()
     runs-on: ubuntu-24.04
     steps:

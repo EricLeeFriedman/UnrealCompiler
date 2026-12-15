@@ -25,6 +25,10 @@ Suites:
                  for other targets (other CPUs' vector extensions, Objective-C) are not run, and
                  a program whose reference fails (a header the small C library lacks) is not
                  counted.
+  singlesource-cxx  Its C++ programs, on Windows only, against the machine's Visual Studio headers
+                 and libraries (run it in a developer prompt): clang-cl compiles the reference, and
+                 ucc.exe (--ucc, the shim with our frontend on) compiles ours with the same command
+                 line. A program our frontend did not compile itself is a "fallback".
 
 The suites are not copied into this repository: `fetch` clones them at the commits pinned below.
 The programs are compiled for x86_64-pc-windows-msvc, as everything we compile is, with the small
@@ -60,6 +64,7 @@ PINS = {
 TORTURE = "llvm-test-suite/SingleSource/Regression/C/gcc-c-torture/execute"
 SINGLE_SOURCE = "llvm-test-suite/SingleSource"
 SINGLE_SOURCE_DIRS = ("UnitTests", "Regression/C", "Benchmarks")
+SINGLE_SOURCE_CXX_DIRS = ("UnitTests", "Regression/C++", "Benchmarks")
 # Folders of programs for other targets and languages, and programs that print a long double with
 # the host's "%Lf": on Windows a long double is a double, so what is printed is no number.
 SINGLE_SOURCE_SKIP = re.compile(r"gcc-c-torture|/(AArch64|Mips|ObjC|ObjC\+\+|LASX|LSX|Altivec|NEON|HVX|SVE|RISCV|PowerPC)/|/2008-01-07-LongDouble\.c$")
@@ -82,9 +87,10 @@ def host_clang_major(clang="clang"):
 HOST_CLANG_MAJOR = host_clang_major()
 
 
-def sh(command, cwd, timeout=60):
+def sh(command, cwd, timeout=60, env=None):
     try:
-        r = subprocess.run(command, cwd=cwd, capture_output=True, stdin=subprocess.DEVNULL, encoding="utf-8", errors="replace", timeout=timeout)
+        r = subprocess.run(command, cwd=cwd, capture_output=True, stdin=subprocess.DEVNULL, encoding="utf-8", errors="replace", timeout=timeout,
+                           env=None if env is None else {**os.environ, **env})
         return r.returncode, r.stdout + r.stderr
     except subprocess.TimeoutExpired:
         return None, "timed out"
@@ -379,10 +385,70 @@ def verify_tests(cache):
     return sorted(found)
 
 
+# The C++ programs of SingleSource, compiled on Windows against the machine's own Visual Studio
+# headers and libraries (the INCLUDE and LIB of a developer prompt): clang-cl's program is the
+# reference, and ours is compiled by ucc.exe (the shim, which sends a compile to our frontend)
+# with the same command line. Nothing of Microsoft's is kept here: the runner has it.
+CXX_FLAGS = ["/nologo", "/std:c++20", "/EHsc", "/w"]
+
+
+def cxx_compile_and_run(args, folder, compiler, name, path, level, env=None):
+    """(status, detail): status "pass" with the exit status and output, or what went wrong."""
+    rc, out = sh([compiler, *CXX_FLAGS, level, "/I", os.path.dirname(path), "/c", path, f"/Fo{name}.obj"], folder, 300, env)
+    if rc != 0:
+        return "error", out[-1500:]
+    rc, out = sh([args.clang_cl, "/nologo", f"{name}.obj", f"/Fe{name}.exe"], folder, 120)
+    if rc != 0:
+        return "link", out[-1500:]
+    rc, out = sh([os.path.join(folder, name + ".exe")], folder, 90)
+    if rc is None:
+        return "run", "timed out"
+    return "pass", f"exit {rc}\n{out}"
+
+
+def run_single_source_cxx_test(args, path):
+    folder = tempfile.mkdtemp(prefix="uc-conf-")
+    try:
+        level = "/O2" if "Benchmarks/" in path.replace(os.sep, "/") else "/Od"
+        status, expected = cxx_compile_and_run(args, folder, args.clang_cl, "ref", path, level)
+        if status != "pass":
+            return "not-counted", f"clang-cl's program: {status} {expected[-800:]}"
+        log = os.path.join(folder, "frontend.log")
+        env = {"UCC_REAL_COMPILER": args.clang_cl, "UCC_CLANG": os.path.join(os.path.dirname(args.clang_cl), "clang.exe"),
+               "UCC_FRONTEND_LOG": log, "UCC_CACHE_DIR": os.path.join(folder, "cache"), "UCC_DISABLE": "1"}
+        status, got = cxx_compile_and_run(args, folder, args.ucc, "ucc", path, level, env)
+        lines = open(log, encoding="utf-8", errors="replace").read().splitlines() if os.path.exists(log) else []
+        # (Compiled by clang-cl, not by us: why our frontend did not make the object.)
+        if not any(line.startswith("ours") for line in lines):
+            return "fallback", "\n".join(line.split("\t")[-1] for line in lines)[:800] or "no frontend log"
+        if status != "pass":
+            return status, got
+        if got != expected:
+            first = next((i for i, (a, b) in enumerate(zip(got.splitlines(), expected.splitlines())) if a != b), None)
+            where = f"line {first + 1}: got {got.splitlines()[first]!r}, expected {expected.splitlines()[first]!r}" if first is not None else "output lengths differ"
+            return "output", where[:800]
+        return "pass", ""
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+
+
 def run(args):
-    args.ucc_frontend = os.path.abspath(args.ucc_frontend)
+    args.ucc_frontend = os.path.abspath(args.ucc_frontend) if args.ucc_frontend else None
     args.cache = os.path.abspath(args.cache)
-    if args.suite == "torture":
+    if args.suite == "singlesource-cxx":
+        if os.name != "nt" or not args.ucc or not args.clang_cl:
+            sys.exit("conformance.py: singlesource-cxx runs on Windows, in a developer prompt, with --ucc and --clang-cl")
+        args.ucc = os.path.abspath(args.ucc)
+        args.clang_cl = os.path.abspath(args.clang_cl)
+        # (The shim reads its settings beside it: our frontend for every compile it can take.)
+        with open(os.path.join(os.path.dirname(args.ucc), "ucc.cfg"), "w") as f:
+            f.write(f"real_compiler = {args.clang_cl}\nfrontend = 1\n")
+        root = os.path.join(args.cache, SINGLE_SOURCE)
+        tests = sorted(os.path.relpath(os.path.join(f, n), root).replace(os.sep, "/")
+                       for top in SINGLE_SOURCE_CXX_DIRS for f, _, names in os.walk(os.path.join(root, top))
+                       for n in names if n.endswith(".cpp") and not SINGLE_SOURCE_SKIP.search("/" + os.path.relpath(os.path.join(f, n), root).replace(os.sep, "/")))
+        one = lambda t: run_single_source_cxx_test(args, os.path.join(root, t))
+    elif args.suite == "torture":
         root = os.path.join(args.cache, TORTURE)
         tests = sorted(os.path.relpath(os.path.join(f, n), root).replace(os.sep, "/")
                        for f, _, names in os.walk(root) for n in names if n.endswith(".c"))
@@ -416,6 +482,15 @@ def summarize(results):
           f"{counts['not-counted']} not counted; " + ", ".join(f"{s} {n}" for s, n in counts.most_common() if s not in ("pass", "not-counted")))
 
 
+def show(args):
+    """Every test that does not pass, with why: for a run whose results file cannot be fetched."""
+    results = json.load(open(args.results, encoding="utf-8"))
+    for t, r in sorted(results["tests"].items(), key=lambda x: (x[1]["status"], x[0])):
+        if r["status"] != "pass":
+            print(f"{r['status']}: {t}\n    " + r["detail"].strip().replace("\n", "\n    "))
+    return 0
+
+
 def check(args):
     results = json.load(open(args.results, encoding="utf-8"))
     baseline_path = os.path.join(HERE, "baseline", results["suite"] + ".txt")
@@ -446,13 +521,17 @@ def main():
     p = sub.add_parser("fetch")
     p.add_argument("--cache", required=True)
     p = sub.add_parser("run")
-    p.add_argument("suite", choices=["torture", "singlesource", "clang-verify", "clang-accept"])
+    p.add_argument("suite", choices=["torture", "singlesource", "singlesource-cxx", "clang-verify", "clang-accept"])
     p.add_argument("--cache", required=True)
-    p.add_argument("--ucc-frontend", required=True)
+    p.add_argument("--ucc-frontend", help="ucc-frontend (every suite but singlesource-cxx)")
+    p.add_argument("--ucc", help="singlesource-cxx: ucc.exe (ucc-shim.exe), which sends compiles to our frontend")
+    p.add_argument("--clang-cl", help="singlesource-cxx: LLVM's clang-cl, the reference and the linker")
     p.add_argument("--clang", default="clang")
     p.add_argument("--out", required=True)
     p.add_argument("--only")
     p.add_argument("--jobs", type=int, default=os.cpu_count())
+    p = sub.add_parser("show")
+    p.add_argument("results")
     p = sub.add_parser("check")
     p.add_argument("results")
     p.add_argument("--update", action="store_true")
@@ -462,6 +541,8 @@ def main():
         return fetch(args)
     if args.command == "run":
         return run(args)
+    if args.command == "show":
+        return show(args)
     return check(args)
 
 

@@ -1,0 +1,25 @@
+// typeid of an expression where RTTI is on: __RTtypeid of a polymorphic object for its own type;
+// the static type's TypeDescriptor otherwise, without evaluating the operand.
+#define _CPPRTTI 1
+class type_info {
+public:
+    bool operator==(const type_info& other) const noexcept;
+    bool operator!=(const type_info& other) const noexcept;
+};
+struct A { virtual ~A() {} int a = 1; };
+struct B : A { int b = 2; };
+struct P { int p = 3; };
+static int counted = 0;
+P& next(P& p) { ++counted; return p; }
+int run() {
+    B b;
+    A& ra = b;
+    A* pa = &b;
+    P p;
+    int r = 0;
+    if (typeid(ra) == typeid(B)) r += 1;
+    if (typeid(*pa) != typeid(A)) r += 2;
+    if (typeid(next(p)) == typeid(P)) r += 4;
+    if (typeid(1 + 2) == typeid(int)) r += 8;
+    return r + counted * 100;
+}

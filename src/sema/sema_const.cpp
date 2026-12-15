@@ -6420,6 +6420,8 @@ static bool makes_object(Sema* s, u32 node) {
     for (u32 steps = 0; node != 0 && steps < 16; ++steps) {
         const Node& n = s->p->nodes.data[node];
         if (n.kind == NodeKind::Call || n.kind == NodeKind::Construct) return true;
+        // (A cast, which makes an object of a class from a number, "static_cast<_Signed128>(-1)".)
+        if (n.kind == NodeKind::NamedCast || n.kind == NodeKind::CStyleCast) return true;
         if (n.kind == NodeKind::Binary && n.first != 0) {
             // (An operator of objects, "(a & b) == 0" of a class's operator&.)
             u32 right = s->p->nodes.data[n.first].next;
@@ -7435,6 +7437,24 @@ bool eval(Eval* e, u32 node, Value* out, u32 depth) {
                 }
                 Expr typed = value_expr(s, v);
                 return construct(e, target, &v, &typed, 1, out, depth + 1);
+            }
+            if (made == TypeKind::Record && v.object == 0 && (n.kind == NodeKind::CStyleCast || kw_at(s, n.tok) == Kw::static_cast_)) {
+                // A number cast to a class, "static_cast<_Signed128>(-1)": the object its
+                // constructor makes from the number (outside a call, in cells of its own, kept
+                // as a call's result is).
+                Expr typed = value_expr(s, v);
+                QualType target = canonical(s, type) & ~kQualMask;
+                if (e->cells != nullptr) return construct(e, target, &v, &typed, 1, out, depth + 1);
+                Temp temp = temp_begin(&s->scratch);
+                Cells own = {};
+                own.cap = 1024;
+                own.data = push_array<Value>(&s->scratch, own.cap);
+                e->cells = &own;
+                bool ok = construct(e, target, &v, &typed, 1, out, depth + 1);
+                if (ok && !keep_result(e, out, ~0u)) ok = fail(e, Why::Call);
+                e->cells = nullptr;
+                temp_end(temp);
+                return ok;
             }
             return cast_number(e, v, type, out);
         }

@@ -1,0 +1,30 @@
+// Assignment to a proxy object, as indirectly_writable asks it of an iterator whose operator*
+// returns one: through const operator= templates, to an lvalue, an xvalue or a const xvalue.
+template <class A, class B> concept assignable = requires(A a, B&& b) { a = static_cast<B&&>(b); };
+struct proxy {
+    int* p;
+    template <class T> requires assignable<int&, T>
+    constexpr void operator=(T&& v) const { *p = static_cast<T&&>(v); }
+};
+template <class O, class T> concept writable = requires(O&& o, T&& t) {
+    *o = static_cast<T&&>(t);
+    *static_cast<O&&>(o) = static_cast<T&&>(t);
+    const_cast<const proxy&&>(*o) = static_cast<T&&>(t);
+};
+struct out_it {
+    int* p;
+    constexpr proxy operator*() const { return proxy{p}; }
+};
+template <class T> int pick() requires writable<out_it, T> { return 1; }
+template <class T> int pick() requires (!writable<out_it, T>) { return 2; }
+
+int run(void) {
+    int x = 0;
+    out_it it{&x};
+    *it = 7;
+    int r = 0;
+    if constexpr (__is_assignable(proxy&&, int)) r += 10;
+    if constexpr (__is_assignable(const proxy&, int)) r += 20;
+    if constexpr (!__is_assignable(proxy&&, int*)) r += 40;
+    return x + r + pick<const int&>() * 100 + pick<int*>() * 1000;
+}

@@ -4404,6 +4404,62 @@ Val string_literal(Emit* e, u32 node) {
     return call_given(e, node, fn, inst, typed.type, operands, 2, into);
 }
 
+void use_intrinsic(Emit* e, const char* declaration);
+
+// The type_info object that is TypeDescriptor `td`, an lvalue of `type`.
+static Val type_info_object(Emit* e, Str td, QualType type) {
+    char* text = static_cast<char*>(arena_push(e->scratch, td.len + 4, 1));
+    int text_len = std::snprintf(text, td.len + 4, "@\"%.*s\"", S(td));
+    Val v = {};
+    v.text = Str{text, static_cast<u64>(text_len)};
+    v.type = type;
+    v.is_lvalue = true;
+    return v;
+}
+
+// "typeid(e)": for a glvalue of a polymorphic class in a module with RTTI, the type_info of the
+// object's own type, which __RTtypeid reads from its table's locator, as clang-cl asks it (a
+// null pointer's object: the std::bad_typeid __RTtypeid throws). Otherwise the TypeDescriptor
+// of e's type, and e is not evaluated.
+static Val typeid_of_expression(Emit* e, u32 operand, QualType result) {
+    Sema* s = e->s;
+    Expr typed = body_expr(&e->typer, operand);
+    if (typed.type == 0 || is_unresolved(s, typed.type)) return fail(e, "a typeid of an expression with no type");
+    QualType of = canonical(s, typed.type);
+    const Type c = type_of(s, of);
+    if (c.kind == TypeKind::LValueRef || c.kind == TypeKind::RValueRef) of = canonical(s, c.a);
+    of &= ~kQualMask;
+    Why why = Why::None;
+    const RecordLayout* layout = type_of(s, of).kind == TypeKind::Record ? sema_type_layout(s, of, &why) : nullptr;
+    bool dynamic = layout != nullptr && (layout->flags & kLayoutPolymorphic) && typed.category != kPrvalue && e->m->rtti;
+    if (!dynamic) {
+        Str td = type_descriptor(e, of);
+        if (e->why != nullptr) return Val{};
+        return type_info_object(e, td, result);
+    }
+    // (From a class whose table pointer is at its start; one only in a virtual base is not
+    // followed.)
+    Array<VTableAt> tables = {};
+    tables.init(e->scratch);
+    bool found = false;
+    if (sema_vtables(s, layout->decl, layout->inst, &tables)) {
+        for (u32 i = 0; i < tables.count && !found; ++i) found = tables.data[i].offset == 0;
+    }
+    if (!found) return fail(e, "a typeid of a class whose table of virtual functions is not at its start");
+    Val object = expr(e, operand);
+    if (e->why != nullptr) return Val{};
+    if (!object.is_lvalue) return fail(e, "a typeid of a polymorphic object that is not in memory");
+    ensure_block(e);
+    Str made = temp_name(e);
+    use_intrinsic(e, "ptr @__RTtypeid(ptr)");
+    putf(e->out, "  %.*s = call ptr @__RTtypeid(ptr %.*s)\n", S(made), S(object.text));
+    Val v = {};
+    v.text = made;
+    v.type = result;
+    v.is_lvalue = true;
+    return v;
+}
+
 // "typeid(T)": the TypeDescriptor of T, without its references and qualifiers, which is the
 // type_info object that describes it.
 Val typeid_expr(Emit* e, u32 node) {
@@ -4412,20 +4468,14 @@ Val typeid_expr(Emit* e, u32 node) {
     if (typed.type == 0) return fail(e, "a __uuidof or typeid with no type");
     u32 operand = s->p->nodes.data[node].first;
     const Node tn = operand != 0 ? s->p->nodes.data[operand] : Node{};
-    if (tn.kind != NodeKind::Type) return fail(e, "a typeid of an expression");
+    if (tn.kind != NodeKind::Type) return typeid_of_expression(e, operand, typed.type);
     QualType of = read_type_id(s, tn.tok, tn.extra, e->typer.env);
     if (of == 0 || is_unresolved(s, of)) return fail(e, "a typeid of a type not known here");
     const Type c = canonical_type(s, of);
     if (c.kind == TypeKind::LValueRef || c.kind == TypeKind::RValueRef) of = c.a;
     Str td = type_descriptor(e, canonical(s, of) & ~kQualMask);
     if (e->why != nullptr) return Val{};
-    char* text = static_cast<char*>(arena_push(e->scratch, td.len + 4, 1));
-    int text_len = std::snprintf(text, td.len + 4, "@\"%.*s\"", S(td));
-    Val v = {};
-    v.text = Str{text, static_cast<u64>(text_len)};
-    v.type = typed.type;
-    v.is_lvalue = true;
-    return v;
+    return type_info_object(e, td, typed.type);
 }
 
 // "__uuidof(T)": the GUID T's class is declared with, as clang-cl has it: a constant of the

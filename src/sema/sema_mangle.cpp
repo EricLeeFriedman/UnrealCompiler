@@ -1543,6 +1543,29 @@ bool put_type(Mangler* m, QualType type, bool is_parameter) {
             put(m, '@');
             return true;
         }
+        case TypeKind::Complex: {
+            // "_Complex int" is named as the struct "__clang::_Complex<int>", as clang has it.
+            const Type ec = canonical_type(s, c.a);
+            const char* element = ec.kind == TypeKind::Builtin ? builtin_code(ec.builtin) : nullptr;
+            if (element == nullptr) return false;
+            put(m, 'U');
+            u64 start = m->out->pos;
+            put(m, str_lit("?$_Complex@"));
+            put(m, str_from_cstr(element));
+            put(m, '@');
+            Str whole = Str{reinterpret_cast<const char*>(m->out->base) + start, m->out->pos - start};
+            bool again = false;
+            for (u32 i = 0; i < m->name_count && !again; ++i) {
+                if (!str_eq(m->names[i], whole)) continue;
+                m->out->pos = start;
+                put(m, static_cast<char>('0' + i));
+                again = true;
+            }
+            if (!again && m->name_count < 10) m->names[m->name_count++] = whole;
+            put_name(m, str_lit("__clang"));
+            put(m, '@');
+            return true;
+        }
         default: return false;
     }
 }

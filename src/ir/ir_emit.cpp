@@ -279,6 +279,7 @@ struct Module {
     u32 global_inits;              // how many functions there are that llvm.global_ctors runs when the program starts:
     Array<Str> global_init_names;  //   each one's name ("global.init.<n>", or for an inline variable "??__E" and its name),
     Array<Str> global_init_keys;   //   and for an inline variable that variable's name, the comdat that keeps it; else empty
+    Array<u32> global_init_priorities;  //   and the priority its variable's "__attribute__((init_priority(n)))" gives, 65535 if none
     Array<Str> attribute_ctors;    // C functions declared "__attribute__((constructor))", which run when the program starts too
     Array<u32> attribute_ctor_priorities;  // ... and the priority each gives, 65535 if none
     Array<Str> attribute_dtors;    // C functions declared "__attribute__((destructor))", which run when it ends
@@ -7728,6 +7729,37 @@ static bool pointer_to_other_class(Sema* s, QualType from, QualType to) {
 Val elvis_made(Emit* e, const Expr& typed, u32 first, u32 second) {
     Scalar sc = scalar_of(e->s, typed.type);
     if (sc.kind == kNone || sc.kind == kVoid) return fail(e, "a conditional with no middle operand, of this type");
+    if (typed.category != kPrvalue) {
+        // (Of two lvalues, one of the two objects, "f() ?: x": its address.)
+        Val a = expr(e, first);
+        if (e->why != nullptr) return Val{};
+        if (!a.is_lvalue) return fail(e, "a conditional with no middle operand, of an operand that is not an object");
+        Val loaded = load(e, a);
+        Str bit = to_scalar(e, loaded, Scalar{kBool, 8, false}, false);
+        if (e->why != nullptr) return Val{};
+        u32 no = e->labels++;
+        u32 end = e->labels++;
+        ensure_block(e);
+        u32 from_yes = e->block;
+        branch_if(e, bit, end, no);
+        begin_block(e, no);
+        ++e->conditional;
+        Val b = expr(e, second);
+        --e->conditional;
+        if (e->why != nullptr) return Val{};
+        if (!b.is_lvalue) return fail(e, "a conditional with no middle operand, of an operand that is not an object");
+        ensure_block(e);
+        u32 from_no = e->block;
+        branch(e, end);
+        begin_block(e, end);
+        Val v = {};
+        v.type = typed.type;
+        v.scalar = sc;
+        v.is_lvalue = true;
+        v.text = temp_name(e);
+        putf(e->out, "  %.*s = phi ptr [ %.*s, %%L%u ], [ %.*s, %%L%u ]\n", S(v.text), S(a.text), from_yes, S(b.text), from_no);
+        return v;
+    }
     Val a = rvalue(e, first);
     if (e->why != nullptr) return Val{};
     Str kept = to_scalar(e, a, sc, false);
@@ -14063,25 +14095,46 @@ static Val statement_expr(Emit* e, u32 node) {
     Val result = {};
     result.type = type_builtin(s, Builtin::Void);
     result.scalar = Scalar{kVoid, 0, false};
+    bool kept = false;  // (whether `result` is a temporary to end with the expression it is in)
     Scalar sc = scalar_of(s, typed.type);
     if (last != 0 && e->why == nullptr && e->terminated) {
         fail(e, "a statement expression that leaves before its value");
     } else if (last != 0 && e->why == nullptr && sc.kind != kNone && sc.kind != kVoid) {
         result = rvalue_for(e, last, typed.type);
     } else if (last != 0 && e->why == nullptr && sc.kind == kNone) {
-        // (An object, "({ struct large t; t.x = 2; t; }).x": a copy of its bytes, made before
-        // the block's variables end.)
+        // (An object, "({ struct large t; t.x = 2; t; }).x": a copy of it, made before the
+        // block's variables end; or the temporary it is, kept past the end of its own
+        // expression. Either is a temporary of the expression the statement expression is in.)
         const RecordLayout* layout = plain_layout(s, typed.type);
         Val made = expr(e, last);
-        if (layout == nullptr || needs_destruction(s, typed.type, 0) || !bytes_class(s, layout, 0)) {
+        if (e->why != nullptr) {
+        } else if (layout == nullptr) {
             fail(e, "a statement expression whose value is an object of this type");
-        } else if (e->why == nullptr && made.is_lvalue) {
+        } else if (made.is_lvalue) {
             result = {};
             result.text = temp_slot(e, layout->size, layout->align);
             result.type = typed.type;
             result.is_lvalue = true;
-            copy_bytes(e, result.text, made.text, layout);
-        } else if (e->why == nullptr) {
+            if (bytes_class(s, layout, 0)) {
+                copy_bytes(e, result.text, made.text, layout);
+            } else {
+                copy_object(e, result.text, made.text, typed.type & ~kQualMask, false, 0);
+            }
+            kept = needs_destruction(s, typed.type, 0);
+        } else if (made.text.len != 0) {
+            result = made;
+            result.type = typed.type;
+            result.is_lvalue = true;
+            if (needs_destruction(s, typed.type, 0)) {
+                // (The temporary its expression made, now not that expression's to end.)
+                if (e->temp_count == 0 || e->stacks.temp_flag[e->temp_count - 1].len != 0 || !str_eq(e->stacks.temp_at[e->temp_count - 1], made.text)) {
+                    fail(e, "a statement expression whose value is an object of this type");
+                } else {
+                    --e->temp_count;
+                    kept = true;
+                }
+            }
+        } else {
             fail(e, "a statement expression whose value is an object of this type");
         }
     } else if (last != 0) {
@@ -14092,6 +14145,7 @@ static Val statement_expr(Emit* e, u32 node) {
     if (e->why != nullptr) return Val{};
     if (!e->terminated) destroy_down_to(e, alive);
     e->clean_count = alive;
+    if (kept) push_temp(e, result.text, typed.type & ~kQualMask);
     return result;
 }
 
@@ -18546,7 +18600,7 @@ void put_local_slots(Emit* e, u32 node, u32 depth) {
         // a = 3; a; });".)
         for (u32 decl = n.ref; decl < n.extra && e->why == nullptr; ++decl) {
             const Decl& d = p->decls.data[decl];
-            if (d.kind == DeclKind::Var && d.parent == n.last && d.init != 0 && p->lang_c) put_local_slots(e, d.init, depth + 1);
+            if (d.kind == DeclKind::Var && d.parent == n.last && d.init != 0) put_local_slots(e, d.init, depth + 1);
         }
         return;
     }
@@ -23973,6 +24027,8 @@ static void emit_global_made_here(Module* m, u32 var, QualType type, u32 inst, b
         ++m->global_inits;
         m->global_init_names.push(init_name);
         m->global_init_keys.push(is_inline || comdat ? name : Str{});
+        u32 priority_tok = gnu_attribute_at(s, var, str_lit("init_priority"));
+        m->global_init_priorities.push(priority_tok != 0 ? gnu_attribute_priority(s, priority_tok) : 65535);
     }
     if (temporary.len != 0) {
         // (Its own comdat, for an inline reference's.)
@@ -26845,6 +26901,7 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
     m->thunks.init(scratch, 16);
     m->failed_globals.init(scratch, 16);
     m->global_init_names.init(scratch, 16);
+    m->global_init_priorities.init(scratch, 16);
     m->attribute_ctors.init(scratch, 4);
     m->attribute_ctor_priorities.init(scratch, 4);
     m->attribute_dtors.init(scratch, 4);
@@ -27126,23 +27183,31 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
         // variables are declared, as clang has them. (LLVM may run entries of the same
         // priority in any order: GlobalOpt at -O2 works out later ones that it can before
         // earlier ones that it cannot.)
-        u32 ordered = 0;
+        // (Those of variables declared "__attribute__((init_priority(n)))" run in a function of
+        // their own for each priority, with that priority, the lowest first, as clang has them.)
         u32 keyed = 0;
+        u32 groups = 0;
         for (u32 i = 0; i < m->global_inits; ++i) {
             if (m->global_init_keys.data[i].len != 0) {
                 ++keyed;
-            } else {
-                ++ordered;
+                continue;
             }
-        }
-        if (ordered != 0) {
-            put(out, str_lit("define internal void @\"global.init.ordered\"() {\nL0:\n"));
-            for (u32 i = 0; i < m->global_inits; ++i) {
-                if (m->global_init_keys.data[i].len == 0) putf(out, "  call void @\"%.*s\"()\n", S(m->global_init_names.data[i]));
+            u32 priority = m->global_init_priorities.data[i];
+            bool seen = false;
+            for (u32 j = 0; j < i && !seen; ++j) seen = m->global_init_keys.data[j].len == 0 && m->global_init_priorities.data[j] == priority;
+            if (seen) continue;
+            ++groups;
+            if (priority == 65535) {
+                put(out, str_lit("define internal void @\"global.init.ordered\"() {\nL0:\n"));
+            } else {
+                putf(out, "define internal void @\"global.init.ordered.%u\"() {\nL0:\n", priority);
+            }
+            for (u32 j = i; j < m->global_inits; ++j) {
+                if (m->global_init_keys.data[j].len == 0 && m->global_init_priorities.data[j] == priority) putf(out, "  call void @\"%.*s\"()\n", S(m->global_init_names.data[j]));
             }
             put(out, str_lit("  ret void\n}\n\n"));
         }
-        putf(out, "@llvm.global_ctors = appending global [%u x { i32, ptr, ptr }] [", keyed + (ordered != 0 ? 1 : 0) + m->attribute_ctors.count);
+        putf(out, "@llvm.global_ctors = appending global [%u x { i32, ptr, ptr }] [", keyed + groups + m->attribute_ctors.count);
         u32 written = 0;
         for (u32 i = 0; i < m->attribute_ctors.count; ++i) {
             putf(out, "%s{ i32, ptr, ptr } { i32 %u, ptr @\"%.*s\", ptr null }", written++ != 0 ? ", " : "", m->attribute_ctor_priorities.data[i], S(m->attribute_ctors.data[i]));
@@ -27152,7 +27217,18 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
             if (key.len == 0) continue;
             putf(out, "%s{ i32, ptr, ptr } { i32 65535, ptr @\"%.*s\", ptr @\"%.*s\" }", written++ != 0 ? ", " : "", S(m->global_init_names.data[i]), S(key));
         }
-        if (ordered != 0) putf(out, "%s{ i32, ptr, ptr } { i32 65535, ptr @\"global.init.ordered\", ptr null }", written != 0 ? ", " : "");
+        for (u32 i = 0; i < m->global_inits; ++i) {
+            if (m->global_init_keys.data[i].len != 0) continue;
+            u32 priority = m->global_init_priorities.data[i];
+            bool seen = false;
+            for (u32 j = 0; j < i && !seen; ++j) seen = m->global_init_keys.data[j].len == 0 && m->global_init_priorities.data[j] == priority;
+            if (seen) continue;
+            if (priority == 65535) {
+                putf(out, "%s{ i32, ptr, ptr } { i32 65535, ptr @\"global.init.ordered\", ptr null }", written++ != 0 ? ", " : "");
+            } else {
+                putf(out, "%s{ i32, ptr, ptr } { i32 %u, ptr @\"global.init.ordered.%u\", ptr null }", written++ != 0 ? ", " : "", priority, priority);
+            }
+        }
         put(out, str_lit("]\n\n"));
     }
     if (m->attribute_dtors.count != 0) {

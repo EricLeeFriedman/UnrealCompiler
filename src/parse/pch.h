@@ -50,8 +50,9 @@ UC_ASSERT_PLAIN_DATA(PchHeader);
 // each compile has its own.
 u64 pch_key(const PpOptions& options, u32 pack, u32 prefix_includes, bool date_time);
 
-// This program, as an image records it: where it is loaded and what file it was loaded from
-// (its size and time), so that an image another build of the program made is not used.
+// This program, as an image records it: where it is loaded and which build it is
+// (os_program_stamp), so that an image another build of the program made is not used, while one
+// that a copy of the same program made on another machine (a build agent's) is.
 u64 pch_program();
 
 // Writes the placed arenas to `path`. `pp` is the preprocessor that read the prefix (with

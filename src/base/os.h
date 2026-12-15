@@ -44,8 +44,10 @@ bool os_write_file_parts(const char* path, const OsPart* parts, u32 count);
 // it read: 0 if the file cannot be read.
 u64 os_read_file_head(const char* path, void* buffer, u64 size);
 
-// The running program's file: its size and last-write time mixed into one number, 0 if they
-// cannot be read. Two builds of the program are told apart by it.
+// The running program, as one number: on Windows from its loaded headers (the linker's time
+// stamp, its size and checksum), the same wherever a copy of the file runs; elsewhere its file's
+// size and last-write time. 0 if they cannot be read. Two builds of the program are told apart
+// by it.
 u64 os_program_stamp();
 
 // Backs [p, p+size) with zeroed, readable and writable memory. Both must be page multiples

@@ -156,14 +156,18 @@ u64 os_read_file_head(const char* path, void* buffer, u64 size) {
 }
 
 u64 os_program_stamp() {
-    wchar_t path[4096];
-    DWORD n = GetModuleFileNameW(nullptr, path, 4096);
-    if (n == 0 || n >= 4096) return 0;
-    WIN32_FILE_ATTRIBUTE_DATA data = {};
-    if (!GetFileAttributesExW(path, GetFileExInfoStandard, &data)) return 0;
-    u64 size = (u64{data.nFileSizeHigh} << 32) | data.nFileSizeLow;
-    u64 time = (u64{data.ftLastWriteTime.dwHighDateTime} << 32) | data.ftLastWriteTime.dwLowDateTime;
-    return (size * 0x9E3779B97F4A7C15ull) ^ time;
+    // From the loaded program's own headers, not its file's: a remote build agent (Unreal Build
+    // Accelerator) runs the program from a copy whose last-write time is its own, and an image
+    // made on one machine must be taken on the other. The linker's time stamp (a hash of the
+    // contents under /Brepro), the size in memory and the checksum tell two builds apart.
+    const u8* base = reinterpret_cast<const u8*>(GetModuleHandleW(nullptr));
+    if (!base) return 0;
+    const IMAGE_DOS_HEADER* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(base);
+    const IMAGE_NT_HEADERS* nt = reinterpret_cast<const IMAGE_NT_HEADERS*>(base + dos->e_lfanew);
+    u64 stamp = nt->FileHeader.TimeDateStamp;
+    u64 size = nt->OptionalHeader.SizeOfImage;
+    u64 checksum = nt->OptionalHeader.CheckSum;
+    return ((size * 0x9E3779B97F4A7C15ull) ^ stamp) * 0x100000001B3ull ^ checksum;
 }
 
 void os_abort() {

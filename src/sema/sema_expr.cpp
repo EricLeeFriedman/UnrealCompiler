@@ -5924,9 +5924,13 @@ Expr builtin_binary(Sema* s, Tok op, const Expr& a, const Expr& b) {
     bool scoped = (enum_a && is_scoped_enum(s, ca)) || (enum_b && is_scoped_enum(s, cb));
     // Two vectors of one type (GNU vector_size, which the SSE headers are written with): the
     // arithmetic and bitwise operators work element by element and give that type.
-    if (ca.kind == TypeKind::Vector && cb.kind == TypeKind::Vector) {
-        QualType va = canonical(s, a.type) & ~kQualMask;
-        QualType vb = canonical(s, b.type) & ~kQualMask;
+    // (A vector and a number, "v * 2": the number is made a vector of it, of the vector's type.)
+    bool vector_scalar = (ca.kind == TypeKind::Vector && (is_arithmetic(cb) || cb.kind == TypeKind::Enum)) ||
+                         (cb.kind == TypeKind::Vector && (is_arithmetic(ca) || ca.kind == TypeKind::Enum));
+    if ((ca.kind == TypeKind::Vector && cb.kind == TypeKind::Vector) || vector_scalar) {
+        QualType va = canonical(s, ca.kind == TypeKind::Vector ? a.type : b.type) & ~kQualMask;
+        QualType vb = canonical(s, cb.kind == TypeKind::Vector ? b.type : a.type) & ~kQualMask;
+        const Type vc = ca.kind == TypeKind::Vector ? ca : cb;
         switch (op) {
             case Tok::Plus: case Tok::Minus: case Tok::Star: case Tok::Slash: case Tok::Amp: case Tok::Pipe: case Tok::Caret:
             case Tok::Percent: case Tok::LessLess: case Tok::GreaterGreater:
@@ -5939,10 +5943,10 @@ Expr builtin_binary(Sema* s, Tok op, const Expr& a, const Expr& b) {
                 u64 size = 0;
                 u32 align = 0;
                 Why why = Why::None;
-                if (!sema_size_align(s, ca.a, &size, &align, &why)) return unknown();
+                if (!sema_size_align(s, vc.a, &size, &align, &why)) return unknown();
                 Builtin element = size == 8 ? Builtin::LongLong : size == 4 ? Builtin::Long : size == 2 ? Builtin::Short : size == 1 ? Builtin::Char : Builtin::None;
                 if (element == Builtin::None) return unknown();
-                return prvalue(type_vector(s, type_builtin(s, element), static_cast<u32>(ca.b)));
+                return prvalue(type_vector(s, type_builtin(s, element), static_cast<u32>(vc.b)));
             }
             default: break;
         }

@@ -178,6 +178,69 @@ u32 read_align_attributes(Sema* s, u32 first, u32 end, Env env, bool* no_unique_
     return align;
 }
 
+// The value of an attribute's argument written of integers, + - * /, parentheses and the
+// sizeof of a builtin type, "(4)*sizeof(float)": from *at, which is moved past it.
+static bool attribute_arithmetic(Sema* s, u32* at, u32 end, u64* out, u32 depth);
+
+static bool attribute_factor(Sema* s, u32* at, u32 end, u64* out, u32 depth) {
+    if (*at >= end || depth > 16) return false;
+    if (tok_is(s, *at, Tok::LParen)) {
+        ++*at;
+        if (!attribute_arithmetic(s, at, end, out, depth + 1) || *at >= end || !tok_is(s, *at, Tok::RParen)) return false;
+        ++*at;
+        return true;
+    }
+    if (kw_at(s, *at) == Kw::sizeof_ && *at + 1 < end && tok_is(s, *at + 1, Tok::LParen)) {
+        // (Of a type of keywords: "sizeof(unsigned short)".)
+        u32 t = *at + 2;
+        u64 size = 4;
+        u32 longs = 0;
+        bool any = false;
+        for (; t < end && !tok_is(s, t, Tok::RParen); ++t) {
+            Kw k = kw_at(s, t);
+            any = true;
+            if (k == Kw::char_) size = 1;
+            else if (k == Kw::short_) size = 2;
+            else if (k == Kw::float_) size = 4;
+            else if (k == Kw::double_) size = 8;
+            else if (k == Kw::long_) ++longs;
+            else if (k != Kw::int_ && k != Kw::unsigned_ && k != Kw::signed_) return false;
+        }
+        if (!any || t >= end) return false;
+        if (longs >= 2) size = 8;  // (long is 4 bytes here, as int is; long double is double)
+        *out = size;
+        *at = t + 1;
+        return true;
+    }
+    if (!token_integer(s, *at, out)) return false;
+    ++*at;
+    return true;
+}
+
+static bool attribute_term(Sema* s, u32* at, u32 end, u64* out, u32 depth) {
+    if (!attribute_factor(s, at, end, out, depth)) return false;
+    while (*at < end && (tok_is(s, *at, Tok::Star) || tok_is(s, *at, Tok::Slash))) {
+        bool times = tok_is(s, *at, Tok::Star);
+        ++*at;
+        u64 other = 0;
+        if (!attribute_factor(s, at, end, &other, depth) || (!times && other == 0)) return false;
+        *out = times ? *out * other : *out / other;
+    }
+    return true;
+}
+
+static bool attribute_arithmetic(Sema* s, u32* at, u32 end, u64* out, u32 depth) {
+    if (!attribute_term(s, at, end, out, depth)) return false;
+    while (*at < end && (tok_is(s, *at, Tok::Plus) || tok_is(s, *at, Tok::Minus))) {
+        bool plus = tok_is(s, *at, Tok::Plus);
+        ++*at;
+        u64 other = 0;
+        if (!attribute_term(s, at, end, &other, depth)) return false;
+        *out = plus ? *out + other : *out - other;
+    }
+    return true;
+}
+
 // The vector_size / ext_vector_type attribute among [first, end), in bytes or elements.
 static bool read_vector_attribute(Sema* s, u32 first, u32 end, u32* size, bool* elements) {
     for (u32 t = first; t + 3 < end; ++t) {
@@ -185,7 +248,8 @@ static bool read_vector_attribute(Sema* s, u32 first, u32 end, u32* size, bool* 
         bool count = text_is(s, t, "ext_vector_type");
         if (!(bytes || count) || !tok_is(s, t + 1, Tok::LParen)) continue;
         u64 value = 0;
-        if (!token_integer(s, t + 2, &value)) return false;
+        u32 at = t + 2;
+        if (!attribute_arithmetic(s, &at, end, &value, 0) || at >= end || !tok_is(s, at, Tok::RParen)) return false;
         *size = static_cast<u32>(value);
         *elements = count;
         return true;
@@ -1704,6 +1768,13 @@ QualType read_type_id(Sema* s, u32 first, u32 end, Env env) {
     Reader r = {s, first, end, 0, env, false};
     QualType spec = read_specifiers(&r);
     if (spec == 0) return 0;
+    // (GNU's "(__attribute__((vector_size(16))) float){...}": a vector of the type.)
+    u32 vector_size = 0;
+    bool elements = false;
+    if (!is_unresolved(s, spec) && canonical_type(s, spec).kind == TypeKind::Builtin && read_vector_attribute(s, first, r.pos, &vector_size, &elements) && !elements &&
+        vector_size != 0) {
+        spec = type_vector(s, spec, vector_size);
+    }
     bool named = false;
     QualType type = read_declarator(&r, spec, &named);
     if (r.pos < end) return type_unresolved(s, Why::Syntax, r.pos);
@@ -2074,7 +2145,12 @@ static QualType read_decl_type(Sema* s, u32 decl, u32 inst, bool as_written) {
                     }
                 }
             }
-            if (d.kind == DeclKind::Typedef) {
+            // (On a typedef, or a variable, member or parameter of a number type, GNU's
+            // "__attribute__((vector_size(16))) short v;".)
+            bool vectorable = d.kind == DeclKind::Typedef ||
+                              ((d.kind == DeclKind::Var || d.kind == DeclKind::Field || d.kind == DeclKind::Param) && result != 0 && !is_unresolved(s, result) &&
+                               canonical_type(s, result).kind == TypeKind::Builtin);
+            if (vectorable) {
                 u32 size = 0;
                 bool elements = false;
                 if (read_vector_attribute(s, syntax->spec_first, syntax->spec_end, &size, &elements) ||

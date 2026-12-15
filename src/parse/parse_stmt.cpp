@@ -246,7 +246,17 @@ bool parse_function_body(Parser* p) {
 }
 
 bool parse_statement(Parser* p) {
+    u32 before = p->pos;
     skip_attributes(p);
+    // (GNU's "__attribute__((vector_size(16))) short v;" declares a vector: its attribute is
+    // the declaration's, read with its type.)
+    for (u32 at = before; at < p->pos; ++at) {
+        const PpToken& word = p->toks.data[at];
+        if (word.kind == Tok::Identifier && (word.ident == p->keywords->words[kWord_vector_size] || word.ident == p->keywords->words[kWord_vector_size_])) {
+            p->pos = before;
+            return parse_declaration_or_expression_statement(p);
+        }
+    }
     const PpToken& t = cur(p);
     switch (t.kind) {
         case Tok::LBrace: return parse_compound_statement(p);

@@ -797,6 +797,7 @@ ieee/pr36332.c
 ieee/pr38016.c
 ieee/pr50310.c
 ieee/pr67218.c
+ieee/pr72824-2.c
 ieee/pr72824.c
 ieee/pr84235.c
 ieee/rbug.c
@@ -1150,6 +1151,7 @@ pr60062.c
 pr60072.c
 pr60454.c
 pr60822.c
+pr60960.c
 pr61306-1.c
 pr61306-2.c
 pr61306-3.c
@@ -1234,6 +1236,8 @@ pr71083.c
 pr71335.c
 pr71550.c
 pr71554.c
+pr71626-1.c
+pr71626-2.c
 pr71631.c
 pr71700.c
 pr7284-1.c
@@ -1322,6 +1326,9 @@ pushpop_macro.c
 regstack-1.c
 restrict-1.c
 return-addr.c
+scal-to-vec1.c
+scal-to-vec2.c
+scal-to-vec3.c
 scope-1.c
 shiftdi-2.c
 shiftdi.c

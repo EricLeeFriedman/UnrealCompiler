@@ -260,6 +260,9 @@
 #define __SSE__ 1
 #define __STDCPP_DEFAULT_NEW_ALIGNMENT__ 16ULL
 #define __STDCPP_THREADS__ 1
+#define __STDC_EMBED_EMPTY__ 2
+#define __STDC_EMBED_FOUND__ 1
+#define __STDC_EMBED_NOT_FOUND__ 0
 #define __STDC_HOSTED__ 1
 #define __STDC_NO_THREADS__ 1
 #define __STDC_UTF_16__ 1

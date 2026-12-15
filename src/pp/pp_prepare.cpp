@@ -30,6 +30,7 @@ Dir directive_kind(u32 ident) {
         case kPpName_include: return Dir::Include;
         case kPpName_include_next: return Dir::IncludeNext;
         case kPpName_import: return Dir::Import;
+        case kPpName_embed: return Dir::Embed;
         case kPpName_define: return Dir::Define;
         case kPpName_undef: return Dir::Undef;
         case kPpName_line: return Dir::Line;

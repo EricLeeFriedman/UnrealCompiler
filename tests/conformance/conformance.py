@@ -79,11 +79,11 @@ def fetch(args):
         print(f"{name} at {ref}")
 
 
-def write_job(folder, main, language, predefines_extra="", includes=()):
+def write_job(folder, main, language, predefines_extra="", includes=(), embeds=()):
     predefines = open(os.path.join(SYSROOT, "predefines_cxx.h" if language == "c++" else "predefines_c.h")).read()
     with open(os.path.join(folder, "predefines.h"), "w") as f:
         f.write(predefines + predefines_extra)
-    lines = [f"cwd {os.path.dirname(main)}", f"main {main}"] + [f"I {i}" for i in includes]
+    lines = [f"cwd {os.path.dirname(main)}", f"main {main}"] + [f"I {i}" for i in includes] + [f"E {e}" for e in embeds]
     lines += [f"S {os.path.join(SYSROOT, 'include')}", f"predefines {os.path.join(folder, 'predefines.h')}", f"lang {language}"]
     with open(os.path.join(folder, "t.job"), "w") as f:
         f.write("\n".join(lines) + "\n")
@@ -197,6 +197,9 @@ def expected_diagnostics(text, prefixes):
     return found, elsewhere
 
 
+# A test only for a host we do not run on ("REQUIRES: system-zos").
+OTHER_HOST = re.compile(r"REQUIRES:.*\bsystem-(?!windows|linux)\w+")
+
 UNSUPPORTED_MODE = re.compile(r"-x\s*(objective|cl|cuda|hip|hlsl)|-fobjc|-cl-std|-fopenmp|-fsycl|-fcuda|-emit-|-ast-|-fmodules|-triple\s+(?!x86_64|i[3-6]86)")
 
 
@@ -208,6 +211,8 @@ def run_verify_test(args, relative):
         return "not-counted", "no %clang_cc1 -verify RUN line"
     if any(UNSUPPORTED_MODE.search(r) for r in runs):
         return "not-counted", "a language, target or mode we do not compile"
+    if OTHER_HOST.search(text):
+        return "not-counted", "needs a host we do not run on"
     no_diagnostics = "expected-no-diagnostics" in text
     folder = tempfile.mkdtemp(prefix="uc-conf-")
     try:
@@ -222,7 +227,9 @@ def run_verify_test(args, relative):
             extra += "".join(f"#undef {m.group(1)}\n" for m in re.finditer(r"\s-U\s*(\S+)", run))
             includes = [os.path.normpath(os.path.join(os.path.dirname(path), i.replace("%S", ".").replace("%p", ".")))
                         for i in re.findall(r"\s-I\s*(\S+)", run)] + [os.path.dirname(path)]
-            write_job(folder, path, "c++" if cxx else "c", extra, includes)
+            embeds = [os.path.normpath(os.path.join(os.path.dirname(path), e.replace("%S", ".").replace("%p", ".")))
+                      for e in re.findall(r"\s--embed-dir=(\S+)", run)]
+            write_job(folder, path, "c++" if cxx else "c", extra, includes, embeds)
             rc, out = run_frontend(args.ucc_frontend, folder, ir=False)
             if rc is None:
                 return "crash", out[-800:]
@@ -253,6 +260,8 @@ def run_accept_test(args, relative):
         return "not-counted", "no %clang_cc1 -verify RUN line"
     if any(UNSUPPORTED_MODE.search(r) for r in runs):
         return "not-counted", "a language, target or mode we do not compile"
+    if OTHER_HOST.search(text):
+        return "not-counted", "needs a host we do not run on"
     folder = tempfile.mkdtemp(prefix="uc-conf-")
     try:
         for run in runs:
@@ -262,7 +271,9 @@ def run_accept_test(args, relative):
             extra += "".join(f"#undef {m.group(1)}\n" for m in re.finditer(r"\s-U\s*(\S+)", run))
             includes = [os.path.normpath(os.path.join(os.path.dirname(path), i.replace("%S", ".").replace("%p", ".")))
                         for i in re.findall(r"\s-I\s*(\S+)", run)] + [os.path.dirname(path)]
-            write_job(folder, path, "c++" if cxx else "c", extra, includes)
+            embeds = [os.path.normpath(os.path.join(os.path.dirname(path), e.replace("%S", ".").replace("%p", ".")))
+                      for e in re.findall(r"\s--embed-dir=(\S+)", run)]
+            write_job(folder, path, "c++" if cxx else "c", extra, includes, embeds)
             rc, out = run_frontend(args.ucc_frontend, folder, ir=True)
             if rc is None:
                 return "crash", out[-800:]

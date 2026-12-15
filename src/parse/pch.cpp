@@ -42,6 +42,8 @@ u64 pch_key(const PpOptions& o, u32 pack, u32 prefix_includes, bool date_time) {
         h = mix(h, str_lit("|"));
         for (u64 i = 0; i < o.system_dirs.count; ++i) h = mix(h, o.system_dirs.data[i]);
         h = mix(h, str_lit("|"));
+        for (u64 i = 0; i < o.embed_dirs.count; ++i) h = mix(h, o.embed_dirs.data[i]);
+        h = mix(h, str_lit("|"));
     } else {
         includes = prefix_includes;
         h = mix(h, u64{prefix_includes});

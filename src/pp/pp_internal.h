@@ -23,6 +23,10 @@ const char* pp_loc_text(const Pp* pp, u32 loc);
 // Evaluates the rest of the current directive line as an #if condition (pp_expr.cpp).
 bool pp_eval_condition(Pp* pp);
 
+// Evaluates the tokens up to the next Eod as an integer constant expression, as #if does: false
+// (with an error given) if it is not one. `*negative`: the value is signed and below zero.
+bool pp_eval_integer(Pp* pp, u64* value, bool* negative);
+
 // Reads a header name from the token stream: "name", <name>, or macros that expand to one.
 // Returns false if there is none.
 bool pp_read_header_name(Pp* pp, Str* name, bool* angled);

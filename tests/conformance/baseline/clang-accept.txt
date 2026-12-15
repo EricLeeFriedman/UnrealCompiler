@@ -10,6 +10,7 @@ C/C11/n1356.c
 C/C11/n1460.c
 C/C11/n1464.c
 C/C11/n1514.c
+C/C23/n2412.c
 C/C23/n2508.c
 C/C23/n2549.c
 C/C23/n2670.c
@@ -176,11 +177,19 @@ Parser/warn-misleading-indentation.cpp
 Parser/x64-windows-calling-convention-handling.c
 Preprocessor/c17.c
 Preprocessor/c2x.c
+Preprocessor/c2y.c
 Preprocessor/comment_save_if.c
 Preprocessor/cxx_oper_keyword_ms_compat.cpp
 Preprocessor/disabled-cond-diags.c
+Preprocessor/embed___has_embed.c
 Preprocessor/embed___has_embed_supported.c
+Preprocessor/embed_art.c
+Preprocessor/embed_constexpr.cpp
 Preprocessor/embed_feature_test.cpp
+Preprocessor/embed_init.c
+Preprocessor/embed_path_chevron.c
+Preprocessor/embed_path_quote.c
+Preprocessor/embed_single_entity.c
 Preprocessor/expr_multichar.c
 Preprocessor/hardware_interference.cpp
 Preprocessor/header_is_main_file.c
@@ -225,6 +234,7 @@ Sema/constant-builtins-fmaximum-num.cpp
 Sema/constant-builtins-fmin.cpp
 Sema/constant-builtins-fminimum-num.cpp
 Sema/dllexport-1.cpp
+Sema/embed_compound_literal.c
 Sema/enable_if-ext.c
 Sema/enum-constant-type.cpp
 Sema/enum-packed.c

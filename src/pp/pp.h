@@ -66,7 +66,7 @@ inline constexpr u32 kPpScratchBase = 0xC0000000u;
 
 // Interned first, in this order, so each has a fixed id.
 #define UC_PP_NAMES(X) \
-    X(define, "define") X(undef, "undef") X(include, "include") X(include_next, "include_next") X(import, "import") X(if_, "if") X(ifdef, "ifdef") X(ifndef, "ifndef") \
+    X(define, "define") X(undef, "undef") X(include, "include") X(include_next, "include_next") X(import, "import") X(embed, "embed") X(if_, "if") X(ifdef, "ifdef") X(ifndef, "ifndef") \
     X(elif, "elif") X(elifdef, "elifdef") X(elifndef, "elifndef") X(else_, "else") X(endif, "endif") X(line, "line") X(error, "error") X(warning, "warning") \
     X(pragma, "pragma") X(ident, "ident") X(sccs, "sccs") \
     X(defined, "defined") X(va_args, "__VA_ARGS__") X(va_opt, "__VA_OPT__") X(true_, "true") X(false_, "false") \
@@ -103,7 +103,7 @@ enum PpName : u32 {
 enum class Dir : u8 {
     Null,     // a lone #
     If, Ifdef, Ifndef, Elif, Elifdef, Elifndef, Else, Endif,
-    Include, IncludeNext, Import, Define, Undef, Line, Error, Warning, Pragma, Ident,
+    Include, IncludeNext, Import, Embed, Define, Undef, Line, Error, Warning, Pragma, Ident,
     Unknown,  // # followed by something that is not a directive name
 };
 
@@ -183,6 +183,7 @@ struct PpOptions {
     Str main_file;
     Slice<Str> include_dirs;     // searched in order for both "x" and <x>
     Slice<Str> system_dirs;      // searched after include_dirs
+    Slice<Str> embed_dirs;       // searched in order for #embed's resources, after a quoted name's own directory
     Slice<Str> forced_includes;  // read before the main file, as if #include "x" started it
     Str predefines;              // #define lines read before anything else: the target's and the command line's
     Str date;                    // __DATE__ without quotes, "Jan  1 1970"; empty gives "??? ?? ????"
@@ -317,6 +318,7 @@ struct Pp {
 
     HashMap<u32, u32> tu_file_of;  // PpSession::files index to tu_files index
     Array<PpSearchDir> search_dirs;
+    Array<u32> embed_dirs;         // nodes of PpOptions::embed_dirs; 0 for one that is not a directory
     u32 system_dirs_from;          // index of the first system directory
     Array<PpIncludeCacheEntry> include_cache;
     HashIndex include_cache_index;

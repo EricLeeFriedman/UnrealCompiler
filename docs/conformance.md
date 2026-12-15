@@ -56,13 +56,13 @@ x86, and tests with no `%clang_cc1 -verify` line.
 
 ## Where they stand
 
-On 2026-12-15, with C's implicit declarations (#637), the C library's `__builtin_` names (#642), and C89's implicit int and functions that end without a value (#645), and old-style function definitions (#647):
+On 2026-12-15, with C's implicit declarations (#637), the C library's `__builtin_` names (#642), and C89's implicit int and functions that end without a value (#645), old-style function definitions (#647), and C23's `#embed` (#682):
 
 | Suite | Tests | Counted | Pass | |
 |---|---|---|---|---|
 | GCC torture (`gcc.c-torture/execute`) | 1,708 | 1,437 | 1,430 | 99.5% |
-| clang `-verify`, C and C++ | 3,963 | 3,541 | 537 | 15.2% |
-| clang, valid code compiled (`clang-accept`) | 3,963 | 611 | 468 | 76.6% |
+| clang `-verify`, C and C++ | 3,963 | 3,540 | 553 | 15.6% |
+| clang, valid code compiled (`clang-accept`) | 3,963 | 610 | 478 | 78.4% |
 
 Before those changes 523 passed (36.4%): 691 tests called a function that was never declared,
 which C89 allows (most call `abort()` and `exit()` with no header), and 248 called a library
@@ -72,7 +72,7 @@ have a function our frontend does not generate (GNU case ranges, a return addres
 differences, a host clang 18 crash, and `va_start` on a `va_list` laid out for Windows when the
 module is retargeted to Linux).
 
-Of clang's tests that fail, 2,272 expect an error we do not give and 643 expect a warning. The
+Of clang's tests that fail, 2,266 expect an error we do not give and 644 expect a warning. The
 frontend has no diagnostics yet (#595, #167, #174): it reports only some parse errors, and gives up
 on a function it cannot handle rather than saying why the code is wrong. The tests expect about
 6,000 distinct messages; the most common are an undeclared identifier, a missing token, no

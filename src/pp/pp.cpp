@@ -4,6 +4,7 @@
 #include "base/hash.h"
 #include "lex/lexer.h"
 #include "pp/pp_internal.h"
+#include "pp/os_files.h"
 
 namespace uc {
 
@@ -878,6 +879,313 @@ int expand_pragma_operator(Pp* pp, const PpToken& name, bool string_form) {
     return kExpanded;
 }
 
+// ---- #embed ----------------------------------------------------------------------------------
+
+// The resource #embed or __has_embed names: an absolute path; or, for a quoted name, the file
+// beside the current one; then the embed directories in order. 0 if there is none.
+u32 find_embed(Pp* pp, Str name, bool angled) {
+    FileTree* tree = &pp->session->tree;
+    u32 node = 0;
+    if (path_is_absolute(tree, name)) {
+        node = file_tree_lookup(tree, pp->cwd_node, name);
+    } else {
+        if (!angled) node = file_tree_lookup(tree, pp->tu_files.data[current_file(pp)->tu_file].dir_node, name);
+        for (u32 i = 0; !is_file_node(tree, node) && i < pp->embed_dirs.count; ++i) {
+            if (pp->embed_dirs.data[i] != 0) node = file_tree_lookup(tree, pp->embed_dirs.data[i], name);
+        }
+    }
+    if (!is_file_node(tree, node)) return 0;
+    tree->nodes.data[node].flags |= kFsFound;
+    return node;
+}
+
+// The bytes of the resource at `node`: a session file's text if it has one, else the file read
+// into `arena`. False if it cannot be read.
+bool embed_bytes(Pp* pp, Arena* arena, u32 node, Str* out) {
+    PpSession* session = pp->session;
+    u32 file = session->tree.nodes.data[node].file;
+    if (file != 0) {
+        *out = session->files.data[file].text;
+        return true;
+    }
+    Str path = file_tree_path(&session->tree, arena, node);
+    return os_file_read(arena, path, out);
+}
+
+// What follows the resource's name: limit(n), prefix(...), suffix(...), if_empty(...) and
+// clang::offset(n). The token lists are ranges of the array they were read into.
+struct EmbedParams {
+    u64 limit;
+    u64 offset;
+    u32 prefix_begin, prefix_end;
+    u32 suffix_begin, suffix_end;
+    u32 empty_begin, empty_end;
+    bool has_limit;
+    bool unsupported;  // a parameter we do not know: #embed fails, __has_embed answers 0
+    bool bad;          // malformed: an error was given
+};
+UC_ASSERT_PLAIN_DATA(EmbedParams);
+
+enum : u8 { kEmbedUnknown, kEmbedLimit, kEmbedPrefix, kEmbedSuffix, kEmbedIfEmpty, kEmbedOffset };
+
+// Which parameter `name` (or `vendor::name`) is; the standard's names may be written __name__.
+u8 embed_param_kind(Pp* pp, u32 vendor, u32 name) {
+    auto plain = [&](u32 ident) {
+        Str s = strtab_get(&pp->session->idents, StrId{ident});
+        if (s.len > 4 && s.data[0] == '_' && s.data[1] == '_' && s.data[s.len - 1] == '_' && s.data[s.len - 2] == '_') s = {s.data + 2, s.len - 4};
+        return s;
+    };
+    Str n = plain(name);
+    if (vendor != 0) {
+        if (str_eq(plain(vendor), str_lit("clang")) && str_eq(n, str_lit("offset"))) return kEmbedOffset;
+        return kEmbedUnknown;
+    }
+    if (str_eq(n, str_lit("limit"))) return kEmbedLimit;
+    if (str_eq(n, str_lit("prefix"))) return kEmbedPrefix;
+    if (str_eq(n, str_lit("suffix"))) return kEmbedSuffix;
+    if (str_eq(n, str_lit("if_empty"))) return kEmbedIfEmpty;
+    return kEmbedUnknown;
+}
+
+inline bool ends_line(Tok kind) { return kind == Tok::Eod || kind == Tok::Eof || kind == Tok::ArgEnd; }
+
+// Evaluates limit's or offset's argument, `tokens[begin, end)`, as an #if expression would be.
+bool embed_count_value(Pp* pp, Array<PpToken>* tokens, u32 begin, u32 end, u32 loc, u64* out) {
+    for (u32 i = begin; i < end; ++i) {
+        if (tokens->data[i].kind == Tok::Identifier && tokens->data[i].ident == kPpName_defined) {
+            pp_error(pp, tokens->data[i].loc, "'defined' is not allowed in an #embed parameter");
+            return false;
+        }
+    }
+    u32 mark = pp->exp.count;
+    for (u32 i = begin; i < end; ++i) pp->exp.push(tokens->data[i]);
+    pp->exp.push(marker_token(Tok::Eod, loc));
+    PpContext* c = push_context(pp);
+    c->kind = kPpCtxBuffer;
+    c->cur = pp->exp.data + mark;
+    c->end = pp->exp.data + pp->exp.count;
+    c->exp_mark = mark;
+    u32 depth = pp->context_count;
+    bool negative = false;
+    bool ok = pp_eval_integer(pp, out, &negative);
+    while (pp->context_count >= depth) pop_context(pp);
+    if (ok && negative) {
+        pp_error(pp, loc, "the value of an #embed parameter must not be negative");
+        ok = false;
+    }
+    return ok;
+}
+
+// Reads the parameters after the resource's name, up to the end of the directive's line (or,
+// with `query`, the ')' that closes __has_embed). Balanced tokens go into `tokens`.
+void read_embed_params(Pp* pp, u32 loc, bool query, Array<PpToken>* tokens, EmbedParams* out) {
+    *out = {};
+    u32 seen = 0;  // 1 << kind of each parameter given
+    PpToken t = {};
+    pp_lex(pp, &t, true);
+    for (;;) {
+        if (ends_line(t.kind)) {
+            if (query) {
+                pp_error(pp, loc, "expected ')' after __has_embed's operand");
+                out->bad = true;
+            }
+            return;
+        }
+        if (query && t.kind == Tok::RParen) return;
+        if (t.kind != Tok::Identifier) {
+            pp_error(pp, t.loc, "expected the name of an #embed parameter");
+            out->bad = true;
+            break;
+        }
+        u32 vendor = 0;
+        u32 name = t.ident;
+        u32 name_loc = t.loc;
+        pp_lex(pp, &t, true);
+        if (t.kind == Tok::ColonColon) {
+            u32 colons = t.loc;
+            pp_lex(pp, &t, true);
+            if (t.kind != Tok::Identifier) {
+                pp_error(pp, colons, "expected the name of an #embed parameter after '::'");
+                out->bad = true;
+                break;
+            }
+            vendor = name;
+            name = t.ident;
+            pp_lex(pp, &t, true);
+        }
+        u8 kind = embed_param_kind(pp, vendor, name);
+        if (kind == kEmbedUnknown) out->unsupported = true;
+        u32 begin = tokens->count;
+        bool has_args = t.kind == Tok::LParen;
+        if (has_args) {
+            // The tokens up to the matching ')', with (), [] and {} balanced.
+            Tok open[64] = {};
+            u32 depth = 0;
+            for (;;) {
+                pp_lex(pp, &t, true);
+                if (ends_line(t.kind)) {
+                    pp_error(pp, name_loc, "expected ')' to end the #embed parameter's tokens");
+                    out->bad = true;
+                    return;
+                }
+                if (depth == 0 && t.kind == Tok::RParen) break;
+                if (t.kind == Tok::LParen || t.kind == Tok::LSquare || t.kind == Tok::LBrace) {
+                    if (depth == 64) {
+                        pp_error(pp, t.loc, "#embed parameter nested too deeply");
+                        out->bad = true;
+                        return;
+                    }
+                    open[depth++] = t.kind == Tok::LParen ? Tok::RParen : t.kind == Tok::LSquare ? Tok::RSquare : Tok::RBrace;
+                } else if (t.kind == Tok::RParen || t.kind == Tok::RSquare || t.kind == Tok::RBrace) {
+                    if (depth == 0 || open[depth - 1] != t.kind) {
+                        pp_error(pp, t.loc, "unbalanced brackets in an #embed parameter");
+                        out->bad = true;
+                        break;
+                    }
+                    --depth;
+                }
+                PpToken copy = t;
+                copy.flags &= static_cast<u16>(~(kPpFileLoc | kTokStartOfLine));
+                tokens->push(copy);
+            }
+            if (out->bad) break;
+            pp_lex(pp, &t, true);
+        }
+        u32 end = tokens->count;
+        if (kind == kEmbedUnknown) continue;
+        if (!has_args) {
+            pp_error(pp, name_loc, "expected '(' after the #embed parameter's name");
+            out->bad = true;
+            break;
+        }
+        // (Given twice: an error, but the directive is still carried out, with the later value.)
+        if (seen & (1u << kind)) pp_error(pp, name_loc, "an #embed parameter is given twice");
+        seen |= 1u << kind;
+        switch (kind) {
+            case kEmbedLimit:
+            case kEmbedOffset: {
+                u64 value = 0;
+                if (!embed_count_value(pp, tokens, begin, end, name_loc, &value)) {
+                    out->bad = true;
+                } else if (kind == kEmbedLimit) {
+                    out->limit = value;
+                    out->has_limit = true;
+                } else {
+                    out->offset = value;
+                }
+                break;
+            }
+            case kEmbedPrefix: out->prefix_begin = begin; out->prefix_end = end; break;
+            case kEmbedSuffix: out->suffix_begin = begin; out->suffix_end = end; break;
+            default: out->empty_begin = begin; out->empty_end = end; break;
+        }
+    }
+    // After an error: the rest of the line, or of the query, is skipped.
+    for (u32 depth = 0; !ends_line(t.kind);) {
+        if (query && t.kind == Tok::RParen && depth == 0) return;
+        if (t.kind == Tok::LParen) ++depth;
+        if (t.kind == Tok::RParen && depth != 0) --depth;
+        pp_lex(pp, &t, true);
+    }
+}
+
+// How many of the resource's `size` bytes the parameters take, and from where.
+inline u64 embed_count(const EmbedParams& params, u64 size, u64* from) {
+    *from = params.offset < size ? params.offset : size;
+    u64 count = size - *from;
+    return params.has_limit && params.limit < count ? params.limit : count;
+}
+
+// #embed <name> params: the resource's bytes as a list of integer literals separated by
+// commas, with the prefix before and the suffix after; if_empty's tokens if there are none.
+void do_embed(Pp* pp, PpContext* c, const Directive& d) {
+    u32 loc = c->loc_base + c->file->tokens[d.hash_tok].loc;
+    c->tok = d.body_tok;
+    c->line_limit = d.end_tok;
+    set_stop(c);
+    Temp temp = temp_begin(&pp->work);
+    Str name = {};
+    bool angled = false;
+    bool ok = pp_read_header_name(pp, &name, &angled) && name.len != 0;
+    Array<PpToken> tokens = {};
+    tokens.init(&pp->work, 16);
+    EmbedParams params = {};
+    if (ok) read_embed_params(pp, loc, false, &tokens, &params);
+    end_directive_line(pp, c, d);
+    if (!ok) {
+        pp_error(pp, loc, "expected \"FILENAME\" or <FILENAME>");
+    } else if (params.unsupported) {
+        pp_error(pp, loc, "unknown #embed parameter");
+    } else if (!params.bad) {
+        u32 node = find_embed(pp, name, angled);
+        Str bytes = {};
+        if (node == 0) {
+            pp_error(pp, loc, "file not found", name);
+        } else if (!embed_bytes(pp, &pp->work, node, &bytes)) {
+            pp_error(pp, loc, "cannot read file", name);
+        } else {
+            u64 from = 0;
+            u64 count = embed_count(params, bytes.len, &from);
+            u32 mark = pp->exp.count;
+            auto copy_range = [&](u32 begin, u32 end) {
+                for (u32 i = begin; i < end; ++i) pp->exp.push(tokens.data[i]);
+            };
+            if (count == 0) {
+                copy_range(params.empty_begin, params.empty_end);
+            } else {
+                copy_range(params.prefix_begin, params.prefix_end);
+                // One spelling per byte value, made the first time it is needed.
+                PpToken numbers[256] = {};
+                PpToken comma = make_token(pp, Tok::Comma, ",", 1, 0);
+                for (u64 i = 0; i < count; ++i) {
+                    u8 byte = static_cast<u8>(bytes.data[from + i]);
+                    if (numbers[byte].length == 0) numbers[byte] = make_number(pp, byte, kTokLeadingSpace);
+                    if (i != 0) pp->exp.push(comma);
+                    pp->exp.push(numbers[byte]);
+                }
+                copy_range(params.suffix_begin, params.suffix_end);
+            }
+            if (pp->exp.count != mark) {
+                PpContext* buffer = push_context(pp);
+                buffer->kind = kPpCtxBuffer;
+                buffer->cur = pp->exp.data + mark;
+                buffer->end = pp->exp.data + pp->exp.count;
+                buffer->exp_mark = mark;
+            }
+        }
+    }
+    temp_end(temp);
+}
+
+// __has_embed(<name> params): 0 if the resource is not found or a parameter is not one we
+// know, 2 if it is empty after the parameters, else 1.
+i64 has_embed(Pp* pp, u32 loc) {
+    Temp temp = temp_begin(&pp->work);
+    i64 value = 0;
+    Str name = {};
+    bool angled = false;
+    if (!pp_read_header_name(pp, &name, &angled) || name.len == 0) {
+        pp_error(pp, loc, "expected \"FILENAME\" or <FILENAME>");
+        PpToken t = {};
+        do {
+            pp_lex(pp, &t, false);
+        } while (t.kind != Tok::RParen && !ends_line(t.kind));
+    } else {
+        Array<PpToken> tokens = {};
+        tokens.init(&pp->work, 16);
+        EmbedParams params = {};
+        read_embed_params(pp, loc, true, &tokens, &params);
+        u32 node = params.unsupported || params.bad ? 0 : find_embed(pp, name, angled);
+        Str bytes = {};
+        if (node != 0 && embed_bytes(pp, &pp->work, node, &bytes)) {
+            u64 from = 0;
+            value = embed_count(params, bytes.len, &from) == 0 ? 2 : 1;
+        }
+    }
+    temp_end(temp);
+    return value;
+}
+
 // ---- built-in macros -------------------------------------------------------------------------
 
 u32 include_level(const Pp* pp) {
@@ -897,7 +1205,9 @@ int expand_feature_query(Pp* pp, const PpToken& name, u32 builtin, PpToken* out)
     PpToken t = {};
     pp_lex(pp, &t, false);  // the '('
     i64 value = 0;
-    if (builtin == kPpName_has_include || builtin == kPpName_has_include_next) {
+    if (builtin == kPpName_has_embed) {
+        value = has_embed(pp, name.loc);
+    } else if (builtin == kPpName_has_include || builtin == kPpName_has_include_next) {
         Str header = {};
         bool angled = false;
         if (pp_read_header_name(pp, &header, &angled)) {
@@ -1296,6 +1606,9 @@ bool run_directive(Pp* pp, PpContext* c, PpToken* out) {
         case Dir::Import:
             do_include(pp, c, d);
             return false;
+        case Dir::Embed:
+            do_embed(pp, c, d);
+            return false;
         case Dir::Line:
             do_line(pp, c, d);
             return false;
@@ -1527,6 +1840,11 @@ static void set_search_dirs(Pp* pp, const PpOptions& options) {
             if (dir.node != 0 && !file_tree_is_directory(tree, dir.node)) dir.node = 0;
             pp->search_dirs.push(dir);
         }
+    }
+    pp->embed_dirs.init(&pp->misc, static_cast<u32>(options.embed_dirs.count));
+    for (u64 i = 0; i < options.embed_dirs.count; ++i) {
+        u32 node = file_tree_lookup(tree, pp->cwd_node, options.embed_dirs.data[i]);
+        pp->embed_dirs.push(node != 0 && file_tree_is_directory(tree, node) ? node : 0);
     }
 }
 

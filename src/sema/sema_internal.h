@@ -337,6 +337,17 @@ bool decl_value_any(Sema* s, u32 decl, u32 inst, Value* out, Why* why);
 // The value of the expression at `node` as a double, where it is a number the evaluator works out:
 // an integer, or a floating one (which eval_node does not give).
 bool eval_floating_node(Sema* s, u32 node, Env env, double* out);
+// The quiet NaN "__builtin_nan(quoted)" gives, as a double's bits: its payload is the string read
+// as C's strtoull with base 0 reads it ("" or "0x1"), in the low bits (a float's 29 bits up, so
+// that it stays when the double becomes a float). False for a string that is not a number or a
+// payload too wide.
+bool quiet_nan_bits(Str quoted, bool f32, u64* bits);
+// Whether expression `node` names a variable or parameter that is not const, or calls, assigns
+// or increments: what __builtin_constant_p does not take for a constant.
+bool names_changing(Sema* s, u32 node, u32 depth);
+// GNU's "__builtin_choose_expr(c, a, b)" at `node`: a if the constant c is not zero, else b; 0
+// where c is no constant.
+u32 chosen_operand(Sema* s, u32 node, Env env);
 inline i64 value_signed(Value v) {
     if (v.width == 64) return static_cast<i64>(v.bits);
     return static_cast<i64>(static_cast<i32>(static_cast<u32>(v.bits)));

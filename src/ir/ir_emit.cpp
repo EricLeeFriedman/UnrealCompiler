@@ -280,6 +280,7 @@ struct Module {
     Array<Str> global_init_names;  //   each one's name ("global.init.<n>", or for an inline variable "??__E" and its name),
     Array<Str> global_init_keys;   //   and for an inline variable that variable's name, the comdat that keeps it; else empty
     Array<Str> attribute_ctors;    // C functions declared "__attribute__((constructor))", which run when the program starts too
+    u32 compound_literals;         // C's compound literals of a namespace whose addresses are constants, ".compoundliteral.<n>"
     bool uses_guards;              // _Init_thread_header and its kind
     bool uses_atexit;
     bool uses_tls_guard;           // __tls_guard and __dyn_tls_on_demand_init, which make a thread's thread_local objects late
@@ -9393,29 +9394,6 @@ Val vector_builtin(Emit* e, Str name, QualType type, const u32* args, u32 argc, 
 
 // A call of one of the compiler's own functions, which semantic analysis types and names no
 // function for. *handled is false if `name` is not one generated here.
-// Whether expression `node` names a variable or parameter that is not const, or calls,
-// assigns or increments: what __builtin_constant_p does not take for a constant.
-static bool names_changing(Sema* s, u32 node, u32 depth) {
-    const Parser* p = s->p;
-    if (node == 0) return false;
-    if (depth > 64) return true;
-    const Node& n = p->nodes.data[node];
-    if (n.kind == NodeKind::Call || n.kind == NodeKind::Assign || n.kind == NodeKind::Postfix) return true;
-    if (n.kind == NodeKind::Unary && (tok_at(s, n.tok).kind == Tok::PlusPlus || tok_at(s, n.tok).kind == Tok::MinusMinus)) return true;
-    if (n.kind == NodeKind::Name && n.ref != 0) {
-        const Decl& d = p->decls.data[n.ref];
-        if (d.kind == DeclKind::Param) return true;
-        if (d.kind == DeclKind::Var) {
-            QualType type = decl_type(s, n.ref, 0);
-            if (type == 0 || !(qt_quals(canonical(s, type)) & kQualConst)) return true;
-        }
-    }
-    for (u32 child = n.first; child != 0; child = p->nodes.data[child].next) {
-        if (names_changing(s, child, depth + 1)) return true;
-    }
-    return false;
-}
-
 // Which of C's functions of complex numbers the name is, with or without "__builtin_": 1
 // conj, 2 creal, 3 cimag (each with an f or l after it too); else 0.
 u32 complex_library(Str name) {
@@ -9488,14 +9466,19 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
             return v;
         }
         if ((is_inf && argc == 0) || (is_nan && argc == 1)) {
+            if (v.scalar.kind != kFloat) return fail(e, "an infinity or NaN of this type");
             if (is_nan) {
-                // (Only an empty string or "0": other payloads are not followed.)
+                // (Its payload, "0x1", in the low bits.)
                 const Node& text = p->nodes.data[args[0]];
                 Str spelled = text.kind == NodeKind::String ? pp_spelling(p->pp, e->scratch, p->toks.data[text.tok]) : Str{};
-                if (!str_eq(spelled, str_lit("\"0\"")) && !str_eq(spelled, str_lit("\"\""))) return fail(e, "a NaN with this payload");
+                u64 bits = 0;
+                if (!quiet_nan_bits(spelled, v.scalar.bits == 32, &bits)) return fail(e, "a NaN with this payload");
+                char* hex = static_cast<char*>(arena_push(e->scratch, 24, 1));
+                int len = std::snprintf(hex, 24, "0x%016llX", static_cast<unsigned long long>(bits));
+                v.text = Str{hex, static_cast<u64>(len)};
+                return v;
             }
-            if (v.scalar.kind != kFloat) return fail(e, "an infinity or NaN of this type");
-            v.text = is_inf ? str_lit("0x7FF0000000000000") : str_lit("0x7FF8000000000000");
+            v.text = str_lit("0x7FF0000000000000");
             return v;
         }
     }
@@ -13934,6 +13917,8 @@ static Val statement_expr(Emit* e, u32 node) {
     return result;
 }
 
+static bool complex_constant(Emit* e, u32 node, double* re, double* im, u32 depth);
+
 Val expr(Emit* e, u32 node) {
     if (e->why != nullptr) return Val{};
     Sema* s = e->s;
@@ -13991,6 +13976,18 @@ Val expr(Emit* e, u32 node) {
                 Str im = {};
                 if (!float_text(s, e->scratch, n.tok, sc.bits, false, &im)) return fail(e, "an imaginary literal of this form");
                 v.text = complex_make(e, sc, str_lit("0.0"), im);
+                return v;
+            }
+            if (Scalar sc = scalar_of(s, typed.type); sc.kind == kComplex) {
+                // Of integer parts, "200i".
+                double re = 0, im = 0;
+                if (!complex_constant(e, node, &re, &im, 0) || im >= 18446744073709551616.0) return fail(e, "an imaginary literal of this form");
+                Val v = {};
+                v.type = typed.type;
+                v.scalar = sc;
+                char* digits = static_cast<char*>(arena_push(e->scratch, 24, 1));
+                int len = std::snprintf(digits, 24, "%lld", static_cast<long long>(static_cast<u64>(im)));
+                v.text = complex_make(e, sc, str_lit("0"), Str{digits, static_cast<u64>(len)});
                 return v;
             }
             return constant_expr(e, node, typed.type);
@@ -14284,6 +14281,11 @@ Val expr(Emit* e, u32 node) {
             return only;
         }
         case NodeKind::Builtin: {
+            if (kw_at(s, n.tok) == Kw::builtin_choose_expr) {
+                u32 chosen = chosen_operand(s, node, e->typer.env);
+                if (chosen == 0) return fail(e, "a __builtin_choose_expr whose condition is no constant");
+                return expr(e, chosen);
+            }
             if (kw_at(s, n.tok) == Kw::noop) {
                 Val zero = {};
                 zero.text = str_lit("0");
@@ -21520,19 +21522,20 @@ static void emit_variable_here(Module* m, u32 var) {
     }
     bool comdat = false;
     const char* linkage = linkage_of(s, var, 0, false, &comdat);
-    if (comdat) putf(m->out, "$\"%.*s\" = comdat any\n\n", S(name));
     const bool is_constant = (qt_quals(canonical(s, type)) & kQualConst) != 0;
+    bool parts = sc.kind == kVector || sc.kind == kComplex || sc.kind == kPair;
+    if (parts && bits != 0) {
+        // (Of more than one part: only zero is written here.)
+        emit_global_made(m, var, type);
+        return;
+    }
+    if (comdat) putf(m->out, "$\"%.*s\" = comdat any\n\n", S(name));
     putf(m->out, "@\"%.*s\" = %s%s %s ", S(name), linkage, is_constant ? "constant" : "global", mem_type(sc));
     if (sc.kind == kPointer) {
         put(m->out, str_lit("null"));
     } else if (sc.kind == kFloat) {
         put(m->out, floating);
-    } else if (sc.kind == kVector || sc.kind == kComplex || sc.kind == kPair) {
-        // (Of more than one part: only zero comes here.)
-        if (bits != 0) {
-            emit_global_made(m, var, type);
-            return;
-        }
+    } else if (parts) {
         put(m->out, str_lit("zeroinitializer"));
     } else {
         Str text = wide_text(m->scratch, sc.kind == kBool ? (bits != 0 ? 1 : 0) : bits, sc, below_zero);
@@ -21712,6 +21715,8 @@ static bool image_zero(Emit* e, ConstImage* image, QualType type, u64 offset) {
 // The address `node` writes, for a pointer of type `pointer`: a string literal's, a function's or
 // a variable's ("&X", or an array "X" that becomes the address of its first element). Empty if
 // it is not one of those.
+static Str image_text(Emit* e, ConstImage* image);
+
 static Str image_address(Emit* e, u32 node, QualType pointer) {
     Sema* s = e->s;
     const Parser* p = s->p;
@@ -21724,6 +21729,49 @@ static Str image_address(Emit* e, u32 node, QualType pointer) {
         Val v = unary_expr(e, inner);
         if (e->why != nullptr) return Str{};
         return v.text;
+    }
+    if (inner != 0 && e->body == 0 && p->lang_c) {
+        // C's compound literal of a namespace, "&(struct A){1, 2}" or "(int[]){3, 4}": an object
+        // in static storage, whose address is a constant, as clang has it (".compoundliteral").
+        u32 literal = inner;
+        bool address_of = p->nodes.data[literal].kind == NodeKind::Unary && p->nodes.data[literal].op == static_cast<u16>(Tok::Amp);
+        if (address_of) literal = p->nodes.data[literal].first;
+        for (u32 steps = 0; steps < 8 && literal != 0 && p->nodes.data[literal].kind == NodeKind::Paren; ++steps) literal = p->nodes.data[literal].first;
+        const Node lit = literal != 0 ? p->nodes.data[literal] : Node{};
+        if (lit.kind == NodeKind::CompoundLiteral && lit.first != 0 && lit.last != 0 && p->nodes.data[lit.first].kind == NodeKind::Type &&
+            p->nodes.data[lit.last].kind == NodeKind::InitList) {
+            const Node t = p->nodes.data[lit.first];
+            QualType of = read_type_id(s, t.tok, t.extra, e->typer.env);
+            if (of == 0 || is_unresolved(s, of)) return Str{};
+            Type oc = canonical_type(s, of);
+            if (!address_of && oc.kind != TypeKind::Array) return Str{};
+            if (oc.kind == TypeKind::Array && (oc.flags & kTypeIncomplete)) {
+                // ("(int[]){3, 4}": as many as its list has.)
+                u32 count = 0;
+                for (u32 item = p->nodes.data[lit.last].first; item != 0; item = p->nodes.data[item].next, ++count) {
+                    if (p->nodes.data[item].kind == NodeKind::Designator) return Str{};
+                }
+                of = type_array(s, oc.a, count, false);
+                oc = canonical_type(s, of);
+            }
+            u64 size = 0;
+            u32 align = 0;
+            Why why = Why::None;
+            if (!sema_size_align(s, of, &size, &align, &why) || size == 0 || size > (1u << 22)) return Str{};
+            ConstImage made = {};
+            made.size = size;
+            made.bytes = push_array_zero<u8>(e->scratch, size);
+            made.address_at.init(e->scratch, 4);
+            made.address_of.init(e->scratch, 4);
+            if (!image_value(e, &made, of, lit.last, 0, 0)) return Str{};
+            Str value = image_text(e, &made);
+            bool is_constant = ((qt_quals(canonical(s, of)) | (oc.kind == TypeKind::Array ? qt_quals(canonical(s, oc.a)) : 0)) & kQualConst) != 0;
+            u32 number = e->m->compound_literals++;
+            putf(e->m->out, "@.compoundliteral.%u = internal %s %.*s, align %u\n\n", number, is_constant ? "constant" : "global", S(value), align);
+            u64 at = arena_pos(e->scratch);
+            putf(e->scratch, "@.compoundliteral.%u", number);
+            return Str{reinterpret_cast<const char*>(e->scratch->base) + at, arena_pos(e->scratch) - at};
+        }
     }
     if (inner != 0 && e->body != 0) {
         // A static local of the function being generated, "static int gx[100]; static int* hx =
@@ -22067,7 +22115,26 @@ static bool complex_constant(Emit* e, u32 node, double* re, double* im, u32 dept
     if (n.kind == NodeKind::Number) {
         // (An imaginary literal: its digits.)
         Str text = {};
-        if (!float_text(s, e->scratch, n.tok, scalar_of(s, typed.type).bits, false, &text) || text.len < 3) return false;
+        Scalar part = scalar_of(s, typed.type);
+        if (!part.lane_float) {
+            // (Of integer parts, "200i": its digits, as C reads them.)
+            Str spelled = pp_spelling(p->pp, e->scratch, p->toks.data[n.tok]);
+            char digits[32] = {};
+            u32 count = 0;
+            for (u64 i = 0; i < spelled.len && count + 1 < sizeof(digits); ++i) {
+                char ch = spelled.data[i];
+                if (ch == '\'') continue;
+                if (ch == 'i' || ch == 'j' || ch == 'I' || ch == 'J' || ch == 'u' || ch == 'U' || ch == 'l' || ch == 'L') break;
+                digits[count++] = ch;
+            }
+            char* end = nullptr;
+            u64 value = std::strtoull(digits, &end, 0);
+            if (count == 0 || end != digits + count) return false;
+            *im = static_cast<double>(value);
+            *re = 0;
+            return true;
+        }
+        if (!float_text(s, e->scratch, n.tok, part.bits, false, &text) || text.len < 3) return false;
         u64 bits = std::strtoull(text.data + 2, nullptr, 16);
         std::memcpy(im, &bits, sizeof(bits));
         *re = 0;
@@ -22177,12 +22244,15 @@ static bool image_scalar(Emit* e, ConstImage* image, QualType type, u32 node, u6
     }
     if (p->nodes.data[node].kind == NodeKind::Nullptr) return true;
     if (sc.kind == kComplex) {
-        // A complex number of floating parts: each part's bytes.
+        // A complex number: each part's bytes. (Of integer parts too, "100 + 200i", GNU's.)
         double parts[2] = {};
-        if (!sc.lane_float || offset + 2 * bytes > image->size || !complex_constant(e, node, &parts[0], &parts[1], 0)) return false;
+        if (offset + 2 * bytes > image->size || !complex_constant(e, node, &parts[0], &parts[1], 0)) return false;
         for (u32 k = 0; k < 2; ++k) {
             u64 bits = 0;
-            if (bytes == 4) {
+            if (!sc.lane_float) {
+                if (parts[k] != parts[k] || parts[k] >= 18446744073709551616.0 || parts[k] < -9223372036854775808.0) return false;
+                bits = parts[k] < 0 ? static_cast<u64>(static_cast<i64>(parts[k])) : static_cast<u64>(parts[k]);
+            } else if (bytes == 4) {
                 float f = static_cast<float>(parts[k]);
                 u32 b32 = 0;
                 std::memcpy(&b32, &f, sizeof(b32));
@@ -23011,7 +23081,9 @@ static bool image_value(Emit* e, ConstImage* image, QualType type, u32 node, u64
             u64 whole = static_cast<u64>(c.b) * (element.bits / 8);
             // (The zero that ends the literal is left out where the array is just long enough
             // for its characters.)
-            if (bytes.len > whole + element.bits / 8) return false;
+            // (C keeps the characters that fit of a longer one, "char a[3] = "1234"", as clang
+            // does with its warning.)
+            if (bytes.len > whole + element.bits / 8 && !p->lang_c) return false;
             std::memcpy(image->bytes + offset, bytes.data, bytes.len < whole ? bytes.len : whole);
             return true;
         }
@@ -23117,6 +23189,59 @@ static bool constant_definition(Emit* e, Str name, const char* linkage, bool com
     return true;
 }
 
+// `image` as LLVM's type and value, in e->scratch: "[n x i8] c"..."", or "<{ [n x i8] c"...",
+// ptr @x, ... }>" where it holds addresses (which this sorts by where they go).
+static Str image_text(Emit* e, ConstImage* image) {
+    Arena* out = e->scratch;
+    u64 text_at = arena_pos(out);
+    // The bytes between the addresses, in order: "<{ [n x i8] c"...", ptr @x, ... }>".
+    // (Sorted by where they go: the list is short.)
+    for (u32 i = 1; i < image->address_at.count; ++i) {
+        for (u32 j = i; j > 0 && image->address_at.data[j - 1] > image->address_at.data[j]; --j) {
+            u64 at = image->address_at.data[j];
+            image->address_at.data[j] = image->address_at.data[j - 1];
+            image->address_at.data[j - 1] = at;
+            Str of = image->address_of.data[j];
+            image->address_of.data[j] = image->address_of.data[j - 1];
+            image->address_of.data[j - 1] = of;
+        }
+    }
+    if (image->address_at.count == 0) {
+        put_image_bytes(out, image->bytes, 0, image->size);
+    } else {
+        // The type, then the value.
+        for (u32 pass = 0; pass < 2; ++pass) {
+            put(out, str_lit("<{ "));
+            u64 at = 0;
+            bool first = true;
+            for (u32 i = 0; i <= image->address_at.count; ++i) {
+                u64 next = i < image->address_at.count ? image->address_at.data[i] : image->size;
+                if (next > at) {
+                    if (!first) put(out, str_lit(", "));
+                    first = false;
+                    if (pass == 0) {
+                        putf(out, "[%llu x i8]", static_cast<unsigned long long>(next - at));
+                    } else {
+                        put_image_bytes(out, image->bytes, at, next);
+                    }
+                }
+                if (i == image->address_at.count) break;
+                if (!first) put(out, str_lit(", "));
+                first = false;
+                put(out, str_lit("ptr"));
+                if (pass == 1) {
+                    put(out, str_lit(" "));
+                    put(out, image->address_of.data[i]);
+                }
+                at = next + 8;
+            }
+            put(out, str_lit(" }>"));
+            if (pass == 0) put(out, str_lit(" "));
+        }
+    }
+    return Str{reinterpret_cast<const char*>(out->base) + text_at, arena_pos(out) - text_at};
+}
+
 // The constant an object of `type` (`size` bytes) is that variable `var`'s initializer makes,
 // as LLVM's type and value in e->scratch: "[n x i8] c"..."", or "<{ [n x i8] c"...", ptr @x,
 // ... }>" where it holds addresses. False if a part of it is not a constant.
@@ -23165,54 +23290,7 @@ bool constant_value_text(Emit* e, bool is_constant, QualType type, u32 var, u32 
         if (!constant_variable_image(s, var, inst, type, image.bytes, size, e->scratch, strings, string_cap, &string_count)) return false;
         if (!image_sunk(e, &image, strings, string_count, 0)) return false;
     }
-    Arena* out = e->scratch;
-    u64 text_at = arena_pos(out);
-    // The bytes between the addresses, in order: "<{ [n x i8] c"...", ptr @x, ... }>".
-    // (Sorted by where they go: the list is short.)
-    for (u32 i = 1; i < image.address_at.count; ++i) {
-        for (u32 j = i; j > 0 && image.address_at.data[j - 1] > image.address_at.data[j]; --j) {
-            u64 at = image.address_at.data[j];
-            image.address_at.data[j] = image.address_at.data[j - 1];
-            image.address_at.data[j - 1] = at;
-            Str of = image.address_of.data[j];
-            image.address_of.data[j] = image.address_of.data[j - 1];
-            image.address_of.data[j - 1] = of;
-        }
-    }
-    if (image.address_at.count == 0) {
-        put_image_bytes(out, image.bytes, 0, size);
-    } else {
-        // The type, then the value.
-        for (u32 pass = 0; pass < 2; ++pass) {
-            put(out, str_lit("<{ "));
-            u64 at = 0;
-            bool first = true;
-            for (u32 i = 0; i <= image.address_at.count; ++i) {
-                u64 next = i < image.address_at.count ? image.address_at.data[i] : size;
-                if (next > at) {
-                    if (!first) put(out, str_lit(", "));
-                    first = false;
-                    if (pass == 0) {
-                        putf(out, "[%llu x i8]", static_cast<unsigned long long>(next - at));
-                    } else {
-                        put_image_bytes(out, image.bytes, at, next);
-                    }
-                }
-                if (i == image.address_at.count) break;
-                if (!first) put(out, str_lit(", "));
-                first = false;
-                put(out, str_lit("ptr"));
-                if (pass == 1) {
-                    put(out, str_lit(" "));
-                    put(out, image.address_of.data[i]);
-                }
-                at = next + 8;
-            }
-            put(out, str_lit(" }>"));
-            if (pass == 0) put(out, str_lit(" "));
-        }
-    }
-    *value_text = Str{reinterpret_cast<const char*>(out->base) + text_at, arena_pos(out) - text_at};
+    *value_text = image_text(e, &image);
     return true;
 }
 

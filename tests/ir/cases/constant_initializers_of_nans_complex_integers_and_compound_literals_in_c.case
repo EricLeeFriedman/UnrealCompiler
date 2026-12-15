@@ -1,0 +1,25 @@
+struct A { int i, j; };
+struct B { struct A* a; struct A* b; };
+struct B pair = {&(struct A){1, 2}, &(struct A){3, 4}};
+int* numbers = (int[]){5, 6, 7};
+double payload_nan = __builtin_nan("0x1");
+double infinity = __builtin_inf();
+_Complex unsigned short complex_short = 100 + 200i;
+const char cut[2][3] = {"1234", "xyz"};
+int changing;
+int chosen = __builtin_choose_expr(!__builtin_constant_p(changing), 3, 4);
+int run(void) {
+    int r = 0;
+    r += pair.b->j == 4 && pair.a->i == 1;
+    r += (numbers[2] == 7) * 2;
+    unsigned long long bits = 0;
+    __builtin_memcpy(&bits, &payload_nan, sizeof(bits));
+    r += (bits == 0x7FF8000000000001ull) * 4;
+    r += (infinity > 1e308) * 8;
+    r += (__real__ complex_short == 100 && __imag__ complex_short == 200) * 16;
+    r += (cut[0][2] == '3' && cut[1][0] == 'x') * 32;
+    r += (chosen == 3 && __builtin_choose_expr(1, 5, 6.0) == 5) * 64;
+    _Complex int local = 7i;
+    r += (__imag__ local == 7) * 128;
+    return r;
+}

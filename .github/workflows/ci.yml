@@ -451,9 +451,45 @@ jobs:
           name: msvc-stl-results-${{ strategy.job-index }}
           path: "*.json"
 
+  # The backend's bisector and fuzz loop (docs/backend-bisect.md). Every recorded module is split in
+  # half and must run as it did whole. Then random programs from Csmith and YARPGen, as modules
+  # from clang and from our frontend, are built by LLVM at -O0 and at -O2 and must print the same:
+  # the two stand in for our backend and its reference until our backend exists.
+  backend-fuzz:
+    name: Backend bisector and fuzz
+    needs: changes
+    if: needs.changes.outputs.build == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        id: tools
+        with:
+          path: ~/fuzz-tools
+          key: fuzz-tools-${{ hashFiles('tools/backend/fuzz.py') }}
+      - name: Build Csmith and YARPGen at their pinned commits
+        if: steps.tools.outputs.cache-hit != 'true'
+        run: python3 tools/backend/fuzz.py setup --tools ~/fuzz-tools
+      - name: Build the frontend
+        run: python3 build.py --compiler clang++ --config release --out build
+      - name: Every recorded module, split in half
+        run: python3 tests/backend/bisect_test.py split-work --cases tests/ir/cases --clang clang++
+      - name: Fuzz LLVM -O0 against LLVM -O2
+        run: >
+          python3 tools/backend/fuzz.py run --tools ~/fuzz-tools --work fuzz-work --good llvm-O2 --bad llvm-O0
+          --seconds 300 --seed "$(( GITHUB_RUN_NUMBER * 100000 ))" --ucc-frontend build/bin/ucc-frontend --require-same
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: backend-fuzz-failures
+          path: |
+            fuzz-work/failures
+            fuzz-work/summary.json
+
   passed:
     name: CI passed
-    needs: [changes, windows, linux, self-host, ubt, package, conformance, backend, conformance-windows, conformance-msvc-stl]
+    needs: [changes, windows, linux, self-host, ubt, package, conformance, backend, conformance-windows, conformance-msvc-stl, backend-fuzz]
     if: always()
     runs-on: ubuntu-24.04
     steps:

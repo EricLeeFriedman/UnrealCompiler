@@ -16,7 +16,7 @@ runs a UBT build's whole action list with whatever compiler the build uses
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/build-flow-dark.svg">
-  <img src="docs/images/build-flow.svg" width="680" alt="Unreal Build Tool with Compiler=Ucc contains UccBuildExecutor, which hands every action to ucc-build.exe, the build scheduler. ucc-build runs each compile as ucc.exe in driver mode, which picks a route: C++ and C files and PCH creation go to ucc.exe in frontend mode (parse, analyze, emit LLVM IR) and then the LLVM backend at -O2; fallbacks go to the bundled clang-cl. Both produce .obj files, which lld-link links into DLLs and EXEs.">
+  <img src="docs/images/build-flow.svg" width="800" alt="Unreal Build Tool with Compiler=Ucc contains UccBuildExecutor, which hands every action to ucc-build.exe, the build scheduler. ucc-build runs each compile as ucc.exe in driver mode, which picks a route. C++ and C files go to ucc.exe in frontend mode (parse, analyze, emit IR) and then to our backend: an optimizer with a short, fixed list of passes, code generation that writes x64 machine code in one pass, and an object writer for COFF, unwind tables and CodeView. Two fallback routes remain: the LLVM backend at -O2 takes Shipping builds and any module our backend can't take, and the bundled clang-cl compiles files the frontend can't finish. All routes produce .obj files, which lld-link links into DLLs and EXEs.">
 </picture>
 
 - **Unreal Build Tool (UBT)** decides what has to run. `Compiler=Ucc` (a small patch to eight UBT
@@ -28,9 +28,13 @@ runs a UBT build's whole action list with whatever compiler the build uses
   actions with the most work waiting on them first. `ucc-build` can also send compiles to `ucc-server`,
   a compile server that stays up between builds.
 - **`ucc.exe`** is the compiler UBT runs. For a C++ or C file, precompiled headers included, it starts
-  itself again with `--ucc-frontend`, which runs our frontend and hands the LLVM IR to the bundled
-  clang-cl for LLVM's `-O2` code generation. Any file our frontend can't finish goes to
-  the bundled clang-cl, so a build always completes.
+  itself again with `--ucc-frontend`, which runs our frontend and hands the IR to **our backend**.
+  The backend optimizes with a short, fixed list of passes, generates x64 machine code in one pass,
+  and writes the COFF object with its unwind tables and CodeView debug info.
+- **Fallbacks** keep every build completing. LLVM's `-O2` backend, from the bundled clang-cl
+  package, still compiles Shipping builds and any module our backend can't take. Any file our
+  frontend can't finish goes to the bundled clang-cl for a full compile. Objects from all three
+  routes link together.
 - **Linking** is UBT's own link actions, run with LLVM's `lld-link.exe` from the same package.
 
 ## Status

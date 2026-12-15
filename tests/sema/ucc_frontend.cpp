@@ -14,7 +14,7 @@
 //
 //   ucc-frontend --jobs <list> --pch-out <file>
 //       Precompiles the first job's predefines and forced includes (its shared PCH header):
-//       preprocesses and parses them, and writes the image of that state to <file> (pch.h).
+//       preprocesses and parses them, and writes the image of that state to <file> (src/parse/pch.h).
 //   ucc-frontend --jobs <list> --pch <file> ...
 //       Starts from that image instead, where it was made for the first job's options (every
 //       one but the main file) by this build of the program; otherwise reads every header as
@@ -42,7 +42,7 @@
 //
 // A test tool: it uses stdio, which the compiler itself does not.
 #include "pp_job.h"
-#include "pch.h"
+#include "parse/pch.h"
 #include "ir/ir.h"
 #include "sema/sema.h"
 
@@ -114,7 +114,7 @@ int main(int argc, char** argv) {
     }
 
     // The preprocessor's and the parser's state, at fixed addresses, in the same order every
-    // time: a precompiled prefix is an image of it (pch.h). Their structs are in the roots
+    // time: a precompiled prefix is an image of it (src/parse/pch.h). Their structs are in the roots
     // arena, the first placed.
     Arena roots = {};
     arena_place_begin(kPchBase);
@@ -198,7 +198,7 @@ int main(int argc, char** argv) {
             ok = false;
         }
         double parse_seconds = seconds_since(t0);
-        if (!ok || !pch_write(pch_out, job)) {
+        if (!ok || !pch_write(pch_out, Str{}, &pp, job.options, job.pack)) {
             fprintf(stderr, "ucc-frontend: cannot precompile %s into %s (errors %u)\n", job.job_path.data, pch_out, parser.error_count + pp.error_count);
             return 1;
         }
@@ -251,7 +251,7 @@ int main(int argc, char** argv) {
             job_ir_options.default_libs = job.default_libs;
             if (pch_in != nullptr && pass == 0 && &job == &jobs.data[0] && image_ok) {
                 bool torn = false;
-                from_pch = pch_read(pch_in, job, &torn);
+                from_pch = pch_read(pch_in, job.options, job.pack, &torn);
                 if (torn) {
                     fprintf(stderr, "ucc-frontend: %s ends early\n", pch_in);
                     return 2;

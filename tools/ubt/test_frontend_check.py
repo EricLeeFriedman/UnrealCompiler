@@ -173,7 +173,11 @@ class EndToEndTests(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("compiled by our frontend", r.stderr)
         self.assertTrue((out / "Pch.h.obj").exists())
-        self.assertTrue((out / "Pch.h.pch").read_text(encoding="utf-8").startswith("ucc precompiled header 1\n"))
+        # The .pch: our magic line, then the image of the header as a prefix (src/parse/pch.h).
+        self.assertIn("predefines and image", r.stderr)
+        pch = (out / "Pch.h.pch").read_bytes()
+        self.assertTrue(pch.startswith(b"ucc precompiled header 1\n"))
+        self.assertEqual(pch[4096:4103], b"UCPCH04")
         self.assertIn("Pch.h", (out / "Pch.h.obj.d").read_text(encoding="utf-8"))
         # The PCH's object holds the header's exported functions only, as clang-cl's /Yc object does.
         ll = Path(f"{out / 'Pch.h.obj'}.ucc.ll").read_text(encoding="utf-8")
@@ -183,8 +187,21 @@ class EndToEndTests(unittest.TestCase):
         r = subprocess.run([shim, "@use.rsp"], cwd=src, capture_output=True, text=True, env=env)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("compiled by our frontend", r.stderr)
+        self.assertIn("parse from the image", r.stderr)
         log = [line.split("\t") for line in self.log.read_text(encoding="utf-8").splitlines()]
         self.assertEqual([(line[0], line[2]) for line in log], [("ours", f"..{os.sep}out{os.sep}Pch.cpp"), ("ours", "use.cpp")])
+        # The same module as when it reads the header itself.
+        from_image = Path(f"{out / 'use.cpp.obj'}.ucc.ll").read_bytes()
+        r = subprocess.run([shim, "@use.rsp"], cwd=src, capture_output=True, text=True, env=dict(env, UCC_NO_PCH_IMAGE="1"))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertNotIn("from the image", r.stderr)
+        self.assertEqual(Path(f"{out / 'use.cpp.obj'}.ucc.ll").read_bytes(), from_image)
+        # A compile with other predefines reads the header itself.
+        (src / "other.rsp").write_text(f'"use.cpp"\n{common}/DOTHER=1\n/FI"{out / "Pch.h"}"\n/Fo"{out / "other.cpp.obj"}"\n', encoding="utf-8")
+        r = subprocess.run([shim, "@other.rsp"], cwd=src, capture_output=True, text=True, env=env)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("compiled by our frontend", r.stderr)
+        self.assertNotIn("from the image", r.stderr)
 
         # clang-cl itself takes Pch.h.pch for /FI Pch.h, and cannot read it...
         clang_cl = (self.root / "toolchain" / "bin" / "ucc.cfg").read_text(encoding="utf-8").split("\n")[0].split(" = ", 1)[1]

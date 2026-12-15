@@ -254,11 +254,20 @@ A compile that creates a PCH (`/Yc`, with `/Fp` naming the `.pch`) is ours too. 
 `PCH.<header>.cpp` includes the header and nothing else, so the whole translation unit is the
 header, and our object is the one clang-cl's `/Yc` makes (with `-fpch-debuginfo`): the header's
 exported functions and, with debug info, every class the header defines (`IrOptions::pch_object`,
-[frontend.md](frontend.md)). The `.pch` is not an image of the header: our compiles that use the
-PCH read the header as text, as they did when clang-cl made it. It is a short file
-(`kCcPchMagic`) that exists because UBT lists the `.pch` as the create's output and as an input
-of every compile that uses it, and because a compile whose first forced include has a `.pch`
-beside it declares the header's classes (`pch_debug_info`).
+[frontend.md](frontend.md)). The `.pch` is ours: a magic line (`kCcPchMagic`), then an image of
+our frontend's state after the compile's predefines and the header (`src/parse/pch.h`). Before
+it makes the object, the create preprocesses and parses the header as a forced include alone, as
+the compiles that use the PCH start, and writes that image. A compile whose first forced include
+is the header maps the image and preprocesses and parses only the rest (its `Definitions.h`, then
+its own file), as `/Yu` does for MSVC. Its module is the same bytes as when it reads the header
+itself, which it does whenever the image is not for it: another build of `ucc.exe`, other
+predefines, packing, language or working folder, or `__DATE__`/`__TIME__` expanded in the header.
+On the editor's 179 sampled unity files, preprocessing and parsing went from 119 s to 28 s and
+every module was byte-identical. UBT lists the `.pch` as the create's output and as an input of
+every compile that uses it, so UBA sends the image to the agents that run those compiles. A
+compile whose first forced include has a `.pch` beside it also declares the header's classes
+(`pch_debug_info`). `pch_image = 0` in `ucc.cfg`, or `UCC_NO_PCH_IMAGE=1`, writes the short file
+alone, and compiles read the header as text.
 
 clang's driver reads `X.h.pch` whenever it force-includes `X.h`, and it cannot read ours. So when
 a compile that force-includes such a header goes to clang-cl after all (our frontend gave up on

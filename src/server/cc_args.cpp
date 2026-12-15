@@ -1,6 +1,7 @@
 #include "server/cc_args.h"
 
 #include "base/array.h"
+#include "base/os.h"
 
 #include <cstring>
 
@@ -342,11 +343,9 @@ static Str with_pch_suffix(Arena* arena, Str path) { return join(arena, path, ".
 
 bool cc_pch_is_ours(Arena* arena, Str path) {
     Temp temp = temp_begin(arena);
-    Bytes bytes = {};
-    // (A clang PCH is larger than os_read_file reads, and does not start with the magic line.)
-    u64 n = sizeof(kCcPchMagic) - 1;
-    bool ours = os_read_file(arena, os_from_utf8(arena, {reinterpret_cast<const u8*>(path.data), path.len}), &bytes) && bytes.size >= n &&
-                memcmp(bytes.data, kCcPchMagic, n) == 0;
+    // (Only its start: a clang PCH, and ours with an image in it, are hundreds of megabytes.)
+    char head[sizeof(kCcPchMagic) - 1] = {};
+    bool ours = os_read_file_head(push_str(arena, path).data, head, sizeof(head)) == sizeof(head) && memcmp(head, kCcPchMagic, sizeof(head)) == 0;
     temp_end(temp);
     return ours;
 }

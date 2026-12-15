@@ -28,8 +28,12 @@ target_link_libraries(uc_cc PUBLIC uc_server_core uc_sema uc_ir)
 add_executable(ucc-shim shim_main.cpp)
 target_link_libraries(ucc-shim PRIVATE uc_cc uc_heap_guard)
 # (With a stack as large as ucc-frontend's: generating a deeply nested expression recurses.)
+# Loaded at its preferred address, as ucc-frontend is, so that a precompiled header's image
+# (src/parse/pch.h), whose pointers include some into the program, is right in every compile.
 if(MSVC)
-  target_link_options(ucc-shim PRIVATE /STACK:33554432)
+  target_link_options(ucc-shim PRIVATE /DYNAMICBASE:NO /STACK:33554432)
+else()
+  target_link_options(ucc-shim PRIVATE -no-pie)
 endif()
 
 # The name and version Windows shows for a program of ours (version.rc.in). `name` is the file

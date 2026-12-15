@@ -4,6 +4,7 @@
 #include "base/hash.h"
 #include "ir/ir.h"
 #include "parse/parse.h"
+#include "parse/pch.h"
 #include "pp/pp.h"
 #include "sema/sema.h"
 #include "server/client.h"
@@ -211,6 +212,55 @@ static Str dependency_rule(Arena* arena, Str object, const FileTree* tree) {
     return {out, used};
 }
 
+// The frontend's preprocessor and parser: their structs in `roots`, and with `place` every arena
+// they make at the fixed addresses of a precompiled header's image (src/parse/pch.h), so that
+// one can be written from it or read into it.
+struct Frontend {
+    Arena* roots;
+    PpSession* session;
+    Pp* pp;
+    Parser* parser;
+    KeywordTable* keywords;
+    Arena* keyword_arena;
+    bool placed;      // at the image's addresses
+    bool from_image;  // pch_read put an image there: given back with pch_release
+};
+UC_ASSERT_PLAIN_DATA(Frontend);
+
+static bool frontend_init(Arena* arena, Frontend* f, bool place) {
+    f->roots = push_struct_zero<Arena>(arena);
+    if (place) arena_place_begin(kPchBase);
+    bool ok = arena_init(f->roots, {.reserve_size = megabytes(64), .name = "ucc roots"});
+    if (ok) {
+        f->session = push_struct_zero<PpSession>(f->roots);
+        f->pp = push_struct_zero<Pp>(f->roots);
+        f->parser = push_struct_zero<Parser>(f->roots);
+        f->keywords = push_struct_zero<KeywordTable>(f->roots);
+        f->keyword_arena = push_struct_zero<Arena>(f->roots);
+        ok = pp_session_init(f->session) && pp_init(f->pp, f->session) &&
+             arena_init(f->keyword_arena, {.reserve_size = megabytes(64), .name = "ucc keywords"});
+        if (ok) {
+            keyword_table_init(f->keywords, f->session, f->keyword_arena);
+            ok = parser_init(f->parser, f->keywords);
+        }
+    }
+    if (place) f->placed = arena_place_end() && ok;
+    return ok;
+}
+
+static void frontend_destroy(Frontend* f) {
+    if (f->from_image) {
+        pch_release();
+    } else if (f->roots != nullptr && f->roots->base != nullptr) {
+        parser_destroy(f->parser);
+        pp_destroy(f->pp);
+        pp_session_destroy(f->session);
+        if (f->keyword_arena->base != nullptr) arena_destroy(f->keyword_arena);
+        arena_destroy(f->roots);
+    }
+    *f = {};
+}
+
 i32 cc_compile(Arena* arena, const CcSettings& settings, Slice<Str> raw) {
     u64 started = os_now_ns();
     Slice<Str> args = {};
@@ -241,38 +291,108 @@ i32 cc_compile(Arena* arena, const CcSettings& settings, Slice<Str> raw) {
     if (!creates_pch && !cc.lang_c && settings.debug_info && settings.pch_types && cc.forced_includes.count != 0) {
         pch_prefix = os_file_exists(os_of(arena, concat(arena, cc.forced_includes.data[0], str_lit(".pch"))));
     }
-    options.prefix_only = pch_prefix;
-    options.prefix_includes = pch_prefix ? 1 : 0;
+
+    // A compile that uses a precompiled header of ours starts from its image, when it has one
+    // for this compile (src/parse/pch.h); one that creates it writes the image first.
+    Str image_header = {};  // the header the image is of, as the compiles that use it name it
+    Str image_path = {};    // the .pch
+    if (!cc.lang_c && !settings.no_pch_image) {
+        if (creates_pch) {
+            Str suffix = str_lit(".pch");
+            if (cc.pch.len > suffix.len && memcmp(cc.pch.data + cc.pch.len - suffix.len, suffix.data, suffix.len) == 0) {
+                image_header = push_str(arena, Str{cc.pch.data, cc.pch.len - suffix.len});
+                image_path = cc.pch;
+            }
+        } else if (cc.forced_includes.count != 0) {
+            Str pch = concat(arena, cc.forced_includes.data[0], str_lit(".pch"));
+            if (cc_pch_is_ours(arena, pch)) image_path = pch;
+        }
+    }
+    bool image_written = false;
+    if (creates_pch && image_path.len != 0) {
+        // The image: this compile's predefines and the header as a forced include, alone, in a
+        // frontend of its own that goes before the one that makes the object (which reads the
+        // header from the source file, as clang-cl's /Yc does).
+        Frontend image = {};
+        if (frontend_init(arena, &image, true) && image.placed) {
+            PpOptions prefix = options;
+            prefix.forced_includes = {&image_header, 1};
+            prefix.prefix_only = true;
+            prefix.prefix_includes = 1;
+            if (pp_begin(image.pp, prefix)) {
+                pp_run(image.pp);
+                parser_begin(image.parser, image.pp);
+                bool ok = parse_translation_unit_tokens(image.parser) && image.pp->error_count == 0 && image.parser->error_count == 0 &&
+                          image.parser->pack_depth == 0;
+                Str prelude = concat(arena, concat(arena, str_from_cstr(kCcPchMagic), cc.source), str_lit("\n"));
+                const char* path = push_str(arena, image_path).data;
+                image_written = ok && pch_write(path, prelude, image.pp, prefix, cc.pack);
+                if (!image_written) os_delete_file(os_of(arena, image_path));
+            }
+        }
+        frontend_destroy(&image);
+    }
     u64 predefined = os_now_ns();
 
-    // The frontend, set up as tools/ucc-frontend sets it up for one job.
-    Arena* keyword_arena = push_struct_zero<Arena>(arena);
+    // The frontend, set up as tools/ucc-frontend sets it up for one job, at the image's addresses
+    // when it is to read one.
+    Frontend front = {};
+    bool use_image = !creates_pch && image_path.len != 0;
+    if (!frontend_init(arena, &front, use_image)) return kCcSetupFailed;
     Arena* out_arena = push_struct_zero<Arena>(arena);
     Arena* scratch = push_struct_zero<Arena>(arena);
-    PpSession* session = push_struct_zero<PpSession>(arena);
-    Pp* pp = push_struct_zero<Pp>(arena);
-    Parser* parser = push_struct_zero<Parser>(arena);
-    KeywordTable* keywords = push_struct_zero<KeywordTable>(arena);
     Sema* sema = push_struct_zero<Sema>(arena);
-    if (!pp_session_init(session) || !pp_init(pp, session) || !arena_init(keyword_arena, {.reserve_size = megabytes(64), .name = "ucc keywords"}) ||
-        !arena_init(out_arena, {.reserve_size = gigabytes(4), .name = "ucc module"}) ||
-        !arena_init(scratch, {.reserve_size = gigabytes(4), .name = "ucc scratch"}))
+    if (!arena_init(out_arena, {.reserve_size = gigabytes(4), .name = "ucc module"}) ||
+        !arena_init(scratch, {.reserve_size = gigabytes(4), .name = "ucc scratch"}) || !sema_init(sema))
         return kCcSetupFailed;
-    keyword_table_init(keywords, session, keyword_arena);
-    if (!parser_init(parser, keywords) || !sema_init(sema)) return kCcSetupFailed;
-    if (!pp_begin(pp, options)) return kCcErrors;
-    pp_run(pp);
-    parser_begin(parser, pp);
-    bool parsed = parse_translation_unit_tokens(parser);
+    PpSession* session = front.session;
+    Pp* pp = front.pp;
+    Parser* parser = front.parser;
+    bool parsed = false;
     u32 prefix_decls = 0;
-    if (pch_prefix && parsed && pp->error_count == 0 && parser->error_count == 0) {
-        // (Then the rest, as tools/ucc-frontend goes on from a precompiled prefix.)
-        prefix_decls = parser->decls.count;
-        options.prefix_only = false;
-        if (!pp_enter_main(pp, options)) return kCcErrors;
+    if (use_image && !front.placed && settings.verbose) errf("ucc: %s: the image's addresses are taken\n", cc.source.data);
+    if (use_image && front.placed) {
+        PpOptions prefix = options;
+        prefix.prefix_only = true;
+        prefix.prefix_includes = 1;
+        bool torn = false;
+        front.from_image = pch_read(push_str(arena, image_path).data, prefix, cc.pack, &torn);
+        if (torn) {
+            // (The mapping failed half way, and the placed arenas with it: a frontend of its own,
+            // anywhere, reads the header itself. The lost ranges stay with the process.)
+            if (settings.verbose) errf("ucc: %s: %s could not be mapped\n", cc.source.data, image_path.data);
+            front = {};
+            if (!frontend_init(arena, &front, false)) return kCcSetupFailed;
+            session = front.session;
+            pp = front.pp;
+            parser = front.parser;
+        }
+        else if (settings.verbose && !front.from_image) errf("ucc: %s: %s is not an image for this compile\n", cc.source.data, image_path.data);
+        if (front.from_image) {
+            // (Then the rest, as tools/ucc-frontend goes on from a precompiled prefix.)
+            prefix_decls = parser->decls.count;
+            if (!pp_enter_main(pp, options)) return kCcErrors;
+            pp_run(pp);
+            parser_append(parser);
+            parsed = parse_translation_unit_tokens(parser);
+        }
+    }
+    if (!front.from_image) {
+        options.prefix_only = pch_prefix;
+        options.prefix_includes = pch_prefix ? 1 : 0;
+        if (!pp_begin(pp, options)) return kCcErrors;
         pp_run(pp);
-        parser_append(parser);
+        parser_begin(parser, pp);
         parsed = parse_translation_unit_tokens(parser);
+        if (pch_prefix && parsed && pp->error_count == 0 && parser->error_count == 0) {
+            // (Then the rest, as tools/ucc-frontend goes on from a precompiled prefix.)
+            prefix_decls = parser->decls.count;
+            options.prefix_only = false;
+            if (!pp_enter_main(pp, options)) return kCcErrors;
+            pp_run(pp);
+            parser_append(parser);
+            parsed = parse_translation_unit_tokens(parser);
+        }
     }
     if (!parsed || pp->error_count != 0 || parser->error_count != 0) {
         if (settings.verbose) errf("ucc: %s: %u errors in our frontend\n", cc.source.data, pp->error_count + parser->error_count);
@@ -285,7 +405,7 @@ i32 cc_compile(Arena* arena, const CcSettings& settings, Slice<Str> raw) {
     sema_begin(sema, parser, sema_options);
     IrOptions ir_options = {};
     ir_options.no_debug_info = !settings.debug_info;
-    ir_options.prefix_types = prefix_decls;
+    ir_options.prefix_types = pch_prefix ? prefix_decls : 0;
     if (creates_pch) {
         ir_options.prefix_decls = parser->decls.count;
         ir_options.pch_object = true;
@@ -321,13 +441,11 @@ i32 cc_compile(Arena* arena, const CcSettings& settings, Slice<Str> raw) {
     // The LLVM step is another process, as large as this one again on a big file: give back what
     // the frontend holds first, so the two never need their memory at the same time. (A UBA agent
     // takes back the newest compile when the machine's committed memory passes 90%.)
+    bool from_image = front.from_image;
     sema_destroy(sema);
-    parser_destroy(parser);
-    pp_destroy(pp);
-    pp_session_destroy(session);
+    frontend_destroy(&front);
     arena_destroy(scratch);
     arena_destroy(out_arena);
-    arena_destroy(keyword_arena);
     Array<Str> backend = {};
     backend.init(arena, 16);
     // One LLVM binary serves as clang-cl and clang: named clang-cl, it takes the gcc driver's
@@ -368,13 +486,14 @@ i32 cc_compile(Arena* arena, const CcSettings& settings, Slice<Str> raw) {
 
     if (cc.depfile.len && !os_write_file(os_of(arena, cc.depfile), bytes_of(depfile_text))) return kCcWriteFailed;
     // The .pch last: it says the object describes the header's classes (cc_args.h).
-    if (creates_pch) {
+    if (creates_pch && !image_written) {
         Str text = concat(arena, concat(arena, str_from_cstr(kCcPchMagic), cc.source), str_lit("\n"));
         if (!os_write_file(os_of(arena, cc.pch), bytes_of(text))) return kCcWriteFailed;
     }
     if (settings.verbose)
-        errf("ucc: %s by our frontend: predefines %.1f ms, preprocess and parse %.1f ms, sema and IR %.1f ms, LLVM %.1f ms\n", cc.source.data,
-             (predefined - started) / 1e6, (parsed_at - predefined) / 1e6, (emitted - parsed_at) / 1e6, (done - emitted) / 1e6);
+        errf("ucc: %s by our frontend: predefines%s %.1f ms, preprocess and parse%s %.1f ms, sema and IR %.1f ms, LLVM %.1f ms\n", cc.source.data,
+             image_written ? " and image" : "", (predefined - started) / 1e6, from_image ? " from the image" : "", (parsed_at - predefined) / 1e6,
+             (emitted - parsed_at) / 1e6, (done - emitted) / 1e6);
     return 0;
 }
 

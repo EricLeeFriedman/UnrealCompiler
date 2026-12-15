@@ -24,11 +24,17 @@
 //
 // A compile that creates a precompiled header (/Yc, /Fp<file>.pch) is ours as well. Its object
 // is the one clang-cl's /Yc makes with -fpch-debuginfo: the header's exported functions, and
-// with debug info every class the header defines (IrOptions::pch_object). Its .pch is not an
-// image of the header but a short file of ours (kCcPchMagic, cc_args.h): our compiles that use
-// the PCH read the header itself. When clang-cl has to compile one of those after all, the shim
-// passes it the forced includes so that clang does not try to read that .pch
-// (cc_without_our_pchs).
+// with debug info every class the header defines (IrOptions::pch_object). Its .pch is a file of
+// ours: the magic line (kCcPchMagic, cc_args.h), then an image of our frontend's state once it
+// has read the compile's predefines and the header as a forced include (src/parse/pch.h), as
+// the compiles that use the PCH start (their first forced include is the header). Such a
+// compile maps the image and reads only the rest of its translation unit, as MSVC's /Yu
+// does; its module is the same bytes as when it reads the header itself, which it does when
+// the image is not for it (another program, or other predefines, packing or folder), when
+// there is none (pch_image = 0, or the header did not read as a prefix alone) or when it cannot
+// be mapped. UBT lists the .pch as an input of those compiles, so UBA sends it to the machine
+// that runs them. When clang-cl has to compile one of those after all, the shim passes it the
+// forced includes so that clang does not try to read that .pch (cc_without_our_pchs).
 #pragma once
 
 #include "server/cc_args.h"
@@ -56,6 +62,8 @@ struct CcSettings {
     bool pch_types;       // with debug_info: precompiled headers describe their types in their
                           //   objects (pch_debug_info), so a module that uses one declares them
     bool keep_ir;         // leave <object>.ucc.ll (UCC_KEEP_IR)
+    bool no_pch_image;    // our .pch files are not images of the header (pch_image = 0 in
+                          //   ucc.cfg, or UCC_NO_PCH_IMAGE)
     bool verbose;         // a line of timings on stderr
 };
 UC_ASSERT_PLAIN_DATA(CcSettings);

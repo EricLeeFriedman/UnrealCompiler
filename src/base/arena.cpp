@@ -27,6 +27,8 @@ u32 arena_placed_count() { return g_placed_count; }
 
 Arena* arena_placed(u32 index) { return index < g_placed_count ? g_placed[index] : nullptr; }
 
+void arena_place_forget() { g_placed_count = 0; }
+
 bool arena_init(Arena* arena, const ArenaDesc& desc) {
     UC_CHECK(arena->base == nullptr);
     UC_CHECK(desc.reserve_size != 0);

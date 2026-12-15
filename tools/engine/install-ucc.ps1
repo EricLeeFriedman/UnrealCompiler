@@ -8,6 +8,8 @@
     Runs install_ucc.py (beside this script) with the engine's own Python, which:
       - copies UccPackage.cs and UccBuildExecutor.cs to Engine\Restricted\UnrealCompiler\,
       - adds seventeen marked lines to eight UBT files (docs/ubt-compiler-ucc.md lists them),
+      - with -Project, sets Compiler=Ucc in the project's Config\DefaultEngine.ini (check it in, and
+        every machine, UGS and Horde build with Ucc),
     and then runs Engine\Build\BatchFiles\BuildUBT.bat. Distributed builds through Horde need
     nothing more: the executor signs in to Horde as UBT does (docs/distributed-builds.md).
 
@@ -18,10 +20,15 @@
     The folder that holds Engine\. Default: the first such folder above this script.
 
 .PARAMETER Check
-    Report whether every edit is in place, change nothing.
+    Report whether every edit is in place (and with -Project, which compiler the project's builds
+    use and which file sets it); change nothing.
 
 .PARAMETER Uninstall
-    Take every edit and file out again.
+    Take every edit and file out again; with -Project, also put back the project's Compiler= line.
+
+.PARAMETER Project
+    The .uproject: make Ucc its compiler in Config\DefaultEngine.ini (the line it replaces is kept
+    as a comment). With -Check, report the compiler its builds use.
 
 .PARAMETER SkipUbtBuild
     Change the files only; do not rebuild UBT.
@@ -30,6 +37,7 @@ param(
     [string]$Engine,
     [switch]$Check,
     [switch]$Uninstall,
+    [string]$Project,
     [switch]$SkipUbtBuild
 )
 
@@ -39,6 +47,7 @@ $arguments = @($script)
 if ($Engine) { $arguments += @("--engine", $Engine) }
 if ($Check) { $arguments += "--check" }
 if ($Uninstall) { $arguments += "--uninstall" }
+if ($Project) { $arguments += @("--project", $Project) }
 
 # The engine's own Python, so nothing else has to be installed.
 $python = $null

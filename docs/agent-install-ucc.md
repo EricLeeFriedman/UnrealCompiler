@@ -59,19 +59,32 @@ If the engine is in Perforce, open the eight files first:
 p4 edit Engine/Source/Programs/UnrealBuildTool/Platform/Windows/UEBuildWindows.cs Engine/Source/Programs/UnrealBuildTool/Platform/Windows/MicrosoftPlatformSDK.cs Engine/Source/Programs/UnrealBuildTool/Platform/Windows/VCEnvironment.cs Engine/Source/Programs/UnrealBuildTool/Executors/ExecutorFactory.cs Engine/Source/Programs/UnrealBuildTool/System/HotReload.cs Engine/Source/Programs/UnrealBuildTool/Configuration/UEBuildTarget.cs Engine/Source/Programs/UnrealBuildTool/Configuration/Rules/TargetRules.cs Engine/Source/Programs/UnrealBuildTool/Configuration/Descriptors/TargetDescriptor.cs
 ```
 
-Then run the installer:
+Also open the project's `<folder of PROJECT>\Config\DefaultEngine.ini` (`p4 edit`), since the installer
+sets the compiler there. Then run the installer:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File $PKGDIR\Engine\install-ucc.ps1 -Engine $ROOT
-powershell -ExecutionPolicy Bypass -File $PKGDIR\Engine\install-ucc.ps1 -Engine $ROOT -Check
+powershell -ExecutionPolicy Bypass -File $PKGDIR\Engine\install-ucc.ps1 -Engine $ROOT -Project $PROJECT
+powershell -ExecutionPolicy Bypass -File $PKGDIR\Engine\install-ucc.ps1 -Engine $ROOT -Project $PROJECT -Check
 ```
+
+`-Project` makes Ucc the project's compiler where Epic expects a project to choose it: `Compiler=Ucc`
+under `[/Script/WindowsTargetPlatform.WindowsTargetSettings]` in `Config\DefaultEngine.ini`. The line
+it replaces (often `Compiler=Default`) stays above it as a `; UnrealCompiler: was ...` comment.
+Once that file is checked in, every machine, UGS and Horde build the project with Ucc, and other
+projects on the same engine are unaffected.
 
 Check that:
 
 - The first command prints `install_ucc: installed into <ROOT>`, then "Rebuilding UnrealBuildTool"
   with no error after it. Nothing else is needed for distributed builds through Horde: the
   executor signs in to Horde the way UBT does ([distributed-builds.md](distributed-builds.md)).
-- The second ends with `install_ucc: <ROOT>: applied` and exits with 0.
+- The first command also prints `install_ucc: <...>\Config\DefaultEngine.ini: Compiler=Ucc`.
+- The second prints `install_ucc: <ROOT>: applied`, then
+  `install_ucc: compiler: Ucc, set in <...>\Config\DefaultEngine.ini`, and exits with 0.
+
+If `-Check` instead reports another compiler `set in` a `BuildConfiguration.xml` (under AppData,
+Documents, ProgramData, `Engine\Saved` or the project's `Saved`), that file outranks the ini and builds
+will not use Ucc. Report the file and its setting and ask the person before changing it.
 
 If the installer says an edit's anchor was not found, the engine's UBT differs from the one it
 knows. The installer has changed nothing, so stop and report its message. The fix is in
@@ -81,8 +94,10 @@ If UBT fails to compile, report the C# errors as they are. Then roll back (below
 
 ## 4. Plan a build with Compiler=Ucc
 
+The same command as step 1, with no `-Compiler=` argument: the build must pick Ucc by itself.
+
 ```powershell
-Engine\Build\BatchFiles\Build.bat $TARGET Win64 Development -Project="$PROJECT" -Compiler=Ucc -WriteOutdatedActions="$env:TEMP\ucc-check.json"
+Engine\Build\BatchFiles\Build.bat $TARGET Win64 Development -Project="$PROJECT" -WriteOutdatedActions="$env:TEMP\ucc-check.json"
 ```
 
 Check that:
@@ -101,7 +116,7 @@ longer than what the build then runs.
 ## 5. Build once with Compiler=Ucc
 
 ```powershell
-Engine\Build\BatchFiles\Build.bat $TARGET Win64 Development -Project="$PROJECT" -Compiler=Ucc
+Engine\Build\BatchFiles\Build.bat $TARGET Win64 Development -Project="$PROJECT"
 ```
 
 This is a full build: plan for roughly a clean build's time (a real-world UE editor, 1,848 compiles
@@ -125,28 +140,25 @@ Engine\Binaries\Win64\UnrealEditor-Cmd.exe "$PROJECT" -nullrhi -unattended -nosp
 It must exit with 0, and `ucc-editor.log` must have `Engine is initialized` and no `Error:` lines.
 A crash or an error here that a build with the normal compiler does not have is a finding.
 
-## 6. Make it the project's compiler
+## 6. Submitting
 
-Do this only if the person asked for it, and only after step 5 succeeded. In
-`<folder of PROJECT>\Config\DefaultEngine.ini`, under
-`[/Script/WindowsTargetPlatform.WindowsTargetSettings]`, set `Compiler=Ucc`. Create the section if
-it is missing, and replace any `Compiler=` line already in that section.
-
-Check: step 4 without `-Compiler=Ucc` still logs `Compiler=Ucc: using ...`.
-
-Don't submit or commit anything unless the person asks you to.
+Don't submit or commit anything unless the person asks you to. When they do, submit together: the
+eight UBT files, `Engine\Restricted\UnrealCompiler\`, the package folder (`PKGDIR`) and the
+project's `DefaultEngine.ini`. A machine that syncs the ini without the engine change fails to
+read `Compiler=Ucc`.
 
 ## Rollback
 
 Undo only the steps that you did, in reverse order:
 
-1. Take the `Compiler=Ucc` line out of `DefaultEngine.ini`, or restore the line it replaced.
-2. Run `powershell -ExecutionPolicy Bypass -File $PKGDIR\Engine\install-ucc.ps1 -Engine $ROOT -Uninstall`.
-   It prints `install_ucc: removed from <ROOT>` and rebuilds UBT. Then the same command with
+1. Run `powershell -ExecutionPolicy Bypass -File $PKGDIR\Engine\install-ucc.ps1 -Engine $ROOT -Project $PROJECT -Uninstall`.
+   It prints `install_ucc: removed from <ROOT>`, puts back the project's `Compiler=` line it
+   replaced (`... Compiler=Ucc taken out`), and rebuilds UBT. Under Perforce, `p4 revert` of the ini
+   does the same. Then the same command with
    `-Check` must list every edit as `not applied`. Under Perforce, also `p4 revert` the eight
    files you opened in step 3.
-3. Delete `PKGDIR`, and put `PKGDIR.old` back if you moved one aside.
-4. Repeat step 1 (record the starting state). It must report the same compiler as before.
+2. Delete `PKGDIR`, and put `PKGDIR.old` back if you moved one aside.
+3. Repeat step 1 (record the starting state). It must report the same compiler as before.
 
 The next build with the old compiler relinks every module, but its objects are untouched in its
 own folders, so it compiles only what changed meanwhile. The `<Target>Ucc` intermediate folders

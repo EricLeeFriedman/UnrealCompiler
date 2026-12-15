@@ -72,6 +72,14 @@ does not get them either.
 
 ## Verify
 
+The installer edits no config on its own. With `--project` it sets `Compiler=Ucc` in the project's
+`Config/DefaultEngine.ini` (keeping the replaced line as a `; UnrealCompiler: was` comment;
+`--uninstall --project` restores it). That is project config, not engine source, and needs nothing
+on an upgrade. UBT applies BuildConfiguration.xml after the ini (`TargetRules.cs`:
+`ConfigCache.ReadSettings`, then `XmlConfig.ApplyTo`), and `-Compiler=` after both, so either can
+override the project's choice; `--check --project` prints the compiler a build will use and the
+file that sets it.
+
 CI's "UBT with Compiler=Ucc" job applies the change to the pinned engine's UBT
 (`tools/engine/engine.lock.json`) and compiles it, on every change to `tools/engine/`. It needs the
 repository secret `UE_FORK_TOKEN`, a token that can read the engine fork; without it the job warns

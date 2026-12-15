@@ -17,7 +17,7 @@ it as `Compiler=Ucc`. Built for Unreal Engine 5.8 on Windows x64. Full documenta
 2. Once per engine, add `Compiler=Ucc` and the build scheduler to Unreal Build Tool:
 
    ```
-   powershell -ExecutionPolicy Bypass -File UnrealCompiler\Engine\install-ucc.ps1
+   powershell -ExecutionPolicy Bypass -File UnrealCompiler\Engine\install-ucc.ps1 -Project <path to .uproject>
    ```
 
    It finds the engine above this folder (or pass `-Engine <the folder that holds Engine\>`),
@@ -26,15 +26,15 @@ it as `Compiler=Ucc`. Built for Unreal Engine 5.8 on Windows x64. Full documenta
    are in. After an engine upgrade, run it again; if an edit no longer fits, the steps are in
    `docs/ubt-compiler-ucc.md`.
 
-3. Choose the compiler, in the project's `Config\DefaultEngine.ini`:
+3. Choose the compiler. `-Project` in step 2 does it, in the project's `Config\DefaultEngine.ini`
+   (check it in, and every machine, UGS and Horde build with Ucc):
 
    ```
    [/Script/WindowsTargetPlatform.WindowsTargetSettings]
    Compiler=Ucc
    ```
 
-   or `<WindowsPlatform><Compiler>Ucc</Compiler></WindowsPlatform>` in `BuildConfiguration.xml`,
-   or `-Compiler=Ucc` on one build's command line.
+   For one build only, pass `-Compiler=Ucc`.
 
 ## What it does
 

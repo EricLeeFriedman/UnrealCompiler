@@ -4507,6 +4507,10 @@ bool run_function_body(Eval* e, u32 chosen, u32 body_inst, QualType fn_type, Val
 #if defined(__SANITIZE_ADDRESS__)
 #define UC_EVAL_BIG_FRAMES 1
 #endif
+// (And so is MSVC's unoptimised build, /Od /RTC1, whose frames keep every local apart.)
+#if defined(_MSC_VER) && !defined(__clang__) && defined(_DEBUG)
+#define UC_EVAL_BIG_FRAMES 1
+#endif
 #if defined(UC_EVAL_BIG_FRAMES)
 enum : u64 { kEvalStackBytes = u64{4} << 20 };
 #else

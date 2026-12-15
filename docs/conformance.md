@@ -56,13 +56,13 @@ x86, and tests with no `%clang_cc1 -verify` line.
 
 ## Where they stand
 
-On 2026-12-15, with C's implicit declarations (#637), the C library's `__builtin_` names (#642), and C89's implicit int and functions that end without a value (#645), old-style function definitions (#647), and C23's `#embed` (#682):
+On 2026-12-15, with C's implicit declarations (#637), the C library's `__builtin_` names (#642), and C89's implicit int and functions that end without a value (#645), old-style function definitions (#647), C23's `#embed` (#682), and C11's `_Generic` (#684):
 
 | Suite | Tests | Counted | Pass | |
 |---|---|---|---|---|
 | GCC torture (`gcc.c-torture/execute`) | 1,708 | 1,437 | 1,430 | 99.5% |
-| clang `-verify`, C and C++ | 3,963 | 3,540 | 553 | 15.6% |
-| clang, valid code compiled (`clang-accept`) | 3,963 | 610 | 478 | 78.4% |
+| clang `-verify`, C and C++ | 3,963 | 3,540 | 554 | 15.6% |
+| clang, valid code compiled (`clang-accept`) | 3,963 | 610 | 490 | 80.3% |
 
 Before those changes 523 passed (36.4%): 691 tests called a function that was never declared,
 which C89 allows (most call `abort()` and `exit()` with no header), and 248 called a library

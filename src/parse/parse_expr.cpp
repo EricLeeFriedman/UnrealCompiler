@@ -1098,6 +1098,31 @@ bool parse_primary(Parser* p) {
             p->node = made;
             return ok;
         }
+        case Kw::generic_: {
+            // "_Generic(x, T: a, default: b)": the controlling expression, then for each
+            // association its Type (a None node for "default") and its expression.
+            u32 made = node_new(p, NodeKind::Builtin, p->pos);
+            bump(p);
+            if (!expect(p, Tok::LParen, "expected '('")) return false;
+            u32 saved = nest_begin(p);
+            bool ok = parse_assignment_expression(p);
+            if (ok) node_add(p, made, p->node);
+            while (ok && eat(p, Tok::Comma)) {
+                if (kw(p) == Kw::default_) {
+                    node_add(p, made, node_new(p, NodeKind::None, p->pos));
+                    bump(p);
+                } else {
+                    u32 type_first = p->pos;
+                    ok = parse_type_id(p, DeclCtx::TypeOnly);
+                    if (ok) node_add(p, made, node_type(p, type_first));
+                }
+                ok = ok && expect(p, Tok::Colon, "expected ':' after a _Generic association's type") && parse_assignment_expression(p);
+                if (ok) node_add(p, made, p->node);
+            }
+            nest_end(p, saved);
+            p->node = made;
+            return ok && expect(p, Tok::RParen, "expected ')'");
+        }
         case Kw::requires_: return parse_requires_expression(p);
         default: break;
     }

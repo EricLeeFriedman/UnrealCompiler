@@ -1145,8 +1145,7 @@ QualType read_specifiers(Reader* r) {
                     }
                     continue;
                 }
-                case Kw::auto_:
-                case Kw::auto_type: {
+                case Kw::auto_: {
                     if (named != 0 || base != Builtin::None) goto done;
                     // A parameter of an abbreviated function template, "void f(auto x)": the
                     // template parameter the parser invented for it.

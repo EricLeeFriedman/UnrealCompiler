@@ -9539,14 +9539,23 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
             putf(e->out, "  %.*s = zext i1 %.*s to i32\n", S(v.text), S(truth));
             return v;
         }
-        if (str_eq(rest, str_lit("alloca")) && argc == 1) {
-            // Bytes in the frame until the function returns, aligned as clang aligns them.
+        bool aligned = (str_eq(rest, str_lit("alloca_with_align")) || str_eq(rest, str_lit("alloca_with_align_uninitialized"))) && argc == 2;
+        if (((str_eq(rest, str_lit("alloca")) || str_eq(rest, str_lit("alloca_uninitialized"))) && argc == 1) || aligned) {
+            // Bytes in the frame until the function returns, aligned as clang aligns them, or
+            // (with_align) to the constant number of bits the second argument gives.
+            u64 align = 16;
+            if (aligned) {
+                Value bits = {};
+                Why why = Why::None;
+                if (!eval_node(s, args[1], e->typer.env, &bits, &why) || bits.bits < 8) return fail(e, "an alloca whose alignment is no constant");
+                align = bits.bits / 8;
+            }
             Val size = rvalue(e, args[0]);
             Str bytes = to_scalar(e, size, Scalar{kInt, 64, false}, false);
             if (e->why != nullptr) return Val{};
             ensure_block(e);
             v.text = temp_name(e);
-            putf(e->out, "  %.*s = alloca i8, i64 %.*s, align 16\n", S(v.text), S(bytes));
+            putf(e->out, "  %.*s = alloca i8, i64 %.*s, align %llu\n", S(v.text), S(bytes), static_cast<unsigned long long>(align));
             return v;
         }
         if (str_eq(rest, str_lit("classify_type")) && argc == 1) {
@@ -14365,6 +14374,13 @@ Val expr(Emit* e, u32 node) {
                 if (!eval_node(s, node, e->typer.env, &value, &why)) return fail(e, "a __builtin_types_compatible_p of these types");
                 return constant(e, type_builtin(s, Builtin::Int), value.bits);
             }
+            if (kw_at(s, n.tok) == Kw::generic_) {
+                u32 control = n.first;
+                Expr typed = control != 0 ? body_expr(&e->typer, control) : Expr{};
+                u32 chosen = typed.type != 0 && !is_unresolved(s, typed.type) ? generic_association(s, node, lvalue_converted(s, typed), e->typer.env) : 0;
+                if (chosen == 0) return fail(e, "a _Generic with no association for its operand's type");
+                return expr(e, chosen);
+            }
             if (kw_at(s, n.tok) == Kw::builtin_choose_expr) {
                 u32 chosen = chosen_operand(s, node, e->typer.env);
                 if (chosen == 0) return fail(e, "a __builtin_choose_expr whose condition is no constant");
@@ -15660,7 +15676,14 @@ bool variable_array_size(Emit* e, QualType type, Val* size) {
     u64 element = 0;
     u32 align = 0;
     Why why = Why::None;
-    if (count.len == 0 || !sema_size_align(s, c.a, &element, &align, &why)) return false;
+    if (!sema_size_align(s, c.a, &element, &align, &why)) return false;
+    if (count.len == 0) {
+        // A type written here, "sizeof (int[n])": its bound evaluated now.
+        Val bound = rvalue(e, c.b);
+        if (e->why != nullptr || bound.scalar.kind != kInt) return false;
+        count = to_scalar(e, bound, Scalar{kInt, 64, bound.scalar.is_signed}, false);
+        if (e->why != nullptr) return false;
+    }
     ensure_block(e);
     Val v = {};
     v.text = temp_name(e);

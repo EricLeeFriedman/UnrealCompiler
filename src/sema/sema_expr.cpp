@@ -4709,7 +4709,10 @@ Expr builtin_call(Sema* s, u32 tok) {
         return prvalue(type_pointer(s, type_builtin(s, Builtin::Void)));
     }
     // (Bytes in the caller's frame.)
-    if (str_eq(text, str_lit("__builtin_alloca"))) return prvalue(type_pointer(s, type_builtin(s, Builtin::Void)));
+    if (str_eq(text, str_lit("__builtin_alloca")) || str_eq(text, str_lit("__builtin_alloca_uninitialized")) ||
+        str_eq(text, str_lit("__builtin_alloca_with_align")) || str_eq(text, str_lit("__builtin_alloca_with_align_uninitialized"))) {
+        return prvalue(type_pointer(s, type_builtin(s, Builtin::Void)));
+    }
     // (It returns the pointer it is given, as a void*.)
     if (str_eq(text, str_lit("__builtin_assume_aligned"))) return prvalue(type_pointer(s, type_builtin(s, Builtin::Void)));
     // (They return the destination.)
@@ -5852,6 +5855,20 @@ QualType decayed(Sema* s, const Expr& e) {
     return canonical(s, e.type) & ~kQualMask;
 }
 
+// "_Generic(x, T: a, default: b)": the association chosen, as it is (an lvalue stays one).
+// (Apart from type_expr, whose frame every level of an expression keeps.)
+Expr generic_expr(Typer* t, u32 node, u32 depth) {
+    Sema* s = t->s;
+    u32 control = s->p->nodes.data[node].first;
+    if (control == 0) return unknown();
+    ++s->unevaluated;
+    Expr e = type_expr(t, control, depth + 1);
+    --s->unevaluated;
+    if (e.type == 0 || is_unresolved(s, e.type)) return unknown();
+    u32 chosen = generic_association(s, node, decayed(s, e), t->env);
+    return chosen != 0 ? type_expr(t, chosen, depth + 1) : unknown();
+}
+
 // The built-in unary operator `op` on an operand that is not a class: unknown() if there is
 // none for it.
 Expr builtin_unary(Sema* s, Tok op, const Expr& e) {
@@ -5896,8 +5913,9 @@ Expr builtin_unary(Sema* s, Tok op, const Expr& e) {
             return prvalue(type_builtin(s, Builtin::Bool));
         case Tok::PlusPlus:
         case Tok::MinusMinus:
-            if (c.kind == TypeKind::Enum || e.category != kLvalue) return unknown();
-            if (!is_arithmetic(c) && c.kind != TypeKind::Pointer) return unknown();
+            // (C increments an enumeration's variable as its integer type; C++ has no such operator.)
+            if ((c.kind == TypeKind::Enum && !s->p->lang_c) || e.category != kLvalue) return unknown();
+            if (!is_arithmetic(c) && c.kind != TypeKind::Pointer && c.kind != TypeKind::Enum) return unknown();
             {
                 Expr r = lvalue(canonical(s, e.type));
                 r.bit_width = e.bit_width;
@@ -7712,6 +7730,7 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
                 u32 chosen = chosen_operand(s, node, t->env);
                 return chosen != 0 ? type_expr(t, chosen, depth + 1) : unknown();
             }
+            if (k == Kw::generic_) return generic_expr(t, node, depth);
             if (k == Kw::builtin_bit_cast) {
                 // "__builtin_bit_cast(T, x)": the bytes of x as a T.
                 QualType to = node_type(t, n.first);
@@ -9201,6 +9220,21 @@ QualType decltype_type(Sema* s, u32 tok, Env env, bool* invalid) {
             u32 parent = p->decls.data[named].parent;
             if (parent == 0 || p->decls.data[parent].kind != DeclKind::Enum || decl_is_dependent(s, parent)) return 0;
             return type_enum(s, tag_key(s, parent), 0);
+        }
+        if (named == 0 && n.kind != NodeKind::Name && n.kind != NodeKind::Lambda) {
+            // Any other expression, "typedef __typeof__(sizeof(int)) size_t;": typed where it
+            // is written. (C's typeof of an lvalue is its type, not a reference.)
+            Typer t = {};
+            t.s = s;
+            t.env = env;
+            t.function = env.of;
+            t.judging = true;
+            ++s->unevaluated;
+            Expr e = type_expr(&t, *kept, 0);
+            --s->unevaluated;
+            if (t.invalid) *invalid = true;
+            if (e.type == 0 || is_unresolved(s, e.type)) return 0;
+            return e.category == kPrvalue || p->lang_c ? e.type : type_reference(s, e.type, e.category == kXvalue);
         }
         if (named == 0 || p->decls.data[named].kind != DeclKind::Var || named == env.of || (p->decls.data[named].flags & kDeclTemplated)) return 0;
         // (Its first declaration: the one being declared may be the name's latest.)
@@ -12560,5 +12594,19 @@ QualType string_literal_type(Sema* s, u32 node) {
     if (n.kind != NodeKind::String) return 0;
     return string_type(s, n).type;
 }
+
+QualType generic_control_type(Sema* s, u32 node, Env env) {
+    Typer t = {};
+    t.s = s;
+    t.env = env;
+    t.function = env.of;
+    t.judging = true;
+    ++s->unevaluated;
+    Expr e = type_expr(&t, node, 0);
+    --s->unevaluated;
+    return e.type != 0 && !is_unresolved(s, e.type) ? decayed(s, e) : 0;
+}
+
+QualType lvalue_converted(Sema* s, const Expr& e) { return decayed(s, e); }
 
 }  // namespace uc

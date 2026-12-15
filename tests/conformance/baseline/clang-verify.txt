@@ -21,6 +21,7 @@ C/C2y/n3274.c
 C/C99/block-scopes.c
 C/C99/n570.c
 C/C99/n617.c
+C/C99/n629.c
 C/C99/n725.c
 C/drs/dr464.c
 C/drs/dr483.c

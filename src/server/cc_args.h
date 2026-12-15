@@ -66,14 +66,24 @@ CcCompile cc_read(Arena* arena, Slice<Str> args);
 Slice<Str> cc_system_dirs(Arena* arena, const CcCompile& cc, Str resource_include, Str env_include, Str env_external);
 
 // The .pch our frontend writes for a compile that creates a precompiled header (cc_compile.h).
-// It holds no image of the header: our compiles read the header itself. It exists because UBT
-// lists the .pch as an output and as an input of the compiles that use it, and because a compile
-// whose first forced include has a .pch beside it knows that the PCH's object describes the
-// header's classes (CcSettings::pch_types). The magic line is followed by the header's name.
+// It is a few lines of text: UBT lists the .pch as an output and as an input of the compiles
+// that use it, and a compile whose first forced include has a .pch beside it knows that the
+// PCH's object describes the header's classes (CcSettings::pch_types). The magic line is
+// followed by the header's name, then, when the compile made an image of the header
+// (src/parse/pch.h), a line naming it: kCcPchImageLine and the image's stamp in 16 hex digits.
+// The image is the file beside the .pch with kCcPchImageSuffix after its name. It is no output
+// UBT knows of, so it stays on the machine that made it and is never sent to another (at
+// hundreds of megabytes a header, sending them would cost a distributed build more than they
+// save); a compile that finds no image there reads the header itself.
 constexpr char kCcPchMagic[] = "ucc precompiled header 1\n";
+constexpr char kCcPchImageLine[] = "image ";
+constexpr char kCcPchImageSuffix[] = ".img";
 
 // True if the file at `path` (relative to the current directory) is a .pch our frontend wrote.
 bool cc_pch_is_ours(Arena* arena, Str path);
+
+// The stamp of the image that the .pch at `path` names, or 0 if it names none or is not ours.
+u64 cc_pch_image_stamp(Arena* arena, Str path);
 
 // clang's driver uses X.h.pch for /FI X.h whenever that file exists, and a .pch of ours is not
 // one clang can read. For a compile that clang-cl has to do after all: when a forced include has a

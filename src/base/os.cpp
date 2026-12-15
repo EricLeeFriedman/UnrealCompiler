@@ -14,6 +14,7 @@
 #  include <cstdlib>
 #  include <fcntl.h>
 #  include <sys/mman.h>
+#  include <sys/stat.h>
 #  include <unistd.h>
 #endif
 
@@ -109,6 +110,62 @@ bool os_map_file_at(const char* path, u64 offset, u64 size, u64 address, u64 res
     return ok;
 }
 
+void os_release_mapped(u64 address, u64 mapped, u64 reserved) {
+    atomic_add(&g_release_calls, 1);
+    void* at = reinterpret_cast<void*>(address);
+    if (mapped == 0) {
+        UC_CHECK(VirtualFree(at, 0, MEM_RELEASE) != 0);
+        return;
+    }
+    UC_CHECK(UnmapViewOfFile(at) != 0);
+    if (mapped < reserved) UC_CHECK(VirtualFree(reinterpret_cast<void*>(address + mapped), 0, MEM_RELEASE) != 0);
+}
+
+bool os_write_file_parts(const char* path, const OsPart* parts, u32 count) {
+    HANDLE file = CreateFileA(path, GENERIC_WRITE, FILE_SHARE_READ, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file == INVALID_HANDLE_VALUE) return false;
+    bool ok = true;
+    for (u32 i = 0; i < count && ok; ++i) {
+        const u8* data = static_cast<const u8*>(parts[i].data);
+        u64 left = parts[i].size;
+        while (left > 0 && ok) {
+            DWORD chunk = left > 0x40000000u ? 0x40000000u : static_cast<DWORD>(left);
+            DWORD written = 0;
+            ok = WriteFile(file, data, chunk, &written, nullptr) && written != 0;
+            data += written;
+            left -= written;
+        }
+    }
+    return CloseHandle(file) && ok;
+}
+
+u64 os_read_file_head(const char* path, void* buffer, u64 size) {
+    HANDLE file = CreateFileA(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
+                              FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file == INVALID_HANDLE_VALUE) return 0;
+    u8* out = static_cast<u8*>(buffer);
+    u64 got = 0;
+    while (got < size) {
+        u64 left = size - got;
+        DWORD n = 0;
+        if (!ReadFile(file, out + got, left > 0x40000000u ? 0x40000000u : static_cast<DWORD>(left), &n, nullptr) || n == 0) break;
+        got += n;
+    }
+    CloseHandle(file);
+    return got;
+}
+
+u64 os_program_stamp() {
+    wchar_t path[4096];
+    DWORD n = GetModuleFileNameW(nullptr, path, 4096);
+    if (n == 0 || n >= 4096) return 0;
+    WIN32_FILE_ATTRIBUTE_DATA data = {};
+    if (!GetFileAttributesExW(path, GetFileExInfoStandard, &data)) return 0;
+    u64 size = (u64{data.nFileSizeHigh} << 32) | data.nFileSizeLow;
+    u64 time = (u64{data.ftLastWriteTime.dwHighDateTime} << 32) | data.ftLastWriteTime.dwLowDateTime;
+    return (size * 0x9E3779B97F4A7C15ull) ^ time;
+}
+
 void os_abort() {
     if (IsDebuggerPresent()) DebugBreak();
     TerminateProcess(GetCurrentProcess(), 3);
@@ -182,6 +239,53 @@ bool os_map_file_at(const char* path, u64 offset, u64 size, u64 address, u64 res
     void* p = mmap(at, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_FIXED, fd, static_cast<off_t>(offset));
     close(fd);
     return p == at;  // (a MAP_FIXED that fails leaves the reservation as it was)
+}
+
+void os_release_mapped(u64 address, u64 mapped, u64 reserved) {
+    (void)mapped;  // (one munmap takes the view and the rest of the reservation)
+    atomic_add(&g_release_calls, 1);
+    int rc = munmap(reinterpret_cast<void*>(address), reserved);
+    UC_CHECK(rc == 0);
+}
+
+bool os_write_file_parts(const char* path, const OsPart* parts, u32 count) {
+    int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    if (fd < 0) return false;
+    bool ok = true;
+    for (u32 i = 0; i < count && ok; ++i) {
+        const u8* data = static_cast<const u8*>(parts[i].data);
+        u64 left = parts[i].size;
+        while (left > 0 && ok) {
+            ssize_t written = write(fd, data, left);
+            ok = written > 0;
+            if (ok) {
+                data += written;
+                left -= static_cast<u64>(written);
+            }
+        }
+    }
+    return close(fd) == 0 && ok;
+}
+
+u64 os_read_file_head(const char* path, void* buffer, u64 size) {
+    int fd = open(path, O_RDONLY);
+    if (fd < 0) return 0;
+    u8* out = static_cast<u8*>(buffer);
+    u64 got = 0;
+    while (got < size) {
+        ssize_t n = read(fd, out + got, size - got);
+        if (n <= 0) break;
+        got += static_cast<u64>(n);
+    }
+    close(fd);
+    return got;
+}
+
+u64 os_program_stamp() {
+    struct stat s = {};
+    if (stat("/proc/self/exe", &s) != 0) return 0;
+    u64 time = static_cast<u64>(s.st_mtim.tv_sec) * 1000000000ull + static_cast<u64>(s.st_mtim.tv_nsec);
+    return (static_cast<u64>(s.st_size) * 0x9E3779B97F4A7C15ull) ^ time;
 }
 
 void os_abort() { std::abort(); }

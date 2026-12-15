@@ -165,26 +165,60 @@ class EndToEndTests(unittest.TestCase):
         common = f'/I "inc"\n/DSCALE=2\n/Zp8\n/MD\n/c\n'
         (src / "pch.rsp").write_text(f'"..{os.sep}out{os.sep}Pch.cpp"\n{common}/Yc"Pch.h"\n/Fp"{out / "Pch.h.pch"}"\n/Fo"{out / "Pch.h.obj"}"\n'
                                      f'/clang:-MD\n/clang:-MF"{out / "Pch.h.obj.d"}"\n', encoding="utf-8")
-        (src / "use.cpp").write_text("int use(Shape s) { return s.corners() + Exported().f(); }\n", encoding="utf-8")
-        (src / "use.rsp").write_text(f'"use.cpp"\n{common}/FI"{out / "Pch.h"}"\n/Fo"{out / "use.cpp.obj"}"\n', encoding="utf-8")
+        # late.h is made after the PCH, in the folder the image listed, as UBT's ISPC headers are.
+        (src / "use.cpp").write_text('#include "late.h"\nint use(Shape s) { return s.corners() + Exported().f() + LATE; }\n', encoding="utf-8")
+        (src / "use.rsp").write_text(f'"use.cpp"\n{common}/I "{out}"\n/FI"{out / "Pch.h"}"\n/Fo"{out / "use.cpp.obj"}"\n', encoding="utf-8")
         env = dict(os.environ, UCC_DISABLE="1", UCC_VERBOSE="1", UCC_KEEP_IR="1")
 
         r = subprocess.run([shim, "@pch.rsp"], cwd=src, capture_output=True, text=True, env=env)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("compiled by our frontend", r.stderr)
         self.assertTrue((out / "Pch.h.obj").exists())
-        self.assertTrue((out / "Pch.h.pch").read_text(encoding="utf-8").startswith("ucc precompiled header 1\n"))
+        # The .pch: our magic line, the header's name and the stamp of the image of the header as a
+        # prefix (src/parse/pch.h), which is beside it, where UBA does not send it.
+        if "the image's addresses are taken" in r.stderr:
+            self.skipTest("a sanitizer keeps its own memory at the image's addresses")
+        self.assertIn("predefines and image", r.stderr)
+        pch = (out / "Pch.h.pch").read_text(encoding="utf-8").split("\n")
+        self.assertEqual(pch[0], "ucc precompiled header 1")
+        self.assertRegex(pch[2], r"^image [0-9a-f]{16}$")
+        self.assertEqual(len(pch), 4)
+        self.assertEqual((out / "Pch.h.pch.img").read_bytes()[:7], b"UCPCH05")
         self.assertIn("Pch.h", (out / "Pch.h.obj.d").read_text(encoding="utf-8"))
         # The PCH's object holds the header's exported functions only, as clang-cl's /Yc object does.
         ll = Path(f"{out / 'Pch.h.obj'}.ucc.ll").read_text(encoding="utf-8")
         self.assertIn("define weak_odr dso_local dllexport", ll)
         self.assertNotIn("corners", ll)
 
+        (out / "late.h").write_text("#define LATE 3\n", encoding="utf-8")
         r = subprocess.run([shim, "@use.rsp"], cwd=src, capture_output=True, text=True, env=env)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("compiled by our frontend", r.stderr)
+        self.assertIn("parse from the image", r.stderr)
         log = [line.split("\t") for line in self.log.read_text(encoding="utf-8").splitlines()]
         self.assertEqual([(line[0], line[2]) for line in log], [("ours", f"..{os.sep}out{os.sep}Pch.cpp"), ("ours", "use.cpp")])
+        # The same module as when it reads the header itself.
+        from_image = Path(f"{out / 'use.cpp.obj'}.ucc.ll").read_bytes()
+        r = subprocess.run([shim, "@use.rsp"], cwd=src, capture_output=True, text=True, env=dict(env, UCC_NO_PCH_IMAGE="1"))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertNotIn("from the image", r.stderr)
+        self.assertEqual(Path(f"{out / 'use.cpp.obj'}.ucc.ll").read_bytes(), from_image)
+        # An image that is not the one the .pch names is not read: the header may have changed
+        # since it was made, with the same options.
+        text = (out / "Pch.h.pch").read_bytes()
+        stamp = text.split(b"\n")[2][6:]
+        (out / "Pch.h.pch").write_bytes(text.replace(stamp, f"{int(stamp, 16) ^ 1:016x}".encode()))
+        r = subprocess.run([shim, "@use.rsp"], cwd=src, capture_output=True, text=True, env=env)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("is not an image for this compile", r.stderr)
+        self.assertEqual(Path(f"{out / 'use.cpp.obj'}.ucc.ll").read_bytes(), from_image)
+        (out / "Pch.h.pch").write_bytes(text)
+        # A compile with other predefines reads the header itself.
+        (src / "other.rsp").write_text(f'"use.cpp"\n{common}/DOTHER=1\n/I "{out}"\n/FI"{out / "Pch.h"}"\n/Fo"{out / "other.cpp.obj"}"\n', encoding="utf-8")
+        r = subprocess.run([shim, "@other.rsp"], cwd=src, capture_output=True, text=True, env=env)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("compiled by our frontend", r.stderr)
+        self.assertNotIn("from the image", r.stderr)
 
         # clang-cl itself takes Pch.h.pch for /FI Pch.h, and cannot read it...
         clang_cl = (self.root / "toolchain" / "bin" / "ucc.cfg").read_text(encoding="utf-8").split("\n")[0].split(" = ", 1)[1]

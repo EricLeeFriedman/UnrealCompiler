@@ -6,6 +6,7 @@
 #  include <dirent.h>
 #  include <fcntl.h>
 #  include <sys/stat.h>
+#  include <time.h>
 #  include <unistd.h>
 #endif
 
@@ -73,6 +74,20 @@ bool os_file_read(Arena* arena, Str path, Str* out) {
     return true;
 }
 
+u64 os_file_clock() {
+    FILETIME t = {};
+    GetSystemTimeAsFileTime(&t);
+    return (u64{t.dwHighDateTime} << 32) | t.dwLowDateTime;
+}
+
+u64 os_path_changed(Str path) {
+    wchar_t wide[kMaxPath];
+    if (!wide_path(path, L"", wide)) return 0;
+    WIN32_FILE_ATTRIBUTE_DATA data = {};
+    if (!GetFileAttributesExW(wide, GetFileExInfoStandard, &data)) return 0;
+    return (u64{data.ftLastWriteTime.dwHighDateTime} << 32) | data.ftLastWriteTime.dwLowDateTime;
+}
+
 bool os_dir_list(Str path, OsDirVisitor visit, void* user) {
     wchar_t wide[kMaxPath];
     bool ends_in_separator = path.len != 0 && (path.data[path.len - 1] == '/' || path.data[path.len - 1] == '\\');
@@ -134,6 +149,20 @@ bool os_file_read(Arena* arena, Str path, Str* out) {
     data[want] = 0;
     *out = {data, want};
     return true;
+}
+
+u64 os_file_clock() {
+    struct timespec t = {};
+    clock_gettime(CLOCK_REALTIME, &t);
+    return static_cast<u64>(t.tv_sec) * 1000000000ull + static_cast<u64>(t.tv_nsec);
+}
+
+u64 os_path_changed(Str path) {
+    char buffer[kMaxPath];
+    if (!c_path(path, buffer)) return 0;
+    struct stat info = {};
+    if (stat(buffer, &info) != 0) return 0;
+    return static_cast<u64>(info.st_mtim.tv_sec) * 1000000000ull + static_cast<u64>(info.st_mtim.tv_nsec);
 }
 
 bool os_dir_list(Str path, OsDirVisitor visit, void* user) {

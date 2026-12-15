@@ -12,8 +12,10 @@
 // is given a Windows root: then Windows rules hold on any host, which is how a Linux machine
 // reads compiles recorded on Windows (docs/developing-on-linux.md). `..` is resolved
 // by name, not through symbolic links. A listing is never refreshed: a file created after its
-// directory was listed is not seen (the compile server will need an invalidation rule for
-// generated headers; a single compile does not).
+// directory was listed is not seen within a compile. A tree that comes from a precompiled
+// header's image (src/parse/pch.h) was listed when the image was made, before the build's later
+// actions wrote their headers (ISPC's, for one): file_tree_forget_listings has every directory
+// listed again when next looked in.
 //
 // Tests and built-in headers add files that exist only in memory with file_tree_add.
 #pragma once
@@ -48,6 +50,7 @@ struct FileTree {
     Array<FsNode> nodes;  // [0] is "no node"
     HashIndex index;
     u64 directories_listed;
+    u64 made_at;  // os_file_clock() when the tree was made: no listing is older
     // Off Windows, Windows rules for paths when set (file_tree_set_windows_root): drive X: is
     // the host directory <windows_root>/X.
     u32 windows_root_len;
@@ -74,6 +77,11 @@ u32 file_tree_lookup(FileTree* tree, u32 dir, Str path);
 // and returns its node. `absolute_path` must be absolute. Directories created or passed through
 // on the way are marked listed, so nothing under them is looked for on disk.
 u32 file_tree_add(FileTree* tree, Str absolute_path, bool is_directory);
+
+// Every directory listed from disk whose entries have changed since the tree was made is listed
+// again the next time something is looked up in it, keeping the entries it has: files made
+// since the listing are then found.
+void file_tree_forget_listings(FileTree* tree);
 
 // The node's absolute path, with '/' separators, zero-terminated, pushed on `arena`.
 Str file_tree_path(const FileTree* tree, Arena* arena, u32 node);

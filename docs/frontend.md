@@ -148,7 +148,7 @@ Every compile of a module starts with the same predefines and forced includes (t
 header and the module's `Definitions.h`): about 3.9 million of PhysScene's tokens, and most of
 the time spent preprocessing and parsing. Our precompiled header is an image of the
 preprocessor's and the parser's memory once they have read that prefix
-(`tests/sema/pch.h`):
+(`src/parse/pch.h`):
 
 - Every arena they use is made between `arena_place_begin` and `arena_place_end`, which reserve
   each one at a fixed address, in the order they are made. The structs themselves (`PpSession`,

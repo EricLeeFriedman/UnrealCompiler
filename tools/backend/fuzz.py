@@ -17,7 +17,8 @@ and by the other (--bad), and both programs are run. Both generators make progra
 undefined behaviour that print a checksum of their variables, so the two must print the same.
 
 A program whose reference build does not compile, link or finish in --timeout seconds is not
-counted. A module the other backend cannot compile is a "fallback", counted apart. A difference
+counted. One the other backend's build does not finish in that time is run again with 20 times as
+long, so that slower code is not taken for a difference; if it still has not ended, it is one. A module the other backend cannot compile is a "fallback", counted apart. A difference
 is saved under <work>/failures/<generator>-<seed>-<frontend>, with the sources, the modules and
 what each program printed, then bisected to a function (bisect_backends.py): report.md there
 names it. With --file-issues <owner/repo>, the first few differences of a run are filed as
@@ -136,6 +137,10 @@ def modules_of(args, generator, frontend, folder, sources):
     return modules, ""
 
 
+# How many times --timeout the other backend's program gets before it counts as never ending.
+PATIENCE = 20
+
+
 class Program:
     """A program's modules, readied for the backends, and how to run what they make."""
 
@@ -145,6 +150,7 @@ class Program:
         if args.runner:
             self.modules = modules
             self.test = bisect_backends.program_test(None, args.runner, folder, args.timeout)
+            self.patient_test = bisect_backends.program_test(None, args.runner, folder, args.timeout * PATIENCE)
         else:
             self.modules = []
             for module in modules:
@@ -153,10 +159,11 @@ class Program:
                 self.modules.append(host)
             link = '"%s" -w %s{objects} -o {exe} -lm' % (args.clang, "" if os.name == "nt" else "-no-pie ")
             self.test = bisect_backends.program_test(link, None, folder, args.timeout)
+            self.patient_test = bisect_backends.program_test(link, None, folder, args.timeout * PATIENCE)
 
-    def build_and_run(self, backend, name):
+    def build_and_run(self, backend, name, patient=False):
         """What the program built by one backend did: ("does not compile", log), or what
-        bisect_backends.program_test sees."""
+        bisect_backends.program_test sees. `patient` gives it PATIENCE times as long to run."""
         objects = []
         for module in self.modules:
             obj = "%s.%s%s" % (module[:-3], name, bisect_backends.OBJ)
@@ -164,7 +171,7 @@ class Program:
             if not ok:
                 return ("does not compile", out[-600:])
             objects.append(obj)
-        return self.test(objects)
+        return (self.patient_test if patient else self.test)(objects)
 
 
 def compare(args, folder, modules):
@@ -176,6 +183,11 @@ def compare(args, folder, modules):
     bad = program.build_and_run(args.bad_backend, "bad")
     if bad[0] == "does not compile":
         return "fallback", bad[1], program
+    if bad[0] == "timed out":
+        # Slower is not different: the reference may have finished just inside the limit (LLVM
+        # -O2 against -O0). Only a program that still has not ended after PATIENCE times as long
+        # counts as one that never ends.
+        bad = program.build_and_run(args.bad_backend, "bad", patient=True)
     if bad == good:
         return "same", "", program
     for name, seen in (("good", good), ("bad", bad)):

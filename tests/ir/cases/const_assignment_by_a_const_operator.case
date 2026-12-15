@@ -1,0 +1,31 @@
+// Whether a const object of a class can be assigned: by an operator= declared const (a proxy's,
+// as std::indirectly_writable asks for), chosen by overload resolution beside the class's own
+// copy and move, which take no const object. Without throwing where that one is noexcept.
+template <class T> struct identity { using type = T; };
+struct selection {
+    selection() = default;
+    selection(const selection&) = default;
+    selection& operator=(const selection&) = default;
+    selection& operator=(selection&&) = default;
+    template <class T = selection>
+    constexpr const selection& operator=(const typename identity<T>::type&) const noexcept { return *this; }
+    int value = 0;
+};
+struct loud_proxy {
+    loud_proxy& operator=(const loud_proxy&) = default;
+    const loud_proxy& operator=(const loud_proxy&) const { return *this; }
+};
+struct plain { int x; };
+static_assert(__is_assignable(const selection&, const selection&));
+static_assert(__is_nothrow_assignable(const selection&, const selection&));
+static_assert(__is_assignable(const loud_proxy&, const loud_proxy&) && !__is_nothrow_assignable(const loud_proxy&, const loud_proxy&));
+static_assert(!__is_assignable(const plain&, const plain&));
+
+template <bool B> int pick() { return B ? 1 : 2; }
+int run(void) {
+    int r = 0;
+    if constexpr (__is_assignable(const selection&, const selection&)) r += pick<true>();
+    if constexpr (!__is_nothrow_assignable(const loud_proxy&, const loud_proxy&)) r += 10;
+    if constexpr (!__is_assignable(const plain&, const plain&)) r += 100;
+    return r;
+}

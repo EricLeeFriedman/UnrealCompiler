@@ -332,7 +332,17 @@ def version_resource(tc, args, program, out):
     return [tc.rc, "/nologo", "/fo", str(res), str(rc)], res
 
 
+def check_listed():
+    """Every source under src/ is in a component or a program: a new file has to be listed here."""
+    listed = {f for c in COMPONENTS.values() for f in c[0]} | {f for p in PROGRAMS for f in p.sources}
+    missing = sorted(p.relative_to(REPO).as_posix() for p in (REPO / "src").rglob("*.cpp")
+                     if p.relative_to(REPO).as_posix() not in listed)
+    if missing:
+        sys.exit("build.py: not in COMPONENTS or PROGRAMS (add each where it belongs): " + ", ".join(missing))
+
+
 def build(args):
+    check_listed()
     tc = Toolchain(args)
     out = args.out
     (out / "obj").mkdir(parents=True, exist_ok=True)

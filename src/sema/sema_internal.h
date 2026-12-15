@@ -339,6 +339,17 @@ Value value_convert(const Sema* s, Value v, QualType to);
 bool decl_value(Sema* s, u32 decl, u32 inst, Value* out, Why* why);
 // The same, where the value may also be floating (see sema_const.cpp).
 bool decl_value_any(Sema* s, u32 decl, u32 inst, Value* out, Why* why);
+// The member `name` of the class `cls`: its declaration and the instance it is in.
+bool class_member(Sema* s, QualType cls, Str name, u32* decl, u32* inst);
+// For class type `self`: *declares if it declares an operator= of its own, and *can_move if it
+// declares no copy constructor, move constructor or destructor, which is when a class that
+// declares no operator= is given one that moves. False if the class cannot be read.
+// (*declares only for a copy or a move assignment, one that takes the class itself. *templates
+// if it declares any other operator=, a template or one that takes something else: the class
+// is still given its copy and move assignments beside those, for an object of the class.)
+bool assignment_members(Sema* s, QualType self, bool* declares, bool* can_move, bool* templates);
+// std::strong_ordering and its kin, by name: the class <compare> declares, or 0.
+QualType std_ordering(Sema* s, Str name);
 // The value of the expression at `node` as a double, where it is a number the evaluator works out:
 // an integer, or a floating one (which eval_node does not give).
 bool eval_floating_node(Sema* s, u32 node, Env env, double* out);
@@ -619,7 +630,8 @@ QualType deduced_return(Sema* s, u32 fn, u32 inst, bool as_decltype, QualType wr
 // constructor of the template that is not itself a template is tried: its parameter types
 // against the arguments. The class if the constructors that fit agree on it; 0 otherwise
 // (also for a class with constructor templates only, or with deduction guides of its own,
-// which are not followed). `tok` is where the name is written.
+// which are not followed). `tok` is where the name is written. Of an alias template: the class
+// template it names, see deduce_alias_arguments.
 QualType deduce_class_arguments(Sema* s, u32 tmpl, u32 parent, const Expr* args, u32 argc, u32 tok);
 QualType copied_specialization(Sema* s, u32 tmpl, QualType type);
 // The template parameters `params` of a lambda's own ("[]<typename C>(Base<C>& Line)"),
@@ -807,6 +819,8 @@ struct OverloadResult {
                             // each other, function_templates_surely_tied)
     u8 user_operands;  // Chosen: bit i if argument i (operand i, for an operator) goes through a
                        // constructor or a conversion function, or into an ellipsis
+    u8 levels;  // Chosen, by resolve_operator: each operand's own level, as in worst, two bits each
+                //   from bit 0 (operand 0), for the first four
     Expr value;
     u32 decl;   // Chosen: the function, and the instance it is in
     u32 inst;
@@ -916,7 +930,8 @@ void c_designated_inits(Sema* s);
 bool unevaluated_invalid(Sema* s, u32 node, Env env);
 // The operator function an "operator@" at token `tok` names (kNameOperatorTok + the token, ...), or 0.
 u32 expr_operator_name(Sema* s, u32 tok);
-bool operator_function(Sema* s, u32 node, Env env, u32* fn, u32* inst);
+// (*reversed, where given: whether it takes the operands the other way round, C++20's "b == a".)
+bool operator_function(Sema* s, u32 node, Env env, u32* fn, u32* inst, bool* reversed);
 // For a requirement of a requires-expression: whether the expression at `node` is well-formed
 // read in `env` (the concept with its arguments), as far as that is certain: 1, 0 or -1. With
 // 1, *of_expression is what decltype((expression)) is.
@@ -958,6 +973,7 @@ bool eval_type_trait(Sema* s, u32 node, Env env, Value* out, Why* why);
 // Whether a value of type `source` can be assigned to `target` (a reference type for an lvalue),
 // as __is_assignable says: 1, 0, or -1 where that is not decided.
 int assignable_types(Sema* s, QualType target, QualType source);
+int constructing_throws(Sema* s, const QualType* types, u32 count);
 
 // ---- printing (sema_print.cpp) --------------------------------------------------------------
 

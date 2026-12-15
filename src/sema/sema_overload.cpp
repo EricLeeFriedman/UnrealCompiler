@@ -2854,6 +2854,7 @@ OverloadResult choose(Set* set) {
                 if (c.conv[i].rank == Rank::Exact || c.conv[i].rank == Rank::Promotion) out.far = false;
                 u32 operand = c.reversed && c.conv_count == 2 ? 1 - i : i;
                 if (level == 3 && operand < 8) out.user_operands |= u8(1u << operand);
+                if (operand < 4) out.levels |= u8(level << (2 * operand));
             }
             out.value = expr_of_declared(s, c.result, false);
             out.decl = c.decl;

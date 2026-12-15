@@ -1628,6 +1628,16 @@ int assignable_types(Sema* s, QualType target, QualType source) {
     return v.bits != 0 ? 1 : 0;
 }
 
+// Whether making a `types[0]` from arguments of types[1..count) ("T(a, b)") may throw: 0 if the
+// constructor it takes, and the copies into its parameters, certainly throw nothing, 1 if not, -1
+// if not told. (Not the ending of what is made.)
+int constructing_throws(Sema* s, const QualType* types, u32 count) {
+    Value v = {};
+    Why why = Why::None;
+    if (!trait_value(s, Trait::IsNothrowConstructible, types, count, &v, &why)) return -1;
+    return v.bits != 0 ? 0 : 1;
+}
+
 bool trait_value(Sema* s, Trait trait, const QualType* types, u32 count, Value* out, Why* why) {
     const Parser* p = s->p;
     QualType t0 = canonical(s, types[0]);
@@ -2074,6 +2084,14 @@ bool trait_value(Sema* s, Trait trait, const QualType* types, u32 count, Value* 
                 const Type from_plain = from.kind == TypeKind::LValueRef || from.kind == TypeKind::RValueRef ? canonical_type(s, from.a) : from;
                 if (qt_quals(target) & kQualConst) {
                     if (from_plain.kind != TypeKind::Record && trait == Trait::IsAssignable) result = assignable_from_scalar(s, target, types[1], false, why);
+                    // (From an object of a class, to one whose only operator= are the ones it is
+                    // given, which are not const: none takes it.)
+                    bool declares = false;
+                    bool can_move = false;
+                    bool templates = false;
+                    if (from_plain.kind == TypeKind::Record && assignment_members(s, target & ~kQualMask, &declares, &can_move, &templates) && !declares && !templates) {
+                        result = Answer::No;
+                    }
                     break;
                 }
                 if (from_plain.kind == TypeKind::Record && (from_plain.a != tt.a || from_plain.d != tt.d)) {

@@ -1,0 +1,82 @@
+// decltype of a local whose class template arguments were deduced. "a < b" by the class's own operator<=> beside a base's operator<, and
+// "<=>" of numbers in constants. A class assigned a number by its converting constructor when
+// its only other operator= is a template that does not take it. A const object of a class whose
+// assignments are only the ones it is given cannot be assigned. A defaulted operator== taking
+// its operands by value.
+namespace std {
+struct zero_literal { consteval zero_literal(int) {} };
+class partial_ordering {
+    signed char v;
+    constexpr explicit partial_ordering(signed char x) : v(x) {}
+public:
+    static const partial_ordering less, equivalent, greater, unordered;
+    friend constexpr bool operator==(partial_ordering, partial_ordering) = default;
+    friend constexpr bool operator<(partial_ordering o, zero_literal) { return o.v == -1; }
+    friend constexpr bool operator>(partial_ordering o, zero_literal) { return o.v == 1; }
+};
+inline constexpr partial_ordering partial_ordering::less(-1);
+inline constexpr partial_ordering partial_ordering::equivalent(0);
+inline constexpr partial_ordering partial_ordering::greater(1);
+inline constexpr partial_ordering partial_ordering::unordered(-127);
+class strong_ordering {
+    signed char v;
+    constexpr explicit strong_ordering(signed char x) : v(x) {}
+public:
+    static const strong_ordering less, equal, equivalent, greater;
+    constexpr operator partial_ordering() const { return v == 0 ? partial_ordering::equivalent : v < 0 ? partial_ordering::less : partial_ordering::greater; }
+    friend constexpr bool operator==(strong_ordering, strong_ordering) = default;
+    friend constexpr bool operator<(strong_ordering o, zero_literal) { return o.v < 0; }
+    friend constexpr bool operator>(strong_ordering o, zero_literal) { return o.v > 0; }
+};
+inline constexpr strong_ordering strong_ordering::less(-1);
+inline constexpr strong_ordering strong_ordering::equal(0);
+inline constexpr strong_ordering strong_ordering::equivalent(0);
+inline constexpr strong_ordering strong_ordering::greater(1);
+}  // namespace std
+template <class It> struct holder {
+    It i;
+    constexpr explicit holder(It it) : i(it) {}
+};
+struct base128 {
+    unsigned long long lo;
+    long long hi;
+    friend constexpr bool operator<(const base128& a, const base128& b) { return a.lo < b.lo; }
+};
+struct signed128 : base128 {
+    friend constexpr std::strong_ordering operator<=>(const signed128& a, const signed128& b) {
+        std::strong_ordering o = a.hi <=> b.hi;
+        if (o == std::strong_ordering::equal) o = a.lo <=> b.lo;
+        return o;
+    }
+};
+struct maybe {
+    int v;
+    maybe() : v(0) {}
+    maybe(int x) : v(x) {}
+    template <class U, bool B = sizeof(U) == 1>
+    maybe& operator=(U&&) requires B { return *this; }
+};
+struct plain { int x; };
+struct by_value {
+    int a;
+    friend constexpr bool operator==(by_value, by_value) = default;
+};
+template <class T> constexpr bool assignable_const = requires(const T& a, const T& b) { a = b; };
+constexpr signed128 minus_one{~0ull, -1};
+constexpr signed128 zero{0, 0};
+static_assert(minus_one < zero);
+static_assert((1 <=> 2) < 0 && (2.0 <=> 1.0) > 0);
+static_assert(!assignable_const<plain>);
+static_assert(by_value{3} == by_value{3});
+
+int run(void) {
+    int a[2] = {5, 6};
+    holder h(a + 1);
+    holder g{a + 0};
+    decltype(h) copy = h;
+    maybe m;
+    m = 7;
+    by_value x{4};
+    by_value y{4};
+    return *h.i + *g.i * 10 + *copy.i * 100 + m.v * 1000 + (x == y) * 10000 + (minus_one < zero) * 100000;
+}

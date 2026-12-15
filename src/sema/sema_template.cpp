@@ -1576,7 +1576,11 @@ static int guide_order(Sema* s, Type a, Type b, u32 argc) {
     return a_better ? 1 : -1;
 }
 
-QualType deduce_class_arguments(Sema* s, u32 tmpl, u32 parent, const Expr* args, u32 argc, u32 tok) {
+static QualType deduce_alias_arguments(Sema* s, u32 alias, u32 parent, const Expr* args, u32 argc, u32 tok);
+
+// (`preset`: arguments already given for some of the template's parameters, by position, the
+// rest ArgKind::None; nullptr for none.)
+static QualType deduce_class_with(Sema* s, u32 tmpl, u32 parent, const Expr* args, u32 argc, u32 tok, const TArg* preset, u32 preset_count) {
     const Parser* p = s->p;
     u32 cls = p->decls.data[tmpl].target;
     if (p->decls.data[tmpl].kind != DeclKind::ClassTemplate || cls == 0 || p->decls.data[cls].kind != DeclKind::Class) return 0;
@@ -1699,6 +1703,7 @@ QualType deduce_class_arguments(Sema* s, u32 tmpl, u32 parent, const Expr* args,
         deduction_begin(s, &deduction, guide_params);
         if (deduction.count == 0 || deduction.count >= kMaxParams) return 0;
         deduction.class_params = true;
+        for (u32 i = 0; i < preset_count && i < deduction.count; ++i) deduction.slots[i] = preset[i];
         bool fits = true;
         for (u32 i = 0; i < argc && i < fixed && fits; ++i) {
             QualType param = s->type_lists.data[ft.b + i];
@@ -1851,6 +1856,49 @@ QualType deduce_class_arguments(Sema* s, u32 tmpl, u32 parent, const Expr* args,
         if (result == 0 || is_unresolved(s, result)) return 0;
     }
     return result;
+}
+
+QualType deduce_class_arguments(Sema* s, u32 tmpl, u32 parent, const Expr* args, u32 argc, u32 tok) {
+    if (s->p->decls.data[tmpl].kind == DeclKind::AliasTemplate) return deduce_alias_arguments(s, tmpl, parent, args, argc, tok);
+    return deduce_class_with(s, tmpl, parent, args, argc, tok, nullptr, 0);
+}
+
+// "P x(a)" of an alias template, "template <class T> using P = R<long, T*>;" (C++20,
+// [over.match.class.deduct]/3): the class template it names deduces its arguments with the ones
+// the alias gives that name none of its parameters already bound, and the class made must be
+// one the alias names, its own parameters deduced from it. (Not the guides the standard forms,
+// which can also reject a class the arguments convert to.)
+static QualType deduce_alias_arguments(Sema* s, u32 alias, u32 parent, const Expr* args, u32 argc, u32 tok) {
+    const Parser* p = s->p;
+    // The type it stands for, of its own parameters: "R<long, T*>". (Type parameters only.)
+    u32 params[kMaxParams] = {};
+    u32 count = template_params(s, alias, params, kMaxParams);
+    if (parent != 0 || count == 0 || count >= kMaxParams) return 0;
+    TArg own[kMaxParams] = {};
+    for (u32 i = 0; i < count; ++i) {
+        if (p->decls.data[params[i]].kind != DeclKind::TemplateTypeParam || (p->decls.data[params[i]].flags & kDeclPack)) return 0;
+        own[i] = type_arg(type_param(s, params[i]));
+    }
+    QualType pattern = apply_template(s, alias, 0, own, count, tok);
+    const Type pt = pattern != 0 ? canonical_type(s, pattern) : Type{};
+    if (pt.kind != TypeKind::Record || pt.d == 0 || qt_quals(canonical(s, pattern)) != 0) return 0;
+    const Inst in = s->insts.data[pt.d];
+    if (in.parent != 0 || p->decls.data[in.tmpl].kind != DeclKind::ClassTemplate || in.arg_count >= kMaxParams) return 0;
+    TArg preset[kMaxParams] = {};
+    for (u32 i = 0; i < in.arg_count; ++i) {
+        const TArg& given = s->targs.data[in.first_arg + i];
+        if (given.kind == ArgKind::Type && given.type != 0 && !is_unresolved(s, given.type)) preset[i] = given;
+        if (given.kind == ArgKind::Value) preset[i] = given;
+    }
+    QualType made = deduce_class_with(s, in.tmpl, 0, args, argc, tok, preset, in.arg_count);
+    if (made == 0 || is_unresolved(s, made)) return 0;
+    Deduction d = {};
+    deduction_begin(s, &d, alias);
+    if (d.count == 0 || !deduce_type(&d, pattern, made, 0)) return 0;
+    for (u32 i = 0; i < d.count; ++i) {
+        if (d.slots[i].kind == ArgKind::None) return 0;
+    }
+    return made;
 }
 
 bool class_deduction_fails(Sema* s, u32 tmpl, u32 parent, const Expr* args, u32 argc) {

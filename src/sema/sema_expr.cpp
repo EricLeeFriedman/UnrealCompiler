@@ -1944,7 +1944,7 @@ QualType deduced_class_variable(Typer* t, u32 decl, u32 depth) {
     // initializer, "TLess Less;": deduced from no arguments.)
     u32 name_tok = sx->spec_end - 1;
     u32 named = name_tok < p->tok_ref.count && tok_at(s, name_tok).kind == Tok::Identifier ? p->tok_ref.data[name_tok] : 0;
-    if (named == 0 || p->decls.data[named].kind != DeclKind::ClassTemplate) return 0;
+    if (named == 0 || (p->decls.data[named].kind != DeclKind::ClassTemplate && p->decls.data[named].kind != DeclKind::AliasTemplate)) return 0;
     Tok op = Tok::None;
     if (!simple_declarator(s, decl, &op) || op != Tok::None) return 0;
     Expr args[kMaxCallArgs] = {};
@@ -1998,13 +1998,25 @@ Expr auto_variable(Typer* t, u32 decl, u32 depth) {
         packs_aside_end(s, kept);
         return value;
     }
-    // Only "auto" and "const auto".
+    // Only "auto" and "const auto", constrained or not ("const std::same_as<int> auto").
     u32 quals = 0;
     bool is_auto = false;
     for (u32 tok = sx->spec_first; tok < sx->spec_end; ++tok) {
         Kw k = kw_at(s, tok);
+        u32 named = tok_at(s, tok).kind == Tok::Identifier ? s->p->tok_ref.data[tok] : 0;
         if (k == Kw::auto_ && !is_auto) {
             is_auto = true;
+        } else if (!is_auto && tok_at(s, tok).kind == Tok::ColonColon) {
+            continue;  // (of a concept's name, "N::C auto")
+        } else if (!is_auto && named != 0 && s->p->decls.data[named].kind == DeclKind::Namespace && tok + 1 < sx->spec_end && tok_is(s, tok + 1, Tok::ColonColon)) {
+            continue;
+        } else if (!is_auto && named_concept(s->p, named) != 0) {
+            // (Whether the value satisfies the constraint is not checked here.)
+            if (tok + 1 < sx->spec_end && tok_is(s, tok + 1, Tok::Less)) {
+                u32 after = skip_template_args(s, tok + 1);
+                if (after == 0 || after > sx->spec_end) return unknown();
+                tok = after - 1;
+            }
         } else if (k == Kw::const_) {
             quals |= kQualConst;
         } else if (k == Kw::static_ || k == Kw::constexpr_ || k == Kw::inline_) {
@@ -4959,7 +4971,6 @@ Expr vector_builtin_call(Typer* t, u32 tok, u32 first_arg, u32 depth) {
     return unknown();
 }
 
-bool assignment_members(Sema* s, QualType self, bool* declares, bool* can_move, bool* templates);
 static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth);
 
 // The functions a name stands for where several plain functions of a namespace go by it
@@ -6349,10 +6360,21 @@ Expr operator_expr(Typer* t, Tok op, u32 name, const Expr* operands, u32 count, 
             // "a != b" by an operator!= that needs a conversion for an operand, beside an
             // operator== that takes both exactly: that one, rewritten, is the better
             // (nlohmann::json's "j != 0" by its "template <class S> operator==(S) const" beside
-            // its operator!=(const basic_json&)).
-            if (op == Tok::ExclaimEqual && rewritten != 0 && r.worst > 1) {
+            // its operator!=(const basic_json&)). So too "a < b" by an operator< of a base,
+            // beside the class's own operator<=> ("_Signed128 < _Signed128" in MSVC's STL, and
+            // "_Signed128 > 0", the 0 made a _Signed128 for either): the rewritten one takes no
+            // operand worse and some better.
+            if (rewritten != 0 && r.worst > 1) {
                 OverloadResult other = resolve_operator(s, t->function, rewritten, operands, count, true);
-                if (other.kind == Overload::Chosen && other.worst == 1) {
+                bool better = false;
+                bool worse = false;
+                for (u32 i = 0; i < count && i < 4; ++i) {
+                    u32 mine = (other.levels >> (2 * i)) & 3u;
+                    u32 theirs = (r.levels >> (2 * i)) & 3u;
+                    better = better || mine < theirs;
+                    worse = worse || mine > theirs;
+                }
+                if (other.kind == Overload::Chosen && better && !worse) {
                     judge_chosen(t, other.decl);
                     want_body(s, other.decl, other.inst);
                     note_operator(t, other.decl, other.inst, kWhyNone, other.reversed);
@@ -6664,17 +6686,13 @@ Expr class_assignment(Sema* s, const Expr& a, const Expr& b) {
     return lvalue(self);
 }
 
-// For class type `self`: *declares if it declares an operator= of its own, and *can_move if it
-// declares no copy constructor, move constructor or destructor, which is when a class that
-// declares no operator= is given one that moves. False if the class cannot be read.
-// (*declares only for a copy or a move assignment, one that takes the class itself. *templates
-// if it declares any other operator=, a template or one that takes something else: the class
-// is still given its copy and move assignments beside those, for an object of the class.)
 // Whether class `def` declares a constructor.
 static bool declares_constructor(Sema* s, u32 def) {
     u32 scope = s->p->decls.data[def].own_scope;
     return scope == 0 || s->p->names.find((u64{scope} << 32) | kNameConstructor) != nullptr;
 }
+
+}  // namespace
 
 bool assignment_members(Sema* s, QualType self, bool* declares, bool* can_move, bool* templates) {
     const Parser* p = s->p;
@@ -6729,6 +6747,8 @@ bool assignment_members(Sema* s, QualType self, bool* declares, bool* can_move, 
     }
     return true;
 }
+
+namespace {
 
 // Whether every operator= class `self` declares that is no template takes the class itself (by
 // reference or by value), and it declares one.
@@ -6841,6 +6861,18 @@ Expr assign_expr(Typer* t, const Node& n, u32 depth) {
     if (op == Tok::Equal) {
         if (ca.kind == TypeKind::Record) {
             if (t->in_template && operands[1].type == 0) return unknown();
+            {
+                // A const object of a class whose only operator= are the ones it is given, which
+                // are not const: none takes it ("a = b" of a "const T& a" in std::assignable_from).
+                bool declares = false;
+                bool can_move = false;
+                bool templates = false;
+                if ((qt_quals(canonical(s, operands[0].type)) & kQualConst) &&
+                    assignment_members(s, canonical(s, operands[0].type) & ~kQualMask, &declares, &can_move, &templates) && !declares && !templates) {
+                    t->invalid = true;
+                    return unknown();
+                }
+            }
             Expr quick = class_assignment(s, operands[0], operands[1]);
             {
                 // A class whose only operator= are templates, assigned an object of itself:
@@ -6853,12 +6885,13 @@ Expr assign_expr(Typer* t, const Node& n, u32 depth) {
                     assignment_members(s, whole, &only_declares, &only_move, &only_templates) && !only_declares && only_templates) {
                     quick = lvalue(whole);
                 }
-                // (Or an object of another class that none of the templates takes, which a
+                // (Or a value of another type that none of the templates takes, which a
                 // constructor converts to the class: that copy or move, of the temporary it
-                // makes. "Perm = Other.inverse()" by PermutationMatrix(const InverseImpl<O, S>&).)
+                // makes. "Perm = Other.inverse()" by PermutationMatrix(const InverseImpl<O, S>&),
+                // "Opt = 3" by optional's converting constructor.)
                 only_declares = false;
                 only_templates = false;
-                if (quick.type == 0 && operands[1].type != 0 && canonical_type(s, operands[1].type).kind == TypeKind::Record &&
+                if (quick.type == 0 && operands[1].type != 0 && !is_unresolved(s, operands[1].type) &&
                     (canonical(s, operands[1].type) & ~kQualMask) != whole && assignment_members(s, whole, &only_declares, &only_move, &only_templates) &&
                     !only_declares && only_templates && resolve_operator(s, t->function, kNameOperatorTok + static_cast<u32>(Tok::Equal), operands, 2, false).kind == Overload::None) {
                     OverloadResult made = resolve_constructor(s, whole, &operands[1], 1, true, false);
@@ -8532,6 +8565,21 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
                     if (all <= 0) return all;
                     return type_expr(t, node, 0).type != 0 ? 1 : -1;
                 }
+                if (target == 0 && operand != 0 && p->nodes.data[operand].next == 0 && p->nodes.data[operand].kind == NodeKind::InitList &&
+                    p->nodes.data[operand].first != 0) {
+                    // "reverse_view{r}": the same, its arguments in braces (views::reverse's
+                    // _Can_reverse).
+                    int all = 1;
+                    for (u32 item = p->nodes.data[operand].first; item != 0 && all != 0; item = p->nodes.data[item].next) {
+                        NodeKind kind = p->nodes.data[item].kind;
+                        if (kind == NodeKind::InitList || kind == NodeKind::Designator) return -1;
+                        int one = expr_valid(t, item, depth + 1);
+                        if (one == 0) return 0;
+                        if (one < 0) all = -1;
+                    }
+                    if (all <= 0) return all;
+                    return type_expr(t, node, 0).type != 0 ? 1 : -1;
+                }
             }
             if (operand != 0 && p->nodes.data[operand].next == 0 && p->nodes.data[operand].kind == NodeKind::InitList && p->nodes.data[operand].first == 0) {
                 // "TEqualTo<>{}": a class value-initialized, where it can be.
@@ -8984,14 +9032,49 @@ static int expression_throws(Typer* t, u32 node, u32 depth) {
         case NodeKind::Construct: {
             // To a reference, a pointer or a number, of a value that is not a class: no call.
             // ("bool(x)" is a cast too, of its one argument.)
+            if (n.kind == NodeKind::NamedCast && kw_at(s, n.tok) == Kw::dynamic_cast_) return -1;
+            Type to = canonical_type(s, typed.type);
+            if (typed.category == kPrvalue && to.kind == TypeKind::Record) {
+                // A class made by the cast, "T(a, b)" or "T{a, b}": by the constructor it takes,
+                // as is_nothrow_constructible tells. (With braces, only where they take the
+                // constructor parentheses would.)
+                u32 first = n.first != 0 ? p->nodes.data[n.first].next : 0;
+                bool braces = first != 0 && p->nodes.data[first].kind == NodeKind::InitList && p->nodes.data[first].next == 0 &&
+                              n.kind == NodeKind::Construct;
+                if (braces) first = p->nodes.data[first].first;
+                QualType types[9] = {canonical(s, typed.type) & ~kQualMask};
+                Expr given[8] = {};
+                u32 count = 1;
+                for (u32 a = first; a != 0; a = p->nodes.data[a].next) {
+                    if (count == 9 || p->nodes.data[a].kind == NodeKind::Pack || p->nodes.data[a].kind == NodeKind::InitList) return -1;
+                    Expr e = type_expr(t, a, 0);
+                    if (e.type == 0 || is_unresolved(s, e.type)) return -1;
+                    Type ec = canonical_type(s, e.type);
+                    QualType bare = ec.kind == TypeKind::LValueRef || ec.kind == TypeKind::RValueRef ? ec.a : e.type;
+                    given[count - 1] = e;
+                    types[count++] = e.category == kPrvalue ? bare : type_reference(s, bare, e.category == kXvalue);
+                }
+                if (braces && count > 1) {
+                    OverloadResult listed = resolve_constructor(s, types[0], given, count - 1, false, true);
+                    OverloadResult plain = resolve_constructor(s, types[0], given, count - 1, false, false);
+                    if (listed.kind != Overload::Chosen || plain.kind != Overload::Chosen || listed.decl != plain.decl ||
+                        listed.implicit != plain.implicit || listed.decl == 0)
+                        return -1;
+                }
+                // (A value of the class already: it is the result itself, nothing made.)
+                bool itself = count == 2 && given[0].category == kPrvalue && canonical(s, types[1]) == types[0];
+                int r = itself ? 0 : constructing_throws(s, types, count);
+                if (r == 1) return 1;
+                if (r < 0) result = -1;
+                for (u32 a = first; a != 0; a = p->nodes.data[a].next) child(a);
+                return result;
+            }
             if (n.kind == NodeKind::Construct) {
                 u32 only = n.first != 0 ? p->nodes.data[n.first].next : 0;
                 if (only == 0 || p->nodes.data[only].next != 0 || p->nodes.data[only].kind == NodeKind::InitList) return -1;
             }
-            if (n.kind == NodeKind::NamedCast && kw_at(s, n.tok) == Kw::dynamic_cast_) return -1;
-            // (A class made by the cast is made by a constructor: not followed.)
-            Type to = canonical_type(s, typed.type);
-            if (typed.category == kPrvalue && (to.kind == TypeKind::Record || to.kind == TypeKind::Closure)) return -1;
+            // (A closure made by the cast: not followed.)
+            if (typed.category == kPrvalue && to.kind == TypeKind::Closure) return -1;
             u32 operand = n.first != 0 ? p->nodes.data[n.first].next : 0;
             Expr from = operand != 0 ? type_expr(t, operand, 0) : Expr{};
             if (from.type == 0) return -1;
@@ -9190,7 +9273,7 @@ static bool unevaluated_typer(Sema* s, u32 node, Env env, Typer* t) {
     return true;
 }
 
-bool operator_function(Sema* s, u32 node, Env env, u32* fn, u32* inst) {
+bool operator_function(Sema* s, u32 node, Env env, u32* fn, u32* inst, bool* reversed) {
     Typer t = {};
     if (!unevaluated_typer(s, node, env, &t)) return false;
     ++s->unevaluated;
@@ -9200,6 +9283,7 @@ bool operator_function(Sema* s, u32 node, Env env, u32* fn, u32* inst) {
     if (chosen == nullptr || static_cast<u32>(*chosen >> 32) >= 0xFFFFFFF0u || static_cast<u32>(*chosen) == 0) return false;
     *fn = static_cast<u32>(*chosen);
     *inst = static_cast<u32>(*chosen >> 32);
+    if (reversed != nullptr) *reversed = s->callees.find(reversed_key(node_key(&t, node))) != nullptr;
     return true;
 }
 
@@ -9642,8 +9726,12 @@ QualType decltype_type(Sema* s, u32 tok, Env env, bool* invalid) {
                 QualType declared = expr_decl_type(s, decl, inst);
                 if (declared != 0 && !is_unresolved(s, declared)) {
                     out = declared;
-                } else if (kind == DeclKind::Var && declared != 0 && (unresolved_why(s, declared) == Why::Auto || unresolved_why(s, declared) == Why::Decltype)) {
-                    // A variable declared auto: the type its initializer gives it.
+                } else if (kind == DeclKind::Var && declared != 0 &&
+                           (unresolved_why(s, declared) == Why::Auto || unresolved_why(s, declared) == Why::Decltype ||
+                            (unresolved_why(s, declared) == Why::Template && (p->decls.data[decl].flags & kDeclLocal)))) {
+                    // A variable declared auto: the type its initializer gives it. (Or a local
+                    // declared with a class template's name, "istreambuf_iterator First{Istr};":
+                    // the class its initializer deduces.)
                     QualType deduced = body_auto_type(&t, decl);
                     if (deduced != 0 && !is_unresolved(s, deduced)) out = deduced;
                 }
@@ -11214,6 +11302,8 @@ u32 std_class_template(Sema* s, Str name) {
     return tmpl;
 }
 
+}  // namespace
+
 // The member `name` of the class `cls`: its declaration and the instance it is in.
 bool class_member(Sema* s, QualType cls, Str name, u32* decl, u32* inst) {
     const Parser* p = s->p;
@@ -11223,8 +11313,6 @@ bool class_member(Sema* s, QualType cls, Str name, u32* decl, u32* inst) {
     Why why = Why::None;
     return c.kind == TypeKind::Record && lookup_in_class(s, c.a, c.d, id.value, decl, inst, &why, 0) == Found::Yes;
 }
-
-}  // namespace
 
 bool binding_of(Typer* t, u32 binding, BindingOf* out) {
     Sema* s = t->s;

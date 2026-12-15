@@ -2436,16 +2436,18 @@ Passing result_passing(Sema* s, QualType type, bool with_this) {
     // In a register only if the class is an aggregate as C++14 had it, as clang's Microsoft ABI
     // has it (isTrivialForMSVC): no base, no member that is not public, no constructor the
     // program provides (one "= default" or "= delete" where it is declared is not), no
-    // constructor template, and a copy assignment that is simple.
+    // constructor template but a deleted one, and a copy assignment that is simple.
     const RecordLayout* layout = plain_layout(s, type);
     bool aggregate = !with_this && layout->base_count == 0;
     for (u32 child = s->p->decls.data[layout->decl].first_child; child != 0 && aggregate; child = s->p->decls.data[child].next) {
         const Decl& d = s->p->decls.data[child];
         if (d.kind == DeclKind::Field && (d.reserved & kDeclAccessMask) != kDeclPublic) aggregate = false;
         if (d.name != kNameConstructor || (d.flags & kDeclFriend)) continue;
-        if (d.kind == DeclKind::FunctionTemplate) aggregate = false;
+        // (A deleted one is no matter, template or not: "template <int> strong_ordering() =
+        // delete;" of MSVC's <compare>, there to keep the class returned in a register.)
+        const DeclSyntax* sx = syntax_or_null(s, d.kind == DeclKind::FunctionTemplate ? d.target : child);
+        if (d.kind == DeclKind::FunctionTemplate && !(sx != nullptr && (sx->extra & kSyntaxDeleted))) aggregate = false;
         if (d.kind != DeclKind::Function) continue;
-        const DeclSyntax* sx = syntax_or_null(s, child);
         if (sx == nullptr || !(sx->extra & (kSyntaxDefaulted | kSyntaxDeleted))) aggregate = false;
     }
     if (aggregate) aggregate = copy_assignment_simple(s, canonical(s, type) & ~kQualMask, 0);
@@ -20995,14 +20997,15 @@ static void defaulted_body(Emit* e, u32 special, const u32* params, u32 count) {
         return;
     }
     QualType cls = e->this_class;
+    // (Each operand by reference, or by value, "friend bool operator==(strong_ordering,
+    // strong_ordering) = default;": where the parameter's object is.)
     QualType last_type = declared_type(e, params[count - 1]);
-    if (last_type == 0 || !is_reference(s, last_type)) {
-        fail(e, "a defaulted operator that takes its operand by value");
+    if (last_type == 0 || is_unresolved(s, last_type)) {
+        fail(e, "a defaulted operator with a parameter of no type");
         return;
     }
     ensure_block(e);
-    Str other = temp_name(e);
-    putf(e->out, "  %.*s = load ptr, ptr %%v%u, align 8\n", S(other), params[count - 1]);
+    Str other = local_value(e, params[count - 1], last_type).text;
     // (The left operand: "this", or the first parameter of one that is not a member.)
     Str self = {};
     if (cls != 0) {
@@ -21013,13 +21016,12 @@ static void defaulted_body(Emit* e, u32 special, const u32* params, u32 count) {
         self = this_pointer(e);
     } else {
         QualType first_type = count == 2 && special != 2 ? declared_type(e, params[0]) : 0;
-        if (first_type == 0 || !is_reference(s, first_type)) {
+        if (first_type == 0 || is_unresolved(s, first_type)) {
             fail(e, "a defaulted operator with parameters of this kind");
             return;
         }
-        cls = canonical_type(s, first_type).a & ~kQualMask;
-        self = temp_name(e);
-        putf(e->out, "  %.*s = load ptr, ptr %%v%u, align 8\n", S(self), params[0]);
+        cls = (is_reference(s, first_type) ? canonical(s, canonical_type(s, first_type).a) : canonical(s, first_type)) & ~kQualMask;
+        self = local_value(e, params[0], first_type).text;
     }
     const RecordLayout* found = plain_layout(s, cls);
     if (found == nullptr || (found->flags & (kLayoutUnion | kLayoutVbptr)) || found->vbase_count != 0) {

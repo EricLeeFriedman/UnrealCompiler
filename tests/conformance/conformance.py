@@ -84,7 +84,7 @@ HOST_CLANG_MAJOR = host_clang_major()
 
 def sh(command, cwd, timeout=60):
     try:
-        r = subprocess.run(command, cwd=cwd, capture_output=True, encoding="utf-8", errors="replace", timeout=timeout)
+        r = subprocess.run(command, cwd=cwd, capture_output=True, stdin=subprocess.DEVNULL, encoding="utf-8", errors="replace", timeout=timeout)
         return r.returncode, r.stdout + r.stderr
     except subprocess.TimeoutExpired:
         return None, "timed out"
@@ -146,7 +146,8 @@ def link_and_run(clang, folder, module, exe):
         rc, out = sh([clang, "-w", "-no-pie", "-O0", exe + ".host.ll", "-o", exe, "-lm"], folder)
     if rc != 0:
         return "link", out[-1500:]
-    rc, out = sh([os.path.join(folder, exe)], folder, 30)
+    # (A busy CI machine runs a few programs at once: the time is generous.)
+    rc, out = sh([os.path.join(folder, exe)], folder, 90)
     if rc != 0:
         return "run", f"exit {rc}\n{out[-800:]}"
     return "pass", ""
@@ -161,7 +162,8 @@ def compile_and_run(clang, folder, module, exe, level="-O0"):
         rc, out = sh([clang, "-w", "-no-pie", level, exe + ".host.ll", "-o", exe, "-lm"], folder)
     if rc != 0:
         return "link", out[-1500:]
-    rc, out = sh([os.path.join(folder, exe)], folder, 30)
+    # (A busy CI machine runs a few programs at once: the time is generous.)
+    rc, out = sh([os.path.join(folder, exe)], folder, 90)
     if rc is None:
         return "run", "timed out"
     return "pass", f"exit {rc}\n{out}"

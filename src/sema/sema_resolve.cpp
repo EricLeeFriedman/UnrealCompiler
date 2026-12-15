@@ -1312,7 +1312,8 @@ void skip_declarator_id(Reader* r) {
                 r->pos = n + 1;
             } else if (op.kind == Tok::StringLiteral) {
                 r->pos = n + 1;
-                if (r->pos < r->end && is_name_token(tok_at(s, r->pos))) ++r->pos;
+                // (Its suffix may be spelled as a keyword: operator""if.)
+                if (r->pos < r->end && tok_at(s, r->pos).kind == Tok::Identifier) ++r->pos;
             } else if (op.kind != Tok::Identifier && op.kind != Tok::ColonColon) {
                 r->pos = n + 1;
             } else {

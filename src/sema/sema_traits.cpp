@@ -945,12 +945,17 @@ bool assigned_from(Sema* s, QualType cls, QualType given, QualType* from, bool* 
     return true;
 }
 
-// Whether an lvalue of class `cls` (canonical, no qualifiers) can be assigned a value of the
-// type `source`, which is no class: Yes where an operator= the class declares takes it; No where
-// none does and nothing else could (no operator= template and no constructor but the copy, the
-// move and the default one).
-Answer assignable_from_scalar(Sema* s, QualType cls, QualType source, Why* why) {
+// Whether an lvalue of class `cls` (canonical), or with `rvalue` an xvalue, can be assigned a
+// value of the type `source`, which is no class (or with `rvalue`, an unrelated one): Yes where
+// an operator= the class declares takes it; No where none does and nothing else could (no
+// constructor but the copy, the move and the default one). Its operator= templates, and for an
+// xvalue all of them, as overload resolution chooses.
+Answer assignable_from_scalar(Sema* s, QualType cls, QualType source, bool rvalue, Why* why) {
     const Parser* p = s->p;
+    // (A const object, "const_cast<const iter_reference_t<It>&&>(*o) = v": by the operator= that
+    // overload resolution chooses, a const one.)
+    u32 quals = qt_quals(cls);
+    cls &= ~kQualMask;
     const Type c = type_of(s, cls);
     u32 def = 0;
     u32 env = 0;
@@ -958,10 +963,15 @@ Answer assignable_from_scalar(Sema* s, QualType cls, QualType source, Why* why) 
     u32 scope = p->decls.data[def].own_scope;
     if (scope == 0) return Answer::Unknown;
     bool unknown = false;
+    bool templates = false;
     const u32* assigns = p->names.find((u64{scope} << 32) | (kNameOperatorTok + static_cast<u32>(Tok::Equal)));
     for (u32 x = assigns != nullptr ? *assigns : 0, steps = 0; x != 0 && steps < 64; x = p->decls.data[x].prev_named, ++steps) {
         const Decl& d = p->decls.data[x];
         if (d.scope != scope) continue;
+        if (d.kind == DeclKind::FunctionTemplate || rvalue || quals != 0) {
+            templates = true;
+            continue;
+        }
         if (d.kind != DeclKind::Function || (d.flags & kDeclTemplated)) {
             unknown = true;
             continue;
@@ -982,6 +992,17 @@ Answer assignable_from_scalar(Sema* s, QualType cls, QualType source, Why* why) 
         Answer fits = converts(s, source, taken & ~kQualMask, why);
         if (fits == Answer::Yes) return Answer::Yes;
         if (fits == Answer::Unknown) unknown = true;
+    }
+    if (templates) {
+        // (An operator= template, "template <class T> requires C<T> void operator=(T&&) const",
+        // or any operator= of an xvalue, whose "&" may rule it out: whether overload resolution
+        // chooses one for the value.)
+        Expr operands[2] = {expr_of_declared(s, type_reference(s, cls | quals, rvalue), false), expr_of_declared(s, source, false)};
+        OverloadResult r = resolve_operator(s, 0, kNameOperatorTok + static_cast<u32>(Tok::Equal), operands, 2, false);
+        if (r.kind == Overload::Chosen) return Answer::Yes;
+        if (r.kind != Overload::None) unknown = true;
+        // (Of a const object, none: the assignments a class is given are not const.)
+        if (r.kind == Overload::None && (quals & kQualConst) && !unknown) return Answer::No;
     }
     if (unknown) return Answer::Unknown;
     // (A constructor that takes the value would make an object to assign from.)
@@ -2020,6 +2041,22 @@ bool trait_value(Sema* s, Trait trait, const QualType* types, u32 count, Value* 
             // Only an lvalue of a scalar type from a scalar is answered.
             if (c0.kind != TypeKind::LValueRef) {
                 if (c0.kind != TypeKind::Record && c0.kind != TypeKind::RValueRef) result = Answer::No;
+                if (c0.kind == TypeKind::RValueRef && trait == Trait::IsAssignable) {
+                    // An object about to end, of a class, from a number, a pointer or an object
+                    // of an unrelated class ("*it = v" of an iterator whose operator* returns a
+                    // proxy).
+                    QualType target = canonical(s, c0.a);
+                    QualType derived = 0;
+                    bool rvalue = false;
+                    if (type_of(s, target).kind == TypeKind::Record && !assigned_from(s, target & ~kQualMask, types[1], &derived, &rvalue)) {
+                        result = assignable_from_scalar(s, target, types[1], true, why);
+                        // (From an object of a class, whose conversion functions are not looked
+                        // at: not "No".)
+                        const Type from = canonical_type(s, types[1]);
+                        const Type from_plain = from.kind == TypeKind::LValueRef || from.kind == TypeKind::RValueRef ? canonical_type(s, from.a) : from;
+                        if (result == Answer::No && from_plain.kind == TypeKind::Record) result = Answer::Unknown;
+                    }
+                }
                 if (c0.kind == TypeKind::Record && trait == Trait::IsAssignable && !(qt_quals(t0) & kQualConst)) {
                     // A class object that is not an lvalue, from one of its class or a class
                     // derived from it: by the operator= it is given.
@@ -2035,7 +2072,10 @@ bool trait_value(Sema* s, Trait trait, const QualType* types, u32 count, Value* 
                 // An object from one of its class, where the assignments are the plain ones.
                 const Type from = canonical_type(s, types[1]);
                 const Type from_plain = from.kind == TypeKind::LValueRef || from.kind == TypeKind::RValueRef ? canonical_type(s, from.a) : from;
-                if (qt_quals(target) & kQualConst) break;
+                if (qt_quals(target) & kQualConst) {
+                    if (from_plain.kind != TypeKind::Record && trait == Trait::IsAssignable) result = assignable_from_scalar(s, target, types[1], false, why);
+                    break;
+                }
                 if (from_plain.kind == TypeKind::Record && (from_plain.a != tt.a || from_plain.d != tt.d)) {
                     // From a class derived from it: by the operator= chosen, or the one it is given.
                     QualType derived = 0;
@@ -2053,7 +2093,7 @@ bool trait_value(Sema* s, Trait trait, const QualType* types, u32 count, Value* 
                     if (trait == Trait::IsTriviallyAssignable) {
                         result = Answer::No;
                     } else if (trait == Trait::IsAssignable) {
-                        result = assignable_from_scalar(s, target & ~kQualMask, types[1], why);
+                        result = assignable_from_scalar(s, target & ~kQualMask, types[1], false, why);
                     }
                     break;
                 }

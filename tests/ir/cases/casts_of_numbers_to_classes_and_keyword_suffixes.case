@@ -1,0 +1,27 @@
+// A number cast to a class in a constant expression, "static_cast<Wide>(-1) < static_cast<Wide>(0)":
+// the object the class's constructor makes.
+struct Wide {
+    long long lo;
+    long long hi;
+    template <class T> constexpr Wide(T v) : lo(v), hi(v < 0 ? -1 : 0) {}
+    friend constexpr bool operator<(const Wide& a, const Wide& b) { return a.hi != b.hi ? a.hi < b.hi : a.lo < b.lo; }
+};
+template <class T> constexpr bool is_signed_like() { return static_cast<T>(-1) < static_cast<T>(0); }
+
+// A literal operator whose suffix is spelled as a keyword, "operator""if".
+struct Imaginary {
+    float re;
+    float im;
+};
+namespace lits {
+    constexpr Imaginary operator""if(long double v) { return Imaginary{0.0f, static_cast<float>(v)}; }
+}
+
+int run(void) {
+    using namespace lits;
+    int r = 0;
+    if constexpr (is_signed_like<Wide>()) r += 1;
+    if constexpr ((Wide)-2 < (Wide)1) r += 2;
+    Imaginary z = 3.0if;
+    return r + static_cast<int>(z.im) * 10;
+}

@@ -4580,6 +4580,12 @@ Expr call_object(Typer* t, u64 call, u32 callee, u32 argc, u32 depth, u32 object
         }
         if (has != Found::Yes) return quick;
         OverloadResult r = resolve_call(s, t->function, found, kNameOperatorCall, inst, &object, args, at, false, nullptr, 0);
+        if (r.kind == Overload::None) {
+            // (No operator() takes the arguments, their constraints not holding, nor is there a
+            // conversion to a pointer to a function: "requires { ranges::begin(i); }" of an int.)
+            Expr converted = {};
+            if (class_scalar_conversion(s, object, true, &converted) == 0) t->invalid = true;
+        }
         if (r.kind == Overload::Chosen && any_list && !lists_make_parameters(t, r, args, list_nodes, at, depth)) return quick;
         if (call != 0) {
             if (r.kind == Overload::Chosen) {
@@ -7809,9 +7815,16 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
             // object that describes it, which needs no RTTI of the program's classes (Unreal
             // builds without it; std::function's _Target_type names a lambda's so).
             if (kw_at(s, n.tok) == Kw::typeid_) {
-                if (n.first == 0 || p->nodes.data[n.first].kind != NodeKind::Type) return unknown();
-                QualType of = node_type(t, n.first);
-                if (of == 0) return unknown();
+                if (n.first == 0) return unknown();
+                if (p->nodes.data[n.first].kind == NodeKind::Type) {
+                    QualType of = node_type(t, n.first);
+                    if (of == 0) return unknown();
+                } else {
+                    // "typeid(e)": the object's own type where e is a glvalue of a polymorphic
+                    // class, which the generator asks at run time; e's type otherwise.
+                    Expr operand = type_expr(t, n.first, depth + 1);
+                    if (operand.type == 0 || is_unresolved(s, operand.type)) return unknown();
+                }
                 StrId info_name = {};
                 if (!strtab_find(&p->pp->session->idents, str_lit("type_info"), &info_name)) return unknown();
                 const u32* latest = p->names.find((u64{1} << 32) | info_name.value);
@@ -8359,10 +8372,11 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
                 // value must convert.
                 const Type target = canonical_type(s, left.type);
                 Expr value = type_expr(t, p->nodes.data[n.first].next, 0);
-                if (target.kind == TypeKind::Record && left.category == kLvalue && value.type != 0 && !is_unresolved(s, value.type)) {
-                    // To a class, as __is_assignable judges it: by the operator= it declares or is given.
+                if (target.kind == TypeKind::Record && value.type != 0 && !is_unresolved(s, value.type)) {
+                    // To a class, as __is_assignable judges it: by the operator= it declares or is
+                    // given. (To one that is no lvalue, "*it = v" of a proxy: as to an xvalue.)
                     QualType from = value.category == kPrvalue ? canonical(s, value.type) & ~kQualMask : type_reference(s, value.type, value.category == kXvalue);
-                    return assignable_types(s, type_reference(s, left.type, false), from);
+                    return assignable_types(s, type_reference(s, left.type, left.category != kLvalue), from);
                 }
                 if (target.kind == TypeKind::Record || left.category != kLvalue || (canonical(s, left.type) & kQualConst)) return -1;
                 if (value.type == 0) return -1;

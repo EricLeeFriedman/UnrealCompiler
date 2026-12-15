@@ -1,0 +1,19 @@
+// A call of an object whose operator() templates are all ruled out by their constraints is
+// ill-formed, which a requires-expression asks ("requires { ranges::begin(i); }" of an int).
+template <class T> concept has_b = requires(T t) { t.b(); };
+struct begin_fn {
+    template <class T> requires has_b<T&>
+    constexpr int operator()(T&& v) const { return v.b(); }
+};
+inline constexpr begin_fn begin_of;
+struct with_b { int b() { return 5; } };
+template <class T> concept range_like = requires(T& r) { begin_of(r); };
+
+template <class T> int pick(T&) requires range_like<T> { return 1; }
+template <class T> int pick(T&) requires (!range_like<T>) { return 2; }
+
+int run(void) {
+    int i = 0;
+    with_b w;
+    return pick(i) * 10 + pick(w) + begin_of(w) * 100;
+}

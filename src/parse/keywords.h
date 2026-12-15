@@ -57,7 +57,7 @@ namespace uc {
     X("_int8", int8) X("_int16", int16) X("_int32", int32) X("_int64", int64) X("_uuidof", uuidof) \
     X("_declspec", declspec) X("__FUNCSIG__", func_name) X("__FUNCDNAME__", func_name) \
     X("__PRETTY_FUNCTION__", func_name) X("__func__", func_name) X("L__FUNCTION__", func_name) \
-    X("L__FUNCSIG__", func_name)
+    X("L__FUNCSIG__", func_name) X("__complex__", complex_) X("__complex", complex_) X("__real__", real) X("__imag__", imag)
 
 // The built-in traits: name(type or expression, ...) is an expression. All become Kw::type_trait.
 #define UC_TYPE_TRAITS(X) \

@@ -881,6 +881,20 @@ Expr number_type(Sema* s, u32 tok) {
             --end;
         }
         Str suffix = Str{text.data + end, text.len - end};
+        // (In C, GNU's imaginary suffix, "2.0i" or "1.5fi": a complex number of no real part.)
+        bool imaginary = false;
+        char rest[2] = {};
+        if (s->p->lang_c && suffix.len >= 1 && suffix.len <= 2) {
+            for (u64 k = 0; k < suffix.len; ++k) {
+                char c = suffix.data[k];
+                if (!imaginary && (c == 'i' || c == 'I' || c == 'j' || c == 'J')) {
+                    imaginary = true;
+                } else {
+                    rest[0] = c;
+                }
+            }
+            if (imaginary) suffix = Str{rest, rest[0] != 0 ? 1u : 0u};
+        }
         if (suffix.len == 0) {
             result = prvalue(type_builtin(s, Builtin::Double));
         } else if (suffix.len == 1 && (suffix.data[0] == 'f' || suffix.data[0] == 'F')) {
@@ -888,6 +902,7 @@ Expr number_type(Sema* s, u32 tok) {
         } else if (suffix.len == 1 && (suffix.data[0] == 'l' || suffix.data[0] == 'L')) {
             result = prvalue(type_builtin(s, Builtin::LongDouble));
         }
+        if (imaginary && result.type != 0) result = prvalue(type_complex(s, result.type));
     } else if (!overflow) {
         bool is_unsigned = false;
         u32 longs = 0;
@@ -4669,6 +4684,16 @@ Expr builtin_call(Sema* s, u32 tok) {
     for (const Known& k : known) {
         if (text.len == std::strlen(k.name) && std::memcmp(text.data, k.name, text.len) == 0) return prvalue(type_builtin(s, k.result));
     }
+    // (Of complex numbers: the conjugate, and the real and imaginary parts.)
+    static const char* const complex_parts[] = {"__builtin_conj", "__builtin_creal", "__builtin_cimag"};
+    for (const char* one : complex_parts) {
+        u64 len = std::strlen(one);
+        if (text.len < len || text.len > len + 1 || std::memcmp(text.data, one, len) != 0) continue;
+        char suffix = text.len > len ? text.data[len] : 0;
+        if (suffix != 0 && suffix != 'f' && suffix != 'l') continue;
+        QualType part = type_builtin(s, suffix == 'f' ? Builtin::Float : suffix == 'l' ? Builtin::LongDouble : Builtin::Double);
+        return prvalue(one[11] == 'o' ? type_complex(s, part) : part);
+    }
     // (Where the function returns to, and its frame: addresses.)
     if (str_eq(text, str_lit("__builtin_return_address")) || str_eq(text, str_lit("__builtin_frame_address")) || str_eq(text, str_lit("_ReturnAddress")) ||
         str_eq(text, str_lit("_AddressOfReturnAddress"))) {
@@ -5821,6 +5846,13 @@ QualType decayed(Sema* s, const Expr& e) {
 // The built-in unary operator `op` on an operand that is not a class: unknown() if there is
 // none for it.
 Expr builtin_unary(Sema* s, Tok op, const Expr& e) {
+    if (canonical_type(s, e.type).kind == TypeKind::Complex) {
+        // A complex number: its negation, itself, or with "~" its conjugate; "!" whether it
+        // is zero.
+        if (op == Tok::Plus || op == Tok::Minus || op == Tok::Tilde) return prvalue(canonical(s, e.type) & ~kQualMask);
+        if (op == Tok::Exclaim) return prvalue(type_builtin(s, Builtin::Bool));
+        if (op != Tok::Amp) return unknown();
+    }
     if (canonical_type(s, e.type).kind == TypeKind::Vector && (op == Tok::Plus || op == Tok::Minus || op == Tok::Tilde)) {
         // A vector, element by element: the same type. (The complement only of integers.)
         const Type vc = canonical_type(s, e.type);
@@ -5870,6 +5902,23 @@ Expr builtin_unary(Sema* s, Tok op, const Expr& e) {
 Expr builtin_binary(Sema* s, Tok op, const Expr& a, const Expr& b) {
     const Type ca = canonical_type(s, a.type);
     const Type cb = canonical_type(s, b.type);
+    if (ca.kind == TypeKind::Complex || cb.kind == TypeKind::Complex) {
+        // C's complex numbers, with each other or with real numbers: in the complex type of
+        // the two parts' usual arithmetic conversions.
+        Builtin ea = ca.kind == TypeKind::Complex ? canonical_type(s, ca.a).builtin : promoted(s, a);
+        Builtin eb = cb.kind == TypeKind::Complex ? canonical_type(s, cb.a).builtin : promoted(s, b);
+        Builtin common = common_type(ea, eb);
+        if (common == Builtin::None) return unknown();
+        switch (op) {
+            case Tok::Plus: case Tok::Minus: case Tok::Star: case Tok::Slash: return prvalue(type_complex(s, type_builtin(s, common)));
+            case Tok::EqualEqual: case Tok::ExclaimEqual: case Tok::AmpAmp: case Tok::PipePipe: return prvalue(type_builtin(s, Builtin::Bool));
+            case Tok::Comma: return b;
+            case Tok::Equal: case Tok::PlusEqual: case Tok::MinusEqual: case Tok::StarEqual: case Tok::SlashEqual:
+                if (a.category != kLvalue) return unknown();
+                return lvalue(canonical(s, a.type));
+            default: return unknown();
+        }
+    }
     bool enum_a = ca.kind == TypeKind::Enum;
     bool enum_b = cb.kind == TypeKind::Enum;
     bool scoped = (enum_a && is_scoped_enum(s, ca)) || (enum_b && is_scoped_enum(s, cb));
@@ -7346,7 +7395,21 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
             if (n.first == 0) return unknown();
             return type_expr(t, n.first, depth + 1);
         }
-        case NodeKind::Extension: return n.first != 0 && kw_at(s, n.tok) == Kw::extension ? type_expr(t, n.first, depth + 1) : unknown();
+        case NodeKind::Extension: {
+            if (n.first == 0) return unknown();
+            Expr operand = type_expr(t, n.first, depth + 1);
+            if (kw_at(s, n.tok) == Kw::extension) return operand;
+            // "__real__ z", "__imag__ z": a part of a complex number, an lvalue where z is one;
+            // of a real number, the number itself and zero.
+            if (operand.type == 0) return unknown();
+            const Type oc = canonical_type(s, operand.type);
+            if (oc.kind == TypeKind::Complex) {
+                QualType part = canonical(s, oc.a) | qt_quals(canonical(s, operand.type));
+                return operand.category == kLvalue ? lvalue(part) : prvalue(part & ~kQualMask);
+            }
+            if (!is_arithmetic(oc)) return unknown();
+            return kw_at(s, n.tok) == Kw::real && operand.category == kLvalue ? operand : prvalue(canonical(s, operand.type) & ~kQualMask);
+        }
         default: break;
     }
     switch (n.kind) {

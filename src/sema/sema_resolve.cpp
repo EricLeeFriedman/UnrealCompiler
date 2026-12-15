@@ -943,6 +943,7 @@ QualType read_specifiers(Reader* r) {
     bool is_signed = false;
     bool is_unsigned = false;
     bool saw_int = false;
+    bool complex = false;  // "_Complex double"
     Builtin base = Builtin::None;
     QualType named = 0;
     while (r->pos < r->end) {
@@ -1125,9 +1126,14 @@ QualType read_specifiers(Reader* r) {
                     }
                     continue;
                 }
+                case Kw::complex_:
+                    // "_Complex double", "float _Complex", "__complex__ int": made of two of the
+                    // type the other specifiers name.
+                    complex = true;
+                    r->pos = t + 1;
+                    continue;
                 case Kw::typeof_:
                 case Kw::atomic_:
-                case Kw::complex_:
                     if (k == Kw::atomic_ && !(t + 1 < r->end && tok_is(s, t + 1, Tok::LParen))) {
                         // "_Atomic T": the type it qualifies, which is laid out the same here.
                         r->pos = t + 1;
@@ -1198,11 +1204,14 @@ done:
                 break;
             default: break;
         }
+        // ("_Complex" alone is of double, as GCC has it.)
+        if (b == Builtin::None && complex) b = Builtin::Double;
         // (C89's implicit int: "static x;", "const y = 1;", "f() { ... }".)
         if (b == Builtin::None && s->p->lang_c) b = Builtin::Int;
         if (b == Builtin::None) return 0;
         result = type_builtin(s, b);
     }
+    if (complex) result = type_complex(s, result);
     return add_quals(s, result, quals);
 }
 

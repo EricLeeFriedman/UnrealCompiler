@@ -5,6 +5,8 @@ target triple = "x86_64-pc-windows-msvc"
 
 @"?count@@3HA" = internal global i32 0, align 4
 
+@"?jump@@3PAUJumpSlot@@A" = internal global [256 x i8] zeroinitializer, align 16
+
 define dso_local i32 @"?thrower@@YAHH@Z"(i32 %a0) {
 L0:
   %m0 = alloca [4 x i8], align 4
@@ -138,13 +140,90 @@ L3:
   cleanupret from %cl3 unwind label %L1
 }
 
+define dso_local void @"?jumps_back@@YAXXZ"() personality ptr @__CxxFrameHandler3 {
+L0:
+  %v47 = alloca [4 x i8], align 4
+  %t0 = call ptr @"??0D@@QEAA@H@Z"(ptr %v47, i32 5)
+  invoke void @"longjmp"(ptr @"?jump@@3PAUJumpSlot@@A", i32 1)
+          to label %L2 unwind label %L1
+L2:
+  call void @"??1D@@QEAA@XZ"(ptr %v47)
+  ret void
+L1:
+  %cl1 = cleanuppad within none []
+  call void @"??1D@@QEAA@XZ"(ptr %v47) [ "funclet"(token %cl1) ]
+  cleanupret from %cl1 unwind to caller
+}
+
+define dso_local i32 @"?longjmp_through_objects@@YAHXZ"() personality ptr @__CxxFrameHandler3 {
+L0:
+  %v49 = alloca i32, align 4
+  %v50 = alloca [4 x i8], align 4
+  store i32 0, ptr @"?count@@3HA", align 4
+  store i32 0, ptr %v49, align 4
+  %t0 = call ptr @"??0D@@QEAA@H@Z"(ptr %v50, i32 6)
+  %t1 = call ptr @llvm.frameaddress.p0(i32 0)
+  %t2 = invoke i32 (ptr, ptr, ...) @"_setjmp"(ptr @"?jump@@3PAUJumpSlot@@A", ptr %t1) returns_twice
+          to label %L10 unwind label %L1
+L10:
+  %t3 = icmp eq i32 %t2, 0
+  br i1 %t3, label %L2, label %L3
+L2:
+  invoke void @"?jumps_back@@YAXXZ"()
+          to label %L11 unwind label %L1
+L11:
+  br label %L3
+L3:
+  %t4 = load i32, ptr @"?count@@3HA", align 4
+  store i32 %t4, ptr %v49, align 4
+  call void @"??1D@@QEAA@XZ"(ptr %v50)
+  %t5 = load i32, ptr %v49, align 4
+  %t6 = icmp eq i32 %t5, 1
+  br i1 %t6, label %L4, label %L5
+L4:
+  %t7 = sext i32 0 to i64
+  %t8 = mul i64 %t7, 4
+  %t9 = getelementptr inbounds i8, ptr @"?ended@@3PAHA", i64 %t8
+  %t10 = load i32, ptr %t9, align 4
+  %t11 = icmp eq i32 %t10, 5
+  br label %L5
+L5:
+  %t12 = phi i1 [ false, %L3 ], [ %t11, %L4 ]
+  br i1 %t12, label %L6, label %L7
+L6:
+  %t13 = load i32, ptr @"?count@@3HA", align 4
+  %t14 = icmp eq i32 %t13, 2
+  br label %L7
+L7:
+  %t15 = phi i1 [ false, %L5 ], [ %t14, %L6 ]
+  br i1 %t15, label %L8, label %L9
+L8:
+  %t16 = sext i32 1 to i64
+  %t17 = mul i64 %t16, 4
+  %t18 = getelementptr inbounds i8, ptr @"?ended@@3PAHA", i64 %t17
+  %t19 = load i32, ptr %t18, align 4
+  %t20 = icmp eq i32 %t19, 6
+  br label %L9
+L9:
+  %t21 = phi i1 [ false, %L7 ], [ %t20, %L8 ]
+  %t22 = zext i1 %t21 to i32
+  ret i32 %t22
+L1:
+  %cl1 = cleanuppad within none []
+  call void @"??1D@@QEAA@XZ"(ptr %v50) [ "funclet"(token %cl1) ]
+  cleanupret from %cl1 unwind to caller
+}
+
 define dso_local i32 @"?run@@YAHXZ"() {
 L0:
   %t0 = call i32 @"?constructor_handler@@YAHXZ"()
   %t1 = call i32 @"?c_function_that_may_throw@@YAHXZ"()
   %t2 = mul nsw i32 %t1, 2
   %t3 = add nsw i32 %t0, %t2
-  ret i32 %t3
+  %t4 = call i32 @"?longjmp_through_objects@@YAHXZ"()
+  %t5 = mul nsw i32 %t4, 4
+  %t6 = add nsw i32 %t3, %t5
+  ret i32 %t6
 }
 
 define linkonce_odr dso_local ptr @"??0M@@QEAA@XZ"(ptr %this) comdat personality ptr @__CxxFrameHandler3 {
@@ -236,6 +315,10 @@ declare void @_CxxThrowException(ptr, ptr)
 
 declare i32 @__CxxFrameHandler3(...)
 
+declare ptr @llvm.frameaddress.p0(i32)
+
+declare i32 @"_setjmp"(ptr, ptr, ...) returns_twice
+
 @__ImageBase = external dso_local constant i8
 
 @"??_7type_info@@6B@" = external constant ptr
@@ -255,4 +338,6 @@ $"_CTA1H" = comdat any
 $"_TI1H" = comdat any
 
 @"_TI1H" = linkonce_odr unnamed_addr constant { i32, i32, i32, i32 } { i32 0, i32 0, i32 0, i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"_CTA1H" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32) }, section ".xdata", comdat
+
+declare dso_local void @"longjmp"(ptr, i32)
 

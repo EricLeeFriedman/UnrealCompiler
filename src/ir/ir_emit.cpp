@@ -26225,6 +26225,10 @@ static bool eh_may_throw(const Emit* e, const char* line, u64 len, u64 call_at) 
     ++name;
     if (name < open && *name == '"') ++name;
     if (open - name >= 3 && name[0] == '?' && name[1] == '?' && (name[2] == '1' || (name[2] == '_' && open - name >= 4 && name[3] == 'D'))) return false;
+    // (setjmp, as clang-cl calls it: so that the place it returns to is inside the objects alive
+    // there, which longjmp's unwinding then leaves alone in this function.)
+    if (open - name >= 8 && std::memcmp(name, "_setjmp\"", 8) == 0) return true;
+    if (open - name >= 10 && std::memcmp(name, "_setjmpex\"", 10) == 0) return true;
     if (e->m->unwind && name < open && name[0] != '?' && !(open - name >= 18 && std::memcmp(name, "_CxxThrowException", 18) == 0)) {
         // (A C function throws only if it says so, as longjmp does: "noexcept(false)".)
         u64 n = static_cast<u64>(open - name);

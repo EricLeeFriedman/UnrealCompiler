@@ -1,0 +1,55 @@
+// "__builtin_bit_cast" in constants: a comparison category's constants made of its enums' (as
+// MSVC's <compare> makes them), a float's bits and back. And "x > 0" of a class with a
+// three-way comparison of its own, beside a base's operator> that takes it no better: the
+// rewritten one, which takes x as it is. A constant of a class with no constructor made of
+// another of it in braces: a copy.
+template <class To, class From> constexpr To bit_cast_of(const From& v) noexcept { return __builtin_bit_cast(To, v); }
+namespace std {
+enum class order_bits : signed char { less = -1, greater = 1 };
+enum class equal_bits : signed char { equal = 0 };
+struct strong_ordering {
+    template <int> constexpr strong_ordering() = delete;
+    static const strong_ordering less, equal, greater;
+    friend constexpr bool operator==(const strong_ordering&, const strong_ordering&) noexcept = default;
+    friend constexpr bool operator<(strong_ordering o, int) noexcept { return o.value < 0; }
+    friend constexpr bool operator>(strong_ordering o, int) noexcept { return o.value > 0; }
+    signed char value;
+};
+inline constexpr strong_ordering strong_ordering::less{bit_cast_of<strong_ordering>(order_bits::less)};
+inline constexpr strong_ordering strong_ordering::equal{bit_cast_of<strong_ordering>(equal_bits::equal)};
+inline constexpr strong_ordering strong_ordering::greater{bit_cast_of<strong_ordering>(order_bits::greater)};
+}  // namespace std
+using ordering = std::strong_ordering;
+static_assert(ordering::less.value == -1 && ordering::greater == ordering::greater && !(ordering::less == ordering::equal));
+static_assert(bit_cast_of<unsigned>(1.0f) == 0x3f800000u && bit_cast_of<float>(0x40000000u) == 2.0f);
+static_assert(bit_cast_of<long long>(-1.0) < 0 && bit_cast_of<signed char>(std::order_bits::greater) == 1);
+
+struct wide {
+    unsigned long long lo;
+    unsigned long long hi;
+    constexpr wide(int v) : lo(static_cast<unsigned long long>(v)), hi(v < 0 ? ~0ull : 0) {}
+    friend constexpr bool operator>(const wide& a, const wide& b) { return a.hi != b.hi ? a.hi > b.hi : a.lo > b.lo; }
+    friend constexpr bool operator<(const wide& a, const wide& b) { return b > a; }
+};
+struct signed_wide : wide {
+    using wide::wide;
+    friend constexpr ordering operator<=>(const signed_wide& a, const signed_wide& b) {
+        long long x = static_cast<long long>(a.hi);
+        long long y = static_cast<long long>(b.hi);
+        if (x != y) return x < y ? ordering::less : ordering::greater;
+        return a.lo < b.lo ? ordering::less : a.lo > b.lo ? ordering::greater : ordering::equal;
+    }
+};
+constexpr signed_wide minus_three(-3);
+static_assert(!(minus_three > 0) && minus_three < 0 && !(0 < minus_three));
+
+struct small { signed char v; };
+constexpr small three{3};
+inline constexpr small copied{three};
+
+int below(signed_wide v) { return v < 0; }
+int above(signed_wide v) { return v > 0; }
+
+int run(void) {
+    return below(signed_wide(-5)) + above(signed_wide(-5)) * 10 + above(signed_wide(7)) * 100 + (ordering::greater > 0) * 1000 + copied.v * 10000;
+}

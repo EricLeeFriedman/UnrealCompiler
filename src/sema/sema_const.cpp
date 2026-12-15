@@ -4013,6 +4013,17 @@ bool fill_slots(Eval* e, QualType type, u32 object, u32 at, u32* item, bool own_
 // An aggregate of class type `record` from the braced list whose first initializer is `first`.
 bool aggregate_object(Eval* e, QualType record, u32 first, Value* out, u32 depth) {
     Sema* s = e->s;
+    if (first != 0 && s->p->nodes.data[first].next == 0 && s->p->nodes.data[first].kind != NodeKind::InitList) {
+        // (Of one object of the class itself, "A b{a};": a copy of it, not its first member made
+        // of it.)
+        bool invalid = false;
+        QualType given = unevaluated_type(s, first, e->env, &invalid);
+        if (given != 0 && !invalid && !is_unresolved(s, given) && (canonical(s, given) & ~kQualMask) == (canonical(s, record) & ~kQualMask)) {
+            Value whole = {};
+            if (!eval(e, first, &whole, depth + 1)) return false;
+            return (is_record_value(s, whole) && copy_object(e, whole, out)) || fail(e, Why::Call);
+        }
+    }
     u32 length = slot_count(s, record, 0);
     if (length == 0 || !new_block(e, record, length, out)) return fail(e, Why::Call);
     u32 item = first;
@@ -4938,6 +4949,100 @@ static bool types_compatible(Sema* s, QualType a, QualType b, u32 depth) {
         return bounds && types_compatible(s, canonical(s, ca.a), canonical(s, cb.a), depth + 1);
     }
     return false;
+}
+
+// The one member of a class that has no bases and one field, a number or an enum
+// (std::strong_ordering's "signed char _Value"): its type. 0 for any other.
+static QualType lone_number_field(Sema* s, QualType record) {
+    const Type c = canonical_type(s, record);
+    Why why = Why::None;
+    const RecordLayout* layout = c.kind == TypeKind::Record ? layout_of(s, c.a, c.d, &why) : nullptr;
+    if (layout == nullptr || layout->base_count != 0 || layout->field_count != 1 || (layout->flags & kLayoutUnion)) return 0;
+    u32 field = s->field_decls.data[layout->first_field];
+    QualType type = s->p->decls.data[field].kind == DeclKind::Field ? decl_type(s, field, layout->inst) : 0;
+    if (type == 0 || is_unresolved(s, type)) return 0;
+    const TypeKind kind = canonical_type(s, type).kind;
+    return kind == TypeKind::Builtin || kind == TypeKind::Enum ? type : 0;
+}
+
+// "__builtin_bit_cast(T, x)" (std::bit_cast; MSVC's _Bit_cast, which makes strong_ordering's
+// constants of its enums): the bytes of x read as a T. Of numbers and enums, and of classes
+// whose one member is such, of one size each side.
+static bool eval_bit_cast(Eval* e, const Node& n, Value* out, u32 depth) {
+    Sema* s = e->s;
+    if (n.first == 0) return fail(e, Why::Constant);
+    const Node& tn = s->p->nodes.data[n.first];
+    QualType to = read_type_id(s, tn.tok, tn.extra, e->env);
+    if (to == 0) return fail(e, Why::Constant);
+    if (is_unresolved(s, to)) return fail(e, unresolved_why(s, to));
+    to = canonical(s, to) & ~kQualMask;
+    bool invalid = false;
+    QualType from_type = tn.next != 0 ? unevaluated_type(s, tn.next, e->env, &invalid) : 0;
+    if (from_type == 0 || invalid || is_unresolved(s, from_type)) return fail(e, Why::Constant);
+    from_type = canonical(s, from_type) & ~kQualMask;
+    u64 to_size = 0;
+    u64 from_size = 0;
+    u32 align = 0;
+    Why why = Why::None;
+    if (!sema_size_align(s, to, &to_size, &align, &why) || !sema_size_align(s, from_type, &from_size, &align, &why) || to_size != from_size || to_size > 8 || to_size == 0) {
+        return fail(e, Why::Constant);
+    }
+    Value from = {};
+    if (!eval(e, tn.next, &from, depth + 1)) return false;
+    // The number x is, or holds as its one member, and that number's type.
+    QualType number_type = from_type;
+    if (canonical_type(s, from_type).kind == TypeKind::Record) {
+        number_type = lone_number_field(s, from_type);
+        u64 have = 0;
+        const Value* cells = number_type != 0 && is_record_value(s, from) ? block_slots(e, from.object, &have) : nullptr;
+        if (cells == nullptr || from.bits >= have) return fail(e, Why::Constant);
+        from = cells[from.bits];
+    }
+    const Type nc = number_type != 0 ? canonical_type(s, number_type) : Type{};
+    if (!(nc.kind == TypeKind::Enum || nc.kind == TypeKind::Builtin) || (from.object != 0)) return fail(e, Why::Constant);
+    u64 bytes = from.bits;
+    if (is_floating(s, from)) {
+        double d = as_double(from);
+        if (to_size == 4) {
+            float f = static_cast<float>(d);
+            u32 b32 = 0;
+            std::memcpy(&b32, &f, sizeof(b32));
+            bytes = b32;
+        }
+    }
+    if (to_size < 8) bytes &= (u64{1} << (to_size * 8)) - 1;
+    // Read as T: a number of T's type, or a class's one member.
+    QualType target = to;
+    bool record = canonical_type(s, to).kind == TypeKind::Record;
+    if (record) target = lone_number_field(s, to);
+    const Type tc = target != 0 ? canonical_type(s, target) : Type{};
+    if (!(tc.kind == TypeKind::Enum || tc.kind == TypeKind::Builtin)) return fail(e, Why::Constant);
+    Value made = {};
+    if (is_floating_type(s, target)) {
+        double d = 0;
+        if (to_size == 4) {
+            float f = 0;
+            u32 b32 = static_cast<u32>(bytes);
+            std::memcpy(&f, &b32, sizeof(f));
+            d = static_cast<double>(f);
+        } else {
+            std::memcpy(&d, &bytes, sizeof(d));
+        }
+        made = floating_value(s, d, target);
+    } else {
+        bool ok = false;
+        made = convert_to(s, make_value(bytes, 64, true), target, &ok);
+        if (!ok) return fail(e, Why::Constant);
+    }
+    if (!record) {
+        *out = made;
+        return true;
+    }
+    u64 have = 0;
+    Value* cells = new_block(e, to, 1, out) ? block_slots(e, out->object, &have) : nullptr;
+    if (cells == nullptr || have == 0) return fail(e, Why::Call);
+    cells[0] = made;
+    return true;
 }
 
 // "__builtin_choose_expr(c, a, b)" at `node`: the operand its constant condition chooses.
@@ -7579,6 +7684,7 @@ bool eval(Eval* e, u32 node, Value* out, u32 depth) {
         case NodeKind::Builtin: {
             if (kw_at(s, n.tok) == Kw::builtin_types_compatible_p) return types_compatible_value(e, n.first, out);
             if (kw_at(s, n.tok) == Kw::builtin_choose_expr || kw_at(s, n.tok) == Kw::generic_) return eval_chosen(e, node, out, depth);
+            if (kw_at(s, n.tok) == Kw::builtin_bit_cast) return eval_bit_cast(e, n, out, depth);
             // "offsetof(T, m)": how far into a T its member m is, in bytes.
             if (kw_at(s, n.tok) != Kw::builtin_offsetof || n.first == 0) return fail(e, Why::Constant);
             const Node& tn = s->p->nodes.data[n.first];

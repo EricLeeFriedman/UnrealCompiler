@@ -819,6 +819,8 @@ struct OverloadResult {
                             // each other, function_templates_surely_tied)
     u8 user_operands;  // Chosen: bit i if argument i (operand i, for an operator) goes through a
                        // constructor or a conversion function, or into an ellipsis
+    u8 levels;  // Chosen, by resolve_operator: each operand's own level, as in worst, two bits each
+                //   from bit 0 (operand 0), for the first four
     Expr value;
     u32 decl;   // Chosen: the function, and the instance it is in
     u32 inst;

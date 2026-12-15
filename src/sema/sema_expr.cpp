@@ -6361,10 +6361,20 @@ Expr operator_expr(Typer* t, Tok op, u32 name, const Expr* operands, u32 count, 
             // operator== that takes both exactly: that one, rewritten, is the better
             // (nlohmann::json's "j != 0" by its "template <class S> operator==(S) const" beside
             // its operator!=(const basic_json&)). So too "a < b" by an operator< of a base,
-            // beside the class's own operator<=> ("_Signed128 < _Signed128" in MSVC's STL).
+            // beside the class's own operator<=> ("_Signed128 < _Signed128" in MSVC's STL, and
+            // "_Signed128 > 0", the 0 made a _Signed128 for either): the rewritten one takes no
+            // operand worse and some better.
             if (rewritten != 0 && r.worst > 1) {
                 OverloadResult other = resolve_operator(s, t->function, rewritten, operands, count, true);
-                if (other.kind == Overload::Chosen && other.worst == 1) {
+                bool better = false;
+                bool worse = false;
+                for (u32 i = 0; i < count && i < 4; ++i) {
+                    u32 mine = (other.levels >> (2 * i)) & 3u;
+                    u32 theirs = (r.levels >> (2 * i)) & 3u;
+                    better = better || mine < theirs;
+                    worse = worse || mine > theirs;
+                }
+                if (other.kind == Overload::Chosen && better && !worse) {
                     judge_chosen(t, other.decl);
                     want_body(s, other.decl, other.inst);
                     note_operator(t, other.decl, other.inst, kWhyNone, other.reversed);

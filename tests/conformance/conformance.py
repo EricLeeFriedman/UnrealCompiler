@@ -549,6 +549,8 @@ def stl_build_and_run(args, folder, compiler, name, sources, flags, link, compil
         obj = f"{name}{i}.obj"
         rc, out = sh([compiler, *flags, "/D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH", "/I", args.stl_include, "/I", os.path.dirname(source),
                       "/c", source, f"/Fo{obj}"], folder, 600, env)
+        with open(os.path.join(folder, name + ".compile.txt"), "a", encoding="utf-8") as f:
+            f.write(out or "")
         if rc != 0:
             return "error", (out or "")[-1500:]
         objects.append(obj)
@@ -591,7 +593,11 @@ def run_stl_test(args, test):
         if status == "error":
             return "error", detail
         if ours < len(sources):
-            return "fallback", "\n".join(line.split("\t")[-1] for line in lines if not line.startswith("ours"))[:800] or "no frontend log"
+            # (With the functions our module left out, and why: what UCC_VERBOSE prints.)
+            compiled = open(os.path.join(folder, "ucc.compile.txt"), encoding="utf-8", errors="replace").read()
+            missing = [line.strip() for line in compiled.splitlines() if "not generated" in line or ": error" in line]
+            why = [line.split("\t")[-1] for line in lines if not line.startswith("ours")] + missing[:6]
+            return "fallback", "\n".join(why)[:1200] or "no frontend log"
         return status, detail
     finally:
         shutil.rmtree(folder, ignore_errors=True)

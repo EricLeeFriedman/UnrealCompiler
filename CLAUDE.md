@@ -30,3 +30,15 @@ Before finishing, build and run the tests with `python build.py all` (a new
 source file goes in build.py's COMPONENTS or PROGRAMS). The tests include `lint.no_heap` and `lint.plain_data`,
 which reject most violations of the above. After changing `src/base`, check that
 `tools/mutation/mutate_base.py` has no stale entries.
+
+## The `backend` branch
+
+Work on our own backend lives on the long-lived branch `backend`: its pull requests target
+`backend`, never `main`, and the branch merges to `main` once, when it is complete.
+
+Keep `backend` current with `main`, so it has the latest frontend and test-suite fixes: merge
+`main` into `backend` at least daily while backend work is under way, and before starting each
+series of backend pull requests. Do it as a pull request into `backend` that is merged with a
+merge commit (not squashed, and never a rebase), so the next merge from `main` stays clean. If
+`main` and `backend` both changed a file, keep both sides' changes; in `.github/workflows/ci.yml`
+keep every job name in the `needs` of "CI passed".

@@ -727,7 +727,21 @@ u32 lookup_local(Parser* p, u32 scope, u32 name) {
         if (n.count <= 3 && n.scopes[0] != scope && n.scopes[1] != scope && n.scopes[2] != scope) return 0;
     }
     u32* found = p->names.find((u64{scope} << 32) | name);
-    return found != nullptr ? *found : 0;
+    if (found == nullptr) return 0;
+    // A function first declared as a friend in a class is not found by its name in the
+    // namespace, [namespace.memdef]/3, only by the arguments' classes: the namespace's own
+    // declaration before it, if any. (ranges::iter_move, the object, beside the views'
+    // iterators' "friend iter_move(const _Iterator&)".)
+    u32 decl = *found;
+    for (u32 steps = 0; decl != 0 && steps < 64; ++steps) {
+        const Decl& d = p->decls.data[decl];
+        bool friend_function = (d.flags & kDeclFriend) && (d.kind == DeclKind::Function || d.kind == DeclKind::FunctionTemplate) &&
+                               p->scopes.data[scope].kind == ScopeKind::Namespace;
+        if (!friend_function) return decl;
+        decl = d.prev_named;
+        while (decl != 0 && p->decls.data[decl].scope != scope) decl = p->decls.data[decl].prev_named;
+    }
+    return decl == 0 ? 0 : *found;
 }
 
 static u32 lookup_linked(Parser* p, u32 scope, u32 name) {

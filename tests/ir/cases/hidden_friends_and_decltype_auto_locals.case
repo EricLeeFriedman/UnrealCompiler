@@ -1,0 +1,46 @@
+// A function first declared as a friend is not found by its name in the namespace, only by its
+// arguments' classes: the namespace's object of that name is. noexcept of a call that moves an
+// argument into a by-value parameter follows the move constructor. The address of a constexpr
+// null pointer; a range-for variable with an attribute after its name; decltype(auto) returning a
+// local declared with auto; and an empty class with a defaulted operator== is not compared by
+// its bytes.
+namespace lib {
+    struct callable { template <class T> constexpr int operator()(T) const { return 7; } };
+    inline namespace objects { inline constexpr callable touch; }
+    template <class V> struct view { struct it { int v; friend constexpr int touch(const it& i) { return i.v; } }; };
+}
+struct mover {
+    int* p;
+    mover(int* q) : p(q) {}
+    mover(mover&& o) noexcept : p(o.p) { o.p = nullptr; }
+};
+struct thrower {
+    int* p;
+    thrower(int* q) : p(q) {}
+    thrower(thrower&& o) : p(o.p) {}
+};
+template <class T> T&& make() noexcept;
+template <class T> void take(T) noexcept;
+struct incomplete;
+constexpr incomplete* nothing = nullptr;
+constexpr incomplete* const* where = &nothing;
+struct counter {
+    int n;
+    constexpr decltype(auto) bumped() { auto copy = *this; ++copy.n; return copy; }
+};
+struct empty_eq { bool operator==(const empty_eq&) const = default; };
+
+int run(void) {
+    int r = lib::touch(0);
+    lib::view<int>::it i{3};
+    r += touch(i) * 10;
+    if constexpr (noexcept(take<mover>(make<mover>()))) r += 100;
+    if constexpr (!noexcept(take<thrower>(make<thrower>()))) r += 200;
+    r += (where == &nothing) * 1000;
+    int a[3] = {1, 2, 3};
+    for (auto&& x [[maybe_unused]] : a) r += x * 10000;
+    counter c{4};
+    r += c.bumped().n * 100000;
+    if constexpr (!__is_trivially_equality_comparable(empty_eq)) r += 1000000;
+    return r;
+}

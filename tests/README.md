@@ -25,6 +25,10 @@
   compare the record layouts of whole translation units with clang's
   `-fdump-record-layouts-complete`.
 
+- `conformance/`: public compiler test suites (GCC's torture tests, clang's `-verify` tests) run
+  against our frontend, and the baseline of the tests that pass. See
+  [docs/conformance.md](../docs/conformance.md).
+
 Still to come: correctness checks against clang-cl. Every milestone gate is an
 automated differential check: the same TU compiled by clang-cl and by our compiler must agree
 on record layouts, mangled names, calling convention and runtime behaviour. The inputs are

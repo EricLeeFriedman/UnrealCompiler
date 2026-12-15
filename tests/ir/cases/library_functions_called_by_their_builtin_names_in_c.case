@@ -1,0 +1,9 @@
+int strcmp(const char*, const char*);
+int run(void) {
+    char text[8];
+    int counts[4];
+    __builtin_memset(counts, 0, sizeof counts);
+    __builtin_strcpy(text, "abc");
+    if (__builtin_strcmp(text, "abc") != 0) __builtin_abort();
+    return counts[2] + __builtin_abs(-7) * 10 + (int)__builtin_strlen(text) + (__builtin_strchr(text, 'c') - text) * 100;
+}

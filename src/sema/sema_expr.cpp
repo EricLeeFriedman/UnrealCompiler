@@ -3870,7 +3870,7 @@ u32 pick_function(Sema* s, u32 first, u32 inst, u32 argc, u32 object_quals, bool
     u32 fit_count = 0;
     for (u32 i = 0; i < count; ++i) {
         const Type& ft = type_of(s, types[i]);
-        if (argc >= required[i] && (argc <= ft.c || (ft.flags & kTypeVariadic) != 0)) fits[fit_count++] = i;
+        if (argc >= required[i] && (argc <= ft.c || (ft.flags & (kTypeVariadic | kTypeNoProto)) != 0)) fits[fit_count++] = i;
     }
     if (fit_count == 0) return 0;
     if (fit_count == 1) return decls[fits[0]];
@@ -4577,7 +4577,7 @@ Expr call_object(Typer* t, u64 call, u32 callee, u32 argc, u32 depth, u32 object
         c = type_of(s, function);
     }
     if (c.kind != TypeKind::Function) return unknown();
-    if (argc < c.c || (argc > c.c && !(c.flags & kTypeVariadic))) {
+    if (argc < c.c || (argc > c.c && !(c.flags & (kTypeVariadic | kTypeNoProto)))) {
         t->invalid = true;
         return unknown();
     }
@@ -11353,7 +11353,7 @@ int invocable_with(Sema* s, QualType callable, const QualType* args, u32 argc, Q
     }
     const Type ft = canonical_type(s, function);
     if (ft.kind != TypeKind::Function) return -1;
-    if (argc < (required < ft.c ? required : ft.c) || (argc > ft.c && !(ft.flags & kTypeVariadic))) return 0;
+    if (argc < (required < ft.c ? required : ft.c) || (argc > ft.c && !(ft.flags & (kTypeVariadic | kTypeNoProto)))) return 0;
     for (u32 i = 0; i < ft.c && i < argc; ++i) {
         int converts = expr_converts(s, given[i], s->type_lists.data[ft.b + i]);
         if (converts != 1) return converts;

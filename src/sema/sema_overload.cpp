@@ -1922,7 +1922,8 @@ void add_candidate(Set* set, u32 decl, u32 inst, const Expr* object, const Expr*
     u32 declared = 0;
     bool pack = false;
     u32 needed = required_params(s, fn, &declared, &pack);
-    bool variadic = (ft.flags & kTypeVariadic) != 0;
+    // (A C function with no prototype takes any arguments, as the variadic part of one does.)
+    bool variadic = (ft.flags & (kTypeVariadic | kTypeNoProto)) != 0;
     if (!pack && declared != ft.c) {
         set->list.push(c);  // "(void)" through a typedef and the like
         return;

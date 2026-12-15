@@ -214,9 +214,44 @@ jobs:
           gh release create $tag dist/UnrealCompiler-Win64.zip --target $env:GITHUB_SHA --title "UnrealCompiler $tag" --notes $notes
 
   # The one check main requires: every build passed, or none was needed.
+  # The public test suites (tests/conformance, docs/conformance.md): no test in
+  # tests/conformance/baseline may stop passing.
+  conformance:
+    name: Conformance suites
+    needs: changes
+    if: needs.changes.outputs.build == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: ~/conformance-cache
+          key: conformance-${{ hashFiles('tests/conformance/conformance.py') }}
+      - name: Build the frontend
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=clang++
+          cmake --build build --target ucc-frontend
+      - name: Fetch the suites at their pinned commits
+        run: python3 tests/conformance/conformance.py fetch --cache ~/conformance-cache
+      - name: GCC torture
+        run: |
+          python3 tests/conformance/conformance.py run torture --cache ~/conformance-cache --ucc-frontend build/tests/sema/ucc-frontend --out torture.json
+          python3 tests/conformance/conformance.py check torture.json
+      - name: clang -verify
+        if: always()
+        run: |
+          python3 tests/conformance/conformance.py run clang-verify --cache ~/conformance-cache --ucc-frontend build/tests/sema/ucc-frontend --out clang-verify.json
+          python3 tests/conformance/conformance.py check clang-verify.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: conformance-results
+          path: "*.json"
+
   passed:
     name: CI passed
-    needs: [changes, windows, linux, ubt, package]
+    needs: [changes, windows, linux, ubt, package, conformance]
     if: always()
     runs-on: ubuntu-24.04
     steps:

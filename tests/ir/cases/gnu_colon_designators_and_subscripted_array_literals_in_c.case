@@ -1,0 +1,7 @@
+struct S { int a, b; char c; };
+static struct S s = { b: 5, a: 2 };
+static int pick(int i) { return (int[]){ 10, 20, 30 }[i] + ((struct S){ c: 3, a: 1 }).c; }
+static int sum(const int *p, int n) { int t = 0; for (int i = 0; i < n; ++i) t += p[i]; return t; }
+int run(void) {
+    return s.a + s.b * 10 + pick(1) * 100 + sum((int[]){ 1, 2, 3, 4 }, 4) * 10000;
+}

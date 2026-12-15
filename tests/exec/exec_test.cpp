@@ -1050,7 +1050,7 @@ static void test_uba(Arena* arena) {
     CHECK(summary.succeeded == 5 && summary.failed == 0);
     CHECK(stats.agents == 4);
     // 0 (local only) is held here; agents get 1 (given back), 2 (fails there) and 3; 1 and 2 then run here.
-    CHECK(stats.sent == 3 && stats.ran == 1 && stats.given_back == 2);
+    CHECK(stats.sent == 3 && stats.ran == 1 && stats.given_back == 1 && stats.failed == 1);
     CHECK(summary.remote == 1 && summary.returned == 2);
     CHECK(results[3].remote && !results[0].remote && !results[1].remote && !results[2].remote && !results[4].remote);
     CHECK(g_uba.gave_back == 1 && g_uba.cancelled == 1);

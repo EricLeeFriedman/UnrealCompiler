@@ -354,7 +354,12 @@ static int build(Arena* arena, const Options& options, Str path) {
             if (stats.given_back != 0) {
                 put(&text, ", ");
                 put_u64(&text, stats.given_back);
-                put(&text, " failed there or were given back and ran here");
+                put(&text, " given back unfinished and run here");
+            }
+            if (stats.failed != 0) {
+                put(&text, ", ");
+                put_u64(&text, stats.failed);
+                put(&text, " failed there and run here");
             }
             put_char(&text, '\n');
         }

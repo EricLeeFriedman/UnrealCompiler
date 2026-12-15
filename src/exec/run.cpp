@@ -171,14 +171,26 @@ static void skip_dependents(Runner* r, Arena* arena, u32 failed) {
     temp_end(temp);
 }
 
-// The lines printed for a finished action: "[3/120] Compile [x64] Actor.cpp", then its output.
-// One an agent ran ends " (remote)".
+// The lines printed for a finished action, as UBT's ActionLogger prints them: "[3/120] Compile
+// [x64] Actor.cpp" for every action, then its output. An action whose tool names its input
+// itself, as cl does (bShouldOutputStatusDescription false), has that first line of its output
+// in place of its status, and the rest after. One an agent ran ends " (remote)".
 static Str report_text(Runner* r, Arena* arena, u32 index, const SpawnResult& spawn, u32 sequence, bool remote) {
     const Graph& graph = *r->graph;
     const Action& action = graph.actions[index];
     bool failed = !spawn.started || spawn.exit_code != 0;
-    bool show_status = failed || (!r->options.quiet && (action.flags & kActionShowStatus));
+    bool show_status = failed || !r->options.quiet;
     bool show_log = failed || (!r->options.quiet && (action.flags & kActionShowLog));
+    Str status = graph_str(&graph, action.status);
+    Str log = spawn.output;
+    if (!(action.flags & kActionShowStatus) && log.len != 0) {
+        u64 end = 0;
+        while (end < log.len && log.data[end] != '\n') ++end;
+        u64 next = end < log.len ? end + 1 : end;
+        if (end != 0 && log.data[end - 1] == '\r') --end;
+        if (end != 0) status = Str{log.data, end};
+        log = Str{log.data + next, log.len - next};
+    }
     Text text = {};
     text_init(&text, arena);
     if (show_status) {
@@ -187,15 +199,16 @@ static Str report_text(Runner* r, Arena* arena, u32 index, const SpawnResult& sp
         put_char(&text, '/');
         put_u64(&text, r->total);
         put(&text, "] ");
-        put(&text, graph_str(&graph, action.description));
-        put_char(&text, ' ');
-        put(&text, graph_str(&graph, action.status));
+        Str description = graph_str(&graph, action.description);
+        put(&text, description);
+        if (description.len != 0) put_char(&text, ' ');
+        put(&text, status);
         if (remote) put(&text, " (remote)");
         put_char(&text, '\n');
     }
-    if (show_log && spawn.output.len != 0) {
-        put(&text, spawn.output);
-        if (spawn.output.data[spawn.output.len - 1] != '\n') put_char(&text, '\n');
+    if (show_log && log.len != 0) {
+        put(&text, log);
+        if (log.data[log.len - 1] != '\n') put_char(&text, '\n');
     }
     if (!spawn.started) {
         put(&text, "ucc-build: could not start ");

@@ -57,7 +57,9 @@ using UbaChar = wchar_t;
 using UbaChar = char;
 #endif
 struct UbaApi {
-    void* (*LogWriter_GetDefault)();
+    // UBA's log goes through a callback (as UBT's): type 0 error, 1 warning, 2 info, 3 detail, 4 debug.
+    void* (*CreateCallbackLogWriter)(void (*begin)(), void (*end)(), void (*log)(u8 type, const UbaChar* text, u32 length));
+    void (*DestroyCallbackLogWriter)(void* writer);
     void* (*NetworkServer_Create)(void* writer, u32 workers, u32 send_size, u32 receive_timeout_s, bool quic);
     bool (*NetworkServer_StartListen)(void* server, int port, const UbaChar* ip, const UbaChar* crypto);
     bool (*NetworkServer_AddClient)(void* server, const UbaChar* ip, int port, const UbaChar* crypto);

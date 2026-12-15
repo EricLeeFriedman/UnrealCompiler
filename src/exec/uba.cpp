@@ -153,6 +153,18 @@ static void print_line(const char* prefix, const UbaChar* text) {
 
 // ---------------------------------------------------------------- callbacks from UBA's threads
 
+// UBA's own log, shown as UBT's UBA executor shows it: errors, warnings and information; its
+// detail and debug lines (a line per file an agent stores, for one) are left out.
+static void on_log_scope() {}
+static void on_log(u8 type, const UbaChar* text, u32 length) {
+    if (type > 2) return;
+    UbaChar line[1024] = {};
+    u32 n = length < 1023 ? length : 1023;
+    for (u32 i = 0; i < n; ++i) line[i] = text[i];
+    line[n] = 0;
+    print_line(type == 0 ? "error: " : type == 1 ? "warning: " : "", line);
+}
+
 // An agent asks for work and UBA's queue is empty. If an action is ready for it, a remote slot
 // queues it; waiting for that here means the agent gets it in this answer.
 static void on_remote_available(void* user, bool cross_architecture) {
@@ -523,8 +535,8 @@ Uba* uba_start_with(Arena* arena, const UbaOptions& options, u32 action_count, c
 
     static const UbaChar kEmpty[1] = {};
     heap_allow_begin("UbaHost.dll allocates");
-    uba->writer = api.LogWriter_GetDefault();
-    uba->network = api.NetworkServer_Create(uba->writer, kNetworkWorkers, kSendSize, kReceiveTimeoutSeconds, false);
+    uba->writer = api.CreateCallbackLogWriter(on_log_scope, on_log_scope, on_log);
+    if (uba->writer) uba->network = api.NetworkServer_Create(uba->writer, kNetworkWorkers, kSendSize, kReceiveTimeoutSeconds, false);
     if (uba->network)
         uba->storage = api.StorageServer_Create(uba->network, uba->root_dir.ptr, kStoreCapacity, true, uba->writer, kEmpty);
     if (uba->storage) {
@@ -580,7 +592,8 @@ Uba* uba_start(Arena* arena, const UbaOptions& options, u32 action_count) {
         errf("ucc-build: %s has no %s\n", push_str(arena, text_str(&path)).data, #name); \
         complete = false;                                                              \
     }
-    UC_UBA_FUNCTION(LogWriter_GetDefault)
+    UC_UBA_FUNCTION(CreateCallbackLogWriter)
+    UC_UBA_FUNCTION(DestroyCallbackLogWriter)
     UC_UBA_FUNCTION(NetworkServer_Create)
     UC_UBA_FUNCTION(NetworkServer_StartListen)
     UC_UBA_FUNCTION(NetworkServer_AddClient)
@@ -655,11 +668,13 @@ UbaStats uba_stop(Uba* uba, bool print_summary) {
     if (uba->session) api.SessionServer_Destroy(uba->session);
     if (uba->storage) api.StorageServer_Destroy(uba->storage);
     if (uba->network) api.NetworkServer_Destroy(uba->network);
+    if (uba->writer) api.DestroyCallbackLogWriter(uba->writer);
     heap_allow_end();
     uba->coordinator = nullptr;
     uba->session = nullptr;
     uba->storage = nullptr;
     uba->network = nullptr;
+    uba->writer = nullptr;
     return uba->stats;
 }
 

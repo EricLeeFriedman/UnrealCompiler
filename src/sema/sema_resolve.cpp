@@ -1198,6 +1198,8 @@ done:
                 break;
             default: break;
         }
+        // (C89's implicit int: "static x;", "const y = 1;", "f() { ... }".)
+        if (b == Builtin::None && s->p->lang_c) b = Builtin::Int;
         if (b == Builtin::None) return 0;
         result = type_builtin(s, b);
     }

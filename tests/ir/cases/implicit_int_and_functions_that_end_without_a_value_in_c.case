@@ -1,0 +1,12 @@
+static twice(int x) { return x * 2; }
+const limit = 7;
+static count;
+maybe(int give) { if (give) return give + 1; }
+bare(int give) { if (give) return 5; return; }
+int run(void) {
+    register r = 3;
+    count = twice(r);
+    maybe(0);
+    bare(0);
+    return count * 100 + limit * 10 + maybe(1) + bare(1) - 5;
+}

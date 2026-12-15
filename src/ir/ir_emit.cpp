@@ -16762,6 +16762,15 @@ void statement_inner(Emit* e, u32 node) {
                 return;
             }
             if (n.first == 0) {
+                if ((sc.kind == kBool || sc.kind == kInt || sc.kind == kFloat || sc.kind == kPointer) && s->p->lang_c && !e->is_destructor) {
+                    // C89 allows "return;" in a function that returns a value: the caller must not
+                    // use it. An undefined value, as clang returns.
+                    leave(e);
+                    ensure_block(e);
+                    putf(e->out, "  ret %s undef\n", reg_type(sc));
+                    e->terminated = true;
+                    return;
+                }
                 if (sc.kind != kVoid) {
                     fail(e, "a return without a value");
                     return;
@@ -20188,6 +20197,10 @@ bool emit_function(Module* m, u32 fn, u32 inst, Str name, const char** why) {
             } else if (d.name != 0 && d.name < kNameSpecial && str_eq(ident_text(s, d.name), str_lit("main")) &&
                        p->scopes.data[d.scope].parent == 0) {
                 put(e->out, str_lit("  ret i32 0\n"));  // main returns 0 if it does not say
+            } else if (p->lang_c && (sc.kind == kBool || sc.kind == kInt || sc.kind == kFloat || sc.kind == kPointer)) {
+                // In C flowing off the end is allowed when the caller does not use the value
+                // (C17 6.9.1p12): an undefined value, as clang has it.
+                putf(e->out, "  ret %s undef\n", reg_type(sc));
             } else {
                 put(e->out, str_lit("  unreachable\n"));  // flowing off the end has no meaning
             }

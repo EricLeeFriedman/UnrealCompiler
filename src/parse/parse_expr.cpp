@@ -1309,8 +1309,10 @@ bool parse_cast_expression(Parser* p) {
                     // (A compound literal is a postfix expression: "(int[]){0, 1, 2}[i]".)
                     return ok && parse_postfix_after(p, made);
                 }
+                // (An operand that is no expression, "(void)throw;", is left out: what p->node
+                // holds then is not its node.)
                 ok = parse_cast_expression(p);
-                node_add(p, made, p->node);
+                if (ok) node_add(p, made, p->node);
                 p->node = made;
                 return ok;
             }

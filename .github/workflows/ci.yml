@@ -214,12 +214,12 @@ jobs:
           gh release create $tag dist/UnrealCompiler-Win64.zip --target $env:GITHUB_SHA --title "UnrealCompiler $tag" --notes $notes
 
   # The one check main requires: every build passed, or none was needed.
-  # The public test suites (tests/conformance, docs/conformance.md), on the conformance branch and
-  # the pull requests into it: no test in tests/conformance/baseline may stop passing.
+  # The public test suites (tests/conformance, docs/conformance.md): no test in
+  # tests/conformance/baseline may stop passing.
   conformance:
     name: Conformance suites
     needs: changes
-    if: needs.changes.outputs.build == 'true' && (github.base_ref == 'conformance' || github.ref == 'refs/heads/conformance')
+    if: needs.changes.outputs.build == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:

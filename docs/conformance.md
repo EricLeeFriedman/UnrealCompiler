@@ -6,9 +6,6 @@ what it should with a useful error. Public compiler test suites do. This page sa
 run, how they are adapted to our frontend, where each one stands, and the plan to get every test
 that applies to us passing.
 
-The work happens on the long-lived `conformance` branch. Pull requests go into it, and it merges
-to `main` once, when the suites pass.
-
 ## Running them
 
 ```sh
@@ -22,7 +19,7 @@ python3 tests/conformance/conformance.py check torture.json
 `run clang-verify` runs clang's tests the same way. `--only <text>` runs the tests whose path has
 that text in it. `check` fails if a test in `tests/conformance/baseline/<suite>.txt` no longer
 passes, and lists the tests that pass now and did not; `check --update` records them. CI runs both
-suites on the `conformance` branch and on pull requests into it (the "Conformance suites" job).
+suites on every pull request and on `main` (the "Conformance suites" job).
 
 The suites are not copied into this repository. `fetch` clones them, sparsely, at the commits
 pinned in `conformance.py`: clang's tests at `llvmorg-20.1.8` (the LLVM our package ships) and
@@ -104,5 +101,5 @@ Tests for a target other than x86 are run as Windows x64 where they do not depen
 and stay uncounted where they do. `-std=` modes: the frontend has one language mode, so tests
 that expect an error only in an older standard need it to honour `-std` (a step of stage 3).
 
-Each fix is claimed with an issue before it starts (labelled `conformance`), and lands as a pull
-request into `conformance` that updates the baseline it moves.
+Each fix is claimed with an issue before it starts (labelled `conformance`), and lands on `main`
+as a pull request that updates the baseline it moves.

@@ -283,9 +283,9 @@ def run_case(objrun, clang, name, level, folder):
         objects.append(obj)
     command = [objrun] + (["--entry", entry] if entry else []) + objects + (["--", *arguments] if arguments else [])
     try:
-        ran = subprocess.run(command, cwd=folder, capture_output=True, text=True, timeout=60)
+        ran = subprocess.run(command, cwd=folder, capture_output=True, text=True, timeout=20)
     except subprocess.TimeoutExpired as e:
-        return f"still running after 60 seconds\nstdout: {e.stdout}\nstderr: {e.stderr}"
+        return f"still running after 20 seconds\nstdout: {e.stdout}\nstderr: {e.stderr}"
     if ran.returncode != status:
         return f"exit status {ran.returncode}, expected {status}\nstdout: {ran.stdout}\nstderr: {ran.stderr}"
     if ran.stdout != stdout:

@@ -42,6 +42,7 @@ int main() {
 #include <cstdlib>
 #include <cstring>
 #include <sys/mman.h>
+#include <sys/prctl.h>
 #include <sys/syscall.h>
 #include <unistd.h>
 
@@ -731,6 +732,9 @@ int main(int argc, char** argv, char** envp) {
     g_teb[0x58 / 8] = reinterpret_cast<u64>(g_tls_slots);
     if (syscall(SYS_arch_prctl, ARCH_SET_GS, g_teb) != 0) REFUSE("cannot set the gs base");
 
+    // A program under test that crashes is an expected result, not something to keep a core file of (and
+    // writing one for a process a sanitizer has given terabytes of address space can take minutes).
+    prctl(PR_SET_DUMPABLE, 0);
     stack_t fault_stack = {};
     fault_stack.ss_sp = g_fault_stack;
     fault_stack.ss_size = sizeof(g_fault_stack);

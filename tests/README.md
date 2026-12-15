@@ -36,3 +36,6 @@ the `compile_commands.json` that `tools\bench\bench.bat compile-db` captures fro
 
 Build and run everything with `python build.py all` (or `python build.py test` after a build;
 add test name patterns to run only those).
+- `backend/`: the module splitter and the bisector that narrows a backend's failure to one
+  function, tested on a program with a wrong instruction planted in it. See
+  [docs/backend-bisect.md](../docs/backend-bisect.md).

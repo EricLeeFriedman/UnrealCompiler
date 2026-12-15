@@ -1,0 +1,39 @@
+#!/usr/bin/env python3
+"""A backend with one wrong instruction, for bisect_test.py: compiles a module as clang -O0 does,
+but in the function named by --function the first `add` is a `sub`.
+
+    planted_backend.py --clang <clang> --function <name> <in.ll> <out.obj>
+"""
+import argparse
+import re
+import subprocess
+import sys
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--clang", default="clang")
+    parser.add_argument("--function", action="append", default=[])
+    parser.add_argument("module")
+    parser.add_argument("out")
+    args = parser.parse_args()
+    lines = open(args.module, encoding="utf-8", newline="").read().split("\n")
+    inside = None
+    for i, line in enumerate(lines):
+        if line.startswith("define "):
+            name = re.search(r'@"?([^"(]+)"?\(', line).group(1)
+            # (A local function that a split made external has ".ucs<tag>" after its name.)
+            inside = name if re.sub(r"\.ucs[0-9a-f]+$", "", name) in args.function else None
+        elif line.startswith("}"):
+            inside = None
+        elif inside and re.search(r"= add ", line):
+            lines[i] = line.replace("= add ", "= sub ", 1)
+            inside = None
+    planted = args.out + ".planted.ll"
+    with open(planted, "w", encoding="utf-8", newline="") as f:
+        f.write("\n".join(lines))
+    return subprocess.run([args.clang, "-c", "-w", "-O0", planted, "-o", args.out]).returncode
+
+
+if __name__ == "__main__":
+    sys.exit(main())

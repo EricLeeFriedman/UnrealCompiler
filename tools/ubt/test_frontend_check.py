@@ -199,6 +199,22 @@ class EndToEndTests(unittest.TestCase):
         self.assertTrue((out / "use.cpp.obj").exists())
         self.assertEqual(list((self.root / "toolchain" / "bin" / "ucc-cache").glob("clang_*.rsp")), [])
 
+    def test_instruction_sets_reach_llvm(self):
+        """UBT's -mwaitpkg reaches the LLVM step: without it LLVM cannot select the tpause that
+        WindowsPlatformMisc.cpp's _tpause inlines (clang's header marks it target("waitpkg"))."""
+        src = self.root / "src"
+        shim = str(self.root / "toolchain" / "bin" / f"clang-cl{EXE}")
+        out = self.root / "out"
+        out.mkdir(exist_ok=True)
+        (src / "wait.cpp").write_text(
+            'static inline __attribute__((__always_inline__, __target__("waitpkg"))) unsigned char tp(unsigned c, unsigned long long t)\n'
+            "{ return __builtin_ia32_tpause(c, (unsigned)(t >> 32), (unsigned)t); }\n"
+            "int spin(unsigned long long t) { return tp(0, t + 1024); }\n", encoding="utf-8")
+        (src / "wait.rsp").write_text(f'"wait.cpp"\n-msse4.2\n-mwaitpkg\n/c\n/Fo"{out / "wait.cpp.obj"}"\n', encoding="utf-8")
+        r = subprocess.run([shim, "@wait.rsp"], cwd=src, capture_output=True, text=True, env=dict(os.environ, UCC_DISABLE="1", UCC_VERBOSE="1"))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("compiled by our frontend", r.stderr)
+
     def test_self_contained_toolchain(self):
         """The package's Compiler=Ucc toolchain (docs/packaging.md): ucc.cfg names LLVM by paths
         relative to the shim and its cache by an environment variable, and one LLVM binary named

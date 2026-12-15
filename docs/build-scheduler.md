@@ -212,7 +212,9 @@ shim (`clang-cl.exe --ucc-frontend <the same arguments>`):
    for it; the rest read the file.
 3. Our frontend, in that process: preprocessor, parser, semantic analysis, the LLVM module.
 4. LLVM: the real `clang.exe` beside clang-cl makes the object from the module with
-   `full_build.py`'s `BACKEND_FLAGS` (`-O2`, the build's `/Ox`), where `/Fo` says.
+   `full_build.py`'s `BACKEND_FLAGS` (`-O2`, the build's `/Ox`), where `/Fo` says, and the
+   instruction sets the compile asks for: its `-m` flags (UBT's `-mwaitpkg`, without which
+   `_tpause` is not selected) and `/arch`, as the processor clang-cl takes it for.
 5. The dependency file UBT asked for with `/clang:-MF`: every file the compile read, in the
    Makefile form clang writes, so UBT's next build knows what the object depends on.
 

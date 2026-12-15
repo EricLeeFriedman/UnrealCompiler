@@ -338,6 +338,18 @@ i32 cc_compile(Arena* arena, const CcSettings& settings, Slice<Str> raw) {
     Str clang_leaf = {clang_name.data + leaf, clang_name.len - leaf};
     if (clang_leaf.len >= 8 && memcmp(clang_leaf.data, "clang-cl", 8) == 0) backend.push(str_lit("--driver-mode=gcc"));
     for (const char* flag : kCcBackendFlags) backend.push(str_from_cstr(flag));
+    // The instruction sets the compile asks for, which clang-cl's own code generation would use:
+    // UBT's -mwaitpkg (WindowsPlatformMisc.cpp's _tpause, whose instruction is not selected
+    // without it), and /arch, as the processor clang-cl takes it to mean.
+    for (Str a : cc.rest) {
+        if (a.len > 2 && a.data[0] == '-' && a.data[1] == 'm' && !str_eq(a, str_lit("-mllvm"))) backend.push(a);
+        if (a.len > 6 && (a.data[0] == '/' || a.data[0] == '-') && memcmp(a.data + 1, "arch:", 5) == 0) {
+            Str level = {a.data + 6, a.len - 6};
+            if (str_eq(level, str_lit("AVX"))) backend.push(str_lit("-march=sandybridge"));
+            else if (str_eq(level, str_lit("AVX2"))) backend.push(str_lit("-march=haswell"));
+            else if (str_eq(level, str_lit("AVX512"))) backend.push(str_lit("-march=skylake-avx512"));
+        }
+    }
     backend.push(str_lit("-c"));
     backend.push(str_lit("-x"));
     backend.push(str_lit("ir"));

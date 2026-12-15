@@ -272,6 +272,11 @@ jobs:
         run: |
           python3 tests/conformance/conformance.py run torture --cache ~/conformance-cache --ucc-frontend build/bin/ucc-frontend --out torture.json
           python3 tests/conformance/conformance.py check torture.json
+      - name: llvm-test-suite SingleSource
+        if: always()
+        run: |
+          python3 tests/conformance/conformance.py run singlesource --cache ~/conformance-cache --ucc-frontend build/bin/ucc-frontend --out singlesource.json
+          python3 tests/conformance/conformance.py check singlesource.json
       - name: clang -verify
         if: always()
         run: |

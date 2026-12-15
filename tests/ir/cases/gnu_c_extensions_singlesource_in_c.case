@@ -1,0 +1,34 @@
+struct { int q; } s = {0};
+union holder { int i; struct s { int a, b, c; } s; };
+typedef union { float* f; int* i; } any_pointer __attribute__((__transparent_union__));
+struct __attribute__((packed)) packed_a { char c; int i; };
+struct packed_b { char c; int i; } __attribute__((packed));
+struct packed_c { char c; int i __attribute__((packed)); char d; };
+typedef struct {} empty;
+extern int never_defined(void) __attribute__((weak));
+static int ctor_ran;
+static void ctor(void) __attribute__((constructor));
+static void ctor(void) { ctor_ran = 1; }
+
+static int takes_any(any_pointer p) { return *p.i; }
+static int elvis(int x, int y) { return x ?: y; }
+static int vla_rows(int n, int (*grid)[n]) {
+    int (*row)[n] = grid + 2;
+    return (int)((char*)row - (char*)grid);
+}
+
+int run(void) {
+    struct s y = {1, 2};
+    int r = y.b == 2;
+    int value = 7;
+    r += (takes_any(&value) == 7) * 2;
+    r += (elvis(0, 5) == 5 && elvis(3, 5) == 3) * 4;
+    r += (sizeof(struct packed_a) == 5 && sizeof(struct packed_b) == 5 && sizeof(struct packed_c) == 6) * 8;
+    r += (sizeof(empty) == 4) * 16;
+    r += (never_defined == 0) * 32;
+    r += ctor_ran * 64;
+    r += (vla_rows(3, 0) == 24) * 128;
+    double q = __builtin_nan("0x1");
+    r += (__builtin_isnan(q) && !__builtin_issignaling(q) && __builtin_issignaling(__builtin_nans("0x01"))) * 256;
+    return r;
+}

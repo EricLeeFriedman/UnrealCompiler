@@ -33,11 +33,16 @@ and the small C library headers in `tests/conformance/sysroot/include`, written 
 declarations of the C library functions the tests call, and the types and limits of the Windows
 ABI (`long` is 32 bits, `long double` is `double`). No Microsoft or system headers are needed.
 
-**Programs that run** (the GCC torture tests). `ucc-frontend --ir` writes the module, which is
+**Programs that run** (the GCC torture tests, and llvm-test-suite's `SingleSource` C programs:
+its unit tests, C regression tests and small benchmarks). `ucc-frontend --ir` writes the module, which is
 linked and run: exit status 0 passes. Off Windows the module is retargeted to the host first, as
 `tools/ir/gen_ir_cases.py` does. The same program compiled by clang for the same target, with the
 same headers, linked and run the same way, is the reference: a test whose reference fails is not
 counted (a GCC extension clang rejects, such as nested functions, or a test that needs Linux).
+A torture test passes when it exits 0; a `SingleSource` program passes when its exit status and
+output are the reference's. The benchmarks are optimised (`-O2`), ours and the reference alike,
+so they finish in time. Folders for other targets (AArch64, PowerPC, ...) and Objective-C are
+left out, as is one program that prints a `long double` with the host's `%Lf`.
 
 **Valid code** (`clang-accept`). clang's tests that say `expected-no-diagnostics`, each RUN line
 as a job with `--ir`: no error, and every function generated.
@@ -56,21 +61,22 @@ x86, and tests with no `%clang_cc1 -verify` line.
 
 ## Where they stand
 
-On 2026-12-15, with C's implicit declarations (#637), the C library's `__builtin_` names (#642), and C89's implicit int and functions that end without a value (#645), old-style function definitions (#647), C23's `#embed` (#682), C11's `_Generic` (#684), and GNU case ranges (#686):
+On 2026-12-15, with C's implicit declarations (#637), the C library's `__builtin_` names (#642), and C89's implicit int and functions that end without a value (#645), old-style function definitions (#647), C23's `#embed` (#682), C11's `_Generic` (#684), GNU case ranges (#686), and the C extensions llvm-test-suite's programs use (#688):
 
 | Suite | Tests | Counted | Pass | |
 |---|---|---|---|---|
-| GCC torture (`gcc.c-torture/execute`) | 1,708 | 1,437 | 1,431 | 99.6% |
+| GCC torture (`gcc.c-torture/execute`) | 1,708 | 1,437 | 1,433 | 99.7% |
+| llvm-test-suite `SingleSource`, C | 391 | 230 | 229 | 99.6% |
 | clang `-verify`, C and C++ | 3,963 | 3,540 | 554 | 15.6% |
-| clang, valid code compiled (`clang-accept`) | 3,963 | 610 | 491 | 80.5% |
+| clang, valid code compiled (`clang-accept`) | 3,963 | 610 | 492 | 80.7% |
 
 Before those changes 523 passed (36.4%): 691 tests called a function that was never declared,
 which C89 allows (most call `abort()` and `exit()` with no header), and 248 called a library
 function by its built-in name (`__builtin_abort`, `__builtin_memset`). Of those that still fail, 2
 have a function our frontend does not generate (a return address of a level above 0, and an
-assembly constraint), 1 times out, and 3 do not link (a static local made of label
-differences, a host clang 18 crash, and `va_start` on a `va_list` laid out for Windows when the
-module is retargeted to Linux).
+assembly constraint), and 2 do not link (a static local made of label differences, and a host
+clang 18 crash). The one `SingleSource` program that fails passes `_Float16` values, which the
+code generator does not have yet.
 
 Of clang's tests that fail, 2,266 expect an error we do not give and 644 expect a warning. The
 frontend has no diagnostics yet (#595, #167, #174): it reports only some parse errors, and gives up

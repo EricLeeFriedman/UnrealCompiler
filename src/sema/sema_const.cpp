@@ -5026,7 +5026,7 @@ u32 chosen_operand(Sema* s, u32 node, Env env) {
     return v.bits != 0 ? yes : no;
 }
 
-bool quiet_nan_bits(Str quoted, bool f32, u64* bits) {
+bool nan_payload(Str quoted, bool f32, u64* payload) {
     if (quoted.len < 2 || quoted.data[0] != '"' || quoted.data[quoted.len - 1] != '"') return false;
     const char* c = quoted.data + 1;
     u64 len = quoted.len - 2;
@@ -5039,15 +5039,22 @@ bool quiet_nan_bits(Str quoted, bool f32, u64* bits) {
     } else if (len >= 1 && c[0] == '0') {
         base = 8;
     }
-    u64 payload = 0;
+    u64 value = 0;
     for (; i < len; ++i) {
         char ch = c[i];
         u64 digit = ch >= '0' && ch <= '9' ? static_cast<u64>(ch - '0') : ch >= 'a' && ch <= 'f' ? static_cast<u64>(ch - 'a' + 10) : ch >= 'A' && ch <= 'F' ? static_cast<u64>(ch - 'A' + 10) : 99;
         if (digit >= base) return false;
-        payload = payload * base + digit;
-        if (payload >= (1ull << 51)) return false;
+        value = value * base + digit;
+        if (value >= (1ull << 51)) return false;
     }
-    if (f32 && payload >= (1ull << 22)) return false;
+    if (f32 && value >= (1ull << 22)) return false;
+    *payload = value;
+    return true;
+}
+
+bool quiet_nan_bits(Str quoted, bool f32, u64* bits) {
+    u64 payload = 0;
+    if (!nan_payload(quoted, f32, &payload)) return false;
     *bits = 0x7FF8000000000000ull | (f32 ? payload << 29 : payload);
     return true;
 }
@@ -7141,7 +7148,11 @@ bool eval(Eval* e, u32 node, Value* out, u32 depth) {
             u32 no = yes != 0 ? s->p->nodes.data[yes].next : 0;
             // Only the branch taken has to be a constant. A number is converted to the type of
             // the whole ("-1 < (b ? (char16_t)256 : 0ul)": unsigned long, so -1 is no less).
-            if (!eval(e, is_true(s, c) ? yes : no, out, depth + 1)) return false;
+            if (no == 0 && is_true(s, c)) {
+                *out = c;  // (GNU's "a ?: b": a.)
+            } else if (!eval(e, no == 0 ? yes : is_true(s, c) ? yes : no, out, depth + 1)) {
+                return false;
+            }
             if (out->object == 0 && (out->type == 0 || canonical_type(s, out->type).kind != TypeKind::Record)) {
                 bool invalid = false;
                 QualType type = unevaluated_type(s, node, e->env, &invalid);

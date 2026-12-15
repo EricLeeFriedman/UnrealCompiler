@@ -341,6 +341,8 @@ bool eval_floating_node(Sema* s, u32 node, Env env, double* out);
 // as C's strtoull with base 0 reads it ("" or "0x1"), in the low bits (a float's 29 bits up, so
 // that it stays when the double becomes a float). False for a string that is not a number or a
 // payload too wide.
+// The payload of "__builtin_nan(\"0x1\")" and its kin: decimal, octal or hex, below the quiet bit.
+bool nan_payload(Str quoted, bool f32, u64* payload);
 bool quiet_nan_bits(Str quoted, bool f32, u64* bits);
 // Whether expression `node` names a variable or parameter that is not const, or calls, assigns
 // or increments: what __builtin_constant_p does not take for a constant.

@@ -1680,6 +1680,13 @@ bool parse_requires_expression(Parser* p) {
 bool parse_conditional_tail(Parser* p) {
     u32 made = node_wrap(p, NodeKind::Conditional, p->pos, p->node);
     bump(p);
+    if (eat(p, Tok::Colon)) {
+        // GNU's "a ?: b", with no middle operand: two children, the condition and b.
+        bool ok = parse_assignment_expression(p);
+        node_add(p, made, p->node);
+        p->node = made;
+        return ok;
+    }
     u32 saved = nest_begin(p);
     bool ok = parse_expression(p);
     nest_end(p, saved);

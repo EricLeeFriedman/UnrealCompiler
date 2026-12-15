@@ -436,6 +436,56 @@ bool says_after_class_key(const Sema* s, u32 def, Str word) {
     return false;
 }
 
+// Whether the field `field` says "__attribute__((packed))", among its specifiers or after its
+// declarator.
+bool field_says_packed(const Sema* s, u32 field) {
+    const DeclSyntax* sx = syntax_or_null(s, field);
+    if (sx == nullptr) return false;
+    u32 end = max_of(sx->spec_end, sx->decl_end);
+    for (u32 tok = sx->spec_first; tok < end; ++tok) {
+        if (tok == sx->spec_end && sx->decl_first > tok) tok = sx->decl_first;
+        const PpToken& at = tok_at(s, tok);
+        if (at.kind != Tok::Identifier || tok == 0 || !(tok_is(s, tok - 1, Tok::LParen) || tok_is(s, tok - 1, Tok::Comma))) continue;
+        Str word = ident_text(s, at.ident);
+        if (str_eq(word, str_lit("packed")) || str_eq(word, str_lit("__packed__"))) return true;
+    }
+    return false;
+}
+
+// Whether the class `def` says "__attribute__((packed))" between its class-key and its name, or
+// just after its body, "union u { int a; } __attribute__((__packed__));": its fields are
+// aligned to 1, as #pragma pack(1) has them.
+bool says_packed(const Sema* s, u32 def) {
+    if (says_after_class_key(s, def, str_lit("packed")) || says_after_class_key(s, def, str_lit("__packed__"))) return true;
+    const Parser* p = s->p;
+    u32 tok = p->decls.data[def].tok;
+    u32 count = p->toks.count;
+    while (tok < count && !tok_is(s, tok, Tok::LBrace)) {
+        if (tok_is(s, tok, Tok::Semi)) return false;
+        ++tok;
+    }
+    u32 depth = 0;
+    for (; tok < count; ++tok) {
+        if (tok_is(s, tok, Tok::LBrace)) ++depth;
+        if (tok_is(s, tok, Tok::RBrace) && --depth == 0) break;
+    }
+    ++tok;
+    while (tok + 1 < count && kw_at(s, tok) == Kw::attribute && tok_is(s, tok + 1, Tok::LParen)) {
+        u32 parens = 0;
+        for (++tok; tok < count; ++tok) {
+            if (tok_is(s, tok, Tok::LParen)) ++parens;
+            if (tok_is(s, tok, Tok::RParen) && --parens == 0) break;
+            const PpToken& at = tok_at(s, tok);
+            if (at.kind == Tok::Identifier && parens == 2) {
+                Str word = ident_text(s, at.ident);
+                if (str_eq(word, str_lit("packed")) || str_eq(word, str_lit("__packed__"))) return true;
+            }
+        }
+        ++tok;
+    }
+    return false;
+}
+
 Element base_element(Builder* b, const RecordLayout* layout) {
     Element e = {layout->nv_size, layout->align};
     if (b->max_field_align != 0) e.align = min_of<u64>(e.align, b->max_field_align);
@@ -821,6 +871,8 @@ bool build(Sema* s, u32 def, u32 inst, u32 name_decl, RecordLayout* out, Why* wh
                 break;
             }
             if (member.kind == DeclKind::Field) f.own_align = info_of(s, c, inst)->align;
+            // ("int i __attribute__((packed));": aligned to 1, whatever its type.)
+            if (member.kind == DeclKind::Field && field_says_packed(s, c)) f.align = 1;
             f.type_required = required_by_type(s, f.type);
             if (f.type_required == ~0u) {
                 ok = fail(why, Why::Constant);
@@ -907,6 +959,7 @@ bool build(Sema* s, u32 def, u32 inst, u32 name_decl, RecordLayout* out, Why* wh
     b.max_field_align = s->options.default_pack;
     u32 pack = pack_at(s, sx->spec_first);
     if (pack != 0 && pack <= 8) b.max_field_align = pack;
+    if (says_packed(s, def)) b.max_field_align = 1;
     b.pointer_size = 8;
     b.pointer_align = b.max_field_align != 0 ? min_of<u64>(8, b.max_field_align) : 8;
     b.field_offsets = push_array_zero<u64>(&s->scratch, fields.count + 1);
@@ -1135,7 +1188,10 @@ bool build(Sema* s, u32 def, u32 inst, u32 name_decl, RecordLayout* out, Why* wh
     if (b.size == 0) {
         b.ends_zero = true;
         b.leads_zero = true;
-        b.size = b.required_align >= 1 ? b.alignment : 1;
+        // (Microsoft's C gives an empty struct 4 bytes, its C++ 1; a __declspec(align) at least
+        // that big gives it its alignment.)
+        u64 least = s->p->lang_c ? 4 : 1;
+        b.size = b.required_align >= least ? b.alignment : least;
     }
 
     // ---- results ----

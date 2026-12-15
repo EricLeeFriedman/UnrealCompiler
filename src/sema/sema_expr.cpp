@@ -7500,6 +7500,14 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
             t->op_tok = 0;
             return e;
         }
+        case NodeKind::StmtExpr: {
+            // GNU "({ int t = 2; t; })": the value of its last statement, or none.
+            u32 last = stmt_expr_value(p, node);
+            if (last == 0) return prvalue(type_builtin(s, Builtin::Void));
+            Expr value = type_expr(t, last, depth + 1);
+            if (value.type == 0) return unknown();
+            return prvalue(decayed(s, value));
+        }
         case NodeKind::Comma: {
             u32 right_node = p->nodes.data[n.first].next;
             Expr operands[2] = {type_expr(t, n.first, depth + 1), type_expr(t, right_node, depth + 1)};
@@ -10653,6 +10661,16 @@ u32 field_bit_width(Sema* s, u32 field, u32 inst, bool* is_bit_field) {
 }
 
 Expr body_expr(Typer* t, u32 node) { return type_expr(t, node, 0); }
+
+u32 stmt_expr_value(const Parser* p, u32 node) {
+    u32 block = node != 0 ? p->nodes.data[node].first : 0;
+    if (block == 0 || p->nodes.data[block].kind != NodeKind::Compound) return 0;
+    u32 last = p->nodes.data[block].last;
+    if (last == 0) return 0;
+    NodeKind kind = p->nodes.data[last].kind;
+    bool statement = kind == NodeKind::None || (kind >= NodeKind::Compound && kind <= NodeKind::MsIfExists);
+    return statement ? 0 : last;
+}
 
 // "__uuidof(x)": the 16 bytes of the GUID x's class is declared with ("__declspec(uuid("..."))"
 // on any declaration of it), x a type or an expression, through pointers, references and

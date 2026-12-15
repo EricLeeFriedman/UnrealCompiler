@@ -480,6 +480,9 @@ void body_begin_variable_inst(Sema* s, Typer* t, u32 variable, u32 inst);
 // The type and value category of the expression at `node` of that body; a type of 0 if it is
 // not known.
 Expr body_expr(Typer* t, u32 node);
+// The expression whose value GNU statement expression `node`, "({ int t = 2; t; })", has: its
+// block's last statement, if that is an expression; else 0 (it is of type void).
+u32 stmt_expr_value(const Parser* p, u32 node);
 // An argument "pattern...": the packs its pattern names and how many elements they have. The
 // pattern is typed, and generated, once for each element, between body_pack_begin and
 // body_pack_end, which make the packs' names stand for that element.

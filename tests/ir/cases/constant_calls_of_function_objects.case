@@ -1,0 +1,18 @@
+// A constant made by calling an object of a class, "ranges::size(a)" of the object
+// std::ranges::size: its operator() run on the object.
+struct size_fn {
+    template <class T, unsigned long long N> constexpr unsigned long long operator()(T (&)[N]) const { return N; }
+};
+inline constexpr size_fn size_of;
+struct twice_fn { constexpr int operator()(int x) const { return x * 2; } };
+inline constexpr twice_fn twice{};
+struct holder {
+    static constexpr int values[] = {4, 5, 6};
+    static int first() {
+        int copy[size_of(values)]{};
+        copy[0] = values[0];
+        return copy[0] + static_cast<int>(sizeof(copy));
+    }
+};
+template <int N> constexpr int value() { return N; }
+int run(void) { return holder::first() + value<twice(21)>() * 100; }

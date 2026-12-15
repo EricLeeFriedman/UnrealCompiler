@@ -5351,6 +5351,14 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
     // differ only in that, "_Getal()" and "_Getal() const" of MSVC's basic_string, the one for it.)
     bool const_object = false;
     bool object_call = callee.kind != NodeKind::Name && callee.kind != NodeKind::Member;
+    if (callee.kind == NodeKind::Name && callee.ref != 0 && (p->decls.data[callee.ref].kind == DeclKind::Var || p->decls.data[callee.ref].kind == DeclKind::Param)) {
+        // (A variable of a class called, "ranges::size(a)" of the object std::ranges::size:
+        // its operator().)
+        QualType held = decl_type(s, callee.ref, e->env.inst);
+        const Type hc = held != 0 && !is_unresolved(s, held) ? canonical_type(s, held) : Type{};
+        const Type object_type = hc.kind == TypeKind::LValueRef || hc.kind == TypeKind::RValueRef ? canonical_type(s, hc.a) : hc;
+        object_call = object_type.kind == TypeKind::Record;
+    }
     if (object_call) {
         int done = object_operator_call(e, callee_node, first_arg, &found, &inst, &this_value, out, depth);
         if (done >= 0) return done == 1;

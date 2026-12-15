@@ -217,8 +217,21 @@ class EndToEnd(unittest.TestCase):
         b.add(["fail", "2", self.root / "x.obj"], status="bad", show_status=False, show_log=False)
         result = ucc_build("run", b.write(), "--quiet")
         self.assertEqual(result.returncode, 1)
-        self.assertIn("Test bad", result.stdout)
-        self.assertIn("error: it failed", result.stdout)
+        # (As UBT's ActionLogger: without its own status line, the output's first line stands in.)
+        self.assertIn("[1/1] Test to stdout\nerror: it failed\n", result.stdout)
+        self.assertIn("ucc-build: bad failed with exit code 2", result.stdout)
+
+    def test_every_action_has_a_progress_line(self):
+        # A compiler that names its input first (cl, and so ucc.exe) gets the line UBT gives it:
+        # "[n/total] <description> <that first line>", the line not printed again after it.
+        b = Build(self.root)
+        b.add(["write", self.root / "a.txt", "a"], status="a.cpp", show_status=False, show_log=True)
+        b.add(["write", self.root / "b.txt", "b"], status="b.cpp", show_status=True, show_log=True)
+        result = ucc_build("run", b.write())
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        lines = [line[line.index("]") + 2:] if line.startswith("[") else line
+                 for line in result.stdout.splitlines() if not line.startswith("ucc-build:")]
+        self.assertCountEqual(lines, ["Test wrote a.txt", "Test b.cpp", "wrote b.txt"], result.stdout)
 
     def test_stop_on_error(self):
         b = Build(self.root)

@@ -875,7 +875,8 @@ struct FakeUba {
 static FakeUba g_uba;
 
 static void* fake_handle(u64 n) { return reinterpret_cast<void*>(n); }
-static void* fake_writer() { return fake_handle(1); }
+static void* fake_writer(void (*)(), void (*)(), void (*)(u8, const UbaChar*, u32)) { return fake_handle(1); }
+static void fake_destroy_writer(void*) {}
 static void* fake_network(void*, u32, u32, u32, bool) { return fake_handle(2); }
 static void fake_agent(void*) {
     while (atomic_load(&g_uba.stop_agent) == 0) {
@@ -958,7 +959,8 @@ static const void* fake_get_start_info(const void* process) { return process; }
 
 static UbaApi fake_uba_api() {
     UbaApi api = {};
-    api.LogWriter_GetDefault = fake_writer;
+    api.CreateCallbackLogWriter = fake_writer;
+    api.DestroyCallbackLogWriter = fake_destroy_writer;
     api.NetworkServer_Create = fake_network;
     api.NetworkServer_StartListen = fake_listen;
     api.NetworkServer_AddClient = fake_add_client;

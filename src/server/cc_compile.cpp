@@ -352,7 +352,16 @@ i32 cc_compile(Arena* arena, const CcSettings& settings, Slice<Str> raw) {
         // step's decisions applied. None means clang-cl made the object in the first half.
         Str ll = concat(arena, cc.object, str_lit(".ucc.ll"));
         if (!os_file_exists(os_of(arena, ll))) return os_file_exists(os_of(arena, cc.object)) ? 0 : kCcLlvmFailed;
-        if (!cc_share_apply(arena, cc.object, ll) && settings.verbose) errf("ucc: %s: the share step's decisions do not fit its module; compiled unshared\n", cc.source.data);
+        CcShareApplied shared = cc_share_apply(cc.object, ll);
+        if (shared.status != kCcShareApplied && (settings.verbose || shared.owned != 0)) {
+            static const char* const kWhy[] = {"", "no memory to read it into", "its index is gone or incomplete",
+                                               "they do not fit its index or module", "its module cannot be read",
+                                               "the patched module cannot be written"};
+            // An owner left unshared may drop functions other modules of the link now call: say so
+            // whether verbose or not, so an undefined symbol at the link has its cause beside it.
+            errf("ucc: %s: the share step's decisions were not applied (%s); compiled unshared%s\n", cc.source.data, kWhy[shared.status],
+                 shared.owned != 0 ? ", so the link may miss functions this module was to keep for it" : "");
+        }
         if (!run_llvm(arena, settings, cc, ll)) return kCcLlvmFailed;
         if (settings.verbose) errf("ucc: %s by our frontend: LLVM %.1f ms\n", cc.source.data, (os_now_ns() - started) / 1e6);
         return 0;

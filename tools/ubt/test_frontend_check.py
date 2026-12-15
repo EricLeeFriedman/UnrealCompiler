@@ -247,6 +247,10 @@ class EndToEndTests(unittest.TestCase):
         names = ["m1", "m2", "m3", "m4"]
         for i, name in enumerate(names):
             text = f'#include "inline.h"\nint use{i}(int v) {{ return mix(v) + mix(v + {i}); }}\n'
+            if name == "m1":
+                # A module past the 1 MiB that reads of response files stop at: the share step's
+                # files are read whole, however large (an editor module's passes 1 GiB).
+                text += "int table[200000] = {" + ",".join(str(k + 1) for k in range(200000)) + "};\n"
             if name == "m4":
                 text += "int broken( { }\n"  # our frontend gives up; clang-cl reports the error too
             (src / f"{name}.cpp").write_text(text, encoding="utf-8")
@@ -258,6 +262,7 @@ class EndToEndTests(unittest.TestCase):
             self.assertIn("to its module", r.stderr)
             self.assertFalse((out / f"{name}.obj").exists())
             self.assertTrue((out / f"{name}.obj.ucc.share").exists())
+        self.assertGreater((out / "m1.obj.ucc.ll").stat().st_size, 1 << 20)
         # An earlier build's module beside m4's object must not be compiled over clang-cl's.
         (out / "m4.obj.ucc.ll").write_text("stale\n", encoding="utf-8")
         r = subprocess.run([shim, "--ucc-stage=ir", "@m4.rsp"], cwd=src, capture_output=True, text=True, env=env)
@@ -272,6 +277,7 @@ class EndToEndTests(unittest.TestCase):
         for name in names[:3]:
             r = subprocess.run([shim, "--ucc-stage=llvm", f"@{name}.rsp"], cwd=src, capture_output=True, text=True, env=env)
             self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertNotIn("not applied", r.stderr)
             self.assertTrue((out / f"{name}.obj").exists())
             ll = (out / f"{name}.obj.ucc.ll").read_text(encoding="utf-8")
             line = next(x for x in ll.split("\n") if x.startswith("define") and "mix" in x)

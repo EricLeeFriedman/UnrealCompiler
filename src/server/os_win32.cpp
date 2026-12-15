@@ -136,21 +136,23 @@ OsStr os_path_join(Arena* arena, OsStr dir, const char* leaf) {
     return {out, dir.len + 1 + leaf_len};
 }
 
-bool os_read_file(Arena* arena, OsStr path, Bytes* out) {
+bool os_read_file(Arena* arena, OsStr path, Bytes* out, u64 limit) {
+    if (limit == 0) limit = 1 << 20;
     HANDLE file = CreateFileW(path.ptr, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
                               OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (file == INVALID_HANDLE_VALUE) return false;
     LARGE_INTEGER size;
-    if (!GetFileSizeEx(file, &size) || size.QuadPart < 0 || size.QuadPart > (1 << 20)) {
+    if (!GetFileSizeEx(file, &size) || size.QuadPart < 0 || static_cast<u64>(size.QuadPart) > limit) {
         CloseHandle(file);
         return false;
     }
-    DWORD want = static_cast<DWORD>(size.QuadPart);
-    u8* data = push_array<u8>(arena, static_cast<u64>(want) + 1);
-    DWORD got = 0;
+    u64 want = static_cast<u64>(size.QuadPart);
+    u8* data = push_array<u8>(arena, want + 1);
+    u64 got = 0;
     while (got < want) {
         DWORD n = 0;
-        if (!ReadFile(file, data + got, want - got, &n, nullptr) || n == 0) break;
+        DWORD chunk = want - got > (1u << 30) ? (1u << 30) : static_cast<DWORD>(want - got);
+        if (!ReadFile(file, data + got, chunk, &n, nullptr) || n == 0) break;
         got += n;
     }
     CloseHandle(file);

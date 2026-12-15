@@ -38,7 +38,9 @@ OsStr os_getenv(Arena* arena, const char* name);   // empty when unset
 OsStr os_default_endpoint(Arena* arena);           // per-user, includes the protocol version
 OsStr os_exe_dir(Arena* arena);                    // directory of the running executable
 OsStr os_path_join(Arena* arena, OsStr dir, const char* leaf);
-bool os_read_file(Arena* arena, OsStr path, Bytes* out);
+// The whole file. False if it cannot be read, or is larger than `limit` bytes (0: 1 MiB, for
+// response files and configuration; the share step's modules pass their own).
+bool os_read_file(Arena* arena, OsStr path, Bytes* out, u64 limit = 0);
 void os_sleep_ms(u32 ms);
 [[noreturn]] void os_exit(i32 code);
 void os_write_stdout(Bytes text);

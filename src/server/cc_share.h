@@ -41,11 +41,29 @@ UC_ASSERT_PLAIN_DATA(CcShareStats);
 
 // The share step over the objects of one link, as named on the compiles' /Fo. Writes each
 // module's decisions, and deletes any left from an earlier build where it has none to write.
-// Returns false if a decision file cannot be written.
-bool cc_share(Arena* arena, Slice<Str> objects, CcShareStats* stats);
+// Returns false if a decision file cannot be written. (Reads into an arena of its own: the
+// indexes of a large link do not fit the caller's.)
+bool cc_share(Slice<Str> objects, CcShareStats* stats);
 
-// Applies the share step's decisions for `object` to its module `ll`, in place. True if the
-// module is ready for LLVM: there were none, or they were applied.
-bool cc_share_apply(Arena* arena, Str object, Str ll);
+enum : u32 {
+    kCcShareApplied = 0,   // or there were no decisions: the module is ready for LLVM
+    kCcShareNoMemory = 1,  // no arena to read into
+    kCcShareNoIndex = 2,   // the module's index is gone or incomplete
+    kCcShareMismatch = 3,  // the decisions do not fit the index, or the index the module
+    kCcShareNoModule = 4,  // the module cannot be read
+    kCcShareNoWrite = 5,   // the patched module cannot be written
+};
+
+struct CcShareApplied {
+    u32 status;  // kCcShare*: anything but kCcShareApplied leaves the module unshared
+    u64 owned;   // functions the decisions gave this module to keep for the link
+};
+UC_ASSERT_PLAIN_DATA(CcShareApplied);
+
+// Applies the share step's decisions for `object` to its module `ll`, in place, reading into an
+// arena of its own (a module can be far larger than the caller's). A module left unshared is
+// still right on its own, but where it owned functions (`owned`), other modules of the link
+// rely on it for them, and the link may miss them unless the other owner has them.
+CcShareApplied cc_share_apply(Str object, Str ll);
 
 }  // namespace uc::ucc

@@ -80,6 +80,9 @@ bool arena_place_end();
 // it is destroyed. The arenas placed, in order:
 u32 arena_placed_count();
 Arena* arena_placed(u32 index);
+// Takes every arena off the list without touching it: for when their memory has been given back
+// whole (a precompiled header's, src/parse/pch.h), structs and all.
+void arena_place_forget();
 
 namespace detail {
 void* arena_push_slow(Arena* arena, u64 size, u64 align);

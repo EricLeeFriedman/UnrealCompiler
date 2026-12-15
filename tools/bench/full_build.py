@@ -199,7 +199,7 @@ PCH_MIN_JOBS = 8
 
 
 def image_key(job_file: Path) -> Any:
-    """What a shared image depends on (tests/sema/pch.h pch_key with prefix_includes 1): the
+    """What a shared image depends on (src/parse/pch.h pch_key with prefix_includes 1): the
     working directory, the predefines, the date and time, the packing and the first forced
     include. None for a job with no forced include."""
     fields: Dict[str, str] = {}

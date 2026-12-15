@@ -14,6 +14,8 @@
 //   frontend_log = D:\...\frontend.log       (optional: a line per compile, ours or not and why)
 //   frontend_timeout_s = 600                (optional: then clang-cl compiles instead)
 //   frontend_debug_info = 1                 (optional: our objects with CodeView debug info)
+//   pch_image = 0                           (optional: our precompiled headers are not images
+//                                            of the header, see cc_compile.h; default 1)
 //
 // Paths may name environment variables (%LOCALAPPDATA%\ucc) and may be relative to the shim's
 // folder (..\llvm\bin\clang-cl.exe); the shim resolves them (resolve_config_path in shim_main.cpp).
@@ -37,6 +39,7 @@ struct Config {
     Bytes frontend_log;   // empty: no log
     u32 frontend_timeout_s;   // 0: kDefaultFrontendTimeoutS
     u32 frontend_debug_info;  // non-zero: our modules carry debug info (six times the text)
+    u32 no_pch_image;     // non-zero (pch_image = 0): our .pch files are not images (cc_compile.h)
     u32 error_line;       // first malformed line (1-based), 0 if none
 };
 UC_ASSERT_PLAIN_DATA(Config);

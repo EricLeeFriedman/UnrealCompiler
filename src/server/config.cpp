@@ -68,6 +68,10 @@ Config parse_config(Bytes text) {
             if (!parse_u32(value, &cfg.frontend_timeout_s) && !cfg.error_line) cfg.error_line = line_no;
         } else if (key_is(key, "frontend_debug_info")) {
             if (!parse_u32(value, &cfg.frontend_debug_info) && !cfg.error_line) cfg.error_line = line_no;
+        } else if (key_is(key, "pch_image")) {
+            u32 on = 0;
+            if (!parse_u32(value, &on) && !cfg.error_line) cfg.error_line = line_no;
+            cfg.no_pch_image = on == 0 ? 1 : 0;
         }
     }
     return cfg;

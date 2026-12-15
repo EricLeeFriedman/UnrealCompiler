@@ -10,6 +10,7 @@
 // that could be chosen returns the same type, that type is the answer whichever is.
 //
 // See docs/frontend.md.
+#include <cstddef>
 #include <cstring>
 
 #include "sema/sema_internal.h"
@@ -1534,8 +1535,8 @@ struct Candidate {
     u8 implicit;       // a constructor the class does not declare: kImplicit, and `decl` is 0
     bool has_object;   // the first conversion is the object's a member is called on, not an argument's
     bool static_object;  // and the member is static: that conversion is neither better nor worse than any
-    Conv conv[kMaxArgs + 1];
     u32 conv_count;
+    Conv conv[kMaxArgs + 1];  // last, and read only below conv_count: add_candidate leaves it unzeroed
 };
 UC_ASSERT_PLAIN_DATA(Candidate);
 
@@ -1783,7 +1784,10 @@ void add_candidate(Set* set, u32 decl, u32 inst, const Expr* object, const Expr*
         set->overflow = true;
         return;
     }
-    Candidate c = {};
+    // (Most of a Candidate is its conversions, read only below conv_count: zeroing them all took
+    // about 4% of the frontend's instructions on large unity files.)
+    Candidate c;  // plain-data-ok: all but `conv` is zeroed on the next line, and conv is read only below conv_count
+    std::memset(static_cast<void*>(&c), 0, offsetof(Candidate, conv));
     c.inst = inst;
     c.reversed = reversed;
     c.state = kMaybe;

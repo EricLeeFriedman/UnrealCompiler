@@ -4,7 +4,7 @@ add_executable(ucc-frontend ucc_frontend.cpp)
 target_include_directories(ucc-frontend PRIVATE ../pp)
 target_link_libraries(ucc-frontend PRIVATE uc_sema uc_ir)
 # Loaded at its preferred address, so that a precompiled prefix's pointers into the program (its
-# string literals) are right in the process that reads it back (pch.h).
+# string literals) are right in the process that reads it back (src/parse/pch.h).
 # (And with a stack as large as clang's own: generating a deeply nested expression recurses.)
 if(MSVC)
     target_link_options(ucc-frontend PRIVATE /DYNAMICBASE:NO /STACK:33554432)

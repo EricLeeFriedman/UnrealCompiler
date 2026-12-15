@@ -186,6 +186,7 @@ static CcSettings frontend_settings(Shim* shim) {
     s.debug_info = shim->config.frontend_debug_info != 0;
     s.pch_types = shim->config.pch_debug_info != 0;
     s.keep_ir = env_flag(arena, "UCC_KEEP_IR");
+    s.no_pch_image = shim->config.no_pch_image != 0 || env_flag(arena, "UCC_NO_PCH_IMAGE");
     s.verbose = shim->verbose;
     return s;
 }

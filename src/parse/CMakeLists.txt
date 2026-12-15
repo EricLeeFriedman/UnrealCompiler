@@ -9,5 +9,7 @@ add_library(uc_parse STATIC
     parse_expr.cpp
     parse_internal.h
     parse_stmt.cpp
+    pch.cpp
+    pch.h
 )
 target_link_libraries(uc_parse PUBLIC uc_pp)

@@ -977,9 +977,11 @@ int expand_builtin(Pp* pp, const PpToken& name, u32 builtin, PpToken* out) {
             return kProduced;
         }
         case kPpName_date_:
+            ++pp->date_time_expanded;
             *out = make_string(pp, pp->options.date.len ? pp->options.date : str_lit("??? ?? ????"), flags);
             return kProduced;
         case kPpName_time_:
+            ++pp->date_time_expanded;
             *out = make_string(pp, pp->options.time.len ? pp->options.time : str_lit("??:??:??"), flags);
             return kProduced;
         case kPpName_timestamp_:
@@ -1574,6 +1576,7 @@ bool pp_begin(Pp* pp, const PpOptions& options) {
     pp->unknown_queries.init(&pp->misc, 16);
     pp->context_count = 0;
     pp->counter = 0;
+    pp->date_time_expanded = 0;
     pp->expansion_end = 0;
     pp->include_depth = 0;
     pp->arg_depth = 0;

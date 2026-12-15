@@ -1,6 +1,7 @@
 #include "server/cc_args.h"
 
 #include "base/array.h"
+#include "base/os.h"
 
 #include <cstring>
 
@@ -342,13 +343,33 @@ static Str with_pch_suffix(Arena* arena, Str path) { return join(arena, path, ".
 
 bool cc_pch_is_ours(Arena* arena, Str path) {
     Temp temp = temp_begin(arena);
-    Bytes bytes = {};
-    // (A clang PCH is larger than os_read_file reads, and does not start with the magic line.)
-    u64 n = sizeof(kCcPchMagic) - 1;
-    bool ours = os_read_file(arena, os_from_utf8(arena, {reinterpret_cast<const u8*>(path.data), path.len}), &bytes) && bytes.size >= n &&
-                memcmp(bytes.data, kCcPchMagic, n) == 0;
+    // (Only its start: a clang PCH is hundreds of megabytes.)
+    char head[sizeof(kCcPchMagic) - 1] = {};
+    bool ours = os_read_file_head(push_str(arena, path).data, head, sizeof(head)) == sizeof(head) && memcmp(head, kCcPchMagic, sizeof(head)) == 0;
     temp_end(temp);
     return ours;
+}
+
+u64 cc_pch_image_stamp(Arena* arena, Str path) {
+    Temp temp = temp_begin(arena);
+    char head[4096];  // plain-data-ok: only the bytes read are looked at
+    u64 got = os_read_file_head(push_str(arena, path).data, head, sizeof(head));
+    temp_end(temp);
+    u64 magic = sizeof(kCcPchMagic) - 1;
+    if (got < magic || memcmp(head, kCcPchMagic, magic) != 0) return 0;
+    // (After the header's line.)
+    u64 at = magic;
+    while (at < got && head[at] != '\n') ++at;
+    u64 line = sizeof(kCcPchImageLine) - 1;
+    if (got < at + 1 + line + 16 || memcmp(head + at + 1, kCcPchImageLine, line) != 0) return 0;
+    u64 stamp = 0;
+    for (u64 i = at + 1 + line, end = i + 16; i < end; ++i) {
+        char c = head[i];
+        u64 digit = c >= '0' && c <= '9' ? u64(c - '0') : c >= 'a' && c <= 'f' ? u64(c - 'a' + 10) : 16;
+        if (digit == 16) return 0;
+        stamp = stamp << 4 | digit;
+    }
+    return stamp;
 }
 
 // The value of a forced include at args[*i] (/FI<x>, -FI<x>, or /FI <x>), stepping past a

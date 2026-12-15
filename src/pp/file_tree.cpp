@@ -157,6 +157,7 @@ bool file_tree_init(FileTree* tree) {
     }
     tree->nodes.init(&tree->nodes_arena);
     tree->index.init(&tree->index_arena);
+    tree->made_at = os_file_clock();
     FsNode none = {};
     tree->nodes.push(none);
     FsNode root = {};
@@ -179,6 +180,22 @@ void file_tree_destroy(FileTree* tree) {
     if (tree->names.base) arena_destroy(&tree->names);
     if (tree->index_arena.base) arena_destroy(&tree->index_arena);
     *tree = {};
+}
+
+void file_tree_forget_listings(FileTree* tree) {
+    // (A directory's time is kept to a few milliseconds on some file systems, and two seconds on
+    // FAT: one that changed within that of the tree's making counts as changed.)
+    u64 since = tree->made_at - (kWindows ? 20000000ull : 2000000000ull);
+    // (Not the root: on Windows its drives are added as they are named, and with a Windows root
+    // it is never listed. Not what file_tree_add made: it is never looked for on disk.)
+    char buffer[4096];
+    for (u32 node = FileTree::kRoot + 1; node < tree->nodes.count; ++node) {
+        FsNode& n = tree->nodes.data[node];
+        if ((n.flags & (kFsDirectory | kFsVirtual | kFsListed)) != (kFsDirectory | kFsListed)) continue;
+        u64 length = write_path(tree, node, buffer, sizeof(buffer));
+        u64 changed = length != 0 ? os_path_changed(Str{buffer, length}) : 0;
+        if (changed == 0 || changed >= since) n.flags &= static_cast<u16>(~kFsListed);
+    }
 }
 
 u32 file_tree_child(FileTree* tree, u32 dir, Str name) {

@@ -25,6 +25,29 @@ void* os_reserve_at(u64 address, u64 size);
 // A range with a view in it is not released (os_release) but goes with the process.
 bool os_map_file_at(const char* path, u64 offset, u64 size, u64 address, u64 reserved, bool* torn);
 
+// Gives back the range [address, address + reserved) that os_map_file_at put `mapped` bytes of a
+// file at the start of (0: none), view and reservation alike.
+void os_release_mapped(u64 address, u64 mapped, u64 reserved);
+
+// One piece of a file os_write_file_parts writes.
+struct OsPart {
+    const void* data;
+    u64 size;
+};
+UC_ASSERT_PLAIN_DATA(OsPart);
+
+// Creates or truncates the file at `path` and writes `parts` to it, in order. False if any step
+// fails (the file may then hold part of it).
+bool os_write_file_parts(const char* path, const OsPart* parts, u32 count);
+
+// Reads up to `size` bytes from the start of the file at `path` into `buffer`. Returns how many
+// it read: 0 if the file cannot be read.
+u64 os_read_file_head(const char* path, void* buffer, u64 size);
+
+// The running program's file: its size and last-write time mixed into one number, 0 if they
+// cannot be read. Two builds of the program are told apart by it.
+u64 os_program_stamp();
+
 // Backs [p, p+size) with zeroed, readable and writable memory. Both must be page multiples
 // inside one reservation. Returns false if the OS is out of memory (commit limit).
 bool os_commit(void* p, u64 size);

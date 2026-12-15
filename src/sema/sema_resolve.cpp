@@ -1796,7 +1796,7 @@ bool read_class_template_name(Sema* s, u32 first, u32 end, Env env, u32* key, u3
     bool single_param = false;
     Named n = read_name(&r, &single_param);
     if (r.pos != end || n.kind != NamedKind::Template || n.decl == 0) return false;
-    if (s->p->decls.data[n.decl].kind != DeclKind::ClassTemplate) return false;
+    if (s->p->decls.data[n.decl].kind != DeclKind::ClassTemplate && s->p->decls.data[n.decl].kind != DeclKind::AliasTemplate) return false;
     *key = n.decl;
     *owner = n.inst;
     return true;

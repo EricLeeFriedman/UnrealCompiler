@@ -6422,6 +6422,13 @@ static bool makes_object(Sema* s, u32 node) {
         if (n.kind == NodeKind::Call || n.kind == NodeKind::Construct) return true;
         // (A cast, which makes an object of a class from a number, "static_cast<_Signed128>(-1)".)
         if (n.kind == NodeKind::NamedCast || n.kind == NodeKind::CStyleCast) return true;
+        // (A constant of a class, read into cells: "less == less" of std::strong_ordering's.)
+        if (n.kind == NodeKind::Name && n.ref != 0 && s->p->decls.data[n.ref].kind == DeclKind::Var && !(s->p->decls.data[n.ref].flags & kDeclTemplated)) {
+            QualType type = decl_type(s, n.ref, 0);
+            return type != 0 && !is_unresolved(s, type) && canonical_type(s, type).kind == TypeKind::Record;
+        }
+        // ("a <=> b", whose result is an object of a comparison category, even of numbers.)
+        if (n.kind == NodeKind::Binary && static_cast<Tok>(n.op) == Tok::Spaceship) return true;
         if (n.kind == NodeKind::Binary && n.first != 0) {
             // (An operator of objects, "(a & b) == 0" of a class's operator&.)
             u32 right = s->p->nodes.data[n.first].next;
@@ -6472,7 +6479,7 @@ static bool class_assign(Eval* e, u32 node, const Node& n, Value* out, u32 depth
     }
     u32 fn = 0;
     u32 fn_inst = 0;
-    bool chosen = operator_function(s, node, e->env, &fn, &fn_inst);
+    bool chosen = operator_function(s, node, e->env, &fn, &fn_inst, nullptr);
     if (chosen) {
         u32 defined = definition_of(s, fn, fn_inst);
         if (defined != 0 && p->decls.data[defined].init != 0) fn = defined;
@@ -6582,7 +6589,7 @@ static bool class_increment(Eval* e, u32 node, const Node& n, Value* out, u32 de
     *handled = true;
     u32 fn = 0;
     u32 fn_inst = 0;
-    if (!operator_function(s, node, e->env, &fn, &fn_inst)) return fail(e, Why::Constant);
+    if (!operator_function(s, node, e->env, &fn, &fn_inst, nullptr)) return fail(e, Why::Constant);
     u32 defined = definition_of(s, fn, fn_inst);
     if (defined != 0 && s->p->decls.data[defined].init != 0) fn = defined;
     QualType fn_type = decl_type(s, fn, fn_inst);
@@ -6641,7 +6648,8 @@ static bool eval_binary_plain(Eval* e, u32 node, const Node& n, Value* out, u32 
         // constexpr "friend bool operator==(const T&, const T&)" or a member taking b.
         u32 fn = 0;
         u32 fn_inst = 0;
-        if (!operator_function(s, node, e->env, &fn, &fn_inst)) return fail(e, Why::Constant);
+        bool reversed = false;
+        if (!operator_function(s, node, e->env, &fn, &fn_inst, &reversed)) return fail(e, Why::Constant);
         u32 defined = definition_of(s, fn, fn_inst);
         if (defined != 0 && s->p->decls.data[defined].init != 0) fn = defined;
         QualType fn_type = decl_type(s, fn, fn_inst);
@@ -6673,8 +6681,102 @@ static bool eval_binary_plain(Eval* e, u32 node, const Node& n, Value* out, u32 
             return fail(e, Why::Call);
         }
         Value args[2] = {a, b};
-        if (ft.c == 1) return run_function(e, fn, fn_inst, fn_type, args + 1, 1, a, out, depth);
-        return run_function(e, fn, fn_inst, fn_type, args, 2, Value{}, out, depth);
+        if (reversed) {
+            args[0] = b;
+            args[1] = a;
+        }
+        // (Rewritten, C++20: "a < b" by operator<=>, its result compared with 0; "a != b" by
+        // operator==, its result negated.)
+        u32 fn_name = s->p->decls.data[fn].name;
+        bool three_way = fn_name == kNameOperatorTok + static_cast<u32>(Tok::Spaceship) && op != Tok::Spaceship;
+        bool negated = fn_name == kNameOperatorTok + static_cast<u32>(Tok::EqualEqual) && op == Tok::ExclaimEqual;
+        // (A number given for a parameter of a class, "o < 0" by operator<(strong_ordering,
+        // _Literal_zero): the object its converting constructor makes, in cells of the call's.)
+        u32 first = ft.c == 1 ? 1 : 0;
+        bool converts = false;
+        for (u32 i = first; i < 2; ++i) {
+            const Type pc = canonical_type(s, s->type_lists.data[ft.b + i - first]);
+            const Type held = pc.kind == TypeKind::LValueRef || pc.kind == TypeKind::RValueRef ? canonical_type(s, pc.a) : pc;
+            converts = converts || (held.kind == TypeKind::Record && !is_record_value(s, args[i]));
+        }
+        if (!converts && !three_way) {
+            bool ran = ft.c == 1 ? run_function(e, fn, fn_inst, fn_type, args + 1, 1, args[0], out, depth) : run_function(e, fn, fn_inst, fn_type, args, 2, Value{}, out, depth);
+            if (ran && negated) *out = bool_value(s, !is_true(s, *out));
+            return ran;
+        }
+        Temp temp = temp_begin(&s->scratch);
+        Cells own = {};
+        Cells* outer = e->cells;
+        if (outer == nullptr) {
+            own.cap = 1024;
+            own.data = push_array<Value>(&s->scratch, own.cap);
+            e->cells = &own;
+        }
+        bool ok = true;
+        for (u32 i = first; i < 2 && ok; ++i) {
+            QualType param = s->type_lists.data[ft.b + i - first];
+            const Type pc = canonical_type(s, param);
+            QualType cls = canonical(s, pc.kind == TypeKind::LValueRef || pc.kind == TypeKind::RValueRef ? pc.a : param) & ~kQualMask;
+            if (canonical_type(s, cls).kind != TypeKind::Record || is_record_value(s, args[i])) continue;
+            Value from = args[i];
+            Expr typed = value_expr(s, from);
+            ok = construct(e, cls, &from, &typed, 1, &args[i], depth + 1);
+        }
+        if (ok) ok = ft.c == 1 ? run_function(e, fn, fn_inst, fn_type, args + 1, 1, args[0], out, depth) : run_function(e, fn, fn_inst, fn_type, args, 2, Value{}, out, depth);
+        if (ok && negated) *out = bool_value(s, !is_true(s, *out));
+        if (ok && three_way) {
+            // Which of the category's constants it is: less, equivalent, greater or unordered.
+            QualType category = canonical(s, out->type) & ~kQualMask;
+            int order = 2;
+            const Str names[4] = {str_lit("less"), str_lit("equivalent"), str_lit("greater"), str_lit("unordered")};
+            for (u32 k = 0; k < 4 && order == 2 && ok; ++k) {
+                u32 member = 0;
+                u32 member_inst = 0;
+                Value constant = {};
+                Why why = Why::None;
+                if (!class_member(s, category, names[k], &member, &member_inst) || s->p->decls.data[member].kind != DeclKind::Var) continue;
+                bool equal = false;
+                ok = decl_value_any(s, member, member_inst, &constant, &why) && objects_equal(e, category, *out, constant, &equal);
+                if (ok && equal) order = static_cast<int>(k) - 1;
+            }
+            if (ok && order == 2) ok = fail(e, Why::Constant);
+            if (ok) {
+                // (Reversed, "0 < (b <=> a)": the other way round.)
+                if (reversed && order != 2) order = -order;
+                bool holds = false;
+                if (order != 2) {
+                    holds = op == Tok::Less ? order < 0 : op == Tok::Greater ? order > 0 : op == Tok::LessEqual ? order <= 0 : op == Tok::GreaterEqual ? order >= 0 : false;
+                }
+                *out = bool_value(s, holds);
+            }
+        }
+        if (outer == nullptr) {
+            if (ok && !keep_result(e, out, ~0u)) ok = fail(e, Why::Call);
+            e->cells = nullptr;
+        }
+        temp_end(temp);
+        return ok;
+    }
+    if (op == Tok::Spaceship && a.object == 0 && b.object == 0) {
+        // "a <=> b" of numbers: the comparison category's own constant, "strong_ordering::less",
+        // and "equivalent" for equal (each category has one of that name).
+        Value less = {};
+        Value greater = {};
+        Value equal = {};
+        if (!apply_binary(s, Tok::Less, a, b, &less) || !apply_binary(s, Tok::Greater, a, b, &greater) ||
+            !apply_binary(s, Tok::EqualEqual, a, b, &equal)) {
+            return fail(e, Why::Constant);
+        }
+        Str name = is_true(s, less) ? str_lit("less") : is_true(s, greater) ? str_lit("greater") : is_true(s, equal) ? str_lit("equivalent") : str_lit("unordered");
+        QualType category = std_ordering(s, is_floating(s, a) || is_floating(s, b) ? str_lit("partial_ordering") : str_lit("strong_ordering"));
+        u32 member = 0;
+        u32 member_inst = 0;
+        Why why = Why::None;
+        if (category == 0 || !class_member(s, canonical(s, category) & ~kQualMask, name, &member, &member_inst) || s->p->decls.data[member].kind != DeclKind::Var ||
+            !decl_value_any(s, member, member_inst, out, &why)) {
+            return fail(e, why == Why::None ? Why::Constant : why);
+        }
+        return true;
     }
     if (a.object != 0 || b.object != 0) return pointer_binary(e, op, a, b, out);
     if (!apply_binary(s, op, a, b, out)) return fail(e, Why::Constant);

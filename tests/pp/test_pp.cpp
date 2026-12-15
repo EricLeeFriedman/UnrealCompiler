@@ -209,6 +209,37 @@ TEST(pp_reports_errors_and_carries_on) {
     fixture_end(&f);
 }
 
+TEST(pp_embed_gives_a_resources_bytes) {
+    Fixture f = {};
+    fixture_begin(&f);
+    unit_begin(&f);
+    unit_file(&f, "main.cpp",
+              "#define N 2\n"
+              "{\n#embed \"abc.txt\"\n}\n"
+              "#embed <abc.txt> limit(N) prefix(p,) suffix(,s) if_empty(e)\n"
+              "#embed \"abc.txt\" clang::offset(1) limit(1)\n"
+              "#embed \"abc.txt\" __limit__(0) prefix(p) if_empty(empty)\n"
+              "#if __has_embed(\"abc.txt\") == 1 && __has_embed(\"abc.txt\" limit(0)) == 2 && "
+              "__has_embed(\"none.txt\") == 0 && __has_embed(\"abc.txt\" vendor::other(1)) == 0\n"
+              "queries\n#endif\n");
+    unit_file(&f, "abc.txt", "AB\n");
+    unit_file(&f, "inc/abc.txt", "xyz");
+    f.options.embed_dirs = {f.includes, 1};
+    CHECK_TOKENS(unit_run(&f), "{ 65 , 66 , 10 } p , 120 , 121 , s 66 empty queries");
+    CHECK_EQ(f.pp.error_count, 0);
+
+    unit_begin(&f);
+    unit_file(&f, "main.cpp",
+              "#embed \"main.cpp\" unknown(1)\n#embed \"main.cpp\" limit(defined(X))\n"
+              "#embed \"main.cpp\" prefix((]) limit\n#embed\nend\n");
+    CHECK_TOKENS(unit_run(&f), "end");
+    CHECK_EQ(f.pp.error_count, 4);
+    CHECK(has_error(f.pp, "unknown #embed parameter"));
+    CHECK(has_error(f.pp, "'defined'"));
+    CHECK(has_error(f.pp, "unbalanced"));
+    fixture_end(&f);
+}
+
 TEST(pp_missing_main_file_fails_to_begin) {
     Fixture f = {};
     fixture_begin(&f);

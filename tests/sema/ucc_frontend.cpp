@@ -331,8 +331,8 @@ int main(int argc, char** argv) {
             // rest of sema is the output, which with --ir is the module and the analysis it asks for).
             printf(" pp %.4f begin %.4f", pp_seconds, analyse_seconds);
             printf(" errors %u\n", parser.error_count + pp.error_count);
-            // (The first few, where they are.)
-            for (u32 i = 0; i < pp.diags.count && i < 4; ++i) {
+            // (Where they are: the preprocessor's, as many as it kept; the first few of the parser's.)
+            for (u32 i = 0; i < pp.diags.count; ++i) {
                 Str file = str_lit("?");
                 u32 line = 0;
                 pp_presumed(&pp, pp.diags.data[i].loc, &file, &line);

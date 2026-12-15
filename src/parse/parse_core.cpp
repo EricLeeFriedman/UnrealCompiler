@@ -53,13 +53,14 @@ void keyword_table_init(KeywordTable* table, PpSession* session, Arena* arena) {
     // C's keywords: C++'s, less the ones only C++ has, which are identifiers in C ("new", "class",
     // and "bool" and "wchar_t", which C's headers define as macros and typedefs; _Bool and the
     // other spellings with an underscore stay), and with C's "restrict" and GNU's "typeof". The
-    // alternative tokens ("and", "not") are <iso646.h>'s macros in C.
+    // alternative tokens ("and", "not") are <iso646.h>'s macros in C. "static_assert" stays: with
+    // Microsoft's extensions clang takes it as a keyword in every C.
     table->c_kw_of = push_array_zero<u8>(arena, table->limit);
     for (const Spelling& s : kSpellings) {
         Kw kw = s.kw;
         bool underscore = s.text[0] == '_';
         switch (kw) {
-            case Kw::alignas_: case Kw::alignof_: case Kw::bool_: case Kw::static_assert_: case Kw::thread_local_:
+            case Kw::alignas_: case Kw::alignof_: case Kw::bool_: case Kw::thread_local_:
                 if (!underscore) kw = Kw::none;
                 break;
             case Kw::catch_: case Kw::char8_t_: case Kw::char16_t_: case Kw::char32_t_: case Kw::class_: case Kw::concept_:

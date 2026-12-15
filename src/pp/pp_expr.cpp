@@ -416,4 +416,16 @@ bool pp_eval_condition(Pp* pp) {
     return !e.failed && value.bits != 0;
 }
 
+bool pp_eval_integer(Pp* pp, u64* value, bool* negative) {
+    Expr e = {};
+    e.pp = pp;
+    advance(&e);
+    if (e.tok.kind == Tok::Eod) fail(&e, "expected an integer constant expression");
+    Value result = parse_binary(&e, 1, true);
+    if (!e.failed && e.tok.kind != Tok::Eod) fail(&e, "token is not a valid binary operator in a preprocessor expression");
+    *value = result.bits;
+    *negative = !result.is_unsigned && static_cast<i64>(result.bits) < 0;
+    return !e.failed;
+}
+
 }  // namespace uc

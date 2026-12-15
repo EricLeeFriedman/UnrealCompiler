@@ -5,6 +5,7 @@
 //
 //   cwd <dir>          main <file>        I <dir>        S <system dir>
 //   FI <forced include>                   predefines <file of #define lines>
+//   E <dir>            a directory #embed looks for resources in (--embed-dir)
 //   date <text>        time <text>
 //   pack <n>           the /Zp value, for semantic analysis (ucc-frontend)
 //   deplib <name>      a library the object names for the linker, as clang-cl's runtime flags do
@@ -62,10 +63,12 @@ inline bool parse_job(Arena* arena, Job* job) {
     u32 system_count = 0;
     u32 forced_count = 0;
     u32 lib_count = 0;
+    u32 embed_count = 0;
     for (u64 at = 0; at < text.len;) {
         Str line = next_line(text, &at);
         if (line.len >= 2 && line.data[0] == 'I' && line.data[1] == ' ') ++include_count;
         if (line.len >= 2 && line.data[0] == 'S' && line.data[1] == ' ') ++system_count;
+        if (line.len >= 2 && line.data[0] == 'E' && line.data[1] == ' ') ++embed_count;
         if (line.len >= 3 && memcmp(line.data, "FI ", 3) == 0) ++forced_count;
         if (line.len >= 7 && memcmp(line.data, "deplib ", 7) == 0) ++lib_count;
     }
@@ -73,7 +76,8 @@ inline bool parse_job(Arena* arena, Job* job) {
     Str* systems = push_array<Str>(arena, system_count);
     Str* forced = push_array<Str>(arena, forced_count);
     Str* libs = push_array<Str>(arena, lib_count);
-    include_count = system_count = forced_count = lib_count = 0;
+    Str* embeds = push_array<Str>(arena, embed_count);
+    include_count = system_count = forced_count = lib_count = embed_count = 0;
     u32 language = 0;  // 1 C, 2 C++: a "lang" line
     for (u64 at = 0; at < text.len;) {
         Str line = next_line(text, &at);
@@ -90,6 +94,8 @@ inline bool parse_job(Arena* arena, Job* job) {
             includes[include_count++] = value;
         } else if (str_eq(key, str_lit("S"))) {
             systems[system_count++] = value;
+        } else if (str_eq(key, str_lit("E"))) {
+            embeds[embed_count++] = value;
         } else if (str_eq(key, str_lit("FI"))) {
             forced[forced_count++] = value;
         } else if (str_eq(key, str_lit("date"))) {
@@ -119,6 +125,7 @@ inline bool parse_job(Arena* arena, Job* job) {
     job->options.include_dirs = {includes, include_count};
     job->options.system_dirs = {systems, system_count};
     job->options.forced_includes = {forced, forced_count};
+    job->options.embed_dirs = {embeds, embed_count};
     job->default_libs = {libs, lib_count};
     return true;
 }

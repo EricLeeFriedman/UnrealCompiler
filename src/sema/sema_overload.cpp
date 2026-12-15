@@ -2041,6 +2041,27 @@ void add_scope_candidates(Set* set, u32 first, u32 inst, const Expr* object, con
     const Parser* p = s->p;
     if (first == 0) return;
     u32 scope = p->decls.data[first].scope;
+    if (p->lang_c && set->phase != 2) {
+        // C has one function of a name: its declarations, "void abort();" after "void
+        // abort(void);", are of it. Called as the latest with a prototype declares it (C17
+        // 6.2.7p3, the composite type), else as the latest. (Those lookup found from `first`
+        // on are declared before the call: one the call itself declares, implicit_c_declaration,
+        // at its own name.)
+        u32 chosen = 0;
+        for (u32 x = first, steps = 0; x != 0 && steps < 4096; x = p->decls.data[x].prev_named, ++steps) {
+            const Decl& d = p->decls.data[x];
+            if (d.scope != scope || d.kind != DeclKind::Function) continue;
+            if (chosen == 0) chosen = x;
+            QualType type = expr_decl_type(s, x, 0);
+            if (type != 0 && !(canonical_type(s, type).flags & kTypeNoProto)) {
+                chosen = x;
+                break;
+            }
+        }
+        if (chosen != 0) add_candidate(set, chosen, inst, object, args, argc, reversed);
+        return;
+    }
+    if (p->lang_c) return;
     u32 from = set->list.count;
     u32 steps = 0;
     bool any_inherited = false;

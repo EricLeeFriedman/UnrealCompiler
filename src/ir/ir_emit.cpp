@@ -628,7 +628,22 @@ u64 constant_bits(Value value, Scalar sc) {
     if (sc.kind == kBool) return value.bits != 0 ? 1 : 0;
     u64 bits = value.bits;
     if (value.width == 32 && !value.is_unsigned && (bits & 0x80000000ull) != 0) bits |= 0xFFFFFFFF00000000ull;
-    return sc.bits == 64 || sc.kind == kPointer ? bits : bits & ((1ull << sc.bits) - 1);
+    return sc.bits >= 64 || sc.kind == kPointer ? bits : bits & ((1ull << sc.bits) - 1);
+}
+
+// Whether a constant is below zero: for a 128-bit integer, whose upper half is then all ones
+// (the evaluator's numbers are 64 bits at most).
+bool constant_negative(Value value) {
+    if (value.is_unsigned) return false;
+    return value.width == 32 ? (value.bits & 0x80000000ull) != 0 : (value.bits >> 63) != 0;
+}
+
+// The text of an integer constant of the type `sc`: a 128-bit one below zero is written so.
+Str wide_text(Arena* scratch, u64 bits, Scalar sc, bool negative) {
+    char* text = static_cast<char*>(arena_push(scratch, 24, 1));
+    int n = sc.kind == kInt && sc.bits == 128 && negative ? std::snprintf(text, 24, "%lld", static_cast<long long>(bits))
+                                                         : std::snprintf(text, 24, "%llu", static_cast<unsigned long long>(bits));
+    return Str{text, static_cast<u64>(n)};
 }
 
 Scalar scalar_of(Sema* s, QualType type) {
@@ -704,6 +719,8 @@ Scalar scalar_of(Sema* s, QualType type) {
                 case Builtin::Char32: return Scalar{kInt, 32, false};
                 case Builtin::LongLong: return Scalar{kInt, 64, true};
                 case Builtin::ULongLong: return Scalar{kInt, 64, false};
+                case Builtin::Int128: return Scalar{kInt, 128, true};
+                case Builtin::UInt128: return Scalar{kInt, 128, false};
                 case Builtin::Float: return Scalar{kFloat, 32, false};
                 case Builtin::Double:
                 case Builtin::LongDouble: return Scalar{kFloat, 64, false};  // long double is double here
@@ -726,7 +743,7 @@ const char* reg_type(Scalar sc) {
             return sc.bits == 8 ? "{ i8, i8 }" : sc.bits == 16 ? "{ i16, i16 }" : sc.bits == 32 ? "{ i32, i32 }" : "{ i64, i64 }";
         }
         case kFloat: return sc.bits == 32 ? "float" : "double";
-        case kInt: return sc.bits == 8 ? "i8" : sc.bits == 16 ? "i16" : sc.bits == 32 ? "i32" : "i64";
+        case kInt: return sc.bits == 8 ? "i8" : sc.bits == 16 ? "i16" : sc.bits == 32 ? "i32" : sc.bits == 128 ? "i128" : "i64";
         case kVector: {
             static const char* const floats[2][7] = {{"<1 x float>", "<2 x float>", "<4 x float>", "<8 x float>", "<16 x float>", "<32 x float>", "<64 x float>"},
                                                      {"<1 x double>", "<2 x double>", "<4 x double>", "<8 x double>", "<16 x double>", "<32 x double>",
@@ -1403,7 +1420,7 @@ Val constant(Emit* e, QualType type, u64 bits) {
         v.text = bits != 0 ? str_lit("true") : str_lit("false");
         return v;
     }
-    u64 mask = v.scalar.bits == 64 ? ~0ull : (1ull << v.scalar.bits) - 1;
+    u64 mask = v.scalar.bits >= 64 ? ~0ull : (1ull << v.scalar.bits) - 1;
     v.text = number_text(e, bits & mask);
     return v;
 }
@@ -1625,6 +1642,14 @@ Str to_scalar(Emit* e, Val v, Scalar to, bool is_explicit) {
         fail(e, "a conversion of this type");
         return Str{};
     }
+    if ((from.kind == kVector && (to.kind == kInt || to.kind == kFloat) && to.bits == from.bits * from.lanes) ||
+        (to.kind == kVector && (from.kind == kInt || from.kind == kFloat) && from.bits == to.bits * to.lanes && is_explicit)) {
+        // A vector as a number of its size, or back, written as a cast: the same bits.
+        ensure_block(e);
+        Str made = temp_name(e);
+        putf(e->out, "  %.*s = bitcast %s %.*s to %s\n", S(made), reg_type(from), S(v.text), reg_type(to));
+        return made;
+    }
     if (from.kind == kVector || to.kind == kVector) {
         // One vector as another of the same size is the same bits.
         if (from.kind != kVector || to.kind != kVector || from.bits * from.lanes != to.bits * to.lanes) {
@@ -1704,7 +1729,8 @@ Str to_scalar(Emit* e, Val v, Scalar to, bool is_explicit) {
         if (from.kind == kInt && str_eq(v.text, str_lit("0"))) return str_lit("null");  // a null pointer constant
         // ("RetT(false)" of a pointer type, OpenVDB's ValueAccessor: the number the bool is.)
         if (from.kind == kBool && is_explicit && str_eq(v.text, str_lit("false"))) return str_lit("null");
-        if ((from.kind != kInt && from.kind != kBool) || !is_explicit) {
+        // (C converts an integer to a pointer without a cast too, which clang only warns about.)
+        if ((from.kind != kInt && from.kind != kBool) || (!is_explicit && !e->s->p->lang_c)) {
             fail(e, "a conversion to a pointer");
             return Str{};
         }
@@ -1721,9 +1747,9 @@ Str to_scalar(Emit* e, Val v, Scalar to, bool is_explicit) {
             op = from.bits > to.bits ? "trunc" : from.is_signed ? "sext" : "zext";
         } else if (from.kind == kFloat) {
             op = to.is_signed ? "fptosi" : "fptoui";
-        } else if (is_explicit) {
+        } else if (is_explicit || e->s->p->lang_c) {
             op = "ptrtoint";
-            if (to.bits != 64) {
+            if (to.bits < 64) {
                 Str wide = temp_name(e);
                 putf(e->out, "  %.*s = ptrtoint ptr %.*s to i64\n", S(wide), S(v.text));
                 Str made = temp_name(e);
@@ -2174,6 +2200,13 @@ Passing param_passing(Sema* s, QualType type) {
         pass.align = 8;
     }
     complex_passing(&pass);
+    if (pass.scalar.kind == kInt && pass.scalar.bits == 128) {
+        // A 128-bit integer: by the address of a copy.
+        pass.how = kPassAddress;
+        pass.size = 16;
+        pass.align = 16;
+        pass.scalar = Scalar{};
+    }
     return pass;
 }
 
@@ -2318,6 +2351,16 @@ Passing result_passing(Sema* s, QualType type, bool with_this) {
             pass.align = 8;
         }
         complex_passing(&pass);
+        if (pass.scalar.kind == kInt && pass.scalar.bits == 128) {
+            // A 128-bit integer: in XMM0, as two 64-bit halves.
+            pass.how = kPassCoerced;
+            pass.size = 16;
+            pass.align = 16;
+            pass.scalar = Scalar{};
+            pass.scalar.kind = kVector;
+            pass.scalar.bits = 64;
+            pass.scalar.lanes = 2;
+        }
         return pass;
     }
     pass = param_passing(s, type);
@@ -4843,7 +4886,7 @@ Str static_local(Emit* e, u32 decl, Str* guard = nullptr, u32* bit = nullptr, bo
                 // (As the variable's type has it: "static int64 LastHitchFrame = -Lag;" of an
                 // int32 Lag is -10 in all 64 bits.)
                 if (sc.kind == kInt) v = value_convert(s, v, type);
-                u64 bits = sc.bits == 64 ? v.bits : v.bits & ((1ull << sc.bits) - 1);
+                u64 bits = sc.bits >= 64 ? v.bits : v.bits & ((1ull << sc.bits) - 1);
                 std::snprintf(value, 32, "%llu", static_cast<unsigned long long>(sc.kind == kBool ? (v.bits != 0 ? 1 : 0) : bits));
             }
         } else if (sc.kind == kPointer) {
@@ -5140,7 +5183,11 @@ Val function_address(Emit* e, u32 decl, u32 fn_inst, QualType fn_type) {
 // function ("constexpr Fn P = &F;", "Holder::P").
 Val constant_of(Emit* e, QualType type, const Value& value) {
     Sema* s = e->s;
-    if (!is_function_address(s, value)) return constant(e, type, value.bits);
+    if (!is_function_address(s, value)) {
+        Val made = constant(e, type, value.bits);
+        if (made.scalar.kind == kInt && made.scalar.bits == 128 && e->why == nullptr) made.text = wide_text(e->scratch, value.bits, made.scalar, constant_negative(value));
+        return made;
+    }
     u32 decl = static_cast<u32>(value.bits & 0xFFFFFFFFu);
     u32 fn_inst = static_cast<u32>(value.bits >> 32);
     QualType fn_type = decl_type(s, decl, fn_inst);
@@ -8452,7 +8499,7 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
                     if (!null) return fail(e, "a pointer to a member of a class not defined here that is not null");
                     ensure_block(e);
                     putf(e->out, "  store { i32, i32, i32 } { i32 0, i32 0, i32 -1 }, ptr %.*s, align 4\n", S(copy));
-                } else if (pass.scalar.kind == kPair || scalar_of(s, param).kind == kComplex) {
+                } else if (pass.scalar.kind == kPair || scalar_of(s, param).kind == kComplex || scalar_of(s, param).bits == 128) {
                     // (A pointer to a member function of 16 bytes, or a complex number: its value,
                     // stored there.)
                     Val value = given_here == nullptr ? rvalue_for(e, arg, param & ~kQualMask) : given_here[at].is_lvalue ? load(e, given_here[at]) : given_here[at];
@@ -8675,7 +8722,7 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
     if (made.len != 0) {
         v.text = made;
         Scalar own = scalar_of(s, v.type);
-        v.scalar = own.kind == kPair || own.kind == kComplex ? own : Scalar{};
+        v.scalar = own.kind == kPair || own.kind == kComplex || (own.kind == kInt && own.bits == 128) ? own : Scalar{};
     }
     return v;
 }
@@ -10156,10 +10203,45 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
         const Type to = canonical_type(s, body_expr(&e->typer, args[2]).type);
         QualType held = to.kind == TypeKind::Pointer ? canonical(s, to.a) & ~kQualMask : 0;
         Scalar sc = held != 0 ? scalar_of(s, held) : Scalar{};
-        if (sc.kind != kInt || sc.bits < 8) return fail(e, "an arithmetic with overflow of these types");
+        if (sc.kind != kInt || sc.bits < 8 || sc.bits > 64) return fail(e, "an arithmetic with overflow of these types");
+        bool mixed = false;
+        Scalar given[2] = {};
         for (u32 k = 0; k < 2; ++k) {
             QualType operand = canonical(s, body_expr(&e->typer, args[k]).type) & ~kQualMask;
-            if (operand != held) return fail(e, "an arithmetic with overflow of these types");
+            given[k] = scalar_of(s, operand);
+            if (given[k].kind == kBool) given[k] = Scalar{kInt, 8, false};
+            if (operand != held) mixed = true;
+            if (given[k].kind != kInt || given[k].bits > 64) return fail(e, "an arithmetic with overflow of these types");
+        }
+        if (mixed) {
+            // Of other types: worked out exactly in 128 bits (a product of two 64-bit numbers
+            // may not fit, and is not done so), stored as the result's type, and whether that
+            // changed it.
+            bool product = name.data[10] == 'm';
+            if (product && given[0].bits == 64 && given[1].bits == 64) return fail(e, "an arithmetic with overflow of these types");
+            Scalar wide = Scalar{kInt, 128, true};
+            Str x[2] = {};
+            for (u32 k = 0; k < 2; ++k) {
+                Val operand = rvalue(e, args[k]);
+                if (e->why != nullptr) return Val{};
+                operand.scalar = given[k];
+                x[k] = to_scalar(e, operand, wide, false);
+            }
+            Val out = rvalue(e, args[2]);
+            if (e->why != nullptr) return Val{};
+            const char* op = name.data[10] == 'a' ? "add" : name.data[10] == 's' ? "sub" : "mul";
+            ensure_block(e);
+            Str exact = temp_name(e);
+            Str cut = temp_name(e);
+            Str back = temp_name(e);
+            v.text = temp_name(e);
+            const char* ty = reg_type(sc);
+            putf(e->out, "  %.*s = %s i128 %.*s, %.*s\n", S(exact), op, S(x[0]), S(x[1]));
+            putf(e->out, "  %.*s = trunc i128 %.*s to %s\n", S(cut), S(exact), ty);
+            putf(e->out, "  %.*s = %s %s %.*s to i128\n", S(back), sc.is_signed ? "sext" : "zext", ty, S(cut));
+            putf(e->out, "  store %s %.*s, ptr %.*s, align %u\n", ty, S(cut), S(out.text), scalar_align(sc));
+            putf(e->out, "  %.*s = icmp ne i128 %.*s, %.*s\n", S(v.text), S(back), S(exact));
+            return v;
         }
         Val a = rvalue(e, args[0]);
         if (e->why != nullptr) return Val{};
@@ -17552,8 +17634,9 @@ void statement_inner(Emit* e, u32 node) {
             }
             Val value = rvalue_for(e, n.first, e->result & ~kQualMask);
             if (e->why != nullptr) return;
-            if (sc.kind == kComplex) {
-                // A complex number: stored where the caller said, or handed back as an integer.
+            if (sc.kind == kComplex || (sc.kind == kInt && sc.bits == 128)) {
+                // A complex number or a 128-bit integer: stored where the caller said, or handed
+                // back in a register.
                 Val made = convert(e, value, e->result & ~kQualMask, false);
                 if (e->why != nullptr) return;
                 Passing pass = result_passing(s, e->result, false);
@@ -21125,7 +21208,8 @@ void emit_array_variable(Module* m, u32 var, QualType type) {
             } else if (sc.kind == kPointer) {
                 put(m->out, str_lit("ptr null"));
             } else {
-                putf(m->out, "%s %llu", mem_type(sc), static_cast<unsigned long long>(sc.kind == kBool ? (bits != 0 ? 1 : 0) : bits));
+                Str text = wide_text(m->scratch, sc.kind == kBool ? (bits != 0 ? 1 : 0) : bits, sc, constant_negative(value));
+                putf(m->out, "%s %.*s", mem_type(sc), S(text));
             }
         }
         // (Elements the list leaves out are zero.)
@@ -21312,6 +21396,7 @@ static void emit_variable_here(Module* m, u32 var) {
     if (is_extern && d.init == 0) return;  // a declaration: defined elsewhere, or later here
     // The initializer's value, if it is a constant.
     u64 bits = 0;
+    bool below_zero = false;  // (of a 128-bit integer: its upper half all ones)
     Str floating = str_lit("0.0");
     if (d.init != 0) {
         Value value = {};
@@ -21350,6 +21435,7 @@ static void emit_variable_here(Module* m, u32 var) {
             return;
         }
         bits = constant_bits(value, sc);
+        below_zero = constant_negative(value);
         if (sc.kind == kPointer && bits != 0) {
             // An address ("const TCHAR* const X = TEXT("...")", "&Y"): written as a constant
             // where it is one, else computed when the program starts.
@@ -21399,7 +21485,8 @@ static void emit_variable_here(Module* m, u32 var) {
         }
         put(m->out, str_lit("zeroinitializer"));
     } else {
-        putf(m->out, "%llu", static_cast<unsigned long long>(sc.kind == kBool ? (bits != 0 ? 1 : 0) : bits));
+        Str text = wide_text(m->scratch, sc.kind == kBool ? (bits != 0 ? 1 : 0) : bits, sc, below_zero);
+        put(m->out, text);
     }
     putf(m->out, "%s, align %u\n\n", comdat ? ", comdat" : "", max_of(scalar_align(sc), sema_decl_align(s, var, 0)));
     m->used.data[index].defined = true;
@@ -22182,6 +22269,7 @@ static bool image_scalar(Emit* e, ConstImage* image, QualType type, u32 node, u6
         if (sc.kind == kBool) {
             whole = d != 0 ? 1 : 0;
         } else {
+            if (sc.bits > 64) return false;
             double limit = sc.bits == 64 ? 18446744073709551616.0 : static_cast<double>(1ull << sc.bits);
             // (Above the lowest less one, below the highest plus one: what truncates into range.
             // Not NaN.)
@@ -22207,7 +22295,9 @@ static bool image_scalar(Emit* e, ConstImage* image, QualType type, u32 node, u6
     if (value.object != 0) return false;
     if (sc.kind == kPointer && value.bits != 0) return false;
     u64 bits = constant_bits(value, sc);
-    for (u32 i = 0; i < bytes; ++i) image->bytes[offset + i] = static_cast<u8>(bits >> (8 * i));
+    // (The upper half of a 128-bit integer: its sign.)
+    u8 upper = sc.kind == kInt && sc.bits == 128 && constant_negative(value) ? 0xFF : 0;
+    for (u32 i = 0; i < bytes; ++i) image->bytes[offset + i] = i < 8 ? static_cast<u8>(bits >> (8 * i)) : upper;
     return true;
 }
 

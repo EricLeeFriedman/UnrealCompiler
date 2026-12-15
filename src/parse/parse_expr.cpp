@@ -1167,12 +1167,22 @@ static void implicit_c_declaration(Parser* p, u32 callee) {
         }
     } else if (!p->lang_c || (text.len >= 2 && text.data[0] == '_' && text.data[1] == '_') || (text.len > 4 && std::memcmp(text.data, "_mm_", 4) == 0)) {
         return;
+    } else {
+        // (One of the C library's that returns something other than int, "p = malloc(n);":
+        // declared with its type, as clang does, so that a pointer or a double is not cut to
+        // an int.)
+        for (u32 i = 0; i < sizeof(kCLibrary) / sizeof(kCLibrary[0]) && library == 0; ++i) {
+            const char* sig = kCLibrary[i].signature;
+            bool not_int = sig[0] != 'i' && !(sig[0] == 'v' && sig[1] != '*');
+            if (not_int && text.len == std::strlen(kCLibrary[i].name) && std::memcmp(text.data, kCLibrary[i].name, text.len) == 0) library = i + 1;
+        }
     }
     u32 parent = p->parent;
     ChildList* orphans = p->orphans;
     p->parent = p->global_decl;
     p->orphans = nullptr;
-    u32 decl = library != 0 ? declare_unnamed(p, DeclKind::Function, name, n.tok, 1, 0) : declare(p, DeclKind::Function, name, n.tok, 1, 0);
+    bool hidden = library != 0 && name != t.ident;  // (a "__builtin_" one: not found by lookup)
+    u32 decl = hidden ? declare_unnamed(p, DeclKind::Function, name, n.tok, 1, 0) : declare(p, DeclKind::Function, name, n.tok, 1, 0);
     p->parent = parent;
     p->orphans = orphans;
     p->decls.data[decl].reserved = static_cast<u8>(p->decls.data[decl].reserved | kDeclCLinkage);

@@ -610,6 +610,15 @@ bool parse_class_specifier(Parser* p, DeclSpec* ds, const ParentSave& outer, boo
         // No body: a forward declaration, a friend, or a use of the name.
         if (!named) return fail(p, "expected a class name or '{'");
         u32 found = find_tag(p, n.decl, false);
+        if (found == 0 && n.kind == NameKind::Value && !qualified && n.name != 0) {
+            // A variable or function of the name hides the class from ordinary lookup but not
+            // from "struct X", which looks only for classes ("struct x a = {x};" with a
+            // parameter x): the scopes around are searched for one.
+            for (u32 sc = p->scope; sc != 0 && found == 0; sc = sc > 1 ? p->scopes.data[sc].parent : 0) {
+                const u32* latest = p->names.find((u64{sc} << 32) | n.name);
+                if (latest != nullptr) found = find_tag(p, *latest, false);
+            }
+        }
         ds->type_decl = found != 0 ? found : n.decl;
         if (n.kind == NameKind::Dependent || n.dependent_scope) ds->is_dependent = true;
         bool declares = false;

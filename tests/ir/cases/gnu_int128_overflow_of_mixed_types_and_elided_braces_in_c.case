@@ -1,0 +1,31 @@
+struct x { unsigned x1 : 1; unsigned x2 : 2; unsigned x3 : 3; };
+struct pair { unsigned b; int c : 9; int d; };
+__int128 big_global = -5;
+unsigned __int128 ubig_global;
+__int128 wide_add(__int128 a, unsigned __int128 b) { return a + (__int128)b; }
+unsigned __int128 wide_shift(unsigned long long v) { return (unsigned __int128)v << 64; }
+int high_half(unsigned __int128 v) { return (int)(v >> 64); }
+int mul_fits(unsigned short a, unsigned short b, int *r) { return __builtin_mul_overflow(a, b, r); }
+int add_fits(int a, long long b, short *r) { return __builtin_add_overflow(a, b, r); }
+int hidden_tag(int x) {
+    struct x a = {x, 2, 3};
+    return a.x1 + a.x2 + a.x3;
+}
+int elided(void) {
+    struct pair p[] = {1, 2, 3, 4, 5, 6, 7};
+    return (int)(sizeof p / sizeof p[0]) * 100 + p[1].c + p[2].b;
+}
+int run(void) {
+    int r = 0;
+    __int128 w = wide_add(big_global, 7);
+    r += w == 2;
+    r += (high_half(wide_shift(3)) == 3) * 2;
+    int m = 0;
+    r += (!mul_fits(300, 200, &m) && m == 60000) * 4;
+    short s = 0;
+    r += (add_fits(1, 40000, &s) != 0) * 8;
+    r += (hidden_tag(1) == 6) * 16;
+    r += (elided() == 312) * 32;
+    r += (ubig_global == 0) * 64;
+    return r;
+}

@@ -1,0 +1,25 @@
+typedef union { unsigned long long d; struct { unsigned long l, h; } s; } halves;
+static int high(halves x) { return (int)x.s.h; }
+static int rows(int n) {
+    typedef int row[n + 2];
+    n = 100;
+    return (int)sizeof(row);
+}
+static int bounded(int a, int b[a++], int c, int d[c += 2]) { return a * 10 + c; }
+static int sign_bit(double x) {
+    __extension__ union { double d; unsigned long long bits; } u = { .d = x };
+    return (int)(u.bits >> 63);
+}
+int run(void) {
+    int r = high((halves)0x500000000ULL) == 5;
+    r += (rows(3) == 5 * (int)sizeof(int)) * 2;
+    int e[4] = {0};
+    r += (bounded(1, e, 1, e) == 23) * 4;
+    r += (sign_bit(-0.5) == 1 && sign_bit(0.5) == 0) * 8;
+    unsigned __int128 wide = 0;
+    int overflowed = __builtin_mul_overflow((unsigned char)4, -16, &wide);
+    r += (overflowed && wide == (unsigned __int128)-64) * 16;
+    __int128 signed_wide = 0;
+    r += (!__builtin_add_overflow(-5, 3LL, &signed_wide) && signed_wide == -2) * 32;
+    return r;
+}

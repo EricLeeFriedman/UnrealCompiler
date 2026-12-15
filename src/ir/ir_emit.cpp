@@ -10252,8 +10252,9 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
         const Type to = canonical_type(s, body_expr(&e->typer, args[2]).type);
         QualType held = to.kind == TypeKind::Pointer ? canonical(s, to.a) & ~kQualMask : 0;
         Scalar sc = held != 0 ? scalar_of(s, held) : Scalar{};
-        if (sc.kind != kInt || sc.bits < 8 || sc.bits > 64) return fail(e, "an arithmetic with overflow of these types");
-        bool mixed = false;
+        if (sc.kind != kInt || sc.bits < 8 || sc.bits > 128) return fail(e, "an arithmetic with overflow of these types");
+        // (Stored as an __int128: only of operands of other types, below.)
+        bool mixed = sc.bits == 128;
         Scalar given[2] = {};
         for (u32 k = 0; k < 2; ++k) {
             QualType operand = canonical(s, body_expr(&e->typer, args[k]).type) & ~kQualMask;
@@ -10286,6 +10287,13 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
             v.text = temp_name(e);
             const char* ty = reg_type(sc);
             putf(e->out, "  %.*s = %s i128 %.*s, %.*s\n", S(exact), op, S(x[0]), S(x[1]));
+            if (sc.bits == 128) {
+                // (Into an __int128 the exact value always fits, signed; unsigned, unless it is
+                // below zero.)
+                putf(e->out, "  store i128 %.*s, ptr %.*s, align 16\n", S(exact), S(out.text));
+                putf(e->out, "  %.*s = icmp slt i128 %.*s, %s\n", S(v.text), S(exact), sc.is_signed ? "-170141183460469231731687303715884105728" : "0");
+                return v;
+            }
             putf(e->out, "  %.*s = trunc i128 %.*s to %s\n", S(cut), S(exact), ty);
             putf(e->out, "  %.*s = %s %s %.*s to i128\n", S(back), sc.is_signed ? "sext" : "zext", ty, S(cut));
             putf(e->out, "  store %s %.*s, ptr %.*s, align %u\n", ty, S(cut), S(out.text), scalar_align(sc));
@@ -13114,6 +13122,28 @@ void construct_into(Emit* e, QualType type, u32 init, bool direct, Str to) {
             }
         }
     }
+    if (r.implicit == kImplicitAggregate && p->lang_c && !is_list && init != 0) {
+        // GNU C's cast to a union, "(union U) x": the member of x's type given x, the rest zero.
+        Why why = Why::None;
+        const Type uc = canonical_type(s, type);
+        const RecordLayout* layout = uc.kind == TypeKind::Record ? layout_of(s, uc.a, uc.d, &why) : nullptr;
+        Expr given = body_expr(&e->typer, init);
+        if (layout != nullptr && (layout->flags & kLayoutUnion) && given.type != 0) {
+            QualType wanted = canonical(s, given.type) & ~kQualMask;
+            for (u32 i = 0; i < layout->field_count; ++i) {
+                u32 field = s->field_decls.data[layout->first_field + i];
+                QualType ft = decl_type(s, field, layout->inst);
+                if (ft == 0 || is_unresolved(s, ft) || (canonical(s, ft) & ~kQualMask) != wanted || scalar_of(s, ft).kind == kNone) continue;
+                Val value = convert(e, rvalue(e, init), ft & ~kQualMask, false);
+                if (e->why != nullptr) return;
+                ensure_block(e);
+                e->m->uses_memset = true;
+                putf(e->out, "  call void @llvm.memset.p0.i64(ptr align %u %.*s, i8 0, i64 %u, i1 false)\n", layout->align, S(to), layout->size);
+                store_member(e, value, to, layout, field, 0);
+                return;
+            }
+        }
+    }
     if (r.implicit == kImplicitAggregate) {
         // "T(a, b)" of an aggregate: its members from the arguments, as from "{a, b}".
         if (!is_list || first == 0) {
@@ -14077,6 +14107,12 @@ Val expr(Emit* e, u32 node) {
             }
             // Of an expression the evaluator does not follow (a string literal): its type's size.
             Expr operand = n.first != 0 && p->nodes.data[n.first].kind != NodeKind::Type ? body_expr(&e->typer, n.first) : Expr{};
+            if (p->lang_c && n.first != 0 && p->nodes.data[n.first].kind == NodeKind::Type) {
+                // (Or of a type, "sizeof (c)" of C's "typedef int c[i + 2];".)
+                const Node tn = p->nodes.data[n.first];
+                operand.type = read_type_id(s, tn.tok, tn.extra, e->typer.env);
+                if (operand.type != 0 && is_unresolved(s, operand.type)) operand.type = 0;
+            }
             u64 size = 0;
             u32 align = 0;
             Val counted = {};
@@ -15531,6 +15567,39 @@ static void debug_finish(Module* m, u64 start) {
 // The slot of a local variable or a parameter.
 void put_slot(Emit* e, u32 decl) { putf(e->out, "%%v%u", decl); }
 
+// Whether expression `node` changes something when it is evaluated: an assignment, an increment
+// or a call in it.
+static bool has_effects(const Parser* p, u32 node, u32 depth) {
+    if (node == 0) return false;
+    if (depth > 64) return true;
+    const Node& n = p->nodes.data[node];
+    if (n.kind == NodeKind::Call || n.kind == NodeKind::Assign || n.kind == NodeKind::Postfix) return true;
+    if (n.kind == NodeKind::Unary && (n.op == static_cast<u16>(Tok::PlusPlus) || n.op == static_cast<u16>(Tok::MinusMinus))) return true;
+    for (u32 child = n.first; child != 0; child = p->nodes.data[child].next) {
+        if (has_effects(p, child, depth + 1)) return true;
+    }
+    return false;
+}
+
+// C's parameters declared as variable-length arrays, "int b[a++]": each bound that changes
+// something is evaluated when the function is entered, after the parameters are given their
+// values, as C11 6.9.1/10 has it (the parameter itself is a pointer).
+void params_variable_bounds(Emit* e, const u32* params, u32 count) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    for (u32 i = 0; i < count && e->why == nullptr; ++i) {
+        const DeclSyntax* sx = syntax_or_null(s, params[i]);
+        if (sx == nullptr) continue;
+        for (u32 tok = sx->spec_first; tok < sx->decl_end && e->why == nullptr; ++tok) {
+            if (!tok_is(s, tok, Tok::LSquare)) continue;
+            const u32* bound = p->bounds.find(tok);
+            if (bound == nullptr || *bound == 0 || !has_effects(p, *bound, 0)) continue;
+            (void)expr(e, *bound);
+            flush_temps(e);
+        }
+    }
+}
+
 // A C variable-length array, "unsigned bits[n];": its bound is evaluated and its elements are
 // allocated where it is declared, on the stack as it was before, which is restored when its block
 // is left (as clang does: llvm.stacksave, a dynamic alloca, llvm.stackrestore).
@@ -16358,7 +16427,26 @@ void declaration_statement(Emit* e, const Node& n) {
                 break;
             case DeclKind::Binding: break;  // given its address with its Decomposition
             case DeclKind::Param: break;  // a lambda's, in an operand not evaluated: "static_assert(... decltype([](const T&) {...}) ...)"
-            case DeclKind::Typedef:
+            case DeclKind::Typedef: {
+                // C's "typedef int c[i + 2];": its bound evaluated here, once, for "sizeof (c)".
+                QualType named = e->s->p->lang_c ? decl_type(e->s, decl, e->inst) : 0;
+                if (named == 0 || is_unresolved(e->s, named) || !is_variable_array(e->s, named)) break;
+                const Type c = canonical_type(e->s, named);
+                Val bound = rvalue(e, c.b);
+                if (e->why != nullptr) break;
+                if (bound.scalar.kind != kInt) {
+                    fail(e, "a variable-length array type whose bound is not an integer");
+                    break;
+                }
+                Str count = to_scalar(e, bound, Scalar{kInt, 64, bound.scalar.is_signed}, false);
+                if (e->why != nullptr) break;
+                flush_temps(e);
+                if (e->variable_count < 32) {
+                    e->variable_bounds[e->variable_count] = c.b;
+                    e->variable_counts[e->variable_count++] = count;
+                }
+                break;
+            }
             case DeclKind::UsingDecl:
             case DeclKind::UsingDirective:
             case DeclKind::NamespaceAlias:
@@ -20982,6 +21070,7 @@ bool emit_function(Module* m, u32 fn, u32 inst, Str name, const char** why) {
                 putf(e->out, "  store ptr %%a%u, ptr %%v%u, align 8\n", i, params[i]);
             }
         }
+        if (p->lang_c) params_variable_bounds(e, params, count);
         if (is_constructor) member_initializers(e, fn);
         if (e->is_destructor && e->why == nullptr) {
             // While it is being destroyed the object is one of this class: its table says so.

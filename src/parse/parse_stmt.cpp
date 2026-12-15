@@ -270,6 +270,12 @@ bool parse_statement(Parser* p) {
     }
     u32 first = p->pos;
     switch (kw_of(t)) {
+        case Kw::extension:
+            // GNU's "__extension__ union { ... } u = ...;" in a block: the declaration (or the
+            // expression) after it.
+            if (peek(p).kind != Tok::Identifier) return parse_declaration_or_expression_statement(p);
+            bump(p);
+            return parse_statement(p);
         case Kw::none:
             if (peek(p).kind == Tok::Colon) {
                 // A label.

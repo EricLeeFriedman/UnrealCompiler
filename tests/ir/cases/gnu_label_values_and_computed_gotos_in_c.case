@@ -1,0 +1,20 @@
+static int dispatch(int x) {
+    static void *const table[] = { &&one, &&ten, &&hundred };
+    int r = 0;
+    goto *table[x];
+one: r += 1;
+ten: r += 10;
+hundred: r += 100;
+    return r;
+}
+static int sum_down(int n) {
+    void *again = &&loop;
+    int s = 0;
+loop:
+    s += n--;
+    if (n > 0) goto *again;
+    return s;
+}
+int run(void) {
+    return dispatch(0) + dispatch(1) * 1000 + dispatch(2) * 100000 + sum_down(4) * 10000000;
+}

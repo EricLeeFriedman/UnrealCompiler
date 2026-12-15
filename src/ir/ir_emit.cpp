@@ -6042,8 +6042,10 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
         bool elsewhere = p->scopes.data[d.scope].kind == ScopeKind::Class && d.init == 0;
         // (One that is not constexpr and whose value is not known here, a const object made
         // when the program starts, an inline one, is read where the module keeps it.)
+        // (In C every one: a const variable there is an object of the program, "const int m;"
+        // zero.)
         bool kept = !has_specifier(s, decl, Kw::constexpr_) && p->scopes.data[d.scope].kind == ScopeKind::Namespace &&
-                    (has_specifier(s, decl, Kw::inline_) || canonical_type(s, declared).kind == TypeKind::Record);
+                    (has_specifier(s, decl, Kw::inline_) || canonical_type(s, declared).kind == TypeKind::Record || p->lang_c);
         if (kept) {
             Value value = {};
             Why why = Why::None;
@@ -9547,6 +9549,13 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
             putf(e->out, "  %.*s = alloca i8, i64 %.*s, align 16\n", S(v.text), S(bytes));
             return v;
         }
+        if (str_eq(rest, str_lit("classify_type")) && argc == 1) {
+            // The class of the argument's type, a constant (see the evaluator). Not evaluated.
+            Value value = {};
+            Why why = Why::None;
+            if (!eval_node(s, node, e->typer.env, &value, &why)) return fail(e, "a __builtin_classify_type of this type");
+            return constant(e, type, value.bits);
+        }
         if (str_eq(rest, str_lit("constant_p")) && argc == 1) {
             // 1 where the argument is a constant the evaluator knows, else 0, as clang has it
             // without optimizing. (Not evaluated.)
@@ -10005,6 +10014,39 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
         ensure_block(e);
         v.text = temp_name(e);
         putf(e->out, "  %.*s = call ptr @llvm.%s(i32 0)\n", S(v.text), frame ? "frameaddress.p0" : "returnaddress");
+        return v;
+    }
+    if (str_eq(name, str_lit("__builtin_setjmp")) && argc == 1) {
+        // GCC's own setjmp, of a buffer of five pointers, as clang makes it: the frame's address
+        // in the first, the stack in the third, and LLVM's setjmp, which keeps the rest.
+        Val buffer = rvalue(e, args[0]);
+        if (e->why != nullptr) return Val{};
+        if (buffer.scalar.kind != kPointer) return fail(e, "a __builtin_setjmp of something that is not a buffer");
+        use_intrinsic(e, "ptr @llvm.frameaddress.p0(i32)");
+        use_intrinsic(e, "i32 @llvm.eh.sjlj.setjmp(ptr)");
+        e->m->uses_stacksave = true;
+        ensure_block(e);
+        Str frame = temp_name(e);
+        putf(e->out, "  %.*s = call ptr @llvm.frameaddress.p0(i32 0)\n", S(frame));
+        putf(e->out, "  store ptr %.*s, ptr %.*s, align 8\n", S(frame), S(buffer.text));
+        Str stack = temp_name(e);
+        putf(e->out, "  %.*s = call ptr @llvm.stacksave.p0()\n", S(stack));
+        Str third = temp_name(e);
+        putf(e->out, "  %.*s = getelementptr inbounds ptr, ptr %.*s, i32 2\n", S(third), S(buffer.text));
+        putf(e->out, "  store ptr %.*s, ptr %.*s, align 8\n", S(stack), S(third));
+        v.text = temp_name(e);
+        putf(e->out, "  %.*s = call i32 @llvm.eh.sjlj.setjmp(ptr %.*s)\n", S(v.text), S(buffer.text));
+        return v;
+    }
+    if (str_eq(name, str_lit("__builtin_longjmp")) && argc == 2) {
+        // Back to that __builtin_setjmp, which returns 1 (the value given must be 1).
+        Val buffer = rvalue(e, args[0]);
+        if (e->why != nullptr) return Val{};
+        if (buffer.scalar.kind != kPointer) return fail(e, "a __builtin_longjmp of something that is not a buffer");
+        use_intrinsic(e, "void @llvm.eh.sjlj.longjmp(ptr)");
+        ensure_block(e);
+        putf(e->out, "  call void @llvm.eh.sjlj.longjmp(ptr %.*s)\n  unreachable\n", S(buffer.text));
+        e->terminated = true;
         return v;
     }
     if ((str_eq(name, str_lit("_setjmp")) || str_eq(name, str_lit("_setjmpex"))) && argc == 1) {
@@ -14281,6 +14323,12 @@ Val expr(Emit* e, u32 node) {
             return only;
         }
         case NodeKind::Builtin: {
+            if (kw_at(s, n.tok) == Kw::builtin_types_compatible_p) {
+                Value value = {};
+                Why why = Why::None;
+                if (!eval_node(s, node, e->typer.env, &value, &why)) return fail(e, "a __builtin_types_compatible_p of these types");
+                return constant(e, type_builtin(s, Builtin::Int), value.bits);
+            }
             if (kw_at(s, n.tok) == Kw::builtin_choose_expr) {
                 u32 chosen = chosen_operand(s, node, e->typer.env);
                 if (chosen == 0) return fail(e, "a __builtin_choose_expr whose condition is no constant");

@@ -4851,6 +4851,77 @@ static int constant_p_call(Eval* e, const Node& callee, u32 first_arg, Value* ou
     return 1;
 }
 
+// "__builtin_classify_type(x)": the class GCC gives x's type, as clang numbers them: 1 an integer
+// (a char too, and in C an enum), 3 an enum of C++, 4 a bool, 5 a pointer (an array or a
+// function decays to one), 8 a floating number, 9 a complex one, 12 a struct or class, 13 a
+// union, 19 a vector. x is not evaluated. 1 if it is worked out, -1 if not, 0 for a call that is
+// not it.
+static int classify_type_call(Eval* e, const Node& callee, u32 first_arg, Value* out) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    if (callee.kind != NodeKind::Name || callee.ref != 0 || (callee.extra != 0 && callee.extra != callee.tok)) return 0;
+    const PpToken& word = tok_at(s, callee.tok);
+    if (word.kind != Tok::Identifier || !str_eq(ident_text(s, word.ident), str_lit("__builtin_classify_type"))) return 0;
+    if (first_arg == 0 || p->nodes.data[first_arg].next != 0) return -1;
+    bool invalid = false;
+    QualType of = unevaluated_type(s, first_arg, e->env, &invalid);
+    if (of == 0 || invalid || is_unresolved(s, of)) return -1;
+    Type c = canonical_type(s, of);
+    if (c.kind == TypeKind::LValueRef || c.kind == TypeKind::RValueRef) c = canonical_type(s, c.a);
+    i64 value = -1;
+    switch (c.kind) {
+        case TypeKind::Builtin:
+            if (c.builtin == Builtin::Void) value = 0;
+            else if (c.builtin == Builtin::Bool) value = 4;
+            else if (c.builtin == Builtin::NullPtr) value = 5;
+            else if (builtin_is_integer(c.builtin)) value = 1;
+            else value = 8;
+            break;
+        case TypeKind::Enum: value = p->lang_c ? 1 : 3; break;
+        case TypeKind::Pointer:
+        case TypeKind::Array:
+        case TypeKind::Function: value = 5; break;
+        case TypeKind::MemberPointer: value = canonical_type(s, c.a).kind == TypeKind::Function ? 11 : 7; break;
+        case TypeKind::Complex: value = 9; break;
+        case TypeKind::Vector: value = 19; break;
+        case TypeKind::Record: {
+            Why why = Why::None;
+            const RecordLayout* layout = layout_of(s, c.a, c.d, &why);
+            if (layout == nullptr) return -1;
+            value = (layout->flags & kLayoutUnion) ? 13 : 12;
+            break;
+        }
+        default: return -1;
+    }
+    *out = int_value(value);
+    return 1;
+}
+
+// Whether C takes types `a` and `b` (canonical) for compatible (C11 6.2.7): the same type, an enum
+// and the integer type it is stored as, arrays of compatible elements one of which has no bound
+// or both the same, or pointers to compatible types of the same qualifiers.
+static bool types_compatible(Sema* s, QualType a, QualType b, u32 depth) {
+    if (a == b) return true;
+    if (depth > 16 || qt_quals(a) != qt_quals(b)) return false;
+    const Type ca = canonical_type(s, a);
+    const Type cb = canonical_type(s, b);
+    if (ca.kind == TypeKind::Enum || cb.kind == TypeKind::Enum) {
+        const Type& en = ca.kind == TypeKind::Enum ? ca : cb;
+        const Type& other = ca.kind == TypeKind::Enum ? cb : ca;
+        if (other.kind != TypeKind::Builtin) return false;
+        u32 def = tag_definition(s, en.a);
+        QualType under = expr_decl_type(s, def != 0 ? def : en.a, en.d);
+        return under != 0 && !is_unresolved(s, under) && canonical_type(s, under).kind == TypeKind::Builtin && canonical_type(s, under).builtin == other.builtin;
+    }
+    if (ca.kind != cb.kind) return false;
+    if (ca.kind == TypeKind::Pointer) return types_compatible(s, canonical(s, ca.a), canonical(s, cb.a), depth + 1);
+    if (ca.kind == TypeKind::Array) {
+        bool bounds = (ca.flags & kTypeIncomplete) || (cb.flags & kTypeIncomplete) || ca.b == cb.b;
+        return bounds && types_compatible(s, canonical(s, ca.a), canonical(s, cb.a), depth + 1);
+    }
+    return false;
+}
+
 }  // namespace
 
 // Whether expression `node` names a variable or parameter that is not const, or calls,
@@ -5212,6 +5283,8 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
         if (expected != 0) return expected > 0 || fail(e, Why::Constant);
         int known = constant_p_call(e, callee, first_arg, out, depth);
         if (known != 0) return known > 0 || fail(e, Why::Constant);
+        int classified = classify_type_call(e, callee, first_arg, out);
+        if (classified != 0) return classified > 0 || fail(e, Why::Constant);
     }
     u32 captured = 0;
     if (QualType closure = !object_call ? callee_closure(e, callee, &captured) : 0; closure != 0) {
@@ -7081,7 +7154,29 @@ bool eval(Eval* e, u32 node, Value* out, u32 depth) {
             u64 size = 0;
             u32 align = 0;
             Why why = Why::None;
-            if (!sema_size_align(s, type, &size, &align, &why)) return fail(e, why == Why::None ? Why::Constant : why);
+            const Type plain = canonical_type(s, type);
+            if (s->p->lang_c && ((plain.kind == TypeKind::Builtin && plain.builtin == Builtin::Void) || plain.kind == TypeKind::Function)) {
+                // GNU C: void and a function are one byte, as pointer arithmetic on them takes them.
+                size = 1;
+                align = 1;
+            } else if (!sema_size_align(s, type, &size, &align, &why)) {
+                return fail(e, why == Why::None ? Why::Constant : why);
+            }
+            if (n.kind == NodeKind::Alignof && c.kind != NodeKind::Type) {
+                // GNU's "__alignof__(x)" of a variable or a function: as it is declared,
+                // "__attribute__((aligned(256)))".
+                u32 inner = child;
+                while (inner != 0 && s->p->nodes.data[inner].kind == NodeKind::Paren) inner = s->p->nodes.data[inner].first;
+                u32 aligned_decl = inner != 0 && s->p->nodes.data[inner].kind == NodeKind::Name ? s->p->nodes.data[inner].ref : 0;
+                if (aligned_decl != 0 && (s->p->decls.data[aligned_decl].kind == DeclKind::Var || s->p->decls.data[aligned_decl].kind == DeclKind::Function)) {
+                    // (Any of its declarations may say so: "void f(void) __attribute__((aligned(256)));"
+                    // before its definition.)
+                    u32 all[16] = {};
+                    u32 count = sema_redeclarations(s, aligned_decl, all, 16);
+                    for (u32 i = 0; i < count; ++i) align = max_of(align, sema_decl_align(s, all[i], e->env.inst));
+                    align = max_of(align, sema_decl_align(s, aligned_decl, e->env.inst));
+                }
+            }
             *out = make_value(n.kind == NodeKind::Sizeof ? size : align, 64, true);
             return true;
         }
@@ -7255,6 +7350,18 @@ bool eval(Eval* e, u32 node, Value* out, u32 depth) {
         }
         case NodeKind::Call: return eval_call(e, n, out, depth);
         case NodeKind::Builtin: {
+            if (kw_at(s, n.tok) == Kw::builtin_types_compatible_p && n.first != 0 && s->p->nodes.data[n.first].next != 0) {
+                // GNU's "__builtin_types_compatible_p(T, U)": 1 if C takes the two types for
+                // compatible, their own qualifiers aside.
+                const Node ta = s->p->nodes.data[n.first];
+                const Node tb = s->p->nodes.data[ta.next];
+                if (ta.kind != NodeKind::Type || tb.kind != NodeKind::Type) return fail(e, Why::Constant);
+                QualType a = read_type_id(s, ta.tok, ta.extra, e->env);
+                QualType b = read_type_id(s, tb.tok, tb.extra, e->env);
+                if (a == 0 || b == 0 || is_unresolved(s, a) || is_unresolved(s, b)) return fail(e, Why::Constant);
+                *out = int_value(types_compatible(s, canonical(s, a) & ~kQualMask, canonical(s, b) & ~kQualMask, 0) ? 1 : 0);
+                return true;
+            }
             if (kw_at(s, n.tok) == Kw::builtin_choose_expr) {
                 u32 chosen = chosen_operand(s, node, e->env);
                 return chosen != 0 ? eval(e, chosen, out, depth + 1) : fail(e, Why::Constant);

@@ -60,15 +60,15 @@ On 2026-12-15, with C's implicit declarations (#637), the C library's `__builtin
 
 | Suite | Tests | Counted | Pass | |
 |---|---|---|---|---|
-| GCC torture (`gcc.c-torture/execute`) | 1,708 | 1,437 | 1,405 | 97.8% |
+| GCC torture (`gcc.c-torture/execute`) | 1,708 | 1,437 | 1,424 | 99.1% |
 | clang `-verify`, C and C++ | 3,963 | 3,541 | 537 | 15.2% |
-| clang, valid code compiled (`clang-accept`) | 3,963 | 611 | 465 | 76.1% |
+| clang, valid code compiled (`clang-accept`) | 3,963 | 611 | 468 | 76.6% |
 
 Before those changes 523 passed (36.4%): 691 tests called a function that was never declared,
 which C89 allows (most call `abort()` and `exit()` with no header), and 248 called a library
-function by its built-in name (`__builtin_abort`, `__builtin_memset`). Of those that still fail, 25
-have a function our frontend does not generate (GNU extensions such as `__builtin_setjmp`, label
-differences and `__builtin_classify_type`), 2 stop at an error or crash the compiler that builds our
+function by its built-in name (`__builtin_abort`, `__builtin_memset`). Of those that still fail, 6
+have a function our frontend does not generate (GNU extensions such as label differences, casts to
+a union and `sizeof` of a variable-length array's typedef), 2 stop at an error or crash the compiler that builds our
 IR, and 5 build a program that fails or does not link.
 
 Of clang's tests that fail, 2,272 expect an error we do not give and 643 expect a warning. The

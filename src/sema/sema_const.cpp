@@ -4991,9 +4991,31 @@ bool names_changing(Sema* s, u32 node, u32 depth) {
     return false;
 }
 
+u32 generic_association(Sema* s, u32 node, QualType control, Env env) {
+    const Parser* p = s->p;
+    u32 first = p->nodes.data[node].first;
+    if (control == 0 || first == 0) return 0;
+    control = canonical(s, control) & ~kQualMask;
+    u32 fallback = 0;
+    for (u32 a = p->nodes.data[first].next; a != 0;) {
+        const Node& association = p->nodes.data[a];
+        u32 value = association.next;
+        if (value == 0) return 0;
+        if (association.kind == NodeKind::None) {
+            fallback = value;
+        } else if (association.kind == NodeKind::Type) {
+            QualType type = read_type_id(s, association.tok, association.extra, env);
+            if (type != 0 && !is_unresolved(s, type) && types_compatible(s, control, canonical(s, type), 0)) return value;
+        }
+        a = p->nodes.data[value].next;
+    }
+    return fallback;
+}
+
 u32 chosen_operand(Sema* s, u32 node, Env env) {
     const Parser* p = s->p;
     const Node& n = p->nodes.data[node];
+    if (kw_at(s, n.tok) == Kw::generic_) return n.first != 0 ? generic_association(s, node, generic_control_type(s, n.first, env), env) : 0;
     u32 condition = n.first;
     u32 yes = condition != 0 ? p->nodes.data[condition].next : 0;
     u32 no = yes != 0 ? p->nodes.data[yes].next : 0;
@@ -7379,7 +7401,7 @@ bool eval(Eval* e, u32 node, Value* out, u32 depth) {
         case NodeKind::Call: return eval_call(e, n, out, depth);
         case NodeKind::Builtin: {
             if (kw_at(s, n.tok) == Kw::builtin_types_compatible_p) return types_compatible_value(e, n.first, out);
-            if (kw_at(s, n.tok) == Kw::builtin_choose_expr) return eval_chosen(e, node, out, depth);
+            if (kw_at(s, n.tok) == Kw::builtin_choose_expr || kw_at(s, n.tok) == Kw::generic_) return eval_chosen(e, node, out, depth);
             // "offsetof(T, m)": how far into a T its member m is, in bytes.
             if (kw_at(s, n.tok) != Kw::builtin_offsetof || n.first == 0) return fail(e, Why::Constant);
             const Node& tn = s->p->nodes.data[n.first];

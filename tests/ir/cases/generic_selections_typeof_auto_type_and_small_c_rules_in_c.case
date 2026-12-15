@@ -1,0 +1,42 @@
+typedef float float_t;
+_Static_assert(_Generic(1u, unsigned: __builtin_popcount)(7u) == 3, "");
+_Static_assert(_Generic((const int)1, int: 1, default: 0) == 1, "");
+_Static_assert(_Generic("ab", char *: 1, const char *: 2, default: 0) == 1, "");
+#define kind(x) _Generic((x), int: 1, long: 2, long long: 3, float_t: 4, double: 5, char *: 6, const char *: 7, int *: 8, default: 9)
+int g;
+typedef __typeof__(sizeof(int)) size_type;
+typedef __typeof__(g + 1L) long_type;
+static int aligned_alloca(int n) {
+    char *p = __builtin_alloca_with_align(n, 256);
+    char *q = __builtin_alloca_uninitialized(n);
+    p[0] = 1;
+    q[0] = 2;
+    return ((unsigned long long)p % 32 == 0) + p[0] + q[0];
+}
+enum level { low, mid, high };
+static int c_rules(int n) {
+    enum level l = low;
+    l++;
+    ++l;
+    l--;
+    __auto_type p = &l;
+    __auto_type size = sizeof(int[n]);
+    return (*p == mid) + (size == 4 * (unsigned long long)n) * 2;
+}
+int run(void) {
+    const int c = 0;
+    int a[3];
+    const char *s = "x";
+    int r = 0;
+    r = r * 10 + kind(1);
+    r = r * 10 + kind(2L);
+    r = r * 10 + kind(3LL);
+    r = r * 10 + kind(1.0f);
+    r = r * 10 + kind(c);
+    r = r * 10 + kind(a);
+    r = r * 10 + kind(s);
+    _Generic(g, int: g) = 4;
+    r = r * 10 + g;
+    r += (sizeof(size_type) == 8 && sizeof(long_type) == 4) * 1000000000;
+    return r + (aligned_alloca(5) == 4 && c_rules(7) == 3) * 100000000;
+}

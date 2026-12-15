@@ -348,6 +348,14 @@ bool names_changing(Sema* s, u32 node, u32 depth);
 // GNU's "__builtin_choose_expr(c, a, b)" at `node`: a if the constant c is not zero, else b; 0
 // where c is no constant.
 u32 chosen_operand(Sema* s, u32 node, Env env);
+// "_Generic(x, T: a, default: b)" at `node`, x of type `control`: the expression of the
+// association whose type is compatible with it, else default's; 0 if none. (sema_const.cpp)
+u32 generic_association(Sema* s, u32 node, QualType control, Env env);
+// The type of _Generic's controlling expression `node` after lvalue conversion: qualifiers gone,
+// arrays and functions pointers. 0 if it has none. (sema_expr.cpp)
+QualType generic_control_type(Sema* s, u32 node, Env env);
+// The type of `e` as a value: qualifiers gone, arrays and functions pointers. (sema_expr.cpp)
+QualType lvalue_converted(Sema* s, const Expr& e);
 inline i64 value_signed(Value v) {
     if (v.width == 64) return static_cast<i64>(v.bits);
     return static_cast<i64>(static_cast<i32>(static_cast<u32>(v.bits)));

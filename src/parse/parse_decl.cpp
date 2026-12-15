@@ -1878,7 +1878,6 @@ bool parse_decl_specifiers(Parser* p, DeclSpec* ds, DeclCtx ctx) {
                     continue;
                 }
                 case Kw::auto_:
-                case Kw::auto_type:
                     if (ds->has_type) {
                         done = true;
                         break;
@@ -2610,7 +2609,7 @@ bool starts_declaration(Parser* p) {
         if (at_decl_specifier_keyword(k)) return true;
         switch (k) {
             case Kw::using_: case Kw::namespace_: case Kw::static_assert_: case Kw::template_: case Kw::declspec:
-            case Kw::attribute: case Kw::alignas_: case Kw::auto_type:
+            case Kw::attribute: case Kw::alignas_:
                 return true;
             case Kw::auto_: return peek(p).kind != Tok::LParen && peek(p).kind != Tok::LBrace;
             case Kw::decltype_:

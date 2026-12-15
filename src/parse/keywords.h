@@ -40,7 +40,7 @@ namespace uc {
     X(builtin_offsetof, "__builtin_offsetof") X(builtin_va_arg, "__builtin_va_arg") \
     X(builtin_bit_cast, "__builtin_bit_cast") X(builtin_choose_expr, "__builtin_choose_expr") \
     X(builtin_types_compatible_p, "__builtin_types_compatible_p") X(thread, "__thread") \
-    X(auto_type, "__auto_type") X(noreturn_, "_Noreturn") X(atomic_, "_Atomic") X(label, "__label__") \
+    X(generic_, "_Generic") X(noreturn_, "_Noreturn") X(atomic_, "_Atomic") X(label, "__label__") \
     X(real, "__real") X(imag, "__imag") X(null, "__null") X(unknown_anytype, "__unknown_anytype") \
     X(func_name, "__FUNCTION__") X(type_trait, "__is_trivially_copyable")
 
@@ -52,7 +52,7 @@ namespace uc {
     X("_vectorcall", vectorcall_) X("__inline", inline_) X("__inline__", inline_) X("_inline", inline_) \
     X("__restrict__", restrict_) X("__const", const_) X("__const__", const_) X("__volatile", volatile_) \
     X("__volatile__", volatile_) X("__signed", signed_) X("__signed__", signed_) X("__typeof", typeof_) \
-    X("__decltype", decltype_) X("_Static_assert", static_assert_) X("_Thread_local", thread_local_) \
+    X("__decltype", decltype_) X("__auto_type", auto_) X("_Static_assert", static_assert_) X("_Thread_local", thread_local_) \
     X("__wchar_t", wchar_t_) X("_Bool", bool_) X("__nullptr", nullptr_) X("__char8_t", char8_t_) \
     X("_int8", int8) X("_int16", int16) X("_int32", int32) X("_int64", int64) X("_uuidof", uuidof) \
     X("_declspec", declspec) X("__FUNCSIG__", func_name) X("__FUNCDNAME__", func_name) \

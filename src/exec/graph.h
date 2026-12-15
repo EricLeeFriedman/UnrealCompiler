@@ -69,6 +69,7 @@ struct Action {
     Range outputs;          // in Graph::files: what it produces
     Range rsp;              // in Graph::rsp_args: the response file's arguments, unquoted
     u32 cost_ms;            // estimated run time
+    u32 peak_mb;            // memory it peaked at on an agent in an earlier build (history_apply); 0 if unknown
     u32 priority;           // cost of the longest chain of actions from this one to the end of the build
 };
 UC_ASSERT_PLAIN_DATA(Action);

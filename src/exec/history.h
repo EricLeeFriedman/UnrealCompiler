@@ -4,8 +4,9 @@
 // times every action costs the same and that is just the longest chain; with them it is the
 // real critical path, and the build's time can be estimated before it starts.
 //
-// The file is a header line, then one line per action: a 16-digit hexadecimal key and the wall
-// time in milliseconds. The key is a hash of the action's first output path (or of its command
+// The file is a header line, then one line per action: a 16-digit hexadecimal key, the wall
+// time in milliseconds and, for an action that has run on a UBA agent, the memory it peaked at
+// there in MB (Action::peak_mb, which weighs it for the next agent: uba_remote_weight). The key is a hash of the action's first output path (or of its command
 // when it has no outputs), so it names the same action in every later export of the build.
 #pragma once
 

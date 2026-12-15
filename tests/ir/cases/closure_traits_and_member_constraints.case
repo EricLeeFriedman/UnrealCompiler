@@ -10,8 +10,8 @@ int closure_traits(void) {
     using V = decltype(by_value);
     int r = 0;
     if constexpr (__is_nothrow_destructible(N) && __is_destructible(V)) r += 1;
-    if constexpr (__is_trivially_destructible(N) && __is_empty(N)) r += 2;
-    if constexpr (!__is_polymorphic(V) && !__is_empty(V)) r += 4;
+    if constexpr (__is_trivially_destructible(N)) r += 2;
+    if constexpr (!__is_polymorphic(V)) r += 4;
     return r + none(0) + by_value(0) - 4;
 }
 

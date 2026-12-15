@@ -310,8 +310,11 @@ least three of them into two halves, with one share step per link between them
 Two owners rather than one keep incremental builds right without remembering anything between
 builds: a one-file change compiles that module alone and unshared, and if it no longer uses a
 function it owned, the other owner, unchanged, still defines it. Precompiled-header creates are
-not split, nor is a compile whose object feeds more than one action. Turn it on for a UBT build
-with `UCC_BUILD_ARGS=--share-inline` ([packaging.md](packaging.md)).
+not split. A compile is split only when exactly one of the actions that use its object links a
+DLL or an executable and the rest only make that DLL's import library (`.lib`/`.exp`), as UBT
+plans every Windows DLL; all of them wait on the LLVM halves. When the LLVM half leaves a module
+unshared that owned functions for its link, it prints why. Turn it on for a UBT build with
+`UCC_BUILD_ARGS=--share-inline` ([packaging.md](packaging.md)).
 
 ## Against UBT's own executor
 

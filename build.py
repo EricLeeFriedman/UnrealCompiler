@@ -63,7 +63,7 @@ COMPONENTS = {
     "pp": (["src/pp/" + f for f in ("file_tree.cpp", "os_files.cpp", "pp.cpp", "pp_expr.cpp", "pp_features.cpp",
                                     "pp_prepare.cpp")], ["lex"]),
     "parse": (["src/parse/" + f for f in ("parse_core.cpp", "parse_decl.cpp", "parse_print.cpp", "parse_expr.cpp",
-                                          "parse_stmt.cpp")], ["pp"]),
+                                          "parse_stmt.cpp", "pch.cpp")], ["pp"]),
     "sema": (["src/sema/" + f for f in ("sema_c_init.cpp", "sema_const.cpp", "sema_print.cpp", "sema_layout.cpp",
                                         "sema_mangle.cpp", "sema_resolve.cpp", "sema_template.cpp", "sema_expr.cpp",
                                         "sema_overload.cpp", "sema_traits.cpp", "sema_types.cpp")], ["parse"]),
@@ -102,7 +102,10 @@ TEST_MAIN = ["tests/base/test_main.cpp"]
 
 PROGRAMS = [
     # The compiler: the driver UBT runs (installed as ucc.exe), the compile server and the build scheduler.
-    Program("ucc-shim", ["src/server/shim_main.cpp"], ["cc", "heap_guard"], version=("ucc", "ucc.exe"), stack=BIG_STACK),
+    # (Loaded at its preferred address, as ucc-frontend is: a precompiled header's image, src/parse/pch.h,
+    # holds pointers into the program.)
+    Program("ucc-shim", ["src/server/shim_main.cpp"], ["cc", "heap_guard"], version=("ucc", "ucc.exe"), stack=BIG_STACK,
+            fixed_base=True),
     Program("ucc-server", ["src/server/server_main.cpp"], ["server_core", "heap_guard"],
             version=("ucc-server", "ucc-server.exe")),
     Program("ucc-build", ["src/exec/main.cpp"], ["exec_core", "heap_guard"], version=("ucc-build", "ucc-build.exe")),

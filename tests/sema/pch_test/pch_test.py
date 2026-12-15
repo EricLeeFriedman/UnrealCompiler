@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The frontend's precompiled headers, end to end (tests/sema/pch.h): ucc-frontend precompiles
+"""The frontend's precompiled headers, end to end (src/parse/pch.h): ucc-frontend precompiles
 prefix.h, then compiles main.cpp from it, and the module must be the one it makes without it.
 With --pch-obj, the prefix's exported function is defined in the precompiled prefix's own module
 and only declared in main.cpp's. A shared image (--prefix-includes 1: only the first forced

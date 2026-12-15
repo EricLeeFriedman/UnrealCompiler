@@ -4827,17 +4827,108 @@ static int expect_call(Eval* e, const Node& callee, u32 first_arg, Value* out, u
     return ok ? 1 : -1;
 }
 
+// "__builtin_constant_p(x)": 1 where x is a constant the evaluator knows, else 0, as the code
+// generator has it (a string literal is one; a variable that is not const is not, whatever it
+// starts with). Not evaluated for its effects. 1 if it is worked out, -1 if not, 0 for a call
+// that is not it.
+static int constant_p_call(Eval* e, const Node& callee, u32 first_arg, Value* out, u32 depth) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    if (callee.kind != NodeKind::Name || callee.ref != 0 || (callee.extra != 0 && callee.extra != callee.tok)) return 0;
+    const PpToken& word = tok_at(s, callee.tok);
+    if (word.kind != Tok::Identifier || !str_eq(ident_text(s, word.ident), str_lit("__builtin_constant_p"))) return 0;
+    if (first_arg == 0 || p->nodes.data[first_arg].next != 0) return -1;
+    u32 inner = first_arg;
+    while (inner != 0 && p->nodes.data[inner].kind == NodeKind::Paren) inner = p->nodes.data[inner].first;
+    bool known = inner != 0 && p->nodes.data[inner].kind == NodeKind::String;
+    if (!known && !names_changing(s, first_arg, 0)) {
+        Why before = e->why;
+        Value value = {};
+        known = eval(e, first_arg, &value, depth + 1) && value.object == 0;
+        e->why = before;
+    }
+    *out = int_value(known ? 1 : 0);
+    return 1;
+}
+
+}  // namespace
+
+// Whether expression `node` names a variable or parameter that is not const, or calls,
+// assigns or increments: what __builtin_constant_p does not take for a constant.
+bool names_changing(Sema* s, u32 node, u32 depth) {
+    const Parser* p = s->p;
+    if (node == 0) return false;
+    if (depth > 64) return true;
+    const Node& n = p->nodes.data[node];
+    if (n.kind == NodeKind::Call || n.kind == NodeKind::Assign || n.kind == NodeKind::Postfix) return true;
+    if (n.kind == NodeKind::Unary && (tok_at(s, n.tok).kind == Tok::PlusPlus || tok_at(s, n.tok).kind == Tok::MinusMinus)) return true;
+    if (n.kind == NodeKind::Name && n.ref != 0) {
+        const Decl& d = p->decls.data[n.ref];
+        if (d.kind == DeclKind::Param) return true;
+        if (d.kind == DeclKind::Var) {
+            QualType type = decl_type(s, n.ref, 0);
+            if (type == 0 || !(qt_quals(canonical(s, type)) & kQualConst)) return true;
+        }
+    }
+    for (u32 child = n.first; child != 0; child = p->nodes.data[child].next) {
+        if (names_changing(s, child, depth + 1)) return true;
+    }
+    return false;
+}
+
+u32 chosen_operand(Sema* s, u32 node, Env env) {
+    const Parser* p = s->p;
+    const Node& n = p->nodes.data[node];
+    u32 condition = n.first;
+    u32 yes = condition != 0 ? p->nodes.data[condition].next : 0;
+    u32 no = yes != 0 ? p->nodes.data[yes].next : 0;
+    if (no == 0 || p->nodes.data[no].next != 0) return 0;
+    Value v = {};
+    Why why = Why::None;
+    if (!eval_node(s, condition, env, &v, &why) || v.object != 0) return 0;
+    return v.bits != 0 ? yes : no;
+}
+
+bool quiet_nan_bits(Str quoted, bool f32, u64* bits) {
+    if (quoted.len < 2 || quoted.data[0] != '"' || quoted.data[quoted.len - 1] != '"') return false;
+    const char* c = quoted.data + 1;
+    u64 len = quoted.len - 2;
+    u64 base = 10;
+    u64 i = 0;
+    if (len >= 2 && c[0] == '0' && (c[1] == 'x' || c[1] == 'X')) {
+        base = 16;
+        i = 2;
+        if (len == 2) return false;
+    } else if (len >= 1 && c[0] == '0') {
+        base = 8;
+    }
+    u64 payload = 0;
+    for (; i < len; ++i) {
+        char ch = c[i];
+        u64 digit = ch >= '0' && ch <= '9' ? static_cast<u64>(ch - '0') : ch >= 'a' && ch <= 'f' ? static_cast<u64>(ch - 'a' + 10) : ch >= 'A' && ch <= 'F' ? static_cast<u64>(ch - 'A' + 10) : 99;
+        if (digit >= base) return false;
+        payload = payload * base + digit;
+        if (payload >= (1ull << 51)) return false;
+    }
+    if (f32 && payload >= (1ull << 22)) return false;
+    *bits = 0x7FF8000000000000ull | (f32 ? payload << 29 : payload);
+    return true;
+}
+
+namespace {
+
 // "__builtin_huge_val()", "__builtin_inf()", "__builtin_nan("")" and their float forms
 // (std::numeric_limits<double>::infinity() and quiet_NaN() in MSVC's library): infinity and the
 // quiet NaN, as clang folds them. 1 if it is worked out, -1 if not, 0 for a call that is none of
-// them. (A NaN with a payload, "__builtin_nan("1")", is not followed.)
+// them. (A NaN with a payload, "__builtin_nan("0x1")", has it in its low bits, as GCC has it.)
 static int floating_builtin_call(Eval* e, const Node& callee, u32 first_arg, Value* out) {
     Sema* s = e->s;
     const Parser* p = s->p;
     if (callee.kind != NodeKind::Name || callee.ref != 0 || (callee.extra != 0 && callee.extra != callee.tok)) return 0;
     const PpToken& word = tok_at(s, callee.tok);
     Str text = word.kind == Tok::Identifier ? ident_text(s, word.ident) : Str{};
-    bool is_float = text.len != 0 && text.data[text.len - 1] == 'f';
+    // ("__builtin_inf" itself ends in 'f': a double's.)
+    bool is_float = text.len != 0 && text.data[text.len - 1] == 'f' && !str_eq(text, str_lit("__builtin_inf"));
     // (A long double is a double here: "__builtin_infl()", "__builtin_huge_vall()". Not
     // "__builtin_huge_val" itself.)
     bool is_long = text.len != 0 && text.data[text.len - 1] == 'l' && !str_eq(text, str_lit("__builtin_huge_val"));
@@ -4860,10 +4951,10 @@ static int floating_builtin_call(Eval* e, const Node& callee, u32 first_arg, Val
     if (literal.kind != Tok::StringLiteral || p->nodes.data[first_arg].extra != p->nodes.data[first_arg].tok + 1) return -1;
     Temp temp = temp_begin(&s->scratch);
     Str quoted = pp_spelling(p->pp, &s->scratch, literal);
-    bool plain = str_eq(quoted, str_lit("\"\"")) || str_eq(quoted, str_lit("\"0\""));
+    u64 bits = 0;
+    bool made = quiet_nan_bits(quoted, is_float, &bits);
     temp_end(temp);
-    if (!plain) return -1;
-    u64 bits = 0x7FF8000000000000ull;
+    if (!made) return -1;
     double quiet = 0;
     std::memcpy(&quiet, &bits, sizeof(bits));
     *out = floating_value(s, quiet, type);
@@ -5119,6 +5210,8 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
         if (copied != 0) return copied > 0 || fail(e, Why::Constant);
         int expected = expect_call(e, callee, first_arg, out, depth);
         if (expected != 0) return expected > 0 || fail(e, Why::Constant);
+        int known = constant_p_call(e, callee, first_arg, out, depth);
+        if (known != 0) return known > 0 || fail(e, Why::Constant);
     }
     u32 captured = 0;
     if (QualType closure = !object_call ? callee_closure(e, callee, &captured) : 0; closure != 0) {
@@ -7162,6 +7255,10 @@ bool eval(Eval* e, u32 node, Value* out, u32 depth) {
         }
         case NodeKind::Call: return eval_call(e, n, out, depth);
         case NodeKind::Builtin: {
+            if (kw_at(s, n.tok) == Kw::builtin_choose_expr) {
+                u32 chosen = chosen_operand(s, node, e->env);
+                return chosen != 0 ? eval(e, chosen, out, depth + 1) : fail(e, Why::Constant);
+            }
             // "offsetof(T, m)": how far into a T its member m is, in bytes.
             if (kw_at(s, n.tok) != Kw::builtin_offsetof || n.first == 0) return fail(e, Why::Constant);
             const Node& tn = s->p->nodes.data[n.first];

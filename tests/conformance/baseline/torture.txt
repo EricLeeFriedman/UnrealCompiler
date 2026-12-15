@@ -278,7 +278,9 @@
 20041019-1.c
 20041112-1.c
 20041114-1.c
+20041124-1.c
 20041126-1.c
+20041201-1.c
 20041210-1.c
 20041212-1.c
 20041213-2.c
@@ -308,6 +310,7 @@
 20050713-1.c
 20050826-1.c
 20050826-2.c
+20050929-1.c
 20051012-1.c
 20051021-1.c
 20051104-1.c
@@ -771,10 +774,13 @@ ieee/930529-1.c
 ieee/980619-1.c
 ieee/acc1.c
 ieee/acc2.c
+ieee/builtin-nan-1.c
 ieee/compare-fp-1.c
 ieee/compare-fp-2.c
 ieee/compare-fp-3.c
 ieee/compare-fp-4.c
+ieee/copysign1.c
+ieee/copysign2.c
 ieee/fp-cmp-4.c
 ieee/fp-cmp-4e.c
 ieee/fp-cmp-4f.c
@@ -872,6 +878,7 @@ pr17133.c
 pr17252.c
 pr17377.c
 pr19005.c
+pr19449.c
 pr19515.c
 pr19606.c
 pr19687.c
@@ -1311,6 +1318,7 @@ pr85756.c
 pr86231.c
 pr86492.c
 pr86528.c
+pr86714.c
 pr86844.c
 pr87053.c
 pr87290.c

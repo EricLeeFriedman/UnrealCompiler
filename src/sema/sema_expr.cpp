@@ -910,6 +910,7 @@ Expr number_type(Sema* s, u32 tok) {
         bool is_unsigned = false;
         u32 longs = 0;
         u32 microsoft = 0;  // "i8", "i16": the width the suffix names
+        bool imaginary = false;  // (C's GNU "200i": a complex number of integer parts)
         bool ok = true;
         for (; i < text.len && ok; ++i) {
             char c = text.data[i];
@@ -928,6 +929,8 @@ Expr number_type(Sema* s, u32 tok) {
             } else if ((c == 'i' || c == 'I') && i + 1 < text.len && text.data[i + 1] == '8') {
                 microsoft = 8;
                 i += 1;
+            } else if (s->p->lang_c && !imaginary && (c == 'i' || c == 'I' || c == 'j' || c == 'J')) {
+                imaginary = true;
             } else {
                 ok = false;  // size_t's z, a user-defined literal
             }
@@ -959,7 +962,8 @@ Expr number_type(Sema* s, u32 tok) {
                 b = fits63 ? Builtin::LongLong : Builtin::ULongLong;
             }
             result = prvalue(type_builtin(s, b));
-            result.is_null = value == 0;
+            result.is_null = value == 0 && !imaginary;
+            if (imaginary) result = prvalue(type_complex(s, result.type));
         }
     }
     temp_end(temp);
@@ -7685,6 +7689,11 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
             Kw k = kw_at(s, n.tok);
             if (k == Kw::builtin_offsetof) return prvalue(type_builtin(s, Builtin::ULongLong));
             if (k == Kw::noop || k == Kw::builtin_types_compatible_p) return prvalue(type_builtin(s, Builtin::Int));
+            if (k == Kw::builtin_choose_expr) {
+                // "__builtin_choose_expr(c, a, b)": a or b, as it is (an lvalue stays one).
+                u32 chosen = chosen_operand(s, node, t->env);
+                return chosen != 0 ? type_expr(t, chosen, depth + 1) : unknown();
+            }
             if (k == Kw::builtin_bit_cast) {
                 // "__builtin_bit_cast(T, x)": the bytes of x as a T.
                 QualType to = node_type(t, n.first);

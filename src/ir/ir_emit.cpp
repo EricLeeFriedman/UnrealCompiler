@@ -5541,6 +5541,12 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
         }
         DeclKind named_kind = p->decls.data[named].kind;
         if (named != decl && (named_kind == DeclKind::Var || named_kind == DeclKind::Enumerator)) return declared_expr(e, node, named);
+        // ("std::malloc" for "using ::malloc;" in namespace std, given as a value: the function's
+        // address, "void* (*f)(size_t) = std::malloc;".)
+        if (named != decl && named_kind == DeclKind::Function && !(p->decls.data[named].flags & kDeclTemplated) &&
+            home_scope(p, named).kind != ScopeKind::Class) {
+            return declared_expr(e, node, named);
+        }
         // ("&Rate::CreateOperator" for "using BaseClass::CreateOperator;", the one static member
         // function of that name in the base: its address.)
         u32 fn = decl;
@@ -20288,6 +20294,8 @@ Str address_constant(Module* m, u32 node, QualType pointer) {
         u32 fn_node = n.kind == NodeKind::Unary && static_cast<Tok>(n.op) == Tok::Amp ? n.first : node;
         const Node& fn_named = p->nodes.data[fn_node];
         u32 fn = fn_named.kind == NodeKind::Name ? fn_named.ref : 0;
+        // (Or named through "using ::malloc;" in namespace std, "std::malloc": the function.)
+        for (u32 hops = 0; hops < 8 && fn != 0 && p->decls.data[fn].kind == DeclKind::UsingDecl; ++hops) fn = p->decls.data[fn].target;
         const Type pc = canonical_type(s, pointer);
         if (fn != 0 && p->decls.data[fn].kind == DeclKind::Function && pc.kind == TypeKind::Pointer && canonical_type(s, pc.a).kind == TypeKind::Function &&
             p->scopes.data[p->decls.data[fn].scope].kind == ScopeKind::Namespace && !(p->decls.data[fn].flags & kDeclTemplated)) {

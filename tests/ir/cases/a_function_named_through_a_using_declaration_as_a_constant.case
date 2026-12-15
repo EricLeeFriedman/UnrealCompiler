@@ -1,0 +1,9 @@
+extern "C" int twice(int x) { return 2 * x; }
+namespace lib { using ::twice; }
+int (*volatile through_using)(int) = lib::twice;
+int (*plain)(int) = lib::twice;
+namespace { int (*volatile local_copy)(int) = &lib::twice; }
+int run() {
+  int (*in_body)(int) = lib::twice;
+  return through_using(1) + plain(10) * 10 + local_copy(100) + in_body(1000);
+}

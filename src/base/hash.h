@@ -3,16 +3,17 @@
 
 #include "base/core.h"
 
-#if defined(_MSC_VER) && !defined(__SIZEOF_INT128__)
+#if defined(_MSC_VER)
 #  include <intrin.h>
 #endif
 
 namespace uc {
 
 namespace detail {
-// 64x64 -> 128 multiply, folded to 64 bits.
+// 64x64 -> 128 multiply, folded to 64 bits. (_umul128 with every MSVC-compatible compiler,
+// clang-cl included, so that ours, which has no 128-bit integers yet, builds the same code.)
 inline u64 hash_mum(u64 a, u64 b) {
-#if defined(__SIZEOF_INT128__)
+#if !defined(_MSC_VER)
     unsigned __int128 r = static_cast<unsigned __int128>(a) * b;
     return static_cast<u64>(r) ^ static_cast<u64>(r >> 64);
 #else

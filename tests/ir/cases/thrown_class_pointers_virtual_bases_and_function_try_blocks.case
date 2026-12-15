@@ -1,0 +1,79 @@
+struct Base { int b; virtual ~Base() {} };
+struct Derived : Base { int d; };
+struct Shared { int s[3]; };
+struct Other { int o; };
+struct Diamond : Base, virtual Shared, virtual Other { int x; };
+
+static int live = 0;
+struct Counted {
+    int v;
+    Counted(int x) : v(x) { ++live; }
+    Counted(const Counted& o) : v(o.v) { ++live; }
+    ~Counted() { --live; }
+};
+
+void throw_pointer(Derived* p) { throw p; }
+void throw_const_pointer(const Derived* p) { throw p; }
+void throw_diamond() { Diamond d; d.x = 4; throw d; }
+void throw_counted() { throw Counted(5); }
+
+int caught_by_value() {
+    try {
+        throw_counted();
+    } catch (Counted c) {
+        return c.v + live * 10;
+    }
+    return 0;
+}
+
+int may_throw(int x) {
+    if (x > 2) throw x;
+    return x;
+}
+
+int function_try(int x)
+try {
+    return may_throw(x);
+} catch (int v) {
+    return -v;
+}
+
+struct Made {
+    int value;
+    Made(int x);
+};
+
+Made::Made(int x)
+try : value(may_throw(x)) {
+} catch (int) {
+    ++live;
+}
+
+int run(void) {
+    Derived d;
+    d.d = 3;
+    int r = 0;
+    try {
+        throw_pointer(&d);
+    } catch (Base* b) {
+        r += b == &d;
+    }
+    try {
+        throw_const_pointer(&d);
+    } catch (const Base* b) {
+        r += (b == &d) * 2;
+    }
+    try {
+        throw_diamond();
+    } catch (const Other&) {
+        r += 4;
+    }
+    r += (caught_by_value() == 15 && live == 0) * 8;
+    r += (function_try(1) == 1 && function_try(5) == -5) * 16;
+    try {
+        Made m(7);
+    } catch (int v) {
+        r += (v == 7 && live == 1) * 32;
+    }
+    return r;
+}

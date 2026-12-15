@@ -49,7 +49,7 @@ L0:
   br i1 %t1, label %L1, label %L2
 L1:
   store ptr @.str.0, ptr %m0, align 8
-  call void @_CxxThrowException(ptr %m0, ptr @"_TI2PEBD")
+  call void @_CxxThrowException(ptr %m0, ptr @"_TIC2PEAD")
   unreachable
 L2:
   %t2 = load i32, ptr %v22, align 4
@@ -143,7 +143,7 @@ L11:
   %t17 = load i32, ptr %m1
   ret i32 %t17
 L9:
-  %cp9 = catchpad within %cs1 [ptr @"??_R0PEBD@8", i32 1, ptr %v30]
+  %cp9 = catchpad within %cs1 [ptr @"??_R0PEAD@8", i32 1, ptr %v30]
   %t18 = load ptr, ptr %v30, align 8
   %t19 = sext i32 0 to i64
   %t20 = getelementptr inbounds i8, ptr %t18, i64 %t19
@@ -186,7 +186,7 @@ L7:
 L5:
   %cs5 = catchswitch within none [label %L8] unwind to caller
 L8:
-  %cp8 = catchpad within %cs5 [ptr @"??_R0PEBD@8", i32 1, ptr null]
+  %cp8 = catchpad within %cs5 [ptr @"??_R0PEAD@8", i32 1, ptr null]
   %t8 = load i32, ptr %v34, align 4
   %t9 = icmp sgt i32 %t8, 4
   br i1 %t9, label %L9, label %L10
@@ -436,13 +436,13 @@ $"_TI1H" = comdat any
 
 @"_TI1H" = linkonce_odr unnamed_addr constant { i32, i32, i32, i32 } { i32 0, i32 0, i32 0, i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"_CTA1H" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32) }, section ".xdata", comdat
 
-$"??_R0PEBD@8" = comdat any
+$"??_R0PEAD@8" = comdat any
 
-@"??_R0PEBD@8" = linkonce_odr global { ptr, ptr, [6 x i8] } { ptr @"??_7type_info@@6B@", ptr null, [6 x i8] c".PEBD\00" }, comdat
+@"??_R0PEAD@8" = linkonce_odr global { ptr, ptr, [6 x i8] } { ptr @"??_7type_info@@6B@", ptr null, [6 x i8] c".PEAD\00" }, comdat
 
-$"_CT??_R0PEBD@88" = comdat any
+$"_CT??_R0PEAD@88" = comdat any
 
-@"_CT??_R0PEBD@88" = linkonce_odr unnamed_addr constant { i32, i32, i32, i32, i32, i32, i32 } { i32 1, i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"??_R0PEBD@8" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32), i32 0, i32 -1, i32 0, i32 8, i32 0 }, section ".xdata", comdat
+@"_CT??_R0PEAD@88" = linkonce_odr unnamed_addr constant { i32, i32, i32, i32, i32, i32, i32 } { i32 1, i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"??_R0PEAD@8" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32), i32 0, i32 -1, i32 0, i32 8, i32 0 }, section ".xdata", comdat
 
 $"??_R0PEAX@8" = comdat any
 
@@ -452,13 +452,13 @@ $"_CT??_R0PEAX@88" = comdat any
 
 @"_CT??_R0PEAX@88" = linkonce_odr unnamed_addr constant { i32, i32, i32, i32, i32, i32, i32 } { i32 1, i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"??_R0PEAX@8" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32), i32 0, i32 -1, i32 0, i32 8, i32 0 }, section ".xdata", comdat
 
-$"_CTA2PEBD" = comdat any
+$"_CTA2PEAD" = comdat any
 
-@"_CTA2PEBD" = linkonce_odr unnamed_addr constant { i32, [2 x i32] } { i32 2, [2 x i32] [i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"_CT??_R0PEBD@88" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32), i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"_CT??_R0PEAX@88" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32)] }, section ".xdata", comdat
+@"_CTA2PEAD" = linkonce_odr unnamed_addr constant { i32, [2 x i32] } { i32 2, [2 x i32] [i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"_CT??_R0PEAD@88" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32), i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"_CT??_R0PEAX@88" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32)] }, section ".xdata", comdat
 
-$"_TI2PEBD" = comdat any
+$"_TIC2PEAD" = comdat any
 
-@"_TI2PEBD" = linkonce_odr unnamed_addr constant { i32, i32, i32, i32 } { i32 0, i32 0, i32 0, i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"_CTA2PEBD" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32) }, section ".xdata", comdat
+@"_TIC2PEAD" = linkonce_odr unnamed_addr constant { i32, i32, i32, i32 } { i32 1, i32 0, i32 0, i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"_CTA2PEAD" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32) }, section ".xdata", comdat
 
 declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)
 

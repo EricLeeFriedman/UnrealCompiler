@@ -9569,6 +9569,23 @@ int requirement_expr(Sema* s, u32 node, Env env, QualType* of_expression) {
     // (What it finds is kept apart from what the function's own body types for the same nodes:
     // this typer has no class, no "this", for a requires-expression written in a body.)
     t.variant = 0x5245515549524553ull;
+    // (In a member function's trailing requires-clause, "requires requires { (*this)(r.peek()); }":
+    // "this" is the object the function is called on.)
+    u32 fn = env.of;
+    if (fn != 0 && s->p->decls.data[fn].kind == DeclKind::Function) {
+        const DeclSyntax* sx = syntax_or_null(s, fn);
+        u32 tok = s->p->nodes.data[node].tok;
+        u32 body = s->p->decls.data[fn].init;
+        u32 body_tok = body != 0 ? s->p->nodes.data[body].tok : ~0u;
+        Typer head = {};
+        if (sx != nullptr && tok > sx->decl_first && tok < body_tok && head_typer(s, tok, fn, env, &head) && head.this_known) {
+            t.cls = head.cls;
+            t.cls_inst = head.cls_inst;
+            t.this_known = true;
+            t.this_type = head.this_type;
+            t.is_const = head.is_const;
+        }
+    }
     // (Inside a generic lambda's body, read for one call's types: kept apart for each,
     // "requires { TBaseStructure<T>::Get(); }" of "[]<typename T>(const T&)".)
     for (u32 i = 0; i < s->pack_subs.count; ++i) {

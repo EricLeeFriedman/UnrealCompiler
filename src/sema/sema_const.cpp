@@ -7893,17 +7893,15 @@ int param_constraint_holds(Sema* s, u32 param, const TArg& argument, Env env) {
     if (tok_is(s, last, Tok::Ellipsis) && last > 0) --last;
     u32 less = 0;
     u32 concept_tok = last;
-    if (tok_is(s, last, Tok::Greater)) {
-        // Back to the "<" this ">" closes.
-        u32 depth = 0;
+    if (tok_is(s, last, Tok::Greater) || tok_is(s, last, Tok::GreaterGreater)) {
+        // Back to the "<" this ">" closes: the first one whose arguments end here ("C<W<A>> T",
+        // whose ">>" closes both).
         for (u32 tok = last, steps = 0; tok > 0 && steps < 256; --tok, ++steps) {
-            if (tok_is(s, tok, Tok::Greater)) ++depth;
-            if (tok_is(s, tok, Tok::Less) && --depth == 0) {
-                less = tok;
-                break;
-            }
+            if (!tok_is(s, tok, Tok::Less)) continue;
+            u32 after = skip_template_args(s, tok);
+            if (after == last || after == last + 1) less = tok;
         }
-        if (less == 0 || skip_template_args(s, less) != last + 1) return -1;
+        if (less == 0) return -1;
         concept_tok = less - 1;
     }
     u32 concept_decl = named_concept(p, concept_tok < p->tok_ref.count ? p->tok_ref.data[concept_tok] : 0);

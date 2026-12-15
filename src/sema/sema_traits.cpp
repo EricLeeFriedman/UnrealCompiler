@@ -641,6 +641,25 @@ Answer class_trait(Sema* s, Trait trait, QualType type, Why* why) {
     const Type whole = canonical_type(s, type);
     const Type c = element_type(s, type, &quals);
     bool is_ref = whole.kind == TypeKind::LValueRef || whole.kind == TypeKind::RValueRef;
+    if (c.kind == TypeKind::Closure && !is_ref) {
+        // A lambda's closure: a class with a public destructor that does not throw (its captures
+        // are copies the lambda made, which it can destroy), no virtual members and no bases. It
+        // is trivial when it captures nothing, or when where it was generated found its captures
+        // all bytes; other closures are taken as not trivial. (None is taken as empty: a class
+        // that derives from a closure, as _Compressed_pair does from an empty one, is not laid
+        // out yet.)
+        const u64* known = s->closure_sizes.find(closure_key(c.a, c.d, c.b));
+        bool captures_nothing = tok_is(s, s->p->nodes.data[c.a].tok + 1, Tok::RSquare);
+        bool trivial = captures_nothing || (known != nullptr && !(*known & kClosureHasObjects));
+        bool unbounded = whole.kind == TypeKind::Array && (whole.flags & kTypeIncomplete);
+        switch (trait) {
+            case Trait::IsPolymorphic: case Trait::IsAbstract: case Trait::HasVirtualDestructor: case Trait::IsFinal: return Answer::No;
+            case Trait::IsDestructible: case Trait::IsNothrowDestructible: return answer(!unbounded);
+            case Trait::IsTriviallyDestructible: case Trait::HasTrivialDestructor: return answer(trivial && !unbounded);
+            case Trait::IsTriviallyCopyable: return answer(trivial);
+            default: break;
+        }
+    }
     if (c.kind != TypeKind::Record) {
         bool scalar = is_scalar_type(c);
         bool unbounded = whole.kind == TypeKind::Array && (whole.flags & kTypeIncomplete);

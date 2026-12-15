@@ -112,6 +112,9 @@ OsStr os_cwd(Arena* arena);
 Bytes os_args(Arena* arena, int argc, char** argv);
 // `args` (ClientInfo::args form) with `first` before them. `first` is ASCII and needs no quoting.
 Bytes os_args_prepend(Arena* arena, Bytes args, const char* first);
+// The arguments without the first, which must be a plain word (no quotes or spaces), such as a
+// flag os_args_prepend added.
+Bytes os_args_drop_first(Arena* arena, Bytes args);
 // ClientInfo::args form from UTF-8 arguments: on Windows each is quoted as CommandLineToArgvW
 // and clang-cl split them (cc_join), on POSIX a NUL-separated list.
 Bytes os_args_from_list(Arena* arena, Slice<Str> args);

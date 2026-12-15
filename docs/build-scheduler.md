@@ -288,6 +288,31 @@ process costs a process start per compile (milliseconds against seconds of compi
 shim, shipped as `ucc.exe`, built a whole real-world UE editor under `Compiler=Ucc` (1,848 compiles, full
 debug info, 60 minutes on 14 cores, [use-compiler-ucc.md](use-compiler-ucc.md)).
 
+### Each inline function once per DLL (`--share-inline`)
+
+Every module defines each inline function and template instance it uses, as `linkonce_odr` in a
+COMDAT of its own, and LLVM optimizes and generates every copy while the linker keeps one. With
+`--share-inline` (not with `--uba`), `ucc-build` splits our compiles of each link that has at
+least three of them into two halves, with one share step per link between them
+(`src/server/cc_share.h`, `graph_split_for_sharing`):
+
+1. `ucc.exe --ucc-stage=ir <the compile's arguments>` runs our frontend and leaves the module
+   (`<object>.ucc.ll`) and an index of its inline functions (`<object>.ucc.share`) beside the
+   object, with the dependency file. If our frontend gives up, clang-cl makes the object there.
+2. `ucc.exe --ucc-share @<link>.ucc-share.rsp`, once all of a link's first halves are done:
+   each function of ten lines or more that three or more of the link's modules define gets two
+   owners, chosen by a hash of the function and the module. It is `weak_odr` in its owners and
+   `available_externally` elsewhere, so LLVM can still inline it everywhere but generates it only
+   twice. The decisions go to `<object>.ucc.shared`.
+3. `ucc.exe --ucc-stage=llvm <the compile's arguments>` applies them and has LLVM make the
+   object; the link waits on these.
+
+Two owners rather than one keep incremental builds right without remembering anything between
+builds: a one-file change compiles that module alone and unshared, and if it no longer uses a
+function it owned, the other owner, unchanged, still defines it. Precompiled-header creates are
+not split, nor is a compile whose object feeds more than one action. Turn it on for a UBT build
+with `UCC_BUILD_ARGS=--share-inline` ([packaging.md](packaging.md)).
+
 ## Against UBT's own executor
 
 `tools/ubt/compare_with_ubt.py` times `ucc-build` against UBT's own executor on one action file,

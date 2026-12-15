@@ -5,6 +5,7 @@
 #include "exec/cmdline.h"
 #include "exec/json.h"
 #include "exec/sys.h"
+#include "exec/text.h"
 #include "server/args.h"
 
 namespace uc::exec {
@@ -569,4 +570,184 @@ u32 graph_share_pch_debug_info(Graph* graph) {
     return changed;
 }
 
+// `prefix` and a space before `args`, interned.
+static StrId with_prefix(Graph* graph, const char* prefix, StrId args) {
+    Temp temp = temp_begin(&graph->scratch);
+    Str a = graph_str(graph, args);
+    u64 n = std::strlen(prefix);
+    char* text = push_array<char>(&graph->scratch, n + 1 + a.len);
+    std::memcpy(text, prefix, n);
+    text[n] = ' ';
+    if (a.len != 0) std::memcpy(text + n + 1, a.data, a.len);
+    StrId id = strtab_intern(&graph->strings, Str{text, n + 1 + a.len});
+    temp_end(temp);
+    return id;
+}
+
+// The action's object: its first output ending in .obj or .o; empty if none.
+static Str object_output(const Graph* graph, const Action& a) {
+    for (u32 f = a.outputs.first, f_end = f + a.outputs.count; f < f_end; ++f) {
+        Str file = graph_str(graph, graph->files[f]);
+        if (path_ends_with(file, str_lit(".obj")) || path_ends_with(file, str_lit(".o"))) return file;
+    }
+    return {};
+}
+
+u32 graph_split_for_sharing(Graph* graph, Slice<StrId> shims, u32 min_compiles) {
+    u32 n = graph->actions.count;
+    Temp temp = temp_begin(&graph->scratch);
+    // Which compiles each link takes: those that are ours, make an object, create no PCH and feed
+    // that link alone. (`chosen` holds each link's, one after another; `first` where each starts.)
+    u32* first = push_array_zero<u32>(&graph->scratch, u64{n} + 1);
+    u32* chosen = push_array<u32>(&graph->scratch, u64{n} + 1);
+    u32 chosen_count = 0;
+    u32* links = push_array<u32>(&graph->scratch, u64{n} + 1);
+    u32 link_count = 0;
+    for (u32 l = 0; l < n; ++l) {
+        const Action& link = graph->actions[l];
+        if (link.kind != ActionKind::Link) continue;
+        u32 start = chosen_count;
+        for (u32 e = link.prereqs.first, e_end = e + link.prereqs.count; e < e_end; ++e) {
+            u32 c = graph->edges[e];
+            const Action& compile = graph->actions[c];
+            bool ours = false;
+            for (StrId shim : shims) ours |= compile.command_path == shim;
+            if (!ours || compile.kind != ActionKind::Compile || graph->compiles[c].creates_pch || compile.dependents.count != 1 ||
+                object_output(graph, compile).len == 0)
+                continue;
+            chosen[chosen_count++] = c;
+        }
+        if (chosen_count - start < min_compiles) {
+            chosen_count = start;
+            continue;
+        }
+        first[link_count] = start;
+        links[link_count++] = l;
+    }
+    first[link_count] = chosen_count;
+    if (link_count == 0) {
+        temp_end(temp);
+        return 0;
+    }
+    // Each link's list of objects for the share step.
+    StrId* lists = push_array<StrId>(&graph->scratch, link_count);
+    for (u32 k = 0; k < link_count; ++k) {
+        const Action& link = graph->actions[links[k]];
+        Str name = link.outputs.count != 0 ? path_leaf(graph_str(graph, graph->files[link.outputs.first])) : Str{};
+        char number[16] = {};
+        if (name.len == 0) {
+            u32 len = 0;
+            for (u32 v = link.id; len == 0 || v != 0; v /= 10) number[len++] = static_cast<char>('0' + v % 10);
+            for (u32 i = 0; i < len / 2; ++i) {
+                char t = number[i];
+                number[i] = number[len - 1 - i];
+                number[len - 1 - i] = t;
+            }
+            name = {number, len};
+        }
+        Text path = {};
+        text_init(&path, &graph->scratch);
+        Str object = object_output(graph, graph->actions[chosen[first[k]]]);
+        put(&path, Str{object.data, object.len - path_leaf(object).len});
+        put(&path, name);
+        put(&path, ".ucc-share.rsp");
+        Str list_path = text_str(&path);
+        Text list = {};
+        text_init(&list, &graph->scratch);
+        for (u32 i = first[k]; i < first[k + 1]; ++i) {
+            put(&list, "\"");
+            put(&list, object_output(graph, graph->actions[chosen[i]]));
+            put(&list, "\"\n");
+        }
+        if (!file_write(&graph->scratch, list_path, text_str(&list))) {
+            temp_end(temp);
+            return 0;
+        }
+        lists[k] = strtab_intern(&graph->strings, list_path);
+    }
+
+    // The new actions: one share step per link, one LLVM half per compile, numbered after UBT's.
+    u32 next_id = 0;
+    for (u32 i = 0; i < n; ++i) next_id = max_of(next_id, graph->actions[i].id + 1);
+    u32* llvm_of = push_array_zero<u32>(&graph->scratch, u64{n} + 1);  // action index + 1
+    u32* share_of = push_array<u32>(&graph->scratch, link_count);
+    for (u32 k = 0; k < link_count; ++k) {
+        const Action& c0 = graph->actions[chosen[first[k]]];
+        Action share = {};
+        share.id = next_id++;
+        share.kind = ActionKind::Other;
+        share.route = Route::Spawn;
+        share.type = c0.type;
+        share.working_dir = c0.working_dir;
+        share.command_path = c0.command_path;
+        Text args = {};
+        text_init(&args, &graph->scratch);
+        put(&args, "--ucc-share @\"");
+        put(&args, graph_str(graph, lists[k]));
+        put(&args, "\"");
+        share.command_args = strtab_intern(&graph->strings, text_str(&args));
+        share.description = strtab_intern(&graph->strings, str_lit("Share inline functions"));
+        share.status = lists[k];
+        share.cost_ms = 200;
+        share_of[k] = graph->actions.count;
+        graph->actions.push(share);
+        for (u32 i = first[k]; i < first[k + 1]; ++i) {
+            u32 c = chosen[i];
+            Action llvm = graph->actions[c];
+            llvm.id = next_id++;
+            llvm.command_args = with_prefix(graph, "--ucc-stage=llvm", graph->actions[c].command_args);
+            llvm.dependency_list = {};
+            llvm.flags &= static_cast<u8>(~(kActionRemote | kActionInUba));
+            // (Most of a compile's time is LLVM's.)
+            llvm.cost_ms = graph->actions[c].cost_ms - graph->actions[c].cost_ms / 5;
+            llvm_of[c] = graph->actions.count + 1;
+            graph->actions.push(llvm);
+            Action* ir = &graph->actions[c];
+            ir->command_args = with_prefix(graph, "--ucc-stage=ir", ir->command_args);
+            ir->cost_ms = ir->cost_ms / 5;
+            ir->flags &= static_cast<u8>(~(kActionRemote | kActionInUba));
+            ir->outputs = {};  // the LLVM half makes the object (and is what the history times by it)
+        }
+    }
+    // Every action's prerequisites again, as ids, for graph_link: the link waits on the LLVM
+    // halves instead of the compiles, each LLVM half on its share step, the share step on the
+    // compiles.
+    u32 total = graph->actions.count;
+    u32 old_edges = graph->edges.count;
+    Range* prereqs = push_array<Range>(&graph->scratch, total);
+    u32* ids = push_array<u32>(&graph->scratch, u64{old_edges} + chosen_count * 2 + 1);
+    u32 at = 0;
+    for (u32 i = 0; i < n; ++i) {
+        const Action& a = graph->actions[i];
+        prereqs[i].first = at;
+        for (u32 e = a.prereqs.first, e_end = e + a.prereqs.count; e < e_end; ++e) {
+            u32 before = graph->edges[e];
+            ids[at++] = llvm_of[before] != 0 && a.kind == ActionKind::Link ? graph->actions[llvm_of[before] - 1].id : graph->actions[before].id;
+        }
+        prereqs[i].count = at - prereqs[i].first;
+    }
+    for (u32 k = 0; k < link_count; ++k) {
+        u32 s = share_of[k];
+        prereqs[s].first = at;
+        for (u32 i = first[k]; i < first[k + 1]; ++i) ids[at++] = graph->actions[chosen[i]].id;
+        prereqs[s].count = at - prereqs[s].first;
+        for (u32 i = first[k]; i < first[k + 1]; ++i) {
+            u32 llvm = llvm_of[chosen[i]] - 1;
+            prereqs[llvm] = {at, 1};
+            ids[at++] = graph->actions[s].id;
+        }
+    }
+    graph->edges.clear();
+    u32* edges = graph->edges.push_n(at);
+    std::memcpy(edges, ids, u64{at} * sizeof(u32));
+    for (u32 i = 0; i < total; ++i) graph->actions[i].prereqs = prereqs[i];
+    temp_end(temp);
+    for (u32 i = n; i < total; ++i) graph->compiles.push({});
+    GraphError error = {};
+    bool linked = graph_link(graph, &error);
+    UC_CHECK(linked);  // (The same graph, with each link's compiles in a chain of three.)
+    return link_count;
+}
+
 }  // namespace uc::exec
+

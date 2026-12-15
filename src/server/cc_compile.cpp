@@ -8,6 +8,7 @@
 #include "pp/os_files.h"
 #include "pp/pp.h"
 #include "sema/sema.h"
+#include "server/cc_share.h"
 #include "server/client.h"
 
 #include <cstdio>
@@ -263,6 +264,49 @@ static void frontend_destroy(Frontend* f) {
     *f = {};
 }
 
+// The LLVM step: clang compiles the module `ll` to the compile's object. True if it made it.
+static bool run_llvm(Arena* arena, const CcSettings& settings, const CcCompile& cc, Str ll) {
+    Array<Str> backend = {};
+    backend.init(arena, 16);
+    // One LLVM binary serves as clang-cl and clang: named clang-cl, it takes the gcc driver's
+    // arguments after --driver-mode=gcc (the package ships it once, docs/packaging.md).
+    Str clang_name = utf8_of(arena, settings.clang);
+    u64 leaf = clang_name.len;
+    while (leaf > 0 && clang_name.data[leaf - 1] != '\\' && clang_name.data[leaf - 1] != '/') --leaf;
+    Str clang_leaf = {clang_name.data + leaf, clang_name.len - leaf};
+    if (clang_leaf.len >= 8 && memcmp(clang_leaf.data, "clang-cl", 8) == 0) backend.push(str_lit("--driver-mode=gcc"));
+    for (const char* flag : kCcBackendFlags) backend.push(str_from_cstr(flag));
+    // The instruction sets the compile asks for, which clang-cl's own code generation would use:
+    // UBT's -mwaitpkg (WindowsPlatformMisc.cpp's _tpause, whose instruction is not selected
+    // without it), and /arch, as the processor clang-cl takes it to mean.
+    for (Str a : cc.rest) {
+        if (a.len > 2 && a.data[0] == '-' && a.data[1] == 'm' && !str_eq(a, str_lit("-mllvm"))) backend.push(a);
+        if (a.len > 6 && (a.data[0] == '/' || a.data[0] == '-') && memcmp(a.data + 1, "arch:", 5) == 0) {
+            Str level = {a.data + 6, a.len - 6};
+            if (str_eq(level, str_lit("AVX"))) backend.push(str_lit("-march=sandybridge"));
+            else if (str_eq(level, str_lit("AVX2"))) backend.push(str_lit("-march=haswell"));
+            else if (str_eq(level, str_lit("AVX512"))) backend.push(str_lit("-march=skylake-avx512"));
+        }
+    }
+    backend.push(str_lit("-c"));
+    backend.push(str_lit("-x"));
+    backend.push(str_lit("ir"));
+    backend.push(ll);
+    backend.push(str_lit("-o"));
+    backend.push(cc.object);
+    RunOptions quiet = {};
+    if (!settings.verbose) {
+        quiet.stdout_path = os_null_device(arena);
+        quiet.stderr_path = quiet.stdout_path;
+    }
+    RunResult llvm = os_run(arena, settings.clang, os_args_from_list(arena, {backend.data, backend.count}), quiet);
+    if (!settings.keep_ir) {
+        os_delete_file(os_of(arena, ll));
+        os_delete_file(os_of(arena, concat(arena, cc.object, str_lit(".ucc.share"))));
+    }
+    return llvm.spawned && llvm.exit_code == 0 && os_file_exists(os_of(arena, cc.object));
+}
+
 i32 cc_compile(Arena* arena, const CcSettings& settings, Slice<Str> raw) {
     u64 started = os_now_ns();
     Slice<Str> args = {};
@@ -270,6 +314,16 @@ i32 cc_compile(Arena* arena, const CcSettings& settings, Slice<Str> raw) {
     if (!cc_expand(arena, raw, &args, &unreadable)) return kCcSetupFailed;
     CcCompile cc = cc_read(arena, args);
     if (cc.not_ours) return kCcNotOurs;
+    if (settings.stage == kCcStageLlvm) {
+        // The second half: the module the first half left beside the object, with the share
+        // step's decisions applied. None means clang-cl made the object in the first half.
+        Str ll = concat(arena, cc.object, str_lit(".ucc.ll"));
+        if (!os_file_exists(os_of(arena, ll))) return os_file_exists(os_of(arena, cc.object)) ? 0 : kCcLlvmFailed;
+        if (!cc_share_apply(arena, cc.object, ll) && settings.verbose) errf("ucc: %s: the share step's decisions do not fit its module; compiled unshared\n", cc.source.data);
+        if (!run_llvm(arena, settings, cc, ll)) return kCcLlvmFailed;
+        if (settings.verbose) errf("ucc: %s by our frontend: LLVM %.1f ms\n", cc.source.data, (os_now_ns() - started) / 1e6);
+        return 0;
+    }
     Str cwd = utf8_of(arena, os_cwd(arena));
 
     PpOptions options = {};
@@ -424,6 +478,13 @@ i32 cc_compile(Arena* arena, const CcSettings& settings, Slice<Str> raw) {
         ir_options.pch_object = true;
     }
     ir_options.default_libs = cc.default_libs;
+    // The first half of a split compile indexes its inline functions for the share step.
+    Arena* share_index = nullptr;
+    if (settings.stage == kCcStageIr && !creates_pch) {
+        share_index = push_struct_zero<Arena>(arena);
+        if (!arena_init(share_index, {.reserve_size = gigabytes(1), .name = "ucc share index"})) return kCcSetupFailed;
+        ir_options.share_index = share_index;
+    }
     IrStats stats = {};
     Str module = ir_emit_module(sema, out_arena, scratch, &stats, ir_options);
     if (has_line_starting(module, "; not generated")) {
@@ -451,6 +512,16 @@ i32 cc_compile(Arena* arena, const CcSettings& settings, Slice<Str> raw) {
     OsStr ll_path = os_of(arena, ll);
     if (!os_write_file(ll_path, bytes_of(module))) return kCcWriteFailed;
     Str depfile_text = cc.depfile.len ? dependency_rule(arena, cc.object, &session->tree) : Str{};
+    if (share_index != nullptr) {
+        // The first half ends here: the module and its index, for the share step and the second.
+        Str index = {reinterpret_cast<const char*>(share_index->base), arena_pos(share_index)};
+        bool written = os_write_file(os_of(arena, concat(arena, cc.object, str_lit(".ucc.share"))), bytes_of(index));
+        if (!written || (cc.depfile.len && !os_write_file(os_of(arena, cc.depfile), bytes_of(depfile_text)))) return kCcWriteFailed;
+        if (settings.verbose)
+            errf("ucc: %s by our frontend, to its module: predefines %.1f ms, preprocess and parse%s %.1f ms, sema and IR %.1f ms\n", cc.source.data,
+                 (predefined - started) / 1e6, front.from_image ? " from the image" : "", (parsed_at - predefined) / 1e6, (emitted - parsed_at) / 1e6);
+        return 0;
+    }
     // The LLVM step is another process, as large as this one again on a big file: give back what
     // the frontend holds first, so the two never need their memory at the same time. (A UBA agent
     // takes back the newest compile when the machine's committed memory passes 90%.)
@@ -459,42 +530,7 @@ i32 cc_compile(Arena* arena, const CcSettings& settings, Slice<Str> raw) {
     frontend_destroy(&front);
     arena_destroy(scratch);
     arena_destroy(out_arena);
-    Array<Str> backend = {};
-    backend.init(arena, 16);
-    // One LLVM binary serves as clang-cl and clang: named clang-cl, it takes the gcc driver's
-    // arguments after --driver-mode=gcc (the package ships it once, docs/packaging.md).
-    Str clang_name = utf8_of(arena, settings.clang);
-    u64 leaf = clang_name.len;
-    while (leaf > 0 && clang_name.data[leaf - 1] != '\\' && clang_name.data[leaf - 1] != '/') --leaf;
-    Str clang_leaf = {clang_name.data + leaf, clang_name.len - leaf};
-    if (clang_leaf.len >= 8 && memcmp(clang_leaf.data, "clang-cl", 8) == 0) backend.push(str_lit("--driver-mode=gcc"));
-    for (const char* flag : kCcBackendFlags) backend.push(str_from_cstr(flag));
-    // The instruction sets the compile asks for, which clang-cl's own code generation would use:
-    // UBT's -mwaitpkg (WindowsPlatformMisc.cpp's _tpause, whose instruction is not selected
-    // without it), and /arch, as the processor clang-cl takes it to mean.
-    for (Str a : cc.rest) {
-        if (a.len > 2 && a.data[0] == '-' && a.data[1] == 'm' && !str_eq(a, str_lit("-mllvm"))) backend.push(a);
-        if (a.len > 6 && (a.data[0] == '/' || a.data[0] == '-') && memcmp(a.data + 1, "arch:", 5) == 0) {
-            Str level = {a.data + 6, a.len - 6};
-            if (str_eq(level, str_lit("AVX"))) backend.push(str_lit("-march=sandybridge"));
-            else if (str_eq(level, str_lit("AVX2"))) backend.push(str_lit("-march=haswell"));
-            else if (str_eq(level, str_lit("AVX512"))) backend.push(str_lit("-march=skylake-avx512"));
-        }
-    }
-    backend.push(str_lit("-c"));
-    backend.push(str_lit("-x"));
-    backend.push(str_lit("ir"));
-    backend.push(ll);
-    backend.push(str_lit("-o"));
-    backend.push(cc.object);
-    RunOptions quiet = {};
-    if (!settings.verbose) {
-        quiet.stdout_path = os_null_device(arena);
-        quiet.stderr_path = quiet.stdout_path;
-    }
-    RunResult llvm = os_run(arena, settings.clang, os_args_from_list(arena, {backend.data, backend.count}), quiet);
-    if (!settings.keep_ir) os_delete_file(ll_path);
-    if (!llvm.spawned || llvm.exit_code != 0 || !os_file_exists(os_of(arena, cc.object))) return kCcLlvmFailed;
+    if (!run_llvm(arena, settings, cc, ll)) return kCcLlvmFailed;
     u64 done = os_now_ns();
 
     if (cc.depfile.len && !os_write_file(os_of(arena, cc.depfile), bytes_of(depfile_text))) return kCcWriteFailed;

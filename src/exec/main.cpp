@@ -42,6 +42,8 @@ static const char kUsage[] =
     "  --memory-limit <p> start nothing new while p% of memory is in use (default 90, 100 = never hold)\n"
     "  --stop-on-error    start nothing new after the first failure\n"
     "  --no-pch-debug-info  run PCH compiles exactly as UBT wrote them\n"
+    "  --share-inline     compile each inline function once per DLL: our frontend's compiles of a\n"
+    "                     link run in two halves with a share step between them (not with --uba)\n"
     "  --server <exe>     send compiles to the compile server, starting this one if none runs\n"
     "  --frontend <shim>  clang-cl compiles go to this ucc-shim, which compiles C++ files with our\n"
     "                     frontend and passes the rest to the build's clang-cl\n"
@@ -73,6 +75,7 @@ struct Options {
     UbaOptions uba;
     bool keep_actions;
     bool no_pch_debug_info;
+    bool share_inline;
     Slice<Str> ubt;  // the UBT executable and its arguments
 };
 
@@ -137,6 +140,8 @@ static bool parse_options(Slice<Str> args, Options* options) {
             options->run.stop_on_error = true;
         } else if (str_eq(arg, str_lit("--no-pch-debug-info"))) {
             options->no_pch_debug_info = true;
+        } else if (str_eq(arg, str_lit("--share-inline"))) {
+            options->share_inline = true;
         } else if (str_eq(arg, str_lit("--quiet"))) {
             options->run.quiet = true;
         } else if (str_eq(arg, str_lit("--keep-actions"))) {
@@ -152,6 +157,38 @@ static bool parse_options(Slice<Str> args, Options* options) {
                         options->uba.root_dir.len || options->uba.crypto.len || options->uba.control;
     if (uba_settings && options->uba.binaries_dir.len == 0) return false;
     return is_ubt ? options->ubt.count != 0 : options->actions_path.len != 0;
+}
+
+// A link needs this many of our compiles for sharing to pay: every shared function keeps two
+// owners (ucc::kCcShareOwners), so with three modules one copy in three is saved.
+static const u32 kShareMinCompiles = 3;
+
+// The commands of the build's compiles that are our shim: the one --frontend routes to, and any
+// compiler with ucc.cfg beside it (the Compiler=Ucc toolchain's ucc.exe).
+static Slice<StrId> our_compilers(Arena* arena, Graph* graph, Str frontend_shim) {
+    Array<StrId> found = {};
+    found.init(arena, 4);
+    Array<StrId> others = {};
+    others.init(arena, 4);
+    if (frontend_shim.len != 0) found.push(strtab_intern(&graph->strings, frontend_shim));
+    for (u32 i = 0; i < graph->actions.count; ++i) {
+        const Action& a = graph->actions[i];
+        if (a.kind != ActionKind::Compile) continue;
+        bool known = false;
+        for (StrId id : found) known |= id == a.command_path;
+        for (StrId id : others) known |= id == a.command_path;
+        if (known) continue;
+        others.push(a.command_path);
+        Str command = graph_str(graph, a.command_path);
+        Text cfg = {};
+        text_init(&cfg, arena);
+        put(&cfg, Str{command.data, command.len - path_leaf(command).len});
+        put(&cfg, "ucc.cfg");
+        Str cfg_path = text_str(&cfg);
+        if (command.len != path_leaf(command).len && ucc::os_file_exists(ucc::os_from_utf8(arena, {reinterpret_cast<const u8*>(cfg_path.data), cfg_path.len})))
+            found.push(a.command_path);
+    }
+    return {found.data, found.count};
 }
 
 // Loads, analyses and (unless only analysing) runs the actions in `path`. Returns the exit code.
@@ -264,6 +301,14 @@ static int build(Arena* arena, const Options& options, Str path) {
             if (str_eq(dir, previous)) continue;
             previous = dir;
             dir_create(arena, dir);
+        }
+        if (options.share_inline && options.uba.binaries_dir.len == 0) {
+            u32 split = graph_split_for_sharing(graph, our_compilers(arena, graph, options.frontend_shim), kShareMinCompiles);
+            put(&text, "ucc-build: share-inline: ");
+            put_u64(&text, split);
+            put(&text, " links compile each inline function once\n");
+            print(text_str(&text));
+            text.chars.clear();
         }
         keep_system_awake();
         ActionRunner runner = {};

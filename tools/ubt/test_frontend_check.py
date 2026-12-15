@@ -233,6 +233,98 @@ class EndToEndTests(unittest.TestCase):
         self.assertTrue((out / "use.cpp.obj").exists())
         self.assertEqual(list((self.root / "toolchain" / "bin" / "ucc-cache").glob("clang_*.rsp")), [])
 
+    def test_split_compile_and_share_step(self):
+        """A compile split in two (--ucc-stage=ir, then --ucc-stage=llvm) with the share step
+        between them (cc_share.h): an inline function three modules define is kept in two (its
+        owners, weak_odr) and only available for inlining in the third; a module whose first half
+        fell back to clang-cl takes no part, and its second half leaves clang-cl's object."""
+        src = self.root / "src"
+        shim = str(self.root / "toolchain" / "bin" / f"clang-cl{EXE}")
+        out = self.root / "out"
+        out.mkdir(exist_ok=True)
+        body = "".join(f"    x = x * {k + 3} + (x >> {k % 7 + 1});\n" for k in range(16))
+        (src / "inline.h").write_text(f"#pragma once\ninline int mix(int x) {{\n{body}    return x;\n}}\n", encoding="utf-8")
+        names = ["m1", "m2", "m3", "m4"]
+        for i, name in enumerate(names):
+            text = f'#include "inline.h"\nint use{i}(int v) {{ return mix(v) + mix(v + {i}); }}\n'
+            if name == "m4":
+                text += "int broken( { }\n"  # our frontend gives up; clang-cl reports the error too
+            (src / f"{name}.cpp").write_text(text, encoding="utf-8")
+            (src / f"{name}.rsp").write_text(f'"{name}.cpp"\n/MD\n/O2\n/c\n/Fo"{out / (name + ".obj")}"\n', encoding="utf-8")
+        env = dict(os.environ, UCC_DISABLE="1", UCC_VERBOSE="1", UCC_KEEP_IR="1")
+        for name in names[:3]:
+            r = subprocess.run([shim, "--ucc-stage=ir", f"@{name}.rsp"], cwd=src, capture_output=True, text=True, env=env)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn("to its module", r.stderr)
+            self.assertFalse((out / f"{name}.obj").exists())
+            self.assertTrue((out / f"{name}.obj.ucc.share").exists())
+        # An earlier build's module beside m4's object must not be compiled over clang-cl's.
+        (out / "m4.obj.ucc.ll").write_text("stale\n", encoding="utf-8")
+        r = subprocess.run([shim, "--ucc-stage=ir", "@m4.rsp"], cwd=src, capture_output=True, text=True, env=env)
+        self.assertNotEqual(r.returncode, 0)  # clang-cl's verdict on the broken file
+        self.assertFalse((out / "m4.obj.ucc.ll").exists())
+        objects = [str(out / f"{name}.obj") for name in names]
+        (src / "share.rsp").write_text("\n".join(f'"{o}"' for o in objects) + "\n", encoding="utf-8")
+        r = subprocess.run([shim, "--ucc-share", "@share.rsp"], cwd=src, capture_output=True, text=True, env=env)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("share step over 3 modules (1 left out): 1 functions shared, 2 copies owned, 1 made available_externally", r.stderr)
+        linkage = {}
+        for name in names[:3]:
+            r = subprocess.run([shim, "--ucc-stage=llvm", f"@{name}.rsp"], cwd=src, capture_output=True, text=True, env=env)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertTrue((out / f"{name}.obj").exists())
+            ll = (out / f"{name}.obj.ucc.ll").read_text(encoding="utf-8")
+            line = next(x for x in ll.split("\n") if x.startswith("define") and "mix" in x)
+            linkage[name] = line.split()[1]
+            if linkage[name] == "available_externally":
+                self.assertNotIn(" comdat", line)
+        self.assertEqual(sorted(linkage.values()), ["available_externally", "weak_odr", "weak_odr"])
+        # Decisions are applied once: the second half run again compiles the module as it is.
+        r = subprocess.run([shim, "--ucc-stage=llvm", "@m1.rsp"], cwd=src, capture_output=True, text=True, env=env)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        r = subprocess.run([shim, "--ucc-stage=llvm", "@m4.rsp"], cwd=src, capture_output=True, text=True, env=env)
+        self.assertNotEqual(r.returncode, 0)  # no module and no object: clang-cl again, which fails
+
+    def test_ucc_build_shares_a_links_inline_functions(self):
+        """ucc-build --share-inline splits the compiles of a link that go to our shim (ucc.cfg
+        beside it) into their halves with the share step between, and the link waits for the
+        objects."""
+        src = self.root / "src"
+        shim = str(self.root / "toolchain" / "bin" / f"clang-cl{EXE}")
+        out = self.root / "out"
+        out.mkdir(exist_ok=True)
+        body = "".join(f"    x = x * {k + 3} + (x >> {k % 7 + 1});\n" for k in range(16))
+        (src / "inline.h").write_text(f"#pragma once\ninline int mix(int x) {{\n{body}    return x;\n}}\n", encoding="utf-8")
+        names = ["m1", "m2", "m3"]
+        actions = []
+        for i, name in enumerate(names):
+            (src / f"{name}.cpp").write_text(f'#include "inline.h"\nint use{i}(int v) {{ return mix(v) + mix(v + {i}); }}\n', encoding="utf-8")
+            (src / f"{name}.rsp").write_text(f'"{name}.cpp"\n/MD\n/O2\n/c\n/Fo"{out / (name + ".obj")}"\n', encoding="utf-8")
+            actions.append({"Id": i + 1, "Type": "Compile", "CommandPath": shim, "CommandArguments": f'@"{src / (name + ".rsp")}"',
+                            "WorkingDirectory": str(src), "ProducedItems": [str(out / f"{name}.obj")]})
+        # The "link": checks that every object is there and that the modules were shared.
+        check = self.root / "link_check.py"
+        check.write_text(
+            "import sys, pathlib\n"
+            "out = pathlib.Path(sys.argv[1])\n"
+            "kinds = []\n"
+            "for n in sys.argv[2:]:\n"
+            "    assert (out / (n + '.obj')).exists(), n\n"
+            "    ll = (out / (n + '.obj.ucc.ll')).read_text()\n"
+            "    kinds.append(next(l for l in ll.split('\\n') if l.startswith('define') and 'mix' in l).split()[1])\n"
+            "assert sorted(kinds) == ['available_externally', 'weak_odr', 'weak_odr'], kinds\n"
+            "(out / 'linked').write_text('ok')\n", encoding="utf-8")
+        actions.append({"Id": 4, "Type": "Link", "CommandPath": sys.executable, "CommandArguments": f'"{check}" "{out}" m1 m2 m3',
+                        "WorkingDirectory": str(src), "PrerequisiteActions": [1, 2, 3], "ProducedItems": [str(out / "linked.dll")]})
+        (self.root / "share-actions.json").write_text(json.dumps({"Actions": actions}), encoding="utf-8")
+        env = dict(os.environ, UCC_DISABLE="1", UCC_KEEP_IR="1")
+        r = subprocess.run([os.environ["UCC_TEST_BUILD"], "run", "--share-inline", "--jobs", "2", str(self.root / "share-actions.json")],
+                           cwd=src, capture_output=True, text=True, env=env)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("share-inline: 1 links", r.stdout)
+        self.assertTrue((out / "linked").exists(), r.stdout + r.stderr)
+        self.assertTrue((out / "linked.dll.ucc-share.rsp").exists())
+
     def test_instruction_sets_reach_llvm(self):
         """UBT's -mwaitpkg reaches the LLVM step: without it LLVM cannot select the tpause that
         WindowsPlatformMisc.cpp's _tpause inlines (clang's header marks it target("waitpkg"))."""

@@ -206,6 +206,7 @@
 20030401-1.c
 20030403-1.c
 20030404-1.c
+20030408-1.c
 20030606-1.c
 20030613-1.c
 20030626-1.c
@@ -703,6 +704,7 @@ compare-1.c
 compare-2.c
 compare-3.c
 complex-3.c
+compndlit-1.c
 const-addr-expr-1.c
 conversion.c
 cvt-1.c
@@ -853,6 +855,9 @@ pr21173.c
 pr21331.c
 pr21964-1.c
 pr22061-2.c
+pr22098-1.c
+pr22098-2.c
+pr22098-3.c
 pr22141-1.c
 pr22141-2.c
 pr22348.c
@@ -1303,6 +1308,7 @@ struct-aliasing-1.c
 struct-ini-1.c
 struct-ini-2.c
 struct-ini-3.c
+struct-ini-4.c
 struct-ret-1.c
 struct-ret-2.c
 switch-1.c

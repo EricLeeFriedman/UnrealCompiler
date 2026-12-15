@@ -1180,9 +1180,15 @@ static void implicit_c_declaration(Parser* p, u32 callee) {
     p->nodes.data[callee].ref = decl;
 }
 
+static bool parse_postfix_after(Parser* p, u32 left);
+
 bool parse_postfix(Parser* p) {
     if (!parse_primary(p)) return false;
-    u32 left = p->node;
+    return parse_postfix_after(p, p->node);
+}
+
+// The postfix operators after `left`, a primary expression or a compound literal.
+static bool parse_postfix_after(Parser* p, u32 left) {
     for (;;) {
         switch (tk(p)) {
             case Tok::LSquare: {
@@ -1289,9 +1295,11 @@ bool parse_cast_expression(Parser* p) {
                 if (at(p, Tok::LBrace)) {
                     if (made != 0) p->nodes.data[made].kind = NodeKind::CompoundLiteral;
                     ok = parse_braced_init_list(p);
-                } else {
-                    ok = parse_cast_expression(p);
+                    node_add(p, made, p->node);
+                    // (A compound literal is a postfix expression: "(int[]){0, 1, 2}[i]".)
+                    return ok && parse_postfix_after(p, made);
                 }
+                ok = parse_cast_expression(p);
                 node_add(p, made, p->node);
                 p->node = made;
                 return ok;
@@ -1791,6 +1799,11 @@ bool parse_braced_init_list(Parser* p) {
             designator = node_new(p, NodeKind::Designator, p->pos);
             bump(p);
             if (at(p, Tok::Equal)) bump(p);
+        } else if (p->lang_c && at_ident(p) && peek(p).kind == Tok::Colon) {
+            // GNU's old form "member: value", as ".member = value".
+            designator = node_new(p, NodeKind::Designator, p->pos);
+            bump(p);
+            bump(p);
         } else if (at(p, Tok::LSquare) && !(peek(p).kind == Tok::RSquare || peek(p).kind == Tok::Amp || peek(p).kind == Tok::Equal)) {
             // "[expr] =" is a designator; "[captures]" starts a lambda. Try the designator.
             Mark mark = look_begin(p);

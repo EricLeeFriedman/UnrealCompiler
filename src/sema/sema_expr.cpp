@@ -7545,9 +7545,21 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
             // "(T){...}", C's way to write a value of T, which C++ compilers take too: a
             // temporary of that type.
             QualType type = node_type(t, n.first);
+            u32 list = n.first != 0 ? p->nodes.data[n.first].next : 0;
+            if (type != 0 && list != 0 && canonical_type(s, type).kind == TypeKind::Array && (canonical_type(s, type).flags & kTypeIncomplete) &&
+                p->nodes.data[list].kind == NodeKind::InitList) {
+                // ("(int[]){ 1, 2, 3 }": as many elements as the list has.)
+                u64 count = 0;
+                for (u32 item = p->nodes.data[list].first; item != 0; item = p->nodes.data[item].next, ++count) {
+                    if (p->nodes.data[item].kind == NodeKind::Designator || p->nodes.data[item].kind == NodeKind::Pack) return unknown();
+                }
+                type = type_array(s, canonical_type(s, type).a, count, false);
+            }
             if (type == 0 || (canonical_type(s, type).flags & kTypeIncomplete)) return unknown();
-            // (In C it is an object of the block it is written in, an lvalue: "&(T){...}".)
-            if (p->lang_c && canonical_type(s, type).kind == TypeKind::Record) return lvalue(type);
+            // (In C it is an object of the block it is written in, an lvalue: "&(T){...}",
+            // "(int[]){ 1, 2 }[i]".)
+            TypeKind kind = canonical_type(s, type).kind;
+            if (p->lang_c && (kind == TypeKind::Record || kind == TypeKind::Array)) return lvalue(type);
             return prvalue(type);
         }
         case NodeKind::Sizeof:

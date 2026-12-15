@@ -2584,6 +2584,20 @@ Flow exec(Eval* e, u32 node, Value* result, u32 depth) {
                     }
                     continue;
                 }
+                if (init == 0 && type != 0 && !is_unresolved(s, type) &&
+                    (canonical_type(s, type).kind == TypeKind::Builtin || canonical_type(s, type).kind == TypeKind::Enum)) {
+                    // A number given no initializer, "int64_t t;" (C++20): its type's width, for
+                    // what is written to it. (A constant expression reads it only once it is.)
+                    bool ok = false;
+                    Value unset = convert_to(s, int_value(0), canonical(s, type) & ~kQualMask, &ok);
+                    if (!ok) {
+                        fail(e, Why::Call);
+                        return Flow::Fail;
+                    }
+                    e->frame->decls[e->frame->count] = decl;
+                    e->frame->values[e->frame->count++] = unset;
+                    continue;
+                }
                 if (init == 0) {
                     fail(e, Why::Call);
                     return Flow::Fail;
@@ -4493,6 +4507,10 @@ bool run_function_body(Eval* e, u32 chosen, u32 body_inst, QualType fn_type, Val
 #if defined(__SANITIZE_ADDRESS__)
 #define UC_EVAL_BIG_FRAMES 1
 #endif
+// (And so is MSVC's unoptimised build, /Od /RTC1, whose frames keep every local apart.)
+#if defined(_MSC_VER) && !defined(__clang__) && defined(_DEBUG)
+#define UC_EVAL_BIG_FRAMES 1
+#endif
 #if defined(UC_EVAL_BIG_FRAMES)
 enum : u64 { kEvalStackBytes = u64{4} << 20 };
 #else
@@ -5686,6 +5704,16 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
                         given.category = kPrvalue;
                         viable = expr_converts(s, given, type_record(s, ct.a, ct.d)) == 1;
                     }
+                    const TypeKind given_kind = args[i].type != 0 ? canonical_type(s, args[i].type).kind : TypeKind::Builtin;
+                    if (!viable && !is_record_value(s, args[i]) && args[i].width != 0 && e->cells != nullptr &&
+                        (given_kind == TypeKind::Builtin || given_kind == TypeKind::Enum)) {
+                        // (A number, for a parameter of a class that converts from it by a
+                        // constructor, "wide(5)" for "wide(const _Base128&)": made from it as the
+                        // function is run.)
+                        Expr given = value_expr(s, args[i]);
+                        given.category = kPrvalue;
+                        viable = expr_converts(s, given, type_record(s, ct.a, ct.d)) == 1;
+                    }
                 } else {
                     QualType held = canonical(s, pt) & ~kQualMask;
                     if (type_of(s, held).kind == TypeKind::LValueRef || type_of(s, held).kind == TypeKind::RValueRef) held = canonical(s, type_of(s, held).a) & ~kQualMask;
@@ -6392,6 +6420,11 @@ static bool makes_object(Sema* s, u32 node) {
     for (u32 steps = 0; node != 0 && steps < 16; ++steps) {
         const Node& n = s->p->nodes.data[node];
         if (n.kind == NodeKind::Call || n.kind == NodeKind::Construct) return true;
+        if (n.kind == NodeKind::Binary && n.first != 0) {
+            // (An operator of objects, "(a & b) == 0" of a class's operator&.)
+            u32 right = s->p->nodes.data[n.first].next;
+            return makes_object(s, n.first) || (right != 0 && makes_object(s, right));
+        }
         if (n.kind != NodeKind::Member && n.kind != NodeKind::Subscript && n.kind != NodeKind::Paren) return false;
         node = n.first;
     }

@@ -1,0 +1,53 @@
+// (Compiled as with /EHsc, which predefines this.)
+#define _CPPUNWIND 1
+
+static int ended[16];
+static int count = 0;
+struct D {
+    int id;
+    D(int i) : id(i) {}
+    ~D() { ended[count++] = id; }
+};
+
+int thrower(int x) {
+    if (x != 0) throw x;
+    return 0;
+}
+
+// A constructor's handler runs after its members are destroyed, and destroys none again.
+struct M {
+    D a, b;
+    int i;
+    M() try : a(1), b(2), i(thrower(1)) {
+    } catch (int) {
+        ended[count++] = 9;
+    }
+};
+
+int constructor_handler() {
+    count = 0;
+    try {
+        M m;
+    } catch (int) {
+    }
+    return count == 3 && ended[0] == 2 && ended[1] == 1 && ended[2] == 9;
+}
+
+// Under /EHsc a C function throws only if it says it may, as <setjmp.h>'s longjmp does.
+extern "C" void c_thrower(int x) noexcept(false) {
+    if (x != 0) throw x;
+}
+
+int c_function_that_may_throw() {
+    count = 0;
+    try {
+        D a(4);
+        c_thrower(1);
+    } catch (int) {
+    }
+    return count == 1 && ended[0] == 4;
+}
+
+int run(void) {
+    return constructor_handler() + c_function_that_may_throw() * 2;
+}

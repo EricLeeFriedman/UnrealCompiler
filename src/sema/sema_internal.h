@@ -302,6 +302,8 @@ int noexcept_operand(Sema* s, u32 operand, Env env);
 // A function's exception specification: 1 for "noexcept" and "noexcept(true)", 0 for none (or
 // "noexcept(false)"), -1 for a condition (see noexcept_condition).
 int declared_noexcept(Sema* s, u32 fn);
+// Whether `fn` says outright that it may throw: "noexcept(false)" or "throw(...)".
+bool declared_may_throw(Sema* s, u32 fn);
 // The Node of the condition of `fn`'s "noexcept(condition)", or 0.
 u32 noexcept_condition(Sema* s, u32 fn);
 int noexcept_in(Sema* s, u32 fn, u32 inst);

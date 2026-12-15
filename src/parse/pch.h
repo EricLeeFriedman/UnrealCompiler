@@ -13,9 +13,8 @@
 // be (/DYNAMICBASE:NO, -no-pie); the image says which program made it, and is not used by
 // another.
 //
-// The file: `prelude` (any text the writer wants first, such as the frontend route's .pch magic
-// line), then at kPchHeaderAt the header and the arena records, then each arena's bytes at a
-// multiple of kPchAlign.
+// The file: the header and the arena records, then each arena's bytes at a multiple of
+// kPchAlign.
 #pragma once
 
 #include "base/core.h"
@@ -26,17 +25,15 @@ namespace uc {
 // Where the placed arenas start: far from where the OS puts anything of its own.
 inline constexpr u64 kPchBase = 0x0000200000000000ull;
 
-// Where the header is in the file: after a prelude of at most this many bytes.
-inline constexpr u64 kPchHeaderAt = 4096;
-
 // Each arena's bytes start at a multiple of this in the file and are padded to one, so that
 // they can be mapped where the arena is (os_map_file_at).
 inline constexpr u64 kPchAlign = kilobytes(64);
 
 struct PchHeader {
-    char magic[8];        // "UCPCH04"
+    char magic[8];        // "UCPCH05"
     u64 program;          // pch_program() of the program that wrote it, which must be the reader's
     u64 key;              // what the prefix depends on (pch_key)
+    u64 stamp;            // the writer's: the reader must ask for the same (see pch_write)
     u32 arenas;           // how many arena records follow: (base, pos, offset in the file)
     u32 prefix_includes;  // PpOptions::prefix_includes it was made with
     u32 date_time;        // the prefix expanded __DATE__ or __TIME__: they are part of the key
@@ -57,16 +54,19 @@ u64 pch_key(const PpOptions& options, u32 pack, u32 prefix_includes, bool date_t
 // (its size and time), so that an image another build of the program made is not used.
 u64 pch_program();
 
-// Writes the placed arenas to `path`, after `prelude` (at most kPchHeaderAt bytes). `pp` is the
-// preprocessor that read the prefix (with `options`), for what its key depends on.
-bool pch_write(const char* path, Str prelude, const Pp* pp, const PpOptions& options, u32 pack);
+// Writes the placed arenas to `path`. `pp` is the preprocessor that read the prefix (with
+// `options`), for what its key depends on. `stamp` ties the image to something else the writer
+// makes, such as a file that names the image: the key says which compiles the prefix is for,
+// not which contents of its headers it was made from, so an image that outlives the file it goes
+// with must not be taken for the new one's.
+bool pch_write(const char* path, const Pp* pp, const PpOptions& options, u32 pack, u64 stamp);
 
 // Puts the image at `path` in place of the placed arenas, if it was made for a compile with
-// `options` and `pack` by this program with the same arenas: each arena's bytes are mapped
+// `options` and `pack`, and `stamp`, by this program with the same arenas: each arena's bytes are mapped
 // where it is, copy-on-write, so a page is read from the file only when it is touched. False,
 // with nothing changed, if not; false with the arenas lost (`*torn`) if the mapping fails half
 // way.
-bool pch_read(const char* path, const PpOptions& options, u32 pack, bool* torn);
+bool pch_read(const char* path, const PpOptions& options, u32 pack, u64 stamp, bool* torn);
 
 // Gives back the memory of every placed arena, after pch_read put an image there: the views of
 // the file and what the compile added after them. The structs that the image holds go with it,

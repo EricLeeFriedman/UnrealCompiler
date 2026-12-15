@@ -24,17 +24,19 @@
 //
 // A compile that creates a precompiled header (/Yc, /Fp<file>.pch) is ours as well. Its object
 // is the one clang-cl's /Yc makes with -fpch-debuginfo: the header's exported functions, and
-// with debug info every class the header defines (IrOptions::pch_object). Its .pch is a file of
-// ours: the magic line (kCcPchMagic, cc_args.h), then an image of our frontend's state once it
-// has read the compile's predefines and the header as a forced include (src/parse/pch.h), as
-// the compiles that use the PCH start (their first forced include is the header). Such a
-// compile maps the image and reads only the rest of its translation unit, as MSVC's /Yu
-// does; its module is the same bytes as when it reads the header itself, which it does when
-// the image is not for it (another program, or other predefines, packing or folder), when
-// there is none (pch_image = 0, or the header did not read as a prefix alone) or when it cannot
-// be mapped. UBT lists the .pch as an input of those compiles, so UBA sends it to the machine
-// that runs them. When clang-cl has to compile one of those after all, the shim passes it the
-// forced includes so that clang does not try to read that .pch (cc_without_our_pchs).
+// with debug info every class the header defines (IrOptions::pch_object). Its .pch is a few
+// lines of ours (kCcPchMagic, cc_args.h), and beside it the compile writes an image of our
+// frontend's state once it has read the compile's predefines and the header as a forced include
+// (src/parse/pch.h), as the compiles that use the PCH start (their first forced include is the
+// header); the .pch names the image by its stamp. Such a compile maps the image and reads only
+// the rest of its translation unit, as MSVC's /Yu does; its module is the same bytes as when it
+// reads the header itself, which it does when the image is not for it (another program, or
+// other predefines, packing or folder, or an image left from another .pch), when there is none
+// (pch_image = 0, the header did not read as a prefix alone, or the compile runs on a machine
+// the image was not made on) or when it cannot be mapped. UBT lists the .pch as an input of
+// those compiles, so UBA sends it to the machine that runs them; it does not know of the image.
+// When clang-cl has to compile one of those after all, the shim passes it the forced includes
+// so that clang does not try to read that .pch (cc_without_our_pchs).
 #pragma once
 
 #include "server/cc_args.h"

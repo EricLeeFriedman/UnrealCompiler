@@ -9,7 +9,7 @@ namespace uc {
 
 namespace {
 
-constexpr char kMagic[8] = "UCPCH04";
+constexpr char kMagic[8] = "UCPCH05";
 constexpr u32 kMaxArenas = 64;
 
 u64 mix(u64 h, Str s) {
@@ -52,12 +52,11 @@ u64 pch_key(const PpOptions& o, u32 pack, u32 prefix_includes, bool date_time) {
 
 u64 pch_program() { return mix(reinterpret_cast<u64>(&pch_program), os_program_stamp()); }
 
-bool pch_write(const char* path, Str prelude, const Pp* pp, const PpOptions& options, u32 pack) {
+bool pch_write(const char* path, const Pp* pp, const PpOptions& options, u32 pack, u64 stamp) {
     u32 arenas = arena_placed_count();
-    if (prelude.len > kPchHeaderAt || arenas > kMaxArenas) return false;
-    // The prelude, the header and the records, padded to where the first arena's bytes go.
-    alignas(8) u8 head[kPchHeaderAt + sizeof(PchHeader) + kMaxArenas * 24] = {};
-    if (prelude.len != 0) std::memcpy(head, prelude.data, prelude.len);
+    if (arenas > kMaxArenas) return false;
+    // The header and the records, padded to where the first arena's bytes go.
+    alignas(8) u8 head[sizeof(PchHeader) + kMaxArenas * 24];  // plain-data-ok: the part written is filled
     PchHeader header = {};
     std::memcpy(header.magic, kMagic, sizeof(kMagic));
     header.program = pch_program();
@@ -65,14 +64,15 @@ bool pch_write(const char* path, Str prelude, const Pp* pp, const PpOptions& opt
     if (header.prefix_includes > options.forced_includes.count) header.prefix_includes = static_cast<u32>(options.forced_includes.count);
     header.date_time = pp->date_time_expanded != 0 ? 1 : 0;
     header.key = pch_key(options, pack, header.prefix_includes, header.date_time != 0);
+    header.stamp = stamp;
     header.arenas = arenas;
-    std::memcpy(head + kPchHeaderAt, &header, sizeof(header));
-    u64 head_size = kPchHeaderAt + sizeof(header) + u64{arenas} * 24;
+    std::memcpy(head, &header, sizeof(header));
+    u64 head_size = sizeof(header) + u64{arenas} * 24;
     u64 offset = align_up(head_size, kPchAlign);
     for (u32 i = 0; i < arenas; ++i) {
         const Arena* a = arena_placed(i);
         u64 record[3] = {reinterpret_cast<u64>(a->base), a->pos, offset};
-        std::memcpy(head + kPchHeaderAt + sizeof(header) + u64{i} * 24, record, sizeof(record));
+        std::memcpy(head + sizeof(header) + u64{i} * 24, record, sizeof(record));
         offset += align_up(a->pos, kPchAlign);
     }
     // (Each piece: the head, its padding, then each arena's bytes and theirs.)
@@ -88,21 +88,18 @@ bool pch_write(const char* path, Str prelude, const Pp* pp, const PpOptions& opt
     return os_write_file_parts(path, parts, count);
 }
 
-bool pch_read(const char* path, const PpOptions& options, u32 pack, bool* torn) {
+bool pch_read(const char* path, const PpOptions& options, u32 pack, u64 stamp, bool* torn) {
     *torn = false;
     alignas(8) u8 head[sizeof(PchHeader) + kMaxArenas * 24] = {};
-    // (The whole head, prelude and all, from the start of the file.)
-    alignas(8) u8 file_head[kPchHeaderAt + sizeof(head)] = {};
-    u64 got = os_read_file_head(path, file_head, sizeof(file_head));
-    if (got < kPchHeaderAt + sizeof(PchHeader)) return false;
-    std::memcpy(head, file_head + kPchHeaderAt, got - kPchHeaderAt);
+    u64 got = os_read_file_head(path, head, sizeof(head));
+    if (got < sizeof(PchHeader)) return false;
     PchHeader header = {};
     std::memcpy(&header, head, sizeof(header));
     u32 arenas = arena_placed_count();
     bool ok = std::memcmp(header.magic, kMagic, sizeof(kMagic)) == 0 && header.program == pch_program() &&
-              header.prefix_includes <= options.forced_includes.count &&
+              header.stamp == stamp && header.prefix_includes <= options.forced_includes.count &&
               header.key == pch_key(options, pack, header.prefix_includes, header.date_time != 0) && header.arenas == arenas &&
-              arenas <= kMaxArenas && got >= kPchHeaderAt + sizeof(PchHeader) + u64{arenas} * 24;
+              arenas <= kMaxArenas && got >= sizeof(PchHeader) + u64{arenas} * 24;
     if (!ok) return false;
     u64 records[kMaxArenas][3] = {};
     for (u32 i = 0; i < arenas && ok; ++i) {

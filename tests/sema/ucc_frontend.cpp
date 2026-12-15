@@ -198,7 +198,7 @@ int main(int argc, char** argv) {
             ok = false;
         }
         double parse_seconds = seconds_since(t0);
-        if (!ok || !pch_write(pch_out, Str{}, &pp, job.options, job.pack)) {
+        if (!ok || !pch_write(pch_out, &pp, job.options, job.pack, 0)) {
             fprintf(stderr, "ucc-frontend: cannot precompile %s into %s (errors %u)\n", job.job_path.data, pch_out, parser.error_count + pp.error_count);
             return 1;
         }
@@ -251,7 +251,7 @@ int main(int argc, char** argv) {
             job_ir_options.default_libs = job.default_libs;
             if (pch_in != nullptr && pass == 0 && &job == &jobs.data[0] && image_ok) {
                 bool torn = false;
-                from_pch = pch_read(pch_in, job.options, job.pack, &torn);
+                from_pch = pch_read(pch_in, job.options, job.pack, 0, &torn);
                 if (torn) {
                     fprintf(stderr, "ucc-frontend: %s ends early\n", pch_in);
                     return 2;

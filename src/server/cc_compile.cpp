@@ -5,10 +5,12 @@
 #include "ir/ir.h"
 #include "parse/parse.h"
 #include "parse/pch.h"
+#include "pp/os_files.h"
 #include "pp/pp.h"
 #include "sema/sema.h"
 #include "server/client.h"
 
+#include <cstdio>
 #include <cstring>
 
 namespace uc::ucc {
@@ -294,18 +296,24 @@ i32 cc_compile(Arena* arena, const CcSettings& settings, Slice<Str> raw) {
 
     // A compile that uses a precompiled header of ours starts from its image, when it has one
     // for this compile (src/parse/pch.h); one that creates it writes the image first.
+    // The image is beside the .pch, which names it by its stamp (cc_args.h).
     Str image_header = {};  // the header the image is of, as the compiles that use it name it
-    Str image_path = {};    // the .pch
+    Str image_path = {};
+    u64 image_stamp = 0;
     if (!cc.lang_c && !settings.no_pch_image) {
         if (creates_pch) {
             Str suffix = str_lit(".pch");
             if (cc.pch.len > suffix.len && memcmp(cc.pch.data + cc.pch.len - suffix.len, suffix.data, suffix.len) == 0) {
                 image_header = push_str(arena, Str{cc.pch.data, cc.pch.len - suffix.len});
-                image_path = cc.pch;
+                image_path = concat(arena, cc.pch, str_from_cstr(kCcPchImageSuffix));
+                // (Any number that this compile's image alone has: the time, to the nanosecond.)
+                image_stamp = os_file_clock() * 0x9E3779B97F4A7C15ull ^ os_now_ns();
+                image_stamp += image_stamp == 0;
             }
         } else if (cc.forced_includes.count != 0) {
             Str pch = concat(arena, cc.forced_includes.data[0], str_lit(".pch"));
-            if (cc_pch_is_ours(arena, pch)) image_path = pch;
+            image_stamp = cc_pch_image_stamp(arena, pch);
+            if (image_stamp != 0) image_path = concat(arena, pch, str_from_cstr(kCcPchImageSuffix));
         }
     }
     bool image_written = false;
@@ -327,9 +335,8 @@ i32 cc_compile(Arena* arena, const CcSettings& settings, Slice<Str> raw) {
                 parser_begin(image.parser, image.pp);
                 bool ok = parse_translation_unit_tokens(image.parser) && image.pp->error_count == 0 && image.parser->error_count == 0 &&
                           image.parser->pack_depth == 0;
-                Str prelude = concat(arena, concat(arena, str_from_cstr(kCcPchMagic), cc.source), str_lit("\n"));
                 const char* path = push_str(arena, image_path).data;
-                image_written = ok && pch_write(path, prelude, image.pp, prefix, cc.pack);
+                image_written = ok && pch_write(path, image.pp, prefix, cc.pack, image_stamp);
                 if (!image_written) os_delete_file(os_of(arena, image_path));
             }
         }
@@ -359,7 +366,7 @@ i32 cc_compile(Arena* arena, const CcSettings& settings, Slice<Str> raw) {
         prefix.prefix_only = true;
         prefix.prefix_includes = 1;
         bool torn = false;
-        front.from_image = pch_read(push_str(arena, image_path).data, prefix, cc.pack, &torn);
+        front.from_image = pch_read(push_str(arena, image_path).data, prefix, cc.pack, image_stamp, &torn);
         if (torn) {
             // (The mapping failed half way, and the placed arenas with it: a frontend of its own,
             // anywhere, reads the header itself. The lost ranges stay with the process.)
@@ -492,8 +499,13 @@ i32 cc_compile(Arena* arena, const CcSettings& settings, Slice<Str> raw) {
 
     if (cc.depfile.len && !os_write_file(os_of(arena, cc.depfile), bytes_of(depfile_text))) return kCcWriteFailed;
     // The .pch last: it says the object describes the header's classes (cc_args.h).
-    if (creates_pch && !image_written) {
+    if (creates_pch) {
         Str text = concat(arena, concat(arena, str_from_cstr(kCcPchMagic), cc.source), str_lit("\n"));
+        if (image_written) {
+            char line[40];  // plain-data-ok: snprintf fills it
+            int n = snprintf(line, sizeof(line), "%s%016llx\n", kCcPchImageLine, static_cast<unsigned long long>(image_stamp));
+            text = concat(arena, text, Str{line, static_cast<u64>(n)});
+        }
         if (!os_write_file(os_of(arena, cc.pch), bytes_of(text))) return kCcWriteFailed;
     }
     if (settings.verbose)

@@ -116,7 +116,7 @@ table and then the TU's is hashed once.
 
 ## Proving there are no heap allocations
 
-Three independent checks, all part of `ctest`:
+Three independent checks, all part of `build.py test`:
 
 1. **Runtime guard** (`base/heap_guard.h`). Executables link the `uc_heap_guard` object
    library, which replaces `operator new` in all its forms and observes `malloc`. After
@@ -160,23 +160,24 @@ int main() {
 
 ## Building and testing
 
-Requires CMake 3.24 or newer. On Windows, from a "x64 Native Tools Command Prompt for VS":
+`build.py` builds everything and runs the tests; it needs only Python 3 and a compiler. Every
+run compiles every file: there is no configure step and nothing to go stale. On Windows, from
+an "x64 Native Tools Command Prompt for VS":
 
 ```bat
-cmake -S . -B build
-cmake --build build --config Debug
-ctest --test-dir build -C Debug --output-on-failure
+python build.py all --config debug
 ```
 
-Use `-T ClangCL` to build with clang-cl, or the Ninja presets in `CMakePresets.json`. On Linux
-(used by CI, including AddressSanitizer and ThreadSanitizer runs):
+`--compiler clang-cl` builds with clang-cl (default: cl when it is on PATH). On Linux (used by
+CI, including AddressSanitizer and ThreadSanitizer runs):
 
 ```sh
-cmake --preset asan && cmake --build build/asan && ctest --test-dir build/asan --output-on-failure
+python3 build.py all --compiler clang++ --config debug --sanitize address
 ```
 
-Build settings every target shares come from the `uc_build_flags` interface target: C++20, no
-exceptions, no RTTI, warnings as errors, static CRT.
+The programs land in `build/<config>/bin` (`--out` picks another folder). The flags every file
+shares are in `compile_flags` in build.py: C++20, no exceptions, no RTTI, warnings as errors,
+static CRT.
 
 Run one test by name with `uc_base_tests <substring>`; `uc_base_tests --list` prints them.
 
@@ -189,11 +190,12 @@ global, and so on). For each one it applies the change, rebuilds, runs the tests
 the file. Every one of them must make the build or a test fail.
 
 ```sh
-python3 tools/mutation/mutate_base.py --build build/ninja-debug --build build/ninja-release
+python3 build.py --compiler clang++ --config debug && python3 build.py --compiler clang++ --config release
+python3 tools/mutation/mutate_base.py --build build/debug --build build/release
 ```
 
-It takes 15 to 30 minutes, so it is run by hand after changing `src/base` or its tests rather
-than on every `ctest`. A surviving mutant means a missing test: add the test, not an exception.
+Every mutant is a whole build, so it takes an hour or more; it is run by hand after changing
+`src/base` or its tests rather than on every test run. A surviving mutant means a missing test: add the test, not an exception.
 
 ## Adding code that needs memory
 

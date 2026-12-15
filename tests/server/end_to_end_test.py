@@ -10,7 +10,7 @@ Runs a fake compiler three ways and requires identical results each time:
 compiler's output file records its arguments, working directory and environment, so quoting,
 working directory and environment forwarding are all covered.
 
-Works on Windows and Linux. Run through ctest, or directly:
+Works on Windows and Linux. Run through build.py test, or directly:
   python end_to_end_test.py --server ucc-server --shim ucc-shim --compiler ucc_fake_compiler
 """
 

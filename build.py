@@ -17,7 +17,7 @@ Default: cl on Windows when it is on PATH, else clang-cl; c++ elsewhere.
 
 Options:
     --config C        debug, release (default) or relwithdebinfo
-    --out DIR         where objects and programs go (default build/<compiler>-<config>)
+    --out DIR         where objects and programs go (default build/<config>)
     --jobs N          parallel compiles and tests (default: every core)
     --sanitize S      clang/gcc: address (with UBSan) or thread
     --lto             link-time optimization of the release config (/GL + /LTCG, -flto=thin, -flto)
@@ -76,7 +76,7 @@ COMPONENTS = {
                   ["server_core", "base"]),
 }
 
-# (What CMake linked every Windows program with.)
+# (The libraries a Windows program links by default in Visual Studio.)
 WINDOWS_LIBS = ["kernel32.lib", "user32.lib", "gdi32.lib", "winspool.lib", "shell32.lib", "ole32.lib", "oleaut32.lib",
                 "uuid.lib", "comdlg32.lib", "advapi32.lib"]
 BIG_STACK = 32 << 20  # as large as clang's own: generating a deeply nested expression recurses
@@ -416,6 +416,7 @@ def build(args):
     if tc.id == "ucc":
         check_frontend_log(args, out, len(commands))
     (out / "build.json").write_text(json.dumps({"compiler": tc.id, "config": args.config, "sanitize": args.sanitize,
+                                                "argv": args.argv,
                                                 "nm": tc.nm, "objects": {k: str(object_path(out, k)) for k in commands}}))
 
 
@@ -634,13 +635,15 @@ def main():
     ap.add_argument("--verbose", "-v", action="store_true")
     ap.add_argument("filters", nargs="*", help="test: only tests whose names match one of these")
     args = ap.parse_args(argv)
+    args.argv = [a for a in argv if a not in args.filters]  # (build.json: how to build the same again)
     if args.pgo and not args.lto:
         sys.exit("build.py: --pgo needs --lto")
     if args.out is None and action == "selfhost":
         args.out = REPO / "build" / "selfhost"
     if args.out is None:
-        name = Path(args.compiler or os.environ.get("CXX") or "default").stem
-        args.out = REPO / "build" / ("%s-%s%s" % (name, args.config, "-" + args.sanitize if args.sanitize else ""))
+        # (One folder per config whatever the compiler: every build starts over, so nothing a build
+        # with another compiler left there is used.)
+        args.out = REPO / "build" / ("%s%s" % (args.config, "-" + args.sanitize if args.sanitize else ""))
     args.out = args.out.resolve()
     if action == "selfhost":
         return selfhost(args)

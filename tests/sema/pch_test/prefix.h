@@ -1,4 +1,4 @@
-// The forced include of the precompiled-header test (pch_test.cmake).
+// The forced include of the precompiled-header test (pch_test.py).
 #pragma pack(push, 4)
 struct __declspec(dllexport) Exported {
     int value;

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 r"""Which constructors, assignments and destructors do our functions call, and clang's? For unity files.
 
-    python3 tools/ir/compare_special_members.py --build build/ninja-release --clang /opt/llvm20/bin/clang++ \
+    python3 tools/ir/compare_special_members.py --build build/release --clang /opt/llvm20/bin/clang++ \
         --work /tmp/compile-suite --windows-root /tmp/compile-suite-u/root --unity /mnt/project-files/unity/unity_includes \
         --out <dir> [--jobs 4] [--summary <file.json>] <unity list name>...
 
@@ -118,15 +118,14 @@ def modules(args, name):
     job = unity_job(args, name)
     if job is None:
         return None, None, "no compile suite job for the module"
-    tests = os.path.join(args.build, "tests")
     with open(base + ".ours.list", "w") as f:
         f.write(f"{job}\t{base}.ours\n")
-    subprocess.run([os.path.join(tests, "sema", "ucc-frontend"), "--jobs", base + ".ours.list", "--ir", "--no-debug-info", "--windows-root", args.windows_root],
+    subprocess.run([os.path.join(args.build, "bin", "ucc-frontend"), "--jobs", base + ".ours.list", "--ir", "--no-debug-info", "--windows-root", args.windows_root],
                    capture_output=True)
     if not os.path.exists(base + ".clang.ll"):
         with open(base + ".tok.list", "w") as f:
             f.write(f"{job}\t{base}.tok\n")
-        r = subprocess.run([os.path.join(tests, "pp", "ucc-preprocess"), "--jobs", base + ".tok.list", "--locations", "--windows-root", args.windows_root], capture_output=True)
+        r = subprocess.run([os.path.join(args.build, "bin", "ucc-preprocess"), "--jobs", base + ".tok.list", "--locations", "--windows-root", args.windows_root], capture_output=True)
         if r.returncode != 0 or not os.path.exists(base + ".tok"):
             return None, None, "ucc-preprocess failed"
         with open(base + ".tok", encoding="utf-8", errors="replace") as f:

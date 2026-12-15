@@ -7,7 +7,7 @@ working directory, quoting, UBT's environment block, failures (outputs deleted, 
 skipped, exit code), --stop-on-error, the JSON report, --history, and the `ubt` mode with a stand-in for
 UnrealBuildTool.
 
-Works on Windows and Linux. Run through ctest, or directly:
+Works on Windows and Linux. Run through build.py test, or directly:
   python end_to_end_test.py --ucc-build path/to/ucc-build
 """
 

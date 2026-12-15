@@ -833,7 +833,7 @@ def main() -> int:
     parser.add_argument("--work", default=str(REPO / "bench-results" / "frontend-vs-compilers"))
     parser.add_argument("--jobs-dir", default=str(REPO / "bench-results" / "sema-compare"))
     parser.add_argument("--quick-cache", default=str(REPO / "bench-results" / "quick-cache"))
-    parser.add_argument("--ucc-frontend", "--sema-dump", default=str(REPO / "build" / "default" / "tests" / "sema" / "Release" / "ucc-frontend.exe"))
+    parser.add_argument("--ucc-frontend", "--sema-dump", default=str(REPO / "build" / "release" / "bin" / ("ucc-frontend.exe" if os.name == "nt" else "ucc-frontend")))
     parser.add_argument("--ucc-build", default=str(REPO / "build" / "default" / "src" / "exec" / "Release" / "ucc-build.exe"))
     parser.add_argument("--server", default=None, help="ucc-build sends the clang-cl and cl compiles to this compile server")
     parser.add_argument("--clang", default=r"C:\Program Files\LLVM\bin\clang++.exe", help="the LLVM backend for our modules")

@@ -8,7 +8,7 @@ operator new/delete or a relative. This catches what a source scan cannot: heap 
 from a template, a macro or a compiler-generated call. Works on ELF archives and on COFF .lib
 files (through llvm-nm, which ships with LLVM).
 
-Exit codes: 0 clean, 1 findings, 77 skipped (no usable nm; ctest treats 77 as "skipped").
+Exit codes: 0 clean, 1 findings, 77 skipped (no usable nm; build.py test treats 77 as "skipped").
 """
 
 import re

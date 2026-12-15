@@ -3,7 +3,7 @@
 The pure tests run anywhere:
     python -m unittest discover -s tools/ubt
 
-The end-to-end test needs the built server, shim and fake compiler. ctest passes them in through
+The end-to-end test needs the built server, shim and fake compiler. build.py test passes them in through
 UCC_TEST_SERVER, UCC_TEST_SHIM and UCC_TEST_COMPILER; without those it is skipped.
 """
 from __future__ import annotations
@@ -78,7 +78,7 @@ class PureTests(unittest.TestCase):
         self.assertEqual(s["mismatches"], [])
 
 
-@unittest.skipUnless(os.environ.get("UCC_TEST_SHIM"), "needs the built server, shim and fake compiler (run via ctest)")
+@unittest.skipUnless(os.environ.get("UCC_TEST_SHIM"), "needs the built server, shim and fake compiler (run via build.py test)")
 class EndToEndTests(unittest.TestCase):
     def setUp(self):
         self.root = Path(tempfile.mkdtemp(prefix="ucc-pc-")).resolve()

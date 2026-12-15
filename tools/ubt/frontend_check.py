@@ -25,7 +25,7 @@ With --include-others, the compiles full_build.py leaves to clang-cl (PCH creati
 through the drop-in too and must go to clang-cl (`both-clang-cl`).
 
     python tools\ubt\frontend_check.py --actions bench-results\compile-suite\actions.json ^
-        --toolchain ucc-toolchain --ucc-frontend build\default\tests\sema\Release\ucc-frontend.exe --sample 50
+        --toolchain ucc-toolchain --ucc-frontend build\release\bin\ucc-frontend.exe --sample 50
 
 The drop-in's dependency file (/clang:-MF) must exist and name the source; that is checked too.
 """

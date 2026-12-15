@@ -2,7 +2,7 @@
 r"""Is the data our objects start with the data clang-cl's start with? Checked byte by byte, for whole compile suite jobs.
 
     python3 tools/ir/compare_suite_data.py --work /tmp/compile-suite --windows-root /tmp/compile-suite/root \
-        --build build/ninja-release --clang /opt/llvm20/bin/clang++ [--jobs 4] [--out <dir>] \
+        --build build/release --clang /opt/llvm20/bin/clang++ [--jobs 4] [--out <dir>] \
         [--summary <file.json>] [--sample N] [--shard I/N] [<job name>...]
 
 With no job names, every job in <work>/jobs. Each job's two modules are made as
@@ -270,7 +270,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--work", required=True, help="the compile suite's work directory, with jobs/")
     parser.add_argument("--windows-root", required=True, help="where the unpacked compile suite keeps its drives")
-    parser.add_argument("--build", required=True, help="the build directory, with tests/pp/ucc-preprocess and tests/sema/ucc-frontend")
+    parser.add_argument("--build", required=True, help="the build directory (build.py --out), with bin/ucc-preprocess and bin/ucc-frontend")
     parser.add_argument("--clang", required=True, help="clang++ 20")
     parser.add_argument("--out", default="/tmp/compare_suite_data", help="where the files compared are written")
     parser.add_argument("--jobs", type=int, default=4)

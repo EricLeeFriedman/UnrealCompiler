@@ -29,8 +29,8 @@ separately, as `Compiler=Ucc` ([packaging.md](packaging.md)). Both are installed
 package, which goes into the project's or the engine's `ThirdParty` folder:
 
 ```powershell
-cmake --build build --config Release
-python tools\package\make_package.py --build-dir build\default --dest <project>\ThirdParty\UnrealCompiler
+python build.py
+python tools\package\make_package.py --build-dir build\release --dest <project>\ThirdParty\UnrealCompiler
 powershell -ExecutionPolicy Bypass -File <project>\ThirdParty\UnrealCompiler\Engine\install-ucc.ps1
 ```
 
@@ -191,7 +191,7 @@ The headline build: UBT, unchanged, with its own executor (or handing its action
 the compiler is swapped:
 
 ```powershell
-cmake --build build --config Release
+python build.py
 powershell -ExecutionPolicy Bypass -File tools\ubt\install-toolchain.ps1 -Frontend
 set LLVM_CUSTOM_PATH=D:\Dev\UnrealCompiler\ucc-toolchain
 Engine\Build\BatchFiles\Build.bat UnrealEditor Win64 Development -Compiler=ClangCustom -CompilerVersion=20.1.8
@@ -231,12 +231,12 @@ toolchain folder: `ours` or `clang-cl`, the milliseconds our try took, the sourc
 clang-cl compiled it; `install-toolchain.ps1 -Check` counts them.
 
 The objects are the ones `full_build.py` makes from the same actions, byte for byte:
-`tools/ubt/frontend_check.py` runs both on a sample of UBT's action file and compares them (ctest
-runs it on a small project wherever a real clang-cl and clang are installed).
+`tools/ubt/frontend_check.py` runs both on a sample of UBT's action file and compares them (build.py's
+tests run it on a small project wherever a real clang-cl and clang are installed).
 
 ```
 python tools\ubt\frontend_check.py --actions bench-results\compile-suite\actions.json --toolchain ucc-toolchain ^
-    --ucc-frontend build\default\tests\sema\Release\ucc-frontend.exe --sample 50
+    --ucc-frontend build\release\bin\ucc-frontend.exe --sample 50
 ```
 
 Settings in `ucc.cfg`: `frontend`, `clang` (the LLVM step), `cache_dir`, `frontend_log`,

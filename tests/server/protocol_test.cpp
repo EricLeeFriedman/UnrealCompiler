@@ -393,6 +393,20 @@ static void test_cc_args(Arena* arena) {
     CHECK(read({"/c", "a.cpp", "/Foa.obj", "/showIncludes"}).not_ours != nullptr);
     CHECK(read({"/c", "A.CPP", "/FoA.OBJ", "/TP"}).not_ours == nullptr);
 
+    // The system directories: clang's own first unless -resource-dir names them, then the command
+    // line's, then INCLUDE's and EXTERNAL_INCLUDE's unless /X; none repeated.
+    Str res = str_lit("C:/LLVM/lib/clang/20/include");
+    Str inc = str_lit("C:\\VS\\include;C:/SDK/ucrt;;");
+    Str ext = str_lit("c:/vs/include;C:/SDK/um");
+    cc = read({"/c", "a.cpp", "/Foa.obj", "/imsvc", "C:/VS/include"});
+    CHECK(same_list(cc_system_dirs(arena, cc, res, inc, ext), {"C:/LLVM/lib/clang/20/include", "C:/VS/include", "C:/SDK/ucrt", "C:/SDK/um"}));
+    cc = read({"/c", "a.cpp", "/Foa.obj", "/X", "/imsvc", "C:/VS/include"});
+    CHECK(same_list(cc_system_dirs(arena, cc, res, inc, ext), {"C:/LLVM/lib/clang/20/include", "C:/VS/include"}));
+    cc = read({"/c", "a.cpp", "/Foa.obj", "-resource-dir=C:/Other"});
+    CHECK(cc_system_dirs(arena, cc, res, {}, {}).count == 1);  // (C:/Other\include, from cc_read)
+    cc = read({"/c", "a.cpp", "/Foa.obj"});
+    CHECK(cc_system_dirs(arena, cc, {}, {}, {}).count == 0);
+
     // os_args_from_list and os_args_prepend give the shim's own argument form back.
     Str two[] = {str_lit("/c"), str_lit("a b.cpp")};
     Bytes native = os_args_from_list(arena, {two, 2});

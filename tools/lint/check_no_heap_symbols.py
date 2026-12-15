@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Link-level check: no object file in a static library references the heap.
+"""Link-level check: no object file in a static library, or in a list of objects, references the heap.
 
-    python tools/lint/check_no_heap_symbols.py <library.a|.lib> [--nm=<path to nm or llvm-nm>]
+    python tools/lint/check_no_heap_symbols.py <library.a|.lib|objects...> [--nm=<path to nm or llvm-nm>]
 
 Runs nm over the library and fails if any object has an undefined reference to malloc, free,
 operator new/delete or a relative. This catches what a source scan cannot: heap use that comes
@@ -22,9 +22,11 @@ ALLOWED_OBJECTS = ("heap_guard",)
 
 
 def object_stem(name):
-    """'dir\\heap_guard.obj' and 'libuc_base.a[heap_guard.cpp.o]' both give 'heap_guard'."""
+    """'dir\\heap_guard.obj', 'libuc_base.a[heap_guard.cpp.o]', 'libuc_base.a:heap_guard.cpp.o' and
+    'obj/src_base_heap_guard.cpp.o' (build.py's) all give 'heap_guard'."""
     name = name.replace("\\", "/").rstrip("]")
-    name = name.rsplit("/", 1)[-1].rsplit("[", 1)[-1]
+    name = name.rsplit("/", 1)[-1].rsplit("[", 1)[-1].rsplit(":", 1)[-1]
+    name = name[len("src_base_"):] if name.startswith("src_base_") else name
     return name.split(".", 1)[0]
 
 HEAP_SYMBOL = re.compile(
@@ -51,14 +53,14 @@ def find_nm(argument):
 
 
 def main(argv):
-    library = None
+    inputs = []
     nm_argument = None
     for arg in argv[1:]:
         if arg.startswith("--nm="):
             nm_argument = arg[len("--nm="):]
         else:
-            library = arg
-    if library is None:
+            inputs.append(arg)
+    if not inputs:
         print(__doc__)
         return 2
 
@@ -67,31 +69,31 @@ def main(argv):
         print("check_no_heap_symbols: no nm or llvm-nm found; skipped")
         return 77
 
-    result = subprocess.run([nm, "-u", library], capture_output=True, text=True)
+    # (-A: every line names its file, so a single object reads like a library's.)
+    result = subprocess.run([nm, "-u", "-A", *inputs], capture_output=True, text=True)
     if result.returncode != 0:
-        print("check_no_heap_symbols: '%s -u %s' failed; skipped\n%s" % (nm, library, result.stderr))
+        print("check_no_heap_symbols: '%s -u -A %s' failed; skipped\n%s" % (nm, " ".join(inputs), result.stderr))
         return 77
 
-    current_object = "?"
-    objects = 0
+    seen = set()
     symbols = 0
     findings = []
     for line in result.stdout.splitlines():
-        line = line.strip()
-        if not line:
+        # "<file>: U <symbol>", or for a library "<library>:<object>: U <symbol>" ("<library>[<object>]:" from llvm-nm).
+        where, sep, rest = line.rpartition(": ")
+        if not sep or not rest.split():
             continue
-        if line.endswith(":"):
-            current_object = line[:-1]
-            objects += 1
-            continue
+        current_object = where
+        seen.add(current_object)
         symbols += 1
-        name = line.split()[-1]
+        name = rest.split()[-1]
         # Some toolchains prefix imported symbols.
         for prefix in ("__imp_",):
             if name.startswith(prefix):
                 name = name[len(prefix):]
         if HEAP_SYMBOL.search(name) and object_stem(current_object) not in ALLOWED_OBJECTS:
             findings.append("%s: references %s" % (current_object, name))
+    objects = len(seen)
 
     for finding in findings:
         print(finding)

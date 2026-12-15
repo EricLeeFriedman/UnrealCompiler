@@ -109,6 +109,50 @@ def fetch(args):
         print(f"{name} at {ref}")
 
 
+# The MSVC STL's own tests (microsoft/STL's tests/std), at the commit whose _MSVC_STL_UPDATE is the
+# one in the machine's own <yvals_core.h>: the tests that go with the headers they run against.
+STL_URL = "https://github.com/microsoft/STL.git"
+STL_SINCE = "2025-01-01"
+
+
+def stl_update_here():
+    """The _MSVC_STL_UPDATE of the <yvals_core.h> on INCLUDE, or None."""
+    for folder in os.environ.get("INCLUDE", "").split(os.pathsep):
+        path = os.path.join(folder, "yvals_core.h")
+        if folder and os.path.exists(path):
+            m = re.search(r"#define\s+_MSVC_STL_UPDATE\s+(\d+)L", open(path, encoding="utf-8", errors="replace").read())
+            if m:
+                return m.group(1)
+    return None
+
+
+def fetch_stl(args):
+    update = stl_update_here()
+    if update is None:
+        sys.exit("conformance.py: fetch-stl needs a developer prompt (INCLUDE with <yvals_core.h>)")
+    folder = os.path.join(args.cache, "msvc-stl")
+    if not os.path.isdir(os.path.join(folder, ".git")):
+        subprocess.check_call(["git", "init", "-q", folder])
+        subprocess.check_call(["git", "-C", folder, "remote", "add", "origin", STL_URL])
+    subprocess.check_call(["git", "-C", folder, "sparse-checkout", "set", "tests/std", "tests/universal_prefix.lst"])
+    subprocess.check_call(["git", "-C", folder, "fetch", "-q", f"--shallow-since={STL_SINCE}", "--filter=blob:none", "origin", "main"])
+    # (The newest commit whose <yvals_core.h> says this update: the one before the next bump.)
+    log = subprocess.run(["git", "-C", folder, "log", "--format=%H", "-G", r"_MSVC_STL_UPDATE\s+[0-9]+L", "FETCH_HEAD", "--", "stl/inc/yvals_core.h"],
+                         capture_output=True, text=True, check=True).stdout.split()
+    commit = None
+    for newer, bump in zip([None] + log, log):
+        shown = subprocess.run(["git", "-C", folder, "show", f"{bump}:stl/inc/yvals_core.h"], capture_output=True, text=True).stdout
+        m = re.search(r"#define\s+_MSVC_STL_UPDATE\s+(\d+)L", shown)
+        if m and m.group(1) == update:
+            commit = f"{newer}^" if newer else "FETCH_HEAD"
+            break
+    if commit is None:
+        sys.exit(f"conformance.py: no microsoft/STL commit since {STL_SINCE} has _MSVC_STL_UPDATE {update}")
+    subprocess.check_call(["git", "-C", folder, "checkout", "-q", commit])
+    print(f"msvc-stl at {subprocess.run(['git', '-C', folder, 'rev-parse', 'HEAD'], capture_output=True, text=True).stdout.strip()} "
+          f"(_MSVC_STL_UPDATE {update})")
+
+
 def write_job(folder, main, language, predefines_extra="", includes=(), embeds=()):
     predefines = open(os.path.join(SYSROOT, "predefines_cxx.h" if language == "c++" else "predefines_c.h")).read()
     with open(os.path.join(folder, "predefines.h"), "w") as f:
@@ -440,6 +484,124 @@ def run_single_source_cxx_test(args, path):
         shutil.rmtree(folder, ignore_errors=True)
 
 
+# Each MSVC STL test is built with one configuration of its env.lst matrix: the first for clang-cl
+# in C++20, else the first for clang-cl. (Our frontend has one language mode; the STL's tests run
+# each in many.) Warnings are not asked for: our frontend's are not clang-cl's. A test whose
+# matrix has no clang-cl configuration is built with STL_DEFAULT.
+STL_DEFAULT = "-fno-ms-compatibility -fno-delayed-template-parsing /EHsc /std:c++20 /permissive- /MD"
+STL_DROP = re.compile(r"^(/W\d|/WX|/w1\d+|/sdl|/analyze.*|--start-no-unused-arguments|-Wno-.*)$")
+STL_UNCOUNTED = re.compile(r"(^|\s)(/clr|/BE|-fsanitize|/await|/kernel|/Zc:wchar_t-|/Gz|/Gr|/Gv|/arch:)")
+
+
+def stl_matrix(path, sections=None):
+    """The sections of an env.lst (RUNALL_CROSSLIST starts one), each a list of (tag, {KEY: value})."""
+    sections = sections if sections is not None else [[]]
+    for line in open(path, encoding="utf-8", errors="replace").read().splitlines():
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        if line.startswith("RUNALL_INCLUDE"):
+            stl_matrix(os.path.normpath(os.path.join(os.path.dirname(path), line.split(None, 1)[1].split("#")[0].strip().replace("\\", os.sep))), sections)
+        elif line == "RUNALL_CROSSLIST":
+            sections.append([])
+        else:
+            tag = ""
+            if "\t" in line and "=" not in line.split("\t", 1)[0]:
+                tag, line = line.split("\t", 1)
+            sections[-1].append((tag.strip(), dict(re.findall(r'(\w+)="([^"]*)"', line))))
+    return sections
+
+
+def stl_config(path):
+    """(flags, link flags) for the test's env.lst, or None when no configuration is one to count."""
+    configs = [("", {})]
+    for section in stl_matrix(path):
+        if not section:
+            continue
+        joined = []
+        for tag, a in configs:
+            for line_tag, b in section:
+                if line_tag not in ("", "*"):
+                    continue  # (ASAN and other tagged rows)
+                c = dict(a)
+                for key, value in b.items():
+                    c[key] = (c.get(key, "") + " " + value).strip() if key in ("PM_CL", "PM_LINK") else value
+                joined.append((tag, c))
+        configs = joined
+    clang = [c for _, c in configs if c.get("PM_COMPILER") == "clang-cl"]
+    chosen = next((c for c in clang if "/std:c++20" in c.get("PM_CL", "")), clang[0] if clang else None)
+    if chosen is None:
+        if not configs:
+            return None
+        chosen = dict(configs[0][1])
+        prefix = " ".join(f for f in chosen.get("PM_CL", "").split() if f.startswith(("/FI", "/D", "/nologo", "/Od", "/bigobj")))
+        chosen["PM_CL"] = prefix + " " + STL_DEFAULT
+    flags = chosen.get("PM_CL", "")
+    if STL_UNCOUNTED.search(flags):
+        return None
+    return [f for f in flags.split() if not STL_DROP.match(f)] + ["/w"], chosen.get("PM_LINK", "").split()
+
+
+def stl_build_and_run(args, folder, compiler, name, sources, flags, link, compile_only, env=None):
+    """(status, detail) as cxx_compile_and_run gives them."""
+    objects = []
+    for i, source in enumerate(sources):
+        obj = f"{name}{i}.obj"
+        rc, out = sh([compiler, *flags, "/D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH", "/I", args.stl_include, "/I", os.path.dirname(source),
+                      "/c", source, f"/Fo{obj}"], folder, 600, env)
+        if rc != 0:
+            return "error", (out or "")[-1500:]
+        objects.append(obj)
+    if compile_only:
+        return "pass", ""
+    md = [f for f in flags if f in ("/MD", "/MDd", "/MT", "/MTd")]
+    rc, out = sh([args.clang_cl, "/nologo", *md, *objects, f"/Fe{name}.exe", "/link", *link], folder, 300)
+    if rc != 0:
+        return "link", (out or "")[-1500:]
+    rc, out = sh([os.path.join(folder, name + ".exe")], folder, 300)
+    if rc is None:
+        return "run", "timed out"
+    if rc != 0:
+        return "run", f"exit {rc}\n{(out or '')[-1200:]}"
+    return "pass", ""
+
+
+def run_stl_test(args, test):
+    test_dir = os.path.join(args.stl_tests, test)
+    names = sorted(os.listdir(test_dir))
+    if any(n in ("custom_format.py", "custombuild.pl", "lit.local.cfg") for n in names):
+        return "not-counted", "built by its own script"
+    config = stl_config(os.path.join(test_dir, "env.lst"))
+    if config is None:
+        return "not-counted", "no configuration for clang-cl or our frontend"
+    flags, link = config
+    sources = [os.path.join(test_dir, n) for n in names if n.endswith(".cpp")]
+    compile_only = all(n.endswith(".compile.pass.cpp") for n in names if n.endswith(".cpp"))
+    folder = tempfile.mkdtemp(prefix="uc-stl-")
+    try:
+        status, detail = stl_build_and_run(args, folder, args.clang_cl, "ref", sources, flags, link, compile_only)
+        if status != "pass":
+            return "not-counted", f"clang-cl's program: {status} {detail[-800:]}"
+        log = os.path.join(folder, "frontend.log")
+        env = {"UCC_REAL_COMPILER": args.clang_cl, "UCC_CLANG": os.path.join(os.path.dirname(args.clang_cl), "clang.exe"),
+               "UCC_FRONTEND_LOG": log, "UCC_CACHE_DIR": os.path.join(folder, "cache"), "UCC_DISABLE": "1", "UCC_VERBOSE": "1"}
+        status, detail = stl_build_and_run(args, folder, args.ucc, "ucc", sources, flags, link, compile_only, env)
+        lines = open(log, encoding="utf-8", errors="replace").read().splitlines() if os.path.exists(log) else []
+        ours = sum(1 for line in lines if line.startswith("ours"))
+        if status == "error":
+            return "error", detail
+        if ours < len(sources):
+            return "fallback", "\n".join(line.split("\t")[-1] for line in lines if not line.startswith("ours"))[:800] or "no frontend log"
+        return status, detail
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+
+
+def stl_tests(args):
+    listing = open(os.path.join(args.cache, "msvc-stl", "tests", "std", "test.lst"), encoding="utf-8").read().splitlines()
+    return sorted(line.strip().replace("\\", "/").split("/", 1)[1] for line in listing if line.strip().startswith("tests\\"))
+
+
 def run(args):
     args.ucc_frontend = os.path.abspath(args.ucc_frontend) if args.ucc_frontend else None
     args.cache = os.path.abspath(args.cache)
@@ -456,6 +618,20 @@ def run(args):
                        for top in SINGLE_SOURCE_CXX_DIRS for f, _, names in os.walk(os.path.join(root, top))
                        for n in names if n.endswith(".cpp") and not SINGLE_SOURCE_SKIP.search("/" + os.path.relpath(os.path.join(f, n), root).replace(os.sep, "/")))
         one = lambda t: run_single_source_cxx_test(args, os.path.join(root, t))
+    elif args.suite == "msvc-stl":
+        if os.name != "nt" or not args.ucc or not args.clang_cl:
+            sys.exit("conformance.py: msvc-stl runs on Windows, in a developer prompt, with --ucc and --clang-cl")
+        args.ucc = os.path.abspath(args.ucc)
+        args.clang_cl = os.path.abspath(args.clang_cl)
+        with open(os.path.join(os.path.dirname(args.ucc), "ucc.cfg"), "w") as f:
+            f.write(f"real_compiler = {args.clang_cl}\nfrontend = 1\n")
+        args.stl_tests = os.path.join(args.cache, "msvc-stl", "tests", "std", "tests")
+        args.stl_include = os.path.join(args.cache, "msvc-stl", "tests", "std", "include")
+        tests = stl_tests(args)
+        if args.shard:
+            k, n = (int(x) for x in args.shard.split("/"))
+            tests = tests[k::n]
+        one = lambda t: run_stl_test(args, t)
     elif args.suite == "torture":
         root = os.path.join(args.cache, TORTURE)
         tests = sorted(os.path.relpath(os.path.join(f, n), root).replace(os.sep, "/")
@@ -478,6 +654,8 @@ def run(args):
     with ThreadPoolExecutor(args.jobs) as pool:
         results = list(pool.map(one, tests))
     out = {"suite": args.suite, "tests": {t: {"status": s, "detail": d} for t, (s, d) in zip(tests, results)}}
+    if getattr(args, "shard", None):
+        out["shard"] = args.shard
     with open(args.out, "w", encoding="utf-8") as f:
         json.dump(out, f, indent=1, sort_keys=True)
     summarize(out)
@@ -511,7 +689,8 @@ def check(args):
         return 0
     before = set(open(baseline_path, encoding="utf-8").read().split()) if os.path.exists(baseline_path) else set()
     now = set(passing)
-    lost = sorted(t for t in before - now if args.only is None or args.only in t)
+    # (A run of part of a suite, a shard, answers for the tests it ran.)
+    lost = sorted(t for t in before - now if (args.only is None or args.only in t) and (not results.get("shard") or t in results["tests"]))
     summarize(results)
     for t in sorted(now - before):
         print(f"now passes: {t}")
@@ -528,8 +707,11 @@ def main():
     sub = parser.add_subparsers(dest="command", required=True)
     p = sub.add_parser("fetch")
     p.add_argument("--cache", required=True)
+    p = sub.add_parser("fetch-stl", help="the MSVC STL's tests, for the STL on INCLUDE (Windows)")
+    p.add_argument("--cache", required=True)
     p = sub.add_parser("run")
-    p.add_argument("suite", choices=["torture", "singlesource", "singlesource-cxx", "clang-verify", "clang-accept"])
+    p.add_argument("suite", choices=["torture", "singlesource", "singlesource-cxx", "msvc-stl", "clang-verify", "clang-accept"])
+    p.add_argument("--shard", help="msvc-stl: k/n, every n-th test from the k-th")
     p.add_argument("--cache", required=True)
     p.add_argument("--ucc-frontend", help="ucc-frontend (every suite but singlesource-cxx)")
     p.add_argument("--ucc", help="singlesource-cxx: ucc.exe (ucc-shim.exe), which sends compiles to our frontend")
@@ -547,6 +729,8 @@ def main():
     args = parser.parse_args()
     if args.command == "fetch":
         return fetch(args)
+    if args.command == "fetch-stl":
+        return fetch_stl(args)
     if args.command == "run":
         return run(args)
     if args.command == "show":

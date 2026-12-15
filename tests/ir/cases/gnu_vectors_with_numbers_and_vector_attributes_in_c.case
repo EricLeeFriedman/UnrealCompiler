@@ -1,0 +1,22 @@
+#define vector(count, type) __attribute__((vector_size((count) * sizeof(type)))) type
+typedef int v4si __attribute__((vector_size(16)));
+typedef int v2si __attribute__((vector_size(8)));
+v4si scale(v4si v, int k) { return v * k + 1; }
+v4si shift_left(v4si v) { return 1 << v; }
+long long as_number(v2si v) { return (long long)v; }
+int run(void) {
+    volatile int one = 1;
+    vector(4, int) a = {one, 2, 3, 4};
+    v4si b = scale(a, 3);
+    v4si c = shift_left(a);
+    vector(2, float) f = (vector(2, float)){1.5f, 2.5f};
+    f = 2.0f * f;
+    __attribute__((vector_size(8))) int pair = {1, 2};
+    long long bits = as_number(pair);
+    int r = 0;
+    r += b[0] == 4 && b[3] == 13;
+    r += (c[0] == 2 && c[3] == 16) * 2;
+    r += (f[0] == 3.0f && f[1] == 5.0f) * 4;
+    r += (bits == ((2LL << 32) | 1)) * 8;
+    return r;
+}

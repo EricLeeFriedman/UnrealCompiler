@@ -6571,6 +6571,24 @@ Str arithmetic(Emit* e, Tok op, Scalar sc, Str a, Str b) {
 
 bool is_shift(Tok op) { return op == Tok::LessLess || op == Tok::GreaterGreater; }
 
+// The number `v` in every element of a vector of the type `vec`.
+Str vector_splat(Emit* e, Scalar vec, Val v) {
+    Scalar element = Scalar{vec.lane_float ? kFloat : kInt, vec.bits, vec.is_signed};
+    if (v.scalar.kind != kInt && v.scalar.kind != kFloat && v.scalar.kind != kBool) {
+        fail(e, "an operator on a vector and something that is not a number");
+        return Str{};
+    }
+    Str x = to_scalar(e, v, element, false);
+    if (e->why != nullptr) return Str{};
+    ensure_block(e);
+    Str one = temp_name(e);
+    Str made = temp_name(e);
+    const char* ty = reg_type(vec);
+    putf(e->out, "  %.*s = insertelement %s poison, %s %.*s, i64 0\n", S(one), ty, reg_type(element), S(x));
+    putf(e->out, "  %.*s = shufflevector %s %.*s, %s poison, <%u x i32> zeroinitializer\n", S(made), ty, S(one), ty, static_cast<unsigned>(vec.lanes));
+    return made;
+}
+
 // |x| of a floating number of the type `sc`.
 Str float_magnitude(Emit* e, Scalar sc, Str x) {
     ensure_block(e);
@@ -6774,11 +6792,17 @@ Str binary_arithmetic(Emit* e, Tok op, Val a, Val b, Scalar* result) {
     }
     if (a.scalar.kind == kComplex || b.scalar.kind == kComplex) return complex_arithmetic(e, op, a, b, result);
     if (a.scalar.kind == kVector || b.scalar.kind == kVector) {
-        // Element by element, on two vectors of the same kind.
-        if (a.scalar.kind != kVector || b.scalar.kind != kVector) {
-            fail(e, "an operator on a vector and a number");
-            return Str{};
+        // Element by element, on two vectors of the same kind. (A number with a vector is a
+        // vector of it.)
+        if (a.scalar.kind != kVector) {
+            a.text = vector_splat(e, b.scalar, a);
+            a.scalar = b.scalar;
         }
+        if (b.scalar.kind != kVector) {
+            b.text = vector_splat(e, a.scalar, b);
+            b.scalar = a.scalar;
+        }
+        if (e->why != nullptr) return Str{};
         *result = a.scalar;
         Str y = to_scalar(e, b, a.scalar, false);
         return arithmetic(e, op, a.scalar, a.text, y);

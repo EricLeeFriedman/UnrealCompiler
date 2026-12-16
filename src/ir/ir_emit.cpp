@@ -3251,7 +3251,7 @@ void call_special(Emit* e, QualType type, u32 kind, Str to, Str from, bool part)
     u32 decl = declared.defaulted[kind] ? declared.decl[kind] : 0;
     QualType self = canonical(s, type) & ~kQualMask;
     u64 name_at = arena_pos(m->scratch);
-    bool named = decl != 0 ? sema_mangle(s, decl, 0, m->scratch) : sema_mangle_special(s, self, kind, false, m->scratch);
+    bool named = decl != 0 ? sema_mangle(s, decl, layout.inst, m->scratch) : sema_mangle_special(s, self, kind, false, m->scratch);
     if (!named) {
         fail(e, "a special member with no mangled name yet");
         return;
@@ -21502,7 +21502,9 @@ static void defaulted_body(Emit* e, u32 special, const u32* params, u32 count) {
         self = local_value(e, params[0], first_type).text;
     }
     const RecordLayout* found = plain_layout(s, cls);
-    if (found == nullptr || (found->flags & (kLayoutUnion | kLayoutVbptr)) || found->vbase_count != 0) {
+    // (An assignment of a class with virtual bases or a union: by copy_object, which assigns the
+    // bases it names, where each object's vbtable says they are, and a union's bytes.)
+    if (found == nullptr || (special != 2 && ((found->flags & (kLayoutUnion | kLayoutVbptr)) || found->vbase_count != 0))) {
         fail(e, "a defaulted operator of a class of this kind");
         return;
     }

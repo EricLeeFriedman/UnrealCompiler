@@ -24,7 +24,8 @@ struct strong_ordering {
 inline constexpr strong_ordering strong_ordering::less{-1}, strong_ordering::equal{0}, strong_ordering::greater{1}, strong_ordering::equivalent{0};
 }
 namespace std {
-constexpr strong_ordering operator<=>(int, strong_ordering o) { return strong_ordering{static_cast<signed char>(-o.value)}; }
+struct Zero { constexpr Zero(int) {} };
+constexpr strong_ordering operator<=>(Zero, strong_ordering o) { return strong_ordering{static_cast<signed char>(-o.value)}; }
 }
 template <class T> struct identity_of { using type = T; };
 template <class C> struct BasicView {

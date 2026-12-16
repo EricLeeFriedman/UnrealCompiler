@@ -29,6 +29,7 @@ struct Mangler {
     u32 type_count;
     u32 inst;            // the instance the declaration being named is a member of, or 0
     bool auto_value;     // the template argument being written is for a parameter declared "auto"
+    Str literal_suffix;  // the suffix of the literal operator template being named
     // A thunk's name (sema_mangle_thunk): what is written in place of the function's access
     // letter, and the function whose type is written after it.
     Str thunk_access;
@@ -712,6 +713,12 @@ bool put_template_name(Mangler* m, u32 name, u32 inst, bool is_function) {
     bool ok = true;
     if (name != 0 && name < kNameSpecial) {
         put_name(m, ident_text(s, name));
+    } else if (name == kNameLiteralOperator) {
+        ok = outer.literal_suffix.len != 0;
+        if (ok) {
+            put(m, str_lit("?__K"));
+            put_name(m, outer.literal_suffix);
+        }
     } else {
         const char* code = operator_code(name);
         ok = code != nullptr;
@@ -785,6 +792,36 @@ static WrittenResult written_result(Sema* s, u32 fn) {
     if (sx == nullptr) return w;
     u32 placeholder = 0;
     u32 quals = 0;
+    if (s->p->decls.data[fn].name == kNameConversion) {
+        // A conversion function's is written after "operator": "operator auto()",
+        // "operator std::integral auto()", "operator const auto&()".
+        for (u32 tok = s->p->decls.data[fn].tok + 1; tok < sx->decl_end && !tok_is(s, tok, Tok::LParen); ++tok) {
+            Kw k = kw_at(s, tok);
+            if (k == Kw::decltype_ && tok + 3 < sx->decl_end && tok_is(s, tok + 1, Tok::LParen) && kw_at(s, tok + 2) == Kw::auto_ &&
+                tok_is(s, tok + 3, Tok::RParen)) {
+                w.placeholder = 2;
+                tok += 3;
+            } else if (k == Kw::auto_) {
+                w.placeholder = 1;
+            } else if (tok_is(s, tok, Tok::Star) || tok_is(s, tok, Tok::Amp) || tok_is(s, tok, Tok::AmpAmp)) {
+                if (w.op_count == 4) return WrittenResult{};
+                w.ops[w.op_count++] = tok_at(s, tok).kind;
+            } else if (k == Kw::const_ || k == Kw::volatile_) {
+                u32 q = k == Kw::const_ ? kQualConst : kQualVolatile;
+                if (w.op_count != 0) {
+                    w.op_quals[w.op_count - 1] |= q;
+                } else {
+                    w.quals |= q;
+                }
+            } else if (tok_is(s, tok, Tok::Less)) {
+                if (w.placeholder != 0) return WrittenResult{};
+                u32 after = skip_template_args(s, tok);
+                if (after == 0) return WrittenResult{};
+                tok = after - 1;  // (a concept's arguments, "std::convertible_to<int> auto")
+            }
+        }
+        return w.placeholder != 0 ? w : WrittenResult{};
+    }
     for (u32 tok = sx->spec_first; tok < sx->spec_end; ++tok) {
         Kw k = kw_at(s, tok);
         if (k == Kw::const_) quals |= kQualConst;
@@ -1367,6 +1404,11 @@ bool put_type(Mangler* m, QualType type, bool is_parameter) {
                 std::memcpy(kept, text, static_cast<u64>(len));
                 put(m, 'V');
                 put_name(m, Str{kept, static_cast<u64>(len)});
+                if (c.d != 0 && s->insts.data[c.d].tmpl != 0 && p->decls.data[s->insts.data[c.d].tmpl].kind == DeclKind::VarTemplate) {
+                    // (A variable template's specialization: its name with its arguments.)
+                    if (!put_template_name(m, fd.name, c.d, true)) return false;
+                    return put_scope(m, function, s->insts.data[c.d].parent);
+                }
                 put_name(m, ident_text(s, fd.name));
                 return put_scope(m, function, c.d);
             }
@@ -1794,6 +1836,11 @@ bool mangle_function(Mangler* m, u32 fn) {
     bool is_member = scope.kind == ScopeKind::Class;
     put(m, '?');
     if (tmpl != 0) {
+        if (d.name == kNameLiteralOperator) {
+            if (d.tok == 0 || d.tok + 2 >= p->toks.count || p->toks.data[d.tok + 1].kind != Tok::StringLiteral) return false;
+            Str spelling = pp_spelling(p->pp, &s->arena, p->toks.data[d.tok + 1]);
+            m->literal_suffix = spelling.len > 2 ? Str{spelling.data + 2, spelling.len - 2} : p->toks.data[d.tok + 2].kind == Tok::Identifier ? ident_text(s, p->toks.data[d.tok + 2].ident) : Str{};
+        }
         if (!put_template_name(m, d.name, m->inst, true)) return false;
     } else if (d.name != 0 && d.name < kNameSpecial) {
         put_name(m, ident_text(s, d.name));

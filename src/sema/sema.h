@@ -174,6 +174,10 @@ enum : u8 {
                                // ("A<Ts...>" before Ts is known)
     kInstOptionalArgs = 1 << 4,  // a trailing value argument is its parameter's default: clang prints
                                  // it or not by which mention of the specialization it saw first
+    kInstClauseDone = 1 << 5,    // an alias template's: its requires-clause was checked, `why` is
+                                 // Why::Substitution if it does not hold. A class template's: its
+                                 // requires-clause was checked, kInstClauseFails if it does not hold
+    kInstClauseFails = 1 << 6,   // a class template's requires-clause does not hold for the arguments
 };
 
 // A template with its arguments: a specialization of a class template, an alias template or a

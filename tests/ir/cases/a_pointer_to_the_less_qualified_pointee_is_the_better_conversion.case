@@ -1,0 +1,19 @@
+// Two qualification conversions of one pointer: the one to the less qualified pointee is the
+// better ([over.ics.rank]/3.2.5), as atomic_load(const atomic<T>*) beside
+// atomic_load(const volatile atomic<T>*) for a pointer to an atomic that is neither.
+template <class T> struct Box { T v; };
+template <class T> T load(const volatile Box<T>* p) { return p->v + 100; }
+template <class T> T load(const Box<T>* p) { return p->v + 1; }
+
+int pick(const volatile int* p) { return *p + 10; }
+int pick(const int* p) { return *p + 20; }
+
+int pick2(volatile int* p) { return *p + 30; }
+int pick2(const volatile int* p) { return *p + 40; }
+
+int run() {
+    Box<int> b = {};
+    b.v = 2;
+    int x = 3;
+    return load(&b) + pick(&x) + pick2(&x);
+}

@@ -1,0 +1,35 @@
+template <class T, unsigned long long N = ~0ull>
+struct Span {
+  T* p;
+};
+template <unsigned long long... I>
+struct Seq {};
+template <unsigned long long... X>
+constexpr unsigned long long dynamic_count = (static_cast<unsigned long long>(X == 99) + ... + 0);
+template <unsigned long long... X>
+struct Extents {
+  static constexpr unsigned long long rank_dynamic = dynamic_count<X...>;
+  int which;
+  template <class T, unsigned long long... I>
+  explicit Extents(Span<T, rank_dynamic>, Seq<I...>) : which(1) {}
+  template <class T, unsigned long long S, unsigned long long... I>
+  explicit Extents(Span<T, S>, Seq<I...>) : which(2) {}
+};
+template <unsigned long long R>
+struct Fixed {
+  static constexpr unsigned long long size = R;
+  template <class T>
+  static int pick(Span<T, size>) {
+    return 1;
+  }
+  template <class T, unsigned long long S>
+  static int pick(Span<T, S>) {
+    return 2;
+  }
+};
+int run() {
+  int a[3] = {};
+  Extents<3, 99, 3, 99> two(Span<int, 2>{a}, Seq<0, 1>{});
+  Extents<3, 99, 3, 99> four(Span<int, 4>{a}, Seq<0, 1>{});
+  return two.which + four.which * 10 + Fixed<3>::pick(Span<int, 3>{a}) * 100 + Fixed<3>::pick(Span<int, 2>{a}) * 1000;
+}

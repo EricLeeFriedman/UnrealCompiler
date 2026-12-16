@@ -1,0 +1,29 @@
+// "using Bases::operator()...;" makes every base's operator() a candidate, not the first one
+// alone (a variant's overload set of its alternatives), and a list "{x}" of a number that is no
+// constant given to "T (&&)[1]" makes it where x converts without narrowing: a char16_t does not
+// make a char, and does make an int or a class made from it.
+template <class T> T&& declv() noexcept;
+template <int I, class T> struct pick { static constexpr int index = I; };
+template <int I, class T> auto make(T (&&)[1]) -> pick<I, T>;
+template <int I, class T, class A> using resolved = decltype(make<I, T>({declv<A>()}));
+template <int I, class T> struct one { template <class A> auto operator()(T, A&&) -> resolved<I, T, A>; };
+template <int... Is> struct seq {};
+template <class S, class... Ts> struct overloads;
+template <int... Is, class... Ts> struct overloads<seq<Is...>, Ts...> : one<Is, Ts>... { using one<Is, Ts>::operator()...; };
+struct wrapped { wrapped(char16_t) {} };
+template <class... Ts> struct which {
+  template <class A> static constexpr int of() {
+    if constexpr (requires { overloads<seq<0, 1>, Ts...>{}(declv<A>(), declv<A>()); }) {
+      return decltype(overloads<seq<0, 1>, Ts...>{}(declv<A>(), declv<A>()))::index;
+    } else {
+      return -1;
+    }
+  }
+};
+int run() {
+  int a = which<char, wrapped>::of<char16_t>();  // 1: a char16_t narrows to char
+  int b = which<int, wrapped>::of<char16_t>();   // 0: an int takes it
+  int c = which<wrapped, char>::of<char16_t>();  // 0
+  int d = which<char, char>::of<char16_t>();     // -1
+  return (a + 1) * 100 + (b + 1) * 10 + (c + 1) + (d + 1) * 1000;
+}

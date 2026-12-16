@@ -1,0 +1,19 @@
+struct W {
+    int val = 0;
+    constexpr W(const int v) noexcept : val(v) {}
+};
+struct Other { int x; explicit operator bool() const { return x != 0; } };
+struct Keep { int k; Keep(int v) : k(v) {} Keep(const Keep&) = default; Keep& operator=(const Keep&) = default; };
+template <class T> struct Opt {
+    T t;
+    template <class U> requires __is_assignable(T&, U) Opt& operator=(U&& u) { t = static_cast<U&&>(u); return *this; }
+};
+int run() {
+    W w(1);
+    w = 5;
+    Opt<W> o{W(2)};
+    const int i = 9;
+    o = i;
+    o = 7;
+    return w.val * 10 + o.t.val + __is_assignable(W&, const int&) + __is_assignable(W&, int) * 2 + __is_assignable(W&, const Other&) * 4 + __is_assignable(Keep&, int) * 8;
+}

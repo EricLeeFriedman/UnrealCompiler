@@ -1,0 +1,15 @@
+struct adopt_t { explicit adopt_t() = default; };
+inline constexpr adopt_t adopt{};
+struct M { int n; };
+template <class... Ms> struct Lock {
+  explicit Lock(Ms&... ms) : count(sizeof...(Ms)) {}
+  explicit Lock(adopt_t, Ms&... ms) : count(100 + sizeof...(Ms)) {}
+  int count;
+};
+int run() {
+  M m1, m2;
+  Lock a(adopt);
+  Lock b(adopt, m1, m2);
+  Lock c(m1);
+  return a.count * 10000 + b.count * 10 + c.count;
+}

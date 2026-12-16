@@ -1627,14 +1627,42 @@ static int param_order(Sema* s, QualType x, QualType y) {
     return 0;
 }
 
+// The parameter of function type `f` that argument `i` meets: a trailing pack's pattern for each
+// argument from it on. 0 past the end. `in_pack` says whether it was the pack's.
+static QualType param_for_arg(Sema* s, Type f, u32 i, bool* in_pack) {
+    *in_pack = false;
+    if (f.c == 0) return 0;
+    QualType last = s->type_lists.data[f.b + f.c - 1];
+    const Type lt = canonical_type(s, last);
+    bool pack = lt.kind == TypeKind::PackExpansion;
+    if (pack && i >= f.c - 1) {
+        *in_pack = true;
+        return lt.a;
+    }
+    return i < f.c ? s->type_lists.data[f.b + i] : 0;
+}
+
 static int guide_order(Sema* s, Type a, Type b, u32 argc) {
     bool a_better = false;
     bool b_better = false;
-    for (u32 i = 0; i < argc && i < a.c && i < b.c; ++i) {
-        int order = param_order(s, s->type_lists.data[a.b + i], s->type_lists.data[b.b + i]);
+    bool a_packed = false;
+    bool b_packed = false;
+    for (u32 i = 0; i < argc; ++i) {
+        bool a_in = false;
+        bool b_in = false;
+        QualType x = param_for_arg(s, a, i, &a_in);
+        QualType y = param_for_arg(s, b, i, &b_in);
+        if (x == 0 || y == 0) break;
+        a_packed = a_packed || a_in;
+        b_packed = b_packed || b_in;
+        int order = param_order(s, x, y);
         if (order < 0) a_better = true;
         if (order > 0) b_better = true;
     }
+    // (Alike so far: one whose arguments all met parameters of their own over one that took some
+    // into a pack, [temp.deduct.partial]/11, "Lock(adopt_t, Ms&...)" over "Lock(Ms&...)" for
+    // "Lock(adopt)".)
+    if (a_better == b_better && a_packed != b_packed) return a_packed ? -1 : 1;
     if (a_better == b_better) return 0;
     return a_better ? 1 : -1;
 }

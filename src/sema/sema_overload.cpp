@@ -2937,6 +2937,15 @@ bool all_perfect(const Candidate& c) {
     return true;
 }
 
+// Whether the function template `tmpl` is written with a return type deduced from its body
+// ("auto", "decltype(auto)").
+static bool deduced_result(Sema* s, u32 tmpl) {
+    u32 fn = s->p->decls.data[tmpl].target;
+    QualType written = fn != 0 ? decl_type_written(s, fn) : 0;
+    const Type ft = written != 0 ? type_of(s, type_of(s, written).canonical) : Type{};
+    return ft.kind == TypeKind::Function && ft.a != 0 && is_unresolved(s, ft.a);
+}
+
 OverloadResult choose(Set* set) {
     Sema* s = set->s;
     OverloadResult out = {};
@@ -2992,8 +3001,12 @@ OverloadResult choose(Set* set) {
                 if (mine != 0 && theirs != 0 && !is_unresolved(s, mine) && canonical(s, mine) == canonical(s, theirs) && !clauses_differ) continue;
             }
             // A template declared twice: the declaration found first, the later one, stands for both.
+            // (Of a result deduced from the body, "constexpr auto f(...)" declared and then defined,
+            // each declaration's instance has a result of its own, a local class's among them: one
+            // template all the same.)
             if (k > i && c.tmpl != 0 && other.tmpl != 0 && c.reversed == other.reversed && c.result != 0 && other.result != 0 &&
-                canonical(s, c.result) == canonical(s, other.result) && function_template_again(s, c.tmpl, other.tmpl)) {
+                (canonical(s, c.result) == canonical(s, other.result) || (deduced_result(s, c.tmpl) && deduced_result(s, other.tmpl))) &&
+                function_template_again(s, c.tmpl, other.tmpl)) {
                 continue;
             }
             wins = compare_candidates(s, c, other) < 0;

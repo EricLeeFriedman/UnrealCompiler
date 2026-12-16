@@ -13570,6 +13570,11 @@ void construct_into(Emit* e, QualType type, u32 init, bool direct, Str to) {
         init = p->nodes.data[init].first;
     }
     QualType list_element = 0;
+    if (init != 0 && p->nodes.data[init].kind == NodeKind::Construct && is_initializer_list(s, type, &list_element)) {
+        // ("std::initializer_list<E>{a, b}": the list written after the type is what it is made from.)
+        u32 inner = p->nodes.data[init].first != 0 ? p->nodes.data[p->nodes.data[init].first].next : 0;
+        if (inner != 0 && p->nodes.data[inner].kind == NodeKind::InitList && p->nodes.data[inner].next == 0) init = inner;
+    }
     if (init != 0 && p->nodes.data[init].kind == NodeKind::InitList && is_initializer_list(s, type, &list_element)) {
         // "f({a, b})" for a std::initializer_list<E>: made from the elements, by no constructor.
         u32 nodes[256] = {};

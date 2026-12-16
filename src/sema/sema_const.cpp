@@ -7487,12 +7487,59 @@ static bool function_value(Eval* e, u32 node, Value* out) {
     return true;
 }
 
+// "64_zu": an integer with a suffix of the program's own, what its literal operator returns for the
+// number as an unsigned long long. (Not a floating one, nor the forms that take the characters.)
+static bool eval_number_udl(Eval* e, const Node& n, Value* out, u32 depth) {
+    Sema* s = e->s;
+    Temp temp = temp_begin(&s->scratch);
+    Str text = pp_spelling(s->p->pp, &s->scratch, tok_at(s, n.tok));
+    bool floating = false;
+    u64 at = e->env.of != 0 ? number_user_suffix(text, &floating) : 0;
+    bool ok = at != 0 && !floating;
+    u64 value = 0;
+    u32 base = 10;
+    u64 i = 0;
+    if (ok && text.len > 2 && text.data[0] == '0' && (text.data[1] == 'x' || text.data[1] == 'X')) {
+        base = 16;
+        i = 2;
+    } else if (ok && text.len > 2 && text.data[0] == '0' && (text.data[1] == 'b' || text.data[1] == 'B')) {
+        base = 2;
+        i = 2;
+    } else if (ok && at > 1 && text.data[0] == '0') {
+        base = 8;
+        i = 1;
+    }
+    for (; ok && i < at; ++i) {
+        char c = text.data[i];
+        if (c == '\'') continue;
+        u32 digit = c >= '0' && c <= '9' ? static_cast<u32>(c - '0') : c >= 'a' && c <= 'f' ? static_cast<u32>(c - 'a' + 10) : static_cast<u32>(c - 'A' + 10);
+        ok = digit < base;
+        value = value * base + digit;
+    }
+    Str suffix = ok ? Str{text.data + at, text.len - at} : Str{};
+    Value arg = make_value(value, 64, true);
+    arg.type = type_builtin(s, Builtin::ULongLong);
+    Expr typed = {};
+    typed.type = arg.type;
+    typed.category = kPrvalue;
+    OverloadResult r = ok ? resolve_literal_operator(s, e->env.of, n.tok, suffix, &typed, 1) : OverloadResult{};
+    temp_end(temp);
+    if (!ok || r.kind != Overload::Chosen || r.decl == 0) return false;
+    u32 fn = r.decl;
+    u32 defined = definition_of(s, fn, r.inst);
+    if (defined != 0 && s->p->decls.data[defined].init != 0) fn = defined;
+    QualType fn_type = decl_type(s, fn, r.inst);
+    const Type ft = fn_type != 0 && !is_unresolved(s, fn_type) ? canonical_type(s, fn_type) : Type{};
+    if (ft.kind != TypeKind::Function || ft.c != 1 || s->p->decls.data[fn].init == 0 || !is_constexpr_function(s, fn)) return fail(e, Why::Call);
+    return run_function(e, fn, r.inst, fn_type, &arg, 1, Value{}, out, depth);
+}
+
 bool eval(Eval* e, u32 node, Value* out, u32 depth) {
     Sema* s = e->s;
     if (node == 0 || depth > 256) return fail(e, Why::Constant);
     const Node n = s->p->nodes.data[node];
     switch (n.kind) {
-        case NodeKind::Number: return eval_number(s, n.tok, out) || eval_floating(s, n.tok, out) || fail(e, Why::Constant);
+        case NodeKind::Number: return eval_number(s, n.tok, out) || eval_floating(s, n.tok, out) || eval_number_udl(e, n, out, depth + 1) || fail(e, Why::Constant);
         case NodeKind::Char: return eval_char(s, n.tok, out) || fail(e, Why::Constant);
         case NodeKind::String: return eval_string(e, n, out, depth + 1);
         case NodeKind::Bool:

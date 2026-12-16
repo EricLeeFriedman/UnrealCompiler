@@ -5528,10 +5528,13 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
     // differ only in that, "_Getal()" and "_Getal() const" of MSVC's basic_string, the one for it.)
     bool const_object = false;
     bool object_call = callee.kind != NodeKind::Name && callee.kind != NodeKind::Member;
-    if (callee.kind == NodeKind::Name && callee.ref != 0 && (p->decls.data[callee.ref].kind == DeclKind::Var || p->decls.data[callee.ref].kind == DeclKind::Param)) {
+    // (Named through a using-declaration, "using ranges::size;" then "size(a)": the variable.)
+    u32 callee_var = callee.kind == NodeKind::Name ? callee.ref : 0;
+    for (u32 steps = 0; callee_var != 0 && steps < 4 && p->decls.data[callee_var].kind == DeclKind::UsingDecl; ++steps) callee_var = p->decls.data[callee_var].target;
+    if (callee_var != 0 && (p->decls.data[callee_var].kind == DeclKind::Var || p->decls.data[callee_var].kind == DeclKind::Param)) {
         // (A variable of a class called, "ranges::size(a)" of the object std::ranges::size:
         // its operator().)
-        QualType held = decl_type(s, callee.ref, e->env.inst);
+        QualType held = decl_type(s, callee_var, callee_var == callee.ref ? e->env.inst : 0);
         const Type hc = held != 0 && !is_unresolved(s, held) ? canonical_type(s, held) : Type{};
         const Type object_type = hc.kind == TypeKind::LValueRef || hc.kind == TypeKind::RValueRef ? canonical_type(s, hc.a) : hc;
         object_call = object_type.kind == TypeKind::Record;

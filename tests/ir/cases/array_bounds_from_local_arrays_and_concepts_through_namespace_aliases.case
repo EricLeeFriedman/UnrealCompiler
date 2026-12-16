@@ -4,10 +4,15 @@ template <class T, unsigned long long N> constexpr unsigned long long extent_of(
 namespace lib { namespace detail { template <class T> concept small = sizeof(T) <= 4; } }
 namespace short_name = lib::detail;
 struct W { int a; W(int x) : a(x) {} };
+namespace rg { inline constexpr CountFn size; }
+struct Table {
+    static constexpr int rows[] = {1, 2, 3};
+    template <class X> static int width() { using rg::size; X out[size(rows)]{}; return static_cast<int>(sizeof(out)); }
+};
 int run() {
     const W ex[] = {1, 2, 3, 4};
     W act[count_of(ex)] = {5, 6, 7, 8};
     int more[extent_of(ex) + 1] = {};
     short_name::small auto x = 9;
-    return act[3].a + static_cast<int>(sizeof(more)) + x;
+    return act[3].a + static_cast<int>(sizeof(more)) + x + Table::width<short>();
 }

@@ -12630,6 +12630,27 @@ u32 list_items_into(Emit* e, u32 first_item, Str to, QualType type, bool elided)
             // element of the packs it names ("T(Forward<A>(Args)...)" of an aggregate).
             u32 at_field = s->field_decls.data[layout->first_field + index];
             QualType at_type = p->decls.data[at_field].kind == DeclKind::Field ? decl_type(s, at_field, layout->inst) : 0;
+            if (at_type != 0 && !is_unresolved(s, at_type) && canonical_type(s, at_type).kind == TypeKind::Record) {
+                // (A member that is an aggregate, its braces left out around elements that are
+                // not of its class: the elements fill its members, "_Base{static_cast<T>(e)...}"
+                // of mdspan's extents, whose one member is a std::array.)
+                PackUse use = {};
+                bool elided_elements = false;
+                if (body_pack_use(&e->typer, item, &use) && use.count != 0) {
+                    u32 before = body_pack_begin(&e->typer, use, 0);
+                    elided_elements = takes_elided(e, p->nodes.data[item].first, at_type & ~kQualMask);
+                    body_pack_end(&e->typer, use, before);
+                }
+                if (elided_elements) {
+                    u64 bits = s->field_offsets.data[layout->first_field + index];
+                    next = list_items_into(e, item, offset_address(e, to, bits / 8), at_type & ~kQualMask, true);
+                    if (e->why == nullptr && next == item) {
+                        fail(e, "a pack of initializers more than a member whose braces are left out takes");
+                        return 0;
+                    }
+                    continue;
+                }
+            }
             if (at_type != 0 && !is_unresolved(s, at_type) && canonical_type(s, at_type).kind != TypeKind::Array) {
                 PackUse use = {};
                 if (!body_pack_use(&e->typer, item, &use)) {

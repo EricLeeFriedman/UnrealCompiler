@@ -2297,7 +2297,14 @@ bool trait_value(Sema* s, Trait trait, const QualType* types, u32 count, Value* 
                 if (from.kind != TypeKind::LValueRef && (facts & kClassDefaultedMoveAssign)) other &= ~kClassDeletedCopy;
                 if (!(facts & (other | kClassReferenceOrConst))) result = Answer::Yes;
                 // (A const or reference member, and no assignment of the class's own: none.)
-                if ((facts & kClassReferenceOrConst) && !(facts & other)) result = Answer::No;
+                if ((facts & kClassReferenceOrConst) && !(facts & other)) {
+                    // (Not where it declares an operator= of its own, a template: std::pair of
+                    // references has them, and the one chosen decides.)
+                    bool declares = false;
+                    bool can_move = false;
+                    bool templates = false;
+                    if (!assignment_members(s, target & ~kQualMask, &declares, &can_move, &templates) || !(declares || templates)) result = Answer::No;
+                }
                 // (A move it declares and no copy assignment: that one is deleted, and takes an
                 // lvalue of the class; an rvalue too where no move assignment is declared.)
                 if (from_plain.kind == TypeKind::Record && (facts & (from.kind == TypeKind::LValueRef ? kClassMoveNoCopyAssign : kClassMoveCtorOnly))) result = Answer::No;

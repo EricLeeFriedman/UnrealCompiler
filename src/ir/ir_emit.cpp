@@ -7976,6 +7976,20 @@ Val conditional_made(Emit* e, u32 node, Str into) {
     for (u32 i = 0; i < 2; ++i) {
         begin_block(e, labels[i]);
         if (is_lvalue) {
+            // (An operand of another class than the result's, converted by its conversion
+            // function to a reference to it, "c ? proxy : value": not followed; its own address
+            // is not the result's.)
+            const Expr operand_type = body_expr(&e->typer, operands[i]);
+            if (operand_type.type != 0 && canonical_type(s, operand_type.type).kind == TypeKind::Record &&
+                (canonical(s, operand_type.type) & ~kQualMask) != (canonical(s, typed.type) & ~kQualMask)) {
+                bool derived = false;
+                Why why = Why::None;
+                const Type operand_class = canonical_type(s, operand_type.type);
+                const Type to = canonical_type(s, typed.type);
+                if (to.kind != TypeKind::Record || !is_base_of(s, Entity{to.a, to.d}, Entity{operand_class.a, operand_class.d}, &derived, &why, 0) || !derived) {
+                    return fail(e, "a conditional of lvalues of two classes, one converted by a conversion function");
+                }
+            }
             Val v = with_address(e, expr(e, operands[i]));
             if (e->why == nullptr && !v.is_lvalue) {
                 // A constant, which has a value here and no place ("c ? x : kNone" where kNone

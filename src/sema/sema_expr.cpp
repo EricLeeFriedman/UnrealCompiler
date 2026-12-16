@@ -7274,6 +7274,26 @@ Expr conditional_of(Sema* s, const Expr& a, const Expr& b, bool* invalid) {
                 if (a.category == kXvalue && b.category == kXvalue) out.category = kXvalue;
                 return out;
             }
+            // An operand a conversion function gives an lvalue of the other's class (at most as
+            // qualified), the other an lvalue: that lvalue's type, [expr.cond]/4.1 ("c ? const proxy& :
+            // const int_wrapper&", the proxy's "operator Element&() const"). The other way
+            // round no such conversion: it is the one.
+            if (a.category == kLvalue || b.category == kLvalue) {
+                auto gives_lvalue_of = [&](const Expr& from, QualType to) {
+                    u32 found_inst = 0;
+                    u32 fn = class_conversion_to_base(s, from.type, to & ~kQualMask, (qt_quals(canonical(s, from.type)) & kQualConst) != 0, &found_inst);
+                    if (fn == 0) return false;
+                    QualType target = conversion_target(s, fn, found_inst);
+                    if (target == 0 || is_unresolved(s, target)) return false;
+                    const Type rt = canonical_type(s, target);
+                    if (rt.kind != TypeKind::LValueRef) return false;
+                    QualType held = canonical(s, rt.a);
+                    return (held & ~kQualMask) == (to & ~kQualMask) && (qt_quals(held) & ~qt_quals(to)) == 0;
+                };
+                bool a_to_b = b.category == kLvalue && gives_lvalue_of(a, tb);
+                bool b_to_a = a.category == kLvalue && gives_lvalue_of(b, ta);
+                if (a_to_b != b_to_a) return lvalue(a_to_b ? tb : ta);
+            }
             OverloadResult to_a = resolve_constructor(s, ta & ~kQualMask, &b, 1, true, false);
             OverloadResult to_b = resolve_constructor(s, tb & ~kQualMask, &a, 1, true, false);
             bool not_a = to_a.kind == Overload::None || (to_a.kind == Overload::Unknown && to_a.why == kWhyNoCandidate);

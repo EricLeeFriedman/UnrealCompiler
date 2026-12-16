@@ -1895,9 +1895,14 @@ bool trait_value(Sema* s, Trait trait, const QualType* types, u32 count, Value* 
                         u32 converter_inst = 0;
                         QualType class_type = source.kind == TypeKind::LValueRef || source.kind == TypeKind::RValueRef ? canonical(s, source.a) : canonical(s, types[1]);
                         u32 converter = class_conversion_to(s, class_type, types[0], &converter_inst, true);
+                        // (Or, none to that very type, the one that makes a number to convert from:
+                        // "is_nothrow_constructible_v<long long, Conv>" by "operator int() noexcept".)
+                        if (converter == 0) converter = class_scalar_function(s, class_type, false, &converter_inst);
                         Why inner = Why::None;
-                        if (converter != 0 && declared_noexcept(s, converter) == 0) result = Answer::No;
-                        if (converter != 0 && declared_noexcept(s, converter) == 1 && converts(s, types[1], types[0], &inner) == Answer::Yes) result = Answer::Yes;
+                        // ("noexcept(condition)" as the condition is in the class.)
+                        int no_throw = converter != 0 ? noexcept_in(s, converter, converter_inst) : -1;
+                        if (no_throw == 0) result = Answer::No;
+                        if (no_throw == 1 && converts(s, types[1], types[0], &inner) == Answer::Yes) result = Answer::Yes;
                     }
                     break;
                 }

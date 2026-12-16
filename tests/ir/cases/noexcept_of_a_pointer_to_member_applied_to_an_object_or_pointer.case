@@ -1,0 +1,19 @@
+// "noexcept(o.*m)" and "noexcept(p->*m)": the built-in operators throw nothing, so the noexcept
+// is the operands' ("_Invoker_pmd_pointer::_Call" of std::invoke through a pointer).
+struct B { int data; int get() { return data; } };
+int may_throw();
+B& object() noexcept;
+B* pointer() noexcept;
+B& object_may_throw();
+int B::* member() noexcept;
+int run() {
+  int r = 0;
+  if constexpr (noexcept(object().*member())) r += 1;
+  if constexpr (noexcept(pointer()->*member())) r += 2;
+  if constexpr (noexcept((*pointer()).*member())) r += 4;
+  if constexpr (!noexcept(object_may_throw().*member())) r += 8;
+  if constexpr (!noexcept(pointer()->*static_cast<int B::*>(nullptr)) == false) r += 16;
+  B b = {5};
+  int B::* m = &B::data;
+  return r + (b.*m) + ((&b)->*m);
+}

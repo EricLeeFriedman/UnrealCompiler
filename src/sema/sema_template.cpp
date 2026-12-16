@@ -1596,7 +1596,11 @@ QualType copied_specialization(Sema* s, u32 tmpl, QualType type) {
 // other form ("LockType*") is the more specialized there. 1 if `a` is, -1 if `b` is, else 0.
 // Of two parameters, which is the more specialized: -1 if `x`, 1 if `y`, 0 if neither is
 // seen to be. A bare template parameter is less so than anything else, and of two that are one
-// below a pointer, the less cv-qualified is ("O*" beside "const O*").
+// below a pointer, the less cv-qualified is ("O*" beside "const O*"). Specializations of one
+// class template compare by their arguments, where a parameter's qualifiers count:
+// "initializer_list<pair<const K, V>>" is more specialized than "initializer_list<pair<K, V>>".
+static int param_order_below(Sema* s, QualType x, QualType y, u32 depth);
+
 static int param_order(Sema* s, QualType x, QualType y) {
     x = canonical(s, x);
     y = canonical(s, y);
@@ -1604,7 +1608,11 @@ static int param_order(Sema* s, QualType x, QualType y) {
     if (xr.kind == TypeKind::LValueRef || xr.kind == TypeKind::RValueRef) x = canonical(s, xr.a);
     const Type yr = type_of(s, y);
     if (yr.kind == TypeKind::LValueRef || yr.kind == TypeKind::RValueRef) y = canonical(s, yr.a);
-    for (u32 depth = 0; depth < 8; ++depth) {
+    return param_order_below(s, x, y, 0);
+}
+
+static int param_order_below(Sema* s, QualType x, QualType y, u32 depth) {
+    for (; depth < 8; ++depth) {
         const Type xt = type_of(s, x);
         const Type yt = type_of(s, y);
         bool x_bare = xt.kind == TypeKind::Param;
@@ -1619,6 +1627,24 @@ static int param_order(Sema* s, QualType x, QualType y) {
             if ((xq & yq) == yq) return -1;
             if ((xq & yq) == xq) return 1;
             return 0;
+        }
+        if (xt.kind == TypeKind::Record && yt.kind == TypeKind::Record && xt.d != 0 && yt.d != 0 && xt.d != yt.d) {
+            const Inst& xi = s->insts.data[xt.d];
+            const Inst& yi = s->insts.data[yt.d];
+            if (xi.tmpl == 0 || yi.tmpl == 0 || template_key(s, xi.tmpl) != template_key(s, yi.tmpl) || xi.arg_count != yi.arg_count) return 0;
+            int order = 0;
+            for (u32 i = 0; i < xi.arg_count; ++i) {
+                const TArg xa = s->targs.data[xi.first_arg + i];
+                const TArg ya = s->targs.data[yi.first_arg + i];
+                if (xa.kind != ArgKind::Type || ya.kind != ArgKind::Type) {
+                    if (xa.kind != ya.kind || xa.value != ya.value || xa.type != ya.type) return 0;
+                    continue;
+                }
+                int one = param_order_below(s, canonical(s, xa.type), canonical(s, ya.type), depth + 1);
+                if (one != 0 && order != 0 && one != order) return 0;
+                if (one != 0) order = one;
+            }
+            return order;
         }
         if (xt.kind != TypeKind::Pointer || yt.kind != TypeKind::Pointer) return 0;
         x = canonical(s, xt.a);
@@ -1695,7 +1721,10 @@ static QualType deduce_alias_arguments(Sema* s, u32 alias, u32 parent, const Exp
 
 // (`preset`: arguments already given for some of the template's parameters, by position, the
 // rest ArgKind::None; nullptr for none.)
-static QualType deduce_class_with(Sema* s, u32 tmpl, u32 parent, const Expr* args, u32 argc, u32 tok, const TArg* preset, u32 preset_count) {
+// (`constructors_only`: the guides its constructors make, not those written for it; then
+// `chosen` is set to the function type, as written, of the constructor whose guide is chosen.)
+static QualType deduce_class_with(Sema* s, u32 tmpl, u32 parent, const Expr* args, u32 argc, u32 tok, const TArg* preset, u32 preset_count,
+                                  bool constructors_only = false, Type* chosen = nullptr) {
     const Parser* p = s->p;
     u32 cls = p->decls.data[tmpl].target;
     if (p->decls.data[tmpl].kind != DeclKind::ClassTemplate || cls == 0 || p->decls.data[cls].kind != DeclKind::Class) return 0;
@@ -1707,7 +1736,7 @@ static QualType deduce_class_with(Sema* s, u32 tmpl, u32 parent, const Expr* arg
     // The deduction guides written for it, in its scope ("TStringView(R&&) -> TStringView<...>"):
     // each a function template whose result is the class it makes. (Two that take the
     // arguments: which is better is not followed, unless they make the same class.)
-    if (parent == 0) {
+    if (parent == 0 && !constructors_only) {
         const Decl& td = p->decls.data[tmpl];
         QualType guided = 0;
         Type guided_written = {};  // the guide's function type as written, where it is a template's
@@ -1776,6 +1805,17 @@ static QualType deduce_class_with(Sema* s, u32 tmpl, u32 parent, const Expr* arg
             guided_written = wt;
             guided_deduced = ft;
             guided_guide = g;
+        }
+        if (guided != 0 && guided_written.kind == TypeKind::Function) {
+            // (A constructor's guide more specialized than the written one is chosen over it,
+            // [over.match.best]/2.5 before 2.10: "M(initializer_list<value_type>)", of
+            // "pair<const K, V>", over "M(initializer_list<pair<K, V>>) -> M<K, V>".)
+            Type ctor_written = {};
+            QualType implicit = deduce_class_with(s, tmpl, parent, args, argc, tok, preset, preset_count, true, &ctor_written);
+            if (implicit != 0 && (canonical(s, implicit) & ~kQualMask) != guided && ctor_written.kind == TypeKind::Function &&
+                guide_order(s, ctor_written, guided_written, argc) > 0) {
+                return implicit;
+            }
         }
         if (guided != 0) return guided;
     }
@@ -2036,6 +2076,7 @@ static QualType deduce_class_with(Sema* s, u32 tmpl, u32 parent, const Expr* arg
         result = apply_template(s, tmpl, parent, deduction.slots, deduction.count, tok);
         if (result == 0 || is_unresolved(s, result)) return 0;
     }
+    if (chosen != nullptr) *chosen = result_type;
     return result;
 }
 

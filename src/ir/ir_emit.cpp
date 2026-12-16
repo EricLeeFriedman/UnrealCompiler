@@ -3946,7 +3946,7 @@ Val member_expr(Emit* e, u32 node) {
 }
 
 Val through_conversion(Emit* e, Val object, bool explicit_too);
-Val through_conversion_to(Emit* e, Val object, QualType to);
+Val through_conversion_to(Emit* e, Val object, QualType to, bool rvalue);
 Val member_result(Emit* e, Val object, u32 fn, u32 inst, QualType target);
 
 // An operand of a comparison at `node`, beside the one at `other`: where it is an object of a
@@ -5448,19 +5448,23 @@ Val rvalue_for(Emit* e, u32 node, QualType target) {
         QualType holder = canonical(s, typed.type) & ~kQualMask;
         u32 converter_inst = 0;
         u32 converter = 0;
+        // (As the object is an lvalue or an rvalue: "operator int() &&" for "int x = std::move(I)".
+        // Not for "return I;" of a local object, which C++20 moves from only into an object of a
+        // class made by its constructor, [class.copy.elision]/3.)
+        bool rvalue = typed.category != kLvalue;
         // (Or to a pointer to the same type less qualified, "operator FValue*()" given for
         // "const FValue*": the qualifiers are added to what it returns.)
         const Type target_c = canonical_type(s, target);
         QualType plainer = target_c.kind == TypeKind::Pointer && qt_quals(canonical(s, target_c.a)) != 0 ? type_pointer(s, canonical(s, target_c.a) & ~kQualMask) : 0;
         for (u32 depth = 0; depth < 8 && holder != 0; ++depth) {
-            converter = class_conversion_to(s, holder, target, &converter_inst, false);
+            converter = class_conversion_to(s, type_reference(s, holder, rvalue), target, &converter_inst, false);
             if (plainer != 0 && (converter == 0 || !(qt_quals(typed.type) & kQualConst))) {
                 // (For an object that is not const, one that is not const before a const one, which
                 // the implicit object's binding decides before what follows the conversion
                 // ([over.match.best]): "operator FEntityAllocation*()" before "operator const
                 // FEntityAllocation*() const" for a "const FEntityAllocation*".)
                 u32 less_inst = 0;
-                u32 less = class_conversion_to(s, holder, plainer, &less_inst, false);
+                u32 less = class_conversion_to(s, type_reference(s, holder, rvalue), plainer, &less_inst, false);
                 bool less_better = less != 0 && (converter == 0 || (!function_is_const(s, less, less_inst) && function_is_const(s, converter, converter_inst)));
                 if (less_better) {
                     converter = less;
@@ -8313,7 +8317,7 @@ Val referent_for(Emit* e, Val v, QualType referred) {
             return object;
         }
     }
-    return through_conversion_to(e, v, to);
+    return through_conversion_to(e, v, to, false);
 }
 
 Str converted_for_reference(Emit* e, u32 arg, QualType to) {
@@ -9075,16 +9079,18 @@ Val through_conversion(Emit* e, Val object, bool explicit_too) {
 
 // The object `object` cast to the type `to`, a number or a pointer: through the conversion
 // function that is not explicit, if its class has one ("operator T*()" beside "explicit operator
-// bool()", for a cast to a pointer); else as a condition takes it.
-Val through_conversion_to(Emit* e, Val object, QualType to) {
+// bool()", for a cast to a pointer); else as a condition takes it. (`rvalue`: the object is
+// one, "static_cast<int>(std::move(Index))", which "operator int() &&" converts.)
+Val through_conversion_to(Emit* e, Val object, QualType to, bool rvalue) {
     Sema* s = e->s;
     if (e->why != nullptr) return Val{};
     u32 inst = 0;
-    u32 fn = scalar_of(s, to).kind != kBool ? class_scalar_function(s, object.type, false, &inst) : 0;
+    QualType cls = rvalue ? type_reference(s, object.type, true) : object.type;
+    u32 fn = scalar_of(s, to).kind != kBool ? class_scalar_function(s, cls, false, &inst) : 0;
     if (fn == 0 && scalar_of(s, to).kind != kBool) {
         // (Of several, the one to that very type, callable on the object: "(byte*) Bitmap"
         // beside "operator const T*() const".)
-        u32 exact = class_conversion_to(s, object.type, to, &inst, true);
+        u32 exact = class_conversion_to(s, cls, to, &inst, true);
         QualType type = exact != 0 ? decl_type(s, exact, inst) : 0;
         bool const_object = (qt_quals(canonical(s, object.type)) & kQualConst) != 0;
         if (type != 0 && !is_unresolved(s, type) && (!const_object || (canonical_type(s, type).flags & kTypeConst))) fn = exact;
@@ -9092,9 +9098,10 @@ Val through_conversion_to(Emit* e, Val object, QualType to) {
     // (To a number, of several: those to what converts to a number, not to a scoped enumeration.)
     const Type tc = canonical_type(s, to);
     if (fn == 0 && tc.kind == TypeKind::Builtin && scalar_of(s, to).kind != kBool) {
-        fn = class_number_function(s, object.type, false, &inst);
-        if (fn == 0) fn = class_number_function(s, object.type, true, &inst);
+        fn = class_number_function(s, cls, false, &inst);
+        if (fn == 0) fn = class_number_function(s, cls, true, &inst);
     }
+    if (fn == 0 && rvalue) fn = class_scalar_function(s, cls, true, &inst);
     if (fn == 0) return through_conversion(e, object, true);
     return member_result(e, object, fn, inst, conversion_target(s, fn, inst));
 }
@@ -11520,7 +11527,7 @@ Val new_expr(Emit* e, u32 node) {
         // type too, "new bool(SharedPtr)".)
         Val given = expr(e, in.first);
         if (e->why == nullptr && given.is_lvalue && given.scalar.kind == kNone && canonical_type(s, given.type).kind == TypeKind::Record) {
-            given = through_conversion_to(e, given, made);
+            given = through_conversion_to(e, given, made, false);
         } else if (given.is_lvalue) {
             given = load(e, given);
         }
@@ -14307,7 +14314,7 @@ Val cast_expr(Emit* e, u32 node) {
     if (e->why != nullptr) return Val{};
     if (operand.is_lvalue && operand.scalar.kind == kNone && canonical_type(s, operand.type).kind == TypeKind::Record) {
         // An object cast to a number or a pointer: its conversion function, an explicit one too.
-        operand = through_conversion_to(e, operand, typed.type);
+        operand = through_conversion_to(e, operand, typed.type, body_expr(&e->typer, operand_node).category != kLvalue);
     } else if (operand.is_lvalue) {
         operand = load(e, operand);
     }
@@ -14732,10 +14739,11 @@ static Val expr_here(Emit* e, u32 node) {
                 // (Of an object, its conversion function, an explicit one too: "bool(x)".)
                 u32 before = packed ? body_pack_begin(&e->typer, one_pack, 0) : 0;
                 Val value = expr(e, operand);
+                bool rvalue = body_expr(&e->typer, operand).category != kLvalue;
                 if (packed) body_pack_end(&e->typer, one_pack, before);
                 if (e->why != nullptr) return Val{};
                 if (value.is_lvalue && value.scalar.kind == kNone && canonical_type(s, value.type).kind == TypeKind::Record) {
-                    value = through_conversion_to(e, value, typed.type);
+                    value = through_conversion_to(e, value, typed.type, rvalue);
                 } else if (value.is_lvalue) {
                     value = load(e, value);
                 }

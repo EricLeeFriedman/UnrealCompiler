@@ -1,0 +1,27 @@
+template <class T>
+T&& move_it(T& v) { return static_cast<T&&>(v); }
+struct Index {
+  operator int() & { return 1; }
+  operator int() && { return 2; }
+};
+struct Reversed {
+  operator long() && { return 3; }
+  operator long() const& { return 4; }
+};
+template <class T>
+int cast_moved(T v) { return static_cast<int>(move_it(v)); }
+int returned() {
+  Index i;
+  return i;
+}
+int run() {
+  Index i;
+  Reversed r;
+  int named = i;
+  int moved = move_it(i);
+  long kept = r;
+  long taken = move_it(r);
+  long made = static_cast<long>(Reversed{});
+  return named + moved * 10 + static_cast<int>(kept) * 100 + static_cast<int>(taken) * 1000 + static_cast<int>(made) * 10000 +
+         cast_moved(i) * 100000 + static_cast<int>(i) * 1000000 + returned() * 10000000;
+}

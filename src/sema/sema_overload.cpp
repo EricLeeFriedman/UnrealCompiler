@@ -3948,7 +3948,11 @@ bool converts_itself(Sema* s, QualType cls, const Expr& arg) {
 // known here, and nothing is chosen. A function that is not const is none of a const
 // object's; one of a derived class hides a base's to the same type. `only`: kConvertAny, or
 // kConvertPointers for those to pointers alone, or kConvertNumbers for those to what converts to
-// a number (not a scoped enumeration).
+// a number (not a scoped enumeration). `object` an rvalue reference to the class: the object is
+// an rvalue, "static_cast<int>(std::move(Index))", which "operator int() &&" converts before
+// "operator int() const&", and "operator int() &" not at all; an lvalue reference to it: the
+// object is an lvalue, which "operator int() &&" does not convert. (The class itself: which it
+// is, is not known.)
 // Whether conversion template `tmpl` ("template <class T> operator T()") may give a number or a
 // pointer: false only where its constraints reject every number and the plain pointers, each
 // tried.
@@ -3972,6 +3976,10 @@ static bool converts_to_some_scalar(Sema* s, u32 tmpl, u32 parent) {
 
 static int scalar_conversion(Sema* s, QualType object, bool explicit_too, u8 only, u32* fn, u32* inst) {
     const Parser* p = s->p;
+    TypeKind category = canonical_type(s, object).kind;
+    bool rvalue = category == TypeKind::RValueRef;
+    bool lvalue = category == TypeKind::LValueRef;
+    if (rvalue || lvalue) object = canonical_type(s, object).a;
     const Type c = canonical_type(s, object);
     if (c.kind != TypeKind::Record) return -1;
     bool is_const = (qt_quals(canonical(s, object)) & kQualConst) != 0;
@@ -4051,6 +4059,8 @@ static int scalar_conversion(Sema* s, QualType object, bool explicit_too, u8 onl
             const Type ft = canonical_type(s, type);
             if (ft.kind != TypeKind::Function) return -1;
             if (is_const && !(ft.flags & kTypeConst)) continue;
+            if (rvalue && (ft.flags & kTypeRefLValue) && !(ft.flags & kTypeConst)) continue;
+            if (lvalue && (ft.flags & kTypeRefRValue)) continue;
             // (Nor one whose requires-clause does not hold: view_interface's "operator bool()
             // const requires _Can_empty<const _Derived>" of a view that is empty only unconst.)
             if (has_trailing_requires(s, fn_decl) && trailing_clause_holds(s, fn_decl, fn_env) == 0) continue;
@@ -4093,9 +4103,9 @@ static int scalar_conversion(Sema* s, QualType object, bool explicit_too, u8 onl
                     implicit_type = plain;
                 }
             }
-            // (Of "operator T() const&" and "operator T() &&", the first: what an object that
-            // is named converts by.)
-            if (chosen == 0 || (plain == chosen_type && chosen_rvalue && !(ft.flags & kTypeRefRValue))) {
+            // (Of "operator T() const&" and "operator T() &&", the first for an object that is
+            // named, the second for an rvalue.)
+            if (chosen == 0 || (plain == chosen_type && chosen_rvalue != rvalue && ((ft.flags & kTypeRefRValue) != 0) == rvalue)) {
                 chosen = fn_decl;
                 chosen_inst = fn_env;
                 chosen_type = plain;
@@ -4137,7 +4147,8 @@ static int scalar_conversion(Sema* s, QualType object, bool explicit_too, u8 onl
 int class_scalar_conversion(Sema* s, const Expr& object, bool explicit_too, Expr* out) {
     u32 fn = 0;
     u32 inst = 0;
-    int found = scalar_conversion(s, object.type, explicit_too, kConvertAny, &fn, &inst);
+    bool known = canonical_type(s, object.type).kind == TypeKind::Record;
+    int found = scalar_conversion(s, known ? type_reference(s, object.type, object.category != kLvalue) : object.type, explicit_too, kConvertAny, &fn, &inst);
     if (found != 1) return found;
     Expr value = expr_of_declared(s, conversion_target(s, fn, inst), false);
     if (value.type == 0) return -1;
@@ -4163,8 +4174,14 @@ u32 class_pointer_function(Sema* s, QualType cls, u32* inst) {
 }
 
 // The type a conversion function converts to: what is written after "operator".
+// (`from` a reference to the class: the object is an rvalue or an lvalue, as for
+// scalar_conversion.)
 u32 class_conversion_to(Sema* s, QualType from, QualType to, u32* inst, bool explicit_too) {
     const Parser* p = s->p;
+    TypeKind category = canonical_type(s, from).kind;
+    bool rvalue = category == TypeKind::RValueRef;
+    bool lvalue = category == TypeKind::LValueRef;
+    if (rvalue || lvalue) from = canonical_type(s, from).a;
     const Type fc = canonical_type(s, from);
     if (fc.kind != TypeKind::Record) return 0;
     u32 def = 0;
@@ -4175,6 +4192,7 @@ u32 class_conversion_to(Sema* s, QualType from, QualType to, u32* inst, bool exp
     const u32* found = scope != 0 ? p->names.find((u64{scope} << 32) | kNameConversion) : nullptr;
     QualType wanted = canonical(s, to) & ~kQualMask;
     u32 chosen = 0;
+    bool chosen_rvalue = false;
     for (u32 x = found != nullptr ? *found : 0, steps = 0; x != 0 && steps < 128; x = p->decls.data[x].prev_named, ++steps) {
         const Decl& d = p->decls.data[x];
         if (d.scope != scope) continue;
@@ -4201,8 +4219,18 @@ u32 class_conversion_to(Sema* s, QualType from, QualType to, u32* inst, bool exp
         // (Not one whose constraints the class does not satisfy, "explicit operator bool()
         // requires requires { ranges::empty(_Cast()); }" of view_interface.)
         if (has_trailing_requires(s, x) && trailing_clause_holds(s, x, env) == 0) continue;
+        // (For an rvalue, of "operator T() const&" and "operator T() &&" the second, and
+        // "operator T() &" not at all; for an lvalue, not "operator T() &&".)
+        QualType type = decl_type(s, x, env);
+        u32 flags = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type).flags : 0;
+        if (rvalue && (flags & kTypeRefLValue) && !(flags & kTypeConst)) continue;
+        if (lvalue && (flags & kTypeRefRValue)) continue;
+        bool by_rvalue = (flags & kTypeRefRValue) != 0;
         // (Declared again, in the class and where it is defined: the latest stands for it.)
-        if (chosen == 0) chosen = x;
+        if (chosen == 0 || (rvalue && !chosen_rvalue && by_rvalue)) {
+            chosen = x;
+            chosen_rvalue = by_rvalue;
+        }
     }
     *inst = env;
     if (chosen != 0) return chosen;
@@ -4213,7 +4241,8 @@ u32 class_conversion_to(Sema* s, QualType from, QualType to, u32* inst, bool exp
     for (u32 i = 0; i < base_count; ++i) {
         if (bases[i].decl == def) continue;
         u32 base_inst = 0;
-        u32 found_in_base = class_conversion_to(s, type_record(s, tag_key(s, bases[i].decl), bases[i].inst), to, &base_inst, explicit_too);
+        QualType base = type_record(s, tag_key(s, bases[i].decl), bases[i].inst);
+        u32 found_in_base = class_conversion_to(s, rvalue || lvalue ? type_reference(s, base, rvalue) : base, to, &base_inst, explicit_too);
         if (found_in_base != 0) {
             *inst = base_inst;
             return found_in_base;

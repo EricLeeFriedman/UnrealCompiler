@@ -87,6 +87,13 @@ int compare_conv(const Conv& a, const Conv& b) {
         if (a.second_to_void != b.second_to_void && (a.second_depth != 0 || b.second_depth != 0)) return a.second_to_void ? 1 : -1;
         return 0;
     }
+    // (Both binding a reference to what a class converts itself to: the less qualified, as the
+    // standard conversions after the conversion function compare, [over.ics.rank]/3.2.6. A proxy
+    // reference to "const pair&" before to "const volatile pair&".)
+    if (a.rank == Rank::User && a.is_ref && b.is_ref && !a.rref && !b.rref && a.ref_quals != b.ref_quals) {
+        if ((a.ref_quals | b.ref_quals) == b.ref_quals) return -1;
+        if ((a.ref_quals | b.ref_quals) == a.ref_quals) return 1;
+    }
     if (a.rank == Rank::User || a.rank == Rank::Ellipsis) return 0;
     // An identity conversion is a proper subsequence of a qualification conversion, which
     // comes before what the references bind to ([over.ics.rank]/3.2.1): "FSlateBrush*" to

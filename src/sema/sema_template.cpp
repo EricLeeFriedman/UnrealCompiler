@@ -4241,6 +4241,19 @@ static QualType common_type_alias(Sema* s, u32 tmpl, const TArg* args, u32 count
     return n == 2 ? common_type_of(s, types[0], types[1]) : 0;
 }
 
+// Whether the requires-clause of alias template `tmpl` is known not to hold for instance `inst`
+// (one with known arguments). Checked once for each instance.
+static bool alias_clause_fails(Sema* s, u32 tmpl, u32 inst) {
+    u8 flags = s->insts.data[inst].flags;
+    if (flags & kInstDependent) return false;
+    if (!(flags & kInstClauseDone)) {
+        s->insts.data[inst].flags |= kInstClauseDone;
+        u32 clause = leading_requires(s, tmpl);
+        if (clause != 0 && clause_holds(s, clause, Env{inst, s->insts.data[inst].pattern}) == 0) s->insts.data[inst].why = Why::Substitution;
+    }
+    return s->insts.data[inst].why == Why::Substitution;
+}
+
 QualType apply_template(Sema* s, u32 tmpl, u32 parent, const TArg* args, u32 count, u32 tok) {
     const Parser* p = s->p;
     DeclKind kind = p->decls.data[tmpl].kind;
@@ -4276,8 +4289,14 @@ QualType apply_template(Sema* s, u32 tmpl, u32 parent, const TArg* args, u32 cou
                 // An alias stands for its type: read with the arguments, known or not.
                 u32 inst = intern_inst(s, tmpl, parent, bound.data, bound.count, flags, count);
                 u32 alias = s->insts.data[inst].pattern;
-                result = alias != 0 ? decl_type(s, alias, inst) : 0;
-                if (result == 0) result = type_unresolved(s, Why::Syntax, tok);
+                if (alias_clause_fails(s, tmpl, inst)) {
+                    // "template <class T> requires C<T> using A = T;": no type where C<T> does
+                    // not hold, [temp.alias]/2 by way of [temp.names]/9.
+                    result = type_unresolved(s, Why::Substitution, tok);
+                } else {
+                    result = alias != 0 ? decl_type(s, alias, inst) : 0;
+                    if (result == 0) result = type_unresolved(s, Why::Syntax, tok);
+                }
             }
         } else {
             u32 inst = intern_inst(s, tmpl, parent, bound.data, bound.count, flags, count);

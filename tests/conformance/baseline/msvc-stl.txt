@@ -344,6 +344,7 @@ P0896R4_views_elements
 P0896R4_views_empty
 P0896R4_views_iota
 P0896R4_views_iota_death
+P0896R4_views_lazy_split
 P0896R4_views_reverse
 P0896R4_views_single
 P0896R4_views_take
@@ -441,6 +442,7 @@ P2440R1_ranges_numeric_iota
 P2442R1_signed128_div_ceil
 P2442R1_views_chunk
 P2442R1_views_chunk_death
+P2442R1_views_slide
 P2442R1_views_slide_death
 P2443R1_views_chunk_by
 P2445R1_forward_like

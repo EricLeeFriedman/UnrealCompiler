@@ -2060,7 +2060,8 @@ bool trait_value(Sema* s, Trait trait, const QualType* types, u32 count, Value* 
                     if (!class_facts(s, c0.a, c0.d, &facts, why, 0)) break;
                     // (Not from an lvalue where it declares a move and no copy: that copy is deleted.)
                     u32 against = kClassUnknown | kClassNonTrivialCopy | kClassNonTrivialMove | kClassDeletedCopy | kClassDeletedDtor | kClassNonTrivialDtor;
-                    if (source.kind == TypeKind::LValueRef) against |= kClassMoveNoCopy;
+                    // (From an lvalue the copy is chosen, never the move, which is then not in the way.)
+                    if (source.kind == TypeKind::LValueRef) against = (against & ~kClassNonTrivialMove) | kClassMoveNoCopy;
                     if (!(facts & against)) result = Answer::Yes;
                 }
                 if (result == Answer::Unknown && (trait == Trait::IsConstructible || trait == Trait::IsNothrowConstructible) && !is_ref) {
@@ -2190,7 +2191,10 @@ bool trait_value(Sema* s, Trait trait, const QualType* types, u32 count, Value* 
                     // the same): trivial.
                     // (Not from an lvalue where it declares a move and no copy: that copy is deleted.)
                     u32 against = kClassUnknown | kClassNonTrivialCopy | kClassNonTrivialMove | kClassDeletedCopy | kClassDeletedDtor | kClassNonTrivialDtor;
-                    if (source.kind == TypeKind::LValueRef) against |= kClassMoveNoCopy;
+                    // (From an lvalue the copy is chosen, never the move: a move constructor of its
+                    // own beside a copy it defaults leaves that copy trivial, as of an iterator
+                    // that is "T(T&&)" and "T(const T&) = default".)
+                    if (source.kind == TypeKind::LValueRef) against = (against & ~kClassNonTrivialMove) | kClassMoveNoCopy;
                     // (Moved by a move constructor it defaults, its copy deleted: the move is the
                     // plain one where nothing else is in the way, "M(const M&) = delete; M(M&&) =
                     // default;" of a move-only type.)
@@ -2295,6 +2299,9 @@ bool trait_value(Sema* s, Trait trait, const QualType* types, u32 count, Value* 
                 u32 other = kClassUnknown | kClassNonTrivialCopyAssign | kClassNonTrivialMoveAssign | kClassDeletedCopy;
                 // (From an rvalue, by a move assignment it defaults: its deleted copy is no matter.)
                 if (from.kind != TypeKind::LValueRef && (facts & kClassDefaultedMoveAssign)) other &= ~kClassDeletedCopy;
+                // (From an lvalue the copy assignment is chosen, never the move, which is then not
+                // in the way: "T& operator=(T&&)" beside "T& operator=(const T&) = default".)
+                if (from.kind == TypeKind::LValueRef) other &= ~kClassNonTrivialMoveAssign;
                 if (!(facts & (other | kClassReferenceOrConst))) result = Answer::Yes;
                 // (A const or reference member, and no assignment of the class's own: none.)
                 if ((facts & kClassReferenceOrConst) && !(facts & other)) result = Answer::No;

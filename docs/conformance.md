@@ -85,7 +85,7 @@ On 2026-12-15, with C's implicit declarations (#637), the C library's `__builtin
 | GCC torture (`gcc.c-torture/execute`) | 1,708 | 1,437 | 1,433 | 99.7% |
 | llvm-test-suite `SingleSource`, C | 391 | 231 | 230 | 99.6% |
 | llvm-test-suite `SingleSource`, C++ (Windows) | 123 | 102 | 102 | 100% |
-| MSVC STL `tests/std` (Windows) | 822 | 763 | 690 | 90.4% |
+| MSVC STL `tests/std` (Windows) | 822 | 763 | 699 | 91.6% |
 | clang `-verify`, C and C++ | 3,963 | 3,540 | 557 | 15.7% |
 | clang, valid code compiled (`clang-accept`) | 3,963 | 610 | 501 | 82.1% |
 

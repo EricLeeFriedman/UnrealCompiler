@@ -1,0 +1,13 @@
+template <class F> struct Wrap {
+  F f;
+  int call(int x) { return f(x) ? 7 : 3; }
+};
+template <class F> Wrap(F) -> Wrap<F>;
+[[maybe_unused]] constexpr auto pick = [](int x) { return x == 42; };
+[[maybe_unused]] static auto count = 5;
+using W = decltype(Wrap{pick});
+int run() {
+  W w{pick};
+  decltype(count) c = count;
+  return w.call(42) * 100 + w.call(1) * 10 + c;
+}

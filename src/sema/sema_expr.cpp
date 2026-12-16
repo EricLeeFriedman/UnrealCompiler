@@ -2048,6 +2048,11 @@ Expr auto_variable(Typer* t, u32 decl, u32 depth) {
     u32 quals = 0;
     bool is_auto = false;
     for (u32 tok = sx->spec_first; tok < sx->spec_end; ++tok) {
+        if (tok_is(s, tok, Tok::LSquare) && tok + 1 < sx->spec_end && tok_is(s, tok + 1, Tok::LSquare)) {
+            // (An attribute, "[[maybe_unused]] constexpr auto x = ...;": nothing of the type.)
+            tok = skip_attribute(s, tok, sx->spec_end) - 1;
+            continue;
+        }
         Kw k = kw_at(s, tok);
         u32 named = tok_at(s, tok).kind == Tok::Identifier ? s->p->tok_ref.data[tok] : 0;
         if (k == Kw::auto_ && !is_auto) {

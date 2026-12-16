@@ -1,0 +1,14 @@
+template <class T> int three(T (&)[3]) { return 1; }
+template <class T> char three(T&) { return 'c'; }
+template <class T, unsigned N> int deduced(T (&)[N]) { return 1; }
+template <class T, unsigned N> char deduced(T (&)[N], int) { return 'c'; }
+extern int unknown[];
+int run() {
+  int a[3] = {};
+  int b[2] = {};
+  int r = 0;
+  // A parameter "T (&)[3]" takes an array of three, not two; "T (&)[N]" deduces N from a known bound.
+  r += sizeof(three(a)) == sizeof(int) ? 1 : 2;
+  r += sizeof(three(b)) == sizeof(char) ? 4 : 8;
+  return r;
+}

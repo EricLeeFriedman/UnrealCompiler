@@ -790,7 +790,9 @@ Answer class_trait(Sema* s, Trait trait, QualType type, Why* why) {
             case Trait::IsNothrowDestructible: return answer((scalar || is_ref) && !unbounded);
             case Trait::HasTrivialDestructor: return answer(scalar || is_ref);
             case Trait::IsTriviallyCopyable: return answer(scalar && !is_ref);
-            case Trait::IsTrivial: case Trait::IsPod: case Trait::IsStandardLayout: case Trait::IsLiteral: return answer(scalar && !is_ref);
+            case Trait::IsTrivial: case Trait::IsPod: case Trait::IsStandardLayout: return answer(scalar && !is_ref);
+            // (A literal type: void, a scalar, a reference, an array of one; not a function.)
+            case Trait::IsLiteral: return answer(is_ref || c.kind != TypeKind::Function);
             case Trait::HasTrivialConstructor: return answer(scalar && !is_ref);
             case Trait::HasTrivialCopy: return answer(scalar || is_ref);
             case Trait::HasTrivialAssign: return answer(scalar && !is_ref && !(quals & kQualConst));
@@ -2362,7 +2364,17 @@ bool trait_value(Sema* s, Trait trait, const QualType* types, u32 count, Value* 
             // Only an lvalue of a scalar type from a scalar is answered.
             if (c0.kind != TypeKind::LValueRef) {
                 if (c0.kind != TypeKind::Record && c0.kind != TypeKind::RValueRef) result = Answer::No;
-                if (c0.kind == TypeKind::RValueRef && trait == Trait::IsAssignable) {
+                if (c0.kind == TypeKind::RValueRef) {
+                    // (A number, a pointer or an enumeration that is not an lvalue is assigned
+                    // to by nothing: the built-in assignment wants an lvalue, and no operator
+                    // function is declared for these.)
+                    TypeKind target_kind = type_of(s, canonical(s, c0.a)).kind;
+                    if (target_kind == TypeKind::Builtin || target_kind == TypeKind::Pointer || target_kind == TypeKind::Enum ||
+                        target_kind == TypeKind::MemberPointer || target_kind == TypeKind::Array) {
+                        result = Answer::No;
+                    }
+                }
+                if (c0.kind == TypeKind::RValueRef && trait == Trait::IsAssignable && result != Answer::No) {
                     // An object about to end, of a class, from a number, a pointer or an object
                     // of an unrelated class ("*it = v" of an iterator whose operator* returns a
                     // proxy).
@@ -2400,9 +2412,12 @@ bool trait_value(Sema* s, Trait trait, const QualType* types, u32 count, Value* 
                     bool rvalue = false;
                     if (assigned_from(s, t0 & ~kQualMask, types[1], &from, &rvalue)) result = class_assignable(s, canonical(s, t0) & ~kQualMask, from, rvalue, true, 0, false);
                 }
-                break;
+                // (Whether it is trivial or throws, of a class object that is not an lvalue: as it
+                // is for the object itself, which its operator= take as well, below.)
+                bool xvalue_class = c0.kind == TypeKind::RValueRef && type_of(s, canonical(s, c0.a)).kind == TypeKind::Record;
+                if (!((c0.kind == TypeKind::Record || xvalue_class) && (trait != Trait::IsAssignable || (qt_quals(t0) & kQualConst)) && result == Answer::Unknown)) break;
             }
-            QualType target = canonical(s, c0.a);
+            QualType target = c0.kind == TypeKind::LValueRef || c0.kind == TypeKind::RValueRef ? canonical(s, c0.a) : canonical(s, t0);
             const Type tt = type_of(s, target);
             if (tt.kind == TypeKind::Record) {
                 // An object from one of its class, where the assignments are the plain ones.
@@ -2646,8 +2661,36 @@ bool trait_value(Sema* s, Trait trait, const QualType* types, u32 count, Value* 
             }
             break;
         }
-        case Trait::IsCompleteType:
-        case Trait::IsLiteral: break;
+        case Trait::IsCompleteType: break;
+        case Trait::IsLiteral: {
+            if (count != 1) break;
+            result = class_trait(s, trait, types[0], why);
+            const Type element = element_type(s, t0, &q0);
+            if (result != Answer::Unknown || element.kind != TypeKind::Record || is_ref) break;
+            // A class: an aggregate that is trivially destroyed and whose bases and members are
+            // literal types. (Others, with a constructor that is constexpr, are not judged.)
+            QualType cls = type_record(s, element.a, element.d);
+            Value aggregate = {};
+            if (!trait_value(s, Trait::IsAggregate, &cls, 1, &aggregate, why) || aggregate.bits == 0) break;
+            u32 facts = 0;
+            if (!class_facts(s, element.a, element.d, &facts, why, 0) || (facts & (kClassUnknown | kClassNonTrivialDtor | kClassDeletedDtor))) break;
+            Why layout_why = Why::None;
+            const RecordLayout* layout = layout_of(s, element.a, element.d, &layout_why);
+            if (layout == nullptr) break;
+            bool all = true;
+            for (u32 i = 0; i < layout->field_count && all; ++i) {
+                u32 field = s->field_decls.data[layout->first_field + i];
+                QualType member = p->decls.data[field].kind == DeclKind::Field ? decl_type(s, field, layout->inst) : type_record(s, tag_key(s, field), layout->inst);
+                if (member == 0 || is_unresolved(s, member)) {
+                    all = false;
+                    break;
+                }
+                Value one = {};
+                all = trait_value(s, Trait::IsLiteral, &member, 1, &one, why) && one.bits != 0;
+            }
+            if (all) result = Answer::Yes;
+            break;
+        }
         default:
             if (count == 1) result = class_trait(s, trait, types[0], why);
             break;

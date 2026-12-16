@@ -1,0 +1,13 @@
+int run() {
+  int r = 0;
+  // void, a scalar, a reference and an array of scalars are literal types; a function is not.
+  if constexpr (__is_literal_type(void)) r += 1;
+  if constexpr (__is_literal_type(const void)) r += 2;
+  if constexpr (__is_literal_type(int)) r += 4;
+  if constexpr (__is_literal_type(int*)) r += 8;
+  if constexpr (__is_literal_type(int&)) r += 16;
+  if constexpr (__is_literal_type(int[3])) r += 32;
+  if constexpr (__is_literal_type(void())) r += 64;
+  if constexpr (__is_literal_type(void (&)())) r += 128;
+  return r % 251;
+}

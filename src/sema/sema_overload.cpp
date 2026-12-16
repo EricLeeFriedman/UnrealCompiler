@@ -1805,8 +1805,20 @@ bool template_param_rejects(Sema* s, QualType param, const Expr& arg) {
     if (!is_unresolved(s, param)) return convert_argument(s, arg, param).rank == Rank::None;
     if (arg.is_list) return false;  // (a list has no type of its own)
     Type pt = type_of(s, type_of(s, param).canonical);
-    if (pt.kind == TypeKind::LValueRef || pt.kind == TypeKind::RValueRef) pt = type_of(s, type_of(s, pt.a).canonical);
+    bool by_reference = pt.kind == TypeKind::LValueRef || pt.kind == TypeKind::RValueRef;
+    if (by_reference) pt = type_of(s, type_of(s, pt.a).canonical);
     Type at = canonical_type(s, arg.type);
+    if (by_reference && (pt.kind == TypeKind::Array || pt.kind == TypeKind::DependentArray)) {
+        // "T (&)[3]" and "T (&)[N]" take an array, of the bound where it is written, and one whose
+        // bound is known where a parameter deduces it: not a number, a pointer, or an array of
+        // unknown bound. (A class may convert to an array reference by a conversion function.)
+        if (at.kind == TypeKind::LValueRef || at.kind == TypeKind::RValueRef) at = canonical_type(s, at.a);
+        if (at.kind == TypeKind::Record) return false;
+        if (at.kind != TypeKind::Array) return true;
+        bool unknown_bound = (at.flags & kTypeIncomplete) != 0;
+        if (pt.kind == TypeKind::DependentArray) return unknown_bound;
+        return !(pt.flags & kTypeIncomplete) && (unknown_bound || at.b != pt.b);
+    }
     if (pt.kind == TypeKind::Pointer) {
         // "T*" takes a pointer or an array, or a null pointer constant if T is given.
         if (at.kind == TypeKind::Pointer || at.kind == TypeKind::Array || at.kind == TypeKind::Function || arg.is_null) return false;

@@ -1,0 +1,16 @@
+struct Pod { int a; };
+struct Box { Box& operator=(const Box&) { return *this; } };
+int run() {
+  int r = 0;
+  // A scalar that is not an lvalue is assigned to by nothing; a class object is, by its operator=.
+  if constexpr (__is_assignable(int&&, int)) r += 1;
+  if constexpr (__is_assignable(void*&&, void*)) r += 2;
+  if constexpr (__is_assignable(int(&&)[2], int(&&)[2])) r += 4;
+  if constexpr (__is_assignable(Pod, Pod)) r += 8;
+  if constexpr (__is_assignable(const Pod, Pod)) r += 16;
+  if constexpr (__is_trivially_assignable(Pod, Pod)) r += 32;
+  if constexpr (__is_trivially_assignable(Pod&&, Pod)) r += 64;
+  if constexpr (__is_trivially_assignable(Box&&, Box)) r += 1;
+  if constexpr (__is_nothrow_assignable(Pod&&, Pod)) r += 2;
+  return r;
+}

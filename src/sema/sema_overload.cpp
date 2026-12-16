@@ -406,6 +406,16 @@ Rank constructor_conversion(Sema* s, const Expr& arg, const Type& to, u32 depth)
                 continue;
             }
             if (has_keyword(s, x, Kw::explicit_)) continue;
+            // (One whose requires-clause does not hold is none of the instance's: the iterator's
+            // "It(It<!C>) requires C" of a non-const one.)
+            if (has_trailing_requires(s, x)) {
+                int holds = trailing_clause_holds(s, x, of_env);
+                if (holds == 0) continue;
+                if (holds < 0) {
+                    unknown = true;
+                    continue;
+                }
+            }
             QualType type = decl_type(s, x, of_env);
             if (type == 0 || is_unresolved(s, type)) {
                 unknown = true;
@@ -3537,7 +3547,31 @@ static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u
         }
     }
     // A copy assignment operator or a destructor the class declares takes its move constructor away.
-    bool declares_assignment = p->names.find((u64{scope} << 32) | (kNameOperatorTok + static_cast<u32>(Tok::Equal))) != nullptr;
+    // (Only one that takes the class itself: an assignment operator template, counted_iterator's
+    // "operator=(const counted_iterator<_Other>&)", is never a copy assignment, [class.copy.assign]/1.)
+    bool declares_assignment = false;
+    const u32* assignments = p->names.find((u64{scope} << 32) | (kNameOperatorTok + static_cast<u32>(Tok::Equal)));
+    for (u32 x = assignments != nullptr ? *assignments : 0, steps = 0; x != 0 && !declares_assignment; x = p->decls.data[x].prev_named, ++steps) {
+        const Decl& ad = p->decls.data[x];
+        if (steps == 64) {
+            declares_assignment = true;
+            break;
+        }
+        if (ad.scope != scope || ad.kind == DeclKind::FunctionTemplate || (ad.flags & kDeclTemplated)) continue;
+        if (ad.kind != DeclKind::Function) {
+            declares_assignment = true;  // a using-declaration: not followed
+            break;
+        }
+        QualType at = decl_type(s, x, env);
+        const Type aft = at != 0 && !is_unresolved(s, at) ? canonical_type(s, at) : Type{};
+        if (aft.kind != TypeKind::Function || aft.c != 1) {
+            declares_assignment = aft.kind != TypeKind::Function;
+            continue;
+        }
+        const Type pt = canonical_type(s, s->type_lists.data[aft.b]);
+        QualType taken = pt.kind == TypeKind::LValueRef || pt.kind == TypeKind::RValueRef ? canonical(s, pt.a) : canonical(s, s->type_lists.data[aft.b]);
+        if ((taken & ~kQualMask) == self) declares_assignment = true;
+    }
     bool declares_destructor = p->names.find((u64{scope} << 32) | kNameDestructor) != nullptr;
 
     Temp temp = temp_begin(&s->scratch);

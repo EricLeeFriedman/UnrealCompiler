@@ -45,6 +45,8 @@ struct Conv {
     bool rref;       // an rvalue reference
     u8 ref_quals;    // the qualifiers of the type the reference is to
     bool qualifies;  // a qualification conversion ("T*" to "const T*")
+    bool pointee_told;  // that one of a pointer, at one level: `pointee_quals` are what its pointee gets
+    u8 pointee_quals;
     bool function;   // binds a reference to a function lvalue
     u8 depth;        // derived-to-base: how many classes up, 0 if none
     bool to_bool;    // a pointer to bool
@@ -129,6 +131,13 @@ int compare_conv(const Conv& a, const Conv& b) {
         }
     }
     if (a.qualifies != b.qualifies) return a.qualifies ? 1 : -1;
+    // Two qualification conversions of one pointer: the one to the less qualified pointee, if
+    // the other's qualifiers include all of its own ([over.ics.rank]/3.2.5): "At<T>*" to
+    // "const At<T>*" before to "const volatile At<T>*".
+    if (a.qualifies && a.pointee_told && b.pointee_told && a.rank == Rank::Exact && a.pointee_quals != b.pointee_quals) {
+        if ((a.pointee_quals | b.pointee_quals) == b.pointee_quals) return -1;
+        if ((a.pointee_quals | b.pointee_quals) == a.pointee_quals) return 1;
+    }
     if (a.to_bool != b.to_bool) return a.to_bool ? 1 : -1;
     if (a.depth != 0 && b.depth != 0 && a.depth != b.depth) return a.depth < b.depth ? -1 : 1;
     if (a.to_void != b.to_void && (a.depth != 0 || b.depth != 0)) return a.to_void ? 1 : -1;
@@ -770,6 +779,8 @@ Conv convert_value_cxx(Sema* s, const Expr& arg, QualType from, Type f, QualType
                 if (!adds) return conv_of(Rank::None);
                 Conv c = conv_of(Rank::Exact);
                 c.qualifies = true;
+                c.pointee_told = true;
+                c.pointee_quals = static_cast<u8>(tq);
                 return c;
             }
             if (tpt.kind == TypeKind::Builtin && tpt.builtin == Builtin::Void) {
@@ -1589,13 +1600,15 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
         c.to_void = (bits >> 29 & 1) != 0;
         c.user_at_best = (bits >> 30 & 1) != 0;
         c.function = (bits >> 31 & 1) != 0;
+        c.pointee_told = (bits >> 32 & 1) != 0;
+        c.pointee_quals = static_cast<u8>((bits >> 33) & kQualMask);
         return c;
     }
     Conv c = convert(s, arg, to, true, false, 0);
     if (c.user_fn != 0) return c;  // (what tells it from another is more than is kept)
     u64 bits = static_cast<u64>(c.rank) | (u64{c.ref_quals} << 8) | (u64{c.depth} << 16) | (u64{c.perfect} << 24) | (u64{c.is_ref} << 25) |
                (u64{c.rref} << 26) | (u64{c.qualifies} << 27) | (u64{c.to_bool} << 28) | (u64{c.to_void} << 29) | (u64{c.user_at_best} << 30) |
-               (u64{c.function} << 31);
+               (u64{c.function} << 31) | (u64{c.pointee_told} << 32) | (u64{c.pointee_quals} << 33);
     s->conversions[arg.category].put(key, bits);
     return c;
 }

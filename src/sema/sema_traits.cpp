@@ -2315,6 +2315,21 @@ bool trait_value(Sema* s, Trait trait, const QualType* types, u32 count, Value* 
                         const Type from = canonical_type(s, types[1]);
                         const Type from_plain = from.kind == TypeKind::LValueRef || from.kind == TypeKind::RValueRef ? canonical_type(s, from.a) : from;
                         if (result == Answer::No && from_plain.kind == TypeKind::Record) result = Answer::Unknown;
+                    } else if (type_of(s, target).kind == TypeKind::Record) {
+                        // (From one of its class or a class derived from it: by the operator= it is
+                        // given, as of a class object that is not an lvalue below. To a const one,
+                        // only a const operator= of its own can be chosen.)
+                        if (!(qt_quals(target) & kQualConst)) result = class_assignable(s, target & ~kQualMask, derived, rvalue, true, 0, false);
+                        if (result == Answer::Unknown) {
+                            // (Or by the operator= overload resolution chooses, one of its own:
+                            // "const T& operator=(const T&) const" of a proxy.)
+                            Expr operands[2] = {expr_of_declared(s, types[0], false), expr_of_declared(s, types[1], false)};
+                            OverloadResult r = operands[0].type != 0 && operands[1].type != 0
+                                                   ? resolve_operator(s, 0, kNameOperatorTok + static_cast<u32>(Tok::Equal), operands, 2, false)
+                                                   : OverloadResult{};
+                            if (r.kind == Overload::None) result = Answer::No;
+                            if (r.kind == Overload::Chosen && r.decl != 0) result = Answer::Yes;
+                        }
                     }
                 }
                 if (c0.kind == TypeKind::Record && trait == Trait::IsAssignable && !(qt_quals(t0) & kQualConst)) {

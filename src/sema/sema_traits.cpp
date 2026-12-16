@@ -552,7 +552,9 @@ Answer class_trait(Sema* s, Trait trait, QualType type, Why* why);
 // How many bits of an object of `type` its value is made of, if every one of its bytes is
 // part of its value and two objects of one value are the same bytes (__has_unique_object_representations):
 // -1 if not, -2 if not known.
-static i64 unique_bits(Sema* s, QualType type, Why* why, u32 depth) {
+// (With `any_copy`, of a class that need not be trivially copyable, as
+// __is_trivially_equality_comparable asks it.)
+static i64 unique_bits(Sema* s, QualType type, Why* why, u32 depth, bool any_copy = false) {
     if (type == 0 || is_unresolved(s, type) || depth > 32) return -2;
     const Type c = canonical_type(s, type);
     switch (c.kind) {
@@ -576,7 +578,7 @@ static i64 unique_bits(Sema* s, QualType type, Why* why, u32 depth) {
         case TypeKind::Pointer: return 64;
         case TypeKind::Array: {
             if ((c.flags & kTypeIncomplete) || c.b == 0) return -1;
-            i64 one = unique_bits(s, c.a, why, depth + 1);
+            i64 one = unique_bits(s, c.a, why, depth + 1, any_copy);
             return one < 0 ? one : one * static_cast<i64>(c.b);
         }
         case TypeKind::Record: break;
@@ -594,9 +596,11 @@ static i64 unique_bits(Sema* s, QualType type, Why* why, u32 depth) {
         }
         default: return -1;
     }
-    Answer copyable = class_trait(s, Trait::IsTriviallyCopyable, type, why);
-    if (copyable == Answer::No) return -1;
-    if (copyable != Answer::Yes) return -2;
+    if (!any_copy) {
+        Answer copyable = class_trait(s, Trait::IsTriviallyCopyable, type, why);
+        if (copyable == Answer::No) return -1;
+        if (copyable != Answer::Yes) return -2;
+    }
     const RecordLayout* layout = layout_of(s, c.a, c.d, why);
     if (layout == nullptr) return -2;
     if (layout->vbase_count != 0) return -1;
@@ -613,7 +617,7 @@ static i64 unique_bits(Sema* s, QualType type, Why* why, u32 depth) {
                 if (is_bit_field) return -2;
             }
             QualType member = p->decls.data[field].kind == DeclKind::Field ? decl_type(s, field, layout->inst) : type_record(s, tag_key(s, field), layout->inst);
-            i64 bits = unique_bits(s, member, why, depth + 1);
+            i64 bits = unique_bits(s, member, why, depth + 1, any_copy);
             if (bits < 0) return bits;
             if (bits != static_cast<i64>(layout->size) * 8) return -1;
         }
@@ -622,7 +626,7 @@ static i64 unique_bits(Sema* s, QualType type, Why* why, u32 depth) {
     i64 total = 0;
     for (u32 i = 0; i < layout->base_count; ++i) {
         const BasePlace& base = s->bases.data[layout->first_base + i];
-        i64 bits = unique_bits(s, type_record(s, base.decl, base.inst), why, depth + 1);
+        i64 bits = unique_bits(s, type_record(s, base.decl, base.inst), why, depth + 1, any_copy);
         if (bits < 0) return bits;
         total += bits;
     }
@@ -630,7 +634,7 @@ static i64 unique_bits(Sema* s, QualType type, Why* why, u32 depth) {
         u32 field = s->field_decls.data[layout->first_field + i];
         const Decl& fd = p->decls.data[field];
         if (fd.kind != DeclKind::Field) {
-            i64 bits = unique_bits(s, type_record(s, tag_key(s, field), layout->inst), why, depth + 1);
+            i64 bits = unique_bits(s, type_record(s, tag_key(s, field), layout->inst), why, depth + 1, any_copy);
             if (bits < 0) return bits;
             total += bits;
             continue;
@@ -642,12 +646,62 @@ static i64 unique_bits(Sema* s, QualType type, Why* why, u32 depth) {
             total += width;
             continue;
         }
-        i64 bits = unique_bits(s, decl_type(s, field, layout->inst), why, depth + 1);
+        i64 bits = unique_bits(s, decl_type(s, field, layout->inst), why, depth + 1, any_copy);
         if (bits < 0) return bits;
         total += bits;
     }
     // (An empty class is one byte that is no part of its value.)
     return total == static_cast<i64>(layout->size) * 8 ? total : (total == 0 && layout->field_count == 0 ? 0 : -1);
+}
+
+// Whether "a == b" of a class compares as a defaulted operator== of its own does, all the way
+// down (clang's HasNonDeletedDefaultedEqualityComparison): it declares one that is defaulted,
+// each base does too, and each member is no reference or enum and, of a class, does too.
+static Answer defaulted_equality(Sema* s, QualType type, u32 depth) {
+    const Parser* p = s->p;
+    const Type c = canonical_type(s, type);
+    if (depth > 16 || c.kind != TypeKind::Record) return Answer::Unknown;
+    if (p->decls.data[c.a].flags & kDeclUnion) return Answer::No;
+    u32 def = 0;
+    u32 env = 0;
+    Why why = Why::None;
+    if (!class_pattern(s, c.a, c.d, &def, &env, &why) || p->decls.data[def].own_scope == 0) return Answer::Unknown;
+    u32 scope = p->decls.data[def].own_scope;
+    const u32* equals = p->names.find((u64{scope} << 32) | (kNameOperatorTok + static_cast<u32>(Tok::EqualEqual)));
+    if (equals == nullptr) return Answer::No;
+    bool defaulted = false;
+    bool declared = false;
+    for (u32 x = *equals, steps = 0; x != 0 && steps < 64; x = p->decls.data[x].prev_named, ++steps) {
+        const Decl& d = p->decls.data[x];
+        if (d.scope != scope || d.kind != DeclKind::Function) continue;
+        declared = true;
+        const DeclSyntax* fx = syntax_or_null(s, x);
+        if (fx == nullptr || ((fx->extra & kSyntaxDefaulted) && !(fx->extra & kSyntaxDeleted))) defaulted = true;
+    }
+    if (!declared) return Answer::Unknown;  // (a template of it: not judged)
+    if (!defaulted) return Answer::No;
+    const BaseSpec* bases = nullptr;
+    u32 base_count = 0;
+    if (!class_bases(s, def, env, &bases, &base_count, &why)) return Answer::Unknown;
+    Answer result = Answer::Yes;
+    for (u32 i = 0; i < base_count; ++i) {
+        Answer one = defaulted_equality(s, type_record(s, bases[i].decl, bases[i].inst), depth + 1);
+        if (one == Answer::No) return Answer::No;
+        if (one == Answer::Unknown) result = Answer::Unknown;
+    }
+    for (u32 x = p->decls.data[def].first_child; x != 0; x = p->decls.data[x].next) {
+        if (p->decls.data[x].kind != DeclKind::Field) continue;
+        QualType member = decl_type(s, x, env);
+        if (member == 0 || is_unresolved(s, member)) return Answer::Unknown;
+        Type mc = canonical_type(s, member);
+        while (mc.kind == TypeKind::Array) mc = canonical_type(s, mc.a);
+        if (mc.kind == TypeKind::LValueRef || mc.kind == TypeKind::RValueRef || mc.kind == TypeKind::Enum) return Answer::No;
+        if (mc.kind != TypeKind::Record) continue;
+        Answer one = defaulted_equality(s, type_record(s, mc.a, mc.d), depth + 1);
+        if (one == Answer::No) return Answer::No;
+        if (one == Answer::Unknown) result = Answer::Unknown;
+    }
+    return result;
 }
 
 // A trait of a class's special members: `needs_complete` ones are of the element type.
@@ -2240,27 +2294,15 @@ bool trait_value(Sema* s, Trait trait, const QualType* types, u32 count, Value* 
             } else if (c.kind == TypeKind::Enum || c.kind == TypeKind::LValueRef || c.kind == TypeKind::RValueRef || c.kind == TypeKind::Function) {
                 result = Answer::No;
             } else if (c.kind == TypeKind::Record) {
-                u32 def = 0;
-                u32 env = 0;
-                Why own = Why::None;
-                if (class_pattern(s, c.a, c.d, &def, &env, &own) && s->p->decls.data[def].own_scope != 0) {
-                    // (Nor one whose own operator== are none of them defaulted: the one
-                    // "a == a" chooses, if any, is not the comparison of the bytes.)
-                    u32 scope = s->p->decls.data[def].own_scope;
-                    const u32* equals = s->p->names.find((u64{scope} << 32) | (kNameOperatorTok + static_cast<u32>(Tok::EqualEqual)));
-                    bool defaulted = false;
-                    bool declared = false;
-                    for (u32 x = equals != nullptr ? *equals : 0, steps = 0; x != 0 && steps < 64; x = s->p->decls.data[x].prev_named, ++steps) {
-                        const Decl& d = s->p->decls.data[x];
-                        if (d.scope != scope || d.kind != DeclKind::Function) continue;
-                        declared = true;
-                        const DeclSyntax* fx = syntax_or_null(s, x);
-                        if (fx == nullptr || (fx->extra & kSyntaxDefaulted)) defaulted = true;
-                    }
-                    if (equals == nullptr || (declared && !defaulted)) result = Answer::No;
-                    // (A defaulted one of an empty class: its one byte is no part of its value,
-                    // so comparing it is not comparing the bytes, as clang has it.)
-                    if (result == Answer::Unknown && defaulted && class_trait(s, Trait::IsEmpty, types[0], why) == Answer::Yes) result = Answer::No;
+                // A class: where its operator== is defaulted, all the way down, and its value is
+                // all of its bytes (not of an empty class, whose one byte is none of its value;
+                // trivially copyable or not), as clang has it.
+                Answer equality = defaulted_equality(s, types[0], 0);
+                if (equality == Answer::No) result = Answer::No;
+                if (equality == Answer::Yes) {
+                    i64 bits = unique_bits(s, types[0], why, 0, true);
+                    if (bits > 0) result = Answer::Yes;
+                    if (bits == -1 || bits == 0) result = Answer::No;
                 }
             }
             break;

@@ -2326,8 +2326,8 @@ bool lambda_c_variadic(Sema* s, u32 lambda) {
 }
 
 // The template parameters of the lambda's own ("[]<typename C>(Base<C>& Line)") that its
-// parameters' types name, up to `cap`: how many. Types (not packs of them, which a parameter pack
-// of its own takes), and values, packs too ("[]<uint32... I>(TIntegerSequence<uint32, I...>)").
+// parameters' types name, up to `cap`: how many. Types (packs of them only where no parameter
+// pack of its own takes them), and values, packs too ("[]<uint32... I>(TIntegerSequence<uint32, I...>)").
 u32 lambda_own_params(Sema* s, u32 lambda, u32* out, u32 cap) {
     const Parser* p = s->p;
     const Node n = p->nodes.data[lambda];
@@ -2337,11 +2337,14 @@ u32 lambda_own_params(Sema* s, u32 lambda, u32* out, u32 cap) {
         const DeclSyntax* sx = syntax_or_null(s, param);
         if (sx == nullptr) continue;
         u32 end = sx->decl_end > sx->spec_end ? sx->decl_end : sx->spec_end;
+        // (A pack of types in the type of a parameter that is no pack, "[]<class F, class... R>
+        // (L<F, R...>)", too: the type deduces it whole.)
+        bool own_pack = (p->decls.data[param].flags & kDeclPack) != 0;
         for (u32 tok = sx->spec_first; tok < end; ++tok) {
             u32 named = tok_at(s, tok).kind == Tok::Identifier ? p->tok_ref.data[tok] : 0;
             if (named == 0) continue;
             DeclKind kind = p->decls.data[named].kind;
-            if (kind != DeclKind::TemplateValueParam && (kind != DeclKind::TemplateTypeParam || (p->decls.data[named].flags & kDeclPack))) continue;
+            if (kind != DeclKind::TemplateValueParam && (kind != DeclKind::TemplateTypeParam || ((p->decls.data[named].flags & kDeclPack) && own_pack))) continue;
             // (Declared between the "[" and the parameters: the lambda's own.)
             u32 at = p->decls.data[named].tok;
             if (at <= n.tok || at >= p->decls.data[n.ref].tok) continue;
@@ -8607,8 +8610,11 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
                 QualType target = node_type(t, n.first);
                 bool listed = false;
                 for (u32 arg = operand; arg != 0; arg = p->nodes.data[arg].next) listed = listed || p->nodes.data[arg].kind == NodeKind::InitList;
+                // (One argument that is a pack, "T(as...)", is as many as its elements: a
+                // constructor call, not a cast.)
+                bool several = operand != 0 && (p->nodes.data[operand].next != 0 || p->nodes.data[operand].kind == NodeKind::Pack);
                 if (target != 0 && !is_unresolved(s, target) && canonical_type(s, target).kind == TypeKind::Record && !listed &&
-                    (operand == 0 || p->nodes.data[operand].next != 0)) {
+                    (operand == 0 || several)) {
                     int all = 1;
                     for (u32 arg = operand; arg != 0 && all != 0; arg = p->nodes.data[arg].next) {
                         int one = expr_valid(t, arg, depth + 1);
@@ -8625,7 +8631,7 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
                     if (chosen.kind == Overload::Chosen && chosen.implicit != kImplicitNone) return 1;
                     return constructor_usable(s, chosen);
                 }
-                if (target == 0 && !listed && operand != 0 && p->nodes.data[operand].next != 0) {
+                if (target == 0 && !listed && several) {
                     // "TStringView(Ptr, Size)": a class template's instance its arguments deduce.
                     int all = 1;
                     for (u32 arg = operand; arg != 0 && all != 0; arg = p->nodes.data[arg].next) {
@@ -8868,6 +8874,15 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
                 if (!converts(a, ca, cb, b.type) && !converts(b, cb, ca, a.type)) return 0;
             }
             return -1;
+        }
+        case NodeKind::SizeofPack: return 1;
+        case NodeKind::Sizeof: case NodeKind::Alignof: {
+            // "sizeof(as)", "sizeof(T)": the operand, an expression or a type.
+            const Node operand = n.first != 0 ? p->nodes.data[n.first] : Node{};
+            if (operand.kind != NodeKind::Type) return expr_valid(t, n.first, depth + 1);
+            Expr e = type_expr(t, node, 0);
+            if (t->invalid) return 0;
+            return e.type != 0 ? 1 : -1;
         }
         default: return -1;
     }

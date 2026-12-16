@@ -4147,18 +4147,32 @@ bool read_template_args(Sema* s, u32 less, Env env, Array<TArg>* out, Why* why) 
             // The packs have no arguments yet: the pattern is kept, for deduction. A pack that
             // is bound to another's expansion ("Seq..." given to an alias's "V...") is read as
             // that pattern, so the expansion names the other's parameters and not this one's.
+            // (Or to arguments before that expansion, "F, R..." given to "Vs..." of "template
+            // <size_t... Vs> using XS = IS<size_t, Vs...>": the pattern for each of them first.)
             bool forwarded = found != 0 && found <= 8;
+            u32 leading = 0;
             for (u32 i = 0; i < found && forwarded; ++i) {
                 TArg bound = {};
-                forwarded = find_binding(s, env.inst, packs[i], &bound) && bound.kind == ArgKind::Pack && pack_count(bound) == 1 &&
-                            s->targs.data[pack_first(bound)].kind == ArgKind::Expansion;
+                forwarded = find_binding(s, env.inst, packs[i], &bound) && bound.kind == ArgKind::Pack && pack_count(bound) >= 1 &&
+                            s->targs.data[pack_first(bound) + pack_count(bound) - 1].kind == ArgKind::Expansion &&
+                            (i == 0 || pack_count(bound) - 1 == leading);
+                leading = forwarded ? pack_count(bound) - 1 : 0;
+                for (u32 k = 0; k + 1 < pack_count(bound) && forwarded; ++k) forwarded = s->targs.data[pack_first(bound) + k].kind != ArgKind::Expansion;
+            }
+            for (u32 k = 0; k < leading && forwarded; ++k) {
+                pack_begin(s, packs, found, env, k);
+                TArg one = {};
+                bool ok = read_one_arg(s, first, stop, env, &one, why);
+                pack_end(s, found);
+                if (!ok) return false;
+                out->push(one);
             }
             for (u32 i = 0; i < found && forwarded; ++i) {
                 TArg bound = {};
                 find_binding(s, env.inst, packs[i], &bound);
                 PackSub sub = {};
                 sub.param = packs[i];
-                sub.arg = s->targs.data[s->targs.data[pack_first(bound)].value];
+                sub.arg = s->targs.data[s->targs.data[pack_first(bound) + pack_count(bound) - 1].value];
                 s->pack_subs.push(sub);
             }
             TArg pattern = {};

@@ -334,6 +334,7 @@ P0896R4_ranges_alg_shuffle
 P0896R4_ranges_alg_stable_partition
 P0896R4_ranges_alg_swap_ranges
 P0896R4_ranges_algorithm_machinery
+P0896R4_ranges_iterator_machinery
 P0896R4_ranges_test_machinery
 P0896R4_ranges_to_address
 P0896R4_views_counted_death
@@ -444,6 +445,7 @@ P2442R1_views_slide_death
 P2443R1_views_chunk_by
 P2445R1_forward_like
 P2467R1_exclusive_mode_fstreams
+P2474R2_views_repeat_death
 P2494R2_move_only_range_adaptors
 P2517R1_apply_conditional_noexcept
 P2590R2_explicit_lifetime_management

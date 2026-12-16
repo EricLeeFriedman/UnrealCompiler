@@ -3198,6 +3198,18 @@ OverloadResult resolve_call(Sema* s, u32 function, u32 first, u32 name, u32 inst
         // declared in a namespace is not found by a qualified name.
         bool is_member = first != 0 && p->scopes.data[p->decls.data[first].scope].kind == ScopeKind::Class;
         add_scope_candidates(&set, first, inst, object, args, argc, false, is_member, nullptr, 0);
+        if (first != 0 && !is_member && p->scopes.data[p->decls.data[first].scope].kind == ScopeKind::Namespace) {
+            // The functions of that name in the namespace's inline namespaces are its own too:
+            // "std::hypot" with "hypot(double, double, double)" declared in std and the
+            // two-argument ones in the inline namespace that "using ::hypot;" is in.
+            u32 level[32] = {};
+            u32 level_count = 0;
+            linked_scopes(p, p->decls.data[first].scope, level, &level_count, 32, true);
+            for (u32 i = 1; i < level_count; ++i) {
+                const u32* found = p->names.find((u64{level[i]} << 32) | p->decls.data[first].name);
+                if (found != nullptr && *found != 0) add_scope_candidates(&set, *found, 0, nullptr, args, argc, false, false, nullptr, 0);
+            }
+        }
     }
     out = choose(&set);
     temp_end(temp);

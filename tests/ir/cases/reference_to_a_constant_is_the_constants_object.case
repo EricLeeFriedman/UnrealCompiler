@@ -1,0 +1,8 @@
+template <class T>
+constexpr T* addr(T& t) noexcept { return __builtin_addressof(t); }
+constexpr int g_int = 7;
+int run() {
+  const int* a = addr(g_int);
+  const int* b = &g_int;
+  return (addr(g_int) == &g_int) + 2 * (a == b) + 4 * (__builtin_addressof(g_int) == &g_int);
+}

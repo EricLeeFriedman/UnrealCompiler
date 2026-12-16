@@ -6636,7 +6636,7 @@ Val name_expr(Emit* e, u32 node) {
         }
         return function_address(e, fn, fn_inst, canonical(e->s, type) & ~kQualMask);
     }
-    if (decl != 0 && e->s->p->decls.data[decl].kind == DeclKind::Concept) {
+    if (decl != 0 && named_concept(e->s->p, decl) != 0) {
         Expr typed = body_expr(&e->typer, node);
         if (typed.type == 0) return fail(e, "a name with no type");
         return constant_expr(e, node, typed.type);

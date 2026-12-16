@@ -1946,6 +1946,11 @@ QualType deduced_class_variable(Typer* t, u32 decl, u32 depth) {
     // initializer, "TLess Less;": deduced from no arguments.)
     u32 name_tok = sx->spec_end - 1;
     u32 named = name_tok < p->tok_ref.count && tok_at(s, name_tok).kind == Tok::Identifier ? p->tok_ref.data[name_tok] : 0;
+    // ("using std::reverse_iterator;" then "reverse_iterator I{It}": the template it names.)
+    for (u32 steps = 0; steps < 4 && named != 0 && p->decls.data[named].kind == DeclKind::UsingDecl &&
+                        p->scopes.data[p->decls.data[named].scope].kind == ScopeKind::Namespace; ++steps) {
+        named = p->decls.data[named].target;
+    }
     if (named == 0 || (p->decls.data[named].kind != DeclKind::ClassTemplate && p->decls.data[named].kind != DeclKind::AliasTemplate)) return 0;
     Tok op = Tok::None;
     if (!simple_declarator(s, decl, &op) || op != Tok::None) return 0;
@@ -7272,6 +7277,9 @@ Expr conditional_of(Sema* s, const Expr& a, const Expr& b, bool* invalid) {
             bool not_b = to_b.kind == Overload::None || (to_b.kind == Overload::Unknown && to_b.why == kWhyNoCandidate);
             if (to_a.kind == Overload::Chosen && not_b) return prvalue(ta);
             if (to_b.kind == Overload::Chosen && not_a) return prvalue(tb);
+            // (Each made from the other, "c ? tuple<const int&>{} : tuple<int>{}": ill-formed,
+            // [expr.cond]/4.)
+            if (to_a.kind == Overload::Chosen && to_b.kind == Overload::Chosen) *invalid = true;
         }
         return unknown();
     }
@@ -7385,11 +7393,9 @@ QualType deduced_class(Typer* t, u32 type_node, u32 first_arg, u32 depth) {
         }
         first_arg = p->nodes.data[first_arg].first;
     }
+    // ("zip_view{std::forward<Rs>(rs)...}": a pack's elements, each an argument.)
     for (u32 arg = first_arg; arg != 0; arg = p->nodes.data[arg].next) {
-        if (argc == kMaxCallArgs || p->nodes.data[arg].kind == NodeKind::InitList || p->nodes.data[arg].kind == NodeKind::Pack) return 0;
-        args[argc] = type_expr(t, arg, depth + 1);
-        if (args[argc].type == 0) return 0;
-        ++argc;
+        if (p->nodes.data[arg].kind == NodeKind::InitList || !typed_arguments(t, arg, args, &argc, depth)) return 0;
     }
     return deduce_class_arguments(s, key, owner, args, argc, tn.tok);
 }
@@ -9002,6 +9008,56 @@ static int lambda_noexcept(Sema* s, u32 lambda) {
     return 0;
 }
 
+static int expression_throws(Typer* t, u32 node, u32 depth);
+
+// Whether a lambda is declared noexcept for the call at `call` of its object, of type `closure`,
+// given what lambda_noexcept says (`declared`): a "noexcept(condition)" read with the call's
+// types for its "auto" parameters, "[](auto& It) noexcept(noexcept(*It))". 1, 0, or -1 if not
+// told. The function the call calls, its parameters' types, in *function_out where known.
+static int lambda_noexcept_for_call(Typer* t, u32 lambda, u32 call, QualType closure, int declared, QualType* function_out) {
+    Sema* s = t->s;
+    const Parser* p = s->p;
+    const Node& ln = p->nodes.data[lambda];
+    Expr args[kMaxCallArgs] = {};
+    u32 argc = 0;
+    for (u32 arg = p->nodes.data[p->nodes.data[call].first].next; arg != 0; arg = p->nodes.data[arg].next) {
+        if (p->nodes.data[arg].kind == NodeKind::InitList || !typed_arguments(t, arg, args, &argc, 0)) return declared;
+    }
+    QualType function = body_closure_function(t, closure, args, argc);
+    if (function == 0) return declared;
+    *function_out = function;
+    if (declared >= 0 || ln.last == 0) return declared;
+    u32 body = p->nodes.data[ln.last].tok;
+    u32 tok = ln.tok;
+    if (tok_is(s, tok, Tok::LSquare)) tok = skip_group(s, tok, body);
+    if (tok != 0 && tok < body && tok_is(s, tok, Tok::Less)) {
+        u32 after = skip_template_args(s, tok);
+        if (after != 0) tok = after;
+    }
+    if (tok != 0 && tok < body && tok_is(s, tok, Tok::LParen)) tok = skip_group(s, tok, body);
+    for (; tok != 0 && tok < body && kw_at(s, tok) != Kw::noexcept_; ++tok) {}
+    const u32* condition = tok != 0 && tok < body ? p->noexcepts.find(tok) : nullptr;
+    if (condition == nullptr) return -1;
+    Typer there = *t;
+    if (!body_closure_begin(s, &there, closure, function)) return -1;
+    u32 pushed = bind_auto_subs(&there);
+    int result = -1;
+    const Node& cn = p->nodes.data[*condition];
+    if (cn.kind == NodeKind::Noexcept && cn.first != 0 && s->unevaluated <= kMaxUnevaluated) {
+        // ("noexcept(noexcept(e))": whether e may throw, typed inside the lambda for this call.)
+        ++s->unevaluated;
+        int throws = expression_throws(&there, cn.first, 1);
+        --s->unevaluated;
+        result = throws < 0 ? -1 : throws == 0 ? 1 : 0;
+    } else {
+        Value value = {};
+        Why why = Why::None;
+        if (eval_node(s, *condition, there.env, &value, &why)) result = value.bits != 0 ? 1 : 0;
+    }
+    s->pack_subs.truncate(s->pack_subs.count - pushed);
+    return result;
+}
+
 // Whether calling function `fn` (in `inst`) may throw, by its exception specification: 0 if it
 // certainly does not, 1 if it may, -1 if not told.
 static int function_throws(Sema* s, u32 fn, u32 inst, u32 depth) {
@@ -9135,14 +9191,34 @@ static int expression_throws(Typer* t, u32 node, u32 depth) {
                 QualType types[9] = {canonical(s, typed.type) & ~kQualMask};
                 Expr given[8] = {};
                 u32 count = 1;
-                for (u32 a = first; a != 0; a = p->nodes.data[a].next) {
-                    if (count == 9 || p->nodes.data[a].kind == NodeKind::Pack || p->nodes.data[a].kind == NodeKind::InitList) return -1;
+                // (One argument: false if it has no type.)
+                auto argument = [&](u32 a) -> bool {
+                    if (count == 9 || p->nodes.data[a].kind == NodeKind::InitList) return false;
                     Expr e = type_expr(t, a, 0);
-                    if (e.type == 0 || is_unresolved(s, e.type)) return -1;
+                    if (e.type == 0 || is_unresolved(s, e.type)) return false;
                     Type ec = canonical_type(s, e.type);
                     QualType bare = ec.kind == TypeKind::LValueRef || ec.kind == TypeKind::RValueRef ? ec.a : e.type;
                     given[count - 1] = e;
                     types[count++] = e.category == kPrvalue ? bare : type_reference(s, bare, e.category == kXvalue);
+                    return true;
+                };
+                for (u32 a = first; a != 0; a = p->nodes.data[a].next) {
+                    if (p->nodes.data[a].kind != NodeKind::Pack) {
+                        if (!argument(a)) return -1;
+                        continue;
+                    }
+                    // ("tuple<R...>{invoke(f, vs)...}": an argument for each element, each of which
+                    // may throw in its turn.)
+                    PackUse use = {};
+                    if (!body_pack_use(t, a, &use)) return -1;
+                    for (u32 k = 0; k < use.count; ++k) {
+                        u32 before = body_pack_begin(t, use, k);
+                        u32 pattern = p->nodes.data[a].first;
+                        bool typed_one = argument(pattern);
+                        if (typed_one) child(pattern);
+                        body_pack_end(t, use, before);
+                        if (!typed_one) return -1;
+                    }
                 }
                 if (braces && count > 1) {
                     OverloadResult listed = resolve_constructor(s, types[0], given, count - 1, false, true);
@@ -9156,7 +9232,9 @@ static int expression_throws(Typer* t, u32 node, u32 depth) {
                 int r = itself ? 0 : constructing_throws(s, types, count);
                 if (r == 1) return 1;
                 if (r < 0) result = -1;
-                for (u32 a = first; a != 0; a = p->nodes.data[a].next) child(a);
+                for (u32 a = first; a != 0; a = p->nodes.data[a].next) {
+                    if (p->nodes.data[a].kind != NodeKind::Pack) child(a);
+                }
                 return result;
             }
             u32 operand = n.first != 0 ? p->nodes.data[n.first].next : 0;
@@ -9205,7 +9283,11 @@ static int expression_throws(Typer* t, u32 node, u32 depth) {
             if (found != 1) return -1;
             QualType fn_type = 0;
             if (inst == ~0u) {
+                // (Its parameters' types for this call too, which say what making each from its
+                // argument does: none for a reference.)
+                QualType closure = static_cast<QualType>(static_cast<u32>(*s->callees.find(node_key(t, node))) << 3);
                 int declared = lambda_noexcept(s, fn);
+                if (depth < 8) declared = lambda_noexcept_for_call(t, fn, node, closure, declared, &fn_type);
                 if (declared == 0) return 1;
                 if (declared < 0) result = -1;
             } else {
@@ -9791,9 +9873,11 @@ QualType decltype_type(Sema* s, u32 tok, Env env, bool* invalid) {
         if (t.auto_count != 0 || t.auto_pack != 0) t.variant = hash_u64(variant ^ 0xD6E8FEB86659FD93ull) | 1;
         for (u32 i = 0; i < t.auto_count; ++i) t.auto_variants[i] = t.variant;
     }
-    if (t.variant == 0) {
+    {
         // In an expansion of a template's pack, "TTuple<decltype(Get<Indices>())...>": each
-        // element is typed apart, since what is kept for a node would tell them not.
+        // element is typed apart, since what is kept for a node would tell them not. (In a
+        // lambda's call too, "tuple<decltype(iter_move(declval<iterator_t<Rs>>()))...>" of the
+        // function's pack in "[]<class Z>(Z& z) { ... }".)
         u64 elements = 0;
         for (u32 i = 0; i < s->pack_subs.count; ++i) {
             const PackSub& sub = s->pack_subs.data[i];
@@ -9801,7 +9885,13 @@ QualType decltype_type(Sema* s, u32 tok, Env env, bool* invalid) {
             if (kind != DeclKind::TemplateTypeParam && kind != DeclKind::TemplateValueParam) continue;
             elements = hash_u64(elements ^ sub.arg.value ^ (sub.arg.type != 0 ? canonical(s, sub.arg.type) : 0) ^ (u64{sub.param} << 32));
         }
-        if (elements != 0) t.variant = hash_u64(elements ^ 0x9E3779B97F4A7C15ull) | 1;
+        if (elements != 0) {
+            u64 before = t.variant;
+            t.variant = hash_u64(before ^ elements ^ 0x9E3779B97F4A7C15ull) | 1;
+            for (u32 i = 0; i < t.auto_count; ++i) {
+                if (t.auto_variants[i] == before) t.auto_variants[i] = t.variant;
+            }
+        }
     }
     if (t.lambda_count == 0 && names_init_capture(s, *kept, 0)) {
         // Inside a lambda, of a variable its capture list declares, "decltype(Callback(T{}, 0))"

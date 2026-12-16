@@ -4044,7 +4044,14 @@ QualType declared_type(Emit* e, u32 decl) {
 Val constant_expr(Emit* e, u32 node, QualType type) {
     Value value = {};
     Why why = Why::None;
-    if (!eval_node(e->s, node, e->typer.env, &value, &why)) return fail(e, "an expression that should be a constant and has no value here");
+    // (In a lambda with "auto" parameters or template parameters of its own, one that names
+    // them is read with this call's: "constexpr bool IsConst = same_as<L, const L>;".)
+    // (Not inside an expansion of their pack, whose element is bound already.)
+    bool bind = (e->typer.auto_count != 0 || e->typer.auto_pack != 0 || e->typer.own_value_count != 0) && e->typer.pack_at == 0;
+    u32 pushed = bind ? bind_auto_subs(&e->typer) : 0;
+    bool known = eval_node(e->s, node, e->typer.env, &value, &why);
+    if (pushed != 0) e->s->pack_subs.truncate(e->s->pack_subs.count - pushed);
+    if (!known) return fail(e, "an expression that should be a constant and has no value here");
     return constant_of(e, type, value);
 }
 
@@ -20331,25 +20338,31 @@ i32 generic_lambda_for(Emit* e, u32 index, QualType closure, const Expr* given, 
 i32 namespace_lambda(Emit* e, const Type& c) {
     Sema* s = e->s;
     const Parser* p = s->p;
-    if (c.kind != TypeKind::Closure || c.d != 0) return -1;
+    if (c.kind != TypeKind::Closure) return -1;
     const u64* site = s->lambda_functions.find(c.a);
     if (site == nullptr || (*site >> 32) != 0) return -1;
     u32 var = static_cast<u32>(*site & 0xFFFFFFFFu);
     const Decl& vd = p->decls.data[var];
-    // (Or a static member's in its class, "constexpr static auto F = [](...) {...};".)
+    // (Or a static member's in its class, "constexpr static auto F = [](...) {...};", of a class
+    // template's instance too, `c.d`.)
     bool in_class = p->scopes.data[vd.scope].kind == ScopeKind::Class && vd.parent == p->scopes.data[vd.scope].owner;
     if (vd.kind != DeclKind::Var || vd.init != c.a || (p->scopes.data[vd.scope].kind != ScopeKind::Namespace && !in_class)) return -1;
+    if (c.d != 0 && !in_class) return -1;
     if (!tok_is(s, p->nodes.data[c.a].tok + 1, Tok::RSquare)) return -1;
     i32 known = -1;
     for (u32 i = 0; i < e->m->lambdas.count && known < 0; ++i) {
-        if (e->m->lambdas.data[i].node == c.a && e->m->lambdas.data[i].inst == 0) known = static_cast<i32>(i);
+        if (e->m->lambdas.data[i].node == c.a && e->m->lambdas.data[i].inst == c.d) known = static_cast<i32>(i);
     }
     // (Laid out already where its closure was copied, "GetIndexFunc CustomGetIndex =
     // Private::DefaultIndexGetter" of PCG's SortKeyIndicesByAttribute, and not generated yet.)
     if (known >= 0 && (e->m->lambdas.data[known].emitted || e->m->lambdas.data[known].generic)) return known;
     Typer around = e->typer;
     u32 this_class = e->this_class;
-    body_begin_variable(s, &e->typer, var);
+    if (c.d != 0) {
+        body_begin(s, &e->typer, var, c.d);
+    } else {
+        body_begin_variable(s, &e->typer, var);
+    }
     e->this_class = 0;
     i32 index = known >= 0 ? known : lambda_info(e, c.a);
     if (index >= 0 && !e->m->lambdas.data[index].generic) {
@@ -20436,7 +20449,7 @@ Val closure_call(Emit* e, u32 node, u32 object_node, const TArg* explicit_types,
     }
     // (Or one laid out and not generated yet, a namespace's lambda copied into a template's
     // argument: generated now.)
-    if (info == nullptr || (!info->emitted && !info->generic && c.d == 0)) {
+    if (info == nullptr || (!info->emitted && !info->generic)) {
         i32 index = namespace_lambda(e, c);
         if (e->why != nullptr) return Val{};
         if (index >= 0) info = &e->m->lambdas.data[index];
@@ -23951,6 +23964,19 @@ static void emit_global_made_here(Module* m, u32 var, QualType type, u32 inst, b
     u32 align = 0;
     Why why = Why::None;
     QualType held = canonical(s, type) & ~kQualMask;
+    const Type closure = canonical_type(s, held);
+    if (closure.kind == TypeKind::Closure && d.init != 0 && d.init == closure.a && tok_is(s, p->nodes.data[d.init].tok + 1, Tok::RSquare)) {
+        // The closure of a lambda that captures nothing, "static constexpr auto F = [](...)
+        // {...};" in a class template: no bytes to set, as emit_variable_here has it for one
+        // that is not an instance's.
+        m->used.data[index].defined = true;
+        bool comdat = is_inline;
+        const char* linkage = is_inline ? shared_linkage : linkage_of(s, var, inst, false, &comdat);
+        bool is_const = (qt_quals(canonical(s, type)) & kQualConst) != 0;
+        putf(m->out, "@\"%.*s\" = %s%s [1 x i8] zeroinitializer%s, align 1\n\n", S(name), linkage, is_const ? "constant" : "global", comdat ? ", comdat" : "");
+        if (comdat) putf(m->out, "$\"%.*s\" = comdat any\n\n", S(name));
+        return;
+    }
     bool object = canonical_type(s, held).kind == TypeKind::Record;
     if (!sema_size_align(s, held, &size, &align, &why) || size == 0 || (object && plain_layout(s, held) == nullptr)) {
         m->failed_globals.push(var);

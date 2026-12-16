@@ -1544,8 +1544,21 @@ bool parse_lambda(Parser* p) {
         if (at_kw(p, Kw::mutable_) || at_kw(p, Kw::constexpr_) || at_kw(p, Kw::consteval_) || at_kw(p, Kw::static_)) {
             bump(p);
         } else if (at_kw(p, Kw::noexcept_)) {
+            // ("noexcept(noexcept(*It))": its condition, which may name the parameters, is kept
+            // for the calls that judge it, as a function declarator's is.)
+            u32 noexcept_tok = p->pos;
             bump(p);
-            if (at(p, Tok::LParen)) ok = skip_balanced(p);
+            if (at(p, Tok::LParen)) {
+                bump(p);
+                u32 saved = nest_begin(p);
+                u32 saved_scope = p->scope;
+                if (d.proto_scope != 0) p->scope = d.proto_scope;
+                ok = parse_constant_expression(p);
+                if (ok && p->tentative == 0 && p->node != 0) p->noexcepts.put(noexcept_tok, p->node);
+                p->scope = saved_scope;
+                nest_end(p, saved);
+                ok = ok && expect(p, Tok::RParen, "expected ')' after noexcept's condition");
+            }
         } else if (at_kw(p, Kw::throw_)) {
             bump(p);
             if (at(p, Tok::LParen)) ok = skip_balanced(p);

@@ -7967,6 +7967,9 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
                 if (function == 0 && inside == 0 && site_sx != nullptr && !(site.flags & kDeclLocal) && site_scope.kind == ScopeKind::Namespace && of_variable_template) {
                     function = t->function;
                 }
+                // (Or a concept's requires-expression, "requires(const T& o) { [](...) {}(o); }":
+                // its closure is the concept's, in the instance it is judged for.)
+                if (function == 0 && inside == 0 && site.kind == DeclKind::Concept) function = t->function;
                 if (function == 0 && inside != 0) {
                     // (A lambda in the body of one in such an initializer: named, as that one is,
                     // with the variable, counted through its whole initializer.)
@@ -8661,6 +8664,10 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
         }
         case NodeKind::Number: case NodeKind::Char: case NodeKind::Bool: case NodeKind::Nullptr: case NodeKind::This:
         case NodeKind::String:
+            return type_expr(t, node, 0).type != 0 ? 1 : -1;
+        case NodeKind::Lambda:
+            // (A lambda-expression: well-formed, its object of a class of its own; what calling
+            // it takes is the call's to judge, "[]<class U>(const optional<U>&) {}(obj)".)
             return type_expr(t, node, 0).type != 0 ? 1 : -1;
         case NodeKind::Name: {
             Expr e = type_expr(t, node, 0);
@@ -12779,7 +12786,13 @@ QualType body_closure_function(Typer* t, QualType closure, const Expr* args, u32
                 // what the others and the written arguments say.)
                 // (Nor does one of a type the written arguments tell, "operator()<long>(5)" of
                 // "(T v)": the argument converts to it.)
-                if (args[count].type != 0 && !deduce_own_params(s, own, own_count, declared, &args[count], 0, own_slots) && explicit_count == 0) return 0;
+                if (args[count].type != 0 && !deduce_own_params(s, own, own_count, declared, &args[count], 0, own_slots) && explicit_count == 0) {
+                    // (Where nothing the lambda takes fits that argument, "[]<class U>(const
+                    // optional<U>&) {}(obj)" of a class that is no optional: no call, as a
+                    // requirement asks.)
+                    if (t->judging && !is_unresolved(s, args[count].type)) t->invalid = true;
+                    return 0;
+                }
             }
         }
         params[count] = type;

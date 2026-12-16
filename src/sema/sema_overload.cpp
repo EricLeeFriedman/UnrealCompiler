@@ -4061,6 +4061,11 @@ u32 class_conversion_to(Sema* s, QualType from, QualType to, u32* inst, bool exp
         if (d.scope != scope) continue;
         if (d.kind == DeclKind::FunctionTemplate && d.target != 0 && (explicit_too || !has_keyword(s, d.target, Kw::explicit_))) {
             u32 made = 0;
+            // (A deleted one is no conversion, and a function that is not a template is chosen
+            // before it: "explicit operator Order()" beside "template <class O> explicit
+            // operator O() const = delete".)
+            const DeclSyntax* template_syntax = syntax_or_null(s, d.target);
+            if (template_syntax != nullptr && (template_syntax->extra & kSyntaxDeleted)) continue;
             if (chosen == 0 && deduce_conversion(s, x, env, to, &made) == 1) {
                 *inst = made;
                 return d.target;

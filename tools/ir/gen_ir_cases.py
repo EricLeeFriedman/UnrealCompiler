@@ -28,7 +28,8 @@ A function that is not generated is a failure, except in a case whose name start
 "not_generated": those record what is left out and why.
 
 A case whose name ends in "_in_c" is C, not C++ (main.c, as clang-cl compiles a .c file), and
-defines `int run(void)`.
+defines `int run(void)`. One whose name ends in "_in_cpp23" is C++23 (main23.cpp), for what
+C++20 does not have: "m[i, j]".
 
 Off Windows (a Linux cloud container, say) both programs are built for the host instead: see
 retarget(). The modules ucc-frontend writes are the same on every host, so the files written are too.
@@ -102,12 +103,17 @@ DRIVER_C = '#include <stdio.h>\nextern "C" int run();\nint main() { printf("%d\\
 HOST_DRIVER_C = DRIVER_C
 
 
+def cpp_standard(source):
+    """C++23 for a case named "..._in_cpp23" (written as main23.cpp), else C++20."""
+    return "-std=c++23" if source.endswith("23.cpp") else "-std=c++20"
+
+
 def language(source):
-    """clang's flags for `source`: C for a .c file, else C++20. (clang++ takes a .c file as C++
+    """clang's flags for `source`: C for a .c file, else C++20 (C++23 for main23.cpp). (clang++ takes a .c file as C++
     unless told; "-x none" after it puts the files that follow back to their own. C89's implicit
     declarations and implicit int, and a "return;" in a function that returns a value, errors in
     clang since 16, stay warnings, as clang-cl has them for a .c file.)"""
-    return ["-x", "c", "-std=gnu17", "-Wno-error=implicit-function-declaration", "-Wno-error=implicit-int", "-Wno-error=return-mismatch", "-Wno-error=return-type", source, "-x", "none"] if source.endswith(".c") else ["-std=c++20", source]
+    return ["-x", "c", "-std=gnu17", "-Wno-error=implicit-function-declaration", "-Wno-error=implicit-int", "-Wno-error=return-mismatch", "-Wno-error=return-type", source, "-x", "none"] if source.endswith(".c") else [cpp_standard(source), source]
 HOST_RUNTIME = r"""#include <stdlib.h>
 extern "C" {
 int _fltused;
@@ -268,7 +274,7 @@ def build_and_run(clang, folder, source, exe, optimize):
     level = "-O2" if optimize else "-O0"
     dll = os.path.exists(os.path.join(folder, "dll.cpp"))
     if os.name == "nt":
-        command = [clang, "--target=x86_64-pc-windows-msvc", "-msse4.2", "-w", level, *language(source), "-std=c++20", "driver.cpp", "-o", exe] + (["dll.cpp"] if dll else [])
+        command = [clang, "--target=x86_64-pc-windows-msvc", "-msse4.2", "-w", level, *language(source), cpp_standard(source), "driver.cpp", "-o", exe] + (["dll.cpp"] if dll else [])
     else:
         error = retarget(clang, folder, source, exe + ".ll") or (retarget(clang, folder, "dll.cpp", "dll.ll") if dll else "")
         if error:
@@ -310,7 +316,7 @@ def main():
             folder = os.path.join(work, f"{index:03d}")
             os.makedirs(folder)
             in_c = case["name"].endswith("_in_c")
-            main_file = "main.c" if in_c else "main.cpp"
+            main_file = "main.c" if in_c else "main23.cpp" if case["name"].endswith("_in_cpp23") else "main.cpp"
             for name, text in ((main_file, case["text"]), ("driver.cpp", DRIVER_C if in_c else DRIVER), ("predefines.h", ""),
                                ("host_driver.cpp", HOST_DRIVER_C if in_c else HOST_DRIVER), ("host_runtime.cpp", HOST_RUNTIME)):
                 with open(os.path.join(folder, name), "w", encoding="utf-8", newline="\n") as f:

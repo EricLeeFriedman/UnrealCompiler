@@ -7761,7 +7761,28 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
         }
         case NodeKind::Subscript: {
             u32 index_node = p->nodes.data[n.first].next;
-            if (index_node == 0 || p->nodes.data[index_node].next != 0) return unknown();
+            if (index_node == 0 || p->nodes.data[index_node].next != 0) {
+                // "m[i, j]" and "m[]": an operator[] of the object's class that takes as many
+                // (C++23), mdspan's.
+                Expr object = type_expr(t, n.first, depth + 1);
+                if (object.type == 0 || t->in_template) return unknown();
+                const Type oc = canonical_type(s, object.type);
+                if (oc.kind != TypeKind::Record) return unknown();
+                Expr args[kMaxCallArgs] = {};
+                u32 at = 0;
+                for (u32 a = index_node; a != 0; a = p->nodes.data[a].next) {
+                    if (p->nodes.data[a].kind == NodeKind::InitList || !typed_arguments(t, a, args, &at, depth)) return unknown();
+                }
+                u32 found = 0;
+                u32 inst = 0;
+                Why why = Why::None;
+                if (lookup_in_class(s, oc.a, oc.d, kNameOperatorSubscript, &found, &inst, &why, 0) != Found::Yes) return unknown();
+                OverloadResult r = resolve_call(s, t->function, found, kNameOperatorSubscript, inst, &object, args, at, false, nullptr, 0);
+                if (r.kind != Overload::Chosen) return unknown();
+                judge_chosen(t, r.decl);
+                note_callee(s, node_key(t, node), r.decl, r.inst);
+                return r.value;
+            }
             Expr object = type_expr(t, n.first, depth + 1);
             Expr index = type_expr(t, index_node, depth + 1);
             if (object.type == 0) return unknown();

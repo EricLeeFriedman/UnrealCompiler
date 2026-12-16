@@ -12018,6 +12018,18 @@ Val operator_call(Emit* e, u32 node) {
     bool implicit_equal = d.kind == DeclKind::Function && d.name == kNameOperatorTok + static_cast<u32>(Tok::Spaceship) &&
                           (relation == Tok::EqualEqual || relation == Tok::ExclaimEqual);
     if (d.kind != DeclKind::Function || (d.name != written && !negated && !three_way && !implicit_equal)) return fail(e, "an operator decided by another operator's function");
+    u32 index_node = n.kind == NodeKind::Subscript ? p->nodes.data[n.first].next : 0;
+    if (n.kind == NodeKind::Subscript && (index_node == 0 || p->nodes.data[index_node].next != 0)) {
+        // "m[i, j]" and "m[]" (C++23): the object's operator[] called with the indices.
+        u32 args[kMaxCallArgs] = {};
+        u32 argc = 0;
+        for (u32 arg = index_node; arg != 0; arg = p->nodes.data[arg].next) {
+            if (argc == kMaxCallArgs) return fail(e, "a subscript with this many indices");
+            args[argc++] = arg;
+        }
+        e->into = into;
+        return emit_call(e, node, callee, callee_inst, n.first, false, args, argc, false);
+    }
     u32 operands[2] = {n.first, n.first != n.last ? n.last : 0};
     if (implicit_equal) {
         Val sides[2] = {};

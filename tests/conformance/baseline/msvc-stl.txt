@@ -320,6 +320,7 @@ P0896R4_ranges_to_address
 P0896R4_views_counted_death
 P0896R4_views_empty
 P0896R4_views_iota_death
+P0896R4_views_single
 P0898R3_identity
 P0943R6_stdatomic_h
 P0952R2_new_generate_canonical

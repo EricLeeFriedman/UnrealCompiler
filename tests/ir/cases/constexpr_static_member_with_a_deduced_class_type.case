@@ -1,0 +1,23 @@
+template <class T, int N>
+struct array {
+    T data[N];
+};
+template <class T, class... U>
+array(T, U...) -> array<T, 1 + sizeof...(U)>;
+
+struct P {
+    int a, b;
+};
+
+struct inst {
+    // The class is deduced from the initializer, and the object is const and inline.
+    static constexpr array elements = {P{0, 42}, P{1, 43}, P{2, 44}};
+
+    template <class R>
+    static int call() {
+        auto pairs = elements;
+        return pairs.data[1].b + sizeof(R);
+    }
+};
+
+int run() { return inst::call<int>() == 47 && inst::call<char>() == 44 && inst::elements.data[2].b == 44; }

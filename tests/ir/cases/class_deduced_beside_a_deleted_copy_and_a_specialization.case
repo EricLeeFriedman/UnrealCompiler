@@ -1,0 +1,37 @@
+struct Mutex {
+    int locked = 0;
+    void lock() { ++locked; }
+    void unlock() { locked += 10; }
+};
+
+template <class... Ms>
+struct Lock {
+    explicit Lock(Ms&...) {}
+    ~Lock() noexcept {}
+    Lock(const Lock&) = delete;
+    Lock& operator=(const Lock&) = delete;
+};
+
+template <class M>
+struct Lock<M> {
+    M& m;
+    explicit Lock(M& x) : m(x) { m.lock(); }
+    ~Lock() noexcept { m.unlock(); }
+    Lock(const Lock&) = delete;
+    Lock& operator=(const Lock&) = delete;
+};
+
+template <>
+struct Lock<> {
+    explicit Lock() = default;
+    Lock(const Lock&) = delete;
+    Lock& operator=(const Lock&) = delete;
+};
+
+int run() {
+    Mutex m;
+    {
+        Lock guard(m);
+    }
+    return m.locked;
+}

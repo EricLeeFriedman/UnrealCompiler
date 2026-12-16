@@ -1805,6 +1805,23 @@ static QualType deduce_class_with(Sema* s, u32 tmpl, u32 parent, const Expr* arg
             }
         }
         if (declared != ft.c) return 0;
+        if (ft.c == 1 && !pack) {
+            // (A copy or move constructor, "scoped_lock(const scoped_lock&)": its guide is the copy
+            // of a specialization, made above, and takes nothing else. Its parameter is written
+            // as the class's own name with no arguments.)
+            u32 param = 0;
+            for (u32 c = p->decls.data[fn].first_child; c != 0 && param == 0; c = p->decls.data[c].next) {
+                if (p->decls.data[c].kind == DeclKind::Param) param = c;
+            }
+            const DeclSyntax* sx = param != 0 ? syntax_or_null(s, param) : nullptr;
+            bool own_name = false;
+            for (u32 k = sx != nullptr ? sx->spec_first : 0; sx != nullptr && k < sx->spec_end; ++k) {
+                if (tok_at(s, k).kind != Tok::Identifier || k >= p->tok_ref.count) continue;
+                u32 named = p->tok_ref.data[k];
+                own_name = named != 0 && (named == cls || named == tmpl || (p->decls.data[named].name == p->decls.data[tmpl].name && p->decls.data[named].kind == DeclKind::Class)) && !(k + 1 < p->toks.count && tok_is(s, k + 1, Tok::Less));
+            }
+            if (own_name) continue;
+        }
         // "Combo(const Vs&... v)": a last parameter that is a pack of one of the class's packs
         // takes every argument left, each against its pattern.
         QualType expansion = pack ? canonical(s, s->type_lists.data[ft.b + ft.c - 1]) : 0;

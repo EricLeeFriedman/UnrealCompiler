@@ -48,6 +48,7 @@ struct Eval {
     Value** returned_place;  // for a call whose result is assigned to, "r[i] = v" by a class's
                              // operator[]: where its return statement puts the place it names
     bool in_default_argument;  // a parameter's default argument: where a call is written is not known
+    u32 call_node;             // the call eval_call is about to make, for eval_call_in (which is given a copy)
 };
 
 // A parameter declared inside a function's body, not one of the function's own: a
@@ -5506,6 +5507,8 @@ static bool static_storage_var(Sema* s, u32 decl) {
 bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
     Sema* s = e->s;
     const Parser* p = s->p;
+    u32 call_node = e->call_node != 0 && p->nodes.data[e->call_node].first == n.first ? e->call_node : 0;
+    e->call_node = 0;
     if (n.first == 0 || e->calls >= 1024) return fail(e, Why::Call);
     // ("(std::max)(a, b)": the name in parentheses, as macros keep max from being one.)
     u32 first_arg = p->nodes.data[n.first].next;
@@ -5621,10 +5624,21 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
     } else {
         if (int done = base_assign_call(e, callee, first_arg, out, depth); done >= 0) return done == 1;
         Why saved = e->why;
+        u32 found_by_arguments = 0;
+        u32 found_inst = 0;
         if (!resolve_name(e, callee, &found, &inst)) {
-            // Which function is meant is not known: that is a call this stage cannot make.
-            if (e->why == Why::Constant) e->why = saved == Why::None ? Why::Call : saved;
-            return false;
+            // (A name ordinary lookup does not find, found in the arguments' namespaces,
+            // "to_bool(IsCommon)" of an enumeration in another namespace: the function the
+            // call's typing chose.)
+            if ((callee.extra == 0 || callee.extra == callee.tok) && call_node != 0 && operator_function(s, call_node, e->env, &found_by_arguments, &found_inst, nullptr)) {
+                e->why = saved;
+                found = found_by_arguments;
+                inst = found_inst;
+            } else {
+                // Which function is meant is not known: that is a call this stage cannot make.
+                if (e->why == Why::Constant) e->why = saved == Why::None ? Why::Call : saved;
+                return false;
+            }
         }
         // ("f()" naming a member function, in another of the same object's: that object.)
         if (found != 0 && p->scopes.data[p->decls.data[found].scope].kind == ScopeKind::Class && is_record_value(s, e->this_value)) {
@@ -7788,7 +7802,9 @@ bool eval(Eval* e, u32 node, Value* out, u32 depth) {
             if (n.first != 0 && n.first == n.last) return eval(e, n.first, out, depth + 1);
             return fail(e, Why::Constant);
         }
-        case NodeKind::Call: return eval_call(e, n, out, depth);
+        case NodeKind::Call:
+            e->call_node = node;
+            return eval_call(e, n, out, depth);
         case NodeKind::Builtin: {
             if (kw_at(s, n.tok) == Kw::builtin_types_compatible_p) return types_compatible_value(e, n.first, out);
             if (kw_at(s, n.tok) == Kw::builtin_choose_expr || kw_at(s, n.tok) == Kw::generic_) return eval_chosen(e, node, out, depth);

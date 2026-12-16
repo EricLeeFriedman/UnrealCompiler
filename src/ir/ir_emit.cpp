@@ -11673,7 +11673,7 @@ Val call_expr(Emit* e, u32 node) {
         {
             // "f.operator()<T>(args)" of a lambda's closure.
             u32 object_node = 0;
-            TArg written[4] = {};
+            TArg written[kMaxExplicitOwn] = {};
             u32 written_count = 0;
             if (body_closure_member_call(&e->typer, node, &object_node, written, &written_count)) {
                 e->into = into;

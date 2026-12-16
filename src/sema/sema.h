@@ -437,6 +437,9 @@ struct ClosureBind {
 UC_ASSERT_PLAIN_DATA(ClosureBind);
 
 enum : u32 { kMaxReturnsDeducing = 256 };
+// How many template arguments a call of a lambda's own template parameters may write,
+// "f.template operator()<A, B, Cs...>()" (their packs opened up).
+enum : u32 { kMaxExplicitOwn = 8 };
 
 // A class being read where a type alias is written in it: its members from `before` on are
 // not declared yet.
@@ -577,7 +580,7 @@ struct Sema {
                                         // question, and whatever asked was left out for it
     u64 eval_stack;                     // where the stack was when the outermost constexpr call being run
                                         //   began (an address), 0 outside one: how deep its calls go
-    TArg explicit_own[4];               // the template arguments written for a call of a lambda with template parameters
+    TArg explicit_own[kMaxExplicitOwn]; // the template arguments written for a call of a lambda with template parameters
     u32 explicit_own_count;             //   of its own, "f.operator()<T>()", while that call is typed: how many (bind_auto_params)
     u32 own_pattern;                    // a class template's definition whose constructors are read as guides: its typedefs
                                         //   that are just its parameters are read as those parameters (deduce_class_arguments)

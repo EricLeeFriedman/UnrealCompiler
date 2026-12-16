@@ -2786,7 +2786,7 @@ QualType closure_result(Typer* t, u32 lambda, u32 depth, const QualType* bound =
     if (u32 bind = closure_bind(t, lambda); bind != 0 && t->pack_at == 0) key = closure_key(lambda, t->body_inst, bind);
     u64 variant = 0;
     // (Template arguments written for this call, "f.operator()<T>()": bound with its types.)
-    TArg explicit_types[4] = {};
+    TArg explicit_types[kMaxExplicitOwn] = {};
     u32 explicit_count = bound != nullptr ? s->explicit_own_count : 0;
     for (u32 i = 0; i < explicit_count; ++i) explicit_types[i] = s->explicit_own[i];
     s->explicit_own_count = 0;
@@ -4356,7 +4356,7 @@ bool lambda_explicit_args(Typer* t, const Node& member, TArg* out, u32* count) {
     Array<TArg> args = {};
     args.init(&s->scratch, 4);
     Why why = Why::None;
-    bool ok = read_body_template_args(t, less, &args, &why) && args.count <= 4;
+    bool ok = read_body_template_args(t, less, &args, &why) && args.count <= kMaxExplicitOwn;
     for (u32 i = 0; ok && i < args.count; ++i) {
         const TArg& a = args.data[i];
         ok = (a.kind == ArgKind::Type || a.kind == ArgKind::Value) && (a.kind == ArgKind::Value || a.type != 0) && (a.type == 0 || !is_unresolved(s, a.type));
@@ -5723,7 +5723,7 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
                 closure.type = pt.kind == TypeKind::Pointer ? pt.a : 0;
             }
             if (closure.type != 0 && canonical_type(s, closure.type).kind == TypeKind::Closure) {
-                TArg written_types[4] = {};
+                TArg written_types[kMaxExplicitOwn] = {};
                 u32 written_count = 0;
                 if (!lambda_explicit_args(t, *target, written_types, &written_count)) return unknown();
                 for (u32 i = 0; i < written_count; ++i) s->explicit_own[i] = written_types[i];
@@ -8591,6 +8591,13 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
                 canonical_type(s, from.type).kind == TypeKind::Record && class_conversion_to(s, from.type, target, &converter_inst, true) != 0) {
                 return 1;
             }
+            // (Or none at all, to a number, an enumeration or a pointer, its constraints
+            // unsatisfied among them: ill-formed.)
+            if (is_static && target != 0 && !is_unresolved(s, target) && canonical_type(s, from.type).kind == TypeKind::Record) {
+                TypeKind to_kind = canonical_type(s, target).kind;
+                Expr converted = {};
+                if ((to_kind == TypeKind::Builtin || to_kind == TypeKind::Enum || to_kind == TypeKind::Pointer) && class_scalar_conversion(s, from, true, &converted) == 0) return 0;
+            }
             // To a class: as "T t(e)" would make it, by a constructor chosen for the value
             // ("static_cast<TStringView>(declval<FString&>())", UE::CConvertibleTo's test).
             // (None takes it, where every constructor was seen: ill-formed.)
@@ -8630,6 +8637,17 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
                     OverloadResult chosen = constructor_for(t, target, node, false, 0);
                     if (chosen.kind == Overload::Chosen && chosen.implicit != kImplicitNone) return 1;
                     return constructor_usable(s, chosen);
+                }
+                if (target == 0) {
+                    // ("zip_view<all_t<const A>>(a)" where all_t has no type: the type itself
+                    // fails, and so does the expression.)
+                    const Node tn = p->nodes.data[n.first];
+                    if (tn.kind == NodeKind::Type) {
+                        u32 pushed = t->auto_count != 0 || t->auto_pack != 0 || t->own_value_count != 0 ? bind_auto_subs(t) : 0;
+                        QualType read = read_type_id(s, tn.tok, tn.extra, t->env);
+                        if (pushed != 0) s->pack_subs.truncate(s->pack_subs.count - pushed);
+                        if (read != 0 && is_unresolved(s, read) && unresolved_why(s, read) == Why::Substitution) return 0;
+                    }
                 }
                 if (target == 0 && !listed && several) {
                     // "TStringView(Ptr, Size)": a class template's instance its arguments deduce.
@@ -8807,6 +8825,17 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
                 if (one < 0) all = -1;
             }
             if (all < 0) return -1;
+            {
+                // (A condition of a class that converts to no number or pointer, its explicit
+                // conversions too, or one whose constraints fail: ill-formed. CanBool's
+                // "r ? true : false".)
+                Expr condition = type_expr(t, n.first, 0);
+                Expr converted = {};
+                if (condition.type != 0 && !is_unresolved(s, condition.type) && canonical_type(s, condition.type).kind == TypeKind::Record &&
+                    class_scalar_conversion(s, condition, true, &converted) == 0) {
+                    return 0;
+                }
+            }
             if (type_expr(t, node, 0).type != 0) return 1;
             u32 yes = p->nodes.data[n.first].next;
             u32 no = yes != 0 ? p->nodes.data[yes].next : 0;
@@ -12186,7 +12215,7 @@ QualType body_closure_function(Typer* t, QualType closure, const Expr* args, u32
     if (c.kind != TypeKind::Closure || argc > kMaxCallArgs) return 0;
     const Node n = p->nodes.data[c.a];
     // (Template arguments written for the call, "f.operator()<T>()": kept for its result.)
-    TArg explicit_types[4] = {};
+    TArg explicit_types[kMaxExplicitOwn] = {};
     u32 explicit_count = s->explicit_own_count;
     for (u32 i = 0; i < explicit_count; ++i) explicit_types[i] = s->explicit_own[i];
     s->explicit_own_count = 0;

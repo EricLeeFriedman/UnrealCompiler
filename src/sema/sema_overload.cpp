@@ -4245,6 +4245,13 @@ u32 class_conversion_to(Sema* s, QualType from, QualType to, u32* inst, bool exp
             const DeclSyntax* template_syntax = syntax_or_null(s, d.target);
             if (template_syntax != nullptr && (template_syntax->extra & kSyntaxDeleted)) continue;
             if (chosen == 0 && deduce_conversion(s, x, env, to, &made) == 1) {
+                // (For an rvalue, not "operator T() &" and for an lvalue, not "operator T() &&",
+                // as the functions that are not templates are chosen: the instance's own type
+                // holds the qualifier.)
+                QualType made_type = decl_type(s, d.target, made);
+                u32 made_flags = made_type != 0 && !is_unresolved(s, made_type) ? canonical_type(s, made_type).flags : 0;
+                if (rvalue && (made_flags & kTypeRefLValue) && !(made_flags & kTypeConst)) continue;
+                if (lvalue && (made_flags & kTypeRefRValue)) continue;
                 *inst = made;
                 return d.target;
             }

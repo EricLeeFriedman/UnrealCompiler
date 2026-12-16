@@ -1,0 +1,12 @@
+struct Out { int v; };
+struct Src {
+    int x;
+    template <class U> operator U() const& { U u = {}; u.v = 1; return u; }
+    template <class U> operator U() && { U u = {}; u.v = 2; return u; }
+};
+int run() {
+    Src a = {5};
+    Out o1 = a;
+    Out o2 = static_cast<Src&&>(a);
+    return o1.v * 10 + o2.v;
+}

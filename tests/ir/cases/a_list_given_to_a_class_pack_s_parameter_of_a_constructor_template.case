@@ -1,0 +1,16 @@
+// A braced list given to a parameter of a constructor template's that the class's own pack
+// makes, "const R&..." of "S<T, R...>", is converted to it: the pack is given by the class,
+// nothing is deduced from the list (tuple<int, double>{allocator_arg, alloc, {}, {}}).
+struct Al {};
+template <class T, class... R> struct S {
+  int n;
+  template <class A> S(int, const A&, const T&, const R&...) : n(1) {}
+  S(int) : n(0) {}
+};
+int run() {
+  Al a;
+  S<int, double> s1(0, a, {}, {});
+  S<int, double, char> s2(0, a, 1, {}, 'c');
+  S<int> s3(0, a, {});
+  return s1.n + s2.n * 10 + s3.n * 100;
+}

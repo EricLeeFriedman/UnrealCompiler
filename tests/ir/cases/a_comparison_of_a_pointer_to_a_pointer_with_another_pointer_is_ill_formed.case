@@ -1,0 +1,29 @@
+// "a == b" of a T** and a T* (or a pointer to a function): their pointees are not alike, so
+// no pointer type both convert to, and a requirement that compares them is not met. That
+// leaves one overload where two were viable: "g(first, last)" beside "g(range, pred)".
+
+struct S {};
+
+template <class A, class B>
+concept Comparable = requires(const A& a, const B& b) { a == b; };
+
+template <class I, class E>
+    requires Comparable<E, I>
+int g(I, E) {
+    return 1;
+}
+
+template <class R, class P>
+int g(R&, P) {
+    return 2;
+}
+
+bool by_value(S*, S*) { return true; }
+
+int run() {
+    S* items[1] = {};
+    int r = g(items, by_value) * 100;
+    r += Comparable<S*, S**> ? 10 : 20;
+    r += Comparable<S**, const S* const*> ? 3 : 4;
+    return r;
+}

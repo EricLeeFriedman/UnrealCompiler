@@ -8802,6 +8802,13 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
                     // whose composite pointer type is const A*.)
                     u32 both = qt_quals(canonical(s, lc.a)) | qt_quals(canonical(s, rc.a));
                     if (plain && expr_converts(s, left, type_pointer(s, ra | both)) == 0 && expr_converts(s, right, type_pointer(s, la | both)) == 0) return 0;
+                    // (A pointer to a pointer beside one to anything else but void: no type both
+                    // convert to, their pointees not alike, "T* == T**" or "bool (*)(T*) == T**".)
+                    bool l_deep = lp.kind == TypeKind::Pointer || lp.kind == TypeKind::MemberPointer;
+                    bool r_deep = rp.kind == TypeKind::Pointer || rp.kind == TypeKind::MemberPointer;
+                    bool l_void = lp.kind == TypeKind::Builtin && lp.builtin == Builtin::Void;
+                    bool r_void = rp.kind == TypeKind::Builtin && rp.builtin == Builtin::Void;
+                    if (l_deep != r_deep && !l_void && !r_void && !is_unresolved(s, la) && !is_unresolved(s, ra)) return 0;
                 }
             }
             if (e.type == 0 && n.kind == NodeKind::Unary && left.type != 0) {

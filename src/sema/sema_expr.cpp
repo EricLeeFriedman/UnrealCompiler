@@ -5354,6 +5354,23 @@ static bool lists_make_parameters(Typer* t, const OverloadResult& r, const Expr*
             const Type element = canonical_type(s, pc.a);
             if (element.kind == TypeKind::Pointer && (canonical(s, element.a) & ~kQualMask) == (canonical(s, args[i].type) & ~kQualMask)) continue;
         }
+        if (pc.kind == TypeKind::Array && pc.b != 0 && !(pc.flags & kTypeIncomplete) && args[i].list_count != 0 && args[i].list_count <= pc.b &&
+            (!args[i].list_uniform || args[i].type == 0 || is_unresolved(s, args[i].type) || canonical_type(s, args[i].type).kind != TypeKind::Builtin)) {
+            // (Of any other initializers, each converting to the element: "make_shared<string[2]>({"a",
+            // "bc"})".)
+            bool all = true;
+            QualType element = canonical(s, pc.a) & ~kQualMask;
+            for (u32 item = p->nodes.data[list_nodes[i]].first; item != 0 && all; item = p->nodes.data[item].next) {
+                NodeKind kind = p->nodes.data[item].kind;
+                if (kind == NodeKind::InitList || kind == NodeKind::Pack || kind == NodeKind::Designator) {
+                    all = false;
+                    break;
+                }
+                Expr one = type_expr(t, item, depth + 1);
+                all = one.type != 0 && expr_converts(s, one, element) == 1;
+            }
+            if (all) continue;
+        }
         if (pc.kind == TypeKind::Array && pc.b != 0 && !(pc.flags & kTypeIncomplete) && args[i].list_uniform && args[i].list_count != 0 && args[i].list_count <= pc.b &&
             args[i].type != 0 && !is_unresolved(s, args[i].type)) {
             // (Numbers all of another type, "int (&&)[1]" given "{c}" of a char: each converts, and
@@ -9423,6 +9440,20 @@ static int expression_throws(Typer* t, u32 node, u32 depth) {
         case NodeKind::Subscript: {
             u32 fn = 0;
             u32 inst = 0;
+            if (n.kind == NodeKind::Binary && (static_cast<Tok>(n.op) == Tok::PeriodStar || static_cast<Tok>(n.op) == Tok::ArrowStar)) {
+                // "o.*m" and "p->*m" of an object (a pointer for "->*") and a pointer to a
+                // member: the built-in operator, which throws nothing; its operands may.
+                for (u32 c = n.first; c != 0; c = p->nodes.data[c].next) {
+                    Expr operand = type_expr(t, c, 0);
+                    if (operand.type == 0) return -1;
+                    Type oc = canonical_type(s, operand.type);
+                    if (oc.kind == TypeKind::LValueRef || oc.kind == TypeKind::RValueRef) oc = canonical_type(s, oc.a);
+                    if (c == n.first && static_cast<Tok>(n.op) == Tok::ArrowStar && oc.kind != TypeKind::Pointer) return -1;
+                    if (c != n.first && oc.kind != TypeKind::MemberPointer) return -1;
+                    child(c);
+                }
+                return result;
+            }
             int found = callee_of(&fn, &inst);
             if (found < 0) return -1;
             // (A built-in operator only where no operand could have an operator function of its

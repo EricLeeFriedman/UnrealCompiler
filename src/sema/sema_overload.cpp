@@ -1374,6 +1374,38 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
                 return c;
             }
         }
+        if (target_kind == TypeKind::Array && arg.list_count != 0 && arg.list_count <= 8 && arg.designated == 0) {
+            // An array of a known bound from initializers whose types are known, each converting to
+            // its element, whatever its type: "make_shared<string[10][2]>({"Meow!", "Purr"})", the
+            // worst of the conversions, [over.ics.list]/6; from none that converts, none.
+            const Type at = type_of(s, target);
+            if (at.b != 0 && arg.list_count > at.b) return conv_of(Rank::None);
+            QualType element = canonical(s, at.a) & ~kQualMask;
+            bool known = at.b != 0 && !(at.flags & kTypeIncomplete) && !is_unresolved(s, element);
+            Rank worst = Rank::Exact;
+            for (u32 i = 0; known && i < arg.list_count; ++i) {
+                QualType held = arg.list_count == 1 || arg.list_elems == 0 ? arg.type : s->type_lists.data[arg.list_elems - 1 + i];
+                if (held == 0 || is_unresolved(s, held) || (arg.list_count > 1 && arg.list_elems == 0 && !arg.list_uniform)) {
+                    known = false;
+                    break;
+                }
+                Expr one = expr_of_declared(s, held, false);
+                one.category = kLvalue;
+                Conv c = convert(s, one, element, true, false, 0);
+                if (c.rank == Rank::None) return conv_of(Rank::None);
+                if (c.rank == Rank::Unknown) {
+                    known = false;
+                    break;
+                }
+                if (c.rank > worst) worst = c.rank;
+            }
+            if (known) {
+                Conv made = conv_of(worst);
+                made.is_ref = is_ref;
+                made.rref = tc.kind == TypeKind::RValueRef;
+                return made;
+            }
+        }
         if (type_of(s, target).kind != TypeKind::Record) return conv_of(arg.list_count > 1 && type_of(s, target).kind != TypeKind::Array ? Rank::None : Rank::Unknown);
         // A std::initializer_list is made from the list with no constructor: better than a
         // class made from it by one. (Its elements are checked once the function is chosen.)

@@ -1,0 +1,10 @@
+// A list of initializers of several types, each converting to the element of an array
+// parameter: make_shared<string[10][2]>({"Meow!", "Purr"}) passes one such list ("Meow!" and
+// "Purr" are arrays of different bounds, each making a name).
+struct name {
+  int length;
+  name(const char* text) : length(0) { while (text[length] != 0) ++length; }
+};
+int total(const name (&names)[2]) { return names[0].length * 10 + names[1].length; }
+int total(const int (&numbers)[3]) { return numbers[0]; }
+int run() { return total({"Meow!", "Purr"}) + total({1, 2, 3}) * 100; }

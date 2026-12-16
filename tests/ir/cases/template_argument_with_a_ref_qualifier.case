@@ -1,0 +1,14 @@
+struct Plain {
+    int n;
+    int get() const& { return n; }
+    int take() && { return n + 1; }
+};
+
+template <class T>
+int size_of_argument() {
+    return 1;
+}
+
+int run() {
+    return size_of_argument<int(int) const&>() + size_of_argument<int(int) volatile&&>() + size_of_argument<int (Plain::*)() const&>() + size_of_argument<int (Plain::*)() &&>() + size_of_argument<int (Plain::*)() volatile&>();
+}

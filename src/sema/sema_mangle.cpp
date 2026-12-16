@@ -558,9 +558,11 @@ bool put_template_arg(Mangler* m, const TArg& arg, u32 depth) {
                 // qualified as a member function is ("R" of "R T::*" given "&T::f" of a const f),
                 // as clang writes it: "$$A8@@E", the qualifiers' letter and the function.
                 const Type fc = type_of(s, q);
-                if (fc.flags & (kTypeRefLValue | kTypeRefRValue)) return false;
-                if (fc.flags & (kTypeConst | kTypeVolatile)) {
+                if (fc.flags & (kTypeConst | kTypeVolatile | kTypeRefLValue | kTypeRefRValue)) {
                     put(m, str_lit("$$A8@@E"));
+                    // (And its reference qualifier, 'G' for & and 'H' for &&, before them.)
+                    if (fc.flags & kTypeRefLValue) put(m, 'G');
+                    if (fc.flags & kTypeRefRValue) put(m, 'H');
                     put(m, static_cast<char>('A' + ((fc.flags & kTypeConst) ? 1 : 0) + ((fc.flags & kTypeVolatile) ? 2 : 0)));
                 } else {
                     put(m, str_lit("$$A6"));
@@ -1263,7 +1265,6 @@ bool put_type(Mangler* m, QualType type, bool is_parameter) {
             put(m, static_cast<char>('P' + ((own & kQualConst) ? 1 : 0) + ((own & kQualVolatile) ? 2 : 0)));
             bool function = mc.kind == TypeKind::Function;
             if (function) {
-                if (mc.flags & (kTypeRefLValue | kTypeRefRValue)) return false;
                 put(m, '8');
             } else {
                 put(m, 'E');
@@ -1280,6 +1281,9 @@ bool put_type(Mangler* m, QualType type, bool is_parameter) {
             arena_reset_to(m->out, end - 1);
             if (!function) return put_type(m, member & ~kQualMask, false);
             put(m, 'E');
+            // (A reference qualifier, "void (C::*)() const&": 'G' for &, 'H' for &&, before how "this" is qualified.)
+            if (mc.flags & kTypeRefLValue) put(m, 'G');
+            if (mc.flags & kTypeRefRValue) put(m, 'H');
             put(m, static_cast<char>('A' + ((mc.flags & kTypeConst) ? 1 : 0) + ((mc.flags & kTypeVolatile) ? 2 : 0)));
             return put_function(m, written_function(s, type, TypeKind::MemberPointer, mc), false);
         }

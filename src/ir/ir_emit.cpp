@@ -6044,6 +6044,13 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
         u32 member_inst = 0;
         if (static_member_named(e, node, &named, &member_inst) && named == decl && member_inst != 0) declared = decl_type(s, decl, member_inst);
     }
+    if ((declared == 0 || is_unresolved(s, declared)) && d.kind == DeclKind::Var && !(d.flags & kDeclLocal) && e->typer.body_inst != 0 &&
+        (p->scopes.data[d.scope].kind == ScopeKind::Class || p->scopes.data[d.scope].kind == ScopeKind::Namespace) && !decl_is_dependent(s, decl)) {
+        // (A variable of a class or a namespace that is no template's, "static constexpr auto F = [](...) {...};": its type is read
+        // where it is written, not in the function template's instance that names it, which would make another closure.)
+        QualType own = expr_decl_type(s, decl, 0);
+        if (own != 0 && !is_unresolved(s, own) && canonical_type(s, own).kind == TypeKind::Closure) declared = own;
+    }
     if (declared == 0 || is_unresolved(s, declared)) declared = declared_type(e, decl);
     if (declared == 0 || is_unresolved(s, declared)) return fail(e, "a variable with no type");
     Val v = {};
@@ -8866,7 +8873,7 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
                     // A closure: its bytes.
                     Val from = given_here != nullptr ? given_here[at] : expr(e, arg);
                     if (e->why != nullptr) return Val{};
-                    if (!from.is_lvalue || canonical(s, from.type & ~kQualMask) != canonical(s, param & ~kQualMask)) return fail(e, "an argument that is another lambda's closure");
+                                        if (!from.is_lvalue || canonical(s, from.type & ~kQualMask) != canonical(s, param & ~kQualMask)) return fail(e, "an argument that is another lambda's closure");
                     ensure_block(e);
                     e->m->uses_memcpy = true;
                     putf(e->out, "  call void @llvm.memcpy.p0.p0.i64(ptr align %u %.*s, ptr align %u %.*s, i64 %u, i1 false)\n", pass.align, S(copy), pass.align, S(from.text),

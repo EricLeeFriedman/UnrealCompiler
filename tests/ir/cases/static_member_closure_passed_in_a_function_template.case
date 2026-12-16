@@ -1,0 +1,6 @@
+template <class F, class T> bool call(T a, T b, F f) { return f(a, b); }
+struct inst {
+    static constexpr auto pred = [](const int x, const int y) { return x == y + 1; };
+    template <class T> static bool test(T a, T b) { return call(a, b, pred); }
+};
+int run() { return inst::test<int>(3, 2); }

@@ -1,0 +1,16 @@
+// "using Pred = decltype(is_less_than<3>);" outside any function: the closure type of that
+// specialization, usable as a template argument and in a concept.
+template <int X> constexpr auto is_less_than = [](const auto& x) { return x < X; };
+
+template <class T> struct without_const { using type = T; };
+template <class T> struct without_const<const T> { using type = T; };
+
+using Pred = without_const<decltype(is_less_than<3>)>::type;
+using Exact = decltype(is_less_than<5>);
+
+template <class F> int call(F f) { return f(2) ? 7 : 1; }
+template <class X> int size_of() { return static_cast<int>(sizeof(X)); }
+template <bool B> int truth() { return B ? 3 : 4; }
+template <class F> concept CallsWithInt = requires(const F& f) { f(1); };
+
+int run() { return call(is_less_than<3>) + 10 * size_of<Pred>() + 100 * truth<CallsWithInt<Pred>>() + 1000 * truth<__is_const(Exact)>(); }

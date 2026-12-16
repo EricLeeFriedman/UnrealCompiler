@@ -2144,12 +2144,22 @@ bool class_deduction_fails(Sema* s, u32 tmpl, u32 parent, const Expr* args, u32 
         if (ft.kind != TypeKind::Function) return false;
         u32 declared = 0;
         u32 needed = 0;
+        bool pack = false;
         for (u32 c = p->decls.data[fn].first_child; c != 0; c = p->decls.data[c].next) {
             const Decl& pd = p->decls.data[c];
             if (pd.kind != DeclKind::Param || p->scopes.data[pd.scope].kind != ScopeKind::Function || p->scopes.data[pd.scope].owner != fn) continue;
-            if (pd.flags & kDeclPack) return false;
+            if (pd.flags & kDeclPack) {
+                pack = true;
+                continue;
+            }
             ++declared;
             if (pd.init == 0) needed = declared;
+        }
+        if (pack) {
+            // (A parameter pack takes any number: only too few arguments for the parameters
+            // before it is judged, "C(T1&&, T2&&, Ts&&...)" given one.)
+            if (argc < needed) continue;
+            return false;
         }
         if (declared != ft.c) return false;
         if (argc < needed || argc > ft.c) continue;

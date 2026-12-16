@@ -2048,6 +2048,11 @@ Expr auto_variable(Typer* t, u32 decl, u32 depth) {
     u32 quals = 0;
     bool is_auto = false;
     for (u32 tok = sx->spec_first; tok < sx->spec_end; ++tok) {
+        if (tok_is(s, tok, Tok::LSquare) && tok + 1 < sx->spec_end && tok_is(s, tok + 1, Tok::LSquare)) {
+            // (An attribute, "[[maybe_unused]] constexpr auto x = ...;": nothing of the type.)
+            tok = skip_attribute(s, tok, sx->spec_end) - 1;
+            continue;
+        }
         Kw k = kw_at(s, tok);
         u32 named = tok_at(s, tok).kind == Tok::Identifier ? s->p->tok_ref.data[tok] : 0;
         if (k == Kw::auto_ && !is_auto) {
@@ -10194,17 +10199,19 @@ QualType decltype_type(Sema* s, u32 tok, Env env, bool* invalid) {
             if (e.type == 0 || is_unresolved(s, e.type)) return 0;
             return e.category == kPrvalue || p->lang_c ? e.type : type_reference(s, e.type, e.category == kXvalue);
         }
-        if (named != 0 && p->decls.data[named].kind == DeclKind::VarTemplate && env.of != 0) {
-            // A variable template's specialization, "using P = decltype(is_less_than<3>);": its
-            // declared type there.
+        if (n.kind == NodeKind::Name && named != 0 && p->decls.data[named].kind == DeclKind::VarTemplate && env.of != 0) {
+            // A variable template's specialization, "using Pred = decltype(is_less_than<3>);":
+            // its declared type in that instance.
             Typer t = {};
             t.s = s;
             t.env = env;
             t.function = env.of;
             t.judging = true;
             ++s->unevaluated;
-            QualType declared = declared_type_of_name(&t, n);
+            Expr e = type_expr(&t, *kept, 0);
+            QualType declared = e.type != 0 && !t.invalid ? declared_type_of_name(&t, n) : 0;
             --s->unevaluated;
+            if (t.invalid) *invalid = true;
             return declared;
         }
         if (named == 0 || p->decls.data[named].kind != DeclKind::Var || named == env.of || (p->decls.data[named].flags & kDeclTemplated)) return 0;

@@ -1,0 +1,22 @@
+// "template <class A, class R = typename A::type> concept C": where the default cannot be
+// formed, C<A> is false (as the standard library's _Comparison_common_type_with_impl is for
+// types with no common reference).
+template <class A, class R = typename A::type> concept HasType = true;
+template <class A, class R = typename A::type> concept SameAsType = __is_same(R, int);
+template <class T> concept Wrapped = HasType<T>;
+template <class T> concept WrappedSame = SameAsType<T>;
+struct X { using type = int; };
+struct Y {};
+template <class T> constexpr int which() {
+    if constexpr (Wrapped<T>) return 1;
+    else return 2;
+}
+template <class T> constexpr int same() {
+    if constexpr (WrappedSame<T>) return 10;
+    else return 20;
+}
+int run() {
+    static_assert(which<X>() == 1 && which<Y>() == 2);
+    static_assert(same<X>() == 10 && same<Y>() == 20);
+    return which<X>() + which<Y>() + same<X>() + same<Y>();
+}

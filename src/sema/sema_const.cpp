@@ -915,6 +915,12 @@ bool eval_concept(Eval* e, u32 decl, const TArg* args, u32 arg_count, Value* out
                 const DeclSyntax* sx = syntax_or_null(s, param);
                 if (sx == nullptr || sx->spec_first == 0) return fail(e, Why::Constraint);
                 QualType type = read_type_id(s, sx->spec_first, sx->spec_end, env);
+                // (A default that cannot be formed, "class R = typename A::type" of a class with
+                // no such member: the concept-id is not satisfied, [temp.deduct]/8.)
+                if (type != 0 && is_unresolved(s, type) && unresolved_why(s, type) == Why::Substitution) {
+                    *out = bool_value(s, false);
+                    return true;
+                }
                 if (type == 0 || is_unresolved(s, type)) return fail(e, Why::Constraint);
                 filled[i].kind = ArgKind::Type;
                 filled[i].type = type;

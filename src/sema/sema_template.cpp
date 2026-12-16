@@ -3769,7 +3769,9 @@ int deduce_conversion(Sema* s, u32 tmpl, u32 parent, QualType to, u32* inst_out)
     const Parser* p = s->p;
     u32 fn = p->decls.data[tmpl].target;
     if (p->decls.data[tmpl].kind != DeclKind::FunctionTemplate || fn == 0) return -1;
-    tmpl = template_key(s, tmpl);
+    // (Not the first conversion template of the class, which template_key stands for all by their
+    // one name: "template <class L, enable_if_t<...>> operator L()" beside "template <class T,
+    // enable_if_t<...>> operator T()" are two templates, with their own parameters.)
     QualType pattern = conversion_target(s, fn, parent);
     if (pattern == 0) return -1;
     Deduction d = {};

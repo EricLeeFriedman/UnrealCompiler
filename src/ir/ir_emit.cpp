@@ -24685,7 +24685,12 @@ static void emit_global_made_here(Module* m, u32 var, QualType type, u32 inst, b
         bool direct = kind == NodeKind::ParenInit || kind == NodeKind::InitList;
         e->static_members = per_thread ? Str{} : place;
         e->static_member_count = 0;
+        // (A std::initializer_list: its elements are a variable of the module that lasts as long
+        // as it does, not a slot of this function.)
+        QualType list_element = 0;
+        if (!per_thread && kind == NodeKind::InitList && is_initializer_list(s, held, &list_element)) e->list_backing = place;
         construct_into(e, held, init, direct, place);
+        e->list_backing = Str{};
         e->static_members = Str{};
     } else if (closure_object && init != 0 && d.init == closure.a) {
         // A closure that holds captures: made where the lambda is written, copied here.

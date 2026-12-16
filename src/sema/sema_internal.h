@@ -501,6 +501,12 @@ u32 sema_friend_definition(Sema* s, u32 fn, u32* inst);
 // X<int>::X(const int&);" (a Function with kFunctionInstantiation): the member, with the
 // instance in *inst; else 0.
 u32 sema_instantiated_member(Sema* s, u32 decl, u32* inst);
+// Whether the definition `definition` of a member function of class template instance `inst` is
+// imported by an explicit instantiation of it, extern or not, declared "__declspec(dllimport)":
+// "extern template CORE_API void TSizedHeapAllocator<32, FMemory>::ForAnyElementType::
+// ResizeAllocation(...);" outside Core. Called through its import and defined nowhere here, as
+// clang-cl has it, though it is defined in its class.
+bool sema_member_imported(Sema* s, u32 definition, u32 inst);
 // A function written outside an explicit specialization of a class template but read as a
 // member of the template (its qualifier names the specialization through an alias template):
 // the specialization's own declaration of it, in `inst`. 0 for any other.

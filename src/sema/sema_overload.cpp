@@ -1979,7 +1979,16 @@ void add_candidate(Set* set, u32 decl, u32 inst, const Expr* object, const Expr*
             if (last.kind == TypeKind::PackExpansion) {
                 Type pattern = type_of(s, type_of(s, last.a).canonical);
                 if (pattern.kind == TypeKind::LValueRef || pattern.kind == TypeKind::RValueRef) pattern = type_of(s, type_of(s, pattern.a).canonical);
+                // (A pack of the template's own, not one of the class's, "const R&..." of a
+                // constructor template in an instance of "S<T, R...>": that one is given, and each
+                // of its parameters takes its argument.)
+                bool own = false;
                 if (pattern.kind == TypeKind::Param) {
+                    u32 own_params[32];  // plain-data-ok: template_params fills `n`
+                    u32 n = template_params(s, decl, own_params, 32);
+                    for (u32 k = 0; k < n; ++k) own = own || own_params[k] == pattern.a;
+                }
+                if (own) {
                     for (u32 i = wt.c - 1; i < argc; ++i) {
                         if (args[i].is_list) return;
                     }

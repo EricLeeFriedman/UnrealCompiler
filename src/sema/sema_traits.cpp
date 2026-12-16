@@ -385,6 +385,10 @@ u32 compute_facts(Sema* s, u32 def, u32 inst, u32 depth) {
                 facts |= kClassReferenceOrConst | kClassNonTrivialDefault | kClassDeletedDefault;
             } else if ((qt_quals(canonical(s, type)) & kQualConst) && member.init == 0) {
                 facts |= kClassReferenceOrConst;
+            } else if (ct.kind == TypeKind::Closure && !lambda_captures_nothing(s, ct.a)) {
+                // (A lambda that captures has a deleted copy assignment, [expr.prim.lambda.closure]/13,
+                // so the class's defaulted one is deleted too.)
+                facts |= kClassDeletedCopyAssign;
             }
             Entity cls = {};
             if (member_class(s, type, &cls)) {

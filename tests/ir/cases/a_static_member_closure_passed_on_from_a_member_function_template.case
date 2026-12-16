@@ -1,0 +1,12 @@
+// A closure of a static member of a class that is in no template, named in the class's member
+// function template: of the lambda's one closure type, not of one for the function's instance.
+struct Holder {
+    static constexpr auto same = [](auto x, auto y) { return x == y; };
+    template <class T> static int go(T value);
+};
+
+template <class F> int call(F f) { return f(3, 3) ? 7 : 1; }
+
+template <class T> int Holder::go(T value) { return call(same) + static_cast<int>(value); }
+
+int run() { return Holder::go<int>(10) + Holder::go<long>(20); }

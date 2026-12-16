@@ -4030,7 +4030,11 @@ QualType declared_type(Emit* e, u32 decl) {
         if (!binding_of(&e->typer, decl, &b) || b.value.bit_width != 0) return 0;
         return type_reference(e->s, b.value.type, false);
     }
-    QualType type = expr_decl_type(e->s, decl, e->typer.body_inst);
+    // (A variable of a namespace or of a class that is in no template is of no instance: not of
+    // the function template's that names it, "static constexpr auto eq = [](...) {...};" of a
+    // class whose member function template passes it on.)
+    const bool own_instance = kind != DeclKind::Var || (e->s->p->decls.data[decl].flags & kDeclLocal) || decl_is_dependent(e->s, decl);
+    QualType type = expr_decl_type(e->s, decl, own_instance ? e->typer.body_inst : 0);
     if (type == 0 || is_unresolved(e->s, type)) {
         // "auto f = [...] { ... };": the lambda's closure type, which is known where it is written.
         const Decl& d = e->s->p->decls.data[decl];
@@ -13520,6 +13524,12 @@ void construct_into(Emit* e, QualType type, u32 init, bool direct, Str to) {
         }
         if (is_list) {
             for (u32 arg = first; arg != 0; arg = p->nodes.data[arg].next) {
+                PackUse use = {};
+                if (p->nodes.data[arg].kind == NodeKind::Pack && body_pack_use(&e->typer, arg, &use) && use.count == 0) {
+                    // (A pack that has nothing here: no argument, "C(std::forward<R>(r),
+                    // std::forward<Args>(args)...)" with no Args a copy.)
+                    continue;
+                }
                 if (argc == kMaxCallArgs) {
                     fail(e, "a constructor called with this many arguments");
                     return;

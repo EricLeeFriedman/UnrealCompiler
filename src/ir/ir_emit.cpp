@@ -25619,7 +25619,7 @@ static DeclaredSpecials declared_specials(Sema* s, const RecordLayout* layout) {
         const Decl& d = p->decls.data[child];
         if (d.kind == DeclKind::FunctionTemplate && d.target != 0 && p->decls.data[d.target].name == kNameConstructor) {
             out.any_constructor = true;
-            out.callable_empty = true;  // (a template may take nothing: taken for one)
+            if (needed_params(p, d.target) == 0) out.callable_empty = true;  // (one that must be given an argument cannot)
             continue;
         }
         if (d.kind != DeclKind::Function || (d.flags & kDeclTemplated)) continue;
@@ -25630,7 +25630,7 @@ static DeclaredSpecials declared_specials(Sema* s, const RecordLayout* layout) {
             bool constructor = d.name == kNameConstructor;
             if (constructor) {
                 out.any_constructor = true;
-                if (needed_params(p, child) == 0) out.callable_empty = true;
+                if (needed_params(p, child) == 0 && !(has_trailing_requires(s, child) && trailing_clause_holds(s, child, layout->inst) == 0)) out.callable_empty = true;
             }
             QualType type = decl_type(s, child, layout->inst);
             const Type ft = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type) : Type{};

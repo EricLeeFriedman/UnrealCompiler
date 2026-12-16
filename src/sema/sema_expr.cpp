@@ -7290,6 +7290,26 @@ Expr conditional_of(Sema* s, const Expr& a, const Expr& b, bool* invalid) {
             return e;
         }
     }
+    if (ca.kind == TypeKind::Array && cb.kind == TypeKind::Array && a.category == b.category && a.category != kPrvalue) {
+        // (Two arrays of one shape whose elements differ in their qualifiers alone, "c ? a :
+        // std::as_const(a)" of an int[2][2]: one of the more qualified, if it is.)
+        QualType ea = ta;
+        QualType eb = tb;
+        for (u32 steps = 0; steps < 8; ++steps) {
+            const Type xa = type_of(s, ea);
+            const Type xb = type_of(s, eb);
+            if (xa.kind != TypeKind::Array || xb.kind != TypeKind::Array || xa.b != xb.b || ((xa.flags ^ xb.flags) & kTypeIncomplete) != 0) break;
+            ea = canonical(s, xa.a);
+            eb = canonical(s, xb.a);
+        }
+        u32 qa = qt_quals(ea);
+        u32 qb = qt_quals(eb);
+        if (type_of(s, ea).kind != TypeKind::Array && (ea & ~kQualMask) == (eb & ~kQualMask) && ((qa | qb) == qa || (qa | qb) == qb)) {
+            Expr e = lvalue((qa | qb) == qa ? ta : tb);
+            e.category = a.category;
+            return e;
+        }
+    }
     if (ca.kind == TypeKind::Closure && cb.kind == TypeKind::Closure && (ta & ~kQualMask) != (tb & ~kQualMask)) {
         // Two lambdas that capture nothing, of one function type: a pointer to that function,
         // each converted, "c ? [](UObject* o) { ... } : [](UObject* o) { ... }".

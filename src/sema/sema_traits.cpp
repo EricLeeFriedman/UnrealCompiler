@@ -934,13 +934,25 @@ Answer converts(Sema* s, QualType from, QualType to, Why* why) {
         u32 target_quals = qt_quals(target);
         bool same = (source & ~kQualMask) == (target & ~kQualMask);
         if (!same && st.kind == TypeKind::Array && rt.kind == TypeKind::Array && st.b == rt.b && ((st.flags ^ rt.flags) & kTypeIncomplete) == 0) {
-            // (An array's qualifiers are its elements': "const int (&)[3]" from an int[3].)
+            // (An array's qualifiers are its elements': "const int (&)[3]" from an int[3]; of an
+            // array of arrays, its innermost elements', "const int (&)[2][2]" from an int[2][2].)
             QualType source_element = canonical(s, st.a);
             QualType target_element = canonical(s, rt.a);
+            u32 element_source_quals = qt_quals(source_element);
+            u32 element_target_quals = qt_quals(target_element);
+            for (u32 steps = 0; steps < 8 && (source_element & ~kQualMask) != (target_element & ~kQualMask); ++steps) {
+                const Type se = type_of(s, source_element);
+                const Type te = type_of(s, target_element);
+                if (se.kind != TypeKind::Array || te.kind != TypeKind::Array || se.b != te.b || ((se.flags ^ te.flags) & kTypeIncomplete) != 0) break;
+                source_element = canonical(s, se.a);
+                target_element = canonical(s, te.a);
+                element_source_quals |= qt_quals(source_element);
+                element_target_quals |= qt_quals(target_element);
+            }
             if ((source_element & ~kQualMask) == (target_element & ~kQualMask)) {
                 same = true;
-                source_quals |= qt_quals(source_element);
-                target_quals |= qt_quals(target_element);
+                source_quals |= element_source_quals;
+                target_quals |= element_target_quals;
             }
         }
         bool const_ref = tt.kind == TypeKind::LValueRef && (target_quals & kQualConst) && !(target_quals & kQualVolatile);

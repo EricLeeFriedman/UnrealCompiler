@@ -1,0 +1,17 @@
+template <class T> T&& declval();
+template <class A, class B> constexpr bool same = false;
+template <class A> constexpr bool same<A, A> = true;
+int a2[2][2] = {{1, 2}, {3, 4}};
+int a1[2] = {5, 6};
+int f(const int (&r)[2][2]) { return r[1][1]; }
+int g(const int (&r)[2]) { return r[1]; }
+const int (&cref())[2][2] { return a2; }
+const int (&pick(bool c))[2][2] { return c ? a2 : cref(); }
+int run() {
+    int bits = __is_convertible_to(int(&)[2][2], const int(&)[2][2]) + 2 * __is_convertible_to(int(&)[2], const int(&)[2]) +
+               4 * __is_convertible_to(int(&&)[2][2], const int(&)[2][2]) + 8 * __is_convertible_to(int(&)[2][2], int(&)[2][2]) +
+               16 * same<decltype(false ? a1 : declval<const int(&)[2]>()), const int(&)[2]> +
+               32 * same<decltype(false ? a2 : declval<const int(&)[2][2]>()), const int(&)[2][2]> + 64 * requires { f(a2); } +
+               128 * __is_convertible_to(const int(&)[2][2], int(&)[2][2]);
+    return bits + 1000 * (f(a2) + g(a1) + pick(true)[0][1]);
+}

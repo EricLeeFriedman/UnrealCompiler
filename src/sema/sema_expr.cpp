@@ -9989,6 +9989,13 @@ static QualType instance_decltype(Sema* s, u32 operand, Env env, bool* invalid) 
     t.function = env.of;
     t.body_inst = env.inst;
     t.judging = true;
+    // (Inside "pattern...", each element's operand is its own: "decltype(get<I>(x))..." of a
+    // partial specialization, kept apart by the elements bound now.)
+    for (u32 i = 0; i < s->pack_subs.count; ++i) {
+        const PackSub& sub = s->pack_subs.data[i];
+        if (sub.arg.kind == ArgKind::Pack) continue;
+        t.variant = hash_u64(t.variant ^ (u64{sub.param} << 32) ^ sub.arg.value ^ (sub.arg.kind == ArgKind::Type ? canonical(s, sub.arg.type) : 0)) | 1;
+    }
     ++s->unevaluated;
     Expr e = type_expr(&t, operand, 0);
     // (One with no type may be one that certainly has none: the alias is no type then.)

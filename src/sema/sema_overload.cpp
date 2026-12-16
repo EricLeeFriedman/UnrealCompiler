@@ -3751,7 +3751,9 @@ static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u
         if (d.scope != scope) continue;
         u32 fn = d.kind == DeclKind::FunctionTemplate ? d.target : x;
         if (copy_init && fn != 0 && has_keyword(s, fn, Kw::explicit_) && !explicit_is_conditional(s, fn)) continue;
-        // A constructor defined after it was declared is one constructor.
+        // A constructor defined after it was declared is one constructor. (Not one with another
+        // requires-clause: another constructor, "H(const H&) requires C = default;" beside "H(const
+        // H&) = delete;".)
         bool again = false;
         if (d.kind == DeclKind::Function) {
             QualType type = decl_type(s, x, env);
@@ -3759,7 +3761,7 @@ static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u
                 const Candidate& have = set.list.data[i];
                 if (have.is_template || have.decl == 0) continue;
                 QualType other = decl_type(s, have.decl, env);
-                if (other != 0 && canonical(s, other) == canonical(s, type)) again = true;
+                if (other != 0 && canonical(s, other) == canonical(s, type) && same_trailing_clause(s, x, have.decl)) again = true;
             }
         }
         if (!again) add_candidate(&set, x, env, nullptr, args, argc, false);

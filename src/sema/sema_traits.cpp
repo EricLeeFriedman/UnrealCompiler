@@ -350,6 +350,11 @@ u32 compute_facts(Sema* s, u32 def, u32 inst, u32 depth) {
     bool declares_move = false;
     bool declares_move_assign = false;
     bool declares_copy = false;
+    bool copy_usable = false;         // a copy constructor that is not deleted, whose requires-clause holds
+    bool constrained_copy = false;    // one of those with a requires-clause
+    bool plain_deleted_copy = false;  // a deleted copy constructor with no requires-clause
+    bool constrained_dtor = false;    // a destructor whose requires-clause holds
+    u32 plain_dtor = 0;               // the facts of its destructor with no requires-clause
     bool declares_copy_assign = false;
     Entity self = {def, inst};
     for (u32 c = d.first_child; c != 0; c = p->decls.data[c].next) {
@@ -390,14 +395,29 @@ u32 compute_facts(Sema* s, u32 def, u32 inst, u32 depth) {
             bool provided = !(extra & (kSyntaxDefaulted | kSyntaxDeleted));
             if (extra & kSyntaxPure) facts |= kClassPure;
             if (member.name == kNameDestructor) {
-                if (extra & kSyntaxDeleted) facts |= kClassDeletedDtor;
-                if ((member.reserved & kDeclAccessMask) == kDeclPrivate) facts |= kClassPrivateDtor;
+                // (Of several destructors, the one whose requires-clause holds is chosen over one
+                // with none, the more constrained, and one whose clause does not hold is none:
+                // std::expected's "~expected() requires trivially destructible = default;" beside
+                // the one that destroys what it holds.)
+                bool constrained = has_trailing_requires(s, c);
+                int holds = constrained ? trailing_clause_holds(s, c, inst) : 1;
+                if (holds < 0) facts |= kClassUnknown;
+                if (holds == 0) continue;
+                u32 dtor = 0;
+                if (extra & kSyntaxDeleted) dtor |= kClassDeletedDtor;
+                if ((member.reserved & kDeclAccessMask) == kDeclPrivate) dtor |= kClassPrivateDtor;
                 for (u32 t = member.tok, end = fx != nullptr ? fx->decl_end : 0; t + 2 < end; ++t) {
-                    if (kw_at(s, t) == Kw::noexcept_ && tok_is(s, t + 1, Tok::LParen) && kw_at(s, t + 2) == Kw::false_) facts |= kClassThrowingDtor;
+                    if (kw_at(s, t) == Kw::noexcept_ && tok_is(s, t + 1, Tok::LParen) && kw_at(s, t + 2) == Kw::false_) dtor |= kClassThrowingDtor;
                 }
-                if ((member.reserved & kDeclAccessMask) == kDeclProtected) facts |= kClassProtectedDtor;
-                if (provided) facts |= kClassNonTrivialDtor;
-                if (extra & kSyntaxVirtual) facts |= kClassVirtualDtor | kClassNonTrivialDtor | kClassPolymorphic;
+                if ((member.reserved & kDeclAccessMask) == kDeclProtected) dtor |= kClassProtectedDtor;
+                if (provided) dtor |= kClassNonTrivialDtor;
+                if (extra & kSyntaxVirtual) dtor |= kClassVirtualDtor | kClassNonTrivialDtor | kClassPolymorphic;
+                if (constrained) {
+                    facts |= dtor;
+                    constrained_dtor = true;
+                } else {
+                    plain_dtor = dtor;
+                }
                 continue;
             }
             bool is_ctor = member.name == kNameConstructor;
@@ -449,17 +469,23 @@ u32 compute_facts(Sema* s, u32 def, u32 inst, u32 depth) {
                 if (by_ref && !move && is_ctor) declares_copy = true;
                 if (by_ref && !move && is_assign) declares_copy_assign = true;
                 if (is_ctor && by_ref) {
+                    // (A copy or move constructor whose requires-clause does not hold in this
+                    // instance is none: nothing of it counts, though it still keeps the class from
+                    // being given one, "iterator(iterator const&) requires (to_bool(Eq)) = default;".)
+                    bool constrained = has_trailing_requires(s, c);
+                    int holds = constrained ? trailing_clause_holds(s, c, inst) : 1;
+                    if (holds < 0) facts |= kClassUnknown;
+                    if (holds == 0) continue;
                     if (provided) facts |= move ? kClassNonTrivialMove : kClassNonTrivialCopy;
                     if (provided && !move && declared_noexcept(s, c) == 0) facts |= kClassThrowingCopy;
-                    if ((extra & kSyntaxDeleted) && !move) facts |= kClassDeletedCopy;
                     if ((extra & kSyntaxDefaulted) && !(extra & kSyntaxDeleted) && move) facts |= kClassDefaultedMove;
-                    // (A copy constructor whose requires-clause does not hold in this instance is
-                    // none, and still keeps the class from being given one: "iterator(iterator
-                    // const&) requires (to_bool(Eq)) = default;".)
-                    if (!move && has_trailing_requires(s, c)) {
-                        int holds = trailing_clause_holds(s, c, inst);
-                        if (holds == 0) facts |= kClassDeletedCopy;
-                        if (holds < 0) facts |= kClassUnknown;
+                    if (!move) {
+                        // (A deleted one with no requires-clause loses to one whose clause holds,
+                        // the more constrained, [over.match.best]: std::expected's three copies.)
+                        if (!(extra & kSyntaxDeleted)) copy_usable = true;
+                        if ((extra & kSyntaxDeleted) && constrained) facts |= kClassDeletedCopy;
+                        if ((extra & kSyntaxDeleted) && !constrained) plain_deleted_copy = true;
+                        if (!(extra & kSyntaxDeleted) && constrained) constrained_copy = true;
                     }
                 } else if (is_assign) {
                     if (provided) facts |= move ? kClassNonTrivialMoveAssign : kClassNonTrivialCopyAssign;
@@ -475,6 +501,11 @@ u32 compute_facts(Sema* s, u32 def, u32 inst, u32 depth) {
     // A default constructor of its own that it provides is not deleted by a base's or member's
     // (std::vector's, whose _Compressed_pair has none).
     if (own_default) facts &= ~kClassDeletedDefault;
+    if (!constrained_dtor) facts |= plain_dtor;
+    // (A deleted copy constructor counts where no constrained one that holds is chosen over it, and
+    // copy constructors it declares none of which holds leave it none, deleted.)
+    if (plain_deleted_copy && !constrained_copy) facts |= kClassDeletedCopy;
+    if (declares_copy && !copy_usable && !plain_deleted_copy) facts |= kClassDeletedCopy;
     // (A move it declares, and no copy: the copy constructor it is given is deleted,
     // [class.copy.ctor]/6.)
     if (declares_move && !declares_copy) facts |= kClassMoveNoCopy;
@@ -1335,6 +1366,12 @@ Answer class_assignable(Sema* s, QualType cls, QualType source, bool rvalue, boo
             continue;
         }
         if (quals & kQualConst) return no;
+        // (A lambda's closure: by the assignment it is given, defaulted where it captures nothing
+        // and deleted where it captures, [expr.prim.lambda.closure]/13.)
+        if (m.kind == TypeKind::Closure) {
+            if (!lambda_captures_nothing(s, m.a)) return no;
+            continue;
+        }
         if (!is_scalar_type(m)) result = Answer::Unknown;
     }
     return result;
@@ -2474,6 +2511,16 @@ bool trait_value(Sema* s, Trait trait, const QualType* types, u32 count, Value* 
                 break;
             }
             const Type source = canonical_type(s, types[1]);
+            if (tt.kind == TypeKind::Closure) {
+                // A lambda's closure from one of its own: by the copy and move assignment it is
+                // given, which are defaulted (trivial, not throwing) where it captures nothing,
+                // and deleted where it captures, [expr.prim.lambda.closure]/13.
+                const Type plain = source.kind == TypeKind::LValueRef || source.kind == TypeKind::RValueRef ? canonical_type(s, source.a) : source;
+                if (plain.kind == TypeKind::Closure && plain.a == tt.a && plain.b == tt.b && plain.d == tt.d) {
+                    result = answer(lambda_captures_nothing(s, tt.a));
+                    break;
+                }
+            }
             const Type plain = source.kind == TypeKind::LValueRef || source.kind == TypeKind::RValueRef ? canonical_type(s, source.a) : source;
             // (From an object of a class: as it converts, by a conversion function of its own.)
             result = converts(s, types[1], target & ~kQualMask, why);

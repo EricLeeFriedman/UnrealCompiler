@@ -1162,6 +1162,22 @@ bool needs_destruction(Sema* s, QualType type, u32 depth) {
 // the function of that name that takes one of its own class, or for the destructor the one
 // declared. 0 if the class has none of its own, or it is "= default" or "= delete" (or,
 // `moving`, the move is "= default").
+// Whether a member function of class `def` beside `fn`, of its name and type, has a requires-clause
+// that holds in instance `inst`: then that one is chosen over `fn`, which has none.
+static bool constrained_sibling_holds(Sema* s, u32 def, u32 fn, u32 inst) {
+    const Parser* p = s->p;
+    QualType type = 0;
+    for (u32 child = p->decls.data[def].first_child; child != 0; child = p->decls.data[child].next) {
+        const Decl& d = p->decls.data[child];
+        if (child == fn || d.kind != DeclKind::Function || d.name != p->decls.data[fn].name || !has_trailing_requires(s, child)) continue;
+        if (type == 0) type = decl_type(s, fn, inst);
+        QualType other = decl_type(s, child, inst);
+        if (type == 0 || other == 0 || is_unresolved(s, type) || is_unresolved(s, other) || canonical(s, type) != canonical(s, other)) continue;
+        if (trailing_clause_holds(s, child, inst) == 1) return true;
+    }
+    return false;
+}
+
 u32 own_special(Sema* s, const RecordLayout* layout, u32 name, bool moving = false) {
     const Parser* p = s->p;
     QualType self = type_record(s, tag_key(s, layout->name_decl != 0 ? layout->name_decl : layout->decl), layout->inst);
@@ -1174,6 +1190,13 @@ u32 own_special(Sema* s, const RecordLayout* layout, u32 name, bool moving = fal
         const Decl& d = p->decls.data[child];
         // ("friend A::A(const B&);" in B is A's.)
         if (d.kind != DeclKind::Function || d.name != name || (d.flags & kDeclFriend)) continue;
+        // (Not one whose requires-clause does not hold in this instance: "H(const H& o) requires
+        // (!C) {...}" beside "H(const H&) requires C = default;". And not one with no clause where
+        // one beside it whose clause holds is chosen over it, the more constrained: std::expected's
+        // destructor beside "~expected() requires trivially destructible = default;".)
+        bool constrained = has_trailing_requires(s, child);
+        if (constrained && trailing_clause_holds(s, child, inst) == 0) continue;
+        if (!constrained && constrained_sibling_holds(s, def, child, inst)) continue;
         const DeclSyntax* fx = syntax_or_null(s, child);
         if (fx != nullptr && (fx->extra & kSyntaxDefaulted) && moving && name != kNameDestructor && takes_own_class(s, child, inst, self)) {
             // (A move declared "= default" beside a copy of the class's own, TDelegate's: the
@@ -25458,6 +25481,9 @@ static DeclaredSpecials declared_specials(Sema* s, const RecordLayout* layout) {
             }
         }
         if (kind == 0) continue;
+        // (Not one whose requires-clause does not hold in this instance: the one beside it that
+        // does is the class's, "~expected() requires trivially destructible = default;".)
+        if (has_trailing_requires(s, child) && trailing_clause_holds(s, child, layout->inst) == 0) continue;
         const DeclSyntax* fx = syntax_or_null(s, child);
         out.decl[kind] = child;
         out.defaulted[kind] = fx != nullptr && (fx->extra & kSyntaxDefaulted) != 0;

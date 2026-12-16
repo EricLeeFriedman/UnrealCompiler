@@ -1,0 +1,20 @@
+template <class T> struct Box {
+  T fn;
+  int n;
+  Box& operator=(const Box&) = default;
+  Box& operator=(Box&&) = default;
+};
+template <bool B> struct Flag { static constexpr int value = B ? 1 : 0; };
+int run() {
+  auto add = [](int x) { return x + 1; };
+  int k = 5;
+  auto held = [k](int x) { return x + k; };
+  using L = decltype(add);
+  using H = decltype(held);
+  Box<L> a{add, 1};
+  Box<L> b{add, 2};
+  a = b;
+  int traits = Flag<__is_assignable(L&, const L&)>::value * 10000 + Flag<__is_assignable(L&, L)>::value * 1000 +
+               Flag<__is_assignable(H&, const H&)>::value * 100 + Flag<__is_assignable(Box<L>&, Box<L>)>::value * 10;
+  return traits + a.fn(a.n) * 100000;
+}

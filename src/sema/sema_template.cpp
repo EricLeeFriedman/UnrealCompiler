@@ -572,6 +572,8 @@ struct Deduction {
                              //   "T&&" of one is not a forwarding reference, [temp.deduct.call]/3
     u64 written_packs;       // the packs (by slot) whose first elements are written, "f<int>(t)":
                              //   a longer pack deduced that starts with them extends them
+    bool ordering;           // two templates are ordered: the other's parameters are unique
+                             //   invented values, which no expression of this one's stands for
 };
 
 int slot_of(Deduction* d, u32 param) {
@@ -902,8 +904,13 @@ bool deduce_arg(Deduction* d, const TArg& pattern, const TArg& arg) {
         case ArgKind::Pack:
             return arg.kind == ArgKind::Pack &&
                    deduce_list(d, s->targs.data + pack_first(pattern), pack_count(pattern), s->targs.data + pack_first(arg), pack_count(arg));
-        case ArgKind::Expansion:
-        case ArgKind::Dependent: return true;  // checked after the others are known
+        case ArgKind::Dependent:
+            // (Ordering two templates, an expression against the other's parameter, a unique value
+            // of its own: not deduced, "span<T, _Rank_dynamic>" beside "span<T, _Size>",
+            // [temp.deduct.partial]/12.)
+            if (d->ordering && arg.kind == ArgKind::ValueParam) return false;
+            return true;  // checked after the others are known
+        case ArgKind::Expansion: return true;  // checked after the others are known
         default: return false;
     }
 }
@@ -2246,6 +2253,7 @@ bool deducible_from(Sema* s, u32 general, u32 special, u32 argc, bool swap = fal
     Deduction d = {};
     deduction_begin(s, &d, general);
     if (d.count == 0 || d.count >= kMaxParams) return false;
+    d.ordering = true;
     bool non_deduced = false;
     for (u32 i = 0; i < argc; ++i) {
         if (i >= gt.c || i >= st.c || (swap && st.c != 2)) return false;

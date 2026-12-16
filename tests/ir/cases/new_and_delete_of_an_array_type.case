@@ -1,0 +1,42 @@
+inline void* operator new(decltype(sizeof 0), void* where) noexcept { return where; }
+
+template <class T, class... A>
+T* make_at(T* p, A... a) {
+    ::new (static_cast<void*>(p)) T(a...);
+    return p;
+}
+
+struct Item {
+    int a;
+    int b = 7;
+};
+
+struct Counted {
+    int n = 3;
+    ~Counted() {}
+};
+
+int run() {
+    Counted slots[2];
+    slots[0].n = 9;
+    using Slots = Counted[2];
+    Slots* again = make_at<Slots>(&slots);
+    int fresh = (*again)[0].n + (*again)[1].n;
+
+    Item items[2][2] = {{{1, 2}, {3, 4}}, {{5, 6}, {7, 8}}};
+    using Pair = Item[2];
+    Pair* made = make_at<Pair>(&items[0]);
+    Pair* more = new Pair[2];
+    delete[] more;
+    int tail = made[0][0].b + made[0][1].b + items[1][1].a;
+
+    int store[2][3] = {{5, 6, 7}, {8, 9, 10}};
+    using Row = int[3];
+    Row* r = make_at<Row>(&store[1]);
+    int sum = r[0][0] + r[0][1] + r[0][2] + store[0][0] + store[0][2];
+    Row* heap = new Row[2];
+    heap[1][2] = 4;
+    sum += heap[1][2];
+    delete[] heap;
+    return sum + tail + fresh;
+}

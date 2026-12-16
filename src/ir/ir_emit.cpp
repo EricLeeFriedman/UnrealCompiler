@@ -11217,6 +11217,30 @@ void construct_each(Emit* e, QualType made, u32 init, Str first, Str elements, u
     begin_block(e, done);
 }
 
+// An array's elements' type, however many arrays deep (the type itself if it is not an array), and
+// how many elements that is in all.
+static QualType innermost_element(Sema* s, QualType type, u64* count) {
+    QualType element = type;
+    *count = 1;
+    for (u32 depth = 0; depth < 16 && canonical_type(s, element).kind == TypeKind::Array; ++depth) {
+        *count *= canonical_type(s, element).b;
+        element = canonical_type(s, element).a;
+    }
+    return element & ~kQualMask;
+}
+
+// Whether an array's elements, however many arrays deep, are not numbers or pointers, nor plain
+// objects with nothing to end (which are made by their constructors, if they have any, and ended
+// by none).
+static bool is_array_of_objects(Sema* s, QualType type, bool ended_later = true) {
+    u64 count = 0;
+    QualType element = innermost_element(s, type, &count);
+    TypeKind kind = canonical_type(s, element).kind;
+    if (kind == TypeKind::Record) return plain_layout(s, element) == nullptr || (ended_later && needs_destruction(s, element, 0)) || own_allocation(s, element, kNameOperatorNew) ||
+                                         own_allocation(s, element, kNameOperatorDelete);
+    return kind != TypeKind::Builtin && kind != TypeKind::Pointer && kind != TypeKind::Enum;
+}
+
 Val new_expr(Emit* e, u32 node) {
     Sema* s = e->s;
     const Parser* p = s->p;
@@ -11270,11 +11294,22 @@ Val new_expr(Emit* e, u32 node) {
     u64 size = 0;
     u32 align = 0;
     Why why = Why::None;
-    if (canonical_type(s, made).kind == TypeKind::Array || !sema_size_align(s, made, &size, &align, &why) || size == 0) return fail(e, "new of this type");
+    // ("::new (p) T(args)" of "int[1]": placed in memory given, made as zeros when the
+    // parentheses are empty.)
+    bool empty_init = !has_init || p->nodes.data[init].first == 0;
+    if (has_init && !empty_init) {
+        // (Or a pack with no elements, "T(args...)".)
+        PackUse use = {};
+        const Node& in = p->nodes.data[init];
+        empty_init = in.first == in.last && p->nodes.data[in.first].kind == NodeKind::Pack && body_pack_use(&e->typer, in.first, &use) && use.count == 0;
+    }
+    bool plain_array = canonical_type(s, made).kind == TypeKind::Array && !is_array_of_objects(s, made, bound != 0) && empty_init &&
+                       ((bound == 0 && placement != 0 && (!has_init || p->nodes.data[init].kind == NodeKind::ParenInit)) || (bound != 0 && placement == 0 && !has_init));
+    if ((canonical_type(s, made).kind == TypeKind::Array && !plain_array) || !sema_size_align(s, made, &size, &align, &why) || size == 0) return fail(e, "new of this type");
     Scalar sc = scalar_of(s, made);
     bool is_class = canonical_type(s, made).kind == TypeKind::Record;
     if (is_class && plain_layout(s, made) == nullptr) return fail(e, "new of a class that is not plain");
-    if (!is_class && (sc.kind == kNone || sc.kind == kVoid)) return fail(e, "new of this type");
+    if (!is_class && !plain_array && (sc.kind == kNone || sc.kind == kVoid)) return fail(e, "new of this type");
     Val v = {};
     v.type = typed.type;
     v.scalar = Scalar{kPointer, 64, false};
@@ -11337,6 +11372,31 @@ Val new_expr(Emit* e, u32 node) {
             Val given = rvalue(e, where);
             if (e->why != nullptr) return Val{};
             v.text = given.text;
+            if (plain_array) {
+                // (Objects: each made by its constructor if that does something; else zeros, if value-initialized.)
+                u64 total = 0;
+                QualType element = innermost_element(s, made, &total);
+                bool each = false;
+                if (canonical_type(s, element).kind == TypeKind::Record) {
+                    each = !default_does_nothing(e, element, 0);
+                    if (!each && has_init && !zero_object(s, element, 0)) {
+                        u64 nulls[1];
+                        u32 null_count = 0;
+                        each = !member_null_offsets(s, element, 0, nulls, &null_count, 1, 0) || null_count != 0;
+                    }
+                }
+                u64 element_size = 0;
+                u32 element_align = 0;
+                if (each && !sema_size_align(s, element, &element_size, &element_align, &why)) return fail(e, "new of this type");
+                ensure_block(e);
+                if (each) {
+                    construct_each(e, element, has_init ? init : 0, v.text, number_text(e, total), element_size);
+                } else if (has_init) {
+                    e->m->uses_memset = true;
+                    putf(e->out, "  call void @llvm.memset.p0.i64(ptr align %u %.*s, i8 0, i64 %llu, i1 false)\n", align, S(v.text), static_cast<unsigned long long>(size));
+                }
+                return v;
+            }
         } else if (by_allocator) {
             // An operator new of the program's, given the size and what is written: the
             // memory is what it returns.
@@ -11556,7 +11616,10 @@ Val delete_expr(Emit* e, u32 node) {
     u32 table_slot = 0;
     u64 table_at = 0;
     if (canonical_type(s, held).kind == TypeKind::Builtin && canonical_type(s, held).builtin == Builtin::Void) return fail(e, "delete of a pointer to void");
-    if (canonical_type(s, held).kind == TypeKind::Array || !sema_size_align(s, held, &size, &align, &why) || size == 0) return fail(e, "delete of this type");
+    // (A pointer to an array, "delete[] p" of "int (*)[4]": an array of arrays of numbers, which
+    // nothing ends.)
+    bool plain_array = canonical_type(s, held).kind == TypeKind::Array && !is_array_of_objects(s, held);
+    if ((canonical_type(s, held).kind == TypeKind::Array && !plain_array) || !sema_size_align(s, held, &size, &align, &why) || size == 0) return fail(e, "delete of this type");
     if (is_class) {
         const RecordLayout* layout = plain_layout(s, held);
         if (layout == nullptr) return fail(e, "delete of a class that is not plain");

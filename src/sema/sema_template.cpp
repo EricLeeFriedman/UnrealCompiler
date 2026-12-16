@@ -2176,6 +2176,23 @@ bool class_deduction_fails(Sema* s, u32 tmpl, u32 parent, const Expr* args, u32 
 int trailing_clause_holds(Sema* s, u32 fn, u32 inst) { return clause_holds(s, trailing_requires(s, fn), Env{inst, fn}); }
 bool has_trailing_requires(const Sema* s, u32 fn) { return trailing_requires(s, fn) != 0; }
 
+bool same_trailing_clause(const Sema* s, u32 a_fn, u32 b_fn) {
+    u32 a = trailing_requires(s, a_fn);
+    u32 b = trailing_requires(s, b_fn);
+    if (a == 0 || b == 0) return a == b;
+    // Token by token, up to what ends the clause: its kind, and an identifier's name.
+    int depth = 0;
+    for (u32 i = 1; i < 512 && a + i < s->p->toks.count && b + i < s->p->toks.count; ++i) {
+        const PpToken& x = tok_at(s, a + i);
+        const PpToken& y = tok_at(s, b + i);
+        if (x.kind != y.kind || (x.kind == Tok::Identifier && x.ident != y.ident) || (x.kind == Tok::Number && x.length != y.length)) return false;
+        if (depth == 0 && (x.kind == Tok::LBrace || x.kind == Tok::Semi || x.kind == Tok::Equal || x.kind == Tok::Colon)) return true;
+        if (x.kind == Tok::LParen || x.kind == Tok::LSquare || x.kind == Tok::LBrace) ++depth;
+        if (x.kind == Tok::RParen || x.kind == Tok::RSquare || x.kind == Tok::RBrace) --depth;
+    }
+    return false;
+}
+
 namespace {
 
 // The parts a constraint written from token `begin` to `end` is a conjunction of, each as the

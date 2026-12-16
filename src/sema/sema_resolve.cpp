@@ -2241,11 +2241,14 @@ static QualType read_decl_type(Sema* s, u32 decl, u32 inst, bool as_written) {
                         result = deduced;
                     }
                 }
-                if (d.init != 0 && !as_written && inst != 0 && result != 0 && is_unresolved(s, result) && unresolved_why(s, result) == Why::Auto &&
+                if (d.init != 0 && !as_written && inst != 0 && result != 0 && is_unresolved(s, result) &&
+                    (unresolved_why(s, result) == Why::Auto || unresolved_why(s, result) == Why::Template) &&
                     d.kind == DeclKind::Var && p->scopes.data[d.scope].kind == ScopeKind::Namespace && !(d.flags & kDeclLocal) && s->insts.data[inst].tmpl != 0 &&
                     p->decls.data[s->insts.data[inst].tmpl].kind == DeclKind::VarTemplate) {
                     // A variable template's specialization declared "auto": what its initializer makes
-                    // it there, "template <int X> constexpr auto F = [](auto& x) {...};".
+                    // it there, "template <int X> constexpr auto F = [](auto& x) {...};". (Or with a class
+                    // template's name, "template <class C> constexpr array A{'1', '2'};": the class its
+                    // arguments are deduced to.)
                     Typer t = {};
                     body_begin_variable_inst(s, &t, decl, inst);
                     QualType deduced = body_auto_type(&t, decl);

@@ -1,0 +1,17 @@
+template <class T> struct Holder {
+  T v;
+  Holder(int x) : v(x) {}
+  Holder(const Holder& o) requires (!__is_trivially_copyable(T)) : v(o.v + 100) {}
+  Holder(const Holder&) requires __is_trivially_copyable(T) = default;
+  Holder(const Holder&) = delete;
+  ~Holder() { v = 0; }
+  ~Holder() requires __is_trivially_copyable(T) = default;
+};
+template <bool B> struct Flag { static constexpr int value = B ? 1 : 0; };
+int run() {
+  Holder<int> a(3);
+  Holder<int> b(a);
+  int traits = Flag<__is_constructible(Holder<int>, Holder<int>&)>::value * 1000 +
+               Flag<__is_trivially_destructible(Holder<int>)>::value * 10;
+  return traits + b.v;
+}

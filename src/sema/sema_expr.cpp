@@ -586,6 +586,10 @@ u32 function_definition(Sema* s, u32 fn, u32 inst) {
         }
     }
     if (d.init != 0 && p->nodes.data[d.init].kind == NodeKind::Body) return fn;
+    // ("= default" or "= delete": its own definition, never another of its name and type, which
+    // may be one beside it with another requires-clause, "H(const H&) requires C = default;" and
+    // "H(const H& o) requires (!C) {...}".)
+    if (const DeclSyntax* own = syntax_or_null(s, fn); own != nullptr && (own->extra & (kSyntaxDefaulted | kSyntaxDeleted))) return fn;
     if ((d.flags & kDeclLocal) && !is_template && p->scopes.data[pd.scope].kind != ScopeKind::Class) {
         // A function declared in a block, "extern void appDefragmentTexturePool();": the one of
         // the namespace around it, defined there ("inline void appDefragmentTexturePool() {}").
@@ -1734,6 +1738,12 @@ static void keep_type(Typer* t, u32 node, Expr e);
 // Whether a declarator's name ends it, but for attributes after it: "x [[maybe_unused]]".
 static bool name_ends_declarator(Sema* s, u32 name, u32 end) {
     u32 tok = name + 1;
+    // (A specialization's arguments after its name, "auto input<short> = ...": no part of its type.)
+    if (tok < end && tok_is(s, tok, Tok::Less)) {
+        u32 after = skip_template_args(s, tok);
+        if (after == 0 || after > end) return false;
+        tok = after;
+    }
     while (tok + 1 < end && tok_is(s, tok, Tok::LSquare) && tok_is(s, tok + 1, Tok::LSquare)) {
         u32 depth = 0;
         u32 at = tok;

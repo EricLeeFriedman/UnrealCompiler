@@ -1,0 +1,13 @@
+template <class T> struct Arr { T v[3]; T get(int i) const { return v[i]; } };
+template <class T, class... U> Arr(T, U...) -> Arr<T>;
+template <class C> constexpr Arr input{C(1), C(2), C(3)};
+template <> inline constexpr Arr input<short>{short(4), short(5), short(6)};
+struct V { int n; int get(int) const { return n; } };
+template <class C> constexpr auto sized = V{int(sizeof(C))};
+template <> inline constexpr auto sized<short> = V{7};
+template <class C> int from_input() { auto a = input<C>; return a.get(1); }
+template <class C> int from_sized() { auto a = sized<C>; return a.get(0); }
+int run() {
+  auto direct = sized<short>;
+  return from_input<int>() * 1000 + from_input<short>() * 100 + from_sized<int>() * 10 + direct.get(0);
+}

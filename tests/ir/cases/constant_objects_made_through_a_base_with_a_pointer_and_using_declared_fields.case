@@ -1,0 +1,33 @@
+typedef decltype(sizeof(0)) size_t;
+template <class T, size_t E> struct Extent {
+    constexpr explicit Extent(const T* d, size_t) noexcept : data_{d} {}
+    const T* data_;
+    static constexpr size_t size_ = E;
+};
+template <class T> struct Extent<T, 0> {
+    constexpr explicit Extent(const T* d, size_t n) noexcept : data_{d}, size_{n} {}
+    const T* data_;
+    size_t size_;
+};
+// A view whose base holds its data and size, named through using-declarations.
+template <class T, size_t E = 0> class View : private Extent<T, E> {
+    using Base = Extent<T, E>;
+    using Base::size_;
+public:
+    template <size_t N> constexpr View(T (&a)[N]) noexcept : Base(a, N) {}
+    constexpr size_t size() const noexcept { return size_; }
+    constexpr const T* data() const noexcept { return this->data_; }
+};
+template <class T, size_t N> View(T (&)[N]) -> View<T, N>;
+static constexpr const char text[] = "Hello";
+constexpr View<const char> dynamic_view{text};
+struct Named { constexpr Named(const char* p) : p_(p) {} const char* p_; };
+struct Holder : Named { constexpr Holder(const char* p) : Named(p) {} constexpr int first() const { return p_[0]; } };
+template <size_t N> struct Sized { static constexpr int value = static_cast<int>(N); };
+int run() {
+    int r = Sized<dynamic_view.size()>::value;            // 6
+    r += Sized<View{text}.size()>::value * 10;            // 60
+    r += Sized<View<const char, 6>{text}.size() - 1>::value * 100;  // 500
+    r += Sized<Holder{"a"}.first()>::value;                // 97
+    return r % 251;
+}

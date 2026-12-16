@@ -2997,6 +2997,23 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
                     if (deduce_type(&d, referred, made, 0)) continue;
                 }
             }
+            if ((ht.kind == TypeKind::LValueRef || ht.kind == TypeKind::RValueRef) && !args[i].list_uniform && args[i].list_count != 0) {
+                // (Of initializers that are lists themselves, to an array whose element is a
+                // parameter written, "to_array<tuple<int, int>>({{1, 3}, {3, 5}})": N from how
+                // many there are, each made an element as the call converts it.)
+                QualType referred = canonical(s, ht.a);
+                const Type rt = type_of(s, referred);
+                const Type et = rt.kind == TypeKind::DependentArray ? type_of(s, canonical(s, rt.a)) : Type{};
+                int slot = et.kind == TypeKind::Param ? slot_of(&d, et.a) : -1;
+                QualType known = slot >= 0 && d.slots[slot].kind == ArgKind::Type ? d.slots[slot].type : 0;
+                // (Or one that names no parameter, "P (&&)[N]".)
+                if (rt.kind == TypeKind::DependentArray && slot < 0 && !is_unresolved(s, rt.a) && et.kind != TypeKind::Param) known = rt.a;
+                if (known != 0) {
+                    QualType element = (canonical(s, known) & ~kQualMask) | qt_quals(canonical(s, rt.a));
+                    QualType made = type_array(s, element, args[i].list_count, false) | qt_quals(referred);
+                    if (deduce_type(&d, referred, made, 0)) continue;
+                }
+            }
             // (Given to a pointer, a template's parameter itself, or a specialization of a class
             // template that is not std::initializer_list: nothing is deduced from the list,
             // [temp.deduct.call]/1. A parameter nothing else deduces then has no argument.)
@@ -4295,6 +4312,32 @@ static bool alias_clause_fails(Sema* s, u32 tmpl, u32 inst) {
     return s->insts.data[inst].why == Why::Substitution;
 }
 
+// Whether the requires-clause of class template `tmpl` is known not to hold for instance `inst`
+// (one with known arguments): such a specialization is not formed, [temp.names]/8. Checked once
+// for each instance.
+static bool class_clause_fails(Sema* s, u32 tmpl, u32 inst) {
+    u8 flags = s->insts.data[inst].flags;
+    if (flags & (kInstDependent | kInstRaw)) return false;
+    if (!(flags & kInstClauseDone)) {
+        s->insts.data[inst].flags |= kInstClauseDone;
+        u32 clause = leading_requires(s, tmpl);
+        if (clause != 0) {
+            // (With the primary template's parameters bound to the arguments, as a partial
+            // specialization's clause is read: the instance's own definition is not chosen yet.)
+            const Inst in = s->insts.data[inst];
+            Temp temp = temp_begin(&s->scratch);
+            TArg* binds = push_array<TArg>(&s->scratch, in.arg_count + 1);
+            for (u32 i = 0; i < in.arg_count; ++i) binds[i] = s->targs.data[in.first_arg + i];
+            u32 bound = temp_inst(s, tmpl, in.parent, binds, in.arg_count);
+            u32 pattern = s->p->decls.data[tmpl].target;
+            s->insts.data[bound].pattern = pattern;
+            temp_end(temp);
+            if (clause_holds(s, clause, Env{bound, pattern}) == 0) s->insts.data[inst].flags |= kInstClauseFails;
+        }
+    }
+    return (s->insts.data[inst].flags & kInstClauseFails) != 0;
+}
+
 QualType apply_template(Sema* s, u32 tmpl, u32 parent, const TArg* args, u32 count, u32 tok) {
     const Parser* p = s->p;
     DeclKind kind = p->decls.data[tmpl].kind;
@@ -4341,7 +4384,13 @@ QualType apply_template(Sema* s, u32 tmpl, u32 parent, const TArg* args, u32 cou
             }
         } else {
             u32 inst = intern_inst(s, tmpl, parent, bound.data, bound.count, flags, count);
-            result = type_record(s, p->decls.data[tmpl].target, inst);
+            // ("template <class V, size_t N> requires (N > 0) class adjacent_view": no
+            // adjacent_view<V, 0>.)
+            if (class_clause_fails(s, tmpl, inst)) {
+                result = type_unresolved(s, Why::Substitution, tok);
+            } else {
+                result = type_record(s, p->decls.data[tmpl].target, inst);
+            }
         }
     }
     temp_end(temp);

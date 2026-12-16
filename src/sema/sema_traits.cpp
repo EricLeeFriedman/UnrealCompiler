@@ -1404,14 +1404,18 @@ Answer assignable_by_conversion(Sema* s, QualType cls, QualType source) {
     if (r.kind == Overload::None && declares_copy_assignment_alone(s, cls, def, env)) return Answer::No;
     if (r.kind == Overload::None) {
         // No operator= of its own, templates either: the copy and move assignments it is given
-        // take an object made from the value, so it is assignable where it converts.
+        // take an object made from the value, so it is assignable where it converts ("Val =
+        // RRef&&" by "Val(const RRef&)"), and not where it does not.
         bool declares = false;
         bool can_move = false;
         bool templates = false;
         u32 facts = 0;
-        if (assignment_members(s, cls, &declares, &can_move, &templates) && !declares && !templates && class_facts(s, c.a, c.d, &facts, &why, 0) &&
-            !(facts & (kClassUnknown | kClassDeletedCopy | kClassReferenceOrConst | kClassMoveNoCopyAssign)) && converts(s, source, cls, &why) == Answer::No) {
-            return Answer::No;
+        if (assignment_members(s, cls, &declares, &can_move, &templates) && !declares && !templates) {
+            if (expr_converts(s, operands[1], cls) == 1) return class_assignable(s, cls, 0, true, false, 0, false) == Answer::Yes ? Answer::Yes : Answer::Unknown;
+            if (class_facts(s, c.a, c.d, &facts, &why, 0) && !(facts & (kClassUnknown | kClassDeletedCopy | kClassReferenceOrConst | kClassMoveNoCopyAssign)) &&
+                converts(s, source, cls, &why) == Answer::No) {
+                return Answer::No;
+            }
         }
     }
     if (r.kind != Overload::Chosen || r.decl == 0) return Answer::Unknown;
@@ -2315,6 +2319,21 @@ bool trait_value(Sema* s, Trait trait, const QualType* types, u32 count, Value* 
                         const Type from = canonical_type(s, types[1]);
                         const Type from_plain = from.kind == TypeKind::LValueRef || from.kind == TypeKind::RValueRef ? canonical_type(s, from.a) : from;
                         if (result == Answer::No && from_plain.kind == TypeKind::Record) result = Answer::Unknown;
+                    } else if (type_of(s, target).kind == TypeKind::Record) {
+                        // (From one of its class or a class derived from it: by the operator= it is
+                        // given, as of a class object that is not an lvalue below. To a const one,
+                        // only a const operator= of its own can be chosen.)
+                        if (!(qt_quals(target) & kQualConst)) result = class_assignable(s, target & ~kQualMask, derived, rvalue, true, 0, false);
+                        if (result == Answer::Unknown) {
+                            // (Or by the operator= overload resolution chooses, one of its own:
+                            // "const T& operator=(const T&) const" of a proxy.)
+                            Expr operands[2] = {expr_of_declared(s, types[0], false), expr_of_declared(s, types[1], false)};
+                            OverloadResult r = operands[0].type != 0 && operands[1].type != 0
+                                                   ? resolve_operator(s, 0, kNameOperatorTok + static_cast<u32>(Tok::Equal), operands, 2, false)
+                                                   : OverloadResult{};
+                            if (r.kind == Overload::None) result = Answer::No;
+                            if (r.kind == Overload::Chosen && r.decl != 0) result = Answer::Yes;
+                        }
                     }
                 }
                 if (c0.kind == TypeKind::Record && trait == Trait::IsAssignable && !(qt_quals(t0) & kQualConst)) {

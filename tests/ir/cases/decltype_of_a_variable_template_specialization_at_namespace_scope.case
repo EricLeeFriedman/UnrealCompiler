@@ -1,0 +1,18 @@
+// "decltype(v<3>)" at namespace scope, of a variable template whose specialization is a
+// generic lambda: its closure type, whose call operator gives the call's type.
+
+template <class T>
+T&& declval_of() noexcept;
+
+template <int X>
+constexpr auto less_than = [](const auto& x) { return x < X; };
+
+using Less = decltype(less_than<3>);
+
+int run() {
+    if constexpr (sizeof(declval_of<Less&>()(1)) == sizeof(bool)) {
+        return less_than<3>(2) ? 7 : 1;
+    } else {
+        return 0;
+    }
+}

@@ -1346,7 +1346,10 @@ Answer class_assignable(Sema* s, QualType cls, QualType source, bool rvalue, boo
             Entity held = {};
             u32 facts = 0;
             if (inner == 0 || is_unresolved(s, inner) || !member_class(s, inner, &held) || !class_facts(s, held.decl, held.inst, &facts, &why, 0)) return Answer::Unknown;
-            if (facts & (kClassUnknown | kClassNonTrivialCopyAssign | kClassNonTrivialMoveAssign | kClassDeletedCopy)) return Answer::Unknown;
+            // (A copy needs only what it holds to copy bit for bit: an iterator's own move
+            // assignment does not keep common_iterator's _Variantish from being copied.)
+            u32 against = kClassUnknown | kClassNonTrivialCopyAssign | kClassDeletedCopy | (rvalue ? kClassNonTrivialMoveAssign : 0u);
+            if (facts & against) return Answer::Unknown;
             if (facts & kClassReferenceOrConst) return no;
             continue;
         }

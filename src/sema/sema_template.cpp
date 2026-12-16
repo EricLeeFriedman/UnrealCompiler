@@ -2270,6 +2270,258 @@ static u32 trailing_parts(Sema* s, u32 fn, u32* starts, u32* ends, u32 max) {
     return count;
 }
 
+// A constraint normalized, [temp.constr.normal]: the atomic constraints a conjunction of
+// concept-ids and other expressions comes to, each concept-id replaced by its concept's
+// constraint-expression with the arguments in place of the parameters. Each atom is a run of
+// token indices in `toks` (several may be one token, where a parameter stood).
+struct Normalized {
+    u32* toks;
+    u32 tok_count;
+    u32 tok_cap;
+    u32 starts[64];
+    u32 counts[64];
+    u32 count;
+    bool failed;  // too many atoms or tokens, or brackets that do not match
+};
+
+// The concept `name` names from `scope` outward: the innermost scope that declares one by it.
+static u32 concept_named(const Sema* s, u32 scope, u32 name) {
+    const Parser* p = s->p;
+    for (u32 sc = scope, steps = 0; sc != 0 && steps < 64; sc = p->scopes.data[sc].parent, ++steps) {
+        const u32* found = p->names.find((u64{sc} << 32) | name);
+        for (u32 x = found != nullptr ? *found : 0; x != 0; x = p->decls.data[x].prev_named) {
+            if (p->decls.data[x].kind == DeclKind::Concept) return x;
+        }
+    }
+    const u32* top = p->names.find(name);
+    for (u32 x = top != nullptr ? *top : 0; x != 0; x = p->decls.data[x].prev_named) {
+        if (p->decls.data[x].kind == DeclKind::Concept) return x;
+    }
+    return 0;
+}
+
+static void normalize_into(Sema* s, u32 scope, const u32* seq, u32 n, Normalized* out, u32 depth) {
+    if (out->failed) return;
+    if (n == 0 || depth > 8) {
+        out->failed = true;
+        return;
+    }
+    // (Wholly in parentheses: what is inside.)
+    if (n >= 2 && tok_is(s, seq[0], Tok::LParen) && tok_is(s, seq[n - 1], Tok::RParen)) {
+        int level = 0;
+        u32 close = 0;
+        for (u32 i = 0; i < n && close == 0; ++i) {
+            Tok k = tok_at(s, seq[i]).kind;
+            if (k == Tok::LParen) ++level;
+            if (k == Tok::RParen && --level == 0) close = i;
+        }
+        if (close == n - 1) {
+            normalize_into(s, scope, seq + 1, n - 2, out, depth + 1);
+            return;
+        }
+    }
+    // A conjunction: each operand in turn. (A disjunction is taken whole, as one atom.)
+    int level = 0;
+    u32 cuts[32] = {};
+    u32 cut_count = 0;
+    bool disjunction = false;
+    for (u32 i = 0; i < n; ++i) {
+        const PpToken& t = tok_at(s, seq[i]);
+        if (t.kind == Tok::LParen || t.kind == Tok::LSquare || t.kind == Tok::LBrace || t.kind == Tok::Less) ++level;
+        if (t.kind == Tok::RParen || t.kind == Tok::RSquare || t.kind == Tok::RBrace) --level;
+        level -= static_cast<int>(angles_closed(t));
+        if (level < 0) {
+            out->failed = true;
+            return;
+        }
+        if (level == 0 && t.kind == Tok::PipePipe) disjunction = true;
+        if (level == 0 && t.kind == Tok::AmpAmp) {
+            if (cut_count == 32) {
+                out->failed = true;
+                return;
+            }
+            cuts[cut_count++] = i;
+        }
+    }
+    if (cut_count != 0 && !disjunction) {
+        u32 from = 0;
+        for (u32 c = 0; c <= cut_count; ++c) {
+            u32 to = c < cut_count ? cuts[c] : n;
+            normalize_into(s, scope, seq + from, to - from, out, depth + 1);
+            from = to + 1;
+        }
+        return;
+    }
+    // A concept-id, "C<A, B>" (its name qualified or not): its concept's constraint-expression,
+    // each parameter replaced by its argument.
+    u32 at = 0;
+    if (at < n && tok_is(s, seq[at], Tok::ColonColon)) ++at;
+    while (at + 2 < n && tok_at(s, seq[at]).kind == Tok::Identifier && tok_is(s, seq[at + 1], Tok::ColonColon)) at += 2;
+    u32 concept_decl = 0;
+    if (!disjunction && at + 2 < n && tok_at(s, seq[at]).kind == Tok::Identifier && tok_is(s, seq[at + 1], Tok::Less) &&
+        angles_closed(tok_at(s, seq[n - 1])) != 0) {
+        concept_decl = concept_named(s, scope, tok_at(s, seq[at]).ident);
+    }
+    const Parser* p = s->p;
+    u32 params[8] = {};
+    u32 param_count = 0;
+    bool usable = concept_decl != 0;
+    for (u32 c = usable ? p->decls.data[concept_decl].first_child : 0; c != 0 && usable; c = p->decls.data[c].next) {
+        DeclKind k = p->decls.data[c].kind;
+        if (k != DeclKind::TemplateTypeParam && k != DeclKind::TemplateValueParam && k != DeclKind::TemplateTemplateParam) continue;
+        if (param_count == 8 || (p->decls.data[c].flags & kDeclPack)) usable = false;
+        if (usable) params[param_count++] = p->decls.data[c].name;
+    }
+    // The arguments, split at the commas between them; the list closes on the last token.
+    u32 arg_from[8] = {};
+    u32 arg_to[8] = {};
+    u32 arg_count = 0;
+    if (usable && param_count != 0) {
+        int inner = 0;
+        u32 from = at + 2;
+        for (u32 i = at + 2; i < n && usable; ++i) {
+            const PpToken& t = tok_at(s, seq[i]);
+            bool closes_list = i == n - 1;
+            if (!closes_list) {
+                if (t.kind == Tok::LParen || t.kind == Tok::LSquare || t.kind == Tok::LBrace || t.kind == Tok::Less) ++inner;
+                if (t.kind == Tok::RParen || t.kind == Tok::RSquare || t.kind == Tok::RBrace) --inner;
+                inner -= static_cast<int>(angles_closed(t));
+                if (inner < 0) usable = false;
+            }
+            // (A ">>" that closes an inner list and this one: its first '>' is the argument's.)
+            bool last_inner = closes_list && angles_closed(t) == 2 && inner == 1;
+            if ((inner == 0 && t.kind == Tok::Comma) || closes_list) {
+                if (arg_count == 8 || (closes_list && !last_inner && inner != 0)) {
+                    usable = false;
+                    break;
+                }
+                arg_from[arg_count] = from;
+                arg_to[arg_count] = closes_list && last_inner ? i + 1 : i;
+                if (closes_list && last_inner) usable = false;  // (its tokens cannot be split here)
+                ++arg_count;
+                from = i + 1;
+            }
+        }
+    }
+    if (usable && param_count != 0 && arg_count == param_count) {
+        // The constraint-expression's tokens: from after "=" to the ";".
+        const Decl& cd = p->decls.data[concept_decl];
+        u32 begin = 0;
+        for (u32 t = cd.tok + 1; t < cd.tok + 8 && t < p->toks.count && begin == 0; ++t) {
+            if (tok_is(s, t, Tok::Equal)) begin = t + 1;
+        }
+        u32 end = 0;
+        int nest = 0;
+        for (u32 t = begin; begin != 0 && t < p->toks.count && t < begin + 4096 && end == 0; ++t) {
+            Tok k = tok_at(s, t).kind;
+            if (k == Tok::LParen || k == Tok::LSquare || k == Tok::LBrace) ++nest;
+            if (k == Tok::RParen || k == Tok::RSquare || k == Tok::RBrace) --nest;
+            if (nest == 0 && k == Tok::Semi) end = t;
+        }
+        if (end > begin) {
+            u32 first = out->tok_count;
+            for (u32 t = begin; t < end && !out->failed; ++t) {
+                const PpToken& tt = tok_at(s, t);
+                u32 which = param_count;
+                for (u32 k = 0; k < param_count && tt.kind == Tok::Identifier; ++k) {
+                    if (params[k] == tt.ident) which = k;
+                }
+                u32 from = which < param_count ? arg_from[which] : 0;
+                u32 to = which < param_count ? arg_to[which] : 1;
+                if (out->tok_count + (to - from) > out->tok_cap) {
+                    out->failed = true;
+                    break;
+                }
+                if (which < param_count) {
+                    for (u32 i = from; i < to; ++i) out->toks[out->tok_count++] = seq[i];
+                } else {
+                    out->toks[out->tok_count++] = t;
+                }
+            }
+            if (!out->failed) {
+                // (The concept's own scope for the names inside it.)
+                u32 inner_scope = p->decls.data[concept_decl].scope;
+                u32 len = out->tok_count - first;
+                // Copied out first: what it expands to is put after it.
+                u32* copy = push_array<u32>(&s->scratch, len);
+                for (u32 i = 0; i < len; ++i) copy[i] = out->toks[first + i];
+                out->tok_count = first;
+                normalize_into(s, inner_scope, copy, len, out, depth + 1);
+            }
+            return;
+        }
+    }
+    // An atom.
+    if (out->count == 64 || out->tok_count + n > out->tok_cap) {
+        out->failed = true;
+        return;
+    }
+    out->starts[out->count] = out->tok_count;
+    out->counts[out->count] = n;
+    ++out->count;
+    for (u32 i = 0; i < n; ++i) out->toks[out->tok_count++] = seq[i];
+}
+
+// Whether every atom of `b` is one of `a`'s, written alike.
+static bool atoms_include(Sema* s, const Normalized* a, const Normalized* b) {
+    for (u32 i = 0; i < b->count; ++i) {
+        bool found = false;
+        for (u32 j = 0; j < a->count && !found; ++j) {
+            if (a->counts[j] != b->counts[i]) continue;
+            found = true;
+            for (u32 k = 0; k < b->counts[i] && found; ++k) found = same_tokens(s, a->toks[a->starts[j] + k], b->toks[b->starts[i] + k], 1);
+        }
+        if (!found) return false;
+    }
+    return true;
+}
+
+// Function `fn`'s trailing requires-clause normalized, into `out`.
+static void normalize_trailing(Sema* s, u32 fn, Normalized* out) {
+    u32 req = trailing_requires(s, fn);
+    out->failed = req == 0;
+    if (req == 0) return;
+    u32 end = 0;
+    int depth = 0;
+    for (u32 tok = req + 1; tok < s->p->toks.count && tok < req + 512 && end == 0; ++tok) {
+        Tok k = tok_at(s, tok).kind;
+        if (depth == 0 && (k == Tok::LBrace || k == Tok::Semi || k == Tok::Equal || k == Tok::Colon)) end = tok;
+        if (k == Tok::LParen || k == Tok::LSquare || k == Tok::LBrace) ++depth;
+        if (k == Tok::RParen || k == Tok::RSquare || k == Tok::RBrace) --depth;
+    }
+    if (end <= req + 1) {
+        out->failed = true;
+        return;
+    }
+    u32 n = end - (req + 1);
+    u32* seq = push_array<u32>(&s->scratch, n);
+    for (u32 i = 0; i < n; ++i) seq[i] = req + 1 + i;
+    normalize_into(s, s->p->decls.data[fn].scope, seq, n, out, 0);
+}
+
+// Of two functions' trailing requires-clauses, which subsumes the other once normalized: -1 if
+// `a_fn`'s, 1 if `b_fn`'s, 0 if neither or both ("requires copyable<T> && trivially<T>" over
+// "requires copy_constructible<T>", copyable being copy_constructible and more).
+static int normalized_order(Sema* s, u32 a_fn, u32 b_fn) {
+    Temp temp = temp_begin(&s->scratch);
+    Normalized a = {};
+    Normalized b = {};
+    a.tok_cap = 8192;
+    b.tok_cap = 8192;
+    a.toks = push_array<u32>(&s->scratch, a.tok_cap);
+    b.toks = push_array<u32>(&s->scratch, b.tok_cap);
+    normalize_trailing(s, a_fn, &a);
+    normalize_trailing(s, b_fn, &b);
+    int order = 0;
+    if (!a.failed && !b.failed) {
+        bool a_over_b = atoms_include(s, &a, &b);
+        bool b_over_a = atoms_include(s, &b, &a);
+        if (a_over_b != b_over_a) order = a_over_b ? -1 : 1;
+    }
+    temp_end(temp);
+    return order;
+}
+
 }  // namespace
 
 int trailing_clause_order(Sema* s, u32 a_fn, u32 b_fn) {
@@ -2279,7 +2531,7 @@ int trailing_clause_order(Sema* s, u32 a_fn, u32 b_fn) {
     u32 be[16] = {};
     u32 an = trailing_parts(s, a_fn, as, ae, 16);
     u32 bn = trailing_parts(s, b_fn, bs, be, 16);
-    if (an == 0 || bn == 0 || an == bn) return 0;
+    if (an == 0 || bn == 0 || an == bn) return normalized_order(s, a_fn, b_fn);
     // (The one whose parts include all of the other's, and more, subsumes it.)
     const u32* small_s = an < bn ? as : bs;
     const u32* small_e = an < bn ? ae : be;
@@ -2292,7 +2544,7 @@ int trailing_clause_order(Sema* s, u32 a_fn, u32 b_fn) {
         for (u32 j = 0; j < big_n && !found; ++j) {
             found = small_e[i] - small_s[i] == big_e[j] - big_s[j] && same_tokens(s, small_s[i], big_s[j], small_e[i] - small_s[i]);
         }
-        if (!found) return 0;
+        if (!found) return normalized_order(s, a_fn, b_fn);
     }
     return an > bn ? -1 : 1;
 }

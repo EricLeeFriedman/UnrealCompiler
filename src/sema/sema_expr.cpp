@@ -1374,7 +1374,7 @@ Expr function_name_type(Typer* t, const Node& n) {
 // "270.0_fdeg", "5_KiB": the literal operator for a number with a suffix of the program's own,
 // called with the number as an unsigned long long or a long double. (Not the forms that take
 // the characters, "operator\"\"_x(const char*)" and the template of them.)
-OverloadResult number_literal_operator(Typer* t, const Node& n) {
+OverloadResult number_literal_operator(Typer* t, const Node& n, bool* raw_out) {
     Sema* s = t->s;
     if (t->function == 0) return OverloadResult{};
     Temp temp = temp_begin(&s->scratch);
@@ -1384,7 +1384,25 @@ OverloadResult number_literal_operator(Typer* t, const Node& n) {
     OverloadResult r = {};
     if (at != 0) {
         Expr arg = prvalue(type_builtin(s, floating ? Builtin::LongDouble : Builtin::ULongLong));
-        r = resolve_literal_operator(s, t->function, n.tok, Str{text.data + at, text.len - at}, &arg, 1);
+        Str suffix = Str{text.data + at, text.len - at};
+        r = resolve_literal_operator(s, t->function, n.tok, suffix, &arg, 1);
+        if (r.kind != Overload::Chosen && at <= 64) {
+            // "template <char... Cs> operator\"\"_x()": the characters of the number (its digit
+            // separators among them) as the template's arguments.
+            TArg chars[64] = {};
+            u32 count = 0;
+            for (u64 i = 0; i < at; ++i) {
+                chars[count].kind = ArgKind::Value;
+                chars[count].type = type_builtin(s, Builtin::Char);
+                chars[count].value = static_cast<u8>(text.data[i]);
+                ++count;
+            }
+            OverloadResult raw = resolve_literal_operator(s, t->function, n.tok, suffix, nullptr, 0, chars, count);
+            if (raw.kind == Overload::Chosen) {
+                r = raw;
+                if (raw_out != nullptr) *raw_out = true;
+            }
+        }
     }
     temp_end(temp);
     return r;
@@ -1475,10 +1493,10 @@ u64 number_user_suffix(Str text, bool* floating) {
     return 0;
 }
 
-bool body_number_literal_operator(Typer* t, u32 node, u32* fn, u32* inst) {
+bool body_number_literal_operator(Typer* t, u32 node, u32* fn, u32* inst, bool* raw) {
     const Node n = t->s->p->nodes.data[node];
     if (n.kind != NodeKind::Number) return false;
-    OverloadResult r = number_literal_operator(t, n);
+    OverloadResult r = number_literal_operator(t, n, raw);
     if (r.kind != Overload::Chosen || r.decl == 0) return false;
     *fn = r.decl;
     *inst = r.inst;
@@ -1946,9 +1964,10 @@ static QualType deduced_class_arguments_of(Typer* t, u32 decl, u32 depth) {
     // initializer, "TLess Less;": deduced from no arguments.)
     u32 name_tok = sx->spec_end - 1;
     u32 named = name_tok < p->tok_ref.count && tok_at(s, name_tok).kind == Tok::Identifier ? p->tok_ref.data[name_tok] : 0;
-    // ("using std::reverse_iterator;" then "reverse_iterator I{It}": the template it names.)
+    // ("using std::reverse_iterator;" then "reverse_iterator I{It}": the template it names, in a
+    // namespace or a block, "using ranges::ref_view;" in a function.)
     for (u32 steps = 0; steps < 4 && named != 0 && p->decls.data[named].kind == DeclKind::UsingDecl &&
-                        p->scopes.data[p->decls.data[named].scope].kind == ScopeKind::Namespace; ++steps) {
+                        p->scopes.data[p->decls.data[named].scope].kind != ScopeKind::Class; ++steps) {
         named = p->decls.data[named].target;
     }
     if (named == 0 || (p->decls.data[named].kind != DeclKind::ClassTemplate && p->decls.data[named].kind != DeclKind::AliasTemplate)) return 0;
@@ -2028,7 +2047,7 @@ Expr auto_variable(Typer* t, u32 decl, u32 depth) {
             is_auto = true;
         } else if (!is_auto && tok_at(s, tok).kind == Tok::ColonColon) {
             continue;  // (of a concept's name, "N::C auto")
-        } else if (!is_auto && named != 0 && s->p->decls.data[named].kind == DeclKind::Namespace && tok + 1 < sx->spec_end && tok_is(s, tok + 1, Tok::ColonColon)) {
+        } else if (!is_auto && named != 0 && (s->p->decls.data[named].kind == DeclKind::Namespace || s->p->decls.data[named].kind == DeclKind::NamespaceAlias) && tok + 1 < sx->spec_end && tok_is(s, tok + 1, Tok::ColonColon)) {
             continue;
         } else if (!is_auto && named_concept(s->p, named) != 0) {
             // (Whether the value satisfies the constraint is not checked here.)
@@ -2706,7 +2725,7 @@ QualType auto_param_type(Sema* s, u32 param, const Expr& arg) {
             quals |= kQualConst;
         } else if (!is_auto && !own_param && tok_at(s, tok).kind == Tok::ColonColon) {
             continue;  // (of a concept's name, "N::C auto")
-        } else if (!is_auto && named != 0 && s->p->decls.data[named].kind == DeclKind::Namespace && tok + 1 < sx->spec_end && tok_is(s, tok + 1, Tok::ColonColon)) {
+        } else if (!is_auto && named != 0 && (s->p->decls.data[named].kind == DeclKind::Namespace || s->p->decls.data[named].kind == DeclKind::NamespaceAlias) && tok + 1 < sx->spec_end && tok_is(s, tok + 1, Tok::ColonColon)) {
             continue;
         } else if (!is_auto && named_concept(s->p, named) != 0) {
             // "C auto" or "C<U> auto": a constraint on what "auto" deduces, which is deduced as
@@ -7428,7 +7447,20 @@ bool deduced_class_fails(Typer* t, u32 type_node, u32 first_arg) {
     Expr args[kMaxCallArgs] = {};
     u32 argc = 0;
     for (u32 arg = first_arg; arg != 0; arg = p->nodes.data[arg].next) {
-        if (argc == kMaxCallArgs || p->nodes.data[arg].kind == NodeKind::InitList || p->nodes.data[arg].kind == NodeKind::Pack) return false;
+        if (argc == kMaxCallArgs || p->nodes.data[arg].kind == NodeKind::InitList) return false;
+        if (p->nodes.data[arg].kind == NodeKind::Pack) {
+            // ("C(r, declval<Args>()...)": an argument for each element.)
+            PackUse use = {};
+            if (!body_pack_use(t, arg, &use) || argc + use.count > kMaxCallArgs) return false;
+            for (u32 i = 0; i < use.count; ++i) {
+                u32 before = body_pack_begin(t, use, i);
+                args[argc] = type_expr(t, p->nodes.data[arg].first, 1);
+                body_pack_end(t, use, before);
+                if (args[argc].type == 0 || is_unresolved(s, args[argc].type)) return false;
+                ++argc;
+            }
+            continue;
+        }
         args[argc] = type_expr(t, arg, 1);
         if (args[argc].type == 0 || is_unresolved(s, args[argc].type)) return false;
         ++argc;
@@ -7667,11 +7699,11 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
             // (In C++, "2i" is std::complex_literals' where a literal operator "i" is found, and
             // GNU's imaginary number only where none is, as clang has it.)
             if (e.type != 0 && !p->lang_c && canonical_type(s, e.type).kind == TypeKind::Complex) {
-                OverloadResult r = number_literal_operator(t, n);
+                OverloadResult r = number_literal_operator(t, n, nullptr);
                 if (r.kind == Overload::Chosen) return r.value;
             }
             if (e.type != 0) return e;
-            OverloadResult r = number_literal_operator(t, n);
+            OverloadResult r = number_literal_operator(t, n, nullptr);
             return r.kind == Overload::Chosen ? r.value : unknown();
         }
         case NodeKind::Char: return char_type(s, n.tok);

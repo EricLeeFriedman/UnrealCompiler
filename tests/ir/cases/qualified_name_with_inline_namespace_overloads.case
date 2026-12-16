@@ -1,0 +1,7 @@
+long double hyp(long double a, long double b) { return a * 10 + b; }
+double hyp(double a, double b) { return a * 100 + b; }
+namespace lib {
+inline namespace v1 { using ::hyp; }
+inline double hyp(double a, double b, double c) { return a + b + c; }
+}
+int run() { return (int)(lib::hyp(1.0L, 2.0L) + lib::hyp(3.0, 4.0) + lib::hyp(1.0, 2.0, 3.0)) % 251; }

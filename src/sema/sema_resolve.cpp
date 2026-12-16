@@ -2039,6 +2039,13 @@ static QualType read_decl_type(Sema* s, u32 decl, u32 inst, bool as_written) {
         if (info->state & kInfoTypeBusy) return type_unresolved(s, Why::Cycle, d.tok);
         info->state |= kInfoTypeBusy;
     }
+    // (A type that is remembered is the declaration's in its instance, and not the elements of
+    // packs being expanded where it is first asked for: those may be the same template's own,
+    // "(indirectly_readable<_Its> && ...)" in indirect_result_t's requires-clause reading the
+    // indirect_result_t<_Proj&, _It> a projected iterator's operator* returns.)
+    bool aside_packs = !as_written && !bound && s->pack_subs.count != 0;
+    PacksAside aside = {};
+    if (aside_packs) aside = packs_aside_begin(s);
     QualType result = 0;
     u32 align = 0;
     const DeclSyntax* syntax = syntax_or_null(s, decl);
@@ -2260,6 +2267,7 @@ static QualType read_decl_type(Sema* s, u32 decl, u32 inst, bool as_written) {
         }
     }
     if (as_written || bound) return result;
+    if (aside_packs) packs_aside_end(s, aside);
     info = info_of(s, decl, inst);
     info->type = result;
     info->align = max_of(info->align, align);

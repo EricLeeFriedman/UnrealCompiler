@@ -734,7 +734,7 @@ Answer class_trait(Sema* s, Trait trait, QualType type, Why* why) {
         // that derives from a closure, as _Compressed_pair does from an empty one, is not laid
         // out yet.)
         const u64* known = s->closure_sizes.find(closure_key(c.a, c.d, c.b));
-        bool captures_nothing = tok_is(s, s->p->nodes.data[c.a].tok + 1, Tok::RSquare);
+        bool captures_nothing = lambda_captures_nothing(s, c.a);
         bool trivial = captures_nothing || (known != nullptr && !(*known & kClosureHasObjects));
         bool unbounded = whole.kind == TypeKind::Array && (whole.flags & kTypeIncomplete);
         switch (trait) {
@@ -960,7 +960,7 @@ Answer converts(Sema* s, QualType from, QualType to, Why* why) {
             // candidates, [dcl.init]/16.6.2: none takes it where every one was seen, as of a
             // class whose copy constructor's requires-clause does not hold.)
             if (known && pf.kind == TypeKind::Record && made.why == kWhyNoCandidate && made.kind != Overload::Chosen &&
-                constructors_for(s, plain_to & ~kQualMask, &given, 1, false, false, true).kind == Overload::None) {
+                constructors_for(s, plain_to & ~kQualMask, &given, 1, true, false, true).kind == Overload::None) {
                 return Answer::No;
             }
             // (That none takes it, as an argument given to a parameter of the class is judged.)
@@ -2063,7 +2063,8 @@ bool trait_value(Sema* s, Trait trait, const QualType* types, u32 count, Value* 
                     if (!class_facts(s, c0.a, c0.d, &facts, why, 0)) break;
                     // (Not from an lvalue where it declares a move and no copy: that copy is deleted.)
                     u32 against = kClassUnknown | kClassNonTrivialCopy | kClassNonTrivialMove | kClassDeletedCopy | kClassDeletedDtor | kClassNonTrivialDtor;
-                    if (source.kind == TypeKind::LValueRef) against |= kClassMoveNoCopy;
+                    // (From an lvalue the copy is chosen, never the move, which is then not in the way.)
+                    if (source.kind == TypeKind::LValueRef) against = (against & ~kClassNonTrivialMove) | kClassMoveNoCopy;
                     if (!(facts & against)) result = Answer::Yes;
                 }
                 if (result == Answer::Unknown && (trait == Trait::IsConstructible || trait == Trait::IsNothrowConstructible) && !is_ref) {
@@ -2193,7 +2194,10 @@ bool trait_value(Sema* s, Trait trait, const QualType* types, u32 count, Value* 
                     // the same): trivial.
                     // (Not from an lvalue where it declares a move and no copy: that copy is deleted.)
                     u32 against = kClassUnknown | kClassNonTrivialCopy | kClassNonTrivialMove | kClassDeletedCopy | kClassDeletedDtor | kClassNonTrivialDtor;
-                    if (source.kind == TypeKind::LValueRef) against |= kClassMoveNoCopy;
+                    // (From an lvalue the copy is chosen, never the move: a move constructor of its
+                    // own beside a copy it defaults leaves that copy trivial, as of an iterator
+                    // that is "T(T&&)" and "T(const T&) = default".)
+                    if (source.kind == TypeKind::LValueRef) against = (against & ~kClassNonTrivialMove) | kClassMoveNoCopy;
                     // (Moved by a move constructor it defaults, its copy deleted: the move is the
                     // plain one where nothing else is in the way, "M(const M&) = delete; M(M&&) =
                     // default;" of a move-only type.)
@@ -2298,6 +2302,9 @@ bool trait_value(Sema* s, Trait trait, const QualType* types, u32 count, Value* 
                 u32 other = kClassUnknown | kClassNonTrivialCopyAssign | kClassNonTrivialMoveAssign | kClassDeletedCopy | kClassDeletedCopyAssign;
                 // (From an rvalue, by a move assignment it defaults: its deleted copy is no matter.)
                 if (from.kind != TypeKind::LValueRef && (facts & kClassDefaultedMoveAssign)) other &= ~(kClassDeletedCopy | kClassDeletedCopyAssign);
+                // (From an lvalue the copy assignment is chosen, never the move, which is then not
+                // in the way: "T& operator=(T&&)" beside "T& operator=(const T&) = default".)
+                if (from.kind == TypeKind::LValueRef) other &= ~kClassNonTrivialMoveAssign;
                 if (!(facts & (other | kClassReferenceOrConst))) result = Answer::Yes;
                 // (A const or reference member, and no assignment of the class's own: none.)
                 if ((facts & kClassReferenceOrConst) && !(facts & other)) result = Answer::No;
@@ -2313,6 +2320,20 @@ bool trait_value(Sema* s, Trait trait, const QualType* types, u32 count, Value* 
                 // An assignment of its own, or one it is given that is not the plain one: by
                 // the one chosen, or the members and bases it assigns.
                 if (result == Answer::Unknown && trait == Trait::IsAssignable) result = class_assignable(s, target & ~kQualMask, 0, from.kind != TypeKind::LValueRef, false, 0, false);
+                // (Nothrow: by the operator= overload resolution chooses, where that is one the
+                // class wrote, and whether it is declared noexcept: "N& operator=(const N&)
+                // noexcept" of a class with no move, which std::swap asks about.)
+                if (result == Answer::Unknown && trait == Trait::IsNothrowAssignable) {
+                    Expr operands[2] = {expr_of_declared(s, types[0], false), expr_of_declared(s, types[1], false)};
+                    OverloadResult r = operands[0].type != 0 && operands[1].type != 0
+                                           ? resolve_operator(s, 0, kNameOperatorTok + static_cast<u32>(Tok::Equal), operands, 2, false)
+                                           : OverloadResult{};
+                    const DeclSyntax* fx = r.kind == Overload::Chosen && r.decl != 0 ? syntax_or_null(s, r.decl) : nullptr;
+                    if (fx != nullptr && !(fx->extra & (kSyntaxDeleted | kSyntaxDefaulted))) {
+                        int no_throw = noexcept_in(s, r.decl, r.inst);
+                        if (no_throw >= 0) result = answer(no_throw == 1);
+                    }
+                }
                 break;
             }
             if (qt_quals(target) & kQualConst) {

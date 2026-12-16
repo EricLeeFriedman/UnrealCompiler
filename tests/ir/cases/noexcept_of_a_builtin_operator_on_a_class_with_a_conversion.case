@@ -1,0 +1,10 @@
+struct R { bool v; operator bool() const noexcept { return v; } };
+struct R2 { bool v; operator bool() const { return v; } };
+struct Base { int off; };
+struct R3 : Base { bool v; operator bool() const noexcept { return v; } };
+extern R3 r3;
+extern R r;
+extern R2 r2;
+int run() {
+    return noexcept(r == true) * 1 + noexcept(r2 == true) * 2 + noexcept(r == r) * 4 + noexcept(!r) * 8 + noexcept(r2 + 1) * 16 + noexcept(r && true) * 32 + noexcept(r3 == true) * 64;
+}

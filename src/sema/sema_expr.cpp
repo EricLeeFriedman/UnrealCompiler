@@ -9152,6 +9152,8 @@ static int expression_throws(Typer* t, u32 node, u32 depth) {
             *inst = ~0u;
             return 1;
         }
+        // (No operator function takes the operands: the built-in operator is the one, on what they convert to.)
+        if (high == 0xFFFFFFFFu && static_cast<u32>(*chosen) == kWhyNoCandidate) return 0;
         if (high >= 0xFFFFFFF0u) return -1;
         *fn = static_cast<u32>(*chosen);
         *inst = high;
@@ -9205,7 +9207,41 @@ static int expression_throws(Typer* t, u32 node, u32 depth) {
                     if (operand.type == 0) return -1;
                     Type oc = canonical_type(s, operand.type);
                     if (oc.kind == TypeKind::LValueRef || oc.kind == TypeKind::RValueRef) oc = canonical_type(s, oc.a);
-                    if (oc.kind == TypeKind::Record || oc.kind == TypeKind::Closure) return -1;
+                    if (oc.kind == TypeKind::Closure) return -1;
+                    if (oc.kind != TypeKind::Record) continue;
+                    // A class operand of a built-in operator is converted by its conversion
+                    // function: told where the class and its bases have exactly one.
+                    Entity stack[16] = {};
+                    u32 count = 0;
+                    stack[count++] = Entity{oc.a, oc.d};
+                    u32 converter = 0;
+                    u32 env = 0;
+                    u32 own = 0;
+                    for (u32 next = 0; next < count; ++next) {
+                        u32 def = 0;
+                        u32 class_env = 0;
+                        Why why = Why::None;
+                        if (!class_pattern(s, stack[next].decl, stack[next].inst, &def, &class_env, &why)) return -1;
+                        u32 scope = p->decls.data[def].own_scope;
+                        const u32* conversions = scope != 0 ? p->names.find((u64{scope} << 32) | kNameConversion) : nullptr;
+                        for (u32 x = conversions != nullptr ? *conversions : 0, steps = 0; x != 0 && steps < 64; x = p->decls.data[x].prev_named, ++steps) {
+                            if (p->decls.data[x].scope != scope) continue;
+                            converter = p->decls.data[x].kind == DeclKind::Function && !(p->decls.data[x].flags & kDeclTemplated) ? x : 0;
+                            env = class_env;
+                            ++own;
+                        }
+                        const BaseSpec* bases = nullptr;
+                        u32 base_count = 0;
+                        if (!class_bases(s, def, class_env, &bases, &base_count, &why)) return -1;
+                        for (u32 i = 0; i < base_count; ++i) {
+                            if (count == 16) return -1;
+                            stack[count++] = Entity{bases[i].decl, bases[i].inst};
+                        }
+                    }
+                    if (own != 1 || converter == 0) return -1;
+                    int r = function_throws(s, converter, env, depth);
+                    if (r == 1) return 1;
+                    if (r < 0) result = -1;
                 }
             }
             if (found == 1) {

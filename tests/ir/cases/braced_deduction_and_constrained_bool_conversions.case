@@ -1,0 +1,38 @@
+// A braced list whose first element is already the class template's specialization deduces
+// from all its elements, not a copy of the first; and of "operator bool()" and "operator bool()
+// const", a non-const object converts by the first, unless its requires-clause does not hold.
+template <class A, class B> struct Q {
+    A a;
+    B b;
+    template <class T1, class T2> explicit Q(T1&& x, T2&& y) : a(static_cast<T1&&>(x)), b(static_cast<T2&&>(y)) {}
+};
+template <class T1, class T2> Q(T1, T2) -> Q<T1, T2>;
+struct X { int v; };
+struct Y { int w; };
+template <class L, class R> auto make(L&& l, R&& r) { return Q{static_cast<L&&>(l), static_cast<R&&>(r)}; }
+
+template <int N> struct View {
+    explicit operator bool() requires (N > 0) { return true; }
+    explicit operator bool() const requires (N > 1) { return false; }
+};
+struct Both {
+    explicit operator bool() { return true; }
+    explicit operator bool() const { return false; }
+};
+
+int run() {
+    Q<X, Y> q{X{1}, Y{2}};
+    auto z = make(static_cast<Q<X, Y>&&>(q), X{3});
+    int r = (int)sizeof(z) + z.a.a.v * 10 + z.b.v * 100;
+    View<1> v1;
+    View<2> v2;
+    const View<2> c2;
+    Both b;
+    const Both cb;
+    if (static_cast<bool>(v1)) r += 1000;
+    if (static_cast<bool>(v2)) r += 2000;
+    if (!static_cast<bool>(c2)) r += 4000;
+    if (b) r += 8000;
+    if (!cb) r += 16000;
+    return r % 251;
+}

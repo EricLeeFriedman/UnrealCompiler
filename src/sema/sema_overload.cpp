@@ -3779,6 +3779,8 @@ static int scalar_conversion(Sema* s, QualType object, bool explicit_too, u8 onl
     bool chosen_rvalue = false;
     u32 to_bool = 0;
     u32 to_bool_inst = 0;
+    u32 to_bool_level = 0;
+    bool to_bool_const = false;
     bool several = false;
     bool templates = false;
     u32 own = 0;
@@ -3827,6 +3829,9 @@ static int scalar_conversion(Sema* s, QualType object, bool explicit_too, u8 onl
             const Type ft = canonical_type(s, type);
             if (ft.kind != TypeKind::Function) return -1;
             if (is_const && !(ft.flags & kTypeConst)) continue;
+            // (Nor one whose requires-clause does not hold: view_interface's "operator bool()
+            // const requires _Can_empty<const _Derived>" of a view that is empty only unconst.)
+            if (has_trailing_requires(s, x) && trailing_clause_holds(s, x, env) == 0) continue;
             QualType target = conversion_target(s, x, env);
             if (target == 0 || is_unresolved(s, target)) return -1;
             Expr value = expr_of_declared(s, target, false);
@@ -3838,9 +3843,13 @@ static int scalar_conversion(Sema* s, QualType object, bool explicit_too, u8 onl
             // beside "operator EPCGDataType()", a scoped enumeration.)
             if (only == kConvertNumbers && (vc.kind != TypeKind::Builtin && (vc.kind != TypeKind::Enum || expr_is_scoped_enum(s, vc)))) continue;
             QualType plain = canonical(s, value.type) & ~kQualMask;
-            if (plain == bool_type && to_bool == 0) {
+            // (Of "operator bool()" and "operator bool() const" of one class, the first for an
+            // object that is not const: it binds the object better.)
+            if (plain == bool_type && (to_bool == 0 || (to_bool_level == next && to_bool_const && !is_const && !(ft.flags & kTypeConst)))) {
                 to_bool = x;
                 to_bool_inst = env;
+                to_bool_level = next;
+                to_bool_const = (ft.flags & kTypeConst) != 0;
             }
             // (Of the object's own constness only, for an object that is not const: those bind
             // the object better than any "const" one, "operator T*()" before "operator const T*()

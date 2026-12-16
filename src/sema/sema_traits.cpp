@@ -2122,8 +2122,21 @@ bool trait_value(Sema* s, Trait trait, const QualType* types, u32 count, Value* 
                 }
                 break;
             }
+            // (An object of another class whose conversion function makes the aggregate is given to its copy
+            // or move constructor first, [dcl.init.general]/17.6.2.1: parentheses fill its members only where no
+            // constructor takes the value, and that is told below.)
+            bool by_conversion_function = false;
+            if (count == 2 && c0.kind == TypeKind::Record && !is_ref) {
+                const Type given = canonical_type(s, types[1]);
+                const Type given_plain = given.kind == TypeKind::LValueRef || given.kind == TypeKind::RValueRef ? canonical_type(s, given.a) : given;
+                if (given_plain.kind == TypeKind::Record && (given_plain.a != c0.a || given_plain.d != c0.d)) {
+                    u32 converter_inst = 0;
+                    QualType given_class = given.kind == TypeKind::LValueRef || given.kind == TypeKind::RValueRef ? canonical(s, given.a) : canonical(s, types[1]);
+                    by_conversion_function = class_conversion_to(s, given_class, t0 & ~kQualMask, &converter_inst, true) != 0;
+                }
+            }
             if (count >= 2 && c0.kind == TypeKind::Record && !is_ref && (trait == Trait::IsConstructible || trait == Trait::IsNothrowConstructible) &&
-                plain_aggregate(s, t0 & ~kQualMask)) {
+                !by_conversion_function && plain_aggregate(s, t0 & ~kQualMask)) {
                 // An aggregate from values in parentheses (C++20, [dcl.init]/17.6.2.2): each of its
                 // first members copy-initialized from one, unless one value is of the class itself.
                 const Type source = canonical_type(s, types[1]);

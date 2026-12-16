@@ -1278,6 +1278,12 @@ Answer assignable_from_scalar(Sema* s, QualType cls, QualType source, bool rvalu
     return Answer::No;
 }
 
+// Whether a function overload resolution chose is declared "= delete": the call is ill-formed.
+static bool chosen_deleted(Sema* s, u32 fn) {
+    const DeclSyntax* fx = syntax_or_null(s, fn);
+    return fx != nullptr && (fx->extra & kSyntaxDeleted);
+}
+
 // Whether an lvalue of class `cls` (canonical, no qualifiers) can be assigned an object of
 // itself, or of `source` (0: itself), a class derived from it: a const lvalue of it, or with
 // `rvalue` one about to end. (`object`: what is assigned to is not an lvalue, which only an
@@ -2452,7 +2458,7 @@ bool trait_value(Sema* s, Trait trait, const QualType* types, u32 count, Value* 
                                                    ? resolve_operator(s, 0, kNameOperatorTok + static_cast<u32>(Tok::Equal), operands, 2, false)
                                                    : OverloadResult{};
                             if (r.kind == Overload::None) result = Answer::No;
-                            if (r.kind == Overload::Chosen && r.decl != 0) result = Answer::Yes;
+                            if (r.kind == Overload::Chosen && r.decl != 0) result = chosen_deleted(s, r.decl) ? Answer::No : Answer::Yes;
                         }
                     }
                 }
@@ -2492,9 +2498,9 @@ bool trait_value(Sema* s, Trait trait, const QualType* types, u32 count, Value* 
                         OverloadResult r = operands[0].type != 0 && operands[1].type != 0
                                                ? resolve_operator(s, 0, kNameOperatorTok + static_cast<u32>(Tok::Equal), operands, 2, false)
                                                : OverloadResult{};
-                        if (r.kind == Overload::None) result = Answer::No;
-                        if (r.kind == Overload::Chosen && r.decl != 0 && trait == Trait::IsAssignable) result = Answer::Yes;
-                        if (r.kind == Overload::Chosen && r.decl != 0 && trait == Trait::IsNothrowAssignable) {
+                        if (r.kind == Overload::None || (r.kind == Overload::Chosen && r.decl != 0 && chosen_deleted(s, r.decl))) result = Answer::No;
+                        if (r.kind == Overload::Chosen && r.decl != 0 && trait == Trait::IsAssignable && result != Answer::No) result = Answer::Yes;
+                        if (r.kind == Overload::Chosen && r.decl != 0 && trait == Trait::IsNothrowAssignable && result != Answer::No) {
                             int no_throw = noexcept_in(s, r.decl, r.inst);
                             if (no_throw >= 0) result = answer(no_throw == 1);
                         }
@@ -2552,6 +2558,21 @@ bool trait_value(Sema* s, Trait trait, const QualType* types, u32 count, Value* 
                     // (std::vector's own move, which _Iter_move_cat asks about).
                     bool rvalue = from.kind != TypeKind::LValueRef;
                     if (facts & (rvalue ? kClassNonTrivialMoveAssign : kClassNonTrivialCopyAssign)) result = Answer::No;
+                }
+                // (From a non-const lvalue or a const rvalue of its class, which the plain copy and
+                // move are not the exact match for: an operator= declared for it may be chosen,
+                // "T& operator=(T&) = delete" beside "T& operator=(const T&)".)
+                bool exact_source = from.kind == TypeKind::LValueRef ? (qt_quals(canonical(s, from.a)) & kQualConst) != 0 : (qt_quals(canonical(s, from.kind == TypeKind::RValueRef ? from.a : types[1])) & kQualConst) == 0;
+                bool declares_assign = false;
+                bool assign_can_move = false;
+                bool assign_templates = false;
+                if (!exact_source && result != Answer::No && trait == Trait::IsAssignable &&
+                    assignment_members(s, target & ~kQualMask, &declares_assign, &assign_can_move, &assign_templates) && (declares_assign || assign_templates)) {
+                    Expr operands[2] = {expr_of_declared(s, types[0], false), expr_of_declared(s, types[1], false)};
+                    OverloadResult r = operands[0].type != 0 && operands[1].type != 0
+                                           ? resolve_operator(s, 0, kNameOperatorTok + static_cast<u32>(Tok::Equal), operands, 2, false)
+                                           : OverloadResult{};
+                    if (r.kind == Overload::Chosen && r.decl != 0 && chosen_deleted(s, r.decl)) result = Answer::No;
                 }
                 // An assignment of its own, or one it is given that is not the plain one: by
                 // the one chosen, or the members and bases it assigns.

@@ -3058,13 +3058,15 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
             if (want.kind == TypeKind::Param && args[i].type != 0) return 0;
             // (Likewise through a pointer: "const E*" given an int*, after E took a char from
             // "basic_ostream<E, T>&". Only a qualification is added to what a pointer points to.)
-            if (want.kind == TypeKind::Pointer && given.kind == TypeKind::Pointer) {
+            // (A function is a pointer to it here: "const E*" given a manipulator like "hex".)
+            if (want.kind == TypeKind::Pointer && (given.kind == TypeKind::Pointer || given.kind == TypeKind::Function)) {
                 QualType pointee = canonical(s, want.a);
                 const Type named = type_of(s, pointee);
                 int slot = named.kind == TypeKind::Param ? slot_of(&d, named.a) : -1;
                 QualType known = slot >= 0 && d.slots[slot].kind == ArgKind::Type ? d.slots[slot].type : 0;
-                if (known != 0 && !is_unresolved(s, known) && !is_unresolved(s, given.a) &&
-                    (canonical(s, known) & ~kQualMask) != (canonical(s, given.a) & ~kQualMask)) {
+                QualType given_pointee = given.kind == TypeKind::Function ? canonical(s, args[i].type) : canonical(s, given.a);
+                if (known != 0 && !is_unresolved(s, known) && !is_unresolved(s, given_pointee) &&
+                    (canonical(s, known) & ~kQualMask) != (given_pointee & ~kQualMask)) {
                     return 0;
                 }
             }

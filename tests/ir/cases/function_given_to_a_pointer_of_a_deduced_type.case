@@ -1,0 +1,6 @@
+template <class E> struct Out { int add(E) { return 1; } };
+struct COut : Out<char> {};
+template <class E> int ins(Out<E>& o, const E* text) { return 100; }
+template <class E> int ins(Out<E>& o, int (*fn)(Out<E>&)) { return fn(o); }
+int manip(Out<char>& o) { return 7; }
+int run() { COut o; return ins(o, manip); }

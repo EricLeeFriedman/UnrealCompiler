@@ -726,6 +726,17 @@ void flatten_args(Sema* s, const TArg* args, u32 count, Array<TArg>* out) {
     }
 }
 
+// The array "a" with the qualifiers "remove" taken off its innermost element (through arrays of
+// arrays); *all gets every qualifier on the way.
+static QualType array_without(Sema* s, QualType a, u32 remove, u32* all) {
+    QualType element = canonical(s, type_of(s, a).a);
+    const Type et = type_of(s, element);
+    *all |= qt_quals(element);
+    QualType inner = et.kind == TypeKind::Array ? array_without(s, element, remove, all) : (element & ~kQualMask) | (qt_quals(element) & ~remove);
+    const Type at = type_of(s, a);
+    return type_array(s, inner, at.b, (at.flags & kTypeIncomplete) != 0);
+}
+
 bool deduce_type(Deduction* d, QualType pattern, QualType arg, u32 depth) {
     Sema* s = d->s;
     if (depth > 64) return false;
@@ -744,11 +755,11 @@ bool deduce_type(Deduction* d, QualType pattern, QualType arg, u32 depth) {
                 // An array's qualifiers are its elements': "const T" takes an array of const
                 // elements, and T is then the array of elements without it (whether the
                 // qualifier is written on the array as well or not: "const T&" given a
-                // "const double M[4]" makes T double[4]).
-                QualType element = canonical(s, at.a);
-                u32 all = aq | qt_quals(element);
+                // "const double M[4]" makes T double[4], and given a "const int M[2][2]" makes
+                // T int[2][2]: the qualifier is on the innermost element).
+                u32 all = aq;
+                QualType bare = array_without(s, ca, pq, &all);
                 if ((pq & ~all) != 0) return false;
-                QualType bare = type_array(s, (element & ~kQualMask) | (qt_quals(element) & ~pq), at.b, (at.flags & kTypeIncomplete) != 0);
                 return bind_slot(d, slot, type_arg(bare | (aq & ~pq)));
             }
             if ((pq & ~aq) != 0) return false;

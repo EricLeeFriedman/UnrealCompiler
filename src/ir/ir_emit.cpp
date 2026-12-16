@@ -6251,8 +6251,24 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
         bool const_object = (qt_quals(canonical(s, declared)) & kQualConst) != 0 ||
                             ((qt_quals(innermost) & kQualConst) && innermost != canonical(s, declared) && has_specifier(s, decl, Kw::constexpr_));
         bool in_class = p->scopes.data[d.scope].kind == ScopeKind::Class && d.parent == p->scopes.data[d.scope].owner;
-        if (const_object && canonical_type(s, declared).kind == TypeKind::Closure && (p->scopes.data[d.scope].kind == ScopeKind::Namespace || in_class)) {
-            // "constexpr auto F = [] { ... };": the closure is the variable, which has no bytes
+        if (const_object && canonical_type(s, declared).kind == TypeKind::Closure && p->scopes.data[d.scope].kind == ScopeKind::Namespace && d.init != 0 &&
+            d.init == canonical_type(s, declared).a && !tok_is(s, p->nodes.data[d.init].tok + 1, Tok::RSquare)) {
+            // "constexpr auto F = [N = 0]() mutable {...};": a closure that holds captures is an
+            // object made when the program starts.
+            if (!made_at_start(e, decl, 0, declared)) return fail(e, "a closure with captures that is not made when the program starts");
+            Str global = mangled(e, decl, 0);
+            if (global.len == 0) return fail(e, "a variable with no mangled name yet");
+            char* global_text = static_cast<char*>(arena_push(e->scratch, global.len + 3, 1));
+            global_text[0] = '@';
+            global_text[1] = '"';
+            std::memcpy(global_text + 2, global.data, global.len);
+            global_text[global.len + 2] = '"';
+            v.text = Str{global_text, global.len + 3};
+            v.type = declared;
+            v.scalar = Scalar{};
+            return v;
+        }
+        if (const_object && canonical_type(s, declared).kind == TypeKind::Closure && (p->scopes.data[d.scope].kind == ScopeKind::Namespace || in_class)) {            // "constexpr auto F = [] { ... };": the closure is the variable, which has no bytes
             // to compute (emit_variable). (A static member's in its class is defined here, with
             // the definitions made when the program starts.)
             Str global = mangled(e, decl, 0);
@@ -20148,7 +20164,7 @@ i32 lambda_info(Emit* e, u32 lambda) {
 // written in, "auto Make() { return [x](int) {...}; }" called from another: 0 if it is this one,
 // or is not a function of no template's.
 u32 closure_function_elsewhere(Emit* e, const Type& c) {
-    if (c.kind != TypeKind::Closure || c.d != 0 || e->typer.body_inst != 0) return 0;
+    if (c.kind != TypeKind::Closure || c.d != 0) return 0;
     const u64* site = e->s->lambda_functions.find(c.a);
     if (site == nullptr) return 0;
     u32 function = static_cast<u32>(*site & 0xFFFFFFFFu);
@@ -20467,7 +20483,6 @@ i32 namespace_lambda(Emit* e, const Type& c) {
     // (Or a variable template's specialization, "template <int X> constexpr auto F = [](auto& x) {...};".)
     bool of_variable_template = c.d != 0 && s->insts.data[c.d].tmpl != 0 && p->decls.data[s->insts.data[c.d].tmpl].kind == DeclKind::VarTemplate;
     if (c.d != 0 && !in_class && !of_variable_template) return -1;
-    if (!tok_is(s, p->nodes.data[c.a].tok + 1, Tok::RSquare)) return -1;
     i32 known = -1;
     for (u32 i = 0; i < e->m->lambdas.count && known < 0; ++i) {
         if (e->m->lambdas.data[i].node == c.a && e->m->lambdas.data[i].inst == c.d) known = static_cast<i32>(i);
@@ -22157,7 +22172,10 @@ static void emit_variable_here(Module* m, u32 var) {
     }
     // (One declared extern with an initializer is defined here too: "EXTERN_C const DEVPROPKEY
     // DECLSPEC_SELECTANY DEVPKEY_Device_Driver = {...}" of <devpropdef.h> under INITGUID.)
-    bool made_at_start = canonical_type(s, type).kind == TypeKind::Record && (!says_extern(s, var) || d.init != 0) &&
+    // (A closure that holds captures too, "constexpr auto F = [N = 0]() mutable {...};": made as an object.)
+    bool holds_captures = canonical_type(s, type).kind == TypeKind::Closure && d.init != 0 && d.init == canonical_type(s, type).a &&
+                          !tok_is(s, p->nodes.data[d.init].tok + 1, Tok::RSquare);
+    bool made_at_start = (canonical_type(s, type).kind == TypeKind::Record || holds_captures) && (!says_extern(s, var) || d.init != 0) &&
                          (p->scopes.data[d.scope].kind == ScopeKind::Namespace || static_member);
     if (made_at_start) {
         emit_global_made(m, var, type);
@@ -24106,7 +24124,9 @@ static void emit_global_made_here(Module* m, u32 var, QualType type, u32 inst, b
         return;
     }
     bool object = canonical_type(s, held).kind == TypeKind::Record;
-    if (!sema_size_align(s, held, &size, &align, &why) || size == 0 || (object && plain_layout(s, held) == nullptr)) {
+    // (A closure's size is where its lambda is laid out, below.)
+    bool closure_object = closure.kind == TypeKind::Closure;
+    if (!closure_object && (!sema_size_align(s, held, &size, &align, &why) || size == 0 || (object && plain_layout(s, held) == nullptr))) {
         m->failed_globals.push(var);
         return;
     }
@@ -24126,6 +24146,17 @@ static void emit_global_made_here(Module* m, u32 var, QualType type, u32 inst, b
     pack_end(s, s->pack_subs.count);
     body_begin(s, &e->typer, var, inst);
     type_lambdas_in(e, d.init, 0);
+    if (closure_object) {
+        u32 closure_bytes = 0;
+        u32 closure_align = 0;
+        if (!closure_size(e, held, &closure_bytes, &closure_align) || closure_bytes == 0) {
+            arena_reset_to(m->out, start);
+            m->failed_globals.push(var);
+            return;
+        }
+        size = closure_bytes;
+        align = max_of(align, closure_align);
+    }
     if (object) size = size_with_flexible_member(e, held, d.init, size);
     // One whose initializer is all constants is those bytes, as clang has it: nothing made
     // when the program starts.
@@ -24294,6 +24325,14 @@ static void emit_global_made_here(Module* m, u32 var, QualType type, u32 inst, b
         e->static_member_count = 0;
         construct_into(e, held, init, direct, place);
         e->static_members = Str{};
+    } else if (closure_object && init != 0 && d.init == closure.a) {
+        // A closure that holds captures: made where the lambda is written, copied here.
+        Val made = expr(e, init);
+        if (e->why == nullptr) {
+            ensure_block(e);
+            putf(e->out, "  call void @llvm.memcpy.p0.p0.i64(ptr align %u %.*s, ptr align %u %.*s, i64 %llu, i1 false)\n", align, S(place), align, S(made.text),
+                 static_cast<unsigned long long>(size));
+        }
     } else if (init != 0 && canonical_type(s, held).kind == TypeKind::Array && p->nodes.data[init].kind == NodeKind::InitList) {
         // An array from its list (UHT's metadata pairs).
         e->static_members = per_thread ? Str{} : place;

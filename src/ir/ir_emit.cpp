@@ -14295,6 +14295,21 @@ Val dynamic_cast_at_run_time(Emit* e, u32 node, QualType from, QualType to, bool
     return v;
 }
 
+// Whether `from` and `to` are arrays of one bound (at every level) whose elements are one type
+// but for their qualifiers.
+static bool arrays_differ_in_quals(Sema* s, QualType from, QualType to) {
+    bool arrays = false;
+    for (u32 depth = 0; depth < 8; ++depth) {
+        const Type f = canonical_type(s, from);
+        const Type g = canonical_type(s, to);
+        if (f.kind != TypeKind::Array || g.kind != TypeKind::Array || f.b != g.b) break;
+        arrays = true;
+        from = f.a;
+        to = g.a;
+    }
+    return arrays && (canonical(s, from) & ~kQualMask) == (canonical(s, to) & ~kQualMask);
+}
+
 Val cast_expr(Emit* e, u32 node) {
     Sema* s = e->s;
     const Node& n = s->p->nodes.data[node];
@@ -14420,7 +14435,10 @@ Val cast_expr(Emit* e, u32 node) {
         QualType from = canonical(s, object.type) & ~kQualMask;
         QualType to = canonical(s, typed.type) & ~kQualMask;
         Val v = object;
-        if (from != to) {
+        if (from != to && arrays_differ_in_quals(s, from, to)) {
+            // (An array to one of the same bound and elements with more qualifiers,
+            // "static_cast<const T (&)[N]>(a)": the same object.)
+        } else if (from != to) {
             if (canonical_type(s, from).kind == TypeKind::Record && canonical_type(s, to).kind == TypeKind::Record) {
                 Why why = Why::None;
                 const RecordLayout* layout = sema_type_layout(s, from, &why);
@@ -14435,6 +14453,18 @@ Val cast_expr(Emit* e, u32 node) {
                     ensure_block(e);
                     v.text = temp_name(e);
                     putf(e->out, "  %.*s = getelementptr inbounds i8, ptr %.*s, i64 -%llu\n", S(v.text), S(object.text), static_cast<unsigned long long>(offset));
+                } else if (named && kw_at(s, n.tok) == Kw::static_cast_) {
+                    // An object of a class with a conversion function that returns a reference to
+                    // the class: what it returns, "static_cast<T&>(wrapper)" by "operator T&()".
+                    u32 converter_inst = 0;
+                    u32 converter = class_conversion_to(s, from, to, &converter_inst, true);
+                    QualType target = converter != 0 ? conversion_target(s, converter, converter_inst) : 0;
+                    if (target == 0 || !is_reference(s, target) || (canonical(s, canonical_type(s, target).a) & ~kQualMask) != to) {
+                        return fail(e, "a cast to a reference to a class that is not a base");
+                    }
+                    Val made = call_given(e, 0, converter, converter_inst, target, &object, 1, Str{});
+                    if (e->why != nullptr) return Val{};
+                    v.text = made.text;
                 } else if (named && kw_at(s, n.tok) != Kw::reinterpret_cast_) {
                     return fail(e, "a cast to a reference to a class that is not a base");
                 }

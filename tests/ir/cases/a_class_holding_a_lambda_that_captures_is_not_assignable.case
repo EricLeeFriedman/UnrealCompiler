@@ -1,0 +1,22 @@
+// A lambda that captures has a deleted copy assignment, so a class holding one has its
+// defaulted copy and move assignment deleted, while it stays copy constructible and
+// trivially copyable.
+template <class F> struct Box { F f; int v; };
+
+int run() {
+  int k = 3;
+  auto cap = [k] { return k; };
+  auto none = [] { return 1; };
+  using C = decltype(cap);
+  using N = decltype(none);
+  int bits = 0;
+  bits |= __is_assignable(Box<C>&, const Box<C>&) << 0;
+  bits |= __is_assignable(Box<N>&, const Box<N>&) << 1;
+  bits |= __is_assignable(Box<C>&, Box<C>&&) << 2;
+  bits |= __is_trivially_copyable(Box<C>) << 3;
+  bits |= __is_constructible(Box<C>, const Box<C>&) << 4;
+  bits |= __is_trivially_assignable(Box<N>&, const Box<N>&) << 5;
+  Box<C> a = {cap, 4};
+  Box<C> b = a;
+  return bits * 100 + b.f() + b.v;
+}

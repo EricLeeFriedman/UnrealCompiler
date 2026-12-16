@@ -1,0 +1,35 @@
+// Three choices told apart: of two deduction guides that take an array, the more specialized
+// (an array reference over a forwarding reference); of two members whose requires-clauses both
+// hold, the one whose clause has the other's parts and more; and a cast to a number from a
+// class whose conversion function template is explicit is well-formed in a requires-expression.
+template <class T, unsigned long long N = ~0ull> struct Span {
+    T* data;
+    template <unsigned long long M> Span(T (&a)[M]) : data(a) {}
+    template <class R> Span(R&& r) : data(r.data) {}
+    static constexpr unsigned long long extent = N;
+};
+template <class T, unsigned long long E> Span(T (&)[E]) -> Span<T, E>;
+template <class R> Span(R&&) -> Span<int>;
+
+template <class T> constexpr bool is_ref = false;
+template <class T> constexpr bool is_ref<T&> = true;
+template <class T> concept Sized = sizeof(T) > 0;
+
+template <class R> struct Iter {
+    int operator[](int) const requires Sized<R> && is_ref<R&> { return 1; }
+    int operator[](int) const requires Sized<R> { return 2; }
+};
+
+struct Wide {
+    long long lo;
+    template <class T> explicit operator T() const { return static_cast<T>(lo); }
+};
+
+int run() {
+    static int some[5] = {1, 2, 3, 4, 5};
+    Span s{some};
+    Iter<int> it;
+    constexpr bool casts = requires(const Wide w) { (unsigned long long)(w); static_cast<int>(w); };
+    Wide w{40};
+    return (static_cast<int>(s.extent) * 100 + it[0] * 10 + (casts ? 1 : 0) + static_cast<int>(w) * 1000) % 251;
+}

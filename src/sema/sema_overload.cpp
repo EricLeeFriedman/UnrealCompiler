@@ -2686,6 +2686,11 @@ int compare_candidates(Sema* s, const Candidate& a, const Candidate& b) {
     if (!a.is_template && a.decl != 0 && b.decl != 0 && a.decl != b.decl && !a.reversed && !b.reversed && a.has_object == b.has_object) {
         bool a_constrained = has_trailing_requires(s, a.decl);
         if (a_constrained != has_trailing_requires(s, b.decl) && same_params(s, a, b)) return a_constrained ? -1 : 1;
+        // (Both, one's subsuming the other's: that one, elements_view's iterator's two operator[].)
+        if (a_constrained && has_trailing_requires(s, b.decl) && same_params(s, a, b)) {
+            int order = trailing_clause_order(s, a.decl, b.decl);
+            if (order != 0) return order;
+        }
     }
     if (a.is_template) {
         if (a.tmpl == 0 || b.tmpl == 0 || a.conv_count != b.conv_count) return 0;
@@ -2808,7 +2813,9 @@ OverloadResult choose(Set* set) {
                 s->p->decls.data[c.decl].scope == s->p->decls.data[other.decl].scope && s->p->decls.data[c.decl].name == s->p->decls.data[other.decl].name) {
                 QualType mine = decl_type(s, c.decl, c.inst);
                 QualType theirs = decl_type(s, other.decl, other.inst);
-                if (mine != 0 && theirs != 0 && !is_unresolved(s, mine) && canonical(s, mine) == canonical(s, theirs)) continue;
+                // (Not two members that differ in their requires-clauses only: overloads.)
+                bool clauses_differ = has_trailing_requires(s, c.decl) != has_trailing_requires(s, other.decl) || trailing_clause_order(s, c.decl, other.decl) != 0;
+                if (mine != 0 && theirs != 0 && !is_unresolved(s, mine) && canonical(s, mine) == canonical(s, theirs) && !clauses_differ) continue;
             }
             // A template declared twice: the declaration found first, the later one, stands for both.
             if (k > i && c.tmpl != 0 && other.tmpl != 0 && c.reversed == other.reversed && c.result != 0 && other.result != 0 &&

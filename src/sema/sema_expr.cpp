@@ -3917,6 +3917,17 @@ u32 pick_function(Sema* s, u32 first, u32 inst, u32 argc, u32 object_quals, bool
             decls[at] = x;
             required[at] = needed;
             ++count;
+        } else if (has_trailing_requires(s, x) || has_trailing_requires(s, decls[at])) {
+            // (Two of one type whose requires-clauses both hold: overloads, the one whose clause
+            // subsumes the other's chosen, "operator[]() const requires random_access_range<B> &&
+            // is_reference_v<...>" over "... requires random_access_range<B>".)
+            int order = trailing_clause_order(s, x, decls[at]);
+            if (order == 0 && has_trailing_requires(s, x) != has_trailing_requires(s, decls[at])) order = has_trailing_requires(s, x) ? -1 : 1;
+            if (order == 0) return 0;
+            if (order < 0) {
+                decls[at] = x;
+                required[at] = needed;
+            }
         } else if (needed < required[at]) {
             required[at] = needed;
         }
@@ -8553,6 +8564,13 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
             // (To void, "decltype(AppendChar(Char), (void)0)": any value, discarded.)
             if (is_static && target != 0 && !is_unresolved(s, target) && canonical_type(s, target).kind == TypeKind::Builtin && canonical_type(s, target).builtin == Builtin::Void) return 1;
             if (is_static && target != 0 && !is_unresolved(s, target) && canonical_type(s, target).kind != TypeKind::Record && expr_converts(s, from, target) == 1) return 1;
+            // (A number or a pointer from an object of a class, by a conversion function to it,
+            // an explicit one too: "static_cast<uint64_t>(n)" of _Signed128.)
+            u32 converter_inst = 0;
+            if (is_static && target != 0 && !is_unresolved(s, target) && canonical_type(s, target).kind != TypeKind::Record &&
+                canonical_type(s, from.type).kind == TypeKind::Record && class_conversion_to(s, from.type, target, &converter_inst, true) != 0) {
+                return 1;
+            }
             // To a class: as "T t(e)" would make it, by a constructor chosen for the value
             // ("static_cast<TStringView>(declval<FString&>())", UE::CConvertibleTo's test).
             // (None takes it, where every constructor was seen: ill-formed.)
@@ -8733,7 +8751,12 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
                 if (made == Overload::None) return 0;
             }
             bool numbers = fc.kind == TypeKind::Builtin && tc.kind == TypeKind::Builtin && fc.builtin > Builtin::Void && fc.builtin < Builtin::NullPtr && tc.builtin > Builtin::Void && tc.builtin < Builtin::NullPtr;
-            return numbers || (canonical(s, from.type) & ~kQualMask) == (canonical(s, to.type) & ~kQualMask) ? 1 : -1;
+            if (numbers || (canonical(s, from.type) & ~kQualMask) == (canonical(s, to.type) & ~kQualMask)) return 1;
+            // (A number or a pointer from an object of a class, "U(n)" of _Signed128: by a
+            // conversion function to it, an explicit one too.)
+            u32 converter_inst = 0;
+            if (fc.kind == TypeKind::Record && tc.kind != TypeKind::Record && class_conversion_to(s, from.type, to.type, &converter_inst, true) != 0) return 1;
+            return -1;
         }
         case NodeKind::New: {
             // "::new (p) T(args)" (std::construct_at's requirement): well-formed where what it

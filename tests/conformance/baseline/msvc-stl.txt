@@ -135,6 +135,7 @@ GH_000431_copy_move_family
 GH_000431_equal_family
 GH_000431_equal_memcmp_is_safe
 GH_000431_iter_copy_move_cat
+GH_000431_lex_compare_family
 GH_000431_lex_compare_memcmp_classify
 GH_000442_random_subtract_with_carry_engine_io
 GH_000457_system_error_message
@@ -304,6 +305,7 @@ P0645R10_text_formatting_parsing
 P0660R10_jthread_and_cv_any
 P0660R10_stop_token
 P0758R1_is_nothrow_convertible
+P0768R1_spaceship_cpos
 P0768R1_spaceship_operator
 P0769R2_shift_left_shift_right
 P0784R7_library_machinery
@@ -337,6 +339,7 @@ P0896R4_ranges_alg_is_sorted
 P0896R4_ranges_alg_lexicographical_compare
 P0896R4_ranges_alg_minmax
 P0896R4_ranges_alg_mismatch
+P0896R4_ranges_alg_move
 P0896R4_ranges_alg_none_of
 P0896R4_ranges_alg_nth_element
 P0896R4_ranges_alg_partial_sort
@@ -483,6 +486,8 @@ P2408R5_ranges_iterators_to_classic_algorithms
 P2415R2_owning_view
 P2417R2_constexpr_bitset
 P2438R2_substr_rvalue
+P2440R1_ranges_alg_shift_left
+P2440R1_ranges_alg_shift_right
 P2440R1_ranges_numeric_iota
 P2442R1_signed128_div_ceil
 P2442R1_views_chunk

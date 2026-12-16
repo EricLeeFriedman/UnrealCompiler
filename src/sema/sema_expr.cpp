@@ -7415,7 +7415,20 @@ bool deduced_class_fails(Typer* t, u32 type_node, u32 first_arg) {
     Expr args[kMaxCallArgs] = {};
     u32 argc = 0;
     for (u32 arg = first_arg; arg != 0; arg = p->nodes.data[arg].next) {
-        if (argc == kMaxCallArgs || p->nodes.data[arg].kind == NodeKind::InitList || p->nodes.data[arg].kind == NodeKind::Pack) return false;
+        if (argc == kMaxCallArgs || p->nodes.data[arg].kind == NodeKind::InitList) return false;
+        if (p->nodes.data[arg].kind == NodeKind::Pack) {
+            // ("C(r, declval<Args>()...)": an argument for each element.)
+            PackUse use = {};
+            if (!body_pack_use(t, arg, &use) || argc + use.count > kMaxCallArgs) return false;
+            for (u32 i = 0; i < use.count; ++i) {
+                u32 before = body_pack_begin(t, use, i);
+                args[argc] = type_expr(t, p->nodes.data[arg].first, 1);
+                body_pack_end(t, use, before);
+                if (args[argc].type == 0 || is_unresolved(s, args[argc].type)) return false;
+                ++argc;
+            }
+            continue;
+        }
         args[argc] = type_expr(t, arg, 1);
         if (args[argc].type == 0 || is_unresolved(s, args[argc].type)) return false;
         ++argc;

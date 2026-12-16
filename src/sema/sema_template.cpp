@@ -1942,6 +1942,24 @@ static QualType deduce_alias_arguments(Sema* s, u32 alias, u32 parent, const Exp
     return made;
 }
 
+// Whether class `decl` of instance `inst` may derive from a specialization of class template
+// `tmpl`: true where one of its bases (at any depth) is one, or its bases are not known.
+static bool derives_from_instance_of(Sema* s, u32 decl, u32 inst, u32 tmpl, u32 depth) {
+    if (depth > 16) return true;
+    u32 def = 0;
+    u32 env = 0;
+    const BaseSpec* bases = nullptr;
+    u32 base_count = 0;
+    Why why = Why::None;
+    if (!class_pattern(s, decl, inst, &def, &env, &why) || !class_bases(s, def, env, &bases, &base_count, &why)) return true;
+    for (u32 i = 0; i < base_count; ++i) {
+        const BaseSpec base = bases[i];
+        if (base.inst != 0 && s->insts.data[base.inst].tmpl == tmpl) return true;
+        if (derives_from_instance_of(s, base.decl, base.inst, tmpl, depth + 1)) return true;
+    }
+    return false;
+}
+
 bool class_deduction_fails(Sema* s, u32 tmpl, u32 parent, const Expr* args, u32 argc) {
     const Parser* p = s->p;
     u32 cls = p->decls.data[tmpl].target;
@@ -1955,22 +1973,15 @@ bool class_deduction_fails(Sema* s, u32 tmpl, u32 parent, const Expr* args, u32 
     if (argc == 1) {
         const Type only = canonical_type(s, args[0].type);
         if (only.kind == TypeKind::Record && only.d != 0 && s->insts.data[only.d].tmpl == tmpl) return false;
-        if (only.kind == TypeKind::Record && only.d != 0) {
-            u32 def = 0;
-            u32 env = 0;
-            const BaseSpec* bases = nullptr;
-            u32 base_count = 0;
-            Why why = Why::None;
-            if (!class_pattern(s, only.a, only.d, &def, &env, &why) || !class_bases(s, def, env, &bases, &base_count, &why) || base_count != 0) return false;
-        }
+        if (only.kind == TypeKind::Record && only.d != 0 && derives_from_instance_of(s, only.a, only.d, tmpl, 0)) return false;
     }
-    // Every parameter of the class template must be deduced: none has a default or is a pack.
+    // Every parameter of the class template must be deduced or have a default (map's _Pr and
+    // _Alloc): none is a pack.
     Deduction probe = {};
     deduction_begin(s, &probe, tmpl);
     if (probe.count == 0 || probe.count >= kMaxParams) return false;
     for (u32 i = 0; i < probe.count; ++i) {
-        const Decl& pd = p->decls.data[probe.params[i]];
-        if (pd.init != 0 || (pd.flags & kDeclPack)) return false;
+        if (p->decls.data[probe.params[i]].flags & kDeclPack) return false;
     }
     // No guide written for it takes the arguments.
     const Decl& td = p->decls.data[tmpl];
@@ -2034,7 +2045,7 @@ bool class_deduction_fails(Sema* s, u32 tmpl, u32 parent, const Expr* args, u32 
         deduction_begin(s, &deduction, tmpl);
         for (u32 i = 0; i < argc; ++i) deduce_from_argument(&deduction, s->type_lists.data[ft.b + i], args[i]);
         bool all = true;
-        for (u32 i = 0; i < deduction.count && all; ++i) all = deduction.slots[i].kind != ArgKind::None;
+        for (u32 i = 0; i < deduction.count && all; ++i) all = deduction.slots[i].kind != ArgKind::None || p->decls.data[deduction.params[i]].init != 0;
         if (all) return false;
     }
     return true;

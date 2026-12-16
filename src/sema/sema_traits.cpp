@@ -731,7 +731,7 @@ Answer class_trait(Sema* s, Trait trait, QualType type, Why* why) {
         // that derives from a closure, as _Compressed_pair does from an empty one, is not laid
         // out yet.)
         const u64* known = s->closure_sizes.find(closure_key(c.a, c.d, c.b));
-        bool captures_nothing = tok_is(s, s->p->nodes.data[c.a].tok + 1, Tok::RSquare);
+        bool captures_nothing = lambda_captures_nothing(s, c.a);
         bool trivial = captures_nothing || (known != nullptr && !(*known & kClosureHasObjects));
         bool unbounded = whole.kind == TypeKind::Array && (whole.flags & kTypeIncomplete);
         switch (trait) {

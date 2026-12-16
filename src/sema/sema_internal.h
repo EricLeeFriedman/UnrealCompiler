@@ -662,6 +662,10 @@ bool declares_comma_operator(Sema* s);
 // has none), 0, or -1 if it is not evaluated.
 bool has_trailing_requires(const Sema* s, u32 fn);
 int trailing_clause_holds(Sema* s, u32 fn, u32 inst);
+// Of two functions' trailing requires-clauses, which subsumes the other, written as a conjunction
+// of parts token for token the same in each: -1 if `a_fn`'s, 1 if `b_fn`'s, 0 if neither is seen
+// to ("requires random_access_range<B> && is_reference_v<R>" over "requires random_access_range<B>").
+int trailing_clause_order(Sema* s, u32 a_fn, u32 b_fn);
 
 // A range-based for, "for (T x : r) body", as the statements it stands for:
 //   auto&& range = r; auto it = begin; auto end = end;

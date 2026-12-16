@@ -406,6 +406,16 @@ Rank constructor_conversion(Sema* s, const Expr& arg, const Type& to, u32 depth)
                 continue;
             }
             if (has_keyword(s, x, Kw::explicit_)) continue;
+            // (One whose requires-clause does not hold is none of the instance's: the iterator's
+            // "It(It<!C>) requires C" of a non-const one.)
+            if (has_trailing_requires(s, x)) {
+                int holds = trailing_clause_holds(s, x, of_env);
+                if (holds == 0) continue;
+                if (holds < 0) {
+                    unknown = true;
+                    continue;
+                }
+            }
             QualType type = decl_type(s, x, of_env);
             if (type == 0 || is_unresolved(s, type)) {
                 unknown = true;
@@ -2686,6 +2696,11 @@ int compare_candidates(Sema* s, const Candidate& a, const Candidate& b) {
     if (!a.is_template && a.decl != 0 && b.decl != 0 && a.decl != b.decl && !a.reversed && !b.reversed && a.has_object == b.has_object) {
         bool a_constrained = has_trailing_requires(s, a.decl);
         if (a_constrained != has_trailing_requires(s, b.decl) && same_params(s, a, b)) return a_constrained ? -1 : 1;
+        // (Both, one's subsuming the other's: that one, elements_view's iterator's two operator[].)
+        if (a_constrained && has_trailing_requires(s, b.decl) && same_params(s, a, b)) {
+            int order = trailing_clause_order(s, a.decl, b.decl);
+            if (order != 0) return order;
+        }
     }
     if (a.is_template) {
         if (a.tmpl == 0 || b.tmpl == 0 || a.conv_count != b.conv_count) return 0;
@@ -2808,7 +2823,9 @@ OverloadResult choose(Set* set) {
                 s->p->decls.data[c.decl].scope == s->p->decls.data[other.decl].scope && s->p->decls.data[c.decl].name == s->p->decls.data[other.decl].name) {
                 QualType mine = decl_type(s, c.decl, c.inst);
                 QualType theirs = decl_type(s, other.decl, other.inst);
-                if (mine != 0 && theirs != 0 && !is_unresolved(s, mine) && canonical(s, mine) == canonical(s, theirs)) continue;
+                // (Not two members that differ in their requires-clauses only: overloads.)
+                bool clauses_differ = has_trailing_requires(s, c.decl) != has_trailing_requires(s, other.decl) || trailing_clause_order(s, c.decl, other.decl) != 0;
+                if (mine != 0 && theirs != 0 && !is_unresolved(s, mine) && canonical(s, mine) == canonical(s, theirs) && !clauses_differ) continue;
             }
             // A template declared twice: the declaration found first, the later one, stands for both.
             if (k > i && c.tmpl != 0 && other.tmpl != 0 && c.reversed == other.reversed && c.result != 0 && other.result != 0 &&
@@ -3530,7 +3547,31 @@ static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u
         }
     }
     // A copy assignment operator or a destructor the class declares takes its move constructor away.
-    bool declares_assignment = p->names.find((u64{scope} << 32) | (kNameOperatorTok + static_cast<u32>(Tok::Equal))) != nullptr;
+    // (Only one that takes the class itself: an assignment operator template, counted_iterator's
+    // "operator=(const counted_iterator<_Other>&)", is never a copy assignment, [class.copy.assign]/1.)
+    bool declares_assignment = false;
+    const u32* assignments = p->names.find((u64{scope} << 32) | (kNameOperatorTok + static_cast<u32>(Tok::Equal)));
+    for (u32 x = assignments != nullptr ? *assignments : 0, looked = 0; x != 0 && !declares_assignment; x = p->decls.data[x].prev_named, ++looked) {
+        const Decl& ad = p->decls.data[x];
+        if (looked == 64) {
+            declares_assignment = true;
+            break;
+        }
+        if (ad.scope != scope || ad.kind == DeclKind::FunctionTemplate || (ad.flags & kDeclTemplated)) continue;
+        if (ad.kind != DeclKind::Function) {
+            declares_assignment = true;  // a using-declaration: not followed
+            break;
+        }
+        QualType at = decl_type(s, x, env);
+        const Type aft = at != 0 && !is_unresolved(s, at) ? canonical_type(s, at) : Type{};
+        if (aft.kind != TypeKind::Function || aft.c != 1) {
+            declares_assignment = aft.kind != TypeKind::Function;
+            continue;
+        }
+        const Type pt = canonical_type(s, s->type_lists.data[aft.b]);
+        QualType taken = pt.kind == TypeKind::LValueRef || pt.kind == TypeKind::RValueRef ? canonical(s, pt.a) : canonical(s, s->type_lists.data[aft.b]);
+        if ((taken & ~kQualMask) == self) declares_assignment = true;
+    }
     bool declares_destructor = p->names.find((u64{scope} << 32) | kNameDestructor) != nullptr;
 
     Temp temp = temp_begin(&s->scratch);

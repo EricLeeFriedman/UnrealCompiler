@@ -1595,9 +1595,13 @@ static QualType deduce_class_with(Sema* s, u32 tmpl, u32 parent, const Expr* arg
     if (parent == 0) {
         const Decl& td = p->decls.data[tmpl];
         QualType guided = 0;
+        Type guided_written = {};  // the guide's function type as written, where it is a template's
         const u32* latest = p->names.find((u64{td.scope} << 32) | kNameDeductionGuide);
-        for (u32 g = latest != nullptr ? *latest : 0, count = 0; g != 0 && count < 64; g = p->decls.data[g].prev_named, ++count) {
+        // (The guides of every class template in the namespace are in one list: only this one's
+        // count, std::forward_list's beyond the queue's and the rest a later header declares.)
+        for (u32 g = latest != nullptr ? *latest : 0, count = 0, steps = 0; g != 0 && count < 64 && steps < 4096; g = p->decls.data[g].prev_named, ++steps) {
             const Decl& gd = p->decls.data[g];
+            if (gd.target == td.name && gd.scope == td.scope) ++count;
             if (gd.kind == DeclKind::Function && gd.target == td.name && gd.scope == td.scope) {
                 // "TColumn(TWeakObjectPtr<const UScriptStruct>) -> TColumn<void>;": a guide that is
                 // not a template takes arguments that convert to its parameters.
@@ -1614,6 +1618,7 @@ static QualType deduce_class_with(Sema* s, u32 tmpl, u32 parent, const Expr* arg
                 QualType made = canonical(s, ft.a) & ~kQualMask;
                 if (guided != 0 && made != guided) return 0;
                 guided = made;
+                guided_written = Type{};
                 continue;
             }
             if (gd.kind != DeclKind::FunctionTemplate || gd.target != td.name || gd.scope != td.scope) continue;
@@ -1634,8 +1639,17 @@ static QualType deduce_class_with(Sema* s, u32 tmpl, u32 parent, const Expr* arg
             for (u32 i = 0; i < argc && i < ft.c && converts; ++i) converts = expr_converts(s, args[i], s->type_lists.data[ft.b + i]) != 0;
             if (!converts) continue;
             QualType made = canonical(s, ft.a) & ~kQualMask;
-            if (guided != 0 && made != guided) return 0;
+            // (Two that make different classes: the more specialized, "span(_Ty (&)[_Extent])"
+            // over "span(_Rng&&)" for an array, [over.match.best]/2.5.)
+            QualType written = decl_type_written(s, fn);
+            const Type wt = written != 0 ? canonical_type(s, written) : Type{};
+            if (guided != 0 && made != guided) {
+                int order = wt.kind == TypeKind::Function && guided_written.kind == TypeKind::Function ? guide_order(s, wt, guided_written, argc) : 0;
+                if (order == 0) return 0;
+                if (order < 0) continue;
+            }
             guided = made;
+            guided_written = wt;
         }
         if (guided != 0) return guided;
     }
@@ -2002,6 +2016,110 @@ bool class_deduction_fails(Sema* s, u32 tmpl, u32 parent, const Expr* args, u32 
 
 int trailing_clause_holds(Sema* s, u32 fn, u32 inst) { return clause_holds(s, trailing_requires(s, fn), Env{inst, fn}); }
 bool has_trailing_requires(const Sema* s, u32 fn) { return trailing_requires(s, fn) != 0; }
+
+namespace {
+
+// The parts a constraint written from token `begin` to `end` is a conjunction of, each as the
+// tokens it spans, added to `starts` and `ends` (a part in parentheses split in turn). False
+// where there are more than `max` or the brackets do not match.
+static bool conjunction_parts(const Sema* s, u32 begin, u32 end, u32* starts, u32* ends, u32* count, u32 max, u32 nesting) {
+    if (begin >= end || nesting > 8) return false;
+    // (Wholly in parentheses: what is inside.)
+    if (tok_is(s, begin, Tok::LParen) && tok_is(s, end - 1, Tok::RParen)) {
+        int depth = 0;
+        u32 close = 0;
+        for (u32 tok = begin; tok < end && close == 0; ++tok) {
+            Tok k = tok_at(s, tok).kind;
+            if (k == Tok::LParen) ++depth;
+            if (k == Tok::RParen && --depth == 0) close = tok;
+        }
+        if (close == end - 1) return conjunction_parts(s, begin + 1, end - 1, starts, ends, count, max, nesting + 1);
+    }
+    int depth = 0;
+    u32 start = begin;
+    for (u32 tok = begin; tok <= end; ++tok) {
+        Tok k = tok < end ? tok_at(s, tok).kind : Tok::AmpAmp;
+        if (k == Tok::LParen || k == Tok::LSquare || k == Tok::LBrace || k == Tok::Less) ++depth;
+        if (k == Tok::RParen || k == Tok::RSquare || k == Tok::RBrace) --depth;
+        if (tok < end) depth -= static_cast<int>(angles_closed(tok_at(s, tok)));
+        if (depth < 0) return false;
+        if (k != Tok::AmpAmp || depth != 0) continue;
+        if (tok == start) return false;
+        bool wrapped = tok_is(s, start, Tok::LParen) && tok_is(s, tok - 1, Tok::RParen) && (start != begin || tok != end);
+        if (wrapped) {
+            if (!conjunction_parts(s, start, tok, starts, ends, count, max, nesting + 1)) return false;
+        } else {
+            if (*count == max) return false;
+            starts[*count] = start;
+            ends[*count] = tok;
+            ++*count;
+        }
+        start = tok + 1;
+    }
+    return depth == 0;
+}
+
+// Whether the tokens from `a` and from `b`, `n` of each, are the same.
+static bool same_tokens(Sema* s, u32 a, u32 b, u32 n) {
+    for (u32 i = 0; i < n; ++i) {
+        const PpToken& x = tok_at(s, a + i);
+        const PpToken& y = tok_at(s, b + i);
+        if (x.kind != y.kind) return false;
+        if (x.kind == Tok::Identifier && x.ident != y.ident) return false;
+        if (x.kind >= Tok::Number && x.kind <= Tok::Utf32StringLiteral) {
+            Temp temp = temp_begin(&s->scratch);
+            bool same = str_eq(pp_spelling(s->p->pp, &s->scratch, x), pp_spelling(s->p->pp, &s->scratch, y));
+            temp_end(temp);
+            if (!same) return false;
+        }
+    }
+    return true;
+}
+
+// The parts of function `fn`'s trailing requires-clause: up to the body, "= default" or the
+// end of the declaration. 0 parts where there is no clause or it is not read so.
+static u32 trailing_parts(Sema* s, u32 fn, u32* starts, u32* ends, u32 max) {
+    u32 req = trailing_requires(s, fn);
+    if (req == 0) return 0;
+    int depth = 0;
+    u32 end = 0;
+    for (u32 tok = req + 1; tok < s->p->toks.count && tok < req + 512 && end == 0; ++tok) {
+        Tok k = tok_at(s, tok).kind;
+        if (depth == 0 && (k == Tok::LBrace || k == Tok::Semi || k == Tok::Equal || k == Tok::Colon)) end = tok;
+        if (k == Tok::LParen || k == Tok::LSquare || k == Tok::LBrace) ++depth;
+        if (k == Tok::RParen || k == Tok::RSquare || k == Tok::RBrace) --depth;
+    }
+    u32 count = 0;
+    if (end == 0 || !conjunction_parts(s, req + 1, end, starts, ends, &count, max, 0)) return 0;
+    return count;
+}
+
+}  // namespace
+
+int trailing_clause_order(Sema* s, u32 a_fn, u32 b_fn) {
+    u32 as[16] = {};
+    u32 ae[16] = {};
+    u32 bs[16] = {};
+    u32 be[16] = {};
+    u32 an = trailing_parts(s, a_fn, as, ae, 16);
+    u32 bn = trailing_parts(s, b_fn, bs, be, 16);
+    if (an == 0 || bn == 0 || an == bn) return 0;
+    // (The one whose parts include all of the other's, and more, subsumes it.)
+    const u32* small_s = an < bn ? as : bs;
+    const u32* small_e = an < bn ? ae : be;
+    const u32* big_s = an < bn ? bs : as;
+    const u32* big_e = an < bn ? be : ae;
+    u32 small_n = an < bn ? an : bn;
+    u32 big_n = an < bn ? bn : an;
+    for (u32 i = 0; i < small_n; ++i) {
+        bool found = false;
+        for (u32 j = 0; j < big_n && !found; ++j) {
+            found = small_e[i] - small_s[i] == big_e[j] - big_s[j] && same_tokens(s, small_s[i], big_s[j], small_e[i] - small_s[i]);
+        }
+        if (!found) return 0;
+    }
+    return an > bn ? -1 : 1;
+}
 
 namespace {
 

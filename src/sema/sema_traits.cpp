@@ -1889,6 +1889,16 @@ bool trait_value(Sema* s, Trait trait, const QualType* types, u32 count, Value* 
                         Why scalar_why = Why::None;
                         if (converts(s, canonical(s, scalar.type) & ~kQualMask, types[0], &scalar_why) == Answer::No) result = Answer::No;
                     }
+                    if (trait == Trait::IsNothrowConstructible && result == Answer::Unknown && object.type != 0) {
+                        // (Without throwing: as the conversion function that makes it is declared,
+                        // test::proxy_reference's "operator Element&() const" that may throw.)
+                        u32 converter_inst = 0;
+                        QualType class_type = source.kind == TypeKind::LValueRef || source.kind == TypeKind::RValueRef ? canonical(s, source.a) : canonical(s, types[1]);
+                        u32 converter = class_conversion_to(s, class_type, types[0], &converter_inst, true);
+                        Why inner = Why::None;
+                        if (converter != 0 && declared_noexcept(s, converter) == 0) result = Answer::No;
+                        if (converter != 0 && declared_noexcept(s, converter) == 1 && converts(s, types[1], types[0], &inner) == Answer::Yes) result = Answer::Yes;
+                    }
                     break;
                 }
                 Answer implicit = converts(s, types[1], types[0], why);

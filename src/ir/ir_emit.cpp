@@ -20231,13 +20231,16 @@ i32 lambda_info(Emit* e, u32 lambda) {
 
 // The function other than the one being generated whose body the lambda of closure `c` is
 // written in, "auto Make() { return [x](int) {...}; }" called from another: 0 if it is this one,
-// or is not a function of no template's.
+// or is not a function of no template's. (Or a member function of a class template's instance,
+// "auto Pred() { return [](...) {...}; }" called by another member: that function, in instance c.d.)
 u32 closure_function_elsewhere(Emit* e, const Type& c) {
-    if (c.kind != TypeKind::Closure || c.d != 0) return 0;
+    if (c.kind != TypeKind::Closure) return 0;
+    bool of_class_instance = c.d != 0 && e->s->insts.data[c.d].tmpl != 0 && e->s->p->decls.data[e->s->insts.data[c.d].tmpl].kind == DeclKind::ClassTemplate;
+    if (c.d != 0 && !of_class_instance) return 0;
     const u64* site = e->s->lambda_functions.find(c.a);
     if (site == nullptr) return 0;
     u32 function = static_cast<u32>(*site & 0xFFFFFFFFu);
-    if (e->s->p->decls.data[function].kind != DeclKind::Function || function == e->typer.function) return 0;
+    if (e->s->p->decls.data[function].kind != DeclKind::Function || (function == e->typer.function && c.d == e->typer.body_inst)) return 0;
     return function;
 }
 
@@ -20307,12 +20310,12 @@ bool closure_size(Emit* e, QualType type, u32* size, u32* align) {
             // (Written in another function: that one is generated first, laying the closure
             // out, and this function is tried again after it.)
             e->m->closure_elsewhere = true;
-            u32 definition = definition_of(e->s, elsewhere, 0);
+            u32 definition = definition_of(e->s, elsewhere, c.d);
             bool comdat = false;
-            if (has_body(e->s, definition) && on_demand(e->s, definition, 0, &comdat)) {
+            if (has_body(e->s, definition) && on_demand(e->s, definition, c.d, &comdat)) {
                 bool added = false;
-                e->m->is_wanted.find_or_add(definition, 1, &added);
-                if (added) e->m->wanted.push(Entity{definition, 0});
+                e->m->is_wanted.find_or_add((u64{c.d} << 32) | definition, 1, &added);
+                if (added) e->m->wanted.push(Entity{definition, c.d});
             }
         }
         if (c.kind == TypeKind::Closure && c.d != 0) {

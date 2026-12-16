@@ -2138,6 +2138,23 @@ Str reference_to(Emit* e, Val object, QualType referred) {
     if (e->why != nullptr) return Str{};
     QualType from = canonical(s, object.type) & ~kQualMask;
     QualType to = canonical(s, referred) & ~kQualMask;
+    if (from != to && object.is_lvalue && canonical_type(s, from).kind == TypeKind::Record && canonical_type(s, to).kind != TypeKind::Record &&
+        !is_unresolved(s, to)) {
+        // An object of a class bound to a reference to another type ("const int& get(const
+        // Proxy& p) { return p; }"): what its conversion function returns, a reference it gives
+        // or a temporary holding the value it makes.
+        Val made = given_converted(e, object, to);
+        if (e->why != nullptr) return Str{};
+        if (made.is_lvalue) return made.text;
+        Scalar sc = made.scalar;
+        if (sc.kind != kInt && sc.kind != kFloat && sc.kind != kPointer && sc.kind != kBool) {
+            fail(e, "a reference bound to the value a conversion function makes");
+            return Str{};
+        }
+        Str slot = temp_slot(e, scalar_align(sc), scalar_align(sc));
+        store(e, made, slot);
+        return slot;
+    }
     if (from == to || canonical_type(s, from).kind != TypeKind::Record || canonical_type(s, to).kind != TypeKind::Record) return object.text;
     u64 offset = 0;
     bool down = false;

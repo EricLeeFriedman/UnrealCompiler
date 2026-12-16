@@ -99,7 +99,7 @@ enum class Trait : u32 {
     IsTrivial, IsPod, IsStandardLayout, HasTrivialConstructor, HasTrivialCopy, HasTrivialAssign, IsTriviallyConstructible,
     IsConstructible, IsNothrowConstructible, IsConvertibleTo, IsDestructible, IsNothrowDestructible, HasVirtualDestructor,
     IsTriviallyAssignable, IsAssignable, IsNothrowAssignable, IsCompleteType, IsLiteral, IsAggregate, HasUniqueObjectRepresentations,
-    IsTriviallyEqualityComparable,
+    IsTriviallyEqualityComparable, ReferenceConstructsFromTemporary, ReferenceConvertsFromTemporary,
 };
 
 struct TraitName {
@@ -169,6 +169,9 @@ const TraitName kTraits[] = {
     {"__is_aggregate", Trait::IsAggregate},
     {"__has_unique_object_representations", Trait::HasUniqueObjectRepresentations},
     {"__is_trivially_equality_comparable", Trait::IsTriviallyEqualityComparable},
+    {"__reference_constructs_from_temporary", Trait::ReferenceConstructsFromTemporary},
+    {"__reference_binds_to_temporary", Trait::ReferenceConstructsFromTemporary},
+    {"__reference_converts_from_temporary", Trait::ReferenceConvertsFromTemporary},
 };
 
 Trait trait_of(Sema* s, u32 ident) {
@@ -2545,6 +2548,50 @@ bool trait_value(Sema* s, Trait trait, const QualType* types, u32 count, Value* 
                 if (access == kDeclPrivate || access == kDeclProtected) hidden = true;
             }
             result = answer(!hidden);
+            break;
+        }
+        case Trait::ReferenceConstructsFromTemporary:
+        case Trait::ReferenceConvertsFromTemporary: {
+            // Whether a reference made from a types[1] binds to a temporary object, not to the
+            // argument itself ([meta.unary.prop]): no where it is not a reference or is not made.
+            if (count != 2) break;
+            if (!is_ref) {
+                result = Answer::No;
+                break;
+            }
+            const Type source = canonical_type(s, types[1]);
+            const bool glvalue = source.kind == TypeKind::LValueRef || source.kind == TypeKind::RValueRef;
+            const Type from = glvalue ? canonical_type(s, source.a) : source;
+            const Answer made = converts(s, types[1], types[0], why);
+            if (made == Answer::No && from.kind == TypeKind::Record && trait == Trait::ReferenceConstructsFromTemporary) {
+                // (An explicit conversion function may still make it, where it is not made at all.)
+                Value made_at_all = {};
+                if (trait_value(s, Trait::IsConstructible, types, 2, &made_at_all, why) && made_at_all.bits == 0) result = Answer::No;
+                break;
+            }
+            if (made != Answer::Yes) {
+                result = made;
+                break;
+            }
+            if (!glvalue) {
+                // A prvalue: the reference binds to the object it materializes.
+                result = Answer::Yes;
+                break;
+            }
+            const Type to = canonical_type(s, c0.a);
+            const QualType from_plain = canonical(s, source.a) & ~kQualMask;
+            const QualType to_plain = canonical(s, c0.a) & ~kQualMask;
+            bool derived = false;
+            if (from_plain == to_plain) {
+                result = Answer::No;
+            } else if (from.kind == TypeKind::Record && to.kind == TypeKind::Record &&
+                       is_base_of(s, Entity{to.a, to.d}, Entity{from.a, from.d}, &derived, why, 0) && derived) {
+                // To a base of the argument's class: bound to the argument's base part.
+                result = Answer::No;
+            } else if (from.kind != TypeKind::Record && to.kind != TypeKind::Record) {
+                // Converted from one type to another: the reference binds to what was made.
+                result = Answer::Yes;
+            }
             break;
         }
         case Trait::IsCompleteType:

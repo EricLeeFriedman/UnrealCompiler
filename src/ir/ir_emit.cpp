@@ -26202,7 +26202,10 @@ static Str eh_special(Emit* e, QualType type, u32 kind) {
     }
     bool is_virtual = kind == kSpecialDestructor && destructor_virtual(s, &layout, 0);
     u64 at = arena_pos(m->scratch);
-    if (!sema_mangle_special(s, type, kind, is_virtual, m->scratch)) {
+    // (One declared "= default" is named as declared, with its access: "??0A@@IEAA@AEBU0@@Z" of
+    // a protected copy, std::bad_expected_access<void>'s.)
+    bool named = own != 0 ? sema_mangle(s, own, layout.inst, m->scratch) : sema_mangle_special(s, type, kind, is_virtual, m->scratch);
+    if (!named) {
         fail(e, "a thrown object whose copy or destructor has no mangled name yet");
         return Str{};
     }

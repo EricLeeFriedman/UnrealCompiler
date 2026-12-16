@@ -567,6 +567,9 @@ void conversion_functions(Sema* s, Entity from, QualType to, bool contextual, u3
             *unknown = true;
             continue;
         }
+        // (An rvalue reference wanted: a function that returns an lvalue reference is no candidate,
+        // [over.match.ref]/1.1, "const int&&" from a class with "operator int&()".)
+        if (canonical_type(s, to).kind == TypeKind::RValueRef && canonical_type(s, target).kind == TypeKind::LValueRef) continue;
         Conv c = convert(s, expr_of_declared(s, target, false), to, false, false, depth + 1);
         if (c.rank == Rank::Unknown) *unknown = true;
         if (c.rank != Rank::None && c.rank != Rank::Unknown) *any = true;
@@ -1016,6 +1019,14 @@ Conv convert(Sema* s, const Expr& arg, QualType to, bool user_ok, bool contextua
         made.rref = true;
         made.ref_quals = static_cast<u8>(tq);
         return made;
+    }
+    if (ft.kind == TypeKind::Record && tt.kind != TypeKind::Record && user_ok && depth <= 4) {
+        // A class to an rvalue reference to a number: not by a conversion function that gives an
+        // lvalue reference ([over.match.ref]/1.1), "const int&&" from a class with "operator int&()".
+        bool any = false;
+        bool unknown = false;
+        conversion_functions(s, Entity{ft.a, ft.d}, to, contextual, depth, &any, &unknown, nullptr, nullptr, nullptr);
+        if (!any && !unknown) return conv_of(Rank::None);
     }
     Conv c = convert_value(s, arg, target, user_ok, contextual, depth);
     c.is_ref = true;

@@ -9387,6 +9387,30 @@ Val vector_builtin(Emit* e, Str name, QualType type, const u32* args, u32 argc, 
         putf(e->out, "  %.*s = insertelement %s %.*s, %s %.*s, i64 0\n", S(v.text), ty, S(a.text), lane, S(root));
         return v;
     }
+    if (ia32 && (str_eq(rest, str_lit("vfmaddss3")) || str_eq(rest, str_lit("vfmaddsd3"))) && argc == 3 && sc.lane_float) {
+        // The first elements multiplied and added, as one rounding; the others the first vector's.
+        Val a = rvalue(e, args[0]);
+        Val b = rvalue(e, args[1]);
+        Val c = rvalue(e, args[2]);
+        if (e->why != nullptr) return Val{};
+        const char* lane = sc.bits == 32 ? "float" : "double";
+        const char* suffix = sc.bits == 32 ? "f32" : "f64";
+        char* declaration = static_cast<char*>(arena_push(e->scratch, 96, 1));
+        std::snprintf(declaration, 96, "%s @llvm.fma.%s(%s, %s, %s)", lane, suffix, lane, lane, lane);
+        use_intrinsic(e, declaration);
+        ensure_block(e);
+        Str first_a = temp_name(e);
+        Str first_b = temp_name(e);
+        Str first_c = temp_name(e);
+        Str made = temp_name(e);
+        v.text = temp_name(e);
+        putf(e->out, "  %.*s = extractelement %s %.*s, i64 0\n", S(first_a), ty, S(a.text));
+        putf(e->out, "  %.*s = extractelement %s %.*s, i64 0\n", S(first_b), ty, S(b.text));
+        putf(e->out, "  %.*s = extractelement %s %.*s, i64 0\n", S(first_c), ty, S(c.text));
+        putf(e->out, "  %.*s = call %s @llvm.fma.%s(%s %.*s, %s %.*s, %s %.*s)\n", S(made), lane, suffix, lane, S(first_a), lane, S(first_b), lane, S(first_c));
+        putf(e->out, "  %.*s = insertelement %s %.*s, %s %.*s, i64 0\n", S(v.text), ty, S(a.text), lane, S(made));
+        return v;
+    }
     bool pshufd = ia32 && str_eq(rest, str_lit("pshufd"));
     bool blend = ia32 && (str_eq(rest, str_lit("blendps")) || str_eq(rest, str_lit("blendpd")));
     // pshuflw and pshufhw: the low (or high) four of eight 16-bit lanes shuffled among themselves

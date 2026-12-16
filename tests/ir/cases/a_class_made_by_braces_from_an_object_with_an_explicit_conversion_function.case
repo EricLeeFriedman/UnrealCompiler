@@ -1,0 +1,17 @@
+// "T t{v}" of one object of another class whose explicit "operator T()" makes it: direct
+// initialization considers explicit conversion functions for the copy or move constructor's
+// first parameter, as "T t(v)" does ("local_days{ymd}"); and "const T& r{v}" makes its temporary
+// that way, by a constructor given v through its conversion function.
+struct SD { int n; };
+struct YMD { YMD(const SD& s) : d(s.n) {} int d; };
+struct YMWD { operator SD() const { return SD{5}; } };
+struct W { int d; W() = default; explicit W(int x) : d(x) {} };
+struct V { int n; explicit operator W() const { return W{n}; } };
+int run() {
+  V v = {7};
+  W a{v};
+  W b(v);
+  YMWD w;
+  const YMD& r{w};  // a reference bound to a temporary made from the list
+  return a.d * 100 + b.d * 10 + r.d;
+}

@@ -677,6 +677,11 @@ bool deduce_expansion(Deduction* d, const TArg& pattern, const TArg* args, u32 c
     Sema* s = d->s;
     bool marks[kMaxParams] = {};
     mark_packs_arg(d, pattern, marks, 0);
+    // (Only packs: a parameter that is not one, named in the pattern beside them, is one
+    // argument for every element, "_List<integral_constant<_Ty, _Idxs>...>".)
+    for (u32 k = 0; k < d->count; ++k) {
+        if (marks[k] && !(s->p->decls.data[d->params[k]].flags & kDeclPack)) marks[k] = false;
+    }
     Temp temp = temp_begin(&s->scratch);
     TArg* table = push_array_zero<TArg>(&s->scratch, u64{count} * d->count + 1);
     Deduction* element = push_struct<Deduction>(&s->scratch);
@@ -850,7 +855,12 @@ bool deduce_type(Deduction* d, QualType pattern, QualType arg, u32 depth) {
             }
             bool template_param = s->p->decls.data[pin.tmpl].kind == DeclKind::TemplateTemplateParam;
             if (template_param) {
-                if (s->p->decls.data[ain.tmpl].kind != DeclKind::ClassTemplate || s->p->decls.data[ain.tmpl].target != at.a) return false;
+                // (Ordering two partial specializations, the other's template template parameter
+                // is a template of its own: "_List1<_List2<_Items...>>" beside
+                // "_List1<_List2<_Items...>, _Lists...>".)
+                const Decl& given = s->p->decls.data[ain.tmpl];
+                bool given_param = d->ordering && given.kind == DeclKind::TemplateTemplateParam;
+                if (!given_param && (given.kind != DeclKind::ClassTemplate || given.target != at.a)) return false;
                 int slot = slot_of(d, pin.tmpl);
                 if (slot >= 0) {
                     TArg bound = {};
@@ -937,6 +947,10 @@ void deduction_begin(Sema* s, Deduction* d, u32 spec) {
     std::memset(static_cast<void*>(d->slots), 0, sizeof(d->slots));
     d->depth = d->count != 0 ? param_depth(s, d->params[0]) : 0;
     d->collapse = false;
+    // (Each field: a Deduction may be in scratch memory that is not zeroed.)
+    d->class_params = false;
+    d->written_packs = 0;
+    d->ordering = false;
 }
 
 // ---- choosing a definition ------------------------------------------------------------------
@@ -1162,6 +1176,7 @@ bool at_least_as_specialized(Sema* s, const Match& a, const Match& b) {
     Temp temp = temp_begin(&s->scratch);
     Deduction* d = push_struct<Deduction>(&s->scratch);
     deduction_begin(s, d, b.spec);
+    d->ordering = true;
     bool ok = deduce_list(d, s->targs.data + b.pattern.first, b.pattern.count, s->targs.data + a.pattern.first, a.pattern.count);
     temp_end(temp);
     return ok;
@@ -4744,7 +4759,9 @@ bool read_template_args(Sema* s, u32 less, Env env, Array<TArg>* out, Why* why) 
         u32 packs[8] = {};
         u32 found = 0;
         u32 count = 0;
-        if (find_packs(s, first, stop, env, packs, 8, &found, &count)) {
+        // (Not the packs an expansion inside opens: "_Meta_push_front<_List1<_Lists...>, _Items>..."
+        // expands _Items alone.)
+        if (find_packs_in(s, first, stop, env, packs, 8, &found, &count, true)) {
             for (u32 i = 0; i < count; ++i) {
                 pack_begin(s, packs, found, env, i);
                 TArg one = {};

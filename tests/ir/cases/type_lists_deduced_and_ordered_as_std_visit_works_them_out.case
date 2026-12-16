@@ -1,0 +1,40 @@
+// The type lists std::visit works out (MSVC's <variant>): a pack of values whose type is another
+// parameter deduced beside it, "_List<integral_constant<_Ty, _Idxs>...>"; two partial
+// specializations ordered through template template parameters, "_List1<_List2<_Items...>>"
+// more specialized than "_List1<_List2<_Items...>, _Lists...>"; and an expansion with another
+// expansion inside, "_Meta_push_front<_List1<_Lists...>, _Items>...", which expands _Items alone.
+template <class T, T V> struct constant { static constexpr T value = V; };
+template <class T, T... I> struct sequence { static constexpr int size = sizeof...(I); };
+template <class...> struct list {};
+template <class... Ts> struct count { static constexpr int value = sizeof...(Ts); };
+
+template <class> struct as_sequence;
+template <template <class...> class L, class T, T... I> struct as_sequence<L<constant<T, I>...>> {
+  using type = sequence<T, I...>;
+};
+
+template <class> struct product;
+template <template <class...> class L1, template <class...> class L2, class... Items> struct product<L1<L2<Items...>>> {
+  static constexpr int which = 1;
+};
+template <template <class...> class L1, class... Items, template <class...> class L2, class... Lists>
+struct product<L1<L2<Items...>, Lists...>> {
+  static constexpr int which = 2;
+};
+
+template <class> struct pairs;
+template <class... Items, class... Lists> struct pairs<list<list<Items...>, Lists...>> {
+  using type = list<count<list<Lists...>, Items>...>;
+};
+template <class> struct length;
+template <class... Ts> struct length<list<Ts...>> { static constexpr int value = sizeof...(Ts); };
+
+template <class T> int size_of() { return T::size; }
+
+int run() {
+  int r = size_of<as_sequence<list<constant<unsigned long long, 0>, constant<unsigned long long, 1>>>::type>();
+  r += 10 * product<list<list<int, char>>>::which;
+  r += 100 * product<list<list<int, char>, list<long>>>::which;
+  r += 1000 * length<pairs<list<list<int, char, short>, list<long>>>::type>::value;
+  return r;
+}

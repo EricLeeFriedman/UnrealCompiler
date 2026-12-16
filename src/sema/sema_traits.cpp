@@ -580,7 +580,18 @@ static i64 unique_bits(Sema* s, QualType type, Why* why, u32 depth) {
             return one < 0 ? one : one * static_cast<i64>(c.b);
         }
         case TypeKind::Record: break;
-        case TypeKind::MemberPointer: return -2;
+        case TypeKind::MemberPointer: {
+            // (Its slots, but for a member function's of a class of multiple inheritance: a
+            // pointer and an int, padded to 16 bytes, as clang's MicrosoftCXXABI has it.)
+            u32 model = 0;
+            if (!inheritance_model(s, c.b, &model)) return -2;
+            bool function = canonical_type(s, c.a).kind == TypeKind::Function;
+            if (function && model == 1) return -1;
+            u64 size = 0;
+            u32 align = 0;
+            if (!sema_size_align(s, type, &size, &align, why)) return -2;
+            return static_cast<i64>(size * 8);
+        }
         default: return -1;
     }
     Answer copyable = class_trait(s, Trait::IsTriviallyCopyable, type, why);
@@ -2196,6 +2207,11 @@ bool trait_value(Sema* s, Trait trait, const QualType* types, u32 count, Value* 
                 result = answer(c.builtin != Builtin::Void && !is_floating(c.builtin));
             } else if (c.kind == TypeKind::Pointer) {
                 result = Answer::Yes;
+            } else if (c.kind == TypeKind::MemberPointer) {
+                // (As its object representation is unique: not one with padding.)
+                i64 bits = unique_bits(s, types[0], why, 0);
+                if (bits > 0) result = Answer::Yes;
+                if (bits == -1) result = Answer::No;
             } else if (c.kind == TypeKind::Enum || c.kind == TypeKind::LValueRef || c.kind == TypeKind::RValueRef || c.kind == TypeKind::Function) {
                 result = Answer::No;
             } else if (c.kind == TypeKind::Record) {

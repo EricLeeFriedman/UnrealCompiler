@@ -6458,6 +6458,15 @@ Expr operator_expr(Typer* t, Tok op, u32 name, const Expr* operands, u32 count, 
     }
 }
 
+// Whether `e`, being judged, is a const object that is no class: no assignment, "++" or "--"
+// takes it ("a = b" of an "int* const& a" in std::assignable_from, of a sentinel_for's
+// semiregular), so the expression is ill-formed.
+static bool modifies_const_scalar(Typer* t, const Expr& e) {
+    if (!t->judging || !(qt_quals(canonical(t->s, e.type)) & kQualConst)) return false;
+    const TypeKind k = canonical_type(t->s, e.type).kind;
+    return k == TypeKind::Builtin || k == TypeKind::Pointer || k == TypeKind::Enum || k == TypeKind::MemberPointer;
+}
+
 Expr unary_expr(Typer* t, const Node& n, u32 depth) {
     Sema* s = t->s;
     Tok op = static_cast<Tok>(n.op);
@@ -6565,6 +6574,10 @@ Expr unary_expr(Typer* t, const Node& n, u32 depth) {
     }
     Expr e = type_expr(t, n.first, depth + 1);
     if (e.type == 0) return unknown();
+    if ((op == Tok::PlusPlus || op == Tok::MinusMinus) && modifies_const_scalar(t, e)) {
+        t->invalid = true;
+        return unknown();
+    }
     if (op == Tok::Plus && canonical_type(s, e.type).kind == TypeKind::Closure) {
         // "+lambda": a lambda that captures nothing converts to a pointer to its function
         // (UE's TFuncPtrTypeIfPossible asks); one that captures, or may, does not.
@@ -6802,6 +6815,10 @@ Expr assign_expr(Typer* t, const Node& n, u32 depth) {
     if (operands[0].type == 0) return unknown();
     const Type ca = canonical_type(s, operands[0].type);
     Tok op = static_cast<Tok>(n.op);
+    if (modifies_const_scalar(t, operands[0])) {
+        t->invalid = true;
+        return unknown();
+    }
     operands[1] = type_expr(t, right_node, depth + 1);
     // (The operator's token, where the using-directives of the blocks around it are found: "using
     // namespace UE::MovieScene; Field |= Type;". Typing the operands set it to theirs.)
@@ -7794,6 +7811,10 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
             // "x++" is operator++ with an int after x.
             Expr operands[2] = {type_expr(t, n.first, depth + 1), prvalue(type_builtin(s, Builtin::Int))};
             if (operands[0].type == 0) return unknown();
+            if (modifies_const_scalar(t, operands[0])) {
+                t->invalid = true;
+                return unknown();
+            }
             Tok op = static_cast<Tok>(n.op);
             t->op_key = node_key(t, node);
             t->op_tok = n.tok;
@@ -8448,6 +8469,8 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
                     QualType from = value.category == kPrvalue ? canonical(s, value.type) & ~kQualMask : type_reference(s, value.type, value.category == kXvalue);
                     return assignable_types(s, type_reference(s, left.type, left.category != kLvalue), from);
                 }
+                // (To a const object that is no class, none: "a = 1" of a "const int& a".)
+                if (left.type != 0 && modifies_const_scalar(t, left)) return 0;
                 if (target.kind == TypeKind::Record || left.category != kLvalue || (canonical(s, left.type) & kQualConst)) return -1;
                 if (value.type == 0) return -1;
                 return expr_converts(s, value, canonical(s, left.type) & ~kQualMask);

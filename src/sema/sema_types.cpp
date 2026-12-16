@@ -295,8 +295,6 @@ bool builtin_is_signed(Builtin b) {
 
 namespace {
 
-bool inheritance_model(Sema* s, QualType cls, u32* model);
-
 // The same, of a class being laid out, "typedef void (G::*Fn)(); Fn Table[8];" in G: from the
 // bases it names, which are complete.
 bool inheritance_model_by_bases(Sema* s, u32 decl, u32 inst, u32* model, u32 depth) {
@@ -323,8 +321,8 @@ bool inheritance_model_by_bases(Sema* s, u32 decl, u32 inst, u32* model, u32 dep
     return inheritance_model(s, type_record(s, tag_key(s, bases[0].decl), bases[0].inst), model);
 }
 
-// The inheritance model of a class for its member pointers (MicrosoftCXXABI): 0 single,
-// 1 multiple, 2 virtual; false if the class is not defined.
+}  // namespace
+
 bool inheritance_model(Sema* s, QualType cls, u32* model) {
     const Type& c = canonical_type(s, cls);
     // (A lambda's class has no base: "&F::operator()" of a lambda's F is a function's address.)
@@ -355,8 +353,6 @@ bool inheritance_model(Sema* s, QualType cls, u32* model) {
     }
     return true;
 }
-
-}  // namespace
 
 u32 sema_decl_align(Sema* s, u32 var, u32 inst) {
     if (decl_type(s, var, inst) == 0) return 0;  // (which reads the attributes among its specifiers)

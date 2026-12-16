@@ -51,6 +51,7 @@ struct Conv {
     u8 depth;        // derived-to-base: how many classes up, 0 if none
     bool to_bool;    // a pointer to bool
     bool to_void;    // a pointer to "void*"
+    bool to_initializer_list;  // a list in braces made a std::initializer_list: it beats any other conversion of the list, [over.ics.rank]/3.1
     bool user_at_best;  // rank Unknown: if there is a conversion, it is through a constructor or a
                         // conversion function, so any standard conversion is better
     // Rank User through the one conversion function that can do it (`user_fn`, else 0): the
@@ -86,6 +87,7 @@ void note_user_function(Conv* c, u32 fn, const Conv& after) {
 // -1 if `a` is the better conversion, 1 if `b` is, 0 if neither.
 int compare_conv(const Conv& a, const Conv& b) {
     if (a.rank != b.rank) return a.rank < b.rank ? -1 : 1;
+    if (a.to_initializer_list != b.to_initializer_list) return a.to_initializer_list ? -1 : 1;
     // (Through a constructor or a conversion function: what it makes is a value, which an
     // rvalue reference takes before an lvalue reference does. That is the move constructor
     // before the copy constructor for "T x = y" where y's class converts itself to T.)
@@ -1287,6 +1289,12 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
             Expr element = expr_of_declared(s, arg.type, false);
             if (target_kind == TypeKind::Builtin) {
                 if ((canonical(s, arg.type) & ~kQualMask) == (target & ~kQualMask)) return conv_of(Rank::Exact);
+                // (The literal 0 fits every number, so it does not narrow: its own conversion,
+                // "{0}" given an "unsigned long".)
+                if (arg.list_zero && type_of(s, target).builtin != Builtin::Void) {
+                    Conv c = convert(s, element, target, false, false, 0);
+                    if (!c.to_bool && c.rank != Rank::Unknown && c.rank != Rank::None) return c;
+                }
                 // (A pointer makes no number but a bool: "uint64" given {StaticStruct()}.)
                 TypeKind from_kind = canonical_type(s, arg.type).kind;
                 if ((from_kind == TypeKind::Pointer || from_kind == TypeKind::MemberPointer) && type_of(s, target).builtin != Builtin::Bool) return conv_of(Rank::None);
@@ -1625,6 +1633,7 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
             if (constructors_for(s, target, &inner, 1, true, true, true).kind == Overload::None) return conv_of(Rank::None);
         }
         Conv c = conv_of(to_list ? Rank::Conversion : Rank::User);
+        c.to_initializer_list = to_list;
         c.is_ref = is_ref;
         c.rref = tc.kind == TypeKind::RValueRef;
         return c;

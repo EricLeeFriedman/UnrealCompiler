@@ -3735,12 +3735,24 @@ static bool read_body_template_args(Typer* t, u32 less, Array<TArg>* out, Why* w
     return read;
 }
 
+// A variable template a using-declaration in a namespace names ("using std::extent_v;"): the
+// template itself. `decl` is left alone if it is not one.
+static void through_variable_template_using(const Parser* p, u32* decl) {
+    u32 at = *decl;
+    for (u32 steps = 0; steps < 4 && at != 0 && p->decls.data[at].kind == DeclKind::UsingDecl && p->scopes.data[p->decls.data[at].scope].kind == ScopeKind::Namespace; ++steps) {
+        at = p->decls.data[at].target;
+    }
+    if (at != 0 && p->decls.data[at].kind == DeclKind::VarTemplate) *decl = at;
+}
+
 // "v<args>" where v is a variable template: the specialization, by its arguments.
 bool variable_instance(Typer* t, const Node& n, u32* pattern, u32* inst_out) {
     Sema* s = t->s;
     u32 decl = 0;
     u32 inst = 0;
-    if (!resolve_name(t, n, &decl, &inst) || s->p->decls.data[decl].kind != DeclKind::VarTemplate) return false;
+    if (!resolve_name(t, n, &decl, &inst)) return false;
+    through_variable_template_using(s->p, &decl);
+    if (s->p->decls.data[decl].kind != DeclKind::VarTemplate) return false;
     u32 less = n.tok + 1;
     if (!tok_is(s, less, Tok::Less) || skip_template_args(s, less) == 0) return false;
     Temp temp = temp_begin(&s->scratch);
@@ -3826,6 +3838,7 @@ Expr name_expr(Typer* t, u32 node, const Node& n, u32 depth) {
     u32 decl = 0;
     u32 inst = 0;
     if (!resolve_name(t, n, &decl, &inst)) return unknown();
+    through_variable_template_using(t->s->p, &decl);
     if (t->s->p->decls.data[decl].kind == DeclKind::VarTemplate) {
         // A variable template's specialization is a variable of the type declared, with the arguments.
         u32 pattern = 0;
@@ -8624,6 +8637,13 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
             if (is_static && target != 0 && !is_unresolved(s, target) && canonical_type(s, target).kind == TypeKind::Record) {
                 Overload made = constructors_for(s, canonical(s, target) & ~kQualMask, &from, 1, false, false, true).kind;
                 if (made == Overload::Chosen) return 1;
+                // (Or by a conversion function of the value's class to it, an explicit one
+                // too, "static_cast<strong_ordering>(weird)" of "explicit operator Ordering()".)
+                u32 made_inst = 0;
+                if (made == Overload::None && canonical_type(s, from.type).kind == TypeKind::Record &&
+                    class_conversion_to(s, from.type, target, &made_inst, true) != 0) {
+                    return 1;
+                }
                 if (made == Overload::None) return 0;
             }
             return -1;

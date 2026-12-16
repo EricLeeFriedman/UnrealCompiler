@@ -1,0 +1,16 @@
+namespace N {
+template <class T> constexpr unsigned long v = sizeof(T);
+template <class T> constexpr unsigned long w = v<T> + 1;
+template <class T> constexpr bool same_size = sizeof(T) == v<T>;
+}
+using N::v;
+using N::w;
+using N::same_size;
+template <class T> unsigned long f() { return v<T>; }
+template <class T> unsigned long g() { constexpr unsigned long k = w<T>; return k; }
+static_assert(v<int> == 4 && w<char> == 2 && same_size<short>);
+int run() {
+    unsigned long total = f<int>() + g<char>() + v<short> + w<long long>;
+    if constexpr (same_size<char>) total += 100;
+    return static_cast<int>(total);
+}

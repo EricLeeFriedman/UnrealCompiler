@@ -3481,11 +3481,13 @@ static bool declared_extern(Sema* s, u32 spec) {
     return false;
 }
 
-u32 sema_instantiated_member(Sema* s, u32 decl, u32* inst) {
+// The member function explicit instantiation `decl` names, with its instance in *inst, extern or
+// not (sema_instantiated_member); else 0.
+static u32 instantiated_member(Sema* s, u32 decl, u32* inst) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
     *inst = 0;
-    if (d.kind != DeclKind::Function || !(d.reserved & kFunctionInstantiation) || declared_extern(s, decl)) return 0;
+    if (d.kind != DeclKind::Function || !(d.reserved & kFunctionInstantiation)) return 0;
     u32 cls_inst = specialized_member_inst(s, decl);
     u32 owner = p->scopes.data[d.scope].owner;
     if (cls_inst == 0 || owner == 0) return 0;
@@ -3501,6 +3503,42 @@ u32 sema_instantiated_member(Sema* s, u32 decl, u32* inst) {
         return x;
     }
     return 0;
+}
+
+u32 sema_instantiated_member(Sema* s, u32 decl, u32* inst) {
+    *inst = 0;
+    return declared_extern(s, decl) ? 0 : instantiated_member(s, decl, inst);
+}
+
+// Whether explicit instantiation `decl` says "__declspec(dllimport)" before its name.
+static bool instantiation_imports(Sema* s, u32 decl) {
+    for (u32 t = s->p->decls.data[decl].tok, steps = 0; t > 1 && steps < 64; ++steps) {
+        --t;
+        const PpToken& word = tok_at(s, t);
+        if (word.kind == Tok::Semi || word.kind == Tok::LBrace || word.kind == Tok::RBrace) return false;
+        if (word.kind == Tok::Identifier && str_eq(ident_text(s, word.ident), str_lit("dllimport"))) return true;
+    }
+    return false;
+}
+
+bool sema_member_imported(Sema* s, u32 definition, u32 inst) {
+    const Parser* p = s->p;
+    if (inst == 0) return false;
+    if (!s->imported_members_built) {
+        s->imported_members_built = true;
+        for (u32 x = 1; x < p->decls.count; ++x) {
+            const Decl& d = p->decls.data[x];
+            if (d.kind != DeclKind::Function || !(d.reserved & kFunctionInstantiation) || !instantiation_imports(s, x)) continue;
+            u32 made = 0;
+            u32 member = instantiated_member(s, x, &made);
+            u32 defined = member != 0 ? definition_of(s, member, made) : 0;
+            if (defined != 0) s->imported_members.push(Entity{defined, made});
+        }
+    }
+    for (u32 i = 0; i < s->imported_members.count; ++i) {
+        if (s->imported_members.data[i].decl == definition && s->imported_members.data[i].inst == inst) return true;
+    }
+    return false;
 }
 
 u32 sema_instantiated_here(Sema* s, u32 inst) {

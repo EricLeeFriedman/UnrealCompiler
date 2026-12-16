@@ -365,6 +365,45 @@ TEST(ir_imports_function_template_instances_an_extern_template_imports) {
     fixture_end(&f);
 }
 
+TEST(ir_imports_class_template_members_an_extern_template_imports) {
+    // "extern template CORE_API void TSizedHeapAllocator<32, FMemory>::ForAnyElementType::
+    // ResizeAllocation(...);" outside Core: that instance's member is called through its import
+    // and defined nowhere here, as clang-cl has it, though it is defined in the class (at -O0 a
+    // copy here clashes with Core's import library at link). Its other members, and the same
+    // member of an instance no such declaration names, are this module's own.
+    Fixture f = {};
+    fixture_begin(&f);
+    CHECK(analyse(&f, "struct Mem { static void* Realloc(void* p, unsigned long long n); };\n"
+                      "template <int N, class M = Mem> struct Base {\n"
+                      "  struct Any {\n"
+                      "    void* Data;\n"
+                      "    void Resize(int n, int size) { Data = M::Realloc(Data, (unsigned long long)n * size); }\n"
+                      "  };\n"
+                      "};\n"
+                      "template <int N, class M = Mem> struct Heap : Base<N, M> {\n"
+                      "  using Super = Base<N, M>;\n"
+                      "  struct Any : Super::Any {\n"
+                      "    void Resize(int n, int size) { Super::Any::Resize(n, size); }\n"
+                      "    void Other() { Resize(1, 1); }\n"
+                      "  };\n"
+                      "};\n"
+                      "extern template __declspec(dllimport) void Heap<32, Mem>::Any::Resize(int n, int size);\n"
+                      "void use(Heap<32>::Any& a) { a.Resize(4, 8); a.Other(); }\n"
+                      "void use64(Heap<64>::Any& a) { a.Resize(4, 8); }\n"));
+    arena_reset(&f.out_arena);
+    IrStats stats = {};
+    IrOptions options = {};
+    options.no_debug_info = true;
+    const char* text = push_str(&f.arena, ir_emit_module(&f.sema, &f.out_arena, &f.arena, &stats, options)).data;
+    CHECK(std::strstr(text, "declare dllimport void @\"?Resize@Any@?$Heap@$0CA@UMem@@@@QEAAXHH@Z\"(ptr, i32, i32)") != nullptr);
+    CHECK(std::strstr(text, "define linkonce_odr dso_local void @\"?Resize@Any@?$Heap@$0CA@UMem@@@@QEAAXHH@Z\"") == nullptr);
+    CHECK(std::strstr(text, "?Resize@Any@?$Base@$0CA@UMem@@@@QEAAXHH@Z") == nullptr);
+    CHECK(std::strstr(text, "define linkonce_odr dso_local void @\"?Other@Any@?$Heap@$0CA@UMem@@@@QEAAXXZ\"") != nullptr);
+    CHECK(std::strstr(text, "define linkonce_odr dso_local void @\"?Resize@Any@?$Heap@$0EA@UMem@@@@QEAAXHH@Z\"") != nullptr);
+    CHECK(std::strstr(text, "define linkonce_odr dso_local void @\"?Resize@Any@?$Base@$0EA@UMem@@@@QEAAXHH@Z\"") != nullptr);
+    fixture_end(&f);
+}
+
 TEST(ir_calls_what_another_dll_exports_through_its_import) {
     // What a class declared "__declspec(dllimport)" has, as clang-cl has it: its functions, even
     // inline ones, are declared dllimport and generated nowhere here (a copy of Inl would need

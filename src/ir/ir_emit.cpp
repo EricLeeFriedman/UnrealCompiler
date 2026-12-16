@@ -3107,6 +3107,10 @@ bool on_demand(Sema* s, u32 definition, u32 inst, bool* comdat) {
         // (Its own members only: a class nested in it is not imported with it, and its members
         // are made where used, "basic_ostream<char>::sentry" in MSVC's <ostream>.)
         if (here != 0 && class_has_declspec(s, here, str_lit("dllimport")) && home_scope(s->p, definition).owner == s->insts.data[inst].pattern) return false;
+        // (Nor one member an explicit instantiation imports, "extern template CORE_API void
+        // TSizedHeapAllocator<32, FMemory>::ForAnyElementType::ResizeAllocation(...);" outside
+        // Core: a copy here would clash with Core's import library where nothing inlines it.)
+        if (sema_member_imported(s, definition, inst)) return false;
     }
     const char* linkage = linkage_of(s, definition, inst, true, comdat);
     if (linkage[0] != 'd' && linkage[0] != 'w') return true;
@@ -24289,6 +24293,9 @@ void declare_function(Module* m, const Used& used) {
     // (Or a function template's instance an "extern template" imports, "extern template
     // ENGINE_API bool FTraceFilter::IsObjectTraceable<true>(const UObject*);" outside Engine.)
     if (!imported && used.inst != 0 && (d.flags & kDeclTemplated)) imported = instance_declspec(m, used.name, 2);
+    // (Or a class template instance's member one imports, "extern template CORE_API void
+    // TSizedHeapAllocator<32, FMemory>::ForAnyElementType::ResizeAllocation(...);".)
+    if (!imported && used.inst != 0 && d.kind == DeclKind::Function) imported = sema_member_imported(s, definition_of(s, used.decl, used.inst), used.inst);
     // (A C function declared "__attribute__((weak))" or "weak_import" and defined nowhere here:
     // its address is null where the program has no definition, as clang has it.)
     bool weak = !imported && s->p->lang_c && (gnu_attribute(s, used.decl, str_lit("weak")) || gnu_attribute(s, used.decl, str_lit("weak_import")));

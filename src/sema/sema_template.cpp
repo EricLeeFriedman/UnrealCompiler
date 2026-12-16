@@ -1490,15 +1490,32 @@ bool is_constrained_param(const Sema* s, u32 param) {
 
 }  // namespace
 
-// The word that ends type template parameter `param`'s constraint ("Col" of "Col... Ts",
-// "integral" of "std::integral T"); 0 for "class" and "typename", and for other parameters.
-u32 param_constraint_word(const Sema* s, u32 param) {
+u32 param_constraint_word(const Sema* s, u32 param, u32* args, u32* args_end) {
+    if (args != nullptr) *args = 0;
+    if (args_end != nullptr) *args_end = 0;
     if (!is_constrained_param(s, param)) return 0;
     const Decl& d = s->p->decls.data[param];
     u32 tok = d.tok;
     for (u32 steps = 0; d.name != 0 && steps < 2 && tok > 0 && !(tok_at(s, tok).kind == Tok::Identifier && tok_at(s, tok).ident == d.name); ++steps) --tok;
     if (d.name != 0 && tok > 0) --tok;
     if (tok > 0 && tok_is(s, tok, Tok::Ellipsis)) --tok;
+    // (A concept given arguments, "_No_throw_sentinel_for<_It> _Se": back over them to its name.)
+    Tok last = tok_at(s, tok).kind;
+    if (last == Tok::Greater || last == Tok::GreaterGreater) {
+        u32 end = tok + 1;
+        int depth = 0;
+        for (u32 steps = 0; tok > 0 && steps < 256; ++steps, --tok) {
+            Tok k = tok_at(s, tok).kind;
+            if (k == Tok::Greater) depth += 1;
+            if (k == Tok::GreaterGreater) depth += 2;
+            if (k == Tok::Less) depth -= 1;
+            if (depth == 0) break;
+        }
+        if (depth != 0 || tok == 0) return ~0u;
+        if (args != nullptr) *args = tok;
+        if (args_end != nullptr) *args_end = end;
+        --tok;
+    }
     const PpToken& word = tok_at(s, tok);
     return word.kind == Tok::Identifier ? word.ident : ~0u;
 }

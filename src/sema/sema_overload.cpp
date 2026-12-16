@@ -2299,7 +2299,9 @@ void add_scope_candidates(Set* set, u32 first, u32 inst, const Expr* object, con
                 const Candidate& have = set->list.data[i];
                 if (have.inherited || have.is_template || p->decls.data[have.decl].kind != DeclKind::Function) continue;
                 QualType other = expr_decl_type(s, have.decl, have.inst);
-                if (other != 0 && canonical(s, other) == canonical(s, type)) again = true;
+                // (Not one with another requires-clause: another function, "B& operator=(const B&)
+                // requires copyable<T> && trivial<T> = default;" beside one that copies by hand.)
+                if (other != 0 && canonical(s, other) == canonical(s, type) && same_trailing_clause(s, x, have.decl)) again = true;
             }
             if (again) continue;
         }

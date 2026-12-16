@@ -1163,7 +1163,7 @@ bool needs_destruction(Sema* s, QualType type, u32 depth) {
 // declared. 0 if the class has none of its own, or it is "= default" or "= delete" (or,
 // `moving`, the move is "= default").
 // Whether a member function of class `def` beside `fn`, of its name and type, has a requires-clause
-// that holds in instance `inst`: then that one is chosen over `fn`, which has none.
+// that holds in instance `inst` and is chosen over `fn`'s: `fn` has none, or the other subsumes it.
 static bool constrained_sibling_holds(Sema* s, u32 def, u32 fn, u32 inst) {
     const Parser* p = s->p;
     QualType type = 0;
@@ -1173,7 +1173,9 @@ static bool constrained_sibling_holds(Sema* s, u32 def, u32 fn, u32 inst) {
         if (type == 0) type = decl_type(s, fn, inst);
         QualType other = decl_type(s, child, inst);
         if (type == 0 || other == 0 || is_unresolved(s, type) || is_unresolved(s, other) || canonical(s, type) != canonical(s, other)) continue;
-        if (trailing_clause_holds(s, child, inst) == 1) return true;
+        // (Over one with a clause too, only where its clause subsumes that one's: "operator=(const
+        // B&) requires copyable<T> && trivial<T> = default" over "... requires copy_constructible<T>".)
+        if (trailing_clause_holds(s, child, inst) == 1 && (!has_trailing_requires(s, fn) || trailing_clause_order(s, child, fn) < 0)) return true;
     }
     return false;
 }
@@ -1196,7 +1198,7 @@ u32 own_special(Sema* s, const RecordLayout* layout, u32 name, bool moving = fal
         // destructor beside "~expected() requires trivially destructible = default;".)
         bool constrained = has_trailing_requires(s, child);
         if (constrained && trailing_clause_holds(s, child, inst) == 0) continue;
-        if (!constrained && constrained_sibling_holds(s, def, child, inst)) continue;
+        if (constrained_sibling_holds(s, def, child, inst)) continue;
         const DeclSyntax* fx = syntax_or_null(s, child);
         if (fx != nullptr && (fx->extra & kSyntaxDefaulted) && moving && name != kNameDestructor && takes_own_class(s, child, inst, self)) {
             // (A move declared "= default" beside a copy of the class's own, TDelegate's: the

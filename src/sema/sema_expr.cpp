@@ -9434,7 +9434,10 @@ static int expression_throws(Typer* t, u32 node, u32 depth) {
                         if (!typed_one) return -1;
                     }
                 }
-                if (braces && count > 1) {
+                // ("T{t}" of an object of the class itself: as "T(t)", [dcl.init.list]/3.2 and 3.7,
+                // an aggregate's included.)
+                bool same_class = count == 2 && given[0].type != 0 && !is_unresolved(s, given[0].type) && (canonical(s, given[0].type) & ~kQualMask) == types[0];
+                if (braces && count > 1 && !same_class) {
                     OverloadResult listed = resolve_constructor(s, types[0], given, count - 1, false, true);
                     OverloadResult plain = resolve_constructor(s, types[0], given, count - 1, false, false);
                     if (listed.kind != Overload::Chosen || plain.kind != Overload::Chosen || listed.decl != plain.decl ||

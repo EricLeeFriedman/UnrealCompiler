@@ -9647,7 +9647,45 @@ static int expression_throws(Typer* t, u32 node, u32 depth) {
                     if (by_reference) pc = canonical_type(s, pc.a);
                     bool param_class = pc.kind == TypeKind::Record || pc.kind == TypeKind::Closure;
                     if (param_class != given_class) return false;
-                    if (param_class && (pc.a != gc.a || pc.d != gc.d || pc.kind != gc.kind)) return false;  // (a base, or a conversion)
+                    if (param_class && (pc.a != gc.a || pc.d != gc.d || pc.kind != gc.kind)) {
+                        // An object of another class, by value: made by the one function that
+                        // converts it, as it throws. A conversion function giving the class by value
+                        // makes the parameter itself ("hasher(const string_view)" given a string,
+                        // by basic_string's "operator basic_string_view() const noexcept"); a
+                        // converting constructor makes it from the argument. (Not a base, or a
+                        // conversion by a reference, or where both would: not followed.)
+                        if (by_reference || pc.kind != TypeKind::Record || gc.kind != TypeKind::Record) return false;
+                        QualType made_type = canonical(s, param) & ~kQualMask;
+                        u32 conv_inst = 0;
+                        u32 conv = class_conversion_to(s, given.type, made_type, &conv_inst, false);
+                        OverloadResult made = resolve_constructor(s, made_type, &given, 1, true, false);
+                        bool by_constructor = made.kind == Overload::Chosen && made.decl != 0 && made.implicit == 0;
+                        if (by_constructor) {
+                            // (Its copy or move constructor, of what the conversion function gives,
+                            // is not what converts.)
+                            QualType made_fn = expr_decl_type(s, made.decl, made.inst);
+                            const Type mf = made_fn != 0 && !is_unresolved(s, made_fn) ? canonical_type(s, made_fn) : Type{};
+                            if (mf.kind != TypeKind::Function || mf.c == 0) return false;
+                            Type first = canonical_type(s, s->type_lists.data[mf.b]);
+                            if (first.kind == TypeKind::LValueRef || first.kind == TypeKind::RValueRef) first = canonical_type(s, first.a);
+                            if (first.kind == TypeKind::Record && first.a == pc.a && first.d == pc.d) by_constructor = false;
+                        }
+                        if ((conv != 0) == by_constructor) return false;
+                        if (conv != 0) {
+                            QualType gives = conversion_target(s, conv, conv_inst);
+                            if (gives == 0 || is_unresolved(s, gives)) return false;
+                            TypeKind gk = canonical_type(s, gives).kind;
+                            if (gk == TypeKind::LValueRef || gk == TypeKind::RValueRef) return false;
+                        }
+                        int r = conv != 0 ? function_throws(s, conv, conv_inst, depth) : function_throws(s, made.decl, made.inst, depth);
+                        if (r == 1) {
+                            result = 1;
+                            return true;
+                        }
+                        if (r < 0) return false;
+                        child(arg);
+                        return true;
+                    }
                     // (A class by value: copied or moved from the argument, unless the argument is
                     // a value of it already, which is the parameter itself.)
                     // (By a constructor the class declares: as it throws, "f(std::move(it))" of an

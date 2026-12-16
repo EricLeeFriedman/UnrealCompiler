@@ -4768,7 +4768,8 @@ static bool no_this_here(Sema* s, u32 of) {
     const Parser* p = s->p;
     if (of == 0) return true;
     const Decl& d = p->decls.data[of];
-    if (d.kind == DeclKind::Class || d.kind == DeclKind::ClassTemplate) return true;
+    // (A concept's definition, "requires { typename C<T::size()>; }", has no object either.)
+    if (d.kind == DeclKind::Class || d.kind == DeclKind::ClassTemplate || d.kind == DeclKind::Concept) return true;
     if (d.kind != DeclKind::Function) return false;
     if (p->scopes.data[d.scope].kind != ScopeKind::Class || (d.flags & kDeclFriend)) return p->scopes.data[d.scope].kind == ScopeKind::Namespace;
     return is_static_member(s, of);

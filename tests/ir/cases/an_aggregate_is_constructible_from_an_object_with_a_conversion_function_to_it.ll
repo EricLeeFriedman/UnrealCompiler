@@ -13,6 +13,15 @@ L0:
   ret i32 %t6
 }
 
+define dso_local i32 @"?run2@@YAHXZ"() {
+L0:
+  %t0 = call i32 @"??$base_ok@UU@@AEBUD2@@@@YAHXZ"()
+  %t1 = mul nsw i32 %t0, 10
+  %t2 = call i32 @"??$base_ok@UD2@@AEBUU@@@@YAHXZ"()
+  %t3 = add nsw i32 %t1, %t2
+  ret i32 %t3
+}
+
 define linkonce_odr dso_local i32 @"??$make@UU@@USrc@@@@YAHXZ"() comdat {
 L0:
   ret i32 1
@@ -33,4 +42,18 @@ L0:
 }
 
 $"??$make@UU@@U1@@@YAHXZ" = comdat any
+
+define linkonce_odr dso_local i32 @"??$base_ok@UU@@AEBUD2@@@@YAHXZ"() comdat {
+L0:
+  ret i32 1
+}
+
+$"??$base_ok@UU@@AEBUD2@@@@YAHXZ" = comdat any
+
+define linkonce_odr dso_local i32 @"??$base_ok@UD2@@AEBUU@@@@YAHXZ"() comdat {
+L0:
+  ret i32 1
+}
+
+$"??$base_ok@UD2@@AEBUU@@@@YAHXZ" = comdat any
 

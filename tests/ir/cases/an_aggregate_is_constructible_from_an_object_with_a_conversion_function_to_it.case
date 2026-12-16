@@ -10,3 +10,10 @@ template <class T, class S> requires (!__is_constructible(T, S)) int make() { re
 int run() {
   return make<U, Src>() * 100 + make<U, Other>() * 10 + make<U, U>();
 }
+// Also from an object of a class derived from it (the copy or move constructor binds the base part):
+// "expected<bool, BaseError> e2(e1)" of "expected<bool, DerivedError> e1" tests
+// is_constructible_v<BaseError, const DerivedError&>.
+struct D2 : U {};
+template <class T, class S> requires __is_constructible(T, S) int base_ok() { return 1; }
+template <class T, class S> requires (!__is_constructible(T, S)) int base_ok() { return 2; }
+int run2() { return base_ok<U, const D2&>() * 10 + base_ok<D2, const U&>(); }

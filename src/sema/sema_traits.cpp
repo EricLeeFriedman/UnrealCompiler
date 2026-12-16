@@ -2133,6 +2133,12 @@ bool trait_value(Sema* s, Trait trait, const QualType* types, u32 count, Value* 
                     u32 converter_inst = 0;
                     QualType given_class = given.kind == TypeKind::LValueRef || given.kind == TypeKind::RValueRef ? canonical(s, given.a) : canonical(s, types[1]);
                     by_conversion_function = class_conversion_to(s, given_class, t0 & ~kQualMask, &converter_inst, true) != 0;
+                    // (Or one derived from it: its copy or move constructor binds the base part.)
+                    bool derived = false;
+                    Why base_why = Why::None;
+                    if (!by_conversion_function && is_base_of(s, Entity{c0.a, c0.d}, Entity{given_plain.a, given_plain.d}, &derived, &base_why, 0) && derived) {
+                        by_conversion_function = true;
+                    }
                 }
             }
             if (count >= 2 && c0.kind == TypeKind::Record && !is_ref && (trait == Trait::IsConstructible || trait == Trait::IsNothrowConstructible) &&

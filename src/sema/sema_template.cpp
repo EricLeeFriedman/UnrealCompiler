@@ -2997,6 +2997,13 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
                     // type, which may be a function's.)
                     QualType spelled = canonical(s, rt.a);
                     QualType element = !is_unresolved(s, spelled) ? spelled : (canonical(s, args[i].type) & ~kQualMask) | qt_quals(spelled);
+                    // (Where the element is a parameter already given a type, "f<wchar_t>({..})",
+                    // each initializer is converted to that type.)
+                    const Type element_type = type_of(s, spelled);
+                    if (element_type.kind == TypeKind::Param) {
+                        int element_slot = slot_of(&d, element_type.a);
+                        if (element_slot >= 0 && d.slots[element_slot].kind == ArgKind::Type) element = (canonical(s, d.slots[element_slot].type) & ~kQualMask) | qt_quals(spelled);
+                    }
                     QualType made = type_array(s, element, args[i].list_count, false) | qt_quals(referred);
                     if (deduce_type(&d, referred, made, 0)) continue;
                 }

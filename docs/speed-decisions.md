@@ -55,8 +55,8 @@ same bytes with and without them; run that check before suspecting them.
 - **What it does:** a PCH create writes an image of our frontend's state after the header. A
   compile whose first forced include is that header maps the image and skips preprocessing and
   parsing it.
-- **When it is on:** by default on the frontend route, on the machine that made the image.
-  Compiles on a remote agent read the header as text.
+- **When it is on:** by default on the frontend route, on the machine that made the image and
+  on remote agents, which read it from that machine.
 - **Turn it off:** `pch_image = 0` in `ucc.cfg`, or `UCC_NO_PCH_IMAGE=1`.
 - **Effect on the output:** output-neutral. A compile's module is the same bytes with the image
   as without (checked on 179 sampled editor unity files).

@@ -930,7 +930,8 @@ bool eval_concept(Eval* e, u32 decl, const TArg* args, u32 arg_count, Value* out
     }
     for (u32 i = 0; i < fixed; ++i) {
         if (p->decls.data[params[i]].flags & kDeclPack) return fail(e, Why::Constraint);
-        if (args[i].kind != ArgKind::Type && args[i].kind != ArgKind::Value) return fail(e, Why::Constraint);
+        // (A template for a template template parameter, "C<iterator_t, R>", too.)
+        if (args[i].kind != ArgKind::Type && args[i].kind != ArgKind::Value && args[i].kind != ArgKind::Template) return fail(e, Why::Constraint);
     }
     TArg given[64] = {};
     if (ends_in_pack) {
@@ -939,7 +940,7 @@ bool eval_concept(Eval* e, u32 decl, const TArg* args, u32 arg_count, Value* out
             given[fixed] = args[fixed];  // (the pack as a whole, "C<T, Args...>" with Args known)
         } else {
             for (u32 i = fixed; i < arg_count; ++i) {
-                if (args[i].kind != ArgKind::Type && args[i].kind != ArgKind::Value) return fail(e, Why::Constraint);
+                if (args[i].kind != ArgKind::Type && args[i].kind != ArgKind::Value && args[i].kind != ArgKind::Template) return fail(e, Why::Constraint);
             }
             given[fixed].kind = ArgKind::Pack;
             given[fixed].value = (u64{s->targs.count} << 32) | (arg_count - fixed);

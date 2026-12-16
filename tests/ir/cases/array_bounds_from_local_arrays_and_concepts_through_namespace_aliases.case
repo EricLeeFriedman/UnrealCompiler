@@ -1,0 +1,13 @@
+struct CountFn { template <class T, unsigned long long N> constexpr unsigned long long operator()(T (&)[N]) const { return N; } };
+inline constexpr CountFn count_of;
+template <class T, unsigned long long N> constexpr unsigned long long extent_of(T (&)[N]) { return N; }
+namespace lib { namespace detail { template <class T> concept small = sizeof(T) <= 4; } }
+namespace short_name = lib::detail;
+struct W { int a; W(int x) : a(x) {} };
+int run() {
+    const W ex[] = {1, 2, 3, 4};
+    W act[count_of(ex)] = {5, 6, 7, 8};
+    int more[extent_of(ex) + 1] = {};
+    short_name::small auto x = 9;
+    return act[3].a + static_cast<int>(sizeof(more)) + x;
+}

@@ -2016,7 +2016,7 @@ Expr auto_variable(Typer* t, u32 decl, u32 depth) {
             is_auto = true;
         } else if (!is_auto && tok_at(s, tok).kind == Tok::ColonColon) {
             continue;  // (of a concept's name, "N::C auto")
-        } else if (!is_auto && named != 0 && s->p->decls.data[named].kind == DeclKind::Namespace && tok + 1 < sx->spec_end && tok_is(s, tok + 1, Tok::ColonColon)) {
+        } else if (!is_auto && named != 0 && (s->p->decls.data[named].kind == DeclKind::Namespace || s->p->decls.data[named].kind == DeclKind::NamespaceAlias) && tok + 1 < sx->spec_end && tok_is(s, tok + 1, Tok::ColonColon)) {
             continue;
         } else if (!is_auto && named_concept(s->p, named) != 0) {
             // (Whether the value satisfies the constraint is not checked here.)
@@ -2694,7 +2694,7 @@ QualType auto_param_type(Sema* s, u32 param, const Expr& arg) {
             quals |= kQualConst;
         } else if (!is_auto && !own_param && tok_at(s, tok).kind == Tok::ColonColon) {
             continue;  // (of a concept's name, "N::C auto")
-        } else if (!is_auto && named != 0 && s->p->decls.data[named].kind == DeclKind::Namespace && tok + 1 < sx->spec_end && tok_is(s, tok + 1, Tok::ColonColon)) {
+        } else if (!is_auto && named != 0 && (s->p->decls.data[named].kind == DeclKind::Namespace || s->p->decls.data[named].kind == DeclKind::NamespaceAlias) && tok + 1 < sx->spec_end && tok_is(s, tok + 1, Tok::ColonColon)) {
             continue;
         } else if (!is_auto && named_concept(s->p, named) != 0) {
             // "C auto" or "C<U> auto": a constraint on what "auto" deduces, which is deduced as

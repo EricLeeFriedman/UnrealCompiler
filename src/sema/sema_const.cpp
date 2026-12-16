@@ -5497,14 +5497,6 @@ static Expr pointer_arg_expr(Eval* e, u32 node, u32 depth) {
     return x;
 }
 
-// Whether `decl` is a variable of static storage: of a namespace, or a class's static member.
-static bool static_storage_var(Sema* s, u32 decl) {
-    const Parser* p = s->p;
-    if (decl == 0 || p->decls.data[decl].kind != DeclKind::Var) return false;
-    ScopeKind where = p->scopes.data[p->decls.data[decl].scope].kind;
-    return where == ScopeKind::Namespace || where == ScopeKind::Class;
-}
-
 bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
     Sema* s = e->s;
     const Parser* p = s->p;
@@ -5715,15 +5707,16 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
                 ++argc;
                 continue;
             }
-            // An array of static storage that is not a constant ("static const int T[] = {...}"),
+            // An array that is not a constant ("static const int T[] = {...}", or a block's own),
             // for a reference to an array, "std::size(T)": its type alone, for a function that
-            // only counts it. (Reading it fails; for any other parameter the call fails, below.)
+            // only counts it, as a reference to an object not known is, [expr.const]/10 (P2280).
+            // (Reading it fails; for any other parameter the call fails, below.)
             u32 named = arg;
             for (u32 steps = 0; named != 0 && steps < 8 && p->nodes.data[named].kind == NodeKind::Paren; ++steps) named = p->nodes.data[named].first;
             const Type ht = held != 0 && !is_unresolved(s, held) ? canonical_type(s, held) : Type{};
             QualType array = ht.kind == TypeKind::LValueRef ? canonical(s, ht.a) : (ht.kind == TypeKind::Array ? canonical(s, held) : 0);
             if (array != 0 && canonical_type(s, array).kind == TypeKind::Array && !(canonical_type(s, array).flags & kTypeIncomplete) && named != 0 &&
-                p->nodes.data[named].kind == NodeKind::Name && static_storage_var(s, p->nodes.data[named].ref)) {
+                p->nodes.data[named].kind == NodeKind::Name && p->nodes.data[named].ref != 0 && p->decls.data[p->nodes.data[named].ref].kind == DeclKind::Var) {
                 e->why = Why::None;
                 args[argc] = {};
                 args[argc].type = array & ~kQualMask;

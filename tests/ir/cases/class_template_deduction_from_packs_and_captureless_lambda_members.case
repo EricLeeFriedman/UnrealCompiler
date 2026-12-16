@@ -1,0 +1,17 @@
+template <class T> T&& dv();
+template <class T> struct W { W(T) {} };
+template <template <class...> class C, class R, class... A> constexpr int h() { if constexpr (requires { C(dv<R>(), dv<A>()...); }) return 1; else return 2; }
+struct Q {};
+template <class K, class V, class Less = int> struct Table { Table(const Less&) {} template <class I> Table(I, I) {} };
+struct Base {};
+struct Rows : Base {};
+template <template <class...> class C, class R> constexpr int one() { if constexpr (requires { C(dv<R>()); }) return 1; else return 4; }
+constexpr auto is_odd = [](const auto& x) { return x % 2 != 0; };
+template <class P> struct Filter { P pred; int base; int count(const int* p, int n) const { int c = base; for (int i = 0; i < n; ++i) c += pred(p[i]) ? 1 : 0; return c; } };
+static_assert(sizeof(decltype(is_odd)) == 1);
+int run() {
+    int r = h<W, int>() * 10 + h<W, Q, Q>() + h<W, Q>() * 100 + static_cast<int>(sizeof(Filter<decltype(is_odd)>)) + one<Table, Rows>() * 1000;
+    const int xs[] = {1, 2, 3, 5, 8};
+    Filter<decltype(is_odd)> f = {is_odd, 20};
+    return (r + f.count(xs, 5)) % 251;
+}

@@ -870,8 +870,8 @@ bool plain_type(Sema* s, QualType type, u32 depth) {
     if (c.kind == TypeKind::LValueRef || c.kind == TypeKind::RValueRef) return false;
     if (c.kind == TypeKind::Closure) {
         // A lambda's closure the generator has laid out: so many bytes, and the objects it
-        // holds copies of, copied and ended with it.
-        return s->closure_sizes.find(closure_key(c.a, c.d, c.b)) != nullptr;
+        // holds copies of, copied and ended with it. (Or one that captures nothing.)
+        return lambda_captures_nothing(s, c.a) || s->closure_sizes.find(closure_key(c.a, c.d, c.b)) != nullptr;
     }
     Scalar sc = scalar_of(s, type);
     return sc.kind != kNone && sc.kind != kVoid;
@@ -4153,12 +4153,18 @@ bool float_text(Sema* s, Arena* scratch, u32 tok, u32 bits, bool negative, Str* 
 
 // "270.0_fdeg": a call of the literal operator, with the number as a long double, or as an
 // unsigned long long.
-Val number_with_suffix(Emit* e, u32 node, u32 fn, u32 inst, QualType type) {
+Val number_with_suffix(Emit* e, u32 node, u32 fn, u32 inst, QualType type, bool raw) {
     Sema* s = e->s;
     Str text = pp_spelling(s->p->pp, e->scratch, tok_at(s, s->p->nodes.data[node].tok));
     bool floating = false;
     u64 at = number_user_suffix(text, &floating);
     if (at == 0) return fail(e, "a number with a suffix of this form");
+    if (raw) {
+        // (The template of the number's characters: it takes no argument.)
+        Str into_raw = e->into;
+        e->into = Str{};
+        return call_given(e, node, fn, inst, type, nullptr, 0, into_raw);
+    }
     Val operand = {};
     if (floating) {
         operand.type = type_builtin(s, Builtin::LongDouble);
@@ -7979,6 +7985,20 @@ Val conditional_made(Emit* e, u32 node, Str into) {
     for (u32 i = 0; i < 2; ++i) {
         begin_block(e, labels[i]);
         if (is_lvalue) {
+            // (An operand of another class than the result's, converted by its conversion
+            // function to a reference to it, "c ? proxy : value": not followed; its own address
+            // is not the result's.)
+            const Expr operand_type = body_expr(&e->typer, operands[i]);
+            if (operand_type.type != 0 && canonical_type(s, operand_type.type).kind == TypeKind::Record &&
+                (canonical(s, operand_type.type) & ~kQualMask) != (canonical(s, typed.type) & ~kQualMask)) {
+                bool derived = false;
+                Why why = Why::None;
+                const Type operand_class = canonical_type(s, operand_type.type);
+                const Type to = canonical_type(s, typed.type);
+                if (to.kind != TypeKind::Record || !is_base_of(s, Entity{to.a, to.d}, Entity{operand_class.a, operand_class.d}, &derived, &why, 0) || !derived) {
+                    return fail(e, "a conditional of lvalues of two classes, one converted by a conversion function");
+                }
+            }
             Val v = with_address(e, expr(e, operands[i]));
             if (e->why == nullptr && !v.is_lvalue) {
                 // A constant, which has a value here and no place ("c ? x : kNone" where kNone
@@ -14411,7 +14431,8 @@ static Val expr_here(Emit* e, u32 node) {
             if (typed.type == 0) return fail(e, "a literal with no type");
             u32 fn = 0;
             u32 inst = 0;
-            if (body_number_literal_operator(&e->typer, node, &fn, &inst)) return number_with_suffix(e, node, fn, inst, typed.type);
+            bool raw = false;
+            if (body_number_literal_operator(&e->typer, node, &fn, &inst, &raw)) return number_with_suffix(e, node, fn, inst, typed.type, raw);
             if (scalar_of(s, typed.type).kind == kFloat) return float_literal(e, n.tok, typed.type);
             if (Scalar sc = scalar_of(s, typed.type); sc.kind == kComplex && sc.lane_float) {
                 // An imaginary literal, "2.0i": no real part.

@@ -726,6 +726,17 @@ void flatten_args(Sema* s, const TArg* args, u32 count, Array<TArg>* out) {
     }
 }
 
+// The array "a" with the qualifiers "remove" taken off its innermost element (through arrays of
+// arrays); *all gets every qualifier on the way.
+static QualType array_without(Sema* s, QualType a, u32 remove, u32* all) {
+    QualType element = canonical(s, type_of(s, a).a);
+    const Type et = type_of(s, element);
+    *all |= qt_quals(element);
+    QualType inner = et.kind == TypeKind::Array ? array_without(s, element, remove, all) : (element & ~kQualMask) | (qt_quals(element) & ~remove);
+    const Type at = type_of(s, a);
+    return type_array(s, inner, at.b, (at.flags & kTypeIncomplete) != 0);
+}
+
 bool deduce_type(Deduction* d, QualType pattern, QualType arg, u32 depth) {
     Sema* s = d->s;
     if (depth > 64) return false;
@@ -744,11 +755,11 @@ bool deduce_type(Deduction* d, QualType pattern, QualType arg, u32 depth) {
                 // An array's qualifiers are its elements': "const T" takes an array of const
                 // elements, and T is then the array of elements without it (whether the
                 // qualifier is written on the array as well or not: "const T&" given a
-                // "const double M[4]" makes T double[4]).
-                QualType element = canonical(s, at.a);
-                u32 all = aq | qt_quals(element);
+                // "const double M[4]" makes T double[4], and given a "const int M[2][2]" makes
+                // T int[2][2]: the qualifier is on the innermost element).
+                u32 all = aq;
+                QualType bare = array_without(s, ca, pq, &all);
                 if ((pq & ~all) != 0) return false;
-                QualType bare = type_array(s, (element & ~kQualMask) | (qt_quals(element) & ~pq), at.b, (at.flags & kTypeIncomplete) != 0);
                 return bind_slot(d, slot, type_arg(bare | (aq & ~pq)));
             }
             if ((pq & ~aq) != 0) return false;
@@ -1620,6 +1631,7 @@ static QualType deduce_class_with(Sema* s, u32 tmpl, u32 parent, const Expr* arg
         const Decl& td = p->decls.data[tmpl];
         QualType guided = 0;
         Type guided_written = {};  // the guide's function type as written, where it is a template's
+        u32 guided_guide = 0;      // that guide, where it is a template
         const u32* latest = p->names.find((u64{td.scope} << 32) | kNameDeductionGuide);
         // (The guides of every class template in the namespace are in one list: only this one's
         // count, std::forward_list's beyond the queue's and the rest a later header declares.)
@@ -1643,6 +1655,7 @@ static QualType deduce_class_with(Sema* s, u32 tmpl, u32 parent, const Expr* arg
                 if (guided != 0 && made != guided) return 0;
                 guided = made;
                 guided_written = Type{};
+                guided_guide = 0;
                 continue;
             }
             if (gd.kind != DeclKind::FunctionTemplate || gd.target != td.name || gd.scope != td.scope) continue;
@@ -1669,11 +1682,15 @@ static QualType deduce_class_with(Sema* s, u32 tmpl, u32 parent, const Expr* arg
             const Type wt = written != 0 ? canonical_type(s, written) : Type{};
             if (guided != 0 && made != guided) {
                 int order = wt.kind == TypeKind::Function && guided_written.kind == TypeKind::Function ? guide_order(s, wt, guided_written, argc) : 0;
+                // (Or by deducing each from the other, as function templates are ordered:
+                // "priority_queue(_Iter, _Iter)" over "priority_queue(_Pr, _Container)".)
+                if (order == 0 && guided_guide != 0) order = -function_template_order(s, g, guided_guide, argc);
                 if (order == 0) return 0;
                 if (order < 0) continue;
             }
             guided = made;
             guided_written = wt;
+            guided_guide = g;
         }
         if (guided != 0) return guided;
     }
@@ -1942,6 +1959,24 @@ static QualType deduce_alias_arguments(Sema* s, u32 alias, u32 parent, const Exp
     return made;
 }
 
+// Whether class `decl` of instance `inst` may derive from a specialization of class template
+// `tmpl`: true where one of its bases (at any depth) is one, or its bases are not known.
+static bool derives_from_instance_of(Sema* s, u32 decl, u32 inst, u32 tmpl, u32 depth) {
+    if (depth > 16) return true;
+    u32 def = 0;
+    u32 env = 0;
+    const BaseSpec* bases = nullptr;
+    u32 base_count = 0;
+    Why why = Why::None;
+    if (!class_pattern(s, decl, inst, &def, &env, &why) || !class_bases(s, def, env, &bases, &base_count, &why)) return true;
+    for (u32 i = 0; i < base_count; ++i) {
+        const BaseSpec base = bases[i];
+        if (base.inst != 0 && s->insts.data[base.inst].tmpl == tmpl) return true;
+        if (derives_from_instance_of(s, base.decl, base.inst, tmpl, depth + 1)) return true;
+    }
+    return false;
+}
+
 bool class_deduction_fails(Sema* s, u32 tmpl, u32 parent, const Expr* args, u32 argc) {
     const Parser* p = s->p;
     u32 cls = p->decls.data[tmpl].target;
@@ -1955,22 +1990,15 @@ bool class_deduction_fails(Sema* s, u32 tmpl, u32 parent, const Expr* args, u32 
     if (argc == 1) {
         const Type only = canonical_type(s, args[0].type);
         if (only.kind == TypeKind::Record && only.d != 0 && s->insts.data[only.d].tmpl == tmpl) return false;
-        if (only.kind == TypeKind::Record && only.d != 0) {
-            u32 def = 0;
-            u32 env = 0;
-            const BaseSpec* bases = nullptr;
-            u32 base_count = 0;
-            Why why = Why::None;
-            if (!class_pattern(s, only.a, only.d, &def, &env, &why) || !class_bases(s, def, env, &bases, &base_count, &why) || base_count != 0) return false;
-        }
+        if (only.kind == TypeKind::Record && only.d != 0 && derives_from_instance_of(s, only.a, only.d, tmpl, 0)) return false;
     }
-    // Every parameter of the class template must be deduced: none has a default or is a pack.
+    // Every parameter of the class template must be deduced or have a default (map's _Pr and
+    // _Alloc): none is a pack.
     Deduction probe = {};
     deduction_begin(s, &probe, tmpl);
     if (probe.count == 0 || probe.count >= kMaxParams) return false;
     for (u32 i = 0; i < probe.count; ++i) {
-        const Decl& pd = p->decls.data[probe.params[i]];
-        if (pd.init != 0 || (pd.flags & kDeclPack)) return false;
+        if (p->decls.data[probe.params[i]].flags & kDeclPack) return false;
     }
     // No guide written for it takes the arguments.
     const Decl& td = p->decls.data[tmpl];
@@ -2034,7 +2062,7 @@ bool class_deduction_fails(Sema* s, u32 tmpl, u32 parent, const Expr* args, u32 
         deduction_begin(s, &deduction, tmpl);
         for (u32 i = 0; i < argc; ++i) deduce_from_argument(&deduction, s->type_lists.data[ft.b + i], args[i]);
         bool all = true;
-        for (u32 i = 0; i < deduction.count && all; ++i) all = deduction.slots[i].kind != ArgKind::None;
+        for (u32 i = 0; i < deduction.count && all; ++i) all = deduction.slots[i].kind != ArgKind::None || p->decls.data[deduction.params[i]].init != 0;
         if (all) return false;
     }
     return true;
@@ -2156,10 +2184,21 @@ namespace {
 // operands swapped).
 // `general_inst`, `special_inst`: the class instance each is a member of, if it is to be read in
 // one (a base's member template beside the derived class's own).
+// The function a function template declares. (A deduction guide's names its class in `target`:
+// its function is its child.)
+static u32 templated_function(const Parser* p, u32 tmpl) {
+    const Decl& d = p->decls.data[tmpl];
+    if (d.name != kNameDeductionGuide) return d.target;
+    for (u32 c = d.first_child; c != 0; c = p->decls.data[c].next) {
+        if (p->decls.data[c].kind == DeclKind::Function) return c;
+    }
+    return 0;
+}
+
 bool deducible_from(Sema* s, u32 general, u32 special, u32 argc, bool swap = false, u32 general_inst = 0, u32 special_inst = 0) {
     const Parser* p = s->p;
-    u32 general_fn = p->decls.data[general].target;
-    u32 special_fn = p->decls.data[special].target;
+    u32 general_fn = templated_function(p, general);
+    u32 special_fn = templated_function(p, special);
     if (general_fn == 0 || special_fn == 0) return false;
     QualType general_type = general_inst != 0 ? decl_type(s, general_fn, general_inst) : decl_type_written(s, general_fn);
     QualType special_type = special_inst != 0 ? decl_type(s, special_fn, special_inst) : decl_type_written(s, special_fn);
@@ -2220,8 +2259,8 @@ bool deducible_from(Sema* s, u32 general, u32 special, u32 argc, bool swap = fal
 // less than `const T&` does); 1 if `b`; 0 if they are alike; 2 if each has more somewhere.
 int reference_qualifier_order(Sema* s, u32 a, u32 b, u32 argc, bool swap = false) {
     const Parser* p = s->p;
-    const Type at = type_of(s, type_of(s, decl_type_written(s, p->decls.data[a].target)).canonical);
-    const Type bt = type_of(s, type_of(s, decl_type_written(s, p->decls.data[b].target)).canonical);
+    const Type at = type_of(s, type_of(s, decl_type_written(s, templated_function(p, a))).canonical);
+    const Type bt = type_of(s, type_of(s, decl_type_written(s, templated_function(p, b))).canonical);
     bool a_fewer = false;
     bool b_fewer = false;
     for (u32 i = 0; i < argc && i < at.c && i < bt.c; ++i) {
@@ -3019,13 +3058,15 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
             if (want.kind == TypeKind::Param && args[i].type != 0) return 0;
             // (Likewise through a pointer: "const E*" given an int*, after E took a char from
             // "basic_ostream<E, T>&". Only a qualification is added to what a pointer points to.)
-            if (want.kind == TypeKind::Pointer && given.kind == TypeKind::Pointer) {
+            // (A function is a pointer to it here: "const E*" given a manipulator like "hex".)
+            if (want.kind == TypeKind::Pointer && (given.kind == TypeKind::Pointer || given.kind == TypeKind::Function)) {
                 QualType pointee = canonical(s, want.a);
                 const Type named = type_of(s, pointee);
                 int slot = named.kind == TypeKind::Param ? slot_of(&d, named.a) : -1;
                 QualType known = slot >= 0 && d.slots[slot].kind == ArgKind::Type ? d.slots[slot].type : 0;
-                if (known != 0 && !is_unresolved(s, known) && !is_unresolved(s, given.a) &&
-                    (canonical(s, known) & ~kQualMask) != (canonical(s, given.a) & ~kQualMask)) {
+                QualType given_pointee = given.kind == TypeKind::Function ? canonical(s, args[i].type) : canonical(s, given.a);
+                if (known != 0 && !is_unresolved(s, known) && !is_unresolved(s, given_pointee) &&
+                    (canonical(s, known) & ~kQualMask) != (given_pointee & ~kQualMask)) {
                     return 0;
                 }
             }
@@ -4241,6 +4282,19 @@ static QualType common_type_alias(Sema* s, u32 tmpl, const TArg* args, u32 count
     return n == 2 ? common_type_of(s, types[0], types[1]) : 0;
 }
 
+// Whether the requires-clause of alias template `tmpl` is known not to hold for instance `inst`
+// (one with known arguments). Checked once for each instance.
+static bool alias_clause_fails(Sema* s, u32 tmpl, u32 inst) {
+    u8 flags = s->insts.data[inst].flags;
+    if (flags & kInstDependent) return false;
+    if (!(flags & kInstClauseDone)) {
+        s->insts.data[inst].flags |= kInstClauseDone;
+        u32 clause = leading_requires(s, tmpl);
+        if (clause != 0 && clause_holds(s, clause, Env{inst, s->insts.data[inst].pattern}) == 0) s->insts.data[inst].why = Why::Substitution;
+    }
+    return s->insts.data[inst].why == Why::Substitution;
+}
+
 QualType apply_template(Sema* s, u32 tmpl, u32 parent, const TArg* args, u32 count, u32 tok) {
     const Parser* p = s->p;
     DeclKind kind = p->decls.data[tmpl].kind;
@@ -4276,8 +4330,14 @@ QualType apply_template(Sema* s, u32 tmpl, u32 parent, const TArg* args, u32 cou
                 // An alias stands for its type: read with the arguments, known or not.
                 u32 inst = intern_inst(s, tmpl, parent, bound.data, bound.count, flags, count);
                 u32 alias = s->insts.data[inst].pattern;
-                result = alias != 0 ? decl_type(s, alias, inst) : 0;
-                if (result == 0) result = type_unresolved(s, Why::Syntax, tok);
+                if (alias_clause_fails(s, tmpl, inst)) {
+                    // "template <class T> requires C<T> using A = T;": no type where C<T> does
+                    // not hold, [temp.alias]/2 by way of [temp.names]/9.
+                    result = type_unresolved(s, Why::Substitution, tok);
+                } else {
+                    result = alias != 0 ? decl_type(s, alias, inst) : 0;
+                    if (result == 0) result = type_unresolved(s, Why::Syntax, tok);
+                }
             }
         } else {
             u32 inst = intern_inst(s, tmpl, parent, bound.data, bound.count, flags, count);

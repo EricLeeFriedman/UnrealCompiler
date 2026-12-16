@@ -29,6 +29,7 @@ struct Mangler {
     u32 type_count;
     u32 inst;            // the instance the declaration being named is a member of, or 0
     bool auto_value;     // the template argument being written is for a parameter declared "auto"
+    Str literal_suffix;  // the suffix of the literal operator template being named
     // A thunk's name (sema_mangle_thunk): what is written in place of the function's access
     // letter, and the function whose type is written after it.
     Str thunk_access;
@@ -712,6 +713,12 @@ bool put_template_name(Mangler* m, u32 name, u32 inst, bool is_function) {
     bool ok = true;
     if (name != 0 && name < kNameSpecial) {
         put_name(m, ident_text(s, name));
+    } else if (name == kNameLiteralOperator) {
+        ok = outer.literal_suffix.len != 0;
+        if (ok) {
+            put(m, str_lit("?__K"));
+            put_name(m, outer.literal_suffix);
+        }
     } else {
         const char* code = operator_code(name);
         ok = code != nullptr;
@@ -1799,6 +1806,11 @@ bool mangle_function(Mangler* m, u32 fn) {
     bool is_member = scope.kind == ScopeKind::Class;
     put(m, '?');
     if (tmpl != 0) {
+        if (d.name == kNameLiteralOperator) {
+            if (d.tok == 0 || d.tok + 2 >= p->toks.count || p->toks.data[d.tok + 1].kind != Tok::StringLiteral) return false;
+            Str spelling = pp_spelling(p->pp, &s->arena, p->toks.data[d.tok + 1]);
+            m->literal_suffix = spelling.len > 2 ? Str{spelling.data + 2, spelling.len - 2} : p->toks.data[d.tok + 2].kind == Tok::Identifier ? ident_text(s, p->toks.data[d.tok + 2].ident) : Str{};
+        }
         if (!put_template_name(m, d.name, m->inst, true)) return false;
     } else if (d.name != 0 && d.name < kNameSpecial) {
         put_name(m, ident_text(s, d.name));

@@ -1374,7 +1374,7 @@ Expr function_name_type(Typer* t, const Node& n) {
 // "270.0_fdeg", "5_KiB": the literal operator for a number with a suffix of the program's own,
 // called with the number as an unsigned long long or a long double. (Not the forms that take
 // the characters, "operator\"\"_x(const char*)" and the template of them.)
-OverloadResult number_literal_operator(Typer* t, const Node& n) {
+OverloadResult number_literal_operator(Typer* t, const Node& n, bool* raw_out) {
     Sema* s = t->s;
     if (t->function == 0) return OverloadResult{};
     Temp temp = temp_begin(&s->scratch);
@@ -1384,7 +1384,25 @@ OverloadResult number_literal_operator(Typer* t, const Node& n) {
     OverloadResult r = {};
     if (at != 0) {
         Expr arg = prvalue(type_builtin(s, floating ? Builtin::LongDouble : Builtin::ULongLong));
-        r = resolve_literal_operator(s, t->function, n.tok, Str{text.data + at, text.len - at}, &arg, 1);
+        Str suffix = Str{text.data + at, text.len - at};
+        r = resolve_literal_operator(s, t->function, n.tok, suffix, &arg, 1);
+        if (r.kind != Overload::Chosen && at <= 64) {
+            // "template <char... Cs> operator\"\"_x()": the characters of the number (its digit
+            // separators among them) as the template's arguments.
+            TArg chars[64] = {};
+            u32 count = 0;
+            for (u64 i = 0; i < at; ++i) {
+                chars[count].kind = ArgKind::Value;
+                chars[count].type = type_builtin(s, Builtin::Char);
+                chars[count].value = static_cast<u8>(text.data[i]);
+                ++count;
+            }
+            OverloadResult raw = resolve_literal_operator(s, t->function, n.tok, suffix, nullptr, 0, chars, count);
+            if (raw.kind == Overload::Chosen) {
+                r = raw;
+                if (raw_out != nullptr) *raw_out = true;
+            }
+        }
     }
     temp_end(temp);
     return r;
@@ -1475,10 +1493,10 @@ u64 number_user_suffix(Str text, bool* floating) {
     return 0;
 }
 
-bool body_number_literal_operator(Typer* t, u32 node, u32* fn, u32* inst) {
+bool body_number_literal_operator(Typer* t, u32 node, u32* fn, u32* inst, bool* raw) {
     const Node n = t->s->p->nodes.data[node];
     if (n.kind != NodeKind::Number) return false;
-    OverloadResult r = number_literal_operator(t, n);
+    OverloadResult r = number_literal_operator(t, n, raw);
     if (r.kind != Overload::Chosen || r.decl == 0) return false;
     *fn = r.decl;
     *inst = r.inst;
@@ -7668,11 +7686,11 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
             // (In C++, "2i" is std::complex_literals' where a literal operator "i" is found, and
             // GNU's imaginary number only where none is, as clang has it.)
             if (e.type != 0 && !p->lang_c && canonical_type(s, e.type).kind == TypeKind::Complex) {
-                OverloadResult r = number_literal_operator(t, n);
+                OverloadResult r = number_literal_operator(t, n, nullptr);
                 if (r.kind == Overload::Chosen) return r.value;
             }
             if (e.type != 0) return e;
-            OverloadResult r = number_literal_operator(t, n);
+            OverloadResult r = number_literal_operator(t, n, nullptr);
             return r.kind == Overload::Chosen ? r.value : unknown();
         }
         case NodeKind::Char: return char_type(s, n.tok);

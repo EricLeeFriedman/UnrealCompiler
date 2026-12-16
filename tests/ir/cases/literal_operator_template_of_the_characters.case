@@ -1,0 +1,8 @@
+template <char... Cs> constexpr unsigned long long operator""_dec() noexcept {
+    unsigned long long v = 0;
+    const char text[] = {Cs..., '\0'};
+    for (int i = 0; text[i] != 0; ++i) if (text[i] != '\'') v = v * 10 + (text[i] - '0');
+    return v;
+}
+template <char... Cs> constexpr int operator""_len() noexcept { return sizeof...(Cs); }
+int run() { return (int)(123_dec + 4'56_dec) % 251 + 0x1'F_len * 10 + 7_len; }

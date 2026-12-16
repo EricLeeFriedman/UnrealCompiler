@@ -1,0 +1,19 @@
+// __reference_constructs_from_temporary: a reference made from a prvalue, or from a value of
+// another type that converts, binds to a temporary; one bound to the argument itself, or to its
+// base part, or not made at all, does not.
+struct Small { int x; };
+struct Base {};
+struct Derived : Base {};
+
+int run() {
+    int r = 0;
+    if constexpr (__reference_constructs_from_temporary(const int&&, const Small&)) r += 1;
+    if constexpr (__reference_constructs_from_temporary(const int&, int)) r += 2;
+    if constexpr (__reference_constructs_from_temporary(const int&, int&)) r += 4;
+    if constexpr (__reference_constructs_from_temporary(const long&, int&)) r += 8;
+    if constexpr (__reference_constructs_from_temporary(int, int)) r += 16;
+    if constexpr (__reference_constructs_from_temporary(const Base&, Derived&)) r += 32;
+    if constexpr (__reference_constructs_from_temporary(const Base&, Derived)) r += 64;
+    if constexpr (__reference_constructs_from_temporary(int&&, int&)) r += 128;
+    return r;
+}

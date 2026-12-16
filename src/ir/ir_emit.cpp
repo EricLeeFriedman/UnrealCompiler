@@ -15086,7 +15086,14 @@ static Val expr_here(Emit* e, u32 node) {
                     if (list.first != list.last || p->nodes.data[operand].next != 0) return fail(e, "a number made from a list of several");
                     operand = list.first;
                 } else if (operand != 0 && !packed && p->nodes.data[operand].next != 0) {
-                    return fail(e, "a number made from several arguments");
+                    // (Unless what follows is packs with no elements, "_SmartPtr(p, std::forward<_ArgsT>(_Args_)...)"
+                    // of a pointer and no _ArgsT.)
+                    for (u32 rest = p->nodes.data[operand].next; rest != 0; rest = p->nodes.data[rest].next) {
+                        PackUse use = {};
+                        if (p->nodes.data[rest].kind != NodeKind::Pack || !body_pack_use(&e->typer, rest, &use) || use.count != 0) {
+                            return fail(e, "a number made from several arguments");
+                        }
+                    }
                 }
                 if (operand == 0) {
                     Val zero = {};

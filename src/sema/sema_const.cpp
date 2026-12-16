@@ -5492,15 +5492,16 @@ static bool call_closure_value(Eval* e, const Value& closure, u32 first_arg, Val
 
 // "((F&&)Func)(args)", a call of an object that is not named (Invoke's): of a lambda's closure,
 // its body run (1 done, 0 failed); of an object of a class, its operator() to be chosen as for
-// any call (-1, with *found, *inst and *this_value set).
-static int object_operator_call(Eval* e, u32 callee_node, u32 first_arg, u32* found, u32* inst, Value* this_value, Value* out, u32 depth) {
+// any call (-1, with *found, *inst and *this_value set). `name` is the operator's: operator(),
+// or operator[] of "m[i, j]".
+static int object_operator_call(Eval* e, u32 callee_node, u32 first_arg, u32 name, u32* found, u32* inst, Value* this_value, Value* out, u32 depth) {
     Sema* s = e->s;
     Value object = {};
     if (!eval(e, callee_node, &object, depth + 1)) return 0;
-    if (is_closure_value(s, object)) return call_closure_value(e, object, first_arg, out, depth) ? 1 : 0;
+    if (is_closure_value(s, object) && name == kNameOperatorCall) return call_closure_value(e, object, first_arg, out, depth) ? 1 : 0;
     const Type oc = is_record_value(s, object) ? canonical_type(s, object.type) : Type{};
     Why why = Why::None;
-    if (oc.kind != TypeKind::Record || lookup_in_class(s, oc.a, oc.d, kNameOperatorCall, found, inst, &why, 0) != Found::Yes) {
+    if (oc.kind != TypeKind::Record || lookup_in_class(s, oc.a, oc.d, name, found, inst, &why, 0) != Found::Yes) {
         fail(e, Why::Call);
         return 0;
     }
@@ -5558,9 +5559,11 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
     // (Whether the object a member function is called on is const: of member functions that
     // differ only in that, "_Getal()" and "_Getal() const" of MSVC's basic_string, the one for it.)
     bool const_object = false;
-    bool object_call = callee.kind != NodeKind::Name && callee.kind != NodeKind::Member;
+    // ("m[i, j]" (C++23): the object's operator[], called as its operator() would be.)
+    bool subscript = n.kind == NodeKind::Subscript;
+    bool object_call = subscript || (callee.kind != NodeKind::Name && callee.kind != NodeKind::Member);
     // (Named through a using-declaration, "using ranges::size;" then "size(a)": the variable.)
-    u32 callee_var = callee.kind == NodeKind::Name ? callee.ref : 0;
+    u32 callee_var = !subscript && callee.kind == NodeKind::Name ? callee.ref : 0;
     for (u32 steps = 0; callee_var != 0 && steps < 4 && p->decls.data[callee_var].kind == DeclKind::UsingDecl; ++steps) callee_var = p->decls.data[callee_var].target;
     if (callee_var != 0 && (p->decls.data[callee_var].kind == DeclKind::Var || p->decls.data[callee_var].kind == DeclKind::Param)) {
         // (A variable of a class called, "ranges::size(a)" of the object std::ranges::size:
@@ -5585,7 +5588,7 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
         }
     }
     if (object_call) {
-        int done = object_operator_call(e, callee_node, first_arg, &found, &inst, &this_value, out, depth);
+        int done = object_operator_call(e, callee_node, first_arg, subscript ? u32{kNameOperatorSubscript} : u32{kNameOperatorCall}, &found, &inst, &this_value, out, depth);
         if (done >= 0) return done == 1;
     }
     if (first_arg == 0 && !object_call && is_constant_evaluated_call(s, callee)) {
@@ -7517,6 +7520,11 @@ bool eval(Eval* e, u32 node, Value* out, u32 depth) {
             return eval_write(e, n, out, depth);
         }
         case NodeKind::Subscript: {
+            if (n.first != 0 && (s->p->nodes.data[n.first].next == 0 || s->p->nodes.data[s->p->nodes.data[n.first].next].next != 0)) {
+                // "m[i, j]" and "m[]": a call of the object's operator[].
+                e->call_node = node;
+                return eval_call(e, n, out, depth);
+            }
             if (subscript_call(e, n, out, depth)) return true;
             if (e->why != Why::None) return false;
             if (subscript_row(e, n, out, depth)) return true;

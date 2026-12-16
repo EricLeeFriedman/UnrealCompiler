@@ -1,0 +1,17 @@
+struct Inner {
+  int* p;
+  int* begin() { return nullptr; }
+  int* begin() const noexcept { return p; }
+};
+template <class V>
+struct Outer {
+  V r;
+  auto begin() const noexcept(noexcept(r.begin())) { return r.begin(); }
+  auto end() const requires (sizeof(V) > 0) { return r.begin() + 1; }
+  decltype(auto) get() const noexcept(noexcept(r.begin())) { return r.begin(); }
+};
+int run() {
+  int n = 5;
+  Outer<Inner> o{{&n}};
+  return (o.begin() == &n) + (o.end() == &n + 1) * 10 + (o.get() == &n) * 100;
+}

@@ -250,6 +250,50 @@ bool defines(Sema* s, u32 fn, u32 other, u32 inst, QualType* type) {
 }
 
 // Whether function `other` declares `fn` of `inst` again, with a body or not.
+// Whether member function `fn` is written "const" after its parameters, read from its words
+// (where its type is not known yet): "f() const", and "f() const noexcept(noexcept(r.begin()))"
+// or "f() const requires C<T>", whose parentheses and words after the qualifiers are no part of it.
+static bool written_const(Sema* s, u32 fn) {
+    const Parser* p = s->p;
+    const DeclSyntax* sx = syntax_or_null(s, fn);
+    if (sx == nullptr) return false;
+    // The parameters' "(": after the name and its template arguments ("f<int>("), or after an
+    // operator's own words ("operator()(", "operator[](", "operator<(", "operator T*(").
+    u32 tok = p->decls.data[fn].tok;
+    if (kw_at(s, tok) == Kw::operator_) {
+        if (tok_is(s, tok + 1, Tok::LParen) && tok_is(s, tok + 2, Tok::RParen)) {
+            tok += 3;
+        } else if (tok_is(s, tok + 1, Tok::LSquare)) {
+            tok += 3;
+        } else if (p->decls.data[fn].name == kNameConversion) {
+            ++tok;
+            while (tok < sx->decl_end && !tok_is(s, tok, Tok::LParen)) {
+                u32 after = tok_is(s, tok, Tok::Less) ? skip_template_args(s, tok) : 0;
+                tok = after != 0 ? after : tok + 1;
+            }
+        } else {
+            tok += 2;
+        }
+    } else {
+        ++tok;
+        if (tok_is(s, tok, Tok::Less)) tok = skip_template_args(s, tok);
+    }
+    if (tok == 0 || tok >= sx->decl_end || !tok_is(s, tok, Tok::LParen)) return false;
+    for (u32 depth = 0; tok < sx->decl_end; ++tok) {
+        if (tok_is(s, tok, Tok::LParen)) ++depth;
+        if (tok_is(s, tok, Tok::RParen) && --depth == 0) break;
+    }
+    for (++tok; tok < sx->decl_end; ++tok) {
+        Kw k = kw_at(s, tok);
+        if (k == Kw::const_) return true;
+        if (k == Kw::noexcept_ || k == Kw::throw_ || k == Kw::requires_ || tok_is(s, tok, Tok::Arrow) || tok_is(s, tok, Tok::LParen) ||
+            tok_is(s, tok, Tok::LBrace) || tok_is(s, tok, Tok::Equal)) {
+            return false;
+        }
+    }
+    return false;
+}
+
 bool same_function(Sema* s, u32 fn, u32 other, u32 inst, QualType* type) {
     const Parser* p = s->p;
     if (other == 0 || other == fn || p->decls.data[other].kind != DeclKind::Function) return false;
@@ -303,13 +347,8 @@ bool same_function(Sema* s, u32 fn, u32 other, u32 inst, QualType* type) {
             bool consts[2] = {false, false};
             u32 both[2] = {fn, other};
             for (u32 i = 0; i < 2; ++i) {
-                const DeclSyntax* sx = syntax_or_null(s, both[i]);
-                if (sx == nullptr) return false;
-                for (u32 tok = sx->decl_end, steps = 0; tok > sx->decl_first && steps < 8; ++steps) {
-                    --tok;
-                    if (tok_is(s, tok, Tok::RParen)) break;
-                    if (kw_at(s, tok) == Kw::const_) consts[i] = true;
-                }
+                if (syntax_or_null(s, both[i]) == nullptr) return false;
+                consts[i] = written_const(s, both[i]);
             }
             return consts[0] == consts[1];
         }
@@ -8176,11 +8215,7 @@ void typer_begin(Sema* s, Typer* t, u32 function) {
             } else if (type != 0 && is_unresolved(s, type) && unresolved_why(s, type) == Why::Cycle && sx != nullptr) {
                 // Its type is being worked out from what this very body returns ("auto f()
                 // const { return m; }"): what stands after its parameters says.
-                for (u32 tok = sx->decl_end, steps = 0; tok > sx->decl_first && steps < 8; ++steps) {
-                    --tok;
-                    if (tok_is(s, tok, Tok::RParen)) break;
-                    if (kw_at(s, tok) == Kw::const_) t->is_const = true;
-                }
+                t->is_const = written_const(s, function);
             } else {
                 t->cls = 0;
             }
@@ -8240,12 +8275,7 @@ void typer_begin_inst(Sema* s, Typer* t, u32 function, u32 inst) {
     } else if (type != 0 && is_unresolved(s, type) && unresolved_why(s, type) == Why::Cycle && sx != nullptr) {
         // Its type is being worked out from what this very body returns ("decltype(auto) f(
         // const L& l) const { return l(m); }"): what stands after its parameters says.
-        t->is_const = false;
-        for (u32 tok = sx->decl_end, steps = 0; tok > sx->decl_first && steps < 8; ++steps) {
-            --tok;
-            if (tok_is(s, tok, Tok::RParen)) break;
-            if (kw_at(s, tok) == Kw::const_) t->is_const = true;
-        }
+        t->is_const = written_const(s, function);
     } else {
         t->cls = 0;
         return;

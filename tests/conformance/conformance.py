@@ -587,7 +587,19 @@ def run_stl_test(args, test):
         log = os.path.join(folder, "frontend.log")
         env = {"UCC_REAL_COMPILER": args.clang_cl, "UCC_CLANG": os.path.join(os.path.dirname(args.clang_cl), "clang.exe"),
                "UCC_FRONTEND_LOG": log, "UCC_CACHE_DIR": os.path.join(folder, "cache"), "UCC_DISABLE": "1", "UCC_VERBOSE": "1"}
-        status, detail = stl_build_and_run(args, folder, args.ucc, "ucc", sources, flags, link, compile_only, env)
+        traced = sources
+        if os.environ.get("UC_STL_TRACE") and test in os.environ["UC_STL_TRACE"].split(","):
+            # (Debugging aid: each assert prints its line before it is evaluated, so a crash
+            # shows how far the test got.)
+            traced = []
+            for source in sources:
+                text = open(source, encoding="utf-8", errors="replace").read().split("\n")
+                last = max([i for i, l in enumerate(text) if l.startswith("#include")] or [0])
+                text.insert(last + 1, '#include <cstdio>\n#include <cstdlib>\n#undef assert\n#define assert(...) (std::fprintf(stderr, "TRACE %d\\n", __LINE__), std::fflush(stderr), (void) ((__VA_ARGS__) || (std::abort(), 0)))')
+                copy = os.path.join(os.path.dirname(source), "trace_" + os.path.basename(source))
+                open(copy, "w", encoding="utf-8").write("\n".join(text))
+                traced.append(copy)
+        status, detail = stl_build_and_run(args, folder, args.ucc, "ucc", traced, flags, link, compile_only, env)
         lines = open(log, encoding="utf-8", errors="replace").read().splitlines() if os.path.exists(log) else []
         ours = sum(1 for line in lines if line.startswith("ours"))
         if status == "error":

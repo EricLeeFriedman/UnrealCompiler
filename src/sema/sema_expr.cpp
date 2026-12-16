@@ -1954,7 +1954,7 @@ static QualType list_deduced_class(Typer* t, u32 key, u32 owner, u32 list_node, 
     return deduce_class_arguments(t->s, key, owner, &list, 1, tok);
 }
 
-QualType deduced_class_variable(Typer* t, u32 decl, u32 depth) {
+static QualType deduced_class_arguments_of(Typer* t, u32 decl, u32 depth) {
     Sema* s = t->s;
     const Parser* p = s->p;
     const DeclSyntax* sx = syntax_or_null(s, decl);
@@ -2004,6 +2004,19 @@ QualType deduced_class_variable(Typer* t, u32 decl, u32 depth) {
         if (args[argc++].type == 0) return 0;
     }
     return deduce_class_arguments(s, template_key(s, named), owner, args, argc, name_tok);
+}
+
+// "constexpr std::array a = {...};": the class its arguments deduce, const where the declaration
+// says "const" or "constexpr" (the variable is an object of the deduced type, not a placeholder).
+QualType deduced_class_variable(Typer* t, u32 decl, u32 depth) {
+    QualType made = deduced_class_arguments_of(t, decl, depth);
+    if (made == 0 || is_unresolved(t->s, made)) return made;
+    const DeclSyntax* sx = syntax_or_null(t->s, decl);
+    u32 quals = 0;
+    for (u32 tok = sx != nullptr ? sx->spec_first : 0; tok < (sx != nullptr ? sx->spec_end : 0); ++tok) {
+        if (kw_at(t->s, tok) == Kw::const_ || kw_at(t->s, tok) == Kw::constexpr_) quals = kQualConst;
+    }
+    return made | quals;
 }
 
 namespace {

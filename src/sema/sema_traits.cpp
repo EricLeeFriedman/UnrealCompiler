@@ -216,11 +216,12 @@ enum : u32 {
     kClassMoveCtorOnly = 1 << 27,        // ... a move constructor and no assignment: none takes an rvalue either
     kClassDefaultedMove = 1 << 28,       // it declares its move constructor "= default" (not inherited)
     kClassDefaultedMoveAssign = 1 << 29, // ... its move assignment "= default"
+    kClassDeletedCopyAssign = 1 << 30,   // its copy assignment is declared "= delete"
 };
 
 const u32 kClassInherited = kClassUnknown | kClassNonTrivialDefault | kClassNonTrivialCopy | kClassNonTrivialMove |
                             kClassNonTrivialCopyAssign | kClassNonTrivialMoveAssign | kClassNonTrivialDtor | kClassDeletedDtor |
-                            kClassDeletedDefault | kClassDeletedCopy | kClassThrowingDtor | kClassThrowingCopy;
+                            kClassDeletedDefault | kClassDeletedCopy | kClassDeletedCopyAssign | kClassThrowingDtor | kClassThrowingCopy;
 
 bool class_facts(Sema* s, u32 decl, u32 inst, u32* out, Why* why, u32 depth);
 
@@ -460,6 +461,8 @@ u32 compute_facts(Sema* s, u32 def, u32 inst, u32 depth) {
                 } else if (is_assign) {
                     if (provided) facts |= move ? kClassNonTrivialMoveAssign : kClassNonTrivialCopyAssign;
                     if ((extra & kSyntaxDefaulted) && !(extra & kSyntaxDeleted) && move) facts |= kClassDefaultedMoveAssign;
+                    // (Not "operator=(const volatile T&) = delete": a volatile source is no copy of the usual kind.)
+                    if ((extra & kSyntaxDeleted) && !move && !(by_ref && (qt_quals(canonical(s, pt.a)) & kQualVolatile))) facts |= kClassDeletedCopyAssign;
                 }
             }
         } else if (member.kind == DeclKind::FunctionTemplate && member.name == kNameConstructor) {
@@ -2383,9 +2386,9 @@ bool trait_value(Sema* s, Trait trait, const QualType* types, u32 count, Value* 
                 }
                 u32 facts = 0;
                 if (!class_facts(s, tt.a, tt.d, &facts, why, 0)) break;
-                u32 other = kClassUnknown | kClassNonTrivialCopyAssign | kClassNonTrivialMoveAssign | kClassDeletedCopy;
+                u32 other = kClassUnknown | kClassNonTrivialCopyAssign | kClassNonTrivialMoveAssign | kClassDeletedCopy | kClassDeletedCopyAssign;
                 // (From an rvalue, by a move assignment it defaults: its deleted copy is no matter.)
-                if (from.kind != TypeKind::LValueRef && (facts & kClassDefaultedMoveAssign)) other &= ~kClassDeletedCopy;
+                if (from.kind != TypeKind::LValueRef && (facts & kClassDefaultedMoveAssign)) other &= ~(kClassDeletedCopy | kClassDeletedCopyAssign);
                 // (From an lvalue the copy assignment is chosen, never the move, which is then not
                 // in the way: "T& operator=(T&&)" beside "T& operator=(const T&) = default".)
                 if (from.kind == TypeKind::LValueRef) other &= ~kClassNonTrivialMoveAssign;

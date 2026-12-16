@@ -68,6 +68,19 @@ Conv conv_of(Rank rank) {
     return c;
 }
 
+
+// Conv `c` (Rank::User) goes through the one conversion function `fn` (0 or ~0u: none was told),
+// and `after` is the standard conversion after it.
+void note_user_function(Conv* c, u32 fn, const Conv& after) {
+    if (fn == 0 || fn == ~0u) return;
+    c->user_fn = fn;
+    c->second_rank = after.rank;
+    c->second_qualifies = after.qualifies;
+    c->second_to_bool = after.to_bool;
+    c->second_depth = after.depth;
+    c->second_to_void = after.to_void;
+}
+
 // -1 if `a` is the better conversion, 1 if `b` is, 0 if neither.
 int compare_conv(const Conv& a, const Conv& b) {
     if (a.rank != b.rank) return a.rank < b.rank ? -1 : 1;
@@ -85,6 +98,12 @@ int compare_conv(const Conv& a, const Conv& b) {
         // UInteractiveToolPropertySet* before a UObject*; and to a base before void*.)
         if (a.second_depth != 0 && b.second_depth != 0 && a.second_depth != b.second_depth) return a.second_depth < b.second_depth ? -1 : 1;
         if (a.second_to_void != b.second_to_void && (a.second_depth != 0 || b.second_depth != 0)) return a.second_to_void ? 1 : -1;
+        // (Both bind a reference to what it gives, the one that is to the less qualified type
+        // first, [over.ics.rank]/3.2.6: "const T&" before "const volatile T&".)
+        if (a.is_ref && b.is_ref && a.rref == b.rref && a.ref_quals != b.ref_quals) {
+            if ((a.ref_quals | b.ref_quals) == b.ref_quals) return -1;
+            if ((a.ref_quals | b.ref_quals) == a.ref_quals) return 1;
+        }
         return 0;
     }
     // (Both binding a reference to what a class converts itself to: the less qualified, as the
@@ -925,12 +944,19 @@ Conv convert(Sema* s, const Expr& arg, QualType to, bool user_ok, bool contextua
             if (ft.kind == TypeKind::Record && distance < 0 && user_ok) {
                 bool any = false;
                 bool unknown = false;
-                conversion_functions(s, Entity{ft.a, ft.d}, to, contextual, depth, &any, &unknown, nullptr, nullptr, nullptr);
+                u32 pick_fn = 0;
+                Conv pick = {};
+                QualType pick_target = 0;
+                conversion_functions(s, Entity{ft.a, ft.d}, to, contextual, depth, &any, &unknown, &pick_fn, &pick, &pick_target);
                 if (unknown) return conv_of(Rank::Unknown);
                 if (any) {
                     Conv through = conv_of(Rank::User);
                     through.is_ref = true;
                     through.ref_quals = static_cast<u8>(tq);
+                    // (Through the one function that does it, as another reference to the same
+                    // class is bound by, so that the two can be told apart by the qualifiers they
+                    // bind to, "const volatile T&" after "const T&".)
+                    note_user_function(&through, pick_fn, pick);
                     return through;
                 }
             }
@@ -941,6 +967,17 @@ Conv convert(Sema* s, const Expr& arg, QualType to, bool user_ok, bool contextua
         c.is_ref = true;
         c.ref_quals = static_cast<u8>(tq);
         c.perfect = false;
+        if (c.rank == Rank::User && c.user_fn == 0 && ft.kind == TypeKind::Record && depth <= 4) {
+            // (A conversion function that gives an lvalue, bound by the reference directly: the one
+            // function, as a reference to a less qualified type is bound by.)
+            bool any = false;
+            bool unknown = false;
+            u32 pick_fn = 0;
+            Conv pick = {};
+            QualType pick_target = 0;
+            conversion_functions(s, Entity{ft.a, ft.d}, to, contextual, depth, &any, &unknown, &pick_fn, &pick, &pick_target);
+            if (any && !unknown) note_user_function(&c, pick_fn, pick);
+        }
         return c;
     }
     bound.rref = true;

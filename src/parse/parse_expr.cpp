@@ -104,6 +104,15 @@ bool parse_operator_id(Parser* p, NameInfo* out) {
 
 // Whether <...> after a name that is not known to be a template is a template argument list:
 // it is taken as one if it parses as one and a call follows.
+// Whether "<...>" at the cursor are template arguments followed by "::" or by a name ("a < b > c"
+// is no expression), or inside other template arguments by what ends one.
+bool template_args_then_scope(Parser* p) {
+    Mark mark = look_begin(p);
+    bool ok = parse_template_args(p) && (at(p, Tok::ColonColon) || at_ident(p) || (p->no_greater > 0 && (at(p, Tok::Comma) || angles_closed(cur(p)) != 0)));
+    look_end(p, mark);
+    return ok;
+}
+
 bool guess_template_args(Parser* p) {
     Mark mark = look_begin(p);
     bool ok = parse_template_args(p) && (at(p, Tok::LParen) || at(p, Tok::ColonColon));
@@ -501,6 +510,13 @@ bool parse_name(Parser* p, NameInfo* out, u32 mode) {
                 case NameKind::Dependent:
                 case NameKind::Unknown:
                     if (template_keyword || (mode & kNameWantType)) {
+                        take = true;
+                    } else if (kind == NameKind::Dependent && qualified && !dependent && p->template_names.contains(name) && template_args_then_scope(p)) {
+                        // A member template of a specialization written out, whose members are not
+                        // looked into here, named with its arguments and scoped further or declaring something:
+                        // "allocator_traits<allocator<int>>::rebind_alloc<double>::value_type v;"
+                        // as a statement. (The statement's other reading, "a < b > ::c", is no
+                        // reading of a name that is declared as a template.)
                         take = true;
                     } else if (!(mode & kNameNoGuess) && !((mode & kNameMember) && member_surely_not_template(p, p->member_object, name)) &&
                                (p->template_names.contains(name) ||

@@ -1987,6 +1987,14 @@ static QualType deduced_class_arguments_of(Typer* t, u32 decl, u32 depth) {
                         p->scopes.data[p->decls.data[named].scope].kind != ScopeKind::Class; ++steps) {
         named = p->decls.data[named].target;
     }
+    // ("template <template <class> class F> ... F f(x);": the template the instance gives F.)
+    bool through_parameter = named != 0 && p->decls.data[named].kind == DeclKind::TemplateTemplateParam;
+    u32 given_owner = 0;
+    if (through_parameter) {
+        u32 key = 0;
+        if (!read_class_template_name(s, name_tok, name_tok + 1, t->env, &key, &given_owner)) return 0;
+        named = key;
+    }
     if (named == 0 || (p->decls.data[named].kind != DeclKind::ClassTemplate && p->decls.data[named].kind != DeclKind::AliasTemplate)) return 0;
     Tok op = Tok::None;
     if (!simple_declarator(s, decl, &op) || op != Tok::None) return 0;
@@ -1994,7 +2002,7 @@ static QualType deduced_class_arguments_of(Typer* t, u32 decl, u32 depth) {
     u32 argc = 0;
     const Node in = p->nodes.data[d.init];
     bool outside = false;
-    u32 owner = owner_inst(s, named, t->env.inst, &outside);
+    u32 owner = through_parameter ? given_owner : owner_inst(s, named, t->env.inst, &outside);
     if (outside) return 0;
     if (d.init != 0 && in.kind == NodeKind::InitList && in.first != 0) {
         // "TArray A{X::StaticStruct()}": first as the list, which a constructor that takes a

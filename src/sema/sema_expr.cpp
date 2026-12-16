@@ -10040,6 +10040,19 @@ QualType decltype_type(Sema* s, u32 tok, Env env, bool* invalid) {
             if (e.type == 0 || is_unresolved(s, e.type)) return 0;
             return e.category == kPrvalue || p->lang_c ? e.type : type_reference(s, e.type, e.category == kXvalue);
         }
+        if (named != 0 && p->decls.data[named].kind == DeclKind::VarTemplate && env.of != 0) {
+            // A variable template's specialization, "using P = decltype(is_less_than<3>);": its
+            // declared type there.
+            Typer t = {};
+            t.s = s;
+            t.env = env;
+            t.function = env.of;
+            t.judging = true;
+            ++s->unevaluated;
+            QualType declared = declared_type_of_name(&t, n);
+            --s->unevaluated;
+            return declared;
+        }
         if (named == 0 || p->decls.data[named].kind != DeclKind::Var || named == env.of || (p->decls.data[named].flags & kDeclTemplated)) return 0;
         // (Its first declaration: the one being declared may be the name's latest.)
         const Decl& d = p->decls.data[named];

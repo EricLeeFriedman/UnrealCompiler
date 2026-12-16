@@ -957,7 +957,7 @@ Answer converts(Sema* s, QualType from, QualType to, Why* why) {
             // candidates, [dcl.init]/16.6.2: none takes it where every one was seen, as of a
             // class whose copy constructor's requires-clause does not hold.)
             if (known && pf.kind == TypeKind::Record && made.why == kWhyNoCandidate && made.kind != Overload::Chosen &&
-                constructors_for(s, plain_to & ~kQualMask, &given, 1, false, false, true).kind == Overload::None) {
+                constructors_for(s, plain_to & ~kQualMask, &given, 1, true, false, true).kind == Overload::None) {
                 return Answer::No;
             }
             // (That none takes it, as an argument given to a parameter of the class is judged.)

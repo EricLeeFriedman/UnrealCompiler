@@ -2136,6 +2136,7 @@ Val convert(Emit* e, Val v, QualType to, bool is_explicit) {
 
 // The address a reference to `referred` holds when it is bound to the object `object`: the
 // object's, or for a reference to a base class the base's part of it.
+static void element_made_into(Emit* e, u32 node, QualType element_type, Val* element, bool scalar_value, QualType to_class, Str into);
 Val call_given(Emit* e, u32 node, u32 fn, u32 inst, QualType type, const Val* operands, u32 count, Str into);
 
 // A value given for an argument (a range-based for's "it != end"), of a class, for a parameter
@@ -12426,8 +12427,10 @@ Val operator_call(Emit* e, u32 node) {
     if (one) operands[1] = 0;
     if (operands[0] == 0 || (!one && operands[1] == 0)) return fail(e, "an operator without its operands");
     // "a == b" by an operator== that takes b first: the operands change places.
+    bool turned = false;  // (a reversed operator<=>: its answer negated)
     if (body_operator_reversed(&e->typer, node)) {
-        if (n.kind != NodeKind::Binary || d.name != kNameOperatorTok + static_cast<u32>(Tok::EqualEqual)) return fail(e, "an operator decided by another operator's function");
+        turned = n.kind == NodeKind::Binary && d.name == kNameOperatorTok + static_cast<u32>(Tok::Spaceship);
+        if (n.kind != NodeKind::Binary || (d.name != kNameOperatorTok + static_cast<u32>(Tok::EqualEqual) && !turned)) return fail(e, "an operator decided by another operator's function");
         u32 first = operands[0];
         operands[0] = operands[1];
         operands[1] = first;
@@ -12446,6 +12449,54 @@ Val operator_call(Emit* e, u32 node) {
     bool is_member = home_scope(p, callee).kind == ScopeKind::Class && !has_specifier(s, member_declaration(s, callee, callee_inst), Kw::static_);
     bool postfix = n.kind == NodeKind::Postfix;
     e->into = into;
+    if (turned) {
+        // "a <=> b" by the operator<=> of b: "0 <=> (b <=> a)" ([over.match.oper]/8), the
+        // operator<=> of the literal 0 and the answer taking the answer's place.
+        Val order = is_member ? emit_call(e, node, callee, callee_inst, operands[0], false, operands + 1, 1, false) : emit_call(e, node, callee, callee_inst, 0, false, operands, 2, false);
+        if (e->why != nullptr) return Val{};
+        QualType fn_type = expr_decl_type(s, callee, callee_inst);
+        const Type ft = fn_type != 0 && !is_unresolved(s, fn_type) ? canonical_type(s, fn_type) : Type{};
+        if (ft.kind != TypeKind::Function || ft.a == 0 || is_unresolved(s, ft.a)) return fail(e, "a reversed operator<=> that gives this type");
+        Expr zero_operands[2] = {};
+        zero_operands[0].type = type_builtin(s, Builtin::Int);
+        zero_operands[0].category = kPrvalue;
+        zero_operands[0].is_null = true;
+        zero_operands[1].type = ft.a & ~kQualMask;
+        zero_operands[1].category = kPrvalue;
+        OverloadResult turned_by = resolve_operator(s, e->typer.function, kNameOperatorTok + static_cast<u32>(Tok::Spaceship), zero_operands, 2, false);
+        if (turned_by.kind != Overload::Chosen || turned_by.decl == 0 || turned_by.reversed || turned_by.value.type == 0) {
+            return fail(e, "a reversed operator<=> with no operator<=> of 0 and its answer");
+        }
+        ensure_block(e);
+        Val given[2] = {};
+        given[0].type = zero_operands[0].type;
+        given[0].scalar = scalar_of(s, given[0].type);
+        given[0].text = str_lit("0");
+        // (The operator takes the 0 as an object of a class made from it: std's _Literal_zero.)
+        QualType operator_type = expr_decl_type(s, turned_by.decl, turned_by.inst);
+        const Type opt = operator_type != 0 && !is_unresolved(s, operator_type) ? canonical_type(s, operator_type) : Type{};
+        if (opt.kind == TypeKind::Function && opt.c == 2) {
+            QualType first_param = s->type_lists.data[opt.b];
+            QualType first_class = canonical(s, first_param) & ~kQualMask;
+            if (canonical_type(s, first_class).kind == TypeKind::Record) {
+                u64 size = 0;
+                u32 align = 0;
+                Why why = Why::None;
+                if (!sema_size_align(s, first_class, &size, &align, &why)) return fail(e, "a reversed operator<=> of a 0 of this class");
+                Str slot = temp_slot(e, static_cast<u32>(size), align);
+                if (e->why != nullptr) return Val{};
+                element_made_into(e, node, given[0].type, &given[0], true, first_class, slot);
+                if (e->why != nullptr) return Val{};
+                given[0].text = slot;
+                given[0].type = first_class;
+                given[0].scalar = Scalar{};
+                given[0].is_lvalue = true;
+            }
+        }
+        given[1] = order;
+        e->into = into;
+        return call_given(e, node, turned_by.decl, turned_by.inst, turned_by.value.type, given, 2, Str{});
+    }
     if (is_member) return emit_call(e, node, callee, callee_inst, operands[0], false, operands + 1, one ? 0 : 1, postfix);
     return emit_call(e, node, callee, callee_inst, 0, false, operands, one ? 1 : 2, postfix);
 }

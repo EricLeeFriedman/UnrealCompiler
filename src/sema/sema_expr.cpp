@@ -6531,7 +6531,7 @@ Expr operator_expr(Typer* t, Tok op, u32 name, const Expr* operands, u32 count, 
     }
     if (!any_class && !any_enum) return builtin;
     s->operator_tok = t->op_tok;
-    OverloadResult r = resolve_operator(s, t->function, name, operands, count, op == Tok::EqualEqual);
+    OverloadResult r = resolve_operator(s, t->function, name, operands, count, op == Tok::EqualEqual || op == Tok::Spaceship);
     // "a != b" by an operator!= that takes some operand only through a constructor, beside an
     // operator== that takes each of those as it is: the rewritten one is the better
     // ([over.match.oper]/3, its candidates are weighed together). Unreal's template operator==
@@ -10292,8 +10292,19 @@ QualType decltype_type(Sema* s, u32 tok, Env env, bool* invalid) {
             }
         }
         if (env.inst != 0 && n.kind == NodeKind::Name && n.ref != 0 && p->decls.data[n.ref].kind == DeclKind::TemplateValueParam && (n.extra == 0 || n.extra == n.tok) &&
-            find_binding(s, env.inst, n.ref, &arg) && arg.kind == ArgKind::Value && arg.type != 0 && !is_unresolved(s, arg.type)) {
-            return canonical(s, arg.type) & ~kQualMask;
+            find_binding(s, env.inst, n.ref, &arg) && arg.kind == ArgKind::Value) {
+            if (arg.type != 0 && !is_unresolved(s, arg.type)) return canonical(s, arg.type) & ~kQualMask;
+            // (A literal written for a parameter declared "auto" carries no type: that of the
+            // literal, "template <auto V> ... decltype(V)" of "f<0>()".)
+            if (arg.type == 0) {
+                QualType declared = decl_type(s, n.ref, env.inst);
+                if (declared != 0 && is_unresolved(s, declared) && unresolved_why(s, declared) == Why::Auto && arg.reserved2 != 0) {
+                    static const Builtin written[4] = {Builtin::Int, Builtin::UInt, Builtin::LongLong, Builtin::ULongLong};
+                    return type_builtin(s, written[(arg.reserved2 - 1) & 3]);
+                }
+                // (Or declared by another's type, "decltype(SmallVal) EqualVal": that type.)
+                if (declared != 0 && !is_unresolved(s, declared)) return canonical(s, declared) & ~kQualMask;
+            }
         }
     }
     if (fn == 0 && env.inst != 0) {

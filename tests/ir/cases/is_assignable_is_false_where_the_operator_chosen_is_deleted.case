@@ -1,0 +1,29 @@
+// is_assignable asks the operator= overload resolution chooses for the operands as they are: a
+// non-const lvalue of the class picks "operator=(T&) = delete" over "operator=(const T&)", and
+// then the assignment is ill-formed (std::tuple's constrained operator= from a tuple-like).
+struct Meow {
+  Meow() = default;
+  Meow& operator=(Meow&) = delete;
+  const Meow& operator=(Meow&) const = delete;
+  Meow& operator=(const Meow&) { return *this; }
+  const Meow& operator=(const Meow&) const { return *this; }
+  Meow& operator=(Meow&&) { return *this; }
+  const Meow& operator=(Meow&&) const { return *this; }
+  Meow& operator=(const Meow&&) = delete;
+  const Meow& operator=(const Meow&&) const = delete;
+};
+
+int run() {
+  int bits = 0;
+  bits |= __is_assignable(Meow&, Meow&) << 0;
+  bits |= __is_assignable(const Meow&, Meow&) << 1;
+  bits |= __is_assignable(Meow&, const Meow&) << 2;
+  bits |= __is_assignable(Meow&, Meow&&) << 3;
+  bits |= __is_assignable(Meow&, const Meow&&) << 4;
+  bits |= __is_assignable(const Meow&, const Meow&) << 5;
+  Meow a, b;
+  const Meow c;
+  a = c;
+  a = static_cast<Meow&&>(b);
+  return bits;
+}

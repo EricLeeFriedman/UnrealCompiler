@@ -334,6 +334,7 @@ P0896R4_views_counted_death
 P0896R4_views_drop_death
 P0896R4_views_empty
 P0896R4_views_iota_death
+P0896R4_views_reverse
 P0896R4_views_single
 P0896R4_views_take_death
 P0898R3_identity
@@ -420,6 +421,7 @@ P2438R2_substr_rvalue
 P2440R1_ranges_numeric_iota
 P2442R1_signed128_div_ceil
 P2442R1_views_slide_death
+P2443R1_views_chunk_by
 P2445R1_forward_like
 P2467R1_exclusive_mode_fstreams
 P2494R2_move_only_range_adaptors

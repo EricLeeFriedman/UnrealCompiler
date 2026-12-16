@@ -1,0 +1,18 @@
+struct To { int v; constexpr To(int i) noexcept : v(i) {} };
+struct FromQuiet { int v; constexpr operator To() const noexcept { return To(v + 1); } };
+struct FromLoud { int v; constexpr operator To() const { return To(v + 2); } };
+template <class T, class U> constexpr bool quiet = __is_nothrow_constructible(T, U);
+template <class T, class U> consteval int pick() {
+    if constexpr (quiet<T, U>) return 1;
+    else return 0;
+}
+struct Cpo {
+    template <class U> requires (pick<To, U>() != 2)
+    static constexpr int operator()(const U& u) noexcept(quiet<To, U>) { return static_cast<To>(u).v + pick<To, U>() * 10; }
+};
+constexpr Cpo cpo;
+int run() {
+    FromQuiet q = {5};
+    FromLoud l = {7};
+    return cpo(q) + cpo(l) + noexcept(cpo(q)) * 100 + noexcept(cpo(l)) * 50;
+}

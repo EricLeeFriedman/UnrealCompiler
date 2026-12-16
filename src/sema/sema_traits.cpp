@@ -2079,10 +2079,11 @@ bool trait_value(Sema* s, Trait trait, const QualType* types, u32 count, Value* 
                     // too: "T x(v)" gives the copy or move constructor what it makes,
                     // [over.match.copy]/1.2. std::is_constructible_v<FName, FPCGAttributePropertySelector>.)
                     u32 converter_inst = 0;
-                    if (usable == Answer::No && chosen.kind == Overload::None && plain.kind == TypeKind::Record && (plain.a != c0.a || plain.d != c0.d) &&
-                        class_conversion_to(s, canonical(s, source.kind == TypeKind::LValueRef || source.kind == TypeKind::RValueRef ? source.a : types[1]), t0 & ~kQualMask,
-                                            &converter_inst, true) != 0) {
-                        usable = Answer::Yes;
+                    u32 converter_fn = 0;
+                    if (usable == Answer::No && chosen.kind == Overload::None && plain.kind == TypeKind::Record && (plain.a != c0.a || plain.d != c0.d)) {
+                        converter_fn = class_conversion_to(s, canonical(s, source.kind == TypeKind::LValueRef || source.kind == TypeKind::RValueRef ? source.a : types[1]),
+                                                           t0 & ~kQualMask, &converter_inst, true);
+                        if (converter_fn != 0) usable = Answer::Yes;
                     }
                     // (The copy the class does not declare, from an lvalue of itself, where a base
                     // or field has a deleted copy: deleted too if that one cannot copy, terse's
@@ -2134,6 +2135,17 @@ bool trait_value(Sema* s, Trait trait, const QualType* types, u32 count, Value* 
                             // copy it is given from a const object of itself, which throws where
                             // a member's or base's copy may).
                             int no_throw = chosen.kind == Overload::Chosen && chosen.decl != 0 ? noexcept_in(s, chosen.decl, chosen.inst) : -1;
+                            // (Made by the other class's conversion function: the object is the
+                            // function's result itself, nothing is copied or moved, so it throws
+                            // as that function is declared, "strong_ordering::operator
+                            // weak_ordering() const noexcept".)
+                            if (converter_fn == 0 && chosen.kind == Overload::Chosen && chosen.implicit != kImplicitNone && plain.kind == TypeKind::Record &&
+                                (plain.a != c0.a || plain.d != c0.d)) {
+                                // (Or the copy or move it is given, of what the other class's conversion function makes.)
+                                converter_fn = class_conversion_to(s, canonical(s, source.kind == TypeKind::LValueRef || source.kind == TypeKind::RValueRef ? source.a : types[1]),
+                                                                   t0 & ~kQualMask, &converter_inst, true);
+                            }
+                            if (converter_fn != 0 && !(facts & kClassThrowingDtor)) no_throw = noexcept_in(s, converter_fn, converter_inst);
                             // ("T(const T&) = default;" or "T(T&&) = default;" with no noexcept
                             // written: as the one it would be given, [except.spec]/8. Which of the
                             // two by its parameter.)

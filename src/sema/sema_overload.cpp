@@ -558,7 +558,10 @@ void conversion_functions(Sema* s, Entity from, QualType to, bool contextual, u3
             if (fits != 0 && pick_fn != nullptr) *pick_fn = ~0u;
             continue;
         }
-        if (!contextual && has_keyword(s, x, Kw::explicit_)) continue;
+        // ("explicit(condition)" as the condition is in the class: "explicit(false)" converts.)
+        int is_explicit = contextual ? 0 : explicit_in(s, x, env);
+        if (is_explicit < 0) *unknown = true;
+        if (is_explicit != 0) continue;
         QualType target = conversion_target(s, x, env);
         if (target == 0 || is_unresolved(s, target)) {
             *unknown = true;
@@ -4049,7 +4052,9 @@ static int scalar_conversion(Sema* s, QualType object, bool explicit_too, u8 onl
                 if (d.kind != DeclKind::Function) return -1;
                 if (d.flags & kDeclTemplated) continue;  // the template's own function
             }
-            if (!explicit_too && has_keyword(s, fn_decl, Kw::explicit_)) continue;
+            // ("explicit(condition)" as the condition is in the class: "explicit(false)" is not.)
+            bool is_explicit = explicit_in(s, fn_decl, fn_env) != 0;
+            if (!explicit_too && is_explicit) continue;
             // (A deleted one is never what a program that compiles converts by: TNotNull's
             // "operator bool() const = delete".)
             const DeclSyntax* fx = syntax_or_null(s, fn_decl);
@@ -4095,7 +4100,7 @@ static int scalar_conversion(Sema* s, QualType object, bool explicit_too, u8 onl
                 }
             }
             if (chosen != 0 && plain != chosen_type) several = true;
-            if (!has_keyword(s, fn_decl, Kw::explicit_)) {
+            if (!is_explicit) {
                 if (implicit != 0 && plain != implicit_type) implicit_several = true;
                 if (implicit == 0) {
                     implicit = fn_decl;

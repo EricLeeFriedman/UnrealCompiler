@@ -1,0 +1,32 @@
+struct Quiet {
+  int val;
+  operator int() const noexcept { return val; }
+};
+struct Loud {
+  int val;
+  operator int() const { return val; }
+};
+template <bool Nothrow, bool Explicit>
+struct Chosen {
+  int val;
+  explicit(Explicit) operator int() const noexcept(Nothrow) { return val; }
+};
+template <class A>
+  requires __is_nothrow_constructible(long long, A)
+int pick(A a) {
+  return 1;
+}
+template <class A>
+  requires(!__is_nothrow_constructible(long long, A))
+int pick(A a) {
+  return 2;
+}
+template <class... A>
+  requires(__is_nothrow_constructible(long long, A) && ...)
+long long sum(A... a) {
+  return (0LL + ... + static_cast<long long>(a));
+}
+int run() {
+  return pick(Quiet{3}) + pick(Loud{4}) * 10 + static_cast<int>(sum(5, Quiet{6})) * 100 + pick(Chosen<true, false>{7}) * 10000 +
+         pick(Chosen<false, false>{8}) * 100000 + static_cast<int>(sum(Chosen<true, false>{9})) * 1000000;
+}

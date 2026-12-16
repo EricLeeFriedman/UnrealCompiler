@@ -1,0 +1,32 @@
+// A class template brought in by a using-declaration deduces its arguments from a variable's
+// initializer, as when named directly ("using std::reverse_iterator; reverse_iterator I{It};").
+namespace lib {
+template <class T>
+struct Box {
+    Box() = default;
+    constexpr explicit Box(T x) : value{x} {}
+    T value;
+};
+template <class T, class U>
+struct Pair {
+    constexpr Pair(T a, U b) : first(a), second(b) {}
+    T first;
+    U second;
+};
+}  // namespace lib
+
+namespace user {
+using lib::Box, lib::Pair;
+int braced() {
+    Box b{7};
+    return b.value;
+}
+int parens() {
+    Pair p(3, 2.5);
+    return p.first + (int)(p.second * 2);
+}
+}  // namespace user
+
+int run() {
+    return user::braced() * 10 + user::parens();
+}

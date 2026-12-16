@@ -1946,6 +1946,11 @@ QualType deduced_class_variable(Typer* t, u32 decl, u32 depth) {
     // initializer, "TLess Less;": deduced from no arguments.)
     u32 name_tok = sx->spec_end - 1;
     u32 named = name_tok < p->tok_ref.count && tok_at(s, name_tok).kind == Tok::Identifier ? p->tok_ref.data[name_tok] : 0;
+    // ("using std::reverse_iterator;" then "reverse_iterator I{It}": the template it names.)
+    for (u32 steps = 0; steps < 4 && named != 0 && p->decls.data[named].kind == DeclKind::UsingDecl &&
+                        p->scopes.data[p->decls.data[named].scope].kind == ScopeKind::Namespace; ++steps) {
+        named = p->decls.data[named].target;
+    }
     if (named == 0 || (p->decls.data[named].kind != DeclKind::ClassTemplate && p->decls.data[named].kind != DeclKind::AliasTemplate)) return 0;
     Tok op = Tok::None;
     if (!simple_declarator(s, decl, &op) || op != Tok::None) return 0;

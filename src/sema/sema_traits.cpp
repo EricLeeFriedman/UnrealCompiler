@@ -444,6 +444,14 @@ u32 compute_facts(Sema* s, u32 def, u32 inst, u32 depth) {
                     if (provided && !move && declared_noexcept(s, c) == 0) facts |= kClassThrowingCopy;
                     if ((extra & kSyntaxDeleted) && !move) facts |= kClassDeletedCopy;
                     if ((extra & kSyntaxDefaulted) && !(extra & kSyntaxDeleted) && move) facts |= kClassDefaultedMove;
+                    // (A copy constructor whose requires-clause does not hold in this instance is
+                    // none, and still keeps the class from being given one: "iterator(iterator
+                    // const&) requires (to_bool(Eq)) = default;".)
+                    if (!move && has_trailing_requires(s, c)) {
+                        int holds = trailing_clause_holds(s, c, inst);
+                        if (holds == 0) facts |= kClassDeletedCopy;
+                        if (holds < 0) facts |= kClassUnknown;
+                    }
                 } else if (is_assign) {
                     if (provided) facts |= move ? kClassNonTrivialMoveAssign : kClassNonTrivialCopyAssign;
                     if ((extra & kSyntaxDefaulted) && !(extra & kSyntaxDeleted) && move) facts |= kClassDefaultedMoveAssign;
@@ -931,9 +939,15 @@ Answer converts(Sema* s, QualType from, QualType to, Why* why) {
             // chosen for a value of that type. (That none is, is not told from here.)
             u32 facts = 0;
             Expr given = expr_of_declared(s, from, false);
-            if (given.type != 0 && class_facts(s, tt.a, tt.d, &facts, why, 0) && !(facts & (kClassUnknown | kClassDeletedDtor)) &&
-                resolve_constructor(s, plain_to & ~kQualMask, &given, 1, true, false).kind == Overload::Chosen) {
-                return Answer::Yes;
+            bool known = given.type != 0 && class_facts(s, tt.a, tt.d, &facts, why, 0) && !(facts & (kClassUnknown | kClassDeletedDtor));
+            OverloadResult made = known ? resolve_constructor(s, plain_to & ~kQualMask, &given, 1, true, false) : OverloadResult{};
+            if (made.kind == Overload::Chosen) return Answer::Yes;
+            // (From an object of the class or one derived from it only its constructors are
+            // candidates, [dcl.init]/16.6.2: none takes it where every one was seen, as of a
+            // class whose copy constructor's requires-clause does not hold.)
+            if (known && pf.kind == TypeKind::Record && made.why == kWhyNoCandidate && made.kind != Overload::Chosen &&
+                constructors_for(s, plain_to & ~kQualMask, &given, 1, false, false, true).kind == Overload::None) {
+                return Answer::No;
             }
             // (That none takes it, as an argument given to a parameter of the class is judged.)
             int judged = given.type != 0 ? expr_converts(s, given, ct) : -1;
@@ -1367,7 +1381,10 @@ static Answer implicit_default_by_members(Sema* s, u32 decl, u32 inst, Why* why)
     if (!class_bases(s, def, env, &bases, &base_count, why)) result = Answer::Unknown;
     for (u32 i = 0; i < base_count && result == Answer::Yes; ++i) {
         QualType base = type_record(s, tag_key(s, bases[i].decl), bases[i].inst);
-        if (bases[i].is_virtual || base == 0 || class_value_init(s, base, canonical_type(s, base), Trait::IsConstructible, why, false) != Answer::Yes) result = Answer::Unknown;
+        Answer made = base != 0 ? class_value_init(s, base, canonical_type(s, base), Trait::IsConstructible, why, false) : Answer::Unknown;
+        // (A base no constructor makes from no arguments deletes it: "B() = delete;".)
+        if (made == Answer::No) return Answer::No;
+        if (bases[i].is_virtual || made != Answer::Yes) result = Answer::Unknown;
     }
     for (u32 c = p->decls.data[def].first_child; c != 0; c = p->decls.data[c].next) {
         const Decl& member = p->decls.data[c];

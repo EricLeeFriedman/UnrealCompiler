@@ -1,0 +1,15 @@
+template <bool E> struct It {
+  int* p;
+  It() requires E = default;
+  It(It&& o) noexcept : p(o.p) {}
+  It(const It&) requires E = default;
+  It& operator=(const It&) requires E = default;
+};
+int run() {
+  int r = 0;
+  // A move constructor of its own does not make the defaulted copy non-trivial.
+  if constexpr (__is_trivially_constructible(It<true>, const It<true>&)) r += 1; else r += 2;
+  if constexpr (__is_trivially_constructible(It<true>, It<true>&&)) r += 4; else r += 8;
+  if constexpr (__is_trivially_constructible(It<false>, const It<false>&)) r += 16; else r += 32;
+  return r;
+}

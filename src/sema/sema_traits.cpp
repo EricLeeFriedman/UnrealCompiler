@@ -2190,7 +2190,9 @@ bool trait_value(Sema* s, Trait trait, const QualType* types, u32 count, Value* 
                     // the same): trivial.
                     // (Not from an lvalue where it declares a move and no copy: that copy is deleted.)
                     u32 against = kClassUnknown | kClassNonTrivialCopy | kClassNonTrivialMove | kClassDeletedCopy | kClassDeletedDtor | kClassNonTrivialDtor;
-                    if (source.kind == TypeKind::LValueRef) against |= kClassMoveNoCopy;
+                    // (A copy is not made by the move constructor: one it provides leaves the copy
+                    // trivial, "iterator(iterator&&) {}" beside "iterator(const iterator&) = default;".)
+                    if (source.kind == TypeKind::LValueRef) against = (against | kClassMoveNoCopy) & ~kClassNonTrivialMove;
                     // (Moved by a move constructor it defaults, its copy deleted: the move is the
                     // plain one where nothing else is in the way, "M(const M&) = delete; M(M&&) =
                     // default;" of a move-only type.)

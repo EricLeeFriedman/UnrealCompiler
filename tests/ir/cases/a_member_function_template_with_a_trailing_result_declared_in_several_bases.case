@@ -1,0 +1,16 @@
+// "template <class U> auto operator()(T, U&&) -> Tag<I>;" in each of several bases, as
+// std::variant's converting constructor builds its overload set: the templates have the
+// same parameters but differ in their (dependent, written) result type and are not one
+// template declared twice; overload resolution picks the best one, here the exact match.
+template <int I> struct Tag { static constexpr int v = I; };
+template <int I, class T> struct One {
+  template <class U> auto operator()(T, U&&) -> Tag<I>;
+};
+struct Set : One<0, int>, One<1, bool>, One<2, long> {
+  using One<0, int>::operator();
+  using One<1, bool>::operator();
+  using One<2, long>::operator();
+};
+int run() {
+  return decltype(Set{}(true, true))::v * 10 + decltype(Set{}(5L, 5L))::v;
+}

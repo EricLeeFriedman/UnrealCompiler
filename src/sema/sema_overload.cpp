@@ -2943,7 +2943,7 @@ static bool deduced_result(Sema* s, u32 tmpl) {
     u32 fn = s->p->decls.data[tmpl].target;
     QualType written = fn != 0 ? decl_type_written(s, fn) : 0;
     const Type ft = written != 0 ? type_of(s, type_of(s, written).canonical) : Type{};
-    return ft.kind == TypeKind::Function && ft.a != 0 && is_unresolved(s, ft.a);
+    return ft.kind == TypeKind::Function && ft.a != 0 && is_unresolved(s, ft.a) && unresolved_why(s, ft.a) == Why::Auto;
 }
 
 OverloadResult choose(Set* set) {

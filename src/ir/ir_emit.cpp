@@ -13597,8 +13597,13 @@ void construct_into(Emit* e, QualType type, u32 init, bool direct, Str to) {
     QualType list_element = 0;
     if (init != 0 && p->nodes.data[init].kind == NodeKind::Construct && is_initializer_list(s, type, &list_element)) {
         // ("std::initializer_list<E>{a, b}": the list written after the type is what it is made from.)
+        // (Of the type itself: not "S{}" of another class, converted to it.)
         u32 inner = p->nodes.data[init].first != 0 ? p->nodes.data[p->nodes.data[init].first].next : 0;
-        if (inner != 0 && p->nodes.data[inner].kind == NodeKind::InitList && p->nodes.data[inner].next == 0) init = inner;
+        Expr written = inner != 0 ? body_expr(&e->typer, init) : Expr{};
+        if (inner != 0 && p->nodes.data[inner].kind == NodeKind::InitList && p->nodes.data[inner].next == 0 && written.type != 0 &&
+            (canonical(s, written.type) & ~kQualMask) == (canonical(s, type) & ~kQualMask)) {
+            init = inner;
+        }
     }
     if (init != 0 && p->nodes.data[init].kind == NodeKind::InitList && is_initializer_list(s, type, &list_element)) {
         // "f({a, b})" for a std::initializer_list<E>: made from the elements, by no constructor.

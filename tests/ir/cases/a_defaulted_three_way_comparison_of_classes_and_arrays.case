@@ -1,0 +1,85 @@
+// A defaulted "auto operator<=>" of a class whose members are classes (compared by their own
+// operator<=>, defaulted or not) and arrays: it returns the members' common comparison category,
+// and compares them in order, element by element, the first that differs deciding.
+namespace std {
+struct partial_ordering {
+  signed char value;
+  static const partial_ordering less, equivalent, greater, unordered;
+  friend constexpr bool operator==(partial_ordering a, int) { return a.value == 0; }
+  friend constexpr bool operator<(partial_ordering o, int) { return o.value == -1; }
+  friend constexpr bool operator>(partial_ordering o, int) { return o.value == 1; }
+};
+inline constexpr partial_ordering partial_ordering::less{-1}, partial_ordering::equivalent{0}, partial_ordering::greater{1}, partial_ordering::unordered{-128};
+struct weak_ordering {
+  signed char value;
+  static const weak_ordering less, equivalent, greater;
+  constexpr operator partial_ordering() const { return partial_ordering{value}; }
+  friend constexpr bool operator==(weak_ordering a, int) { return a.value == 0; }
+  friend constexpr bool operator<(weak_ordering o, int) { return o.value == -1; }
+  friend constexpr bool operator>(weak_ordering o, int) { return o.value == 1; }
+};
+inline constexpr weak_ordering weak_ordering::less{-1}, weak_ordering::equivalent{0}, weak_ordering::greater{1};
+struct strong_ordering {
+  signed char value;
+  static const strong_ordering less, equal, greater, equivalent;
+  constexpr operator partial_ordering() const { return partial_ordering{value}; }
+  constexpr operator weak_ordering() const { return weak_ordering{value}; }
+  friend constexpr bool operator==(strong_ordering a, int) { return a.value == 0; }
+  friend constexpr bool operator<(strong_ordering o, int) { return o.value == -1; }
+  friend constexpr bool operator>(strong_ordering o, int) { return o.value == 1; }
+};
+inline constexpr strong_ordering strong_ordering::less{-1}, strong_ordering::equal{0}, strong_ordering::greater{1}, strong_ordering::equivalent{0};
+}
+
+// (A class compared by an operator<=> of its own that is not defaulted, as std::array's is.)
+template <class T, int N>
+struct Arr {
+  T elems[N];
+  friend std::strong_ordering operator<=>(const Arr& a, const Arr& b) {
+    for (int i = 0; i < N; ++i) {
+      if (a.elems[i] < b.elems[i]) return std::strong_ordering::less;
+      if (a.elems[i] > b.elems[i]) return std::strong_ordering::greater;
+    }
+    return std::strong_ordering::equal;
+  }
+};
+struct Caseless {
+  char c;
+  friend std::weak_ordering operator<=>(const Caseless& a, const Caseless& b) {
+    char x = a.c | 0x20, y = b.c | 0x20;
+    return x < y ? std::weak_ordering::less : x > y ? std::weak_ordering::greater : std::weak_ordering::equivalent;
+  }
+};
+template <unsigned long long N>
+struct alignas(N) Large {
+  Arr<unsigned char, N> elems;
+  friend auto operator<=>(const Large&, const Large&) = default;
+};
+struct Inner { int v; auto operator<=>(const Inner&) const = default; };
+struct Outer {
+  Inner first;
+  short rest[3];
+  Caseless tag;
+  auto operator<=>(const Outer&) const = default;
+};
+struct Fl { Inner i; float f; auto operator<=>(const Fl&) const = default; };
+
+template <class T, class U>
+bool less(const T& t, const U& u) { return t < u; }
+
+int run() {
+  Large<4> a = {}, b = {};
+  b.elems.elems[2] = 1;
+  Outer p = {{1}, {1, 2, 3}, {'a'}}, q = {{1}, {1, 2, 4}, {'A'}}, r = {{1}, {1, 2, 3}, {'A'}}, t = {{0}, {9, 9, 9}, {'z'}};
+  float zero = 0.0f;
+  Fl f = {{1}, 1.0f}, g = {{1}, zero / zero};
+  int n = 0;
+  n += less(a, b) ? 1 : 0;
+  n += less(b, a) ? 10 : 0;
+  n += (p < q) ? 100 : 0;
+  n += (p <=> r) == 0 ? 1000 : 0;
+  n += (t < p) ? 10000 : 0;
+  n += (f <=> g).value == -128 ? 100000 : 0;
+  n += (f < f) ? 0 : 1000000;
+  return n;
+}

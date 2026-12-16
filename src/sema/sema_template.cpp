@@ -1620,6 +1620,7 @@ static QualType deduce_class_with(Sema* s, u32 tmpl, u32 parent, const Expr* arg
         const Decl& td = p->decls.data[tmpl];
         QualType guided = 0;
         Type guided_written = {};  // the guide's function type as written, where it is a template's
+        u32 guided_guide = 0;      // that guide, where it is a template
         const u32* latest = p->names.find((u64{td.scope} << 32) | kNameDeductionGuide);
         // (The guides of every class template in the namespace are in one list: only this one's
         // count, std::forward_list's beyond the queue's and the rest a later header declares.)
@@ -1643,6 +1644,7 @@ static QualType deduce_class_with(Sema* s, u32 tmpl, u32 parent, const Expr* arg
                 if (guided != 0 && made != guided) return 0;
                 guided = made;
                 guided_written = Type{};
+                guided_guide = 0;
                 continue;
             }
             if (gd.kind != DeclKind::FunctionTemplate || gd.target != td.name || gd.scope != td.scope) continue;
@@ -1669,11 +1671,15 @@ static QualType deduce_class_with(Sema* s, u32 tmpl, u32 parent, const Expr* arg
             const Type wt = written != 0 ? canonical_type(s, written) : Type{};
             if (guided != 0 && made != guided) {
                 int order = wt.kind == TypeKind::Function && guided_written.kind == TypeKind::Function ? guide_order(s, wt, guided_written, argc) : 0;
+                // (Or by deducing each from the other, as function templates are ordered:
+                // "priority_queue(_Iter, _Iter)" over "priority_queue(_Pr, _Container)".)
+                if (order == 0 && guided_guide != 0) order = -function_template_order(s, g, guided_guide, argc);
                 if (order == 0) return 0;
                 if (order < 0) continue;
             }
             guided = made;
             guided_written = wt;
+            guided_guide = g;
         }
         if (guided != 0) return guided;
     }
@@ -2167,10 +2173,21 @@ namespace {
 // operands swapped).
 // `general_inst`, `special_inst`: the class instance each is a member of, if it is to be read in
 // one (a base's member template beside the derived class's own).
+// The function a function template declares. (A deduction guide's names its class in `target`:
+// its function is its child.)
+static u32 templated_function(const Parser* p, u32 tmpl) {
+    const Decl& d = p->decls.data[tmpl];
+    if (d.name != kNameDeductionGuide) return d.target;
+    for (u32 c = d.first_child; c != 0; c = p->decls.data[c].next) {
+        if (p->decls.data[c].kind == DeclKind::Function) return c;
+    }
+    return 0;
+}
+
 bool deducible_from(Sema* s, u32 general, u32 special, u32 argc, bool swap = false, u32 general_inst = 0, u32 special_inst = 0) {
     const Parser* p = s->p;
-    u32 general_fn = p->decls.data[general].target;
-    u32 special_fn = p->decls.data[special].target;
+    u32 general_fn = templated_function(p, general);
+    u32 special_fn = templated_function(p, special);
     if (general_fn == 0 || special_fn == 0) return false;
     QualType general_type = general_inst != 0 ? decl_type(s, general_fn, general_inst) : decl_type_written(s, general_fn);
     QualType special_type = special_inst != 0 ? decl_type(s, special_fn, special_inst) : decl_type_written(s, special_fn);
@@ -2231,8 +2248,8 @@ bool deducible_from(Sema* s, u32 general, u32 special, u32 argc, bool swap = fal
 // less than `const T&` does); 1 if `b`; 0 if they are alike; 2 if each has more somewhere.
 int reference_qualifier_order(Sema* s, u32 a, u32 b, u32 argc, bool swap = false) {
     const Parser* p = s->p;
-    const Type at = type_of(s, type_of(s, decl_type_written(s, p->decls.data[a].target)).canonical);
-    const Type bt = type_of(s, type_of(s, decl_type_written(s, p->decls.data[b].target)).canonical);
+    const Type at = type_of(s, type_of(s, decl_type_written(s, templated_function(p, a))).canonical);
+    const Type bt = type_of(s, type_of(s, decl_type_written(s, templated_function(p, b))).canonical);
     bool a_fewer = false;
     bool b_fewer = false;
     for (u32 i = 0; i < argc && i < at.c && i < bt.c; ++i) {

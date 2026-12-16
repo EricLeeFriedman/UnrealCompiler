@@ -1,0 +1,17 @@
+namespace lib {
+template <class T> struct Box { T* p; Box(T& t) : p(&t) {} };
+template <class T> Box(T&) -> Box<T>;
+template <class T> struct Iter { using value_type = T; T* p; };
+template <class T, class C, class P> struct Queue { int kind; Queue(P, C) : kind(1) {} template <class I> Queue(I, I) : kind(2) {} };
+template <class P, class C> Queue(P, C) -> Queue<typename C::value_type, C, P>;
+template <class I, class P = int, class C = long> Queue(I, I, P = P(), C = C()) -> Queue<typename I::value_type, C, P>;
+}
+template <class X> int boxed() { using lib::Box; X a = 3; Box b{a}; return static_cast<int>(*b.p); }
+int run() {
+    using lib::Box;
+    int a = 4;
+    Box b{a};
+    lib::Iter<short> it = {};
+    lib::Queue q(it, it);
+    return boxed<int>() + *b.p + q.kind * 10 + static_cast<int>(sizeof(q.kind));
+}

@@ -861,6 +861,50 @@ Answer class_trait(Sema* s, Trait trait, QualType type, Why* why) {
 
 // Whether a value of type `from` converts to `to` without a user-defined conversion; Unknown
 // where one could be involved.
+// Whether a pointer to `a` converts to a pointer to `b` by qualification conversions alone
+// ([conv.qual]): through pointers and arrays (an array's qualifiers are its elements', one of
+// unknown bound is the target of an array of known bound), const added at any level and every
+// level above it const too. No where a type differs, Unknown where a member pointer is met.
+Answer qualification_conversion(Sema* s, QualType a, QualType b) {
+    bool consts_above = true;
+    for (u32 depth = 0; depth < 32; ++depth) {
+        a = canonical(s, a);
+        b = canonical(s, b);
+        // (An array's element is the same level: "const int [3]" is an array of const int.)
+        u32 qa = qt_quals(a);
+        u32 qb = qt_quals(b);
+        Type at = type_of(s, a);
+        Type bt = type_of(s, b);
+        if ((at.kind == TypeKind::Array) != (bt.kind == TypeKind::Array)) return Answer::No;
+        if (at.kind == TypeKind::Array && bt.kind == TypeKind::Array) {
+            bool a_unknown = (at.flags & kTypeIncomplete) != 0;
+            bool b_unknown = (bt.flags & kTypeIncomplete) != 0;
+            if (!b_unknown && (a_unknown || at.b != bt.b)) return Answer::No;
+        }
+        while (at.kind == TypeKind::Array) {
+            a = canonical(s, at.a);
+            qa |= qt_quals(a);
+            at = type_of(s, a);
+        }
+        while (bt.kind == TypeKind::Array) {
+            b = canonical(s, bt.a);
+            qb |= qt_quals(b);
+            bt = type_of(s, b);
+        }
+        if ((qa & ~qb) != 0) return Answer::No;
+        if (qa != qb && !consts_above) return Answer::No;
+        consts_above = consts_above && (qb & kQualConst) != 0;
+        if (at.kind == TypeKind::Pointer && bt.kind == TypeKind::Pointer) {
+            a = at.a;
+            b = bt.a;
+            continue;
+        }
+        if (at.kind == TypeKind::MemberPointer || bt.kind == TypeKind::MemberPointer) return Answer::Unknown;
+        return answer((a & ~kQualMask) == (b & ~kQualMask));
+    }
+    return Answer::Unknown;
+}
+
 Answer converts(Sema* s, QualType from, QualType to, Why* why) {
     QualType cf = canonical(s, from);
     QualType ct = canonical(s, to);
@@ -1002,8 +1046,10 @@ Answer converts(Sema* s, QualType from, QualType to, Why* why) {
                 if (!is_base_of(s, Entity{bt.a, bt.d}, Entity{at.a, at.d}, &derived, why, 0)) return Answer::Unknown;
                 return answer(derived);
             }
-            // Qualification conversions through more than one level are rare: not followed.
-            return at.kind == TypeKind::Pointer && bt.kind == TypeKind::Pointer ? Answer::Unknown : Answer::No;
+            if ((at.kind == TypeKind::Pointer || at.kind == TypeKind::Array) && (bt.kind == TypeKind::Pointer || bt.kind == TypeKind::Array)) {
+                return qualification_conversion(s, a, b);
+            }
+            return Answer::No;
         }
         case TypeKind::MemberPointer:
             if (to_bool) return Answer::Yes;

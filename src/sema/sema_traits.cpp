@@ -1140,7 +1140,15 @@ Answer converts(Sema* s, QualType from, QualType to, Why* why) {
         }
         case TypeKind::MemberPointer:
             if (to_bool) return Answer::Yes;
-            return tt.kind == TypeKind::MemberPointer ? Answer::Unknown : Answer::No;
+            if (tt.kind != TypeKind::MemberPointer) return Answer::No;
+            if (canonical(s, pf.b) == canonical(s, tt.b)) {
+                // Of one class, what they point to the same but for qualifiers: a qualification
+                // conversion, which adds them and takes none away ([conv.qual]).
+                QualType a = canonical(s, pf.a);
+                QualType b = canonical(s, tt.a);
+                if ((a & ~kQualMask) == (b & ~kQualMask)) return answer((qt_quals(a) & ~qt_quals(b)) == 0);
+            }
+            return Answer::Unknown;
         case TypeKind::Closure: {
             // A lambda's closure to a pointer to a function, by the conversion a lambda that
             // captures nothing has: as an argument given to a parameter of that type is judged.

@@ -1,0 +1,17 @@
+template <class T> T dv();
+template <class A, class B> using CT = decltype(false ? dv<A>() : dv<B>());
+template <int N> struct Pick { static constexpr int value = N; };
+struct C { int x; const int y; };
+using P = int C::*;
+using Q = const int C::*;
+template <class F, class T> constexpr bool convertible = __is_convertible_to(F, T);
+// "c ? &C::x : &C::y" is a const int C::*, and one converts to it and not back.
+template <class T> constexpr int pick(const T&) { return Pick<sizeof(T) != 0 ? 1 : 0>::value; }
+int run() {
+    int sum = 0;
+    if constexpr (convertible<P, Q>) sum += 1;
+    if constexpr (!convertible<Q, P>) sum += 10;
+    if constexpr (__is_same(CT<P, Q>, Q)) sum += 100;
+    sum += pick(CT<P, Q>{});
+    return sum;
+}

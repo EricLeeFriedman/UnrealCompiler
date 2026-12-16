@@ -1338,6 +1338,15 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
             }
             const Type from_elem = canonical_type(s, arg.type);
             const Type to_elem = canonical_type(s, at.a);
+            if (at.b != 0 && from_elem.kind == TypeKind::Function && to_elem.kind == TypeKind::Pointer &&
+                (canonical(s, to_elem.a) & ~kQualMask) == (canonical(s, arg.type) & ~kQualMask)) {
+                // (Functions, to an array of pointers to such functions: each decays, an identity
+                // conversion as a function's name is, "{a, b, c}" for "void (*const (&)[N])()".)
+                Conv c = conv_of(Rank::Exact);
+                c.is_ref = is_ref;
+                c.rref = tc.kind == TypeKind::RValueRef;
+                return c;
+            }
             if (at.b != 0 && from_elem.kind == TypeKind::Builtin && to_elem.kind == TypeKind::Builtin && from_elem.builtin != Builtin::Void && to_elem.builtin != Builtin::Void) {
                 // (Numbers all of another type: the conversion of each, [over.ics.list]/6, "{v, v,
                 // v, v}" of uint32 given to "const float (&)[4]" beside "const uint32 (&)[4]".)

@@ -3027,7 +3027,18 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
                 QualType referred = canonical(s, ht.a);
                 const Type rt = type_of(s, referred);
                 if (rt.kind == TypeKind::DependentArray) {
-                    QualType element = (canonical(s, args[i].type) & ~kQualMask) | qt_quals(canonical(s, rt.a));
+                    // (Where the element is written out, "const fn_t (&)[N]", each initializer is
+                    // converted to it and only N comes from how many there are: not their own
+                    // type, which may be a function's.)
+                    QualType spelled = canonical(s, rt.a);
+                    QualType element = !is_unresolved(s, spelled) ? spelled : (canonical(s, args[i].type) & ~kQualMask) | qt_quals(spelled);
+                    // (Where the element is a parameter already given a type, "f<wchar_t>({..})",
+                    // each initializer is converted to that type.)
+                    const Type element_type = type_of(s, spelled);
+                    if (element_type.kind == TypeKind::Param) {
+                        int element_slot = slot_of(&d, element_type.a);
+                        if (element_slot >= 0 && d.slots[element_slot].kind == ArgKind::Type) element = (canonical(s, d.slots[element_slot].type) & ~kQualMask) | qt_quals(spelled);
+                    }
                     QualType made = type_array(s, element, args[i].list_count, false) | qt_quals(referred);
                     if (deduce_type(&d, referred, made, 0)) continue;
                 }
@@ -3136,6 +3147,22 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
             if (wt.kind == TypeKind::LValueRef || wt.kind == TypeKind::RValueRef) wanted = canonical(s, wt.a);
             const Type want = type_of(s, wanted);
             const Type given = canonical_type(s, args[i].type);
+            // (A pointer to a bare parameter, "const E*" or "E*", given a function, a pointer or an
+            // array: E is what that points to or holds, which another parameter took as something
+            // else, "operator<<(basic_ostream<E, T>&, const E*)" of a stream and "std::hex", or
+            // "operator>>(basic_istream<E, T>&, E*)" of a stream of char and an unsigned char
+            // array. No call.)
+            if (want.kind == TypeKind::Pointer && args[i].type != 0 && !is_unresolved(s, args[i].type)) {
+                const Type pointee = canonical_type(s, want.a);
+                QualType held = given.kind == TypeKind::Function                             ? canonical(s, args[i].type)
+                                : given.kind == TypeKind::Pointer || given.kind == TypeKind::Array ? canonical(s, given.a)
+                                                                                                   : 0;
+                int slot = pointee.kind == TypeKind::Param ? slot_of(&d, pointee.a) : -1;
+                if (held != 0 && !is_unresolved(s, held) && slot >= 0 && d.slots[slot].kind == ArgKind::Type && d.slots[slot].type != 0 &&
+                    !is_unresolved(s, d.slots[slot].type) && (canonical(s, d.slots[slot].type) & ~kQualMask) != (held & ~kQualMask)) {
+                    return 0;
+                }
+            }
             if (want.kind == TypeKind::Record && given.kind == TypeKind::Record && want.d != 0 && given.d != 0 &&
                 s->insts.data[want.d].tmpl == s->insts.data[given.d].tmpl && s->insts.data[want.d].tmpl != 0 &&
                 s->insts.data[want.d].arg_count == s->insts.data[given.d].arg_count) {
@@ -3210,6 +3237,15 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
                 QualType given_element = canonical(s, canonical_type(s, args[i].type).a);
                 if (element != 0 && given_element != 0 && !is_unresolved(s, element) && !is_unresolved(s, given_element) &&
                     (element & ~kQualMask) != (given_element & ~kQualMask)) {
+                    return 0;
+                }
+                // (Or of a bare parameter another argument fixed to something else: "_Elem (&)[N]"
+                // of a stream of char and an unsigned char array.)
+                const Type named_element = element != 0 ? type_of(s, element) : Type{};
+                int element_slot = named_element.kind == TypeKind::Param ? slot_of(&d, named_element.a) : -1;
+                if (element_slot >= 0 && given_element != 0 && !is_unresolved(s, given_element) && d.slots[element_slot].kind == ArgKind::Type &&
+                    d.slots[element_slot].type != 0 && !is_unresolved(s, d.slots[element_slot].type) &&
+                    (canonical(s, d.slots[element_slot].type) & ~kQualMask) != (given_element & ~kQualMask)) {
                     return 0;
                 }
             }

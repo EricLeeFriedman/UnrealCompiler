@@ -5296,12 +5296,26 @@ static int list_converts_to_numbers(Typer* t, u32 list, QualType from, QualType 
         narrows = true;
     }
     if (!narrows) return 1;
+    bool all_fit = from_int && to_int && es < 8;
     for (u32 item = s->p->nodes.data[list].first; item != 0; item = s->p->nodes.data[item].next) {
         Value v = {};
         Why why = Why::None;
-        if (eval_node(s, item, t->env, &v, &why) || why == Why::Dependent) return -1;
+        // (A constant: the value says whether it fits the element, "{1, 2}" for "const unsigned
+        // (&)[2]"; one that is no constant narrows.)
+        if (!eval_node(s, item, t->env, &v, &why)) {
+            if (why == Why::Dependent) return -1;
+            return 0;
+        }
+        if (!all_fit) return -1;
+        bool negative = !v.is_unsigned && (v.bits >> (v.width - 1) & 1) != 0;
+        u32 bits = es * 8;
+        u64 magnitude = negative ? (~v.bits + 1) & (v.width == 64 ? ~u64{0} : (u64{1} << v.width) - 1) : v.bits;
+        bool fits_item;
+        if (builtin_is_signed(e.builtin)) fits_item = negative ? magnitude <= (u64{1} << (bits - 1)) : magnitude < (u64{1} << (bits - 1));
+        else fits_item = !negative && magnitude < (u64{1} << bits);
+        if (!fits_item) return 0;
     }
-    return 0;
+    return 1;
 }
 
 static bool lists_make_parameters(Typer* t, const OverloadResult& r, const Expr* args, const u32* list_nodes, u32 listed, u32 depth) {
@@ -5333,6 +5347,12 @@ static bool lists_make_parameters(Typer* t, const OverloadResult& r, const Expr*
         if (pc.kind == TypeKind::Array && pc.b != 0 && args[i].list_uniform && args[i].list_count != 0 && args[i].list_count <= pc.b && args[i].type != 0 &&
             !is_unresolved(s, args[i].type) && (canonical(s, args[i].type) & ~kQualMask) == (canonical(s, pc.a) & ~kQualMask)) {
             continue;
+        }
+        // (Or functions, to an array of pointers to them: each decays, "{a, b, c}" for "void (*const (&)[N])()".)
+        if (pc.kind == TypeKind::Array && pc.b != 0 && args[i].list_uniform && args[i].list_count != 0 && args[i].list_count <= pc.b && args[i].type != 0 &&
+            !is_unresolved(s, args[i].type) && canonical_type(s, args[i].type).kind == TypeKind::Function) {
+            const Type element = canonical_type(s, pc.a);
+            if (element.kind == TypeKind::Pointer && (canonical(s, element.a) & ~kQualMask) == (canonical(s, args[i].type) & ~kQualMask)) continue;
         }
         if (pc.kind == TypeKind::Array && pc.b != 0 && !(pc.flags & kTypeIncomplete) && args[i].list_uniform && args[i].list_count != 0 && args[i].list_count <= pc.b &&
             args[i].type != 0 && !is_unresolved(s, args[i].type)) {

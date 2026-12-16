@@ -1,0 +1,34 @@
+// Of a written deduction guide and a constructor's guide that both take the arguments, the more
+// specialized is chosen before the written one is preferred ([over.match.best]/2.5 before
+// 2.10): "M(IL<value_type>)" with value_type "P<const K, V>" takes "IL<P<const long, char>>"
+// with K = long, where the written "M(IL<P<K, V>>)" would make K const long.
+template <class A, class B> struct P { A a; B b; };
+template <class E> struct IL { const E* p; };
+template <class K, class V> struct M {
+  using value_type = P<const K, V>;
+  int tag;
+  M(IL<value_type>) : tag(1) {}
+};
+template <class K, class V> M(IL<P<K, V>>) -> M<K, V>;
+template <class K> struct S {
+  int tag;
+  S(P<const K, int>*) : tag(2) {}
+};
+template <class K> S(P<K, int>*) -> S<K>;
+// (A written guide as specialized as the constructor's is still the one chosen.)
+template <class T> struct W {
+  int tag;
+  W(T*) : tag(3) {}
+};
+template <class T> W(T*) -> W<const T>;
+
+int run() {
+  IL<P<const long, char>> il = {};
+  M m(il);
+  P<const long, int>* q = nullptr;
+  S s(q);
+  int x = 0;
+  W w(&x);
+  int bits = __is_same(decltype(m), M<long, char>) + __is_same(decltype(s), S<long>) * 2 + __is_same(decltype(w), W<const int>) * 4;
+  return bits * 100 + m.tag + s.tag + w.tag;
+}

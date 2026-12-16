@@ -7073,7 +7073,7 @@ Expr assign_expr(Typer* t, const Node& n, u32 depth) {
         // (Or a base's that the class brings in, "using TGLTFJsonVector::operator=;": "Scale =
         // {X, Y, Z, W}" by the base's operator=(const FGLTFVector4&).)
         if (!own && home != 0 && class_uses_base_assignment(s, canonical(s, operands[0].type) & ~kQualMask)) own = true;
-        if (r.kind == Overload::Chosen && own && !(s->p->decls.data[r.decl].flags & kDeclTemplated)) {
+        if (r.kind == Overload::Chosen && own && (!(s->p->decls.data[r.decl].flags & kDeclTemplated) || r.inst != 0)) {
             judge_chosen(t, r.decl);
             want_body(s, r.decl, r.inst);
             note_operator(t, r.decl, r.inst, kWhyNone);

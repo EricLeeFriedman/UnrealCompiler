@@ -1,0 +1,6 @@
+template <class T> unsigned fill(T* const out, const T& val) { out[0][0][0] = val[0][0]; return sizeof(T) / sizeof(int); }
+template <class T> struct Holder {
+    T v;
+    template <class A> unsigned set(const A& val) { return fill(v, val); }
+};
+int run() { int a[2][2] = {{7, 8}, {9, 10}}; Holder<int[3][2][2]> h = {}; unsigned n = h.set(a); return n * 100 + h.v[0][0][0]; }

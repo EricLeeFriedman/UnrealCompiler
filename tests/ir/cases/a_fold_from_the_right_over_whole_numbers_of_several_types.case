@@ -1,0 +1,21 @@
+template <class... T>
+int product(T... v) { return (v * ... * 1); }
+template <class... T>
+int mask(T... v) { return (v | ... | 0); }
+template <class... T>
+long long wide(T... v) { return (v * ... * 1LL); }
+template <class... T>
+unsigned count(T... v) { return (v + ... + 0); }
+int run() {
+  signed char a = 3;
+  short b = 5;
+  signed char c = -2;
+  unsigned char d = 6;
+  long e = -7;
+  long long g = 11;
+  int big = 100003;
+  unsigned u = 4000000000u;
+  long long w = wide(big, big, g);
+  return product(a, b, c) + product(a, b) * 100 + static_cast<int>(mask(d, a)) * 10000 + static_cast<int>(product(e, a, g)) * 1000000 +
+         static_cast<int>(w % 1000) + static_cast<int>(count(u, u, a) % 1000u);
+}

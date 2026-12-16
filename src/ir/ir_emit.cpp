@@ -7752,6 +7752,17 @@ Val logical_fold(Emit* e, const FoldUse& f, bool is_and) {
     return v;
 }
 
+// The type a whole number becomes before a built-in operator takes it, as "a op a" has it
+// (int for a signed char); 0 for what is not a whole number.
+static QualType promoted_integer(Sema* s, const Expr& x) {
+    if (x.type == 0) return 0;
+    const Type xt = canonical_type(s, x.type);
+    if (xt.kind != TypeKind::Builtin || !builtin_is_integer(xt.builtin)) return 0;
+    Expr operands[2] = {x, x};
+    Expr result = expr_operator_builtin(s, Tok::Plus, operands);
+    return result.type != 0 ? canonical(s, result.type) & ~kQualMask : 0;
+}
+
 // A fold expression: the pattern once for each element of its packs. With a comma between,
 // one after another; with an operator that is a function for them, a call for each, what is
 // made so far on the left.
@@ -7794,12 +7805,43 @@ Val fold_expr(Emit* e, u32 node) {
         return e->why != nullptr ? Val{} : made;
     }
     if (op == Tok::AmpAmp || op == Tok::PipePipe) return logical_fold(e, f, op == Tok::AmpAmp);
-    // ("(Counts + ...)": from the right, which for whole numbers all of one type and an
-    // operator that groups either way is the same as from the left.)
+    // ("(Counts + ...)": from the right, for whole numbers and an operator that groups either
+    // way: worked from the left, each step in the type the whole is worked in, which is what
+    // each step from the right gives too. Not where a step from the right is in a narrower
+    // unsigned type, which wraps where the whole does not; a narrower signed one differs only
+    // where it overflows, which it may not. "(e.extent(I) * ... * 1)" of signed chars, longs
+    // or unsigned ints.)
     bool right = !f.left;
     if (right && op != Tok::Plus && op != Tok::Star && op != Tok::Amp && op != Tok::Pipe && op != Tok::Caret) return fail(e, "a fold of this form");
-    QualType right_type = 0;
     if (f.first == 0 && f.use.count == 0) return fail(e, "a fold over no elements");
+    QualType right_type = 0;
+    if (right) {
+        u32 count = f.use.count + (f.first != 0 ? 1 : 0);
+        QualType* promoted = push_array<QualType>(e->scratch, count);
+        for (u32 k = 0; k < count; ++k) {
+            bool alone = k == f.use.count;  // (the value given, the last)
+            u32 before = alone ? 0 : body_pack_begin(&e->typer, f.use, k);
+            promoted[k] = promoted_integer(s, body_expr(&e->typer, alone ? f.first : f.pattern));
+            if (!alone) body_pack_end(&e->typer, f.use, before);
+            if (promoted[k] == 0) return fail(e, "a fold from the right of this kind");
+        }
+        QualType* steps = push_array<QualType>(e->scratch, count);
+        right_type = promoted[count - 1];
+        for (u32 k = count - 1; k-- > 0;) {
+            Expr operands[2] = {};
+            operands[0].type = promoted[k];
+            operands[1].type = right_type;
+            operands[0].category = operands[1].category = kPrvalue;
+            QualType step = expr_operator_builtin(s, op, operands).type;
+            if (step == 0) return fail(e, "a fold from the right of this kind");
+            right_type = canonical(s, step) & ~kQualMask;
+            steps[k] = right_type;
+        }
+        for (u32 k = 0; k + 1 < count; ++k) {
+            const Type st = canonical_type(s, steps[k]);
+            if (steps[k] != right_type && (st.kind != TypeKind::Builtin || !builtin_is_signed(st.builtin))) return fail(e, "a fold from the right of this kind");
+        }
+    }
     Expr so_far = {};
     if (f.first != 0) {
         so_far = body_expr(&e->typer, f.first);
@@ -7811,13 +7853,6 @@ Val fold_expr(Emit* e, u32 node) {
         Val one = expr(e, f.pattern);
         body_pack_end(&e->typer, f.use, before);
         if (e->why != nullptr) return Val{};
-        if (right) {
-            const Type rt = typed.type != 0 ? canonical_type(s, typed.type) : Type{};
-            QualType plain = typed.type != 0 ? canonical(s, typed.type) & ~kQualMask : 0;
-            if (rt.kind != TypeKind::Builtin || !builtin_is_integer(rt.builtin) || (right_type != 0 && plain != right_type)) return fail(e, "a fold from the right of this kind");
-            if (f.first != 0 && i == 0 && (canonical(s, so_far.type) & ~kQualMask) != plain) return fail(e, "a fold from the right of this kind");
-            right_type = plain;
-        }
         if (f.first == 0 && i == 0) {
             so_far = typed;
             made = one;
@@ -7831,6 +7866,7 @@ Val fold_expr(Emit* e, u32 node) {
             // Numbers: the built-in operator, in the type of the two promoted, as "a op b" is.
             Expr operands[2] = {so_far, typed};
             Expr result = expr_operator_builtin(s, op, operands);
+            if (right) result.type = right_type;
             Scalar sc = result.type != 0 ? scalar_of(s, result.type) : Scalar{};
             if (sc.kind != kInt && sc.kind != kFloat) return fail(e, "a fold of numbers of this type");
             Val a = made.is_lvalue ? load(e, made) : made;

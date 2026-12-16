@@ -1,0 +1,49 @@
+template <class T, unsigned long long N>
+struct Array {
+  T elems[N];
+};
+template <class T>
+struct Element {
+  using type = T;
+};
+template <class T, unsigned long long N>
+struct Element<Array<T, N>> {
+  using type = T;
+};
+template <class T, unsigned long long N>
+struct Element<const Array<T, N>> {
+  using type = const T;
+};
+template <class T>
+struct Element<T&> : Element<T> {};
+template <class T, unsigned long long Extent = ~0ull>
+struct View {
+  T* data;
+  unsigned long long size;
+  template <class R>
+  View(R&& r) : data(r.elems), size(sizeof(r.elems) / sizeof(r.elems[0])) {}
+  static constexpr unsigned long long extent = Extent;
+  static constexpr bool is_const = false;
+};
+template <class T, unsigned long long Extent>
+struct View<const T, Extent> {
+  const T* data;
+  unsigned long long size;
+  template <class R>
+  View(R&& r) : data(r.elems), size(sizeof(r.elems) / sizeof(r.elems[0])) {}
+  static constexpr unsigned long long extent = Extent;
+  static constexpr bool is_const = true;
+};
+template <class T, unsigned long long N>
+View(Array<T, N>&) -> View<T, N>;
+template <class T, unsigned long long N>
+View(const Array<T, N>&) -> View<const T, N>;
+template <class R>
+View(R&&) -> View<typename Element<R>::type>;
+int run() {
+  Array<short, 2> a = {{1, 5}};
+  const Array<short, 3> c = {{2, 6, 7}};
+  View v{a};
+  View w(c);
+  return static_cast<int>(v.extent) + (v.is_const ? 10 : 0) + static_cast<int>(w.extent) * 100 + (w.is_const ? 1000 : 0) + v.data[1] * 10000;
+}

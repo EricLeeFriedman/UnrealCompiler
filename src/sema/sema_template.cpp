@@ -1639,6 +1639,30 @@ static int guide_order(Sema* s, Type a, Type b, u32 argc) {
     return a_better ? 1 : -1;
 }
 
+// Of two guides with their parameters deduced, which binds the arguments better: one whose
+// parameter is a reference to the same type less cv-qualified, [over.ics.rank]/3.2.6
+// ("span(array<T, N>&)" before "span(const array<T, N>&)" for an array that is not const).
+// 1 if `a` does, -1 if `b` does, else 0.
+static int binding_order(Sema* s, Type a, Type b, u32 argc) {
+    bool a_better = false;
+    bool b_better = false;
+    for (u32 i = 0; i < argc && i < a.c && i < b.c; ++i) {
+        const Type pa = canonical_type(s, s->type_lists.data[a.b + i]);
+        const Type pb = canonical_type(s, s->type_lists.data[b.b + i]);
+        bool refs = (pa.kind == TypeKind::LValueRef || pa.kind == TypeKind::RValueRef) && (pb.kind == TypeKind::LValueRef || pb.kind == TypeKind::RValueRef);
+        if (!refs) continue;
+        QualType ra = canonical(s, pa.a);
+        QualType rb = canonical(s, pb.a);
+        if ((ra & ~kQualMask) != (rb & ~kQualMask) || ra == rb) continue;
+        u32 qa = qt_quals(ra);
+        u32 qb = qt_quals(rb);
+        if ((qa & qb) == qa) a_better = true;
+        if ((qa & qb) == qb) b_better = true;
+    }
+    if (a_better == b_better) return 0;
+    return a_better ? 1 : -1;
+}
+
 static QualType deduce_alias_arguments(Sema* s, u32 alias, u32 parent, const Expr* args, u32 argc, u32 tok);
 
 // (`preset`: arguments already given for some of the template's parameters, by position, the
@@ -1659,6 +1683,7 @@ static QualType deduce_class_with(Sema* s, u32 tmpl, u32 parent, const Expr* arg
         const Decl& td = p->decls.data[tmpl];
         QualType guided = 0;
         Type guided_written = {};  // the guide's function type as written, where it is a template's
+        Type guided_deduced = {};  // and with its parameters deduced
         u32 guided_guide = 0;      // that guide, where it is a template
         const u32* latest = p->names.find((u64{td.scope} << 32) | kNameDeductionGuide);
         // (The guides of every class template in the namespace are in one list: only this one's
@@ -1683,6 +1708,7 @@ static QualType deduce_class_with(Sema* s, u32 tmpl, u32 parent, const Expr* arg
                 if (guided != 0 && made != guided) return 0;
                 guided = made;
                 guided_written = Type{};
+                guided_deduced = Type{};
                 guided_guide = 0;
                 continue;
             }
@@ -1704,12 +1730,14 @@ static QualType deduce_class_with(Sema* s, u32 tmpl, u32 parent, const Expr* arg
             for (u32 i = 0; i < argc && i < ft.c && converts; ++i) converts = expr_converts(s, args[i], s->type_lists.data[ft.b + i]) != 0;
             if (!converts) continue;
             QualType made = canonical(s, ft.a) & ~kQualMask;
-            // (Two that make different classes: the more specialized, "span(_Ty (&)[_Extent])"
-            // over "span(_Rng&&)" for an array, [over.match.best]/2.5.)
+            // (Two that make different classes: the one that binds the arguments better, then the
+            // more specialized, "span(_Ty (&)[_Extent])" over "span(_Rng&&)" for an array,
+            // [over.match.best]/2.5.)
             QualType written = decl_type_written(s, fn);
             const Type wt = written != 0 ? canonical_type(s, written) : Type{};
             if (guided != 0 && made != guided) {
-                int order = wt.kind == TypeKind::Function && guided_written.kind == TypeKind::Function ? guide_order(s, wt, guided_written, argc) : 0;
+                int order = guided_deduced.kind == TypeKind::Function ? binding_order(s, ft, guided_deduced, argc) : 0;
+                if (order == 0 && wt.kind == TypeKind::Function && guided_written.kind == TypeKind::Function) order = guide_order(s, wt, guided_written, argc);
                 // (Or by deducing each from the other, as function templates are ordered:
                 // "priority_queue(_Iter, _Iter)" over "priority_queue(_Pr, _Container)".)
                 if (order == 0 && guided_guide != 0) order = -function_template_order(s, g, guided_guide, argc);
@@ -1718,6 +1746,7 @@ static QualType deduce_class_with(Sema* s, u32 tmpl, u32 parent, const Expr* arg
             }
             guided = made;
             guided_written = wt;
+            guided_deduced = ft;
             guided_guide = g;
         }
         if (guided != 0) return guided;

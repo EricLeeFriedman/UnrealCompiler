@@ -64,24 +64,24 @@ L0:
   %t26 = call ptr @"??$make_at@$$BY01UItem@@$$V@@YAPEAY01UItem@@PEAY01U0@@Z"(ptr %t25)
   store ptr %t26, ptr %v35, align 8
   %t27 = sext i32 2 to i64
-  %t28 = mul i64 %t27, 16
-  %t29 = call noundef nonnull ptr @"??_U@YAPEAX_K@Z"(i64 %t28)
-  %t30 = mul i64 %t27, 2
+  %t28 = mul i64 %t27, 2
+  %t29 = mul i64 %t28, 8
+  %t30 = call noundef nonnull ptr @"??_U@YAPEAX_K@Z"(i64 %t29)
   store i64 0, ptr %m0, align 8
   br label %L1
 L1:
   %t31 = load i64, ptr %m0, align 8
-  %t32 = icmp ult i64 %t31, %t30
+  %t32 = icmp ult i64 %t31, %t28
   br i1 %t32, label %L2, label %L3
 L2:
-  %t33 = getelementptr inbounds [8 x i8], ptr %t29, i64 %t31
+  %t33 = getelementptr inbounds [8 x i8], ptr %t30, i64 %t31
   %t34 = getelementptr inbounds i8, ptr %t33, i64 4
   store i32 7, ptr %t34, align 4
   %t35 = add i64 %t31, 1
   store i64 %t35, ptr %m0, align 8
   br label %L1
 L3:
-  store ptr %t29, ptr %v36, align 8
+  store ptr %t30, ptr %v36, align 8
   %t36 = load ptr, ptr %v36, align 8
   %t37 = icmp ne ptr %t36, null
   br i1 %t37, label %L4, label %L5

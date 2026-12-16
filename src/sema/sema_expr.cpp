@@ -7794,9 +7794,21 @@ Expr new_expr(Typer* t, u32 node, u32 depth) {
     }
     if (type == 0 || is_unresolved(s, type)) return unknown();
     if (array) {
-        // Further bounds, "new T[n][3]", make the element an array: not followed.
-        u32 close = skip_group(s, end, tn.extra);
-        if (close != tn.extra) return unknown();
+        // Further bounds, "new T[n][3]", make the element an array of them, constants each, the
+        // last the innermost.
+        u32 opens[8] = {};
+        u32 open_count = 0;
+        for (u32 tok = skip_group(s, end, tn.extra); tok != tn.extra; tok = skip_group(s, tok, tn.extra)) {
+            if (!tok_is(s, tok, Tok::LSquare) || open_count == 8) return unknown();
+            opens[open_count++] = tok;
+        }
+        for (u32 i = open_count; i-- > 0;) {
+            const u32* bound = s->p->bounds.find(opens[i]);
+            Value v = {};
+            Why why = Why::None;
+            if (bound == nullptr || !eval_node(s, *bound, t->env, &v, &why) || (!v.is_unsigned && value_signed(v) <= 0)) return unknown();
+            type = type_array(s, type, v.bits, false);
+        }
     }
     // "new (x) T" where x is not a pointer to the memory: an operator new of the program's
     // takes x after the size ("new (Array) T", by Unreal's operator new(size_t, TArray&)).

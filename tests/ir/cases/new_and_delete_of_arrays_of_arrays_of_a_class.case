@@ -1,0 +1,29 @@
+// "new X[n][4]" of a class makes n * 4 objects, each by its constructor, and counts them as
+// "new X[n * 4]" would, so "delete[]" through a pointer to const arrays of them ends each.
+int g = 0;
+int made = 0;
+struct X {
+  int id;
+  X() : id(made++) { ++g; }
+  ~X() { --g; }
+};
+struct Plain {
+  int v;
+  Plain() : v(7) {}
+};
+
+int run() {
+  X (*p)[4] = new X[3][4];
+  int a = g;
+  int last = p[2][3].id;
+  const X (*p2)[4] = p;
+  delete[] p2;
+  int n = 5;
+  X (*q)[2][3] = new X[n][2][3];
+  int b = g;
+  delete[] q;
+  Plain (*r)[3] = new Plain[n][3];
+  int c = r[4][2].v;
+  delete[] r;
+  return a * 100000 + last * 1000 + b * 10 + g + c * 1000000;
+}

@@ -2098,6 +2098,21 @@ bool trait_value(Sema* s, Trait trait, const QualType* types, u32 count, Value* 
                     bool templates = false;
                     if (from_plain.kind == TypeKind::Record && assignment_members(s, target & ~kQualMask, &declares, &can_move, &templates) && !declares && !templates) {
                         result = Answer::No;
+                    } else if (from_plain.kind == TypeKind::Record && trait != Trait::IsTriviallyAssignable && (declares || templates)) {
+                        // (Else by the operator= overload resolution chooses, which only a const
+                        // one can be: "const T& operator=(const T&) const" of a proxy, as
+                        // std::indirectly_writable asks for. Without throwing where that one is
+                        // declared noexcept.)
+                        Expr operands[2] = {expr_of_declared(s, types[0], false), expr_of_declared(s, types[1], false)};
+                        OverloadResult r = operands[0].type != 0 && operands[1].type != 0
+                                               ? resolve_operator(s, 0, kNameOperatorTok + static_cast<u32>(Tok::Equal), operands, 2, false)
+                                               : OverloadResult{};
+                        if (r.kind == Overload::None) result = Answer::No;
+                        if (r.kind == Overload::Chosen && r.decl != 0 && trait == Trait::IsAssignable) result = Answer::Yes;
+                        if (r.kind == Overload::Chosen && r.decl != 0 && trait == Trait::IsNothrowAssignable) {
+                            int no_throw = noexcept_in(s, r.decl, r.inst);
+                            if (no_throw >= 0) result = answer(no_throw == 1);
+                        }
                     }
                     break;
                 }

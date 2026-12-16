@@ -1940,7 +1940,21 @@ bool class_deduction_fails(Sema* s, u32 tmpl, u32 parent, const Expr* args, u32 
         if (gd.kind != DeclKind::FunctionTemplate || gd.target != td.name || gd.scope != td.scope) continue;
         if (++count > 64) return false;
         u32 inst = 0;
-        if (deduce_call(s, g, 0, nullptr, 0, args, argc, &inst) != 0) return false;
+        int deduced = deduce_call(s, g, 0, nullptr, 0, args, argc, &inst);
+        if (deduced < 0) return false;
+        if (deduced == 0) continue;
+        // (Deduced, and still not viable: an argument that does not convert to its parameter,
+        // "ref_view(R&) -> ref_view<R>" given a temporary.)
+        u32 fn = 0;
+        for (u32 c = gd.first_child; c != 0 && fn == 0; c = p->decls.data[c].next) {
+            if (p->decls.data[c].kind == DeclKind::Function) fn = c;
+        }
+        QualType guide = fn != 0 ? decl_type(s, fn, inst) : 0;
+        const Type ft = guide != 0 && !is_unresolved(s, guide) ? canonical_type(s, guide) : Type{};
+        if (ft.kind != TypeKind::Function || ft.c < argc) return false;
+        bool viable = true;
+        for (u32 i = 0; i < argc && viable; ++i) viable = expr_converts(s, args[i], s->type_lists.data[ft.b + i]) != 0;
+        if (viable) return false;
     }
     // Nor does any constructor deduce all of them (an aggregate, with none, is not judged).
     // (The class's definition: the template may be declared before it.)

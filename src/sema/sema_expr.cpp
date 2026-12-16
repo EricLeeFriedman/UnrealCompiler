@@ -1830,9 +1830,11 @@ QualType decltype_auto_variable(Typer* t, u32 decl, u32 depth) {
     const DeclSyntax* sx = syntax_or_null(s, decl);
     u32 init = p->decls.data[decl].init;
     if (sx == nullptr || init == 0 || depth > 48) return 0;
-    u32 tok = sx->spec_first;
-    while (tok < sx->spec_end && (kw_at(s, tok) == Kw::static_ || kw_at(s, tok) == Kw::constexpr_ || kw_at(s, tok) == Kw::inline_)) ++tok;
-    if (tok + 4 != sx->spec_end || kw_at(s, tok) != Kw::decltype_ || !tok_is(s, tok + 1, Tok::LParen) || kw_at(s, tok + 2) != Kw::auto_ || !tok_is(s, tok + 3, Tok::RParen)) return 0;
+    // (The specifiers end with it; before it "static", "constexpr", or a type-constraint,
+    // "same_as<const I&> decltype(auto) x = ...".)
+    if (sx->spec_end < sx->spec_first + 4) return 0;
+    u32 tok = sx->spec_end - 4;
+    if (kw_at(s, tok) != Kw::decltype_ || !tok_is(s, tok + 1, Tok::LParen) || kw_at(s, tok + 2) != Kw::auto_ || !tok_is(s, tok + 3, Tok::RParen)) return 0;
     Tok op = Tok::None;
     if (!simple_declarator(s, decl, &op) || op != Tok::None) return 0;
     const Node in = p->nodes.data[init];
@@ -7749,7 +7751,9 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
                 Expr quick = member_operator(s, Entity{oc.a, oc.d}, qt_quals(canonical(s, object.type)), kNameOperatorSubscript, 1, node_key(t, node));
                 // (Which function it is may not be told by that, though what it returns is: two
                 // that differ in what they take. Then it is chosen below, for the generator.)
-                bool chosen = s->callees.find(node_key(t, node)) != nullptr;
+                const u64* chosen_fn = s->callees.find(node_key(t, node));
+                bool chosen = chosen_fn != nullptr;
+                if (quick.type != 0 && chosen) judge_chosen(t, static_cast<u32>(*chosen_fn));
                 if ((quick.type != 0 && chosen) || index.type == 0) return quick;
                 u32 own = 0;
                 u32 own_inst = 0;
@@ -7758,7 +7762,15 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
                 if (has_own != Found::No) {
                     Expr operands[2] = {object, index};
                     OverloadResult r = resolve_operator(s, t->function, kNameOperatorSubscript, operands, 2, false);
-                    if (r.kind == Overload::Chosen) note_callee(s, node_key(t, node), r.decl, r.inst);
+                    if (r.kind == Overload::Chosen) {
+                        judge_chosen(t, r.decl);
+                        note_callee(s, node_key(t, node), r.decl, r.inst);
+                    }
+                    // (Where validity is judged: none of its operator[] takes the index, and no
+                    // conversion function makes it a pointer for the built-in one. view_interface's
+                    // "template <random_access_range R = D> operator[]" of a view that is none.)
+                    Expr pointer = {};
+                    if (r.kind == Overload::None && t->judging && class_scalar_conversion(s, object, false, &pointer) == 0) t->invalid = true;
                     return r.kind == Overload::Chosen || r.kind == Overload::AllReturn ? r.value : quick.type != 0 ? quick : unknown();
                 }
                 // A class with no operator[] of its own: "[]" is built in, of what its one
@@ -8586,7 +8598,8 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
                         if (one < 0) all = -1;
                     }
                     if (all <= 0) return all;
-                    return type_expr(t, node, 0).type != 0 ? 1 : -1;
+                    if (type_expr(t, node, 0).type != 0) return 1;
+                    return deduced_class_fails(t, n.first, operand) ? 0 : -1;
                 }
                 if (target == 0 && operand != 0 && p->nodes.data[operand].next == 0 && p->nodes.data[operand].kind == NodeKind::InitList &&
                     p->nodes.data[operand].first != 0) {
@@ -8601,7 +8614,10 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
                         if (one < 0) all = -1;
                     }
                     if (all <= 0) return all;
-                    return type_expr(t, node, 0).type != 0 ? 1 : -1;
+                    if (type_expr(t, node, 0).type != 0) return 1;
+                    // (No guide nor constructor takes them: "ref_view{std::move(v)}" of an
+                    // rvalue, which ref_view's guide takes only as an lvalue.)
+                    return deduced_class_fails(t, n.first, p->nodes.data[operand].first) ? 0 : -1;
                 }
             }
             if (operand != 0 && p->nodes.data[operand].next == 0 && p->nodes.data[operand].kind == NodeKind::InitList && p->nodes.data[operand].first == 0) {
@@ -8628,6 +8644,13 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
                         if (all > 0 && !typed_arguments(t, item, given, &count, depth)) all = -1;
                     }
                     if (all <= 0) return all;
+                    // (One value of the class itself, a temporary: it is the object, nothing
+                    // constructed, [dcl.init.list]/3.2. "const_iterator<I>{ranges::begin(r)}" of
+                    // ranges::cbegin.)
+                    if (count == 1 && given[0].type != 0 && given[0].category == kPrvalue &&
+                        (canonical(s, given[0].type) & ~kQualMask) == (canonical(s, target) & ~kQualMask)) {
+                        return 1;
+                    }
                     OverloadResult chosen = constructor_for(t, target, operand, true, 0);
                     if (chosen.kind == Overload::Unknown && chosen.why == kWhyNoCandidate) {
                         // (None of its constructors, every one seen, takes them: ill-formed.)
@@ -9176,9 +9199,19 @@ static int expression_throws(Typer* t, u32 node, u32 depth) {
                     // iterator whose move constructor is noexcept.)
                     if (param_class && !by_reference && given.category != kPrvalue && !copies_trivially(s, param)) {
                         if (pc.kind != TypeKind::Record) return false;
-                        OverloadResult made = resolve_constructor(s, canonical(s, param) & ~kQualMask, &given, 1, true, false);
-                        if (made.kind != Overload::Chosen || made.implicit != 0 || made.decl == 0) return false;
-                        int r = function_throws(s, made.decl, made.inst, depth);
+                        // (As is_nothrow_constructible tells, which follows the copy or move a
+                        // class is given or defaults: "_Fake_copy_init<T>(declval<T&>())" of
+                        // is_nothrow_convertible.)
+                        Type bare = canonical_type(s, given.type);
+                        QualType made_types[2] = {canonical(s, param) & ~kQualMask,
+                                                  type_reference(s, bare.kind == TypeKind::LValueRef || bare.kind == TypeKind::RValueRef ? bare.a : given.type,
+                                                                 given.category == kXvalue)};
+                        int r = constructing_throws(s, made_types, 2);
+                        if (r < 0) {
+                            OverloadResult made = resolve_constructor(s, made_types[0], &given, 1, true, false);
+                            if (made.kind != Overload::Chosen || made.implicit != 0 || made.decl == 0) return false;
+                            r = function_throws(s, made.decl, made.inst, depth);
+                        }
                         if (r == 1) {
                             result = 1;
                             return true;

@@ -1,0 +1,56 @@
+// What a requires-expression asks of copies, subscripts and class template argument deduction:
+// a copy constructor defaulted beside a move one throws only as its members' copies do; a braced
+// temporary of the class itself is that object; no array is made from another; a guide that
+// takes only an lvalue does not take a temporary; a subscript no operator[] takes, or one that is
+// deleted, is ill-formed; "same_as<T> decltype(auto)" is a type-constrained decltype(auto).
+template <class T> T&& move_it(T& t) { return static_cast<T&&>(t); }
+template <class T> T&& make() noexcept;
+template <class A, class B> constexpr bool same = false;
+template <class A> constexpr bool same<A, A> = true;
+template <class A, class B> concept same_as = same<A, B>;
+
+struct holder {
+    holder(const holder&) = default;
+    holder(holder&& other) noexcept : value(other.value) {}
+    holder(int v) : value(v) {}
+    int value;
+};
+template <class T> T copy_of(T) noexcept;
+
+struct maker {
+    holder get() const { return holder(5); }
+};
+
+template <class X> struct by_ref {
+    template <class O> by_ref(O&&) {}
+};
+template <class X> by_ref(X&) -> by_ref<X>;
+
+template <class X> concept big = sizeof(X) > 100;
+template <class D> struct indexed {
+    template <big R = D> int operator[](int) { return 1; }
+};
+struct small_one : indexed<small_one> { int x; };
+struct large_one : indexed<large_one> { int x[40]; };
+struct deleted_index { int operator[](int) = delete; };
+
+template <class T> concept nothrow_copied = requires { requires noexcept(copy_of<T>(make<T&>())); };
+template <class T> concept braced_from_temporary = requires(const maker& m) { T{m.get()}; };
+template <class T> concept by_ref_from_temporary = requires(T&& t) { by_ref{move_it(t)}; };
+template <class T> concept by_ref_from_lvalue = requires(T& t) { by_ref{t}; };
+template <class T> concept subscripted = requires(T& t) { t[0]; };
+
+int run() {
+    int n = 0;
+    n |= nothrow_copied<holder> ? 1 : 0;
+    n |= braced_from_temporary<holder> ? 2 : 0;
+    n |= __is_constructible(int[3], int[3]) ? 4 : 0;
+    n |= by_ref_from_temporary<holder> ? 8 : 0;
+    n |= by_ref_from_lvalue<holder> ? 16 : 0;
+    n |= subscripted<small_one> ? 32 : 0;
+    n |= subscripted<large_one> ? 64 : 0;
+    n |= subscripted<deleted_index> ? 128 : 0;
+    large_one big_one = {};
+    same_as<int> decltype(auto) got = big_one[0];
+    return n + got;
+}

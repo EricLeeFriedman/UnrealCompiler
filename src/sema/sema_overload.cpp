@@ -3220,7 +3220,7 @@ int expr_converts(Sema* s, const Expr& value, QualType to) {
     return c.rank == Rank::None ? 0 : c.rank == Rank::Unknown ? -1 : 1;
 }
 
-OverloadResult resolve_literal_operator(Sema* s, u32 function, u32 at, Str suffix, const Expr* args, u32 argc) {
+OverloadResult resolve_literal_operator(Sema* s, u32 function, u32 at, Str suffix, const Expr* args, u32 argc, const TArg* written, u32 written_count) {
     OverloadResult out = {};
     out.kind = Overload::Unknown;
     out.why = kWhyArgument;
@@ -3228,6 +3228,8 @@ OverloadResult resolve_literal_operator(Sema* s, u32 function, u32 at, Str suffi
     Temp temp = temp_begin(&s->scratch);
     Set set = {};
     set.s = s;
+    set.written = written;
+    set.written_count = written_count;
     set.suffix = suffix;
     // (A using-directive in a block the literal is in, "using namespace tdm::ang_literals;".)
     set.directives_at = at;

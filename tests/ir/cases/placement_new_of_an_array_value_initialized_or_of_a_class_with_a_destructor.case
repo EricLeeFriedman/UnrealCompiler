@@ -1,0 +1,17 @@
+// "new (p) T[n]" by the placement form that allocates nothing keeps no count in front of the
+// objects, so a class with a destructor is made in place like any other, and "new (p) T[n]{}"
+// value-initializes each: zeros for pointers, the default constructor for a class.
+
+
+inline void* operator new(unsigned long long, void* p) noexcept { return p; }
+inline void* operator new[](unsigned long long, void* p) noexcept { return p; }
+int g = 0;
+struct N { int v; N() noexcept : v(5) { ++g; } ~N() { --g; } };
+struct H;
+using P = H*;
+int t1() { alignas(P) unsigned char b[sizeof(P)]; P* q = new (b) P{}; return *q == nullptr; }
+int t2() { alignas(P) unsigned char b[sizeof(P)]; auto q = ::new (static_cast<void*>(b)) P[1]{}; return q[0] == nullptr; }
+int t3() { alignas(N) unsigned char b[sizeof(N)]; N* q = ::new (static_cast<void*>(b)) N[1]{}; return q[0].v; }
+int t4() { alignas(N) unsigned char b[sizeof(N)]; N* q = ::new (b) N[1]; return q[0].v + g; }
+int t5() { alignas(N) unsigned char b[sizeof(N)]; N* q = new (b) N{}; return q->v; }
+int run() { return t1() + t2()*10 + t3()*100 + t4()*1000 + t5()*10000; }

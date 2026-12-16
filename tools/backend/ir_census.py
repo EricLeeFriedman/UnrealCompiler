@@ -228,7 +228,7 @@ MD_STRING = re.compile(r'!"([^"\n]*)"')
 CALL_C = re.compile(r"^  (?:%[-\w$.]+ = )?(?:tail |musttail |notail )?(?:call|invoke) [^@\n]*@\"?([A-Za-z_][\w$.]*)\"?\(", re.M)
 CALL_COLD = re.compile(r"^  (?:%[-\w$.]+ = )?(?:call|invoke) [^@\n]*@\"\?\??(\w*(?:Fail|Ensure|Fatal|Log|Assert)\w*)@", re.M)
 SWITCH = re.compile(r"^  switch [^\n]*\[\n((?:    [^\n]*\n)*)", re.M)
-STATIC_INIT = ('"??__E', '"??__F', "_GLOBAL__")
+STATIC_INIT = ('"??__E', '"??__F', "_GLOBAL__", "global.init.", '"global.init.')
 
 
 def bucket(n: int) -> int:
@@ -676,6 +676,8 @@ def cmd_suite(args) -> int:
     names = json.load(open(os.path.join(args.work, "jobs.json")))["jobs"]
     if args.only:
         names = [n for n in names if any(o in n for o in args.only)]
+    if args.every > 1:
+        names = [n for i, n in enumerate(names) if i % args.every == args.every // 2]
     if args.limit:
         names = names[:args.limit]
     os.makedirs(args.out, exist_ok=True)
@@ -1040,6 +1042,8 @@ def read_shape(line: str) -> list:
                 add(("calls: kind", kind + ", direct"))
             elif callee.startswith("%"):
                 add(("calls: kind", kind + ", indirect"))
+            elif callee.startswith("null"):
+                add(("calls: kind", kind + ", of a null pointer constant"))
             elif callee.startswith("asm"):
                 add(("calls: kind", kind + ", inline assembly"))
             else:
@@ -1363,7 +1367,7 @@ def cmd_report(args) -> int:
     w("### Run-time and C library functions called by name\n")
     w("Calls of functions with C names (not C++-mangled), which the backend or its tests must know: the C++ run time's, the C library's and the compiler's own helpers. "
       "Lambdas and local statics, which our frontend also gives plain names, are left out.\n")
-    c_calls = {k: v for k, v in T.get("call.c", {}).items() if not k.startswith("llvm.") and not re.match(r"(lambda|static|thunk|\.str|__nop$)", k)}
+    c_calls = {k: v for k, v in T.get("call.c", {}).items() if not k.startswith("llvm.") and not re.match(r"(lambda|static|thunk|global\.init|\.str|__nop$)", k)}
     c_modules = {k: v for k, v in TM.get("call.c", {}).items()}
     w(counted(c_calls, exact=c_modules, top=80, key_name="function"))
 
@@ -1417,7 +1421,7 @@ def cmd_report(args) -> int:
     w(counted(T.get("global.type", {}), exact=TM.get("global.type", {}), top=30))
     w("### Keywords in initializers\n")
     w("Counted once for each variable whose initializer has the word.\n")
-    w(counted({k: v for k, v in T.get("global.word", {}).items() if not SCALAR.fullmatch(k)}, exact=TM.get("global.word", {})))
+    w(counted({k: v for k, v in T.get("global.word", {}).items() if not SCALAR.fullmatch(k) and k != "to" and not re.search(r"lambda|_\d", k)}, exact=TM.get("global.word", {}), top=20))
     if T.get("global.constexpr"):
         w("### Constant expressions in initializers\n")
         w(counted(T["global.constexpr"], exact=TM["global.constexpr"]))
@@ -1455,6 +1459,12 @@ def cmd_report(args) -> int:
             ["instructions from a `cleanuppad` to its `cleanupret` (exception cleanup)", "cold: instructions in cleanup pads", "cold: cleanup pads", "pads"],
             ["instructions in start-up functions (dynamic initializers, their `atexit` destructors, and `llvm.global_ctors` entries)", "cold: instructions in start-up functions", "cold: start-up functions", "functions"]]
     rows = [[a, num(tot.get(k, 0)), pct(tot.get(k, 0), n_instr), f"{num(tot.get(k2, 0))} {unit}", num(TM["total"].get(k, 0))] for a, k, k2, unit in cold]
+    if args.startup_sample:
+        # (The whole run's count missed the frontend's global.init functions; a later sample has them.)
+        st = json.load(open(os.path.join(args.startup_sample, "suite.json")))["tables"]["total"]
+        k, k2 = "cold: instructions in start-up functions", "cold: start-up functions"
+        rows[-1] = [cold[-1][0] + f", from a sample of {num(st['modules'][0])} modules", num(st[k][0]), pct(st[k][0], st["instructions"][0]) + " of the sample",
+                    f"{num(st[k2][0])} functions", num(st[k][1])]
     rows.append(["`invoke` instructions (calls with an unwind edge)", num(S.get("opcode", {}).get("invoke", 0)), pct(S.get("opcode", {}).get("invoke", 0), n_instr), "", ""])
     w(md_table(["", "instructions", "share of all", "in", "modules"], rows, right=(1, 2, 3, 4)))
     if T.get("call.cold"):
@@ -1647,6 +1657,7 @@ def main(argv=None) -> int:
     sp.add_argument("--llvm-timeout", type=int, default=1800)
     sp.add_argument("--only", action="append")
     sp.add_argument("--limit", type=int, default=0)
+    sp.add_argument("--every", type=int, default=1, help="only one job in this many (a quick sample)")
     sp.add_argument("--restart", action="store_true")
     sp.set_defaults(fn=cmd_suite)
     sp = sub.add_parser("origin")
@@ -1666,6 +1677,7 @@ def main(argv=None) -> int:
     sp.add_argument("--intro", help="text to put first")
     sp.add_argument("--time-every", type=int, default=8)
     sp.add_argument("--origin-every", type=int, default=128)
+    sp.add_argument("--startup-sample", help="the --out of a suite --every N run, for the start-up functions' row")
     sp.add_argument("--shapes", type=int, default=5000, help="how many of the most common shapes the data keeps")
     sp.set_defaults(fn=cmd_report)
     args = p.parse_args(argv)

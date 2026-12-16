@@ -1104,6 +1104,7 @@ Answer assignable_from_scalar(Sema* s, QualType cls, QualType source, bool rvalu
     if (scope == 0) return Answer::Unknown;
     bool unknown = false;
     bool templates = false;
+    bool foreign = false;  // an operator= that takes something that is not an object of the class
     const u32* assigns = p->names.find((u64{scope} << 32) | (kNameOperatorTok + static_cast<u32>(Tok::Equal)));
     for (u32 x = assigns != nullptr ? *assigns : 0, steps = 0; x != 0 && steps < 64; x = p->decls.data[x].prev_named, ++steps) {
         const Decl& d = p->decls.data[x];
@@ -1114,21 +1115,27 @@ Answer assignable_from_scalar(Sema* s, QualType cls, QualType source, bool rvalu
         }
         if (d.kind != DeclKind::Function || (d.flags & kDeclTemplated)) {
             unknown = true;
+            foreign = true;
             continue;
         }
         QualType type = decl_type(s, x, env);
         const Type ft = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type) : Type{};
         if (ft.kind != TypeKind::Function || ft.c != 1) {
             unknown = true;
+            foreign = true;
             continue;
         }
         QualType taken = canonical(s, s->type_lists.data[ft.b]);
         const Type tc = type_of(s, taken);
         if (tc.kind == TypeKind::LValueRef || tc.kind == TypeKind::RValueRef) taken = canonical(s, tc.a);
         if (type_of(s, taken).kind == TypeKind::Record) {
-            if ((taken & ~kQualMask) != cls) unknown = true;
+            if ((taken & ~kQualMask) != cls) {
+                unknown = true;
+                foreign = true;
+            }
             continue;
         }
+        foreign = true;
         Answer fits = converts(s, source, taken & ~kQualMask, why);
         if (fits == Answer::Yes) return Answer::Yes;
         if (fits == Answer::Unknown) unknown = true;
@@ -1145,6 +1152,16 @@ Answer assignable_from_scalar(Sema* s, QualType cls, QualType source, bool rvalu
         if (r.kind == Overload::None && (quals & kQualConst) && !unknown) return Answer::No;
     }
     if (unknown) return Answer::Unknown;
+    if (!foreign && !templates) {
+        // Only the copy and move assignments, its own or the ones it is given: they take an object
+        // made from the value, by a constructor that is not explicit ("optional<W> = 42" asks
+        // "W& = const int&").
+        u32 facts = 0;
+        if (class_facts(s, c.a, c.d, &facts, why, 0) && !(facts & (kClassUnknown | kClassDeletedCopy | kClassReferenceOrConst | kClassMoveNoCopyAssign)) &&
+            converts(s, source, cls, why) == Answer::Yes) {
+            return Answer::Yes;
+        }
+    }
     // (A constructor that takes the value would make an object to assign from.)
     const u32* constructors = p->names.find((u64{scope} << 32) | kNameConstructor);
     for (u32 x = constructors != nullptr ? *constructors : 0, steps = 0; x != 0 && steps < 64; x = p->decls.data[x].prev_named, ++steps) {
@@ -1382,6 +1399,18 @@ Answer assignable_by_conversion(Sema* s, QualType cls, QualType source) {
     operands[1].category = st.kind == TypeKind::LValueRef ? kLvalue : kXvalue;
     OverloadResult r = resolve_operator(s, 0, kNameOperatorTok + static_cast<u32>(Tok::Equal), operands, 2, false);
     if (r.kind == Overload::None && declares_copy_assignment_alone(s, cls, def, env)) return Answer::No;
+    if (r.kind == Overload::None) {
+        // No operator= of its own, templates either: the copy and move assignments it is given
+        // take an object made from the value, so it is assignable where it converts.
+        bool declares = false;
+        bool can_move = false;
+        bool templates = false;
+        u32 facts = 0;
+        if (assignment_members(s, cls, &declares, &can_move, &templates) && !declares && !templates && class_facts(s, c.a, c.d, &facts, &why, 0) &&
+            !(facts & (kClassUnknown | kClassDeletedCopy | kClassReferenceOrConst | kClassMoveNoCopyAssign)) && converts(s, source, cls, &why) == Answer::No) {
+            return Answer::No;
+        }
+    }
     if (r.kind != Overload::Chosen || r.decl == 0) return Answer::Unknown;
     const Decl& d = p->decls.data[r.decl];
     u32 owner = p->scopes.data[d.scope].owner;

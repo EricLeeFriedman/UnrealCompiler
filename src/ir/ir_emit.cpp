@@ -11668,14 +11668,14 @@ Val new_expr(Emit* e, u32 node) {
             if (canonical_type(s, made).kind == TypeKind::Array) {
                 // An array of arrays, "new Row[n]" of "using Row = T[89]": each object of the
                 // innermost element made by its constructor, if that does something.
-                u64 per = 0;
-                QualType element = innermost_element(s, made, &per);
+                u64 in_each = 0;
+                QualType element = innermost_element(s, made, &in_each);
                 if (canonical_type(s, element).kind == TypeKind::Record && !default_does_nothing(e, element, 0)) {
                     u64 element_size = 0;
                     u32 element_align = 0;
                     if (!sema_size_align(s, element, &element_size, &element_align, &why)) return fail(e, "new of this type");
                     Str total = temp_name(e);
-                    putf(e->out, "  %.*s = mul i64 %.*s, %llu\n", S(total), S(elements), static_cast<unsigned long long>(per));
+                    putf(e->out, "  %.*s = mul i64 %.*s, %llu\n", S(total), S(elements), static_cast<unsigned long long>(in_each));
                     construct_each(e, element, has_init ? init : 0, v.text, total, element_size);
                     return v;
                 }

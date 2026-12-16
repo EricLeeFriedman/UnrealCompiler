@@ -1,0 +1,13 @@
+struct Empty {};
+struct Pair { int a; double b[3]; };
+struct Nested { Pair p; Empty e; };
+int run() {
+  int r = 0;
+  if constexpr (__is_literal_type(Empty)) r += 1;
+  if constexpr (__is_literal_type(Pair)) r += 2;
+  if constexpr (__is_literal_type(Nested)) r += 4;
+  if constexpr (__is_literal_type(Nested[2])) r += 8;
+  if constexpr (__is_literal_type(void)) r += 16;
+  if constexpr (__is_literal_type(void())) r += 32;
+  return r;
+}

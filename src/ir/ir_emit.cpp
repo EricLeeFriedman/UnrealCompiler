@@ -27138,6 +27138,9 @@ static bool eh_may_throw(const Emit* e, const char* line, u64 len, u64 call_at) 
         u64 n = static_cast<u64>(open - name);
         if (n != 0 && name[n - 1] == '"') --n;
         const Str callee = Str{name, n};
+        // (A lambda's body, named "lambda.N", is no C function: its call throws as the lambda's
+        // body does, "[]() -> double { rethrow_exception(...); }" called in a try.)
+        if (n > 7 && std::memcmp(name, "lambda.", 7) == 0) return true;
         const u32* at = e->m->used_index.find(hash_str(callee));
         if (at == nullptr || *at == 0) return false;
         u32 index = *at - 1;

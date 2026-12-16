@@ -855,7 +855,8 @@ static WrittenResult written_result(Sema* s, u32 fn) {
         }
         if (tok_is(s, tok, Tok::LParen)) ++depth;
         if (tok_is(s, tok, Tok::RParen) && depth != 0) --depth;
-        if (depth == 0 && tok_is(s, tok, Tok::Arrow)) return WrittenResult{};
+        // (Not the "->" of "operator->", which is the function's name.)
+        if (depth == 0 && tok_is(s, tok, Tok::Arrow) && !(tok > 0 && kw_at(s, tok - 1) == Kw::operator_)) return WrittenResult{};
     }
     w.placeholder = placeholder;
     w.quals = quals;

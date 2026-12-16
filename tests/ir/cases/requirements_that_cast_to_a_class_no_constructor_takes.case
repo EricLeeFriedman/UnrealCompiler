@@ -1,0 +1,22 @@
+// "T(u)" in a requires-expression: false where no constructor of T takes u, and for a class
+// template's name where no constructor or guide deduces it, one taking a pack of at least two
+// counted out for a single argument.
+struct Plain { Plain(); explicit Plain(unsigned long long n); Plain(const Plain&); };
+
+template <class T>
+struct Wrapper {
+    T value;
+    Wrapper();
+    Wrapper(const Wrapper& other);
+    template <class A, class B, class... Rest> Wrapper(A&& a, B&& b, Rest&&... rest);
+};
+
+template <class T, class X> concept CastsTo = requires(X&& x) { T(static_cast<X&&>(x)); };
+template <class X> concept DeducesWrapper = requires(X&& x) { Wrapper(static_cast<X&&>(x)); };
+
+template <bool B> int truth() { return B ? 1 : 0; }
+
+int run() {
+    return truth<CastsTo<Plain, int>>() + 2 * truth<CastsTo<Plain, int*>>() + 4 * truth<CastsTo<Plain, Plain&>>() +
+           8 * truth<DeducesWrapper<int*>>();
+}

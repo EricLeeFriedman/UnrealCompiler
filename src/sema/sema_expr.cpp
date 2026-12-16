@@ -5367,6 +5367,26 @@ static bool lists_make_parameters(Typer* t, const OverloadResult& r, const Expr*
             if (element.kind == TypeKind::Pointer && (canonical(s, element.a) & ~kQualMask) == (canonical(s, args[i].type) & ~kQualMask)) continue;
         }
         if (pc.kind == TypeKind::Array && pc.b != 0 && !(pc.flags & kTypeIncomplete) && args[i].list_count != 0 && args[i].list_count <= pc.b &&
+            canonical_type(s, pc.a).kind == TypeKind::Builtin && canonical_type(s, pc.a).builtin == Builtin::Bool) {
+            // (Of a bool, from a pointer: narrowing, [dcl.init.list]/7 since C++20, so ill-formed:
+            // "bool (&&)[1]" given "{p}", which keeps a bool out of variant<string, bool>'s
+            // converting constructor for a string literal.)
+            bool narrows = false;
+            for (u32 item = p->nodes.data[list_nodes[i]].first; item != 0 && !narrows; item = p->nodes.data[item].next) {
+                NodeKind kind = p->nodes.data[item].kind;
+                if (kind == NodeKind::InitList || kind == NodeKind::Pack || kind == NodeKind::Designator) break;
+                Expr one = type_expr(t, item, depth + 1);
+                if (one.type == 0 || is_unresolved(s, one.type)) break;
+                TypeKind from_kind = canonical_type(s, one.type).kind;
+                narrows = from_kind == TypeKind::Pointer || from_kind == TypeKind::Array || from_kind == TypeKind::Function || from_kind == TypeKind::MemberPointer;
+            }
+            if (narrows) {
+                t->invalid = true;
+                made = false;
+                break;
+            }
+        }
+        if (pc.kind == TypeKind::Array && pc.b != 0 && !(pc.flags & kTypeIncomplete) && args[i].list_count != 0 && args[i].list_count <= pc.b &&
             (!args[i].list_uniform || args[i].type == 0 || is_unresolved(s, args[i].type) || canonical_type(s, args[i].type).kind != TypeKind::Builtin)) {
             // (Of any other initializers, each converting to the element: "make_shared<string[2]>({"a",
             // "bc"})".)

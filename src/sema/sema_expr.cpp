@@ -5283,12 +5283,26 @@ static int list_converts_to_numbers(Typer* t, u32 list, QualType from, QualType 
         narrows = true;
     }
     if (!narrows) return 1;
+    bool all_fit = from_int && to_int && es < 8;
     for (u32 item = s->p->nodes.data[list].first; item != 0; item = s->p->nodes.data[item].next) {
         Value v = {};
         Why why = Why::None;
-        if (eval_node(s, item, t->env, &v, &why) || why == Why::Dependent) return -1;
+        // (A constant: the value says whether it fits the element, "{1, 2}" for "const unsigned
+        // (&)[2]"; one that is no constant narrows.)
+        if (!eval_node(s, item, t->env, &v, &why)) {
+            if (why == Why::Dependent) return -1;
+            return 0;
+        }
+        if (!all_fit) return -1;
+        bool negative = !v.is_unsigned && (v.bits >> (v.width - 1) & 1) != 0;
+        u32 bits = es * 8;
+        u64 magnitude = negative ? (~v.bits + 1) & (v.width == 64 ? ~u64{0} : (u64{1} << v.width) - 1) : v.bits;
+        bool fits_item;
+        if (builtin_is_signed(e.builtin)) fits_item = negative ? magnitude <= (u64{1} << (bits - 1)) : magnitude < (u64{1} << (bits - 1));
+        else fits_item = !negative && magnitude < (u64{1} << bits);
+        if (!fits_item) return 0;
     }
-    return 0;
+    return 1;
 }
 
 static bool lists_make_parameters(Typer* t, const OverloadResult& r, const Expr* args, const u32* list_nodes, u32 listed, u32 depth) {

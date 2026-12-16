@@ -1812,8 +1812,11 @@ static QualType deduce_class_with(Sema* s, u32 tmpl, u32 parent, const Expr* arg
             // "pair<const K, V>", over "M(initializer_list<pair<K, V>>) -> M<K, V>".)
             Type ctor_written = {};
             QualType implicit = deduce_class_with(s, tmpl, parent, args, argc, tok, preset, preset_count, true, &ctor_written);
+            // (Only where a constructor of the class it makes takes the arguments: a constructor
+            // template whose default template argument rules it out, std::tuple's
+            // "tuple(_Tag, _This2&&, _Rest2&&...)" for an _Exact_args_t, is no guide.)
             if (implicit != 0 && (canonical(s, implicit) & ~kQualMask) != guided && ctor_written.kind == TypeKind::Function &&
-                guide_order(s, ctor_written, guided_written, argc) > 0) {
+                guide_order(s, ctor_written, guided_written, argc) > 0 && resolve_constructor(s, implicit, args, argc, false, false).kind == Overload::Chosen) {
                 return implicit;
             }
         }

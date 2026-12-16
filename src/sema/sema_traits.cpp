@@ -228,6 +228,17 @@ const u32 kClassInherited = kClassUnknown | kClassNonTrivialDefault | kClassNonT
 
 bool class_facts(Sema* s, u32 decl, u32 inst, u32* out, Why* why, u32 depth);
 
+// A copy or move assignment operator a class declares whose requires-clause holds, and the facts
+// it adds if it is eligible.
+struct AssignSeen {
+    u32 decl;
+    u32 adds;
+    bool move;
+    bool constrained;
+};
+UC_ASSERT_PLAIN_DATA(AssignSeen);
+const u32 kAssignsKept = 8;
+
 // The access of each field of `def` in order: 0 public, 1 protected, 2 private. Returns whether
 // they all have the same.
 bool fields_same_access(Sema* s, u32 def) {
@@ -356,6 +367,8 @@ u32 compute_facts(Sema* s, u32 def, u32 inst, u32 depth) {
     bool constrained_dtor = false;    // a destructor whose requires-clause holds
     u32 plain_dtor = 0;               // the facts of its destructor with no requires-clause
     bool declares_copy_assign = false;
+    AssignSeen assigns[kAssignsKept] = {};  // its copy and move assignments whose clauses hold
+    u32 assign_count = 0;
     Entity self = {def, inst};
     for (u32 c = d.first_child; c != 0; c = p->decls.data[c].next) {
         const Decl member = p->decls.data[c];
@@ -488,15 +501,38 @@ u32 compute_facts(Sema* s, u32 def, u32 inst, u32 depth) {
                         if (!(extra & kSyntaxDeleted) && constrained) constrained_copy = true;
                     }
                 } else if (is_assign) {
-                    if (provided) facts |= move ? kClassNonTrivialMoveAssign : kClassNonTrivialCopyAssign;
-                    if ((extra & kSyntaxDefaulted) && !(extra & kSyntaxDeleted) && move) facts |= kClassDefaultedMoveAssign;
+                    // (One whose requires-clause does not hold is none; of those that hold, one
+                    // that a more constrained one beats is not eligible, [class.prop]/1, so what
+                    // they add waits for all of them, below.)
+                    bool constrained = has_trailing_requires(s, c);
+                    int holds = constrained ? trailing_clause_holds(s, c, inst) : 1;
+                    if (holds < 0) facts |= kClassUnknown;
+                    if (holds == 0) continue;
+                    u32 adds = 0;
+                    if (provided) adds |= move ? kClassNonTrivialMoveAssign : kClassNonTrivialCopyAssign;
+                    if ((extra & kSyntaxDefaulted) && !(extra & kSyntaxDeleted) && move) adds |= kClassDefaultedMoveAssign;
                     // (Not "operator=(const volatile T&) = delete": a volatile source is no copy of the usual kind.)
-                    if ((extra & kSyntaxDeleted) && !move && !(by_ref && (qt_quals(canonical(s, pt.a)) & kQualVolatile))) facts |= kClassDeletedCopyAssign;
+                    if ((extra & kSyntaxDeleted) && !move && !(by_ref && (qt_quals(canonical(s, pt.a)) & kQualVolatile))) adds |= kClassDeletedCopyAssign;
+                    if (assign_count < kAssignsKept) {
+                        assigns[assign_count] = AssignSeen{c, adds, move, constrained};
+                        ++assign_count;
+                    } else {
+                        facts |= adds;
+                    }
                 }
             }
         } else if (member.kind == DeclKind::FunctionTemplate && member.name == kNameConstructor) {
             facts |= kClassUserCtor;
         }
+    }
+    for (u32 i = 0; i < assign_count; ++i) {
+        const AssignSeen& a = assigns[i];
+        bool beaten = false;
+        for (u32 j = 0; j < assign_count && !beaten; ++j) {
+            const AssignSeen& b = assigns[j];
+            beaten = j != i && b.move == a.move && b.constrained && (!a.constrained || trailing_clause_order(s, b.decl, a.decl) < 0);
+        }
+        if (!beaten) facts |= a.adds;
     }
     // A default constructor of its own that it provides is not deleted by a base's or member's
     // (std::vector's, whose _Compressed_pair has none).

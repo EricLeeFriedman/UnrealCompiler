@@ -20932,10 +20932,11 @@ static void compare_members(Emit* e, const RecordLayout& layout, Str self, Str o
     }
 }
 
-// The body of a defaulted operator<=> of a class whose members are numbers, enums and pointers
-// (as semantic analysis gives it std::strong_ordering or std::partial_ordering, one signed byte):
-// the members compared in order, the first two that differ deciding: -1 less, 1 greater, and
-// for floating numbers neither -128, unordered as Microsoft's library has it; 0 if all are equal.
+// The body of a defaulted operator<=> of a class whose members are numbers, enums, pointers,
+// classes and arrays of those (as semantic analysis gives it a comparison category, one signed
+// byte): the members compared in order, the first two that differ deciding: -1 less, 1 greater,
+// and for floating numbers neither -128, unordered as Microsoft's library has it; 0 if all are
+// equal. Members of a class by its operator<=>, whose result's byte, where not 0, is the answer.
 static void order_members(Emit* e, const RecordLayout& layout, Str self, Str other) {
     Sema* s = e->s;
     const Parser* p = s->p;
@@ -20950,6 +20951,11 @@ static void order_members(Emit* e, const RecordLayout& layout, Str self, Str oth
     }
     u32 outcome[3] = {e->labels++, e->labels++, e->labels++};  // less, greater, unordered
     const int values[3] = {-1, 1, -128};
+    // (Of members of a class, compared by its own operator<=>: the byte that gives, where it is
+    // not 0, which the comparison categories all hold as this one does.)
+    u32 decided = 0;
+    Str decided_value = {};
+    bool any_decided = false;
     for (u32 i = 0; i < layout.field_count && e->why == nullptr; ++i) {
         u32 field = s->field_decls.data[layout.first_field + i];
         bool bit_field = false;
@@ -20960,59 +20966,123 @@ static void order_members(Emit* e, const RecordLayout& layout, Str self, Str oth
         field_bit_width(s, field, layout.inst, &bit_field);
         u64 bits = s->field_offsets.data[layout.first_field + i];
         QualType field_type = decl_type(s, field, layout.inst);
+        // (An array: element by element.)
+        u64 elements = 1;
+        Type ft = field_type != 0 && !is_unresolved(s, field_type) ? canonical_type(s, field_type) : Type{};
+        while (ft.kind == TypeKind::Array && elements <= 256) {
+            elements *= ft.b;
+            field_type = ft.a;
+            ft = canonical_type(s, field_type);
+        }
         Scalar sc = field_type != 0 && !is_unresolved(s, field_type) ? scalar_of(s, field_type) : Scalar{};
-        if (bit_field || bits % 8 != 0 || (sc.kind != kInt && sc.kind != kBool && sc.kind != kPointer && sc.kind != kFloat)) {
+        bool by_class = ft.kind == TypeKind::Record;
+        if (bit_field || bits % 8 != 0 || elements > 256 || (!by_class && sc.kind != kInt && sc.kind != kBool && sc.kind != kPointer && sc.kind != kFloat)) {
             fail(e, "a defaulted operator<=> of a member of this kind");
             return;
         }
-        ensure_block(e);
         u32 field_align = 0;
         u64 field_size = 0;
         Why why = Why::None;
         if (!sema_size_align(s, field_type, &field_size, &field_align, &why)) field_align = 1;
-        Str left = offset_address(e, self, bits / 8);
-        Str right = offset_address(e, other, bits / 8);
-        Str a = temp_name(e);
-        Str b = temp_name(e);
-        putf(e->out, "  %.*s = load %s, ptr %.*s, align %u\n", S(a), reg_type(sc), S(left), field_align);
-        putf(e->out, "  %.*s = load %s, ptr %.*s, align %u\n", S(b), reg_type(sc), S(right), field_align);
-        const char* less = sc.kind == kFloat ? "fcmp olt" : sc.kind == kInt && sc.is_signed ? "icmp slt" : "icmp ult";
-        const char* greater = sc.kind == kFloat ? "fcmp ogt" : sc.kind == kInt && sc.is_signed ? "icmp sgt" : "icmp ugt";
-        Str is_less = temp_name(e);
-        putf(e->out, "  %.*s = %s %s %.*s, %.*s\n", S(is_less), less, reg_type(sc), S(a), S(b));
-        u32 not_less = e->labels++;
-        branch_if(e, is_less, outcome[0], not_less);
-        begin_block(e, not_less);
-        Str is_greater = temp_name(e);
-        putf(e->out, "  %.*s = %s %s %.*s, %.*s\n", S(is_greater), greater, reg_type(sc), S(a), S(b));
-        u32 next = e->labels++;
-        if (sc.kind == kFloat) {
-            // (Neither less nor greater nor equal: unordered.)
-            u32 not_greater = e->labels++;
-            branch_if(e, is_greater, outcome[1], not_greater);
-            begin_block(e, not_greater);
-            Str is_equal = temp_name(e);
-            putf(e->out, "  %.*s = fcmp oeq %s %.*s, %.*s\n", S(is_equal), reg_type(sc), S(a), S(b));
-            branch_if(e, is_equal, next, outcome[2]);
-        } else {
-            branch_if(e, is_greater, outcome[1], next);
+        for (u64 k = 0; k < elements && e->why == nullptr; ++k) {
+            ensure_block(e);
+            Str left = offset_address(e, self, bits / 8 + k * field_size);
+            Str right = offset_address(e, other, bits / 8 + k * field_size);
+            if (by_class) {
+                Expr operands[2] = {};
+                for (Expr& operand : operands) {
+                    operand.type = (canonical(s, field_type) & ~kQualMask) | kQualConst;
+                    operand.category = kLvalue;
+                }
+                OverloadResult chosen = resolve_operator(s, e->fn, kNameOperatorTok + static_cast<u32>(Tok::Spaceship), operands, 2, false);
+                u64 got_size = 0;
+                u32 got_align = 0;
+                Why got_why = Why::None;
+                if (chosen.kind != Overload::Chosen || chosen.decl == 0 || chosen.value.type == 0 || canonical_type(s, chosen.value.type).kind != TypeKind::Record ||
+                    !sema_size_align(s, chosen.value.type, &got_size, &got_align, &got_why) || got_size != 1) {
+                    fail(e, "a defaulted operator<=> of a member with no operator<=> chosen");
+                    return;
+                }
+                Val given[2] = {};
+                given[0].text = left;
+                given[1].text = right;
+                for (Val& v : given) {
+                    v.type = operands[0].type;
+                    v.is_lvalue = true;
+                }
+                Str into = temp_slot(e, 1, 1);
+                if (e->why != nullptr) return;
+                call_given(e, 0, chosen.decl, chosen.inst, canonical(s, chosen.value.type) & ~kQualMask, given, 2, into);
+                if (e->why != nullptr) return;
+                flush_temps(e);
+                ensure_block(e);
+                Str byte = temp_name(e);
+                putf(e->out, "  %.*s = load i8, ptr %.*s, align 1\n", S(byte), S(into));
+                Str differs = temp_name(e);
+                putf(e->out, "  %.*s = icmp ne i8 %.*s, 0\n", S(differs), S(byte));
+                // (Kept where the decided block reads it.)
+                if (!any_decided) {
+                    decided = e->labels++;
+                    decided_value = temp_slot(e, 1, 1);
+                    if (e->why != nullptr) return;
+                    any_decided = true;
+                }
+                putf(e->out, "  store i8 %.*s, ptr %.*s, align 1\n", S(byte), S(decided_value));
+                u32 next = e->labels++;
+                branch_if(e, differs, decided, next);
+                begin_block(e, next);
+                continue;
+            }
+            Str a = temp_name(e);
+            Str b = temp_name(e);
+            putf(e->out, "  %.*s = load %s, ptr %.*s, align %u\n", S(a), reg_type(sc), S(left), field_align);
+            putf(e->out, "  %.*s = load %s, ptr %.*s, align %u\n", S(b), reg_type(sc), S(right), field_align);
+            const char* less = sc.kind == kFloat ? "fcmp olt" : sc.kind == kInt && sc.is_signed ? "icmp slt" : "icmp ult";
+            const char* greater = sc.kind == kFloat ? "fcmp ogt" : sc.kind == kInt && sc.is_signed ? "icmp sgt" : "icmp ugt";
+            Str is_less = temp_name(e);
+            putf(e->out, "  %.*s = %s %s %.*s, %.*s\n", S(is_less), less, reg_type(sc), S(a), S(b));
+            u32 not_less = e->labels++;
+            branch_if(e, is_less, outcome[0], not_less);
+            begin_block(e, not_less);
+            Str is_greater = temp_name(e);
+            putf(e->out, "  %.*s = %s %s %.*s, %.*s\n", S(is_greater), greater, reg_type(sc), S(a), S(b));
+            u32 next = e->labels++;
+            if (sc.kind == kFloat) {
+                // (Neither less nor greater nor equal: unordered.)
+                u32 not_greater = e->labels++;
+                branch_if(e, is_greater, outcome[1], not_greater);
+                begin_block(e, not_greater);
+                Str is_equal = temp_name(e);
+                putf(e->out, "  %.*s = fcmp oeq %s %.*s, %.*s\n", S(is_equal), reg_type(sc), S(a), S(b));
+                branch_if(e, is_equal, next, outcome[2]);
+            } else {
+                branch_if(e, is_greater, outcome[1], next);
+            }
+            begin_block(e, next);
         }
-        begin_block(e, next);
     }
     if (e->why != nullptr) return;
-    auto give = [&](int value) {
+    auto give = [&](Str value) {
         if (pass.how == kPassAddress) {
-            putf(e->out, "  store i8 %d, ptr %%ret, align 1\n  ret void\n", value);
+            putf(e->out, "  store i8 %.*s, ptr %%ret, align 1\n  ret void\n", S(value));
         } else {
-            putf(e->out, "  ret %s %d\n", reg_type(pass.scalar), value);
+            putf(e->out, "  ret %s %.*s\n", reg_type(pass.scalar), S(value));
         }
         e->terminated = true;
     };
+    char text[8] = {};
     ensure_block(e);
-    give(0);
+    give(str_lit("0"));
     for (u32 k = 0; k < 3; ++k) {
         begin_block(e, outcome[k]);
-        give(values[k]);
+        int n = std::snprintf(text, sizeof text, "%d", values[k]);
+        give(Str{text, static_cast<u64>(n)});
+    }
+    if (any_decided) {
+        begin_block(e, decided);
+        Str byte = temp_name(e);
+        putf(e->out, "  %.*s = load i8, ptr %.*s, align 1\n", S(byte), S(decided_value));
+        give(byte);
     }
 }
 

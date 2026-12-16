@@ -11835,10 +11835,32 @@ QualType std_ordering(Sema* s, Str name) {
     return cls != 0 ? type_record(s, tag_key(s, cls), 0) : 0;
 }
 
+// What "a <=> b" of two const lvalues of class `type` gives, where that is a comparison
+// category: 0 for std::strong_ordering, 1 for std::weak_ordering, 2 for std::partial_ordering;
+// -1 where it is none of them or not told.
+static int class_ordering(Sema* s, u32 fn, QualType type) {
+    Expr operands[2] = {};
+    for (Expr& e : operands) {
+        e.type = (canonical(s, type) & ~kQualMask) | kQualConst;
+        e.category = kLvalue;
+    }
+    OverloadResult r = resolve_operator(s, fn, kNameOperatorTok + static_cast<u32>(Tok::Spaceship), operands, 2, false);
+    if (r.kind != Overload::Chosen || r.value.type == 0) return -1;
+    QualType got = canonical(s, r.value.type) & ~kQualMask;
+    const Str names[3] = {str_lit("strong_ordering"), str_lit("weak_ordering"), str_lit("partial_ordering")};
+    for (int i = 0; i < 3; ++i) {
+        QualType category = std_ordering(s, names[i]);
+        if (category != 0 && (canonical(s, category) & ~kQualMask) == got) return i;
+    }
+    return -1;
+}
+
 // What "auto operator<=>(...) const = default;" returns, for a class (of no class template, or
-// in `inst`, the instance of one it is written in) whose bases and members are none but
-// numbers, enums and pointers: std::strong_ordering, or std::partial_ordering if a member is a
-// floating number. 0 for any other.
+// in `inst`, the instance of one it is written in) with no bases whose members are numbers,
+// enums, pointers, classes compared by an operator<=> that gives a comparison category, and
+// arrays of those: the common comparison category of the members' ([class.spaceship]/2),
+// std::strong_ordering where all are, std::partial_ordering if any is (a floating number is),
+// else std::weak_ordering. 0 for any other.
 static QualType defaulted_ordering(Sema* s, u32 fn, u32 inst) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[fn];
@@ -11851,19 +11873,28 @@ static QualType defaulted_ordering(Sema* s, u32 fn, u32 inst) {
     Why why = Why::None;
     const RecordLayout* layout = layout_of(s, cls, inst, &why);
     if (layout == nullptr || layout->base_count != 0 || (layout->flags & kLayoutUnion)) return 0;
-    bool partial = false;
+    int category = 0;  // 0 strong, 1 weak, 2 partial
     for (u32 i = 0; i < layout->field_count; ++i) {
         u32 field = s->field_decls.data[layout->first_field + i];
         QualType type = p->decls.data[field].kind == DeclKind::Field ? decl_type(s, field, inst) : 0;
         if (type == 0 || is_unresolved(s, type)) return 0;
-        const Type c = canonical_type(s, type);
+        Type c = canonical_type(s, type);
+        // (An array: compared element by element, so as its elements are.)
+        for (u32 steps = 0; c.kind == TypeKind::Array && steps < 8; ++steps) {
+            type = c.a;
+            c = canonical_type(s, type);
+        }
         if (c.kind == TypeKind::Builtin && is_floating(c.builtin)) {
-            partial = true;
+            category = 2;
+        } else if (c.kind == TypeKind::Record) {
+            int own = class_ordering(s, fn, type);
+            if (own < 0) return 0;
+            category = max_of(category, own);
         } else if (!(c.kind == TypeKind::Enum || c.kind == TypeKind::Pointer || (c.kind == TypeKind::Builtin && builtin_is_integer(c.builtin)))) {
             return 0;
         }
     }
-    return std_ordering(s, partial ? str_lit("partial_ordering") : str_lit("strong_ordering"));
+    return std_ordering(s, category == 2 ? str_lit("partial_ordering") : category == 1 ? str_lit("weak_ordering") : str_lit("strong_ordering"));
 }
 
 QualType deduced_return(Sema* s, u32 fn, u32 inst, bool as_decltype, QualType written) {

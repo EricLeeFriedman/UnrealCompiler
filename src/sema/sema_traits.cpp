@@ -2310,6 +2310,20 @@ bool trait_value(Sema* s, Trait trait, const QualType* types, u32 count, Value* 
                 // An assignment of its own, or one it is given that is not the plain one: by
                 // the one chosen, or the members and bases it assigns.
                 if (result == Answer::Unknown && trait == Trait::IsAssignable) result = class_assignable(s, target & ~kQualMask, 0, from.kind != TypeKind::LValueRef, false, 0, false);
+                // (Nothrow: by the operator= overload resolution chooses, where that is one the
+                // class wrote, and whether it is declared noexcept: "N& operator=(const N&)
+                // noexcept" of a class with no move, which std::swap asks about.)
+                if (result == Answer::Unknown && trait == Trait::IsNothrowAssignable) {
+                    Expr operands[2] = {expr_of_declared(s, types[0], false), expr_of_declared(s, types[1], false)};
+                    OverloadResult r = operands[0].type != 0 && operands[1].type != 0
+                                           ? resolve_operator(s, 0, kNameOperatorTok + static_cast<u32>(Tok::Equal), operands, 2, false)
+                                           : OverloadResult{};
+                    const DeclSyntax* fx = r.kind == Overload::Chosen && r.decl != 0 ? syntax_or_null(s, r.decl) : nullptr;
+                    if (fx != nullptr && !(fx->extra & (kSyntaxDeleted | kSyntaxDefaulted))) {
+                        int no_throw = noexcept_in(s, r.decl, r.inst);
+                        if (no_throw >= 0) result = answer(no_throw == 1);
+                    }
+                }
                 break;
             }
             if (qt_quals(target) & kQualConst) {

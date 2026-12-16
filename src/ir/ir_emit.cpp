@@ -11638,6 +11638,21 @@ Val new_expr(Emit* e, u32 node) {
             }
             if (made_each) construct_each(e, made, has_init ? init : 0, v.text, elements, size);
             if (e->why != nullptr) return Val{};
+            if (canonical_type(s, made).kind == TypeKind::Array) {
+                // An array of arrays, "new Row[n]" of "using Row = T[89]": each object of the
+                // innermost element made by its constructor, if that does something.
+                u64 per = 0;
+                QualType element = innermost_element(s, made, &per);
+                if (canonical_type(s, element).kind == TypeKind::Record && !default_does_nothing(e, element, 0)) {
+                    u64 element_size = 0;
+                    u32 element_align = 0;
+                    if (!sema_size_align(s, element, &element_size, &element_align, &why)) return fail(e, "new of this type");
+                    Str total = temp_name(e);
+                    putf(e->out, "  %.*s = mul i64 %.*s, %llu\n", S(total), S(elements), static_cast<unsigned long long>(per));
+                    construct_each(e, element, has_init ? init : 0, v.text, total, element_size);
+                    return v;
+                }
+            }
             if (has_init && !made_each) {
                 // "new T[n]()": zeros.
                 if (p->nodes.data[init].first != 0 && (is_class || p->nodes.data[init].kind != NodeKind::InitList)) return fail(e, "new of an array with initializers");

@@ -1,0 +1,17 @@
+struct Any {
+  bool v;
+  constexpr Any() : v(false) {}
+  template <class T>
+  constexpr Any(T&&) : v(true) {}
+};
+struct Tag {};
+struct Box {
+  Any a;
+  Any b;
+  template <class T0, class T1>
+  constexpr Box(T0&&, T1&&) : a(), b() {}
+  constexpr Box(Tag, const int& x) : a(), b(x) {}
+  constexpr Box(const int& x) : Box(Tag{}, x) {}
+};
+constexpr Box g(5);
+int run() { return g.b.v + 2 * g.a.v; }

@@ -1,0 +1,42 @@
+namespace std {
+struct partial_ordering {
+  signed char value;
+  static const partial_ordering less, equivalent, greater, unordered;
+  friend constexpr bool operator==(partial_ordering a, partial_ordering b) { return a.value == b.value; }
+  friend constexpr bool operator==(partial_ordering a, int) { return a.value == 0; }
+  friend constexpr bool operator<(partial_ordering o, int) { return o.value == -1; }
+  friend constexpr bool operator>(partial_ordering o, int) { return o.value == 1; }
+  friend constexpr bool operator<=(partial_ordering o, int) { return o.value == -1 || o.value == 0; }
+  friend constexpr bool operator>=(partial_ordering o, int) { return o.value == 0 || o.value == 1; }
+};
+inline constexpr partial_ordering partial_ordering::less{-1}, partial_ordering::equivalent{0}, partial_ordering::greater{1}, partial_ordering::unordered{-128};
+struct strong_ordering {
+  signed char value;
+  static const strong_ordering less, equal, greater, equivalent;
+  constexpr operator partial_ordering() const { return partial_ordering{value}; }
+  friend constexpr bool operator==(strong_ordering a, strong_ordering b) { return a.value == b.value; }
+  friend constexpr bool operator==(strong_ordering a, int) { return a.value == 0; }
+  friend constexpr bool operator<(strong_ordering o, int) { return o.value == -1; }
+  friend constexpr bool operator>(strong_ordering o, int) { return o.value == 1; }
+  friend constexpr bool operator<=(strong_ordering o, int) { return o.value == -1 || o.value == 0; }
+  friend constexpr bool operator>=(strong_ordering o, int) { return o.value == 0 || o.value == 1; }
+};
+inline constexpr strong_ordering strong_ordering::less{-1}, strong_ordering::equal{0}, strong_ordering::greater{1}, strong_ordering::equivalent{0};
+}
+int run() {
+    struct S {
+        int val = 10;
+        constexpr S() = default;
+        constexpr S(int x) : val{x} {}
+        constexpr S(S&&) = default;
+        auto operator<=>(const S&) const = default;
+    };
+    S a[] = {1, 2};
+    S b[] = {1, 3};
+    int r = 0;
+    if (a[0] == b[0]) r += 1;
+    if (a[1] != b[1]) r += 2;
+    if (a[1] < b[1]) r += 4;
+    if (!(a[1] >= b[1])) r += 8;
+    return r;
+}

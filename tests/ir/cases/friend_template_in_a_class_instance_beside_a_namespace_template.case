@@ -1,0 +1,24 @@
+// A friend template defined in a class template, taking the class, beside a namespace's template
+// that takes any instance of it: the friend, read in its instance, is the more specialized.
+template <class Elem>
+struct Wrapped {
+    template <class T>
+    friend T convert_to(const Wrapped<Elem>& w) { return static_cast<T>(w.c) + 1; }
+    template <class T>
+    friend T scaled(const Wrapped<Elem>& w, T by) { return static_cast<T>(w.c) * by; }
+    Elem c;
+};
+
+template <class T, class Elem>
+T convert_to(const Wrapped<Elem>& w);
+
+template <class T, class Elem>
+T scaled(const Wrapped<Elem>& w, T by);
+
+int run() {
+    Wrapped<wchar_t> w = {};
+    w.c = L'a';
+    Wrapped<short> s = {};
+    s.c = 5;
+    return convert_to<int>(w) + scaled(s, 3);
+}

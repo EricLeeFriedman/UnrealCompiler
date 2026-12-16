@@ -1,0 +1,18 @@
+struct W {
+  W() = default;
+  explicit W(const W&) = default;
+  W(W&&) = default;
+};
+struct X {
+  X() = default;
+  explicit X(const X&) {}
+};
+int run() {
+  int r = 0;
+  // An explicit copy constructor takes no part in copy-initialization: neither W& nor const W& converts to W, a W rvalue does.
+  if constexpr (__is_convertible_to(W&, W)) r += 1; else r += 2;
+  if constexpr (__is_convertible_to(const W&, W)) r += 4; else r += 8;
+  if constexpr (__is_convertible_to(W, W)) r += 16; else r += 32;
+  if constexpr (__is_convertible_to(X&, X)) r += 64; else r += 3;
+  return r;
+}

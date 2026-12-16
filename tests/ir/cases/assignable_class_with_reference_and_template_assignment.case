@@ -1,0 +1,12 @@
+template <class A, class B> struct pr {
+    A first; B second;
+    pr& operator=(const volatile pr&) = delete;
+    template <class M = pr> pr& operator=(const M& r) { first = r.first; second = r.second; return *this; }
+};
+struct R { int& r; };
+int run() {
+    int a = 1, b = 2, c = 3, d = 4;
+    pr<int&, int&> x{a, b}, y{c, d};
+    x = y;
+    return a * 10 + b + __is_assignable(pr<int&, int&>&, pr<int&, int&>&) * 100 + __is_assignable(R&, R&);
+}

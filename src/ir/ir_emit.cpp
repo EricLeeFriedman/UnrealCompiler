@@ -12059,13 +12059,27 @@ Val operator_call(Emit* e, u32 node) {
     if (implicit_equal) {
         Val sides[2] = {};
         Str places[2] = {};
-        QualType cls = 0;
+        // (The class whose operator<=> it is: an operand of another class is made one of it by
+        // a constructor, "Val == Ref" by "Val(const Ref&)".)
+        QualType three_type = expr_decl_type(s, callee, callee_inst);
+        const Type tt = three_type != 0 && !is_unresolved(s, three_type) ? canonical_type(s, three_type) : Type{};
+        const Type taken = tt.kind == TypeKind::Function && tt.c != 0 ? canonical_type(s, s->type_lists.data[tt.b]) : Type{};
+        // (By value too, "friend auto operator<=>(Meow, Meow) = default".)
+        QualType cls = taken.kind == TypeKind::LValueRef ? canonical(s, taken.a) & ~kQualMask
+                       : taken.kind == TypeKind::Record  ? canonical(s, s->type_lists.data[tt.b]) & ~kQualMask
+                                                         : 0;
+        if (cls == 0 || canonical_type(s, cls).kind != TypeKind::Record) return fail(e, "an operator== given beside a defaulted operator<=> that takes this");
         for (u32 i = 0; i < 2 && e->why == nullptr; ++i) {
+            Expr operand = body_expr(&e->typer, operands[i]);
+            if (operand.type != 0 && canonical_type(s, operand.type).kind == TypeKind::Record && (canonical(s, operand.type) & ~kQualMask) != cls) {
+                places[i] = converted_for_reference(e, operands[i], cls | kQualConst);
+                if (e->why != nullptr) return Val{};
+                if (places[i].len != 0) continue;
+            }
             sides[i] = expr(e, operands[i]);
             if (e->why != nullptr) return Val{};
             QualType type = canonical(s, sides[i].type);
             if (is_reference(s, type)) type = canonical(s, canonical_type(s, type).a);
-            if (i == 0) cls = type & ~kQualMask;
             if (canonical_type(s, type).kind != TypeKind::Record || sides[i].scalar.kind != kNone) return fail(e, "an operator== given beside a defaulted operator<=> of operands of this kind");
             places[i] = reference_to(e, sides[i], cls);
         }

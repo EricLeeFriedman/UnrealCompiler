@@ -1404,14 +1404,18 @@ Answer assignable_by_conversion(Sema* s, QualType cls, QualType source) {
     if (r.kind == Overload::None && declares_copy_assignment_alone(s, cls, def, env)) return Answer::No;
     if (r.kind == Overload::None) {
         // No operator= of its own, templates either: the copy and move assignments it is given
-        // take an object made from the value, so it is assignable where it converts.
+        // take an object made from the value, so it is assignable where it converts ("Val =
+        // RRef&&" by "Val(const RRef&)"), and not where it does not.
         bool declares = false;
         bool can_move = false;
         bool templates = false;
         u32 facts = 0;
-        if (assignment_members(s, cls, &declares, &can_move, &templates) && !declares && !templates && class_facts(s, c.a, c.d, &facts, &why, 0) &&
-            !(facts & (kClassUnknown | kClassDeletedCopy | kClassReferenceOrConst | kClassMoveNoCopyAssign)) && converts(s, source, cls, &why) == Answer::No) {
-            return Answer::No;
+        if (assignment_members(s, cls, &declares, &can_move, &templates) && !declares && !templates) {
+            if (expr_converts(s, operands[1], cls) == 1) return class_assignable(s, cls, 0, true, false, 0, false) == Answer::Yes ? Answer::Yes : Answer::Unknown;
+            if (class_facts(s, c.a, c.d, &facts, &why, 0) && !(facts & (kClassUnknown | kClassDeletedCopy | kClassReferenceOrConst | kClassMoveNoCopyAssign)) &&
+                converts(s, source, cls, &why) == Answer::No) {
+                return Answer::No;
+            }
         }
     }
     if (r.kind != Overload::Chosen || r.decl == 0) return Answer::Unknown;

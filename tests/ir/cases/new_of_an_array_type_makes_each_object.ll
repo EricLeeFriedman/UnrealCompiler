@@ -15,23 +15,23 @@ L0:
   %t1 = call ptr @"??$make@$$BY04US@@@@YAPEAY04US@@_K@Z"(i64 %t0)
   store ptr %t1, ptr %v20, align 8
   %t2 = sext i32 3 to i64
-  %t3 = mul i64 %t2, 20
-  %t4 = call noundef nonnull ptr @"??_U@YAPEAX_K@Z"(i64 %t3)
-  %t5 = mul i64 %t2, 5
+  %t3 = mul i64 %t2, 5
+  %t4 = mul i64 %t3, 4
+  %t5 = call noundef nonnull ptr @"??_U@YAPEAX_K@Z"(i64 %t4)
   store i64 0, ptr %m0, align 8
   br label %L1
 L1:
   %t6 = load i64, ptr %m0, align 8
-  %t7 = icmp ult i64 %t6, %t5
+  %t7 = icmp ult i64 %t6, %t3
   br i1 %t7, label %L2, label %L3
 L2:
-  %t8 = getelementptr inbounds [4 x i8], ptr %t4, i64 %t6
+  %t8 = getelementptr inbounds [4 x i8], ptr %t5, i64 %t6
   store i32 106, ptr %t8, align 4
   %t9 = add i64 %t6, 1
   store i64 %t9, ptr %m0, align 8
   br label %L1
 L3:
-  store ptr %t4, ptr %v21, align 8
+  store ptr %t5, ptr %v21, align 8
   store i32 0, ptr %v22, align 4
   store i32 0, ptr %v23, align 4
   br label %L4
@@ -134,23 +134,23 @@ L0:
   %v16 = alloca i64, align 8
   store i64 %a0, ptr %v16, align 8
   %t0 = load i64, ptr %v16, align 8
-  %t1 = mul i64 %t0, 20
-  %t2 = call noundef nonnull ptr @"??_U@YAPEAX_K@Z"(i64 %t1)
-  %t3 = mul i64 %t0, 5
+  %t1 = mul i64 %t0, 5
+  %t2 = mul i64 %t1, 4
+  %t3 = call noundef nonnull ptr @"??_U@YAPEAX_K@Z"(i64 %t2)
   store i64 0, ptr %m0, align 8
   br label %L1
 L1:
   %t4 = load i64, ptr %m0, align 8
-  %t5 = icmp ult i64 %t4, %t3
+  %t5 = icmp ult i64 %t4, %t1
   br i1 %t5, label %L2, label %L3
 L2:
-  %t6 = getelementptr inbounds [4 x i8], ptr %t2, i64 %t4
+  %t6 = getelementptr inbounds [4 x i8], ptr %t3, i64 %t4
   store i32 106, ptr %t6, align 4
   %t7 = add i64 %t4, 1
   store i64 %t7, ptr %m0, align 8
   br label %L1
 L3:
-  ret ptr %t2
+  ret ptr %t3
 }
 
 $"??$make@$$BY04US@@@@YAPEAY04US@@_K@Z" = comdat any

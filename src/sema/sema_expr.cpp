@@ -5235,11 +5235,13 @@ static Expr list_argument(Typer* t, u32 node, u32 depth) {
         if (items++ == 0) {
             if (type != 0) list.type = type;
             list.list_category = one.category;
+            list.list_zero = one.is_null && type != 0 && canonical_type(s, type).kind == TypeKind::Builtin;
         } else if (type == 0 || type != list.type) {
             uniform = false;
         }
     }
     list.list_count = static_cast<u8>(items < 255 ? items : 255);
+    if (items != 1) list.list_zero = false;
     u32 first = p->nodes.data[node].first;
     if (first != 0 && p->nodes.data[first].kind == NodeKind::Designator && tok_at(s, p->nodes.data[first].tok).kind == Tok::Identifier) {
         list.designated = tok_at(s, p->nodes.data[first].tok).ident;
@@ -7794,9 +7796,21 @@ Expr new_expr(Typer* t, u32 node, u32 depth) {
     }
     if (type == 0 || is_unresolved(s, type)) return unknown();
     if (array) {
-        // Further bounds, "new T[n][3]", make the element an array: not followed.
-        u32 close = skip_group(s, end, tn.extra);
-        if (close != tn.extra) return unknown();
+        // Further bounds, "new T[n][3]", make the element an array of them, constants each, the
+        // last the innermost.
+        u32 opens[8] = {};
+        u32 open_count = 0;
+        for (u32 tok = skip_group(s, end, tn.extra); tok != tn.extra; tok = skip_group(s, tok, tn.extra)) {
+            if (!tok_is(s, tok, Tok::LSquare) || open_count == 8) return unknown();
+            opens[open_count++] = tok;
+        }
+        for (u32 i = open_count; i-- > 0;) {
+            const u32* bound = s->p->bounds.find(opens[i]);
+            Value v = {};
+            Why why = Why::None;
+            if (bound == nullptr || !eval_node(s, *bound, t->env, &v, &why) || (!v.is_unsigned && value_signed(v) <= 0)) return unknown();
+            type = type_array(s, type, v.bits, false);
+        }
     }
     // "new (x) T" where x is not a pointer to the memory: an operator new of the program's
     // takes x after the size ("new (Array) T", by Unreal's operator new(size_t, TArray&)).

@@ -1,0 +1,15 @@
+namespace std { template <class T> class initializer_list { const T* _First; const T* _Last; public: constexpr initializer_list() noexcept : _First(nullptr), _Last(nullptr) {} constexpr initializer_list(const T* f, const T* l) noexcept : _First(f), _Last(l) {} constexpr const T* begin() const noexcept { return _First; } constexpr const T* end() const noexcept { return _Last; } constexpr unsigned long long size() const noexcept { return static_cast<unsigned long long>(_Last - _First); } }; }
+struct Al { Al() {} };
+struct Bag {
+  int how;
+  Bag() : how(0) {}
+  explicit Bag(unsigned long, const Al& = Al()) : how(1) {}
+  Bag(const Bag&) : how(2) {}
+  Bag(Bag&&) : how(3) {}
+  Bag(std::initializer_list<int>, const Al& = Al()) : how(4) {}
+};
+int run() {
+  const Bag b({0});
+  Bag c({0}, Al());
+  return b.how * 10 + c.how;
+}

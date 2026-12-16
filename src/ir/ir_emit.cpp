@@ -11396,6 +11396,17 @@ Val new_expr(Emit* e, u32 node) {
             bound = child;
         }
     }
+    // "new X[n][4]" of a class: n * 4 objects of it, made and counted as "new X[n * 4]" would
+    // make them, so delete[] through any pointer to its arrays ends each.
+    u64 per = 1;
+    if (bound != 0 && placement == 0 && !has_init && canonical_type(s, made).kind == TypeKind::Array) {
+        u64 count = 0;
+        QualType element = innermost_element(s, made, &count);
+        if (canonical_type(s, element).kind == TypeKind::Record && count != 0) {
+            made = element;
+            per = count;
+        }
+    }
     if (canonical_type(s, made).kind == TypeKind::Closure && bound == 0 && init != 0) {
         // A lambda's closure, "new (Storage) TCallable(Forward<F>(F))": the memory, then the
         // closure made in it as a member of that type would be.
@@ -11633,6 +11644,11 @@ Val new_expr(Emit* e, u32 node) {
             Str elements = to_scalar(e, count, Scalar{kInt, 64, false}, false);
             if (e->why != nullptr) return Val{};
             ensure_block(e);
+            if (per != 1) {
+                Str all = temp_name(e);
+                putf(e->out, "  %.*s = mul i64 %.*s, %llu\n", S(all), S(elements), static_cast<unsigned long long>(per));
+                elements = all;
+            }
             Str bytes = temp_name(e);
             putf(e->out, "  %.*s = mul i64 %.*s, %llu\n", S(bytes), S(elements), static_cast<unsigned long long>(size));
             u32 cookie = align > 8 ? align : 8;
@@ -11659,14 +11675,14 @@ Val new_expr(Emit* e, u32 node) {
             if (canonical_type(s, made).kind == TypeKind::Array) {
                 // An array of arrays, "new Row[n]" of "using Row = T[89]": each object of the
                 // innermost element made by its constructor, if that does something.
-                u64 per = 0;
-                QualType element = innermost_element(s, made, &per);
+                u64 in_each = 0;
+                QualType element = innermost_element(s, made, &in_each);
                 if (canonical_type(s, element).kind == TypeKind::Record && !default_does_nothing(e, element, 0)) {
                     u64 element_size = 0;
                     u32 element_align = 0;
                     if (!sema_size_align(s, element, &element_size, &element_align, &why)) return fail(e, "new of this type");
                     Str total = temp_name(e);
-                    putf(e->out, "  %.*s = mul i64 %.*s, %llu\n", S(total), S(elements), static_cast<unsigned long long>(per));
+                    putf(e->out, "  %.*s = mul i64 %.*s, %llu\n", S(total), S(elements), static_cast<unsigned long long>(in_each));
                     construct_each(e, element, has_init ? init : 0, v.text, total, element_size);
                     return v;
                 }
@@ -11782,6 +11798,16 @@ Val delete_expr(Emit* e, u32 node) {
     if (canonical_type(s, held).kind == TypeKind::Builtin && canonical_type(s, held).builtin == Builtin::Void) return fail(e, "delete of a pointer to void");
     // (A pointer to an array, "delete[] p" of "int (*)[4]": an array of arrays of numbers, which
     // nothing ends.)
+    // ("delete[]" of a pointer to arrays of a class, "X const (*)[4]": the objects of the class
+    // in them, counted as "new X[n][4]" counted them.)
+    if (is_array && canonical_type(s, held).kind == TypeKind::Array) {
+        u64 count = 0;
+        QualType element = innermost_element(s, held, &count);
+        if (canonical_type(s, element).kind == TypeKind::Record && is_array_of_objects(s, held)) {
+            held = element;
+            is_class = true;
+        }
+    }
     bool plain_array = canonical_type(s, held).kind == TypeKind::Array && !is_array_of_objects(s, held);
     if ((canonical_type(s, held).kind == TypeKind::Array && !plain_array) || !sema_size_align(s, held, &size, &align, &why) || size == 0) return fail(e, "delete of this type");
     if (is_class) {

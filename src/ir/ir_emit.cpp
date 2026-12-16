@@ -18044,6 +18044,7 @@ void statement_inner(Emit* e, u32 node) {
                 u32 taken = 0;
                 u32 init = 0;
                 if (!decided_branch(e, node, &taken, &init)) {
+                    if (n.tok != 0) e->at_tok = n.tok;
                     fail(e, "an if constexpr whose condition has no value here");
                     return;
                 }

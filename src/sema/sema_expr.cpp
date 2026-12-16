@@ -9072,20 +9072,22 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
             int inner = expr_valid(t, operand, depth + 1);
             if (inner <= 0) return inner;
             Expr from = type_expr(t, operand, 0);
-            Expr to = type_expr(t, node, 0);
-            if (from.type != 0 && to.type == 0 && node_type(t, n.first) == 0 && deduced_class_fails(t, n.first, operand)) return 0;
-            if (from.type == 0 || to.type == 0) return -1;
-            // (A class template's instance its arguments deduce, "TStringView(Range)": one of its
-            // guides took the argument.)
-            if (node_type(t, n.first) == 0) return 1;
-            const Type fc = canonical_type(s, from.type);
-            const Type tc = canonical_type(s, to.type);
-            // (A class from one value, "FStringView(s)": by a constructor chosen for it.)
-            if (tc.kind == TypeKind::Record) {
-                Overload made = constructors_for(s, canonical(s, to.type) & ~kQualMask, &from, 1, false, false, true).kind;
+            QualType written = node_type(t, n.first);
+            if (from.type != 0 && !is_unresolved(s, from.type) && written != 0 && !is_unresolved(s, written) && canonical_type(s, written).kind == TypeKind::Record) {
+                // (A class from one value, "FStringView(s)": by a constructor chosen for it, or
+                // ill-formed where none takes it, "A(p)" of a pointer and an "A(int)" alone.)
+                Overload made = constructors_for(s, canonical(s, written) & ~kQualMask, &from, 1, false, false, true).kind;
                 if (made == Overload::Chosen) return 1;
                 if (made == Overload::None) return 0;
             }
+            Expr to = type_expr(t, node, 0);
+            if (from.type != 0 && to.type == 0 && written == 0 && deduced_class_fails(t, n.first, operand)) return 0;
+            if (from.type == 0 || to.type == 0) return -1;
+            // (A class template's instance its arguments deduce, "TStringView(Range)": one of its
+            // guides took the argument.)
+            if (written == 0) return 1;
+            const Type fc = canonical_type(s, from.type);
+            const Type tc = canonical_type(s, to.type);
             bool numbers = fc.kind == TypeKind::Builtin && tc.kind == TypeKind::Builtin && fc.builtin > Builtin::Void && fc.builtin < Builtin::NullPtr && tc.builtin > Builtin::Void && tc.builtin < Builtin::NullPtr;
             if (numbers || (canonical(s, from.type) & ~kQualMask) == (canonical(s, to.type) & ~kQualMask)) return 1;
             // (A number or a pointer from an object of a class, "U(n)" of _Signed128: by a
@@ -9698,6 +9700,27 @@ static int expression_throws(Typer* t, u32 node, u32 depth) {
                     bool by_reference = pc.kind == TypeKind::LValueRef || pc.kind == TypeKind::RValueRef;
                     if (by_reference) pc = canonical_type(s, pc.a);
                     bool param_class = pc.kind == TypeKind::Record || pc.kind == TypeKind::Closure;
+                    if (given_class && gc.kind == TypeKind::Record && pc.kind == TypeKind::Builtin) {
+                        // A number made from an object of a class: by its conversion function, as
+                        // it throws ("equal_to<bool>()(ref, true)" of vector<bool>'s reference,
+                        // by "operator bool() const noexcept"). Not followed where there is no one
+                        // such function.
+                        QualType made_type = canonical(s, param);
+                        const Type made_ref = canonical_type(s, made_type);
+                        if (made_ref.kind == TypeKind::LValueRef || made_ref.kind == TypeKind::RValueRef) made_type = canonical(s, made_ref.a);
+                        made_type &= ~kQualMask;
+                        u32 conv_inst = 0;
+                        u32 conv = class_conversion_to(s, given.type, made_type, &conv_inst, false);
+                        if (conv == 0) return false;
+                        int r = function_throws(s, conv, conv_inst, depth);
+                        if (r == 1) {
+                            result = 1;
+                            return true;
+                        }
+                        if (r < 0) return false;
+                        child(arg);
+                        return true;
+                    }
                     if (param_class != given_class) return false;
                     if (param_class && (pc.a != gc.a || pc.d != gc.d || pc.kind != gc.kind)) {
                         // An object of another class, by value: made by the one function that
@@ -9968,6 +9991,13 @@ static QualType instance_decltype(Sema* s, u32 operand, Env env, bool* invalid) 
     t.function = env.of;
     t.body_inst = env.inst;
     t.judging = true;
+    // (Inside "pattern...", each element's operand is its own: "decltype(get<I>(x))..." of a
+    // partial specialization, kept apart by the elements bound now.)
+    for (u32 i = 0; i < s->pack_subs.count; ++i) {
+        const PackSub& sub = s->pack_subs.data[i];
+        if (sub.arg.kind == ArgKind::Pack) continue;
+        t.variant = hash_u64(t.variant ^ (u64{sub.param} << 32) ^ sub.arg.value ^ (sub.arg.kind == ArgKind::Type ? canonical(s, sub.arg.type) : 0)) | 1;
+    }
     ++s->unevaluated;
     Expr e = type_expr(&t, operand, 0);
     // (One with no type may be one that certainly has none: the alias is no type then.)

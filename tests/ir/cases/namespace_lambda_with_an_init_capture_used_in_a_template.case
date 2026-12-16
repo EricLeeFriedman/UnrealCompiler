@@ -1,0 +1,17 @@
+constexpr auto iota_gen = [val = 0]() mutable { return val++; };
+
+template <class F>
+int use(F f) {
+    return f() + f() * 10 + f() * 100;
+}
+
+struct inst {
+    template <class T>
+    static int call() {
+        return use(iota_gen);
+    }
+};
+
+int run() {
+    return inst::call<int>();
+}

@@ -612,6 +612,18 @@ Named resolve_decl(Sema* s, u32 decl, u32 inst, u32 tok, bool with_args) {
                         !(s->p->decls.data[ut.a].flags & kDeclPack)) {
                         return named_type(s, type_typedef(s, decl, under, 0), tok);
                     }
+                    // (Or a pointer or reference to one, "using const_pointer = const _Elem*;",
+                    // "basic_string_view(const const_pointer)".)
+                    QualType pointee = under;
+                    for (u32 level = 0; level < 4 && pointee != 0; ++level) {
+                        const Type pt = type_of(s, canonical(s, pointee));
+                        if (pt.kind != TypeKind::Pointer && pt.kind != TypeKind::LValueRef && pt.kind != TypeKind::RValueRef) break;
+                        pointee = pt.a;
+                    }
+                    const Type et = pointee != under && pointee != 0 ? type_of(s, canonical(s, pointee)) : Type{};
+                    if (et.kind == TypeKind::Param && s->p->decls.data[et.a].kind == DeclKind::TemplateTypeParam && !(s->p->decls.data[et.a].flags & kDeclPack)) {
+                        return named_type(s, type_typedef(s, decl, under, 0), tok);
+                    }
                     // (Or a specialization of another template with the parameters for its
                     // arguments, "using VectorType = UE::Math::TVector<T>;", which the guide
                     // deduces them from.)

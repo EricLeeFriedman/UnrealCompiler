@@ -1,0 +1,25 @@
+template <class C> struct Traits {};
+// A view whose constructors take the class's own aliases of pointers to its parameter.
+template <class E, class T = Traits<E>> struct View {
+    using const_pointer = const E*;
+    using size_type = decltype(sizeof(0));
+    constexpr View(const const_pointer q) noexcept : p(q), n(0) {
+        while (q[n] != 0) ++n;
+    }
+    constexpr View(const const_pointer q, const size_type c) noexcept : p(q), n(c) {}
+    const E* p;
+    size_type n;
+};
+template <class E> struct Box {
+    using pointer = E*;
+    using reference = E&;
+    Box(pointer q) : p(q) {}
+    pointer p;
+};
+int run() {
+    View a{"hello"};
+    View b(u"hi", 1);
+    int i = 40;
+    Box w(&i);
+    return (static_cast<int>(a.n) + static_cast<int>(b.n) * 10 + sizeof(b.p[0]) * 100 + *w.p) % 251;
+}

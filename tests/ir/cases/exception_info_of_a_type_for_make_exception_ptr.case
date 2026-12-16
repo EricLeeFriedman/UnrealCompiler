@@ -1,0 +1,35 @@
+// (Compiled as with /EHsc, which predefines this.)
+#define _CPPUNWIND 1
+
+// What <exception> declares and the compiler answers: the ThrowInfo a throw of the argument would give.
+namespace std {
+template <class T>
+void* __GetExceptionInfo(T);
+}
+
+struct Plain {
+    int value;
+};
+
+struct Counted {
+    int value;
+    Counted(int v) : value(v) {}
+    Counted(const Counted& other) : value(other.value) {}
+    ~Counted() {}
+};
+
+template <class T>
+void* info_of(T thing) {
+    return std::__GetExceptionInfo(thing);
+}
+
+int run() {
+    const char* text = "x";
+    void* a = info_of(1);
+    void* b = info_of(2);
+    void* c = info_of(Plain{3});
+    void* d = info_of(Counted(4));
+    void* e = info_of(text);
+    // One table for each type, and different ones for different types.
+    return (a != nullptr) + (a == b) * 2 + (c != nullptr && c != a) * 4 + (d != nullptr && d != c) * 8 + (e != nullptr && e != a) * 16;
+}

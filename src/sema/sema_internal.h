@@ -574,7 +574,7 @@ bool body_closure_begin(Sema* s, Typer* t, QualType closure, QualType function);
 // the string has without its suffix, an array of characters. False if the node is not such a
 // literal or the operator is not chosen.
 bool body_literal_operator(Typer* t, u32 node, u32* fn, u32* inst, QualType* array);
-bool body_number_literal_operator(Typer* t, u32 node, u32* fn, u32* inst);
+bool body_number_literal_operator(Typer* t, u32 node, u32* fn, u32* inst, bool* raw);
 u64 number_user_suffix(Str text, bool* floating);
 bool body_uuidof(Typer* t, u32 node, u8* guid);
 // A constructor's initializer "Base<Ts>(args)...", which is one for each element of the packs
@@ -918,7 +918,7 @@ int constructor_usable(Sema* s, const OverloadResult& r);
 OverloadResult body_constructor(Typer* t, QualType type, u32 init, bool direct);
 // The literal operator a literal with `suffix` calls from inside `function`, by unqualified
 // lookup: `args` are what the literal passes, a string's first character and its length.
-OverloadResult resolve_literal_operator(Sema* s, u32 function, u32 at, Str suffix, const Expr* args, u32 argc);
+OverloadResult resolve_literal_operator(Sema* s, u32 function, u32 at, Str suffix, const Expr* args, u32 argc, const TArg* written = nullptr, u32 written_count = 0);
 // Whether type `t`, written with a template's parameters, names one where an argument's type
 // would be matched against it to deduce the parameter: "T", "const T*", "TFoo<T>". Not in
 // "TIdentity<T>::Type", where the parameter is only used.
@@ -1007,6 +1007,9 @@ void trace_not_laid_out(Sema* s, u32 def, u32 inst, u32 member, Why why);
 inline const PpToken& tok_at(const Sema* s, u32 tok) { return s->p->toks.data[tok]; }
 inline Kw kw_at(const Sema* s, u32 tok) { return kw_of(s->p->toks.data[tok]); }
 inline bool tok_is(const Sema* s, u32 tok, Tok kind) { return s->p->toks.data[tok].kind == kind; }
+// Whether the lambda at node `lambda` is written "[]": its closure holds nothing, an empty class
+// of one byte, known before the generator lays it out.
+inline bool lambda_captures_nothing(const Sema* s, u32 lambda) { return tok_is(s, s->p->nodes.data[lambda].tok + 1, Tok::RSquare); }
 // At ( [ or {: the token after the matching closer, not beyond `end`.
 u32 skip_group(const Sema* s, u32 tok, u32 end);
 // At a template argument list's "<": the token after it, from what the parser recorded, or 0.

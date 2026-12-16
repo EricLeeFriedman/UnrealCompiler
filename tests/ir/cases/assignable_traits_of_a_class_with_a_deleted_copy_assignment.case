@@ -1,0 +1,46 @@
+// A class whose copy assignment is deleted is not assignable from an rvalue either (it declares
+// no move assignment), so a wrapper that chooses its assignment by what the type is assignable
+// from takes the branch that rebuilds the object.
+template <class T>
+concept assignable_from_rvalue = __is_assignable(T&, T&&);
+template <class T>
+concept assignable_from_lvalue = __is_assignable(T&, const T&);
+
+struct Pinned {
+    int tag = 1;
+    Pinned() = default;
+    Pinned(const Pinned& other) : tag(other.tag + 1) {}
+    Pinned& operator=(const Pinned&) = delete;
+};
+
+struct Plain {
+    int tag = 1;
+};
+
+template <class T>
+struct Box {
+    T value;
+    Box& operator=(const Box& other)
+        requires assignable_from_lvalue<T>
+    {
+        value = other.value;
+        return *this;
+    }
+    Box& operator=(const Box& other)
+        requires(!assignable_from_lvalue<T>)
+    {
+        value.~T();
+        new (&value) T(other.value);
+        return *this;
+    }
+};
+
+void* operator new(unsigned long long, void* where) noexcept { return where; }
+
+int run() {
+    Box<Pinned> a, b;
+    a = b;
+    Box<Plain> c, d;
+    c = d;
+    return a.value.tag * 10 + c.value.tag + assignable_from_rvalue<Pinned> * 100 + assignable_from_rvalue<Plain> * 50;
+}

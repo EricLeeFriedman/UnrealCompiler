@@ -1,0 +1,31 @@
+// A class made from an object of another class that converts to it: the conversion function makes
+// the object itself, so a class that cannot be copied or moved is made so.
+struct S {
+    int v;
+    explicit S(int v_) : v(v_) {}
+    S(const S&) = delete;
+};
+
+struct Maker {
+    int base;
+    operator S() const { return S{base + 40}; }
+};
+
+void* operator new(unsigned long long, void* where) noexcept { return where; }
+
+int initialised() {
+    S a = Maker{2};
+    S b(Maker{3});
+    S c{Maker{4}};
+    return a.v + b.v + c.v;
+}
+
+S returned() { return Maker{5}; }
+
+int placed() {
+    alignas(S) char bytes[sizeof(S)];
+    S* made = ::new (static_cast<void*>(bytes)) S(Maker{6});
+    return made->v;
+}
+
+int run() { return (initialised() + returned().v + placed()) % 251; }

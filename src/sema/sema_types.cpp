@@ -436,6 +436,11 @@ bool sema_size_align(Sema* s, QualType t, u64* size, u32* align, Why* why) {
         case TypeKind::Closure: {
             // As the generator lays it out, once it has.
             const u64* known = s->closure_sizes.find(closure_key(ty.a, ty.d, ty.b));
+            if (known == nullptr && lambda_captures_nothing(s, ty.a)) {
+                *size = 1;
+                *align = 1;
+                return true;
+            }
             if (known == nullptr) {
                 *why = Why::Closure;
                 return false;

@@ -12089,11 +12089,36 @@ Val call_expr(Emit* e, u32 node) {
                 }
             }
             Expr pointed = body_expr(&e->typer, through);
-            const Type pc = pointed.type != 0 ? canonical_type(s, pointed.type) : Type{};
+            Type pc = pointed.type != 0 ? canonical_type(s, pointed.type) : Type{};
+            // (Or an object of a class with no operator(), whose conversion function to a pointer
+            // to a function is called first: the call is of what it gives, [over.call.object].)
+            bool through_object = false;
+            if (pc.kind == TypeKind::Record) {
+                u32 member = 0;
+                u32 member_inst = 0;
+                Why member_why = Why::None;
+                u32 convert_inst = 0;
+                u32 convert = lookup_in_class(s, pc.a, pc.d, kNameOperatorCall, &member, &member_inst, &member_why, 0) == Found::No
+                                  ? class_pointer_function(s, canonical(s, pointed.type), &convert_inst)
+                                  : 0;
+                QualType gives = convert != 0 ? conversion_target(s, convert, convert_inst) : 0;
+                const Type gc = gives != 0 && !is_unresolved(s, gives) ? canonical_type(s, gives) : Type{};
+                if (gc.kind == TypeKind::Pointer && canonical_type(s, gc.a).kind == TypeKind::Function) {
+                    through_object = true;
+                    pc = gc;
+                }
+            }
             // (Or through a reference to a function, whose value is the function's address.)
             bool by_reference = pc.kind == TypeKind::Function;
             if (by_reference || (pc.kind == TypeKind::Pointer && canonical_type(s, pc.a).kind == TypeKind::Function)) {
-                Val target = by_reference ? with_address(e, expr(e, through)) : rvalue(e, through);
+                Val target = {};
+                if (through_object) {
+                    Val object = expr(e, through);
+                    if (e->why != nullptr) return Val{};
+                    target = through_conversion(e, object, false);
+                } else {
+                    target = by_reference ? with_address(e, expr(e, through)) : rvalue(e, through);
+                }
                 if (e->why != nullptr) return Val{};
                 if (by_reference && !target.is_lvalue && target.scalar.kind != kPointer) return fail(e, "a call through something that is not a function");
                 ClosureCall call = {};
@@ -13606,6 +13631,16 @@ void construct_into(Emit* e, QualType type, u32 init, bool direct, Str to) {
         init = p->nodes.data[init].first;
     }
     QualType list_element = 0;
+    if (init != 0 && p->nodes.data[init].kind == NodeKind::Construct && is_initializer_list(s, type, &list_element)) {
+        // ("std::initializer_list<E>{a, b}": the list written after the type is what it is made from.)
+        // (Of the type itself: not "S{}" of another class, converted to it.)
+        u32 inner = p->nodes.data[init].first != 0 ? p->nodes.data[p->nodes.data[init].first].next : 0;
+        Expr written = inner != 0 ? body_expr(&e->typer, init) : Expr{};
+        if (inner != 0 && p->nodes.data[inner].kind == NodeKind::InitList && p->nodes.data[inner].next == 0 && written.type != 0 &&
+            (canonical(s, written.type) & ~kQualMask) == (canonical(s, type) & ~kQualMask)) {
+            init = inner;
+        }
+    }
     if (init != 0 && p->nodes.data[init].kind == NodeKind::InitList && is_initializer_list(s, type, &list_element)) {
         // "f({a, b})" for a std::initializer_list<E>: made from the elements, by no constructor.
         u32 nodes[256] = {};
@@ -25650,7 +25685,7 @@ static DeclaredSpecials declared_specials(Sema* s, const RecordLayout* layout) {
         const Decl& d = p->decls.data[child];
         if (d.kind == DeclKind::FunctionTemplate && d.target != 0 && p->decls.data[d.target].name == kNameConstructor) {
             out.any_constructor = true;
-            out.callable_empty = true;  // (a template may take nothing: taken for one)
+            if (needed_params(p, d.target) == 0) out.callable_empty = true;  // (one that must be given an argument cannot)
             continue;
         }
         if (d.kind != DeclKind::Function || (d.flags & kDeclTemplated)) continue;
@@ -25661,7 +25696,7 @@ static DeclaredSpecials declared_specials(Sema* s, const RecordLayout* layout) {
             bool constructor = d.name == kNameConstructor;
             if (constructor) {
                 out.any_constructor = true;
-                if (needed_params(p, child) == 0) out.callable_empty = true;
+                if (needed_params(p, child) == 0 && !(has_trailing_requires(s, child) && trailing_clause_holds(s, child, layout->inst) == 0)) out.callable_empty = true;
             }
             QualType type = decl_type(s, child, layout->inst);
             const Type ft = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type) : Type{};

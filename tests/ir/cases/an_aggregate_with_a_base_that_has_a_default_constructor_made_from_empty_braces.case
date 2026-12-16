@@ -1,0 +1,17 @@
+// "struct S : std::vector<int> {}; S s{};" and "path{S{}}": an aggregate with a base class
+// (C++17) made from "{}": the base is made by its default constructor, which sets what it
+// holds up, not member by member.
+struct Base {
+  int a;
+  int b;
+  Base() : a(3), b(4) {}
+};
+struct Derived : Base {};
+struct Plain { int x; };
+struct Mixed : Base { int extra; };
+int run() {
+  Derived d{};
+  Mixed m{};
+  Plain p{};
+  return d.a * 1000 + d.b * 100 + m.a * 10 + m.extra + p.x;
+}

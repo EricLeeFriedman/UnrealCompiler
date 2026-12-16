@@ -8855,7 +8855,20 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
                 referred.scalar = Scalar{kPointer, 64, false};
                 args[argc] = referred;
             } else if (is_reference(s, param)) {
+                // (A name of the type referred to: the object it names, a constant's too, "f(M)" of
+                // "const int M = 5;" for "const int&", where "&M" is the same object.)
+                u32 outer_place = e->place_of;
+                u32 named_arg = arg;
+                while (p->nodes.data[named_arg].kind == NodeKind::Paren && p->nodes.data[named_arg].first != 0) named_arg = p->nodes.data[named_arg].first;
+                // (Of a namespace: a static member's object is its class's, whose value this does not
+                // always make at the program's start.)
+                u32 named_decl = 0;
+                u32 named_inst = 0;
+                bool of_namespace = p->nodes.data[named_arg].kind == NodeKind::Name && body_name(&e->typer, named_arg, &named_decl, &named_inst) && named_decl != 0 &&
+                                    p->decls.data[named_decl].kind == DeclKind::Var && p->scopes.data[p->decls.data[named_decl].scope].kind == ScopeKind::Namespace;
+                e->place_of = given_here == nullptr && of_namespace && names_referred_type(e, named_arg, canonical_type(s, param).a) ? named_arg : 0;
                 Val referred = with_address(e, given_here != nullptr ? given_here[at] : expr(e, arg));
+                e->place_of = outer_place;
                 if (e->why != nullptr) return Val{};
                 if (given_here != nullptr) referred = given_converted(e, referred, canonical_type(s, param).a);
                 if (e->why != nullptr) return Val{};
@@ -10427,7 +10440,13 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
         return v;
     }
     if (str_eq(name, str_lit("__builtin_addressof")) && argc == 1) {
+        // (A name of a constant, "&M": its object.)
+        u32 outer_place = e->place_of;
+        u32 named_arg = args[0];
+        while (p->nodes.data[named_arg].kind == NodeKind::Paren && p->nodes.data[named_arg].first != 0) named_arg = p->nodes.data[named_arg].first;
+        e->place_of = p->nodes.data[named_arg].kind == NodeKind::Name ? named_arg : 0;
         Val object = expr(e, args[0]);
+        e->place_of = outer_place;
         if (e->why != nullptr) return Val{};
         if (!object.is_lvalue || object.bit_width != 0) return fail(e, "the address of something that has none");
         v.text = object.text;

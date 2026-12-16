@@ -2300,7 +2300,8 @@ int reference_qualifier_order(Sema* s, u32 a, u32 b, u32 argc, bool swap = false
 // declaration's name) and from `b_tok` to `b_end`, are written alike: token for token, a
 // template parameter of each standing for the one at its place in the other ("template <typename
 // N> requires (std::is_integral_v<N>)" declared and then defined).
-static bool clauses_alike(Sema* s, u32 a_tok, u32 a_end, const Deduction& da, u32 b_tok, u32 b_end, const Deduction& db) {
+static bool clauses_alike(Sema* s, u32 a_tok, u32 a_end, const Deduction& da, u32 b_tok, u32 b_end, const Deduction& db,
+                          const u32* a_names = nullptr, const u32* b_names = nullptr, u32 name_count = 0) {
     const Parser* p = s->p;
     if (a_end <= a_tok || b_end <= b_tok || a_end - a_tok > 1024 || b_end - b_tok > 1024) return false;
     // (What may be written between the clause and the name in one declaration and not in
@@ -2322,6 +2323,9 @@ static bool clauses_alike(Sema* s, u32 a_tok, u32 a_end, const Deduction& da, u3
             for (u32 k = 0; k < da.count && !matched; ++k) {
                 matched = p->decls.data[da.params[k]].name == x.ident && p->decls.data[db.params[k]].name == y.ident;
             }
+            // (The names of the function's own parameters, which a declaration may spell
+            // differently from its definition: the one at that place in the other.)
+            for (u32 k = 0; k < name_count && !matched; ++k) matched = a_names[k] == x.ident && b_names[k] == y.ident;
             if (!matched) return false;
         } else if (x.kind >= Tok::Number && x.kind <= Tok::Utf32StringLiteral) {
             Temp temp = temp_begin(&s->scratch);
@@ -2340,6 +2344,36 @@ static u32 template_home_scope(const Parser* p, u32 tmpl) {
     bool is_friend = (p->decls.data[tmpl].flags & kDeclFriend) || (fn != 0 && (p->decls.data[fn].flags & kDeclFriend));
     for (u32 steps = 0; is_friend && scope > 1 && p->scopes.data[scope].kind != ScopeKind::Namespace && steps < 64; ++steps) scope = p->scopes.data[scope].parent;
     return scope;
+}
+
+// Whether the parameters of functions `a_fn` and `b_fn`, of two templates, are written alike, token
+// for token but for the parameters' own names: "idt<T&>" beside "idt<T&&>" (a parameter named
+// through a template says too little in its type) is not. Of lists that are not as long, which
+// a declaration and its definition may be, true: not told.
+static bool params_written_alike(Sema* s, u32 a_fn, u32 b_fn, const Deduction& da, const Deduction& db) {
+    const Parser* p = s->p;
+    u32 a_open = p->decls.data[a_fn].tok + 1;
+    u32 b_open = p->decls.data[b_fn].tok + 1;
+    if (!tok_is(s, a_open, Tok::LParen) || !tok_is(s, b_open, Tok::LParen)) return true;
+    u32 a_close = skip_group(s, a_open, a_open + 1024);
+    u32 b_close = skip_group(s, b_open, b_open + 1024);
+    if (a_close <= a_open || b_close <= b_open || a_close - a_open != b_close - b_open) return true;
+    u32 a_names[32] = {};
+    u32 b_names[32] = {};
+    u32 names = 0;
+    for (u32 ca = p->decls.data[a_fn].first_child, cb = p->decls.data[b_fn].first_child; ca != 0 && cb != 0 && names < 32;) {
+        if (p->decls.data[ca].kind != DeclKind::Param) {
+            ca = p->decls.data[ca].next;
+        } else if (p->decls.data[cb].kind != DeclKind::Param) {
+            cb = p->decls.data[cb].next;
+        } else {
+            a_names[names] = p->decls.data[ca].name;
+            b_names[names++] = p->decls.data[cb].name;
+            ca = p->decls.data[ca].next;
+            cb = p->decls.data[cb].next;
+        }
+    }
+    return clauses_alike(s, a_open, a_close, da, b_open, b_close, db, a_names, b_names, names);
 }
 
 bool function_template_again(Sema* s, u32 a, u32 b) {
@@ -2383,6 +2417,7 @@ bool function_template_again(Sema* s, u32 a, u32 b) {
         TypeKind ak = canonical_type(s, s->type_lists.data[at.b + i]).kind;
         TypeKind bk = canonical_type(s, s->type_lists.data[bt.b + i]).kind;
         if ((ak == TypeKind::LValueRef || ak == TypeKind::RValueRef || bk == TypeKind::LValueRef || bk == TypeKind::RValueRef) && ak != bk) return false;
+        if ((ak == TypeKind::Unresolved || bk == TypeKind::Unresolved) && !params_written_alike(s, a_fn, b_fn, da, db)) return false;
     }
     return deducible_from(s, a, b, at.c) && deducible_from(s, b, a, at.c) && reference_qualifier_order(s, a, b, at.c) == 0;
 }

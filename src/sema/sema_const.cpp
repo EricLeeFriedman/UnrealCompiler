@@ -5852,7 +5852,7 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
         // given there it cannot read.)
         // (A parameter pack, the last, of a template: any number of arguments past the others.)
         if (pack && (d.kind != DeclKind::FunctionTemplate || argc + 1 < params)) continue;
-        if (!pack && argc < params && (!defaulted || d.kind == DeclKind::FunctionTemplate)) continue;
+        if (!pack && argc < params && !defaulted) continue;
         // The instance the body is read in: for a template, one that holds the arguments
         // written in the call. A template parameter that is deduced has none there, and a
         // function parameter declared with it keeps the value it is given.
@@ -5915,6 +5915,31 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
                     all_typed = false;
                 }
                 typed[i].type = v.type != 0 ? v.type : type_builtin(s, v.width == 64 ? (v.is_unsigned ? Builtin::ULongLong : Builtin::LongLong) : (v.is_unsigned ? Builtin::UInt : Builtin::Int));
+                // (A variable of a class: an lvalue of its type, const as it is declared,
+                // "ranges::begin(a)" deducing "_Ty&&" as "const array<...>&". Or a name in a
+                // template the parser could not look up, "E::_Static_extents": the variable.)
+                bool named = is_record_value(s, v) && names_lvalue(p, arg_nodes[i]);
+                QualType held = named ? expression_type(e, arg_nodes[i], depth + 1) : 0;
+                if (is_record_value(s, v) && (held == 0 || is_unresolved(s, held)) && p->nodes.data[arg_nodes[i]].kind == NodeKind::Name) {
+                    Eval quiet = *e;
+                    u32 decl = 0;
+                    u32 decl_inst = 0;
+                    if (resolve_name(&quiet, p->nodes.data[arg_nodes[i]], &decl, &decl_inst) && decl != 0 && p->decls.data[decl].kind == DeclKind::Var) {
+                        named = true;
+                        held = decl_type(s, decl, decl_inst);
+                    }
+                }
+                if (named) {
+                    // (Named, a reference of either kind is an lvalue.)
+                    if (held != 0 && !is_unresolved(s, held) &&
+                        (canonical_type(s, held).kind == TypeKind::LValueRef || canonical_type(s, held).kind == TypeKind::RValueRef)) {
+                        held = canonical_type(s, held).a;
+                    }
+                    if (held != 0 && !is_unresolved(s, held) && canonical_type(s, held).kind == TypeKind::Record) {
+                        typed[i].type = held;
+                        typed[i].category = kLvalue;
+                    }
+                }
             }
             u32 made = 0;
             int deduced = all_typed ? deduce_call(s, x, inst, written.data, written.count, typed, argc, &made) : -1;
@@ -6131,7 +6156,14 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
         if (argc >= 16 || p->decls.data[c].init == 0) return fail(e, Why::Call);
         Eval inner = {s, Env{body_inst, chosen}, Why::None, nullptr, e->calls, e->cells, Value{}};
         inner.in_default_argument = true;
-        if (!eval(&inner, p->decls.data[c].init, &args[argc], depth + 1)) return fail(e, inner.why == Why::None ? Why::Call : inner.why);
+        const Node given = p->nodes.data[p->decls.data[c].init];
+        QualType param_type = given.kind == NodeKind::InitList && given.first == 0 ? decl_type(s, c, body_inst) : 0;
+        if (param_type != 0 && !is_unresolved(s, param_type) && canonical_type(s, param_type).kind == TypeKind::Record && e->cells != nullptr) {
+            // "_Pj _Proj = {}" of a class: the object made of nothing, as "T{}" is.
+            if (!construct(e, canonical(s, param_type) & ~kQualMask, nullptr, nullptr, 0, &args[argc], depth + 1)) return fail(e, Why::Call);
+        } else if (!eval(&inner, p->decls.data[c].init, &args[argc], depth + 1)) {
+            return fail(e, inner.why == Why::None ? Why::Call : inner.why);
+        }
         arg_nodes[argc] = 0;
         ++argc;
     }
@@ -6893,6 +6925,23 @@ static bool class_increment(Eval* e, u32 node, const Node& n, Value* out, u32 de
     return run_function(e, fn, fn_inst, fn_type, args, ft.c, Value{}, out, depth);
 }
 
+// "*it", "-x" or "~x" of object `object` of a class: its operator function, run on it.
+static bool class_unary(Eval* e, u32 node, const Value& object, Value* out, u32 depth) {
+    Sema* s = e->s;
+    u32 fn = 0;
+    u32 fn_inst = 0;
+    if (!operator_function(s, node, e->env, &fn, &fn_inst, nullptr)) return fail(e, Why::Constant);
+    u32 defined = definition_of(s, fn, fn_inst);
+    if (defined != 0 && s->p->decls.data[defined].init != 0) fn = defined;
+    QualType fn_type = decl_type(s, fn, fn_inst);
+    const Type ft = fn_type != 0 && !is_unresolved(s, fn_type) ? canonical_type(s, fn_type) : Type{};
+    if (ft.kind != TypeKind::Function || s->p->decls.data[fn].init == 0 || !is_constexpr_function(s, fn)) return fail(e, Why::Call);
+    bool member = s->p->scopes.data[s->p->decls.data[fn].scope].kind == ScopeKind::Class && !(s->p->decls.data[fn].flags & kDeclFriend);
+    Value arg = object;
+    if (member) return run_function(e, fn, fn_inst, fn_type, nullptr, 0, object, out, depth);
+    return run_function(e, fn, fn_inst, fn_type, &arg, 1, Value{}, out, depth);
+}
+
 static bool eval_binary_plain(Eval* e, u32 node, const Node& n, Value* out, u32 depth) {
     Sema* s = e->s;
     Tok op = static_cast<Tok>(n.op);
@@ -7513,6 +7562,20 @@ bool eval(Eval* e, u32 node, Value* out, u32 depth) {
             if (static_cast<Tok>(n.op) == Tok::Star && is_record_value(s, v) && s->p->nodes.data[n.first].kind == NodeKind::This) {
                 *out = v;  // "*this": the object
                 return true;
+            }
+            if ((static_cast<Tok>(n.op) == Tok::Star || static_cast<Tok>(n.op) == Tok::Minus || static_cast<Tok>(n.op) == Tok::Tilde) && is_record_value(s, v)) {
+                // "*it" of an iterator: its operator*.
+                if (e->cells != nullptr) return class_unary(e, node, v, out, depth);
+                Temp temp = temp_begin(&s->scratch);
+                Cells own = {};
+                own.cap = 1024;
+                own.data = push_array<Value>(&s->scratch, own.cap);
+                e->cells = &own;
+                bool ok = class_unary(e, node, v, out, depth);
+                if (ok && !keep_result(e, out, ~0u)) ok = fail(e, Why::Call);
+                e->cells = nullptr;
+                temp_end(temp);
+                return ok;
             }
             if (static_cast<Tok>(n.op) == Tok::Star) {
                 // What a pointer into an array points to.

@@ -3551,9 +3551,9 @@ static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u
     // "operator=(const counted_iterator<_Other>&)", is never a copy assignment, [class.copy.assign]/1.)
     bool declares_assignment = false;
     const u32* assignments = p->names.find((u64{scope} << 32) | (kNameOperatorTok + static_cast<u32>(Tok::Equal)));
-    for (u32 x = assignments != nullptr ? *assignments : 0, steps = 0; x != 0 && !declares_assignment; x = p->decls.data[x].prev_named, ++steps) {
+    for (u32 x = assignments != nullptr ? *assignments : 0, looked = 0; x != 0 && !declares_assignment; x = p->decls.data[x].prev_named, ++looked) {
         const Decl& ad = p->decls.data[x];
-        if (steps == 64) {
+        if (looked == 64) {
             declares_assignment = true;
             break;
         }

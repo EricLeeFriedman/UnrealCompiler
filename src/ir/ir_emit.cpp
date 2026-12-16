@@ -13552,7 +13552,10 @@ void construct_into(Emit* e, QualType type, u32 init, bool direct, Str to) {
         const Node& n = p->nodes.data[init];
         u32 only = init;
         if (n.kind == NodeKind::ParenInit || n.kind == NodeKind::MemInit) only = n.first != 0 && n.first == n.last ? n.first : 0;
-        if (n.kind == NodeKind::InitList) only = 0;
+        // ("T x{v}": the same, one element of a class, which converts as in parentheses: the
+        // copy or move constructor takes it through a conversion function, an explicit one too,
+        // [over.match.copy].)
+        if (n.kind == NodeKind::InitList) only = n.first != 0 && n.first == n.last ? n.first : 0;
         if (n.kind == NodeKind::Construct) {
             // ("T(v)": its one argument, after the type.)
             u32 arg = n.first != 0 ? p->nodes.data[n.first].next : 0;
@@ -16803,7 +16806,7 @@ void declare_local(Emit* e, u32 decl, bool made_now = false) {
                 bool lasting = e->static_members.len != 0;
                 Str held_at = lasting ? static_member_temporary(e, size, align) : temp_slot(e, static_cast<u32>(size), align);
                 // (From a list, "const TArray<UObject*>& Assets = { SelectedAsset };": the list.)
-                construct_into(e, referred, !from_class && p->nodes.data[d.init].kind == NodeKind::InitList ? d.init : init, false, held_at);
+                construct_into(e, referred, p->nodes.data[d.init].kind == NodeKind::InitList ? d.init : init, false, held_at);
                 if (e->why != nullptr) return;
                 ensure_block(e);
                 putf(e->out, "  store ptr %.*s, ptr %.*s, align 8\n", S(held_at), S(address));

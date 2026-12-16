@@ -109,7 +109,8 @@ does from C++. No UBA code is compiled into `ucc-build` (`src/exec/uba.h`).
 - **Given back or failed.** An agent that disconnects gives its processes back; `ucc-build`
   cancels the queued copy and runs the action here. An action that fails on an agent also runs
   again here, so an agent's own trouble cannot fail the build and real compile errors are
-  reported from this machine. UBT retries a narrower set of remote failures locally.
+  reported from this machine. Such an action first prints the agent's exit code and the last 12
+  lines of its output there. UBT retries a narrower set of remote failures locally.
 - **Agents.** Three ways in, all ending in UBA's `NetworkServer_AddClient`:
   - `--uba-control` (what `UccBuildExecutor` uses): agents arrive on standard input as
     `agent <host> <port> [<crypto>]` lines, and `ucc-build` reports how many cores its waiting
@@ -125,7 +126,8 @@ does from C++. No UBA code is compiled into `ucc-build` (`src/exec/uba.h`).
     Horde.
 - **Which ran where.** An action an agent ran ends its `[n/total]` line with ` (remote)`.
 - **At the end** `ucc-build` prints UBA's own summary (not with `--quiet`) and a line with the
-  agents asked for, the actions they ran and those that came back.
+  agents asked for, the actions they ran, those they gave back unfinished and those that failed
+  there.
 
 `UccBuildExecutor.TryCreate` checks whether UBA would distribute the build through Horde, reading
 the settings as `UBAExecutor` and `UBAAgentCoordinatorHorde` do, so the benchmark flags (`-NoUBA`,

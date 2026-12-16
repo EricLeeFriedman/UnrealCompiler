@@ -1,0 +1,15 @@
+template <class T> struct box { using it = T*; };
+template <class T> using it_t = typename box<T>::it;
+template <class T> struct holder { T value; };
+template <class A, class B> concept same = __is_same(A, B);
+template <bool C, class T> using maybe = T;
+template <class T> concept sized = sizeof(T) >= 4;
+template <bool C, template <class> class FS, class F, class... R>
+concept fits = (same<FS<maybe<C, F>>, it_t<maybe<C, F>>> && ... && (sized<maybe<C, R>> && same<it_t<maybe<C, R>>, it_t<R>>));
+template <template <class> class H, class T> concept holds = sizeof(H<T>) == sizeof(T);
+template <class F, class... R> int test() {
+    if constexpr (fits<false, it_t, F, R...>) return 1; else return 2;
+}
+int run() {
+    return test<int, int>() + 10 * test<int, char>() + 100 * test<int>() + 1000 * holds<holder, double> + 2000 * fits<true, holder, int>;
+}

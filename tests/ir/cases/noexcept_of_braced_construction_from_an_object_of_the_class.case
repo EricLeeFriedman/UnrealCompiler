@@ -1,0 +1,18 @@
+template <class T> T&& make() noexcept;
+// "T{t}" of an object of the class itself is "T(t)": by its copy or move constructor, an
+// aggregate's too.
+struct Plain { int* p = nullptr; };
+template <class T> struct Held { T* p = nullptr; };
+struct Loud { Loud() = default; Loud(const Loud&) {} int* p = nullptr; };
+struct Quiet { Quiet() = default; Quiet(const Quiet&) noexcept {} Quiet(int*) noexcept; int* p = nullptr; };
+int run() {
+    int r = 0;
+    if constexpr (noexcept(Plain{make<Plain>()})) r += 1;
+    if constexpr (noexcept(Held<int>{make<Held<int>&>()})) r += 2;
+    if constexpr (noexcept(Loud{make<const Loud&>()})) r += 4;
+    if constexpr (noexcept(Quiet{make<const Quiet&>()})) r += 8;
+    if constexpr (noexcept(Plain(make<Plain>()))) r += 16;
+    Plain a{};
+    Plain b{a};
+    return r + (b.p == nullptr) * 32;
+}

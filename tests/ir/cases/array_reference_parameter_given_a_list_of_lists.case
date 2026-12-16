@@ -1,0 +1,21 @@
+typedef decltype(sizeof(0)) size_t;
+template <class T, size_t N> struct Arr { T e[N]; };
+// As std::to_array: the bound deduced from a list whose initializers are lists themselves.
+template <class T, size_t N> constexpr Arr<T, N> to_arr(T (&&a)[N]) {
+    Arr<T, N> out{};
+    for (size_t i = 0; i < N; ++i) out.e[i] = static_cast<T&&>(a[i]);
+    return out;
+}
+struct P { int a, b; };
+struct Q { Q() = default; Q(int x, int y) : a(x * 10), b(y) {} int a = 0, b = 0; };
+template <size_t N> int sum(P (&&a)[N]) {
+    int r = 0;
+    for (size_t i = 0; i < N; ++i) r += a[i].a * a[i].b;
+    return r;
+}
+int run() {
+    auto x = to_arr<P>({{1, 3}, {3, 5}});
+    auto y = to_arr<Q>({{1, 2}, {3, 4}, {5, 6}});
+    constexpr auto z = to_arr<P>({{2, 7}});
+    return static_cast<int>(sizeof(y.e) / sizeof(y.e[0])) + x.e[1].a * x.e[1].b + y.e[2].a + z.e[0].b + sum({{1, 1}, {2, 2}});
+}

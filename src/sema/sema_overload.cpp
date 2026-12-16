@@ -4128,7 +4128,19 @@ QualType conversion_target(Sema* s, u32 fn, u32 inst) {
         end = after != 0 ? after : end + 1;
     }
     if (end >= limit) return 0;
-    return read_type_id(s, tok + 1, end, Env{inst, fn});
+    QualType written = read_type_id(s, tok + 1, end, Env{inst, fn});
+    if (written == 0 || !is_unresolved(s, written)) return written;
+    // ("operator auto() const", "operator std::integral auto() const", "operator const auto&()",
+    // "operator decltype(auto)()": what the body returns.)
+    Type placeholder = type_of(s, written);
+    if (placeholder.kind == TypeKind::LValueRef || placeholder.kind == TypeKind::RValueRef || placeholder.kind == TypeKind::Pointer) placeholder = type_of(s, placeholder.a);
+    if (placeholder.kind != TypeKind::Unresolved) return written;
+    Why why = static_cast<Why>(placeholder.a);
+    bool as_decltype = why == Why::Decltype && kw_at(s, placeholder.b) == Kw::decltype_ && tok_is(s, placeholder.b + 1, Tok::LParen) &&
+                       kw_at(s, placeholder.b + 2) == Kw::auto_ && tok_is(s, placeholder.b + 3, Tok::RParen);
+    if (why != Why::Auto && !as_decltype) return written;
+    QualType deduced = deduced_return(s, fn, inst, as_decltype, written);
+    return deduced != 0 && !is_unresolved(s, deduced) ? deduced : written;
 }
 
 }  // namespace uc

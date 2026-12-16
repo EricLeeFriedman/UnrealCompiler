@@ -13838,7 +13838,14 @@ void construct_into(Emit* e, QualType type, u32 init, bool direct, Str to) {
         list_constructed(e, r, args, argc, to);
         return;
     }
-    if (argc == 1 && (r.user_operands & 1) && p->nodes.data[args[0]].kind != NodeKind::InitList && p->nodes.data[args[0]].kind != NodeKind::Pack) {
+    // (Or that argument the one element of a pack, "::new (p) T(std::forward<Args>(args)...)"
+    // in std::construct_at: its pattern, for that element.)
+    PackUse only_pack = {};
+    bool packed = argc == 1 && p->nodes.data[args[0]].kind == NodeKind::Pack && body_pack_use(&e->typer, args[0], &only_pack) && only_pack.count == 1 &&
+                  p->nodes.data[args[0]].first != 0;
+    if (argc == 1 && (r.user_operands & 1) && p->nodes.data[args[0]].kind != NodeKind::InitList && (p->nodes.data[args[0]].kind != NodeKind::Pack || packed)) {
+        u32 arg = packed ? p->nodes.data[args[0]].first : args[0];
+        u32 before = packed ? body_pack_begin(&e->typer, only_pack, 0) : 0;
         // A copy or move constructor chosen for an argument of another class that converts to this
         // one, "T x(c)" where c's conversion function returns a T: the conversion function makes
         // x itself, and no copy is made ([dcl.init.general]: as clang has it, so a T that
@@ -13847,17 +13854,19 @@ void construct_into(Emit* e, QualType type, u32 init, bool direct, Str to) {
         const Type dt = declared != 0 && !is_unresolved(s, declared) ? canonical_type(s, declared) : Type{};
         const Type taken = dt.kind == TypeKind::Function && dt.c == 1 ? canonical_type(s, s->type_lists.data[dt.b]) : Type{};
         bool copies = (taken.kind == TypeKind::LValueRef || taken.kind == TypeKind::RValueRef) && (canonical(s, taken.a) & ~kQualMask) == (canonical(s, type) & ~kQualMask);
-        Expr source = copies ? body_expr(&e->typer, args[0]) : Expr{};
+        Expr source = copies ? body_expr(&e->typer, arg) : Expr{};
         QualType from = source.type != 0 && !is_unresolved(s, source.type) ? canonical(s, source.type) & ~kQualMask : 0;
         if (from != 0 && from != (canonical(s, type) & ~kQualMask) && canonical_type(s, from).kind == TypeKind::Record) {
             u32 converter_inst = 0;
             u32 converter = class_conversion_to(s, type_reference(s, from, source.category != kLvalue), type, &converter_inst, direct);
             if (converter != 0) {
                 e->part = part;
-                converted_into(e, args[0], source, from, type, converter, converter_inst, to);
+                converted_into(e, arg, source, from, type, converter, converter_inst, to);
+                if (packed) body_pack_end(&e->typer, only_pack, before);
                 return;
             }
         }
+        if (packed) body_pack_end(&e->typer, only_pack, before);
     }
     if (r.implicit == kImplicitNone) {
         // A constructor declared "= default" is the one the class would have had anyway.

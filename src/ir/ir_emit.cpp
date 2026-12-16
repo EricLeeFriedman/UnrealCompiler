@@ -3419,6 +3419,12 @@ void copy_closure(Emit* e, Str to, Str from, QualType type) {
     }
 }
 
+// Whether the constructor `fn` is one a template declares (a constructor template, whose
+// instance is `fn` with its instance).
+static bool own_special_is_template(Sema* s, u32 fn) {
+    return s->p->decls.data[fn].kind == DeclKind::FunctionTemplate || (s->p->decls.data[fn].flags & kDeclTemplated) != 0;
+}
+
 void copy_object(Emit* e, Str to, Str from, QualType type, bool assign, u32 depth) {
     Sema* s = e->s;
     const Parser* p = s->p;
@@ -3470,6 +3476,19 @@ void copy_object(Emit* e, Str to, Str from, QualType type, bool assign, u32 dept
     if (own != 0) {
         special_call(e, own, layout.inst, to, from);
         return;
+    }
+    if (!body && !assign && e->moving) {
+        // A class whose move constructor is a template ("template <class D = Deleter,
+        // enable_if_t<...> = 0> unique_ptr(unique_ptr&&)", MSVC's): not a move constructor by
+        // [class.copy.ctor], but the one a move picks, being a better match than the copy.
+        Expr given = {};
+        given.type = canonical(s, type) & ~kQualMask;
+        given.category = kXvalue;
+        OverloadResult r = resolve_constructor(s, given.type, &given, 1, false, false);
+        if (r.kind == Overload::Chosen && r.decl != 0 && r.implicit == 0 && own_special_is_template(s, r.decl)) {
+            special_call(e, r.decl, r.inst, to, from);
+            return;
+        }
     }
     if (layout.flags & kLayoutUnion) {
         // A union with no copy of its own: its bytes, as the implicit one that the language

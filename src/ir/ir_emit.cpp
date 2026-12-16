@@ -16913,7 +16913,19 @@ void declare_local(Emit* e, u32 decl, bool made_now = false) {
         value.type = type;
         value.text = zero_text(s, type, sc);
     } else {
-        value = convert(e, rvalue_for(e, init, type), type & ~kQualMask, false);
+        // A constexpr variable, or a const one of an integer type, is constant-initialized when
+        // its initializer is a constant expression, "const int b = square(4);": evaluated as
+        // one, where std::is_constant_evaluated() is true, [expr.const], [basic.start.static].
+        Value known = {};
+        Why known_why = Why::None;
+        u32 quals = qt_quals(canonical(s, type));
+        bool const_number = (quals & kQualConst) != 0 && (quals & kQualVolatile) == 0 && (sc.kind == kInt || sc.kind == kBool) && canonical_type(s, type).kind != TypeKind::Pointer;
+        if ((has_specifier(s, decl, Kw::constexpr_) || const_number) && (sc.kind == kInt || sc.kind == kBool) && p->nodes.data[init].kind == NodeKind::Call &&
+            eval_node(s, init, e->typer.env, &known, &known_why) && known.object == 0) {
+            value = convert(e, constant_of(e, canonical(s, type) & ~kQualMask, known), type & ~kQualMask, false);
+        } else {
+            value = convert(e, rvalue_for(e, init, type), type & ~kQualMask, false);
+        }
     }
     store(e, value, address);
 }

@@ -5,48 +5,46 @@ define internal i32 @"lambda.2"(ptr %closure) {
 L0:
   %v18 = alloca i64, align 8
   %v19 = alloca [48 x i8], align 1
-  %t0 = call i64 @"?required@@YA_KII@Z"(i32 16, i32 16)
-  store i64 %t0, ptr %v18, align 8
-  %t1 = load i64, ptr %v18, align 8
-  %t2 = sext i32 1 to i64
-  %t3 = sub i64 %t1, %t2
-  %t4 = getelementptr inbounds i8, ptr %v19, i64 %t3
-  %t5 = trunc i32 1 to i8
-  store i8 %t5, ptr %t4, align 1
-  %t6 = trunc i64 48 to i32
-  %t7 = load i64, ptr %v18, align 8
-  %t8 = sext i32 1 to i64
-  %t9 = sub i64 %t7, %t8
-  %t10 = getelementptr inbounds i8, ptr %v19, i64 %t9
-  %t11 = load i8, ptr %t10, align 1
-  %t12 = zext i8 %t11 to i32
-  %t13 = add nsw i32 %t6, %t12
-  %t14 = sub nsw i32 %t13, 1
-  ret i32 %t14
+  store i64 48, ptr %v18, align 8
+  %t0 = load i64, ptr %v18, align 8
+  %t1 = sext i32 1 to i64
+  %t2 = sub i64 %t0, %t1
+  %t3 = getelementptr inbounds i8, ptr %v19, i64 %t2
+  %t4 = trunc i32 1 to i8
+  store i8 %t4, ptr %t3, align 1
+  %t5 = trunc i64 48 to i32
+  %t6 = load i64, ptr %v18, align 8
+  %t7 = sext i32 1 to i64
+  %t8 = sub i64 %t6, %t7
+  %t9 = getelementptr inbounds i8, ptr %v19, i64 %t8
+  %t10 = load i8, ptr %t9, align 1
+  %t11 = zext i8 %t10 to i32
+  %t12 = add nsw i32 %t5, %t11
+  %t13 = sub nsw i32 %t12, 1
+  ret i32 %t13
 }
 
 define internal i32 @"lambda.3"(ptr %closure) {
 L0:
   %v18 = alloca i64, align 8
   %v19 = alloca [64 x i8], align 1
-  %t0 = call i64 @"?required@@YA_KII@Z"(i32 16, i32 32)
-  store i64 %t0, ptr %v18, align 8
-  %t1 = load i64, ptr %v18, align 8
-  %t2 = sext i32 1 to i64
-  %t3 = sub i64 %t1, %t2
-  %t4 = getelementptr inbounds i8, ptr %v19, i64 %t3
-  %t5 = trunc i32 1 to i8
-  store i8 %t5, ptr %t4, align 1
-  %t6 = trunc i64 64 to i32
-  %t7 = load i64, ptr %v18, align 8
-  %t8 = sext i32 1 to i64
-  %t9 = sub i64 %t7, %t8
-  %t10 = getelementptr inbounds i8, ptr %v19, i64 %t9
-  %t11 = load i8, ptr %t10, align 1
-  %t12 = zext i8 %t11 to i32
-  %t13 = add nsw i32 %t6, %t12
-  %t14 = sub nsw i32 %t13, 1
-  ret i32 %t14
+  store i64 64, ptr %v18, align 8
+  %t0 = load i64, ptr %v18, align 8
+  %t1 = sext i32 1 to i64
+  %t2 = sub i64 %t0, %t1
+  %t3 = getelementptr inbounds i8, ptr %v19, i64 %t2
+  %t4 = trunc i32 1 to i8
+  store i8 %t4, ptr %t3, align 1
+  %t5 = trunc i64 64 to i32
+  %t6 = load i64, ptr %v18, align 8
+  %t7 = sext i32 1 to i64
+  %t8 = sub i64 %t6, %t7
+  %t9 = getelementptr inbounds i8, ptr %v19, i64 %t8
+  %t10 = load i8, ptr %t9, align 1
+  %t11 = zext i8 %t10 to i32
+  %t12 = add nsw i32 %t5, %t11
+  %t13 = sub nsw i32 %t12, 1
+  ret i32 %t13
 }
 
 define internal i32 @"lambda.4"(ptr %closure) {
@@ -124,22 +122,6 @@ L8:
   %t16 = load i32, ptr %v24, align 4
   ret i32 %t16
 }
-
-define linkonce_odr dso_local i64 @"?required@@YA_KII@Z"(i32 %a0, i32 %a1) comdat {
-L0:
-  %v11 = alloca i32, align 4
-  %v12 = alloca i32, align 4
-  store i32 %a0, ptr %v11, align 4
-  store i32 %a1, ptr %v12, align 4
-  %t0 = load i32, ptr %v11, align 4
-  %t1 = mul i32 %t0, 2
-  %t2 = load i32, ptr %v12, align 4
-  %t3 = add i32 %t1, %t2
-  %t4 = zext i32 %t3 to i64
-  ret i64 %t4
-}
-
-$"?required@@YA_KII@Z" = comdat any
 
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 

@@ -6531,7 +6531,7 @@ Expr operator_expr(Typer* t, Tok op, u32 name, const Expr* operands, u32 count, 
     }
     if (!any_class && !any_enum) return builtin;
     s->operator_tok = t->op_tok;
-    OverloadResult r = resolve_operator(s, t->function, name, operands, count, op == Tok::EqualEqual);
+    OverloadResult r = resolve_operator(s, t->function, name, operands, count, op == Tok::EqualEqual || op == Tok::Spaceship);
     // "a != b" by an operator!= that takes some operand only through a constructor, beside an
     // operator== that takes each of those as it is: the rewritten one is the better
     // ([over.match.oper]/3, its candidates are weighed together). Unreal's template operator==

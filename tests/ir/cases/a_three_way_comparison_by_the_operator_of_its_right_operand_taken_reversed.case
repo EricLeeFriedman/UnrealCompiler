@@ -1,0 +1,51 @@
+namespace std {
+struct partial_ordering {
+  signed char value;
+  static const partial_ordering less, equivalent, greater, unordered;
+  friend constexpr bool operator==(partial_ordering a, partial_ordering b) { return a.value == b.value; }
+  friend constexpr bool operator==(partial_ordering a, int) { return a.value == 0; }
+  friend constexpr bool operator<(partial_ordering o, int) { return o.value == -1; }
+  friend constexpr bool operator>(partial_ordering o, int) { return o.value == 1; }
+  friend constexpr bool operator<=(partial_ordering o, int) { return o.value == -1 || o.value == 0; }
+  friend constexpr bool operator>=(partial_ordering o, int) { return o.value == 0 || o.value == 1; }
+};
+inline constexpr partial_ordering partial_ordering::less{-1}, partial_ordering::equivalent{0}, partial_ordering::greater{1}, partial_ordering::unordered{-128};
+struct strong_ordering {
+  signed char value;
+  static const strong_ordering less, equal, greater, equivalent;
+  constexpr operator partial_ordering() const { return partial_ordering{value}; }
+  friend constexpr bool operator==(strong_ordering a, strong_ordering b) { return a.value == b.value; }
+  friend constexpr bool operator==(strong_ordering a, int) { return a.value == 0; }
+  friend constexpr bool operator<(strong_ordering o, int) { return o.value == -1; }
+  friend constexpr bool operator>(strong_ordering o, int) { return o.value == 1; }
+  friend constexpr bool operator<=(strong_ordering o, int) { return o.value == -1 || o.value == 0; }
+  friend constexpr bool operator>=(strong_ordering o, int) { return o.value == 0 || o.value == 1; }
+};
+inline constexpr strong_ordering strong_ordering::less{-1}, strong_ordering::equal{0}, strong_ordering::greater{1}, strong_ordering::equivalent{0};
+}
+namespace std {
+constexpr strong_ordering operator<=>(int, strong_ordering o) { return strong_ordering{static_cast<signed char>(-o.value)}; }
+}
+template <class T> struct identity_of { using type = T; };
+template <class C> struct BasicView {
+    const C* p;
+    constexpr BasicView(const C* s) : p(s) {}
+};
+template <class C>
+constexpr std::strong_ordering operator<=>(BasicView<C> a, typename identity_of<BasicView<C>>::type b) {
+    const C* x = a.p;
+    const C* y = b.p;
+    while (*x && *x == *y) { ++x; ++y; }
+    return *x < *y ? std::strong_ordering::less : *x > *y ? std::strong_ordering::greater : std::strong_ordering::equal;
+}
+using View = BasicView<char>;
+int run() {
+    View v = "abc";
+    int r = 0;
+    if ((v <=> "abd") < 0) r += 1;
+    if (("abd" <=> v) > 0) r += 2;
+    if (("abb" <=> v) < 0) r += 4;
+    if (("abc" <=> v) == 0) r += 8;
+    if (("abz" <=> v) > 0) r += 16;
+    return r;
+}

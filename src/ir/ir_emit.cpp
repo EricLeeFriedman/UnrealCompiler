@@ -12411,8 +12411,10 @@ Val operator_call(Emit* e, u32 node) {
     if (one) operands[1] = 0;
     if (operands[0] == 0 || (!one && operands[1] == 0)) return fail(e, "an operator without its operands");
     // "a == b" by an operator== that takes b first: the operands change places.
+    bool turned = false;  // (a reversed operator<=>: its answer negated)
     if (body_operator_reversed(&e->typer, node)) {
-        if (n.kind != NodeKind::Binary || d.name != kNameOperatorTok + static_cast<u32>(Tok::EqualEqual)) return fail(e, "an operator decided by another operator's function");
+        turned = n.kind == NodeKind::Binary && d.name == kNameOperatorTok + static_cast<u32>(Tok::Spaceship);
+        if (n.kind != NodeKind::Binary || (d.name != kNameOperatorTok + static_cast<u32>(Tok::EqualEqual) && !turned)) return fail(e, "an operator decided by another operator's function");
         u32 first = operands[0];
         operands[0] = operands[1];
         operands[1] = first;
@@ -12431,6 +12433,29 @@ Val operator_call(Emit* e, u32 node) {
     bool is_member = home_scope(p, callee).kind == ScopeKind::Class && !has_specifier(s, member_declaration(s, callee, callee_inst), Kw::static_);
     bool postfix = n.kind == NodeKind::Postfix;
     e->into = into;
+    if (turned) {
+        // "a <=> b" by the operator<=> of b: "0 <=> (b <=> a)", the ordering flipped. (One of
+        // std's, a signed byte in memory: -1, 0, 1, and -128 for unordered, which negates to
+        // itself.)
+        Val order = is_member ? emit_call(e, node, callee, callee_inst, operands[0], false, operands + 1, 1, false) : emit_call(e, node, callee, callee_inst, 0, false, operands, 2, false);
+        if (e->why != nullptr) return Val{};
+        QualType fn_type = expr_decl_type(s, callee, callee_inst);
+        const Type ft = fn_type != 0 && !is_unresolved(s, fn_type) ? canonical_type(s, fn_type) : Type{};
+        const Type rc = ft.kind == TypeKind::Function ? canonical_type(s, ft.a) : Type{};
+        const Decl& cd = p->decls.data[rc.a];
+        const Decl* ns = rc.kind == TypeKind::Record && rc.d == 0 && cd.parent != 0 ? &p->decls.data[cd.parent] : nullptr;
+        Str name = rc.kind == TypeKind::Record && cd.name != 0 && cd.name < kNameSpecial ? ident_text(s, cd.name) : Str{};
+        bool in_std = ns != nullptr && ns->kind == DeclKind::Namespace && ns->name != 0 && ns->name < kNameSpecial && str_eq(ident_text(s, ns->name), str_lit("std"));
+        bool ordering = in_std && (str_eq(name, str_lit("strong_ordering")) || str_eq(name, str_lit("weak_ordering")) || str_eq(name, str_lit("partial_ordering")));
+        if (!ordering || order.scalar.kind != kNone) return fail(e, "a reversed operator<=> that gives this type");
+        ensure_block(e);
+        Str byte = temp_name(e);
+        putf(e->out, "  %.*s = load i8, ptr %.*s, align 1\n", S(byte), S(order.text));
+        Str flipped = temp_name(e);
+        putf(e->out, "  %.*s = sub i8 0, %.*s\n", S(flipped), S(byte));
+        putf(e->out, "  store i8 %.*s, ptr %.*s, align 1\n", S(flipped), S(order.text));
+        return order;
+    }
     if (is_member) return emit_call(e, node, callee, callee_inst, operands[0], false, operands + 1, one ? 0 : 1, postfix);
     return emit_call(e, node, callee, callee_inst, 0, false, operands, one ? 1 : 2, postfix);
 }

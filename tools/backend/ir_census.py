@@ -38,7 +38,6 @@ import json
 import os
 import pickle
 import re
-import resource
 import struct
 import subprocess
 import sys
@@ -509,6 +508,13 @@ def job_group(name: str) -> str:
 def timed(command: list, timeout: int):
     """(exit code, CPU seconds, wall seconds) of a command."""
     start = time.time()
+    if not hasattr(os, "wait4"):
+        # (Windows: no CPU time of a child here, so the wall time stands in for it.)
+        try:
+            code = subprocess.run(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=timeout).returncode
+        except subprocess.TimeoutExpired:
+            return -1, float(timeout), float(timeout)
+        return code, time.time() - start, time.time() - start
     p = subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
         # (wait4 gives this child's own CPU time, whatever else runs.)

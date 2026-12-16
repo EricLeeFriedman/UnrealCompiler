@@ -9007,20 +9007,22 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
             int inner = expr_valid(t, operand, depth + 1);
             if (inner <= 0) return inner;
             Expr from = type_expr(t, operand, 0);
-            Expr to = type_expr(t, node, 0);
-            if (from.type != 0 && to.type == 0 && node_type(t, n.first) == 0 && deduced_class_fails(t, n.first, operand)) return 0;
-            if (from.type == 0 || to.type == 0) return -1;
-            // (A class template's instance its arguments deduce, "TStringView(Range)": one of its
-            // guides took the argument.)
-            if (node_type(t, n.first) == 0) return 1;
-            const Type fc = canonical_type(s, from.type);
-            const Type tc = canonical_type(s, to.type);
-            // (A class from one value, "FStringView(s)": by a constructor chosen for it.)
-            if (tc.kind == TypeKind::Record) {
-                Overload made = constructors_for(s, canonical(s, to.type) & ~kQualMask, &from, 1, false, false, true).kind;
+            QualType written = node_type(t, n.first);
+            if (from.type != 0 && !is_unresolved(s, from.type) && written != 0 && !is_unresolved(s, written) && canonical_type(s, written).kind == TypeKind::Record) {
+                // (A class from one value, "FStringView(s)": by a constructor chosen for it, or
+                // ill-formed where none takes it, "A(p)" of a pointer and an "A(int)" alone.)
+                Overload made = constructors_for(s, canonical(s, written) & ~kQualMask, &from, 1, false, false, true).kind;
                 if (made == Overload::Chosen) return 1;
                 if (made == Overload::None) return 0;
             }
+            Expr to = type_expr(t, node, 0);
+            if (from.type != 0 && to.type == 0 && written == 0 && deduced_class_fails(t, n.first, operand)) return 0;
+            if (from.type == 0 || to.type == 0) return -1;
+            // (A class template's instance its arguments deduce, "TStringView(Range)": one of its
+            // guides took the argument.)
+            if (written == 0) return 1;
+            const Type fc = canonical_type(s, from.type);
+            const Type tc = canonical_type(s, to.type);
             bool numbers = fc.kind == TypeKind::Builtin && tc.kind == TypeKind::Builtin && fc.builtin > Builtin::Void && fc.builtin < Builtin::NullPtr && tc.builtin > Builtin::Void && tc.builtin < Builtin::NullPtr;
             if (numbers || (canonical(s, from.type) & ~kQualMask) == (canonical(s, to.type) & ~kQualMask)) return 1;
             // (A number or a pointer from an object of a class, "U(n)" of _Signed128: by a

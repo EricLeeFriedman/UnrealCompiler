@@ -2647,6 +2647,9 @@ static bool auto_form_matches(Sema* s, QualType pattern, QualType given, QualTyp
         case TypeKind::LValueRef:
         case TypeKind::RValueRef: return auto_form_matches(s, pt.a, gt.a, found, depth + 1);
         case TypeKind::MemberPointer: return canonical(s, pt.b) == canonical(s, gt.b) && auto_form_matches(s, pt.a, gt.a, found, depth + 1);
+        case TypeKind::Array:
+            // ("auto (&array)[2][3][2]": the same bounds, the element's form.)
+            return pt.b == gt.b && (pt.flags & kTypeIncomplete) == (gt.flags & kTypeIncomplete) && auto_form_matches(s, pt.a, gt.a, found, depth + 1);
         case TypeKind::Function: {
             if (pt.c != gt.c || (pt.flags & ~kTypeUnresolvedPart) != (gt.flags & ~kTypeUnresolvedPart)) return false;
             if (!auto_form_matches(s, pt.a, gt.a, found, depth + 1)) return false;
@@ -2724,7 +2727,15 @@ QualType auto_param_type(Sema* s, u32 param, const Expr& arg) {
         QualType declared = expr_decl_type(s, param, 0);
         QualType found = 0;
         QualType given = canonical(s, arg.type) & ~kQualMask;
-        if (declared == 0 || !auto_form_matches(s, declared, given, &found, 0)) return 0;
+        if (declared == 0) return 0;
+        const Type dt = canonical_type(s, declared);
+        if (dt.kind == TypeKind::LValueRef && arg.category == kLvalue && canonical_type(s, given).kind != TypeKind::LValueRef) {
+            // ("auto (&array)[2][3]" given an lvalue array: a reference to it, its form matched.)
+            QualType whole = canonical(s, arg.type);
+            if (!auto_form_matches(s, dt.a, whole, &found, 0)) return 0;
+            return type_reference(s, whole, false);
+        }
+        if (!auto_form_matches(s, declared, given, &found, 0)) return 0;
         return given | quals;
     }
     QualType given = canonical(s, arg.type);

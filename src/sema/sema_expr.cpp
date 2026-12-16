@@ -1946,9 +1946,10 @@ QualType deduced_class_variable(Typer* t, u32 decl, u32 depth) {
     // initializer, "TLess Less;": deduced from no arguments.)
     u32 name_tok = sx->spec_end - 1;
     u32 named = name_tok < p->tok_ref.count && tok_at(s, name_tok).kind == Tok::Identifier ? p->tok_ref.data[name_tok] : 0;
-    // ("using std::reverse_iterator;" then "reverse_iterator I{It}": the template it names.)
+    // ("using std::reverse_iterator;" then "reverse_iterator I{It}": the template it names, in a
+    // namespace or a block, "using ranges::ref_view;" in a function.)
     for (u32 steps = 0; steps < 4 && named != 0 && p->decls.data[named].kind == DeclKind::UsingDecl &&
-                        p->scopes.data[p->decls.data[named].scope].kind == ScopeKind::Namespace; ++steps) {
+                        p->scopes.data[p->decls.data[named].scope].kind != ScopeKind::Class; ++steps) {
         named = p->decls.data[named].target;
     }
     if (named == 0 || (p->decls.data[named].kind != DeclKind::ClassTemplate && p->decls.data[named].kind != DeclKind::AliasTemplate)) return 0;
@@ -2015,7 +2016,7 @@ Expr auto_variable(Typer* t, u32 decl, u32 depth) {
             is_auto = true;
         } else if (!is_auto && tok_at(s, tok).kind == Tok::ColonColon) {
             continue;  // (of a concept's name, "N::C auto")
-        } else if (!is_auto && named != 0 && s->p->decls.data[named].kind == DeclKind::Namespace && tok + 1 < sx->spec_end && tok_is(s, tok + 1, Tok::ColonColon)) {
+        } else if (!is_auto && named != 0 && (s->p->decls.data[named].kind == DeclKind::Namespace || s->p->decls.data[named].kind == DeclKind::NamespaceAlias) && tok + 1 < sx->spec_end && tok_is(s, tok + 1, Tok::ColonColon)) {
             continue;
         } else if (!is_auto && named_concept(s->p, named) != 0) {
             // (Whether the value satisfies the constraint is not checked here.)
@@ -2693,7 +2694,7 @@ QualType auto_param_type(Sema* s, u32 param, const Expr& arg) {
             quals |= kQualConst;
         } else if (!is_auto && !own_param && tok_at(s, tok).kind == Tok::ColonColon) {
             continue;  // (of a concept's name, "N::C auto")
-        } else if (!is_auto && named != 0 && s->p->decls.data[named].kind == DeclKind::Namespace && tok + 1 < sx->spec_end && tok_is(s, tok + 1, Tok::ColonColon)) {
+        } else if (!is_auto && named != 0 && (s->p->decls.data[named].kind == DeclKind::Namespace || s->p->decls.data[named].kind == DeclKind::NamespaceAlias) && tok + 1 < sx->spec_end && tok_is(s, tok + 1, Tok::ColonColon)) {
             continue;
         } else if (!is_auto && named_concept(s->p, named) != 0) {
             // "C auto" or "C<U> auto": a constraint on what "auto" deduces, which is deduced as
@@ -7415,7 +7416,20 @@ bool deduced_class_fails(Typer* t, u32 type_node, u32 first_arg) {
     Expr args[kMaxCallArgs] = {};
     u32 argc = 0;
     for (u32 arg = first_arg; arg != 0; arg = p->nodes.data[arg].next) {
-        if (argc == kMaxCallArgs || p->nodes.data[arg].kind == NodeKind::InitList || p->nodes.data[arg].kind == NodeKind::Pack) return false;
+        if (argc == kMaxCallArgs || p->nodes.data[arg].kind == NodeKind::InitList) return false;
+        if (p->nodes.data[arg].kind == NodeKind::Pack) {
+            // ("C(r, declval<Args>()...)": an argument for each element.)
+            PackUse use = {};
+            if (!body_pack_use(t, arg, &use) || argc + use.count > kMaxCallArgs) return false;
+            for (u32 i = 0; i < use.count; ++i) {
+                u32 before = body_pack_begin(t, use, i);
+                args[argc] = type_expr(t, p->nodes.data[arg].first, 1);
+                body_pack_end(t, use, before);
+                if (args[argc].type == 0 || is_unresolved(s, args[argc].type)) return false;
+                ++argc;
+            }
+            continue;
+        }
         args[argc] = type_expr(t, arg, 1);
         if (args[argc].type == 0 || is_unresolved(s, args[argc].type)) return false;
         ++argc;

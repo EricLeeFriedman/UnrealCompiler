@@ -1631,6 +1631,7 @@ static QualType deduce_class_with(Sema* s, u32 tmpl, u32 parent, const Expr* arg
         const Decl& td = p->decls.data[tmpl];
         QualType guided = 0;
         Type guided_written = {};  // the guide's function type as written, where it is a template's
+        u32 guided_guide = 0;      // that guide, where it is a template
         const u32* latest = p->names.find((u64{td.scope} << 32) | kNameDeductionGuide);
         // (The guides of every class template in the namespace are in one list: only this one's
         // count, std::forward_list's beyond the queue's and the rest a later header declares.)
@@ -1654,6 +1655,7 @@ static QualType deduce_class_with(Sema* s, u32 tmpl, u32 parent, const Expr* arg
                 if (guided != 0 && made != guided) return 0;
                 guided = made;
                 guided_written = Type{};
+                guided_guide = 0;
                 continue;
             }
             if (gd.kind != DeclKind::FunctionTemplate || gd.target != td.name || gd.scope != td.scope) continue;
@@ -1680,11 +1682,15 @@ static QualType deduce_class_with(Sema* s, u32 tmpl, u32 parent, const Expr* arg
             const Type wt = written != 0 ? canonical_type(s, written) : Type{};
             if (guided != 0 && made != guided) {
                 int order = wt.kind == TypeKind::Function && guided_written.kind == TypeKind::Function ? guide_order(s, wt, guided_written, argc) : 0;
+                // (Or by deducing each from the other, as function templates are ordered:
+                // "priority_queue(_Iter, _Iter)" over "priority_queue(_Pr, _Container)".)
+                if (order == 0 && guided_guide != 0) order = -function_template_order(s, g, guided_guide, argc);
                 if (order == 0) return 0;
                 if (order < 0) continue;
             }
             guided = made;
             guided_written = wt;
+            guided_guide = g;
         }
         if (guided != 0) return guided;
     }
@@ -1953,6 +1959,24 @@ static QualType deduce_alias_arguments(Sema* s, u32 alias, u32 parent, const Exp
     return made;
 }
 
+// Whether class `decl` of instance `inst` may derive from a specialization of class template
+// `tmpl`: true where one of its bases (at any depth) is one, or its bases are not known.
+static bool derives_from_instance_of(Sema* s, u32 decl, u32 inst, u32 tmpl, u32 depth) {
+    if (depth > 16) return true;
+    u32 def = 0;
+    u32 env = 0;
+    const BaseSpec* bases = nullptr;
+    u32 base_count = 0;
+    Why why = Why::None;
+    if (!class_pattern(s, decl, inst, &def, &env, &why) || !class_bases(s, def, env, &bases, &base_count, &why)) return true;
+    for (u32 i = 0; i < base_count; ++i) {
+        const BaseSpec base = bases[i];
+        if (base.inst != 0 && s->insts.data[base.inst].tmpl == tmpl) return true;
+        if (derives_from_instance_of(s, base.decl, base.inst, tmpl, depth + 1)) return true;
+    }
+    return false;
+}
+
 bool class_deduction_fails(Sema* s, u32 tmpl, u32 parent, const Expr* args, u32 argc) {
     const Parser* p = s->p;
     u32 cls = p->decls.data[tmpl].target;
@@ -1966,22 +1990,15 @@ bool class_deduction_fails(Sema* s, u32 tmpl, u32 parent, const Expr* args, u32 
     if (argc == 1) {
         const Type only = canonical_type(s, args[0].type);
         if (only.kind == TypeKind::Record && only.d != 0 && s->insts.data[only.d].tmpl == tmpl) return false;
-        if (only.kind == TypeKind::Record && only.d != 0) {
-            u32 def = 0;
-            u32 env = 0;
-            const BaseSpec* bases = nullptr;
-            u32 base_count = 0;
-            Why why = Why::None;
-            if (!class_pattern(s, only.a, only.d, &def, &env, &why) || !class_bases(s, def, env, &bases, &base_count, &why) || base_count != 0) return false;
-        }
+        if (only.kind == TypeKind::Record && only.d != 0 && derives_from_instance_of(s, only.a, only.d, tmpl, 0)) return false;
     }
-    // Every parameter of the class template must be deduced: none has a default or is a pack.
+    // Every parameter of the class template must be deduced or have a default (map's _Pr and
+    // _Alloc): none is a pack.
     Deduction probe = {};
     deduction_begin(s, &probe, tmpl);
     if (probe.count == 0 || probe.count >= kMaxParams) return false;
     for (u32 i = 0; i < probe.count; ++i) {
-        const Decl& pd = p->decls.data[probe.params[i]];
-        if (pd.init != 0 || (pd.flags & kDeclPack)) return false;
+        if (p->decls.data[probe.params[i]].flags & kDeclPack) return false;
     }
     // No guide written for it takes the arguments.
     const Decl& td = p->decls.data[tmpl];
@@ -2045,7 +2062,7 @@ bool class_deduction_fails(Sema* s, u32 tmpl, u32 parent, const Expr* args, u32 
         deduction_begin(s, &deduction, tmpl);
         for (u32 i = 0; i < argc; ++i) deduce_from_argument(&deduction, s->type_lists.data[ft.b + i], args[i]);
         bool all = true;
-        for (u32 i = 0; i < deduction.count && all; ++i) all = deduction.slots[i].kind != ArgKind::None;
+        for (u32 i = 0; i < deduction.count && all; ++i) all = deduction.slots[i].kind != ArgKind::None || p->decls.data[deduction.params[i]].init != 0;
         if (all) return false;
     }
     return true;
@@ -2167,10 +2184,21 @@ namespace {
 // operands swapped).
 // `general_inst`, `special_inst`: the class instance each is a member of, if it is to be read in
 // one (a base's member template beside the derived class's own).
+// The function a function template declares. (A deduction guide's names its class in `target`:
+// its function is its child.)
+static u32 templated_function(const Parser* p, u32 tmpl) {
+    const Decl& d = p->decls.data[tmpl];
+    if (d.name != kNameDeductionGuide) return d.target;
+    for (u32 c = d.first_child; c != 0; c = p->decls.data[c].next) {
+        if (p->decls.data[c].kind == DeclKind::Function) return c;
+    }
+    return 0;
+}
+
 bool deducible_from(Sema* s, u32 general, u32 special, u32 argc, bool swap = false, u32 general_inst = 0, u32 special_inst = 0) {
     const Parser* p = s->p;
-    u32 general_fn = p->decls.data[general].target;
-    u32 special_fn = p->decls.data[special].target;
+    u32 general_fn = templated_function(p, general);
+    u32 special_fn = templated_function(p, special);
     if (general_fn == 0 || special_fn == 0) return false;
     QualType general_type = general_inst != 0 ? decl_type(s, general_fn, general_inst) : decl_type_written(s, general_fn);
     QualType special_type = special_inst != 0 ? decl_type(s, special_fn, special_inst) : decl_type_written(s, special_fn);
@@ -2231,8 +2259,8 @@ bool deducible_from(Sema* s, u32 general, u32 special, u32 argc, bool swap = fal
 // less than `const T&` does); 1 if `b`; 0 if they are alike; 2 if each has more somewhere.
 int reference_qualifier_order(Sema* s, u32 a, u32 b, u32 argc, bool swap = false) {
     const Parser* p = s->p;
-    const Type at = type_of(s, type_of(s, decl_type_written(s, p->decls.data[a].target)).canonical);
-    const Type bt = type_of(s, type_of(s, decl_type_written(s, p->decls.data[b].target)).canonical);
+    const Type at = type_of(s, type_of(s, decl_type_written(s, templated_function(p, a))).canonical);
+    const Type bt = type_of(s, type_of(s, decl_type_written(s, templated_function(p, b))).canonical);
     bool a_fewer = false;
     bool b_fewer = false;
     for (u32 i = 0; i < argc && i < at.c && i < bt.c; ++i) {

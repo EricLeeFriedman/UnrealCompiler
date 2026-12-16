@@ -868,8 +868,8 @@ bool plain_type(Sema* s, QualType type, u32 depth) {
     if (c.kind == TypeKind::LValueRef || c.kind == TypeKind::RValueRef) return false;
     if (c.kind == TypeKind::Closure) {
         // A lambda's closure the generator has laid out: so many bytes, and the objects it
-        // holds copies of, copied and ended with it.
-        return s->closure_sizes.find(closure_key(c.a, c.d, c.b)) != nullptr;
+        // holds copies of, copied and ended with it. (Or one that captures nothing.)
+        return lambda_captures_nothing(s, c.a) || s->closure_sizes.find(closure_key(c.a, c.d, c.b)) != nullptr;
     }
     Scalar sc = scalar_of(s, type);
     return sc.kind != kNone && sc.kind != kVoid;

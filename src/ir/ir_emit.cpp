@@ -12053,11 +12053,36 @@ Val call_expr(Emit* e, u32 node) {
                 }
             }
             Expr pointed = body_expr(&e->typer, through);
-            const Type pc = pointed.type != 0 ? canonical_type(s, pointed.type) : Type{};
+            Type pc = pointed.type != 0 ? canonical_type(s, pointed.type) : Type{};
+            // (Or an object of a class with no operator(), whose conversion function to a pointer
+            // to a function is called first: the call is of what it gives, [over.call.object].)
+            bool through_object = false;
+            if (pc.kind == TypeKind::Record) {
+                u32 member = 0;
+                u32 member_inst = 0;
+                Why member_why = Why::None;
+                u32 convert_inst = 0;
+                u32 convert = lookup_in_class(s, pc.a, pc.d, kNameOperatorCall, &member, &member_inst, &member_why, 0) == Found::No
+                                  ? class_pointer_function(s, canonical(s, pointed.type), &convert_inst)
+                                  : 0;
+                QualType gives = convert != 0 ? conversion_target(s, convert, convert_inst) : 0;
+                const Type gc = gives != 0 && !is_unresolved(s, gives) ? canonical_type(s, gives) : Type{};
+                if (gc.kind == TypeKind::Pointer && canonical_type(s, gc.a).kind == TypeKind::Function) {
+                    through_object = true;
+                    pc = gc;
+                }
+            }
             // (Or through a reference to a function, whose value is the function's address.)
             bool by_reference = pc.kind == TypeKind::Function;
             if (by_reference || (pc.kind == TypeKind::Pointer && canonical_type(s, pc.a).kind == TypeKind::Function)) {
-                Val target = by_reference ? with_address(e, expr(e, through)) : rvalue(e, through);
+                Val target = {};
+                if (through_object) {
+                    Val object = expr(e, through);
+                    if (e->why != nullptr) return Val{};
+                    target = through_conversion(e, object, false);
+                } else {
+                    target = by_reference ? with_address(e, expr(e, through)) : rvalue(e, through);
+                }
                 if (e->why != nullptr) return Val{};
                 if (by_reference && !target.is_lvalue && target.scalar.kind != kPointer) return fail(e, "a call through something that is not a function");
                 ClosureCall call = {};

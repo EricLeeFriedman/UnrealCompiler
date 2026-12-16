@@ -3309,11 +3309,12 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
         const Type named = type_of(s, pattern);
         int pack_slot = named.kind == TypeKind::Param ? slot_of(&d, named.a) : -1;
         bool pack_written = written_count != 0 && pack_slot >= 0 && static_cast<u32>(pack_slot) < written_count && d.slots[pack_slot].kind == ArgKind::Pack;
-        bool as_written = pack_written && pack_count(d.slots[pack_slot]) == rest;
+        // (The address taken with no target type, "nc<int, int>" of "template <class R, class... Ts> R nc(void*, Ts&&...)": the elements written are all the pack has.)
+        bool as_written = pack_written && (address || pack_count(d.slots[pack_slot]) == rest);
         // (More elements written than arguments are left for them, "f<A>(row)" of "template <class...
         // Cs> f(int, const Cs&... cs)": each one written is a parameter with no argument. Not this
         // template.)
-        if (pack_written && pack_count(d.slots[pack_slot]) > rest) return 0;
+        if (pack_written && !address && pack_count(d.slots[pack_slot]) > rest) return 0;
         // (Fewer written than there are arguments left, "Construct<const FDelegate&>(D, Id,
         // Thread)": the first ones are what is written, and the others are deduced from their
         // arguments, after them.)

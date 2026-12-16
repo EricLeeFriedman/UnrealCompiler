@@ -4712,7 +4712,19 @@ Expr call_object(Typer* t, u64 call, u32 callee, u32 argc, u32 depth, u32 object
             // (No operator(), nor a conversion to a pointer to a function: it cannot be called,
             // "decltype(std::declval<TArray<int>&>()())" fails, as TInvokeResult_T has it.)
             Expr converted = {};
-            if (class_scalar_conversion(s, object, true, &converted) == 0) t->invalid = true;
+            int by_conversion = class_scalar_conversion(s, object, true, &converted);
+            if (by_conversion == 0) t->invalid = true;
+            // (A conversion to a pointer to a function: the call is a call of what it gives, a
+            // surrogate call function, [over.call.object]; it returns what that function does.)
+            const Type target = by_conversion == 1 && converted.type != 0 && !is_unresolved(s, converted.type) ? canonical_type(s, converted.type) : Type{};
+            const Type pointee = target.kind == TypeKind::Pointer ? canonical_type(s, target.a) : Type{};
+            if (pointee.kind == TypeKind::Function && quick.type == 0) {
+                if (argc < pointee.c || (argc > pointee.c && !(pointee.flags & (kTypeVariadic | kTypeNoProto)))) {
+                    t->invalid = true;
+                    return unknown();
+                }
+                return of_declared(s, pointee.a, false);
+            }
         }
         if (has != Found::Yes) return quick;
         OverloadResult r = resolve_call(s, t->function, found, kNameOperatorCall, inst, &object, args, at, false, nullptr, 0);
@@ -9721,7 +9733,22 @@ static int expression_throws(Typer* t, u32 node, u32 depth) {
             const u64* through = s->callees.find(node_key(t, node));
             if (through != nullptr && static_cast<u32>(*through >> 32) == 0xFFFFFFFCu && static_cast<u32>(*through) != 0) return 1;
             int found = callee_of(&fn, &inst);
-            if (found != 1) return -1;
+            if (found != 1) {
+                // (An object of a class with no operator(), called through its conversion to a
+                // pointer to a function, [over.call.object]: a call through a pointer, which
+                // says nothing of noexcept here, so it may throw.)
+                Expr object = n.first != 0 ? type_expr(t, n.first, 0) : Expr{};
+                Type oc = object.type != 0 && !is_unresolved(s, object.type) ? canonical_type(s, object.type) : Type{};
+                if (oc.kind == TypeKind::LValueRef || oc.kind == TypeKind::RValueRef) oc = canonical_type(s, oc.a);
+                u32 found_op = 0;
+                u32 op_inst = 0;
+                Why op_why = Why::None;
+                if (oc.kind == TypeKind::Record && lookup_in_class(s, oc.a, oc.d, kNameOperatorCall, &found_op, &op_inst, &op_why, 0) == Found::No) {
+                    Expr converted = {};
+                    if (class_scalar_conversion(s, object, true, &converted) == 1) return 1;
+                }
+                return -1;
+            }
             QualType fn_type = 0;
             if (inst == ~0u) {
                 // (Its parameters' types for this call too, which say what making each from its
@@ -12614,13 +12641,23 @@ int invocable_with(Sema* s, QualType callable, const QualType* args, u32 argc, Q
         u32 inst = 0;
         Why why = Why::None;
         Found has = lookup_in_class(s, c.a, c.d, kNameOperatorCall, &found, &inst, &why, 0);
-        if (has == Found::No) return 0;
-        if (has != Found::Yes) return -1;
-        OverloadResult r = resolve_call(s, 0, found, kNameOperatorCall, inst, &object, given, argc, false, nullptr, 0);
-        if (r.kind == Overload::None) return 0;
-        if (r.kind != Overload::Chosen || r.value.type == 0) return -1;
-        *result = r.value.category == kPrvalue ? r.value.type : type_reference(s, r.value.type, r.value.category == kXvalue);
-        return 1;
+        if (has == Found::No) {
+            // No operator(): a conversion to a pointer to a function makes it callable, as the
+            // function it gives is, [over.call.object].
+            Expr converted = {};
+            int by_conversion = class_scalar_conversion(s, object, false, &converted);
+            if (by_conversion != 1) return by_conversion == 0 ? 0 : -1;
+            const Type target = converted.type != 0 && !is_unresolved(s, converted.type) ? canonical_type(s, converted.type) : Type{};
+            if (target.kind != TypeKind::Pointer || canonical_type(s, target.a).kind != TypeKind::Function) return 0;
+            function = canonical(s, target.a);
+        } else {
+            if (has != Found::Yes) return -1;
+            OverloadResult r = resolve_call(s, 0, found, kNameOperatorCall, inst, &object, given, argc, false, nullptr, 0);
+            if (r.kind == Overload::None) return 0;
+            if (r.kind != Overload::Chosen || r.value.type == 0) return -1;
+            *result = r.value.category == kPrvalue ? r.value.type : type_reference(s, r.value.type, r.value.category == kXvalue);
+            return 1;
+        }
     } else if (c.kind == TypeKind::Builtin || c.kind == TypeKind::Enum || c.kind == TypeKind::Array || c.kind == TypeKind::Pointer) {
         return 0;
     } else {

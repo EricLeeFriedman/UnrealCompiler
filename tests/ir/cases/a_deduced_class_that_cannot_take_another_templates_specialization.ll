@@ -7,7 +7,6 @@ L0:
   %m1 = alloca [8 x i8], align 8
   %v68 = alloca [4 x i8], align 4
   call void @llvm.memset.p0.i64(ptr align 4 %v68, i8 0, i64 4, i1 false)
-  call void @llvm.memset.p0.i64(ptr align 4 %v68, i8 0, i64 4, i1 false)
   call void @llvm.memset.p0.i64(ptr align 8 %m0, i8 0, i64 8, i1 false)
   store ptr @.str.0, ptr %m0, align 8
   %t0 = call ptr @"??$?6_W@U@@YAAEAU?$Base@_W@@AEAU1@AEBU?$Pas@_W@0@@Z"(ptr %v68, ptr %m0)

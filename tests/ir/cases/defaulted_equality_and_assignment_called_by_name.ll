@@ -14,7 +14,6 @@ L0:
   %v56 = alloca [16 x i8], align 4
   store ptr @.str.0, ptr %v48, align 8
   call void @llvm.memset.p0.i64(ptr align 8 %v49, i8 0, i64 40, i1 false)
-  call void @llvm.memset.p0.i64(ptr align 2 %v49, i8 0, i64 2, i1 false)
   %t0 = getelementptr inbounds i8, ptr %v49, i64 4
   %t1 = trunc i32 2 to i16
   store i16 %t1, ptr %v49, align 2

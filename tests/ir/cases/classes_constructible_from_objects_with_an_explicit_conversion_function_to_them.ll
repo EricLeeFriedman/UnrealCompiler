@@ -22,7 +22,6 @@ L0:
   %v61 = alloca i32, align 4
   %v62 = alloca [4 x i8], align 4
   call void @llvm.memset.p0.i64(ptr align 4 %v60, i8 0, i64 8, i1 false)
-  call void @llvm.memset.p0.i64(ptr align 4 %v60, i8 0, i64 4, i1 false)
   store i32 4, ptr %v60, align 4
   %t0 = call ptr @"??$?0UOutputSelector@@$00@Identifier@@QEAA@AEBUOutputSelector@@H@Z"(ptr %m0, ptr %v60, i32 1)
   %t1 = load i64, ptr %m0, align 4

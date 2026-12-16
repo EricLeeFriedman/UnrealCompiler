@@ -39,7 +39,6 @@ L0:
   %v52 = alloca [8 x i8], align 8
   %v53 = alloca [16 x i8], align 8
   call void @llvm.memset.p0.i64(ptr align 4 %v50, i8 0, i64 8, i1 false)
-  call void @llvm.memset.p0.i64(ptr align 4 %v50, i8 0, i64 4, i1 false)
   store i32 7, ptr %v50, align 4
   store ptr %v50, ptr %v51, align 8
   %t0 = load ptr, ptr %v51, align 8

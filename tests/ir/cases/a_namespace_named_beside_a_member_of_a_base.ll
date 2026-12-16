@@ -12,7 +12,6 @@ define dso_local i32 @"?run@@YAHXZ"() {
 L0:
   %v23 = alloca [4 x i8], align 4
   call void @llvm.memset.p0.i64(ptr align 4 %v23, i8 0, i64 4, i1 false)
-  call void @llvm.memset.p0.i64(ptr align 4 %v23, i8 0, i64 4, i1 false)
   store i32 1000, ptr %v23, align 4
   %t0 = call i32 @"?get@D@E@@QEAAHXZ"(ptr %v23)
   ret i32 %t0

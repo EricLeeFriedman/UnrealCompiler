@@ -12885,7 +12885,9 @@ u32 list_items_into(Emit* e, u32 first_item, Str to, QualType type, bool elided)
         // (A list of designators, "{ .Member = x }", names members only: each base is made
         // as with nothing.)
         if (first_item == 0 || p->nodes.data[first_item].kind == NodeKind::Designator) {
-            default_into(e, base_type, at, true, 0);
+            // (By its default constructor where it has one: "struct S : std::vector<int> {}; S s{};".)
+            e->part = true;
+            construct_into(e, base_type, 0, true, at);
             continue;
         }
         if (takes_elided(e, first_item, base_type)) {

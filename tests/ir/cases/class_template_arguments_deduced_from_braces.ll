@@ -17,7 +17,6 @@ L0:
   %v32 = alloca [8 x i8], align 4
   %v33 = alloca [8 x i8], align 8
   call void @llvm.memset.p0.i64(ptr align 4 %v32, i8 0, i64 8, i1 false)
-  call void @llvm.memset.p0.i64(ptr align 4 %v32, i8 0, i64 4, i1 false)
   %t0 = call ptr @"??0?$TLocked@UFMode@@@@QEAA@AEAU?$TBase@UFMode@@@@@Z"(ptr %v33, ptr %v32)
   %t1 = load ptr, ptr %v33, align 8
   %t2 = load i32, ptr %t1, align 4
@@ -30,7 +29,6 @@ L0:
   %v35 = alloca [8 x i8], align 4
   %v36 = alloca [8 x i8], align 8
   call void @llvm.memset.p0.i64(ptr align 4 %v35, i8 0, i64 8, i1 false)
-  call void @llvm.memset.p0.i64(ptr align 4 %v35, i8 0, i64 4, i1 false)
   %t0 = call ptr @"??0?$TLocked@UFMode@@@@QEAA@AEAU?$TBase@UFMode@@@@@Z"(ptr %v36, ptr %v35)
   %t1 = load ptr, ptr %v36, align 8
   %t2 = load i32, ptr %t1, align 4

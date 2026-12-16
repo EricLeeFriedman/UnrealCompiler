@@ -13,7 +13,6 @@ L1:
   ret i32 %t2
 L2:
   call void @llvm.memset.p0.i64(ptr align 4 %v38, i8 0, i64 8, i1 false)
-  call void @llvm.memset.p0.i64(ptr align 4 %v38, i8 0, i64 4, i1 false)
   store i32 4, ptr %v38, align 4
   store ptr null, ptr %v39, align 8
   call void @"?Set@B@@QEAAXPEAUUP@@@Z"(ptr %v39, ptr %v38)
@@ -28,7 +27,6 @@ L0:
   %v50 = alloca [16 x i8], align 8
   %v51 = alloca i32, align 4
   call void @llvm.memset.p0.i64(ptr align 4 %v49, i8 0, i64 8, i1 false)
-  call void @llvm.memset.p0.i64(ptr align 4 %v49, i8 0, i64 4, i1 false)
   store i32 6, ptr %v49, align 4
   call void @llvm.memset.p0.i64(ptr align 8 %v50, i8 0, i64 16, i1 false)
   %t0 = call ptr @"??4NQ@@QEAAAEAU0@PEAUUO@@@Z"(ptr %v50, ptr %v49)

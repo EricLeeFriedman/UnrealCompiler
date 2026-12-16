@@ -6,7 +6,6 @@ L0:
   %v30 = alloca [32 x i8], align 8
   %v31 = alloca [20 x i8], align 4
   call void @llvm.memset.p0.i64(ptr align 8 %v30, i8 0, i64 32, i1 false)
-  call void @llvm.memset.p0.i64(ptr align 4 %v30, i8 0, i64 12, i1 false)
   %t0 = sext i32 0 to i64
   %t1 = mul i64 %t0, 4
   %t2 = getelementptr inbounds i8, ptr %v30, i64 %t1

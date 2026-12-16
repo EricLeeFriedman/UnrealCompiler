@@ -7,7 +7,6 @@ L0:
   %v73 = alloca [24 x i8], align 8
   %v74 = alloca [24 x i8], align 8
   call void @llvm.memset.p0.i64(ptr align 4 %v72, i8 0, i64 4, i1 false)
-  call void @llvm.memset.p0.i64(ptr align 4 %v72, i8 0, i64 4, i1 false)
   call void @llvm.memset.p0.i64(ptr align 8 %v73, i8 0, i64 24, i1 false)
   call void @llvm.memset.p0.i64(ptr align 8 %v74, i8 0, i64 24, i1 false)
   %t0 = call ptr @"??$?6U?$UP@U?$Arr@HUAl@@@@@@UAl@@@@YAAEAUCAr@@AEAU0@AEAU?$Arr@U?$UP@U?$Arr@HUAl@@@@@@UAl@@@@@Z"(ptr %v72, ptr %v73)

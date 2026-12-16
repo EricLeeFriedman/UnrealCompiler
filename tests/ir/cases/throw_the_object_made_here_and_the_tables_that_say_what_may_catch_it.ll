@@ -29,10 +29,8 @@ L0:
   br i1 %t1, label %L1, label %L2
 L1:
   call void @llvm.memset.p0.i64(ptr align 4 %m0, i8 0, i64 12, i1 false)
-  call void @llvm.memset.p0.i64(ptr align 4 %m0, i8 0, i64 4, i1 false)
   store i32 1, ptr %m0, align 4
   %t2 = getelementptr inbounds i8, ptr %m0, i64 4
-  call void @llvm.memset.p0.i64(ptr align 4 %t2, i8 0, i64 4, i1 false)
   store i32 2, ptr %t2, align 4
   %t3 = getelementptr inbounds i8, ptr %m0, i64 8
   store i32 3, ptr %t3, align 4

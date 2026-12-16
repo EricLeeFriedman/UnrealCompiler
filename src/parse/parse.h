@@ -292,11 +292,17 @@ UC_ASSERT_PLAIN_DATA(ParseStats);
 
 // A body, default member initializer or the like inside a class: parsed when the class is
 // complete, as the language requires.
+// What a DeferredParse is.
+enum : u32 {
+    kDeferredBody = 0,      // a member function's body
+    kDeferredNoexcept = 1,  // a member function's "noexcept(condition)": tok is the condition's first
+};
+
 struct DeferredParse {
     u32 tok;     // where it starts
     u32 scope;   // the scope to parse it in
     u32 parent;  // the declaration its declarations are written inside
-    u32 kind;
+    u32 kind;    // kDeferredBody or kDeferredNoexcept
 };
 UC_ASSERT_PLAIN_DATA(DeferredParse);
 

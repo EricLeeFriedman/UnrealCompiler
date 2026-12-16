@@ -1,0 +1,34 @@
+// A class whose copy constructor is explicit: an object of it is not converted to it implicitly
+// (copy-initialization takes only constructors that are not explicit, [over.match.ctor]), so
+// __is_convertible_to(const T&, T) is false, while a move constructor that is not explicit still
+// takes an rvalue.
+struct V {
+    int x;
+    V() = default;
+    explicit V(const V&) = default;
+    V(V&&) = default;
+};
+struct W {
+    int x;
+    W() {}
+    explicit W(const W& o) : x(o.x) {}
+    W(W&& o) : x(o.x) {}
+};
+struct Plain {
+    int x;
+};
+
+template <class T>
+int convertible_from_lvalue() {
+    if constexpr (__is_convertible_to(const T&, T)) return 1;
+    else return 2;
+}
+
+int run() {
+    int n = convertible_from_lvalue<V>();
+    n = n * 10 + convertible_from_lvalue<W>();
+    n = n * 10 + convertible_from_lvalue<Plain>();
+    n = n * 10 + (__is_convertible_to(V&&, V) ? 1 : 2);
+    n = n * 10 + (__is_constructible(V, const V&) ? 1 : 2);
+    return n;
+}

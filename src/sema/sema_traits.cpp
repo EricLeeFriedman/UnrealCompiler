@@ -954,10 +954,11 @@ Answer converts(Sema* s, QualType from, QualType to, Why* why) {
             }
             if (made.kind == Overload::Chosen) return Answer::Yes;
             // (From an object of the class or one derived from it only its constructors are
-            // candidates, [dcl.init]/16.6.2: none takes it where every one was seen, as of a
-            // class whose copy constructor's requires-clause does not hold.)
+            // candidates, [dcl.init]/16.6.2, and of those only the ones that are not explicit,
+            // [over.match.ctor]: none takes it where every one was seen, as of a class whose copy
+            // constructor's requires-clause does not hold, or is explicit.)
             if (known && pf.kind == TypeKind::Record && made.why == kWhyNoCandidate && made.kind != Overload::Chosen &&
-                constructors_for(s, plain_to & ~kQualMask, &given, 1, false, false, true).kind == Overload::None) {
+                constructors_for(s, plain_to & ~kQualMask, &given, 1, true, false, true).kind == Overload::None) {
                 return Answer::No;
             }
             // (That none takes it, as an argument given to a parameter of the class is judged.)

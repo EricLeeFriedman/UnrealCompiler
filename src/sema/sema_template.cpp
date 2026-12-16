@@ -1597,8 +1597,11 @@ static QualType deduce_class_with(Sema* s, u32 tmpl, u32 parent, const Expr* arg
         QualType guided = 0;
         Type guided_written = {};  // the guide's function type as written, where it is a template's
         const u32* latest = p->names.find((u64{td.scope} << 32) | kNameDeductionGuide);
-        for (u32 g = latest != nullptr ? *latest : 0, count = 0; g != 0 && count < 64; g = p->decls.data[g].prev_named, ++count) {
+        // (The guides of every class template in the namespace are in one list: only this one's
+        // count, std::forward_list's beyond the queue's and the rest a later header declares.)
+        for (u32 g = latest != nullptr ? *latest : 0, count = 0, steps = 0; g != 0 && count < 64 && steps < 4096; g = p->decls.data[g].prev_named, ++steps) {
             const Decl& gd = p->decls.data[g];
+            if (gd.target == td.name && gd.scope == td.scope) ++count;
             if (gd.kind == DeclKind::Function && gd.target == td.name && gd.scope == td.scope) {
                 // "TColumn(TWeakObjectPtr<const UScriptStruct>) -> TColumn<void>;": a guide that is
                 // not a template takes arguments that convert to its parameters.

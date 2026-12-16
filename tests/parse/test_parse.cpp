@@ -228,9 +228,13 @@ TEST(parse_counts_its_guesses) {
     CHECK_EQ(f.parser.stats.guessed_member_templates, 1u);
 
     // A member template used in the class before the class declares it, in a place the
-    // parser does not put off until the end of the class.
-    CHECK(parse_text(&f, "struct S { void f() noexcept(later<int>(1)); template <class T> static bool later(int); };\n"));
+    // parser does not put off until the end of the class (a default argument).
+    CHECK(parse_text(&f, "struct S { void f(bool b = later<int>(1)); template <class T> static bool later(int); };\n"));
     CHECK_EQ(f.parser.stats.guessed_templates, 1u);
+
+    // A "noexcept(condition)" in a class is put off, like a body: nothing to guess.
+    CHECK(parse_text(&f, "struct S { void f() noexcept(later<int>(1)); template <class T> static bool later(int); };\n"));
+    CHECK_EQ(f.parser.stats.guessed_templates, 0u);
 
     fixture_end(&f);
 }

@@ -580,7 +580,18 @@ static i64 unique_bits(Sema* s, QualType type, Why* why, u32 depth) {
             return one < 0 ? one : one * static_cast<i64>(c.b);
         }
         case TypeKind::Record: break;
-        case TypeKind::MemberPointer: return -2;
+        case TypeKind::MemberPointer: {
+            // (Its slots, but for a member function's of a class of multiple inheritance: a
+            // pointer and an int, padded to 16 bytes, as clang's MicrosoftCXXABI has it.)
+            u32 model = 0;
+            if (!inheritance_model(s, c.b, &model)) return -2;
+            bool function = canonical_type(s, c.a).kind == TypeKind::Function;
+            if (function && model == 1) return -1;
+            u64 size = 0;
+            u32 align = 0;
+            if (!sema_size_align(s, type, &size, &align, why)) return -2;
+            return static_cast<i64>(size * 8);
+        }
         default: return -1;
     }
     Answer copyable = class_trait(s, Trait::IsTriviallyCopyable, type, why);
@@ -1748,6 +1759,14 @@ bool trait_value(Sema* s, Trait trait, const QualType* types, u32 count, Value* 
                 result = converts(s, types[1], types[0], why);
                 break;
             }
+            if (count == 2 && c0.kind == TypeKind::Array) {
+                // An array from another array: no array is copied, and one array is not an element
+                // of another (std::movable<int[3]>, of views::all's viewable_range of an array).
+                const Type source = canonical_type(s, types[1]);
+                const Type plain = source.kind == TypeKind::LValueRef || source.kind == TypeKind::RValueRef ? canonical_type(s, source.a) : source;
+                if (plain.kind == TypeKind::Array) result = Answer::No;
+                if (plain.kind == TypeKind::Array || element.kind != TypeKind::Record) break;
+            }
             if (count == 2 && element.kind != TypeKind::Record && c0.kind != TypeKind::Array) {
                 // A scalar or a reference from one argument: an implicit conversion, or for a
                 // scalar an explicit one between arithmetic types, which the first covers.
@@ -2013,7 +2032,24 @@ bool trait_value(Sema* s, Trait trait, const QualType* types, u32 count, Value* 
                             // copy it is given from a const object of itself, which throws where
                             // a member's or base's copy may).
                             int no_throw = chosen.kind == Overload::Chosen && chosen.decl != 0 ? noexcept_in(s, chosen.decl, chosen.inst) : -1;
-                            bool const_copy = source.kind == TypeKind::LValueRef && (qt_quals(canonical(s, source.a)) & kQualConst) && plain.a == c0.a && plain.d == c0.d;
+                            // ("T(const T&) = default;" or "T(T&&) = default;" with no noexcept
+                            // written: as the one it would be given, [except.spec]/8. Which of the
+                            // two by its parameter.)
+                            const DeclSyntax* fx = no_throw == 0 ? syntax_or_null(s, chosen.decl) : nullptr;
+                            if (fx != nullptr && (fx->extra & kSyntaxDefaulted) && !(fx->extra & kSyntaxDeleted) && noexcept_condition(s, chosen.decl) == 0 &&
+                                !(facts & kClassThrowingDtor)) {
+                                bool written = false;
+                                for (u32 tok = s->p->decls.data[chosen.decl].tok; tok < fx->decl_end && !written; ++tok) written = kw_at(s, tok) == Kw::noexcept_;
+                                QualType ctor = decl_type(s, chosen.decl, chosen.inst);
+                                const Type ct = ctor != 0 && !is_unresolved(s, ctor) ? canonical_type(s, ctor) : Type{};
+                                const Type param = ct.kind == TypeKind::Function && ct.c != 0 ? canonical_type(s, s->type_lists.data[ct.b]) : Type{};
+                                if (!written && (param.kind == TypeKind::LValueRef || param.kind == TypeKind::RValueRef)) {
+                                    Answer quiet = implicit_move_nothrow(s, c0.a, c0.d, 0, param.kind == TypeKind::LValueRef);
+                                    no_throw = quiet == Answer::Yes ? 1 : quiet == Answer::No ? 0 : -1;
+                                }
+                            }
+                            // (From an lvalue of itself, const or not: the copy it is given takes either.)
+                            bool const_copy = source.kind == TypeKind::LValueRef && plain.a == c0.a && plain.d == c0.d;
                             if (no_throw < 0 && chosen.kind == Overload::Chosen && chosen.implicit != kImplicitNone && const_copy && (facts & kClassThrowingCopy)) no_throw = 0;
                             // (Else that copy throws nothing where each base's and member's copy
                             // does not: a base with a copy constructor of its own declared noexcept,
@@ -2196,6 +2232,11 @@ bool trait_value(Sema* s, Trait trait, const QualType* types, u32 count, Value* 
                 result = answer(c.builtin != Builtin::Void && !is_floating(c.builtin));
             } else if (c.kind == TypeKind::Pointer) {
                 result = Answer::Yes;
+            } else if (c.kind == TypeKind::MemberPointer) {
+                // (As its object representation is unique: not one with padding.)
+                i64 bits = unique_bits(s, types[0], why, 0);
+                if (bits > 0) result = Answer::Yes;
+                if (bits == -1) result = Answer::No;
             } else if (c.kind == TypeKind::Enum || c.kind == TypeKind::LValueRef || c.kind == TypeKind::RValueRef || c.kind == TypeKind::Function) {
                 result = Answer::No;
             } else if (c.kind == TypeKind::Record) {

@@ -1,0 +1,15 @@
+template <class T> struct Al { using value_type = T; };
+template <class A> struct Traits { template <class U> using rebind_alloc = int; };
+template <class T> struct Traits<Al<T>> {
+  using value_type = T;
+  template <class U> using rebind_alloc = Al<U>;
+};
+template <class T> struct Helper { using type = char; };
+using A = Traits<Al<int>>;
+int run() {
+  // The member template of a specialization, named with its arguments at the start of a statement.
+  A::rebind_alloc<double>::value_type d = 5.5;
+  A::rebind_alloc<short> s;
+  typename Helper<A::rebind_alloc<double>>::type c = 3;
+  return static_cast<int>(d) + sizeof(s) + c;
+}

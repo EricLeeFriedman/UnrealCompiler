@@ -12307,7 +12307,7 @@ static QualType defaulted_ordering(Sema* s, u32 fn, u32 inst) {
     if (d.name != kNameOperatorTok + static_cast<u32>(Tok::Spaceship) || fx == nullptr || !(fx->extra & kSyntaxDefaulted) || (fx->extra & kSyntaxDeleted)) return 0;
     u32 cls = d.parent;
     while (cls != 0 && p->decls.data[cls].kind != DeclKind::Class) cls = p->decls.data[cls].parent;
-    if (cls == 0 || (p->decls.data[cls].flags & kDeclLocal)) return 0;
+    if (cls == 0) return 0;
     if (inst == 0 && ((p->decls.data[cls].flags & (kDeclTemplated | kDeclSpecialization)) || decl_is_dependent(s, cls))) return 0;
     Why why = Why::None;
     const RecordLayout* layout = layout_of(s, cls, inst, &why);

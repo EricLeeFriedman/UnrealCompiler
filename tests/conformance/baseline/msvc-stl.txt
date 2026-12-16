@@ -127,6 +127,8 @@ GH_000140_adl_proof_views
 GH_000177_forbidden_aliasing
 GH_000178_uniform_int
 GH_000342_filebuf_close
+GH_000431_copy_move_family
+GH_000431_equal_family
 GH_000431_equal_memcmp_is_safe
 GH_000431_iter_copy_move_cat
 GH_000431_lex_compare_memcmp_classify
@@ -170,6 +172,7 @@ GH_002206_unreserved_names
 GH_002299_implicit_sfinae_constraints
 GH_002307_usual_scope_guard
 GH_002334_branchless_clamp
+GH_002431_byte_range_find_with_unreachable_sentinel
 GH_002581_common_reference_workaround
 GH_002655_alternate_name_broke_linker
 GH_002711_Zc_alignedNew-
@@ -300,6 +303,7 @@ P0896R4_ranges_alg_copy
 P0896R4_ranges_alg_copy_n
 P0896R4_ranges_alg_count
 P0896R4_ranges_alg_count_if
+P0896R4_ranges_alg_fill
 P0896R4_ranges_alg_fill_n
 P0896R4_ranges_alg_find
 P0896R4_ranges_alg_find_first_of
@@ -326,9 +330,11 @@ P0896R4_ranges_algorithm_machinery
 P0896R4_ranges_test_machinery
 P0896R4_ranges_to_address
 P0896R4_views_counted_death
+P0896R4_views_drop_death
 P0896R4_views_empty
 P0896R4_views_iota_death
 P0896R4_views_single
+P0896R4_views_take_death
 P0898R3_identity
 P0943R6_stdatomic_h
 P0952R2_new_generate_canonical
@@ -381,6 +387,7 @@ P1209R0_erase_if_erase
 P1272R4_byteswap
 P1659R3_ranges_alg_starts_with
 P1682R3_to_underlying
+P1899R3_views_stride_death
 P2136R3_invoke_r
 P2165R4_tuple_like_common_reference
 P2165R4_tuple_like_common_type
@@ -393,6 +400,7 @@ P2255R2_tuple_pair_construction
 P2273R3_constexpr_unique_ptr
 P2278R4_const_span
 P2278R4_ranges_const_iterator_machinery
+P2278R4_ranges_const_range_machinery
 P2286R8_text_formatting_header_queue
 P2286R8_text_formatting_header_stack
 P2286R8_text_formatting_header_vector
@@ -408,8 +416,10 @@ P2417R2_constexpr_bitset
 P2438R2_substr_rvalue
 P2440R1_ranges_numeric_iota
 P2442R1_signed128_div_ceil
+P2442R1_views_slide_death
 P2445R1_forward_like
 P2467R1_exclusive_mode_fstreams
+P2494R2_move_only_range_adaptors
 P2517R1_apply_conditional_noexcept
 P2590R2_explicit_lifetime_management
 P2609R3_relaxing_ranges_just_a_smidge

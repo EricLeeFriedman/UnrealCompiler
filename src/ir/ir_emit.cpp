@@ -20128,6 +20128,29 @@ bool closure_size(Emit* e, QualType type, u32* size, u32* align) {
             return true;
         }
     }
+    if (c.kind == TypeKind::Closure && c.b != 0 && elsewhere == 0) {
+        // (Written inside a lambda with "auto" parameters, for one call's types: laid out when
+        // that call was generated, not where this one is.)
+        for (u32 i = 0; i < e->m->lambdas.count; ++i) {
+            const LambdaInfo& info = e->m->lambdas.data[i];
+            if (info.node != c.a || info.inst != c.d || info.bind != c.b || info.remote) continue;
+            *size = info.size;
+            *align = info.align;
+            return true;
+        }
+        // (Not yet: laid out as where it is written, with the types that call gave the "auto"
+        // parameters.)
+        Typer around = e->typer;
+        if (body_closure_site(e->s, &e->typer, type)) {
+            i32 index = lambda_info(e, c.a);
+            e->typer = around;
+            if (index < 0) return false;
+            *size = e->m->lambdas.data[index].size;
+            *align = e->m->lambdas.data[index].align;
+            return true;
+        }
+        e->typer = around;
+    }
     if (c.kind == TypeKind::Closure && (c.d != e->typer.body_inst || elsewhere != 0)) {
         // (One the module has come to where it is written, holding objects or not: as large
         // as that found.)

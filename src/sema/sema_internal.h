@@ -569,6 +569,8 @@ bool body_closure_member_call(Typer* t, u32 call, u32* object_node, TArg* explic
 // The typer for the body of the lambda `closure` is the class of, called as `function`
 // (body_closure_function's): where the lambda is written, inside it, its "auto" parameters
 // standing for that call's types. False if where it is written is not known.
+// `t` set to where the lambda of `closure` is written, with the types its "auto" parameters had.
+bool body_closure_site(Sema* s, Typer* t, QualType closure);
 bool body_closure_begin(Sema* s, Typer* t, QualType closure, QualType function);
 // "abc"_x in a body: the literal operator that is called, the instance it is in, and the type
 // the string has without its suffix, an array of characters. False if the node is not such a

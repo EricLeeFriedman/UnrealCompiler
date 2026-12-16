@@ -12543,6 +12543,8 @@ bool body_closure_member_call(Typer* t, u32 call, u32* object_node, TArg* explic
     return true;
 }
 
+bool body_closure_site(Sema* s, Typer* t, QualType closure) { return closure_site(s, t, closure); }
+
 bool body_closure_begin(Sema* s, Typer* t, QualType closure, QualType function) {
     const Parser* p = s->p;
     const Type c = canonical_type(s, closure);

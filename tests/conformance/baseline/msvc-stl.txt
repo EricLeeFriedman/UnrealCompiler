@@ -90,6 +90,7 @@ Dev11_0272959_make_signed
 Dev11_0302476_pair_move
 Dev11_0314451_make_pair_make_tuple
 Dev11_0376122_grand_theft_bind
+Dev11_0377755_thread_ctor_move_only_types
 Dev11_0387701_container_equality
 Dev11_0417110_nullptr_t_is_scalar
 Dev11_0435439_call_once_deadlock
@@ -109,6 +110,7 @@ Dev11_0607540_pair_tuple_rvalue_references
 Dev11_0617384_empty_std_function
 Dev11_0653897_codecvt_partial
 Dev11_0671816_list_splice
+Dev11_0696045_future_wait_for
 Dev11_0704582_ratio
 Dev11_0732166_unordered_strong_guarantee
 Dev11_0748972_function_crash_out_of_memory
@@ -116,6 +118,7 @@ Dev11_0823534_transparent_lookup
 Dev11_0836436_get_time
 Dev11_0845312_comprehensive_floating_point
 Dev11_0863628_atomic_compare_exchange
+Dev11_0920385_list_sort_allocator
 Dev11_1003120_search_test
 Dev11_1066589_shared_ptr_atomic_deadlock
 Dev11_1074023_constexpr
@@ -333,6 +336,7 @@ P0896R4_ranges_alg_find_first_of
 P0896R4_ranges_alg_for_each
 P0896R4_ranges_alg_for_each_n
 P0896R4_ranges_alg_generate_n
+P0896R4_ranges_alg_heap
 P0896R4_ranges_alg_inplace_merge
 P0896R4_ranges_alg_is_permutation
 P0896R4_ranges_alg_is_sorted
@@ -344,6 +348,7 @@ P0896R4_ranges_alg_none_of
 P0896R4_ranges_alg_nth_element
 P0896R4_ranges_alg_partial_sort
 P0896R4_ranges_alg_partial_sort_copy
+P0896R4_ranges_alg_partition
 P0896R4_ranges_alg_partition_point
 P0896R4_ranges_alg_remove
 P0896R4_ranges_alg_remove_copy
@@ -365,7 +370,9 @@ P0896R4_ranges_alg_set_intersection
 P0896R4_ranges_alg_set_symmetric_difference
 P0896R4_ranges_alg_set_union
 P0896R4_ranges_alg_shuffle
+P0896R4_ranges_alg_sort
 P0896R4_ranges_alg_stable_partition
+P0896R4_ranges_alg_stable_sort
 P0896R4_ranges_alg_swap_ranges
 P0896R4_ranges_alg_transform_binary
 P0896R4_ranges_alg_transform_unary
@@ -379,6 +386,7 @@ P0896R4_views_counted
 P0896R4_views_counted_death
 P0896R4_views_drop
 P0896R4_views_drop_death
+P0896R4_views_drop_while_death
 P0896R4_views_elements
 P0896R4_views_empty
 P0896R4_views_filter
@@ -390,6 +398,7 @@ P0896R4_views_single
 P0896R4_views_split
 P0896R4_views_take
 P0896R4_views_take_death
+P0896R4_views_take_while_death
 P0896R4_views_transform
 P0898R3_concepts
 P0898R3_identity

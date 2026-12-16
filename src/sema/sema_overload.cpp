@@ -1381,7 +1381,7 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
             const Type at = type_of(s, target);
             if (at.b != 0 && arg.list_count > at.b) return conv_of(Rank::None);
             QualType element = canonical(s, at.a) & ~kQualMask;
-            bool known = at.b != 0 && !(at.flags & kTypeIncomplete) && !is_unresolved(s, element);
+            bool known = at.b != 0 && !(at.flags & kTypeIncomplete) && !is_unresolved(s, element) && !(arg.list_uniform && arg.type != 0 && !is_unresolved(s, arg.type) && type_of(s, arg.type).kind == TypeKind::Builtin);
             Rank worst = Rank::Exact;
             for (u32 i = 0; known && i < arg.list_count; ++i) {
                 QualType held = arg.list_count == 1 || arg.list_elems == 0 ? arg.type : s->type_lists.data[arg.list_elems - 1 + i];

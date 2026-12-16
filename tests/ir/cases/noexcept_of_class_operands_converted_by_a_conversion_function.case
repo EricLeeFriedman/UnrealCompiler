@@ -1,0 +1,18 @@
+template <class T> T&& make() noexcept;
+// Proxies that convert to a reference to a number, one of them without throwing.
+struct Proxy { const double& r; operator const double&() const { return r; } };
+struct QuietProxy { const double& r; operator const double&() const noexcept { return r; } };
+struct Base {};
+struct Derived : Base { int x; };
+int run() {
+    int r = 0;
+    if constexpr (noexcept(make<double>() + make<Proxy>())) r += 1;
+    if constexpr (noexcept(make<double>() + make<QuietProxy>())) r += 2;
+    if constexpr (noexcept(static_cast<const double&>(make<Proxy>()))) r += 4;
+    if constexpr (noexcept(static_cast<const double&>(make<QuietProxy>()))) r += 8;
+    if constexpr (noexcept(make<QuietProxy>() * 2.0 < 1.0)) r += 16;
+    if constexpr (noexcept(static_cast<const Base&>(make<Derived&>()))) r += 32;
+    double d = 1.5;
+    Proxy p{d};
+    return r + static_cast<int>(p + 2.5);
+}

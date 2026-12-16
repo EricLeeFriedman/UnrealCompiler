@@ -9365,7 +9365,17 @@ static int expression_throws(Typer* t, u32 node, u32 depth) {
                     if (operand.type == 0) return -1;
                     Type oc = canonical_type(s, operand.type);
                     if (oc.kind == TypeKind::LValueRef || oc.kind == TypeKind::RValueRef) oc = canonical_type(s, oc.a);
-                    if (oc.kind == TypeKind::Record || oc.kind == TypeKind::Closure) return -1;
+                    if (oc.kind == TypeKind::Closure) return -1;
+                    if (oc.kind == TypeKind::Record) {
+                        // (A class operand of the built-in operator: by its conversion function to
+                        // a number or a pointer, "1.0 + proxy" of "operator const double&()".)
+                        u32 converter_inst = 0;
+                        u32 converter = n.kind != NodeKind::Assign ? class_scalar_function(s, operand.type, false, &converter_inst) : 0;
+                        if (converter == 0) return -1;
+                        int r = function_throws(s, converter, converter_inst, depth);
+                        if (r == 1) return 1;
+                        if (r < 0) result = -1;
+                    }
                 }
             }
             if (found == 1) {
@@ -9472,6 +9482,21 @@ static int expression_throws(Typer* t, u32 node, u32 depth) {
                 int r = function_throws(s, fn, inst, depth);
                 if (r == 1) return 1;
                 if (r < 0) result = -1;
+            } else if (fc.kind == TypeKind::Record && to_reference) {
+                // (To a reference to anything but the class or a base of it: by a conversion
+                // function, "static_cast<const double&>(proxy)" of "operator const double&()".)
+                const Type rc = canonical_type(s, typed.type);
+                bool derived = false;
+                Why why = Why::None;
+                bool to_class = rc.kind == TypeKind::Record && ((rc.a == fc.a && rc.d == fc.d) || (is_base_of(s, Entity{rc.a, rc.d}, Entity{fc.a, fc.d}, &derived, &why, 0) && derived));
+                if (!to_class) {
+                    u32 inst = 0;
+                    u32 fn = class_conversion_to(s, from.type, typed.type, &inst, true);
+                    if (fn == 0) return -1;
+                    int r = function_throws(s, fn, inst, depth);
+                    if (r == 1) return 1;
+                    if (r < 0) result = -1;
+                }
             }
             child(operand);
             return result;

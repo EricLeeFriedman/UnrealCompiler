@@ -4505,6 +4505,58 @@ static Val type_info_object(Emit* e, Str td, QualType type) {
     return v;
 }
 
+// Whether an object of the class `layout` has a table of virtual functions of its own, at its start.
+static bool own_table(Emit* e, const RecordLayout* layout) {
+    Array<VTableAt> tables = {};
+    tables.init(e->scratch);
+    if (!sema_vtables(e->s, layout->decl, layout->inst, &tables)) return false;
+    for (u32 i = 0; i < tables.count; ++i) {
+        if (tables.data[i].offset == 0) return true;
+    }
+    return false;
+}
+
+// Where typeid and dynamic_cast find the type of an object of the polymorphic class `layout`,
+// as clang-cl does: its own table pointer, at its start; or, for a class with none of its own
+// ("std::basic_ostream", whose table is its virtual base basic_ios's), the part that is its first
+// virtual base with one, found through its vbtable. *offset (if wanted): how far in that part
+// is, an i32, or "0". False if neither is worked out.
+static bool polymorphic_part(Emit* e, const RecordLayout* layout, Str address, Str* part, Str* offset) {
+    Sema* s = e->s;
+    if (own_table(e, layout)) {
+        *part = address;
+        if (offset != nullptr) *offset = str_lit("0");
+        return true;
+    }
+    if (!(layout->flags & kLayoutVbptr)) return false;
+    for (u32 i = layout->base_count - layout->vbase_count; i < layout->base_count; ++i) {
+        const BasePlace& base = s->bases.data[layout->first_base + i];
+        Why why = Why::None;
+        const RecordLayout* inner = layout_of(s, base.decl, base.inst, &why);
+        if (inner == nullptr || !(inner->flags & kLayoutPolymorphic) || !own_table(e, inner)) continue;
+        u32 index = 0;
+        if (!vbtable_index(s, layout, inner, &index, 0)) return false;
+        Str vbptr_at = offset_address(e, address, layout->vbptr_offset);
+        ensure_block(e);
+        Str table = temp_name(e);
+        Str entry = temp_name(e);
+        Str value = temp_name(e);
+        Str moved = temp_name(e);
+        Str wide = temp_name(e);
+        Str made = temp_name(e);
+        putf(e->out, "  %.*s = load ptr, ptr %.*s, align 8\n", S(table), S(vbptr_at));
+        putf(e->out, "  %.*s = getelementptr inbounds i8, ptr %.*s, i64 %u\n", S(entry), S(table), index * 4);
+        putf(e->out, "  %.*s = load i32, ptr %.*s, align 4\n", S(value), S(entry));
+        putf(e->out, "  %.*s = add nsw i32 %.*s, %u\n", S(moved), S(value), layout->vbptr_offset);
+        putf(e->out, "  %.*s = sext i32 %.*s to i64\n", S(wide), S(moved));
+        putf(e->out, "  %.*s = getelementptr inbounds i8, ptr %.*s, i64 %.*s\n", S(made), S(address), S(wide));
+        *part = made;
+        if (offset != nullptr) *offset = moved;
+        return true;
+    }
+    return false;
+}
+
 // "typeid(e)": for a glvalue of a polymorphic class in a module with RTTI, the type_info of the
 // object's own type, which __RTtypeid reads from its table's locator, as clang-cl asks it (a
 // null pointer's object: the std::bad_typeid __RTtypeid throws). Otherwise the TypeDescriptor
@@ -4525,22 +4577,15 @@ static Val typeid_of_expression(Emit* e, u32 operand, QualType result) {
         if (e->why != nullptr) return Val{};
         return type_info_object(e, td, result);
     }
-    // (From a class whose table pointer is at its start; one only in a virtual base is not
-    // followed.)
-    Array<VTableAt> tables = {};
-    tables.init(e->scratch);
-    bool found = false;
-    if (sema_vtables(s, layout->decl, layout->inst, &tables)) {
-        for (u32 i = 0; i < tables.count && !found; ++i) found = tables.data[i].offset == 0;
-    }
-    if (!found) return fail(e, "a typeid of a class whose table of virtual functions is not at its start");
     Val object = expr(e, operand);
     if (e->why != nullptr) return Val{};
     if (!object.is_lvalue) return fail(e, "a typeid of a polymorphic object that is not in memory");
+    Str part = {};
+    if (!polymorphic_part(e, layout, object.text, &part, nullptr)) return fail(e, "a typeid of a class whose table of virtual functions is not found");
     ensure_block(e);
     Str made = temp_name(e);
     use_intrinsic(e, "ptr @__RTtypeid(ptr)");
-    putf(e->out, "  %.*s = call ptr @__RTtypeid(ptr %.*s)\n", S(made), S(object.text));
+    putf(e->out, "  %.*s = call ptr @__RTtypeid(ptr %.*s)\n", S(made), S(part));
     Val v = {};
     v.text = made;
     v.type = result;
@@ -14426,16 +14471,9 @@ Val dynamic_cast_at_run_time(Emit* e, u32 node, QualType from, QualType to, bool
     const Node& n = s->p->nodes.data[node];
     const Type fr = canonical_type(s, from);
     if (fr.kind != TypeKind::Record) return fail(e, "dynamic_cast from something that is not a class");
-    // (From a class whose table pointer is at its start; one only in a virtual base is not
-    // followed.)
     Why why = Why::None;
     const RecordLayout* layout = sema_type_layout(s, from, &why);
-    Array<VTableAt> tables = {};
-    tables.init(e->scratch);
-    bool at_start = layout != nullptr && (layout->flags & kLayoutPolymorphic) && sema_vtables(s, layout->decl, layout->inst, &tables);
-    bool found = false;
-    for (u32 i = 0; at_start && i < tables.count && !found; ++i) found = tables.data[i].offset == 0;
-    if (!found) return fail(e, "dynamic_cast from a class whose table of virtual functions is not at its start");
+    if (layout == nullptr || !(layout->flags & kLayoutPolymorphic)) return fail(e, "dynamic_cast from a class that is not known to be polymorphic");
     Str pointer = {};
     if (reference) {
         Val object = expr(e, n.last);
@@ -14447,19 +14485,43 @@ Val dynamic_cast_at_run_time(Emit* e, u32 node, QualType from, QualType to, bool
         if (e->why != nullptr) return Val{};
         pointer = value.text;
     }
+    bool is_void = scalar_of(s, to).kind == kVoid;
+    if (!is_void && canonical_type(s, to).kind != TypeKind::Record) return fail(e, "dynamic_cast to something that is not a class");
+    Str source = is_void ? Str{} : type_descriptor(e, from);
+    Str target = is_void || e->why != nullptr ? Str{} : type_descriptor(e, to);
+    if (e->why != nullptr) return Val{};
     ensure_block(e);
+    // (A pointer whose type is found through its vbtable is not read if it is null: the cast
+    // of a null pointer is null.)
+    bool tested = !reference && !own_table(e, layout);
+    u32 from_null = e->block;
+    u32 read = tested ? e->labels++ : 0;
+    u32 done = tested ? e->labels++ : 0;
+    if (tested) {
+        Str is_null = temp_name(e);
+        putf(e->out, "  %.*s = icmp eq ptr %.*s, null\n", S(is_null), S(pointer));
+        branch_if(e, is_null, done, read);
+        begin_block(e, read);
+    }
+    Str part = {};
+    Str offset = {};
+    if (!polymorphic_part(e, layout, pointer, &part, &offset)) return fail(e, "dynamic_cast from a class whose table of virtual functions is not found");
     Str made = temp_name(e);
-    if (scalar_of(s, to).kind == kVoid) {
+    if (is_void) {
         use_intrinsic(e, "ptr @__RTCastToVoid(ptr)");
-        putf(e->out, "  %.*s = call ptr @__RTCastToVoid(ptr %.*s)\n", S(made), S(pointer));
+        putf(e->out, "  %.*s = call ptr @__RTCastToVoid(ptr %.*s)\n", S(made), S(part));
     } else {
-        if (canonical_type(s, to).kind != TypeKind::Record) return fail(e, "dynamic_cast to something that is not a class");
-        Str source = type_descriptor(e, from);
-        Str target = e->why == nullptr ? type_descriptor(e, to) : Str{};
-        if (e->why != nullptr) return Val{};
         use_intrinsic(e, "ptr @__RTDynamicCast(ptr, i32, ptr, ptr, i32)");
-        putf(e->out, "  %.*s = call ptr @__RTDynamicCast(ptr %.*s, i32 0, ptr @\"%.*s\", ptr @\"%.*s\", i32 %d)\n", S(made), S(pointer), S(source), S(target),
-             reference ? 1 : 0);
+        putf(e->out, "  %.*s = call ptr @__RTDynamicCast(ptr %.*s, i32 %.*s, ptr @\"%.*s\", ptr @\"%.*s\", i32 %d)\n", S(made), S(part), S(offset), S(source),
+             S(target), reference ? 1 : 0);
+    }
+    if (tested) {
+        u32 from_read = e->block;
+        branch(e, done);
+        begin_block(e, done);
+        Str either = temp_name(e);
+        putf(e->out, "  %.*s = phi ptr [ null, %%L%u ], [ %.*s, %%L%u ]\n", S(either), from_null, S(made), from_read);
+        made = either;
     }
     Val v = {};
     v.text = made;

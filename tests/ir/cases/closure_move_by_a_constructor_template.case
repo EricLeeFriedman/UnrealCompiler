@@ -1,0 +1,33 @@
+template <bool B, class T = int>
+struct enable_if { };
+template <class T>
+struct enable_if<true, T> { using type = T; };
+template <bool B, class T = int>
+using enable_if_t = typename enable_if<B, T>::type;
+template <class T>
+inline constexpr bool is_ok = true;
+
+struct Del { };
+
+template <class T, class D = Del>
+struct Handle {
+  T* p;
+  Handle() : p(0) {}
+  explicit Handle(T* q) : p(q) {}
+  template <class D2 = D, enable_if_t<is_ok<D2>, int> = 0>
+  Handle(Handle&& o) noexcept : p(o.p) { o.p = 0; }
+  Handle(const Handle&) = delete;
+};
+
+template <class F>
+struct Holder {
+  F f;
+  Holder(F&& g) : f(static_cast<F&&>(g)) {}
+};
+
+int run() {
+  int x = 5;
+  auto lam = [h = Handle<int>(&x)](int k) { return h.p ? k : -k; };
+  Holder<decltype(lam)> held(static_cast<decltype(lam)&&>(lam));
+  return (lam(1) == -1) + 2 * (held.f(1) == 1);
+}

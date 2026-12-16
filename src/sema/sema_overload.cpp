@@ -2173,7 +2173,12 @@ void add_scope_candidates(Set* set, u32 first, u32 inst, const Expr* object, con
                 for (u32 back = 0; head > 0 && back < 64 && kw_at(s, head - 1) != Kw::using_; ++back) --head;
                 QualType named_base = 0;
                 bool is_namespace = false;
+                // (A pack, "using Bases::f...;" or of an operator, "using Bases::operator()...;": the
+                // "..." is the last token of the declaration.)
                 bool pack = tok_is(s, d.tok + 1, Tok::Ellipsis);
+                for (u32 look = d.tok + 1; !pack && look < d.tok + 8 && !tok_is(s, look, Tok::Semi) && !tok_is(s, look, Tok::Comma); ++look) {
+                    pack = tok_is(s, look, Tok::Ellipsis) && (tok_is(s, look + 1, Tok::Semi) || tok_is(s, look + 1, Tok::Comma));
+                }
                 if (!pack && head < d.tok && tok_is(s, d.tok - 1, Tok::ColonColon) && read_qualifier(s, head, d.tok - 1, Env{inst, x}, &named_base, &is_namespace, &why) &&
                     named_base != 0 && !is_unresolved(s, named_base) && canonical_type(s, named_base).kind == TypeKind::Record) {
                     const Type nb = canonical_type(s, named_base);

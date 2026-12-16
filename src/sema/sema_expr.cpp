@@ -6345,7 +6345,7 @@ Expr builtin_binary(Sema* s, Tok op, const Expr& a, const Expr& b) {
             if (scoped) return unknown();
             return prvalue(type_builtin(s, Builtin::Bool));
         case Tok::Spaceship: {
-            // "a <=> b" of two whole numbers of one kind of sign, two bools, or two pointers: a
+            // "a <=> b" of two whole numbers of one kind of sign, two bools, two of one enum, or two pointers: a
             // std::strong_ordering, the class the standard library declares. Of numbers one of
             // them floating, a std::partial_ordering.
             bool bools = ca.kind == TypeKind::Builtin && cb.kind == TypeKind::Builtin && ca.builtin == Builtin::Bool && cb.builtin == Builtin::Bool;
@@ -6356,7 +6356,8 @@ Expr builtin_binary(Sema* s, Tok op, const Expr& a, const Expr& b) {
                 Builtin common = common_type(promoted(s, a), promoted(s, b));
                 if (common == Builtin::None) return unknown();
                 floating = is_floating(common);
-            } else if (!bools && !(pointer_a && pointer_b)) {
+            } else if (!bools && !(pointer_a && pointer_b) && !(enum_a && enum_b && ca.a == cb.a && ca.d == cb.d)) {
+                // (Or two of one enumeration, [expr.spaceship]/8: as its underlying type's.)
                 return unknown();
             }
             QualType ordering = std_ordering(s, floating ? str_lit("partial_ordering") : str_lit("strong_ordering"));

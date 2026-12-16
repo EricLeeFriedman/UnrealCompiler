@@ -3808,6 +3808,27 @@ bool converts_itself(Sema* s, QualType cls, const Expr& arg) {
 // object's; one of a derived class hides a base's to the same type. `only`: kConvertAny, or
 // kConvertPointers for those to pointers alone, or kConvertNumbers for those to what converts to
 // a number (not a scoped enumeration).
+// Whether conversion template `tmpl` ("template <class T> operator T()") may give a number or a
+// pointer: false only where its constraints reject every number and the plain pointers, each
+// tried.
+static bool converts_to_some_scalar(Sema* s, u32 tmpl, u32 parent) {
+    const Builtin tried[] = {Builtin::Bool, Builtin::Char, Builtin::SChar, Builtin::UChar, Builtin::WChar, Builtin::Char8, Builtin::Char16,
+                                     Builtin::Char32, Builtin::Short, Builtin::UShort, Builtin::Int, Builtin::UInt, Builtin::Long, Builtin::ULong,
+                                     Builtin::LongLong, Builtin::ULongLong, Builtin::Float, Builtin::Double, Builtin::LongDouble};
+    for (Builtin b : tried) {
+        u32 made = 0;
+        if (deduce_conversion(s, tmpl, parent, type_builtin(s, b), &made) != 0) return true;
+    }
+    QualType void_type = type_builtin(s, Builtin::Void);
+    QualType char_type = type_builtin(s, Builtin::Char);
+    const QualType pointees[] = {void_type, void_type | kQualConst, char_type, char_type | kQualConst};
+    for (QualType pointee : pointees) {
+        u32 made = 0;
+        if (deduce_conversion(s, tmpl, parent, type_pointer(s, pointee), &made) != 0) return true;
+    }
+    return false;
+}
+
 static int scalar_conversion(Sema* s, QualType object, bool explicit_too, u8 only, u32* fn, u32* inst) {
     const Parser* p = s->p;
     const Type c = canonical_type(s, object);
@@ -3855,6 +3876,10 @@ static int scalar_conversion(Sema* s, QualType object, bool explicit_too, u8 onl
                 Type written = pattern != 0 ? canonical_type(s, pattern) : Type{};
                 if (written.kind == TypeKind::LValueRef || written.kind == TypeKind::RValueRef) written = canonical_type(s, written.a);
                 if (written.kind == TypeKind::Record) continue;
+                // ("template <class T> operator T()" whose constraints no number and no plain
+                // pointer satisfy, basic_const_iterator's "operator _Other()" of a constant
+                // iterator: none to a number or a pointer.)
+                if (written.kind == TypeKind::Param && !converts_to_some_scalar(s, x, env)) continue;
                 if (d.target == 0 || explicit_too || !has_keyword(s, d.target, Kw::explicit_)) templates = true;
                 continue;
             }
@@ -4014,6 +4039,9 @@ u32 class_conversion_to(Sema* s, QualType from, QualType to, u32* inst, bool exp
         QualType made = canonical(s, target);
         if (tc.kind == TypeKind::LValueRef || tc.kind == TypeKind::RValueRef) made = canonical(s, tc.a);
         if ((made & ~kQualMask) != wanted) continue;
+        // (Not one whose constraints the class does not satisfy, "explicit operator bool()
+        // requires requires { ranges::empty(_Cast()); }" of view_interface.)
+        if (has_trailing_requires(s, x) && trailing_clause_holds(s, x, env) == 0) continue;
         // (Declared again, in the class and where it is defined: the latest stands for it.)
         if (chosen == 0) chosen = x;
     }

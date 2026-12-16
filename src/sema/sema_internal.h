@@ -139,7 +139,8 @@ u32 scope_lent_by(const Sema* s, u32 class_decl);
 // The instance of an explicit specialization's class, or 0.
 u32 specialization_inst(Sema* s, u32 class_decl);
 // An instance for reading a function template's body with the template arguments a call
-// writes: its parameters after those have no argument. Not shared: one is made for each call.
+// writes: its parameters after those have no argument. Shared where the arguments are all known
+// (shared_temp_inst).
 u32 function_template_inst(Sema* s, u32 tmpl, u32 parent, const TArg* args, u32 count);
 // The arguments of function template `tmpl` (a member of instance `parent`, or 0) for a call
 // with these arguments, after any that are written: 1 with *inst an instance for reading the

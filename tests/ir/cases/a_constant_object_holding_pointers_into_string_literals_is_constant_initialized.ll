@@ -68,29 +68,6 @@ L0:
   ret i32 %t55
 }
 
-define linkonce_odr dso_local ptr @"??0SV@@QEAA@PEBDH@Z"(ptr %this, ptr %a0, i32 %a1) comdat {
-L0:
-  %this.addr = alloca ptr, align 8
-  %v17 = alloca ptr, align 8
-  %v18 = alloca i32, align 4
-  store ptr %this, ptr %this.addr, align 8
-  store ptr %a0, ptr %v17, align 8
-  store i32 %a1, ptr %v18, align 4
-  %t0 = load ptr, ptr %this.addr, align 8
-  %t1 = load ptr, ptr %this.addr, align 8
-  %t2 = load ptr, ptr %v17, align 8
-  store ptr %t2, ptr %t1, align 8
-  %t3 = getelementptr inbounds i8, ptr %t1, i64 8
-  %t4 = load i32, ptr %v18, align 4
-  store i32 %t4, ptr %t3, align 4
-  %t5 = load ptr, ptr %this.addr, align 8
-  ret ptr %t5
-}
-
-$"??0SV@@QEAA@PEBDH@Z" = comdat any
-
-@llvm.global_ctors = appending global [1 x { i32, ptr, ptr }] [{ i32, ptr, ptr } { i32 65535, ptr @"??__E?Tail@?$K@D@@2USV@@B@@YAXXZ", ptr @"?Tail@?$K@D@@2USV@@B" }]
-
 @.str.0 = private unnamed_addr constant [4 x i8] c"xyz\00", align 1
 
 @.str.1 = private unnamed_addr constant [5 x i16] [i16 119, i16 105, i16 100, i16 101, i16 0], align 2
@@ -107,17 +84,7 @@ $"?Null@?$K@D@@2USV@@B" = comdat any
 
 @"?Null@?$K@D@@2USV@@B" = linkonce_odr dso_local constant <{ ptr, [8 x i8] }> <{ ptr @.str.4, [8 x i8] c"\04\00\00\00\00\00\00\00" }>, comdat, align 8
 
-define linkonce_odr dso_local void @"??__E?Tail@?$K@D@@2USV@@B@@YAXXZ"() comdat {
-L0:
-  %t0 = sext i32 2 to i64
-  %t1 = getelementptr inbounds i8, ptr @.str.5, i64 %t0
-  %t2 = call ptr @"??0SV@@QEAA@PEBDH@Z"(ptr @"?Tail@?$K@D@@2USV@@B", ptr %t1, i32 3)
-  ret void
-}
-
-$"??__E?Tail@?$K@D@@2USV@@B@@YAXXZ" = comdat any
-
 $"?Tail@?$K@D@@2USV@@B" = comdat any
 
-@"?Tail@?$K@D@@2USV@@B" = linkonce_odr dso_local global [16 x i8] zeroinitializer, comdat, align 8
+@"?Tail@?$K@D@@2USV@@B" = linkonce_odr dso_local constant <{ ptr, [8 x i8] }> <{ ptr getelementptr inbounds (i8, ptr @.str.5, i64 2), [8 x i8] c"\03\00\00\00\00\00\00\00" }>, comdat, align 8
 

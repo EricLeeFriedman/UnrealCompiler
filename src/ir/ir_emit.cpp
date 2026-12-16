@@ -11673,7 +11673,7 @@ Val call_expr(Emit* e, u32 node) {
         {
             // "f.operator()<T>(args)" of a lambda's closure.
             u32 object_node = 0;
-            TArg written[4] = {};
+            TArg written[kMaxExplicitOwn] = {};
             u32 written_count = 0;
             if (body_closure_member_call(&e->typer, node, &object_node, written, &written_count)) {
                 e->into = into;
@@ -21333,8 +21333,10 @@ bool emit_function(Module* m, u32 fn, u32 inst, Str name, const char** why) {
         const char* linkage = linkage_of(s, fn, inst, true, &comdat);
         // (A function template's instance the translation unit instantiates explicitly,
         // "template void f<int>(int);": kept though nothing here uses it.)
-        if (const u32* explicitly = inst != 0 && linkage[0] == 'l' ? m->instantiated_names.find(hash_str(name)) : nullptr) {
-            linkage = *explicitly == 2 ? "weak_odr dso_local dllexport " : "weak_odr dso_local ";
+        // (Or already weak_odr as an instance instantiated here: exported where it says so.)
+        if (const u32* explicitly = inst != 0 && (linkage[0] == 'l' || linkage[0] == 'w') ? m->instantiated_names.find(hash_str(name)) : nullptr) {
+            if (*explicitly == 2) linkage = "weak_odr dso_local dllexport ";
+            else if (linkage[0] == 'l') linkage = "weak_odr dso_local ";
         }
         if (m->debug && !has_nodebug(s, member_declaration(s, fn, inst)) && !has_nodebug(s, fn)) debug_begin(e, d.tok, debug_name(s, fn, m->scratch), name, fn, inst);
         putf(e->out, "define %s", linkage);

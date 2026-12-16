@@ -204,6 +204,30 @@ u32 temp_inst(Sema* s, u32 tmpl, u32 parent, const TArg* binds, u32 count) {
     return s->insts.push(in);
 }
 
+// temp_inst for a function template's arguments that are all known: one instance for each such
+// list, so that what is worked out for it (its type, its constraints, its body's types) is
+// worked out once. Arguments still dependent get one of their own each time, as their meaning
+// depends on what is bound around them.
+u32 shared_temp_inst(Sema* s, u32 tmpl, u32 parent, const TArg* binds, u32 count) {
+    for (u32 i = 0; i < count; ++i) {
+        if (binds[i].kind == ArgKind::None) return temp_inst(s, tmpl, parent, binds, count);
+    }
+    if (args_why(s, binds, count) != Why::None) return temp_inst(s, tmpl, parent, binds, count);
+    u64 key = hash_args(s, binds, count, hash_u64((u64{tmpl} << 32) ^ parent ^ 0x46554e4354494f4eull));
+    if (key == ~0ull) key = 0;
+    u32* head = s->inst_hash.find(key);
+    if (head != nullptr) {
+        for (u32 i = *head; i != 0; i = s->insts.data[i].next) {
+            const Inst& one = s->insts.data[i];
+            if (one.tmpl == tmpl && one.parent == parent && one.arg_count == 0 && args_equal(s, s->targs.data + one.first_bind, one.bind_count, binds, count)) return i;
+        }
+    }
+    u32 index = temp_inst(s, tmpl, parent, binds, count);
+    s->insts.data[index].next = head != nullptr ? *head : 0;
+    s->inst_hash.put(key, index);
+    return index;
+}
+
 u32 intern_inst(Sema* s, u32 tmpl, u32 parent, const TArg* args, u32 count, u8 flags, u32 written) {
     u64 key = hash_args(s, args, count, hash_u64((u64{tmpl} << 32) | parent));
     if (key == ~0ull) key = 0;
@@ -3177,7 +3201,7 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
     // A parameter nothing was deduced for takes its default argument; one that has none
     // cannot be deduced, and the template does not take the call.
     if (int filled = deduce_defaults(s, &d, tmpl, parent); filled != 1) return filled;
-    u32 inst = temp_inst(s, tmpl, parent, d.slots, d.count);
+    u32 inst = shared_temp_inst(s, tmpl, parent, d.slots, d.count);
     // Its constraints, with the arguments in place: a parameter written with a concept,
     // "template <C T>", then the requires-clauses.
     for (u32 i = 0; i < d.count; ++i) {
@@ -3517,7 +3541,7 @@ u32 scope_lent_by(const Sema* s, u32 class_decl) {
     return primary != 0 && primary != class_decl && p->decls.data[primary].own_scope == d.own_scope ? primary : 0;
 }
 
-u32 function_template_inst(Sema* s, u32 tmpl, u32 parent, const TArg* args, u32 count) { return temp_inst(s, tmpl, parent, args, count); }
+u32 function_template_inst(Sema* s, u32 tmpl, u32 parent, const TArg* args, u32 count) { return shared_temp_inst(s, tmpl, parent, args, count); }
 
 bool arg_is_dependent(const Sema* s, const TArg& a) { return args_why(s, &a, 1) != Why::None; }
 
@@ -4147,18 +4171,32 @@ bool read_template_args(Sema* s, u32 less, Env env, Array<TArg>* out, Why* why) 
             // The packs have no arguments yet: the pattern is kept, for deduction. A pack that
             // is bound to another's expansion ("Seq..." given to an alias's "V...") is read as
             // that pattern, so the expansion names the other's parameters and not this one's.
+            // (Or to arguments before that expansion, "F, R..." given to "Vs..." of "template
+            // <size_t... Vs> using XS = IS<size_t, Vs...>": the pattern for each of them first.)
             bool forwarded = found != 0 && found <= 8;
+            u32 leading = 0;
             for (u32 i = 0; i < found && forwarded; ++i) {
                 TArg bound = {};
-                forwarded = find_binding(s, env.inst, packs[i], &bound) && bound.kind == ArgKind::Pack && pack_count(bound) == 1 &&
-                            s->targs.data[pack_first(bound)].kind == ArgKind::Expansion;
+                forwarded = find_binding(s, env.inst, packs[i], &bound) && bound.kind == ArgKind::Pack && pack_count(bound) >= 1 &&
+                            s->targs.data[pack_first(bound) + pack_count(bound) - 1].kind == ArgKind::Expansion &&
+                            (i == 0 || pack_count(bound) - 1 == leading);
+                leading = forwarded ? pack_count(bound) - 1 : 0;
+                for (u32 k = 0; k + 1 < pack_count(bound) && forwarded; ++k) forwarded = s->targs.data[pack_first(bound) + k].kind != ArgKind::Expansion;
+            }
+            for (u32 k = 0; k < leading && forwarded; ++k) {
+                pack_begin(s, packs, found, env, k);
+                TArg one = {};
+                bool ok = read_one_arg(s, first, stop, env, &one, why);
+                pack_end(s, found);
+                if (!ok) return false;
+                out->push(one);
             }
             for (u32 i = 0; i < found && forwarded; ++i) {
                 TArg bound = {};
                 find_binding(s, env.inst, packs[i], &bound);
                 PackSub sub = {};
                 sub.param = packs[i];
-                sub.arg = s->targs.data[s->targs.data[pack_first(bound)].value];
+                sub.arg = s->targs.data[s->targs.data[pack_first(bound) + pack_count(bound) - 1].value];
                 s->pack_subs.push(sub);
             }
             TArg pattern = {};

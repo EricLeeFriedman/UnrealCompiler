@@ -48,6 +48,7 @@ struct Eval {
     Value** returned_place;  // for a call whose result is assigned to, "r[i] = v" by a class's
                              // operator[]: where its return statement puts the place it names
     bool in_default_argument;  // a parameter's default argument: where a call is written is not known
+    u32 call_node;             // the call eval_call is about to make, for eval_call_in (which is given a copy)
 };
 
 // A parameter declared inside a function's body, not one of the function's own: a
@@ -642,6 +643,27 @@ QualType expression_type(Eval* e, u32 node, u32 depth) {
             if (c.kind == TypeKind::LValueRef || c.kind == TypeKind::RValueRef) c = canonical_type(s, c.a);  // (a reference is what it refers to)
             if (c.kind == TypeKind::Array || c.kind == TypeKind::Pointer) return c.a;
             return 0;
+        }
+        case NodeKind::Binary: {
+            // "a + 1", "p - n" of an array or a pointer and a number: a pointer to the element.
+            Tok op = static_cast<Tok>(n.op);
+            if ((op != Tok::Plus && op != Tok::Minus) || n.first == 0) return 0;
+            u32 right = s->p->nodes.data[n.first].next;
+            // (Not "p - q" of two pointers, a difference.)
+            auto pointer = [&](u32 side_node) -> QualType {
+                QualType side = side_node != 0 ? expression_type(e, side_node, depth + 1) : 0;
+                if (side == 0 || is_unresolved(s, side)) return 0;
+                QualType held = canonical(s, side);
+                Type c = type_of(s, held);
+                if (c.kind == TypeKind::LValueRef || c.kind == TypeKind::RValueRef) held = canonical(s, c.a);
+                c = type_of(s, held);
+                if (c.kind == TypeKind::Array) return type_pointer(s, c.a);
+                return c.kind == TypeKind::Pointer ? held & ~kQualMask : 0;
+            };
+            QualType a = pointer(n.first);
+            QualType b = pointer(right);
+            if (op == Tok::Minus) return b == 0 ? a : 0;
+            return a != 0 ? a : b;
         }
         case NodeKind::Construct: {
             // "T()", "T(x)": a T.
@@ -4746,7 +4768,8 @@ static bool no_this_here(Sema* s, u32 of) {
     const Parser* p = s->p;
     if (of == 0) return true;
     const Decl& d = p->decls.data[of];
-    if (d.kind == DeclKind::Class || d.kind == DeclKind::ClassTemplate) return true;
+    // (A concept's definition, "requires { typename C<T::size()>; }", has no object either.)
+    if (d.kind == DeclKind::Class || d.kind == DeclKind::ClassTemplate || d.kind == DeclKind::Concept) return true;
     if (d.kind != DeclKind::Function) return false;
     if (p->scopes.data[d.scope].kind != ScopeKind::Class || (d.flags & kDeclFriend)) return p->scopes.data[d.scope].kind == ScopeKind::Namespace;
     return is_static_member(s, of);
@@ -5297,6 +5320,61 @@ static int base_assign_call(Eval* e, const Node& callee, u32 first_arg, Value* o
 // "const T (&)[N]": an array of that type, as many as there are, among the call's objects, and
 // *out a pointer to its first element, as a local array is passed. Its type, until the function
 // is chosen, is the array's.
+// The element type of a parameter that is a std::initializer_list, by value or by const
+// reference; 0 for any other.
+static QualType list_element(Sema* s, QualType param) {
+    const Parser* p = s->p;
+    if (param == 0 || is_unresolved(s, param)) return 0;
+    Type pt = canonical_type(s, param);
+    if (pt.kind == TypeKind::LValueRef && (qt_quals(canonical(s, pt.a)) & kQualConst)) pt = canonical_type(s, pt.a);
+    if (pt.kind != TypeKind::Record || pt.d == 0) return 0;
+    const Inst& li = s->insts.data[pt.d];
+    const Decl& ld = p->decls.data[li.tmpl];
+    if (li.tmpl == 0 || ld.name == 0 || ld.name >= kNameSpecial || !str_eq(ident_text(s, ld.name), str_lit("initializer_list"))) return 0;
+    const Scope& scope = p->scopes.data[ld.scope];
+    const Decl& ns = p->decls.data[scope.owner];
+    bool in_std = scope.kind == ScopeKind::Namespace && scope.owner != 0 && ns.name != 0 && ns.name < kNameSpecial && str_eq(ident_text(s, ns.name), str_lit("std"));
+    if (!in_std || li.arg_count != 1 || s->targs.data[li.first_arg].kind != ArgKind::Type) return 0;
+    QualType element = s->targs.data[li.first_arg].type;
+    return element != 0 && !is_unresolved(s, element) ? canonical(s, element) & ~kQualMask : 0;
+}
+
+// A std::initializer_list<E> of the array list_array made (`array`, a pointer to its first),
+// its elements converted to E: the pointer to the first, then the pointer past the last or
+// how many there are, as the library declares its two members.
+static bool list_object(Eval* e, QualType param, Value array, Value* out) {
+    Sema* s = e->s;
+    Cells* cells = e->cells;
+    QualType element = list_element(s, param);
+    Type pt = canonical_type(s, param);
+    if (pt.kind == TypeKind::LValueRef) pt = canonical_type(s, pt.a);
+    QualType list = type_record(s, pt.a, pt.d);
+    Why why = Why::None;
+    const RecordLayout* layout = layout_of(s, pt.a, pt.d, &why);
+    if (element == 0 || cells == nullptr || array.object == 0 || layout == nullptr || layout->field_count != 2 || layout->base_count != 0) return fail(e, Why::Call);
+    u32 count = static_cast<u32>(cells->data[array.object - 1].bits);
+    for (u32 i = 0; i < count; ++i) {
+        bool ok = false;
+        Value& v = cells->data[array.object + i];
+        v = convert_to(s, v, element, &ok);
+        if (!ok) return fail(e, Why::Call);
+    }
+    QualType second = member_type(s, layout, s->field_decls.data[layout->first_field + 1]);
+    if (second == 0 || is_unresolved(s, second) || slot_count(s, list, 0) != 2 || !new_block(e, list, 2, out)) return fail(e, Why::Call);
+    Value first = make_value(0, 64, true);
+    first.object = array.object;
+    Value rest = first;
+    if (canonical_type(s, second).kind == TypeKind::Pointer) {
+        rest.bits = count;
+    } else {
+        rest = make_value(count, 64, true);
+        rest.type = canonical(s, second) & ~kQualMask;
+    }
+    cells->data[out->object] = first;
+    cells->data[out->object + 1] = rest;
+    return true;
+}
+
 static bool list_array(Eval* e, u32 node, Value* out, u32 depth) {
     Sema* s = e->s;
     const Parser* p = s->p;
@@ -5430,6 +5508,8 @@ static bool static_storage_var(Sema* s, u32 decl) {
 bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
     Sema* s = e->s;
     const Parser* p = s->p;
+    u32 call_node = e->call_node != 0 && p->nodes.data[e->call_node].first == n.first ? e->call_node : 0;
+    e->call_node = 0;
     if (n.first == 0 || e->calls >= 1024) return fail(e, Why::Call);
     // ("(std::max)(a, b)": the name in parentheses, as macros keep max from being one.)
     u32 first_arg = p->nodes.data[n.first].next;
@@ -5545,10 +5625,21 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
     } else {
         if (int done = base_assign_call(e, callee, first_arg, out, depth); done >= 0) return done == 1;
         Why saved = e->why;
+        u32 found_by_arguments = 0;
+        u32 found_inst = 0;
         if (!resolve_name(e, callee, &found, &inst)) {
-            // Which function is meant is not known: that is a call this stage cannot make.
-            if (e->why == Why::Constant) e->why = saved == Why::None ? Why::Call : saved;
-            return false;
+            // (A name ordinary lookup does not find, found in the arguments' namespaces,
+            // "to_bool(IsCommon)" of an enumeration in another namespace: the function the
+            // call's typing chose.)
+            if ((callee.extra == 0 || callee.extra == callee.tok) && call_node != 0 && operator_function(s, call_node, e->env, &found_by_arguments, &found_inst, nullptr)) {
+                e->why = saved;
+                found = found_by_arguments;
+                inst = found_inst;
+            } else {
+                // Which function is meant is not known: that is a call this stage cannot make.
+                if (e->why == Why::Constant) e->why = saved == Why::None ? Why::Call : saved;
+                return false;
+            }
         }
         // ("f()" naming a member function, in another of the same object's: that object.)
         if (found != 0 && p->scopes.data[p->decls.data[found].scope].kind == ScopeKind::Class && is_record_value(s, e->this_value)) {
@@ -5743,7 +5834,19 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
                 // deducing P of "P&&".)
                 if (v.object != 0 && !is_record_value(s, v) && !is_closure_value(s, v)) {
                     // (A local array, "f(w)" for "unsigned (&)[M]": of the array's type.)
-                    typed[i].type = (list_args & (1u << i)) ? v.type : array_type_of(e, arg_nodes[i], depth);
+                    if (list_args & (1u << i)) {
+                        // (A list in braces: its elements, all of one type, for a
+                        // std::initializer_list or a reference to an array to deduce from.)
+                        const Type lt = canonical_type(s, v.type);
+                        typed[i].type = lt.a;
+                        typed[i].category = kLvalue;
+                        typed[i].is_list = true;
+                        typed[i].list_uniform = true;
+                        typed[i].list_count = static_cast<u8>(lt.b < 255 ? lt.b : 255);
+                        typed[i].list_category = kPrvalue;
+                        continue;
+                    }
+                    typed[i].type = array_type_of(e, arg_nodes[i], depth);
                     typed[i].category = kLvalue;
                     // (Or one a call returned a reference to, "Get(Forward<R>(Other))": of the
                     // type it was returned as.)
@@ -5755,6 +5858,11 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
                     QualType held = !(list_args & (1u << i)) ? expression_type(e, arg_nodes[i], depth + 1) : 0;
                     // (Of a reference to an lvalue, "(T&&)Container" with T "const A(&)[N]" in
                     // Unreal's GetDataHelper: an lvalue.)
+                    if (held == 0 && !(list_args & (1u << i))) {
+                        // (Any other expression, "l.begin()": as the function it is in types it.)
+                        bool invalid = false;
+                        held = unevaluated_type(s, arg_nodes[i], e->env, &invalid);
+                    }
                     bool lvalue_ref = held != 0 && !is_unresolved(s, held) && canonical_type(s, held).kind == TypeKind::LValueRef;
                     if (lvalue_ref) held = canonical_type(s, held).a;
                     if (held != 0 && !is_unresolved(s, held) && (canonical_type(s, held).kind == TypeKind::Pointer || canonical_type(s, held).kind == TypeKind::Array)) {
@@ -5796,6 +5904,15 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
                 const Type referred = written_as.kind == TypeKind::LValueRef || written_as.kind == TypeKind::RValueRef ? canonical_type(s, written_as.a) : Type{};
                 viable = referred.kind == TypeKind::Array && referred.b == given.b && (canonical(s, referred.a) & ~kQualMask) == (canonical(s, given.a) & ~kQualMask);
                 continue;
+            }
+            if (list_args & (1u << i)) {
+                // (Braces made an array: for a std::initializer_list of numbers, each converted
+                // to its element type.)
+                const Type element = list_element(s, pt) != 0 ? canonical_type(s, list_element(s, pt)) : Type{};
+                if (element.kind == TypeKind::Builtin || element.kind == TypeKind::Enum) {
+                    viable = element.kind == canonical_type(s, canonical_type(s, args[i].type).a).kind;
+                    continue;
+                }
             }
             if (ct.kind == TypeKind::LValueRef || ct.kind == TypeKind::RValueRef) ct = canonical_type(s, ct.a);
             if (is_record_value(s, args[i]) || ct.kind == TypeKind::Record || ct.kind == TypeKind::Vector) {
@@ -5967,10 +6084,16 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
         arg_nodes[argc] = 0;
         ++argc;
     }
-    for (u32 i = 0; i < argc; ++i) {
-        if (list_args & (1u << i)) args[i].type = 0;  // (a pointer to the array's first, as passed)
-    }
     const Type ft = canonical_type(s, fn_type);
+    for (u32 i = 0; i < argc; ++i) {
+        if (!(list_args & (1u << i))) continue;
+        QualType param = i < ft.c ? s->type_lists.data[ft.b + i] : 0;
+        if (list_element(s, param) != 0) {
+            if (!list_object(e, param, args[i], &args[i])) return false;
+        } else {
+            args[i].type = 0;  // (a pointer to the array's first, as passed)
+        }
+    }
     for (u32 i = 0; i < argc && i < ft.c; ++i) {
         // (A string or a pointer for a parameter of a class: the object its converting
         // constructor makes of it, as viable above.)
@@ -7680,7 +7803,9 @@ bool eval(Eval* e, u32 node, Value* out, u32 depth) {
             if (n.first != 0 && n.first == n.last) return eval(e, n.first, out, depth + 1);
             return fail(e, Why::Constant);
         }
-        case NodeKind::Call: return eval_call(e, n, out, depth);
+        case NodeKind::Call:
+            e->call_node = node;
+            return eval_call(e, n, out, depth);
         case NodeKind::Builtin: {
             if (kw_at(s, n.tok) == Kw::builtin_types_compatible_p) return types_compatible_value(e, n.first, out);
             if (kw_at(s, n.tok) == Kw::builtin_choose_expr || kw_at(s, n.tok) == Kw::generic_) return eval_chosen(e, node, out, depth);

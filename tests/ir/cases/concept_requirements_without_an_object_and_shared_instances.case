@@ -1,0 +1,12 @@
+template <auto> struct RequireConstant;
+struct Sized { constexpr unsigned long long size() const { return 3; } };
+struct Tiny { static constexpr unsigned long long size() { return 1; } };
+template <class T> concept TinyRange = requires { typename RequireConstant<T::size()>; } && (T::size() <= 1);
+template <class... Ts> struct Pack {};
+template <class T> constexpr int deduce(T) { return 1; }
+template <class T, class... R> constexpr int deduce(Pack<T, R...>) { return 2 + static_cast<int>(sizeof...(R)); }
+int run() {
+    int r = (TinyRange<Sized> ? 100 : 7) + (TinyRange<Tiny> ? 20 : 100);
+    for (int i = 0; i < 3; ++i) r += deduce(Pack<int, char, long>{}) + deduce(Pack<int, char, long>{}) + deduce(5);
+    return r % 251;
+}

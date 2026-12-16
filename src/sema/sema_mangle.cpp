@@ -1367,6 +1367,11 @@ bool put_type(Mangler* m, QualType type, bool is_parameter) {
                 std::memcpy(kept, text, static_cast<u64>(len));
                 put(m, 'V');
                 put_name(m, Str{kept, static_cast<u64>(len)});
+                if (c.d != 0 && s->insts.data[c.d].tmpl != 0 && p->decls.data[s->insts.data[c.d].tmpl].kind == DeclKind::VarTemplate) {
+                    // (A variable template's specialization: its name with its arguments.)
+                    if (!put_template_name(m, fd.name, c.d, true)) return false;
+                    return put_scope(m, function, s->insts.data[c.d].parent);
+                }
                 put_name(m, ident_text(s, fd.name));
                 return put_scope(m, function, c.d);
             }

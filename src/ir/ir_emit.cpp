@@ -7760,9 +7760,68 @@ Val logical_fold(Emit* e, const FoldUse& f, bool is_and) {
     return v;
 }
 
+// One step of a fold with the binary operator `op`: what is made so far (*so_far, *made) joined
+// with the operand (typed, one), on its right for a fold from the left, on its left (`before`)
+// for one from the right. The built-in operator for numbers; else the function chosen.
+static void fold_step(Emit* e, u32 node, Tok op, Expr* so_far, Val* made, const Expr& typed, const Val& one, bool before) {
+    Sema* s = e->s;
+    Expr left = before ? typed : *so_far;
+    Expr right = before ? *so_far : typed;
+    Val lv = before ? one : *made;
+    Val rv = before ? *made : one;
+    if (left.type == 0 || right.type == 0) {
+        fail(e, "a fold over something with no type");
+        return;
+    }
+    bool arith = op == Tok::Plus || op == Tok::Minus || op == Tok::Star || op == Tok::Slash || op == Tok::Percent || op == Tok::Amp || op == Tok::Pipe ||
+                 op == Tok::Caret || is_shift(op);
+    bool numbers = canonical_type(s, left.type).kind == TypeKind::Builtin && canonical_type(s, right.type).kind == TypeKind::Builtin;
+    Expr operands[2] = {left, right};
+    OverloadResult r = {};
+    if (!numbers) r = resolve_operator(s, e->typer.function, kNameOperatorTok + static_cast<u32>(op), operands, 2, false);
+    if (arith && (numbers || r.kind == Overload::None)) {
+        // Numbers, or objects their conversion functions make numbers of ("(vals * ...)" of
+        // proxies of an int): the built-in operator, as "a op b" is.
+        Val sides[2] = {lv, rv};
+        for (u32 i = 0; i < 2; ++i) {
+            if (sides[i].is_lvalue && sides[i].scalar.kind == kNone && canonical_type(s, sides[i].type).kind == TypeKind::Record) {
+                sides[i] = through_conversion(e, sides[i], false);
+            }
+            if (e->why != nullptr) return;
+            if (sides[i].is_lvalue) sides[i] = load(e, sides[i]);
+            operands[i].type = sides[i].type;
+            operands[i].category = kPrvalue;
+        }
+        if (e->why != nullptr) return;
+        Expr result = expr_operator_builtin(s, op, operands);
+        if (result.type == 0 || canonical_type(s, result.type).kind != TypeKind::Builtin) {
+            fail(e, "a fold of numbers of this type");
+            return;
+        }
+        ensure_block(e);
+        Scalar sc = {};
+        Str text = binary_arithmetic(e, op, sides[0], sides[1], &sc);
+        if (e->why != nullptr) return;
+        Val v = {};
+        v.type = result.type;
+        v.scalar = sc;
+        v.text = text;
+        *made = v;
+        *so_far = result;
+        return;
+    }
+    if (r.kind != Overload::Chosen || r.decl == 0 || r.reversed || r.value.type == 0) {
+        fail(e, "a fold whose operator is not a function chosen for its operands");
+        return;
+    }
+    Val given[2] = {lv, rv};
+    *made = call_given(e, node, r.decl, r.inst, r.value.type, given, 2, Str{});
+    *so_far = r.value;
+}
+
 // A fold expression: the pattern once for each element of its packs. With a comma between,
-// one after another; with an operator that is a function for them, a call for each, what is
-// made so far on the left.
+// one after another; with another operator, each joined to what is made so far (fold_step), on
+// its left for a fold from the left and on its right for one from the right.
 Val fold_expr(Emit* e, u32 node) {
     Sema* s = e->s;
     FoldUse f = {};
@@ -7802,66 +7861,48 @@ Val fold_expr(Emit* e, u32 node) {
         return e->why != nullptr ? Val{} : made;
     }
     if (op == Tok::AmpAmp || op == Tok::PipePipe) return logical_fold(e, f, op == Tok::AmpAmp);
-    // ("(Counts + ...)": from the right, which for whole numbers all of one type and an
-    // operator that groups either way is the same as from the left.)
-    bool right = !f.left;
-    if (right && op != Tok::Plus && op != Tok::Star && op != Tok::Amp && op != Tok::Pipe && op != Tok::Caret) return fail(e, "a fold of this form");
-    QualType right_type = 0;
     if (f.first == 0 && f.use.count == 0) return fail(e, "a fold over no elements");
-    Expr so_far = {};
-    if (f.first != 0) {
-        so_far = body_expr(&e->typer, f.first);
-        made = expr(e, f.first);
+    if (f.left) {
+        // "(init op ... op pack)": what is made so far on the left of each.
+        Expr so_far = {};
+        if (f.first != 0) {
+            so_far = body_expr(&e->typer, f.first);
+            made = expr(e, f.first);
+        }
+        for (u32 i = 0; i < f.use.count && e->why == nullptr; ++i) {
+            u32 before = body_pack_begin(&e->typer, f.use, i);
+            Expr typed = body_expr(&e->typer, f.pattern);
+            Val one = expr(e, f.pattern);
+            body_pack_end(&e->typer, f.use, before);
+            if (e->why != nullptr) return Val{};
+            if (f.first == 0 && i == 0) {
+                so_far = typed;
+                made = one;
+                continue;
+            }
+            fold_step(e, node, op, &so_far, &made, typed, one, false);
+        }
+        return e->why != nullptr ? Val{} : made;
     }
+    // "(pack op ... op init)": the operands evaluated in the order written, then each joined to
+    // what is made on its right, "a - (b - c)".
+    u32 count = f.use.count + (f.first != 0 ? 1 : 0);
+    Expr* typed = push_array<Expr>(e->scratch, count);
+    Val* values = push_array<Val>(e->scratch, count);
     for (u32 i = 0; i < f.use.count && e->why == nullptr; ++i) {
         u32 before = body_pack_begin(&e->typer, f.use, i);
-        Expr typed = body_expr(&e->typer, f.pattern);
-        Val one = expr(e, f.pattern);
+        typed[i] = body_expr(&e->typer, f.pattern);
+        values[i] = expr(e, f.pattern);
         body_pack_end(&e->typer, f.use, before);
-        if (e->why != nullptr) return Val{};
-        if (right) {
-            const Type rt = typed.type != 0 ? canonical_type(s, typed.type) : Type{};
-            QualType plain = typed.type != 0 ? canonical(s, typed.type) & ~kQualMask : 0;
-            if (rt.kind != TypeKind::Builtin || !builtin_is_integer(rt.builtin) || (right_type != 0 && plain != right_type)) return fail(e, "a fold from the right of this kind");
-            if (f.first != 0 && i == 0 && (canonical(s, so_far.type) & ~kQualMask) != plain) return fail(e, "a fold from the right of this kind");
-            right_type = plain;
-        }
-        if (f.first == 0 && i == 0) {
-            so_far = typed;
-            made = one;
-            continue;
-        }
-        if (so_far.type == 0 || typed.type == 0) return fail(e, "a fold over something with no type");
-        TypeKind kinds[2] = {canonical_type(s, so_far.type).kind, canonical_type(s, typed.type).kind};
-        bool arith = op == Tok::Plus || op == Tok::Minus || op == Tok::Star || op == Tok::Slash || op == Tok::Percent || op == Tok::Amp || op == Tok::Pipe ||
-                     op == Tok::Caret;
-        if (arith && kinds[0] == TypeKind::Builtin && kinds[1] == TypeKind::Builtin) {
-            // Numbers: the built-in operator, in the type of the two promoted, as "a op b" is.
-            Expr operands[2] = {so_far, typed};
-            Expr result = expr_operator_builtin(s, op, operands);
-            Scalar sc = result.type != 0 ? scalar_of(s, result.type) : Scalar{};
-            if (sc.kind != kInt && sc.kind != kFloat) return fail(e, "a fold of numbers of this type");
-            Val a = made.is_lvalue ? load(e, made) : made;
-            Val b = one.is_lvalue ? load(e, one) : one;
-            Str x = to_scalar(e, a, sc, false);
-            Str y = to_scalar(e, b, sc, false);
-            if (e->why != nullptr) return Val{};
-            ensure_block(e);
-            Val v = {};
-            v.type = result.type;
-            v.scalar = sc;
-            v.text = arithmetic(e, op, sc, x, y);
-            made = v;
-            so_far = result;
-            continue;
-        }
-        Expr operands[2] = {so_far, typed};
-        OverloadResult r = resolve_operator(s, e->typer.function, kNameOperatorTok + static_cast<u32>(op), operands, 2, false);
-        if (r.kind != Overload::Chosen || r.decl == 0 || r.reversed || r.value.type == 0) return fail(e, "a fold whose operator is not a function chosen for its operands");
-        Val given[2] = {made, one};
-        made = call_given(e, node, r.decl, r.inst, r.value.type, given, 2, Str{});
-        so_far = r.value;
     }
+    if (f.first != 0 && e->why == nullptr) {
+        typed[count - 1] = body_expr(&e->typer, f.first);
+        values[count - 1] = expr(e, f.first);
+    }
+    if (e->why != nullptr) return Val{};
+    Expr so_far = typed[count - 1];
+    made = values[count - 1];
+    for (u32 k = count - 1; k-- > 0 && e->why == nullptr;) fold_step(e, node, op, &so_far, &made, typed[k], values[k], true);
     return e->why != nullptr ? Val{} : made;
 }
 

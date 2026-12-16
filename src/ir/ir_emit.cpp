@@ -5929,7 +5929,8 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
                 (needs_destruction(s, var_type, 0) && p->decls.data[pattern].init == 0)) {
                 return fail(e, "a variable template's specialization of this type");
             }
-        } else if (!array && (var_scalar.kind == kNone || var_scalar.kind == kVoid)) {
+        } else if (!array && var_c.kind != TypeKind::Closure && (var_scalar.kind == kNone || var_scalar.kind == kVoid)) {
+            // (A closure, "template <int X> constexpr auto F = [](...) {...};", is made as any object.)
             return fail(e, "a variable template's specialization of this type");
         }
         u32 init = p->decls.data[pattern].init;
@@ -20114,7 +20115,9 @@ bool closure_size(Emit* e, QualType type, u32* size, u32* align) {
             return true;
         }
     }
-    if (c.kind == TypeKind::Closure && c.d == 0 && e->typer.body_inst != 0) {
+    bool in_variable_template = c.kind == TypeKind::Closure && c.d != 0 && c.d != e->typer.body_inst && e->s->insts.data[c.d].tmpl != 0 &&
+                                e->s->p->decls.data[e->s->insts.data[c.d].tmpl].kind == DeclKind::VarTemplate;
+    if (c.kind == TypeKind::Closure && ((c.d == 0 && e->typer.body_inst != 0) || in_variable_template)) {
         // (One of a variable of a namespace or a class, "auto Get = [](int32 I) {...};", given by
         // a template's default argument: empty, generated as where it is written.)
         i32 index = namespace_lambda(e, c);
@@ -20406,7 +20409,9 @@ i32 namespace_lambda(Emit* e, const Type& c) {
     // template's instance too, `c.d`.)
     bool in_class = p->scopes.data[vd.scope].kind == ScopeKind::Class && vd.parent == p->scopes.data[vd.scope].owner;
     if (vd.kind != DeclKind::Var || vd.init != c.a || (p->scopes.data[vd.scope].kind != ScopeKind::Namespace && !in_class)) return -1;
-    if (c.d != 0 && !in_class) return -1;
+    // (Or a variable template's specialization, "template <int X> constexpr auto F = [](auto& x) {...};".)
+    bool of_variable_template = c.d != 0 && s->insts.data[c.d].tmpl != 0 && p->decls.data[s->insts.data[c.d].tmpl].kind == DeclKind::VarTemplate;
+    if (c.d != 0 && !in_class && !of_variable_template) return -1;
     if (!tok_is(s, p->nodes.data[c.a].tok + 1, Tok::RSquare)) return -1;
     i32 known = -1;
     for (u32 i = 0; i < e->m->lambdas.count && known < 0; ++i) {

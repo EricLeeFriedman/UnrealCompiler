@@ -7872,6 +7872,13 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
                 if (function == 0 && inside == 0 && site_sx != nullptr && !(site.flags & kDeclLocal) && instance_member && t->body_inst != 0) {
                     function = t->function;
                 }
+                // (Or a variable template's specialization, "template <int X> constexpr auto F = [](...) {...};":
+                // its closure is that instance's.)
+                bool of_variable_template = t->body_inst != 0 && s->insts.data[t->body_inst].tmpl != 0 &&
+                                            p->decls.data[s->insts.data[t->body_inst].tmpl].kind == DeclKind::VarTemplate && site.kind == DeclKind::Var;
+                if (function == 0 && inside == 0 && site_sx != nullptr && !(site.flags & kDeclLocal) && site_scope.kind == ScopeKind::Namespace && of_variable_template) {
+                    function = t->function;
+                }
                 if (function == 0 && inside != 0) {
                     // (A lambda in the body of one in such an initializer: named, as that one is,
                     // with the variable, counted through its whole initializer.)

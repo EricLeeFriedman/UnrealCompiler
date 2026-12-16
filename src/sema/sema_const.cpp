@@ -4151,6 +4151,17 @@ static Expr constructor_arg(Eval* e, u32 arg, const Value& v, u32 depth) {
         // (Of a reference, what it refers to: a parameter "const C (&In)[N]" is an array.)
         const Type held = x.type != 0 && !is_unresolved(s, x.type) ? canonical_type(s, x.type) : Type{};
         if (held.kind == TypeKind::LValueRef || held.kind == TypeKind::RValueRef) x.type = held.a;
+    } else if (x.type != 0 && !is_unresolved(s, x.type) && p->nodes.data[arg].kind == NodeKind::Name) {
+        // (A name of a reference, "_Al" of "const _Alloc& _Al", is an lvalue of the type it refers
+        // to, const as that is: its value holds the object but neither, and a constructor that
+        // takes it by "const T&" is a tie with one that takes "T&&", not a worse match.)
+        QualType named = expression_type(e, arg, depth + 1);
+        const Type nc = named != 0 && !is_unresolved(s, named) ? canonical_type(s, named) : Type{};
+        if ((nc.kind == TypeKind::LValueRef || nc.kind == TypeKind::RValueRef) && !is_unresolved(s, nc.a) &&
+            (canonical(s, nc.a) & ~kQualMask) == (canonical(s, x.type) & ~kQualMask)) {
+            x.type = canonical(s, nc.a);
+            x.category = kLvalue;
+        }
     }
     return x;
 }

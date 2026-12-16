@@ -1,0 +1,19 @@
+// A constructor template whose default template argument rules it out for the arguments
+// ("tuple(_Tag, _This2&&, _Rest2&&...)" enabled only for an _Exact_args_t) is no deduction
+// guide to prefer over the written one, more specialized or not.
+template <bool B, class T = int> struct EI {};
+template <class T> struct EI<true, T> { using type = T; };
+template <class A, class B> constexpr bool same = false;
+template <class A> constexpr bool same<A, A> = true;
+struct Tag {};
+template <unsigned I> struct Sub {};
+template <class... T> struct Tu {
+  Tu(const T&...) {}
+  template <class G, class A, class... B, typename EI<same<G, Tag>, int>::type = 0> Tu(G, A&&, B&&...) {}
+};
+template <class... T> Tu(T...) -> Tu<T...>;
+
+int run() {
+  auto x = Tu{Sub<1>{}, Sub<2>{}};
+  return same<decltype(x), Tu<Sub<1>, Sub<2>>> ? 7 : 1;
+}

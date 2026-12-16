@@ -6481,6 +6481,21 @@ void note_operator(Typer* t, u32 fn, u32 inst, u8 why, bool reversed = false) {
     if (fn != 0 && reversed) t->s->callees.put(reversed_key(t->op_key), 1);  // (kept beside it, under a key of its own)
 }
 
+// "a != b" by an operator!= that takes some operand only through a constructor, beside an
+// operator== that takes each of those as it is: the rewritten one is the better
+// ([over.match.oper]/3, its candidates are weighed together). That operator== when it is, or
+// none (Overload::None).
+static OverloadResult equal_beats_unequal(Sema* s, u32 function, const OverloadResult& unequal, const Expr* operands, u32 count) {
+    OverloadResult none = {};
+    none.kind = Overload::None;
+    if (unequal.kind != Overload::Chosen || unequal.user_operands == 0) return none;
+    OverloadResult other = resolve_operator(s, function, kNameOperatorTok + static_cast<u32>(Tok::EqualEqual), operands, count, true);
+    if (other.kind == Overload::Chosen && (other.user_operands & ~unequal.user_operands) == 0 && other.user_operands != unequal.user_operands) {
+        return other;
+    }
+    return none;
+}
+
 Expr operator_expr(Typer* t, Tok op, u32 name, const Expr* operands, u32 count, u32 rewritten) {
     Sema* s = t->s;
     // A comma with an operand of type void, "(f(), Result)": no operator function takes one, so
@@ -6546,13 +6561,11 @@ Expr operator_expr(Typer* t, Tok op, u32 name, const Expr* operands, u32 count, 
     if (!any_class && !any_enum) return builtin;
     s->operator_tok = t->op_tok;
     OverloadResult r = resolve_operator(s, t->function, name, operands, count, op == Tok::EqualEqual || op == Tok::Spaceship);
-    // "a != b" by an operator!= that takes some operand only through a constructor, beside an
-    // operator== that takes each of those as it is: the rewritten one is the better
-    // ([over.match.oper]/3, its candidates are weighed together). Unreal's template operator==
-    // of UEOps.h for "SharedPtr != nullptr", beside a friend operator!= of another class.
-    if (r.kind == Overload::Chosen && r.user_operands != 0 && op == Tok::ExclaimEqual && rewritten != 0) {
-        OverloadResult other = resolve_operator(s, t->function, rewritten, operands, count, true);
-        if (other.kind == Overload::Chosen && (other.user_operands & ~r.user_operands) == 0 && other.user_operands != r.user_operands) {
+    // (Unreal's template operator== of UEOps.h for "SharedPtr != nullptr", beside a friend
+    // operator!= of another class.)
+    if (op == Tok::ExclaimEqual && rewritten != 0) {
+        OverloadResult other = equal_beats_unequal(s, t->function, r, operands, count);
+        if (other.kind == Overload::Chosen) {
             judge_chosen(t, other.decl);
             note_operator(t, other.decl, other.inst, kWhyNone, other.reversed);
             return prvalue(type_builtin(s, Builtin::Bool));
@@ -12311,6 +12324,13 @@ bool range_for_info(Typer* t, u32 node, RangeFor* out, u32 depth) {
     if (ic.kind != TypeKind::Record) return false;
     Expr operands[2] = {lvalue(out->iterator), lvalue(out->sentinel)};
     OverloadResult differ = resolve_operator(s, t->function, kNameOperatorTok + static_cast<u32>(Tok::ExclaimEqual), operands, 2, false);
+    // (Or by operator== where it beats an operator!= that takes one through a constructor: the
+    // iterator of a vector of a class whose operator!= takes the class, made from anything.)
+    OverloadResult equal = equal_beats_unequal(s, t->function, differ, operands, 2);
+    if (equal.kind == Overload::Chosen) {
+        differ = equal;
+        out->differ_negated = true;
+    }
     if (differ.kind == Overload::None) {
         differ = resolve_operator(s, t->function, kNameOperatorTok + static_cast<u32>(Tok::EqualEqual), operands, 2, true);
         out->differ_negated = true;

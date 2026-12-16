@@ -194,7 +194,14 @@ bool same_template_params(Sema* s, u32 a, u32 b) {
         const Decl& dx = p->decls.data[x];
         const Decl& dy = p->decls.data[y];
         if (dx.kind != dy.kind || (dx.flags & kDeclPack) != (dy.flags & kDeclPack)) return false;
-        if (param_constraint_word(s, x) != param_constraint_word(s, y)) return false;
+        u32 args_x = 0;
+        u32 args_x_end = 0;
+        u32 args_y = 0;
+        u32 args_y_end = 0;
+        if (param_constraint_word(s, x, &args_x, &args_x_end) != param_constraint_word(s, y, &args_y, &args_y_end)) return false;
+        // (And the concept's arguments: "_No_throw_sentinel_for<_It> _Se" declared and then defined.)
+        if ((args_x != 0) != (args_y != 0)) return false;
+        if (args_x != 0 && !same_written(s, a, args_x, args_x_end, ~0u, b, args_y, args_y_end, ~0u)) return false;
         if (dx.kind == DeclKind::TemplateValueParam) {
             const DeclSyntax* sx = syntax_or_null(s, x);
             const DeclSyntax* sy = syntax_or_null(s, y);

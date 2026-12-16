@@ -8237,6 +8237,35 @@ Expr type_expr(Typer* t, u32 node, u32 depth) {
 // the definition is a const member function ("F(a, b, c) const" beside a static "F(x, y, z)",
 // FPakFile::FindLocationFromIndex). The parameters are compared only if `compare` (in a
 // template, a member template's own parameters are other declarations in each).
+// Whether the member function whose declarator ends before `end` (and starts at `first`) is
+// declared const, read from what stands after its parameters: "auto f() const noexcept(x)
+// requires C<const T>", the parentheses of a noexcept or throw passed over, and nothing of a
+// requires-clause or trailing return type counted.
+static bool const_after_parameters(Sema* s, u32 first, u32 end) {
+    bool is_const = false;
+    for (u32 tok = end, steps = 0; tok > first && steps < 256; ++steps) {
+        --tok;
+        if (kw_at(s, tok) == Kw::requires_ || tok_is(s, tok, Tok::Arrow)) {
+            is_const = false;
+            continue;
+        }
+        if (kw_at(s, tok) == Kw::const_) is_const = true;
+        if (!tok_is(s, tok, Tok::RParen)) continue;
+        // (A group: "noexcept(...)" or "throw(...)" is passed over; the parameters end the search.)
+        u32 depth = 0;
+        u32 open = tok;
+        for (; open > first; --open) {
+            if (tok_is(s, open, Tok::RParen)) ++depth;
+            if (tok_is(s, open, Tok::LParen) && --depth == 0) break;
+        }
+        if (depth != 0 || open <= first) return is_const;
+        Kw before = kw_at(s, open - 1);
+        if (before != Kw::noexcept_ && before != Kw::throw_) return is_const;
+        tok = open - 1;
+    }
+    return is_const;
+}
+
 bool same_parameters(Sema* s, u32 function, u32 member, u32 inst, bool compare) {
     // ("const" after its parameters, read from what is written: its type may depend on a
     // member template's parameters, TStringView<C>::PrivateEquals(const OtherCharType*, ...).)
@@ -8312,11 +8341,7 @@ void typer_begin(Sema* s, Typer* t, u32 function) {
             } else if (type != 0 && is_unresolved(s, type) && unresolved_why(s, type) == Why::Cycle && sx != nullptr) {
                 // Its type is being worked out from what this very body returns ("auto f()
                 // const { return m; }"): what stands after its parameters says.
-                for (u32 tok = sx->decl_end, steps = 0; tok > sx->decl_first && steps < 8; ++steps) {
-                    --tok;
-                    if (tok_is(s, tok, Tok::RParen)) break;
-                    if (kw_at(s, tok) == Kw::const_) t->is_const = true;
-                }
+                t->is_const = const_after_parameters(s, sx->decl_first, sx->decl_end);
             } else {
                 t->cls = 0;
             }
@@ -8376,12 +8401,7 @@ void typer_begin_inst(Sema* s, Typer* t, u32 function, u32 inst) {
     } else if (type != 0 && is_unresolved(s, type) && unresolved_why(s, type) == Why::Cycle && sx != nullptr) {
         // Its type is being worked out from what this very body returns ("decltype(auto) f(
         // const L& l) const { return l(m); }"): what stands after its parameters says.
-        t->is_const = false;
-        for (u32 tok = sx->decl_end, steps = 0; tok > sx->decl_first && steps < 8; ++steps) {
-            --tok;
-            if (tok_is(s, tok, Tok::RParen)) break;
-            if (kw_at(s, tok) == Kw::const_) t->is_const = true;
-        }
+        t->is_const = const_after_parameters(s, sx->decl_first, sx->decl_end);
     } else {
         t->cls = 0;
         return;

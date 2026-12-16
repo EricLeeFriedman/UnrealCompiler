@@ -20921,9 +20921,16 @@ static void compare_for_equality(Emit* e, QualType type, Str a, Str b, u32 unequ
             given[i].type = operands[i].type;
             given[i].is_lvalue = true;
         }
-        Val answer = call_given(e, 0, chosen.decl, chosen.inst, type_builtin(s, Builtin::Bool), given, 2, Str{});
+        // (What the operator returns, a class that converts to bool too: "boolish operator==" of
+        // a member, its conversion function deciding.)
+        QualType returned = chosen.value.type != 0 ? chosen.value.type : type_builtin(s, Builtin::Bool);
+        Val answer = call_given(e, 0, chosen.decl, chosen.inst, returned, given, 2, Str{});
         if (e->why != nullptr) return;
-        if (answer.is_lvalue) answer = load(e, answer);
+        if (answer.is_lvalue && answer.scalar.kind == kNone && canonical_type(s, answer.type).kind == TypeKind::Record) {
+            answer = through_conversion(e, answer, true);
+        } else if (answer.is_lvalue) {
+            answer = load(e, answer);
+        }
         if (e->why != nullptr) return;
         same = to_scalar(e, answer, Scalar{kBool, 8, false}, false);
         flush_temps(e);

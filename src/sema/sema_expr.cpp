@@ -5235,11 +5235,13 @@ static Expr list_argument(Typer* t, u32 node, u32 depth) {
         if (items++ == 0) {
             if (type != 0) list.type = type;
             list.list_category = one.category;
+            list.list_zero = one.is_null && type != 0 && canonical_type(s, type).kind == TypeKind::Builtin;
         } else if (type == 0 || type != list.type) {
             uniform = false;
         }
     }
     list.list_count = static_cast<u8>(items < 255 ? items : 255);
+    if (items != 1) list.list_zero = false;
     u32 first = p->nodes.data[node].first;
     if (first != 0 && p->nodes.data[first].kind == NodeKind::Designator && tok_at(s, p->nodes.data[first].tok).kind == Tok::Identifier) {
         list.designated = tok_at(s, p->nodes.data[first].tok).ident;

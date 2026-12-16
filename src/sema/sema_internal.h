@@ -405,6 +405,7 @@ struct Expr {
     u8 list_count; // how many initializers such a list has, 255 for more
     bool list_uniform;  // they all have `type`, the first one's, as far as that was looked into
     u8 list_category;   // the first initializer's category, as `category` is
+    bool list_zero;     // its only initializer is the literal 0 of a number's type: it fits any number, so it never narrows
     u8 list_nested;     // its only initializer is itself a list in braces: how many that one has,
                         // + 1 (255 for more); 0 if it is not that
     u8 list_lists;      // every initializer is itself a list in braces: how many the shortest has,

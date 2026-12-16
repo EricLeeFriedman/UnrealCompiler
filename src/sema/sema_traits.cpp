@@ -86,6 +86,8 @@ int noexcept_in(Sema* s, u32 fn, u32 inst) {
     return value.bits != 0 ? 1 : 0;
 }
 
+static bool implicit_copy_deleted(Sema* s, u32 decl, u32 inst);
+
 namespace {
 
 enum class Trait : u32 {
@@ -314,6 +316,8 @@ u32 compute_facts(Sema* s, u32 def, u32 inst, u32 depth) {
         u32 base = 0;
         if (!class_facts(s, bases[i].decl, bases[i].inst, &base, &why, depth + 1)) return kClassUnknown;
         facts |= base & kClassInherited;
+        // A base that declares a move and no copy has its copy deleted, and so has the class's.
+        if (base & kClassMoveNoCopy) facts |= kClassDeletedCopy;
         // A base's private destructor deletes the class's own, unless the base befriends it.
         if (base & kClassPrivateDtor) {
             u32 base_def = 0;
@@ -368,6 +372,7 @@ u32 compute_facts(Sema* s, u32 def, u32 inst, u32 depth) {
                     continue;
                 }
                 facts |= inner & kClassInherited;
+                if (inner & kClassMoveNoCopy) facts |= kClassDeletedCopy;
                 // So does a member's that is not public.
                 if (inner & (kClassPrivateDtor | kClassProtectedDtor)) facts |= kClassDeletedDtor;
                 if (inner & kClassNotStandardLayout) facts |= kClassNotStandardLayout;
@@ -941,6 +946,12 @@ Answer converts(Sema* s, QualType from, QualType to, Why* why) {
             Expr given = expr_of_declared(s, from, false);
             bool known = given.type != 0 && class_facts(s, tt.a, tt.d, &facts, why, 0) && !(facts & (kClassUnknown | kClassDeletedDtor));
             OverloadResult made = known ? resolve_constructor(s, plain_to & ~kQualMask, &given, 1, true, false) : OverloadResult{};
+            // (The copy it does not declare, chosen for an object of the class itself, is deleted
+            // where it declares a move and no copy or a base or field cannot be copied.)
+            if (made.kind == Overload::Chosen && made.implicit == kImplicitCopy && pf.kind == TypeKind::Record && pf.a == tt.a && pf.d == tt.d &&
+                implicit_copy_deleted(s, tt.a, tt.d)) {
+                return Answer::No;
+            }
             if (made.kind == Overload::Chosen) return Answer::Yes;
             // (From an object of the class or one derived from it only its constructors are
             // candidates, [dcl.init]/16.6.2: none takes it where every one was seen, as of a
@@ -1639,7 +1650,7 @@ static Answer implicit_copy_members(Sema* s, u32 decl, u32 inst) {
             u32 base_facts = 0;
             if (!trait_value(s, Trait::IsConstructible, operands, 2, &v, &inner)) {
                 result = Answer::Unknown;
-            } else if (v.bits == 0 && i < base_count && !(class_facts(s, t.a, t.d, &base_facts, &inner, 0) && (base_facts & kClassDeletedCopy))) {
+            } else if (v.bits == 0 && i < base_count && !(class_facts(s, t.a, t.d, &base_facts, &inner, 0) && (base_facts & (kClassDeletedCopy | kClassMoveNoCopy)))) {
                 // (A base's copy constructor may be protected, which the class's own copy may
                 // call though is_constructible from outside says no: TSharedFromThis's. Only
                 // one the base deletes, or inherits deleted, is certainly no copy.)
@@ -1651,6 +1662,15 @@ static Answer implicit_copy_members(Sema* s, u32 decl, u32 inst) {
         }
     }
     return result;
+}
+
+// Whether the copy constructor a class does not declare is certainly deleted: it declares a
+// move and no copy, or a base or field cannot be copied.
+static bool implicit_copy_deleted(Sema* s, u32 decl, u32 inst) {
+    u32 facts = 0;
+    Why why = Why::None;
+    if (!class_facts(s, decl, inst, &facts, &why, 0)) return false;
+    return (facts & kClassMoveNoCopy) || ((facts & kClassDeletedCopy) && implicit_copy_members(s, decl, inst) == Answer::No);
 }
 
 bool eval_type_trait(Sema* s, u32 node, Env env, Value* out, Why* why) {
@@ -2057,9 +2077,10 @@ bool trait_value(Sema* s, Trait trait, const QualType* types, u32 count, Value* 
                     // (The copy the class does not declare, from an lvalue of itself, where a base
                     // or field has a deleted copy: deleted too if that one cannot copy, terse's
                     // ArchiveOffset in dna::Index.)
-                    if (usable == Answer::Yes && chosen.kind == Overload::Chosen && chosen.implicit != kImplicitNone && source.kind == TypeKind::LValueRef &&
-                        plain.kind == TypeKind::Record && plain.a == c0.a && plain.d == c0.d && class_facts(s, c0.a, c0.d, &facts, why, 0) &&
-                        ((facts & kClassMoveNoCopy) || ((facts & kClassDeletedCopy) && implicit_copy_members(s, c0.a, c0.d) == Answer::No))) {
+                    // (From a const rvalue too, which the move does not take: the copy is chosen.)
+                    if (usable == Answer::Yes && chosen.kind == Overload::Chosen &&
+                        (chosen.implicit == kImplicitCopy || (chosen.implicit != kImplicitNone && source.kind == TypeKind::LValueRef)) && plain.kind == TypeKind::Record &&
+                        plain.a == c0.a && plain.d == c0.d && implicit_copy_deleted(s, c0.a, c0.d)) {
                         usable = Answer::No;
                     }
                     // (The copy or the move from a number, a pointer or an enum: it would be

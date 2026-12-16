@@ -1,0 +1,19 @@
+using fn_t = int (*)();
+int one() { return 1; }
+int two() { return 2; }
+int three() { return 3; }
+struct Tests {
+    fn_t held[8];
+    int count;
+    template <unsigned long N> void add(const fn_t (&list)[N]) {
+        for (unsigned long i = 0; i < N; ++i) held[count++] = list[i];
+    }
+};
+int run() {
+    Tests t = {};
+    t.add({one, two, three});
+    t.add({&three, &one});
+    int sum = 0;
+    for (int i = 0; i < t.count; ++i) sum = sum * 3 + t.held[i]();
+    return sum % 251 + t.count;
+}

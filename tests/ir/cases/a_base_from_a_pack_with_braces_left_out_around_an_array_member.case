@@ -1,0 +1,30 @@
+template <class T, unsigned long long N>
+struct Array {
+  T elems[N];
+};
+template <class T, unsigned long long N>
+struct Holder {
+  Array<T, N> a;
+};
+template <unsigned long long... I>
+struct Seq {};
+template <class T, unsigned long long N>
+struct Extents : Holder<T, N> {
+  template <unsigned long long... I>
+  Extents(const int* v, Seq<I...>) : Holder<T, N>{static_cast<T>(v[I] * 2)...} {}
+};
+struct Pair {
+  long first;
+  long second;
+};
+struct Pairs {
+  Pair p;
+};
+template <class... A>
+Pairs make(A... a) { return Pairs{static_cast<long>(a)...}; }
+int run() {
+  int v[3] = {3, 4, 5};
+  Extents<long, 3> e(v, Seq<0, 1, 2>{});
+  Pairs ps = make(7, 8);
+  return static_cast<int>(e.a.elems[0] + e.a.elems[1] * 10 + e.a.elems[2] * 100 + ps.p.first * 1000 + ps.p.second * 10000);
+}

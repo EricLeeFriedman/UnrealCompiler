@@ -1,0 +1,18 @@
+struct P { int v; operator int() const { return v; } };
+struct Q { int v; };
+Q operator-(Q a, Q b) { return {a.v - b.v}; }
+Q operator*(Q a, Q b) { return {a.v * b.v + 1}; }
+template <class... T> int mul(T... vals) { return (vals * ...); }
+template <class... T> int orr(T... vals) { return (vals | ...); }
+template <class... T> int sub(T... vals) { return (vals - ...); }
+template <class... T> int subl(T... vals) { return (... - vals); }
+template <class... T> int subi(T... vals) { return (vals - ... - 100); }
+template <class... T> int shl(T... vals) { return (vals << ...); }
+template <class... T> Q qsub(T... vals) { return (vals - ...); }
+template <class... T> Q qmul(T... vals) { return (vals * ...); }
+template <class... T> double dsub(T... vals) { return (vals - ...); }
+int run() {
+    P a{3}, b{5}, c{7};
+    return mul(a, b, c) + orr(P{1}, P{2}, P{4}) * 1000 + sub(a, b, c) * 10000 + subl(10, 2, 3) * 100000 + subi(1, 2) * 3 + shl(1, 2, 1) * 7
+         + qsub(Q{10}, Q{4}, Q{3}).v * 11 + qmul(Q{2}, Q{3}, Q{4}).v * 13 + int(dsub(1.5, 0.5, 4.0)) * 17 + sub(5) * 19;
+}

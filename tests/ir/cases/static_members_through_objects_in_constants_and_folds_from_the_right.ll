@@ -53,8 +53,8 @@ $"??0?$Cat@$02@@QEAA@XZ" = comdat any
 
 define linkonce_odr dso_local i32 @"??$count_weights@HDJ@@YAHXZ"() comdat {
 L0:
-  %t0 = add nsw i32 1, 0
-  %t1 = add nsw i32 %t0, 1
+  %t0 = add nsw i32 0, 1
+  %t1 = add nsw i32 1, %t0
   ret i32 %t1
 }
 
@@ -68,11 +68,11 @@ L0:
   store i32 %a0, ptr %v39, align 4
   store i32 %a1, ptr %v40, align 4
   store i32 %a2, ptr %v41, align 4
-  %t0 = load i32, ptr %v39, align 4
-  %t1 = load i32, ptr %v40, align 4
+  %t0 = load i32, ptr %v40, align 4
+  %t1 = load i32, ptr %v41, align 4
   %t2 = mul nsw i32 %t0, %t1
-  %t3 = load i32, ptr %v41, align 4
-  %t4 = mul nsw i32 %t2, %t3
+  %t3 = load i32, ptr %v39, align 4
+  %t4 = mul nsw i32 %t3, %t2
   ret i32 %t4
 }
 

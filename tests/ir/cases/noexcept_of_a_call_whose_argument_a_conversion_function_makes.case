@@ -1,0 +1,34 @@
+struct View {
+  const char* p;
+  int n;
+};
+struct Text {
+  const char* p;
+  int n;
+  operator View() const noexcept { return View{p, n}; }
+};
+struct Loud {
+  int n;
+  operator View() const { return View{"x", n}; }
+};
+struct Made {
+  int n;
+};
+struct Wide {
+  int n;
+  Wide(Made m) noexcept : n(m.n) {}
+};
+struct Hasher {
+  int operator()(const View v) const noexcept { return v.n; }
+};
+int take_wide(Wide w) noexcept { return w.n; }
+int run() {
+  Text t{"abc", 3};
+  Loud l{4};
+  Made m{5};
+  int r = Hasher{}(t) + take_wide(m);
+  if constexpr (noexcept(Hasher{}(t))) r += 10;
+  if constexpr (!noexcept(Hasher{}(l))) r += 100;
+  if constexpr (noexcept(take_wide(m))) r += 1000;
+  return r;
+}

@@ -163,10 +163,14 @@ enum : u32 { kMaxLambdaDepth = 16 };  // lambdas written inside one another, as 
 // other one.
 int function_template_order(Sema* s, u32 a, u32 b, u32 argc, bool swap = false);
 int function_template_order_in(Sema* s, u32 a, u32 a_inst, u32 b, u32 b_inst, u32 argc);
+// The word that ends type template parameter `param`'s constraint, the concept's name ("Col" of
+// "Col... Ts", "integral" of "std::integral T", "sentinel_for" of "sentinel_for<It> S"); 0 for
+// "class" and "typename", and for other parameters. `args`, `args_end`: the tokens of the
+// arguments given the concept, from its "<" to after its ">" (0 and 0 where there are none).
+u32 param_constraint_word(const Sema* s, u32 param, u32* args = nullptr, u32* args_end = nullptr);
 // Of two function templates alike but for their constraints, where only one has any: -1 if it
 // is `a`, 1 if `b` ([temp.func.order]: it is the more constrained). 0 otherwise, or where both
 // have constraints (which subsumes which is not worked out).
-u32 param_constraint_word(const Sema* s, u32 param);
 int function_template_constraint_order(Sema* s, u32 a, u32 b, u32 argc);
 // Whether two function templates are certainly as specialized as each other for a call with
 // `argc` arguments: each deducible from the other, and neither more constrained.
@@ -574,7 +578,7 @@ bool body_closure_begin(Sema* s, Typer* t, QualType closure, QualType function);
 // the string has without its suffix, an array of characters. False if the node is not such a
 // literal or the operator is not chosen.
 bool body_literal_operator(Typer* t, u32 node, u32* fn, u32* inst, QualType* array);
-bool body_number_literal_operator(Typer* t, u32 node, u32* fn, u32* inst);
+bool body_number_literal_operator(Typer* t, u32 node, u32* fn, u32* inst, bool* raw);
 u64 number_user_suffix(Str text, bool* floating);
 bool body_uuidof(Typer* t, u32 node, u8* guid);
 // A constructor's initializer "Base<Ts>(args)...", which is one for each element of the packs
@@ -918,7 +922,7 @@ int constructor_usable(Sema* s, const OverloadResult& r);
 OverloadResult body_constructor(Typer* t, QualType type, u32 init, bool direct);
 // The literal operator a literal with `suffix` calls from inside `function`, by unqualified
 // lookup: `args` are what the literal passes, a string's first character and its length.
-OverloadResult resolve_literal_operator(Sema* s, u32 function, u32 at, Str suffix, const Expr* args, u32 argc);
+OverloadResult resolve_literal_operator(Sema* s, u32 function, u32 at, Str suffix, const Expr* args, u32 argc, const TArg* written = nullptr, u32 written_count = 0);
 // Whether type `t`, written with a template's parameters, names one where an argument's type
 // would be matched against it to deduce the parameter: "T", "const T*", "TFoo<T>". Not in
 // "TIdentity<T>::Type", where the parameter is only used.
@@ -1007,6 +1011,9 @@ void trace_not_laid_out(Sema* s, u32 def, u32 inst, u32 member, Why why);
 inline const PpToken& tok_at(const Sema* s, u32 tok) { return s->p->toks.data[tok]; }
 inline Kw kw_at(const Sema* s, u32 tok) { return kw_of(s->p->toks.data[tok]); }
 inline bool tok_is(const Sema* s, u32 tok, Tok kind) { return s->p->toks.data[tok].kind == kind; }
+// Whether the lambda at node `lambda` is written "[]": its closure holds nothing, an empty class
+// of one byte, known before the generator lays it out.
+inline bool lambda_captures_nothing(const Sema* s, u32 lambda) { return tok_is(s, s->p->nodes.data[lambda].tok + 1, Tok::RSquare); }
 // At ( [ or {: the token after the matching closer, not beyond `end`.
 u32 skip_group(const Sema* s, u32 tok, u32 end);
 // At a template argument list's "<": the token after it, from what the parser recorded, or 0.

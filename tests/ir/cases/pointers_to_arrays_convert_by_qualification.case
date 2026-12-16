@@ -1,0 +1,27 @@
+// A pointer to an array converts to a pointer to an array of const elements, or of unknown
+// bound, and through pointers ([conv.qual]): span<const int>(arr, 3) takes int*, and
+// span<const int* const> an array of int*.
+template <class It, class E> constexpr bool conv = __is_convertible(It (*)[], E (*)[]);
+static_assert(conv<int, const int>);
+static_assert(!conv<const int, int>);
+static_assert(conv<int*, const int* const>);
+static_assert(!conv<int*, const int*>);
+static_assert(__is_convertible(int (*)[3], const int (*)[3]));
+static_assert(__is_convertible(int (*)[3], const int (*)[]));
+static_assert(!__is_convertible(int (*)[], const int (*)[3]));
+static_assert(!__is_convertible(int (*)[3], const int (*)[4]));
+static_assert(!__is_convertible(int* (*)[], const int** (*)[]));
+
+template <class T> struct view {
+  int n;
+  template <class It> requires __is_convertible(It (*)[], T (*)[]) view(It*, int count) : n(count) {}
+  template <class It> requires (!__is_convertible(It (*)[], T (*)[])) view(It*, int) : n(-1) {}
+};
+int arr[3];
+int* ptrs[2];
+int run() {
+  view<const int> a(arr, 3);
+  view<const int* const> b(ptrs, 2);
+  view<int* const> c(ptrs, 5);
+  return a.n * 100 + b.n * 10 + c.n;
+}

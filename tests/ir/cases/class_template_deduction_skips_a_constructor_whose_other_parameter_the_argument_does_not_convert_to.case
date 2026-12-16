@@ -1,0 +1,22 @@
+template <class T> struct alloc { using size_type = unsigned long long; };
+template <class A> struct traits { using size_type = typename A::size_type; };
+template <class T> struct myalloc { int state; using size_type = unsigned long long; };
+struct R { int x; };
+template <class T, class A = alloc<T>> struct vec {
+    using size_type = typename traits<A>::size_type;
+    vec() : p() {}
+    explicit vec(const A&) : p() {}
+    vec(const size_type n, const T& v, const A& a = A()) : p() { (void)n; (void)v; (void)a; }
+    template <class U> vec(const vec<U>&, const A&) : p() {}
+    T* p;
+};
+template <class V> concept makes_from = requires(R r, V v) { vec(r, v); };
+template <class V> concept counts_from = requires(unsigned long long n, V v) { vec(n, v); };
+template <class T> struct holder { using type = T; };
+template <class V> concept typed_from = requires { typename holder<decltype(vec(R{1}, V{}))>::type; };
+template <class A, class B> constexpr bool same = false;
+template <class A> constexpr bool same<A, A> = true;
+int run() {
+    vec v(3ull, 'c');
+    return makes_from<myalloc<char>> + 2 * counts_from<myalloc<char>> + 4 * same<decltype(v), vec<char>> + 8 * counts_from<int> + 16 * typed_from<myalloc<char>>;
+}

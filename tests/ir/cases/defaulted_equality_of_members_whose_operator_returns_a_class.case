@@ -1,0 +1,12 @@
+struct boolish { bool v; constexpr operator bool() const noexcept { return v; } };
+struct It { int* p; boolish operator==(const It& o) const noexcept { return {p == o.p}; } };
+struct Box { bool operator==(const Box&) const = default; It val; int n; };
+int x;
+int y;
+int run() {
+    Box a{{&x}, 1};
+    Box b{{&x}, 1};
+    Box c{{&y}, 1};
+    Box d{{&x}, 2};
+    return (a == b) + 2 * (a != c) + 4 * (a == d) + 8 * (a != d);
+}

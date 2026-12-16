@@ -1774,6 +1774,8 @@ static QualType deduce_class_with(Sema* s, u32 tmpl, u32 parent, const Expr* arg
                     temp_end(temp);
                     return 0;
                 }
+                // (A list in braces deduces no element of a pack, [temp.deduct.call]/1.)
+                if (arg.is_list) fits = false;
                 if (rvalue_ref && arg.category == kLvalue) fits = false;
                 QualType from = canonical(s, arg.type);
                 if (is_ref) {
@@ -2825,6 +2827,12 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
         bool typed = true;
         for (u32 k = 0; k < rest - skip && !as_written; ++k) {
             const Expr& arg = args[declared + skip + k];
+            // (A list in braces deduces no element of a pack, [temp.deduct.call]/1: not this
+            // template, "zip_view(R&&...)" for "zip_view{a, b}" taken first as one list.)
+            if (arg.is_list) {
+                temp_end(temp);
+                return 0;
+            }
             if (arg.type == 0) {
                 typed = false;
                 break;
@@ -3830,7 +3838,13 @@ static bool find_packs_in(Sema* s, u32 first, u32 end, Env env, u32* out, u32 ca
         if (skip_inner && expanded_within(s, t, end)) continue;
         bool seen = false;
         for (u32 i = 0; i < *found; ++i) seen = seen || out[i] == decl;
-        for (u32 i = 0; i < s->pack_subs.count; ++i) seen = seen || (s->pack_subs.data[i].param == decl && s->pack_subs.data[i].arg.kind != ArgKind::Pack);
+        // (Bound to one element by the expansion being read, unless bound again as the whole pack
+        // after it, for a local alias that expands it: see read_decl_type.)
+        for (u32 i = s->pack_subs.count; i-- > 0;) {
+            if (s->pack_subs.data[i].param != decl) continue;
+            seen = seen || s->pack_subs.data[i].arg.kind != ArgKind::Pack;
+            break;
+        }
         if (seen) continue;
         TArg arg = {};
         if (!find_binding(s, env.inst, decl, &arg) || arg.kind != ArgKind::Pack) {

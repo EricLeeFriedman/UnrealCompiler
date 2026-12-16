@@ -1994,6 +1994,29 @@ static QualType read_decl_type(Sema* s, u32 decl, u32 inst, bool as_written) {
     DeclInfo* info = info_of(s, decl, inst);
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
+    if (d.kind == DeclKind::Typedef && (d.flags & kDeclLocal) && expands_a_pack(s, decl)) {
+        // (A local alias that expands a pack, "using C = common_type_t<decltype(Sizes)...>;", read
+        // inside an expansion of that pack, "static_cast<C>(Sizes)...": the whole pack, as where
+        // it is declared, and not the one element bound for the expansion.)
+        u32 count = s->pack_subs.count;
+        for (u32 i = 0; i < count; ++i) {
+            const PackSub whole = s->pack_subs.data[i];
+            if (whole.arg.kind != ArgKind::Pack) continue;
+            bool element_later = false;
+            bool pack_later = false;
+            for (u32 k = i + 1; k < count; ++k) {
+                if (s->pack_subs.data[k].param != whole.param) continue;
+                if (s->pack_subs.data[k].arg.kind == ArgKind::Pack) pack_later = true;
+                else element_later = true;
+            }
+            if (element_later && !pack_later) s->pack_subs.push(whole);
+        }
+        if (s->pack_subs.count != count) {
+            QualType type = read_decl_type(s, decl, inst, as_written);
+            s->pack_subs.truncate(count);
+            return type;
+        }
+    }
     // (A local variable or alias read while a lambda's "auto" parameters are bound for one
     // call's types (Sema::pack_subs) may name them: what it is for those types is not
     // remembered as its type, and what is remembered is not used.)

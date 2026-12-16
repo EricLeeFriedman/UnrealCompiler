@@ -2432,7 +2432,28 @@ int ending_throws(Sema* s, QualType type) {
     if (type == 0 || is_unresolved(s, type)) return -1;
     Type c = canonical_type(s, type);
     while (c.kind == TypeKind::Array) c = canonical_type(s, c.a);
-    if (c.kind == TypeKind::Closure) return -1;  // (its captures: not looked into)
+    if (c.kind == TypeKind::Closure) {
+        // (One that holds no objects, its captures all by reference ("[&Callback]", "[&]",
+        // "[this]") or none: nothing to end. Others' captures are not looked into.)
+        const Parser* p = s->p;
+        u32 open = p->nodes.data[c.a].tok;
+        if (!tok_is(s, open, Tok::LSquare)) return -1;
+        u32 close = skip_group(s, open, p->toks.count);
+        if (close == 0) return -1;
+        bool element_start = true;
+        for (u32 t = open + 1; t + 1 < close; ++t) {
+            Tok kind = tok_at(s, t).kind;
+            if (kind == Tok::LParen || kind == Tok::LSquare || kind == Tok::LBrace) {
+                t = skip_group(s, t, close) - 1;
+                if (t + 1 == 0) return -1;
+                element_start = false;
+                continue;
+            }
+            if (element_start && kind != Tok::Amp && kw_at(s, t) != Kw::this_) return -1;
+            element_start = kind == Tok::Comma;
+        }
+        return 0;
+    }
     if (c.kind != TypeKind::Record) return 0;
     u32 facts = 0;
     Why why = Why::None;

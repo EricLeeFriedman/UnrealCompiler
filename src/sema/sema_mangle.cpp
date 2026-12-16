@@ -1368,7 +1368,7 @@ bool put_type(Mangler* m, QualType type, bool is_parameter) {
                 put(m, 'V');
                 put_name(m, Str{kept, static_cast<u64>(len)});
                 put_name(m, ident_text(s, fd.name));
-                return put_scope(m, function, 0);
+                return put_scope(m, function, c.d);
             }
             if (fd.kind != DeclKind::Function && fd.kind != DeclKind::Field) return false;
             u32 number = 0;

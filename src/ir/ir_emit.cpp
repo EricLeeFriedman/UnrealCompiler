@@ -13680,7 +13680,7 @@ void construct_into(Emit* e, QualType type, u32 init, bool direct, Str to) {
         QualType from = source.type != 0 ? canonical(s, source.type) & ~kQualMask : 0;
         if (from != 0 && from != (canonical(s, type) & ~kQualMask) && canonical_type(s, from).kind == TypeKind::Record) {
             u32 converter_inst = 0;
-            u32 converter = class_conversion_to(s, from, type, &converter_inst, true);
+            u32 converter = class_conversion_to(s, type_reference(s, from, source.category != kLvalue), type, &converter_inst, true);
             if (converter != 0) {
                 converted_into(e, only, source, from, type, converter, converter_inst, to);
                 return;
@@ -13800,7 +13800,7 @@ void construct_into(Emit* e, QualType type, u32 init, bool direct, Str to) {
         QualType from = source.type != 0 && !is_unresolved(s, source.type) ? canonical(s, source.type) & ~kQualMask : 0;
         if (from != 0 && from != (canonical(s, type) & ~kQualMask) && canonical_type(s, from).kind == TypeKind::Record) {
             u32 converter_inst = 0;
-            u32 converter = class_conversion_to(s, from, type, &converter_inst, direct);
+            u32 converter = class_conversion_to(s, type_reference(s, from, source.category != kLvalue), type, &converter_inst, direct);
             if (converter != 0) {
                 e->part = part;
                 converted_into(e, args[0], source, from, type, converter, converter_inst, to);
@@ -14236,7 +14236,7 @@ void value_into(Emit* e, u32 node, Str to, QualType type) {
         // conversion function returns.
         u32 converter_inst = 0;
         u32 converter = from != 0 && from != (canonical(s, type) & ~kQualMask) && canonical_type(s, from).kind == TypeKind::Record
-                            ? class_conversion_to(s, from, type, &converter_inst, false) : 0;
+                            ? class_conversion_to(s, type_reference(s, from, source.category != kLvalue), type, &converter_inst, false) : 0;
         if (converter != 0) {
             converted_into(e, node, source, from, type, converter, converter_inst, to);
             return;
@@ -24736,7 +24736,12 @@ static void emit_global_made_here(Module* m, u32 var, QualType type, u32 inst, b
         bool direct = kind == NodeKind::ParenInit || kind == NodeKind::InitList;
         e->static_members = per_thread ? Str{} : place;
         e->static_member_count = 0;
+        // (A std::initializer_list: its elements are a variable of the module that lasts as long
+        // as it does, not a slot of this function.)
+        QualType list_element = 0;
+        if (!per_thread && kind == NodeKind::InitList && is_initializer_list(s, held, &list_element)) e->list_backing = place;
         construct_into(e, held, init, direct, place);
+        e->list_backing = Str{};
         e->static_members = Str{};
     } else if (closure_object && init != 0 && d.init == closure.a) {
         // A closure that holds captures: made where the lambda is written, copied here.

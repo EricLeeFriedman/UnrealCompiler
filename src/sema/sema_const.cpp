@@ -8361,6 +8361,13 @@ bool variable_value(Sema* s, u32 decl, u32 inst, Value* out, Why* why) {
                 if (is_auto) {
                     result = v;
                     result_type = v.type;
+                    // (A number that has no type of its own, "constexpr auto M = 4294967295u;":
+                    // the type its width and sign give, which it is read back as: not a signed
+                    // 64-bit one, with which "-1 == M" and "M + 1 == 0" are false.)
+                    if (result_type == 0 && v.object == 0 && (v.width == 32 || v.width == 64)) {
+                        Builtin b = v.width == 32 ? (v.is_unsigned ? Builtin::UInt : Builtin::Int) : (v.is_unsigned ? Builtin::ULongLong : Builtin::LongLong);
+                        result_type = type_builtin(s, b);
+                    }
                 } else {
                     result = convert_to(s, v, type, &ok);
                     result_type = type_of(s, type).canonical;

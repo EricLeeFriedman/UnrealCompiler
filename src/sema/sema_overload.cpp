@@ -1350,6 +1350,21 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
                 return c;
             }
         }
+        if (target_kind == TypeKind::Array && !arg.list_uniform && arg.list_count != 0) {
+            // (An array of a known bound of objects of a class, from initializers that are lists
+            // themselves, "{{1, 3}, {3, 5}}" given to "tuple<int, int> (&&)[2]": each element
+            // made by list-initialization, a user-defined conversion, [over.ics.list]/6 and /8.
+            // From more of them than it holds, none.)
+            const Type at = type_of(s, target);
+            const Type et = at.b != 0 ? canonical_type(s, at.a) : Type{};
+            if (at.b != 0 && arg.list_count > at.b) return conv_of(Rank::None);
+            if (et.kind == TypeKind::Record) {
+                Conv c = conv_of(Rank::User);
+                c.is_ref = is_ref;
+                c.rref = tc.kind == TypeKind::RValueRef;
+                return c;
+            }
+        }
         if (type_of(s, target).kind != TypeKind::Record) return conv_of(arg.list_count > 1 && type_of(s, target).kind != TypeKind::Array ? Rank::None : Rank::Unknown);
         // A std::initializer_list is made from the list with no constructor: better than a
         // class made from it by one. (Its elements are checked once the function is chosen.)

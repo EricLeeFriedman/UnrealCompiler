@@ -5345,6 +5345,18 @@ static bool lists_make_parameters(Typer* t, const OverloadResult& r, const Expr*
             made = false;
             break;
         }
+        if (pc.kind == TypeKind::Array && pc.b != 0 && !args[i].list_uniform && args[i].list_count != 0 && args[i].list_count <= pc.b &&
+            canonical_type(s, pc.a).kind == TypeKind::Record) {
+            // (Of objects of a class from initializers that are lists themselves, "{{1, 3}, {3,
+            // 5}}" given to "tuple<int, int> (&&)[2]": each makes one, as a list makes the class.)
+            QualType element = canonical(s, pc.a) & ~kQualMask;
+            for (u32 item = p->nodes.data[list_nodes[i]].first; item != 0 && made; item = p->nodes.data[item].next) {
+                if (p->nodes.data[item].kind != NodeKind::InitList) continue;
+                OverloadResult how = constructor_for(t, element, item, false, depth + 1);
+                made = how.kind == Overload::Chosen || how.kind == Overload::None;
+            }
+            continue;
+        }
         OverloadResult how = pc.kind == TypeKind::Record ? constructor_for(t, param & ~kQualMask, list_nodes[i], false, depth + 1) : OverloadResult{};
         made = pc.kind == TypeKind::Record && (how.kind == Overload::Chosen || how.kind == Overload::None);
     }

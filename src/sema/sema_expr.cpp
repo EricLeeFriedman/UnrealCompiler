@@ -7579,6 +7579,13 @@ Expr conditional_of(Sema* s, const Expr& a, const Expr& b, bool* invalid) {
             if (ca2.kind != TypeKind::Function && cb2.kind != TypeKind::Function) return prvalue(type_pointer(s, type_builtin(s, Builtin::Void) | quals));
         }
     }
+    if (pa.kind == TypeKind::MemberPointer && pb.kind == TypeKind::MemberPointer && canonical(s, pa.b) == canonical(s, pb.b)) {
+        // Pointers to members of one class that differ in the qualifiers of what they point to:
+        // to the type with the qualifiers of both ([expr.type]/4, the composite pointer type).
+        QualType to_a = canonical(s, pa.a);
+        QualType to_b = canonical(s, pb.a);
+        if ((to_a & ~kQualMask) == (to_b & ~kQualMask)) return prvalue(type_member_pointer(s, (to_a & ~kQualMask) | qt_quals(to_a) | qt_quals(to_b), canonical(s, pa.b)));
+    }
     if (s->p->lang_c && ((ca.kind == TypeKind::Builtin && ca.builtin == Builtin::Void) || (cb.kind == TypeKind::Builtin && cb.builtin == Builtin::Void))) {
         // GNU C: one side void, "c ? abort() : 0": void.
         return prvalue(type_builtin(s, Builtin::Void));

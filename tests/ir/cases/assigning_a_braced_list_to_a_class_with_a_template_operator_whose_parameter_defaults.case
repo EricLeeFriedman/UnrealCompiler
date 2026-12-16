@@ -1,0 +1,24 @@
+template <class T> struct remove_cv { using type = T; };
+struct Q {
+    int q = 0;
+    Q() = default;
+    Q(Q&&) { q = 1; }
+    Q(const Q&) { q = 2; }
+    Q& operator=(Q&&) { q = 3; return *this; }
+};
+template <class T> struct Holder {
+    T v;
+    int how = 0;
+    template <class U = typename remove_cv<T>::type> Holder& operator=(U&& x) {
+        v = static_cast<U&&>(x);
+        how = 10;
+        return *this;
+    }
+};
+int run() {
+    Holder<Q> h = {};
+    int a = (h = {Q{}}).how;
+    Holder<int> n = {};
+    int b = (n = {7}).v;
+    return a + b;
+}

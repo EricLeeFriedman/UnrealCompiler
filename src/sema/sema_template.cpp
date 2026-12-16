@@ -1584,8 +1584,9 @@ static QualType deduce_class_with(Sema* s, u32 tmpl, u32 parent, const Expr* arg
     const Parser* p = s->p;
     u32 cls = p->decls.data[tmpl].target;
     if (p->decls.data[tmpl].kind != DeclKind::ClassTemplate || cls == 0 || p->decls.data[cls].kind != DeclKind::Class) return 0;
-    // An argument that is already the template's specialization: a copy of it.
-    if (argc == 1 && args[0].type != 0) {
+    // An argument that is already the template's specialization: a copy of it. (Not a braced
+    // list whose first element is one, "_Pipeline{pipe, all}": its type is that element's.)
+    if (argc == 1 && args[0].type != 0 && args[0].list_count == 0) {
         if (QualType copied = copied_specialization(s, tmpl, args[0].type); copied != 0) return copied;
     }
     // The deduction guides written for it, in its scope ("TStringView(R&&) -> TStringView<...>"):

@@ -1,0 +1,41 @@
+// __is_trivially_equality_comparable of a class: its operator== defaulted, and its bases' and
+// class members' too, and all of its bytes its value, whether it is trivially copyable or not
+// (std::equal's memcmp check of a class whose copy constructor is its own).
+struct copies {
+    copies() = default;
+    copies(const copies& other) : v(other.v) {}
+    bool operator==(const copies&) const = default;
+    int v = 0;
+};
+struct padded {
+    bool operator==(const padded&) const = default;
+    char c;
+    int v;
+};
+struct own_equality {
+    bool operator==(const own_equality& o) const { return v == o.v; }
+    int v;
+};
+struct holds_own {
+    bool operator==(const holds_own&) const = default;
+    own_equality inner;
+};
+enum class color { red };
+struct holds_enum {
+    bool operator==(const holds_enum&) const = default;
+    color c;
+};
+struct derived : copies {
+    bool operator==(const derived&) const = default;
+    int w;
+};
+
+int run() {
+    int n = 0;
+    n |= __is_trivially_equality_comparable(copies) ? 1 : 0;
+    n |= __is_trivially_equality_comparable(padded) ? 2 : 0;
+    n |= __is_trivially_equality_comparable(holds_own) ? 4 : 0;
+    n |= __is_trivially_equality_comparable(holds_enum) ? 8 : 0;
+    n |= __is_trivially_equality_comparable(derived) ? 16 : 0;
+    return n;
+}

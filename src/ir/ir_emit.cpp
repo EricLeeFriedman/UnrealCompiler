@@ -6636,7 +6636,7 @@ Val name_expr(Emit* e, u32 node) {
         }
         return function_address(e, fn, fn_inst, canonical(e->s, type) & ~kQualMask);
     }
-    if (decl != 0 && e->s->p->decls.data[decl].kind == DeclKind::Concept) {
+    if (decl != 0 && named_concept(e->s->p, decl) != 0) {
         Expr typed = body_expr(&e->typer, node);
         if (typed.type == 0) return fail(e, "a name with no type");
         return constant_expr(e, node, typed.type);
@@ -13960,11 +13960,18 @@ Val cast_expr(Emit* e, u32 node) {
     const Node& n = s->p->nodes.data[node];
     Expr typed = body_expr(&e->typer, node);
     if (typed.type == 0) return fail(e, "a cast with no type");
+    // (Its operand. "R{x}" of a reference type R, made by Construct: the one item of the list.)
+    u32 operand_node = n.last;
+    if (n.kind == NodeKind::Construct && operand_node != 0 && s->p->nodes.data[operand_node].kind == NodeKind::InitList) {
+        const Node& list = s->p->nodes.data[operand_node];
+        if (list.first == 0 || list.first != list.last) return fail(e, "a reference made from a list of several");
+        operand_node = list.first;
+    }
     if (n.kind == NodeKind::NamedCast && kw_at(s, n.tok) == Kw::dynamic_cast_) {
         // To the class itself or one of its bases, which needs no type information: the same
         // as static_cast ("*dynamic_cast<const IMeshMergeUtilities*>(&Utilities)"). A cast down
         // or across asks the object's type at run time, which Unreal builds without.
-        Expr operand = n.last != 0 ? body_expr(&e->typer, n.last) : Expr{};
+        Expr operand = operand_node != 0 ? body_expr(&e->typer, operand_node) : Expr{};
         if (operand.type == 0) return fail(e, "dynamic_cast");
         QualType from = canonical(s, operand.type) & ~kQualMask;
         QualType to = canonical(s, typed.type) & ~kQualMask;
@@ -13986,10 +13993,10 @@ Val cast_expr(Emit* e, u32 node) {
         if (!up && e->m->rtti) return dynamic_cast_at_run_time(e, node, from, to, tc.kind != TypeKind::Pointer, typed.type);
         if (!up) return fail(e, "dynamic_cast to a class that is not a base, which asks the type at run time");
     }
-    if (n.last == 0 || n.last == n.first) return fail(e, "a cast without an operand");
+    if (operand_node == 0 || operand_node == n.first) return fail(e, "a cast without an operand");
     if (scalar_of(s, typed.type).kind == kVoid) {
         // "(void)x": x is worked out, whatever it is, and nothing is made of it.
-        Val ignored = expr(e, n.last);
+        Val ignored = expr(e, operand_node);
         (void)ignored;
         Val nothing = {};
         nothing.type = typed.type;
@@ -13998,9 +14005,9 @@ Val cast_expr(Emit* e, u32 node) {
     }
     {
         // "static_cast<int (*)(int)>(lambda)": the function the lambda converts to.
-        Expr operand = body_expr(&e->typer, n.last);
+        Expr operand = body_expr(&e->typer, operand_node);
         if (operand.type != 0 && canonical_type(s, operand.type).kind == TypeKind::Closure && canonical_type(s, typed.type).kind == TypeKind::Pointer) {
-            return closure_pointer(e, n.last, typed.type);
+            return closure_pointer(e, operand_node, typed.type);
         }
     }
     if (typed.category == kPrvalue && canonical_type(s, typed.type).kind == TypeKind::Record) {
@@ -14019,7 +14026,7 @@ Val cast_expr(Emit* e, u32 node) {
     if (typed.category != kPrvalue && n.kind == NodeKind::NamedCast && kw_at(s, n.tok) == Kw::static_cast_) {
         // "static_cast<const T&>(p)" of an object of a class T is not related to: a temporary T
         // made from it, as "const T& t(p);" binds ([expr.static.cast]/4).
-        Expr operand = body_expr(&e->typer, n.last);
+        Expr operand = body_expr(&e->typer, operand_node);
         QualType from = operand.type != 0 ? canonical(s, operand.type) & ~kQualMask : 0;
         QualType to = canonical(s, typed.type) & ~kQualMask;
         const Type fc = from != 0 ? canonical_type(s, from) : Type{};
@@ -14031,7 +14038,7 @@ Val cast_expr(Emit* e, u32 node) {
             bool known = is_base_of(s, Entity{tc.a, tc.d}, Entity{fc.a, fc.d}, &up, &why, 0) && is_base_of(s, Entity{fc.a, fc.d}, Entity{tc.a, tc.d}, &down, &why, 0);
             bool related = !known || up || down;
             if (!related) {
-                Str holder = converted_for_reference(e, n.last, to);
+                Str holder = converted_for_reference(e, operand_node, to);
                 if (e->why != nullptr) return Val{};
                 if (holder.len == 0) return fail(e, "a cast to a reference to a class that is not a base");
                 Val v = {};
@@ -14046,7 +14053,7 @@ Val cast_expr(Emit* e, u32 node) {
     if (typed.category != kPrvalue) {
         // A cast to a reference names the same object: "static_cast<T&&>(x)" is x. To a base
         // class, the base's part of it.
-        Val object = expr(e, n.last);
+        Val object = expr(e, operand_node);
         if (e->why != nullptr) return Val{};
         if (!object.is_lvalue) {
             // "(const T&)(uint8)x" of a number: a temporary of T made from it, which the
@@ -14111,17 +14118,17 @@ Val cast_expr(Emit* e, u32 node) {
         v.scalar = scalar_of(s, typed.type);
         return v;
     }
-    if (body_expr(&e->typer, n.last).type == 0) {
+    if (body_expr(&e->typer, operand_node).type == 0) {
         // "static_cast<bool (C::*)(FName, int16)>(&C::f)" of several functions f: the one of the
         // type cast to.
         const TypeKind to = canonical_type(s, typed.type).kind;
         if (to == TypeKind::MemberPointer || to == TypeKind::Pointer) {
-            Val picked = rvalue_for(e, n.last, typed.type);
+            Val picked = rvalue_for(e, operand_node, typed.type);
             if (e->why != nullptr) return Val{};
             return convert(e, picked, typed.type, true);
         }
     }
-    Val operand = expr(e, n.last);
+    Val operand = expr(e, operand_node);
     if (e->why != nullptr) return Val{};
     if (operand.is_lvalue && operand.scalar.kind == kNone && canonical_type(s, operand.type).kind == TypeKind::Record) {
         // An object cast to a number or a pointer: its conversion function, an explicit one too.
@@ -14518,6 +14525,10 @@ static Val expr_here(Emit* e, u32 node) {
             bool packed = scalar.kind != kNone && !is_reference(s, typed.type) && first_operand != 0 &&
                           p->nodes.data[first_operand].kind == NodeKind::Pack && p->nodes.data[first_operand].next == 0;
             if (packed && (!body_pack_use(&e->typer, first_operand, &one_pack) || one_pack.count > 1)) return fail(e, "a number made from a pack whose elements are not known");
+            // ("R(x)" and "R{x}" of a reference type R: a cast, as "(R)x" is, "ReferenceType{ptr_[n]}".)
+            if (typed.category != kPrvalue && first_operand != 0 && p->nodes.data[first_operand].next == 0 && p->nodes.data[first_operand].kind != NodeKind::Pack) {
+                return cast_expr(e, node);
+            }
             if (scalar.kind != kNone && scalar.kind != kVoid && !is_reference(s, typed.type)) {
                 // "T()" and "T(x)" of a number or a pointer: zero, or x converted.
                 u32 operand = n.first != 0 ? p->nodes.data[n.first].next : 0;

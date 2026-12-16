@@ -3847,8 +3847,9 @@ Expr name_expr(Typer* t, u32 node, const Node& n, u32 depth) {
         note_callee(s, node_key(t, node), fn, made);
         return lvalue(canonical(s, type));
     }
-    if (t->s->p->decls.data[decl].kind == DeclKind::Concept) {
-        // "C<int>" as a value: whether the concept holds.
+    if (named_concept(t->s->p, decl) != 0) {
+        // "C<int>" as a value: whether the concept holds. (Also of one a using-declaration
+        // brings in, "using ranges::forward_range;".)
         Expr e = {};
         e.type = type_builtin(t->s, Builtin::Bool);
         e.category = kPrvalue;
@@ -8695,6 +8696,15 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
                 QualType target = node_type(t, n.first);
                 if (item == 0 || p->nodes.data[item].next != 0 || target == 0 || is_unresolved(s, target)) return -1;
                 const Type tc = canonical_type(s, target);
+                if (tc.kind == TypeKind::Pointer) {
+                    // ("const_iterator<const int*>{p}" of a pointer, in ranges::cbegin: a pointer
+                    // conversion, which never narrows, or none.)
+                    int inner = expr_valid(t, item, depth + 1);
+                    if (inner <= 0) return inner;
+                    Expr from = type_expr(t, item, 0);
+                    if (from.type == 0 || is_unresolved(s, from.type) || canonical_type(s, from.type).kind == TypeKind::Record) return -1;
+                    return expr_converts(s, from, target);
+                }
                 if (tc.kind != TypeKind::Builtin || tc.builtin <= Builtin::Void) return -1;
                 int inner = expr_valid(t, item, depth + 1);
                 if (inner <= 0) return inner;

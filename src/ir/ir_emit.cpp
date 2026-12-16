@@ -11469,36 +11469,38 @@ Val new_expr(Emit* e, u32 node) {
         bool by_allocator = body_callee(&e->typer, node, &allocator, &allocator_inst);
         bool given_memory = !by_allocator && p->nodes.data[where].next == 0 && (where_kind == TypeKind::Pointer || where_kind == TypeKind::Array);
         if (bound != 0) {
-            // An array, "new (FMemStack::Get()) T[n]", of elements nothing makes or ends: an
-            // operator new[] of the program's, given the bytes and what is written.
-            // (Objects of a class whose default constructor does something are each made by it,
-            // "new (MemStack) FVector3f[n]"; one with a destructor would keep a count in front.)
-            bool made_each = !has_init && is_class && !needs_destruction(s, made, 0) && !default_does_nothing(e, made, 0);
-            bool plain = !has_init && (!is_class || (default_does_nothing(e, made, 0) && !needs_destruction(s, made, 0)));
-            if (!plain && !made_each) return fail(e, "new with these placement arguments");
+            // An array, "new (FMemStack::Get()) T[n]": the memory given, or an operator new[] of
+            // the program's given the bytes and what is written. Objects of a class whose default
+            // constructor does something are each made by it, "new (MemStack) FVector3f[n]", and
+            // "new (p) T[n]{}" value-initializes each. One with a destructor would keep a count in
+            // front, but not by the placement form that allocates nothing, the built-in one or
+            // "operator new[](size_t, void*)", [expr.new]/16.
+            bool reserved = given_memory;
+            if (!reserved && by_allocator && home_scope(p, allocator).kind == ScopeKind::Namespace && home_scope(p, allocator).parent == 0) {
+                QualType at = decl_type(s, allocator, allocator_inst);
+                const Type ft = at != 0 && !is_unresolved(s, at) ? canonical_type(s, at) : Type{};
+                if (ft.kind == TypeKind::Function && ft.c == 2) {
+                    const Type second = canonical_type(s, s->type_lists.data[ft.b + 1]);
+                    const Type to = second.kind == TypeKind::Pointer ? canonical_type(s, second.a) : Type{};
+                    reserved = to.kind == TypeKind::Builtin && to.builtin == Builtin::Void;
+                }
+            }
+            bool empty_list = has_init && p->nodes.data[init].first == 0;
+            bool made_each = (!has_init || empty_list) && is_class && !default_does_nothing(e, made, 0);
+            bool zeroed = empty_list && !made_each;
+            if ((has_init && !empty_list) || (is_class && needs_destruction(s, made, 0) && !reserved) || (zeroed && is_class && !zero_object(s, made, 0))) {
+                return fail(e, "new with these placement arguments");
+            }
+            if (!given_memory && !by_allocator) return fail(e, "new with these placement arguments");
             if (given_memory) {
-                // "new (Buffer) T[n]": the memory given, with nothing in front of the elements.
                 Val given = rvalue(e, where);
                 if (e->why != nullptr) return Val{};
                 v.text = given.text;
-                if (made_each) {
-                    Val count = rvalue(e, bound);
-                    Str elements = to_scalar(e, count, Scalar{kInt, 64, false}, false);
-                    if (e->why != nullptr) return Val{};
-                    ensure_block(e);
-                    if (per != 1) {
-                        Str all = temp_name(e);
-                        putf(e->out, "  %.*s = mul i64 %.*s, %llu\n", S(all), S(elements), static_cast<unsigned long long>(per));
-                        elements = all;
-                    }
-                    construct_each(e, made, 0, v.text, elements, size);
-                }
-                return v;
+                if (!made_each && !zeroed) return v;
             }
-            if (!by_allocator) return fail(e, "new with these placement arguments");
             u32 given[kMaxCallArgs] = {};
             u32 given_count = 0;
-            for (u32 arg = where; arg != 0; arg = p->nodes.data[arg].next) {
+            for (u32 arg = where; arg != 0 && !given_memory; arg = p->nodes.data[arg].next) {
                 if (given_count == kMaxCallArgs) return fail(e, "new with these placement arguments");
                 given[given_count++] = arg;
             }
@@ -11506,19 +11508,24 @@ Val new_expr(Emit* e, u32 node) {
             Str elements = to_scalar(e, count, Scalar{kInt, 64, false}, false);
             if (e->why != nullptr) return Val{};
             ensure_block(e);
-            if (per != 1) {
-                Str all = temp_name(e);
-                putf(e->out, "  %.*s = mul i64 %.*s, %llu\n", S(all), S(elements), static_cast<unsigned long long>(per));
-                elements = all;
+            Str bytes = {};
+            if (!given_memory || zeroed) {
+                bytes = temp_name(e);
+                putf(e->out, "  %.*s = mul i64 %.*s, %llu\n", S(bytes), S(elements), static_cast<unsigned long long>(size));
             }
-            Str bytes = temp_name(e);
-            putf(e->out, "  %.*s = mul i64 %.*s, %llu\n", S(bytes), S(elements), static_cast<unsigned long long>(size));
-            e->leading = bytes;
-            Val memory = emit_call(e, node, allocator, allocator_inst, 0, false, given, given_count, false);
-            if (e->why != nullptr) return Val{};
-            if (memory.scalar.kind != kPointer) return fail(e, "new with these placement arguments");
-            v.text = memory.text;
-            if (made_each) construct_each(e, made, 0, v.text, elements, size);
+            if (!given_memory) {
+                e->leading = bytes;
+                Val memory = emit_call(e, node, allocator, allocator_inst, 0, false, given, given_count, false);
+                if (e->why != nullptr) return Val{};
+                if (memory.scalar.kind != kPointer) return fail(e, "new with these placement arguments");
+                v.text = memory.text;
+            }
+            if (made_each) {
+                construct_each(e, made, has_init ? init : 0, v.text, elements, size);
+            } else if (zeroed) {
+                e->m->uses_memset = true;
+                putf(e->out, "  call void @llvm.memset.p0.i64(ptr align %u %.*s, i8 0, i64 %.*s, i1 false)\n", align, S(v.text), S(bytes));
+            }
             return v;
         }
         if (given_memory) {

@@ -1,0 +1,19 @@
+template <class E>
+struct Wrapped {
+  E value;
+  template <class T>
+  friend T convert(const Wrapped<E>& w) {
+    return static_cast<T>(w.value) + 1;
+  }
+};
+template <class T, class E>
+T convert(const Wrapped<E>& w);
+template <class S, class U>
+struct Traits {
+  int value(S ch) const { return convert<U>(ch); }
+};
+int run() {
+  Wrapped<short> w{40};
+  Traits<Wrapped<short>, int> t;
+  return t.value(w);
+}

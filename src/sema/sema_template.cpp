@@ -3249,13 +3249,20 @@ int deduce_conversion(Sema* s, u32 tmpl, u32 parent, QualType to, u32* inst_out)
     if (canonical_type(s, wanted.type).kind != TypeKind::Record) {
         // Not a class that is wanted. A function written to convert to a class, or to a
         // pointer where no pointer is wanted, does not give it, whatever is deduced.
+        QualType plain = pattern;
         Type written = canonical_type(s, pattern);
-        if (written.kind == TypeKind::LValueRef || written.kind == TypeKind::RValueRef) written = canonical_type(s, written.a);
+        if (written.kind == TypeKind::LValueRef || written.kind == TypeKind::RValueRef) {
+            plain = written.a;
+            written = canonical_type(s, plain);
+        }
         TypeKind wanted_kind = canonical_type(s, wanted.type).kind;
         if (written.kind == TypeKind::Record) return 0;
         if (written.kind == TypeKind::Pointer && wanted_kind != TypeKind::Pointer && !(wanted_kind == TypeKind::Builtin && canonical_type(s, wanted.type).builtin == Builtin::Bool)) return 0;
         // ("template <class T> operator T()" to a number or a pointer: T is that type.)
-        if (written.kind != TypeKind::Param || (wanted_kind != TypeKind::Builtin && wanted_kind != TypeKind::Enum && wanted_kind != TypeKind::Pointer)) return -1;
+        if (wanted_kind != TypeKind::Builtin && wanted_kind != TypeKind::Enum && wanted_kind != TypeKind::Pointer) return -1;
+        // ("template <class = void> operator bool()" to bool: the type it is written to give,
+        // with what is not deduced from it taken from the defaults.)
+        if (written.kind != TypeKind::Param && (canonical(s, plain) & ~kQualMask) != wanted.type) return -1;
     }
     if (!deduce_from_argument(&d, pattern, wanted)) return 0;
     // (A parameter only a non-deduced context names, "TArray<typename T::Type>&": its default.)

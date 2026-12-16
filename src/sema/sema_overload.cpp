@@ -3868,6 +3868,9 @@ static int scalar_conversion(Sema* s, QualType object, bool explicit_too, u8 onl
             const Decl& d = p->decls.data[x];
             if (d.scope != scope) continue;
             if (++steps > 64) return -1;
+            // The conversion function looked at, and the instance it is read in.
+            u32 fn_decl = x;
+            u32 fn_env = env;
             if (d.kind == DeclKind::FunctionTemplate) {
                 // A template: what it converts to is deduced from what is wanted. One that is
                 // explicit is no part of an implicit conversion.
@@ -3876,31 +3879,41 @@ static int scalar_conversion(Sema* s, QualType object, bool explicit_too, u8 onl
                 Type written = pattern != 0 ? canonical_type(s, pattern) : Type{};
                 if (written.kind == TypeKind::LValueRef || written.kind == TypeKind::RValueRef) written = canonical_type(s, written.a);
                 if (written.kind == TypeKind::Record) continue;
-                // ("template <class T> operator T()" whose constraints no number and no plain
-                // pointer satisfy, basic_const_iterator's "operator _Other()" of a constant
-                // iterator: none to a number or a pointer.)
-                if (written.kind == TypeKind::Param && !converts_to_some_scalar(s, x, env)) continue;
-                if (d.target == 0 || explicit_too || !has_keyword(s, d.target, Kw::explicit_)) templates = true;
-                continue;
+                // (One written to convert to a type of its own, not of the template's parameters,
+                // "template <class = void> operator bool() const": that type is what it converts
+                // to, as a function that is no template does.)
+                u32 made = 0;
+                if (pattern != 0 && !is_unresolved(s, pattern) && written.kind != TypeKind::Param && deduce_conversion(s, x, env, pattern, &made) == 1) {
+                    fn_decl = d.target;
+                    fn_env = made;
+                } else {
+                    // ("template <class T> operator T()" whose constraints no number and no plain
+                    // pointer satisfy, basic_const_iterator's "operator _Other()" of a constant
+                    // iterator: none to a number or a pointer.)
+                    if (written.kind == TypeKind::Param && !converts_to_some_scalar(s, x, env)) continue;
+                    if (d.target == 0 || explicit_too || !has_keyword(s, d.target, Kw::explicit_)) templates = true;
+                    continue;
+                }
+            } else {
+                // ("using Super::operator bool;": the base's, which is looked at with the bases.)
+                if (d.kind == DeclKind::UsingDecl) continue;
+                if (d.kind != DeclKind::Function) return -1;
+                if (d.flags & kDeclTemplated) continue;  // the template's own function
             }
-            // ("using Super::operator bool;": the base's, which is looked at with the bases.)
-            if (d.kind == DeclKind::UsingDecl) continue;
-            if (d.kind != DeclKind::Function) return -1;
-            if (d.flags & kDeclTemplated) continue;  // the template's own function
-            if (!explicit_too && has_keyword(s, x, Kw::explicit_)) continue;
+            if (!explicit_too && has_keyword(s, fn_decl, Kw::explicit_)) continue;
             // (A deleted one is never what a program that compiles converts by: TNotNull's
             // "operator bool() const = delete".)
-            const DeclSyntax* fx = syntax_or_null(s, x);
+            const DeclSyntax* fx = syntax_or_null(s, fn_decl);
             if (fx != nullptr && (fx->extra & kSyntaxDeleted)) continue;
-            QualType type = decl_type(s, x, env);
+            QualType type = decl_type(s, fn_decl, fn_env);
             if (type == 0 || is_unresolved(s, type)) return -1;
             const Type ft = canonical_type(s, type);
             if (ft.kind != TypeKind::Function) return -1;
             if (is_const && !(ft.flags & kTypeConst)) continue;
             // (Nor one whose requires-clause does not hold: view_interface's "operator bool()
             // const requires _Can_empty<const _Derived>" of a view that is empty only unconst.)
-            if (has_trailing_requires(s, x) && trailing_clause_holds(s, x, env) == 0) continue;
-            QualType target = conversion_target(s, x, env);
+            if (has_trailing_requires(s, fn_decl) && trailing_clause_holds(s, fn_decl, fn_env) == 0) continue;
+            QualType target = conversion_target(s, fn_decl, fn_env);
             if (target == 0 || is_unresolved(s, target)) return -1;
             Expr value = expr_of_declared(s, target, false);
             if (value.type == 0) return -1;
@@ -3914,8 +3927,8 @@ static int scalar_conversion(Sema* s, QualType object, bool explicit_too, u8 onl
             // (Of "operator bool()" and "operator bool() const" of one class, the first for an
             // object that is not const: it binds the object better.)
             if (plain == bool_type && (to_bool == 0 || (to_bool_level == next && to_bool_const && !is_const && !(ft.flags & kTypeConst)))) {
-                to_bool = x;
-                to_bool_inst = env;
+                to_bool = fn_decl;
+                to_bool_inst = fn_env;
                 to_bool_level = next;
                 to_bool_const = (ft.flags & kTypeConst) != 0;
             }
@@ -3925,25 +3938,25 @@ static int scalar_conversion(Sema* s, QualType object, bool explicit_too, u8 onl
             if (!is_const && !(ft.flags & kTypeConst)) {
                 if (own != 0 && plain != own_type) own_several = true;
                 if (own == 0) {
-                    own = x;
-                    own_inst = env;
+                    own = fn_decl;
+                    own_inst = fn_env;
                     own_type = plain;
                 }
             }
             if (chosen != 0 && plain != chosen_type) several = true;
-            if (!has_keyword(s, x, Kw::explicit_)) {
+            if (!has_keyword(s, fn_decl, Kw::explicit_)) {
                 if (implicit != 0 && plain != implicit_type) implicit_several = true;
                 if (implicit == 0) {
-                    implicit = x;
-                    implicit_inst = env;
+                    implicit = fn_decl;
+                    implicit_inst = fn_env;
                     implicit_type = plain;
                 }
             }
             // (Of "operator T() const&" and "operator T() &&", the first: what an object that
             // is named converts by.)
             if (chosen == 0 || (plain == chosen_type && chosen_rvalue && !(ft.flags & kTypeRefRValue))) {
-                chosen = x;
-                chosen_inst = env;
+                chosen = fn_decl;
+                chosen_inst = fn_env;
                 chosen_type = plain;
                 chosen_rvalue = (ft.flags & kTypeRefRValue) != 0;
             }

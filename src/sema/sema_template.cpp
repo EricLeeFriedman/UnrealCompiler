@@ -1858,6 +1858,27 @@ static QualType deduce_class_with(Sema* s, u32 tmpl, u32 parent, const Expr* arg
             made = apply_template(s, tmpl, parent, deduction.slots, deduction.count, tok);
         }
         if (made == 0 || is_unresolved(s, made)) return 0;
+        if (!pack && argc != 0) {
+            // (A parameter the arguments deduce nothing for, "const size_type _Count" of a
+            // vector's, judged once the class's arguments are known: not this guide if an
+            // argument certainly does not convert to it.)
+            bool unjudged = false;
+            for (u32 i = 0; i < argc && i < ft.c && !unjudged; ++i) unjudged = !args[i].is_list && is_unresolved(s, s->type_lists.data[ft.b + i]);
+            const Type mt = canonical_type(s, made);
+            u32 def = 0;
+            u32 member_inst = 0;
+            Why why = Why::None;
+            if (unjudged && mt.kind == TypeKind::Record && class_pattern(s, mt.a, mt.d, &def, &member_inst, &why) && def == p->scopes.data[scope].owner) {
+                QualType in_instance = decl_type(s, fn, member_inst);
+                const Type it = in_instance != 0 && !is_unresolved(s, in_instance) ? canonical_type(s, in_instance) : Type{};
+                bool refused = false;
+                for (u32 i = 0; it.kind == TypeKind::Function && i < argc && i < it.c && !refused; ++i) {
+                    QualType param = s->type_lists.data[it.b + i];
+                    refused = !args[i].is_list && !is_unresolved(s, param) && expr_converts(s, args[i], param) == 0;
+                }
+                if (refused) continue;
+            }
+        }
         if (result != 0 && canonical(s, result) != canonical(s, made)) {
             // ("TScopeLock(LockType*)" beside "TScopeLock(LockType&)", given a pointer: the
             // first, the more specialized.)

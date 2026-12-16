@@ -6,9 +6,7 @@ L0:
   %v35 = alloca [48 x i8], align 8
   %v36 = alloca [48 x i8], align 8
   call void @llvm.memset.p0.i64(ptr align 8 %v35, i8 0, i64 48, i1 false)
-  call void @llvm.memset.p0.i64(ptr align 8 %v35, i8 0, i64 16, i1 false)
   call void @llvm.memset.p0.i64(ptr align 8 %v36, i8 0, i64 48, i1 false)
-  call void @llvm.memset.p0.i64(ptr align 8 %v36, i8 0, i64 16, i1 false)
   %t0 = call ptr @"?get@?$Link@UFProp@@$0CA@@@SAPEAPEAUFProp@@AEAU2@@Z"(ptr %v35)
   store ptr %v36, ptr %t0, align 8
   %t1 = call ptr @"?get@?$Link@UFProp@@$0CI@@@SAPEAPEAUFProp@@AEAU2@@Z"(ptr %v35)

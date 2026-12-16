@@ -17,9 +17,7 @@ L0:
   %v41 = alloca [32 x i8], align 8
   %v42 = alloca [4 x i8], align 4
   call void @llvm.memset.p0.i64(ptr align 4 %v39, i8 0, i64 20, i1 false)
-  call void @llvm.memset.p0.i64(ptr align 4 %v39, i8 0, i64 12, i1 false)
   %t0 = getelementptr inbounds i8, ptr %v39, i64 12
-  call void @llvm.memset.p0.i64(ptr align 4 %t0, i8 0, i64 4, i1 false)
   %t1 = getelementptr inbounds i8, ptr %v39, i64 12
   store i32 5, ptr %t1, align 4
   %t2 = sext i32 0 to i64
@@ -27,9 +25,7 @@ L0:
   %t4 = getelementptr inbounds i8, ptr %v39, i64 %t3
   store i32 1, ptr %t4, align 4
   call void @llvm.memset.p0.i64(ptr align 8 %v40, i8 0, i64 32, i1 false)
-  call void @llvm.memset.p0.i64(ptr align 4 %v40, i8 0, i64 20, i1 false)
   %t5 = getelementptr inbounds i8, ptr %v40, i64 24
-  call void @llvm.memset.p0.i64(ptr align 8 %t5, i8 0, i64 8, i1 false)
   %t6 = getelementptr inbounds i8, ptr %v40, i64 24
   store ptr %v39, ptr %t6, align 8
   call void @llvm.memcpy.p0.p0.i64(ptr align 8 %v41, ptr align 8 %v40, i64 32, i1 false)

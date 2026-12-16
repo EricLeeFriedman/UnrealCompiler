@@ -58,8 +58,6 @@ L0:
   store i32 1, ptr %t1, align 4
   call void @llvm.memset.p0.i64(ptr align 4 %v48, i8 0, i64 12, i1 false)
   store i32 -1, ptr %v48, align 4
-  call void @llvm.memset.p0.i64(ptr align 4 %v48, i8 0, i64 8, i1 false)
-  store i32 -1, ptr %v48, align 4
   call void @llvm.memset.p0.i64(ptr align 4 %v49, i8 0, i64 28, i1 false)
   store i32 -1, ptr %v49, align 4
   %t2 = getelementptr inbounds i8, ptr %v49, i64 8

@@ -18,7 +18,6 @@ L0:
   %v30 = alloca [4 x i8], align 4
   %v31 = alloca [1 x i8], align 1
   call void @llvm.memset.p0.i64(ptr align 4 %v30, i8 0, i64 4, i1 false)
-  call void @llvm.memset.p0.i64(ptr align 4 %v30, i8 0, i64 4, i1 false)
   %t0 = call i32 @"?Start@Mod@@QEAAHXZ"(ptr %v30)
   %t1 = call ptr @"?Load@M@@QEAAAEAUI@@H@Z"(ptr %v31, i32 5)
   %t2 = load i32, ptr %t1, align 4

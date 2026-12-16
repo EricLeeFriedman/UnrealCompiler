@@ -5,7 +5,6 @@ define dso_local i32 @"?run@@YAHXZ"() {
 L0:
   %v29 = alloca [12 x i8], align 4
   call void @llvm.memset.p0.i64(ptr align 4 %v29, i8 0, i64 12, i1 false)
-  call void @llvm.memset.p0.i64(ptr align 4 %v29, i8 0, i64 4, i1 false)
   %t0 = getelementptr inbounds i8, ptr %v29, i64 4
   %t1 = sext i32 0 to i64
   %t2 = mul i64 %t1, 4

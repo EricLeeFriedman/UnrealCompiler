@@ -11,7 +11,6 @@ L0:
   %t0 = getelementptr inbounds i8, ptr %v42, i64 4
   store i32 3, ptr %t0, align 4
   call void @llvm.memset.p0.i64(ptr align 4 %v43, i8 0, i64 4, i1 false)
-  call void @llvm.memset.p0.i64(ptr align 4 %v43, i8 0, i64 4, i1 false)
   store ptr %v42, ptr %v44, align 8
   %t1 = load ptr, ptr %v44, align 8
   %t2 = call ptr @"?GetInput@S@@QEBAAEBUPose@@AEBUFB@@@Z"(ptr %t1, ptr %v43)

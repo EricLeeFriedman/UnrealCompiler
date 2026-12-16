@@ -17,7 +17,6 @@ define dso_local i32 @"?run@@YAHXZ"() {
 L0:
   %v45 = alloca [8 x i8], align 4
   call void @llvm.memset.p0.i64(ptr align 4 %v45, i8 0, i64 8, i1 false)
-  call void @llvm.memset.p0.i64(ptr align 4 %v45, i8 0, i64 8, i1 false)
   %t0 = call ptr @"??6?$Sstream@DUTraits@@@@QEAAAEAU0@P6AAEAUIos@@AEAU1@@Z@Z"(ptr %v45, ptr @"?hex@@YAAEAUIos@@AEAU1@@Z")
   %t1 = call ptr @"??6?$Sstream@DUTraits@@@@QEAAAEAU0@H@Z"(ptr %t0, i32 5)
   %t2 = load i32, ptr %v45, align 4

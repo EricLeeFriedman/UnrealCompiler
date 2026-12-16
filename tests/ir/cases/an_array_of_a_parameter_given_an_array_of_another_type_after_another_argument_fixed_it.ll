@@ -7,7 +7,6 @@ L0:
   %v44 = alloca [3 x i8], align 1
   %v45 = alloca [4 x i8], align 1
   call void @llvm.memset.p0.i64(ptr align 4 %v43, i8 0, i64 8, i1 false)
-  call void @llvm.memset.p0.i64(ptr align 4 %v43, i8 0, i64 8, i1 false)
   call void @llvm.memset.p0.i64(ptr align 1 %v44, i8 0, i64 3, i1 false)
   call void @llvm.memset.p0.i64(ptr align 1 %v45, i8 0, i64 4, i1 false)
   %t0 = call ptr @"??5?$Sstream@DUTraits@@@@QEAAAEAU0@PEAE@Z"(ptr %v43, ptr %v44)

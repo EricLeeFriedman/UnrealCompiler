@@ -14,7 +14,6 @@ define dso_local i32 @"?run@@YAHXZ"() {
 L0:
   %v53 = alloca [16 x i8], align 8
   call void @llvm.memset.p0.i64(ptr align 8 %v53, i8 0, i64 16, i1 false)
-  call void @llvm.memset.p0.i64(ptr align 8 %v53, i8 0, i64 16, i1 false)
   store ptr @"?twice@@YAHH@Z", ptr %v53, align 8
   %t0 = getelementptr inbounds i8, ptr %v53, i64 8
   store i32 5, ptr %t0, align 4

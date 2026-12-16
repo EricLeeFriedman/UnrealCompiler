@@ -36,7 +36,6 @@ L0:
   call void @"??BPose@@QEBA?AUTransform@@XZ"(ptr %v58, ptr sret([56 x i8]) align 8 %v59)
   call void @"??BQuaternion@@QEBA?AUQuat@@XZ"(ptr %v58, ptr sret([32 x i8]) align 8 %v60)
   call void @llvm.memset.p0.i64(ptr align 8 %v61, i8 0, i64 32, i1 false)
-  call void @llvm.memset.p0.i64(ptr align 8 %v61, i8 0, i64 32, i1 false)
   %t13 = sext i32 0 to i64
   %t14 = mul i64 %t13, 8
   %t15 = getelementptr inbounds i8, ptr %v61, i64 %t14

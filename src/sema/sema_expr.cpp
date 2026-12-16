@@ -5321,6 +5321,12 @@ static bool lists_make_parameters(Typer* t, const OverloadResult& r, const Expr*
             !is_unresolved(s, args[i].type) && (canonical(s, args[i].type) & ~kQualMask) == (canonical(s, pc.a) & ~kQualMask)) {
             continue;
         }
+        // (Or functions, to an array of pointers to them: each decays, "{a, b, c}" for "void (*const (&)[N])()".)
+        if (pc.kind == TypeKind::Array && pc.b != 0 && args[i].list_uniform && args[i].list_count != 0 && args[i].list_count <= pc.b && args[i].type != 0 &&
+            !is_unresolved(s, args[i].type) && canonical_type(s, args[i].type).kind == TypeKind::Function) {
+            const Type element = canonical_type(s, pc.a);
+            if (element.kind == TypeKind::Pointer && (canonical(s, element.a) & ~kQualMask) == (canonical(s, args[i].type) & ~kQualMask)) continue;
+        }
         if (pc.kind == TypeKind::Array && pc.b != 0 && !(pc.flags & kTypeIncomplete) && args[i].list_uniform && args[i].list_count != 0 && args[i].list_count <= pc.b &&
             args[i].type != 0 && !is_unresolved(s, args[i].type)) {
             // (Numbers all of another type, "int (&&)[1]" given "{c}" of a char: each converts, and

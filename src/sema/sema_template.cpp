@@ -2992,7 +2992,11 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
                 QualType referred = canonical(s, ht.a);
                 const Type rt = type_of(s, referred);
                 if (rt.kind == TypeKind::DependentArray) {
-                    QualType element = (canonical(s, args[i].type) & ~kQualMask) | qt_quals(canonical(s, rt.a));
+                    // (Where the element is written out, "const fn_t (&)[N]", each initializer is
+                    // converted to it and only N comes from how many there are: not their own
+                    // type, which may be a function's.)
+                    QualType spelled = canonical(s, rt.a);
+                    QualType element = !is_unresolved(s, spelled) ? spelled : (canonical(s, args[i].type) & ~kQualMask) | qt_quals(spelled);
                     QualType made = type_array(s, element, args[i].list_count, false) | qt_quals(referred);
                     if (deduce_type(&d, referred, made, 0)) continue;
                 }

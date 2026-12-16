@@ -3084,6 +3084,20 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
             if (wt.kind == TypeKind::LValueRef || wt.kind == TypeKind::RValueRef) wanted = canonical(s, wt.a);
             const Type want = type_of(s, wanted);
             const Type given = canonical_type(s, args[i].type);
+            // (A pointer to a bare parameter, "const E*", given a function or a pointer to one:
+            // E is that function's type, which another parameter took as something else,
+            // "operator<<(basic_ostream<E, T>&, const E*)" of a stream and "std::hex". No call.)
+            if (want.kind == TypeKind::Pointer && args[i].type != 0 && !is_unresolved(s, args[i].type)) {
+                const Type pointee = canonical_type(s, want.a);
+                QualType function = given.kind == TypeKind::Function ? canonical(s, args[i].type) & ~kQualMask
+                                    : given.kind == TypeKind::Pointer && canonical_type(s, given.a).kind == TypeKind::Function ? canonical(s, given.a) & ~kQualMask
+                                                                                                                                  : 0;
+                int slot = pointee.kind == TypeKind::Param ? slot_of(&d, pointee.a) : -1;
+                if (function != 0 && slot >= 0 && d.slots[slot].kind == ArgKind::Type && d.slots[slot].type != 0 && !is_unresolved(s, d.slots[slot].type) &&
+                    (canonical(s, d.slots[slot].type) & ~kQualMask) != function) {
+                    return 0;
+                }
+            }
             if (want.kind == TypeKind::Record && given.kind == TypeKind::Record && want.d != 0 && given.d != 0 &&
                 s->insts.data[want.d].tmpl == s->insts.data[given.d].tmpl && s->insts.data[want.d].tmpl != 0 &&
                 s->insts.data[want.d].arg_count == s->insts.data[given.d].arg_count) {

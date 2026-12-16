@@ -1,0 +1,15 @@
+struct Ios { int flags; };
+Ios& hex(Ios& i) { i.flags |= 16; return i; }
+template <class E, class Tr> struct Basic : Ios { E last; };
+template <class E, class Tr> struct Sstream : Basic<E, Tr> {
+    Sstream& operator<<(Ios& (*manipulator)(Ios&)) { manipulator(*this); return *this; }
+    Sstream& operator<<(int v) { this->last = static_cast<E>(v); return *this; }
+};
+template <class Tr> struct Sstream2 : Sstream<char, Tr> {};
+struct Traits {};
+template <class E, class Tr> Basic<E, Tr>& operator<<(Basic<E, Tr>& s, const E* text) { s.last = *text; return s; }
+int run() {
+    Sstream2<Traits> s = {};
+    s << hex << 5;
+    return s.flags + s.last;
+}

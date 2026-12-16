@@ -1822,6 +1822,9 @@ bool member_slot(Eval* e, u32 node, u32* object, u32* at, QualType* type, u32 de
         if (!is_record_value(s, e->this_value) || n.ref == 0) return fail(e, Why::Constant);
         holder = e->this_value;
         field = n.ref;
+        // ("using _Mybase::_Mysize;": the base's field it names.)
+        u32 field_inst = canonical_type(s, holder.type).d;
+        if (p->decls.data[field].kind == DeclKind::UsingDecl) through_using(s, &field, &field_inst);
     } else if (n.kind == NodeKind::Member && n.first != 0) {
         if (!eval(e, n.first, &holder, depth + 1)) return false;
         const PpToken& name = tok_at(s, n.tok);
@@ -1830,6 +1833,7 @@ bool member_slot(Eval* e, u32 node, u32* object, u32* at, QualType* type, u32 de
         u32 member_inst = 0;
         Why why = Why::None;
         if (lookup_in_class(s, c.a, c.d, name.ident, &field, &member_inst, &why, 0) != Found::Yes) return fail(e, Why::Constant);
+        if (p->decls.data[field].kind == DeclKind::UsingDecl) through_using(s, &field, &member_inst);
     } else {
         return fail(e, Why::Constant);
     }
@@ -1859,6 +1863,17 @@ static Value bit_field_value(const Sema* s, Value v, QualType type, u32 width) {
 }
 
 // The value of member "o.f": see member_slot.
+// Whether `decl`, a name in a member function or constructor of the class of `this_value`, is a
+// field of it: one of its own, or a base's that a using-declaration names.
+bool field_of_this(Sema* s, u32 decl, const Value& this_value) {
+    const Parser* p = s->p;
+    if (p->decls.data[decl].kind == DeclKind::UsingDecl && p->scopes.data[p->decls.data[decl].scope].kind == ScopeKind::Class) {
+        u32 inst = canonical_type(s, this_value.type).d;
+        through_using(s, &decl, &inst);
+    }
+    return p->decls.data[decl].kind == DeclKind::Field;
+}
+
 bool eval_member(Eval* e, u32 node, Value* out, u32 depth) {
     u32 object = 0;
     u32 at = 0;
@@ -3063,6 +3078,7 @@ bool construct(Eval* e, QualType type, const Value* args, const Expr* typed, u32
 
 static bool construct_base_from(Eval* e, QualType base_type, const Value* args, const Expr* typed, u32 argc, u32 base_slot, u32 depth);
 static bool expanded_args(Eval* e, u32 node, Value* args, Expr* typed, u32* argc, u32 cap, u32 depth);
+static Expr constructor_arg(Eval* e, u32 arg, const Value& v, u32 depth);
 
 // Base `base_type` of the object a constructor makes (`e->this_value`), whose slots begin at
 // `base_slot` of it: made from member initializer `mi` ("Base(args)", "Base{args}"; 0 for
@@ -3083,7 +3099,7 @@ static bool construct_base(Eval* e, QualType base_type, u32 mi, u32 base_slot, u
             continue;
         }
         if (!eval(e, arg, &args[argc], depth + 1)) return false;
-        typed[argc] = value_expr(s, args[argc]);
+        typed[argc] = constructor_arg(e, arg, args[argc], depth);
         ++argc;
     }
     return construct_base_from(e, base_type, args, typed, argc, base_slot, depth);
@@ -3540,7 +3556,7 @@ static bool construct_delegated(Eval* e, QualType record, u32 mi, u32 depth) {
             continue;
         }
         ok = argc < kMaxCallArgs && p->nodes.data[arg].kind != NodeKind::InitList && eval(e, arg, &args[argc], depth + 1);
-        if (ok) typed[argc] = value_expr(s, args[argc]);
+        if (ok) typed[argc] = constructor_arg(e, arg, args[argc], depth);
         ok = (ok && typed[argc].type != 0) || fail(e, Why::Call);
         ++argc;
     }
@@ -4091,6 +4107,42 @@ static bool place_string_call(const Sema* s, u32 node) {
 
 static bool local_object_in(Eval* e, QualType type, u32 init, Value* out, u32 depth, Value* args, Expr* typed);
 
+// How argument `arg` of a constructor, of value `v`, is typed for choosing the constructor: as
+// its value says, else as the expression is.
+static Expr constructor_arg(Eval* e, u32 arg, const Value& v, u32 depth) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    Expr x = value_expr(s, v);
+    if (x.type == 0 && p->nodes.data[arg].kind == NodeKind::String && v.object != 0) {
+        // (A string literal, held as a pointer to its first character: chosen for as the
+        // array it is, an lvalue, which "View(const C* s, int len)" given "// " takes as that
+        // pointer and "FAsciiSet(const CharType (&Chars)[N])" takes whole.)
+        x.type = string_literal_type(s, arg);
+        x.category = kLvalue;
+        if (x.type == 0) {
+            x.type = type_pointer(s, type_builtin(s, Builtin::Char) | kQualConst);
+            x.category = kPrvalue;
+        }
+    } else if (x.type == 0 && v.object != 0 && place_string_call(s, arg)) {
+        // ("__builtin_FILE()": a pointer to its first character.)
+        x.type = type_pointer(s, type_builtin(s, Builtin::Char) | kQualConst);
+        x.category = kPrvalue;
+    } else if (x.type == 0 && v.object != 0 && v.type != 0 && !is_unresolved(s, v.type) &&
+               (canonical_type(s, v.type).kind == TypeKind::Pointer || canonical_type(s, v.type).kind == TypeKind::Array)) {
+        // (A pointer of the type it was made with, "+Nums"; or an array a call returned a
+        // reference to, "Forward<R>(Other)": an lvalue.)
+        x.type = v.type;
+        x.category = canonical_type(s, v.type).kind == TypeKind::Array ? kLvalue : kPrvalue;
+    } else if (x.type == 0) {
+        x.type = expression_type(e, arg, depth + 1);
+        x.category = kLvalue;
+        // (Of a reference, what it refers to: a parameter "const C (&In)[N]" is an array.)
+        const Type held = x.type != 0 && !is_unresolved(s, x.type) ? canonical_type(s, x.type) : Type{};
+        if (held.kind == TypeKind::LValueRef || held.kind == TypeKind::RValueRef) x.type = held.a;
+    }
+    return x;
+}
+
 // "TStringView(Ptr)", a class template named without arguments: the class the arguments deduce,
 // as the expression is typed. 0 if none.
 static QualType deduced_construct(Eval* e, u32 node) {
@@ -4223,34 +4275,7 @@ static bool local_object_in(Eval* e, QualType type, u32 init, Value* out, u32 de
             ++argc;
             continue;
         }
-        typed[argc] = value_expr(s, args[argc]);
-        if (typed[argc].type == 0 && p->nodes.data[arg].kind == NodeKind::String && args[argc].object != 0) {
-            // (A string literal, held as a pointer to its first character: chosen for as the
-            // array it is, an lvalue, which "View(const C* s, int len)" given "// " takes as that
-            // pointer and "FAsciiSet(const CharType (&Chars)[N])" takes whole.)
-            typed[argc].type = string_literal_type(s, arg);
-            typed[argc].category = kLvalue;
-            if (typed[argc].type == 0) {
-                typed[argc].type = type_pointer(s, type_builtin(s, Builtin::Char) | kQualConst);
-                typed[argc].category = kPrvalue;
-            }
-        } else if (typed[argc].type == 0 && args[argc].object != 0 && place_string_call(s, arg)) {
-            // ("__builtin_FILE()": a pointer to its first character.)
-            typed[argc].type = type_pointer(s, type_builtin(s, Builtin::Char) | kQualConst);
-            typed[argc].category = kPrvalue;
-        } else if (typed[argc].type == 0 && args[argc].object != 0 && args[argc].type != 0 && !is_unresolved(s, args[argc].type) &&
-                   (canonical_type(s, args[argc].type).kind == TypeKind::Pointer || canonical_type(s, args[argc].type).kind == TypeKind::Array)) {
-            // (A pointer of the type it was made with, "+Nums"; or an array a call returned a
-            // reference to, "Forward<R>(Other)": an lvalue.)
-            typed[argc].type = args[argc].type;
-            typed[argc].category = canonical_type(s, args[argc].type).kind == TypeKind::Array ? kLvalue : kPrvalue;
-        } else if (typed[argc].type == 0) {
-            typed[argc].type = expression_type(e, arg, depth + 1);
-            typed[argc].category = kLvalue;
-            // (Of a reference, what it refers to: a parameter "const C (&In)[N]" is an array.)
-            const Type held = typed[argc].type != 0 && !is_unresolved(s, typed[argc].type) ? canonical_type(s, typed[argc].type) : Type{};
-            if (held.kind == TypeKind::LValueRef || held.kind == TypeKind::RValueRef) typed[argc].type = held.a;
-        }
+        typed[argc] = constructor_arg(e, arg, args[argc], depth);
         ++argc;
     }
     if (construct(e, type, args, typed, argc, out, depth)) return true;
@@ -7557,7 +7582,7 @@ bool eval(Eval* e, u32 node, Value* out, u32 depth) {
             return eval(e, n.last, out, depth + 1);
         case NodeKind::Name:
             // (A field of the object a constructor makes.)
-            if (n.ref != 0 && s->p->decls.data[n.ref].kind == DeclKind::Field && is_record_value(s, e->this_value)) return eval_member(e, node, out, depth);
+            if (n.ref != 0 && is_record_value(s, e->this_value) && field_of_this(s, n.ref, e->this_value)) return eval_member(e, node, out, depth);
             if (n.ref != 0 && (s->p->decls.data[n.ref].kind == DeclKind::Function || s->p->decls.data[n.ref].kind == DeclKind::FunctionTemplate) && function_value(e, node, out)) return true;
             return eval_name(e, n, out, depth);
         case NodeKind::This:

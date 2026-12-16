@@ -1,0 +1,17 @@
+struct Quiet { operator bool() const noexcept { return true; } };
+struct Loud { operator bool() const { return true; } };
+struct Cmp {
+    bool operator()(const bool&, const bool&) const noexcept { return true; }
+    bool by_value(bool, bool) const noexcept { return true; }
+};
+template <class T> T declv() noexcept;
+template <class F, class A> constexpr int quiet() {
+    if constexpr (noexcept(declv<F&>()(declv<A>(), true))) return 1;
+    else return 0;
+}
+int run() {
+    int r = quiet<Cmp, Quiet>() * 10 + quiet<Cmp, Loud>();
+    static_assert(noexcept(declv<Cmp&>().by_value(declv<Quiet>(), true)));
+    static_assert(!noexcept(declv<Cmp&>().by_value(declv<Loud>(), true)));
+    return r + 3;
+}

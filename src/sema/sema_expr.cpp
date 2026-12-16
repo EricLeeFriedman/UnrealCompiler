@@ -9646,6 +9646,27 @@ static int expression_throws(Typer* t, u32 node, u32 depth) {
                     bool by_reference = pc.kind == TypeKind::LValueRef || pc.kind == TypeKind::RValueRef;
                     if (by_reference) pc = canonical_type(s, pc.a);
                     bool param_class = pc.kind == TypeKind::Record || pc.kind == TypeKind::Closure;
+                    if (given_class && gc.kind == TypeKind::Record && pc.kind == TypeKind::Builtin) {
+                        // A number made from an object of a class: by its conversion function, as
+                        // it throws ("equal_to<bool>()(ref, true)" of vector<bool>'s reference,
+                        // by "operator bool() const noexcept"). Not followed where there is no one
+                        // such function.
+                        QualType made_type = canonical(s, param);
+                        const Type made_ref = canonical_type(s, made_type);
+                        if (made_ref.kind == TypeKind::LValueRef || made_ref.kind == TypeKind::RValueRef) made_type = canonical(s, made_ref.a);
+                        made_type &= ~kQualMask;
+                        u32 conv_inst = 0;
+                        u32 conv = class_conversion_to(s, given.type, made_type, &conv_inst, false);
+                        if (conv == 0) return false;
+                        int r = function_throws(s, conv, conv_inst, depth);
+                        if (r == 1) {
+                            result = 1;
+                            return true;
+                        }
+                        if (r < 0) return false;
+                        child(arg);
+                        return true;
+                    }
                     if (param_class != given_class) return false;
                     if (param_class && (pc.a != gc.a || pc.d != gc.d || pc.kind != gc.kind)) {
                         // An object of another class, by value: made by the one function that

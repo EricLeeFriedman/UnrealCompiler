@@ -1,0 +1,23 @@
+template <class T> concept Small = sizeof(T) < 4;
+template <class T> requires Small<T> using OnlySmall = T;
+template <class T> concept HasSmall = requires { typename OnlySmall<T>; };
+template <class T> concept Readable = requires { typename T::value_type; };
+template <class T> T make();
+template <class F, class... Its> requires (Readable<Its> && ...) using result_t = decltype(make<F>()(make<typename Its::value_type>()...));
+template <class It, class P> struct Projected { using value_type = result_t<P, It>; };
+struct Num { using value_type = int; };
+struct Twice { long long operator()(int x) const { return x * 2; } };
+struct Half { short operator()(long long x) const { return static_cast<short>(x / 2); } };
+template <class F, class It> concept CanApply = requires { typename result_t<F, Projected<It, Twice>>; };
+template <class F, class It> concept Direct = requires { typename result_t<F, It>; };
+struct Pair { int a; };
+struct Proxy { Pair v; operator const Pair&() const { return v; } };
+int pick(const Pair&) { return 1; }
+int pick(const volatile Pair&) { return 2; }
+int run() {
+    int r = (HasSmall<char> ? 3 : 50) + (HasSmall<double> ? 50 : 5);
+    r += (CanApply<Half, Num> ? 40 : 1) + (Direct<Half, Twice> ? 1 : 30) + static_cast<int>(sizeof(result_t<Half, Projected<Num, Twice>>)) * 3;
+    Proxy p = {{7}};
+    for (int i = 0; i < 2; ++i) r += pick(p) * 11;
+    return r % 251;
+}

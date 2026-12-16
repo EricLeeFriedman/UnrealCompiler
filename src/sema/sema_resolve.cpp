@@ -2039,6 +2039,13 @@ static QualType read_decl_type(Sema* s, u32 decl, u32 inst, bool as_written) {
         if (info->state & kInfoTypeBusy) return type_unresolved(s, Why::Cycle, d.tok);
         info->state |= kInfoTypeBusy;
     }
+    // (A type that is remembered is the declaration's in its instance, and not the elements of
+    // packs being expanded where it is first asked for: those may be the same template's own,
+    // "(indirectly_readable<_Its> && ...)" in indirect_result_t's requires-clause reading the
+    // indirect_result_t<_Proj&, _It> a projected iterator's operator* returns.)
+    bool aside_packs = !as_written && !bound && s->pack_subs.count != 0;
+    PacksAside aside = {};
+    if (aside_packs) aside = packs_aside_begin(s);
     QualType result = 0;
     u32 align = 0;
     const DeclSyntax* syntax = syntax_or_null(s, decl);
@@ -2196,6 +2203,20 @@ static QualType read_decl_type(Sema* s, u32 decl, u32 inst, bool as_written) {
                         result = deduced;
                     }
                 }
+                if (d.init != 0 && !as_written && inst != 0 && result != 0 && is_unresolved(s, result) && unresolved_why(s, result) == Why::Auto &&
+                    d.kind == DeclKind::Var && p->scopes.data[d.scope].kind == ScopeKind::Namespace && !(d.flags & kDeclLocal) && s->insts.data[inst].tmpl != 0 &&
+                    p->decls.data[s->insts.data[inst].tmpl].kind == DeclKind::VarTemplate) {
+                    // A variable template's specialization declared "auto": what its initializer makes
+                    // it there, "template <int X> constexpr auto F = [](auto& x) {...};".
+                    Typer t = {};
+                    body_begin_variable_inst(s, &t, decl, inst);
+                    QualType deduced = body_auto_type(&t, decl);
+                    if (deduced != 0 && !is_unresolved(s, deduced)) {
+                        TypeKind kind = canonical_type(s, deduced).kind;
+                        if (is_constexpr && kind != TypeKind::LValueRef && kind != TypeKind::RValueRef) deduced = add_quals(s, deduced, kQualConst);
+                        result = deduced;
+                    }
+                }
             }
             // (On a typedef, or a variable, member or parameter of a number type, GNU's
             // "__attribute__((vector_size(16))) short v;".)
@@ -2260,6 +2281,7 @@ static QualType read_decl_type(Sema* s, u32 decl, u32 inst, bool as_written) {
         }
     }
     if (as_written || bound) return result;
+    if (aside_packs) packs_aside_end(s, aside);
     info = info_of(s, decl, inst);
     info->type = result;
     info->align = max_of(info->align, align);

@@ -1,0 +1,25 @@
+// A requires-expression of an operator that no built-in one gives: "*p", "++p", "-p", "p - p"
+// of a std::nullptr_t, and "*p" and "++p" of a pointer to void, are not valid, so
+// string_view(nullptr, 1) is not a call of the iterator and sentinel constructor.
+using N = decltype(nullptr);
+template <class T> constexpr bool deref = requires(T p) { *p; };
+template <class T> constexpr bool incr = requires(T p) { ++p; };
+template <class T> constexpr bool neg = requires(T p) { -p; };
+template <class T> constexpr bool diff = requires(T p) { p - p; };
+template <class T> constexpr bool same = requires(T p) { p == p; };
+
+struct view {
+  int n;
+  view(const char*, int count) : n(count) {}
+  view(N) = delete;
+  template <class It, class Sent> requires (deref<It> && diff<It>) view(It, Sent) : n(-1) {}
+};
+
+int run() {
+  view v(nullptr, 3);
+  int r = v.n;                                      // 3
+  r += deref<N> + incr<N> * 2 + neg<N> * 4 + diff<N> * 8; // 0
+  r += deref<void*> * 16 + incr<void*> * 32;        // 0
+  r += deref<int*> * 5 + incr<int*> * 6 + diff<int*> * 7 + same<N> * 10;  // 28
+  return r;
+}

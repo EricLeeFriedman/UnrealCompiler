@@ -1,0 +1,36 @@
+// A class with a move constructor and move assignment of its own, and a copy constructor and
+// copy assignment it defaults (constrained or not), as test iterators are: copied from an lvalue,
+// the copy is chosen, never the move, so the copy's being trivial is what counts.
+template <bool B>
+struct It {
+    int* p;
+    It() = default;
+    It(It&& o) : p(o.p) { o.p = nullptr; }
+    It& operator=(It&& o) { p = o.p; o.p = nullptr; return *this; }
+    It(const It&) requires B = default;
+    It& operator=(const It&) requires B = default;
+};
+struct J {
+    int* p;
+    J() = default;
+    J(J&& o) : p(o.p) {}
+    J(const J&) = default;
+    J& operator=(J&&) { return *this; }
+    J& operator=(const J&) = default;
+};
+
+template <class T>
+int traits() {
+    int n = 0;
+    if constexpr (__is_trivially_constructible(T, const T&)) n += 1;
+    if constexpr (__is_trivially_constructible(T, T&)) n += 10;
+    if constexpr (__is_trivially_constructible(T, T&&)) n += 100;
+    if constexpr (__is_trivially_assignable(T&, const T&)) n += 1000;
+    if constexpr (__is_trivially_assignable(T&, T&&)) n += 10000;
+    if constexpr (__is_nothrow_constructible(T, const T&)) n += 100000;
+    return n;
+}
+
+int run() {
+    return traits<It<true>>() + traits<J>() * 2;
+}

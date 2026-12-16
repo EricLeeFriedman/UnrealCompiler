@@ -1,0 +1,42 @@
+// An argument whose class converts by a function that gives an lvalue binds "const T&" better than
+// "const volatile T&" ([over.ics.rank]), a template's parameter beside a deleted non-template's.
+template <class T>
+struct Identity {
+    using type = T;
+};
+
+struct Target {
+    int calls = 0;
+    Target& operator=(const volatile Target&) = delete;
+    template <class M = Target, int = 0>
+    Target& operator=(typename Identity<const M&>::type) {
+        calls += 1;
+        return *this;
+    }
+    template <class M = Target, int = 0>
+    Target& operator=(typename Identity<M&&>::type) {
+        calls += 10;
+        return *this;
+    }
+};
+
+struct GivesConst {
+    Target held;
+    operator const Target&() const { return held; }
+};
+
+struct GivesRvalue {
+    Target held;
+    operator Target&&() { return static_cast<Target&&>(held); }
+};
+
+int run() {
+    Target t;
+    GivesConst c;
+    GivesRvalue r;
+    t = c;
+    t = GivesConst{};
+    t = r;
+    t = GivesRvalue{};
+    return t.calls;
+}

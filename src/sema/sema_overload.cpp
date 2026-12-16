@@ -2759,6 +2759,15 @@ int compare_candidates(Sema* s, const Candidate& a, const Candidate& b) {
             order = function_template_order_in(s, a.tmpl, a.tmpl_owner, b.tmpl, b.tmpl_owner, a.conv_count - (a.has_object ? 1u : 0u));
             if (order != 0) return order;
         }
+        // (A friend template that names its class, "friend T conv(const W<Elem>&)", beside a
+        // namespace's "template <class T, class E> T conv(const W<E>&)": the class's own
+        // parameters, as types of their own, leave the friend's "W<Elem>" the class template
+        // itself, which the namespace's "W<E>" is not deduced from. Read in the instance, the
+        // friend takes "W<wchar_t>" and is the more specialized.)
+        if (friend_beside_free) {
+            order = function_template_order_in(s, a.tmpl, a.tmpl_owner, b.tmpl, b.tmpl_owner, a.conv_count);
+            if (order != 0) return order;
+        }
         // (Alike but that one is constrained and the other is not: the constrained one.)
         order = function_template_constraint_order(s, a.tmpl, b.tmpl, a.conv_count - (a.has_object ? 1u : 0u));
         if (order != 0) return order;

@@ -752,7 +752,11 @@ bool deduce_type(Deduction* d, QualType pattern, QualType arg, u32 depth) {
     switch (pt.kind) {
         case TypeKind::Param: {
             int slot = slot_of(d, pt.a);
-            if (slot < 0) return true;  // someone else's parameter: nothing to deduce here
+            // Someone else's parameter: nothing to deduce here. (But while two templates are
+            // ordered, a parameter of the class a friend template is defined in is one type,
+            // which another's invented type is not: "conv<T>(const W<E>&)" of class W<E> beside
+            // the namespace's "conv<T, E>(const W<E>&)" is the more specialized.)
+            if (slot < 0) return !d->ordering || cp == ca;
             if (pq != 0 && at.kind == TypeKind::Array) {
                 // An array's qualifiers are its elements': "const T" takes an array of const
                 // elements, and T is then the array of elements without it (whether the

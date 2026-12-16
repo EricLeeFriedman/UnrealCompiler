@@ -792,6 +792,36 @@ static WrittenResult written_result(Sema* s, u32 fn) {
     if (sx == nullptr) return w;
     u32 placeholder = 0;
     u32 quals = 0;
+    if (s->p->decls.data[fn].name == kNameConversion) {
+        // A conversion function's is written after "operator": "operator auto()",
+        // "operator std::integral auto()", "operator const auto&()".
+        for (u32 tok = s->p->decls.data[fn].tok + 1; tok < sx->decl_end && !tok_is(s, tok, Tok::LParen); ++tok) {
+            Kw k = kw_at(s, tok);
+            if (k == Kw::decltype_ && tok + 3 < sx->decl_end && tok_is(s, tok + 1, Tok::LParen) && kw_at(s, tok + 2) == Kw::auto_ &&
+                tok_is(s, tok + 3, Tok::RParen)) {
+                w.placeholder = 2;
+                tok += 3;
+            } else if (k == Kw::auto_) {
+                w.placeholder = 1;
+            } else if (tok_is(s, tok, Tok::Star) || tok_is(s, tok, Tok::Amp) || tok_is(s, tok, Tok::AmpAmp)) {
+                if (w.op_count == 4) return WrittenResult{};
+                w.ops[w.op_count++] = tok_at(s, tok).kind;
+            } else if (k == Kw::const_ || k == Kw::volatile_) {
+                u32 q = k == Kw::const_ ? kQualConst : kQualVolatile;
+                if (w.op_count != 0) {
+                    w.op_quals[w.op_count - 1] |= q;
+                } else {
+                    w.quals |= q;
+                }
+            } else if (tok_is(s, tok, Tok::Less)) {
+                if (w.placeholder != 0) return WrittenResult{};
+                u32 after = skip_template_args(s, tok);
+                if (after == 0) return WrittenResult{};
+                tok = after - 1;  // (a concept's arguments, "std::convertible_to<int> auto")
+            }
+        }
+        return w.placeholder != 0 ? w : WrittenResult{};
+    }
     for (u32 tok = sx->spec_first; tok < sx->spec_end; ++tok) {
         Kw k = kw_at(s, tok);
         if (k == Kw::const_) quals |= kQualConst;

@@ -5880,6 +5880,17 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
         for (u32 x = found, steps = 0; x != 0 && by_count_ok && steps < 256; x = p->decls.data[x].prev_named, ++steps) {
             if (p->decls.data[x].scope == scope && (p->decls.data[x].flags & kDeclFriend)) by_count_ok = false;
         }
+        // (Nor where a using-directive brings in a function of that name: "swap(a, b)" beside
+        // the global swap of a class, with "using namespace std;", is std's template.)
+        u32 name_id = p->decls.data[found].name;
+        for (u32 sc = p->decls.data[found].scope; sc != 0 && by_count_ok; sc = p->scopes.data[sc].parent) {
+            if (p->scopes.data[sc].kind != ScopeKind::Namespace) continue;
+            for (u32 l = p->scopes.data[sc].first_link; l != 0 && by_count_ok; l = p->links.data[l].next) {
+                u32 linked = p->links.data[l].scope;
+                const u32* named = p->names.find((u64{linked} << 32) | name_id);
+                if (p->scopes.data[linked].kind == ScopeKind::Namespace && named != nullptr && *named != 0) by_count_ok = false;
+            }
+        }
     }
     if (by_count_ok) {
         bool certain = false;

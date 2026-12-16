@@ -442,6 +442,11 @@ Value convert_to(const Sema* s, Value v, QualType t, bool* ok) {
     Builtin b = Builtin::None;
     if (function_address_value(s, v)) {
         // A function's address: to a pointer to a function, itself; to bool, true; to nothing else.
+        // (To a function, for a reference to one, "F&& f" given "sq": the address it stays.)
+        if (c.kind == TypeKind::Function) {
+            *ok = true;
+            return v;
+        }
         *ok = (c.kind == TypeKind::Pointer && canonical_type(s, c.a).kind == TypeKind::Function) || (c.kind == TypeKind::Builtin && c.builtin == Builtin::Bool);
         if (!*ok) return v;
         if (c.kind == TypeKind::Builtin) {
@@ -5544,6 +5549,20 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
         const Type object_type = hc.kind == TypeKind::LValueRef || hc.kind == TypeKind::RValueRef ? canonical_type(s, hc.a) : hc;
         object_call = object_type.kind == TypeKind::Record;
     }
+    // (A function called through a pointer or a reference to it, "f(x)" of a parameter "F&& f"
+    // given "sq", or "static_cast<F&&>(f)(x)" in std::invoke: the function its value is.)
+    bool by_address = false;
+    const DeclKind named_kind = callee.kind == NodeKind::Name && callee.ref != 0 ? p->decls.data[callee.ref].kind : DeclKind::None;
+    if (object_call || named_kind == DeclKind::Var || named_kind == DeclKind::Param) {
+        Eval quiet = *e;
+        Value address = {};
+        if (eval(&quiet, callee_node, &address, depth + 1) && function_address_value(s, address)) {
+            found = static_cast<u32>(address.bits);
+            inst = static_cast<u32>(address.bits >> 32);
+            by_address = found != 0 && found < p->decls.count && p->decls.data[found].kind == DeclKind::Function;
+            object_call = object_call && !by_address;
+        }
+    }
     if (object_call) {
         int done = object_operator_call(e, callee_node, first_arg, &found, &inst, &this_value, out, depth);
         if (done >= 0) return done == 1;
@@ -5576,7 +5595,7 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
         return call_closure_value(e, held, first_arg, out, depth);
     }
     u32 named_object = 0;  // (the variable the object is, "Vertex_class_data_.base()", where held here)
-    if (object_call) {
+    if (object_call || by_address) {
         // (Found above.)
     } else if (callee.kind == NodeKind::Member) {
         // "object.f(args)" where the object is a variable of a class: the class's function of
@@ -5787,7 +5806,8 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
     // for T.)
     u32 candidates = 0;
     u32 substitution_failed = 0;
-    for (u32 x = found; x != 0 && steps < 256; x = p->decls.data[x].prev_named, ++steps) {
+    // (Called by its address: that function alone, not others of its name.)
+    for (u32 x = found; x != 0 && steps < 256; x = by_address ? 0 : p->decls.data[x].prev_named, ++steps) {
         const Decl d = p->decls.data[x];
         if (d.scope != scope || (d.kind != DeclKind::Function && d.kind != DeclKind::FunctionTemplate)) continue;
         u32 fn = d.kind == DeclKind::FunctionTemplate ? d.target : x;
@@ -5963,6 +5983,13 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
                 viable = given == (pt & ~kQualMask) || (pointee.kind == TypeKind::Builtin && pointee.builtin == Builtin::Void);
                 continue;
             }
+            if (ct.kind == TypeKind::Function && function_address_value(s, args[i])) {
+                // (A function, for a parameter that is a reference to a function of its type.)
+                const Type pt_type = canonical_type(s, pt);
+                QualType target = pt_type.kind == TypeKind::LValueRef || pt_type.kind == TypeKind::RValueRef ? pt_type.a : pt;
+                viable = (canonical(s, canonical_type(s, args[i].type).a) & ~kQualMask) == (canonical(s, target) & ~kQualMask);
+                continue;
+            }
             if (ct.kind == TypeKind::Pointer && function_address_value(s, args[i])) {
                 // (A function's address, for a parameter that is a pointer to a function of its type.)
                 const Type pt_type = type_of(s, pt);
@@ -6077,6 +6104,8 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
     for (u32 c = p->decls.data[chosen].first_child, i = 0; c != 0; c = p->decls.data[c].next) {
         if (p->decls.data[c].kind != DeclKind::Param || foreign_param(p, c)) continue;
         if (i++ < argc) continue;
+        // (A parameter pack given nothing, "invoke(f, x)" of "invoke(F&&, T1&&, T2&&...)": empty.)
+        if (p->decls.data[c].flags & kDeclPack) continue;
         if (argc >= 16 || p->decls.data[c].init == 0) return fail(e, Why::Call);
         Eval inner = {s, Env{body_inst, chosen}, Why::None, nullptr, e->calls, e->cells, Value{}};
         inner.in_default_argument = true;
@@ -7063,6 +7092,12 @@ static bool cast_number(Eval* e, const Value& v, QualType type, Value* out) {
     if (to != type && canonical_type(s, to).kind == TypeKind::Array && v.object != 0 && !is_record_value(s, v)) {
         // An array named as a reference to one, "(T&&)Container" of Unreal's GetDataHelper: the
         // same array.
+        *out = v;
+        return true;
+    }
+    if (to != type && canonical_type(s, to).kind == TypeKind::Closure && is_closure_value(s, v)) {
+        // A lambda named as a reference to its closure, "static_cast<F&&>(f)" of std::invoke:
+        // the same closure.
         *out = v;
         return true;
     }

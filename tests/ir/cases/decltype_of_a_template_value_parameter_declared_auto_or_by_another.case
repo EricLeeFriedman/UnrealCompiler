@@ -1,0 +1,18 @@
+template <class T> struct W {
+    T v;
+    constexpr W(int) : v{} {}
+};
+template <auto S, decltype(S) E, decltype(E) L>
+int sizes() {
+    W<decltype(S)> a(1);
+    W<decltype(E)> b(1);
+    decltype(L) c = L;
+    return static_cast<int>(sizeof(a)) * 100 + static_cast<int>(sizeof(b)) * 10 + c;
+}
+template <auto V> int widths() {
+    decltype(V) x = V;
+    return static_cast<int>(sizeof(x));
+}
+int run() {
+    return sizes<0, 0, 1>() + widths<0>() + widths<0u>() + widths<5000000000ll>();
+}

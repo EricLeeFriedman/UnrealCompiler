@@ -1,0 +1,37 @@
+// A range-based for compares its iterators as "it != end" does: an operator== of the iterator
+// that takes both as they are, rewritten as !(it == end), beats an operator!= that takes them
+// only through a constructor (std::experimental::filesystem::path's, made from anything, over
+// the iterators of a vector of paths in C++20, which give the iterator no operator!=).
+struct Name {
+  int length;
+  Name() : length(0) {}
+  template <class Source>
+  Name(const Source&) : length(-1000) {}
+};
+bool operator!=(const Name& a, const Name& b) { return a.length != b.length; }
+
+struct Iter {
+  const Name* at;
+  bool operator==(const Iter& other) const { return at == other.at; }
+  const Name& operator*() const { return *at; }
+  Iter& operator++() {
+    ++at;
+    return *this;
+  }
+};
+
+struct Names {
+  Name items[3];
+  Iter begin() const { return Iter{items}; }
+  Iter end() const { return Iter{items + 3}; }
+};
+
+int run() {
+  Names names;
+  names.items[0].length = 4;
+  names.items[1].length = 5;
+  names.items[2].length = 6;
+  int total = 0;
+  for (const Name& n : names) total += n.length;
+  return total;
+}

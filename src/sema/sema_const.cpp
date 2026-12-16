@@ -7754,6 +7754,19 @@ bool eval(Eval* e, u32 node, Value* out, u32 depth) {
                     return true;
                 }
             }
+            // A parameter whose type fails with the arguments: the expression is false,
+            // [expr.prim.req.general]/5 ("requires(R&& r, const range_difference_t<R> i)" of
+            // a const view that is no range).
+            for (u32 param = n.ref, steps = 0; param != 0 && steps < 32; param = s->p->decls.data[param].next, ++steps) {
+                if (s->p->decls.data[param].kind != DeclKind::Param) break;
+                QualType type = decl_type(s, param, e->env.inst);
+                if (type != 0 && is_unresolved(s, type) && unresolved_why(s, type) == Why::Substitution) {
+                    *out = make_value(0, 32, false);
+                    out->type = type_builtin(s, Builtin::Bool);
+                    return true;
+                }
+                if (param == n.extra) break;
+            }
             for (u32 child = n.first; child != 0; child = s->p->nodes.data[child].next) {
                 const Node r = s->p->nodes.data[child];
                 if (r.kind != NodeKind::Requirement) return fail(e, Why::Constraint);

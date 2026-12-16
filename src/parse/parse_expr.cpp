@@ -1612,6 +1612,10 @@ bool parse_requires_expression(Parser* p) {
             // clang's list has a requires-expression's parameters twice (once as the
             // declarations of its body, once as its parameters); so does ours.
             u32 last = d.params.last;
+            // (Its parameters, first and last, for the constraint's evaluation: one of a type
+            // that fails makes the expression false.)
+            p->nodes.data[made].ref = d.params.first;
+            p->nodes.data[made].extra = last;
             for (u32 one = d.params.first; one != 0; one = p->decls.data[one].next) {
                 ChildList* saved_orphans = p->orphans;
                 p->orphans = &d.params;

@@ -5244,6 +5244,40 @@ static bool implicit_assignment_call(Typer* t, u32 node, const Node& callee, con
 
 // Whether each list in braces among the arguments of a call, for which `r` chose a function,
 // makes the parameter it is given to. `list_nodes[i]` is argument i's node where it is a list.
+// Whether numbers of type `from`, the initializers of the list at `list`, are made into elements
+// of type `to` by a list's conversions: 1 if they are, 0 if one is ill-formed (a conversion that
+// narrows of a value that is no constant), -1 if that is not judged (not numbers, or constants).
+static int list_converts_to_numbers(Typer* t, u32 list, QualType from, QualType to) {
+    Sema* s = t->s;
+    const Type f = canonical_type(s, from);
+    const Type e = canonical_type(s, to);
+    if (f.kind != TypeKind::Builtin || e.kind != TypeKind::Builtin || f.builtin <= Builtin::Void || f.builtin >= Builtin::NullPtr ||
+        e.builtin <= Builtin::Void || e.builtin >= Builtin::NullPtr) {
+        return -1;
+    }
+    if (f.builtin == e.builtin) return 1;
+    bool from_int = builtin_is_integer(f.builtin);
+    bool to_int = builtin_is_integer(e.builtin);
+    u32 fs = builtin_size(f.builtin);
+    u32 es = builtin_size(e.builtin);
+    bool narrows;
+    if (from_int && to_int) {
+        bool fits = es > fs ? (builtin_is_signed(e.builtin) || !builtin_is_signed(f.builtin)) : es == fs && builtin_is_signed(e.builtin) == builtin_is_signed(f.builtin);
+        narrows = !fits;
+    } else if (!from_int && !to_int) {
+        narrows = es < fs;
+    } else {
+        narrows = true;
+    }
+    if (!narrows) return 1;
+    for (u32 item = s->p->nodes.data[list].first; item != 0; item = s->p->nodes.data[item].next) {
+        Value v = {};
+        Why why = Why::None;
+        if (eval_node(s, item, t->env, &v, &why) || why == Why::Dependent) return -1;
+    }
+    return 0;
+}
+
 static bool lists_make_parameters(Typer* t, const OverloadResult& r, const Expr* args, const u32* list_nodes, u32 listed, u32 depth) {
     Sema* s = t->s;
     const Parser* p = s->p;
@@ -5273,6 +5307,17 @@ static bool lists_make_parameters(Typer* t, const OverloadResult& r, const Expr*
         if (pc.kind == TypeKind::Array && pc.b != 0 && args[i].list_uniform && args[i].list_count != 0 && args[i].list_count <= pc.b && args[i].type != 0 &&
             !is_unresolved(s, args[i].type) && (canonical(s, args[i].type) & ~kQualMask) == (canonical(s, pc.a) & ~kQualMask)) {
             continue;
+        }
+        if (pc.kind == TypeKind::Array && pc.b != 0 && !(pc.flags & kTypeIncomplete) && args[i].list_uniform && args[i].list_count != 0 && args[i].list_count <= pc.b &&
+            args[i].type != 0 && !is_unresolved(s, args[i].type)) {
+            // (Numbers all of another type, "int (&&)[1]" given "{c}" of a char: each converts, and
+            // none narrows. One that does is ill-formed unless it is a constant that fits,
+            // which is not judged: [dcl.init.list]/3.)
+            int judged = list_converts_to_numbers(t, list_nodes[i], args[i].type, pc.a);
+            if (judged == 1) continue;
+            if (judged == 0) t->invalid = true;
+            made = false;
+            break;
         }
         OverloadResult how = pc.kind == TypeKind::Record ? constructor_for(t, param & ~kQualMask, list_nodes[i], false, depth + 1) : OverloadResult{};
         made = pc.kind == TypeKind::Record && (how.kind == Overload::Chosen || how.kind == Overload::None);
@@ -8586,6 +8631,35 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
                 // (Nor "+x" of a pointer to member, UE's ResolveFuncPtrTypeIfPossible test of a
                 // functor: only "!x" takes one.)
                 if (operand.kind == TypeKind::MemberPointer && (op == Tok::Plus || op == Tok::Minus || op == Tok::Tilde || op == Tok::Star)) return 0;
+            }
+            if ((n.kind == NodeKind::Unary || n.kind == NodeKind::Postfix || n.kind == NodeKind::Binary) && left.type != 0 &&
+                !is_unresolved(s, left.type)) {
+                // No built-in operator takes a null pointer constant's type as an operand but
+                // "==", "!=", the relations and "&&" and "||" ("*p", "++p", "-p", "p - p" of a
+                // std::nullptr_t), nor a pointer to void to "*", "++" and "--".
+                Tok op = static_cast<Tok>(n.op);
+                Expr right = n.kind == NodeKind::Binary ? type_expr(t, p->nodes.data[n.first].next, 0) : Expr{};
+                bool two = n.kind == NodeKind::Binary;
+                if (!two || (right.type != 0 && !is_unresolved(s, right.type))) {
+                    Type lc = canonical_type(s, left.type);
+                    if (lc.kind == TypeKind::LValueRef || lc.kind == TypeKind::RValueRef) lc = canonical_type(s, lc.a);
+                    Type rc = two ? canonical_type(s, right.type) : Type{};
+                    if (rc.kind == TypeKind::LValueRef || rc.kind == TypeKind::RValueRef) rc = canonical_type(s, rc.a);
+                    bool null_left = lc.kind == TypeKind::Builtin && lc.builtin == Builtin::NullPtr;
+                    bool null_right = two && rc.kind == TypeKind::Builtin && rc.builtin == Builtin::NullPtr;
+                    bool arithmetic = op == Tok::Plus || op == Tok::Minus || op == Tok::Star || op == Tok::Slash || op == Tok::Percent ||
+                                      op == Tok::PlusPlus || op == Tok::MinusMinus || op == Tok::Tilde || op == Tok::Amp || op == Tok::Pipe ||
+                                      op == Tok::Caret || op == Tok::LessLess || op == Tok::GreaterGreater;
+                    bool plain_right = !two || (rc.kind != TypeKind::Record && rc.kind != TypeKind::Enum);
+                    if (e.type == 0 && arithmetic && plain_right && lc.kind != TypeKind::Record && lc.kind != TypeKind::Enum && (null_left || null_right) &&
+                        !(n.kind == NodeKind::Unary && op == Tok::Amp)) {
+                        return 0;
+                    }
+                    if (!two && lc.kind == TypeKind::Pointer && (op == Tok::Star || op == Tok::PlusPlus || op == Tok::MinusMinus)) {
+                        const Type pointee = canonical_type(s, lc.a);
+                        if (pointee.kind == TypeKind::Builtin && pointee.builtin == Builtin::Void) return 0;
+                    }
+                }
             }
             if (e.type == 0 && n.kind == NodeKind::Subscript) {
                 // "a[i]" of two numbers: no operator takes them.

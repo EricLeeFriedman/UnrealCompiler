@@ -7406,6 +7406,18 @@ static void check_redefinition(Sema* s, u32 decl) {
     const Decl& d = p->decls.data[decl];
     bool is_class = d.kind == DeclKind::Class;
     bool is_function = d.kind == DeclKind::Function;
+    if (d.kind == DeclKind::Enumerator) {
+        // An enumerator named twice where one name is looked up: in one enum, or in two enums of one
+        // scope that are not scoped enums.
+        if (d.name == 0 || (d.flags & (kDeclTemplated | kDeclHidden)) || (p->scopes.data[d.scope].flags & kScopeTemplated)) return;
+        for (u32 before = d.prev_named, steps = 0; before != 0 && steps < 256; before = p->decls.data[before].prev_named, ++steps) {
+            const Decl& o = p->decls.data[before];
+            if (o.scope != d.scope || o.kind != DeclKind::Enumerator || (o.flags & (kDeclTemplated | kDeclHidden))) continue;
+            sema_report(s, d.tok, DiagSeverity::Error, DiagCode::EnumeratorRedefined);
+            return;
+        }
+        return;
+    }
     if ((!is_class && !is_function) || !(d.flags & kDeclDefinition) || d.name == 0) return;
     if (d.flags & (kDeclTemplated | kDeclSpecialization | kDeclFriend | kDeclHidden | kDeclLambda | kDeclPack)) return;
     const Scope& home = p->scopes.data[d.scope];

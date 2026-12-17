@@ -550,6 +550,7 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::MemberInitializerName: return "a member initializer names no member or base class";
         case DiagCode::IncompleteObject: return "a variable or field has the type of a class that is never defined";
         case DiagCode::ClassRedefined: return "a class is defined twice in one scope";
+        case DiagCode::EnumeratorRedefined: return "an enumerator is declared twice in one scope";
         case DiagCode::FunctionRedefined: return "a function is defined twice with the same type";
         case DiagCode::NegativeArraySize: return "an array is declared with a negative size";
         case DiagCode::DeletedFunction: return "the function called is deleted";

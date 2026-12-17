@@ -488,6 +488,7 @@ enum class DiagCode : u16 {
     NegativeArraySize,
     ClassRedefined,
     FunctionRedefined,
+    EnumeratorRedefined,
     Count,
 };
 struct SemaDiag {

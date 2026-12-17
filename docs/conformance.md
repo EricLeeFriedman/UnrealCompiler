@@ -18,7 +18,10 @@ python3 tests/conformance/conformance.py check torture.json
 
 `run clang-verify` runs clang's tests the same way. `--only <text>` runs the tests whose path has
 that text in it. `check` fails if a test in `tests/conformance/baseline/<suite>.txt` no longer
-passes, and lists the tests that pass now and did not; `check --update` records them. CI runs both
+passes, and lists the tests that pass now and did not; `check --update` records them. A test
+that was not counted this time because the reference program failed (clang's own build timing out
+on a busy machine, say) is listed as `not checked this time` and does not fail `check`: ours was
+not run, so nothing is known to be lost. CI runs both
 suites on every pull request and on `main` (the "Conformance suites" job).
 
 The suites are not copied into this repository. `fetch` clones them, sparsely, at the commits
@@ -57,8 +60,10 @@ counted.
 whose `_MSVC_STL_UPDATE` is the one in the runner's own `<yvals_core.h>` (`fetch-stl` finds it), so
 the tests match the headers they run against. Each test is built once, with the first clang-cl
 configuration of its `env.lst` matrix (C++20 if there is one), without warnings. clang-cl's build is
-the reference: a test it cannot build or run is not counted. Ours is built through `ucc.exe` with
-the same command line and must run and exit 0 (or, for a `.compile.pass.cpp` test, compile). Tests
+the reference: a test it cannot build or run is not counted. The reference is built at `/O2` (the
+matrix's own optimization flag is dropped), as our backend always optimizes, so a test whose result
+depends on the optimization level is judged the same way on both sides. Ours is built through
+`ucc.exe` with the same command line and must run and exit 0 (or, for a `.compile.pass.cpp` test, compile). Tests
 built by their own scripts are not counted. CI runs it in two halves (`--shard`).
 
 **Valid code** (`clang-accept`). clang's tests that say `expected-no-diagnostics`, each RUN line
@@ -89,7 +94,7 @@ On 2026-12-15, with C's implicit declarations (#637), the C library's `__builtin
 | clang `-verify`, C and C++ | 3,963 | 3,540 | 557 | 15.7% |
 | clang, valid code compiled (`clang-accept`) | 3,963 | 610 | 501 | 82.1% |
 
-The MSVC STL row was measured on 2026-12-16.
+The MSVC STL row was measured on 2026-12-17.
 
 Before those changes 523 passed (36.4%): 691 tests called a function that was never declared,
 which C89 allows (most call `abort()` and `exit()` with no header), and 248 called a library

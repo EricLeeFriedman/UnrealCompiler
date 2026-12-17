@@ -4402,7 +4402,13 @@ bool member_decl(Typer* t, const Node& n, u32* decl, u32* inst, u32* quals, u8* 
     }
     Why why = Why::None;
     Found found = lookup_in_class(s, cls.decl, cls.inst, ident, decl, inst, &why, 0);
-    if (found == Found::No) t->invalid = true;
+    if (found == Found::No) {
+        t->invalid = true;
+        // A name that no member of the object's class (or a base) has: an error, where it is typed
+        // as written (not in a template, not where it is only judged).
+        bool plain_name = name.kind == Tok::Identifier && !(n.tok > 0 && tok_is(s, n.tok - 1, Tok::Tilde));  // (not a destructor's name, "p->AB::~AB()")
+        if (plain_name && !t->in_template && !t->judging && t->body_inst == 0 && s->unevaluated == 0 && !s->p->lang_c) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::NoMember);
+    }
     if (found == Found::Yes) through_using(s, decl, inst);
     return found == Found::Yes;
 }
@@ -6270,6 +6276,12 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
             sema_report(s, target->tok, DiagSeverity::Error, DiagCode::NoMatchingFunction);
         }
     }
+    if (r.kind != Overload::Chosen && r.why == kWhyAmbiguous && r.surely_ambiguous && !p->lang_c && !t->judging && !t->in_template && t->body_inst == 0 &&
+        s->unevaluated == 0 && target->kind == NodeKind::Name && set_at == ~0u && templates_at == ~0u && !any_list && written_less == 0) {
+        // (Two functions that are not templates, every argument by a standard conversion, and no
+        // rule left out that would decide it: an error.)
+        sema_report(s, target->tok, DiagSeverity::Error, DiagCode::AmbiguousCall);
+    }
     if (r.kind == Overload::Chosen && !p->lang_c && !t->judging && !t->in_template && t->body_inst == 0 && s->unevaluated == 0 && target->kind == NodeKind::Name &&
         set_at == ~0u && templates_at == ~0u && !any_list && written_less == 0 && p->decls.data[r.decl].kind == DeclKind::Function &&
         !(p->decls.data[r.decl].flags & kDeclTemplated) && r.inst == 0) {
@@ -7343,6 +7355,51 @@ static void check_union_virtual(Sema* s, u32 decl) {
     if (home.kind != ScopeKind::Class || home.owner == 0 || !(p->decls.data[home.owner].flags & kDeclUnion)) return;
     const DeclSyntax* x = syntax_or_null(s, decl);
     if (x != nullptr && (x->extra & kSyntaxVirtual)) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::VirtualInUnion);
+}
+
+// Whether any token of declaration `decl`'s specifiers or declarator is an attribute: attributes may
+// make declarations of the same type different functions (enable_if, target).
+static bool declared_with_attributes(Sema* s, u32 decl) {
+    const DeclSyntax* x = syntax_or_null(s, decl);
+    if (x == nullptr) return true;
+    for (u32 t = x->spec_first; t < x->decl_end && t < s->p->toks.count; ++t) {
+        if (kw_at(s, t) == Kw::attribute || kw_at(s, t) == Kw::declspec || tok_is(s, t, Tok::LSquare)) return true;
+    }
+    return false;
+}
+
+// A class defined twice in one namespace or class, and a function of a namespace defined twice with
+// one type. Only the plain cases: no template, friend, specialization, attribute or requires-clause.
+static void check_redefinition(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    bool is_class = d.kind == DeclKind::Class;
+    bool is_function = d.kind == DeclKind::Function;
+    if ((!is_class && !is_function) || !(d.flags & kDeclDefinition) || d.name == 0) return;
+    if (d.flags & (kDeclTemplated | kDeclSpecialization | kDeclFriend | kDeclHidden | kDeclLambda | kDeclPack)) return;
+    const Scope& home = p->scopes.data[d.scope];
+    if ((home.flags & kScopeTemplated) || (home.kind != ScopeKind::Namespace && !(is_class && home.kind == ScopeKind::Class))) return;
+    if (is_function && (p->lang_c || d.name >= kNameSpecial)) return;
+    if (is_function) {
+        const DeclSyntax* x = syntax_or_null(s, decl);
+        if (x == nullptr || (x->extra & (kSyntaxDefaulted | kSyntaxDeleted)) || declared_with_attributes(s, decl) || has_trailing_requires(s, decl)) return;
+    }
+    for (u32 before = d.prev_named, steps = 0; before != 0 && steps < 256; before = p->decls.data[before].prev_named, ++steps) {
+        const Decl& o = p->decls.data[before];
+        if (o.scope != d.scope || o.kind != d.kind || !(o.flags & kDeclDefinition) || (o.flags & (kDeclTemplated | kDeclSpecialization | kDeclFriend | kDeclHidden | kDeclLambda))) continue;
+        if (is_class) {
+            if ((o.flags & kDeclUnion) != (d.flags & kDeclUnion)) continue;
+            sema_report(s, d.tok, DiagSeverity::Error, DiagCode::ClassRedefined);
+            return;
+        }
+        const DeclSyntax* ox = syntax_or_null(s, before);
+        if (ox == nullptr || (ox->extra & (kSyntaxDefaulted | kSyntaxDeleted)) || declared_with_attributes(s, before) || has_trailing_requires(s, before)) continue;
+        QualType mine = decl_type(s, decl, 0);
+        QualType theirs = decl_type(s, before, 0);
+        if (mine == 0 || theirs == 0 || is_unresolved(s, mine) || is_unresolved(s, theirs) || canonical(s, mine) != canonical(s, theirs)) continue;
+        sema_report(s, d.tok, DiagSeverity::Error, DiagCode::FunctionRedefined);
+        return;
+    }
 }
 
 Expr assign_expr(Typer* t, const Node& n, u32 depth) {
@@ -14368,6 +14425,7 @@ Str sema_print_expression_types(Sema* s, Arena* arena) {
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_incomplete_object(s, decl);
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_reference_initialized(s, decl);
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_union_virtual(s, decl);
+    for (u32 decl = 1; decl < p->decls.count; ++decl) check_redefinition(s, decl);
     Annotation a = {};
     a.s = s;
     u64 start = arena->pos;

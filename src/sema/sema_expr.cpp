@@ -6277,8 +6277,8 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
         // (Not with an argument that is a function or points to one: sema does not rank the conversion that drops "noexcept".)
         bool plain_args = true;
         for (u32 i = 0; i < argc && plain_args; ++i) {
-            const Type at = args[i].type != 0 ? canonical_type(s, args[i].type) : Type{};
-            if (at.kind == TypeKind::Function || (at.kind == TypeKind::Pointer && canonical_type(s, at.a).kind == TypeKind::Function)) plain_args = false;
+            const Type written_type = args[i].type != 0 ? canonical_type(s, args[i].type) : Type{};
+            if (written_type.kind == TypeKind::Function || (written_type.kind == TypeKind::Pointer && canonical_type(s, written_type.a).kind == TypeKind::Function)) plain_args = false;
         }
         const DeclSyntax* dx = plain_args ? syntax_or_null(s, r.decl) : nullptr;
         if (dx != nullptr && (dx->extra & kSyntaxDeleted)) sema_report(s, target->tok, DiagSeverity::Error, DiagCode::DeletedFunction);

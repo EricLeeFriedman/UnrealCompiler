@@ -174,3 +174,34 @@ handing the module to LLVM was run over GCC torture: 146 of the 1,483 counted te
 - A baseline for our own backend, as soon as it writes its first object.
 - Byte comparison of data sections, symbols and relocations between the two backends' objects
   (rung 5).
+
+## The list our backend has to pass
+
+This is the backend's scoreboard, as [conformance.md](conformance.md) is the frontend's. Every
+suite compares our backend with LLVM on the same module, so "counted" is the set where the
+reference itself behaves (LLVM `-O0` against LLVM `-O2`, measured on 2026-12-15), and the target is
+all of it. Our backend's column starts at zero and is updated by the pull request that moves it;
+each suite has a baseline in `tests/conformance/baseline`, and CI fails if a test in it stops passing.
+
+| Suite | What it checks | Runs on | Counted | Ours | Due by |
+|---|---|---|---|---|---|
+| `backend-cases`: the modules recorded in `tests/ir/cases` | C++ as our frontend writes it: classes, virtual calls, lambdas, statics | Linux | 1,438 | 0 | stage 3 |
+| `backend-torture`, clang's IR | C code generation, with the frontend ruled out | Linux | 1,483 | 0 | stage 3 |
+| `backend-torture`, our IR | the same, on the IR of a real build | Linux | 1,489 | 0 | stage 3 |
+| `backend-singlesource`, clang's IR | larger C programs and benchmarks, output compared | Linux | 229 | 0 | stage 3 |
+| `backend-singlesource`, our IR | the same, on our IR | Linux | 247 | 0 | stage 3 |
+| The interpreter on all of the above | that our IR means what LLVM IR means | Linux | 4,886 | 0 | stage 2 |
+| Mixed objects: each program above with half its functions from each backend | calls, returns, struct passing across the two | Linux | to be counted in stage 1 | 0 | stage 3 |
+| Encoder: every instruction form we emit, disassembled by LLVM | the bytes of each instruction | Linux | set by the encoder's tables | 0 | stage 3 |
+| Fuzzing: Csmith and YARPGen programs | code no test suite has | Linux | 1 hour with no difference | 0 | stage 3 |
+| llvm-test-suite `SingleSource`, C++ | exceptions, the C++ run time, the STL in use | Windows | 102 | 0 | stage 4 |
+| MSVC STL `tests/std` | the standard library Unreal builds against: Windows ABI, unwinding, threads, atomics | Windows | the tests the LLVM route passes (730 on 2026-12-16) | 0 | stage 4 |
+| Self-host | a 100,000-line program: stage 2 passes its tests, stages 2 and 3 give the same objects | Windows | 3 stages | 0 | stage 4 |
+| The UE compile suite, compiled | every construct of 23,080 modules, with no module handed to LLVM | Linux | 23,080 | 0 | stage 4 |
+| The UE compile suite, objects compared | symbols, COMDATs, relocations and data bytes against LLVM's object; frame sizes | Linux | 23,080 | 0 | stage 4 |
+| Editor automation tests in a hybrid build | Unreal itself, a module at a time | Windows desktop | `System.Core` 623, Smoke 426 | 0 | stage 5 |
+
+Not on the list, and why: clang's `-verify` and `clang-accept` suites test the frontend (a module
+either exists or it does not; the backend adds nothing), and LLVM's own code generation tests
+compare LLVM's assembly text, which ours will not match. A candidate to add in stage 4:
+llvm-test-suite's `MultiSource` programs, for larger C and C++ programs than `SingleSource` has.

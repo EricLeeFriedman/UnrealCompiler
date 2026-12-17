@@ -186,7 +186,7 @@ TEST(parse_reports_syntax_errors) {
     CHECK(!parse_text(&f, "struct [[maybe_unused(\"x\")]] S {};\n"));
     CHECK(!parse_text(&f, "[[deprecated(\"a\", \"b\")]] void h();\n"));
     // ... and the right number, in every spelling, none.
-    CHECK_LIST(&f, "[[gnu::always_inline]] void d();\nvoid e() __attribute__((__noreturn__, annotate(\"x\", 1), alloc_size(1, 2)));\n", "d\ne\n");
+    CHECK_LIST(&f, "[[gnu::always_inline]] void d();\nvoid e() __attribute__((__noreturn__, annotate(\"x\", 1), alloc_size(1, 2)));\nvoid g() { [[clang::suppress]] for (;;) {} }\nvoid *m() __attribute__((malloc(free, 1)));\n", "d\ne\ng\nm\n");
     CHECK_EQ(f.parser.error_count, 0u);
 
     // And the parser is as good as new for the next unit.

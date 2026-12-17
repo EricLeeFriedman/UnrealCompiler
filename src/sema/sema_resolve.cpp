@@ -1651,6 +1651,18 @@ struct Suffix {
     QualType trailing;
 };
 
+// Whether the expression is made of numbers and operators alone, no name: what does not depend on
+// anything, and so is told the same wherever it is.
+bool number_expression(Sema* s, u32 node) {
+    const Node& n = s->p->nodes.data[node];
+    switch (n.kind) {
+        case NodeKind::Number: return true;
+        case NodeKind::Paren: case NodeKind::Unary: return n.first != 0 && number_expression(s, n.first);
+        case NodeKind::Binary: return n.first != 0 && s->p->nodes.data[n.first].next != 0 && number_expression(s, n.first) && number_expression(s, s->p->nodes.data[n.first].next);
+        default: return false;
+    }
+}
+
 QualType read_declarator(Reader* r, QualType base, bool* has_name) {
     Sema* s = r->s;
     // Pointer operators, applied in order.
@@ -1807,7 +1819,9 @@ QualType read_declarator(Reader* r, QualType base, bool* has_name) {
                 continue;
             }
             if (!v.is_unsigned && value_signed(v) < 0) {
-                // A negative bound: no type, "int(&)[!!B * 2 - 1]" failing to substitute.
+                // A negative bound: no type, "int(&)[!!B * 2 - 1]" failing to substitute. Written
+                // with numbers alone, "int a[-1];", it is an error whatever the context.
+                if (!s->p->lang_c && number_expression(s, *node)) sema_report(s, one.open, DiagSeverity::Error, DiagCode::NegativeArraySize);
                 base = type_unresolved(s, Why::Substitution, one.open);
                 continue;
             }

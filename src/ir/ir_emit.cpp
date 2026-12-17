@@ -13075,7 +13075,12 @@ u32 list_items_into(Emit* e, u32 first_item, Str to, QualType type, bool elided)
                 // on ("std::array<int, 2> a{1, 2}"). (Not a string, which an array of characters
                 // is made from as a whole.)
                 Expr given = p->nodes.data[from].kind == NodeKind::Pack ? Expr{} : body_expr(&e->typer, from);
-                if (given.type != 0 && canonical_type(s, given.type).kind == TypeKind::Array && literal_for_array(e, from, field_type) == 0) {
+                // (Only where it is the member's own array type: "array<string, 3>{\"a\", \"b\", \"c\"}" gives each element
+                // a character array, which makes a string.)
+                const Type given_array = given.type != 0 ? canonical_type(s, given.type) : Type{};
+                const Type field_array = canonical_type(s, field_type);
+                bool element_alike = given_array.kind == TypeKind::Array && (canonical(s, given_array.a) & ~kQualMask) == (canonical(s, field_array.a) & ~kQualMask);
+                if (element_alike && literal_for_array(e, from, field_type) == 0) {
                     fail(e, "a list of initializers for an array member from an array");
                     return false;
                 }

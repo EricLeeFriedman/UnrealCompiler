@@ -611,7 +611,26 @@ def run_stl_test(args, test):
                 traced.append(copy)
         if traced is not sources:
             stl_build_and_run(args, folder, args.clang_cl, "reftrace", traced, flags, link, compile_only)
+            env["UCC_KEEP_IR"] = "1"
+            ref_ll = os.path.join(folder, "ref_dump.ll")
+            sh([args.clang_cl, *flags, "/D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH", "/I", args.stl_include, "/I", os.path.dirname(traced[0]),
+                "/clang:-S", "/clang:-emit-llvm", "/clang:-O0", "/clang:-Xclang", "/clang:-disable-O0-optnone", traced[0], "/Fo" + ref_ll], folder, 600, None)
+        if traced is not sources:
+            stl_build_and_run(args, folder, args.clang_cl, "reftrace", traced, flags, link, compile_only)
         status, detail = stl_build_and_run(args, folder, args.ucc, "ucc", traced, flags, link, compile_only, env)
+        if traced is not sources:
+            import glob, re as _re
+            def dump(tag, path):
+                if not os.path.exists(path):
+                    print("IRDUMP", tag, "missing", path)
+                    return
+                text = open(path, encoding="utf-8", errors="replace").read()
+                for m in _re.finditer(r"^define [^\n]*(?:@main\b|@\"main\"|\?\?1A@@)[^\n]*\{\n.*?^\}", text, _re.M | _re.S):
+                    for line in m.group(0).splitlines():
+                        print("IR", tag, "|", line)
+            dump("ref", os.path.join(folder, "ref_dump.ll"))
+            for p in glob.glob(os.path.join(folder, "*.ucc.ll")):
+                dump("ucc", p)
         lines = open(log, encoding="utf-8", errors="replace").read().splitlines() if os.path.exists(log) else []
         ours = sum(1 for line in lines if line.startswith("ours"))
         if status == "error":

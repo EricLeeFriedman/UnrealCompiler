@@ -675,7 +675,7 @@ inline Local* local_find(Reader* r, const char* name, u32 len, bool is_block) {
             l->is_block = is_block;
             return l;
         }
-        if (l->key == key && l->len == len && l->is_block == is_block && (len <= 8 || memcmp(l->name, name, len) == 0)) return l;
+        if (l->key == key && l->len == len && (l->is_block != 0) == is_block && (len <= 8 || memcmp(l->name, name, len) == 0)) return l;
     }
 }
 

@@ -521,9 +521,22 @@ void sema_report(Sema* s, u32 tok, DiagSeverity severity, DiagCode code) {
     s->error_count += severity == DiagSeverity::Error;
 }
 
+bool sema_name_is_declared(Sema* s, u32 ident) {
+    const Parser* p = s->p;
+    if (!s->declared_names_built) {
+        s->declared_names_built = true;
+        s->declared_names.init(&s->arena, 1 << 12);
+        for (u32 d = 1; d < p->decls.count; ++d) {
+            if (p->decls.data[d].name != 0) s->declared_names.put(p->decls.data[d].name, 1);
+        }
+    }
+    return s->declared_names.find(ident) != nullptr;
+}
+
 const char* sema_diag_text(DiagCode code) {
     switch (code) {
         case DiagCode::NoMatchingConstructor: return "no constructor of this class can take these arguments";
+        case DiagCode::UndeclaredIdentifier: return "a name that is not declared";
         case DiagCode::NoMatchingFunction: return "no function of this name can take these arguments";
         case DiagCode::ConstexprNotConstant: return "a constexpr variable is not given a constant value";
         case DiagCode::DeletedFunction: return "the function called is deleted";

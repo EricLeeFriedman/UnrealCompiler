@@ -469,6 +469,7 @@ enum class DiagSeverity : u8 { None, Error, Warning };
 enum class DiagCode : u16 {
     None,
     NoMatchingFunction,
+    UndeclaredIdentifier,
     NoMatchingConstructor,
     InvalidConversion,
     ConstexprNotConstant,
@@ -655,6 +656,8 @@ struct Sema {
     SemaStats stats;
     Array<SemaDiag> diags;        // what sema_report was given: empty unless the program is wrong
     u32 error_count;              // the errors among them
+    HashMap<u32, u32> declared_names;  // every name some declaration has, by identifier: built the first time a name is
+    bool declared_names_built;         //   asked about (sema_name_is_declared)
 };
 UC_ASSERT_PLAIN_DATA(Sema);
 
@@ -665,6 +668,8 @@ void sema_begin(Sema* s, Parser* p, const SemaOptions& options);
 // Records that the program has diagnostic `code` at token `tok`. One for each (token, code); at
 // most kMaxDiags in all. The tokens are in the parser's table; parse_token_place gives the line.
 void sema_report(Sema* s, u32 tok, DiagSeverity severity, DiagCode code);
+// Whether any declaration in the program has the name `ident` (an identifier), in any scope.
+bool sema_name_is_declared(Sema* s, u32 ident);
 // Our own wording for a diagnostic.
 const char* sema_diag_text(DiagCode code);
 

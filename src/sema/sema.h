@@ -469,9 +469,11 @@ enum class DiagSeverity : u8 { None, Error, Warning };
 enum class DiagCode : u16 {
     None,
     NoMatchingFunction,
+    NoMatchingConstructor,
     InvalidConversion,
     NoMember,
     ConstexprNotConstant,
+    DeletedFunction,
     Count,
 };
 struct SemaDiag {

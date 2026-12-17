@@ -23,6 +23,8 @@
 //   UCC_ENDPOINT=NAME     override the pipe name
 //   UCC_VERBOSE=1         print one line per compile on stderr
 //   UCC_FRONTEND=0        no frontend route, whatever ucc.cfg says
+//   UCC_PROFILE=1         the frontend route appends each compile's phase times to
+//                         <object>.ucc.prof (docs/profiling.md; ucc-build --profile sets it)
 //   UCC_KEEP_IR=1         the frontend route leaves its module beside the object (<object>.ucc.ll)
 //   UCC_REAL_COMPILER=X   the compiler to pass through to, in place of ucc.cfg's real_compiler
 //                         (ucc-build sets it to the clang-cl UBT chose, see docs/packaging.md)
@@ -87,6 +89,7 @@ struct Shim {
     StdioRelay relay;
     OsStr clang_rsp;     // the response file without_our_pchs wrote, deleted at exit; empty if none
     bool verbose;
+    bool profile;  // UCC_PROFILE: phase records beside the objects (docs/profiling.md)
     bool require_server;
     bool uba;  // under Unreal Build Accelerator (see above)
     u32 stage;  // 0, or the half of a split compile this is (kCcStageIr, kCcStageLlvm)
@@ -194,6 +197,7 @@ static CcSettings frontend_settings(Shim* shim) {
     s.keep_ir = env_flag(arena, "UCC_KEEP_IR");
     s.no_pch_image = shim->config.no_pch_image != 0 || env_flag(arena, "UCC_NO_PCH_IMAGE");
     s.verbose = shim->verbose;
+    s.profile = shim->profile;
     s.stage = shim->stage;
     return s;
 }
@@ -242,6 +246,46 @@ static void frontend_log(Shim* shim, const char* who, u64 ns, Str source, Str ob
     for (int shift = 60, k = 0; shift >= 0; shift -= 4, ++k) leaf[k] = "0123456789abcdef"[(key >> shift) & 15];
     memcpy(leaf + 16, ".log", 5);
     os_write_file(os_path_join(arena, uba_dir, leaf), text);
+}
+
+static Str concat_cstr(Arena* arena, Str a, const char* b);
+
+// With UCC_PROFILE: the route's line in the compile's phase record, <object>.ucc.prof
+// (docs/profiling.md): who compiled it, why clang-cl did, and how long our try took.
+static void profile_route(Shim* shim, Str object, bool ours, const char* why, u64 ns, i32 exit_code) {
+    if (!shim->profile || object.len == 0) return;
+    char line[1024];  // plain-data-ok: filled below
+    u64 n = 0;
+    // (A reason is plain text: what would need escaping in JSON is left out of it.)
+    auto put_text = [&](const char* text, bool reason) {
+        for (; *text && n < sizeof(line) - 2; ++text) {
+            if (reason && (*text == '"' || *text == '\\' || static_cast<u8>(*text) < 0x20)) continue;
+            line[n++] = *text;
+        }
+    };
+    auto put = [&](const char* text) { put_text(text, false); };
+    auto put_number = [&](u64 value) {
+        char digits[24];  // plain-data-ok: filled below
+        u32 count = 0;
+        do {
+            digits[count++] = static_cast<char>('0' + value % 10);
+            value /= 10;
+        } while (value);
+        while (count && n < sizeof(line) - 2) line[n++] = digits[--count];
+    };
+    put("{\"v\":1,\"stage\":\"route\",\"route\":\"");
+    put(ours ? "ours" : "clang-cl");
+    put("\",\"why\":\"");
+    put_text(why ? why : "", true);
+    put("\",\"exit\":");
+    if (exit_code < 0) put("-");
+    put_number(exit_code < 0 ? 0 - static_cast<u64>(static_cast<i64>(exit_code)) : static_cast<u64>(exit_code));
+    put(",\"frontend_us\":");
+    put_number(ns / 1000);
+    put("}");
+    line[n++] = '\n';
+    Str path = concat_cstr(shim->arena, object, kCcProfileSuffix);
+    os_append_file(os_from_utf8(shim->arena, {reinterpret_cast<const u8*>(path.data), path.len}), {reinterpret_cast<const u8*>(line), n});
 }
 
 // The stage flag at argv[at], if there is one: kCcStageIr, kCcStageLlvm or 0.
@@ -338,6 +382,7 @@ static void try_frontend(Shim* shim) {
     }
     if (why) {
         frontend_log(shim, "clang-cl", 0, source, object, why);
+        profile_route(shim, object, false, why, 0, 0);
         return;
     }
     u64 started = os_now_ns();
@@ -350,6 +395,7 @@ static void try_frontend(Shim* shim) {
     u64 took = os_now_ns() - started;
     if (r.spawned && !r.timed_out && r.exit_code == 0) {
         frontend_log(shim, "ours", took, source, object, "");
+        profile_route(shim, object, true, "", took, 0);
         if (shim->verbose) errf("ucc: %s compiled by our frontend in %.1f ms\n", source.data, took / 1e6);
         os_exit(0);
     }
@@ -358,6 +404,7 @@ static void try_frontend(Shim* shim) {
     if (shim->stage == kCcStageIr) forget_module(arena, object);
     why = !r.spawned ? "the frontend could not be started" : r.timed_out ? "the frontend ran out of time" : cc_exit_reason(r.exit_code);
     frontend_log(shim, "clang-cl", took, source, object, why);
+    profile_route(shim, object, false, why, took, r.exit_code);
     if (shim->verbose) errf("ucc: %s: %s (exit code %d); clang-cl compiles it\n", source.data, why, r.exit_code);
 }
 
@@ -425,6 +472,7 @@ static int shim_main(int argc, char** argv) {
     shim.arena = &arena;
     shim.started_ns = os_now_ns();
     shim.verbose = env_flag(&arena, "UCC_VERBOSE");
+    shim.profile = env_flag(&arena, "UCC_PROFILE");
     shim.require_server = env_flag(&arena, "UCC_REQUIRE_SERVER");
     shim.uba = env_flag(&arena, "UCC_UBA") || (!env_off(&arena, "UCC_UBA") && os_uba_detours_loaded());
 

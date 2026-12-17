@@ -1,6 +1,7 @@
 #include "exec/report.h"
 
 #include "exec/cmdline.h"
+#include "exec/sys.h"
 
 namespace uc::exec {
 
@@ -153,7 +154,85 @@ static const char* state_name(ActionState state) {
     }
 }
 
-void put_report_json(Text* text, const Graph& graph, const Slice<ActionResult>* results, const RunSummary* summary) {
+// <file>.ucc.prof (ucc::kCcProfileSuffix), NUL-terminated, in `arena`.
+static Str profile_path(Arena* arena, Str file) {
+    Text path = {};
+    text_init(&path, arena);
+    put(&path, file);
+    put(&path, ".ucc.prof");
+    put_char(&path, '\0');
+    return Str{path.chars.data, path.chars.count - 1};
+}
+
+void profile_forget(Arena* scratch, const Graph& graph) {
+    for (u32 i = 0; i < graph.actions.count; ++i) {
+        const Action& a = graph.actions[i];
+        if (a.kind != ActionKind::Compile) continue;
+        for (u32 f = a.outputs.first, end = f + a.outputs.count; f < end; ++f) {
+            Temp temp = temp_begin(scratch);
+            file_delete(scratch, profile_path(scratch, graph_str(&graph, graph.files[f])));
+            temp_end(temp);
+        }
+    }
+}
+
+// Whether `line` can go into the report as it is: one JSON object on one line, of printable
+// characters, its strings closed. (A record cut short by a crash is dropped, not repaired.)
+static bool record_line_ok(Str line) {
+    if (line.len < 2 || line.data[0] != '{' || line.data[line.len - 1] != '}') return false;
+    bool in_string = false;
+    for (u64 i = 0; i < line.len; ++i) {
+        char c = line.data[i];
+        if (static_cast<u8>(c) < 0x20) return false;
+        if (in_string && c == '\\') {
+            ++i;
+        } else if (c == '"') {
+            in_string = !in_string;
+        }
+    }
+    return !in_string;
+}
+
+u32 profile_gather(Arena* arena, const Graph& graph, Slice<Str>* records) {
+    u32 n = graph.actions.count;
+    Str* out = push_array<Str>(arena, n);
+    u32 found = 0;
+    for (u32 i = 0; i < n; ++i) {
+        out[i] = Str{};
+        const Action& a = graph.actions[i];
+        if (a.kind != ActionKind::Compile) continue;
+        for (u32 f = a.outputs.first, end = f + a.outputs.count; f < end; ++f) {
+            Str path = profile_path(arena, graph_str(&graph, graph.files[f]));
+            Str raw = {};
+            if (!file_read(arena, path, &raw)) continue;
+            file_delete(arena, path);
+            // The lines that are whole records, each followed by a comma but the last.
+            Text kept = {};
+            text_init(&kept, arena);
+            for (u64 at = 0; at < raw.len;) {
+                u64 end_of_line = at;
+                while (end_of_line < raw.len && raw.data[end_of_line] != '\n') ++end_of_line;
+                Str line = Str{raw.data + at, end_of_line - at};
+                if (line.len != 0 && line.data[line.len - 1] == '\r') --line.len;
+                if (record_line_ok(line)) {
+                    if (kept.chars.count != 0) put_char(&kept, ',');
+                    put(&kept, line);
+                }
+                at = end_of_line + 1;
+            }
+            if (kept.chars.count != 0) {
+                out[i] = text_str(&kept);
+                ++found;
+                break;
+            }
+        }
+    }
+    *records = Slice<Str>{out, n};
+    return found;
+}
+
+void put_report_json(Text* text, const Graph& graph, const Slice<ActionResult>* results, const RunSummary* summary,
+                     const Slice<Str>* records) {
     u32 n = graph.actions.count;
     put(text, "{\n");
     put_key(text, "actions");
@@ -320,6 +399,18 @@ void put_report_json(Text* text, const Graph& graph, const Slice<ActionResult>* 
                 put_key(text, "cpu_ms");
                 put_u64(text, result.cpu_ns / 1000000);
             }
+        }
+        if (records && (*records)[i].len != 0) {
+            // The compile's phase records as it wrote them (docs/profiling.md), and the object
+            // they are of: the action's first output.
+            put(text, ",");
+            put_key(text, "object");
+            put_json(text, action.outputs.count ? graph_str(&graph, graph.files[action.outputs.first]) : Str{});
+            put(text, ",");
+            put_key(text, "profile");
+            put(text, "[");
+            put(text, (*records)[i]);
+            put(text, "]");
         }
         put(text, "}");
     }

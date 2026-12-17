@@ -487,6 +487,8 @@ def tests(bin_dir, info, out):
                                   {"env": {"UCC_TEST_SERVER": b("ucc-server"), "UCC_TEST_SHIM": b("ucc-shim"),
                                            "UCC_TEST_COMPILER": b("ucc_fake_compiler"),
                                            "UCC_TEST_FRONTEND": b("ucc-frontend"), "UCC_TEST_BUILD": b("ucc-build")}})
+    t["profile.tool"] = ([py, "-m", "unittest", "discover", "-s", str(REPO / "tools/profile"), "-v"],
+                         {"env": {"UCC_TEST_SHIM": b("ucc-shim"), "UCC_TEST_BUILD": b("ucc-build")}})
     t["package.layout"] = ([py, "-m", "unittest", "discover", "-s", str(REPO / "tools/package"), "-v"], {})
     t["engine.install"] = ([py, "-m", "unittest", "discover", "-s", str(REPO / "tools/engine"), "-p", "test_*.py", "-v"], {})
     t["lint.no_heap"] = ([py, str(REPO / "tools/lint/check_no_heap.py"), str(REPO / "src")], {})

@@ -490,6 +490,7 @@ def run_single_source_cxx_test(args, path):
 # matrix has no clang-cl configuration is built with STL_DEFAULT.
 STL_DEFAULT = "-fno-ms-compatibility -fno-delayed-template-parsing /EHsc /std:c++20 /permissive- /MD"
 STL_DROP = re.compile(r"^(/W\d|/WX|/w1\d+|/sdl|/analyze.*|--start-no-unused-arguments|-Wno-.*)$")
+STL_OPT_LEVEL = re.compile(r"^[/-]O[012dsxg]$")
 STL_UNCOUNTED = re.compile(r"(^|\s)(/clr|/BE|-fsanitize|/await|/kernel|/Zc:wchar_t-|/Gz|/Gr|/Gv|/arch:)")
 
 
@@ -581,7 +582,10 @@ def run_stl_test(args, test):
     compile_only = all(n.endswith(".compile.pass.cpp") for n in names if n.endswith(".cpp"))
     folder = tempfile.mkdtemp(prefix="uc-stl-")
     try:
-        status, detail = stl_build_and_run(args, folder, args.clang_cl, "ref", sources, flags, link, compile_only)
+        # (clang-cl's program is built at /O2, as our backend always builds ours: a test whose result
+        # depends on the optimization level is then judged the same way on both sides.)
+        ref_flags = [f for f in flags if not STL_OPT_LEVEL.match(f)] + ["/O2"]
+        status, detail = stl_build_and_run(args, folder, args.clang_cl, "ref", sources, ref_flags, link, compile_only)
         if status != "pass":
             return "not-counted", f"clang-cl's program: {status} {detail[-800:]}"
         log = os.path.join(folder, "frontend.log")

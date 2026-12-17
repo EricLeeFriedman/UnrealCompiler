@@ -1347,6 +1347,12 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
                     Conv c = convert(s, element, target, false, false, 0);
                     if (!c.to_bool && c.rank != Rank::Unknown && c.rank != Rank::None) return c;
                 }
+                // (An integer literal fits any integer type but bool, so it does not narrow either:
+                // "{1}" given a "size_type", beside a std::initializer_list.)
+                if (arg.list_literal && builtin_is_integer(type_of(s, target).builtin) && type_of(s, target).builtin != Builtin::Bool) {
+                    Conv c = convert(s, element, target, false, false, 0);
+                    if (!c.to_bool && c.rank != Rank::Unknown && c.rank != Rank::None) return c;
+                }
                 // (A pointer makes no number but a bool: "uint64" given {StaticStruct()}.)
                 TypeKind from_kind = canonical_type(s, arg.type).kind;
                 if ((from_kind == TypeKind::Pointer || from_kind == TypeKind::MemberPointer) && type_of(s, target).builtin != Builtin::Bool) return conv_of(Rank::None);

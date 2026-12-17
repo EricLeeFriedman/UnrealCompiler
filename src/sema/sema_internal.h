@@ -776,6 +776,15 @@ UC_ASSERT_PLAIN_DATA(CoAwait);
 
 // False if the function being typed is not a coroutine whose promise is followed.
 bool body_coroutine(Typer* t, Coroutine* out);
+// The function a coroutine's frame is allocated by ([dcl.fct.def.coroutine]/9): the promise's
+// operator new given `args` (the frame's size, then the coroutine's object, for a member, and its
+// parameters as lvalues; `count` of them), or given the size alone. `used` is how many it takes,
+// or 0 (out zero) where the promise has none: the global one. False where it has one that takes
+// neither.
+bool coroutine_allocation(Typer* t, const Coroutine& co, const Expr* args, u32 count, CoCall* out, u32* used);
+// And the one it is freed by: the promise's operator delete, given the address and the size where
+// it takes that (`sized`); 0 where the promise has none: the global one, with the size.
+bool coroutine_deallocation(Typer* t, const Coroutine& co, CoCall* out, bool* sized);
 // The awaiting of `operand` (typed as given) in the coroutine `co`: `how` is 0 for co_await, 1
 // for co_yield (by yield_value) and 2 for what initial_suspend or final_suspend returns (no
 // await_transform).

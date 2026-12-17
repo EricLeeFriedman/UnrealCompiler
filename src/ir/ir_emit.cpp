@@ -15325,8 +15325,9 @@ static void move_construct(Emit* e, u32 node, QualType type, Str from, Str to) {
 // returned, made at `returned`, and initial_suspend awaited. The parameters (`count` of them, at
 // the slots `params`, of the types listed from `types`, passed as `passed`) passed by address
 // are copied first, as they are the caller's ([dcl.fct.def.coroutine]/13): the copies are
-// destroyed with the frame, and the objects passed when the call that began it returns.
-static void co_begin(Emit* e, u32 node, Str returned, const u32* params, const Passing* passed, u32 count, u32 types) {
+// destroyed with the frame, and the objects passed when the call that began it returns. The frame
+// is the promise's operator new's, where it has one, given the object too for a `member`.
+static void co_begin(Emit* e, u32 node, Str returned, const u32* params, const Passing* passed, u32 count, u32 types, bool member) {
     Sema* s = e->s;
     if (!body_coroutine(&e->typer, &e->co)) {
         fail(e, "a coroutine whose promise is not followed");
@@ -15353,10 +15354,57 @@ static void co_begin(Emit* e, u32 node, Str returned, const u32* params, const P
     branch_if(e, str_lit("%coro.alloc"), allocate, begun);
     begin_block(e, allocate);
     put(e->out, str_lit("  %coro.size = call i64 @llvm.coro.size.i64()\n"));
-    put(e->out, str_lit("  %coro.new = call noundef nonnull ptr @\"??2@YAPEAX_K@Z\"(i64 %coro.size)\n"));
+    // (By the promise's operator new where it has one, given the size and, where it takes them,
+    // the object and the parameters: an allocator the parameters name, std::generator's.)
+    Expr given[2 + kMaxCallArgs] = {};
+    Val values[2 + kMaxCallArgs] = {};
+    u32 given_count = 0;
+    QualType size_type = type_builtin(s, Builtin::ULongLong);
+    given[given_count] = Expr{};
+    given[given_count].type = size_type;
+    given[given_count].category = kPrvalue;
+    values[given_count].text = str_lit("%coro.size");
+    values[given_count].type = size_type;
+    values[given_count++].scalar = scalar_of(s, size_type);
+    if (member) {
+        given[given_count].type = e->this_class;
+        given[given_count++].category = kLvalue;
+    }
+    for (u32 i = 0; i < count && given_count < 2 + kMaxCallArgs; ++i) {
+        QualType type = s->type_lists.data[types + i];
+        QualType referred = is_reference(s, type) ? canonical_type(s, type).a : type;
+        given[given_count].type = referred;
+        given[given_count++].category = kLvalue;
+    }
+    CoCall allocator = {};
+    u32 used = 0;
+    if (!coroutine_allocation(&e->typer, e->co, given, given_count, &allocator, &used)) {
+        fail(e, "a coroutine whose promise's operator new takes neither its size nor its parameters");
+        return;
+    }
+    if (member && used > 1) {
+        values[1].text = this_pointer(e);
+        values[1].type = e->this_class;
+        values[1].is_lvalue = true;
+    }
+    for (u32 i = 0, at = member ? 2 : 1; at < used; ++i, ++at) {
+        values[at] = local_value(e, params[i], s->type_lists.data[types + i]);
+        values[at].type = given[at].type;
+    }
+    Str memory = str_lit("%coro.new");
+    if (used == 0) {
+        put(e->out, str_lit("  %coro.new = call noundef nonnull ptr @\"??2@YAPEAX_K@Z\"(i64 %coro.size)\n"));
+    } else {
+        QualType void_pointer = type_pointer(s, type_builtin(s, Builtin::Void));
+        Val made = call_given(e, node, allocator.fn, allocator.inst, void_pointer, values, used, Str{});
+        if (e->why != nullptr) return;
+        memory = made.is_lvalue ? load(e, made).text : made.text;
+        ensure_block(e);
+    }
+    u32 allocated_in = e->block;
     branch(e, begun);
     begin_block(e, begun);
-    putf(e->out, "  %%coro.memory = phi ptr [ null, %%L%u ], [ %%coro.new, %%L%u ]\n", entry, allocate);
+    putf(e->out, "  %%coro.memory = phi ptr [ null, %%L%u ], [ %.*s, %%L%u ]\n", entry, S(memory), allocated_in);
     put(e->out, str_lit("  %coro.frame = call ptr @llvm.coro.begin(token %coro.id, ptr %coro.memory)\n"));
     for (u32 i = 0; i < count && e->why == nullptr; ++i) {
         if (passed[i].how != kPassAddress) continue;
@@ -15435,7 +15483,26 @@ static void co_end(Emit* e, u32 node, Str returned, const Passing& result) {
     branch_if(e, str_lit("%coro.allocated"), free_label, freed);
     begin_block(e, free_label);
     put(e->out, str_lit("  %coro.freed.size = call i64 @llvm.coro.size.i64()\n"));
-    put(e->out, str_lit("  call void @\"??3@YAXPEAX_K@Z\"(ptr %coro.free, i64 %coro.freed.size)\n"));
+    CoCall releaser = {};
+    bool sized = true;
+    if (!coroutine_deallocation(&e->typer, e->co, &releaser, &sized)) {
+        fail(e, "a coroutine whose promise's operator delete is not followed");
+        return;
+    }
+    if (releaser.fn == 0) {
+        put(e->out, str_lit("  call void @\"??3@YAXPEAX_K@Z\"(ptr %coro.free, i64 %coro.freed.size)\n"));
+    } else {
+        Val released[2] = {};
+        released[0].text = str_lit("%coro.free");
+        released[0].type = type_pointer(s, type_builtin(s, Builtin::Void));
+        released[0].scalar = scalar_of(s, released[0].type);
+        released[1].text = str_lit("%coro.freed.size");
+        released[1].type = type_builtin(s, Builtin::ULongLong);
+        released[1].scalar = scalar_of(s, released[1].type);
+        call_given(e, node, releaser.fn, releaser.inst, type_builtin(s, Builtin::Void), released, sized ? 2 : 1, Str{});
+        if (e->why != nullptr) return;
+        ensure_block(e);
+    }
     branch(e, freed);
     begin_block(e, freed);
     branch(e, e->co_ret);
@@ -21991,7 +22058,8 @@ bool emit_lambda(Emit* outer, u32 index, const char** why) {
                 fail(e, "a coroutine of this kind");
             } else {
                 co_returned = result.how == kPassAddress ? str_lit("%ret") : temp_slot(e, result.size, result.align);
-                co_begin(e, ln.last, co_returned, params, passed, count, ft.b);
+                // (A lambda's promise's operator new is not given the closure, as clang has it.)
+                co_begin(e, ln.last, co_returned, params, passed, count, ft.b, false);
             }
         }
         statement(e, ln.last);
@@ -22870,7 +22938,7 @@ bool emit_function(Module* m, u32 fn, u32 inst, Str name, const char** why) {
                 fail(e, "a coroutine of this kind");
             } else {
                 co_returned = result.how == kPassAddress ? str_lit("%ret") : temp_slot(e, result.size, result.align);
-                co_begin(e, block, co_returned, params, passed, count, ft.b);
+                co_begin(e, block, co_returned, params, passed, count, ft.b, has_this);
             }
         }
         if (e->is_destructor && e->why == nullptr) {

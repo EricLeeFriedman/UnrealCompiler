@@ -93,6 +93,19 @@ class PhaseTests(unittest.TestCase):
         phases = {x["phase"]: x["ms"] for x in pb.build_profile(r)["phases"]}
         self.assertEqual(phases["clang_cl"], 300)
 
+    def test_no_records_is_an_error(self):
+        r = report()
+        for a in r["action_list"]:
+            a.pop("profile", None)
+        out = Path(tempfile.mkdtemp(prefix="ucc-prof-"))
+        try:
+            (out / "r.json").write_text(json.dumps(r), encoding="utf-8")
+            with redirect_stdout(io.StringIO()):
+                self.assertEqual(pb.main(["report", str(out / "r.json"), "--out", str(out / "p")]), 3)
+            self.assertTrue((out / "p" / "profile.md").exists())  # (written all the same)
+        finally:
+            shutil.rmtree(out, ignore_errors=True)
+
     def test_analysis_only_report_is_refused(self):
         with self.assertRaises(SystemExit):
             pb.build_profile({"action_list": []})

@@ -21,7 +21,7 @@ Sampling is the operating system's profiler, recording every process of the buil
 perf on Linux (`perf record -g`, following every process the build starts; --system-wide for a
 compile server that was already running), Windows Performance Recorder on Windows (`wpr -start
 CPU`, the whole machine, from an elevated prompt), turned into stacks with xperf when it is
-installed (Windows Performance Toolkit). Either way the stacks of every process are merged by
+installed (Windows Performance Toolkit; found on PATH or in its default folder). Either way the stacks of every process are merged by
 process name, so the flame graph is one for the whole build.
 """
 from __future__ import annotations
@@ -279,13 +279,25 @@ def read_folded(text: str) -> dict:
     return dict(folded)
 
 
+def find_xperf() -> str | None:
+    """xperf on PATH, or where the Windows Performance Toolkit installs it (not on PATH by default)."""
+    found = shutil.which("xperf")
+    if found or not WINDOWS:
+        return found
+    for base in (os.environ.get("ProgramFiles(x86)"), os.environ.get("ProgramFiles")):
+        candidate = Path(base or "") / "Windows Kits" / "10" / "Windows Performance Toolkit" / "xperf.exe"
+        if base and candidate.is_file():
+            return str(candidate)
+    return None
+
+
 def load_samples(path: Path, processes: str) -> dict:
     """Folded stacks from any of the forms --samples takes."""
     name = path.name.lower()
     if name.endswith(".folded"):
         return read_folded(path.read_text(encoding="utf-8", errors="replace"))
     if name.endswith(".etl"):
-        xperf = shutil.which("xperf")
+        xperf = find_xperf()
         if not xperf:
             raise SystemExit("profile_build: turning a .etl trace into stacks needs xperf (Windows Performance Toolkit, in the "
                              "Windows ADK); without it, open the trace in Windows Performance Analyzer")
@@ -533,12 +545,26 @@ def cmd_run(args) -> int:
     write_outputs(profile, folded, str(trace) if trace else "", out, args.top)
     print(f"profile_build: {out / 'profile.md'}" + (f", {out / 'flame.svg'}" if folded is not None else ""))
     print_phases(profile)
+    if not no_records_warning(profile):
+        return code or 3
     if args.baseline:
         regressed, lines = compare(json.loads(Path(args.baseline).read_text(encoding="utf-8")), profile, args.threshold, args.min_ms)
         print("\n".join(lines))
         if regressed:
             return 1
     return code
+
+
+def no_records_warning(profile: dict) -> bool:
+    """False, after saying why, when compiles ran but none recorded its phases: the profile then
+    holds nothing about our frontend, which is almost always a setup mistake."""
+    compiles = sum(1 for a in profile["actions"] if a["type"] == "Compile")
+    if compiles == 0 or profile["build"]["recorded_compiles"] != 0:
+        return True
+    print(f"profile_build: {compiles} compiles ran and none recorded its phases. Phase records come only from compiles "
+          "through our shim's frontend route: with ucc-build --frontend <ucc-shim>, the shim needs a ucc.cfg beside it "
+          "with frontend = 1 (docs/profiling.md); under Compiler=Ucc they come from ucc.exe.", file=sys.stderr)
+    return False
 
 
 def print_phases(profile: dict) -> None:
@@ -554,7 +580,7 @@ def cmd_report(args) -> int:
     write_outputs(profile, folded, args.samples or "", out, args.top)
     print(f"profile_build: {out / 'profile.md'}")
     print_phases(profile)
-    return 0
+    return 0 if no_records_warning(profile) else 3
 
 
 def cmd_compare(args) -> int:

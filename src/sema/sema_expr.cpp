@@ -6540,8 +6540,14 @@ Expr operator_expr(Typer* t, Tok op, u32 name, const Expr* operands, u32 count, 
     // The built-in operator: on a class operand through its conversion to a number or pointer.
     Expr plain[2] = {operands[0], count == 2 ? operands[1] : Expr{}};
     int possible = 1;  // 1: the operands are what a built-in operator takes; 0: none could be; -1: not known
+    // (Not the object assigned to: the built-in "=" takes a number or pointer there, and a class
+    // is no such object whatever it converts to, "R = 1" of a class with operator bool.)
     for (u32 i = 0; i < count; ++i) {
         if (canonical_type(s, operands[i].type).kind != TypeKind::Record) continue;
+        if (op == Tok::Equal && i == 0) {
+            possible = 0;
+            continue;
+        }
         if (op == Tok::Comma || (op == Tok::Amp && count == 1)) continue;  // take a class as it is
         int k = class_scalar_conversion(s, operands[i], to_bool, &plain[i]);
         if (k == 0) possible = 0;

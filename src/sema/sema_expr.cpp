@@ -3376,6 +3376,16 @@ void body_pack_end(Typer* t, const PackUse& use, u32 before) {
 u32 bind_auto_subs(Typer* t) {
     Sema* s = t->s;
     u32 pushed = 0;
+    // (A pack already bound to one element, inside an expansion of it, stays so:
+    // "_Iters[static_cast<iter_difference_t<_Iterator_types>>(_Where)]..." of a lambda's own
+    // "class... _Iterator_types" reads each element's type, not the pack's.)
+    u32 before = s->pack_subs.count;
+    auto element_bound = [&](u32 param) {
+        for (u32 i = 0; i < before; ++i) {
+            if (s->pack_subs.data[i].param == param && s->pack_subs.data[i].arg.kind != ArgKind::Pack) return true;
+        }
+        return false;
+    };
     for (u32 i = 0; i < t->auto_count; ++i) {
         PackSub sub = {};
         sub.param = t->auto_params[i];
@@ -3385,13 +3395,14 @@ u32 bind_auto_subs(Typer* t) {
         ++pushed;
     }
     for (u32 i = 0; i < t->own_value_count; ++i) {
+        if (element_bound(t->own_values[i])) continue;
         PackSub sub = {};
         sub.param = t->own_values[i];
         sub.arg = t->own_value_args[i];
         s->pack_subs.push(sub);
         ++pushed;
     }
-    if (t->auto_pack != 0) {
+    if (t->auto_pack != 0 && !element_bound(t->auto_pack)) {
         u32 first = s->targs.count;
         for (u32 i = 0; i < t->auto_pack_count; ++i) {
             TArg element = {};

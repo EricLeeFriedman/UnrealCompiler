@@ -6099,6 +6099,21 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
     if (by_count_ok) {
         bool certain = false;
         u32 fn = pick_function(s, found, inst, argc, object_quals, &certain);
+        // (A function the count alone picks is still resolved when an argument is a number, an enum or a
+        // pointer, so that one it cannot convert to is found: "void f(int*); f(1.5);".)
+        if (fn != 0 && certain && argc != 0 && !t->in_template && t->body_inst == 0 && !p->lang_c && listed == argc) {
+            bool scalars = true;
+            for (u32 i = 0; i < listed && scalars; ++i) {
+                Expr a = arg_type(i);
+                if (a.type == 0 || a.is_list || is_unresolved(s, a.type)) {
+                    scalars = false;
+                    break;
+                }
+                TypeKind k = canonical_type(s, a.type).kind;
+                scalars = k == TypeKind::Builtin || k == TypeKind::Pointer || k == TypeKind::Enum;
+            }
+            if (scalars) certain = false;
+        }
         // (Not where it is judged whether the call is well-formed: the one function the
         // count picks must also take the arguments, "requires(S s, T t) { s.Eq(t); }".)
         if (fn != 0 && certain && !t->judging) {

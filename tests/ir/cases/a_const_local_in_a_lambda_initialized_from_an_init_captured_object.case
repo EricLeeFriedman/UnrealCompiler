@@ -1,0 +1,23 @@
+struct Mask {
+    int v;
+    int first() const { return v; }
+};
+struct Info {
+    Mask mask;
+};
+
+int run() {
+    Info info = {{7}};
+    const Info& view = info;
+    auto l = [m = view.mask]() {
+        const int a = m.first();
+        const long b = m.first() * 2;
+        return a + static_cast<int>(b);
+    };
+    Mask plain = {3};
+    auto k = [m = plain]() {
+        const int a = m.first();
+        return a;
+    };
+    return l() + k();
+}

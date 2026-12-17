@@ -2568,7 +2568,7 @@ void bind_auto_params(Typer* inner, u32 lambda, const QualType* bound, u64 varia
             for (param = p->decls.data[param].next, ++i; param != 0 && i < n.op; param = p->decls.data[param].next, ++i) {
                 QualType later = expr_decl_type(s, param, inner->body_inst != 0 ? inner->env.inst : 0);
                 if (later != 0 && !is_unresolved(s, later)) continue;
-                if (inner->auto_count == 8 || i - 1 + shift >= bound_count) break;
+                if (inner->auto_count == kMaxAutoBound || i - 1 + shift >= bound_count) break;
                 inner->auto_params[inner->auto_count] = param;
                 inner->auto_types[inner->auto_count++] = bound[i - 1 + shift];
             }
@@ -2576,7 +2576,7 @@ void bind_auto_params(Typer* inner, u32 lambda, const QualType* bound, u64 varia
         }
         QualType type = expr_decl_type(s, param, inner->body_inst != 0 ? inner->env.inst : 0);
         if (type != 0 && !is_unresolved(s, type)) continue;
-        if (inner->auto_count == 8) break;
+        if (inner->auto_count == kMaxAutoBound) break;
         inner->auto_params[inner->auto_count] = param;
         inner->auto_types[inner->auto_count++] = bound[i];
     }
@@ -2632,7 +2632,7 @@ void bind_auto_params(Typer* inner, u32 lambda, const QualType* bound, u64 varia
                 inner->own_value_args[inner->own_value_count++] = slots[k];
                 continue;
             }
-            if (slots[k].kind != ArgKind::Type || inner->auto_count == 8) continue;
+            if (slots[k].kind != ArgKind::Type || inner->auto_count == kMaxAutoBound) continue;
             inner->auto_params[inner->auto_count] = own[k];
             inner->auto_types[inner->auto_count++] = slots[k].type;
         }
@@ -2671,7 +2671,7 @@ void bind_auto_params(Typer* inner, u32 lambda, const QualType* bound, u64 varia
                 inner->own_value_args[inner->own_value_count++] = typed;
                 continue;
             }
-            if (p->decls.data[written[k]].kind != DeclKind::TemplateTypeParam || inner->auto_count == 8) continue;
+            if (p->decls.data[written[k]].kind != DeclKind::TemplateTypeParam || inner->auto_count == kMaxAutoBound) continue;
             inner->auto_params[inner->auto_count] = written[k];
             inner->auto_types[inner->auto_count++] = arg.type;
         }
@@ -10503,7 +10503,7 @@ QualType decltype_type(Sema* s, u32 tok, Env env, bool* invalid) {
         // In a lambda with "auto" parameters, read for one call's types (bind_auto_subs): those
         // parameters are declared as that call has them, "decltype(*Data)".
         u64 variant = 0;
-        for (u32 i = 0; i < s->pack_subs.count && t.auto_count < 8; ++i) {
+        for (u32 i = 0; i < s->pack_subs.count && t.auto_count < kMaxAutoBound; ++i) {
             const PackSub& sub = s->pack_subs.data[i];
             if (p->decls.data[sub.param].kind != DeclKind::Param) continue;
             if (sub.arg.kind != ArgKind::Type && sub.arg.kind != ArgKind::Pack) continue;

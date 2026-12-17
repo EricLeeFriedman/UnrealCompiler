@@ -461,10 +461,10 @@ struct Typer {
     u64 op_key;         // the operator expression being typed, as Sema::callees names a call: what
                         // operator_expr decides is kept under it. 0 where nothing is kept
     u32 op_tok;         // that expression's operator token, or 0
-    u32 auto_params[8];    // in the body of a lambda with "auto" parameters, called with arguments of
-    QualType auto_types[8];  // some types: those parameters and what each is declared as for that call
+    u32 auto_params[kMaxAutoBound];    // in the body of a lambda with "auto" parameters, called with arguments of
+    QualType auto_types[kMaxAutoBound];  // some types: those parameters and what each is declared as for that call
     u32 auto_count;
-    u64 auto_variants[8];  //   and the variant once each was bound (that call's and those around it)
+    u64 auto_variants[kMaxAutoBound];  //   and the variant once each was bound (that call's and those around it)
     u32 auto_pack;         // such a lambda's "auto&&... Values": the parameter, where its elements' types
     u32 auto_pack_types;   //   are in Sema::type_lists for this call, and how many
     u32 auto_pack_count;

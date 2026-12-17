@@ -433,13 +433,15 @@ UC_ASSERT_PLAIN_DATA(PackSub);
 
 // The types the "auto" parameters of the lambdas around a lambda had where its expression was
 // typed: what its body is typed with wherever its class is called (Sema::closure_binds).
+constexpr u32 kMaxAutoBound = 16;  // the "auto" parameters of the lambdas around one that are bound at once
+
 struct ClosureBind {
     u32 lambda;
     u32 inst;
     u32 count;
-    u32 params[8];
-    QualType types[8];
-    u64 variants[8];
+    u32 params[kMaxAutoBound];
+    QualType types[kMaxAutoBound];
+    u64 variants[kMaxAutoBound];
     u64 variant;
     u32 pack_at;  // written in "pattern...": the element it is made for, + 1 (each its own class)
 };

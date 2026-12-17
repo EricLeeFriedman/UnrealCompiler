@@ -293,6 +293,8 @@ each suite has a baseline in `tests/conformance/baseline`, and CI fails if a tes
 | Fuzzing: Csmith and YARPGen programs | code no test suite has | Linux | 1 hour with no difference | 0 | stage 3 |
 | llvm-test-suite `SingleSource`, C++ | exceptions, the C++ run time, the STL in use | Windows | 102 | 0 | stage 4 |
 | MSVC STL `tests/std` | the standard library Unreal builds against: Windows ABI, unwinding, threads, atomics | Windows | the tests the LLVM route passes (730 on 2026-12-16) | 0 | stage 4 |
+
+Speed of the code we make has its own target and workload: [backend/editor-speed.md](backend/editor-speed.md).
 | Self-host | a 100,000-line program: stage 2 passes its tests, stages 2 and 3 give the same objects | Windows | 3 stages | 0 | stage 4 |
 | The UE compile suite, compiled | every construct of 23,080 modules, with no module handed to LLVM | Linux | 23,080 | 0 | stage 4 |
 | The UE compile suite, objects compared | symbols, COMDATs, relocations and data bytes against LLVM's object; frame sizes | Linux | 23,080 | 0 | stage 4 |

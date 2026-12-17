@@ -23,7 +23,7 @@ void valid(S s, S* p, S& r, Conv c) {
     s.base_static = 5;
     (void) s.One;
     s.anon_a = 6;
-    S::Inner i;
+    S::Inner i = {};
     i.in = 1;
     p->S::field = 7;
 }

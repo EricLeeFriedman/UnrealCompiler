@@ -1,0 +1,6 @@
+template<class O, class... I> struct S : O { };
+template<class T> struct al {};
+template<class A,class B> bool operator==(const al<A>&, const al<B>&) { return true; }
+template<class O1,class O2,class... I> bool operator==(const S<O1,I...>&, const S<O2,I...>&) { return false; }
+S<al<int>, al<int>> a; S<al<double>, al<double>> b; S<al<int>, al<int>> a2; S<al<double>> n;
+int run(){ return (a==b ? 1 : 0) + (a==a2 ? 2 : 0) + (a==n ? 4 : 0); }

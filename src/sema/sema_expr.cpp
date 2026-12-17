@@ -4402,7 +4402,13 @@ bool member_decl(Typer* t, const Node& n, u32* decl, u32* inst, u32* quals, u8* 
     }
     Why why = Why::None;
     Found found = lookup_in_class(s, cls.decl, cls.inst, ident, decl, inst, &why, 0);
-    if (found == Found::No) t->invalid = true;
+    if (found == Found::No) {
+        t->invalid = true;
+        // A name that no member of the object's class (or a base) has: an error, where it is typed
+        // as written (not in a template, not where it is only judged).
+        bool plain_name = name.kind == Tok::Identifier && !(n.tok > 0 && tok_is(s, n.tok - 1, Tok::Tilde));  // (not a destructor's name, "p->AB::~AB()")
+        if (plain_name && !t->in_template && !t->judging && t->body_inst == 0 && s->unevaluated == 0 && !s->p->lang_c) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::NoMember);
+    }
     if (found == Found::Yes) through_using(s, decl, inst);
     return found == Found::Yes;
 }

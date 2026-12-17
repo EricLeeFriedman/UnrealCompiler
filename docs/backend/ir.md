@@ -69,9 +69,18 @@ found through a hash table built at compile time. A function's local names live 
 that is emptied by bumping a generation number. A use of a value or block that is defined later
 leaves a link in the slot itself, and the definition walks the links and fills them in.
 
-Speed, single thread, best of 20, on the 60 largest modules our frontend wrote for the suites
-(12.6 MB): 363 MB/s, 8.4 million instructions a second. LLVM's own reader does 22 MB/s
-([ir-census.md](ir-census.md)); the bar for this stage is ten times that.
+Speed, single thread, on a 4-core cloud machine:
+
+| Sample | Text | Speed | Instructions a second |
+|---|---|---|---|
+| every 100th compile of the UE compile suite, as our frontend writes it: 230 modules, 199,534 functions | 318 MB | 257 MB/s | 3.2 million |
+| the 60 largest modules our frontend wrote for the C suites | 12.6 MB | 363 MB/s | 8.4 million |
+
+LLVM's own reader does 22 MB/s on the census machine ([ir-census.md](ir-census.md)), and `llvm-as`
+18 does 18.5 MB/s on this machine on 20 of the same UE modules, where ours does 229 MB/s. The bar
+for this stage is ten times LLVM's reader. All 230 UE modules are read, verified and printed back
+to text that reads to the same print. In the UE sample the tables take 25.9 bytes an instruction
+(more call arguments than the C suites have).
 
 What the reader refuses, each with the line and column and a reason:
 

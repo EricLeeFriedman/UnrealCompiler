@@ -1988,6 +1988,7 @@ u16 segment_flag(Reader* r, TypeId pointer) {
 
 // One instruction, at its opcode word. `result` is the name it defines, or null.
 void parse_inst(Reader* r, Local* result) {
+    const Local* locals_at_entry = r->locals;
     Module* m = r->m;
     u32 len = word_len(r->p);
     const KwDef* kw = kw_find(r->p, len, KC_OP);
@@ -2651,6 +2652,9 @@ void parse_inst(Reader* r, Local* result) {
             fail(r, "a name for an instruction that makes no value");
             return;
         }
+        // (The table of names may have grown while the operands were read: the old table is still
+        // readable, and says which name to find in the new one.)
+        if (r->locals != locals_at_entry) [[unlikely]] result = local_find(r, result->name, result->len, false);
         local_define(r, result, value);
     }
     end_of_inst(r);

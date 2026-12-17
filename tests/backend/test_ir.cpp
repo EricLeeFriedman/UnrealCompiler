@@ -8,6 +8,8 @@
 #include "base/thread_arenas.h"
 #include "test.h"
 
+#include <cstdio>
+
 using namespace uc;
 using namespace uc::be;
 
@@ -154,6 +156,27 @@ TEST(ir_instructions_after_a_terminator_are_a_block_nothing_reaches) {
     REQUIRE(read(&fx, "define void @f() {\nentry:\n  br label %out\n  br label %entry\nout:\n  ret void\n}\n"));
     REQUIRE(verify(&fx));
     CHECK_EQ(fx.module.functions.data[1].block_count, 3u);
+    end(&fx);
+}
+
+TEST(ir_names_survive_the_name_table_growing) {
+    // Each phi names a value defined after it, so the table of names gains an entry while the
+    // phi's own name waits to be defined; with enough blocks the table grows at such a moment
+    // (the two values in the entry block make the first growth fall on a phi).
+    Fixture fx = {};
+    Arena text = {};
+    REQUIRE(arena_init(&text, {.reserve_size = megabytes(16), .name = "test text"}));
+    char* source = push_array<char>(&text, 400 * 160 + 256);
+    int at = snprintf(source, 256, "define i32 @f() {\nentry:\n  %%pad0 = add i32 0, 0\n  %%pad1 = add i32 0, 0\n  br label %%b0\n");
+    const int blocks = 400;
+    for (int i = 0; i < blocks; i++) {
+        at += snprintf(source + at, 160, "b%d:\n  %%v%d = phi i32 [ %%w%d, %%b%d ]\n  %%w%d = add i32 %%v%d, 1\n  br label %%b%d\n", i, i, i, i, i, i, i + 1);
+    }
+    snprintf(source + at, 160, "b%d:\n  ret i32 %%w%d\n}\n", blocks, blocks - 1);
+    REQUIRE(read(&fx, source));
+    REQUIRE(verify(&fx));
+    CHECK_EQ(fx.module.functions.data[1].block_count, u32{blocks + 2});
+    arena_destroy(&text);
     end(&fx);
 }
 

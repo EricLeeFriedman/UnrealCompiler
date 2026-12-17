@@ -60,6 +60,7 @@ CXX/dcl.dcl/basic.namespace/namespace.def/p2.cpp
 CXX/dcl.dcl/basic.namespace/namespace.udecl/p10.cpp
 CXX/dcl.dcl/basic.namespace/namespace.udecl/p13.cpp
 CXX/dcl.dcl/basic.namespace/namespace.udir/p6.cpp
+CXX/dcl.dcl/dcl.attr/dcl.attr.unused/p1.cpp
 CXX/dcl.dcl/dcl.attr/dcl.attr.unused/p4.cpp
 CXX/dcl.dcl/dcl.enum/p2.cpp
 CXX/dcl.dcl/dcl.spec/dcl.type/dcl.type.decltype/p1.cpp
@@ -199,6 +200,7 @@ Parser/cxx-extern-c-array.cpp
 Parser/cxx-template-recovery.cpp
 Parser/cxx-typeid.cpp
 Parser/cxx0x-override-control-keywords.cpp
+Parser/cxx20-using-enum.cpp
 Parser/cxx2a-abbreviated-templates.cpp
 Parser/declspec-supported.c
 Parser/diag-crash.c
@@ -446,6 +448,7 @@ SemaCXX/has_unique_object_reps_member_ptr.cpp
 SemaCXX/has_unique_object_reps_no_unique_addr.cpp
 SemaCXX/imaginary-constants.cpp
 SemaCXX/indirect-goto.cpp
+SemaCXX/invalid-if-constexpr.cpp
 SemaCXX/issue547.cpp
 SemaCXX/lambda-attributes.cpp
 SemaCXX/lambda-expressions-gh56071.cpp

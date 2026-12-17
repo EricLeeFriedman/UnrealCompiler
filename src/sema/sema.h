@@ -491,6 +491,7 @@ enum class DiagCode : u16 {
     ClassRedefined,
     FunctionRedefined,
     EnumeratorRedefined,
+    FunctionWithoutType,
     Count,
 };
 struct SemaDiag {

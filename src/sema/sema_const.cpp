@@ -239,7 +239,8 @@ bool eval_floating(Sema* s, u32 tok, Value* out) {
     }
     if (!floating) return false;
     char* end = nullptr;
-    double d = std::strtod(digits, &end);
+    // (A float literal is rounded once, from its digits: through a double it could be rounded twice.)
+    double d = b == Builtin::Float ? static_cast<double>(std::strtof(digits, &end)) : std::strtod(digits, &end);
     if (end != digits + count) return false;
     *out = floating_value(s, d, type_builtin(s, b));
     return true;

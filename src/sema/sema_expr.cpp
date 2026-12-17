@@ -7215,39 +7215,6 @@ void report_invalid_initialization(Sema* s, Typer* t, u32 decl, QualType type) {
     report_invalid_conversion(s, t, type, value_node);
 }
 
-// A constexpr variable of a number, an enumeration or a pointer type that is not given a value,
-// "constexpr int i;", or whose initializer is the plain name of another variable that is no
-// constant, "constexpr int j = i;" with "int i;": an error ([dcl.constexpr]/10, [expr.const]).
-// Only a variable of a namespace or a block (a member is told by its class), and not where it
-// depends on a template parameter.
-static void check_constexpr_variable(Sema* s, u32 decl) {
-    const Parser* p = s->p;
-    const Decl& d = p->decls.data[decl];
-    if (d.kind != DeclKind::Var || (d.flags & (kDeclTemplated | kDeclSpecialization)) || !has_specifier(s, decl, Kw::constexpr_)) return;
-    ScopeKind home = p->scopes.data[d.scope].kind;
-    if (home == ScopeKind::Class || variable_is_extern(s, decl) || decl_is_dependent(s, decl)) return;
-    QualType type = decl_type(s, decl, 0);
-    if (type == 0 || is_unresolved(s, type)) return;
-    const Type c = canonical_type(s, type);
-    if (c.kind != TypeKind::Pointer && !(c.kind == TypeKind::Builtin && c.builtin != Builtin::Void) && c.kind != TypeKind::Enum) return;
-    if (d.init == 0) {
-        sema_report(s, d.tok, DiagSeverity::Error, DiagCode::ConstexprNotConstant);
-        return;
-    }
-    const Node& init = p->nodes.data[d.init];
-    if (init.kind != NodeKind::Name || init.ref == 0 || init.ref >= p->decls.count) return;
-    const Decl& other = p->decls.data[init.ref];
-    if ((other.kind != DeclKind::Var && other.kind != DeclKind::Param) || has_specifier(s, init.ref, Kw::constexpr_) || has_specifier(s, init.ref, Kw::thread_local_)) return;
-    ScopeKind other_home = p->scopes.data[other.scope].kind;
-    if (other_home == ScopeKind::Class || (other.flags & (kDeclTemplated | kDeclSpecialization)) || decl_is_dependent(s, init.ref)) return;
-    QualType other_type = decl_type(s, init.ref, 0);
-    if (other_type == 0 || is_unresolved(s, other_type)) return;
-    const Type oc = canonical_type(s, other_type);
-    // (A const number may be a constant, "const int n = 3;"; so may a reference or a class: not judged.)
-    if ((oc.kind != TypeKind::Pointer && !(oc.kind == TypeKind::Builtin && oc.builtin != Builtin::Void)) || (qt_quals(canonical(s, other_type)) & kQualConst)) return;
-    sema_report(s, init.tok, DiagSeverity::Error, DiagCode::ConstexprNotConstant);
-}
-
 Expr assign_expr(Typer* t, const Node& n, u32 depth) {
     Sema* s = t->s;
     u32 right_node = s->p->nodes.data[n.first].next;

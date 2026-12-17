@@ -6,6 +6,7 @@ AST/ByteCode/cxx26.cpp
 AST/ByteCode/eval-order.cpp
 AST/ByteCode/extern.cpp
 AST/ByteCode/ms.cpp
+AST/ast-nttp-template-tree-compares.cpp
 AST/fixed-point-zero-init.cpp
 AST/nested-array-init-loop-in-lambda-capture.cpp
 C/C11/n1310.c
@@ -106,6 +107,7 @@ CXX/over/over.built/p8.cpp
 CXX/over/over.built/p9.cpp
 CXX/over/over.match/over.match.best/over.ics.rank/p3-0x.cpp
 CXX/over/over.match/over.match.best/p1.cpp
+CXX/over/over.match/over.match.funcs/over.match.copy/p1.cpp
 CXX/over/over.match/over.match.funcs/over.match.ref/p1.cpp
 CXX/over/over.oper/over.literal/p7.cpp
 CXX/special/class.conv/class.conv.ctor/p1.cpp
@@ -398,6 +400,7 @@ SemaCXX/constexpr-single-element-array.cpp
 SemaCXX/constexpr-turing-cxx2a.cpp
 SemaCXX/constexpr-turing.cpp
 SemaCXX/constexpr-vectors.cpp
+SemaCXX/converting-constructor.cpp
 SemaCXX/coreturn-eh.cpp
 SemaCXX/coroutine-builtins.cpp
 SemaCXX/coroutine-dealloc.cpp

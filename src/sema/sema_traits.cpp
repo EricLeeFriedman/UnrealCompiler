@@ -1338,6 +1338,16 @@ Answer class_assignable(Sema* s, QualType cls, QualType source, bool rvalue, boo
         if (type == 0 || is_unresolved(s, type)) return Answer::Unknown;
         const Type ft = canonical_type(s, type);
         if (ft.kind != TypeKind::Function || ft.c == 0) continue;
+        // (A copy or move constructor takes one argument: any other parameter has a default,
+        // [class.copy.ctor]/1. "match_results(match_results&&, const Alloc&)" is neither.)
+        u32 required = 0;
+        u32 index = 0;
+        for (u32 param = d.first_child; param != 0; param = p->decls.data[param].next) {
+            if (p->decls.data[param].kind != DeclKind::Param) continue;
+            if (p->decls.data[param].init == 0 && !(p->decls.data[param].flags & kDeclPack)) required = index + 1;
+            ++index;
+        }
+        if (required > 1) continue;
         const Type first = canonical_type(s, s->type_lists.data[ft.b]);
         if ((first.kind == TypeKind::LValueRef || first.kind == TypeKind::RValueRef) && (canonical(s, first.a) & ~kQualMask) == cls) {
             if (first.kind == TypeKind::RValueRef) move_ctor = true;

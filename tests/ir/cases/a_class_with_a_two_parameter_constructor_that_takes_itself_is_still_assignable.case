@@ -1,0 +1,28 @@
+template <class T> struct remove_ref { using type = T; };
+template <class T> struct remove_ref<T&> { using type = T; };
+template <class T> struct remove_ref<T&&> { using type = T; };
+template <class T> T&& declval_();
+struct Store {
+    int n = 0;
+    Store& operator=(const Store& o) { n = o.n; return *this; }
+    Store& operator=(Store&& o) { n = o.n; return *this; }
+};
+template <class A> struct Results {
+    Results() = default;
+    // Neither of these is a copy or a move constructor: each needs a second argument.
+    Results(const Results& other, const A&) : count(other.count) {}
+    Results(Results&& other, const A&) : count(other.count) {}
+    int count = 0;
+    Store store;
+};
+struct Alloc {};
+template <class T, class U> constexpr bool assignable = __is_assignable(T, U);
+int run() {
+    int sum = 0;
+    if constexpr (assignable<Results<Alloc>&, const Results<Alloc>&>) sum += 1;
+    if constexpr (assignable<Results<Alloc>&, Results<Alloc>>) sum += 10;
+    Results<Alloc> a, b;
+    a = b;
+    a = Results<Alloc>{};
+    return sum + a.count;
+}

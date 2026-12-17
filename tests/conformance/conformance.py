@@ -630,6 +630,18 @@ def run_stl_test(args, test):
                 for m in _re.finditer(r"^define [^\n]*(?:@main\b|@\"main\"|\?\?1A@@|handleTerminate)[^\n]*\{\n.*?^\}", text, _re.M | _re.S):
                     for line in m.group(0).splitlines():
                         print("IR", tag, "|", line)
+            tool = os.path.join(os.path.dirname(args.clang_cl), "llvm-objdump.exe")
+            for tag, obj in (("ref", "reftrace0.obj"), ("ucc", "ucc0.obj")):
+                for syms in ("main,??1A@@QEAA@XZ",):
+                    rc2, out2 = sh([tool, "-d", "--no-show-raw-insn", "--disassemble-symbols=" + syms, os.path.join(folder, obj)], folder, 120, None)
+                    for line in (out2 or "").splitlines():
+                        print("ASM", tag, "|", line)
+                rc2, out2 = sh([tool, "-u", os.path.join(folder, obj)], folder, 120, None)
+                keep = False
+                for line in (out2 or "").splitlines():
+                    if "Function Table" in line or "Unwind info" in line or line.startswith("  Function") or line.startswith("    "):
+                        pass
+                    print("UW", tag, "|", line) if ("main" in line or "1A@@" in line) else None
             dump("ref", os.path.join(folder, "ref_dump.ll"))
             for p in glob.glob(os.path.join(folder, "*.ucc.ll")):
                 dump("ucc", p)

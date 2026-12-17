@@ -1,0 +1,7 @@
+struct locid { int v; };
+template <class E> struct np {
+    __declspec(dllimport) static locid id;
+};
+template <class E> locid np<E>::id;
+template struct np<char>;
+int run() { return np<char>::id.v + np<wchar_t>::id.v; }

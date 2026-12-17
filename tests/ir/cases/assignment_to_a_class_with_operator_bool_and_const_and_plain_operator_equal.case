@@ -1,0 +1,21 @@
+template <bool B, class T = void> struct en {};
+template <class T> struct en<true, T> { using type = T; };
+
+struct Conv {
+    template <class T, typename en<__is_scalar(T) || !__is_convertible(T, bool), int>::type = 0>
+    operator T() const { return T{}; }
+};
+
+struct Bit {
+    bool value;
+    operator bool() const { return value; }
+    Bit& operator=(bool v) { value = v; return *this; }
+    const Bit& operator=(bool v) const { return *this; }
+};
+
+int run() {
+    Bit b = {};
+    b = Conv{};
+    b = true;
+    return b ? 1 : 0;
+}

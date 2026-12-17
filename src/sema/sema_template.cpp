@@ -105,6 +105,9 @@ u32 param_depth(Sema* s, u32 param) {
                 p->decls.data[cls.parent].kind == DeclKind::ClassTemplate && p->scopes.data[scope.parent].kind != ScopeKind::TemplateParams) {
                 ++depth;
             }
+            // (So is a partial specialization written outside its namespace, "template <class T>
+            // struct N::C<A<T>> { template <class U> struct B; };": its scope is in N's too.)
+            if ((cls.flags & kDeclSpecialization) && has_own_params(s, scope.owner) && p->scopes.data[scope.parent].kind != ScopeKind::TemplateParams) ++depth;
         }
     }
     // A member template defined outside a class the program specializes itself,
@@ -3650,6 +3653,9 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
             // nothing is deduced from, [temp.deduct.type]/5.1.)
             if (lt.kind == TypeKind::Unresolved && static_cast<Why>(lt.a) == Why::Dependent) not_a_list = true;
             if (not_a_list) continue;
+            // (Or "std::initializer_list<typename C::value_type>", whose element names nothing that
+            // is deduced from it: the list is converted once C is known from the other arguments.)
+            if (!names_deducible(s, param, 0)) continue;
             return -1;
         }
         if (args[i].type == 0) return -1;
@@ -3746,6 +3752,31 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
                 for (u32 k = 0; k < wi.arg_count; ++k) {
                     const TArg wa = s->targs.data[wi.first_arg + k];
                     const TArg ga = s->targs.data[gi.first_arg + k];
+                    if (wa.kind == ArgKind::Pack && ga.kind == ArgKind::Pack && pack_count(wa) == 1) {
+                        // A pack the parameter passes on, "S<O2, I...>", where another argument took "I..." already as
+                        // other types: no call.
+                        const TArg expansion = s->targs.data[pack_first(wa)];
+                        const TArg pattern = expansion.kind == ArgKind::Expansion ? s->targs.data[expansion.value] : TArg{};
+                        const Type named = pattern.kind == ArgKind::Type && pattern.type != 0 ? type_of(s, canonical(s, pattern.type)) : Type{};
+                        int slot = named.kind == TypeKind::Param && qt_quals(canonical(s, pattern.type)) == 0 ? slot_of(&d, named.a) : -1;
+                        if (slot >= 0 && d.slots[slot].kind == ArgKind::Pack) {
+                            const TArg bound = d.slots[slot];
+                            bool resolved = true;
+                            for (u32 e = 0; e < pack_count(ga) && resolved; ++e) {
+                                const TArg x = s->targs.data[pack_first(ga) + e];
+                                resolved = x.kind == ArgKind::Type && x.type != 0 && !is_unresolved(s, x.type);
+                            }
+                            for (u32 e = 0; e < pack_count(bound) && resolved; ++e) {
+                                const TArg x = s->targs.data[pack_first(bound) + e];
+                                resolved = x.kind == ArgKind::Type && x.type != 0 && !is_unresolved(s, x.type);
+                            }
+                            if (resolved && (pack_count(bound) != pack_count(ga) ||
+                                             !args_equal(s, s->targs.data + pack_first(bound), pack_count(bound), s->targs.data + pack_first(ga), pack_count(ga)))) {
+                                return 0;
+                            }
+                        }
+                        continue;
+                    }
                     if (wa.kind != ArgKind::Type || ga.kind != ArgKind::Type || wa.type == 0 || ga.type == 0 || is_unresolved(s, ga.type)) continue;
                     QualType written_arg = canonical(s, wa.type);
                     const Type named = type_of(s, written_arg);
@@ -3840,6 +3871,14 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
             }
             if (wanted_kind == TypeKind::Pointer && given_kind == TypeKind::Pointer) {
                 wanted_class = canonical(s, type_of(s, wanted).a);
+                // (Not what points to more qualified than what the parameter points to, which a
+                // conversion would drop: "const A<T>*" given a "volatile A<int>*", beside the
+                // "const volatile A<T>*" that takes it. A bare "const T*" takes any: T is made
+                // to hold the rest.)
+                if (type_of(s, wanted_class).kind != TypeKind::Param && type_of(s, wanted_class).kind != TypeKind::Unresolved &&
+                    (qt_quals(canonical(s, given.a)) & ~qt_quals(wanted_class) & (kQualConst | kQualVolatile)) != 0) {
+                    return 0;
+                }
                 given = canonical_type(s, given.a);
                 bool to_specialization = type_of(s, wanted_class).kind == TypeKind::Record && type_of(s, wanted_class).d != 0 &&
                                          s->insts.data[type_of(s, wanted_class).d].tmpl != 0;
@@ -4727,6 +4766,16 @@ bool read_one_arg(Sema* s, u32 first, u32 end, Env env, TArg* out, Why* why) {
                 return true;
             }
         }
+        if (w != Why::Dependent && p->nodes.data[*node].kind == NodeKind::Name) {
+            // A qualified name of a specialization that is written out, where the parser could
+            // not tell that the name is a type (a member the specialization takes from a base
+            // that is a template's own specialization): "allocator_traits<allocator<int>>::pointer".
+            QualType named = read_type_id(s, first, end, env);
+            if (named != 0 && !is_unresolved(s, named)) {
+                *out = type_arg(named);
+                return true;
+            }
+        }
         // A variable or parameter of a class that converts to a number, "get<Idx>(t)" of an
         // std::integral_constant: what it converts to.
         Why converted_why = Why::None;
@@ -5256,6 +5305,15 @@ static bool differs_in(Sema* s, QualType pattern, QualType given, u32 depth, boo
         case TypeKind::Pointer:
             if (gc.kind != TypeKind::Pointer) return true;
             return differs_in(s, pc.a, gc.a, depth + 1, exact);
+        case TypeKind::LValueRef:
+        case TypeKind::RValueRef: {
+            // (A template's argument is the reference itself: "elements_of<G&, U>" given an
+            // elements_of<G&&, A>. Not "T&&" given an lvalue reference, which T may make.)
+            if (!exact) return false;
+            if (gc.kind != TypeKind::LValueRef && gc.kind != TypeKind::RValueRef) return true;
+            if (gc.kind != pc.kind) return pc.kind == TypeKind::LValueRef || type_of(s, canonical(s, pc.a)).kind != TypeKind::Param;
+            return differs_in(s, pc.a, gc.a, depth + 1, true);
+        }
         case TypeKind::Function: {
             // (A member function's type, "R (C::*)() const" given an "int (C::*)(int) const":
             // as many parameters, each and the result not certainly another type.)

@@ -1,0 +1,14 @@
+// "template <class T> struct ns::Q<NP<T>>": the specialization is written outside the namespace,
+// and the member template's own parameter U is still its own level, not the specialization's T.
+template <class T> struct NP { T* p; };
+namespace ns {
+template <class P> struct Q { template <class U> struct B { using type = int; }; };
+}
+template <class T> struct ns::Q<NP<T>> {
+  template <class U> struct B { using type = NP<U>; };
+};
+
+int run() {
+  using R = ns::Q<NP<int>>::B<char>::type;
+  return sizeof(*static_cast<R*>(nullptr)->p) == 1 ? 1 : 0;
+}

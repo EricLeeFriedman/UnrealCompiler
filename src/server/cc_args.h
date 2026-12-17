@@ -26,6 +26,7 @@ struct CcCompile {
     // given to list its predefined macros for this compile (/D, /U, the target and language flags).
     Slice<Str> rest;
     u32 pack;                 // /Zp<n>; a bare /Zp is 1; 0 if none
+    u32 vtordisp;             // /vd<n>: n + 1; 0 if none
     Slice<Str> default_libs;  // compile_suite.py runtime_libraries: libcmt (or msvcrt, ...) and oldnames
     // 0 when our frontend takes it; otherwise why clang-cl compiles it, for the log.
     const char* not_ours;

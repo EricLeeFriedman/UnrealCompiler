@@ -2062,7 +2062,7 @@ Expr auto_variable(Typer* t, u32 decl, u32 depth) {
         packs_aside_end(s, kept);
         return value;
     }
-    // Only "auto" and "const auto", constrained or not ("const std::same_as<int> auto").
+    // Only "auto", "const auto" and "volatile auto", constrained or not ("const std::same_as<int> auto").
     u32 quals = 0;
     bool is_auto = false;
     for (u32 tok = sx->spec_first; tok < sx->spec_end; ++tok) {
@@ -2088,6 +2088,8 @@ Expr auto_variable(Typer* t, u32 decl, u32 depth) {
             }
         } else if (k == Kw::const_) {
             quals |= kQualConst;
+        } else if (k == Kw::volatile_) {
+            quals |= kQualVolatile;
         } else if (k == Kw::static_ || k == Kw::constexpr_ || k == Kw::inline_) {
             if (k == Kw::constexpr_) quals |= kQualConst;
         } else {
@@ -4858,6 +4860,8 @@ Expr builtin_call(Sema* s, u32 tok) {
         {"__builtin_prefetch", Builtin::Void}, {"__builtin_setjmp", Builtin::Int}, {"__builtin_longjmp", Builtin::Void},
         {"__rdtsc", Builtin::ULongLong},          {"__builtin_readcyclecounter", Builtin::ULongLong},
         {"__builtin_ia32_tpause", Builtin::UChar}, {"__builtin_ia32_umwait", Builtin::UChar}, {"__builtin_ia32_umonitor", Builtin::Void},
+        // What std::coroutine_handle is written with: a coroutine's frame resumed, destroyed, asked.
+        {"__builtin_coro_resume", Builtin::Void}, {"__builtin_coro_destroy", Builtin::Void}, {"__builtin_coro_done", Builtin::Bool},
     };
     for (const Known& k : known) {
         if (text.len == std::strlen(k.name) && std::memcmp(text.data, k.name, text.len) == 0) return prvalue(type_builtin(s, k.result));
@@ -4882,6 +4886,8 @@ Expr builtin_call(Sema* s, u32 tok) {
         str_eq(text, str_lit("__builtin_alloca_with_align")) || str_eq(text, str_lit("__builtin_alloca_with_align_uninitialized"))) {
         return prvalue(type_pointer(s, type_builtin(s, Builtin::Void)));
     }
+    // (A coroutine's promise from its frame or the frame from it, and a frame that does nothing.)
+    if (str_eq(text, str_lit("__builtin_coro_promise")) || str_eq(text, str_lit("__builtin_coro_noop"))) return prvalue(type_pointer(s, type_builtin(s, Builtin::Void)));
     // (It returns the pointer it is given, as a void*.)
     if (str_eq(text, str_lit("__builtin_assume_aligned"))) return prvalue(type_pointer(s, type_builtin(s, Builtin::Void)));
     // (They return the destination.)
@@ -5263,12 +5269,17 @@ static Expr list_argument(Typer* t, u32 node, u32 depth) {
             if (type != 0) list.type = type;
             list.list_category = one.category;
             list.list_zero = one.is_null && type != 0 && canonical_type(s, type).kind == TypeKind::Builtin;
+            list.list_literal = p->nodes.data[item].kind == NodeKind::Number && type != 0 && canonical_type(s, type).kind == TypeKind::Builtin &&
+                                builtin_is_integer(canonical_type(s, type).builtin) && canonical_type(s, type).builtin != Builtin::Bool;
         } else if (type == 0 || type != list.type) {
             uniform = false;
         }
     }
     list.list_count = static_cast<u8>(items < 255 ? items : 255);
-    if (items != 1) list.list_zero = false;
+    if (items != 1) {
+        list.list_zero = false;
+        list.list_literal = false;
+    }
     u32 first = p->nodes.data[node].first;
     if (first != 0 && p->nodes.data[first].kind == NodeKind::Designator && tok_at(s, p->nodes.data[first].tok).kind == Tok::Identifier) {
         list.designated = tok_at(s, p->nodes.data[first].tok).ident;
@@ -6538,8 +6549,14 @@ Expr operator_expr(Typer* t, Tok op, u32 name, const Expr* operands, u32 count, 
     // The built-in operator: on a class operand through its conversion to a number or pointer.
     Expr plain[2] = {operands[0], count == 2 ? operands[1] : Expr{}};
     int possible = 1;  // 1: the operands are what a built-in operator takes; 0: none could be; -1: not known
+    // (Not the object assigned to: the built-in "=" takes a number or pointer there, and a class
+    // is no such object whatever it converts to, "R = 1" of a class with operator bool.)
     for (u32 i = 0; i < count; ++i) {
         if (canonical_type(s, operands[i].type).kind != TypeKind::Record) continue;
+        if (op == Tok::Equal && i == 0) {
+            possible = 0;
+            continue;
+        }
         if (op == Tok::Comma || (op == Tok::Amp && count == 1)) continue;  // take a class as it is
         int k = class_scalar_conversion(s, operands[i], to_bool, &plain[i]);
         if (k == 0) possible = 0;
@@ -6949,6 +6966,8 @@ Expr binary_expr(Typer* t, const Node& n, u32 depth) {
 // "a = b" for a class: operator= is always a member. The one the class is given without
 // declaring any returns a reference to the class, and so does nearly every one that is
 // declared: if all of the class's own do, that is the answer whichever is chosen.
+static bool class_uses_base_assignment(Sema* s, QualType self);
+
 Expr class_assignment(Sema* s, const Expr& a, const Expr& b) {
     const Parser* p = s->p;
     const Type c = canonical_type(s, a.type);
@@ -6960,6 +6979,7 @@ Expr class_assignment(Sema* s, const Expr& a, const Expr& b) {
     u32 scope = p->decls.data[def].own_scope;
     const u32* found = scope != 0 ? p->names.find((u64{scope} << 32) | (kNameOperatorTok + static_cast<u32>(Tok::Equal))) : nullptr;
     u32 steps = 0;
+    bool deleted_beside_using = false;
     for (u32 x = found != nullptr ? *found : 0; x != 0; x = p->decls.data[x].prev_named) {
         const Decl& d = p->decls.data[x];
         if (d.scope != scope) continue;
@@ -6973,6 +6993,23 @@ Expr class_assignment(Sema* s, const Expr& a, const Expr& b) {
         if (ft.kind != TypeKind::Function) return unknown();
         const Type result = canonical_type(s, ft.a);
         if (result.kind != TypeKind::LValueRef || canonical(s, result.a) != self) return unknown();
+        // (A deleted one beside "using Base::operator=;": not the one that is called, the base's
+        // is, and returns the base: "Leopard& operator=(Leopard&) && = delete;" for an lvalue.)
+        const DeclSyntax* dx = syntax_or_null(s, x);
+        if (dx != nullptr && (dx->extra & kSyntaxDeleted) && class_uses_base_assignment(s, self)) deleted_beside_using = true;
+    }
+    if (deleted_beside_using) {
+        // The base the class brings its assignment in from, where it has but one, and gives it
+        // implicit ones: what its assignment returns is that base.
+        const BaseSpec* bases = nullptr;
+        u32 count = 0;
+        if (!class_bases(s, def, env, &bases, &count, &why) || count != 1) return unknown();
+        QualType base = canonical(s, type_record(s, bases[0].decl, bases[0].inst)) & ~kQualMask;
+        bool declares = true;
+        bool can_move = false;
+        bool templates = false;
+        if (!assignment_members(s, base, &declares, &can_move, &templates) || declares || templates) return unknown();
+        return lvalue(base);
     }
     return lvalue(self);
 }
@@ -8360,6 +8397,12 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
         case NodeKind::Throw:
         case NodeKind::Delete: return prvalue(type_builtin(s, Builtin::Void));
         case NodeKind::New: return new_expr(t, node, depth);
+        case NodeKind::CoAwait:
+        case NodeKind::CoYield: {
+            // What the awaiter's await_resume gives.
+            CoAwait await = {};
+            return body_co_await(t, node, &await) ? await.result : unknown();
+        }
         case NodeKind::Pack: {
             // "pattern..." where one value is wanted ("m(args...)" for a number): the one
             // element, if the packs have one.
@@ -9985,6 +10028,9 @@ int noexcept_operand(Sema* s, u32 operand, Env env) {
 
 // A typer for the expression at `node` in `env`, as unevaluated_type types it. False if there
 // is none: in the function's own declaration, which the typer cannot begin in.
+static bool names_init_capture(Sema* s, u32 node, u32 depth);
+static u32 lambdas_around(Sema* s, u32 tok, u32* out);
+
 static bool unevaluated_typer(Sema* s, u32 node, Env env, Typer* t) {
     const Parser* p = s->p;
     if (node == 0 || env.of == 0 || s->unevaluated > kMaxUnevaluated) return false;
@@ -10036,6 +10082,11 @@ static bool unevaluated_typer(Sema* s, u32 node, Env env, Typer* t) {
         typer_begin_inst(s, t, fn, env.inst);
     } else {
         typer_begin(s, t, fn);
+    }
+    if (t->lambda_count == 0 && names_init_capture(s, node, 0)) {
+        // An expression inside a lambda, of a variable its capture list declares, "const int a =
+        // M.GetFirst();" with "[M = V]": typed in that lambda, as its body is.
+        t->lambda_count = lambdas_around(s, tok, t->lambdas);
     }
     return true;
 }
@@ -12388,6 +12439,239 @@ bool range_for_info(Typer* t, u32 node, RangeFor* out, u32 depth) {
 }
 
 bool body_range_for(Typer* t, u32 node, RangeFor* out) { return range_for_info(t, node, out, 0); }
+
+// ---- coroutines ------------------------------------------------------------------------------
+
+// "object.word(args...)" (or "object.name(...)" for a name not an identifier, with `word` empty):
+// the member function a call of it chooses, and what it gives.
+static bool co_member_call(Sema* s, u32 function, const Expr& object, Str word, u32 name, const Expr* args, u32 argc, CoCall* out, Expr* result) {
+    const Type c = canonical_type(s, object.type);
+    if (c.kind != TypeKind::Record) return false;
+    if (word.len != 0) {
+        StrId id = {};
+        if (!strtab_find(&s->p->pp->session->idents, word, &id)) return false;
+        name = id.value;
+    }
+    u32 found = 0;
+    u32 inst = 0;
+    Why why = Why::None;
+    if (lookup_in_class(s, c.a, c.d, name, &found, &inst, &why, 0) != Found::Yes) return false;
+    OverloadResult r = resolve_call(s, function, found, name, inst, &object, args, argc, false, nullptr, 0);
+    if (r.kind != Overload::Chosen || r.decl == 0 || r.value.type == 0 || is_unresolved(s, r.value.type)) return false;
+    out->fn = r.decl;
+    out->inst = r.inst;
+    *result = r.value;
+    want_body(s, r.decl, r.inst);
+    return true;
+}
+
+static bool co_has_member(Sema* s, QualType cls, Str word) {
+    u32 decl = 0;
+    u32 inst = 0;
+    return class_member(s, cls, word, &decl, &inst);
+}
+
+bool body_coroutine(Typer* t, Coroutine* out) {
+    Sema* s = t->s;
+    const Parser* p = s->p;
+    *out = {};
+    if (t->in_template || t->function == 0) return false;
+    // (Of a lambda, what it returns, "[]() -> generator<int> { co_yield 0; }": as the lambda's
+    // parameters are not given, a specialization of std::coroutine_traits for them is not chosen.)
+    QualType type = 0;
+    if (t->lambda_count != 0) {
+        u32 lambda = t->lambdas[t->lambda_count - 1];
+        QualType returns = 0;
+        if (t->lambda_generated == lambda) {
+            returns = t->lambda_returns;
+        } else {
+            Typer outer = *t;
+            --outer.lambda_count;
+            returns = closure_result(&outer, lambda, 0);
+        }
+        if (returns == 0 || is_unresolved(s, returns)) return false;
+        type = type_function(s, returns, nullptr, 0, 0);
+    } else {
+        type = decl_type(s, t->function, t->body_inst);
+    }
+    if (type == 0 || is_unresolved(s, type)) return false;
+    const Type ft = canonical_type(s, type);
+    if (ft.kind != TypeKind::Function || ft.c > 30) return false;
+    u32 traits = std_class_template(s, str_lit("coroutine_traits"));
+    u32 handle = std_class_template(s, str_lit("coroutine_handle"));
+    if (traits == 0 || handle == 0) return false;
+    // std::coroutine_traits<R, Params...>: a member function's object first, as an lvalue
+    // reference to its class, const for a const member function.
+    TArg args[32] = {};
+    u32 count = 0;
+    args[count].kind = ArgKind::Type;
+    args[count++].type = ft.a;
+    if (t->lambda_count == 0 && t->cls != 0 && !has_specifier(s, member_declaration(s, t->function, t->body_inst), Kw::static_)) {
+        QualType cls = t->this_type != 0 ? t->this_type : type_record(s, tag_key(s, t->cls), 0);
+        args[count].kind = ArgKind::Type;
+        args[count++].type = type_reference(s, t->is_const ? add_quals(s, cls, kQualConst) : cls, false);
+    }
+    for (u32 i = 0; i < ft.c; ++i) {
+        args[count].kind = ArgKind::Type;
+        args[count++].type = s->type_lists.data[ft.b + i];
+    }
+    u32 tok = p->decls.data[t->function].tok;
+    QualType traits_type = apply_template(s, template_key(s, traits), 0, args, count, tok);
+    u32 promise_decl = 0;
+    u32 promise_inst = 0;
+    if (traits_type == 0 || is_unresolved(s, traits_type) || !class_member(s, traits_type, str_lit("promise_type"), &promise_decl, &promise_inst)) return false;
+    QualType promise = decl_type(s, promise_decl, promise_inst);
+    if (promise == 0 || is_unresolved(s, promise) || canonical_type(s, promise).kind != TypeKind::Record) return false;
+    out->promise = canonical(s, promise) & ~kQualMask;
+    TArg promise_arg = {};
+    promise_arg.kind = ArgKind::Type;
+    promise_arg.type = out->promise;
+    out->handle = apply_template(s, template_key(s, handle), 0, &promise_arg, 1, tok);
+    if (out->handle == 0 || is_unresolved(s, out->handle)) return false;
+    Expr self = lvalue(out->promise);
+    u32 function = t->function;
+    if (!co_member_call(s, function, self, str_lit("get_return_object"), 0, nullptr, 0, &out->get_return_object, &out->returned) ||
+        !co_member_call(s, function, self, str_lit("initial_suspend"), 0, nullptr, 0, &out->initial_suspend, &out->initial) ||
+        !co_member_call(s, function, self, str_lit("final_suspend"), 0, nullptr, 0, &out->final_suspend, &out->final)) {
+        return false;
+    }
+    Expr ignored = {};
+    if (co_has_member(s, out->promise, str_lit("return_void")) &&
+        !co_member_call(s, function, self, str_lit("return_void"), 0, nullptr, 0, &out->return_void, &ignored)) {
+        return false;
+    }
+    if (!co_member_call(s, function, self, str_lit("unhandled_exception"), 0, nullptr, 0, &out->unhandled_exception, &ignored)) return false;
+    return true;
+}
+
+bool coroutine_allocation(Typer* t, const Coroutine& co, const Expr* args, u32 count, CoCall* out, u32* used) {
+    Sema* s = t->s;
+    *out = {};
+    *used = 0;
+    const Type c = canonical_type(s, co.promise);
+    u32 found = 0;
+    u32 inst = 0;
+    Why why = Why::None;
+    if (c.kind != TypeKind::Record || lookup_in_class(s, c.a, c.d, kNameOperatorNew, &found, &inst, &why, 0) != Found::Yes) return true;
+    Expr self = lvalue(co.promise);
+    Expr result = {};
+    if (count > 1 && co_member_call(s, t->function, self, Str{}, kNameOperatorNew, args, count, out, &result)) {
+        *used = count;
+        return true;
+    }
+    *out = {};
+    if (count == 0 || !co_member_call(s, t->function, self, Str{}, kNameOperatorNew, args, 1, out, &result)) return false;
+    *used = 1;
+    return true;
+}
+
+bool coroutine_deallocation(Typer* t, const Coroutine& co, CoCall* out, bool* sized) {
+    Sema* s = t->s;
+    *out = {};
+    *sized = true;
+    const Type c = canonical_type(s, co.promise);
+    u32 found = 0;
+    u32 inst = 0;
+    Why why = Why::None;
+    if (c.kind != TypeKind::Record || lookup_in_class(s, c.a, c.d, kNameOperatorDelete, &found, &inst, &why, 0) != Found::Yes) return true;
+    Expr self = lvalue(co.promise);
+    Expr args[2] = {prvalue(type_pointer(s, type_builtin(s, Builtin::Void))), prvalue(type_builtin(s, Builtin::ULongLong))};
+    Expr result = {};
+    if (co_member_call(s, t->function, self, Str{}, kNameOperatorDelete, args, 2, out, &result)) return true;
+    *out = {};
+    *sized = false;
+    return co_member_call(s, t->function, self, Str{}, kNameOperatorDelete, args, 1, out, &result);
+}
+
+bool coroutine_await(Typer* t, const Coroutine& co, Expr operand, u32 how, CoAwait* out) {
+    Sema* s = t->s;
+    *out = {};
+    u32 function = t->function;
+    if (operand.type == 0 || is_unresolved(s, operand.type)) return false;
+    Expr self = lvalue(co.promise);
+    Expr value = operand;
+    // (By yield_value for a co_yield; by await_transform for a co_await, where the promise has one.)
+    Str transform = how == 1 ? str_lit("yield_value") : how == 0 && co_has_member(s, co.promise, str_lit("await_transform")) ? str_lit("await_transform") : Str{};
+    if (transform.len != 0) {
+        if (!co_member_call(s, function, self, transform, 0, &operand, 1, &out->transform, &value)) return false;
+        out->transformed = value;
+    }
+    // (A member operator co_await of what that gives.)
+    if (canonical_type(s, value.type).kind == TypeKind::Record) {
+        const Type vc = canonical_type(s, value.type);
+        u32 found = 0;
+        u32 found_inst = 0;
+        Why why = Why::None;
+        if (lookup_in_class(s, vc.a, vc.d, kNameOperatorCoAwait, &found, &found_inst, &why, 0) == Found::Yes) {
+            if (!co_member_call(s, function, value, Str{}, kNameOperatorCoAwait, nullptr, 0, &out->operator_co_await, &value)) return false;
+        }
+    }
+    out->awaiter = value;
+    if (canonical_type(s, value.type).kind != TypeKind::Record) return false;
+    // Its members are called on it as an lvalue: the temporary a prvalue is.
+    Expr awaiter = lvalue(value.type);
+    Expr ready = {};
+    if (!co_member_call(s, function, awaiter, str_lit("await_ready"), 0, nullptr, 0, &out->ready, &ready)) return false;
+    Expr handle = prvalue(co.handle);
+    Expr suspended = {};
+    if (!co_member_call(s, function, awaiter, str_lit("await_suspend"), 0, &handle, 1, &out->suspend, &suspended)) return false;
+    QualType suspend_type = decl_type(s, out->suspend.fn, out->suspend.inst);
+    if (suspend_type == 0 || is_unresolved(s, suspend_type)) return false;
+    const Type st = canonical_type(s, suspend_type);
+    if (st.kind != TypeKind::Function || st.c != 1) return false;
+    QualType taken = s->type_lists.data[st.b];
+    const Type tc = canonical_type(s, taken);
+    if (tc.kind == TypeKind::LValueRef || tc.kind == TypeKind::RValueRef) taken = tc.a;
+    out->handle_type = canonical(s, taken) & ~kQualMask;
+    Expr address = prvalue(type_pointer(s, type_builtin(s, Builtin::Void)));
+    Expr made = {};
+    if (!co_member_call(s, function, lvalue(out->handle_type), str_lit("from_address"), 0, &address, 1, &out->from_address, &made)) return false;
+    const Type sc = canonical_type(s, suspended.type);
+    if (sc.kind == TypeKind::Builtin && sc.builtin == Builtin::Void) {
+        out->suspend_returns = kAwaitSuspendVoid;
+    } else if (sc.kind == TypeKind::Builtin && sc.builtin == Builtin::Bool) {
+        out->suspend_returns = kAwaitSuspendBool;
+    } else if (sc.kind == TypeKind::Record) {
+        out->suspend_returns = kAwaitSuspendHandle;
+        out->suspend_result = suspended;
+        Expr pointer = {};
+        if (!co_member_call(s, function, lvalue(suspended.type), str_lit("address"), 0, nullptr, 0, &out->address, &pointer)) return false;
+    } else {
+        return false;
+    }
+    if (!co_member_call(s, function, awaiter, str_lit("await_resume"), 0, nullptr, 0, &out->resume, &out->result)) return false;
+    return true;
+}
+
+bool body_co_await(Typer* t, u32 node, CoAwait* out) {
+    Sema* s = t->s;
+    const Node& n = s->p->nodes.data[node];
+    *out = {};
+    if ((n.kind != NodeKind::CoAwait && n.kind != NodeKind::CoYield) || n.first == 0) return false;
+    Coroutine co = {};
+    if (!body_coroutine(t, &co)) return false;
+    // ("co_yield {a, b};": a list, given to yield_value.)
+    Expr operand = s->p->nodes.data[n.first].kind == NodeKind::InitList ? list_argument(t, n.first, 0) : type_expr(t, n.first, 0);
+    return coroutine_await(t, co, operand, n.kind == NodeKind::CoYield ? 1 : 0, out);
+}
+
+bool body_co_return(Typer* t, u32 node, CoCall* out) {
+    Sema* s = t->s;
+    const Node& n = s->p->nodes.data[node];
+    *out = {};
+    if (n.kind != NodeKind::CoReturn) return false;
+    Coroutine co = {};
+    if (!body_coroutine(t, &co)) return false;
+    Expr operand = n.first != 0 ? type_expr(t, n.first, 0) : Expr{};
+    if (n.first != 0 && (operand.type == 0 || is_unresolved(s, operand.type))) return false;
+    const Type oc = n.first != 0 ? canonical_type(s, operand.type) : Type{};
+    if (n.first == 0 || (oc.kind == TypeKind::Builtin && oc.builtin == Builtin::Void)) {
+        *out = co.return_void;
+        return out->fn != 0;
+    }
+    Expr ignored = {};
+    return co_member_call(s, t->function, lvalue(co.promise), str_lit("return_value"), 0, &operand, 1, out, &ignored);
+}
 
 static QualType deduce_return(Sema* s, u32 fn, u32 inst, bool as_decltype, QualType written);
 

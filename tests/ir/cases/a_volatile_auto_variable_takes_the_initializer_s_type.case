@@ -1,0 +1,13 @@
+template <int N> struct Ph { };
+constexpr Ph<3> p3{};
+int run() {
+  volatile int i = 1;
+  volatile auto j = i;
+  j = 5;
+  const volatile auto k = i;
+  volatile auto ph = p3;
+  (void) ph;
+  auto plain = p3;
+  (void) plain;
+  return j + k;
+}

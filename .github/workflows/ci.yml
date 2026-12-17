@@ -31,7 +31,7 @@ jobs:
           if [ "${{ github.event_name }}" = "pull_request" ]; then base="${{ github.event.pull_request.base.sha }}"; else base="${{ github.event.before }}"; fi
           if ! git cat-file -e "$base^{commit}" 2>/dev/null; then echo "build=true" >> "$GITHUB_OUTPUT"; echo "package=true" >> "$GITHUB_OUTPUT"; exit 0; fi
           changed="$(git diff --name-only "$base" HEAD)"
-          if echo "$changed" | grep -qE '^(src/|tests/|tools/lint/|build\.py$|\.github/workflows/ci\.yml$)'; then
+          if echo "$changed" | grep -qE '^(src/|tests/|tools/lint/|tools/profile/|build\.py$|\.github/workflows/ci\.yml$)'; then
             echo "build=true" >> "$GITHUB_OUTPUT"
           else
             echo "build=false" >> "$GITHUB_OUTPUT"

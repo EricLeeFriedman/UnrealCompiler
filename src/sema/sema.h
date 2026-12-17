@@ -378,6 +378,7 @@ UC_ASSERT_PLAIN_DATA(SemaStats);
 
 struct SemaOptions {
     u32 default_pack;  // /Zp: the maximum field alignment when no #pragma pack says otherwise, 0 for none
+    u32 vtordisp;      // /vd<n>: the vtordisp mode where no #pragma vtordisp says otherwise, plus 1; 0 for 1
     Arena* trace;      // if set, each record that cannot be laid out adds a line here saying what stopped it
     // How sema_print_layouts prints a specialization's value argument that equals its parameter's
     // default: clang prints it or not depending on which mention of the specialization it saw

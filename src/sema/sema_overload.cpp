@@ -843,7 +843,59 @@ Conv convert_value_cxx(Sema* s, const Expr& arg, QualType from, Type f, QualType
             if (fpt.kind == TypeKind::Function && tpt.kind == TypeKind::Function && !(fpt.flags & kTypeUnresolvedPart) && !(tpt.flags & kTypeUnresolvedPart)) {
                 return conv_of(Rank::None);
             }
-            // Pointers to arrays that differ: not judged.
+            if (fpt.kind == TypeKind::Array && tpt.kind == TypeKind::Array && !(fpt.flags & kTypeUnresolvedPart) && !(tpt.flags & kTypeUnresolvedPart)) {
+                // Pointers to arrays of one element type that only gains qualifiers, of the same
+                // bound or to one of unknown bound: a qualification conversion ([conv.qual]),
+                // "int (*)[3]" to "const int (*)[3]" or to "const int (*)[]", and further in,
+                // "int* (*)[]" to "const int* const (*)[]".
+                QualType x = fp;
+                QualType y = tp;
+                bool ok = true;
+                bool all_const = true;
+                bool gained = false;
+                bool known = true;
+                for (u32 level = 0; level < 16 && ok && known; ++level) {
+                    const Type tx = type_of(s, x);
+                    const Type ty = type_of(s, y);
+                    if (tx.kind == TypeKind::Array && ty.kind == TypeKind::Array) {
+                        if ((tx.flags | ty.flags) & kTypeUnresolvedPart) known = false;
+                        bool from_open = (tx.flags & kTypeIncomplete) != 0;
+                        bool to_open = (ty.flags & kTypeIncomplete) != 0;
+                        if (from_open && !to_open) ok = false;
+                        if (!from_open && !to_open && tx.b != ty.b) ok = false;
+                        if (!from_open && to_open) gained = true;
+                        x = canonical(s, tx.a);
+                        y = canonical(s, ty.a);
+                        continue;
+                    }
+                    u32 qx = qt_quals(x);
+                    u32 qy = qt_quals(y);
+                    if ((qx | qy) != qy) ok = false;
+                    if (qx != qy) {
+                        gained = true;
+                        if (!all_const) ok = false;
+                    }
+                    if (!(qy & kQualConst)) all_const = false;
+                    if (tx.kind == TypeKind::Pointer && ty.kind == TypeKind::Pointer) {
+                        x = canonical(s, tx.a);
+                        y = canonical(s, ty.a);
+                        continue;
+                    }
+                    if ((x & ~kQualMask) != (y & ~kQualMask)) {
+                        bool simple = tx.kind == ty.kind && (tx.kind == TypeKind::Builtin || tx.kind == TypeKind::Record || tx.kind == TypeKind::Enum);
+                        if (!simple) known = false;
+                        ok = false;
+                    }
+                    break;
+                }
+                if (known) {
+                    if (!ok) return conv_of(Rank::None);
+                    Conv c = conv_of(Rank::Exact);
+                    c.qualifies = gained;
+                    return c;
+                }
+            }
+            // Pointers to arrays that differ otherwise, and to functions: not judged.
             if (fpt.kind == tpt.kind && (fpt.kind == TypeKind::Function || fpt.kind == TypeKind::Array)) {
                 return conv_of(Rank::Unknown);
             }
@@ -1295,6 +1347,12 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
                     Conv c = convert(s, element, target, false, false, 0);
                     if (!c.to_bool && c.rank != Rank::Unknown && c.rank != Rank::None) return c;
                 }
+                // (An integer literal fits any integer type but bool, so it does not narrow either:
+                // "{1}" given a "size_type", beside a std::initializer_list.)
+                if (arg.list_literal && builtin_is_integer(type_of(s, target).builtin) && type_of(s, target).builtin != Builtin::Bool) {
+                    Conv c = convert(s, element, target, false, false, 0);
+                    if (!c.to_bool && c.rank != Rank::Unknown && c.rank != Rank::None) return c;
+                }
                 // (A pointer makes no number but a bool: "uint64" given {StaticStruct()}.)
                 TypeKind from_kind = canonical_type(s, arg.type).kind;
                 if ((from_kind == TypeKind::Pointer || from_kind == TypeKind::MemberPointer) && type_of(s, target).builtin != Builtin::Bool) return conv_of(Rank::None);
@@ -1601,9 +1659,11 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
                 if (constructors_for(s, target, elements, arg.list_count, false, true, true).kind == Overload::None) return conv_of(Rank::None);
             }
         }
-        if (!to_list && arg.list_count == 0 && constructors_for(s, target, nullptr, 0, false, true, true).kind == Overload::None) {
+        if (!to_list && arg.list_count == 0 && constructors_for(s, target, nullptr, 0, true, true, true).kind == Overload::None) {
             // (No initializer: not for a class that nothing makes from "{}", one with no default
-            // constructor, "FChaosDDFrameWriter({})" by its copy constructor.)
+            // constructor, "FChaosDDFrameWriter({})" by its copy constructor. An argument is
+            // copy-list-initialized: a default constructor that is explicit makes no conversion,
+            // "in_place_t" given "{}" beside "_Uty&&" of std::expected.)
             return conv_of(Rank::None);
         }
         if (!to_list && arg.list_count == 1 && arg.type != 0 && !is_unresolved(s, arg.type) && canonical_type(s, arg.type).builtin != Builtin::Void) {
@@ -2474,6 +2534,19 @@ struct Associated {
 
 void associate_class(Sema* s, Associated* a, Entity cls, u32 depth, bool base);
 
+// Whether the template arguments of class `cls`'s instance are its own: not a member class's of
+// a class template's instance, whose instance is the one it is written in ("Outer<test::T>::Inner"
+// has no argument of namespace test to find an operator in).
+bool has_own_template_args(Sema* s, Entity cls) {
+    const Parser* p = s->p;
+    if (cls.inst == 0) return false;
+    const Inst& in = s->insts.data[cls.inst];
+    if (in.tmpl == 0 || p->decls.data[in.tmpl].kind != DeclKind::ClassTemplate) return true;
+    if (p->scopes.data[p->decls.data[cls.decl].scope].kind != ScopeKind::Class) return true;
+    return tag_key(s, p->decls.data[in.tmpl].target) == tag_key(s, cls.decl);
+}
+
+
 void associate_type(Sema* s, Associated* a, QualType type, u32 depth) {
     if (type == 0 || depth > 64) return;
     const Parser* p = s->p;
@@ -2544,7 +2617,7 @@ void associate_class(Sema* s, Associated* a, Entity cls, u32 depth, bool base) {
     for (u32 i = 0; i < a->class_count; ++i) {
         if (a->classes[i].decl != cls.decl || a->classes[i].inst != cls.inst) continue;
         // (Found first as a base, and now as the type of an argument: its arguments too.)
-        if (!base && !a->with_args[i] && cls.inst != 0 && depth <= 64) {
+        if (!base && !a->with_args[i] && has_own_template_args(s, cls) && depth <= 64) {
             a->with_args[i] = true;
             associate_template_args(s, a, cls.inst, depth);
         }
@@ -2572,7 +2645,7 @@ void associate_class(Sema* s, Associated* a, Entity cls, u32 depth, bool base) {
         }
     }
     // The arguments of a template's specialization.
-    if (cls.inst != 0 && !base) associate_template_args(s, a, cls.inst, depth);
+    if (!base && has_own_template_args(s, cls)) associate_template_args(s, a, cls.inst, depth);
     // Its bases.
     u32 def = 0;
     u32 env = 0;
@@ -2602,12 +2675,15 @@ void associate_class(Sema* s, Associated* a, Entity cls, u32 depth, bool base) {
         !decl_is_dependent(s, p->scopes.data[outer].owner)) {
         associate_class(s, a, Entity{tag_key(s, p->scopes.data[outer].owner), 0}, depth + 1, false);
     }
-    // (A class written inside a class template, in an instance of it: that instance.)
+    // (A class written inside a class template, in an instance of it: that instance, as a class
+    // and its namespace but not its template arguments: those are associated with the class
+    // that is a specialization itself, "ranges::filter_view<test::R>::_Iterator" finds nothing in
+    // namespace test.)
     if (p->scopes.data[outer].kind == ScopeKind::Class && p->scopes.data[outer].owner != 0 && cls.inst != 0) {
         const Inst& in = s->insts.data[cls.inst];
         u32 owner = p->scopes.data[outer].owner;
         if (in.tmpl != 0 && p->decls.data[in.tmpl].kind == DeclKind::ClassTemplate && (in.pattern == owner || tag_key(s, p->decls.data[in.tmpl].target) == tag_key(s, owner))) {
-            associate_class(s, a, Entity{p->decls.data[in.tmpl].target, cls.inst}, depth + 1, false);
+            associate_class(s, a, Entity{p->decls.data[in.tmpl].target, cls.inst}, depth + 1, true);
         }
     }
 }

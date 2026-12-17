@@ -3389,20 +3389,30 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
     u32 declared = 0;
     u32 needed = 0;
     bool has_pack = false;  // "Args&&... args": the last parameter takes all the arguments left
+    bool mid_pack = false;  // "Args&&... args, const A& a": a pack with parameters after it
+    u32 pack_at = 0;        // (the parameters before it)
     for (u32 c = p->decls.data[fn].first_child; c != 0; c = p->decls.data[c].next) {
         const Decl& pd = p->decls.data[c];
         if (pd.kind != DeclKind::Param) continue;
         const Scope& ps = p->scopes.data[pd.scope];
         if (ps.kind != ScopeKind::Function || ps.owner != fn) continue;
-        if (has_pack) return -1;  // a pack that is not last: not deduced
+        if (has_pack) mid_pack = true;  // a pack that is not last: not deduced, left empty
         if (pd.flags & kDeclPack) {
+            if (has_pack) return -1;
             has_pack = true;
+            pack_at = declared;
             continue;
         }
         ++declared;
         if (pd.init == 0) needed = declared;
     }
-    if (has_pack && ft.c >= declared &&
+    if (mid_pack) {
+        // ([temp.deduct.type]/10: a pack that is not last takes no part in deduction, and is empty
+        // unless it is written: each argument is then for the parameter it stands in line with.)
+        if (written_count != 0 || from_target || ft.c != declared + 1 || pack_at >= declared) return -1;
+        if (type_of(s, canonical(s, s->type_lists.data[ft.b + pack_at])).kind != TypeKind::PackExpansion) return -1;
+        has_pack = false;
+    } else if (has_pack && ft.c >= declared &&
         !(ft.c == declared + 1 && type_of(s, canonical(s, s->type_lists.data[ft.b + declared])).kind == TypeKind::PackExpansion)) {
         // A parameter pack of the class's own pack, "static R f(const D&, Ps... ps)" in an
         // instance of the class: its parameters are there already, one for each element.
@@ -3410,7 +3420,7 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
         declared = ft.c;
         has_pack = false;
     }
-    if (ft.c != declared + (has_pack ? 1u : 0u)) return -1;
+    if (ft.c != declared + (has_pack || mid_pack ? 1u : 0u)) return -1;
     if ((argc < needed && !address) || (argc > declared && !has_pack && !(ft.flags & kTypeVariadic))) return 0;
     if (has_pack && !from_target) {
         // Each argument from the pack's place on against the pack's pattern, adjusted as a
@@ -3519,7 +3529,7 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
         }
     }
     for (u32 i = 0; i < argc && i < declared; ++i) {
-        QualType param = s->type_lists.data[ft.b + i];
+        QualType param = s->type_lists.data[ft.b + i + (mid_pack && i >= pack_at ? 1u : 0u)];
         // (A list in braces is converted to a parameter that names none of the template's
         // parameters, "std::initializer_list<FRDGResourceRef>"; what else it may be given to,
         // and deduce, is not followed here.)

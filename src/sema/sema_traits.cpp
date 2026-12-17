@@ -2429,6 +2429,13 @@ bool trait_value(Sema* s, Trait trait, const QualType* types, u32 count, Value* 
                     // default;" of a move-only type.)
                     if (move && (facts & kClassDefaultedMove)) against &= ~kClassDeletedCopy;
                     if (!(facts & against)) result = Answer::Yes;
+                } else if (!is_ref) {
+                    // From anything else: a constructor the class declares takes it, and one the
+                    // user declares is never trivial ([class.default.ctor], [class.copy.ctor]),
+                    // "std::string" from a "const char*".
+                    Expr given = expr_of_declared(s, types[1], false);
+                    OverloadResult chosen = given.type != 0 ? constructors_for(s, t0 & ~kQualMask, &given, 1, false, false, true) : OverloadResult{};
+                    if (chosen.kind == Overload::Chosen && chosen.decl != 0 && chosen.implicit == kImplicitNone) result = Answer::No;
                 }
             }
             break;
@@ -2544,6 +2551,23 @@ bool trait_value(Sema* s, Trait trait, const QualType* types, u32 count, Value* 
                         result = Answer::No;
                     } else if (trait == Trait::IsAssignable) {
                         result = assignable_from_scalar(s, target & ~kQualMask, types[1], false, why);
+                    } else if (trait == Trait::IsNothrowAssignable) {
+                        // (Nothrow: the operator= overload resolution chooses, as it is declared,
+                        // "std::string" from a "const char*".)
+                        Expr operands[2] = {expr_of_declared(s, types[0], false), expr_of_declared(s, types[1], false)};
+                        OverloadResult r = operands[0].type != 0 && operands[1].type != 0
+                                               ? resolve_operator(s, 0, kNameOperatorTok + static_cast<u32>(Tok::Equal), operands, 2, false)
+                                               : OverloadResult{};
+                        if (r.kind == Overload::None) result = Answer::No;
+                        if (r.kind == Overload::Chosen && r.decl != 0) {
+                            const DeclSyntax* fx = syntax_or_null(s, r.decl);
+                            if (chosen_deleted(s, r.decl)) {
+                                result = Answer::No;
+                            } else if (fx != nullptr && !(fx->extra & kSyntaxDefaulted)) {
+                                int no_throw = noexcept_in(s, r.decl, r.inst);
+                                if (no_throw >= 0) result = answer(no_throw == 1);
+                            }
+                        }
                     }
                     break;
                 }

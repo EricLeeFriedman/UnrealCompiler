@@ -479,6 +479,7 @@ enum class DiagCode : u16 {
     CaseOutsideSwitch,
     UndeclaredLabel,
     IncompleteObject,
+    ThisOutsideMember,
     ReferenceWithoutInitializer,
     VirtualInUnion,
     DeletedFunction,

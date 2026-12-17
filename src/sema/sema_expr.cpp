@@ -8340,6 +8340,7 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
             return e;
         }
         case NodeKind::This: {
+            if (t->free_function && t->cls == 0 && !t->in_template && t->body_inst == 0 && s->unevaluated == 0) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::ThisOutsideMember);
             if (t->cls == 0 || !t->this_known) return unknown();
             QualType cls = t->this_type != 0 ? t->this_type : type_record(s, tag_key(s, t->cls), 0);
             return prvalue(type_pointer(s, cls | (t->is_const ? u32{kQualConst} : 0u)));
@@ -8871,6 +8872,7 @@ void typer_begin(Sema* s, Typer* t, u32 function) {
     const Scope& scope = p->scopes.data[d.scope];
     const DeclSyntax* sx = syntax_or_null(s, function);
     bool is_static = sx != nullptr && (sx->extra & kSyntaxStatic) != 0;
+    t->free_function = d.kind == DeclKind::Function && scope.kind == ScopeKind::Namespace && !(d.flags & kDeclFriend);
     if (scope.kind == ScopeKind::Class && scope.owner != 0 && !(d.flags & kDeclFriend)) {
         // A definition outside the class does not repeat "static": the declaration inside says.
         // (One written in the class says for itself: "static int f(int)" beside "int f() const".)

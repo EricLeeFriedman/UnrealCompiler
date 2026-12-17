@@ -303,6 +303,7 @@ Sema/gnu-attributes.c
 Sema/i386-linux-android.c
 Sema/implicit-builtin-freestanding.c
 Sema/implicit-int-float-narrowing.cpp
+Sema/incompatible-sign.cpp
 Sema/init-struct-qualified.c
 Sema/init-vector.c
 Sema/int-arith-convert.c

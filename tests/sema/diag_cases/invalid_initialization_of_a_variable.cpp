@@ -22,6 +22,12 @@ void valid(int i, float f, void* vp, char* cp, S s, Conv c, Ptr p, Derived* d, i
     int k(f);
     long l = 'a';
     double dd = 1;
+    a = f;
+    cp = 0;
+    vp = cp;
+    cp = p;
+    ip = ip;
+    a = c;
 }
 
 void wrong(int i, float f, void* vp, char* cp, S s, Base* bp, double* dp) {
@@ -34,6 +40,12 @@ void wrong(int i, float f, void* vp, char* cp, S s, Base* bp, double* dp) {
     int* h = dp;        // error
     int k(s);           // error
     char* m = 1;        // error
+    f = cp;             // error
+    cp = f;             // error
+    i = s;              // error
+    cp = s;             // error
+    dp = cp;            // error
+    bp = dp;            // error
 }
 
 template <class T>

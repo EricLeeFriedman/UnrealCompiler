@@ -7172,6 +7172,49 @@ static bool class_uses_base_assignment(Sema* s, QualType self) {
     return false;
 }
 
+// A value of a number, an enumeration or a pointer type that is made from the expression
+// `value_node` ("T x = e;", "T x(e);", "x = e;") when that has a type of its own that can
+// certainly not be converted to it: an error. Only where sema is sure: not in a template, not
+// where it is only judged, and in C only a pointer made a number or a number made a pointer
+// where the number is a float, or a struct made a scalar (the rest is a warning there).
+void report_invalid_conversion(Sema* s, Typer* t, QualType type, u32 value_node) {
+    const Parser* p = s->p;
+    if (value_node == 0 || t->in_template || t->judging || t->body_inst != 0 || s->unevaluated != 0) return;
+    if (p->nodes.data[value_node].kind == NodeKind::InitList) return;
+    const Type to = canonical_type(s, type);
+    bool to_pointer = to.kind == TypeKind::Pointer;
+    bool to_number = to.kind == TypeKind::Builtin && to.builtin != Builtin::Void;
+    if (!to_pointer && !to_number) return;
+    Expr value = type_expr(t, value_node, 0);
+    if (value.type == 0 || is_unresolved(s, value.type) || value.is_list || value.is_null) return;
+    const Type from = canonical_type(s, value.type);
+    bool from_pointer = from.kind == TypeKind::Pointer;
+    bool from_floating = from.kind == TypeKind::Builtin && (from.builtin == Builtin::Float || from.builtin == Builtin::Double || from.builtin == Builtin::LongDouble);
+    bool to_floating = to_number && (to.builtin == Builtin::Float || to.builtin == Builtin::Double || to.builtin == Builtin::LongDouble);
+    if (p->lang_c) {
+        // (A number from a pointer, "int i = p;", is a warning in C: only a float is an error.)
+        bool bad = (to_floating && from_pointer) || (to_pointer && from_floating) ||
+                   (from.kind == TypeKind::Record && (to_pointer || to_number));
+        if (!bad) return;
+    } else {
+        if (expr_converts(s, value, canonical(s, type) & ~kQualMask) != 0) return;
+    }
+    sema_report(s, p->nodes.data[value_node].tok, DiagSeverity::Error, DiagCode::InvalidConversion);
+}
+
+// A variable of a number, an enumeration or a pointer type "T x = e;" (or "T x(e);").
+void report_invalid_initialization(Sema* s, Typer* t, u32 decl, QualType type) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if (d.init == 0) return;
+    u32 value_node = d.init;
+    if (p->nodes.data[d.init].kind == NodeKind::ParenInit) {
+        value_node = p->nodes.data[d.init].first;
+        if (value_node == 0 || p->nodes.data[value_node].next != 0) return;
+    }
+    report_invalid_conversion(s, t, type, value_node);
+}
+
 Expr assign_expr(Typer* t, const Node& n, u32 depth) {
     Sema* s = t->s;
     u32 right_node = s->p->nodes.data[n.first].next;
@@ -7184,6 +7227,7 @@ Expr assign_expr(Typer* t, const Node& n, u32 depth) {
         return unknown();
     }
     operands[1] = type_expr(t, right_node, depth + 1);
+    if (static_cast<Tok>(n.op) == Tok::Equal && operands[0].category == kLvalue) report_invalid_conversion(s, t, operands[0].type, right_node);
     // (The operator's token, where the using-directives of the blocks around it are found: "using
     // namespace UE::MovieScene; Field |= Type;". Typing the operands set it to theirs.)
     t->op_tok = n.tok;
@@ -11487,43 +11531,6 @@ static void put_constructor(Sema* s, QualType cls, const OverloadResult& r, Aren
 // statement declares, "|" between them: the parameter types of the constructor that initializes
 // it, "(const~T~&)"; "-" if none does (not a class, a reference, an aggregate's braces, a value
 // that is the object); "?" if it is not known; "*" in a template that has no arguments.
-// A variable of a number, an enumeration or a pointer type "T x = e;" (or "T x(e);") whose value
-// has a type of its own that can certainly not be converted to it: an error. Only where sema is
-// sure: not in a template, not where it is only judged, and in C only a pointer made a number
-// or a number made a pointer where the number is a float, or a struct made a scalar or the
-// other way (the rest is a warning there).
-static void report_invalid_initialization(Sema* s, Typer* t, u32 decl, QualType type) {
-    const Parser* p = s->p;
-    const Decl& d = p->decls.data[decl];
-    if (d.init == 0 || t->in_template || t->judging || t->body_inst != 0 || s->unevaluated != 0) return;
-    NodeKind init_kind = p->nodes.data[d.init].kind;
-    if (init_kind == NodeKind::InitList) return;
-    u32 value_node = d.init;
-    if (init_kind == NodeKind::ParenInit) {
-        value_node = p->nodes.data[d.init].first;
-        if (value_node == 0 || p->nodes.data[value_node].next != 0) return;
-    }
-    const Type to = canonical_type(s, type);
-    bool to_pointer = to.kind == TypeKind::Pointer;
-    bool to_number = to.kind == TypeKind::Builtin && to.builtin != Builtin::Void;
-    if (!to_pointer && !to_number) return;
-    Expr value = type_expr(t, value_node, 0);
-    if (value.type == 0 || is_unresolved(s, value.type) || value.is_list || value.is_null) return;
-    const Type from = canonical_type(s, value.type);
-    bool from_pointer = from.kind == TypeKind::Pointer;
-    bool from_floating = from.kind == TypeKind::Builtin && (from.builtin == Builtin::Float || from.builtin == Builtin::Double || from.builtin == Builtin::LongDouble);
-    bool to_floating = to_number && (to.builtin == Builtin::Float || to.builtin == Builtin::Double || to.builtin == Builtin::LongDouble);
-    if (p->lang_c) {
-        // (A number from a pointer, "int i = p;", is a warning in C: only a float is an error.)
-        bool bad = (to_floating && from_pointer) || (to_pointer && from_floating) ||
-                   (from.kind == TypeKind::Record && (to_pointer || to_number));
-        if (!bad) return;
-    } else {
-        if (expr_converts(s, value, canonical(s, type) & ~kQualMask) != 0) return;
-    }
-    sema_report(s, p->nodes.data[value_node].tok, DiagSeverity::Error, DiagCode::InvalidConversion);
-}
-
 static Str annotate_declarations(Sema* s, Typer* t, u32 node, Arena* scratch) {
     const Parser* p = s->p;
     const Node n = p->nodes.data[node];

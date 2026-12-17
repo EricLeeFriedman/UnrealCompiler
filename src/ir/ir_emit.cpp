@@ -165,6 +165,7 @@ struct LambdaInfo {
     u32 pack_param;      // it captures the elements of the enclosing function's parameter pack: that
     u32 pack_count;      //   pack, how many elements it has,
     u32 pack_type_at;    //   and where their types are in Sema::type_lists
+    bool copy_this;      // "[*this]": the closure holds a copy of the object at this_offset, not a pointer to it
     bool has_objects;    // a capture is a copy of an object with a constructor or a destructor: the
                          // closure is ended where it was made, and is not copied yet
     bool invoker;        // "lambda.N.invoke", the function it converts to, is defined
@@ -21184,18 +21185,36 @@ i32 lambda_info(Emit* e, u32 lambda) {
         fail(e, "a lambda with no body");
         return -1;
     }
-    // "[*this]" copies the object, which is not done yet.
+    bool copy_this = false;
+    u32 this_slot = 0;  // how many captures come before the copy of *this
+    u32 items = 0;
     for (u32 tok = ln.tok + 1, steps = 0; steps < 256 && !tok_is(s, tok, Tok::RSquare); ++tok, ++steps) {
         Tok kind = tok_at(s, tok).kind;
         if (kind == Tok::LParen || kind == Tok::LBrace || kind == Tok::LSquare) break;
         // (Not "&Self = *this", an init-capture of a reference to it.)
         bool first = tok == ln.tok + 1 || tok_is(s, tok - 1, Tok::Comma);
+        bool default_capture = (kind == Tok::Equal || kind == Tok::Amp) && (tok_is(s, tok + 1, Tok::Comma) || tok_is(s, tok + 1, Tok::RSquare));
         if (first && kind == Tok::Star && kw_at(s, tok + 1) == Kw::this_) {
+            copy_this = true;
+            this_slot = items;
+        }
+        // (The copy sits among the captures where it is written in the list, as clang's closure has it.)
+        if (first && !default_capture) ++items;
+    }
+    // ("[*this]": the object is copied into the closure, byte for byte: a class with no constructor
+    // or destructor to run.)
+    u64 this_bytes = 0;
+    u32 this_align = 0;
+    if (copy_this) {
+        Why this_why = Why::None;
+        if (e->this_class == 0 || !bytes_type(s, e->this_class, 0) || needs_destruction(s, e->this_class, 0) || !sema_size_align(s, e->this_class, &this_bytes, &this_align, &this_why) ||
+            this_bytes == 0) {
             fail(e, "a lambda that captures a copy of *this");
             return -1;
         }
     }
     LambdaInfo info = {};
+    info.copy_this = copy_this;
     info.node = lambda;
     info.inst = inst;
     info.bind = bind;
@@ -21209,7 +21228,19 @@ i32 lambda_info(Emit* e, u32 lambda) {
     // a class with "alignas(16)" in it. A class with the closure as a member places it so, as
     // Slate's TBaseFunctorDelegateInstance does a lambda that captures an FToolBarStyle.)
     u32 required = 1;
-    for (u32 i = 0; i < info.capture_count; ++i) {
+    info.this_offset = kNoThis;
+    bool this_placed = false;
+    for (u32 i = 0; i <= info.capture_count; ++i) {
+        if (copy_this && !this_placed && (i == this_slot || i == info.capture_count) && e->this_class != 0 && lambda_uses_this(e, lambda)) {
+            u32 held_align = this_align > 1 ? this_align : 1;
+            info.size = (info.size + held_align - 1) / held_align * held_align;
+            info.this_offset = info.size;
+            info.size += static_cast<u32>(this_bytes);
+            if (info.align < held_align) info.align = held_align;
+            info.this_class = e->this_class;
+            this_placed = true;
+        }
+        if (i == info.capture_count) break;
         Capture* c = &m->captures.data[info.first_capture + i];
         if (!c->by_ref) {
             u32 by_type = sema_required_align(s, c->type);
@@ -21263,8 +21294,7 @@ i32 lambda_info(Emit* e, u32 lambda) {
         info.size += size;
         if (align > info.align) info.align = align;
     }
-    info.this_offset = kNoThis;
-    if (e->this_class != 0 && lambda_uses_this(e, lambda)) {
+    if (!copy_this && e->this_class != 0 && lambda_uses_this(e, lambda)) {
         info.size = (info.size + 7) / 8 * 8;
         info.this_offset = info.size;
         info.size += 8;
@@ -21589,7 +21619,16 @@ Val lambda_expr(Emit* e, u32 node) {
         Str field = offset_address(e, closure, info.this_offset);
         if (e->why != nullptr) return Val{};
         ensure_block(e);
-        putf(e->out, "  store ptr %.*s, ptr %.*s, align 8\n", S(self), S(field));
+        if (info.copy_this) {
+            u64 bytes = 0;
+            u32 align = 0;
+            Why copy_why = Why::None;
+            if (!sema_size_align(s, info.this_class, &bytes, &align, &copy_why)) return fail(e, "a lambda that captures a copy of *this");
+            e->m->uses_memcpy = true;
+            putf(e->out, "  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %.*s, ptr align 1 %.*s, i64 %llu, i1 false)\n", S(field), S(self), static_cast<unsigned long long>(bytes));
+        } else {
+            putf(e->out, "  store ptr %.*s, ptr %.*s, align 8\n", S(self), S(field));
+        }
     }
     if (!info.emitted && !info.generic) {
         e->m->lambdas.data[index].emitted = true;
@@ -22067,7 +22106,12 @@ bool emit_lambda(Emit* outer, u32 index, const char** why) {
             }
         }
         if (e->this_class != 0 && e->why == nullptr) {
-            putf(e->out, "  %%this.at = getelementptr inbounds i8, ptr %%closure, i64 %u\n  %%this = load ptr, ptr %%this.at, align 8\n", info.this_offset);
+            if (info.copy_this) {
+                // (The copy in the closure is the object "this" points to.)
+                putf(e->out, "  %%this = getelementptr inbounds i8, ptr %%closure, i64 %u\n", info.this_offset);
+            } else {
+                putf(e->out, "  %%this.at = getelementptr inbounds i8, ptr %%closure, i64 %u\n  %%this = load ptr, ptr %%this.at, align 8\n", info.this_offset);
+            }
             put(e->out, str_lit("  store ptr %this, ptr %this.addr, align 8\n"));
         }
         for (u32 i = 0; i < count && e->why == nullptr; ++i) {

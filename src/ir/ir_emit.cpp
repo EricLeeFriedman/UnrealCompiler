@@ -5925,6 +5925,16 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
             QualType wanted = typed.type != 0 && canonical_type(s, typed.type).kind == TypeKind::MemberPointer ? typed.type : given.type;
             return member_function_value(e, static_cast<u32>(given.value), static_cast<u32>(given.value >> 32), wanted);
         }
+        if (find_binding(s, e->typer.env.inst, decl, &given) && given.kind == ArgKind::Value && given.reserved == kArgVariable) {
+            // A variable it refers to: that variable; its address, for a pointer.
+            Val variable = declared_expr(e, node, static_cast<u32>(given.value));
+            if (e->why != nullptr || canonical_type(s, given.type).kind != TypeKind::Pointer) return variable;
+            if (!variable.is_lvalue) return fail(e, "a template's pointer parameter to a variable with no address");
+            variable.is_lvalue = false;
+            variable.type = canonical(s, given.type) & ~kQualMask;
+            variable.scalar = scalar_of(s, variable.type);
+            return variable;
+        }
         if (find_binding(s, e->typer.env.inst, decl, &given) && given.kind == ArgKind::Value && given.reserved == kArgMember) {
             // A pointer to a data member: the member's offset.
             char* text = static_cast<char*>(arena_push(e->scratch, 24, 1));
@@ -12470,7 +12480,7 @@ Val operator_call(Emit* e, u32 node) {
         Val sides[2] = {};
         Str places[2] = {};
         // (The class whose operator<=> it is: an operand of another class is made one of it by
-        // a constructor, "Val == Ref" by "Val(const Ref&)".)
+        // a constructor, "Val == Ref" by "Val(const Ref&)"; so is a number, "W == 1" by "W(int)".)
         QualType three_type = expr_decl_type(s, callee, callee_inst);
         const Type tt = three_type != 0 && !is_unresolved(s, three_type) ? canonical_type(s, three_type) : Type{};
         const Type taken = tt.kind == TypeKind::Function && tt.c != 0 ? canonical_type(s, s->type_lists.data[tt.b]) : Type{};
@@ -12481,7 +12491,8 @@ Val operator_call(Emit* e, u32 node) {
         if (cls == 0 || canonical_type(s, cls).kind != TypeKind::Record) return fail(e, "an operator== given beside a defaulted operator<=> that takes this");
         for (u32 i = 0; i < 2 && e->why == nullptr; ++i) {
             Expr operand = body_expr(&e->typer, operands[i]);
-            if (operand.type != 0 && canonical_type(s, operand.type).kind == TypeKind::Record && (canonical(s, operand.type) & ~kQualMask) != cls) {
+            TypeKind operand_kind = operand.type != 0 ? canonical_type(s, operand.type).kind : TypeKind::None;
+            if ((operand_kind == TypeKind::Record || operand_kind == TypeKind::Builtin || operand_kind == TypeKind::Enum) && (canonical(s, operand.type) & ~kQualMask) != cls) {
                 places[i] = converted_for_reference(e, operands[i], cls | kQualConst);
                 if (e->why != nullptr) return Val{};
                 if (places[i].len != 0) continue;
@@ -19475,7 +19486,7 @@ void put_local_slots(Emit* e, u32 node, u32 depth) {
 // How a function or a variable is seen from other object files.
 // Whether an instance's arguments name the closure of a lambda written in the initializer of
 // a variable declared static, or an enum with no name: a type another object file may name too
-// for another.
+// for another. (Or a variable this object file has alone.)
 // Whether `fn` is a function of a namespace declared static: one another object file may have
 // a function of the same name for, with other lambdas and classes in it.
 static bool static_namespace_function(Sema* s, u32 fn) {
@@ -19489,11 +19500,20 @@ static bool static_namespace_function(Sema* s, u32 fn) {
     return has_specifier(s, fn, Kw::static_);
 }
 
+static const char* plain_linkage_of(Sema* s, u32 decl, u32 inst, bool is_function, bool* comdat);
+
 static bool static_closure_walk(Sema* s, u32 inst, u32 depth) {
     for (u32 i = inst; i != 0 && depth < 4; i = s->insts.data[i].parent) {
         const Inst& in = s->insts.data[i];
         for (u32 k = 0; k < in.arg_count + in.bind_count; ++k) {
             const TArg& arg = s->targs.data[k < in.arg_count ? in.first_arg + k : in.first_bind + (k - in.arg_count)];
+            if (arg.kind == ArgKind::Value && arg.reserved == kArgVariable) {
+                // (A variable this object file has alone, "constexpr int perm4[][4]", or its
+                // address: another object file's of that name is another.)
+                bool comdat = false;
+                if (plain_linkage_of(s, static_cast<u32>(arg.value), static_cast<u32>(arg.value >> 32), false, &comdat)[0] == 'i') return true;
+                continue;
+            }
             if (arg.kind != ArgKind::Type || arg.type == 0 || is_unresolved(s, arg.type)) continue;
             QualType t = canonical(s, arg.type);
             for (u32 steps = 0; steps < 8; ++steps) {

@@ -85,9 +85,11 @@ On 2026-12-15, with C's implicit declarations (#637), the C library's `__builtin
 | GCC torture (`gcc.c-torture/execute`) | 1,708 | 1,437 | 1,433 | 99.7% |
 | llvm-test-suite `SingleSource`, C | 391 | 231 | 230 | 99.6% |
 | llvm-test-suite `SingleSource`, C++ (Windows) | 123 | 102 | 102 | 100% |
-| MSVC STL `tests/std` (Windows) | 822 | 763 | 712 | 93.3% |
+| MSVC STL `tests/std` (Windows) | 822 | 763 | 730 | 95.7% |
 | clang `-verify`, C and C++ | 3,963 | 3,540 | 557 | 15.7% |
 | clang, valid code compiled (`clang-accept`) | 3,963 | 610 | 501 | 82.1% |
+
+The MSVC STL row was measured on 2026-12-16.
 
 Before those changes 523 passed (36.4%): 691 tests called a function that was never declared,
 which C89 allows (most call `abort()` and `exit()` with no header), and 248 called a library

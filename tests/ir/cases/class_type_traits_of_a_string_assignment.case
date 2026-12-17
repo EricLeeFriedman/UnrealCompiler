@@ -1,0 +1,22 @@
+// Traits asked of a class beside a pointer or a number, as <type_traits> asks them of
+// std::string and "const char*": assigned to though it is no lvalue, never trivially
+// constructed from it.
+struct Private { constexpr int get() const { return 0; } };
+struct Narrow : private Private {};
+struct Lit { constexpr Lit(int) {} int a; };
+struct Dyn { Dyn() {} };
+struct Text {
+  Text(const char*) {}
+  Text& operator=(const char*) { return *this; }
+};
+
+int run() {
+  int bits = 0;
+  if (__is_assignable(Text, const char*)) bits |= 1;
+  if (__is_trivially_constructible(Text, const char*)) bits |= 2;
+  if (__is_assignable(volatile Text, const char*)) bits |= 4;
+  if (__is_literal_type(Narrow)) bits |= 8;
+  if (__is_literal_type(Lit)) bits |= 16;
+  if (!__is_literal_type(Dyn)) bits |= 32;
+  return bits;
+}

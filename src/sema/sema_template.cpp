@@ -1683,6 +1683,36 @@ static QualType param_for_arg(Sema* s, Type f, u32 i, bool* in_pack) {
     return i < f.c ? s->type_lists.data[f.b + i] : 0;
 }
 
+// A parameter's type as deduction meets it: what a reference refers to, unqualified.
+static QualType deduced_form(Sema* s, QualType t) {
+    t = canonical(s, t);
+    const Type tr = type_of(s, t);
+    if (tr.kind == TypeKind::LValueRef || tr.kind == TypeKind::RValueRef) t = canonical(s, tr.a);
+    return t & ~kQualMask;
+}
+
+// Whether, over the first `argc` arguments, each bare template parameter of `general` is met by
+// one type of `special`'s: "(I, I)" from "(const E*, const A&)" is not.
+static bool deduced_alike(Sema* s, Type general, Type special, u32 argc) {
+    for (u32 i = 0; i < argc; ++i) {
+        bool in = false;
+        bool special_in = false;
+        QualType yi = param_for_arg(s, general, i, &in);
+        QualType xi = param_for_arg(s, special, i, &special_in);
+        if (yi == 0 || xi == 0) break;
+        if (in) continue;  // (a pack's pattern takes each element on its own)
+        yi = deduced_form(s, yi);
+        if (type_of(s, yi).kind != TypeKind::Param) continue;
+        for (u32 j = i + 1; j < argc; ++j) {
+            QualType yj = param_for_arg(s, general, j, &in);
+            QualType xj = param_for_arg(s, special, j, &special_in);
+            if (yj == 0 || xj == 0 || in) break;
+            if (deduced_form(s, yj) == yi && deduced_form(s, xj) != deduced_form(s, xi)) return false;
+        }
+    }
+    return true;
+}
+
 static int guide_order(Sema* s, Type a, Type b, u32 argc) {
     bool a_better = false;
     bool b_better = false;
@@ -1700,6 +1730,11 @@ static int guide_order(Sema* s, Type a, Type b, u32 argc) {
         if (order < 0) a_better = true;
         if (order > 0) b_better = true;
     }
+    // (One is more specialized only if the other's parameters are deduced from its own with one
+    // type for each template parameter: "(const E*, const A&)" is not more specialized than
+    // "(I, I)", whose I would be both "const E*" and "A".)
+    if (a_better && !deduced_alike(s, b, a, argc)) a_better = false;
+    if (b_better && !deduced_alike(s, a, b, argc)) b_better = false;
     // (Alike so far: one whose arguments all met parameters of their own over one that took some
     // into a pack, [temp.deduct.partial]/11, "Lock(adopt_t, Ms&...)" over "Lock(Ms&...)" for
     // "Lock(adopt)".)

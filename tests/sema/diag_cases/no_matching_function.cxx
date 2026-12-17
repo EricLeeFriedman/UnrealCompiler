@@ -48,3 +48,11 @@ void in_template(T t) {
 void unevaluated() {
     (void) sizeof(f());  // error
 }
+
+// "(f)(x)" with a using-declaration in the function: the using-declaration's functions are candidates.
+namespace lib { bool probe(float); bool probe(double); }
+bool (probe)(int);
+bool parenthesized() {
+    using lib::probe;
+    return (probe)(1.0f);
+}

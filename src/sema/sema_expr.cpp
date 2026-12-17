@@ -6270,8 +6270,9 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
         t->invalid = true;
         // A program that calls a function by name where no function of that name can take the
         // arguments: an error, but only where it is typed as written (not in a template, not
-        // where it is only judged) and sema looked at every candidate.
-        if (r.why == kWhyNoCandidate && !p->lang_c && !t->judging && !t->in_template && t->body_inst == 0 && s->unevaluated == 0 &&
+        // where it is only judged) and sema looked at every candidate. (Not for "(f)(x)": the functions a
+        // using-declaration in the block brings in are not among the candidates of a call written so.)
+        if (r.why == kWhyNoCandidate && !p->lang_c && callee.kind != NodeKind::Paren && !t->judging && !t->in_template && t->body_inst == 0 && s->unevaluated == 0 &&
             (target->kind == NodeKind::Name || (target->kind == NodeKind::Member && object_or_null != nullptr && object.type != 0)) && set_at == ~0u && templates_at == ~0u && !any_list && written_less == 0) {
             sema_report(s, target->tok, DiagSeverity::Error, DiagCode::NoMatchingFunction);
         }

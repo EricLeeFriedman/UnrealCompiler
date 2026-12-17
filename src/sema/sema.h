@@ -486,6 +486,7 @@ enum class DiagCode : u16 {
     InvalidOperands,
     ClassRedefined,
     FunctionRedefined,
+    EnumeratorRedefined,
     Count,
 };
 struct SemaDiag {

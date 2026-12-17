@@ -65,14 +65,13 @@ L3:
   %t19 = load i64, ptr %t18, align 8
   %t20 = or i64 %t19, %t16
   store i64 %t20, ptr %t18, align 8
-  %t21 = load i64, ptr @"static.24.0", align 8
-  %t22 = load ptr, ptr %this.addr, align 8
-  %t23 = getelementptr inbounds i8, ptr %t22, i64 8
-  %t24 = load i64, ptr %t23, align 8
-  %t25 = or i64 %t24, %t21
-  store i64 %t25, ptr %t23, align 8
-  %t26 = load ptr, ptr %this.addr, align 8
-  ret ptr %t26
+  %t21 = load ptr, ptr %this.addr, align 8
+  %t22 = getelementptr inbounds i8, ptr %t21, i64 8
+  %t23 = load i64, ptr %t22, align 8
+  %t24 = or i64 %t23, 6
+  store i64 %t24, ptr %t22, align 8
+  %t25 = load ptr, ptr %this.addr, align 8
+  ret ptr %t25
 }
 
 $"??0W@?1??outer@@YAHH@Z@QEAA@_N@Z" = comdat any
@@ -143,6 +142,4 @@ $"??_GW@?1??outer@@YAHH@Z@UEAAPEAXI@Z" = comdat any
 declare dso_local void @_purecall()
 
 declare dso_local void @"??3@YAXPEAX_K@Z"(ptr, i64)
-
-@"static.24.0" = internal global i64 6, align 8
 

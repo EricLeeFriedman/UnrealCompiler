@@ -513,6 +513,8 @@ struct Emit {
     bool eh_begun;               // eh_begin has run: the pool is given back as the function ends
     u32 eh_first;                // the function's cleanup pads: Module::eh_pool from here,
     u32 eh_count;                //   so many
+    bool eh_nothrow;             // the function is declared not to throw: what leaves it terminates
+    u32 eh_terminate;            //   (the code of the pad that does, once made; 0, not yet)
     const char* why;       // not null: the function cannot be generated, and this is what stopped it
     EmitStacks stacks;     // last: emit_clear zeroes everything before it
 };
@@ -6216,10 +6218,13 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
     v.is_lvalue = true;
     bool local = d.kind == DeclKind::Param || (d.flags & kDeclLocal) != 0;
     if (local && e->seh_filter) return seh_recovered(e, decl, declared);
-    if (local && d.kind == DeclKind::Var && e->typer.lambda_count != 0 && d.tok < p->nodes.data[e->typer.lambdas[e->typer.lambda_count - 1]].tok &&
-        has_specifier(s, decl, Kw::constexpr_)) {
-        // A constexpr number of the function a lambda is written in, which the lambda does not
-        // capture: its value.
+    bool outer_local = local && d.kind == DeclKind::Var &&
+                       ((e->typer.lambda_count != 0 && d.tok < p->nodes.data[e->typer.lambdas[e->typer.lambda_count - 1]].tok) ||
+                        (e->typer.function != 0 && d.tok < p->decls.data[e->typer.function].tok));
+    if (outer_local && node != e->place_of && (has_specifier(s, decl, Kw::constexpr_) || (qt_quals(canonical(s, declared)) & kQualConst))) {
+        // A constant number of the function a lambda or a local class is written in, which the
+        // lambda does not capture: its value. ("throw magic;" in a member function of a class
+        // in the function that declares "constexpr int magic".)
         Value known = {};
         Why known_why = Why::None;
         Scalar known_as = scalar_of(s, declared);
@@ -15236,12 +15241,14 @@ void co_return_statement(Emit* e, u32 node) {
     branch(e, e->co_final);
 }
 
-// A parameter of `type` passed by address, at `from`, moved to `to`: the coroutine's copy.
-static void co_param_copy(Emit* e, u32 node, QualType type, Str from, Str to) {
+// An object of class `type` made at `to` by moving the one at `from`, by the constructor a
+// move chooses: a coroutine's copy of a parameter passed by address, a range-based for's
+// variable from the "V&&" that "*it" gives.
+static void move_construct(Emit* e, u32 node, QualType type, Str from, Str to) {
     Sema* s = e->s;
     QualType cls = canonical(s, type) & ~kQualMask;
     if (canonical_type(s, cls).kind != TypeKind::Record) {
-        fail(e, "a coroutine's parameter passed by address that is not an object of a class");
+        fail(e, "a move of something that is not an object of a class");
         return;
     }
     Expr given = {};
@@ -15263,7 +15270,7 @@ static void co_param_copy(Emit* e, u32 node, QualType type, Str from, Str to) {
     } else if (r.kind == Overload::Chosen && (r.implicit == kImplicitCopy || r.implicit == kImplicitMove)) {
         call_special(e, cls, r.implicit == kImplicitMove ? kSpecialMove : kSpecialCopy, to, from, false);
     } else {
-        fail(e, "a coroutine's parameter whose class is not moved");
+        fail(e, "a move of an object of a class that is not moved");
     }
 }
 
@@ -15311,7 +15318,7 @@ static void co_begin(Emit* e, u32 node, Str returned, const u32* params, const P
         int len = std::snprintf(text, 16, "%%a%u", i);
         Str from = Str{text, static_cast<u64>(len)};
         Str copy = temp_slot(e, passed[i].size, passed[i].align);
-        co_param_copy(e, node, type, from, copy);
+        move_construct(e, node, type, from, copy);
         if (e->why != nullptr) return;
         ensure_block(e);
         putf(e->out, "  store ptr %.*s, ptr %%v%u, align 8\n", S(copy), params[i]);
@@ -18460,7 +18467,12 @@ void range_for_statement(Emit* e, u32 node) {
             } else {
                 Str from = reference_to(e, element, held);
                 if (e->why != nullptr) return;
-                copy_object(e, slot, from, held & ~kQualMask, false, 0);
+                if (rf.element.category == kXvalue) {
+                    // ("*it" gives "V&&", generator<V&&>'s: the variable is moved from it.)
+                    move_construct(e, node, held, from, slot);
+                } else {
+                    copy_object(e, slot, from, held & ~kQualMask, false, 0);
+                }
                 push_clean(e, slot, held & ~kQualMask);
             }
         } else {
@@ -21827,6 +21839,7 @@ bool emit_lambda(Emit* outer, u32 index, const char** why) {
         put(e->out, e->coroutine ? str_lit(") presplitcoroutine {\nL0:\n") : str_lit(") {\nL0:\n"));
         e->labels = 1;
         e->slots_at = arena_pos(e->out);
+        e->eh_nothrow = false;
         eh_begin(e);
         if (e->this_class != 0) put(e->out, str_lit("  %this.addr = alloca ptr, align 8\n"));
         for (u32 i = 0; i < info.capture_count && e->why == nullptr; ++i) {
@@ -22705,6 +22718,9 @@ bool emit_function(Module* m, u32 fn, u32 inst, Str name, const char** why) {
         putf(e->out, "%s {\nL0:\n", comdat ? " comdat" : "");
         e->labels = 1;
         e->slots_at = arena_pos(e->out);  // where the temporaries' slots go once they are known
+        // (Declared not to throw: "noexcept", or a destructor that is not noexcept(false), nor
+        // of a class with a member or base whose destructor is.)
+        e->eh_nothrow = !e->coroutine && (d.name == kNameDestructor ? e->this_class != 0 && ending_throws(s, e->this_class) == 0 : noexcept_in(s, fn, inst) == 1);
         eh_begin(e);
         if (has_this) {
             put(e->out, str_lit("  %this.addr = alloca ptr, align 8\n"));
@@ -27577,6 +27593,12 @@ static u32 eh_target_now(Emit* e) {
     const EhRegion r = e->eh_regions[e->eh_region_count - 1];
     u32 code = r.next;
     if (!e->m->unwind) return code;
+    if (code == 0 && e->eh_nothrow) {
+        // (Out of a function declared not to throw: to a pad that calls std::terminate, as
+        // clang-cl has it, where the runtime still holds the exception for current_exception.)
+        if (e->eh_terminate == 0) e->eh_terminate = eh_node(e, Str{}, Str{}, Str{}, 0, 0, 0);
+        code = e->eh_terminate;
+    }
     // (Each object's pad is kept with it, and made again only when what comes before it changed:
     // a function may have a few thousand temporaries in one expression, Slate's.)
     for (u32 i = 0; i < e->part_count && e->why == nullptr; ++i) {
@@ -27659,6 +27681,8 @@ static void eh_begin(Emit* e) {
     e->eh_begun = true;
     e->eh_first = e->m->eh_pool_used;
     e->eh_count = 0;
+    e->eh_terminate = 0;
+    eh_mark(e);
 }
 
 // Whether the call on `line` may throw: not a destructor's, nor under /EHsc a C function's.
@@ -27708,6 +27732,9 @@ static bool eh_may_throw(const Emit* e, const char* line, u64 len, u64 call_at) 
 static void eh_end(Emit* e) {
     if (!e->eh_lines || e->why != nullptr) return;
     if (e->seh_personality) {
+        // (A function declared not to throw that has a __try: what leaves it is not stopped, as
+        // there is no other object to destroy; its ";eh" lines stay, as comments.)
+        if (e->eh_count == 1 && e->eh_terminate == 1) return;
         fail(e, "objects to destroy as an exception passes, in a function with a __try");
         return;
     }
@@ -27735,6 +27762,17 @@ static void eh_end(Emit* e) {
             if (current < first_new) last[current] = next;
             ++next;
         }
+    }
+    if (next == first_new && e->eh_count == 1 && e->eh_terminate == 1) {
+        // (Declared not to throw, and nothing in it may: no pad, as clang-cl has none.)
+        for (u64 at = 0; at < text.len;) {
+            const char* line = text.data + at;
+            const char* nl = static_cast<const char*>(std::memchr(line, '\n', text.len - at));
+            u64 len = nl != nullptr ? static_cast<u64>(nl - line) : text.len - at;
+            at += len + 1;
+            if (!eh_starts(line, len, "  ;eh ")) put(e->out, Str{line, nl != nullptr ? len + 1 : len});
+        }
+        return;
     }
     u32 label = first_new;
     code = 0;
@@ -27793,6 +27831,12 @@ static void eh_end(Emit* e) {
         u64 from = arena_pos(e->out) - e->fn_start;
         e->block = n.label;
         e->terminated = false;
+        if (n.type == 0) {
+            use_intrinsic(e, "void @__std_terminate()");
+            putf(e->out, "  call void @__std_terminate() [ \"funclet\"(token %%cl%u) ]\n  unreachable\n", n.label);
+            e->terminated = true;
+            continue;
+        }
         u32 done = 0;
         Str at = n.at;
         if (n.flag.len != 0) {

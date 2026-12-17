@@ -1,0 +1,10 @@
+// A member function of a local class, and a lambda that captures nothing, reading the constants
+// of the function they are written in: their values, as the function's variables are not theirs.
+int f(int x) {
+  constexpr int magic = 1729;
+  const int k = 5;
+  struct S { int g(int y) const { return y > 0 ? magic + k : magic - k; } };
+  auto l = [](int y) { return y * magic; };
+  return S{}.g(x) + l(x);
+}
+int run() { return f(1) - f(-1); }

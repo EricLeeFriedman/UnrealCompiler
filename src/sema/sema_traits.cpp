@@ -1811,6 +1811,42 @@ static Answer class_value_init(Sema* s, QualType t0, const Type& element, Trait 
 
 bool trait_value(Sema* s, Trait trait, const QualType* types, u32 count, Value* out, Why* why);
 
+// Whether the assignment a class is given (it declares none) throws nothing: where each base and
+// member that is a class is assigned from its own kind without throwing. One whose assignment is
+// no plain copy only for a virtual function or base ("class D { virtual ~D(); };") is still given
+// one that does not throw. No for a union is not told here.
+static Answer given_assignment_nothrow(Sema* s, const Type& tt, QualType target, bool rvalue, Why* why) {
+    bool declares = false;
+    bool can_move = false;
+    bool templates = false;
+    Why layout_why = Why::None;
+    const RecordLayout* layout = layout_of(s, tt.a, tt.d, &layout_why);
+    if (layout == nullptr || !assignment_members(s, target & ~kQualMask, &declares, &can_move, &templates) || declares || templates ||
+        (layout->flags & kLayoutUnion)) {
+        return Answer::Unknown;
+    }
+    for (u32 i = 0; i < layout->base_count + layout->field_count; ++i) {
+        QualType part = 0;
+        if (i < layout->base_count) {
+            const BasePlace bp = s->bases.data[layout->first_base + i];
+            const RecordLayout* bl = layout_of(s, bp.decl, bp.inst, &layout_why);
+            if (bl == nullptr || bp.is_virtual) return Answer::Unknown;
+            part = type_record(s, tag_key(s, bl->name_decl != 0 ? bl->name_decl : bl->decl), bl->inst);
+        } else {
+            u32 field = s->field_decls.data[layout->first_field + (i - layout->base_count)];
+            if (s->p->decls.data[field].kind != DeclKind::Field) continue;
+            part = decl_type(s, field, layout->inst);
+            if (part == 0 || is_unresolved(s, part)) return Answer::Unknown;
+            if (type_of(s, canonical(s, part)).kind != TypeKind::Record) continue;
+        }
+        QualType plain_part = canonical(s, part) & ~kQualMask;
+        QualType types2[2] = {type_reference(s, plain_part, false), rvalue ? type_reference(s, plain_part, true) : type_reference(s, plain_part | kQualConst, false)};
+        Value one = {};
+        if (!trait_value(s, Trait::IsNothrowAssignable, types2, 2, &one, why) || one.bits == 0) return Answer::Unknown;
+    }
+    return Answer::Yes;
+}
+
 // Whether the move constructor a class is given (it declares none) throws nothing: where each
 // base and member is moved without throwing, a number or a pointer or a class whose own move does
 // not throw. (With `copy`, the copy constructor it is given, from a const lvalue of each.)
@@ -2600,7 +2636,7 @@ bool trait_value(Sema* s, Trait trait, const QualType* types, u32 count, Value* 
                     // function is declared for these.)
                     TypeKind target_kind = type_of(s, canonical(s, c0.a)).kind;
                     if (target_kind == TypeKind::Builtin || target_kind == TypeKind::Pointer || target_kind == TypeKind::Enum ||
-                        target_kind == TypeKind::MemberPointer || target_kind == TypeKind::Array) {
+                        target_kind == TypeKind::MemberPointer || target_kind == TypeKind::Array || target_kind == TypeKind::Function) {
                         result = Answer::No;
                     }
                 }
@@ -2712,6 +2748,13 @@ bool trait_value(Sema* s, Trait trait, const QualType* types, u32 count, Value* 
                         result = class_assignable(s, target & ~kQualMask, derived, rvalue, false, 0, false);
                     } else if (trait == Trait::IsAssignable) {
                         result = assignable_by_conversion(s, target & ~kQualMask, types[1]);
+                    } else if (assigned_from(s, target & ~kQualMask, types[1], &derived, &rvalue)) {
+                        // (Not assignable at all, "F = C" of a base that F is derived from: neither
+                        // without throwing nor trivially; and not trivially where it is, by a
+                        // constructor or a conversion.)
+                        if (class_assignable(s, target & ~kQualMask, derived, rvalue, false, 0, false) == Answer::No) result = Answer::No;
+                    } else if (assignable_by_conversion(s, target & ~kQualMask, types[1]) == Answer::No) {
+                        result = Answer::No;
                     }
                     break;
                 }
@@ -2861,6 +2904,10 @@ bool trait_value(Sema* s, Trait trait, const QualType* types, u32 count, Value* 
                 // (Nothrow: by the operator= overload resolution chooses, where that is one the
                 // class wrote, and whether it is declared noexcept: "N& operator=(const N&)
                 // noexcept" of a class with no move, which std::swap asks about.)
+                if (result == Answer::Unknown && trait == Trait::IsNothrowAssignable && from_plain.kind == TypeKind::Record && from_plain.a == tt.a && from_plain.d == tt.d &&
+                    !(facts & (kClassUnknown | kClassDeletedCopy | kClassDeletedCopyAssign))) {
+                    result = given_assignment_nothrow(s, tt, target, from.kind != TypeKind::LValueRef, why);
+                }
                 if (result == Answer::Unknown && trait == Trait::IsNothrowAssignable) {
                     Expr operands[2] = {expr_of_declared(s, types[0], false), expr_of_declared(s, types[1], false)};
                     OverloadResult r = operands[0].type != 0 && operands[1].type != 0

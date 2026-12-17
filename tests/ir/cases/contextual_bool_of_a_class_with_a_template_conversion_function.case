@@ -1,0 +1,19 @@
+struct V {
+    template <class T> operator T() const { return T(); }
+};
+struct Explicit {
+    template <class T> explicit operator T() const { return T(1); }
+};
+V get() { return V(); }
+Explicit get_explicit() { return Explicit(); }
+
+bool cast() { V v; return static_cast<bool>(v); }
+bool negated() { V v; return !v; }
+bool either() { return get() || get(); }
+bool both() { return get() && get(); }
+bool branch() { V v; if (v) return true; return false; }
+bool explicit_cast() { Explicit v; return static_cast<bool>(v); }
+bool explicit_negated() { Explicit v; return !v; }
+bool explicit_either() { return get_explicit() || get_explicit(); }
+
+int run() { return cast() + negated() + branch() + explicit_cast() + explicit_negated(); }

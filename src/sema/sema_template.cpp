@@ -4007,9 +4007,18 @@ int deduce_conversion(Sema* s, u32 tmpl, u32 parent, QualType to, u32* inst_out)
         if (wanted_kind != TypeKind::Builtin && wanted_kind != TypeKind::Enum && wanted_kind != TypeKind::Pointer) return -1;
         // ("template <class = void> operator bool()" to bool: the type it is written to give,
         // with what is not deduced from it taken from the defaults.)
-        if (written.kind != TypeKind::Param && (canonical(s, plain) & ~kQualMask) != wanted.type) return -1;
+        // (Not one that names the template's parameters, "operator T*()": deduced below.)
+        if (written.kind != TypeKind::Param && !is_unresolved(s, plain) && (canonical(s, plain) & ~kQualMask) != wanted.type) return -1;
     }
-    if (!deduce_from_argument(&d, pattern, wanted)) return 0;
+    // ([temp.deduct.conv]: where the function type's return is a reference the type referred to is
+    // used, and a cv-qualified one is deduced without them, "operator T&()", "operator T* const()".)
+    QualType deduced_from = pattern;
+    if (canonical_type(s, wanted.type).kind != TypeKind::Record) {
+        const Type pc = canonical_type(s, deduced_from);
+        if (pc.kind == TypeKind::LValueRef || pc.kind == TypeKind::RValueRef) deduced_from = pc.a;
+        deduced_from = canonical(s, deduced_from) & ~kQualMask;
+    }
+    if (!deduce_from_argument(&d, deduced_from, wanted)) return 0;
     // (A parameter only a non-deduced context names, "TArray<typename T::Type>&": its default.)
     if (int filled = deduce_defaults(s, &d, tmpl, parent); filled != 1) return filled;
     u32 inst = temp_inst(s, tmpl, parent, d.slots, d.count);

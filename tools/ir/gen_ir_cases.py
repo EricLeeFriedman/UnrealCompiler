@@ -72,10 +72,12 @@ HOST_DIFFERENCES = {
     "thrown_class_pointers_virtual_bases_and_function_try_blocks": "catching needs the Windows runtime",
     "destructors_run_as_an_exception_passes": "catching needs the Windows runtime",
     "constructor_handlers_and_c_functions_that_may_throw": "catching needs the Windows runtime",
+    "lambda_call_in_try_may_throw": "catching needs the Windows runtime",
     "structured_exceptions_caught_by_filters": "structured exceptions need the Windows runtime",
     "a_filter_that_names_variables_of_its_function": "structured exceptions need the Windows runtime",
     "dynamic_cast_down_and_across_with_type_information": "dynamic_cast needs the Windows runtime",
     "typeid_of_expressions_with_type_information": "typeid needs the Windows runtime",
+    "a_thrown_objects_base_with_a_protected_defaulted_copy": "throwing needs the Windows runtime",
     "typeid_and_dynamic_cast_of_a_class_whose_table_is_in_a_virtual_base": "typeid and dynamic_cast need the Windows runtime",
 }
 # And with a clang other than the pinned 20 (Ubuntu's 18, say), these too.

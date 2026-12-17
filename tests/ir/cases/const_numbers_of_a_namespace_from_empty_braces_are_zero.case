@@ -1,0 +1,19 @@
+// A const number, enum or pointer of a namespace initialized from empty braces, "const char
+// zero{};", is a constant zero: usable in a constant expression, and an object of this module's
+// own where a reference is bound to it.
+enum class Color { Red, Green };
+const char zero{};
+const int none{};
+const Color first{};
+const int* const nowhere{};
+template <class T> bool is_zero(const T& a) { return a == T{}; }
+int sizes[none + 3];
+int run() {
+  int r = sizeof(sizes) / sizeof(sizes[0]);
+  if (is_zero(zero)) r += 10;
+  if (is_zero(none)) r += 100;
+  if (first == Color::Red) r += 1000;
+  if (nowhere == nullptr) r += 10000;
+  static_assert(zero == 0 && none == 0, "");
+  return r;
+}

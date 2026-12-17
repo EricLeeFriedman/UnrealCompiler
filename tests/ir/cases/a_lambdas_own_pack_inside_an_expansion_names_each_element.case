@@ -1,0 +1,17 @@
+// Inside an expansion of a lambda's own template parameter pack, a type that names the pack names
+// the element being expanded: "_Iters[static_cast<iter_difference_t<_Iterator_types>>(_Where)]..."
+// in zip_transform_view's subscript.
+template <class T> using diff_t = typename T::difference_type;
+struct Wide { using difference_type = long long; int* p; int operator[](long long i) const { return p[i]; } };
+struct Narrow { using difference_type = short; int* p; int operator[](short i) const { return p[i] * 10; } };
+int sum() { return 0; }
+template <class... A> int sum(int a, A... r) { return a + sum(r...); }
+int run() {
+  int a[3] = {1, 2, 3};
+  Wide w{a};
+  Narrow n{a};
+  long long at = 2;
+  auto each = [at]<class... Ts>(const Ts&... xs) { return sum(xs[static_cast<diff_t<Ts>>(at)]...); };
+  auto named = []<class... Ts>(const Ts&... xs) { return sum(xs[static_cast<typename Ts::difference_type>(1)]...); };
+  return each(w, n) + named(n, w) * 100;
+}

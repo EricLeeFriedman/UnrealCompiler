@@ -1424,6 +1424,7 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
                 }
                 Expr one = expr_of_declared(s, held, false);
                 one.category = kLvalue;
+                one.is_null = arg.list_elems != 0 && arg.list_count > 1 && ((arg.list_nulls >> i) & 1u) != 0;
                 Conv c = convert(s, one, element, true, false, 0);
                 if (c.rank == Rank::None) return conv_of(Rank::None);
                 if (c.rank == Rank::Unknown) {
@@ -1454,6 +1455,7 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
             if (element_arg.kind == ArgKind::Type && element_arg.type != 0 && !is_unresolved(s, element_arg.type)) {
                 Expr first = expr_of_declared(s, arg.type, false);
                 first.category = arg.list_category;
+                first.is_null = arg.list_elems != 0 && (arg.list_nulls & 1u) != 0;
                 if (convert(s, first, element_arg.type, true, false, 0).rank == Rank::None) return conv_of(Rank::None);
             }
         }
@@ -1479,6 +1481,7 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
                 QualType held = s->type_lists.data[arg.list_elems - 1 + i];
                 if (held != 0) {
                     elems[i] = expr_of_declared(s, held, false);
+                    elems[i].is_null = ((arg.list_nulls >> i) & 1u) != 0;
                 } else {
                     elems[i] = expr_of_declared(s, type_builtin(s, Builtin::Void), false);
                     elems[i].is_list = true;

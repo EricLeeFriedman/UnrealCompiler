@@ -1,0 +1,25 @@
+namespace std {
+template <class E> class initializer_list {
+  const E* b; unsigned long long n;
+public:
+  constexpr initializer_list() noexcept : b(nullptr), n(0) {}
+  constexpr initializer_list(const E* f, unsigned long long c) noexcept : b(f), n(c) {}
+  constexpr const E* begin() const noexcept { return b; }
+  constexpr const E* end() const noexcept { return b + n; }
+};
+}
+struct Name {
+    int first;
+    int size;
+    Name(const char* text) : first(text[0]), size(0) {
+        while (text[size] != 0) ++size;
+    }
+};
+
+int run() {
+    int total = 0;
+    for (const Name& n : {"ab", "cde"}) total += n.first + n.size;
+    const char* more[] = {"f", "gh"};
+    for (const Name& n : more) total += n.first * n.size;
+    return total;
+}

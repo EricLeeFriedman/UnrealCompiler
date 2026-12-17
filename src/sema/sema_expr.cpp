@@ -12544,6 +12544,45 @@ bool body_coroutine(Typer* t, Coroutine* out) {
     return true;
 }
 
+bool coroutine_allocation(Typer* t, const Coroutine& co, const Expr* args, u32 count, CoCall* out, u32* used) {
+    Sema* s = t->s;
+    *out = {};
+    *used = 0;
+    const Type c = canonical_type(s, co.promise);
+    u32 found = 0;
+    u32 inst = 0;
+    Why why = Why::None;
+    if (c.kind != TypeKind::Record || lookup_in_class(s, c.a, c.d, kNameOperatorNew, &found, &inst, &why, 0) != Found::Yes) return true;
+    Expr self = lvalue(co.promise);
+    Expr result = {};
+    if (count > 1 && co_member_call(s, t->function, self, Str{}, kNameOperatorNew, args, count, out, &result)) {
+        *used = count;
+        return true;
+    }
+    *out = {};
+    if (count == 0 || !co_member_call(s, t->function, self, Str{}, kNameOperatorNew, args, 1, out, &result)) return false;
+    *used = 1;
+    return true;
+}
+
+bool coroutine_deallocation(Typer* t, const Coroutine& co, CoCall* out, bool* sized) {
+    Sema* s = t->s;
+    *out = {};
+    *sized = true;
+    const Type c = canonical_type(s, co.promise);
+    u32 found = 0;
+    u32 inst = 0;
+    Why why = Why::None;
+    if (c.kind != TypeKind::Record || lookup_in_class(s, c.a, c.d, kNameOperatorDelete, &found, &inst, &why, 0) != Found::Yes) return true;
+    Expr self = lvalue(co.promise);
+    Expr args[2] = {prvalue(type_pointer(s, type_builtin(s, Builtin::Void))), prvalue(type_builtin(s, Builtin::ULongLong))};
+    Expr result = {};
+    if (co_member_call(s, t->function, self, Str{}, kNameOperatorDelete, args, 2, out, &result)) return true;
+    *out = {};
+    *sized = false;
+    return co_member_call(s, t->function, self, Str{}, kNameOperatorDelete, args, 1, out, &result);
+}
+
 bool coroutine_await(Typer* t, const Coroutine& co, Expr operand, u32 how, CoAwait* out) {
     Sema* s = t->s;
     *out = {};

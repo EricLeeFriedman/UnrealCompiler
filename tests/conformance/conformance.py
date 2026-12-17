@@ -165,9 +165,10 @@ def write_job(folder, main, language, predefines_extra="", includes=(), embeds=(
         f.write(f"{os.path.join(folder, 't.job')}\t{os.path.join(folder, 'ucc')}\n")
 
 
-def run_frontend(exe, folder, ir):
-    """(status, stdout): status None when the frontend crashed or timed out."""
-    rc, out = sh([exe, "--jobs", "t.list"] + (["--ir", "--no-debug-info"] if ir else []), folder)
+def run_frontend(exe, folder, ir, check=False):
+    """(status, stdout): status None when the frontend crashed or timed out. `check`: types every
+    body, as --ir does, for the errors sema reports."""
+    rc, out = sh([exe, "--jobs", "t.list"] + (["--check", "--no-debug-info"] if check else ["--ir", "--no-debug-info"] if ir else []), folder)
     if rc not in (0, 1) or not re.search(r" errors \d+", out):
         return None, out
     return rc, out
@@ -359,7 +360,7 @@ def run_verify_test(args, relative):
             embeds = [os.path.normpath(os.path.join(os.path.dirname(path), e.replace("%S", ".").replace("%p", ".")))
                       for e in re.findall(r"\s--embed-dir=(\S+)", run)]
             write_job(folder, path, "c++" if cxx else "c", extra, includes, embeds)
-            rc, out = run_frontend(args.ucc_frontend, folder, ir=False)
+            rc, out = run_frontend(args.ucc_frontend, folder, ir=False, check=True)
             if rc is None:
                 return "crash", out[-800:]
             got, other_files = collections.Counter(), 0

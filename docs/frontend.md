@@ -1078,6 +1078,20 @@ bodies instantiated).
 `tools/sema/gen_type_cases.py` runs clang and our analysis on each, requires that they agree,
 and writes our lines into `sema_type_cases.inc`; the test then requires the same lines.
 
+### Diagnostics
+
+Sema reports an error only where the program is surely wrong. `sema_report(s, tok, severity,
+code)` adds a `SemaDiag` (token, severity, `DiagCode`) to `Sema::diags`, once for each token and
+code, at most 256. The list is empty, and costs nothing, unless something is reported. The text
+of a code is our own wording (`sema_diag_text`); the conformance harness compares lines and
+severity, not wording. Where sema cannot tell, it says nothing: an unresolved name, a type that
+depends on a template parameter, and a template pattern that was never instantiated are not
+reported.
+
+`ucc-frontend --check` types every body, as `--ir` does, and prints sema's diagnostics after the
+parser's as `error <file>(<line>): <text>` (or `warning`). They are counted in the `errors` figure
+of its job line. The clang `-verify` conformance run uses it.
+
 ### Mangled names
 
 `sema_mangle.cpp` writes the name a function or a variable has in an object file, the Microsoft

@@ -6966,6 +6966,8 @@ Expr binary_expr(Typer* t, const Node& n, u32 depth) {
 // "a = b" for a class: operator= is always a member. The one the class is given without
 // declaring any returns a reference to the class, and so does nearly every one that is
 // declared: if all of the class's own do, that is the answer whichever is chosen.
+static bool class_uses_base_assignment(Sema* s, QualType self);
+
 Expr class_assignment(Sema* s, const Expr& a, const Expr& b) {
     const Parser* p = s->p;
     const Type c = canonical_type(s, a.type);
@@ -6977,6 +6979,7 @@ Expr class_assignment(Sema* s, const Expr& a, const Expr& b) {
     u32 scope = p->decls.data[def].own_scope;
     const u32* found = scope != 0 ? p->names.find((u64{scope} << 32) | (kNameOperatorTok + static_cast<u32>(Tok::Equal))) : nullptr;
     u32 steps = 0;
+    bool deleted_beside_using = false;
     for (u32 x = found != nullptr ? *found : 0; x != 0; x = p->decls.data[x].prev_named) {
         const Decl& d = p->decls.data[x];
         if (d.scope != scope) continue;
@@ -6990,6 +6993,23 @@ Expr class_assignment(Sema* s, const Expr& a, const Expr& b) {
         if (ft.kind != TypeKind::Function) return unknown();
         const Type result = canonical_type(s, ft.a);
         if (result.kind != TypeKind::LValueRef || canonical(s, result.a) != self) return unknown();
+        // (A deleted one beside "using Base::operator=;": not the one that is called, the base's
+        // is, and returns the base: "Leopard& operator=(Leopard&) && = delete;" for an lvalue.)
+        const DeclSyntax* dx = syntax_or_null(s, x);
+        if (dx != nullptr && (dx->extra & kSyntaxDeleted) && class_uses_base_assignment(s, self)) deleted_beside_using = true;
+    }
+    if (deleted_beside_using) {
+        // The base the class brings its assignment in from, where it has but one, and gives it
+        // implicit ones: what its assignment returns is that base.
+        const BaseSpec* bases = nullptr;
+        u32 count = 0;
+        if (!class_bases(s, def, env, &bases, &count, &why) || count != 1) return unknown();
+        QualType base = canonical(s, type_record(s, bases[0].decl, bases[0].inst)) & ~kQualMask;
+        bool declares = true;
+        bool can_move = false;
+        bool templates = false;
+        if (!assignment_members(s, base, &declares, &can_move, &templates) || declares || templates) return unknown();
+        return lvalue(base);
     }
     return lvalue(self);
 }

@@ -3563,6 +3563,21 @@ void copy_object(Emit* e, Str to, Str from, QualType type, bool assign, u32 dept
             return;
         }
     }
+    if (!body && assign && e->moving) {
+        // A class whose move assignment is a template ("template <class D = Deleter, enable_if_t<...> = 0>
+        // unique_ptr& operator=(unique_ptr&&)", MSVC's): not a move assignment by [class.copy.assign],
+        // but the one a move picks. Member by member would copy the pointer and keep it in both.
+        Expr operands[2] = {};
+        operands[0].type = canonical(s, type) & ~kQualMask;
+        operands[0].category = kLvalue;
+        operands[1].type = operands[0].type;
+        operands[1].category = kXvalue;
+        OverloadResult r = resolve_operator(s, 0, kNameOperatorTok + static_cast<u32>(Tok::Equal), operands, 2, false);
+        if (r.kind == Overload::Chosen && r.decl != 0 && own_special_is_template(s, r.decl)) {
+            special_call(e, r.decl, r.inst, to, from);
+            return;
+        }
+    }
     if (layout.flags & kLayoutUnion) {
         // A union with no copy of its own: its bytes, as the implicit one that the language
         // gives one copyable at all copies them.

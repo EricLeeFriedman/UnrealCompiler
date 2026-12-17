@@ -587,7 +587,27 @@ def run_stl_test(args, test):
         log = os.path.join(folder, "frontend.log")
         env = {"UCC_REAL_COMPILER": args.clang_cl, "UCC_CLANG": os.path.join(os.path.dirname(args.clang_cl), "clang.exe"),
                "UCC_FRONTEND_LOG": log, "UCC_CACHE_DIR": os.path.join(folder, "cache"), "UCC_DISABLE": "1", "UCC_VERBOSE": "1"}
-        status, detail = stl_build_and_run(args, folder, args.ucc, "ucc", sources, flags, link, compile_only, env)
+        traced = sources
+        if os.environ.get("UC_STL_TRACE") and test in os.environ["UC_STL_TRACE"].split(","):
+            # (Debugging aid: each assert prints its line before it is evaluated, so a crash
+            # shows how far the test got.)
+            traced = []
+            for source in sources:
+                text = open(source, encoding="utf-8", errors="replace").read().split("\n")
+                last = max([i for i, l in enumerate(text) if l.startswith("#include")] or [0])
+                text.insert(last + 1, '#include <cstdio>\n#include <cstdlib>\n#undef assert\n#define assert(...) (std::fprintf(stderr, "TRACE %d\\n", __LINE__), std::fflush(stderr), (void) ((__VA_ARGS__) || (std::abort(), 0)))')
+                joined = "\n".join(text).replace("return ss.str() == expected;", 'std::fprintf(stderr, "GOT[%d] ", (int) ss.str().size()); for (auto c : ss.str()) std::fprintf(stderr, "%c", (char) c); std::fprintf(stderr, "\\n"); return ss.str() == expected;')
+                joined = joined.replace("ss.imbue(locale(ss.getloc(), new comma));", 'ss.imbue(locale(ss.getloc(), new comma)); { comma cc; std::fprintf(stderr, "DBG direct=%c dp=%c id=%d addr=%p\\n", (char) cc.decimal_point(), (char) use_facet<numpunct<CharT>>(ss.getloc()).decimal_point(), (int) numpunct<CharT>::id._Get_index(), (void*) &numpunct<CharT>::id); { basic_ostringstream<CharT> s2; s2.imbue(ss.getloc()); s2 << 1.5; std::fprintf(stderr, "DBG2 inner dp=%c out=", (char) use_facet<numpunct<CharT>>(s2.getloc()).decimal_point()); for (auto c : s2.str()) std::fprintf(stderr, "%c", (char) c); basic_ostringstream<CharT> s3; s3.imbue(ss.getloc()); s3 << d.count(); std::fprintf(stderr, " dcount="); for (auto c : s3.str()) std::fprintf(stderr, "%c", (char) c); std::fprintf(stderr, "\\n"); } }')
+                joined = joined.replace("assert(result.ec == errc{});", 'if (result.ec != errc{}) { std::fprintf(stderr, "BAD ec=%d n=%d size=%d off=%d fn=%s\\n", (int) result.ec, (int) n, (int) correct.size(), (int) (result.ptr - first), __FUNCSIG__); } assert(result.ec == errc{});')
+                joined = joined.replace("func();\n        abort();", 'func(); std::fprintf(stderr, "NOTHROW %s\\n", __FUNCSIG__); std::fflush(stderr); abort();')
+                joined = joined.replace("checker(e);\n    }", 'checker(e);\n    } catch (...) { std::fprintf(stderr, "WRONGCATCH %s\\n", __FUNCSIG__); std::fflush(stderr); std::abort(); }')
+                joined = joined.replace("int main() {", 'int main() { std::set_terminate([] { std::fprintf(stderr, "TERMINATE\\n"); std::fflush(stderr); std::abort(); });', 1)
+                joined = joined.replace('assert(e.what() == "HISS"s);', 'std::fprintf(stderr, "HISS what=%s\\n", e.what()); assert(e.what() == "HISS"s);')
+                text = joined.split("\n")
+                copy = os.path.join(os.path.dirname(source), "trace_" + os.path.basename(source))
+                open(copy, "w", encoding="utf-8").write("\n".join(text))
+                traced.append(copy)
+        status, detail = stl_build_and_run(args, folder, args.ucc, "ucc", traced, flags, link, compile_only, env)
         lines = open(log, encoding="utf-8", errors="replace").read().splitlines() if os.path.exists(log) else []
         ours = sum(1 for line in lines if line.startswith("ours"))
         if status == "error":

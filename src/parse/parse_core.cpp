@@ -390,7 +390,10 @@ bool fail(Parser* p, const char* message) {
 
 bool expect(Parser* p, Tok kind, const char* message) {
     if (eat(p, kind)) return true;
-    return fail(p, message);
+    fail(p, message);
+    // A missing ';' is reported and then taken as there, as clang does, so the rest of the file is still
+    // checked. (Not while a tentative parse is looking: there it is only a no.)
+    return kind == Tok::Semi && p->tentative == 0;
 }
 
 Mark look_begin(Parser* p) {
@@ -706,6 +709,8 @@ u32 node_new(Parser* p, NodeKind kind, u32 tok) {
 void node_add(Parser* p, u32 parent, u32 child) {
     if (parent == 0 || child == 0) return;
     Node* to = &p->nodes.data[parent];
+    // (Already the last: a statement that failed and was skipped leaves the one before it as the node.)
+    if (to->last == child) return;
     if (to->last != 0) {
         p->nodes.data[to->last].next = child;
     } else {

@@ -344,7 +344,11 @@ int main(int argc, char** argv) {
                 Str file = {};
                 u32 line = 0;
                 u32 tok = parser.diags.data[i].tok;
-                parse_token_place(&parser, tok, &file, &line);
+                // (clang reports a missing punctuator just after the token before it, which can be on the
+                // line above.)
+                const char* msg = parser.diags.data[i].message;
+                bool after_previous = tok > 0 && strncmp(msg, "expected '", 10) == 0 && strchr(";)],(", msg[10]) != nullptr && msg[11] == '\'';
+                parse_token_place(&parser, after_previous ? tok - 1 : tok, &file, &line);
                 printf("  error %.*s(%u): %s, at:", static_cast<int>(file.len), file.data, line, parser.diags.data[i].message);
                 // (The tokens around it, as macros made them.)
                 for (u32 k = tok >= 6 ? tok - 6 : 0; k < tok + 4 && k < parser.toks.count; ++k) {

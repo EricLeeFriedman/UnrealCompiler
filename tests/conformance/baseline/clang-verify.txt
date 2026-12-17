@@ -68,6 +68,7 @@ CXX/dcl.decl/dcl.init/dcl.init.aggr/p7.cpp
 CXX/dcl.decl/dcl.init/dcl.init.general/p16-cxx20.cpp
 CXX/dcl.decl/dcl.init/dcl.init.ref/basic.cpp
 CXX/dcl.decl/dcl.init/dcl.init.ref/p1.cpp
+CXX/dcl.decl/dcl.init/dcl.init.ref/p3.cpp
 CXX/dcl.decl/dcl.init/dcl.init.string/p1.cpp
 CXX/dcl.decl/dcl.meaning/dcl.fct.default/p10.cpp
 CXX/dcl.decl/dcl.meaning/dcl.fct.default/p2.cpp
@@ -186,6 +187,7 @@ Misc/driver-verify.c
 Misc/pragma-attribute-cxx.cpp
 Misc/predefines.c
 Misc/sloc-usage.cpp
+Misc/verify.c
 Misc/warn-in-system-header.c
 Parser/MicrosoftExtensionsInlineAsm.c
 Parser/attr-external-source-symbol-cxx11.cpp
@@ -197,6 +199,7 @@ Parser/cxx-extern-c-array.cpp
 Parser/cxx-template-recovery.cpp
 Parser/cxx-typeid.cpp
 Parser/cxx0x-override-control-keywords.cpp
+Parser/cxx20-using-enum.cpp
 Parser/cxx2a-abbreviated-templates.cpp
 Parser/declspec-supported.c
 Parser/diag-crash.c
@@ -295,6 +298,7 @@ Sema/constant-builtins-fmax.cpp
 Sema/constant-builtins-fmaximum-num.cpp
 Sema/constant-builtins-fmin.cpp
 Sema/constant-builtins-fminimum-num.cpp
+Sema/default.c
 Sema/embed_compound_literal.c
 Sema/enum-constant-type.cpp
 Sema/enum-increment.c
@@ -355,6 +359,7 @@ SemaCXX/GH62596.cpp
 SemaCXX/MicrosoftCompatibilityNoExceptions.cpp
 SemaCXX/P1155.cpp
 SemaCXX/P30636.cpp
+SemaCXX/PR10243.cpp
 SemaCXX/PR10447.cpp
 SemaCXX/PR20110.cpp
 SemaCXX/PR22637.cpp
@@ -367,6 +372,7 @@ SemaCXX/PR5086-ambig-resolution-enum.cpp
 SemaCXX/PR51712-large-array-constexpr-check-oom.cpp
 SemaCXX/PR57778.cpp
 SemaCXX/PR6562.cpp
+SemaCXX/PR6618.cpp
 SemaCXX/PR68885.cpp
 SemaCXX/PR9884.cpp
 SemaCXX/PR9902.cpp
@@ -395,6 +401,7 @@ SemaCXX/cast-lvalue-to-rvalue-reference.cpp
 SemaCXX/comma.cpp
 SemaCXX/concept-fatal-error.cpp
 SemaCXX/constexpr-array-init.cpp
+SemaCXX/constexpr-default-init-value-crash.cpp
 SemaCXX/constexpr-duffs-device.cpp
 SemaCXX/constexpr-explicit-object-lambda.cpp
 SemaCXX/constexpr-single-element-array.cpp
@@ -428,6 +435,7 @@ SemaCXX/err-missing-noreturn-2.cpp
 SemaCXX/format-strings-0x-nopedantic.cpp
 SemaCXX/friend-out-of-line.cpp
 SemaCXX/funcdname.cpp
+SemaCXX/function-overloaded-redecl.cpp
 SemaCXX/gh53815.cpp
 SemaCXX/gh84473.cpp
 SemaCXX/gnu-case-ranges.cpp
@@ -436,6 +444,7 @@ SemaCXX/has_unique_object_reps_member_ptr.cpp
 SemaCXX/has_unique_object_reps_no_unique_addr.cpp
 SemaCXX/imaginary-constants.cpp
 SemaCXX/indirect-goto.cpp
+SemaCXX/invalid-if-constexpr.cpp
 SemaCXX/issue547.cpp
 SemaCXX/lambda-attributes.cpp
 SemaCXX/lambda-expressions-gh56071.cpp
@@ -496,6 +505,7 @@ SemaCXX/using-decl-pr4441.cpp
 SemaCXX/using-decl-pr4450.cpp
 SemaCXX/value-dependent-exprs.cpp
 SemaCXX/vararg-default-arg.cpp
+SemaCXX/virtual-function-in-union.cpp
 SemaCXX/vtordisp-mode.cpp
 SemaCXX/warn-new-overaligned-2.cpp
 SemaCXX/warn-throw-out-noexcept-coro.cpp

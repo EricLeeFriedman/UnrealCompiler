@@ -186,6 +186,7 @@ bool parse_compound_statement(Parser* p) {
     u32 outer_scope = p->scope;
     u32 saved_greater = nest_begin(p);
     scope_push(p, ScopeKind::Block, 0);
+    u32 block_scope = p->scope;
     bool ok = true;
     while (ok && !at(p, Tok::RBrace)) {
         if (at(p, Tok::Eof)) {
@@ -193,7 +194,31 @@ bool parse_compound_statement(Parser* p) {
             break;
         }
         ok = parse_statement(p);
-        if (ok) node_add(p, made, p->node);
+        if (ok) {
+            node_add(p, made, p->node);
+        } else if (p->tentative == 0 && p->error_count != 0) {
+            // A statement that does not parse is reported, then skipped to its ';' (or the block's '}'),
+            // so the statements after it are still checked, as clang does.
+            p->scope = block_scope;
+            u32 start = p->pos;
+            u32 depth = 0;
+            while (!at(p, Tok::Eof)) {
+                if (at(p, Tok::LParen) || at(p, Tok::LSquare) || at(p, Tok::LBrace)) {
+                    ++depth;
+                } else if (at(p, Tok::RParen) || at(p, Tok::RSquare)) {
+                    if (depth != 0) --depth;
+                } else if (at(p, Tok::RBrace)) {
+                    if (depth == 0) break;
+                    --depth;
+                } else if (at(p, Tok::Semi) && depth == 0) {
+                    bump(p);
+                    break;
+                }
+                bump(p);
+            }
+            if (p->pos == start && !at(p, Tok::RBrace) && !at(p, Tok::Eof)) bump(p);
+            ok = true;
+        }
     }
     if (ok) bump(p);
     p->scope = outer_scope;

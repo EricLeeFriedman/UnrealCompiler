@@ -468,6 +468,7 @@ constexpr u32 kMaxIncomplete = 16;
 enum class DiagSeverity : u8 { None, Error, Warning };
 enum class DiagCode : u16 {
     None,
+    NoMatchingFunction,
     Count,
 };
 struct SemaDiag {

@@ -1088,7 +1088,7 @@ severity, not wording. Where sema cannot tell, it says nothing: an unresolved na
 depends on a template parameter, and a template pattern that was never instantiated are not
 reported.
 
-`ucc-frontend --check` types every body, as `--ir` does, and prints sema's diagnostics after the
+`ucc-frontend --check` types every expression of every body, as `--types` does, and prints sema's diagnostics after the
 parser's as `error <file>(<line>): <text>` (or `warning`). They are counted in the `errors` figure
 of its job line. The clang `-verify` conformance run uses it.
 

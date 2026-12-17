@@ -168,7 +168,7 @@ def write_job(folder, main, language, predefines_extra="", includes=(), embeds=(
 def run_frontend(exe, folder, ir, check=False):
     """(status, stdout): status None when the frontend crashed or timed out. `check`: types every
     body, as --ir does, for the errors sema reports."""
-    rc, out = sh([exe, "--jobs", "t.list"] + (["--check", "--no-debug-info"] if check else ["--ir", "--no-debug-info"] if ir else []), folder)
+    rc, out = sh([exe, "--jobs", "t.list"] + (["--check"] if check else ["--ir", "--no-debug-info"] if ir else []), folder)
     if rc not in (0, 1) or not re.search(r" errors \d+", out):
         return None, out
     return rc, out
@@ -408,6 +408,13 @@ def run_accept_test(args, relative):
             if rc is None:
                 return "crash", out[-800:]
             errors = [line.strip() for line in out.splitlines() if line.strip().startswith("error ")]
+            if errors:
+                return "error", "\n".join(errors)[:800]
+            # (And the errors sema reports anywhere in the translation unit, in bodies it does not generate.)
+            rc, out_check = run_frontend(args.ucc_frontend, folder, ir=False, check=True)
+            if rc is None:
+                return "crash", out_check[-800:]
+            errors = [line.strip() for line in out_check.splitlines() if line.strip().startswith("error ")]
             if errors:
                 return "error", "\n".join(errors)[:800]
             counts = re.search(r"functions (\d+) generated (\d+)", out)

@@ -523,6 +523,7 @@ void sema_report(Sema* s, u32 tok, DiagSeverity severity, DiagCode code) {
 
 const char* sema_diag_text(DiagCode code) {
     switch (code) {
+        case DiagCode::NoMatchingFunction: return "no function of this name can take these arguments";
         case DiagCode::None:
         case DiagCode::Count: break;
     }

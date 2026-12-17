@@ -1,7 +1,7 @@
 // Test tool: preprocesses, parses and analyses translation units and writes the layout of their
 // records in clang's -fdump-record-layouts-complete format, for tools/sema/compare_layouts.py.
 //
-//   ucc-frontend --jobs <list> [--passes <n>] [--trace <file>] [--types | --mangle | --ir | --check [--no-debug-info]]
+//   ucc-frontend --jobs <list> [--passes <n>] [--trace <file>] [--types | --mangle | --ir [--no-debug-info] | --check]
 //       <list> names one job per line: "<job file>\t<output file>" (see tests/pp/pp_job.h).
 //       All jobs run in one session. Prints one line of timing and counts per job, then totals.
 //       With --trace, <file> gets a line for each record that could not be laid out, saying
@@ -79,8 +79,10 @@ int main(int argc, char** argv) {
             types = true;
         } else if (strcmp(argv[i], "--mangle") == 0) {
             mangle = true;
-        } else if (strcmp(argv[i], "--ir") == 0 || strcmp(argv[i], "--check") == 0) {
-            ir = true;  // (--check: the same, for the errors sema reports, which it prints in every mode)
+        } else if (strcmp(argv[i], "--ir") == 0) {
+            ir = true;
+        } else if (strcmp(argv[i], "--check") == 0) {
+            types = true;  // (types every expression of every body, as --types does, for the errors sema reports)
         } else if (strcmp(argv[i], "--no-debug-info") == 0) {
             ir_options.no_debug_info = true;  // (--ir writes the module without debug information)
         } else if (strcmp(argv[i], "--vtables") == 0) {

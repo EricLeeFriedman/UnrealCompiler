@@ -6220,7 +6220,16 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
         note_callee(s, node_key(t, templates_name), picked, picked_inst);
         judge_chosen(t, picked);
     }
-    if (r.kind == Overload::None) t->invalid = true;
+    if (r.kind == Overload::None) {
+        t->invalid = true;
+        // A program that calls a function by name where no function of that name can take the
+        // arguments: an error, but only where it is typed as written (not in a template, not
+        // where it is only judged) and sema looked at every candidate.
+        if (r.why == kWhyNoCandidate && !p->lang_c && !t->judging && !t->in_template && t->body_inst == 0 && s->unevaluated == 0 && target->kind == NodeKind::Name &&
+            set_at == ~0u && templates_at == ~0u && !any_list && written_less == 0) {
+            sema_report(s, target->tok, DiagSeverity::Error, DiagCode::NoMatchingFunction);
+        }
+    }
     if (r.kind != Overload::Chosen && r.why == kWhyAmbiguous && r.surely_ambiguous && t->judging) {
         // (Where it is judged whether the call is well-formed, a call no candidate is certainly
         // the best for is not: "decltype(CoerceToPointer<T>(std::declval<U>()))".)

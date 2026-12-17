@@ -139,11 +139,13 @@ CXX/temp/temp.deduct.guide/p2.cpp
 CXX/temp/temp.fct.spec/temp.arg.explicit/p3-0x.cpp
 CXX/temp/temp.fct.spec/temp.arg.explicit/p9-0x.cpp
 CXX/temp/temp.fct.spec/temp.deduct/sfinae-1.cpp
+CXX/temp/temp.fct.spec/temp.deduct/temp.deduct.call/basic.cpp
 CXX/temp/temp.fct.spec/temp.deduct/temp.deduct.call/p2.cpp
 CXX/temp/temp.fct.spec/temp.deduct/temp.deduct.conv/p2.cpp
 CXX/temp/temp.fct.spec/temp.deduct/temp.deduct.conv/p3.cpp
 CXX/temp/temp.fct.spec/temp.deduct/temp.deduct.partial/p3.cpp
 CXX/temp/temp.fct.spec/temp.deduct/temp.deduct.partial/p9-0x.cpp
+CXX/temp/temp.fct.spec/temp.deduct/temp.deduct.type/p1.cpp
 CXX/temp/temp.fct.spec/temp.deduct/temp.deduct.type/p10-0x.cpp
 CXX/temp/temp.fct.spec/temp.deduct/temp.deduct.type/p2-0x.cpp
 CXX/temp/temp.fct.spec/temp.deduct/temp.deduct.type/p21.cpp
@@ -504,6 +506,7 @@ SemaTemplate/argument-dependent-lookup.cpp
 SemaTemplate/array-redeclaration.cpp
 SemaTemplate/array-to-pointer-decay.cpp
 SemaTemplate/atomics.cpp
+SemaTemplate/class-template-noexcept.cpp
 SemaTemplate/concepts-GH53354.cpp
 SemaTemplate/concepts-GH86757.cpp
 SemaTemplate/concepts-no-early-substitution.cpp
@@ -516,6 +519,7 @@ SemaTemplate/default-member-init.cpp
 SemaTemplate/defaulted.cpp
 SemaTemplate/deferred-concept-inst.cpp
 SemaTemplate/dependent-base-member-init.cpp
+SemaTemplate/diagnose-enable-if-t.cpp
 SemaTemplate/enum-argument.cpp
 SemaTemplate/example-typelist.cpp
 SemaTemplate/exception-spec-crash.cpp
@@ -552,6 +556,7 @@ SemaTemplate/temp-param-subst-linear.cpp
 SemaTemplate/template-args-deduction-aggregates.cpp
 SemaTemplate/template-class-traits.cpp
 SemaTemplate/template-friend-definition-in-template.cpp
+SemaTemplate/trailing-return-short-circuit.cpp
 SemaTemplate/unresolved-construct.cpp
 SemaTemplate/using-decl.cpp
 SemaTemplate/value-dependent-bitfield-cond.cpp

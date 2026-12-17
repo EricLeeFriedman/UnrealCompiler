@@ -6643,6 +6643,52 @@ static void report_invalid_operands(Typer* t, Tok op, const Expr* operands, u32 
     sema_report(s, t->op_tok, DiagSeverity::Error, DiagCode::InvalidOperands);
 }
 
+// A binary operator on numbers and pointers that the language gives no meaning, by the kinds of
+// the operands alone: "%", a shift, "&", "|" or "^" with a floating or pointer operand; "*" or
+// "/" with a pointer; "+" of two pointers or a pointer and a float; "-" of a number and a pointer.
+// Not where it is only judged; and only with operands of plain number types and pointers to
+// them (not an enumeration, class, nullptr or vector, nor what depends on a template parameter).
+static void report_scalar_operands(Typer* t, Tok op, const Expr* operands, u32 count) {
+    Sema* s = t->s;
+    if (count != 2 || t->op_tok == 0 || t->judging || t->body_inst != 0 || s->unevaluated != 0) return;
+    // kinds: 1 integer, 2 floating, 3 pointer
+    u32 kind[2] = {0, 0};
+    for (u32 i = 0; i < 2; ++i) {
+        if (operands[i].type == 0 || is_unresolved(s, operands[i].type)) return;
+        const Type c = canonical_type(s, operands[i].type);
+        if (c.kind == TypeKind::Pointer) {
+            // (To a number alone: in a template, a pointer to what depends on a parameter is not told.)
+            const Type to = canonical_type(s, c.a);
+            if (to.kind != TypeKind::Builtin || is_unresolved(s, c.a)) return;
+            kind[i] = 3;
+        } else if (c.kind == TypeKind::Builtin && builtin_is_integer(c.builtin)) {
+            kind[i] = 1;
+        } else if (c.kind == TypeKind::Builtin && (c.builtin == Builtin::Float || c.builtin == Builtin::Double || c.builtin == Builtin::LongDouble)) {
+            kind[i] = 2;
+        } else {
+            return;
+        }
+    }
+    bool bad = false;
+    switch (op) {
+        case Tok::Percent: case Tok::LessLess: case Tok::GreaterGreater: case Tok::Amp: case Tok::Pipe: case Tok::Caret:
+        case Tok::PercentEqual: case Tok::LessLessEqual: case Tok::GreaterGreaterEqual: case Tok::AmpEqual: case Tok::PipeEqual: case Tok::CaretEqual:
+            bad = kind[0] != 1 || kind[1] != 1;
+            break;
+        case Tok::Star: case Tok::Slash: case Tok::StarEqual: case Tok::SlashEqual:
+            bad = kind[0] == 3 || kind[1] == 3;
+            break;
+        case Tok::Plus: case Tok::PlusEqual:
+            bad = (kind[0] == 3 && kind[1] != 1) || (kind[1] == 3 && kind[0] != 1);
+            break;
+        case Tok::Minus: case Tok::MinusEqual:
+            bad = (kind[1] == 3 && kind[0] != 3) || (kind[0] == 3 && kind[1] == 2);
+            break;
+        default: break;
+    }
+    if (bad) sema_report(s, t->op_tok, DiagSeverity::Error, DiagCode::InvalidOperands);
+}
+
 Expr operator_expr(Typer* t, Tok op, u32 name, const Expr* operands, u32 count, u32 rewritten) {
     Sema* s = t->s;
     // A comma with an operand of type void, "(f(), Result)": no operator function takes one, so
@@ -6711,7 +6757,10 @@ Expr operator_expr(Typer* t, Tok op, u32 name, const Expr* operands, u32 count, 
                        (op == Tok::Minus && c0.kind != TypeKind::Pointer);
         if (mixed && no_pair) t->invalid = true;
     }
-    if (!any_class && !any_enum) return builtin;
+    if (!any_class && !any_enum) {
+        report_scalar_operands(t, op, operands, count);
+        return builtin;
+    }
     s->operator_tok = t->op_tok;
     OverloadResult r = resolve_operator(s, t->function, name, operands, count, op == Tok::EqualEqual || op == Tok::Spaceship);
     // (Unreal's template operator== of UEOps.h for "SharedPtr != nullptr", beside a friend

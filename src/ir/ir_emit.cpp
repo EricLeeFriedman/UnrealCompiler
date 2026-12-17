@@ -18498,7 +18498,9 @@ void range_for_statement(Emit* e, u32 node) {
             bool other_class = is_class && element.is_lvalue && from_class != to_class && canonical_type(s, from_class).kind == TypeKind::Record &&
                                !(class_offset(s, from_class, to_class, &base_offset, &down) && !down) && !in_virtual_base(s, from_class, to_class);
             u32 converter = other_class ? class_conversion_to(s, from_class, to_class, &converter_inst, false) : 0;
-            bool made = other_class && !(converter != 0 && is_reference(s, conversion_target(s, converter, converter_inst))) &&
+            // (Or a number or a pointer, "for (const std::wstring& P : {L"a", L"b"})": made into one too.)
+            bool from_scalar = is_class && element.scalar.kind != kNone && element.scalar.kind != kVoid && canonical_type(s, element.type).kind != TypeKind::Record;
+            bool made = ((other_class && !(converter != 0 && is_reference(s, conversion_target(s, converter, converter_inst)))) || from_scalar) &&
                         (canonical_type(s, var_type).kind == TypeKind::RValueRef || (qt_quals(canonical(s, held)) & kQualConst));
             if (made) {
                 // An element of another class, "for (const TSharedPtr<F>& P : ArrayOfSharedRefs)":
@@ -18510,7 +18512,7 @@ void range_for_statement(Emit* e, u32 node) {
                 }
                 Str temporary = temp_slot(e, layout->size, layout->align);
                 if (e->why != nullptr) return;
-                element_made_into(e, node, rf.element.type, &element, false, to_class, temporary);
+                element_made_into(e, node, rf.element.type, &element, from_scalar && !element.is_lvalue, to_class, temporary);
                 if (e->why != nullptr) return;
                 flush_temps(e);
                 push_clean(e, temporary, to_class);

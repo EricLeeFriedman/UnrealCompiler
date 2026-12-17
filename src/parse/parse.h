@@ -494,6 +494,7 @@ struct Parser {
                         // that depends on template parameters is no type without "typename"
     u32 stamp;
     u32 error_count;
+    u32 pretended_semi;  // where a missing ';' was last taken as there, + 1: a second one there is an error that stops
     u32 global_decl;    // the translation unit
     u32 explicit_instantiation;  // > 0: inside "template declaration" without <...>
     u32 node;           // what the last expression or statement parsed made; 0 while looking ahead

@@ -393,7 +393,9 @@ bool expect(Parser* p, Tok kind, const char* message) {
     fail(p, message);
     // A missing ';' is reported and then taken as there, as clang does, so the rest of the file is still
     // checked. (Not while a tentative parse is looking: there it is only a no.)
-    return kind == Tok::Semi && p->tentative == 0;
+    if (kind != Tok::Semi || p->tentative != 0 || p->pretended_semi == p->pos + 1) return false;
+    p->pretended_semi = p->pos + 1;
+    return true;
 }
 
 Mark look_begin(Parser* p) {

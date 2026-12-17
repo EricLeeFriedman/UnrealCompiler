@@ -68,6 +68,7 @@ CXX/dcl.decl/dcl.init/dcl.init.general/p16-cxx20.cpp
 CXX/dcl.decl/dcl.init/dcl.init.ref/basic.cpp
 CXX/dcl.decl/dcl.init/dcl.init.ref/p1.cpp
 CXX/dcl.decl/dcl.init/dcl.init.string/p1.cpp
+CXX/dcl.decl/dcl.meaning/dcl.fct.default/p10.cpp
 CXX/dcl.decl/dcl.meaning/dcl.fct.default/p2.cpp
 CXX/dcl.decl/dcl.name/p1.cpp
 CXX/drs/cwg273.cpp

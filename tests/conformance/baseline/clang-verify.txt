@@ -57,6 +57,7 @@ CXX/conv/conv.prom/p5.cpp
 CXX/conv/conv.ptr/p2.cpp
 CXX/conv/conv.qual/pr6089.cpp
 CXX/dcl.dcl/basic.namespace/namespace.def/p2.cpp
+CXX/dcl.dcl/basic.namespace/namespace.def/p8.cpp
 CXX/dcl.dcl/basic.namespace/namespace.udecl/p10.cpp
 CXX/dcl.dcl/basic.namespace/namespace.udecl/p13.cpp
 CXX/dcl.dcl/basic.namespace/namespace.udir/p6.cpp
@@ -171,6 +172,7 @@ CXX/temp/temp.spec/temp.expl.spec/p9.cpp
 CXX/temp/temp.spec/temp.explicit/p3-0x.cpp
 CXX/temp/temp.spec/temp.explicit/p6.cpp
 FixIt/fixit-static-assert.cpp
+FixIt/typo-using.cpp
 Lexer/badstring_in_if0.c
 Lexer/comment-utf8.c
 Lexer/cxx0x_raw_string_delim_length.cpp
@@ -194,6 +196,7 @@ Parser/MicrosoftExtensionsInlineAsm.c
 Parser/attr-external-source-symbol-cxx11.cpp
 Parser/backtrack-crash.cpp
 Parser/compound_literal.c
+Parser/control-scope.c
 Parser/cxx-ambig-paren-expr-asan.cpp
 Parser/cxx-bool.cpp
 Parser/cxx-extern-c-array.cpp
@@ -342,6 +345,7 @@ Sema/struct-cast.c
 Sema/suppress-deprecated.c
 Sema/typedef-prototype.c
 Sema/typo-correction-ambiguity.c
+Sema/typo-correction-ambiguity.cpp
 Sema/typo-correction-no-hang.cpp
 Sema/undefined-internal-typeof-c23.c
 Sema/unnamed-bitfield-init.c

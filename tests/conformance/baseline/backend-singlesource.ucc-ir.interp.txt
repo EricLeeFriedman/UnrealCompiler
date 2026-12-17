@@ -32,6 +32,7 @@ Benchmarks/Misc/matmul_f64_4x4.c
 Benchmarks/Misc/perlin.c
 Benchmarks/Misc/pi.c
 Benchmarks/Misc/revertBits.c
+Benchmarks/Misc/salsa20.c
 Benchmarks/Misc/whetstone.c
 Benchmarks/Shootout/ackermann.c
 Benchmarks/Shootout/ary3.c

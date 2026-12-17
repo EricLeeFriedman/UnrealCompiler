@@ -205,7 +205,8 @@ python3 tests/conformance/conformance.py run backend-torture --candidate interp 
 The baselines are `tests/conformance/baseline/backend-*.interp.txt`. CI's "Backend interpreter"
 job runs all five suites, leaving out `SingleSource/Benchmarks` and `UnitTests/Vector/build2.c`
 (`--skip`): those programs are written to run for seconds compiled, and take over an hour between
-them interpreted. The baselines hold them too, from a full run.
+them interpreted. The baselines hold them too, from a full run; `salsa20.c` from our frontend's
+module needs `--candidate-timeout 3600` there, as it runs for over half an hour.
 Against LLVM `-O2` (clang 20.1.8, 2026-12-17):
 
 | Suite | Counted | Pass |
@@ -213,10 +214,10 @@ Against LLVM `-O2` (clang 20.1.8, 2026-12-17):
 | `backend-torture`, clang's IR | 1,484 | 1,477 |
 | `backend-torture`, our IR | 1,489 | 1,484 |
 | `backend-singlesource`, clang's IR | 228 | 228 |
-| `backend-singlesource`, our IR | 247 | 244 |
+| `backend-singlesource`, our IR | 247 | 245 |
 | `backend-cases` | 1,622 | 1,620 |
 
-That is 5,053 of 5,070. The 17 that do not pass:
+That is 5,054 of 5,070. The 16 that do not pass:
 
 - **Not the IR's to answer (11).** `20031003-1.c` (both IRs) returns `poison`, `941014-2.c` (both)
   reads memory it never wrote, `pr36321.c` (both) compares the addresses of two `alloca`s, and
@@ -228,8 +229,6 @@ That is 5,053 of 5,070. The 17 that do not pass:
   `assembly_with_several_outputs_and_named_registers`.
 - **An integer of 129 bits (1).** `pr84169.c` multiplies two with an overflow check.
 - **The reader (1).** `20060420-1.c`, as above.
-- **Time (1).** `salsa20.c` from our frontend's module is still running after 30 minutes; from
-  clang's module it passes.
 
 No program here throws, so these suites say nothing about exceptions under the interpreter, which
 does not unwind.
@@ -288,7 +287,7 @@ each suite has a baseline in `tests/conformance/baseline`, and CI fails if a tes
 | `backend-singlesource`, clang's IR | larger C programs and benchmarks, output compared | Linux | 228 | 0 | stage 3 |
 | `backend-singlesource`, our IR | the same, on our IR | Linux | 247 | 0 | stage 3 |
 | Through our IR: each program above read, verified and printed by us, then compiled by LLVM `-O2` | that our reader and printer lose nothing ([backend/ir.md](backend/ir.md)) | Linux | 5,070 | 5,069 | stage 2 |
-| The interpreter on all of the above | that our IR means what LLVM IR means ([backend/interp.md](backend/interp.md)) | Linux | 5,070 | 5,053 | stage 2 |
+| The interpreter on all of the above | that our IR means what LLVM IR means ([backend/interp.md](backend/interp.md)) | Linux | 5,070 | 5,054 | stage 2 |
 | Mixed objects: each program above with half its functions from each backend | calls, returns, struct passing across the two | Linux | 5,057 (what LLVM `-O0` mixed with LLVM `-O2` passes, of 5,068) | 0 | stage 3 |
 | Encoder: every instruction form we emit, disassembled by LLVM | the bytes of each instruction | Linux | set by the encoder's tables | 0 | stage 3 |
 | Fuzzing: Csmith and YARPGen programs | code no test suite has | Linux | 1 hour with no difference | 0 | stage 3 |

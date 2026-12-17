@@ -17806,6 +17806,14 @@ void declare_local(Emit* e, u32 decl, bool made_now = false) {
         Val object = with_address(e, expr(e, init));
         e->place_of = outer_place;
         if (e->why != nullptr) return;
+        // (A function, "int (&F)(int) = g;": what it names is its address, which is what a
+        // reference to it holds.)
+        if (canonical_type(s, referred).kind == TypeKind::Function && !object.is_lvalue && object.scalar.kind == kPointer) {
+            ensure_block(e);
+            putf(e->out, "  store ptr %.*s, ptr %.*s, align 8\n", S(object.text), S(address));
+            flush_temps(e);
+            return;
+        }
         object = referent_for(e, object, referred);
         if (e->why != nullptr) return;
         bool number_held = false;
@@ -19793,11 +19801,16 @@ void switch_statement(Emit* e, const Node& n) {
         declaration_statement(e, declared);
         if (e->why != nullptr) return;
         value = local_value(e, variable, declared_type(e, variable));
-        if (value.scalar.kind == kNone) {
+        if (value.scalar.kind == kNone && value.is_lvalue && canonical_type(s, value.type).kind == TypeKind::Record) {
+            // (An object, "switch (Alt a = Alt())": what its conversion function gives.)
+            value = through_conversion(e, value, false);
+            if (e->why != nullptr) return;
+        } else if (value.scalar.kind == kNone) {
             fail(e, "a switch on a variable of this type");
             return;
+        } else {
+            value = load(e, value);
         }
-        value = load(e, value);
     } else {
         value = rvalue(e, subject);
     }

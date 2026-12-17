@@ -1,0 +1,22 @@
+struct Value {
+    int n;
+    constexpr Value(int v) : n(v) {}
+    constexpr operator short() const { return static_cast<short>(n); }
+};
+enum E { E0, E1 };
+struct Alt {
+    constexpr operator E() const { return E1; }
+};
+
+int run() {
+    int r = 0;
+    switch (Value v = Value(3)) {
+        case 3: r += 1; break;
+        default: r += 100; break;
+    }
+    switch (Alt a = Alt()) {
+        case E0: r += 100; break;
+        case E1: r += 10; break;
+    }
+    return r;
+}

@@ -6099,9 +6099,29 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
     if (by_count_ok) {
         bool certain = false;
         u32 fn = pick_function(s, found, inst, argc, object_quals, &certain);
+        // (A function the count alone picks is still resolved when an argument is a number, an enum or a
+        // pointer, so that one it cannot convert to is found: "void f(int*); f(1.5);".)
+        if (fn != 0 && certain && argc != 0 && !t->in_template && t->body_inst == 0 && !p->lang_c && listed == argc) {
+            bool scalars = true;
+            for (u32 i = 0; i < listed && scalars; ++i) {
+                Expr a = arg_type(i);
+                if (a.type == 0 || a.is_list || is_unresolved(s, a.type)) {
+                    scalars = false;
+                    break;
+                }
+                TypeKind k = canonical_type(s, a.type).kind;
+                scalars = k == TypeKind::Builtin || k == TypeKind::Pointer || k == TypeKind::Enum;
+            }
+            if (scalars) certain = false;
+        }
         // (Not where it is judged whether the call is well-formed: the one function the
         // count picks must also take the arguments, "requires(S s, T t) { s.Eq(t); }".)
         if (fn != 0 && certain && !t->judging) {
+            // ("C::f()" of a member that is not static, from where there is no object: see below.)
+            if (qualified_member && p->decls.data[fn].kind == DeclKind::Function && p->decls.data[fn].name != kNameConstructor && !is_static_member(s, fn) &&
+                !t->in_template && t->body_inst == 0 && !p->lang_c) {
+                sema_report(s, target->tok, DiagSeverity::Error, DiagCode::MemberWithoutObject);
+            }
             judge_chosen(t, fn);
             note_callee(s, node_key(t, node), fn, inst);
             return call_result(s, fn, inst);
@@ -6337,6 +6357,7 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
         // "T::query(p)" of a member function that is not static, from where there is no
         // object to call it on: not a call, even unevaluated ([expr.prim.id]/3; asio's
         // static_query, which this makes not valid).
+        if (!t->judging && !t->in_template && t->body_inst == 0 && !p->lang_c) sema_report(s, target->tok, DiagSeverity::Error, DiagCode::MemberWithoutObject);
         t->invalid = true;
         return unknown();
     }
@@ -7460,6 +7481,10 @@ static bool declared_with_attributes(Sema* s, u32 decl) {
 static void check_redefinition(Sema* s, u32 decl) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
+    if (d.kind == DeclKind::Function) {
+        const DeclSyntax* x = syntax_or_null(s, decl);
+        if (x != nullptr && (x->extra & kSyntaxNoType) && !(p->scopes.data[d.scope].flags & kScopeTemplated)) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::FunctionWithoutType);
+    }
     bool is_class = d.kind == DeclKind::Class;
     bool is_function = d.kind == DeclKind::Function;
     if (d.kind == DeclKind::Enumerator) {
@@ -8986,6 +9011,10 @@ void typer_begin(Sema* s, Typer* t, u32 function) {
             for (u32 c = md.first_child; c != 0; c = p->decls.data[c].next) params += p->decls.data[c].kind == DeclKind::Param;
             if (mx != nullptr && (mx->extra & kSyntaxStatic) && params == own_params && same_parameters(s, function, m, inst, !t->in_template)) is_static = true;
         }
+        // (A class's operator new and delete are static without saying so.)
+        bool implicit_static = d.name == kNameOperatorNew || d.name == kNameOperatorDelete || d.name == kNameOperatorNewArray || d.name == kNameOperatorDeleteArray;
+        if (d.kind == DeclKind::Function && (is_static || implicit_static)) t->free_function = true;
+        if (implicit_static) is_static = true;
         if (!is_static) {
             t->cls = scope.owner;
             t->cls_inst = inst;

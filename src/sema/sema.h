@@ -480,6 +480,7 @@ enum class DiagCode : u16 {
     UndeclaredLabel,
     IncompleteObject,
     IncompleteType,
+    MemberWithoutObject,
     MemberInitializerName,
     ThisOutsideMember,
     ReferenceWithoutInitializer,
@@ -491,6 +492,7 @@ enum class DiagCode : u16 {
     ClassRedefined,
     FunctionRedefined,
     EnumeratorRedefined,
+    FunctionWithoutType,
     Count,
 };
 struct SemaDiag {

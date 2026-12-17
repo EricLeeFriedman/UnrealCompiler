@@ -357,6 +357,10 @@ struct EhRegion {
 };
 UC_ASSERT_PLAIN_DATA(EhRegion);
 
+// The bases and members of a constructor's class that have destructors, which an exception that
+// leaves the constructor destroys (an engine's scene class has about a hundred).
+constexpr u32 kMaxParts = 512;
+
 struct Emit {
     Module* m;
     Sema* s;
@@ -501,11 +505,11 @@ struct Emit {
     u32 clean_eh_in[128];        // for each of clean_at: the cleanup pad last made for it, as for
     u32 clean_eh_out[128];       //   EmitStacks::temp_eh_in, and which object it was made for
     u32 clean_eh_key[128];       //   (clean_made_as; 0 for none)
-    u32 part_eh_in[64];
-    u32 part_eh_out[64];
-    Str part_at[64];             // in a constructor: the bases and members made so far that have
-    QualType part_type[64];      //   destructors, which an exception that leaves it destroys
-    u32 part_region[64];         //   (each with the region it was made in)
+    u32 part_eh_in[kMaxParts];
+    u32 part_eh_out[kMaxParts];
+    Str part_at[kMaxParts];           // in a constructor: the bases and members made so far that have
+    QualType part_type[kMaxParts];      //   destructors, which an exception that leaves it destroys
+    u32 part_region[kMaxParts];         //   (each with the region it was made in)
     u32 part_count;
     EhRegion eh_regions[64];     // where an exception goes from what is generated: innermost last
     u32 eh_region_count;         //   (0: none are followed, as in a function made for a variable)
@@ -27697,7 +27701,7 @@ void eh_mark(Emit* e) {
 // constructor destroys.
 void eh_part(Emit* e, Str at, QualType type) {
     if (!e->m->unwind || e->eh_region_count == 0 || e->why != nullptr || !needs_destruction(e->s, type, 0)) return;
-    if (e->part_count == 64) {
+    if (e->part_count == kMaxParts) {
         fail(e, "this many members with destructors");
         return;
     }

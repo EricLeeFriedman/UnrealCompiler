@@ -1233,8 +1233,12 @@ u32 own_special(Sema* s, const RecordLayout* layout, u32 name, bool moving = fal
         QualType type = decl_type(s, child, inst);
         const Type ft = canonical_type(s, type);
         TypeKind taken = one_argument_then_defaults(s, child, ft) ? canonical_type(s, s->type_lists.data[ft.b]).kind : TypeKind::None;
-        if (taken == TypeKind::LValueRef) copy = child;
-        if (taken == TypeKind::RValueRef) move = child;
+        // (Of "Meow(Meow&&)" and "Meow(const Meow&&)", the first is what a member's move calls; of
+        // "Meow(Meow&)" and "Meow(const Meow&)", the second is what a member's copy calls, as
+        // the one copied is const.)
+        bool referent_const = taken != TypeKind::None && (qt_quals(canonical(s, canonical_type(s, s->type_lists.data[ft.b]).a)) & kQualConst) != 0;
+        if (taken == TypeKind::LValueRef && (copy == 0 || referent_const)) copy = child;
+        if (taken == TypeKind::RValueRef && (move == 0 || !referent_const)) move = child;
     }
     if (moving && move == 0 && defaulted_move) return 0;
     return moving && move != 0 ? move : copy;

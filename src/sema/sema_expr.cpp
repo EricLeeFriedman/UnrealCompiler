@@ -14454,6 +14454,24 @@ static void check_function_statements(Sema* s, u32 decl) {
     }
 }
 
+// "A() : m(1) {}" where "m" is no member and no base class of A: not found, or a variable or function.
+static void check_member_initializers(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if (d.kind != DeclKind::Function || d.init == 0 || p->nodes.data[d.init].kind != NodeKind::Body || decl_is_dependent(s, decl)) return;
+    for (u32 child = p->nodes.data[d.init].first; child != 0; child = p->nodes.data[child].next) {
+        const Node& n = p->nodes.data[child];
+        if (n.kind != NodeKind::MemInit || n.extra != n.tok + 1) continue;
+        // (Nothing found: no member and no base. Found, but a variable or a function: not one either.)
+        if (n.ref != 0 && p->decls.data[n.ref].kind != DeclKind::Var && p->decls.data[n.ref].kind != DeclKind::Function) continue;
+        const PpToken& word = tok_at(s, n.tok);
+        if (word.kind != Tok::Identifier || word.reserved != 0) continue;
+        Str text = ident_text(s, word.ident);
+        if (text.len == 0 || text.data[0] == '_') continue;
+        sema_report(s, n.tok, DiagSeverity::Error, DiagCode::MemberInitializerName);
+    }
+}
+
 Str sema_print_expression_types(Sema* s, Arena* arena) {
     const Parser* p = s->p;
     expression_tables_begin(s);
@@ -14470,6 +14488,7 @@ Str sema_print_expression_types(Sema* s, Arena* arena) {
     }
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_constexpr_variable(s, decl);
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_function_statements(s, decl);
+    for (u32 decl = 1; decl < p->decls.count; ++decl) check_member_initializers(s, decl);
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_incomplete_object(s, decl);
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_reference_initialized(s, decl);
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_union_virtual(s, decl);

@@ -523,6 +523,7 @@ void sema_report(Sema* s, u32 tok, DiagSeverity severity, DiagCode code) {
 
 const char* sema_diag_text(DiagCode code) {
     switch (code) {
+        case DiagCode::NoMatchingConstructor: return "no constructor of this class can take these arguments";
         case DiagCode::NoMatchingFunction: return "no function of this name can take these arguments";
         case DiagCode::ConstexprNotConstant: return "a constexpr variable is not given a constant value";
         case DiagCode::JumpOutsideLoop: return "break or continue is not in a loop (or a switch, for break)";
@@ -531,6 +532,7 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::VirtualInUnion: return "a union has a virtual function";
         case DiagCode::ReferenceWithoutInitializer: return "a reference variable is declared without an initializer";
         case DiagCode::IncompleteObject: return "a variable or field has the type of a class that is never defined";
+        case DiagCode::DeletedFunction: return "the function called is deleted";
         case DiagCode::InvalidConversion: return "the value cannot be converted to the type of the variable";
         case DiagCode::None:
         case DiagCode::Count: break;

@@ -932,6 +932,9 @@ struct OverloadResult {
     u32 inst;
     QualType list_element;  // Chosen, by resolve_constructor for braces: not 0 if it is the constructor
                             // that takes a std::initializer_list of this type, which the arguments fill
+    bool surely_none;  // by resolve_constructor, kind not Chosen: a class that declares constructors, all seen, none
+                       // can take the arguments (not for copy-initialization, whose conversion functions
+                       // are not looked at here, nor an aggregate made from its members)
     bool list_inner;  // with list_element, of "T{{a, b}}": the inner list fills it, not one element made
                       // of it ([over.match.list]: its elements make no E, so T's constructors are
                       // given {a, b} itself)

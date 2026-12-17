@@ -1,0 +1,28 @@
+using Fn = int(const char*, ...);
+
+class Abstract {
+public:
+    virtual ~Abstract() {}
+    virtual void fn() = 0;
+};
+class Derived : public Abstract {
+public:
+    virtual ~Derived() {}
+};
+class Plain {
+public:
+    virtual ~Plain() {}
+};
+
+int run() {
+    int bits = 0;
+    if (__is_nothrow_assignable(Abstract&, const Abstract&)) bits |= 1;
+    if (__is_nothrow_assignable(Plain&, const Plain&)) bits |= 2;
+    if (__is_nothrow_assignable(Derived&, const Derived&)) bits |= 4;
+    if (__is_nothrow_assignable(Derived&, const Abstract&)) bits |= 8;
+    if (__is_trivially_assignable(Derived&, Abstract&)) bits |= 16;
+    if (__is_trivially_assignable(Plain&, const Plain&)) bits |= 32;
+    if (__is_assignable(Fn&&, Fn&)) bits |= 64;
+    if (__is_nothrow_assignable(Fn&&, Fn&)) bits |= 128;
+    return bits;
+}

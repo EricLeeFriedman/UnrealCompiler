@@ -453,6 +453,7 @@ struct Typer {
     u32 lambda_count;
     u32 body_inst;      // typing a template's body in this instance; 0 for a body as it is written
     bool in_template;   // inside a template with no arguments: what depends on its parameters has no type
+    bool free_function; // a function that is no member (in a namespace, not a friend): it has no "this"
     bool this_known;    // the class is not a template: "this" has a type that can be written
     bool partial_member;  // a member of a partial specialization defined outside it: the names the parser
                           //   found in the class template's own class are looked up again in its class

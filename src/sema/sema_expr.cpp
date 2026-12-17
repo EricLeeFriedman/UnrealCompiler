@@ -3549,6 +3549,8 @@ Expr decl_expr(Typer* t, u32 decl, u32 inst, u32 depth) {
                 if ((t->body_inst == 0 && !bound_here) || !find_binding(s, t->env.inst, decl, &arg) || arg.kind != ArgKind::Value) return unknown();
                 // (An object of a class: the template parameter object, a const lvalue.)
                 if (arg.reserved == kArgObject) return lvalue((canonical(s, arg.type) & ~kQualMask) | kQualConst);
+                // (A variable it refers to: that variable. Its address: a pointer.)
+                if (arg.reserved == kArgVariable) return canonical_type(s, arg.type).kind == TypeKind::Pointer ? prvalue(canonical(s, arg.type) & ~kQualMask) : lvalue(canonical(s, arg.type));
                 if (arg.type == 0) {
                     // A literal written for a function template's parameter carries no type:
                     // the parameter's own, where that is a type and not another parameter.

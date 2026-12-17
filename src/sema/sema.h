@@ -155,6 +155,10 @@ enum : u8 {
     kArgOverloads = 5, // TArg::reserved of a Dependent: the name of functions of several types, "I::Free",
                        // told apart only by the parameter it is given to; `type` is where one of them is in
                        // Sema::targs, as a kArgFunction Value
+    kArgVariable = 6,  // ... a variable of static storage, for a parameter that is a reference or a
+                       // pointer ("template <auto& E>" given "perm4", "template <int* P>" given "&x"):
+                       // `value` its declaration | its instance << 32, and `type` the variable's type
+                       // (for a reference) or the pointer's
 };
 struct TArg {
     ArgKind kind;

@@ -484,6 +484,7 @@ enum class DiagCode : u16 {
     VirtualInUnion,
     DeletedFunction,
     InvalidOperands,
+    IncompleteType,
     ClassRedefined,
     FunctionRedefined,
     Count,

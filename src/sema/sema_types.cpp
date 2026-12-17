@@ -550,6 +550,7 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::IncompleteObject: return "a variable or field has the type of a class that is never defined";
         case DiagCode::ClassRedefined: return "a class is defined twice in one scope";
         case DiagCode::FunctionRedefined: return "a function is defined twice with the same type";
+        case DiagCode::IncompleteType: return "sizeof or alignof of a class that is never defined";
         case DiagCode::DeletedFunction: return "the function called is deleted";
         case DiagCode::InvalidOperands: return "invalid operands to the operator";
         case DiagCode::InvalidConversion: return "the value cannot be converted to the type of the variable";

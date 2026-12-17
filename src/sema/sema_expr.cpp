@@ -7336,6 +7336,18 @@ static void check_constexpr_variable(Sema* s, u32 decl) {
     sema_report(s, init.tok, DiagSeverity::Error, DiagCode::ConstexprNotConstant);
 }
 
+// Whether the type is, or is an array of, a class the translation unit never defines: not a
+// template, not a class made from one.
+static bool never_defined_class(Sema* s, QualType type) {
+    const Parser* p = s->p;
+    Type c = canonical_type(s, type);
+    for (u32 steps = 0; c.kind == TypeKind::Array && steps < 8; ++steps) c = canonical_type(s, c.a);
+    if (c.kind != TypeKind::Record || c.d != 0 || c.a == 0) return false;
+    const Decl& cls = p->decls.data[c.a];
+    if ((cls.kind != DeclKind::Class) || (cls.flags & (kDeclTemplated | kDeclSpecialization)) || (p->scopes.data[cls.scope].flags & kScopeTemplated)) return false;
+    return tag_definition(s, c.a) == 0;
+}
+
 // A variable or field whose type is a class the translation unit never defines: an error, wherever
 // the object is. (A class defined later is incomplete up to its definition, which is not judged; nor are
 // templates, extern declarations, static data members, or what is not plainly a class.)
@@ -7350,12 +7362,7 @@ static void check_incomplete_object(Sema* s, u32 decl) {
     if (decl_is_dependent(s, decl)) return;
     QualType type = decl_type(s, decl, 0);
     if (type == 0 || is_unresolved(s, type)) return;
-    Type c = canonical_type(s, type);
-    for (u32 steps = 0; c.kind == TypeKind::Array && steps < 8; ++steps) c = canonical_type(s, c.a);
-    if (c.kind != TypeKind::Record || c.d != 0 || c.a == 0) return;
-    const Decl& cls = p->decls.data[c.a];
-    if ((cls.kind != DeclKind::Class) || (cls.flags & (kDeclTemplated | kDeclSpecialization)) || (p->scopes.data[cls.scope].flags & kScopeTemplated)) return;
-    if (tag_definition(s, c.a) != 0) return;
+    if (!never_defined_class(s, type)) return;
     sema_report(s, d.tok, DiagSeverity::Error, DiagCode::IncompleteObject);
 }
 
@@ -8633,6 +8640,11 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
                 u32 pushed = t->auto_count != 0 || t->auto_pack != 0 || t->own_value_count != 0 ? bind_auto_subs(t) : 0;
                 QualType of = read_type_id(s, operand.tok, operand.extra, t->env);
                 if (pushed != 0) s->pack_subs.truncate(s->pack_subs.count - pushed);
+                // (sizeof or alignof of a class that is never defined, "sizeof(Opaque)": an error.)
+                if (of != 0 && !is_unresolved(s, of) && !t->in_template && !t->judging && t->body_inst == 0 && s->unevaluated == 0 && !p->lang_c &&
+                    never_defined_class(s, of) && canonical_type(s, of).kind == TypeKind::Record) {
+                    sema_report(s, n.tok, DiagSeverity::Error, DiagCode::IncompleteType);
+                }
                 if (of != 0 && is_unresolved(s, of) && unresolved_why(s, of) == Why::Substitution) {
                     t->invalid = true;
                     return unknown();

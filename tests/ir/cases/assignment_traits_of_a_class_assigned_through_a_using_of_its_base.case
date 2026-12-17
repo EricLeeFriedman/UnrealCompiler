@@ -1,0 +1,28 @@
+// A class whose own operator= is deleted and that takes "using Cat::operator=;" of its base (the
+// base's implicit ones), and classes made of it: assignable, trivially assignable by the base's.
+struct Cat {};
+struct Leopard : Cat {
+  int spots;
+  Leopard() = default;
+  Leopard(const Leopard&) = default;
+  Leopard(Leopard&&) = default;
+  Leopard& operator=(Leopard&) && = delete;
+  using Cat::operator=;
+};
+struct Plain {
+  int x;
+  Plain& operator=(Plain&) = delete;
+};
+struct House {
+  Leopard cat;
+};
+
+int run() {
+  int bits = 0;
+  if (__is_assignable(Leopard&, const Leopard&)) bits |= 1;
+  if (__is_assignable(Leopard&, Leopard&&)) bits |= 2;
+  if (__is_trivially_assignable(Leopard&, Leopard&&)) bits |= 4;
+  if (__is_trivially_assignable(House&, House&&)) bits |= 8;
+  if (!__is_assignable(Plain&, const Plain&)) bits |= 16;
+  return bits;
+}

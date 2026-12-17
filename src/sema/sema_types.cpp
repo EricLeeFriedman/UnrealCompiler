@@ -550,6 +550,7 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::MemberWithoutObject: return "a member function that is not static is called without an object";
         case DiagCode::MemberInitializerName: return "a member initializer names no member or base class";
         case DiagCode::IncompleteObject: return "a variable or field has the type of a class that is never defined";
+        case DiagCode::IncompleteType: return "sizeof or alignof of a class that is never defined";
         case DiagCode::ClassRedefined: return "a class is defined twice in one scope";
         case DiagCode::EnumeratorRedefined: return "an enumerator is declared twice in one scope";
         case DiagCode::FunctionWithoutType: return "a function is declared with no type";

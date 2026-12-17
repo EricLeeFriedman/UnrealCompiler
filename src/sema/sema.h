@@ -479,6 +479,8 @@ enum class DiagCode : u16 {
     ReferenceWithoutInitializer,
     VirtualInUnion,
     DeletedFunction,
+    ClassRedefined,
+    FunctionRedefined,
     Count,
 };
 struct SemaDiag {

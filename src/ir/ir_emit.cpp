@@ -15226,12 +15226,14 @@ void co_return_statement(Emit* e, u32 node) {
     branch(e, e->co_final);
 }
 
-// A parameter of `type` passed by address, at `from`, moved to `to`: the coroutine's copy.
-static void co_param_copy(Emit* e, u32 node, QualType type, Str from, Str to) {
+// An object of class `type` made at `to` by moving the one at `from`, by the constructor a
+// move chooses: a coroutine's copy of a parameter passed by address, a range-based for's
+// variable from the "V&&" that "*it" gives.
+static void move_construct(Emit* e, u32 node, QualType type, Str from, Str to) {
     Sema* s = e->s;
     QualType cls = canonical(s, type) & ~kQualMask;
     if (canonical_type(s, cls).kind != TypeKind::Record) {
-        fail(e, "a coroutine's parameter passed by address that is not an object of a class");
+        fail(e, "a move of something that is not an object of a class");
         return;
     }
     Expr given = {};
@@ -15253,7 +15255,7 @@ static void co_param_copy(Emit* e, u32 node, QualType type, Str from, Str to) {
     } else if (r.kind == Overload::Chosen && (r.implicit == kImplicitCopy || r.implicit == kImplicitMove)) {
         call_special(e, cls, r.implicit == kImplicitMove ? kSpecialMove : kSpecialCopy, to, from, false);
     } else {
-        fail(e, "a coroutine's parameter whose class is not moved");
+        fail(e, "a move of an object of a class that is not moved");
     }
 }
 
@@ -15301,7 +15303,7 @@ static void co_begin(Emit* e, u32 node, Str returned, const u32* params, const P
         int len = std::snprintf(text, 16, "%%a%u", i);
         Str from = Str{text, static_cast<u64>(len)};
         Str copy = temp_slot(e, passed[i].size, passed[i].align);
-        co_param_copy(e, node, type, from, copy);
+        move_construct(e, node, type, from, copy);
         if (e->why != nullptr) return;
         ensure_block(e);
         putf(e->out, "  store ptr %.*s, ptr %%v%u, align 8\n", S(copy), params[i]);
@@ -18450,7 +18452,12 @@ void range_for_statement(Emit* e, u32 node) {
             } else {
                 Str from = reference_to(e, element, held);
                 if (e->why != nullptr) return;
-                copy_object(e, slot, from, held & ~kQualMask, false, 0);
+                if (rf.element.category == kXvalue) {
+                    // ("*it" gives "V&&", generator<V&&>'s: the variable is moved from it.)
+                    move_construct(e, node, held, from, slot);
+                } else {
+                    copy_object(e, slot, from, held & ~kQualMask, false, 0);
+                }
                 push_clean(e, slot, held & ~kQualMask);
             }
         } else {

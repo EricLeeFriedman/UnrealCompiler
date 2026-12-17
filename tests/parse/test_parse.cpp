@@ -171,6 +171,14 @@ TEST(parse_reports_syntax_errors) {
     CHECK(!parse_text(&f, "template <class T struct S {};\n"));
     CHECK(f.parser.error_count != 0);
 
+    // An operand that did not parse leaves no node to add (each of these once looped).
+    CHECK(!parse_text(&f, "int a = 1 ? {} : 0;\n"));
+    CHECK(f.parser.error_count != 0);
+    CHECK(!parse_text(&f, "int b = 1 ? 0 : {};\n"));
+    CHECK(f.parser.error_count != 0);
+    CHECK(!parse_text(&f, "int k;\nvoid g() { void (k = ... = 1); }\n"));
+    CHECK(f.parser.error_count != 0);
+
     // And the parser is as good as new for the next unit.
     CHECK_LIST(&f, "int fine;\n", "fine\n");
     CHECK_EQ(f.parser.error_count, 0u);

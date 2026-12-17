@@ -1723,8 +1723,19 @@ bool parse_conditional_tail(Parser* p) {
     u32 saved = nest_begin(p);
     bool ok = parse_expression(p);
     nest_end(p, saved);
-    node_add(p, made, p->node);
-    ok = ok && expect(p, Tok::Colon, "expected ':' in a conditional expression") && parse_assignment_expression(p);
+    // (A middle operand that did not parse, "1 ? {} : 0", left no node of its own: not the
+    // conditional added to itself.)
+    if (!ok) {
+        p->node = made;
+        return false;
+    }
+    u32 middle = p->node;
+    node_add(p, made, middle);
+    ok = expect(p, Tok::Colon, "expected ':' in a conditional expression") && parse_assignment_expression(p);
+    if (!ok && (p->node == made || p->node == middle)) {
+        p->node = made;
+        return false;
+    }
     node_add(p, made, p->node);
     p->node = made;
     return ok;
@@ -1781,7 +1792,8 @@ bool parse_assignment_expression(Parser* p) {
             default: break;
         }
         bool ok = parse_assignment_expression(p);
-        node_add(p, made, p->node);
+        // (An operand that did not parse left no node of its own: not one to add.)
+        if (ok) node_add(p, made, p->node);
         p->node = made;
         return ok;
     }
@@ -1789,7 +1801,7 @@ bool parse_assignment_expression(Parser* p) {
         u32 made = node_new(p, NodeKind::CoYield, p->pos);
         bump(p);
         bool ok = parse_initializer_clause(p);
-        node_add(p, made, p->node);
+        if (ok) node_add(p, made, p->node);
         p->node = made;
         return ok;
     }
@@ -1801,6 +1813,12 @@ bool parse_assignment_expression(Parser* p) {
         u32 op_tok = p->pos;
         bump(p);
         bool ok = parse_initializer_clause(p);
+        // (A right side that did not parse, "k = ...", left no node of its own: the left again
+        // would be the same node twice in one list.)
+        if (!ok) {
+            p->node = left;
+            return false;
+        }
         p->node = node_binary(p, NodeKind::Assign, op_tok, left, p->node);
         return ok;
     }

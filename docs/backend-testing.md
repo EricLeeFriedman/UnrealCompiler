@@ -167,6 +167,24 @@ undefined behaviour that makes the `-O2` reference abort.
 To prove that a wrong backend is caught, a candidate that turns every signed `<` into `<=` before
 handing the module to LLVM was run over GCC torture: 146 of the 1,483 counted tests failed.
 
+## Our IR in the middle
+
+The candidates `printed-O0` and `printed-O2` read each module into the backend's own IR
+([backend/ir.md](backend/ir.md)), verify it, print it back as LLVM IR and hand that to LLVM. Against
+LLVM `-O2` on the module itself (clang 18, 2026-12-17):
+
+| Suite | Counted | Pass |
+|---|---|---|
+| `backend-torture`, clang's IR | 1,483 | 1,482 |
+| `backend-torture`, our IR | 1,489 | 1,489 |
+| `backend-singlesource`, clang's IR | 229 | 229 |
+| `backend-singlesource`, our IR | 247 | 247 |
+| `backend-cases` | 1,622 | 1,622 |
+
+The one miss, `20060420-1.c`, has a constant the reader refuses: an address cut to 32 bits and
+negated. More programs are counted here than in the `-O0` runs above, because the reference and the
+candidate are both `-O2` and the differences listed above do not arise.
+
 ## What comes next
 
 - Mixed objects (rung 4 of the plan): half the functions from each backend in one program, using
@@ -190,6 +208,7 @@ each suite has a baseline in `tests/conformance/baseline`, and CI fails if a tes
 | `backend-torture`, our IR | the same, on the IR of a real build | Linux | 1,489 | 0 | stage 3 |
 | `backend-singlesource`, clang's IR | larger C programs and benchmarks, output compared | Linux | 229 | 0 | stage 3 |
 | `backend-singlesource`, our IR | the same, on our IR | Linux | 247 | 0 | stage 3 |
+| Through our IR: each program above read, verified and printed by us, then compiled by LLVM `-O2` | that our reader and printer lose nothing ([backend/ir.md](backend/ir.md)) | Linux | 5,070 | 5,069 | stage 2 |
 | The interpreter on all of the above | that our IR means what LLVM IR means | Linux | 4,886 | 0 | stage 2 |
 | Mixed objects: each program above with half its functions from each backend | calls, returns, struct passing across the two | Linux | to be counted in stage 1 | 0 | stage 3 |
 | Encoder: every instruction form we emit, disassembled by LLVM | the bytes of each instruction | Linux | set by the encoder's tables | 0 | stage 3 |

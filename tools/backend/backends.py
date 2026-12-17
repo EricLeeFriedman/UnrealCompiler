@@ -30,6 +30,8 @@ import sys
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 TRIPLE = "x86_64-pc-windows-msvc"
 LLVM_BACKENDS = {"llvm-O0": "-O0", "llvm-O1": "-O1", "llvm-O2": "-O2"}
+# LLVM again, on the module as our own reader and printer hand it on (docs/backend-testing.md).
+PRINTED_BACKENDS = {"printed-O0": "llvm-O0", "printed-O2": "llvm-O2"}
 REFUSED, UNSUPPORTED = 120, 121
 
 _clang_major = {}
@@ -53,9 +55,32 @@ def for_older_clang(text, major):
     return text
 
 
+def default_ucc_backend():
+    found = os.environ.get("UCC_BACKEND")
+    if found:
+        return found
+    for config in ("release", "relwithdebinfo", "debug", ""):
+        candidate = os.path.join(REPO, "build", config, "bin", "ucc-backend")
+        if os.path.exists(candidate):
+            return candidate
+    return "ucc-backend"
+
+
 def compile_module(backend, ll_path, obj_path, clang="clang", timeout=600):
     """(ok, log): `ll_path` compiled to the COFF object `obj_path` by `backend`."""
     source = ll_path
+    if backend in PRINTED_BACKENDS:
+        # Through our IR first: read by our reader, written back by our printer, then LLVM.
+        printed = obj_path + ".printed.ll"
+        try:
+            r = subprocess.run([default_ucc_backend(), "print", ll_path, "-o", printed], capture_output=True, stdin=subprocess.DEVNULL,
+                               encoding="utf-8", errors="replace", timeout=timeout)
+        except (subprocess.TimeoutExpired, OSError) as e:
+            return False, f"ucc-backend print: {e}"
+        if r.returncode != 0:
+            return False, "ucc-backend print: " + (r.stdout + r.stderr)
+        ll_path = source = printed
+        backend = PRINTED_BACKENDS[backend]
     if backend in LLVM_BACKENDS:
         major = clang_major(clang)
         if major and major < 19:

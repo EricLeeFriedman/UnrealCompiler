@@ -295,14 +295,14 @@ jobs:
 
   # The backend's suites (docs/backend-testing.md): each module is compiled to a Windows object by a
   # reference backend and by a candidate, both objects are run by ucc-objrun and must do the same.
-  # Until our backend exists the two are LLVM at -O2 and at -O0, which proves the runner and the
+  # Until our backend makes objects the two are LLVM at -O2 and at -O0, which proves the runner and the
   # driver: no test in tests/conformance/baseline/backend-*.txt may stop passing.
   backend:
     name: Backend suites
     needs: changes
     if: needs.changes.outputs.build == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: actions/cache@v4
@@ -340,6 +340,34 @@ jobs:
         run: |
           python3 tests/conformance/conformance.py run backend-singlesource --ir ucc --cache ~/conformance-cache --objrun build/bin/ucc-objrun --ucc-frontend build/bin/ucc-frontend --out backend-singlesource-ucc.json
           python3 tests/conformance/conformance.py check backend-singlesource-ucc.json
+      # The same suites with our IR in the middle (stage 2): the candidate reads each module into the
+      # backend's IR, verifies it, prints it back as LLVM IR and compiles that with LLVM at -O2, and
+      # must do the same as LLVM at -O2 on the module itself.
+      - name: "Through our IR: GCC torture, clang's modules"
+        if: always()
+        run: |
+          python3 tests/conformance/conformance.py run backend-torture --candidate printed-O2 --reference llvm-O2 --cache ~/conformance-cache --objrun build/bin/ucc-objrun --out backend-torture-printed.json
+          python3 tests/conformance/conformance.py check backend-torture-printed.json
+      - name: "Through our IR: llvm-test-suite SingleSource, clang's modules"
+        if: always()
+        run: |
+          python3 tests/conformance/conformance.py run backend-singlesource --candidate printed-O2 --reference llvm-O2 --cache ~/conformance-cache --objrun build/bin/ucc-objrun --out backend-singlesource-printed.json
+          python3 tests/conformance/conformance.py check backend-singlesource-printed.json
+      - name: "Through our IR: The recorded modules of tests/ir/cases"
+        if: always()
+        run: |
+          python3 tests/conformance/conformance.py run backend-cases --candidate printed-O2 --reference llvm-O2 --cache ~/conformance-cache --objrun build/bin/ucc-objrun --out backend-cases-printed.json
+          python3 tests/conformance/conformance.py check backend-cases-printed.json
+      - name: "Through our IR: GCC torture, our frontend's modules"
+        if: always()
+        run: |
+          python3 tests/conformance/conformance.py run backend-torture --ir ucc --ucc-frontend build/bin/ucc-frontend --candidate printed-O2 --reference llvm-O2 --cache ~/conformance-cache --objrun build/bin/ucc-objrun --out backend-torture-ucc-printed.json
+          python3 tests/conformance/conformance.py check backend-torture-ucc-printed.json
+      - name: "Through our IR: llvm-test-suite SingleSource, our frontend's modules"
+        if: always()
+        run: |
+          python3 tests/conformance/conformance.py run backend-singlesource --ir ucc --ucc-frontend build/bin/ucc-frontend --candidate printed-O2 --reference llvm-O2 --cache ~/conformance-cache --objrun build/bin/ucc-objrun --out backend-singlesource-ucc-printed.json
+          python3 tests/conformance/conformance.py check backend-singlesource-ucc-printed.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:

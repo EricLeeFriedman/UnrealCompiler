@@ -470,8 +470,10 @@ enum class DiagCode : u16 {
     None,
     NoMatchingFunction,
     AmbiguousCall,
+    NoMatchingConstructor,
     InvalidConversion,
     ConstexprNotConstant,
+    DeletedFunction,
     Count,
 };
 struct SemaDiag {

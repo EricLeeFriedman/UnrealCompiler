@@ -512,16 +512,134 @@ static bool parse_alignas(Parser* p) {
     return true;
 }
 
+// How many arguments an attribute takes, for the ones whose count is fixed (by Attr.td). Names
+// without underscores around them; max 255 means any number.
+struct AttrArity {
+    const char* name;
+    u8 min;
+    u8 max;
+};
+
+static const AttrArity kAttrArity[] = {
+    // takes no arguments
+    {"noreturn", 0, 0}, {"cdecl", 0, 0}, {"fastcall", 0, 0}, {"stdcall", 0, 0}, {"thiscall", 0, 0}, {"vectorcall", 0, 0},
+    {"noinline", 0, 0}, {"nomerge", 0, 0}, {"always_inline", 0, 0}, {"unused", 0, 0}, {"loader_uninitialized", 0, 0},
+    {"mig_server_routine", 0, 0}, {"nocf_check", 0, 0}, {"internal_linkage", 0, 0}, {"xray_always_instrument", 0, 0},
+    {"xray_never_instrument", 0, 0}, {"flatten", 0, 0}, {"no_speculative_load_hardening", 0, 0}, {"no_split_stack", 0, 0},
+    {"speculative_load_hardening", 0, 0}, {"guarded_var", 0, 0}, {"pt_guarded_var", 0, 0}, {"const", 0, 0},
+    {"malloc", 0, 0}, {"nothrow", 0, 0}, {"used", 0, 0}, {"weak", 0, 0}, {"disable_tail_calls", 0, 0}, {"leaf", 0, 0},
+    {"maybe_undef", 0, 0}, {"naked", 0, 0}, {"nodebug", 0, 0}, {"noduplicate", 0, 0}, {"not_tail_called", 0, 0},
+    {"returns_twice", 0, 0}, {"standalone_debug", 0, 0}, {"pure", 0, 0}, {"hot", 0, 0}, {"cold", 0, 0}, {"packed", 0, 0},
+    {"transparent_union", 0, 0}, {"may_alias", 0, 0}, {"optnone", 0, 0}, {"minsize", 0, 0}, {"no_instrument_function", 0, 0},
+    {"no_caller_saved_registers", 0, 0}, {"no_stack_protector", 0, 0}, {"noescape", 0, 0}, {"returns_nonnull", 0, 0},
+    {"ms_abi", 0, 0}, {"sysv_abi", 0, 0}, {"fallthrough", 0, 0}, {"musttail", 0, 0}, {"lifetimebound", 0, 0},
+    {"maybe_unused", 0, 0}, {"likely", 0, 0}, {"unlikely", 0, 0}, {"carries_dependency", 0, 0},
+    // takes exactly one argument
+    {"pcs", 1, 1}, {"alloc_align", 1, 1}, {"cleanup", 1, 1}, {"btf_decl_tag", 1, 1}, {"btf_type_tag", 1, 1},
+    {"guarded_by", 1, 1}, {"pt_guarded_by", 1, 1}, {"lock_returned", 1, 1}, {"enforce_tcb", 1, 1},
+    {"enforce_tcb_leaf", 1, 1}, {"preferred_type", 1, 1}, {"regparm", 1, 1}, {"tls_model", 1, 1},
+    {"enum_extensibility", 1, 1}, {"init_priority", 1, 1}, {"section", 1, 1}, {"alias", 1, 1}, {"visibility", 1, 1},
+    {"mode", 1, 1}, {"vector_size", 1, 1}, {"ext_vector_type", 1, 1}, {"format_arg", 1, 1}, {"error", 1, 1},
+    {"warning", 1, 1}, {"pass_object_size", 1, 1}, {"pass_dynamic_object_size", 1, 1}, {"min_vector_width", 1, 1},
+    {"capability", 1, 1}, {"shared_capability", 1, 1}, {"set_typestate", 1, 1}, {"test_typestate", 1, 1},
+    {"acquire_handle", 1, 1},
+    // takes at least one
+    {"annotate", 1, 255}, {"annotate_type", 1, 255}, {"acquired_after", 1, 255}, {"acquired_before", 1, 255},
+    {"alloc_size", 1, 2}, {"assume_aligned", 1, 2}, {"suppress", 1, 255}, {"requires_capability", 1, 255},
+    {"requires_shared_capability", 1, 255}, {"callable_when", 1, 255}, {"locks_excluded", 1, 255},
+    {"exclusive_locks_required", 1, 255}, {"shared_locks_required", 1, 255}, {"no_sanitize", 1, 255},
+};
+
+static bool is_underscored(Str s) { return s.len > 4 && s.data[0] == '_' && s.data[1] == '_' && s.data[s.len - 1] == '_' && s.data[s.len - 2] == '_'; }
+
+// The tokens [first, last) are an attribute list ("a, gnu::b(1, 2)", the inside of [[ ]] or of
+// __attribute__(( ))): reports one whose argument count is not what the attribute takes. Only
+// names this knows are looked at, and only in the spellings clang gives them.
+static void check_attribute_list(Parser* p, u32 first, u32 last, bool brackets) {
+    if (p->tentative != 0) return;
+    u32 i = first;
+    while (i < last) {
+        u32 name_tok = i;
+        bool scoped = false;
+        bool known_scope = !brackets;
+        PpToken t = p->toks.data[i];
+        if (!(t.kind == Tok::Identifier)) return;
+        Str name = pp_spelling(p->pp, &p->arena, t);
+        if (brackets && str_eq(name, str_lit("using"))) return;
+        if (i + 2 < last && p->toks.data[i + 1].kind == Tok::ColonColon && p->toks.data[i + 2].kind == Tok::Identifier) {
+            Str scope = pp_spelling(p->pp, &p->arena, t);
+            known_scope = str_eq(scope, str_lit("gnu")) || str_eq(scope, str_lit("clang")) || str_eq(scope, str_lit("__gnu__")) ||
+                          str_eq(scope, str_lit("__clang__"));
+            scoped = true;
+            i += 2;
+            name_tok = i;
+            name = pp_spelling(p->pp, &p->arena, p->toks.data[i]);
+        }
+        ++i;
+        u32 count = 0;
+        bool has_args = false;
+        if (i < last && p->toks.data[i].kind == Tok::LParen) {
+            has_args = true;
+            u32 depth = 0;
+            bool any = false;
+            for (; i < last; ++i) {
+                Tok k = p->toks.data[i].kind;
+                if (k == Tok::LParen || k == Tok::LSquare || k == Tok::LBrace) {
+                    if (++depth == 1) continue;
+                } else if (k == Tok::RParen || k == Tok::RSquare || k == Tok::RBrace) {
+                    if (--depth == 0) {
+                        ++i;
+                        break;
+                    }
+                } else if (k == Tok::Comma && depth == 1) {
+                    ++count;
+                    any = false;
+                    continue;
+                }
+                any = true;
+            }
+            if (any) ++count;
+        }
+        if (is_underscored(name)) {
+            name.data += 2;
+            name.len -= 4;
+        }
+        // Unscoped inside [[ ]] are the standard attributes only.
+        bool standard = str_eq(name, str_lit("noreturn")) || str_eq(name, str_lit("fallthrough")) || str_eq(name, str_lit("maybe_unused")) ||
+                        str_eq(name, str_lit("likely")) || str_eq(name, str_lit("unlikely")) || str_eq(name, str_lit("carries_dependency"));
+        if (known_scope && (!brackets || scoped || standard)) {
+            for (const AttrArity& a : kAttrArity) {
+                if (!str_eq(name, str_from_cstr(a.name))) continue;
+                if (count < a.min || count > a.max) {
+                    u32 saved = p->pos;
+                    p->pos = name_tok;
+                    fail(p, has_args || a.min == 0 ? "attribute has the wrong number of arguments" : "attribute needs arguments");
+                    p->pos = saved;
+                }
+                break;
+            }
+        }
+        // Skip to the next item: past a pack "..." and the comma.
+        while (i < last && p->toks.data[i].kind != Tok::Comma) ++i;
+        if (i < last) ++i;
+    }
+}
+
 bool skip_attributes(Parser* p) {
     bool any = false;
     for (;;) {
         if (at(p, Tok::LSquare) && peek(p).kind == Tok::LSquare) {
+            u32 start = p->pos;
             if (!skip_balanced(p)) return any;
+            if (p->pos >= start + 4) check_attribute_list(p, start + 2, p->pos - 2, true);
         } else if (at_kw(p, Kw::alignas_) && parse_alignas(p)) {
             // parsed
         } else if (at_kw(p, Kw::declspec) || at_kw(p, Kw::attribute) || at_kw(p, Kw::alignas_)) {
+            bool gnu = at_kw(p, Kw::attribute);
             bump(p);
+            u32 start = p->pos;
             if (!at(p, Tok::LParen) || !skip_balanced(p)) return any;
+            if (gnu && p->pos >= start + 4 && p->toks.data[start + 1].kind == Tok::LParen) check_attribute_list(p, start + 2, p->pos - 2, false);
         } else {
             return any;
         }

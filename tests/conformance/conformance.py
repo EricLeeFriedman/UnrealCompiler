@@ -703,7 +703,7 @@ def check(args):
     lost = sorted(t for t in before - now if (args.only is None or args.only in t) and (not results.get("shard") or t in results["tests"]))
     # (One whose reference failed this time, clang's own program timing out on a busy machine:
     # ours was not run, so it is not known to be lost. Said, but not counted against the change.)
-    unchecked = [t for t in lost if results["tests"].get(t, {}).get("status") == "not-counted" and results["tests"][t].get("detail", "").startswith(("clang's program:", "clang:"))]
+    unchecked = [t for t in lost if results["tests"].get(t, {}).get("status") == "not-counted" and results["tests"][t].get("detail", "").startswith(("clang's program:", "clang-cl's program:", "clang:"))]
     lost = [t for t in lost if t not in unchecked]
     summarize(results)
     for t in sorted(now - before):

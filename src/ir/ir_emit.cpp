@@ -4063,7 +4063,7 @@ Val member_expr(Emit* e, u32 node) {
     return field_of(e, object.text, cls, decl, typed.type, typed.bit_width);
 }
 
-Val through_conversion(Emit* e, Val object, bool explicit_too);
+Val through_conversion(Emit* e, Val object, bool explicit_too, bool to_bool = false);
 Val through_conversion_to(Emit* e, Val object, QualType to, bool rvalue);
 Val member_result(Emit* e, Val object, u32 fn, u32 inst, QualType target);
 
@@ -5671,14 +5671,20 @@ Val rvalue_for(Emit* e, u32 node, QualType target) {
             }
         }
         QualType made = converter != 0 ? conversion_target(s, converter, converter_inst) : 0;
-        if (made != 0 && !is_reference(s, made)) {
+        // (A reference to a number or a pointer too, from a template "operator T&()": the value it refers to.)
+        bool gives_scalar_reference = made != 0 && !is_unresolved(s, made) && is_reference(s, made) && scalar_of(s, canonical_type(s, made).a).kind != kNone &&
+                                      scalar_of(s, canonical_type(s, made).a).kind != kVoid && p->decls.data[converter].kind == DeclKind::Function &&
+                                      (p->decls.data[converter].flags & kDeclTemplated) != 0;
+        if (made != 0 && (!is_reference(s, made) || gives_scalar_reference)) {
             Val object = expr(e, node);
             if (e->why != nullptr) return Val{};
             if (object.is_lvalue && object.scalar.kind == kNone) {
                 object.text = reference_to(e, object, holder);
                 object.type = holder;
                 if (e->why != nullptr) return Val{};
-                return member_result(e, object, converter, converter_inst, made);
+                Val result = member_result(e, object, converter, converter_inst, made);
+                if (gives_scalar_reference && e->why == nullptr && result.is_lvalue) result = load(e, result);
+                return result;
             }
             return object.is_lvalue ? load(e, object) : object;
         }
@@ -7270,7 +7276,7 @@ Str condition(Emit* e, u32 node) {
     if (e->why != nullptr) return Str{};
     if (v.is_lvalue && v.scalar.kind == kNone && canonical_type(e->s, v.type).kind == TypeKind::Record) {
         // An object as a condition: its conversion function, an explicit one too ("explicit operator bool").
-        v = through_conversion(e, v, true);
+        v = through_conversion(e, v, true, true);
     } else if (v.is_lvalue) {
         v = load(e, v);
     }
@@ -9274,7 +9280,7 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
 // The object `object` as a number or a pointer: its class's conversion function is called
 // (the one semantic analysis types the expression by: every conversion function of the class
 // to something that is not a class is to one type).
-Val through_conversion(Emit* e, Val object, bool explicit_too) {
+Val through_conversion(Emit* e, Val object, bool explicit_too, bool to_bool) {
     Sema* s = e->s;
     if (e->why != nullptr) return Val{};
     u32 inst = 0;
@@ -9282,6 +9288,9 @@ Val through_conversion(Emit* e, Val object, bool explicit_too) {
     // (With none that converts implicitly, an explicit one, which direct-initialization takes:
     // "ID(Forward<T>(Other))" of a member that is a number, given an object of the class.)
     if (fn == 0 && !explicit_too) fn = class_scalar_function(s, object.type, true, &inst);
+    // (Used as a condition or cast to bool, of a class whose conversion is a template, "template
+    // <class T> operator T()": its instance for bool.)
+    if (fn == 0 && to_bool) fn = class_conversion_to(s, object.type, type_builtin(s, Builtin::Bool), &inst, true);
     if (fn == 0) return fail(e, "an object where a number is needed, with no operator or conversion chosen");
     return member_result(e, object, fn, inst, conversion_target(s, fn, inst));
 }
@@ -9311,7 +9320,7 @@ Val through_conversion_to(Emit* e, Val object, QualType to, bool rvalue) {
         if (fn == 0) fn = class_number_function(s, cls, true, &inst);
     }
     if (fn == 0 && rvalue) fn = class_scalar_function(s, cls, true, &inst);
-    if (fn == 0) return through_conversion(e, object, true);
+    if (fn == 0) return through_conversion(e, object, true, scalar_of(s, to).kind == kBool);
     return member_result(e, object, fn, inst, conversion_target(s, fn, inst));
 }
 
@@ -18196,7 +18205,7 @@ Str declared_condition(Emit* e, u32 node) {
     if (e->why != nullptr) return Str{};
     Val v = local_value(e, variable, declared_type(e, variable));
     if (v.scalar.kind == kNone && canonical_type(s, v.type).kind == TypeKind::Record) {
-        v = through_conversion(e, v, true);
+        v = through_conversion(e, v, true, true);
     } else {
         v = load(e, v);
     }
@@ -22179,7 +22188,7 @@ static void compare_for_equality(Emit* e, QualType type, Str a, Str b, u32 unequ
         Val answer = call_given(e, 0, chosen.decl, chosen.inst, returned, given, 2, Str{});
         if (e->why != nullptr) return;
         if (answer.is_lvalue && answer.scalar.kind == kNone && canonical_type(s, answer.type).kind == TypeKind::Record) {
-            answer = through_conversion(e, answer, true);
+            answer = through_conversion(e, answer, true, true);
         } else if (answer.is_lvalue) {
             answer = load(e, answer);
         }

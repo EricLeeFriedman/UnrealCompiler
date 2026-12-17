@@ -1,0 +1,25 @@
+// "std::initializer_list<typename C::value_type>" is no deduced context: C comes from the other
+// argument, and the list of lists is converted to that element type afterwards.
+namespace std {
+template <class T> struct initializer_list {
+  const T* a;
+  const T* b;
+  initializer_list(const T* x, const T* y) : a(x), b(y) {}
+  const T* begin() const { return a; }
+  const T* end() const { return b; }
+};
+}  // namespace std
+struct Pair { int first; int second; };
+struct Cont { using value_type = Pair; };
+
+template <class C>
+int sum(const C&, std::initializer_list<typename C::value_type> il) {
+  int total = 0;
+  for (const Pair* p = il.begin(); p != il.end(); ++p) total += p->first * 10 + p->second;
+  return total;
+}
+
+int run() {
+  Cont c;
+  return sum(c, {{1, 2}, {3, 4}});
+}

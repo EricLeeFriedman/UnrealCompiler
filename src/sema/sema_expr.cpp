@@ -9987,6 +9987,9 @@ int noexcept_operand(Sema* s, u32 operand, Env env) {
 
 // A typer for the expression at `node` in `env`, as unevaluated_type types it. False if there
 // is none: in the function's own declaration, which the typer cannot begin in.
+static bool names_init_capture(Sema* s, u32 node, u32 depth);
+static u32 lambdas_around(Sema* s, u32 tok, u32* out);
+
 static bool unevaluated_typer(Sema* s, u32 node, Env env, Typer* t) {
     const Parser* p = s->p;
     if (node == 0 || env.of == 0 || s->unevaluated > kMaxUnevaluated) return false;
@@ -10038,6 +10041,11 @@ static bool unevaluated_typer(Sema* s, u32 node, Env env, Typer* t) {
         typer_begin_inst(s, t, fn, env.inst);
     } else {
         typer_begin(s, t, fn);
+    }
+    if (t->lambda_count == 0 && names_init_capture(s, node, 0)) {
+        // An expression inside a lambda, of a variable its capture list declares, "const int a =
+        // M.GetFirst();" with "[M = V]": typed in that lambda, as its body is.
+        t->lambda_count = lambdas_around(s, tok, t->lambdas);
     }
     return true;
 }

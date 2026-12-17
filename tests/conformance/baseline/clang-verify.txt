@@ -101,6 +101,10 @@ CXX/module/module.context/p7.cpp
 CXX/module/module.unit/p7/t3.cpp
 CXX/module/module.unit/p7/t8.cpp
 CXX/over/over.built/p14.cpp
+CXX/over/over.built/p18.cpp
+CXX/over/over.built/p19.cpp
+CXX/over/over.built/p22.cpp
+CXX/over/over.built/p23.cpp
 CXX/over/over.built/p24.cpp
 CXX/over/over.built/p25.cpp
 CXX/over/over.built/p26.cpp
@@ -214,6 +218,7 @@ Parser/namelookup-bug-1.c
 Parser/namelookup-bug-2.c
 Parser/namespace-alias-attr.cpp
 Parser/parmvardecl_conversion.c
+Parser/pointer-arithmetic.c
 Parser/pragma-options.cpp
 Parser/recursion-limits.cpp
 Parser/slh-asm-goto-no-warn.cpp
@@ -464,6 +469,7 @@ SemaCXX/lookup-through-linkage.cpp
 SemaCXX/matrix-types-pseudo-destructor.cpp
 SemaCXX/member-expr-anonymous-union.cpp
 SemaCXX/member-expr-static.cpp
+SemaCXX/member-location.cpp
 SemaCXX/member-pointer-size.cpp
 SemaCXX/ms-iunknown-template-function.cpp
 SemaCXX/ms_integer_suffix.cpp
@@ -510,6 +516,7 @@ SemaCXX/type-traits-nonobject.cpp
 SemaCXX/typeof.cpp
 SemaCXX/typo-correction-cxx17.cpp
 SemaCXX/unused-functions.cpp
+SemaCXX/unused-with-error.cpp
 SemaCXX/using-decl-pr4441.cpp
 SemaCXX/using-decl-pr4450.cpp
 SemaCXX/value-dependent-exprs.cpp

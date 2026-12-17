@@ -6099,9 +6099,29 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
     if (by_count_ok) {
         bool certain = false;
         u32 fn = pick_function(s, found, inst, argc, object_quals, &certain);
+        // (A function the count alone picks is still resolved when an argument is a number, an enum or a
+        // pointer, so that one it cannot convert to is found: "void f(int*); f(1.5);".)
+        if (fn != 0 && certain && argc != 0 && !t->in_template && t->body_inst == 0 && !p->lang_c && listed == argc) {
+            bool scalars = true;
+            for (u32 i = 0; i < listed && scalars; ++i) {
+                Expr a = arg_type(i);
+                if (a.type == 0 || a.is_list || is_unresolved(s, a.type)) {
+                    scalars = false;
+                    break;
+                }
+                TypeKind k = canonical_type(s, a.type).kind;
+                scalars = k == TypeKind::Builtin || k == TypeKind::Pointer || k == TypeKind::Enum;
+            }
+            if (scalars) certain = false;
+        }
         // (Not where it is judged whether the call is well-formed: the one function the
         // count picks must also take the arguments, "requires(S s, T t) { s.Eq(t); }".)
         if (fn != 0 && certain && !t->judging) {
+            // ("C::f()" of a member that is not static, from where there is no object: see below.)
+            if (qualified_member && p->decls.data[fn].kind == DeclKind::Function && p->decls.data[fn].name != kNameConstructor && !is_static_member(s, fn) &&
+                !t->in_template && t->body_inst == 0 && !p->lang_c) {
+                sema_report(s, target->tok, DiagSeverity::Error, DiagCode::MemberWithoutObject);
+            }
             judge_chosen(t, fn);
             note_callee(s, node_key(t, node), fn, inst);
             return call_result(s, fn, inst);
@@ -6337,6 +6357,7 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
         // "T::query(p)" of a member function that is not static, from where there is no
         // object to call it on: not a call, even unevaluated ([expr.prim.id]/3; asio's
         // static_query, which this makes not valid).
+        if (!t->judging && !t->in_template && t->body_inst == 0 && !p->lang_c) sema_report(s, target->tok, DiagSeverity::Error, DiagCode::MemberWithoutObject);
         t->invalid = true;
         return unknown();
     }
@@ -6643,6 +6664,52 @@ static void report_invalid_operands(Typer* t, Tok op, const Expr* operands, u32 
     sema_report(s, t->op_tok, DiagSeverity::Error, DiagCode::InvalidOperands);
 }
 
+// A binary operator on numbers and pointers that the language gives no meaning, by the kinds of
+// the operands alone: "%", a shift, "&", "|" or "^" with a floating or pointer operand; "*" or
+// "/" with a pointer; "+" of two pointers or a pointer and a float; "-" of a number and a pointer.
+// Not where it is only judged; and only with operands of plain number types and pointers to
+// them (not an enumeration, class, nullptr or vector, nor what depends on a template parameter).
+static void report_scalar_operands(Typer* t, Tok op, const Expr* operands, u32 count) {
+    Sema* s = t->s;
+    if (count != 2 || t->op_tok == 0 || t->judging || t->body_inst != 0 || s->unevaluated != 0) return;
+    // kinds: 1 integer, 2 floating, 3 pointer
+    u32 kind[2] = {0, 0};
+    for (u32 i = 0; i < 2; ++i) {
+        if (operands[i].type == 0 || is_unresolved(s, operands[i].type)) return;
+        const Type c = canonical_type(s, operands[i].type);
+        if (c.kind == TypeKind::Pointer) {
+            // (To a number alone: in a template, a pointer to what depends on a parameter is not told.)
+            const Type to = canonical_type(s, c.a);
+            if (to.kind != TypeKind::Builtin || is_unresolved(s, c.a)) return;
+            kind[i] = 3;
+        } else if (c.kind == TypeKind::Builtin && builtin_is_integer(c.builtin)) {
+            kind[i] = 1;
+        } else if (c.kind == TypeKind::Builtin && (c.builtin == Builtin::Float || c.builtin == Builtin::Double || c.builtin == Builtin::LongDouble)) {
+            kind[i] = 2;
+        } else {
+            return;
+        }
+    }
+    bool bad = false;
+    switch (op) {
+        case Tok::Percent: case Tok::LessLess: case Tok::GreaterGreater: case Tok::Amp: case Tok::Pipe: case Tok::Caret:
+        case Tok::PercentEqual: case Tok::LessLessEqual: case Tok::GreaterGreaterEqual: case Tok::AmpEqual: case Tok::PipeEqual: case Tok::CaretEqual:
+            bad = kind[0] != 1 || kind[1] != 1;
+            break;
+        case Tok::Star: case Tok::Slash: case Tok::StarEqual: case Tok::SlashEqual:
+            bad = kind[0] == 3 || kind[1] == 3;
+            break;
+        case Tok::Plus: case Tok::PlusEqual:
+            bad = (kind[0] == 3 && kind[1] != 1) || (kind[1] == 3 && kind[0] != 1);
+            break;
+        case Tok::Minus: case Tok::MinusEqual:
+            bad = (kind[1] == 3 && kind[0] != 3) || (kind[0] == 3 && kind[1] == 2);
+            break;
+        default: break;
+    }
+    if (bad) sema_report(s, t->op_tok, DiagSeverity::Error, DiagCode::InvalidOperands);
+}
+
 Expr operator_expr(Typer* t, Tok op, u32 name, const Expr* operands, u32 count, u32 rewritten) {
     Sema* s = t->s;
     // A comma with an operand of type void, "(f(), Result)": no operator function takes one, so
@@ -6711,7 +6778,10 @@ Expr operator_expr(Typer* t, Tok op, u32 name, const Expr* operands, u32 count, 
                        (op == Tok::Minus && c0.kind != TypeKind::Pointer);
         if (mixed && no_pair) t->invalid = true;
     }
-    if (!any_class && !any_enum) return builtin;
+    if (!any_class && !any_enum) {
+        report_scalar_operands(t, op, operands, count);
+        return builtin;
+    }
     s->operator_tok = t->op_tok;
     OverloadResult r = resolve_operator(s, t->function, name, operands, count, op == Tok::EqualEqual || op == Tok::Spaceship);
     // (Unreal's template operator== of UEOps.h for "SharedPtr != nullptr", beside a friend
@@ -7404,6 +7474,10 @@ static bool declared_with_attributes(Sema* s, u32 decl) {
 static void check_redefinition(Sema* s, u32 decl) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
+    if (d.kind == DeclKind::Function) {
+        const DeclSyntax* x = syntax_or_null(s, decl);
+        if (x != nullptr && (x->extra & kSyntaxNoType) && !(p->scopes.data[d.scope].flags & kScopeTemplated)) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::FunctionWithoutType);
+    }
     bool is_class = d.kind == DeclKind::Class;
     bool is_function = d.kind == DeclKind::Function;
     if (d.kind == DeclKind::Enumerator) {
@@ -8925,6 +8999,10 @@ void typer_begin(Sema* s, Typer* t, u32 function) {
             for (u32 c = md.first_child; c != 0; c = p->decls.data[c].next) params += p->decls.data[c].kind == DeclKind::Param;
             if (mx != nullptr && (mx->extra & kSyntaxStatic) && params == own_params && same_parameters(s, function, m, inst, !t->in_template)) is_static = true;
         }
+        // (A class's operator new and delete are static without saying so.)
+        bool implicit_static = d.name == kNameOperatorNew || d.name == kNameOperatorDelete || d.name == kNameOperatorNewArray || d.name == kNameOperatorDeleteArray;
+        if (d.kind == DeclKind::Function && (is_static || implicit_static)) t->free_function = true;
+        if (implicit_static) is_static = true;
         if (!is_static) {
             t->cls = scope.owner;
             t->cls_inst = inst;

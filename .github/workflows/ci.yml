@@ -387,7 +387,7 @@ jobs:
       - name: MSVC STL tests
         shell: pwsh
         run: |
-          $env:UC_STL_TRACE = "P2321R2_proxy_reference,P0355R7_calendars_and_time_zones_io,P0067R5_charconv,GH_005204_regex_collating_ranges,VSO_0000000_regex_use,Dev11_1137366_nested_exception,P0218R1_filesystem"
+          $env:UC_STL_TRACE = "P0355R7_calendars_and_time_zones_io,P0067R5_charconv,GH_005204_regex_collating_ranges,VSO_0000000_regex_use,Dev11_1137366_nested_exception,P0218R1_filesystem"
           if ("${{ matrix.shard }}" -eq "0/2") {
             foreach ($t in $env:UC_STL_TRACE.Split(",")) {
               python tests/conformance/conformance.py run msvc-stl --only $t --cache stl-cache --ucc build\bin\ucc-shim.exe --clang-cl "$PWD\llvm\bin\clang-cl.exe" --out "trace-$t.json"

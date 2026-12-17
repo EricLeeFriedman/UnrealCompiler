@@ -1,0 +1,11 @@
+void* outer_return(int which) {
+    switch (which) {
+        case 0: return __builtin_return_address(0);
+        case 1: return __builtin_return_address(1);
+        default: return __builtin_return_address(1 + 1);
+    }
+}
+
+void* outer_frame() { return __builtin_frame_address(2); }
+
+int run() { return outer_return(0) != nullptr && outer_frame() != nullptr; }

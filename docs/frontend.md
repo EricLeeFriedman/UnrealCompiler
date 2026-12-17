@@ -601,7 +601,9 @@ needed it is not laid out: a wrong answer would pick the wrong specialization.
 a vfptr are laid out first, the vfptr and vbptr are put in after the fields and push them back, a
 class whose virtual functions all override a base's shares that base's vfptr, virtual bases come
 last with a vtordisp in front where the class has a user-declared constructor or destructor and
-overrides a virtual base's function, an empty base adds no size, bit-fields share a unit only
+overrides a virtual base's function (vtordisp mode 1, the default; in mode 2 every virtual base
+with a vfptr gets one, and in mode 0 the class adds none: `#pragma vtordisp` sets the mode, and where no
+pragma is in force `/vd0`, `/vd1` or `/vd2` does), an empty base adds no size, bit-fields share a unit only
 with bit-fields of the same size, `#pragma pack` and /Zp cap field alignment, and
 `__declspec(align)` and `alignas` set a required alignment that packing cannot lower, including
 in the Microsoft position before the class-key (`MS_ALIGN(16) struct X`). An `alignas` whose
@@ -1279,8 +1281,8 @@ clang does and ours leaves out, so the two numbers say little yet.
   answered.
 - **Constexpr functions** beyond returns, ifs and local integer constants, overloaded ones, and
   floating-point constants are not evaluated.
-- **`#pragma vtordisp`, `/vd`, `__single_inheritance` and `#pragma pointers_to_members`** are not
-  followed: the defaults are assumed.
+- **`__single_inheritance` and `#pragma pointers_to_members`** are not followed: the defaults are
+  assumed.
 - **Lambdas'** closure classes are not laid out, and their conversions are not judged.
 - **Expressions** that depend on a template's parameters, lambdas themselves, and calls and
   operators that a function template with a parameter pack could take have no type (above).

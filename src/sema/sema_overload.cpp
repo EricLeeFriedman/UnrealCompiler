@@ -2528,6 +2528,19 @@ struct Associated {
 
 void associate_class(Sema* s, Associated* a, Entity cls, u32 depth, bool base);
 
+// Whether the template arguments of class `cls`'s instance are its own: not a member class's of
+// a class template's instance, whose instance is the one it is written in ("Outer<test::T>::Inner"
+// has no argument of namespace test to find an operator in).
+bool has_own_template_args(Sema* s, Entity cls) {
+    const Parser* p = s->p;
+    if (cls.inst == 0) return false;
+    const Inst& in = s->insts.data[cls.inst];
+    if (in.tmpl == 0 || p->decls.data[in.tmpl].kind != DeclKind::ClassTemplate) return true;
+    if (p->scopes.data[p->decls.data[cls.decl].scope].kind != ScopeKind::Class) return true;
+    return tag_key(s, p->decls.data[in.tmpl].target) == tag_key(s, cls.decl);
+}
+
+
 void associate_type(Sema* s, Associated* a, QualType type, u32 depth) {
     if (type == 0 || depth > 64) return;
     const Parser* p = s->p;
@@ -2598,7 +2611,7 @@ void associate_class(Sema* s, Associated* a, Entity cls, u32 depth, bool base) {
     for (u32 i = 0; i < a->class_count; ++i) {
         if (a->classes[i].decl != cls.decl || a->classes[i].inst != cls.inst) continue;
         // (Found first as a base, and now as the type of an argument: its arguments too.)
-        if (!base && !a->with_args[i] && cls.inst != 0 && depth <= 64) {
+        if (!base && !a->with_args[i] && has_own_template_args(s, cls) && depth <= 64) {
             a->with_args[i] = true;
             associate_template_args(s, a, cls.inst, depth);
         }
@@ -2626,7 +2639,7 @@ void associate_class(Sema* s, Associated* a, Entity cls, u32 depth, bool base) {
         }
     }
     // The arguments of a template's specialization.
-    if (cls.inst != 0 && !base) associate_template_args(s, a, cls.inst, depth);
+    if (!base && has_own_template_args(s, cls)) associate_template_args(s, a, cls.inst, depth);
     // Its bases.
     u32 def = 0;
     u32 env = 0;
@@ -2656,12 +2669,15 @@ void associate_class(Sema* s, Associated* a, Entity cls, u32 depth, bool base) {
         !decl_is_dependent(s, p->scopes.data[outer].owner)) {
         associate_class(s, a, Entity{tag_key(s, p->scopes.data[outer].owner), 0}, depth + 1, false);
     }
-    // (A class written inside a class template, in an instance of it: that instance.)
+    // (A class written inside a class template, in an instance of it: that instance, as a class
+    // and its namespace but not its template arguments: those are associated with the class
+    // that is a specialization itself, "ranges::filter_view<test::R>::_Iterator" finds nothing in
+    // namespace test.)
     if (p->scopes.data[outer].kind == ScopeKind::Class && p->scopes.data[outer].owner != 0 && cls.inst != 0) {
         const Inst& in = s->insts.data[cls.inst];
         u32 owner = p->scopes.data[outer].owner;
         if (in.tmpl != 0 && p->decls.data[in.tmpl].kind == DeclKind::ClassTemplate && (in.pattern == owner || tag_key(s, p->decls.data[in.tmpl].target) == tag_key(s, owner))) {
-            associate_class(s, a, Entity{p->decls.data[in.tmpl].target, cls.inst}, depth + 1, false);
+            associate_class(s, a, Entity{p->decls.data[in.tmpl].target, cls.inst}, depth + 1, true);
         }
     }
 }

@@ -1,0 +1,37 @@
+// A class template's deduction guide is found however many other templates' guides the
+// namespace declares after it; and a class converted to a number by a conversion function
+// that may throw is not nothrow-constructible into it.
+namespace lib {
+template <class T> struct List { T* first; template <class I> List(I b, I) : first(nullptr) { (void)b; } List(unsigned long n, const T&) : first(nullptr) { (void)n; } };
+template <class I> List(I, I) -> List<int>;
+#define GUIDE(N) template <class T> struct G##N { T v; G##N(T x) : v(x) {} }; template <class T> G##N(T) -> G##N<T>;
+GUIDE(0) GUIDE(1) GUIDE(2) GUIDE(3) GUIDE(4) GUIDE(5) GUIDE(6) GUIDE(7) GUIDE(8) GUIDE(9)
+GUIDE(10) GUIDE(11) GUIDE(12) GUIDE(13) GUIDE(14) GUIDE(15) GUIDE(16) GUIDE(17) GUIDE(18) GUIDE(19)
+GUIDE(20) GUIDE(21) GUIDE(22) GUIDE(23) GUIDE(24) GUIDE(25) GUIDE(26) GUIDE(27) GUIDE(28) GUIDE(29)
+GUIDE(30) GUIDE(31) GUIDE(32) GUIDE(33) GUIDE(34) GUIDE(35) GUIDE(36) GUIDE(37) GUIDE(38) GUIDE(39)
+GUIDE(40) GUIDE(41) GUIDE(42) GUIDE(43) GUIDE(44) GUIDE(45) GUIDE(46) GUIDE(47) GUIDE(48) GUIDE(49)
+GUIDE(50) GUIDE(51) GUIDE(52) GUIDE(53) GUIDE(54) GUIDE(55) GUIDE(56) GUIDE(57) GUIDE(58) GUIDE(59)
+GUIDE(60) GUIDE(61) GUIDE(62) GUIDE(63) GUIDE(64) GUIDE(65) GUIDE(66) GUIDE(67) GUIDE(68) GUIDE(69)
+}  // namespace lib
+
+struct Proxy {
+    int& ref;
+    operator int&() const { return ref; }
+};
+struct Quiet {
+    int value;
+    operator int() const noexcept { return value; }
+};
+
+template <class A, class B> constexpr bool same = false;
+template <class A> constexpr bool same<A, A> = true;
+
+int run() {
+    const char* p = "ab";
+    lib::List l(p, p + 2);
+    int r = same<decltype(l), lib::List<int>> ? 1 : 0;
+    if (!__is_nothrow_constructible(int, Proxy&&)) r += 2;
+    if (__is_nothrow_constructible(int, Quiet&&)) r += 4;
+    if (__is_constructible(int, Proxy&&)) r += 8;
+    return r;
+}

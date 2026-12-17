@@ -1,0 +1,20 @@
+struct Flag {
+  int v;
+  template <class = void>
+  constexpr operator bool() const noexcept { return v != 0; }
+  explicit operator bool() const = delete;
+};
+struct Plain {
+  int v;
+  template <class = void>
+  operator bool() const { return v > 1; }
+};
+bool as_bool(const Flag& f) { return f; }
+bool plain_bool(const Plain& p) { bool b = p; return b; }
+int run() {
+  Flag a{0};
+  Flag b{3};
+  Plain c{2};
+  Plain d{1};
+  return as_bool(a) + as_bool(b) * 2 + plain_bool(c) * 4 + plain_bool(d) * 8;
+}

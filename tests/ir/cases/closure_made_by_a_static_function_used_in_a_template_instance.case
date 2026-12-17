@@ -1,0 +1,11 @@
+template <class F> int use(F f, int a) { return f(a, a); }
+struct inst {
+    static constexpr auto make_counter(int& counter) {
+        return [&counter](const int a, const int b) { ++counter; return a == b; };
+    }
+    template <class T> static int call() {
+        int n = 0;
+        return use(make_counter(n), 3) + n;
+    }
+};
+int run() { return inst::call<int>(); }

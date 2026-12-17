@@ -1,0 +1,22 @@
+// "A(u)" in a requires-expression, of a class none of whose constructors takes u's type: the
+// requirement is not met, so the concept is false and an if constexpr on it chooses its else.
+
+struct A {
+    A(int);
+};
+
+template <class U>
+concept MakesA = requires(U u) { A(u); };
+
+int run() {
+    int r = 0;
+    if constexpr (MakesA<int*>) {
+        r += 1;
+    } else {
+        r += 10;
+    }
+    if constexpr (MakesA<int>) {
+        r += 100;
+    }
+    return r;
+}

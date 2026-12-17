@@ -1,0 +1,11 @@
+// "T(x, args...)" of a number or a pointer T, where args has no elements: T(x), as
+// std::inout_ptr_t's destructor makes "_SmartPtr(p, std::forward<_ArgsT>(_Args_)...)" of a raw
+// pointer and no _ArgsT.
+template <class T> T&& forward_it(T& t) { return static_cast<T&&>(t); }
+template <class P, class... Args> P make(void* raw, Args... args) { return P(static_cast<P>(raw), forward_it<Args>(args)...); }
+template <class N, class... Args> N number(long long x, Args... args) { return N(x, args...); }
+int run() {
+  int value = 7;
+  int* p = make<int*>(&value);
+  return *p + number<int>(35);
+}

@@ -11,10 +11,8 @@ L0:
   call void @llvm.memset.p0.i64(ptr align 4 %v43, i8 0, i64 4, i1 false)
   store i32 0, ptr %v43, align 4
   call void @llvm.memset.p0.i64(ptr align 8 %v44, i8 0, i64 16, i1 false)
-  call void @llvm.memset.p0.i64(ptr align 8 %v44, i8 0, i64 16, i1 false)
   %t0 = getelementptr inbounds i8, ptr %v44, i64 8
   store i32 3, ptr %t0, align 4
-  call void @llvm.memset.p0.i64(ptr align 8 %v45, i8 0, i64 16, i1 false)
   call void @llvm.memset.p0.i64(ptr align 8 %v45, i8 0, i64 16, i1 false)
   %t1 = getelementptr inbounds i8, ptr %v45, i64 8
   store i32 4, ptr %t1, align 4
@@ -63,12 +61,12 @@ L0:
   %t2 = add nsw i32 %t0, %t1
   %t3 = load ptr, ptr %v47, align 8
   %t4 = getelementptr inbounds i8, ptr %t3, i64 8
-  %t5 = load i32, ptr %t4, align 4
-  %t6 = add nsw i32 0, %t5
-  %t7 = load ptr, ptr %v48, align 8
-  %t8 = getelementptr inbounds i8, ptr %t7, i64 8
-  %t9 = load i32, ptr %t8, align 4
-  %t10 = add nsw i32 %t6, %t9
+  %t5 = load ptr, ptr %v48, align 8
+  %t6 = getelementptr inbounds i8, ptr %t5, i64 8
+  %t7 = load i32, ptr %t6, align 4
+  %t8 = add nsw i32 %t7, 0
+  %t9 = load i32, ptr %t4, align 4
+  %t10 = add nsw i32 %t9, %t8
   %t11 = add nsw i32 %t2, %t10
   ret i32 %t11
 }
@@ -91,12 +89,12 @@ L0:
   %t3 = add nsw i32 %t0, %t2
   %t4 = load ptr, ptr %v47, align 8
   %t5 = getelementptr inbounds i8, ptr %t4, i64 8
-  %t6 = load i32, ptr %t5, align 4
-  %t7 = add nsw i32 0, %t6
-  %t8 = load ptr, ptr %v48, align 8
-  %t9 = getelementptr inbounds i8, ptr %t8, i64 8
-  %t10 = load i32, ptr %t9, align 4
-  %t11 = add nsw i32 %t7, %t10
+  %t6 = load ptr, ptr %v48, align 8
+  %t7 = getelementptr inbounds i8, ptr %t6, i64 8
+  %t8 = load i32, ptr %t7, align 4
+  %t9 = add nsw i32 %t8, 0
+  %t10 = load i32, ptr %t5, align 4
+  %t11 = add nsw i32 %t10, %t9
   %t12 = mul nsw i32 %t11, 100
   %t13 = add nsw i32 %t3, %t12
   %t14 = load ptr, ptr %this.addr, align 8

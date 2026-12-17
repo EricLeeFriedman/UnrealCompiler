@@ -1,0 +1,17 @@
+struct Text {
+  Text& operator=(Text&&);
+  Text& operator=(const Text&);
+  Text& operator=(const char* const p);
+  Text& operator=(decltype(nullptr)) = delete;
+  Text& operator=(char c);
+};
+struct Plain {};
+int run() {
+  int r = 0;
+  if constexpr (__is_assignable(Text, const char*)) r += 1;
+  if constexpr (__is_assignable(Text, char)) r += 2;
+  if constexpr (__is_assignable(Text, decltype(nullptr))) r += 4;
+  if constexpr (__is_assignable(const Text, const char*)) r += 16;
+  if constexpr (__is_assignable(Plain, const char*)) r += 32;
+  return r;
+}

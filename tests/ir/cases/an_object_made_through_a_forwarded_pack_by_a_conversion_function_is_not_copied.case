@@ -1,0 +1,14 @@
+// "::new (p) T(std::forward<Args>(args)...)" whose one argument converts to T by a conversion
+// function: that function makes the object itself, as it does without the pack, so a T that
+// cannot be copied is made (std::construct_at of a copy_elider).
+inline void* operator new(unsigned long long, void* p) noexcept { return p; }
+struct S { int v; explicit S(int x) : v(x) {} S(const S&) = delete; };
+struct E { operator S() const { return S{42}; } };
+union U { char c; S s; U() : c{} {} ~U() {} };
+template <class T, class... A> T* make_at(T* p, A&&... a) { return ::new (static_cast<void*>(p)) T(static_cast<A&&>(a)...); }
+int run() {
+  U u;
+  make_at(&u.s, E{});
+  S s2(E{});
+  return u.s.v + s2.v;
+}

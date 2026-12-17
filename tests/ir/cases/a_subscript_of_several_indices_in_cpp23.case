@@ -1,0 +1,16 @@
+struct Grid {
+  int cells[6];
+  constexpr int& operator[](int row, int col) { return cells[row * 3 + col]; }
+  constexpr int operator[](int row, int col) const { return cells[row * 3 + col] + 100; }
+  constexpr int operator[]() const { return 7; }
+  template <class... Is>
+  constexpr int operator[](char tag, Is... rest) const { return tag + (0 + ... + rest); }
+};
+constexpr int known = Grid{{1, 2, 3, 4, 5, 6}}[1, 2] + Grid{}[] * 2;
+int sized[known];
+int run() {
+  Grid g{};
+  g[0, 1] = 4;
+  const Grid& c = g;
+  return g[0, 1] + c[0, 1] * 10 + c[] * 1000 + c['a', 1, 2] * 10000 + static_cast<int>(sizeof(sized) / sizeof(int)) * 1000000;
+}

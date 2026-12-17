@@ -1,0 +1,18 @@
+template <class Sig> struct Fn;
+template <class R, class... A> struct Fn<R(A...)> { Fn() = default; template <class F> Fn(F) {} };
+template <class R, class... A> Fn(R (*)(A...)) -> Fn<R(A...)>;
+void nothing() {}
+int square(int x) { return x; }
+template <template <typename> typename F> int test() {
+  F f3(nothing);
+  F f5(square);
+  F f6(&square);
+  return sizeof(f3) + sizeof(f5);
+}
+template <class A, class B> struct same { static constexpr bool v = false; };
+template <class A> struct same<A, A> { static constexpr bool v = true; };
+template <template <typename> typename F> int test2() {
+  F f5(square);
+  return same<decltype(f5), F<int(int)>>::v;
+}
+int run() { return test<Fn>() + test2<Fn>(); }

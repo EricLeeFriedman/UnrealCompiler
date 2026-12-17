@@ -1,0 +1,15 @@
+struct Ios { int state; Ios() : state(1) {} Ios& operator=(const Ios&) = delete; };
+struct Ostream : virtual Ios { int a; Ostream() : a(0) {} Ostream& operator=(Ostream&& o) { a = o.a * 2; return *this; } };
+struct Buf { int n; Buf& operator=(Buf&& o) { n = o.n + 1; return *this; } };
+template <class X> struct Sync : Ostream {
+  Buf buf;
+  int tail;
+  Sync() : tail(0) {}
+  Sync& operator=(Sync&&) = default;
+};
+int run() {
+  Sync<int> x, y;
+  y.a = 5; y.buf.n = 7; y.tail = 9;
+  x = static_cast<Sync<int>&&>(y);
+  return x.a * 100 + x.buf.n * 10 + x.tail;
+}

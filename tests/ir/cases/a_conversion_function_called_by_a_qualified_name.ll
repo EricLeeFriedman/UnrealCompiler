@@ -5,9 +5,7 @@ define dso_local i32 @"?run@@YAHXZ"() {
 L0:
   %v26 = alloca [16 x i8], align 8
   call void @llvm.memset.p0.i64(ptr align 8 %v26, i8 0, i64 16, i1 false)
-  call void @llvm.memset.p0.i64(ptr align 8 %v26, i8 0, i64 8, i1 false)
   %t0 = getelementptr inbounds i8, ptr %v26, i64 8
-  call void @llvm.memset.p0.i64(ptr align 4 %t0, i8 0, i64 4, i1 false)
   %t1 = getelementptr inbounds i8, ptr %v26, i64 8
   store i32 3, ptr %t1, align 4
   %t2 = call zeroext i1 @"?ok@D@@QEBA_NXZ"(ptr %v26)

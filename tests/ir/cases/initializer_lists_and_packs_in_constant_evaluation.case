@@ -1,0 +1,43 @@
+typedef unsigned long long size_t;
+namespace std {
+template <class E> class initializer_list {
+    const E* first_;
+    const E* last_;
+public:
+    constexpr initializer_list() noexcept : first_(nullptr), last_(nullptr) {}
+    constexpr const E* begin() const noexcept { return first_; }
+    constexpr const E* end() const noexcept { return last_; }
+    constexpr size_t size() const noexcept { return static_cast<size_t>(last_ - first_); }
+};
+}
+template <class It> constexpr It smallest(It f, It l) {
+    It found = f;
+    if (f != l) {
+        while (++f != l) {
+            if (*f < *found) found = f;
+        }
+    }
+    return found;
+}
+template <class T> constexpr T least(std::initializer_list<T> l) { return *smallest(l.begin(), l.end()); }
+constexpr int sum(std::initializer_list<int> l) { int n = 0; for (const int* p = l.begin(); p != l.end(); ++p) n += *p; return n; }
+constexpr int from_array() { int a[4] = {7, 9, 5, 8}; return *smallest(a + 0, a + 4); }
+static_assert(least({7, 9, 5}) == 5);
+static_assert(sum({1, 2, 3, 4}) == 10);
+static_assert(from_array() == 5);
+template <class T, T... Vs> struct Seq {};
+template <size_t... Vs> using Indices = Seq<size_t, Vs...>;
+template <size_t F, size_t... R> constexpr int head(Indices<F, R...>) { return static_cast<int>(F * 10 + sizeof...(R)); }
+template <class... Ts> struct List {};
+template <class... Ts> constexpr auto counted(Ts&&... as) requires requires { sizeof...(Ts); } { return 1; }
+template <class... Ts> struct Pair { constexpr explicit Pair(Ts... xs) {} };
+template <class... Ts> concept MakesPair = requires(Ts... as) { Pair<int, int>(as...); };
+static_assert(MakesPair<int, int>);
+int run() {
+    constexpr size_t widest = least({size_t{7}, size_t{9}, size_t{5}});
+    int r = static_cast<int>(widest) + head(Indices<3, 4, 5>{});
+    auto lambda = []<class F, class... R>(List<F, R...>) { return static_cast<int>(sizeof(F) + sizeof...(R)); };
+    r += lambda(List<long long, char, short>{});
+    r += counted(1, 2);
+    return r % 251;
+}

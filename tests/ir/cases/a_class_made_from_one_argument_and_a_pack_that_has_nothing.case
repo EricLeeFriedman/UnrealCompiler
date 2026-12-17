@@ -1,0 +1,12 @@
+// "C(std::forward<R>(r), std::forward<Args>(args)...)" with no Args: a copy of r, the pack no
+// argument at all.
+struct Pair { int a, b; };
+
+template <class C, class R, class... T> C make(R&& r, T&&... t) { return C(static_cast<R&&>(r), static_cast<T&&>(t)...); }
+
+int run() {
+    Pair p{3, 4};
+    Pair q = make<Pair>(p);
+    Pair r = make<Pair>(static_cast<Pair&&>(q));
+    return q.a * 10 + r.b;
+}

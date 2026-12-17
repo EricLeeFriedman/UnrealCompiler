@@ -578,6 +578,32 @@ Named resolve_decl(Sema* s, u32 decl, u32 inst, u32 tok, bool with_args) {
                         const Inst& in = s->insts.data[found];
                         return named_type(s, type_record(s, p->decls.data[in.tmpl].target, found), tok);
                     }
+                    if (injected && inst == 0 && s->own_pattern != 0 && tag_key(s, cls) == tag_key(s, s->own_pattern)) {
+                        // (In a class template's constructor read as a guide, its own name is
+                        // the template given its own parameters, which the guide deduces from an
+                        // object of a specialization: "deque(const deque&, const _Alloc&)".)
+                        u32 tmpl = template_of_class(s, cls);
+                        u32 params[16];  // plain-data-ok: template_params fills `count`
+                        u32 count = tmpl != 0 ? template_params(s, tmpl, params, 16) : 0;
+                        TArg own[16] = {};
+                        bool plain = count != 0 && count <= 16;
+                        for (u32 i = 0; i < count && plain; ++i) {
+                            const Decl& pd = p->decls.data[params[i]];
+                            plain = !(pd.flags & kDeclPack) && (pd.kind == DeclKind::TemplateTypeParam || pd.kind == DeclKind::TemplateValueParam);
+                            if (pd.kind == DeclKind::TemplateTypeParam) {
+                                own[i].kind = ArgKind::Type;
+                                own[i].type = type_param(s, params[i]);
+                            } else {
+                                own[i].kind = ArgKind::ValueParam;
+                                own[i].value = params[i];
+                            }
+                        }
+                        bool outside = false;
+                        u32 owner = plain ? owner_inst(s, tmpl, inst, &outside) : 0;
+                        QualType made = plain && !outside ? apply_template(s, tmpl, owner, own, count, tok) : 0;
+                        // (A specialization with parameters for arguments: dependent, as "deque<_Ty, _Alloc>" written is.)
+                        if (made != 0 && (!is_unresolved(s, made) || unresolved_why(s, made) == Why::Dependent)) return named_type(s, made, tok);
+                    }
                     if (inst != 0 || !injected) return named_late(s, tok);
                     return named_none(s, Why::Dependent, tok);
                 }
@@ -610,6 +636,18 @@ Named resolve_decl(Sema* s, u32 decl, u32 inst, u32 tok, bool with_args) {
                     const Type ut = under != 0 ? type_of(s, canonical(s, under)) : Type{};
                     if (ut.kind == TypeKind::Param && qt_quals(canonical(s, under)) == 0 && s->p->decls.data[ut.a].kind == DeclKind::TemplateTypeParam &&
                         !(s->p->decls.data[ut.a].flags & kDeclPack)) {
+                        return named_type(s, type_typedef(s, decl, under, 0), tok);
+                    }
+                    // (Or a pointer or reference to one, "using const_pointer = const _Elem*;",
+                    // "basic_string_view(const const_pointer)".)
+                    QualType pointee = under;
+                    for (u32 level = 0; level < 4 && pointee != 0; ++level) {
+                        const Type pt = type_of(s, canonical(s, pointee));
+                        if (pt.kind != TypeKind::Pointer && pt.kind != TypeKind::LValueRef && pt.kind != TypeKind::RValueRef) break;
+                        pointee = pt.a;
+                    }
+                    const Type et = pointee != under && pointee != 0 ? type_of(s, canonical(s, pointee)) : Type{};
+                    if (et.kind == TypeKind::Param && s->p->decls.data[et.a].kind == DeclKind::TemplateTypeParam && !(s->p->decls.data[et.a].flags & kDeclPack)) {
                         return named_type(s, type_typedef(s, decl, under, 0), tok);
                     }
                     // (Or a specialization of another template with the parameters for its
@@ -1245,6 +1283,22 @@ QualType read_specifiers(Reader* r) {
             // A name is the type only if there is none yet; otherwise it is the declarator's.
             // (In C "_Complex z" is of double: z is the declarator's.)
             if (named != 0 || base != Builtin::None || saw_int || longs || shorts || is_signed || is_unsigned || (complex && s->p->lang_c)) break;
+            {
+                // A type-constraint, "std::same_as<int> auto x": the concept's name (and its
+                // arguments) before the placeholder, which is the type.
+                u32 at = t;
+                u32 last = 0;
+                while (at < r->end && (tok_is(s, at, Tok::ColonColon) || (tok_at(s, at).kind == Tok::Identifier && tok_at(s, at).reserved == 0))) {
+                    if (tok_at(s, at).kind == Tok::Identifier) last = at;
+                    ++at;
+                }
+                if (at < r->end && last != 0 && tok_is(s, at, Tok::Less)) at = skip_template_args(s, at);
+                if (at != 0 && at < r->end && named_concept(s->p, last != 0 ? s->p->tok_ref.data[last] : 0) != 0 &&
+                    (kw_at(s, at) == Kw::auto_ || kw_at(s, at) == Kw::decltype_)) {
+                    r->pos = at;
+                    continue;
+                }
+            }
             named = read_name_type(r);
             continue;
         }
@@ -1796,7 +1850,7 @@ bool read_class_template_name(Sema* s, u32 first, u32 end, Env env, u32* key, u3
     bool single_param = false;
     Named n = read_name(&r, &single_param);
     if (r.pos != end || n.kind != NamedKind::Template || n.decl == 0) return false;
-    if (s->p->decls.data[n.decl].kind != DeclKind::ClassTemplate) return false;
+    if (s->p->decls.data[n.decl].kind != DeclKind::ClassTemplate && s->p->decls.data[n.decl].kind != DeclKind::AliasTemplate) return false;
     *key = n.decl;
     *owner = n.inst;
     return true;
@@ -1978,6 +2032,29 @@ static QualType read_decl_type(Sema* s, u32 decl, u32 inst, bool as_written) {
     DeclInfo* info = info_of(s, decl, inst);
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
+    if (d.kind == DeclKind::Typedef && (d.flags & kDeclLocal) && expands_a_pack(s, decl)) {
+        // (A local alias that expands a pack, "using C = common_type_t<decltype(Sizes)...>;", read
+        // inside an expansion of that pack, "static_cast<C>(Sizes)...": the whole pack, as where
+        // it is declared, and not the one element bound for the expansion.)
+        u32 count = s->pack_subs.count;
+        for (u32 i = 0; i < count; ++i) {
+            const PackSub whole = s->pack_subs.data[i];
+            if (whole.arg.kind != ArgKind::Pack) continue;
+            bool element_later = false;
+            bool pack_later = false;
+            for (u32 k = i + 1; k < count; ++k) {
+                if (s->pack_subs.data[k].param != whole.param) continue;
+                if (s->pack_subs.data[k].arg.kind == ArgKind::Pack) pack_later = true;
+                else element_later = true;
+            }
+            if (element_later && !pack_later) s->pack_subs.push(whole);
+        }
+        if (s->pack_subs.count != count) {
+            QualType type = read_decl_type(s, decl, inst, as_written);
+            s->pack_subs.truncate(count);
+            return type;
+        }
+    }
     // (A local variable or alias read while a lambda's "auto" parameters are bound for one
     // call's types (Sema::pack_subs) may name them: what it is for those types is not
     // remembered as its type, and what is remembered is not used.)
@@ -2000,6 +2077,13 @@ static QualType read_decl_type(Sema* s, u32 decl, u32 inst, bool as_written) {
         if (info->state & kInfoTypeBusy) return type_unresolved(s, Why::Cycle, d.tok);
         info->state |= kInfoTypeBusy;
     }
+    // (A type that is remembered is the declaration's in its instance, and not the elements of
+    // packs being expanded where it is first asked for: those may be the same template's own,
+    // "(indirectly_readable<_Its> && ...)" in indirect_result_t's requires-clause reading the
+    // indirect_result_t<_Proj&, _It> a projected iterator's operator* returns.)
+    bool aside_packs = !as_written && !bound && s->pack_subs.count != 0;
+    PacksAside aside = {};
+    if (aside_packs) aside = packs_aside_begin(s);
     QualType result = 0;
     u32 align = 0;
     const DeclSyntax* syntax = syntax_or_null(s, decl);
@@ -2157,6 +2241,23 @@ static QualType read_decl_type(Sema* s, u32 decl, u32 inst, bool as_written) {
                         result = deduced;
                     }
                 }
+                if (d.init != 0 && !as_written && inst != 0 && result != 0 && is_unresolved(s, result) &&
+                    (unresolved_why(s, result) == Why::Auto || unresolved_why(s, result) == Why::Template) &&
+                    d.kind == DeclKind::Var && p->scopes.data[d.scope].kind == ScopeKind::Namespace && !(d.flags & kDeclLocal) && s->insts.data[inst].tmpl != 0 &&
+                    p->decls.data[s->insts.data[inst].tmpl].kind == DeclKind::VarTemplate) {
+                    // A variable template's specialization declared "auto": what its initializer makes
+                    // it there, "template <int X> constexpr auto F = [](auto& x) {...};". (Or with a class
+                    // template's name, "template <class C> constexpr array A{'1', '2'};": the class its
+                    // arguments are deduced to.)
+                    Typer t = {};
+                    body_begin_variable_inst(s, &t, decl, inst);
+                    QualType deduced = body_auto_type(&t, decl);
+                    if (deduced != 0 && !is_unresolved(s, deduced)) {
+                        TypeKind kind = canonical_type(s, deduced).kind;
+                        if (is_constexpr && kind != TypeKind::LValueRef && kind != TypeKind::RValueRef) deduced = add_quals(s, deduced, kQualConst);
+                        result = deduced;
+                    }
+                }
             }
             // (On a typedef, or a variable, member or parameter of a number type, GNU's
             // "__attribute__((vector_size(16))) short v;".)
@@ -2221,6 +2322,7 @@ static QualType read_decl_type(Sema* s, u32 decl, u32 inst, bool as_written) {
         }
     }
     if (as_written || bound) return result;
+    if (aside_packs) packs_aside_end(s, aside);
     info = info_of(s, decl, inst);
     info->type = result;
     info->align = max_of(info->align, align);

@@ -1,0 +1,21 @@
+// "static constexpr Impl i = { nc<Rx, Ts...>, nullptr };" and "int (*p)(void*, int&&) = nc<int, int>;"
+// for "template <class Rx, class... Ts> Rx nc(void*, Ts&&...)": the address of a function
+// template's instance with its pack's elements written, no target type to deduce more from; the
+// elements written are all the pack has.
+struct R { int v; };
+template <class Rx, class... Ts> Rx nc(void*, Ts&&...) { return Rx(7); }
+template <class Rx, class... Ts> Rx nf(Ts...) { return Rx(3); }
+template <class Rx, class... Ts> struct B {
+  struct Impl { Rx (*inv)(void*, Ts&&...); void* mv; };
+  static const Impl* get() {
+    static constexpr Impl i = { nc<Rx, Ts...>, nullptr };
+    return &i;
+  }
+};
+int run() {
+  R r = {1};
+  int (*p)(void*, int&&) = nc<int, int>;
+  int (*q)(int, int) = nf<int, int, int>;
+  const auto* i = B<int, int, R&>::get();
+  return i->inv(nullptr, 1, r) + p(nullptr, 2) + q(1, 2);
+}

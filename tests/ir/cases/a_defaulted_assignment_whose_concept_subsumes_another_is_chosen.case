@@ -1,0 +1,17 @@
+template <class T> concept copies = __is_constructible(T, const T&);
+template <class T> concept assigns = copies<T> && __is_assignable(T&, const T&);
+template <class T> struct Box {
+  T v;
+  int tag;
+  Box& operator=(const Box&) requires assigns<T> && __is_trivially_assignable(T&, const T&) = default;
+  constexpr Box& operator=(const Box& o) requires copies<T> { v = o.v; tag = o.tag + 100; return *this; }
+};
+struct Odd { int n; Odd& operator=(const Odd& o) { n = o.n + 1; return *this; } };
+template <bool B> struct Flag { static constexpr int value = B ? 1 : 0; };
+int run() {
+  Box<int> a{1, 1}, b{2, 2};
+  a = b;
+  Box<Odd> c{{1}, 1}, d{{2}, 2};
+  c = d;
+  return a.tag * 10000 + c.tag * 100 + c.v.n + Flag<__is_assignable(Box<int>&, const Box<int>&)>::value * 10;
+}

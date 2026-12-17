@@ -1,0 +1,18 @@
+// A function template whose result is deduced ("constexpr auto f(...)") and constrained, declared
+// and then defined, is one template: a call finds it twice and is not ambiguous, though each
+// declaration's instance holds a result type of its own (here a local class).
+template <class T> concept Any = true;
+template <class T> struct Box { T v; };
+template <class T> struct Pairish {};
+template <class A, class U1, class U2> constexpr auto pack(const A&, const Pairish<U1>&) noexcept;
+template <Any Ty, class A, Any U> constexpr auto pack(const A&, U&&) noexcept;
+template <Any Ty, class A, Any U> constexpr auto pack(const A&, U&& u) noexcept {
+  struct Remake { U& u; operator Ty() const { return Ty(); } };
+  return Box<Remake>{Remake{u}};
+}
+struct Conv { operator int() const { return 1; } };
+int run() {
+  Conv c;
+  auto b = pack<int>(1, Conv{});
+  return 1;
+}

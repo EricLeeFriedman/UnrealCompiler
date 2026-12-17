@@ -1,0 +1,25 @@
+extern "C" {
+struct Stats {
+    int attributes;
+    int available;
+
+    int hint() const noexcept {
+        if (available & 1) {
+            return attributes;
+        }
+        return -1;
+    }
+};
+
+int plain(int x);
+}
+
+extern "C" int plain(int x) {
+    return x + 1;
+}
+
+int run() {
+    Stats s = {5, 1};
+    Stats t = {7, 0};
+    return s.hint() + t.hint() + plain(2);
+}

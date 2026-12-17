@@ -1,0 +1,35 @@
+// A copy constructor whose requires-clause does not hold is none: no copy, and no conversion
+// from a const lvalue of the class. A base whose default constructor is deleted deletes the
+// derived class's implicit one. "R{x}" and "R(x)" of a reference type R refer to x.
+template <bool Eq> struct handle {
+    handle() = default;
+    handle(handle&&) = default;
+    handle& operator=(handle&&) = default;
+    handle(handle const&) requires Eq = default;
+    handle& operator=(handle const&) requires Eq = default;
+    int* p;
+};
+struct no_default {
+    no_default() = delete;
+    explicit no_default(int) {}
+};
+struct derived : no_default {
+    using no_default::no_default;
+    bool flag = false;
+};
+template <class Ref> Ref first_of(int* p) { return Ref{p[0]}; }
+template <class Ref> Ref second_of(int* p) { return Ref(p[1]); }
+
+int run() {
+    int n = 0;
+    n |= __is_constructible(handle<true>, const handle<true>&) ? 1 : 0;
+    n |= __is_constructible(handle<false>, const handle<false>&) ? 2 : 0;
+    n |= __is_convertible_to(const handle<false>&, handle<false>) ? 4 : 0;
+    n |= __is_constructible(handle<false>, handle<false>&&) ? 8 : 0;
+    n |= __is_constructible(derived) ? 16 : 0;
+    n |= __is_constructible(derived, int) ? 32 : 0;
+    int values[2] = {100, 200};
+    first_of<int&>(values) += 1000;
+    second_of<int&>(values) += 2000;
+    return n + values[0] + values[1];
+}

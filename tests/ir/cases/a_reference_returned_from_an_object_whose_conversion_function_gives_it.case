@@ -1,0 +1,28 @@
+// A function returning a reference to a type that is not a class, given an object of a class:
+// the reference its conversion function gives, not the object's own address; one that makes a
+// value is held in a temporary.
+struct Proxy {
+    const int& ref;
+    operator const int&() const { return ref; }
+};
+
+struct Number {
+    int value;
+    operator long() const { return value * 2; }
+};
+
+const int& from_rvalue(Proxy&& p) { return p; }
+const int& from_lvalue(const Proxy& p) { return p; }
+template <class T> const int& from_forwarded(T&& p) { return p; }
+long twice(const Number& n) {
+    const long& made = n;
+    return made;
+}
+
+int run() {
+    const int x = 5;
+    auto lambda = [](auto&& p) -> const int& { return p; };
+    Proxy p{x};
+    return (&from_rvalue(Proxy{x}) == &x) + 2 * (&from_lvalue(p) == &x) + 4 * (&from_forwarded(p) == &x) +
+           8 * (&lambda(Proxy{x}) == &x) + 16 * (from_lvalue(p) == 5) + 100 * twice(Number{3});
+}

@@ -1,0 +1,18 @@
+// A requires-expression whose parameter's type fails with the arguments is false: a range
+// whose difference type is not defined has no "r[i]" to judge.
+template <class T> using diff_t = typename T::difference_type;
+
+struct WithDiff { using difference_type = long; int operator[](long) const { return 3; } };
+struct NoDiff { int operator[](long) const { return 4; } };
+
+template <class R> concept CanIndex = requires(R&& r, const diff_t<R> i) { r[i]; };
+template <class R> concept HasMember = requires(const typename R::difference_type* p) { p; };
+
+int run() {
+    int r = 0;
+    if (CanIndex<WithDiff>) r += 1;
+    if (!CanIndex<NoDiff>) r += 2;
+    if (HasMember<WithDiff>) r += 4;
+    if (!HasMember<NoDiff>) r += 8;
+    return r;
+}

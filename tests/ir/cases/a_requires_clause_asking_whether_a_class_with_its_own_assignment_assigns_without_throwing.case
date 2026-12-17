@@ -1,0 +1,17 @@
+struct Plain { int v; Plain(int i) : v(i) {} Plain(const Plain&) = default; Plain& operator=(const Plain& o) { v = o.v; return *this; } };
+struct Quiet { int v; Quiet(int i) : v(i) {} Quiet(const Quiet&) = default; Quiet& operator=(const Quiet& o) noexcept { v = o.v; return *this; } };
+template <class T> constexpr bool moves_quietly = __is_nothrow_assignable(T&, T&&);
+template <class T> consteval int pick() {
+    if constexpr (moves_quietly<T>) return 2;
+    else return 1;
+}
+struct Cpo {
+    template <class T> requires (pick<T>() != 0)
+    static constexpr int operator()(T& a, T& b) noexcept(moves_quietly<T>) { a = b; return pick<T>(); }
+};
+constexpr Cpo cpo;
+int run() {
+    Plain p1 = {1}, p2 = {5};
+    Quiet q1 = {2}, q2 = {7};
+    return cpo(p1, p2) * 100 + cpo(q1, q2) * 10 + p1.v + q1.v + noexcept(cpo(p1, p2)) * 1000 + noexcept(cpo(q1, q2)) * 2000;
+}

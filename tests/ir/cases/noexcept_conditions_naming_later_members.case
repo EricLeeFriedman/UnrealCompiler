@@ -1,0 +1,27 @@
+// A member function's "noexcept(condition)" is a complete-class context: it may name members
+// the class declares after it, as std::ranges::distance's names its private
+// _Calculate_noexcept.
+struct by_constant {
+    static int go(int) noexcept(k) { return 2; }
+    static constexpr bool k = false;
+};
+struct by_template {
+    template <class R> int operator()(R&&) const noexcept(calc<R>()) { return 3; }
+
+private:
+    template <class R> static constexpr bool calc() noexcept { return sizeof(R) == 4; }
+};
+template <class X> struct in_template {
+    template <class R> static int go(R&&) noexcept(calc<R>()) { return 4; }
+    template <class R> static constexpr bool calc() noexcept { return sizeof(R) == sizeof(X); }
+};
+
+int run() {
+    int n = 0;
+    n |= noexcept(by_constant::go(0)) ? 2 : 0;
+    n |= noexcept(by_template{}(0)) ? 4 : 0;
+    n |= noexcept(by_template{}(0.0)) ? 8 : 0;
+    n |= noexcept(in_template<int>::go(0)) ? 16 : 0;
+    n |= noexcept(in_template<char>::go(0)) ? 32 : 0;
+    return n + by_constant::go(0) + by_template{}(0) + in_template<int>::go(0);
+}

@@ -1,0 +1,28 @@
+template <class A, class B> constexpr bool same = false;
+template <class A> constexpr bool same<A, A> = true;
+template <class T> T&& declval();
+struct I1 {};
+struct R {
+    I1 begin() { return {}; }
+    const int* begin() const { return nullptr; }
+};
+struct Beg {
+    template <class T> constexpr auto operator()(T&& t) const { return t.begin(); }
+};
+inline constexpr Beg beg{};
+template <class T> concept Rng = requires(T& t) { beg(t); };
+template <class Rg> struct View {
+    Rg r;
+    constexpr I1 begin() noexcept(noexcept(beg(r))) { return beg(r); }
+    constexpr auto begin() const noexcept(noexcept(beg(r))) requires Rng<const Rg> { return beg(r); }
+    constexpr auto first() noexcept(true) requires Rng<const Rg> { return beg(r); }
+};
+struct S {
+    int k;
+    auto get() const noexcept(true) { return &k; }
+    auto take() noexcept(sizeof(int) == 4) { return &k; }
+};
+int run() {
+    return same<decltype(declval<const View<R>&>().begin()), const int*> + 2 * same<decltype(declval<View<R>&>().first()), I1> +
+           4 * same<decltype(declval<const S&>().get()), const int*> + 8 * same<decltype(declval<S&>().take()), int*>;
+}

@@ -1,0 +1,15 @@
+// "swap(a, b)" of two numbers, beside the global swap of a class (taking Cat& and with an
+// explicit constructor) and "using namespace" of a namespace that has the template: the call
+// is the template's, which the number of arguments alone does not say.
+namespace lib { template <class T> int swap(T& a, T& b) { T t = a; a = b; b = t; return 1; } }
+using namespace lib;
+struct Cat {
+  unsigned long n;
+  explicit Cat(int v) : n(v) {}
+};
+int swap(Cat& a, Cat& b) { return 2; }
+int run() {
+  unsigned long x = 3, y = 4;
+  Cat c(1), d(2);
+  return swap(x, y) * 100 + swap(c, d) * 10 + static_cast<int>(x);
+}

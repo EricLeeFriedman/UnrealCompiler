@@ -1,0 +1,26 @@
+// typeid and dynamic_cast of a class with no table of virtual functions of its own, whose table is
+// its virtual base's (std::basic_ostream's is basic_ios's): the object's type is read from that
+// base, found through the vbtable, and __RTDynamicCast is told how far in it is. A null pointer
+// is not read.
+#define _CPPRTTI 1
+class type_info {
+public:
+    bool operator==(const type_info& other) const noexcept;
+};
+struct Ios { virtual ~Ios() {} int x = 1; };
+struct Os : virtual Ios { int y = 2; };
+struct Ss : Os { int z = 3; };
+struct Other : virtual Ios { int w = 4; };
+int run() {
+    Ss s;
+    Os& o = s;
+    Os* none = nullptr;
+    int r = 0;
+    if (typeid(o) == typeid(Ss)) r += 1;
+    if (dynamic_cast<Ss*>(&o) == &s) r += 2;
+    if (dynamic_cast<Other*>(&o) == nullptr) r += 4;
+    if (dynamic_cast<void*>(&o) == &s) r += 8;
+    if (dynamic_cast<Ss*>(none) == nullptr) r += 16;
+    Ss& back = dynamic_cast<Ss&>(o);
+    return r + back.z * 100;
+}

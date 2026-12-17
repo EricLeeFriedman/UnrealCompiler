@@ -1,0 +1,11 @@
+int run() {
+    constexpr auto big = 4294967295u;
+    constexpr auto seven = 7u;
+    int r = 0;
+    if constexpr (-1 == big) r += 1;
+    if constexpr (big + 1 == 0) r += 2;
+    if constexpr (seven - 8 > 0) r += 4;
+    constexpr auto wide = 18446744073709551615ull;
+    if constexpr (wide + 1 == 0) r += 8;
+    return r;
+}

@@ -1,0 +1,8 @@
+template <class T> T&& declval();
+template <class...> using void_t = void;
+template <class T> int build(T (&&)[1]);
+template <class T, class U, class = void> struct Ok { static constexpr int v = 0; };
+template <class T, class U> struct Ok<T, U, void_t<decltype(build<T>({declval<U>()}))>> { static constexpr int v = 1; };
+int run() {
+  return 1 * Ok<bool, const char (&)[4]>::v + 2 * Ok<bool, const char*>::v + 4 * Ok<bool, int>::v + 8 * Ok<int, double>::v + 16 * Ok<bool, bool>::v + 32 * Ok<long, int>::v + 64 * Ok<char, int>::v;
+}

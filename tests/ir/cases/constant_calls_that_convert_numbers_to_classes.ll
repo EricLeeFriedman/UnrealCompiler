@@ -15,31 +15,11 @@ L0:
   %t4 = load i32, ptr %v36, align 4
   %t5 = add nsw i32 %t4, 4
   store i32 %t5, ptr %v36, align 4
-  %t6 = call i32 @"?written_later@@YAHH@Z"(i32 8)
-  store i32 %t6, ptr %v37, align 4
-  %t7 = load i32, ptr %v36, align 4
-  %t8 = add nsw i32 %t7, 8
-  store i32 %t8, ptr %v36, align 4
-  %t9 = load i32, ptr %v36, align 4
-  ret i32 %t9
+  store i32 7, ptr %v37, align 4
+  %t6 = load i32, ptr %v36, align 4
+  %t7 = add nsw i32 %t6, 8
+  store i32 %t7, ptr %v36, align 4
+  %t8 = load i32, ptr %v36, align 4
+  ret i32 %t8
 }
-
-define linkonce_odr dso_local i32 @"?written_later@@YAHH@Z"(i32 %a0) comdat {
-L0:
-  %v32 = alloca i32, align 4
-  %v34 = alloca i64, align 8
-  store i32 %a0, ptr %v32, align 4
-  %t0 = load i32, ptr %v32, align 4
-  %t1 = sext i32 %t0 to i64
-  store i64 %t1, ptr %v34, align 8
-  %t2 = load i64, ptr %v34, align 8
-  %t3 = sext i32 1 to i64
-  %t4 = sub nsw i64 %t2, %t3
-  store i64 %t4, ptr %v34, align 8
-  %t5 = load i64, ptr %v34, align 8
-  %t6 = trunc i64 %t5 to i32
-  ret i32 %t6
-}
-
-$"?written_later@@YAHH@Z" = comdat any
 

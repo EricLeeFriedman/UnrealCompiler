@@ -7,7 +7,6 @@ L0:
   %v61 = alloca [8 x i8], align 4
   %v62 = alloca [8 x i8], align 8
   call void @llvm.memset.p0.i64(ptr align 4 %v61, i8 0, i64 8, i1 false)
-  call void @llvm.memset.p0.i64(ptr align 4 %v61, i8 0, i64 4, i1 false)
   call void @llvm.memset.p0.i64(ptr align 8 %v62, i8 0, i64 8, i1 false)
   store ptr %v61, ptr %v62, align 8
   store ptr null, ptr %m0, align 8

@@ -1,0 +1,39 @@
+// Copy and move assignment operators with requires-clauses: one whose clause does not hold is
+// none, and one a more constrained one beats is not eligible, so neither makes the class's
+// assignment non-trivial or deleted.
+template <bool B> struct Pick {
+  int v;
+  Pick& operator=(const Pick&) requires B = default;
+  Pick& operator=(const Pick&) requires (!B) { v = 7; return *this; }
+  Pick& operator=(Pick&&) requires B = default;
+  Pick& operator=(Pick&&) requires (!B) { v = 9; return *this; }
+};
+template <bool C> struct OrDeleted {
+  OrDeleted& operator=(const OrDeleted&) requires C = default;
+  OrDeleted& operator=(const OrDeleted&) = delete;
+};
+template <class X> struct Unordered {
+  int v;
+  Unordered& operator=(const Unordered&) requires (__is_trivially_assignable(X&, const X&)) = default;
+  Unordered& operator=(const Unordered&) requires (__is_assignable(X&, const X&)) { v = 2; return *this; }
+};
+struct Plain { Plain& operator=(const Plain&) { return *this; } };
+
+int run() {
+  int bits = 0;
+  bits |= __is_trivially_assignable(Pick<true>&, const Pick<true>&) << 0;
+  bits |= __is_trivially_assignable(Pick<false>&, const Pick<false>&) << 1;
+  bits |= __is_trivially_assignable(Pick<true>&, Pick<true>&&) << 2;
+  bits |= __is_trivially_assignable(Pick<false>&, Pick<false>&&) << 3;
+  bits |= __is_assignable(OrDeleted<true>&, const OrDeleted<true>&) << 4;
+  bits |= __is_assignable(OrDeleted<false>&, const OrDeleted<false>&) << 5;
+  bits |= __is_trivially_assignable(Unordered<int>&, const Unordered<int>&) << 6;
+  bits |= __is_trivially_assignable(Unordered<Plain>&, const Unordered<Plain>&) << 7;
+  bits |= __is_trivially_copyable(Pick<true>) << 8;
+  bits |= __is_trivially_copyable(Pick<false>) << 9;
+  Pick<false> a = {1}, b = {2};
+  a = b;
+  Pick<true> c = {3}, d = {4};
+  c = d;
+  return bits * 100 + a.v + c.v;
+}

@@ -1,0 +1,24 @@
+// A function template declared and then defined, a parameter constrained by a concept given
+// arguments ("sentinel_for<It> Se"): one template, not two the call cannot choose between.
+template <class A, class B>
+concept same_as_ = __is_same(A, B);
+
+template <class T>
+concept small = sizeof(T) <= 8;
+
+template <small It, same_as_<It> Se>
+    requires (sizeof(It) > 1)
+constexpr It advance_to(It first, Se last);
+
+template <small It, same_as_<It> Se>
+    requires (sizeof(It) > 1)
+constexpr It advance_to(It first, Se last) {
+    while (first != last) ++first;
+    return first;
+}
+
+int run() {
+    int a = advance_to(3, 10);
+    long long b = advance_to(5ll, 7ll);
+    return a + static_cast<int>(b);
+}

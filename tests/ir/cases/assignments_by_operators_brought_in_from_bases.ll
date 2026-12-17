@@ -10,16 +10,13 @@ L0:
   %v42 = alloca [20 x i8], align 4
   call void @llvm.memset.p0.i64(ptr align 4 %v38, i8 0, i64 40, i1 false)
   call void @llvm.memset.p0.i64(ptr align 4 %v39, i8 0, i64 20, i1 false)
-  call void @llvm.memset.p0.i64(ptr align 4 %v39, i8 0, i64 20, i1 false)
   %t0 = sext i32 1 to i64
   %t1 = mul i64 %t0, 4
   %t2 = getelementptr inbounds i8, ptr %v39, i64 %t1
   store i32 7, ptr %t2, align 4
   call void @"??$set@UBone@@@@YAXPEAUBone@@HPEBX@Z"(ptr %v38, i32 1, ptr %v39)
   call void @llvm.memset.p0.i64(ptr align 8 %v40, i8 0, i64 32, i1 false)
-  call void @llvm.memset.p0.i64(ptr align 8 %v40, i8 0, i64 8, i1 false)
   %t3 = getelementptr inbounds i8, ptr %v40, i64 8
-  call void @llvm.memset.p0.i64(ptr align 4 %t3, i8 0, i64 20, i1 false)
   %t4 = sext i32 9 to i64
   store i64 %t4, ptr %v40, align 8
   %t5 = getelementptr inbounds i8, ptr %v40, i64 28
@@ -37,7 +34,6 @@ L0:
   store float 0x3FF0000000000000, ptr %t9, align 4
   %t10 = getelementptr inbounds i8, ptr %v40, i64 8
   call void @llvm.memcpy.p0.p0.i64(ptr align 4 %t10, ptr align 4 %v41, i64 20, i1 false)
-  call void @llvm.memset.p0.i64(ptr align 4 %v42, i8 0, i64 20, i1 false)
   call void @llvm.memset.p0.i64(ptr align 4 %v42, i8 0, i64 20, i1 false)
   %t11 = sext i32 1 to i64
   %t12 = mul i64 %t11, 20
@@ -96,7 +92,6 @@ L0:
   store ptr %a0, ptr %v32, align 8
   %t0 = zext i1 %a1 to i8
   store i8 %t0, ptr %v33, align 1
-  call void @llvm.memset.p0.i64(ptr align 4 %v36, i8 0, i64 20, i1 false)
   call void @llvm.memset.p0.i64(ptr align 4 %v36, i8 0, i64 20, i1 false)
   %t1 = load i8, ptr %v33, align 1
   %t2 = trunc i8 %t1 to i1

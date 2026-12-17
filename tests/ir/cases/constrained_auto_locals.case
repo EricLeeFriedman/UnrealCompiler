@@ -1,0 +1,15 @@
+// Locals declared with a constrained placeholder, "C auto", "const N::C<U> auto": the type the
+// initializer gives them, as plain "auto" would.
+template <class A> concept four_bytes = sizeof(A) == 4;
+namespace lib { template <class A, class B> concept same_as = __is_same(A, B); }
+int three() { return 3; }
+template <class T> T twice(T v) {
+    const lib::same_as<T> auto r = v + v;
+    return r;
+}
+int run(void) {
+    four_bytes auto a = three();
+    const lib::same_as<int> auto b = a * 10;
+    lib::same_as<int> auto const c = twice(b);
+    return a + b + c;
+}

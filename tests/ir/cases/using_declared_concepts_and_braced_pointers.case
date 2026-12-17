@@ -1,0 +1,22 @@
+// A concept brought in by a using-declaration is a concept as a value too, "!forward_range<V>" in
+// a plain if; and "T{p}" of a pointer type T is valid where p converts to T (ranges::cbegin's
+// "const_iterator<const int*>{ranges::begin(...)}" of an array).
+namespace lib {
+template <class T> concept small = sizeof(T) <= 4;
+}
+
+template <class T> int count_small() {
+    using lib::small;
+    if (!small<T>) return 0;
+    return 1;
+}
+
+template <class P> concept braced_from_array = requires(const int (&a)[4]) { P{a + 0}; };
+
+int run() {
+    int n = count_small<char>() + count_small<double>() * 2;
+    n |= braced_from_array<const int*> ? 4 : 0;
+    n |= braced_from_array<int*> ? 8 : 0;
+    n |= braced_from_array<const void*> ? 16 : 0;
+    return n;
+}

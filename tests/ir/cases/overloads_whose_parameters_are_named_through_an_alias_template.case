@@ -1,0 +1,16 @@
+// Two function templates whose parameters are "idt<T&>" and "idt<T&&>" (a non-deduced
+// context, written through an alias) are overloads, not one template declared twice: a function
+// lvalue binds to either reference and the lvalue reference is the better, so a requires
+// of the call holds although the other is deleted ("reference_wrapper"'s constructor).
+template <class T> struct id { using type = T; };
+template <class T> using idt = typename id<T>::type;
+template <class T> int use(idt<T&>) noexcept { return 1; }
+template <class T> int use(idt<T&&>) = delete;
+int f(int v) { return v; }
+int run() {
+  int viable = 0;
+  if constexpr (requires { use<int(int)>(f); }) viable += 10;
+  if constexpr (requires { use<int(int)>(static_cast<int (&&)(int)>(f)); }) viable += 20;
+  int n = 3;
+  return viable + use<int>(n) + use<int(int)>(f);
+}

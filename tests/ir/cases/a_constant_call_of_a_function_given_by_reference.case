@@ -1,0 +1,26 @@
+constexpr int square(int x) { return x * x; }
+template <class T>
+constexpr T twice(T x) { return x * 2; }
+template <class F, class T, class... Rest>
+constexpr auto invoke(F&& f, T&& t, Rest&&... rest) -> decltype(f(t, rest...)) {
+  return static_cast<F&&>(f)(static_cast<T&&>(t), static_cast<Rest&&>(rest)...);
+}
+template <class F>
+constexpr int by_reference(F&& f) {
+  return f(3);
+}
+template <class F>
+constexpr int by_value(F f) {
+  return f(4);
+}
+constexpr int by_function_reference(int (&f)(int)) { return f(5); }
+int run() {
+  int r = 0;
+  if constexpr (invoke(square, 3) == 9) r += 1;
+  if constexpr (invoke([](int a, int b) { return a - b; }, 7, 2) == 5) r += 10;
+  if constexpr (by_reference(square) == 9) r += 100;
+  if constexpr (by_value(&twice<int>) == 8) r += 1000;
+  if constexpr (by_function_reference(square) == 25) r += 10000;
+  constexpr int k = invoke(twice<long>, 21L);
+  return r + k * 100000;
+}

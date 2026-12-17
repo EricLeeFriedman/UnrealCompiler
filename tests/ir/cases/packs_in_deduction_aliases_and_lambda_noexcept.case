@@ -1,0 +1,80 @@
+// A braced list deduces a class template's arguments from a guide whose parameters are a pack of
+// forwarding references, as parentheses do; a pack expanded in a braced class deduction; a local
+// alias that expands a pack, read inside an expansion of it; a lambda's noexcept condition read
+// for one call's types; a conditional between two classes each made from the other; a constant
+// of a lambda's own parameters; and a lambda held by a static member of a class template.
+template <class T, class U> struct same { static constexpr bool value = false; };
+template <class T> struct same<T, T> { static constexpr bool value = true; };
+
+template <class... R> struct Refs {
+    Refs(R...) {}
+};
+template <class... R> Refs(R&&...) -> Refs<R...>;
+
+template <class... R> struct Vals {
+    Vals(R... r) : count(sizeof...(R)) {}
+    int count;
+};
+
+template <class... Ts> int made_from_pack(Ts&&... ts) {
+    auto v = Vals{static_cast<Ts&&>(ts)...};
+    return v.count;
+}
+
+constexpr auto sum_as_common = [](auto... xs) {
+    using Wide = decltype((xs + ...));
+    return (static_cast<Wide>(xs) + ...);
+};
+
+struct Throws { int operator*() const; };
+struct Quiet { int operator*() const noexcept; };
+constexpr auto deref = [](auto& i) noexcept(noexcept(*i)) -> decltype(auto) { return *i; };
+constexpr auto deref_t = []<class It>(It& i) noexcept(noexcept(*i)) -> decltype(auto) { return *i; };
+
+struct A;
+struct B { B() {} B(const A&) {} };
+struct A { A() {} A(const B&) {} };
+template <class X, class Y> constexpr bool has_common(...) { return false; }
+template <class X, class Y> constexpr bool has_common(decltype(false ? X() : Y())*) { return true; }
+
+template <class X, class Y> concept Same = __is_same(X, Y);
+constexpr auto own_constant = []<class L>(L&) {
+    constexpr bool is_int = Same<L, int>;
+    if constexpr (is_int) return 1; else return 2;
+};
+
+template <class T> struct Holder {
+    static constexpr auto add = [](T a, T b) { return a + b; };
+    T use() const { return add(3, 4); }
+};
+
+// (A closure that holds only references ends doing nothing; a class made in braces from a pack
+// throws where one of its elements may.)
+constexpr auto by_reference(int& n) noexcept { return [&n] { return n; }; }
+struct Pair2 { Pair2(int, int) noexcept {} };
+int may_throw(int);
+int never_throws(int) noexcept;
+template <class... Ts> constexpr bool quiet_pair(Ts... ts) { return noexcept(Pair2{never_throws(ts)...}); }
+template <class... Ts> constexpr bool loud_pair(Ts... ts) { return noexcept(Pair2{may_throw(ts)...}); }
+
+int run() {
+    int i = 1, j = 2;
+    int r = 0;
+    if (same<decltype(Refs{i, j}), Refs<int&, int&>>::value) r += 1;
+    if (same<decltype(Refs(i, j)), Refs<int&, int&>>::value) r += 2;
+    r += made_from_pack(i, 2L, 'c') * 4;  // 12
+    if (same<decltype(sum_as_common(1, 2L)), long>::value) r += 16;
+    Quiet q;
+    Throws t;
+    if (noexcept(deref(q))) r += 32;
+    if (!noexcept(deref(t))) r += 64;
+    if (noexcept(deref_t(q)) && !noexcept(deref_t(t))) r += 128;
+    if (!has_common<A, B>(nullptr)) r += 256;
+    long l = 0;
+    r += own_constant(i) * 512 + own_constant(l) * 1024;  // 512 + 2048
+    Holder<int> h;
+    r += h.use() * 4096;  // 28672
+    if (noexcept(by_reference(i))) r += 3;
+    if (quiet_pair(1, 2) && !loud_pair(1, 2)) r += 5;
+    return r % 251;
+}

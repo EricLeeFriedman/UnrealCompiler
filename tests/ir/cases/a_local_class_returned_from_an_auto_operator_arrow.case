@@ -1,0 +1,17 @@
+struct It {
+  int v;
+  // The local class is named by its function, whose result is deduced as that class: the
+  // function's own name, "operator->", is no trailing return type.
+  auto operator->() const {
+    struct Proxy {
+      int keep;
+      const int* operator->() const { return &keep; }
+    };
+    return Proxy{v};
+  }
+};
+int run() {
+  It it{7};
+  auto p = it.operator->();
+  return *p.operator->() + sizeof(p);
+}

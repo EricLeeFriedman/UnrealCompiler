@@ -1,0 +1,30 @@
+// Assigning to, or incrementing, a const object that is no class is ill-formed, so a
+// requires-expression or concept that asks says no (std::semiregular of "int* const", which
+// ranges::fill's sized_sentinel_for asks). A member pointer's representation is unique unless it
+// has padding, as a member function's of a class of multiple inheritance does.
+template <class T> concept assignable = requires(T& a, T b) { a = b; };
+template <class T> concept incrementable = requires(T& a) { ++a; a++; };
+template <class T> concept addable = requires(T& a) { a += 1; };
+template <class T> concept assign_one = requires(T& a) { a = 1; };
+
+struct single { int x; int f(); };
+struct left { int l; };
+struct right { int r; };
+struct multiple : left, right { int m; int g(); };
+
+int run() {
+    int n = 0;
+    n |= assignable<int> ? 1 : 0;
+    n |= assignable<const int> ? 2 : 0;
+    n |= assignable<int* const> ? 4 : 0;
+    n |= incrementable<int> ? 8 : 0;
+    n |= incrementable<const long> ? 16 : 0;
+    n |= addable<const char> ? 32 : 0;
+    n |= assign_one<const int> ? 64 : 0;
+    n |= __has_unique_object_representations(int single::*) ? 128 : 0;
+    n |= __has_unique_object_representations(int (single::*)()) ? 256 : 0;
+    n |= __has_unique_object_representations(int (multiple::*)()) ? 512 : 0;
+    n |= __is_trivially_equality_comparable(int single::*) ? 1024 : 0;
+    n |= __is_trivially_equality_comparable(int (multiple::*)()) ? 2048 : 0;
+    return n;
+}

@@ -1,0 +1,36 @@
+namespace std {
+struct partial_ordering {
+  signed char value;
+  static const partial_ordering less, equivalent, greater, unordered;
+  friend constexpr bool operator==(partial_ordering a, partial_ordering b) { return a.value == b.value; }
+  friend constexpr bool operator==(partial_ordering a, int) { return a.value == 0; }
+  friend constexpr bool operator<(partial_ordering o, int) { return o.value == -1; }
+  friend constexpr bool operator>(partial_ordering o, int) { return o.value == 1; }
+  friend constexpr bool operator<=(partial_ordering o, int) { return o.value == -1 || o.value == 0; }
+  friend constexpr bool operator>=(partial_ordering o, int) { return o.value == 0 || o.value == 1; }
+};
+inline constexpr partial_ordering partial_ordering::less{-1}, partial_ordering::equivalent{0}, partial_ordering::greater{1}, partial_ordering::unordered{-128};
+struct strong_ordering {
+  signed char value;
+  static const strong_ordering less, equal, greater, equivalent;
+  constexpr operator partial_ordering() const { return partial_ordering{value}; }
+  friend constexpr bool operator==(strong_ordering a, strong_ordering b) { return a.value == b.value; }
+  friend constexpr bool operator==(strong_ordering a, int) { return a.value == 0; }
+  friend constexpr bool operator<(strong_ordering o, int) { return o.value == -1; }
+  friend constexpr bool operator>(strong_ordering o, int) { return o.value == 1; }
+  friend constexpr bool operator<=(strong_ordering o, int) { return o.value == -1 || o.value == 0; }
+  friend constexpr bool operator>=(strong_ordering o, int) { return o.value == 0 || o.value == 1; }
+};
+inline constexpr strong_ordering strong_ordering::less{-1}, strong_ordering::equal{0}, strong_ordering::greater{1}, strong_ordering::equivalent{0};
+}
+enum class Scoped { A = 13, B = 42 };
+enum Unscoped : int { C = 5, D = 7 };
+int run() {
+    int r = 0;
+    if ((Scoped::A <=> Scoped::B) < 0) r += 1;
+    if ((Scoped::B <=> Scoped::A) > 0) r += 2;
+    if ((Scoped::A <=> Scoped::A) == 0) r += 4;
+    if ((C <=> D) < 0) r += 8;
+    if (!((D <=> C) < 0)) r += 16;
+    return r;
+}

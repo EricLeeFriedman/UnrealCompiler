@@ -499,7 +499,7 @@ bool function_definition(Parser* p, Declarator* d, u32 decl, DeclCtx ctx) {
     p->decls.data[decl].flags |= kDeclDefinition;
     u32 body_scope = d->proto_scope != 0 ? d->proto_scope : p->scope;
     if (p->class_depth != 0 && ctx == DeclCtx::Class) {
-        DeferredParse later = {p->pos, body_scope, decl, 0};
+        DeferredParse later = {p->pos, body_scope, decl, kDeferredBody};
         p->deferred.push(later);
         return skip_function_body(p);
     }
@@ -1195,7 +1195,14 @@ bool declarator_level(Parser* p, Declarator* d, u32 flags, u8* first, bool top) 
                 } else if (k == Kw::noexcept_) {
                     u32 noexcept_tok = p->pos;
                     bump(p);
-                    if (at(p, Tok::LParen)) {
+                    if (at(p, Tok::LParen) && p->class_depth != 0 && p->tentative == 0 && proto != 0) {
+                        // In a class, a complete-class context: read with the bodies, when the
+                        // members declared after it are known ("noexcept(_Calculate_noexcept<_Rng>())"
+                        // of ranges::distance, a private member declared below).
+                        DeferredParse later = {p->pos + 1, proto, 0, kDeferredNoexcept};
+                        p->deferred.push(later);
+                        if (!skip_balanced(p)) return fail(p, "expected ')' after noexcept's condition");
+                    } else if (at(p, Tok::LParen)) {
                         bump(p);
                         u32 saved = nest_begin(p);
                         u32 saved_scope = p->scope;
@@ -2313,6 +2320,12 @@ bool run_deferred(Parser* p, u32 from) {
         p->pos = later.tok;
         p->scope = later.scope;
         p->parent = later.parent;
+        if (later.kind == kDeferredNoexcept) {
+            // (Its "(" is the token before; its "noexcept" the one before that.)
+            ok = parse_constant_expression(p) && at(p, Tok::RParen);
+            if (ok && p->node != 0) p->noexcepts.put(later.tok - 2, p->node);
+            continue;
+        }
         ok = parse_function_body(p);
         if (ok && later.parent != 0) p->decls.data[later.parent].init = p->node;
         ++p->stats.deferred_bodies;

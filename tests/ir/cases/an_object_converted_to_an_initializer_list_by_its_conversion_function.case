@@ -1,0 +1,18 @@
+namespace std {
+template <class E> class initializer_list {
+  const E* b; unsigned long long n;
+public:
+  constexpr initializer_list() noexcept : b(nullptr), n(0) {}
+  constexpr initializer_list(const E* f, unsigned long long c) noexcept : b(f), n(c) {}
+  constexpr unsigned long long size() const noexcept { return n; }
+  constexpr const E* begin() const noexcept { return b; }
+};
+}
+// "list<int>{nasty_list_source{}, ator}": "S{}" of another class given for an initializer_list is
+// that class's conversion function's result, not an empty list of the parameter's type.
+static const int values[] = {4, 2, 7};
+struct Source {
+  operator std::initializer_list<int>() const { return std::initializer_list<int>(values, 3); }
+};
+int total(std::initializer_list<int> l, int extra) { return static_cast<int>(l.size()) * 100 + l.begin()[2] + extra; }
+int run() { return total(Source{}, 1); }

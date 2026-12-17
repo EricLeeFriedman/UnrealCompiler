@@ -1,0 +1,17 @@
+// "decltype(f<Ts>())..." in a partial specialization of a variable template or a class is each
+// element's own type, not the first element's repeated: a tuple of a class and a reference
+// is not the tuple of its first element's type twice.
+template <class T> T&& declv() noexcept;
+template <class... A> struct pk {};
+struct S { int q; };
+template <class Seq, class W> constexpr int vt = 0;
+template <class... Ts, class W> constexpr int vt<pk<Ts...>, W> = __is_same(pk<decltype(declv<Ts>())...>, W);
+template <class Seq, class W> struct ct { static constexpr int v = 0; };
+template <class... Ts, class W> struct ct<pk<Ts...>, W> { static constexpr int v = __is_same(pk<decltype(declv<Ts>())...>, W); };
+int run() {
+  int a = vt<pk<S, int>, pk<S&&, int&&>>;    // 1
+  int b = vt<pk<S, int>, pk<S&&, S&&>>;      // 0
+  int c = ct<pk<int&, S>, pk<int&, S&&>>::v; // 1
+  int d = ct<pk<int&, S>, pk<int&, int&>>::v; // 0
+  return a * 1000 + b * 100 + c * 10 + d;
+}

@@ -525,6 +525,9 @@ const char* sema_diag_text(DiagCode code) {
     switch (code) {
         case DiagCode::NoMatchingFunction: return "no function of this name can take these arguments";
         case DiagCode::ConstexprNotConstant: return "a constexpr variable is not given a constant value";
+        case DiagCode::JumpOutsideLoop: return "break or continue is not in a loop (or a switch, for break)";
+        case DiagCode::CaseOutsideSwitch: return "case or default is not in a switch";
+        case DiagCode::UndeclaredLabel: return "goto names a label that is not in the function";
         case DiagCode::InvalidConversion: return "the value cannot be converted to the type of the variable";
         case DiagCode::None:
         case DiagCode::Count: break;

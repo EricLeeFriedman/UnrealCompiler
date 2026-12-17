@@ -14160,6 +14160,85 @@ bool body_operator_reversed(Typer* t, u32 node) {
     return t->s->callees.find(reversed_key(node_key(t, node))) != nullptr;
 }
 
+// The statements of a function body that are written wrong whatever their types are: break and
+// continue outside a loop, case and default outside a switch, a goto to a label the function does
+// not have. Only the statements are walked; an expression holds none the
+// function's own (a lambda's body is a function of its own, a statement expression is not looked into).
+struct StatementCheck {
+    Sema* s;
+    u32 labels[64];
+    u32 label_count;
+    u32 gotos[64];
+    u32 goto_count;
+    bool overflow;
+};
+
+static void check_statements(StatementCheck* c, u32 node, u32 loops, u32 switches, u32 depth) {
+    const Parser* p = c->s->p;
+    for (; node != 0; node = p->nodes.data[node].next) {
+        const Node& n = p->nodes.data[node];
+        u32 inner_loops = loops;
+        u32 inner_switches = switches;
+        switch (n.kind) {
+            case NodeKind::Break:
+                if (loops == 0 && switches == 0) sema_report(c->s, n.tok, DiagSeverity::Error, DiagCode::JumpOutsideLoop);
+                continue;
+            case NodeKind::Continue:
+                if (loops == 0) sema_report(c->s, n.tok, DiagSeverity::Error, DiagCode::JumpOutsideLoop);
+                continue;
+            case NodeKind::Case:
+            case NodeKind::Default:
+                if (switches == 0) sema_report(c->s, n.tok, DiagSeverity::Error, DiagCode::CaseOutsideSwitch);
+                break;
+            case NodeKind::Label: {
+                if (c->label_count < 64) {
+                    // (Not whether a name is used twice: GNU's "__label__" declares a label of one block.)
+                    c->labels[c->label_count++] = n.tok;
+                } else {
+                    c->overflow = true;
+                }
+                break;
+            }
+            case NodeKind::Goto:
+                if (n.op == 0 && n.extra != 0) {
+                    if (c->goto_count < 64) c->gotos[c->goto_count++] = n.extra;
+                    else c->overflow = true;
+                }
+                continue;
+            case NodeKind::While:
+            case NodeKind::Do:
+            case NodeKind::For:
+            case NodeKind::RangeFor: ++inner_loops; break;
+            case NodeKind::Switch: ++inner_switches; break;
+            case NodeKind::Body:
+            case NodeKind::Compound:
+            case NodeKind::If:
+            case NodeKind::Try:
+            case NodeKind::Handler:
+            case NodeKind::SehTry:
+            case NodeKind::SehExcept:
+            case NodeKind::SehFinally: break;
+            default: continue;  // an expression, a declaration: no statement of this function inside
+        }
+        if (depth < 200) check_statements(c, n.first, inner_loops, inner_switches, depth + 1);
+    }
+}
+
+static void check_function_statements(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if (d.kind != DeclKind::Function || d.init == 0 || p->nodes.data[d.init].kind != NodeKind::Body) return;
+    StatementCheck c = {};
+    c.s = s;
+    check_statements(&c, d.init, 0, 0, 0);
+    if (c.overflow) return;
+    for (u32 g = 0; g < c.goto_count; ++g) {
+        bool found = false;
+        for (u32 l = 0; l < c.label_count && !found; ++l) found = tok_at(s, c.labels[l]).ident == tok_at(s, c.gotos[g]).ident;
+        if (!found) sema_report(s, c.gotos[g], DiagSeverity::Error, DiagCode::UndeclaredLabel);
+    }
+}
+
 Str sema_print_expression_types(Sema* s, Arena* arena) {
     const Parser* p = s->p;
     expression_tables_begin(s);
@@ -14175,6 +14254,7 @@ Str sema_print_expression_types(Sema* s, Arena* arena) {
         s->expr_info.data[d.init] = kPrvalue;
     }
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_constexpr_variable(s, decl);
+    for (u32 decl = 1; decl < p->decls.count; ++decl) check_function_statements(s, decl);
     Annotation a = {};
     a.s = s;
     u64 start = arena->pos;

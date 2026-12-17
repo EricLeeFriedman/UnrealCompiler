@@ -471,6 +471,9 @@ enum class DiagCode : u16 {
     NoMatchingFunction,
     InvalidConversion,
     ConstexprNotConstant,
+    JumpOutsideLoop,
+    CaseOutsideSwitch,
+    UndeclaredLabel,
     Count,
 };
 struct SemaDiag {

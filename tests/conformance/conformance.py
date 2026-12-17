@@ -627,6 +627,8 @@ def stl_tests(args):
 # same status and write the same output.
 
 REFERENCE_TIMEOUT, CANDIDATE_TIMEOUT = 60, 180
+# The interpreter runs a program some twenty times slower than the machine does.
+INTERP_TIMEOUT = 1800
 
 
 def first_difference(got, expected):
@@ -700,10 +702,11 @@ def differential(args, folder, modules, entry=None, extra_objects=()):
     again = run("ref", REFERENCE_TIMEOUT)
     if (again[0], again[1], backends.runner_lines(again[2])[0]) != (status, out, program_err):
         return "not-counted", "the reference does not do the same thing twice"
-    got_status, got_out, got_err = run("cand", CANDIDATE_TIMEOUT)
+    candidate_timeout = args.candidate_timeout or (INTERP_TIMEOUT if args.candidate == backends.INTERP_BACKEND else CANDIDATE_TIMEOUT)
+    got_status, got_out, got_err = run("cand", candidate_timeout)
     got_program_err, got_runner_err = backends.runner_lines(got_err)
     if got_status is None:
-        return "timeout", f"after {CANDIDATE_TIMEOUT} s; the reference exits with {status}"
+        return "timeout", f"after {candidate_timeout} s; the reference exits with {status}"
     if got_status == backends.REFUSED:
         return "load", got_runner_err.strip()[:800]
     if got_status == backends.UNSUPPORTED:
@@ -772,7 +775,7 @@ def run_backend_case(args, name):
 
 def backend_candidate_name(args):
     mixed = "mixed." if args.mixed else ""
-    if args.candidate in backends.LLVM_BACKENDS or args.candidate in backends.PRINTED_BACKENDS:
+    if args.candidate in backends.LLVM_BACKENDS or args.candidate in backends.PRINTED_BACKENDS or args.candidate == backends.INTERP_BACKEND:
         return mixed + args.candidate
     if not args.candidate_name:
         sys.exit("conformance.py: a --candidate that is a command needs --candidate-name (its baseline's name)")
@@ -851,6 +854,8 @@ def run(args):
         one = lambda t: run_verify_test(args, t)
     if args.only:
         tests = [t for t in tests if args.only in t]
+    if args.skip:
+        tests = [t for t in tests if not any(text in t for text in args.skip)]
     with ThreadPoolExecutor(args.jobs) as pool:
         results = list(pool.map(one, tests))
     out = {"suite": suite_name if args.suite.startswith("backend-") else args.suite, "tests": {t: {"status": s, "detail": d} for t, (s, d) in zip(tests, results)}}
@@ -890,7 +895,8 @@ def check(args):
     before = set(open(baseline_path, encoding="utf-8").read().split()) if os.path.exists(baseline_path) else set()
     now = set(passing)
     # (A run of part of a suite, a shard, answers for the tests it ran.)
-    lost = sorted(t for t in before - now if (args.only is None or args.only in t) and (not results.get("shard") or t in results["tests"]))
+    lost = sorted(t for t in before - now if (args.only is None or args.only in t) and not any(text in t for text in args.skip or ()) and
+                  (not results.get("shard") or t in results["tests"]))
     summarize(results)
     for t in sorted(now - before):
         print(f"now passes: {t}")
@@ -914,7 +920,8 @@ def main():
                                     "backend-torture", "backend-singlesource", "backend-cases"])
     p.add_argument("--objrun", help="backend suites: ucc-objrun (default: the one in build/)")
     p.add_argument("--reference", default="llvm-O2", help="backend suites: the backend whose object is right (tools/backend/backends.py)")
-    p.add_argument("--candidate", default="llvm-O0", help="backend suites: the backend under test: llvm-O0, llvm-O1, llvm-O2, or a command with {in} and {out}")
+    p.add_argument("--candidate", default="llvm-O0", help="backend suites: the backend under test: llvm-O0, llvm-O1, llvm-O2, printed-O0, printed-O2, interp (our interpreter), or a command with {in} and {out}")
+    p.add_argument("--candidate-timeout", type=int, help="backend suites: seconds the candidate's program may run (default 180; 1800 for interp)")
     p.add_argument("--candidate-name", help="backend suites: what a --candidate command is called in the suite's name and baseline")
     p.add_argument("--mixed", action="store_true",
                    help="backend suites: the candidate compiles a random half of each module's functions and the reference the rest, in one program")
@@ -927,6 +934,7 @@ def main():
     p.add_argument("--clang", default="clang")
     p.add_argument("--out", required=True)
     p.add_argument("--only")
+    p.add_argument("--skip", action="append", help="leave out the tests with this text in their name (may be given more than once)")
     p.add_argument("--jobs", type=int, default=os.cpu_count())
     p = sub.add_parser("show")
     p.add_argument("results")
@@ -934,6 +942,7 @@ def main():
     p.add_argument("results")
     p.add_argument("--update", action="store_true")
     p.add_argument("--only", help=argparse.SUPPRESS)
+    p.add_argument("--skip", action="append", help="the run's --skip: the baseline's tests with this text were not run")
     args = parser.parse_args()
     if args.command == "fetch":
         return fetch(args)

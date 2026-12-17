@@ -72,7 +72,7 @@ COMPONENTS = {
                                                  "os_win32.cpp", "protocol.cpp")], ["base"]),
     "cc": (["src/server/cc_compile.cpp", "src/server/cc_share.cpp"], ["server_core", "sema", "ir"]),
     # Our own backend (docs/backend.md): the IR, its reader, printer and verifier.
-    "backend": (["src/backend/" + f for f in ("ir.cpp", "ir_print.cpp", "ir_read.cpp", "ir_verify.cpp")], ["base"]),
+    "backend": (["src/backend/" + f for f in ("ir.cpp", "ir_print.cpp", "ir_read.cpp", "ir_verify.cpp", "interp.cpp")], ["base"]),
     "exec_core": (["src/exec/" + f for f in ("cmdline.cpp", "graph.cpp", "history.cpp", "json.cpp", "report.cpp",
                                              "run.cpp", "sys_posix.cpp", "sys_win32.cpp", "uba.cpp")],
                   ["server_core", "base"]),
@@ -142,7 +142,7 @@ PROGRAMS = [
     Program("ucc_fake_compiler", ["tests/server/fake_compiler.cpp"], [], tool=True),
     # Loads Windows x64 objects on Linux x86-64 and runs them, for the backend's tests (elsewhere it only says so).
     # (At a fixed low address, so that the heap the loaded program allocates from is below 4 GB: objrun.cpp.)
-    Program("ucc-objrun", ["tests/objrun/objrun.cpp", "tests/objrun/objrun_runtime.cpp"], ["base"], fixed_base=True),
+    Program("ucc-objrun", ["tests/objrun/objrun.cpp", "tests/objrun/objrun_runtime.cpp"], ["backend"], fixed_base=True),
 ]
 
 # ---- the compiler -------------------------------------------------------------------------------

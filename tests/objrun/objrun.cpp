@@ -2,6 +2,11 @@
 //
 //   ucc-objrun [--entry <symbol>] <a.obj> [<b.obj> ...] [-- <program arguments>]
 //
+// A file that is not an object is read as a module of LLVM IR text and run by the backend's
+// interpreter (src/backend/interp.h), in the same program as the objects: its variables are placed
+// in the same memory, its functions are called through small thunks, and its names resolve as an
+// object's do.
+//
 // The objects are placed in one block of memory as a linker would place them (COMDAT sections
 // chosen once, sections ordered by name so that .CRT$XC* and .tls$* are contiguous), relocated,
 // and the names they leave undefined are bound to a stand-in C runtime (objrun_runtime.cpp) whose
@@ -33,8 +38,12 @@ int main() {
 
 #else
 
+#include "backend/interp.h"
+#include "backend/ir_read.h"
+#include "backend/ir_verify.h"
 #include "base/arena.h"
 #include "base/hash.h"
+#include "base/thread_arenas.h"
 
 #include <algorithm>
 #include <asm/prctl.h>
@@ -520,6 +529,233 @@ void relocate(const Section* section) {
     }
 }
 
+// ---- modules for the interpreter -----------------------------------------------------------------
+
+struct IrModule {
+    const char* path;
+    be::Module module;
+    be::InterpModule* im;
+};
+UC_ASSERT_PLAIN_DATA(IrModule);
+
+IrModule* g_ir;
+u32 g_ir_count;
+
+bool file_is_object(const char* path) {
+    FILE* f = fopen(path, "rb");
+    if (!f) REFUSE("cannot open %s", path);
+    u8 head[8] = {};
+    u64 got = fread(head, 1, sizeof(head), f);
+    fclose(f);
+    return got >= 4 && (read16(head) == MACHINE_AMD64 || (read16(head) == 0 && read16(head + 2) == 0xFFFF));
+}
+
+// Reads and verifies the modules. Returns how many symbols they name.
+u64 ir_read_modules() {
+    u64 symbols = 0;
+    u32 thunks = 0;
+    for (u32 i = 0; i < g_ir_count; i++) {
+        IrModule* ir = &g_ir[i];
+        if (!be::module_init(&ir->module)) REFUSE("cannot reserve memory");
+        Str text = be::read_file(&g.arena, ir->path);
+        if (!text.data) REFUSE("cannot read %s", ir->path);
+        be::ReadError read_error = {};
+        if (!be::ir_read(&ir->module, text, &g.arena, &read_error)) {
+            REFUSE("%s:%u:%u: the backend does not read this module: %s", ir->path, read_error.line, read_error.column, read_error.message);
+        }
+        be::VerifyError verify_error = {};
+        if (!be::ir_verify(&ir->module, &g.arena, &verify_error)) REFUSE("%s: not a valid module: %s", ir->path, verify_error.message);
+        symbols += ir->module.symbols.count;
+        thunks += ir->module.functions.count - 1;
+    }
+    if (!be::interp_init(g_ir_count, thunks)) REFUSE("cannot reserve memory");
+    u32 first_thunk = 0;
+    for (u32 i = 0; i < g_ir_count; i++) {
+        g_ir[i].im = be::interp_module_init(i, &g_ir[i].module, g_ir[i].path, first_thunk);
+        first_thunk += g_ir[i].module.functions.count - 1;
+    }
+    return symbols;
+}
+
+// Bytes of the image the modules take.
+u64 ir_image_need() {
+    u64 need = 0;
+    for (u32 i = 0; i < g_ir_count; i++) {
+        const be::Module* m = &g_ir[i].module;
+        need += u64{m->functions.count} * be::INTERP_THUNK_SIZE + u64{m->symbols.count} * 48;
+        for (u32 v = 1; v < m->variables.count; v++) need += m->variables.data[v].size + 64;
+    }
+    return need;
+}
+
+bool ir_is_local(const be::Symbol& symbol) {
+    return symbol.linkage == be::L_PRIVATE || symbol.linkage == be::L_INTERNAL || symbol.linkage == be::L_APPENDING ||
+           symbol.linkage == be::L_AVAILABLE_EXTERNALLY;
+}
+
+// The module's own definition of `symbol` is at `address`, unless the name already has one.
+void ir_define(IrModule* ir, u32 symbol, u64 address) {
+    const be::Symbol& s = ir->module.symbols.data[symbol];
+    if (ir_is_local(s)) {
+        ir->im->symbol_address[symbol] = address;
+        return;
+    }
+    Global* global = &g.globals[global_find(be::symbol_name(&ir->module, symbol), true)];
+    // (The first definition of a name stays, as with COMDAT sections: the module then uses that one too.
+    // Two that may not be merged are an error; `weak_symbol` marks a placed one as such.)
+    bool only_one = s.linkage == be::L_EXTERNAL && !s.comdat;
+    if (global->kind == GLOBAL_PLACED || (global->kind == GLOBAL_SECTION && g.sections[global->section].live)) {
+        if (only_one && (global->kind == GLOBAL_SECTION || global->weak_symbol == ~0u)) {
+            fprintf(stderr, "ucc-objrun: defined twice: ");
+            print_name(global->name);
+            fprintf(stderr, " (%s)\n", ir->path);
+            g.errors++;
+        }
+        return;
+    }
+    global->kind = GLOBAL_PLACED;
+    global->address = address;
+    if (only_one) global->weak_symbol = ~0u;
+    ir->im->symbol_address[symbol] = address;
+}
+
+u64 ir_variable_align(IrModule* ir, const be::Symbol& s) {
+    u64 align = s.align_log2_plus1 ? u64{1} << (s.align_log2_plus1 - 1) : be::type_align(&ir->module, s.type);
+    return max_of<u64>(align, 8);
+}
+
+// The modules' variables: thread-local ones when `tls`, in the thread-local block, else the others.
+void ir_place_variables(bool tls) {
+    for (u32 i = 0; i < g_ir_count; i++) {
+        IrModule* ir = &g_ir[i];
+        be::Module* m = &ir->module;
+        for (u32 v = 1; v < m->variables.count; v++) {
+            const be::Variable& variable = m->variables.data[v];
+            const be::Symbol& s = m->symbols.data[variable.symbol];
+            if (!(s.flags & be::SF_DEFINED) || (s.tls != be::TLS_NONE) != tls) continue;
+            u64 address = image_push(max_of<u64>(variable.size, 1), ir_variable_align(ir, s));
+            if (!variable.zero) memcpy(reinterpret_cast<void*>(address), m->data.data + variable.data, variable.size);
+            ir_define(ir, variable.symbol, address);
+        }
+    }
+}
+
+// The modules' functions (a thunk each) and aliases.
+void ir_place_functions() {
+    be::Interp* interp = be::interp();
+    interp->thunk_base = image_push(u64{interp->thunk_count} * be::INTERP_THUNK_SIZE + 16, 16);
+    for (u32 t = 0; t < interp->thunk_count; t++) be::interp_write_thunk(t);
+    for (u32 i = 0; i < g_ir_count; i++) {
+        IrModule* ir = &g_ir[i];
+        be::Module* m = &ir->module;
+        for (u32 f = 1; f < m->functions.count; f++) {
+            ir_define(ir, m->functions.data[f].symbol, interp->thunk_base + u64{ir->im->first_thunk + f - 1} * be::INTERP_THUNK_SIZE);
+        }
+    }
+}
+
+// What the interpreter asks when a module names a symbol it has no address for yet.
+u64 ir_resolve(be::InterpModule* im, u32 symbol) {
+    be::Module* m = im->m;
+    const be::Symbol& s = m->symbols.data[symbol];
+    Str name = be::symbol_name(m, symbol);
+    if (s.kind == be::SYM_ALIAS) return be::interp_const_address(im, s.body);
+    bool ok = !ir_is_local(s);
+    u64 address = ok ? global_address(global_find(name, true), &ok) : 0;
+    if (!ok) {
+        if (s.linkage == be::L_EXTERN_WEAK) return 0;
+        fflush(stdout);
+        fprintf(stderr, "ucc-objrun: undefined symbol: ");
+        print_name(name);
+        fprintf(stderr, " (%s)\n", im->path);
+        fflush(stderr);
+        refuse();
+    }
+    return address;
+}
+
+u64 ir_symbol_address(be::InterpModule* im, u32 symbol) {
+    if (!im->symbol_address[symbol]) im->symbol_address[symbol] = ir_resolve(im, symbol);
+    return im->symbol_address[symbol];
+}
+
+// Aliases get their names, and the addresses in the variables' initializers are filled in.
+void ir_link() {
+    for (u32 i = 0; i < g_ir_count; i++) {
+        IrModule* ir = &g_ir[i];
+        be::Module* m = &ir->module;
+        for (u32 s = 1; s < m->symbols.count; s++) {
+            if (m->symbols.data[s].kind == be::SYM_ALIAS) ir_define(ir, s, be::interp_const_address(ir->im, m->symbols.data[s].body));
+        }
+    }
+    for (u32 i = 0; i < g_ir_count; i++) {
+        IrModule* ir = &g_ir[i];
+        be::Module* m = &ir->module;
+        for (u32 v = 1; v < m->variables.count; v++) {
+            const be::Variable& variable = m->variables.data[v];
+            const be::Symbol& s = m->symbols.data[variable.symbol];
+            // (Not for a variable another object's definition stands in for.)
+            if (!(s.flags & be::SF_DEFINED) || !ir->im->symbol_address[variable.symbol]) continue;
+            if (!ir_is_local(s) && g.globals[global_find(be::symbol_name(m, variable.symbol), true)].address != ir->im->symbol_address[variable.symbol]) continue;
+            u8* bytes = reinterpret_cast<u8*>(ir->im->symbol_address[variable.symbol]);
+            for (u32 r = 0; r < variable.reloc_count; r++) {
+                const be::Reloc& reloc = m->relocs.data[variable.first_reloc + r];
+                if (reloc.symbol & be::RELOC_RARE) {
+                    const be::RareReloc& rare = m->rare_relocs.data[reloc.symbol & ~be::RELOC_RARE];
+                    u64 value = be::interp_addr_value(ir->im, rare.addr);
+                    memcpy(bytes + reloc.offset, &value, rare.size);
+                } else {
+                    u64 value = ir_symbol_address(ir->im, reloc.symbol) + static_cast<u64>(reloc.addend);
+                    memcpy(bytes + reloc.offset, &value, 8);
+                }
+            }
+        }
+    }
+}
+
+struct IrInit {
+    u64 function;
+    u32 priority;
+    u32 order;
+};
+UC_ASSERT_PLAIN_DATA(IrInit);
+
+// The functions llvm.global_ctors lists, by priority: appended to `inits`.
+u32 ir_initializers(u64* inits, u32 count) {
+    IrInit* found = push_array<IrInit>(&g.arena, g.image_used / 24 + 1);
+    u32 found_count = 0;
+    for (u32 i = 0; i < g_ir_count; i++) {
+        IrModule* ir = &g_ir[i];
+        be::Module* m = &ir->module;
+        for (u32 v = 1; v < m->variables.count; v++) {
+            const be::Variable& variable = m->variables.data[v];
+            const be::Symbol& symbol = m->symbols.data[variable.symbol];
+            Str section = strtab_get(&m->strings, symbol.section);
+            if (symbol.section && section.len >= 7 && memcmp(section.data, ".CRT$X", 6) == 0 && (section.data[6] == 'C' || section.data[6] == 'D')) {
+                // Pointers the program itself put among the initializers: .CRT$XC*, or .CRT$XD* (the dynamic
+                // initializers of thread-locals, which the main thread runs after the others).
+                const u8* pointers = reinterpret_cast<const u8*>(ir->im->symbol_address[variable.symbol]);
+                for (u64 at = 0; at + 8 <= variable.size; at += 8) {
+                    IrInit init = {read64(pointers + at), section.data[6] == 'D' ? 0x20000u : 65535u, (i << 24) | found_count};
+                    if (init.function) found[found_count++] = init;
+                }
+                continue;
+            }
+            if (!str_eq(be::symbol_name(m, variable.symbol), str_lit("llvm.global_ctors"))) continue;
+            const u8* bytes = reinterpret_cast<const u8*>(ir->im->symbol_address[variable.symbol]);
+            // ({ i32 priority, ptr function, ptr data } each.)
+            for (u64 at = 0; at + 24 <= variable.size; at += 24) {
+                // (Within a module LLVM puts those with no data to belong to first: theirs is the section that is no COMDAT.)
+                IrInit init = {read64(bytes + at + 8), read32(bytes + at), (i << 24) | (read64(bytes + at + 16) ? 1u << 23 : 0) | found_count};
+                if (init.function) found[found_count++] = init;
+            }
+        }
+    }
+    std::sort(found, found + found_count, [](const IrInit& x, const IrInit& y) { return x.priority != y.priority ? x.priority < y.priority : x.order < y.order; });
+    for (u32 i = 0; i < found_count; i++) inits[count++] = found[i].function;
+    return count;
+}
+
 // ---- faults -------------------------------------------------------------------------------------
 
 // The symbol at or before `address`, for the message a fault gets.
@@ -546,6 +782,11 @@ void describe(u64 address, char* out, u64 out_size) {
     u64 image = reinterpret_cast<u64>(g.image);
     if (best_name.len) {
         snprintf(out, out_size, "%.*s+0x%llx (%s)", static_cast<int>(best_name.len), best_name.data, static_cast<unsigned long long>(address - best), best_path);
+    } else if (be::interp()->running_module && (address < image || address >= image + g.image_used)) {
+        // The interpreter's own code, at work on a function of a module.
+        const IrModule* ir = &g_ir[be::interp()->running_module - 1];
+        Str name = be::symbol_name(&g_ir[be::interp()->running_module - 1].module, ir->module.functions.data[be::interp()->running_function].symbol);
+        snprintf(out, out_size, "%.*s+0x0 (%s, interpreted)", static_cast<int>(name.len), name.data, ir->path);
     } else if (address >= image && address < image + g.image_used) {
         snprintf(out, out_size, "the image at +0x%llx", static_cast<unsigned long long>(address - image));
     } else {
@@ -600,18 +841,27 @@ int main(int argc, char** argv, char** envp) {
         fprintf(stderr, "usage: ucc-objrun [--entry <symbol>] <a.obj> [<b.obj> ...] [-- <program arguments>]\n");
         return OBJRUN_REFUSED;
     }
-    if (!arena_init(&g.arena, {.reserve_size = gigabytes(16), .name = "ucc-objrun"})) REFUSE("cannot reserve memory");
+    if (!arena_init(&g.arena, {.reserve_size = gigabytes(16), .name = "ucc-objrun"}) || !thread_arenas_init()) REFUSE("cannot reserve memory");
     rt_init();
 
-    g.object_count = static_cast<u32>(end_of_objects - first_object);
-    g.objects = push_array_zero<Object>(&g.arena, g.object_count);
+    // Each file is an object, or a module for the interpreter.
+    u32 file_count = static_cast<u32>(end_of_objects - first_object);
+    g.objects = push_array_zero<Object>(&g.arena, file_count);
+    g_ir = push_array_zero<IrModule>(&g.arena, file_count);
     u64 symbol_total = 64;
-    for (u32 i = 0; i < g.object_count; i++) {
-        read_object(&g.objects[i], argv[first_object + static_cast<int>(i)]);
-        g.objects[i].first_section = g.section_count;
-        g.section_count += g.objects[i].section_count;
-        symbol_total += g.objects[i].symbol_count;
+    for (u32 i = 0; i < file_count; i++) {
+        const char* path = argv[first_object + static_cast<int>(i)];
+        if (!file_is_object(path)) {
+            g_ir[g_ir_count++].path = path;
+            continue;
+        }
+        Object* o = &g.objects[g.object_count++];
+        read_object(o, path);
+        o->first_section = g.section_count;
+        g.section_count += o->section_count;
+        symbol_total += o->symbol_count;
     }
+    if (g_ir_count) symbol_total += ir_read_modules();
     g.sections = push_array_zero<Section>(&g.arena, g.section_count);
     g.globals = push_array_zero<Global>(&g.arena, symbol_total * 2);
     u64 table_size = next_pow2(symbol_total * 4);
@@ -642,6 +892,7 @@ int main(int argc, char** argv, char** envp) {
     const RtSymbol* rt_table = rt_symbols(&rt_count);
     for (u32 i = 0; i < rt_count; i++) need += u64{rt_table[i].size} + 32;
     for (u32 i = 0; i < g.global_count; i++) need += 32 + (g.globals[i].kind == GLOBAL_COMMON ? u64{g.globals[i].value} + 16 : 0);
+    need += ir_image_need();
     g.image_size = align_up(need, 65536);
     if (g.image_size > gigabytes(1)) REFUSE("the objects are too large to place within reach of 32-bit relocations");
     // Below 4 GB when that is free (as the tool's own heap is: build.py links it at a fixed low address): old C
@@ -665,6 +916,7 @@ int main(int argc, char** argv, char** envp) {
             global->address = address;
         }
     }
+    ir_place_variables(true);
     bool in_tls = true;
     for (u32 i = 0; i < live_count; i++) {
         Section* s = &g.sections[order[i]];
@@ -676,8 +928,18 @@ int main(int argc, char** argv, char** envp) {
         s->address = image_push(s->size, s->align);
         if (s->raw_offset) memcpy(reinterpret_cast<void*>(s->address), g.objects[s->object].data + s->raw_offset, s->size);
     }
-    if (in_tls) g.tls_end = image_push(0, 1);
+    if (in_tls) {
+        g.tls_end = image_push(0, 1);
+        image_push(0, 4096);
+    }
+    if (g_ir_count) {
+        be::interp()->resolve = ir_resolve;
+        be::interp()->gs_base = reinterpret_cast<u64>(g_teb);
+        ir_place_variables(false);
+        ir_place_functions();
+    }
     for (u32 i = 0; i < live_count; i++) relocate(&g.sections[order[i]]);
+    if (g_ir_count) ir_link();
 
     RtStart start = {};
     bool ok = true;
@@ -713,6 +975,7 @@ int main(int argc, char** argv, char** envp) {
             }
         }
     }
+    if (g_ir_count) init_count = ir_initializers(inits, init_count);
     start.c_inits = inits;
     start.cxx_inits = inits + start.c_init_count;
     start.cxx_init_count = init_count - start.c_init_count;

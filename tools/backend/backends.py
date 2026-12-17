@@ -5,8 +5,10 @@ r"""The two steps every backend test is made of: a module to an object, and obje
     run_objects([obj, ...], timeout=60, args=(), entry=None) -> (exit status, stdout, stderr)
 
 A backend is "llvm-O0", "llvm-O1" or "llvm-O2" (clang compiling the module for
-x86_64-pc-windows-msvc at that level: the reference), or a command with {in} and {out} in it,
-which is how our own backend is named until it has a name here:
+x86_64-pc-windows-msvc at that level: the reference), "printed-O0" or "printed-O2" (the same after
+our reader and printer), "interp" (no object: ucc-objrun runs the module itself with the backend's
+interpreter, once ucc-backend has checked it), or a command with {in} and {out} in it, which is
+how our own backend is named until it has a name here:
 
     "build/release/bin/ucc-backend {in} -o {out}"
 
@@ -24,6 +26,7 @@ import argparse
 import os
 import re
 import shlex
+import shutil
 import subprocess
 import sys
 
@@ -32,6 +35,8 @@ TRIPLE = "x86_64-pc-windows-msvc"
 LLVM_BACKENDS = {"llvm-O0": "-O0", "llvm-O1": "-O1", "llvm-O2": "-O2"}
 # LLVM again, on the module as our own reader and printer hand it on (docs/backend-testing.md).
 PRINTED_BACKENDS = {"printed-O0": "llvm-O0", "printed-O2": "llvm-O2"}
+# Our interpreter (src/backend/interp.cpp): the "object" is the module itself, which ucc-objrun runs.
+INTERP_BACKEND = "interp"
 REFUSED, UNSUPPORTED = 120, 121
 
 _clang_major = {}
@@ -69,6 +74,16 @@ def default_ucc_backend():
 def compile_module(backend, ll_path, obj_path, clang="clang", timeout=600):
     """(ok, log): `ll_path` compiled to the COFF object `obj_path` by `backend`."""
     source = ll_path
+    if backend == INTERP_BACKEND:
+        try:
+            r = subprocess.run([default_ucc_backend(), "check", ll_path], capture_output=True, stdin=subprocess.DEVNULL,
+                               encoding="utf-8", errors="replace", timeout=timeout)
+        except (subprocess.TimeoutExpired, OSError) as e:
+            return False, f"ucc-backend check: {e}"
+        if r.returncode != 0:
+            return False, "ucc-backend check: " + (r.stdout + r.stderr)
+        shutil.copyfile(ll_path, obj_path)
+        return True, ""
     if backend in PRINTED_BACKENDS:
         # Through our IR first: read by our reader, written back by our printer, then LLVM.
         printed = obj_path + ".printed.ll"

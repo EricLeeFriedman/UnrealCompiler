@@ -13,6 +13,7 @@ backends can always be given the same input and compared ([backend-testing.md](.
 | Verifier | `ir_verify.cpp` | refuses tables that are not a valid module |
 | Printer | `ir_print.cpp` | the tables back to LLVM IR text |
 | `ucc-backend` | `backend_main.cpp` | `check`, `roundtrip`, `print` and `bench` on module files |
+| Interpreter | `interp.cpp` | runs a module from the tables, under `ucc-objrun` ([interp.md](interp.md)) |
 
 ## Layout
 

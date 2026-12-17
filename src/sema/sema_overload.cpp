@@ -4056,6 +4056,7 @@ static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u
         out.worst = 1;
         out.value = expr_of_declared(s, nothing, false);
     }
+    if (out.kind == Overload::None) out.surely_none = any_declared && !inherits && !copy_init && !braces;
     if (out.kind == Overload::None && !sure) out.kind = Overload::Unknown;  // some constructor is meant: one this did not see
     temp_end(temp);
     return out;

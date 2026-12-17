@@ -7202,6 +7202,14 @@ void report_invalid_conversion(Sema* s, Typer* t, QualType type, u32 value_node)
     sema_report(s, p->nodes.data[value_node].tok, DiagSeverity::Error, DiagCode::InvalidConversion);
 }
 
+// An object of a class made by a call of its constructors that none can take: an error, where
+// the class's constructors were all seen (OverloadResult::surely_none), in code as written (not a
+// template, not only judged).
+static void report_no_constructor(Sema* s, Typer* t, u32 tok, const OverloadResult& r) {
+    if (!r.surely_none || r.kind == Overload::Chosen || s->p->lang_c || t->in_template || t->judging || t->body_inst != 0 || s->unevaluated != 0) return;
+    sema_report(s, tok, DiagSeverity::Error, DiagCode::NoMatchingConstructor);
+}
+
 // A variable of a number, an enumeration or a pointer type "T x = e;" (or "T x(e);").
 void report_invalid_initialization(Sema* s, Typer* t, u32 decl, QualType type) {
     const Parser* p = s->p;
@@ -11648,6 +11656,7 @@ static Str annotate_declarations(Sema* s, Typer* t, u32 node, Arena* scratch) {
         }
         bool direct = d.init != 0 && (p->nodes.data[d.init].kind == NodeKind::ParenInit || p->nodes.data[d.init].kind == NodeKind::InitList);
         OverloadResult r = constructor_for(t, type, d.init, direct, 0);
+        if (d.init != 0 && p->nodes.data[d.init].kind == NodeKind::ParenInit) report_no_constructor(s, t, d.tok, r);
         if (r.kind == Overload::None || (r.kind == Overload::Chosen && r.implicit == kImplicitAggregate)) {
             put_text(scratch, str_lit("-"));
         } else if (r.kind == Overload::Chosen) {
@@ -11701,6 +11710,7 @@ static Str annotate_construction(Sema* s, Typer* t, u32 node, Arena* scratch) {
         r = constructor_for(t, type, node, false, 0);
     }
     if (r.kind == Overload::None) return Str{};
+    report_no_constructor(s, t, n.tok, r);
     if (r.kind != Overload::Chosen) {
         const char* why = overload_why_name(r.why);
         u64 length = std::strlen(why);

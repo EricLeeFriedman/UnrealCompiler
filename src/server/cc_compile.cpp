@@ -340,19 +340,71 @@ static bool run_llvm(Arena* arena, const CcSettings& settings, const CcCompile& 
     return llvm.spawned && llvm.exit_code == 0 && os_file_exists(os_of(arena, cc.object));
 }
 
-i32 cc_compile(Arena* arena, const CcSettings& settings, Slice<Str> raw) {
-    u64 started = os_now_ns();
+// Where one compile's time went, for its phase record (CcSettings::profile). Each phase is the
+// wall time of this single-threaded process between two points, so it is its CPU time too, give
+// or take what the disk makes it wait for. The LLVM step is the clang process's wall time.
+struct CcProfile {
+    Str object;  // empty until the arguments are read: no record without it
+    u64 started_ns;
+    u64 predefines_ns;   // the arguments, the response files and the predefined macros
+    u64 pch_image_ns;    // a compile that creates a PCH: writing our image of it
+    u64 init_ns;         // the frontend's memory, and mapping an image
+    u64 preprocess_ns;
+    u64 parse_ns;
+    u64 sema_ir_ns;      // semantic analysis and the module's text, which drive each other
+    u64 write_ns;        // the module, the share index and the dependency file
+    u64 share_apply_ns;  // the second half of a split compile: the share step's decisions
+    u64 llvm_ns;
+    u64 module_bytes;
+    u32 functions;
+    u32 generated;
+    bool from_image;
+};
+UC_ASSERT_PLAIN_DATA(CcProfile);
+
+static u64 since(u64* mark) {
+    u64 now = os_now_ns();
+    u64 took = now - *mark;
+    *mark = now;
+    return took;
+}
+
+// Appends the compile's phase record to <object>.ucc.prof: one line of JSON, the format
+// docs/profiling.md describes. A split compile's two halves each add a line.
+static void write_profile(Arena* arena, const CcSettings& settings, const CcProfile& p, i32 code) {
+    static const char* const kStages[] = {"whole", "ir", "llvm"};
+    auto us = [](u64 ns) { return static_cast<unsigned long long>(ns / 1000); };
+    char line[1024];  // plain-data-ok: snprintf fills it
+    int n = snprintf(line, sizeof(line),
+                     "{\"v\":1,\"stage\":\"%s\",\"exit\":%d,\"total_us\":%llu,\"predefines_us\":%llu,\"pch_image_us\":%llu,"
+                     "\"init_us\":%llu,\"preprocess_us\":%llu,\"parse_us\":%llu,\"sema_ir_us\":%llu,\"write_us\":%llu,"
+                     "\"share_apply_us\":%llu,\"llvm_us\":%llu,\"module_bytes\":%llu,\"functions\":%u,\"generated\":%u,"
+                     "\"from_image\":%d}\n",
+                     kStages[settings.stage <= kCcStageLlvm ? settings.stage : 0], code, us(os_now_ns() - p.started_ns),
+                     us(p.predefines_ns), us(p.pch_image_ns), us(p.init_ns), us(p.preprocess_ns), us(p.parse_ns), us(p.sema_ir_ns),
+                     us(p.write_ns), us(p.share_apply_ns), us(p.llvm_ns), static_cast<unsigned long long>(p.module_bytes), p.functions,
+                     p.generated, p.from_image ? 1 : 0);
+    if (n <= 0 || n >= static_cast<int>(sizeof(line))) return;
+    os_append_file(os_of(arena, concat(arena, p.object, str_from_cstr(kCcProfileSuffix))), {reinterpret_cast<const u8*>(line), static_cast<u64>(n)});
+}
+
+static i32 compile(Arena* arena, const CcSettings& settings, Slice<Str> raw, CcProfile* prof) {
+    u64 started = prof->started_ns;
+    u64 mark = started;
     Slice<Str> args = {};
     Str unreadable = {};
     if (!cc_expand(arena, raw, &args, &unreadable)) return kCcSetupFailed;
     CcCompile cc = cc_read(arena, args);
     if (cc.not_ours) return kCcNotOurs;
+    prof->object = cc.object;
     if (settings.stage == kCcStageLlvm) {
         // The second half: the module the first half left beside the object, with the share
         // step's decisions applied. None means clang-cl made the object in the first half.
         Str ll = concat(arena, cc.object, str_lit(".ucc.ll"));
         if (!os_file_exists(os_of(arena, ll))) return os_file_exists(os_of(arena, cc.object)) ? 0 : kCcLlvmFailed;
+        since(&mark);
         CcShareApplied shared = cc_share_apply(cc.object, ll);
+        prof->share_apply_ns = since(&mark);
         if (shared.status != kCcShareApplied && (settings.verbose || shared.owned != 0)) {
             static const char* const kWhy[] = {"", "no memory to read it into", "its index is gone or incomplete",
                                                "they do not fit its index or module", "its module cannot be read",
@@ -362,7 +414,9 @@ i32 cc_compile(Arena* arena, const CcSettings& settings, Slice<Str> raw) {
             errf("ucc: %s: the share step's decisions were not applied (%s); compiled unshared%s\n", cc.source.data, kWhy[shared.status],
                  shared.owned != 0 ? ", so the link may miss functions this module was to keep for it" : "");
         }
-        if (!run_llvm(arena, settings, cc, ll)) return kCcLlvmFailed;
+        bool made = run_llvm(arena, settings, cc, ll);
+        prof->llvm_ns = since(&mark);
+        if (!made) return kCcLlvmFailed;
         if (settings.verbose) errf("ucc: %s by our frontend: LLVM %.1f ms\n", cc.source.data, (os_now_ns() - started) / 1e6);
         return 0;
     }
@@ -415,6 +469,7 @@ i32 cc_compile(Arena* arena, const CcSettings& settings, Slice<Str> raw) {
         }
     }
     bool image_written = false;
+    prof->predefines_ns = since(&mark);
     if (creates_pch && image_path.len != 0) {
         // The image: this compile's predefines and the header as a forced include, alone, in a
         // frontend of its own that goes before the one that makes the object (which reads the
@@ -441,6 +496,7 @@ i32 cc_compile(Arena* arena, const CcSettings& settings, Slice<Str> raw) {
         frontend_destroy(&image);
     }
     u64 predefined = os_now_ns();
+    prof->pch_image_ns = since(&mark);
 
     // The frontend, set up as tools/ucc-frontend sets it up for one job, at the image's addresses
     // when it is to read one.
@@ -465,6 +521,7 @@ i32 cc_compile(Arena* arena, const CcSettings& settings, Slice<Str> raw) {
         prefix.prefix_includes = 1;
         bool torn = false;
         front.from_image = pch_read(push_str(arena, image_path).data, prefix, cc.pack, image_stamp, &torn);
+        prof->from_image = front.from_image;
         if (torn) {
             // (The mapping failed half way, and the placed arenas with it: a frontend of its own,
             // anywhere, reads the header itself. The lost ranges stay with the process.)
@@ -482,34 +539,42 @@ i32 cc_compile(Arena* arena, const CcSettings& settings, Slice<Str> raw) {
             // and this compile wrote their headers.)
             file_tree_forget_listings(&session->tree);
             prefix_decls = parser->decls.count;
+            prof->init_ns += since(&mark);
             if (!pp_enter_main(pp, options)) return kCcErrors;
             pp_run(pp);
+            prof->preprocess_ns += since(&mark);
             parser_append(parser);
             parsed = parse_translation_unit_tokens(parser);
+            prof->parse_ns += since(&mark);
         }
     }
     if (!front.from_image) {
         options.prefix_only = pch_prefix;
         options.prefix_includes = pch_prefix ? 1 : 0;
+        prof->init_ns += since(&mark);
         if (!pp_begin(pp, options)) return kCcErrors;
         pp_run(pp);
+        prof->preprocess_ns += since(&mark);
         parser_begin(parser, pp);
         parsed = parse_translation_unit_tokens(parser);
+        prof->parse_ns += since(&mark);
         if (pch_prefix && parsed && pp->error_count == 0 && parser->error_count == 0) {
             // (Then the rest, as tools/ucc-frontend goes on from a precompiled prefix.)
             prefix_decls = parser->decls.count;
             options.prefix_only = false;
             if (!pp_enter_main(pp, options)) return kCcErrors;
             pp_run(pp);
+            prof->preprocess_ns += since(&mark);
             parser_append(parser);
             parsed = parse_translation_unit_tokens(parser);
+            prof->parse_ns += since(&mark);
         }
     }
     if (!parsed || pp->error_count != 0 || parser->error_count != 0) {
         if (settings.verbose) errf("ucc: %s: %u errors in our frontend\n", cc.source.data, pp->error_count + parser->error_count);
         return kCcErrors;
     }
-    u64 parsed_at = os_now_ns();
+    u64 parsed_at = mark;
     SemaOptions sema_options = {};
     sema_options.default_pack = cc.pack;
     sema_options.mark_defaulted_values = 1;
@@ -531,6 +596,10 @@ i32 cc_compile(Arena* arena, const CcSettings& settings, Slice<Str> raw) {
     }
     IrStats stats = {};
     Str module = ir_emit_module(sema, out_arena, scratch, &stats, ir_options);
+    prof->sema_ir_ns = since(&mark);
+    prof->module_bytes = module.len;
+    prof->functions = stats.functions;
+    prof->generated = stats.generated;
     if (has_line_starting(module, "; not generated")) {
         if (settings.verbose) {
             errf("ucc: %s: %u of %u functions generated\n", cc.source.data, stats.generated, stats.functions);
@@ -548,7 +617,7 @@ i32 cc_compile(Arena* arena, const CcSettings& settings, Slice<Str> raw) {
         if (settings.keep_ir) os_write_file(os_of(arena, concat(arena, cc.object, str_lit(".ucc.ll"))), bytes_of(module));
         return kCcIncomplete;
     }
-    u64 emitted = os_now_ns();
+    u64 emitted = mark;
 
     // Beside the object. Not in the temporary folder, even under UBA, which keeps a process's
     // temporary files to itself: the LLVM step, another process, would not find it there.
@@ -561,6 +630,7 @@ i32 cc_compile(Arena* arena, const CcSettings& settings, Slice<Str> raw) {
         Str index = {reinterpret_cast<const char*>(share_index->base), arena_pos(share_index)};
         bool written = os_write_file(os_of(arena, concat(arena, cc.object, str_lit(".ucc.share"))), bytes_of(index));
         if (!written || (cc.depfile.len && !os_write_file(os_of(arena, cc.depfile), bytes_of(depfile_text)))) return kCcWriteFailed;
+        prof->write_ns = since(&mark);
         if (settings.verbose)
             errf("ucc: %s by our frontend, to its module: predefines %.1f ms, preprocess and parse%s %.1f ms, sema and IR %.1f ms\n", cc.source.data,
                  (predefined - started) / 1e6, front.from_image ? " from the image" : "", (parsed_at - predefined) / 1e6, (emitted - parsed_at) / 1e6);
@@ -574,8 +644,11 @@ i32 cc_compile(Arena* arena, const CcSettings& settings, Slice<Str> raw) {
     frontend_destroy(&front);
     arena_destroy(scratch);
     arena_destroy(out_arena);
-    if (!run_llvm(arena, settings, cc, ll)) return kCcLlvmFailed;
-    u64 done = os_now_ns();
+    prof->write_ns = since(&mark);
+    bool made = run_llvm(arena, settings, cc, ll);
+    prof->llvm_ns = since(&mark);
+    if (!made) return kCcLlvmFailed;
+    u64 done = mark;
 
     if (cc.depfile.len && !os_write_file(os_of(arena, cc.depfile), bytes_of(depfile_text))) return kCcWriteFailed;
     // The .pch last: it says the object describes the header's classes (cc_args.h).
@@ -593,6 +666,14 @@ i32 cc_compile(Arena* arena, const CcSettings& settings, Slice<Str> raw) {
              image_written ? " and image" : "", (predefined - started) / 1e6, from_image ? " from the image" : "", (parsed_at - predefined) / 1e6,
              (emitted - parsed_at) / 1e6, (done - emitted) / 1e6);
     return 0;
+}
+
+i32 cc_compile(Arena* arena, const CcSettings& settings, Slice<Str> raw) {
+    CcProfile prof = {};
+    prof.started_ns = os_now_ns();
+    i32 code = compile(arena, settings, raw, &prof);
+    if (settings.profile && prof.object.len != 0) write_profile(arena, settings, prof, code);
+    return code;
 }
 
 }  // namespace uc::ucc

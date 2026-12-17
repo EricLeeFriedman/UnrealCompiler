@@ -7404,6 +7404,10 @@ static bool declared_with_attributes(Sema* s, u32 decl) {
 static void check_redefinition(Sema* s, u32 decl) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
+    if (d.kind == DeclKind::Function) {
+        const DeclSyntax* x = syntax_or_null(s, decl);
+        if (x != nullptr && (x->extra & kSyntaxNoType) && !(p->scopes.data[d.scope].flags & kScopeTemplated)) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::FunctionWithoutType);
+    }
     bool is_class = d.kind == DeclKind::Class;
     bool is_function = d.kind == DeclKind::Function;
     if (d.kind == DeclKind::Enumerator) {
@@ -8906,6 +8910,10 @@ void typer_begin(Sema* s, Typer* t, u32 function) {
             for (u32 c = md.first_child; c != 0; c = p->decls.data[c].next) params += p->decls.data[c].kind == DeclKind::Param;
             if (mx != nullptr && (mx->extra & kSyntaxStatic) && params == own_params && same_parameters(s, function, m, inst, !t->in_template)) is_static = true;
         }
+        // (A class's operator new and delete are static without saying so.)
+        bool implicit_static = d.name == kNameOperatorNew || d.name == kNameOperatorDelete || d.name == kNameOperatorNewArray || d.name == kNameOperatorDeleteArray;
+        if (d.kind == DeclKind::Function && (is_static || implicit_static)) t->free_function = true;
+        if (implicit_static) is_static = true;
         if (!is_static) {
             t->cls = scope.owner;
             t->cls_inst = inst;

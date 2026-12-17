@@ -8,6 +8,9 @@ x86_64-pc-windows-msvc, without optimization and with (-O2), against the small C
 the conformance suites use, and ucc-objrun runs the objects. The expected text is written out
 here, not taken from another run: it is what the program prints on Windows.
 
+Each case is then run twice more with no object at all: clang writes the module as LLVM IR text,
+and ucc-objrun runs that with the backend's interpreter (src/backend/interp.cpp).
+
 Prints "SKIPPED: ..." where there is nothing to test with (another host, or no clang).
 """
 import os
@@ -265,7 +268,12 @@ case("a_throw_is_not_supported", {"main.cpp": "int main() { try { throw 1; } cat
      stderr="ucc-objrun: not supported: a C++ exception was thrown")
 
 
-def run_case(objrun, clang, name, level, folder):
+# Cases the interpreter gives another answer for, and why.
+NOT_INTERPRETED = {
+}
+
+
+def run_case(objrun, clang, name, level, folder, interpreted=False):
     sources, status, stdout, stderr, entry, arguments = CASES[name]
     objects = []
     for file, text in sources.items():
@@ -274,10 +282,10 @@ def run_case(objrun, clang, name, level, folder):
     for file in sources:
         if file.endswith(".h"):
             continue
-        obj = os.path.join(folder, file + ".obj")
+        obj = os.path.join(folder, file + (".ll" if interpreted else ".obj"))
         language = ["-x", "c", "-std=gnu17"] if file.endswith(".c") else ["-x", "c++", "-std=c++20", "-fexceptions", "-fcxx-exceptions"]
-        built = subprocess.run([clang, "--target=x86_64-pc-windows-msvc", "-nostdinc", "-isystem", SYSROOT, "-w", level, "-fno-builtin", "-c", *language,
-                                file, "-o", obj], cwd=folder, capture_output=True, text=True)
+        built = subprocess.run([clang, "--target=x86_64-pc-windows-msvc", "-nostdinc", "-isystem", SYSROOT, "-w", level, "-fno-builtin", *(["-S", "-emit-llvm"] if interpreted else ["-c"]),
+                                *language, file, "-o", obj], cwd=folder, capture_output=True, text=True)
         if built.returncode != 0:
             return f"clang: {built.stderr}"
         objects.append(obj)
@@ -315,13 +323,15 @@ def main():
     for name in CASES:
         if only and not any(o in name for o in only):
             continue
-        for level in ("-O0", "-O2"):
+        for level, interpreted in (("-O0", False), ("-O2", False), ("-O0", True), ("-O2", True)):
+            if interpreted and name in NOT_INTERPRETED:
+                continue
             folder = tempfile.mkdtemp(prefix="uc-objrun-")
             try:
-                why = run_case(objrun, clang, name, level, folder)
+                why = run_case(objrun, clang, name, level, folder, interpreted)
             finally:
                 shutil.rmtree(folder, ignore_errors=True)
-            print(f"{'ok  ' if why is None else 'FAIL'} {name} {level}")
+            print(f"{'ok  ' if why is None else 'FAIL'} {name} {level}{' interpreted' if interpreted else ''}")
             if why is not None:
                 failed += 1
                 print("    " + why.replace("\n", "\n    "))

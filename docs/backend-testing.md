@@ -31,13 +31,15 @@ python3 tests/conformance/conformance.py show bt.json      # every test that did
 
 Options:
 
-- `--reference B` and `--candidate B`: a backend is `llvm-O0`, `llvm-O1`, `llvm-O2`, or a command
-  with `{in}` and `{out}` in it, such as `"build/release/bin/ucc-backend {in} -o {out}"`. A command
+- `--reference B` and `--candidate B`: a backend is `llvm-O0`, `llvm-O1`, `llvm-O2`, `printed-O0`,
+  `printed-O2` ([our IR in the middle](#our-ir-in-the-middle)), `interp`
+  ([the interpreter](#the-interpreter)), or a command with `{in}` and `{out}` in it, such as `"build/release/bin/ucc-backend {in} -o {out}"`. A command
   needs `--candidate-name`, which names its baseline. The defaults are `llvm-O2` and `llvm-O0`.
 - `--ir clang` (the default) or `--ir ucc`: whose module of each C program the backends compile.
   With clang's module a backend fault cannot be taken for a frontend fault. With ours
   (`--ucc-frontend`), the backend sees the IR it will see in a real build.
-- `--only <text>`, `--jobs N`, `--objrun <exe>`.
+- `--only <text>`, `--skip <text>` (give `check` the same `--skip`), `--jobs N`, `--objrun <exe>`,
+  `--candidate-timeout <seconds>`.
 
 `check` compares a run with `tests/conformance/baseline/<suite>.<ir>.<candidate>.txt`, the tests
 that passed when it was last updated, and fails if any of them no longer passes. `check --update`
@@ -65,10 +67,10 @@ the same output.
 | `compile` | the candidate did not write an object |
 | `load` | the runner refused the candidate's object: an undefined or twice defined symbol, a malformed object |
 | `crash` | the candidate's program was ended by a signal; the detail names the function it was in |
-| `timeout` | still running after 180 seconds |
+| `timeout` | still running after 180 seconds (1,800 for the interpreter) |
 | `exit` | a different exit status |
 | `output` | different output; the detail has the first line that differs |
-| `unsupported` | the candidate's program threw a C++ exception, which the runner cannot unwind |
+| `unsupported` | the candidate's program threw a C++ exception, which the runner cannot unwind, or needs something the interpreter does not do |
 
 ## The object runner
 
@@ -129,7 +131,8 @@ ucc-objrun: SIGSEGV in read_through+0x4 (main.c.obj), touching a null pointer
 - **Other hosts.** It runs on Linux x86-64. On Windows, link the objects and run the program.
 
 `tests/objrun/objrun_test.py` (the `objrun` test of `build.py test`) checks the runner against
-programs whose output is written out in the test, at `-O0` and `-O2`.
+programs whose output is written out in the test, at `-O0` and `-O2`, compiled and then
+interpreted.
 
 ## Where the suites stand
 
@@ -187,6 +190,49 @@ The one miss, `20060420-1.c`, has a constant the reader refuses: an address cut 
 negated. More programs are counted here than in the `-O0` runs above, because the reference and the
 candidate are both `-O2` and the differences listed above do not arise.
 
+## The interpreter
+
+The candidate `interp` compiles nothing: `ucc-objrun` is given the module itself and runs it from
+the backend's IR ([backend/interp.md](backend/interp.md)). The program must do what LLVM `-O2`'s
+object of the same module does. This is the check that our IR means what LLVM IR means, and it is
+what later stages are compared with one module at a time.
+
+```sh
+python3 tests/conformance/conformance.py run backend-torture --candidate interp --reference llvm-O2 \
+    --cache ~/conformance-cache --out interp.json
+```
+
+The baselines are `tests/conformance/baseline/backend-*.interp.txt`. CI's "Backend interpreter"
+job runs all five suites, leaving out `SingleSource/Benchmarks` and `UnitTests/Vector/build2.c`
+(`--skip`): those programs are written to run for seconds compiled, and take over an hour between
+them interpreted. The baselines hold them too, from a full run.
+Against LLVM `-O2` (clang 20.1.8, 2026-12-17):
+
+| Suite | Counted | Pass |
+|---|---|---|
+| `backend-torture`, clang's IR | 1,484 | 1,477 |
+| `backend-torture`, our IR | 1,489 | 1,484 |
+| `backend-singlesource`, clang's IR, without the benchmarks | 177 | 177 |
+| `backend-singlesource`, our IR, without the benchmarks | 185 | 184 |
+| `backend-cases` | 1,622 | 1,620 |
+
+That is 4,942 of 4,957. The 113 benchmark programs are being counted and are added here when their
+run ends. The 15 that do not pass:
+
+- **Not the IR's to answer (10).** `20031003-1.c` (both IRs) returns `poison`, `941014-2.c` (both)
+  reads memory it never wrote, `pr36321.c` (both) compares the addresses of two `alloca`s, and
+  `bcp-1.c` loads far outside a string and only asks whether the result is a constant. With our
+  frontend's modules, `20021127-1.c`, `string-opt-18.c` and `2008-07-13-InlineSetjmp.c` are the
+  differences between LLVM's own levels listed above: the interpreter does what `-O0` does (for
+  the last, the right answer).
+- **Inline assembly with text (3).** `990413-2.c` (`fsqrt`), `gnu_inline_assembly` and
+  `assembly_with_several_outputs_and_named_registers`.
+- **An integer of 129 bits (1).** `pr84169.c` multiplies two with an overflow check.
+- **The reader (1).** `20060420-1.c`, as above.
+
+No program here throws, so these suites say nothing about exceptions under the interpreter, which
+does not unwind.
+
 ## Mixed objects
 
 `--mixed` gives each program to both backends at once. `tools/backend/split_module.py` splits
@@ -241,7 +287,7 @@ each suite has a baseline in `tests/conformance/baseline`, and CI fails if a tes
 | `backend-singlesource`, clang's IR | larger C programs and benchmarks, output compared | Linux | 228 | 0 | stage 3 |
 | `backend-singlesource`, our IR | the same, on our IR | Linux | 247 | 0 | stage 3 |
 | Through our IR: each program above read, verified and printed by us, then compiled by LLVM `-O2` | that our reader and printer lose nothing ([backend/ir.md](backend/ir.md)) | Linux | 5,070 | 5,069 | stage 2 |
-| The interpreter on all of the above | that our IR means what LLVM IR means | Linux | 5,070 | 0 | stage 2 |
+| The interpreter on all of the above | that our IR means what LLVM IR means ([backend/interp.md](backend/interp.md)) | Linux | 5,070 | 4,942 of the 4,957 run so far (benchmarks pending) | stage 2 |
 | Mixed objects: each program above with half its functions from each backend | calls, returns, struct passing across the two | Linux | 5,057 (what LLVM `-O0` mixed with LLVM `-O2` passes, of 5,068) | 0 | stage 3 |
 | Encoder: every instruction form we emit, disassembled by LLVM | the bytes of each instruction | Linux | set by the encoder's tables | 0 | stage 3 |
 | Fuzzing: Csmith and YARPGen programs | code no test suite has | Linux | 1 hour with no difference | 0 | stage 3 |

@@ -577,6 +577,8 @@ struct Sema {
     u32 operator_tok;                   // for the next resolve_operator: the operator's token, for the
                                         //   using-directives of the blocks open there. 0: none counted
     bool lookup_adl_all;                // with lookup_before: the arguments' namespaces are looked in
+    QualType adl_extra[8];              // for the next unqualified call's lookup: more types whose namespaces are looked in too (the
+    u32 adl_extra_count;                //   function types of an overloaded name given as an argument), taken and cleared by it
     bool contrived_object;              // a call with no object, "T::f(x)" where there is no "this": a member function that takes one fits it as any
     u8 local_directives;                // whether any using-directive is written in a block: 0 not known yet,
                                         //   1 none, 2 some

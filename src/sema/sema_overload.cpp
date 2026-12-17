@@ -2729,6 +2729,9 @@ void add_nonmember_candidates(Set* set, u32 from, u32 name, const Expr* args, u3
     assoc.scope_count = 0;
     assoc.unknown = false;
     for (u32 i = 0; i < argc; ++i) associate_type(s, &assoc, args[i].type, 0);
+    // (An overloaded name given as an argument brings in the namespaces of every function it names.)
+    for (u32 i = 0; i < s->adl_extra_count; ++i) associate_type(s, &assoc, s->adl_extra[i], 0);
+    s->adl_extra_count = 0;
     if (assoc.unknown) set->overflow = true;
     set->friend_classes = assoc.classes;
     u32 seen[96] = {};

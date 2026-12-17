@@ -1,0 +1,22 @@
+// Of a written deduction guide and a constructor's, the constructor's is more specialized only
+// if the guide's parameters are deduced from the constructor's with one type for each template
+// parameter: "Text(const C*, const A& = A())" is not more specialized than the guide
+// "Text(I, I, A = A())", whose I would have to be both "const C*" and "A". So "Text t(p, q)"
+// takes the written guide (basic_string from two pointers).
+template <class T> struct Alloc { int tag; };
+template <class C> struct Traits { using value_type = C; };
+template <class I> struct Element;
+template <class C> struct Element<const C*> { using type = C; };
+template <class C, class A = Alloc<C>> struct Text {
+  int size;
+  Text(const C*, const A& = A()) : size(1) {}
+  template <class I> Text(I first, I last, const A& = A()) : size(static_cast<int>(last - first)) {}
+};
+template <class I, class A = Alloc<typename Element<I>::type>> Text(I, I, A = A()) -> Text<typename Element<I>::type, A>;
+int run() {
+  const wchar_t chars[] = L"hello";
+  const wchar_t* end = chars + 5;
+  Text both(chars + 0, end);
+  Text one(chars + 0);
+  return both.size * 10 + one.size;
+}

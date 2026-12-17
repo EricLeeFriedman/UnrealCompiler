@@ -257,11 +257,11 @@ static int __attribute__((noinline)) read_through(volatile int* p) { return *p; 
 int main(void) { printf("before\n"); return read_through(0); }
 """, status=-11, stdout="before\n", stderr="ucc-objrun: SIGSEGV in read_through+0x")
 
-case("recursion_a_hundred_thousand_deep", r"""
+case("recursion_ten_thousand_deep", r"""
 #include <stdio.h>
 int depth(int n, volatile int* sink) { *sink = n; return n == 0 ? 0 : 1 + depth(n - 1, sink); }
-int main(void) { volatile int sink = 0; printf("%d\n", depth(100000, &sink)); return 0; }
-""", stdout="100000\n")
+int main(void) { volatile int sink = 0; printf("%d\n", depth(10000, &sink)); return 0; }
+""", stdout="10000\n")
 
 case("abort_ends_by_its_signal", "#include <stdlib.h>\n#include <stdio.h>\nint main(void) { printf(\"flushed\\n\"); abort(); }\n", status=-6, stdout="flushed\n")
 

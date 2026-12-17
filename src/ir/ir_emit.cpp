@@ -10289,13 +10289,19 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
     if (str_eq(name, str_lit("__builtin_prefetch")) && argc >= 1 && argc <= 3) {
         // (address, whether for a write, how long to keep it): LLVM's prefetch of data, by
         // default for a read and kept as long as can be.
+        // (The two are constants of the call, "1 - 1": LLVM wants them as immediate operands.)
         Val address = rvalue(e, args[0]);
-        Str write = argc > 1 ? to_scalar(e, rvalue(e, args[1]), Scalar{kInt, 32, true}, false) : str_lit("0");
-        Str keep = argc > 2 ? to_scalar(e, rvalue(e, args[2]), Scalar{kInt, 32, true}, false) : str_lit("3");
+        u64 hints[2] = {0, 3};
+        for (u32 i = 1; i < argc && e->why == nullptr; ++i) {
+            Value hint = {};
+            Why hint_why = Why::None;
+            if (!eval_node(s, args[i], e->typer.env, &hint, &hint_why)) return fail(e, "a prefetch with a hint that is not a constant");
+            hints[i - 1] = hint.bits;
+        }
         if (e->why != nullptr) return Val{};
         use_intrinsic(e, "void @llvm.prefetch.p0(ptr, i32, i32, i32)");
         ensure_block(e);
-        putf(e->out, "  call void @llvm.prefetch.p0(ptr %.*s, i32 %.*s, i32 %.*s, i32 1)\n", S(address.text), S(write), S(keep));
+        putf(e->out, "  call void @llvm.prefetch.p0(ptr %.*s, i32 %u, i32 %u, i32 1)\n", S(address.text), static_cast<u32>(hints[0] & 1), static_cast<u32>(hints[1] & 3));
         return v;
     }
     if (str_eq(name, str_lit("__builtin_launder")) && argc == 1) {
@@ -10604,15 +10610,16 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
     }
     if (((str_eq(name, str_lit("__builtin_return_address")) || str_eq(name, str_lit("__builtin_frame_address"))) && argc == 1) ||
         (str_eq(name, str_lit("_ReturnAddress")) && argc == 0)) {
-        // (Of this function only, level 0: what clang-cl emits for _ReturnAddress too.)
+        // (The level is a constant of the call: LLVM's operand is an immediate. _ReturnAddress is
+        // level 0, as clang-cl emits it.)
         Value level = {};
         Why why = Why::None;
-        if (argc == 1 && (!eval_node(s, args[0], e->typer.env, &level, &why) || level.bits != 0)) return fail(e, "a return or frame address of a level other than 0");
+        if (argc == 1 && !eval_node(s, args[0], e->typer.env, &level, &why)) return fail(e, "a return or frame address of a level that is not a constant");
         bool frame = str_eq(name, str_lit("__builtin_frame_address"));
         use_intrinsic(e, frame ? "ptr @llvm.frameaddress.p0(i32)" : "ptr @llvm.returnaddress(i32)");
         ensure_block(e);
         v.text = temp_name(e);
-        putf(e->out, "  %.*s = call ptr @llvm.%s(i32 0)\n", S(v.text), frame ? "frameaddress.p0" : "returnaddress");
+        putf(e->out, "  %.*s = call ptr @llvm.%s(i32 %u)\n", S(v.text), frame ? "frameaddress.p0" : "returnaddress", static_cast<u32>(level.bits));
         return v;
     }
     if (str_eq(name, str_lit("__builtin_setjmp")) && argc == 1) {

@@ -1,0 +1,10 @@
+int data[4];
+
+int run() {
+    const int* p = data;
+    __builtin_prefetch(p, 1 - 1, 6 - (2 * 3));
+    __builtin_prefetch(p, 1 + 0, 1 + 2);
+    __builtin_prefetch(p);
+    __builtin_prefetch(p, 1);
+    return 0;
+}

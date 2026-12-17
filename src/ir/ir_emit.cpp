@@ -4277,12 +4277,13 @@ bool float_text(Sema* s, Arena* scratch, u32 tok, u32 bits, bool negative, Str* 
         digits[count++] = c;
     }
     char* end = nullptr;
-    double value = std::strtod(digits, &end);
+    // (A float literal is a float before it is anything wider: "double X = 0.8f;" holds
+    // 0.800000011920929, as clang's does. Rounded once, from its digits: through a double it
+    // could be rounded twice, "7.038531e-26f".)
+    double value = is_float ? static_cast<double>(std::strtof(digits, &end)) : std::strtod(digits, &end);
     if (end == digits || *end != 0) return false;
     if (negative) value = -value;
-    // (A float literal is a float before it is anything wider: "double X = 0.8f;" holds
-    // 0.800000011920929, as clang's does.)
-    if (bits == 32 || is_float) value = static_cast<double>(static_cast<float>(value));
+    if (bits == 32) value = static_cast<double>(static_cast<float>(value));
     u64 pattern = 0;
     std::memcpy(&pattern, &value, sizeof(pattern));
     char* out = static_cast<char*>(arena_push(scratch, 24, 1));

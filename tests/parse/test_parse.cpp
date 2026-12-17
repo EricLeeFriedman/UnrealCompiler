@@ -179,6 +179,14 @@ TEST(parse_reports_syntax_errors) {
     CHECK(!parse_text(&f, "int k;\nvoid g() { void (k = ... = 1); }\n"));
     CHECK(f.parser.error_count != 0);
 
+    // An attribute given the wrong number of arguments.
+    CHECK(!parse_text(&f, "[[clang::always_inline(0)]] void a();\n"));
+    CHECK(!parse_text(&f, "void b() __attribute__((cleanup(1, 2)));\n"));
+    CHECK(!parse_text(&f, "void c() __attribute__((annotate));\n"));
+    // ... and the right number, in every spelling, none.
+    CHECK_LIST(&f, "[[gnu::always_inline]] void d();\nvoid e() __attribute__((__noreturn__, annotate(\"x\", 1), alloc_size(1, 2)));\n", "d\ne\n");
+    CHECK_EQ(f.parser.error_count, 0u);
+
     // And the parser is as good as new for the next unit.
     CHECK_LIST(&f, "int fine;\n", "fine\n");
     CHECK_EQ(f.parser.error_count, 0u);

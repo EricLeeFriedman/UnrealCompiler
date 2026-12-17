@@ -533,7 +533,9 @@ static const AttrArity kAttrArity[] = {
     {"transparent_union", 0, 0}, {"may_alias", 0, 0}, {"optnone", 0, 0}, {"minsize", 0, 0}, {"no_instrument_function", 0, 0},
     {"no_caller_saved_registers", 0, 0}, {"no_stack_protector", 0, 0}, {"noescape", 0, 0}, {"returns_nonnull", 0, 0},
     {"ms_abi", 0, 0}, {"sysv_abi", 0, 0}, {"fallthrough", 0, 0}, {"musttail", 0, 0}, {"lifetimebound", 0, 0},
-    {"maybe_unused", 0, 0}, {"likely", 0, 0}, {"unlikely", 0, 0}, {"carries_dependency", 0, 0},
+    {"maybe_unused", 0, 0}, {"trivial_abi", 0, 0}, {"empty_bases", 0, 0}, {"uninitialized", 0, 0}, {"likely", 0, 0}, {"unlikely", 0, 0}, {"carries_dependency", 0, 0},
+    // takes at most one
+    {"deprecated", 0, 1}, {"nodiscard", 0, 1},
     // takes exactly one argument
     {"pcs", 1, 1}, {"alloc_align", 1, 1}, {"cleanup", 1, 1}, {"btf_decl_tag", 1, 1}, {"btf_type_tag", 1, 1},
     {"guarded_by", 1, 1}, {"pt_guarded_by", 1, 1}, {"lock_returned", 1, 1}, {"enforce_tcb", 1, 1},
@@ -561,7 +563,7 @@ static void check_attribute_list(Parser* p, u32 first, u32 last, bool brackets) 
     while (i < last) {
         u32 name_tok = i;
         bool scoped = false;
-        bool known_scope = !brackets;
+        bool known_scope = false;
         PpToken t = p->toks.data[i];
         if (!(t.kind == Tok::Identifier)) return;
         Str name = pp_spelling(p->pp, &p->arena, t);
@@ -606,8 +608,9 @@ static void check_attribute_list(Parser* p, u32 first, u32 last, bool brackets) 
         }
         // Unscoped inside [[ ]] are the standard attributes only.
         bool standard = str_eq(name, str_lit("noreturn")) || str_eq(name, str_lit("fallthrough")) || str_eq(name, str_lit("maybe_unused")) ||
-                        str_eq(name, str_lit("likely")) || str_eq(name, str_lit("unlikely")) || str_eq(name, str_lit("carries_dependency"));
-        if (known_scope && (!brackets || scoped || standard)) {
+                        str_eq(name, str_lit("likely")) || str_eq(name, str_lit("unlikely")) || str_eq(name, str_lit("carries_dependency")) ||
+                        str_eq(name, str_lit("deprecated")) || str_eq(name, str_lit("nodiscard"));
+        if (scoped ? known_scope : (!brackets || standard)) {
             for (const AttrArity& a : kAttrArity) {
                 if (!str_eq(name, str_from_cstr(a.name))) continue;
                 if (count < a.min || count > a.max) {

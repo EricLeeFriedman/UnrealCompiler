@@ -1,0 +1,17 @@
+// (Compiled as with /EHsc, which predefines this.)
+#define _CPPUNWIND 1
+
+int thrower(int x) {
+    if (x != 0) throw x;
+    return 0;
+}
+
+int run() {
+    auto lambda = [](int x) -> double { return thrower(x); };
+    try {
+        double d = lambda(7);
+        return static_cast<int>(d) + 100;
+    } catch (int i) {
+        return i;
+    }
+}

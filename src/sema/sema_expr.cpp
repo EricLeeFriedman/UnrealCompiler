@@ -3376,6 +3376,16 @@ void body_pack_end(Typer* t, const PackUse& use, u32 before) {
 u32 bind_auto_subs(Typer* t) {
     Sema* s = t->s;
     u32 pushed = 0;
+    // (A pack already bound to one element, inside an expansion of it, stays so:
+    // "_Iters[static_cast<iter_difference_t<_Iterator_types>>(_Where)]..." of a lambda's own
+    // "class... _Iterator_types" reads each element's type, not the pack's.)
+    u32 before = s->pack_subs.count;
+    auto element_bound = [&](u32 param) {
+        for (u32 i = 0; i < before; ++i) {
+            if (s->pack_subs.data[i].param == param && s->pack_subs.data[i].arg.kind != ArgKind::Pack) return true;
+        }
+        return false;
+    };
     for (u32 i = 0; i < t->auto_count; ++i) {
         PackSub sub = {};
         sub.param = t->auto_params[i];
@@ -3385,13 +3395,14 @@ u32 bind_auto_subs(Typer* t) {
         ++pushed;
     }
     for (u32 i = 0; i < t->own_value_count; ++i) {
+        if (element_bound(t->own_values[i])) continue;
         PackSub sub = {};
         sub.param = t->own_values[i];
         sub.arg = t->own_value_args[i];
         s->pack_subs.push(sub);
         ++pushed;
     }
-    if (t->auto_pack != 0) {
+    if (t->auto_pack != 0 && !element_bound(t->auto_pack)) {
         u32 first = s->targs.count;
         for (u32 i = 0; i < t->auto_pack_count; ++i) {
             TArg element = {};
@@ -5188,6 +5199,7 @@ static Expr list_argument(Typer* t, u32 node, u32 depth) {
     u32 items = 0;
     QualType elems[8] = {};
     u32 recorded = 0;
+    u8 nulls = 0;
     // (The first initializer's type stands for the list's elements where an
     // initializer_list constructor is judged: one element that cannot be its element type
     // is enough to rule it out.)
@@ -5239,9 +5251,10 @@ static Expr list_argument(Typer* t, u32 node, u32 depth) {
         list.list_lists = 0;
         Expr one = type_expr(t, item, depth + 1);
         QualType type = one.type != 0 && !is_unresolved(s, one.type) ? canonical(s, one.type) & ~kQualMask : 0;
-        if (recorded == items && recorded < 8 && type != 0 && !one.is_null && !one.is_list && one.bit_width == 0 && p->nodes.data[item].kind != NodeKind::Designator &&
+        if (recorded == items && recorded < 8 && type != 0 && !one.is_list && one.bit_width == 0 && p->nodes.data[item].kind != NodeKind::Designator &&
             canonical_type(s, type).builtin != Builtin::Void) {
             QualType held = canonical(s, one.type);
+            if (one.is_null) nulls = static_cast<u8>(nulls | (1u << recorded));
             elems[recorded++] = one.category != kPrvalue ? type_reference(s, held, one.category == kXvalue) : held;
         }
         if (items++ == 0) {
@@ -5263,6 +5276,7 @@ static Expr list_argument(Typer* t, u32 node, u32 depth) {
         // (Each initializer's type, for judging a constructor of a parameter's class.)
         list.list_elems = s->type_lists.count + 1;
         for (u32 i = 0; i < recorded; ++i) s->type_lists.push(elems[i]);
+        list.list_nulls = nulls;
     }
     return list;
 }

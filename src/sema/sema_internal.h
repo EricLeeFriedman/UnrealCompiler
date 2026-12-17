@@ -407,6 +407,7 @@ struct Expr {
     u8 list_category;   // the first initializer's category, as `category` is
     u8 list_nulls;      // bit i set: the i-th initializer of `list_elems` is the literal 0 or nullptr, whose type there is int or nullptr_t
     bool list_zero;     // its only initializer is the literal 0 of a number's type: it fits any number, so it never narrows
+    bool list_literal;  // its only initializer is an integer literal, "{1}": it fits any integer type, so it never narrows to one
     u8 list_nested;     // its only initializer is itself a list in braces: how many that one has,
                         // + 1 (255 for more); 0 if it is not that
     u8 list_lists;      // every initializer is itself a list in braces: how many the shortest has,
@@ -475,6 +476,8 @@ struct Typer {
                         //   named is ill-formed anywhere else
     u32 returned;       // the expression a return statement returns, while the object returned is made:
                         //   a local variable named there is about to end, and is moved from
+    u32 lambda_generated;     // the lambda whose function is being generated, and what that returns
+    QualType lambda_returns;  //   (a coroutine's promise is found from it, its parameters bound or not)
     bool judging;       // whether what is typed is only being asked if it is valid (expr_valid)
     bool invalid;       // judging: something typed is certainly ill-formed with these template arguments
 };
@@ -718,6 +721,70 @@ UC_ASSERT_PLAIN_DATA(RangeFor);
 // False if the statement at `node` is not one that is followed.
 bool body_range_for(Typer* t, u32 node, RangeFor* out);
 bool range_for_info(Typer* t, u32 node, RangeFor* out, u32 depth);
+
+// A function called on an object: the function and the instance it is in.
+struct CoCall {
+    u32 fn;
+    u32 inst;
+};
+UC_ASSERT_PLAIN_DATA(CoCall);
+
+// A coroutine, a function whose body has co_await, co_yield or co_return ([dcl.fct.def.coroutine]):
+// its promise, an object of std::coroutine_traits<R, Params...>::promise_type (the class's
+// reference first, for a member function), and the members of it the function calls.
+struct Coroutine {
+    QualType promise;
+    QualType handle;          // std::coroutine_handle<promise>
+    CoCall get_return_object;
+    Expr returned;            // what it gives, the function's result made from it
+    CoCall initial_suspend;
+    Expr initial;
+    CoCall final_suspend;
+    Expr final;
+    CoCall return_void;       // 0 if the promise has none
+    CoCall unhandled_exception;
+};
+UC_ASSERT_PLAIN_DATA(Coroutine);
+
+enum : u8 {
+    kAwaitSuspendVoid = 0,
+    kAwaitSuspendBool = 1,    // false: not suspended after all
+    kAwaitSuspendHandle = 2,  // the coroutine resumed next, by its address()
+};
+
+// One "co_await x" ([expr.await]), of a co_await or a co_yield, or of what initial_suspend or
+// final_suspend returns: the awaiter is what x is made, by the promise's await_transform (or
+// yield_value) and an operator co_await, if it has them; its await_ready, await_suspend and
+// await_resume are called. await_suspend is given a std::coroutine_handle made by its class's
+// from_address.
+struct CoAwait {
+    CoCall transform;         // promise.await_transform(x) or promise.yield_value(x), or 0
+    Expr transformed;         //   what it gives
+    CoCall operator_co_await; // a member "operator co_await" of that, or 0
+    Expr awaiter;             // the awaiter, as it is made: a prvalue is a temporary
+    CoCall ready;
+    CoCall suspend;
+    u8 suspend_returns;       // kAwaitSuspend...
+    QualType handle_type;     // the class of the handle await_suspend takes
+    CoCall from_address;      // that class's static from_address(void*)
+    Expr suspend_result;      // the handle it returns, for kAwaitSuspendHandle
+    CoCall address;           //   and its address()
+    CoCall resume;
+    Expr result;              // what the expression is: await_resume's result
+};
+UC_ASSERT_PLAIN_DATA(CoAwait);
+
+// False if the function being typed is not a coroutine whose promise is followed.
+bool body_coroutine(Typer* t, Coroutine* out);
+// The awaiting of `operand` (typed as given) in the coroutine `co`: `how` is 0 for co_await, 1
+// for co_yield (by yield_value) and 2 for what initial_suspend or final_suspend returns (no
+// await_transform).
+bool coroutine_await(Typer* t, const Coroutine& co, Expr operand, u32 how, CoAwait* out);
+// "co_await x" or "co_yield x" at `node`.
+bool body_co_await(Typer* t, u32 node, CoAwait* out);
+// "co_return x;" at `node`: the promise's return_value given x, or return_void for none or one of
+// type void.
+bool body_co_return(Typer* t, u32 node, CoCall* out);
 // The type of the variable `decl` declared with auto ("auto x = init;", "const auto& x = init;"),
 // a reference type for a reference; 0 if it is not one of the forms followed.
 QualType body_auto_type(Typer* t, u32 decl);

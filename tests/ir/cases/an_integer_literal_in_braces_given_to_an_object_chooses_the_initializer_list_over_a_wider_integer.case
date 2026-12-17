@@ -1,0 +1,23 @@
+// "Seq<int>({1})": the braces are one integer literal, which fits "unsigned long long" without
+// narrowing, and still make the std::initializer_list constructor the better one.
+namespace std {
+template <class E> class initializer_list {
+public:
+  const E* first_;
+  const E* last_;
+  constexpr initializer_list() noexcept : first_(nullptr), last_(nullptr) {}
+  constexpr initializer_list(const E* f, const E* l) noexcept : first_(f), last_(l) {}
+  constexpr unsigned long size() const noexcept { return static_cast<unsigned long>(last_ - first_); }
+};
+}
+template <class T> struct Seq {
+    int made;
+    Seq() : made(0) {}
+    explicit Seq(unsigned long long n) : made(1) {}
+    Seq(std::initializer_list<T> l) : made(2) {}
+};
+int run() {
+    Seq<int> a({1});
+    Seq<int> b({0, 1});
+    return a.made * 10 + b.made;
+}

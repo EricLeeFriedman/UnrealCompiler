@@ -21184,12 +21184,20 @@ i32 lambda_info(Emit* e, u32 lambda) {
         return -1;
     }
     bool copy_this = false;
+    u32 this_slot = 0;  // how many captures come before the copy of *this
+    u32 items = 0;
     for (u32 tok = ln.tok + 1, steps = 0; steps < 256 && !tok_is(s, tok, Tok::RSquare); ++tok, ++steps) {
         Tok kind = tok_at(s, tok).kind;
         if (kind == Tok::LParen || kind == Tok::LBrace || kind == Tok::LSquare) break;
         // (Not "&Self = *this", an init-capture of a reference to it.)
         bool first = tok == ln.tok + 1 || tok_is(s, tok - 1, Tok::Comma);
-        if (first && kind == Tok::Star && kw_at(s, tok + 1) == Kw::this_) copy_this = true;
+        bool default_capture = (kind == Tok::Equal || kind == Tok::Amp) && (tok_is(s, tok + 1, Tok::Comma) || tok_is(s, tok + 1, Tok::RSquare));
+        if (first && kind == Tok::Star && kw_at(s, tok + 1) == Kw::this_) {
+            copy_this = true;
+            this_slot = items;
+        }
+        // (The copy sits among the captures where it is written in the list, as clang's closure has it.)
+        if (first && !default_capture) ++items;
     }
     // ("[*this]": the object is copied into the closure, byte for byte: a class with no constructor
     // or destructor to run.)
@@ -21218,7 +21226,19 @@ i32 lambda_info(Emit* e, u32 lambda) {
     // a class with "alignas(16)" in it. A class with the closure as a member places it so, as
     // Slate's TBaseFunctorDelegateInstance does a lambda that captures an FToolBarStyle.)
     u32 required = 1;
-    for (u32 i = 0; i < info.capture_count; ++i) {
+    info.this_offset = kNoThis;
+    bool this_placed = false;
+    for (u32 i = 0; i <= info.capture_count; ++i) {
+        if (copy_this && !this_placed && (i == this_slot || i == info.capture_count) && e->this_class != 0 && lambda_uses_this(e, lambda)) {
+            u32 held_align = this_align > 1 ? this_align : 1;
+            info.size = (info.size + held_align - 1) / held_align * held_align;
+            info.this_offset = info.size;
+            info.size += static_cast<u32>(this_bytes);
+            if (info.align < held_align) info.align = held_align;
+            info.this_class = e->this_class;
+            this_placed = true;
+        }
+        if (i == info.capture_count) break;
         Capture* c = &m->captures.data[info.first_capture + i];
         if (!c->by_ref) {
             u32 by_type = sema_required_align(s, c->type);
@@ -21272,14 +21292,11 @@ i32 lambda_info(Emit* e, u32 lambda) {
         info.size += size;
         if (align > info.align) info.align = align;
     }
-    info.this_offset = kNoThis;
-    if (e->this_class != 0 && lambda_uses_this(e, lambda)) {
-        u32 held_align = copy_this ? (this_align > 8 ? this_align : 8) : 8;
-        u32 held_size = copy_this ? static_cast<u32>(this_bytes) : 8;
-        info.size = (info.size + held_align - 1) / held_align * held_align;
+    if (!copy_this && e->this_class != 0 && lambda_uses_this(e, lambda)) {
+        info.size = (info.size + 7) / 8 * 8;
         info.this_offset = info.size;
-        info.size += held_size;
-        if (info.align < held_align) info.align = held_align;
+        info.size += 8;
+        if (info.align < 8) info.align = 8;
         info.this_class = e->this_class;
     }
     info.size = (info.size + info.align - 1) / info.align * info.align;

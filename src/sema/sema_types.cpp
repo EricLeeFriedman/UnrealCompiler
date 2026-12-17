@@ -508,6 +508,28 @@ void sema_destroy(Sema* s) {
     *s = {};
 }
 
+enum : u32 { kMaxDiags = 256 };
+
+void sema_report(Sema* s, u32 tok, DiagSeverity severity, DiagCode code) {
+    if (s->diags.arena == nullptr) s->diags.init(&s->arena);
+    if (s->diags.count >= kMaxDiags) return;
+    for (u32 i = 0; i < s->diags.count; ++i) {
+        if (s->diags.data[i].tok == tok && s->diags.data[i].code == static_cast<u16>(code)) return;
+    }
+    SemaDiag diag = {tok, static_cast<u8>(severity), static_cast<u16>(code)};
+    s->diags.push(diag);
+    s->error_count += severity == DiagSeverity::Error;
+}
+
+const char* sema_diag_text(DiagCode code) {
+    switch (code) {
+        case DiagCode::NoMatchingFunction: return "no function of this name can take these arguments";
+        case DiagCode::None:
+        case DiagCode::Count: break;
+    }
+    return "a problem in the program";
+}
+
 void sema_begin(Sema* s, Parser* p, const SemaOptions& options) {
     Arena arena = s->arena;
     Arena scratch = s->scratch;

@@ -462,6 +462,22 @@ struct IncompleteClass {
 UC_ASSERT_PLAIN_DATA(IncompleteClass);
 constexpr u32 kMaxIncomplete = 16;
 
+// A diagnostic sema is certain of: the token it is about, how severe, and which one (its text is
+// sema_diag_text's). Reported only where the program is surely wrong; where sema cannot tell it
+// says nothing, as for everything else it does not follow.
+enum class DiagSeverity : u8 { None, Error, Warning };
+enum class DiagCode : u16 {
+    None,
+    NoMatchingFunction,
+    Count,
+};
+struct SemaDiag {
+    u32 tok;
+    u8 severity;  // DiagSeverity
+    u16 code;     // DiagCode
+};
+UC_ASSERT_PLAIN_DATA(SemaDiag);
+
 struct Sema {
     Parser* p;
     SemaOptions options;
@@ -633,6 +649,8 @@ struct Sema {
     Array<u8> expr_info;          // the value category, and 4 for a null pointer constant
     Array<u8> expr_bits;          // a bit-field's width + 1
     SemaStats stats;
+    Array<SemaDiag> diags;        // what sema_report was given: empty unless the program is wrong
+    u32 error_count;              // the errors among them
 };
 UC_ASSERT_PLAIN_DATA(Sema);
 
@@ -640,6 +658,11 @@ bool sema_init(Sema* s);
 void sema_destroy(Sema* s);
 // Starts on a parsed translation unit; what an earlier one left is dropped.
 void sema_begin(Sema* s, Parser* p, const SemaOptions& options);
+// Records that the program has diagnostic `code` at token `tok`. One for each (token, code); at
+// most kMaxDiags in all. The tokens are in the parser's table; parse_token_place gives the line.
+void sema_report(Sema* s, u32 tok, DiagSeverity severity, DiagCode code);
+// Our own wording for a diagnostic.
+const char* sema_diag_text(DiagCode code);
 
 // The type of a declaration (Var, Field, Function, Typedef, Param, Class, Enum), or 0.
 QualType sema_decl_type(Sema* s, u32 decl);

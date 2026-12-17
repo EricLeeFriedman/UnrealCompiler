@@ -1,0 +1,38 @@
+#!/usr/bin/env python3
+"""Runs `ucc-frontend --check` on each tests/sema/diag_cases/*.cpp and compares the lines it reports
+with the lines the case marks `// error`: every marked line gets one error, no other line does.
+A case with no marked line is valid code (it must get none)."""
+import os
+import re
+import subprocess
+import sys
+import tempfile
+
+
+def main():
+    frontend = sys.argv[1]
+    cases = os.path.join(os.path.dirname(os.path.abspath(__file__)), "diag_cases")
+    failed = 0
+    names = sorted(n for n in os.listdir(cases) if n.endswith(".cpp"))
+    with tempfile.TemporaryDirectory() as folder:
+        open(os.path.join(folder, "pre.h"), "w").close()
+        for name in names:
+            path = os.path.join(cases, name)
+            lines = open(path, encoding="utf-8").read().split("\n")
+            expected = {i + 1 for i, l in enumerate(lines) if "// error" in l}
+            job = os.path.join(folder, "job.txt")
+            with open(job, "w") as f:
+                f.write(f"cwd {cases}\nmain {name}\npredefines {os.path.join(folder, 'pre.h')}\ndate Jan  1 2026\ntime 00:00:00\npack 8\n")
+            with open(os.path.join(folder, "jobs.txt"), "w") as f:
+                f.write(f"{job}\t{os.path.join(folder, 'out')}\n")
+            r = subprocess.run([frontend, "--jobs", os.path.join(folder, "jobs.txt"), "--check"], capture_output=True, text=True, timeout=120)
+            got = {int(m.group(1)) for m in re.finditer(r"^\s*error .*?\((\d+)\):", r.stdout, re.M)}
+            if r.returncode not in (0, 1) or got != expected:
+                failed += 1
+                print(f"FAIL {name}: expected errors on lines {sorted(expected)}, got {sorted(got)}\n{r.stdout[-600:]}")
+    print(f"diag cases: {len(names) - failed} of {len(names)} pass")
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -118,6 +118,33 @@ What remains in the tree today:
 | `tests/base` | `std::thread` in the test runner; tests self-register before `main` | `src/base` has no thread API of its own to test with. |
 | `tests/server/fake_compiler.cpp` | `std::string`, `std::vector`, `std::filesystem` | A stand-in for clang-cl, built as an ordinary C++ program on purpose; it is not compiler code. |
 
+## Data-oriented design
+
+These rules are about how data is laid out and walked. They apply to all new code, and the
+backend (`src/backend`) is written to them from its first file.
+
+- **Where there is one, there are many.** Design for the batch, not the item. A function takes a
+  `Slice` of things and loops inside, instead of being called once per thing; a pass walks all the
+  instructions of a function, all the functions of a module. There is no `Instruction` object with
+  methods: there is an array of instructions and code that transforms the array. A function that
+  handles one item is the special case, written only when a caller truly has one.
+- **Lay data out for the code that reads it.** Things of one kind live together in a flat array of
+  small plain structs, referred to by 32-bit index. Fields a pass reads together are stored
+  together; a field only one pass needs goes in a parallel array of its own, indexed the same way,
+  so the other passes do not pull it through the cache. Walk arrays in order. Prefer sorting or
+  grouping the data once to branching on its kind for every item.
+- **No pointer chasing.** No linked nodes, no per-item allocation, no virtual calls, no tree of
+  objects that own each other. A relation is an index, or a range of indices into another array.
+- **Memory comes and goes in bulk.** Arenas only ([memory.md](memory.md)): allocation is a pointer
+  move, and a whole phase's memory is released by resetting its arena, never item by item. Work
+  that repeats (a function, a file) uses a scratch arena that is reset between repetitions.
+- **Make the common work parallel by construction.** A unit of work (a function in the backend, a
+  file in the frontend) reads shared data that nobody writes and writes only its own arena, so
+  units run on any number of threads with no locks. Results are joined in a fixed order, so the
+  output is the same bytes at any thread count.
+- **Measure, then choose.** Know the sizes: how many items, how many bytes each, how often the
+  code runs. A layout or a shortcut chosen for speed says what was measured.
+
 ## Enforcement
 
 - `UC_ASSERT_PLAIN_DATA(T)` (`base/core.h`) is a compile-time check. Put it after every type

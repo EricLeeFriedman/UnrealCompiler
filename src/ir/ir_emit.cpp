@@ -25222,6 +25222,10 @@ static void emit_global_made_here(Module* m, u32 var, QualType type, u32 inst, b
     // (A static member of a class template's explicit specialization is a variable of a class
     // like any other: defined once, where the program defines it.)
     bool explicit_member = inst != 0 && member_of_explicit_specialization(s, var);
+    // (Not a static member of an instance that says "__declspec(dllimport)", "_CRTIMP2_PURE_IMPORT
+    // static locale::id id;" of numpunct<char>, even where it is explicitly instantiated: the
+    // DLL has the one object, and a copy here would give the facet another id than the DLL's.)
+    if (inst != 0 && !explicit_member && p->scopes.data[d.scope].kind == ScopeKind::Class && is_imported(s, var)) return;
     bool is_inline = (inst != 0 && !explicit_member) || has_specifier(s, var, Kw::inline_);
     const char* shared_linkage = !specialized ? "linkonce_odr dso_local " : sema_declspec(s, var, str_lit("dllexport")) ? "weak_odr dso_local dllexport " : "weak_odr dso_local ";
     // (And a static member of an instance this translation unit instantiates explicitly.)

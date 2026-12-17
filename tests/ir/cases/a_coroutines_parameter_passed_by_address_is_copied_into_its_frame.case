@@ -1,0 +1,57 @@
+// A parameter passed by address: the coroutine moves it to a copy of its own, destroyed with the frame;
+// the object passed is destroyed when the first call returns.
+namespace std {
+template <class R, class... A> struct coroutine_traits { using promise_type = typename R::promise_type; };
+template <class P = void> struct coroutine_handle;
+template <> struct coroutine_handle<void> {
+  void* p = nullptr;
+  static coroutine_handle from_address(void* a) noexcept { coroutine_handle h; h.p = a; return h; }
+  void* address() const noexcept { return p; }
+  void resume() const { __builtin_coro_resume(p); }
+  bool done() const { return __builtin_coro_done(p); }
+  void destroy() const { __builtin_coro_destroy(p); }
+};
+template <class P> struct coroutine_handle {
+  void* p = nullptr;
+  static coroutine_handle from_promise(P& pr) noexcept { coroutine_handle h; h.p = __builtin_coro_promise(&pr, alignof(P), true); return h; }
+  static coroutine_handle from_address(void* a) noexcept { coroutine_handle h; h.p = a; return h; }
+  operator coroutine_handle<>() const noexcept { return coroutine_handle<>::from_address(p); }
+  void* address() const noexcept { return p; }
+  P& promise() const { return *static_cast<P*>(__builtin_coro_promise(p, alignof(P), false)); }
+  void resume() const { __builtin_coro_resume(p); }
+  bool done() const { return __builtin_coro_done(p); }
+  void destroy() const { __builtin_coro_destroy(p); }
+};
+struct suspend_always { bool await_ready() const noexcept { return false; } void await_suspend(coroutine_handle<>) const noexcept {} void await_resume() const noexcept {} };
+struct suspend_never { bool await_ready() const noexcept { return true; } void await_suspend(coroutine_handle<>) const noexcept {} void await_resume() const noexcept {} };
+}
+struct Gen {
+  struct promise_type {
+    int value = 0;
+    Gen get_return_object() { return Gen{std::coroutine_handle<promise_type>::from_promise(*this)}; }
+    std::suspend_always initial_suspend() noexcept { return {}; }
+    std::suspend_always final_suspend() noexcept { return {}; }
+    std::suspend_always yield_value(int v) noexcept { value = v; return {}; }
+    void return_void() noexcept {}
+    void unhandled_exception() {}
+  };
+  std::coroutine_handle<promise_type> h;
+};
+int made = 0, ended = 0;
+struct Box {
+  int v;
+  Box(int x) : v(x) { ++made; }
+  Box(const Box& o) : v(o.v) { ++made; }
+  Box(Box&& o) noexcept : v(o.v) { ++made; o.v = 0; }
+  ~Box() { ++ended; }
+};
+Gen count(Box b, int n) { for (int i = 0; i < n; ++i) co_yield b.v + i; }
+int run() {
+  int sum = 0;
+  {
+    Gen g = count(Box(10), 3);
+    for (g.h.resume(); !g.h.done(); g.h.resume()) sum += g.h.promise().value;
+    g.h.destroy();
+  }
+  return sum * 100 + made * 10 + ended;
+}

@@ -5266,6 +5266,15 @@ static bool differs_in(Sema* s, QualType pattern, QualType given, u32 depth, boo
         case TypeKind::Pointer:
             if (gc.kind != TypeKind::Pointer) return true;
             return differs_in(s, pc.a, gc.a, depth + 1, exact);
+        case TypeKind::LValueRef:
+        case TypeKind::RValueRef: {
+            // (A template's argument is the reference itself: "elements_of<G&, U>" given an
+            // elements_of<G&&, A>. Not "T&&" given an lvalue reference, which T may make.)
+            if (!exact) return false;
+            if (gc.kind != TypeKind::LValueRef && gc.kind != TypeKind::RValueRef) return true;
+            if (gc.kind != pc.kind) return pc.kind == TypeKind::LValueRef || type_of(s, canonical(s, pc.a)).kind != TypeKind::Param;
+            return differs_in(s, pc.a, gc.a, depth + 1, true);
+        }
         case TypeKind::Function: {
             // (A member function's type, "R (C::*)() const" given an "int (C::*)(int) const":
             // as many parameters, each and the result not certainly another type.)

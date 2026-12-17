@@ -488,6 +488,9 @@ u32 compute_facts(Sema* s, u32 def, u32 inst, u32 depth) {
                 if (by_ref && move && is_assign) declares_move_assign = true;
                 if (by_ref && !move && is_ctor) declares_copy = true;
                 if (by_ref && !move && is_assign) declares_copy_assign = true;
+                // (One that takes the class by value is a copy assignment too, [class.copy.assign]/1:
+                // "generator& operator=(generator)" of a class that only moves.)
+                if (!by_ref && is_assign) declares_copy_assign = true;
                 if (is_ctor && by_ref) {
                     // (A copy or move constructor whose requires-clause does not hold in this
                     // instance is none: nothing of it counts, though it still keeps the class from

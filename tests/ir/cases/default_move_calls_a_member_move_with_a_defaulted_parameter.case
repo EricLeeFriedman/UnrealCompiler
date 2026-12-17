@@ -1,0 +1,28 @@
+struct Manager {
+    int* state;
+    bool once;
+    Manager() : state(0), once(false) {}
+    Manager(Manager&& other, bool get_once = false) noexcept : state(other.state), once(get_once) { other.state = 0; }
+    Manager(const Manager&) = delete;
+};
+
+struct Promise {
+    Manager manager;
+    bool retrieved;
+    Promise() : manager(), retrieved(false) {}
+    Promise(Promise&&) = default;
+};
+
+template <class T>
+struct Holder {
+    T value;
+    template <class... A> Holder(A&&... a) : value(static_cast<A&&>(a)...) {}
+};
+
+int run() {
+    int x = 5;
+    Promise p;
+    p.manager.state = &x;
+    Holder<Promise> h(static_cast<Promise&&>(p));
+    return (p.manager.state == 0 ? 10 : 0) + (h.value.manager.state == &x ? 1 : 0);
+}

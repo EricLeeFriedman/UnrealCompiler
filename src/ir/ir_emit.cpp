@@ -1180,6 +1180,23 @@ static bool constrained_sibling_holds(Sema* s, u32 def, u32 fn, u32 inst) {
     return false;
 }
 
+// Whether function `fn` takes one argument and then only ones that have defaults, as
+// "_State_manager(_State_manager&&, bool _Get_once = false)" does: still a move constructor.
+// `ft` is its type. (`*extra` the parameters after the first.)
+static bool one_argument_then_defaults(Sema* s, u32 fn, const Type& ft, u32* extra = nullptr) {
+    const Parser* p = s->p;
+    if (ft.kind != TypeKind::Function || ft.c == 0) return false;
+    if (extra != nullptr) *extra = ft.c - 1;
+    if (ft.c == 1) return true;
+    u32 seen = 0;
+    for (u32 child = p->decls.data[fn].first_child; child != 0; child = p->decls.data[child].next) {
+        const Decl& pd = p->decls.data[child];
+        if (pd.kind != DeclKind::Param || p->scopes.data[pd.scope].owner != fn) continue;
+        if (seen++ != 0 && (pd.init == 0 || (pd.flags & kDeclPack))) return false;
+    }
+    return seen == ft.c;
+}
+
 u32 own_special(Sema* s, const RecordLayout* layout, u32 name, bool moving = false) {
     const Parser* p = s->p;
     QualType self = type_record(s, tag_key(s, layout->name_decl != 0 ? layout->name_decl : layout->decl), layout->inst);
@@ -1205,7 +1222,7 @@ u32 own_special(Sema* s, const RecordLayout* layout, u32 name, bool moving = fal
             // move is member by member, not the copy, which may come back to the move.)
             QualType type = decl_type(s, child, inst);
             const Type ft = canonical_type(s, type);
-            if (ft.kind == TypeKind::Function && ft.c == 1 && canonical_type(s, s->type_lists.data[ft.b]).kind == TypeKind::RValueRef) defaulted_move = true;
+            if (one_argument_then_defaults(s, child, ft) && canonical_type(s, s->type_lists.data[ft.b]).kind == TypeKind::RValueRef) defaulted_move = true;
         }
         if (fx != nullptr && (fx->extra & (kSyntaxDefaulted | kSyntaxDeleted))) continue;
         if (name == kNameDestructor) return child;
@@ -1215,7 +1232,7 @@ u32 own_special(Sema* s, const RecordLayout* layout, u32 name, bool moving = fal
         // has one; else the copy does for it.)
         QualType type = decl_type(s, child, inst);
         const Type ft = canonical_type(s, type);
-        TypeKind taken = ft.kind == TypeKind::Function && ft.c == 1 ? canonical_type(s, s->type_lists.data[ft.b]).kind : TypeKind::None;
+        TypeKind taken = one_argument_then_defaults(s, child, ft) ? canonical_type(s, s->type_lists.data[ft.b]).kind : TypeKind::None;
         if (taken == TypeKind::LValueRef) copy = child;
         if (taken == TypeKind::RValueRef) move = child;
     }
@@ -3213,6 +3230,22 @@ void special_call(Emit* e, u32 fn, u32 inst, Str object, Str other) {
     } else {
         Str ignored = temp_name(e);
         putf(e->out, "  %.*s = call ptr @\"%.*s\"(ptr %.*s, ptr %.*s", S(ignored), S(name), S(object), S(other));
+        // (The parameters after the first, which have defaults: those numbers.)
+        u32 seen = 0;
+        for (u32 child = p->decls.data[fn].first_child; child != 0; child = p->decls.data[child].next) {
+            const Decl& pd = p->decls.data[child];
+            if (pd.kind != DeclKind::Param || p->scopes.data[pd.scope].owner != fn) continue;
+            if (seen++ == 0) continue;
+            QualType ptype = decl_type(s, child, inst);
+            Scalar sc = ptype != 0 && !is_unresolved(s, ptype) ? scalar_of(s, ptype) : Scalar{};
+            Value dv = {};
+            Why dwhy = Why::None;
+            if (pd.init == 0 || sc.kind == kNone || sc.kind == kVoid || sc.kind == kPointer || !eval_node(s, pd.init, Env{inst, fn}, &dv, &dwhy)) {
+                fail(e, "a copy or move whose other parameters are not numbers");
+                return;
+            }
+            putf(e->out, ", %s%s %llu", reg_type(sc), sc.kind == kBool ? " zeroext" : "", static_cast<unsigned long long>(dv.bits));
+        }
         if (constructor_takes_flag(s, fn, inst)) putf(e->out, ", i32 %d", part ? 0 : 1);
         put(e->out, str_lit(")\n"));
     }

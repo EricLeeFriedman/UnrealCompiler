@@ -428,6 +428,7 @@ struct Emit {
     Str co_ramp_at[16];    // the parameters passed by address that the call which began it destroys
     QualType co_ramp_type[16];  //   (the coroutine has copies of its own)
     u32 co_ramp_count;
+    u32 co_dispatch;       // with exceptions: the catchswitch of the try the body is in (its label + 1)
     u32 scope_ids[256];   // the statements being generated that end what is declared in them, outermost
     u32 scope_clean[256];  //   first: a number each, counted up through the function, and how many
                            //   objects were alive where each began
@@ -532,6 +533,10 @@ void eh_mark(Emit* e);  // (with the try statements, below)
 void eh_part(Emit* e, Str at, QualType type);
 static void eh_begin(Emit* e);
 static void eh_end(Emit* e);
+static bool put_personality(Emit* e, bool seh);
+static void eh_funclet(Emit* e, u64 from, u32 pad);
+static bool eh_push(Emit* e, u32 pad, u32 next);
+static void eh_pop(Emit* e);
 
 // The TypeDescriptor of a type, defined: its name (with the exception tables, below).
 Str type_descriptor(Emit* e, QualType type);
@@ -15241,6 +15246,48 @@ void co_return_statement(Emit* e, u32 node) {
     branch(e, e->co_final);
 }
 
+// With exceptions (/EHsc), the body is in a try whose one handler, catch (...), gives the
+// exception to the promise's unhandled_exception and goes on to final_suspend
+// ([dcl.fct.def.coroutine]/5). One it does not take leaves to the caller (or resumer).
+static void co_try_begin(Emit* e) {
+    if (!e->m->unwind || e->why != nullptr || !put_personality(e, false)) return;
+    ensure_block(e);
+    u32 dispatch = e->labels++;
+    ++e->try_depth;
+    e->eh_dispatch = dispatch + 1;
+    if (!eh_push(e, 0, kEhDispatch | dispatch)) return;
+    e->co_dispatch = dispatch + 1;
+}
+
+static void co_try_end(Emit* e, u32 node) {
+    if (e->co_dispatch == 0 || e->why != nullptr) return;
+    u32 dispatch = e->co_dispatch - 1;
+    e->co_dispatch = 0;
+    eh_pop(e);
+    e->eh_dispatch = 0;
+    --e->try_depth;
+    u32 pad = e->labels++;
+    putf(e->out, "L%u:\n  %%cs%u = catchswitch within none [label %%L%u] unwind to caller\n", dispatch, dispatch, pad);
+    putf(e->out, "L%u:\n  %%cp%u = catchpad within %%cs%u [ptr null, i32 64, ptr null]\n", pad, pad, dispatch);
+    u64 from = arena_pos(e->out) - e->fn_start;
+    e->block = pad;
+    e->terminated = false;
+    ++e->try_depth;
+    e->eh_pad = pad + 1;
+    if (!eh_push(e, pad + 1, 0)) return;
+    Val promise = co_promise(e);
+    co_made(e, node, e->co.unhandled_exception, co_prvalue(type_builtin(e->s, Builtin::Void)), &promise, 1);
+    flush_temps(e);
+    eh_mark(e);
+    eh_pop(e);
+    e->eh_pad = 0;
+    --e->try_depth;
+    if (e->why != nullptr) return;
+    branch(e, e->co_final);
+    eh_funclet(e, from, pad);
+    e->terminated = true;
+}
+
 // An object of class `type` made at `to` by moving the one at `from`, by the constructor a
 // move chooses: a coroutine's copy of a parameter passed by address, a range-based for's
 // variable from the "V&&" that "*it" gives.
@@ -15349,6 +15396,7 @@ static void co_begin(Emit* e, u32 node, Str returned, const u32* params, const P
     e->co_body_clean = e->clean_count;
     co_await_value(e, node, a, initial, false);
     flush_temps(e);
+    co_try_begin(e);
 }
 
 // The coroutine's end: the body's end, final_suspend awaited, the promise destroyed and the
@@ -15366,6 +15414,7 @@ static void co_end(Emit* e, u32 node, Str returned, const Passing& result) {
         destroy_down_to(e, e->co_body_clean);
         branch(e, e->co_final);
     }
+    co_try_end(e, node);
     begin_block(e, e->co_final);
     Val promise = co_promise(e);
     Val final = co_made(e, node, e->co.final_suspend, e->co.final, &promise, 1);

@@ -470,6 +470,7 @@ enum class DiagCode : u16 {
     None,
     NoMatchingFunction,
     UndeclaredIdentifier,
+    UnknownTypeName,
     AmbiguousCall,
     NoMatchingConstructor,
     InvalidConversion,
@@ -674,6 +675,7 @@ struct Sema {
     u32 error_count;              // the errors among them
     HashMap<u32, u32> declared_names;  // every name some declaration has, by identifier: built the first time a name is
     bool declared_names_built;         //   asked about (sema_name_is_declared)
+    bool names_from_modules;           // the program imports or is a module: a name may come from one
 };
 UC_ASSERT_PLAIN_DATA(Sema);
 

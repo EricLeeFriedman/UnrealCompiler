@@ -171,6 +171,7 @@ CXX/temp/temp.spec/temp.expl.spec/p9.cpp
 CXX/temp/temp.spec/temp.explicit/p3-0x.cpp
 CXX/temp/temp.spec/temp.explicit/p6.cpp
 FixIt/fixit-static-assert.cpp
+FixIt/no-typo.c
 Lexer/badstring_in_if0.c
 Lexer/comment-utf8.c
 Lexer/cxx0x_raw_string_delim_length.cpp
@@ -194,6 +195,7 @@ Parser/MicrosoftExtensionsInlineAsm.c
 Parser/attr-external-source-symbol-cxx11.cpp
 Parser/backtrack-crash.cpp
 Parser/compound_literal.c
+Parser/control-scope.c
 Parser/cxx-ambig-paren-expr-asan.cpp
 Parser/cxx-bool.cpp
 Parser/cxx-extern-c-array.cpp
@@ -312,6 +314,7 @@ Sema/i386-linux-android.c
 Sema/implicit-builtin-freestanding.c
 Sema/implicit-int-float-narrowing.cpp
 Sema/incompatible-sign.cpp
+Sema/init-invalid-struct-array.c
 Sema/init-struct-qualified.c
 Sema/init-vector.c
 Sema/int-arith-convert.c
@@ -418,6 +421,7 @@ SemaCXX/coroutine-dealloc.cpp
 SemaCXX/coroutine-no-move-ctor.cpp
 SemaCXX/crash-GH10518.cpp
 SemaCXX/crash-GH121274.cpp
+SemaCXX/cxx0x-constexpr-const.cpp
 SemaCXX/cxx11-unused.cpp
 SemaCXX/cxx20-constinit.cpp
 SemaCXX/cxx23-assume-disabled.cpp

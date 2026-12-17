@@ -529,7 +529,17 @@ bool sema_name_is_declared(Sema* s, u32 ident) {
         for (u32 d = 1; d < p->decls.count; ++d) {
             if (p->decls.data[d].name != 0) s->declared_names.put(p->decls.data[d].name, 1);
         }
+        // ("import m;" and "module m;": what m exports is not read, so any name may be declared there.)
+        for (u32 t = 1; t + 1 < p->toks.count && !s->names_from_modules; ++t) {
+            const PpToken& word = p->toks.data[t];
+            if (word.kind != Tok::Identifier || (word.ident != p->keywords->words[kWord_import_] && word.ident != p->keywords->words[kWord_module_])) continue;
+            Tok before = p->toks.data[t - 1].kind;
+            Tok after = p->toks.data[t + 1].kind;
+            bool at_start = before == Tok::Semi || before == Tok::RBrace || kw_of(p->toks.data[t - 1]) == Kw::export_;
+            s->names_from_modules = at_start && (after == Tok::Identifier || after == Tok::Colon || after == Tok::Less || after == Tok::StringLiteral);
+        }
     }
+    if (s->names_from_modules) return true;
     return s->declared_names.find(ident) != nullptr;
 }
 
@@ -538,6 +548,7 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::AmbiguousCall: return "more than one function of this name fits these arguments equally well";
         case DiagCode::NoMatchingConstructor: return "no constructor of this class can take these arguments";
         case DiagCode::UndeclaredIdentifier: return "a name that is not declared";
+        case DiagCode::UnknownTypeName: return "a type name that is not declared";
         case DiagCode::NoMatchingFunction: return "no function of this name can take these arguments";
         case DiagCode::ConstexprNotConstant: return "a constexpr variable is not given a constant value";
         case DiagCode::NoMember: return "the class has no member of this name";

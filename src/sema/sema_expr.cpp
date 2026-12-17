@@ -14471,6 +14471,22 @@ static void check_function_statements(Sema* s, u32 decl) {
 }
 
 // "A() : m(1) {}" where "m" is no member and no base class of A: not found, or a variable or function.
+// "Unknown u;": a variable, field or parameter whose type is the one identifier before its name, and
+// nothing is declared by that name anywhere (so no scope, base class or namespace can supply it).
+static void check_unknown_type(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if ((d.kind != DeclKind::Var && d.kind != DeclKind::Field && d.kind != DeclKind::Param) || d.name == 0 || d.tok < 2 || decl_is_dependent(s, decl)) return;
+    const PpToken& type = tok_at(s, d.tok - 1);
+    if (type.kind != Tok::Identifier || type.reserved != 0 || p->tok_ref.data[d.tok - 1] != 0) return;
+    // (Only where it starts the declaration: not "const Unknown u" or "a::b u", which are left alone.)
+    const PpToken& before = tok_at(s, d.tok - 2);
+    if (before.kind != Tok::Semi && before.kind != Tok::LBrace && before.kind != Tok::RBrace && before.kind != Tok::LParen && before.kind != Tok::Comma) return;
+    Str text = ident_text(s, type.ident);
+    if (text.len == 0 || text.data[0] == '_' || sema_name_is_declared(s, type.ident)) return;
+    sema_report(s, d.tok - 1, DiagSeverity::Error, DiagCode::UnknownTypeName);
+}
+
 static void check_member_initializers(Sema* s, u32 decl) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
@@ -14505,6 +14521,7 @@ Str sema_print_expression_types(Sema* s, Arena* arena) {
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_constexpr_variable(s, decl);
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_function_statements(s, decl);
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_member_initializers(s, decl);
+    for (u32 decl = 1; decl < p->decls.count; ++decl) check_unknown_type(s, decl);
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_incomplete_object(s, decl);
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_reference_initialized(s, decl);
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_union_virtual(s, decl);

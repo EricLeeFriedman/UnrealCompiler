@@ -7190,7 +7190,7 @@ static bool class_uses_base_assignment(Sema* s, QualType self) {
 // certainly not be converted to it: an error. Only where sema is sure: not in a template, not
 // where it is only judged, and in C only a pointer made a number or a number made a pointer
 // where the number is a float, or a struct made a scalar (the rest is a warning there).
-void report_invalid_conversion(Sema* s, Typer* t, QualType type, u32 value_node) {
+void report_invalid_conversion(Sema* s, Typer* t, QualType type, u32 value_node, bool direct = false) {
     const Parser* p = s->p;
     if (value_node == 0 || t->in_template || t->judging || t->body_inst != 0 || s->unevaluated != 0) return;
     if (p->nodes.data[value_node].kind == NodeKind::InitList) return;
@@ -7201,6 +7201,11 @@ void report_invalid_conversion(Sema* s, Typer* t, QualType type, u32 value_node)
     Expr value = type_expr(t, value_node, 0);
     if (value.type == 0 || is_unresolved(s, value.type) || value.is_list || value.is_null) return;
     const Type from = canonical_type(s, value.type);
+    // ("int j(a);" may use an explicit conversion function of a class, which "=" may not.)
+    if (direct && from.kind == TypeKind::Record) {
+        Expr scalar = {};
+        if (class_scalar_conversion(s, value, true, &scalar) != 0) return;
+    }
     bool from_pointer = from.kind == TypeKind::Pointer;
     bool from_floating = from.kind == TypeKind::Builtin && (from.builtin == Builtin::Float || from.builtin == Builtin::Double || from.builtin == Builtin::LongDouble);
     bool to_floating = to_number && (to.builtin == Builtin::Float || to.builtin == Builtin::Double || to.builtin == Builtin::LongDouble);
@@ -7229,11 +7234,12 @@ void report_invalid_initialization(Sema* s, Typer* t, u32 decl, QualType type) {
     const Decl& d = p->decls.data[decl];
     if (d.init == 0) return;
     u32 value_node = d.init;
-    if (p->nodes.data[d.init].kind == NodeKind::ParenInit) {
+    bool direct = p->nodes.data[d.init].kind == NodeKind::ParenInit;
+    if (direct) {
         value_node = p->nodes.data[d.init].first;
         if (value_node == 0 || p->nodes.data[value_node].next != 0) return;
     }
-    report_invalid_conversion(s, t, type, value_node);
+    report_invalid_conversion(s, t, type, value_node, direct);
 }
 
 // A constexpr variable of a number, an enumeration or a pointer type that is not given a value,
@@ -11669,6 +11675,17 @@ static Str annotate_declarations(Sema* s, Typer* t, u32 node, Arena* scratch) {
         }
         bool direct = d.init != 0 && (p->nodes.data[d.init].kind == NodeKind::ParenInit || p->nodes.data[d.init].kind == NodeKind::InitList);
         OverloadResult r = constructor_for(t, type, d.init, direct, 0);
+        // A class made by "=" from a value that no constructor or conversion function of it or
+        // of the value's class takes: an error, where every candidate was looked at.
+        if (r.kind != Overload::Chosen && r.why == kWhyNoCandidate && !direct && d.init != 0 && !p->lang_c && !t->in_template && !t->judging && t->body_inst == 0 &&
+            s->unevaluated == 0 && p->nodes.data[d.init].kind != NodeKind::InitList) {
+            Expr value = type_expr(t, d.init, 0);
+            const Type vc = value.type != 0 && !is_unresolved(s, value.type) ? canonical_type(s, value.type) : Type{};
+            if ((vc.kind == TypeKind::Builtin || vc.kind == TypeKind::Pointer || vc.kind == TypeKind::Record) && !value.is_list &&
+                expr_converts(s, value, canonical(s, type) & ~kQualMask) == 0) {
+                sema_report(s, p->nodes.data[d.init].tok, DiagSeverity::Error, DiagCode::InvalidConversion);
+            }
+        }
         if (d.init != 0 && p->nodes.data[d.init].kind == NodeKind::ParenInit) report_no_constructor(s, t, d.tok, r);
         if (r.kind == Overload::None || (r.kind == Overload::Chosen && r.implicit == kImplicitAggregate)) {
             put_text(scratch, str_lit("-"));

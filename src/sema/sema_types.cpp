@@ -530,6 +530,7 @@ bool sema_name_is_declared(Sema* s, u32 ident) {
             if (p->decls.data[d].name != 0) s->declared_names.put(p->decls.data[d].name, 1);
         }
     }
+    if (p->module_unit != 0) return true;  // (what a module exports is not read: any name may be declared there)
     return s->declared_names.find(ident) != nullptr;
 }
 
@@ -538,6 +539,7 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::AmbiguousCall: return "more than one function of this name fits these arguments equally well";
         case DiagCode::NoMatchingConstructor: return "no constructor of this class can take these arguments";
         case DiagCode::UndeclaredIdentifier: return "a name that is not declared";
+        case DiagCode::UnknownTypeName: return "a type name that is not declared";
         case DiagCode::NoMatchingFunction: return "no function of this name can take these arguments";
         case DiagCode::ConstexprNotConstant: return "a constexpr variable is not given a constant value";
         case DiagCode::NoMember: return "the class has no member of this name";

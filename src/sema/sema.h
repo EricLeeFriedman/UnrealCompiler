@@ -470,6 +470,7 @@ enum class DiagCode : u16 {
     None,
     NoMatchingFunction,
     UndeclaredIdentifier,
+    UnknownTypeName,
     AmbiguousCall,
     NoMatchingConstructor,
     InvalidConversion,

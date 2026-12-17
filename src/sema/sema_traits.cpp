@@ -1026,6 +1026,48 @@ Answer qualification_conversion(Sema* s, QualType a, QualType b) {
     return Answer::Unknown;
 }
 
+// The subobjects of class `base` in a `derived`, and whether any path to one has a base that is
+// not public: for how many classes up the conversion goes, and whether it is unique and public.
+// `seen` holds the virtual bases met (each is one subobject however many paths lead to it).
+// False if it cannot be told.
+static bool base_subobjects(Sema* s, Entity derived, Entity base, u32 depth, u32* count, bool* hidden, Entity* seen, u32* seen_count, bool on_hidden) {
+    if (depth > 32) return false;
+    u32 def = 0;
+    u32 env = 0;
+    Why why = Why::None;
+    const BaseSpec* bases = nullptr;
+    u32 base_count = 0;
+    if (!class_pattern(s, derived.decl, derived.inst, &def, &env, &why) || !class_bases(s, def, env, &bases, &base_count, &why)) return false;
+    for (u32 i = 0; i < base_count; ++i) {
+        const BaseSpec b = bases[i];
+        bool not_public = on_hidden || b.access != kBaseSpecPublic;
+        if (b.is_virtual) {
+            bool again = false;
+            for (u32 k = 0; k < *seen_count && !again; ++k) again = seen[k].decl == b.decl && seen[k].inst == b.inst;
+            if (again) continue;
+            if (*seen_count == 32) return false;
+            seen[(*seen_count)++] = Entity{b.decl, b.inst};
+        }
+        if (b.decl == base.decl && b.inst == base.inst) {
+            ++*count;
+            *hidden = *hidden || not_public;
+        }
+        if (!base_subobjects(s, Entity{b.decl, b.inst}, base, depth + 1, count, hidden, seen, seen_count, not_public)) return false;
+    }
+    return true;
+}
+
+// Whether a class is certainly not converted to its base `base` from outside the classes: the base
+// is not public, or `derived` has more than one subobject of it.
+static bool base_conversion_barred(Sema* s, Entity derived, Entity base) {
+    u32 count = 0;
+    bool hidden = false;
+    Entity seen[32] = {};
+    u32 seen_count = 0;
+    if (!base_subobjects(s, derived, base, 0, &count, &hidden, seen, &seen_count, false)) return false;
+    return count > 1 || (count == 1 && hidden);
+}
+
 Answer converts(Sema* s, QualType from, QualType to, Why* why) {
     QualType cf = canonical(s, from);
     QualType ct = canonical(s, to);
@@ -1039,6 +1081,14 @@ Answer converts(Sema* s, QualType from, QualType to, Why* why) {
         // gained at any level, a base for a derived class, void.
         Expr value = expr_of_declared(s, cf, false);
         int judged = value.type != 0 ? expr_converts(s, value, ct) : -1;
+        if (judged == 1) {
+            // (Not to a base that is private or protected, or that the class has more than one of.)
+            QualType pf = canonical(s, ft.a) & ~kQualMask;
+            QualType pt = canonical(s, tt.a) & ~kQualMask;
+            const Type rf = type_of(s, pf);
+            const Type rt = type_of(s, pt);
+            if (pf != pt && rf.kind == TypeKind::Record && rt.kind == TypeKind::Record && base_conversion_barred(s, Entity{rf.a, rf.d}, Entity{rt.a, rt.d})) return Answer::No;
+        }
         if (judged >= 0) return answer(judged == 1);
     }
     // What the source is as an expression: std::declval<From>().
@@ -1079,6 +1129,7 @@ Answer converts(Sema* s, QualType from, QualType to, Why* why) {
         if (!same && st.kind == TypeKind::Record && rt.kind == TypeKind::Record) {
             if (!is_base_of(s, Entity{rt.a, rt.d}, Entity{st.a, st.d}, &derived, why, 0)) return Answer::Unknown;
         }
+        if (derived && base_conversion_barred(s, Entity{st.a, st.d}, Entity{rt.a, rt.d})) return Answer::No;
         if (same || derived) {
             if (!quals_ok) return Answer::No;
             if (tt.kind == TypeKind::LValueRef) return answer(from_lvalue || const_ref);

@@ -625,7 +625,9 @@ def run_stl_test(args, test):
                     print("IRDUMP", tag, "missing", path)
                     return
                 text = open(path, encoding="utf-8", errors="replace").read()
-                for m in _re.finditer(r"^define [^\n]*(?:@main\b|@\"main\"|\?\?1A@@)[^\n]*\{\n.*?^\}", text, _re.M | _re.S):
+                for gl in _re.findall(r"^@[^\n]*(?:_TI1H|_CT\?|_R0H|_CTA|_TI2)[^\n]*$", text, _re.M):
+                    print("IR", tag, "| G", gl[:300])
+                for m in _re.finditer(r"^define [^\n]*(?:@main\b|@\"main\"|\?\?1A@@|handleTerminate)[^\n]*\{\n.*?^\}", text, _re.M | _re.S):
                     for line in m.group(0).splitlines():
                         print("IR", tag, "|", line)
             dump("ref", os.path.join(folder, "ref_dump.ll"))

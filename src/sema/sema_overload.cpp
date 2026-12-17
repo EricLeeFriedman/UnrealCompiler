@@ -1601,9 +1601,11 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
                 if (constructors_for(s, target, elements, arg.list_count, false, true, true).kind == Overload::None) return conv_of(Rank::None);
             }
         }
-        if (!to_list && arg.list_count == 0 && constructors_for(s, target, nullptr, 0, false, true, true).kind == Overload::None) {
+        if (!to_list && arg.list_count == 0 && constructors_for(s, target, nullptr, 0, true, true, true).kind == Overload::None) {
             // (No initializer: not for a class that nothing makes from "{}", one with no default
-            // constructor, "FChaosDDFrameWriter({})" by its copy constructor.)
+            // constructor, "FChaosDDFrameWriter({})" by its copy constructor. An argument is
+            // copy-list-initialized: a default constructor that is explicit makes no conversion,
+            // "in_place_t" given "{}" beside "_Uty&&" of std::expected.)
             return conv_of(Rank::None);
         }
         if (!to_list && arg.list_count == 1 && arg.type != 0 && !is_unresolved(s, arg.type) && canonical_type(s, arg.type).builtin != Builtin::Void) {

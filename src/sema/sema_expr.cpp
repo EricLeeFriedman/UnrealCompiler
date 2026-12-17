@@ -11487,6 +11487,43 @@ static void put_constructor(Sema* s, QualType cls, const OverloadResult& r, Aren
 // statement declares, "|" between them: the parameter types of the constructor that initializes
 // it, "(const~T~&)"; "-" if none does (not a class, a reference, an aggregate's braces, a value
 // that is the object); "?" if it is not known; "*" in a template that has no arguments.
+// A variable of a number, an enumeration or a pointer type "T x = e;" (or "T x(e);") whose value
+// has a type of its own that can certainly not be converted to it: an error. Only where sema is
+// sure: not in a template, not where it is only judged, and in C only a pointer made a number
+// or a number made a pointer where the number is a float, or a struct made a scalar or the
+// other way (the rest is a warning there).
+static void report_invalid_initialization(Sema* s, Typer* t, u32 decl, QualType type) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if (d.init == 0 || t->in_template || t->judging || t->body_inst != 0 || s->unevaluated != 0) return;
+    NodeKind init_kind = p->nodes.data[d.init].kind;
+    if (init_kind == NodeKind::InitList) return;
+    u32 value_node = d.init;
+    if (init_kind == NodeKind::ParenInit) {
+        value_node = p->nodes.data[d.init].first;
+        if (value_node == 0 || p->nodes.data[value_node].next != 0) return;
+    }
+    const Type to = canonical_type(s, type);
+    bool to_pointer = to.kind == TypeKind::Pointer;
+    bool to_number = to.kind == TypeKind::Builtin && to.builtin != Builtin::Void;
+    if (!to_pointer && !to_number) return;
+    Expr value = type_expr(t, value_node, 0);
+    if (value.type == 0 || is_unresolved(s, value.type) || value.is_list || value.is_null) return;
+    const Type from = canonical_type(s, value.type);
+    bool from_pointer = from.kind == TypeKind::Pointer;
+    bool from_floating = from.kind == TypeKind::Builtin && (from.builtin == Builtin::Float || from.builtin == Builtin::Double || from.builtin == Builtin::LongDouble);
+    bool to_floating = to_number && (to.builtin == Builtin::Float || to.builtin == Builtin::Double || to.builtin == Builtin::LongDouble);
+    if (p->lang_c) {
+        // (A number from a pointer, "int i = p;", is a warning in C: only a float is an error.)
+        bool bad = (to_floating && from_pointer) || (to_pointer && from_floating) ||
+                   (from.kind == TypeKind::Record && (to_pointer || to_number));
+        if (!bad) return;
+    } else {
+        if (expr_converts(s, value, canonical(s, type) & ~kQualMask) != 0) return;
+    }
+    sema_report(s, p->nodes.data[value_node].tok, DiagSeverity::Error, DiagCode::InvalidConversion);
+}
+
 static Str annotate_declarations(Sema* s, Typer* t, u32 node, Arena* scratch) {
     const Parser* p = s->p;
     const Node n = p->nodes.data[node];
@@ -11561,6 +11598,7 @@ static Str annotate_declarations(Sema* s, Typer* t, u32 node, Arena* scratch) {
             c = canonical_type(s, type);
         }
         if (c.kind != TypeKind::Record) {
+            if (!is_array) report_invalid_initialization(s, t, decl, type);
             put_text(scratch, str_lit("-"));
             continue;
         }

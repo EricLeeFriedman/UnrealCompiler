@@ -174,9 +174,11 @@ Lexer/eof-include.c
 Lexer/numeric-literal-trash.c
 Lexer/pragma-mark.c
 Lexer/rdr-6096838.c
+Lexer/string_concat.cpp
 Lexer/unsafe-macro.c
 Lexer/utf8-invalid.c
 Misc/diag-special-chars.c
+Misc/diagnostic-crash.cpp
 Misc/driver-verify.c
 Misc/pragma-attribute-cxx.cpp
 Misc/predefines.c

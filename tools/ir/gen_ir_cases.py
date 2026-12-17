@@ -71,6 +71,7 @@ HOST_DIFFERENCES = {
     "a_try_in_a_handler_and_a_try_in_a_try_block": "catching needs the Windows runtime",
     "thrown_class_pointers_virtual_bases_and_function_try_blocks": "catching needs the Windows runtime",
     "destructors_run_as_an_exception_passes": "catching needs the Windows runtime",
+    "what_leaves_a_function_declared_not_to_throw_calls_terminate": "catching needs the Windows runtime",
     "constructor_handlers_and_c_functions_that_may_throw": "catching needs the Windows runtime",
     "lambda_call_in_try_may_throw": "catching needs the Windows runtime",
     "structured_exceptions_caught_by_filters": "structured exceptions need the Windows runtime",

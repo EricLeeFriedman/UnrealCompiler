@@ -102,6 +102,10 @@ CXX/module/module.context/p7.cpp
 CXX/module/module.unit/p7/t3.cpp
 CXX/module/module.unit/p7/t8.cpp
 CXX/over/over.built/p14.cpp
+CXX/over/over.built/p18.cpp
+CXX/over/over.built/p19.cpp
+CXX/over/over.built/p22.cpp
+CXX/over/over.built/p23.cpp
 CXX/over/over.built/p24.cpp
 CXX/over/over.built/p25.cpp
 CXX/over/over.built/p26.cpp
@@ -215,6 +219,7 @@ Parser/namelookup-bug-1.c
 Parser/namelookup-bug-2.c
 Parser/namespace-alias-attr.cpp
 Parser/parmvardecl_conversion.c
+Parser/pointer-arithmetic.c
 Parser/pragma-options.cpp
 Parser/recursion-limits.cpp
 Parser/slh-asm-goto-no-warn.cpp

@@ -602,6 +602,13 @@ QualType expression_type(Eval* e, u32 node, u32 depth) {
                 }
                 return decl_type(s, n.ref, e->env.inst);
             }
+            if (kind == DeclKind::TemplateValueParam) {
+                // (One that refers to a variable, "template <auto& E>" given "perm4": the variable's
+                // type.)
+                TArg arg = {};
+                if (!find_binding(s, e->env.inst, n.ref, &arg) || arg.kind != ArgKind::Value || arg.reserved != kArgVariable) return 0;
+                return canonical_type(s, arg.type).kind == TypeKind::Pointer ? 0 : arg.type;
+            }
             if (kind != DeclKind::Var && kind != DeclKind::Field) return 0;
             bool outside = false;
             u32 owner = owner_inst(s, n.ref, e->env.inst, &outside);
@@ -1186,6 +1193,13 @@ bool eval_name(Eval* e, const Node& n, Value* out, u32 depth) {
                 // An argument that could not be evaluated: for the reason it could not.
                 if (arg.kind == ArgKind::Dependent && static_cast<Why>(arg.value) != Why::None) return fail(e, static_cast<Why>(arg.value));
                 if (arg.kind != ArgKind::Value) return fail(e, Why::Dependent);
+                if (arg.reserved == kArgVariable) {
+                    // A variable it refers to: that variable. (Its address: not held.)
+                    if (canonical_type(s, arg.type).kind == TypeKind::Pointer) return fail(e, Why::Constant);
+                    decl = static_cast<u32>(arg.value);
+                    inst = static_cast<u32>(arg.value >> 32);
+                    continue;
+                }
                 *out = value_of_arg(s, arg);
                 return true;
             }
@@ -1766,6 +1780,40 @@ bool array_elements(Eval* e, const Node& in, QualType element_type, u64* length,
             cells->data[cells->count++] = element;
             ++*length;
         }
+    }
+    return true;
+}
+
+// The numbers an array of type `element_type`[] is made of: its innermost elements' type.
+static QualType innermost_element(Sema* s, QualType element_type) {
+    while (canonical_type(s, element_type).kind == TypeKind::Array) element_type = canonical_type(s, element_type).a;
+    return element_type;
+}
+
+// The elements of an array of `element_type` from braces `in`, into e's cells one after another:
+// numbers as array_elements has them, or rows that are arrays of numbers themselves, each in
+// braces of its own and as many numbers as its bound (the rest zero). *length is how many rows.
+static bool array_rows(Eval* e, const Node& in, QualType element_type, u64* length) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    const Type row = canonical_type(s, element_type);
+    if (row.kind != TypeKind::Array) return array_elements(e, in, element_type, length, 1);
+    if (in.kind != NodeKind::InitList) return false;
+    for (u32 child = in.first; child != 0; child = p->nodes.data[child].next) {
+        const Node c = p->nodes.data[child];
+        u64 inner = 0;
+        if (c.kind != NodeKind::InitList || !array_rows(e, c, row.a, &inner) || inner > row.b) return false;
+        u64 stride = slot_count(s, row.a, 0);
+        bool ok = true;
+        Value zero = convert_to(s, make_value(0, 64, false), innermost_element(s, row.a), &ok);
+        for (; ok && inner < row.b; ++inner) {
+            for (u64 k = 0; k < stride; ++k) {
+                if (e->cells->count >= e->cells->cap) return false;
+                e->cells->data[e->cells->count++] = zero;
+            }
+        }
+        if (!ok) return false;
+        ++*length;
     }
     return true;
 }
@@ -8317,7 +8365,13 @@ bool variable_value(Sema* s, u32 decl, u32 inst, Value* out, Why* why) {
             const Type array = kind == TypeKind::Array ? canonical_type(s, record) : Type{};
             bool numbers = kind == TypeKind::Array && !is_unresolved(s, array.a) && in.kind == NodeKind::InitList;
             if (numbers) {
-                const Type element = canonical_type(s, array.a);
+                // (Or arrays of them, "constexpr int perm4[][4] = {{0, 1, 2, 3}, ...};", whose
+                // bounds are known: their elements one after another.)
+                QualType inner = array.a;
+                while (canonical_type(s, inner).kind == TypeKind::Array && !(canonical_type(s, inner).flags & kTypeIncomplete) && !is_unresolved(s, canonical_type(s, inner).a)) {
+                    inner = canonical_type(s, inner).a;
+                }
+                const Type element = canonical_type(s, inner);
                 numbers = element.kind == TypeKind::Builtin || element.kind == TypeKind::Enum;
             }
             Value v = {};
@@ -8343,12 +8397,13 @@ bool variable_value(Sema* s, u32 decl, u32 inst, Value* out, Why* why) {
                 own.data = push_array<Value>(&s->scratch, own.cap);
                 Eval e = {s, Env{inst, decl}, Why::None, nullptr, 0, &own};
                 u64 length = 0;
-                ok = array_elements(&e, in, array.a, &length, 1);
+                ok = array_rows(&e, in, array.a, &length);
                 u64 bound = !(array.flags & kTypeIncomplete) ? array.b : 0;
+                u64 stride = slot_count(s, array.a, 0);
                 if (ok && bound > length) {
-                    Value zero = convert_to(s, make_value(0, 64, false), array.a, &ok);
-                    while (ok && length < bound && own.count < own.cap) {
-                        own.data[own.count++] = zero;
+                    Value zero = convert_to(s, make_value(0, 64, false), innermost_element(s, array.a), &ok);
+                    while (ok && length < bound && own.count + stride <= own.cap) {
+                        for (u64 k = 0; k < stride; ++k) own.data[own.count++] = zero;
                         ++length;
                     }
                     ok = ok && length == bound;
@@ -8357,7 +8412,8 @@ bool variable_value(Sema* s, u32 decl, u32 inst, Value* out, Why* why) {
                 QualType kept = ok ? type_array(s, array.a, static_cast<u32>(length), false) : 0;
                 // (Its own storage, where a pointer into it is its address.)
                 bool own_storage = addressable_array_var(s, decl, inst);
-                u32 at = !ok ? 0 : own_storage ? persist_variable_block(s, decl, kept, own.data, static_cast<u32>(length)) : persist_block(s, kept, own.data, static_cast<u32>(length));
+                u32 cells = static_cast<u32>(length * stride);
+                u32 at = !ok ? 0 : own_storage ? persist_variable_block(s, decl, kept, own.data, cells) : persist_block(s, kept, own.data, cells);
                 temp_end(temp);
                 ok = at != 0;
                 if (ok) {

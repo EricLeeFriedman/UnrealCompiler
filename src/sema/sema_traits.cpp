@@ -1403,7 +1403,21 @@ Answer class_assignable(Sema* s, QualType cls, QualType source, bool rvalue, boo
         operands[1].type = (source != 0 ? source : cls) | (rvalue ? 0u : static_cast<u32>(kQualConst));
         operands[1].category = rvalue ? kXvalue : kLvalue;
         OverloadResult r = resolve_operator(s, 0, kNameOperatorTok + static_cast<u32>(Tok::Equal), operands, 2, false);
-        if (r.kind != Overload::Chosen || r.decl == 0) return Answer::Unknown;
+        if (r.kind == Overload::None) return Answer::No;
+        if (r.kind != Overload::Chosen || r.decl == 0) {
+            // (Undecided where "using Base::operator=;" brings in a base's, which that base may
+            // only be given: from a const lvalue, its copy assignment, if it has one and takes
+            // nothing but what these do not take.)
+            bool inherits = false;
+            for (u32 child = p->decls.data[def].first_child; child != 0 && !inherits; child = p->decls.data[child].next) {
+                const Decl& u = p->decls.data[child];
+                inherits = u.kind == DeclKind::UsingDecl && u.name == kNameOperatorTok + static_cast<u32>(Tok::Equal);
+            }
+            const BaseSpec* using_bases = nullptr;
+            u32 using_count = 0;
+            if (!inherits || !class_bases(s, def, env, &using_bases, &using_count, &why) || using_count != 1 || using_bases[0].is_virtual) return Answer::Unknown;
+            return class_assignable(s, canonical(s, type_record(s, using_bases[0].decl, using_bases[0].inst)) & ~kQualMask, 0, rvalue, false, depth + 1, true);
+        }
         const Decl& d = p->decls.data[r.decl];
         u32 owner = p->scopes.data[d.scope].owner;
         if (owner == 0 || tag_key(s, owner) != tag_key(s, def)) return Answer::Unknown;
@@ -1485,6 +1499,40 @@ Answer class_assignable(Sema* s, QualType cls, QualType source, bool rvalue, boo
         if (!is_scalar_type(m)) result = Answer::Unknown;
     }
     return result;
+}
+
+// Whether class `cls` (canonical, no qualifiers) takes assignments only from "using Base::operator=;"
+// of its one base, every operator= it declares itself being deleted: then it is the base that is
+// assigned to, and `*base` is its type.
+static bool assigned_by_base_alone(Sema* s, QualType cls, QualType* base) {
+    const Parser* p = s->p;
+    const Type c = type_of(s, cls);
+    u32 def = 0;
+    u32 env = 0;
+    Why why = Why::None;
+    if (c.kind != TypeKind::Record || !class_pattern(s, c.a, c.d, &def, &env, &why)) return false;
+    u32 scope = p->decls.data[def].own_scope;
+    if (scope == 0) return false;
+    bool inherits = false;
+    for (u32 child = p->decls.data[def].first_child; child != 0 && !inherits; child = p->decls.data[child].next) {
+        const Decl& u = p->decls.data[child];
+        inherits = u.kind == DeclKind::UsingDecl && u.name == kNameOperatorTok + static_cast<u32>(Tok::Equal);
+    }
+    if (!inherits) return false;
+    const u32* assigns = p->names.find((u64{scope} << 32) | (kNameOperatorTok + static_cast<u32>(Tok::Equal)));
+    u32 steps = 0;
+    for (u32 x = assigns != nullptr ? *assigns : 0; x != 0; x = p->decls.data[x].prev_named) {
+        const Decl& d = p->decls.data[x];
+        if (d.scope != scope || d.kind == DeclKind::UsingDecl) continue;
+        if (++steps > 64 || d.kind != DeclKind::Function) return false;
+        const DeclSyntax* fx = syntax_or_null(s, x);
+        if (fx == nullptr || !(fx->extra & kSyntaxDeleted)) return false;
+    }
+    const BaseSpec* bases = nullptr;
+    u32 count = 0;
+    if (!class_bases(s, def, env, &bases, &count, &why) || count != 1 || bases[0].is_virtual) return false;
+    *base = canonical(s, type_record(s, bases[0].decl, bases[0].inst)) & ~kQualMask;
+    return true;
 }
 
 // Whether class `cls` (canonical, no qualifiers) declares a copy or move assignment operator (one
@@ -2699,6 +2747,64 @@ bool trait_value(Sema* s, Trait trait, const QualType* types, u32 count, Value* 
                         }
                     }
                     break;
+                }
+                if (trait == Trait::IsTriviallyAssignable) {
+                    // A class that declares no operator= with a base or member of the kind above: as
+                    // the defaulted one it is given is, each base and member assigned in turn.
+                    bool declares = false;
+                    bool can_move = false;
+                    bool templates = false;
+                    Why layout_why = Why::None;
+                    const RecordLayout* layout = layout_of(s, tt.a, tt.d, &layout_why);
+                    if (layout != nullptr && assignment_members(s, target & ~kQualMask, &declares, &can_move, &templates) && !declares && !templates &&
+                        !(layout->flags & kLayoutUnion)) {
+                        bool special = false;
+                        bool all = true;
+                        for (u32 i = 0; i < layout->base_count + layout->field_count && all; ++i) {
+                            QualType part = 0;
+                            if (i < layout->base_count) {
+                                const BasePlace bp = s->bases.data[layout->first_base + i];
+                                const RecordLayout* bl = layout_of(s, bp.decl, bp.inst, &layout_why);
+                                if (bl == nullptr || bp.is_virtual) {
+                                    all = false;
+                                    break;
+                                }
+                                part = type_record(s, tag_key(s, bl->name_decl != 0 ? bl->name_decl : bl->decl), bl->inst);
+                            } else {
+                                u32 field = s->field_decls.data[layout->first_field + (i - layout->base_count)];
+                                if (s->p->decls.data[field].kind != DeclKind::Field) continue;
+                                part = decl_type(s, field, layout->inst);
+                                if (part == 0 || is_unresolved(s, part)) {
+                                    all = false;
+                                    break;
+                                }
+                                if (type_of(s, canonical(s, part)).kind != TypeKind::Record) continue;
+                            }
+                            QualType plain_part = canonical(s, part) & ~kQualMask;
+                            QualType alone = 0;
+                            if (assigned_by_base_alone(s, plain_part, &alone)) special = true;
+                            QualType types2[2] = {type_reference(s, plain_part, false), from.kind == TypeKind::LValueRef ? type_reference(s, plain_part | kQualConst, false) : type_reference(s, plain_part, true)};
+                            Value one = {};
+                            if (!trait_value(s, trait, types2, 2, &one, why) || one.bits == 0) all = false;
+                        }
+                        if (special) {
+                            result = answer(all);
+                            if (!all) result = Answer::Unknown;
+                            break;
+                        }
+                    }
+                }
+                if (trait != Trait::IsAssignable) {
+                    QualType base = 0;
+                    if (assigned_by_base_alone(s, target & ~kQualMask, &base)) {
+                        // (An object of the class given to its base: the base's own assignment.)
+                        QualType to_base = type_reference(s, base, false);
+                        QualType from_base = from.kind == TypeKind::LValueRef ? type_reference(s, base | kQualConst, false) : type_reference(s, base, true);
+                        QualType pair_types[2] = {to_base, from_base};
+                        Value one = {};
+                        if (trait_value(s, trait, pair_types, 2, &one, why)) result = answer(one.bits != 0);
+                        break;
+                    }
                 }
                 if (trait == Trait::IsTriviallyAssignable && assignments_all_provided(s, target & ~kQualMask)) {
                     result = Answer::No;

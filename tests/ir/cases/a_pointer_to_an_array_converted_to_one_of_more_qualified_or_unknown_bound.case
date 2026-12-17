@@ -1,0 +1,21 @@
+template <class T> T&& declval();
+template <class From, class To>
+concept castable = requires { static_cast<To>(declval<From>()); };
+int pick(const int (*)[3]) { return 1; }
+int pick(const char*) { return 2; }
+int bound(const int (*)[]) { return 4; }
+int nested(const int* const (*)[]) { return 128; }
+int run() {
+  int r = 0;
+  int (*a)[3] = nullptr;
+  r += pick(a);
+  r += bound(a);
+  if constexpr (castable<int (*)[3], const int (*)[3]>) r += 8;
+  if constexpr (castable<int (*)[], const int (*)[]>) r += 16;
+  if constexpr (__is_convertible_to(const int (*)[3], int (*)[3])) r += 32;
+  if constexpr (__is_convertible_to(int (*)[3], long (*)[3])) r += 64;
+  int* (*n)[3] = nullptr;
+  r += nested(n);
+  if constexpr (__is_convertible_to(int* (*)[3], const int* (*)[3])) r += 256;
+  return r;
+}

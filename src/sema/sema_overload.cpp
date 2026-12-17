@@ -843,7 +843,59 @@ Conv convert_value_cxx(Sema* s, const Expr& arg, QualType from, Type f, QualType
             if (fpt.kind == TypeKind::Function && tpt.kind == TypeKind::Function && !(fpt.flags & kTypeUnresolvedPart) && !(tpt.flags & kTypeUnresolvedPart)) {
                 return conv_of(Rank::None);
             }
-            // Pointers to arrays that differ: not judged.
+            if (fpt.kind == TypeKind::Array && tpt.kind == TypeKind::Array && !(fpt.flags & kTypeUnresolvedPart) && !(tpt.flags & kTypeUnresolvedPart)) {
+                // Pointers to arrays of one element type that only gains qualifiers, of the same
+                // bound or to one of unknown bound: a qualification conversion ([conv.qual]),
+                // "int (*)[3]" to "const int (*)[3]" or to "const int (*)[]", and further in,
+                // "int* (*)[]" to "const int* const (*)[]".
+                QualType x = fp;
+                QualType y = tp;
+                bool ok = true;
+                bool all_const = true;
+                bool gained = false;
+                bool known = true;
+                for (u32 level = 0; level < 16 && ok && known; ++level) {
+                    const Type tx = type_of(s, x);
+                    const Type ty = type_of(s, y);
+                    if (tx.kind == TypeKind::Array && ty.kind == TypeKind::Array) {
+                        if ((tx.flags | ty.flags) & kTypeUnresolvedPart) known = false;
+                        bool from_open = (tx.flags & kTypeIncomplete) != 0;
+                        bool to_open = (ty.flags & kTypeIncomplete) != 0;
+                        if (from_open && !to_open) ok = false;
+                        if (!from_open && !to_open && tx.b != ty.b) ok = false;
+                        if (!from_open && to_open) gained = true;
+                        x = canonical(s, tx.a);
+                        y = canonical(s, ty.a);
+                        continue;
+                    }
+                    u32 qx = qt_quals(x);
+                    u32 qy = qt_quals(y);
+                    if ((qx | qy) != qy) ok = false;
+                    if (qx != qy) {
+                        gained = true;
+                        if (!all_const) ok = false;
+                    }
+                    if (!(qy & kQualConst)) all_const = false;
+                    if (tx.kind == TypeKind::Pointer && ty.kind == TypeKind::Pointer) {
+                        x = canonical(s, tx.a);
+                        y = canonical(s, ty.a);
+                        continue;
+                    }
+                    if ((x & ~kQualMask) != (y & ~kQualMask)) {
+                        bool simple = tx.kind == ty.kind && (tx.kind == TypeKind::Builtin || tx.kind == TypeKind::Record || tx.kind == TypeKind::Enum);
+                        if (!simple) known = false;
+                        ok = false;
+                    }
+                    break;
+                }
+                if (known) {
+                    if (!ok) return conv_of(Rank::None);
+                    Conv c = conv_of(Rank::Exact);
+                    c.qualifies = gained;
+                    return c;
+                }
+            }
+            // Pointers to arrays that differ otherwise, and to functions: not judged.
             if (fpt.kind == tpt.kind && (fpt.kind == TypeKind::Function || fpt.kind == TypeKind::Array)) {
                 return conv_of(Rank::Unknown);
             }
@@ -1601,9 +1653,11 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
                 if (constructors_for(s, target, elements, arg.list_count, false, true, true).kind == Overload::None) return conv_of(Rank::None);
             }
         }
-        if (!to_list && arg.list_count == 0 && constructors_for(s, target, nullptr, 0, false, true, true).kind == Overload::None) {
+        if (!to_list && arg.list_count == 0 && constructors_for(s, target, nullptr, 0, true, true, true).kind == Overload::None) {
             // (No initializer: not for a class that nothing makes from "{}", one with no default
-            // constructor, "FChaosDDFrameWriter({})" by its copy constructor.)
+            // constructor, "FChaosDDFrameWriter({})" by its copy constructor. An argument is
+            // copy-list-initialized: a default constructor that is explicit makes no conversion,
+            // "in_place_t" given "{}" beside "_Uty&&" of std::expected.)
             return conv_of(Rank::None);
         }
         if (!to_list && arg.list_count == 1 && arg.type != 0 && !is_unresolved(s, arg.type) && canonical_type(s, arg.type).builtin != Builtin::Void) {

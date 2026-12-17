@@ -1,0 +1,20 @@
+struct Text {
+  Text();
+  Text(const char* s);
+  Text(const Text&);
+  Text(Text&&) noexcept;
+  Text& operator=(Text&&) noexcept;
+  Text& operator=(const char* s);
+  Text& operator=(char c) noexcept;
+};
+struct Plain { int a; };
+int run() {
+  int r = 0;
+  if constexpr (__is_trivially_constructible(Text, const char*)) r += 1;
+  if constexpr (__is_trivially_constructible(Plain, const Plain&)) r += 2;
+  if constexpr (__is_nothrow_assignable(Text&, const char*)) r += 4;
+  if constexpr (__is_nothrow_assignable(Text&, char)) r += 8;
+  if constexpr (__is_nothrow_assignable(Text, char)) r += 16;
+  if constexpr (__is_nothrow_assignable(Text, const char*)) r += 32;
+  return r;
+}

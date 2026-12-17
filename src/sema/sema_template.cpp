@@ -3871,6 +3871,14 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
             }
             if (wanted_kind == TypeKind::Pointer && given_kind == TypeKind::Pointer) {
                 wanted_class = canonical(s, type_of(s, wanted).a);
+                // (Not what points to more qualified than what the parameter points to, which a
+                // conversion would drop: "const A<T>*" given a "volatile A<int>*", beside the
+                // "const volatile A<T>*" that takes it. A bare "const T*" takes any: T is made
+                // to hold the rest.)
+                if (type_of(s, wanted_class).kind != TypeKind::Param && type_of(s, wanted_class).kind != TypeKind::Unresolved &&
+                    (qt_quals(canonical(s, given.a)) & ~qt_quals(wanted_class) & (kQualConst | kQualVolatile)) != 0) {
+                    return 0;
+                }
                 given = canonical_type(s, given.a);
                 bool to_specialization = type_of(s, wanted_class).kind == TypeKind::Record && type_of(s, wanted_class).d != 0 &&
                                          s->insts.data[type_of(s, wanted_class).d].tmpl != 0;

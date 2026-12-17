@@ -597,6 +597,7 @@ def run_stl_test(args, test):
                 last = max([i for i, l in enumerate(text) if l.startswith("#include")] or [0])
                 text.insert(last + 1, '#include <cstdio>\n#include <cstdlib>\n#undef assert\n#define assert(...) (std::fprintf(stderr, "TRACE %d\\n", __LINE__), std::fflush(stderr), (void) ((__VA_ARGS__) || (std::abort(), 0)))')
                 joined = "\n".join(text).replace("return ss.str() == expected;", 'std::fprintf(stderr, "GOT[%d] ", (int) ss.str().size()); for (auto c : ss.str()) std::fprintf(stderr, "%c", (char) c); std::fprintf(stderr, "\\n"); return ss.str() == expected;')
+                joined = joined.replace("ss.imbue(locale(ss.getloc(), new comma));", 'ss.imbue(locale(ss.getloc(), new comma)); { comma cc; std::fprintf(stderr, "DBG direct=%c dp=%c id=%d addr=%p\\n", (char) cc.decimal_point(), (char) use_facet<numpunct<CharT>>(ss.getloc()).decimal_point(), (int) numpunct<CharT>::id._Get_index(), (void*) &numpunct<CharT>::id); }')
                 text = joined.split("\n")
                 copy = os.path.join(os.path.dirname(source), "trace_" + os.path.basename(source))
                 open(copy, "w", encoding="utf-8").write("\n".join(text))

@@ -4056,7 +4056,13 @@ static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u
         out.worst = 1;
         out.value = expr_of_declared(s, nothing, false);
     }
-    if (out.kind == Overload::None) out.surely_none = any_declared && !inherits && !copy_init && !braces;
+    if (out.kind == Overload::None) {
+        // (Not where an argument is of a class: its conversion function to the class, or to what a constructor takes,
+        // is not a candidate here, "FBox(Element.Bounds)" of a Bounds that converts to an FBox.)
+        bool class_argument = false;
+        for (u32 i = 0; i < argc; ++i) class_argument = class_argument || canonical_type(s, args[i].type).kind == TypeKind::Record;
+        out.surely_none = any_declared && !inherits && !copy_init && !braces && !class_argument;
+    }
     if (out.kind == Overload::None && !sure) out.kind = Overload::Unknown;  // some constructor is meant: one this did not see
     temp_end(temp);
     return out;

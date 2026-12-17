@@ -303,6 +303,7 @@ CcCompile cc_read(Arena* arena, Slice<Str> args) {
         else if (is(flag, "MDd")) runtime = "msvcrtd";
         else if (is(flag, "MT")) runtime = "libcmt";
         else if (is(flag, "MTd")) runtime = "libcmtd";
+        else if (is(flag, "vd0") || is(flag, "vd1") || is(flag, "vd2")) cc.vtordisp = static_cast<u32>(flag.data[2] - '0') + 1;
     }
     if (!no_default_libs) {
         Str* libs = push_array<Str>(arena, 2);

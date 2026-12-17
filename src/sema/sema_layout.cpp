@@ -323,7 +323,7 @@ u32 pack_at(const Sema* s, u32 tok) {
     return lo == 0 ? 0 : packs.data[lo - 1].value;
 }
 
-// #pragma vtordisp from token `tok` on: 0, 1 (the default) or 2.
+// #pragma vtordisp from token `tok` on: 0, 1 or 2 (the default: /vd's, else 1).
 u32 vtordisp_mode_at(const Sema* s, u32 tok) {
     const Array<PackChange>& changes = s->p->vtordisps;
     u32 lo = 0;
@@ -337,6 +337,7 @@ u32 vtordisp_mode_at(const Sema* s, u32 tok) {
         }
     }
     u32 value = lo == 0 ? 0 : changes.data[lo - 1].value;
+    if (value == 0) value = s->options.vtordisp;
     return value == 0 ? 1 : value - 1;
 }
 

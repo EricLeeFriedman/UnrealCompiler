@@ -164,7 +164,9 @@ class Program:
                 host = module[:-3] + ".host.ll"
                 conformance.retarget(module, host)
                 self.modules.append(host)
-            link = '"%s" -w %s{objects} -o {exe} -lm' % (args.clang, "" if os.name == "nt" else "-no-pie ")
+            # (libatomic: without optimisation LLVM calls it for an atomic load that is not aligned, which is what a
+            # volatile read is under the Microsoft rules clang follows for this target.)
+            link = '"%s" -w %s{objects} -o {exe} -lm%s' % (args.clang, "" if os.name == "nt" else "-no-pie ", "" if os.name == "nt" else " -latomic")
             self.test = bisect_backends.program_test(link, None, folder, args.timeout)
             self.patient_test = bisect_backends.program_test(link, None, folder, args.timeout * PATIENCE)
 

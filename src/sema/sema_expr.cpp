@@ -3911,10 +3911,39 @@ static bool template_id_functions(Typer* t, const Node& n, u32 decl, u32 inst, u
     return ok;
 }
 
+// Whether the unqualified name at `n` is certainly declared nowhere: the parser found no declaration
+// for it, no declaration in the program has the name at all (so no base class, namespace or
+// argument-dependent lookup can find one), and it is not a name the compiler provides ("__builtin_FILE",
+// "_BitScanForward": every name that begins with an underscore is left out). In code as written: not in
+// a template, not where it is only judged.
+static bool name_is_undeclared(Typer* t, const Node& n) {
+    Sema* s = t->s;
+    if (n.ref != 0 || (n.extra != 0 && n.extra != n.tok) || t->in_template || t->judging || t->body_inst != 0 || s->unevaluated != 0) return false;
+    const PpToken& word = tok_at(s, n.tok);
+    if (word.kind != Tok::Identifier || word.reserved != 0 || tok_is(s, n.tok + 1, Tok::Less) || tok_is(s, n.tok + 1, Tok::ColonColon)) return false;
+    Str text = ident_text(s, word.ident);
+    if (text.len == 0 || text.data[0] == '_') return false;
+    // (Nor "decltype(T())(f) = x;" or "T(*g)(int);", which the parser reads as expressions: a
+    // parenthesized name after a ")" is a declarator there.)
+    if (n.tok >= 2 && tok_is(s, n.tok + 1, Tok::RParen) &&
+        ((tok_is(s, n.tok - 1, Tok::LParen) && tok_is(s, n.tok - 2, Tok::RParen)) ||
+         (n.tok >= 3 && tok_is(s, n.tok - 1, Tok::Star) && tok_is(s, n.tok - 2, Tok::LParen) && tok_is(s, n.tok - 3, Tok::RParen)))) {
+        return false;
+    }
+    return !sema_name_is_declared(s, word.ident);
+}
+
+static void report_undeclared_name(Typer* t, const Node& n) {
+    if (name_is_undeclared(t, n)) sema_report(t->s, n.tok, DiagSeverity::Error, DiagCode::UndeclaredIdentifier);
+}
+
 Expr name_expr(Typer* t, u32 node, const Node& n, u32 depth) {
     u32 decl = 0;
     u32 inst = 0;
-    if (!resolve_name(t, n, &decl, &inst)) return unknown();
+    if (!resolve_name(t, n, &decl, &inst)) {
+        report_undeclared_name(t, n);
+        return unknown();
+    }
     through_variable_template_using(t->s->p, &decl);
     if (t->s->p->decls.data[decl].kind == DeclKind::VarTemplate) {
         // A variable template's specialization is a variable of the type declared, with the arguments.
@@ -5852,6 +5881,7 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
                 name.reserved = 0;
                 name.ident = operator_name;
             }
+            if (operator_name == 0 && !p->lang_c) report_undeclared_name(t, *target);
             if (name.kind != Tok::Identifier || name.reserved != 0 || argc == 0 || argc > kMaxCallArgs) return unknown();
             Expr adl_args[kMaxCallArgs] = {};
             u32 adl_at = 0;

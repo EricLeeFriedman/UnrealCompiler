@@ -11,3 +11,11 @@ int free_this() {
 }
 
 int S_ok(S* s) { return s->get(); }
+
+// A static member function and a class's operator new have none either.
+struct Stat {
+    int w;
+    static Stat* self() { return this; }   // error
+    void* operator new(unsigned long) { return this; }   // error
+    Stat* me() { return this; }
+};

@@ -910,7 +910,15 @@ Conv convert_value_cxx(Sema* s, const Expr& arg, QualType from, Type f, QualType
             QualType fm = canonical(s, f.a);
             QualType tm = canonical(s, t.a);
             if (is_unresolved(s, fm) || is_unresolved(s, tm) || is_unresolved(s, f.b) || is_unresolved(s, t.b)) return conv_of(Rank::Unknown);
-            if ((fm & ~kQualMask) != (tm & ~kQualMask) || (qt_quals(fm) | qt_quals(tm)) != qt_quals(tm)) return conv_of(Rank::None);
+            if ((fm & ~kQualMask) != (tm & ~kQualMask)) {
+                // (A member of a member pointer, "int A::* A::*" to "int const A::* const A::*": the
+                // qualifiers go in at each level, which is not worked out here.)
+                TypeKind fk = canonical_type(s, fm).kind;
+                TypeKind tk = canonical_type(s, tm).kind;
+                bool deeper = (fk == TypeKind::MemberPointer || fk == TypeKind::Pointer) && fk == tk;
+                return conv_of(deeper ? Rank::Unknown : Rank::None);
+            }
+            if ((qt_quals(fm) | qt_quals(tm)) != qt_quals(tm)) return conv_of(Rank::None);
             const Type fc = canonical_type(s, f.b);
             const Type tc = canonical_type(s, t.b);
             if (fc.kind != TypeKind::Record || tc.kind != TypeKind::Record) return conv_of(Rank::Unknown);

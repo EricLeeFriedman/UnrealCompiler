@@ -460,6 +460,7 @@ SemaCXX/lookup-through-linkage.cpp
 SemaCXX/matrix-types-pseudo-destructor.cpp
 SemaCXX/member-expr-anonymous-union.cpp
 SemaCXX/member-expr-static.cpp
+SemaCXX/member-location.cpp
 SemaCXX/member-pointer-size.cpp
 SemaCXX/ms-iunknown-template-function.cpp
 SemaCXX/ms_integer_suffix.cpp
@@ -506,6 +507,7 @@ SemaCXX/type-traits-nonobject.cpp
 SemaCXX/typeof.cpp
 SemaCXX/typo-correction-cxx17.cpp
 SemaCXX/unused-functions.cpp
+SemaCXX/unused-with-error.cpp
 SemaCXX/using-decl-pr4441.cpp
 SemaCXX/using-decl-pr4450.cpp
 SemaCXX/value-dependent-exprs.cpp

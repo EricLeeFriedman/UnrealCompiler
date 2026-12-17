@@ -392,7 +392,9 @@ def main():
         print("SKIPPED: no %s here, so the bisector was not run on a program" % args.clang)
     else:
         test_bisector(args.clang, args.work)
-        test_hang_check(args.clang, args.work)
+        # (The fuzz loop links each program for the machine it runs on, which it does on Linux only.)
+        if sys.platform.startswith("linux"):
+            test_hang_check(args.clang, args.work)
     if FAILURES:
         print("%d checks failed" % len(FAILURES))
         return 1

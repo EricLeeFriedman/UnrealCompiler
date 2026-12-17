@@ -16,7 +16,7 @@
 
 namespace uc::ucc {
 
-const char* const kCcBackendFlags[7] = {"--target=x86_64-pc-windows-msvc", "-msse4.2", "-w", "-O2", "-ffunction-sections", "-fdata-sections",
+const char* const kCcBackendFlags[8] = {"--target=x86_64-pc-windows-msvc", "-msse4.2", "-mcx16", "-w", "-O2", "-ffunction-sections", "-fdata-sections",
                                         "-mno-incremental-linker-compatible"};
 
 const char* cc_exit_reason(i32 code) {

@@ -7339,6 +7339,51 @@ static void check_union_virtual(Sema* s, u32 decl) {
     if (x != nullptr && (x->extra & kSyntaxVirtual)) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::VirtualInUnion);
 }
 
+// Whether any token of declaration `decl`'s specifiers or declarator is an attribute: attributes may
+// make declarations of the same type different functions (enable_if, target).
+static bool declared_with_attributes(Sema* s, u32 decl) {
+    const DeclSyntax* x = syntax_or_null(s, decl);
+    if (x == nullptr) return true;
+    for (u32 t = x->spec_first; t < x->decl_end && t < s->p->toks.count; ++t) {
+        if (kw_at(s, t) == Kw::attribute || kw_at(s, t) == Kw::declspec || tok_is(s, t, Tok::LSquare)) return true;
+    }
+    return false;
+}
+
+// A class defined twice in one namespace or class, and a function of a namespace defined twice with
+// one type. Only the plain cases: no template, friend, specialization, attribute or requires-clause.
+static void check_redefinition(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    bool is_class = d.kind == DeclKind::Class;
+    bool is_function = d.kind == DeclKind::Function;
+    if ((!is_class && !is_function) || !(d.flags & kDeclDefinition) || d.name == 0) return;
+    if (d.flags & (kDeclTemplated | kDeclSpecialization | kDeclFriend | kDeclHidden | kDeclLambda | kDeclPack)) return;
+    const Scope& home = p->scopes.data[d.scope];
+    if ((home.flags & kScopeTemplated) || (home.kind != ScopeKind::Namespace && !(is_class && home.kind == ScopeKind::Class))) return;
+    if (is_function && (p->lang_c || d.name >= kNameSpecial)) return;
+    if (is_function) {
+        const DeclSyntax* x = syntax_or_null(s, decl);
+        if (x == nullptr || (x->extra & (kSyntaxDefaulted | kSyntaxDeleted)) || declared_with_attributes(s, decl) || has_trailing_requires(s, decl)) return;
+    }
+    for (u32 before = d.prev_named, steps = 0; before != 0 && steps < 256; before = p->decls.data[before].prev_named, ++steps) {
+        const Decl& o = p->decls.data[before];
+        if (o.scope != d.scope || o.kind != d.kind || !(o.flags & kDeclDefinition) || (o.flags & (kDeclTemplated | kDeclSpecialization | kDeclFriend | kDeclHidden | kDeclLambda))) continue;
+        if (is_class) {
+            if ((o.flags & kDeclUnion) != (d.flags & kDeclUnion)) continue;
+            sema_report(s, d.tok, DiagSeverity::Error, DiagCode::ClassRedefined);
+            return;
+        }
+        const DeclSyntax* ox = syntax_or_null(s, before);
+        if (ox == nullptr || (ox->extra & (kSyntaxDefaulted | kSyntaxDeleted)) || declared_with_attributes(s, before) || has_trailing_requires(s, before)) continue;
+        QualType mine = decl_type(s, decl, 0);
+        QualType theirs = decl_type(s, before, 0);
+        if (mine == 0 || theirs == 0 || is_unresolved(s, mine) || is_unresolved(s, theirs) || canonical(s, mine) != canonical(s, theirs)) continue;
+        sema_report(s, d.tok, DiagSeverity::Error, DiagCode::FunctionRedefined);
+        return;
+    }
+}
+
 Expr assign_expr(Typer* t, const Node& n, u32 depth) {
     Sema* s = t->s;
     u32 right_node = s->p->nodes.data[n.first].next;
@@ -14362,6 +14407,7 @@ Str sema_print_expression_types(Sema* s, Arena* arena) {
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_incomplete_object(s, decl);
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_reference_initialized(s, decl);
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_union_virtual(s, decl);
+    for (u32 decl = 1; decl < p->decls.count; ++decl) check_redefinition(s, decl);
     Annotation a = {};
     a.s = s;
     u64 start = arena->pos;

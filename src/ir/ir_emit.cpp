@@ -10487,7 +10487,7 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
         if (str_eq(name, str_lit("_InterlockedCompareExchange128")) && argc == 4 && sc.kind == kInt) {
             // (dest, high, low, comparand): 16 bytes exchanged for high:low if they are what
             // comparand points to, which then holds what was there; whether they were. As
-            // clang-cl makes it, with the cmpxchg16b instruction (Emit::features).
+            // clang-cl makes it, with the cmpxchg16b instruction (kBuildFeatures has it).
             Val place = rvalue(e, args[0]);
             Val high = rvalue(e, args[1]);
             Val low = rvalue(e, args[2]);
@@ -10515,7 +10515,6 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
             putf(e->out, "  %.*s = extractvalue { i128, i1 } %.*s, 0\n", S(was), S(pair));
             putf(e->out, "  store i128 %.*s, ptr %.*s, align 16\n", S(was), S(comparand.text));
             putf(e->out, "  %.*s = extractvalue { i128, i1 } %.*s, 1\n", S(equal), S(pair));
-            e->features |= 1u << 4;
             Val made = {};
             made.scalar = Scalar{kInt, 8, false};
             made.text = temp_name(e);
@@ -22488,7 +22487,7 @@ static void defaulted_body(Emit* e, u32 special, const u32* params, u32 count) {
 // What the build's backend is given for every function (-msse4.2): a function's own
 // "target-features" replace those rather than add to them, so they are written first, as clang
 // writes every function's, and the function's own after them.
-constexpr const char* kBuildFeatures = "+cmov,+crc32,+cx8,+fxsr,+mmx,+popcnt,+sse,+sse2,+sse3,+sse4.1,+sse4.2,+ssse3,+x87";
+constexpr const char* kBuildFeatures = "+cmov,+crc32,+cx16,+cx8,+fxsr,+mmx,+popcnt,+sse,+sse2,+sse3,+sse4.1,+sse4.2,+ssse3,+x87";
 
 // How function `fn` is to be inlined, as clang writes it: "alwaysinline" where a declaration
 // says "__forceinline" (Unreal's FORCEINLINE), "noinline" where one says
@@ -23052,8 +23051,8 @@ bool emit_function(Module* m, u32 fn, u32 inst, Str name, const char** why) {
             // own, kBuildFeatures.)
             u64 mark = arena_pos(e->scratch);
             putf(e->scratch, " \"target-features\"=\"%s", kBuildFeatures);
-            const char* names[] = {"+sha", "+aes", "+pclmul", "+f16c", "+cx16"};
-            for (u32 i = 0; i < 5; ++i) {
+            const char* names[] = {"+sha", "+aes", "+pclmul", "+f16c"};
+            for (u32 i = 0; i < 4; ++i) {
                 if (e->features & (1u << i)) putf(e->scratch, ",%s", names[i]);
             }
             put(e->scratch, str_lit("\""));

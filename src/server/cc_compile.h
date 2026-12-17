@@ -97,6 +97,6 @@ const char* cc_exit_reason(i32 code);
 
 // The flags full_build.py's LLVM step gives clang: the build's /Ox as -O2, and a zero time stamp
 // in the COFF header so that the same module always makes the same bytes.
-extern const char* const kCcBackendFlags[7];
+extern const char* const kCcBackendFlags[8];
 
 }  // namespace uc::ucc

@@ -105,6 +105,9 @@ u32 param_depth(Sema* s, u32 param) {
                 p->decls.data[cls.parent].kind == DeclKind::ClassTemplate && p->scopes.data[scope.parent].kind != ScopeKind::TemplateParams) {
                 ++depth;
             }
+            // (So is a partial specialization written outside its namespace, "template <class T>
+            // struct N::C<A<T>> { template <class U> struct B; };": its scope is in N's too.)
+            if ((cls.flags & kDeclSpecialization) && has_own_params(s, scope.owner) && p->scopes.data[scope.parent].kind != ScopeKind::TemplateParams) ++depth;
         }
     }
     // A member template defined outside a class the program specializes itself,
@@ -3650,6 +3653,9 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
             // nothing is deduced from, [temp.deduct.type]/5.1.)
             if (lt.kind == TypeKind::Unresolved && static_cast<Why>(lt.a) == Why::Dependent) not_a_list = true;
             if (not_a_list) continue;
+            // (Or "std::initializer_list<typename C::value_type>", whose element names nothing that
+            // is deduced from it: the list is converted once C is known from the other arguments.)
+            if (!names_deducible(s, param, 0)) continue;
             return -1;
         }
         if (args[i].type == 0) return -1;

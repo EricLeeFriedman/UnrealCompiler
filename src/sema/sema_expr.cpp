@@ -6270,6 +6270,12 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
             sema_report(s, target->tok, DiagSeverity::Error, DiagCode::NoMatchingFunction);
         }
     }
+    if (r.kind != Overload::Chosen && r.why == kWhyAmbiguous && r.surely_ambiguous && !p->lang_c && !t->judging && !t->in_template && t->body_inst == 0 &&
+        s->unevaluated == 0 && target->kind == NodeKind::Name && set_at == ~0u && templates_at == ~0u && !any_list && written_less == 0) {
+        // (Two functions that are not templates, every argument by a standard conversion, and no
+        // rule left out that would decide it: an error.)
+        sema_report(s, target->tok, DiagSeverity::Error, DiagCode::AmbiguousCall);
+    }
     if (r.kind != Overload::Chosen && r.why == kWhyAmbiguous && r.surely_ambiguous && t->judging) {
         // (Where it is judged whether the call is well-formed, a call no candidate is certainly
         // the best for is not: "decltype(CoerceToPointer<T>(std::declval<U>()))".)

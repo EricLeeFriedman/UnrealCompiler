@@ -2454,6 +2454,12 @@ bool parse_simple_declaration(Parser* p, DeclCtx ctx, u32 end, bool* range) {
                 return fail(p, "expected a type");
             }
             u32 decl = declare_entity(p, &ds, &d, ctx);
+            // (A C++ function with no type that is no constructor, destructor, conversion or deduction guide:
+            // sema reports it.)
+            if (decl != 0 && !p->lang_c && !ds.has_type && !ds.is_typedef && d.is_function && ctx != DeclCtx::Block && d.name != 0 && d.name < kNameSpecial &&
+                !(d.flags & (kNameIsConstructor | kNameIsDestructor | kNameIsConversion)) && !d.has_trailing_return && !(p->decls.data[decl].flags & kDeclFriend)) {
+                syntax_of(p, decl)->extra |= kSyntaxNoType;
+            }
             if (d.knr_open != 0 && d.is_function && !ds.is_typedef && decl != 0 && !knr_declarations(p, decl, d.knr_open)) return false;
             bool ok = true;
             if (d.is_function && !ds.is_typedef) {

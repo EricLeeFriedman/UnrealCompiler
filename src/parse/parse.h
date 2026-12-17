@@ -354,6 +354,7 @@ enum : u32 {
     kSyntaxStatic = 1 << 3,
     kSyntaxDefaulted = 1 << 4, // "= default"
     kSyntaxDeleted = 1 << 5,   // "= delete"
+    kSyntaxNoType = 1u << 30,  // Function: written with no type, and no constructor, destructor or conversion
 };
 
 // Decl::reserved of a Function, FunctionTemplate, Var or Field, in its high bits: the access it

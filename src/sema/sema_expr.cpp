@@ -6270,6 +6270,19 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
             sema_report(s, target->tok, DiagSeverity::Error, DiagCode::NoMatchingFunction);
         }
     }
+    if (r.kind == Overload::Chosen && !p->lang_c && !t->judging && !t->in_template && t->body_inst == 0 && s->unevaluated == 0 && target->kind == NodeKind::Name &&
+        set_at == ~0u && templates_at == ~0u && !any_list && written_less == 0 && p->decls.data[r.decl].kind == DeclKind::Function &&
+        !(p->decls.data[r.decl].flags & kDeclTemplated) && r.inst == 0) {
+        // A call whose best function is declared "= delete": an error, where the call is typed as written.
+        // (Not with an argument that is a function or points to one: sema does not rank the conversion that drops "noexcept".)
+        bool plain_args = true;
+        for (u32 i = 0; i < argc && plain_args; ++i) {
+            const Type written_type = args[i].type != 0 ? canonical_type(s, args[i].type) : Type{};
+            if (written_type.kind == TypeKind::Function || (written_type.kind == TypeKind::Pointer && canonical_type(s, written_type.a).kind == TypeKind::Function)) plain_args = false;
+        }
+        const DeclSyntax* dx = plain_args ? syntax_or_null(s, r.decl) : nullptr;
+        if (dx != nullptr && (dx->extra & kSyntaxDeleted)) sema_report(s, target->tok, DiagSeverity::Error, DiagCode::DeletedFunction);
+    }
     if (r.kind != Overload::Chosen && r.why == kWhyAmbiguous && r.surely_ambiguous && t->judging) {
         // (Where it is judged whether the call is well-formed, a call no candidate is certainly
         // the best for is not: "decltype(CoerceToPointer<T>(std::declval<U>()))".)
@@ -7200,6 +7213,14 @@ void report_invalid_conversion(Sema* s, Typer* t, QualType type, u32 value_node)
         if (expr_converts(s, value, canonical(s, type) & ~kQualMask) != 0) return;
     }
     sema_report(s, p->nodes.data[value_node].tok, DiagSeverity::Error, DiagCode::InvalidConversion);
+}
+
+// An object of a class made by a call of its constructors that none can take: an error, where
+// the class's constructors were all seen (OverloadResult::surely_none), in code as written (not a
+// template, not only judged).
+static void report_no_constructor(Sema* s, Typer* t, u32 tok, const OverloadResult& r) {
+    if (!r.surely_none || r.kind == Overload::Chosen || s->p->lang_c || t->in_template || t->judging || t->body_inst != 0 || s->unevaluated != 0) return;
+    sema_report(s, tok, DiagSeverity::Error, DiagCode::NoMatchingConstructor);
 }
 
 // A variable of a number, an enumeration or a pointer type "T x = e;" (or "T x(e);").
@@ -11648,6 +11669,7 @@ static Str annotate_declarations(Sema* s, Typer* t, u32 node, Arena* scratch) {
         }
         bool direct = d.init != 0 && (p->nodes.data[d.init].kind == NodeKind::ParenInit || p->nodes.data[d.init].kind == NodeKind::InitList);
         OverloadResult r = constructor_for(t, type, d.init, direct, 0);
+        if (d.init != 0 && p->nodes.data[d.init].kind == NodeKind::ParenInit) report_no_constructor(s, t, d.tok, r);
         if (r.kind == Overload::None || (r.kind == Overload::Chosen && r.implicit == kImplicitAggregate)) {
             put_text(scratch, str_lit("-"));
         } else if (r.kind == Overload::Chosen) {
@@ -11701,6 +11723,7 @@ static Str annotate_construction(Sema* s, Typer* t, u32 node, Arena* scratch) {
         r = constructor_for(t, type, node, false, 0);
     }
     if (r.kind == Overload::None) return Str{};
+    report_no_constructor(s, t, n.tok, r);
     if (r.kind != Overload::Chosen) {
         const char* why = overload_why_name(r.why);
         u64 length = std::strlen(why);

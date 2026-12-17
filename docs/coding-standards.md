@@ -123,7 +123,7 @@ What remains in the tree today:
 These rules are about how data is laid out and walked. They apply to all new code, and the
 backend (`src/backend`) is written to them from its first file.
 
-- **Where there is one, there are many.** Design for the batch, not the item. A function takes a
+- **Write for batches, not single items.** Design for the batch, not the item. A function takes a
   `Slice` of things and loops inside, instead of being called once per thing; a pass walks all the
   instructions of a function, all the functions of a module. There is no `Instruction` object with
   methods: there is an array of instructions and code that transforms the array. A function that

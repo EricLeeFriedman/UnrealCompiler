@@ -19,8 +19,7 @@ that are easiest to break by habit:
 - **No exceptions, no RTTI.**
 - **Shared counters** are plain integers accessed through `base/atomic.h`.
 - **Refer to data by 32-bit index or `Id<Tag>`**, not by pointer.
-- **Where there is one, there are many.** Write for the batch: functions take a `Slice` and loop
-  inside; data of one kind lives in a flat array, with fields laid out for the pass that reads
+- **Write for batches, not single items.** Functions take a `Slice` and loop inside; data of one kind lives in a flat array, with fields laid out for the pass that reads
   them. No per-item objects, linked nodes or virtual calls.
 - **Parallel by construction.** A unit of work reads shared data nobody writes and writes only its
   own arena, so units run on any thread with no locks, and output is the same at any thread count.

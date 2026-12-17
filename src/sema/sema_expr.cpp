@@ -10289,6 +10289,22 @@ QualType decltype_type(Sema* s, u32 tok, Env env, bool* invalid) {
         // C's "typeof(hot)" of an enumerator: an int, as C's enumerators are.
         return type_builtin(s, Builtin::Int);
     }
+    {
+        // "decltype(__func__)" (and "__FUNCTION__"): the predefined variable's own type, an array of
+        // const char, not a reference to it as an expression that is an lvalue has.
+        const Node& named = p->nodes.data[*kept];
+        if (named.kind == NodeKind::String && fn != 0 && named.extra == named.tok + 1 && kw_at(s, named.tok) == Kw::func_name) {
+            Typer t = {};
+            t.s = s;
+            t.env = env;
+            t.function = env.of;
+            t.judging = true;
+            ++s->unevaluated;
+            Expr e = type_expr(&t, *kept, 0);
+            --s->unevaluated;
+            if (e.type != 0 && !is_unresolved(s, e.type)) return e.type;
+        }
+    }
     if (fn == 0 && env.inst == 0) {
         // In no function and no template: "decltype(x) x;" defining a variable of a namespace
         // declared before, an unparenthesized name of a variable is that variable's type.

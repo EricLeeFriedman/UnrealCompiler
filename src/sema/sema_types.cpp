@@ -529,17 +529,8 @@ bool sema_name_is_declared(Sema* s, u32 ident) {
         for (u32 d = 1; d < p->decls.count; ++d) {
             if (p->decls.data[d].name != 0) s->declared_names.put(p->decls.data[d].name, 1);
         }
-        // ("import m;" and "module m;": what m exports is not read, so any name may be declared there.)
-        for (u32 t = 1; t + 1 < p->toks.count && !s->names_from_modules; ++t) {
-            const PpToken& word = p->toks.data[t];
-            if (word.kind != Tok::Identifier || (word.ident != p->keywords->words[kWord_import_] && word.ident != p->keywords->words[kWord_module_])) continue;
-            Tok before = p->toks.data[t - 1].kind;
-            Tok after = p->toks.data[t + 1].kind;
-            bool at_start = before == Tok::Semi || before == Tok::RBrace || kw_of(p->toks.data[t - 1]) == Kw::export_;
-            s->names_from_modules = at_start && (after == Tok::Identifier || after == Tok::Colon || after == Tok::Less || after == Tok::StringLiteral);
-        }
     }
-    if (s->names_from_modules) return true;
+    if (p->module_unit != 0) return true;  // (what a module exports is not read: any name may be declared there)
     return s->declared_names.find(ident) != nullptr;
 }
 
@@ -561,6 +552,7 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::MemberWithoutObject: return "a member function that is not static is called without an object";
         case DiagCode::MemberInitializerName: return "a member initializer names no member or base class";
         case DiagCode::IncompleteObject: return "a variable or field has the type of a class that is never defined";
+        case DiagCode::IncompleteType: return "sizeof or alignof of a class that is never defined";
         case DiagCode::ClassRedefined: return "a class is defined twice in one scope";
         case DiagCode::EnumeratorRedefined: return "an enumerator is declared twice in one scope";
         case DiagCode::FunctionWithoutType: return "a function is declared with no type";

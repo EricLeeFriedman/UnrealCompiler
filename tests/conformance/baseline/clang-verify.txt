@@ -26,9 +26,9 @@ C/C99/n629.c
 C/C99/n725.c
 C/drs/dr464.c
 C/drs/dr483.c
-CXX/basic/basic.link/p2.cpp
 CXX/basic/basic.link/p6.cpp
 CXX/basic/basic.lookup/basic.lookup.argdep/p2-template-id.cpp
+CXX/basic/basic.lookup/basic.lookup.argdep/p4-friend-in-reachable-class.cpp
 CXX/basic/basic.lookup/basic.lookup.classref/p3.cpp
 CXX/basic/basic.lookup/basic.lookup.classref/p4-cxx11.cpp
 CXX/basic/basic.lookup/basic.lookup.qual/namespace.qual/p3.cpp
@@ -57,6 +57,7 @@ CXX/conv/conv.prom/p5.cpp
 CXX/conv/conv.ptr/p2.cpp
 CXX/conv/conv.qual/pr6089.cpp
 CXX/dcl.dcl/basic.namespace/namespace.def/p2.cpp
+CXX/dcl.dcl/basic.namespace/namespace.def/p8.cpp
 CXX/dcl.dcl/basic.namespace/namespace.udecl/p10.cpp
 CXX/dcl.dcl/basic.namespace/namespace.udecl/p13.cpp
 CXX/dcl.dcl/basic.namespace/namespace.udir/p6.cpp
@@ -97,8 +98,15 @@ CXX/expr/p9.cpp
 CXX/lex/lex.literal/lex.ccon/p1.cpp
 CXX/lex/lex.literal/lex.string/p4.cpp
 CXX/lex/lex.trigraph/p3.cpp
+CXX/module/dcl.dcl/dcl.module/p5.cpp
 CXX/module/module.context/p7.cpp
+CXX/module/module.reach/p4/TransitiveImport.cpp
+CXX/module/module.unit/p7/t1.cpp
+CXX/module/module.unit/p7/t2.cpp
 CXX/module/module.unit/p7/t3.cpp
+CXX/module/module.unit/p7/t4.cpp
+CXX/module/module.unit/p7/t5.cpp
+CXX/module/module.unit/p7/t7.cpp
 CXX/module/module.unit/p7/t8.cpp
 CXX/over/over.built/p14.cpp
 CXX/over/over.built/p18.cpp
@@ -124,6 +132,8 @@ CXX/special/class.copy/p18-cxx11.cpp
 CXX/special/class.copy/p25-0x.cpp
 CXX/special/class.copy/p8-cxx11.cpp
 CXX/special/class.dtor/p2.cpp
+CXX/special/class.free/p1.cpp
+CXX/special/class.free/p6.cpp
 CXX/stmt.stmt/stmt.select/stmt.switch/p2-0x.cpp
 CXX/temp/temp.arg/temp.arg.type/p2-cxx0x.cpp
 CXX/temp/temp.constr/temp.constr.order/non-template-functions.cpp
@@ -176,6 +186,7 @@ CXX/temp/temp.spec/temp.explicit/p3-0x.cpp
 CXX/temp/temp.spec/temp.explicit/p6.cpp
 FixIt/fixit-static-assert.cpp
 FixIt/no-typo.c
+FixIt/typo-using.cpp
 Lexer/badstring_in_if0.c
 Lexer/comment-utf8.c
 Lexer/cxx0x_raw_string_delim_length.cpp
@@ -202,6 +213,7 @@ Parser/compound_literal.c
 Parser/control-scope.c
 Parser/cxx-ambig-paren-expr-asan.cpp
 Parser/cxx-bool.cpp
+Parser/cxx-concepts-ambig-constraint-expr.cpp
 Parser/cxx-extern-c-array.cpp
 Parser/cxx-template-recovery.cpp
 Parser/cxx-typeid.cpp
@@ -350,6 +362,7 @@ Sema/struct-cast.c
 Sema/suppress-deprecated.c
 Sema/typedef-prototype.c
 Sema/typo-correction-ambiguity.c
+Sema/typo-correction-ambiguity.cpp
 Sema/typo-correction-no-hang.cpp
 Sema/undefined-internal-typeof-c23.c
 Sema/unnamed-bitfield-init.c
@@ -482,6 +495,7 @@ SemaCXX/overload-value-dep-arg.cpp
 SemaCXX/overloaded-builtin-operators-0x.cpp
 SemaCXX/override-in-system-header.cpp
 SemaCXX/placement-new-ms-__noop.cpp
+SemaCXX/pr18284-crash-on-invalid.cpp
 SemaCXX/pr50497-crash-typeid.cpp
 SemaCXX/pr62174.cpp
 SemaCXX/pr98102.cpp
@@ -491,6 +505,7 @@ SemaCXX/predefined-expr-msvc.cpp
 SemaCXX/prefetch-enum.cpp
 SemaCXX/ptrtomember-overload-resolution.cpp
 SemaCXX/qualified-member-enum.cpp
+SemaCXX/qualified-names-diag.cpp
 SemaCXX/rdar42746401.cpp
 SemaCXX/recursive-lambda.cpp
 SemaCXX/restrict-this.cpp

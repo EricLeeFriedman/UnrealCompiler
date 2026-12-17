@@ -5849,14 +5849,54 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
             if (name.kind != Tok::Identifier || name.reserved != 0 || argc == 0 || argc > kMaxCallArgs) return unknown();
             Expr adl_args[kMaxCallArgs] = {};
             u32 adl_at = 0;
+            u32 overloaded_arg = ~0u;  // an argument that names several functions, "h(g)" with a g of two overloads
             for (; adl_at < listed; ++adl_at) {
                 adl_args[adl_at] = arg_type(adl_at);
-                if (adl_args[adl_at].type == 0) return unknown();
+                if (adl_args[adl_at].type == 0) {
+                    if (overloaded_arg != ~0u || written_less != 0 || !names_overloads(adl_at)) return unknown();
+                    overloaded_arg = adl_at;
+                }
+            }
+            OverloadResult r = {};
+            if (overloaded_arg != ~0u) {
+                // Looked at once for each function the name has, as the argument: the namespaces of
+                // all of them are looked in, and the one function the call can be of is the one chosen
+                // for exactly one of them ([over.over], [basic.lookup.argdep]/4).
+                u32 named = written_args[overloaded_arg].use == 0 ? written_args[overloaded_arg].node : 0;
+                while (named != 0 && p->nodes.data[named].kind == NodeKind::Paren) named = p->nodes.data[named].first;
+                if (named != 0 && p->nodes.data[named].kind == NodeKind::Unary && p->nodes.data[named].op == static_cast<u32>(Tok::Amp)) named = p->nodes.data[named].first;
+                while (named != 0 && p->nodes.data[named].kind == NodeKind::Paren) named = p->nodes.data[named].first;
+                u32 fns[8] = {};
+                u32 fn_count = 0;
+                if (named == 0 || p->nodes.data[named].kind != NodeKind::Name || !function_overloads(s, p->nodes.data[named].ref, fns, &fn_count) || fn_count > 8) return unknown();
+                QualType types[8] = {};
+                for (u32 k = 0; k < fn_count; ++k) {
+                    if (p->decls.data[fns[k]].kind != DeclKind::Function || (p->decls.data[fns[k]].flags & kDeclTemplated)) return unknown();
+                    types[k] = decl_type(s, fns[k], 0);
+                    if (types[k] == 0 || is_unresolved(s, types[k])) return unknown();
+                }
+                u32 chosen_count = 0;
+                for (u32 k = 0; k < fn_count; ++k) {
+                    Expr as_function = lvalue(types[k]);
+                    adl_args[overloaded_arg] = as_function;
+                    for (u32 m = 0; m < fn_count; ++m) s->adl_extra[m] = types[m];
+                    s->adl_extra_count = fn_count;
+                    s->lookup_before = target->tok;
+                    s->lookup_adl_all = t->body_inst != 0 || t->judging;
+                    OverloadResult one = resolve_call(s, t->function, 0, name.ident, 0, nullptr, adl_args, argc, true, nullptr, 0);
+                    s->adl_extra_count = 0;
+                    if (one.kind == Overload::Chosen) {
+                        if (chosen_count == 0) r = one;
+                        ++chosen_count;
+                    }
+                }
+                if (chosen_count != 1) return unknown();
             }
             s->lookup_before = target->tok;
             s->lookup_adl_all = t->body_inst != 0 || t->judging;
-            OverloadResult r = {};
-            if (written_less != 0) {
+            if (overloaded_arg != ~0u) {
+                // (r is the one call chosen above.)
+            } else if (written_less != 0) {
                 // "Get<R>(Rs, ...)" with no Get in sight: the function templates the arguments'
                 // namespaces have, with those template arguments first ([temp.arg.explicit] 8).
                 if (operator_name != 0 || !plain) return unknown();

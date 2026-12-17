@@ -472,6 +472,12 @@ enum class DiagCode : u16 {
     NoMatchingConstructor,
     InvalidConversion,
     ConstexprNotConstant,
+    JumpOutsideLoop,
+    CaseOutsideSwitch,
+    UndeclaredLabel,
+    IncompleteObject,
+    ReferenceWithoutInitializer,
+    VirtualInUnion,
     DeletedFunction,
     Count,
 };

@@ -7275,6 +7275,58 @@ static void check_constexpr_variable(Sema* s, u32 decl) {
     sema_report(s, init.tok, DiagSeverity::Error, DiagCode::ConstexprNotConstant);
 }
 
+// A variable or field whose type is a class the translation unit never defines: an error, wherever
+// the object is. (A class defined later is incomplete up to its definition, which is not judged; nor are
+// templates, extern declarations, static data members, or what is not plainly a class.)
+static void check_incomplete_object(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if (d.kind != DeclKind::Var && d.kind != DeclKind::Field) return;
+    if ((d.flags & (kDeclTemplated | kDeclSpecialization | kDeclFriend | kDeclHidden | kDeclPack)) || d.name == 0 || d.name >= kNameSpecial) return;
+    const Scope& home = p->scopes.data[d.scope];
+    if ((home.flags & kScopeTemplated) || home.kind == ScopeKind::TemplateParams || (d.kind == DeclKind::Var && home.kind == ScopeKind::Class)) return;
+    if (d.kind == DeclKind::Var && (has_specifier(s, decl, Kw::extern_) || has_specifier(s, decl, Kw::typedef_))) return;
+    if (decl_is_dependent(s, decl)) return;
+    QualType type = decl_type(s, decl, 0);
+    if (type == 0 || is_unresolved(s, type)) return;
+    Type c = canonical_type(s, type);
+    for (u32 steps = 0; c.kind == TypeKind::Array && steps < 8; ++steps) c = canonical_type(s, c.a);
+    if (c.kind != TypeKind::Record || c.d != 0 || c.a == 0) return;
+    const Decl& cls = p->decls.data[c.a];
+    if ((cls.kind != DeclKind::Class) || (cls.flags & (kDeclTemplated | kDeclSpecialization)) || (p->scopes.data[cls.scope].flags & kScopeTemplated)) return;
+    if (tag_definition(s, c.a) != 0) return;
+    sema_report(s, d.tok, DiagSeverity::Error, DiagCode::IncompleteObject);
+}
+
+// "int& r;" of a variable that is no member, parameter or extern declaration: a reference must be given
+// what it refers to. Only where the declarator ends with ";" or "," (not a range-for, a handler's or a
+// condition's variable, which are not initialised there).
+static void check_reference_initialized(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if (d.kind != DeclKind::Var || d.init != 0 || (d.flags & (kDeclTemplated | kDeclSpecialization | kDeclFriend | kDeclHidden | kDeclPack)) || d.name == 0 || d.name >= kNameSpecial) return;
+    const Scope& home = p->scopes.data[d.scope];
+    if ((home.flags & kScopeTemplated) || home.kind == ScopeKind::TemplateParams || home.kind == ScopeKind::Class) return;
+    if (has_specifier(s, decl, Kw::extern_) || has_specifier(s, decl, Kw::typedef_) || decl_is_dependent(s, decl)) return;
+    if (!tok_is(s, d.tok + 1, Tok::Semi) && !tok_is(s, d.tok + 1, Tok::Comma)) return;
+    QualType type = decl_type(s, decl, 0);
+    if (type == 0 || is_unresolved(s, type)) return;
+    TypeKind kind = canonical_type(s, type).kind;
+    if (kind != TypeKind::LValueRef && kind != TypeKind::RValueRef) return;
+    sema_report(s, d.tok, DiagSeverity::Error, DiagCode::ReferenceWithoutInitializer);
+}
+
+// A union's member function declared "virtual".
+static void check_union_virtual(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if (d.kind != DeclKind::Function || d.scope == 0 || (d.flags & kDeclFriend)) return;
+    const Scope& home = p->scopes.data[d.scope];
+    if (home.kind != ScopeKind::Class || home.owner == 0 || !(p->decls.data[home.owner].flags & kDeclUnion)) return;
+    const DeclSyntax* x = syntax_or_null(s, decl);
+    if (x != nullptr && (x->extra & kSyntaxVirtual)) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::VirtualInUnion);
+}
+
 Expr assign_expr(Typer* t, const Node& n, u32 depth) {
     Sema* s = t->s;
     u32 right_node = s->p->nodes.data[n.first].next;
@@ -14200,6 +14252,85 @@ bool body_operator_reversed(Typer* t, u32 node) {
     return t->s->callees.find(reversed_key(node_key(t, node))) != nullptr;
 }
 
+// The statements of a function body that are written wrong whatever their types are: break and
+// continue outside a loop, case and default outside a switch, a goto to a label the function does
+// not have. Only the statements are walked; an expression holds none the
+// function's own (a lambda's body is a function of its own, a statement expression is not looked into).
+struct StatementCheck {
+    Sema* s;
+    u32 labels[64];
+    u32 label_count;
+    u32 gotos[64];
+    u32 goto_count;
+    bool overflow;
+};
+
+static void check_statements(StatementCheck* c, u32 node, u32 loops, u32 switches, u32 depth) {
+    const Parser* p = c->s->p;
+    for (; node != 0; node = p->nodes.data[node].next) {
+        const Node& n = p->nodes.data[node];
+        u32 inner_loops = loops;
+        u32 inner_switches = switches;
+        switch (n.kind) {
+            case NodeKind::Break:
+                if (loops == 0 && switches == 0) sema_report(c->s, n.tok, DiagSeverity::Error, DiagCode::JumpOutsideLoop);
+                continue;
+            case NodeKind::Continue:
+                if (loops == 0) sema_report(c->s, n.tok, DiagSeverity::Error, DiagCode::JumpOutsideLoop);
+                continue;
+            case NodeKind::Case:
+            case NodeKind::Default:
+                if (switches == 0) sema_report(c->s, n.tok, DiagSeverity::Error, DiagCode::CaseOutsideSwitch);
+                break;
+            case NodeKind::Label: {
+                if (c->label_count < 64) {
+                    // (Not whether a name is used twice: GNU's "__label__" declares a label of one block.)
+                    c->labels[c->label_count++] = n.tok;
+                } else {
+                    c->overflow = true;
+                }
+                break;
+            }
+            case NodeKind::Goto:
+                if (n.op == 0 && n.extra != 0) {
+                    if (c->goto_count < 64) c->gotos[c->goto_count++] = n.extra;
+                    else c->overflow = true;
+                }
+                continue;
+            case NodeKind::While:
+            case NodeKind::Do:
+            case NodeKind::For:
+            case NodeKind::RangeFor: ++inner_loops; break;
+            case NodeKind::Switch: ++inner_switches; break;
+            case NodeKind::Body:
+            case NodeKind::Compound:
+            case NodeKind::If:
+            case NodeKind::Try:
+            case NodeKind::Handler:
+            case NodeKind::SehTry:
+            case NodeKind::SehExcept:
+            case NodeKind::SehFinally: break;
+            default: continue;  // an expression, a declaration: no statement of this function inside
+        }
+        if (depth < 200) check_statements(c, n.first, inner_loops, inner_switches, depth + 1);
+    }
+}
+
+static void check_function_statements(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if (d.kind != DeclKind::Function || d.init == 0 || p->nodes.data[d.init].kind != NodeKind::Body) return;
+    StatementCheck c = {};
+    c.s = s;
+    check_statements(&c, d.init, 0, 0, 0);
+    if (c.overflow) return;
+    for (u32 g = 0; g < c.goto_count; ++g) {
+        bool found = false;
+        for (u32 l = 0; l < c.label_count && !found; ++l) found = tok_at(s, c.labels[l]).ident == tok_at(s, c.gotos[g]).ident;
+        if (!found) sema_report(s, c.gotos[g], DiagSeverity::Error, DiagCode::UndeclaredLabel);
+    }
+}
+
 Str sema_print_expression_types(Sema* s, Arena* arena) {
     const Parser* p = s->p;
     expression_tables_begin(s);
@@ -14215,6 +14346,10 @@ Str sema_print_expression_types(Sema* s, Arena* arena) {
         s->expr_info.data[d.init] = kPrvalue;
     }
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_constexpr_variable(s, decl);
+    for (u32 decl = 1; decl < p->decls.count; ++decl) check_function_statements(s, decl);
+    for (u32 decl = 1; decl < p->decls.count; ++decl) check_incomplete_object(s, decl);
+    for (u32 decl = 1; decl < p->decls.count; ++decl) check_reference_initialized(s, decl);
+    for (u32 decl = 1; decl < p->decls.count; ++decl) check_union_virtual(s, decl);
     Annotation a = {};
     a.s = s;
     u64 start = arena->pos;

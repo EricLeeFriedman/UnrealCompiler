@@ -7445,6 +7445,24 @@ static void check_redefinition(Sema* s, u32 decl) {
     }
 }
 
+// "x = 1;" or "x += 1;" where x is a variable or parameter declared with a const number, pointer
+// or enumeration type: an error. Only the plain name of such a variable, and not in a template.
+static void report_const_assignment(Typer* t, const Node& n) {
+    Sema* s = t->s;
+    const Parser* p = s->p;
+    if (t->in_template || t->judging || t->body_inst != 0 || s->unevaluated != 0) return;
+    const Node& left = p->nodes.data[n.first];
+    if (left.kind != NodeKind::Name || left.ref == 0 || left.ref >= p->decls.count) return;
+    const Decl& d = p->decls.data[left.ref];
+    if ((d.kind != DeclKind::Var && d.kind != DeclKind::Param) || (d.flags & (kDeclTemplated | kDeclSpecialization)) || decl_is_dependent(s, left.ref)) return;
+    if (p->scopes.data[d.scope].kind == ScopeKind::Class || (p->scopes.data[d.scope].flags & kScopeTemplated)) return;
+    QualType type = decl_type(s, left.ref, 0);
+    if (type == 0 || is_unresolved(s, type) || !(qt_quals(canonical(s, type)) & kQualConst)) return;
+    const TypeKind k = canonical_type(s, type).kind;
+    if (k != TypeKind::Builtin && k != TypeKind::Pointer && k != TypeKind::Enum) return;
+    sema_report(s, n.tok, DiagSeverity::Error, DiagCode::AssignToConst);
+}
+
 Expr assign_expr(Typer* t, const Node& n, u32 depth) {
     Sema* s = t->s;
     u32 right_node = s->p->nodes.data[n.first].next;
@@ -7456,6 +7474,7 @@ Expr assign_expr(Typer* t, const Node& n, u32 depth) {
         t->invalid = true;
         return unknown();
     }
+    report_const_assignment(t, n);
     operands[1] = type_expr(t, right_node, depth + 1);
     if (static_cast<Tok>(n.op) == Tok::Equal && operands[0].category == kLvalue) report_invalid_conversion(s, t, operands[0].type, right_node);
     // (The operator's token, where the using-directives of the blocks around it are found: "using

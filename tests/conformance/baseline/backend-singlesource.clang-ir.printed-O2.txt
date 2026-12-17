@@ -37,7 +37,6 @@ Benchmarks/Shootout/matrix.c
 Benchmarks/Shootout/methcall.c
 Benchmarks/Shootout/nestedloop.c
 Benchmarks/Shootout/objinst.c
-Benchmarks/Shootout/random.c
 Benchmarks/Shootout/sieve.c
 Benchmarks/Stanford/Bubblesort.c
 Benchmarks/Stanford/FloatMM.c

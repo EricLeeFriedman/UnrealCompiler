@@ -65,6 +65,7 @@ sys.path.insert(0, os.path.join(REPO, "tools", "ir"))
 import gen_ir_cases  # noqa: E402  (retargeting and the host runtime)
 sys.path.insert(0, os.path.join(REPO, "tools", "backend"))
 import backends  # noqa: E402  (a module to an object, objects to a result)
+import split_module  # noqa: E402  (a module as two that link in its place)
 
 PINS = {
     "llvm-project": ("https://github.com/llvm/llvm-project.git", "llvmorg-20.1.8", ["clang/test"]),
@@ -636,16 +637,55 @@ def first_difference(got, expected):
     return f"line {first + 1}: got {a[first]!r}, expected {b[first]!r}"
 
 
+MIXED_SEED = 1
+
+
+def mixed_pieces(args, folder, modules):
+    """([(module path, backend)], None, None): every module as two (tools/backend/split_module.py), a
+    random half of its functions for the candidate and everything else for the reference. Or
+    ([], "not-counted", why) when no function of the program can go to the candidate."""
+    pieces, moved = [], 0
+    for i, path in enumerate(modules):
+        text = open(path, encoding="utf-8", errors="surrogateescape", newline="").read()
+        try:
+            module = split_module.Module(text)
+            chosen = split_module.half(module, MIXED_SEED)
+            rest_text, chosen_text = module.split(chosen) if chosen else (text, "")
+        except Exception as e:  # (text the splitter does not follow: the program is not mixed)
+            return [], "not-counted", f"the module was not split: {e}"
+        if not chosen:
+            pieces.append((path, args.reference))
+            continue
+        moved += len(chosen)
+        for name, piece, backend in (("rest", rest_text, args.reference), ("chosen", chosen_text, args.candidate)):
+            piece_path = os.path.join(folder, f"mixed{i}.{name}.ll")
+            with open(piece_path, "w", encoding="utf-8", errors="surrogateescape", newline="") as f:
+                f.write(piece)
+            pieces.append((piece_path, backend))
+    if not moved:
+        return [], "not-counted", "no function of the program can move to another module"
+    return pieces, None, None
+
+
 def differential(args, folder, modules, entry=None, extra_objects=()):
     """(status, detail) for the modules (paths in `folder`) built by both backends and run."""
     built = {}
     for side, backend in (("ref", args.reference), ("cand", args.candidate)):
         objects = []
-        for i, module in enumerate(modules):
+        # (module, backend) for this side: with --mixed, the candidate side is each module in two
+        # halves, the candidate's half beside the reference's.
+        pieces = [(module, backend) for module in modules]
+        if side == "cand" and args.mixed:
+            pieces, status, detail = mixed_pieces(args, folder, modules)
+            if status:
+                return status, detail
+        for i, (module, piece_backend) in enumerate(pieces):
             obj = os.path.join(folder, f"{side}{i}.obj")
-            ok, log = backends.compile_module(backend, module, obj, args.clang)
+            ok, log = backends.compile_module(piece_backend, module, obj, args.clang)
             if not ok:
-                return ("not-counted", f"{backend} did not compile the module: {log[-800:]}") if side == "ref" else ("compile", log[-1500:])
+                if side == "ref" or piece_backend != args.candidate:
+                    return "not-counted", f"{piece_backend} did not compile the module: {log[-800:]}"
+                return "compile", log[-1500:]
             objects.append(obj)
         built[side] = objects + list(extra_objects)
     run = lambda side, timeout: backends.run_objects(built[side], timeout, entry=entry, objrun=args.objrun, cwd=folder)
@@ -731,11 +771,12 @@ def run_backend_case(args, name):
 
 
 def backend_candidate_name(args):
+    mixed = "mixed." if args.mixed else ""
     if args.candidate in backends.LLVM_BACKENDS or args.candidate in backends.PRINTED_BACKENDS:
-        return args.candidate
+        return mixed + args.candidate
     if not args.candidate_name:
         sys.exit("conformance.py: a --candidate that is a command needs --candidate-name (its baseline's name)")
-    return args.candidate_name
+    return mixed + args.candidate_name
 
 
 def run(args):
@@ -875,6 +916,8 @@ def main():
     p.add_argument("--reference", default="llvm-O2", help="backend suites: the backend whose object is right (tools/backend/backends.py)")
     p.add_argument("--candidate", default="llvm-O0", help="backend suites: the backend under test: llvm-O0, llvm-O1, llvm-O2, or a command with {in} and {out}")
     p.add_argument("--candidate-name", help="backend suites: what a --candidate command is called in the suite's name and baseline")
+    p.add_argument("--mixed", action="store_true",
+                   help="backend suites: the candidate compiles a random half of each module's functions and the reference the rest, in one program")
     p.add_argument("--ir", choices=["clang", "ucc"], default="clang", help="backend suites: whose module of each C program the backends compile")
     p.add_argument("--shard", help="msvc-stl: k/n, every n-th test from the k-th")
     p.add_argument("--cache", required=True)

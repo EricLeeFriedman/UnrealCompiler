@@ -108,11 +108,19 @@ runner.
 |---|---|
 | the same | Both programs exit 0 with the same output |
 | different | They do not. The run exits 1 |
-| timed out | The other program did not end, even in three times `--timeout`. Slower code is not wrong code, so this is counted apart and is not a difference |
+| does not end (hang) | The other program did not end in three times `--timeout`, and the same module built by the slowest backend known to be right (`--slowest`, LLVM `-O0` by default) did. The run exits 1 |
+| timed out | Neither of those two programs ended in three times `--timeout` (or the backend under test is the slowest one itself). Slower code is not wrong code, so this is counted apart and is not a failure |
 | fallback | The backend under test could not compile a module |
 | not counted | The reference build did not compile, link, or finish in `--timeout` seconds |
 
-A difference is saved under `<work>/failures/<generator>-<seed>-<frontend>` with the sources, the
+From outside, a program that is slow and one that will never end look the same, and LLVM `-O0`
+can take minutes over a loop `-O2` removes. The check above settles it with a third build: our
+backend's code is meant to be faster than LLVM `-O0`'s, so a program that `-O0` code finishes in
+the time and ours does not is a fault in ours. The backend suites need no such check: there the
+candidate's program gets 180 seconds, three times the reference's limit, and "timeout" is a
+failing status like any other.
+
+A difference or a hang is saved under `<work>/failures/<generator>-<seed>-<frontend>` with the sources, the
 modules and both outputs, and is bisected to a function straight away: `report.md` there names
 it. `--file-issues <owner/repo>` files the first few of a run as issues labelled `backend`.
 `--reduce` runs `cvise` or `creduce` on the source if one is installed, keeping only programs
@@ -124,7 +132,9 @@ is the test it uses: one program from its source files, exit status 0 when the b
 - `python3 build.py test backend` runs `tests/backend/bisect_test.py`: the splitter on a module
   with every case above, and the bisector on a three-module program built by clang `-O2` and by a
   backend with one wrong instruction planted in one function (`tests/backend/planted_backend.py`).
-  It must name that function.
+  It must name that function. Then the fuzz loop's verdicts on a planted backend whose program
+  never ends: a hang when LLVM `-O0`'s program ends, timed out when the slowest backend's does not
+  end either.
 - `python3 tests/backend/bisect_test.py <work> --cases tests/ir/cases` splits every recorded
   module in half and checks that the halves, at each mix of `-O0` and `-O2`, link and return what
   the whole module returns.

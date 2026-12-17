@@ -18,9 +18,13 @@ undefined behaviour that print a checksum of their variables, so the two must pr
 
 A program whose reference build does not compile, link or finish in --timeout seconds is not
 counted. One the other backend's build does not finish in that time is run again with three times
-as long; if it still has not ended it is "timed out", counted apart and not a difference: slower
-code is not wrong code (LLVM -O0 can take minutes over a loop -O2 removes), and from outside a
-program the two cannot be told apart.
+as long. If it still has not ended, the question is whether it is slow or will never end, and
+from outside a program the two look the same: LLVM -O0 can take minutes over a loop -O2 removes.
+So the module is built once more, by the slowest backend that is known to be right (--slowest,
+LLVM -O0 by default), and run with the same patience. If that program ends, the other backend's
+program had the time to end and did not: it is a "hang", a failure like a difference, saved and
+bisected the same way. If the slowest backend's program does not end either (or it is the backend
+under test), the program is "timed out", counted apart and not a failure.
 A module the other backend cannot compile is a "fallback", counted apart. A difference
 is saved under <work>/failures/<generator>-<seed>-<frontend>, with the sources, the modules and
 what each program printed, then bisected to a function (bisect_backends.py): report.md there
@@ -178,7 +182,7 @@ class Program:
 
 
 def compare(args, folder, modules):
-    """(verdict, detail, program): "same", "different", "fallback", "timed out" or "not counted"."""
+    """(verdict, detail, program): "same", "different", "hang", "fallback", "timed out" or "not counted"."""
     program = Program(args, folder, modules)
     good = program.build_and_run(args.good_backend, "good")
     if good[0] != "exit 0" and not (good[0].startswith("exit ") and args.any_exit):
@@ -191,7 +195,14 @@ def compare(args, folder, modules):
         # have removed a loop the other backend runs (LLVM -O2 against -O0).
         bad = program.build_and_run(args.bad_backend, "bad", patient=True)
         if bad[0] == "timed out":
-            return "timed out", "", program
+            # Slow, or never ending? The slowest right backend's program gets the same time.
+            if args.slowest == args.bad:
+                return "timed out", "", program
+            slowest = program.build_and_run(args.slowest_backend, "slowest", patient=True)
+            if slowest[0] in ("timed out", "does not compile"):
+                return "timed out", "", program
+            return "hang", "the other backend's program had not ended after %g s; built by %s it ends (%s)" % (
+                args.timeout * PATIENCE, args.slowest, slowest[0]), program
     if bad == good:
         return "same", "", program
     for name, seen in (("good", good), ("bad", bad)):
@@ -215,8 +226,8 @@ def one_program(args, generator, seed):
             results.append((frontend, "not counted", why))
             continue
         verdict, detail, program = compare(args, folder, modules)
-        if verdict == "different":
-            detail = save_failure(args, generator, seed, frontend, folder, sources, program, detail)
+        if verdict in FAILURES:
+            detail = save_failure(args, generator, seed, frontend, folder, sources, program, detail, verdict)
         results.append((frontend, verdict, detail))
     if not args.keep:
         shutil.rmtree(folder, ignore_errors=True)
@@ -225,7 +236,10 @@ def one_program(args, generator, seed):
 
 # ---- a difference: saved, bisected, reduced, filed ---------------------------------------------------
 
-def save_failure(args, generator, seed, frontend, folder, sources, program, detail):
+FAILURES = ("different", "hang")
+
+
+def save_failure(args, generator, seed, frontend, folder, sources, program, detail, verdict="different"):
     name = "%s-%d-%s" % (generator, seed, frontend)
     kept = os.path.join(args.work, "failures", name)
     shutil.rmtree(kept, ignore_errors=True)
@@ -244,7 +258,8 @@ def save_failure(args, generator, seed, frontend, folder, sources, program, deta
     found = found.replace(kept + os.sep, "")
     functions = [f for entry in result["found"] for f in (entry["functions"] or [])]
     title = "Backend fuzz: %s seed %d (%s's module): %s" % (generator, seed, frontend if frontend == "clang" else "our frontend",
-                                                           ("wrong code in " + ", ".join(functions[:3])) if functions else "the programs differ")
+                                                           ((("no end in " if verdict == "hang" else "wrong code in ") + ", ".join(functions[:3])) if functions
+                                                            else "the program does not end" if verdict == "hang" else "the programs differ"))
     report = [title, "", "Backends: reference `%s`, other `%s`." % (args.good, args.bad), "", detail, "", "Bisected:", "", "```", found, "```", "",
               "Made again by: `python3 tools/backend/fuzz.py run --generator %s --seed %d --count 1%s --good ... --bad ...`"
               % (generator, seed, "" if frontend == "clang" else " --ucc-frontend <exe>"), ""]
@@ -270,7 +285,7 @@ def reduce_source(args, kept, sources):
         shutil.copy2(os.path.join(kept, source), folder)
     include = os.path.join(args.tools, "csmith", "include")
     script = os.path.join(folder, "interesting.sh")
-    forwarded = ["--tools", args.tools, "--clang", args.clang, "--good", args.good, "--bad", args.bad, "--timeout", str(args.timeout)]
+    forwarded = ["--tools", args.tools, "--clang", args.clang, "--good", args.good, "--bad", args.bad, "--slowest", args.slowest, "--timeout", str(args.timeout)]
     if args.runner:
         forwarded += ["--runner", args.runner]
     with open(script, "w", encoding="utf-8") as f:
@@ -311,6 +326,7 @@ def ready(args):
     os.makedirs(args.work, exist_ok=True)
     args.good_backend = bisect_backends.backend_from(args.good, args.clang)
     args.bad_backend = bisect_backends.backend_from(args.bad, args.clang)
+    args.slowest_backend = bisect_backends.backend_from(args.slowest, args.clang)
     if getattr(args, "ucc_frontend", None):
         args.ucc_frontend = os.path.abspath(args.ucc_frontend)
     args.frontends = ["clang"] + (["ucc"] if getattr(args, "ucc_frontend", None) else [])
@@ -344,9 +360,9 @@ def run(args):
                     key = "%s %s" % (generator, frontend) if frontend else generator
                     counts.setdefault(key, {}).setdefault(verdict, 0)
                     counts[key][verdict] += 1
-                    if verdict == "different":
-                        different.append("%s seed %d (%s): %s" % (generator, seed, frontend, detail))
-                        print("DIFFERENT: " + different[-1], flush=True)
+                    if verdict in FAILURES:
+                        different.append("%s seed %d (%s): %s%s" % (generator, seed, frontend, "does not end: " if verdict == "hang" else "", detail))
+                        print("%s: %s" % ("HANG" if verdict == "hang" else "DIFFERENT", different[-1]), flush=True)
                     elif verdict != "same" and args.verbose:
                         print("%s seed %d (%s): %s: %s" % (generator, seed, frontend, verdict, detail.strip().split("\n")[-1][:200]), flush=True)
 
@@ -356,8 +372,9 @@ def run(args):
     took = time.monotonic() - started
     for key in sorted(counts):
         c = counts[key]
-        print("%-14s %5d programs: %d the same, %d different, %d fallbacks, %d timed out, %d not counted"
-              % (key, sum(c.values()), c.get("same", 0), c.get("different", 0), c.get("fallback", 0), c.get("timed out", 0), c.get("not counted", 0)))
+        print("%-14s %5d programs: %d the same, %d different, %d that do not end, %d fallbacks, %d timed out, %d not counted"
+              % (key, sum(c.values()), c.get("same", 0), c.get("different", 0), c.get("hang", 0), c.get("fallback", 0), c.get("timed out", 0),
+                 c.get("not counted", 0)))
     print("%d programs in %.0f s, seeds %d to %d" % (next_index[0], took, args.seed, args.seed + max(0, (next_index[0] - 1) // len(generators))))
     with open(os.path.join(args.work, "summary.json"), "w", encoding="utf-8") as f:
         json.dump({"good": args.good, "bad": args.bad, "seed": args.seed, "programs": next_index[0], "seconds": round(took), "counts": counts,
@@ -388,7 +405,7 @@ def check(args):
             continue
         verdict, detail, _ = compare(args, folder, modules)
         print("%s: %s %s" % (frontend, verdict, detail))
-        different = different or verdict == "different"
+        different = different or verdict in FAILURES
     return 0 if different else 1
 
 
@@ -404,6 +421,8 @@ def main():
         p.add_argument("--work", required=True)
         p.add_argument("--good", required=True, help="the reference backend: llvm-O0, llvm-O1, llvm-O2, or a command with {in} and {out}")
         p.add_argument("--bad", required=True, help="the backend under test, likewise")
+        p.add_argument("--slowest", default="llvm-O0",
+                       help="the slowest backend known to be right: a program it ends and --bad does not is a hang (default llvm-O0)")
         p.add_argument("--clang", default="clang")
         p.add_argument("--ucc-frontend", help="also compile each program with our frontend")
         p.add_argument("--runner", help="a command that runs Windows objects, with {objects}")

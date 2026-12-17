@@ -6643,6 +6643,52 @@ static void report_invalid_operands(Typer* t, Tok op, const Expr* operands, u32 
     sema_report(s, t->op_tok, DiagSeverity::Error, DiagCode::InvalidOperands);
 }
 
+// A binary operator on numbers and pointers that the language gives no meaning, by the kinds of
+// the operands alone: "%", a shift, "&", "|" or "^" with a floating or pointer operand; "*" or
+// "/" with a pointer; "+" of two pointers or a pointer and a float; "-" of a number and a pointer.
+// Not where it is only judged; and only with operands of plain number types and pointers to
+// them (not an enumeration, class, nullptr or vector, nor what depends on a template parameter).
+static void report_scalar_operands(Typer* t, Tok op, const Expr* operands, u32 count) {
+    Sema* s = t->s;
+    if (count != 2 || t->op_tok == 0 || t->judging || t->body_inst != 0 || s->unevaluated != 0) return;
+    // kinds: 1 integer, 2 floating, 3 pointer
+    u32 kind[2] = {0, 0};
+    for (u32 i = 0; i < 2; ++i) {
+        if (operands[i].type == 0 || is_unresolved(s, operands[i].type)) return;
+        const Type c = canonical_type(s, operands[i].type);
+        if (c.kind == TypeKind::Pointer) {
+            // (To a number alone: in a template, a pointer to what depends on a parameter is not told.)
+            const Type to = canonical_type(s, c.a);
+            if (to.kind != TypeKind::Builtin || is_unresolved(s, c.a)) return;
+            kind[i] = 3;
+        } else if (c.kind == TypeKind::Builtin && builtin_is_integer(c.builtin)) {
+            kind[i] = 1;
+        } else if (c.kind == TypeKind::Builtin && (c.builtin == Builtin::Float || c.builtin == Builtin::Double || c.builtin == Builtin::LongDouble)) {
+            kind[i] = 2;
+        } else {
+            return;
+        }
+    }
+    bool bad = false;
+    switch (op) {
+        case Tok::Percent: case Tok::LessLess: case Tok::GreaterGreater: case Tok::Amp: case Tok::Pipe: case Tok::Caret:
+        case Tok::PercentEqual: case Tok::LessLessEqual: case Tok::GreaterGreaterEqual: case Tok::AmpEqual: case Tok::PipeEqual: case Tok::CaretEqual:
+            bad = kind[0] != 1 || kind[1] != 1;
+            break;
+        case Tok::Star: case Tok::Slash: case Tok::StarEqual: case Tok::SlashEqual:
+            bad = kind[0] == 3 || kind[1] == 3;
+            break;
+        case Tok::Plus: case Tok::PlusEqual:
+            bad = (kind[0] == 3 && kind[1] != 1) || (kind[1] == 3 && kind[0] != 1);
+            break;
+        case Tok::Minus: case Tok::MinusEqual:
+            bad = (kind[1] == 3 && kind[0] != 3) || (kind[0] == 3 && kind[1] == 2);
+            break;
+        default: break;
+    }
+    if (bad) sema_report(s, t->op_tok, DiagSeverity::Error, DiagCode::InvalidOperands);
+}
+
 Expr operator_expr(Typer* t, Tok op, u32 name, const Expr* operands, u32 count, u32 rewritten) {
     Sema* s = t->s;
     // A comma with an operand of type void, "(f(), Result)": no operator function takes one, so
@@ -6711,7 +6757,10 @@ Expr operator_expr(Typer* t, Tok op, u32 name, const Expr* operands, u32 count, 
                        (op == Tok::Minus && c0.kind != TypeKind::Pointer);
         if (mixed && no_pair) t->invalid = true;
     }
-    if (!any_class && !any_enum) return builtin;
+    if (!any_class && !any_enum) {
+        report_scalar_operands(t, op, operands, count);
+        return builtin;
+    }
     s->operator_tok = t->op_tok;
     OverloadResult r = resolve_operator(s, t->function, name, operands, count, op == Tok::EqualEqual || op == Tok::Spaceship);
     // (Unreal's template operator== of UEOps.h for "SharedPtr != nullptr", beside a friend
@@ -7413,6 +7462,18 @@ static void check_redefinition(Sema* s, u32 decl) {
     const Decl& d = p->decls.data[decl];
     bool is_class = d.kind == DeclKind::Class;
     bool is_function = d.kind == DeclKind::Function;
+    if (d.kind == DeclKind::Enumerator) {
+        // An enumerator named twice where one name is looked up: in one enum, or in two enums of one
+        // scope that are not scoped enums.
+        if (d.name == 0 || (d.flags & (kDeclTemplated | kDeclHidden)) || (p->scopes.data[d.scope].flags & kScopeTemplated)) return;
+        for (u32 before = d.prev_named, steps = 0; before != 0 && steps < 256; before = p->decls.data[before].prev_named, ++steps) {
+            const Decl& o = p->decls.data[before];
+            if (o.scope != d.scope || o.kind != DeclKind::Enumerator || (o.flags & (kDeclTemplated | kDeclHidden))) continue;
+            sema_report(s, d.tok, DiagSeverity::Error, DiagCode::EnumeratorRedefined);
+            return;
+        }
+        return;
+    }
     if ((!is_class && !is_function) || !(d.flags & kDeclDefinition) || d.name == 0) return;
     if (d.flags & (kDeclTemplated | kDeclSpecialization | kDeclFriend | kDeclHidden | kDeclLambda | kDeclPack)) return;
     const Scope& home = p->scopes.data[d.scope];
@@ -7440,6 +7501,24 @@ static void check_redefinition(Sema* s, u32 decl) {
     }
 }
 
+// "x = 1;" or "x += 1;" where x is a variable or parameter declared with a const number, pointer
+// or enumeration type: an error. Only the plain name of such a variable, and not in a template.
+static void report_const_assignment(Typer* t, const Node& n) {
+    Sema* s = t->s;
+    const Parser* p = s->p;
+    if (t->in_template || t->judging || t->body_inst != 0 || s->unevaluated != 0) return;
+    const Node& left = p->nodes.data[n.first];
+    if (left.kind != NodeKind::Name || left.ref == 0 || left.ref >= p->decls.count) return;
+    const Decl& d = p->decls.data[left.ref];
+    if ((d.kind != DeclKind::Var && d.kind != DeclKind::Param) || (d.flags & (kDeclTemplated | kDeclSpecialization)) || decl_is_dependent(s, left.ref)) return;
+    if (p->scopes.data[d.scope].kind == ScopeKind::Class || (p->scopes.data[d.scope].flags & kScopeTemplated)) return;
+    QualType type = decl_type(s, left.ref, 0);
+    if (type == 0 || is_unresolved(s, type) || !(qt_quals(canonical(s, type)) & kQualConst)) return;
+    const TypeKind k = canonical_type(s, type).kind;
+    if (k != TypeKind::Builtin && k != TypeKind::Pointer && k != TypeKind::Enum) return;
+    sema_report(s, n.tok, DiagSeverity::Error, DiagCode::AssignToConst);
+}
+
 Expr assign_expr(Typer* t, const Node& n, u32 depth) {
     Sema* s = t->s;
     u32 right_node = s->p->nodes.data[n.first].next;
@@ -7451,6 +7530,7 @@ Expr assign_expr(Typer* t, const Node& n, u32 depth) {
         t->invalid = true;
         return unknown();
     }
+    report_const_assignment(t, n);
     operands[1] = type_expr(t, right_node, depth + 1);
     if (static_cast<Tok>(n.op) == Tok::Equal && operands[0].category == kLvalue) report_invalid_conversion(s, t, operands[0].type, right_node);
     // (The operator's token, where the using-directives of the blocks around it are found: "using

@@ -527,7 +527,7 @@ static const AttrArity kAttrArity[] = {
     {"mig_server_routine", 0, 0}, {"nocf_check", 0, 0}, {"internal_linkage", 0, 0}, {"xray_always_instrument", 0, 0},
     {"xray_never_instrument", 0, 0}, {"flatten", 0, 0}, {"no_speculative_load_hardening", 0, 0}, {"no_split_stack", 0, 0},
     {"speculative_load_hardening", 0, 0}, {"guarded_var", 0, 0}, {"pt_guarded_var", 0, 0}, {"const", 0, 0},
-    {"malloc", 0, 0}, {"nothrow", 0, 0}, {"used", 0, 0}, {"weak", 0, 0}, {"disable_tail_calls", 0, 0}, {"leaf", 0, 0},
+    {"nothrow", 0, 0}, {"used", 0, 0}, {"weak", 0, 0}, {"disable_tail_calls", 0, 0}, {"leaf", 0, 0},
     {"maybe_undef", 0, 0}, {"naked", 0, 0}, {"nodebug", 0, 0}, {"noduplicate", 0, 0}, {"not_tail_called", 0, 0},
     {"returns_twice", 0, 0}, {"standalone_debug", 0, 0}, {"pure", 0, 0}, {"hot", 0, 0}, {"cold", 0, 0}, {"packed", 0, 0},
     {"transparent_union", 0, 0}, {"may_alias", 0, 0}, {"optnone", 0, 0}, {"minsize", 0, 0}, {"no_instrument_function", 0, 0},
@@ -545,7 +545,7 @@ static const AttrArity kAttrArity[] = {
     {"acquire_handle", 1, 1},
     // takes at least one
     {"annotate", 1, 255}, {"annotate_type", 1, 255}, {"acquired_after", 1, 255}, {"acquired_before", 1, 255},
-    {"alloc_size", 1, 2}, {"assume_aligned", 1, 2}, {"suppress", 1, 255}, {"requires_capability", 1, 255},
+    {"alloc_size", 1, 2}, {"assume_aligned", 1, 2}, {"requires_capability", 1, 255},
     {"requires_shared_capability", 1, 255}, {"callable_when", 1, 255}, {"locks_excluded", 1, 255},
     {"exclusive_locks_required", 1, 255}, {"shared_locks_required", 1, 255}, {"no_sanitize", 1, 255},
 };

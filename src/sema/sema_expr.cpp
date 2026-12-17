@@ -2062,7 +2062,7 @@ Expr auto_variable(Typer* t, u32 decl, u32 depth) {
         packs_aside_end(s, kept);
         return value;
     }
-    // Only "auto" and "const auto", constrained or not ("const std::same_as<int> auto").
+    // Only "auto", "const auto" and "volatile auto", constrained or not ("const std::same_as<int> auto").
     u32 quals = 0;
     bool is_auto = false;
     for (u32 tok = sx->spec_first; tok < sx->spec_end; ++tok) {
@@ -2088,6 +2088,8 @@ Expr auto_variable(Typer* t, u32 decl, u32 depth) {
             }
         } else if (k == Kw::const_) {
             quals |= kQualConst;
+        } else if (k == Kw::volatile_) {
+            quals |= kQualVolatile;
         } else if (k == Kw::static_ || k == Kw::constexpr_ || k == Kw::inline_) {
             if (k == Kw::constexpr_) quals |= kQualConst;
         } else {

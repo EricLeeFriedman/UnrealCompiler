@@ -528,6 +528,7 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::JumpOutsideLoop: return "break or continue is not in a loop (or a switch, for break)";
         case DiagCode::CaseOutsideSwitch: return "case or default is not in a switch";
         case DiagCode::UndeclaredLabel: return "goto names a label that is not in the function";
+        case DiagCode::IncompleteObject: return "a variable or field has the type of a class that is never defined";
         case DiagCode::InvalidConversion: return "the value cannot be converted to the type of the variable";
         case DiagCode::None:
         case DiagCode::Count: break;

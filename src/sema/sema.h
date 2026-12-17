@@ -474,6 +474,7 @@ enum class DiagCode : u16 {
     JumpOutsideLoop,
     CaseOutsideSwitch,
     UndeclaredLabel,
+    IncompleteObject,
     Count,
 };
 struct SemaDiag {

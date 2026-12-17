@@ -7248,6 +7248,29 @@ static void check_constexpr_variable(Sema* s, u32 decl) {
     sema_report(s, init.tok, DiagSeverity::Error, DiagCode::ConstexprNotConstant);
 }
 
+// A variable or field whose type is a class the translation unit never defines: an error, wherever
+// the object is. (A class defined later is incomplete up to its definition, which is not judged; nor are
+// templates, extern declarations, static data members, or what is not plainly a class.)
+static void check_incomplete_object(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if (d.kind != DeclKind::Var && d.kind != DeclKind::Field) return;
+    if ((d.flags & (kDeclTemplated | kDeclSpecialization | kDeclFriend | kDeclHidden | kDeclPack)) || d.name == 0 || d.name >= kNameSpecial) return;
+    const Scope& home = p->scopes.data[d.scope];
+    if ((home.flags & kScopeTemplated) || home.kind == ScopeKind::TemplateParams || (d.kind == DeclKind::Var && home.kind == ScopeKind::Class)) return;
+    if (d.kind == DeclKind::Var && (has_specifier(s, decl, Kw::extern_) || has_specifier(s, decl, Kw::typedef_))) return;
+    if (decl_is_dependent(s, decl)) return;
+    QualType type = decl_type(s, decl, 0);
+    if (type == 0 || is_unresolved(s, type)) return;
+    Type c = canonical_type(s, type);
+    for (u32 steps = 0; c.kind == TypeKind::Array && steps < 8; ++steps) c = canonical_type(s, c.a);
+    if (c.kind != TypeKind::Record || c.d != 0 || c.a == 0) return;
+    const Decl& cls = p->decls.data[c.a];
+    if ((cls.kind != DeclKind::Class) || (cls.flags & (kDeclTemplated | kDeclSpecialization)) || (p->scopes.data[cls.scope].flags & kScopeTemplated)) return;
+    if (tag_definition(s, c.a) != 0) return;
+    sema_report(s, d.tok, DiagSeverity::Error, DiagCode::IncompleteObject);
+}
+
 Expr assign_expr(Typer* t, const Node& n, u32 depth) {
     Sema* s = t->s;
     u32 right_node = s->p->nodes.data[n.first].next;
@@ -14255,6 +14278,7 @@ Str sema_print_expression_types(Sema* s, Arena* arena) {
     }
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_constexpr_variable(s, decl);
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_function_statements(s, decl);
+    for (u32 decl = 1; decl < p->decls.count; ++decl) check_incomplete_object(s, decl);
     Annotation a = {};
     a.s = s;
     u64 start = arena->pos;

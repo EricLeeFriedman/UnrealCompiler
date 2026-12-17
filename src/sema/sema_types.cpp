@@ -548,9 +548,11 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::ReferenceWithoutInitializer: return "a reference variable is declared without an initializer";
         case DiagCode::ThisOutsideMember: return "'this' used in a function that is not a non-static member function";
         case DiagCode::MemberWithoutObject: return "a member function that is not static is called without an object";
+        case DiagCode::MemberInitializerName: return "a member initializer names no member or base class";
         case DiagCode::IncompleteObject: return "a variable or field has the type of a class that is never defined";
         case DiagCode::ClassRedefined: return "a class is defined twice in one scope";
         case DiagCode::FunctionRedefined: return "a function is defined twice with the same type";
+        case DiagCode::NegativeArraySize: return "an array is declared with a negative size";
         case DiagCode::DeletedFunction: return "the function called is deleted";
         case DiagCode::InvalidOperands: return "invalid operands to the operator";
         case DiagCode::InvalidConversion: return "the value cannot be converted to the type of the variable";

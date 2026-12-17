@@ -731,7 +731,7 @@ def run_backend_case(args, name):
 
 
 def backend_candidate_name(args):
-    if args.candidate in backends.LLVM_BACKENDS:
+    if args.candidate in backends.LLVM_BACKENDS or args.candidate in backends.PRINTED_BACKENDS:
         return args.candidate
     if not args.candidate_name:
         sys.exit("conformance.py: a --candidate that is a command needs --candidate-name (its baseline's name)")

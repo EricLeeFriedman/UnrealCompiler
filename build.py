@@ -71,6 +71,8 @@ COMPONENTS = {
     "server_core": (["src/server/" + f for f in ("args.cpp", "cc_args.cpp", "client.cpp", "config.cpp", "os_posix.cpp",
                                                  "os_win32.cpp", "protocol.cpp")], ["base"]),
     "cc": (["src/server/cc_compile.cpp", "src/server/cc_share.cpp"], ["server_core", "sema", "ir"]),
+    # Our own backend (docs/backend.md): the IR, its reader, printer and verifier.
+    "backend": (["src/backend/" + f for f in ("ir.cpp", "ir_print.cpp", "ir_read.cpp", "ir_verify.cpp")], ["base"]),
     "exec_core": (["src/exec/" + f for f in ("cmdline.cpp", "graph.cpp", "history.cpp", "json.cpp", "report.cpp",
                                              "run.cpp", "sys_posix.cpp", "sys_win32.cpp", "uba.cpp")],
                   ["server_core", "base"]),
@@ -109,6 +111,8 @@ PROGRAMS = [
     Program("ucc-server", ["src/server/server_main.cpp"], ["server_core", "heap_guard"],
             version=("ucc-server", "ucc-server.exe")),
     Program("ucc-build", ["src/exec/main.cpp"], ["exec_core", "heap_guard"], version=("ucc-build", "ucc-build.exe")),
+    # The backend as a program, for tests and measurements.
+    Program("ucc-backend", ["src/backend/backend_main.cpp"], ["backend"]),
     # Test programs.
     Program("uc_base_tests", TEST_MAIN + ["tests/base/" + f for f in (
         "test_arena.cpp", "test_array.cpp", "test_hash.cpp", "test_hash_map.cpp", "test_heap_guard.cpp", "test_os.cpp",
@@ -130,6 +134,8 @@ PROGRAMS = [
     Program("uc_sema_tests", TEST_MAIN + ["tests/sema/test_sema.cpp"], ["sema", "ir", "heap_guard"],
             includes=["tests/base", "<gen>"], stack=BIG_STACK, gcc_flags=NO_CLOBBERED,
             defines=['UC_IR_CASES_DIR="%s"' % (REPO / "tests/ir/cases").as_posix()]),
+    Program("uc_backend_tests", TEST_MAIN + ["tests/backend/test_ir.cpp"], ["backend", "heap_guard"],
+            includes=["tests/base"], gcc_flags=NO_CLOBBERED),
     Program("uc_exec_test", ["tests/exec/exec_test.cpp"], ["exec_core", "heap_guard"]),
     Program("ucc_protocol_test", ["tests/server/protocol_test.cpp"], ["server_core", "heap_guard"]),
     # Stands in for clang-cl in the end-to-end tests: records how it was run and writes an "object".
@@ -492,6 +498,8 @@ def tests(bin_dir, info, out):
                                            "UCC_TEST_COMPILER": b("ucc_fake_compiler"),
                                            "UCC_TEST_FRONTEND": b("ucc-frontend"), "UCC_TEST_BUILD": b("ucc-build")}})
     t["package.layout"] = ([py, "-m", "unittest", "discover", "-s", str(REPO / "tools/package"), "-v"], {})
+    t["backend.unit"] = ([b("uc_backend_tests")], {})
+    t["backend.roundtrip"] = ([py, str(REPO / "tests/backend/roundtrip_test.py"), b("ucc-backend"), str(out / "tests" / "backend_roundtrip")], {})
     t["backend.tools"] = ([py, "-m", "unittest", "discover", "-s", str(REPO / "tools/backend"), "-p", "test_*.py", "-v"], {})
     t["engine.install"] = ([py, "-m", "unittest", "discover", "-s", str(REPO / "tools/engine"), "-p", "test_*.py", "-v"], {})
     t["backend.bisect"] = ([py, str(REPO / "tests/backend/bisect_test.py"), str(out / "tests" / "backend_bisect")],

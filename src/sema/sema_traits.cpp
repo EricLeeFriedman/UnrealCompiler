@@ -1189,6 +1189,8 @@ bool assigned_from(Sema* s, QualType cls, QualType given, QualType* from, bool* 
 // an operator= the class declares takes it; No where none does and nothing else could (no
 // constructor but the copy, the move and the default one). Its operator= templates, and for an
 // xvalue all of them, as overload resolution chooses.
+static bool chosen_deleted(Sema* s, u32 fn);
+
 Answer assignable_from_scalar(Sema* s, QualType cls, QualType source, bool rvalue, Why* why) {
     const Parser* p = s->p;
     // (A const object, "const_cast<const iter_reference_t<It>&&>(*o) = v": by the operator= that
@@ -1245,7 +1247,7 @@ Answer assignable_from_scalar(Sema* s, QualType cls, QualType source, bool rvalu
         // chooses one for the value.)
         Expr operands[2] = {expr_of_declared(s, type_reference(s, cls | quals, rvalue), false), expr_of_declared(s, source, false)};
         OverloadResult r = resolve_operator(s, 0, kNameOperatorTok + static_cast<u32>(Tok::Equal), operands, 2, false);
-        if (r.kind == Overload::Chosen) return Answer::Yes;
+        if (r.kind == Overload::Chosen) return r.decl != 0 && chosen_deleted(s, r.decl) ? Answer::No : Answer::Yes;
         if (r.kind != Overload::None) unknown = true;
         // (Of a const object, none: the assignments a class is given are not const.)
         if (r.kind == Overload::None && (quals & kQualConst) && !unknown) return Answer::No;
@@ -2450,11 +2452,11 @@ bool trait_value(Sema* s, Trait trait, const QualType* types, u32 count, Value* 
                         result = Answer::No;
                     }
                 }
-                if (c0.kind == TypeKind::RValueRef && trait == Trait::IsAssignable && result != Answer::No) {
+                if ((c0.kind == TypeKind::RValueRef || c0.kind == TypeKind::Record) && trait == Trait::IsAssignable && result != Answer::No) {
                     // An object about to end, of a class, from a number, a pointer or an object
                     // of an unrelated class ("*it = v" of an iterator whose operator* returns a
                     // proxy).
-                    QualType target = canonical(s, c0.a);
+                    QualType target = c0.kind == TypeKind::Record ? canonical(s, t0) : canonical(s, c0.a);
                     QualType derived = 0;
                     bool rvalue = false;
                     if (type_of(s, target).kind == TypeKind::Record && !assigned_from(s, target & ~kQualMask, types[1], &derived, &rvalue)) {
@@ -2480,13 +2482,6 @@ bool trait_value(Sema* s, Trait trait, const QualType* types, u32 count, Value* 
                             if (r.kind == Overload::Chosen && r.decl != 0) result = chosen_deleted(s, r.decl) ? Answer::No : Answer::Yes;
                         }
                     }
-                }
-                if (c0.kind == TypeKind::Record && trait == Trait::IsAssignable && !(qt_quals(t0) & kQualConst)) {
-                    // A class object that is not an lvalue, from one of its class or a class
-                    // derived from it: by the operator= it is given.
-                    QualType from = 0;
-                    bool rvalue = false;
-                    if (assigned_from(s, t0 & ~kQualMask, types[1], &from, &rvalue)) result = class_assignable(s, canonical(s, t0) & ~kQualMask, from, rvalue, true, 0, false);
                 }
                 // (Whether it is trivial or throws, of a class object that is not an lvalue: as it
                 // is for the object itself, which its operator= take as well, below.)

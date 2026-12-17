@@ -1,0 +1,30 @@
+// A thrown object's base whose copy constructor is declared "= default" and protected
+// (std::bad_expected_access<void>'s): its catchable type names that constructor as declared,
+// "??0A@@IEAA@AEBU0@@Z", which the module defines.
+struct Exc { virtual ~Exc() {} virtual const char* what() const { return "exc"; } };
+template <class E> class Bad;
+template <> class Bad<void> : public Exc {
+protected:
+  Bad() = default;
+  Bad(const Bad&) = default;
+  Bad(Bad&&) = default;
+};
+template <class E> class Bad : public Bad<void> {
+public:
+  explicit Bad(E x) : error(x) {}
+  E error;
+};
+struct A : Exc { protected: A() = default; A(const A&) = default; };
+struct D : A { int x = 1; };
+volatile int never = 0;
+void throw_bad() { throw Bad<int>(1); }
+void throw_d() { throw D{}; }
+int run() {
+  try {
+    if (never) throw_bad();
+    if (never) throw_d();
+  } catch (const Exc& e) {
+    return 1;
+  }
+  return 42;
+}

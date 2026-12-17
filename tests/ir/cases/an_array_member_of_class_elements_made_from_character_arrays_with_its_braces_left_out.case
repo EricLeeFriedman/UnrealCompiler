@@ -1,0 +1,11 @@
+// "array<string, 3>{"cats", "go", "meow"}": the array member's braces are left out and each
+// element is made from a string literal (a character array) by a constructor.
+struct Str {
+  int n;
+  Str(const char* s) : n(0) { while (s[n]) ++n; }
+};
+struct Arr3 { Str v[3]; };
+int run() {
+  Arr3 a{"cats", "go", "meow"};
+  return a.v[0].n * 100 + a.v[1].n * 10 + a.v[2].n;
+}

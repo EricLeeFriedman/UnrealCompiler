@@ -473,6 +473,7 @@ enum class DiagCode : u16 {
     InvalidConversion,
     ConstexprNotConstant,
     DeletedFunction,
+    InvalidOperands,
     Count,
 };
 struct SemaDiag {

@@ -6585,6 +6585,21 @@ static OverloadResult equal_beats_unequal(Sema* s, u32 function, const OverloadR
     return none;
 }
 
+// A binary operator on a class that has no operator function for the operands and no conversion
+// to a number or pointer that would let the built-in one take them: an error. Only where sema is
+// sure: no template, nothing only judged, no "=" or comma (a class is given those), not in C.
+static void report_invalid_operands(Typer* t, Tok op, const Expr* operands, u32 count) {
+    Sema* s = t->s;
+    if (count != 2 || op == Tok::Equal || op == Tok::Comma || t->op_tok == 0) return;
+    if (s->p->lang_c || t->in_template || t->judging || t->body_inst != 0 || s->unevaluated != 0) return;
+    for (u32 i = 0; i < 2; ++i) {
+        if (operands[i].type == 0 || is_unresolved(s, operands[i].type)) return;
+        const Type c = canonical_type(s, operands[i].type);
+        if (c.kind == TypeKind::Record && tag_definition(s, c.a) == 0) return;
+    }
+    sema_report(s, t->op_tok, DiagSeverity::Error, DiagCode::InvalidOperands);
+}
+
 Expr operator_expr(Typer* t, Tok op, u32 name, const Expr* operands, u32 count, u32 rewritten) {
     Sema* s = t->s;
     // A comma with an operand of type void, "(f(), Result)": no operator function takes one, so
@@ -6704,7 +6719,10 @@ Expr operator_expr(Typer* t, Tok op, u32 name, const Expr* operands, u32 count, 
     switch (r.kind) {
         case Overload::None:
             // No operator function, and no built-in operator takes the operands either.
-            if (possible == 0) t->invalid = true;
+            if (possible == 0) {
+                t->invalid = true;
+                report_invalid_operands(t, op, operands, count);
+            }
             // (For a comma, said: the built-in one is meant, which is not otherwise told from
             // one that was never looked for.)
             if (op == Tok::Comma) note_operator(t, 0, 0, kWhyNone);

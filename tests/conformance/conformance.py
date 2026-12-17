@@ -614,7 +614,7 @@ def run_stl_test(args, test):
             env["UCC_KEEP_IR"] = "1"
             ref_ll = os.path.join(folder, "ref_dump.ll")
             sh([args.clang_cl, *flags, "/D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH", "/I", args.stl_include, "/I", os.path.dirname(traced[0]),
-                "/clang:-S", "/clang:-emit-llvm", "/clang:-O0", "/clang:-Xclang", "/clang:-disable-O0-optnone", traced[0], "/Fo" + ref_ll], folder, 600, None)
+                "/clang:-S", "/clang:-emit-llvm", "/clang:-O0", "/clang:-Xclang", "/clang:-disable-O0-optnone", traced[0], "/clang:-o", "/clang:" + ref_ll], folder, 600, None)
         if traced is not sources:
             stl_build_and_run(args, folder, args.clang_cl, "reftrace", traced, flags, link, compile_only)
         status, detail = stl_build_and_run(args, folder, args.ucc, "ucc", traced, flags, link, compile_only, env)

@@ -1,0 +1,25 @@
+// A template value parameter that is a reference or a pointer is given a variable of static
+// storage, "template <auto& E>" given "table", "template <int* P>" given "&x": the parameter
+// names that variable (in constant expressions too, "int row[size(E[0])]"), and the instance's
+// name holds the variable's. One given a const variable of the namespace, which this file has
+// alone, is this file's alone too.
+constexpr int table[][3] = {{1, 2, 3}, {4, 5, 6}};
+int x = 7;
+int counts[4] = {1, 2, 3, 4};
+template <class T, unsigned long long N> constexpr unsigned long long size(T (&)[N]) { return N; }
+template <auto& E> struct Rows {
+  static int last() {
+    constexpr int n = static_cast<int>(size(E));
+    int row[size(E[0])] = {};
+    for (unsigned long long i = 0; i < size(row); ++i) row[i] = E[n - 1][i];
+    return row[0] + row[2];
+  }
+};
+template <int* P> int read() { return *P; }
+template <int* P> void write(int v) { *P = v; }
+template <const auto& A> int first() { return A[0]; }
+static_assert(size(table[1]) == 3, "");
+int run() {
+  write<&x>(9);
+  return Rows<table>::last() + read<&x>() + first<counts>() + read<counts>();
+}

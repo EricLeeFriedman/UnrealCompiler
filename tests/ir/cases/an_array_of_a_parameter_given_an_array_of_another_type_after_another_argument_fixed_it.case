@@ -1,0 +1,16 @@
+struct Ios { int flags; };
+template <class E, class Tr> struct Basic : Ios { E last; };
+template <class E, class Tr> struct Sstream : Basic<E, Tr> {
+    Sstream& operator>>(unsigned char* p) { p[0] = 7; return *this; }
+    Sstream& operator>>(int v) { this->last = static_cast<E>(v); return *this; }
+};
+template <class Tr> struct Sstream2 : Sstream<char, Tr> {};
+struct Traits {};
+template <class E, class Tr, unsigned long N> Basic<E, Tr>& operator>>(Basic<E, Tr>& s, E (&buffer)[N]) { buffer[0] = static_cast<E>(N); return s; }
+int run() {
+    Sstream2<Traits> s = {};
+    unsigned char bytes[3] = {};
+    char letters[4] = {};
+    s >> bytes >> letters;
+    return bytes[0] * 10 + letters[0];
+}

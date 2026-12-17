@@ -1,0 +1,23 @@
+template <class T> struct type_identity { using type = T; };
+template <class T> using identity_t = typename type_identity<T>::type;
+template <class T> struct alloc { alloc() {} template <class U> alloc(const alloc<U>&) {} };
+struct resource {};
+template <class T> struct palloc { palloc(resource*) {} template <class U> palloc(const palloc<U>&) {} };
+template <class T, class A = alloc<T>> struct deq {
+    deq() : p() {}
+    explicit deq(const A&) {}
+    explicit deq(unsigned long long n, const A& a = A()) {}
+    deq(unsigned long long n, const T& v) {}
+    deq(unsigned long long n, const T& v, const A& a) {}
+    deq(const deq&) {}
+    deq(const deq&, const identity_t<A>&) {}
+    deq(deq&&) {}
+    deq(deq&&, const identity_t<A>&) {}
+    T* p;
+};
+template <class A, class B> constexpr bool same = false;
+template <class A> constexpr bool same<A, A> = true;
+resource r;
+using PD = deq<int, palloc<int>>;
+PD& pd() { static PD d{}; return d; }
+int run() { return same<decltype(deq(pd(), &r)), PD> + 2 * same<decltype(deq(static_cast<PD&&>(pd()), &r)), PD> + 4 * same<decltype(deq(pd())), PD>; }

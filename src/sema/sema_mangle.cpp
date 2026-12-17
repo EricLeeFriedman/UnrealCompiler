@@ -29,6 +29,7 @@ struct Mangler {
     u32 type_count;
     u32 inst;            // the instance the declaration being named is a member of, or 0
     bool auto_value;     // the template argument being written is for a parameter declared "auto"
+    Str literal_suffix;  // the suffix of the literal operator template being named
     // A thunk's name (sema_mangle_thunk): what is written in place of the function's access
     // letter, and the function whose type is written after it.
     Str thunk_access;
@@ -557,9 +558,11 @@ bool put_template_arg(Mangler* m, const TArg& arg, u32 depth) {
                 // qualified as a member function is ("R" of "R T::*" given "&T::f" of a const f),
                 // as clang writes it: "$$A8@@E", the qualifiers' letter and the function.
                 const Type fc = type_of(s, q);
-                if (fc.flags & (kTypeRefLValue | kTypeRefRValue)) return false;
-                if (fc.flags & (kTypeConst | kTypeVolatile)) {
+                if (fc.flags & (kTypeConst | kTypeVolatile | kTypeRefLValue | kTypeRefRValue)) {
                     put(m, str_lit("$$A8@@E"));
+                    // (And its reference qualifier, 'G' for & and 'H' for &&, before them.)
+                    if (fc.flags & kTypeRefLValue) put(m, 'G');
+                    if (fc.flags & kTypeRefRValue) put(m, 'H');
                     put(m, static_cast<char>('A' + ((fc.flags & kTypeConst) ? 1 : 0) + ((fc.flags & kTypeVolatile) ? 2 : 0)));
                 } else {
                     put(m, str_lit("$$A6"));
@@ -589,6 +592,18 @@ bool put_template_arg(Mangler* m, const TArg& arg, u32 depth) {
                 }
                 put_number(m, static_cast<i64>(arg.value));
                 return true;
+            }
+            if (arg.reserved == kArgVariable) {
+                // A variable, or its address: "$1" and the variable's whole name. (For a pointer
+                // declared "auto", "$M" and its type first.)
+                if (m->auto_value && vt.kind == TypeKind::Pointer) {
+                    put(m, str_lit("$M"));
+                    if (!put_type(m, canonical(s, arg.type), false)) return false;
+                    put(m, '1');
+                } else {
+                    put(m, str_lit("$1"));
+                }
+                return sema_mangle(s, static_cast<u32>(arg.value), static_cast<u32>(arg.value >> 32), m->out);
             }
             if (arg.reserved == kArgFunction) {
                 // A function's address: "$1" and the function's whole name. For a parameter
@@ -712,6 +727,12 @@ bool put_template_name(Mangler* m, u32 name, u32 inst, bool is_function) {
     bool ok = true;
     if (name != 0 && name < kNameSpecial) {
         put_name(m, ident_text(s, name));
+    } else if (name == kNameLiteralOperator) {
+        ok = outer.literal_suffix.len != 0;
+        if (ok) {
+            put(m, str_lit("?__K"));
+            put_name(m, outer.literal_suffix);
+        }
     } else {
         const char* code = operator_code(name);
         ok = code != nullptr;
@@ -785,6 +806,36 @@ static WrittenResult written_result(Sema* s, u32 fn) {
     if (sx == nullptr) return w;
     u32 placeholder = 0;
     u32 quals = 0;
+    if (s->p->decls.data[fn].name == kNameConversion) {
+        // A conversion function's is written after "operator": "operator auto()",
+        // "operator std::integral auto()", "operator const auto&()".
+        for (u32 tok = s->p->decls.data[fn].tok + 1; tok < sx->decl_end && !tok_is(s, tok, Tok::LParen); ++tok) {
+            Kw k = kw_at(s, tok);
+            if (k == Kw::decltype_ && tok + 3 < sx->decl_end && tok_is(s, tok + 1, Tok::LParen) && kw_at(s, tok + 2) == Kw::auto_ &&
+                tok_is(s, tok + 3, Tok::RParen)) {
+                w.placeholder = 2;
+                tok += 3;
+            } else if (k == Kw::auto_) {
+                w.placeholder = 1;
+            } else if (tok_is(s, tok, Tok::Star) || tok_is(s, tok, Tok::Amp) || tok_is(s, tok, Tok::AmpAmp)) {
+                if (w.op_count == 4) return WrittenResult{};
+                w.ops[w.op_count++] = tok_at(s, tok).kind;
+            } else if (k == Kw::const_ || k == Kw::volatile_) {
+                u32 q = k == Kw::const_ ? kQualConst : kQualVolatile;
+                if (w.op_count != 0) {
+                    w.op_quals[w.op_count - 1] |= q;
+                } else {
+                    w.quals |= q;
+                }
+            } else if (tok_is(s, tok, Tok::Less)) {
+                if (w.placeholder != 0) return WrittenResult{};
+                u32 after = skip_template_args(s, tok);
+                if (after == 0) return WrittenResult{};
+                tok = after - 1;  // (a concept's arguments, "std::convertible_to<int> auto")
+            }
+        }
+        return w.placeholder != 0 ? w : WrittenResult{};
+    }
     for (u32 tok = sx->spec_first; tok < sx->spec_end; ++tok) {
         Kw k = kw_at(s, tok);
         if (k == Kw::const_) quals |= kQualConst;
@@ -816,7 +867,8 @@ static WrittenResult written_result(Sema* s, u32 fn) {
         }
         if (tok_is(s, tok, Tok::LParen)) ++depth;
         if (tok_is(s, tok, Tok::RParen) && depth != 0) --depth;
-        if (depth == 0 && tok_is(s, tok, Tok::Arrow)) return WrittenResult{};
+        // (Not the "->" of "operator->", which is the function's name.)
+        if (depth == 0 && tok_is(s, tok, Tok::Arrow) && !(tok > 0 && kw_at(s, tok - 1) == Kw::operator_)) return WrittenResult{};
     }
     w.placeholder = placeholder;
     w.quals = quals;
@@ -1226,7 +1278,6 @@ bool put_type(Mangler* m, QualType type, bool is_parameter) {
             put(m, static_cast<char>('P' + ((own & kQualConst) ? 1 : 0) + ((own & kQualVolatile) ? 2 : 0)));
             bool function = mc.kind == TypeKind::Function;
             if (function) {
-                if (mc.flags & (kTypeRefLValue | kTypeRefRValue)) return false;
                 put(m, '8');
             } else {
                 put(m, 'E');
@@ -1243,6 +1294,9 @@ bool put_type(Mangler* m, QualType type, bool is_parameter) {
             arena_reset_to(m->out, end - 1);
             if (!function) return put_type(m, member & ~kQualMask, false);
             put(m, 'E');
+            // (A reference qualifier, "void (C::*)() const&": 'G' for &, 'H' for &&, before how "this" is qualified.)
+            if (mc.flags & kTypeRefLValue) put(m, 'G');
+            if (mc.flags & kTypeRefRValue) put(m, 'H');
             put(m, static_cast<char>('A' + ((mc.flags & kTypeConst) ? 1 : 0) + ((mc.flags & kTypeVolatile) ? 2 : 0)));
             return put_function(m, written_function(s, type, TypeKind::MemberPointer, mc), false);
         }
@@ -1367,8 +1421,13 @@ bool put_type(Mangler* m, QualType type, bool is_parameter) {
                 std::memcpy(kept, text, static_cast<u64>(len));
                 put(m, 'V');
                 put_name(m, Str{kept, static_cast<u64>(len)});
+                if (c.d != 0 && s->insts.data[c.d].tmpl != 0 && p->decls.data[s->insts.data[c.d].tmpl].kind == DeclKind::VarTemplate) {
+                    // (A variable template's specialization: its name with its arguments.)
+                    if (!put_template_name(m, fd.name, c.d, true)) return false;
+                    return put_scope(m, function, s->insts.data[c.d].parent);
+                }
                 put_name(m, ident_text(s, fd.name));
-                return put_scope(m, function, 0);
+                return put_scope(m, function, c.d);
             }
             if (fd.kind != DeclKind::Function && fd.kind != DeclKind::Field) return false;
             u32 number = 0;
@@ -1794,6 +1853,11 @@ bool mangle_function(Mangler* m, u32 fn) {
     bool is_member = scope.kind == ScopeKind::Class;
     put(m, '?');
     if (tmpl != 0) {
+        if (d.name == kNameLiteralOperator) {
+            if (d.tok == 0 || d.tok + 2 >= p->toks.count || p->toks.data[d.tok + 1].kind != Tok::StringLiteral) return false;
+            Str spelling = pp_spelling(p->pp, &s->arena, p->toks.data[d.tok + 1]);
+            m->literal_suffix = spelling.len > 2 ? Str{spelling.data + 2, spelling.len - 2} : p->toks.data[d.tok + 2].kind == Tok::Identifier ? ident_text(s, p->toks.data[d.tok + 2].ident) : Str{};
+        }
         if (!put_template_name(m, d.name, m->inst, true)) return false;
     } else if (d.name != 0 && d.name < kNameSpecial) {
         put_name(m, ident_text(s, d.name));
@@ -2663,6 +2727,8 @@ static bool mangle_uncached(Sema* s, u32 decl, u32 inst, Arena* out) {
     }
     // (An operator function's name is not one C has: it is mangled as C++'s in "extern "C"" too.)
     if (c_linkage && (d.name == 0 || d.name >= kNameSpecial)) c_linkage = false;
+    // (A member of a class written inside extern "C" { }: its name has C++ linkage, [dcl.link].)
+    if (c_linkage && p->scopes.data[d.scope].kind == ScopeKind::Class) c_linkage = false;
     if (c_linkage && (!internal || p->lang_c)) {
         // C linkage: the name itself. (In C, a static function's too, as clang names it: the
         // file has one function of each name.)

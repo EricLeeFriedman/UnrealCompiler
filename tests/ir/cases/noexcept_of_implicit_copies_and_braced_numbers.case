@@ -1,0 +1,30 @@
+// noexcept of a class's implicit copy constructor where a base declares its own: as the base's
+// copy is, noexcept or not. noexcept of a number made with braces, "long{0}": nothing called.
+template <class T> T&& value_of() noexcept;
+struct quiet_base {
+    int* p;
+    quiet_base() noexcept : p(nullptr) {}
+    quiet_base(const quiet_base& r) noexcept : p(nullptr) { *this = r; }
+    quiet_base& operator=(const quiet_base& r) noexcept { p = r.p; return *this; }
+};
+struct loud_base {
+    int* p;
+    loud_base() noexcept : p(nullptr) {}
+    loud_base(const loud_base& r) : p(r.p) {}
+};
+struct quiet_iterator : quiet_base { int offset; };
+struct loud_iterator : loud_base { int offset; };
+struct holds_quiet { int a; quiet_iterator it; };
+static_assert(noexcept(quiet_iterator(value_of<const quiet_iterator&>())));
+static_assert(!noexcept(loud_iterator(value_of<const loud_iterator&>())));
+static_assert(noexcept(holds_quiet(value_of<const holds_quiet&>())));
+static_assert(noexcept(long{0}) && noexcept(int{}));
+
+template <bool B> int pick() { return B ? 1 : 2; }
+int run(void) {
+    int r = 0;
+    if constexpr (noexcept(quiet_iterator(value_of<const quiet_iterator&>()))) r += pick<true>();
+    if constexpr (!noexcept(loud_iterator(value_of<const loud_iterator&>()))) r += 10 * pick<true>();
+    if constexpr (noexcept(long{0})) r += 100;
+    return r;
+}

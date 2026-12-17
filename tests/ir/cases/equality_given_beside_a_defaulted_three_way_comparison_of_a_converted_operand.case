@@ -1,0 +1,40 @@
+namespace std {
+struct strong_ordering {
+  signed char value;
+  static const strong_ordering less, equal, greater, equivalent;
+  friend constexpr bool operator==(strong_ordering a, strong_ordering b) { return a.value == b.value; }
+  friend constexpr bool operator==(strong_ordering a, decltype(nullptr)) { return a.value == 0; }
+};
+inline constexpr strong_ordering strong_ordering::less{-1}, strong_ordering::equal{0}, strong_ordering::greater{1}, strong_ordering::equivalent{0};
+struct partial_ordering {
+  signed char value;
+  static const partial_ordering less, equivalent, greater, unordered;
+  friend constexpr bool operator==(partial_ordering a, partial_ordering b) { return a.value == b.value; }
+  friend constexpr bool operator==(partial_ordering a, decltype(nullptr)) { return a.value == 0; }
+};
+inline constexpr partial_ordering partial_ordering::less{-1}, partial_ordering::equivalent{0}, partial_ordering::greater{1}, partial_ordering::unordered{2};
+}
+// A class compared with another that converts to it by a constructor, either way round.
+struct Ref { int x; auto operator<=>(const Ref&) const = default; };
+struct Val {
+    int y;
+    Val(const Ref& r) : y(r.x * 2) {}
+    auto operator<=>(const Val&) const = default;
+};
+// One that takes its operands by value.
+struct Meow { int m; friend auto operator<=>(Meow, Meow) = default; };
+template <class T, class U> concept equal_either_way = requires(const T& a, const U& b) { a == b; b == a; a != b; b != a; };
+int run() {
+    Ref r1{3}, r2{4};
+    Val v{r1};
+    int n = 0;
+    if constexpr (equal_either_way<Val, Ref>) n += 1;
+    n += (v == r1) * 2;          // 6 == 6
+    n += (r1 == v) * 4;
+    n += (r2 == v) * 8;          // 8 != 6
+    n += (v != r2) * 16;
+    n += (r2 != v) * 32;
+    Meow m1{5}, m2{5};
+    n += (m1 == m2) * 64;
+    return n;
+}

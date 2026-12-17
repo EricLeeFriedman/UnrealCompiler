@@ -1,0 +1,16 @@
+// "struct __declspec(dllexport) ExportedSpanThree : std::span<int, 3> {};": span's default
+// constructor is "requires (Extent == 0 || ...) = default" and the other constructors take
+// arguments, so for an extent of 3 the base has no default constructor and the exported class's
+// implicit one is deleted: it is not made (no constructor to find), as clang-cl does.
+template <int N> struct Span {
+  int* p;
+  constexpr Span() noexcept requires (N == 0) = default;
+  template <class It> constexpr Span(It first, int count) noexcept : p(first) {}
+  constexpr Span(int (&a)[N]) noexcept : p(a) {}
+};
+struct __declspec(dllexport) Three : Span<3> {};
+int run() {
+  int a[3] = {1, 2, 3};
+  Span<3> s(a);
+  return s.p[2];
+}

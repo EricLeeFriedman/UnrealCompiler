@@ -104,6 +104,15 @@ bool parse_operator_id(Parser* p, NameInfo* out) {
 
 // Whether <...> after a name that is not known to be a template is a template argument list:
 // it is taken as one if it parses as one and a call follows.
+// Whether "<...>" at the cursor are template arguments followed by "::" or by a name ("a < b > c"
+// is no expression), or inside other template arguments by what ends one.
+bool template_args_then_scope(Parser* p) {
+    Mark mark = look_begin(p);
+    bool ok = parse_template_args(p) && (at(p, Tok::ColonColon) || at_ident(p) || (p->no_greater > 0 && (at(p, Tok::Comma) || angles_closed(cur(p)) != 0)));
+    look_end(p, mark);
+    return ok;
+}
+
 bool guess_template_args(Parser* p) {
     Mark mark = look_begin(p);
     bool ok = parse_template_args(p) && (at(p, Tok::LParen) || at(p, Tok::ColonColon));
@@ -501,6 +510,13 @@ bool parse_name(Parser* p, NameInfo* out, u32 mode) {
                 case NameKind::Dependent:
                 case NameKind::Unknown:
                     if (template_keyword || (mode & kNameWantType)) {
+                        take = true;
+                    } else if (kind == NameKind::Dependent && qualified && !dependent && p->template_names.contains(name) && template_args_then_scope(p)) {
+                        // A member template of a specialization written out, whose members are not
+                        // looked into here, named with its arguments and scoped further or declaring something:
+                        // "allocator_traits<allocator<int>>::rebind_alloc<double>::value_type v;"
+                        // as a statement. (The statement's other reading, "a < b > ::c", is no
+                        // reading of a name that is declared as a template.)
                         take = true;
                     } else if (!(mode & kNameNoGuess) && !((mode & kNameMember) && member_surely_not_template(p, p->member_object, name)) &&
                                (p->template_names.contains(name) ||
@@ -1544,8 +1560,21 @@ bool parse_lambda(Parser* p) {
         if (at_kw(p, Kw::mutable_) || at_kw(p, Kw::constexpr_) || at_kw(p, Kw::consteval_) || at_kw(p, Kw::static_)) {
             bump(p);
         } else if (at_kw(p, Kw::noexcept_)) {
+            // ("noexcept(noexcept(*It))": its condition, which may name the parameters, is kept
+            // for the calls that judge it, as a function declarator's is.)
+            u32 noexcept_tok = p->pos;
             bump(p);
-            if (at(p, Tok::LParen)) ok = skip_balanced(p);
+            if (at(p, Tok::LParen)) {
+                bump(p);
+                u32 saved = nest_begin(p);
+                u32 saved_scope = p->scope;
+                if (d.proto_scope != 0) p->scope = d.proto_scope;
+                ok = parse_constant_expression(p);
+                if (ok && p->tentative == 0 && p->node != 0) p->noexcepts.put(noexcept_tok, p->node);
+                p->scope = saved_scope;
+                nest_end(p, saved);
+                ok = ok && expect(p, Tok::RParen, "expected ')' after noexcept's condition");
+            }
         } else if (at_kw(p, Kw::throw_)) {
             bump(p);
             if (at(p, Tok::LParen)) ok = skip_balanced(p);
@@ -1612,6 +1641,10 @@ bool parse_requires_expression(Parser* p) {
             // clang's list has a requires-expression's parameters twice (once as the
             // declarations of its body, once as its parameters); so does ours.
             u32 last = d.params.last;
+            // (Its parameters, first and last, for the constraint's evaluation: one of a type
+            // that fails makes the expression false.)
+            p->nodes.data[made].ref = d.params.first;
+            p->nodes.data[made].extra = last;
             for (u32 one = d.params.first; one != 0; one = p->decls.data[one].next) {
                 ChildList* saved_orphans = p->orphans;
                 p->orphans = &d.params;

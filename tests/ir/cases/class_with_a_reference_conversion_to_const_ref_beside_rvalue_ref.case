@@ -1,0 +1,22 @@
+struct Holder {
+    int* p;
+    operator int&() const noexcept { return *p; }
+};
+
+struct Maker {
+    int n;
+    operator int() const noexcept { return n; }
+};
+
+int pick(const int&) { return 1; }
+int pick(const int&&) = delete;
+
+int either(const int&) { return 10; }
+int either(const int&&) { return 20; }
+
+int run() {
+    int x = 4;
+    Holder h = {&x};
+    Maker m = {7};
+    return pick(h) + either(h) + either(m);
+}

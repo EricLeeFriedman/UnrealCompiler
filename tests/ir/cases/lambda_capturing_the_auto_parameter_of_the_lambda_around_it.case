@@ -1,0 +1,23 @@
+constexpr auto equals = [](auto x) { return [x](int y) { return y == x; }; };
+
+template <class F>
+int count(const int* begin, const int* end, F f) {
+    int n = 0;
+    for (; begin != end; ++begin) {
+        if (f(*begin)) ++n;
+    }
+    return n;
+}
+
+namespace inst {
+template <class T>
+int call(const int* begin, const int* end, T v) {
+    return count(begin, end, equals(v));
+}
+}  // namespace inst
+
+int run() {
+    int a[5] = {1, 2, 2, 4, 2};
+    int v = 2;
+    return count(a, a + 5, equals(v)) * 10 + inst::call<int>(a, a + 5, 4);
+}

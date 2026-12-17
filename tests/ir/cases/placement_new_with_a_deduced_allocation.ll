@@ -6,7 +6,6 @@ L0:
   %v77 = alloca [68 x i8], align 4
   %v78 = alloca [4 x i8], align 4
   call void @llvm.memset.p0.i64(ptr align 4 %v77, i8 0, i64 68, i1 false)
-  call void @llvm.memset.p0.i64(ptr align 4 %v77, i8 0, i64 68, i1 false)
   call void @llvm.memset.p0.i64(ptr align 4 %v78, i8 0, i64 4, i1 false)
   %t0 = call i32 @"??$bind@UUser@@@?$TReg@$$A6AHXZUFPolicy@@@@QEAAHPEAUUser@@H@Z"(ptr %v77, ptr %v78, i32 7)
   ret i32 %t0

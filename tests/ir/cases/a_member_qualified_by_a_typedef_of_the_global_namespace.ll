@@ -9,16 +9,11 @@ L0:
   %v47 = alloca [4 x i8], align 4
   %v48 = alloca [4 x i8], align 4
   call void @llvm.memset.p0.i64(ptr align 4 %v44, i8 0, i64 12, i1 false)
-  call void @llvm.memset.p0.i64(ptr align 4 %v44, i8 0, i64 8, i1 false)
   call void @llvm.memset.p0.i64(ptr align 4 %v45, i8 0, i64 12, i1 false)
-  call void @llvm.memset.p0.i64(ptr align 4 %v45, i8 0, i64 8, i1 false)
   %t0 = call ptr @"??4File@@QEAAAEAV0@AEBV0@@Z"(ptr %v44, ptr %v45)
   call void @llvm.memset.p0.i64(ptr align 4 %v46, i8 0, i64 12, i1 false)
-  call void @llvm.memset.p0.i64(ptr align 4 %v46, i8 0, i64 8, i1 false)
   %t1 = call ptr @"??4File@@QEAAAEAV0@$$QEAV0@@Z"(ptr %v46, ptr %v45)
   call void @llvm.memset.p0.i64(ptr align 4 %v47, i8 0, i64 4, i1 false)
-  call void @llvm.memset.p0.i64(ptr align 4 %v47, i8 0, i64 4, i1 false)
-  call void @llvm.memset.p0.i64(ptr align 4 %v48, i8 0, i64 4, i1 false)
   call void @llvm.memset.p0.i64(ptr align 4 %v48, i8 0, i64 4, i1 false)
   %t2 = call ptr @"??4D@@QEAAAEAU0@AEBU0@@Z"(ptr %v47, ptr %v48)
   %t3 = call i32 @"?key@File@@QEBAHXZ"(ptr %v44)

@@ -1,0 +1,35 @@
+// noexcept of an expression that makes a class, "T(a)", "T{a}" or "T(a, b)", follows the
+// constructor it takes, implicit or declared, and the copy into its by-value parameters; with
+// class template argument deduction too. A requirement that makes a class by deduction from
+// braces is met.
+template <class T> T&& make() noexcept;
+template <class T> T& lvalue() noexcept;
+struct quiet { int* p; };
+struct loud {
+    int* p;
+    loud(int* q) : p(q) {}
+    loud(const loud& o) : p(o.p) {}
+};
+template <class V> struct wrap {
+    V v;
+    constexpr explicit wrap(V x) noexcept(__is_nothrow_constructible(V, V&&)) : v(static_cast<V&&>(x)) {}
+};
+template <class V> wrap(V) -> wrap<V>;
+struct pair_like {
+    int a;
+    int b;
+    pair_like(int x, int y) noexcept : a(x), b(y) {}
+};
+template <class T> constexpr bool wrappable = requires(T& t) { wrap{t}; };
+
+int run(void) {
+    int r = 0;
+    if constexpr (noexcept(quiet(lvalue<quiet>()))) r += 1;
+    if constexpr (!noexcept(loud(lvalue<loud>()))) r += 10;
+    if constexpr (noexcept(wrap{lvalue<quiet>()})) r += 100;
+    if constexpr (!noexcept(wrap{lvalue<loud>()})) r += 1000;
+    if constexpr (noexcept(pair_like(1, 2)) && noexcept(pair_like{1, 2})) r += 10000;
+    if constexpr (wrappable<quiet> && wrappable<loud>) r += 100000;
+    wrap w{quiet{&r}};
+    return r + (w.v.p == &r) * 1000000;
+}

@@ -1,0 +1,10 @@
+// "char b[N]" where N is "64_zu" or a constant made from one: the literal operator, run for the
+// number as an unsigned long long, gives the bound.
+constexpr unsigned long operator""_zu(unsigned long long v) { return static_cast<unsigned long>(v); }
+constexpr int operator""_kb(unsigned long long v) { return static_cast<int>(v * 1024); }
+int run() {
+  constexpr auto N = 8_zu;
+  char a[N * sizeof(void*)];
+  char b[2_kb];
+  return static_cast<int>(sizeof(a)) + static_cast<int>(sizeof(b));
+}

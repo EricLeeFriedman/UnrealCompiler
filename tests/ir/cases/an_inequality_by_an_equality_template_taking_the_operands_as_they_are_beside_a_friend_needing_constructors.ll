@@ -8,7 +8,6 @@ L0:
   %v62 = alloca [4 x i8], align 4
   %v63 = alloca [8 x i8], align 8
   call void @llvm.memset.p0.i64(ptr align 4 %v61, i8 0, i64 8, i1 false)
-  call void @llvm.memset.p0.i64(ptr align 4 %v61, i8 0, i64 4, i1 false)
   %t0 = call ptr @"??0?$Weak@UExt@@@@QEAA@$$T@Z"(ptr %v62, ptr null)
   call void @llvm.memset.p0.i64(ptr align 8 %v63, i8 0, i64 8, i1 false)
   store ptr %v62, ptr %v63, align 8

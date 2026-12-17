@@ -1,0 +1,28 @@
+// A proxy returned by value from an iterator's operator*, assigned through by a const operator=.
+struct Proxy {
+    int* p;
+    constexpr const Proxy& operator=(const Proxy& t) const { *p = *t.p; return *this; }
+};
+struct Iter {
+    int* p;
+    constexpr Proxy operator*() const { return Proxy{p}; }
+};
+struct Plain { int x; };
+template <class I, class T> concept writable = requires(I&& i, T&& t) {
+    *i = static_cast<T&&>(t);
+    const_cast<const Proxy&&>(*i) = static_cast<T&&>(t);
+};
+template <class T> concept rvalue_assignable = requires(T t) { T{} = t; };
+int run() {
+    int r = 0;
+    if constexpr (writable<Iter, Proxy>) r += 1;
+    if constexpr (__is_assignable(Proxy&&, Proxy)) r += 2;
+    if constexpr (__is_assignable(const Proxy&&, const Proxy&)) r += 4;
+    if constexpr (__is_assignable(Plain&&, Plain)) r += 8;
+    if constexpr (!__is_assignable(const Plain&&, Plain)) r += 16;
+    if constexpr (rvalue_assignable<Plain>) r += 32;
+    int a = 1, b = 7;
+    Iter it{&a};
+    *it = Proxy{&b};
+    return r + a * 10;
+}

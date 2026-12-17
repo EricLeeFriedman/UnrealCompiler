@@ -1,0 +1,16 @@
+struct Item { int v; };
+struct Wrapper {
+    Item* p;
+    operator Item&() const noexcept { return *p; }
+};
+template <class T> struct Ref {
+    T* p;
+    operator T&() const noexcept { return *p; }
+};
+int run() {
+    Item item = {41};
+    Wrapper w = {&item};
+    Ref<Item> r = {&item};
+    static_cast<Item&>(w).v += 1;
+    return static_cast<Item&>(r).v + static_cast<const Item&>(w).v;
+}

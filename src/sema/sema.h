@@ -155,6 +155,10 @@ enum : u8 {
     kArgOverloads = 5, // TArg::reserved of a Dependent: the name of functions of several types, "I::Free",
                        // told apart only by the parameter it is given to; `type` is where one of them is in
                        // Sema::targs, as a kArgFunction Value
+    kArgVariable = 6,  // ... a variable of static storage, for a parameter that is a reference or a
+                       // pointer ("template <auto& E>" given "perm4", "template <int* P>" given "&x"):
+                       // `value` its declaration | its instance << 32, and `type` the variable's type
+                       // (for a reference) or the pointer's
 };
 struct TArg {
     ArgKind kind;
@@ -174,6 +178,10 @@ enum : u8 {
                                // ("A<Ts...>" before Ts is known)
     kInstOptionalArgs = 1 << 4,  // a trailing value argument is its parameter's default: clang prints
                                  // it or not by which mention of the specialization it saw first
+    kInstClauseDone = 1 << 5,    // an alias template's: its requires-clause was checked, `why` is
+                                 // Why::Substitution if it does not hold. A class template's: its
+                                 // requires-clause was checked, kInstClauseFails if it does not hold
+    kInstClauseFails = 1 << 6,   // a class template's requires-clause does not hold for the arguments
 };
 
 // A template with its arguments: a specialization of a class template, an alias template or a
@@ -437,6 +445,9 @@ struct ClosureBind {
 UC_ASSERT_PLAIN_DATA(ClosureBind);
 
 enum : u32 { kMaxReturnsDeducing = 256 };
+// How many template arguments a call of a lambda's own template parameters may write,
+// "f.template operator()<A, B, Cs...>()" (their packs opened up).
+enum : u32 { kMaxExplicitOwn = 8 };
 
 // A class being read where a type alias is written in it: its members from `before` on are
 // not declared yet.
@@ -534,6 +545,12 @@ struct Sema {
     Array<Entity> instantiated_here;    // the instances of class and function templates (`inst`) this translation
     bool instantiated_here_built;       //   unit explicitly instantiates, "template struct X<int>;" (`decl` that
                                         //   declaration), not extern. Filled the first time one is asked about.
+    Array<Entity> imported_members;     // the members of class template instances (`decl` the definition, `inst`)
+    bool imported_members_built;        //   an explicit instantiation of the member, extern or not, declares
+                                        //   "__declspec(dllimport)": "extern template CORE_API void
+                                        //   TSizedHeapAllocator<32, FMemory>::ForAnyElementType::
+                                        //   ResizeAllocation(...);" outside Core. Filled the first time one
+                                        //   is asked about.
     HashMap<u64, u32> body_inst_index;  // a hash of a function and its instance's arguments to the latest of
                                         // body_insts with that hash, + 1
     Array<u32> body_inst_next;          // for each of body_insts, the one before it with the same hash, + 1
@@ -571,7 +588,7 @@ struct Sema {
                                         // question, and whatever asked was left out for it
     u64 eval_stack;                     // where the stack was when the outermost constexpr call being run
                                         //   began (an address), 0 outside one: how deep its calls go
-    TArg explicit_own[4];               // the template arguments written for a call of a lambda with template parameters
+    TArg explicit_own[kMaxExplicitOwn]; // the template arguments written for a call of a lambda with template parameters
     u32 explicit_own_count;             //   of its own, "f.operator()<T>()", while that call is typed: how many (bind_auto_params)
     u32 own_pattern;                    // a class template's definition whose constructors are read as guides: its typedefs
                                         //   that are just its parameters are read as those parameters (deduce_class_arguments)

@@ -1,0 +1,19 @@
+// std::make_from_tuple<unreachable_sentinel_t>(std::make_tuple(Src{})) in repeat_view's
+// piecewise constructor: is_constructible_v<Aggregate, Src> is true where Src has a conversion
+// function to the aggregate (its copy or move constructor takes the converted value, [dcl.init.general]/17.6.2.1)
+// though the aggregate has no member to fill from it.
+struct U {};
+struct Src { operator U() && noexcept { return {}; } };
+struct Other {};
+template <class T, class S> requires __is_constructible(T, S) int make() { return 1; }
+template <class T, class S> requires (!__is_constructible(T, S)) int make() { return 2; }
+int run() {
+  return make<U, Src>() * 100 + make<U, Other>() * 10 + make<U, U>();
+}
+// Also from an object of a class derived from it (the copy or move constructor binds the base part):
+// "expected<bool, BaseError> e2(e1)" of "expected<bool, DerivedError> e1" tests
+// is_constructible_v<BaseError, const DerivedError&>.
+struct D2 : U {};
+template <class T, class S> requires __is_constructible(T, S) int base_ok() { return 1; }
+template <class T, class S> requires (!__is_constructible(T, S)) int base_ok() { return 2; }
+int run2() { return base_ok<U, const D2&>() * 10 + base_ok<D2, const U&>(); }

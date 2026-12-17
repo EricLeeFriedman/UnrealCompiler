@@ -1,0 +1,28 @@
+namespace std {
+template <class E> class initializer_list {
+public:
+  const E* first_;
+  const E* last_;
+  constexpr initializer_list() noexcept : first_(nullptr), last_(nullptr) {}
+  constexpr initializer_list(const E* f, const E* l) noexcept : first_(f), last_(l) {}
+  constexpr unsigned long size() const noexcept { return static_cast<unsigned long>(last_ - first_); }
+};
+}
+struct Elem { unsigned long hash; unsigned long key; };
+struct Handle {
+  Handle() {}
+  Handle(int, void*) {}
+  int tag;
+};
+struct Bag {
+  int put(Handle&&) { return 1000; }
+  int put(const Elem& e) { return static_cast<int>(e.key); }
+  int put(Elem&& e) { return static_cast<int>(e.key) + 10; }
+  int put(std::initializer_list<Elem> l) { return static_cast<int>(l.size()) + 100; }
+};
+// "{0, key}" is an Elem, never a list of Elems (0 is no Elem), as "{key, key}" is.
+int run() {
+  Bag b;
+  unsigned long key = 3;
+  return b.put({0, key}) + b.put({key, key});
+}

@@ -1,0 +1,39 @@
+namespace lib {
+enum class Common : bool { no, yes };
+enum class Compare : bool { no, yes };
+template <class T> constexpr bool to_bool(T const t) noexcept { return static_cast<bool>(t); }
+}
+template <class A, class B> concept Same = __is_same(A, B);
+template <lib::Common C> constexpr lib::Compare can_compare() { return lib::Compare{to_bool(C)}; }
+template <lib::Compare X> struct Range { static constexpr int value = static_cast<int>(X) + 3; };
+template <class R> constexpr int value_of() { return R::value; }
+template <class D> struct Interface {
+    constexpr D& self() { return static_cast<D&>(*this); }
+    constexpr explicit operator bool() requires requires(D& d) { d.empty(); } { return !self().empty(); }
+};
+struct NoEmpty : Interface<NoEmpty> { int n; };
+struct HasEmpty : Interface<HasEmpty> { int n; constexpr bool empty() const { return n == 0; } };
+template <class R> concept Testable = requires(R&& r) { static_cast<R&&>(r) ? true : false; };
+template <class R> concept Castable = requires(R&& r) { static_cast<bool>(r); };
+template <class I> struct ConstIter {
+    I at;
+    template <class O> requires Same<O, ConstIter<long>> constexpr operator O() const { return O{}; }
+};
+template <class A, class B> concept EqualityWith = requires(const A& a, const B& b) { a == b; };
+template <class A> struct Array { using type = A; };
+template <class A> using Elem = typename Array<A>::type::missing;
+template <class... Ts> struct Many { constexpr explicit Many(Ts...) {} };
+template <class... Ts> concept MakesMany = requires(Ts... as) { Many<Elem<Ts>...>(as...); };
+int run() {
+    int r = value_of<Range<can_compare<lib::Common::yes>()>>() * 10 + value_of<Range<can_compare<lib::Common::no>()>>();
+    r += (Testable<NoEmpty&> ? 100 : 0) + (Castable<NoEmpty&> ? 100 : 0);
+    r += (Testable<HasEmpty&> ? 7 : 0) + (Castable<HasEmpty&> ? 5 : 0);
+    r += EqualityWith<ConstIter<int>, unsigned long long> ? 100 : 11;
+    r += MakesMany<int, char> ? 100 : 13;
+    auto pick = []<class A, class B, class... Cs>(int base) { return base + static_cast<int>(sizeof...(Cs)); };
+    r += pick.template operator()<int, char, short, long, long long, float>(20);
+    HasEmpty h;
+    h.n = 3;
+    r += static_cast<bool>(h) ? 1 : 2;
+    return r % 251;
+}

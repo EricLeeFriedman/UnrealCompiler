@@ -1,0 +1,31 @@
+// A base or member that declares a move and no copy has its copy deleted, and so has the
+// class that derives from it or holds it: copy_constructible says no from an lvalue and from a
+// const rvalue, which the move does not take.
+struct MoveOnly {
+    MoveOnly() = default;
+    MoveOnly(MoveOnly&&) = default;
+    MoveOnly& operator=(MoveOnly&&) = default;
+};
+struct Derived : MoveOnly {
+    int x;
+};
+struct Holder {
+    MoveOnly m;
+};
+struct Plain {
+    int x;
+};
+
+int run() {
+    int r = 0;
+    if (!__is_constructible(Derived, Derived&)) r += 1;
+    if (!__is_constructible(Derived, const Derived&)) r += 2;
+    if (!__is_constructible(Derived, const Derived)) r += 4;
+    if (!__is_convertible(const Derived&, Derived)) r += 8;
+    if (!__is_convertible(const Derived, Derived)) r += 16;
+    if (__is_constructible(Derived, Derived)) r += 32;
+    if (!__is_constructible(Holder, const Holder&)) r += 64;
+    if (__is_constructible(Holder, Holder&&)) r += 128;
+    if (__is_constructible(Plain, const Plain&) && __is_convertible(const Plain&, Plain)) r += 256;
+    return r % 251;
+}

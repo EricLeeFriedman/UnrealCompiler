@@ -1,0 +1,18 @@
+template <class F> int apply(F f) { return f(3, 3) ? 1 : 2; }
+template <class K, bool U> struct Base {
+  K k;
+  auto pred() {
+    if constexpr (U) {
+      return [](const auto& a, const auto& b) { return a == b; };
+    } else {
+      return [this](const auto& a, const auto& b) { return a + k == b; };
+    }
+  }
+  template <bool N> int restore() { return apply(pred()) + (N ? 10 : 20); }
+  int direct() { auto p = pred(); return p(4, 5) ? 100 : 200; }
+};
+int run() {
+  Base<int, true> b{0};
+  Base<int, false> c{1};
+  return b.restore<true>() + c.restore<false>() * 1000 + b.direct() * 100000 + c.direct() * 10000000;
+}

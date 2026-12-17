@@ -1,0 +1,24 @@
+template <class T> concept integral = __is_integral(T);
+using size_t = unsigned long long;
+struct Rank {
+  constexpr operator integral auto() const { return 3; }
+  constexpr operator size_t() const { return 5; }
+};
+struct Plain {
+  int v;
+  operator auto() const { return v * 2; }
+};
+struct Ref {
+  int v;
+  operator const auto&() const { return v; }
+};
+size_t take(size_t r) { return r; }
+int run() {
+  Rank r;
+  int i = r;
+  Plain p{7};
+  long l = p + 1L;
+  Ref f{11};
+  const int& c = f;
+  return static_cast<int>(take(r)) + i * 10 + static_cast<int>(l) * 100 + c * 10000;
+}

@@ -53,7 +53,8 @@ confirmed benchmark numbers.
   through our frontend, and checks that the last two stages make the same module of every file
   ([docs/self-host.md](docs/self-host.md)).
 - C files go through our frontend too, checked against the GCC torture tests, llvm-test-suite's
-  C programs and clang's own tests ([docs/conformance.md](docs/conformance.md)).
+  C programs and clang's own tests. C++ is also checked against llvm-test-suite's C++ programs
+  and the MSVC STL's own tests, built and run on Windows ([docs/conformance.md](docs/conformance.md)).
 - Benchmarks are being re-measured. The clean editor build comparison against clang-cl and
   MSVC will be published here once the new runs finish.
   [docs/benchmark-headline.md](docs/benchmark-headline.md) has the method.

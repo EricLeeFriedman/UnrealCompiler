@@ -1,0 +1,35 @@
+// An assignment operator template is never a copy assignment, so it leaves the class its
+// implicit move constructor (counted_iterator of a move-only iterator stays movable). And a
+// converting constructor whose requires-clause fails is no conversion: comparing a const
+// iterator with a non-const one picks the const one's operator== alone.
+struct MoveOnly {
+    int v;
+    MoveOnly(int x) : v(x) {}
+    MoveOnly(MoveOnly&&) = default;
+    MoveOnly& operator=(MoveOnly&&) = default;
+};
+template <class I> struct Counted {
+    I cur;
+    int len;
+    Counted(I i, int n) : cur(static_cast<I&&>(i)), len(n) {}
+    template <class O> Counted& operator=(const Counted<O>& o) { len = o.len; return *this; }
+};
+
+template <bool C> struct It {
+    int* p;
+    It(int* q) : p(q) {}
+    It(It<!C> o) requires C : p(o.p) {}
+    friend bool operator==(const It& a, const It& b) { return a.p == b.p; }
+};
+
+int run() {
+    int xs[3] = {1, 2, 3};
+    It<true> a{xs + 1};
+    It<false> b{xs + 1};
+    It<false> c{xs};
+    bool movable = __is_constructible(Counted<MoveOnly>, Counted<MoveOnly>&&);
+    bool copyable = __is_constructible(Counted<MoveOnly>, const Counted<MoveOnly>&);
+    Counted<MoveOnly> m{MoveOnly{7}, 2};
+    Counted<MoveOnly> n = static_cast<Counted<MoveOnly>&&>(m);
+    return (a == b ? 1 : 0) + (a != c ? 2 : 0) + (b != a ? 0 : 4) + (movable ? 8 : 0) + (copyable ? 16 : 0) + n.cur.v * 32;
+}

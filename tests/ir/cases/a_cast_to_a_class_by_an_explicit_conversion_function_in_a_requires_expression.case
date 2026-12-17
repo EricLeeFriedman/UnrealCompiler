@@ -1,0 +1,13 @@
+struct Order { int v; constexpr explicit Order(int x) : v(x) {} };
+struct Weird {
+    int v;
+    constexpr explicit operator Order() const noexcept { return Order(v); }
+    template <class Other> constexpr explicit operator Other() const = delete;
+};
+struct Plain { int v; };
+template <class T> concept CastsToOrder = requires(const T& t) { static_cast<Order>(t); };
+template <class T> constexpr int use(const T& t) {
+    if constexpr (CastsToOrder<T>) return static_cast<Order>(t).v + 10;
+    else return t.v;
+}
+int run() { Weird w = {5}; Plain p = {3}; return use(w) * 10 + use(p) + CastsToOrder<Weird> * 100 + CastsToOrder<Plain> * 50; }

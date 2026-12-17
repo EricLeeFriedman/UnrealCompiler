@@ -8,7 +8,6 @@ L0:
   %v47 = alloca [1 x i8], align 1
   call void @llvm.memset.p0.i64(ptr align 4 %v45, i8 0, i64 4, i1 false)
   call void @llvm.memset.p0.i64(ptr align 8 %v46, i8 0, i64 16, i1 false)
-  call void @llvm.memset.p0.i64(ptr align 4 %v46, i8 0, i64 4, i1 false)
   %t0 = getelementptr inbounds i8, ptr %v46, i64 8
   store ptr %v45, ptr %t0, align 8
   call void @"??$execute@AEAUArch@@@?$basic_executor_type@H$0A@@Ctx@@QEBAXAEAUArch@@@Z"(ptr %v46, ptr %v47)

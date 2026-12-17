@@ -1,0 +1,23 @@
+typedef decltype(sizeof(0)) size_t;
+template <class T> concept Small = sizeof(T) <= 4;
+// A class template whose requires-clause the arguments must meet: a specialization that does not
+// is not formed, so a requirement that names one does not hold.
+template <class V, size_t N>
+    requires Small<V> && (N > 0)
+struct Window {
+    constexpr Window(V v) : value(v) {}
+    V value;
+};
+template <class R, size_t N> concept makes = requires(R r) { Window<R, N>{r}; };
+template <class R, size_t N> concept names = requires { typename Window<R, N>; };
+template <class R, size_t N> constexpr int pick(R) requires (N == 0) { return 1; }
+template <class R, size_t N> constexpr int pick(R r) requires makes<R, N> { return Window<R, N>{r}.value * 10; }
+int run() {
+    int r = 0;
+    if constexpr (makes<int, 2>) r += 1;
+    if constexpr (makes<int, 0>) r += 2;
+    if constexpr (makes<long long, 2>) r += 4;
+    if constexpr (names<char, 1>) r += 8;
+    if constexpr (names<char, 0>) r += 16;
+    return r + pick<int, 0>(3) + pick<int, 2>(3);
+}

@@ -1,0 +1,16 @@
+template <int X>
+constexpr auto less_than = [](const auto& x) { return x < X; };
+
+template <class F>
+int count(const int* begin, const int* end, F f) {
+    int n = 0;
+    for (; begin != end; ++begin) {
+        if (f(*begin)) ++n;
+    }
+    return n;
+}
+
+int run() {
+    int a[5] = {1, 2, 3, 4, 5};
+    return count(a, a + 5, less_than<3>) * 10 + count(a, a + 5, less_than<5>) + less_than<2>(1) * 100;
+}

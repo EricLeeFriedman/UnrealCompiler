@@ -1,0 +1,18 @@
+struct Box { int v; };
+struct Proxy {
+    Box& ref;
+    constexpr operator Box&() const { return ref; }
+};
+template <class T, class U> struct Same { static constexpr bool value = false; };
+template <class T> struct Same<T, T> { static constexpr bool value = true; };
+template <class T> T&& make();
+template <class A, class B> using Cond = decltype(false ? make<A>() : make<B>());
+static_assert(Same<Cond<const Proxy&, const Box&>, const Box&>::value);
+static_assert(Same<Cond<const Box&, const Proxy&>, const Box&>::value);
+static_assert(Same<Cond<Proxy&&, Box&>, Box&>::value);
+template <class A, class B> constexpr int which() {
+    if constexpr (Same<Cond<A, B>, const Box&>::value) return 1;
+    else if constexpr (Same<Cond<A, B>, Box&>::value) return 2;
+    else return 0;
+}
+int run() { return which<const Proxy&, const Box&>() * 100 + which<Proxy&&, Box&>() * 10 + which<const Box&, const Proxy&>(); }

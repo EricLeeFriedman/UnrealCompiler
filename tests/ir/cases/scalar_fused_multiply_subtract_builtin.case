@@ -1,0 +1,6 @@
+typedef double __v2df __attribute__((__vector_size__(16)));
+typedef double __m128d __attribute__((__vector_size__(16), __aligned__(16)));
+__attribute__((__target__("fma"))) static inline __m128d fmsub_sd(__m128d A, __m128d B, __m128d C) {
+    return (__m128d)__builtin_ia32_vfmaddsd3((__v2df)A, (__v2df)B, -(__v2df)C);
+}
+int run() { __m128d a = {2.0, 9.0}, b = {3.0, 1.0}, c = {1.0, 1.0}; __m128d r = fmsub_sd(a, b, c); return (int)(r[0] * 10 + r[1]); }

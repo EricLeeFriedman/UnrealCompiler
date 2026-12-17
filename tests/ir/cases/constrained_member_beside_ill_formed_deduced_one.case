@@ -1,0 +1,23 @@
+// Of a constrained member function and an unconstrained one alike, both "decltype(auto)", the
+// constrained one is chosen where its requires-clause holds, though the other's body would be
+// ill-formed: a tuple element of a reference type, as elements_view's iterator's operator*.
+template <class A, class B> struct Pair2 { A first; B second; };
+template <class T> struct Elem;
+template <class A, class B> struct Elem<Pair2<A, B>> { using type = A; };
+template <class T> struct IsRef { static constexpr bool value = false; };
+template <class T> struct IsRef<T&> { static constexpr bool value = true; };
+
+template <class R> struct Iter {
+    Pair2<int, int>* p;
+    decltype(auto) operator*() const requires IsRef<R>::value { return (p->first); }
+    decltype(auto) operator*() const { using X = typename Elem<R>::type; return static_cast<X>(p->first); }
+};
+
+int run() {
+    Pair2<int, int> pr{7, 9};
+    Iter<Pair2<int, int>&> it{&pr};
+    int& r = *it;
+    r += 4;
+    Iter<Pair2<int, int>> by_value{&pr};
+    return pr.first * 10 + *by_value;
+}

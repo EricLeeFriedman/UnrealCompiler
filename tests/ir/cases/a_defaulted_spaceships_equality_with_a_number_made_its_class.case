@@ -1,0 +1,22 @@
+// "w == 3" of a class whose operator<=> is defaulted and that is made from a number by a
+// constructor: the number made one of the class, then the members compared.
+namespace std {
+struct strong_ordering {
+  signed char v;
+  static const strong_ordering less, equal, greater;
+  constexpr bool operator==(const strong_ordering&) const = default;
+};
+inline constexpr strong_ordering strong_ordering::less{-1}, strong_ordering::equal{0}, strong_ordering::greater{1};
+}  // namespace std
+struct Wrapper {
+  int val = 10;
+  constexpr Wrapper() = default;
+  constexpr Wrapper(int x) : val{x} {}
+  auto operator<=>(const Wrapper&) const = default;
+};
+bool same(Wrapper& a, const int& b) { return a == b; }
+bool differs(Wrapper& a) { return 3 != a; }
+int run() {
+  Wrapper w{3};
+  return (same(w, 3) ? 1 : 0) + (differs(w) ? 10 : 0);
+}

@@ -103,7 +103,6 @@ L0:
   call void @llvm.memcpy.p0.p0.i64(ptr align 4 %v31, ptr align 4 %m1, i64 4, i1 false)
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %v35, ptr align 1 %m2, i64 1, i1 false)
   call void @llvm.memset.p0.i64(ptr align 1 %v40, i8 0, i64 9, i1 false)
-  call void @llvm.memset.p0.i64(ptr align 1 %v40, i8 0, i64 1, i1 false)
   call void @llvm.memset.p0.i64(ptr align 2 %v41, i8 0, i64 2, i1 false)
   %t2 = trunc i32 1 to i8
   store i8 %t2, ptr %v42, align 1

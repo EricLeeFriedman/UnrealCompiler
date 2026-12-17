@@ -48,6 +48,8 @@ out the first time the function is called. A scalar of 64 bits or fewer is one 8
 with the bits above its width zero. Anything else (a 128-bit integer, a vector, a struct) is kept
 as the bytes it has in memory. Frames, `alloca` memory and the argument copies of a call all come
 from one arena that grows like a stack; nothing is allocated per instruction, block or call.
+The interpreter's own code recurses with the program, on the thread's stack, so `ucc-objrun` gives
+itself a 1 GB stack limit before it runs a module.
 
 The loop reads the 16-byte instruction, looks its type up in a table of the module's types (32
 bytes each: class, width, size) and does it. The commonest instructions (integer and

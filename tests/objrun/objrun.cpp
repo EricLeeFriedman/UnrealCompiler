@@ -52,6 +52,7 @@ int main() {
 #include <cstring>
 #include <sys/mman.h>
 #include <sys/prctl.h>
+#include <sys/resource.h>
 #include <sys/syscall.h>
 #include <unistd.h>
 
@@ -861,7 +862,19 @@ int main(int argc, char** argv, char** envp) {
         g.section_count += o->section_count;
         symbol_total += o->symbol_count;
     }
-    if (g_ir_count) symbol_total += ir_read_modules();
+    if (g_ir_count) {
+        // An interpreted call takes a frame of the interpreter's own on this thread's stack, so a program that
+        // recurses deeply needs far more of it than its compiled form. The main thread's limit is fixed when a
+        // process starts: raise it and start again.
+        const rlim_t want = gigabytes(1);
+        rlimit limit = {};
+        if (getrlimit(RLIMIT_STACK, &limit) == 0 && limit.rlim_cur != RLIM_INFINITY && limit.rlim_cur < want &&
+            (limit.rlim_max == RLIM_INFINITY || limit.rlim_max >= want)) {
+            limit.rlim_cur = want;
+            if (setrlimit(RLIMIT_STACK, &limit) == 0) execv("/proc/self/exe", argv);
+        }
+        symbol_total += ir_read_modules();
+    }
     g.sections = push_array_zero<Section>(&g.arena, g.section_count);
     g.globals = push_array_zero<Global>(&g.arena, symbol_total * 2);
     u64 table_size = next_pow2(symbol_total * 4);

@@ -7269,6 +7269,26 @@ static void check_constexpr_variable(Sema* s, u32 decl) {
     sema_report(s, init.tok, DiagSeverity::Error, DiagCode::ConstexprNotConstant);
 }
 
+// A variable defined here (of a namespace or a block, not extern) or a field whose type is a class
+// that is declared and never defined, "struct S; S s;": an error, whatever follows. (Not a
+// reference or a pointer to one, a parameter, a static member or a template's.)
+static void check_incomplete_object(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if ((d.kind != DeclKind::Var && d.kind != DeclKind::Field) || (d.flags & (kDeclTemplated | kDeclSpecialization)) || d.name == 0) return;
+    ScopeKind home = p->scopes.data[d.scope].kind;
+    if (d.kind == DeclKind::Var && (home == ScopeKind::Class || variable_is_extern(s, decl))) return;
+    if (d.kind == DeclKind::Field && (home != ScopeKind::Class || has_specifier(s, decl, Kw::static_))) return;
+    if (decl_is_dependent(s, decl)) return;
+    QualType type = decl_type(s, decl, 0);
+    if (type == 0 || is_unresolved(s, type)) return;
+    Type c = canonical_type(s, type);
+    for (u32 steps = 0; c.kind == TypeKind::Array && steps < 8; ++steps) c = canonical_type(s, c.a);
+    if (c.kind != TypeKind::Record || c.d != 0 || (p->decls.data[c.a].flags & (kDeclTemplated | kDeclSpecialization))) return;
+    if (tag_definition(s, c.a) != 0) return;
+    sema_report(s, d.tok, DiagSeverity::Error, DiagCode::IncompleteObject);
+}
+
 Expr assign_expr(Typer* t, const Node& n, u32 depth) {
     Sema* s = t->s;
     u32 right_node = s->p->nodes.data[n.first].next;
@@ -14197,7 +14217,10 @@ Str sema_print_expression_types(Sema* s, Arena* arena) {
         s->expr_types.data[d.init] = canonical(s, type);
         s->expr_info.data[d.init] = kPrvalue;
     }
-    for (u32 decl = 1; decl < p->decls.count; ++decl) check_constexpr_variable(s, decl);
+    for (u32 decl = 1; decl < p->decls.count; ++decl) {
+        check_constexpr_variable(s, decl);
+        check_incomplete_object(s, decl);
+    }
     Annotation a = {};
     a.s = s;
     u64 start = arena->pos;

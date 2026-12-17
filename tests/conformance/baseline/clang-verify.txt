@@ -183,6 +183,7 @@ Misc/driver-verify.c
 Misc/pragma-attribute-cxx.cpp
 Misc/predefines.c
 Misc/sloc-usage.cpp
+Misc/verify.c
 Misc/warn-in-system-header.c
 Parser/MicrosoftExtensionsInlineAsm.c
 Parser/attr-external-source-symbol-cxx11.cpp
@@ -352,6 +353,7 @@ SemaCXX/GH62596.cpp
 SemaCXX/MicrosoftCompatibilityNoExceptions.cpp
 SemaCXX/P1155.cpp
 SemaCXX/P30636.cpp
+SemaCXX/PR10243.cpp
 SemaCXX/PR10447.cpp
 SemaCXX/PR20110.cpp
 SemaCXX/PR22637.cpp
@@ -364,6 +366,7 @@ SemaCXX/PR5086-ambig-resolution-enum.cpp
 SemaCXX/PR51712-large-array-constexpr-check-oom.cpp
 SemaCXX/PR57778.cpp
 SemaCXX/PR6562.cpp
+SemaCXX/PR6618.cpp
 SemaCXX/PR68885.cpp
 SemaCXX/PR9884.cpp
 SemaCXX/PR9902.cpp

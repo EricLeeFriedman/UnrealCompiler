@@ -471,6 +471,7 @@ enum class DiagCode : u16 {
     NoMatchingFunction,
     NoMatchingConstructor,
     InvalidConversion,
+    IncompleteObject,
     ConstexprNotConstant,
     DeletedFunction,
     Count,

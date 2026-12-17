@@ -256,15 +256,17 @@ class EndToEnd(unittest.TestCase):
     def test_runs_in_parallel(self):
         b = Build(self.root)
         for i in range(4):
-            b.add(["sleep", "0.5", self.root / f"s{i}.txt"], show_status=False)
+            b.add(["sleep", "2", self.root / f"s{i}.txt"], show_status=False)
         report = self.root / "report.json"
         result = ucc_build("run", b.write(), "--jobs", "4", "--report", report)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         run = json.loads(report.read_text(encoding="utf-8"))["run"]
         self.assertEqual(run["peak_running"], 4)
         self.assertEqual(run["jobs"], 4)
-        # Four half-second sleeps one after another would take two seconds.
-        self.assertLess(run["wall_ms"], 1900)
+        # Four two-second sleeps one after another would take eight seconds. The margin
+        # covers starting the helper processes on a busy CI machine, which has taken
+        # nearly three seconds on Windows runners.
+        self.assertLess(run["wall_ms"], 6000)
 
     def test_creates_output_directories(self):
         b = Build(self.root)

@@ -593,6 +593,18 @@ bool put_template_arg(Mangler* m, const TArg& arg, u32 depth) {
                 put_number(m, static_cast<i64>(arg.value));
                 return true;
             }
+            if (arg.reserved == kArgVariable) {
+                // A variable, or its address: "$1" and the variable's whole name. (For a pointer
+                // declared "auto", "$M" and its type first.)
+                if (m->auto_value && vt.kind == TypeKind::Pointer) {
+                    put(m, str_lit("$M"));
+                    if (!put_type(m, canonical(s, arg.type), false)) return false;
+                    put(m, '1');
+                } else {
+                    put(m, str_lit("$1"));
+                }
+                return sema_mangle(s, static_cast<u32>(arg.value), static_cast<u32>(arg.value >> 32), m->out);
+            }
             if (arg.reserved == kArgFunction) {
                 // A function's address: "$1" and the function's whole name. For a parameter
                 // declared "auto", "$M" and the type it turned out to have come first.

@@ -364,6 +364,65 @@ QualType class_param_type(Sema* s, u32 param, QualType type, const TArg& in, u32
     return deduce_class_arguments(s, template_key(s, named), owner, &arg, 1, name_tok);
 }
 
+// Whether template value parameter `param` is declared a reference, "auto& E", "const T& R".
+static bool declared_reference(Sema* s, u32 param, QualType type) {
+    if (type != 0 && !is_unresolved(s, type)) return canonical_type(s, type).kind == TypeKind::LValueRef || canonical_type(s, type).kind == TypeKind::RValueRef;
+    const DeclSyntax* sx = syntax_or_null(s, param);
+    if (sx == nullptr) return false;
+    for (u32 t = sx->decl_first; t < sx->decl_end; ++t) {
+        if (tok_is(s, t, Tok::Amp) || tok_is(s, t, Tok::AmpAmp)) return true;
+        if (tok_at(s, t).kind == Tok::Identifier) break;
+    }
+    return false;
+}
+
+bool convert_arg(Sema* s, u32 tmpl, u32 parent, u32 param, const TArg* bound, u32 count, const TArg& in, TArg* out, Why* why);
+
+// A variable given to template value parameter `param` of type `type` (a kArgVariable): itself
+// for a reference or a pointer ("template <int* P>" given an array, "&a[0]"); for anything else
+// its value, as the expression that names it has.
+static bool variable_arg(Sema* s, u32 tmpl, u32 parent, u32 param, const TArg* bound, u32 count, QualType type, const TArg& in, TArg* out, Why* why) {
+    *out = in;
+    bool pointer = canonical_type(s, in.type).kind == TypeKind::Pointer;
+    if (declared_reference(s, param, type)) {
+        if (pointer) *out = dependent_arg(Why::Constant);  // (a reference to a pointer: not held)
+        return true;
+    }
+    bool known = type != 0 && !is_unresolved(s, type);
+    if (known && canonical_type(s, type).kind == TypeKind::Pointer) {
+        // (An array, to a pointer to its first element: the same address.)
+        if (!pointer && canonical_type(s, in.type).kind != TypeKind::Array) {
+            *why = Why::Substitution;
+            return false;
+        }
+        out->type = canonical(s, type) & ~kQualMask;
+        return true;
+    }
+    if (pointer) {
+        if (known) {
+            *why = Why::Substitution;
+            return false;
+        }
+        return true;  // ("template <auto P>" given "&x")
+    }
+    Value v = {};
+    Why w = Why::None;
+    TArg value = {};
+    if (!decl_value_any(s, static_cast<u32>(in.value), static_cast<u32>(in.value >> 32), &v, &w)) {
+        *out = dependent_arg(w == Why::None ? Why::Constant : w);
+        return true;
+    }
+    if (v.object == 0 || !(v.object & kValuePersist) || v.bits != 0 || v.type == 0) {
+        *out = dependent_arg(Why::Constant);
+        return true;
+    }
+    value.kind = ArgKind::Value;
+    value.reserved = kArgObject;
+    value.type = v.type;
+    value.value = v.object;
+    return convert_arg(s, tmpl, parent, param, bound, count, value, out, why);
+}
+
 // How one argument fills one parameter. False with *why if it cannot.
 bool convert_arg(Sema* s, u32 tmpl, u32 parent, u32 param, const TArg* bound, u32 count, const TArg& in, TArg* out, Why* why) {
     *out = in;
@@ -385,6 +444,7 @@ bool convert_arg(Sema* s, u32 tmpl, u32 parent, u32 param, const TArg* bound, u3
                 return false;
             }
             QualType type = value_param_type(s, tmpl, parent, param, bound, count);
+            if (in.reserved == kArgVariable) return variable_arg(s, tmpl, parent, param, bound, count, type, in, out, why);
             if (in.reserved == kArgObject && object_arg_converted(s, in, type, out)) return true;
             if (in.reserved == kArgObject) {
                 // An object for a parameter of class type: the class's object made from it.
@@ -3280,6 +3340,13 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
             return 0;
         }
         d.slots[i] = written[i];
+        if (written[i].reserved == kArgVariable && param_kind == DeclKind::TemplateValueParam) {
+            // A variable: itself for a reference or a pointer, else its value.
+            Why why = Why::None;
+            if (!variable_arg(s, tmpl, parent, d.params[i], d.slots, i, value_param_type(s, tmpl, parent, d.params[i], d.slots, i), written[i], &d.slots[i], &why)) return 0;
+            if (d.slots[i].kind == ArgKind::Dependent) return -1;
+            continue;
+        }
         if (written[i].kind == ArgKind::Value && written[i].reserved == 0 && written[i].type != 0 && param_kind == DeclKind::TemplateValueParam) {
             // "f<nullptr>()": the null pointer of the parameter's type.
             const Type& given = canonical_type(s, written[i].type);
@@ -4529,6 +4596,30 @@ void packs_aside_end(Sema* s, const PacksAside& aside) {
 
 namespace {
 
+// The variable of static storage that expression `node` names, "perm4", or whose address it
+// takes, "&x" (*address set): as a kArgVariable argument. False if it is neither. (A named
+// variable is taken so only where its type is an array or a class: a number named is its value.)
+bool static_variable_arg(Sema* s, u32 node, TArg* out) {
+    const Parser* p = s->p;
+    while (p->nodes.data[node].kind == NodeKind::Paren && p->nodes.data[node].first != 0) node = p->nodes.data[node].first;
+    bool address = p->nodes.data[node].kind == NodeKind::Unary && p->nodes.data[node].op == static_cast<u16>(Tok::Amp);
+    if (address) node = p->nodes.data[node].first;
+    const Node& n = p->nodes.data[node];
+    if (node == 0 || n.kind != NodeKind::Name || n.ref == 0) return false;
+    const Decl& d = p->decls.data[n.ref];
+    if (d.kind != DeclKind::Var || (d.flags & (kDeclLocal | kDeclTemplated | kDeclSpecialization)) || p->scopes.data[d.scope].kind != ScopeKind::Namespace) return false;
+    QualType type = decl_type(s, n.ref, 0);
+    if (type == 0 || is_unresolved(s, type)) return false;
+    TypeKind kind = canonical_type(s, type).kind;
+    if (!address && kind != TypeKind::Array && kind != TypeKind::Record) return false;
+    *out = {};
+    out->kind = ArgKind::Value;
+    out->reserved = kArgVariable;
+    out->type = address ? type_pointer(s, canonical(s, type)) : canonical(s, type);
+    out->value = n.ref;
+    return true;
+}
+
 // One argument written in tokens [first, end).
 bool read_one_arg(Sema* s, u32 first, u32 end, Env env, TArg* out, Why* why) {
     const Parser* p = s->p;
@@ -4556,6 +4647,9 @@ bool read_one_arg(Sema* s, u32 first, u32 end, Env env, TArg* out, Why* why) {
         }
         // A string literal, for a parameter of a class type made from one.
         if (string_arg(s, *node, out)) return true;
+        // A variable, for a parameter that is a reference or a pointer (convert_arg makes it its
+        // value for one that is not).
+        if (static_variable_arg(s, *node, out)) return true;
         Value v = {};
         Why w = Why::None;
         bool evaluated = eval_node(s, *node, env, &v, &w);

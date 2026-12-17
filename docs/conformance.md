@@ -89,6 +89,8 @@ On 2026-12-15, with C's implicit declarations (#637), the C library's `__builtin
 | clang `-verify`, C and C++ | 3,963 | 3,540 | 557 | 15.7% |
 | clang, valid code compiled (`clang-accept`) | 3,963 | 610 | 501 | 82.1% |
 
+The MSVC STL row was measured on 2026-12-16.
+
 Before those changes 523 passed (36.4%): 691 tests called a function that was never declared,
 which C89 allows (most call `abort()` and `exit()` with no header), and 248 called a library
 function by its built-in name (`__builtin_abort`, `__builtin_memset`). Of those that still fail, 2

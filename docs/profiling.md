@@ -21,7 +21,23 @@ python tools\profile\profile_build.py run --sample --out build-profile -- ucc-bu
 ```
 
 It adds `--profile --report <out>\ucc-build-report.json` to the ucc-build command, runs it,
-and writes into `--out`:
+and writes into `--out` the files listed below.
+
+Phase records come only from compiles through our shim's frontend route. With
+`ucc-build --frontend <ucc-shim>`, the shim reads the `ucc.cfg` beside it, which a plain
+`build.py` does not write. Write it as `install-toolchain.ps1 -Frontend` does, at least:
+
+```
+real_compiler = C:\Program Files\LLVM\bin\clang-cl.exe
+clang = C:\Program Files\LLVM\bin\clang.exe
+frontend = 1
+```
+
+Without it every compile fails with `ucc: cannot read ...\ucc.cfg`. Under `Compiler=Ucc`
+the package's `ucc.exe` already has one. When compiles ran but none recorded its phases,
+`profile_build.py` still writes the profile, says why, and exits with 3.
+
+The files it writes:
 
 | file | what |
 |---|---|
@@ -56,7 +72,8 @@ folded.
   after it, which needs an elevated prompt. WPR ships with Windows 10 and later. The trace holds
   the whole machine; `--processes` (a regular expression, by default the build's own programs:
   `ucc`, `clang`, `lld`, `link`, `cl` and the scheduler) picks what counts. Turning the trace into
-  stacks needs `xperf` from the Windows Performance Toolkit (Windows ADK). Without it the trace
+  stacks needs `xperf` from the Windows Performance Toolkit (Windows ADK), found on PATH or in
+  `Program Files (x86)\Windows Kits\10\Windows Performance Toolkit`. Without it the trace
   is still written, for Windows Performance Analyzer. Symbols come from `_NT_SYMBOL_PATH`; our
   programs' PDBs are beside them. **Not tried on a real build yet:** the xperf dump's columns are
   read from the dump's own header lines, and the unit test covers that format only.

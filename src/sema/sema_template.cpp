@@ -4727,6 +4727,16 @@ bool read_one_arg(Sema* s, u32 first, u32 end, Env env, TArg* out, Why* why) {
                 return true;
             }
         }
+        if (w != Why::Dependent && p->nodes.data[*node].kind == NodeKind::Name) {
+            // A qualified name of a specialization that is written out, where the parser could
+            // not tell that the name is a type (a member the specialization takes from a base
+            // that is a template's own specialization): "allocator_traits<allocator<int>>::pointer".
+            QualType named = read_type_id(s, first, end, env);
+            if (named != 0 && !is_unresolved(s, named)) {
+                *out = type_arg(named);
+                return true;
+            }
+        }
         // A variable or parameter of a class that converts to a number, "get<Idx>(t)" of an
         // std::integral_constant: what it converts to.
         Why converted_why = Why::None;

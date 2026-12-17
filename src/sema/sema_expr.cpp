@@ -7271,6 +7271,35 @@ static void check_incomplete_object(Sema* s, u32 decl) {
     sema_report(s, d.tok, DiagSeverity::Error, DiagCode::IncompleteObject);
 }
 
+// "int& r;" of a variable that is no member, parameter or extern declaration: a reference must be given
+// what it refers to. Only where the declarator ends with ";" or "," (not a range-for, a handler's or a
+// condition's variable, which are not initialised there).
+static void check_reference_initialized(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if (d.kind != DeclKind::Var || d.init != 0 || (d.flags & (kDeclTemplated | kDeclSpecialization | kDeclFriend | kDeclHidden | kDeclPack)) || d.name == 0 || d.name >= kNameSpecial) return;
+    const Scope& home = p->scopes.data[d.scope];
+    if ((home.flags & kScopeTemplated) || home.kind == ScopeKind::TemplateParams || home.kind == ScopeKind::Class) return;
+    if (has_specifier(s, decl, Kw::extern_) || has_specifier(s, decl, Kw::typedef_) || decl_is_dependent(s, decl)) return;
+    if (!tok_is(s, d.tok + 1, Tok::Semi) && !tok_is(s, d.tok + 1, Tok::Comma)) return;
+    QualType type = decl_type(s, decl, 0);
+    if (type == 0 || is_unresolved(s, type)) return;
+    TypeKind kind = canonical_type(s, type).kind;
+    if (kind != TypeKind::LValueRef && kind != TypeKind::RValueRef) return;
+    sema_report(s, d.tok, DiagSeverity::Error, DiagCode::ReferenceWithoutInitializer);
+}
+
+// A union's member function declared "virtual".
+static void check_union_virtual(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if (d.kind != DeclKind::Function || d.scope == 0 || (d.flags & kDeclFriend)) return;
+    const Scope& home = p->scopes.data[d.scope];
+    if (home.kind != ScopeKind::Class || home.owner == 0 || !(p->decls.data[home.owner].flags & kDeclUnion)) return;
+    const DeclSyntax* x = syntax_or_null(s, decl);
+    if (x != nullptr && (x->extra & kSyntaxVirtual)) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::VirtualInUnion);
+}
+
 Expr assign_expr(Typer* t, const Node& n, u32 depth) {
     Sema* s = t->s;
     u32 right_node = s->p->nodes.data[n.first].next;
@@ -14279,6 +14308,8 @@ Str sema_print_expression_types(Sema* s, Arena* arena) {
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_constexpr_variable(s, decl);
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_function_statements(s, decl);
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_incomplete_object(s, decl);
+    for (u32 decl = 1; decl < p->decls.count; ++decl) check_reference_initialized(s, decl);
+    for (u32 decl = 1; decl < p->decls.count; ++decl) check_union_virtual(s, decl);
     Annotation a = {};
     a.s = s;
     u64 start = arena->pos;

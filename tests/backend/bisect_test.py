@@ -289,6 +289,30 @@ def test_bisector(clang, work):
     check(r.returncode == 0 and "1 of 5 functions: length" in r.stdout, "the command line finds it with a test command:\n" + r.stdout[-1500:] + r.stderr[-500:])
 
 
+# ---- a program that never ends -----------------------------------------------------------------------
+
+def test_hang_check(clang, work):
+    """The fuzz loop's verdict on a backend whose program does not end, and on one that is only slow."""
+    folder = os.path.join(work, "hang")
+    os.makedirs(folder)
+    source = os.path.join(folder, "program.c")
+    with open(source, "w", encoding="utf-8") as f:
+        f.write("int printf(const char *, ...);\nint twice(int x) { return x + x; }\nint main(void) { printf(\"checksum = %d\\n\", twice(21)); return 0; }\n")
+    planted = '"%s" "%s" --clang "%s" %%s {in} {out}' % (sys.executable, os.path.join(HERE, "planted_backend.py"), clang)
+    fuzz = [sys.executable, os.path.join(REPO, "tools", "backend", "fuzz.py"), "check", "--tools", folder, "--clang", clang, "--good", "llvm-O2", "--timeout", "1"]
+
+    def verdict(name, bad, *more):
+        r = subprocess.run([*fuzz, "--work", os.path.join(folder, name), "--bad", bad, *more, source], capture_output=True, encoding="utf-8", errors="replace")
+        return r.returncode, r.stdout + r.stderr
+
+    code, out = verdict("hangs", planted % "--hang twice")
+    check(code == 0 and "clang: hang" in out, "a program that does not end, where LLVM -O0's ends, is a hang:\n" + out[-800:])
+    code, out = verdict("slowest", planted % "--hang twice", "--slowest", planted % "--hang twice")
+    check(code == 1 and "clang: timed out" in out, "when the slowest backend's program does not end either, it is timed out:\n" + out[-800:])
+    code, out = verdict("same", planted % "")
+    check(code == 1 and "clang: same" in out, "a backend with nothing planted gives the same program:\n" + out[-800:])
+
+
 # ---- every recorded module, split in half ------------------------------------------------------------
 
 def run_cases(args):
@@ -368,6 +392,9 @@ def main():
         print("SKIPPED: no %s here, so the bisector was not run on a program" % args.clang)
     else:
         test_bisector(args.clang, args.work)
+        # (The fuzz loop links each program for the machine it runs on, which it does on Linux only.)
+        if sys.platform.startswith("linux"):
+            test_hang_check(args.clang, args.work)
     if FAILURES:
         print("%d checks failed" % len(FAILURES))
         return 1

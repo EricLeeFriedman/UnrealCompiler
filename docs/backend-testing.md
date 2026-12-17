@@ -133,15 +133,17 @@ programs whose output is written out in the test, at `-O0` and `-O2`.
 
 ## Where the suites stand
 
-On 2026-12-15, LLVM `-O0` against LLVM `-O2`, with Ubuntu 24.04's clang 18:
+On 2026-12-17, LLVM `-O0` against LLVM `-O2`, with clang 20.1.8 from LLVM's own release (the
+version our modules are written for and the one CI fetches, so the reference does not change with
+the runner's image):
 
 | Suite | Modules from | Tests | Counted | Pass |
 |---|---|---|---|---|
-| GCC torture | clang | 1,708 | 1,483 | 1,480 |
+| GCC torture | clang | 1,708 | 1,484 | 1,481 |
 | GCC torture | our frontend | 1,708 | 1,489 | 1,484 |
-| llvm-test-suite C | clang | 391 | 229 | 229 |
+| llvm-test-suite C | clang | 391 | 228 | 228 |
 | llvm-test-suite C | our frontend | 391 | 247 | 244 |
-| Recorded modules (`tests/ir/cases`) | our frontend | 1,450 | 1,438 | 1,437 |
+| Recorded modules (`tests/ir/cases`) | our frontend | 1,636 | 1,622 | 1,621 |
 
 Two runs of every suite gave the same status for every test.
 
@@ -152,7 +154,7 @@ faults of the tools:
   optimizer removing the call. At `-O0` the call stays and the object does not load.
 - `20031003-1.c` converts a `float` that is out of range to an `int`, which is undefined.
 - With our frontend's modules, `20021127-1.c` defines its own `llabs`, which `-O2` replaces with
-  the built-in because our modules do not mark calls `nobuiltin`; and clang 18 crashes at `-O0`
+  the built-in because our modules do not mark calls `nobuiltin`; and clang crashes at `-O0`
   on `builtin-prefetch-1.c`.
 - With our frontend's modules, `2008-07-13-InlineSetjmp.c` prints 10 at `-O0` (the right answer)
   and 1 at `-O2`: our modules do not mark the call of `setjmp` `returns_twice`. `mandel.c` prints
@@ -161,7 +163,7 @@ faults of the tools:
 - `gnu_builtins_of_types_and_jumps_and_c_typing_rules_in_c` prints a different number at `-O0`.
 
 Most tests that are not counted are not standalone programs (GCC's `builtins` folder needs a
-second file), are rejected by clang (GNU extensions, K&R definitions clang 18 refuses), or have
+second file), are rejected by clang (GNU extensions, K&R definitions clang refuses), or have
 undefined behaviour that makes the `-O2` reference abort.
 
 To prove that a wrong backend is caught, a candidate that turns every signed `<` into `<=` before
@@ -171,13 +173,13 @@ handing the module to LLVM was run over GCC torture: 146 of the 1,483 counted te
 
 The candidates `printed-O0` and `printed-O2` read each module into the backend's own IR
 ([backend/ir.md](backend/ir.md)), verify it, print it back as LLVM IR and hand that to LLVM. Against
-LLVM `-O2` on the module itself (clang 18, 2026-12-17):
+LLVM `-O2` on the module itself (clang 20.1.8, 2026-12-17):
 
 | Suite | Counted | Pass |
 |---|---|---|
-| `backend-torture`, clang's IR | 1,483 | 1,482 |
+| `backend-torture`, clang's IR | 1,484 | 1,483 |
 | `backend-torture`, our IR | 1,489 | 1,489 |
-| `backend-singlesource`, clang's IR | 229 | 229 |
+| `backend-singlesource`, clang's IR | 228 | 228 |
 | `backend-singlesource`, our IR | 247 | 247 |
 | `backend-cases` | 1,622 | 1,622 |
 
@@ -185,10 +187,40 @@ The one miss, `20060420-1.c`, has a constant the reader refuses: an address cut 
 negated. More programs are counted here than in the `-O0` runs above, because the reference and the
 candidate are both `-O2` and the differences listed above do not arise.
 
+## Mixed objects
+
+`--mixed` gives each program to both backends at once. `tools/backend/split_module.py` splits
+every module in two that link in its place: a random half of the functions (always the same half)
+goes to the candidate, and everything else, the data included, to the reference. The objects are
+loaded as one program, which must do what the reference's whole-module program does. That tests
+what a whole-module run cannot: a call from one backend's code into the other's, in both
+directions, with every kind of argument and return value the programs have, and data one defines
+and the other reads.
+
+```sh
+python3 tests/conformance/conformance.py run backend-torture --mixed --candidate llvm-O0 \
+    --cache ~/conformance-cache --out mixed.json
+```
+
+The baselines are `tests/conformance/baseline/backend-*.mixed.<candidate>.txt`, and CI's "Backend
+mixed objects" job runs all five. With LLVM `-O0` as the candidate and LLVM `-O2` as the reference
+(clang 20.1.8, 2026-12-17):
+
+| Suite | Counted | Pass |
+|---|---|---|
+| `backend-torture`, clang's IR | 1,484 | 1,481 |
+| `backend-torture`, our IR | 1,489 | 1,485 |
+| `backend-singlesource`, clang's IR | 227 | 227 |
+| `backend-singlesource`, our IR | 246 | 243 |
+| `backend-cases` | 1,622 | 1,621 |
+
+Nine of the 11 that do not pass are the programs listed above, which differ between `-O0` and `-O2`
+as whole modules too. The other two are `921202-1.c`, once in each IR: it reads variables it never
+set and uses the results of functions that return nothing, and `-O2` on the half with `main` turns
+that into a trap. None is a fault of mixing.
+
 ## What comes next
 
-- Mixed objects (rung 4 of the plan): half the functions from each backend in one program, using
-  `tools/backend/split_module.py`.
 - A baseline for our own backend, as soon as it writes its first object.
 - Byte comparison of data sections, symbols and relocations between the two backends' objects
   (rung 5).
@@ -197,20 +229,20 @@ candidate are both `-O2` and the differences listed above do not arise.
 
 This is the backend's scoreboard, as [conformance.md](conformance.md) is the frontend's. Every
 suite compares our backend with LLVM on the same module, so "counted" is the set where the
-reference itself behaves (LLVM `-O0` against LLVM `-O2`, measured on 2026-12-15), and the target is
+reference itself behaves (LLVM `-O0` against LLVM `-O2`, measured on 2026-12-17 with LLVM 20.1.8), and the target is
 all of it. Our backend's column starts at zero and is updated by the pull request that moves it;
 each suite has a baseline in `tests/conformance/baseline`, and CI fails if a test in it stops passing.
 
 | Suite | What it checks | Runs on | Counted | Ours | Due by |
 |---|---|---|---|---|---|
-| `backend-cases`: the modules recorded in `tests/ir/cases` | C++ as our frontend writes it: classes, virtual calls, lambdas, statics | Linux | 1,438 | 0 | stage 3 |
-| `backend-torture`, clang's IR | C code generation, with the frontend ruled out | Linux | 1,483 | 0 | stage 3 |
+| `backend-cases`: the modules recorded in `tests/ir/cases` | C++ as our frontend writes it: classes, virtual calls, lambdas, statics | Linux | 1,622 | 0 | stage 3 |
+| `backend-torture`, clang's IR | C code generation, with the frontend ruled out | Linux | 1,484 | 0 | stage 3 |
 | `backend-torture`, our IR | the same, on the IR of a real build | Linux | 1,489 | 0 | stage 3 |
-| `backend-singlesource`, clang's IR | larger C programs and benchmarks, output compared | Linux | 229 | 0 | stage 3 |
+| `backend-singlesource`, clang's IR | larger C programs and benchmarks, output compared | Linux | 228 | 0 | stage 3 |
 | `backend-singlesource`, our IR | the same, on our IR | Linux | 247 | 0 | stage 3 |
 | Through our IR: each program above read, verified and printed by us, then compiled by LLVM `-O2` | that our reader and printer lose nothing ([backend/ir.md](backend/ir.md)) | Linux | 5,070 | 5,069 | stage 2 |
-| The interpreter on all of the above | that our IR means what LLVM IR means | Linux | 4,886 | 0 | stage 2 |
-| Mixed objects: each program above with half its functions from each backend | calls, returns, struct passing across the two | Linux | to be counted in stage 1 | 0 | stage 3 |
+| The interpreter on all of the above | that our IR means what LLVM IR means | Linux | 5,070 | 0 | stage 2 |
+| Mixed objects: each program above with half its functions from each backend | calls, returns, struct passing across the two | Linux | 5,057 (what LLVM `-O0` mixed with LLVM `-O2` passes, of 5,068) | 0 | stage 3 |
 | Encoder: every instruction form we emit, disassembled by LLVM | the bytes of each instruction | Linux | set by the encoder's tables | 0 | stage 3 |
 | Fuzzing: Csmith and YARPGen programs | code no test suite has | Linux | 1 hour with no difference | 0 | stage 3 |
 | llvm-test-suite `SingleSource`, C++ | exceptions, the C++ run time, the STL in use | Windows | 102 | 0 | stage 4 |

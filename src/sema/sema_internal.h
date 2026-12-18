@@ -682,6 +682,8 @@ int trailing_clause_holds(Sema* s, u32 fn, u32 inst);
 // of parts token for token the same in each: -1 if `a_fn`'s, 1 if `b_fn`'s, 0 if neither is seen
 // to ("requires random_access_range<B> && is_reference_v<R>" over "requires random_access_range<B>").
 int trailing_clause_order(Sema* s, u32 a_fn, u32 b_fn);
+// Whether class `type` has a pure virtual function that is not overridden.
+bool class_is_abstract(Sema* s, QualType type);
 
 // A range-based for, "for (T x : r) body", as the statements it stands for:
 //   auto&& range = r; auto it = begin; auto end = end;
@@ -850,6 +852,8 @@ QualType string_literal_type(Sema* s, u32 node);
 // The function the Call (or the operator expression) at `node` means, and the instance it is
 // in. False if it is not resolved to a function: a built-in, a closure, a function pointer.
 bool body_callee(Typer* t, u32 node, u32* decl, u32* inst);
+// Whether a function's declaration is written constexpr or consteval.
+bool function_is_constexpr(const Sema* s, u32 fn);
 // The closure whose function the Call at `node` calls: a lambda's object called, or that of a
 // class derived from lambdas' closures, "Overloaded(1)". 0 if it is not one.
 QualType body_called_closure(Typer* t, u32 node);

@@ -190,6 +190,32 @@ void cond_wake_all(Cond* cond) { pthread_cond_broadcast(native(cond)); }
 
 u32 memory_load_percent() { return 0; }  // not measured here: the brake is for Windows builds
 
+// From the first line of /proc/stat: "cpu  user nice system idle iowait irq softirq steal ...",
+// in clock ticks. Idle and iowait are the idle time.
+bool cpu_times(CpuTimes* times) {
+    int fd = open("/proc/stat", O_RDONLY | O_CLOEXEC);
+    if (fd < 0) return false;
+    char line[512];
+    ssize_t n = read(fd, line, sizeof(line) - 1);
+    close(fd);
+    if (n < 5 || line[0] != 'c' || line[1] != 'p' || line[2] != 'u' || line[3] != ' ') return false;
+    line[n] = 0;
+    u64 fields[8] = {};
+    u32 count = 0;
+    for (const char* at = line + 4; *at && *at != '\n' && count < 8;) {
+        while (*at == ' ') ++at;
+        if (*at < '0' || *at > '9') break;
+        u64 value = 0;
+        while (*at >= '0' && *at <= '9') value = value * 10 + static_cast<u64>(*at++ - '0');
+        fields[count++] = value;
+    }
+    if (count < 4) return false;
+    times->total = 0;
+    for (u32 i = 0; i < count; ++i) times->total += fields[i];
+    times->busy = times->total - fields[3] - fields[4];
+    return true;
+}
+
 // ---------------------------------------------------------------- child processes
 
 bool spawner_init(Spawner* spawner) {

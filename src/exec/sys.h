@@ -55,6 +55,11 @@ inline u32 default_job_count() {
     return cores.physical ? cores.physical : cores.logical;
 }
 
+// The default ceiling of the adaptive job count: two per logical core. The controller only
+// climbs while the CPU has idle time, so this is reached only when actions spend much of their
+// time waiting.
+inline u32 default_max_job_count() { return cpu_cores().logical * 2; }
+
 // Physical memory, in bytes. 0 where it is not measured.
 u64 physical_memory_bytes();
 
@@ -97,6 +102,18 @@ void cond_wake_all(Cond* cond);
 
 // How much of physical memory is in use, 0 to 100. 0 where it is not measured.
 u32 memory_load_percent();
+
+// Processor time of the whole machine, every process and every logical core, since it started:
+// `busy` is the part spent running anything, `total` adds the idle time. Two readings apart give
+// how busy the CPU was in between. Both in the system's own units.
+struct CpuTimes {
+    u64 busy;
+    u64 total;
+};
+UC_ASSERT_PLAIN_DATA(CpuTimes);
+
+// False where it is not measured.
+bool cpu_times(CpuTimes* times);
 
 // ---------------------------------------------------------------- child processes
 

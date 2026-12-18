@@ -1,0 +1,29 @@
+// From a Slate widget on UE 5.9: "SNew(SHorizontalBox) + Slot() [ SNew(...) [ ... .ToolTipText_Lambda([this]() {
+// ... return FText::Format(Fmt, {Revision, FText::FromString(Branch)}); }) ] ]": the lambda's result,
+// worked out deep inside the expression, was cut short by its depth, which left the TFunction's
+// constructor undecided. The body is typed from depth 0, as it is when generated.
+namespace std { template <class E> class initializer_list { const E* b; const E* e; public: constexpr initializer_list() noexcept : b(0), e(0) {} constexpr const E* begin() const noexcept { return b; } constexpr const E* end() const noexcept { return e; } constexpr unsigned long long size() const noexcept { return e - b; } }; }
+template <class T> T&& declval();
+template <class...> using void_t = void;
+template <class R, class F, class = void> struct invocable_r { static constexpr bool value = false; };
+template <class R, class F> struct invocable_r<R, F, void_t<decltype(static_cast<R>(declval<F&>()()))>> { static constexpr bool value = true; };
+template <class Sig> struct Fun;
+template <class R> struct Fun<R()> {
+  template <class F> requires (invocable_r<R, F>::value) Fun(F&& f) : v(f()) {}
+  Fun(Fun&&) = default;
+  Fun(const Fun&) = default;
+  R v;
+};
+struct Text { int n; static Text From(int x) { return Text{x}; } static const Text& Empty() { static Text t{0}; return t; } };
+struct Arg { Arg(unsigned long long x) : n((int)x) {} Arg(Text t) : n(t.n) {} int n; };
+template <class T> struct Array { Array(std::initializer_list<T> l) : n((int)l.size()) {} int n; };
+template <class K, class V> struct Map { Map(std::initializer_list<V> l) : n(0) {} int n; };
+struct Fmt { static Text Format(int f, const Array<Arg>& a) { return Text{f + a.n}; } static Text Format(int f, Map<int, Text>&& a) { return Text{f}; } template <class... A> static Text Format(int f, A... a) { return Text{f}; } };
+struct S {
+  S& t(Fun<Text()>&& f) { r = f.v.n; return *this; }
+  S& p(int) { return *this; }
+  S& operator[](S& o) { r += o.r; return *this; }
+  int r = 0;
+  int run() { return S().p(1)[ S().p(1)[ S().p(1)[ S().p(1)[ S().p(1)[ S().p(1)[ S().p(1)[ S().p(1)[ S().p(1)[ S().p(1)[ S().p(1)[ S().p(1)[ S().p(1)[ S().p(1)[ S().p(1)[ S().p(1)[ S().p(1)[ S().p(1)[ S().p(1)[ S().p(1)[ S().p(1)[ S().p(1)[ S().p(1)[ S().p(1)[ S().p(1)[ S().p(1)[ S().p(1)[ S().p(1)[ S().p(1)[ S().p(1)[ S().t([this]() { unsigned long long R = r > 0 ? r : 0; if (R > 0) { const int B = r; return Fmt::Format(1, {R, Text::From(B)}); } else { return Text::Empty(); } }).p(2) ] ] ] ] ] ] ] ] ] ] ] ] ] ] ] ] ] ] ] ] ] ] ] ] ] ] ] ] ] ].r; }
+};
+int run() { S s; return s.run(); }

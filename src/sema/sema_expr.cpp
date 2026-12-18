@@ -2844,7 +2844,7 @@ QualType auto_param_type(Sema* s, u32 param, const Expr& arg) {
 // `bound`: for a lambda with "auto" parameters, the types its parameters have in one call
 // (`bound_count` of them, fewer than n.op for a pack given no arguments): the result for that
 // call, with `t` the typer where the lambda is written.
-QualType closure_result(Typer* t, u32 lambda, u32 depth, const QualType* bound = nullptr, u32 bound_count = 0) {
+QualType closure_result(Typer* t, u32 lambda, const QualType* bound = nullptr, u32 bound_count = 0) {
     Sema* s = t->s;
     const Parser* p = s->p;
     const Node n = p->nodes.data[lambda];
@@ -2984,7 +2984,10 @@ QualType closure_result(Typer* t, u32 lambda, u32 depth, const QualType* bound =
                 bind_auto_params(&inner, lambda, bound, variant, bound_count);
                 pushed = bind_auto_subs(&inner);
             }
-            Expr e = type_expr(&inner, value, depth + 1);
+            // (From depth 0, as the body is typed when it is generated: a lambda deep in a long
+            // expression, Slate's "SNew(...) [ SNew(...) [ ... ] ]", is not cut short. The lambda
+            // is not looked at again inside itself, its result being 0 until this is done.)
+            Expr e = type_expr(&inner, value, 0);
             s->pack_subs.truncate(s->pack_subs.count - pushed);
             NodeKind returned = p->nodes.data[value].kind;
             if (e.type != 0 && auto_form) {
@@ -9212,7 +9215,7 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
         case NodeKind::Lambda: {
             // Its object, of a class of its own. What calling it returns is worked out here,
             // where its body's names mean what they do.
-            closure_result(t, node, depth);
+            closure_result(t, node);
             if (t->function != 0 && s->lambda_functions.find(node) == nullptr) {
                 // (The function it is written in: a variable's initializer is typed as the
                 // variable's, a nested lambda's body as the function's.)
@@ -13758,7 +13761,7 @@ bool body_coroutine(Typer* t, Coroutine* out) {
         } else {
             Typer outer = *t;
             --outer.lambda_count;
-            returns = closure_result(&outer, lambda, 0);
+            returns = closure_result(&outer, lambda);
         }
         if (returns == 0 || is_unresolved(s, returns)) return false;
         type = type_function(s, returns, nullptr, 0, 0);
@@ -14197,7 +14200,7 @@ u32 body_capture_mode(Sema* s, u32 lambda, u32 name) { return capture_mode(s, la
 
 bool body_variable_instance(Typer* t, u32 node, u32* pattern, u32* inst) { return variable_instance(t, t->s->p->nodes.data[node], pattern, inst); }
 
-QualType body_closure_result(Typer* t, u32 lambda) { return closure_result(t, lambda, 0); }
+QualType body_closure_result(Typer* t, u32 lambda) { return closure_result(t, lambda); }
 
 QualType common_type_of(Sema* s, QualType a, QualType b) {
     if (a == 0 || b == 0 || is_unresolved(s, a) || is_unresolved(s, b)) return 0;
@@ -14525,7 +14528,7 @@ QualType body_closure_function(Typer* t, QualType closure, const Expr* args, u32
     if (written_less < p->toks.count && tok_is(s, written_less, Tok::Less)) generic = true;
     for (u32 i = 0; i < explicit_count; ++i) s->explicit_own[i] = explicit_types[i];
     s->explicit_own_count = explicit_count;
-    QualType result = closure_result(&there, c.a, 0, generic ? params : nullptr, count);
+    QualType result = closure_result(&there, c.a, generic ? params : nullptr, count);
     s->explicit_own_count = 0;
     if (result == 0) return 0;
     return type_function(s, result, params, count, 0);

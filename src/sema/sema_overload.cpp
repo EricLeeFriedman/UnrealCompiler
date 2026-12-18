@@ -1498,7 +1498,16 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
                         QualType made = conversion_target(s, fn, fn_inst);
                         const Type mc = made != 0 && !is_unresolved(s, made) ? type_of(s, made) : Type{};
                         QualType plain = mc.kind == TypeKind::LValueRef || mc.kind == TypeKind::RValueRef ? canonical(s, mc.a) : made != 0 ? canonical(s, made) : 0;
-                        if (plain != 0 && (plain & ~kQualMask) == (target & ~kQualMask)) {
+                        // (Or another integer type that holds every value of the one it makes, which
+                        // does not narrow either, [dcl.init.list]/7.4: "size_type" given {Variant}
+                        // of a class with an "operator bool", beside a std::initializer_list<Variant>.)
+                        const Type pc = plain != 0 ? type_of(s, plain) : Type{};
+                        const Type tt = type_of(s, target);
+                        bool integers = pc.kind == TypeKind::Builtin && builtin_is_integer(pc.builtin) && builtin_is_integer(tt.builtin) && tt.builtin != Builtin::Bool;
+                        bool holds = integers && (pc.builtin == Builtin::Bool ||
+                                                  (builtin_is_signed(pc.builtin) == builtin_is_signed(tt.builtin) && builtin_size(tt.builtin) >= builtin_size(pc.builtin)) ||
+                                                  (!builtin_is_signed(pc.builtin) && builtin_is_signed(tt.builtin) && builtin_size(tt.builtin) > builtin_size(pc.builtin)));
+                        if (plain != 0 && ((plain & ~kQualMask) == (target & ~kQualMask) || holds)) {
                             Conv c = convert(s, element, target, true, false, 0);
                             if (c.rank == Rank::User) return c;
                         }

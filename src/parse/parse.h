@@ -378,6 +378,9 @@ inline constexpr u8 kDeclCLinkage = 1 << 6;
 // which instance this translation unit defines, made as it would be anyway.
 inline constexpr u8 kFunctionInstantiation = 1 << 7;
 
+// Decl::reserved of a Param: the object parameter of a member function, "this Self&& self".
+inline constexpr u8 kParamExplicitObject = 1;
+
 // Decl::reserved of a Class: an unnamed struct or union that is a member object of the class
 // it is written in ("union { int a; float b; };").
 inline constexpr u8 kClassAnonymousMember = 1;

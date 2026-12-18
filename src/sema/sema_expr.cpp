@@ -7099,6 +7099,11 @@ Expr operator_expr(Typer* t, Tok op, u32 name, const Expr* operands, u32 count, 
                 }
             }
             judge_chosen(t, r.decl);
+            if (!t->judging && !t->in_template && t->body_inst == 0 && s->unevaluated == 0 && !s->p->lang_c && r.inst == 0 && !r.reversed && r.worst == 1 &&
+                s->p->decls.data[r.decl].kind == DeclKind::Function && !(s->p->decls.data[r.decl].flags & kDeclTemplated)) {
+                const DeclSyntax* dx = syntax_or_null(s, r.decl);
+                if (dx != nullptr && (dx->extra & kSyntaxDeleted)) t->deleted_operator = true;
+            }
             // Against the built-in operator: a function that takes the operands exactly wins,
             // and so does one that needs no constructor or conversion function where the
             // built-in operator would need one for a class operand.
@@ -7328,7 +7333,11 @@ Expr unary_expr(Typer* t, const Node& n, u32 depth) {
         if (function == 0) return unknown();
         return prvalue(type_pointer(s, function));
     }
-    return operator_expr(t, op, kNameOperatorTok + static_cast<u32>(op), &e, 1, 0);
+    t->deleted_operator = false;
+    Expr made = operator_expr(t, op, kNameOperatorTok + static_cast<u32>(op), &e, 1, 0);
+    if (t->deleted_operator) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::DeletedFunction);
+    t->deleted_operator = false;
+    return made;
 }
 
 Expr binary_expr(Typer* t, const Node& n, u32 depth) {
@@ -7382,7 +7391,11 @@ Expr binary_expr(Typer* t, const Node& n, u32 depth) {
     if (op == Tok::Less || op == Tok::Greater || op == Tok::LessEqual || op == Tok::GreaterEqual) {
         rewritten = kNameOperatorTok + static_cast<u32>(Tok::Spaceship);
     }
-    return operator_expr(t, op, kNameOperatorTok + static_cast<u32>(op), operands, 2, rewritten);
+    t->deleted_operator = false;
+    Expr made = operator_expr(t, op, kNameOperatorTok + static_cast<u32>(op), operands, 2, rewritten);
+    if (t->deleted_operator) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::DeletedFunction);
+    t->deleted_operator = false;
+    return made;
 }
 
 // "a = b" for a class: operator= is always a member. The one the class is given without
@@ -15197,6 +15210,45 @@ static void check_global_initializer(Sema* s, u32 decl) {
     }
 }
 
+// The "return e;" statements of a function (not of a lambda in it), each value checked against the function's
+// return type where it is a number, an enumeration or a pointer: see report_invalid_conversion.
+static void check_return_values(Sema* s, Typer* t, QualType type, u32 node, u32 depth) {
+    const Parser* p = s->p;
+    for (; node != 0; node = p->nodes.data[node].next) {
+        const Node& n = p->nodes.data[node];
+        switch (n.kind) {
+            case NodeKind::Return:
+                if (n.first != 0 && p->nodes.data[n.first].next == 0) report_invalid_conversion(s, t, type, n.first);
+                continue;
+            case NodeKind::Body: case NodeKind::Compound: case NodeKind::If: case NodeKind::Switch: case NodeKind::While: case NodeKind::Do:
+            case NodeKind::For: case NodeKind::RangeFor: case NodeKind::Label: case NodeKind::Case: case NodeKind::Default: case NodeKind::Try:
+            case NodeKind::Handler: case NodeKind::SehTry: case NodeKind::SehExcept: case NodeKind::SehFinally:
+                if (n.kind == NodeKind::If && n.op != 0) continue;  // (if constexpr: one branch is not taken)
+                if (depth < 100) check_return_values(s, t, type, n.first, depth + 1);
+                break;
+            default: continue;  // an expression, a declaration: no statement of this function inside
+        }
+    }
+}
+
+static void check_returns(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if (d.kind != DeclKind::Function || d.init == 0 || p->nodes.data[d.init].kind != NodeKind::Body || p->lang_c) return;
+    if ((d.flags & (kDeclTemplated | kDeclSpecialization)) || (p->scopes.data[d.scope].flags & kScopeTemplated) || decl_is_dependent(s, decl)) return;
+    if (d.name == kNameConstructor || d.name == kNameDestructor) return;
+    QualType ft = decl_type(s, decl, 0);
+    if (ft == 0 || is_unresolved(s, ft)) return;
+    const Type f = canonical_type(s, ft);
+    if (f.kind != TypeKind::Function || f.a == 0 || is_unresolved(s, f.a)) return;
+    const Type r = canonical_type(s, f.a);
+    if (r.kind != TypeKind::Pointer && !(r.kind == TypeKind::Builtin && r.builtin != Builtin::Void)) return;
+    Typer t = {};
+    typer_begin(s, &t, decl);
+    if (t.in_template) return;
+    check_return_values(s, &t, f.a, d.init, 0);
+}
+
 // "A() : m(1) {}" where "m" is no member and no base class of A: not found, or a variable or function.
 // "Unknown u;": a variable, field or parameter whose type is the one identifier before its name, and
 // nothing is declared by that name anywhere (so no scope, base class or namespace can supply it).
@@ -15263,6 +15315,8 @@ static void check_using_declaration(Sema* s, u32 decl) {
     if ((d.flags & (kDeclTemplated | kDeclSpecialization | kDeclInheriting)) || (p->scopes.data[d.scope].flags & kScopeTemplated) || p->scopes.data[d.scope].kind == ScopeKind::TemplateParams) return;
     const PpToken& word = tok_at(s, d.tok);
     if (word.kind != Tok::Identifier || word.reserved != 0 || d.tok < 3 || !tok_is(s, d.tok - 1, Tok::ColonColon) || tok_is(s, d.tok + 1, Tok::Less)) return;
+    // ("using Base::Base;" inherits constructors, whatever Base is an alias of.)
+    if (tok_at(s, d.tok - 2).kind == Tok::Identifier && tok_at(s, d.tok - 2).ident == word.ident) return;
     u32 first = d.tok - 1;
     for (u32 steps = 0; steps < 16 && first >= 2 && tok_at(s, first - 1).kind == Tok::Identifier; ++steps) {
         first -= 1;
@@ -15326,6 +15380,7 @@ Str sema_print_expression_types(Sema* s, Arena* arena) {
     u64 start = arena->pos;
     parse_print_bodies(s->p, arena, annotate_expression, &a);
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_constexpr_call(s, decl);
+    for (u32 decl = 1; decl < p->decls.count; ++decl) check_returns(s, decl);
     // The bodies of the template instances that calls resolved to: typing one may ask for more.
     for (u32 i = 0; i < s->body_insts.count; ++i) {
         Entity body = s->body_insts.data[i];

@@ -673,6 +673,7 @@ void sema_begin(Sema* s, Parser* p, const SemaOptions& options) {
     s->special_list.init(&s->arena, 16);
     s->deduction_insts.init(&s->arena);
     s->deductions.init(&s->arena, 1 << 10);
+    s->assignable_members.init(&s->arena, 1 << 8);
     s->lambda_functions.init(&s->arena, 1 << 8);
     s->models.init(&s->arena, 1 << 8);
     s->operator_results.init(&s->arena, 1 << 10);

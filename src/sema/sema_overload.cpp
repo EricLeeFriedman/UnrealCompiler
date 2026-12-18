@@ -2060,6 +2060,16 @@ void add_candidate(Set* set, u32 decl, u32 inst, const Expr* object, const Expr*
         return;
     }
     c.decl = fn;
+    // "obj.f(args)" of a function declared "f(this Self&& self, ...)": the object is its first
+    // argument, which is not judged here: the call is not known.
+    for (u32 child = p->decls.data[fn].first_child; child != 0; child = p->decls.data[child].next) {
+        if (p->decls.data[child].kind != DeclKind::Param) continue;
+        if (p->decls.data[child].reserved & kParamExplicitObject) {
+            set->list.push(c);
+            return;
+        }
+        break;
+    }
     bool deduced = false;
     if (c.is_template) {
         // First what is cheap to see: a parameter that could not take its argument whatever
@@ -3151,6 +3161,12 @@ OverloadResult choose(Set* set) {
                 }
                 if (beats_maybes) beats_maybes = compare_candidates(s, c, best_case) < 0;
             }
+        }
+        // (Not a function declared "= delete" with a maybe in play: the catch-all "void operator()(auto&&) const = delete;"
+        // is beaten by a constrained template whose constraints are not yet known, the more constrained of the two.)
+        if (beats_maybes && maybe != 0 && c.decl != 0) {
+            const DeclSyntax* cx = syntax_or_null(s, c.decl);
+            if (cx != nullptr && (cx->extra & kSyntaxDeleted)) beats_maybes = false;
         }
         if (beats_maybes && c.result != 0) {
             out.kind = Overload::Chosen;

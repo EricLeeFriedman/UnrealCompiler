@@ -27,7 +27,7 @@ namespace uc {
     X(typename_, "typename") X(union_, "union") X(unsigned_, "unsigned") X(using_, "using") X(virtual_, "virtual") \
     X(void_, "void") X(volatile_, "volatile") X(wchar_t_, "wchar_t") X(while_, "while") \
     /* Microsoft and GNU */ \
-    X(int8, "__int8") X(int16, "__int16") X(int32, "__int32") X(int64, "__int64") X(int128, "__int128") \
+    X(int8, "__int8") X(int16, "__int16") X(int32, "__int32") X(int64, "__int64") X(int128, "__int128") X(int128_t, "__int128_t") X(uint128_t, "__uint128_t") \
     X(float128, "__float128") X(float16, "_Float16") X(complex_, "_Complex") X(bf16, "__bf16") X(declspec, "__declspec") X(attribute, "__attribute__") \
     X(cdecl_, "__cdecl") X(stdcall_, "__stdcall") X(fastcall_, "__fastcall") X(thiscall_, "__thiscall") \
     X(vectorcall_, "__vectorcall") X(forceinline, "__forceinline") X(ptr32, "__ptr32") X(ptr64, "__ptr64") \
@@ -52,7 +52,7 @@ namespace uc {
     X("_vectorcall", vectorcall_) X("__inline", inline_) X("__inline__", inline_) X("_inline", inline_) \
     X("__restrict__", restrict_) X("__const", const_) X("__const__", const_) X("__volatile", volatile_) \
     X("__volatile__", volatile_) X("__signed", signed_) X("__signed__", signed_) X("__typeof", typeof_) X("__typeof_unqual", typeof_) X("__typeof_unqual__", typeof_) \
-    X("__add_rvalue_reference", type_transform) X("__add_pointer", type_transform) X("__remove_cv", type_transform) X("__remove_const", type_transform) X("__remove_volatile", type_transform) X("__remove_cvref", type_transform) X("__remove_reference", type_transform) X("__remove_pointer", type_transform) X("__remove_extent", type_transform) X("__remove_all_extents", type_transform) X("__decay", type_transform) X("__make_signed", type_transform) X("__make_unsigned", type_transform) \
+    X("__add_rvalue_reference", type_transform) X("__add_pointer", type_transform) X("__remove_cv", type_transform) X("__remove_const", type_transform) X("__remove_volatile", type_transform) X("__remove_cvref", type_transform) X("__remove_reference", type_transform) X("__remove_reference_t", type_transform) X("__remove_pointer", type_transform) X("__remove_extent", type_transform) X("__remove_all_extents", type_transform) X("__decay", type_transform) X("__make_signed", type_transform) X("__make_unsigned", type_transform) \
     X("__decltype", decltype_) X("__auto_type", auto_) X("_Static_assert", static_assert_) X("_Thread_local", thread_local_) \
     X("__wchar_t", wchar_t_) X("_Bool", bool_) X("__nullptr", nullptr_) X("__char8_t", char8_t_) \
     X("_int8", int8) X("_int16", int16) X("_int32", int32) X("_int64", int64) X("_uuidof", uuidof) \
@@ -84,7 +84,7 @@ namespace uc {
     X("__has_trivial_move_constructor") X("__has_unique_object_representations") \
     X("__has_virtual_destructor") X("__array_rank") X("__array_extent") \
     X("__reference_binds_to_temporary") X("__reference_constructs_from_temporary") \
-    X("__reference_converts_from_temporary") X("__is_invocable") X("__is_implicit_lifetime") \
+    X("__reference_converts_from_temporary") X("__is_implicit_lifetime") \
     X("__is_trivially_copy_assignable") X("__builtin_is_implicit_lifetime") X("__is_swappable_with") \
     X("__is_nothrow_swappable_with") X("__is_virtual_base_of") X("__is_deducible")
 

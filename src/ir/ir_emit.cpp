@@ -414,6 +414,7 @@ struct Emit {
     bool move_value;       // the object value_into is asked to make next is moved from what it is given
     bool part;             // set for one object made, copied or ended: it is a base's part of a bigger
                            //   object, whose virtual bases are not this one's to make or end
+    bool copy_nonconst;    // set while the parts of a class whose implicit copy takes "C&" are copied: their source is not const
     bool special_body;     // set for one object of a class with virtual bases: it is the special member
                            //   being generated itself, made member by member and not by a call of it
     bool part_call;        // set for one call of a constructor: of a base's part (its last argument 0)
@@ -3521,13 +3522,62 @@ static bool own_special_is_template(Sema* s, u32 fn) {
     return s->p->decls.data[fn].kind == DeclKind::FunctionTemplate || (s->p->decls.data[fn].flags & kDeclTemplated) != 0;
 }
 
+// Whether the implicit copy constructor of the class takes "C&", not "const C&": a base or a
+// member of a class whose own copy constructor takes a reference to a non-const object.
+static bool implicit_copy_nonconst(Sema* s, const RecordLayout* layout, u32 depth) {
+    const Parser* p = s->p;
+    if (depth > kMaxObjectNesting) return false;
+    const RecordLayout copy = *layout;
+    const RecordLayout* parts[64];
+    u32 count = 0;
+    for (u32 i = 0; i + copy.vbase_count < copy.base_count && count < 64; ++i) {
+        const BasePlace base = s->bases.data[copy.first_base + i];
+        Why why = Why::None;
+        parts[count] = layout_of(s, base.decl, base.inst, &why);
+        if (parts[count] != nullptr) ++count;
+    }
+    for (u32 i = 0; i < copy.field_count && count < 64; ++i) {
+        u32 field = s->field_decls.data[copy.first_field + i];
+        if (p->decls.data[field].kind != DeclKind::Field) continue;
+        QualType q = decl_type(s, field, copy.inst);
+        if (q == 0 || is_unresolved(s, q)) continue;
+        q = canonical(s, q);
+        while (canonical_type(s, q).kind == TypeKind::Array) q = canonical(s, canonical_type(s, q).a);
+        if (canonical_type(s, q).kind != TypeKind::Record) continue;
+        Why why = Why::None;
+        parts[count] = sema_type_layout(s, q & ~kQualMask, &why);
+        if (parts[count] != nullptr) ++count;
+    }
+    for (u32 i = 0; i < count; ++i) {
+        u32 own = own_special(s, parts[i], kNameConstructor, false);
+        if (own != 0) {
+            const Type ft = canonical_type(s, decl_type(s, own, parts[i]->inst));
+            if (ft.kind == TypeKind::Function && ft.c >= 1 && !(qt_quals(canonical(s, canonical_type(s, s->type_lists.data[ft.b]).a)) & kQualConst)) return true;
+        } else if (implicit_copy_nonconst(s, parts[i], depth + 1)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// Whether the class declares a constructor template.
+static bool has_constructor_template(Sema* s, const RecordLayout* layout) {
+    const Parser* p = s->p;
+    for (u32 child = p->decls.data[layout->decl].first_child; child != 0; child = p->decls.data[child].next) {
+        if (p->decls.data[child].kind == DeclKind::FunctionTemplate && p->decls.data[child].name == kNameConstructor) return true;
+    }
+    return false;
+}
+
 void copy_object(Emit* e, Str to, Str from, QualType type, bool assign, u32 depth) {
     Sema* s = e->s;
     const Parser* p = s->p;
     bool part = e->part;
     bool body = e->special_body;
+    bool source_nonconst = e->copy_nonconst;
     e->part = false;
     e->special_body = false;
+    e->copy_nonconst = false;
     if (e->why != nullptr) return;
     const Type array = canonical_type(s, type);
     if (array.kind == TypeKind::Array && depth <= kMaxObjectNesting) {
@@ -3569,6 +3619,19 @@ void copy_object(Emit* e, Str to, Str from, QualType type, bool assign, u32 dept
     // (Not in the body of that one itself, one defaulted outside its class, "X::X(X&&) = default;":
     // that is member by member.)
     u32 own = body ? 0 : own_special(s, &layout, assign ? kNameOperatorTok + static_cast<u32>(Tok::Equal) : u32{kNameConstructor}, e->moving);
+    if (own != 0 && depth > 0 && !assign && !e->moving && !body && has_constructor_template(s, &layout)) {
+        // A part copied by the implicit copy of a class that holds it: a constructor template that
+        // takes "T&" beats the copy's "const A&" for a source that is not const.
+        Expr given = {};
+        given.type = canonical(s, type) & ~kQualMask;
+        if (!source_nonconst) given.type = given.type | kQualConst;
+        given.category = kLvalue;
+        OverloadResult r = resolve_constructor(s, canonical(s, type) & ~kQualMask, &given, 1, false, false);
+        if (r.kind == Overload::Chosen && r.decl != 0 && r.implicit == 0 && own_special_is_template(s, r.decl)) {
+            special_call(e, r.decl, r.inst, to, from);
+            return;
+        }
+    }
     if (own != 0) {
         special_call(e, own, layout.inst, to, from);
         return;
@@ -3652,6 +3715,7 @@ void copy_object(Emit* e, Str to, Str from, QualType type, bool assign, u32 dept
             copy_object(e, a, b, base_type, assign, depth + 1);
         }
     } else {
+        bool nonconst = !assign && !e->moving && implicit_copy_nonconst(s, &layout, 0);
         // (A copy constructor's virtual bases are made by the whole object's: see emit_special.)
         for (u32 i = 0; i + layout.vbase_count < layout.base_count && e->why == nullptr; ++i) {
             const BasePlace base = s->bases.data[layout.first_base + i];
@@ -3663,6 +3727,7 @@ void copy_object(Emit* e, Str to, Str from, QualType type, bool assign, u32 dept
             Str a = offset_address(e, to, base.offset);
             Str b = offset_address(e, from, base.offset);
             e->part = true;
+            e->copy_nonconst = nonconst;
             copy_object(e, a, b, layout_type(s, bl), assign, depth + 1);
         }
     }

@@ -401,6 +401,7 @@ struct FakeRun {
     u32 peak;         // atomic
     u64 fail_mask;    // bit i: action i exits with code 3
     u64 no_start_mask;
+    u32 sleep_ms;     // how long each action takes
 };
 
 static SpawnResult fake_run(void* context, Arena* arena, const Graph& graph, u32 action) {
@@ -411,6 +412,7 @@ static SpawnResult fake_run(void* context, Arena* arena, const Graph& graph, u32
     result.started = !((fake->no_start_mask >> action) & 1);
     result.exit_code = result.started ? (((fake->fail_mask >> action) & 1) ? 3 : 0) : -1;
     result.os_error = result.started ? 0 : 2;
+    if (fake->sleep_ms) ucc::os_sleep_ms(fake->sleep_ms);
     result.wall_ns = 1000;
     result.cpu_ns = 500;
     Str status = graph_str(&graph, graph.actions[action].status);
@@ -580,6 +582,98 @@ static void test_run_memory_brake(Arena* arena) {
     options.memory_limit_percent = 100;
     CHECK(run_graph(g, options, fake_run, &open_fake, &results, &summary));
     CHECK(open_fake.count == 7 && summary.memory_holds == 0);
+    graph_destroy(g);
+}
+
+// The adaptive job count, with the CPU reading made up: each reading adds 100 ticks, of which
+// g_cpu_busy_percent were busy.
+static u32 g_cpu_busy_percent;  // atomic
+static u64 g_cpu_ticks;         // atomic
+
+static bool fake_cpu_times(CpuTimes* times) {
+    u64 total = atomic_add(&g_cpu_ticks, u64{100}) + 100;
+    times->total = total;
+    times->busy = total / 100 * atomic_load(&g_cpu_busy_percent);
+    return true;
+}
+
+static u32 memory_quiet() { return 10; }
+static u32 memory_high() { return 85; }
+
+static void test_run_adaptive(Arena* arena) {
+    // 40 actions that do not wait on each other, 10 ms each.
+    Text json = {};
+    text_init(&json, arena);
+    put(&json, "{\"Actions\":[");
+    for (u32 i = 0; i < 40; ++i) {
+        if (i) put_char(&json, ',');
+        put(&json, "{\"Id\":");
+        put_u64(&json, i);
+        put_char(&json, '}');
+    }
+    put(&json, "]}");
+    put_char(&json, '\0');
+
+    RunOptions options = {};
+    options.jobs = 2;
+    options.max_jobs = 6;
+    options.quiet = true;
+    options.adapt_interval_ms = 1;
+    options.cpu_times = fake_cpu_times;
+    options.memory_load = memory_quiet;
+    Slice<ActionResult> results = {};
+    RunSummary summary = {};
+
+    // An idle CPU: more slots open, never past the ceiling.
+    atomic_store(&g_cpu_busy_percent, 20u);
+    Graph* g = load(arena, json.chars.data);
+    FakeRun idle = {};
+    idle.sleep_ms = 10;
+    CHECK(run_graph(g, options, fake_run, &idle, &results, &summary));
+    CHECK(summary.succeeded == 40 && summary.jobs == 2 && summary.max_jobs == 6);
+    CHECK(summary.peak_jobs > 2 && summary.peak_jobs <= 6 && summary.raises != 0);
+    CHECK(idle.peak > 2 && idle.peak <= 6 && summary.peak_running <= 6);
+    graph_destroy(g);
+
+    // A busy CPU: the floor only.
+    atomic_store(&g_cpu_busy_percent, 100u);
+    g = load(arena, json.chars.data);
+    FakeRun busy = {};
+    busy.sleep_ms = 10;
+    CHECK(run_graph(g, options, fake_run, &busy, &results, &summary));
+    CHECK(summary.succeeded == 40 && summary.peak_jobs == 2 && summary.raises == 0 && busy.peak <= 2);
+    graph_destroy(g);
+
+    // Memory close to the brake: no more slots, however idle the CPU.
+    atomic_store(&g_cpu_busy_percent, 20u);
+    options.memory_load = memory_high;
+    g = load(arena, json.chars.data);
+    FakeRun full = {};
+    full.sleep_ms = 10;
+    CHECK(run_graph(g, options, fake_run, &full, &results, &summary));
+    CHECK(summary.succeeded == 40 && summary.peak_jobs == 2 && full.peak <= 2);
+    graph_destroy(g);
+
+    // Actions known to need more memory than is free start only within the floor.
+    options.memory_load = memory_quiet;
+    g = load(arena, json.chars.data);
+    for (u32 i = 0; i < 40; ++i) g->actions[i].peak_mb = 0xFFFFFFFFu;
+    FakeRun large = {};
+    large.sleep_ms = 10;
+    CHECK(run_graph(g, options, fake_run, &large, &results, &summary));
+    CHECK(summary.succeeded == 40 && large.peak <= 2);
+    graph_destroy(g);
+
+    // --jobs alone fixes the count.
+    options.max_jobs = 0;
+    g = load(arena, json.chars.data);
+    FakeRun fixed = {};
+    fixed.sleep_ms = 1;
+    CHECK(run_graph(g, options, fake_run, &fixed, &results, &summary));
+    CHECK(summary.max_jobs == 2 && summary.peak_jobs == 2 && fixed.peak <= 2);
+    CHECK(run_max_job_count(options, 40) == 2);
+    options.jobs = 0;
+    CHECK(run_max_job_count(options, 1) == 1 && run_max_job_count(options, 1000) >= run_job_count(options, 1000));
     graph_destroy(g);
 }
 
@@ -1126,6 +1220,7 @@ int main() {
     test_run_failure(&arena);
     test_run_empty(&arena);
     test_run_memory_brake(&arena);
+    test_run_adaptive(&arena);
     test_run_remote(&arena);
     test_uba(&arena);
     test_history(&arena);

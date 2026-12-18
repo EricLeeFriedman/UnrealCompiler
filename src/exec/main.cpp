@@ -38,7 +38,11 @@ static const char kUsage[] =
     "      Describe the actions without running them.\n"
     "\n"
     "options:\n"
-    "  --jobs <n>         actions to run at once (default: one per physical core)\n"
+    "  --jobs <n>         actions to run at once (default: one per physical core, and more while\n"
+    "                     the CPU has idle time; a number here fixes the count unless --max-jobs)\n"
+    "  --max-jobs <n>     start more actions while the CPU has idle time, up to n (default: two per\n"
+    "                     logical core; no more than --jobs turns this off)\n"
+    "  --cpu-target <p>   start more while the CPU is less than p% busy (default 100)\n"
     "  --memory-limit <p> start nothing new while p% of memory is in use (default 90, 100 = never hold)\n"
     "  --stop-on-error    start nothing new after the first failure\n"
     "  --no-pch-debug-info  run PCH compiles exactly as UBT wrote them\n"
@@ -110,6 +114,11 @@ static bool parse_options(Slice<Str> args, Options* options) {
             break;
         } else if (str_eq(arg, str_lit("--jobs")) && has_value) {
             if (!parse_u32(args[++i], &options->run.jobs)) return false;
+        } else if (str_eq(arg, str_lit("--max-jobs")) && has_value) {
+            if (!parse_u32(args[++i], &options->run.max_jobs) || options->run.max_jobs == 0) return false;
+        } else if (str_eq(arg, str_lit("--cpu-target")) && has_value) {
+            u32* target = &options->run.cpu_target_percent;
+            if (!parse_u32(args[++i], target) || *target == 0 || *target > 100) return false;
         } else if (str_eq(arg, str_lit("--memory-limit")) && has_value) {
             if (!parse_u32(args[++i], &options->run.memory_limit_percent) || options->run.memory_limit_percent == 0)
                 return false;

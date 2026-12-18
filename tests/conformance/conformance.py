@@ -370,7 +370,7 @@ def run_multi_source_test(args, folder_path):
             # (A program clang itself rejects with our small C library has no reference: not counted.)
             rc, out = sh([args.clang, "--target=x86_64-pc-windows-msvc", "-nostdinc", "-isystem", os.path.join(SYSROOT, "include"), "-include", "defs.h",
                           *[a for i in [folder_path, *includes] for a in ("-I", i)], "-w", "-Wno-error", "-Wno-implicit-function-declaration", "-Wno-implicit-int",
-                          "-Wno-int-conversion", "-Wno-incompatible-function-pointer-types", "-O0", "-S", "-emit-llvm", "-fno-builtin", "-x", "c", "-std=gnu17",
+                          "-Wno-int-conversion", "-Wno-incompatible-function-pointer-types", "-ffp-contract=off", "-O0", "-S", "-emit-llvm", "-fno-builtin", "-x", "c", "-std=gnu17",
                           "-o", f"ref{number}.ll", path], work)
             if rc != 0:
                 return "not-counted", f"clang: {name}: " + out[-400:]

@@ -10,7 +10,8 @@ namespace uc {
 
 enum : u32 {
     kWarnUnusedVariable = 1u << 0,
-    kWarnAll = kWarnUnusedVariable,
+    kWarnFormat = 1u << 2,  // -Wformat: printf-like calls
+    kWarnAll = kWarnUnusedVariable | kWarnFormat,
 };
 
 // `flag` is one command-line argument ("-Wunused-variable", "-Wno-unused"); returns `warnings` with it applied.
@@ -20,7 +21,7 @@ inline u32 sema_apply_warning_flag(u32 warnings, Str flag) {
         u32 bits;
     };
     static const Named kNamed[] = {
-        {"unused-variable", kWarnUnusedVariable}, {"unused", kWarnUnusedVariable}, {"all", kWarnAll},
+        {"unused-variable", kWarnUnusedVariable}, {"unused", kWarnUnusedVariable}, {"format", kWarnFormat}, {"format-insufficient-args", kWarnFormat}, {"format-extra-args", kWarnFormat}, {"all", kWarnAll},
         {"extra", kWarnAll}, {"everything", kWarnAll},
     };
     if (flag.len < 3 || flag.data[0] != '-' || flag.data[1] != 'W') return warnings;

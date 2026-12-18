@@ -549,16 +549,21 @@ def not_generated_reasons(folder):
                 out.append("      SRC: " + " | ".join(l.strip() for l in lines[max(0, n - 1):n + 9]))
                 if "stl_vector" in w.group(1) and not getattr(not_generated_reasons, "dumped", False):
                     not_generated_reasons.dumped = True
-                    base = w.group(1).replace("\\", "/")
-                    for name, lo, hi in (("stl_vector.h", 470, 520), ("stl_pair.h", 100, 700), ("stl_map.h", 800, 900)):
+                    import glob
+                    base = os.path.dirname(w.group(1).replace("\\", "/"))
+                    for path in sorted(glob.glob(base + "/*")):
                         try:
-                            src = open(base.replace("stl_vector.h", name), encoding="utf-8", errors="replace").read().splitlines()
-                        except OSError:
+                            src = open(path, encoding="utf-8", errors="replace").read().splitlines()
+                        except (OSError, IsADirectoryError):
                             continue
-                        for i in range(lo, min(hi, len(src))):
+                        shown = set()
+                        for i, l in enumerate(src):
+                            if re.search(r"__usable_key|__is_pair\b|__is_move_insertable|struct __is_alloc_insertable", l):
+                                shown.update(range(max(0, i - 2), min(len(src), i + 9)))
+                        for i in sorted(shown):
                             t = src[i].strip()
                             if t and not t.startswith("//") and not t.startswith("*") and not t.startswith("/*"):
-                                print("DUMP " + name + ":" + str(i + 1) + ": " + t, flush=True)
+                                print("DUMP " + os.path.basename(path) + ":" + str(i + 1) + ": " + t, flush=True)
             except OSError:
                 pass
     return "\n".join(out)

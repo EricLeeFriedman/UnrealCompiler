@@ -57,7 +57,7 @@ sys.path.insert(0, os.path.join(REPO, "tools", "ir"))
 import gen_ir_cases  # noqa: E402  (retargeting and the host runtime)
 
 PINS = {
-    "llvm-project": ("https://github.com/llvm/llvm-project.git", "llvmorg-20.1.8", ["clang/test"]),
+    "llvm-project": ("https://github.com/llvm/llvm-project.git", "llvmorg-20.1.8", ["clang/test", "clang/lib/Headers"]),
     "llvm-test-suite": ("https://github.com/llvm/llvm-test-suite.git", "60bd4450dcab9491c2ba2c36e69e66c992e16a33",
                         ["SingleSource/Regression", "SingleSource/UnitTests", "SingleSource/Benchmarks"]),
 }
@@ -151,6 +151,26 @@ def fetch_stl(args):
     subprocess.check_call(["git", "-C", folder, "checkout", "-q", commit])
     print(f"msvc-stl at {subprocess.run(['git', '-C', folder, 'rev-parse', 'HEAD'], capture_output=True, text=True).stdout.strip()} "
           f"(_MSVC_STL_UPDATE {update})")
+
+
+CXX_STD = {"98": "199711L", "03": "199711L", "11": "201103L", "0x": "201103L", "14": "201402L", "1y": "201402L", "17": "201703L", "1z": "201703L",
+           "20": "202002L", "2a": "202002L", "23": "202302L", "2b": "202302L", "26": "202400L", "2c": "202400L"}
+C_STD = {"89": None, "90": None, "99": "199901L", "9x": "199901L", "11": "201112L", "1x": "201112L", "17": "201710L", "18": "201710L",
+         "23": "202311L", "2x": "202311L", "2y": "202400L"}
+
+
+def std_defines(run, cxx):
+    """The `__cplusplus` or `__STDC_VERSION__` the RUN line's -std=<name> gives, as lines to add to
+    the predefines (the defaults are C++20 and C17); nothing without a -std= we know."""
+    m = re.search(r"-std=(?:gnu|c)(?:\+\+)?(\w+)" if cxx else r"-std=(?:gnu|c|iso)(\w+)", run)
+    if not m:
+        return ""
+    table = CXX_STD if cxx else C_STD
+    if m.group(1) not in table:
+        return ""
+    value = table[m.group(1)]
+    name = "__cplusplus" if cxx else "__STDC_VERSION__"
+    return f"#undef {name}\n" + (f"#define {name} {value}\n" if value else "")
 
 
 def write_job(folder, main, language, predefines_extra="", includes=(), embeds=()):
@@ -355,8 +375,11 @@ def run_verify_test(args, relative):
             extra = "".join(f"#define {m.group(1)} {m.group(2) if m.group(2) is not None else 1}\n"
                             for m in re.finditer(r"\s-D\s*([^\s=]+)(?:=(\S*))?", run))
             extra += "".join(f"#undef {m.group(1)}\n" for m in re.finditer(r"\s-U\s*(\S+)", run))
+            extra = std_defines(run, cxx) + extra
             includes = [os.path.normpath(os.path.join(os.path.dirname(path), i.replace("%S", ".").replace("%p", ".")))
                         for i in re.findall(r"\s-(?:I|isystem|iquote|idirafter)\s*(\S+)", run)] + [os.path.dirname(path)]
+            if "-ffreestanding" in run:  # (clang's own float.h, stdatomic.h and the like, which that option uses)
+                includes.append(os.path.join(args.cache, "llvm-project", "clang", "lib", "Headers"))
             embeds = [os.path.normpath(os.path.join(os.path.dirname(path), e.replace("%S", ".").replace("%p", ".")))
                       for e in re.findall(r"\s--embed-dir=(\S+)", run)]
             write_job(folder, path, "c++" if cxx else "c", extra, includes, embeds)
@@ -399,8 +422,11 @@ def run_accept_test(args, relative):
             extra = "".join(f"#define {m.group(1)} {m.group(2) if m.group(2) is not None else 1}\n"
                             for m in re.finditer(r"\s-D\s*([^\s=]+)(?:=(\S*))?", run))
             extra += "".join(f"#undef {m.group(1)}\n" for m in re.finditer(r"\s-U\s*(\S+)", run))
+            extra = std_defines(run, cxx) + extra
             includes = [os.path.normpath(os.path.join(os.path.dirname(path), i.replace("%S", ".").replace("%p", ".")))
                         for i in re.findall(r"\s-(?:I|isystem|iquote|idirafter)\s*(\S+)", run)] + [os.path.dirname(path)]
+            if "-ffreestanding" in run:  # (clang's own float.h, stdatomic.h and the like, which that option uses)
+                includes.append(os.path.join(args.cache, "llvm-project", "clang", "lib", "Headers"))
             embeds = [os.path.normpath(os.path.join(os.path.dirname(path), e.replace("%S", ".").replace("%p", ".")))
                       for e in re.findall(r"\s--embed-dir=(\S+)", run)]
             write_job(folder, path, "c++" if cxx else "c", extra, includes, embeds)

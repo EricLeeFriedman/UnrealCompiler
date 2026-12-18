@@ -1302,7 +1302,6 @@ CodeGenCXX/builtin-is-constant-evaluated.cpp
 CodeGenCXX/builtin-launder.cpp
 CodeGenCXX/builtin-operator-new-delete.cpp
 CodeGenCXX/builtin-std-move.cpp
-CodeGenCXX/builtins.cpp
 CodeGenCXX/c99-variable-length-array.cpp
 CodeGenCXX/call-arg-zero-temp.cpp
 CodeGenCXX/call-conv-thru-alias.cpp

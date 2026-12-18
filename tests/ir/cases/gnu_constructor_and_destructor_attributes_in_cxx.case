@@ -1,0 +1,6 @@
+int g = 0;
+void early() __attribute__((constructor));
+void early() { g = 40; }
+static void later() __attribute__((constructor(200)));
+static void later() { g += 2; }
+int run() { return g; }

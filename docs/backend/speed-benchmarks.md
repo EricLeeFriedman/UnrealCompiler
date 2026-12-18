@@ -27,7 +27,7 @@ already passes cannot set this target: start-up and the automation tests take th
 | Program | What it is | State |
 |---|---|---|
 | `data` | Plain C++ with no Unreal and no C++ library, written the data-oriented way: flat arrays, structure-of-arrays, 32-bit indices, functions that take a batch | `tests/bench/data_bench.cpp` |
-| `ue-core` | An Unreal program target that links the engine's Core module, built monolithic so the compiler under test compiles Core too: containers, strings, vector math, virtual calls and delegates, the allocator, in-memory serialization, the task system | `tests/bench/ue_core`: written, and it compiles against the engine's headers; not yet built or run on Windows |
+| `ue-core` | An Unreal program target that links the engine's Core module, built monolithic so the compiler under test compiles Core too: containers, strings, vector math, virtual calls and delegates, the allocator, in-memory serialization, the task system | `tests/bench/ue_core`, built and run on Windows with MSVC and clang-cl |
 
 ### `data`
 
@@ -94,10 +94,10 @@ and build the `UeCoreBench` target for Win64 Development with each compiler
 ([ubt-compiler-ucc.md](../ubt-compiler-ucc.md) for ours). The program is
 `Engine/Binaries/Win64/UeCoreBench.exe`.
 
-It has been checked only as far as a Linux machine can: clang 20 compiles both source files
-against the engine's headers (UE 5.8.4) with no error. It has not been linked or run, so its
-kernel sizes are guesses: on the first Windows run, change each kernel's counts until it takes
-about half a second at LLVM `-O2`.
+The engine's build picks the compiler: `Build.bat UeCoreBench Win64 Development` for MSVC, and
+the same with `-Compiler=Clang` for clang-cl. A clean build of the target takes a little over a
+minute with either. The program has to be run from `Engine/Binaries/Win64`, so record one
+compiler's runs before building with the next.
 
 ## Measuring
 
@@ -117,7 +117,29 @@ the recorded files, so they can be compared again on any machine. The builds to 
 MSVC, stock clang-cl at `-O2` (the reference) and ours; LLVM `-O0` and `-O1` are for calibration.
 The tool's tests are `tools/backend/test_speed_bench.py`.
 
-## What LLVM's own levels show
+## `ue-core`: MSVC against clang-cl
+
+UE 5.8.4, Development, MSVC 14.50 and clang-cl 20.1.8, two runs each on 2026-12-18. The machine
+is a laptop: Intel Core i9-12900HK, 14 cores (6 fast), 64 GB, Windows.
+
+| Kernel | clang-cl, ms | MSVC | Noise |
+|---|---|---|---|
+| `arrays` | 441.1 | 0.86x | 5.0% |
+| `maps` | 443.9 | 0.99x | 2.5% |
+| `strings` | 502.5 | 1.02x | 1.7% |
+| `math` | 485.7 | 1.13x | 1.7% |
+| `calls` | 493.1 | 1.10x | 1.9% |
+| `allocator` | 495.6 | 1.03x | 4.3% |
+| `serialization` | 495.9 | 1.14x | 1.8% |
+| (`tasks`) | 519.5 | 1.01x | 6.7% |
+| Geometric mean | | 1.03x | |
+
+Every kernel gives the same answer in every run and from both compilers, `math`'s number to the
+last bit. The two production compilers are within 14% of each other on every kernel and 3% apart
+overall, so a bar of 1.25 times leaves room that neither of them uses. The program built and
+linked with both compilers as written; only the kernels' sizes were set on this run.
+
+## What LLVM's own levels show on `data`
 
 `data` built by clang 20.1.8 for Linux at three levels, two runs each, on a 4-core Xeon virtual
 machine on 2026-12-18. These are a first look from a shared machine, not the recorded baseline:
@@ -159,7 +181,7 @@ What this says:
 
 ## Not measured yet
 
-- MSVC, and everything on Windows: the recorded baseline.
-- `ue-core`, which has not run yet. Unreal code leans on inlining through many thin template layers, so `-O1` and `-O2`
-  may well differ there where they do not here.
+- `data` on Windows, with MSVC beside LLVM.
+- `ue-core` at LLVM `-O0` and `-O1`. Unreal code leans on inlining through many thin template
+  layers, so `-O1` and `-O2` may well differ there where they do not on `data`.
 - Our backend, which does not write objects yet.

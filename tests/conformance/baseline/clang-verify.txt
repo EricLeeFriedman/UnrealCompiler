@@ -158,6 +158,7 @@ CXX/temp/temp.decls/temp.fct/temp.func.order/p2.cpp
 CXX/temp/temp.decls/temp.fct/temp.func.order/p3.cpp
 CXX/temp/temp.decls/temp.fct/temp.func.order/p5.cpp
 CXX/temp/temp.decls/temp.fct/temp.over.link/p4.cpp
+CXX/temp/temp.decls/temp.mem/p2.cpp
 CXX/temp/temp.decls/temp.variadic/deduction.cpp
 CXX/temp/temp.decls/temp.variadic/example-bind.cpp
 CXX/temp/temp.decls/temp.variadic/example-function.cpp
@@ -481,6 +482,7 @@ SemaCXX/decltype-pr4448.cpp
 SemaCXX/decltype-this.cpp
 SemaCXX/default-argument-temporaries.cpp
 SemaCXX/deleted-function-access.cpp
+SemaCXX/deleted-operator.cpp
 SemaCXX/deprecated-copy-with-dtor.cpp
 SemaCXX/deprecated-copy-with-user-provided-copy.cpp
 SemaCXX/deprecated-copy-with-user-provided-dtor.cpp

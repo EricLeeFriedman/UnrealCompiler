@@ -23,6 +23,8 @@ QualType expr_decl_type(Sema* s, u32 decl, u32 inst) { return inst == 0 ? decl_t
 
 QualType std_ordering(Sema* s, Str name);
 
+static QualType declared_type_of_name(Typer* t, const Node& n);
+
 namespace {
 
 Expr unknown() { return Expr{}; }
@@ -1889,9 +1891,17 @@ QualType decltype_auto_variable(Typer* t, u32 decl, u32 depth) {
         DeclKind named_kind = p->decls.data[named].kind;
         if (named_kind != DeclKind::Var && named_kind != DeclKind::Param) return 0;
         QualType declared = expr_decl_type(s, named, named_inst);
+        // (Of another "decltype(auto)" variable, "decltype(auto) j = i;": what that one is.)
+        if ((declared == 0 || is_unresolved(s, declared)) && named_kind == DeclKind::Var && named != decl) declared = decltype_auto_variable(t, named, depth + 1);
         return declared != 0 && !is_unresolved(s, declared) ? declared : 0;
     }
-    if (kind == NodeKind::Member) return 0;
+    if (kind == NodeKind::Member) {
+        // A member not in parentheses, "a.i": its declared type.
+        Expr object = type_expr(t, init, depth + 1);
+        if (object.type == 0 || is_unresolved(s, object.type)) return 0;
+        QualType declared = declared_type_of_name(t, p->nodes.data[init]);
+        return declared != 0 && !is_unresolved(s, declared) ? declared : 0;
+    }
     Expr e = type_expr(t, init, depth + 1);
     if (e.type == 0 || is_unresolved(s, e.type)) return 0;
     QualType type = canonical(s, e.type);
@@ -8989,6 +8999,20 @@ Expr new_expr(Typer* t, u32 node, u32 depth) {
             if (init.kind == NodeKind::InitList) type = deduced_class(t, type_node, child, depth);
         }
     }
+    if ((type == 0 || is_unresolved(s, type)) && !array && end == tn.tok + 1 && kw_at(s, tn.tok) == Kw::auto_) {
+        // "new auto(x)": what "auto v(x)" would be.
+        for (u32 child = s->p->nodes.data[type_node].next; child != 0; child = s->p->nodes.data[child].next) {
+            const Node& init = s->p->nodes.data[child];
+            u32 arg = init.kind == NodeKind::ParenInit ? init.first : init.kind == NodeKind::InitList ? init.first : 0;
+            if (arg == 0 || s->p->nodes.data[arg].next != 0) continue;
+            Expr e = type_expr(t, arg, depth + 1);
+            if (e.type == 0 || is_unresolved(s, e.type)) continue;
+            const Type c = canonical_type(s, e.type);
+            type = canonical(s, e.type) & ~kQualMask;
+            if (c.kind == TypeKind::Array) type = type_pointer(s, c.a);
+            if (c.kind == TypeKind::Function) type = type_pointer(s, type);
+        }
+    }
     if (type == 0 || is_unresolved(s, type)) return unknown();
     if (array) {
         // Further bounds, "new T[n][3]", make the element an array of them, constants each, the
@@ -13462,7 +13486,7 @@ bool binding_of(Typer* t, u32 binding, BindingOf* out) {
             // (A member get that is a template: "e.get<i>()", not followed.)
             u32 member_get = 0;
             u32 member_get_inst = 0;
-            if (class_member(s, object, str_lit("get"), &member_get, &member_get_inst)) return false;
+            bool has_member_get = class_member(s, object, str_lit("get"), &member_get, &member_get_inst);
             StrId get_name = {};
             if (!strtab_find(&p->pp->session->idents, str_lit("get"), &get_name)) return false;
             // "get<i>(e)", e an lvalue if the object is declared an lvalue reference and an
@@ -13475,7 +13499,9 @@ bool binding_of(Typer* t, u32 binding, BindingOf* out) {
             index.type = type_builtin(s, Builtin::ULongLong);
             index.value = out->index;
             s->lookup_before = 0;
-            OverloadResult r = resolve_call(s, t->function, 0, get_name.value, 0, nullptr, &given, 1, true, &index, 1);
+            // (A member template get, "e.get<i>()", is called on the object; else the free get<i>(e).)
+            OverloadResult r = has_member_get ? resolve_call(s, t->function, member_get, get_name.value, member_get_inst, &given, nullptr, 0, false, &index, 1)
+                                              : resolve_call(s, t->function, 0, get_name.value, 0, nullptr, &given, 1, true, &index, 1);
             if (r.kind != Overload::Chosen || r.value.type == 0) return false;
             want_body(s, r.decl, r.inst);
             out->kind = kBindTuple;

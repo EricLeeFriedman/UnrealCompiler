@@ -3025,6 +3025,23 @@ QualType closure_result(Typer* t, u32 lambda, u32 depth, const QualType* bound =
 // What a declaration is as an expression.
 }  // namespace
 
+bool param_pack_count(Sema* s, u32 param, u32 inst, u32* count) {
+    const Parser* p = s->p;
+    const Decl& pd = p->decls.data[param];
+    u32 fn = p->scopes.data[pd.scope].kind == ScopeKind::Function ? p->scopes.data[pd.scope].owner : 0;
+    const DeclSyntax* sx = syntax_or_null(s, param);
+    if (fn == 0 || inst == 0 || sx == nullptr || sx->spec_first >= sx->decl_end) return false;
+    Env env = {};
+    env.inst = inst;
+    env.of = fn;
+    u32 packs[8] = {};
+    u32 found = 0;
+    u32 length = 0;
+    if (!find_packs(s, sx->spec_first, sx->decl_end, env, packs, 8, &found, &length)) return false;
+    *count = length;
+    return true;
+}
+
 bool param_pack_range(Sema* s, u32 param, u32 inst, u32* first, u32* count, u32* types) {
     const Parser* p = s->p;
     const Decl& pd = p->decls.data[param];
@@ -10023,6 +10040,14 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
                 }
                 // (To a const object that is no class, none: "a = 1" of a "const int& a".)
                 if (left.type != 0 && modifies_const_scalar(t, left)) return 0;
+                // (To a number, a pointer or an enumeration that is no lvalue: none, "create<int>() = 1"
+                // of "int&& create()".)
+                // (To an array: never, as a whole.)
+                if (left.type != 0 && !is_unresolved(s, left.type) && target.kind == TypeKind::Array) return 0;
+                if (left.type != 0 && !is_unresolved(s, left.type) && left.category != kLvalue && !p->lang_c &&
+                    (target.kind == TypeKind::Builtin || target.kind == TypeKind::Pointer || target.kind == TypeKind::Enum)) {
+                    return 0;
+                }
                 if (target.kind == TypeKind::Record || left.category != kLvalue || (canonical(s, left.type) & kQualConst)) return -1;
                 if (value.type == 0) return -1;
                 return expr_converts(s, value, canonical(s, left.type) & ~kQualMask);
@@ -11377,6 +11402,31 @@ QualType decltype_type(Sema* s, u32 tok, Env env, bool* invalid) {
     // after them: the function's own parameters are not named there, and its type is not made yet.)
     const DeclSyntax* head = fn != 0 ? syntax_or_null(s, fn) : nullptr;
     bool in_head = head != nullptr && tok < head->spec_first && env.inst != 0;
+    if (env.inst != 0 && !p->lang_c) {
+        // "decltype(T::f)" of a member of the class an instance names that is no operand: a type, a
+        // function that is not static, or one of several: no type (a substitution that fails).
+        const Node& q = p->nodes.data[*kept];
+        if (q.kind == NodeKind::Name && q.extra != 0 && q.extra < q.tok && tok_is(s, q.tok - 1, Tok::ColonColon) && tok_at(s, q.tok).kind == Tok::Identifier) {
+            QualType qualifier = 0;
+            bool is_namespace = false;
+            Why why = Why::None;
+            if (read_qualifier(s, q.extra, q.tok - 1, env, &qualifier, &is_namespace, &why) && qualifier != 0 && !is_unresolved(s, qualifier)) {
+                const Type qt = canonical_type(s, qualifier);
+                u32 member = 0;
+                u32 member_inst = 0;
+                if (qt.kind == TypeKind::Record && lookup_in_class(s, qt.a, qt.d, tok_at(s, q.tok).ident, &member, &member_inst, &why, 0) == Found::Yes) {
+                    DeclKind kind = p->decls.data[member].kind;
+                    bool several = false;
+                    for (u32 x = p->decls.data[member].prev_named; x != 0 && !several; x = p->decls.data[x].prev_named) several = p->decls.data[x].scope == p->decls.data[member].scope;
+                    if (kind == DeclKind::Typedef || kind == DeclKind::Class || kind == DeclKind::Enum ||
+                        (kind == DeclKind::Function && (several || !is_static_member(s, member)))) {
+                        *invalid = true;
+                        return 0;
+                    }
+                }
+            }
+        }
+    }
     if (p->lang_c && p->nodes.data[*kept].kind == NodeKind::Name && p->nodes.data[*kept].ref != 0 &&
         p->decls.data[p->nodes.data[*kept].ref].kind == DeclKind::Enumerator) {
         // C's "typeof(hot)" of an enumerator: an int, as C's enumerators are.

@@ -638,6 +638,7 @@ u32 bind_auto_subs(Typer* t);
 // (*count), which of the function's parameters its first is (*first), and where the function
 // type's parameter types are in Sema::type_lists (*types). False if that is not known.
 bool param_pack_range(Sema* s, u32 param, u32 inst, u32* first, u32* count, u32* types);
+bool param_pack_count(Sema* s, u32 param, u32 inst, u32* count);  // how many a function parameter pack has, from the pack its type names
 // Whether the concept a template type parameter is written with, "template <C T>", holds for
 // the type `argument` deduced for it: 1, 0, or -1 if that is not evaluated.
 int param_constraint_holds(Sema* s, u32 param, const TArg& argument, Env env);

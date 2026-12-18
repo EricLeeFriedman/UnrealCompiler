@@ -4602,6 +4602,25 @@ static bool expanded_within(Sema* s, u32 t, u32 end) {
     return false;
 }
 
+// Whether `decl` is a parameter pack of a function template (not a lambda's).
+static bool is_function_template_pack(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if (d.kind != DeclKind::Param || !(d.flags & kDeclPack) || p->scopes.data[d.scope].kind != ScopeKind::Function) return false;
+    u32 owner = p->scopes.data[d.scope].owner;
+    return owner != 0 && (p->decls.data[owner].flags & kDeclTemplated) && !(p->decls.data[owner].flags & (kDeclLambda | kDeclLocal));
+}
+
+// Whether token `t` of [.., end) is written inside a decltype's parentheses ("decltype(ts)...").
+static bool expanded_by_decltype(Sema* s, u32 t, u32 end) {
+    for (u32 x = t; x > 0 && t - x < 8; --x) {
+        if (kw_at(s, x) == Kw::decltype_) return true;
+        if (tok_is(s, x, Tok::Semi) || tok_is(s, x, Tok::LBrace)) break;
+    }
+    (void)end;
+    return false;
+}
+
 static bool find_packs_in(Sema* s, u32 first, u32 end, Env env, u32* out, u32 cap, u32* found, u32* count, bool skip_inner) {
     const Parser* p = s->p;
     *found = 0;
@@ -4619,7 +4638,18 @@ static bool find_packs_in(Sema* s, u32 first, u32 end, Env env, u32* out, u32 ca
         if (d.kind == DeclKind::Param && (d.flags & kDeclPack)) {
             for (u32 i = 0; i < s->pack_subs.count; ++i) bound_pack = bound_pack || (s->pack_subs.data[i].param == decl && s->pack_subs.data[i].arg.kind == ArgKind::Pack);
         }
-        if ((!is_template_param(d.kind) && !bound_pack) || !(d.flags & kDeclPack)) continue;
+        // (Or a function's own parameter pack, in an instance whose type is made: "decltype(ts)..." names
+        // each of its parameters' types.)
+        bool function_pack = false;
+        if (!bound_pack && env.inst != 0 && is_function_template_pack(s, decl) &&
+            expanded_by_decltype(s, t, end)) {
+            u32 at = 0;
+            u32 types = 0;
+            u32 length = 0;
+            function_pack = param_pack_range(s, decl, env.inst, &at, &length, &types);
+            if (!function_pack) continue;
+        }
+        if ((!is_template_param(d.kind) && !bound_pack && !function_pack) || !(d.flags & kDeclPack)) continue;
         if (skip_inner && expanded_within(s, t, end)) continue;
         bool seen = false;
         for (u32 i = 0; i < *found; ++i) seen = seen || out[i] == decl;
@@ -4632,6 +4662,16 @@ static bool find_packs_in(Sema* s, u32 first, u32 end, Env env, u32* out, u32 ca
         }
         if (seen) continue;
         TArg arg = {};
+        if (function_pack) {
+            u32 at = 0;
+            u32 types = 0;
+            u32 length = 0;
+            param_pack_range(s, decl, env.inst, &at, &length, &types);
+            if (*found != 0 && ok && length != *count) ok = false;
+            *count = length;
+            if (*found < cap) out[(*found)++] = decl;
+            continue;
+        }
         if (!find_binding(s, env.inst, decl, &arg) || arg.kind != ArgKind::Pack) {
             ok = false;
             if (*found < cap) out[(*found)++] = decl;
@@ -4661,7 +4701,16 @@ void pack_begin(Sema* s, const u32* packs, u32 found, Env env, u32 index) {
         TArg arg = {};
         PackSub sub = {};
         sub.param = packs[i];
-        if (find_binding(s, env.inst, packs[i], &arg) && arg.kind == ArgKind::Pack && index < pack_count(arg)) {
+        if (is_function_template_pack(s, packs[i])) {
+            // (A function's own parameter pack: the element's parameter type.)
+            u32 at = 0;
+            u32 length = 0;
+            u32 types = 0;
+            if (param_pack_range(s, packs[i], env.inst, &at, &length, &types) && index < length) {
+                sub.arg.kind = ArgKind::Type;
+                sub.arg.type = s->type_lists.data[types + at + index];
+            }
+        } else if (find_binding(s, env.inst, packs[i], &arg) && arg.kind == ArgKind::Pack && index < pack_count(arg)) {
             sub.arg = s->targs.data[pack_first(arg) + index];
         }
         s->pack_subs.push(sub);

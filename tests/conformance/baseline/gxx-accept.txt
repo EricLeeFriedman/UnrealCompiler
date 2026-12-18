@@ -87,6 +87,7 @@ conversion/cond1.C
 conversion/cond2.C
 conversion/cond3.C
 conversion/cond6.C
+conversion/memfn1.C
 conversion/op2.C
 conversion/pr59879.C
 conversion/ptrmem1.C
@@ -2308,6 +2309,7 @@ cpp2a/constexpr-virtual9.C
 cpp2a/cplusplus.C
 cpp2a/desig14.C
 cpp2a/desig17.C
+cpp2a/desig19.C
 cpp2a/desig22.C
 cpp2a/desig24.C
 cpp2a/desig26.C
@@ -2652,11 +2654,13 @@ ext/complex5.C
 ext/complex6.C
 ext/complit13.C
 ext/complit2.C
+ext/complit5.C
 ext/complit6.C
 ext/complit9.C
 ext/cond1.C
 ext/cond5.C
 ext/construct1.C
+ext/desig1.C
 ext/desig5.C
 ext/desig6.C
 ext/dllexport2a.cc
@@ -2674,6 +2678,7 @@ ext/gnu-inline-global-redecl.C
 ext/has_nothrow_constructor-2.C
 ext/has_nothrow_copy-8.C
 ext/has_trivial_destructor-2.C
+ext/init1.C
 ext/integer-pack5.C
 ext/interface1a.cc
 ext/interface2b.cc
@@ -2736,6 +2741,7 @@ ext/packed9.C
 ext/pr114409-2.C
 ext/pr114691.C
 ext/pr17577.C
+ext/pr27019.C
 ext/pr53605.C
 ext/pr58834.C
 ext/pr69145-1.C

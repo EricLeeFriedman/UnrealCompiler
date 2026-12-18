@@ -251,6 +251,7 @@ lookup/using44.C
 overload/conv-op4.C
 overload/defarg10.C
 parse/ambig11.C
+parse/fn-typedef1.C
 parse/pragma3.C
 pr106687.C
 pr98499.C

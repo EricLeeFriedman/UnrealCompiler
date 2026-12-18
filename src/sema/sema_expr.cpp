@@ -7803,6 +7803,20 @@ static void check_reference_initialized(Sema* s, u32 decl) {
     sema_report(s, d.tok, DiagSeverity::Error, DiagCode::ReferenceWithoutInitializer);
 }
 
+// A static data member of a class defined inside a function.
+static void check_local_class_static(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if (d.kind != DeclKind::Var || (d.flags & (kDeclTemplated | kDeclSpecialization | kDeclFriend | kDeclHidden | kDeclPack)) || d.name == 0 || d.name >= kNameSpecial) return;
+    const Scope& home = p->scopes.data[d.scope];
+    if (home.kind != ScopeKind::Class || (home.flags & kScopeTemplated) || !has_specifier(s, decl, Kw::static_)) return;
+    bool local = false;
+    for (u32 sc = home.parent, steps = 0; sc != 0 && steps < 64; sc = p->scopes.data[sc].parent, ++steps) {
+        if (p->scopes.data[sc].kind == ScopeKind::Block) { local = true; break; }
+    }
+    if (local) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::StaticMemberInLocalClass);
+}
+
 // A union's member function declared "virtual".
 static void check_union_virtual(Sema* s, u32 decl) {
     const Parser* p = s->p;
@@ -15227,6 +15241,7 @@ Str sema_print_expression_types(Sema* s, Arena* arena) {
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_incomplete_object(s, decl);
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_reference_initialized(s, decl);
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_union_virtual(s, decl);
+    for (u32 decl = 1; decl < p->decls.count; ++decl) check_local_class_static(s, decl);
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_redefinition(s, decl);
     check_unused_variables(s, arena);
     if (s->options.warnings & kWarnDeprecated) {

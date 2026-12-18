@@ -547,6 +547,7 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::CaseOutsideSwitch: return "case or default is not in a switch";
         case DiagCode::UndeclaredLabel: return "goto names a label that is not in the function";
         case DiagCode::VirtualInUnion: return "a union has a virtual function";
+        case DiagCode::StaticMemberInLocalClass: return "a static data member is declared in a class defined inside a function";
         case DiagCode::ReferenceWithoutInitializer: return "a reference variable is declared without an initializer";
         case DiagCode::ThisOutsideMember: return "'this' used in a function that is not a non-static member function";
         case DiagCode::MemberWithoutObject: return "a member function that is not static is called without an object";

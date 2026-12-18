@@ -1078,7 +1078,7 @@ bool is_grouping(Parser* p, u32 flags) {
     if (next.kind == Tok::Identifier && next.reserved != 0) {
         switch (kw_of(next)) {
             case Kw::cdecl_: case Kw::stdcall_: case Kw::fastcall_: case Kw::thiscall_: case Kw::vectorcall_:
-            case Kw::operator_: return true;
+            case Kw::operator_: case Kw::attribute: return true;  // ("void (__attribute__((format(printf, 1, 2))) *f)(const char*, ...)")
             default: return false;
         }
     }
@@ -1288,6 +1288,13 @@ bool at_decl_specifier_keyword(Kw k) {
     }
 }
 
+// Whether `decl` is a typedef of a function type written "typedef R F(args);": its name is followed by "(".
+static bool names_function_typedef(const Parser* p, u32 decl) {
+    if (decl == 0 || p->decls.data[decl].kind != DeclKind::Typedef) return false;
+    u32 tok = p->decls.data[decl].tok;
+    return tok != 0 && tok + 1 < p->toks.count && p->toks.data[tok + 1].kind == Tok::LParen;
+}
+
 u32 declaring_scope(const Parser* p, const Declarator* d) {
     return scope_for_declaration(p, d->redirect_scope != 0 ? d->outer_scope : p->scope);
 }
@@ -1330,7 +1337,8 @@ u32 declare_entity(Parser* p, DeclSpec* ds, Declarator* d, DeclCtx ctx) {
     bool qualified = d->qualifier_scope != 0 || (d->flags & kNameQualified);
     if (ds->is_typedef) {
         kind = DeclKind::Typedef;
-    } else if (d->is_function) {
+    } else if (d->is_function || (d->plain && !ds->is_friend && names_function_typedef(p, ds->type_decl))) {
+        // ("typedef int F(int); F f;" declares a function f.)
         kind = DeclKind::Function;
     } else if (ctx == DeclCtx::Class && !ds->is_static && !qualified) {
         kind = DeclKind::Field;
@@ -1946,10 +1954,10 @@ bool parse_decl_specifiers(Parser* p, DeclSpec* ds, DeclCtx ctx) {
                         break;
                     }
                     u32 saved = nest_begin(p);
-                    if (at_kw(p, Kw::auto_)) {
+                    if (at_kw(p, Kw::auto_) && peek(p).kind == Tok::RParen) {
                         bump(p);
                         ds->is_auto = true;
-                    } else {
+                    } else {  // (and "decltype(auto(x))", C++23's decay-copy, is an expression)
                         ok = parse_expression(p);
                         if (ok && p->tentative == 0 && p->node != 0) p->decltypes.put(decltype_tok, p->node);
                     }
@@ -2003,6 +2011,18 @@ bool parse_decl_specifiers(Parser* p, DeclSpec* ds, DeclCtx ctx) {
                         // expression is kept as decltype's is.
                         u32 keyword_tok = p->pos;
                         bump(p);
+                        if (!at(p, Tok::LParen) && k == Kw::typeof_) {
+                            // GNU's "typeof x", with the operand as "sizeof x" has it.
+                            ok = parse_unary_expression(p);
+                            if (ok && p->tentative == 0 && p->node != 0) {
+                                p->decltypes.put(keyword_tok, p->node);
+                                p->closers.put(keyword_tok, p->pos);  // (where the operand ends: no parenthesis says)
+                            }
+                            if (!ok) break;
+                            ds->has_type = true;
+                            ds->is_dependent = true;
+                            continue;
+                        }
                         if (!at(p, Tok::LParen)) {
                             ok = fail(p, "expected '('");
                             break;

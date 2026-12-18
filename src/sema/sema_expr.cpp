@@ -8853,6 +8853,15 @@ bool deduced_class_fails(Typer* t, u32 type_node, u32 first_arg) {
 
 Expr cast_expr(Typer* t, const Node& n) {
     Sema* s = t->s;
+    if (n.kind == NodeKind::Construct && n.first != 0 && kw_at(s, s->p->nodes.data[n.first].tok) == Kw::auto_) {
+        // C++23's "auto(x)" and "auto{x}": a copy of x as a value, of x's type decayed.
+        u32 arg = s->p->nodes.data[n.first].next;
+        if (arg != 0 && s->p->nodes.data[arg].kind == NodeKind::InitList && s->p->nodes.data[arg].first == s->p->nodes.data[arg].last) arg = s->p->nodes.data[arg].first;
+        if (arg == 0 || s->p->nodes.data[arg].next != 0) return unknown();
+        Expr operand = type_expr(t, arg, 1);
+        if (operand.type == 0 || is_unresolved(s, operand.type)) return unknown();
+        return prvalue(decayed(s, operand));
+    }
     QualType type = node_type(t, n.first);
     if (type == 0) type = deduced_class(t, n.first, s->p->nodes.data[n.first].next, 0);
     if (type == 0) return unknown();

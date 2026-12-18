@@ -1,0 +1,33 @@
+// A C variable-length array whose elements are variable-length arrays too ("double work[x][y][z];",
+// as miniAMR declares one): every bound is evaluated where the array is declared, outermost first, and
+// the elements are one allocation; a subscript steps by the size of one element, from those bounds even
+// if the variables change afterwards.
+static int bx = 3, by = 4, bz = 5;
+
+static int cube(int base) {
+    int work[bx + 2][by + 2][bz + 2];
+    for (int a = 0; a < bx + 2; ++a)
+        for (int b = 0; b < by + 2; ++b)
+            for (int c = 0; c < bz + 2; ++c) work[a][b][c] = a * 100 + b * 10 + c + base;
+    bx = 100;
+    return work[4][5][6] + work[1][2][3] + (int)sizeof(work) + (int)sizeof(work[0]);
+}
+
+static int table(int n, int m) {
+    int w[n][m];
+    for (int i = 0; i < n; ++i)
+        for (int j = 0; j < m; ++j) w[i][j] = i * m + j;
+    int* flat = &w[0][0];
+    return w[n - 1][m - 1] + flat[m + 1] + (int)sizeof(w[0]);
+}
+
+static int fixed_outer(int m) {
+    int pos[3][m];
+    pos[2][m - 1] = 4;
+    pos[1][0] = 9;
+    return pos[2][m - 1] + pos[1][0] + (int)sizeof(pos) + (int)sizeof(pos[1]);
+}
+
+int run(void) {
+    return cube(7) + table(5, 6) + fixed_outer(4);
+}

@@ -866,6 +866,16 @@ u32 lookup_local(Parser* p, u32 scope, u32 name) {
     // declaration before it, if any. (ranges::iter_move, the object, beside the views'
     // iterators' "friend iter_move(const _Iterator&)".)
     u32 decl = *found;
+    // In C a struct, union or enum is in the tag namespace, apart from the typedefs and variables of the same
+    // name: "typedef struct S *S; struct S { ... };" has the typedef for S, not the struct defined after it.
+    // (find_tag still reaches the tag from there.)
+    if (p->lang_c && (p->decls.data[decl].kind == DeclKind::Class || p->decls.data[decl].kind == DeclKind::Enum)) {
+        u32 other = p->decls.data[decl].prev_named;
+        for (u32 steps = 0; other != 0 && steps < 64; other = p->decls.data[other].prev_named, ++steps) {
+            const Decl& o = p->decls.data[other];
+            if (o.scope == scope && o.kind != DeclKind::Class && o.kind != DeclKind::Enum) return other;
+        }
+    }
     for (u32 steps = 0; decl != 0 && steps < 64; ++steps) {
         const Decl& d = p->decls.data[decl];
         bool friend_function = (d.flags & kDeclFriend) && (d.kind == DeclKind::Function || d.kind == DeclKind::FunctionTemplate) &&

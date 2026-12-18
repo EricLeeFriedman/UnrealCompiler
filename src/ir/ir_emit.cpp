@@ -1488,6 +1488,17 @@ bool is_variable_array(Sema* s, QualType type) {
     return c.kind == TypeKind::Array && (c.flags & kTypeVariable) != 0;
 }
 
+// Whether `type` is a C variable-length array or a fixed-size array of them, "int pos[3][n]".
+bool contains_variable_array(Sema* s, QualType type) {
+    for (u32 depth = 0; depth < 16; ++depth) {
+        const Type c = canonical_type(s, type);
+        if (c.kind != TypeKind::Array) return false;
+        if (c.flags & kTypeVariable) return true;
+        type = c.a;
+    }
+    return false;
+}
+
 // The type of an object in memory, written to `a`: a scalar's, an array's of them, or so many
 // bytes for a plain class. False if it is none of those.
 bool put_object_type(Sema* s, Arena* a, QualType type, u32* align) {
@@ -4860,6 +4871,19 @@ bool inline_member_value(Sema* s, u32 decl, u32 inst, u64* bits) {
     if (!eval_node(s, init, Env{inst, decl}, &value, &why) || (sc.kind == kPointer && (value.bits != 0 || value.object != 0))) return false;
     *bits = constant_bits(value, sc);
     return true;
+}
+
+// Whether `decl` is a static member declared "static inline" in its class with no initializer,
+// an array of numbers or pointers: zero, "inline static uint32 LocationTypeChangemasks[3];".
+static bool inline_zero_array_member(Sema* s, u32 decl, u32 inst) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if (d.kind != DeclKind::Var || d.init != 0 || p->scopes.data[d.scope].kind != ScopeKind::Class || !has_specifier(s, decl, Kw::inline_)) return false;
+    QualType type = decl_type(s, decl, inst);
+    if (type == 0 || is_unresolved(s, type) || canonical_type(s, type).kind != TypeKind::Array) return false;
+    for (u32 steps = 0; steps < 8 && canonical_type(s, type).kind == TypeKind::Array; ++steps) type = canonical(s, canonical_type(s, type).a);
+    Scalar sc = scalar_of(s, type);
+    return sc.kind == kInt || sc.kind == kPointer || sc.kind == kBool || sc.kind == kFloat;
 }
 
 bool inline_number_member(Sema* s, u32 decl, u32 inst) {
@@ -17207,6 +17231,45 @@ void variable_array(Emit* e, u32 decl, QualType type) {
     }
     QualType element = c.a;
     u32 align = 0;
+    if (!is_variable_array(s, type) || contains_variable_array(s, element)) {
+        // "double work[x][y][z]": every bound is evaluated here, outermost first, and the whole is one allocation of
+        // bytes (a subscript steps by the size of one element, variable_bytes, from the bounds kept here).
+        for (QualType level = type; contains_variable_array(s, level) && e->why == nullptr; level = canonical_type(s, level).a) {
+            const Type lc = canonical_type(s, level);
+            if (!(lc.flags & kTypeVariable)) continue;
+            Val bound = rvalue(e, lc.b);
+            if (e->why != nullptr) return;
+            if (bound.scalar.kind != kInt) {
+                fail(e, "a variable-length array whose bound is not an integer");
+                return;
+            }
+            Str count = to_scalar(e, bound, Scalar{kInt, 64, bound.scalar.is_signed}, false);
+            if (e->why != nullptr) return;
+            if (e->variable_count >= 32) {
+                fail(e, "too many variable-length array bounds");
+                return;
+            }
+            e->variable_bounds[e->variable_count] = lc.b;
+            e->variable_counts[e->variable_count++] = count;
+        }
+        Str total = variable_bytes(e, type, 0);
+        if (e->why != nullptr) return;
+        if (total.len == 0) {
+            fail(e, "a variable-length array of elements whose size is not known");
+            return;
+        }
+        flush_temps(e);
+        ensure_block(e);
+        Str saved = temp_slot(e, 8, 8);
+        if (e->why != nullptr) return;
+        Str stack = temp_name(e);
+        putf(e->out, "  %.*s = call ptr @llvm.stacksave.p0()\n", S(stack));
+        putf(e->out, "  store ptr %.*s, ptr %.*s, align 8\n", S(stack), S(saved));
+        putf(e->out, "  %%v%u = alloca i8, i64 %.*s, align 16\n", decl, S(total));
+        e->m->uses_stacksave = true;
+        push_stack_restore(e, saved);
+        return;
+    }
     u64 at = arena_pos(e->out);
     if (!put_object_type(s, e->out, element, &align)) {
         fail(e, "a variable-length array of elements whose size is not known");
@@ -17250,7 +17313,7 @@ Str variable_bytes(Emit* e, QualType type, u32 depth) {
     u64 constant = 0;
     u32 align = 0;
     Why why = Why::None;
-    if (!is_variable_array(s, type)) {
+    if (!contains_variable_array(s, type)) {
         if (!sema_size_align(s, type, &constant, &align, &why)) return Str{};
         char digits[24];
         u32 length = format_u64(digits, constant);
@@ -17259,6 +17322,15 @@ Str variable_bytes(Emit* e, QualType type, u32 depth) {
     if (depth > 8) return Str{};
     const Type c = canonical_type(s, type);
     Str count = {};
+    if (!(c.flags & kTypeVariable)) {
+        // (A fixed number of variable-length arrays: that number of them.)
+        Str one = variable_bytes(e, c.a, depth + 1);
+        if (one.len == 0) return Str{};
+        ensure_block(e);
+        Str made = temp_name(e);
+        putf(e->out, "  %.*s = mul i64 %u, %.*s\n", S(made), c.b, S(one));
+        return made;
+    }
     for (u32 i = 0; i < e->variable_count; ++i) {
         if (e->variable_bounds[i] == c.b) count = e->variable_counts[i];
     }
@@ -17280,7 +17352,7 @@ Str variable_bytes(Emit* e, QualType type, u32 depth) {
 // `type` is not one.
 bool variable_array_size(Emit* e, QualType type, Val* size) {
     Sema* s = e->s;
-    if (type == 0 || !is_variable_array(s, type)) return false;
+    if (type == 0 || !contains_variable_array(s, type)) return false;
     Str bytes = variable_bytes(e, type, 0);
     if (bytes.len == 0) return false;
     Val v = {};
@@ -17451,7 +17523,7 @@ void declare_local(Emit* e, u32 decl, bool made_now = false) {
         fail(e, "a local variable with no type");
         return;
     }
-    if (is_variable_array(s, type)) {
+    if (contains_variable_array(s, type)) {
         variable_array(e, decl, type);
         return;
     }
@@ -20042,7 +20114,7 @@ void put_local_slots(Emit* e, u32 node, u32 depth) {
                 fail(e, "a local variable with no type");
                 return;
             }
-            if (is_variable_array(s, type)) continue;  // (made where it is declared)
+            if (contains_variable_array(s, type)) continue;  // (made where it is declared)
             if (made_in_result(e, decl)) {
                 // (Made where the result is, which the return statements return.)
                 putf(e->out, "  %%v%u = getelementptr inbounds i8, ptr %%ret, i64 0\n", decl);
@@ -28599,6 +28671,20 @@ static void emit_explicit_instantiations(Module* m, IrStats* stats) {
             if (!sema_mangle(s, fn, made, m->scratch)) continue;
             Str name = Str{reinterpret_cast<const char*>(m->scratch->base) + name_at, arena_pos(m->scratch) - name_at};
             bool exported = sema_declspec(s, fn, str_lit("dllexport")) || class_is_exported(s, here.decl);
+            // (Or another declaration of its template says so, as each declaration of it has the
+            // attributes of those before: "template <typename T> ENGINE_API T Convert(const
+            // FData& In);" in the header, then its definition and "template int Convert<int>(const
+            // FData&);" in the .cpp.)
+            u32 tmpl = p->decls.data[fn].parent;
+            if (!exported && tmpl != 0 && p->decls.data[tmpl].kind == DeclKind::FunctionTemplate) {
+                const Decl& td = p->decls.data[tmpl];
+                const u32* latest = p->names.find((u64{td.scope} << 32) | td.name);
+                for (u32 x = latest != nullptr ? *latest : 0, steps = 0; x != 0 && steps < 256 && !exported; x = p->decls.data[x].prev_named, ++steps) {
+                    const Decl& xd = p->decls.data[x];
+                    if (x == tmpl || xd.kind != DeclKind::FunctionTemplate || xd.target == 0) continue;
+                    exported = sema_declspec_own(s, xd.target, str_lit("dllexport")) && function_template_again(s, tmpl, x);
+                }
+            }
             // (Or the "extern template" before it says so: "extern template ENGINE_API bool
             // FTraceFilter::IsObjectTraceable<true>(const UObject*);" in the header, "template
             // bool FTraceFilter::IsObjectTraceable<true>(const UObject*);" in the .cpp.)
@@ -29597,6 +29683,7 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
         bool var_template = used.inst != 0 && s->insts.data[used.inst].tmpl != 0 && s->p->decls.data[s->insts.data[used.inst].tmpl].kind == DeclKind::VarTemplate;
         u64 member_bits = 0;
         bool inline_member = used.decl != 0 && !var_template && inline_member_value(s, used.decl, used.inst, &member_bits);
+        inline_member = inline_member || (used.decl != 0 && !var_template && inline_zero_array_member(s, used.decl, used.inst));
         if (inline_member && member_bits != 0) {
             // A static member declared inline (or constexpr) in its class with a number for its
             // value: defined here, and one kept by the program.

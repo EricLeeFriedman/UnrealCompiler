@@ -349,8 +349,11 @@ def run_multi_source_cxx_test(args, folder_path):
             if rc != 0:
                 return "not-counted", f"clang++: {name}: " + out[-400:]
             rc, predefined = sh([cxx, f"-std={standard}", "-dM", "-E", "-x", "c++", os.devnull], folder)
+            # (Our data model is the Windows one: a long is 32 bits, so the host's 64-bit "long" size types are "long long".)
+            predefined = re.sub(r"^(#define __(?:SIZE|PTRDIFF|INTPTR|UINTPTR)_TYPE__ )(unsigned )?long( unsigned)?( int)?$",
+                                lambda m: m.group(1) + ("unsigned long long" if (m.group(2) or m.group(3)) else "long long"), predefined, flags=re.M)
             with open(os.path.join(folder, "predefines.h"), "w") as f:
-                f.write(predefined + "\n" + defines)
+                f.write(predefined + "\n#define _CPPRTTI 1\n" + defines)
             lines = [f"cwd {folder_path}", f"main {path}", f"I {folder_path}"] + [f"I {i}" for i in includes]
             lines += [f"S {d}" for d in host_cxx_search(cxx)] + [f"predefines {os.path.join(folder, 'predefines.h')}", "lang c++"]
             with open(os.path.join(folder, "t.job"), "w") as f:

@@ -494,6 +494,7 @@ enum class DiagCode : u16 {
     MemberInitializerName,
     ThisOutsideMember,
     ReferenceWithoutInitializer,
+    StaticMemberInLocalClass,
     VirtualInUnion,
     DeletedFunction,
     AbstractClassObject,

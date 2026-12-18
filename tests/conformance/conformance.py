@@ -757,7 +757,10 @@ def run_libcxx_test(args, relative):
     folder = tempfile.mkdtemp(prefix="uc-conf-")
     try:
         includes = [os.path.join(HERE, "libcxx"), os.path.join(root, "include"), os.path.join(root, "test", "support"), os.path.dirname(path)]
-        write_job(folder, path, "c++", std_defines(f"-std=c++{std}", True) + LIBCXX_PREDEFINES + macros, includes)
+        # (The language feature macros of the newer standards the machine's predefines, those of C++20, do not have.)
+        newer = {"23": 202211, "26": 202406}.get(std)
+        std_macros = f"#undef __cpp_constexpr\n#define __cpp_constexpr {newer}L\n" if newer else ""
+        write_job(folder, path, "c++", std_defines(f"-std=c++{std}", True) + std_macros + LIBCXX_PREDEFINES + macros, includes)
         # (The machine's C library, and clang's own headers, instead of the sysroot's few.)
         job = [l for l in open(os.path.join(folder, "t.job")).read().split("\n") if l and not (l.startswith("S ") and l[2:].startswith(SYSROOT))]
         job += [f"S {os.path.join(args.cache, 'llvm-project', 'clang', 'lib', 'Headers')}", "S /usr/include", "S /usr/include/x86_64-linux-gnu"]

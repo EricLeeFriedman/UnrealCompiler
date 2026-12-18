@@ -101,7 +101,7 @@ On 2026-12-15, with C's implicit declarations (#637), the C library's `__builtin
 | MSVC STL `tests/std` (Windows) | 822 | 763 | 730 | 95.7% |
 | clang `-verify`, C and C++ | 3,963 | 3,540 | 611 | 17.3% |
 | clang, valid code compiled (`clang-accept`) | 3,963 | 610 | 525 | 86.1% |
-| libc++ `test/std` and `test/libcxx` (`libcxx`) | 8,139 | 7,650 | 7,613 | 99.5% |
+| libc++ `test/std` and `test/libcxx` (`libcxx`) | 8,139 | 7,650 | 7,629 | 99.7% |
 
 The MSVC STL row was measured on 2026-12-17. The two clang rows are from 2026-12-17, after the
 frontend's first errors (below) and C++20 module declarations and imports, which the parser now

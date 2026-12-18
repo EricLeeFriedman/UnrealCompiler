@@ -1002,7 +1002,7 @@ bool parameter_clause(Parser* p, Declarator* d, bool strict, u32* proto_out) {
             continue;
         }
         DeclSpec ds = {};
-        if (!parse_decl_specifiers(p, &ds, strict ? DeclCtx::ParamStrict : DeclCtx::Param) || !ds.has_type) {
+        if (!parse_decl_specifiers(p, &ds, strict ? DeclCtx::ParamStrict : DeclCtx::Param) || (!ds.has_type && !(p->lang_c && p->pos > ds.first_tok))) {
             ok = fail(p, "expected a parameter's type");
             break;
         }
@@ -1248,6 +1248,11 @@ bool declarator_level(Parser* p, Declarator* d, u32 flags, u8* first, bool top) 
             bump(p);
             u32 saved = nest_begin(p);
             p->node = 0;
+            // (C99's "int a[static const restrict n]" and "int a[*]" of a parameter.)
+            if (p->lang_c) {
+                while (at_kw(p, Kw::static_) || at_kw(p, Kw::const_) || at_kw(p, Kw::volatile_) || at_kw(p, Kw::restrict_)) bump(p);
+                if (at(p, Tok::Star) && peek(p).kind == Tok::RSquare) bump(p);
+            }
             bool ok = at(p, Tok::RSquare) || parse_assignment_expression(p);
             nest_end(p, saved);
             if (!ok || !expect(p, Tok::RSquare, "expected ']' after the array bound")) return false;
@@ -2131,6 +2136,8 @@ bool parse_decl_specifiers(Parser* p, DeclSpec* ds, DeclCtx ctx) {
                 }
                 break;
             case NameKind::Unknown:
+                // (C89's implicit int: after "register" or "const" an unknown name is the declarator, "f(register m)".)
+                if (p->lang_c && ctx == DeclCtx::Param && !ds->has_type && p->pos > ds->first_tok && (after.kind == Tok::Comma || after.kind == Tok::RParen)) break;
                 if (is_ident(after) || kw_of(after) == Kw::operator_) {
                     is_type = true;
                     guessed = true;

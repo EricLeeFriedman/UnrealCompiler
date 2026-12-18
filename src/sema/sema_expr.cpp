@@ -3954,6 +3954,37 @@ static void report_undeclared_name(Typer* t, const Node& n) {
     if (name_is_undeclared(t, n)) sema_report(t->s, n.tok, DiagSeverity::Error, DiagCode::UndeclaredIdentifier);
 }
 
+// A member function of a class defined inside a function uses a variable or parameter of that function
+// that is not static, a reference or const: "int x; struct L { int f() { return x; } };". (A const one may
+// not be used as an object, so it is left alone.)
+static void report_enclosing_local(Typer* t, const Node& n, u32 decl) {
+    Sema* s = t->s;
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if ((d.kind != DeclKind::Var && d.kind != DeclKind::Param) || t->in_template || t->body_inst != 0 || s->unevaluated != 0 || t->function == 0 || p->lang_c) return;
+    if (d.flags & (kDeclTemplated | kDeclHidden | kDeclPack | kDeclFriend)) return;
+    ScopeKind home_kind = p->scopes.data[d.scope].kind;
+    if (home_kind != ScopeKind::Block && home_kind != ScopeKind::Function) return;
+    if (n.extra != 0 && n.extra != n.tok) return;
+    if (d.kind == DeclKind::Var && (has_specifier(s, decl, Kw::static_) || has_specifier(s, decl, Kw::extern_) || has_specifier(s, decl, Kw::thread_local_) ||
+                                    has_specifier(s, decl, Kw::constexpr_) || has_specifier(s, decl, Kw::const_))) return;
+    QualType type = decl_type(s, decl, 0);
+    if (type == 0 || is_unresolved(s, type)) return;
+    const Type c = canonical_type(s, type);
+    if (c.kind == TypeKind::LValueRef || c.kind == TypeKind::RValueRef || (canonical(s, type) & kQualConst) != 0) return;
+    // The function is a member of a class whose scope lies inside the variable's.
+    const Decl& fn = p->decls.data[t->function];
+    if (fn.scope == 0 || p->scopes.data[fn.scope].kind != ScopeKind::Class) return;
+    bool through_class = false;
+    for (u32 sc = fn.scope, steps = 0; sc != 0 && steps < 64; sc = p->scopes.data[sc].parent, ++steps) {
+        if (sc == d.scope) {
+            if (through_class) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::LocalOfEnclosingFunction);
+            return;
+        }
+        if (p->scopes.data[sc].kind == ScopeKind::Class) through_class = true;
+    }
+}
+
 Expr name_expr(Typer* t, u32 node, const Node& n, u32 depth) {
     u32 decl = 0;
     u32 inst = 0;
@@ -4011,6 +4042,7 @@ Expr name_expr(Typer* t, u32 node, const Node& n, u32 depth) {
         e.category = kPrvalue;
         return e;
     }
+    report_enclosing_local(t, n, decl);
     return decl_expr(t, decl, inst, depth);
 }
 
@@ -15204,7 +15236,7 @@ static void check_global_initializer(Sema* s, u32 decl) {
     if (t.in_template) return;
     type_expr(&t, d.init, 0);
     // (A value that no conversion makes the variable's number, enumeration or pointer type: see report_invalid_conversion.)
-    if (d.kind == DeclKind::Var || d.kind == DeclKind::Field) {
+    if (d.kind == DeclKind::Var || d.kind == DeclKind::Field || d.kind == DeclKind::Param) {
         QualType type = decl_type(s, decl, 0);
         if (type != 0 && !is_unresolved(s, type)) report_invalid_initialization(s, &t, decl, type);
     }

@@ -16,6 +16,9 @@ Suites:
                  expects an error or a warning gets one of that kind from us, and no other line
                  does; a test that says expected-no-diagnostics gets none. Notes and wording are
                  not compared yet.
+  clang-valid    clang's CodeGen, CodeGenCXX and CodeGenCoroutines tests: valid code that clang compiles (RUN lines that
+                 are not `-verify` and not `not %clang_cc1`, for an x86 target), each compiled by `ucc-frontend --check`:
+                 passes with no error. Every failure is a false positive.
   libcxx         libc++'s own tests (libcxx/test/std and test/libcxx, the `.pass.cpp`), each compiled by
                  `ucc-frontend --check` against libc++'s headers: passes with no error.
   clang-accept   Of those, the tests that expect no diagnostics, compiled by `ucc-frontend --ir`
@@ -292,6 +295,17 @@ def run_single_source_test(args, path):
         shutil.rmtree(folder, ignore_errors=True)
 
 
+def multi_source_files(folder_path):
+    """The source files of the program in `folder_path`: the ones llvm_multisource(name files...) lists, which may be
+    in another folder, or else every file beside the CMakeLists.txt."""
+    cmake = open(os.path.join(folder_path, "CMakeLists.txt"), encoding="utf-8", errors="replace").read()
+    m = re.search(r"llvm_multisource\(\s*[^\s)]+\s+([^)]*)\)", cmake)
+    listed = [w for w in (m.group(1).split() if m else []) if not w.startswith("$")]
+    if listed:
+        return [os.path.normpath(os.path.join(folder_path, w)) for w in listed]
+    return [os.path.join(folder_path, n) for n in sorted(os.listdir(folder_path)) if n.endswith((".c", ".cpp", ".cc", ".C", ".f", ".f90", ".m"))]
+
+
 def multi_source_programs(root):
     """The programs of MultiSource/Benchmarks written only in C: the folders whose CMakeLists.txt makes
     one program of all the .c files beside it (llvm_multisource)."""
@@ -300,8 +314,8 @@ def multi_source_programs(root):
         if "CMakeLists.txt" not in names:
             continue
         cmake = open(os.path.join(folder, "CMakeLists.txt"), encoding="utf-8", errors="replace").read()
-        sources = [n for n in names if n.endswith((".c", ".cpp", ".cc", ".C", ".f", ".f90", ".m"))]
-        if "llvm_multisource" in cmake and sources and all(n.endswith(".c") for n in sources):
+        sources = multi_source_files(folder) if "llvm_multisource" in cmake else []
+        if sources and all(n.endswith(".c") for n in sources):
             programs.append(os.path.relpath(folder, root).replace(os.sep, "/"))
     return sorted(programs)
 
@@ -313,7 +327,7 @@ def multi_source_flags(folder_path):
     for m in re.finditer(r'-D(\w+)(?:=("[^"]*"|[^\s)]*))?', "\n".join(l for l in cmake.splitlines() if re.search(r"CFLAGS|CPPFLAGS|add_definitions", l))):
         value = m.group(2)
         defines += f"#define {m.group(1)} {value if value is not None and value != '' else '1'}\n" if value != '' or m.group(2) is None else f"#define {m.group(1)}\n"
-    for m in re.finditer(r"-I\$\{CMAKE_CURRENT_SOURCE_DIR\}/?(\S*)", cmake):
+    for m in re.finditer(r"-I\$\{CMAKE_CURRENT_SOURCE_DIR\}/?([^\s)]*)", cmake):
         includes.append(os.path.normpath(os.path.join(folder_path, m.group(1))))
     return defines, includes
 
@@ -365,7 +379,7 @@ def run_multi_source_test(args, folder_path):
     same files compiled by clang (or the suite's recorded output). A program clang's build of cannot be run
     (no input, a link error, a crash) passes on reaching IR alone."""
     timed = os.path.basename(folder_path) in MULTI_SOURCE_TIMED
-    sources = sorted(n for n in os.listdir(folder_path) if n.endswith(".c"))
+    sources = multi_source_files(folder_path)
     problems = []
     defines, includes = multi_source_flags(folder_path)
     work = tempfile.mkdtemp(prefix="uc-conf-")
@@ -377,8 +391,8 @@ def run_multi_source_test(args, folder_path):
             if not name.endswith((".c", ".h", ".txt", ".reference_output")) and os.path.isfile(os.path.join(folder_path, name)):
                 shutil.copy(os.path.join(folder_path, name), work)
         reference, ours = [], []
-        for number, name in enumerate(sources):
-            path = os.path.join(folder_path, name)
+        for number, path in enumerate(sources):
+            name = os.path.basename(path)
             # (A program clang itself rejects with our small C library has no reference: not counted.)
             rc, out = sh([args.clang, "--target=x86_64-pc-windows-msvc", "-nostdinc", "-isystem", os.path.join(SYSROOT, "include"), "-include", "defs.h",
                           *[a for i in [folder_path, *includes] for a in ("-I", i)], "-w", "-Wno-error", "-Wno-implicit-function-declaration", "-Wno-implicit-int",
@@ -407,13 +421,13 @@ def run_multi_source_test(args, folder_path):
         if problems:
             return problems[0][0], "\n".join(d for _, d in problems)[:1500]
         if timed:
-            return "pass", ""  # (Reaches IR; its output depends on how long it takes, so it is not run.)
+            return "pass", "ir-only: timing"
         arguments, stdin = multi_source_run_options(folder_path)
         if stdin and not os.path.exists(stdin):
-            return "pass", ""  # (No input to run it with: it reached IR.)
+            return "pass", "ir-only: no input"
         status, expected = link_many_and_run(args.clang, work, reference, "ref", arguments, stdin, "-O0")
         if status != "pass" or not expected.startswith("exit 0\n"):
-            return "pass", ""  # (clang's own program does not link or run, as with -fcommon programs: it reached IR.)
+            return "pass", f"ir-only: clang's program: {status} {expected[:200]}"
         status, got = link_many_and_run(args.clang, work, ours, "ucc", arguments, stdin, "-O0")
         if status != "pass":
             return status, got
@@ -613,6 +627,69 @@ def run_accept_test(args, relative):
         return "pass", ""
     finally:
         shutil.rmtree(folder, ignore_errors=True)
+
+
+# clang's codegen tests: valid code, compiled by clang to IR (no -verify, no `not`), for a target and options we support.
+VALID_DIRS = ("CodeGen", "CodeGenCXX", "CodeGenCoroutines")
+VALID_UNSUPPORTED = re.compile(r"-x\s*(objective|cl|cuda|hip|hlsl|ir|assembler|c-header|c\+\+-header)|-fobjc|-fobjc-arc|-cl-std|-fopenmp|-fsycl|-fcuda|-fclangir|-ast-|-fmodules|-fmodule|-emit-pch|-emit-module|-triple\s+(?!x86_64|i[3-6]86)|-fsanitize|-fprofile|-fcoverage|-mllvm|-flto|-fpcc|-fno-delayed|-gen-pch|-include-pch|-fdump|-fcxx-modules|-std=c\+\+20.*-fmodules|-fblocks|-fexperimental|-fenable-matrix|-fvisibility-dllexport|-cc1as|-S\b.*-x\s*ir")
+VALID_SKIP_TEXT = re.compile(r"REQUIRES:\s*(?!x86-registered-target|asserts|clang-target-64-bits|linux|x86|system-linux|!system-windows)[^\n]*(arm|aarch64|riscv|ppc|powerpc|spirv|nvptx|amdgpu|wasm|mips|sparc|systemz|hexagon|loongarch|bpf|msp430|avr|xcore|lanai|webassembly|s390|objc|cuda|hip|opencl|hlsl|openmp)|UNSUPPORTED:\s*x86|XFAIL:\s*\*|REQUIRES:.*(aarch64|arm-registered|riscv|powerpc|systemz|nvptx|amdgpu|wasm|spirv|hexagon|mips)")
+
+
+def valid_tests(cache):
+    root = os.path.join(cache, CLANG_TEST)
+    found = []
+    for top in VALID_DIRS:
+        for folder, dirs, files in os.walk(os.path.join(root, top)):
+            dirs[:] = [d for d in dirs if d != "Inputs"]
+            for name in files:
+                if os.path.splitext(name)[1] in (".c", ".cpp", ".cc", ".cxx"):
+                    found.append(os.path.relpath(os.path.join(folder, name), root).replace(os.sep, "/"))
+    return sorted(found)
+
+
+def run_valid_test(args, relative):
+    path = os.path.join(args.cache, CLANG_TEST, relative)
+    text = open(path, encoding="utf-8", errors="replace").read()
+    if "expected-error" in text or "-verify" in text:
+        return "not-counted", "expects diagnostics"
+    if VALID_SKIP_TEXT.search(text) or OTHER_HOST.search(text):
+        return "not-counted", "a target or host we do not compile for"
+    runs = []
+    for r in run_lines(text):
+        r = re.sub(r"\s*\|.*$", "", r)  # (what a pipe sends the output to is not the compile)
+        r = re.sub(r"\s*>\s*\S+\s*$", "", r)
+        if ("%clang_cc1" in r or "%clang " in r) and not r.strip().startswith("not ") and "%clang_cl" not in r and "-cc1" not in r.split("%clang")[0]:
+            runs.append(r)
+    runs = [r for r in runs if "%clang_cc1" in r]
+    if not runs:
+        return "not-counted", "no %clang_cc1 RUN line"
+    if any(VALID_UNSUPPORTED.search(r) or " -E " in r + " " or re.search(r"\s-(?:ast-dump|ast-print|dump-tokens|rewrite|analyze|fsyntax-only\s+-Xclang)", r) for r in runs):
+        return "not-counted", "a language, target or mode we do not compile"
+    folder = tempfile.mkdtemp(prefix="uc-conf-")
+    try:
+        for run in runs:
+            cxx = bool(re.search(r"-x\s*c\+\+|-std=(c|gnu)\+\+", run)) or not path.endswith(".c")
+            extra = "".join(f"#define {m.group(1)} {m.group(2) if m.group(2) is not None else 1}\n"
+                            for m in re.finditer(r"\s-D\s*([^\s=]+)(?:=(\S*))?", run))
+            extra += "".join(f"#undef {m.group(1)}\n" for m in re.finditer(r"\s-U\s*(\S+)", run))
+            extra = std_defines(run, cxx) + extra
+            includes = [os.path.normpath(os.path.join(os.path.dirname(path), i.replace("%S", ".").replace("%p", ".")))
+                        for i in re.findall(r"\s-(?:I|isystem|iquote|idirafter)\s*(\S+)", run)] + [os.path.dirname(path)]
+            if "-ffreestanding" in run:
+                includes.append(os.path.join(args.cache, "llvm-project", "clang", "lib", "Headers"))
+            write_job(folder, path, "c++" if cxx else "c", extra, includes)
+            rc, out = run_frontend(args.ucc_frontend, folder, ir=False, check=True)
+            if rc is None:
+                return "crash", out[-800:]
+            errors = [line.strip() for line in out.splitlines() if line.strip().startswith("error ")]
+            if errors and all("file not found" in e for e in errors):
+                return "not-counted", "needs a system header this machine lacks"
+            if errors:
+                return "error", "\n".join(errors)[:800]
+        return "pass", ""
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+
 
 
 def verify_tests(cache):
@@ -1136,6 +1213,9 @@ def run(args):
     elif args.suite == "clang-accept":
         tests = verify_tests(args.cache)
         one = lambda t: run_accept_test(args, t)
+    elif args.suite == "clang-valid":
+        tests = valid_tests(args.cache)
+        one = lambda t: run_valid_test(args, t)
     else:
         tests = verify_tests(args.cache)
         one = lambda t: run_verify_test(args, t)
@@ -1206,7 +1286,7 @@ def main():
     p = sub.add_parser("fetch-stl", help="the MSVC STL's tests, for the STL on INCLUDE (Windows)")
     p.add_argument("--cache", required=True)
     p = sub.add_parser("run")
-    p.add_argument("suite", choices=["torture", "singlesource", "multisource", "singlesource-cxx", "msvc-stl", "clang-verify", "clang-accept", "libcxx", "gxx-run", "gxx-accept"])
+    p.add_argument("suite", choices=["torture", "singlesource", "multisource", "singlesource-cxx", "msvc-stl", "clang-verify", "clang-accept", "clang-valid", "libcxx", "gxx-run", "gxx-accept"])
     p.add_argument("--shard", help="msvc-stl: k/n, every n-th test from the k-th")
     p.add_argument("--cache", required=True)
     p.add_argument("--ucc-frontend", help="ucc-frontend (every suite but singlesource-cxx)")

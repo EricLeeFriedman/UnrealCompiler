@@ -1,0 +1,28 @@
+// "for (const FActiveGameplayEffect& Effect : &ActiveGameplayEffects)": over a pointer to a
+// class, by the begin and end that argument-dependent lookup finds, the class's friends
+// "begin(const FActiveGameplayEffectsContainer*)" and "end(...)".
+struct FContainer {
+  int Values[4];
+  struct FIterator {
+    const int* P;
+    bool operator!=(const FIterator& o) const { return P != o.P; }
+    void operator++() { ++P; }
+    const int& operator*() const { return *P; }
+  };
+  inline friend FIterator begin(const FContainer* c) { return FIterator{c->Values}; }
+  inline friend FIterator end(const FContainer* c) { return FIterator{c->Values + 4}; }
+};
+int SumOfAddress(const FContainer& c) {
+  int s = 0;
+  for (const int& x : &c) s += x;
+  return s;
+}
+int SumOfPointer(const FContainer* c) {
+  int s = 0;
+  for (int x : c) s += x * 10;
+  return s;
+}
+int run() {
+  FContainer c = {{1, 2, 3, 4}};
+  return SumOfAddress(c) + SumOfPointer(&c);
+}

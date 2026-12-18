@@ -1,0 +1,32 @@
+// From function2 and continuable on UE 5.9: "decltype(bool(std::declval<T>()))" of
+// "struct proxy_continuable : Continuation" picks "if (!!callable)" only where the lambda it
+// derives from captures nothing and is no template (its conversion to a pointer to its function,
+// never null, makes the bool); a generic lambda's conversion template deduces nothing for bool.
+// And a lambda itself as a condition.
+namespace std {
+template <class T, T v> struct integral_constant { static constexpr T value = v; };
+using true_type = integral_constant<bool, true>;
+using false_type = integral_constant<bool, false>;
+template <class T> T&& declval() noexcept;
+template <class...> using void_t = void;
+}  // namespace std
+template <class T, class = void> struct has_bool_op : std::false_type {};
+template <class T> struct has_bool_op<T, std::void_t<decltype(bool(std::declval<T>()))>> : std::true_type {};
+template <class C> struct proxy : C {
+    explicit proxy(C c) : C(static_cast<C&&>(c)) {}
+    using C::operator();
+    bool operator()(int*) const noexcept { return false; }
+};
+template <class T> int check(T&& t) {
+    if constexpr (has_bool_op<proxy<T>>::value) {
+        proxy<T> p(t);
+        return !!p ? 1 : 2;
+    }
+    return 3;
+}
+template <class T> int truth(T&& t) { return t ? 4 : 5; }
+int run() {
+    int captured = 7;
+    return check([](auto&& p) { p(1); }) * 1000 + check([](long x) { (void)x; }) * 100 + check([captured](long x) { (void)(x + captured); }) * 10 +
+           truth([](int x) { return x; });
+}

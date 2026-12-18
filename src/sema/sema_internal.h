@@ -68,6 +68,9 @@ bool decl_is_dependent(const Sema* s, u32 decl);
 QualType read_type_id(Sema* s, u32 first, u32 end, Env env);
 // The function type a captureless lambda's closure type converts to a pointer to; 0 if not known.
 QualType closure_function_type(Sema* s, QualType closure);
+int lambda_generic(Sema* s, u32 lambda, u32 env);
+int closure_converts(Sema* s, QualType closure, QualType to);
+int closure_base_converts(Sema* s, QualType cls, QualType to, u32 depth);
 // Whether the tokens [first, end) are exactly the name of a class template, with no arguments
 // ("TStringView" in "TStringView(Range)", whose arguments are deduced): its key, and the instance
 // it is a member of.
@@ -1063,6 +1066,9 @@ int requires_member_models(Sema* s, QualType concept_type, const TArg* args, u32
 // one such type to convert to (`explicit_too` counts explicit ones, as a condition does), 0 if
 // they have none, -1 if there are several or it cannot be told.
 int class_scalar_conversion(Sema* s, const Expr& object, bool explicit_too, Expr* out);
+// Whether an object of a class converts to `to`, a number or a pointer, by a conversion function
+// (explicit ones too) or a lambda's closure it derives from: 1, 0, or -1 if that is not known.
+int class_scalar_conversion_to(Sema* s, const Expr& object, QualType to);
 u32 class_scalar_function(Sema* s, QualType cls, bool explicit_too, u32* inst);
 // The one conversion function of class `cls` to a pointer that is not explicit, with the instance
 // it is a member in ("Ref == nullptr" beside its operator bool); 0 if none or several.

@@ -1,0 +1,62 @@
+// From UE 5.9's TSparseSetElementBase: "Value(Forward<InitType>(InValue)...)" of a TTuple<K, V> given a
+// TPairInitializer, which converts by "template <class K, class V> operator TPair<K, V>() const".
+// The tuple's "TTuple() requires (std::is_default_constructible_v<Types> && ...)" takes no
+// argument, so whether its clause holds (not for a value with a const member) does not matter.
+namespace std {
+template <class T> struct remove_reference { using type = T; };
+template <class T> struct remove_reference<T&> { using type = T; };
+template <class T> struct remove_reference<T&&> { using type = T; };
+template <bool B, class T, class F> struct conditional { using type = T; };
+template <class T, class F> struct conditional<false, T, F> { using type = F; };
+template <bool B, class T, class F> using conditional_t = typename conditional<B, T, F>::type;
+template <class T> inline constexpr bool is_rvalue_reference_v = false;
+template <class T> inline constexpr bool is_rvalue_reference_v<T&&> = true;
+template <class T, class... A> inline constexpr bool is_constructible_v = __is_constructible(T, A...);
+template <class F, class T> struct is_convertible { static constexpr bool value = __is_convertible_to(F, T); };
+template <class... B> struct conjunction { static constexpr bool value = (B::value && ...); };
+template <class... B> inline constexpr bool conjunction_v = conjunction<B...>::value;
+template <class T> inline constexpr bool is_default_constructible_v = __is_constructible(T);
+template <class A, class B> inline constexpr bool is_same_v = __is_same(A, B);
+template <class T> struct decay { using type = typename remove_reference<T>::type; };
+}
+template <class T> T&& Forward(typename std::remove_reference<T>::type& t) { return static_cast<T&&>(t); }
+template <class T> typename std::remove_reference<T>::type&& MoveTemp(T&& t) { return static_cast<typename std::remove_reference<T>::type&&>(t); }
+template <class T, class U> concept CNotCVRefTo = !std::is_same_v<typename std::decay<T>::type, U>;
+template <class A, class B> A&& First(A&& a, B&&) { return static_cast<A&&>(a); }
+template <class A, class B> B&& Second(A&&, B&& b) { return static_cast<B&&>(b); }
+template <class... Types> struct TTupleBase;
+template <class K, class V> struct TTupleBase<K, V> { K Key; V Value; };
+struct FSettingsIndex { const int ModelIndex; float Weight; };
+template <class... Types> struct TTuple : TTupleBase<Types...> {
+  using K = int;
+  template <CNotCVRefTo<TTuple>... ArgTypes>
+    requires (std::is_constructible_v<Types, ArgTypes&&> && ...)
+  constexpr explicit(!std::conjunction_v<std::is_convertible<ArgTypes&&, Types>...>) TTuple(ArgTypes&&... Args) : TTupleBase<Types...>{First(Forward<ArgTypes>(Args)...), Second(Forward<ArgTypes>(Args)...)} {}
+  template <typename... OtherTypes> requires (std::is_constructible_v<Types, OtherTypes&&> && ...)
+  TTuple(TTuple<OtherTypes...>&& Other) : TTupleBase<Types...>{Other.Key, Other.Value} {}
+  constexpr TTuple() requires (std::is_default_constructible_v<Types> && ...) = default;
+  TTuple(TTuple&&) = default;
+  TTuple(const TTuple&) = default;
+};
+template <class K, class V> using TPair = TTuple<K, V>;
+template <typename KeyInitType, typename ValueInitType>
+class TPairInitializer {
+public:
+  std::conditional_t<std::is_rvalue_reference_v<KeyInitType>, KeyInitType&, KeyInitType> Key;
+  std::conditional_t<std::is_rvalue_reference_v<ValueInitType>, ValueInitType&, ValueInitType> Value;
+  TPairInitializer(KeyInitType InKey, ValueInitType InValue) : Key(InKey), Value(InValue) {}
+  template <typename KeyType, typename ValueType>
+  operator TPair<KeyType, ValueType>() const { return TPair<KeyType, ValueType>(static_cast<KeyInitType>(Key), static_cast<ValueInitType>(Value)); }
+};
+template <class E> struct TSparseSetElementBase {
+  template <typename... InitType> requires ((sizeof...(InitType) != 1) || (!std::is_same_v<TSparseSetElementBase, typename std::decay<InitType>::type> && ...))
+  explicit TSparseSetElementBase(InitType&&... InValue) : Value(Forward<InitType>(InValue)...) {}
+  E Value;
+};
+int run() {
+  int k = 3; float v = 2;
+  TSparseSetElementBase<TPair<int, const float>> e(TPairInitializer<const int&, float&&>(k, MoveTemp(v)));
+  FSettingsIndex index{4, 5.0f};
+  TSparseSetElementBase<TPair<int, const FSettingsIndex>> f(TPairInitializer<int&&, const FSettingsIndex&>(MoveTemp(k), index));
+  return e.Value.Key + (int)e.Value.Value * 10 + f.Value.Value.ModelIndex * 100 + (int)f.Value.Value.Weight * 1000;
+}

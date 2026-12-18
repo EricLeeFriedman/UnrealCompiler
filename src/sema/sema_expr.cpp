@@ -4625,8 +4625,11 @@ static u32 closure_arg_rank(Sema* s, const Expr& given, QualType param) {
 // struct TOverloaded : Ts... { using Ts::operator()...; }": the closure whose call fits the
 // arguments best, each argument ranked as overload resolution ranks it, a lambda with no
 // "auto" parameters before one with them where they fit alike (TypedElementMetaData.cpp).
-// The call is noted for the generator as a call of that closure.
-Expr call_closure_bases(Typer* t, u64 call, u32 callee, u32 argc, u32 depth, const BaseSpec* bases, u32 base_count) {
+// The call is noted for the generator as a call of that closure. The class's own operator()s
+// (not templates) take part too, "bool operator()(is_ready_arg_t)" beside "using
+// Continuation::operator();" in continuable's proxy_continuable: one fits as a lambda with no
+// "auto" parameters does.
+Expr call_closure_bases(Typer* t, u64 call, u32 callee, u32 argc, u32 depth, const BaseSpec* bases, u32 base_count, u32 def, u32 env) {
     Sema* s = t->s;
     const Parser* p = s->p;
     if (argc > kMaxCallArgs) return unknown();
@@ -4641,13 +4644,24 @@ Expr call_closure_bases(Typer* t, u64 call, u32 callee, u32 argc, u32 depth, con
     bool best_generic = false;
     bool ambiguous = false;
     QualType best_function = 0;
-    for (u32 i = 0; i < base_count; ++i) {
-        if (bases[i].decl != 0) continue;
-        QualType closure = bases[i].inst;
-        QualType function = depth < 48 ? body_closure_function(t, closure, args, argc) : 0;
-        if (function == 0) continue;
+    u32 own_first = def != 0 ? p->decls.data[def].first_child : 0;
+    u32 own = own_first;
+    u32 best_own = 0;
+    for (u32 i = 0; i < base_count || own != 0; ++i) {
+        u32 own_fn = 0;
+        if (i >= base_count) {
+            // (The class's own, after the closures.)
+            own_fn = own;
+            own = p->decls.data[own].next;
+            if (p->decls.data[own_fn].name != kNameOperatorCall || p->decls.data[own_fn].kind != DeclKind::Function) continue;
+        } else if (bases[i].decl != 0) {
+            continue;
+        }
+        QualType closure = own_fn == 0 ? bases[i].inst : 0;
+        QualType function = own_fn != 0 ? decl_type(s, own_fn, env) : depth < 48 ? body_closure_function(t, closure, args, argc) : 0;
+        if (function == 0 || is_unresolved(s, function)) continue;
         const Type ft = canonical_type(s, function);
-        if (ft.kind != TypeKind::Function || ft.c < argc) continue;
+        if (ft.kind != TypeKind::Function || ft.c < argc || (own_fn != 0 && ft.c != argc)) continue;
         u32 ranks[kMaxCallArgs] = {};
         bool viable = true;
         for (u32 k = 0; k < argc && viable; ++k) {
@@ -4658,14 +4672,15 @@ Expr call_closure_bases(Typer* t, u64 call, u32 callee, u32 argc, u32 depth, con
             if (viable) ranks[k] = closure_arg_rank(s, args[k], param);
         }
         if (!viable) continue;
-        const Type cc = canonical_type(s, closure);
+        const Type cc = own_fn == 0 ? canonical_type(s, closure) : Type{};
         bool generic = false;
-        for (u32 param = p->nodes.data[cc.a].ref, k = 0; param != 0 && k < p->nodes.data[cc.a].op; param = p->decls.data[param].next, ++k) {
+        for (u32 param = own_fn == 0 ? p->nodes.data[cc.a].ref : 0, k = 0; param != 0 && k < p->nodes.data[cc.a].op; param = p->decls.data[param].next, ++k) {
             QualType declared = expr_decl_type(s, param, cc.d);
             generic = generic || declared == 0 || (is_unresolved(s, declared) && unresolved_why(s, declared) == Why::Auto);
         }
         if (best == ~0u) {
             best = i;
+            best_own = own_fn;
             best_generic = generic;
             best_function = function;
             for (u32 k = 0; k < argc; ++k) best_ranks[k] = ranks[k];
@@ -4683,6 +4698,7 @@ Expr call_closure_bases(Typer* t, u64 call, u32 callee, u32 argc, u32 depth, con
         }
         if (better && !worse) {
             best = i;
+            best_own = own_fn;
             best_generic = generic;
             best_function = function;
             ambiguous = false;
@@ -4694,6 +4710,10 @@ Expr call_closure_bases(Typer* t, u64 call, u32 callee, u32 argc, u32 depth, con
     if (best == ~0u || ambiguous) {
         t->invalid = true;
         return unknown();
+    }
+    if (best_own != 0) {
+        if (call != 0) note_callee(s, call, best_own, env);
+        return of_declared(s, canonical_type(s, best_function).a, false);
     }
     if (call != 0) s->callees.put(call, (u64{0xFFFFFFFDu} << 32) | qt_index(bases[best].inst));
     return of_declared(s, canonical_type(s, best_function).a, false);
@@ -4804,7 +4824,7 @@ Expr call_object(Typer* t, u64 call, u32 callee, u32 argc, u32 depth, u32 object
             class_bases(s, closures_def, closures_env, &closure_bases, &closure_base_count, &closures_why)) {
             for (u32 i = 0; i < closure_base_count; ++i) any_closure = any_closure || closure_bases[i].decl == 0;
         }
-        if (any_closure) return call_closure_bases(t, call, callee, argc, depth, closure_bases, closure_base_count);
+        if (any_closure) return call_closure_bases(t, call, callee, argc, depth, closure_bases, closure_base_count, closures_def, closures_env);
         Expr quick = member_operator(s, Entity{c.a, c.d}, qt_quals(canonical(s, object.type)), kNameOperatorCall, argc, call);
         // (Which function it is may not be told by that, though what it returns is: two that
         // differ in what they take. Then it is chosen below, for whoever generates the call.)
@@ -7392,17 +7412,9 @@ Expr unary_expr(Typer* t, const Node& n, u32 depth) {
         // pointer whose type picks the function: "+" gives none, so it is not valid ("+" of the
         // template's conversion deduces nothing).
         const Node ln = p->nodes.data[c.a];
-        u32 written_less = skip_group(s, ln.tok, p->toks.count);
-        bool generic = written_less < p->toks.count && tok_is(s, written_less, Tok::Less);
-        u32 count = 0;
-        for (u32 param = ln.ref; param != 0 && count < ln.op && !generic; param = p->decls.data[param].next, ++count) {
-            QualType declared = expr_decl_type(s, param, c.d);
-            if (declared != 0 && !is_unresolved(s, declared)) continue;
-            const DeclSyntax* sx = syntax_or_null(s, param);
-            for (u32 tok = sx != nullptr ? sx->spec_first : 0; sx != nullptr && tok < sx->spec_end && !generic; ++tok) generic = kw_at(s, tok) == Kw::auto_;
-            if (!generic) return unknown();
-        }
-        if (generic) {
+        int generic = lambda_generic(s, c.a, c.d);
+        if (generic == -1) return unknown();
+        if (generic == 1) {
             if (t->judging) t->invalid = true;
             return unknown();
         }
@@ -8902,6 +8914,19 @@ Expr cast_expr(Typer* t, const Node& n) {
         // ("void(e)", "decltype(void(T(x)))": valid where e is.)
         type_expr(t, operand, 1);
         if (t->invalid) return unknown();
+    }
+    if (t->judging && n.kind == NodeKind::Construct && (c.kind == TypeKind::Builtin || c.kind == TypeKind::Pointer || c.kind == TypeKind::Enum) &&
+        !(c.kind == TypeKind::Builtin && c.builtin == Builtin::Void) && operand != 0 && s->p->nodes.data[operand].next == 0 &&
+        s->p->nodes.data[operand].kind != NodeKind::InitList && s->p->nodes.data[operand].kind != NodeKind::Pack) {
+        // ("bool(x)" of a class x: valid only by a conversion function, explicit ones too, as a
+        // static_cast; function2's "decltype(bool(std::declval<T>()))" for a T with none.)
+        Expr object = type_expr(t, operand, 1);
+        if (t->invalid) return unknown();
+        if (object.type != 0 && !is_unresolved(s, object.type) && canonical_type(s, object.type).kind == TypeKind::Record &&
+            class_scalar_conversion_to(s, object, type) == 0) {
+            t->invalid = true;
+            return unknown();
+        }
     }
     if (t->judging && n.kind == NodeKind::Construct && c.kind == TypeKind::Record) {
         // ("T(f())" where f returns void: no constructor takes a void, SFINAE's
@@ -13340,7 +13365,11 @@ static bool range_member(Sema* s, u32 function, const Expr& over, Str word, u32*
 static bool range_free(Sema* s, u32 function, const Expr& over, Str word, u32* fn, u32* inst, Expr* result) {
     const Type c = canonical_type(s, over.type);
     StrId id = {};
-    if (c.kind != TypeKind::Record || !strtab_find(&s->p->pp->session->idents, word, &id)) return false;
+    // (Of a class, or of a pointer to one, whose begin and end argument-dependent lookup finds:
+    // "for (const FActiveGameplayEffect& Effect : &ActiveGameplayEffects)" by the container's
+    // friends "begin(const FActiveGameplayEffectsContainer*)" and "end(...)".)
+    bool to_class = c.kind == TypeKind::Pointer && canonical_type(s, c.a).kind == TypeKind::Record;
+    if ((c.kind != TypeKind::Record && !to_class) || !strtab_find(&s->p->pp->session->idents, word, &id)) return false;
     OverloadResult r = resolve_call(s, function, 0, id.value, 0, nullptr, &over, 1, true, nullptr, 0);
     if (r.kind != Overload::Chosen || r.value.type == 0) return false;
     *fn = r.decl;

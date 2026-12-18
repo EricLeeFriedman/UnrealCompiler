@@ -846,6 +846,14 @@ static WrittenResult written_result(Sema* s, u32 fn) {
             tok += 3;
         } else if (k == Kw::auto_) {
             placeholder = 1;
+        } else if ((k == Kw::declspec || k == Kw::attribute || k == Kw::alignas_) && tok + 1 < sx->spec_end &&
+                   tok_is(s, tok + 1, Tok::LParen)) {
+            // "__declspec(dllexport) auto f()": the group says nothing of the result.
+            u32 depth = 0;
+            for (++tok; tok < sx->spec_end; ++tok) {
+                if (tok_is(s, tok, Tok::LParen)) ++depth;
+                if (tok_is(s, tok, Tok::RParen) && --depth == 0) break;
+            }
         } else if (tok_is(s, tok, Tok::LParen) || tok_is(s, tok, Tok::Less)) {
             return w;  // inside something else: not a placeholder result
         }

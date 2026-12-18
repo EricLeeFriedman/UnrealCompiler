@@ -1804,10 +1804,37 @@ static Answer implicit_default_by_members(Sema* s, u32 decl, u32 inst, Why* why)
     return result;
 }
 
+// Whether class `cls` (of `inst`, not a union) has a member that its implicit default constructor
+// cannot make, which deletes it ([class.default.ctor]/2): a reference, or a const one of a type that
+// is not a class ("const int32 ModelIndex;"), with no initializer.
+static bool member_blocks_default(Sema* s, u32 cls, u32 inst) {
+    const Parser* p = s->p;
+    u32 def = 0;
+    u32 env = 0;
+    Why why = Why::None;
+    if (!class_pattern(s, cls, inst, &def, &env, &why) || (p->decls.data[def].flags & kDeclUnion)) return false;
+    for (u32 c = p->decls.data[def].first_child; c != 0; c = p->decls.data[c].next) {
+        const Decl& member = p->decls.data[c];
+        if (member.kind != DeclKind::Field || member.init != 0 || has_specifier(s, c, Kw::static_)) continue;
+        QualType type = decl_type(s, c, env);
+        if (type == 0 || is_unresolved(s, type)) continue;
+        Type element = canonical_type(s, type);
+        if (element.kind == TypeKind::LValueRef || element.kind == TypeKind::RValueRef) return true;
+        QualType at = canonical(s, type);
+        while (element.kind == TypeKind::Array) {
+            at = canonical(s, element.a);
+            element = canonical_type(s, at);
+        }
+        if ((qt_quals(at) & kQualConst) && element.kind != TypeKind::Record) return true;
+    }
+    return false;
+}
+
 static Answer class_value_init(Sema* s, QualType t0, const Type& element, Trait trait, Why* why, bool outside) {
     Answer result = Answer::Unknown;
     u32 facts = 0;
     if (!class_facts(s, element.a, element.d, &facts, why, 0)) return Answer::Unknown;
+    if (!(facts & (kClassUserCtor | kClassDefaultCtor)) && member_blocks_default(s, element.a, element.d)) return Answer::No;
     if ((facts & kClassUserCtor) && !(facts & kClassDefaultCtor)) {
         // No default constructor declared, but perhaps a template that takes no
         // arguments: "template <class... A> explicit TUniqueObj(A&&...)".
@@ -2339,6 +2366,7 @@ bool trait_value(Sema* s, Trait trait, const QualType* types, u32 count, Value* 
                     // explicit ones counted.)
                     Expr object = expr_of_declared(s, types[1], false);
                     Expr scalar = {};
+                    u32 explicit_inst = 0;
                     if (object.type != 0 && class_scalar_conversion(s, object, true, &scalar) == 0) {
                         result = Answer::No;
                     } else if (trait == Trait::IsConstructible && object.type != 0 && class_scalar_conversion(s, object, false, &scalar) == 0) {
@@ -2349,6 +2377,14 @@ bool trait_value(Sema* s, Trait trait, const QualType* types, u32 count, Value* 
                         QualType class_type = source.kind == TypeKind::LValueRef || source.kind == TypeKind::RValueRef ? canonical(s, source.a) : canonical(s, types[1]);
                         result = answer(class_conversion_to(s, class_type, types[0], &converter_inst, true) != 0);
                     } else if (trait == Trait::IsConstructible && converts(s, types[1], types[0], why) == Answer::Yes) {
+                        result = Answer::Yes;
+                    } else if (trait == Trait::IsConstructible && object.type != 0 &&
+                               class_conversion_to(s, source.kind == TypeKind::LValueRef || source.kind == TypeKind::RValueRef ? canonical(s, source.a) : canonical(s, types[1]),
+                                                   types[0], &explicit_inst, true) != 0) {
+                        // (Or an explicit one that gives the type itself: TObjectPtr's "template
+                        // <typename U> explicit operator U*() const" for
+                        // "std::is_constructible_v<const FProperty*, TObjectPtr<UScriptStruct>&>",
+                        // [over.match.conv].)
                         result = Answer::Yes;
                     } else if (object.type != 0 && class_scalar_conversion(s, object, true, &scalar) == 1 && scalar.type != 0 && !is_unresolved(s, scalar.type) &&
                                canonical_type(s, types[0]).kind == TypeKind::Pointer && canonical_type(s, scalar.type).kind == TypeKind::Pointer) {

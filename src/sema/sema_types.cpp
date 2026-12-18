@@ -547,6 +547,7 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::CaseOutsideSwitch: return "case or default is not in a switch";
         case DiagCode::UndeclaredLabel: return "goto names a label that is not in the function";
         case DiagCode::VirtualInUnion: return "a union has a virtual function";
+        case DiagCode::StaticMemberInLocalClass: return "a static data member is declared in a class defined inside a function";
         case DiagCode::ReferenceWithoutInitializer: return "a reference variable is declared without an initializer";
         case DiagCode::ThisOutsideMember: return "'this' used in a function that is not a non-static member function";
         case DiagCode::MemberWithoutObject: return "a member function that is not static is called without an object";
@@ -563,6 +564,7 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::EnumeratorRedefined: return "an enumerator is declared twice in one scope";
         case DiagCode::FunctionWithoutType: return "a function is declared with no type";
         case DiagCode::FunctionRedefined: return "a function is defined twice with the same type";
+        case DiagCode::VariableRedefined: return "a variable is defined twice with the same type";
         case DiagCode::AssignToConst: return "a const variable is assigned to";
         case DiagCode::NegativeArraySize: return "an array is declared with a negative size";
         case DiagCode::AbstractClassObject: return "an object of an abstract class is made";

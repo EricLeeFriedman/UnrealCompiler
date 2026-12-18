@@ -6330,6 +6330,20 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
                 }
                 check_printf_call(t, fn, arg_nodes, typed, argc);
             }
+            if (!t->in_template && t->body_inst == 0 && s->unevaluated == 0 && !p->lang_c && inst == 0 && listed == argc && p->decls.data[fn].kind == DeclKind::Function &&
+                !(p->decls.data[fn].flags & kDeclTemplated) && !(p->scopes.data[p->decls.data[fn].scope].flags & kScopeTemplated)) {
+                // The one function that can be meant is declared "= delete": an error. (Not with an
+                // argument that is a function or points to one: sema does not rank the conversion that
+                // drops "noexcept".)
+                bool plain_args = true;
+                for (u32 i = 0; i < listed && plain_args; ++i) {
+                    Expr a = arg_type(i);
+                    const Type at = a.type != 0 ? canonical_type(s, a.type) : Type{};
+                    if (a.type == 0 || at.kind == TypeKind::Function || (at.kind == TypeKind::Pointer && canonical_type(s, at.a).kind == TypeKind::Function)) plain_args = false;
+                }
+                const DeclSyntax* dx = plain_args ? syntax_or_null(s, fn) : nullptr;
+                if (dx != nullptr && (dx->extra & kSyntaxDeleted)) sema_report(s, target->tok, DiagSeverity::Error, DiagCode::DeletedFunction);
+            }
             judge_chosen(t, fn);
             note_callee(s, node_key(t, node), fn, inst);
             return call_result(s, fn, inst);
@@ -6547,7 +6561,8 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
         for (u32 i = 0; i < argc; ++i) arg_nodes[i] = written_args[i].node;
         check_printf_call(t, r.decl, arg_nodes, args, argc);
     }
-    if (r.kind == Overload::Chosen && !p->lang_c && !t->judging && !t->in_template && t->body_inst == 0 && s->unevaluated == 0 && target->kind == NodeKind::Name &&
+    if (r.kind == Overload::Chosen && !p->lang_c && !t->judging && !t->in_template && t->body_inst == 0 && s->unevaluated == 0 &&
+        (target->kind == NodeKind::Name || (target->kind == NodeKind::Member && object_or_null != nullptr && object.type != 0)) &&
         set_at == ~0u && templates_at == ~0u && !any_list && written_less == 0 && p->decls.data[r.decl].kind == DeclKind::Function &&
         !(p->decls.data[r.decl].flags & kDeclTemplated) && r.inst == 0) {
         // A call whose best function is declared "= delete": an error, where the call is typed as written.
@@ -7573,6 +7588,29 @@ static void report_no_constructor(Sema* s, Typer* t, u32 tok, const OverloadResu
     sema_report(s, tok, DiagSeverity::Error, DiagCode::NoMatchingConstructor);
 }
 
+// A variable made by a constructor that is declared "= delete": an error, where the class's constructors
+// were all looked at and the best is that one, in code as written. (Not a copy or move constructor, "S x(S());"
+// makes the object itself; not a template's.)
+static void report_deleted_constructor(Sema* s, Typer* t, u32 tok, const OverloadResult& r) {
+    const Parser* p = s->p;
+    if (r.kind != Overload::Chosen || r.inst != 0 || r.implicit != kImplicitNone || p->lang_c || t->in_template || t->judging || t->body_inst != 0 || s->unevaluated != 0) return;
+    if (r.decl == 0 || r.decl >= p->decls.count) return;
+    const Decl& d = p->decls.data[r.decl];
+    if (d.kind != DeclKind::Function || d.name != kNameConstructor || (d.flags & (kDeclTemplated | kDeclSpecialization)) || (p->scopes.data[d.scope].flags & kScopeTemplated)) return;
+    const DeclSyntax* x = syntax_or_null(s, r.decl);
+    if (x == nullptr || !(x->extra & kSyntaxDeleted)) return;
+    QualType ft = decl_type(s, r.decl, 0);
+    if (ft == 0 || is_unresolved(s, ft)) return;
+    const Type f = canonical_type(s, ft);
+    if (f.kind != TypeKind::Function) return;
+    for (u32 i = 0; i < f.c; ++i) {
+        const Type param = canonical_type(s, s->type_lists.data[f.b + i]);
+        if (param.kind == TypeKind::LValueRef || param.kind == TypeKind::RValueRef || param.kind == TypeKind::Function ||
+            (param.kind == TypeKind::Pointer && canonical_type(s, param.a).kind == TypeKind::Function)) return;
+    }
+    sema_report(s, tok, DiagSeverity::Error, DiagCode::DeletedFunction);
+}
+
 // A variable of a number, an enumeration or a pointer type "T x = e;" (or "T x(e);").
 void report_invalid_initialization(Sema* s, Typer* t, u32 decl, QualType type) {
     const Parser* p = s->p;
@@ -7803,6 +7841,20 @@ static void check_reference_initialized(Sema* s, u32 decl) {
     sema_report(s, d.tok, DiagSeverity::Error, DiagCode::ReferenceWithoutInitializer);
 }
 
+// A static data member of a class defined inside a function.
+static void check_local_class_static(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if (d.kind != DeclKind::Var || (d.flags & (kDeclTemplated | kDeclSpecialization | kDeclFriend | kDeclHidden | kDeclPack)) || d.name == 0 || d.name >= kNameSpecial) return;
+    const Scope& home = p->scopes.data[d.scope];
+    if (home.kind != ScopeKind::Class || (home.flags & kScopeTemplated) || !has_specifier(s, decl, Kw::static_)) return;
+    bool local = false;
+    for (u32 sc = home.parent, steps = 0; sc != 0 && steps < 64; sc = p->scopes.data[sc].parent, ++steps) {
+        if (p->scopes.data[sc].kind == ScopeKind::Block) { local = true; break; }
+    }
+    if (local) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::StaticMemberInLocalClass);
+}
+
 // A union's member function declared "virtual".
 static void check_union_virtual(Sema* s, u32 decl) {
     const Parser* p = s->p;
@@ -7847,6 +7899,26 @@ static void check_redefinition(Sema* s, u32 decl) {
             const Decl& o = p->decls.data[before];
             if (o.scope != d.scope || o.kind != DeclKind::Enumerator || (o.flags & (kDeclTemplated | kDeclHidden))) continue;
             sema_report(s, d.tok, DiagSeverity::Error, DiagCode::EnumeratorRedefined);
+            return;
+        }
+        return;
+    }
+    if (d.kind == DeclKind::Var && !p->lang_c) {
+        // A variable of a namespace defined twice with one type, "int i; int i;" (in C++ each is a
+        // definition, unless "extern" and with no initializer). Only the plain cases.
+        if (d.name == 0 || d.name >= kNameSpecial || (d.flags & (kDeclTemplated | kDeclSpecialization | kDeclFriend | kDeclHidden | kDeclLambda | kDeclPack))) return;
+        const Scope& vhome = p->scopes.data[d.scope];
+        if ((vhome.flags & kScopeTemplated) || vhome.kind != ScopeKind::Namespace || declared_with_attributes(s, decl) || decl_is_dependent(s, decl)) return;
+        if (d.init == 0 && variable_is_extern(s, decl)) return;
+        if (has_specifier(s, decl, Kw::typedef_)) return;
+        for (u32 before = d.prev_named, steps = 0; before != 0 && steps < 256; before = p->decls.data[before].prev_named, ++steps) {
+            const Decl& o = p->decls.data[before];
+            if (o.scope != d.scope || o.kind != DeclKind::Var || (o.flags & (kDeclTemplated | kDeclSpecialization | kDeclFriend | kDeclHidden | kDeclLambda | kDeclPack))) continue;
+            if ((o.init == 0 && variable_is_extern(s, before)) || declared_with_attributes(s, before) || has_specifier(s, before, Kw::typedef_)) continue;
+            QualType mine = decl_type(s, decl, 0);
+            QualType theirs = decl_type(s, before, 0);
+            if (mine == 0 || theirs == 0 || is_unresolved(s, mine) || is_unresolved(s, theirs) || canonical(s, mine) != canonical(s, theirs)) continue;
+            sema_report(s, d.tok, DiagSeverity::Error, DiagCode::VariableRedefined);
             return;
         }
         return;
@@ -12428,7 +12500,10 @@ static Str annotate_declarations(Sema* s, Typer* t, u32 node, Arena* scratch) {
                 sema_report(s, p->nodes.data[d.init].tok, DiagSeverity::Error, DiagCode::InvalidConversion);
             }
         }
-        if (d.init != 0 && p->nodes.data[d.init].kind == NodeKind::ParenInit) report_no_constructor(s, t, d.tok, r);
+        if (d.init != 0 && p->nodes.data[d.init].kind == NodeKind::ParenInit) {
+            report_no_constructor(s, t, d.tok, r);
+            report_deleted_constructor(s, t, d.tok, r);
+        }
         if (r.kind == Overload::None || (r.kind == Overload::Chosen && r.implicit == kImplicitAggregate)) {
             put_text(scratch, str_lit("-"));
         } else if (r.kind == Overload::Chosen) {
@@ -15207,6 +15282,7 @@ Str sema_print_expression_types(Sema* s, Arena* arena) {
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_incomplete_object(s, decl);
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_reference_initialized(s, decl);
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_union_virtual(s, decl);
+    for (u32 decl = 1; decl < p->decls.count; ++decl) check_local_class_static(s, decl);
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_redefinition(s, decl);
     check_unused_variables(s, arena);
     if (s->options.warnings & kWarnDeprecated) {

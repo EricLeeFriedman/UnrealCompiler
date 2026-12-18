@@ -2012,6 +2012,18 @@ bool sema_exported_base(Sema* s, u32 inst) {
     return false;
 }
 
+// Whether explicit specializations `a` and `b`, one naming its arguments and one leaving them to
+// be deduced, are of the same instance: "template<> bool SLATEIM_API SpinBox(float&, const
+// FSpinBoxParams<float>&);" and "template<> bool SpinBox<float>(float&, const
+// FSpinBoxParams<float>&) {...}".
+static bool same_specialization(Sema* s, u32 a, u32 b) {
+    if (tok_is(s, s->p->decls.data[a].tok + 1, Tok::Less) == tok_is(s, s->p->decls.data[b].tok + 1, Tok::Less)) return false;
+    u32 a_inst = 0;
+    u32 b_inst = 0;
+    u32 a_fn = specialized_template(s, a, &a_inst);
+    return a_fn != 0 && a_inst != 0 && specialized_template(s, b, &b_inst) == a_fn && b_inst == a_inst;
+}
+
 // Whether the names at tokens `a` and `b` are followed by the same template arguments, as
 // written, or both by none.
 static bool same_written_args(Sema* s, u32 a, u32 b) {
@@ -2056,7 +2068,8 @@ u32 sema_redeclarations(Sema* s, u32 decl, u32* out, u32 cap) {
             u32 x = s->special_list.data[at - 1].decl;
             if (x == decl) continue;
             QualType other = decl_type(s, x, 0);
-            if (other != 0 && !is_unresolved(s, other) && canonical(s, other) == canonical(s, type) && same_written_args(s, d.tok, p->decls.data[x].tok)) out[count++] = x;
+            if (other == 0 || is_unresolved(s, other) || canonical(s, other) != canonical(s, type)) continue;
+            if (same_written_args(s, d.tok, p->decls.data[x].tok) || same_specialization(s, decl, x)) out[count++] = x;
         }
         return count;
     }

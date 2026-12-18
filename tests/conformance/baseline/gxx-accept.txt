@@ -3298,8 +3298,10 @@ parse/pr29234.C
 parse/pr34049.C
 parse/pr52071.C
 parse/pr56037.C
+parse/pr56239.C
 parse/pr58705.C
 parse/pr58898.C
+parse/pr61804.C
 parse/pr80866.C
 parse/pr81247-c.C
 parse/pragma1.C

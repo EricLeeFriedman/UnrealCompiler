@@ -270,6 +270,7 @@ struct Module {
     Array<u32> special_kinds;      //   classes with virtual bases the module defines (called by name): the
     Array<u32> special_decls;      //   class, the kSpecial kind, and the declaration that is "= default", or 0
     bool uses_delete;
+    bool uses_delete_plain;       // "operator delete(void*)", called by name
     bool uses_new;                 // "operator new(size_t)", and the three below: the array form, and the two that free
     bool uses_new_array;
     bool uses_delete_array;
@@ -12700,6 +12701,35 @@ Val call_expr(Emit* e, u32 node) {
                 nothing.type = type_builtin(s, Builtin::Void);
                 nothing.scalar = Scalar{kVoid, 0, false};
                 return nothing;
+            }
+        }
+        // "operator new (n)" and "operator delete (p)" with no declaration in sight: the global
+        // allocation functions every translation unit has.
+        if (p->nodes.data[n.first].next != 0 && p->nodes.data[p->nodes.data[n.first].next].next == 0) {
+            u32 target = n.first;
+            while (p->nodes.data[target].kind == NodeKind::Paren && p->nodes.data[target].first != 0) target = p->nodes.data[target].first;
+            u32 op = p->nodes.data[target].kind == NodeKind::Name && p->nodes.data[target].ref == 0 ? operator_function_name(s, p->nodes.data[target].tok) : 0;
+            if (op == kNameOperatorNew || op == kNameOperatorDelete) {
+                Val arg = rvalue(e, p->nodes.data[n.first].next);
+                if (e->why != nullptr) return Val{};
+                Val made = {};
+                if (op == kNameOperatorNew) {
+                    Str bytes = to_scalar(e, arg, Scalar{kInt, 64, false}, false);
+                    if (e->why != nullptr) return Val{};
+                    ensure_block(e);
+                    made.text = temp_name(e);
+                    putf(e->out, "  %.*s = call noundef nonnull ptr @\"??2@YAPEAX_K@Z\"(i64 %.*s)\n", S(made.text), S(bytes));
+                    e->m->uses_new = true;
+                    made.type = type_pointer(s, type_builtin(s, Builtin::Void));
+                    made.scalar = Scalar{kPointer, 64, false};
+                    return made;
+                }
+                ensure_block(e);
+                putf(e->out, "  call void @\"??3@YAXPEAX@Z\"(ptr %.*s)\n", S(arg.text));
+                e->m->uses_delete_plain = true;
+                made.type = type_builtin(s, Builtin::Void);
+                made.scalar = Scalar{kVoid, 0, false};
+                return made;
             }
         }
         // One of the compiler's own functions, perhaps.
@@ -30144,6 +30174,7 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
     if (m->uses_delete) declare_once(out, m, str_lit("dso_local void @\"??3@YAXPEAX_K@Z\"(ptr, i64)"));
     if (m->uses_new_aligned) declare_once(out, m, str_lit("dso_local noundef nonnull ptr @\"??2@YAPEAX_KW4align_val_t@std@@@Z\"(i64, i64)"));
     if (m->uses_delete_aligned) declare_once(out, m, str_lit("dso_local void @\"??3@YAXPEAX_KW4align_val_t@std@@@Z\"(ptr, i64, i64)"));
+    if (m->uses_delete_plain) declare_once(out, m, str_lit("dso_local void @\"??3@YAXPEAX@Z\"(ptr)"));
     if (m->uses_new) declare_once(out, m, str_lit("dso_local noundef nonnull ptr @\"??2@YAPEAX_K@Z\"(i64)"));
     if (m->uses_new_array) declare_once(out, m, str_lit("dso_local noundef nonnull ptr @\"??_U@YAPEAX_K@Z\"(i64)"));
     if (m->uses_delete_array) declare_once(out, m, str_lit("dso_local void @\"??_V@YAXPEAX@Z\"(ptr)"));

@@ -302,6 +302,16 @@ jobs:
         run: |
           python3 tests/conformance/conformance.py run libcxx --cache ~/conformance-cache --ucc-frontend build/bin/ucc-frontend --out libcxx.json
           python3 tests/conformance/conformance.py check libcxx.json
+      - name: GCC g++.dg, programs that run
+        if: always()
+        run: |
+          python3 tests/conformance/conformance.py run gxx-run --cache ~/conformance-cache --ucc-frontend build/bin/ucc-frontend --out gxx-run.json
+          python3 tests/conformance/conformance.py check gxx-run.json
+      - name: GCC g++.dg, valid code compiled
+        if: always()
+        run: |
+          python3 tests/conformance/conformance.py run gxx-accept --cache ~/conformance-cache --ucc-frontend build/bin/ucc-frontend --out gxx-accept.json
+          python3 tests/conformance/conformance.py check gxx-accept.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:

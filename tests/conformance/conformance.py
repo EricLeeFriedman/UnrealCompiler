@@ -32,6 +32,15 @@ Suites:
                  counted.
   multisource    llvm-test-suite's MultiSource/Benchmarks programs written in C: every file must reach IR
                  with no error and nothing left ungenerated (not yet run).
+  gxx-run        GCC's C++ tests (gcc/testsuite/g++.dg) that run a program (`dg-do run`, g++.dg/torture
+                 included): compiled by `ucc-frontend --ir`, linked and run; exit status 0 passes.
+                 clang compiles the same program the same way as the reference; a test whose
+                 reference fails (a GNU-only extension, a C++ library header the small sysroot
+                 lacks) is not counted, and neither is one that needs a target, a flag or a
+                 second source file we do not give it.
+  gxx-accept     g++.dg's compile tests with no `dg-error` line: valid code, compiled by
+                 `ucc-frontend --ir` and `--check` with no error and every function generated,
+                 where clang accepts it too.
   singlesource-cxx  Its C++ programs, on Windows only, against the machine's Visual Studio headers
                  and libraries (run it in a developer prompt): clang-cl compiles the reference, and
                  ucc.exe (--ucc, the shim with our frontend on) compiles ours with the same command
@@ -67,6 +76,7 @@ PINS = {
     "llvm-project": ("https://github.com/llvm/llvm-project.git", "llvmorg-20.1.8", ["clang/test", "clang/lib/Headers", "libcxx/include", "libcxx/test/std", "libcxx/test/support", "libcxx/test/libcxx", "libcxx/utils"]),
     "llvm-test-suite": ("https://github.com/llvm/llvm-test-suite.git", "60bd4450dcab9491c2ba2c36e69e66c992e16a33",
                         ["SingleSource/Regression", "SingleSource/UnitTests", "SingleSource/Benchmarks", "MultiSource/Benchmarks"]),
+    "gcc": ("https://github.com/gcc-mirror/gcc.git", "refs/tags/releases/gcc-14.2.0", ["gcc/testsuite/g++.dg"]),
 }
 TORTURE = "llvm-test-suite/SingleSource/Regression/C/gcc-c-torture/execute"
 SINGLE_SOURCE = "llvm-test-suite/SingleSource"
@@ -703,6 +713,151 @@ def verify_tests(cache):
 CXX_FLAGS = ["/nologo", "/std:c++20", "/EHsc", "/w", "/D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH"]
 
 
+# ---- GCC's g++.dg ------------------------------------------------------------------------------
+
+GXX_TEST = "gcc/gcc/testsuite/g++.dg"
+# Folders of tests for tools and targets we do not have: sanitizers, OpenMP, plugins, modules, the
+# optimizers' dump checks, other targets.
+GXX_SKIP_DIRS = {"analyzer", "asan", "tsan", "ubsan", "gomp", "tm", "vect", "lto", "pch", "plugin", "debug", "gcov", "bprob", "tree-prof",
+                 "modules", "simulate-thread", "cilk-plus", "cpp0x/modules", "ipa", "opt", "guality", "other", "dfp", "ext/arm"}
+GXX_SOURCE = (".C", ".cc", ".cpp", ".cxx")
+GXX_STD = {"98": 98, "03": 98, "0x": 11, "11": 11, "1y": 14, "14": 14, "1z": 17, "17": 17, "2a": 20, "20": 20, "2b": 23, "23": 23, "2c": 26, "26": 26}
+GXX_DEFAULT_STD = 17  # (what GCC 14 compiles as without -std=)
+# What we pass on of a test's dg-options: a language level, an optimization level, warnings off or on.
+GXX_OPTION = re.compile(r"^(-std=(?:gnu|c)\+\+(\w+)|-O\w?|-g\w*|-w|-W(?!error)[\w+=-]*|-fno-(?:diagnostics-show-caret|show-column))$")
+
+
+def gxx_plan(text, want):
+    """(std, reason): the C++ level to compile a g++.dg test at, or (None, why it is not counted).
+    want: "run" or "compile"."""
+    kind, std, need = None, None, 0
+    for line in text.splitlines():
+        if "dg-" not in line:
+            continue
+        for m in re.finditer(r"dg-([\w-]+)([^{}]*(?:\{[^{}]*\}[^{}]*)*)", line):
+            name, rest = m.group(1), m.group(2)
+            if name == "do":
+                k = re.match(r"\s*(\w+)\s*(.*)", rest)
+                if k is None or kind is not None:
+                    continue
+                kind = k.group(1)
+                if re.search(r"xfail|shouldfail", k.group(2)):
+                    return None, "expected to fail"
+                sel = re.search(r"target\s+([^}]*)", k.group(2))
+                if sel:
+                    t = re.fullmatch(r"c\+\+(\w\w)\s*", sel.group(1))
+                    if t is None or t.group(1) not in GXX_STD:
+                        return None, "needs a target: " + sel.group(1).strip()
+                    need = max(need, GXX_STD[t.group(1)])
+            elif name == "require-effective-target":
+                t = re.match(r"\s*c\+\+(\w\w)\s*$", rest)
+                if t is None or t.group(1) not in GXX_STD:
+                    return None, "needs " + rest.strip()
+                need = max(need, GXX_STD[t.group(1)])
+            elif name in ("options", "additional-options"):
+                q = re.match(r'\s*"([^"]*)"\s*(.*)', rest)
+                if q is None or q.group(2).strip():
+                    return None, "options with a selector"
+                for opt in q.group(1).split():
+                    o = GXX_OPTION.match(opt)
+                    if o is None:
+                        return None, "option " + opt
+                    if o.group(2):
+                        if o.group(2) not in GXX_STD:
+                            return None, "option " + opt
+                        std = GXX_STD[o.group(2)]
+            elif name in ("additional-sources", "xfail-if", "xfail-run-if", "skip-if", "shouldfail", "excess-errors", "error", "lto-do") or name.startswith("require-") or name.startswith("lto"):
+                return None, "dg-" + name
+            elif name == "final" and "scan-" in rest:
+                return None, "checks the assembly"
+    if kind is None:
+        kind = "compile"
+    if want == "run" and kind != "run":
+        return None, "dg-do " + kind
+    if want == "compile" and kind not in ("compile", "assemble", "link"):
+        return None, "dg-do " + kind
+    std = max(std or GXX_DEFAULT_STD, need)
+    if std < 11:
+        return None, "C++98"
+    return std, ""
+
+
+def gxx_tests(cache, want):
+    root = os.path.join(cache, GXX_TEST)
+    found = []
+    for folder, dirs, names in os.walk(root):
+        rel = os.path.relpath(folder, root).replace(os.sep, "/")
+        dirs[:] = sorted(d for d in dirs if (d if rel == "." else rel + "/" + d) not in GXX_SKIP_DIRS)
+        for n in sorted(names):
+            if not n.endswith(GXX_SOURCE) or re.search(r"_[b-z]\.\w+$", n):  # (a _b file goes with another test)
+                continue
+            path = os.path.join(folder, n)
+            text = open(path, encoding="utf-8", errors="replace").read()
+            if "dg-do" not in text and want == "run":
+                continue
+            if want == "run" and not re.search(r"dg-do\s+run", text):
+                continue
+            if want == "compile" and re.search(r"dg-do\s+(?!compile|assemble|link)\w+", text):
+                continue
+            found.append(os.path.relpath(path, root).replace(os.sep, "/"))
+    return found
+
+
+def gxx_reference(args, folder, path, std, run):
+    """(status, detail): clang compiles the test for our target; for a program, links and runs it."""
+    command = [args.clang, "--target=x86_64-pc-windows-msvc", "-nostdinc", "-nostdinc++", "-isystem", os.path.join(SYSROOT, "include"),
+               "-w", "-O0", "-x", "c++", f"-std=gnu++{std}", "-I", os.path.dirname(path)]
+    if run:
+        rc, out = sh(command + ["-S", "-emit-llvm", "-o", "ref.ll", path], folder)
+        if rc != 0:
+            return "not-counted", "clang: " + out[-800:]
+        status, detail = link_and_run(args.clang, folder, "ref.ll", "ref")
+        return ("pass", "") if status == "pass" else ("not-counted", f"clang's program: {status} {detail}")
+    rc, out = sh(command + ["-fsyntax-only", path], folder)
+    return ("pass", "") if rc == 0 else ("not-counted", "clang: " + out[-800:])
+
+
+def gxx_compile(args, folder, path, std, run):
+    write_job(folder, path, "c++", std_defines(f"-std=gnu++{std}", True), [os.path.dirname(path)])
+    rc, out = run_frontend(args.ucc_frontend, folder, ir=True)
+    if rc is None:
+        return "crash", out[-800:]
+    errors = [line.strip() for line in out.splitlines() if line.strip().startswith("error ")]
+    if errors:
+        return "error", "\n".join(errors)[:800]
+    if not run:
+        # (And the errors sema reports anywhere in the translation unit, in bodies it does not generate.)
+        rc, out_check = run_frontend(args.ucc_frontend, folder, ir=False, check=True)
+        if rc is None:
+            return "crash", out_check[-800:]
+        errors = [line.strip() for line in out_check.splitlines() if line.strip().startswith("error ")]
+        if errors:
+            return "error", "\n".join(errors)[:800]
+    counts = re.search(r"functions (\d+) generated (\d+)", out)
+    if counts and counts.group(1) != counts.group(2):
+        return "not-generated", not_generated_reasons(folder)
+    return "pass", ""
+
+
+def run_gxx_test(args, relative, run):
+    path = os.path.join(args.cache, GXX_TEST, relative)
+    std, why = gxx_plan(open(path, encoding="utf-8", errors="replace").read(), "run" if run else "compile")
+    if std is None:
+        return "not-counted", why
+    folder = tempfile.mkdtemp(prefix="uc-conf-")
+    try:
+        status, detail = gxx_reference(args, folder, path, std, run)
+        if status != "pass":
+            return status, detail
+        status, detail = gxx_compile(args, folder, path, std, run)
+        if status != "pass" or not run:
+            return status, detail
+        status, detail = link_and_run(args.clang, folder, "ucc.ll", "ucc")
+        return ("pass", "") if status == "pass" else (status, detail)
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+
+
 def cxx_compile_and_run(args, folder, compiler, name, path, level, env=None):
     """(status, detail): status "pass" with the exit status and output, or what went wrong."""
     rc, out = sh([compiler, *CXX_FLAGS, level, "/I", os.path.dirname(path), "/c", path, f"/Fo{name}.obj"], folder, 300, env)
@@ -1038,6 +1193,10 @@ def run(args):
         tests = sorted(os.path.relpath(os.path.join(f, n), root).replace(os.sep, "/")
                        for f, _, names in os.walk(root) for n in names if n.endswith(".c"))
         one = lambda t: run_torture_test(args, os.path.join(root, t))
+    elif args.suite in ("gxx-run", "gxx-accept"):
+        run_it = args.suite == "gxx-run"
+        tests = gxx_tests(args.cache, "run" if run_it else "compile")
+        one = lambda t: run_gxx_test(args, t, run_it)
     elif args.suite == "singlesource":
         root = os.path.join(args.cache, SINGLE_SOURCE)
         tests = sorted(os.path.relpath(os.path.join(f, n), root).replace(os.sep, "/")
@@ -1127,7 +1286,7 @@ def main():
     p = sub.add_parser("fetch-stl", help="the MSVC STL's tests, for the STL on INCLUDE (Windows)")
     p.add_argument("--cache", required=True)
     p = sub.add_parser("run")
-    p.add_argument("suite", choices=["torture", "singlesource", "multisource", "singlesource-cxx", "msvc-stl", "clang-verify", "clang-accept", "clang-valid", "libcxx"])
+    p.add_argument("suite", choices=["torture", "singlesource", "multisource", "singlesource-cxx", "msvc-stl", "clang-verify", "clang-accept", "clang-valid", "libcxx", "gxx-run", "gxx-accept"])
     p.add_argument("--shard", help="msvc-stl: k/n, every n-th test from the k-th")
     p.add_argument("--cache", required=True)
     p.add_argument("--ucc-frontend", help="ucc-frontend (every suite but singlesource-cxx)")

@@ -1,0 +1,6 @@
+template <typename...> struct Pick { typedef int type; };
+template <typename T> struct Id { using type = T; };
+template <typename... Ts> auto A1(Ts... ts) -> typename Pick<decltype(ts)...>::type { return (int)sizeof...(ts); }
+template <typename... Ts> auto A2(const Ts&... ts) -> typename Pick<decltype(ts)...>::type { return (int)sizeof...(ts) * 10; }
+template <typename T, typename... Ts> auto A3(T t, Ts... ts) -> typename Id<decltype(t)>::type { return t + (int)sizeof...(ts); }
+int run() { int i = 3; return A1(1, 2.0) + A2(i, 'c', 1.5) + A3(100, 1, 2); }

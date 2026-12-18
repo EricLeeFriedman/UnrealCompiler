@@ -351,6 +351,11 @@ static int build(Arena* arena, const Options& options, Str path) {
                 errf("ucc-build: building on this machine only\n");
             }
         }
+        if (!options.run.quiet) {
+            put_parallelism(&text, run_options, graph->actions.count);
+            print(text_str(&text));
+            text.chars.clear();
+        }
         if (uba) {
             ok = run_graph(graph, run_options, uba_run_local, &uba_local, &results, &summary);
         } else {

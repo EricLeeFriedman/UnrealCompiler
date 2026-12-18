@@ -37,8 +37,26 @@ Str temp_dir(Arena* arena);
 // wide command line, because `argv` has already been converted to the ANSI code page.
 Slice<Str> program_args(Arena* arena, int argc, char** argv);
 
-// How many actions to run at once when not told: one per physical core, as UBT does.
-u32 default_job_count();
+// The processor's cores, across all processor groups: `physical` counts each core once however
+// many hardware threads it has (0 where the system does not say), `logical` counts the hardware
+// threads.
+struct CpuCores {
+    u32 physical;
+    u32 logical;
+};
+UC_ASSERT_PLAIN_DATA(CpuCores);
+
+CpuCores cpu_cores();
+
+// How many actions to run at once when not told: one per physical core, as UBT does; one per
+// logical core where the physical cores are not known.
+inline u32 default_job_count() {
+    CpuCores cores = cpu_cores();
+    return cores.physical ? cores.physical : cores.logical;
+}
+
+// Physical memory, in bytes. 0 where it is not measured.
+u64 physical_memory_bytes();
 
 // Reads what is available on this process's standard input, waiting for some: the byte count,
 // 0 at the end of input, -1 on an error.

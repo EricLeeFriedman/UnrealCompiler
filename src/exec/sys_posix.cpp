@@ -153,7 +153,16 @@ Slice<Str> program_args(Arena* arena, int argc, char** argv) {
     return Slice<Str>{args, count};
 }
 
-u32 default_job_count() { return ucc::os_cpu_count(); }
+// Physical cores are left unknown here: these platforms are for development
+// (docs/developing-on-linux.md),
+// and one job per logical core is what ucc-build has always run on them.
+CpuCores cpu_cores() { return CpuCores{0, ucc::os_cpu_count()}; }
+
+u64 physical_memory_bytes() {
+    long pages = sysconf(_SC_PHYS_PAGES);
+    long page_size = sysconf(_SC_PAGE_SIZE);
+    return pages > 0 && page_size > 0 ? static_cast<u64>(pages) * static_cast<u64>(page_size) : 0;
+}
 
 // ---------------------------------------------------------------- locking
 

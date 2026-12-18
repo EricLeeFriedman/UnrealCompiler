@@ -52,12 +52,21 @@ usual. A one-file change through the engine's own Build.bat:
 
 ```
 Using ucc-build executor to run 5 action(s)
-ucc-build: 5 succeeded, 0 failed, 0 skipped in 8.246 s (8.609 CPU s, 5 jobs)
+ucc-build: CPU 14 physical cores, 20 logical cores, memory 31.7 GB
+ucc-build: running up to 5 actions at once, one per action of this build (14 otherwise, one per physical core); no new action starts while 90% or more of memory is in use
+...
+ucc-build: 5 succeeded, 0 failed, 0 skipped in 8.246 s (8.609 CPU s, 5 jobs, 1.6 running on average, 5 at most)
 Total time in ucc-build executor: 8.50 seconds
 ```
 
 The first and last lines are UBT's own: it names the executor it picked, and `UccBuildExecutor`
-gives its name as `ucc-build`.
+gives its name as `ucc-build`. The two lines after it say what UBT's own executors say before
+they start (UBA's `CPU 14 physical cores, 20 logical cores`, the local executor's `Executing up
+to 14 processes, one per physical core`): the machine's cores and memory, how many actions run at
+once and why (one per physical core by default, `--jobs` when given, never more than the build
+has actions), how many more go to Horde agents when the build is distributed, and the memory
+brake. The summary says how many actions ran at once on average (their wall times added up, over
+the build's) and at the most. `--quiet` leaves out the two lines before the run.
 
 Environment variables: `UCC_BUILD_DISABLE=1` gives a build UBT's own executor again (the
 benchmark and `compare_with_ubt.py` set it for UBT's runs), `UCC_FRONTEND=0` runs every compile

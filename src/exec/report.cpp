@@ -108,6 +108,59 @@ void put_timing_summary(Text* text, const Graph& graph) {
     put(text, " s\n");
 }
 
+// `value` tenths as a number with one decimal: 317 -> "31.7".
+static void put_tenths(Text* text, u64 value) {
+    put_u64(text, value / 10);
+    put_char(text, '.');
+    put_char(text, static_cast<char>('0' + value % 10));
+}
+
+void put_parallelism(Text* text, const RunOptions& options, u32 actions) {
+    CpuCores cores = cpu_cores();
+    put(text, "ucc-build: CPU ");
+    if (cores.physical != 0) {
+        put_u64(text, cores.physical);
+        put(text, " physical cores, ");
+    }
+    put_u64(text, cores.logical);
+    put(text, " logical cores");
+    u64 memory = physical_memory_bytes();
+    if (memory != 0) {
+        put(text, ", memory ");
+        put_tenths(text, (memory * 10 + gigabytes(1) / 2) / gigabytes(1));
+        put(text, " GB");
+    }
+    put_char(text, '\n');
+
+    u32 jobs = run_job_count(options, actions);
+    u32 asked = options.jobs ? options.jobs : default_job_count();
+    const char* why = options.jobs ? "as --jobs asks" : cores.physical != 0 ? "one per physical core" : "one per logical core";
+    put(text, "ucc-build: running up to ");
+    put_u64(text, jobs);
+    put(text, jobs == 1 ? " action at once, " : " actions at once, ");
+    if (jobs == asked) {
+        put(text, why);
+    } else {
+        put(text, jobs == actions ? "one per action of this build (" : "the most it runs (");
+        put_u64(text, asked);
+        put(text, " otherwise, ");
+        put(text, why);
+        put_char(text, ')');
+    }
+    if (options.remote.take_slot && options.remote.run && options.remote.slots != 0) {
+        put(text, ", and up to ");
+        put_u64(text, min_of(options.remote.slots, kMaxRemoteJobs));
+        put(text, " more on Unreal Build Accelerator agents");
+    }
+    u32 memory_limit = options.memory_limit_percent ? options.memory_limit_percent : kDefaultMemoryLimitPercent;
+    if (memory_limit < 100) {
+        put(text, "; no new action starts while ");
+        put_u64(text, memory_limit);
+        put(text, "% or more of memory is in use");
+    }
+    put_char(text, '\n');
+}
+
 void put_run_summary(Text* text, const RunSummary& summary) {
     put(text, "ucc-build: ");
     put_u64(text, summary.succeeded);
@@ -121,7 +174,15 @@ void put_run_summary(Text* text, const RunSummary& summary) {
     put_seconds(text, summary.cpu_ns);
     put(text, " CPU s, ");
     put_u64(text, summary.jobs);
-    put(text, " jobs)\n");
+    put(text, " jobs");
+    if (summary.wall_ns != 0 && summary.peak_running != 0) {
+        put(text, ", ");
+        put_tenths(text, (summary.busy_ns * 10 + summary.wall_ns / 2) / summary.wall_ns);
+        put(text, " running on average, ");
+        put_u64(text, summary.peak_running);
+        put(text, " at most");
+    }
+    put(text, ")\n");
     if (summary.memory_holds != 0) {
         put(text, "ucc-build: held actions back ");
         put_u64(text, summary.memory_holds);

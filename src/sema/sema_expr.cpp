@@ -7414,7 +7414,10 @@ static void check_constexpr_variable(Sema* s, u32 decl) {
         sema_report(s, d.tok, DiagSeverity::Error, DiagCode::ConstexprNotConstant);
         return;
     }
-    const Node& init = p->nodes.data[d.init];
+    u32 init_node = d.init;
+    // ("constexpr int j(i);" too.)
+    if (p->nodes.data[init_node].kind == NodeKind::ParenInit && p->nodes.data[init_node].first != 0 && p->nodes.data[p->nodes.data[init_node].first].next == 0) init_node = p->nodes.data[init_node].first;
+    const Node& init = p->nodes.data[init_node];
     if (init.kind != NodeKind::Name || init.ref == 0 || init.ref >= p->decls.count) return;
     const Decl& other = p->decls.data[init.ref];
     if ((other.kind != DeclKind::Var && other.kind != DeclKind::Param) || has_specifier(s, init.ref, Kw::constexpr_) || has_specifier(s, init.ref, Kw::thread_local_)) return;
@@ -7426,6 +7429,46 @@ static void check_constexpr_variable(Sema* s, u32 decl) {
     // (A const number may be a constant, "const int n = 3;"; so may a reference or a class: not judged.)
     if ((oc.kind != TypeKind::Pointer && !(oc.kind == TypeKind::Builtin && oc.builtin != Builtin::Void)) || (qt_quals(canonical(s, other_type)) & kQualConst)) return;
     sema_report(s, init.tok, DiagSeverity::Error, DiagCode::ConstexprNotConstant);
+}
+
+// A constexpr variable whose initializer is a call of a function that is not constexpr,
+// "constexpr int x = f();" with "int f();", "constexpr int y(f());" or "constexpr int z = f()->E;":
+// an error, a call is no constant expression unless the function is constexpr ([expr.const]).
+// Only a plain function (no template, no member of a class template, no instance) that the
+// typing chose, in a variable of a namespace or a block that depends on no template parameter.
+static void check_constexpr_call(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if (d.kind != DeclKind::Var || d.init == 0 || (d.flags & (kDeclTemplated | kDeclSpecialization)) || !has_specifier(s, decl, Kw::constexpr_)) return;
+    if (p->scopes.data[d.scope].kind == ScopeKind::Class || (p->scopes.data[d.scope].flags & kScopeTemplated) || variable_is_extern(s, decl) || decl_is_dependent(s, decl) || p->lang_c) return;
+    u32 node = d.init;
+    for (u32 steps = 0; steps < 8 && node != 0; ++steps) {
+        const Node& n = p->nodes.data[node];
+        if (n.kind == NodeKind::ParenInit || n.kind == NodeKind::Paren) {
+            if (n.first == 0 || p->nodes.data[n.first].next != 0) return;
+            node = n.first;
+        } else if (n.kind == NodeKind::Member && n.first != 0) {
+            node = n.first;
+        } else {
+            break;
+        }
+    }
+    if (node == 0 || p->nodes.data[node].kind != NodeKind::Call) return;
+    Typer t = {};
+    t.s = s;
+    t.judging = true;
+    ++s->unevaluated;
+    Expr e = type_expr(&t, node, 0);
+    --s->unevaluated;
+    if (e.type == 0 || t.invalid) return;
+    const u64* chosen = s->callees.find(node_key(&t, node));
+    if (chosen == nullptr || (*chosen >> 32) != 0) return;
+    u32 fn = static_cast<u32>(*chosen);
+    if (fn == 0 || fn >= p->decls.count) return;
+    const Decl& f = p->decls.data[fn];
+    if (f.kind != DeclKind::Function || (f.flags & (kDeclTemplated | kDeclSpecialization)) || decl_is_dependent(s, fn) || function_is_constexpr(s, fn)) return;
+    if (p->scopes.data[f.scope].flags & kScopeTemplated) return;
+    sema_report(s, d.tok, DiagSeverity::Error, DiagCode::ConstexprNotConstant);
 }
 
 // Whether the type is, or is an array of, a class the translation unit never defines: not a
@@ -14678,6 +14721,7 @@ Str sema_print_expression_types(Sema* s, Arena* arena) {
     a.s = s;
     u64 start = arena->pos;
     parse_print_bodies(s->p, arena, annotate_expression, &a);
+    for (u32 decl = 1; decl < p->decls.count; ++decl) check_constexpr_call(s, decl);
     // The bodies of the template instances that calls resolved to: typing one may ask for more.
     for (u32 i = 0; i < s->body_insts.count; ++i) {
         Entity body = s->body_insts.data[i];

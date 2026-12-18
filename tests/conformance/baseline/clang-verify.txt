@@ -484,6 +484,7 @@ SemaCXX/member-expr-anonymous-union.cpp
 SemaCXX/member-expr-static.cpp
 SemaCXX/member-location.cpp
 SemaCXX/member-pointer-size.cpp
+SemaCXX/ms-const-member-expr.cpp
 SemaCXX/ms-iunknown-template-function.cpp
 SemaCXX/ms_integer_suffix.cpp
 SemaCXX/new-delete-predefined-decl-2.cpp
@@ -493,6 +494,7 @@ SemaCXX/nothrow-as-noexcept-ctor.cpp
 SemaCXX/nullptr-98.cpp
 SemaCXX/overload-value-dep-arg.cpp
 SemaCXX/overloaded-builtin-operators-0x.cpp
+SemaCXX/overloaded-operators-display-order-crash.cpp
 SemaCXX/override-in-system-header.cpp
 SemaCXX/placement-new-ms-__noop.cpp
 SemaCXX/pr18284-crash-on-invalid.cpp

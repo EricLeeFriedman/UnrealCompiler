@@ -850,6 +850,8 @@ QualType string_literal_type(Sema* s, u32 node);
 // The function the Call (or the operator expression) at `node` means, and the instance it is
 // in. False if it is not resolved to a function: a built-in, a closure, a function pointer.
 bool body_callee(Typer* t, u32 node, u32* decl, u32* inst);
+// Whether a function's declaration is written constexpr or consteval.
+bool function_is_constexpr(const Sema* s, u32 fn);
 // The closure whose function the Call at `node` calls: a lambda's object called, or that of a
 // class derived from lambdas' closures, "Overloaded(1)". 0 if it is not one.
 QualType body_called_closure(Typer* t, u32 node);

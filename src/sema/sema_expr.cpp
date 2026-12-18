@@ -15192,6 +15192,23 @@ bool template_function_for(Sema* s, u32 found, u32 found_inst, QualType wanted, 
     const u32* latest = p->names.find((u64{d.scope} << 32) | d.name);
     Expr to = {};
     to.type = wanted;
+    // A function that is no template, of that very type, is chosen before any template's
+    // instance, [over.over]/5: "&H::Send" of "void Send(a, b, c)" beside "template <class T> void
+    // Send(a, b, c, const T&)", given to a delegate's "TMemFunPtrType<...>::Type".
+    u32 plain = 0;
+    for (u32 x = latest != nullptr ? *latest : 0, steps = 0; x != 0 && steps < 4096; x = p->decls.data[x].prev_named, ++steps) {
+        const Decl& other = p->decls.data[x];
+        if (other.scope != d.scope || other.kind != DeclKind::Function || (other.flags & kDeclTemplated)) continue;
+        QualType type = expr_decl_type(s, x, found_inst);
+        // (Declared again, in its class and where it is defined: one function, of one type. The
+        // first declaration stands for it.)
+        if (type != 0 && !is_unresolved(s, type) && (canonical(s, type) & ~kQualMask) == wanted) plain = x;
+    }
+    if (plain != 0) {
+        *decl = plain;
+        *inst = found_inst;
+        return true;
+    }
     u32 matched = 0;
     for (u32 x = latest != nullptr ? *latest : 0, steps = 0; x != 0 && steps < 4096; x = p->decls.data[x].prev_named, ++steps) {
         const Decl& other = p->decls.data[x];

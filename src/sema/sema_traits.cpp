@@ -2691,8 +2691,12 @@ bool trait_value(Sema* s, Trait trait, const QualType* types, u32 count, Value* 
                                     no_throw = quiet == Answer::Yes ? 1 : quiet == Answer::No ? 0 : -1;
                                 }
                             }
-                            // (From an lvalue of itself, const or not: the copy it is given takes either.)
-                            bool const_copy = source.kind == TypeKind::LValueRef && plain.a == c0.a && plain.d == c0.d;
+                            // (From an lvalue of itself, const or not: the copy it is given takes either.
+                            // And from a const rvalue, which only the copy takes: vector's
+                            // "is_nothrow_constructible<_Ty, const _Ty>" of emplace_back.)
+                            QualType referred = source.kind == TypeKind::RValueRef ? canonical(s, source.a) : canonical(s, types[1]);
+                            bool const_rvalue = source.kind != TypeKind::LValueRef && (qt_quals(referred) & kQualConst) != 0;
+                            bool const_copy = (source.kind == TypeKind::LValueRef || const_rvalue) && plain.a == c0.a && plain.d == c0.d;
                             if (no_throw < 0 && chosen.kind == Overload::Chosen && chosen.implicit != kImplicitNone && const_copy && (facts & kClassThrowingCopy)) no_throw = 0;
                             // (Else that copy throws nothing where each base's and member's copy
                             // does not: a base with a copy constructor of its own declared noexcept,

@@ -391,6 +391,10 @@ inline constexpr u8 kClassAnonymousLocal = 1 << 1;
 // it names X<int>, made as it would be anyway, and specializes nothing.
 inline constexpr u8 kClassInstantiation = 1 << 7;
 
+// Decl::reserved of a ClassTemplate: a specialization of it, explicit or partial, is declared,
+// which may declare members the template does not.
+inline constexpr u8 kTemplateSpecialized = 1;
+
 // In Parser::closers, for a template argument list: its ">" was split off a ">>" or ">=", so the
 // token before the one it names is the last of the arguments, not the closer.
 inline constexpr u32 kCloserSplit = 0x80000000u;

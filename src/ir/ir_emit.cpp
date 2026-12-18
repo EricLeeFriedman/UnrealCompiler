@@ -21622,6 +21622,10 @@ i32 lambda_info(Emit* e, u32 lambda) {
                     info.has_objects = true;
                 }
             } else if (cc.kind == TypeKind::Record || cc.kind == TypeKind::Array) {
+                // (A class whose layout waits for a lambda's closure among its arguments,
+                // continuable's "FinalPromise = cti::when_all(...)": those closures laid out first.)
+                if (cc.kind == TypeKind::Record && !sema_size_align(s, c->type, &bytes, &align, &why) && why == Why::Closure) closures_in_args(e, c->type, 0);
+                why = Why::None;
                 bool plain = bytes_type(s, c->type, 0) && !needs_destruction(s, c->type, 0);
                 // (An array of objects that are not plain bytes: each copied and ended, of a
                 // class that is plain.)

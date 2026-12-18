@@ -1,0 +1,12 @@
+// From TextureGraphEngine on UE 5.9: "[FinalPromise = cti::when_all(...)](auto&& promise) {...}"
+// captures a continuable_base whose layout waits for a lambda written in another function; that
+// closure is laid out first, as for a local of the type.
+template <class D> struct cont { D data_; int hint; };
+template <class C> auto make(C&& c) { return cont<C>{static_cast<C&&>(c), 1}; }
+inline auto all(int v) { return make([v](auto&& p) { return p(v); }); }
+int twice(int x) { return 2 * x; }
+int run() {
+    auto f = all(3);
+    auto g = [f, count = 2]() mutable { return f.data_(twice) + f.hint + count; };
+    return g();
+}

@@ -66,6 +66,8 @@ PINS = {
 TORTURE = "llvm-test-suite/SingleSource/Regression/C/gcc-c-torture/execute"
 SINGLE_SOURCE = "llvm-test-suite/SingleSource"
 MULTI_SOURCE = "llvm-test-suite/MultiSource/Benchmarks"
+# Programs whose output depends on how long they take.
+MULTI_SOURCE_TIMED = ("OptimizerEval",)
 SINGLE_SOURCE_DIRS = ("UnitTests", "Regression/C", "Benchmarks")
 SINGLE_SOURCE_CXX_DIRS = ("UnitTests", "Regression/C++", "Benchmarks")
 # Folders of programs for other targets and languages, and programs that print a long double with
@@ -304,41 +306,119 @@ def multi_source_flags(folder_path):
     return defines, includes
 
 
+def multi_source_run_options(folder_path):
+    """(arguments, stdin file or None) of the program's RUN_OPTIONS in its CMakeLists.txt, with the ${NAME}s of the
+    set(NAME ...) lines filled in (the last one wins: the small size of an if/else on LARGE_PROBLEM_SIZE)."""
+    cmake = open(os.path.join(folder_path, "CMakeLists.txt"), encoding="utf-8", errors="replace").read()
+    values = {m.group(1): m.group(2).strip() for m in re.finditer(r"set\((\w+)\s+([^)]*)\)", cmake)}
+    m = re.search(r"set\(RUN_OPTIONS\s+([^)]*)\)", cmake)
+    words = re.sub(r"\$\{(\w+)\}", lambda v: values.get(v.group(1), ""), m.group(1) if m else "").split()
+    stdin = None
+    arguments = []
+    i = 0
+    while i < len(words):
+        if words[i] == "<" and i + 1 < len(words):
+            stdin = os.path.join(folder_path, words[i + 1])
+            i += 2
+            continue
+        arguments.append(words[i].strip('"'))
+        i += 1
+    return arguments, stdin
+
+
+def link_many_and_run(clang, folder, modules, exe, arguments, stdin, level="-O0"):
+    """(status, exit status and output) of the program the modules (.ll files) make, run in `folder`."""
+    if os.name == "nt":
+        rc, out = sh([clang, "-w", level, *modules, "-o", exe + ".exe", "-lm"], folder)
+    else:
+        hosted = []
+        for module in modules:
+            retarget(os.path.join(folder, module), os.path.join(folder, module + ".host.ll"))
+            hosted.append(module + ".host.ll")
+        rc, out = sh([clang, "-w", "-no-pie", level, *hosted, "-o", exe, "-lm"], folder)
+    if rc != 0:
+        return "link", out[-1500:]
+    try:
+        r = subprocess.run([os.path.join(folder, exe), *arguments], cwd=folder, capture_output=True, timeout=90,
+                           stdin=open(stdin, "rb") if stdin else subprocess.DEVNULL)
+    except subprocess.TimeoutExpired:
+        return "run", "timed out"
+    # (The program's name, which some print, is the same for both.)
+    return "pass", f"exit {r.returncode}\n" + (r.stdout + r.stderr).decode("utf-8", errors="replace").replace(os.path.join(folder, exe), "PROGRAM")
+
+
 def run_multi_source_test(args, folder_path):
-    """Every .c file of the program goes through the frontend to IR: no error, nothing left ungenerated."""
+    """Every .c file of the program goes through the frontend to IR (no error, nothing left ungenerated), the
+    files are linked and the program run with its RUN_OPTIONS: its output and exit status are the reference's, the
+    same files compiled by clang (or the suite's recorded output). A program clang's build of cannot be run
+    (no input, a link error, a crash) passes on reaching IR alone."""
+    timed = os.path.basename(folder_path) in MULTI_SOURCE_TIMED
     sources = sorted(n for n in os.listdir(folder_path) if n.endswith(".c"))
     problems = []
     defines, includes = multi_source_flags(folder_path)
-    for name in sources:
-        folder = tempfile.mkdtemp(prefix="uc-conf-")
-        try:
+    work = tempfile.mkdtemp(prefix="uc-conf-")
+    try:
+        with open(os.path.join(work, "defs.h"), "w") as f:
+            f.write(defines)
+        # (Data files the program reads, beside it as it runs.)
+        for name in os.listdir(folder_path):
+            if not name.endswith((".c", ".h", ".txt", ".reference_output")) and os.path.isfile(os.path.join(folder_path, name)):
+                shutil.copy(os.path.join(folder_path, name), work)
+        reference, ours = [], []
+        for number, name in enumerate(sources):
             path = os.path.join(folder_path, name)
-            with open(os.path.join(folder, "defs.h"), "w") as f:
-                f.write(defines)
             # (A program clang itself rejects with our small C library has no reference: not counted.)
             rc, out = sh([args.clang, "--target=x86_64-pc-windows-msvc", "-nostdinc", "-isystem", os.path.join(SYSROOT, "include"), "-include", "defs.h",
-                          *[a for i in [folder_path, *includes] for a in ("-I", i)], "-w", "-Wno-error", "-Wno-implicit-function-declaration", "-Wno-implicit-int", "-Wno-int-conversion", "-Wno-incompatible-function-pointer-types", "-fsyntax-only", "-fno-builtin", "-x", "c", "-std=gnu17", path], folder)
+                          *[a for i in [folder_path, *includes] for a in ("-I", i)], "-w", "-Wno-error", "-Wno-implicit-function-declaration", "-Wno-implicit-int",
+                          "-Wno-int-conversion", "-Wno-incompatible-function-pointer-types", "-ffp-contract=off", "-O0", "-S", "-emit-llvm", "-fno-builtin", "-x", "c", "-std=gnu17",
+                          "-o", f"ref{number}.ll", path], work)
             if rc != 0:
                 return "not-counted", f"clang: {name}: " + out[-400:]
+            reference.append(f"ref{number}.ll")
+            folder = os.path.join(work, f"f{number}")
+            os.mkdir(folder)
+            shutil.copy(os.path.join(work, "defs.h"), folder)
             write_job(folder, path, "c", predefines_extra="\n" + defines, includes=[folder_path, *includes])
             rc, out = run_frontend(args.ucc_frontend, folder, ir=True)
             if rc is None:
                 return "crash", f"{name}: {out[-600:]}"
             errors = [line.strip() for line in out.splitlines() if line.strip().startswith("error ")]
-            if any("file not found" in e for e in errors):
-                # (A header the small C library lacks: POSIX programs and the generated ones, as SingleSource skips them.)
-                return "not-counted", f"{name}: " + next(e for e in errors if "file not found" in e)
             if errors:
                 problems.append(("error", f"{name}: " + "; ".join(errors)[:600]))
                 continue
             counts = re.search(r"functions (\d+) generated (\d+)", out)
             if counts and counts.group(1) != counts.group(2):
                 problems.append(("not-generated", f"{name}: " + not_generated_reasons(folder)[:600]))
-        finally:
-            shutil.rmtree(folder, ignore_errors=True)
-    if problems:
-        return problems[0][0], "\n".join(d for _, d in problems)[:1500]
-    return "pass", ""
+                continue
+            shutil.copy(os.path.join(folder, "ucc.ll"), os.path.join(work, f"ucc{number}.ll"))
+            ours.append(f"ucc{number}.ll")
+        if problems:
+            return problems[0][0], "\n".join(d for _, d in problems)[:1500]
+        if timed:
+            return "pass", ""  # (Reaches IR; its output depends on how long it takes, so it is not run.)
+        arguments, stdin = multi_source_run_options(folder_path)
+        if stdin and not os.path.exists(stdin):
+            return "pass", ""  # (No input to run it with: it reached IR.)
+        status, expected = link_many_and_run(args.clang, work, reference, "ref", arguments, stdin, "-O0")
+        if status != "pass" or not expected.startswith("exit 0\n"):
+            return "pass", ""  # (clang's own program does not link or run, as with -fcommon programs: it reached IR.)
+        status, got = link_many_and_run(args.clang, work, ours, "ucc", arguments, stdin, "-O0")
+        if status != "pass":
+            return status, got
+        reference_output = os.path.join(folder_path, os.path.basename(folder_path) + ".reference_output")
+        if got != expected and os.path.exists(reference_output):
+            # (clang's own program may be the one that is off: the suite's recorded output is the other reference.)
+            recorded = open(reference_output, encoding="utf-8", errors="replace").read()
+            lines = got.split("\n", 1)[1].splitlines() if got.startswith("exit 0\n") else None
+            if lines and lines == recorded.splitlines()[:len(lines)]:
+                return "pass", ""
+        if got != expected:
+            first = next((i for i, (x, y) in enumerate(zip(got.splitlines(), expected.splitlines())) if x != y), None)
+            where = f"line {first + 1}: got {got.splitlines()[first]!r}, expected {expected.splitlines()[first]!r}" if first is not None else "output lengths differ"
+            return "output", where[:800]
+        return "pass", ""
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
 
 
 def not_generated_reasons(folder):

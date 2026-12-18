@@ -2569,6 +2569,11 @@ bool parse_declaration(Parser* p, DeclCtx ctx) {
                 u32 saved = nest_begin(p);
                 bool ok = parse_expression_list(p, Tok::RParen);
                 nest_end(p, saved);
+                // (The condition is the first of the list; the message after it is not kept.)
+                if (ok && p->tentative == 0 && p->node != 0) {
+                    StaticAssertNote note = {p->node, p->scope};
+                    p->static_asserts.push(note);
+                }
                 return ok && expect(p, Tok::Semi, "expected ';' after static_assert");
             }
             case Kw::extern_:

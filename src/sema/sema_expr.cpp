@@ -4454,7 +4454,10 @@ bool member_decl(Typer* t, const Node& n, u32* decl, u32* inst, u32* quals, u8* 
         // A name that no member of the object's class (or a base) has: an error, where it is typed
         // as written (not in a template, not where it is only judged).
         bool plain_name = name.kind == Tok::Identifier && !(n.tok > 0 && tok_is(s, n.tok - 1, Tok::Tilde));  // (not a destructor's name, "p->AB::~AB()")
-        if (plain_name && !t->in_template && !t->judging && t->body_inst == 0 && s->unevaluated == 0 && !s->p->lang_c) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::NoMember);
+        // (Not of a class that has "using enum E;": the enumerators are its members, which lookup does not follow.)
+        bool using_enum = false;
+        for (u32 c = s->p->decls.data[cls.decl].first_child; c != 0 && !using_enum; c = s->p->decls.data[c].next) using_enum = s->p->decls.data[c].kind == DeclKind::UsingEnum;
+        if (plain_name && !using_enum && !t->in_template && !t->judging && t->body_inst == 0 && s->unevaluated == 0 && !s->p->lang_c) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::NoMember);
     }
     if (found == Found::Yes) through_using(s, decl, inst);
     return found == Found::Yes;
@@ -14599,6 +14602,29 @@ static void check_unknown_type(Sema* s, u32 decl) {
     sema_report(s, d.tok - 1, DiagSeverity::Error, DiagCode::UnknownTypeName);
 }
 
+// The condition of each static_assert, typed as an expression in a body is, so that the errors found in
+// it are found. (Whether it holds is not judged.) In a function, where the function is; elsewhere, where
+// the namespace or class is. Not in templates.
+static void check_static_assert(Sema* s, const StaticAssertNote& note) {
+    const Parser* p = s->p;
+    u32 scope = note.scope;
+    u32 owner = 0;
+    for (u32 steps = 0; scope != 0 && steps < 64; scope = p->scopes.data[scope].parent, ++steps) {
+        const Scope& sc = p->scopes.data[scope];
+        if (sc.flags & kScopeTemplated) return;
+        if (sc.kind == ScopeKind::TemplateParams) return;
+        if (sc.kind == ScopeKind::Function || sc.kind == ScopeKind::Class || sc.kind == ScopeKind::Namespace) {
+            owner = sc.owner != 0 ? sc.owner : p->global_decl;
+            break;
+        }
+    }
+    if (owner == 0 || decl_is_dependent(s, owner)) return;
+    Typer t = {};
+    typer_begin(s, &t, owner);
+    if (t.in_template) return;
+    type_expr(&t, note.node, 0);
+}
+
 static void check_member_initializers(Sema* s, u32 decl) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
@@ -14668,6 +14694,7 @@ Str sema_print_expression_types(Sema* s, Arena* arena) {
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_constexpr_variable(s, decl);
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_function_statements(s, decl);
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_member_initializers(s, decl);
+    for (u32 i = 0; i < p->static_asserts.count; ++i) check_static_assert(s, p->static_asserts.data[i]);
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_unknown_type(s, decl);
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_using_declaration(s, decl);
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_incomplete_object(s, decl);

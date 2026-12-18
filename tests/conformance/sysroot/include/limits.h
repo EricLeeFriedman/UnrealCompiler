@@ -21,3 +21,18 @@
 #define LONG_LONG_MAX LLONG_MAX
 #define LONG_LONG_MIN LLONG_MIN
 #define ULONG_LONG_MAX ULLONG_MAX
+
+/* C23 widths, as clang's own limits.h gives them for this target (long is 32 bits). */
+#define BOOL_WIDTH 1
+#define CHAR_WIDTH 8
+#define SCHAR_WIDTH 8
+#define UCHAR_WIDTH 8
+#define SHRT_WIDTH 16
+#define USHRT_WIDTH 16
+#define INT_WIDTH 32
+#define UINT_WIDTH 32
+#define LONG_WIDTH 32
+#define ULONG_WIDTH 32
+#define LLONG_WIDTH 64
+#define ULLONG_WIDTH 64
+#define BITINT_MAXWIDTH 128

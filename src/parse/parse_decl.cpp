@@ -10,7 +10,7 @@ bool is_builtin_type(Kw k) {
         case Kw::void_: case Kw::bool_: case Kw::char_: case Kw::char8_t_: case Kw::char16_t_: case Kw::char32_t_:
         case Kw::wchar_t_: case Kw::short_: case Kw::int_: case Kw::long_: case Kw::signed_: case Kw::unsigned_:
         case Kw::float_: case Kw::double_: case Kw::int8: case Kw::int16: case Kw::int32: case Kw::int64:
-        case Kw::int128: case Kw::float128: case Kw::float16: case Kw::complex_: case Kw::bf16: return true;
+        case Kw::int128: case Kw::int128_t: case Kw::uint128_t: case Kw::float128: case Kw::float16: case Kw::complex_: case Kw::bf16: return true;
         default: return false;
     }
 }
@@ -984,7 +984,7 @@ bool parameter_clause(Parser* p, Declarator* d, bool strict, u32* proto_out) {
     while (!at(p, Tok::RParen)) {
         if (eat(p, Tok::Ellipsis)) break;
         skip_attributes(p);
-        eat_kw(p, Kw::this_);
+        bool explicit_object = eat_kw(p, Kw::this_);
         if (at_identifier_list_name(p)) {
             // (Its type, int until a declaration says otherwise, is read from no specifiers.)
             u32 name_tok = p->pos;
@@ -1017,6 +1017,7 @@ bool parameter_clause(Parser* p, Declarator* d, bool strict, u32* proto_out) {
                             pd.is_pack ? kDeclPack : 0);
         adopt(p, &ds.orphans, param);
         adopt(p, &pd.params, param);
+        if (param != 0 && explicit_object) p->decls.data[param].reserved |= kParamExplicitObject;
         if (param != 0) {
             DeclSyntax* syntax = syntax_of(p, param);
             syntax->spec_first = ds.first_tok;

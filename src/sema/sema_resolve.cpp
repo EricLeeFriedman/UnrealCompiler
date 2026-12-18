@@ -1057,7 +1057,7 @@ static QualType apply_type_transform(Sema* s, Str name, QualType operand) {
     if (is("__remove_const")) return whole & ~kQualConst;
     if (is("__remove_volatile")) return whole & ~kQualVolatile;
     if (is("__remove_cv")) return whole & ~(kQualConst | kQualVolatile);
-    if (is("__remove_reference")) return referred;
+    if (is("__remove_reference") || is("__remove_reference_t")) return referred;
     if (is("__remove_cvref")) return referred & ~(kQualConst | kQualVolatile);
     if (is("__remove_pointer")) return rt.kind == TypeKind::Pointer ? canonical(s, rt.a) : referred;
     if (is("__remove_extent")) return rt.kind == TypeKind::Array ? canonical(s, rt.a) : referred;
@@ -1177,6 +1177,8 @@ QualType read_specifiers(Reader* r) {
                 case Kw::int32: base = Builtin::Int; break;
                 case Kw::int64: base = Builtin::LongLong; break;
                 case Kw::int128: base = Builtin::Int128; break;
+                case Kw::int128_t: base = Builtin::Int128; break;
+                case Kw::uint128_t: base = Builtin::Int128; is_unsigned = true; break;
                 case Kw::float16: base = Builtin::Float16; break;
                 case Kw::float128: base = Builtin::Float128; break;
                 case Kw::bf16: base = Builtin::BFloat16; break;

@@ -257,7 +257,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.build == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@v4
       - uses: actions/cache@v4
@@ -297,6 +297,16 @@ jobs:
         run: |
           python3 tests/conformance/conformance.py run clang-accept --cache ~/conformance-cache --ucc-frontend build/bin/ucc-frontend --out clang-accept.json
           python3 tests/conformance/conformance.py check clang-accept.json
+      - name: clang, more valid code compiled
+        if: always()
+        run: |
+          python3 tests/conformance/conformance.py run clang-valid --cache ~/conformance-cache --ucc-frontend build/bin/ucc-frontend --out clang-valid.json
+          python3 tests/conformance/conformance.py check clang-valid.json
+      - name: libc++'s own tests
+        if: always()
+        run: |
+          python3 tests/conformance/conformance.py run libcxx --cache ~/conformance-cache --ucc-frontend build/bin/ucc-frontend --out libcxx.json
+          python3 tests/conformance/conformance.py check libcxx.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:

@@ -16,6 +16,11 @@ Suites:
                  expects an error or a warning gets one of that kind from us, and no other line
                  does; a test that says expected-no-diagnostics gets none. Notes and wording are
                  not compared yet.
+  clang-valid    clang's CodeGen, CodeGenCXX and CodeGenCoroutines tests: valid code that clang compiles (RUN lines that
+                 are not `-verify` and not `not %clang_cc1`, for an x86 target), each compiled by `ucc-frontend --check`:
+                 passes with no error. Every failure is a false positive.
+  libcxx         libc++'s own tests (libcxx/test/std and test/libcxx, the `.pass.cpp`), each compiled by
+                 `ucc-frontend --check` against libc++'s headers: passes with no error.
   clang-accept   Of those, the tests that expect no diagnostics, compiled by `ucc-frontend --ir`
                  for each such RUN line: no error, and every function generated. Valid code is
                  accepted and compiled, not only not rejected.
@@ -59,7 +64,7 @@ sys.path.insert(0, os.path.join(REPO, "tools", "ir"))
 import gen_ir_cases  # noqa: E402  (retargeting and the host runtime)
 
 PINS = {
-    "llvm-project": ("https://github.com/llvm/llvm-project.git", "llvmorg-20.1.8", ["clang/test", "clang/lib/Headers"]),
+    "llvm-project": ("https://github.com/llvm/llvm-project.git", "llvmorg-20.1.8", ["clang/test", "clang/lib/Headers", "libcxx/include", "libcxx/test/std", "libcxx/test/support", "libcxx/test/libcxx", "libcxx/utils"]),
     "llvm-test-suite": ("https://github.com/llvm/llvm-test-suite.git", "60bd4450dcab9491c2ba2c36e69e66c992e16a33",
                         ["SingleSource/Regression", "SingleSource/UnitTests", "SingleSource/Benchmarks", "MultiSource/Benchmarks"]),
 }
@@ -678,6 +683,69 @@ def run_accept_test(args, relative):
         shutil.rmtree(folder, ignore_errors=True)
 
 
+# clang's codegen tests: valid code, compiled by clang to IR (no -verify, no `not`), for a target and options we support.
+VALID_DIRS = ("CodeGen", "CodeGenCXX", "CodeGenCoroutines")
+VALID_UNSUPPORTED = re.compile(r"-x\s*(objective|cl|cuda|hip|hlsl|ir|assembler|c-header|c\+\+-header)|-fobjc|-fobjc-arc|-cl-std|-fopenmp|-fsycl|-fcuda|-fclangir|-ast-|-fmodules|-fmodule|-emit-pch|-emit-module|-triple\s+(?!x86_64|i[3-6]86)|-fsanitize|-fprofile|-fcoverage|-mllvm|-flto|-fpcc|-fno-delayed|-gen-pch|-include-pch|-fdump|-fcxx-modules|-std=c\+\+20.*-fmodules|-fblocks|-fexperimental|-fenable-matrix|-fvisibility-dllexport|-cc1as|-S\b.*-x\s*ir")
+VALID_SKIP_TEXT = re.compile(r"REQUIRES:\s*(?!x86-registered-target|asserts|clang-target-64-bits|linux|x86|system-linux|!system-windows)[^\n]*(arm|aarch64|riscv|ppc|powerpc|spirv|nvptx|amdgpu|wasm|mips|sparc|systemz|hexagon|loongarch|bpf|msp430|avr|xcore|lanai|webassembly|s390|objc|cuda|hip|opencl|hlsl|openmp)|UNSUPPORTED:\s*x86|XFAIL:\s*\*|REQUIRES:.*(aarch64|arm-registered|riscv|powerpc|systemz|nvptx|amdgpu|wasm|spirv|hexagon|mips)")
+
+
+def valid_tests(cache):
+    root = os.path.join(cache, CLANG_TEST)
+    found = []
+    for top in VALID_DIRS:
+        for folder, dirs, files in os.walk(os.path.join(root, top)):
+            dirs[:] = [d for d in dirs if d != "Inputs"]
+            for name in files:
+                if os.path.splitext(name)[1] in (".c", ".cpp", ".cc", ".cxx"):
+                    found.append(os.path.relpath(os.path.join(folder, name), root).replace(os.sep, "/"))
+    return sorted(found)
+
+
+def run_valid_test(args, relative):
+    path = os.path.join(args.cache, CLANG_TEST, relative)
+    text = open(path, encoding="utf-8", errors="replace").read()
+    if "expected-error" in text or "-verify" in text:
+        return "not-counted", "expects diagnostics"
+    if VALID_SKIP_TEXT.search(text) or OTHER_HOST.search(text):
+        return "not-counted", "a target or host we do not compile for"
+    runs = []
+    for r in run_lines(text):
+        r = re.sub(r"\s*\|.*$", "", r)  # (what a pipe sends the output to is not the compile)
+        r = re.sub(r"\s*>\s*\S+\s*$", "", r)
+        if ("%clang_cc1" in r or "%clang " in r) and not r.strip().startswith("not ") and "%clang_cl" not in r and "-cc1" not in r.split("%clang")[0]:
+            runs.append(r)
+    runs = [r for r in runs if "%clang_cc1" in r]
+    if not runs:
+        return "not-counted", "no %clang_cc1 RUN line"
+    if any(VALID_UNSUPPORTED.search(r) or " -E " in r + " " or re.search(r"\s-(?:ast-dump|ast-print|dump-tokens|rewrite|analyze|fsyntax-only\s+-Xclang)", r) for r in runs):
+        return "not-counted", "a language, target or mode we do not compile"
+    folder = tempfile.mkdtemp(prefix="uc-conf-")
+    try:
+        for run in runs:
+            cxx = bool(re.search(r"-x\s*c\+\+|-std=(c|gnu)\+\+", run)) or not path.endswith(".c")
+            extra = "".join(f"#define {m.group(1)} {m.group(2) if m.group(2) is not None else 1}\n"
+                            for m in re.finditer(r"\s-D\s*([^\s=]+)(?:=(\S*))?", run))
+            extra += "".join(f"#undef {m.group(1)}\n" for m in re.finditer(r"\s-U\s*(\S+)", run))
+            extra = std_defines(run, cxx) + extra
+            includes = [os.path.normpath(os.path.join(os.path.dirname(path), i.replace("%S", ".").replace("%p", ".")))
+                        for i in re.findall(r"\s-(?:I|isystem|iquote|idirafter)\s*(\S+)", run)] + [os.path.dirname(path)]
+            if "-ffreestanding" in run:
+                includes.append(os.path.join(args.cache, "llvm-project", "clang", "lib", "Headers"))
+            write_job(folder, path, "c++" if cxx else "c", extra, includes)
+            rc, out = run_frontend(args.ucc_frontend, folder, ir=False, check=True)
+            if rc is None:
+                return "crash", out[-800:]
+            errors = [line.strip() for line in out.splitlines() if line.strip().startswith("error ")]
+            if errors and all("file not found" in e for e in errors):
+                return "not-counted", "needs a system header this machine lacks"
+            if errors:
+                return "error", "\n".join(errors)[:800]
+        return "pass", ""
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+
+
+
 def verify_tests(cache):
     root = os.path.join(cache, CLANG_TEST)
     found = []
@@ -873,6 +941,132 @@ def stl_tests(args):
     return sorted(line.strip().replace("\\", "/").split("/", 1)[1] for line in listing if line.strip().startswith("tests\\"))
 
 
+# ---- libc++'s own tests ------------------------------------------------------------------------
+# libcxx/test/std and libcxx/test/libcxx: each `.pass.cpp` is compiled against libc++'s headers by
+# `ucc-frontend --check`, and passes when it reports no error. The tests carry lit directives (which
+# standard they need, which features): the newest standard each test allows is the one it is
+# compiled with. The C library's headers are the machine's (/usr/include): this suite runs on Linux.
+LIBCXX = "llvm-project/libcxx"
+LIBCXX_STANDARDS = ["26", "23", "20", "17", "14", "11", "03"]
+LIBCXX_SKIP_DIRS = ("modules", "Inputs", "inputs")
+# What the harness makes of the machine: not Windows, as libc++'s own configuration reads it.
+LIBCXX_PREDEFINES = """#undef _MSC_VER
+#undef _MSC_FULL_VER
+#undef _MSC_EXTENSIONS
+#undef _MSC_BUILD
+#undef _WIN32
+#undef _WIN64
+#undef _M_X64
+#undef _M_AMD64
+#undef _MT
+#undef _DLL
+#define __linux__ 1
+#define __unix__ 1
+#define __gnu_linux__ 1
+#define __GNUC__ 4
+#define __GNUC_MINOR__ 2
+#define __ELF__ 1
+#define _GNU_SOURCE 1
+#define _LIBCPP_ENABLE_EXPERIMENTAL 1
+"""
+LIBCXX_FEATURES = {"clang", "clang-20", "linux", "libcpp-hardening-mode=none", "libcpp-abi-version=1", "can-create-symlinks", "has-unix-headers"}
+
+
+def libcxx_tests(cache):
+    root = os.path.join(cache, LIBCXX, "test")
+    found = []
+    for top in ("std", "libcxx"):
+        for folder, dirs, files in os.walk(os.path.join(root, top)):
+            dirs[:] = [d for d in dirs if d not in LIBCXX_SKIP_DIRS]
+            for name in files:
+                if name.endswith(".pass.cpp"):
+                    found.append(os.path.relpath(os.path.join(folder, name), root).replace(os.sep, "/"))
+    return sorted(found)
+
+
+def lit_terms(text, key):
+    """The boolean expressions the lines "// KEY: a, b" of a test give, each a list of comma-separated terms."""
+    return [[t.strip() for t in m.group(1).split(",") if t.strip()] for m in re.finditer(r"^\s*//\s*" + key + r":(.*)$", text, re.M)]
+
+
+def lit_eval(term, features):
+    """(value, unknown): the lit expression `term` where each name is true if in `features`."""
+    unknown = []
+
+    def name(m):
+        n = m.group(0)
+        if n in ("and", "or", "not"):
+            return n
+        if n in features:
+            return "True"
+        if re.match(r"^(std-at-least-c\+\+|c\+\+)\d\d$", n) or n in LIBCXX_FEATURES:
+            return "False"
+        unknown.append(n)
+        return "False"
+    expression = term.replace("&&", " and ").replace("||", " or ")
+    expression = re.sub(r"!(?!=)", " not ", expression)
+    expression = re.sub(r"[A-Za-z_][\w+.:=*-]*", name, expression)
+    try:
+        return bool(eval(expression, {"__builtins__": {}}, {"True": True, "False": False})), unknown
+    except Exception:
+        return False, ["?"]
+
+
+def libcxx_standard(text):
+    """(standard, flags, why not): the newest standard the test's directives allow, and its extra compile flags."""
+    requires, unsupported = lit_terms(text, "REQUIRES"), lit_terms(text, "UNSUPPORTED")
+    for std in LIBCXX_STANDARDS:
+        value = lambda n: 3 if n == "03" else int(n)
+        features = set(LIBCXX_FEATURES) | {"c++" + std} | {"std-at-least-c++" + n for n in LIBCXX_STANDARDS if value(n) <= value(std)}
+        ok = True
+        for group in requires:
+            for term in group:
+                value, unknown = lit_eval(term, features)
+                if unknown:
+                    return None, [], "REQUIRES a feature we do not model: " + unknown[0]
+                ok = ok and value
+        for group in unsupported:
+            for term in group:
+                value, _ = lit_eval(term, features)
+                if value:
+                    ok = False
+        if ok:
+            flags = []
+            for m in re.finditer(r"^\s*//\s*ADDITIONAL_COMPILE_FLAGS:(.*)$", text, re.M):
+                flags += m.group(1).split()
+            return std, flags, ""
+    return None, [], "no standard it supports"
+
+
+def run_libcxx_test(args, relative):
+    path = os.path.join(args.cache, LIBCXX, "test", relative)
+    text = open(path, encoding="utf-8", errors="replace").read()
+    std, flags, why = libcxx_standard(text)
+    if std is None:
+        return "not-counted", why
+    macros = "".join(f"#define {m.group(1)} {m.group(2) if m.group(2) is not None else 1}\n" for f in flags for m in [re.match(r"^-D([^=]+)(?:=(.*))?$", f)] if m)
+    root = os.path.join(args.cache, LIBCXX)
+    folder = tempfile.mkdtemp(prefix="uc-conf-")
+    try:
+        includes = [os.path.join(HERE, "libcxx"), os.path.join(root, "include"), os.path.join(root, "test", "support"), os.path.dirname(path)]
+        # (The language feature macros of the newer standards the machine's predefines, those of C++20, do not have.)
+        newer = {"23": 202211, "26": 202406}.get(std)
+        std_macros = f"#undef __cpp_constexpr\n#define __cpp_constexpr {newer}L\n" if newer else ""
+        write_job(folder, path, "c++", std_defines(f"-std=c++{std}", True) + std_macros + LIBCXX_PREDEFINES + macros, includes)
+        # (The machine's C library, and clang's own headers, instead of the sysroot's few.)
+        job = [l for l in open(os.path.join(folder, "t.job")).read().split("\n") if l and not (l.startswith("S ") and l[2:].startswith(SYSROOT))]
+        job += [f"S {os.path.join(args.cache, 'llvm-project', 'clang', 'lib', 'Headers')}", "S /usr/include", "S /usr/include/x86_64-linux-gnu"]
+        with open(os.path.join(folder, "t.job"), "w") as f:
+            f.write("\n".join(job) + "\n")
+        rc, out = run_frontend(args.ucc_frontend, folder, ir=False, check=True)
+        if rc is None:
+            return "crash", out[-800:]
+        errors = [line.strip() for line in out.splitlines() if line.strip().startswith("error ")]
+        return ("error", "\n".join(errors)[:800]) if errors else ("pass", "")
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+
+
 def run(args):
     args.ucc_frontend = os.path.abspath(args.ucc_frontend) if args.ucc_frontend else None
     args.cache = os.path.abspath(args.cache)
@@ -914,6 +1108,9 @@ def run(args):
                        for top in SINGLE_SOURCE_DIRS for f, _, names in os.walk(os.path.join(root, top))
                        for n in names if n.endswith(".c") and not SINGLE_SOURCE_SKIP.search("/" + os.path.relpath(os.path.join(f, n), root).replace(os.sep, "/")))
         one = lambda t: run_single_source_test(args, os.path.join(root, t))
+    elif args.suite == "libcxx":
+        tests = libcxx_tests(args.cache)
+        one = lambda t: run_libcxx_test(args, t)
     elif args.suite == "multisource":
         root = os.path.join(args.cache, MULTI_SOURCE)
         tests = multi_source_programs(root)
@@ -925,6 +1122,9 @@ def run(args):
     elif args.suite == "clang-accept":
         tests = verify_tests(args.cache)
         one = lambda t: run_accept_test(args, t)
+    elif args.suite == "clang-valid":
+        tests = valid_tests(args.cache)
+        one = lambda t: run_valid_test(args, t)
     else:
         tests = verify_tests(args.cache)
         one = lambda t: run_verify_test(args, t)
@@ -995,7 +1195,7 @@ def main():
     p = sub.add_parser("fetch-stl", help="the MSVC STL's tests, for the STL on INCLUDE (Windows)")
     p.add_argument("--cache", required=True)
     p = sub.add_parser("run")
-    p.add_argument("suite", choices=["torture", "singlesource", "multisource", "multisource-cxx", "singlesource-cxx", "msvc-stl", "clang-verify", "clang-accept"])
+    p.add_argument("suite", choices=["torture", "singlesource", "multisource", "multisource-cxx", "singlesource-cxx", "msvc-stl", "clang-verify", "clang-accept", "clang-valid", "libcxx"])
     p.add_argument("--shard", help="msvc-stl: k/n, every n-th test from the k-th")
     p.add_argument("--cache", required=True)
     p.add_argument("--ucc-frontend", help="ucc-frontend (every suite but singlesource-cxx)")

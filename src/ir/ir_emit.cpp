@@ -22392,6 +22392,12 @@ bool emit_lambda(Emit* outer, u32 index, const char** why) {
             const Type rc = canonical_type(s, ft.a);
             const u64* site = rc.kind == TypeKind::Closure && rc.d == e->typer.body_inst ? s->lambda_functions.find(rc.a) : nullptr;
             if (site != nullptr && (*site >> 32) == info.node) lambda_info(e, rc.a);
+            // (Or a class made from one, "return make_continuable<T>([this](auto&& p) {...});"
+            // in a continuation's lambda: its closures laid out, as for a function's result.)
+            Why size_why = Why::None;
+            u64 size = 0;
+            u32 align = 0;
+            if (rc.kind == TypeKind::Record && !sema_size_align(s, ft.a, &size, &align, &size_why) && size_why == Why::Closure) closures_in_args(e, ft.a, 0);
         }
         Passing result = result_passing(m, s, ft.a, e->this_class != 0);
         if (m->debug) {

@@ -10959,10 +10959,13 @@ static int expression_throws(Typer* t, u32 node, u32 depth) {
             // type, which says nothing of noexcept here, so it may throw.)
             const u64* through = s->callees.find(node_key(t, node));
             if (through != nullptr && static_cast<u32>(*through >> 32) == 0xFFFFFFFCu && static_cast<u32>(*through) != 0) return 1;
-            if (through != nullptr && static_cast<u32>(*through >> 32) == 0xFFFFFFFCu && static_cast<u32>(*through) == 0 && n.first != 0 &&
+            if (t->function != 0 && p->decls.data[t->function].kind == DeclKind::Function && through != nullptr && static_cast<u32>(*through >> 32) == 0xFFFFFFFCu && static_cast<u32>(*through) == 0 && n.first != 0 &&
                 p->nodes.data[n.first].kind == NodeKind::Member && p->nodes.data[n.first].first != 0) {
                 // (A destructor named, "p->~T()": the object's own type is ended: its destructor
-                // and its members' and bases', or nothing for a scalar.)
+                // and its members' and bases', or nothing for a scalar. Not where the operand
+                // is a class's base or a variable's initializer, "noexcept(declval<T>().~T())"
+                // of is_nothrow_destructible, whose answer there makes libc++'s iterator_traits of
+                // a type with no member types come out wrong: left as not told.)
                 const Node& dtor = p->nodes.data[n.first];
                 Expr object = type_expr(t, dtor.first, 0);
                 if (object.type == 0 || is_unresolved(s, object.type)) return -1;

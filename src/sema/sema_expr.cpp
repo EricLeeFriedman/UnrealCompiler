@@ -15204,7 +15204,7 @@ static void check_global_initializer(Sema* s, u32 decl) {
     if (t.in_template) return;
     type_expr(&t, d.init, 0);
     // (A value that no conversion makes the variable's number, enumeration or pointer type: see report_invalid_conversion.)
-    if (d.kind == DeclKind::Var || d.kind == DeclKind::Field) {
+    if (d.kind == DeclKind::Var || d.kind == DeclKind::Field || d.kind == DeclKind::Param) {
         QualType type = decl_type(s, decl, 0);
         if (type != 0 && !is_unresolved(s, type)) report_invalid_initialization(s, &t, decl, type);
     }

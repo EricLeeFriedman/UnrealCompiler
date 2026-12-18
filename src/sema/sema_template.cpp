@@ -2492,7 +2492,7 @@ static u32 concept_named(const Sema* s, u32 scope, u32 name) {
 
 static void normalize_into(Sema* s, u32 scope, const u32* seq, u32 n, Normalized* out, u32 depth) {
     if (out->failed) return;
-    if (n == 0 || depth > 8) {
+    if (n == 0 || depth > 24) {
         out->failed = true;
         return;
     }
@@ -4906,6 +4906,16 @@ bool read_one_arg(Sema* s, u32 first, u32 end, Env env, TArg* out, Why* why) {
             if (passed.kind == NodeKind::Name && passed.ref != 0 && p->decls.data[passed.ref].kind == DeclKind::TemplateValueParam && passed.extra == passed.tok &&
                 find_binding(s, env.inst, passed.ref, &given) && given.kind == ArgKind::Value && (given.reserved == kArgFunction || given.reserved == kArgMember)) {
                 *out = given;
+                return true;
+            }
+        }
+        // "Tester::template Apply", a template the qualifier's class has: given where a template is wanted.
+        if (end - first >= 3 && kw_at(s, end - 2) == Kw::template_) {
+            u32 tmpl = 0;
+            u32 parent = 0;
+            if (read_template_name(s, first, end, env, &tmpl, &parent)) {
+                out->kind = ArgKind::Template;
+                out->value = (u64{parent} << 32) | tmpl;
                 return true;
             }
         }

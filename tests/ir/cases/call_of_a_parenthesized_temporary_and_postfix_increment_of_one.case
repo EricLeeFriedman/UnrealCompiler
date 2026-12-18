@@ -1,0 +1,12 @@
+int counter = 0;
+struct S {
+    int operator()() { return 5; }
+};
+struct T {
+    void operator++(int) { counter += 2; }
+};
+int run() {
+    int v = (S())();
+    (T())++;
+    return v + counter;
+}

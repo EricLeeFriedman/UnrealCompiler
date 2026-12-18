@@ -96,10 +96,10 @@ L0:
 
 define dso_local i32 @"?run@@YAHXZ"() {
 L0:
-  %v36 = alloca <4 x float>, align 1
-  %v37 = alloca <4 x float>, align 1
-  %v38 = alloca <4 x i32>, align 1
-  %v39 = alloca <2 x i64>, align 1
+  %v36 = alloca <4 x float>, align 16
+  %v37 = alloca <4 x float>, align 16
+  %v38 = alloca <4 x i32>, align 16
+  %v39 = alloca <2 x i64>, align 16
   %t0 = sitofp i32 1 to float
   %t1 = sitofp i32 2 to float
   %t2 = sitofp i32 3 to float

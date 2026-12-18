@@ -41,10 +41,10 @@ L0:
 
 define dso_local i32 @"?run@@YAHXZ"() {
 L0:
-  %v20 = alloca <4 x i32>, align 1
-  %v21 = alloca <4 x i32>, align 1
-  %v22 = alloca <2 x i64>, align 1
-  %v23 = alloca <2 x i64>, align 1
+  %v20 = alloca <4 x i32>, align 16
+  %v21 = alloca <4 x i32>, align 16
+  %v22 = alloca <2 x i64>, align 16
+  %v23 = alloca <2 x i64>, align 16
   store <4 x i32> zeroinitializer, ptr %v20, align 1
   store i32 3, ptr %v20, align 4
   %t0 = sub nsw i32 0, 1

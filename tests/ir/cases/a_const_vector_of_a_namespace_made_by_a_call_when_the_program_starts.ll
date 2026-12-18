@@ -15,7 +15,7 @@ L0:
 
 define dso_local i32 @"?run@@YAHXZ"() {
 L0:
-  %v20 = alloca <2 x i64>, align 1
+  %v20 = alloca <2 x i64>, align 16
   %v21 = alloca <8 x i16>, align 1
   %t0 = trunc i32 4 to i16
   %t1 = call <2 x i64> @"?set1@@YA?AT__m128i@@F@Z"(i16 %t0)

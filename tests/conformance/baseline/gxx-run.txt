@@ -191,6 +191,7 @@ expr/enum1.C
 expr/lval2.C
 expr/ptrmem11.C
 expr/ptrmem4.C
+ext/alias-decl-attr3.C
 ext/alignof1.C
 ext/anon-struct7.C
 ext/builtin7.C
@@ -207,6 +208,7 @@ ext/is_pod_98.C
 ext/oper1.C
 ext/stmtexpr6.C
 ext/stmtexpr8.C
+ext/tmplattr4.C
 ext/tmplattr5.C
 ext/vector37.C
 inherit/conv2.C

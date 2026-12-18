@@ -7,7 +7,7 @@ L0:
   %v16 = alloca i32, align 4
   %v17 = alloca i32, align 4
   %v18 = alloca i32, align 4
-  %v20 = alloca <4 x float>, align 1
+  %v20 = alloca <4 x float>, align 16
   store i32 %a0, ptr %v15, align 4
   store i32 %a1, ptr %v16, align 4
   store i32 %a2, ptr %v17, align 4
@@ -38,7 +38,7 @@ L0:
   %v22 = alloca float, align 4
   %v23 = alloca float, align 4
   %v24 = alloca float, align 4
-  %v26 = alloca <4 x float>, align 1
+  %v26 = alloca <4 x float>, align 16
   store float %a0, ptr %v21, align 4
   store float %a1, ptr %v22, align 4
   store float %a2, ptr %v23, align 4

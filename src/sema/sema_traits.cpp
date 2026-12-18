@@ -100,7 +100,7 @@ enum class Trait : u32 {
     IsConstructible, IsNothrowConstructible, IsConvertibleTo, IsDestructible, IsNothrowDestructible, HasVirtualDestructor,
     IsTriviallyAssignable, IsAssignable, IsNothrowAssignable, IsCompleteType, IsLiteral, IsAggregate, HasUniqueObjectRepresentations,
     IsTriviallyEqualityComparable, ReferenceConstructsFromTemporary, ReferenceConvertsFromTemporary, IsLayoutCompatible,
-    IsPointerInterconvertibleBaseOf,
+    IsPointerInterconvertibleBaseOf, IsVirtualBaseOf, IsImplicitLifetime,
 };
 
 struct TraitName {
@@ -170,6 +170,10 @@ const TraitName kTraits[] = {
     {"__is_literal", Trait::IsLiteral},
     {"__is_literal_type", Trait::IsLiteral},
     {"__is_aggregate", Trait::IsAggregate},
+    {"__is_virtual_base_of", Trait::IsVirtualBaseOf},
+    {"__builtin_is_virtual_base_of", Trait::IsVirtualBaseOf},
+    {"__is_implicit_lifetime", Trait::IsImplicitLifetime},
+    {"__builtin_is_implicit_lifetime", Trait::IsImplicitLifetime},
     {"__has_unique_object_representations", Trait::HasUniqueObjectRepresentations},
     {"__is_trivially_equality_comparable", Trait::IsTriviallyEqualityComparable},
     {"__reference_constructs_from_temporary", Trait::ReferenceConstructsFromTemporary},
@@ -850,6 +854,28 @@ static Answer defaulted_equality(Sema* s, QualType type, u32 depth) {
 }
 
 // A trait of a class's special members: `needs_complete` ones are of the element type.
+// Whether `base` is a virtual base of `derived`: named virtual somewhere on the way down to it.
+// False where the bases are not known, with `why` said.
+bool is_virtual_base_of(Sema* s, Entity base, Entity derived, bool* result, Why* why, u32 depth) {
+    *result = false;
+    if (depth > 64) return false;
+    u32 def = 0;
+    u32 env = 0;
+    if (!class_pattern(s, derived.decl, derived.inst, &def, &env, why)) return false;
+    const BaseSpec* bases = nullptr;
+    u32 count = 0;
+    if (!class_bases(s, def, env, &bases, &count, why)) return false;
+    for (u32 i = 0; i < count; ++i) {
+        if (bases[i].is_virtual && bases[i].decl == base.decl && bases[i].inst == base.inst) {
+            *result = true;
+            return true;
+        }
+        if (!is_virtual_base_of(s, base, Entity{bases[i].decl, bases[i].inst}, result, why, depth + 1)) return false;
+        if (*result) return true;
+    }
+    return true;
+}
+
 Answer class_trait(Sema* s, Trait trait, QualType type, Why* why) {
     u32 quals = 0;
     const Type whole = canonical_type(s, type);
@@ -2306,6 +2332,41 @@ bool trait_value(Sema* s, Trait trait, const QualType* types, u32 count, Value* 
             bool derived = false;
             if (!is_base_of(s, Entity{c0.a, c0.d}, Entity{c1.a, c1.d}, &derived, why, 0)) break;
             result = derived ? class_trait(s, Trait::IsStandardLayout, types[1], why) : Answer::No;
+            break;
+        }
+        case Trait::IsVirtualBaseOf: {
+            if (count != 2) break;
+            const Type c1 = canonical_type(s, types[1]);
+            if (c0.kind != TypeKind::Record || c1.kind != TypeKind::Record || (c0.a == c1.a && c0.d == c1.d)) {
+                result = Answer::No;
+                break;
+            }
+            bool virtual_base = false;
+            if (is_virtual_base_of(s, Entity{c0.a, c0.d}, Entity{c1.a, c1.d}, &virtual_base, why, 0)) result = answer(virtual_base);
+            break;
+        }
+        case Trait::IsImplicitLifetime: {
+            // A number, pointer or enumeration, an array, or a class that is an aggregate or has a trivial
+            // constructor (default, copy or move) and a trivial destructor.
+            if (c0.kind == TypeKind::Unresolved) break;
+            if (c0.kind != TypeKind::Record) {
+                result = answer(is_scalar_type(c0) || c0.kind == TypeKind::Array);
+                break;
+            }
+            u32 facts = 0;
+            if (!class_facts(s, c0.a, c0.d, &facts, why, 0) || (facts & kClassUnknown)) break;
+            if (facts & (kClassNonTrivialDtor | kClassDeletedDtor)) {
+                result = Answer::No;
+                break;
+            }
+            bool has_default = !(facts & kClassUserCtor) || (facts & kClassDefaultCtor);
+            if ((has_default && !(facts & kClassNonTrivialDefault)) || !(facts & kClassNonTrivialCopy) || !(facts & kClassNonTrivialMove)) {
+                result = Answer::Yes;
+                break;
+            }
+            Value aggregate = {};
+            QualType self = types[0];
+            if (trait_value(s, Trait::IsAggregate, &self, 1, &aggregate, why)) result = answer(aggregate.bits != 0);
             break;
         }
         case Trait::IsLayoutCompatible: {

@@ -640,6 +640,8 @@ static void check_attribute_list(Parser* p, u32 first, u32 last, bool brackets) 
     }
 }
 
+static void parse_aligned_operands(Parser* p, u32 first, u32 last);
+
 bool skip_attributes(Parser* p) {
     bool any = false;
     for (;;) {
@@ -655,6 +657,7 @@ bool skip_attributes(Parser* p) {
             bump(p);
             u32 start = p->pos;
             if (!at(p, Tok::LParen) || !skip_balanced(p)) return any;
+            if (gnu && p->pos >= start + 4) parse_aligned_operands(p, start + 2, p->pos - 2);
             if (gnu && p->pos >= start + 4 && p->toks.data[start + 1].kind == Tok::LParen) check_attribute_list(p, start + 2, p->pos - 2, false);
             // (__declspec(empty_bases(1)): the names in it are read as an attribute list, without the second pair of parentheses.)
             else if (declspec && p->pos >= start + 3) check_attribute_list(p, start + 1, p->pos - 1, false);
@@ -662,6 +665,34 @@ bool skip_attributes(Parser* p) {
             return any;
         }
         any = true;
+    }
+}
+
+// GNU's aligned(operand) among the tokens [first, last) of an __attribute__ list, when its operand
+// is more than a number ("aligned(__alignof(T) * 2)"): parsed as alignas's is and kept in
+// Parser::bounds under the "aligned" token, so that its names are found and semantic analysis can
+// evaluate it. An operand this cannot parse is only stepped over.
+static void parse_aligned_operands(Parser* p, u32 first, u32 last) {
+    if (p->tentative != 0) return;
+    for (u32 i = first; i + 3 < last; ++i) {
+        if (p->toks.data[i].kind != Tok::Identifier || p->toks.data[i + 1].kind != Tok::LParen) continue;
+        if (p->toks.data[i + 3].kind == Tok::RParen) continue;  // (a number or a name alone: read from its token)
+        Str name = pp_spelling(p->pp, &p->arena, p->toks.data[i]);
+        if (!str_eq(name, str_lit("aligned")) && !str_eq(name, str_lit("__aligned__"))) continue;
+        u32 saved_pos = p->pos;
+        p->pos = i + 2;
+        Mark mark = look_begin(p);
+        bool is_value = parse_constant_expression(p) && at(p, Tok::RParen);
+        look_end(p, mark);
+        if (is_value) {
+            u32 saved = nest_begin(p);
+            p->node = 0;
+            bool ok = parse_constant_expression(p);
+            u32 node = p->node;
+            nest_end(p, saved);
+            if (ok && node != 0) p->bounds.put(i, node);
+        }
+        p->pos = saved_pos;
     }
 }
 

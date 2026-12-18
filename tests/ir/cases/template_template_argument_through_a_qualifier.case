@@ -1,0 +1,12 @@
+struct Yes { static constexpr int value = 1; };
+struct No { static constexpr int value = 0; };
+template <template <class...> class Tp, class... A, class = Tp<A...>> Yes probe(int);
+template <template <class...> class, class...> No probe(...);
+template <template <class...> class Tp, class... A> using Valid = decltype(probe<Tp, A...>(0));
+struct HasInner { template <class I> using Apply = typename I::type; };
+struct Plain { template <class I> using Apply = I; };
+struct WithType { using type = int; };
+template <class I, class Te> struct Test : Valid<Te::template Apply, I>, Te {};
+int run() {
+    return Test<WithType, HasInner>::value * 1000 + Test<int, HasInner>::value * 100 + Test<int, Plain>::value * 10 + Test<WithType, Plain>::value;
+}

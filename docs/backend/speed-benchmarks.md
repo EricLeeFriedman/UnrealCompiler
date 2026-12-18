@@ -9,7 +9,8 @@ On each benchmark program below, built by our backend at its fast level:
 
 1. the geometric mean of the kernels' times is at most **1.25 times** that of the same program
    from LLVM `-O2`, and
-2. no single kernel takes more than **2 times** as long.
+2. no single counted kernel takes more than **2 times** as long, and
+3. a kernel that uses threads, which is kept out of the mean, is within 1.25 times by itself.
 
 The figures are starting ones: they let the first cutover ship with a small optimizer. At its
 debug level our backend should be no slower than LLVM `-O0`.
@@ -26,7 +27,7 @@ already passes cannot set this target: start-up and the automation tests take th
 | Program | What it is | State |
 |---|---|---|
 | `data` | Plain C++ with no Unreal and no C++ library, written the data-oriented way: flat arrays, structure-of-arrays, 32-bit indices, functions that take a batch | `tests/bench/data_bench.cpp` |
-| `ue-core` | An Unreal program target that links the engine's Core module, built monolithic so the compiler under test compiles Core too: containers, strings, vector math, virtual calls and delegates, the allocator, in-memory serialization, the task system | not written yet; it needs the engine tree and a Windows build |
+| `ue-core` | An Unreal program target that links the engine's Core module, built monolithic so the compiler under test compiles Core too: containers, strings, vector math, virtual calls and delegates, the allocator, in-memory serialization, the task system | `tests/bench/ue_core`: written, and it compiles against the engine's headers; not yet built or run on Windows |
 
 ### `data`
 
@@ -66,6 +67,37 @@ How the program keeps its numbers honest:
 `python build.py test bench.data` checks the answers at 1% of the size: built by the host
 compiler, as a Windows `-O2` object under `ucc-objrun`, and as LLVM IR under the interpreter. The
 expected checksums are in `tests/bench/data_bench.scale1.txt`.
+
+### `ue-core`
+
+| Kernel | What it does |
+|---|---|
+| `arrays` | `TArray` of small structs grown, sorted, searched, removed from, inserted into and filtered; an array of `FString` sorted |
+| `maps` | `TMap` keyed by `int32`, `FName` and `FString`, and a `TSet`: fill, look up hits and misses, remove, iterate |
+| `strings` | `FString::Printf`, append, `ParseIntoArray`, `Atoi`, compare, search, replace, upper-casing, `FName` made and looked up |
+| `math` | `FTransform`, `FQuat` and `FMatrix` chains over arrays, in double precision |
+| `calls` | virtual calls over mixed objects, `TFunction`, single and multicast delegates |
+| `allocator` | `FMemory::Malloc` and `Free` of mixed sizes in a fixed pattern |
+| `serialization` | records written through `FArchive` to memory and read back |
+| `tasks` | `ParallelFor`, and `UE::Tasks` leaves joined by a task that has them as prerequisites |
+
+It is an Unreal program target (`UeCoreBench`), like the engine's BlankProgram, and takes the same
+options and writes the same JSON as `data`. Two things differ:
+
+- Core is built with fast floating-point rules, so `math` records a number instead of a checksum,
+  and builds are compared on it to one part in a million.
+- `tasks` uses the engine's worker threads. Its time is noisier and measures the scheduler as much
+  as the compiler, so it is marked as threaded and kept out of the mean.
+
+To build it, copy `tests/bench/ue_core` to `Engine/Source/Programs/UeCoreBench` in the engine tree
+and build the `UeCoreBench` target for Win64 Development with each compiler
+([ubt-compiler-ucc.md](../ubt-compiler-ucc.md) for ours). The program is
+`Engine/Binaries/Win64/UeCoreBench.exe`.
+
+It has been checked only as far as a Linux machine can: clang 20 compiles both source files
+against the engine's headers (UE 5.8.4) with no error. It has not been linked or run, so its
+kernel sizes are guesses: on the first Windows run, change each kernel's counts until it takes
+about half a second at LLVM `-O2`.
 
 ## Measuring
 
@@ -128,6 +160,6 @@ What this says:
 ## Not measured yet
 
 - MSVC, and everything on Windows: the recorded baseline.
-- `ue-core`. Unreal code leans on inlining through many thin template layers, so `-O1` and `-O2`
+- `ue-core`, which has not run yet. Unreal code leans on inlining through many thin template layers, so `-O1` and `-O2`
   may well differ there where they do not here.
 - Our backend, which does not write objects yet.

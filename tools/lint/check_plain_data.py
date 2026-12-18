@@ -200,10 +200,18 @@ def check_text(text, relative_path):
                   if not (0 < n <= len(raw_lines) and SUPPRESSION.search(raw_lines[n - 1])))
 
 
+# Folders that hold Unreal code, not ours: a benchmark of Unreal's containers, virtual calls and delegates
+# is written with them. The marker file's text says why.
+OTHER_STYLE_MARKER = "UNREAL_STYLE.txt"
+
+
 def check_tree(root):
     findings = []
     checked = 0
     for directory, subdirs, files in os.walk(root):
+        if OTHER_STYLE_MARKER in files:
+            del subdirs[:]
+            continue
         subdirs.sort()
         for name in sorted(files):
             if not name.endswith(SOURCE_EXTENSIONS):

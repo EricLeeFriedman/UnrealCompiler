@@ -152,5 +152,7 @@ backend (`src/backend`) is written to them from its first file.
 - `tools/lint/check_plain_data.py` scans `src/` and `tests/` for constructors, destructors,
   default member initializers, `virtual`, placement new, `std::atomic` and similar std types,
   and uninitialised locals of project types. It runs in `build.py test` as `lint.plain_data`.
+  It skips a folder that holds `UNREAL_STYLE.txt`: code compiled inside the engine tree, in
+  Unreal's style (`tests/bench/ue_core`).
 - `tools/lint/check_no_heap.py` and the runtime heap guard cover rule 1; the build flags cover
   rule 2.

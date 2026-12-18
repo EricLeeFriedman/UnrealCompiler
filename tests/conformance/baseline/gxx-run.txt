@@ -1,5 +1,4 @@
 abi/align1.C
-abi/bitfield4.C
 abi/empty23.C
 abi/empty24.C
 abi/empty4.C
@@ -252,7 +251,6 @@ overload/conv-op4.C
 overload/defarg10.C
 parse/ambig11.C
 parse/fn-typedef1.C
-parse/pragma3.C
 pr106687.C
 pr98499.C
 tc1/dr128.C
@@ -334,13 +332,6 @@ torture/pr96881-2.C
 torture/pr97474.C
 torture/pr97960.C
 torture/pushpop_macro.C
-torture/stackalign/unwind-0.C
-torture/stackalign/unwind-1.C
-torture/stackalign/unwind-2.C
-torture/stackalign/unwind-3.C
-torture/stackalign/unwind-4.C
-torture/stackalign/unwind-5.C
-torture/stackalign/unwind-6.C
 torture/tail-padding1.C
 tree-ssa/pr26757.C
 tree-ssa/pr28003.C

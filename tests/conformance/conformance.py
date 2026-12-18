@@ -6,6 +6,8 @@ r"""Runs public compiler test suites against our frontend (docs/conformance.md).
     python3 tests/conformance/conformance.py check <results.json> [--update]
 
 Suites:
+  programs       Test programs of lldb, compiler-rt and libc++abi (ordinary C and C++), compiled by
+                 `ucc-frontend --check` against libc++'s headers; any error is a false positive.
   torture        GCC's C torture tests (gcc.c-torture/execute, as llvm-test-suite carries them).
                  Each program is compiled by `ucc-frontend --ir`, linked and run; exit status 0
                  passes. clang compiles the same program the same way as the reference: a test
@@ -64,6 +66,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from concurrent.futures import ThreadPoolExecutor
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -73,7 +76,7 @@ sys.path.insert(0, os.path.join(REPO, "tools", "ir"))
 import gen_ir_cases  # noqa: E402  (retargeting and the host runtime)
 
 PINS = {
-    "llvm-project": ("https://github.com/llvm/llvm-project.git", "llvmorg-20.1.8", ["clang/test", "clang/lib/Headers", "libcxx/include", "libcxx/test/std", "libcxx/test/support", "libcxx/test/libcxx", "libcxx/utils"]),
+    "llvm-project": ("https://github.com/llvm/llvm-project.git", "llvmorg-20.1.8", ["clang/test", "clang/lib/Headers", "libcxx/include", "libcxx/test/std", "libcxx/test/support", "libcxx/test/libcxx", "libcxx/utils", "lldb/test/API", "compiler-rt/test", "compiler-rt/include", "compiler-rt/lib/sanitizer_common", "compiler-rt/lib/xray", "compiler-rt/lib/gwp_asan", "libcxxabi/test", "libcxxabi/include"]),
     "llvm-test-suite": ("https://github.com/llvm/llvm-test-suite.git", "60bd4450dcab9491c2ba2c36e69e66c992e16a33",
                         ["SingleSource/Regression", "SingleSource/UnitTests", "SingleSource/Benchmarks", "MultiSource/Benchmarks"]),
     "gcc": ("https://github.com/gcc-mirror/gcc.git", "refs/tags/releases/gcc-14.2.0", ["gcc/testsuite/g++.dg"]),
@@ -116,6 +119,22 @@ def sh(command, cwd, timeout=60, env=None):
         return None, "timed out"
 
 
+def git_retrying(command, attempts=5):
+    """Runs a git command that talks to GitHub and returns its output, trying again when it fails.
+    Our fetches leave out file contents (--filter=blob:none), so checkouts and logs fetch them as
+    they go, one request each, and GitHub sometimes drops one (HTTP 502, a closed stream). What
+    was fetched stays, so trying again carries on from there."""
+    for attempt in range(attempts):
+        run = subprocess.run(command, capture_output=True, text=True)
+        if run.returncode == 0:
+            return run.stdout
+        print(f"conformance.py: {' '.join(command[3:5])} failed (attempt {attempt + 1} of {attempts}): {run.stderr.strip()}",
+              file=sys.stderr)
+        if attempt + 1 < attempts:
+            time.sleep(10 * (attempt + 1))
+    sys.exit(f"conformance.py: {' '.join(command)} failed {attempts} times")
+
+
 def fetch(args):
     os.makedirs(args.cache, exist_ok=True)
     for name, (url, ref, paths) in PINS.items():
@@ -124,8 +143,8 @@ def fetch(args):
             subprocess.check_call(["git", "init", "-q", folder])
             subprocess.check_call(["git", "-C", folder, "remote", "add", "origin", url])
         subprocess.check_call(["git", "-C", folder, "sparse-checkout", "set", *paths])
-        subprocess.check_call(["git", "-C", folder, "fetch", "-q", "--depth", "1", "--filter=blob:none", "origin", ref])
-        subprocess.check_call(["git", "-C", folder, "checkout", "-q", "FETCH_HEAD"])
+        git_retrying(["git", "-C", folder, "fetch", "-q", "--depth", "1", "--filter=blob:none", "origin", ref])
+        git_retrying(["git", "-C", folder, "checkout", "-q", "FETCH_HEAD"])
         print(f"{name} at {ref}")
 
 
@@ -155,10 +174,12 @@ def fetch_stl(args):
         subprocess.check_call(["git", "init", "-q", folder])
         subprocess.check_call(["git", "-C", folder, "remote", "add", "origin", STL_URL])
     subprocess.check_call(["git", "-C", folder, "sparse-checkout", "set", "tests/std", "tests/universal_prefix.lst"])
-    subprocess.check_call(["git", "-C", folder, "fetch", "-q", f"--shallow-since={STL_SINCE}", "--filter=blob:none", "origin", "main"])
+    git_retrying(["git", "-C", folder, "fetch", "-q", f"--shallow-since={STL_SINCE}", "--filter=blob:none", "origin", "main"])
     # (The newest commit whose <yvals_core.h> says this update: the one before the next bump.)
-    log = subprocess.run(["git", "-C", folder, "log", "--format=%H", "-G", r"_MSVC_STL_UPDATE\s+[0-9]+L", "FETCH_HEAD", "--", "stl/inc/yvals_core.h"],
-                         capture_output=True, text=True, check=True).stdout.split()
+    # The fetch leaves out file contents (--filter=blob:none), so this log fetches each version of
+    # <yvals_core.h> from GitHub as it goes, one request each. GitHub sometimes answers one of them
+    # with HTTP 502; what was fetched stays, so trying again carries on from there.
+    log = git_retrying(["git", "-C", folder, "log", "--format=%H", "-G", r"_MSVC_STL_UPDATE\s+[0-9]+L", "FETCH_HEAD", "--", "stl/inc/yvals_core.h"]).split()
     commit = None
     for newer, bump in zip([None] + log, log):
         shown = subprocess.run(["git", "-C", folder, "show", f"{bump}:stl/inc/yvals_core.h"], capture_output=True, text=True).stdout
@@ -168,7 +189,7 @@ def fetch_stl(args):
             break
     if commit is None:
         sys.exit(f"conformance.py: no microsoft/STL commit since {STL_SINCE} has _MSVC_STL_UPDATE {update}")
-    subprocess.check_call(["git", "-C", folder, "checkout", "-q", commit])
+    git_retrying(["git", "-C", folder, "checkout", "-q", commit])
     print(f"msvc-stl at {subprocess.run(['git', '-C', folder, 'rev-parse', 'HEAD'], capture_output=True, text=True).stdout.strip()} "
           f"(_MSVC_STL_UPDATE {update})")
 
@@ -1107,6 +1128,16 @@ def stl_tests(args):
 LIBCXX = "llvm-project/libcxx"
 LIBCXX_STANDARDS = ["26", "23", "20", "17", "14", "11", "03"]
 LIBCXX_SKIP_DIRS = ("modules", "Inputs", "inputs")
+# Tests that cannot be run by this harness whatever the compiler does: (path ends with, why).
+LIBCXX_NOT_COUNTED = (
+    ("filesystems/class.directory_entry/directory_entry.mods/last_write_time.pass.cpp", "includes a private header (filesystem/time_utils.h) the harness does not put on the path"),
+    ("input.output/filesystems/convert_file_time.pass.cpp", "includes a private header (filesystem/time_utils.h) the harness does not put on the path"),
+    ("time/time.zone/time.zone.db/rules.pass.cpp", "includes a private header (tzdb/*) the harness does not put on the path"),
+    ("time/time.zone/time.zone.db/zones.pass.cpp", "includes a private header (tzdb/*) the harness does not put on the path"),
+    ("vector/exception_safety_exceptions_disabled.pass.cpp", "needs -fno-exceptions, which the harness does not model"),
+    ("coroutine.handle.noop/noop_coroutine.pass.cpp", "needs a coroutine runtime the harness does not model"),
+    ("pairs.pair/assign_pair_cxx03.pass.cpp", "tests the C++03 emulation mode, which the harness does not model"),
+)
 # What the harness makes of the machine: not Windows, as libc++'s own configuration reads it.
 LIBCXX_PREDEFINES = """#undef _MSC_VER
 #undef _MSC_FULL_VER
@@ -1199,6 +1230,9 @@ def libcxx_standard(text):
 def run_libcxx_test(args, relative):
     path = os.path.join(args.cache, LIBCXX, "test", relative)
     text = open(path, encoding="utf-8", errors="replace").read()
+    for tail, reason in LIBCXX_NOT_COUNTED:
+        if relative.endswith(tail):
+            return "not-counted", reason
     std, flags, why = libcxx_standard(text)
     if std is None:
         return "not-counted", why
@@ -1223,6 +1257,59 @@ def run_libcxx_test(args, relative):
         if rc is None:
             return "crash", out[-800:]
         errors = [line.strip() for line in out.splitlines() if line.strip().startswith("error ")]
+        return ("error", "\n".join(errors)[:800]) if errors else ("pass", "")
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+
+
+# Programs of other LLVM projects (lldb's test programs, compiler-rt's and libc++abi's tests): ordinary
+# C and C++ that clang compiles, so any error of --check is a false positive. C++ is compiled
+# against libc++'s headers as the libcxx suite is, C against the machine's C library.
+PROGRAM_DIRS = ("llvm-project/lldb/test/API", "llvm-project/compiler-rt/test", "llvm-project/libcxxabi/test")
+PROGRAM_SKIP = re.compile(r"/(Inputs|Unit|Darwin|Windows|macosx|iOS|Android|Fuchsia|FreeBSD|NetBSD|AIX|SunOS)/|-fsanitize|-fopenmp|\.test\b|XFAIL:|REQUIRES:\s*(?!x86|linux|asan|msan)\S*(arm|aarch64|riscv|ppc|win|darwin|apple|android|fuchsia|ios|hexagon|mips|s390|wasm|nvptx|amdgpu)|UNSUPPORTED:\s*(linux|x86)|-x\s*objective|-fobjc|#import\b|__attribute__\(\(objc|@interface|@implementation|-fmodules|CUDA|__global__|\bdispatch/|CoreFoundation|\bBlock_|\^\s*\(|<Foundation|<windows\.h>|<Windows\.h>")
+
+
+def program_tests(cache):
+    found = []
+    for top in PROGRAM_DIRS:
+        root = os.path.join(cache, top)
+        for folder, dirs, files in os.walk(root):
+            for name in files:
+                if os.path.splitext(name)[1] in (".c", ".cpp", ".cc", ".cxx"):
+                    found.append(os.path.relpath(os.path.join(folder, name), os.path.join(cache, "llvm-project")).replace(os.sep, "/"))
+    return sorted(found)
+
+
+def run_program_test(args, relative):
+    path = os.path.join(args.cache, "llvm-project", relative)
+    text = open(path, encoding="utf-8", errors="replace").read()
+    if PROGRAM_SKIP.search("/" + relative) or PROGRAM_SKIP.search(text) or OTHER_HOST.search(text):
+        return "not-counted", "a mode, target or host we do not compile"
+    cxx = not path.endswith(".c")
+    root = os.path.join(args.cache, LIBCXX)
+    folder = tempfile.mkdtemp(prefix="uc-conf-")
+    try:
+        llvm = os.path.join(args.cache, "llvm-project")
+        includes = ([os.path.join(HERE, "libcxx"), os.path.join(root, "include"), os.path.join(llvm, "libcxxabi", "include")] if cxx else []) + [
+            os.path.join(llvm, "compiler-rt", "include"), os.path.join(llvm, "compiler-rt", "lib"), os.path.join(llvm, "compiler-rt", "lib", "sanitizer_common"),
+            os.path.join(llvm, "compiler-rt", "test", "sanitizer_common"), os.path.dirname(path)]
+        # (What the RUN lines define with -D, and what lldb's Makefiles do: "-DRT=\"%shared_libasan\"" is some string.)
+        extra = "#define LLDB_TEST_API\n#define LLDB_DYLIB_EXPORT\n" + ("#define _GNU_SOURCE 1\n" if cxx else "")
+        for run_line in re.findall(r"RUN:(.*)", text):
+            for m in re.finditer(r"\s-D\s*([A-Za-z_]\w*)(?:=(\S*))?", run_line):
+                value = (m.group(2) or "1").replace('\\"', '"')
+                extra += f"#define {m.group(1)} {re.sub(r'%[A-Za-z_]+', 'x', value)}\n"
+        write_job(folder, path, "c++" if cxx else "c", (std_defines("-std=c++17", True) if cxx else "") + extra, includes)
+        job = [l for l in open(os.path.join(folder, "t.job")).read().split("\n") if l and not (l.startswith("S ") and l[2:].startswith(SYSROOT))]
+        job += [f"S {os.path.join(args.cache, 'llvm-project', 'clang', 'lib', 'Headers')}", "S /usr/include", "S /usr/include/x86_64-linux-gnu"]
+        with open(os.path.join(folder, "t.job"), "w") as f:
+            f.write("\n".join(job) + "\n")
+        rc, out = run_frontend(args.ucc_frontend, folder, ir=False, check=True)
+        if rc is None:
+            return "crash", out[-800:]
+        errors = [line.strip() for line in out.splitlines() if line.strip().startswith("error ")]
+        if any("file not found" in e for e in errors):
+            return "not-counted", "needs a header this machine lacks"
         return ("error", "\n".join(errors)[:800]) if errors else ("pass", "")
     finally:
         shutil.rmtree(folder, ignore_errors=True)
@@ -1273,6 +1360,9 @@ def run(args):
                        for top in SINGLE_SOURCE_DIRS for f, _, names in os.walk(os.path.join(root, top))
                        for n in names if n.endswith(".c") and not SINGLE_SOURCE_SKIP.search("/" + os.path.relpath(os.path.join(f, n), root).replace(os.sep, "/")))
         one = lambda t: run_single_source_test(args, os.path.join(root, t))
+    elif args.suite == "programs":
+        tests = program_tests(args.cache)
+        one = lambda t: run_program_test(args, t)
     elif args.suite == "libcxx":
         tests = libcxx_tests(args.cache)
         one = lambda t: run_libcxx_test(args, t)
@@ -1360,7 +1450,7 @@ def main():
     p = sub.add_parser("fetch-stl", help="the MSVC STL's tests, for the STL on INCLUDE (Windows)")
     p.add_argument("--cache", required=True)
     p = sub.add_parser("run")
-    p.add_argument("suite", choices=["torture", "singlesource", "multisource", "multisource-cxx", "singlesource-cxx", "msvc-stl", "clang-verify", "clang-accept", "clang-valid", "libcxx", "gxx-run", "gxx-accept"])
+    p.add_argument("suite", choices=["torture", "singlesource", "multisource", "multisource-cxx", "singlesource-cxx", "msvc-stl", "clang-verify", "clang-accept", "clang-valid", "programs", "libcxx", "gxx-run", "gxx-accept"])
     p.add_argument("--shard", help="msvc-stl: k/n, every n-th test from the k-th")
     p.add_argument("--cache", required=True)
     p.add_argument("--ucc-frontend", help="ucc-frontend (every suite but singlesource-cxx)")

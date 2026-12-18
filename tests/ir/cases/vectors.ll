@@ -101,8 +101,8 @@ L0:
   %v41 = alloca double, align 8
   %v42 = alloca double, align 8
   %v44 = getelementptr inbounds i8, ptr %ret, i64 0
-  %v45 = alloca <2 x double>, align 1
-  %v46 = alloca <2 x double>, align 1
+  %v45 = alloca <2 x double>, align 16
+  %v46 = alloca <2 x double>, align 16
   store double %a0, ptr %v41, align 8
   store double %a1, ptr %v42, align 8
   store <2 x double> zeroinitializer, ptr %v45, align 1
@@ -159,7 +159,7 @@ define dso_local double @"?lane@@YANU__m128d@@H@Z"(<2 x double> %a0, i32 %a1) {
 L0:
   %v51 = alloca <2 x double>, align 1
   %v52 = alloca i32, align 4
-  %v54 = alloca <2 x double>, align 1
+  %v54 = alloca <2 x double>, align 16
   store <2 x double> %a0, ptr %v51, align 1
   store i32 %a1, ptr %v52, align 4
   %t0 = load <2 x double>, ptr %v51, align 1
@@ -230,24 +230,24 @@ L0:
 define dso_local i32 @"?run@@YAHXZ"() {
 L0:
   %m0 = alloca [32 x i8], align 16
-  %v66 = alloca <4 x float>, align 1
-  %v67 = alloca <4 x float>, align 1
-  %v68 = alloca <4 x float>, align 1
-  %v69 = alloca <4 x float>, align 1
-  %v70 = alloca <4 x float>, align 1
-  %v71 = alloca <4 x i32>, align 1
-  %v72 = alloca <4 x i32>, align 1
-  %v73 = alloca <4 x i32>, align 1
-  %v74 = alloca <2 x double>, align 1
-  %v75 = alloca <2 x i64>, align 1
-  %v76 = alloca <2 x double>, align 1
-  %v77 = alloca <4 x i32>, align 1
+  %v66 = alloca <4 x float>, align 16
+  %v67 = alloca <4 x float>, align 16
+  %v68 = alloca <4 x float>, align 16
+  %v69 = alloca <4 x float>, align 16
+  %v70 = alloca <4 x float>, align 16
+  %v71 = alloca <4 x i32>, align 16
+  %v72 = alloca <4 x i32>, align 16
+  %v73 = alloca <4 x i32>, align 16
+  %v74 = alloca <2 x double>, align 16
+  %v75 = alloca <2 x i64>, align 16
+  %v76 = alloca <2 x double>, align 16
+  %v77 = alloca <4 x i32>, align 16
   %v78 = alloca [32 x i8], align 16
   %v79 = alloca [32 x i8], align 16
   %v80 = alloca [48 x i8], align 16
-  %v81 = alloca <4 x double>, align 1
-  %v82 = alloca <4 x double>, align 1
-  %v83 = alloca <4 x float>, align 1
+  %v81 = alloca <4 x double>, align 32
+  %v82 = alloca <4 x double>, align 32
+  %v83 = alloca <4 x float>, align 16
   store <4 x float> zeroinitializer, ptr %v66, align 1
   %t0 = sitofp i32 1 to float
   store float %t0, ptr %v66, align 4

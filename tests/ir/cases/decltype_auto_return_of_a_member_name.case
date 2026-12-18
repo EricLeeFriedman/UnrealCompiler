@@ -1,0 +1,14 @@
+struct Counter {
+    int x = 3;
+    long y = 4;
+    decltype(auto) first() const { return x; }
+    decltype(auto) second() { return y; }
+    decltype(auto) both() { return (x); }
+};
+int run() {
+    Counter c;
+    auto a = c.first();
+    auto b = c.second();
+    c.both() = 9;
+    return a * 100 + (int)b * 10 + c.x;
+}

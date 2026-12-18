@@ -1086,9 +1086,12 @@ Sema reports an error only where the program is surely wrong. `sema_report(s, to
 code)` adds a `SemaDiag` (token, severity, `DiagCode`) to `Sema::diags`, once for each token and
 code, at most 256. The list is empty, and costs nothing, unless something is reported. The text
 of a code is our own wording (`sema_diag_text`); the conformance harness compares lines and
-severity, not wording. Where sema cannot tell, it says nothing: an unresolved name, a type that
-depends on a template parameter, and a template pattern that was never instantiated are not
-reported.
+severity, not wording. Where sema cannot tell, it says nothing: a type that depends on a template
+parameter and a template pattern that was never instantiated are not reported, and a name that
+does not resolve is reported (as an undeclared identifier or an unknown type name) only when no
+declaration anywhere in the translation unit has that name, so no scope, base class or namespace
+could supply it. A translation unit that is or imports a C++20 module is not judged for such
+names, since what a module exports is not read.
 
 `ucc-frontend --check` types every expression of every body, as `--types` does, and prints sema's diagnostics after the
 parser's as `error <file>(<line>): <text>` (or `warning`). They are counted in the `errors` figure

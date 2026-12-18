@@ -14,23 +14,23 @@ L0:
   store i32 5, ptr %v29, align 4
   call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m0, ptr align 4 %v27, i64 4, i1 false)
   %t0 = load i32, ptr %m0, align 4
-  %t1 = call i32 @"?by_value@S@@QEAAHU1@@Z"(i32 %t0)
-  %t2 = call i32 @"?by_ref@S@@QEAAHAEBU1@H@Z"(ptr %v27, i32 4)
+  %t1 = call i32 @"?by_value@S@@SAHU1@@Z"(i32 %t0)
+  %t2 = call i32 @"?by_ref@S@@SAHAEBU1@H@Z"(ptr %v27, i32 4)
   %t3 = mul nsw i32 %t2, 10
   %t4 = add nsw i32 %t1, %t3
-  %t5 = call i32 @"??$deduced@AEAUS@@@S@@QEAAHAEAU0@H@Z"(ptr %v27, i32 5)
+  %t5 = call i32 @"??$deduced@AEAUS@@@S@@SAHAEAU0@H@Z"(ptr %v27, i32 5)
   %t6 = mul nsw i32 %t5, 100
   %t7 = add nsw i32 %t4, %t6
-  %t8 = call i32 @"??$deduced@AEBUS@@@S@@QEAAHAEBU0@H@Z"(ptr %v28, i32 2)
+  %t8 = call i32 @"??$deduced@AEBUS@@@S@@SAHAEBU0@H@Z"(ptr %v28, i32 2)
   %t9 = add nsw i32 %t7, %t8
-  %t10 = call i32 @"?by_ref@S@@QEAAHAEBU1@H@Z"(ptr %v29, i32 1)
+  %t10 = call i32 @"?by_ref@S@@SAHAEBU1@H@Z"(ptr %v29, i32 1)
   %t11 = add nsw i32 %t9, %t10
-  %t12 = call i32 @"??$deduced@AEAUD@@@S@@QEAAHAEAUD@@H@Z"(ptr %v29, i32 2)
+  %t12 = call i32 @"??$deduced@AEAUD@@@S@@SAHAEAUD@@H@Z"(ptr %v29, i32 2)
   %t13 = add nsw i32 %t11, %t12
   ret i32 %t13
 }
 
-define linkonce_odr dso_local i32 @"?by_value@S@@QEAAHU1@@Z"(i32 %a0) comdat {
+define linkonce_odr dso_local i32 @"?by_value@S@@SAHU1@@Z"(i32 %a0) comdat {
 L0:
   %v14 = alloca [4 x i8], align 4
   store i32 %a0, ptr %v14, align 4
@@ -38,9 +38,9 @@ L0:
   ret i32 %t0
 }
 
-$"?by_value@S@@QEAAHU1@@Z" = comdat any
+$"?by_value@S@@SAHU1@@Z" = comdat any
 
-define linkonce_odr dso_local i32 @"?by_ref@S@@QEAAHAEBU1@H@Z"(ptr %a0, i32 %a1) comdat {
+define linkonce_odr dso_local i32 @"?by_ref@S@@SAHAEBU1@H@Z"(ptr %a0, i32 %a1) comdat {
 L0:
   %v16 = alloca ptr, align 8
   %v17 = alloca i32, align 4
@@ -53,9 +53,9 @@ L0:
   ret i32 %t3
 }
 
-$"?by_ref@S@@QEAAHAEBU1@H@Z" = comdat any
+$"?by_ref@S@@SAHAEBU1@H@Z" = comdat any
 
-define linkonce_odr dso_local i32 @"??$deduced@AEAUS@@@S@@QEAAHAEAU0@H@Z"(ptr %a0, i32 %a1) comdat {
+define linkonce_odr dso_local i32 @"??$deduced@AEAUS@@@S@@SAHAEAU0@H@Z"(ptr %a0, i32 %a1) comdat {
 L0:
   %v20 = alloca ptr, align 8
   %v21 = alloca i32, align 4
@@ -68,9 +68,9 @@ L0:
   ret i32 %t3
 }
 
-$"??$deduced@AEAUS@@@S@@QEAAHAEAU0@H@Z" = comdat any
+$"??$deduced@AEAUS@@@S@@SAHAEAU0@H@Z" = comdat any
 
-define linkonce_odr dso_local i32 @"??$deduced@AEBUS@@@S@@QEAAHAEBU0@H@Z"(ptr %a0, i32 %a1) comdat {
+define linkonce_odr dso_local i32 @"??$deduced@AEBUS@@@S@@SAHAEBU0@H@Z"(ptr %a0, i32 %a1) comdat {
 L0:
   %v20 = alloca ptr, align 8
   %v21 = alloca i32, align 4
@@ -83,9 +83,9 @@ L0:
   ret i32 %t3
 }
 
-$"??$deduced@AEBUS@@@S@@QEAAHAEBU0@H@Z" = comdat any
+$"??$deduced@AEBUS@@@S@@SAHAEBU0@H@Z" = comdat any
 
-define linkonce_odr dso_local i32 @"??$deduced@AEAUD@@@S@@QEAAHAEAUD@@H@Z"(ptr %a0, i32 %a1) comdat {
+define linkonce_odr dso_local i32 @"??$deduced@AEAUD@@@S@@SAHAEAUD@@H@Z"(ptr %a0, i32 %a1) comdat {
 L0:
   %v20 = alloca ptr, align 8
   %v21 = alloca i32, align 4
@@ -98,7 +98,7 @@ L0:
   ret i32 %t3
 }
 
-$"??$deduced@AEAUD@@@S@@QEAAHAEAUD@@H@Z" = comdat any
+$"??$deduced@AEAUD@@@S@@SAHAEAUD@@H@Z" = comdat any
 
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 

@@ -1895,6 +1895,7 @@ struct Set {
     Entity using_class;  // while using_depth is not 0: the class the outermost one is in, if in a class
     u32 before;        // a token: what is declared from it on is not found by unqualified lookup; 0 for no limit
     u32 directives_at; // an operator's token, where `before` is 0: the using-directives of blocks open there count
+    bool shifted;      // the explicit object function being added is given its object as its first argument
     u8 phase;          // which declarations are added now: 0 all, 1 those before `before`, 2 those from it on
     bool adl_all;      // the arguments' namespaces are looked in whole, whatever `before` is
     bool overflow;     // more candidates than are looked at: nothing is decided
@@ -1935,6 +1936,16 @@ bool is_static_member(Sema* s, u32 fn) {
     if (name == kNameOperatorNew || name == kNameOperatorNewArray || name == kNameOperatorDelete || name == kNameOperatorDeleteArray) return true;
     const DeclSyntax* sx = syntax_or_null(s, fn);
     return sx != nullptr && (sx->extra & kSyntaxStatic) != 0;
+}
+
+// Whether function `fn` is declared with an explicit object parameter, "f(this S self)": the
+// same type as a static member's of the same parameters, and not a redeclaration of it.
+bool has_explicit_object_param(const Parser* p, u32 fn) {
+    for (u32 c = p->decls.data[fn].first_child; c != 0; c = p->decls.data[c].next) {
+        if (p->decls.data[c].kind != DeclKind::Param || p->scopes.data[p->decls.data[c].scope].owner != fn) continue;
+        return (p->decls.data[c].reserved & kParamExplicitObject) != 0;
+    }
+    return false;
 }
 
 namespace {
@@ -2174,18 +2185,22 @@ void add_candidate(Set* set, u32 decl, u32 inst, const Expr* object, const Expr*
         explicit_object = (p->decls.data[child].reserved & kParamExplicitObject) != 0;
         break;
     }
-    if (explicit_object && object != nullptr && object->type != 0 && argc < kMaxArgs) {
+    if (explicit_object && !set->shifted && object != nullptr && object->type != 0 && argc < kMaxArgs) {
         // The object is the first argument, converted to the "this" parameter, which is the
         // function's first: the call is of a function that takes it as any other argument.
         Expr shifted[kMaxArgs];  // plain-data-ok: filled below, up to argc + 1
         shifted[0] = *object;
         for (u32 i = 0; i < argc; ++i) shifted[i + 1] = args[i];
         u32 before = set->list.count;
+        set->shifted = true;
         add_candidate(set, decl, inst, nullptr, shifted, argc + 1, reversed);
+        set->shifted = false;
         if (set->list.count > before) set->list.data[before].has_object = true;
         return;
     }
-    if (explicit_object) object = nullptr;  // (named by its class, "S::f(s, 1)": the object is the first argument)
+    // (Named by its class, "S::f(s, 1)", it has no object to take as its first argument: no call, as
+    // for any member that is not static.)
+    if (explicit_object && !set->shifted) return;
     bool deduced = false;
     if (c.is_template) {
         // First what is cheap to see: a parameter that could not take its argument whatever
@@ -2521,7 +2536,7 @@ void add_scope_candidates(Set* set, u32 first, u32 inst, const Expr* object, con
                 QualType other = expr_decl_type(s, have.decl, have.inst);
                 // (Not one with another requires-clause: another function, "B& operator=(const B&)
                 // requires copyable<T> && trivial<T> = default;" beside one that copies by hand.)
-                if (other != 0 && canonical(s, other) == canonical(s, type) && same_trailing_clause(s, x, have.decl)) again = true;
+                if (other != 0 && canonical(s, other) == canonical(s, type) && same_trailing_clause(s, x, have.decl) && has_explicit_object_param(p, x) == has_explicit_object_param(p, have.decl)) again = true;
             }
             if (again) continue;
         }

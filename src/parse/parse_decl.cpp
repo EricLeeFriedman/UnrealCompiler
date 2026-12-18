@@ -1452,7 +1452,7 @@ u32 declare_entity(Parser* p, DeclSpec* ds, Declarator* d, DeclCtx ctx) {
     // A function whose first parameter is "this T self" takes its object as that parameter, as a
     // static member does.
     for (u32 c2 = kind == DeclKind::Function ? p->decls.data[decl].first_child : 0; c2 != 0; c2 = p->decls.data[c2].next) {
-        if (p->decls.data[c2].kind != DeclKind::Param || p->scopes.data[p->decls.data[c2].scope].owner != decl) continue;
+        if (p->decls.data[c2].kind != DeclKind::Param) continue;
         if (p->decls.data[c2].reserved & kParamExplicitObject) syntax->extra |= kSyntaxStatic;
         break;
     }

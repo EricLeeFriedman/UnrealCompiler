@@ -4092,6 +4092,13 @@ u32 pick_function(Sema* s, u32 first, u32 inst, u32 argc, u32 object_quals, bool
         const Decl& d = p->decls.data[x];
         if (d.scope != scope) continue;
         if (d.kind != DeclKind::Function) return 0;  // a template, a using-declaration
+        // (One that takes its object as a parameter, "f(this S)", is not one of those the count of
+        // arguments picks from: it is the same type as a static member's, and the object is
+        // another argument. A call it may be meant for is resolved with the arguments.)
+        if (has_explicit_object_param(p, x)) {
+            *certain = false;
+            continue;
+        }
         // (A member of a class template constrained by a requires-clause of its own: not a
         // function of an instance where the clause fails. Two may have the same type, "void
         // Set(const FVector&, const FVector&) requires(Mask == A)" and "... requires(Mask == B)",
@@ -5977,6 +5984,16 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
             while (operand != 0 && p->nodes.data[operand].kind == NodeKind::Paren) operand = p->nodes.data[operand].first;
             if (operand != 0 && p->nodes.data[operand].kind == NodeKind::Name && p->nodes.data[operand].ref != 0 &&
                 p->decls.data[p->nodes.data[operand].ref].kind == DeclKind::Function) {
+                // (Not of members one of which takes its object as a parameter, "(&C::c)()" of
+                // "c(this const C&)", "c() &" and "static c(int = 0)": the pointer has no object to
+                // call a member on, which the call "c()" has, and no function is told here.)
+                const Decl& named_fn = p->decls.data[p->nodes.data[operand].ref];
+                if (p->scopes.data[named_fn.scope].kind == ScopeKind::Class) {
+                    const u32* latest = p->names.find((u64{named_fn.scope} << 32) | named_fn.name);
+                    for (u32 x = latest != nullptr ? *latest : 0, count = 0; x != 0 && count < 256; x = p->decls.data[x].prev_named, ++count) {
+                        if (p->decls.data[x].scope == named_fn.scope && p->decls.data[x].kind == DeclKind::Function && has_explicit_object_param(p, x)) return unknown();
+                    }
+                }
                 inner = p->nodes.data[operand];
                 target = &inner;
             }

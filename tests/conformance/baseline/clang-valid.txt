@@ -916,7 +916,14 @@ CodeGen/ms-anonymous-struct.c
 CodeGen/ms-barriers-intrinsics.c
 CodeGen/ms-declspecs.c
 CodeGen/ms-declspecs.cpp
+CodeGen/ms-inline-asm-64.c
 CodeGen/ms-inline-asm-EVEN.c
+CodeGen/ms-inline-asm-align.c
+CodeGen/ms-inline-asm-enums.cpp
+CodeGen/ms-inline-asm-functions.c
+CodeGen/ms-inline-asm-static-variable.c
+CodeGen/ms-inline-asm-variables.c
+CodeGen/ms-inline-asm.cpp
 CodeGen/ms-intrinsics-cpuid.c
 CodeGen/ms-mm-align.c
 CodeGen/ms-volatile.c
@@ -927,6 +934,7 @@ CodeGen/ms_struct-bitfield-2.c
 CodeGen/ms_struct-bitfield-3.c
 CodeGen/ms_struct-bitfield-init.c
 CodeGen/ms_struct.c
+CodeGen/ms_this.cpp
 CodeGen/msvc_pragma_alloc_text.cpp
 CodeGen/mult-alt-x86.c
 CodeGen/no-builtin-2.c
@@ -1702,6 +1710,8 @@ CodeGenCXX/mips-size_t-ptrdiff_t.cpp
 CodeGenCXX/move-assignment.cpp
 CodeGenCXX/ms-constexpr-static-data-member.cpp
 CodeGenCXX/ms-inheriting-ctor.cpp
+CodeGenCXX/ms-inline-asm-fields.cpp
+CodeGenCXX/ms-inline-asm-return.cpp
 CodeGenCXX/ms-integer-static-data-members-exported.cpp
 CodeGenCXX/ms-integer-static-data-members.cpp
 CodeGenCXX/ms-local-vft-alias-comdat.cpp

@@ -13240,7 +13240,11 @@ static bool range_member(Sema* s, u32 function, const Expr& over, Str word, u32*
 static bool range_free(Sema* s, u32 function, const Expr& over, Str word, u32* fn, u32* inst, Expr* result) {
     const Type c = canonical_type(s, over.type);
     StrId id = {};
-    if (c.kind != TypeKind::Record || !strtab_find(&s->p->pp->session->idents, word, &id)) return false;
+    // (Of a class, or of a pointer to one, whose begin and end argument-dependent lookup finds:
+    // "for (const FActiveGameplayEffect& Effect : &ActiveGameplayEffects)" by the container's
+    // friends "begin(const FActiveGameplayEffectsContainer*)" and "end(...)".)
+    bool to_class = c.kind == TypeKind::Pointer && canonical_type(s, c.a).kind == TypeKind::Record;
+    if ((c.kind != TypeKind::Record && !to_class) || !strtab_find(&s->p->pp->session->idents, word, &id)) return false;
     OverloadResult r = resolve_call(s, function, 0, id.value, 0, nullptr, &over, 1, true, nullptr, 0);
     if (r.kind != Overload::Chosen || r.value.type == 0) return false;
     *fn = r.decl;

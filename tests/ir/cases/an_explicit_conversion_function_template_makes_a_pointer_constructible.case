@@ -1,0 +1,37 @@
+// TObjectPtr's "template <typename U> explicit operator U*() const" makes a const FProperty* by
+// direct-initialization ([over.match.conv]), so TNotNull<const FProperty*>'s constructor is a
+// candidate, explicit, and the call takes the TNotNull<const UField*> overload.
+template <class T, class... A> inline constexpr bool is_constructible_v = __is_constructible(T, A...);
+template <class F, class T> inline constexpr bool is_convertible_v = __is_convertible_to(F, T);
+template <typename T, typename... A> struct TImplicit { static constexpr bool value = false; };
+template <typename T, typename A> struct TImplicit<T, A> { static constexpr bool value = is_convertible_v<A, T>; };
+template <typename T>
+struct TNotNull {
+  T Val;
+  template <typename... A>
+    requires(is_constructible_v<T, A...>)
+  explicit(!TImplicit<T, A...>::value) TNotNull(A&&... Args) : Val((A&&)Args...) {}
+  TNotNull(const TNotNull&) = default;
+};
+struct UField { int a; };
+struct UStruct : UField { int b; };
+struct UScriptStruct : UStruct { int c; };
+struct FProperty { int p; };
+template <typename T> struct TObjectPtr {
+  T* P;
+  operator T*() const { return P; }
+  template <typename U> explicit operator U*() const { return (U*)P; }
+  explicit operator bool() const { return P != nullptr; }
+};
+struct FStructProperty { TObjectPtr<UScriptStruct> Struct; };
+static_assert(is_constructible_v<const FProperty*, TObjectPtr<UScriptStruct>&>);
+static_assert(!is_convertible_v<TObjectPtr<UScriptStruct>&, const FProperty*>);
+int Title(TNotNull<const UField*> F) { return F.Val->a; }
+int Title(TNotNull<const FProperty*> P) { return P.Val->p + 100; }
+int Use(const FStructProperty* S) { return S->Struct ? Title(S->Struct) : 0; }
+int run() {
+  UScriptStruct u = {};
+  u.a = 7;
+  FStructProperty sp = {{&u}};
+  return Use(&sp);
+}

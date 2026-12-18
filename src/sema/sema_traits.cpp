@@ -2339,6 +2339,7 @@ bool trait_value(Sema* s, Trait trait, const QualType* types, u32 count, Value* 
                     // explicit ones counted.)
                     Expr object = expr_of_declared(s, types[1], false);
                     Expr scalar = {};
+                    u32 explicit_inst = 0;
                     if (object.type != 0 && class_scalar_conversion(s, object, true, &scalar) == 0) {
                         result = Answer::No;
                     } else if (trait == Trait::IsConstructible && object.type != 0 && class_scalar_conversion(s, object, false, &scalar) == 0) {
@@ -2349,6 +2350,14 @@ bool trait_value(Sema* s, Trait trait, const QualType* types, u32 count, Value* 
                         QualType class_type = source.kind == TypeKind::LValueRef || source.kind == TypeKind::RValueRef ? canonical(s, source.a) : canonical(s, types[1]);
                         result = answer(class_conversion_to(s, class_type, types[0], &converter_inst, true) != 0);
                     } else if (trait == Trait::IsConstructible && converts(s, types[1], types[0], why) == Answer::Yes) {
+                        result = Answer::Yes;
+                    } else if (trait == Trait::IsConstructible && object.type != 0 &&
+                               class_conversion_to(s, source.kind == TypeKind::LValueRef || source.kind == TypeKind::RValueRef ? canonical(s, source.a) : canonical(s, types[1]),
+                                                   types[0], &explicit_inst, true) != 0) {
+                        // (Or an explicit one that gives the type itself: TObjectPtr's "template
+                        // <typename U> explicit operator U*() const" for
+                        // "std::is_constructible_v<const FProperty*, TObjectPtr<UScriptStruct>&>",
+                        // [over.match.conv].)
                         result = Answer::Yes;
                     } else if (object.type != 0 && class_scalar_conversion(s, object, true, &scalar) == 1 && scalar.type != 0 && !is_unresolved(s, scalar.type) &&
                                canonical_type(s, types[0]).kind == TypeKind::Pointer && canonical_type(s, scalar.type).kind == TypeKind::Pointer) {

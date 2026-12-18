@@ -7113,6 +7113,19 @@ static bool eval_binary_plain(Eval* e, u32 node, const Node& n, Value* out, u32 
         // (Likewise where A is only not worked out here, a trait this does not compute:
         // B that is false decides "A && B", and B that is true "A || B".)
         Why first = e->why;
+        // ("sizeof(T) == 0" of a closure laid out only once it is generated: no object has size
+        // 0, so false whatever its size, as UE's TIsContiguousContainer asks of a lambda given
+        // where a TArrayView or a TFunctionRef is taken.)
+        if (first == Why::Closure && (op == Tok::EqualEqual || op == Tok::ExclaimEqual) && right != 0 && s->p->nodes.data[n.first].kind == NodeKind::Sizeof) {
+            Value zero = {};
+            Eval probe = *e;
+            probe.why = Why::None;
+            if (eval(&probe, right, &zero, depth + 1) && zero.object == 0 && zero.bits == 0) {
+                e->why = Why::None;
+                *out = bool_value(s, op == Tok::ExclaimEqual);
+                return true;
+            }
+        }
         if (first == Why::Substitution || (op != Tok::AmpAmp && op != Tok::PipePipe) || right == 0) return false;
         e->why = Why::None;
         Value b = {};

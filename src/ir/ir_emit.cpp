@@ -18430,6 +18430,15 @@ void range_for_statement(Emit* e, u32 node) {
         }
     }
     if (e->why != nullptr) return;
+    if (!over.is_lvalue && over.scalar.kind == kPointer) {
+        // A pointer that is a value, "for (const X& x : &Container)": "auto&& __range" holds it,
+        // for begin and end to be given it.
+        Str slot = temp_slot(e, 8, 8);
+        ensure_block(e);
+        putf(e->out, "  store ptr %.*s, ptr %.*s, align 8\n", S(over.text), S(slot));
+        over.text = slot;
+        over.is_lvalue = true;
+    }
     if (!over.is_lvalue) {
         fail(e, "a range-based for over a value that is not an object");
         return;

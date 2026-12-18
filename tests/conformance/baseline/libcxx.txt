@@ -3489,6 +3489,7 @@ std/language.support/support.coroutines/end.to.end/generator.pass.cpp
 std/language.support/support.coroutines/end.to.end/go.pass.cpp
 std/language.support/support.coroutines/end.to.end/multishot_func.pass.cpp
 std/language.support/support.coroutines/end.to.end/oneshot_func.pass.cpp
+std/language.support/support.dynamic/align_val_t.pass.cpp
 std/language.support/support.dynamic/alloc.errors/bad.alloc/bad_alloc.pass.cpp
 std/language.support/support.dynamic/alloc.errors/new.badlength/bad_array_new_length.pass.cpp
 std/language.support/support.dynamic/alloc.errors/new.handler/new_handler.pass.cpp

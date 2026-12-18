@@ -234,6 +234,7 @@ cpp0x/auto35.C
 cpp0x/auto36.C
 cpp0x/auto37.C
 cpp0x/auto38.C
+cpp0x/auto45.C
 cpp0x/auto46.C
 cpp0x/auto47.C
 cpp0x/auto53.C
@@ -921,6 +922,7 @@ cpp0x/lambda/lambda-variadic1.C
 cpp0x/lambda/lambda-variadic12.C
 cpp0x/lambda/lambda-variadic14a.C
 cpp0x/lambda/lambda-variadic15.C
+cpp0x/lambda/lambda-variadic3.C
 cpp0x/lambda/lambda-variadic4.C
 cpp0x/lambda/lambda-variadic6.C
 cpp0x/lambda/lambda-variadic9.C
@@ -1247,6 +1249,7 @@ cpp0x/sfinae46.C
 cpp0x/sfinae47.C
 cpp0x/sfinae48.C
 cpp0x/sfinae49.C
+cpp0x/sfinae5.C
 cpp0x/sfinae50.C
 cpp0x/sfinae51.C
 cpp0x/sfinae52.C
@@ -1265,6 +1268,7 @@ cpp0x/sfinae64.C
 cpp0x/sfinae66.C
 cpp0x/sfinae67.C
 cpp0x/sfinae68.C
+cpp0x/sfinae7.C
 cpp0x/sfinae8.C
 cpp0x/static_assert16.C
 cpp0x/static_assert17.C
@@ -1351,6 +1355,7 @@ cpp0x/variadic1.C
 cpp0x/variadic101.C
 cpp0x/variadic102.C
 cpp0x/variadic105.C
+cpp0x/variadic106.C
 cpp0x/variadic107.C
 cpp0x/variadic108.C
 cpp0x/variadic109.C
@@ -1488,6 +1493,7 @@ cpp1y/auto-fn30.C
 cpp1y/auto-fn33.C
 cpp1y/auto-fn39.C
 cpp1y/auto-fn4.C
+cpp1y/auto-fn40.C
 cpp1y/auto-fn42.C
 cpp1y/auto-fn43.C
 cpp1y/auto-fn48.C
@@ -1658,6 +1664,7 @@ cpp1y/lambda-generic-variadic14.C
 cpp1y/lambda-generic-variadic16.C
 cpp1y/lambda-generic-variadic17.C
 cpp1y/lambda-generic-variadic19.C
+cpp1y/lambda-generic-variadic20.C
 cpp1y/lambda-generic-variadic4.C
 cpp1y/lambda-generic-variadic6.C
 cpp1y/lambda-generic-variadic7.C
@@ -2308,6 +2315,7 @@ cpp2a/constexpr-virtual9.C
 cpp2a/cplusplus.C
 cpp2a/desig14.C
 cpp2a/desig17.C
+cpp2a/desig19.C
 cpp2a/desig22.C
 cpp2a/desig24.C
 cpp2a/desig26.C
@@ -2652,11 +2660,13 @@ ext/complex5.C
 ext/complex6.C
 ext/complit13.C
 ext/complit2.C
+ext/complit5.C
 ext/complit6.C
 ext/complit9.C
 ext/cond1.C
 ext/cond5.C
 ext/construct1.C
+ext/desig1.C
 ext/desig5.C
 ext/desig6.C
 ext/dllexport2a.cc
@@ -2674,6 +2684,7 @@ ext/gnu-inline-global-redecl.C
 ext/has_nothrow_constructor-2.C
 ext/has_nothrow_copy-8.C
 ext/has_trivial_destructor-2.C
+ext/init1.C
 ext/integer-pack5.C
 ext/interface1a.cc
 ext/interface2b.cc
@@ -2736,6 +2747,7 @@ ext/packed9.C
 ext/pr114409-2.C
 ext/pr114691.C
 ext/pr17577.C
+ext/pr27019.C
 ext/pr53605.C
 ext/pr58834.C
 ext/pr69145-1.C

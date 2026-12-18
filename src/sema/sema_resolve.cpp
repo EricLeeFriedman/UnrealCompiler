@@ -1881,7 +1881,7 @@ QualType read_declarator(Reader* r, QualType base, bool* has_name) {
         if (tok_is(s, one.open, Tok::LSquare)) {
             const u32* node = s->p->bounds.find(one.open);
             if (node == nullptr) {
-                if (one.close == one.open + 2) {
+                if (one.close == one.open + 2 || (s->p->lang_c && one.close == one.open + 3 && tok_is(s, one.open + 1, Tok::Star))) {  // ("[]", and C99's "[*]")
                     base = type_array(s, base, 0, true);
                 } else {
                     base = type_unresolved(s, Why::Constant, one.open);

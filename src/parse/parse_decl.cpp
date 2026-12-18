@@ -1246,6 +1246,11 @@ bool declarator_level(Parser* p, Declarator* d, u32 flags, u8* first, bool top) 
             bump(p);
             u32 saved = nest_begin(p);
             p->node = 0;
+            // (C99's "int a[static const restrict n]" and "int a[*]" of a parameter.)
+            if (p->lang_c) {
+                while (at_kw(p, Kw::static_) || at_kw(p, Kw::const_) || at_kw(p, Kw::volatile_) || at_kw(p, Kw::restrict_)) bump(p);
+                if (at(p, Tok::Star) && peek(p).kind == Tok::RSquare) bump(p);
+            }
             bool ok = at(p, Tok::RSquare) || parse_assignment_expression(p);
             nest_end(p, saved);
             if (!ok || !expect(p, Tok::RSquare, "expected ']' after the array bound")) return false;

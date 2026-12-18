@@ -7091,6 +7091,11 @@ Expr operator_expr(Typer* t, Tok op, u32 name, const Expr* operands, u32 count, 
         // A class whose operator<=> is defaulted is given an operator== of its own, defaulted
         // too ([class.compare.default]): "a == b" and "a != b" by that one.
         OverloadResult three = resolve_operator(s, t->function, kNameOperatorTok + static_cast<u32>(Tok::Spaceship), operands, count, true);
+        if (three.kind == Overload::Unknown) {
+            // (Not decided, "auto operator<=>(const S&) const = default;" whose result is not known here.)
+            note_operator(t, 0, 0, three.why);
+            return unknown();
+        }
         const DeclSyntax* tx = three.kind == Overload::Chosen && three.decl != 0 ? syntax_or_null(s, three.decl) : nullptr;
         // (Its operands either way round, "b == a" of a b that converts to a's class.)
         if (tx != nullptr && (tx->extra & kSyntaxDefaulted) && !(tx->extra & kSyntaxDeleted)) {
@@ -7638,7 +7643,7 @@ static bool class_uses_base_assignment(Sema* s, QualType self) {
 // certainly not be converted to it: an error. Only where sema is sure: not in a template, not
 // where it is only judged, and in C only a pointer made a number or a number made a pointer
 // where the number is a float, or a struct made a scalar (the rest is a warning there).
-void report_invalid_conversion(Sema* s, Typer* t, QualType type, u32 value_node, bool direct = false) {
+void report_invalid_conversion(Sema* s, Typer* t, QualType type, u32 value_node, bool direct = false, bool returned = false) {
     const Parser* p = s->p;
     if (value_node == 0 || t->in_template || t->judging || t->body_inst != 0 || s->unevaluated != 0) return;
     if (p->nodes.data[value_node].kind == NodeKind::InitList) return;
@@ -7675,6 +7680,15 @@ void report_invalid_conversion(Sema* s, Typer* t, QualType type, u32 value_node,
         if (!bad) return;
     } else {
         if (expr_converts(s, value, canonical(s, type) & ~kQualMask) != 0) return;
+        // ("return x;" of a local of a class is first taken as an rvalue, [class.copy.elision]/3: by an
+        // "operator int*() &&" of its class.)
+        const Node& named = p->nodes.data[value_node];
+        if (returned && value.category == kLvalue && from.kind == TypeKind::Record && named.kind == NodeKind::Name && named.ref != 0 &&
+            (p->decls.data[named.ref].kind == DeclKind::Param || (p->decls.data[named.ref].kind == DeclKind::Var && (p->decls.data[named.ref].flags & kDeclLocal)))) {
+            Expr moved = value;
+            moved.category = kXvalue;
+            if (expr_converts(s, moved, canonical(s, type) & ~kQualMask) != 0) return;
+        }
     }
     sema_report(s, p->nodes.data[value_node].tok, DiagSeverity::Error, DiagCode::InvalidConversion);
 }
@@ -13325,7 +13339,20 @@ u32 std_class_template(Sema* s, Str name) {
     const u32* found = ns != 0 && p->decls.data[ns].own_scope != 0 ? p->names.find((u64{p->decls.data[ns].own_scope} << 32) | wanted.value) : nullptr;
     u32 tmpl = found != nullptr ? *found : 0;
     while (tmpl != 0 && p->decls.data[tmpl].kind != DeclKind::ClassTemplate) tmpl = p->decls.data[tmpl].prev_named;
-    return tmpl;
+    if (tmpl != 0) return tmpl;
+    // (In an inline namespace of std, libc++'s "std::__1", written in each reopening of std.)
+    for (u32 open = space != nullptr ? *space : 0, steps = 0; open != 0 && steps < 64; open = p->decls.data[open].prev_named, ++steps) {
+        if (p->decls.data[open].kind != DeclKind::Namespace) continue;
+        for (u32 child = p->decls.data[open].first_child; child != 0; child = p->decls.data[child].next) {
+            const Decl& inner = p->decls.data[child];
+            if (inner.kind != DeclKind::Namespace || !(inner.flags & kDeclInline) || inner.own_scope == 0) continue;
+            const u32* in_inner = p->names.find((u64{inner.own_scope} << 32) | wanted.value);
+            u32 x = in_inner != nullptr ? *in_inner : 0;
+            while (x != 0 && p->decls.data[x].kind != DeclKind::ClassTemplate) x = p->decls.data[x].prev_named;
+            if (x != 0) return x;
+        }
+    }
+    return 0;
 }
 
 }  // namespace
@@ -15405,7 +15432,7 @@ static void check_return_values(Sema* s, Typer* t, QualType type, u32 node, u32 
         const Node& n = p->nodes.data[node];
         switch (n.kind) {
             case NodeKind::Return:
-                if (n.first != 0 && p->nodes.data[n.first].next == 0) report_invalid_conversion(s, t, type, n.first);
+                if (n.first != 0 && p->nodes.data[n.first].next == 0) report_invalid_conversion(s, t, type, n.first, false, true);
                 continue;
             case NodeKind::Body: case NodeKind::Compound: case NodeKind::If: case NodeKind::Switch: case NodeKind::While: case NodeKind::Do:
             case NodeKind::For: case NodeKind::RangeFor: case NodeKind::Label: case NodeKind::Case: case NodeKind::Default: case NodeKind::Try:

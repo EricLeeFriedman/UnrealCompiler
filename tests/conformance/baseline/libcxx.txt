@@ -1140,6 +1140,7 @@ std/containers/container.adaptors/flat.map/flat.map.modifiers/emplace_hint.pass.
 std/containers/container.adaptors/flat.map/flat.map.modifiers/erase_iter.pass.cpp
 std/containers/container.adaptors/flat.map/flat.map.modifiers/erase_iter_iter.pass.cpp
 std/containers/container.adaptors/flat.map/flat.map.modifiers/erase_key.pass.cpp
+std/containers/container.adaptors/flat.map/flat.map.modifiers/erase_key_transparent.pass.cpp
 std/containers/container.adaptors/flat.map/flat.map.modifiers/extract.pass.cpp
 std/containers/container.adaptors/flat.map/flat.map.modifiers/insert_cv.pass.cpp
 std/containers/container.adaptors/flat.map/flat.map.modifiers/insert_initializer_list.pass.cpp
@@ -1220,6 +1221,7 @@ std/containers/container.adaptors/flat.multimap/flat.multimap.modifiers/emplace_
 std/containers/container.adaptors/flat.multimap/flat.multimap.modifiers/erase_iter.pass.cpp
 std/containers/container.adaptors/flat.multimap/flat.multimap.modifiers/erase_iter_iter.pass.cpp
 std/containers/container.adaptors/flat.multimap/flat.multimap.modifiers/erase_key.pass.cpp
+std/containers/container.adaptors/flat.multimap/flat.multimap.modifiers/erase_key_transparent.pass.cpp
 std/containers/container.adaptors/flat.multimap/flat.multimap.modifiers/extract.pass.cpp
 std/containers/container.adaptors/flat.multimap/flat.multimap.modifiers/insert_cv.pass.cpp
 std/containers/container.adaptors/flat.multimap/flat.multimap.modifiers/insert_initializer_list.pass.cpp
@@ -3515,6 +3517,7 @@ std/language.support/support.dynamic/new.delete/new.delete.array/new.size_nothro
 std/language.support/support.dynamic/new.delete/new.delete.array/new.size_nothrow.pass.cpp
 std/language.support/support.dynamic/new.delete/new.delete.array/new.size_nothrow.replace.indirect.pass.cpp
 std/language.support/support.dynamic/new.delete/new.delete.array/new.size_nothrow.replace.pass.cpp
+std/language.support/support.dynamic/new.delete/new.delete.array/sized_delete_array.pass.cpp
 std/language.support/support.dynamic/new.delete/new.delete.array/sized_delete_array11.pass.cpp
 std/language.support/support.dynamic/new.delete/new.delete.array/sized_delete_array_calls_unsized_delete_array.pass.cpp
 std/language.support/support.dynamic/new.delete/new.delete.dataraces/not_testable.pass.cpp
@@ -3535,6 +3538,7 @@ std/language.support/support.dynamic/new.delete/new.delete.single/new.size_nothr
 std/language.support/support.dynamic/new.delete/new.delete.single/new.size_nothrow.pass.cpp
 std/language.support/support.dynamic/new.delete/new.delete.single/new.size_nothrow.replace.indirect.pass.cpp
 std/language.support/support.dynamic/new.delete/new.delete.single/new.size_nothrow.replace.pass.cpp
+std/language.support/support.dynamic/new.delete/new.delete.single/sized_delete.pass.cpp
 std/language.support/support.dynamic/new.delete/new.delete.single/sized_delete11.pass.cpp
 std/language.support/support.dynamic/new.delete/new.delete.single/sized_delete_calls_unsized_delete.pass.cpp
 std/language.support/support.dynamic/nothrow_t.pass.cpp
@@ -5088,6 +5092,7 @@ std/ranges/range.factories/range.iota.view/ctad.compile.pass.cpp
 std/ranges/range.factories/range.iota.view/ctor.default.pass.cpp
 std/ranges/range.factories/range.iota.view/ctor.first.last.pass.cpp
 std/ranges/range.factories/range.iota.view/ctor.value.bound.pass.cpp
+std/ranges/range.factories/range.iota.view/ctor.value.pass.cpp
 std/ranges/range.factories/range.iota.view/empty.pass.cpp
 std/ranges/range.factories/range.iota.view/end.pass.cpp
 std/ranges/range.factories/range.iota.view/iterator/compare.pass.cpp
@@ -7416,6 +7421,7 @@ std/utilities/tuple/tuple.tuple/tuple.helper/tuple.include.utility.pass.cpp
 std/utilities/tuple/tuple.tuple/tuple.helper/tuple_element.pass.cpp
 std/utilities/tuple/tuple.tuple/tuple.helper/tuple_size.pass.cpp
 std/utilities/tuple/tuple.tuple/tuple.helper/tuple_size_incomplete.pass.cpp
+std/utilities/tuple/tuple.tuple/tuple.helper/tuple_size_structured_bindings.pass.cpp
 std/utilities/tuple/tuple.tuple/tuple.helper/tuple_size_v.pass.cpp
 std/utilities/tuple/tuple.tuple/tuple.helper/tuple_size_value_sfinae.pass.cpp
 std/utilities/tuple/tuple.tuple/tuple.rel/eq.pass.cpp

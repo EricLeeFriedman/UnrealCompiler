@@ -1,0 +1,13 @@
+namespace ELocation { enum Type { Literal, Actor, Socket }; }
+namespace UE::Net {
+struct FSerializer {
+  inline static unsigned Changemasks[ELocation::Socket + 1];
+  inline static int Count;
+  inline static int* Last;
+  static void Set(int i, unsigned v) { Changemasks[i] = v; ++Count; Last = &Count; }
+};
+}
+int run() {
+  UE::Net::FSerializer::Set(1, 6u);
+  return int(UE::Net::FSerializer::Changemasks[1]) + UE::Net::FSerializer::Count + *UE::Net::FSerializer::Last;
+}

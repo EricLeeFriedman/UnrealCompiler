@@ -82,6 +82,7 @@ CXX/except/except.spec/p2-places-1z.cpp
 CXX/expr/expr.cast/p4-0x.cpp
 CXX/expr/expr.cond/p4.cpp
 CXX/expr/expr.const/p3-0x-nowarn.cpp
+CXX/expr/expr.const/p8-2a.cpp
 CXX/expr/expr.post/expr.ref/p3.cpp
 CXX/expr/expr.post/expr.static.cast/p3-0x.cpp
 CXX/expr/expr.post/expr.static.cast/p9-0x.cpp
@@ -493,6 +494,7 @@ SemaCXX/nothrow-as-noexcept-ctor.cpp
 SemaCXX/nullptr-98.cpp
 SemaCXX/overload-value-dep-arg.cpp
 SemaCXX/overloaded-builtin-operators-0x.cpp
+SemaCXX/overloaded-operators-display-order-crash.cpp
 SemaCXX/override-in-system-header.cpp
 SemaCXX/placement-new-ms-__noop.cpp
 SemaCXX/pr18284-crash-on-invalid.cpp

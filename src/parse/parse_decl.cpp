@@ -1287,7 +1287,7 @@ bool at_decl_specifier_keyword(Kw k) {
         case Kw::typedef_: case Kw::static_: case Kw::extern_: case Kw::register_: case Kw::thread_local_: case Kw::thread:
         case Kw::constexpr_: case Kw::constinit_: case Kw::consteval_: case Kw::inline_: case Kw::friend_: case Kw::mutable_:
         case Kw::class_: case Kw::struct_: case Kw::union_: case Kw::interface_: case Kw::enum_: case Kw::forceinline:
-        case Kw::virtual_: case Kw::explicit_: case Kw::const_: case Kw::volatile_: case Kw::noreturn_:
+        case Kw::virtual_: case Kw::explicit_: case Kw::const_: case Kw::volatile_: case Kw::noreturn_: case Kw::unaligned:
             return true;
         default: return false;
     }

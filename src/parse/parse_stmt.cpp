@@ -547,7 +547,13 @@ bool parse_statement(Parser* p) {
                 nest_end(p, saved);
                 if (!ok || !expect(p, Tok::RParen, "expected ')' after the asm statement")) return false;
                 p->node = made;
-            } else if (!at(p, Tok::LBrace) || !skip_balanced(p)) {
+            } else if (at(p, Tok::LBrace)) {
+                if (!skip_balanced(p)) return fail(p, "expected the asm statement's text");
+            } else if (!at(p, Tok::RBrace) && !at(p, Tok::Eof) && !(cur(p).flags & kTokStartOfLine)) {
+                // MS: "__asm mov eax, x" is one line of instructions, up to the end of the line (or
+                // the next __asm, or a '}' that closes the block it sits in).
+                while (!at(p, Tok::Eof) && !at(p, Tok::RBrace) && !at_kw(p, Kw::asm_) && !(cur(p).flags & kTokStartOfLine)) bump(p);
+            } else {
                 return fail(p, "expected the asm statement's text");
             }
             eat(p, Tok::Semi);

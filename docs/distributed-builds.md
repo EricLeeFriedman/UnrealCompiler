@@ -99,13 +99,23 @@ does from C++. No UBA code is compiled into `ucc-build` (`src/exec/uba.h`).
   the host for work when it has a free core; UBA calls `ucc-build` back, and a remote slot queues
   an action for it right then (`SessionServer_RunProcessRemote`), so the agent gets it in the
   same answer.
-- **Weights.** An agent runs as many processes at once as it has logical processors, each of
-  weight 1, and when its memory runs low it kills the newest and gives it back. A unity compile of
-  ours with debug information can peak near 3 GB, and an agent with 24 logical processors and
-  64 GB killed some 86 compiles a build that way. So each remote run records the memory it peaked
-  at (`ProcessHandle_GetPeakMemory`) in the history file, and the next build sends that action
-  with weight peak / 2 GB, at least 1 and at most 4 (`uba_remote_weight`): the agent then runs
-  fewer of the heavy ones at once. Compiles never run on an agent have weight 1.
+- **Weights.** An agent runs processes until their weights add up to its logical processor
+  count, and when its memory runs low (90% of its commit limit, UbaAgent's default) it kills the
+  newest and gives it back. A unity compile of ours can peak above 4 GB, so a compile's weight is
+  the memory it is expected to peak at over the memory an agent has per logical processor
+  (`uba_remote_weight`), at least 1 and at most 8:
+  - The expected peak is the one the history file recorded for the action (`ProcessHandle_GetPeakMemory`
+    on an agent; a local run's job peak can only raise it, since a compile the compile server ran
+    shows only the small process that handed it over), or its module's average for a new file.
+    A compile never measured expects 3 GB: the first build on a machine has no history, and with
+    weight 1 for every compile an agent with 24 logical processors and 63 GB killed 480 compiles
+    (a third of what it was sent) in one clean editor build.
+  - The memory per logical processor starts at 2 GB. Each time an agent kills a compile for memory
+    (UBA logs `returned process ... (Running out of memory)`), it drops by a quarter, at most once
+    in 10 s since one shortage kills several in a row, down to 512 MB; after each minute without a
+    kill it rises by an eighth, back up to 2 GB.
+  The summary line says how many compiles agents killed for memory and the memory per core the
+  last ones were sent with.
 - **Given back or failed.** An agent that disconnects gives its processes back; `ucc-build`
   cancels the queued copy and runs the action here. An action that fails on an agent also runs
   again here, so an agent's own trouble cannot fail the build and real compile errors are

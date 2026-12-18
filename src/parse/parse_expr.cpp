@@ -115,6 +115,15 @@ bool template_args_then_scope(Parser* p) {
     return ok;
 }
 
+// "a.x<int>;": arguments after a member's name that end the expression (a name before a
+// comparison "a.x < b > ;" would have nothing to compare with).
+bool guess_member_variable_template_args(Parser* p) {
+    Mark mark = look_begin(p);
+    bool ok = parse_template_args(p) && (at(p, Tok::Semi) || at(p, Tok::RParen));
+    look_end(p, mark);
+    return ok;
+}
+
 bool guess_template_args(Parser* p) {
     Mark mark = look_begin(p);
     bool ok = parse_template_args(p) && (at(p, Tok::LParen) || at(p, Tok::ColonColon));
@@ -523,7 +532,7 @@ bool parse_name(Parser* p, NameInfo* out, u32 mode) {
                     } else if (!(mode & kNameNoGuess) && !((mode & kNameMember) && member_surely_not_template(p, p->member_object, name)) &&
                                (p->template_names.contains(name) ||
                                 (kind == NameKind::Unknown && (p->class_depth != 0 || (!qualified && !(mode & kNameMember))))) &&
-                               guess_template_args(p)) {
+                               (guess_template_args(p) || ((mode & kNameMember) && p->template_names.contains(name) && guess_member_variable_template_args(p)))) {
                         // A template declared somewhere, a member the class declares further
                         // down, or a name nothing declares yet: a function template that is
                         // found when the call is instantiated.

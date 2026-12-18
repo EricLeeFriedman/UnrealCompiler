@@ -2442,7 +2442,7 @@ static QualType read_decl_type(Sema* s, u32 decl, u32 inst, bool as_written) {
                 u32 size = 0;
                 bool elements = false;
                 if (ft.a != 0 && !is_unresolved(s, ft.a) && canonical_type(s, ft.a).kind == TypeKind::Builtin &&
-                    read_vector_attribute(s, syntax->spec_first, syntax->spec_end, &size, &elements) && !elements && size != 0) {
+                    read_vector_attribute(s, syntax->spec_first, syntax->spec_end, env, &size, &elements) && !elements && size != 0) {
                     result = type_function(s, type_vector(s, ft.a, size), s->type_lists.data + ft.b, ft.c, static_cast<u16>(ft.flags));
                 }
             }

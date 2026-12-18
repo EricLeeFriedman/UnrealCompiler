@@ -2645,6 +2645,7 @@ ext/attrib58.C
 ext/attrib59.C
 ext/attrib6.C
 ext/attrib62.C
+ext/attrib63.C
 ext/attrib64.C
 ext/attrib65.C
 ext/attrib66.C
@@ -4256,6 +4257,7 @@ torture/pr37343.C
 torture/pr37345.C
 torture/pr37456.C
 torture/pr37716.C
+torture/pr38565.C
 torture/pr38705.C
 torture/pr38745.C
 torture/pr38811.C

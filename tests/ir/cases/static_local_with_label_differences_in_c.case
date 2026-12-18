@@ -1,0 +1,17 @@
+int total;
+__attribute__((noinline)) void step(int x) {
+    static int offsets[] = { &&first - &&base, &&second - &&base };
+    void *at = &&base + offsets[x];
+    goto *at;
+first:
+    total += 2;
+second:
+    total++;
+base:
+    ;
+}
+int run(void) {
+    step(0);
+    step(1);
+    return total;
+}

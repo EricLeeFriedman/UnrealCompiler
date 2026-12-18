@@ -238,6 +238,7 @@ cpp0x/auto46.C
 cpp0x/auto47.C
 cpp0x/auto5.C
 cpp0x/auto53.C
+cpp0x/auto55.C
 cpp0x/auto57.C
 cpp0x/bind.C
 cpp0x/bracket1.C
@@ -937,6 +938,7 @@ cpp0x/move-return2.C
 cpp0x/move-return4.C
 cpp0x/named.C
 cpp0x/narrowing1.C
+cpp0x/new3.C
 cpp0x/new5.C
 cpp0x/noexcept09.C
 cpp0x/noexcept10.C
@@ -1605,6 +1607,7 @@ cpp1y/cplusplus_1y.C
 cpp1y/decltype-auto3.C
 cpp1y/decltype-auto4.C
 cpp1y/decltype-auto6.C
+cpp1y/digit-sep-line.C
 cpp1y/digit-sep-pp-number.C
 cpp1y/digit-sep.C
 cpp1y/feat-vla.C
@@ -2210,6 +2213,7 @@ cpp2a/concepts-requires29a.C
 cpp2a/concepts-requires3.C
 cpp2a/concepts-requires30.C
 cpp2a/concepts-requires31.C
+cpp2a/concepts-requires32.C
 cpp2a/concepts-requires35.C
 cpp2a/concepts-requires36.C
 cpp2a/concepts-requires37.C

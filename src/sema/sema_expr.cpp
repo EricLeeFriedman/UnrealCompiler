@@ -2113,14 +2113,27 @@ Expr auto_variable(Typer* t, u32 decl, u32 depth) {
     u32 star_quals[8] = {};
     u32 stars = 0;
     if (!is_auto) return unknown();
+    bool member_pointer = false;
     if (!simple_declarator(s, decl, &op)) {
         Tok ref = Tok::None;
-        if (!pointer_declarator(s, decl, star_quals, &stars, &ref)) return unknown();
+        if (!pointer_declarator(s, decl, star_quals, &stars, &ref)) {
+            // "auto A::*p = &A::m;" and "auto (A::*p)(int) = &A::f;": a pointer to member, the
+            // initializer's own type (the written parameters are the ones it has).
+            u32 name = s->p->decls.data[decl].tok;
+            for (u32 tok = sx->decl_first; tok < name && tok + 1 < sx->decl_end; ++tok) {
+                if (tok_is(s, tok, Tok::ColonColon) && tok_is(s, tok + 1, Tok::Star)) member_pointer = true;
+            }
+            if (!member_pointer) return unknown();
+        }
         op = Tok::Star;
     }
     Expr e = auto_source(t, decl, depth);
     if (e.type == 0) return unknown();
     const Type c = canonical_type(s, e.type);
+    if (member_pointer) {
+        if (c.kind != TypeKind::MemberPointer) return unknown();
+        return lvalue((canonical(s, e.type) & ~kQualMask) | quals);
+    }
     if (stars != 0) {
         // Pointers as many as written: what the innermost points to, qualified as "const auto"
         // says, and each pointer with the qualifiers written after its '*' (and, below the
@@ -14345,7 +14358,7 @@ QualType body_auto_type(Typer* t, u32 decl) {
         u32 star_quals[8] = {};
         u32 stars = 0;
         Tok ref = Tok::None;
-        if (!pointer_declarator(s, decl, star_quals, &stars, &ref)) return 0;
+        if (!pointer_declarator(s, decl, star_quals, &stars, &ref)) return canonical_type(s, e.type).kind == TypeKind::MemberPointer ? e.type : 0;
         return ref == Tok::None ? e.type : type_reference(s, e.type, ref == Tok::AmpAmp);
     }
     if (op == Tok::Amp) return type_reference(s, e.type, false);

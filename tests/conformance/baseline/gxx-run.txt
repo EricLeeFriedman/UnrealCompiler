@@ -130,6 +130,7 @@ cpp1z/decomp49.C
 cpp1z/decomp5.C
 cpp1z/decomp7.C
 cpp1z/decomp8.C
+cpp1z/decomp9.C
 cpp1z/fold-lambda.C
 cpp1z/inh-ctor38.C
 cpp1z/init-statement3.C
@@ -203,6 +204,9 @@ expr/ptrmem4.C
 ext/alias-decl-attr3.C
 ext/alignof1.C
 ext/anon-struct7.C
+ext/attribute-test-1.C
+ext/attribute-test-3.C
+ext/attribute-test-4.C
 ext/builtin7.C
 ext/cleanup-2.C
 ext/cleanup-3.C
@@ -293,6 +297,7 @@ template/mem-partial2.C
 template/new11.C
 template/non-dependent1.C
 template/ptrmem30.C
+template/qualttp16.C
 template/spec10.C
 template/spec21.C
 template/spec29.C

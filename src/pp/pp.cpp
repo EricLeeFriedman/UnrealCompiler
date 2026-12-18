@@ -1531,6 +1531,7 @@ void do_line(Pp* pp, PpContext* c, const Directive& d) {
     if (ok) {
         const char* text = pp_loc_text(pp, number.loc);
         for (u32 i = 0; i < number.length; ++i) {
+            if (text[i] == '\'' && i != 0 && i + 1 < number.length) continue;  // (C++14's digit separator)
             if (text[i] < '0' || text[i] > '9') {
                 ok = false;
                 break;

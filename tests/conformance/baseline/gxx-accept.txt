@@ -2303,6 +2303,7 @@ cpp2a/constexpr-virtual9.C
 cpp2a/cplusplus.C
 cpp2a/desig14.C
 cpp2a/desig17.C
+cpp2a/desig19.C
 cpp2a/desig22.C
 cpp2a/desig24.C
 cpp2a/desig26.C
@@ -2619,6 +2620,7 @@ ext/attribute-may-alias-2.C
 ext/attribute-may-alias-3.C
 ext/attribute-may-alias-4.C
 ext/attribute-may-alias-5.C
+ext/bitfield1.C
 ext/bitfield6.C
 ext/builtin-bswap1.C
 ext/builtin-has-attribute.C
@@ -2639,10 +2641,12 @@ ext/complex5.C
 ext/complex6.C
 ext/complit13.C
 ext/complit2.C
+ext/complit5.C
 ext/complit6.C
 ext/complit9.C
 ext/cond1.C
 ext/construct1.C
+ext/desig1.C
 ext/desig5.C
 ext/desig6.C
 ext/dllexport2a.cc
@@ -2660,6 +2664,7 @@ ext/gnu-inline-global-redecl.C
 ext/has_nothrow_constructor-2.C
 ext/has_nothrow_copy-8.C
 ext/has_trivial_destructor-2.C
+ext/init1.C
 ext/integer-pack5.C
 ext/interface1a.cc
 ext/interface2b.cc
@@ -2722,6 +2727,7 @@ ext/packed9.C
 ext/pr114409-2.C
 ext/pr114691.C
 ext/pr17577.C
+ext/pr27019.C
 ext/pr53605.C
 ext/pr58834.C
 ext/pr69145-1.C
@@ -2755,8 +2761,14 @@ ext/tmplattr8.C
 ext/traits1.C
 ext/type_pack_element1.C
 ext/type_pack_element3.C
+ext/typeof1.C
 ext/typeof11.C
+ext/typeof12.C
+ext/typeof4.C
 ext/typeof5.C
+ext/typeof6.C
+ext/typeof7.C
+ext/typeof8.C
 ext/underlying_type13.C
 ext/underlying_type2.C
 ext/underlying_type3.C
@@ -3628,6 +3640,7 @@ template/explicit2.C
 template/explicit4.C
 template/explicit5.C
 template/explicit7.C
+template/expr1.C
 template/field1.C
 template/fn-ptr1.C
 template/fn-ptr4.C
@@ -4300,6 +4313,7 @@ torture/pr60871.C
 torture/pr60895.C
 torture/pr61482.C
 torture/pr61554.C
+torture/pr61558.C
 torture/pr62121.C
 torture/pr63237.C
 torture/pr63419.C
@@ -4879,7 +4893,6 @@ warn/Wvexing-parse5.C
 warn/Wvexing-parse7.C
 warn/Wvexing-parse8.C
 warn/Wwrite-strings-1.C
-warn/Wwrite-strings-10.C
 warn/Wwrite-strings-7.C
 warn/Wwrite-strings-8.C
 warn/Wxor-used-as-pow-named-op.C

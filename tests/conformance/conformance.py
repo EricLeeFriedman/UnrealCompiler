@@ -27,6 +27,8 @@ Suites:
                  for other targets (other CPUs' vector extensions, Objective-C) are not run, and
                  a program whose reference fails (a header the small C library lacks) is not
                  counted.
+  multisource    llvm-test-suite's MultiSource/Benchmarks programs written in C: every file must reach IR
+                 with no error and nothing left ungenerated (not yet run).
   singlesource-cxx  Its C++ programs, on Windows only, against the machine's Visual Studio headers
                  and libraries (run it in a developer prompt): clang-cl compiles the reference, and
                  ucc.exe (--ucc, the shim with our frontend on) compiles ours with the same command
@@ -61,10 +63,11 @@ import gen_ir_cases  # noqa: E402  (retargeting and the host runtime)
 PINS = {
     "llvm-project": ("https://github.com/llvm/llvm-project.git", "llvmorg-20.1.8", ["clang/test", "clang/lib/Headers", "libcxx/include", "libcxx/test/std", "libcxx/test/support", "libcxx/test/libcxx", "libcxx/utils"]),
     "llvm-test-suite": ("https://github.com/llvm/llvm-test-suite.git", "60bd4450dcab9491c2ba2c36e69e66c992e16a33",
-                        ["SingleSource/Regression", "SingleSource/UnitTests", "SingleSource/Benchmarks"]),
+                        ["SingleSource/Regression", "SingleSource/UnitTests", "SingleSource/Benchmarks", "MultiSource/Benchmarks"]),
 }
 TORTURE = "llvm-test-suite/SingleSource/Regression/C/gcc-c-torture/execute"
 SINGLE_SOURCE = "llvm-test-suite/SingleSource"
+MULTI_SOURCE = "llvm-test-suite/MultiSource/Benchmarks"
 SINGLE_SOURCE_DIRS = ("UnitTests", "Regression/C", "Benchmarks")
 SINGLE_SOURCE_CXX_DIRS = ("UnitTests", "Regression/C++", "Benchmarks")
 # Folders of programs for other targets and languages, and programs that print a long double with
@@ -275,6 +278,69 @@ def run_single_source_test(args, path):
         return "pass", ""
     finally:
         shutil.rmtree(folder, ignore_errors=True)
+
+
+def multi_source_programs(root):
+    """The programs of MultiSource/Benchmarks written only in C: the folders whose CMakeLists.txt makes
+    one program of all the .c files beside it (llvm_multisource)."""
+    programs = []
+    for folder, _, names in os.walk(root):
+        if "CMakeLists.txt" not in names:
+            continue
+        cmake = open(os.path.join(folder, "CMakeLists.txt"), encoding="utf-8", errors="replace").read()
+        sources = [n for n in names if n.endswith((".c", ".cpp", ".cc", ".C", ".f", ".f90", ".m"))]
+        if "llvm_multisource" in cmake and sources and all(n.endswith(".c") for n in sources):
+            programs.append(os.path.relpath(folder, root).replace(os.sep, "/"))
+    return sorted(programs)
+
+
+def multi_source_flags(folder_path):
+    """(definitions as #define lines, include folders) of the -D and -I flags the program's CMakeLists.txt compiles with."""
+    cmake = open(os.path.join(folder_path, "CMakeLists.txt"), encoding="utf-8", errors="replace").read()
+    defines, includes = "", []
+    for m in re.finditer(r'-D(\w+)(?:=("[^"]*"|[^\s)]*))?', "\n".join(l for l in cmake.splitlines() if re.search(r"CFLAGS|CPPFLAGS|add_definitions", l))):
+        value = m.group(2)
+        defines += f"#define {m.group(1)} {value if value is not None and value != '' else '1'}\n" if value != '' or m.group(2) is None else f"#define {m.group(1)}\n"
+    for m in re.finditer(r"-I\$\{CMAKE_CURRENT_SOURCE_DIR\}/?(\S*)", cmake):
+        includes.append(os.path.normpath(os.path.join(folder_path, m.group(1))))
+    return defines, includes
+
+
+def run_multi_source_test(args, folder_path):
+    """Every .c file of the program goes through the frontend to IR: no error, nothing left ungenerated."""
+    sources = sorted(n for n in os.listdir(folder_path) if n.endswith(".c"))
+    problems = []
+    defines, includes = multi_source_flags(folder_path)
+    for name in sources:
+        folder = tempfile.mkdtemp(prefix="uc-conf-")
+        try:
+            path = os.path.join(folder_path, name)
+            with open(os.path.join(folder, "defs.h"), "w") as f:
+                f.write(defines)
+            # (A program clang itself rejects with our small C library has no reference: not counted.)
+            rc, out = sh([args.clang, "--target=x86_64-pc-windows-msvc", "-nostdinc", "-isystem", os.path.join(SYSROOT, "include"), "-include", "defs.h",
+                          *[a for i in [folder_path, *includes] for a in ("-I", i)], "-w", "-Wno-error", "-Wno-implicit-function-declaration", "-Wno-implicit-int", "-Wno-int-conversion", "-Wno-incompatible-function-pointer-types", "-fsyntax-only", "-fno-builtin", "-x", "c", "-std=gnu17", path], folder)
+            if rc != 0:
+                return "not-counted", f"clang: {name}: " + out[-400:]
+            write_job(folder, path, "c", predefines_extra="\n" + defines, includes=[folder_path, *includes])
+            rc, out = run_frontend(args.ucc_frontend, folder, ir=True)
+            if rc is None:
+                return "crash", f"{name}: {out[-600:]}"
+            errors = [line.strip() for line in out.splitlines() if line.strip().startswith("error ")]
+            if any("file not found" in e for e in errors):
+                # (A header the small C library lacks: POSIX programs and the generated ones, as SingleSource skips them.)
+                return "not-counted", f"{name}: " + next(e for e in errors if "file not found" in e)
+            if errors:
+                problems.append(("error", f"{name}: " + "; ".join(errors)[:600]))
+                continue
+            counts = re.search(r"functions (\d+) generated (\d+)", out)
+            if counts and counts.group(1) != counts.group(2):
+                problems.append(("not-generated", f"{name}: " + not_generated_reasons(folder)[:600]))
+        finally:
+            shutil.rmtree(folder, ignore_errors=True)
+    if problems:
+        return problems[0][0], "\n".join(d for _, d in problems)[:1500]
+    return "pass", ""
 
 
 def not_generated_reasons(folder):
@@ -824,6 +890,10 @@ def run(args):
     elif args.suite == "libcxx":
         tests = libcxx_tests(args.cache)
         one = lambda t: run_libcxx_test(args, t)
+    elif args.suite == "multisource":
+        root = os.path.join(args.cache, MULTI_SOURCE)
+        tests = multi_source_programs(root)
+        one = lambda t: run_multi_source_test(args, os.path.join(root, t))
     elif args.suite == "clang-accept":
         tests = verify_tests(args.cache)
         one = lambda t: run_accept_test(args, t)
@@ -897,7 +967,7 @@ def main():
     p = sub.add_parser("fetch-stl", help="the MSVC STL's tests, for the STL on INCLUDE (Windows)")
     p.add_argument("--cache", required=True)
     p = sub.add_parser("run")
-    p.add_argument("suite", choices=["torture", "singlesource", "singlesource-cxx", "msvc-stl", "clang-verify", "clang-accept", "libcxx"])
+    p.add_argument("suite", choices=["torture", "singlesource", "multisource", "singlesource-cxx", "msvc-stl", "clang-verify", "clang-accept", "libcxx"])
     p.add_argument("--shard", help="msvc-stl: k/n, every n-th test from the k-th")
     p.add_argument("--cache", required=True)
     p.add_argument("--ucc-frontend", help="ucc-frontend (every suite but singlesource-cxx)")

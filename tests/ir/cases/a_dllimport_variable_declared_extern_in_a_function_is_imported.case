@@ -1,0 +1,11 @@
+#define ENGINE_API __declspec(dllimport)
+struct FSample { int x; int y; };
+float Scale(float v) {
+  ENGINE_API extern float GWorldScale;
+  return v * GWorldScale;
+}
+int SampleX() {
+  ENGINE_API extern FSample GSelectedSample;
+  return GSelectedSample.x;
+}
+int run() { return int(Scale(2.0f)) + SampleX(); }

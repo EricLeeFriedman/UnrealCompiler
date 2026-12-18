@@ -4393,6 +4393,7 @@ u32 class_conversion_to(Sema* s, QualType from, QualType to, u32* inst, bool exp
     const u32* found = scope != 0 ? p->names.find((u64{scope} << 32) | kNameConversion) : nullptr;
     QualType wanted = canonical(s, to) & ~kQualMask;
     u32 chosen = 0;
+    u32 deleted = 0;
     bool chosen_rvalue = false;
     for (u32 x = found != nullptr ? *found : 0, steps = 0; x != 0 && steps < 128; x = p->decls.data[x].prev_named, ++steps) {
         const Decl& d = p->decls.data[x];
@@ -4434,6 +4435,14 @@ u32 class_conversion_to(Sema* s, QualType from, QualType to, u32* inst, bool exp
         if (rvalue && (flags & kTypeRefLValue) && !(flags & kTypeConst)) continue;
         if (lvalue && (flags & kTypeRefRValue)) continue;
         bool by_rvalue = (flags & kTypeRefRValue) != 0;
+        // (A deleted one only where nothing else is: with the object's category not given, of
+        // "operator T() const&" and "operator T() const&& = delete" the first, which is the one
+        // a program that compiles calls.)
+        const DeclSyntax* syntax = syntax_or_null(s, x);
+        if (syntax != nullptr && (syntax->extra & kSyntaxDeleted)) {
+            if (deleted == 0) deleted = x;
+            continue;
+        }
         // (Declared again, in the class and where it is defined: the latest stands for it.)
         if (chosen == 0 || (rvalue && !chosen_rvalue && by_rvalue)) {
             chosen = x;
@@ -4441,6 +4450,7 @@ u32 class_conversion_to(Sema* s, QualType from, QualType to, u32* inst, bool exp
         }
     }
     *inst = env;
+    if (chosen == 0) chosen = deleted;
     if (chosen != 0) return chosen;
     // (Or a base's: "struct TAuto : TID<T> {}" converts as TID<T> does.)
     const BaseSpec* bases = nullptr;

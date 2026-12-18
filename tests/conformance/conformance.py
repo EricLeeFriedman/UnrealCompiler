@@ -557,8 +557,10 @@ def not_generated_reasons(folder):
                         except (OSError, IsADirectoryError):
                             continue
                         shown = set()
+                        if os.path.basename(path) == "stl_pair.h":
+                            shown.update(range(700, min(len(src), 1000)))
                         for i, l in enumerate(src):
-                            if re.search(r"__usable_key|__is_pair\b|__is_move_insertable|struct __is_alloc_insertable", l):
+                            if re.search(r"NEVER_MATCH_XYZ", l):
                                 shown.update(range(max(0, i - 2), min(len(src), i + 9)))
                         for i in sorted(shown):
                             t = src[i].strip()

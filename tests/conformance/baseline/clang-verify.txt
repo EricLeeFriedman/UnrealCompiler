@@ -331,6 +331,7 @@ Sema/builtins-x86.cpp
 Sema/c2x-warn-strict-prototypes.c
 Sema/check-increment.c
 Sema/complex-promotion.c
+Sema/const-init.c
 Sema/const-ptr-int-ptr-cast.c
 Sema/constant-builtins-all-args-evaluated.cpp
 Sema/constant-builtins-fmax.cpp
@@ -346,6 +347,7 @@ Sema/eval-info.c
 Sema/fallthrough-attr.c
 Sema/format-string-percentm.c
 Sema/format-strings-bitfield-promotion.cxx
+Sema/format-strings-int-typedefs.c
 Sema/gnu-attributes.c
 Sema/i386-linux-android.c
 Sema/implicit-builtin-freestanding.c
@@ -361,6 +363,7 @@ Sema/many-logical-ops.c
 Sema/mingw-macro-qualified-type.c
 Sema/mms-bitfields.c
 Sema/negative-shift-wrapv.c
+Sema/no-format-y2k-turnsoff-format.c
 Sema/no-warn-missing-prototype.c
 Sema/no-warn-unused-const-variables.c
 Sema/no-warn-void-ptr-uneval.c
@@ -393,6 +396,7 @@ Sema/vector_swizzle_length.c
 Sema/warn-gnu-designators.c
 Sema/warn-memset-bad-sizeof.c
 Sema/warn-missing-variable-declarations-register.c
+Sema/warn-printf-insufficient-data-args.c
 Sema/warn-strict-prototypes.cpp
 Sema/warn-variable-not-needed.c
 Sema/weak-import-on-enum.c

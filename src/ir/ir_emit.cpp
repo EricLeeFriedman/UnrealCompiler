@@ -3732,6 +3732,7 @@ void copy_object(Emit* e, Str to, Str from, QualType type, bool assign, u32 dept
         }
     }
     if (!assign) store_table(e, to, plain_layout(s, type));
+    bool nonconst_fields = !assign && !e->moving && implicit_copy_nonconst(s, &layout, 0);
     for (u32 i = 0; i < layout.field_count && e->why == nullptr; ++i) {
         u32 field = s->field_decls.data[layout.first_field + i];
         u64 offset = s->field_offsets.data[layout.first_field + i] / 8;
@@ -3744,6 +3745,7 @@ void copy_object(Emit* e, Str to, Str from, QualType type, bool assign, u32 dept
         }
         TypeKind kind = canonical_type(s, field_type).kind;
         if (kind == TypeKind::Record) {
+            e->copy_nonconst = nonconst_fields;
             copy_object(e, a, b, field_type & ~kQualMask, assign, depth + 1);
         } else if (kind == TypeKind::Closure) {
             // (A closure has no assignment of its own, but one that captures nothing.)

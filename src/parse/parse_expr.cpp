@@ -30,6 +30,8 @@ bool is_builtin_type_keyword(Kw k) {
         case Kw::int32:
         case Kw::int64:
         case Kw::int128:
+        case Kw::int128_t:
+        case Kw::uint128_t:
         case Kw::float128:
         case Kw::float16:
         case Kw::complex_:

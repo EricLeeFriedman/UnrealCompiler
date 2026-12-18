@@ -1498,7 +1498,16 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
                         QualType made = conversion_target(s, fn, fn_inst);
                         const Type mc = made != 0 && !is_unresolved(s, made) ? type_of(s, made) : Type{};
                         QualType plain = mc.kind == TypeKind::LValueRef || mc.kind == TypeKind::RValueRef ? canonical(s, mc.a) : made != 0 ? canonical(s, made) : 0;
-                        if (plain != 0 && (plain & ~kQualMask) == (target & ~kQualMask)) {
+                        // (Or another integer type that holds every value of the one it makes, which
+                        // does not narrow either, [dcl.init.list]/7.4: "size_type" given {Variant}
+                        // of a class with an "operator bool", beside a std::initializer_list<Variant>.)
+                        const Type pc = plain != 0 ? type_of(s, plain) : Type{};
+                        const Type tt = type_of(s, target);
+                        bool integers = pc.kind == TypeKind::Builtin && builtin_is_integer(pc.builtin) && builtin_is_integer(tt.builtin) && tt.builtin != Builtin::Bool;
+                        bool holds = integers && (pc.builtin == Builtin::Bool ||
+                                                  (builtin_is_signed(pc.builtin) == builtin_is_signed(tt.builtin) && builtin_size(tt.builtin) >= builtin_size(pc.builtin)) ||
+                                                  (!builtin_is_signed(pc.builtin) && builtin_is_signed(tt.builtin) && builtin_size(tt.builtin) > builtin_size(pc.builtin)));
+                        if (plain != 0 && ((plain & ~kQualMask) == (target & ~kQualMask) || holds)) {
                             Conv c = convert(s, element, target, true, false, 0);
                             if (c.rank == Rank::User) return c;
                         }
@@ -2656,6 +2665,37 @@ void linked_scopes(const Parser* p, u32 scope, u32* out, u32* count, u32 cap, bo
     }
 }
 
+// For unqualified lookup at namespace `level`: `scope` and the namespaces its using-directives
+// and inline and unnamed namespaces bring in that are inside `level`, appended to `out`. One a
+// using-directive names that is not inside `level` is as if declared in the nearest namespace
+// around both ([namespace.udir]/2): appended to `later`, with that namespace's scope as `inst`.
+// ("using namespace BlueprintDslTest;" in namespace Scope, beside Scope's unnamed namespace's
+// PrintOf: BlueprintDslTest::PrintOf is as if global, hidden by the unnamed one's.)
+static void nearby_scopes(const Parser* p, u32 level, u32 scope, u32* out, u32* count, u32 cap, Entity* later, u32* later_count, u32 later_cap) {
+    for (u32 i = 0; i < *count; ++i) {
+        if (out[i] == scope) return;
+    }
+    if (*count == cap) return;
+    out[(*count)++] = scope;
+    for (u32 l = p->scopes.data[scope].first_link; l != 0; l = p->links.data[l].next) {
+        u32 linked = p->links.data[l].scope;
+        if (p->scopes.data[linked].kind != ScopeKind::Namespace) continue;
+        u32 around = level;
+        for (; around != 0; around = p->scopes.data[around].parent) {
+            u32 in = linked;
+            while (in != 0 && in != around) in = p->scopes.data[in].parent;
+            if (in == around) break;
+        }
+        if (around == level || around == 0) {
+            nearby_scopes(p, level, linked, out, count, cap, later, later_count, later_cap);
+            continue;
+        }
+        bool known = false;
+        for (u32 i = 0; i < *later_count && !known; ++i) known = later[i].decl == linked;
+        if (!known && *later_count < later_cap) later[(*later_count)++] = Entity{linked, around};
+    }
+}
+
 // The classes and namespaces argument-dependent lookup looks in for an argument of type `type`.
 // (Eigen's expressions reach past 64 classes: a product of blocks of blocks, each with its
 // chain of bases, and those of each template argument.)
@@ -2878,11 +2918,18 @@ void add_nonmember_candidates(Set* set, u32 from, u32 name, const Expr* args, u3
     u32 local_count = block_directives(s, from, set->before != 0 ? set->before : set->directives_at, local, 16);
     // Unqualified lookup: of what is declared before the call, where that is known.
     set->phase = set->before != 0 ? 1 : 0;
+    Entity later[16] = {};  // `decl` a namespace's scope, `inst` the scope of the namespace its names are looked up in
+    u32 later_count = 0;
     for (u32 sc = from != 0 ? p->decls.data[from].scope : 0; sc != 0; sc = p->scopes.data[sc].parent) {
         if (p->scopes.data[sc].kind != ScopeKind::Namespace) continue;
         u32 level[32] = {};
         u32 level_count = 0;
-        linked_scopes(p, sc, level, &level_count, 32, false);
+        nearby_scopes(p, sc, sc, level, &level_count, 32, later, &later_count, 16);
+        // (And those of namespaces a using-directive further in names, which are as if declared
+        // here, the nearest namespace around both.)
+        for (u32 i = 0; i < later_count; ++i) {
+            if (later[i].inst == sc) nearby_scopes(p, sc, later[i].decl, level, &level_count, 32, later, &later_count, 16);
+        }
         // (A using-directive in the function's body: the namespace's names are as if declared
         // in the nearest namespace around both the function and it.)
         for (u32 i = 0; i < local_count; ++i) {

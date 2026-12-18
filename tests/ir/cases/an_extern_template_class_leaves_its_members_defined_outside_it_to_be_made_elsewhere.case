@@ -1,0 +1,19 @@
+// From UEOpenExrRTTI on UE 5.9: OpenEXR's "extern template class TypedAttribute<std::string>;"
+// leaves writeValueTo, defined outside the class and not inline, to the library, which
+// specializes it: here it is declared only (its body has no Xdr::write for a string), even as
+// the table of virtual functions holds it. Members defined in the class are made as before.
+struct OS { int n; };
+struct Str { int len; };
+struct Attr { virtual ~Attr() {} virtual void w(OS&) const = 0; virtual int size() const = 0; };
+template <class T> struct TA : Attr {
+  T v;
+  TA() {}
+  void w(OS&) const override;
+  int size() const override { return (int)sizeof(T); }
+};
+template <class T> void TA<T>::w(OS& o) const { write(o, v); }
+inline void write(OS& o, int x) { o.n += x; }
+extern template struct TA<Str>;
+template struct TA<int>;
+Attr* make() { return new TA<Str>(); }
+int run() { OS o = {}; TA<int> a; a.v = 3; a.w(o); return o.n + a.size(); }

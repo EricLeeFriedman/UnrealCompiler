@@ -1,0 +1,42 @@
+// From TextureGraph on UE 5.9: "std::vector<FTG_Variant>({ Angle })" of a class with an "operator
+// bool()": the list converts to "size_type" through it (bool to a wider integer does not narrow),
+// but the std::initializer_list constructor is better; the conversion is judged, not left unknown.
+namespace std {
+template <class E> class initializer_list { const E* b; const E* e; public: constexpr initializer_list() noexcept : b(0), e(0) {} constexpr initializer_list(const E* x, const E* y) : b(x), e(y) {} constexpr const E* begin() const noexcept { return b; } constexpr const E* end() const noexcept { return e; } constexpr unsigned long long size() const noexcept { return e - b; } };
+template <class T> struct allocator { allocator() {} template <class U> allocator(const allocator<U>&) {} };
+template <class T, class A = allocator<T>> class vector {
+public:
+  using size_type = unsigned long long;
+  vector() {}
+  explicit vector(const A& a) {}
+  explicit vector(const size_type n, const A& a = A()) : n(n) {}
+  vector(const size_type n, const T& v, const A& a = A()) : n(n) {}
+  template <class It, int = 0> vector(It f, It l, const A& a = A()) {}
+  vector(initializer_list<T> l, const A& a = A()) : n(l.size()) {}
+  vector(const vector& r) : n(r.n) {}
+  vector(vector&& r) : n(r.n) {}
+  size_type n = 0;
+};
+}
+struct Tex { int x; };
+struct Color { float r, g, b, a; };
+struct Vec { float x, y, z, w; };
+struct Variant {
+  Variant();
+  Variant(const Variant& RHS);
+  Variant(float RHS);
+  Variant(Vec RHS);
+  Variant(Color RHS);
+  Variant(Tex RHS);
+  operator bool() const;
+  int k;
+};
+Variant::Variant() : k(0) {}
+Variant::Variant(const Variant& r) : k(r.k) {}
+Variant::Variant(float) : k(1) {}
+Variant::Variant(Vec) : k(2) {}
+Variant::Variant(Color) : k(3) {}
+Variant::Variant(Tex) : k(4) {}
+Variant::operator bool() const { return k != 0; }
+struct E { virtual std::vector<Variant> args() { return std::vector<Variant>({ Angle }); } Variant Angle; };
+int run() { E e; return (int)e.args().n; }

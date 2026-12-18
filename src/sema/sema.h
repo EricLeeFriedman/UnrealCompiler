@@ -605,6 +605,8 @@ struct Sema {
     Array<Entity> instantiated_here;    // the instances of class and function templates (`inst`) this translation
     bool instantiated_here_built;       //   unit explicitly instantiates, "template struct X<int>;" (`decl` that
                                         //   declaration), not extern. Filled the first time one is asked about.
+    Array<u32> extern_instances;        // the instances of class templates an "extern template struct X<int>;"
+    bool extern_instances_built;        //   declares. Filled the first time one is asked about.
     Array<Entity> imported_members;     // the members of class template instances (`decl` the definition, `inst`)
     bool imported_members_built;        //   an explicit instantiation of the member, extern or not, declares
                                         //   "__declspec(dllimport)": "extern template CORE_API void

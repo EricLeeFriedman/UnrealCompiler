@@ -1,0 +1,12 @@
+// From DebugDraw on UE 5.9: "static FDelayedAutoRegisterHelper GShapeSinkRegistrar(Phase, [] { UE_LOG(...); })",
+// whose log names __FUNCTION__ in a lambda no function is around: the variable's namespaces and
+// classes, then each lambda's "(anonymous class)::operator()", as clang-cl has it.
+struct Run { template <class F> Run(int, F f) { f(); } };
+const char* a; const char* b; const wchar_t* d;
+static Run reg(1, [] { a = __FUNCTION__; b = __func__; d = L__FUNCTION__; [] { b = __FUNCTION__; }(); });
+namespace N {
+auto l = [](int) { return __FUNCTION__; };
+struct S { static inline auto m = [] { return __FUNCTION__; }; };
+namespace M { inline auto k = [](float, int) { return [] { return __FUNCTION__; }(); }; }
+}
+int run() { return (int)(sizeof(__FUNCTION__) + a[0] + b[0] + d[0] + N::l(1)[0] + N::S::m()[3] + N::M::k(1.f, 2)[5]); }

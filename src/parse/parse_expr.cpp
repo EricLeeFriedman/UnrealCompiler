@@ -208,6 +208,10 @@ static bool member_surely_not_template(Parser* p, u32 member, u32 name) {
         // (Not a class template's instance whose arguments name parameters: a specialization of
         // it may declare anything.)
         if (lk == DeclKind::ClassTemplate && args_depend(p, last_tok + 1, sx.spec_end)) return false;
+        // (Nor one of a template that is specialized: "TBoundValueMap<FBoneTransformAnimationAttribute>",
+        // whose specialization declares "template <class T> T* GetData()" where the template
+        // declares a function.)
+        if (lk == DeclKind::ClassTemplate && (p->decls.data[last].reserved & kTemplateSpecialized)) return false;
         u32 scope = class_scope_of(p, last);
         if (scope == 0) return false;
         u32 found = lookup_local(p, scope, name);

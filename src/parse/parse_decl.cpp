@@ -1265,7 +1265,7 @@ bool declarator_level(Parser* p, Declarator* d, u32 flags, u8* first, bool top) 
                 while (at_kw(p, Kw::static_) || at_kw(p, Kw::const_) || at_kw(p, Kw::volatile_) || at_kw(p, Kw::restrict_)) bump(p);
                 if (at(p, Tok::Star) && peek(p).kind == Tok::RSquare) bump(p);
             }
-            bool ok = at(p, Tok::RSquare) || parse_assignment_expression(p);
+            bool ok = at(p, Tok::RSquare) || (((flags & kDeclaratorNew) && d->first_bound == 0) ? parse_expression(p) : parse_assignment_expression(p));
             nest_end(p, saved);
             if (!ok || !expect(p, Tok::RSquare, "expected ']' after the array bound")) return false;
             if (d->first_bound == 0) d->first_bound = p->node;

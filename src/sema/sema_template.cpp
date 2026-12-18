@@ -4565,6 +4565,23 @@ u32 sema_instantiated_here(Sema* s, u32 inst) {
     return 0;
 }
 
+bool sema_instantiated_extern(Sema* s, u32 inst) {
+    const Parser* p = s->p;
+    if (inst == 0) return false;
+    if (!s->extern_instances_built) {
+        s->extern_instances_built = true;
+        for (u32 x = 1; x < p->decls.count; ++x) {
+            const Decl& d = p->decls.data[x];
+            if (d.kind != DeclKind::Class || !(d.reserved & kClassInstantiation) || !declared_extern(s, x)) continue;
+            if (u32 made = specialization_inst(s, x)) s->extern_instances.push(made);
+        }
+    }
+    for (u32 i = 0; i < s->extern_instances.count; ++i) {
+        if (s->extern_instances.data[i] == inst) return true;
+    }
+    return false;
+}
+
 u32 sema_friend_definition(Sema* s, u32 fn, u32* inst) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[fn];
@@ -4731,6 +4748,9 @@ static bool find_packs_in(Sema* s, u32 first, u32 end, Env env, u32* out, u32 ca
             u32 types = 0;
             u32 length = 0;
             function_pack = param_pack_range(s, decl, env.inst, &at, &length, &types);
+            // (Or where the function's type is being made, its trailing result's: the packs its declared type names.)
+            bool bare = t >= 2 && kw_at(s, t - 2) == Kw::decltype_ && tok_is(s, t - 1, Tok::LParen) && tok_is(s, t + 1, Tok::RParen);
+            if (!function_pack && bare) function_pack = param_pack_count(s, decl, env.inst, &length);
             if (!function_pack) continue;
         }
         if ((!is_template_param(d.kind) && !bound_pack && !function_pack) || !(d.flags & kDeclPack)) continue;
@@ -4750,7 +4770,7 @@ static bool find_packs_in(Sema* s, u32 first, u32 end, Env env, u32* out, u32 ca
             u32 at = 0;
             u32 types = 0;
             u32 length = 0;
-            param_pack_range(s, decl, env.inst, &at, &length, &types);
+            if (!param_pack_range(s, decl, env.inst, &at, &length, &types)) param_pack_count(s, decl, env.inst, &length);
             if (*found != 0 && ok && length != *count) ok = false;
             *count = length;
             if (*found < cap) out[(*found)++] = decl;
@@ -4790,9 +4810,27 @@ void pack_begin(Sema* s, const u32* packs, u32 found, Env env, u32 index) {
             u32 at = 0;
             u32 length = 0;
             u32 types = 0;
-            if (param_pack_range(s, packs[i], env.inst, &at, &length, &types) && index < length) {
-                sub.arg.kind = ArgKind::Type;
-                sub.arg.type = s->type_lists.data[types + at + index];
+            if (param_pack_range(s, packs[i], env.inst, &at, &length, &types)) {
+                if (index < length) {
+                    sub.arg.kind = ArgKind::Type;
+                    sub.arg.type = s->type_lists.data[types + at + index];
+                }
+            } else {
+                // (The function's type is being made: its parameter as its declared type gives it, with the template
+                // packs that type names at this element.)
+                const DeclSyntax* sx = syntax_or_null(s, packs[i]);
+                u32 inner[8] = {};
+                u32 inner_found = 0;
+                u32 inner_count = 0;
+                if (sx != nullptr && sx->spec_first < sx->decl_end && find_packs(s, sx->spec_first, sx->decl_end, env, inner, 8, &inner_found, &inner_count) && index < inner_count) {
+                    pack_begin(s, inner, inner_found, env, index);
+                    QualType element = decl_type_fresh(s, packs[i], env.inst);
+                    pack_end(s, inner_found);
+                    if (element != 0 && !is_unresolved(s, element)) {
+                        sub.arg.kind = ArgKind::Type;
+                        sub.arg.type = element;
+                    }
+                }
             }
         } else if (find_binding(s, env.inst, packs[i], &arg) && arg.kind == ArgKind::Pack && index < pack_count(arg)) {
             sub.arg = s->targs.data[pack_first(arg) + index];

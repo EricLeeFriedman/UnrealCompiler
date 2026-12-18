@@ -1,0 +1,29 @@
+// From WidgetExecutorTests on UE 5.9: CQTestConvert's THasOStream judges
+// "decltype(operator<<(declval<PrintStream&>(), declval<C>()))" of an unnamed enum, which the
+// stream's char, wide char and UTF-32 char operators all take equally well: not well-formed, so
+// the enum is not streamed. Likewise a value discarded by a cast to void or a comma, whose
+// operand has no type.
+namespace std { template <class T> T&& declval(); template <bool B> struct bc { static constexpr bool value = B; }; using true_type = bc<true>; using false_type = bc<false>; }
+struct SB { int n = 0; };
+inline SB& operator<<(SB& b, char c) { b.n += 1; return b; }
+inline SB& operator<<(SB& b, wchar_t c) { b.n += 2; return b; }
+inline SB& operator<<(SB& b, char32_t c) { b.n += 3; return b; }
+struct X {};
+enum { NONE = -1 };
+template <class T> class Has {
+  template <class C, class = decltype(operator<<(std::declval<SB&>(), std::declval<C>()))> static std::true_type test(int);
+  template <class C> static std::false_type test(...);
+public:
+  static constexpr bool value = decltype(test<T>(0))::value;
+};
+template <class T, class = void> struct HasOp { static constexpr bool value = false; };
+template <class T> struct HasOp<T, decltype((void)(std::declval<SB&>() << std::declval<T>()))> { static constexpr bool value = true; };
+template <class T, class = void> struct HasComma { static constexpr bool value = false; };
+template <class T> struct HasComma<T, decltype(std::declval<SB&>() << std::declval<T>(), void())> { static constexpr bool value = true; };
+template <class T, class = void> struct HasFoo { static constexpr bool value = false; };
+template <class T> struct HasFoo<T, decltype((void)(std::declval<T>().foo()))> { static constexpr bool value = true; };
+template <class T> int f(const T& v) { if constexpr (Has<T>::value) { SB b; b << v; return b.n; } else return 100; }
+int run() {
+  return f(NONE) + f('a') * 1000 + HasOp<X>::value * 10000 + HasOp<decltype(NONE)>::value * 20000 + HasOp<char>::value * 40000 +
+         HasComma<X>::value * 80000 + HasComma<char>::value * 160000 + HasFoo<X>::value * 320000;
+}

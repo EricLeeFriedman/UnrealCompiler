@@ -1,0 +1,32 @@
+// From WebGPURHI on UE 5.9: "[this, BackBuffer](...) { Enqueue([BackBuffer]() mutable { ... [&]()
+// { DeferRelease(BackBuffer); } ... }); }": the mutable lambda's own copy is not const, though the
+// lambda around it sees its copy as const, so DeferRelease(TRefCountPtr<T>&) takes it.
+template <class T> struct Ptr { T* p; };
+struct Tex { int n; };
+int which(Ptr<Tex>&) { return 1; }
+int which(const Ptr<Tex>&) { return 2; }
+struct RHI {
+  int released = 0;
+  template <class T> void Defer(Ptr<T>& r) { released += r.p ? r.p->n : 0; r.p = nullptr; }
+  template <class F> void Run(F&& f) { f(); }
+  int go(Tex* t) {
+    Ptr<Tex> Back{t};
+    int seen = 0;
+    auto outer = [this, Back, &seen]() {
+      seen += which(Back) * 10;                                           // const: 2
+      Run([this, Back, &seen]() mutable { [&]() -> void { seen += which(Back) * 100; Defer(Back); }(); });  // not const: 1
+      Run([Back, &seen]() { [&] { seen += which(Back) * 1000; }(); });  // const again: 2
+    };
+    outer();
+    auto changing = [Back, &seen]() mutable { [Back, &seen] { seen += which(Back) * 10000; }(); };  // const: 2
+    changing();
+    // (Likewise a copy of an init-capture.)
+    auto made = [this, B = Back, &seen]() {
+      seen += which(B) * 100000;                                                         // const: 2
+      Run([B, &seen]() mutable { [&] { seen += which(B) * 1000000; }(); });            // not const: 1
+    };
+    made();
+    return released + seen;
+  }
+};
+int run() { Tex t{5}; RHI r; return r.go(&t); }

@@ -208,6 +208,10 @@ static bool member_surely_not_template(Parser* p, u32 member, u32 name) {
         // (Not a class template's instance whose arguments name parameters: a specialization of
         // it may declare anything.)
         if (lk == DeclKind::ClassTemplate && args_depend(p, last_tok + 1, sx.spec_end)) return false;
+        // (Nor one of a template that is specialized: "TBoundValueMap<FBoneTransformAnimationAttribute>",
+        // whose specialization declares "template <class T> T* GetData()" where the template
+        // declares a function.)
+        if (lk == DeclKind::ClassTemplate && (p->decls.data[last].reserved & kTemplateSpecialized)) return false;
         u32 scope = class_scope_of(p, last);
         if (scope == 0) return false;
         u32 found = lookup_local(p, scope, name);
@@ -1330,7 +1334,16 @@ bool parse_prefixed(Parser* p, NodeKind kind) {
 // sizeof and alignof, after the keyword: a type in parentheses or an expression.
 bool parse_size_operand(Parser* p, u32 made) {
     bool ok = true;
+    bool compound_literal = false;
     if (at(p, Tok::LParen) && paren_holds_type(p)) {
+        // ("sizeof (struct s){ 1, 2 }": GNU's, the size of a compound literal, an expression.)
+        Mark mark = look_begin(p);
+        bump(p);
+        bool typed = parse_type_in_parens(p, DeclCtx::TypeId);
+        compound_literal = typed && at(p, Tok::LBrace);
+        look_end(p, mark);
+    }
+    if (at(p, Tok::LParen) && !compound_literal && paren_holds_type(p)) {
         bump(p);
         ok = parse_type_in_parens(p, DeclCtx::TypeId);
     } else if (p->tentative == 0 && is_builtin_type_keyword(kw_of(cur(p)))) {

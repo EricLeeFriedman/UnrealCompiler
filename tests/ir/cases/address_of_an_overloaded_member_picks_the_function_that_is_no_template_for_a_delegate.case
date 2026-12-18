@@ -1,0 +1,26 @@
+// From a UE 5.9 plugin: "FOnEvent::CreateUObject(this, &Hooks::SendEvent)" where SendEvent is a
+// function beside a function template of the same name. The parameter, "TMemFunPtrType<...>::Type",
+// deduces nothing; the address picks the function that is no template and has that type.
+namespace std { template <class T> struct decay { using type = T; }; template <class T> struct decay<T&> { using type = T; }; template <class T> struct decay<T&&> { using type = T; }; template <class T> using decay_t = typename decay<T>::type; }
+template <bool C, class U, class F> struct MemFun;
+template <class U, class R, class... P> struct MemFun<false, U, R(P...)> { typedef R (U::*Type)(P...); };
+template <class U, class R, class... P> struct MemFun<true, U, R(P...)> { typedef R (U::*Type)(P...) const; };
+template <class Sig> struct Del;
+template <class R, class... P> struct Del<R(P...)> {
+  int k;
+  template <class U, class... V> static Del Create(U* o, typename MemFun<false, U, R(P..., std::decay_t<V>...)>::Type f, V&&... v) { return Del{1}; }
+  template <class U, class... V> static Del Create(const U* o, typename MemFun<true, U, R(P..., std::decay_t<V>...)>::Type f, V&&... v) { return Del{2}; }
+};
+struct H {
+  void Send(const int& a, const int& b, const int& c) {}
+  template <class T> void Send(const int& a, const int& b, const int& c, const T& d) {}
+  int Go() { return Del<void(const int&, const int&, const int&)>::Create(this, &H::Send).k; }
+};
+int run() { H h; return h.Go(); }
+struct G {
+  void Send(const int& a, const int& b, const int& c);
+  template <class T> void Send(const int& a, const int& b, const int& c, const T& d) {}
+  int Go() { return Del<void(const int&, const int&, const int&)>::Create(this, &G::Send).k; }
+};
+void G::Send(const int&, const int&, const int&) {}
+int run2() { G g; return g.Go(); }

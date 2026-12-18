@@ -1,0 +1,23 @@
+const char *ct, *dt, *cv, *op;
+struct KLASS {
+    KLASS();
+    ~KLASS();
+    operator int();
+    KLASS &operator+=(int);
+};
+KLASS::KLASS() { ct = __builtin_FUNCTION(); }
+KLASS::~KLASS() { dt = __builtin_FUNCTION(); }
+KLASS::operator int() { cv = __builtin_FUNCTION(); return 0; }
+KLASS &KLASS::operator+=(int) { op = __builtin_FUNCTION(); return *this; }
+static int same(const char *a, const char *b) {
+    while (*a && *a == *b) { ++a; ++b; }
+    return *a == *b;
+}
+int run() {
+    {
+        KLASS k;
+        int q = k;
+        k += q;
+    }
+    return same(ct, "KLASS") && same(dt, "~KLASS") && same(cv, "operator int") && same(op, "operator+=") ? 7 : 1;
+}

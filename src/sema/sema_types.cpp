@@ -673,6 +673,7 @@ void sema_begin(Sema* s, Parser* p, const SemaOptions& options) {
     s->exported_bases.init(&s->arena, 16);
     s->instantiated_here.init(&s->arena, 16);
     s->imported_members.init(&s->arena, 4);
+    s->extern_instances.init(&s->arena, 4);
     s->special_defs.init(&s->arena, 1 << 6);
     s->special_list.init(&s->arena, 16);
     s->deduction_insts.init(&s->arena);

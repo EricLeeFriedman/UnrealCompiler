@@ -3213,6 +3213,16 @@ bool on_demand(Sema* s, u32 definition, u32 inst, bool* comdat) {
         // TSizedHeapAllocator<32, FMemory>::ForAnyElementType::ResizeAllocation(...);" outside
         // Core: a copy here would clash with Core's import library where nothing inlines it.)
         if (sema_member_imported(s, definition, inst)) return false;
+        // (Nor a member of an instance an "extern template class TypedAttribute<std::string>;"
+        // declares, defined outside its class and not inline: made where the instance is
+        // instantiated, and here perhaps not even valid, OpenEXR's StringAttribute::writeValueTo
+        // with no Xdr::write for a string. As clang-cl has it.)
+        const Decl& dd = s->p->decls.data[definition];
+        const Scope& home = home_scope(s->p, definition);
+        if (here == 0 && dd.kind == DeclKind::Function && home.owner == s->insts.data[inst].pattern && dd.parent != home.owner &&
+            !(dd.flags & kDeclSpecialization) && !declared_inline(s, definition) && !has_specifier(s, definition, Kw::constexpr_) && sema_instantiated_extern(s, inst)) {
+            return false;
+        }
     }
     const char* linkage = linkage_of(s, definition, inst, true, comdat);
     if (linkage[0] != 'd' && linkage[0] != 'w') return true;
@@ -4044,6 +4054,7 @@ Val rvalue(Emit* e, u32 node);
 Val lambda_expr(Emit* e, u32 node);
 Val closure_call(Emit* e, u32 node, u32 object_node = 0, const TArg* explicit_types = nullptr, u32 explicit_count = 0);
 Val closure_pointer(Emit* e, u32 node, QualType target);
+Val arrow_star_object(Emit* e, u32 node);
 i32 generic_lambda_for(Emit* e, u32 index, QualType closure, const Expr* given, u32 given_count, const TArg* explicit_types = nullptr, u32 explicit_count = 0);
 i32 namespace_lambda(Emit* e, const Type& c);
 Val constant_expr(Emit* e, u32 node, QualType type);
@@ -7484,7 +7495,7 @@ Val binary_expr(Emit* e, u32 node) {
         if (mc.kind != TypeKind::MemberPointer || canonical_type(s, mc.a).kind == TypeKind::Function || scalar_of(s, held.type).kind != kInt) {
             return fail(e, "a pointer to a member of this kind");
         }
-        Val object = op == Tok::ArrowStar ? rvalue(e, n.first) : expr(e, n.first);
+        Val object = op == Tok::ArrowStar ? arrow_star_object(e, n.first) : expr(e, n.first);
         if (e->why != nullptr) return Val{};
         QualType object_class = object.type;
         if (op == Tok::ArrowStar) {
@@ -9460,6 +9471,16 @@ Val through_conversion(Emit* e, Val object, bool explicit_too, bool to_bool) {
     return member_result(e, object, fn, inst, conversion_target(s, fn, inst));
 }
 
+// The left operand of "p->*m": a pointer, or an object of a class that converts to one
+// ("TNotNull<T*> Settings; Settings->*Member", by its "operator T*()").
+Val arrow_star_object(Emit* e, u32 node) {
+    Expr typed = body_expr(&e->typer, node);
+    if (typed.type == 0 || canonical_type(e->s, typed.type).kind != TypeKind::Record) return rvalue(e, node);
+    Val object = expr(e, node);
+    if (e->why != nullptr) return Val{};
+    return through_conversion(e, object, false);
+}
+
 // The object `object` cast to the type `to`, a number or a pointer: through the conversion
 // function that is not explicit, if its class has one ("operator T*()" beside "explicit operator
 // bool()", for a cast to a pointer); else as a condition takes it. (`rvalue`: the object is
@@ -10974,6 +10995,32 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
             // signature for __builtin_FUNCSIG; that is not composed here.)
             const Decl& in = p->decls.data[e->fn];
             file = in.name != 0 && in.name < kNameSpecial ? ident_text(s, in.name) : str_lit("");
+            if (in.name == kNameConstructor || in.name == kNameDestructor) {
+                // (A constructor's is its class's name, a destructor's with "~" before it.)
+                u32 owner = p->scopes.data[in.scope].owner;
+                Str cls = owner != 0 && p->decls.data[owner].name != 0 && p->decls.data[owner].name < kNameSpecial ? ident_text(s, p->decls.data[owner].name) : str_lit("");
+                bool tilde = in.name == kNameDestructor;
+                char* made = static_cast<char*>(arena_push(e->scratch, cls.len + 1, 1));
+                if (tilde) *made = '~';
+                std::memcpy(made + (tilde ? 1 : 0), cls.data, cls.len);
+                file = Str{made, cls.len + (tilde ? 1 : 0)};
+            } else if (in.name == kNameOperatorTok + static_cast<u32>(Tok::LParen)) {
+                file = str_lit("operator()");
+            } else if (in.name == kNameConversion || in.name >= kNameOperatorTok) {
+                // ("operator int", "operator+=": the words of its name as they are written, up to the
+                // parameters, a space only between two words.)
+                char* made = static_cast<char*>(arena_push(e->scratch, 256, 1));
+                u64 len = 0;
+                for (u32 tok = in.tok, steps = 0; steps < 16 && !tok_is(s, tok, Tok::LParen) && !tok_is(s, tok, Tok::Eof); ++tok, ++steps) {
+                    Str piece = pp_spelling(p->pp, e->scratch, tok_at(s, tok));
+                    if (len + piece.len + 1 > 256) break;
+                    auto word_char = [](char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_'; };
+                    if (len != 0 && piece.len != 0 && word_char(made[len - 1]) && word_char(piece.data[0])) made[len++] = ' ';
+                    std::memcpy(made + len, piece.data, piece.len);
+                    len += piece.len;
+                }
+                file = Str{made, len};
+            }
         }
         if (!wants_file && !wants_function) return constant(e, type, line);
         u64 start = arena_pos(e->scratch);
@@ -12408,7 +12455,7 @@ Val call_expr(Emit* e, u32 node) {
                     if (canonical_type(s, mc.a).kind != TypeKind::Function || (held_scalar.kind != kPointer && held_scalar.kind != kPair)) {
                         return fail(e, "a call through a pointer to a member of this kind");
                     }
-                    Val object = op == Tok::ArrowStar ? rvalue(e, tn.first) : expr(e, tn.first);
+                    Val object = op == Tok::ArrowStar ? arrow_star_object(e, tn.first) : expr(e, tn.first);
                     if (e->why != nullptr) return Val{};
                     QualType object_class = object.type;
                     if (op == Tok::ArrowStar) {
@@ -14973,6 +15020,24 @@ Val cast_expr(Emit* e, u32 node) {
             Why why = Why::None;
             bool known = is_base_of(s, Entity{tc.a, tc.d}, Entity{fc.a, fc.d}, &up, &why, 0) && is_base_of(s, Entity{fc.a, fc.d}, Entity{tc.a, tc.d}, &down, &why, 0);
             bool related = !known || up || down;
+            // (A conversion function that returns a reference to the class binds it directly,
+            // [dcl.init.ref]/5.1.2, an explicit one too: "static_cast<const FInstancedStruct&>(V)"
+            // of TInstancedStruct's "explicit operator const FInstancedStruct&() const &".)
+            u32 converter_inst = 0;
+            u32 converter = !related ? class_conversion_to(s, type_reference(s, canonical(s, operand.type), operand.category != kLvalue), to, &converter_inst, true) : 0;
+            QualType returned = converter != 0 ? conversion_target(s, converter, converter_inst) : 0;
+            if (returned != 0 && canonical_type(s, returned).kind == TypeKind::LValueRef && (canonical(s, canonical_type(s, returned).a) & ~kQualMask) == to) {
+                Val object = expr(e, operand_node);
+                if (e->why != nullptr) return Val{};
+                Val made = call_given(e, 0, converter, converter_inst, returned, &object, 1, Str{});
+                if (e->why != nullptr) return Val{};
+                Val v = {};
+                v.text = made.text;
+                v.type = typed.type;
+                v.scalar = scalar_of(s, typed.type);
+                v.is_lvalue = true;
+                return v;
+            }
             if (!related) {
                 Str holder = converted_for_reference(e, operand_node, to);
                 if (e->why != nullptr) return Val{};
@@ -18326,7 +18391,7 @@ void bind_names(Emit* e, u32 whole, u32 node) {
                 }
                 Val member = field_of(e, object.text, b.holder, b.field, field_type, 0);
                 if (e->why != nullptr) return;
-                if (is_reference(s, field_type)) member = load(e, member);  // (a member that is a reference: what it refers to)
+                // (A member that is a reference: field_of gives what it refers to.)
                 address = member.text;
                 break;
             }
@@ -21625,6 +21690,10 @@ i32 lambda_info(Emit* e, u32 lambda) {
                     info.has_objects = true;
                 }
             } else if (cc.kind == TypeKind::Record || cc.kind == TypeKind::Array) {
+                // (A class whose layout waits for a lambda's closure among its arguments,
+                // continuable's "FinalPromise = cti::when_all(...)": those closures laid out first.)
+                if (cc.kind == TypeKind::Record && !sema_size_align(s, c->type, &bytes, &align, &why) && why == Why::Closure) closures_in_args(e, c->type, 0);
+                why = Why::None;
                 bool plain = bytes_type(s, c->type, 0) && !needs_destruction(s, c->type, 0);
                 // (An array of objects that are not plain bytes: each copied and ended, of a
                 // class that is plain.)
@@ -22352,6 +22421,12 @@ bool emit_lambda(Emit* outer, u32 index, const char** why) {
             const Type rc = canonical_type(s, ft.a);
             const u64* site = rc.kind == TypeKind::Closure && rc.d == e->typer.body_inst ? s->lambda_functions.find(rc.a) : nullptr;
             if (site != nullptr && (*site >> 32) == info.node) lambda_info(e, rc.a);
+            // (Or a class made from one, "return make_continuable<T>([this](auto&& p) {...});"
+            // in a continuation's lambda: its closures laid out, as for a function's result.)
+            Why size_why = Why::None;
+            u64 size = 0;
+            u32 align = 0;
+            if (rc.kind == TypeKind::Record && !sema_size_align(s, ft.a, &size, &align, &size_why) && size_why == Why::Closure) closures_in_args(e, ft.a, 0);
         }
         Passing result = result_passing(m, s, ft.a, e->this_class != 0);
         if (m->debug) {

@@ -373,6 +373,8 @@ u32 compute_facts(Sema* s, u32 def, u32 inst, u32 depth) {
     bool copy_usable = false;         // a copy constructor that is not deleted, whose requires-clause holds
     bool constrained_copy = false;    // one of those with a requires-clause
     bool plain_deleted_copy = false;  // a deleted copy constructor with no requires-clause
+    bool constrained_deleted_copy = false;  // a deleted one whose requires-clause holds
+    bool provided_copy = false;       // a copy constructor of its own with a body, not deleted
     bool constrained_dtor = false;    // a destructor whose requires-clause holds
     u32 plain_dtor = 0;               // the facts of its destructor with no requires-clause
     bool declares_copy_assign = false;
@@ -512,7 +514,8 @@ u32 compute_facts(Sema* s, u32 def, u32 inst, u32 depth) {
                         // (A deleted one with no requires-clause loses to one whose clause holds,
                         // the more constrained, [over.match.best]: std::expected's three copies.)
                         if (!(extra & kSyntaxDeleted)) copy_usable = true;
-                        if ((extra & kSyntaxDeleted) && constrained) facts |= kClassDeletedCopy;
+                        if (!(extra & kSyntaxDeleted) && provided) provided_copy = true;
+                        if ((extra & kSyntaxDeleted) && constrained) constrained_deleted_copy = true;
                         if ((extra & kSyntaxDeleted) && !constrained) plain_deleted_copy = true;
                         if (!(extra & kSyntaxDeleted) && constrained) constrained_copy = true;
                     }
@@ -556,6 +559,10 @@ u32 compute_facts(Sema* s, u32 def, u32 inst, u32 depth) {
     if (!constrained_dtor) facts |= plain_dtor;
     // (A deleted copy constructor counts where no constrained one that holds is chosen over it, and
     // copy constructors it declares none of which holds leave it none, deleted.)
+    // (A copy constructor of its own with a body copies as it says: a base's or member's deleted
+    // copy deletes only the one it would be given, TArray's beside its allocator's, which moves.)
+    if (provided_copy) facts &= ~kClassDeletedCopy;
+    if (constrained_deleted_copy) facts |= kClassDeletedCopy;
     if (plain_deleted_copy && !constrained_copy) facts |= kClassDeletedCopy;
     if (declares_copy && !copy_usable && !plain_deleted_copy) facts |= kClassDeletedCopy;
     // (A move it declares, and no copy: the copy constructor it is given is deleted,
@@ -2697,8 +2704,12 @@ bool trait_value(Sema* s, Trait trait, const QualType* types, u32 count, Value* 
                                     no_throw = quiet == Answer::Yes ? 1 : quiet == Answer::No ? 0 : -1;
                                 }
                             }
-                            // (From an lvalue of itself, const or not: the copy it is given takes either.)
-                            bool const_copy = source.kind == TypeKind::LValueRef && plain.a == c0.a && plain.d == c0.d;
+                            // (From an lvalue of itself, const or not: the copy it is given takes either.
+                            // And from a const rvalue, which only the copy takes: vector's
+                            // "is_nothrow_constructible<_Ty, const _Ty>" of emplace_back.)
+                            QualType referred = source.kind == TypeKind::RValueRef ? canonical(s, source.a) : canonical(s, types[1]);
+                            bool const_rvalue = source.kind != TypeKind::LValueRef && (qt_quals(referred) & kQualConst) != 0;
+                            bool const_copy = (source.kind == TypeKind::LValueRef || const_rvalue) && plain.a == c0.a && plain.d == c0.d;
                             if (no_throw < 0 && chosen.kind == Overload::Chosen && chosen.implicit != kImplicitNone && const_copy && (facts & kClassThrowingCopy)) no_throw = 0;
                             // (Else that copy throws nothing where each base's and member's copy
                             // does not: a base with a copy constructor of its own declared noexcept,

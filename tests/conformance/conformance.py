@@ -280,6 +280,17 @@ def run_single_source_test(args, path):
         shutil.rmtree(folder, ignore_errors=True)
 
 
+def multi_source_files(folder_path):
+    """The source files of the program in `folder_path`: the ones llvm_multisource(name files...) lists, which may be
+    in another folder, or else every file beside the CMakeLists.txt."""
+    cmake = open(os.path.join(folder_path, "CMakeLists.txt"), encoding="utf-8", errors="replace").read()
+    m = re.search(r"llvm_multisource\(\s*[^\s)]+\s+([^)]*)\)", cmake)
+    listed = [w for w in (m.group(1).split() if m else []) if not w.startswith("$")]
+    if listed:
+        return [os.path.normpath(os.path.join(folder_path, w)) for w in listed]
+    return [os.path.join(folder_path, n) for n in sorted(os.listdir(folder_path)) if n.endswith((".c", ".cpp", ".cc", ".C", ".f", ".f90", ".m"))]
+
+
 def multi_source_programs(root):
     """The programs of MultiSource/Benchmarks written only in C: the folders whose CMakeLists.txt makes
     one program of all the .c files beside it (llvm_multisource)."""
@@ -288,8 +299,8 @@ def multi_source_programs(root):
         if "CMakeLists.txt" not in names:
             continue
         cmake = open(os.path.join(folder, "CMakeLists.txt"), encoding="utf-8", errors="replace").read()
-        sources = [n for n in names if n.endswith((".c", ".cpp", ".cc", ".C", ".f", ".f90", ".m"))]
-        if "llvm_multisource" in cmake and sources and all(n.endswith(".c") for n in sources):
+        sources = multi_source_files(folder) if "llvm_multisource" in cmake else []
+        if sources and all(n.endswith(".c") for n in sources):
             programs.append(os.path.relpath(folder, root).replace(os.sep, "/"))
     return sorted(programs)
 
@@ -301,7 +312,7 @@ def multi_source_flags(folder_path):
     for m in re.finditer(r'-D(\w+)(?:=("[^"]*"|[^\s)]*))?', "\n".join(l for l in cmake.splitlines() if re.search(r"CFLAGS|CPPFLAGS|add_definitions", l))):
         value = m.group(2)
         defines += f"#define {m.group(1)} {value if value is not None and value != '' else '1'}\n" if value != '' or m.group(2) is None else f"#define {m.group(1)}\n"
-    for m in re.finditer(r"-I\$\{CMAKE_CURRENT_SOURCE_DIR\}/?(\S*)", cmake):
+    for m in re.finditer(r"-I\$\{CMAKE_CURRENT_SOURCE_DIR\}/?([^\s)]*)", cmake):
         includes.append(os.path.normpath(os.path.join(folder_path, m.group(1))))
     return defines, includes
 
@@ -353,7 +364,7 @@ def run_multi_source_test(args, folder_path):
     same files compiled by clang (or the suite's recorded output). A program clang's build of cannot be run
     (no input, a link error, a crash) passes on reaching IR alone."""
     timed = os.path.basename(folder_path) in MULTI_SOURCE_TIMED
-    sources = sorted(n for n in os.listdir(folder_path) if n.endswith(".c"))
+    sources = multi_source_files(folder_path)
     problems = []
     defines, includes = multi_source_flags(folder_path)
     work = tempfile.mkdtemp(prefix="uc-conf-")
@@ -365,8 +376,8 @@ def run_multi_source_test(args, folder_path):
             if not name.endswith((".c", ".h", ".txt", ".reference_output")) and os.path.isfile(os.path.join(folder_path, name)):
                 shutil.copy(os.path.join(folder_path, name), work)
         reference, ours = [], []
-        for number, name in enumerate(sources):
-            path = os.path.join(folder_path, name)
+        for number, path in enumerate(sources):
+            name = os.path.basename(path)
             # (A program clang itself rejects with our small C library has no reference: not counted.)
             rc, out = sh([args.clang, "--target=x86_64-pc-windows-msvc", "-nostdinc", "-isystem", os.path.join(SYSROOT, "include"), "-include", "defs.h",
                           *[a for i in [folder_path, *includes] for a in ("-I", i)], "-w", "-Wno-error", "-Wno-implicit-function-declaration", "-Wno-implicit-int",

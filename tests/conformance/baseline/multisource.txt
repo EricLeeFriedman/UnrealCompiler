@@ -71,6 +71,10 @@ Ptrdist/bc
 Ptrdist/ft
 Ptrdist/ks
 Ptrdist/yacr2
+Rodinia/backprop
+Rodinia/hotspot
+Rodinia/pathfinder
+Rodinia/srad
 SciMark2-C
 TSVC/ControlFlow-dbl
 TSVC/ControlFlow-flt
@@ -119,8 +123,10 @@ VersaBench/bmm
 VersaBench/dbms
 VersaBench/ecbdes
 llubenchmark
+mafft
 mediabench/adpcm/rawcaudio
 mediabench/adpcm/rawdaudio
 mediabench/g721/g721encode
+mediabench/jpeg/jpeg-6a
 mediabench/mpeg2/mpeg2dec
 nbench

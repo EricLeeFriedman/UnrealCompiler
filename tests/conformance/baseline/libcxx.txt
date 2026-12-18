@@ -5203,6 +5203,7 @@ std/ranges/range.utility/range.subrange/primitives.pass.cpp
 std/ranges/range.utility/range.subrange/structured_bindings.pass.cpp
 std/ranges/range.utility/range.utility.conv/from_range_t.compile.pass.cpp
 std/ranges/range.utility/range.utility.conv/to.pass.cpp
+std/ranges/range.utility/range.utility.conv/to_deduction.pass.cpp
 std/ranges/range.utility/range.utility.conv/to_std_containers.pass.cpp
 std/ranges/range.utility/view.interface/view.interface.pass.cpp
 std/ranges/ranges_robust_against_no_unique_address.pass.cpp
@@ -7031,6 +7032,7 @@ std/utilities/meta/meta.rel/is_invocable_r_v.compile.pass.cpp
 std/utilities/meta/meta.rel/is_nothrow_convertible.pass.cpp
 std/utilities/meta/meta.rel/is_nothrow_invocable.pass.cpp
 std/utilities/meta/meta.rel/is_same.pass.cpp
+std/utilities/meta/meta.rel/is_virtual_base_of.pass.cpp
 std/utilities/meta/meta.rqmts/nothing_to_do.pass.cpp
 std/utilities/meta/meta.trans/meta.trans.arr/remove_all_extents.pass.cpp
 std/utilities/meta/meta.trans/meta.trans.arr/remove_extent.pass.cpp
@@ -7128,6 +7130,7 @@ std/utilities/meta/meta.unary/meta.unary.prop/is_default_constructible.pass.cpp
 std/utilities/meta/meta.unary/meta.unary.prop/is_destructible.pass.cpp
 std/utilities/meta/meta.unary/meta.unary.prop/is_empty.pass.cpp
 std/utilities/meta/meta.unary/meta.unary.prop/is_final.pass.cpp
+std/utilities/meta/meta.unary/meta.unary.prop/is_implicit_lifetime.pass.cpp
 std/utilities/meta/meta.unary/meta.unary.prop/is_literal_type.pass.cpp
 std/utilities/meta/meta.unary/meta.unary.prop/is_move_assignable.pass.cpp
 std/utilities/meta/meta.unary/meta.unary.prop/is_move_constructible.pass.cpp

@@ -8616,7 +8616,10 @@ int param_constraint_holds(Sema* s, u32 param, const TArg& argument, Env env) {
         }
         return all;
     }
-    if (argument.kind != ArgKind::Type) return -1;
+    if (argument.kind != ArgKind::Type) {
+        // (A number given for "template <C T>": no type to satisfy it, and so not satisfied.)
+        return argument.kind == ArgKind::Value && d.kind == DeclKind::TemplateTypeParam ? 0 : -1;
+    }
     // "template <C T>" and "template <C<A> T>": the concept's name is what stands before the
     // parameter's name, or before the arguments written for it.
     u32 end = d.name != 0 ? d.tok : d.tok + 1;

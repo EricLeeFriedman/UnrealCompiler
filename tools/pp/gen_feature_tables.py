@@ -108,6 +108,9 @@ def main():
         m = re.match(r"\s*UCQ (\d+) (-?\d+)[A-Za-z]*\s*$", line)
         if m:
             values[asked[int(m.group(1))]] = int(m.group(2))
+    # Builtins we implement that the clang asked has not got yet (it is older): the answer a newer one gives.
+    for name in ("__builtin_is_implicit_lifetime", "__builtin_is_virtual_base_of"):
+        values[("__has_builtin", name)] = 1
     missing = [a for a in asked if a not in values]
     if missing:
         print(f"clang gave no number for {len(missing)} names, for example {missing[:5]}; they are left out")

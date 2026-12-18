@@ -86,7 +86,7 @@ namespace uc {
     X("__reference_binds_to_temporary") X("__reference_constructs_from_temporary") \
     X("__reference_converts_from_temporary") X("__is_implicit_lifetime") \
     X("__is_trivially_copy_assignable") X("__builtin_is_implicit_lifetime") X("__is_swappable_with") \
-    X("__is_nothrow_swappable_with") X("__is_virtual_base_of") X("__is_deducible")
+    X("__is_nothrow_swappable_with") X("__is_virtual_base_of") X("__builtin_is_virtual_base_of") X("__is_deducible")
 
 // Identifiers that mean something only in one place ("final" after a class name). They stay
 // identifiers; the parser compares ids. X(name, "spelling")

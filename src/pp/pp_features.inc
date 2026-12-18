@@ -186,6 +186,8 @@ const Feature kHasBuiltin[] = {
     {"__builtin_ia32_undef128", 1},
     {"__builtin_is_aligned", 1},
     {"__builtin_is_constant_evaluated", 1},
+    {"__builtin_is_implicit_lifetime", 1},
+    {"__builtin_is_virtual_base_of", 1},
     {"__builtin_isfinite", 1},
     {"__builtin_isinf", 1},
     {"__builtin_isnan", 1},

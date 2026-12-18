@@ -1107,6 +1107,16 @@ def stl_tests(args):
 LIBCXX = "llvm-project/libcxx"
 LIBCXX_STANDARDS = ["26", "23", "20", "17", "14", "11", "03"]
 LIBCXX_SKIP_DIRS = ("modules", "Inputs", "inputs")
+# Tests that cannot be run by this harness whatever the compiler does: (path ends with, why).
+LIBCXX_NOT_COUNTED = (
+    ("filesystems/class.directory_entry/directory_entry.mods/last_write_time.pass.cpp", "includes a private header (filesystem/time_utils.h) the harness does not put on the path"),
+    ("input.output/filesystems/convert_file_time.pass.cpp", "includes a private header (filesystem/time_utils.h) the harness does not put on the path"),
+    ("time/time.zone/time.zone.db/rules.pass.cpp", "includes a private header (tzdb/*) the harness does not put on the path"),
+    ("time/time.zone/time.zone.db/zones.pass.cpp", "includes a private header (tzdb/*) the harness does not put on the path"),
+    ("vector/exception_safety_exceptions_disabled.pass.cpp", "needs -fno-exceptions, which the harness does not model"),
+    ("coroutine.handle.noop/noop_coroutine.pass.cpp", "needs a coroutine runtime the harness does not model"),
+    ("pairs.pair/assign_pair_cxx03.pass.cpp", "tests the C++03 emulation mode, which the harness does not model"),
+)
 # What the harness makes of the machine: not Windows, as libc++'s own configuration reads it.
 LIBCXX_PREDEFINES = """#undef _MSC_VER
 #undef _MSC_FULL_VER
@@ -1199,6 +1209,9 @@ def libcxx_standard(text):
 def run_libcxx_test(args, relative):
     path = os.path.join(args.cache, LIBCXX, "test", relative)
     text = open(path, encoding="utf-8", errors="replace").read()
+    for tail, reason in LIBCXX_NOT_COUNTED:
+        if relative.endswith(tail):
+            return "not-counted", reason
     std, flags, why = libcxx_standard(text)
     if std is None:
         return "not-counted", why

@@ -49,10 +49,12 @@ CXX/basic/basic.start/basic.start.init/p2.cpp
 CXX/basic/basic.stc/basic.stc.dynamic/p2-nodef.cpp
 CXX/basic/basic.stc/basic.stc.dynamic/p2-noexceptions.cpp
 CXX/class.access/class.protected/p1-cxx11.cpp
+CXX/class.derived/class.abstract/p5.cpp
 CXX/class.derived/p2.cpp
 CXX/class/class.compare/class.compare.default/p5.cpp
 CXX/class/class.friend/p1-ambiguous.cpp
 CXX/class/class.friend/p1-cxx11.cpp
+CXX/class/class.mem/p5-0x.cpp
 CXX/class/class.nest/p3.cpp
 CXX/class/p1-0x.cpp
 CXX/class/p6-0x.cpp
@@ -97,6 +99,7 @@ CXX/expr/expr.prim/expr.prim.lambda/p18.cpp
 CXX/expr/expr.prim/expr.prim.lambda/p20.cpp
 CXX/expr/expr.prim/expr.prim.lambda/p21.cpp
 CXX/expr/expr.prim/expr.prim.lambda/p9.cpp
+CXX/expr/expr.prim/expr.prim.req/p3.cpp
 CXX/expr/expr.unary/expr.unary.noexcept/sema.cpp
 CXX/expr/expr.unary/expr.unary.op/p3.cpp
 CXX/expr/p8.cpp
@@ -143,6 +146,7 @@ CXX/special/class.free/p6.cpp
 CXX/stmt.stmt/stmt.select/stmt.switch/p2-0x.cpp
 CXX/temp/temp.arg/temp.arg.type/p2-cxx0x.cpp
 CXX/temp/temp.constr/temp.constr.order/non-template-functions.cpp
+CXX/temp/temp.decls/p3.cpp
 CXX/temp/temp.decls/temp.alias/p1.cpp
 CXX/temp/temp.decls/temp.class.spec/p9.cpp
 CXX/temp/temp.decls/temp.class.spec/temp.class.order/p2.cpp
@@ -177,6 +181,7 @@ CXX/temp/temp.fct.spec/temp.deduct/temp.deduct.type/p21.cpp
 CXX/temp/temp.fct.spec/temp.deduct/temp.deduct.type/p22.cpp
 CXX/temp/temp.fct.spec/temp.deduct/temp.deduct.type/p8-0x.cpp
 CXX/temp/temp.names/p2.cpp
+CXX/temp/temp.names/p3-0x.cpp
 CXX/temp/temp.names/p4.cpp
 CXX/temp/temp.param/p10-0x.cpp
 CXX/temp/temp.param/p10.cpp
@@ -190,6 +195,7 @@ CXX/temp/temp.spec/temp.expl.spec/p8.cpp
 CXX/temp/temp.spec/temp.expl.spec/p9.cpp
 CXX/temp/temp.spec/temp.explicit/p3-0x.cpp
 CXX/temp/temp.spec/temp.explicit/p6.cpp
+FixIt/fixit-nullability-declspec.cpp
 FixIt/fixit-static-assert.cpp
 FixIt/no-typo.c
 FixIt/typo-using.cpp
@@ -200,6 +206,7 @@ Lexer/eof-file.c
 Lexer/eof-include.c
 Lexer/numeric-literal-trash.c
 Lexer/pragma-mark.c
+Lexer/raw-string-dlim-invalid.cpp
 Lexer/rdr-6096838.c
 Lexer/string_concat.cpp
 Lexer/unsafe-macro.c
@@ -213,6 +220,7 @@ Misc/sloc-usage.cpp
 Misc/verify.c
 Misc/warn-in-system-header.c
 Parser/MicrosoftExtensionsInlineAsm.c
+Parser/altivec-bool-128.c
 Parser/attr-external-source-symbol-cxx11.cpp
 Parser/backtrack-crash.cpp
 Parser/compound_literal.c
@@ -221,13 +229,18 @@ Parser/cxx-ambig-paren-expr-asan.cpp
 Parser/cxx-bool.cpp
 Parser/cxx-concepts-ambig-constraint-expr.cpp
 Parser/cxx-extern-c-array.cpp
+Parser/cxx-in-c.c
+Parser/cxx-namespace-after-missing-semicolon.cpp
 Parser/cxx-template-recovery.cpp
 Parser/cxx-typeid.cpp
 Parser/cxx0x-override-control-keywords.cpp
+Parser/cxx11-brace-initializers.cpp
 Parser/cxx20-using-enum.cpp
 Parser/cxx2a-abbreviated-templates.cpp
 Parser/declspec-supported.c
 Parser/diag-crash.c
+Parser/ext-int.cpp
+Parser/for.cpp
 Parser/gh30908-scope-balance-on-invalid-var-direct-init-2.cpp
 Parser/if-scope-c90.c
 Parser/knr_parameter_attributes.c
@@ -235,6 +248,7 @@ Parser/ms-inline-asm-nested-braces.c
 Parser/namelookup-bug-1.c
 Parser/namelookup-bug-2.c
 Parser/namespace-alias-attr.cpp
+Parser/offsetof.c
 Parser/parmvardecl_conversion.c
 Parser/pointer-arithmetic.c
 Parser/pragma-options.cpp
@@ -317,7 +331,6 @@ Sema/builtins-x86.cpp
 Sema/c2x-warn-strict-prototypes.c
 Sema/check-increment.c
 Sema/complex-promotion.c
-Sema/const-init.c
 Sema/const-ptr-int-ptr-cast.c
 Sema/constant-builtins-all-args-evaluated.cpp
 Sema/constant-builtins-fmax.cpp
@@ -330,6 +343,7 @@ Sema/enum-constant-type.cpp
 Sema/enum-increment.c
 Sema/enum-packed.c
 Sema/eval-info.c
+Sema/fallthrough-attr.c
 Sema/format-string-percentm.c
 Sema/format-strings-bitfield-promotion.cxx
 Sema/gnu-attributes.c
@@ -479,6 +493,7 @@ SemaCXX/goto2.cpp
 SemaCXX/has_unique_object_reps_member_ptr.cpp
 SemaCXX/has_unique_object_reps_no_unique_addr.cpp
 SemaCXX/imaginary-constants.cpp
+SemaCXX/implicit-int.cpp
 SemaCXX/indirect-goto.cpp
 SemaCXX/invalid-if-constexpr.cpp
 SemaCXX/issue547.cpp
@@ -502,6 +517,7 @@ SemaCXX/new-delete-predefined-decl-2.cpp
 SemaCXX/new-delete-predefined-decl.cpp
 SemaCXX/no-warn-composite-pointer-type.cpp
 SemaCXX/nothrow-as-noexcept-ctor.cpp
+SemaCXX/nullability-declspec.cpp
 SemaCXX/nullptr-98.cpp
 SemaCXX/overload-value-dep-arg.cpp
 SemaCXX/overloaded-builtin-operators-0x.cpp

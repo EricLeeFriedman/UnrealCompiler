@@ -7398,6 +7398,49 @@ void report_invalid_initialization(Sema* s, Typer* t, u32 decl, QualType type) {
     report_invalid_conversion(s, t, type, value_node, direct);
 }
 
+// Whether the token spells a number that is zero, "0", "0u", "0.0", "0.f" (not hexadecimal).
+static bool zero_literal(Sema* s, u32 node) {
+    const Node& n = s->p->nodes.data[node];
+    if (n.kind != NodeKind::Number) return false;
+    Temp temp = temp_begin(&s->scratch);
+    Str text = pp_spelling(s->p->pp, &s->scratch, tok_at(s, n.tok));
+    u64 len = text.len;
+    bool zero = len != 0 && !(len > 1 && text.data[0] == '0' && (text.data[1] == 'x' || text.data[1] == 'X' || text.data[1] == 'b' || text.data[1] == 'B'));
+    while (zero && len > 1 && (text.data[len - 1] == 'u' || text.data[len - 1] == 'U' || text.data[len - 1] == 'l' || text.data[len - 1] == 'L' || text.data[len - 1] == 'f' || text.data[len - 1] == 'F')) --len;
+    for (u64 i = 0; zero && i < len; ++i) zero = text.data[i] == '0' || text.data[i] == '.' || text.data[i] == '\'';
+    temp_end(temp);
+    return zero;
+}
+
+// Whether evaluating the expression divides by the literal zero, "1 / 0", "x % 0", "1.0 / 0.0":
+// no constant expression. Looks through parentheses, casts, unary and binary operators; only
+// the left side of "&&" and "||" (the right may not be evaluated), and not into anything else.
+static bool divides_by_zero(Sema* s, u32 node, u32 depth) {
+    const Parser* p = s->p;
+    if (node == 0 || depth > 16) return false;
+    const Node& n = p->nodes.data[node];
+    switch (n.kind) {
+        case NodeKind::Paren: case NodeKind::ParenInit: return n.first != 0 && p->nodes.data[n.first].next == 0 && divides_by_zero(s, n.first, depth + 1);
+        case NodeKind::Unary: return n.op != static_cast<u16>(Tok::Amp) && divides_by_zero(s, n.first, depth + 1);
+        case NodeKind::CStyleCast: case NodeKind::NamedCast: {
+            u32 operand = n.first;
+            while (operand != 0 && p->nodes.data[operand].next != 0) operand = p->nodes.data[operand].next;
+            return divides_by_zero(s, operand, depth + 1);
+        }
+        case NodeKind::Binary: {
+            u32 right = n.first != 0 ? p->nodes.data[n.first].next : 0;
+            if (n.first == 0 || right == 0) return false;
+            if (n.op == static_cast<u16>(Tok::Slash) || n.op == static_cast<u16>(Tok::Percent)) {
+                if (zero_literal(s, right)) return true;
+            }
+            if (divides_by_zero(s, n.first, depth + 1)) return true;
+            if (n.op == static_cast<u16>(Tok::AmpAmp) || n.op == static_cast<u16>(Tok::PipePipe)) return false;
+            return divides_by_zero(s, right, depth + 1);
+        }
+        default: return false;
+    }
+}
+
 // A constexpr variable of a number, an enumeration or a pointer type that is not given a value,
 // "constexpr int i;", or whose initializer is the plain name of another variable that is no
 // constant, "constexpr int j = i;" with "int i;": an error ([dcl.constexpr]/10, [expr.const]).
@@ -7414,6 +7457,10 @@ static void check_constexpr_variable(Sema* s, u32 decl) {
     const Type c = canonical_type(s, type);
     if (c.kind != TypeKind::Pointer && !(c.kind == TypeKind::Builtin && c.builtin != Builtin::Void) && c.kind != TypeKind::Enum) return;
     if (d.init == 0) {
+        sema_report(s, d.tok, DiagSeverity::Error, DiagCode::ConstexprNotConstant);
+        return;
+    }
+    if (divides_by_zero(s, d.init, 0)) {
         sema_report(s, d.tok, DiagSeverity::Error, DiagCode::ConstexprNotConstant);
         return;
     }
@@ -14796,6 +14843,27 @@ static void check_function_statements(Sema* s, u32 decl) {
     }
 }
 
+// The initializer of a variable at namespace scope, of a data member, and the default of a parameter,
+// typed as an expression in a body is, so that the errors found there are found here too:
+// "int z = f(1);" with no f that takes 1, "int b = g();" with g declared nowhere.
+static void check_global_initializer(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if (d.init == 0 || (d.flags & (kDeclTemplated | kDeclSpecialization))) return;
+    if (d.kind == DeclKind::Var) {
+        if (p->scopes.data[d.scope].kind != ScopeKind::Namespace) return;
+    } else if (d.kind != DeclKind::Field && d.kind != DeclKind::Param) {
+        return;
+    }
+    if (decl_is_dependent(s, decl)) return;
+    NodeKind k = p->nodes.data[d.init].kind;
+    if (k == NodeKind::InitList || k == NodeKind::ParenInit || k == NodeKind::Body || k == NodeKind::Lambda) return;
+    Typer t = {};
+    typer_begin(s, &t, decl);
+    if (t.in_template) return;
+    type_expr(&t, d.init, 0);
+}
+
 // "A() : m(1) {}" where "m" is no member and no base class of A: not found, or a variable or function.
 // "Unknown u;": a variable, field or parameter whose type is the one identifier before its name, and
 // nothing is declared by that name anywhere (so no scope, base class or namespace can supply it).
@@ -14905,6 +14973,7 @@ Str sema_print_expression_types(Sema* s, Arena* arena) {
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_constexpr_variable(s, decl);
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_function_statements(s, decl);
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_member_initializers(s, decl);
+    for (u32 decl = 1; decl < p->decls.count; ++decl) check_global_initializer(s, decl);
     for (u32 i = 0; i < p->static_asserts.count; ++i) check_static_assert(s, p->static_asserts.data[i]);
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_unknown_type(s, decl);
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_using_declaration(s, decl);

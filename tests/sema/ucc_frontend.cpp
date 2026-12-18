@@ -345,7 +345,7 @@ int main(int argc, char** argv) {
                 pp_presumed(&pp, pp.diags.data[i].loc, &file, &line);
                 printf("  error %.*s(%u): %.*s\n", static_cast<int>(file.len), file.data, line, static_cast<int>(pp.diags.data[i].message.len), pp.diags.data[i].message.data);
             }
-            for (u32 i = 0; i < parser.diags.count && i < 4; ++i) {
+            for (u32 i = 0; i < parser.diags.count && i < 32; ++i) {
                 Str file = {};
                 u32 line = 0;
                 u32 tok = parser.diags.data[i].tok;

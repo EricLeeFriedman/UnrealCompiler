@@ -818,6 +818,7 @@ Scalar scalar_of(Sema* s, QualType type) {
                 case Builtin::ULongLong: return Scalar{kInt, 64, false};
                 case Builtin::Int128: return Scalar{kInt, 128, true};
                 case Builtin::UInt128: return Scalar{kInt, 128, false};
+                case Builtin::Float16: return Scalar{kFloat, 16, false};
                 case Builtin::Float: return Scalar{kFloat, 32, false};
                 case Builtin::Double:
                 case Builtin::LongDouble: return Scalar{kFloat, 64, false};  // long double is double here
@@ -839,7 +840,7 @@ const char* reg_type(Scalar sc) {
             if (sc.lane_float) return sc.bits == 32 ? "{ float, float }" : "{ double, double }";
             return sc.bits == 8 ? "{ i8, i8 }" : sc.bits == 16 ? "{ i16, i16 }" : sc.bits == 32 ? "{ i32, i32 }" : "{ i64, i64 }";
         }
-        case kFloat: return sc.bits == 32 ? "float" : "double";
+        case kFloat: return sc.bits == 16 ? "half" : sc.bits == 32 ? "float" : "double";
         case kInt: return sc.bits == 8 ? "i8" : sc.bits == 16 ? "i16" : sc.bits == 32 ? "i32" : sc.bits == 128 ? "i128" : "i64";
         case kVector: {
             static const char* const floats[2][7] = {{"<1 x float>", "<2 x float>", "<4 x float>", "<8 x float>", "<16 x float>", "<32 x float>", "<64 x float>"},
@@ -7675,6 +7676,14 @@ Val binary_expr(Emit* e, u32 node) {
     if (e->why != nullptr) return Val{};
     // What was worked out here must be what semantic analysis says the expression is.
     Scalar want = scalar_of(s, typed.type);
+    if (want.kind == kFloat && want.bits == 16 && made.kind == kFloat && made.bits == 32) {
+        // (_Float16's arithmetic is done as a float's and rounded back, as clang does without half hardware.)
+        ensure_block(e);
+        Str rounded = temp_name(e);
+        putf(e->out, "  %.*s = fptrunc float %.*s to half\n", S(rounded), S(v.text));
+        v.text = rounded;
+        made = want;
+    }
     if (want.kind != made.kind || want.bits != made.bits || want.lanes != made.lanes) return fail(e, "an operator whose type is not the operands' common type");
     v.scalar = want;
     return v;
@@ -17788,6 +17797,29 @@ void declare_local_inner(Emit* e, u32 decl, bool made_now) {
             begin_block(e, done);
             return;
         }
+        if (p->lang_c) {
+            // C has no runtime's guard functions: an initializer it cannot fold while compiling (a
+            // difference of two labels' addresses, whose value is a constant the linker has) is
+            // made the first time through, a plain word telling whether it has been.
+            ensure_block(e);
+            Str made_word = temp_name(e);
+            Str unmade_c = temp_name(e);
+            u32 make_c = e->labels++;
+            u32 done_c = e->labels++;
+            putf(e->out, "  %.*s = load i32, ptr %.*s, align 4\n", S(made_word), S(guard));
+            putf(e->out, "  %.*s = icmp eq i32 %.*s, 0\n", S(unmade_c), S(made_word));
+            branch_if(e, unmade_c, make_c, done_c);
+            begin_block(e, make_c);
+            putf(e->out, "  %%v%u = getelementptr inbounds i8, ptr %.*s, i64 0\n", decl, S(name));
+            if (!bytes_made) declare_local(e, decl, true);
+            flush_temps(e);
+            if (e->why != nullptr) return;
+            ensure_block(e);
+            putf(e->out, "  store i32 1, ptr %.*s, align 4\n", S(guard));
+            branch(e, done_c);
+            begin_block(e, done_c);
+            return;
+        }
         use_intrinsic(e, "nonnull ptr @llvm.threadlocal.address.p0(ptr nonnull)");
         ensure_block(e);
         Str state = temp_name(e);
@@ -19234,6 +19266,8 @@ void gnu_asm(Emit* e, u32 node) {
                 case 'd': fixed = "{dx}"; break;
                 case 'S': fixed = "{si}"; break;
                 case 'D': fixed = "{di}"; break;
+                case 't': fixed = "{st}"; break;     // the top of the x87 stack
+                case 'u': fixed = "{st(1)}"; break;  // the one below it
                 default: break;
             }
         }

@@ -1,0 +1,7 @@
+typedef _Float16 half_t;
+__attribute__((noinline)) double widen(half_t a) { return (double)a; }
+half_t base = 1.0;
+int run(void) {
+    double total = widen((half_t)0.0) + widen((half_t)0x1p0) + widen((half_t)-0x1p-8) + widen(base + (half_t)0x1p0);
+    return (int)(total * 1000);
+}

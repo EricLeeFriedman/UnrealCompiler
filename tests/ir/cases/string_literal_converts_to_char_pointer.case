@@ -6,9 +6,10 @@ struct Name {
 int len(char* s) { int n = 0; while (s[n]) ++n; return n; }
 int len(const char* s) { return 100 + len(const_cast<char*>(s)); }
 int pick(char* s) { return 1; }
+Name global("globe");
 int run() {
   Name a("abc");
   Name* b = new Name("hello");
   int r = a.n * 10 + b->n + pick("x") + len("zz");
-  return r;
+  return r + global.n;
 }

@@ -4268,6 +4268,7 @@ static Expr constructor_arg(Eval* e, u32 arg, const Value& v, u32 depth) {
         // pointer and "FAsciiSet(const CharType (&Chars)[N])" takes whole.)
         x.type = string_literal_type(s, arg);
         x.category = kLvalue;
+        x.is_string = true;  // ("char*" takes it too)
         if (x.type == 0) {
             x.type = type_pointer(s, type_builtin(s, Builtin::Char) | kQualConst);
             x.category = kPrvalue;

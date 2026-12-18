@@ -49,7 +49,6 @@ abi/pr39188-2b.C
 abi/pr39188-3b.C
 abi/pr60336-3.C
 abi/pr60336-8.C
-abi/pr77728-2.C
 abi/pr83487.C
 abi/pragma-pack1.C
 abi/rtti1.C
@@ -101,7 +100,6 @@ conversion/reinterpret2.C
 conversion/reinterpret4.C
 conversion/self1.C
 conversion/void2.C
-cpp/_Pragma1.C
 cpp/paste1.C
 cpp/pr103012.C
 cpp/pr53690.C
@@ -321,7 +319,6 @@ cpp0x/constexpr-array4.C
 cpp0x/constexpr-array7.C
 cpp0x/constexpr-attribute.C
 cpp0x/constexpr-attribute3.C
-cpp0x/constexpr-attribute4.C
 cpp0x/constexpr-auto.C
 cpp0x/constexpr-base.C
 cpp0x/constexpr-base2.C
@@ -520,7 +517,6 @@ cpp0x/decltype-1212.C
 cpp0x/decltype-54581.C
 cpp0x/decltype-71879.C
 cpp0x/decltype-96652.C
-cpp0x/decltype-bitfield1.C
 cpp0x/decltype-bitfield2.C
 cpp0x/decltype-call2.C
 cpp0x/decltype-call4.C
@@ -1596,7 +1592,6 @@ cpp1y/constexpr-void2.C
 cpp1y/cplusplus_1y.C
 cpp1y/decltype-auto3.C
 cpp1y/decltype-auto6.C
-cpp1y/digit-sep-cxx11-neg.C
 cpp1y/digit-sep-pp-number.C
 cpp1y/digit-sep.C
 cpp1y/feat-vla.C
@@ -2308,6 +2303,7 @@ cpp2a/constexpr-virtual9.C
 cpp2a/cplusplus.C
 cpp2a/desig14.C
 cpp2a/desig17.C
+cpp2a/desig19.C
 cpp2a/desig22.C
 cpp2a/desig24.C
 cpp2a/desig26.C
@@ -2485,7 +2481,6 @@ eh/init-temp2.C
 eh/nested-try.C
 eh/nrv1.C
 eh/pr112619.C
-eh/pr38662.C
 eh/pr43365.C
 eh/return2.C
 eh/return3.C
@@ -2577,11 +2572,6 @@ ext/attr-no-dangling6.C
 ext/attr-no-dangling8.C
 ext/attr-no-dangling9.C
 ext/attr-nonnull.C
-ext/attr-section1.C
-ext/attr-section1a.C
-ext/attr-section2.C
-ext/attr-section2a.C
-ext/attr-section2b.C
 ext/attr-trailing1.C
 ext/attr-type1.C
 ext/attrib1.C
@@ -2604,7 +2594,6 @@ ext/attrib29.C
 ext/attrib30.C
 ext/attrib31.C
 ext/attrib33.C
-ext/attrib37.C
 ext/attrib38.C
 ext/attrib39.C
 ext/attrib4.C
@@ -2619,7 +2608,6 @@ ext/attrib50.C
 ext/attrib52.C
 ext/attrib53.C
 ext/attrib54.C
-ext/attrib56.C
 ext/attrib58.C
 ext/attrib59.C
 ext/attrib6.C
@@ -2632,6 +2620,7 @@ ext/attribute-may-alias-2.C
 ext/attribute-may-alias-3.C
 ext/attribute-may-alias-4.C
 ext/attribute-may-alias-5.C
+ext/bitfield1.C
 ext/bitfield6.C
 ext/builtin-bswap1.C
 ext/builtin-has-attribute.C
@@ -2652,11 +2641,12 @@ ext/complex5.C
 ext/complex6.C
 ext/complit13.C
 ext/complit2.C
+ext/complit5.C
 ext/complit6.C
 ext/complit9.C
 ext/cond1.C
-ext/cond5.C
 ext/construct1.C
+ext/desig1.C
 ext/desig5.C
 ext/desig6.C
 ext/dllexport2a.cc
@@ -2674,6 +2664,7 @@ ext/gnu-inline-global-redecl.C
 ext/has_nothrow_constructor-2.C
 ext/has_nothrow_copy-8.C
 ext/has_trivial_destructor-2.C
+ext/init1.C
 ext/integer-pack5.C
 ext/interface1a.cc
 ext/interface2b.cc
@@ -2736,6 +2727,7 @@ ext/packed9.C
 ext/pr114409-2.C
 ext/pr114691.C
 ext/pr17577.C
+ext/pr27019.C
 ext/pr53605.C
 ext/pr58834.C
 ext/pr69145-1.C
@@ -2769,8 +2761,14 @@ ext/tmplattr8.C
 ext/traits1.C
 ext/type_pack_element1.C
 ext/type_pack_element3.C
+ext/typeof1.C
 ext/typeof11.C
+ext/typeof12.C
+ext/typeof4.C
 ext/typeof5.C
+ext/typeof6.C
+ext/typeof7.C
+ext/typeof8.C
 ext/underlying_type13.C
 ext/underlying_type2.C
 ext/underlying_type3.C
@@ -3371,7 +3369,6 @@ pr94027.C
 pr95768.C
 pr96818.C
 pr98032.C
-pr98136.C
 pr99218.C
 rtti/crash1.C
 rtti/crash2.C
@@ -3643,6 +3640,7 @@ template/explicit2.C
 template/explicit4.C
 template/explicit5.C
 template/explicit7.C
+template/expr1.C
 template/field1.C
 template/fn-ptr1.C
 template/fn-ptr4.C
@@ -4265,7 +4263,6 @@ torture/pr49615.C
 torture/pr49720.C
 torture/pr50672.C
 torture/pr51198.C
-torture/pr51344.C
 torture/pr51436.C
 torture/pr51482.C
 torture/pr51737.C
@@ -4316,6 +4313,7 @@ torture/pr60871.C
 torture/pr60895.C
 torture/pr61482.C
 torture/pr61554.C
+torture/pr61558.C
 torture/pr62121.C
 torture/pr63237.C
 torture/pr63419.C
@@ -4400,7 +4398,6 @@ torture/pr95717.C
 torture/pr98568.C
 torture/pr99777.C
 torture/predcom-1.C
-torture/stackalign/stdcall-1.C
 torture/str_empty.C
 torture/uninit-pr112766.C
 tree-ssa/builtin1.C
@@ -4513,7 +4510,6 @@ warn/Wclass-conversion1.C
 warn/Wclass-conversion2.C
 warn/Wclass-memaccess-2.C
 warn/Wclass-memaccess-5.C
-warn/Wclass-memaccess-6.C
 warn/Wconditionally-supported-1.C
 warn/Wconversion-pr91993.C
 warn/Wconversion-pr94067.C
@@ -4524,7 +4520,6 @@ warn/Wctad-maybe-unsupported2.C
 warn/Wctad-maybe-unsupported3.C
 warn/Wctor-dtor.C
 warn/Wdangling-pointer-2.C
-warn/Wdangling-pointer-3.C
 warn/Wdangling-pointer-5.C
 warn/Wdangling-reference1.C
 warn/Wdangling-reference11.C
@@ -4537,7 +4532,6 @@ warn/Wdangling-reference21.C
 warn/Wdangling-reference3.C
 warn/Wdangling-reference7.C
 warn/Wdangling-reference8.C
-warn/Wdiv-by-zero-2.C
 warn/Wdiv-by-zero-3.C
 warn/Wdiv-by-zero-bogus-2.C
 warn/Wdiv-by-zero-bogus.C
@@ -4740,7 +4734,6 @@ warn/Wsign-conversion-2.C
 warn/Wsign-conversion-3.C
 warn/Wsign-conversion-5.C
 warn/Wsizeof-array-div1.C
-warn/Wsizeof-array-div2.C
 warn/Wsizeof-array-div3.C
 warn/Wstrict-aliasing-1.C
 warn/Wstrict-aliasing-2.C
@@ -4900,7 +4893,6 @@ warn/Wvexing-parse5.C
 warn/Wvexing-parse7.C
 warn/Wvexing-parse8.C
 warn/Wwrite-strings-1.C
-warn/Wwrite-strings-10.C
 warn/Wwrite-strings-7.C
 warn/Wwrite-strings-8.C
 warn/Wxor-used-as-pow-named-op.C
@@ -4992,10 +4984,8 @@ warn/pmf2.C
 warn/pr101219.C
 warn/pr101515.C
 warn/pr104492.C
-warn/pr108365.C
 warn/pr11159.C
 warn/pr11492.C
-warn/pr15774-2.C
 warn/pr16302.C
 warn/pr18016.C
 warn/pr35635.C
@@ -5041,7 +5031,6 @@ warn/sequence-pt-4.C
 warn/sequence-pt-pr17880.C
 warn/skip-1.C
 warn/skip-2.C
-warn/switch1.C
 warn/template-1.C
 warn/template-2.C
 warn/undefined1.C

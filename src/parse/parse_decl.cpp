@@ -1943,7 +1943,8 @@ bool parse_decl_specifiers(Parser* p, DeclSpec* ds, DeclCtx ctx) {
                     ds->is_dependent = true;
                     continue;
                 }
-                case Kw::underlying_type: {
+                case Kw::underlying_type:
+                case Kw::type_transform: {
                     if (ds->has_type) {
                         done = true;
                         break;
@@ -2666,6 +2667,7 @@ bool starts_declaration(Parser* p) {
             case Kw::typename_:
             case Kw::typeof_:
             case Kw::underlying_type:
+            case Kw::type_transform:
             case Kw::super: break;
             default:
                 if (!is_builtin_type(k)) return false;

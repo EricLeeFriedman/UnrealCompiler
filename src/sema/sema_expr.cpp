@@ -6241,6 +6241,13 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
                 r = resolve_call(s, t->function, 0, name.ident, 0, nullptr, adl_args, argc, true, nullptr, 0);
             }
             if (r.kind == Overload::None) t->invalid = true;
+            // (Being judged, a call no candidate is certainly the best for is not well-formed, as
+            // below: "decltype(operator<<(declval<PrintStream&>(), declval<C>()))" of an enum,
+            // which the stream's char, wide char and UTF-32 char operators all take.)
+            if (r.kind != Overload::Chosen && r.why == kWhyAmbiguous && r.surely_ambiguous && t->judging) {
+                t->invalid = true;
+                return unknown();
+            }
             if (r.kind == Overload::Chosen) judge_chosen(t, r.decl);
             if (r.kind == Overload::Chosen) note_callee(s, node_key(t, node), r.decl, r.inst);
             if (r.kind != Overload::Chosen) s->callees.put(node_key(t, node), (u64{0xFFFFFFFFu} << 32) | r.why);
@@ -7267,6 +7274,11 @@ Expr operator_expr(Typer* t, Tok op, u32 name, const Expr* operands, u32 count, 
             return same_result(s, r.value, builtin) ? r.value : unknown();
         case Overload::AllReturn:
             note_operator(t, 0, 0, kWhyAmbiguous);
+            // (Being judged, not well-formed however alike the results: see below.)
+            if (r.why == kWhyAmbiguous && r.surely_ambiguous && t->judging) {
+                t->invalid = true;
+                return unknown();
+            }
             if (possible == 0) return r.value;
             return same_result(s, r.value, builtin) ? r.value : unknown();
         default:
@@ -7482,6 +7494,20 @@ Expr binary_expr(Typer* t, const Node& n, u32 depth) {
         Type oc = canonical_type(s, operands[0].type);
         if (mc.kind != TypeKind::MemberPointer) return unknown();
         u32 object_quals = qt_quals(canonical(s, operands[0].type));
+        if (op == Tok::ArrowStar && oc.kind == TypeKind::Record) {
+            // An object of a class that converts to a pointer, "TNotNull<T*>": the built-in ->*
+            // of what it converts to, where the class declares no operator->* of its own.
+            u32 own = 0;
+            u32 own_inst = 0;
+            Why own_why = Why::None;
+            if (lookup_in_class(s, oc.a, oc.d, kNameOperatorTok + static_cast<u32>(Tok::ArrowStar), &own, &own_inst, &own_why, 0) != Found::No) return unknown();
+            u32 inst = 0;
+            u32 fn = class_pointer_function(s, canonical(s, operands[0].type), &inst);
+            QualType pointer = fn != 0 ? conversion_target(s, fn, inst) : 0;
+            if (pointer == 0 || is_unresolved(s, pointer)) return unknown();
+            if (canonical_type(s, pointer).kind == TypeKind::LValueRef || canonical_type(s, pointer).kind == TypeKind::RValueRef) pointer = canonical_type(s, pointer).a;
+            oc = canonical_type(s, pointer);
+        }
         if (op == Tok::ArrowStar) {
             if (oc.kind != TypeKind::Pointer) return unknown();  // (a class's own operator->* is not followed)
             object_quals = qt_quals(canonical(s, oc.a));
@@ -11345,6 +11371,19 @@ static QualType declared_type_of_name(Typer* t, const Node& n) {
     return declared != 0 && !is_unresolved(s, declared) ? declared : 0;
 }
 
+// Whether the expression at `node`, of type `type`, is a cast to void or a comma: its type says
+// nothing of whether its operands have one.
+static bool discards_value(Sema* s, u32 node, QualType type) {
+    const Parser* p = s->p;
+    while (node != 0 && p->nodes.data[node].kind == NodeKind::Paren) node = p->nodes.data[node].first;
+    if (node == 0) return false;
+    const NodeKind k = p->nodes.data[node].kind;
+    if (k == NodeKind::Comma) return true;
+    if (k != NodeKind::CStyleCast && k != NodeKind::NamedCast && k != NodeKind::Construct) return false;
+    const Type c = canonical_type(s, type);
+    return c.kind == TypeKind::Builtin && c.builtin == Builtin::Void;
+}
+
 // The type "decltype(operand)" stands for in instance env.inst of template env.of, where the
 // operand names the template's parameters and what is declared around it but no function's
 // parameters. 0 if that is not known; *invalid if the operand certainly has no type.
@@ -11370,6 +11409,9 @@ static QualType instance_decltype(Sema* s, u32 operand, Env env, bool* invalid) 
     Expr e = type_expr(&t, operand, 0);
     // (One with no type may be one that certainly has none: the alias is no type then.)
     if (e.type == 0 && !t.invalid && expr_valid(&t, operand, 0) == 0) t.invalid = true;
+    // (Nor one whose value is discarded, "decltype((void)(declval<S&>() << declval<T>()))" or
+    // "decltype(declval<T>().foo(), void())": void whatever its operand, which may have none.)
+    if (e.type != 0 && !t.invalid && discards_value(s, operand, e.type) && expr_valid(&t, operand, 0) == 0) t.invalid = true;
     QualType named = e.type != 0 && !t.invalid ? declared_type_of_name(&t, s->p->nodes.data[operand]) : 0;
     --s->unevaluated;
     if (t.invalid) *invalid = true;

@@ -4044,6 +4044,7 @@ Val rvalue(Emit* e, u32 node);
 Val lambda_expr(Emit* e, u32 node);
 Val closure_call(Emit* e, u32 node, u32 object_node = 0, const TArg* explicit_types = nullptr, u32 explicit_count = 0);
 Val closure_pointer(Emit* e, u32 node, QualType target);
+Val arrow_star_object(Emit* e, u32 node);
 i32 generic_lambda_for(Emit* e, u32 index, QualType closure, const Expr* given, u32 given_count, const TArg* explicit_types = nullptr, u32 explicit_count = 0);
 i32 namespace_lambda(Emit* e, const Type& c);
 Val constant_expr(Emit* e, u32 node, QualType type);
@@ -7481,7 +7482,7 @@ Val binary_expr(Emit* e, u32 node) {
         if (mc.kind != TypeKind::MemberPointer || canonical_type(s, mc.a).kind == TypeKind::Function || scalar_of(s, held.type).kind != kInt) {
             return fail(e, "a pointer to a member of this kind");
         }
-        Val object = op == Tok::ArrowStar ? rvalue(e, n.first) : expr(e, n.first);
+        Val object = op == Tok::ArrowStar ? arrow_star_object(e, n.first) : expr(e, n.first);
         if (e->why != nullptr) return Val{};
         QualType object_class = object.type;
         if (op == Tok::ArrowStar) {
@@ -9455,6 +9456,16 @@ Val through_conversion(Emit* e, Val object, bool explicit_too, bool to_bool) {
     }
     if (fn == 0) return fail(e, "an object where a number is needed, with no operator or conversion chosen");
     return member_result(e, object, fn, inst, conversion_target(s, fn, inst));
+}
+
+// The left operand of "p->*m": a pointer, or an object of a class that converts to one
+// ("TNotNull<T*> Settings; Settings->*Member", by its "operator T*()").
+Val arrow_star_object(Emit* e, u32 node) {
+    Expr typed = body_expr(&e->typer, node);
+    if (typed.type == 0 || canonical_type(e->s, typed.type).kind != TypeKind::Record) return rvalue(e, node);
+    Val object = expr(e, node);
+    if (e->why != nullptr) return Val{};
+    return through_conversion(e, object, false);
 }
 
 // The object `object` cast to the type `to`, a number or a pointer: through the conversion
@@ -12405,7 +12416,7 @@ Val call_expr(Emit* e, u32 node) {
                     if (canonical_type(s, mc.a).kind != TypeKind::Function || (held_scalar.kind != kPointer && held_scalar.kind != kPair)) {
                         return fail(e, "a call through a pointer to a member of this kind");
                     }
-                    Val object = op == Tok::ArrowStar ? rvalue(e, tn.first) : expr(e, tn.first);
+                    Val object = op == Tok::ArrowStar ? arrow_star_object(e, tn.first) : expr(e, tn.first);
                     if (e->why != nullptr) return Val{};
                     QualType object_class = object.type;
                     if (op == Tok::ArrowStar) {
@@ -14970,6 +14981,24 @@ Val cast_expr(Emit* e, u32 node) {
             Why why = Why::None;
             bool known = is_base_of(s, Entity{tc.a, tc.d}, Entity{fc.a, fc.d}, &up, &why, 0) && is_base_of(s, Entity{fc.a, fc.d}, Entity{tc.a, tc.d}, &down, &why, 0);
             bool related = !known || up || down;
+            // (A conversion function that returns a reference to the class binds it directly,
+            // [dcl.init.ref]/5.1.2, an explicit one too: "static_cast<const FInstancedStruct&>(V)"
+            // of TInstancedStruct's "explicit operator const FInstancedStruct&() const &".)
+            u32 converter_inst = 0;
+            u32 converter = !related ? class_conversion_to(s, type_reference(s, canonical(s, operand.type), operand.category != kLvalue), to, &converter_inst, true) : 0;
+            QualType returned = converter != 0 ? conversion_target(s, converter, converter_inst) : 0;
+            if (returned != 0 && canonical_type(s, returned).kind == TypeKind::LValueRef && (canonical(s, canonical_type(s, returned).a) & ~kQualMask) == to) {
+                Val object = expr(e, operand_node);
+                if (e->why != nullptr) return Val{};
+                Val made = call_given(e, 0, converter, converter_inst, returned, &object, 1, Str{});
+                if (e->why != nullptr) return Val{};
+                Val v = {};
+                v.text = made.text;
+                v.type = typed.type;
+                v.scalar = scalar_of(s, typed.type);
+                v.is_lvalue = true;
+                return v;
+            }
             if (!related) {
                 Str holder = converted_for_reference(e, operand_node, to);
                 if (e->why != nullptr) return Val{};

@@ -391,6 +391,13 @@ static int build(Arena* arena, const Options& options, Str path) {
                 put(&text, ", ");
                 put_u64(&text, stats.given_back);
                 put(&text, " given back unfinished and run here");
+                if (stats.memory_kills != 0) {
+                    put(&text, " (");
+                    put_u64(&text, stats.memory_kills);
+                    put(&text, " killed for memory; compiles were last sent with ");
+                    put_u64(&text, stats.mb_per_weight);
+                    put(&text, " MB per agent core)");
+                }
             }
             if (stats.failed != 0) {
                 put(&text, ", ");

@@ -742,6 +742,8 @@ static void test_history(Arena* arena) {
     // Every action ran, so every one gets a new time; the entry of the absent action is kept.
     results[3].state = ActionState::Failed;
     results[2].peak_bytes = 3000ull << 20;  // as an agent measured it
+    results[2].remote = true;
+    results[0].peak_bytes = 100ull << 20;  // here, maybe through the compile server: does not lower it
     Text fresh = {};
     text_init(&fresh, arena);
     put_history(&fresh, g, results, text_str(&old));
@@ -761,6 +763,37 @@ static void test_history(Arena* arena) {
     // The peak measured this time, or else the one kept from before.
     CHECK(again->actions[2].peak_mb == 3000 && again->actions[0].peak_mb == 5120 && again->actions[1].peak_mb == 0);
     graph_destroy(again);
+
+    // A new file in a module expects the memory its module's other files peaked at; that estimate
+    // is not written back as its own.
+    Graph* grouped = load(arena, kBuild);
+    Text peaks = {};
+    text_init(&peaks, arena);
+    put(&peaks, "ucc-build history 1\n");
+    {
+        char line[64];
+        int n = snprintf(line, sizeof(line), "%016llx 4000 2500\n", static_cast<unsigned long long>(history_key(*grouped, 1)));
+        put(&peaks, Str{line, static_cast<u64>(n)});
+    }
+    history_apply(grouped, text_str(&peaks));
+    CHECK(grouped->actions[2].peak_mb == 2500 && (grouped->actions[2].flags & kActionPeakEstimated));
+    CHECK(grouped->actions[1].peak_mb == 2500 && !(grouped->actions[1].flags & kActionPeakEstimated));
+    Slice<ActionResult> grouped_results = {};
+    grouped_results.data = push_array_zero<ActionResult>(arena, grouped->actions.count);
+    grouped_results.count = grouped->actions.count;
+    grouped_results[2].state = ActionState::Succeeded;
+    grouped_results[2].wall_ns = 5000000;
+    grouped_results[2].peak_bytes = 900ull << 20;
+    Text grouped_out = {};
+    text_init(&grouped_out, arena);
+    put_history(&grouped_out, grouped, grouped_results, Str{});
+    put_char(&grouped_out, '\0');
+    {
+        char line[64];
+        snprintf(line, sizeof(line), "%016llx 5 900\n", static_cast<unsigned long long>(history_key(*grouped, 2)));
+        CHECK(strstr(grouped_out.chars.data, line) != nullptr);
+    }
+    graph_destroy(grouped);
 
     // An empty history changes nothing.
     Graph* plain = load(arena, kBuild);
@@ -1105,8 +1138,41 @@ static SpawnResult fake_held_local(void* context, Arena* arena, const Graph& gra
 }
 
 static void test_uba(Arena* arena) {
-    CHECK(uba_remote_weight(0) == 1.0f && uba_remote_weight(kUbaMbPerWeight) == 1.0f);
-    CHECK(uba_remote_weight(kUbaMbPerWeight * 3 / 2) == 1.5f && uba_remote_weight(1u << 30) == kUbaMaxWeight);
+    CHECK(uba_remote_weight(1, 0) == 1.0f && uba_remote_weight(kUbaMbPerWeight, 0) == 1.0f);
+    CHECK(uba_remote_weight(kUbaMbPerWeight * 3 / 2, 0) == 1.5f && uba_remote_weight(1u << 30, 0) == kUbaMaxWeight);
+    // Never measured: weighed as kUbaUnknownPeakMb, more than a light compile.
+    CHECK(uba_remote_weight(0, kUbaMbPerWeight) == static_cast<float>(kUbaUnknownPeakMb) / kUbaMbPerWeight);
+    CHECK(uba_remote_weight(3000, 1000) == 3.0f);
+
+    // Memory kills lower the memory per weight, once per shortage; quiet minutes raise it back.
+    {
+        UbaWeightControl control = {};
+        u64 t = 5 * kUbaLowerIntervalNs;
+        control.changed_ns = t;
+        CHECK(uba_weight_control_update(&control, 0, t + 1) == kUbaMbPerWeight);
+        CHECK(uba_weight_control_update(&control, 1, t + 2) == kUbaMbPerWeight / 4 * 3);
+        CHECK(uba_weight_control_update(&control, 3, t + 3) == kUbaMbPerWeight / 4 * 3);  // the same shortage
+        t += kUbaLowerIntervalNs + 3;
+        CHECK(uba_weight_control_update(&control, 4, t) == kUbaMbPerWeight / 4 * 3 / 4 * 3);
+        u32 low = 0;
+        for (u32 kills = 5; kills < 40; ++kills) {
+            t += kUbaLowerIntervalNs;
+            low = uba_weight_control_update(&control, kills, t);
+        }
+        CHECK(low == kUbaMinMbPerWeight);
+        CHECK(uba_weight_control_update(&control, 39, t + kUbaRaiseIntervalNs - 1) == kUbaMinMbPerWeight);
+        t += kUbaRaiseIntervalNs;
+        CHECK(uba_weight_control_update(&control, 39, t) == kUbaMinMbPerWeight + kUbaMinMbPerWeight / 8);
+        for (u32 i = 0; i < 100; ++i) {
+            t += kUbaRaiseIntervalNs;
+            low = uba_weight_control_update(&control, 39, t);
+        }
+        CHECK(low == kUbaMbPerWeight);
+    }
+    CHECK(uba_log_is_memory_kill(UBA_TEXT("Client helper-1 returned process 12 to queue (Running out of memory)"), 68));
+    CHECK(!uba_log_is_memory_kill(UBA_TEXT("Client helper-1 returned process 12 to queue (Disconnected)"), 59));
+    CHECK(!uba_log_is_memory_kill(UBA_TEXT("(Running out of memory)"), 23));
+    CHECK(!uba_log_is_memory_kill(nullptr, 0));
 
     CHECK(uba_action_from_description(UBA_TEXT("Actor.cpp #12")) == 12);
     CHECK(uba_action_from_description(UBA_TEXT("#0")) == 0);

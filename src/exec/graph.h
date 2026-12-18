@@ -45,6 +45,7 @@ constexpr u8 kActionReadsIr = 8;   // a prerequisite writes LLVM IR (.ll or .bc)
 constexpr u8 kActionTimed = 16;    // cost_ms comes from an earlier run (history_apply), not an estimate
 constexpr u8 kActionRemote = 32;   // UBT: bCanExecuteRemotely (another machine may run it)
 constexpr u8 kActionInUba = 64;    // UBT: bCanExecuteInUBA (Unreal Build Accelerator may detour it)
+constexpr u8 kActionPeakEstimated = 128;  // peak_mb is its module's average (history_apply), not its own
 
 // What compiling LLVM IR at -O2 costs before its size is known: about the median of the editor's
 // unity modules (docs/full-build.md, "Order without history"). Once the IR exists, its size says:
@@ -69,7 +70,7 @@ struct Action {
     Range outputs;          // in Graph::files: what it produces
     Range rsp;              // in Graph::rsp_args: the response file's arguments, unquoted
     u32 cost_ms;            // estimated run time
-    u32 peak_mb;            // memory it peaked at on an agent in an earlier build (history_apply); 0 if unknown
+    u32 peak_mb;            // memory it peaked at in an earlier build (history_apply); 0 if unknown
     u32 priority;           // cost of the longest chain of actions from this one to the end of the build
 };
 UC_ASSERT_PLAIN_DATA(Action);

@@ -81,6 +81,8 @@ struct Uba {
     u32* given_back;  // atomic, per action: an agent gave it back
     u32 action_count;
     UbaStats stats;   // atomic fields
+    UbaWeightControl weight;  // under `lock`
+    u32 kills_at_start;       // s_memory_kills when the session opened
 };
 UC_ASSERT_PLAIN_DATA(Uba);
 
@@ -153,10 +155,37 @@ static void print_line(const char* prefix, const UbaChar* text) {
 
 // ---------------------------------------------------------------- callbacks from UBA's threads
 
+// Atomic: processes agents gave back because their memory ran low, counted from UBA's log. The
+// log callback has no user pointer, so this is the process's; each session reads the difference.
+static u32 s_memory_kills;
+
+bool uba_log_is_memory_kill(const UbaChar* text, u32 length) {
+    static const char kReason[] = "(Running out of memory)";
+    static const char kReturned[] = "returned process";
+    const u32 reason_len = sizeof(kReason) - 1;
+    const u32 returned_len = sizeof(kReturned) - 1;
+    if (!text) return false;
+    bool returned = false;
+    for (u32 at = 0; at + returned_len <= length && !returned; ++at) {
+        u32 i = 0;
+        while (i < returned_len && text[at + i] == static_cast<UbaChar>(kReturned[i])) ++i;
+        returned = i == returned_len;
+    }
+    if (!returned) return false;
+    for (u32 at = 0; at + reason_len <= length; ++at) {
+        u32 i = 0;
+        while (i < reason_len && text[at + i] == static_cast<UbaChar>(kReason[i])) ++i;
+        if (i == reason_len) return true;
+    }
+    return false;
+}
+
 // UBA's own log, shown as UBT's UBA executor shows it: errors, warnings and information; its
 // detail and debug lines (a line per file an agent stores, for one) are left out.
 static void on_log_scope() {}
 static void on_log(u8 type, const UbaChar* text, u32 length) {
+    // An agent's kill for memory shows only as a detail line of the session's.
+    if (type == 3 && uba_log_is_memory_kill(text, length)) atomic_add(&s_memory_kills, 1u);
     if (type > 2) return;
     UbaChar line[1024] = {};
     u32 n = length < 1023 ? length : 1023;
@@ -335,13 +364,28 @@ static bool take_slot(void* context, u32 wait_ms) {
 
 static void set_demand(void* context, u32 ready) { atomic_store(&static_cast<Uba*>(context)->demand, ready); }
 
-float uba_remote_weight(u32 peak_mb) {
-    // An agent runs as many processes as it has logical processors, each weighing 1, and kills the
-    // newest when memory runs out, which then runs here: a compile that peaked above
-    // kUbaMbPerWeight on an agent before weighs that much more, so the agent runs fewer of them.
-    if (peak_mb <= kUbaMbPerWeight) return 1.0f;
-    float weight = static_cast<float>(peak_mb) / static_cast<float>(kUbaMbPerWeight);
+float uba_remote_weight(u32 peak_mb, u32 mb_per_weight) {
+    if (peak_mb == 0) peak_mb = kUbaUnknownPeakMb;
+    if (mb_per_weight == 0) mb_per_weight = kUbaMbPerWeight;
+    if (peak_mb <= mb_per_weight) return 1.0f;
+    float weight = static_cast<float>(peak_mb) / static_cast<float>(mb_per_weight);
     return weight < kUbaMaxWeight ? weight : kUbaMaxWeight;
+}
+
+u32 uba_weight_control_update(UbaWeightControl* control, u32 kills, u64 now_ns) {
+    if (control->mb_per_weight == 0) control->mb_per_weight = kUbaMbPerWeight;
+    if (kills != control->kills_seen) {
+        control->kills_seen = kills;
+        // A quarter less memory per weight: about a third fewer compiles at once on each agent.
+        if (now_ns - control->changed_ns >= kUbaLowerIntervalNs || control->mb_per_weight == kUbaMbPerWeight) {
+            control->mb_per_weight = max_of(control->mb_per_weight / 4 * 3, kUbaMinMbPerWeight);
+            control->changed_ns = now_ns;
+        }
+    } else if (control->mb_per_weight < kUbaMbPerWeight && now_ns - control->changed_ns >= kUbaRaiseIntervalNs) {
+        control->mb_per_weight = min_of(control->mb_per_weight + control->mb_per_weight / 8, kUbaMbPerWeight);
+        control->changed_ns = now_ns;
+    }
+    return control->mb_per_weight;
 }
 
 // The lines of an agent's output a failure there shows.
@@ -364,10 +408,14 @@ static SpawnResult run_remote(void* context, Arena* arena, const Graph& graph, u
 
     atomic_store(&uba->given_back[index], 0u);
     atomic_add(&uba->in_flight, 1u);
+    lock_acquire(&uba->lock);
+    u32 kills = atomic_load(&s_memory_kills) - uba->kills_at_start;
+    float weight = uba_remote_weight(action.peak_mb, uba_weight_control_update(&uba->weight, kills, ucc::os_now_ns()));
+    lock_release(&uba->lock);
     heap_allow_begin("UbaHost.dll allocates");
     void* start_info = api.ProcessStartInfo_Create(application.ptr, arguments.ptr, working_dir.ptr, desc.ptr,
                                                    kBelowNormalPriority, 0, false, kEmpty, nullptr);
-    void* process = api.SessionServer_RunProcessRemote(uba->session, start_info, uba_remote_weight(action.peak_mb), nullptr, 0, false);
+    void* process = api.SessionServer_RunProcessRemote(uba->session, start_info, weight, nullptr, 0, false);
     heap_allow_end();
     atomic_add(&uba->stats.sent, 1u);
     lock_acquire(&uba->lock);
@@ -540,6 +588,8 @@ Uba* uba_start_with(Arena* arena, const UbaOptions& options, u32 action_count, c
     uba->binaries_dir = os_str(arena, options.binaries_dir);
     lock_init(&uba->lock);
     cond_init(&uba->changed);
+    uba->kills_at_start = atomic_load(&s_memory_kills);
+    uba->weight.changed_ns = ucc::os_now_ns();
 
     Str root = options.root_dir;
     if (root.len == 0) {
@@ -715,7 +765,10 @@ UbaStats uba_stop(Uba* uba, bool print_summary) {
     uba->storage = nullptr;
     uba->network = nullptr;
     uba->writer = nullptr;
-    return uba->stats;
+    UbaStats stats = uba->stats;
+    stats.memory_kills = atomic_load(&s_memory_kills) - uba->kills_at_start;
+    stats.mb_per_weight = uba->weight.mb_per_weight ? uba->weight.mb_per_weight : kUbaMbPerWeight;
+    return stats;
 }
 
 }  // namespace uc::exec

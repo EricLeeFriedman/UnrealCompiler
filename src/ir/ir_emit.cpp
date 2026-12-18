@@ -474,6 +474,9 @@ struct Emit {
     u32 guards;                  // how many static locals of the function are made the first time through
     Str thread_guard;            // the thread_local word whose bits say which thread_local locals of
     u32 thread_bits;             //   the function this thread has made, and how many bits are taken
+    u32 held_node;               // an expression already evaluated, given back (once) where it is evaluated again: the closure
+                                 // of a call of "[](this auto&& self)", which is its first argument too
+    Val held_val;
     u32 pack_param;              // the function's parameter pack, if it has one: its declaration,
     u32 pack_first_slot;         //   the number its first element's slot goes by ("%v<n>": past every declaration's),
     u32 pack_count;              //   how many parameters it is in this instance,
@@ -13020,6 +13023,8 @@ Val operator_call(Emit* e, u32 node) {
         return call_given(e, node, turned_by.decl, turned_by.inst, turned_by.value.type, given, 2, Str{});
     }
     if (is_member) return emit_call(e, node, callee, callee_inst, operands[0], false, operands + 1, one ? 0 : 1, postfix);
+    // (A static operator[], C++23: called with the index alone, the object still evaluated.)
+    if (n.kind == NodeKind::Subscript && home_scope(p, callee).kind == ScopeKind::Class) return emit_call(e, node, callee, callee_inst, operands[0], false, operands + 1, 1, false);
     return emit_call(e, node, callee, callee_inst, 0, false, operands, one ? 1 : 2, postfix);
 }
 
@@ -15834,6 +15839,10 @@ static void co_end(Emit* e, u32 node, Str returned, const Passing& result) {
 // The value of the expression at `node`. (The temporaries it made are made once it is done: an
 // exception after that destroys them.)
 Val expr(Emit* e, u32 node) {
+    if (node == e->held_node && node != 0) {
+        e->held_node = 0;
+        return e->held_val;
+    }
     u32 temps = e->temp_count;
     Val v = expr_here(e, node);
     if (e->temp_count > temps && e->m->unwind && e->eh_region_count != 0) {
@@ -22300,6 +22309,8 @@ Val closure_call(Emit* e, u32 node, u32 object_node, const TArg* explicit_types,
         info = nullptr;
         Expr given[kMaxCallArgs] = {};
         u32 given_count = 0;
+        // (The closure given for its first parameter, "[](this auto&& self, int n)".)
+        if (u32 first_param = p->nodes.data[c.a].ref; first_param != 0 && (p->decls.data[first_param].reserved & kParamExplicitObject)) given[given_count++] = body_expr(&e->typer, n.first);
         for (u32 arg = p->nodes.data[n.first].next; arg != 0; arg = p->nodes.data[arg].next) {
             if (p->nodes.data[arg].kind != NodeKind::Pack) {
                 if (given_count == kMaxCallArgs) return fail(e, "a call with this many arguments");
@@ -22356,6 +22367,14 @@ Val closure_call(Emit* e, u32 node, u32 object_node, const TArg* explicit_types,
     u32 args[kMaxCallArgs] = {};
     u32 argc = 0;
     u32 passed = 0;  // (the arguments, a pack's elements each one)
+    if (u32 first_param = p->nodes.data[c.a].ref; first_param != 0 && (p->decls.data[first_param].reserved & kParamExplicitObject)) {
+        // (The closure itself is the first argument, "[](this auto&& self, int n)": its value is at hand.)
+        u32 object_arg = object_node != 0 ? object_node : n.first;
+        args[argc++] = object_arg;
+        ++passed;
+        e->held_node = object_arg;
+        e->held_val = object;
+    }
     for (u32 arg = p->nodes.data[n.first].next; arg != 0; arg = p->nodes.data[arg].next) {
         if (argc == kMaxCallArgs) return fail(e, "a call with this many arguments");
         args[argc++] = arg;

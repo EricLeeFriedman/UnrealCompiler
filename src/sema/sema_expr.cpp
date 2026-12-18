@@ -4791,8 +4791,10 @@ Expr call_object(Typer* t, u64 call, u32 callee, u32 argc, u32 depth, u32 object
             }
             argc = expanded_count;
         }
-        // (Its first parameter the object, "[](this auto&& self)": not followed.)
-        if (u32 first_param = p->nodes.data[c.a].ref; first_param != 0 && (p->decls.data[first_param].reserved & kParamExplicitObject)) return unknown();
+        // (Its first parameter the object, "[](this auto&& self)": the closure is given for it, ahead of the arguments.)
+        u32 first_param = p->nodes.data[c.a].ref;
+        bool explicit_object = first_param != 0 && (p->decls.data[first_param].reserved & kParamExplicitObject) != 0;
+        if (explicit_object) ++argc;
         const QualType* result = s->closure_results.find(closure_key(c.a, c.d, c.b));
         // (Parameters with defaults may be left out.)
         u32 required = 0;
@@ -4807,7 +4809,7 @@ Expr call_object(Typer* t, u64 call, u32 callee, u32 argc, u32 depth, u32 object
             t->invalid = true;
             return unknown();
         }
-        if (t->judging && result != nullptr && *result != 0 && lambda_pack_param(s, c.a) == 0 && c.b == 0) {
+        if (t->judging && !explicit_object && result != nullptr && *result != 0 && lambda_pack_param(s, c.a) == 0 && c.b == 0) {
             // (Judged: an argument that certainly does not convert to its parameter, "is
             // [](A&){} invocable with a B&", makes no call. Not of a lambda written in one with
             // template parameters, "[](const ProxyType* Proxy)" in "[]<typename ProxyType>(...)":
@@ -4836,11 +4838,13 @@ Expr call_object(Typer* t, u64 call, u32 callee, u32 argc, u32 depth, u32 object
             Expr args[kMaxCallArgs] = {};
             u32 at = 0;
             if (argc > kMaxCallArgs) return unknown();
+            if (explicit_object) args[at++] = object;
             if (packs) {
-                for (u32 i = 0; i < expanded_count; ++i) args[i] = expanded[i];
-                at = expanded_count;
+                for (u32 i = 0; i < expanded_count; ++i) args[at + i] = expanded[i];
+                at += expanded_count;
             }
             u32 param_at = p->nodes.data[c.a].ref;
+            if (explicit_object) param_at = p->decls.data[param_at].next;
             for (u32 arg = p->nodes.data[callee].next; arg != 0 && at < argc && !packs; arg = p->nodes.data[arg].next) {
                 // ("{}" has no type: left for a parameter whose type it does not tell.)
                 args[at] = p->nodes.data[arg].kind == NodeKind::InitList ? Expr{} : type_expr(t, arg, depth + 1);
@@ -9430,6 +9434,11 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
                 if (has_own != Found::No) {
                     Expr operands[2] = {object, index};
                     OverloadResult r = resolve_operator(s, t->function, kNameOperatorSubscript, operands, 2, false);
+                    if (r.kind != Overload::Chosen) {
+                        // (A static operator[] (C++23) takes no object: called with the index alone.)
+                        OverloadResult as_member = resolve_call(s, t->function, own, kNameOperatorSubscript, own_inst, &object, &index, 1, false, nullptr, 0);
+                        if (as_member.kind == Overload::Chosen) r = as_member;
+                    }
                     if (r.kind == Overload::Chosen) {
                         judge_chosen(t, r.decl);
                         note_callee(s, node_key(t, node), r.decl, r.inst);
@@ -9444,10 +9453,17 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
                 // A class with no operator[] of its own: "[]" is built in, of what its one
                 // conversion function to a pointer gives, "operator T*()" (rcScopedDelete).
                 Expr converted = {};
-                if (t->in_template || class_scalar_conversion(s, object, false, &converted) != 1 || canonical_type(s, converted.type).kind != TypeKind::Pointer) {
-                    return unknown();
+                if (t->in_template || class_scalar_conversion(s, object, false, &converted) != 1) return unknown();
+                if (canonical_type(s, converted.type).kind == TypeKind::Pointer) {
+                    object = converted;
+                } else {
+                    // ("t[u]" of a number's class and a pointer's: "u[t]", the index the object.)
+                    Expr other = index;
+                    if (index.type != 0 && canonical_type(s, index.type).kind == TypeKind::Record && class_scalar_conversion(s, index, false, &other) != 1) return unknown();
+                    if (other.type == 0 || canonical_type(s, decayed(s, other)).kind != TypeKind::Pointer) return unknown();
+                    object = other;
+                    index = converted;
                 }
-                object = converted;
             }
             // (operator[] is a member: of an array or a pointer, "[]" is built in whatever
             // the index is, an enum too. An index that is an object is what its class's one

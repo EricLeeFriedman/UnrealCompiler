@@ -175,18 +175,20 @@ def fetch_stl(args):
         subprocess.check_call(["git", "-C", folder, "remote", "add", "origin", STL_URL])
     subprocess.check_call(["git", "-C", folder, "sparse-checkout", "set", "tests/std", "tests/universal_prefix.lst"])
     git_retrying(["git", "-C", folder, "fetch", "-q", f"--shallow-since={STL_SINCE}", "--filter=blob:none", "origin", "main"])
-    # (The newest commit whose <yvals_core.h> says this update: the one before the next bump.)
-    # The fetch leaves out file contents (--filter=blob:none), so this log fetches each version of
-    # <yvals_core.h> from GitHub as it goes, one request each. GitHub sometimes answers one of them
-    # with HTTP 502; what was fetched stays, so trying again carries on from there.
-    log = git_retrying(["git", "-C", folder, "log", "--format=%H", "-G", r"_MSVC_STL_UPDATE\s+[0-9]+L", "FETCH_HEAD", "--", "stl/inc/yvals_core.h"]).split()
+    # The commits that touch <yvals_core.h>, newest first. Listing them needs only trees, which the
+    # blob-less fetch has; each <yvals_core.h> read below fetches one blob, so the walk stops at the
+    # first match instead of fetching every version as "git log -G" does.
+    touching = git_retrying(["git", "-C", folder, "log", "--format=%H", "FETCH_HEAD", "--", "stl/inc/yvals_core.h"]).split()
     commit = None
-    for newer, bump in zip([None] + log, log):
-        shown = subprocess.run(["git", "-C", folder, "show", f"{bump}:stl/inc/yvals_core.h"], capture_output=True, text=True).stdout
+    newer = None
+    for touch in touching:
+        shown = git_retrying(["git", "-C", folder, "show", f"{touch}:stl/inc/yvals_core.h"])
         m = re.search(r"#define\s+_MSVC_STL_UPDATE\s+(\d+)L", shown)
         if m and m.group(1) == update:
-            commit = f"{newer}^" if newer else "FETCH_HEAD"
+            # (The newest commit with this update: just before the next commit that changed it.)
+            commit = "FETCH_HEAD" if newer is None else f"{newer}^"
             break
+        newer = touch
     if commit is None:
         sys.exit(f"conformance.py: no microsoft/STL commit since {STL_SINCE} has _MSVC_STL_UPDATE {update}")
     git_retrying(["git", "-C", folder, "checkout", "-q", commit])

@@ -491,6 +491,7 @@ enum class DiagCode : u16 {
     ReferenceWithoutInitializer,
     VirtualInUnion,
     DeletedFunction,
+    AbstractClassObject,
     InvalidOperands,
     AssignToConst,
     NegativeArraySize,

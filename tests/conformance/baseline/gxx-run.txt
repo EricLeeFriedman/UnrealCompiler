@@ -200,6 +200,7 @@ ext/tmplattr5.C
 ext/vector37.C
 inherit/conv2.C
 inherit/null1.C
+init/addr-const1.C
 init/aggr13.C
 init/array1.C
 init/array14.C

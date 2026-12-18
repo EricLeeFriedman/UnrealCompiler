@@ -24188,6 +24188,40 @@ static Str image_address(Emit* e, u32 node, QualType pointer) {
             }
         }
     }
+    {
+        // The address of a member through a pointer that is itself an address constant, "&((bar*)&x)->p"
+        // (a cast of the variable's address to another class, as GCC's PR 9881 has it): the address
+        // and the member's offset, a constant as clang has it.
+        const Node& in = p->nodes.data[inner];
+        u32 operand = in.kind == NodeKind::Unary && in.op == static_cast<u16>(Tok::Amp) ? in.first : 0;
+        for (u32 steps = 0; steps < 8 && operand != 0 && p->nodes.data[operand].kind == NodeKind::Paren; ++steps) operand = p->nodes.data[operand].first;
+        if (operand != 0 && p->nodes.data[operand].kind == NodeKind::Member && p->nodes.data[operand].op == static_cast<u16>(Tok::Arrow) && !is_overloaded(e, operand)) {
+            u32 object = p->nodes.data[operand].first;
+            u32 bare = object;
+            for (u32 steps = 0; steps < 8 && bare != 0 && p->nodes.data[bare].kind == NodeKind::Paren; ++steps) bare = p->nodes.data[bare].first;
+            if (bare == 0 || (p->nodes.data[bare].kind != NodeKind::CStyleCast && p->nodes.data[bare].kind != NodeKind::NamedCast)) object = 0;  // (A cast to another class: the rest are the next block's.)
+            u32 decl = 0;
+            u32 inst = 0;
+            Expr held = object != 0 ? body_expr(&e->typer, object) : Expr{};
+            const Type hc = held.type != 0 && !is_unresolved(s, held.type) ? canonical_type(s, held.type) : Type{};
+            Expr member = body_expr(&e->typer, operand);
+            if (hc.kind == TypeKind::Pointer && canonical_type(s, hc.a).kind == TypeKind::Record && member.bit_width == 0 && body_member(&e->typer, operand, &decl, &inst) &&
+                p->decls.data[decl].kind == DeclKind::Field) {
+                Why why = Why::None;
+                const RecordLayout* layout = sema_type_layout(s, hc.a & ~kQualMask, &why);
+                u64 offset = 0;
+                u32 owner_inst = 0;
+                if (layout != nullptr && field_place(s, layout, decl, &offset, 0, nullptr, &owner_inst)) {
+                    Str base = image_address(e, object, canonical(s, held.type) & ~kQualMask);
+                    if (base.len == 0) return Str{};
+                    if (offset == 0) return base;
+                    u64 at = arena_pos(e->scratch);
+                    putf(e->scratch, "getelementptr (i8, ptr %.*s, i64 %llu)", S(base), static_cast<unsigned long long>(offset));
+                    return Str{reinterpret_cast<const char*>(e->scratch->base) + at, arena_pos(e->scratch) - at};
+                }
+            }
+        }
+    }
     Str named = address_constant(e->m, node, pointer);
     if (named.len != 0) {
         // (The address of a static member declared inline in its class, "{&QuantizeSerializerConfig,

@@ -1207,6 +1207,7 @@ cpp0x/scoped_enum12.C
 cpp0x/scoped_enum3.C
 cpp0x/scoped_enum4.C
 cpp0x/scoped_enum5.C
+cpp0x/scoped_enum8.C
 cpp0x/scoped_enum9.C
 cpp0x/scoped_enum_98.C
 cpp0x/sfinae-nullptr1.C
@@ -2034,6 +2035,7 @@ cpp1z/pr83644.C
 cpp1z/pr83918.C
 cpp1z/pr84325.C
 cpp1z/pr99790.C
+cpp1z/range-for1.C
 cpp1z/regress1.C
 cpp1z/regress2.C
 cpp1z/static1.C

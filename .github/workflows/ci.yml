@@ -302,6 +302,11 @@ jobs:
         run: |
           python3 tests/conformance/conformance.py run clang-valid --cache ~/conformance-cache --ucc-frontend build/bin/ucc-frontend --out clang-valid.json
           python3 tests/conformance/conformance.py check clang-valid.json
+      - name: LLVM's other test programs compiled
+        if: always()
+        run: |
+          python3 tests/conformance/conformance.py run programs --cache ~/conformance-cache --ucc-frontend build/bin/ucc-frontend --out programs.json
+          python3 tests/conformance/conformance.py check programs.json
       - name: libc++'s own tests
         if: always()
         run: |

@@ -1,6 +1,8 @@
 // C99's qualifiers and "static" inside the brackets of an array parameter ("float a[static const restrict n + 1]",
 // as Rodinia's backprop writes them), and "[*]" in a prototype: the parameter is a pointer.
-static float sum(int n, const float a[static const restrict n + 1], float b[*], int c[static 3]) {
+static float sum(int n, const float a[static const restrict n + 1], float b[*], int c[static 3]);
+
+static float sum(int n, const float a[static const restrict n + 1], float b[2], int c[static 3]) {
     return a[0] + a[n] + b[1] + (float)c[2];
 }
 

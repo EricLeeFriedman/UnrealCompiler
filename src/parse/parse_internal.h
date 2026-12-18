@@ -276,6 +276,7 @@ bool parse_declarator(Parser* p, Declarator* d, u32 flags);
 // Leaves the scope a qualified declarator-id entered.
 void declarator_leave(Parser* p, Declarator* d);
 bool parse_type_id(Parser* p, DeclCtx ctx);
+bool parse_unary_expression(Parser* p);  // (an operand as "sizeof" takes: "typeof x")
 // "(" type-id ")" starts here, with only a known type inside.
 bool paren_holds_type(Parser* p);
 // True if a type-id starts here and ends before `closer`; does not move.

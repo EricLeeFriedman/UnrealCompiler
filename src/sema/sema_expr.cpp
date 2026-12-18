@@ -4109,6 +4109,13 @@ u32 pick_function(Sema* s, u32 first, u32 inst, u32 argc, u32 object_quals, bool
         const Decl& d = p->decls.data[x];
         if (d.scope != scope) continue;
         if (d.kind != DeclKind::Function) return 0;  // a template, a using-declaration
+        // (One that takes its object as a parameter, "f(this S)", is not one of those the count of
+        // arguments picks from: it is the same type as a static member's, and the object is
+        // another argument. A call it may be meant for is resolved with the arguments.)
+        if (has_explicit_object_param(p, x)) {
+            *certain = false;
+            continue;
+        }
         // (A member of a class template constrained by a requires-clause of its own: not a
         // function of an instance where the clause fails. Two may have the same type, "void
         // Set(const FVector&, const FVector&) requires(Mask == A)" and "... requires(Mask == B)",
@@ -4761,6 +4768,8 @@ Expr call_object(Typer* t, u64 call, u32 callee, u32 argc, u32 depth, u32 object
             }
             argc = expanded_count;
         }
+        // (Its first parameter the object, "[](this auto&& self)": not followed.)
+        if (u32 first_param = p->nodes.data[c.a].ref; first_param != 0 && (p->decls.data[first_param].reserved & kParamExplicitObject)) return unknown();
         const QualType* result = s->closure_results.find(closure_key(c.a, c.d, c.b));
         // (Parameters with defaults may be left out.)
         u32 required = 0;
@@ -5992,6 +6001,16 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
             while (operand != 0 && p->nodes.data[operand].kind == NodeKind::Paren) operand = p->nodes.data[operand].first;
             if (operand != 0 && p->nodes.data[operand].kind == NodeKind::Name && p->nodes.data[operand].ref != 0 &&
                 p->decls.data[p->nodes.data[operand].ref].kind == DeclKind::Function) {
+                // (Not of members one of which takes its object as a parameter, "(&C::c)()" of
+                // "c(this const C&)", "c() &" and "static c(int = 0)": the pointer has no object to
+                // call a member on, which the call "c()" has, and no function is told here.)
+                const Decl& named_fn = p->decls.data[p->nodes.data[operand].ref];
+                if (p->scopes.data[named_fn.scope].kind == ScopeKind::Class) {
+                    const u32* latest = p->names.find((u64{named_fn.scope} << 32) | named_fn.name);
+                    for (u32 x = latest != nullptr ? *latest : 0, count = 0; x != 0 && count < 256; x = p->decls.data[x].prev_named, ++count) {
+                        if (p->decls.data[x].scope == named_fn.scope && p->decls.data[x].kind == DeclKind::Function && has_explicit_object_param(p, x)) return unknown();
+                    }
+                }
                 inner = p->nodes.data[operand];
                 target = &inner;
             }
@@ -11048,6 +11067,30 @@ static int expression_throws(Typer* t, u32 node, u32 depth) {
             // type, which says nothing of noexcept here, so it may throw.)
             const u64* through = s->callees.find(node_key(t, node));
             if (through != nullptr && static_cast<u32>(*through >> 32) == 0xFFFFFFFCu && static_cast<u32>(*through) != 0) return 1;
+            if (t->function != 0 && p->decls.data[t->function].kind == DeclKind::Function && through != nullptr && static_cast<u32>(*through >> 32) == 0xFFFFFFFCu && static_cast<u32>(*through) == 0 && n.first != 0 &&
+                p->nodes.data[n.first].kind == NodeKind::Member && p->nodes.data[n.first].first != 0) {
+                // (A destructor named, "p->~T()": the object's own type is ended: its destructor
+                // and its members' and bases', or nothing for a scalar. Only in a function: as
+                // the operand of a class's base or a variable's initializer, libc++'s
+                // "noexcept(declval<T>().~T())" of is_nothrow_destructible, a definite answer
+                // makes the concepts built on it decide, and four libcxx tests (range.take
+                // begin, zip iterator arithmetic and decrement, ranges::to) then fail on other
+                // gaps that the undecided answer kept out of reach. The answer there is right
+                // (true for a trivial destructor).)
+                const Node& dtor = p->nodes.data[n.first];
+                Expr object = type_expr(t, dtor.first, 0);
+                if (object.type == 0 || is_unresolved(s, object.type)) return -1;
+                QualType ended = object.type;
+                Type ec = canonical_type(s, ended);
+                if (dtor.op == static_cast<u16>(Tok::Arrow)) {
+                    if (ec.kind != TypeKind::Pointer) return -1;
+                    ended = ec.a;
+                }
+                int ends = ending_throws(s, ended);
+                if (ends != 0) return ends;
+                child(dtor.first);
+                return result;
+            }
             int found = callee_of(&fn, &inst);
             if (found != 1) {
                 // (An object of a class with no operator(), called through its conversion to a

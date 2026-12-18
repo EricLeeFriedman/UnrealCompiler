@@ -289,7 +289,7 @@ bool member_class(Sema* s, QualType type, Entity* out) {
 // Whether class `base` (a definition) declares the class whose key is `key` its friend, "friend
 // class FArchive;" in FArchiveState, whose destructor is private: what the base keeps private,
 // the friend may use.
-static bool befriends(Sema* s, u32 base, u32 key) {
+static bool befriends(Sema* s, u32 base, u32 key, u32 derived) {
     const Parser* p = s->p;
     const DeclSyntax* sx = syntax_or_null(s, base);
     if (sx == nullptr || sx->spec_end == 0 || !tok_is(s, sx->spec_end, Tok::LBrace)) return false;
@@ -301,6 +301,12 @@ static bool befriends(Sema* s, u32 base, u32 key) {
         while (name + 2 < sx->decl_end && tok_is(s, name + 1, Tok::ColonColon)) name += 2;
         u32 named = name < p->tok_ref.count ? p->tok_ref.data[name] : 0;
         if (named != 0 && p->decls.data[named].kind == DeclKind::Class && tag_key(s, named) == key) return true;
+        // ("template <class A, class B> friend struct pair;": every instance of that template, which the parser has no
+        // declaration for: by its name.)
+        if (named == 0 && tok_at(s, name).kind == Tok::Identifier && p->decls.data[derived].name != 0 && p->decls.data[derived].name == tok_at(s, name).ident &&
+            t > sx->spec_end + 1 && tok_is(s, t - 1, Tok::Greater)) {
+            return true;
+        }
     }
     return false;
 }
@@ -341,7 +347,7 @@ u32 compute_facts(Sema* s, u32 def, u32 inst, u32 depth) {
             u32 base_def = 0;
             u32 base_env = 0;
             Why base_why = Why::None;
-            bool befriended = class_pattern(s, bases[i].decl, bases[i].inst, &base_def, &base_env, &base_why) && befriends(s, base_def, tag_key(s, def));
+            bool befriended = class_pattern(s, bases[i].decl, bases[i].inst, &base_def, &base_env, &base_why) && befriends(s, base_def, tag_key(s, def), def);
             if (!befriended) facts |= kClassDeletedDtor;
         }
         if (base & (kClassPolymorphic)) facts |= kClassPolymorphic | kClassNonTrivialDefault | kClassNonTrivialCopy | kClassNonTrivialMove |

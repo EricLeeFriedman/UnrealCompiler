@@ -1207,6 +1207,7 @@ cpp0x/scoped_enum12.C
 cpp0x/scoped_enum3.C
 cpp0x/scoped_enum4.C
 cpp0x/scoped_enum5.C
+cpp0x/scoped_enum8.C
 cpp0x/scoped_enum9.C
 cpp0x/scoped_enum_98.C
 cpp0x/sfinae-nullptr1.C
@@ -1785,6 +1786,7 @@ cpp1y/var-templ71.C
 cpp1y/var-templ72.C
 cpp1y/var-templ73.C
 cpp1y/var-templ74.C
+cpp1y/var-templ75.C
 cpp1y/var-templ77.C
 cpp1y/var-templ78.C
 cpp1y/var-templ80.C
@@ -2034,6 +2036,7 @@ cpp1z/pr83644.C
 cpp1z/pr83918.C
 cpp1z/pr84325.C
 cpp1z/pr99790.C
+cpp1z/range-for1.C
 cpp1z/regress1.C
 cpp1z/regress2.C
 cpp1z/static1.C
@@ -2568,6 +2571,7 @@ ext/asm2.C
 ext/asm4.C
 ext/asm5.C
 ext/asm6.C
+ext/atomic-1.C
 ext/attr-access-2.C
 ext/attr-aligned01.C
 ext/attr-assume-aligned.C
@@ -2765,6 +2769,7 @@ ext/stmtexpr22.C
 ext/stmtexpr3.C
 ext/stmtexpr5.C
 ext/stmtexpr9.C
+ext/sync-3.C
 ext/tmplattr2.C
 ext/tmplattr3.C
 ext/tmplattr6.C
@@ -3139,6 +3144,7 @@ lookup/using67.C
 lookup/using8.C
 no-stack-protector-attr-2.C
 overload/VLA.C
+overload/addr2.C
 overload/ambig2.C
 overload/arg1.C
 overload/arg2.C

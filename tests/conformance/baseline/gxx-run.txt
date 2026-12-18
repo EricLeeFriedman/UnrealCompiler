@@ -30,6 +30,7 @@ cpp0x/dc10.C
 cpp0x/dc6.C
 cpp0x/defaulted45.C
 cpp0x/enum3.C
+cpp0x/implicit2.C
 cpp0x/implicit3.C
 cpp0x/inh-ctor21.C
 cpp0x/initlist-base4.C
@@ -106,6 +107,7 @@ cpp1y/nsdmi-aggr14.C
 cpp1y/nsdmi-aggr15.C
 cpp1y/nsdmi-aggr17.C
 cpp1y/nsdmi-aggr5.C
+cpp1y/nsdmi-union1.C
 cpp1y/pr104031.C
 cpp1y/pr77585.C
 cpp1y/pr79937-1.C

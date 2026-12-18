@@ -1,0 +1,13 @@
+// "struct FSettingsIndex { const FString RuntimeName; const int32 ModelIndex; UObject* Settings; }":
+// a const member that is not a class, with no initializer, deletes the implicit default
+// constructor, so the class is not default constructible; with an initializer it is.
+struct S { const int a; float b; };
+struct T { const int a = 1; float b; };
+struct V { int& r; };
+struct W { const int a[2]; };
+union X { const int a; float b; };
+template <bool B> struct R { static constexpr int v = B ? 1 : 2; };
+int run() {
+    return R<__is_constructible(S)>::v + R<__is_constructible(T)>::v * 10 + R<__is_constructible(V)>::v * 100 +
+           R<__is_constructible(W)>::v * 1000 + R<__is_constructible(const S&, S)>::v * 10000;
+}

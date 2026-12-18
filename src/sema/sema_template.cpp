@@ -1652,6 +1652,7 @@ QualType copied_specialization(Sema* s, u32 tmpl, QualType type) {
                 if (!class_pattern(s, at.decl, at.inst, &def, &env, &why)) break;
                 if (!class_bases(s, def, env, &bases, &base_count, &why)) break;
                 for (u32 i = 0; i < base_count; ++i) {
+                    if (bases[i].decl == 0) continue;  // (a lambda's closure: no template's instance)
                     u32 inst = bases[i].inst;
                     if (inst != 0 && s->insts.data[inst].tmpl != 0 && template_key(s, s->insts.data[inst].tmpl) == template_key(s, tmpl)) {
                         QualType base = canonical(s, type_record(s, bases[i].decl, inst)) & ~kQualMask;
@@ -3282,6 +3283,7 @@ static bool class_certainly_unrelated(Sema* s, QualType wanted, QualType given_t
         if (!class_pattern(s, stack[next].decl, stack[next].inst, &def, &env, &why) || !class_bases(s, def, env, &bases, &base_count, &why)) return false;
         for (u32 b = 0; b < base_count; ++b) {
             if (count == 32) return false;
+            if (bases[b].decl == 0) continue;  // (a lambda's closure: no template's instance)
             stack[count++] = Entity{bases[b].decl, bases[b].inst};
         }
     }
@@ -3919,6 +3921,7 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
                             certain = false;
                             break;
                         }
+                        if (bases[b].decl == 0) continue;  // (a lambda's closure: no template's instance)
                         stack[count++] = Entity{bases[b].decl, bases[b].inst};
                     }
                 }

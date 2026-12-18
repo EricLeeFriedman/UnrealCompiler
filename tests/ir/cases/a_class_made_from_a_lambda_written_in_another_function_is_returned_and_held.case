@@ -1,0 +1,23 @@
+// From continuable: "return make_continuable<T>([x](auto&& promise) {...});" returns
+// continuable_base<Closure, Hint>, a class whose layout waits for the closure of a lambda written
+// in that function; a caller holding it waits for that function to be generated first. And
+// "Overloaded{[b](int x) {...}}" made in one function and held in another.
+template <class T> T&& forward(T& t) { return static_cast<T&&>(t); }
+template <class D> struct continuable_base { D data_; int hint; };
+template <class... A, class C> constexpr auto make_continuable(C&& c) { return continuable_base<C>{static_cast<C&&>(c), 1}; }
+template <class T> auto on_thread(int thread, T&& a) {
+    return make_continuable<T>([thread, args = forward<T>(a)](auto&& promise) mutable { return promise(args + thread); });
+}
+auto on_value(int value) {
+    return make_continuable<int>([value](auto&& promise) mutable { return promise(value); });
+}
+template <class... Ts> struct Overloaded : Ts... { using Ts::operator()...; };
+template <class... Ts> Overloaded(Ts...) -> Overloaded<Ts...>;
+inline auto make_overloaded(int b) { return Overloaded{[b](int x) { return b + x; }}; }
+int twice(int x) { return 2 * x; }
+int run() {
+    auto c = on_thread(1, 20);
+    auto d = on_value(3);
+    auto o = make_overloaded(5);
+    return c.data_(twice) * 1000 + d.data_(twice) * 10 + o(2) + c.hint + d.hint;
+}

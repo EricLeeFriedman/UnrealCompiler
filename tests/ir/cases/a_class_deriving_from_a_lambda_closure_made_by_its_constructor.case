@@ -1,0 +1,24 @@
+// From continuable: "template <class T, class Hint> class invoker : public T { explicit
+// invoker(T invoke) : T(std::move(invoke)) {} using T::operator(); }", T a lambda's closure:
+// the base is a copy of the closure the constructor is given, one that holds nothing or one
+// that captures.
+namespace std { template <class T> T&& move(T& t) { return static_cast<T&&>(t); } }
+template <class...> struct identity {};
+template <typename T, typename Hint>
+class invoker : public T {
+public:
+    constexpr explicit invoker(T invoke) : T(std::move(invoke)) {}
+    using T::operator();
+    static constexpr Hint hint() noexcept { return {}; }
+};
+template <typename T, typename Hint> constexpr auto make_invoker(T&& t, Hint) { return invoker<T, Hint>(static_cast<T&&>(t)); }
+inline auto invoker_of(identity<void>) {
+    return make_invoker([](auto&& callback, auto&&... args) { return callback(args...); }, identity<>{});
+}
+int twice(int x) { return 2 * x; }
+int run() {
+    auto i = invoker_of(identity<void>{});
+    int base = 5, scale = 3;
+    auto a = make_invoker([base, scale](int x) { return base + scale * x; }, identity<int>{});
+    return i(twice, 4) * 100 + a(7);
+}

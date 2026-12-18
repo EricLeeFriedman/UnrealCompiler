@@ -19,8 +19,6 @@
 
 namespace uc {
 
-u32 param_constraint_token(const Sema* s, u32 param);
-
 namespace {
 
 const u32 kMaxParams = 64;
@@ -1248,55 +1246,6 @@ bool at_least_as_specialized(Sema* s, const Match& a, const Match& b) {
     return ok;
 }
 
-// Whether concept `a`'s expression is a conjunction with `b` among its terms, itself or through another concept's.
-static bool concept_includes(Sema* s, u32 a, u32 b, u32 depth) {
-    const Parser* p = s->p;
-    if (a == 0 || b == 0 || depth > 8) return false;
-    u32 stack[32];  // plain-data-ok: filled below
-    u32 count = 0;
-    stack[count++] = p->decls.data[a].init;
-    while (count != 0) {
-        u32 node = stack[--count];
-        if (node == 0) continue;
-        const Node& n = p->nodes.data[node];
-        if (n.kind == NodeKind::Paren) {
-            if (count < 32) stack[count++] = n.first;
-        } else if (n.kind == NodeKind::Binary && static_cast<Tok>(n.op) == Tok::AmpAmp) {
-            if (count + 2 <= 32) {
-                stack[count++] = n.first;
-                stack[count++] = n.last;
-            }
-        } else if (n.kind == NodeKind::Name) {
-            u32 named = named_concept(p, n.ref);
-            if (named == b || (named != 0 && named != a && concept_includes(s, named, b, depth + 1))) return true;
-        }
-    }
-    return false;
-}
-
-// (Where the normalized atoms leave it open.) Of two partial specializations that are as specialized as each other, which is the more constrained: -1 for
-// `a`, 1 for `b`, 0 if neither is known to be. Told for a constrained parameter each ("template <C _Ip>"),
-// where one's concept is the other's and more.
-static int spec_concept_order(Sema* s, u32 a, u32 b) {
-    const Parser* p = s->p;
-    u32 concepts[2] = {};
-    const u32 specs[2] = {a, b};
-    for (u32 i = 0; i < 2; ++i) {
-        u32 params[kMaxParams];  // plain-data-ok: template_params fills `n`
-        u32 n = template_params(s, specs[i], params, kMaxParams);
-        for (u32 k = 0; k < n && concepts[i] == 0; ++k) {
-            if (!is_constrained_param(s, params[k])) continue;
-            u32 tok = param_constraint_token(s, params[k]);
-            if (tok != 0 && tok < p->tok_ref.count) concepts[i] = named_concept(p, p->tok_ref.data[tok]);
-        }
-    }
-    if (concepts[0] == 0 || concepts[1] == 0 || concepts[0] == concepts[1]) return 0;
-    bool a_over_b = concept_includes(s, concepts[0], concepts[1], 0);
-    bool b_over_a = concept_includes(s, concepts[1], concepts[0], 0);
-    if (a_over_b == b_over_a) return 0;
-    return a_over_b ? -1 : 1;
-}
-
 // Whether a partial specialization's arguments are written with "noexcept" in them.
 bool spec_written_noexcept(Sema* s, u32 spec) {
     u32 less = s->p->decls.data[spec].tok + 1;
@@ -1318,7 +1267,6 @@ bool better_spec(Sema* s, const Match& m, const Match& best) {
     // Alike in their arguments: the more constrained, "template <C1 T>" over "template <C2 T>"
     // where C1 is C2 and more ([temp.constr.order]).
     if (int order = spec_constraint_order(s, m.spec, best.spec); order != 0) return order < 0;
-    if (int order = spec_concept_order(s, m.spec, best.spec); order != 0) return order < 0;
     // The same specialization declared again: the one with a definition.
     bool defined = (p->decls.data[m.spec].flags & kDeclDefinition) != 0 || p->decls.data[m.spec].init != 0;
     bool best_defined = (p->decls.data[best.spec].flags & kDeclDefinition) != 0 || p->decls.data[best.spec].init != 0;
@@ -1634,30 +1582,6 @@ bool is_constrained_param(const Sema* s, u32 param) {
 }
 
 }  // namespace
-
-// The token of the concept's name a constrained parameter is written with, "template <C T>": 0 if it has none.
-u32 param_constraint_token(const Sema* s, u32 param) {
-    if (!is_constrained_param(s, param)) return 0;
-    const Decl& d = s->p->decls.data[param];
-    u32 tok = d.tok;
-    for (u32 steps = 0; d.name != 0 && steps < 2 && tok > 0 && !(tok_at(s, tok).kind == Tok::Identifier && tok_at(s, tok).ident == d.name); ++steps) --tok;
-    if (d.name != 0 && tok > 0) --tok;
-    if (tok > 0 && tok_is(s, tok, Tok::Ellipsis)) --tok;
-    Tok last = tok_at(s, tok).kind;
-    if (last == Tok::Greater || last == Tok::GreaterGreater) {
-        int depth = 0;
-        for (u32 steps = 0; tok > 0 && steps < 256; ++steps, --tok) {
-            Tok k = tok_at(s, tok).kind;
-            if (k == Tok::Greater) depth += 1;
-            if (k == Tok::GreaterGreater) depth += 2;
-            if (k == Tok::Less) depth -= 1;
-            if (depth == 0) break;
-        }
-        if (depth != 0 || tok == 0) return 0;
-        --tok;
-    }
-    return tok;
-}
 
 u32 param_constraint_word(const Sema* s, u32 param, u32* args, u32* args_end) {
     if (args != nullptr) *args = 0;
@@ -2568,7 +2492,7 @@ static u32 concept_named(const Sema* s, u32 scope, u32 name) {
 
 static void normalize_into(Sema* s, u32 scope, const u32* seq, u32 n, Normalized* out, u32 depth) {
     if (out->failed) return;
-    if (n == 0 || depth > 8) {
+    if (n == 0 || depth > 24) {
         out->failed = true;
         return;
     }

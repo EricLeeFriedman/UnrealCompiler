@@ -136,6 +136,9 @@ QualType type_function(Sema* s, QualType ret, const QualType* params, u32 count,
 }
 
 QualType type_record(Sema* s, u32 class_decl, u32 inst) {
+    // (A base that is a lambda's closure has no class: BaseSpec and BasePlace hold the closure's
+    // type in place of the instance, which is the base's type.)
+    if (class_decl == 0 && inst != 0) return inst;
     return make(s, TypeKind::Record, Builtin::None, 0, class_decl, 0, 0, nullptr, 0, 0, inst);
 }
 

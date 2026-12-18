@@ -1,0 +1,28 @@
+// UE's TIsContiguousContainer is "sizeof(T) == 0" for a class that is not a container. Asked of
+// a lambda with captures, given where TArrayView or TFunctionRef is taken, it is false before
+// the closure is laid out: the call takes the function-reference overload.
+template <typename T> struct TIsContiguous { static constexpr bool Value = sizeof(T) == 0; };
+template <typename T> struct TIsContiguous<T&> : TIsContiguous<T> {};
+template <typename T> struct TIsContiguous<T&&> : TIsContiguous<T> {};
+template <typename T> struct TRemoveRef { using Type = T; };
+template <typename T> struct TRemoveRef<T&> { using Type = T; };
+struct FView { const int* P; int N; };
+struct FArrayView {
+  const int* P;
+  template <typename R, typename C = typename TRemoveRef<R>::Type> requires(TIsContiguous<C>::Value)
+  FArrayView(R&& r) : P(nullptr) {}
+};
+struct FFunctionRef {
+  int (*Call)(void*);
+  void* Obj;
+  template <typename F> FFunctionRef(F&& f) : Call([](void* o) { return (*(F*)o)(); }), Obj(&f) {}
+};
+static int Sort(FFunctionRef Next) { return Next.Call(Next.Obj) + Next.Call(Next.Obj); }
+static int Sort(FArrayView Roots) { return -1; }
+int SortView(FView Roots) {
+  return Sort([Roots, i = int(0)]() mutable -> int { return i < Roots.N ? Roots.P[i++] : 0; });
+}
+int run() {
+  int values[3] = {4, 5, 6};
+  return SortView(FView{values, 3});
+}

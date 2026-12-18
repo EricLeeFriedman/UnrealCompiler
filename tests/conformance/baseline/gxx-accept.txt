@@ -1786,6 +1786,7 @@ cpp1y/var-templ71.C
 cpp1y/var-templ72.C
 cpp1y/var-templ73.C
 cpp1y/var-templ74.C
+cpp1y/var-templ75.C
 cpp1y/var-templ77.C
 cpp1y/var-templ78.C
 cpp1y/var-templ80.C

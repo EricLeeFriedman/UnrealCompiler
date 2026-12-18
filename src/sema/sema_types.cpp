@@ -554,6 +554,7 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::FormatMissingArguments: return "a printf format has more conversions than data arguments";
         case DiagCode::FormatExtraArguments: return "a data argument is not used by the printf format";
         case DiagCode::FormatArgumentType: return "a printf conversion does not take the type of its argument";
+        case DiagCode::ImplicitFallthrough: return "a case label is reached by falling through from the statement before it";
         case DiagCode::UnusedVariable: return "a local variable is never used";
         case DiagCode::IncompleteObject: return "a variable or field has the type of a class that is never defined";
         case DiagCode::IncompleteType: return "sizeof or alignof of a class that is never defined";
@@ -563,6 +564,7 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::FunctionRedefined: return "a function is defined twice with the same type";
         case DiagCode::AssignToConst: return "a const variable is assigned to";
         case DiagCode::NegativeArraySize: return "an array is declared with a negative size";
+        case DiagCode::AbstractClassObject: return "an object of an abstract class is made";
         case DiagCode::DeletedFunction: return "the function called is deleted";
         case DiagCode::InvalidOperands: return "invalid operands to the operator";
         case DiagCode::InvalidConversion: return "the value cannot be converted to the type of the variable";

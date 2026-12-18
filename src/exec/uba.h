@@ -146,7 +146,8 @@ UC_ASSERT_PLAIN_DATA(UbaLocalRunner);
 // A RunActionFn; `context` is a UbaLocalRunner*.
 SpawnResult uba_run_local(void* context, Arena* arena, const Graph& graph, u32 action);
 
-// Lets go of the agents and closes the session. `print_summary`: UBA's own summary to stdout.
+// Lets go of the agents and closes the session. `print_summary`: UBA's own summary to stdout,
+// when any action went to an agent.
 UbaStats uba_stop(Uba* uba, bool print_summary);
 
 // Exposed for tests: the action a remote process was queued for, from the description it was

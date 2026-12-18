@@ -451,6 +451,7 @@ struct Emit {
     u32 goto_count;
     Str clean_at[128];     // the objects alive that have destructors to run, in the order they were made:
     QualType clean_type[128];  //   variables and parameters
+    Str clean_fn[128];         //   and for a variable with __attribute__((cleanup(f))): f's name, called with its address (its type 0)
     u32 clean_made_as[128];    //   and which of them all each is, counted from 1
     u32 clean_count;
     u32 clean_made;            // how many have been made in the function
@@ -3806,6 +3807,7 @@ void push_clean(Emit* e, Str address, QualType type) {
     }
     e->clean_at[e->clean_count] = address;
     e->clean_made_as[e->clean_count] = ++e->clean_made;
+    e->clean_fn[e->clean_count] = Str{};
     e->clean_type[e->clean_count++] = type;
     eh_mark(e);
 }
@@ -3820,6 +3822,21 @@ void push_stack_restore(Emit* e, Str saved) {
     }
     e->clean_at[e->clean_count] = saved;
     e->clean_made_as[e->clean_count] = ++e->clean_made;
+    e->clean_fn[e->clean_count] = Str{};
+    e->clean_type[e->clean_count++] = 0;
+}
+
+// Notes that `fn` (a mangled name) is to be called with the address of the variable at `address`
+// when its block is left: "int x __attribute__((cleanup(f)));".
+void push_cleanup_call(Emit* e, Str address, Str fn) {
+    if (e->why != nullptr) return;
+    if (e->clean_count == 128) {
+        fail(e, "this many objects with destructors alive at once");
+        return;
+    }
+    e->clean_at[e->clean_count] = address;
+    e->clean_made_as[e->clean_count] = ++e->clean_made;
+    e->clean_fn[e->clean_count] = fn;
     e->clean_type[e->clean_count++] = 0;
 }
 
@@ -3902,10 +3919,13 @@ void params_destroyed_first_to_last(Emit* e, u32 from) {
         --hi;
         Str at = e->clean_at[lo];
         QualType type = e->clean_type[lo];
+        Str fn = e->clean_fn[lo];
         e->clean_at[lo] = e->clean_at[hi];
         e->clean_type[lo] = e->clean_type[hi];
+        e->clean_fn[lo] = e->clean_fn[hi];
         e->clean_at[hi] = at;
         e->clean_type[hi] = type;
+        e->clean_fn[hi] = fn;
     }
 }
 
@@ -3914,6 +3934,11 @@ void params_destroyed_first_to_last(Emit* e, u32 from) {
 void destroy_down_to(Emit* e, u32 down_to) {
     for (u32 i = e->clean_count; i-- > down_to && e->why == nullptr;) {
         if (e->kept.len != 0 && str_eq(e->clean_at[i], e->kept)) continue;  // (it is the result)
+        if (e->clean_type[i] == 0 && e->clean_fn[i].len != 0) {
+            ensure_block(e);
+            putf(e->out, "  call void @\"%.*s\"(ptr %.*s)\n", S(e->clean_fn[i]), S(e->clean_at[i]));
+            continue;
+        }
         if (e->clean_type[i] == 0) {
             ensure_block(e);
             Str stack = temp_name(e);
@@ -17411,7 +17436,53 @@ static bool cast_of_temporary(Emit* e, u32 node) {
     return false;
 }
 
+static u32 gnu_attribute_at(Sema* s, u32 decl, Str word);
+
+void declare_local_inner(Emit* e, u32 decl, bool made_now);
+
+// "T x __attribute__((cleanup(f)));": f is called with &x when x's block is left, however it is left.
 void declare_local(Emit* e, u32 decl, bool made_now = false) {
+    declare_local_inner(e, decl, made_now);
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    if (e->why != nullptr) return;
+    u32 tok = gnu_attribute_at(s, decl, str_lit("cleanup"));
+    if (tok == 0 || !tok_is(s, tok + 1, Tok::LParen) || tok_at(s, tok + 2).kind != Tok::Identifier) return;
+    u32 ident = tok_at(s, tok + 2).ident;
+    u32 fn = 0;
+    for (u32 scope = p->decls.data[decl].scope, steps = 0; scope != 0 && fn == 0 && steps < 64; scope = p->scopes.data[scope].parent, ++steps) {
+        const u32* found = p->names.find((u64{scope} << 32) | ident);
+        for (u32 x = found != nullptr ? *found : 0, count = 0; x != 0 && count < 64; x = p->decls.data[x].prev_named, ++count) {
+            if (p->decls.data[x].kind == DeclKind::Function) {
+                fn = x;
+                break;
+            }
+        }
+    }
+    if (fn == 0) {
+        fail(e, "a cleanup attribute naming no function");
+        return;
+    }
+    u64 start = arena_pos(e->scratch);
+    if (!sema_mangle(s, fn, 0, e->scratch)) {
+        fail(e, "a cleanup function with no mangled name yet");
+        return;
+    }
+    Str name = Str{reinterpret_cast<const char*>(e->scratch->base) + start, arena_pos(e->scratch) - start};
+    note_used(e->m, name, fn, 0, true);
+    u32 definition = definition_of(s, fn, 0);
+    bool comdat = false;
+    if (has_body(s, definition) && on_demand(s, definition, 0, &comdat)) {
+        bool added = false;
+        e->m->is_wanted.find_or_add((u64{0} << 32) | definition, 1, &added);
+        if (added) e->m->wanted.push(Entity{definition, 0});
+    }
+    char* slot_text = static_cast<char*>(arena_push(e->scratch, 16, 1));
+    int slot_len = std::snprintf(slot_text, 16, "%%v%u", decl);
+    push_cleanup_call(e, Str{slot_text, static_cast<u64>(slot_len)}, name);
+}
+
+void declare_local_inner(Emit* e, u32 decl, bool made_now) {
     Sema* s = e->s;
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];

@@ -874,6 +874,7 @@ struct FakeUba {
     u32 fail_action;
     u32 gave_back;   // atomic
     u32 cancelled;   // atomic
+    u32 summaries;   // UBA's summary printed
     u32 requests;    // atomic: the agent's requests for work
     u32 stop_agent;  // atomic
     ucc::OsThread agent;
@@ -966,7 +967,7 @@ static void fake_cancel(const void* h, bool) {
     atomic_add(&g_uba.cancelled, 1u);
 }
 static void fake_destroy_const(const void*) {}
-static void fake_summary(void*) {}
+static void fake_summary(void*) { ++g_uba.summaries; }
 static const void* fake_get_start_info(const void* process) { return process; }
 
 static UbaApi fake_uba_api() {
@@ -1073,6 +1074,7 @@ static void test_uba(Arena* arena) {
     CHECK(g_uba.gave_back == 1 && g_uba.cancelled == 1);
     CHECK(local.count == 4);  // 0, 1, 2 and the link
     CHECK(atomic_load(&g_uba.requests) != 0);
+    CHECK(g_uba.summaries == 1);  // actions went to agents
     graph_destroy(g);
 
 #if !defined(_WIN32)
@@ -1100,7 +1102,8 @@ static void test_uba(Arena* arena) {
     CHECK(spawner_init(&runner.spawner));
     UbaLocalRunner uba_local = {&runner, uba};
     SpawnResult spawned = uba_run_local(&uba_local, arena, *g, 0);
-    uba_stop(uba, false);
+    uba_stop(uba, true);
+    CHECK(g_uba.summaries == 0);  // nothing went to an agent: UBA's summary would be all zeros
     CHECK(spawned.started && spawned.exit_code == 0);
     CHECK(g_uba.registered_count == 1 && same(s(g_uba.registered[0]), push_str(arena, text_str(&out)).data));
     graph_destroy(g);

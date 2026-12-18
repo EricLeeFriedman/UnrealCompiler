@@ -1366,6 +1366,7 @@ cpp0x/variadic116.C
 cpp0x/variadic117.C
 cpp0x/variadic12.C
 cpp0x/variadic120.C
+cpp0x/variadic121.C
 cpp0x/variadic122.C
 cpp0x/variadic123.C
 cpp0x/variadic124.C
@@ -1603,6 +1604,7 @@ cpp1y/decltype-auto6.C
 cpp1y/digit-sep-pp-number.C
 cpp1y/digit-sep.C
 cpp1y/feat-vla.C
+cpp1y/lambda-conv2.C
 cpp1y/lambda-generic-107437.C
 cpp1y/lambda-generic-69977.C
 cpp1y/lambda-generic-70570.C
@@ -1623,12 +1625,14 @@ cpp1y/lambda-generic-const5.C
 cpp1y/lambda-generic-const6.C
 cpp1y/lambda-generic-const9.C
 cpp1y/lambda-generic-conv1.C
+cpp1y/lambda-generic-conv2.C
 cpp1y/lambda-generic-conv3.C
 cpp1y/lambda-generic-dep2.C
 cpp1y/lambda-generic-empty1.C
 cpp1y/lambda-generic-enum1.C
 cpp1y/lambda-generic-enum2.C
 cpp1y/lambda-generic-func1.C
+cpp1y/lambda-generic-func2.C
 cpp1y/lambda-generic-ice1.C
 cpp1y/lambda-generic-ice2.C
 cpp1y/lambda-generic-ice3.C
@@ -1786,6 +1790,7 @@ cpp1y/var-templ71.C
 cpp1y/var-templ72.C
 cpp1y/var-templ73.C
 cpp1y/var-templ74.C
+cpp1y/var-templ75.C
 cpp1y/var-templ77.C
 cpp1y/var-templ78.C
 cpp1y/var-templ80.C
@@ -2064,12 +2069,17 @@ cpp23/constexpr-nonlit17.C
 cpp23/constexpr-nonlit7.C
 cpp23/cplusplus.C
 cpp23/decltype2.C
+cpp23/explicit-obj-basic1.C
 cpp23/explicit-obj-basic3.C
 cpp23/explicit-obj-basic4.C
+cpp23/explicit-obj-basic6.C
 cpp23/explicit-obj-basic7.C
 cpp23/explicit-obj-conv-op.C
 cpp23/explicit-obj-cxx-dialect-A.C
 cpp23/explicit-obj-lambda1.C
+cpp23/explicit-obj-ops-mem-assignment.C
+cpp23/explicit-obj-ops-mem-call.C
+cpp23/explicit-obj-ops-mem-subscript.C
 cpp23/explicit-obj-ops-non-mem-dep.C
 cpp23/explicit-obj-ops-requires-mem.C
 cpp23/explicit-obj-ops-requires-non-mem.C
@@ -2756,6 +2766,7 @@ ext/remove_cv.C
 ext/remove_cvref.C
 ext/remove_pointer.C
 ext/restrict1.C
+ext/sizeof-complit.C
 ext/static1.C
 ext/stmtexpr11.C
 ext/stmtexpr14.C

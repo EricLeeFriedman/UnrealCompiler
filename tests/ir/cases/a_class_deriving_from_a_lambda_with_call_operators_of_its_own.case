@@ -1,0 +1,23 @@
+// From continuable's proxy_continuable: "struct proxy : Continuation { using
+// Continuation::operator(); bool operator()(is_ready_arg_t) const; int operator()(unpack_arg_t); }"
+// with Continuation a lambda's closure, one with "auto" parameters too: the class's own
+// operator() is called where it fits better, and the base's virtual functions (it has none)
+// do not keep the class from being laid out. Copied and moved, the closure is copied with it.
+namespace std { template <class T> T&& move(T& t) { return static_cast<T&&>(t); } }
+struct is_ready_arg_t {};
+struct unpack_arg_t {};
+template <typename C> struct proxy : C {
+    explicit proxy(C c) : C(std::move(c)) {}
+    using C::operator();
+    bool operator()(is_ready_arg_t) const noexcept { return false; }
+    int operator()(unpack_arg_t) { return 7; }
+};
+template <class C> proxy<C> make(C c) { return proxy<C>(std::move(c)); }
+int run() {
+    int k = 4;
+    auto p = make([k](int x) { return x + k; });
+    auto g = make([k](auto&& x) { return static_cast<int>(sizeof(x)) + k; });
+    auto q = p;
+    auto r = static_cast<decltype(g)&&>(g);
+    return q(1) * 1000000 + r(2) * 10000000 + p(3) + (p(is_ready_arg_t{}) ? 100 : 0) + p(unpack_arg_t{}) * 10 + g(1.0) * 1000 + (g(is_ready_arg_t{}) ? 10000 : 0) + g(unpack_arg_t{}) * 100000;
+}

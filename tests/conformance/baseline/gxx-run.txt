@@ -88,6 +88,7 @@ cpp0x/variadic70.C
 cpp0x/variadic80.C
 cpp1y/auto-fn17.C
 cpp1y/auto-fn5.C
+cpp1y/builtin_FUNCTION.C
 cpp1y/constexpr-83116.C
 cpp1y/constexpr-90383-2.C
 cpp1y/constexpr-array2.C
@@ -107,6 +108,7 @@ cpp1y/nsdmi-aggr14.C
 cpp1y/nsdmi-aggr15.C
 cpp1y/nsdmi-aggr17.C
 cpp1y/nsdmi-aggr5.C
+cpp1y/nsdmi-union1.C
 cpp1y/pr104031.C
 cpp1y/pr77585.C
 cpp1y/pr79937-1.C
@@ -120,6 +122,7 @@ cpp1z/aggr-base4.C
 cpp1z/aggr-base5.C
 cpp1z/aggr-base6.C
 cpp1z/decomp1.C
+cpp1z/decomp19.C
 cpp1z/decomp27.C
 cpp1z/decomp47.C
 cpp1z/decomp48.C
@@ -133,6 +136,11 @@ cpp1z/init-statement3.C
 cpp1z/init-statement7.C
 cpp23/charlit-encoding1.C
 cpp23/consteval-if3.C
+cpp23/explicit-obj-basic5.C
+cpp23/explicit-obj-by-value1.C
+cpp23/explicit-obj-by-value2.C
+cpp23/explicit-obj-by-value3.C
+cpp23/explicit-obj-default2.C
 cpp23/static-operator-call4.C
 cpp2a/bitfield1.C
 cpp2a/concepts-pr84140.C
@@ -186,7 +194,9 @@ expr/ptrmem4.C
 ext/alignof1.C
 ext/anon-struct7.C
 ext/builtin7.C
+ext/cleanup-2.C
 ext/cleanup-3.C
+ext/cleanup-4.C
 ext/complit4.C
 ext/cond2.C
 ext/cond3.C

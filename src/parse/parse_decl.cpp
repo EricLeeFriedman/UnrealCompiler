@@ -666,7 +666,11 @@ bool parse_class_specifier(Parser* p, DeclSpec* ds, const ParentSave& outer, boo
         } else if (has_args || c.is_specialization) {
             cls = declare_unnamed(p, DeclKind::Class, n.name, tok, scope, base_flags | kDeclSpecialization);
             p->decls.data[cls].target = found;
-            if (p->explicit_instantiation != 0 && !c.is_specialization) p->decls.data[cls].reserved |= kClassInstantiation;
+            if (p->explicit_instantiation != 0 && !c.is_specialization) {
+                p->decls.data[cls].reserved |= kClassInstantiation;
+            } else if (found != 0 && p->decls.data[found].kind == DeclKind::ClassTemplate) {
+                p->decls.data[found].reserved |= kTemplateSpecialized;
+            }
             adopt(p, &c.quals, cls);
             adopt(p, &c.own, cls);
             adopt(p, &ds->orphans, cls);
@@ -736,6 +740,7 @@ bool parse_class_specifier(Parser* p, DeclSpec* ds, const ParentSave& outer, boo
     } else if (has_args || c.is_specialization) {
         cls = declare_unnamed(p, DeclKind::Class, name, tok, scope, base_flags | kDeclSpecialization | kDeclDefinition);
         p->decls.data[cls].target = found;
+        if (found != 0 && p->decls.data[found].kind == DeclKind::ClassTemplate) p->decls.data[found].reserved |= kTemplateSpecialized;
         adopt(p, &c.quals, cls);
         adopt(p, &c.own, cls);
         adopt(p, &ds->orphans, cls);
@@ -1449,6 +1454,13 @@ u32 declare_entity(Parser* p, DeclSpec* ds, Declarator* d, DeclCtx ctx) {
     syntax->decl_end = d->end_tok;
     if (ds->is_virtual) syntax->extra |= kSyntaxVirtual;
     if (ds->is_static) syntax->extra |= kSyntaxStatic;
+    // A function whose first parameter is "this T self" takes its object as that parameter, as a
+    // static member does.
+    for (u32 c2 = kind == DeclKind::Function ? p->decls.data[decl].first_child : 0; c2 != 0; c2 = p->decls.data[c2].next) {
+        if (p->decls.data[c2].kind != DeclKind::Param) continue;
+        if (p->decls.data[c2].reserved & kParamExplicitObject) syntax->extra |= kSyntaxStatic;
+        break;
+    }
     Decl* made = &p->decls.data[decl];
     // "friend int f<>(int);": for parse_print_declarations.
     if (ds->is_friend && d->has_template_args && kind == DeclKind::Function) made->reserved |= 2;

@@ -1,0 +1,26 @@
+// From fmt: "template <align::type align> ... align == align::left": before "::" only a
+// namespace, a type or a template is meant, so align:: is the namespace and not the parameter.
+// And "static constexpr struct {...} infos[]" in a function template: a constexpr static local
+// whose type has no name, this module's own.
+namespace align { enum type { none, left, right, center }; }
+template <align::type align = align::left, typename F>
+int write_padded(int padding, unsigned a, F&& f) {
+  auto* shifts = align == align::left ? "\x1f\x1f\x00\x01" : "\x00\x1f\x00\x01";
+  int left_padding = padding >> shifts[a];
+  return left_padding * 10 + f();
+}
+template <int N> bool divisible(unsigned& n) {
+  static constexpr struct {
+    unsigned magic;
+    int bits;
+  } infos[] = {{0xcccd, 16}, {0xa429, 8}};
+  constexpr auto info = infos[N - 1];
+  n *= info.magic;
+  return (n >> info.bits) != 0;
+}
+int run() {
+  unsigned n = 25;
+  int a = write_padded(64, 1, [] { return 1; });
+  int b = write_padded<align::right>(64, 2, [] { return 2; });
+  return a + b + (divisible<1>(n) ? 1000 : 0) + (divisible<2>(n) ? 2000 : 0);
+}

@@ -21,7 +21,7 @@ namespace uc {
 constexpr u8 kConvertAny = 0;
 constexpr u8 kConvertPointers = 1;
 constexpr u8 kConvertNumbers = 2;
-static int scalar_conversion(Sema* s, QualType object, bool explicit_too, u8 only, u32* fn, u32* inst);
+static int scalar_conversion(Sema* s, QualType object, bool explicit_too, u8 only, u32* fn, u32* inst, bool* by_closure = nullptr);
 
 static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u32 argc, bool copy_init, bool braces, bool sure, bool standard_only);
 
@@ -449,16 +449,6 @@ Rank constructor_conversion(Sema* s, const Expr& arg, const Type& to, u32 depth)
                 continue;
             }
             if (has_keyword(s, x, Kw::explicit_)) continue;
-            // (One whose requires-clause does not hold is none of the instance's: the iterator's
-            // "It(It<!C>) requires C" of a non-const one.)
-            if (has_trailing_requires(s, x)) {
-                int holds = trailing_clause_holds(s, x, of_env);
-                if (holds == 0) continue;
-                if (holds < 0) {
-                    unknown = true;
-                    continue;
-                }
-            }
             QualType type = decl_type(s, x, of_env);
             if (type == 0 || is_unresolved(s, type)) {
                 unknown = true;
@@ -478,6 +468,18 @@ Rank constructor_conversion(Sema* s, const Expr& arg, const Type& to, u32 depth)
                 continue;
             }
             if (ft.c == 0 || needed > 1) continue;
+            // (One whose requires-clause does not hold is none of the instance's: the iterator's
+            // "It(It<!C>) requires C" of a non-const one. Asked only of one that takes one
+            // argument: TTuple's "TTuple() requires (std::is_default_constructible_v<Types> && ...)"
+            // takes none, whatever its clause says.)
+            if (has_trailing_requires(s, x)) {
+                int holds = trailing_clause_holds(s, x, of_env);
+                if (holds == 0) continue;
+                if (holds < 0) {
+                    unknown = true;
+                    continue;
+                }
+            }
             QualType first = s->type_lists.data[ft.b];
             if (base_self != 0) {
                 const Type ft0 = canonical_type(s, first);
@@ -615,12 +617,96 @@ void conversion_functions(Sema* s, Entity from, QualType to, bool contextual, u3
     }
     for (u32 i = 0; i < count; ++i) {
         BaseSpec b = bases[i];
+        if (b.decl == 0) {
+            // A lambda's closure: a conversion to a pointer to its function where it captures
+            // nothing, which makes no class ("struct proxy : Continuation" to function2's
+            // function) and no other pointer.
+            const Type wanted = canonical_type(s, to);
+            const Type plain = wanted.kind == TypeKind::LValueRef || wanted.kind == TypeKind::RValueRef ? canonical_type(s, wanted.a) : wanted;
+            const Type cc = canonical_type(s, b.inst);
+            if (plain.kind == TypeKind::Record || cc.kind != TypeKind::Closure || !tok_is(s, p->nodes.data[cc.a].tok + 1, Tok::RSquare)) continue;
+            int to_bool = closure_converts(s, b.inst, to);
+            if (plain.kind == TypeKind::Builtin && plain.builtin == Builtin::Bool && to_bool != -1) {
+                // (To bool: by its conversion to a pointer to its function, if it is no template.)
+                if (to_bool == 1) {
+                    *any = true;
+                    if (pick_fn != nullptr) *pick_fn = ~0u;
+                }
+                continue;
+            }
+            *unknown = true;
+            continue;
+        }
         conversion_functions(s, Entity{b.decl, b.inst}, to, contextual, depth + 1, any, unknown, pick_fn, pick, pick_target, category);
     }
 }
 
 // `arg` to a type that is not a reference, its top-level qualifiers aside.
 }  // namespace
+
+// Whether a lambda is generic, a template: "auto" parameters or "[]<class T>". 1 if it is, 0 if
+// not, -1 if its parameters are not known yet. (`env` the instance its parameters are read in.)
+int lambda_generic(Sema* s, u32 lambda, u32 env) {
+    const Parser* p = s->p;
+    const Node& ln = p->nodes.data[lambda];
+    u32 written_less = skip_group(s, ln.tok, p->toks.count);
+    if (written_less < p->toks.count && tok_is(s, written_less, Tok::Less)) return 1;
+    u32 count = 0;
+    for (u32 param = ln.ref; param != 0 && count < ln.op; param = p->decls.data[param].next, ++count) {
+        QualType declared = expr_decl_type(s, param, env);
+        if (declared != 0 && !is_unresolved(s, declared)) continue;
+        const DeclSyntax* sx = syntax_or_null(s, param);
+        bool generic = false;
+        for (u32 tok = sx != nullptr ? sx->spec_first : 0; sx != nullptr && tok < sx->spec_end && !generic; ++tok) generic = kw_at(s, tok) == Kw::auto_;
+        if (!generic) return -1;
+        return 1;
+    }
+    return 0;
+}
+
+// Whether a lambda's closure type converts to `to`, a number or a pointer: 1 if it does, 0 if
+// not, -1 if that is not known. One that captures nothing converts to a pointer to its function,
+// which is never null; a generic one's conversion is a template, which deduces nothing for bool.
+int closure_converts(Sema* s, QualType closure, QualType to) {
+    const Type cc = canonical_type(s, closure);
+    const Type t = canonical_type(s, to);
+    if (cc.kind != TypeKind::Closure) return -1;
+    if (!tok_is(s, s->p->nodes.data[cc.a].tok + 1, Tok::RSquare)) return 0;  // (one that captures has none)
+    if (t.kind == TypeKind::Builtin && t.builtin == Builtin::Bool) {
+        int generic = lambda_generic(s, cc.a, cc.d);
+        return generic == 1 ? 0 : generic == 0 ? 1 : -1;
+    }
+    // (To a pointer to a function, which one: its own or a template's instance; to "void*", as
+    // MSVC converts a pointer to a function. To any other number or pointer, none.)
+    if (t.kind == TypeKind::Pointer) {
+        const Type pointee = canonical_type(s, t.a);
+        if (pointee.kind == TypeKind::Function || (pointee.kind == TypeKind::Builtin && pointee.builtin == Builtin::Void)) return -1;
+    }
+    return 0;
+}
+
+// Whether an object of class `cls` converts to `to`, a number or a pointer, by the conversion
+// of a lambda's closure it derives from (function2's "bool(std::declval<T>())" of continuable's
+// "struct proxy_continuable : Continuation"): 1 if it does, 0 if no base of it is such a closure
+// that converts, -1 if that is not known.
+int closure_base_converts(Sema* s, QualType cls, QualType to, u32 depth) {
+    const Type c = canonical_type(s, cls);
+    if (c.kind != TypeKind::Record || depth > 16) return -1;
+    u32 def = 0;
+    u32 env = 0;
+    Why why = Why::None;
+    if (!class_pattern(s, c.a, c.d, &def, &env, &why)) return -1;
+    const BaseSpec* bases = nullptr;
+    u32 count = 0;
+    if (!class_bases(s, def, env, &bases, &count, &why)) return -1;
+    int answer = 0;
+    for (u32 i = 0; i < count && answer != 1; ++i) {
+        int here = bases[i].decl != 0 ? closure_base_converts(s, type_record(s, tag_key(s, bases[i].decl), bases[i].inst), to, depth + 1)
+                                       : closure_converts(s, bases[i].inst, to);
+        if (here != 0) answer = here;
+    }
+    return answer;
+}
 
 // The function type a lambda's closure type converts to a pointer to: its function's, for a
 // lambda that captures nothing and whose result and parameters are known (no pack). 0 if not.
@@ -679,6 +765,18 @@ Conv convert_value(Sema* s, const Expr& arg, QualType to, bool user_ok, bool con
             return conv_of(Rank::None);
         }
         if (may && !tok_is(s, s->p->nodes.data[f.a].tok + 1, Tok::RSquare)) return conv_of(Rank::None);
+        if (may && t.kind == TypeKind::Builtin) {
+            // To bool: by its conversion to a pointer to its function, which a generic lambda's
+            // template deduces nothing for.
+            int generic = lambda_generic(s, f.a, f.d);
+            if (generic == 1) return conv_of(Rank::None);
+            if (generic == 0) {
+                Conv c = conv_of(Rank::User);
+                c.second_rank = Rank::Conversion;
+                c.second_to_bool = true;
+                return c;
+            }
+        }
         if (may && t.kind == TypeKind::Pointer && type_of(s, canonical(s, t.a)).kind == TypeKind::Function) {
             // To a pointer to a function: one that captures nothing and is not generic, whose
             // function has that type exactly, converts (through its conversion function); one
@@ -1400,7 +1498,16 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
                         QualType made = conversion_target(s, fn, fn_inst);
                         const Type mc = made != 0 && !is_unresolved(s, made) ? type_of(s, made) : Type{};
                         QualType plain = mc.kind == TypeKind::LValueRef || mc.kind == TypeKind::RValueRef ? canonical(s, mc.a) : made != 0 ? canonical(s, made) : 0;
-                        if (plain != 0 && (plain & ~kQualMask) == (target & ~kQualMask)) {
+                        // (Or another integer type that holds every value of the one it makes, which
+                        // does not narrow either, [dcl.init.list]/7.4: "size_type" given {Variant}
+                        // of a class with an "operator bool", beside a std::initializer_list<Variant>.)
+                        const Type pc = plain != 0 ? type_of(s, plain) : Type{};
+                        const Type tt = type_of(s, target);
+                        bool integers = pc.kind == TypeKind::Builtin && builtin_is_integer(pc.builtin) && builtin_is_integer(tt.builtin) && tt.builtin != Builtin::Bool;
+                        bool holds = integers && (pc.builtin == Builtin::Bool ||
+                                                  (builtin_is_signed(pc.builtin) == builtin_is_signed(tt.builtin) && builtin_size(tt.builtin) >= builtin_size(pc.builtin)) ||
+                                                  (!builtin_is_signed(pc.builtin) && builtin_is_signed(tt.builtin) && builtin_size(tt.builtin) > builtin_size(pc.builtin)));
+                        if (plain != 0 && ((plain & ~kQualMask) == (target & ~kQualMask) || holds)) {
                             Conv c = convert(s, element, target, true, false, 0);
                             if (c.rank == Rank::User) return c;
                         }
@@ -1797,6 +1904,7 @@ struct Set {
     Entity using_class;  // while using_depth is not 0: the class the outermost one is in, if in a class
     u32 before;        // a token: what is declared from it on is not found by unqualified lookup; 0 for no limit
     u32 directives_at; // an operator's token, where `before` is 0: the using-directives of blocks open there count
+    bool shifted;      // the explicit object function being added is given its object as its first argument
     u8 phase;          // which declarations are added now: 0 all, 1 those before `before`, 2 those from it on
     bool adl_all;      // the arguments' namespaces are looked in whole, whatever `before` is
     bool overflow;     // more candidates than are looked at: nothing is decided
@@ -1837,6 +1945,16 @@ bool is_static_member(Sema* s, u32 fn) {
     if (name == kNameOperatorNew || name == kNameOperatorNewArray || name == kNameOperatorDelete || name == kNameOperatorDeleteArray) return true;
     const DeclSyntax* sx = syntax_or_null(s, fn);
     return sx != nullptr && (sx->extra & kSyntaxStatic) != 0;
+}
+
+// Whether function `fn` is declared with an explicit object parameter, "f(this S self)": the
+// same type as a static member's of the same parameters, and not a redeclaration of it.
+bool has_explicit_object_param(const Parser* p, u32 fn) {
+    for (u32 c = p->decls.data[fn].first_child; c != 0; c = p->decls.data[c].next) {
+        if (p->decls.data[c].kind != DeclKind::Param || p->scopes.data[p->decls.data[c].scope].owner != fn) continue;
+        return (p->decls.data[c].reserved & kParamExplicitObject) != 0;
+    }
+    return false;
 }
 
 namespace {
@@ -2070,14 +2188,28 @@ void add_candidate(Set* set, u32 decl, u32 inst, const Expr* object, const Expr*
     c.decl = fn;
     // "obj.f(args)" of a function declared "f(this Self&& self, ...)": the object is its first
     // argument, which is not judged here: the call is not known.
+    bool explicit_object = false;
     for (u32 child = p->decls.data[fn].first_child; child != 0; child = p->decls.data[child].next) {
-        if (p->decls.data[child].kind != DeclKind::Param) continue;
-        if (p->decls.data[child].reserved & kParamExplicitObject) {
-            set->list.push(c);
-            return;
-        }
+        if (p->decls.data[child].kind != DeclKind::Param || p->scopes.data[p->decls.data[child].scope].owner != fn) continue;
+        explicit_object = (p->decls.data[child].reserved & kParamExplicitObject) != 0;
         break;
     }
+    if (explicit_object && !set->shifted && object != nullptr && object->type != 0 && argc < kMaxArgs) {
+        // The object is the first argument, converted to the "this" parameter, which is the
+        // function's first: the call is of a function that takes it as any other argument.
+        Expr shifted[kMaxArgs];  // plain-data-ok: filled below, up to argc + 1
+        shifted[0] = *object;
+        for (u32 i = 0; i < argc; ++i) shifted[i + 1] = args[i];
+        u32 before = set->list.count;
+        set->shifted = true;
+        add_candidate(set, decl, inst, nullptr, shifted, argc + 1, reversed);
+        set->shifted = false;
+        if (set->list.count > before) set->list.data[before].has_object = true;
+        return;
+    }
+    // (Named by its class, "S::f(s, 1)", it has no object to take as its first argument: no call, as
+    // for any member that is not static.)
+    if (explicit_object && !set->shifted) return;
     bool deduced = false;
     if (c.is_template) {
         // First what is cheap to see: a parameter that could not take its argument whatever
@@ -2219,7 +2351,7 @@ void add_candidate(Set* set, u32 decl, u32 inst, const Expr* object, const Expr*
         return;
     }
     // The object a member function is called on.
-    bool takes_object = is_member_function(s, fn) && !is_static_member(s, fn) && p->decls.data[fn].name != kNameConstructor;
+    bool takes_object = !explicit_object && is_member_function(s, fn) && !is_static_member(s, fn) && p->decls.data[fn].name != kNameConstructor;
     if (takes_object && (object == nullptr || object->type == 0)) {
         // No object, "FChannel::Toggle(Name, b)" outside the class: a contrived one, which is
         // not judged here; but an argument the function cannot take still rules it out (beside
@@ -2413,7 +2545,7 @@ void add_scope_candidates(Set* set, u32 first, u32 inst, const Expr* object, con
                 QualType other = expr_decl_type(s, have.decl, have.inst);
                 // (Not one with another requires-clause: another function, "B& operator=(const B&)
                 // requires copyable<T> && trivial<T> = default;" beside one that copies by hand.)
-                if (other != 0 && canonical(s, other) == canonical(s, type) && same_trailing_clause(s, x, have.decl)) again = true;
+                if (other != 0 && canonical(s, other) == canonical(s, type) && same_trailing_clause(s, x, have.decl) && has_explicit_object_param(p, x) == has_explicit_object_param(p, have.decl)) again = true;
             }
             if (again) continue;
         }
@@ -2555,6 +2687,37 @@ void linked_scopes(const Parser* p, u32 scope, u32* out, u32* count, u32 cap, bo
         u32 owner = p->scopes.data[linked].owner;
         if (inline_only && (owner == 0 || !(p->decls.data[owner].flags & kDeclInline))) continue;
         linked_scopes(p, linked, out, count, cap, inline_only);
+    }
+}
+
+// For unqualified lookup at namespace `level`: `scope` and the namespaces its using-directives
+// and inline and unnamed namespaces bring in that are inside `level`, appended to `out`. One a
+// using-directive names that is not inside `level` is as if declared in the nearest namespace
+// around both ([namespace.udir]/2): appended to `later`, with that namespace's scope as `inst`.
+// ("using namespace BlueprintDslTest;" in namespace Scope, beside Scope's unnamed namespace's
+// PrintOf: BlueprintDslTest::PrintOf is as if global, hidden by the unnamed one's.)
+static void nearby_scopes(const Parser* p, u32 level, u32 scope, u32* out, u32* count, u32 cap, Entity* later, u32* later_count, u32 later_cap) {
+    for (u32 i = 0; i < *count; ++i) {
+        if (out[i] == scope) return;
+    }
+    if (*count == cap) return;
+    out[(*count)++] = scope;
+    for (u32 l = p->scopes.data[scope].first_link; l != 0; l = p->links.data[l].next) {
+        u32 linked = p->links.data[l].scope;
+        if (p->scopes.data[linked].kind != ScopeKind::Namespace) continue;
+        u32 around = level;
+        for (; around != 0; around = p->scopes.data[around].parent) {
+            u32 in = linked;
+            while (in != 0 && in != around) in = p->scopes.data[in].parent;
+            if (in == around) break;
+        }
+        if (around == level || around == 0) {
+            nearby_scopes(p, level, linked, out, count, cap, later, later_count, later_cap);
+            continue;
+        }
+        bool known = false;
+        for (u32 i = 0; i < *later_count && !known; ++i) known = later[i].decl == linked;
+        if (!known && *later_count < later_cap) later[(*later_count)++] = Entity{linked, around};
     }
 }
 
@@ -2780,11 +2943,18 @@ void add_nonmember_candidates(Set* set, u32 from, u32 name, const Expr* args, u3
     u32 local_count = block_directives(s, from, set->before != 0 ? set->before : set->directives_at, local, 16);
     // Unqualified lookup: of what is declared before the call, where that is known.
     set->phase = set->before != 0 ? 1 : 0;
+    Entity later[16] = {};  // `decl` a namespace's scope, `inst` the scope of the namespace its names are looked up in
+    u32 later_count = 0;
     for (u32 sc = from != 0 ? p->decls.data[from].scope : 0; sc != 0; sc = p->scopes.data[sc].parent) {
         if (p->scopes.data[sc].kind != ScopeKind::Namespace) continue;
         u32 level[32] = {};
         u32 level_count = 0;
-        linked_scopes(p, sc, level, &level_count, 32, false);
+        nearby_scopes(p, sc, sc, level, &level_count, 32, later, &later_count, 16);
+        // (And those of namespaces a using-directive further in names, which are as if declared
+        // here, the nearest namespace around both.)
+        for (u32 i = 0; i < later_count; ++i) {
+            if (later[i].inst == sc) nearby_scopes(p, sc, later[i].decl, level, &level_count, 32, later, &later_count, 16);
+        }
         // (A using-directive in the function's body: the namespace's names are as if declared
         // in the nearest namespace around both the function and it.)
         for (u32 i = 0; i < local_count; ++i) {
@@ -4181,7 +4351,7 @@ static bool converts_to_some_scalar(Sema* s, u32 tmpl, u32 parent) {
     return false;
 }
 
-static int scalar_conversion(Sema* s, QualType object, bool explicit_too, u8 only, u32* fn, u32* inst) {
+static int scalar_conversion(Sema* s, QualType object, bool explicit_too, u8 only, u32* fn, u32* inst, bool* by_closure) {
     const Parser* p = s->p;
     TypeKind category = canonical_type(s, object).kind;
     bool rvalue = category == TypeKind::RValueRef;
@@ -4203,6 +4373,7 @@ static int scalar_conversion(Sema* s, QualType object, bool explicit_too, u8 onl
     bool to_bool_const = false;
     bool several = false;
     bool templates = false;
+    bool closure = false;  // a base is a lambda's closure that may convert
     u32 own = 0;
     u32 own_inst = 0;
     QualType own_type = 0;
@@ -4325,9 +4496,21 @@ static int scalar_conversion(Sema* s, QualType object, bool explicit_too, u8 onl
         u32 base_count = 0;
         if (!class_bases(s, def, env, &bases, &base_count, &why)) return -1;
         for (u32 i = 0; i < base_count; ++i) {
+            if (bases[i].decl == 0) {
+                // A lambda's closure: one that captures nothing converts to a pointer to a
+                // function, which of them is for the target to say; one that captures has none.
+                const Type cc = canonical_type(s, bases[i].inst);
+                if (cc.kind != TypeKind::Closure || tok_is(s, p->nodes.data[cc.a].tok + 1, Tok::RSquare)) closure = true;
+                continue;
+            }
             if (count == 32) return -1;
             stack[count++] = Entity{bases[i].decl, bases[i].inst};
         }
+    }
+    if (closure) {
+        // (Not known here: what it converts to is for the target to say, closure_base_converts.)
+        if (by_closure != nullptr) *by_closure = chosen == 0 && !templates;
+        return -1;
     }
     if (explicit_too && to_bool != 0) {
         *fn = to_bool;
@@ -4351,6 +4534,15 @@ static int scalar_conversion(Sema* s, QualType object, bool explicit_too, u8 onl
     *fn = chosen;
     *inst = chosen_inst;
     return 1;
+}
+
+int class_scalar_conversion_to(Sema* s, const Expr& object, QualType to) {
+    u32 fn = 0;
+    u32 inst = 0;
+    bool by_closure = false;
+    int found = scalar_conversion(s, type_reference(s, object.type, object.category != kLvalue), true, kConvertAny, &fn, &inst, &by_closure);
+    if (found == -1 && by_closure) return closure_base_converts(s, object.type, to, 0);
+    return found;
 }
 
 int class_scalar_conversion(Sema* s, const Expr& object, bool explicit_too, Expr* out) {
@@ -4465,7 +4657,7 @@ u32 class_conversion_to(Sema* s, QualType from, QualType to, u32* inst, bool exp
     u32 base_count = 0;
     if (!class_bases(s, def, env, &bases, &base_count, &why)) return 0;
     for (u32 i = 0; i < base_count; ++i) {
-        if (bases[i].decl == def) continue;
+        if (bases[i].decl == def || bases[i].decl == 0) continue;  // (a lambda's closure: to a pointer to a function only)
         u32 base_inst = 0;
         QualType base = type_record(s, tag_key(s, bases[i].decl), bases[i].inst);
         u32 found_in_base = class_conversion_to(s, rvalue || lvalue ? type_reference(s, base, rvalue) : base, to, &base_inst, explicit_too);

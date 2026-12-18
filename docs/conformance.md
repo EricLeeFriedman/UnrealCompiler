@@ -91,10 +91,12 @@ On 2026-12-15, with C's implicit declarations (#637), the C library's `__builtin
 | llvm-test-suite `SingleSource`, C | 391 | 231 | 230 | 99.6% |
 | llvm-test-suite `SingleSource`, C++ (Windows) | 123 | 102 | 102 | 100% |
 | MSVC STL `tests/std` (Windows) | 822 | 763 | 730 | 95.7% |
-| clang `-verify`, C and C++ | 3,963 | 3,540 | 557 | 15.7% |
-| clang, valid code compiled (`clang-accept`) | 3,963 | 610 | 501 | 82.1% |
+| clang `-verify`, C and C++ | 3,963 | 3,540 | 611 | 17.3% |
+| clang, valid code compiled (`clang-accept`) | 3,963 | 610 | 525 | 86.1% |
 
-The MSVC STL row was measured on 2026-12-17.
+The MSVC STL row was measured on 2026-12-17. The two clang rows are from 2026-12-17, after the
+frontend's first errors (below) and C++20 module declarations and imports, which the parser now
+passes over.
 
 Before those changes 523 passed (36.4%): 691 tests called a function that was never declared,
 which C89 allows (most call `abort()` and `exit()` with no header), and 248 called a library
@@ -109,11 +111,14 @@ GH_002431 passes only some of the time. GH_005315_destructor_tombstones runs 2 o
 at random, and the `weak_ptr::expired()` one discards a plain load, which optimization removes. That
 death test then exits cleanly, so it fails.
 
-Of clang's tests that fail, 2,266 expect an error we do not give and 644 expect a warning. The
-frontend has no diagnostics yet (#595, #167, #174): it reports only some parse errors, and gives up
-on a function it cannot handle rather than saying why the code is wrong. The tests expect about
-6,000 distinct messages; the most common are an undeclared identifier, a missing token, no
-matching function, an expected expression, a redefinition and an unknown type name.
+On 2026-12-15, of clang's tests that failed, 2,266 expected an error we did not give and 644 a
+warning. The frontend's errors are being added most common first (#595; warnings are #167 and
+#174). It now reports parse errors on the line clang does and keeps parsing after one, and sema
+reports an undeclared identifier, an unknown type name, a name a namespace or class does not have,
+no matching function or constructor, an ambiguous call, a call of a deleted function, invalid
+operands, an invalid conversion, a redefinition, an assignment to a const variable, `this` outside
+a member function, and a few more. Where it cannot be sure the code is wrong it still says
+nothing. No warnings are reported yet.
 
 ## The plan
 

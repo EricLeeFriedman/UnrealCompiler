@@ -2401,6 +2401,16 @@ static QualType read_decl_type(Sema* s, u32 decl, u32 inst, bool as_written) {
                     result = bytes != 0 ? type_vector(s, result, bytes) : type_unresolved(s, Why::Syntax, d.tok);
                 }
             }
+            if (d.kind == DeclKind::Function && result != 0 && !is_unresolved(s, result) && canonical_type(s, result).kind == TypeKind::Function) {
+                // (A function that returns a vector, "__attribute__((vector_size(16))) unsigned f();".)
+                const Type ft = canonical_type(s, result);
+                u32 size = 0;
+                bool elements = false;
+                if (ft.a != 0 && !is_unresolved(s, ft.a) && canonical_type(s, ft.a).kind == TypeKind::Builtin &&
+                    read_vector_attribute(s, syntax->spec_first, syntax->spec_end, &size, &elements) && !elements && size != 0) {
+                    result = type_function(s, type_vector(s, ft.a, size), s->type_lists.data + ft.b, ft.c, static_cast<u16>(ft.flags));
+                }
+            }
             break;
         }
         default: break;

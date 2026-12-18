@@ -18,8 +18,9 @@ enum : u32 {
     kWarnDeprecatedDtorProvided = 1u << 5,
     kWarnDeprecated = kWarnDeprecatedCopyDeclared | kWarnDeprecatedCopyProvided | kWarnDeprecatedDtorDeclared | kWarnDeprecatedDtorProvided,
     kWarnImplicitFallthrough = 1u << 1,
-    kWarnAll = kWarnUnusedVariable,  // (-Wall, -Wextra)
-    kWarnEverything = kWarnUnusedVariable | kWarnImplicitFallthrough | kWarnDeprecated,
+    kWarnFormat = 1u << 6,  // -Wformat: printf-like calls
+    kWarnAll = kWarnUnusedVariable | kWarnFormat,  // (-Wall, -Wextra)
+    kWarnEverything = kWarnUnusedVariable | kWarnImplicitFallthrough | kWarnDeprecated | kWarnFormat,
 };
 
 // `flag` is one command-line argument ("-Wunused-variable", "-Wno-unused"); returns `warnings` with it applied.
@@ -29,8 +30,8 @@ inline u32 sema_apply_warning_flag(u32 warnings, Str flag) {
         u32 bits;
     };
     static const Named kNamed[] = {
-        {"unused-variable", kWarnUnusedVariable}, {"unused", kWarnUnusedVariable}, {"all", kWarnAll},
-        {"extra", kWarnAll}, {"everything", kWarnEverything},
+        {"unused-variable", kWarnUnusedVariable}, {"unused", kWarnUnusedVariable}, {"format", kWarnFormat}, {"format-insufficient-args", kWarnFormat},
+        {"format-extra-args", kWarnFormat}, {"all", kWarnAll}, {"extra", kWarnAll}, {"everything", kWarnEverything},
         {"implicit-fallthrough", kWarnImplicitFallthrough},
         {"deprecated", kWarnDeprecated}, {"deprecated-copy", kWarnDeprecatedCopyDeclared | kWarnDeprecatedCopyProvided},
         {"deprecated-copy-with-user-provided-copy", kWarnDeprecatedCopyProvided},

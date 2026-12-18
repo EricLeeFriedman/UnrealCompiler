@@ -385,7 +385,7 @@ def run_verify_test(args, relative):
             embeds = [os.path.normpath(os.path.join(os.path.dirname(path), e.replace("%S", ".").replace("%p", ".")))
                       for e in re.findall(r"\s--embed-dir=(\S+)", run)]
             write_job(folder, path, "c++" if cxx else "c", extra, includes, embeds)
-            warn_flags = re.findall(r"\s(-W[\w+-]+)", run)
+            warn_flags = ["-Wformat"] + re.findall(r"\s(-W[\w+-]+)", run)  # (-Wformat is on in clang unless a flag turns it off)
             rc, out = run_frontend(args.ucc_frontend, folder, ir=False, check=True, warn_flags=warn_flags)
             if rc is None:
                 return "crash", out[-800:]
@@ -395,6 +395,11 @@ def run_verify_test(args, relative):
                     got[(m.group(1), int(m.group(3)))] += 1
                 else:
                     other_files += 1
+            if "-Wfatal-errors" in run:  # (clang stops at the first error: nothing after it is reported)
+                error_lines = [line for sev, line in got if sev == "error"]
+                if error_lines:
+                    first = min(error_lines)
+                    got = collections.Counter({k: v for k, v in got.items() if k[1] <= first})
             for severity in CHECKED:
                 missing = sorted(line for s, line in set(expected) - set(got) if s == severity)
                 if missing:

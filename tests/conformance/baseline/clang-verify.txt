@@ -45,6 +45,7 @@ CXX/basic/basic.lookup/basic.lookup.udir/p1.cpp
 CXX/basic/basic.lookup/basic.lookup.unqual/p12.cpp
 CXX/basic/basic.lookup/basic.lookup.unqual/p13.cpp
 CXX/basic/basic.lookup/basic.lookup.unqual/p14.cpp
+CXX/basic/basic.scope/basic.scope.local/p4-0x.cpp
 CXX/basic/basic.scope/basic.scope.pdecl/p9.cpp
 CXX/basic/basic.start/basic.start.init/p2.cpp
 CXX/basic/basic.stc/basic.stc.dynamic/p2-nodef.cpp
@@ -230,6 +231,7 @@ Misc/verify.c
 Misc/warn-in-system-header.c
 Parser/MicrosoftExtensionsInlineAsm.c
 Parser/altivec-bool-128.c
+Parser/argument_redef.c
 Parser/attr-external-source-symbol-cxx11.cpp
 Parser/backtrack-crash.cpp
 Parser/compound_literal.c

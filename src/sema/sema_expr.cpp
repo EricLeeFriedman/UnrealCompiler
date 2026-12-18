@@ -9384,6 +9384,14 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
                 const u32* latest = p->names.find((u64{1} << 32) | info_name.value);
                 u32 info = latest != nullptr ? *latest : 0;
                 while (info != 0 && p->decls.data[info].kind != DeclKind::Class) info = p->decls.data[info].prev_named;
+                // (The parser declares one of its own in the global scope for MSVC's STL, which has none until
+                // <typeinfo> gives it; where the program writes its own class, "std::type_info", that is the one.)
+                if (info != 0 && (p->decls.data[info].flags & kDeclHidden)) {
+                    for (u32 q = 1; q < p->decls.count; ++q) {
+                        const Decl& c = p->decls.data[q];
+                        if (c.name == info_name.value && c.kind == DeclKind::Class && !(c.flags & kDeclHidden) && c.first_child != 0) info = q;
+                    }
+                }
                 if (info == 0) return unknown();
                 QualType type = type_record(s, (p->decls.data[info].flags & kDeclHidden) ? info : tag_key(s, info), 0);
                 if (type == 0) return unknown();

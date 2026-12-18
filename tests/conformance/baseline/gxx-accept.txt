@@ -1606,6 +1606,7 @@ cpp1y/cplusplus_1y.C
 cpp1y/decltype-auto3.C
 cpp1y/decltype-auto4.C
 cpp1y/decltype-auto6.C
+cpp1y/digit-sep-line.C
 cpp1y/digit-sep-pp-number.C
 cpp1y/digit-sep.C
 cpp1y/feat-vla.C

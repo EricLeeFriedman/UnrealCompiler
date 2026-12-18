@@ -7454,7 +7454,15 @@ static void check_incomplete_object(Sema* s, u32 decl) {
     if (decl_is_dependent(s, decl)) return;
     QualType type = decl_type(s, decl, 0);
     if (type == 0 || is_unresolved(s, type)) return;
-    if (!never_defined_class(s, type)) return;
+    if (!never_defined_class(s, type)) {
+        // An object (or array of them) of an abstract class.
+        Type c = canonical_type(s, type);
+        while (c.kind == TypeKind::Array && c.a != 0) c = canonical_type(s, c.a);
+        if (c.kind == TypeKind::Record && c.a != 0 && !decl_is_dependent(s, c.a) && class_is_abstract(s, canonical(s, type_record(s, tag_key(s, c.a), c.d)) & ~kQualMask)) {
+            sema_report(s, d.tok, DiagSeverity::Error, DiagCode::AbstractClassObject);
+        }
+        return;
+    }
     sema_report(s, d.tok, DiagSeverity::Error, DiagCode::IncompleteObject);
 }
 
@@ -8383,6 +8391,14 @@ Expr new_expr(Typer* t, u32 node, u32 depth) {
             Expr size = prvalue(type_builtin(s, Builtin::ULongLong));
             OverloadResult r = resolve_call(s, t->function, own, kNameOperatorNew, own_inst, nullptr, &size, 1, false, nullptr, 0);
             if (r.kind == Overload::Chosen) note_callee(s, node_key(t, node), r.decl, r.inst);
+        }
+    }
+    {
+        // "new T" of an abstract class: no object of one is made.
+        const Type made = canonical_type(s, type);
+        if (made.kind == TypeKind::Record && !t->in_template && s->unevaluated == 0 && !decl_is_dependent(s, made.a) &&
+            class_is_abstract(s, canonical(s, type) & ~kQualMask)) {
+            sema_report(s, n.tok, DiagSeverity::Error, DiagCode::AbstractClassObject);
         }
     }
     return prvalue(type_pointer(s, canonical(s, type)));

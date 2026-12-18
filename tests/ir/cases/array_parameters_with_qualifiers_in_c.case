@@ -6,9 +6,9 @@ static float sum(int n, const float a[static const restrict n + 1], float b[2], 
     return a[0] + a[n] + b[1] + (float)c[2];
 }
 
-float run(void) {
+int run(void) {
     float a[3] = {1.0f, 2.0f, 4.0f};
     float b[2] = {8.0f, 16.0f};
     int c[3] = {1, 2, 32};
-    return sum(2, a, b, c);
+    return (int)sum(2, a, b, c);
 }

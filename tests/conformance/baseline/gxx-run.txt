@@ -122,6 +122,7 @@ cpp1z/aggr-base4.C
 cpp1z/aggr-base5.C
 cpp1z/aggr-base6.C
 cpp1z/decomp1.C
+cpp1z/decomp19.C
 cpp1z/decomp27.C
 cpp1z/decomp47.C
 cpp1z/decomp48.C

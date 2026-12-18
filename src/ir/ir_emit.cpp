@@ -18349,7 +18349,7 @@ void bind_names(Emit* e, u32 whole, u32 node) {
                 }
                 Val member = field_of(e, object.text, b.holder, b.field, field_type, 0);
                 if (e->why != nullptr) return;
-                if (is_reference(s, field_type)) member = load(e, member);  // (a member that is a reference: what it refers to)
+                // (A member that is a reference: field_of gives what it refers to.)
                 address = member.text;
                 break;
             }

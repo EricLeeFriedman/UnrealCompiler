@@ -1,0 +1,21 @@
+namespace std {
+template <typename T> struct tuple_size;
+template <unsigned long, typename> struct tuple_element;
+}
+struct P {
+    int a = 3;
+    long b = 4;
+    template <unsigned long I> auto& get() { if constexpr (I == 0) return a; else return b; }
+};
+namespace std {
+template <> struct tuple_size<P> { static const unsigned long value = 2; };
+template <> struct tuple_element<0, P> { using type = int; };
+template <> struct tuple_element<1, P> { using type = long; };
+}
+int run() {
+    P p;
+    auto [x, y] = p;
+    auto& [u, v] = p;
+    u = 10;
+    return x * 1000 + (int)y * 100 + p.a + (int)v;
+}

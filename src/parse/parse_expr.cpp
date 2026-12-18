@@ -420,12 +420,15 @@ bool parse_name(Parser* p, NameInfo* out, u32 mode) {
             if (!qualified && decl != 0 && (at(p, Tok::ColonColon) || (mode & kNameNamespace))) {
                 // Before "::" only a namespace, a type or a template is meant: a function or a
                 // variable of that name nearer by is passed over ("DebugDraw::Shapes()" inside
-                // a member function that is itself named DebugDraw).
+                // a member function that is itself named DebugDraw), and so is a template's
+                // value parameter (fmt's "align == align::left" of "template <align::type
+                // align>").
                 u32 saved_scope = p->scope;
                 for (u32 steps = 0; steps < 16 && decl != 0; ++steps) {
                     DeclKind found_kind = p->decls.data[decl].kind;
                     bool is_value = found_kind == DeclKind::Function || found_kind == DeclKind::FunctionTemplate || found_kind == DeclKind::Var ||
-                                    found_kind == DeclKind::Field || found_kind == DeclKind::Param || found_kind == DeclKind::Enumerator;
+                                    found_kind == DeclKind::Field || found_kind == DeclKind::Param || found_kind == DeclKind::Enumerator ||
+                                    found_kind == DeclKind::TemplateValueParam;
                     if (!is_value) break;
                     // (Past the scope it was found from: a member of a base is found from the
                     // derived class, whose namespace comes next, "Inputs::MonoIn" in a class

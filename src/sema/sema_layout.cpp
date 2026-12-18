@@ -242,6 +242,7 @@ void find_overridden(Sema* s, u32 cls, u32 inst, Entity fn, Array<Entity>* out, 
     const Parser* p = s->p;
     u32 name = p->decls.data[fn.decl].name;
     for (u32 i = 0; i < count; ++i) {
+        if (bases[i].decl == 0) continue;  // (a lambda's closure: no virtual functions)
         u32 base = 0;
         u32 base_inst = 0;
         if (!class_pattern(s, bases[i].decl, bases[i].inst, &base, &base_inst, &why)) {

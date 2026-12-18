@@ -7392,12 +7392,16 @@ Expr binary_expr(Typer* t, const Node& n, u32 depth) {
                 QualType first = pt.kind == TypeKind::Function && pt.c != 0 ? canonical(s, s->type_lists.data[pt.b]) : 0;
                 const Type ft = first != 0 && !is_unresolved(s, first) ? canonical_type(s, first) : Type{};
                 QualType stream = ft.kind == TypeKind::LValueRef ? canonical(s, ft.a) & ~kQualMask : 0;
-                if (stream != 0 && stream == (canonical(s, operands[0].type) & ~kQualMask)) break;
+                if (stream != 0 && stream == (canonical(s, operands[0].type) & ~kQualMask)) {
+                    operands[1] = prvalue(type_pointer(s, canonical(s, plain) & ~kQualMask));
+                    tmpl = 0;
+                    break;
+                }
                 tmpl = x;
                 break;
             }
         }
-        if (tmpl != 0 && s->p->decls.data[tmpl].kind == DeclKind::FunctionTemplate) {
+        if (tmpl != 0 && operands[1].type == 0 && s->p->decls.data[tmpl].kind == DeclKind::FunctionTemplate) {
             operands[1] = prvalue(type_builtin(s, Builtin::NullPtr));
             operands[1].address_set = tmpl;
             operands[1].address_inst = tmpl_inst;

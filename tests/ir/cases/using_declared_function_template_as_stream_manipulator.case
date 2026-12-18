@@ -8,11 +8,12 @@ struct Out {
   Out& operator<<(int x) { v += x; return *this; }
   Out& operator<<(Out& (*f)(Out&)) { return f(*this); }
 };
+Other& operator<<(Other& o, Other& (*f)(Other&)) { return f(o); }
 using io::newline;
 int run() {
   Out o = {0};
   o << 1 << newline << 2 << newline;
   Other other = {0};
-  io::newline(other);
+  other << io::newline << io::newline;
   return o.v + other.w;
 }

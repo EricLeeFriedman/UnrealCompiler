@@ -1,0 +1,9 @@
+int g = 5;
+template <class T> T twice(T v) { __typeof__ v w = v; return w + v; }
+int run() {
+  __typeof__(g) a = 3;
+  const __typeof__(g)& r = g;
+  __typeof__ g b = 4;
+  __typeof__ g * p = &g;
+  return a + r + b + *p + twice(10);
+}

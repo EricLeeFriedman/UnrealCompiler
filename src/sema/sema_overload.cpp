@@ -798,7 +798,8 @@ Conv convert_value_cxx(Sema* s, const Expr& arg, QualType from, Type f, QualType
             const Type fpt = type_of(s, fp);
             const Type tpt = type_of(s, tp);
             if ((fp & ~kQualMask) == (tp & ~kQualMask)) {
-                if (!adds) return conv_of(Rank::None);
+                // A narrow string literal also converts to "char*", ranked below the const one.
+                if (!adds) return conv_of(arg.is_string && !(tq & kQualConst) && fq == kQualConst ? Rank::Conversion : Rank::None);
                 Conv c = conv_of(Rank::Exact);
                 c.qualifies = true;
                 c.pointee_told = true;

@@ -1,0 +1,6 @@
+struct S { int x; int y; int z; };
+S a = { x: 1, z: 3 };
+int run() {
+  S d = { y: 4, z: 5 };
+  return a.x + a.y * 10 + a.z * 100 + d.x * 1000 + d.y * 10000 + d.z * 100000;
+}

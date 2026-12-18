@@ -163,6 +163,8 @@ cpp2a/range-for6.C
 cpp2a/range-for8.C
 cpp2a/range-for9.C
 cpp2a/spaceship-eq1.C
+cpp2a/spaceship-eq11.C
+cpp2a/spaceship-eq12.C
 cpp2a/spaceship-eq13.C
 cpp2a/spaceship-eq1a.C
 delayedfold/unary-plus1.C
@@ -198,6 +200,7 @@ ext/tmplattr5.C
 ext/vector37.C
 inherit/conv2.C
 inherit/null1.C
+init/aggr13.C
 init/array1.C
 init/array14.C
 init/array18.C

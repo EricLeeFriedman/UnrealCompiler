@@ -871,6 +871,13 @@ bool parse_enum_specifier(Parser* p, DeclSpec* ds, const ParentSave& outer) {
 
     if (!at(p, Tok::LBrace)) {
         if (!named) return fail(p, "expected an enum name or '{'");
+        if (found == 0 && n.kind == NameKind::Value && !qualified && n.name != 0) {
+            // ("enum E E()": a function of the name hides the enum from ordinary lookup but not from "enum E".)
+            for (u32 sc = p->scope; sc != 0 && found == 0; sc = sc > 1 ? p->scopes.data[sc].parent : 0) {
+                const u32* latest = p->names.find((u64{sc} << 32) | n.name);
+                if (latest != nullptr) found = find_tag(p, *latest, true);
+            }
+        }
         ds->type_decl = found != 0 ? found : n.decl;
         bool declares = at(p, Tok::Semi) ? !qualified : (found == 0 && !qualified && n.kind == NameKind::Unknown);
         if (!declares || p->tentative != 0) return true;
@@ -1996,6 +2003,18 @@ bool parse_decl_specifiers(Parser* p, DeclSpec* ds, DeclCtx ctx) {
                         // expression is kept as decltype's is.
                         u32 keyword_tok = p->pos;
                         bump(p);
+                        if (!at(p, Tok::LParen) && k == Kw::typeof_) {
+                            // GNU's "typeof x", with the operand as "sizeof x" has it.
+                            ok = parse_unary_expression(p);
+                            if (ok && p->tentative == 0 && p->node != 0) {
+                                p->decltypes.put(keyword_tok, p->node);
+                                p->closers.put(keyword_tok, p->pos);  // (where the operand ends: no parenthesis says)
+                            }
+                            if (!ok) break;
+                            ds->has_type = true;
+                            ds->is_dependent = true;
+                            continue;
+                        }
                         if (!at(p, Tok::LParen)) {
                             ok = fail(p, "expected '('");
                             break;

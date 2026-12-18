@@ -1753,6 +1753,10 @@ bool parse_conditional_tail(Parser* p) {
 
 }  // namespace
 
+bool parse_unary_expression(Parser* p) {
+    return parse_cast_expression(p);
+}
+
 // The clause's expression is kept in Parser::requires_clauses, by the "requires" token.
 bool parse_requires_clause(Parser* p) {
     u32 requires_tok = p->pos;
@@ -1904,7 +1908,7 @@ bool parse_braced_init_list(Parser* p) {
             designator = node_new(p, NodeKind::Designator, p->pos);
             bump(p);
             if (at(p, Tok::Equal)) bump(p);
-        } else if (p->lang_c && at_ident(p) && peek(p).kind == Tok::Colon) {
+        } else if (at_ident(p) && peek(p).kind == Tok::Colon) {
             // GNU's old form "member: value", as ".member = value".
             designator = node_new(p, NodeKind::Designator, p->pos);
             bump(p);

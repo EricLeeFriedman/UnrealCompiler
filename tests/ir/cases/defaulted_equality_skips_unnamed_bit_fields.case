@@ -1,0 +1,17 @@
+struct B {
+  unsigned char a : 8;
+  int : 0;
+  unsigned char b : 7;
+  int : 3;
+  unsigned char c : 2;
+  bool operator==(const B&) const = default;
+};
+int run() {
+  B x = {}, y = {};
+  x.b = 5;
+  y.b = 5;
+  int r = x == y ? 1 : 0;
+  y.c = 1;
+  r += (x == y ? 10 : 0);
+  return r;
+}

@@ -1054,6 +1054,7 @@ cpp0x/nullptr12.C
 cpp0x/nullptr14.C
 cpp0x/nullptr16.C
 cpp0x/nullptr18.C
+cpp0x/nullptr22.C
 cpp0x/nullptr24.C
 cpp0x/nullptr25.C
 cpp0x/nullptr26.C
@@ -1449,6 +1450,7 @@ cpp0x/variadic92.C
 cpp0x/variadic93.C
 cpp0x/variadic94.C
 cpp0x/variadic95.C
+cpp0x/variadic98.C
 cpp0x/variadic99.C
 cpp0x/vt-34050.C
 cpp0x/vt-40092.C
@@ -3045,6 +3047,7 @@ lookup/ns4.C
 lookup/operator-6.C
 lookup/pr60994.C
 lookup/pr70205.C
+lookup/pr80891-1.C
 lookup/pr80891-2.C
 lookup/pr80891-3.C
 lookup/pr80891-4.C
@@ -3066,6 +3069,7 @@ lookup/pr97877.C
 lookup/pr97905.C
 lookup/pr99039.C
 lookup/pr99116-2.C
+lookup/pretty1.C
 lookup/ptrmem1.C
 lookup/scope-operator1.C
 lookup/scoped10.C
@@ -3292,6 +3296,7 @@ pr103326.C
 pr108520.C
 pr115232.C
 pr37742.C
+pr44486.C
 pr45049-1.C
 pr45049-2.C
 pr45112.C
@@ -4155,6 +4160,7 @@ template/wrap1.C
 tls/thread_local13-aux.cc
 tls/thread_local14-aux.cc
 torture/20080625-1.C
+torture/20090329-1.C
 torture/20090706-1.C
 torture/PR58294.C
 torture/init-list1.C
@@ -4181,8 +4187,10 @@ torture/pr32950.C
 torture/pr33134.C
 torture/pr33340.C
 torture/pr33589-2.C
+torture/pr33627.C
 torture/pr34222.C
 torture/pr34241.C
+torture/pr34651.C
 torture/pr34953.C
 torture/pr35164-1.C
 torture/pr35164-2.C
@@ -4257,17 +4265,21 @@ torture/pr53693.C
 torture/pr53752.C
 torture/pr54563.C
 torture/pr54647.C
+torture/pr54902.C
 torture/pr55260-2.C
 torture/pr55355.C
 torture/pr55740.C
+torture/pr56029.C
 torture/pr56403.C
 torture/pr56635.C
 torture/pr56768.C
 torture/pr56854.C
 torture/pr57140.C
 torture/pr57190.C
+torture/pr57235.C
 torture/pr57499.C
 torture/pr58201_0.C
+torture/pr58380.C
 torture/pr58464.C
 torture/pr58555.C
 torture/pr59208.C
@@ -4379,9 +4391,11 @@ tree-ssa/obj-type-ref.C
 tree-ssa/pr15791-1.C
 tree-ssa/pr15791-2.C
 tree-ssa/pr16688.C
+tree-ssa/pr17153.C
 tree-ssa/pr17400.C
 tree-ssa/pr17517.C
 tree-ssa/pr20489.C
+tree-ssa/pr20920.C
 tree-ssa/pr20963.C
 tree-ssa/pr21584-1.C
 tree-ssa/pr21584-2.C
@@ -4435,6 +4449,7 @@ tree-ssa/pr93667.C
 tree-ssa/pr93845.C
 tree-ssa/pr95649.C
 tree-ssa/sra-1.C
+tree-ssa/ssa-sra-3.C
 tree-ssa/tmmti.C
 uninit-pr105646.C
 uninit-pr74762.C
@@ -4448,6 +4463,7 @@ warn/Waddress-2.C
 warn/Waddress-5.C
 warn/Waddress-6.C
 warn/Waddress-8.C
+warn/Wall-write-strings.C
 warn/Walways-true-1.C
 warn/Walways-true-3.C
 warn/Warray-bounds-14.C
@@ -4862,6 +4878,10 @@ warn/Wuseless-cast3.C
 warn/Wvexing-parse5.C
 warn/Wvexing-parse7.C
 warn/Wvexing-parse8.C
+warn/Wwrite-strings-1.C
+warn/Wwrite-strings-10.C
+warn/Wwrite-strings-7.C
+warn/Wwrite-strings-8.C
 warn/Wxor-used-as-pow-named-op.C
 warn/Wzero-as-null-pointer-constant-2.C
 warn/Wzero-as-null-pointer-constant-3.C
@@ -4990,6 +5010,7 @@ warn/pragma-system_header6.C
 warn/private1.C
 warn/return-reference.C
 warn/return-reference2.C
+warn/sentinel.C
 warn/sequence-pt-1.C
 warn/sequence-pt-2.C
 warn/sequence-pt-3.C
@@ -5013,6 +5034,7 @@ warn/unused-variable-1.C
 warn/unused-variable-2.C
 warn/volatile1.C
 warn/warn_format_signedness.C
+warn/write-strings-default.C
 wrappers/Wparentheses.C
 wrappers/alloc.C
 wrappers/cow-istream-string.C

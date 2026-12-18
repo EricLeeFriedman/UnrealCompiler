@@ -50,6 +50,8 @@ void keyword_table_init(KeywordTable* table, PpSession* session, Arena* arena) {
     for (const Spelling& s : kSpellings) {
         table->kw_of[strtab_intern(idents, str_from_cstr(s.text)).value] = static_cast<u8>(s.kw);
     }
+    // (And GNU's "typeof" in C++: clang's default there, and no C++ program of ours names anything so.)
+    table->kw_of[table->words[kWord_typeof_word]] = static_cast<u8>(Kw::typeof_);
     // C's keywords: C++'s, less the ones only C++ has, which are identifiers in C ("new", "class",
     // and "bool" and "wchar_t", which C's headers define as macros and typedefs; _Bool and the
     // other spellings with an underscore stay), and with C's "restrict" and GNU's "typeof". The
@@ -238,6 +240,9 @@ void take_tokens(Parser* p, u32 from) {
                 t.reserved = keywords->kw_of[t.ident];
             }
         }
+        // A built-in trait's name (and SEH's __except) is the keyword only before its "(": libstdc++ declares "struct __is_void", "__make_unsigned" and
+        // others of the same names, which clang then reads as ordinary names.
+        if (!p->lang_c && p->toks.count != 0 && (p->toks.last().reserved == static_cast<u8>(Kw::type_trait) || p->toks.last().reserved == static_cast<u8>(Kw::type_transform) || p->toks.last().reserved == static_cast<u8>(Kw::seh_except)) && t.kind != Tok::LParen) p->toks.last().reserved = 0;
         p->toks.push(t);
     }
     PpToken eof = {};

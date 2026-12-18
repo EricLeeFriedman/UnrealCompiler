@@ -53,6 +53,13 @@ left out, as is one program that prints a `long double` with the host's `%Lf`.
 error and every function is generated. They are not run yet. A file clang itself rejects with the small
 C library (POSIX headers, most of them) is not counted.
 
+**MultiSource C++ programs** (`multisource-cxx`). The C++ programs of the same folders (`Prolangs-C++`,
+`DOE-ProxyApps-C++`, `tramp3d-v4`, and others whose `CMakeLists.txt` lists `.cpp` files). Each file goes through
+`ucc-frontend --ir` against the host's libstdc++ headers (the frontend only has the Windows data model, so
+glibc's headers parse but nothing can be linked), and passes when clang++ accepts it, there is no error and every
+function is generated. They are not run. Parts that need a runtime `dynamic_cast` or the virtual calls of a class
+with virtual bases are not generated yet.
+
 **C++ programs** (`singlesource-cxx`, Windows only). llvm-test-suite's `SingleSource` C++
 programs need a C++ standard library, so they run on a Windows CI runner against its own Visual
 Studio headers and libraries, which are not kept here. clang-cl compiles the reference program and

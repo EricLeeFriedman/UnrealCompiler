@@ -2737,7 +2737,14 @@ bool starts_declaration(Parser* p) {
                 if (peek(p).kind != Tok::LParen) return true;
                 // ("auto (*p)[3] = &a;" declares; "auto(x)" is a cast.)
                 Tok inside = p->pos + 2 < p->toks.count ? p->toks.data[p->pos + 2].kind : Tok::None;
-                return inside == Tok::Star || inside == Tok::Amp || inside == Tok::AmpAmp;
+                if (inside == Tok::Star || inside == Tok::Amp || inside == Tok::AmpAmp) return true;
+                // ("auto (a::*p)(void) = &a::f;": a pointer to member.)
+                u32 q = p->pos + 2;
+                while (q + 1 < p->toks.count && (p->toks.data[q].kind == Tok::Identifier || p->toks.data[q].kind == Tok::ColonColon)) {
+                    if (p->toks.data[q].kind == Tok::ColonColon && p->toks.data[q + 1].kind == Tok::Star) return true;
+                    ++q;
+                }
+                return false;
             }
             case Kw::decltype_:
             case Kw::typename_:

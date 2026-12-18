@@ -255,6 +255,7 @@ Parser/parmvardecl_conversion.c
 Parser/pointer-arithmetic.c
 Parser/pragma-options.cpp
 Parser/recursion-limits.cpp
+Parser/sizeof-missing-parens.c
 Parser/slh-asm-goto-no-warn.cpp
 Parser/top-level-semi-cxx0x.cpp
 Parser/types.c

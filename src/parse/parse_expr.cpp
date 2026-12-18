@@ -1318,6 +1318,13 @@ bool parse_size_operand(Parser* p, u32 made) {
     if (at(p, Tok::LParen) && paren_holds_type(p)) {
         bump(p);
         ok = parse_type_in_parens(p, DeclCtx::TypeId);
+    } else if (p->tentative == 0 && is_builtin_type_keyword(kw_of(cur(p)))) {
+        // "sizeof int": reported, and read as the type, as clang does.
+        fail(p, made != 0 && p->nodes.data[made].kind == NodeKind::Alignof ? "expected parentheses around type name in alignof expression"
+                                                                          : "expected parentheses around type name in sizeof expression");
+        u32 first = p->pos;
+        ok = parse_type_id(p, DeclCtx::TypeId);
+        p->node = ok ? node_type(p, first) : 0;
     } else {
         ok = parse_cast_expression(p);
     }

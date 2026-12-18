@@ -1,0 +1,31 @@
+struct Index {
+    operator int() { return 3; }
+};
+int buf[8] = {10, 11, 12, 13, 14, 15, 16, 17};
+struct Pointer {
+    operator int*() { return buf; }
+};
+struct Grid {
+    int a[64];
+    int& operator[]() { return a[0]; }
+    int& operator[](int x) { return a[x]; }
+    int& operator[](int x, long y) { return a[x + y * 8]; }
+};
+struct Table {
+    static int cells[16];
+    static int& operator[](int x) { return cells[x]; }
+    static int& operator[](int x, int y) { return cells[x * 4 + y]; }
+};
+int Table::cells[16];
+int run() {
+    Table tb;
+    tb[3] = 5;
+    tb[1, 2] = 7;
+    Index i;
+    Pointer p;
+    Grid g = {};
+    for (int k = 0; k < 64; ++k) g.a[k] = 64 - k;
+    g[]++;
+    ++g[3, 2];
+    return p[i] + i[p] + g[] + g[4, 5] + g[3] + tb[3] + tb[1, 2];
+}

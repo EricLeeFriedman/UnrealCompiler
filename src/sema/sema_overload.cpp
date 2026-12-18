@@ -449,16 +449,6 @@ Rank constructor_conversion(Sema* s, const Expr& arg, const Type& to, u32 depth)
                 continue;
             }
             if (has_keyword(s, x, Kw::explicit_)) continue;
-            // (One whose requires-clause does not hold is none of the instance's: the iterator's
-            // "It(It<!C>) requires C" of a non-const one.)
-            if (has_trailing_requires(s, x)) {
-                int holds = trailing_clause_holds(s, x, of_env);
-                if (holds == 0) continue;
-                if (holds < 0) {
-                    unknown = true;
-                    continue;
-                }
-            }
             QualType type = decl_type(s, x, of_env);
             if (type == 0 || is_unresolved(s, type)) {
                 unknown = true;
@@ -478,6 +468,18 @@ Rank constructor_conversion(Sema* s, const Expr& arg, const Type& to, u32 depth)
                 continue;
             }
             if (ft.c == 0 || needed > 1) continue;
+            // (One whose requires-clause does not hold is none of the instance's: the iterator's
+            // "It(It<!C>) requires C" of a non-const one. Asked only of one that takes one
+            // argument: TTuple's "TTuple() requires (std::is_default_constructible_v<Types> && ...)"
+            // takes none, whatever its clause says.)
+            if (has_trailing_requires(s, x)) {
+                int holds = trailing_clause_holds(s, x, of_env);
+                if (holds == 0) continue;
+                if (holds < 0) {
+                    unknown = true;
+                    continue;
+                }
+            }
             QualType first = s->type_lists.data[ft.b];
             if (base_self != 0) {
                 const Type ft0 = canonical_type(s, first);
@@ -608,6 +610,17 @@ void conversion_functions(Sema* s, Entity from, QualType to, bool contextual, u3
     }
     for (u32 i = 0; i < count; ++i) {
         BaseSpec b = bases[i];
+        if (b.decl == 0) {
+            // A lambda's closure: a conversion to a pointer to its function where it captures
+            // nothing, which makes no class ("struct proxy : Continuation" to function2's
+            // function) and no other pointer.
+            const Type wanted = canonical_type(s, to);
+            const Type plain = wanted.kind == TypeKind::LValueRef || wanted.kind == TypeKind::RValueRef ? canonical_type(s, wanted.a) : wanted;
+            const Type cc = canonical_type(s, b.inst);
+            if (plain.kind == TypeKind::Record || cc.kind != TypeKind::Closure || !tok_is(s, p->nodes.data[cc.a].tok + 1, Tok::RSquare)) continue;
+            *unknown = true;
+            continue;
+        }
         conversion_functions(s, Entity{b.decl, b.inst}, to, contextual, depth + 1, any, unknown, pick_fn, pick, pick_target);
     }
 }
@@ -4458,7 +4471,7 @@ u32 class_conversion_to(Sema* s, QualType from, QualType to, u32* inst, bool exp
     u32 base_count = 0;
     if (!class_bases(s, def, env, &bases, &base_count, &why)) return 0;
     for (u32 i = 0; i < base_count; ++i) {
-        if (bases[i].decl == def) continue;
+        if (bases[i].decl == def || bases[i].decl == 0) continue;  // (a lambda's closure: to a pointer to a function only)
         u32 base_inst = 0;
         QualType base = type_record(s, tag_key(s, bases[i].decl), bases[i].inst);
         u32 found_in_base = class_conversion_to(s, rvalue || lvalue ? type_reference(s, base, rvalue) : base, to, &base_inst, explicit_too);

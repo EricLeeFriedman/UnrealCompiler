@@ -1,0 +1,11 @@
+struct S {
+    int &x;
+    int y;
+};
+int run() {
+    int v = 5;
+    S s{v, 2};
+    auto [p, q] = s;
+    p = 40;
+    return v + q - 35;
+}

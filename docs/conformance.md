@@ -47,6 +47,12 @@ output are the reference's. The benchmarks are optimised (`-O2`), ours and the r
 so they finish in time. Folders for other targets (AArch64, PowerPC, ...) and Objective-C are
 left out, as is one program that prints a `long double` with the host's `%Lf`.
 
+**MultiSource programs** (`multisource`). The C programs of llvm-test-suite's `MultiSource/Benchmarks`
+(folders whose `CMakeLists.txt` builds every `.c` file beside it as one program). Each file goes through
+`ucc-frontend --ir` with the `-D` and `-I` flags its `CMakeLists.txt` gives, and passes when there is no
+error and every function is generated. They are not run yet. A file clang itself rejects with the small
+C library (POSIX headers, most of them) is not counted.
+
 **C++ programs** (`singlesource-cxx`, Windows only). llvm-test-suite's `SingleSource` C++
 programs need a C++ standard library, so they run on a Windows CI runner against its own Visual
 Studio headers and libraries, which are not kept here. clang-cl compiles the reference program and

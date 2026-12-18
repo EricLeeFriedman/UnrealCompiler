@@ -296,6 +296,7 @@ template/init8.C
 template/mem-partial2.C
 template/new11.C
 template/non-dependent1.C
+template/partial1.C
 template/ptrmem30.C
 template/qualttp16.C
 template/spec10.C

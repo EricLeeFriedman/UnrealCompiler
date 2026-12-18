@@ -1,0 +1,9 @@
+template <int N> struct H {};
+template <class A, class B> struct Add { int f() { return 9; } };
+template <int N> struct Add<H<N>, H<-N> > { int f() { return 0; } };
+template <int N, int M> struct Add<H<N>, H<M> > { int f() { return 1; } };
+int run() {
+    Add<H<1>, H<-1> > a;
+    Add<H<1>, H<-2> > b;
+    return (a.f() == 0 && b.f() == 1) ? 7 : 0;
+}

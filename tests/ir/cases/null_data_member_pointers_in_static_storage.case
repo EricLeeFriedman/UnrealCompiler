@@ -1,0 +1,10 @@
+struct A { int i; };
+int A::* gp;
+int A::* ga[2];
+struct B { int A::* mp; };
+B gb;
+int run() {
+  static int A::* slp;
+  static int A::* sla[2];
+  return (gp != 0) + (slp != 0) + (ga[1] != 0) + (sla[1] != 0) + (gb.mp != 0);
+}

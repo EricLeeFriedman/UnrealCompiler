@@ -141,7 +141,16 @@ cpp23/explicit-obj-by-value1.C
 cpp23/explicit-obj-by-value2.C
 cpp23/explicit-obj-by-value3.C
 cpp23/explicit-obj-default2.C
+cpp23/explicit-obj-lambda14.C
+cpp23/explicit-obj-lambda2.C
+cpp23/explicit-obj-lambda5.C
 cpp23/static-operator-call4.C
+cpp23/subscript1.C
+cpp23/subscript10.C
+cpp23/subscript12.C
+cpp23/subscript13.C
+cpp23/subscript3.C
+cpp23/subscript9.C
 cpp2a/bitfield1.C
 cpp2a/concepts-pr84140.C
 cpp2a/consteval1.C

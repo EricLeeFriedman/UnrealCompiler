@@ -2732,7 +2732,13 @@ bool starts_declaration(Parser* p) {
             case Kw::using_: case Kw::namespace_: case Kw::static_assert_: case Kw::template_: case Kw::declspec:
             case Kw::attribute: case Kw::alignas_:
                 return true;
-            case Kw::auto_: return peek(p).kind != Tok::LParen && peek(p).kind != Tok::LBrace;
+            case Kw::auto_: {
+                if (peek(p).kind == Tok::LBrace) return false;
+                if (peek(p).kind != Tok::LParen) return true;
+                // ("auto (*p)[3] = &a;" declares; "auto(x)" is a cast.)
+                Tok inside = p->pos + 2 < p->toks.count ? p->toks.data[p->pos + 2].kind : Tok::None;
+                return inside == Tok::Star || inside == Tok::Amp || inside == Tok::AmpAmp;
+            }
             case Kw::decltype_:
             case Kw::typename_:
             case Kw::typeof_:

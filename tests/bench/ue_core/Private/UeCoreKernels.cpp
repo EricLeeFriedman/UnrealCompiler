@@ -78,7 +78,7 @@ namespace
 		virtual void Setup(uint32 ScalePercent) override
 		{
 			FBenchRng Rng(0x2001);
-			const int32 Count = Scaled(ScalePercent, 200000);
+			const int32 Count = Scaled(ScalePercent, 1350000);
 			Source.Reserve(Count);
 			for (int32 Index = 0; Index < Count; ++Index)
 			{
@@ -89,7 +89,7 @@ namespace
 			{
 				Queries.Add((int32)Rng.Below(1u << 30));
 			}
-			const int32 WordCount = Scaled(ScalePercent, 20000);
+			const int32 WordCount = Scaled(ScalePercent, 135000);
 			Words.Reserve(WordCount);
 			for (int32 Index = 0; Index < WordCount; ++Index)
 			{
@@ -160,7 +160,7 @@ namespace
 		virtual void Setup(uint32 ScalePercent) override
 		{
 			FBenchRng Rng(0x2003);
-			const int32 Count = Scaled(ScalePercent, 150000);
+			const int32 Count = Scaled(ScalePercent, 1125000);
 			Keys.Reserve(Count);
 			Queries.Reserve(Count * 2);
 			for (int32 Index = 0; Index < Count; ++Index)
@@ -172,13 +172,13 @@ namespace
 				// Half are stored keys, half are most likely not.
 				Queries.Add((Index & 1) ? Keys[Rng.Below((uint32)Count)] : (int32)Rng.Below(1u << 28));
 			}
-			const int32 WordCount = Scaled(ScalePercent, 8000);
+			const int32 WordCount = Scaled(ScalePercent, 60000);
 			for (int32 Index = 0; Index < WordCount; ++Index)
 			{
 				Words.Add(RandomWord(Rng, 6, 28));
 				Names.Add(FName(*(TEXT("Bench_") + Words.Last())));
 			}
-			const int32 UseCount = Scaled(ScalePercent, 200000);
+			const int32 UseCount = Scaled(ScalePercent, 1500000);
 			Uses.Reserve(UseCount);
 			for (int32 Index = 0; Index < UseCount; ++Index)
 			{
@@ -262,7 +262,7 @@ namespace
 		virtual void Setup(uint32 ScalePercent) override
 		{
 			FBenchRng Rng(0x2004);
-			Count = Scaled(ScalePercent, 40000);
+			Count = Scaled(ScalePercent, 520000);
 			for (int32 Index = 0; Index < 4096; ++Index)
 			{
 				Words.Add(RandomWord(Rng, 3, 16));
@@ -318,7 +318,7 @@ namespace
 		{
 			FBenchRng Rng(0x2006);
 			const int32 Count = Scaled(ScalePercent, 4096);
-			Passes = Scaled(ScalePercent, 200);
+			Passes = Scaled(ScalePercent, 1700);
 			for (int32 Index = 0; Index < Count; ++Index)
 			{
 				First.Add(RandomTransform(Rng));
@@ -423,7 +423,7 @@ namespace
 		virtual void Setup(uint32 ScalePercent) override
 		{
 			FBenchRng Rng(0x2007);
-			Passes = Scaled(ScalePercent, 600);
+			Passes = Scaled(ScalePercent, 9500);
 			for (int32 Index = 0; Index < 4096; ++Index)
 			{
 				const int32 Amount = (int32)Rng.Below(1000) + 1;
@@ -523,7 +523,7 @@ namespace
 	public:
 		virtual void Setup(uint32 ScalePercent) override
 		{
-			Count = Scaled(ScalePercent, 2000000);
+			Count = Scaled(ScalePercent, 12400000);
 			Slots.SetNumZeroed(4096);
 		}
 
@@ -591,7 +591,7 @@ namespace
 		{
 			FBenchRng Rng(0x2009);
 			const int32 Count = Scaled(ScalePercent, 20000);
-			Passes = 12;
+			Passes = 118;
 			Records.SetNum(Count);
 			for (int32 Index = 0; Index < Count; ++Index)
 			{
@@ -646,7 +646,7 @@ namespace
 		virtual void Setup(uint32 ScalePercent) override
 		{
 			FBenchRng Rng(0x200A);
-			Rounds = Scaled(ScalePercent, 64);
+			Rounds = Scaled(ScalePercent, 320);
 			Data.SetNumUninitialized(Chunks * ChunkSize);
 			for (uint64& Word : Data)
 			{

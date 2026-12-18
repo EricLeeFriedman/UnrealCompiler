@@ -4605,6 +4605,25 @@ static bool expanded_within(Sema* s, u32 t, u32 end) {
     return false;
 }
 
+// Whether `decl` is a parameter pack of a function template (not a lambda's).
+static bool is_function_template_pack(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if (d.kind != DeclKind::Param || !(d.flags & kDeclPack) || p->scopes.data[d.scope].kind != ScopeKind::Function) return false;
+    u32 owner = p->scopes.data[d.scope].owner;
+    return owner != 0 && (p->decls.data[owner].flags & kDeclTemplated) && !(p->decls.data[owner].flags & (kDeclLambda | kDeclLocal));
+}
+
+// Whether token `t` of [.., end) is written inside a decltype's parentheses ("decltype(ts)...").
+static bool expanded_by_decltype(Sema* s, u32 t, u32 end) {
+    for (u32 x = t; x > 0 && t - x < 8; --x) {
+        if (kw_at(s, x) == Kw::decltype_) return true;
+        if (tok_is(s, x, Tok::Semi) || tok_is(s, x, Tok::LBrace)) break;
+    }
+    (void)end;
+    return false;
+}
+
 static bool find_packs_in(Sema* s, u32 first, u32 end, Env env, u32* out, u32 cap, u32* found, u32* count, bool skip_inner) {
     const Parser* p = s->p;
     *found = 0;
@@ -4622,7 +4641,18 @@ static bool find_packs_in(Sema* s, u32 first, u32 end, Env env, u32* out, u32 ca
         if (d.kind == DeclKind::Param && (d.flags & kDeclPack)) {
             for (u32 i = 0; i < s->pack_subs.count; ++i) bound_pack = bound_pack || (s->pack_subs.data[i].param == decl && s->pack_subs.data[i].arg.kind == ArgKind::Pack);
         }
-        if ((!is_template_param(d.kind) && !bound_pack) || !(d.flags & kDeclPack)) continue;
+        // (Or a function's own parameter pack, in an instance whose type is made: "decltype(ts)..." names
+        // each of its parameters' types.)
+        bool function_pack = false;
+        if (!bound_pack && env.inst != 0 && is_function_template_pack(s, decl) &&
+            expanded_by_decltype(s, t, end)) {
+            u32 at = 0;
+            u32 types = 0;
+            u32 length = 0;
+            function_pack = param_pack_range(s, decl, env.inst, &at, &length, &types);
+            if (!function_pack) continue;
+        }
+        if ((!is_template_param(d.kind) && !bound_pack && !function_pack) || !(d.flags & kDeclPack)) continue;
         if (skip_inner && expanded_within(s, t, end)) continue;
         bool seen = false;
         for (u32 i = 0; i < *found; ++i) seen = seen || out[i] == decl;
@@ -4635,6 +4665,16 @@ static bool find_packs_in(Sema* s, u32 first, u32 end, Env env, u32* out, u32 ca
         }
         if (seen) continue;
         TArg arg = {};
+        if (function_pack) {
+            u32 at = 0;
+            u32 types = 0;
+            u32 length = 0;
+            param_pack_range(s, decl, env.inst, &at, &length, &types);
+            if (*found != 0 && ok && length != *count) ok = false;
+            *count = length;
+            if (*found < cap) out[(*found)++] = decl;
+            continue;
+        }
         if (!find_binding(s, env.inst, decl, &arg) || arg.kind != ArgKind::Pack) {
             ok = false;
             if (*found < cap) out[(*found)++] = decl;
@@ -4664,7 +4704,16 @@ void pack_begin(Sema* s, const u32* packs, u32 found, Env env, u32 index) {
         TArg arg = {};
         PackSub sub = {};
         sub.param = packs[i];
-        if (find_binding(s, env.inst, packs[i], &arg) && arg.kind == ArgKind::Pack && index < pack_count(arg)) {
+        if (is_function_template_pack(s, packs[i])) {
+            // (A function's own parameter pack: the element's parameter type.)
+            u32 at = 0;
+            u32 length = 0;
+            u32 types = 0;
+            if (param_pack_range(s, packs[i], env.inst, &at, &length, &types) && index < length) {
+                sub.arg.kind = ArgKind::Type;
+                sub.arg.type = s->type_lists.data[types + at + index];
+            }
+        } else if (find_binding(s, env.inst, packs[i], &arg) && arg.kind == ArgKind::Pack && index < pack_count(arg)) {
             sub.arg = s->targs.data[pack_first(arg) + index];
         }
         s->pack_subs.push(sub);
@@ -4695,7 +4744,7 @@ namespace {
 // The variable of static storage that expression `node` names, "perm4", or whose address it
 // takes, "&x" (*address set): as a kArgVariable argument. False if it is neither. (A named
 // variable is taken so only where its type is an array or a class: a number named is its value.)
-bool static_variable_arg(Sema* s, u32 node, TArg* out) {
+bool static_variable_arg(Sema* s, u32 node, TArg* out, bool any_type = false) {
     const Parser* p = s->p;
     while (p->nodes.data[node].kind == NodeKind::Paren && p->nodes.data[node].first != 0) node = p->nodes.data[node].first;
     bool address = p->nodes.data[node].kind == NodeKind::Unary && p->nodes.data[node].op == static_cast<u16>(Tok::Amp);
@@ -4707,7 +4756,7 @@ bool static_variable_arg(Sema* s, u32 node, TArg* out) {
     QualType type = decl_type(s, n.ref, 0);
     if (type == 0 || is_unresolved(s, type)) return false;
     TypeKind kind = canonical_type(s, type).kind;
-    if (!address && kind != TypeKind::Array && kind != TypeKind::Record) return false;
+    if (!address && !any_type && kind != TypeKind::Array && kind != TypeKind::Record) return false;
     *out = {};
     out->kind = ArgKind::Value;
     out->reserved = kArgVariable;
@@ -4799,6 +4848,9 @@ bool read_one_arg(Sema* s, u32 first, u32 end, Env env, TArg* out, Why* why) {
             if (v.type == 0) out->reserved2 = static_cast<u16>((v.width == 64 ? 3 : 1) + (v.is_unsigned ? 1 : 0));
             return true;
         }
+        // A variable of a number that is no constant, for a parameter that is a reference to one,
+        // "A<n>" of "template <int& V>": the variable itself.
+        if (w != Why::Dependent && static_variable_arg(s, *node, out, true)) return true;
         // An object of a class made here, "V{3}": kept in Sema::const_cells.
         if (w != Why::Dependent && object_value_arg(s, *node, env, out)) return true;
         const Node& n = p->nodes.data[*node];

@@ -1,0 +1,9 @@
+struct Bar { double p; };
+struct Pair { int a; int b; };
+double value = 1.0;
+int pair_storage[2] = {3, 4};
+double *as_member = &(((Bar *)(&value))->p);
+int *second = &(((Pair *)(&pair_storage))->b);
+int run() {
+    return (*as_member == 1.0 && *second == 4) ? 7 : 1;
+}

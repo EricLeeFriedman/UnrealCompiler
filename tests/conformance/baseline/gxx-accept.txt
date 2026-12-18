@@ -86,6 +86,7 @@ conversion/cond1.C
 conversion/cond2.C
 conversion/cond3.C
 conversion/cond6.C
+conversion/memfn1.C
 conversion/op2.C
 conversion/pr59879.C
 conversion/ptrmem1.C
@@ -232,6 +233,7 @@ cpp0x/auto35.C
 cpp0x/auto36.C
 cpp0x/auto37.C
 cpp0x/auto38.C
+cpp0x/auto45.C
 cpp0x/auto46.C
 cpp0x/auto47.C
 cpp0x/auto53.C
@@ -917,6 +919,7 @@ cpp0x/lambda/lambda-variadic1.C
 cpp0x/lambda/lambda-variadic12.C
 cpp0x/lambda/lambda-variadic14a.C
 cpp0x/lambda/lambda-variadic15.C
+cpp0x/lambda/lambda-variadic3.C
 cpp0x/lambda/lambda-variadic4.C
 cpp0x/lambda/lambda-variadic6.C
 cpp0x/lambda/lambda-variadic9.C
@@ -1204,6 +1207,7 @@ cpp0x/scoped_enum12.C
 cpp0x/scoped_enum3.C
 cpp0x/scoped_enum4.C
 cpp0x/scoped_enum5.C
+cpp0x/scoped_enum8.C
 cpp0x/scoped_enum9.C
 cpp0x/scoped_enum_98.C
 cpp0x/sfinae-nullptr1.C
@@ -1243,6 +1247,7 @@ cpp0x/sfinae46.C
 cpp0x/sfinae47.C
 cpp0x/sfinae48.C
 cpp0x/sfinae49.C
+cpp0x/sfinae5.C
 cpp0x/sfinae50.C
 cpp0x/sfinae51.C
 cpp0x/sfinae52.C
@@ -1261,6 +1266,7 @@ cpp0x/sfinae64.C
 cpp0x/sfinae66.C
 cpp0x/sfinae67.C
 cpp0x/sfinae68.C
+cpp0x/sfinae7.C
 cpp0x/sfinae8.C
 cpp0x/static_assert16.C
 cpp0x/static_assert17.C
@@ -1347,6 +1353,7 @@ cpp0x/variadic1.C
 cpp0x/variadic101.C
 cpp0x/variadic102.C
 cpp0x/variadic105.C
+cpp0x/variadic106.C
 cpp0x/variadic107.C
 cpp0x/variadic108.C
 cpp0x/variadic109.C
@@ -1484,6 +1491,7 @@ cpp1y/auto-fn30.C
 cpp1y/auto-fn33.C
 cpp1y/auto-fn39.C
 cpp1y/auto-fn4.C
+cpp1y/auto-fn40.C
 cpp1y/auto-fn42.C
 cpp1y/auto-fn43.C
 cpp1y/auto-fn48.C
@@ -1653,6 +1661,7 @@ cpp1y/lambda-generic-variadic14.C
 cpp1y/lambda-generic-variadic16.C
 cpp1y/lambda-generic-variadic17.C
 cpp1y/lambda-generic-variadic19.C
+cpp1y/lambda-generic-variadic20.C
 cpp1y/lambda-generic-variadic4.C
 cpp1y/lambda-generic-variadic6.C
 cpp1y/lambda-generic-variadic7.C
@@ -2026,6 +2035,7 @@ cpp1z/pr83644.C
 cpp1z/pr83918.C
 cpp1z/pr84325.C
 cpp1z/pr99790.C
+cpp1z/range-for1.C
 cpp1z/regress1.C
 cpp1z/regress2.C
 cpp1z/static1.C
@@ -2037,9 +2047,13 @@ cpp1z/using7.C
 cpp1z/using8.C
 cpp23/attr-assume10.C
 cpp23/attr-assume7.C
+cpp23/auto-fncast1.C
 cpp23/auto-fncast10.C
 cpp23/auto-fncast14.C
+cpp23/auto-fncast16.C
 cpp23/auto-fncast17.C
+cpp23/auto-fncast18.C
+cpp23/auto-fncast4.C
 cpp23/consteval-if11.C
 cpp23/consteval-if13.C
 cpp23/consteval-if6.C
@@ -3091,6 +3105,8 @@ lookup/scoped4.C
 lookup/scoped5.C
 lookup/scoped7.C
 lookup/scoped9.C
+lookup/strong-using.C
+lookup/strong-using2.C
 lookup/struct-hack1.C
 lookup/struct2.C
 lookup/template2.C
@@ -4941,6 +4957,7 @@ warn/effc3.C
 warn/effc4.C
 warn/effc5.C
 warn/empty-body.C
+warn/format2.C
 warn/format3.C
 warn/format4.C
 warn/format5.C

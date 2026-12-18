@@ -397,6 +397,7 @@
 20100708-1.c
 20100805-1.c
 20100827-1.c
+20101011-1.c
 20101013-1.c
 20101025-1.c
 20110418-1.c
@@ -799,6 +800,9 @@ ieee/compare-fp-3.c
 ieee/compare-fp-4.c
 ieee/copysign1.c
 ieee/copysign2.c
+ieee/fp-cmp-1.c
+ieee/fp-cmp-2.c
+ieee/fp-cmp-3.c
 ieee/fp-cmp-4.c
 ieee/fp-cmp-4e.c
 ieee/fp-cmp-4f.c

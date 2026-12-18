@@ -7980,7 +7980,9 @@ bool eval(Eval* e, u32 node, Value* out, u32 depth) {
                 u32 first = 0;
                 u32 count = 0;
                 u32 types = 0;
-                if (!param_pack_range(s, decl, e->env.inst, &first, &count, &types)) return fail(e, Why::Dependent);
+                // (Else how many the pack its type names has, as a function's own type is not made yet where its
+                // return type is read, "-> A<sizeof...(args)>".)
+                if (!param_pack_range(s, decl, e->env.inst, &first, &count, &types) && !param_pack_count(s, decl, e->env.inst, &count)) return fail(e, Why::Dependent);
                 *out = make_value(count, 64, true);
                 return true;
             }

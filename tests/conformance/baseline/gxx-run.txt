@@ -88,6 +88,7 @@ cpp0x/variadic70.C
 cpp0x/variadic80.C
 cpp1y/auto-fn17.C
 cpp1y/auto-fn5.C
+cpp1y/builtin_FUNCTION.C
 cpp1y/constexpr-83116.C
 cpp1y/constexpr-90383-2.C
 cpp1y/constexpr-array2.C

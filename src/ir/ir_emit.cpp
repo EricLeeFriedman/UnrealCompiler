@@ -10971,6 +10971,32 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
             // signature for __builtin_FUNCSIG; that is not composed here.)
             const Decl& in = p->decls.data[e->fn];
             file = in.name != 0 && in.name < kNameSpecial ? ident_text(s, in.name) : str_lit("");
+            if (in.name == kNameConstructor || in.name == kNameDestructor) {
+                // (A constructor's is its class's name, a destructor's with "~" before it.)
+                u32 owner = p->scopes.data[in.scope].owner;
+                Str cls = owner != 0 && p->decls.data[owner].name != 0 && p->decls.data[owner].name < kNameSpecial ? ident_text(s, p->decls.data[owner].name) : str_lit("");
+                bool tilde = in.name == kNameDestructor;
+                char* made = static_cast<char*>(arena_push(e->scratch, cls.len + 1, 1));
+                if (tilde) *made = '~';
+                std::memcpy(made + (tilde ? 1 : 0), cls.data, cls.len);
+                file = Str{made, cls.len + (tilde ? 1 : 0)};
+            } else if (in.name == kNameOperatorTok + static_cast<u32>(Tok::LParen)) {
+                file = str_lit("operator()");
+            } else if (in.name == kNameConversion || in.name >= kNameOperatorTok) {
+                // ("operator int", "operator+=": the words of its name as they are written, up to the
+                // parameters, a space only between two words.)
+                char* made = static_cast<char*>(arena_push(e->scratch, 256, 1));
+                u64 len = 0;
+                for (u32 tok = in.tok, steps = 0; steps < 16 && !tok_is(s, tok, Tok::LParen) && !tok_is(s, tok, Tok::Eof); ++tok, ++steps) {
+                    Str piece = pp_spelling(p->pp, e->scratch, tok_at(s, tok));
+                    if (len + piece.len + 1 > 256) break;
+                    auto word_char = [](char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_'; };
+                    if (len != 0 && piece.len != 0 && word_char(made[len - 1]) && word_char(piece.data[0])) made[len++] = ' ';
+                    std::memcpy(made + len, piece.data, piece.len);
+                    len += piece.len;
+                }
+                file = Str{made, len};
+            }
         }
         if (!wants_file && !wants_function) return constant(e, type, line);
         u64 start = arena_pos(e->scratch);

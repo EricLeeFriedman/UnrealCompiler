@@ -1,0 +1,14 @@
+typedef char* strng;
+struct Name {
+  int n;
+  Name(strng s) : n(0) { while (s[n]) ++n; }
+};
+int len(char* s) { int n = 0; while (s[n]) ++n; return n; }
+int len(const char* s) { return 100 + len(const_cast<char*>(s)); }
+int pick(char* s) { return 1; }
+int run() {
+  Name a("abc");
+  Name* b = new Name("hello");
+  int r = a.n * 10 + b->n + pick("x") + len("zz");
+  return r;
+}

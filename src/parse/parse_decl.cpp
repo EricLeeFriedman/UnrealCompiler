@@ -1954,10 +1954,10 @@ bool parse_decl_specifiers(Parser* p, DeclSpec* ds, DeclCtx ctx) {
                         break;
                     }
                     u32 saved = nest_begin(p);
-                    if (at_kw(p, Kw::auto_)) {
+                    if (at_kw(p, Kw::auto_) && peek(p).kind == Tok::RParen) {
                         bump(p);
                         ds->is_auto = true;
-                    } else {
+                    } else {  // (and "decltype(auto(x))", C++23's decay-copy, is an expression)
                         ok = parse_expression(p);
                         if (ok && p->tentative == 0 && p->node != 0) p->decltypes.put(decltype_tok, p->node);
                     }

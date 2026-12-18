@@ -737,7 +737,7 @@ def gxx_plan(text, want):
         for m in re.finditer(r"dg-([\w-]+)([^{}]*(?:\{[^{}]*\}[^{}]*)*)", line):
             name, rest = m.group(1), m.group(2)
             if name == "do":
-                k = re.match(r"\s*(\w+)\s*(.*)", rest)
+                k = re.match(r"\s*(\w+)\s*(.*)", line[m.start(2):])  # (the rest of the line: a selector nests braces)
                 if k is None or kind is not None:
                     continue
                 kind = k.group(1)

@@ -206,6 +206,7 @@ init/array33.C
 init/array39.C
 init/array41.C
 init/array41a.C
+init/attrib1.C
 init/bitfield2.C
 init/byval1.C
 init/cleanup4.C
@@ -220,6 +221,7 @@ init/goto1.C
 init/init-ref1.C
 init/new27.C
 init/new41.C
+init/pm1.C
 init/pm3.C
 init/pr64527.C
 init/pr66857.C

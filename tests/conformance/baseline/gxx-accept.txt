@@ -4445,6 +4445,7 @@ tree-ssa/pr50622.C
 tree-ssa/pr50741.C
 tree-ssa/pr54515.C
 tree-ssa/pr79159.C
+tree-ssa/pr81702.C
 tree-ssa/pr87686.C
 tree-ssa/pr93516.C
 tree-ssa/pr93667.C

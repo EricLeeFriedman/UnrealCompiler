@@ -147,6 +147,14 @@ void put_parallelism(Text* text, const RunOptions& options, u32 actions) {
         put(text, why);
         put_char(text, ')');
     }
+    u32 max_jobs = run_max_job_count(options, actions);
+    if (max_jobs > jobs) {
+        put(text, ", and up to ");
+        put_u64(text, max_jobs);
+        put(text, " while the CPU is less than ");
+        put_u64(text, options.cpu_target_percent ? options.cpu_target_percent : kDefaultCpuTargetPercent);
+        put(text, "% busy");
+    }
     if (options.remote.take_slot && options.remote.run && options.remote.slots != 0) {
         put(text, ", and up to ");
         put_u64(text, min_of(options.remote.slots, kMaxRemoteJobs));
@@ -175,6 +183,10 @@ void put_run_summary(Text* text, const RunSummary& summary) {
     put(text, " CPU s, ");
     put_u64(text, summary.jobs);
     put(text, " jobs");
+    if (summary.peak_jobs > summary.jobs) {
+        put(text, ", raised to ");
+        put_u64(text, summary.peak_jobs);
+    }
     if (summary.wall_ns != 0 && summary.peak_running != 0) {
         put(text, ", ");
         put_tenths(text, (summary.busy_ns * 10 + summary.wall_ns / 2) / summary.wall_ns);
@@ -326,6 +338,18 @@ void put_report_json(Text* text, const Graph& graph, const Slice<ActionResult>* 
         put(text, ",");
         put_key(text, "memory_holds");
         put_u64(text, summary->memory_holds);
+        put(text, ",");
+        put_key(text, "max_jobs");
+        put_u64(text, summary->max_jobs);
+        put(text, ",");
+        put_key(text, "peak_jobs");
+        put_u64(text, summary->peak_jobs);
+        put(text, ",");
+        put_key(text, "job_raises");
+        put_u64(text, summary->raises);
+        put(text, ",");
+        put_key(text, "job_lowers");
+        put_u64(text, summary->lowers);
         put(text, ",");
         put_key(text, "wall_ms");
         put_u64(text, summary->wall_ns / 1000000);

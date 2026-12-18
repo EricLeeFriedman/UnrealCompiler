@@ -9,6 +9,11 @@ if defined UC_PYTHON goto run
 if not defined UC_ENGINE_ROOT set "UC_ENGINE_ROOT=%HERE%..\..\engine"
 set "UC_PYTHON=%UC_ENGINE_ROOT%\Engine\Binaries\ThirdParty\Python3\Win64\python.exe"
 if exist "%UC_PYTHON%" goto run
+rem (From UE 5.9 under a version folder: Python3\3.13\Win64.)
+for /d %%V in ("%UC_ENGINE_ROOT%\Engine\Binaries\ThirdParty\Python3\3.*") do (
+    if exist "%%V\Win64\python.exe" set "UC_PYTHON=%%V\Win64\python.exe"
+)
+if exist "%UC_PYTHON%" goto run
 where py >nul 2>nul
 if not errorlevel 1 (
     set "UC_PYTHON=py"

@@ -7232,6 +7232,7 @@ std/utilities/optional/optional.relops/not_equal.pass.cpp
 std/utilities/optional/optional.specalg/make_optional.pass.cpp
 std/utilities/optional/optional.specalg/make_optional_explicit.pass.cpp
 std/utilities/optional/optional.specalg/make_optional_explicit_initializer_list.pass.cpp
+std/utilities/optional/optional.specalg/swap.pass.cpp
 std/utilities/optional/optional.syn/optional_includes_initializer_list.pass.cpp
 std/utilities/ratio/ratio.arithmetic/ratio_add.pass.cpp
 std/utilities/ratio/ratio.arithmetic/ratio_divide.pass.cpp

@@ -8153,8 +8153,55 @@ static bool declared_with_attributes(Sema* s, u32 decl) {
     return false;
 }
 
+// The same, but an array's "[" is not an attribute: only "[[", "__attribute__" and "__declspec".
+static bool declared_with_attribute_list(Sema* s, u32 decl) {
+    const DeclSyntax* x = syntax_or_null(s, decl);
+    if (x == nullptr) return true;
+    for (u32 t = x->spec_first; t < x->decl_end && t < s->p->toks.count; ++t) {
+        if (kw_at(s, t) == Kw::attribute || kw_at(s, t) == Kw::declspec || (tok_is(s, t, Tok::LSquare) && t + 1 < s->p->toks.count && tok_is(s, t + 1, Tok::LSquare))) return true;
+    }
+    return false;
+}
+
 // A class defined twice in one namespace or class, and a function of a namespace defined twice with
 // one type. Only the plain cases: no template, friend, specialization, attribute or requires-clause.
+// Whether two types of one variable's declarations cannot be the same type: the builtin types differ, a pointer
+// or a record or an array is declared as another, an array has two bounds, or they differ in const or volatile.
+// Only the sure cases, so a type this does not look into (a function, a reference, an enumeration against a
+// number, a character type of C) is not reported.
+static bool variable_types_conflict(const Sema* s, QualType a, QualType b, bool lang_c, u32 depth) {
+    if (depth > 8) return false;
+    QualType ca = canonical(s, a);
+    QualType cb = canonical(s, b);
+    if (ca == cb) return false;
+    if ((qt_quals(ca) ^ qt_quals(cb)) & (kQualConst | kQualVolatile)) return true;
+    const Type& ta = canonical_type(s, a);
+    const Type& tb = canonical_type(s, b);
+    auto sure = [](TypeKind k) { return k == TypeKind::Builtin || k == TypeKind::Pointer || k == TypeKind::Record || k == TypeKind::Array; };
+    if (ta.kind != tb.kind) {
+        if (ta.kind == TypeKind::Enum || tb.kind == TypeKind::Enum) return false;
+        return sure(ta.kind) && sure(tb.kind);
+    }
+    switch (ta.kind) {
+        case TypeKind::Builtin: {
+            if (lang_c) {
+                auto spelled = [](Builtin k) { return k == Builtin::WChar || k == Builtin::Char8 || k == Builtin::Char16 || k == Builtin::Char32; };
+                if (spelled(ta.builtin) || spelled(tb.builtin)) return false;
+            }
+            return ta.builtin != tb.builtin;
+        }
+        case TypeKind::Pointer: return variable_types_conflict(s, ta.a, tb.a, lang_c, depth + 1);
+        case TypeKind::Array: {
+            if ((ta.flags | tb.flags) & kTypeVariable) return false;
+            if (!((ta.flags | tb.flags) & kTypeIncomplete) && ta.b != tb.b) return true;
+            return variable_types_conflict(s, ta.a, tb.a, lang_c, depth + 1);
+        }
+        // (Not a specialization of a template or a class in one: those may be one type that two instances name.)
+        case TypeKind::Record: case TypeKind::Enum: return ta.d == 0 && tb.d == 0 && ta.a != tb.a;
+        default: return false;
+    }
+}
+
 static void check_redefinition(Sema* s, u32 decl) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
@@ -8206,6 +8253,23 @@ static void check_redefinition(Sema* s, u32 decl) {
             }
         }
         return;
+    }
+    if (d.kind == DeclKind::Var && d.name != 0 && d.name < kNameSpecial && !(d.flags & (kDeclTemplated | kDeclSpecialization | kDeclFriend | kDeclHidden | kDeclLambda | kDeclPack | kDeclLocal)) && d.prev_named != 0) {
+        // A variable of a namespace (or of a C file) declared again with another type, "extern int a[]; float a[1];".
+        const Scope& chome = p->scopes.data[d.scope];
+        if (!(chome.flags & kScopeTemplated) && chome.kind == ScopeKind::Namespace && !declared_with_attribute_list(s, decl) && !decl_is_dependent(s, decl) && !has_specifier(s, decl, Kw::typedef_)) {
+            for (u32 before = d.prev_named, steps = 0; before != 0 && steps < 256; before = p->decls.data[before].prev_named, ++steps) {
+                const Decl& o = p->decls.data[before];
+                if (o.scope != d.scope || o.kind != DeclKind::Var || (o.flags & (kDeclTemplated | kDeclSpecialization | kDeclFriend | kDeclHidden | kDeclLambda | kDeclPack | kDeclLocal))) continue;
+                if (declared_with_attribute_list(s, before) || has_specifier(s, before, Kw::typedef_) || decl_is_dependent(s, before)) continue;
+                QualType mine = decl_type(s, decl, 0);
+                QualType theirs = decl_type(s, before, 0);
+                if (mine == 0 || theirs == 0 || is_unresolved(s, mine) || is_unresolved(s, theirs)) continue;
+                if (!variable_types_conflict(s, mine, theirs, p->lang_c, 0)) continue;
+                sema_report(s, d.tok, DiagSeverity::Error, DiagCode::VariableConflicting);
+                return;
+            }
+        }
     }
     if (d.kind == DeclKind::Var && !p->lang_c) {
         // A variable of a namespace defined twice with one type, "int i; int i;" (in C++ each is a

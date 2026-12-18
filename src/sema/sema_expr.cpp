@@ -7803,18 +7803,43 @@ static void check_reference_initialized(Sema* s, u32 decl) {
     sema_report(s, d.tok, DiagSeverity::Error, DiagCode::ReferenceWithoutInitializer);
 }
 
-// A static data member of a class defined inside a function.
-static void check_local_class_static(Sema* s, u32 decl) {
+// "friend void N::f() {}": a friend function is defined only with an unqualified name.
+static void check_qualified_friend(Sema* s, u32 decl) {
+    const Decl& d = s->p->decls.data[decl];
+    if (d.kind != DeclKind::Function || !(d.flags & kDeclFriend) || !(d.flags & kDeclDefinition) || (d.flags & kDeclHidden) || d.tok == 0) return;
+    if (tok_is(s, d.tok - 1, Tok::ColonColon)) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::QualifiedFriendDefinition);
+}
+
+// What a class defined inside a function may not have: static data members, member templates, and
+// friend functions defined in it.
+static void check_local_class_member(Sema* s, u32 decl) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
-    if (d.kind != DeclKind::Var || (d.flags & (kDeclTemplated | kDeclSpecialization | kDeclFriend | kDeclHidden | kDeclPack)) || d.name == 0 || d.name >= kNameSpecial) return;
-    const Scope& home = p->scopes.data[d.scope];
-    if (home.kind != ScopeKind::Class || (home.flags & kScopeTemplated) || !has_specifier(s, decl, Kw::static_)) return;
-    bool local = false;
-    for (u32 sc = home.parent, steps = 0; sc != 0 && steps < 64; sc = p->scopes.data[sc].parent, ++steps) {
-        if (p->scopes.data[sc].kind == ScopeKind::Block) { local = true; break; }
+    if (d.name == 0 || d.name >= kNameSpecial || d.scope == 0) return;
+    // (A friend function is a member of the enclosing namespace: its class is what it is written inside.)
+    u32 home_scope = d.scope;
+    if (d.kind == DeclKind::Function && (d.flags & kDeclFriend) && d.parent != 0 && p->decls.data[d.parent].kind == DeclKind::Class) home_scope = p->decls.data[d.parent].own_scope;
+    const Scope& home = p->scopes.data[home_scope];
+    if (home.kind != ScopeKind::Class) return;
+    DiagCode code = {};
+    if (d.kind == DeclKind::Var) {
+        if ((d.flags & (kDeclTemplated | kDeclSpecialization | kDeclFriend | kDeclHidden | kDeclPack)) || (home.flags & kScopeTemplated) || !has_specifier(s, decl, Kw::static_)) return;
+        code = DiagCode::StaticMemberInLocalClass;
+    } else if (d.kind == DeclKind::ClassTemplate || d.kind == DeclKind::FunctionTemplate || d.kind == DeclKind::VarTemplate || d.kind == DeclKind::AliasTemplate) {
+        if (d.flags & (kDeclSpecialization | kDeclFriend | kDeclHidden)) return;
+        code = DiagCode::TemplateInLocalClass;
+    } else if (d.kind == DeclKind::Function && (d.flags & kDeclFriend) && (d.flags & kDeclDefinition)) {
+        if ((d.flags & (kDeclTemplated | kDeclHidden)) || (home.flags & kScopeTemplated)) return;
+        code = DiagCode::FriendDefinedInLocalClass;
+    } else {
+        return;
     }
-    if (local) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::StaticMemberInLocalClass);
+    for (u32 sc = home.parent, steps = 0; sc != 0 && steps < 64; sc = p->scopes.data[sc].parent, ++steps) {
+        if (p->scopes.data[sc].kind == ScopeKind::Block) {
+            sema_report(s, d.tok, DiagSeverity::Error, code);
+            return;
+        }
+    }
 }
 
 // A union's member function declared "virtual".
@@ -15221,7 +15246,8 @@ Str sema_print_expression_types(Sema* s, Arena* arena) {
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_incomplete_object(s, decl);
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_reference_initialized(s, decl);
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_union_virtual(s, decl);
-    for (u32 decl = 1; decl < p->decls.count; ++decl) check_local_class_static(s, decl);
+    for (u32 decl = 1; decl < p->decls.count; ++decl) check_local_class_member(s, decl);
+    for (u32 decl = 1; decl < p->decls.count; ++decl) check_qualified_friend(s, decl);
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_redefinition(s, decl);
     check_unused_variables(s, arena);
     if (s->options.warnings & kWarnDeprecated) {

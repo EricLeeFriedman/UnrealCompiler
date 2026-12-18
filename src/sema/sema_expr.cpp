@@ -7638,6 +7638,15 @@ void report_invalid_conversion(Sema* s, Typer* t, QualType type, u32 value_node,
         Expr scalar = {};
         if (class_scalar_conversion(s, value, true, &scalar) != 0) return;
     }
+    // (A u8 string is char8_t from C++20 and char before it; the standard is not known here, so
+    // "const char* p = u8\"x\";" is not called an error. Not a concatenation with another prefix's.)
+    if (from.kind == TypeKind::Pointer || from.kind == TypeKind::Array) {
+        const Type element = canonical_type(s, from.a);
+        const Node& literal = p->nodes.data[value_node];
+        bool only_u8 = literal.kind == NodeKind::String && literal.extra > literal.tok;
+        for (u32 k = literal.tok; only_u8 && k < literal.extra; ++k) only_u8 = tok_at(s, k).kind == Tok::Utf8StringLiteral;
+        if (only_u8 && element.kind == TypeKind::Builtin && element.builtin == Builtin::Char8) return;
+    }
     bool from_pointer = from.kind == TypeKind::Pointer;
     bool from_floating = from.kind == TypeKind::Builtin && (from.builtin == Builtin::Float || from.builtin == Builtin::Double || from.builtin == Builtin::LongDouble);
     bool to_floating = to_number && (to.builtin == Builtin::Float || to.builtin == Builtin::Double || to.builtin == Builtin::LongDouble);
@@ -9409,6 +9418,14 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
                 const u32* latest = p->names.find((u64{1} << 32) | info_name.value);
                 u32 info = latest != nullptr ? *latest : 0;
                 while (info != 0 && p->decls.data[info].kind != DeclKind::Class) info = p->decls.data[info].prev_named;
+                // (The parser declares one of its own in the global scope for MSVC's STL, which has none until
+                // <typeinfo> gives it; where the program writes its own class, "std::type_info", that is the one.)
+                if (info != 0 && (p->decls.data[info].flags & kDeclHidden)) {
+                    for (u32 q = 1; q < p->decls.count; ++q) {
+                        const Decl& c = p->decls.data[q];
+                        if (c.name == info_name.value && c.kind == DeclKind::Class && !(c.flags & kDeclHidden) && c.first_child != 0) info = q;
+                    }
+                }
                 if (info == 0) return unknown();
                 QualType type = type_record(s, (p->decls.data[info].flags & kDeclHidden) ? info : tag_key(s, info), 0);
                 if (type == 0) return unknown();

@@ -29356,11 +29356,11 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
         // One that other object files cannot call waits until something here calls it.
         bool comdat = false;
         const char* linkage = linkage_of(s, decl, spec_inst, true, &comdat);
-        // (Or a C function declared "__attribute__((constructor))", which the program runs when
+        // (Or a function declared "__attribute__((constructor))", which the program runs when
         // it starts, as it runs llvm.global_ctors: mimalloc's _mi_process_init.)
         // (Or "destructor", which it runs when it ends, as it runs llvm.global_dtors.)
-        u32 ctor_tok = p->lang_c && member_inst == 0 ? gnu_attribute_at(s, decl, str_lit("constructor")) : 0;
-        u32 dtor_tok = p->lang_c && member_inst == 0 ? gnu_attribute_at(s, decl, str_lit("destructor")) : 0;
+        u32 ctor_tok = member_inst == 0 ? gnu_attribute_at(s, decl, str_lit("constructor")) : 0;
+        u32 dtor_tok = member_inst == 0 ? gnu_attribute_at(s, decl, str_lit("destructor")) : 0;
         if (ctor_tok != 0 || dtor_tok != 0) {
             u64 at = arena_pos(m->scratch);
             if (sema_mangle(s, decl, 0, m->scratch)) {

@@ -9040,8 +9040,8 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
         }
         case NodeKind::Bool: return prvalue(type_builtin(s, Builtin::Bool));
         case NodeKind::Nullptr: {
-            if (kw_at(s, n.tok) != Kw::nullptr_) return unknown();  // __null
-            Expr e = prvalue(type_builtin(s, Builtin::NullPtr));
+            // (GNU "__null": a null pointer constant of a pointer-sized integer type.)
+            Expr e = prvalue(type_builtin(s, kw_at(s, n.tok) != Kw::nullptr_ ? Builtin::LongLong : Builtin::NullPtr));
             e.is_null = true;
             return e;
         }

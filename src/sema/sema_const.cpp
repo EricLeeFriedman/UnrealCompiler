@@ -7683,8 +7683,12 @@ bool eval(Eval* e, u32 node, Value* out, u32 depth) {
             *out = bool_value(s, kw_at(s, n.tok) == Kw::true_);
             return true;
         case NodeKind::Nullptr:
-            // The null pointer: no object, address 0. (Not "__null", which is a number.)
-            if (kw_at(s, n.tok) != Kw::nullptr_) return fail(e, Why::Constant);
+            // The null pointer: no object, address 0. ("__null" is the number 0.)
+            if (kw_at(s, n.tok) != Kw::nullptr_) {
+                *out = make_value(0, 64, false);
+                out->type = type_builtin(s, Builtin::LongLong);
+                return true;
+            }
             *out = make_value(0, 64, true);
             out->type = type_builtin(s, Builtin::NullPtr);
             return true;

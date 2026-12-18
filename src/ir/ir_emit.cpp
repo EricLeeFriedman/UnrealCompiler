@@ -15730,6 +15730,12 @@ static Val expr_here(Emit* e, u32 node) {
         }
         case NodeKind::Nullptr: {
             Val v = {};
+            if (kw_at(s, n.tok) != Kw::nullptr_) {  // (GNU "__null": the integer 0 that is a null pointer constant)
+                v.text = str_lit("0");
+                v.type = type_builtin(s, Builtin::LongLong);
+                v.scalar = Scalar{kInt, 64, true};
+                return v;
+            }
             v.text = str_lit("null");
             v.type = type_builtin(s, Builtin::NullPtr);
             v.scalar = Scalar{kPointer, 64, false};

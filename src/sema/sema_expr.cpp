@@ -7613,6 +7613,15 @@ void report_invalid_conversion(Sema* s, Typer* t, QualType type, u32 value_node,
         Expr scalar = {};
         if (class_scalar_conversion(s, value, true, &scalar) != 0) return;
     }
+    // (A u8 string is char8_t from C++20 and char before it; the standard is not known here, so
+    // "const char* p = u8\"x\";" is not called an error. Not a concatenation with another prefix's.)
+    if (from.kind == TypeKind::Pointer || from.kind == TypeKind::Array) {
+        const Type element = canonical_type(s, from.a);
+        const Node& literal = p->nodes.data[value_node];
+        bool only_u8 = literal.kind == NodeKind::String && literal.extra > literal.tok;
+        for (u32 k = literal.tok; only_u8 && k < literal.extra; ++k) only_u8 = tok_at(s, k).kind == Tok::Utf8StringLiteral;
+        if (only_u8 && element.kind == TypeKind::Builtin && element.builtin == Builtin::Char8) return;
+    }
     bool from_pointer = from.kind == TypeKind::Pointer;
     bool from_floating = from.kind == TypeKind::Builtin && (from.builtin == Builtin::Float || from.builtin == Builtin::Double || from.builtin == Builtin::LongDouble);
     bool to_floating = to_number && (to.builtin == Builtin::Float || to.builtin == Builtin::Double || to.builtin == Builtin::LongDouble);

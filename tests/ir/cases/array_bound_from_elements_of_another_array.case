@@ -1,0 +1,9 @@
+struct S { int x; int y; };
+struct Holder { S inner; };
+int run() {
+  S const data[] = {{0, 4}, {1, 5}};
+  S copy[] = {data[1], data[0]};
+  Holder h = {{2, 6}};
+  S fromMember[] = {h.inner, data[0], *&data[1]};
+  return (int)(sizeof(copy) / sizeof(S)) * 100 + (int)(sizeof(fromMember) / sizeof(S)) * 10 + copy[0].y + fromMember[0].y;
+}

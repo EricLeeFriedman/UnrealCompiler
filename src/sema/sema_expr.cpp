@@ -8163,6 +8163,34 @@ static void check_redefinition(Sema* s, u32 decl) {
         }
         return;
     }
+    if ((d.kind == DeclKind::Var || d.kind == DeclKind::Param) && (d.flags & kDeclLocal)) {
+        // A variable declared where another variable (or a parameter) of its name is declared in the
+        // same block, "void f(int a) { int a; }". Only the plain cases: no template, extern, typedef.
+        if (d.kind == DeclKind::Param || d.name == 0 || d.name >= kNameSpecial || (d.flags & (kDeclTemplated | kDeclSpecialization | kDeclFriend | kDeclHidden | kDeclLambda | kDeclPack))) return;
+        const Scope& lhome = p->scopes.data[d.scope];
+        if (lhome.flags & kScopeTemplated) return;
+        if (lhome.kind != ScopeKind::Block && lhome.kind != ScopeKind::Function) return;
+        if (variable_is_extern(s, decl) || has_specifier(s, decl, Kw::typedef_) || declared_with_attributes(s, decl) || decl_is_dependent(s, decl)) return;
+        // (And those of the region around the outermost block of a function, "void f(int a) { int a; }", or of
+        // a statement's substatement, "if (int x = f()) { int x; }": C has the second only for none of them.)
+        u32 outer = 0;
+        if (lhome.kind == ScopeKind::Block && lhome.reserved != kScopeOfStatement && lhome.parent != 0) {
+            const Scope& around = p->scopes.data[lhome.parent];
+            if (around.kind == ScopeKind::Function || (!p->lang_c && around.kind == ScopeKind::Block && around.reserved == kScopeOfStatement)) outer = lhome.parent;
+        }
+        const u32* around_names = outer != 0 ? p->names.find((u64{outer} << 32) | d.name) : nullptr;
+        for (u32 pass = 0; pass < 2; ++pass) {
+            u32 first = pass == 0 ? d.prev_named : around_names != nullptr ? *around_names : 0;
+            for (u32 before = first, steps = 0; before != 0 && steps < 256; before = p->decls.data[before].prev_named, ++steps) {
+                const Decl& o = p->decls.data[before];
+                if (o.scope != (pass == 0 ? d.scope : outer) || (o.kind != DeclKind::Var && o.kind != DeclKind::Param) || (o.flags & (kDeclTemplated | kDeclSpecialization | kDeclFriend | kDeclHidden | kDeclLambda | kDeclPack))) continue;
+                if (o.kind == DeclKind::Var && (variable_is_extern(s, before) || has_specifier(s, before, Kw::typedef_))) continue;
+                sema_report(s, d.tok, DiagSeverity::Error, DiagCode::LocalRedefined);
+                return;
+            }
+        }
+        return;
+    }
     if (d.kind == DeclKind::Var && !p->lang_c) {
         // A variable of a namespace defined twice with one type, "int i; int i;" (in C++ each is a
         // definition, unless "extern" and with no initializer). Only the plain cases.

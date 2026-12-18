@@ -58,6 +58,7 @@ bool parse_declaration_or_expression_statement(Parser* p) {
     return parse_expression(p) && expect(p, Tok::Semi, "expected ';' after the expression");
 }
 
+bool parse_substatement(Parser* p);
 bool parse_for(Parser* p) {
     u32 for_tok = p->pos;
     bump(p);  // for
@@ -111,7 +112,7 @@ bool parse_for(Parser* p) {
         node_add(p, made, p->node != 0 ? p->node : node_new(p, NodeKind::None, for_tok));
     }
     nest_end(p, saved_greater);
-    ok = ok && expect(p, Tok::RParen, "expected ')' after the for statement's head") && parse_statement(p);
+    ok = ok && expect(p, Tok::RParen, "expected ')' after the for statement's head") && parse_substatement(p);
     node_add(p, made, p->node);
     p->node = made;
     return ok;
@@ -125,6 +126,7 @@ bool parse_handlers(Parser* p, u32 parent) {
         if (!expect(p, Tok::LParen, "expected '(' after catch")) return false;
         u32 outer_scope = p->scope;
         scope_push(p, ScopeKind::Block, 0);
+        p->scopes.data[p->scope].reserved = kScopeOfStatement;
         bool ok = true;
         if (!eat(p, Tok::Ellipsis)) {
             u32 tok = p->pos;
@@ -157,7 +159,16 @@ bool parse_handlers(Parser* p, u32 parent) {
 }
 
 // A statement in its own scope: the body of an if, a loop.
-bool parse_substatement(Parser* p) { return parse_statement(p); }
+bool parse_substatement(Parser* p) {
+    // (One that is a block has its own scope already.)
+    if (at(p, Tok::LBrace) || p->tentative != 0 || p->lang_c) return parse_statement(p);
+    u32 outer_scope = p->scope;
+    scope_push(p, ScopeKind::Block, 0);
+    p->scopes.data[p->scope].reserved = kScopeOfSubstatement;
+    bool ok = parse_statement(p);
+    p->scope = outer_scope;
+    return ok;
+}
 
 // A statement that is a keyword and ";".
 bool parse_keyword_statement(Parser* p, NodeKind kind) {
@@ -348,6 +359,7 @@ bool parse_statement(Parser* p) {
             u16 form = eat_kw(p, Kw::constexpr_) ? 1 : 0;
             u32 outer_scope = p->scope;
             scope_push(p, ScopeKind::Block, 0);
+            p->scopes.data[p->scope].reserved = kScopeOfStatement;
             bool ok = true;
             bool has_init = false;
             if (at(p, Tok::Exclaim) || at_kw(p, Kw::consteval_)) {
@@ -385,6 +397,7 @@ bool parse_statement(Parser* p) {
             bump(p);
             u32 outer_scope = p->scope;
             scope_push(p, ScopeKind::Block, 0);
+            p->scopes.data[p->scope].reserved = kScopeOfStatement;
             bool ok = expect(p, Tok::LParen, "expected '('");
             bool has_init = false;
             if (ok) {
@@ -416,6 +429,7 @@ bool parse_statement(Parser* p) {
         case Kw::for_: {
             u32 outer_scope = p->scope;
             scope_push(p, ScopeKind::Block, 0);
+            p->scopes.data[p->scope].reserved = kScopeOfStatement;
             bool ok = parse_for(p);
             p->scope = outer_scope;
             return ok;

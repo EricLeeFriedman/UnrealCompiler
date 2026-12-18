@@ -7559,8 +7559,10 @@ void report_invalid_conversion(Sema* s, Typer* t, QualType type, u32 value_node,
     bool to_number = to.kind == TypeKind::Builtin && to.builtin != Builtin::Void;
     if (!to_pointer && !to_number) return;
     Expr value = type_expr(t, value_node, 0);
-    if (value.type == 0 || is_unresolved(s, value.type) || value.is_list || value.is_null) return;
+    if (value.type == 0 || is_unresolved(s, value.type) || value.is_list) return;
     const Type from = canonical_type(s, value.type);
+    // "bool b = nullptr;" is no conversion a copy-initialization has ([conv.bool]: direct-initialization only).
+    if (value.is_null && !(to_number && to.builtin == Builtin::Bool && from.kind == TypeKind::Builtin && from.builtin == Builtin::NullPtr && !direct && !p->lang_c)) return;
     // ("int j(a);" may use an explicit conversion function of a class, which "=" may not.)
     if (direct && from.kind == TypeKind::Record) {
         Expr scalar = {};
@@ -15163,6 +15165,11 @@ static void check_global_initializer(Sema* s, u32 decl) {
     typer_begin(s, &t, decl);
     if (t.in_template) return;
     type_expr(&t, d.init, 0);
+    // (A value that no conversion makes the variable's number, enumeration or pointer type: see report_invalid_conversion.)
+    if (d.kind == DeclKind::Var || d.kind == DeclKind::Field) {
+        QualType type = decl_type(s, decl, 0);
+        if (type != 0 && !is_unresolved(s, type)) report_invalid_initialization(s, &t, decl, type);
+    }
 }
 
 // "A() : m(1) {}" where "m" is no member and no base class of A: not found, or a variable or function.

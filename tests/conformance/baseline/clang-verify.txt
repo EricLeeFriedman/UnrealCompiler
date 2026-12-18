@@ -163,6 +163,7 @@ CXX/temp/temp.decls/temp.variadic/example-bind.cpp
 CXX/temp/temp.decls/temp.variadic/example-function.cpp
 CXX/temp/temp.decls/temp.variadic/example-tuple.cpp
 CXX/temp/temp.decls/temp.variadic/injected-class-name.cpp
+CXX/temp/temp.decls/temp.variadic/p1.cpp
 CXX/temp/temp.decls/temp.variadic/partial-ordering.cpp
 CXX/temp/temp.decls/temp.variadic/sizeofpack.cpp
 CXX/temp/temp.deduct.guide/p2.cpp
@@ -493,6 +494,7 @@ SemaCXX/friend-out-of-line.cpp
 SemaCXX/funcdname.cpp
 SemaCXX/function-overload-typo-crash.cpp
 SemaCXX/function-overloaded-redecl.cpp
+SemaCXX/function-pointer-arguments.cpp
 SemaCXX/gh53815.cpp
 SemaCXX/gh84473.cpp
 SemaCXX/gnu-case-ranges.cpp
@@ -642,6 +644,7 @@ SemaTemplate/template-args-deduction-aggregates.cpp
 SemaTemplate/template-class-traits.cpp
 SemaTemplate/template-friend-definition-in-template.cpp
 SemaTemplate/trailing-return-short-circuit.cpp
+SemaTemplate/typename-specifier-2.cpp
 SemaTemplate/unresolved-construct.cpp
 SemaTemplate/using-decl.cpp
 SemaTemplate/value-dependent-bitfield-cond.cpp

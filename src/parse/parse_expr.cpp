@@ -115,6 +115,15 @@ bool template_args_then_scope(Parser* p) {
     return ok;
 }
 
+// "a.x<int>;": arguments after a member's name that end the expression (a name before a
+// comparison "a.x < b > ;" would have nothing to compare with).
+bool guess_member_variable_template_args(Parser* p) {
+    Mark mark = look_begin(p);
+    bool ok = parse_template_args(p) && (at(p, Tok::Semi) || at(p, Tok::RParen));
+    look_end(p, mark);
+    return ok;
+}
+
 bool guess_template_args(Parser* p) {
     Mark mark = look_begin(p);
     bool ok = parse_template_args(p) && (at(p, Tok::LParen) || at(p, Tok::ColonColon));
@@ -199,6 +208,10 @@ static bool member_surely_not_template(Parser* p, u32 member, u32 name) {
         // (Not a class template's instance whose arguments name parameters: a specialization of
         // it may declare anything.)
         if (lk == DeclKind::ClassTemplate && args_depend(p, last_tok + 1, sx.spec_end)) return false;
+        // (Nor one of a template that is specialized: "TBoundValueMap<FBoneTransformAnimationAttribute>",
+        // whose specialization declares "template <class T> T* GetData()" where the template
+        // declares a function.)
+        if (lk == DeclKind::ClassTemplate && (p->decls.data[last].reserved & kTemplateSpecialized)) return false;
         u32 scope = class_scope_of(p, last);
         if (scope == 0) return false;
         u32 found = lookup_local(p, scope, name);
@@ -420,12 +433,15 @@ bool parse_name(Parser* p, NameInfo* out, u32 mode) {
             if (!qualified && decl != 0 && (at(p, Tok::ColonColon) || (mode & kNameNamespace))) {
                 // Before "::" only a namespace, a type or a template is meant: a function or a
                 // variable of that name nearer by is passed over ("DebugDraw::Shapes()" inside
-                // a member function that is itself named DebugDraw).
+                // a member function that is itself named DebugDraw), and so is a template's
+                // value parameter (fmt's "align == align::left" of "template <align::type
+                // align>").
                 u32 saved_scope = p->scope;
                 for (u32 steps = 0; steps < 16 && decl != 0; ++steps) {
                     DeclKind found_kind = p->decls.data[decl].kind;
                     bool is_value = found_kind == DeclKind::Function || found_kind == DeclKind::FunctionTemplate || found_kind == DeclKind::Var ||
-                                    found_kind == DeclKind::Field || found_kind == DeclKind::Param || found_kind == DeclKind::Enumerator;
+                                    found_kind == DeclKind::Field || found_kind == DeclKind::Param || found_kind == DeclKind::Enumerator ||
+                                    found_kind == DeclKind::TemplateValueParam;
                     if (!is_value) break;
                     // (Past the scope it was found from: a member of a base is found from the
                     // derived class, whose namespace comes next, "Inputs::MonoIn" in a class
@@ -523,7 +539,7 @@ bool parse_name(Parser* p, NameInfo* out, u32 mode) {
                     } else if (!(mode & kNameNoGuess) && !((mode & kNameMember) && member_surely_not_template(p, p->member_object, name)) &&
                                (p->template_names.contains(name) ||
                                 (kind == NameKind::Unknown && (p->class_depth != 0 || (!qualified && !(mode & kNameMember))))) &&
-                               guess_template_args(p)) {
+                               (guess_template_args(p) || ((mode & kNameMember) && p->template_names.contains(name) && guess_member_variable_template_args(p)))) {
                         // A template declared somewhere, a member the class declares further
                         // down, or a name nothing declares yet: a function template that is
                         // found when the call is instantiated.
@@ -1318,7 +1334,16 @@ bool parse_prefixed(Parser* p, NodeKind kind) {
 // sizeof and alignof, after the keyword: a type in parentheses or an expression.
 bool parse_size_operand(Parser* p, u32 made) {
     bool ok = true;
+    bool compound_literal = false;
     if (at(p, Tok::LParen) && paren_holds_type(p)) {
+        // ("sizeof (struct s){ 1, 2 }": GNU's, the size of a compound literal, an expression.)
+        Mark mark = look_begin(p);
+        bump(p);
+        bool typed = parse_type_in_parens(p, DeclCtx::TypeId);
+        compound_literal = typed && at(p, Tok::LBrace);
+        look_end(p, mark);
+    }
+    if (at(p, Tok::LParen) && !compound_literal && paren_holds_type(p)) {
         bump(p);
         ok = parse_type_in_parens(p, DeclCtx::TypeId);
     } else if (p->tentative == 0 && is_builtin_type_keyword(kw_of(cur(p)))) {

@@ -136,6 +136,9 @@ QualType type_function(Sema* s, QualType ret, const QualType* params, u32 count,
 }
 
 QualType type_record(Sema* s, u32 class_decl, u32 inst) {
+    // (A base that is a lambda's closure has no class: BaseSpec and BasePlace hold the closure's
+    // type in place of the instance, which is the base's type.)
+    if (class_decl == 0 && inst != 0) return inst;
     return make(s, TypeKind::Record, Builtin::None, 0, class_decl, 0, 0, nullptr, 0, 0, inst);
 }
 
@@ -670,6 +673,7 @@ void sema_begin(Sema* s, Parser* p, const SemaOptions& options) {
     s->exported_bases.init(&s->arena, 16);
     s->instantiated_here.init(&s->arena, 16);
     s->imported_members.init(&s->arena, 4);
+    s->extern_instances.init(&s->arena, 4);
     s->special_defs.init(&s->arena, 1 << 6);
     s->special_list.init(&s->arena, 16);
     s->deduction_insts.init(&s->arena);

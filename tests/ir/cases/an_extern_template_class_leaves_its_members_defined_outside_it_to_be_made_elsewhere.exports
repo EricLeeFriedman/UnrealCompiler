@@ -1,0 +1,11 @@
+struct OS { int n; };
+struct Str { int len; };
+struct Attr { virtual ~Attr() {} virtual void w(OS&) const = 0; virtual int size() const = 0; };
+template <class T> struct TA : Attr {
+  T v;
+  TA() {}
+  void w(OS&) const override;
+  int size() const override { return (int)sizeof(T); }
+};
+template <> void TA<Str>::w(OS& o) const { o.n += v.len; }
+template struct TA<Str>;

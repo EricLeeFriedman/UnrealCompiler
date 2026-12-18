@@ -1,0 +1,10 @@
+// From UAF on UE 5.9: "OutBoneTransforms.GetData<TransformType>()" where the object is a
+// TBoundValueMap<FBoneTransformAnimationAttribute>, whose explicit specialization declares
+// "template <class T> T* GetData()" while the template declares a function: the "<" begins
+// template arguments.
+struct B { int k; };
+template <class V> class M : public B { public: V* GetData(); };
+struct A { int x; };
+template <> class M<A> : public B { public: template <class T> T* GetData() { return (T*)&k; } };
+template <class T> int f(M<A>& m) { T* p = m.GetData<T>(); return *p; }
+int run() { M<A> m; m.k = 5; return f<int>(m); }

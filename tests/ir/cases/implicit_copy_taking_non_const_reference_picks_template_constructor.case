@@ -1,0 +1,21 @@
+int r = 1;
+struct A {
+    A() {}
+    A(const A&) {}
+    template <class T> A(T&) { r = 0; }
+};
+struct B {
+    B() {}
+    B(B&) {}
+};
+struct C : A, B {};
+struct D : A {};
+int run() {
+    C c;
+    C copy(c);
+    int through_c = r;
+    r = 1;
+    D d;
+    D copy_d(d);
+    return through_c == 0 && r == 1 ? 7 : 1;
+}

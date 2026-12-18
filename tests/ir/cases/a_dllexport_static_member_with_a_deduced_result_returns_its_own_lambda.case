@@ -1,0 +1,18 @@
+// From a UE 5.9 promise helper: "static __declspec(dllexport) auto OnThread(...)" declared in its
+// class and defined outside, returning a class made from a lambda written in its own body. The
+// lambda's name holds the function's name, whose result is mangled "@" as a deduced one: the
+// "__declspec(...)" before "auto" must not hide that it is deduced.
+template <class T> struct box { T t; };
+template <class T> box<T> make(T t) { return box<T>{t}; }
+struct PromiseUtil {
+    static __declspec(dllexport) auto OnThread(int thread);
+    __declspec(noinline) static auto Twice(int value);
+};
+auto PromiseUtil::OnThread(int thread) { return make([thread](auto&& p) { return p(thread); }); }
+auto PromiseUtil::Twice(int value) { return make([value](auto&& p) { return p(value) * 2; }); }
+int plus_one(int x) { return x + 1; }
+int run() {
+    auto b = PromiseUtil::OnThread(4);
+    auto c = PromiseUtil::Twice(5);
+    return b.t(plus_one) * 100 + c.t(plus_one);
+}

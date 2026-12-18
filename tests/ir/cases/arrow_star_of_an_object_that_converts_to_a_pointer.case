@@ -1,0 +1,7 @@
+// From RewindDebuggerVLog on UE 5.9: "TNotNull<TSettings*> Settings; Settings->*Member = NewValue;":
+// the built-in ->* of the pointer TNotNull converts to.
+template <class T> struct NotNull { T p; operator T() const { return p; } T operator->() const { return p; } };
+struct S { bool b = false; int k = 0; int twice() const { return k * 2; } };
+template <class TS, class TV> void Write(TV TS::* m, TV v, TS* s) { NotNull<TS*> n{s}; n->*m = v; }
+template <class TS> int Call(int (TS::*f)() const, TS* s) { NotNull<TS*> n{s}; return (n->*f)(); }
+int run() { S s; Write(&S::k, 7, &s); Write(&S::b, true, &s); return s.k + Call(&S::twice, &s) + s.b; }

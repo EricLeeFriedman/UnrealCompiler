@@ -697,8 +697,8 @@ def run_accept_test(args, relative):
 
 
 # clang's codegen tests: valid code, compiled by clang to IR (no -verify, no `not`), for a target and options we support.
-VALID_DIRS = ("CodeGen", "CodeGenCXX", "CodeGenCoroutines")
-VALID_UNSUPPORTED = re.compile(r"-x\s*(objective|cl|cuda|hip|hlsl|ir|assembler|c-header|c\+\+-header)|-fobjc|-fobjc-arc|-cl-std|-fopenmp|-fsycl|-fcuda|-fclangir|-ast-|-fmodules|-fmodule|-emit-pch|-emit-module|-triple\s+(?!x86_64|i[3-6]86)|-fsanitize|-fprofile|-fcoverage|-mllvm|-flto|-fpcc|-fno-delayed|-gen-pch|-include-pch|-fdump|-fcxx-modules|-std=c\+\+20.*-fmodules|-fblocks|-fexperimental|-fenable-matrix|-fvisibility-dllexport|-cc1as|-S\b.*-x\s*ir")
+VALID_DIRS = ("CodeGen", "CodeGenCXX", "CodeGenCoroutines", "Layout", "Headers", "Frontend", "Index", "Coverage", "CoverageMapping", "Profile", "AST", "ASTMerge", "Integration", "Analysis", "Misc", "Import", "PCH", "Refactor", "Rewriter", "Templight", "Tooling")
+VALID_UNSUPPORTED = re.compile(r"-x\s*(objective|cl|cuda|hip|hlsl|ir|assembler|c-header|c\+\+-header)|-fobjc|-fobjc-arc|-cl-std|-fopenmp|-fsycl|-fcuda|-fclangir|-ast-|-fmodules|-fmodule|-emit-pch|-emit-module|-triple\s+(?!x86_64|i[3-6]86)|-fsanitize|-fprofile|-fcoverage|-mllvm|-flto|-fpcc|-fno-delayed|-gen-pch|-include-pch|-fdump|-fcxx-modules|-std=c\+\+20.*-fmodules|-fblocks|-ffixed-point|-fexperimental|-fenable-matrix|-fvisibility-dllexport|-cc1as|-S\b.*-x\s*ir")
 VALID_SKIP_TEXT = re.compile(r"REQUIRES:\s*(?!x86-registered-target|asserts|clang-target-64-bits|linux|x86|system-linux|!system-windows)[^\n]*(arm|aarch64|riscv|ppc|powerpc|spirv|nvptx|amdgpu|wasm|mips|sparc|systemz|hexagon|loongarch|bpf|msp430|avr|xcore|lanai|webassembly|s390|objc|cuda|hip|opencl|hlsl|openmp)|UNSUPPORTED:\s*x86|XFAIL:\s*\*|REQUIRES:.*(aarch64|arm-registered|riscv|powerpc|systemz|nvptx|amdgpu|wasm|spirv|hexagon|mips)")
 
 

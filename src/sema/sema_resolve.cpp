@@ -1694,7 +1694,8 @@ QualType read_function(Reader* r, u32 open, u32 close, QualType ret, u16 flags) 
                 }
                 if (!(tok.kind == Tok::Comma && depth == 0)) continue;
             }
-            // One parameter: [start, t).
+            // One parameter: [start, t). (An explicit object parameter, "this S& self": from its type.)
+            if (t > start && kw_at(s, start) == Kw::this_) ++start;
             if (t == start + 1 && tok_is(s, start, Tok::Ellipsis)) {
                 flags |= kTypeVariadic;
             } else if (t > start) {

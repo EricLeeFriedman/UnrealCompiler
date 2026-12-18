@@ -546,7 +546,10 @@ def not_generated_reasons(folder):
             try:
                 lines = open(w.group(1).replace("\\", "/"), encoding="utf-8", errors="replace").read().splitlines()
                 n = int(w.group(2))
-                out.append("      SRC: " + " | ".join(l.strip() for l in lines[max(0, n - 4):n + 1]))
+                out.append("      SRC: " + " | ".join(l.strip() for l in lines[max(0, n - 1):n + 9]))
+                if "stl_vector" in w.group(1):
+                    pair = open(w.group(1).replace("\\", "/").replace("stl_vector.h", "stl_pair.h"), encoding="utf-8", errors="replace").read().splitlines()
+                    out.append("      PAIR: " + " | ".join(str(i) + ":" + l.strip() for i, l in enumerate(pair) if re.search(r"requires|explicit\(|_S_|__is_|is_constructible", l))[:5000])
             except OSError:
                 pass
     return "\n".join(out)

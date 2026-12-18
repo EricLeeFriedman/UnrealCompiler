@@ -10,10 +10,17 @@ namespace uc {
 
 enum : u32 {
     kWarnUnusedVariable = 1u << 0,
+    // The implicit copy constructor of a class that declares a copy assignment operator or a destructor
+    // (not in -Wall here): of one that is user-declared but not user-provided (= default, = delete), and of one user-provided.
+    kWarnDeprecatedCopyDeclared = 1u << 2,
+    kWarnDeprecatedCopyProvided = 1u << 3,
+    kWarnDeprecatedDtorDeclared = 1u << 4,
+    kWarnDeprecatedDtorProvided = 1u << 5,
+    kWarnDeprecated = kWarnDeprecatedCopyDeclared | kWarnDeprecatedCopyProvided | kWarnDeprecatedDtorDeclared | kWarnDeprecatedDtorProvided,
     kWarnImplicitFallthrough = 1u << 1,
-    kWarnFormat = 1u << 2,  // -Wformat: printf-like calls
+    kWarnFormat = 1u << 6,  // -Wformat: printf-like calls
     kWarnAll = kWarnUnusedVariable | kWarnFormat,  // (-Wall, -Wextra)
-    kWarnEverything = kWarnUnusedVariable | kWarnImplicitFallthrough | kWarnFormat,
+    kWarnEverything = kWarnUnusedVariable | kWarnImplicitFallthrough | kWarnDeprecated | kWarnFormat,
 };
 
 // `flag` is one command-line argument ("-Wunused-variable", "-Wno-unused"); returns `warnings` with it applied.
@@ -26,6 +33,10 @@ inline u32 sema_apply_warning_flag(u32 warnings, Str flag) {
         {"unused-variable", kWarnUnusedVariable}, {"unused", kWarnUnusedVariable}, {"format", kWarnFormat}, {"format-insufficient-args", kWarnFormat},
         {"format-extra-args", kWarnFormat}, {"all", kWarnAll}, {"extra", kWarnAll}, {"everything", kWarnEverything},
         {"implicit-fallthrough", kWarnImplicitFallthrough},
+        {"deprecated", kWarnDeprecated}, {"deprecated-copy", kWarnDeprecatedCopyDeclared | kWarnDeprecatedCopyProvided},
+        {"deprecated-copy-with-user-provided-copy", kWarnDeprecatedCopyProvided},
+        {"deprecated-copy-with-dtor", kWarnDeprecatedDtorDeclared | kWarnDeprecatedDtorProvided}, {"deprecated-copy-dtor", kWarnDeprecatedDtorDeclared | kWarnDeprecatedDtorProvided},
+        {"deprecated-copy-with-user-provided-dtor", kWarnDeprecatedDtorProvided},
     };
     if (flag.len < 3 || flag.data[0] != '-' || flag.data[1] != 'W') return warnings;
     Str name = {flag.data + 2, flag.len - 2};

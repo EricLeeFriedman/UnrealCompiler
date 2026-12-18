@@ -13,6 +13,7 @@
 #include <pthread.h>
 #include <signal.h>
 #include <spawn.h>
+#include <sys/file.h>
 #include <sys/resource.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -384,6 +385,23 @@ bool os_append_file(OsStr path, Bytes bytes) { return write_with(path, bytes, O_
 bool os_replace_file(OsStr from, OsStr to) { return rename(from.ptr, to.ptr) == 0; }
 void os_delete_file(OsStr path) { unlink(path.ptr); }
 void os_make_dir(OsStr path) { mkdir(path.ptr, 0755); }
+
+u64 os_lock_file(OsStr path) {
+    int fd = open(path.ptr, O_RDWR | O_CREAT | O_CLOEXEC, 0644);
+    if (fd < 0) return 0;
+    int r = 0;
+    do r = flock(fd, LOCK_EX);
+    while (r != 0 && errno == EINTR);
+    if (r != 0) {
+        close(fd);
+        return 0;
+    }
+    return static_cast<u64>(fd) + 1;
+}
+
+void os_unlock_file(u64 lock) {
+    if (lock != 0) close(static_cast<int>(lock - 1));
+}
 OsStr os_null_device(Arena* arena) { return os_from_cstr(arena, "/dev/null"); }
 // The product runs under UBA on Windows only (UCC_UBA=1 stands in for it in tests).
 bool os_uba_detours_loaded() { return false; }

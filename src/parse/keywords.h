@@ -51,7 +51,7 @@ namespace uc {
     X("_cdecl", cdecl_) X("_stdcall", stdcall_) X("_fastcall", fastcall_) X("_thiscall", thiscall_) \
     X("_vectorcall", vectorcall_) X("__inline", inline_) X("__inline__", inline_) X("_inline", inline_) \
     X("__restrict__", restrict_) X("__const", const_) X("__const__", const_) X("__volatile", volatile_) \
-    X("__volatile__", volatile_) X("__signed", signed_) X("__signed__", signed_) X("__typeof", typeof_) \
+    X("__volatile__", volatile_) X("__signed", signed_) X("__signed__", signed_) X("__typeof", typeof_) X("__typeof_unqual", typeof_) X("__typeof_unqual__", typeof_) \
     X("__add_rvalue_reference", type_transform) X("__add_pointer", type_transform) X("__remove_cv", type_transform) X("__remove_const", type_transform) X("__remove_volatile", type_transform) X("__remove_cvref", type_transform) X("__remove_reference", type_transform) X("__remove_pointer", type_transform) X("__remove_extent", type_transform) X("__remove_all_extents", type_transform) X("__decay", type_transform) X("__make_signed", type_transform) X("__make_unsigned", type_transform) \
     X("__decltype", decltype_) X("__auto_type", auto_) X("_Static_assert", static_assert_) X("_Thread_local", thread_local_) \
     X("__wchar_t", wchar_t_) X("_Bool", bool_) X("__nullptr", nullptr_) X("__char8_t", char8_t_) \

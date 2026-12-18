@@ -487,6 +487,7 @@ enum class DiagCode : u16 {
     FormatMissingArguments,
     FormatExtraArguments,
     FormatArgumentType,
+    DeprecatedCopy,
     ImplicitFallthrough,
     IncompleteType,
     MemberWithoutObject,
@@ -686,6 +687,10 @@ struct Sema {
     Array<SemaDiag> diags;        // what sema_report was given: empty unless the program is wrong
     u32 error_count;              // the errors among them
     HashMap<u32, u32> declared_names;  // every name some declaration has, by identifier: built the first time a name is
+    u32 open_records[64];            // the records init_fields is making now, to stop one that makes itself
+    u32 open_record_count;
+    u32 open_made[64];               // the classes construct is making now, likewise
+    u32 open_made_count;
     bool declared_names_built;         //   asked about (sema_name_is_declared)
 };
 UC_ASSERT_PLAIN_DATA(Sema);

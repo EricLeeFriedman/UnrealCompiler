@@ -7587,6 +7587,49 @@ void report_invalid_initialization(Sema* s, Typer* t, u32 decl, QualType type) {
     report_invalid_conversion(s, t, type, value_node, direct);
 }
 
+// Whether the token spells a number that is zero, "0", "0u", "0.0", "0.f" (not hexadecimal).
+static bool zero_literal(Sema* s, u32 node) {
+    const Node& n = s->p->nodes.data[node];
+    if (n.kind != NodeKind::Number) return false;
+    Temp temp = temp_begin(&s->scratch);
+    Str text = pp_spelling(s->p->pp, &s->scratch, tok_at(s, n.tok));
+    u64 len = text.len;
+    bool zero = len != 0 && !(len > 1 && text.data[0] == '0' && (text.data[1] == 'x' || text.data[1] == 'X' || text.data[1] == 'b' || text.data[1] == 'B'));
+    while (zero && len > 1 && (text.data[len - 1] == 'u' || text.data[len - 1] == 'U' || text.data[len - 1] == 'l' || text.data[len - 1] == 'L' || text.data[len - 1] == 'f' || text.data[len - 1] == 'F')) --len;
+    for (u64 i = 0; zero && i < len; ++i) zero = text.data[i] == '0' || text.data[i] == '.' || text.data[i] == '\'';
+    temp_end(temp);
+    return zero;
+}
+
+// Whether evaluating the expression divides by the literal zero, "1 / 0", "x % 0", "1.0 / 0.0":
+// no constant expression. Looks through parentheses, casts, unary and binary operators; only
+// the left side of "&&" and "||" (the right may not be evaluated), and not into anything else.
+static bool divides_by_zero(Sema* s, u32 node, u32 depth) {
+    const Parser* p = s->p;
+    if (node == 0 || depth > 16) return false;
+    const Node& n = p->nodes.data[node];
+    switch (n.kind) {
+        case NodeKind::Paren: case NodeKind::ParenInit: return n.first != 0 && p->nodes.data[n.first].next == 0 && divides_by_zero(s, n.first, depth + 1);
+        case NodeKind::Unary: return n.op != static_cast<u16>(Tok::Amp) && divides_by_zero(s, n.first, depth + 1);
+        case NodeKind::CStyleCast: case NodeKind::NamedCast: {
+            u32 operand = n.first;
+            while (operand != 0 && p->nodes.data[operand].next != 0) operand = p->nodes.data[operand].next;
+            return divides_by_zero(s, operand, depth + 1);
+        }
+        case NodeKind::Binary: {
+            u32 right = n.first != 0 ? p->nodes.data[n.first].next : 0;
+            if (n.first == 0 || right == 0) return false;
+            if (n.op == static_cast<u16>(Tok::Slash) || n.op == static_cast<u16>(Tok::Percent)) {
+                if (zero_literal(s, right)) return true;
+            }
+            if (divides_by_zero(s, n.first, depth + 1)) return true;
+            if (n.op == static_cast<u16>(Tok::AmpAmp) || n.op == static_cast<u16>(Tok::PipePipe)) return false;
+            return divides_by_zero(s, right, depth + 1);
+        }
+        default: return false;
+    }
+}
+
 // A constexpr variable of a number, an enumeration or a pointer type that is not given a value,
 // "constexpr int i;", or whose initializer is the plain name of another variable that is no
 // constant, "constexpr int j = i;" with "int i;": an error ([dcl.constexpr]/10, [expr.const]).
@@ -7603,6 +7646,10 @@ static void check_constexpr_variable(Sema* s, u32 decl) {
     const Type c = canonical_type(s, type);
     if (c.kind != TypeKind::Pointer && !(c.kind == TypeKind::Builtin && c.builtin != Builtin::Void) && c.kind != TypeKind::Enum) return;
     if (d.init == 0) {
+        sema_report(s, d.tok, DiagSeverity::Error, DiagCode::ConstexprNotConstant);
+        return;
+    }
+    if (divides_by_zero(s, d.init, 0)) {
         sema_report(s, d.tok, DiagSeverity::Error, DiagCode::ConstexprNotConstant);
         return;
     }
@@ -7810,6 +7857,71 @@ static void report_const_assignment(Typer* t, const Node& n) {
     const TypeKind k = canonical_type(s, type).kind;
     if (k != TypeKind::Builtin && k != TypeKind::Pointer && k != TypeKind::Enum) return;
     sema_report(s, n.tok, DiagSeverity::Error, DiagCode::AssignToConst);
+}
+
+// -Wdeprecated-copy and its relatives: a variable made by copying a variable of its own class (not a template, not a
+// union), where the class declares no copy or move constructor and no move assignment, but declares a copy assignment
+// operator or a destructor. Reported at that member, as clang does.
+static void check_deprecated_copy(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if (d.kind != DeclKind::Var || d.init == 0 || (d.flags & (kDeclTemplated | kDeclSpecialization | kDeclHidden | kDeclPack)) || decl_is_dependent(s, decl)) return;
+    if (p->scopes.data[d.scope].flags & kScopeTemplated) return;
+    const Node& init = p->nodes.data[d.init];
+    u32 value_node = d.init;
+    if (init.kind == NodeKind::ParenInit) {
+        value_node = init.first;
+        if (value_node == 0 || p->nodes.data[value_node].next != 0) return;
+    }
+    const Node& value = p->nodes.data[value_node];
+    if (value.kind != NodeKind::Name || value.ref == 0 || value.ref >= p->decls.count) return;
+    const Decl& source = p->decls.data[value.ref];
+    if (source.kind != DeclKind::Var && source.kind != DeclKind::Param) return;
+    QualType type = decl_type(s, decl, 0);
+    QualType from = decl_type(s, value.ref, 0);
+    if (type == 0 || from == 0 || is_unresolved(s, type) || is_unresolved(s, from)) return;
+    Type c = canonical_type(s, type);
+    Type f = canonical_type(s, from);
+    if (f.kind == TypeKind::LValueRef || f.kind == TypeKind::RValueRef) f = canonical_type(s, f.a);
+    if (c.kind != TypeKind::Record || f.kind != TypeKind::Record || c.a != f.a || c.d != 0 || f.d != 0 || c.a == 0) return;
+    const u32 cls = tag_definition(s, c.a);
+    if (cls == 0 || cls >= p->decls.count) return;
+    const Decl& k = p->decls.data[cls];
+    if (k.kind != DeclKind::Class || (k.flags & (kDeclTemplated | kDeclSpecialization | kDeclUnion)) || (p->scopes.data[k.scope].flags & kScopeTemplated)) return;
+    u32 assign = 0, dtor = 0;
+    for (u32 m = k.first_child, steps = 0; m != 0 && steps < 4096; m = p->decls.data[m].next, ++steps) {
+        const Decl& md = p->decls.data[m];
+        if (md.kind != DeclKind::Function || (md.flags & (kDeclTemplated | kDeclFriend))) continue;
+        const bool is_ctor = md.name == kNameConstructor;
+        const bool is_assign = md.name == kNameOperatorTok + static_cast<u32>(Tok::Equal);
+        if (md.name == kNameDestructor) {
+            dtor = m;
+            continue;
+        }
+        if (!is_ctor && !is_assign) continue;
+        QualType ft = decl_type(s, m, 0);
+        if (ft == 0 || canonical_type(s, ft).kind != TypeKind::Function) return;
+        const Type fn = canonical_type(s, ft);
+        if (fn.c < 1) continue;
+        const QualType first = s->type_lists.data[fn.b];
+        if (is_unresolved(s, first)) return;
+        const Type pt = canonical_type(s, first);
+        const bool by_ref = pt.kind == TypeKind::LValueRef || pt.kind == TypeKind::RValueRef;
+        const Type target = by_ref ? canonical_type(s, pt.a) : pt;
+        if (target.kind != TypeKind::Record || target.a != c.a) continue;
+        if (is_ctor) return;  // a copy or move constructor of its own: nothing is implicit
+        if (pt.kind == TypeKind::RValueRef) return;  // a move assignment deletes the implicit copy
+        assign = m;
+    }
+    for (u32 pass = 0; pass < 2; ++pass) {
+        const u32 member = pass == 0 ? assign : dtor;
+        if (member == 0) continue;
+        const DeclSyntax* x = syntax_or_null(s, member);
+        if (x == nullptr) continue;
+        const bool provided = !(x->extra & (kSyntaxDefaulted | kSyntaxDeleted));
+        const u32 bit = pass == 0 ? (provided ? kWarnDeprecatedCopyProvided : kWarnDeprecatedCopyDeclared) : (provided ? kWarnDeprecatedDtorProvided : kWarnDeprecatedDtorDeclared);
+        if (s->options.warnings & bit) sema_report(s, p->decls.data[member].tok, DiagSeverity::Warning, DiagCode::DeprecatedCopy);
+    }
 }
 
 // A local variable of a scalar, enum or pointer type that nothing refers to (-Wunused-variable), where
@@ -14920,6 +15032,27 @@ static void check_function_statements(Sema* s, u32 decl) {
     }
 }
 
+// The initializer of a variable at namespace scope, of a data member, and the default of a parameter,
+// typed as an expression in a body is, so that the errors found there are found here too:
+// "int z = f(1);" with no f that takes 1, "int b = g();" with g declared nowhere.
+static void check_global_initializer(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if (d.init == 0 || (d.flags & (kDeclTemplated | kDeclSpecialization))) return;
+    if (d.kind == DeclKind::Var) {
+        if (p->scopes.data[d.scope].kind != ScopeKind::Namespace) return;
+    } else if (d.kind != DeclKind::Field && d.kind != DeclKind::Param) {
+        return;
+    }
+    if (decl_is_dependent(s, decl)) return;
+    NodeKind k = p->nodes.data[d.init].kind;
+    if (k == NodeKind::InitList || k == NodeKind::ParenInit || k == NodeKind::Body || k == NodeKind::Lambda) return;
+    Typer t = {};
+    typer_begin(s, &t, decl);
+    if (t.in_template) return;
+    type_expr(&t, d.init, 0);
+}
+
 // "A() : m(1) {}" where "m" is no member and no base class of A: not found, or a variable or function.
 // "Unknown u;": a variable, field or parameter whose type is the one identifier before its name, and
 // nothing is declared by that name anywhere (so no scope, base class or namespace can supply it).
@@ -15029,6 +15162,7 @@ Str sema_print_expression_types(Sema* s, Arena* arena) {
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_constexpr_variable(s, decl);
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_function_statements(s, decl);
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_member_initializers(s, decl);
+    for (u32 decl = 1; decl < p->decls.count; ++decl) check_global_initializer(s, decl);
     for (u32 i = 0; i < p->static_asserts.count; ++i) check_static_assert(s, p->static_asserts.data[i]);
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_unknown_type(s, decl);
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_using_declaration(s, decl);
@@ -15037,6 +15171,9 @@ Str sema_print_expression_types(Sema* s, Arena* arena) {
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_union_virtual(s, decl);
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_redefinition(s, decl);
     check_unused_variables(s, arena);
+    if (s->options.warnings & kWarnDeprecated) {
+        for (u32 decl = 1; decl < p->decls.count; ++decl) check_deprecated_copy(s, decl);
+    }
     Annotation a = {};
     a.s = s;
     u64 start = arena->pos;

@@ -556,6 +556,7 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::FormatArgumentType: return "a printf conversion does not take the type of its argument";
         case DiagCode::ImplicitFallthrough: return "a case label is reached by falling through from the statement before it";
         case DiagCode::UnusedVariable: return "a local variable is never used";
+        case DiagCode::DeprecatedCopy: return "the implicit copy constructor of this class is deprecated: it declares a copy assignment operator or a destructor";
         case DiagCode::IncompleteObject: return "a variable or field has the type of a class that is never defined";
         case DiagCode::IncompleteType: return "sizeof or alignof of a class that is never defined";
         case DiagCode::ClassRedefined: return "a class is defined twice in one scope";

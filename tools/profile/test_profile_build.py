@@ -174,6 +174,7 @@ class SampleTests(unittest.TestCase):
         folded = pb.fold_perf_script(PERF_SCRIPT)
         self.assertEqual(folded["clang;main;llvm::codegen;llvm::SelectionDAG::Combine"], 2)
         self.assertEqual(folded["ucc-shim;[ucc-shim];uc::sema_resolve"], 1)
+        self.assertEqual(pb.fold_perf_script(iter(PERF_SCRIPT.splitlines(keepends=True))), folded)
         hot = pb.hot_functions(folded, 5)
         self.assertEqual((hot[0]["process"], hot[0]["function"], hot[0]["self_samples"]), ("clang", "llvm::SelectionDAG::Combine", 2))
         self.assertEqual(pb.by_process(folded)[0], {"process": "clang", "samples": 2, "share": round(2 / 3, 4)})
@@ -181,6 +182,21 @@ class SampleTests(unittest.TestCase):
     def test_xperf_dump_keeps_the_builds_processes(self):
         folded = pb.fold_xperf_dump(XPERF_DUMP, pb.DEFAULT_PROCESSES)
         self.assertEqual(folded, {"clang;clang.exe!main;clang.exe!llvm::Combine": 1, "ucc;ucc.exe!main;ucc.exe!uc::parse": 1})
+        # Read a line at a time, as from a file of tens of GB.
+        self.assertEqual(pb.fold_xperf_dump(iter(XPERF_DUMP.splitlines(keepends=True)), pb.DEFAULT_PROCESSES), folded)
+
+    def test_xperf_dump_details(self):
+        dump = XPERF_DUMP + (
+            "SampledProfile,  1003, claude.exe (5), 9, 0x1, 0, a, b, 1, Unbatched\n"
+            "Stack, 1003, 9, 1, 0x1, claude.exe!x\n"
+            "SampledProfile,  1004, clang-cl.exe (6), 3, 0x1, 0, a, b, 1, Unbatched\n"
+            "Stack, 1004, 3, 1, 0x1, clang-cl.exe!0x00007ff610b9b67f\n"
+            "Stack, 1004, 3, 2, 0x1, !0x00007ff60eb22192\n"
+            "Stack, 1004, 3, 3, 0x1, clang-cl.exe!f<int, char>\n")
+        folded = pb.fold_xperf_dump(dump, pb.DEFAULT_PROCESSES)
+        self.assertNotIn("claude", ";".join(folded))  # "cl" is the compiler, not every name starting with it
+        # Addresses without symbols add up per module; a function name keeps its commas.
+        self.assertEqual(folded["clang-cl;clang-cl.exe!f<int, char>;?;clang-cl.exe!?"], 1)
 
     def test_folded_round_trip_and_flame_graph(self):
         folded = pb.fold_perf_script(PERF_SCRIPT)

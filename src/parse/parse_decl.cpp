@@ -2714,8 +2714,27 @@ bool parse_translation_unit(Parser* p, Pp* pp) {
 }
 
 bool parse_translation_unit_tokens(Parser* p) {
+    u32 top_scope = p->scope;
+    u32 recoveries = 0;
     while (!at(p, Tok::Eof)) {
-        if (!parse_declaration(p, DeclCtx::Namespace)) break;
+        if (parse_declaration(p, DeclCtx::Namespace)) continue;
+        // Where a declaration failed: go on after the next ";" or the "}" that closes what it was in, so
+        // that errors further down are found too.
+        if (recoveries++ >= 64 || p->tentative != 0) break;
+        u32 depth = 0;
+        while (!at(p, Tok::Eof)) {
+            Tok k = cur(p).kind;
+            if (k == Tok::LBrace) ++depth;
+            if (k == Tok::RBrace) {
+                if (depth <= 1) { bump(p); break; }
+                --depth;
+            } else if (k == Tok::Semi && depth == 0) {
+                bump(p);
+                break;
+            }
+            bump(p);
+        }
+        p->scope = top_scope;
     }
     if (at(p, Tok::Eof) && p->error_count == 0) return true;
     if (p->error_count == 0) fail(p, "the declaration could not be parsed");

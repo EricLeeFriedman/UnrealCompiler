@@ -418,6 +418,30 @@ u64 cc_pch_image_stamp(Arena* arena, Str path) {
     return stamp;
 }
 
+Slice<Str> cc_pch_creator_args(Arena* arena, Str path) {
+    Bytes bytes = {};
+    if (!os_read_file(arena, os_from_utf8(arena, {reinterpret_cast<const u8*>(path.data), path.len}), &bytes)) return {};
+    Str text = {reinterpret_cast<const char*>(bytes.data), bytes.size};
+    u64 magic = sizeof(kCcPchMagic) - 1;
+    if (text.len < magic || memcmp(text.data, kCcPchMagic, magic) != 0) return {};
+    Array<Str> args = {};
+    args.init(arena, 4);
+    for (u64 at = magic; at < text.len;) {
+        u64 end = at;
+        while (end < text.len && text.data[end] != '\n') ++end;
+        Str line = {text.data + at, end - at};
+        if (starts_with(line, kCcPchArgLine)) args.push(push_str(arena, after(line, sizeof(kCcPchArgLine) - 1)));
+        at = end + 1;
+    }
+    if (args.count != 0) return to_slice(args);
+    Str pch = str_lit(".pch");
+    if (path.len <= pch.len || !ends_with_nocase(path, ".pch")) return {};
+    Str rsp = join(arena, Str{path.data, path.len - pch.len}, ".obj.rsp");
+    if (!os_file_exists(os_from_utf8(arena, {reinterpret_cast<const u8*>(rsp.data), rsp.len}))) return {};
+    args.push(join(arena, str_lit("@"), rsp.data));
+    return to_slice(args);
+}
+
 // The value of a forced include at args[*i] (/FI<x>, -FI<x>, or /FI <x>), stepping past a
 // separate value; false if it is not one.
 static bool forced_include(Slice<Str> args, u64* i, Str* value) {

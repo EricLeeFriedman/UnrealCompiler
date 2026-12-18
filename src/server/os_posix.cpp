@@ -1,6 +1,7 @@
 // POSIX platform layer. Test-only: it lets the server and shim run end to end on Linux CI.
 #ifndef _WIN32
 
+#include "base/atomic.h"
 #include "base/heap_guard.h"
 #include "server/os.h"
 
@@ -130,12 +131,15 @@ void os_write_stderr(Bytes text) { write_fd(2, text); }
 struct ThreadStart {
     void (*entry)(void*);
     void* arg;
+    u32 running;  // atomic: the new thread has reached its own code
 };
 static ThreadStart g_thread_starts[1024];
 static u32 g_thread_start_count;
 
 static void* thread_thunk(void* p) {
     ThreadStart* start = static_cast<ThreadStart*>(p);
+    atomic_store(&start->running, 1u);
+    atomic_notify_all(&start->running);
     start->entry(start->arg);
     return nullptr;
 }
@@ -146,6 +150,9 @@ bool os_thread_start(OsThread* thread, void (*entry)(void*), void* arg) {
     *start = {entry, arg};
     pthread_t t;
     if (pthread_create(&t, nullptr, thread_thunk, start) != 0) return false;
+    // A thread's start-up in the runtime (a sanitizer's bookkeeping, the C runtime's per-thread
+    // data) may allocate. Waiting it out here lets a caller seal the heap as soon as this returns.
+    while (atomic_load(&start->running) == 0) atomic_wait(&start->running, 0u);
     thread->id = static_cast<u64>(t);
     thread->handle = thread;
     return true;

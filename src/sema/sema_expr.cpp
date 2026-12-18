@@ -7391,6 +7391,21 @@ Expr binary_expr(Typer* t, const Node& n, u32 depth) {
             // ("using std::endl;": what the declaration names.)
             for (u32 steps = 0; steps < 4 && s->p->decls.data[tmpl].kind == DeclKind::UsingDecl && s->p->decls.data[tmpl].target != 0; ++steps) tmpl = s->p->decls.data[tmpl].target;
         }
+        // ("endl" with a plain function of that name beside it: the template is what a stream's operator takes.)
+        for (u32 x = tmpl, steps = 0; x != 0 && steps < 64 && s->p->decls.data[tmpl].kind == DeclKind::Function; x = s->p->decls.data[x].prev_named, ++steps) {
+            if (s->p->decls.data[x].kind == DeclKind::FunctionTemplate && s->p->decls.data[x].scope == s->p->decls.data[tmpl].scope) {
+                // (Unless the plain function takes the stream the operator is given, "Inform &endl(Inform &)": it is what
+                // the operator takes, which this does not choose.)
+                QualType plain = expr_decl_type(s, tmpl, tmpl_inst);
+                const Type pt = plain != 0 && !is_unresolved(s, plain) ? canonical_type(s, plain) : Type{};
+                QualType first = pt.kind == TypeKind::Function && pt.c != 0 ? canonical(s, s->type_lists.data[pt.b]) : 0;
+                const Type ft = first != 0 && !is_unresolved(s, first) ? canonical_type(s, first) : Type{};
+                QualType stream = ft.kind == TypeKind::LValueRef ? canonical(s, ft.a) & ~kQualMask : 0;
+                if (stream != 0 && stream == (canonical(s, operands[0].type) & ~kQualMask)) break;
+                tmpl = x;
+                break;
+            }
+        }
         if (tmpl != 0 && s->p->decls.data[tmpl].kind == DeclKind::FunctionTemplate) {
             operands[1] = prvalue(type_builtin(s, Builtin::NullPtr));
             operands[1].address_set = tmpl;
@@ -14496,8 +14511,66 @@ Str lambda_function_name(Typer* t, const Node& n, Arena* arena) {
 // namespace, with no parameters, whose template's parameters are each a type: the result type
 // as written, the qualified name, "()", then each parameter's type, "R N::f() [T = X, U = Y]".
 // Empty for any other function, whose name is spelled in ways not followed.
+// A function that is no template's, in a namespace or a class that is none's, as clang names it: "void N::C::f(int *) const".
+// Nothing for a constructor, a destructor, an operator, one with "...", or a type that does not print plainly.
+static Str plain_pretty_function_text(Sema* s, u32 fn, Arena* arena) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[fn];
+    if (d.kind != DeclKind::Function || (d.flags & (kDeclTemplated | kDeclSpecialization | kDeclLambda | kDeclLocal)) || d.name == 0 || d.name >= kNameSpecial) return Str{};
+    QualType type = decl_type(s, fn, 0);
+    const Type ft = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type) : Type{};
+    if (ft.kind != TypeKind::Function || (ft.flags & (kTypeVariadic | kTypeVolatile | kTypeRefLValue | kTypeRefRValue)) || ft.a == 0 || is_unresolved(s, ft.a)) return Str{};
+    u32 chain[32] = {};
+    u32 depth = 0;
+    for (u32 sc = d.scope; sc > 1; sc = p->scopes.data[sc].parent) {
+        u32 owner = p->scopes.data[sc].owner;
+        ScopeKind kind = p->scopes.data[sc].kind;
+        if ((kind != ScopeKind::Namespace && kind != ScopeKind::Class) || owner == 0 || depth == 32 || (p->decls.data[owner].flags & (kDeclInline | kDeclTemplated))) return Str{};
+        if (kind == ScopeKind::Class && (p->decls.data[owner].kind != DeclKind::Class || p->decls.data[owner].name == 0 || p->decls.data[owner].name >= kNameSpecial)) return Str{};
+        chain[depth++] = owner;
+    }
+    u64 start = arena->pos;
+    auto put = [&](Str text) { std::memcpy(arena_push(arena, text.len, 1), text.data, text.len); };
+    bool ok = true;
+    auto put_type = [&](QualType t) {
+        char printed[512];  // plain-data-ok: filled up to `len`
+        u32 len = is_unresolved(s, t) ? 0 : sema_print_type_cxx(s, t, printed, sizeof(printed));
+        bool good = len != 0 && len < sizeof(printed);
+        for (u32 c = 0; c < len && good; ++c) good = printed[c] != '?' && printed[c] != '`';
+        if (good) put(Str{printed, len});
+        ok = ok && good;
+    };
+    // (A member says "static" or "virtual" first; one declared outside its class, "void C::f() {}", is looked up there.)
+    bool member = d.scope > 1 && p->scopes.data[d.scope].kind == ScopeKind::Class;
+    u32 declared = member ? member_declaration(s, fn, 0) : fn;
+    if (declared == 0) return Str{};
+    if (member && has_specifier(s, declared, Kw::static_)) put(str_lit("static "));
+    if (member && has_specifier(s, declared, Kw::virtual_)) put(str_lit("virtual "));
+    put_type(ft.a);
+    put(str_lit(" "));
+    for (u32 i = depth; i-- > 0;) {
+        const Decl& scope = p->decls.data[chain[i]];
+        put(scope.name == 0 || scope.name == kNameAnonNamespace ? str_lit("(anonymous namespace)") : ident_text(s, scope.name));
+        put(str_lit("::"));
+    }
+    put(ident_text(s, d.name));
+    put(str_lit("("));
+    for (u32 i = 0; i < ft.c; ++i) {
+        if (i != 0) put(str_lit(", "));
+        put_type(canonical(s, s->type_lists.data[ft.b + i]));
+    }
+    put(str_lit(")"));
+    if (ft.flags & kTypeConst) put(str_lit(" const"));
+    if (!ok) {
+        arena_reset_to(arena, start);
+        return Str{};
+    }
+    return Str{reinterpret_cast<const char*>(arena->base) + start, arena->pos - start};
+}
+
 Str pretty_function_text(Sema* s, u32 fn, u32 inst, Arena* arena) {
     const Parser* p = s->p;
+    if (fn != 0 && inst == 0) return plain_pretty_function_text(s, fn, arena);
     if (fn == 0 || inst == 0) return Str{};
     const Decl& d = p->decls.data[fn];
     const Inst in = s->insts.data[inst];

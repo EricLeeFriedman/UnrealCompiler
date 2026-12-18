@@ -1,4 +1,6 @@
+struct Other { int w; };
 namespace io {
+  Other& newline(Other& o) { o.w += 1; return o; }
   template <class S> S& newline(S& s) { s.v += 10; return s; }
 }
 struct Out {
@@ -10,5 +12,7 @@ using io::newline;
 int run() {
   Out o = {0};
   o << 1 << newline << 2 << newline;
-  return o.v;
+  Other other = {0};
+  io::newline(other);
+  return o.v + other.w;
 }

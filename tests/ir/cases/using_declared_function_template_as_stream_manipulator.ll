@@ -13,23 +13,36 @@ L0:
   ret ptr %t3
 }
 
+define dso_local ptr @"??6@YAAEAUOther@@AEAU0@P6AAEAU0@0@Z@Z"(ptr %a0, ptr %a1) {
+L0:
+  %v29 = alloca ptr, align 8
+  %v31 = alloca ptr, align 8
+  store ptr %a0, ptr %v29, align 8
+  store ptr %a1, ptr %v31, align 8
+  %t0 = load ptr, ptr %v31, align 8
+  %t1 = load ptr, ptr %v29, align 8
+  %t2 = call ptr %t0(ptr %t1)
+  ret ptr %t2
+}
+
 define dso_local i32 @"?run@@YAHXZ"() {
 L0:
-  %v31 = alloca [4 x i8], align 4
-  %v32 = alloca [4 x i8], align 4
-  call void @llvm.memset.p0.i64(ptr align 4 %v31, i8 0, i64 4, i1 false)
-  store i32 0, ptr %v31, align 4
-  %t0 = call ptr @"??6Out@@QEAAAEAU0@H@Z"(ptr %v31, i32 1)
+  %v35 = alloca [4 x i8], align 4
+  %v36 = alloca [4 x i8], align 4
+  call void @llvm.memset.p0.i64(ptr align 4 %v35, i8 0, i64 4, i1 false)
+  store i32 0, ptr %v35, align 4
+  %t0 = call ptr @"??6Out@@QEAAAEAU0@H@Z"(ptr %v35, i32 1)
   %t1 = call ptr @"??6Out@@QEAAAEAU0@P6AAEAU0@AEAU0@@Z@Z"(ptr %t0, ptr @"??$newline@UOut@@@io@@YAAEAUOut@@AEAU1@@Z")
   %t2 = call ptr @"??6Out@@QEAAAEAU0@H@Z"(ptr %t1, i32 2)
   %t3 = call ptr @"??6Out@@QEAAAEAU0@P6AAEAU0@AEAU0@@Z@Z"(ptr %t2, ptr @"??$newline@UOut@@@io@@YAAEAUOut@@AEAU1@@Z")
-  call void @llvm.memset.p0.i64(ptr align 4 %v32, i8 0, i64 4, i1 false)
-  store i32 0, ptr %v32, align 4
-  %t4 = call ptr @"?newline@io@@YAAEAUOther@@AEAU2@@Z"(ptr %v32)
-  %t5 = load i32, ptr %v31, align 4
-  %t6 = load i32, ptr %v32, align 4
-  %t7 = add nsw i32 %t5, %t6
-  ret i32 %t7
+  call void @llvm.memset.p0.i64(ptr align 4 %v36, i8 0, i64 4, i1 false)
+  store i32 0, ptr %v36, align 4
+  %t4 = call ptr @"??6@YAAEAUOther@@AEAU0@P6AAEAU0@0@Z@Z"(ptr %v36, ptr @"?newline@io@@YAAEAUOther@@AEAU2@@Z")
+  %t5 = call ptr @"??6@YAAEAUOther@@AEAU0@P6AAEAU0@0@Z@Z"(ptr %t4, ptr @"?newline@io@@YAAEAUOther@@AEAU2@@Z")
+  %t6 = load i32, ptr %v35, align 4
+  %t7 = load i32, ptr %v36, align 4
+  %t8 = add nsw i32 %t6, %t7
+  ret i32 %t8
 }
 
 define linkonce_odr dso_local ptr @"??6Out@@QEAAAEAU0@H@Z"(ptr %this, i32 %a0) comdat {

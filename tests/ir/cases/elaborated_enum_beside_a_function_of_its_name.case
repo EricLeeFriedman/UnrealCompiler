@@ -1,0 +1,14 @@
+enum Kind { PLAIN, FANCY };
+struct Table {
+  enum Kind Kind() { return kind; }
+  void set(enum Kind k) { kind = k; }
+  enum Kind kind;
+  int n;
+};
+struct Array : Table { int bump() { return ++n; } };
+int run() {
+  Array a = {};
+  a.set(FANCY);
+  a.bump();
+  return a.Kind() * 10 + a.bump();
+}

@@ -395,13 +395,13 @@ def run_multi_source_test(args, folder_path):
         if problems:
             return problems[0][0], "\n".join(d for _, d in problems)[:1500]
         if timed:
-            return "pass", ""  # (Reaches IR; its output depends on how long it takes, so it is not run.)
+            return "pass", "ir-only: timing"
         arguments, stdin = multi_source_run_options(folder_path)
         if stdin and not os.path.exists(stdin):
-            return "pass", ""  # (No input to run it with: it reached IR.)
+            return "pass", "ir-only: no input"
         status, expected = link_many_and_run(args.clang, work, reference, "ref", arguments, stdin, "-O0")
         if status != "pass" or not expected.startswith("exit 0\n"):
-            return "pass", ""  # (clang's own program does not link or run, as with -fcommon programs: it reached IR.)
+            return "pass", f"ir-only: clang's program: {status} {expected[:200]}"
         status, got = link_many_and_run(args.clang, work, ours, "ucc", arguments, stdin, "-O0")
         if status != "pass":
             return status, got

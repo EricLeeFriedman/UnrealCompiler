@@ -7398,6 +7398,49 @@ void report_invalid_initialization(Sema* s, Typer* t, u32 decl, QualType type) {
     report_invalid_conversion(s, t, type, value_node, direct);
 }
 
+// Whether the token spells a number that is zero, "0", "0u", "0.0", "0.f" (not hexadecimal).
+static bool zero_literal(Sema* s, u32 node) {
+    const Node& n = s->p->nodes.data[node];
+    if (n.kind != NodeKind::Number) return false;
+    Temp temp = temp_begin(&s->scratch);
+    Str text = pp_spelling(s->p->pp, &s->scratch, tok_at(s, n.tok));
+    u64 len = text.len;
+    bool zero = len != 0 && !(len > 1 && text.data[0] == '0' && (text.data[1] == 'x' || text.data[1] == 'X' || text.data[1] == 'b' || text.data[1] == 'B'));
+    while (zero && len > 1 && (text.data[len - 1] == 'u' || text.data[len - 1] == 'U' || text.data[len - 1] == 'l' || text.data[len - 1] == 'L' || text.data[len - 1] == 'f' || text.data[len - 1] == 'F')) --len;
+    for (u64 i = 0; zero && i < len; ++i) zero = text.data[i] == '0' || text.data[i] == '.' || text.data[i] == '\'';
+    temp_end(temp);
+    return zero;
+}
+
+// Whether evaluating the expression divides by the literal zero, "1 / 0", "x % 0", "1.0 / 0.0":
+// no constant expression. Looks through parentheses, casts, unary and binary operators; only
+// the left side of "&&" and "||" (the right may not be evaluated), and not into anything else.
+static bool divides_by_zero(Sema* s, u32 node, u32 depth) {
+    const Parser* p = s->p;
+    if (node == 0 || depth > 16) return false;
+    const Node& n = p->nodes.data[node];
+    switch (n.kind) {
+        case NodeKind::Paren: case NodeKind::ParenInit: return n.first != 0 && p->nodes.data[n.first].next == 0 && divides_by_zero(s, n.first, depth + 1);
+        case NodeKind::Unary: return n.op != static_cast<u16>(Tok::Amp) && divides_by_zero(s, n.first, depth + 1);
+        case NodeKind::CStyleCast: case NodeKind::NamedCast: {
+            u32 operand = n.first;
+            while (operand != 0 && p->nodes.data[operand].next != 0) operand = p->nodes.data[operand].next;
+            return divides_by_zero(s, operand, depth + 1);
+        }
+        case NodeKind::Binary: {
+            u32 right = n.first != 0 ? p->nodes.data[n.first].next : 0;
+            if (n.first == 0 || right == 0) return false;
+            if (n.op == static_cast<u16>(Tok::Slash) || n.op == static_cast<u16>(Tok::Percent)) {
+                if (zero_literal(s, right)) return true;
+            }
+            if (divides_by_zero(s, n.first, depth + 1)) return true;
+            if (n.op == static_cast<u16>(Tok::AmpAmp) || n.op == static_cast<u16>(Tok::PipePipe)) return false;
+            return divides_by_zero(s, right, depth + 1);
+        }
+        default: return false;
+    }
+}
+
 // A constexpr variable of a number, an enumeration or a pointer type that is not given a value,
 // "constexpr int i;", or whose initializer is the plain name of another variable that is no
 // constant, "constexpr int j = i;" with "int i;": an error ([dcl.constexpr]/10, [expr.const]).
@@ -7414,6 +7457,10 @@ static void check_constexpr_variable(Sema* s, u32 decl) {
     const Type c = canonical_type(s, type);
     if (c.kind != TypeKind::Pointer && !(c.kind == TypeKind::Builtin && c.builtin != Builtin::Void) && c.kind != TypeKind::Enum) return;
     if (d.init == 0) {
+        sema_report(s, d.tok, DiagSeverity::Error, DiagCode::ConstexprNotConstant);
+        return;
+    }
+    if (divides_by_zero(s, d.init, 0)) {
         sema_report(s, d.tok, DiagSeverity::Error, DiagCode::ConstexprNotConstant);
         return;
     }

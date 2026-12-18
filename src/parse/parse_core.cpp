@@ -238,6 +238,9 @@ void take_tokens(Parser* p, u32 from) {
                 t.reserved = keywords->kw_of[t.ident];
             }
         }
+        // A built-in trait's name (and SEH's __except) is the keyword only before its "(": libstdc++ declares "struct __is_void", "__make_unsigned" and
+        // others of the same names, which clang then reads as ordinary names.
+        if (!p->lang_c && p->toks.count != 0 && (p->toks.last().reserved == static_cast<u8>(Kw::type_trait) || p->toks.last().reserved == static_cast<u8>(Kw::type_transform) || p->toks.last().reserved == static_cast<u8>(Kw::seh_except)) && t.kind != Tok::LParen) p->toks.last().reserved = 0;
         p->toks.push(t);
     }
     PpToken eof = {};

@@ -708,6 +708,13 @@ bool paren_is_cast(Parser* p) {
                 break;
             default: ok = false; break;
         }
+        // ("(S ())()" is a call of what "(S ())" makes, and "(T())++" a postfix increment: an operand
+        // that no expression begins with is none, and the parentheses held an expression.)
+        if (ok && tk(p) == Tok::LParen && peek(p).kind == Tok::RParen) ok = false;
+        if (ok && (tk(p) == Tok::PlusPlus || tk(p) == Tok::MinusMinus)) {
+            Tok after = p->pos + 1 < p->toks.count ? p->toks.data[p->pos + 1].kind : Tok::None;
+            if (after == Tok::Semi || after == Tok::RParen || after == Tok::Comma) ok = false;
+        }
     }
     look_end(p, mark);
     return ok;

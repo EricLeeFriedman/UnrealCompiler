@@ -119,6 +119,22 @@ def sh(command, cwd, timeout=60, env=None):
         return None, "timed out"
 
 
+def git_retrying(command, attempts=5):
+    """Runs a git command that talks to GitHub and returns its output, trying again when it fails.
+    Our fetches leave out file contents (--filter=blob:none), so checkouts and logs fetch them as
+    they go, one request each, and GitHub sometimes drops one (HTTP 502, a closed stream). What
+    was fetched stays, so trying again carries on from there."""
+    for attempt in range(attempts):
+        run = subprocess.run(command, capture_output=True, text=True)
+        if run.returncode == 0:
+            return run.stdout
+        print(f"conformance.py: {' '.join(command[3:5])} failed (attempt {attempt + 1} of {attempts}): {run.stderr.strip()}",
+              file=sys.stderr)
+        if attempt + 1 < attempts:
+            time.sleep(10 * (attempt + 1))
+    sys.exit(f"conformance.py: {' '.join(command)} failed {attempts} times")
+
+
 def fetch(args):
     os.makedirs(args.cache, exist_ok=True)
     for name, (url, ref, paths) in PINS.items():
@@ -127,8 +143,8 @@ def fetch(args):
             subprocess.check_call(["git", "init", "-q", folder])
             subprocess.check_call(["git", "-C", folder, "remote", "add", "origin", url])
         subprocess.check_call(["git", "-C", folder, "sparse-checkout", "set", *paths])
-        subprocess.check_call(["git", "-C", folder, "fetch", "-q", "--depth", "1", "--filter=blob:none", "origin", ref])
-        subprocess.check_call(["git", "-C", folder, "checkout", "-q", "FETCH_HEAD"])
+        git_retrying(["git", "-C", folder, "fetch", "-q", "--depth", "1", "--filter=blob:none", "origin", ref])
+        git_retrying(["git", "-C", folder, "checkout", "-q", "FETCH_HEAD"])
         print(f"{name} at {ref}")
 
 
@@ -136,19 +152,6 @@ def fetch(args):
 # one in the machine's own <yvals_core.h>: the tests that go with the headers they run against.
 STL_URL = "https://github.com/microsoft/STL.git"
 STL_SINCE = "2025-01-01"
-
-
-def git_with_retries(command, attempts=4):
-    """Runs a git command that may reach the network (a fetch, or a read that fetches a missing
-    blob) and returns its output, trying again after a pause when it fails."""
-    for attempt in range(attempts):
-        done = subprocess.run(command, capture_output=True, text=True)
-        if done.returncode == 0:
-            return done.stdout
-        sys.stderr.write(f"conformance.py: {' '.join(command)} failed (attempt {attempt + 1} of {attempts}):\n{done.stderr}")
-        if attempt + 1 < attempts:
-            time.sleep(5 * (attempt + 1))
-    sys.exit(f"conformance.py: giving up on {' '.join(command)}")
 
 
 def stl_update_here():
@@ -171,26 +174,24 @@ def fetch_stl(args):
         subprocess.check_call(["git", "init", "-q", folder])
         subprocess.check_call(["git", "-C", folder, "remote", "add", "origin", STL_URL])
     subprocess.check_call(["git", "-C", folder, "sparse-checkout", "set", "tests/std", "tests/universal_prefix.lst"])
-    git_with_retries(["git", "-C", folder, "fetch", "-q", f"--shallow-since={STL_SINCE}", "--filter=blob:none", "origin", "main"])
+    git_retrying(["git", "-C", folder, "fetch", "-q", f"--shallow-since={STL_SINCE}", "--filter=blob:none", "origin", "main"])
     # The commits that touch <yvals_core.h>, newest first. Listing them needs only trees, which the
     # blob-less fetch has; each <yvals_core.h> read below fetches one blob, so the walk stops at the
-    # first match instead of diffing every version ("git log -G" fetched two blobs per commit, and
-    # one failed fetch among those hundreds failed the job).
-    touching = git_with_retries(["git", "-C", folder, "log", "--format=%H", "FETCH_HEAD", "--", "stl/inc/yvals_core.h"]).split()
+    # first match instead of fetching every version as "git log -G" does.
+    touching = git_retrying(["git", "-C", folder, "log", "--format=%H", "FETCH_HEAD", "--", "stl/inc/yvals_core.h"]).split()
     commit = None
     newer = None
     for touch in touching:
-        shown = git_with_retries(["git", "-C", folder, "show", f"{touch}:stl/inc/yvals_core.h"])
+        shown = git_retrying(["git", "-C", folder, "show", f"{touch}:stl/inc/yvals_core.h"])
         m = re.search(r"#define\s+_MSVC_STL_UPDATE\s+(\d+)L", shown)
-        found = m.group(1) if m else None
-        if found == update:
+        if m and m.group(1) == update:
             # (The newest commit with this update: just before the next commit that changed it.)
             commit = "FETCH_HEAD" if newer is None else f"{newer}^"
             break
         newer = touch
     if commit is None:
         sys.exit(f"conformance.py: no microsoft/STL commit since {STL_SINCE} has _MSVC_STL_UPDATE {update}")
-    subprocess.check_call(["git", "-C", folder, "checkout", "-q", commit])
+    git_retrying(["git", "-C", folder, "checkout", "-q", commit])
     print(f"msvc-stl at {subprocess.run(['git', '-C', folder, 'rev-parse', 'HEAD'], capture_output=True, text=True).stdout.strip()} "
           f"(_MSVC_STL_UPDATE {update})")
 

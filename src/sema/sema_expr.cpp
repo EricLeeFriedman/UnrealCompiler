@@ -5069,8 +5069,10 @@ QualType node_type(Typer* t, u32 type_node);
 Expr atomic_builtin_call(Typer* t, u32 tok, u32 first_arg, u32 depth) {
     Sema* s = t->s;
     const PpToken& name = tok_at(s, tok);
-    if (name.kind != Tok::Identifier || first_arg == 0) return unknown();
+    if (name.kind != Tok::Identifier) return unknown();
     Str text = ident_text(s, name.ident);
+    if (str_eq(text, str_lit("__sync_synchronize"))) return first_arg == 0 ? prvalue(type_builtin(s, Builtin::Void)) : unknown();
+    if (first_arg == 0) return unknown();
     if (str_eq(text, str_lit("__builtin_addressof"))) {
         // The address of its operand, whatever operator& the operand's class has.
         Expr operand = type_expr(t, first_arg, depth + 1);
@@ -5095,6 +5097,10 @@ Expr atomic_builtin_call(Typer* t, u32 tok, u32 first_arg, u32 depth) {
         if (pointer.kind != TypeKind::Pointer) return unknown();
         QualType pointee = canonical(s, pointer.a) & ~kQualMask;
         const Type pc = canonical_type(s, pointee);
+        // ("__sync_lock_release(&flag)": stores zero, to a bool as well.)
+        if (str_eq(rest, str_lit("lock_release")) && pc.kind == TypeKind::Builtin && builtin_is_integer(pc.builtin) && s->p->nodes.data[first_arg].next == 0) {
+            return prvalue(type_builtin(s, Builtin::Void));
+        }
         if (pc.kind != TypeKind::Builtin || !builtin_is_integer(pc.builtin) || pc.builtin == Builtin::Bool) return unknown();
         static const char* const gives_value[] = {"fetch_and_add", "fetch_and_sub", "fetch_and_and", "fetch_and_or", "fetch_and_xor", "add_and_fetch",
                                                   "sub_and_fetch", "and_and_fetch", "or_and_fetch", "xor_and_fetch", "val_compare_and_swap", "lock_test_and_set"};
@@ -5116,7 +5122,7 @@ Expr atomic_builtin_call(Typer* t, u32 tok, u32 first_arg, u32 depth) {
     if (pointer.kind != TypeKind::Pointer) return unknown();
     QualType pointee = canonical(s, pointer.a) & ~kQualMask;
     const Type pc = canonical_type(s, pointee);
-    bool whole = pc.kind == TypeKind::Builtin && builtin_is_integer(pc.builtin) && pc.builtin != Builtin::Bool;
+    bool whole = (pc.kind == TypeKind::Builtin && builtin_is_integer(pc.builtin) && pc.builtin != Builtin::Bool) || pc.kind == TypeKind::Enum;
     if (!whole && pc.kind != TypeKind::Pointer) return unknown();
     static const char* const gives_value[] = {"fetch_add", "fetch_sub", "fetch_and", "fetch_or", "fetch_xor", "exchange_n", "load_n"};
     for (const char* known : gives_value) {
@@ -5956,9 +5962,23 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
     bool qualified_member = false;
     const Node* target = &callee;
     Node inner = {};
-    while (target->kind == NodeKind::Paren && target->first != 0) {
-        inner = p->nodes.data[target->first];
-        target = &inner;
+    for (u32 steps = 0; steps < 8; ++steps) {
+        if (target->kind == NodeKind::Paren && target->first != 0) {
+            inner = p->nodes.data[target->first];
+            target = &inner;
+            continue;
+        }
+        // "(&f)(x)" and "(*f)(x)" of a function f: the call "f(x)", which picks among its overloads.
+        if (target->kind == NodeKind::Unary && (target->op == static_cast<u16>(Tok::Amp) || target->op == static_cast<u16>(Tok::Star)) && target != &callee) {
+            u32 operand = target->first;
+            while (operand != 0 && p->nodes.data[operand].kind == NodeKind::Paren) operand = p->nodes.data[operand].first;
+            if (operand != 0 && p->nodes.data[operand].kind == NodeKind::Name && p->nodes.data[operand].ref != 0 &&
+                p->decls.data[p->nodes.data[operand].ref].kind == DeclKind::Function) {
+                inner = p->nodes.data[operand];
+                target = &inner;
+            }
+        }
+        break;
     }
     if (target == &callee && target->kind == NodeKind::Name) report_missing_namespace_member(t, *target);
     if (target->kind == NodeKind::Name) {

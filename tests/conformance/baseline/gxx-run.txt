@@ -30,6 +30,7 @@ cpp0x/dc10.C
 cpp0x/dc6.C
 cpp0x/defaulted45.C
 cpp0x/enum3.C
+cpp0x/implicit2.C
 cpp0x/implicit3.C
 cpp0x/inh-ctor21.C
 cpp0x/initlist-base4.C

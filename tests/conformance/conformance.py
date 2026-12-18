@@ -64,6 +64,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from concurrent.futures import ThreadPoolExecutor
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -157,8 +158,19 @@ def fetch_stl(args):
     subprocess.check_call(["git", "-C", folder, "sparse-checkout", "set", "tests/std", "tests/universal_prefix.lst"])
     subprocess.check_call(["git", "-C", folder, "fetch", "-q", f"--shallow-since={STL_SINCE}", "--filter=blob:none", "origin", "main"])
     # (The newest commit whose <yvals_core.h> says this update: the one before the next bump.)
-    log = subprocess.run(["git", "-C", folder, "log", "--format=%H", "-G", r"_MSVC_STL_UPDATE\s+[0-9]+L", "FETCH_HEAD", "--", "stl/inc/yvals_core.h"],
-                         capture_output=True, text=True, check=True).stdout.split()
+    # The fetch leaves out file contents (--filter=blob:none), so this log fetches each version of
+    # <yvals_core.h> from GitHub as it goes, one request each. GitHub sometimes answers one of them
+    # with HTTP 502; what was fetched stays, so trying again carries on from there.
+    for attempt in range(5):
+        found = subprocess.run(["git", "-C", folder, "log", "--format=%H", "-G", r"_MSVC_STL_UPDATE\s+[0-9]+L", "FETCH_HEAD", "--", "stl/inc/yvals_core.h"],
+                               capture_output=True, text=True)
+        if found.returncode == 0:
+            break
+        print(f"conformance.py: git log over microsoft/STL failed (attempt {attempt + 1}): {found.stderr.strip()}", file=sys.stderr)
+        time.sleep(5 * (attempt + 1))
+    else:
+        sys.exit("conformance.py: could not read microsoft/STL's history of <yvals_core.h>")
+    log = found.stdout.split()
     commit = None
     for newer, bump in zip([None] + log, log):
         shown = subprocess.run(["git", "-C", folder, "show", f"{bump}:stl/inc/yvals_core.h"], capture_output=True, text=True).stdout

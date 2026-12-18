@@ -478,6 +478,7 @@ SemaCXX/lambdas-implicit-explicit-template.cpp
 SemaCXX/libcxx_move_hack.cpp
 SemaCXX/linkage-invalid-decl.cpp
 SemaCXX/local-classes.cpp
+SemaCXX/lookup-through-export.cpp
 SemaCXX/lookup-through-linkage.cpp
 SemaCXX/matrix-types-pseudo-destructor.cpp
 SemaCXX/member-expr-anonymous-union.cpp
@@ -493,6 +494,7 @@ SemaCXX/nothrow-as-noexcept-ctor.cpp
 SemaCXX/nullptr-98.cpp
 SemaCXX/overload-value-dep-arg.cpp
 SemaCXX/overloaded-builtin-operators-0x.cpp
+SemaCXX/overloaded-operators-display-order-crash.cpp
 SemaCXX/override-in-system-header.cpp
 SemaCXX/placement-new-ms-__noop.cpp
 SemaCXX/pr18284-crash-on-invalid.cpp

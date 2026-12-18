@@ -411,6 +411,7 @@ SemaCXX/lambda-expressions-gh56071.cpp
 SemaCXX/lambdas-implicit-explicit-template.cpp
 SemaCXX/libcxx_move_hack.cpp
 SemaCXX/local-classes.cpp
+SemaCXX/lookup-through-export.cpp
 SemaCXX/lookup-through-linkage.cpp
 SemaCXX/member-expr-anonymous-union.cpp
 SemaCXX/member-expr-static.cpp

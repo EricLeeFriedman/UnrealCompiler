@@ -1130,7 +1130,7 @@ Expr string_type(Sema* s, const Node& n, u32* suffixed = nullptr) {
         units += one;
     }
     Expr result = lvalue(type_array(s, type_builtin(s, element) | kQualConst, units + 1, false));
-    result.is_string = element == Builtin::Char;
+    result.is_string = element == Builtin::Char || element == Builtin::WChar || element == Builtin::Char16 || element == Builtin::Char32;
     return result;
 }
 

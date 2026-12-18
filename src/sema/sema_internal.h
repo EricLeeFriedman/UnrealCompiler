@@ -318,6 +318,8 @@ bool declared_may_throw(Sema* s, u32 fn);
 // The concept that `decl` names: itself, or the concept a using-declaration brings in. 0 when
 // it names no concept.
 u32 named_concept(const Parser* p, u32 decl);
+// Whether function `fn` is declared with an explicit object parameter, "f(this S self)".
+bool has_explicit_object_param(const Parser* p, u32 fn);
 // The Node of the condition of `fn`'s "noexcept(condition)", or 0.
 u32 noexcept_condition(Sema* s, u32 fn);
 int noexcept_in(Sema* s, u32 fn, u32 inst);

@@ -7692,8 +7692,18 @@ Tok compound_operator(Tok op) {
 
 Str converted_for_reference(Emit* e, u32 arg, QualType to);
 
+// Whether function `fn` takes its object as its first parameter, "f(this S self)".
+static bool has_explicit_object(const Parser* p, u32 fn) {
+    for (u32 c = p->decls.data[fn].first_child; c != 0; c = p->decls.data[c].next) {
+        if (p->decls.data[c].kind != DeclKind::Param || p->scopes.data[p->decls.data[c].scope].owner != fn) continue;
+        return (p->decls.data[c].reserved & kParamExplicitObject) != 0;
+    }
+    return false;
+}
+
 Val assign_expr(Emit* e, u32 node) {
     Sema* s = e->s;
+    const Parser* p = s->p;
     const Node& n = s->p->nodes.data[node];
     if (body_expr(&e->typer, node).type == 0) return fail(e, "an assignment with no type");
     {
@@ -7710,7 +7720,9 @@ Val assign_expr(Emit* e, u32 node) {
             // own, is not generated yet: the members would be copied.)
             QualType chosen_type = decl_type(s, chosen, chosen_inst);
             const Type ft = chosen_type != 0 && !is_unresolved(s, chosen_type) ? canonical_type(s, chosen_type) : Type{};
-            bool moves = ft.kind == TypeKind::Function && ft.c == 1 && canonical_type(s, s->type_lists.data[ft.b]).kind == TypeKind::RValueRef;
+            // (After the object's own parameter, "operator=(this S&, S&&)".)
+            u32 shift = has_explicit_object(p, chosen) ? 1 : 0;
+            bool moves = ft.kind == TypeKind::Function && ft.c == 1 + shift && canonical_type(s, s->type_lists.data[ft.b + shift]).kind == TypeKind::RValueRef;
             Expr to = body_expr(&e->typer, n.first);
             Expr given = body_expr(&e->typer, n.last);
             const RecordLayout* layout = to.type != 0 ? plain_layout(s, to.type) : nullptr;
@@ -8812,6 +8824,18 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
     if (call_type != 0) typed.type = call_type;
     const Decl& d = p->decls.data[callee];
     if (closure == nullptr && d.kind != DeclKind::Function) return fail(e, "a call of something that is not a function");
+    // A function declared "f(this S self, ...)" is called "s.f(...)" with the object as its first
+    // argument, there being no "this".
+    u32 object_first[kMaxCallArgs] = {};
+    if (closure == nullptr && constructed.len == 0 && object_node != 0 && given == nullptr && has_explicit_object(p, callee)) {
+        if (arrow) return fail(e, "an explicit object function called through a pointer");
+        if (arg_count >= kMaxCallArgs) return fail(e, "a call with this many arguments");
+        object_first[0] = object_node;
+        for (u32 i = 0; i < arg_count; ++i) object_first[i + 1] = arg_nodes[i];
+        arg_nodes = object_first;
+        ++arg_count;
+        object_node = 0;
+    }
     // A member function that is not static is given the object's address first.
     Str object = {};
     bool has_object = false;
@@ -8825,7 +8849,7 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
     } else if (home.kind == ScopeKind::Class) {
         u32 declared = member_declaration(s, callee, callee_inst);
         if (d.name == kNameDestructor || (d.name == kNameConstructor && constructed.len == 0)) return fail(e, "a call of a constructor or a destructor");
-        bool is_static = has_specifier(s, declared, Kw::static_) || d.name == kNameOperatorNew || d.name == kNameOperatorDelete ||
+        bool is_static = has_specifier(s, declared, Kw::static_) || has_explicit_object(p, callee) || d.name == kNameOperatorNew || d.name == kNameOperatorDelete ||
                          d.name == kNameOperatorNewArray || d.name == kNameOperatorDeleteArray;
         if (constructed.len != 0) {
             object = constructed;
@@ -23230,7 +23254,7 @@ bool emit_function(Module* m, u32 fn, u32 inst, Str name, const char** why) {
         // (A definition of an explicit specialization's member read as the template's: the
         // specialization's declaration says whether it is static.)
         if (u32 own = sema_specialization_member(s, fn, inst); own != 0) declared = own;
-        has_this = !(has_specifier(s, declared, Kw::static_) || d.name == kNameOperatorNew || d.name == kNameOperatorDelete ||
+        has_this = !(has_specifier(s, declared, Kw::static_) || has_explicit_object(p, fn) || d.name == kNameOperatorNew || d.name == kNameOperatorDelete ||
                      d.name == kNameOperatorNewArray || d.name == kNameOperatorDeleteArray);
         if (has_this && e->typer.cls != 0) {
             e->this_class = e->typer.this_type != 0 ? e->typer.this_type : type_record(s, tag_key(s, e->typer.cls), 0);
@@ -27054,6 +27078,9 @@ static DeclaredSpecials declared_specials(Sema* s, const RecordLayout* layout) {
             kind = kSpecialDestructor;
         } else if (d.name == kNameConstructor || d.name == kNameOperatorTok + static_cast<u32>(Tok::Equal)) {
             bool constructor = d.name == kNameConstructor;
+            // ("operator=(this S&, const S&)": its parameters are shifted by the object's, not
+            // judged as a special member's here.)
+            if (!constructor && has_explicit_object(p, child)) continue;
             if (constructor) {
                 out.any_constructor = true;
                 if (needed_params(p, child) == 0 && !(has_trailing_requires(s, child) && trailing_clause_holds(s, child, layout->inst) == 0)) out.callable_empty = true;

@@ -352,6 +352,68 @@ bool eval_number(Sema* s, u32 tok, Value* out) {
     return true;
 }
 
+// One character of a character literal's text at text[i], escapes read: its value, with i at its
+// last byte. False where it cannot be read.
+static bool char_at(Str text, u64& i, bool narrow, u64* out) {
+    bool ok = true;
+    u64 value = 0;
+    char c = text.data[i];
+    if (c != '\\') {
+        value = static_cast<u8>(c);
+        u32 more = value >= 0xF0 ? 3 : value >= 0xE0 ? 2 : value >= 0xC0 ? 1 : 0;
+        if (!narrow && more != 0 && i + more < text.len) {
+            // (A character the source spells in UTF-8, written as itself: its code point.)
+            value &= 0x3F >> more;
+            for (u32 k = 1; k <= more; ++k) value = (value << 6) | (static_cast<u8>(text.data[i + k]) & 0x3F);
+        }
+        if (narrow && value >= 0x80) value = static_cast<u64>(static_cast<i64>(static_cast<i8>(value)));
+    } else {
+        ++i;
+        ok = i < text.len;
+        c = ok ? text.data[i] : 0;
+        switch (c) {
+            case 'n': value = '\n'; break;
+            case 't': value = '\t'; break;
+            case 'r': value = '\r'; break;
+            case '0': case '1': case '2': case '3': case '4': case '5': case '6': case '7':
+                for (u32 n = 0; n < 3 && i < text.len && text.data[i] >= '0' && text.data[i] <= '7'; ++n, ++i) value = value * 8 + (text.data[i] - '0');
+                --i;
+                break;
+            case 'x':
+                for (++i; i < text.len; ++i) {
+                    char h = text.data[i];
+                    u32 d = h >= '0' && h <= '9' ? h - '0' : h >= 'a' && h <= 'f' ? h - 'a' + 10 : h >= 'A' && h <= 'F' ? h - 'A' + 10 : 99;
+                    if (d == 99) break;
+                    value = value * 16 + d;
+                }
+                --i;
+                break;
+            case 'u': case 'U': {
+                // A universal character name, TEXT('\u066B'): its code point.
+                u32 digits = c == 'u' ? 4 : 8;
+                for (u32 k = 0; k < digits; ++k) {
+                    char h = ++i < text.len ? text.data[i] : 0;
+                    u32 d = h >= '0' && h <= '9' ? h - '0' : h >= 'a' && h <= 'f' ? h - 'a' + 10 : h >= 'A' && h <= 'F' ? h - 'A' + 10 : 99;
+                    if (d == 99) {
+                        ok = false;
+                        break;
+                    }
+                    value = value * 16 + d;
+                }
+                break;
+            }
+            case 'a': value = 7; break;
+            case 'b': value = 8; break;
+            case 'f': value = 12; break;
+            case 'v': value = 11; break;
+            default: value = static_cast<u8>(c); break;
+        }
+        if (narrow && value >= 0x80 && value < 0x100) value = static_cast<u64>(static_cast<i64>(static_cast<i8>(value)));
+    }
+    *out = value;
+    return ok;
+}
+
 bool eval_char(Sema* s, u32 tok, Value* out) {
     const PpToken& t = tok_at(s, tok);
     Temp temp = temp_begin(&s->scratch);
@@ -361,58 +423,18 @@ bool eval_char(Sema* s, u32 tok, Value* out) {
     bool ok = i + 2 <= text.len;
     bool narrow = t.kind == Tok::CharConstant || t.kind == Tok::Utf8CharConstant;
     u64 value = 0;
+    u32 several = 0;
     if (ok) {
         ++i;
-        char c = text.data[i];
-        if (c != '\\') {
-            value = static_cast<u8>(c);
-            u32 more = value >= 0xF0 ? 3 : value >= 0xE0 ? 2 : value >= 0xC0 ? 1 : 0;
-            if (!narrow && more != 0 && i + more < text.len) {
-                // (A character the source spells in UTF-8, written as itself: its code point.)
-                value &= 0x3F >> more;
-                for (u32 k = 1; k <= more; ++k) value = (value << 6) | (static_cast<u8>(text.data[i + k]) & 0x3F);
-            }
-            if (narrow && value >= 0x80) value = static_cast<u64>(static_cast<i64>(static_cast<i8>(value)));
-        } else {
+        ok = char_at(text, i, narrow, &value);
+        // (A plain one of several characters, 'EFCI': an int, each character a byte of it, the
+        // first the highest, as clang and MSVC have it.)
+        for (; ok && t.kind == Tok::CharConstant && several < 3 && i + 1 < text.len && text.data[i + 1] != '\''; ++several) {
             ++i;
-            ok = i < text.len;
-            c = ok ? text.data[i] : 0;
-            switch (c) {
-                case 'n': value = '\n'; break;
-                case 't': value = '\t'; break;
-                case 'r': value = '\r'; break;
-                case '0': case '1': case '2': case '3': case '4': case '5': case '6': case '7':
-                    for (u32 n = 0; n < 3 && i < text.len && text.data[i] >= '0' && text.data[i] <= '7'; ++n, ++i) value = value * 8 + (text.data[i] - '0');
-                    break;
-                case 'x':
-                    for (++i; i < text.len; ++i) {
-                        char h = text.data[i];
-                        u32 d = h >= '0' && h <= '9' ? h - '0' : h >= 'a' && h <= 'f' ? h - 'a' + 10 : h >= 'A' && h <= 'F' ? h - 'A' + 10 : 99;
-                        if (d == 99) break;
-                        value = value * 16 + d;
-                    }
-                    break;
-                case 'u': case 'U': {
-                    // A universal character name, TEXT('\u066B'): its code point.
-                    u32 digits = c == 'u' ? 4 : 8;
-                    for (u32 k = 0; k < digits; ++k) {
-                        char h = ++i < text.len ? text.data[i] : 0;
-                        u32 d = h >= '0' && h <= '9' ? h - '0' : h >= 'a' && h <= 'f' ? h - 'a' + 10 : h >= 'A' && h <= 'F' ? h - 'A' + 10 : 99;
-                        if (d == 99) {
-                            ok = false;
-                            break;
-                        }
-                        value = value * 16 + d;
-                    }
-                    break;
-                }
-                case 'a': value = 7; break;
-                case 'b': value = 8; break;
-                case 'f': value = 12; break;
-                case 'v': value = 11; break;
-                default: value = static_cast<u8>(c); break;
-            }
-            if (narrow && value >= 0x80 && value < 0x100) value = static_cast<u64>(static_cast<i64>(static_cast<i8>(value)));
+            u64 next = 0;
+            ok = char_at(text, i, narrow, &next);
+            u64 high = several == 0 ? (value & 0xFF) : value;
+            value = static_cast<u64>(static_cast<i64>(static_cast<i32>(static_cast<u32>((high << 8) | (next & 0xFF)))));
         }
     }
     temp_end(temp);
@@ -426,6 +448,7 @@ bool eval_char(Sema* s, u32 tok, Value* out) {
         case Tok::Utf32CharConstant: b = Builtin::Char32; break;
         default: break;
     }
+    if (several != 0) b = Builtin::Int;
     out->type = type_builtin(s, b);
     return true;
 }

@@ -1,0 +1,16 @@
+// 'EFCI': an int whose bytes are its characters, the first the highest, as clang and MSVC have
+// it (a switch over chunk tags whose cases share a first character).
+int kind(unsigned tag) {
+  switch (tag) {
+    case 'EFCI': return 1;
+    case 'NGSI': return 2;
+    case '5GSO': return 3;
+    case 'NGSO': return 4;
+  }
+  return 0;
+}
+static_assert('AB' == 0x4142);
+static_assert('\xff\x61' == 0xff61);
+static_assert(sizeof('AB') == sizeof(int));
+int high() { return '\x81\x62\x63\x64'; }
+int run() { return kind('NGSO') * 10 + kind('NGSI') + ('ab' == 24930) + (high() < 0) + ('\101\102' == 0x4142); }

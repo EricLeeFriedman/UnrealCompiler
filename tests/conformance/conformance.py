@@ -66,6 +66,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from concurrent.futures import ThreadPoolExecutor
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -137,6 +138,19 @@ STL_URL = "https://github.com/microsoft/STL.git"
 STL_SINCE = "2025-01-01"
 
 
+def git_with_retries(command, attempts=4):
+    """Runs a git command that may reach the network (a fetch, or a read that fetches a missing
+    blob) and returns its output, trying again after a pause when it fails."""
+    for attempt in range(attempts):
+        done = subprocess.run(command, capture_output=True, text=True)
+        if done.returncode == 0:
+            return done.stdout
+        sys.stderr.write(f"conformance.py: {' '.join(command)} failed (attempt {attempt + 1} of {attempts}):\n{done.stderr}")
+        if attempt + 1 < attempts:
+            time.sleep(5 * (attempt + 1))
+    sys.exit(f"conformance.py: giving up on {' '.join(command)}")
+
+
 def stl_update_here():
     """The _MSVC_STL_UPDATE of the <yvals_core.h> on INCLUDE, or None."""
     for folder in os.environ.get("INCLUDE", "").split(os.pathsep):
@@ -157,17 +171,23 @@ def fetch_stl(args):
         subprocess.check_call(["git", "init", "-q", folder])
         subprocess.check_call(["git", "-C", folder, "remote", "add", "origin", STL_URL])
     subprocess.check_call(["git", "-C", folder, "sparse-checkout", "set", "tests/std", "tests/universal_prefix.lst"])
-    subprocess.check_call(["git", "-C", folder, "fetch", "-q", f"--shallow-since={STL_SINCE}", "--filter=blob:none", "origin", "main"])
-    # (The newest commit whose <yvals_core.h> says this update: the one before the next bump.)
-    log = subprocess.run(["git", "-C", folder, "log", "--format=%H", "-G", r"_MSVC_STL_UPDATE\s+[0-9]+L", "FETCH_HEAD", "--", "stl/inc/yvals_core.h"],
-                         capture_output=True, text=True, check=True).stdout.split()
+    git_with_retries(["git", "-C", folder, "fetch", "-q", f"--shallow-since={STL_SINCE}", "--filter=blob:none", "origin", "main"])
+    # The commits that touch <yvals_core.h>, newest first. Listing them needs only trees, which the
+    # blob-less fetch has; each <yvals_core.h> read below fetches one blob, so the walk stops at the
+    # first match instead of diffing every version ("git log -G" fetched two blobs per commit, and
+    # one failed fetch among those hundreds failed the job).
+    touching = git_with_retries(["git", "-C", folder, "log", "--format=%H", "FETCH_HEAD", "--", "stl/inc/yvals_core.h"]).split()
     commit = None
-    for newer, bump in zip([None] + log, log):
-        shown = subprocess.run(["git", "-C", folder, "show", f"{bump}:stl/inc/yvals_core.h"], capture_output=True, text=True).stdout
+    newer = None
+    for touch in touching:
+        shown = git_with_retries(["git", "-C", folder, "show", f"{touch}:stl/inc/yvals_core.h"])
         m = re.search(r"#define\s+_MSVC_STL_UPDATE\s+(\d+)L", shown)
-        if m and m.group(1) == update:
-            commit = f"{newer}^" if newer else "FETCH_HEAD"
+        found = m.group(1) if m else None
+        if found == update:
+            # (The newest commit with this update: just before the next commit that changed it.)
+            commit = "FETCH_HEAD" if newer is None else f"{newer}^"
             break
+        newer = touch
     if commit is None:
         sys.exit(f"conformance.py: no microsoft/STL commit since {STL_SINCE} has _MSVC_STL_UPDATE {update}")
     subprocess.check_call(["git", "-C", folder, "checkout", "-q", commit])

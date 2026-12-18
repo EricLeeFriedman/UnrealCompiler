@@ -326,6 +326,7 @@ Sema/address-unaligned.c
 Sema/align-x86-abi7.c
 Sema/arg-scope-c99.c
 Sema/arg-scope.c
+Sema/array-declared-as-incorrect-type.c
 Sema/assign-null.c
 Sema/attr-callback.c
 Sema/attr-lifetimebound-no-crash.cpp

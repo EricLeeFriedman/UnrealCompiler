@@ -25338,7 +25338,22 @@ static bool image_record_in(Emit* e, ConstImage* image, QualType type, u32 node,
         // A union: the list's one value is the member it names, or the first one's; the rest
         // of its bytes are zero. ("union { float f[4]; XMVECTOR v; }" of DirectXMath's
         // XMVECTORF32 constants.)
-        if (item == 0) return image_zero(e, image, type, offset);
+        if (item == 0) {
+            // (A member with a default member initializer, "union { char a; long b = -42; }": it is
+            // the one an empty list gives its value.)
+            for (u32 i = 0; i < layout.field_count; ++i) {
+                u32 field = s->field_decls.data[layout.first_field + i];
+                const Decl& fd = p->decls.data[field];
+                if (fd.kind != DeclKind::Field || fd.init == 0) continue;
+                bool bit_field = false;
+                (void)field_bit_width(s, field, layout.inst, &bit_field);
+                QualType field_type = decl_type(s, field, layout.inst);
+                if (bit_field || field_type == 0 || is_unresolved(s, field_type)) return false;
+                // (The image is zero already: the other members' bytes.)
+                return image_left_out(e, image, layout.inst, field_type, fd.init, offset + s->field_offsets.data[layout.first_field + i] / 8, depth);
+            }
+            return image_zero(e, image, type, offset);
+        }
         if (p->nodes.data[item].next != 0) return false;
         return image_union_item(e, image, &layout, item, offset, depth);
     }

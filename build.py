@@ -140,6 +140,8 @@ PROGRAMS = [
     Program("ucc_protocol_test", ["tests/server/protocol_test.cpp"], ["server_core", "heap_guard"]),
     # Stands in for clang-cl in the end-to-end tests: records how it was run and writes an "object".
     Program("ucc_fake_compiler", ["tests/server/fake_compiler.cpp"], [], tool=True),
+    # The `data` speed benchmark (docs/backend/speed-benchmarks.md). Built here to test its answers, not to time it.
+    Program("data_bench", ["tests/bench/data_bench.cpp"], [], tool=True),
     # Loads Windows x64 objects on Linux x86-64 and runs them, for the backend's tests (elsewhere it only says so).
     # (At a fixed low address, so that the heap the loaded program allocates from is below 4 GB: objrun.cpp.)
     Program("ucc-objrun", ["tests/objrun/objrun.cpp", "tests/objrun/objrun_runtime.cpp"], ["backend"], fixed_base=True),
@@ -490,6 +492,7 @@ def tests(bin_dir, info, out):
     t["exec.end_to_end"] = ([py, str(REPO / "tests/exec/end_to_end_test.py"), "--ucc-build", b("ucc-build"),
                              "--ucc-server", b("ucc-server")], {})
     t["objrun"] = ([py, str(REPO / "tests/objrun/objrun_test.py"), b("ucc-objrun")], {"skip": "SKIPPED:"})
+    t["bench.data"] = ([py, str(REPO / "tests/bench/data_bench_test.py"), b("data_bench"), "--objrun", b("ucc-objrun")], {"timeout": 600})
     t["ucc_protocol"] = ([b("ucc_protocol_test")], {})
     t["ucc_end_to_end"] = ([py, str(REPO / "tests/server/end_to_end_test.py"), "--server", b("ucc-server"),
                             "--shim", b("ucc-shim"), "--compiler", b("ucc_fake_compiler")], {})

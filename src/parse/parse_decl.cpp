@@ -1996,6 +1996,18 @@ bool parse_decl_specifiers(Parser* p, DeclSpec* ds, DeclCtx ctx) {
                         // expression is kept as decltype's is.
                         u32 keyword_tok = p->pos;
                         bump(p);
+                        if (!at(p, Tok::LParen) && k == Kw::typeof_) {
+                            // GNU's "typeof x", with the operand as "sizeof x" has it.
+                            ok = parse_unary_expression(p);
+                            if (ok && p->tentative == 0 && p->node != 0) {
+                                p->decltypes.put(keyword_tok, p->node);
+                                p->closers.put(keyword_tok, p->pos);  // (where the operand ends: no parenthesis says)
+                            }
+                            if (!ok) break;
+                            ds->has_type = true;
+                            ds->is_dependent = true;
+                            continue;
+                        }
                         if (!at(p, Tok::LParen)) {
                             ok = fail(p, "expected '('");
                             break;

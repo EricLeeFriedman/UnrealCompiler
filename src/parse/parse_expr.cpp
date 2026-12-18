@@ -1753,6 +1753,10 @@ bool parse_conditional_tail(Parser* p) {
 
 }  // namespace
 
+bool parse_unary_expression(Parser* p) {
+    return parse_cast_expression(p);
+}
+
 // The clause's expression is kept in Parser::requires_clauses, by the "requires" token.
 bool parse_requires_clause(Parser* p) {
     u32 requires_tok = p->pos;

@@ -50,6 +50,8 @@ void keyword_table_init(KeywordTable* table, PpSession* session, Arena* arena) {
     for (const Spelling& s : kSpellings) {
         table->kw_of[strtab_intern(idents, str_from_cstr(s.text)).value] = static_cast<u8>(s.kw);
     }
+    // (And GNU's "typeof" in C++: clang's default there, and no C++ program of ours names anything so.)
+    table->kw_of[table->words[kWord_typeof_word]] = static_cast<u8>(Kw::typeof_);
     // C's keywords: C++'s, less the ones only C++ has, which are identifiers in C ("new", "class",
     // and "bool" and "wchar_t", which C's headers define as macros and typedefs; _Bool and the
     // other spellings with an underscore stay), and with C's "restrict" and GNU's "typeof". The

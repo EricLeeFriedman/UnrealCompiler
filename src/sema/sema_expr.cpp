@@ -6301,6 +6301,13 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
             } else {
                 r = resolve_call(s, t->function, 0, name.ident, 0, nullptr, adl_args, argc, true, nullptr, 0);
             }
+            if (r.kind == Overload::None && operator_name >= kNameOperatorNew && operator_name <= kNameOperatorDeleteArray && argc == 1) {
+                // The global allocation functions are declared in every translation unit
+                // ([basic.stc.dynamic]/2): "operator new(n)" and "operator delete(p)" with no <new>.
+                bool allocates = operator_name == kNameOperatorNew || operator_name == kNameOperatorNewArray;
+                s->callees.put(node_key(t, node), u64{0xFFFFFFFEu} << 32);
+                return allocates ? prvalue(type_pointer(s, type_builtin(s, Builtin::Void))) : prvalue(type_builtin(s, Builtin::Void));
+            }
             if (r.kind == Overload::None) t->invalid = true;
             // (Being judged, a call no candidate is certainly the best for is not well-formed, as
             // below: "decltype(operator<<(declval<PrintStream&>(), declval<C>()))" of an enum,
@@ -7658,6 +7665,12 @@ static bool declares_constructor(Sema* s, u32 def) {
 }
 
 }  // namespace
+
+// At "operator": the operator function's name (see operator_name_at), for the code generator.
+u32 operator_function_name(Sema* s, u32 tok) {
+    return operator_name_at(s, tok);
+}
+
 
 bool assignment_members(Sema* s, QualType self, bool* declares, bool* can_move, bool* templates) {
     const Parser* p = s->p;

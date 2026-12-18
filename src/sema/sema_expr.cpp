@@ -7378,7 +7378,11 @@ Expr binary_expr(Typer* t, const Node& n, u32 depth) {
         u32 tmpl = 0;
         u32 tmpl_inst = 0;
         if (named != 0 && s->p->nodes.data[named].kind == NodeKind::Name && !tok_is(s, s->p->nodes.data[named].tok + 1, Tok::Less) &&
-            resolve_name(t, s->p->nodes.data[named], &tmpl, &tmpl_inst) && s->p->decls.data[tmpl].kind == DeclKind::FunctionTemplate) {
+            resolve_name(t, s->p->nodes.data[named], &tmpl, &tmpl_inst)) {
+            // ("using std::endl;": what the declaration names.)
+            for (u32 steps = 0; steps < 4 && s->p->decls.data[tmpl].kind == DeclKind::UsingDecl && s->p->decls.data[tmpl].target != 0; ++steps) tmpl = s->p->decls.data[tmpl].target;
+        }
+        if (tmpl != 0 && s->p->decls.data[tmpl].kind == DeclKind::FunctionTemplate) {
             operands[1] = prvalue(type_builtin(s, Builtin::NullPtr));
             operands[1].address_set = tmpl;
             operands[1].address_inst = tmpl_inst;
@@ -14933,6 +14937,8 @@ bool body_function_for(Typer* t, u32 node, QualType target, u32* decl, u32* inst
         found = n.ref;
         found_inst = 0;
     }
+    // ("using std::endl;": what the declaration names.)
+    for (u32 steps = 0; steps < 4 && found != 0 && p->decls.data[found].kind == DeclKind::UsingDecl && p->decls.data[found].target != 0; ++steps) found = p->decls.data[found].target;
     // (The name may be found as a template of that name: the functions beside it are looked at.)
     if (found == 0 || (p->decls.data[found].kind != DeclKind::Function && p->decls.data[found].kind != DeclKind::FunctionTemplate)) return false;
     u32 fns[4] = {};

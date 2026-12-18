@@ -268,6 +268,7 @@ Parser/sizeof-missing-parens.c
 Parser/slh-asm-goto-no-warn.cpp
 Parser/top-level-semi-cxx0x.cpp
 Parser/types.c
+Parser/while-loop-outside-function.c
 Parser/x64-windows-calling-convention-handling.c
 Preprocessor/c17.c
 Preprocessor/c2x.c
@@ -595,6 +596,7 @@ SemaCXX/vtordisp-mode.cpp
 SemaCXX/warn-new-overaligned-2.cpp
 SemaCXX/warn-throw-out-noexcept-coro.cpp
 SemaCXX/warn-unsequenced-coro.cpp
+SemaCXX/warn-unused-local-typedef-x86asm.cpp
 SemaCXX/warn-unused-private-field-delayed-template.cpp
 SemaTemplate/PR25708.cpp
 SemaTemplate/PR77189.cpp

@@ -682,6 +682,8 @@ int trailing_clause_holds(Sema* s, u32 fn, u32 inst);
 // of parts token for token the same in each: -1 if `a_fn`'s, 1 if `b_fn`'s, 0 if neither is seen
 // to ("requires random_access_range<B> && is_reference_v<R>" over "requires random_access_range<B>").
 int trailing_clause_order(Sema* s, u32 a_fn, u32 b_fn);
+// Whether class `type` has a pure virtual function that is not overridden.
+bool class_is_abstract(Sema* s, QualType type);
 
 // A range-based for, "for (T x : r) body", as the statements it stands for:
 //   auto&& range = r; auto it = begin; auto end = end;

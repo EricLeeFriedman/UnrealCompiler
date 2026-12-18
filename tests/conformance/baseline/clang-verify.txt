@@ -49,6 +49,7 @@ CXX/basic/basic.start/basic.start.init/p2.cpp
 CXX/basic/basic.stc/basic.stc.dynamic/p2-nodef.cpp
 CXX/basic/basic.stc/basic.stc.dynamic/p2-noexceptions.cpp
 CXX/class.access/class.protected/p1-cxx11.cpp
+CXX/class.derived/class.abstract/p5.cpp
 CXX/class.derived/p2.cpp
 CXX/class/class.compare/class.compare.default/p5.cpp
 CXX/class/class.friend/p1-ambiguous.cpp
@@ -332,6 +333,7 @@ Sema/enum-constant-type.cpp
 Sema/enum-increment.c
 Sema/enum-packed.c
 Sema/eval-info.c
+Sema/fallthrough-attr.c
 Sema/format-string-percentm.c
 Sema/format-strings-bitfield-promotion.cxx
 Sema/gnu-attributes.c
@@ -406,6 +408,7 @@ SemaCXX/PR57778.cpp
 SemaCXX/PR6562.cpp
 SemaCXX/PR6618.cpp
 SemaCXX/PR68885.cpp
+SemaCXX/PR86790.cpp
 SemaCXX/PR9884.cpp
 SemaCXX/PR9902.cpp
 SemaCXX/PR9908.cpp

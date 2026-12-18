@@ -11,6 +11,7 @@ Prolangs-C++/family
 Prolangs-C++/fsm
 Prolangs-C++/garage
 Prolangs-C++/life
+Prolangs-C++/objects
 Prolangs-C++/ocean
 Prolangs-C++/office
 Prolangs-C++/primes

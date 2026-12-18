@@ -687,6 +687,7 @@ bool parse_class_specifier(Parser* p, DeclSpec* ds, const ParentSave& outer, boo
 
     // A definition.
     ds->defines_tag = true;
+    if (ds->is_friend) fail(p, "cannot define a type in a friend declaration");
     if (p->tentative != 0) {
         while (!at(p, Tok::LBrace) && !at(p, Tok::Eof) && !at(p, Tok::Semi)) bump(p);
         return at(p, Tok::LBrace) && skip_balanced(p);
@@ -1831,6 +1832,11 @@ bool peek_type_id(Parser* p, DeclCtx ctx, Tok closer) {
     return ok;
 }
 
+// "friend static class B;": a friend declaration takes no storage class.
+static void friend_storage(Parser* p, const DeclSpec* ds) {
+    if (ds->is_friend) fail(p, "a storage class is invalid in a friend declaration");
+}
+
 bool parse_decl_specifiers(Parser* p, DeclSpec* ds, DeclCtx ctx) {
     ds->first_tok = p->pos;
     ParentSave outer = {p->parent, p->orphans};
@@ -1853,21 +1859,25 @@ bool parse_decl_specifiers(Parser* p, DeclSpec* ds, DeclCtx ctx) {
             Kw k = kw_of(t);
             bool done = false;
             switch (k) {
-                case Kw::typedef_: ds->is_typedef = true; bump(p); continue;
-                case Kw::friend_: ds->is_friend = true; bump(p); continue;
-                case Kw::static_: ds->is_static = true; bump(p); continue;
+                case Kw::typedef_: ds->is_typedef = true; friend_storage(p, ds); bump(p); continue;
+                case Kw::friend_: ds->is_friend = true; if (ds->is_typedef || ds->is_static || ds->is_extern) fail(p, "a storage class is invalid in a friend declaration"); bump(p); continue;
+                case Kw::static_: ds->is_static = true; friend_storage(p, ds); bump(p); continue;
                 case Kw::extern_:
                     if (peek(p).kind == Tok::StringLiteral) {
                         done = true;
                         break;
                     }
                     ds->is_extern = true;
+                    friend_storage(p, ds);
                     bump(p);
                     continue;
                 case Kw::constexpr_: ds->is_constexpr = true; bump(p); continue;
                 case Kw::virtual_: ds->is_virtual = true; bump(p); continue;
-                case Kw::inline_: case Kw::consteval_: case Kw::constinit_: case Kw::mutable_:
-                case Kw::register_: case Kw::thread_local_: case Kw::thread: case Kw::forceinline: case Kw::noreturn_:
+                case Kw::mutable_: case Kw::register_: case Kw::thread_local_: case Kw::thread:
+                    friend_storage(p, ds);
+                    bump(p);
+                    continue;
+                case Kw::inline_: case Kw::consteval_: case Kw::constinit_: case Kw::forceinline: case Kw::noreturn_:
                 case Kw::extension: case Kw::const_: case Kw::volatile_: case Kw::restrict_: case Kw::unaligned:
                 case Kw::w64: case Kw::ptr32: case Kw::ptr64: case Kw::sptr: case Kw::uptr:
                     bump(p);

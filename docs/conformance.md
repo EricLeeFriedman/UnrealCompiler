@@ -143,7 +143,8 @@ reports an undeclared identifier, an unknown type name, a name a namespace or cl
 no matching function or constructor, an ambiguous call, a call of a deleted function, invalid
 operands, an invalid conversion, a redefinition, an assignment to a const variable, `this` outside
 a member function, and a few more. Where it cannot be sure the code is wrong it still says
-nothing. No warnings are reported yet.
+nothing. Warnings are off unless a `-W` flag turns them on (see
+[frontend.md](frontend.md#diagnostics)); the clang-verify harness passes each test's own `-W` flags.
 
 ## The plan
 

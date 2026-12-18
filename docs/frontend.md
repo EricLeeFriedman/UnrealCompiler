@@ -1097,6 +1097,22 @@ names, since what a module exports is not read.
 parser's as `error <file>(<line>): <text>` (or `warning`). They are counted in the `errors` figure
 of its job line. The clang `-verify` conformance run uses it.
 
+Warnings are off by default, so an engine build prints none. clang-cl style flags turn them on,
+in a compile through `ucc.exe` and in `ucc-frontend` alike: `-W<name>`, `-Wno-<name>`, and the
+groups `-Wall` and `-Wextra` (unused variables and printf formats), `-Wunused` and `-Weverything`.
+`/W0` to `/W4` change nothing yet. The warnings so far:
+
+- **`-Wunused-variable`**: a local variable of scalar, enum or pointer type that is never used
+  (not in templates, lambdas or classes).
+- **`-Wformat`**: a printf-family call (or a function declared `format(printf, n, m)`) whose
+  literal format has more or fewer conversions than arguments, or an argument whose type does
+  not fit its conversion; for scanf-family calls, the count and a non-pointer argument.
+- **`-Wimplicit-fallthrough`**: a case label reached by running on from the case before it;
+  `[[fallthrough]]` stops it. Not part of `-Wall` or `-Wextra`, as in clang.
+- **`-Wdeprecated-copy`** and its `-with-dtor`, `-with-user-provided-copy` and
+  `-with-user-provided-dtor` forms (all under `-Wdeprecated`): a copy made by the implicit copy
+  constructor of a class that declares a copy assignment operator or a destructor.
+
 ### Mangled names
 
 `sema_mangle.cpp` writes the name a function or a variable has in an object file, the Microsoft

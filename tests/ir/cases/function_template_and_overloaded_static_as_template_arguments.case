@@ -1,0 +1,18 @@
+struct foo {
+    typedef int (*fun)(int);
+    static int f(int x) { return x + 1; }
+    int f() { return 100; }
+    int h();
+};
+template <foo::fun P> struct F { static int call(int x) { return P(x); } };
+int foo::h() { return F<f>::call(1) + F<&foo::f>::call(2); }
+
+template <typename T> int cmp1(T a, T b) { return a < b ? -1 : a > b ? 1 : 0; }
+template <typename T, int (*cmp)(T, T) = cmp1> struct A { static int run(T a, T b) { return cmp(a, b); } };
+template <typename T1, typename T2, int F(const T1&, const T2&)> struct B { static int run(T1 a, T2 b) { return F(a, b); } };
+template <typename T1, typename T2> int sum(const T1& a, const T2& b) { return a + b; }
+
+int run() {
+    foo o;
+    return o.h() * 1000 + A<int>::run(3, 5) * 100 + (A<char>::run('b', 'a') + 1) * 10 + B<int, int, sum>::run(1, 2);
+}

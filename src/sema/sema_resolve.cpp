@@ -2242,13 +2242,16 @@ static QualType read_decl_type(Sema* s, u32 decl, u32 inst, bool as_written) {
                         result = deduced;
                     }
                 }
-                if (d.init != 0 && !as_written && inst != 0 && result != 0 && is_unresolved(s, result) && unresolved_why(s, result) == Why::Auto &&
+                if (d.init != 0 && !as_written && inst != 0 && result != 0 && is_unresolved(s, result) &&
+                    (unresolved_why(s, result) == Why::Auto || unresolved_why(s, result) == Why::Template) &&
                     p->scopes.data[d.scope].kind == ScopeKind::Class && !(d.flags & kDeclLocal)) {
                     // A static member of a class template's instance declared "static constexpr
                     // auto npos{static_cast<size_type>(-1)};": what its initializer makes it there.
+                    // (Or with a class template's name, "constexpr static TStringLiteral Name =
+                    // Literal;": the class its arguments are deduced to.)
                     Typer t = {};
                     body_begin_variable_inst(s, &t, decl, inst);
-                    QualType deduced = body_auto_type(&t, decl);
+                    QualType deduced = unresolved_why(s, result) == Why::Auto ? body_auto_type(&t, decl) : deduced_class_variable(&t, decl, 0);
                     if (deduced != 0 && !is_unresolved(s, deduced)) {
                         TypeKind kind = canonical_type(s, deduced).kind;
                         if (is_constexpr && kind != TypeKind::LValueRef && kind != TypeKind::RValueRef) deduced = add_quals(s, deduced, kQualConst);

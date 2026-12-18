@@ -182,7 +182,9 @@ class EndToEndTests(unittest.TestCase):
         pch = (out / "Pch.h.pch").read_text(encoding="utf-8").split("\n")
         self.assertEqual(pch[0], "ucc precompiled header 1")
         self.assertRegex(pch[2], r"^image [0-9a-f]{16}$")
-        self.assertEqual(len(pch), 4)
+        # Then its own arguments, to make the image again with (cc_refresh_pch_image).
+        self.assertEqual(pch[3], "arg @pch.rsp")
+        self.assertEqual(len(pch), 5)
         self.assertEqual((out / "Pch.h.pch.img").read_bytes()[:7], b"UCPCH05")
         self.assertIn("Pch.h", (out / "Pch.h.obj.d").read_text(encoding="utf-8"))
         # The PCH's object holds the header's exported functions only, as clang-cl's /Yc object does.
@@ -219,6 +221,71 @@ class EndToEndTests(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("compiled by our frontend", r.stderr)
         self.assertNotIn("from the image", r.stderr)
+
+        # An image another build of ucc made (its program differs: the package was upgraded and
+        # UBT kept the PCH) is made again by the first compile that finds it, which then uses it.
+        image = out / "Pch.h.pch.img"
+        made = image.read_bytes()
+
+        def from_another_build():
+            data = bytearray(image.read_bytes())
+            data[8:16] = bytes(b ^ 0xFF for b in data[8:16])  # PchHeader::program
+            image.write_bytes(bytes(data))
+
+        from_another_build()
+        r = subprocess.run([shim, "@use.rsp"], cwd=src, capture_output=True, text=True, env=env)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("was made by another build of ucc; made it again for this one", r.stderr)
+        self.assertIn("parse from the image", r.stderr)
+        self.assertEqual(Path(f"{out / 'use.cpp.obj'}.ucc.ll").read_bytes(), from_image)
+        self.assertEqual(image.read_bytes()[:16], made[:16])
+        self.assertEqual(list(out.glob("*.tmp")), [])
+        # ucc-build asks the shim the same for each PCH of a build: 1 current, 2 made again.
+        r = subprocess.run([shim, "--ucc-pch-image", str(out / "Pch.h.pch")], cwd=src, capture_output=True, text=True, env=env)
+        self.assertEqual(r.returncode, 1, r.stderr)
+        from_another_build()
+        r = subprocess.run([shim, "--ucc-pch-image", str(out / "Pch.h.pch")], cwd=src, capture_output=True, text=True, env=env)
+        self.assertEqual(r.returncode, 2, r.stderr)
+        self.assertEqual(image.read_bytes()[:16], made[:16])
+        # A .pch from before the arguments were listed: UBT's response file beside it
+        # (X.h.pch, X.h.obj.rsp) is the compile that wrote it.
+        listed = (out / "Pch.h.pch").read_bytes()
+        (out / "Pch.h.pch").write_bytes(b"".join(line + b"\n" for line in listed.split(b"\n")[:3]))
+        (out / "Pch.h.obj.rsp").write_bytes((src / "pch.rsp").read_bytes())
+        from_another_build()
+        r = subprocess.run([shim, "@use.rsp"], cwd=src, capture_output=True, text=True, env=env)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("made it again for this one", r.stderr)
+        self.assertIn("parse from the image", r.stderr)
+        # Without either it cannot be made again: it is deleted, said once, and the header read.
+        (out / "Pch.h.obj.rsp").unlink()
+        from_another_build()
+        r = subprocess.run([shim, "@use.rsp"], cwd=src, capture_output=True, text=True, env=env)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("it could not be made again", r.stderr)
+        self.assertNotIn("from the image", r.stderr)
+        self.assertFalse(image.exists())
+        self.assertEqual(Path(f"{out / 'use.cpp.obj'}.ucc.ll").read_bytes(), from_image)
+        r = subprocess.run([shim, "--ucc-pch-image", str(out / "Pch.h.pch")], cwd=src, capture_output=True, text=True, env=env)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        (out / "Pch.h.pch").write_bytes(listed)
+        image.write_bytes(made)
+        # ucc-build checks the image of each PCH its compiles use, which UBT kept, before it
+        # starts them, and says in its summary what it made again.
+        from_another_build()
+        lines = (src / "use.rsp").read_text(encoding="utf-8").splitlines()
+        (self.root / "pch-actions.json").write_text(json.dumps({"Actions": [
+            {"Id": 1, "Type": "Compile", "CommandPath": shim, "CommandArguments": f'@"{src / "use.rsp"}"', "ResponseFileContents": lines,
+             "WorkingDirectory": str(src), "ProducedItems": [str(out / "use.cpp.obj")]}]}), encoding="utf-8")
+        r = subprocess.run([os.environ["UCC_TEST_BUILD"], "run", str(self.root / "pch-actions.json")], cwd=src, capture_output=True, text=True,
+                           env=dict(env, UCC_VERBOSE="0"))
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(r.stdout.count("precompiled header images: 1 made by another build of ucc and made again"), 2, r.stdout)
+        self.assertEqual(image.read_bytes()[:16], made[:16])
+        r = subprocess.run([os.environ["UCC_TEST_BUILD"], "run", str(self.root / "pch-actions.json")], cwd=src, capture_output=True, text=True,
+                           env=dict(env, UCC_VERBOSE="0"))
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertNotIn("precompiled header images", r.stdout)
 
         # clang-cl itself takes Pch.h.pch for /FI Pch.h, and cannot read it...
         clang_cl = (self.root / "toolchain" / "bin" / "ucc.cfg").read_text(encoding="utf-8").split("\n")[0].split(" = ", 1)[1]

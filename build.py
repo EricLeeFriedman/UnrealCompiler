@@ -71,8 +71,8 @@ COMPONENTS = {
     "server_core": (["src/server/" + f for f in ("args.cpp", "cc_args.cpp", "client.cpp", "config.cpp", "os_posix.cpp",
                                                  "os_win32.cpp", "protocol.cpp")], ["base"]),
     "cc": (["src/server/cc_compile.cpp", "src/server/cc_share.cpp"], ["server_core", "sema", "ir"]),
-    "exec_core": (["src/exec/" + f for f in ("cmdline.cpp", "graph.cpp", "history.cpp", "json.cpp", "report.cpp",
-                                             "run.cpp", "sys_posix.cpp", "sys_win32.cpp", "uba.cpp")],
+    "exec_core": (["src/exec/" + f for f in ("cmdline.cpp", "graph.cpp", "history.cpp", "json.cpp", "pch_images.cpp",
+                                             "report.cpp", "run.cpp", "sys_posix.cpp", "sys_win32.cpp", "uba.cpp")],
                   ["server_core", "base"]),
 }
 

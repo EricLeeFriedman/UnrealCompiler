@@ -15,6 +15,8 @@
 // header and its object) is compiled by our frontend and LLVM instead (cc_compile.h), in a
 // second process of this program started as `clang-cl.exe --ucc-frontend <the same arguments>`.
 // When that does not end in an object, the compile goes on as above, so clang-cl compiles it.
+// `clang-cl.exe --ucc-pch-image <pch>` makes the image of a .pch of ours again when another build
+// of ucc made it (cc_refresh_pch_image), as ucc-build asks before a build.
 //
 // Settings come from ucc.cfg next to this executable (see config.h). Environment switches:
 //   UCC_DISABLE=1         skip the server and run the real compiler directly
@@ -78,6 +80,7 @@ static const char kFrontendFlag[] = "--ucc-frontend";
 static const char kStageIrFlag[] = "--ucc-stage=ir";
 static const char kStageLlvmFlag[] = "--ucc-stage=llvm";
 static const char kShareFlag[] = "--ucc-share";
+static const char kPchImageFlag[] = "--ucc-pch-image";
 
 struct Shim {
     Arena* arena;
@@ -363,6 +366,24 @@ static int share_main(Shim* shim, int argc, char** argv) {
     return 0;
 }
 
+// `clang-cl.exe --ucc-pch-image <pch>`: makes the image of a .pch of ours again if another build
+// of ucc made it (cc_refresh_pch_image), and exits with what became of it (CcImageState).
+static int pch_image_main(Shim* shim, int argc, char** argv) {
+    Slice<Str> args = cc_args_from_native(shim->arena, os_args(shim->arena, argc, argv));
+    if (args.count != 2) {
+        errf("ucc: %s takes one .pch\n", kPchImageFlag);
+        return kShimFailure;
+    }
+#ifndef _WIN32
+    heap_allow_begin("opendir in the frontend's directory listing (POSIX)");
+#endif
+    CcImageState state = cc_refresh_pch_image(shim->arena, frontend_settings(shim), args[1]);
+#ifndef _WIN32
+    heap_allow_end();
+#endif
+    return state;
+}
+
 // Exits when our frontend made the object; returns when clang-cl has to compile it.
 static void try_frontend(Shim* shim) {
     Arena* arena = shim->arena;
@@ -502,6 +523,7 @@ static int shim_main(int argc, char** argv) {
 
     if (argc > 1 && strcmp(argv[1], kFrontendFlag) == 0) return frontend_child(&shim, argc, argv);
     if (argc > 1 && strcmp(argv[1], kShareFlag) == 0) return share_main(&shim, argc, argv);
+    if (argc > 1 && strcmp(argv[1], kPchImageFlag) == 0) return pch_image_main(&shim, argc, argv);
     // A half of a split compile: the rest is the compile's own command line.
     shim.stage = stage_flag(argc, argv, 1);
     shim.args = os_args(&arena, argc, argv);

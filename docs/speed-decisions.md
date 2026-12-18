@@ -63,7 +63,10 @@ same bytes with and without them; run that check before suspecting them.
 - **Risks:** correctness: an image used for a compile it does not fit (other predefines, packing,
   language, working folder, compiler build, or `__DATE__`/`__TIME__` in the header). Each of these
   is checked and falls back to text; a missed condition would be a silent wrong parse. Disk: over
-  3 GB for an editor build.
+  3 GB for an editor build. After a package upgrade the images are the old build's: ucc-build,
+  and otherwise the first compile that finds one, makes each again from the arguments the `.pch`
+  lists, from the headers as they are then; a header changed without UBT compiling the PCH again
+  would be read as changed, which a compile reading it as text does too.
 - **Measured:** preprocessing and parsing 119 s to 28 s on the 179 files
   ([build-scheduler.md](build-scheduler.md)).
 

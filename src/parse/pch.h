@@ -69,6 +69,11 @@ bool pch_write(const char* path, const Pp* pp, const PpOptions& options, u32 pac
 // way.
 bool pch_read(const char* path, const PpOptions& options, u32 pack, u64 stamp, bool* torn);
 
+// True if the file at `path` is an image that another build of this program wrote (or one in an
+// earlier format): pch_read turns it down for every compile, and this build would make it again.
+// False for an image of this build's, and for a file that is not an image at all or is missing.
+bool pch_from_other_program(const char* path);
+
 // Gives back the memory of every placed arena, after pch_read put an image there: the views of
 // the file and what the compile added after them. The structs that the image holds go with it,
 // so nothing of the state it was part of (its Pp, Parser, PpSession) may be used or destroyed

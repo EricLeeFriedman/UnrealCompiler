@@ -127,6 +127,11 @@ bool os_append_file(OsStr path, Bytes bytes);   // one write at the end, shared 
 bool os_replace_file(OsStr from, OsStr to);     // a rename that replaces `to`
 void os_delete_file(OsStr path);
 void os_make_dir(OsStr path);                   // one level; an existing directory is fine
+// An exclusive lock on the file at `path`, created if missing, shared with other processes:
+// waits until no other holds it. Held until os_unlock_file, or until the process ends however it
+// ends. 0 if the file cannot be opened or locked.
+u64 os_lock_file(OsStr path);
+void os_unlock_file(u64 lock);
 OsStr os_null_device(Arena* arena);
 // Whether Unreal Build Accelerator's detours are loaded in this process: UBA runs it, on this
 // machine or on a remote agent (docs/distributed-builds.md).

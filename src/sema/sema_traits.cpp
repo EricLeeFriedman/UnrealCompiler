@@ -1379,6 +1379,82 @@ static bool chosen_deleted(Sema* s, u32 fn) {
     return fx != nullptr && (fx->extra & kSyntaxDeleted);
 }
 
+Answer class_assignable(Sema* s, QualType cls, QualType source, bool rvalue, bool object, u32 depth, bool as_base);
+
+// Whether every base and member of class `def` is assigned, from an rvalue or an lvalue, as the
+// copy or move assignment a class is given or defaults does it. `others`: it declares an operator= that
+// something else may choose.
+static Answer members_assignable_walk(Sema* s, u32 def, u32 env, bool rvalue, bool others, u32 depth) {
+    const Parser* p = s->p;
+    Why why = Why::None;
+    Answer no = others ? Answer::Unknown : Answer::No;
+    if (p->decls.data[def].flags & kDeclUnion) return Answer::Unknown;
+    Answer result = Answer::Yes;
+    const BaseSpec* bases = nullptr;
+    u32 base_count = 0;
+    if (!class_bases(s, def, env, &bases, &base_count, &why)) return Answer::Unknown;
+    for (u32 i = 0; i < base_count; ++i) {
+        if (bases[i].is_virtual) return Answer::Unknown;
+        Answer base = class_assignable(s, canonical(s, type_record(s, bases[i].decl, bases[i].inst)) & ~kQualMask, 0, rvalue, false, depth + 1, true);
+        if (base == Answer::No) return no;
+        if (base == Answer::Unknown) result = Answer::Unknown;
+    }
+    for (u32 child = p->decls.data[def].first_child; child != 0; child = p->decls.data[child].next) {
+        const Decl& d = p->decls.data[child];
+        if (d.kind == DeclKind::Class && (d.reserved & kClassAnonymousMember)) {
+            // An anonymous union or struct: assigned bit for bit where all it holds is, as
+            // TObjectPtr's "union { FObjectPtr ObjectPtr; T* DebugPtr; };" is.
+            QualType inner = type_record(s, tag_key(s, child), env);
+            Entity held = {};
+            u32 facts = 0;
+            if (inner == 0 || is_unresolved(s, inner) || !member_class(s, inner, &held) || !class_facts(s, held.decl, held.inst, &facts, &why, 0)) return Answer::Unknown;
+            // (A copy needs only what it holds to copy bit for bit: an iterator's own move
+            // assignment does not keep common_iterator's _Variantish from being copied.)
+            u32 against = kClassUnknown | kClassNonTrivialCopyAssign | kClassDeletedCopy | (rvalue ? kClassNonTrivialMoveAssign : 0u);
+            if (facts & against) return Answer::Unknown;
+            if (facts & kClassReferenceOrConst) return no;
+            continue;
+        }
+        if (d.kind != DeclKind::Field) continue;
+        QualType member = decl_type(s, child, env);
+        if (member == 0 || is_unresolved(s, member)) return Answer::Unknown;
+        u32 quals = 0;
+        Type m = element_type(s, member, &quals);
+        QualType whole = canonical(s, member);
+        const Type mc = type_of(s, whole);
+        if (mc.kind == TypeKind::LValueRef || mc.kind == TypeKind::RValueRef) return no;
+        if (m.kind == TypeKind::Record) {
+            if (quals & kQualConst) return Answer::Unknown;  // (only a const operator= of its own)
+            QualType inner = whole;
+            while (type_of(s, inner).kind == TypeKind::Array) inner = canonical(s, type_of(s, inner).a);
+            Answer a = class_assignable(s, inner & ~kQualMask, 0, rvalue, false, depth + 1, false);
+            if (a == Answer::No) return no;
+            if (a == Answer::Unknown) result = Answer::Unknown;
+            continue;
+        }
+        if (quals & kQualConst) return no;
+        // (A lambda's closure: by the assignment it is given, defaulted where it captures nothing
+        // and deleted where it captures, [expr.prim.lambda.closure]/13.)
+        if (m.kind == TypeKind::Closure) {
+            if (!lambda_captures_nothing(s, m.a)) return no;
+            continue;
+        }
+        if (!is_scalar_type(m)) result = Answer::Unknown;
+    }
+    return result;
+}
+
+// (Remembered by the class and how it is assigned: classes share members, and walking each as a tree
+// takes time exponential in the depth. A class met again while it is being worked out is not known.)
+static Answer members_assignable(Sema* s, u32 def, u32 env, bool rvalue, bool others, u32 depth) {
+    u64 key = (u64{def} << 32) | (u64{env} << 2) | (rvalue ? 1u : 0u) | (others ? 2u : 0u);
+    if (const u32* known = s->assignable_members.find(key)) return *known == 4 ? Answer::Unknown : static_cast<Answer>(*known - 1);
+    s->assignable_members.put(key, 4);
+    Answer result = members_assignable_walk(s, def, env, rvalue, others, depth);
+    s->assignable_members.put(key, static_cast<u32>(result) + 1);
+    return result;
+}
+
 // Whether an lvalue of class `cls` (canonical, no qualifiers) can be assigned an object of
 // itself, or of `source` (0: itself), a class derived from it: a const lvalue of it, or with
 // `rvalue` one about to end. (`object`: what is assigned to is not an lvalue, which only an
@@ -1398,6 +1474,7 @@ Answer class_assignable(Sema* s, QualType cls, QualType source, bool rvalue, boo
     // constructor, a destructor.
     bool declares = false;
     bool others = false;
+    bool copy_assign_ok = false;  // it declares a copy assignment that is not deleted
     const u32* assigns = p->names.find((u64{scope} << 32) | (kNameOperatorTok + static_cast<u32>(Tok::Equal)));
     for (u32 x = assigns != nullptr ? *assigns : 0; x != 0; x = p->decls.data[x].prev_named) {
         const Decl& d = p->decls.data[x];
@@ -1415,6 +1492,8 @@ Answer class_assignable(Sema* s, QualType cls, QualType source, bool rvalue, boo
         if (tc.kind == TypeKind::LValueRef || tc.kind == TypeKind::RValueRef) taken = canonical(s, tc.a);
         if ((taken & ~kQualMask) == cls) {
             declares = true;
+            const DeclSyntax* sx = syntax_or_null(s, x);
+            if (tc.kind == TypeKind::LValueRef && !(sx != nullptr && (sx->extra & kSyntaxDeleted))) copy_assign_ok = true;
         } else {
             others = true;
         }
@@ -1488,6 +1567,13 @@ Answer class_assignable(Sema* s, QualType cls, QualType source, bool rvalue, boo
         if (ft.kind != TypeKind::Function || ft.c != 1) return Answer::Unknown;
         rvalue = canonical_type(s, s->type_lists.data[ft.b]).kind == TypeKind::RValueRef;
         others = false;
+        if (rvalue && copy_assign_ok) {
+            // (A move assignment defaulted that would be deleted, a member's move deleted, is
+            // ignored by overload resolution: the copy assignment is chosen, [class.copy.assign]/10.)
+            Answer moved = members_assignable(s, def, env, true, false, depth);
+            if (moved != Answer::No) return moved;
+            rvalue = false;
+        }
     } else {
         // The one it is given: one that moves where it declares no copy constructor, move
         // constructor or destructor, else one that copies, which is deleted where it declares
@@ -1498,61 +1584,7 @@ Answer class_assignable(Sema* s, QualType cls, QualType source, bool rvalue, boo
         rvalue = moves;
     }
     // Given or defaulted: every base and member assigned in the same way.
-    Answer no = others ? Answer::Unknown : Answer::No;
-    if (p->decls.data[def].flags & kDeclUnion) return Answer::Unknown;
-    Answer result = Answer::Yes;
-    const BaseSpec* bases = nullptr;
-    u32 base_count = 0;
-    if (!class_bases(s, def, env, &bases, &base_count, &why)) return Answer::Unknown;
-    for (u32 i = 0; i < base_count; ++i) {
-        if (bases[i].is_virtual) return Answer::Unknown;
-        Answer base = class_assignable(s, canonical(s, type_record(s, bases[i].decl, bases[i].inst)) & ~kQualMask, 0, rvalue, false, depth + 1, true);
-        if (base == Answer::No) return no;
-        if (base == Answer::Unknown) result = Answer::Unknown;
-    }
-    for (u32 child = p->decls.data[def].first_child; child != 0; child = p->decls.data[child].next) {
-        const Decl& d = p->decls.data[child];
-        if (d.kind == DeclKind::Class && (d.reserved & kClassAnonymousMember)) {
-            // An anonymous union or struct: assigned bit for bit where all it holds is, as
-            // TObjectPtr's "union { FObjectPtr ObjectPtr; T* DebugPtr; };" is.
-            QualType inner = type_record(s, tag_key(s, child), env);
-            Entity held = {};
-            u32 facts = 0;
-            if (inner == 0 || is_unresolved(s, inner) || !member_class(s, inner, &held) || !class_facts(s, held.decl, held.inst, &facts, &why, 0)) return Answer::Unknown;
-            // (A copy needs only what it holds to copy bit for bit: an iterator's own move
-            // assignment does not keep common_iterator's _Variantish from being copied.)
-            u32 against = kClassUnknown | kClassNonTrivialCopyAssign | kClassDeletedCopy | (rvalue ? kClassNonTrivialMoveAssign : 0u);
-            if (facts & against) return Answer::Unknown;
-            if (facts & kClassReferenceOrConst) return no;
-            continue;
-        }
-        if (d.kind != DeclKind::Field) continue;
-        QualType member = decl_type(s, child, env);
-        if (member == 0 || is_unresolved(s, member)) return Answer::Unknown;
-        u32 quals = 0;
-        Type m = element_type(s, member, &quals);
-        QualType whole = canonical(s, member);
-        const Type mc = type_of(s, whole);
-        if (mc.kind == TypeKind::LValueRef || mc.kind == TypeKind::RValueRef) return no;
-        if (m.kind == TypeKind::Record) {
-            if (quals & kQualConst) return Answer::Unknown;  // (only a const operator= of its own)
-            QualType inner = whole;
-            while (type_of(s, inner).kind == TypeKind::Array) inner = canonical(s, type_of(s, inner).a);
-            Answer a = class_assignable(s, inner & ~kQualMask, 0, rvalue, false, depth + 1, false);
-            if (a == Answer::No) return no;
-            if (a == Answer::Unknown) result = Answer::Unknown;
-            continue;
-        }
-        if (quals & kQualConst) return no;
-        // (A lambda's closure: by the assignment it is given, defaulted where it captures nothing
-        // and deleted where it captures, [expr.prim.lambda.closure]/13.)
-        if (m.kind == TypeKind::Closure) {
-            if (!lambda_captures_nothing(s, m.a)) return no;
-            continue;
-        }
-        if (!is_scalar_type(m)) result = Answer::Unknown;
-    }
-    return result;
+    return members_assignable(s, def, env, rvalue, others, depth);
 }
 
 // Whether class `cls` (canonical, no qualifiers) takes assignments only from "using Base::operator=;"

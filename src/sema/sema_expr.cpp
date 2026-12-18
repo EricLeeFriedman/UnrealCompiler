@@ -7099,6 +7099,11 @@ Expr operator_expr(Typer* t, Tok op, u32 name, const Expr* operands, u32 count, 
                 }
             }
             judge_chosen(t, r.decl);
+            if (!t->judging && !t->in_template && t->body_inst == 0 && s->unevaluated == 0 && !s->p->lang_c && r.inst == 0 && !r.reversed && r.worst == 1 &&
+                s->p->decls.data[r.decl].kind == DeclKind::Function && !(s->p->decls.data[r.decl].flags & kDeclTemplated)) {
+                const DeclSyntax* dx = syntax_or_null(s, r.decl);
+                if (dx != nullptr && (dx->extra & kSyntaxDeleted)) t->deleted_operator = true;
+            }
             // Against the built-in operator: a function that takes the operands exactly wins,
             // and so does one that needs no constructor or conversion function where the
             // built-in operator would need one for a class operand.
@@ -7328,7 +7333,11 @@ Expr unary_expr(Typer* t, const Node& n, u32 depth) {
         if (function == 0) return unknown();
         return prvalue(type_pointer(s, function));
     }
-    return operator_expr(t, op, kNameOperatorTok + static_cast<u32>(op), &e, 1, 0);
+    t->deleted_operator = false;
+    Expr made = operator_expr(t, op, kNameOperatorTok + static_cast<u32>(op), &e, 1, 0);
+    if (t->deleted_operator) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::DeletedFunction);
+    t->deleted_operator = false;
+    return made;
 }
 
 Expr binary_expr(Typer* t, const Node& n, u32 depth) {
@@ -7382,7 +7391,11 @@ Expr binary_expr(Typer* t, const Node& n, u32 depth) {
     if (op == Tok::Less || op == Tok::Greater || op == Tok::LessEqual || op == Tok::GreaterEqual) {
         rewritten = kNameOperatorTok + static_cast<u32>(Tok::Spaceship);
     }
-    return operator_expr(t, op, kNameOperatorTok + static_cast<u32>(op), operands, 2, rewritten);
+    t->deleted_operator = false;
+    Expr made = operator_expr(t, op, kNameOperatorTok + static_cast<u32>(op), operands, 2, rewritten);
+    if (t->deleted_operator) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::DeletedFunction);
+    t->deleted_operator = false;
+    return made;
 }
 
 // "a = b" for a class: operator= is always a member. The one the class is given without
@@ -15302,6 +15315,8 @@ static void check_using_declaration(Sema* s, u32 decl) {
     if ((d.flags & (kDeclTemplated | kDeclSpecialization | kDeclInheriting)) || (p->scopes.data[d.scope].flags & kScopeTemplated) || p->scopes.data[d.scope].kind == ScopeKind::TemplateParams) return;
     const PpToken& word = tok_at(s, d.tok);
     if (word.kind != Tok::Identifier || word.reserved != 0 || d.tok < 3 || !tok_is(s, d.tok - 1, Tok::ColonColon) || tok_is(s, d.tok + 1, Tok::Less)) return;
+    // ("using Base::Base;" inherits constructors, whatever Base is an alias of.)
+    if (tok_at(s, d.tok - 2).kind == Tok::Identifier && tok_at(s, d.tok - 2).ident == word.ident) return;
     u32 first = d.tok - 1;
     for (u32 steps = 0; steps < 16 && first >= 2 && tok_at(s, first - 1).kind == Tok::Identifier; ++steps) {
         first -= 1;

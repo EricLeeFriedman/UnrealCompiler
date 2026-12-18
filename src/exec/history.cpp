@@ -96,21 +96,32 @@ void history_apply(Graph* graph, Str history) {
         ++graph->timed_count;
     }
 
-    // A new file in a module most likely costs about what the module's other files do.
+    // A new file in a module most likely costs about what the module's other files do, in time
+    // and in memory (the memory weighs it for agents: uba_remote_weight).
     for (u32 g = 1; g < graph->groups.count && graph->timed_count != 0; ++g) {
         u64 sum = 0;
         u32 known = 0;
+        u64 peak_sum = 0;
+        u32 peaks = 0;
         for (u32 next = graph->groups[g].first; next != 0; next = graph->compiles[next - 1].next_in_group) {
             if (!timed[next - 1]) continue;
             sum += actions[next - 1].cost_ms;
             ++known;
+            if (actions[next - 1].peak_mb == 0) continue;
+            peak_sum += actions[next - 1].peak_mb;
+            ++peaks;
         }
         if (known == 0 || known == graph->groups[g].count) continue;
         u32 average = max_of<u32>(static_cast<u32>(sum / known), 1);
+        u32 peak_average = peaks != 0 ? static_cast<u32>(peak_sum / peaks) : 0;
         for (u32 next = graph->groups[g].first; next != 0; next = graph->compiles[next - 1].next_in_group) {
             if (timed[next - 1]) continue;
             actions[next - 1].cost_ms = average;
             actions[next - 1].flags |= kActionTimed;
+            if (peak_average != 0) {
+                actions[next - 1].peak_mb = peak_average;
+                actions[next - 1].flags |= kActionPeakEstimated;
+            }
             ++graph->estimated_count;
         }
     }
@@ -145,10 +156,13 @@ void put_history(Text* text, Graph* graph, Slice<ActionResult> results, Str old_
         written.find_or_add(key, 0, &added);
         if (!added) continue;  // two actions with one key: the first one's time stands
         u64 ms = results[i].wall_ns / 1000000;
-        // The peak an agent measured, or else the one an earlier build's agent did (a build that
-        // ran it here does not measure it).
+        // The peak an agent measured. One measured here can be far too low: a compile the
+        // compile server ran shows only the small process that handed it over. So a local
+        // measurement never lowers what an earlier build recorded, which weighs the action for
+        // agents (uba_remote_weight).
         u64 peak_mb = results[i].peak_bytes >> 20;
-        if (peak_mb == 0) peak_mb = graph->actions[i].peak_mb;
+        if (!results[i].remote && !(graph->actions[i].flags & kActionPeakEstimated))
+            peak_mb = max_of<u64>(peak_mb, graph->actions[i].peak_mb);
         put_entry(text, key, static_cast<u32>(min_of<u64>(max_of<u64>(ms, 1), 0xFFFFFFFFull)),
                   static_cast<u32>(min_of<u64>(peak_mb, 0xFFFFFFFFull)));
     }

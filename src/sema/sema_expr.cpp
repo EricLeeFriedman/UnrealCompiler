@@ -2113,14 +2113,27 @@ Expr auto_variable(Typer* t, u32 decl, u32 depth) {
     u32 star_quals[8] = {};
     u32 stars = 0;
     if (!is_auto) return unknown();
+    bool member_pointer = false;
     if (!simple_declarator(s, decl, &op)) {
         Tok ref = Tok::None;
-        if (!pointer_declarator(s, decl, star_quals, &stars, &ref)) return unknown();
+        if (!pointer_declarator(s, decl, star_quals, &stars, &ref)) {
+            // "auto A::*p = &A::m;" and "auto (A::*p)(int) = &A::f;": a pointer to member, the
+            // initializer's own type (the written parameters are the ones it has).
+            u32 name = s->p->decls.data[decl].tok;
+            for (u32 tok = sx->decl_first; tok < name && tok + 1 < sx->decl_end; ++tok) {
+                if (tok_is(s, tok, Tok::ColonColon) && tok_is(s, tok + 1, Tok::Star)) member_pointer = true;
+            }
+            if (!member_pointer) return unknown();
+        }
         op = Tok::Star;
     }
     Expr e = auto_source(t, decl, depth);
     if (e.type == 0) return unknown();
     const Type c = canonical_type(s, e.type);
+    if (member_pointer) {
+        if (c.kind != TypeKind::MemberPointer) return unknown();
+        return lvalue((canonical(s, e.type) & ~kQualMask) | quals);
+    }
     if (stars != 0) {
         // Pointers as many as written: what the innermost points to, qualified as "const auto"
         // says, and each pointer with the qualifiers written after its '*' (and, below the
@@ -4941,6 +4954,22 @@ Expr call_object(Typer* t, u64 call, u32 callee, u32 argc, u32 depth, u32 object
     if (argc < c.c || (argc > c.c && !(c.flags & (kTypeVariadic | kTypeNoProto)))) {
         t->invalid = true;
         return unknown();
+    }
+    if (t->judging) {
+        // (Judged: an argument that certainly does not convert to its parameter makes no call,
+        // "decltype(pf(make<const int&>::it()))" for a "void (*pf)(int&)".)
+        const Parser* p = s->p;
+        u32 arg = p->nodes.data[callee].next;
+        for (u32 i = 0; i < c.c && arg != 0; ++i, arg = p->nodes.data[arg].next) {
+            if (p->nodes.data[arg].kind == NodeKind::InitList || p->nodes.data[arg].kind == NodeKind::Pack) break;
+            Expr given = type_expr(t, arg, depth + 1);
+            QualType declared = canonical(s, s->type_lists.data[c.b + i]);
+            if (given.type == 0 || is_unresolved(s, given.type) || is_unresolved(s, declared)) continue;
+            if (expr_converts(s, given, declared) == 0) {
+                t->invalid = true;
+                return unknown();
+            }
+        }
     }
     if (call != 0) s->callees.put(call, (u64{0xFFFFFFFCu} << 32) | qt_index(function));
     return of_declared(s, c.a, false);
@@ -8124,8 +8153,55 @@ static bool declared_with_attributes(Sema* s, u32 decl) {
     return false;
 }
 
+// The same, but an array's "[" is not an attribute: only "[[", "__attribute__" and "__declspec".
+static bool declared_with_attribute_list(Sema* s, u32 decl) {
+    const DeclSyntax* x = syntax_or_null(s, decl);
+    if (x == nullptr) return true;
+    for (u32 t = x->spec_first; t < x->decl_end && t < s->p->toks.count; ++t) {
+        if (kw_at(s, t) == Kw::attribute || kw_at(s, t) == Kw::declspec || (tok_is(s, t, Tok::LSquare) && t + 1 < s->p->toks.count && tok_is(s, t + 1, Tok::LSquare))) return true;
+    }
+    return false;
+}
+
 // A class defined twice in one namespace or class, and a function of a namespace defined twice with
 // one type. Only the plain cases: no template, friend, specialization, attribute or requires-clause.
+// Whether two types of one variable's declarations cannot be the same type: the builtin types differ, a pointer
+// or a record or an array is declared as another, an array has two bounds, or they differ in const or volatile.
+// Only the sure cases, so a type this does not look into (a function, a reference, an enumeration against a
+// number, a character type of C) is not reported.
+static bool variable_types_conflict(const Sema* s, QualType a, QualType b, bool lang_c, u32 depth) {
+    if (depth > 8) return false;
+    QualType ca = canonical(s, a);
+    QualType cb = canonical(s, b);
+    if (ca == cb) return false;
+    if ((qt_quals(ca) ^ qt_quals(cb)) & (kQualConst | kQualVolatile)) return true;
+    const Type& ta = canonical_type(s, a);
+    const Type& tb = canonical_type(s, b);
+    auto sure = [](TypeKind k) { return k == TypeKind::Builtin || k == TypeKind::Pointer || k == TypeKind::Record || k == TypeKind::Array; };
+    if (ta.kind != tb.kind) {
+        if (ta.kind == TypeKind::Enum || tb.kind == TypeKind::Enum) return false;
+        return sure(ta.kind) && sure(tb.kind);
+    }
+    switch (ta.kind) {
+        case TypeKind::Builtin: {
+            if (lang_c) {
+                auto spelled = [](Builtin k) { return k == Builtin::WChar || k == Builtin::Char8 || k == Builtin::Char16 || k == Builtin::Char32; };
+                if (spelled(ta.builtin) || spelled(tb.builtin)) return false;
+            }
+            return ta.builtin != tb.builtin;
+        }
+        case TypeKind::Pointer: return variable_types_conflict(s, ta.a, tb.a, lang_c, depth + 1);
+        case TypeKind::Array: {
+            if ((ta.flags | tb.flags) & kTypeVariable) return false;
+            if (!((ta.flags | tb.flags) & kTypeIncomplete) && ta.b != tb.b) return true;
+            return variable_types_conflict(s, ta.a, tb.a, lang_c, depth + 1);
+        }
+        // (Not a specialization of a template or a class in one: those may be one type that two instances name.)
+        case TypeKind::Record: case TypeKind::Enum: return ta.d == 0 && tb.d == 0 && ta.a != tb.a;
+        default: return false;
+    }
+}
+
 static void check_redefinition(Sema* s, u32 decl) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
@@ -8149,6 +8225,51 @@ static void check_redefinition(Sema* s, u32 decl) {
             return;
         }
         return;
+    }
+    if ((d.kind == DeclKind::Var || d.kind == DeclKind::Param) && (d.flags & kDeclLocal)) {
+        // A variable declared where another variable (or a parameter) of its name is declared in the
+        // same block, "void f(int a) { int a; }". Only the plain cases: no template, extern, typedef.
+        if (d.kind == DeclKind::Param || d.name == 0 || d.name >= kNameSpecial || (d.flags & (kDeclTemplated | kDeclSpecialization | kDeclFriend | kDeclHidden | kDeclLambda | kDeclPack))) return;
+        const Scope& lhome = p->scopes.data[d.scope];
+        if (lhome.flags & kScopeTemplated) return;
+        if (lhome.kind != ScopeKind::Block && lhome.kind != ScopeKind::Function) return;
+        if (variable_is_extern(s, decl) || has_specifier(s, decl, Kw::typedef_) || declared_with_attributes(s, decl) || decl_is_dependent(s, decl)) return;
+        // (And those of the region around the outermost block of a function, "void f(int a) { int a; }", or of
+        // a statement's substatement, "if (int x = f()) { int x; }": C has the second only for none of them.)
+        u32 outer = 0;
+        if (lhome.kind == ScopeKind::Block && lhome.reserved != kScopeOfStatement && lhome.parent != 0) {
+            const Scope& around = p->scopes.data[lhome.parent];
+            if (around.kind == ScopeKind::Function || (!p->lang_c && around.kind == ScopeKind::Block && around.reserved == kScopeOfStatement)) outer = lhome.parent;
+        }
+        const u32* around_names = outer != 0 ? p->names.find((u64{outer} << 32) | d.name) : nullptr;
+        for (u32 pass = 0; pass < 2; ++pass) {
+            u32 first = pass == 0 ? d.prev_named : around_names != nullptr ? *around_names : 0;
+            for (u32 before = first, steps = 0; before != 0 && steps < 256; before = p->decls.data[before].prev_named, ++steps) {
+                const Decl& o = p->decls.data[before];
+                if (o.scope != (pass == 0 ? d.scope : outer) || (o.kind != DeclKind::Var && o.kind != DeclKind::Param) || (o.flags & (kDeclTemplated | kDeclSpecialization | kDeclFriend | kDeclHidden | kDeclLambda | kDeclPack))) continue;
+                if (o.kind == DeclKind::Var && (variable_is_extern(s, before) || has_specifier(s, before, Kw::typedef_))) continue;
+                sema_report(s, d.tok, DiagSeverity::Error, DiagCode::LocalRedefined);
+                return;
+            }
+        }
+        return;
+    }
+    if (d.kind == DeclKind::Var && d.name != 0 && d.name < kNameSpecial && !(d.flags & (kDeclTemplated | kDeclSpecialization | kDeclFriend | kDeclHidden | kDeclLambda | kDeclPack | kDeclLocal)) && d.prev_named != 0) {
+        // A variable of a namespace (or of a C file) declared again with another type, "extern int a[]; float a[1];".
+        const Scope& chome = p->scopes.data[d.scope];
+        if (!(chome.flags & kScopeTemplated) && chome.kind == ScopeKind::Namespace && !declared_with_attribute_list(s, decl) && !decl_is_dependent(s, decl) && !has_specifier(s, decl, Kw::typedef_)) {
+            for (u32 before = d.prev_named, steps = 0; before != 0 && steps < 256; before = p->decls.data[before].prev_named, ++steps) {
+                const Decl& o = p->decls.data[before];
+                if (o.scope != d.scope || o.kind != DeclKind::Var || (o.flags & (kDeclTemplated | kDeclSpecialization | kDeclFriend | kDeclHidden | kDeclLambda | kDeclPack | kDeclLocal))) continue;
+                if (declared_with_attribute_list(s, before) || has_specifier(s, before, Kw::typedef_) || decl_is_dependent(s, before)) continue;
+                QualType mine = decl_type(s, decl, 0);
+                QualType theirs = decl_type(s, before, 0);
+                if (mine == 0 || theirs == 0 || is_unresolved(s, mine) || is_unresolved(s, theirs)) continue;
+                if (!variable_types_conflict(s, mine, theirs, p->lang_c, 0)) continue;
+                sema_report(s, d.tok, DiagSeverity::Error, DiagCode::VariableConflicting);
+                return;
+            }
+        }
     }
     if (d.kind == DeclKind::Var && !p->lang_c) {
         // A variable of a namespace defined twice with one type, "int i; int i;" (in C++ each is a
@@ -14317,7 +14438,7 @@ QualType body_auto_type(Typer* t, u32 decl) {
         u32 star_quals[8] = {};
         u32 stars = 0;
         Tok ref = Tok::None;
-        if (!pointer_declarator(s, decl, star_quals, &stars, &ref)) return 0;
+        if (!pointer_declarator(s, decl, star_quals, &stars, &ref)) return canonical_type(s, e.type).kind == TypeKind::MemberPointer ? e.type : 0;
         return ref == Tok::None ? e.type : type_reference(s, e.type, ref == Tok::AmpAmp);
     }
     if (op == Tok::Amp) return type_reference(s, e.type, false);

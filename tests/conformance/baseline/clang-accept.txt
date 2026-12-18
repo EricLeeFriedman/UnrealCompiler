@@ -387,6 +387,7 @@ SemaCXX/cxx20-constinit.cpp
 SemaCXX/cxx23-assume-disabled.cpp
 SemaCXX/cxx2a-lambda-equals-this.cpp
 SemaCXX/cxx2a-virtual-base-used.cpp
+SemaCXX/cxx2b-deducing-this-constexpr.cpp
 SemaCXX/cxx2b-overloaded-operator-pedantic.cpp
 SemaCXX/cxx2b-static-operator.cpp
 SemaCXX/cxx2c-attributes.cpp

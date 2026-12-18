@@ -1265,7 +1265,7 @@ bool declarator_level(Parser* p, Declarator* d, u32 flags, u8* first, bool top) 
                 while (at_kw(p, Kw::static_) || at_kw(p, Kw::const_) || at_kw(p, Kw::volatile_) || at_kw(p, Kw::restrict_)) bump(p);
                 if (at(p, Tok::Star) && peek(p).kind == Tok::RSquare) bump(p);
             }
-            bool ok = at(p, Tok::RSquare) || parse_assignment_expression(p);
+            bool ok = at(p, Tok::RSquare) || (((flags & kDeclaratorNew) && d->first_bound == 0) ? parse_expression(p) : parse_assignment_expression(p));
             nest_end(p, saved);
             if (!ok || !expect(p, Tok::RSquare, "expected ']' after the array bound")) return false;
             if (d->first_bound == 0) d->first_bound = p->node;
@@ -1287,7 +1287,7 @@ bool at_decl_specifier_keyword(Kw k) {
         case Kw::typedef_: case Kw::static_: case Kw::extern_: case Kw::register_: case Kw::thread_local_: case Kw::thread:
         case Kw::constexpr_: case Kw::constinit_: case Kw::consteval_: case Kw::inline_: case Kw::friend_: case Kw::mutable_:
         case Kw::class_: case Kw::struct_: case Kw::union_: case Kw::interface_: case Kw::enum_: case Kw::forceinline:
-        case Kw::virtual_: case Kw::explicit_: case Kw::const_: case Kw::volatile_: case Kw::noreturn_:
+        case Kw::virtual_: case Kw::explicit_: case Kw::const_: case Kw::volatile_: case Kw::noreturn_: case Kw::unaligned:
             return true;
         default: return false;
     }
@@ -2737,7 +2737,14 @@ bool starts_declaration(Parser* p) {
                 if (peek(p).kind != Tok::LParen) return true;
                 // ("auto (*p)[3] = &a;" declares; "auto(x)" is a cast.)
                 Tok inside = p->pos + 2 < p->toks.count ? p->toks.data[p->pos + 2].kind : Tok::None;
-                return inside == Tok::Star || inside == Tok::Amp || inside == Tok::AmpAmp;
+                if (inside == Tok::Star || inside == Tok::Amp || inside == Tok::AmpAmp) return true;
+                // ("auto (a::*p)(void) = &a::f;": a pointer to member.)
+                u32 q = p->pos + 2;
+                while (q + 1 < p->toks.count && (p->toks.data[q].kind == Tok::Identifier || p->toks.data[q].kind == Tok::ColonColon)) {
+                    if (p->toks.data[q].kind == Tok::ColonColon && p->toks.data[q + 1].kind == Tok::Star) return true;
+                    ++q;
+                }
+                return false;
             }
             case Kw::decltype_:
             case Kw::typename_:

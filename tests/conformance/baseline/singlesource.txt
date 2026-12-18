@@ -79,6 +79,7 @@ Regression/C/bigstack.c
 Regression/C/callargs.c
 Regression/C/casts.c
 Regression/C/compare.c
+Regression/C/float16-smoke.c
 Regression/C/globalrefs.c
 Regression/C/matrixTranspose.c
 Regression/C/pointer_arithmetic.c

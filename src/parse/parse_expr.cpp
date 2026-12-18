@@ -1705,7 +1705,17 @@ bool parse_requires_expression(Parser* p) {
         u32 first_tok = 0;
         u32 end_tok = 0;
         u32 constraint_tok = 0;
-        if (at_kw(p, Kw::typename_)) {
+        bool type_requirement = at_kw(p, Kw::typename_);
+        if (type_requirement) {
+            // "typename T::type();" is an expression (a functional cast), not a type requirement.
+            Mark mark = look_begin(p);
+            bump(p);
+            NameInfo probe = {};
+            bool named = parse_name(p, &probe, kNameWantType);
+            type_requirement = !(named && (at(p, Tok::LParen) || at(p, Tok::LBrace)));
+            look_end(p, mark);
+        }
+        if (type_requirement) {
             form = 1;
             bump(p);
             first_tok = p->pos;

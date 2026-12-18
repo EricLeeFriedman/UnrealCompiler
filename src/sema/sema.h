@@ -509,6 +509,8 @@ enum class DiagCode : u16 {
     FunctionRedefined,
     VariableRedefined,
     EnumeratorRedefined,
+    LocalRedefined,
+    VariableConflicting,
     FunctionWithoutType,
     Count,
 };

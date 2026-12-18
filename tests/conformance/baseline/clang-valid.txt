@@ -590,6 +590,7 @@ CodeGen/attr-error.c
 CodeGen/attr-func-def.c
 CodeGen/attr-function-return.cpp
 CodeGen/attr-leaf.c
+CodeGen/attr-loader-uninitialized.c
 CodeGen/attr-maybeundef-template.cpp
 CodeGen/attr-maybeundef.c
 CodeGen/attr-minsize.cpp
@@ -915,7 +916,14 @@ CodeGen/ms-anonymous-struct.c
 CodeGen/ms-barriers-intrinsics.c
 CodeGen/ms-declspecs.c
 CodeGen/ms-declspecs.cpp
+CodeGen/ms-inline-asm-64.c
 CodeGen/ms-inline-asm-EVEN.c
+CodeGen/ms-inline-asm-align.c
+CodeGen/ms-inline-asm-enums.cpp
+CodeGen/ms-inline-asm-functions.c
+CodeGen/ms-inline-asm-static-variable.c
+CodeGen/ms-inline-asm-variables.c
+CodeGen/ms-inline-asm.cpp
 CodeGen/ms-intrinsics-cpuid.c
 CodeGen/ms-mm-align.c
 CodeGen/ms-volatile.c
@@ -926,6 +934,7 @@ CodeGen/ms_struct-bitfield-2.c
 CodeGen/ms_struct-bitfield-3.c
 CodeGen/ms_struct-bitfield-init.c
 CodeGen/ms_struct.c
+CodeGen/ms_this.cpp
 CodeGen/msvc_pragma_alloc_text.cpp
 CodeGen/mult-alt-x86.c
 CodeGen/no-builtin-2.c
@@ -993,6 +1002,8 @@ CodeGen/pragma-visibility.c
 CodeGen/preferred_name-chain.cpp
 CodeGen/preferred_name.cpp
 CodeGen/prefetch-addr-spaces.c
+CodeGen/private-extern-redef.c
+CodeGen/private-extern.c
 CodeGen/ps4-dllimport-dllexport.c
 CodeGen/pseudo-probe-emit.c
 CodeGen/push-hidden-visibility-subclass.cpp
@@ -1064,6 +1075,7 @@ CodeGen/typedef.c
 CodeGen/types.c
 CodeGen/uint128_t.c
 CodeGen/unaligned-decl.c
+CodeGen/unaligned-expr.c
 CodeGen/unaligned-field.c
 CodeGen/unaligned-memcpy.c
 CodeGen/union-align.c
@@ -1088,6 +1100,7 @@ CodeGen/vector-scalar.c
 CodeGen/vector.c
 CodeGen/vectorcall.c
 CodeGen/vfprintf.c
+CodeGen/visibility.c
 CodeGen/vla-2.c
 CodeGen/vla-3.c
 CodeGen/vla.c
@@ -1698,6 +1711,8 @@ CodeGenCXX/mips-size_t-ptrdiff_t.cpp
 CodeGenCXX/move-assignment.cpp
 CodeGenCXX/ms-constexpr-static-data-member.cpp
 CodeGenCXX/ms-inheriting-ctor.cpp
+CodeGenCXX/ms-inline-asm-fields.cpp
+CodeGenCXX/ms-inline-asm-return.cpp
 CodeGenCXX/ms-integer-static-data-members-exported.cpp
 CodeGenCXX/ms-integer-static-data-members.cpp
 CodeGenCXX/ms-local-vft-alias-comdat.cpp

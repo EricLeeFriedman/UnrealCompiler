@@ -966,7 +966,9 @@ bool deduce_arg(Deduction* d, const TArg& pattern, const TArg& arg) {
         case ArgKind::ValueParam: {
             int slot = slot_of(d, static_cast<u32>(pattern.value));
             if (slot < 0) return true;
-            if (arg.kind != ArgKind::Value && arg.kind != ArgKind::ValueParam) return false;
+            // (Ordering two partial specializations, an expression of the other's parameters,
+            // "H<-N>" against "H<M>": M stands for it, as a value of its own.)
+            if (arg.kind != ArgKind::Value && arg.kind != ArgKind::ValueParam && !(d->ordering && arg.kind == ArgKind::Dependent)) return false;
             return bind_slot(d, slot, arg);
         }
         case ArgKind::Template: {
@@ -4609,6 +4611,37 @@ u32 sema_friend_definition(Sema* s, u32 fn, u32* inst) {
             *inst = cls_inst;
             return c;
         }
+    }
+    return 0;
+}
+
+u32 sema_friend_template_definition(Sema* s, u32 fn, u32 inst, u32* out) {
+    const Parser* p = s->p;
+    *out = 0;
+    if (inst == 0 || fn == 0) return 0;
+    const Decl& d = p->decls.data[fn];
+    u32 tmpl = d.parent;
+    if (d.kind != DeclKind::Function || d.name == 0 || tmpl == 0 || p->decls.data[tmpl].kind != DeclKind::FunctionTemplate) return 0;
+    if (!((d.flags | p->decls.data[tmpl].flags) & kDeclFriend)) return 0;
+    if (d.init != 0 && p->nodes.data[d.init].kind == NodeKind::Body) return 0;
+    const Inst in = s->insts.data[inst];
+    if (in.tmpl != tmpl || in.arg_count != 0 || (in.flags & (kInstDependent | kInstRaw))) return 0;
+    u32 home = template_home_scope(p, tmpl);
+    if (p->scopes.data[home].kind != ScopeKind::Namespace) return 0;
+    QualType type = decl_type(s, fn, inst);
+    if (type == 0 || is_unresolved(s, type)) return 0;
+    const u32* latest = p->names.find((u64{home} << 32) | d.name);
+    u32 steps = 0;
+    for (u32 x = latest != nullptr ? *latest : 0; x != 0 && steps < 256; x = p->decls.data[x].prev_named, ++steps) {
+        const Decl& xd = p->decls.data[x];
+        if (x == tmpl || xd.kind != DeclKind::FunctionTemplate || xd.target == 0 || xd.scope != home || ((xd.flags | p->decls.data[xd.target].flags) & kDeclFriend)) continue;
+        u32 body = p->decls.data[xd.target].init;
+        if (body == 0 || p->nodes.data[body].kind != NodeKind::Body || !same_template_params(s, tmpl, x)) continue;
+        u32 made = function_template_inst(s, x, 0, s->targs.data + in.first_bind, in.bind_count);
+        QualType other = decl_type(s, xd.target, made);
+        if (other == 0 || is_unresolved(s, other) || canonical(s, other) != canonical(s, type)) continue;
+        *out = made;
+        return xd.target;
     }
     return 0;
 }

@@ -250,6 +250,11 @@ enum : u8 {
 // Scope::reserved of a lambda's parameter scope.
 inline constexpr u16 kScopeOfLambda = 2;
 inline constexpr u16 kScopeOfRequires = 3;  // the parameters of a requires-expression
+// Scope::reserved of a Block opened by an if, switch, while, for or catch: its declarations and those of its
+// substatement's outermost block are one region.
+inline constexpr u16 kScopeOfStatement = 4;
+// Scope::reserved of a Block made for the substatement of one of those that is not a block: its own region.
+inline constexpr u16 kScopeOfSubstatement = 5;
 
 struct Scope {
     ScopeKind kind;

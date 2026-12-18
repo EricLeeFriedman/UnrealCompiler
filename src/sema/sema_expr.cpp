@@ -11008,10 +11008,13 @@ static int expression_throws(Typer* t, u32 node, u32 depth) {
             if (t->function != 0 && p->decls.data[t->function].kind == DeclKind::Function && through != nullptr && static_cast<u32>(*through >> 32) == 0xFFFFFFFCu && static_cast<u32>(*through) == 0 && n.first != 0 &&
                 p->nodes.data[n.first].kind == NodeKind::Member && p->nodes.data[n.first].first != 0) {
                 // (A destructor named, "p->~T()": the object's own type is ended: its destructor
-                // and its members' and bases', or nothing for a scalar. Not where the operand
-                // is a class's base or a variable's initializer, "noexcept(declval<T>().~T())"
-                // of is_nothrow_destructible, whose answer there makes libc++'s iterator_traits of
-                // a type with no member types come out wrong: left as not told.)
+                // and its members' and bases', or nothing for a scalar. Only in a function: as
+                // the operand of a class's base or a variable's initializer, libc++'s
+                // "noexcept(declval<T>().~T())" of is_nothrow_destructible, a definite answer
+                // makes the concepts built on it decide, and four libcxx tests (range.take
+                // begin, zip iterator arithmetic and decrement, ranges::to) then fail on other
+                // gaps that the undecided answer kept out of reach. The answer there is right
+                // (true for a trivial destructor).)
                 const Node& dtor = p->nodes.data[n.first];
                 Expr object = type_expr(t, dtor.first, 0);
                 if (object.type == 0 || is_unresolved(s, object.type)) return -1;

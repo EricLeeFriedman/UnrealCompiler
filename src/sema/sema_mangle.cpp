@@ -927,9 +927,11 @@ bool put_function(Mangler* m, const Type& ft, bool special, u32 fn, bool templat
         QualType written_result = canonical(s, ft.a) == result ? ft.a : result;
         // A class or an enum returned by value is written with its qualifiers before it.
         // So is any other type returned with qualifiers: "const int f()" is "?BH".
-        // (Not a pointer: its own qualifiers are its code, "int* const f()" is "QEAH".)
+        // (Not a pointer: its own qualifiers are its code, "int* const f()" is "QEAH". Nor
+        // void: "const void f()" is "X", as clang-cl has it, ImmediatePhysics' GetManifoldPointData.)
+        bool is_void = rc.kind == TypeKind::Builtin && rc.builtin == Builtin::Void;
         if (rc.kind == TypeKind::Record || rc.kind == TypeKind::Enum || rc.kind == TypeKind::Vector ||
-            (rc.kind != TypeKind::Pointer && (qt_quals(result) & (kQualConst | kQualVolatile)) != 0)) {
+            (rc.kind != TypeKind::Pointer && !is_void && (qt_quals(result) & (kQualConst | kQualVolatile)) != 0)) {
             put(m, '?');
             put(m, qualifier_code(qt_quals(result)));
         }

@@ -3875,6 +3875,8 @@ bool construct(Eval* e, QualType type, const Value* args, const Expr* typed, u32
 
 }  // namespace
 
+bool function_is_constexpr(const Sema* s, u32 fn) { return is_constexpr_function(s, fn); }
+
 // Whether class type `record` is an aggregate the evaluator fills from a braced list: no
 // constructor or destructor of its own, nothing virtual, no bases, members that are all named.
 bool plain_aggregate(Sema* s, QualType record) {

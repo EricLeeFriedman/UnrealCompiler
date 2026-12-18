@@ -7414,7 +7414,10 @@ static void check_constexpr_variable(Sema* s, u32 decl) {
         sema_report(s, d.tok, DiagSeverity::Error, DiagCode::ConstexprNotConstant);
         return;
     }
-    const Node& init = p->nodes.data[d.init];
+    u32 init_node = d.init;
+    // ("constexpr int j(i);" too.)
+    if (p->nodes.data[init_node].kind == NodeKind::ParenInit && p->nodes.data[init_node].first != 0 && p->nodes.data[p->nodes.data[init_node].first].next == 0) init_node = p->nodes.data[init_node].first;
+    const Node& init = p->nodes.data[init_node];
     if (init.kind != NodeKind::Name || init.ref == 0 || init.ref >= p->decls.count) return;
     const Decl& other = p->decls.data[init.ref];
     if ((other.kind != DeclKind::Var && other.kind != DeclKind::Param) || has_specifier(s, init.ref, Kw::constexpr_) || has_specifier(s, init.ref, Kw::thread_local_)) return;
@@ -7426,6 +7429,46 @@ static void check_constexpr_variable(Sema* s, u32 decl) {
     // (A const number may be a constant, "const int n = 3;"; so may a reference or a class: not judged.)
     if ((oc.kind != TypeKind::Pointer && !(oc.kind == TypeKind::Builtin && oc.builtin != Builtin::Void)) || (qt_quals(canonical(s, other_type)) & kQualConst)) return;
     sema_report(s, init.tok, DiagSeverity::Error, DiagCode::ConstexprNotConstant);
+}
+
+// A constexpr variable whose initializer is a call of a function that is not constexpr,
+// "constexpr int x = f();" with "int f();", "constexpr int y(f());" or "constexpr int z = f()->E;":
+// an error, a call is no constant expression unless the function is constexpr ([expr.const]).
+// Only a plain function (no template, no member of a class template, no instance) that the
+// typing chose, in a variable of a namespace or a block that depends on no template parameter.
+static void check_constexpr_call(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if (d.kind != DeclKind::Var || d.init == 0 || (d.flags & (kDeclTemplated | kDeclSpecialization)) || !has_specifier(s, decl, Kw::constexpr_)) return;
+    if (p->scopes.data[d.scope].kind == ScopeKind::Class || (p->scopes.data[d.scope].flags & kScopeTemplated) || variable_is_extern(s, decl) || decl_is_dependent(s, decl) || p->lang_c) return;
+    u32 node = d.init;
+    for (u32 steps = 0; steps < 8 && node != 0; ++steps) {
+        const Node& n = p->nodes.data[node];
+        if (n.kind == NodeKind::ParenInit || n.kind == NodeKind::Paren) {
+            if (n.first == 0 || p->nodes.data[n.first].next != 0) return;
+            node = n.first;
+        } else if (n.kind == NodeKind::Member && n.first != 0) {
+            node = n.first;
+        } else {
+            break;
+        }
+    }
+    if (node == 0 || p->nodes.data[node].kind != NodeKind::Call) return;
+    Typer t = {};
+    t.s = s;
+    t.judging = true;
+    ++s->unevaluated;
+    Expr e = type_expr(&t, node, 0);
+    --s->unevaluated;
+    if (e.type == 0 || t.invalid) return;
+    const u64* chosen = s->callees.find(node_key(&t, node));
+    if (chosen == nullptr || (*chosen >> 32) != 0) return;
+    u32 fn = static_cast<u32>(*chosen);
+    if (fn == 0 || fn >= p->decls.count) return;
+    const Decl& f = p->decls.data[fn];
+    if (f.kind != DeclKind::Function || (f.flags & (kDeclTemplated | kDeclSpecialization)) || decl_is_dependent(s, fn) || function_is_constexpr(s, fn)) return;
+    if (p->scopes.data[f.scope].flags & kScopeTemplated) return;
+    sema_report(s, d.tok, DiagSeverity::Error, DiagCode::ConstexprNotConstant);
 }
 
 // Whether the type is, or is an array of, a class the translation unit never defines: not a
@@ -7454,7 +7497,15 @@ static void check_incomplete_object(Sema* s, u32 decl) {
     if (decl_is_dependent(s, decl)) return;
     QualType type = decl_type(s, decl, 0);
     if (type == 0 || is_unresolved(s, type)) return;
-    if (!never_defined_class(s, type)) return;
+    if (!never_defined_class(s, type)) {
+        // An object (or array of them) of an abstract class.
+        Type c = canonical_type(s, type);
+        while (c.kind == TypeKind::Array && c.a != 0) c = canonical_type(s, c.a);
+        if (c.kind == TypeKind::Record && c.a != 0 && !decl_is_dependent(s, c.a) && class_is_abstract(s, canonical(s, type_record(s, tag_key(s, c.a), c.d)) & ~kQualMask)) {
+            sema_report(s, d.tok, DiagSeverity::Error, DiagCode::AbstractClassObject);
+        }
+        return;
+    }
     sema_report(s, d.tok, DiagSeverity::Error, DiagCode::IncompleteObject);
 }
 
@@ -8487,6 +8538,14 @@ Expr new_expr(Typer* t, u32 node, u32 depth) {
             Expr size = prvalue(type_builtin(s, Builtin::ULongLong));
             OverloadResult r = resolve_call(s, t->function, own, kNameOperatorNew, own_inst, nullptr, &size, 1, false, nullptr, 0);
             if (r.kind == Overload::Chosen) note_callee(s, node_key(t, node), r.decl, r.inst);
+        }
+    }
+    {
+        // "new T" of an abstract class: no object of one is made.
+        const Type made = canonical_type(s, type);
+        if (made.kind == TypeKind::Record && !t->in_template && s->unevaluated == 0 && !decl_is_dependent(s, made.a) &&
+            class_is_abstract(s, canonical(s, type) & ~kQualMask)) {
+            sema_report(s, n.tok, DiagSeverity::Error, DiagCode::AbstractClassObject);
         }
     }
     return prvalue(type_pointer(s, canonical(s, type)));
@@ -14620,6 +14679,42 @@ struct StatementCheck {
     bool overflow;
 };
 
+// Whether control can run off the end of statement `node` into the next one, as far as is plain: an
+// assignment, an increment, an empty statement or block, an "if" that may skip its body or whose branch
+// does. Anything else (a call that might not return, a loop, a jump, a try) is taken not to.
+static bool statement_runs_on(const Sema* s, u32 node, u32 depth) {
+    const Parser* p = s->p;
+    if (node == 0 || depth > 32) return false;
+    const Node& t = p->nodes.data[node];
+    switch (t.kind) {
+        case NodeKind::Assign:
+        case NodeKind::Postfix: return true;
+        case NodeKind::Unary: return static_cast<Tok>(t.op) == Tok::PlusPlus || static_cast<Tok>(t.op) == Tok::MinusMinus;
+        case NodeKind::Null: {
+            // ("[[fallthrough]];" and "__attribute__((fallthrough));" are null statements with the word before them.)
+            for (u32 k = t.tok; k > 0 && t.tok - k < 8; --k) {
+                const PpToken& w = tok_at(s, k - 1);
+                if (w.kind == Tok::Semi || w.kind == Tok::LBrace || w.kind == Tok::RBrace || w.kind == Tok::Colon) break;
+                if (w.kind == Tok::Identifier && str_eq(ident_text(s, w.ident), str_lit("fallthrough"))) return false;
+            }
+            return true;
+        }
+        case NodeKind::Compound: return t.first == 0 || statement_runs_on(s, t.last, depth + 1);
+        case NodeKind::If: {
+            u32 then_branch = 0;
+            u32 else_branch = 0;
+            u32 count = 0;
+            for (u32 c = t.first; c != 0; c = p->nodes.data[c].next, ++count) {
+                if (count == 1) then_branch = c;
+                if (count == 2) else_branch = c;
+            }
+            if (t.op != 0 || count < 2) return false;
+            return else_branch == 0 || statement_runs_on(s, then_branch, depth + 1) || statement_runs_on(s, else_branch, depth + 1);
+        }
+        default: return false;
+    }
+}
+
 static void check_statements(StatementCheck* c, u32 node, u32 loops, u32 switches, u32 depth) {
     const Parser* p = c->s->p;
     for (; node != 0; node = p->nodes.data[node].next) {
@@ -14666,6 +14761,18 @@ static void check_statements(StatementCheck* c, u32 node, u32 loops, u32 switche
             case NodeKind::SehExcept:
             case NodeKind::SehFinally: break;
             default: continue;  // an expression, a declaration: no statement of this function inside
+        }
+        if (n.kind == NodeKind::Compound && (c->s->options.warnings & kWarnImplicitFallthrough)) {
+            // A case label right after a statement that is an assignment, an increment or a decrement: control
+            // runs into it ("[[fallthrough]];" is a null statement here; a call might not return, so is left).
+            for (u32 prev = 0, cur = n.first; cur != 0; prev = cur, cur = p->nodes.data[cur].next) {
+                NodeKind label = p->nodes.data[cur].kind;
+                if (prev == 0 || (label != NodeKind::Case && label != NodeKind::Default)) continue;
+                u32 last = prev;
+                for (u32 steps = 0; steps < 64 && (p->nodes.data[last].kind == NodeKind::Case || p->nodes.data[last].kind == NodeKind::Default); ++steps) last = p->nodes.data[last].last;
+                bool runs_on = last != 0 && statement_runs_on(c->s, last, 0);
+                if (runs_on) sema_report(c->s, p->nodes.data[cur].tok, DiagSeverity::Warning, DiagCode::ImplicitFallthrough);
+            }
         }
         if (depth < 200) check_statements(c, n.first, inner_loops, inner_switches, depth + 1);
     }
@@ -14786,6 +14893,7 @@ Str sema_print_expression_types(Sema* s, Arena* arena) {
     a.s = s;
     u64 start = arena->pos;
     parse_print_bodies(s->p, arena, annotate_expression, &a);
+    for (u32 decl = 1; decl < p->decls.count; ++decl) check_constexpr_call(s, decl);
     // The bodies of the template instances that calls resolved to: typing one may ask for more.
     for (u32 i = 0; i < s->body_insts.count; ++i) {
         Entity body = s->body_insts.data[i];

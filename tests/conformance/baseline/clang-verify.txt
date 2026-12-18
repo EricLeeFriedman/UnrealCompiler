@@ -509,6 +509,7 @@ SemaCXX/has_unique_object_reps_member_ptr.cpp
 SemaCXX/has_unique_object_reps_no_unique_addr.cpp
 SemaCXX/imaginary-constants.cpp
 SemaCXX/implicit-int.cpp
+SemaCXX/incomplete-array-extent.cpp
 SemaCXX/indirect-goto.cpp
 SemaCXX/invalid-if-constexpr.cpp
 SemaCXX/issue547.cpp

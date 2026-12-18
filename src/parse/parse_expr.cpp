@@ -1073,6 +1073,7 @@ bool parse_primary(Parser* p) {
                 }
                 eat(p, Tok::Ellipsis);
                 if (!eat(p, Tok::Comma)) break;
+                if (at(p, Tok::RParen)) ok = fail(p, "expected an expression after ','");  // ("__array_extent(int, )")
             }
             nest_end(p, saved);
             p->node = made;

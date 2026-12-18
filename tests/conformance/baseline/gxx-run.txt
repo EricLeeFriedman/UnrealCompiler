@@ -133,6 +133,11 @@ cpp1z/init-statement3.C
 cpp1z/init-statement7.C
 cpp23/charlit-encoding1.C
 cpp23/consteval-if3.C
+cpp23/explicit-obj-basic5.C
+cpp23/explicit-obj-by-value1.C
+cpp23/explicit-obj-by-value2.C
+cpp23/explicit-obj-by-value3.C
+cpp23/explicit-obj-default2.C
 cpp23/static-operator-call4.C
 cpp2a/bitfield1.C
 cpp2a/concepts-pr84140.C
@@ -186,7 +191,9 @@ expr/ptrmem4.C
 ext/alignof1.C
 ext/anon-struct7.C
 ext/builtin7.C
+ext/cleanup-2.C
 ext/cleanup-3.C
+ext/cleanup-4.C
 ext/complit4.C
 ext/cond2.C
 ext/cond3.C

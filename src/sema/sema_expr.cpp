@@ -4724,6 +4724,8 @@ Expr call_object(Typer* t, u64 call, u32 callee, u32 argc, u32 depth, u32 object
             }
             argc = expanded_count;
         }
+        // (Its first parameter the object, "[](this auto&& self)": not followed.)
+        if (u32 first_param = p->nodes.data[c.a].ref; first_param != 0 && (p->decls.data[first_param].reserved & kParamExplicitObject)) return unknown();
         const QualType* result = s->closure_results.find(closure_key(c.a, c.d, c.b));
         // (Parameters with defaults may be left out.)
         u32 required = 0;

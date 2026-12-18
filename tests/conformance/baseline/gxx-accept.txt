@@ -2064,12 +2064,17 @@ cpp23/constexpr-nonlit17.C
 cpp23/constexpr-nonlit7.C
 cpp23/cplusplus.C
 cpp23/decltype2.C
+cpp23/explicit-obj-basic1.C
 cpp23/explicit-obj-basic3.C
 cpp23/explicit-obj-basic4.C
+cpp23/explicit-obj-basic6.C
 cpp23/explicit-obj-basic7.C
 cpp23/explicit-obj-conv-op.C
 cpp23/explicit-obj-cxx-dialect-A.C
 cpp23/explicit-obj-lambda1.C
+cpp23/explicit-obj-ops-mem-assignment.C
+cpp23/explicit-obj-ops-mem-call.C
+cpp23/explicit-obj-ops-mem-subscript.C
 cpp23/explicit-obj-ops-non-mem-dep.C
 cpp23/explicit-obj-ops-requires-mem.C
 cpp23/explicit-obj-ops-requires-non-mem.C

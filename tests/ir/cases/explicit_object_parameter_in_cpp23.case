@@ -1,0 +1,14 @@
+struct S {
+  int v;
+  int by_value(this S self) { return self.v; }
+  int by_ref(this const S& self, int k) { return self.v + k; }
+  template <class T> int deduced(this T&& self, int k) { return self.v * k; }
+};
+struct D : S {};
+int run() {
+  S s{3};
+  const S c{4};
+  D d;
+  d.v = 5;
+  return s.by_value() + s.by_ref(4) * 10 + s.deduced(5) * 100 + c.deduced(2) + d.by_ref(1) + d.deduced(2);
+}

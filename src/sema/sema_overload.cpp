@@ -2070,14 +2070,24 @@ void add_candidate(Set* set, u32 decl, u32 inst, const Expr* object, const Expr*
     c.decl = fn;
     // "obj.f(args)" of a function declared "f(this Self&& self, ...)": the object is its first
     // argument, which is not judged here: the call is not known.
+    bool explicit_object = false;
     for (u32 child = p->decls.data[fn].first_child; child != 0; child = p->decls.data[child].next) {
-        if (p->decls.data[child].kind != DeclKind::Param) continue;
-        if (p->decls.data[child].reserved & kParamExplicitObject) {
-            set->list.push(c);
-            return;
-        }
+        if (p->decls.data[child].kind != DeclKind::Param || p->scopes.data[p->decls.data[child].scope].owner != fn) continue;
+        explicit_object = (p->decls.data[child].reserved & kParamExplicitObject) != 0;
         break;
     }
+    if (explicit_object && object != nullptr && object->type != 0 && argc < kMaxArgs) {
+        // The object is the first argument, converted to the "this" parameter, which is the
+        // function's first: the call is of a function that takes it as any other argument.
+        Expr shifted[kMaxArgs];  // plain-data-ok: filled below, up to argc + 1
+        shifted[0] = *object;
+        for (u32 i = 0; i < argc; ++i) shifted[i + 1] = args[i];
+        u32 before = set->list.count;
+        add_candidate(set, decl, inst, nullptr, shifted, argc + 1, reversed);
+        if (set->list.count > before) set->list.data[before].has_object = true;
+        return;
+    }
+    if (explicit_object) object = nullptr;  // (named by its class, "S::f(s, 1)": the object is the first argument)
     bool deduced = false;
     if (c.is_template) {
         // First what is cheap to see: a parameter that could not take its argument whatever
@@ -2219,7 +2229,7 @@ void add_candidate(Set* set, u32 decl, u32 inst, const Expr* object, const Expr*
         return;
     }
     // The object a member function is called on.
-    bool takes_object = is_member_function(s, fn) && !is_static_member(s, fn) && p->decls.data[fn].name != kNameConstructor;
+    bool takes_object = !explicit_object && is_member_function(s, fn) && !is_static_member(s, fn) && p->decls.data[fn].name != kNameConstructor;
     if (takes_object && (object == nullptr || object->type == 0)) {
         // No object, "FChannel::Toggle(Name, b)" outside the class: a contrived one, which is
         // not judged here; but an argument the function cannot take still rules it out (beside

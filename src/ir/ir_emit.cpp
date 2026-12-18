@@ -9367,6 +9367,15 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
                 definition_inst = friend_inst;
             }
         }
+        // (Or a friend function template declared in a class the program specializes itself, as
+        // TBoundValueMap<FBoneTransformAnimationAttribute> of UAF does: the namespace's template.)
+        if (!has_body(s, definition) && callee_inst != 0) {
+            u32 namespace_inst = 0;
+            if (u32 namespace_fn = sema_friend_template_definition(s, definition, callee_inst, &namespace_inst)) {
+                definition = namespace_fn;
+                definition_inst = namespace_inst;
+            }
+        }
         if (has_body(s, definition) && on_demand(s, definition, definition_inst, &comdat)) {
             bool added = false;
             e->m->is_wanted.find_or_add((u64{definition_inst} << 32) | definition, 1, &added);

@@ -518,6 +518,11 @@ bool sema_instantiated_extern(Sema* s, u32 inst);
 // TShim, made by "template struct TShim<FTag, &A::x>;" for "friend R GetMember(FTag);" in FTag.
 // That friend, and the instance in *inst; 0 if there is none.
 u32 sema_friend_definition(Sema* s, u32 fn, u32* inst);
+// For the function of a friend function template declared in a class that is no template's
+// pattern, "template <class V, class A> friend M<V>* Make(const A&);" in "template <> class
+// M<FBone>": that template is the namespace's, defined there, whose parameters are a level
+// nearer the top. The definition, and in *out its instance for `inst`'s arguments; 0 if none.
+u32 sema_friend_template_definition(Sema* s, u32 fn, u32 inst, u32* out);
 // For an explicit instantiation of a member function of a class template's instance, "template
 // X<int>::X(const int&);" (a Function with kFunctionInstantiation): the member, with the
 // instance in *inst; else 0.

@@ -1,4 +1,5 @@
 #include "server/cc_args.h"
+#include "sema/warnings.h"
 
 #include "base/array.h"
 #include "base/os.h"
@@ -296,6 +297,7 @@ CcCompile cc_read(Arena* arena, Slice<Str> args) {
             }
             cc.pack = number ? n : 1;
         }
+        if (a.len > 2 && a.data[0] == '-' && a.data[1] == 'W') cc.warnings = sema_apply_warning_flag(cc.warnings, a);
         if (a.len < 2 || (a.data[0] != '/' && a.data[0] != '-')) continue;
         Str flag = after(a, 1);
         if (is(flag, "Zl")) no_default_libs = true;

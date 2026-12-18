@@ -69,6 +69,7 @@ int main(int argc, char** argv) {
     bool pch_obj = false;           // the prefix's exported functions are in its own object
     u32 prefix_includes = 0;        // --prefix-includes: the prefix is the first n forced includes
     bool share = false;             // with --ir, write <output file>.share (--share-index)
+    u32 warnings = 0;               // -W flags: the sema warnings that are on
     bool pch_types = false;         // --pch-types: the first forced include's classes are declared only
     for (int i = 1; i < argc; ++i) {
         if (strcmp(argv[i], "--jobs") == 0 && i + 1 < argc) {
@@ -105,6 +106,8 @@ int main(int argc, char** argv) {
             deps_path = argv[++i];
         } else if (strcmp(argv[i], "--trace") == 0 && i + 1 < argc) {
             trace_path = argv[++i];
+        } else if (argv[i][0] == '-' && argv[i][1] == 'W') {
+            warnings = sema_apply_warning_flag(warnings, str_from_cstr(argv[i]));
         } else {
             list_path = nullptr;
             break;
@@ -211,6 +214,7 @@ int main(int argc, char** argv) {
             SemaOptions options = {};
             options.default_pack = job.pack;
             options.mark_defaulted_values = 1;
+            options.warnings = warnings;
             sema_begin(&sema, &parser, options);
             IrOptions object_options = ir_options;
             object_options.prefix_decls = parser.decls.count;
@@ -303,6 +307,7 @@ int main(int argc, char** argv) {
             options.default_pack = job.pack;
             if (trace_path != nullptr && last) options.trace = &trace_arena;
             options.mark_defaulted_values = types ? 0 : 1;
+            options.warnings = warnings;
             sema_begin(&sema, &parser, options);
             double analyse_seconds = seconds_since(t1);
             arena_reset(&out_arena);

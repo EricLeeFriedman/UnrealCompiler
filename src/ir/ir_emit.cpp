@@ -23888,6 +23888,11 @@ void emit_array_variable(Module* m, u32 var, QualType type) {
         } else {
             put(m->out, str_lit("zeroinitializer"));
         }
+    } else if (member_pointers) {
+        // (Written elements: each a null (-1) or a member's offset, as the object's bytes.)
+        arena_reset_to(m->out, start);
+        emit_global_made(m, var, type, 0);
+        return;
     } else if (p->nodes.data[d.init].kind == NodeKind::InitList) {
         put(m->out, str_lit("["));
         bool ok = true;
@@ -24897,8 +24902,13 @@ static bool image_scalar(Emit* e, ConstImage* image, QualType type, u32 node, u6
         if (bytes != 4) return false;
         u64 v = 0;
         TArg given = {};
+        Value zero = {};
+        Why zero_why = Why::None;
         if (p->nodes.data[inner].kind == NodeKind::Nullptr) {
             v = 0xFFFFFFFFu;
+        } else if (p->nodes.data[inner].kind == NodeKind::Number && scalar_of(s, body_expr(&e->typer, inner).type).kind == kInt &&
+                   eval_node(s, inner, e->typer.env, &zero, &zero_why) && zero.bits == 0) {
+            v = 0xFFFFFFFFu;  // (a null pointer constant, "{ 0 }")
         } else if (function_address_to(s, inner, e->typer.env, 0, &given, 0) && given.reserved == kArgMember &&
                    canonical_type(s, given.type).kind == TypeKind::MemberPointer &&
                    (canonical(s, canonical_type(s, given.type).a) & ~kQualMask) == (canonical(s, tc.a) & ~kQualMask)) {

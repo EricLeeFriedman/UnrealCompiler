@@ -84,6 +84,12 @@ void note_user_function(Conv* c, u32 fn, const Conv& after) {
     c->second_to_void = after.to_void;
 }
 
+// Whether two conversions through a constructor or a conversion function are both told which
+// one, so that alike (compare_conv 0) they are certainly neither better: by different functions,
+// or by one conversion function template made for different types, FVariant's "template <class T>
+// operator T()" to a "const FName&" and to a "const FString&" ([over.ics.rank]/3.3).
+static bool told_user(const Conv& a, const Conv& b) { return a.rank == Rank::User && b.rank == Rank::User && a.user_fn != 0 && b.user_fn != 0; }
+
 // -1 if `a` is the better conversion, 1 if `b` is, 0 if neither.
 int compare_conv(const Conv& a, const Conv& b) {
     if (a.rank != b.rank) return a.rank < b.rank ? -1 : 1;
@@ -508,7 +514,7 @@ Rank constructor_conversion(Sema* s, const Expr& arg, const Type& to, u32 depth)
 // Whether an object of class `from` can be made into `to` by one of its conversion functions,
 // its bases' included.
 // The conversion function that converts, where it is the only one: *pick_fn (0 if none was
-// told, ~0u once two or a template may), and the conversion after it in *pick.
+// told, ~0u once two may, or a template that may not), and the conversion after it in *pick.
 void conversion_functions(Sema* s, Entity from, QualType to, bool contextual, u32 depth, bool* any, bool* unknown, u32* pick_fn, Conv* pick,
                           QualType* pick_target) {
     const Parser* p = s->p;
@@ -557,7 +563,15 @@ void conversion_functions(Sema* s, Entity from, QualType to, bool contextual, u3
             int fits = !contextual && d.target != 0 && has_keyword(s, d.target, Kw::explicit_) ? 0 : deduce_conversion(s, x, env, wanted.kind == TypeKind::LValueRef || wanted.kind == TypeKind::RValueRef ? wanted.a : to, &made);
             if (fits < 0) *unknown = true;
             if (fits == 1) *any = true;
-            if (fits != 0 && pick_fn != nullptr) *pick_fn = ~0u;
+            if (fits != 0 && pick_fn != nullptr) {
+                // (The only one, made for the type wanted: that template, nothing converted after
+                // it. Made for two types, FVariant's "operator T()" to an FName and to an FString,
+                // it is two functions, which tell two conversions apart no better.)
+                bool only = fits == 1 && *pick_fn == 0;
+                *pick_fn = only ? x : ~0u;
+                if (only) *pick = conv_of(Rank::Exact);
+                if (only) *pick_target = 0;
+            }
             continue;
         }
         // ("explicit(condition)" as the condition is in the class: "explicit(false)" converts.)
@@ -3200,18 +3214,29 @@ OverloadResult choose(Set* set) {
                           a.implicit == kImplicitNone && b.implicit == kImplicitNone && a.decl != 0 && b.decl != 0 && a.conv_count == b.conv_count && a.conv_count != 0;
         for (u32 i = 0; i < a.conv_count && plain_pair; ++i) {
             Rank rank = a.conv[i].rank;
-            plain_pair = (rank == Rank::Exact || rank == Rank::Promotion || rank == Rank::Conversion) && compare_conv(a.conv[i], b.conv[i]) == 0;
+            plain_pair = (rank == Rank::Exact || rank == Rank::Promotion || rank == Rank::Conversion || told_user(a.conv[i], b.conv[i])) &&
+                         compare_conv(a.conv[i], b.conv[i]) == 0;
         }
         if (plain_pair) out.surely_ambiguous = true;
     }
     if (maybe == 0 && viable > 1 && !out.surely_ambiguous) {
+        // (One argument that two of them take through one conversion function template, made
+        // for a different type for each, nothing converted after it: no other conversion of that
+        // argument by a constructor or conversion function can beat those, FVariant's "operator
+        // T()" to GetTypeHash's FName, FString and the rest, [over.ics.rank]/3.3.)
+        u32 made_alike = 0;
+        for (const Candidate& c : set->list) {
+            if (c.state != kViable || c.conv_count != 1 || c.conv[0].rank != Rank::User || c.conv[0].user_fn == 0) continue;
+            if (s->p->decls.data[c.conv[0].user_fn].kind == DeclKind::FunctionTemplate && c.conv[0].second_rank == Rank::Exact) ++made_alike;
+        }
         out.surely_ambiguous = true;
         for (const Candidate& c : set->list) {
             if (c.state != kViable) continue;
             if (c.is_template || c.tmpl != 0 || c.reversed || c.implicit != kImplicitNone || c.inherited || c.decl == 0) out.surely_ambiguous = false;
             for (u32 i = 0; i < c.conv_count; ++i) {
                 Rank rank = c.conv[i].rank;
-                if (rank != Rank::Exact && rank != Rank::Promotion && rank != Rank::Conversion) out.surely_ambiguous = false;
+                bool user_told = rank == Rank::User && (c.conv[i].user_fn != 0 || made_alike >= 2);
+                if (rank != Rank::Exact && rank != Rank::Promotion && rank != Rank::Conversion && !user_told) out.surely_ambiguous = false;
             }
         }
     }

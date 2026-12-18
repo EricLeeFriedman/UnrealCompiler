@@ -17916,8 +17916,11 @@ void declare_local(Emit* e, u32 decl, bool made_now = false) {
         Why known_why = Why::None;
         u32 quals = qt_quals(canonical(s, type));
         bool const_number = (quals & kQualConst) != 0 && (quals & kQualVolatile) == 0 && (sc.kind == kInt || sc.kind == kBool) && canonical_type(s, type).kind != TypeKind::Pointer;
+        // (Typed first as the body types it: the evaluation would otherwise be first to make the
+        // instances the call names, "const int32 OldNum = WithScriptArray([this](auto* A) {...})",
+        // and what it cannot type of them there would be kept.)
         if ((has_specifier(s, decl, Kw::constexpr_) || const_number) && (sc.kind == kInt || sc.kind == kBool) && p->nodes.data[init].kind == NodeKind::Call &&
-            eval_node(s, init, e->typer.env, &known, &known_why) && known.object == 0) {
+            body_expr(&e->typer, init).type != 0 && eval_node(s, init, e->typer.env, &known, &known_why) && known.object == 0) {
             value = convert(e, constant_of(e, canonical(s, type) & ~kQualMask, known), type & ~kQualMask, false);
         } else {
             value = convert(e, rvalue_for(e, init, type), type & ~kQualMask, false);
@@ -19678,13 +19681,27 @@ bool decided_branch(Emit* e, u32 node, u32* taken, u32* init) {
     }
     u32 at = 0;
     if (n.reserved & 1) *init = kids[at++];
-    if (count < at + 2 || p->nodes.data[kids[at]].kind == NodeKind::DeclStmt) return false;
+    if (count < at + 2) return false;
     Value value = {};
     Why why = Why::None;
     // (In a lambda with "auto" parameters, the condition may name them: "sizeof...(Values)".)
     u32 pushed = e->typer.auto_count != 0 || e->typer.auto_pack != 0 || e->typer.own_value_count != 0 ? bind_auto_subs(&e->typer) : 0;
-    bool known = eval_node(s, kids[at], e->typer.env, &value, &why);
+    bool known = false;
+    const Node& cond = p->nodes.data[kids[at]];
+    if (cond.kind == NodeKind::DeclStmt) {
+        // "if constexpr (const SIZE_T Len = Fmt.Size)": the variable's value decides, and the
+        // variable is made before the branch taken, which may read it.
+        u32 var = 0;
+        for (u32 decl = cond.ref; decl < cond.extra; ++decl) {
+            if (p->decls.data[decl].parent == cond.last && p->decls.data[decl].kind == DeclKind::Var) var = decl;
+        }
+        known = *init == 0 && var != 0 && decl_value(s, var, e->typer.env.inst, &value, &why);
+        if (known) *init = kids[at];
+    } else {
+        known = eval_node(s, kids[at], e->typer.env, &value, &why);
+    }
     if (pushed != 0) s->pack_subs.truncate(s->pack_subs.count - pushed);
+    if (!known && cond.kind == NodeKind::DeclStmt) return false;
     if (!known) {
         // "requires { m.f(); }" naming what the body has: judged as the body types it.
         int holds = body_requires(&e->typer, kids[at]);

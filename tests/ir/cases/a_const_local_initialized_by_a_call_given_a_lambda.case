@@ -1,0 +1,25 @@
+// "const int32 OldNum = WithScriptArray([this, Count](auto* Array) {...});" (UE 5.9's
+// FScriptArrayHelper): tried as a constant first, then generated, the call typed as the body types it.
+template <typename C> auto With(C c) { return c(1); }
+struct Array { int n; int Add(int c) { int old = n; n += c; return old; } };
+class Helper {
+    template <typename C> auto WithArray(C&& Callable) const { return Callable(Heap); }
+public:
+    int Size;
+    Array* Heap;
+    int AddValues(int Count) {
+        const int OldNum = WithArray([this, Count](auto* A) { return A->Add(Count + Size); });
+        return OldNum;
+    }
+};
+long second(int k) {
+    const long l = With([k](int x) { return x + k; });
+    return l;
+}
+int run() {
+    const int r = With([](int x) { return x + 2; });
+    const long l = second(r + 1);
+    Array a = {3};
+    Helper h = {1, &a};
+    return r + static_cast<int>(l) * 10 + h.AddValues(2) * 100 + a.n * 1000;
+}

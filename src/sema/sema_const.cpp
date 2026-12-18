@@ -27,6 +27,11 @@ struct Frame {
     u32 cap;
 };
 
+// The cells one evaluation has, for all the calls it makes: 16K, 384 KB of scratch, not zeroed.
+// (UE 5.9's UE_LOGFMT checks its format string in consteval functions whose objects,
+// FArgFields, hold over 2,000 cells; its checks in the engine's modules need under 8K.)
+constexpr u32 kEvalCells = 1 << 14;
+
 // The elements of the local arrays of the calls in progress. An array is a cell that holds its
 // length, then its elements; a pointer into it is Value::object, the first element's index, and
 // Value::bits, which element.
@@ -605,15 +610,23 @@ QualType expression_type(Eval* e, u32 node, u32 depth) {
             }
             if (kind == DeclKind::TemplateValueParam) {
                 // (One that refers to a variable, "template <auto& E>" given "perm4": the variable's
-                // type.)
+                // type. One of a class, "template <TStringLiteral Fmt>": the object's, for
+                // "Fmt.Size".)
                 TArg arg = {};
-                if (!find_binding(s, e->env.inst, n.ref, &arg) || arg.kind != ArgKind::Value || arg.reserved != kArgVariable) return 0;
+                if (!find_binding(s, e->env.inst, n.ref, &arg) || arg.kind != ArgKind::Value) return 0;
+                if (arg.reserved == kArgObject) return arg.type;
+                if (arg.reserved != kArgVariable) return 0;
                 return canonical_type(s, arg.type).kind == TypeKind::Pointer ? 0 : arg.type;
             }
             if (kind != DeclKind::Var && kind != DeclKind::Field) return 0;
             bool outside = false;
             u32 owner = owner_inst(s, n.ref, e->env.inst, &outside);
-            if (outside) return 0;
+            if (outside) {
+                // (A static member of another instance, "G<L>::Name.Size": as the name types,
+                // with its qualifier.)
+                bool invalid = false;
+                return kind == DeclKind::Var ? unevaluated_type(s, node, e->env, &invalid) : 0;
+            }
             QualType declared = decl_type(s, n.ref, owner);
             if ((declared == 0 || is_unresolved(s, declared)) && e->frame != nullptr) {
                 // ("auto t{a};": a local whose type was deduced, as its object has it.)
@@ -2629,23 +2642,43 @@ Flow exec(Eval* e, u32 node, Value* result, u32 depth) {
             bool has_else = (n.reserved & 2) != 0;
             u32 child = n.first;
             bool taken = true;
+            // (What the init statement and the condition declare is gone when the if is done.)
+            u32 declared = e->frame != nullptr ? e->frame->count : 0;
             if (n.op == 2 || n.op == 3) {
                 // "if consteval": this is a constant evaluation.
                 taken = n.op == 2;
             } else {
-                if (has_init || child == 0) {
+                if (has_init && child != 0) {
+                    // "if (auto it = m.find(k); it != m.end())"
+                    Flow flow = exec(e, child, result, depth + 1);
+                    if (flow != Flow::Next) return flow == Flow::Return ? flow : Flow::Fail;
+                    child = p->nodes.data[child].next;
+                }
+                if (child == 0) {
                     fail(e, Why::Call);
                     return Flow::Fail;
                 }
                 Value cond = {};
-                if (!eval(e, child, &cond, depth + 1)) return Flow::Fail;
+                if (p->nodes.data[child].kind == NodeKind::DeclStmt) {
+                    // "if constexpr (const SIZE_T Len = Fmt.Size)": the variable, and whether it
+                    // is not zero.
+                    u32 before = e->frame != nullptr ? e->frame->count : 0;
+                    if (e->frame == nullptr || exec(e, child, result, depth + 1) != Flow::Next || e->frame->count != before + 1) {
+                        fail(e, Why::Call);
+                        return Flow::Fail;
+                    }
+                    cond = e->frame->values[before];
+                } else if (!eval(e, child, &cond, depth + 1)) {
+                    return Flow::Fail;
+                }
                 taken = is_true(s, cond);
                 child = p->nodes.data[child].next;
             }
             u32 then_node = child;
             u32 else_node = has_else && then_node != 0 ? p->nodes.data[then_node].next : 0;
-            if (taken) return exec(e, then_node, result, depth + 1);
-            return else_node != 0 ? exec(e, else_node, result, depth + 1) : Flow::Next;
+            Flow flow = taken ? exec(e, then_node, result, depth + 1) : else_node != 0 ? exec(e, else_node, result, depth + 1) : Flow::Next;
+            if (flow == Flow::Next && e->frame != nullptr) e->frame->count = declared;
+            return flow;
         }
         case NodeKind::DeclStmt: {
             // Local constants: each gets its value now. Types, and declarations inside them,
@@ -4582,7 +4615,7 @@ bool eval_member_of(Eval* e, u32 node, Value* out, u32 depth) {
     Sema* s = e->s;
     Temp temp = temp_begin(&s->scratch);
     Cells own = {};
-    own.cap = 1024;
+    own.cap = kEvalCells;
     own.data = push_array<Value>(&s->scratch, own.cap);
     e->cells = &own;
     bool ok = eval_member(e, node, out, depth);
@@ -4599,7 +4632,7 @@ bool eval_call(Eval* e, const Node& n, Value* out, u32 depth) {
     Sema* s = e->s;
     Temp temp = temp_begin(&s->scratch);
     Cells own = {};
-    own.cap = 1024;
+    own.cap = kEvalCells;
     own.data = push_array<Value>(&s->scratch, own.cap);
     e->cells = &own;
     bool ok = eval_call_in(e, n, out, depth);
@@ -4807,7 +4840,7 @@ bool run_function_body(Eval* e, u32 chosen, u32 body_inst, QualType fn_type, Val
     Cells own = {};
     Cells* cells = e->cells;
     if (cells == nullptr) {
-        own.cap = 1024;
+        own.cap = kEvalCells;
         own.data = push_array<Value>(&s->scratch, own.cap);
         cells = &own;
     }
@@ -6310,7 +6343,7 @@ bool string_of_text(Eval* e, Str text, Value* out) {
     if (cells == nullptr) {
         Temp temp = temp_begin(&s->scratch);
         Cells own = {};
-        own.cap = 1024;
+        own.cap = kEvalCells;
         own.data = push_array<Value>(&s->scratch, own.cap);
         e->cells = &own;
         bool ok = string_of_text(e, text, out);
@@ -6339,7 +6372,7 @@ bool eval_string(Eval* e, const Node& n, Value* out, u32 depth) {
         // cells of their own first. They are kept as a string's always are.)
         Temp temp = temp_begin(&s->scratch);
         Cells own = {};
-        own.cap = 1024;
+        own.cap = kEvalCells;
         own.data = push_array<Value>(&s->scratch, own.cap);
         e->cells = &own;
         bool ok = eval_string(e, n, out, depth);
@@ -6615,7 +6648,7 @@ static bool subscript_call(Eval* e, const Node& n, Value* out, u32 depth) {
         // point into a string it was given), gone with them after.
         Temp temp = temp_begin(&s->scratch);
         Cells own = {};
-        own.cap = 1024;
+        own.cap = kEvalCells;
         own.data = push_array<Value>(&s->scratch, own.cap);
         e->cells = &own;
         bool ok = subscript_call(e, n, out, depth);
@@ -6712,7 +6745,7 @@ static bool convert_operand(Eval* e, u32 node, Tok op, Value* out, u32 depth) {
         // (Cells for an object made on the way, as subscript_call has.)
         Temp temp = temp_begin(&s->scratch);
         Cells own = {};
-        own.cap = 1024;
+        own.cap = kEvalCells;
         own.data = push_array<Value>(&s->scratch, own.cap);
         e->cells = &own;
         bool ok = convert_operand(e, node, op, out, depth);
@@ -7116,7 +7149,7 @@ static bool eval_binary_plain(Eval* e, u32 node, const Node& n, Value* out, u32 
         Temp temp = {};
         if (outer == nullptr) {
             temp = temp_begin(&s->scratch);
-            own.cap = 1024;
+            own.cap = kEvalCells;
             own.data = push_array<Value>(&s->scratch, own.cap);
             e->cells = &own;
         }
@@ -7689,7 +7722,7 @@ bool eval(Eval* e, u32 node, Value* out, u32 depth) {
                 if (e->cells != nullptr) return class_unary(e, node, v, out, depth);
                 Temp temp = temp_begin(&s->scratch);
                 Cells own = {};
-                own.cap = 1024;
+                own.cap = kEvalCells;
                 own.data = push_array<Value>(&s->scratch, own.cap);
                 e->cells = &own;
                 bool ok = class_unary(e, node, v, out, depth);
@@ -7746,7 +7779,7 @@ bool eval(Eval* e, u32 node, Value* out, u32 depth) {
                     if (probe.why == Why::Substitution) return fail(e, Why::Substitution);
                     Temp temp = temp_begin(&s->scratch);
                     Cells own = {};
-                    own.cap = 1024;
+                    own.cap = kEvalCells;
                     own.data = push_array<Value>(&s->scratch, own.cap);
                     e->cells = &own;
                     bool ok = eval_binary_plain(e, node, n, out, depth);
@@ -7922,7 +7955,7 @@ bool eval(Eval* e, u32 node, Value* out, u32 depth) {
             if (e->cells != nullptr) return local_object(e, type, node, out, depth);
             Temp temp = temp_begin(&s->scratch);
             Cells own = {};
-            own.cap = 1024;
+            own.cap = kEvalCells;
             own.data = push_array<Value>(&s->scratch, own.cap);
             e->cells = &own;
             bool ok = local_object(e, type, node, out, depth);
@@ -7955,7 +7988,7 @@ bool eval(Eval* e, u32 node, Value* out, u32 depth) {
                 // its own, and kept, as a call's result is.)
                 Temp temp = temp_begin(&s->scratch);
                 Cells own = {};
-                own.cap = 1024;
+                own.cap = kEvalCells;
                 own.data = push_array<Value>(&s->scratch, own.cap);
                 e->cells = &own;
                 bool ok = local_object(e, type, node, out, depth);
@@ -8029,7 +8062,7 @@ bool eval(Eval* e, u32 node, Value* out, u32 depth) {
                 if (e->cells != nullptr) return construct(e, target, &v, &typed, 1, out, depth + 1);
                 Temp temp = temp_begin(&s->scratch);
                 Cells own = {};
-                own.cap = 1024;
+                own.cap = kEvalCells;
                 own.data = push_array<Value>(&s->scratch, own.cap);
                 e->cells = &own;
                 bool ok = construct(e, target, &v, &typed, 1, out, depth + 1);
@@ -8382,7 +8415,7 @@ bool variable_value(Sema* s, u32 decl, u32 inst, Value* out, Why* why) {
                 // read of it ("Types.Values[1][2]") has a value.
                 Temp temp = temp_begin(&s->scratch);
                 Cells own = {};
-                own.cap = 1024 + 2 * slot_count(s, record, 0);  // (a table as big as PCG's, "bool Values[N][N]")
+                own.cap = kEvalCells + 2 * slot_count(s, record, 0);  // (a table as big as PCG's, "bool Values[N][N]")
                 own.data = push_array<Value>(&s->scratch, own.cap);
                 Eval e = {s, Env{inst, decl}, Why::None, nullptr, 0, &own};
                 ok = local_object(&e, record, d.init, &v, 1) && is_record_value(s, v) && keep_result(&e, &v, ~0u) && v.bits == 0;
@@ -8430,7 +8463,7 @@ bool variable_value(Sema* s, u32 decl, u32 inst, Value* out, Why* why) {
                 // into is its address ("MakeArrayView(RigVMFunctionParameters_Execute)").
                 Temp temp = temp_begin(&s->scratch);
                 Cells own = {};
-                own.cap = 1024 + 2 * slot_count(s, record, 0);
+                own.cap = kEvalCells + 2 * slot_count(s, record, 0);
                 own.data = push_array<Value>(&s->scratch, own.cap);
                 Eval e = {s, Env{inst, decl}, Why::None, nullptr, 0, &own};
                 Value made = {};
@@ -9426,7 +9459,7 @@ bool constant_node_image(Sema* s, u32 node, Env env, QualType type, u8* out, u64
     if (node == 0 || (canonical_type(s, record).kind != TypeKind::Record && !pointer)) return false;
     Temp temp = temp_begin(&s->scratch);
     Cells own = {};
-    own.cap = 1024;
+    own.cap = kEvalCells;
     own.data = push_array<Value>(&s->scratch, own.cap);
     Eval e = {s, env, Why::None, nullptr, 0, &own};
     Value v = {};

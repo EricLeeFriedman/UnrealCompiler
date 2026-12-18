@@ -608,6 +608,7 @@ u32 function_definition(Sema* s, u32 fn, u32 inst) {
     // A later declaration in the same namespace.
     const u32* latest = p->names.find((u64{pd.scope} << 32) | pd.name);
     u32 steps = 0;
+    u32 loose_later = 0;
     for (u32 x = latest != nullptr ? *latest : 0; x != 0 && steps < 256; x = p->decls.data[x].prev_named, ++steps) {
         const Decl& xd = p->decls.data[x];
         if (x == placed || xd.kind != pd.kind || xd.scope != pd.scope) continue;
@@ -615,8 +616,13 @@ u32 function_definition(Sema* s, u32 fn, u32 inst) {
         // and then "static void f(int i) { ... }".)
         if (p->lang_c && !is_template && xd.init != 0 && p->nodes.data[xd.init].kind == NodeKind::Body) return x;
         u32 other = is_template ? xd.target : x;
-        if (defines(s, fn, other, inst, &type)) return other;
+        if (defines(s, fn, other, inst, &type)) {
+            // (The one whose requires-clause is written as `fn`'s, among several of one type.)
+            if (same_trailing_clause(s, fn, other)) return other;
+            if (loose_later == 0) loose_later = other;
+        }
     }
+    if (loose_later != 0) return loose_later;
     if (p->scopes.data[pd.scope].kind != ScopeKind::Class) {
         if (p->scopes.data[pd.scope].kind != ScopeKind::Namespace) return fn;
         // A function (or function template) of a namespace defined outside it by a qualified
@@ -637,6 +643,7 @@ u32 function_definition(Sema* s, u32 fn, u32 inst) {
                          !is_explicit_specialization(s, scope_owner);
     outside_definitions(s);
     const u32* head = s->outside_defs.find((u64{pd.scope} << 32) | pd.name);
+    u32 loose = 0;
     for (u32 at = head != nullptr ? *head : 0; at != 0; at = s->outside_list.data[at - 1].inst) {
         u32 x = s->outside_list.data[at - 1].decl;
         const Decl& xd = p->decls.data[x];
@@ -652,8 +659,15 @@ u32 function_definition(Sema* s, u32 fn, u32 inst) {
         // declared, holds what is written for its fellow specializations too: its own are
         // those written with its arguments.)
         if (owner_partial && other != 0 && !qualifier_is_primary(s, other) && !qualifier_is_spec(s, other, scope_owner)) continue;
-        if (defines(s, fn, other, inst, &type)) return other;
+        if (defines(s, fn, other, inst, &type)) {
+            // (Of several of one type, "void g() requires C<T>" and "void g() requires (!C<T>)": the
+            // one whose requires-clause is written as `fn`'s; any, if none is, as its template
+            // parameters may be named otherwise.)
+            if (same_trailing_clause(s, fn, other)) return other;
+            if (loose == 0) loose = other;
+        }
     }
+    if (loose != 0) return loose;
     // A member of a partial specialization defined outside it, "C<T, void>::f": among the
     // class template's own, those whose qualifier is not its parameters.
     u32 owner = p->scopes.data[pd.scope].owner;

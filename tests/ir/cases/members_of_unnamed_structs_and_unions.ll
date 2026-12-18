@@ -25,7 +25,7 @@ L0:
   %v67 = alloca [8 x i8], align 4
   %v68 = alloca [8 x i8], align 8
   %v69 = alloca [16 x i8], align 4
-  %v70 = alloca <2 x i64>, align 1
+  %v70 = alloca <2 x i64>, align 16
   %t0 = call ptr @"??0Vec@@QEAA@NNN@Z"(ptr %v64, double 0x3FF8000000000000, double 0x4004000000000000, double 0x400C000000000000)
   %t1 = call ptr @"??0Vec@@QEAA@N@Z"(ptr %v65, double 0x4000000000000000)
   %t2 = trunc i32 10 to i8

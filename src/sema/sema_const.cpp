@@ -7961,6 +7961,11 @@ bool eval(Eval* e, u32 node, Value* out, u32 depth) {
             }
             // (GNU's "__alignof__(x)" of a variable or a function: as it is declared.)
             if (n.kind == NodeKind::Alignof && c.kind != NodeKind::Type) align = max_of(align, declared_align_of(e, child));
+            // (An alignment attribute on a typedef: "typedef int T __attribute__((aligned(16)));".)
+            if (n.kind == NodeKind::Alignof && c.kind == NodeKind::Type) {
+                u32 by_type = sema_required_align(s, type);
+                if (by_type != ~0u) align = max_of(align, by_type);
+            }
             *out = make_value(n.kind == NodeKind::Sizeof ? size : align, 64, true);
             return true;
         }

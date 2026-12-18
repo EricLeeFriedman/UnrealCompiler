@@ -3,14 +3,14 @@ target triple = "x86_64-pc-windows-msvc"
 
 define dso_local i32 @"?run@@YAHXZ"() {
 L0:
-  %v22 = alloca <4 x float>, align 1
-  %v23 = alloca <4 x float>, align 1
-  %v24 = alloca <4 x float>, align 1
-  %v25 = alloca <2 x double>, align 1
-  %v26 = alloca <2 x double>, align 1
+  %v22 = alloca <4 x float>, align 16
+  %v23 = alloca <4 x float>, align 16
+  %v24 = alloca <4 x float>, align 16
+  %v25 = alloca <2 x double>, align 16
+  %v26 = alloca <2 x double>, align 16
   %v27 = alloca i32, align 4
-  %v28 = alloca <4 x float>, align 1
-  %v29 = alloca <2 x double>, align 1
+  %v28 = alloca <4 x float>, align 16
+  %v29 = alloca <2 x double>, align 16
   %v30 = alloca i32, align 4
   %v31 = alloca i32, align 4
   store <4 x float> zeroinitializer, ptr %v22, align 1
@@ -163,7 +163,7 @@ L0:
 define internal i32 @"?lanes@@YAHT__m128@@@Z"(<4 x float> %a0) {
 L0:
   %v15 = alloca <4 x float>, align 1
-  %v17 = alloca <4 x i32>, align 1
+  %v17 = alloca <4 x i32>, align 16
   store <4 x float> %a0, ptr %v15, align 1
   %t0 = load <4 x float>, ptr %v15, align 1
   %t1 = bitcast <4 x float> %t0 to <4 x i32>
@@ -212,7 +212,7 @@ L9:
 define internal i32 @"?lanes2@@YAHU__m128d@@@Z"(<2 x double> %a0) {
 L0:
   %v18 = alloca <2 x double>, align 1
-  %v20 = alloca <2 x i64>, align 1
+  %v20 = alloca <2 x i64>, align 16
   store <2 x double> %a0, ptr %v18, align 1
   %t0 = load <2 x double>, ptr %v18, align 1
   %t1 = bitcast <2 x double> %t0 to <2 x i64>

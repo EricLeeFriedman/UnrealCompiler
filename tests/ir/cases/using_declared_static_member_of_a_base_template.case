@@ -1,0 +1,17 @@
+struct D { int v; D() : v(5) {} };
+template <int Dim> struct Deltas { static const D dX; static const D dY; };
+template <int Dim> const D Deltas<Dim>::dX;
+template <int Dim> const D Deltas<Dim>::dY;
+template <int Dim> struct InClass : public Deltas<Dim> {
+  using Deltas<Dim>::dX;
+  template <class F> int f(const F& x) const { return dX.v + x; }
+};
+template <int Dim> struct Other : public Deltas<Dim> {
+  using Deltas<Dim>::dY;
+  int g() const { return dY.v * 10; }
+};
+int run() {
+  InClass<3> a;
+  Other<2> b;
+  return a.f(1) * 100 + b.g();
+}

@@ -10959,6 +10959,24 @@ static int expression_throws(Typer* t, u32 node, u32 depth) {
             // type, which says nothing of noexcept here, so it may throw.)
             const u64* through = s->callees.find(node_key(t, node));
             if (through != nullptr && static_cast<u32>(*through >> 32) == 0xFFFFFFFCu && static_cast<u32>(*through) != 0) return 1;
+            if (through != nullptr && static_cast<u32>(*through >> 32) == 0xFFFFFFFCu && static_cast<u32>(*through) == 0 && n.first != 0 &&
+                p->nodes.data[n.first].kind == NodeKind::Member && p->nodes.data[n.first].first != 0) {
+                // (A destructor named, "p->~T()": the object's own type is ended: its destructor
+                // and its members' and bases', or nothing for a scalar.)
+                const Node& dtor = p->nodes.data[n.first];
+                Expr object = type_expr(t, dtor.first, 0);
+                if (object.type == 0 || is_unresolved(s, object.type)) return -1;
+                QualType ended = object.type;
+                Type ec = canonical_type(s, ended);
+                if (dtor.op == static_cast<u16>(Tok::Arrow)) {
+                    if (ec.kind != TypeKind::Pointer) return -1;
+                    ended = ec.a;
+                }
+                int ends = ending_throws(s, ended);
+                if (ends != 0) return ends;
+                child(dtor.first);
+                return result;
+            }
             int found = callee_of(&fn, &inst);
             if (found != 1) {
                 // (An object of a class with no operator(), called through its conversion to a

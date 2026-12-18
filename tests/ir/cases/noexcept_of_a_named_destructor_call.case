@@ -1,0 +1,21 @@
+struct Plain { int a; };
+struct Throwing { ~Throwing() noexcept(false); };
+struct Holder { Throwing t; };
+struct Safe { ~Safe() noexcept {} };
+template <class U> constexpr bool ends_quietly(U* p) { return noexcept(p->~U()); }
+int run() {
+  Plain* a = 0;
+  Throwing* b = 0;
+  Holder* c = 0;
+  Safe* d = 0;
+  Plain e;
+  int r = 0;
+  if (noexcept(a->~Plain())) r += 1;
+  if (noexcept(b->~Throwing())) r += 10;
+  if (noexcept(c->~Holder())) r += 100;
+  if (noexcept(d->~Safe())) r += 1000;
+  if (noexcept(e.~Plain())) r += 10000;
+  if (ends_quietly(a)) r += 100000;
+  if (ends_quietly(b)) r += 1000000;
+  return r;
+}

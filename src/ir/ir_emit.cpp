@@ -6278,7 +6278,8 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
         // parameter is also named T).
         u32 named = 0;
         u32 member_inst = 0;
-        if (static_member_named(e, node, &named, &member_inst) && named == decl && member_inst != 0) declared = decl_type(s, decl, member_inst);
+        if (static_member_named(e, node, &named, &member_inst) && named != decl) through_using(s, &named, &member_inst);  // ("using Base<T>::x;" in the class)
+        if (named == decl && member_inst != 0) declared = decl_type(s, decl, member_inst);
     }
     if (declared == 0 || is_unresolved(s, declared)) declared = declared_type(e, decl);
     if (declared == 0 || is_unresolved(s, declared)) return fail(e, "a variable with no type");
@@ -6331,7 +6332,9 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
                 // The instance of the class it is a member of, where it is named alone.
                 u32 named = 0;
                 u32 member_inst = 0;
-                bool placed = static_member_named(e, node, &named, &member_inst) && named == decl && member_inst != 0;
+                bool placed = static_member_named(e, node, &named, &member_inst);
+                if (placed && named != decl) through_using(s, &named, &member_inst);
+                placed = placed && named == decl && member_inst != 0;
                 if (value_wanted && placed && is_const && d.init != 0 && (known_as.kind == kInt || known_as.kind == kBool) &&
                     eval_node(s, d.init, Env{member_inst, decl}, &known, &known_why)) {
                     // Its initializer's value, in that instance.

@@ -3213,6 +3213,16 @@ bool on_demand(Sema* s, u32 definition, u32 inst, bool* comdat) {
         // TSizedHeapAllocator<32, FMemory>::ForAnyElementType::ResizeAllocation(...);" outside
         // Core: a copy here would clash with Core's import library where nothing inlines it.)
         if (sema_member_imported(s, definition, inst)) return false;
+        // (Nor a member of an instance an "extern template class TypedAttribute<std::string>;"
+        // declares, defined outside its class and not inline: made where the instance is
+        // instantiated, and here perhaps not even valid, OpenEXR's StringAttribute::writeValueTo
+        // with no Xdr::write for a string. As clang-cl has it.)
+        const Decl& dd = s->p->decls.data[definition];
+        const Scope& home = home_scope(s->p, definition);
+        if (here == 0 && dd.kind == DeclKind::Function && home.owner == s->insts.data[inst].pattern && dd.parent != home.owner &&
+            !(dd.flags & kDeclSpecialization) && !declared_inline(s, definition) && !has_specifier(s, definition, Kw::constexpr_) && sema_instantiated_extern(s, inst)) {
+            return false;
+        }
     }
     const char* linkage = linkage_of(s, definition, inst, true, comdat);
     if (linkage[0] != 'd' && linkage[0] != 'w') return true;

@@ -4484,6 +4484,23 @@ u32 sema_instantiated_here(Sema* s, u32 inst) {
     return 0;
 }
 
+bool sema_instantiated_extern(Sema* s, u32 inst) {
+    const Parser* p = s->p;
+    if (inst == 0) return false;
+    if (!s->extern_instances_built) {
+        s->extern_instances_built = true;
+        for (u32 x = 1; x < p->decls.count; ++x) {
+            const Decl& d = p->decls.data[x];
+            if (d.kind != DeclKind::Class || !(d.reserved & kClassInstantiation) || !declared_extern(s, x)) continue;
+            if (u32 made = specialization_inst(s, x)) s->extern_instances.push(made);
+        }
+    }
+    for (u32 i = 0; i < s->extern_instances.count; ++i) {
+        if (s->extern_instances.data[i] == inst) return true;
+    }
+    return false;
+}
+
 u32 sema_friend_definition(Sema* s, u32 fn, u32* inst) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[fn];

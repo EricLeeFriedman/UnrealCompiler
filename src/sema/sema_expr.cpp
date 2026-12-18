@@ -2254,13 +2254,18 @@ Expr captured(Typer* t, u32 decl, Expr e, u32 from) {
         Kw k = kw_at(s, tok);
         if (k == Kw::static_ || k == Kw::extern_ || k == Kw::thread_local_) return e;
     }
-    for (u32 i = from; i < t->lambda_count; ++i) {
-        u32 lambda = t->lambdas[i];
-        if (d.tok > p->nodes.data[lambda].tok) continue;  // declared inside it
-        if (capture_mode(s, lambda, d.name) == 1 && !lambda_is_mutable(s, lambda)) {
+    // (The innermost lambda that copies it decides: one inside a mutable lambda's copy, by copy
+    // or by reference, is not const though a lambda around that one sees its own copy as const,
+    // "[Back]() mutable { [&] { Defer(Back); }(); }" in a lambda that is not mutable.)
+    for (u32 i = t->lambda_count; i > from; --i) {
+        u32 lambda = t->lambdas[i - 1];
+        if (d.tok > p->nodes.data[lambda].tok) break;  // declared inside it
+        if (capture_mode(s, lambda, d.name) != 1) continue;
+        if (!lambda_is_mutable(s, lambda)) {
             e.type = add_quals(s, e.type, kQualConst);
             e.bit_width = 0;
         }
+        break;
     }
     return e;
 }
@@ -2305,8 +2310,17 @@ Expr init_capture(Typer* t, u32 decl, u32 depth) {
         QualType type = canonical(s, e.type) & ~kQualMask;
         if (c.kind == TypeKind::Array) type = type_pointer(s, c.a);
         if (c.kind == TypeKind::Function) type = type_pointer(s, type);
-        if (!lambda_is_mutable(s, t->lambdas[owner])) type = add_quals(s, type, kQualConst);
-        result = lvalue(type);
+        // (Const unless the lambda is mutable, or the innermost lambda inside it that copies it
+        // is: see captured.)
+        u32 copier = owner;
+        for (u32 i = t->lambda_count; i > owner + 1; --i) {
+            if (capture_mode(s, t->lambdas[i - 1], d.name) == 1) {
+                copier = i - 1;
+                break;
+            }
+        }
+        if (!lambda_is_mutable(s, t->lambdas[copier])) type = add_quals(s, type, kQualConst);
+        return lvalue(type);
     }
     return captured(t, decl, result, owner + 1);
 }
@@ -14630,6 +14644,62 @@ bool body_closure_begin(Sema* s, Typer* t, QualType closure, QualType function) 
     return true;
 }
 
+// "__FUNCTION__" in a lambda in a variable's initializer, which no function is around, as clang-cl
+// has it: the namespaces and classes the variable is in, then for each lambda "(anonymous
+// class)::operator()", with its parameters' types for each but the innermost:
+// "N::(anonymous class)::operator()(int)::(anonymous class)::operator()". Empty in a template or
+// an unnamed namespace, whose names are spelled in ways not followed.
+static Str initializer_lambda_name(Typer* t, Arena* arena) {
+    Sema* s = t->s;
+    const Parser* p = s->p;
+    if (t->in_template || t->body_inst != 0) return Str{};
+    u32 chain[32] = {};
+    u32 depth = 0;
+    for (u32 sc = p->decls.data[t->function].scope; sc > 1; sc = p->scopes.data[sc].parent) {
+        u32 owner = p->scopes.data[sc].owner;
+        ScopeKind kind = p->scopes.data[sc].kind;
+        if ((kind != ScopeKind::Namespace && kind != ScopeKind::Class) || owner == 0 || depth == 32) return Str{};
+        const Decl& od = p->decls.data[owner];
+        if (od.flags & (kDeclInline | kDeclTemplated)) return Str{};
+        if (od.name == 0 || od.name >= kNameSpecial || (kind == ScopeKind::Class && od.kind != DeclKind::Class)) return Str{};
+        chain[depth++] = owner;
+    }
+    u64 start = arena->pos;
+    auto put = [&](Str text) { std::memcpy(arena_push(arena, text.len, 1), text.data, text.len); };
+    for (u32 i = depth; i > 0; --i) {
+        put(ident_text(s, p->decls.data[chain[i - 1]].name));
+        put(str_lit("::"));
+    }
+    bool ok = true;
+    for (u32 i = 0; ok && i < t->lambda_count; ++i) {
+        if (i != 0) put(str_lit("::"));
+        put(str_lit("(anonymous class)::operator()"));
+        if (i + 1 == t->lambda_count) break;
+        const Node& ln = p->nodes.data[t->lambdas[i]];
+        put(str_lit("("));
+        u32 count = 0;
+        for (u32 c = ln.ref; c != 0 && count < ln.op && ok; c = p->decls.data[c].next, ++count) {
+            QualType type = decl_type(s, c, 0);
+            ok = type != 0 && !is_unresolved(s, type);
+            if (!ok) break;
+            const Type ct = canonical_type(s, type);
+            if (ct.kind == TypeKind::Array) type = type_pointer(s, ct.a);  // (as the parameter is adjusted)
+            char printed[512];  // plain-data-ok: filled up to `len`
+            u32 len = sema_print_type_cxx(s, type, printed, sizeof(printed));
+            ok = len != 0 && len < sizeof(printed);
+            if (count != 0) put(str_lit(", "));
+            if (ok) put(Str{printed, len});
+        }
+        ok = ok && count == ln.op;
+        put(str_lit(")"));
+    }
+    if (!ok) {
+        arena_reset_to(arena, start);
+        return Str{};
+    }
+    return Str{reinterpret_cast<const char*>(arena->base) + start, arena->pos - start};
+}
+
 // "__FUNCTION__" in a lambda, as clang-cl has it: the function the lambdas are in, with its
 // parameters' types, then for each lambda "::(anonymous class)::operator()", with its parameters'
 // types for each but the innermost: "N::f(int)::(anonymous class)::operator()". (Types are
@@ -14638,6 +14708,7 @@ bool body_closure_begin(Sema* s, Typer* t, QualType closure, QualType function) 
 Str lambda_function_name(Typer* t, const Node& n, Arena* arena) {
     Sema* s = t->s;
     const Parser* p = s->p;
+    if (t->function != 0 && p->decls.data[t->function].kind == DeclKind::Var) return initializer_lambda_name(t, arena);
     Typer outer = *t;
     outer.lambda_count = 0;
     if (function_name_type(&outer, n).type == 0) return Str{};

@@ -102,8 +102,8 @@ Before those changes 523 passed (36.4%): 691 tests called a function that was ne
 which C89 allows (most call `abort()` and `exit()` with no header), and 248 called a library
 function by its built-in name (`__builtin_abort`, `__builtin_memset`). Of those that still fail, 1
 has a function our frontend does not generate (an assembly constraint), and 1 does not link (a
-static local made of label differences, `&&a - &&b`, which needs a constant the image of a
-global cannot hold yet, so the first call takes the C++ guard path and the C-less link fails). The one `SingleSource` program that fails passes `_Float16` values, which the
+static local made of label differences, `&&a - &&b`, which a global's constant image cannot hold yet, so it is
+made on the first call with the C++ runtime's guard functions, which do not link on Linux). The one `SingleSource` program that fails passes `_Float16` values, which the
 code generator does not have yet.
 
 Two STL tests compile but are left out of the baseline because their results vary from run to run.

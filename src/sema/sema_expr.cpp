@@ -7559,8 +7559,10 @@ void report_invalid_conversion(Sema* s, Typer* t, QualType type, u32 value_node,
     bool to_number = to.kind == TypeKind::Builtin && to.builtin != Builtin::Void;
     if (!to_pointer && !to_number) return;
     Expr value = type_expr(t, value_node, 0);
-    if (value.type == 0 || is_unresolved(s, value.type) || value.is_list || value.is_null) return;
+    if (value.type == 0 || is_unresolved(s, value.type) || value.is_list) return;
     const Type from = canonical_type(s, value.type);
+    // "bool b = nullptr;" is no conversion a copy-initialization has ([conv.bool]: direct-initialization only).
+    if (value.is_null && !(to_number && to.builtin == Builtin::Bool && from.kind == TypeKind::Builtin && from.builtin == Builtin::NullPtr && !direct && !p->lang_c)) return;
     // ("int j(a);" may use an explicit conversion function of a class, which "=" may not.)
     if (direct && from.kind == TypeKind::Record) {
         Expr scalar = {};
@@ -7841,18 +7843,43 @@ static void check_reference_initialized(Sema* s, u32 decl) {
     sema_report(s, d.tok, DiagSeverity::Error, DiagCode::ReferenceWithoutInitializer);
 }
 
-// A static data member of a class defined inside a function.
-static void check_local_class_static(Sema* s, u32 decl) {
+// "friend void N::f() {}": a friend function is defined only with an unqualified name.
+static void check_qualified_friend(Sema* s, u32 decl) {
+    const Decl& d = s->p->decls.data[decl];
+    if (d.kind != DeclKind::Function || !(d.flags & kDeclFriend) || !(d.flags & kDeclDefinition) || (d.flags & kDeclHidden) || d.tok == 0) return;
+    if (tok_is(s, d.tok - 1, Tok::ColonColon)) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::QualifiedFriendDefinition);
+}
+
+// What a class defined inside a function may not have: static data members, member templates, and
+// friend functions defined in it.
+static void check_local_class_member(Sema* s, u32 decl) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
-    if (d.kind != DeclKind::Var || (d.flags & (kDeclTemplated | kDeclSpecialization | kDeclFriend | kDeclHidden | kDeclPack)) || d.name == 0 || d.name >= kNameSpecial) return;
-    const Scope& home = p->scopes.data[d.scope];
-    if (home.kind != ScopeKind::Class || (home.flags & kScopeTemplated) || !has_specifier(s, decl, Kw::static_)) return;
-    bool local = false;
-    for (u32 sc = home.parent, steps = 0; sc != 0 && steps < 64; sc = p->scopes.data[sc].parent, ++steps) {
-        if (p->scopes.data[sc].kind == ScopeKind::Block) { local = true; break; }
+    if (d.name == 0 || d.name >= kNameSpecial || d.scope == 0) return;
+    // (A friend function is a member of the enclosing namespace: its class is what it is written inside.)
+    u32 home_scope = d.scope;
+    if (d.kind == DeclKind::Function && (d.flags & kDeclFriend) && d.parent != 0 && p->decls.data[d.parent].kind == DeclKind::Class) home_scope = p->decls.data[d.parent].own_scope;
+    const Scope& home = p->scopes.data[home_scope];
+    if (home.kind != ScopeKind::Class) return;
+    DiagCode code = {};
+    if (d.kind == DeclKind::Var) {
+        if ((d.flags & (kDeclTemplated | kDeclSpecialization | kDeclFriend | kDeclHidden | kDeclPack)) || (home.flags & kScopeTemplated) || !has_specifier(s, decl, Kw::static_)) return;
+        code = DiagCode::StaticMemberInLocalClass;
+    } else if (d.kind == DeclKind::ClassTemplate || d.kind == DeclKind::FunctionTemplate || d.kind == DeclKind::VarTemplate || d.kind == DeclKind::AliasTemplate) {
+        if (d.flags & (kDeclSpecialization | kDeclFriend | kDeclHidden)) return;
+        code = DiagCode::TemplateInLocalClass;
+    } else if (d.kind == DeclKind::Function && (d.flags & kDeclFriend) && (d.flags & kDeclDefinition)) {
+        if ((d.flags & (kDeclTemplated | kDeclHidden)) || (home.flags & kScopeTemplated)) return;
+        code = DiagCode::FriendDefinedInLocalClass;
+    } else {
+        return;
     }
-    if (local) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::StaticMemberInLocalClass);
+    for (u32 sc = home.parent, steps = 0; sc != 0 && steps < 64; sc = p->scopes.data[sc].parent, ++steps) {
+        if (p->scopes.data[sc].kind == ScopeKind::Block) {
+            sema_report(s, d.tok, DiagSeverity::Error, code);
+            return;
+        }
+    }
 }
 
 // A union's member function declared "virtual".
@@ -15163,6 +15190,50 @@ static void check_global_initializer(Sema* s, u32 decl) {
     typer_begin(s, &t, decl);
     if (t.in_template) return;
     type_expr(&t, d.init, 0);
+    // (A value that no conversion makes the variable's number, enumeration or pointer type: see report_invalid_conversion.)
+    if (d.kind == DeclKind::Var || d.kind == DeclKind::Field) {
+        QualType type = decl_type(s, decl, 0);
+        if (type != 0 && !is_unresolved(s, type)) report_invalid_initialization(s, &t, decl, type);
+    }
+}
+
+// The "return e;" statements of a function (not of a lambda in it), each value checked against the function's
+// return type where it is a number, an enumeration or a pointer: see report_invalid_conversion.
+static void check_return_values(Sema* s, Typer* t, QualType type, u32 node, u32 depth) {
+    const Parser* p = s->p;
+    for (; node != 0; node = p->nodes.data[node].next) {
+        const Node& n = p->nodes.data[node];
+        switch (n.kind) {
+            case NodeKind::Return:
+                if (n.first != 0 && p->nodes.data[n.first].next == 0) report_invalid_conversion(s, t, type, n.first);
+                continue;
+            case NodeKind::Body: case NodeKind::Compound: case NodeKind::If: case NodeKind::Switch: case NodeKind::While: case NodeKind::Do:
+            case NodeKind::For: case NodeKind::RangeFor: case NodeKind::Label: case NodeKind::Case: case NodeKind::Default: case NodeKind::Try:
+            case NodeKind::Handler: case NodeKind::SehTry: case NodeKind::SehExcept: case NodeKind::SehFinally:
+                if (n.kind == NodeKind::If && n.op != 0) continue;  // (if constexpr: one branch is not taken)
+                if (depth < 100) check_return_values(s, t, type, n.first, depth + 1);
+                break;
+            default: continue;  // an expression, a declaration: no statement of this function inside
+        }
+    }
+}
+
+static void check_returns(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if (d.kind != DeclKind::Function || d.init == 0 || p->nodes.data[d.init].kind != NodeKind::Body || p->lang_c) return;
+    if ((d.flags & (kDeclTemplated | kDeclSpecialization)) || (p->scopes.data[d.scope].flags & kScopeTemplated) || decl_is_dependent(s, decl)) return;
+    if (d.name == kNameConstructor || d.name == kNameDestructor) return;
+    QualType ft = decl_type(s, decl, 0);
+    if (ft == 0 || is_unresolved(s, ft)) return;
+    const Type f = canonical_type(s, ft);
+    if (f.kind != TypeKind::Function || f.a == 0 || is_unresolved(s, f.a)) return;
+    const Type r = canonical_type(s, f.a);
+    if (r.kind != TypeKind::Pointer && !(r.kind == TypeKind::Builtin && r.builtin != Builtin::Void)) return;
+    Typer t = {};
+    typer_begin(s, &t, decl);
+    if (t.in_template) return;
+    check_return_values(s, &t, f.a, d.init, 0);
 }
 
 // "A() : m(1) {}" where "m" is no member and no base class of A: not found, or a variable or function.
@@ -15282,7 +15353,8 @@ Str sema_print_expression_types(Sema* s, Arena* arena) {
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_incomplete_object(s, decl);
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_reference_initialized(s, decl);
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_union_virtual(s, decl);
-    for (u32 decl = 1; decl < p->decls.count; ++decl) check_local_class_static(s, decl);
+    for (u32 decl = 1; decl < p->decls.count; ++decl) check_local_class_member(s, decl);
+    for (u32 decl = 1; decl < p->decls.count; ++decl) check_qualified_friend(s, decl);
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_redefinition(s, decl);
     check_unused_variables(s, arena);
     if (s->options.warnings & kWarnDeprecated) {
@@ -15293,6 +15365,7 @@ Str sema_print_expression_types(Sema* s, Arena* arena) {
     u64 start = arena->pos;
     parse_print_bodies(s->p, arena, annotate_expression, &a);
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_constexpr_call(s, decl);
+    for (u32 decl = 1; decl < p->decls.count; ++decl) check_returns(s, decl);
     // The bodies of the template instances that calls resolved to: typing one may ask for more.
     for (u32 i = 0; i < s->body_insts.count; ++i) {
         Entity body = s->body_insts.data[i];

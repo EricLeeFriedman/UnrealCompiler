@@ -55,6 +55,7 @@ CXX/class.derived/p2.cpp
 CXX/class/class.compare/class.compare.default/p5.cpp
 CXX/class/class.friend/p1-ambiguous.cpp
 CXX/class/class.friend/p1-cxx11.cpp
+CXX/class/class.local/p4.cpp
 CXX/class/class.mem/p5-0x.cpp
 CXX/class/class.nest/p3.cpp
 CXX/class/p1-0x.cpp
@@ -130,6 +131,7 @@ CXX/over/over.built/p6.cpp
 CXX/over/over.built/p7.cpp
 CXX/over/over.built/p8.cpp
 CXX/over/over.built/p9.cpp
+CXX/over/over.match/over.match.best/over.best.ics/over.ics.user/p3-0x.cpp
 CXX/over/over.match/over.match.best/over.ics.rank/p3-0x.cpp
 CXX/over/over.match/over.match.best/p1.cpp
 CXX/over/over.match/over.match.funcs/over.match.copy/p1.cpp
@@ -163,6 +165,7 @@ CXX/temp/temp.decls/temp.variadic/example-bind.cpp
 CXX/temp/temp.decls/temp.variadic/example-function.cpp
 CXX/temp/temp.decls/temp.variadic/example-tuple.cpp
 CXX/temp/temp.decls/temp.variadic/injected-class-name.cpp
+CXX/temp/temp.decls/temp.variadic/p1.cpp
 CXX/temp/temp.decls/temp.variadic/partial-ordering.cpp
 CXX/temp/temp.decls/temp.variadic/sizeofpack.cpp
 CXX/temp/temp.deduct.guide/p2.cpp
@@ -429,6 +432,7 @@ SemaCXX/PR9884.cpp
 SemaCXX/PR9902.cpp
 SemaCXX/PR9908.cpp
 SemaCXX/address-packed-member-memops.cpp
+SemaCXX/address-space-arithmetic.cpp
 SemaCXX/align-x86-abi7.cpp
 SemaCXX/alignment-of-derived-class.cpp
 SemaCXX/anonymous-union-cxx11.cpp
@@ -493,6 +497,7 @@ SemaCXX/friend-out-of-line.cpp
 SemaCXX/funcdname.cpp
 SemaCXX/function-overload-typo-crash.cpp
 SemaCXX/function-overloaded-redecl.cpp
+SemaCXX/function-pointer-arguments.cpp
 SemaCXX/gh53815.cpp
 SemaCXX/gh84473.cpp
 SemaCXX/gnu-case-ranges.cpp
@@ -508,6 +513,7 @@ SemaCXX/lambda-attributes.cpp
 SemaCXX/lambda-expressions-gh56071.cpp
 SemaCXX/lambdas-implicit-explicit-template.cpp
 SemaCXX/libcxx_move_hack.cpp
+SemaCXX/libstdcxx_pointer_return_false_hack.cpp
 SemaCXX/linkage-invalid-decl.cpp
 SemaCXX/local-classes.cpp
 SemaCXX/lookup-through-export.cpp
@@ -531,6 +537,7 @@ SemaCXX/overloaded-builtin-operators-0x.cpp
 SemaCXX/overloaded-operators-display-order-crash.cpp
 SemaCXX/override-in-system-header.cpp
 SemaCXX/placement-new-ms-__noop.cpp
+SemaCXX/pointer-forward-declared-class-conversion.cpp
 SemaCXX/pr18284-crash-on-invalid.cpp
 SemaCXX/pr50497-crash-typeid.cpp
 SemaCXX/pr62174.cpp
@@ -642,6 +649,7 @@ SemaTemplate/template-args-deduction-aggregates.cpp
 SemaTemplate/template-class-traits.cpp
 SemaTemplate/template-friend-definition-in-template.cpp
 SemaTemplate/trailing-return-short-circuit.cpp
+SemaTemplate/typename-specifier-2.cpp
 SemaTemplate/unresolved-construct.cpp
 SemaTemplate/using-decl.cpp
 SemaTemplate/value-dependent-bitfield-cond.cpp

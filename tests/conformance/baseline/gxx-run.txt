@@ -299,6 +299,7 @@ template/non-dependent1.C
 template/partial1.C
 template/ptrmem30.C
 template/qualttp16.C
+template/sfinae15.C
 template/spec10.C
 template/spec21.C
 template/spec29.C

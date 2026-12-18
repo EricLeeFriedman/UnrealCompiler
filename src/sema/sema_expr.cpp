@@ -4955,6 +4955,22 @@ Expr call_object(Typer* t, u64 call, u32 callee, u32 argc, u32 depth, u32 object
         t->invalid = true;
         return unknown();
     }
+    if (t->judging) {
+        // (Judged: an argument that certainly does not convert to its parameter makes no call,
+        // "decltype(pf(make<const int&>::it()))" for a "void (*pf)(int&)".)
+        const Parser* p = s->p;
+        u32 arg = p->nodes.data[callee].next;
+        for (u32 i = 0; i < c.c && arg != 0; ++i, arg = p->nodes.data[arg].next) {
+            if (p->nodes.data[arg].kind == NodeKind::InitList || p->nodes.data[arg].kind == NodeKind::Pack) break;
+            Expr given = type_expr(t, arg, depth + 1);
+            QualType declared = canonical(s, s->type_lists.data[c.b + i]);
+            if (given.type == 0 || is_unresolved(s, given.type) || is_unresolved(s, declared)) continue;
+            if (expr_converts(s, given, declared) == 0) {
+                t->invalid = true;
+                return unknown();
+            }
+        }
+    }
     if (call != 0) s->callees.put(call, (u64{0xFFFFFFFCu} << 32) | qt_index(function));
     return of_declared(s, c.a, false);
 }

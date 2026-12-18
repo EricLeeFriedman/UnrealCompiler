@@ -10444,6 +10444,22 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
         // "__sync_val_compare_and_swap(p, expected, desired)" gives what was there and the
         // "bool" one whether it exchanged.
         Str rest = Str{name.data + 7, name.len - 7};
+        if (str_eq(rest, str_lit("synchronize")) && argc == 0) {
+            ensure_block(e);
+            putf(e->out, "  fence seq_cst\n");
+            return v;
+        }
+        if (str_eq(rest, str_lit("lock_release")) && argc == 1) {
+            // (Zero stored, releasing: the strictest order serves.)
+            const Type held_pointer = canonical_type(s, body_expr(&e->typer, args[0]).type);
+            Scalar held_scalar = held_pointer.kind == TypeKind::Pointer ? scalar_of(s, canonical(s, held_pointer.a) & ~kQualMask) : Scalar{};
+            if (held_scalar.kind != kInt && held_scalar.kind != kBool) return fail(e, "an atomic operation on this");
+            Val place = rvalue(e, args[0]);
+            if (e->why != nullptr) return Val{};
+            ensure_block(e);
+            putf(e->out, "  store atomic %s 0, ptr %.*s seq_cst, align %u\n", held_scalar.kind == kBool ? "i8" : reg_type(held_scalar), S(place.text), scalar_align(held_scalar));
+            return v;
+        }
         const Type pointer = argc != 0 ? canonical_type(s, body_expr(&e->typer, args[0]).type) : Type{};
         if (pointer.kind != TypeKind::Pointer) return fail(e, "an atomic operation on this");
         QualType held = canonical(s, pointer.a) & ~kQualMask;
@@ -12632,7 +12648,22 @@ Val call_expr(Emit* e, u32 node) {
         args[argc++] = arg;
     }
     u32 called = n.first;
-    while (p->nodes.data[called].kind == NodeKind::Paren && p->nodes.data[called].first != 0) called = p->nodes.data[called].first;
+    for (u32 steps = 0; steps < 8; ++steps) {
+        if (p->nodes.data[called].kind == NodeKind::Paren && p->nodes.data[called].first != 0) {
+            called = p->nodes.data[called].first;
+            continue;
+        }
+        // "(&f)(x)" and "(*f)(x)" of a function f: the call "f(x)".
+        const Node& wrapped = p->nodes.data[called];
+        if (wrapped.kind == NodeKind::Unary && (wrapped.op == static_cast<u16>(Tok::Amp) || wrapped.op == static_cast<u16>(Tok::Star)) && wrapped.first != 0) {
+            u32 operand = wrapped.first;
+            while (p->nodes.data[operand].kind == NodeKind::Paren && p->nodes.data[operand].first != 0) operand = p->nodes.data[operand].first;
+            if (p->nodes.data[operand].kind == NodeKind::Name && p->nodes.data[operand].ref != 0 && p->decls.data[p->nodes.data[operand].ref].kind == DeclKind::Function) {
+                called = operand;
+            }
+        }
+        break;
+    }
     const Node& cn = p->nodes.data[called];
     u32 object = 0;
     bool arrow = false;

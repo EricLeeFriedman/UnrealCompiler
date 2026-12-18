@@ -2570,6 +2570,7 @@ ext/asm2.C
 ext/asm4.C
 ext/asm5.C
 ext/asm6.C
+ext/atomic-1.C
 ext/attr-access-2.C
 ext/attr-aligned01.C
 ext/attr-assume-aligned.C
@@ -2767,6 +2768,7 @@ ext/stmtexpr22.C
 ext/stmtexpr3.C
 ext/stmtexpr5.C
 ext/stmtexpr9.C
+ext/sync-3.C
 ext/tmplattr2.C
 ext/tmplattr3.C
 ext/tmplattr6.C
@@ -3141,6 +3143,7 @@ lookup/using67.C
 lookup/using8.C
 no-stack-protector-attr-2.C
 overload/VLA.C
+overload/addr2.C
 overload/ambig2.C
 overload/arg1.C
 overload/arg2.C

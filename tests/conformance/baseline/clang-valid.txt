@@ -1075,6 +1075,7 @@ CodeGen/typedef.c
 CodeGen/types.c
 CodeGen/uint128_t.c
 CodeGen/unaligned-decl.c
+CodeGen/unaligned-expr.c
 CodeGen/unaligned-field.c
 CodeGen/unaligned-memcpy.c
 CodeGen/union-align.c

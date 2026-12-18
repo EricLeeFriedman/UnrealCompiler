@@ -305,6 +305,70 @@ def multi_source_programs(root):
     return sorted(programs)
 
 
+def multi_source_cxx_programs(root):
+    """The C++ programs of MultiSource/Benchmarks: folders whose llvm_multisource sources are all C++ files."""
+    programs = []
+    for folder, _, names in os.walk(root):
+        if "CMakeLists.txt" not in names:
+            continue
+        cmake = open(os.path.join(folder, "CMakeLists.txt"), encoding="utf-8", errors="replace").read()
+        sources = multi_source_files(folder) if "llvm_multisource" in cmake else []
+        if sources and all(n.endswith((".cpp", ".cc", ".cxx", ".C")) for n in sources):
+            programs.append(os.path.relpath(folder, root).replace(os.sep, "/"))
+    return sorted(programs)
+
+
+def host_cxx_search(clang):
+    """The folders clang++ searches for system headers on this machine (libstdc++'s among them)."""
+    rc, out = sh([clang + "++" if not clang.endswith("++") else clang, "-E", "-v", "-x", "c++", os.devnull], os.getcwd())
+    found = out.split("#include <...> search starts here:")[-1].split("End of search list.")[0]
+    return [os.path.normpath(line.strip()) for line in found.splitlines() if line.strip()]
+
+
+def run_multi_source_cxx_test(args, folder_path):
+    """Every C++ file of the program goes through the frontend to IR against the host's libstdc++: no error, and
+    every function generated. (A file clang++ itself rejects is not counted. Not run: our IR is MSVC's ABI.)"""
+    cxx = os.environ.get("CXX", "clang++")
+    cmake = open(os.path.join(folder_path, "CMakeLists.txt"), encoding="utf-8", errors="replace").read()
+    m = re.search(r"CMAKE_CXX_STANDARD\s+(\d+)", cmake)
+    standard = f"gnu++{m.group(1)}" if m else "gnu++17"
+    defines, includes = multi_source_flags(folder_path)
+    problems = []
+    for path in multi_source_files(folder_path):
+        name = os.path.basename(path)
+        folder = tempfile.mkdtemp(prefix="uc-conf-")
+        try:
+            with open(os.path.join(folder, "defs.h"), "w") as f:
+                f.write(defines)
+            rc, out = sh([cxx, f"-std={standard}", "-w", "-fsyntax-only", "-include", "defs.h", *[a for i in [folder_path, *includes] for a in ("-I", i)], path], folder)
+            if rc != 0:
+                return "not-counted", f"clang++: {name}: " + out[-400:]
+            rc, predefined = sh([cxx, f"-std={standard}", "-dM", "-E", "-x", "c++", os.devnull], folder)
+            with open(os.path.join(folder, "predefines.h"), "w") as f:
+                f.write(predefined + "\n" + defines)
+            lines = [f"cwd {folder_path}", f"main {path}", f"I {folder_path}"] + [f"I {i}" for i in includes]
+            lines += [f"S {d}" for d in host_cxx_search(cxx)] + [f"predefines {os.path.join(folder, 'predefines.h')}", "lang c++"]
+            with open(os.path.join(folder, "t.job"), "w") as f:
+                f.write("\n".join(lines) + "\n")
+            with open(os.path.join(folder, "t.list"), "w") as f:
+                f.write(f"{os.path.join(folder, 't.job')}\t{os.path.join(folder, 'ucc')}\n")
+            rc, out = run_frontend(args.ucc_frontend, folder, ir=True)
+            if rc is None:
+                return "crash", f"{name}: {out[-600:]}"
+            errors = [line.strip() for line in out.splitlines() if line.strip().startswith("error ")]
+            if errors:
+                problems.append(("error", f"{name}: " + "; ".join(errors)[:600]))
+                continue
+            counts = re.search(r"functions (\d+) generated (\d+)", out)
+            if counts and counts.group(1) != counts.group(2):
+                problems.append(("not-generated", f"{name}: " + not_generated_reasons(folder)[:600]))
+        finally:
+            shutil.rmtree(folder, ignore_errors=True)
+    if problems:
+        return problems[0][0], "\n".join(d for _, d in problems)[:1500]
+    return "pass", ""
+
+
 def multi_source_flags(folder_path):
     """(definitions as #define lines, include folders) of the -D and -I flags the program's CMakeLists.txt compiles with."""
     cmake = open(os.path.join(folder_path, "CMakeLists.txt"), encoding="utf-8", errors="replace").read()
@@ -854,6 +918,10 @@ def run(args):
         root = os.path.join(args.cache, MULTI_SOURCE)
         tests = multi_source_programs(root)
         one = lambda t: run_multi_source_test(args, os.path.join(root, t))
+    elif args.suite == "multisource-cxx":
+        root = os.path.join(args.cache, MULTI_SOURCE)
+        tests = multi_source_cxx_programs(root)
+        one = lambda t: run_multi_source_cxx_test(args, os.path.join(root, t))
     elif args.suite == "clang-accept":
         tests = verify_tests(args.cache)
         one = lambda t: run_accept_test(args, t)
@@ -927,7 +995,7 @@ def main():
     p = sub.add_parser("fetch-stl", help="the MSVC STL's tests, for the STL on INCLUDE (Windows)")
     p.add_argument("--cache", required=True)
     p = sub.add_parser("run")
-    p.add_argument("suite", choices=["torture", "singlesource", "multisource", "singlesource-cxx", "msvc-stl", "clang-verify", "clang-accept"])
+    p.add_argument("suite", choices=["torture", "singlesource", "multisource", "multisource-cxx", "singlesource-cxx", "msvc-stl", "clang-verify", "clang-accept"])
     p.add_argument("--shard", help="msvc-stl: k/n, every n-th test from the k-th")
     p.add_argument("--cache", required=True)
     p.add_argument("--ucc-frontend", help="ucc-frontend (every suite but singlesource-cxx)")

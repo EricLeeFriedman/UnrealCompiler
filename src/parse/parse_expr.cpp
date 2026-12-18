@@ -1330,7 +1330,16 @@ bool parse_prefixed(Parser* p, NodeKind kind) {
 // sizeof and alignof, after the keyword: a type in parentheses or an expression.
 bool parse_size_operand(Parser* p, u32 made) {
     bool ok = true;
+    bool compound_literal = false;
     if (at(p, Tok::LParen) && paren_holds_type(p)) {
+        // ("sizeof (struct s){ 1, 2 }": GNU's, the size of a compound literal, an expression.)
+        Mark mark = look_begin(p);
+        bump(p);
+        bool typed = parse_type_in_parens(p, DeclCtx::TypeId);
+        compound_literal = typed && at(p, Tok::LBrace);
+        look_end(p, mark);
+    }
+    if (at(p, Tok::LParen) && !compound_literal && paren_holds_type(p)) {
         bump(p);
         ok = parse_type_in_parens(p, DeclCtx::TypeId);
     } else if (p->tentative == 0 && is_builtin_type_keyword(kw_of(cur(p)))) {

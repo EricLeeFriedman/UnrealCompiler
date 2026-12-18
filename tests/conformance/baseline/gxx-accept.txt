@@ -1603,6 +1603,7 @@ cpp1y/decltype-auto6.C
 cpp1y/digit-sep-pp-number.C
 cpp1y/digit-sep.C
 cpp1y/feat-vla.C
+cpp1y/lambda-conv2.C
 cpp1y/lambda-generic-107437.C
 cpp1y/lambda-generic-69977.C
 cpp1y/lambda-generic-70570.C
@@ -1623,12 +1624,14 @@ cpp1y/lambda-generic-const5.C
 cpp1y/lambda-generic-const6.C
 cpp1y/lambda-generic-const9.C
 cpp1y/lambda-generic-conv1.C
+cpp1y/lambda-generic-conv2.C
 cpp1y/lambda-generic-conv3.C
 cpp1y/lambda-generic-dep2.C
 cpp1y/lambda-generic-empty1.C
 cpp1y/lambda-generic-enum1.C
 cpp1y/lambda-generic-enum2.C
 cpp1y/lambda-generic-func1.C
+cpp1y/lambda-generic-func2.C
 cpp1y/lambda-generic-ice1.C
 cpp1y/lambda-generic-ice2.C
 cpp1y/lambda-generic-ice3.C
@@ -2757,6 +2760,7 @@ ext/remove_cv.C
 ext/remove_cvref.C
 ext/remove_pointer.C
 ext/restrict1.C
+ext/sizeof-complit.C
 ext/static1.C
 ext/stmtexpr11.C
 ext/stmtexpr14.C

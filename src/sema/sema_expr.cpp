@@ -7569,6 +7569,71 @@ static void report_const_assignment(Typer* t, const Node& n) {
     sema_report(s, n.tok, DiagSeverity::Error, DiagCode::AssignToConst);
 }
 
+// -Wdeprecated-copy and its relatives: a variable made by copying a variable of its own class (not a template, not a
+// union), where the class declares no copy or move constructor and no move assignment, but declares a copy assignment
+// operator or a destructor. Reported at that member, as clang does.
+static void check_deprecated_copy(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if (d.kind != DeclKind::Var || d.init == 0 || (d.flags & (kDeclTemplated | kDeclSpecialization | kDeclHidden | kDeclPack)) || decl_is_dependent(s, decl)) return;
+    if (p->scopes.data[d.scope].flags & kScopeTemplated) return;
+    const Node& init = p->nodes.data[d.init];
+    u32 value_node = d.init;
+    if (init.kind == NodeKind::ParenInit) {
+        value_node = init.first;
+        if (value_node == 0 || p->nodes.data[value_node].next != 0) return;
+    }
+    const Node& value = p->nodes.data[value_node];
+    if (value.kind != NodeKind::Name || value.ref == 0 || value.ref >= p->decls.count) return;
+    const Decl& source = p->decls.data[value.ref];
+    if (source.kind != DeclKind::Var && source.kind != DeclKind::Param) return;
+    QualType type = decl_type(s, decl, 0);
+    QualType from = decl_type(s, value.ref, 0);
+    if (type == 0 || from == 0 || is_unresolved(s, type) || is_unresolved(s, from)) return;
+    Type c = canonical_type(s, type);
+    Type f = canonical_type(s, from);
+    if (f.kind == TypeKind::LValueRef || f.kind == TypeKind::RValueRef) f = canonical_type(s, f.a);
+    if (c.kind != TypeKind::Record || f.kind != TypeKind::Record || c.a != f.a || c.d != 0 || f.d != 0 || c.a == 0) return;
+    const u32 cls = tag_definition(s, c.a);
+    if (cls == 0 || cls >= p->decls.count) return;
+    const Decl& k = p->decls.data[cls];
+    if (k.kind != DeclKind::Class || (k.flags & (kDeclTemplated | kDeclSpecialization | kDeclUnion)) || (p->scopes.data[k.scope].flags & kScopeTemplated)) return;
+    u32 assign = 0, dtor = 0;
+    for (u32 m = k.first_child, steps = 0; m != 0 && steps < 4096; m = p->decls.data[m].next, ++steps) {
+        const Decl& md = p->decls.data[m];
+        if (md.kind != DeclKind::Function || (md.flags & (kDeclTemplated | kDeclFriend))) continue;
+        const bool is_ctor = md.name == kNameConstructor;
+        const bool is_assign = md.name == kNameOperatorTok + static_cast<u32>(Tok::Equal);
+        if (md.name == kNameDestructor) {
+            dtor = m;
+            continue;
+        }
+        if (!is_ctor && !is_assign) continue;
+        QualType ft = decl_type(s, m, 0);
+        if (ft == 0 || canonical_type(s, ft).kind != TypeKind::Function) return;
+        const Type fn = canonical_type(s, ft);
+        if (fn.c < 1) continue;
+        const QualType first = s->type_lists.data[fn.b];
+        if (is_unresolved(s, first)) return;
+        const Type pt = canonical_type(s, first);
+        const bool by_ref = pt.kind == TypeKind::LValueRef || pt.kind == TypeKind::RValueRef;
+        const Type target = by_ref ? canonical_type(s, pt.a) : pt;
+        if (target.kind != TypeKind::Record || target.a != c.a) continue;
+        if (is_ctor) return;  // a copy or move constructor of its own: nothing is implicit
+        if (pt.kind == TypeKind::RValueRef) return;  // a move assignment deletes the implicit copy
+        assign = m;
+    }
+    for (u32 pass = 0; pass < 2; ++pass) {
+        const u32 member = pass == 0 ? assign : dtor;
+        if (member == 0) continue;
+        const DeclSyntax* x = syntax_or_null(s, member);
+        if (x == nullptr) continue;
+        const bool provided = !(x->extra & (kSyntaxDefaulted | kSyntaxDeleted));
+        const u32 bit = pass == 0 ? (provided ? kWarnDeprecatedCopyProvided : kWarnDeprecatedCopyDeclared) : (provided ? kWarnDeprecatedDtorProvided : kWarnDeprecatedDtorDeclared);
+        if (s->options.warnings & bit) sema_report(s, p->decls.data[member].tok, DiagSeverity::Warning, DiagCode::DeprecatedCopy);
+    }
+}
+
 // A local variable of a scalar, enum or pointer type that nothing refers to (-Wunused-variable), where
 // a function's own body declares it with no attribute (maybe_unused, unused) and no template, lambda or
 // class around it.
@@ -14714,6 +14779,9 @@ Str sema_print_expression_types(Sema* s, Arena* arena) {
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_union_virtual(s, decl);
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_redefinition(s, decl);
     check_unused_variables(s, arena);
+    if (s->options.warnings & kWarnDeprecated) {
+        for (u32 decl = 1; decl < p->decls.count; ++decl) check_deprecated_copy(s, decl);
+    }
     Annotation a = {};
     a.s = s;
     u64 start = arena->pos;

@@ -457,6 +457,9 @@ SemaCXX/decltype-pr4444.cpp
 SemaCXX/decltype-pr4448.cpp
 SemaCXX/decltype-this.cpp
 SemaCXX/default-argument-temporaries.cpp
+SemaCXX/deprecated-copy-with-dtor.cpp
+SemaCXX/deprecated-copy-with-user-provided-copy.cpp
+SemaCXX/deprecated-copy-with-user-provided-dtor.cpp
 SemaCXX/devirtualize-vtable-marking.cpp
 SemaCXX/dllimport-memptr.cpp
 SemaCXX/do-while-scope.cpp

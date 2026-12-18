@@ -26,7 +26,12 @@ def write_results(folder, builds):
             kernels = []
             for name, value in run.items():
                 ms, checksum = value if isinstance(value, tuple) else (value, "00aa")
-                kernels.append({"name": name, "checksum": checksum, "ns": [int(ms * MS * 1.5), int(ms * MS), int(ms * MS * 1.1)]})
+                kernel = {"name": name, "checksum": checksum, "ns": [int(ms * MS * 1.5), int(ms * MS), int(ms * MS * 1.1)]}
+                if isinstance(checksum, float):
+                    kernel.update(checksum="", value=checksum)
+                if name.startswith("tasks"):
+                    kernel["threaded"] = True
+                kernels.append(kernel)
             Path(folder, label, "run-%d.json" % (index + 1)).write_text(json.dumps({"benchmark": "data", "kernels": kernels}), encoding="utf-8")
 
 
@@ -71,6 +76,22 @@ class Compare(unittest.TestCase):
         self.assertFalse(report["pass"])
         self.assertIn("ours sort", report["verdicts"][0]["what"])
 
+    def test_a_floating_point_answer_may_differ_in_its_last_bits(self):
+        builds = {"llvm-O2": [{"math": (100, 1234.5)}] * 2, "ours": [{"math": (100, 1234.5000001)}] * 2}
+        self.assertTrue(self.report(builds, candidate="ours")["pass"])
+        builds["ours"] = [{"math": (100, 1234.6)}] * 2
+        self.assertFalse(self.report(builds, candidate="ours")["pass"])
+
+    def test_a_kernel_that_uses_threads_is_held_to_the_bar_by_itself(self):
+        builds = {"llvm-O2": [{"sort": 100, "tasks": 100}] * 2, "ours": [{"sort": 100, "tasks": 140}] * 2}
+        report = self.report(builds, candidate="ours")
+        self.assertEqual(report["counted"], ["sort"])
+        self.assertAlmostEqual(report["means"]["ours"], 1.0)
+        self.assertFalse(report["pass"])
+        self.assertEqual([v["kernels"] for v in report["verdicts"] if "threads" in v["what"]], [["tasks"]])
+        builds["ours"] = [{"sort": 100, "tasks": 120}] * 2
+        self.assertTrue(self.report(builds, candidate="ours")["pass"])
+
     def test_a_kernel_the_candidate_did_not_run_fails(self):
         report = self.report({"llvm-O2": [{"sort": 100, "hash": 100}] * 2, "ours": [{"sort": 100}] * 2}, candidate="ours")
         self.assertFalse(report["pass"])
@@ -95,14 +116,14 @@ class Compare(unittest.TestCase):
 
     def test_the_printed_table(self):
         out = io.StringIO()
-        builds = {"llvm-O2": [{"cull": 100, "cull.simd": 50}] * 2, "ours": [{"cull": 300, "cull.simd": 60}] * 2}
+        builds = {"llvm-O2": [{"cull": 100, "cull.simd": 50, "sort": 100}] * 2, "ours": [{"cull": 300, "cull.simd": 60, "sort": 250}] * 2}
         speed_bench.print_report(self.report(builds, candidate="ours"), out)
         text = out.getvalue()
         self.assertIn("| (cull) | 100.0 | 3.00x | 0.0% |", text)
         self.assertIn("| cull.simd | 50.0 | 1.20x | 0.0% |", text)
-        self.assertIn("| Geometric mean |  | 1.20x | |", text)
-        self.assertIn("PASS: ours is within 1.25x of llvm-O2 over the counted kernels (1.20x)", text)
-        self.assertIn("FAIL: no kernel of ours is over 2.00x: cull", text)
+        self.assertIn("| Geometric mean |  | 1.73x | |", text)
+        self.assertIn("FAIL: ours is within 1.25x of llvm-O2 over the counted kernels (1.73x)", text)
+        self.assertIn("FAIL: no counted kernel of ours is over 2.00x: sort\n", text)
 
 
 class Run(unittest.TestCase):
@@ -116,7 +137,7 @@ class Run(unittest.TestCase):
             out = os.path.join(folder, "results")
             self.assertEqual(speed_bench.main(["run", "--label", "msvc", "--out", out, "--", sys.executable, program]), 0)
             self.assertEqual(sorted(os.listdir(os.path.join(out, "msvc"))), ["run-1.json", "run-2.json"])
-            self.assertEqual(speed_bench.read_results(out)["msvc"][0], {"sort": ("01", 4)})
+            self.assertEqual(speed_bench.read_results(out)["msvc"][0], {"sort": ("01", 4, False)})
             # A program that records nothing, or fails, is refused, and an earlier run's file does not stand in for it.
             self.assertEqual(speed_bench.main(["run", "--label", "msvc", "--out", out, "--", sys.executable, "-c", "pass"]), 1)
             self.assertFalse(os.path.exists(os.path.join(out, "msvc", "run-1.json")))

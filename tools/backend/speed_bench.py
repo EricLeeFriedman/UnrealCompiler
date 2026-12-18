@@ -26,14 +26,19 @@ FORM = ".simd"  # A kernel written with intrinsics has the plain kernel's name a
 
 
 def read_run(path):
-    """{kernel: (checksum, fastest repetition in nanoseconds)} of one recorded run."""
+    """{kernel: (answer, fastest repetition in nanoseconds, threaded)} of one recorded run.
+
+    The answer is the kernel's checksum, or for a kernel that records a floating-point "value"
+    instead, that number: builds may differ in its last bits.
+    """
     with open(path, encoding="utf-8") as f:
         data = json.load(f)
     kernels = {}
     for kernel in data["kernels"]:
         if not kernel["ns"]:
             raise ValueError("%s: %s has no times" % (path, kernel["name"]))
-        kernels[kernel["name"]] = (kernel["checksum"], min(kernel["ns"]))
+        answer = kernel["value"] if "value" in kernel else kernel["checksum"]
+        kernels[kernel["name"]] = (answer, min(kernel["ns"]), bool(kernel.get("threaded")))
     return kernels
 
 
@@ -50,6 +55,15 @@ def read_results(folder):
     return results
 
 
+TOLERANCE = 1e-6  # How far two builds' floating-point answers may be apart, as a fraction.
+
+
+def same_answer(a, b):
+    if isinstance(a, float) and isinstance(b, float):
+        return abs(a - b) <= TOLERANCE * max(abs(a), abs(b))
+    return a == b
+
+
 def geometric_mean(values):
     return math.exp(sum(math.log(v) for v in values) / len(values)) if values else 0.0
 
@@ -59,7 +73,8 @@ def compare(results, reference, candidate=None, separates=None, bar=BAR, cap=CAP
 
     A kernel's time in a build is the mean over the runs of each run's fastest repetition; its
     noise is how far those are apart, as a fraction of the smallest. A plain kernel that also has
-    an intrinsics form is shown but not counted toward the bar, unless count_plain.
+    an intrinsics form is shown but not counted toward the bar, unless count_plain. A kernel
+    that uses threads is not in the mean either: it is held to the bar by itself.
     """
     if reference not in results:
         raise ValueError("no runs for the reference %s" % reference)
@@ -72,21 +87,23 @@ def compare(results, reference, candidate=None, separates=None, bar=BAR, cap=CAP
             if not all(name in run for run in runs):
                 continue
             times = [run[name][1] for run in runs]
-            checksums = {run[name][0] for run in runs}
+            answers = [run[name][0] for run in runs]
             kernels[name] = {"ns": sum(times) / len(times), "noise": (max(times) - min(times)) / min(times) if min(times) else 0.0,
-                             "checksum": sorted(checksums)[0]}
-            if len(checksums) > 1:
+                             "answer": answers[0], "threaded": runs[0][name][2]}
+            if not all(same_answer(answers[0], answer) for answer in answers):
                 different.append("%s %s (between its runs)" % (label, name))
         builds[label] = kernels
     base = builds[reference]
-    counted = [name for name in order if count_plain or name + FORM not in base]
+    threaded = [name for name in order if base[name]["threaded"]]
+    counted = [name for name in order if name not in threaded and (count_plain or name + FORM not in base)]
     for label, kernels in builds.items():
         for name, kernel in kernels.items():
             if name in base:
                 kernel["ratio"] = kernel["ns"] / base[name]["ns"] if base[name]["ns"] else 0.0
-                if kernel["checksum"] != base[name]["checksum"]:
+                if not same_answer(kernel["answer"], base[name]["answer"]):
                     different.append("%s %s" % (label, name))
-    report = {"reference": reference, "bar": bar, "cap": cap, "kernels": order, "counted": counted, "builds": builds, "verdicts": []}
+    report = {"reference": reference, "bar": bar, "cap": cap, "kernels": order, "counted": counted, "threaded": threaded, "builds": builds,
+              "verdicts": []}
     for label, kernels in builds.items():
         ratios = [kernels[name]["ratio"] for name in counted if name in kernels]
         report.setdefault("means", {})[label] = geometric_mean(ratios)
@@ -110,9 +127,13 @@ def compare(results, reference, candidate=None, separates=None, bar=BAR, cap=CAP
         mean = report["means"][candidate]
         report["verdicts"].append({"what": "%s is within %.2fx of %s over the counted kernels (%.2fx)" % (candidate, bar, reference, mean),
                                    "pass": 0.0 < mean <= bar})
-        slow = [name for name in order if name in builds[candidate] and builds[candidate][name]["ratio"] > cap]
+        if threaded:
+            over = [name for name in threaded if name in builds[candidate] and builds[candidate][name]["ratio"] > bar]
+            report["verdicts"].append({"what": "each kernel of %s that uses threads is within %.2fx%s" % (candidate, bar, ": not " + ", ".join(over) if over else ""),
+                                       "pass": not over, "kernels": over})
+        slow = [name for name in counted + threaded if name in builds[candidate] and builds[candidate][name]["ratio"] > cap]
         missing = [name for name in order if name not in builds[candidate]]
-        what = "no kernel of %s is over %.2fx" % (candidate, cap)
+        what = "no counted kernel of %s is over %.2fx" % (candidate, cap)
         if slow:
             what += ": " + ", ".join(slow)
         if missing:
@@ -126,7 +147,7 @@ def print_report(report, out=sys.stdout):
     reference = report["reference"]
     labels = [reference] + sorted((label for label in report["builds"] if label != reference), key=lambda label: report["means"][label])
     out.write("Fastest repetition of each kernel, averaged over the runs. %s in milliseconds, the others against it.\n" % reference)
-    out.write("A kernel in brackets is not counted toward the mean: it has a form with intrinsics that is.\n\n")
+    out.write("A kernel in brackets is not counted toward the mean: it has a form with intrinsics that is, or it uses threads.\n\n")
     out.write("| Kernel | " + " | ".join(labels) + " | Noise |\n|---|" + "---|" * (len(labels) + 1) + "\n")
     for name in report["kernels"]:
         cells = []

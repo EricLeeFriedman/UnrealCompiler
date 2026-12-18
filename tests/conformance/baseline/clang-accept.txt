@@ -187,6 +187,7 @@ Parser/attr-external-source-symbol-cxx11.cpp
 Parser/c2x-func-prototype.c
 Parser/cxx-bool.cpp
 Parser/cxx-extern-c-array.cpp
+Parser/cxx-typeof.cpp
 Parser/cxx0x-override-control-keywords.cpp
 Parser/cxx2a-abbreviated-templates.cpp
 Parser/declspec-supported.c
@@ -297,6 +298,7 @@ Sema/no-warn-void-ptr-uneval.c
 Sema/no_stack_protector.cpp
 Sema/outof-range-enum-constant-compare.c
 Sema/pid_t.c
+Sema/pr25786.c
 Sema/pragma-align-mac68k.c
 Sema/pragma-align-no-header-change-warning.c
 Sema/pragma-align-packed.c

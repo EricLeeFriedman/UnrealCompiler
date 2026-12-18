@@ -2045,9 +2045,13 @@ cpp1z/using7.C
 cpp1z/using8.C
 cpp23/attr-assume10.C
 cpp23/attr-assume7.C
+cpp23/auto-fncast1.C
 cpp23/auto-fncast10.C
 cpp23/auto-fncast14.C
+cpp23/auto-fncast16.C
 cpp23/auto-fncast17.C
+cpp23/auto-fncast18.C
+cpp23/auto-fncast4.C
 cpp23/consteval-if11.C
 cpp23/consteval-if13.C
 cpp23/consteval-if6.C
@@ -4949,6 +4953,7 @@ warn/effc3.C
 warn/effc4.C
 warn/effc5.C
 warn/empty-body.C
+warn/format2.C
 warn/format3.C
 warn/format4.C
 warn/format5.C

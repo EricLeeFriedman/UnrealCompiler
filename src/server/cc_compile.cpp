@@ -578,6 +578,7 @@ static i32 compile(Arena* arena, const CcSettings& settings, Slice<Str> raw, CcP
     SemaOptions sema_options = {};
     sema_options.default_pack = cc.pack;
     sema_options.vtordisp = cc.vtordisp;
+    sema_options.warnings = cc.warnings;
     sema_options.mark_defaulted_values = 1;
     sema_begin(sema, parser, sema_options);
     IrOptions ir_options = {};

@@ -7569,6 +7569,42 @@ static void report_const_assignment(Typer* t, const Node& n) {
     sema_report(s, n.tok, DiagSeverity::Error, DiagCode::AssignToConst);
 }
 
+// A local variable of a scalar, enum or pointer type that nothing refers to (-Wunused-variable), where
+// a function's own body declares it with no attribute (maybe_unused, unused) and no template, lambda or
+// class around it.
+static void check_unused_variables(Sema* s, Arena* arena) {
+    if (!(s->options.warnings & kWarnUnusedVariable)) return;
+    const Parser* p = s->p;
+    u64 mark = arena->pos;
+    u8* used = push_array_zero<u8>(arena, p->decls.count);
+    for (u32 n = 1; n < p->nodes.count; ++n) {
+        const Node& node = p->nodes.data[n];
+        if (node.ref != 0 && node.ref < p->decls.count && node.kind == NodeKind::Name) used[node.ref] = 1;
+    }
+    for (u32 decl = 1; decl < p->decls.count; ++decl) {
+        const Decl& d = p->decls.data[decl];
+        if (d.kind != DeclKind::Var || used[decl] || d.name == 0 || d.name >= kNameSpecial || !(d.flags & kDeclLocal)) continue;
+        if (d.flags & (kDeclTemplated | kDeclHidden | kDeclLambda | kDeclPack | kDeclDependent)) continue;
+        if (p->scopes.data[d.scope].kind != ScopeKind::Block || (p->scopes.data[d.scope].flags & kScopeTemplated)) continue;
+        bool plain = d.parent != 0 && p->decls.data[d.parent].kind == DeclKind::Function;
+        for (u32 up = d.parent, steps = 0; plain && up != 0 && steps < 64; up = p->decls.data[up].parent, ++steps) {
+            const Decl& o = p->decls.data[up];
+            if (o.kind == DeclKind::Function && (o.flags & (kDeclLambda | kDeclTemplated))) plain = false;
+            if (o.kind == DeclKind::FunctionTemplate || o.kind == DeclKind::Class || o.kind == DeclKind::ClassTemplate) plain = false;
+        }
+        if (!plain || declared_with_attributes(s, decl)) continue;
+        const DeclSyntax* x = syntax_or_null(s, decl);
+        if (x == nullptr || kw_at(s, x->spec_first) == Kw::extern_) continue;
+        QualType type = decl_type(s, decl, 0);
+        if (type == 0 || is_unresolved(s, type)) continue;
+        Type c = canonical_type(s, type);
+        while (c.kind == TypeKind::Array && c.a != 0) c = canonical_type(s, c.a);
+        if (c.kind != TypeKind::Pointer && c.kind != TypeKind::Enum && !is_arithmetic(c)) continue;
+        sema_report(s, d.tok, DiagSeverity::Warning, DiagCode::UnusedVariable);
+    }
+    arena->pos = mark;
+}
+
 Expr assign_expr(Typer* t, const Node& n, u32 depth) {
     Sema* s = t->s;
     u32 right_node = s->p->nodes.data[n.first].next;
@@ -14677,6 +14713,7 @@ Str sema_print_expression_types(Sema* s, Arena* arena) {
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_reference_initialized(s, decl);
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_union_virtual(s, decl);
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_redefinition(s, decl);
+    check_unused_variables(s, arena);
     Annotation a = {};
     a.s = s;
     u64 start = arena->pos;

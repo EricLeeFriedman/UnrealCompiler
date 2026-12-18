@@ -16,6 +16,7 @@
 #pragma once
 
 #include "parse/parse.h"
+#include "sema/warnings.h"
 
 namespace uc {
 
@@ -386,7 +387,9 @@ struct SemaOptions {
     // clang's rule but not always clang's order. 1: printed between "`[" and "]`", for a
     // comparison that accepts both.
     u32 mark_defaulted_values;
+    u32 warnings;  // the kWarn bits of the warnings that are on: none unless -W flags turn them on
 };
+
 
 // A value of a constant expression (sema_const.cpp).
 enum : u32 { kValuePersist = 0x80000000u };
@@ -480,6 +483,7 @@ enum class DiagCode : u16 {
     CaseOutsideSwitch,
     UndeclaredLabel,
     IncompleteObject,
+    UnusedVariable,
     IncompleteType,
     MemberWithoutObject,
     MemberInitializerName,

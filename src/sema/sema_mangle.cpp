@@ -2031,7 +2031,24 @@ static bool same_specialization(Sema* s, u32 a, u32 b) {
     u32 a_inst = 0;
     u32 b_inst = 0;
     u32 a_fn = specialized_template(s, a, &a_inst);
-    return a_fn != 0 && a_inst != 0 && specialized_template(s, b, &b_inst) == a_fn && b_inst == a_inst;
+    if (a_fn == 0 || a_inst == 0 || specialized_template(s, b, &b_inst) != a_fn || b_inst == 0) return false;
+    if (b_inst == a_inst) return true;
+    // (Or the same arguments, one named through a typedef: "SpinBox<int32>(...)" beside the
+    // declaration deduced "SpinBox(int32&, ...)", int32 being FPlatformTypes::int32.)
+    const Inst& ai = s->insts.data[a_inst];
+    const Inst& bi = s->insts.data[b_inst];
+    if (ai.arg_count != bi.arg_count) return false;
+    for (u32 i = 0; i < ai.arg_count; ++i) {
+        const TArg& x = s->targs.data[ai.first_arg + i];
+        const TArg& y = s->targs.data[bi.first_arg + i];
+        if (x.kind != y.kind) return false;
+        if (x.kind == ArgKind::Type) {
+            if (x.type == 0 || y.type == 0 || is_unresolved(s, x.type) || is_unresolved(s, y.type) || canonical(s, x.type) != canonical(s, y.type)) return false;
+        } else if (x.kind != ArgKind::Value || x.value != y.value) {
+            return false;
+        }
+    }
+    return true;
 }
 
 // Whether the names at tokens `a` and `b` are followed by the same template arguments, as

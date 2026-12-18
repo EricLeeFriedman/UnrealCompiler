@@ -1001,7 +1001,7 @@ bool parameter_clause(Parser* p, Declarator* d, bool strict, u32* proto_out) {
             continue;
         }
         DeclSpec ds = {};
-        if (!parse_decl_specifiers(p, &ds, strict ? DeclCtx::ParamStrict : DeclCtx::Param) || !ds.has_type) {
+        if (!parse_decl_specifiers(p, &ds, strict ? DeclCtx::ParamStrict : DeclCtx::Param) || (!ds.has_type && !(p->lang_c && p->pos > ds.first_tok))) {
             ok = fail(p, "expected a parameter's type");
             break;
         }
@@ -2120,6 +2120,8 @@ bool parse_decl_specifiers(Parser* p, DeclSpec* ds, DeclCtx ctx) {
                 }
                 break;
             case NameKind::Unknown:
+                // (C89's implicit int: after "register" or "const" an unknown name is the declarator, "f(register m)".)
+                if (p->lang_c && ctx == DeclCtx::Param && !ds->has_type && p->pos > ds->first_tok && (after.kind == Tok::Comma || after.kind == Tok::RParen)) break;
                 if (is_ident(after) || kw_of(after) == Kw::operator_) {
                     is_type = true;
                     guessed = true;

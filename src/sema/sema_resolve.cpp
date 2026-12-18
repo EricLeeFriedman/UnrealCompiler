@@ -1100,6 +1100,17 @@ static QualType apply_type_transform(Sema* s, Str name, QualType operand) {
     return 0;
 }
 
+// Whether the identifier at token `t` is the name of a type, as the parser found it: a variable, a parameter
+// or a name not declared is not.
+static bool names_a_type(const Sema* s, u32 t) {
+    u32 ref = t < s->p->tok_ref.count ? s->p->tok_ref.data[t] : 0;
+    if (ref == 0) return false;
+    switch (s->p->decls.data[ref].kind) {
+        case DeclKind::Var: case DeclKind::Param: case DeclKind::Field: case DeclKind::Function: case DeclKind::Enumerator: return false;
+        default: return true;
+    }
+}
+
 QualType read_specifiers(Reader* r) {
     Sema* s = r->s;
     u32 quals = 0;
@@ -1358,6 +1369,7 @@ QualType read_specifiers(Reader* r) {
             // A name is the type only if there is none yet; otherwise it is the declarator's.
             // (In C "_Complex z" is of double: z is the declarator's.)
             if (named != 0 || base != Builtin::None || saw_int || longs || shorts || is_signed || is_unsigned || (complex && s->p->lang_c)) break;
+            if (s->p->lang_c && tok.kind == Tok::Identifier && !names_a_type(s, t)) break;  // (C89's implicit int: "register m", "const n".)
             {
                 // A type-constraint, "std::same_as<int> auto x": the concept's name (and its
                 // arguments) before the placeholder, which is the type.

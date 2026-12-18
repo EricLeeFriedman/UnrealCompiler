@@ -493,6 +493,7 @@ enum class DiagCode : u16 {
     MemberWithoutObject,
     MemberInitializerName,
     ThisOutsideMember,
+    LocalOfEnclosingFunction,
     ReferenceWithoutInitializer,
     StaticMemberInLocalClass,
     VirtualInUnion,

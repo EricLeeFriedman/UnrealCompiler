@@ -57,7 +57,7 @@ sys.path.insert(0, os.path.join(REPO, "tools", "ir"))
 import gen_ir_cases  # noqa: E402  (retargeting and the host runtime)
 
 PINS = {
-    "llvm-project": ("https://github.com/llvm/llvm-project.git", "llvmorg-20.1.8", ["clang/test"]),
+    "llvm-project": ("https://github.com/llvm/llvm-project.git", "llvmorg-20.1.8", ["clang/test", "clang/lib/Headers"]),
     "llvm-test-suite": ("https://github.com/llvm/llvm-test-suite.git", "60bd4450dcab9491c2ba2c36e69e66c992e16a33",
                         ["SingleSource/Regression", "SingleSource/UnitTests", "SingleSource/Benchmarks"]),
 }
@@ -378,6 +378,8 @@ def run_verify_test(args, relative):
             extra = std_defines(run, cxx) + extra
             includes = [os.path.normpath(os.path.join(os.path.dirname(path), i.replace("%S", ".").replace("%p", ".")))
                         for i in re.findall(r"\s-(?:I|isystem|iquote|idirafter)\s*(\S+)", run)] + [os.path.dirname(path)]
+            if "-ffreestanding" in run:  # (clang's own float.h, stdatomic.h and the like, which that option uses)
+                includes.append(os.path.join(args.cache, "llvm-project", "clang", "lib", "Headers"))
             embeds = [os.path.normpath(os.path.join(os.path.dirname(path), e.replace("%S", ".").replace("%p", ".")))
                       for e in re.findall(r"\s--embed-dir=(\S+)", run)]
             write_job(folder, path, "c++" if cxx else "c", extra, includes, embeds)
@@ -423,6 +425,8 @@ def run_accept_test(args, relative):
             extra = std_defines(run, cxx) + extra
             includes = [os.path.normpath(os.path.join(os.path.dirname(path), i.replace("%S", ".").replace("%p", ".")))
                         for i in re.findall(r"\s-(?:I|isystem|iquote|idirafter)\s*(\S+)", run)] + [os.path.dirname(path)]
+            if "-ffreestanding" in run:  # (clang's own float.h, stdatomic.h and the like, which that option uses)
+                includes.append(os.path.join(args.cache, "llvm-project", "clang", "lib", "Headers"))
             embeds = [os.path.normpath(os.path.join(os.path.dirname(path), e.replace("%S", ".").replace("%p", ".")))
                       for e in re.findall(r"\s--embed-dir=(\S+)", run)]
             write_job(folder, path, "c++" if cxx else "c", extra, includes, embeds)

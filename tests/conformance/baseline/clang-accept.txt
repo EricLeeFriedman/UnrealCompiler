@@ -9,6 +9,7 @@ C/C11/n1310.c
 C/C11/n1356.c
 C/C11/n1460.c
 C/C11/n1464.c
+C/C11/n1482.c
 C/C11/n1514.c
 C/C23/n2412.c
 C/C23/n2508.c
@@ -18,6 +19,7 @@ C/C2y/n3192.c
 C/C2y/n3262.c
 C/C2y/n3341.c
 C/C99/block-scopes.c
+C/C99/float_h-characteristics.c
 C/C99/n570.c
 C/C99/n617.c
 C/C99/n629.c

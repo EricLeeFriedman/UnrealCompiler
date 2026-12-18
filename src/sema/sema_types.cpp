@@ -560,6 +560,7 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::EnumeratorRedefined: return "an enumerator is declared twice in one scope";
         case DiagCode::FunctionWithoutType: return "a function is declared with no type";
         case DiagCode::FunctionRedefined: return "a function is defined twice with the same type";
+        case DiagCode::VariableRedefined: return "a variable is defined twice with the same type";
         case DiagCode::AssignToConst: return "a const variable is assigned to";
         case DiagCode::NegativeArraySize: return "an array is declared with a negative size";
         case DiagCode::AbstractClassObject: return "an object of an abstract class is made";

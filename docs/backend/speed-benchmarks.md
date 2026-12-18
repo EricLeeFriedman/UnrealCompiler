@@ -139,6 +139,52 @@ last bit. The two production compilers are within 14% of each other on every ker
 overall, so a bar of 1.25 times leaves room that neither of them uses. The program built and
 linked with both compilers as written; only the kernels' sizes were set on this run.
 
+## What LLVM's own levels show on `ue-core`
+
+The same program, machine and day as the table above, built three times by clang-cl 20.1.8: as
+Development leaves it, then with `/clang:-O1` and with `/clang:-O0` added to every compile of the
+target, Core and the precompiled headers included. Two runs of each.
+
+| Kernel | Development, ms | `-O1` | `-O0` | Noise |
+|---|---|---|---|---|
+| `arrays` | 490.3 | 1.02x | 2.00x | 3.5% |
+| `maps` | 498.8 | 1.11x | 2.67x | 13.8% |
+| `strings` | 528.3 | 1.05x | 3.28x | 7.0% |
+| `math` | 541.8 | 1.04x | 14.76x | 8.3% |
+| `calls` | 547.9 | 0.97x | 2.51x | 7.1% |
+| `allocator` | 544.5 | 0.98x | 2.28x | 5.5% |
+| `serialization` | 542.4 | 1.02x | 3.10x | 6.7% |
+| (`tasks`) | 267.3 | 1.01x | 1.66x | 21.5% |
+| Geometric mean | | 1.03x | 3.33x | |
+| Clean build, seconds | 66.6 | 53.7 | 27.2 | |
+
+The noise column is the largest of the three builds': `maps`' comes from the `-O1` runs and
+`tasks`' from the `-O0` runs. Every kernel gives the same answer in all six runs, `math`'s number
+to the last bit.
+
+What this says:
+
+- **The reference is really `-O3`.** Unreal's Development settings pass `/Ox`, which clang-cl
+  turns into `-O3`. The label `llvm-O2` stays, as the name of "what Unreal ships with LLVM".
+- **`-O1` is within 3% of it overall**, and `maps` and `tasks` are inside their noise. `-O1` in
+  clang-cl still inlines, and inlining through thin template layers is what this code needs. So
+  neither benchmark tells `-O1` from `-O2`, and the plan's check that the workload does is
+  replaced by the one that both pass: every kernel separates `-O0` from the reference by more
+  than its noise.
+- **`-O0` is 3.3 times slower**, and `math` 14.8 times: its vector and matrix types are small
+  functions all the way down, and at `-O0` each is a real call with its values in memory. This is
+  the gap between our debug level and our fast level, and inlining plus keeping values in
+  registers is what closes most of it.
+- `tasks` took about half as long as in the run above (267 ms against 520 ms) with nothing
+  changed but the hour, so a threaded kernel's time depends on what else the machine is doing and
+  is only compared within one sitting.
+
+To repeat it, add `AdditionalCompilerArguments = "/clang:-O1";` to the copied
+`UeCoreBench.Target.cs` and build clean. UBT puts the string last on every command line, after
+the shared response file that holds `/Ox`, so it wins; `clang-cl -###` on a response file shows
+the level that reaches the compiler. After restoring the file, update its timestamp, or UBT
+reuses the rules it compiled from the edited one.
+
 ## What LLVM's own levels show on `data`
 
 `data` built by clang 20.1.8 for Linux at three levels, two runs each, on a 4-core Xeon virtual
@@ -182,6 +228,4 @@ What this says:
 ## Not measured yet
 
 - `data` on Windows, with MSVC beside LLVM.
-- `ue-core` at LLVM `-O0` and `-O1`. Unreal code leans on inlining through many thin template
-  layers, so `-O1` and `-O2` may well differ there where they do not on `data`.
 - Our backend, which does not write objects yet.

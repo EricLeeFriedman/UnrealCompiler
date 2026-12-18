@@ -87,7 +87,7 @@ On 2026-12-15, with C's implicit declarations (#637), the C library's `__builtin
 
 | Suite | Tests | Counted | Pass | |
 |---|---|---|---|---|
-| GCC torture (`gcc.c-torture/execute`) | 1,708 | 1,437 | 1,433 | 99.7% |
+| GCC torture (`gcc.c-torture/execute`) | 1,708 | 1,437 | 1,435 | 99.9% |
 | llvm-test-suite `SingleSource`, C | 391 | 231 | 230 | 99.6% |
 | llvm-test-suite `SingleSource`, C++ (Windows) | 123 | 102 | 102 | 100% |
 | MSVC STL `tests/std` (Windows) | 822 | 763 | 730 | 95.7% |
@@ -100,10 +100,10 @@ passes over.
 
 Before those changes 523 passed (36.4%): 691 tests called a function that was never declared,
 which C89 allows (most call `abort()` and `exit()` with no header), and 248 called a library
-function by its built-in name (`__builtin_abort`, `__builtin_memset`). Of those that still fail, 2
-have a function our frontend does not generate (a return address of a level above 0, and an
-assembly constraint), and 2 do not link (a static local made of label differences, and a host
-clang 18 crash). The one `SingleSource` program that fails passes `_Float16` values, which the
+function by its built-in name (`__builtin_abort`, `__builtin_memset`). Of those that still fail, 1
+has a function our frontend does not generate (an assembly constraint), and 1 does not link (a
+static local made of label differences, `&&a - &&b`, which needs a constant the image of a
+global cannot hold yet, so the first call takes the C++ guard path and the C-less link fails). The one `SingleSource` program that fails passes `_Float16` values, which the
 code generator does not have yet.
 
 Two STL tests compile but are left out of the baseline because their results vary from run to run.

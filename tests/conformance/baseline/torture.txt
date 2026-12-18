@@ -210,6 +210,7 @@
 20030307-1.c
 20030313-1.c
 20030316-1.c
+20030323-1.c
 20030330-1.c
 20030401-1.c
 20030403-1.c
@@ -726,6 +727,7 @@ bswap-2.c
 built-in-setjmp.c
 builtin-bitops-1.c
 builtin-constant.c
+builtin-prefetch-1.c
 builtin-prefetch-2.c
 builtin-prefetch-3.c
 builtin-prefetch-4.c

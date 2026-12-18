@@ -2454,6 +2454,12 @@ bool parse_simple_declaration(Parser* p, DeclCtx ctx, u32 end, bool* range) {
                 return fail(p, "expected a type");
             }
             u32 decl = declare_entity(p, &ds, &d, ctx);
+            // (A C++ function with no type that is no constructor, destructor, conversion or deduction guide:
+            // sema reports it.)
+            if (decl != 0 && !p->lang_c && !ds.has_type && !ds.is_typedef && d.is_function && ctx != DeclCtx::Block && d.name != 0 && d.name < kNameSpecial &&
+                !(d.flags & (kNameIsConstructor | kNameIsDestructor | kNameIsConversion)) && !d.has_trailing_return && !(p->decls.data[decl].flags & kDeclFriend)) {
+                syntax_of(p, decl)->extra |= kSyntaxNoType;
+            }
             if (d.knr_open != 0 && d.is_function && !ds.is_typedef && decl != 0 && !knr_declarations(p, decl, d.knr_open)) return false;
             bool ok = true;
             if (d.is_function && !ds.is_typedef) {
@@ -2528,6 +2534,23 @@ bool parse_declaration(Parser* p, DeclCtx ctx) {
     if (t.kind == Tok::Semi) {
         bump(p);
         return true;
+    }
+    // A module declaration or import, "module m;", "module;", "module :private;", "import m;",
+    // "import <h>;": names nothing the code after it uses, so it is only passed over.
+    if (ctx == DeclCtx::Namespace && p->tentative == 0 && !p->lang_c && (at_word(p, kWord_module_) || at_word(p, kWord_import_))) {
+        const PpToken& next = peek(p);
+        const bool is_module = at_word(p, kWord_module_);
+        bool unit = next.kind == Tok::Semi ? is_module : (next.kind == Tok::Identifier && next.reserved == 0) || next.kind == Tok::Colon ||
+                                                         (!is_module && (next.kind == Tok::Less || next.kind == Tok::StringLiteral));
+        if (unit) {
+            const bool private_fragment = is_module && next.kind == Tok::Colon;
+            const bool exported = p->pos > 0 && kw_of(p->toks.data[p->pos - 1]) == Kw::export_;
+            // (A private module fragment is only in a module interface unit, "export module M;".)
+            if (private_fragment && p->module_unit == 1) return fail(p, "private module fragment in module implementation unit");
+            if (is_module && next.kind != Tok::Semi && !private_fragment) p->module_unit = exported ? 2 : 1;
+            while (!at(p, Tok::Semi) && !at(p, Tok::Eof)) bump(p);
+            return expect(p, Tok::Semi, "expected ';' after the module declaration");
+        }
     }
     if (t.kind == Tok::Identifier && t.reserved != 0) {
         switch (kw_of(t)) {

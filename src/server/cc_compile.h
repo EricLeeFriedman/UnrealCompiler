@@ -79,9 +79,13 @@ struct CcSettings {
     bool no_pch_image;    // our .pch files are not images of the header (pch_image = 0 in
                           //   ucc.cfg, or UCC_NO_PCH_IMAGE)
     bool verbose;         // a line of timings on stderr
+    bool profile;         // a phase record in <object>.ucc.prof (UCC_PROFILE, docs/profiling.md)
     u32 stage;            // 0: the whole compile; kCcStageIr or kCcStageLlvm: one half of it
 };
 UC_ASSERT_PLAIN_DATA(CcSettings);
+
+// The file beside the object that a compile with CcSettings::profile appends its phase record to.
+constexpr const char* kCcProfileSuffix = ".ucc.prof";
 
 // Compiles the clang-cl compile `args` (already split, before response files are expanded) in
 // this process. Returns 0 when the object, and the dependency file if one was asked for, are
@@ -93,6 +97,6 @@ const char* cc_exit_reason(i32 code);
 
 // The flags full_build.py's LLVM step gives clang: the build's /Ox as -O2, and a zero time stamp
 // in the COFF header so that the same module always makes the same bytes.
-extern const char* const kCcBackendFlags[7];
+extern const char* const kCcBackendFlags[8];
 
 }  // namespace uc::ucc

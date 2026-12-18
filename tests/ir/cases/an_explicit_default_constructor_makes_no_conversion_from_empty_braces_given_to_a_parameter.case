@@ -1,0 +1,13 @@
+// A parameter is copy-list-initialized from "{}": a class whose default constructor is explicit
+// is not made from it, so "Box(Tag, Rest...)" is no candidate for "Box{{}}" beside "Box(T&&)".
+struct Tag { explicit Tag() = default; };
+struct P { P() = default; constexpr P(int) noexcept {} int v = 0; };
+template <class T> struct Box {
+    template <class... R> constexpr explicit Box(Tag, R&&...) : v() {}
+    template <class U = T> constexpr Box(U&& u) : v(static_cast<U&&>(u)) {}
+    T v;
+};
+int run() {
+    Box<P> b{{}};
+    return b.v.v;
+}

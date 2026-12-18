@@ -1,0 +1,20 @@
+namespace lib {
+struct Arg {};
+template <class T>
+void operator&(T&&) { static_assert(sizeof(T) == 0, "never taken"); }
+}  // namespace lib
+
+namespace other {
+template <class T>
+struct Outer {
+    struct Inner {
+        int value;
+    };
+};
+}  // namespace other
+
+int run() {
+    other::Outer<lib::Arg>::Inner inner = {3};
+    other::Outer<lib::Arg>::Inner* p = &inner;
+    return p->value + (&inner == p ? 1 : 0);
+}

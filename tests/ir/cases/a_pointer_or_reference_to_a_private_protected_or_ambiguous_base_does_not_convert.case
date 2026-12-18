@@ -1,0 +1,34 @@
+struct Base {
+    int b;
+};
+class Priv : private Base {};
+class Prot : protected Base {};
+struct Left : Base {};
+struct Right : Base {};
+struct Amb : Left, Right {};
+struct VLeft : virtual Base {};
+struct VRight : virtual Base {};
+struct Diamond : VLeft, VRight {};
+struct Pub : Base {};
+struct Deep : Pub {};
+struct DeepPriv : Pub, private Left {};
+
+template <class From, class To>
+inline constexpr bool conv_v = __is_convertible_to(From, To);
+
+int run() {
+    int r = 0;
+    if constexpr (conv_v<Pub*, Base*>) r += 1;
+    if constexpr (conv_v<Priv*, Base*>) r += 2;
+    if constexpr (conv_v<Prot*, Base*>) r += 4;
+    if constexpr (conv_v<Amb*, Base*>) r += 8;
+    if constexpr (conv_v<Diamond*, Base*>) r += 16;
+    if constexpr (conv_v<Deep*, Base*>) r += 32;
+    if constexpr (conv_v<Pub&, Base&>) r += 64;
+    if constexpr (conv_v<Priv&, Base&>) r += 128;
+    if constexpr (conv_v<Amb&, const Base&>) r += 256;
+    if constexpr (conv_v<const Diamond*, const Base*>) r += 512;
+    if constexpr (conv_v<DeepPriv*, Base*>) r += 1024;
+    if constexpr (conv_v<DeepPriv*, Pub*>) r += 2048;
+    return r;
+}

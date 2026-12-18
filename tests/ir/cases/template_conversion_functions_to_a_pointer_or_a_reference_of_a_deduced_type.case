@@ -1,0 +1,32 @@
+struct AnyPtr {
+    template <class T> operator T*() const { return nullptr; }
+};
+struct AnyRef {
+    template <class T> operator T&() const { static T value = T(); return value; }
+};
+struct CvPtr {
+    template <class T> operator T* const() const { return nullptr; }
+};
+
+int from_ptr(AnyPtr p) {
+    int* a = p;
+    int* const b = p;
+    const float* const volatile c = p;
+    const int* const& d = p;
+    return a == nullptr && b == nullptr && c == nullptr && d == nullptr;
+}
+
+int from_ref(AnyRef r) {
+    int& a = r;
+    const float& b = r;
+    int c = r;
+    return a + static_cast<int>(b) + c;
+}
+
+int from_cv(CvPtr p) {
+    int* a = p;
+    const int* b = p;
+    return a == nullptr && b == nullptr;
+}
+
+int run() { return from_ptr(AnyPtr()) + from_ref(AnyRef()) + from_cv(CvPtr()); }

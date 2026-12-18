@@ -508,6 +508,66 @@ void sema_destroy(Sema* s) {
     *s = {};
 }
 
+enum : u32 { kMaxDiags = 256 };
+
+void sema_report(Sema* s, u32 tok, DiagSeverity severity, DiagCode code) {
+    if (s->diags.arena == nullptr) s->diags.init(&s->arena);
+    if (s->diags.count >= kMaxDiags) return;
+    for (u32 i = 0; i < s->diags.count; ++i) {
+        if (s->diags.data[i].tok == tok && s->diags.data[i].code == static_cast<u16>(code)) return;
+    }
+    SemaDiag diag = {tok, static_cast<u8>(severity), static_cast<u16>(code)};
+    s->diags.push(diag);
+    s->error_count += severity == DiagSeverity::Error;
+}
+
+bool sema_name_is_declared(Sema* s, u32 ident) {
+    const Parser* p = s->p;
+    if (!s->declared_names_built) {
+        s->declared_names_built = true;
+        s->declared_names.init(&s->arena, 1 << 12);
+        for (u32 d = 1; d < p->decls.count; ++d) {
+            if (p->decls.data[d].name != 0) s->declared_names.put(p->decls.data[d].name, 1);
+        }
+    }
+    if (p->module_unit != 0) return true;  // (what a module exports is not read: any name may be declared there)
+    return s->declared_names.find(ident) != nullptr;
+}
+
+const char* sema_diag_text(DiagCode code) {
+    switch (code) {
+        case DiagCode::AmbiguousCall: return "more than one function of this name fits these arguments equally well";
+        case DiagCode::NoMatchingConstructor: return "no constructor of this class can take these arguments";
+        case DiagCode::UndeclaredIdentifier: return "a name that is not declared";
+        case DiagCode::UnknownTypeName: return "a type name that is not declared";
+        case DiagCode::NoMatchingFunction: return "no function of this name can take these arguments";
+        case DiagCode::ConstexprNotConstant: return "a constexpr variable is not given a constant value";
+        case DiagCode::NoMember: return "the class has no member of this name";
+        case DiagCode::JumpOutsideLoop: return "break or continue is not in a loop (or a switch, for break)";
+        case DiagCode::CaseOutsideSwitch: return "case or default is not in a switch";
+        case DiagCode::UndeclaredLabel: return "goto names a label that is not in the function";
+        case DiagCode::VirtualInUnion: return "a union has a virtual function";
+        case DiagCode::ReferenceWithoutInitializer: return "a reference variable is declared without an initializer";
+        case DiagCode::ThisOutsideMember: return "'this' used in a function that is not a non-static member function";
+        case DiagCode::MemberWithoutObject: return "a member function that is not static is called without an object";
+        case DiagCode::MemberInitializerName: return "a member initializer names no member or base class";
+        case DiagCode::IncompleteObject: return "a variable or field has the type of a class that is never defined";
+        case DiagCode::IncompleteType: return "sizeof or alignof of a class that is never defined";
+        case DiagCode::ClassRedefined: return "a class is defined twice in one scope";
+        case DiagCode::EnumeratorRedefined: return "an enumerator is declared twice in one scope";
+        case DiagCode::FunctionWithoutType: return "a function is declared with no type";
+        case DiagCode::FunctionRedefined: return "a function is defined twice with the same type";
+        case DiagCode::AssignToConst: return "a const variable is assigned to";
+        case DiagCode::NegativeArraySize: return "an array is declared with a negative size";
+        case DiagCode::DeletedFunction: return "the function called is deleted";
+        case DiagCode::InvalidOperands: return "invalid operands to the operator";
+        case DiagCode::InvalidConversion: return "the value cannot be converted to the type of the variable";
+        case DiagCode::None:
+        case DiagCode::Count: break;
+    }
+    return "a problem in the program";
+}
+
 void sema_begin(Sema* s, Parser* p, const SemaOptions& options) {
     Arena arena = s->arena;
     Arena scratch = s->scratch;

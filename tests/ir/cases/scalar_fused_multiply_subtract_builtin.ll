@@ -39,7 +39,7 @@ L0:
   ret i32 %t18
 }
 
-define internal <2 x double> @"?fmsub_sd@@YA?AU__m128d@@U1@00@Z"(<2 x double> %a0, <2 x double> %a1, <2 x double> %a2) "target-features"="+cmov,+crc32,+cx8,+fxsr,+mmx,+popcnt,+sse,+sse2,+sse3,+sse4.1,+sse4.2,+ssse3,+x87,+fma" {
+define internal <2 x double> @"?fmsub_sd@@YA?AU__m128d@@U1@00@Z"(<2 x double> %a0, <2 x double> %a1, <2 x double> %a2) "target-features"="+cmov,+crc32,+cx16,+cx8,+fxsr,+mmx,+popcnt,+sse,+sse2,+sse3,+sse4.1,+sse4.2,+ssse3,+x87,+fma" {
 L0:
   %v13 = alloca <2 x double>, align 1
   %v14 = alloca <2 x double>, align 1

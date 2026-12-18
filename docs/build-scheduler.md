@@ -89,7 +89,7 @@ lists, runs the actions and exits with 0 if all succeeded, 1 if an action failed
 or load error, or UBT's own exit code if planning failed.
 
 Options: `--jobs <n>` (default one per physical core), `--stop-on-error`, `--report <file>`,
-`--history <file>`, `--memory-limit <percent>`, `--no-pch-debug-info`, `--server <exe>`,
+`--history <file>`, `--profile`, `--memory-limit <percent>`, `--no-pch-debug-info`, `--server <exe>`,
 `--frontend <ucc-shim>` ([packaging.md](packaging.md#how-it-fits-together)), `--quiet`, and for
 `ubt` `--keep-actions` and `--actions <file>`.
 
@@ -130,7 +130,10 @@ below are from the non-unity plan; loading and analysing its 92 MB file takes 0.
 `--report` writes all of this as JSON, with each action's start time, wall time and CPU time
 after a run. CPU time covers the processes a tool starts as well as the tool (clang-cl does a
 PCH's work in a child). `tools/ubt/build_report.py` turns the file into a summary: time by kind
-of action, each PCH, the costliest groups and the slowest actions.
+of action, each PCH, the costliest groups and the slowest actions. With `--profile`, the report
+also has where each compile of our frontend spent its time, and `tools/profile/profile_build.py`
+ranks the build by phase, module and file and can sample every process of it at once
+([profiling.md](profiling.md)).
 
 ## Running
 

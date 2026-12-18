@@ -354,6 +354,7 @@ enum : u32 {
     kSyntaxStatic = 1 << 3,
     kSyntaxDefaulted = 1 << 4, // "= default"
     kSyntaxDeleted = 1 << 5,   // "= delete"
+    kSyntaxNoType = 1u << 30,  // Function: written with no type, and no constructor, destructor or conversion
 };
 
 // Decl::reserved of a Function, FunctionTemplate, Var or Field, in its high bits: the access it
@@ -488,12 +489,14 @@ struct Parser {
     bool lang_c;        // the translation unit is C (PpOptions::lang_c)
     u32 class_depth;    // classes being defined around the current token
     u32 template_depth; // template parameter lists around the current token
+    u8 module_unit;     // after "module M;": 1 for an implementation unit, 2 for "export module M;", 0 before any
     u32 no_greater;     // > 0: a top-level '>' ends the expression (inside template arguments)
     u32 member_object;  // the Node of the object a member's name after "." or "->" is being read for, or 0
     u32 targ_type;      // > 0: reading a template argument as a type-id, where a qualified name
                         // that depends on template parameters is no type without "typename"
     u32 stamp;
     u32 error_count;
+    u32 pretended_semi;  // where a missing ';' was last taken as there, + 1: a second one there is an error that stops
     u32 global_decl;    // the translation unit
     u32 explicit_instantiation;  // > 0: inside "template declaration" without <...>
     u32 node;           // what the last expression or statement parsed made; 0 while looking ahead

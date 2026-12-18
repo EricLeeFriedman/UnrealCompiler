@@ -1,0 +1,14 @@
+// "template <class... Args> explicit Holder(Args&&... args, const A& a)": the pack is not deduced and
+// stays empty, so the one argument is for the parameter after it.
+struct Al { int p; Al() = default; explicit Al(int n) : p(n) {} };
+template <class T, class A> struct Holder {
+    Holder() = default;
+    template <class... Args> explicit Holder(Args&&... args, const A& a) : x(a.p) {}
+    int x;
+};
+template <class T> int make_paren(const Al& a) { T t(a); return t.x; }
+template <class T> int make_brace(const Al& a) { T t{a}; return t.x; }
+int run() {
+    Al a(3);
+    return make_paren<Holder<int, Al>>(a) + make_brace<Holder<int, Al>>(a);
+}

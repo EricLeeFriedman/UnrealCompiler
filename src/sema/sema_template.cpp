@@ -105,6 +105,9 @@ u32 param_depth(Sema* s, u32 param) {
                 p->decls.data[cls.parent].kind == DeclKind::ClassTemplate && p->scopes.data[scope.parent].kind != ScopeKind::TemplateParams) {
                 ++depth;
             }
+            // (So is a partial specialization written outside its namespace, "template <class T>
+            // struct N::C<A<T>> { template <class U> struct B; };": its scope is in N's too.)
+            if ((cls.flags & kDeclSpecialization) && has_own_params(s, scope.owner) && p->scopes.data[scope.parent].kind != ScopeKind::TemplateParams) ++depth;
         }
     }
     // A member template defined outside a class the program specializes itself,
@@ -1743,6 +1746,36 @@ static QualType param_for_arg(Sema* s, Type f, u32 i, bool* in_pack) {
     return i < f.c ? s->type_lists.data[f.b + i] : 0;
 }
 
+// A parameter's type as deduction meets it: what a reference refers to, unqualified.
+static QualType deduced_form(Sema* s, QualType t) {
+    t = canonical(s, t);
+    const Type tr = type_of(s, t);
+    if (tr.kind == TypeKind::LValueRef || tr.kind == TypeKind::RValueRef) t = canonical(s, tr.a);
+    return t & ~kQualMask;
+}
+
+// Whether, over the first `argc` arguments, each bare template parameter of `general` is met by
+// one type of `special`'s: "(I, I)" from "(const E*, const A&)" is not.
+static bool deduced_alike(Sema* s, Type general, Type special, u32 argc) {
+    for (u32 i = 0; i < argc; ++i) {
+        bool in = false;
+        bool special_in = false;
+        QualType yi = param_for_arg(s, general, i, &in);
+        QualType xi = param_for_arg(s, special, i, &special_in);
+        if (yi == 0 || xi == 0) break;
+        if (in) continue;  // (a pack's pattern takes each element on its own)
+        yi = deduced_form(s, yi);
+        if (type_of(s, yi).kind != TypeKind::Param) continue;
+        for (u32 j = i + 1; j < argc; ++j) {
+            QualType yj = param_for_arg(s, general, j, &in);
+            QualType xj = param_for_arg(s, special, j, &special_in);
+            if (yj == 0 || xj == 0 || in) break;
+            if (deduced_form(s, yj) == yi && deduced_form(s, xj) != deduced_form(s, xi)) return false;
+        }
+    }
+    return true;
+}
+
 static int guide_order(Sema* s, Type a, Type b, u32 argc) {
     bool a_better = false;
     bool b_better = false;
@@ -1760,6 +1793,11 @@ static int guide_order(Sema* s, Type a, Type b, u32 argc) {
         if (order < 0) a_better = true;
         if (order > 0) b_better = true;
     }
+    // (One is more specialized only if the other's parameters are deduced from its own with one
+    // type for each template parameter: "(const E*, const A&)" is not more specialized than
+    // "(I, I)", whose I would be both "const E*" and "A".)
+    if (a_better && !deduced_alike(s, b, a, argc)) a_better = false;
+    if (b_better && !deduced_alike(s, a, b, argc)) b_better = false;
     // (Alike so far: one whose arguments all met parameters of their own over one that took some
     // into a pack, [temp.deduct.partial]/11, "Lock(adopt_t, Ms&...)" over "Lock(Ms&...)" for
     // "Lock(adopt)".)
@@ -3389,20 +3427,30 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
     u32 declared = 0;
     u32 needed = 0;
     bool has_pack = false;  // "Args&&... args": the last parameter takes all the arguments left
+    bool mid_pack = false;  // "Args&&... args, const A& a": a pack with parameters after it
+    u32 pack_at = 0;        // (the parameters before it)
     for (u32 c = p->decls.data[fn].first_child; c != 0; c = p->decls.data[c].next) {
         const Decl& pd = p->decls.data[c];
         if (pd.kind != DeclKind::Param) continue;
         const Scope& ps = p->scopes.data[pd.scope];
         if (ps.kind != ScopeKind::Function || ps.owner != fn) continue;
-        if (has_pack) return -1;  // a pack that is not last: not deduced
+        if (has_pack) mid_pack = true;  // a pack that is not last: not deduced, left empty
         if (pd.flags & kDeclPack) {
+            if (has_pack) return -1;
             has_pack = true;
+            pack_at = declared;
             continue;
         }
         ++declared;
         if (pd.init == 0) needed = declared;
     }
-    if (has_pack && ft.c >= declared &&
+    if (mid_pack) {
+        // ([temp.deduct.type]/10: a pack that is not last takes no part in deduction, and is empty
+        // unless it is written: each argument is then for the parameter it stands in line with.)
+        if (written_count != 0 || from_target || ft.c != declared + 1 || pack_at >= declared) return -1;
+        if (type_of(s, canonical(s, s->type_lists.data[ft.b + pack_at])).kind != TypeKind::PackExpansion) return -1;
+        has_pack = false;
+    } else if (has_pack && ft.c >= declared &&
         !(ft.c == declared + 1 && type_of(s, canonical(s, s->type_lists.data[ft.b + declared])).kind == TypeKind::PackExpansion)) {
         // A parameter pack of the class's own pack, "static R f(const D&, Ps... ps)" in an
         // instance of the class: its parameters are there already, one for each element.
@@ -3410,7 +3458,7 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
         declared = ft.c;
         has_pack = false;
     }
-    if (ft.c != declared + (has_pack ? 1u : 0u)) return -1;
+    if (ft.c != declared + (has_pack || mid_pack ? 1u : 0u)) return -1;
     if ((argc < needed && !address) || (argc > declared && !has_pack && !(ft.flags & kTypeVariadic))) return 0;
     if (has_pack && !from_target) {
         // Each argument from the pack's place on against the pack's pattern, adjusted as a
@@ -3519,7 +3567,7 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
         }
     }
     for (u32 i = 0; i < argc && i < declared; ++i) {
-        QualType param = s->type_lists.data[ft.b + i];
+        QualType param = s->type_lists.data[ft.b + i + (mid_pack && i >= pack_at ? 1u : 0u)];
         // (A list in braces is converted to a parameter that names none of the template's
         // parameters, "std::initializer_list<FRDGResourceRef>"; what else it may be given to,
         // and deduce, is not followed here.)
@@ -3605,6 +3653,9 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
             // nothing is deduced from, [temp.deduct.type]/5.1.)
             if (lt.kind == TypeKind::Unresolved && static_cast<Why>(lt.a) == Why::Dependent) not_a_list = true;
             if (not_a_list) continue;
+            // (Or "std::initializer_list<typename C::value_type>", whose element names nothing that
+            // is deduced from it: the list is converted once C is known from the other arguments.)
+            if (!names_deducible(s, param, 0)) continue;
             return -1;
         }
         if (args[i].type == 0) return -1;
@@ -3701,6 +3752,31 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
                 for (u32 k = 0; k < wi.arg_count; ++k) {
                     const TArg wa = s->targs.data[wi.first_arg + k];
                     const TArg ga = s->targs.data[gi.first_arg + k];
+                    if (wa.kind == ArgKind::Pack && ga.kind == ArgKind::Pack && pack_count(wa) == 1) {
+                        // A pack the parameter passes on, "S<O2, I...>", where another argument took "I..." already as
+                        // other types: no call.
+                        const TArg expansion = s->targs.data[pack_first(wa)];
+                        const TArg pattern = expansion.kind == ArgKind::Expansion ? s->targs.data[expansion.value] : TArg{};
+                        const Type named = pattern.kind == ArgKind::Type && pattern.type != 0 ? type_of(s, canonical(s, pattern.type)) : Type{};
+                        int slot = named.kind == TypeKind::Param && qt_quals(canonical(s, pattern.type)) == 0 ? slot_of(&d, named.a) : -1;
+                        if (slot >= 0 && d.slots[slot].kind == ArgKind::Pack) {
+                            const TArg bound = d.slots[slot];
+                            bool resolved = true;
+                            for (u32 e = 0; e < pack_count(ga) && resolved; ++e) {
+                                const TArg x = s->targs.data[pack_first(ga) + e];
+                                resolved = x.kind == ArgKind::Type && x.type != 0 && !is_unresolved(s, x.type);
+                            }
+                            for (u32 e = 0; e < pack_count(bound) && resolved; ++e) {
+                                const TArg x = s->targs.data[pack_first(bound) + e];
+                                resolved = x.kind == ArgKind::Type && x.type != 0 && !is_unresolved(s, x.type);
+                            }
+                            if (resolved && (pack_count(bound) != pack_count(ga) ||
+                                             !args_equal(s, s->targs.data + pack_first(bound), pack_count(bound), s->targs.data + pack_first(ga), pack_count(ga)))) {
+                                return 0;
+                            }
+                        }
+                        continue;
+                    }
                     if (wa.kind != ArgKind::Type || ga.kind != ArgKind::Type || wa.type == 0 || ga.type == 0 || is_unresolved(s, ga.type)) continue;
                     QualType written_arg = canonical(s, wa.type);
                     const Type named = type_of(s, written_arg);
@@ -3795,6 +3871,14 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
             }
             if (wanted_kind == TypeKind::Pointer && given_kind == TypeKind::Pointer) {
                 wanted_class = canonical(s, type_of(s, wanted).a);
+                // (Not what points to more qualified than what the parameter points to, which a
+                // conversion would drop: "const A<T>*" given a "volatile A<int>*", beside the
+                // "const volatile A<T>*" that takes it. A bare "const T*" takes any: T is made
+                // to hold the rest.)
+                if (type_of(s, wanted_class).kind != TypeKind::Param && type_of(s, wanted_class).kind != TypeKind::Unresolved &&
+                    (qt_quals(canonical(s, given.a)) & ~qt_quals(wanted_class) & (kQualConst | kQualVolatile)) != 0) {
+                    return 0;
+                }
                 given = canonical_type(s, given.a);
                 bool to_specialization = type_of(s, wanted_class).kind == TypeKind::Record && type_of(s, wanted_class).d != 0 &&
                                          s->insts.data[type_of(s, wanted_class).d].tmpl != 0;
@@ -3923,9 +4007,18 @@ int deduce_conversion(Sema* s, u32 tmpl, u32 parent, QualType to, u32* inst_out)
         if (wanted_kind != TypeKind::Builtin && wanted_kind != TypeKind::Enum && wanted_kind != TypeKind::Pointer) return -1;
         // ("template <class = void> operator bool()" to bool: the type it is written to give,
         // with what is not deduced from it taken from the defaults.)
-        if (written.kind != TypeKind::Param && (canonical(s, plain) & ~kQualMask) != wanted.type) return -1;
+        // (Not one that names the template's parameters, "operator T*()": deduced below.)
+        if (written.kind != TypeKind::Param && !is_unresolved(s, plain) && (canonical(s, plain) & ~kQualMask) != wanted.type) return -1;
     }
-    if (!deduce_from_argument(&d, pattern, wanted)) return 0;
+    // ([temp.deduct.conv]: where the function type's return is a reference the type referred to is
+    // used, and a cv-qualified one is deduced without them, "operator T&()", "operator T* const()".)
+    QualType deduced_from = pattern;
+    if (canonical_type(s, wanted.type).kind != TypeKind::Record) {
+        const Type pc = canonical_type(s, deduced_from);
+        if (pc.kind == TypeKind::LValueRef || pc.kind == TypeKind::RValueRef) deduced_from = pc.a;
+        deduced_from = canonical(s, deduced_from) & ~kQualMask;
+    }
+    if (!deduce_from_argument(&d, deduced_from, wanted)) return 0;
     // (A parameter only a non-deduced context names, "TArray<typename T::Type>&": its default.)
     if (int filled = deduce_defaults(s, &d, tmpl, parent); filled != 1) return filled;
     u32 inst = temp_inst(s, tmpl, parent, d.slots, d.count);
@@ -4682,6 +4775,16 @@ bool read_one_arg(Sema* s, u32 first, u32 end, Env env, TArg* out, Why* why) {
                 return true;
             }
         }
+        if (w != Why::Dependent && p->nodes.data[*node].kind == NodeKind::Name) {
+            // A qualified name of a specialization that is written out, where the parser could
+            // not tell that the name is a type (a member the specialization takes from a base
+            // that is a template's own specialization): "allocator_traits<allocator<int>>::pointer".
+            QualType named = read_type_id(s, first, end, env);
+            if (named != 0 && !is_unresolved(s, named)) {
+                *out = type_arg(named);
+                return true;
+            }
+        }
         // A variable or parameter of a class that converts to a number, "get<Idx>(t)" of an
         // std::integral_constant: what it converts to.
         Why converted_why = Why::None;
@@ -5211,6 +5314,15 @@ static bool differs_in(Sema* s, QualType pattern, QualType given, u32 depth, boo
         case TypeKind::Pointer:
             if (gc.kind != TypeKind::Pointer) return true;
             return differs_in(s, pc.a, gc.a, depth + 1, exact);
+        case TypeKind::LValueRef:
+        case TypeKind::RValueRef: {
+            // (A template's argument is the reference itself: "elements_of<G&, U>" given an
+            // elements_of<G&&, A>. Not "T&&" given an lvalue reference, which T may make.)
+            if (!exact) return false;
+            if (gc.kind != TypeKind::LValueRef && gc.kind != TypeKind::RValueRef) return true;
+            if (gc.kind != pc.kind) return pc.kind == TypeKind::LValueRef || type_of(s, canonical(s, pc.a)).kind != TypeKind::Param;
+            return differs_in(s, pc.a, gc.a, depth + 1, true);
+        }
         case TypeKind::Function: {
             // (A member function's type, "R (C::*)() const" given an "int (C::*)(int) const":
             // as many parameters, each and the result not certainly another type.)

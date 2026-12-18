@@ -601,7 +601,9 @@ needed it is not laid out: a wrong answer would pick the wrong specialization.
 a vfptr are laid out first, the vfptr and vbptr are put in after the fields and push them back, a
 class whose virtual functions all override a base's shares that base's vfptr, virtual bases come
 last with a vtordisp in front where the class has a user-declared constructor or destructor and
-overrides a virtual base's function, an empty base adds no size, bit-fields share a unit only
+overrides a virtual base's function (vtordisp mode 1, the default; in mode 2 every virtual base
+with a vfptr gets one, and in mode 0 the class adds none: `#pragma vtordisp` sets the mode, and where no
+pragma is in force `/vd0`, `/vd1` or `/vd2` does), an empty base adds no size, bit-fields share a unit only
 with bit-fields of the same size, `#pragma pack` and /Zp cap field alignment, and
 `__declspec(align)` and `alignas` set a required alignment that packing cannot lower, including
 in the Microsoft position before the class-key (`MS_ALIGN(16) struct X`). An `alignas` whose
@@ -1078,6 +1080,20 @@ bodies instantiated).
 `tools/sema/gen_type_cases.py` runs clang and our analysis on each, requires that they agree,
 and writes our lines into `sema_type_cases.inc`; the test then requires the same lines.
 
+### Diagnostics
+
+Sema reports an error only where the program is surely wrong. `sema_report(s, tok, severity,
+code)` adds a `SemaDiag` (token, severity, `DiagCode`) to `Sema::diags`, once for each token and
+code, at most 256. The list is empty, and costs nothing, unless something is reported. The text
+of a code is our own wording (`sema_diag_text`); the conformance harness compares lines and
+severity, not wording. Where sema cannot tell, it says nothing: an unresolved name, a type that
+depends on a template parameter, and a template pattern that was never instantiated are not
+reported.
+
+`ucc-frontend --check` types every expression of every body, as `--types` does, and prints sema's diagnostics after the
+parser's as `error <file>(<line>): <text>` (or `warning`). They are counted in the `errors` figure
+of its job line. The clang `-verify` conformance run uses it.
+
 ### Mangled names
 
 `sema_mangle.cpp` writes the name a function or a variable has in an object file, the Microsoft
@@ -1265,8 +1281,8 @@ clang does and ours leaves out, so the two numbers say little yet.
   answered.
 - **Constexpr functions** beyond returns, ifs and local integer constants, overloaded ones, and
   floating-point constants are not evaluated.
-- **`#pragma vtordisp`, `/vd`, `__single_inheritance` and `#pragma pointers_to_members`** are not
-  followed: the defaults are assumed.
+- **`__single_inheritance` and `#pragma pointers_to_members`** are not followed: the defaults are
+  assumed.
 - **Lambdas'** closure classes are not laid out, and their conversions are not judged.
 - **Expressions** that depend on a template's parameters, lambdas themselves, and calls and
   operators that a function template with a parameter pack could take have no type (above).

@@ -113,7 +113,7 @@ L0:
   ret i64 %t27
 }
 
-define dso_local zeroext i1 @"?Swap@@YA_N_J0PEA_J@Z"(i64 %a0, i64 %a1, ptr %a2) "target-features"="+cmov,+crc32,+cx8,+fxsr,+mmx,+popcnt,+sse,+sse2,+sse3,+sse4.1,+sse4.2,+ssse3,+x87,+cx16" {
+define dso_local zeroext i1 @"?Swap@@YA_N_J0PEA_J@Z"(i64 %a0, i64 %a1, ptr %a2) "target-features"="+cmov,+crc32,+cx16,+cx8,+fxsr,+mmx,+popcnt,+sse,+sse2,+sse3,+sse4.1,+sse4.2,+ssse3,+x87,+cx16" {
 L0:
   %v66 = alloca i64, align 8
   %v67 = alloca i64, align 8

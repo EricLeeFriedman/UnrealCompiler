@@ -165,9 +165,10 @@ def write_job(folder, main, language, predefines_extra="", includes=(), embeds=(
         f.write(f"{os.path.join(folder, 't.job')}\t{os.path.join(folder, 'ucc')}\n")
 
 
-def run_frontend(exe, folder, ir):
-    """(status, stdout): status None when the frontend crashed or timed out."""
-    rc, out = sh([exe, "--jobs", "t.list"] + (["--ir", "--no-debug-info"] if ir else []), folder)
+def run_frontend(exe, folder, ir, check=False):
+    """(status, stdout): status None when the frontend crashed or timed out. `check`: types every
+    body, as --ir does, for the errors sema reports."""
+    rc, out = sh([exe, "--jobs", "t.list"] + (["--check"] if check else ["--ir", "--no-debug-info"] if ir else []), folder)
     if rc not in (0, 1) or not re.search(r" errors \d+", out):
         return None, out
     return rc, out
@@ -359,7 +360,7 @@ def run_verify_test(args, relative):
             embeds = [os.path.normpath(os.path.join(os.path.dirname(path), e.replace("%S", ".").replace("%p", ".")))
                       for e in re.findall(r"\s--embed-dir=(\S+)", run)]
             write_job(folder, path, "c++" if cxx else "c", extra, includes, embeds)
-            rc, out = run_frontend(args.ucc_frontend, folder, ir=False)
+            rc, out = run_frontend(args.ucc_frontend, folder, ir=False, check=True)
             if rc is None:
                 return "crash", out[-800:]
             got, other_files = collections.Counter(), 0
@@ -407,6 +408,13 @@ def run_accept_test(args, relative):
             if rc is None:
                 return "crash", out[-800:]
             errors = [line.strip() for line in out.splitlines() if line.strip().startswith("error ")]
+            if errors:
+                return "error", "\n".join(errors)[:800]
+            # (And the errors sema reports anywhere in the translation unit, in bodies it does not generate.)
+            rc, out_check = run_frontend(args.ucc_frontend, folder, ir=False, check=True)
+            if rc is None:
+                return "crash", out_check[-800:]
+            errors = [line.strip() for line in out_check.splitlines() if line.strip().startswith("error ")]
             if errors:
                 return "error", "\n".join(errors)[:800]
             counts = re.search(r"functions (\d+) generated (\d+)", out)
@@ -490,6 +498,7 @@ def run_single_source_cxx_test(args, path):
 # matrix has no clang-cl configuration is built with STL_DEFAULT.
 STL_DEFAULT = "-fno-ms-compatibility -fno-delayed-template-parsing /EHsc /std:c++20 /permissive- /MD"
 STL_DROP = re.compile(r"^(/W\d|/WX|/w1\d+|/sdl|/analyze.*|--start-no-unused-arguments|-Wno-.*)$")
+STL_OPT_LEVEL = re.compile(r"^[/-]O[012dsxg]$")
 STL_UNCOUNTED = re.compile(r"(^|\s)(/clr|/BE|-fsanitize|/await|/kernel|/Zc:wchar_t-|/Gz|/Gr|/Gv|/arch:)")
 
 
@@ -581,7 +590,10 @@ def run_stl_test(args, test):
     compile_only = all(n.endswith(".compile.pass.cpp") for n in names if n.endswith(".cpp"))
     folder = tempfile.mkdtemp(prefix="uc-stl-")
     try:
-        status, detail = stl_build_and_run(args, folder, args.clang_cl, "ref", sources, flags, link, compile_only)
+        # (clang-cl's program is built at /O2, as our backend always builds ours: a test whose result
+        # depends on the optimization level is then judged the same way on both sides.)
+        ref_flags = [f for f in flags if not STL_OPT_LEVEL.match(f)] + ["/O2"]
+        status, detail = stl_build_and_run(args, folder, args.clang_cl, "ref", sources, ref_flags, link, compile_only)
         if status != "pass":
             return "not-counted", f"clang-cl's program: {status} {detail[-800:]}"
         log = os.path.join(folder, "frontend.log")
@@ -697,9 +709,15 @@ def check(args):
     now = set(passing)
     # (A run of part of a suite, a shard, answers for the tests it ran.)
     lost = sorted(t for t in before - now if (args.only is None or args.only in t) and (not results.get("shard") or t in results["tests"]))
+    # (One whose reference failed this time, clang's own program timing out on a busy machine:
+    # ours was not run, so it is not known to be lost. Said, but not counted against the change.)
+    unchecked = [t for t in lost if results["tests"].get(t, {}).get("status") == "not-counted" and results["tests"][t].get("detail", "").startswith(("clang's program:", "clang-cl's program:", "clang:"))]
+    lost = [t for t in lost if t not in unchecked]
     summarize(results)
     for t in sorted(now - before):
         print(f"now passes: {t}")
+    for t in unchecked:
+        print(f"not checked this time: {t}\n    " + results["tests"][t]["detail"].replace("\n", "\n    "))
     for t in lost:
         r = results["tests"].get(t, {"status": "missing", "detail": ""})
         print(f"REGRESSED: {t}: {r['status']}\n    " + r["detail"].replace("\n", "\n    "))

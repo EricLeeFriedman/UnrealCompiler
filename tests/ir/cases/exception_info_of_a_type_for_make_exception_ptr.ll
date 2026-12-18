@@ -156,8 +156,8 @@ define linkonce_odr dso_local void @"??1Counted@@QEAA@XZ"(ptr %this) comdat {
 L0:
   %this.addr = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8
-  br label %L1
-L1:
+  br label %L2
+L2:
   %t0 = load ptr, ptr %this.addr, align 8
   ret void
 }

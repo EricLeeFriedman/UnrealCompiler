@@ -1,0 +1,18 @@
+template <bool N, class F> void single(F&& f) noexcept { f(); }
+template <class T, bool N>
+int test() {
+    int a = 1, b = 2;
+    static constexpr auto base = [](auto&& func, auto&& x, auto&& y) { single<N>([&]() { func(x, y); }); };
+    {
+        static constexpr auto top = [](auto&& func, auto&& range_func, auto&& p, auto&& q) { };
+        static constexpr auto st = [](auto&& func, auto&& range_func, auto&& d1, auto&& d2, auto&& p, auto&& q) { };
+        static constexpr auto di = [](auto&& func, auto&& range_func, auto&& d1, auto&& d2, auto&& d3, auto&& p, auto&& q) {
+            const auto g = [&](auto&& i, auto&& s) { range_func(p, q, i, s); };
+            base(g, d1, d2);
+        };
+        int r = 0;
+        di([&](auto&& i, auto&& s, auto&& d) { r += i; }, [&](auto&& i, auto&& s, auto&& d, auto&& e) { r += s; }, a, b, a, a, b);
+    }
+    return 0;
+}
+int run() { return test<int, true>() + 3; }

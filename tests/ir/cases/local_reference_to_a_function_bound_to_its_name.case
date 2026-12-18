@@ -1,0 +1,8 @@
+int g(int x) { return x + 1; }
+int twice(int (&f)(int), int v) { return f(f(v)); }
+
+int run() {
+    int (&rg)(int) = g;
+    int (&rh)(int) = *g;
+    return rg(3) + rh(4) + twice(rg, 5);
+}

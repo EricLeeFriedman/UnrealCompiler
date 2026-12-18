@@ -30,7 +30,7 @@ L0:
   ret i32 %t1
 }
 
-define dso_local i32 @"?D@@YAHH@Z"(i32 %a0) noinline "target-features"="+cmov,+crc32,+cx8,+fxsr,+mmx,+popcnt,+sse,+sse2,+sse3,+sse4.1,+sse4.2,+ssse3,+x87,+sse4.1" {
+define dso_local i32 @"?D@@YAHH@Z"(i32 %a0) noinline "target-features"="+cmov,+crc32,+cx16,+cx8,+fxsr,+mmx,+popcnt,+sse,+sse2,+sse3,+sse4.1,+sse4.2,+ssse3,+x87,+sse4.1" {
 L0:
   %v25 = alloca i32, align 4
   store i32 %a0, ptr %v25, align 4

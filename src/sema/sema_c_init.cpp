@@ -249,7 +249,10 @@ bool assign(CInit* c, u32 value) {
         }
         // Brace elision: the value is the first of those of the element's own elements.
         u32 inner = child_of(c, top->agg, top->index);
+        // (An aggregate with no elements to give a value to: "struct {int:5;} x[] = {6};" would go
+        // on over its array for ever.)
         if (inner == ~0u || !push_frame(c, inner)) return false;
+        if (exhausted(c, c->stack[c->depth - 1]) && c->aggs.data[inner].is_array == false) return false;
     }
 }
 

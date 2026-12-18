@@ -1,0 +1,19 @@
+// A function declared not to throw ("noexcept", or a destructor that is not noexcept(false)):
+// what may throw in it is an invoke whose pad calls std::terminate, as clang-cl has it; one in
+// which nothing may throw has no pad.
+// (Compiled as with /EHsc, which predefines this.)
+#define _CPPUNWIND 1
+int seen = 0;
+void may_throw(int v) { if (v < 0) throw v; seen += v; }
+struct Logs { ~Logs() { may_throw(1); } };
+struct Throws { ~Throws() noexcept(false) { may_throw(2); } };
+struct Holds { Throws t; ~Holds() { may_throw(4); } };
+int caught_inside() noexcept {
+  try { may_throw(-8); } catch (int v) { return -v; }
+  return 0;
+}
+int plain() noexcept { return seen; }
+int run() {
+  { Logs l; Holds h; }
+  return caught_inside() + plain();
+}

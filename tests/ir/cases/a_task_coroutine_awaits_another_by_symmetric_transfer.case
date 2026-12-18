@@ -1,0 +1,72 @@
+// co_return of a value, and a co_await of a coroutine whose await_suspend returns the handle resumed next.
+namespace std {
+template <class R, class... A> struct coroutine_traits { using promise_type = typename R::promise_type; };
+template <class P = void> struct coroutine_handle;
+template <> struct coroutine_handle<void> {
+  void* p = nullptr;
+  static coroutine_handle from_address(void* a) noexcept { coroutine_handle h; h.p = a; return h; }
+  void* address() const noexcept { return p; }
+  void resume() const { __builtin_coro_resume(p); }
+  bool done() const { return __builtin_coro_done(p); }
+  void destroy() const { __builtin_coro_destroy(p); }
+};
+template <class P> struct coroutine_handle {
+  void* p = nullptr;
+  static coroutine_handle from_promise(P& pr) noexcept { coroutine_handle h; h.p = __builtin_coro_promise(&pr, alignof(P), true); return h; }
+  static coroutine_handle from_address(void* a) noexcept { coroutine_handle h; h.p = a; return h; }
+  operator coroutine_handle<>() const noexcept { return coroutine_handle<>::from_address(p); }
+  void* address() const noexcept { return p; }
+  P& promise() const { return *static_cast<P*>(__builtin_coro_promise(p, alignof(P), false)); }
+  void resume() const { __builtin_coro_resume(p); }
+  bool done() const { return __builtin_coro_done(p); }
+  void destroy() const { __builtin_coro_destroy(p); }
+};
+struct noop_t { bool await_ready() const noexcept { return false; } };
+struct suspend_always { bool await_ready() const noexcept { return false; } void await_suspend(coroutine_handle<>) const noexcept {} void await_resume() const noexcept {} };
+struct suspend_never { bool await_ready() const noexcept { return true; } void await_suspend(coroutine_handle<>) const noexcept {} void await_resume() const noexcept {} };
+}
+
+int destroyed = 0;
+struct Task {
+  struct Promise {
+    int result = -1000;
+    std::coroutine_handle<> previous;
+    Task get_return_object() { return Task{*this}; }
+    std::suspend_always initial_suspend() { return {}; }
+    auto final_suspend() noexcept {
+      struct Awaiter {
+        bool await_ready() noexcept { return false; }
+        void await_resume() noexcept {}
+        std::coroutine_handle<> await_suspend(std::coroutine_handle<Promise> h) noexcept {
+          auto& pre = h.promise().previous;
+          if (pre.p) return pre;
+          return std::coroutine_handle<>::from_address(__builtin_coro_noop());
+        }
+      };
+      return Awaiter{};
+    }
+    void return_value(const int v) { result = v; }
+    void unhandled_exception() noexcept {}
+  };
+  using promise_type = Promise;
+  bool await_ready() const noexcept { return false; }
+  int await_resume() { return coro.promise().result; }
+  auto await_suspend(std::coroutine_handle<> enclosing) { coro.promise().previous = enclosing; return coro; }
+  Task(Task&& rhs) noexcept : coro(rhs.coro) { rhs.coro.p = nullptr; }
+  explicit Task(Promise& p) : coro(std::coroutine_handle<Promise>::from_promise(p)) {}
+  ~Task() { ++destroyed; if (coro.p) coro.destroy(); }
+  std::coroutine_handle<Promise> coro;
+};
+Task triangular_number(const int n) {
+  if (n == 0) co_return 0;
+  co_return n + co_await triangular_number(n - 1);
+}
+int run() {
+  int r;
+  {
+    Task t = triangular_number(4);
+    t.coro.resume();
+    r = t.coro.promise().result;
+  }
+  return r * 100 + destroyed;
+}

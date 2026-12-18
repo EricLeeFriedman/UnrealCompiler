@@ -378,6 +378,7 @@ UC_ASSERT_PLAIN_DATA(SemaStats);
 
 struct SemaOptions {
     u32 default_pack;  // /Zp: the maximum field alignment when no #pragma pack says otherwise, 0 for none
+    u32 vtordisp;      // /vd<n>: the vtordisp mode where no #pragma vtordisp says otherwise, plus 1; 0 for 1
     Arena* trace;      // if set, each record that cannot be laid out adds a line here saying what stopped it
     // How sema_print_layouts prints a specialization's value argument that equals its parameter's
     // default: clang prints it or not depending on which mention of the specialization it saw
@@ -432,13 +433,15 @@ UC_ASSERT_PLAIN_DATA(PackSub);
 
 // The types the "auto" parameters of the lambdas around a lambda had where its expression was
 // typed: what its body is typed with wherever its class is called (Sema::closure_binds).
+constexpr u32 kMaxAutoBound = 16;  // the "auto" parameters of the lambdas around one that are bound at once
+
 struct ClosureBind {
     u32 lambda;
     u32 inst;
     u32 count;
-    u32 params[8];
-    QualType types[8];
-    u64 variants[8];
+    u32 params[kMaxAutoBound];
+    QualType types[kMaxAutoBound];
+    u64 variants[kMaxAutoBound];
     u64 variant;
     u32 pack_at;  // written in "pattern...": the element it is made for, + 1 (each its own class)
 };
@@ -458,6 +461,47 @@ struct IncompleteClass {
 };
 UC_ASSERT_PLAIN_DATA(IncompleteClass);
 constexpr u32 kMaxIncomplete = 16;
+
+// A diagnostic sema is certain of: the token it is about, how severe, and which one (its text is
+// sema_diag_text's). Reported only where the program is surely wrong; where sema cannot tell it
+// says nothing, as for everything else it does not follow.
+enum class DiagSeverity : u8 { None, Error, Warning };
+enum class DiagCode : u16 {
+    None,
+    NoMatchingFunction,
+    UndeclaredIdentifier,
+    UnknownTypeName,
+    AmbiguousCall,
+    NoMatchingConstructor,
+    InvalidConversion,
+    NoMember,
+    ConstexprNotConstant,
+    JumpOutsideLoop,
+    CaseOutsideSwitch,
+    UndeclaredLabel,
+    IncompleteObject,
+    IncompleteType,
+    MemberWithoutObject,
+    MemberInitializerName,
+    ThisOutsideMember,
+    ReferenceWithoutInitializer,
+    VirtualInUnion,
+    DeletedFunction,
+    InvalidOperands,
+    AssignToConst,
+    NegativeArraySize,
+    ClassRedefined,
+    FunctionRedefined,
+    EnumeratorRedefined,
+    FunctionWithoutType,
+    Count,
+};
+struct SemaDiag {
+    u32 tok;
+    u8 severity;  // DiagSeverity
+    u16 code;     // DiagCode
+};
+UC_ASSERT_PLAIN_DATA(SemaDiag);
 
 struct Sema {
     Parser* p;
@@ -574,6 +618,8 @@ struct Sema {
     u32 operator_tok;                   // for the next resolve_operator: the operator's token, for the
                                         //   using-directives of the blocks open there. 0: none counted
     bool lookup_adl_all;                // with lookup_before: the arguments' namespaces are looked in
+    QualType adl_extra[8];              // for the next unqualified call's lookup: more types whose namespaces are looked in too (the
+    u32 adl_extra_count;                //   function types of an overloaded name given as an argument), taken and cleared by it
     bool contrived_object;              // a call with no object, "T::f(x)" where there is no "this": a member function that takes one fits it as any
     u8 local_directives;                // whether any using-directive is written in a block: 0 not known yet,
                                         //   1 none, 2 some
@@ -628,6 +674,10 @@ struct Sema {
     Array<u8> expr_info;          // the value category, and 4 for a null pointer constant
     Array<u8> expr_bits;          // a bit-field's width + 1
     SemaStats stats;
+    Array<SemaDiag> diags;        // what sema_report was given: empty unless the program is wrong
+    u32 error_count;              // the errors among them
+    HashMap<u32, u32> declared_names;  // every name some declaration has, by identifier: built the first time a name is
+    bool declared_names_built;         //   asked about (sema_name_is_declared)
 };
 UC_ASSERT_PLAIN_DATA(Sema);
 
@@ -635,6 +685,13 @@ bool sema_init(Sema* s);
 void sema_destroy(Sema* s);
 // Starts on a parsed translation unit; what an earlier one left is dropped.
 void sema_begin(Sema* s, Parser* p, const SemaOptions& options);
+// Records that the program has diagnostic `code` at token `tok`. One for each (token, code); at
+// most kMaxDiags in all. The tokens are in the parser's table; parse_token_place gives the line.
+void sema_report(Sema* s, u32 tok, DiagSeverity severity, DiagCode code);
+// Whether any declaration in the program has the name `ident` (an identifier), in any scope.
+bool sema_name_is_declared(Sema* s, u32 ident);
+// Our own wording for a diagnostic.
+const char* sema_diag_text(DiagCode code);
 
 // The type of a declaration (Var, Field, Function, Typedef, Param, Class, Enum), or 0.
 QualType sema_decl_type(Sema* s, u32 decl);

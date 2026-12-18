@@ -3099,6 +3099,8 @@ lookup/scoped4.C
 lookup/scoped5.C
 lookup/scoped7.C
 lookup/scoped9.C
+lookup/strong-using.C
+lookup/strong-using2.C
 lookup/struct-hack1.C
 lookup/struct2.C
 lookup/template2.C
@@ -4949,6 +4951,7 @@ warn/effc3.C
 warn/effc4.C
 warn/effc5.C
 warn/empty-body.C
+warn/format2.C
 warn/format3.C
 warn/format4.C
 warn/format5.C

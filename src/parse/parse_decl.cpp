@@ -1609,6 +1609,7 @@ bool parse_using(Parser* p) {
             scope_link(p, scope, nominated);
             if (directive != 0) p->decls.data[directive].target = nominated;
         }
+        skip_attributes(p);  // (GNU's "using namespace B __attribute__((strong));")
         return expect(p, Tok::Semi, "expected ';' after the using directive");
     }
     if (at_kw(p, Kw::enum_)) {
@@ -2597,6 +2598,13 @@ bool parse_declaration(Parser* p, DeclCtx ctx) {
             while (!at(p, Tok::Semi) && !at(p, Tok::Eof)) bump(p);
             return expect(p, Tok::Semi, "expected ';' after the module declaration");
         }
+    }
+    if (t.kind == Tok::LSquare && peek(p).kind == Tok::LSquare && !p->lang_c && p->tentative == 0) {
+        // "[[gnu::strong]] using namespace D;": an attribute before a using directive.
+        u32 saved = p->pos;
+        skip_attributes(p);
+        if (at_kw(p, Kw::using_)) return parse_using(p);
+        p->pos = saved;
     }
     if (t.kind == Tok::Identifier && t.reserved != 0) {
         switch (kw_of(t)) {

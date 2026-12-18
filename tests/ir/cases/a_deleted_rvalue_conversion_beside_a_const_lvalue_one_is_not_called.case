@@ -1,0 +1,29 @@
+// "operator lore_string_t() const&" beside "operator lore_string_t() const&& = delete" (a
+// conversion on a temporary is an error): assigning a member, or a parameter, calls the first.
+struct str_t { const char* p; unsigned n; };
+struct args_t { str_t endpoint; int k; };
+struct FStr {
+  str_t Data;
+  operator str_t() const& { return Data; }
+  operator str_t() const&& = delete;
+};
+struct FArgs {
+  args_t Args;
+  FStr Endpoint;
+  operator args_t() const&;
+};
+FArgs::operator args_t() const& {
+  args_t Out = Args;
+  Out.endpoint = Endpoint;
+  return Out;
+}
+void assign(const FStr& s, str_t& t) { t = s; }
+int run() {
+  FArgs a = {};
+  a.Args.k = 3;
+  a.Endpoint.Data.n = 5;
+  args_t out = a;
+  str_t t = {};
+  assign(a.Endpoint, t);
+  return int(out.endpoint.n) + out.k + int(t.n);
+}

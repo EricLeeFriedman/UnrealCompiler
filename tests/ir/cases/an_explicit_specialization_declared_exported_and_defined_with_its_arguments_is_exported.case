@@ -1,0 +1,21 @@
+// "template<> bool SLATEIM_API SpinBox(float&, const FSpinBoxParams<float>&);" in the header,
+// "template<> bool SpinBox<float>(float&, const FSpinBoxParams<float>&) {...}" in the .cpp: one
+// specialization, exported, beside plain overloads of the same name.
+#define SLATEIM_API __declspec(dllexport)
+template <class T> struct FParams { T Min; };
+namespace SlateIM {
+SLATEIM_API bool SpinBox(float& Value, int Min, int Max);
+template <typename T> bool SpinBox(T& Value, const FParams<T>& Params = FParams<T>());
+template <> bool SLATEIM_API SpinBox(float& Value, const FParams<float>& Params);
+template <> bool SLATEIM_API SpinBox(int& Value, const FParams<int>& Params);
+}
+namespace SlateIM {
+bool SpinBox(float& Value, int Min, int Max) { return Value > Min && Value < Max; }
+template <> bool SpinBox<float>(float& Value, const FParams<float>& Params) { return Value > Params.Min; }
+template <> bool SpinBox<int>(int& Value, const FParams<int>& Params) { return Value > Params.Min; }
+}
+int run() {
+  float f = 2.0f;
+  int i = 3;
+  return SlateIM::SpinBox(f, 0, 5) + SlateIM::SpinBox(f, FParams<float>{1.0f}) + SlateIM::SpinBox(i, FParams<int>{4});
+}

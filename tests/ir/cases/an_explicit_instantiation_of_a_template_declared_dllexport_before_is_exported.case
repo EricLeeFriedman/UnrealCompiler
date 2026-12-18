@@ -1,0 +1,11 @@
+#define ENGINE_API __declspec(dllexport)
+struct FData { int v; };
+namespace QualityLevel {
+template <typename T> ENGINE_API T Convert(const FData& In);
+template <typename T> ENGINE_API T Convert(const FData& In, int Scale);
+template <typename T> T Convert(const FData& In) { return T(In.v); }
+template <typename T> T Convert(const FData& In, int Scale) { return T(In.v * Scale); }
+template int Convert<int>(const FData& In);
+template int Convert<int>(const FData& In, int Scale);
+}
+int run() { FData d{3}; return QualityLevel::Convert<int>(d) + QualityLevel::Convert<int>(d, 2); }

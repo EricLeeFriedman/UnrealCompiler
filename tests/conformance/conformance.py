@@ -6,6 +6,8 @@ r"""Runs public compiler test suites against our frontend (docs/conformance.md).
     python3 tests/conformance/conformance.py check <results.json> [--update]
 
 Suites:
+  programs       Test programs of lldb, compiler-rt and libc++abi (ordinary C and C++), compiled by
+                 `ucc-frontend --check` against libc++'s headers; any error is a false positive.
   torture        GCC's C torture tests (gcc.c-torture/execute, as llvm-test-suite carries them).
                  Each program is compiled by `ucc-frontend --ir`, linked and run; exit status 0
                  passes. clang compiles the same program the same way as the reference: a test
@@ -73,7 +75,7 @@ sys.path.insert(0, os.path.join(REPO, "tools", "ir"))
 import gen_ir_cases  # noqa: E402  (retargeting and the host runtime)
 
 PINS = {
-    "llvm-project": ("https://github.com/llvm/llvm-project.git", "llvmorg-20.1.8", ["clang/test", "clang/lib/Headers", "libcxx/include", "libcxx/test/std", "libcxx/test/support", "libcxx/test/libcxx", "libcxx/utils"]),
+    "llvm-project": ("https://github.com/llvm/llvm-project.git", "llvmorg-20.1.8", ["clang/test", "clang/lib/Headers", "libcxx/include", "libcxx/test/std", "libcxx/test/support", "libcxx/test/libcxx", "libcxx/utils", "lldb/test/API", "compiler-rt/test", "compiler-rt/include", "compiler-rt/lib/sanitizer_common", "compiler-rt/lib/xray", "compiler-rt/lib/gwp_asan", "libcxxabi/test", "libcxxabi/include"]),
     "llvm-test-suite": ("https://github.com/llvm/llvm-test-suite.git", "60bd4450dcab9491c2ba2c36e69e66c992e16a33",
                         ["SingleSource/Regression", "SingleSource/UnitTests", "SingleSource/Benchmarks", "MultiSource/Benchmarks"]),
     "gcc": ("https://github.com/gcc-mirror/gcc.git", "refs/tags/releases/gcc-14.2.0", ["gcc/testsuite/g++.dg"]),
@@ -1228,6 +1230,59 @@ def run_libcxx_test(args, relative):
         shutil.rmtree(folder, ignore_errors=True)
 
 
+# Programs of other LLVM projects (lldb's test programs, compiler-rt's and libc++abi's tests): ordinary
+# C and C++ that clang compiles, so any error of --check is a false positive. C++ is compiled
+# against libc++'s headers as the libcxx suite is, C against the machine's C library.
+PROGRAM_DIRS = ("llvm-project/lldb/test/API", "llvm-project/compiler-rt/test", "llvm-project/libcxxabi/test")
+PROGRAM_SKIP = re.compile(r"/(Inputs|Unit|Darwin|Windows|macosx|iOS|Android|Fuchsia|FreeBSD|NetBSD|AIX|SunOS)/|-fsanitize|-fopenmp|\.test\b|XFAIL:|REQUIRES:\s*(?!x86|linux|asan|msan)\S*(arm|aarch64|riscv|ppc|win|darwin|apple|android|fuchsia|ios|hexagon|mips|s390|wasm|nvptx|amdgpu)|UNSUPPORTED:\s*(linux|x86)|-x\s*objective|-fobjc|#import\b|__attribute__\(\(objc|@interface|@implementation|-fmodules|CUDA|__global__|\bdispatch/|CoreFoundation|\bBlock_|\^\s*\(|<Foundation|<windows\.h>|<Windows\.h>")
+
+
+def program_tests(cache):
+    found = []
+    for top in PROGRAM_DIRS:
+        root = os.path.join(cache, top)
+        for folder, dirs, files in os.walk(root):
+            for name in files:
+                if os.path.splitext(name)[1] in (".c", ".cpp", ".cc", ".cxx"):
+                    found.append(os.path.relpath(os.path.join(folder, name), os.path.join(cache, "llvm-project")).replace(os.sep, "/"))
+    return sorted(found)
+
+
+def run_program_test(args, relative):
+    path = os.path.join(args.cache, "llvm-project", relative)
+    text = open(path, encoding="utf-8", errors="replace").read()
+    if PROGRAM_SKIP.search("/" + relative) or PROGRAM_SKIP.search(text) or OTHER_HOST.search(text):
+        return "not-counted", "a mode, target or host we do not compile"
+    cxx = not path.endswith(".c")
+    root = os.path.join(args.cache, LIBCXX)
+    folder = tempfile.mkdtemp(prefix="uc-conf-")
+    try:
+        llvm = os.path.join(args.cache, "llvm-project")
+        includes = ([os.path.join(HERE, "libcxx"), os.path.join(root, "include"), os.path.join(llvm, "libcxxabi", "include")] if cxx else []) + [
+            os.path.join(llvm, "compiler-rt", "include"), os.path.join(llvm, "compiler-rt", "lib"), os.path.join(llvm, "compiler-rt", "lib", "sanitizer_common"),
+            os.path.join(llvm, "compiler-rt", "test", "sanitizer_common"), os.path.dirname(path)]
+        # (What the RUN lines define with -D, and what lldb's Makefiles do: "-DRT=\"%shared_libasan\"" is some string.)
+        extra = "#define LLDB_TEST_API\n#define LLDB_DYLIB_EXPORT\n" + ("#define _GNU_SOURCE 1\n" if cxx else "")
+        for run_line in re.findall(r"RUN:(.*)", text):
+            for m in re.finditer(r"\s-D\s*([A-Za-z_]\w*)(?:=(\S*))?", run_line):
+                value = (m.group(2) or "1").replace('\\"', '"')
+                extra += f"#define {m.group(1)} {re.sub(r'%[A-Za-z_]+', 'x', value)}\n"
+        write_job(folder, path, "c++" if cxx else "c", (std_defines("-std=c++17", True) if cxx else "") + extra, includes)
+        job = [l for l in open(os.path.join(folder, "t.job")).read().split("\n") if l and not (l.startswith("S ") and l[2:].startswith(SYSROOT))]
+        job += [f"S {os.path.join(args.cache, 'llvm-project', 'clang', 'lib', 'Headers')}", "S /usr/include", "S /usr/include/x86_64-linux-gnu"]
+        with open(os.path.join(folder, "t.job"), "w") as f:
+            f.write("\n".join(job) + "\n")
+        rc, out = run_frontend(args.ucc_frontend, folder, ir=False, check=True)
+        if rc is None:
+            return "crash", out[-800:]
+        errors = [line.strip() for line in out.splitlines() if line.strip().startswith("error ")]
+        if any("file not found" in e for e in errors):
+            return "not-counted", "needs a header this machine lacks"
+        return ("error", "\n".join(errors)[:800]) if errors else ("pass", "")
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+
+
 def run(args):
     args.ucc_frontend = os.path.abspath(args.ucc_frontend) if args.ucc_frontend else None
     args.cache = os.path.abspath(args.cache)
@@ -1273,6 +1328,9 @@ def run(args):
                        for top in SINGLE_SOURCE_DIRS for f, _, names in os.walk(os.path.join(root, top))
                        for n in names if n.endswith(".c") and not SINGLE_SOURCE_SKIP.search("/" + os.path.relpath(os.path.join(f, n), root).replace(os.sep, "/")))
         one = lambda t: run_single_source_test(args, os.path.join(root, t))
+    elif args.suite == "programs":
+        tests = program_tests(args.cache)
+        one = lambda t: run_program_test(args, t)
     elif args.suite == "libcxx":
         tests = libcxx_tests(args.cache)
         one = lambda t: run_libcxx_test(args, t)
@@ -1360,7 +1418,7 @@ def main():
     p = sub.add_parser("fetch-stl", help="the MSVC STL's tests, for the STL on INCLUDE (Windows)")
     p.add_argument("--cache", required=True)
     p = sub.add_parser("run")
-    p.add_argument("suite", choices=["torture", "singlesource", "multisource", "multisource-cxx", "singlesource-cxx", "msvc-stl", "clang-verify", "clang-accept", "clang-valid", "libcxx", "gxx-run", "gxx-accept"])
+    p.add_argument("suite", choices=["torture", "singlesource", "multisource", "multisource-cxx", "singlesource-cxx", "msvc-stl", "clang-verify", "clang-accept", "clang-valid", "programs", "libcxx", "gxx-run", "gxx-accept"])
     p.add_argument("--shard", help="msvc-stl: k/n, every n-th test from the k-th")
     p.add_argument("--cache", required=True)
     p.add_argument("--ucc-frontend", help="ucc-frontend (every suite but singlesource-cxx)")

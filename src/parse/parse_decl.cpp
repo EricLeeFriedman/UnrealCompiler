@@ -1071,7 +1071,7 @@ bool is_grouping(Parser* p, u32 flags) {
     if (next.kind == Tok::Identifier && next.reserved != 0) {
         switch (kw_of(next)) {
             case Kw::cdecl_: case Kw::stdcall_: case Kw::fastcall_: case Kw::thiscall_: case Kw::vectorcall_:
-            case Kw::operator_: return true;
+            case Kw::operator_: case Kw::attribute: return true;  // ("void (__attribute__((format(printf, 1, 2))) *f)(const char*, ...)")
             default: return false;
         }
     }

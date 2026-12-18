@@ -282,6 +282,11 @@ jobs:
         run: |
           python3 tests/conformance/conformance.py run multisource --cache ~/conformance-cache --ucc-frontend build/bin/ucc-frontend --out multisource.json
           python3 tests/conformance/conformance.py check multisource.json
+      - name: llvm-test-suite MultiSource C++
+        if: always()
+        run: |
+          python3 tests/conformance/conformance.py run multisource-cxx --cache ~/conformance-cache --ucc-frontend build/bin/ucc-frontend --out multisource-cxx.json
+          python3 tests/conformance/conformance.py check multisource-cxx.json
       - name: clang -verify
         if: always()
         run: |

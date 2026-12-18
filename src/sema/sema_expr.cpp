@@ -1127,7 +1127,9 @@ Expr string_type(Sema* s, const Node& n, u32* suffixed = nullptr) {
         if (!string_units(s, tok_at(s, t), builtin_size(element), &one)) return unknown();
         units += one;
     }
-    return lvalue(type_array(s, type_builtin(s, element) | kQualConst, units + 1, false));
+    Expr result = lvalue(type_array(s, type_builtin(s, element) | kQualConst, units + 1, false));
+    result.is_string = element == Builtin::Char;
+    return result;
 }
 
 
@@ -1674,8 +1676,9 @@ static QualType array_from_list(Sema* s, u32 init, Env env, QualType type) {
                 // (A call of a function that returns the class, "FRange R[] = {Back(), Front()};".)
                 if (k == NodeKind::Call && call_returns(s, clause, inst, c.a)) continue;
                 // (Or of one of several overloads, chosen by the arguments: "MakeVectorRegister(+1.0f,
-                // ...)" beside those of uint32 and of double.)
-                if (k == NodeKind::Call) {
+                // ...)" beside those of uint32 and of double. Or an element of another array, "S d2[] = {d[0]}", or a
+                // member or a dereference of that class.)
+                if (k != NodeKind::InitList && k != NodeKind::Construct && k != NodeKind::Designator) {
                     bool invalid = false;
                     QualType made = unevaluated_type(s, clause, env, &invalid);
                     const Type mt = made != 0 ? canonical_type(s, made) : Type{};
@@ -7385,7 +7388,30 @@ Expr binary_expr(Typer* t, const Node& n, u32 depth) {
         u32 tmpl = 0;
         u32 tmpl_inst = 0;
         if (named != 0 && s->p->nodes.data[named].kind == NodeKind::Name && !tok_is(s, s->p->nodes.data[named].tok + 1, Tok::Less) &&
-            resolve_name(t, s->p->nodes.data[named], &tmpl, &tmpl_inst) && s->p->decls.data[tmpl].kind == DeclKind::FunctionTemplate) {
+            resolve_name(t, s->p->nodes.data[named], &tmpl, &tmpl_inst)) {
+            // ("using std::endl;": what the declaration names.)
+            for (u32 steps = 0; steps < 4 && s->p->decls.data[tmpl].kind == DeclKind::UsingDecl && s->p->decls.data[tmpl].target != 0; ++steps) tmpl = s->p->decls.data[tmpl].target;
+        }
+        // ("endl" with a plain function of that name beside it: the template is what a stream's operator takes.)
+        for (u32 x = tmpl, steps = 0; x != 0 && steps < 64 && s->p->decls.data[tmpl].kind == DeclKind::Function; x = s->p->decls.data[x].prev_named, ++steps) {
+            if (s->p->decls.data[x].kind == DeclKind::FunctionTemplate && s->p->decls.data[x].scope == s->p->decls.data[tmpl].scope) {
+                // (Unless the plain function takes the stream the operator is given, "Inform &endl(Inform &)": it is what
+                // the operator takes, which this does not choose.)
+                QualType plain = expr_decl_type(s, tmpl, tmpl_inst);
+                const Type pt = plain != 0 && !is_unresolved(s, plain) ? canonical_type(s, plain) : Type{};
+                QualType first = pt.kind == TypeKind::Function && pt.c != 0 ? canonical(s, s->type_lists.data[pt.b]) : 0;
+                const Type ft = first != 0 && !is_unresolved(s, first) ? canonical_type(s, first) : Type{};
+                QualType stream = ft.kind == TypeKind::LValueRef ? canonical(s, ft.a) & ~kQualMask : 0;
+                if (stream != 0 && stream == (canonical(s, operands[0].type) & ~kQualMask)) {
+                    operands[1] = prvalue(type_pointer(s, canonical(s, plain) & ~kQualMask));
+                    tmpl = 0;
+                    break;
+                }
+                tmpl = x;
+                break;
+            }
+        }
+        if (tmpl != 0 && operands[1].type == 0 && s->p->decls.data[tmpl].kind == DeclKind::FunctionTemplate) {
             operands[1] = prvalue(type_builtin(s, Builtin::NullPtr));
             operands[1].address_set = tmpl;
             operands[1].address_inst = tmpl_inst;
@@ -9060,8 +9086,8 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
         }
         case NodeKind::Bool: return prvalue(type_builtin(s, Builtin::Bool));
         case NodeKind::Nullptr: {
-            if (kw_at(s, n.tok) != Kw::nullptr_) return unknown();  // __null
-            Expr e = prvalue(type_builtin(s, Builtin::NullPtr));
+            // (GNU "__null": a null pointer constant of a pointer-sized integer type.)
+            Expr e = prvalue(type_builtin(s, kw_at(s, n.tok) != Kw::nullptr_ ? Builtin::LongLong : Builtin::NullPtr));
             e.is_null = true;
             return e;
         }
@@ -9472,10 +9498,10 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
 static void keep_type(Typer* t, u32 node, Expr e) {
     Sema* s = t->s;
     if (t->body_inst != 0 || t->variant != 0) {
-        s->inst_exprs.put(node_key(t, node), u64{e.type} | (u64{e.category} << 32) | (u64{e.is_null} << 34) | (u64{e.bit_width} << 40));
+        s->inst_exprs.put(node_key(t, node), u64{e.type} | (u64{e.category} << 32) | (u64{e.is_null} << 34) | (u64{e.is_string} << 36) | (u64{e.bit_width} << 40));
     } else if (node < s->expr_types.count) {
         s->expr_types.data[node] = e.type != 0 ? e.type : 1;
-        s->expr_info.data[node] = static_cast<u8>(e.category | (e.is_null ? 4 : 0));
+        s->expr_info.data[node] = static_cast<u8>(e.category | (e.is_null ? 4 : 0) | (e.is_string ? 8 : 0));
         s->expr_bits.data[node] = e.bit_width;
     }
 }
@@ -9502,6 +9528,7 @@ Expr type_expr(Typer* t, u32 node, u32 depth) {
             e.type = static_cast<QualType>(*kept);
             e.category = static_cast<u8>((*kept >> 32) & 3);
             e.is_null = ((*kept >> 34) & 1) != 0;
+            e.is_string = ((*kept >> 36) & 1) != 0;
             e.bit_width = static_cast<u8>(*kept >> 40);
             // (Found not valid when it was typed: so again, "decltype(T::query(P{}), void())"
             // asked twice of one partial specialization's arguments.)
@@ -9511,7 +9538,7 @@ Expr type_expr(Typer* t, u32 node, u32 depth) {
         bool was_invalid = t->invalid;
         Expr e = type_expr_uncached(t, node, depth);
         bool found_invalid = t->invalid && !was_invalid;
-        s->inst_exprs.put(key, u64{e.type} | (u64{e.category} << 32) | (u64{e.is_null} << 34) | (u64{found_invalid} << 35) | (u64{e.bit_width} << 40));
+        s->inst_exprs.put(key, u64{e.type} | (u64{e.category} << 32) | (u64{e.is_null} << 34) | (u64{found_invalid} << 35) | (u64{e.is_string} << 36) | (u64{e.bit_width} << 40));
         return e;
     }
     // Kept by node: an operand is asked about by each expression above it.
@@ -9524,6 +9551,7 @@ Expr type_expr(Typer* t, u32 node, u32 depth) {
                 u8 info = s->expr_info.data[node];
                 e.category = info & 3;
                 e.is_null = (info & 4) != 0;
+                e.is_string = (info & 8) != 0;
                 e.bit_width = s->expr_bits.data[node];
             }
             return e;
@@ -9532,7 +9560,7 @@ Expr type_expr(Typer* t, u32 node, u32 depth) {
     Expr e = type_expr_uncached(t, node, depth);
     if (node < s->expr_types.count) {
         s->expr_types.data[node] = e.type != 0 ? e.type : 1;
-        s->expr_info.data[node] = static_cast<u8>(e.category | (e.is_null ? 4 : 0));
+        s->expr_info.data[node] = static_cast<u8>(e.category | (e.is_null ? 4 : 0) | (e.is_string ? 8 : 0));
         s->expr_bits.data[node] = e.bit_width;
     }
     return e;
@@ -14505,8 +14533,66 @@ Str lambda_function_name(Typer* t, const Node& n, Arena* arena) {
 // namespace, with no parameters, whose template's parameters are each a type: the result type
 // as written, the qualified name, "()", then each parameter's type, "R N::f() [T = X, U = Y]".
 // Empty for any other function, whose name is spelled in ways not followed.
+// A function that is no template's, in a namespace or a class that is none's, as clang names it: "void N::C::f(int *) const".
+// Nothing for a constructor, a destructor, an operator, one with "...", or a type that does not print plainly.
+static Str plain_pretty_function_text(Sema* s, u32 fn, Arena* arena) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[fn];
+    if (d.kind != DeclKind::Function || (d.flags & (kDeclTemplated | kDeclSpecialization | kDeclLambda | kDeclLocal)) || d.name == 0 || d.name >= kNameSpecial) return Str{};
+    QualType type = decl_type(s, fn, 0);
+    const Type ft = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type) : Type{};
+    if (ft.kind != TypeKind::Function || (ft.flags & (kTypeVariadic | kTypeVolatile | kTypeRefLValue | kTypeRefRValue)) || ft.a == 0 || is_unresolved(s, ft.a)) return Str{};
+    u32 chain[32] = {};
+    u32 depth = 0;
+    for (u32 sc = d.scope; sc > 1; sc = p->scopes.data[sc].parent) {
+        u32 owner = p->scopes.data[sc].owner;
+        ScopeKind kind = p->scopes.data[sc].kind;
+        if ((kind != ScopeKind::Namespace && kind != ScopeKind::Class) || owner == 0 || depth == 32 || (p->decls.data[owner].flags & (kDeclInline | kDeclTemplated))) return Str{};
+        if (kind == ScopeKind::Class && (p->decls.data[owner].kind != DeclKind::Class || p->decls.data[owner].name == 0 || p->decls.data[owner].name >= kNameSpecial)) return Str{};
+        chain[depth++] = owner;
+    }
+    u64 start = arena->pos;
+    auto put = [&](Str text) { std::memcpy(arena_push(arena, text.len, 1), text.data, text.len); };
+    bool ok = true;
+    auto put_type = [&](QualType t) {
+        char printed[512];  // plain-data-ok: filled up to `len`
+        u32 len = is_unresolved(s, t) ? 0 : sema_print_type_cxx(s, t, printed, sizeof(printed));
+        bool good = len != 0 && len < sizeof(printed);
+        for (u32 c = 0; c < len && good; ++c) good = printed[c] != '?' && printed[c] != '`';
+        if (good) put(Str{printed, len});
+        ok = ok && good;
+    };
+    // (A member says "static" or "virtual" first; one declared outside its class, "void C::f() {}", is looked up there.)
+    bool member = d.scope > 1 && p->scopes.data[d.scope].kind == ScopeKind::Class;
+    u32 declared = member ? member_declaration(s, fn, 0) : fn;
+    if (declared == 0) return Str{};
+    if (member && has_specifier(s, declared, Kw::static_)) put(str_lit("static "));
+    if (member && has_specifier(s, declared, Kw::virtual_)) put(str_lit("virtual "));
+    put_type(ft.a);
+    put(str_lit(" "));
+    for (u32 i = depth; i-- > 0;) {
+        const Decl& scope = p->decls.data[chain[i]];
+        put(scope.name == 0 || scope.name == kNameAnonNamespace ? str_lit("(anonymous namespace)") : ident_text(s, scope.name));
+        put(str_lit("::"));
+    }
+    put(ident_text(s, d.name));
+    put(str_lit("("));
+    for (u32 i = 0; i < ft.c; ++i) {
+        if (i != 0) put(str_lit(", "));
+        put_type(canonical(s, s->type_lists.data[ft.b + i]));
+    }
+    put(str_lit(")"));
+    if (ft.flags & kTypeConst) put(str_lit(" const"));
+    if (!ok) {
+        arena_reset_to(arena, start);
+        return Str{};
+    }
+    return Str{reinterpret_cast<const char*>(arena->base) + start, arena->pos - start};
+}
+
 Str pretty_function_text(Sema* s, u32 fn, u32 inst, Arena* arena) {
     const Parser* p = s->p;
+    if (fn != 0 && inst == 0) return plain_pretty_function_text(s, fn, arena);
     if (fn == 0 || inst == 0) return Str{};
     const Decl& d = p->decls.data[fn];
     const Inst in = s->insts.data[inst];
@@ -14986,6 +15072,8 @@ bool body_function_for(Typer* t, u32 node, QualType target, u32* decl, u32* inst
         found = n.ref;
         found_inst = 0;
     }
+    // ("using std::endl;": what the declaration names.)
+    for (u32 steps = 0; steps < 4 && found != 0 && p->decls.data[found].kind == DeclKind::UsingDecl && p->decls.data[found].target != 0; ++steps) found = p->decls.data[found].target;
     // (The name may be found as a template of that name: the functions beside it are looked at.)
     if (found == 0 || (p->decls.data[found].kind != DeclKind::Function && p->decls.data[found].kind != DeclKind::FunctionTemplate)) return false;
     u32 fns[4] = {};

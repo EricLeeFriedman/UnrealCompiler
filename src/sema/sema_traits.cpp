@@ -1559,7 +1559,8 @@ Answer class_assignable(Sema* s, QualType cls, QualType source, bool rvalue, boo
         if (rvalue && copy_assign_ok) {
             // (A move assignment defaulted that would be deleted, a member's move deleted, is
             // ignored by overload resolution: the copy assignment is chosen, [class.copy.assign]/10.)
-            if (members_assignable(s, def, env, true, false, depth) != Answer::No) return members_assignable(s, def, env, true, false, depth);
+            Answer moved = members_assignable(s, def, env, true, false, depth);
+            if (moved != Answer::No) return moved;
             rvalue = false;
         }
     } else {

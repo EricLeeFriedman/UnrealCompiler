@@ -22400,6 +22400,7 @@ static void compare_members(Emit* e, const RecordLayout& layout, Str self, Str o
         }
         bool bit_field = false;
         u32 width = field_bit_width(s, field, layout.inst, &bit_field);
+        if (bit_field && p->decls.data[field].name == 0) continue;  // ("int : 0;" and "int : 3;" are padding, not members)
         u64 bits = s->field_offsets.data[layout.first_field + i];
         QualType field_type = decl_type(s, field, layout.inst);
         // (A bit-field: its bits alone, from the byte the first is in.)

@@ -1676,8 +1676,9 @@ static QualType array_from_list(Sema* s, u32 init, Env env, QualType type) {
                 // (A call of a function that returns the class, "FRange R[] = {Back(), Front()};".)
                 if (k == NodeKind::Call && call_returns(s, clause, inst, c.a)) continue;
                 // (Or of one of several overloads, chosen by the arguments: "MakeVectorRegister(+1.0f,
-                // ...)" beside those of uint32 and of double.)
-                if (k == NodeKind::Call) {
+                // ...)" beside those of uint32 and of double. Or an element of another array, "S d2[] = {d[0]}", or a
+                // member or a dereference of that class.)
+                if (k != NodeKind::InitList && k != NodeKind::Construct && k != NodeKind::Designator) {
                     bool invalid = false;
                     QualType made = unevaluated_type(s, clause, env, &invalid);
                     const Type mt = made != 0 ? canonical_type(s, made) : Type{};

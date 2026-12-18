@@ -537,7 +537,19 @@ def run_multi_source_test(args, folder_path):
 
 def not_generated_reasons(folder):
     text = open(os.path.join(folder, "ucc.ll"), encoding="utf-8", errors="replace").read()
-    return "\n".join(m[1] + "  [" + m[0][:90] + "] " + m[2].strip() for m in re.findall(r"^; not generated: ([^:]*): (.*)$(\n;   at .*)?", text, re.M))
+    out = []
+    for m in re.findall(r"^; not generated: ([^:]*): (.*)$(\n;   at .*)?", text, re.M):
+        where = m[2].strip()
+        out.append(m[1] + "  [" + m[0][:90] + "] " + where)
+        w = re.search(r"at (.*)\((\d+)\)", where)
+        if w:
+            try:
+                lines = open(w.group(1).replace("\\", "/"), encoding="utf-8", errors="replace").read().splitlines()
+                n = int(w.group(2))
+                out.append("      SRC: " + " | ".join(l.strip() for l in lines[max(0, n - 4):n + 1]))
+            except OSError:
+                pass
+    return "\n".join(out)
 
 
 def run_torture_test(args, path):

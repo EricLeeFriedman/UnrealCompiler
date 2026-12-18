@@ -8495,7 +8495,9 @@ Expr conditional_expr(Typer* t, const Node& n, u32 depth) {
     if (yes == 0 || no == 0) return unknown();
     bool throw_yes = s->p->nodes.data[yes].kind == NodeKind::Throw;
     bool throw_no = s->p->nodes.data[no].kind == NodeKind::Throw;
-    if (throw_yes || throw_no) return unknown();
+    if (throw_yes && throw_no) return prvalue(type_builtin(s, Builtin::Void));
+    // A throw operand takes the type and category of the other one ([expr.cond]/2).
+    if (throw_yes || throw_no) return type_expr(t, throw_yes ? no : yes, depth + 1);
     Expr a = type_expr(t, yes, depth + 1);
     Expr b = type_expr(t, no, depth + 1);
     bool invalid = false;

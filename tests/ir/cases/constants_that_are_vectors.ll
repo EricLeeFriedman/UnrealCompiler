@@ -67,13 +67,13 @@ L0:
 define dso_local i32 @"?run@@YAHXZ"() {
 L0:
   %m0 = alloca [16 x i8], align 16
-  %v38 = alloca <4 x float>, align 1
-  %v39 = alloca <4 x float>, align 1
-  %v40 = alloca <4 x float>, align 1
-  %v41 = alloca <4 x i32>, align 1
-  %v42 = alloca <4 x i32>, align 1
-  %v43 = alloca <4 x float>, align 1
-  %v44 = alloca <4 x i32>, align 1
+  %v38 = alloca <4 x float>, align 16
+  %v39 = alloca <4 x float>, align 16
+  %v40 = alloca <4 x float>, align 16
+  %v41 = alloca <4 x i32>, align 16
+  %v42 = alloca <4 x i32>, align 16
+  %v43 = alloca <4 x float>, align 16
+  %v44 = alloca <4 x i32>, align 16
   store <4 x float> zeroinitializer, ptr %v38, align 1
   %t0 = sitofp i32 10 to float
   store float %t0, ptr %v38, align 4

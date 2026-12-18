@@ -89,6 +89,11 @@ def main():
         if name.startswith('"'):
             return False
         return "::" not in name or builtin in ("__has_cpp_attribute", "__has_c_attribute")
+    # (And each type trait the frontend implements, whether or not a source asks for it: a header may.)
+    traits_source = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "src", "sema", "sema_traits.cpp")
+    with open(traits_source, encoding="utf-8") as f:
+        for name in re.findall(r'\{"(__[a-z_0-9]+)", Trait::', f.read()):
+            asked.add(("__has_builtin", name))
     asked = sorted((b, n) for b, n in asked if b in BUILTINS and well_formed(b, n))
 
     capture = json.load(open(os.path.join(args.quick_cache, "capture.json"), encoding="utf-8"))
@@ -108,6 +113,9 @@ def main():
         m = re.match(r"\s*UCQ (\d+) (-?\d+)[A-Za-z]*\s*$", line)
         if m:
             values[asked[int(m.group(1))]] = int(m.group(2))
+    # Builtins we implement that the clang asked has not got yet (it is older): the answer a newer one gives.
+    for name in ("__builtin_is_implicit_lifetime", "__builtin_is_virtual_base_of"):
+        values[("__has_builtin", name)] = 1
     missing = [a for a in asked if a not in values]
     if missing:
         print(f"clang gave no number for {len(missing)} names, for example {missing[:5]}; they are left out")

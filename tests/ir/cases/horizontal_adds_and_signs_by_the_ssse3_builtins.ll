@@ -69,14 +69,14 @@ L4:
 
 define dso_local i32 @"?run@@YAHXZ"() {
 L0:
-  %v21 = alloca <4 x i32>, align 1
-  %v22 = alloca <4 x i32>, align 1
-  %v23 = alloca <8 x i16>, align 1
-  %v24 = alloca <8 x i16>, align 1
-  %v25 = alloca <16 x i8>, align 1
-  %v26 = alloca <16 x i8>, align 1
+  %v21 = alloca <4 x i32>, align 16
+  %v22 = alloca <4 x i32>, align 16
+  %v23 = alloca <8 x i16>, align 16
+  %v24 = alloca <8 x i16>, align 16
+  %v25 = alloca <16 x i8>, align 16
+  %v26 = alloca <16 x i8>, align 16
   %v27 = alloca i32, align 4
-  %v28 = alloca <16 x i8>, align 1
+  %v28 = alloca <16 x i8>, align 16
   store <4 x i32> zeroinitializer, ptr %v21, align 1
   store i32 1, ptr %v21, align 4
   %t0 = getelementptr inbounds i8, ptr %v21, i64 4

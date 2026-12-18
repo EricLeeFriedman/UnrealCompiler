@@ -70,7 +70,7 @@ built by their own scripts are not counted. CI runs it in two halves (`--shard`)
 each compiled by `ucc-frontend --check` against libc++'s headers (`tests/conformance/libcxx` holds the
 `__config_site` and assertion handler cmake would write): it passes when we report no error. The test's
 `REQUIRES`, `UNSUPPORTED` and `ADDITIONAL_COMPILE_FLAGS` lines pick the newest standard it allows (one needing
-a feature the runner does not model is not counted). The machine is read as Linux, with its C library's
+a feature the runner does not model is not counted; the experimental library is on, as libc++'s lit configuration has it). The machine is read as Linux, with its C library's
 headers and clang's own, because libc++ is the library for that target. Not run: the `.verify.cpp`,
 `.fail.cpp` and `.sh.cpp` tests, and the module tests.
 
@@ -101,7 +101,7 @@ On 2026-12-15, with C's implicit declarations (#637), the C library's `__builtin
 | MSVC STL `tests/std` (Windows) | 822 | 763 | 730 | 95.7% |
 | clang `-verify`, C and C++ | 3,963 | 3,540 | 611 | 17.3% |
 | clang, valid code compiled (`clang-accept`) | 3,963 | 610 | 525 | 86.1% |
-| libc++ `test/std` and `test/libcxx` (`libcxx`) | 8,139 | 7,650 | 7,435 | 97.2% |
+| libc++ `test/std` and `test/libcxx` (`libcxx`) | 8,139 | 7,650 | 7,613 | 99.5% |
 
 The MSVC STL row was measured on 2026-12-17. The two clang rows are from 2026-12-17, after the
 frontend's first errors (below) and C++20 module declarations and imports, which the parser now

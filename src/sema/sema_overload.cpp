@@ -3152,6 +3152,12 @@ OverloadResult choose(Set* set) {
                 if (beats_maybes) beats_maybes = compare_candidates(s, c, best_case) < 0;
             }
         }
+        // (Not a function declared "= delete" with a maybe in play: the catch-all "void operator()(auto&&) const = delete;"
+        // is beaten by a constrained template whose constraints are not yet known, the more constrained of the two.)
+        if (beats_maybes && maybe != 0 && c.decl != 0) {
+            const DeclSyntax* cx = syntax_or_null(s, c.decl);
+            if (cx != nullptr && (cx->extra & kSyntaxDeleted)) beats_maybes = false;
+        }
         if (beats_maybes && c.result != 0) {
             out.kind = Overload::Chosen;
             out.why = kWhyNone;

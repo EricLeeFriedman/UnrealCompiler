@@ -675,6 +675,7 @@ LIBCXX_PREDEFINES = """#undef _MSC_VER
 #define __GNUC_MINOR__ 2
 #define __ELF__ 1
 #define _GNU_SOURCE 1
+#define _LIBCPP_ENABLE_EXPERIMENTAL 1
 """
 LIBCXX_FEATURES = {"clang", "clang-20", "linux", "libcpp-hardening-mode=none", "libcpp-abi-version=1", "can-create-symlinks", "has-unix-headers"}
 

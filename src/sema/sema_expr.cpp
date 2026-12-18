@@ -11769,6 +11769,10 @@ QualType decltype_type(Sema* s, u32 tok, Env env, bool* invalid) {
                     QualType deduced = body_auto_type(&t, decl);
                     if (deduced != 0 && !is_unresolved(s, deduced)) out = deduced;
                 }
+            } else if (kind == DeclKind::Enumerator) {
+                // An enumerator: its enumeration, "decltype(T::F)" of a scoped enum a template declares.
+                Expr e = type_expr(&t, *kept, 0);
+                if (e.type != 0 && !is_unresolved(s, e.type) && !t.invalid) out = e.type;
             }
         }
     } else if (n.kind == NodeKind::Member) {
@@ -13591,6 +13595,19 @@ bool range_for_info(Typer* t, u32 node, RangeFor* out, u32 depth) {
     const Type ec = canonical_type(s, out->sentinel);
     if (ic.kind == TypeKind::Pointer && ec.kind == TypeKind::Pointer) {
         out->element = lvalue(ic.a);
+        return true;
+    }
+    if (ic.kind == TypeKind::Pointer && ec.kind == TypeKind::Record) {
+        // A pointer iterator ended by a class ("friend bool operator!=(int*, end_t)"): that operator
+        // compares them, and "++" and "*" are the built-in ones.
+        Expr both[2] = {lvalue(out->iterator), lvalue(out->sentinel)};
+        OverloadResult unequal = resolve_operator(s, t->function, kNameOperatorTok + static_cast<u32>(Tok::ExclaimEqual), both, 2, false);
+        if (unequal.kind != Overload::Chosen || unequal.decl == 0) return false;
+        out->differ_fn = unequal.decl;
+        out->differ_inst = unequal.inst;
+        out->differ_reversed = unequal.reversed;
+        out->element = lvalue(ic.a);
+        want_body(s, unequal.decl, unequal.inst);
         return true;
     }
     if (ic.kind != TypeKind::Record) return false;

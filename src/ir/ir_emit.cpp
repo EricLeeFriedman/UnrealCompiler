@@ -18524,7 +18524,8 @@ void range_for_statement(Emit* e, u32 node) {
     end.type = rf.sentinel;
     end.scalar = scalar_of(s, rf.sentinel);
     end.is_lvalue = true;
-    bool pointers = it.scalar.kind == kPointer && end.scalar.kind == kPointer;
+    // (A pointer iterator ended by a class steps as a pointer does, its "!=" the class's.)
+    bool pointers = it.scalar.kind == kPointer && (end.scalar.kind == kPointer || rf.star_fn == 0);
     u64 step_bytes = 0;
     if (pointers) {
         u32 element_align = 0;

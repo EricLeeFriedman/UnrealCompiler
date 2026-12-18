@@ -72,7 +72,9 @@ Slice<Str> cc_system_dirs(Arena* arena, const CcCompile& cc, Str resource_includ
 // that use it, and a compile whose first forced include has a .pch beside it knows that the
 // PCH's object describes the header's classes (CcSettings::pch_types). The magic line is
 // followed by the header's name, then, when the compile made an image of the header
-// (src/parse/pch.h), a line naming it: kCcPchImageLine and the image's stamp in 16 hex digits.
+// (src/parse/pch.h), a line naming it: kCcPchImageLine and the image's stamp in 16 hex digits,
+// and then the compile's own arguments as it was given them, one per line after kCcPchArgLine,
+// so that the image can be made again without the PCH being compiled again (cc_refresh_pch_image).
 // The image is the file beside the .pch with kCcPchImageSuffix after its name. It is no output
 // UBT knows of, so it stays on the machine that made it and is never sent to another (at
 // hundreds of megabytes a header, sending them would cost a distributed build more than they
@@ -80,12 +82,20 @@ Slice<Str> cc_system_dirs(Arena* arena, const CcCompile& cc, Str resource_includ
 constexpr char kCcPchMagic[] = "ucc precompiled header 1\n";
 constexpr char kCcPchImageLine[] = "image ";
 constexpr char kCcPchImageSuffix[] = ".img";
+constexpr char kCcPchArgLine[] = "arg ";
 
 // True if the file at `path` (relative to the current directory) is a .pch our frontend wrote.
 bool cc_pch_is_ours(Arena* arena, Str path);
 
 // The stamp of the image that the .pch at `path` names, or 0 if it names none or is not ours.
 u64 cc_pch_image_stamp(Arena* arena, Str path);
+
+// The arguments of the compile that wrote the .pch at `path`, as it was given them (response
+// files not expanded), for making its image again. A .pch of ours that does not list them (one
+// written before they were listed) is taken to be UBT's: its compile's response file is beside
+// it, as the object's (X.h.pch, X.h.obj, X.h.obj.rsp), and the arguments are that file. Empty
+// if neither.
+Slice<Str> cc_pch_creator_args(Arena* arena, Str path);
 
 // clang's driver uses X.h.pch for /FI X.h whenever that file exists, and a .pch of ours is not
 // one clang can read. For a compile that clang-cl has to do after all: when a forced include has a

@@ -288,6 +288,22 @@ through UBA's file system, as it reads the headers, and takes it as a compile he
 declares the header's classes (`pch_debug_info`). `pch_image = 0` in `ucc.cfg`, or
 `UCC_NO_PCH_IMAGE=1`, writes no image, and compiles read the header as text.
 
+An image is only good for the build of `ucc.exe` that made it, and UBT does not know of it: after
+the package is upgraded, UBT keeps every PCH that is up to date, and the image beside it is the
+old build's. So the `.pch` also lists the create's own arguments (`arg` lines, usually just its
+response file), and the image is made again from them, with the same stamp, by the headers as
+they are now (UBT would have compiled the PCH again if they had changed). Before a build starts,
+ucc-build runs `<our clang-cl> --ucc-pch-image <pch>` for each PCH the build's compiles use and
+that no action of the build makes, as many at once as it runs actions; the build's first lines
+and its summary say how many images another build made and whether each was made again
+(`ucc-build: precompiled header images: 13 made by another build of ucc and made again`). A
+compile that still finds one (a build through UBT's own executor) makes it again itself, while
+the others that need it wait on a lock file beside it (`<name>.pch.img.lock`). A `.pch` written
+before the arguments were listed is taken to be UBT's, whose create's response file is beside it
+(`X.h.pch`, `X.h.obj.rsp`). An image that cannot be made again is deleted, said once, and its
+compiles read the header. Under UBA (an agent) none is made again: what it wrote would go back to
+the build machine, which ucc-build has already seen to.
+
 clang's driver reads `X.h.pch` whenever it force-includes `X.h`, and it cannot read ours. So when
 a compile that force-includes such a header goes to clang-cl after all (our frontend gave up on
 it, or `UCC_FRONTEND=0`), the shim passes every forced include to clang itself, in the same order

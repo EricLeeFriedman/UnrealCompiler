@@ -484,6 +484,7 @@ enum class DiagCode : u16 {
     UndeclaredLabel,
     IncompleteObject,
     UnusedVariable,
+    DeprecatedCopy,
     ImplicitFallthrough,
     IncompleteType,
     MemberWithoutObject,

@@ -540,6 +540,7 @@ static const AttrArity kAttrArity[] = {
     {"no_caller_saved_registers", 0, 0}, {"no_stack_protector", 0, 0}, {"noescape", 0, 0}, {"returns_nonnull", 0, 0},
     {"ms_abi", 0, 0}, {"sysv_abi", 0, 0}, {"fallthrough", 0, 0}, {"musttail", 0, 0}, {"lifetimebound", 0, 0},
     {"maybe_unused", 0, 0}, {"trivial_abi", 0, 0}, {"empty_bases", 0, 0}, {"uninitialized", 0, 0}, {"likely", 0, 0}, {"unlikely", 0, 0}, {"carries_dependency", 0, 0},
+    {"os_consumed", 0, 0}, {"os_returns_retained", 0, 0}, {"os_returns_not_retained", 0, 0}, {"os_consumes_this", 0, 0},
     // takes at most one
     {"deprecated", 0, 1}, {"nodiscard", 0, 1},
     // takes exactly one argument
@@ -577,7 +578,7 @@ static void check_attribute_list(Parser* p, u32 first, u32 last, bool brackets) 
         if (i + 2 < last && p->toks.data[i + 1].kind == Tok::ColonColon && p->toks.data[i + 2].kind == Tok::Identifier) {
             Str scope = pp_spelling(p->pp, &p->arena, t);
             known_scope = str_eq(scope, str_lit("gnu")) || str_eq(scope, str_lit("clang")) || str_eq(scope, str_lit("__gnu__")) ||
-                          str_eq(scope, str_lit("__clang__"));
+                          str_eq(scope, str_lit("__clang__")) || str_eq(scope, str_lit("msvc"));
             scoped = true;
             i += 2;
             name_tok = i;
@@ -645,10 +646,13 @@ bool skip_attributes(Parser* p) {
             // parsed
         } else if (at_kw(p, Kw::declspec) || at_kw(p, Kw::attribute) || at_kw(p, Kw::alignas_)) {
             bool gnu = at_kw(p, Kw::attribute);
+            bool declspec = at_kw(p, Kw::declspec);
             bump(p);
             u32 start = p->pos;
             if (!at(p, Tok::LParen) || !skip_balanced(p)) return any;
             if (gnu && p->pos >= start + 4 && p->toks.data[start + 1].kind == Tok::LParen) check_attribute_list(p, start + 2, p->pos - 2, false);
+            // (__declspec(empty_bases(1)): the names in it are read as an attribute list, without the second pair of parentheses.)
+            else if (declspec && p->pos >= start + 3) check_attribute_list(p, start + 1, p->pos - 1, false);
         } else {
             return any;
         }

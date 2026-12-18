@@ -7349,7 +7349,7 @@ Val comparison(Emit* e, Tok op, Val a, Val b, QualType type) {
 Str condition(Emit* e, u32 node) {
     Val v = expr(e, node);
     if (e->why != nullptr) return Str{};
-    if (v.is_lvalue && v.scalar.kind == kNone && canonical_type(e->s, v.type).kind == TypeKind::Record) {
+    if (v.scalar.kind == kNone && (canonical_type(e->s, v.type).kind == TypeKind::Record || canonical_type(e->s, v.type).kind == TypeKind::Closure)) {
         // An object as a condition: its conversion function, an explicit one too ("explicit operator bool").
         v = through_conversion(e, v, true, true);
     } else if (v.is_lvalue) {
@@ -9370,6 +9370,22 @@ Val through_conversion(Emit* e, Val object, bool explicit_too, bool to_bool) {
     // (Used as a condition or cast to bool, of a class whose conversion is a template, "template
     // <class T> operator T()": its instance for bool.)
     if (fn == 0 && to_bool) fn = class_conversion_to(s, object.type, type_builtin(s, Builtin::Bool), &inst, true);
+    if (fn == 0 && to_bool) {
+        // A lambda's closure that captures nothing, or a class deriving from one ("struct
+        // proxy_continuable : Continuation"), as a condition: its conversion to a pointer to its
+        // function, which is never null.
+        QualType bool_type = type_builtin(s, Builtin::Bool);
+        QualType plain = object.type;
+        if (canonical_type(s, plain).kind == TypeKind::LValueRef || canonical_type(s, plain).kind == TypeKind::RValueRef) plain = canonical_type(s, plain).a;
+        bool closure = canonical_type(s, plain).kind == TypeKind::Closure;
+        if ((closure ? closure_converts(s, plain, bool_type) : closure_base_converts(s, plain, bool_type, 0)) == 1) {
+            Val v = {};
+            v.type = bool_type;
+            v.scalar = Scalar{kBool, 8, false};
+            v.text = str_lit("true");
+            return v;
+        }
+    }
     if (fn == 0) return fail(e, "an object where a number is needed, with no operator or conversion chosen");
     return member_result(e, object, fn, inst, conversion_target(s, fn, inst));
 }

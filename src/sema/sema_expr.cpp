@@ -7391,17 +7391,9 @@ Expr unary_expr(Typer* t, const Node& n, u32 depth) {
         // pointer whose type picks the function: "+" gives none, so it is not valid ("+" of the
         // template's conversion deduces nothing).
         const Node ln = p->nodes.data[c.a];
-        u32 written_less = skip_group(s, ln.tok, p->toks.count);
-        bool generic = written_less < p->toks.count && tok_is(s, written_less, Tok::Less);
-        u32 count = 0;
-        for (u32 param = ln.ref; param != 0 && count < ln.op && !generic; param = p->decls.data[param].next, ++count) {
-            QualType declared = expr_decl_type(s, param, c.d);
-            if (declared != 0 && !is_unresolved(s, declared)) continue;
-            const DeclSyntax* sx = syntax_or_null(s, param);
-            for (u32 tok = sx != nullptr ? sx->spec_first : 0; sx != nullptr && tok < sx->spec_end && !generic; ++tok) generic = kw_at(s, tok) == Kw::auto_;
-            if (!generic) return unknown();
-        }
-        if (generic) {
+        int generic = lambda_generic(s, c.a, c.d);
+        if (generic == -1) return unknown();
+        if (generic == 1) {
             if (t->judging) t->invalid = true;
             return unknown();
         }
@@ -8909,9 +8901,8 @@ Expr cast_expr(Typer* t, const Node& n) {
         // static_cast; function2's "decltype(bool(std::declval<T>()))" for a T with none.)
         Expr object = type_expr(t, operand, 1);
         if (t->invalid) return unknown();
-        Expr converted = {};
         if (object.type != 0 && !is_unresolved(s, object.type) && canonical_type(s, object.type).kind == TypeKind::Record &&
-            class_scalar_conversion(s, object, true, &converted) == 0) {
+            class_scalar_conversion_to(s, object, type) == 0) {
             t->invalid = true;
             return unknown();
         }

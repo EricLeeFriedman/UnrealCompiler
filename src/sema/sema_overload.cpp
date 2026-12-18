@@ -21,7 +21,7 @@ namespace uc {
 constexpr u8 kConvertAny = 0;
 constexpr u8 kConvertPointers = 1;
 constexpr u8 kConvertNumbers = 2;
-static int scalar_conversion(Sema* s, QualType object, bool explicit_too, u8 only, u32* fn, u32* inst);
+static int scalar_conversion(Sema* s, QualType object, bool explicit_too, u8 only, u32* fn, u32* inst, bool* by_closure = nullptr);
 
 static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u32 argc, bool copy_init, bool braces, bool sure, bool standard_only);
 
@@ -625,6 +625,15 @@ void conversion_functions(Sema* s, Entity from, QualType to, bool contextual, u3
             const Type plain = wanted.kind == TypeKind::LValueRef || wanted.kind == TypeKind::RValueRef ? canonical_type(s, wanted.a) : wanted;
             const Type cc = canonical_type(s, b.inst);
             if (plain.kind == TypeKind::Record || cc.kind != TypeKind::Closure || !tok_is(s, p->nodes.data[cc.a].tok + 1, Tok::RSquare)) continue;
+            int to_bool = closure_converts(s, b.inst, to);
+            if (plain.kind == TypeKind::Builtin && plain.builtin == Builtin::Bool && to_bool != -1) {
+                // (To bool: by its conversion to a pointer to its function, if it is no template.)
+                if (to_bool == 1) {
+                    *any = true;
+                    if (pick_fn != nullptr) *pick_fn = ~0u;
+                }
+                continue;
+            }
             *unknown = true;
             continue;
         }
@@ -634,6 +643,70 @@ void conversion_functions(Sema* s, Entity from, QualType to, bool contextual, u3
 
 // `arg` to a type that is not a reference, its top-level qualifiers aside.
 }  // namespace
+
+// Whether a lambda is generic, a template: "auto" parameters or "[]<class T>". 1 if it is, 0 if
+// not, -1 if its parameters are not known yet. (`env` the instance its parameters are read in.)
+int lambda_generic(Sema* s, u32 lambda, u32 env) {
+    const Parser* p = s->p;
+    const Node& ln = p->nodes.data[lambda];
+    u32 written_less = skip_group(s, ln.tok, p->toks.count);
+    if (written_less < p->toks.count && tok_is(s, written_less, Tok::Less)) return 1;
+    u32 count = 0;
+    for (u32 param = ln.ref; param != 0 && count < ln.op; param = p->decls.data[param].next, ++count) {
+        QualType declared = expr_decl_type(s, param, env);
+        if (declared != 0 && !is_unresolved(s, declared)) continue;
+        const DeclSyntax* sx = syntax_or_null(s, param);
+        bool generic = false;
+        for (u32 tok = sx != nullptr ? sx->spec_first : 0; sx != nullptr && tok < sx->spec_end && !generic; ++tok) generic = kw_at(s, tok) == Kw::auto_;
+        if (!generic) return -1;
+        return 1;
+    }
+    return 0;
+}
+
+// Whether a lambda's closure type converts to `to`, a number or a pointer: 1 if it does, 0 if
+// not, -1 if that is not known. One that captures nothing converts to a pointer to its function,
+// which is never null; a generic one's conversion is a template, which deduces nothing for bool.
+int closure_converts(Sema* s, QualType closure, QualType to) {
+    const Type cc = canonical_type(s, closure);
+    const Type t = canonical_type(s, to);
+    if (cc.kind != TypeKind::Closure) return -1;
+    if (!tok_is(s, s->p->nodes.data[cc.a].tok + 1, Tok::RSquare)) return 0;  // (one that captures has none)
+    if (t.kind == TypeKind::Builtin && t.builtin == Builtin::Bool) {
+        int generic = lambda_generic(s, cc.a, cc.d);
+        return generic == 1 ? 0 : generic == 0 ? 1 : -1;
+    }
+    // (To a pointer to a function, which one: its own or a template's instance; to "void*", as
+    // MSVC converts a pointer to a function. To any other number or pointer, none.)
+    if (t.kind == TypeKind::Pointer) {
+        const Type pointee = canonical_type(s, t.a);
+        if (pointee.kind == TypeKind::Function || (pointee.kind == TypeKind::Builtin && pointee.builtin == Builtin::Void)) return -1;
+    }
+    return 0;
+}
+
+// Whether an object of class `cls` converts to `to`, a number or a pointer, by the conversion
+// of a lambda's closure it derives from (function2's "bool(std::declval<T>())" of continuable's
+// "struct proxy_continuable : Continuation"): 1 if it does, 0 if no base of it is such a closure
+// that converts, -1 if that is not known.
+int closure_base_converts(Sema* s, QualType cls, QualType to, u32 depth) {
+    const Type c = canonical_type(s, cls);
+    if (c.kind != TypeKind::Record || depth > 16) return -1;
+    u32 def = 0;
+    u32 env = 0;
+    Why why = Why::None;
+    if (!class_pattern(s, c.a, c.d, &def, &env, &why)) return -1;
+    const BaseSpec* bases = nullptr;
+    u32 count = 0;
+    if (!class_bases(s, def, env, &bases, &count, &why)) return -1;
+    int answer = 0;
+    for (u32 i = 0; i < count && answer != 1; ++i) {
+        int here = bases[i].decl != 0 ? closure_base_converts(s, type_record(s, tag_key(s, bases[i].decl), bases[i].inst), to, depth + 1)
+                                       : closure_converts(s, bases[i].inst, to);
+        if (here != 0) answer = here;
+    }
+    return answer;
+}
 
 // The function type a lambda's closure type converts to a pointer to: its function's, for a
 // lambda that captures nothing and whose result and parameters are known (no pack). 0 if not.
@@ -692,6 +765,18 @@ Conv convert_value(Sema* s, const Expr& arg, QualType to, bool user_ok, bool con
             return conv_of(Rank::None);
         }
         if (may && !tok_is(s, s->p->nodes.data[f.a].tok + 1, Tok::RSquare)) return conv_of(Rank::None);
+        if (may && t.kind == TypeKind::Builtin) {
+            // To bool: by its conversion to a pointer to its function, which a generic lambda's
+            // template deduces nothing for.
+            int generic = lambda_generic(s, f.a, f.d);
+            if (generic == 1) return conv_of(Rank::None);
+            if (generic == 0) {
+                Conv c = conv_of(Rank::User);
+                c.second_rank = Rank::Conversion;
+                c.second_to_bool = true;
+                return c;
+            }
+        }
         if (may && t.kind == TypeKind::Pointer && type_of(s, canonical(s, t.a)).kind == TypeKind::Function) {
             // To a pointer to a function: one that captures nothing and is not generic, whose
             // function has that type exactly, converts (through its conversion function); one
@@ -4194,7 +4279,7 @@ static bool converts_to_some_scalar(Sema* s, u32 tmpl, u32 parent) {
     return false;
 }
 
-static int scalar_conversion(Sema* s, QualType object, bool explicit_too, u8 only, u32* fn, u32* inst) {
+static int scalar_conversion(Sema* s, QualType object, bool explicit_too, u8 only, u32* fn, u32* inst, bool* by_closure) {
     const Parser* p = s->p;
     TypeKind category = canonical_type(s, object).kind;
     bool rvalue = category == TypeKind::RValueRef;
@@ -4216,6 +4301,7 @@ static int scalar_conversion(Sema* s, QualType object, bool explicit_too, u8 onl
     bool to_bool_const = false;
     bool several = false;
     bool templates = false;
+    bool closure = false;  // a base is a lambda's closure that may convert
     u32 own = 0;
     u32 own_inst = 0;
     QualType own_type = 0;
@@ -4338,9 +4424,21 @@ static int scalar_conversion(Sema* s, QualType object, bool explicit_too, u8 onl
         u32 base_count = 0;
         if (!class_bases(s, def, env, &bases, &base_count, &why)) return -1;
         for (u32 i = 0; i < base_count; ++i) {
+            if (bases[i].decl == 0) {
+                // A lambda's closure: one that captures nothing converts to a pointer to a
+                // function, which of them is for the target to say; one that captures has none.
+                const Type cc = canonical_type(s, bases[i].inst);
+                if (cc.kind != TypeKind::Closure || tok_is(s, p->nodes.data[cc.a].tok + 1, Tok::RSquare)) closure = true;
+                continue;
+            }
             if (count == 32) return -1;
             stack[count++] = Entity{bases[i].decl, bases[i].inst};
         }
+    }
+    if (closure) {
+        // (Not known here: what it converts to is for the target to say, closure_base_converts.)
+        if (by_closure != nullptr) *by_closure = chosen == 0 && !templates;
+        return -1;
     }
     if (explicit_too && to_bool != 0) {
         *fn = to_bool;
@@ -4364,6 +4462,15 @@ static int scalar_conversion(Sema* s, QualType object, bool explicit_too, u8 onl
     *fn = chosen;
     *inst = chosen_inst;
     return 1;
+}
+
+int class_scalar_conversion_to(Sema* s, const Expr& object, QualType to) {
+    u32 fn = 0;
+    u32 inst = 0;
+    bool by_closure = false;
+    int found = scalar_conversion(s, type_reference(s, object.type, object.category != kLvalue), true, kConvertAny, &fn, &inst, &by_closure);
+    if (found == -1 && by_closure) return closure_base_converts(s, object.type, to, 0);
+    return found;
 }
 
 int class_scalar_conversion(Sema* s, const Expr& object, bool explicit_too, Expr* out) {

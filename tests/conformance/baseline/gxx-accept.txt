@@ -2552,6 +2552,7 @@ expr/pr19355-1.C
 expr/ptr-arith1.C
 expr/ptrmem1.C
 expr/ptrmem6a.C
+expr/ptrmem7.C
 expr/rshift1.C
 expr/sizeof2.C
 expr/static_cast2.C
@@ -4234,6 +4235,7 @@ torture/pr32563.C
 torture/pr32950.C
 torture/pr33134.C
 torture/pr33340.C
+torture/pr33589-1.C
 torture/pr33589-2.C
 torture/pr33627.C
 torture/pr34222.C

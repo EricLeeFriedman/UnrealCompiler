@@ -1121,6 +1121,7 @@ struct Match {
 
 // Whether specialization `spec` of `tmpl` is what the arguments select.
 bool is_constrained_param(const Sema* s, u32 param);
+int spec_constraint_order(Sema* s, u32 a_spec, u32 b_spec);
 
 // Whether the constrained parameters of a specialization ("template <C T>") take what was
 // deduced for them: 1, 0, or -1 if a concept is not evaluated.
@@ -1273,10 +1274,10 @@ static bool concept_includes(Sema* s, u32 a, u32 b, u32 depth) {
     return false;
 }
 
-// Of two partial specializations that are as specialized as each other, which is the more constrained: -1 for
+// (Where the normalized atoms leave it open.) Of two partial specializations that are as specialized as each other, which is the more constrained: -1 for
 // `a`, 1 for `b`, 0 if neither is known to be. Told for a constrained parameter each ("template <C _Ip>"),
 // where one's concept is the other's and more.
-static int spec_constraint_order(Sema* s, u32 a, u32 b) {
+static int spec_concept_order(Sema* s, u32 a, u32 b) {
     const Parser* p = s->p;
     u32 concepts[2] = {};
     const u32 specs[2] = {a, b};
@@ -1314,8 +1315,10 @@ bool better_spec(Sema* s, const Match& m, const Match& best) {
     bool worse = at_least_as_specialized(s, best, m);
     if (better && !worse) return true;
     if (!better || !worse) return false;
-    // (Written alike, by their constraints: the one whose concept is the other's and more.)
-    if (int by_constraints = spec_constraint_order(s, m.spec, best.spec); by_constraints != 0) return by_constraints < 0;
+    // Alike in their arguments: the more constrained, "template <C1 T>" over "template <C2 T>"
+    // where C1 is C2 and more ([temp.constr.order]).
+    if (int order = spec_constraint_order(s, m.spec, best.spec); order != 0) return order < 0;
+    if (int order = spec_concept_order(s, m.spec, best.spec); order != 0) return order < 0;
     // The same specialization declared again: the one with a definition.
     bool defined = (p->decls.data[m.spec].flags & kDeclDefinition) != 0 || p->decls.data[m.spec].init != 0;
     bool best_defined = (p->decls.data[best.spec].flags & kDeclDefinition) != 0 || p->decls.data[best.spec].init != 0;
@@ -2775,6 +2778,83 @@ static int normalized_order(Sema* s, u32 a_fn, u32 b_fn) {
     b.toks = push_array<u32>(&s->scratch, b.tok_cap);
     normalize_trailing(s, a_fn, &a);
     normalize_trailing(s, b_fn, &b);
+    int order = 0;
+    if (!a.failed && !b.failed) {
+        bool a_over_b = atoms_include(s, &a, &b);
+        bool b_over_a = atoms_include(s, &b, &a);
+        if (a_over_b != b_over_a) order = a_over_b ? -1 : 1;
+    }
+    temp_end(temp);
+    return order;
+}
+
+// Specialization `spec`'s constrained type parameters ("template <C T>"), each as its concept's
+// constraint-expression with the parameter standing for itself, normalized into `out`.
+static void normalize_param_constraints(Sema* s, u32 spec, Normalized* out) {
+    const Parser* p = s->p;
+    bool any = false;
+    for (u32 c = p->decls.data[spec].first_child; c != 0 && !out->failed; c = p->decls.data[c].next) {
+        const Decl& d = p->decls.data[c];
+        if (d.kind != DeclKind::TemplateTypeParam || d.name == 0 || !is_constrained_param(s, c)) continue;
+        // The concept's name stands just before the parameter's, with no arguments written.
+        u32 name_tok = d.tok;
+        for (u32 steps = 0; steps < 2 && name_tok > 0 && !(tok_at(s, name_tok).kind == Tok::Identifier && tok_at(s, name_tok).ident == d.name); ++steps) --name_tok;
+        if (name_tok < 2 || tok_at(s, name_tok).kind != Tok::Identifier || tok_at(s, name_tok).ident != d.name) {
+            out->failed = true;
+            return;
+        }
+        u32 concept_tok = name_tok - 1;
+        u32 concept_decl = named_concept(p, concept_tok < p->tok_ref.count ? p->tok_ref.data[concept_tok] : 0);
+        if (concept_decl == 0 || tok_is(s, concept_tok, Tok::Greater)) {
+            out->failed = true;
+            return;
+        }
+        // Its first parameter's name, and the expression after "=" up to the ";".
+        u32 first_param = 0;
+        for (u32 k = p->decls.data[concept_decl].first_child; k != 0 && first_param == 0; k = p->decls.data[k].next) {
+            DeclKind kind = p->decls.data[k].kind;
+            if (kind == DeclKind::TemplateTypeParam || kind == DeclKind::TemplateValueParam || kind == DeclKind::TemplateTemplateParam) first_param = p->decls.data[k].name;
+        }
+        u32 begin = 0;
+        for (u32 t = p->decls.data[concept_decl].tok + 1; t < p->decls.data[concept_decl].tok + 8 && t < p->toks.count && begin == 0; ++t) {
+            if (tok_is(s, t, Tok::Equal)) begin = t + 1;
+        }
+        u32 end = 0;
+        int nest = 0;
+        for (u32 t = begin; begin != 0 && t < p->toks.count && t < begin + 4096 && end == 0; ++t) {
+            Tok k = tok_at(s, t).kind;
+            if (k == Tok::LParen || k == Tok::LSquare || k == Tok::LBrace) ++nest;
+            if (k == Tok::RParen || k == Tok::RSquare || k == Tok::RBrace) --nest;
+            if (nest == 0 && k == Tok::Semi) end = t;
+        }
+        if (first_param == 0 || end <= begin || end - begin > 4096) {
+            out->failed = true;
+            return;
+        }
+        u32 len = end - begin;
+        u32* copy = push_array<u32>(&s->scratch, len);
+        for (u32 i = 0; i < len; ++i) {
+            const PpToken& tt = tok_at(s, begin + i);
+            copy[i] = tt.kind == Tok::Identifier && tt.ident == first_param ? name_tok : begin + i;
+        }
+        normalize_into(s, p->decls.data[concept_decl].scope, copy, len, out, 1);
+        any = true;
+    }
+    if (!any) out->failed = true;
+}
+
+// Of two partial specializations alike in their arguments, which is the more constrained, by
+// the concepts of their type parameters: -1 if `a_spec`, 1 if `b_spec`, 0 if neither or not told.
+int spec_constraint_order(Sema* s, u32 a_spec, u32 b_spec) {
+    Temp temp = temp_begin(&s->scratch);
+    Normalized a = {};
+    Normalized b = {};
+    a.tok_cap = 8192;
+    b.tok_cap = 8192;
+    a.toks = push_array<u32>(&s->scratch, a.tok_cap);
+    b.toks = push_array<u32>(&s->scratch, b.tok_cap);
+    normalize_param_constraints(s, a_spec, &a);
+    normalize_param_constraints(s, b_spec, &b);
     int order = 0;
     if (!a.failed && !b.failed) {
         bool a_over_b = atoms_include(s, &a, &b);

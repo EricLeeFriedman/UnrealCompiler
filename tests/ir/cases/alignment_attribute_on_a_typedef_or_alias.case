@@ -1,0 +1,17 @@
+// An alignment attribute on a typedef or an alias sets the alignment of what is declared with it,
+// whether its operand is a number or an expression over a template's parameter.
+typedef int Wide __attribute__((aligned(32)));
+using Aliased __attribute__((aligned(8))) = unsigned char[3];
+template <class T> struct Doubled {
+    typedef T W __attribute__((aligned(sizeof(T) * 2)));
+    W w;
+};
+template <class T> int alias_align() {
+    using W __attribute__((aligned(__alignof(T)))) = unsigned char[sizeof(T)];
+    return __alignof(W);
+}
+Wide g;
+int run() {
+    Wide l;
+    return __alignof(Wide) + __alignof(Aliased) + static_cast<int>(sizeof(Doubled<int>)) + alias_align<int>() + static_cast<int>(reinterpret_cast<unsigned long>(&l) % 32) + static_cast<int>(reinterpret_cast<unsigned long>(&g) % 32);
+}

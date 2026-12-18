@@ -3,10 +3,10 @@ target triple = "x86_64-pc-windows-msvc"
 
 define dso_local i32 @"?run@@YAHXZ"() {
 L0:
-  %v18 = alloca <2 x double>, align 1
-  %v19 = alloca <2 x double>, align 1
-  %v20 = alloca <2 x double>, align 1
-  %v21 = alloca <2 x double>, align 1
+  %v18 = alloca <2 x double>, align 16
+  %v19 = alloca <2 x double>, align 16
+  %v20 = alloca <2 x double>, align 16
+  %v21 = alloca <2 x double>, align 16
   store <2 x double> zeroinitializer, ptr %v18, align 1
   store double 0x4000000000000000, ptr %v18, align 8
   %t0 = getelementptr inbounds i8, ptr %v18, i64 8

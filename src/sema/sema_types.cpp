@@ -366,6 +366,9 @@ u32 sema_decl_align(Sema* s, u32 var, u32 inst) {
         Why why = Why::None;
         align = max_of(align, read_align_attributes(s, leading_attributes(s, sx->spec_first), sx->spec_first, Env{inst, var}, nullptr, &why));
     }
+    // (And that of a typedef it is declared with, "typedef int T __attribute__((aligned(32))); T x;".)
+    u32 by_type = sema_required_align(s, decl_type(s, var, inst));
+    if (by_type != ~0u) align = max_of(align, by_type);
     return align;
 }
 

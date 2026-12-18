@@ -102,6 +102,8 @@ bool is_name_token(const PpToken& t) { return t.kind == Tok::Identifier && t.res
 
 }  // namespace
 
+static bool attribute_arithmetic(Sema* s, u32* at, u32 end, Env env, u64* out, u32 depth);
+
 u32 read_align_attributes(Sema* s, u32 first, u32 end, Env env, bool* no_unique_address, Why* why) {
     u32 align = 0;
     for (u32 t = first; t < end;) {
@@ -154,7 +156,22 @@ u32 read_align_attributes(Sema* s, u32 first, u32 end, Env env, bool* no_unique_
             for (u32 i = t + 2; i < after; ++i) {
                 if (text_is(s, i, "align") || text_is(s, i, "aligned") || text_is(s, i, "__aligned__")) {
                     u64 value = 16;  // "aligned" alone: the largest alignment of any type
-                    if (i + 3 < after && tok_is(s, i + 1, Tok::LParen) && token_integer(s, i + 2, &value)) i += 3;
+                    u32 at = i + 2;
+                    u64 written = 0;
+                    const u32* operand = s->p->bounds.find(i);
+                    if (operand != nullptr) {
+                        // (More than a number: "aligned(__alignof(T) * 2)", parsed.)
+                        Value v = {};
+                        Why reason = Why::None;
+                        if (eval_node(s, *operand, env, &v, &reason)) {
+                            value = v.bits;
+                        } else if (*why == Why::None) {
+                            *why = reason == Why::None ? Why::Constant : reason;
+                        }
+                    } else if (i + 3 < after && tok_is(s, i + 1, Tok::LParen) && attribute_arithmetic(s, &at, after - 1, env, &written, 0) && at < after - 1 && tok_is(s, at, Tok::RParen)) {
+                        value = written;
+                        i = at;
+                    }
                     align = max_of<u32>(align, static_cast<u32>(value));
                 }
             }
@@ -180,15 +197,27 @@ u32 read_align_attributes(Sema* s, u32 first, u32 end, Env env, bool* no_unique_
 
 // The value of an attribute's argument written of integers, + - * /, parentheses and the
 // sizeof of a builtin type, "(4)*sizeof(float)": from *at, which is moved past it.
-static bool attribute_arithmetic(Sema* s, u32* at, u32 end, u64* out, u32 depth);
 
-static bool attribute_factor(Sema* s, u32* at, u32 end, u64* out, u32 depth) {
+static bool attribute_factor(Sema* s, u32* at, u32 end, Env env, u64* out, u32 depth) {
     if (*at >= end || depth > 16) return false;
     if (tok_is(s, *at, Tok::LParen)) {
         ++*at;
-        if (!attribute_arithmetic(s, at, end, out, depth + 1) || *at >= end || !tok_is(s, *at, Tok::RParen)) return false;
+        if (!attribute_arithmetic(s, at, end, env, out, depth + 1) || *at >= end || !tok_is(s, *at, Tok::RParen)) return false;
         ++*at;
         return true;
+    }
+    if ((kw_at(s, *at) == Kw::sizeof_ || kw_at(s, *at) == Kw::alignof_) && *at + 1 < end && tok_is(s, *at + 1, Tok::LParen)) {
+        // (Of a type that is named: "__alignof(T)", a template's.)
+        u32 close = skip_group(s, *at + 1, end);
+        QualType type = close > *at + 3 && close <= end ? read_type_id(s, *at + 2, close - 1, env) : 0;
+        u64 size = 0;
+        u32 type_align = 0;
+        Why why = Why::None;
+        if (type != 0 && !is_unresolved(s, type) && sema_size_align(s, type, &size, &type_align, &why)) {
+            *out = kw_at(s, *at) == Kw::sizeof_ ? size : type_align;
+            *at = close;
+            return true;
+        }
     }
     if (kw_at(s, *at) == Kw::sizeof_ && *at + 1 < end && tok_is(s, *at + 1, Tok::LParen)) {
         // (Of a type of keywords: "sizeof(unsigned short)".)
@@ -217,39 +246,39 @@ static bool attribute_factor(Sema* s, u32* at, u32 end, u64* out, u32 depth) {
     return true;
 }
 
-static bool attribute_term(Sema* s, u32* at, u32 end, u64* out, u32 depth) {
-    if (!attribute_factor(s, at, end, out, depth)) return false;
+static bool attribute_term(Sema* s, u32* at, u32 end, Env env, u64* out, u32 depth) {
+    if (!attribute_factor(s, at, end, env, out, depth)) return false;
     while (*at < end && (tok_is(s, *at, Tok::Star) || tok_is(s, *at, Tok::Slash))) {
         bool times = tok_is(s, *at, Tok::Star);
         ++*at;
         u64 other = 0;
-        if (!attribute_factor(s, at, end, &other, depth) || (!times && other == 0)) return false;
+        if (!attribute_factor(s, at, end, env, &other, depth) || (!times && other == 0)) return false;
         *out = times ? *out * other : *out / other;
     }
     return true;
 }
 
-static bool attribute_arithmetic(Sema* s, u32* at, u32 end, u64* out, u32 depth) {
-    if (!attribute_term(s, at, end, out, depth)) return false;
+static bool attribute_arithmetic(Sema* s, u32* at, u32 end, Env env, u64* out, u32 depth) {
+    if (!attribute_term(s, at, end, env, out, depth)) return false;
     while (*at < end && (tok_is(s, *at, Tok::Plus) || tok_is(s, *at, Tok::Minus))) {
         bool plus = tok_is(s, *at, Tok::Plus);
         ++*at;
         u64 other = 0;
-        if (!attribute_term(s, at, end, &other, depth)) return false;
+        if (!attribute_term(s, at, end, env, &other, depth)) return false;
         *out = plus ? *out + other : *out - other;
     }
     return true;
 }
 
 // The vector_size / ext_vector_type attribute among [first, end), in bytes or elements.
-static bool read_vector_attribute(Sema* s, u32 first, u32 end, u32* size, bool* elements) {
+static bool read_vector_attribute(Sema* s, u32 first, u32 end, Env env, u32* size, bool* elements) {
     for (u32 t = first; t + 3 < end; ++t) {
         bool bytes = text_is(s, t, "vector_size") || text_is(s, t, "__vector_size__");
         bool count = text_is(s, t, "ext_vector_type");
         if (!(bytes || count) || !tok_is(s, t + 1, Tok::LParen)) continue;
         u64 value = 0;
         u32 at = t + 2;
-        if (!attribute_arithmetic(s, &at, end, &value, 0) || at >= end || !tok_is(s, at, Tok::RParen)) return false;
+        if (!attribute_arithmetic(s, &at, end, env, &value, 0) || at >= end || !tok_is(s, at, Tok::RParen)) return false;
         *size = static_cast<u32>(value);
         *elements = count;
         return true;
@@ -1952,7 +1981,7 @@ QualType read_type_id(Sema* s, u32 first, u32 end, Env env) {
     // (GNU's "(__attribute__((vector_size(16))) float){...}": a vector of the type.)
     u32 vector_size = 0;
     bool elements = false;
-    if (!is_unresolved(s, spec) && canonical_type(s, spec).kind == TypeKind::Builtin && read_vector_attribute(s, first, r.pos, &vector_size, &elements) && !elements &&
+    if (!is_unresolved(s, spec) && canonical_type(s, spec).kind == TypeKind::Builtin && read_vector_attribute(s, first, r.pos, env, &vector_size, &elements) && !elements &&
         vector_size != 0) {
         spec = type_vector(s, spec, vector_size);
     }
@@ -2266,6 +2295,12 @@ static QualType read_decl_type(Sema* s, u32 decl, u32 inst, bool as_written) {
             Why align_why = Why::None;
             align = read_align_attributes(s, syntax->spec_first, syntax->spec_end, env, &no_unique_address, &align_why);
             align = max_of(align, read_align_attributes(s, syntax->decl_first, syntax->decl_end, env, &no_unique_address, &align_why));
+            if (d.kind == DeclKind::Typedef && d.tok != 0 && (kw_at(s, d.tok + 1) == Kw::attribute || kw_at(s, d.tok + 1) == Kw::declspec)) {
+                // (An alias's, "using T __attribute__((aligned(8))) = char[3];": written before its "=".)
+                u32 before = d.tok + 1;
+                while (before < syntax->spec_first && !tok_is(s, before, Tok::Equal)) ++before;
+                align = max_of(align, read_align_attributes(s, d.tok + 1, before, env, nullptr, &align_why));
+            }
             if (no_unique_address) info_of(s, decl, inst)->facts |= kFactNoUniqueAddress;
             if (align_why != Why::None && (d.kind == DeclKind::Field || d.kind == DeclKind::Typedef)) {
                 DeclInfo* unknown = info_of(s, decl, inst);
@@ -2388,8 +2423,8 @@ static QualType read_decl_type(Sema* s, u32 decl, u32 inst, bool as_written) {
             if (vectorable) {
                 u32 size = 0;
                 bool elements = false;
-                if (read_vector_attribute(s, syntax->spec_first, syntax->spec_end, &size, &elements) ||
-                    read_vector_attribute(s, syntax->decl_first, syntax->decl_end, &size, &elements)) {
+                if (read_vector_attribute(s, syntax->spec_first, syntax->spec_end, env, &size, &elements) ||
+                    read_vector_attribute(s, syntax->decl_first, syntax->decl_end, env, &size, &elements)) {
                     u32 bytes = size;
                     if (elements) {
                         u64 element = 0;

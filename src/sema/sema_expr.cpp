@@ -7521,6 +7521,43 @@ static void check_constexpr_call(Sema* s, u32 decl) {
     sema_report(s, d.tok, DiagSeverity::Error, DiagCode::ConstexprNotConstant);
 }
 
+// Whether a declaration says "dllimport" (as "__declspec(dllimport)" or "__attribute__((dllimport))")
+// between the start of its declaration and its name, and has no definition here.
+static bool declared_imported(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if ((d.kind != DeclKind::Var && d.kind != DeclKind::Function) || d.init != 0 || (d.flags & (kDeclTemplated | kDeclSpecialization))) return false;
+    for (u32 t = d.tok, steps = 0; t > 1 && steps < 48; ++steps) {
+        --t;
+        const PpToken& word = tok_at(s, t);
+        if (word.kind == Tok::Semi || word.kind == Tok::LBrace || word.kind == Tok::RBrace) return false;
+        if (word.kind == Tok::Identifier && str_eq(ident_text(s, word.ident), str_lit("dllimport"))) return true;
+    }
+    return false;
+}
+
+// A constexpr variable given the address of a variable or function that is imported from a DLL,
+// "constexpr int* p = &imported;": the address is only known when the program is loaded, so it
+// is no constant ([expr.const]; clang-cl and MinGW both say so).
+static void check_constexpr_import(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if (d.kind != DeclKind::Var || d.init == 0 || (d.flags & (kDeclTemplated | kDeclSpecialization)) || !has_specifier(s, decl, Kw::constexpr_)) return;
+    if (p->scopes.data[d.scope].kind == ScopeKind::Class || (p->scopes.data[d.scope].flags & kScopeTemplated) || variable_is_extern(s, decl) || decl_is_dependent(s, decl) || p->lang_c) return;
+    u32 node = d.init;
+    for (u32 steps = 0; steps < 8 && node != 0; ++steps) {
+        const Node& n = p->nodes.data[node];
+        if ((n.kind == NodeKind::ParenInit || n.kind == NodeKind::Paren) && n.first != 0 && p->nodes.data[n.first].next == 0) node = n.first;
+        else break;
+    }
+    const Node& amp = p->nodes.data[node];
+    if (amp.kind != NodeKind::Unary || amp.op != static_cast<u16>(Tok::Amp) || amp.first == 0) return;
+    const Node& name = p->nodes.data[amp.first];
+    if (name.kind != NodeKind::Name || name.ref == 0 || name.ref >= p->decls.count) return;
+    if (!declared_imported(s, name.ref)) return;
+    sema_report(s, d.tok, DiagSeverity::Error, DiagCode::ConstexprNotConstant);
+}
+
 // Whether the type is, or is an array of, a class the translation unit never defines: not a
 // template, not a class made from one.
 static bool never_defined_class(Sema* s, QualType type) {
@@ -14971,6 +15008,7 @@ Str sema_print_expression_types(Sema* s, Arena* arena) {
         s->expr_info.data[d.init] = kPrvalue;
     }
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_constexpr_variable(s, decl);
+    for (u32 decl = 1; decl < p->decls.count; ++decl) check_constexpr_import(s, decl);
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_function_statements(s, decl);
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_member_initializers(s, decl);
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_global_initializer(s, decl);

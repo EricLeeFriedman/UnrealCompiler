@@ -15,6 +15,7 @@
 #include "exec/cmdline.h"
 #include "exec/graph.h"
 #include "exec/history.h"
+#include "exec/pch_images.h"
 #include "exec/report.h"
 #include "exec/run.h"
 #include "exec/sys.h"
@@ -338,6 +339,13 @@ static int build(Arena* arena, const Options& options, Str path) {
             errf("ucc-build: could not prepare to start processes\n");
             return 2;
         }
+        // Images of the PCHs this build uses that another build of ucc made: made again first,
+        // and said, since UBT kept those PCHs (exec/pch_images.h).
+        PchImages images = pch_images_refresh(arena, &runner.spawner, *graph, our_compilers(arena, graph, options.frontend_shim),
+                                              run_job_count(options.run, graph->actions.count));
+        put_pch_images_summary(&text, images);
+        print(text_str(&text));
+        text.chars.clear();
         CompileServer server = {};
         if (options.server_exe.len != 0) {
             // The shim's pipe, so builds through ucc-build and through the shim share one server.
@@ -371,6 +379,7 @@ static int build(Arena* arena, const Options& options, Str path) {
             ok = run_graph(graph, run_options, run_action, &runner, &results, &summary);
         }
         put_run_summary(&text, summary);
+        put_pch_images_summary(&text, images);
         if (uba) {
             UbaStats stats = uba_stop(uba, !options.run.quiet);
             put(&text, "ucc-build: Unreal Build Accelerator: ");

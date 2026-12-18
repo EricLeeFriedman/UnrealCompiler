@@ -22300,6 +22300,19 @@ Val closure_call(Emit* e, u32 node, u32 object_node, const TArg* explicit_types,
     // would make one.)
     Str into = e->into;
     e->into = Str{};
+    // (A call of a consteval lambda is its value, worked out here, as a consteval function's is:
+    // "__builtin_is_constant_evaluated()" in its body is then true.)
+    if (object_node == 0) {
+        QualType called = body_expr(&e->typer, n.first).type;
+        const Type cc = called != 0 ? canonical_type(s, called) : Type{};
+        if (cc.kind == TypeKind::Closure && lambda_is_consteval(s, cc.a)) {
+            QualType type = body_expr(&e->typer, node).type;
+            Scalar scalar = scalar_of(s, type);
+            Value value = {};
+            Why why = Why::None;
+            if ((scalar.kind == kInt || scalar.kind == kBool) && eval_node(s, node, e->typer.env, &value, &why)) return constant_of(e, type, value);
+        }
+    }
     // (The closure first: a lambda called where it is written is made, and generated, here.)
     Val object = expr(e, object_node != 0 ? object_node : n.first);
     if (e->why != nullptr) return Val{};

@@ -158,6 +158,7 @@ cpp2a/consteval1.C
 cpp2a/consteval18.C
 cpp2a/consteval2.C
 cpp2a/consteval27.C
+cpp2a/consteval4.C
 cpp2a/consteval5.C
 cpp2a/constinit9.C
 cpp2a/desig25.C

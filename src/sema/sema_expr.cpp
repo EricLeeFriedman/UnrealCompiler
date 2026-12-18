@@ -2243,6 +2243,24 @@ u32 capture_mode(Sema* s, u32 lambda, u32 name) {
     return by_default;
 }
 
+// Whether the lambda's specifiers (after its parameters, before its body) say `keyword`.
+static bool lambda_says(Sema* s, u32 lambda, Kw keyword) {
+    u32 tok = skip_group(s, s->p->nodes.data[lambda].tok, s->p->toks.count);
+    u32 limit = s->p->toks.count;
+    if (tok < limit && tok_is(s, tok, Tok::Less)) {
+        u32 after = skip_template_args(s, tok);
+        if (after != 0) tok = after;
+    }
+    if (tok < limit && tok_is(s, tok, Tok::LParen)) tok = skip_group(s, tok, limit);
+    for (u32 steps = 0; tok < limit && steps < 64; ++tok, ++steps) {
+        const PpToken& t = tok_at(s, tok);
+        if (t.kind == Tok::LBrace || t.kind == Tok::Arrow) return false;
+        if (kw_of(t) == keyword) return true;
+        if (t.kind == Tok::LParen || t.kind == Tok::LSquare) tok = skip_group(s, tok, limit) - 1;
+    }
+    return false;
+}
+
 // Whether the lambda is declared mutable: its call operator is then not const.
 bool lambda_is_mutable(Sema* s, u32 lambda) {
     u32 tok = skip_group(s, s->p->nodes.data[lambda].tok, s->p->toks.count);
@@ -2410,6 +2428,9 @@ u32 lambda_pack_param(Sema* s, u32 lambda) {
 
 // Whether the lambda's parameters end in a C ellipsis, "[X](...) { return X; }" (Sequencer's
 // FChannelGroupModel tooltip): it takes any number of arguments past its own.
+// Whether the lambda is declared consteval: a call of it is a constant evaluation.
+bool lambda_is_consteval(Sema* s, u32 lambda) { return lambda_says(s, lambda, Kw::consteval_); }
+
 bool lambda_c_variadic(Sema* s, u32 lambda) {
     const Parser* p = s->p;
     const Node& n = p->nodes.data[lambda];

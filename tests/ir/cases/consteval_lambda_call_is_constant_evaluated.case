@@ -1,0 +1,8 @@
+int run() {
+    constexpr int a = 5;
+    auto b = [](int n) consteval { return n + a + __builtin_is_constant_evaluated(); };
+    int c = b(4);
+    auto d = [] () consteval { return a + __builtin_is_constant_evaluated(); };
+    int e = d();
+    return (c == 10 && e == 6) ? 7 : 0;
+}

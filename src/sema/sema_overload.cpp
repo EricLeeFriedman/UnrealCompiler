@@ -1776,7 +1776,6 @@ struct Candidate {
     QualType result;   // what it returns, 0 if that is not known
     u8 state;
     bool is_template;
-    bool constraint_unknown;  // a template whose constraints could not be decided
     bool reversed;     // an operator== tried with its operands swapped
     u8 implicit;       // a constructor the class does not declare: kImplicit, and `decl` is 0
     bool has_object;   // the first conversion is the object's a member is called on, not an argument's
@@ -2150,20 +2149,13 @@ void add_candidate(Set* set, u32 decl, u32 inst, const Expr* object, const Expr*
         const u64* known = set->written_count == 0 ? s->deductions.find(key) : nullptr;
         if (known != nullptr) {
             r = static_cast<int>(*known & 3) - 1;
-            made = static_cast<u32>(*known >> 2) & 0xFFFFFFFFu;
-            if (*known & (u64{1} << 40)) c.constraint_unknown = true;
+            made = static_cast<u32>(*known >> 2);
         } else {
             // (Not one that failed because a concept it asks about was being worked out further
             // out, the same as resolve_operator's answers: outside that question it may hold.)
             u32 cut_before = s->models_cut;
-            bool outer_unknown = s->constraint_unknown_seen;
-            s->constraint_unknown_seen = false;
             r = deduce_call(s, decl, inst, set->written, set->written_count, args, argc, &made);
-            if (s->constraint_unknown_seen) c.constraint_unknown = true;
-            s->constraint_unknown_seen = outer_unknown;
-            if (set->written_count == 0 && s->models_cut == cut_before) {
-                s->deductions.put(key, (u64{made} << 2) | static_cast<u64>(r + 1) | (c.constraint_unknown ? u64{1} << 40 : 0));
-            }
+            if (set->written_count == 0 && s->models_cut == cut_before) s->deductions.put(key, (u64{made} << 2) | static_cast<u64>(r + 1));
         }
         if (r == 0) return;
         if (r == 1) {
@@ -3160,19 +3152,11 @@ OverloadResult choose(Set* set) {
         // With a maybe in play, only a candidate nothing could beat is chosen: one that fits
         // exactly, or one that beats each maybe even if the maybe's conversions that are not
         // judged turn out as well as they can (through a constructor or conversion function).
-        // (Not through the exact-fit shortcut where a maybe is a constrained template whose constraints
-        // are unknown: it may be the more specialized or more constrained of the two, and that
-        // is judged below.)
-        bool unknown_constraints = false;
-        for (u32 k = 0; k < set->list.count; ++k) {
-            if (set->list.data[k].state == kMaybe && set->list.data[k].constraint_unknown) unknown_constraints = true;
-        }
         bool beats_maybes = maybe == 0 || all_perfect(c);
-        if (!beats_maybes || unknown_constraints) {
+        if (!beats_maybes) {
             beats_maybes = true;
             for (u32 k = 0; k < set->list.count && beats_maybes; ++k) {
                 if (set->list.data[k].state != kMaybe) continue;
-                if (all_perfect(c) && !set->list.data[k].constraint_unknown) continue;
                 Candidate best_case = set->list.data[k];
                 if (best_case.conv_count != c.conv_count) beats_maybes = false;
                 for (u32 i = 0; i < best_case.conv_count && beats_maybes; ++i) {

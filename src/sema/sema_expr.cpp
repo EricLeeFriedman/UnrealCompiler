@@ -14061,6 +14061,8 @@ static QualType deduce_return(Sema* s, u32 fn, u32 inst, bool as_decltype, QualT
             // (A variable or parameter: its declared type, "decltype(auto) f(T& a) { return a; }" a T&.)
             u32 named = p->nodes.data[value].ref;
             DeclKind kind = named != 0 ? p->decls.data[named].kind : DeclKind::Var;
+            // (A data member named alone, "decltype(auto) operator*() const { return x; }": its declared type.)
+            if (named != 0 && kind == DeclKind::Field && !(p->decls.data[named].flags & kDeclPack)) return declared_type_of_name(&t, p->nodes.data[value]);
             if (named == 0 || (kind != DeclKind::Var && kind != DeclKind::Param) || (p->decls.data[named].flags & kDeclPack)) return 0;
             QualType declared = expr_decl_type(s, named, inst);
             // (A local declared with auto, "auto t = *this; return t;": as the body deduces it.)

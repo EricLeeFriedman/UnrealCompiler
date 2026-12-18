@@ -19,6 +19,8 @@
 
 namespace uc {
 
+u32 param_constraint_token(const Sema* s, u32 param);
+
 namespace {
 
 const u32 kMaxParams = 64;
@@ -1245,6 +1247,55 @@ bool at_least_as_specialized(Sema* s, const Match& a, const Match& b) {
     return ok;
 }
 
+// Whether concept `a`'s expression is a conjunction with `b` among its terms, itself or through another concept's.
+static bool concept_includes(Sema* s, u32 a, u32 b, u32 depth) {
+    const Parser* p = s->p;
+    if (a == 0 || b == 0 || depth > 8) return false;
+    u32 stack[32];  // plain-data-ok: filled below
+    u32 count = 0;
+    stack[count++] = p->decls.data[a].init;
+    while (count != 0) {
+        u32 node = stack[--count];
+        if (node == 0) continue;
+        const Node& n = p->nodes.data[node];
+        if (n.kind == NodeKind::Paren) {
+            if (count < 32) stack[count++] = n.first;
+        } else if (n.kind == NodeKind::Binary && static_cast<Tok>(n.op) == Tok::AmpAmp) {
+            if (count + 2 <= 32) {
+                stack[count++] = n.first;
+                stack[count++] = n.last;
+            }
+        } else if (n.kind == NodeKind::Name) {
+            u32 named = named_concept(p, n.ref);
+            if (named == b || (named != 0 && named != a && concept_includes(s, named, b, depth + 1))) return true;
+        }
+    }
+    return false;
+}
+
+// Of two partial specializations that are as specialized as each other, which is the more constrained: -1 for
+// `a`, 1 for `b`, 0 if neither is known to be. Told for a constrained parameter each ("template <C _Ip>"),
+// where one's concept is the other's and more.
+static int spec_constraint_order(Sema* s, u32 a, u32 b) {
+    const Parser* p = s->p;
+    u32 concepts[2] = {};
+    const u32 specs[2] = {a, b};
+    for (u32 i = 0; i < 2; ++i) {
+        u32 params[kMaxParams];  // plain-data-ok: template_params fills `n`
+        u32 n = template_params(s, specs[i], params, kMaxParams);
+        for (u32 k = 0; k < n && concepts[i] == 0; ++k) {
+            if (!is_constrained_param(s, params[k])) continue;
+            u32 tok = param_constraint_token(s, params[k]);
+            if (tok != 0 && tok < p->tok_ref.count) concepts[i] = named_concept(p, p->tok_ref.data[tok]);
+        }
+    }
+    if (concepts[0] == 0 || concepts[1] == 0 || concepts[0] == concepts[1]) return 0;
+    bool a_over_b = concept_includes(s, concepts[0], concepts[1], 0);
+    bool b_over_a = concept_includes(s, concepts[1], concepts[0], 0);
+    if (a_over_b == b_over_a) return 0;
+    return a_over_b ? -1 : 1;
+}
+
 // Whether a partial specialization's arguments are written with "noexcept" in them.
 bool spec_written_noexcept(Sema* s, u32 spec) {
     u32 less = s->p->decls.data[spec].tok + 1;
@@ -1263,6 +1314,8 @@ bool better_spec(Sema* s, const Match& m, const Match& best) {
     bool worse = at_least_as_specialized(s, best, m);
     if (better && !worse) return true;
     if (!better || !worse) return false;
+    // (Written alike, by their constraints: the one whose concept is the other's and more.)
+    if (int by_constraints = spec_constraint_order(s, m.spec, best.spec); by_constraints != 0) return by_constraints < 0;
     // The same specialization declared again: the one with a definition.
     bool defined = (p->decls.data[m.spec].flags & kDeclDefinition) != 0 || p->decls.data[m.spec].init != 0;
     bool best_defined = (p->decls.data[best.spec].flags & kDeclDefinition) != 0 || p->decls.data[best.spec].init != 0;
@@ -1578,6 +1631,30 @@ bool is_constrained_param(const Sema* s, u32 param) {
 }
 
 }  // namespace
+
+// The token of the concept's name a constrained parameter is written with, "template <C T>": 0 if it has none.
+u32 param_constraint_token(const Sema* s, u32 param) {
+    if (!is_constrained_param(s, param)) return 0;
+    const Decl& d = s->p->decls.data[param];
+    u32 tok = d.tok;
+    for (u32 steps = 0; d.name != 0 && steps < 2 && tok > 0 && !(tok_at(s, tok).kind == Tok::Identifier && tok_at(s, tok).ident == d.name); ++steps) --tok;
+    if (d.name != 0 && tok > 0) --tok;
+    if (tok > 0 && tok_is(s, tok, Tok::Ellipsis)) --tok;
+    Tok last = tok_at(s, tok).kind;
+    if (last == Tok::Greater || last == Tok::GreaterGreater) {
+        int depth = 0;
+        for (u32 steps = 0; tok > 0 && steps < 256; ++steps, --tok) {
+            Tok k = tok_at(s, tok).kind;
+            if (k == Tok::Greater) depth += 1;
+            if (k == Tok::GreaterGreater) depth += 2;
+            if (k == Tok::Less) depth -= 1;
+            if (depth == 0) break;
+        }
+        if (depth != 0 || tok == 0) return 0;
+        --tok;
+    }
+    return tok;
+}
 
 u32 param_constraint_word(const Sema* s, u32 param, u32* args, u32* args_end) {
     if (args != nullptr) *args = 0;
@@ -2360,7 +2437,6 @@ bool class_deduction_fails(Sema* s, u32 tmpl, u32 parent, const Expr* args, u32 
 
 int trailing_clause_holds(Sema* s, u32 fn, u32 inst) { return clause_holds(s, trailing_requires(s, fn), Env{inst, fn}); }
 bool has_trailing_requires(const Sema* s, u32 fn) { return trailing_requires(s, fn) != 0; }
-
 
 bool same_trailing_clause(const Sema* s, u32 a_fn, u32 b_fn) {
     u32 a = trailing_requires(s, a_fn);
@@ -3951,12 +4027,10 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
     for (u32 i = 0; i < d.count; ++i) {
         if (!is_constrained_param(s, d.params[i])) continue;
         int fits = param_constraint_holds(s, d.params[i], d.slots[i], Env{inst, fn});
-        if (fits < 0) s->constraint_unknown_seen = true;
         if (fits != 1) return fits;
     }
     int holds = clause_holds(s, leading_requires(s, fn), Env{inst, fn});
     if (holds == 1) holds = clause_holds(s, trailing_requires(s, fn), Env{inst, fn});
-    if (holds < 0) s->constraint_unknown_seen = true;
     if (holds != 1) return holds;
     QualType made = decl_type(s, fn, inst);
     if (made == 0) return -1;
@@ -4787,6 +4861,16 @@ bool read_one_arg(Sema* s, u32 first, u32 end, Env env, TArg* out, Why* why) {
             if (passed.kind == NodeKind::Name && passed.ref != 0 && p->decls.data[passed.ref].kind == DeclKind::TemplateValueParam && passed.extra == passed.tok &&
                 find_binding(s, env.inst, passed.ref, &given) && given.kind == ArgKind::Value && (given.reserved == kArgFunction || given.reserved == kArgMember)) {
                 *out = given;
+                return true;
+            }
+        }
+        // "Tester::template Apply", a template the qualifier's class has: given where a template is wanted.
+        if (end - first >= 3 && kw_at(s, end - 2) == Kw::template_) {
+            u32 tmpl = 0;
+            u32 parent = 0;
+            if (read_template_name(s, first, end, env, &tmpl, &parent)) {
+                out->kind = ArgKind::Template;
+                out->value = (u64{parent} << 32) | tmpl;
                 return true;
             }
         }

@@ -89,6 +89,11 @@ def main():
         if name.startswith('"'):
             return False
         return "::" not in name or builtin in ("__has_cpp_attribute", "__has_c_attribute")
+    # (And each type trait the frontend implements, whether or not a source asks for it: a header may.)
+    traits_source = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "src", "sema", "sema_traits.cpp")
+    with open(traits_source, encoding="utf-8") as f:
+        for name in re.findall(r'\{"(__[a-z_0-9]+)", Trait::', f.read()):
+            asked.add(("__has_builtin", name))
     asked = sorted((b, n) for b, n in asked if b in BUILTINS and well_formed(b, n))
 
     capture = json.load(open(os.path.join(args.quick_cache, "capture.json"), encoding="utf-8"))

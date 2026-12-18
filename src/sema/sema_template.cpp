@@ -966,7 +966,9 @@ bool deduce_arg(Deduction* d, const TArg& pattern, const TArg& arg) {
         case ArgKind::ValueParam: {
             int slot = slot_of(d, static_cast<u32>(pattern.value));
             if (slot < 0) return true;
-            if (arg.kind != ArgKind::Value && arg.kind != ArgKind::ValueParam) return false;
+            // (Ordering two partial specializations, an expression of the other's parameters,
+            // "H<-N>" against "H<M>": M stands for it, as a value of its own.)
+            if (arg.kind != ArgKind::Value && arg.kind != ArgKind::ValueParam && !(d->ordering && arg.kind == ArgKind::Dependent)) return false;
             return bind_slot(d, slot, arg);
         }
         case ArgKind::Template: {

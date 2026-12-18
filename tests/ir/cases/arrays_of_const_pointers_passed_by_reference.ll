@@ -5,7 +5,7 @@ target triple = "x86_64-pc-windows-msvc"
 
 @"?carr@@3PAPEBHA" = dso_local global [3 x ptr] zeroinitializer, align 8
 
-@"?members@@3PAPEQD@@HA" = dso_local global [2 x i32] zeroinitializer, align 4
+@"?members@@3PAPEQD@@HA" = dso_local global [2 x i32] [i32 -1, i32 -1], align 4
 
 define dso_local i32 @"?run@@YAHXZ"() {
 L0:

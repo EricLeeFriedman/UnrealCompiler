@@ -5246,6 +5246,8 @@ Str static_local(Emit* e, u32 decl, Str* guard = nullptr, u32* bit = nullptr, bo
             }
         } else if (sc.kind == kPointer) {
             std::snprintf(value, 32, "null");
+        } else if (sc.kind == kInt && c.kind == TypeKind::MemberPointer) {
+            std::snprintf(value, 32, "-1");  // (the null of a pointer to a data member)
         } else {
             std::snprintf(value, 32, "0");
         }
@@ -23413,8 +23415,16 @@ void emit_array_variable(Module* m, u32 var, QualType type) {
         emit_global_made(m, var, type, 0);
         return;
     }
+    // (Pointers to data members: their null is -1, not 0.)
+    const bool member_pointers = sc.kind == kInt && canonical_type(s, c.a).kind == TypeKind::MemberPointer;
     if (d.init == 0 || (p->nodes.data[d.init].kind == NodeKind::InitList && p->nodes.data[d.init].first == 0)) {
-        put(m->out, str_lit("zeroinitializer"));
+        if (member_pointers) {
+            put(m->out, str_lit("["));
+            for (u32 i = 0; i < c.b; ++i) putf(m->out, "%s%s -1", i != 0 ? ", " : "", mem_type(sc));
+            put(m->out, str_lit("]"));
+        } else {
+            put(m->out, str_lit("zeroinitializer"));
+        }
     } else if (p->nodes.data[d.init].kind == NodeKind::InitList) {
         put(m->out, str_lit("["));
         bool ok = true;
@@ -23441,7 +23451,7 @@ void emit_array_variable(Module* m, u32 var, QualType type) {
             }
         }
         // (Elements the list leaves out are zero.)
-        for (u32 i = listed; ok && i < c.b; ++i) putf(m->out, "%s%s %s", i != 0 ? ", " : "", mem_type(sc), sc.kind == kPointer ? "null" : "0");
+        for (u32 i = listed; ok && i < c.b; ++i) putf(m->out, "%s%s %s", i != 0 ? ", " : "", mem_type(sc), sc.kind == kPointer ? "null" : member_pointers ? "-1" : "0");
         if (!ok) {
             // (Elements of other kinds, string literals among them: written as the object's
             // bytes where they are constants, else made when the program starts.)

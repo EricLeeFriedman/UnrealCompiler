@@ -5775,7 +5775,15 @@ Found lookup_in_class(Sema* s, u32 class_decl, u32 inst, u32 name, u32* decl, u3
 Found lookup_inherited(Sema* s, Env env, u32 name, u32* decl, u32* member_inst, Why* why) {
     const Parser* p = s->p;
     if (env.of == 0) return Found::No;
-    for (u32 sc = p->decls.data[env.of].scope; sc > 1; sc = p->scopes.data[sc].parent) {
+    u32 start = p->decls.data[env.of].scope;
+    // (A friend defined in a class is looked up as the class's members are, "friend It operator+(const iterator&, difference_type)":
+    // its scope is the namespace, its parent the class.)
+    const Decl& of = p->decls.data[env.of];
+    if (of.kind == DeclKind::Function && of.parent != 0 && p->decls.data[of.parent].kind == DeclKind::Class && p->decls.data[of.parent].own_scope != 0 &&
+        p->scopes.data[start].kind == ScopeKind::Namespace) {
+        start = p->decls.data[of.parent].own_scope;
+    }
+    for (u32 sc = start; sc > 1; sc = p->scopes.data[sc].parent) {
         const Scope& scope = p->scopes.data[sc];
         if (scope.kind != ScopeKind::Class || scope.owner == 0) continue;
         u32 cls = scope.owner;

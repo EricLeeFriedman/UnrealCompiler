@@ -80,6 +80,14 @@ a feature the runner does not model is not counted; the experimental library is 
 headers and clang's own, because libc++ is the library for that target. Not run: the `.verify.cpp`,
 `.fail.cpp` and `.sh.cpp` tests, and the module tests.
 
+**GCC's C++ tests** (`gxx-run`, `gxx-accept`). GCC 14's `gcc/testsuite/g++.dg`. `gxx-run` takes the `dg-do run`
+tests (the torture folder included): compiled by `ucc-frontend --ir`, linked and run, passing on exit status 0.
+`gxx-accept` takes the compile tests with no `dg-error` line, as valid code: no error from `--ir` or `--check`, and
+every function generated. clang compiles each test first, for the same target and the small sysroot: one it
+rejects or fails to run (a GNU-only extension, a C++ library header the sysroot lacks) is not counted. Also not
+counted: a test with a target selector, an option other than `-std`, `-O`, `-g` and warning flags, a second
+source file, or a check of the assembly, and the folders for sanitizers, OpenMP, plugins and modules.
+
 **Valid code** (`clang-accept`). clang's tests that say `expected-no-diagnostics`, each RUN line
 as a job with `--ir`: no error, and every function generated.
 
@@ -108,6 +116,8 @@ On 2026-12-15, with C's implicit declarations (#637), the C library's `__builtin
 | clang `-verify`, C and C++ | 3,963 | 3,540 | 611 | 17.3% |
 | clang, valid code compiled (`clang-accept`) | 3,963 | 610 | 525 | 86.1% |
 | libc++ `test/std` and `test/libcxx` (`libcxx`) | 8,139 | 7,650 | 7,629 | 99.7% |
+| GCC 14 `g++.dg`, programs that run (`gxx-run`) | 1,325 | 426 | 344 | 80.8% |
+| GCC 14 `g++.dg`, valid code compiled (`gxx-accept`) | 11,968 | 5,475 | 5,045 | 92.1% |
 
 The MSVC STL row was measured on 2026-12-17. The two clang rows are from 2026-12-17, after the
 frontend's first errors (below) and C++20 module declarations and imports, which the parser now

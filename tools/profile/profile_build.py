@@ -65,7 +65,7 @@ PHASE_NOTES = {
 }
 
 # Processes whose samples belong to the build when a trace holds the whole machine (ETW).
-DEFAULT_PROCESSES = r"^(ucc|clang|lld|link|cl|ucc-build|ucc-server|ucc-shim|ld|python)"
+DEFAULT_PROCESSES = r"^(ucc.*|clang.*|lld.*|link|cl|ld)$"
 
 
 # ---- the phase profile ---------------------------------------------------------------------------
@@ -190,9 +190,12 @@ def clean_process(name: str) -> str:
     return name[:-4] if name.lower().endswith(".exe") else name
 
 
-def fold_perf_script(text: str) -> dict:
-    """`perf script` output -> {"process;caller;...;leaf": samples}. A sample is a header line
-    (the command first) and then one frame per line, leaf first, ended by a blank line."""
+def fold_perf_script(lines) -> dict:
+    """`perf script` output, as text or an iterable of lines -> {"process;caller;...;leaf": samples}.
+    A sample is a header line (the command first) and then one frame per line, leaf first, ended
+    by a blank line."""
+    if isinstance(lines, str):
+        lines = lines.splitlines()
     folded: dict = defaultdict(int)
     process = None
     frames: list = []
@@ -202,7 +205,8 @@ def fold_perf_script(text: str) -> dict:
             stack = [process] + [f for f in reversed(frames)]
             folded[";".join(stack)] += 1
 
-    for line in text.splitlines():
+    for line in lines:
+        line = line.rstrip("\r\n")
         if not line.strip():
             flush()
             process, frames = None, []
@@ -226,46 +230,70 @@ def fold_perf_script(text: str) -> dict:
         sym = re.sub(r"\+0x[0-9a-f]+$", "", sym)
         if sym in ("[unknown]", ""):
             sym = "[" + (dso.rsplit("/", 1)[-1] or "unknown") + "]"
-        frames.append(sym.replace(";", ":"))
+        frames.append(frame_name(sym))
     flush()
     return dict(folded)
 
 
-def fold_xperf_dump(text: str, processes: str) -> dict:
-    """The text of `xperf -i trace.etl -symbols -a dumper -stacktimeshifting` -> folded stacks.
+UNRESOLVED = re.compile(r"^(?:(.*)!)?0x[0-9a-fA-F]+$")
+
+
+def frame_name(frame: str) -> str:
+    """A frame as the flame graph shows it. An address without a symbol becomes its module's
+    `module!?`, so the samples of a program without symbols add up per module instead of each
+    address being a function of its own."""
+    frame = frame.replace(";", ":")
+    m = UNRESOLVED.match(frame)
+    if m:
+        return (m.group(1) + "!?") if m.group(1) else "?"
+    return frame or "?"
+
+
+def fold_xperf_dump(lines, processes: str) -> dict:
+    """The text of `xperf -i trace.etl -symbols -a dumper -stacktimeshifting` -> folded stacks,
+    from an iterable of lines (a dump runs to tens of GB: it is read one line at a time).
     SampledProfile events name the process and thread; the Stack lines after one (same time
     stamp and thread) are its frames, the leaf first. The column order comes from the dump's own
     header lines, which name each event's fields."""
+    if isinstance(lines, str):
+        lines = lines.splitlines()
     keep = re.compile(processes, re.I) if processes else None
     folded: dict = defaultdict(int)
     columns: dict = {}
-    current = None  # [process, timestamp, thread, frames]
+    current = None  # [process, timestamp, thread, frames, kept]
 
     def flush():
-        if current and current[3] and (not keep or keep.search(current[0])):
+        if current and current[3] and current[4]:
             folded[";".join([current[0]] + [f for f in reversed(current[3])])] += 1
 
-    for line in text.splitlines():
-        fields = [f.strip() for f in line.split(",")]
-        if not fields or not fields[0]:
+    for line in lines:
+        comma = line.find(",")
+        if comma <= 0:
             continue
-        event = fields[0]
-        if event not in columns and len(fields) > 2 and fields[1] == "TimeStamp":
-            columns[event] = fields  # a header line
+        event = line[:comma].strip()
+        if event != "SampledProfile" and event != "Stack":
+            continue  # (most of a dump: every other kind of event)
+        cols = columns.get(event)
+        line = line.rstrip("\r\n")
+        # (Split no further than the header's columns, so the last, a function name, keeps its commas.)
+        fields = [f.strip() for f in (line.split(",", len(cols) - 1) if cols else line.split(","))]
+        if cols is None and len(fields) > 2 and fields[1] == "TimeStamp":
+            columns[event] = fields  # the event's header line
             continue
+        cols = cols or []
+
+        def get(name, default):
+            i = cols.index(name) if name in cols else -1
+            return fields[i] if 0 <= i < len(fields) else default
+
         if event == "SampledProfile":
             flush()
-            cols = columns.get(event, [])
-            get = lambda name, default: fields[cols.index(name)] if name in cols and cols.index(name) < len(fields) else default  # noqa: E731
-            current = [clean_process(get("Process Name ( PID)", fields[2] if len(fields) > 2 else "?")), get("TimeStamp", fields[1]),
-                       get("ThreadID", ""), []]
-        elif event == "Stack" and current is not None:
-            cols = columns.get(event, [])
-            get = lambda name, default: fields[cols.index(name)] if name in cols and cols.index(name) < len(fields) else default  # noqa: E731
+            process = clean_process(get("Process Name ( PID)", fields[2] if len(fields) > 2 else "?"))
+            current = [process, get("TimeStamp", fields[1]), get("ThreadID", ""), [], not keep or bool(keep.search(process))]
+        elif current is not None and current[4]:
             if get("TimeStamp", fields[1]) != current[1] or (current[2] and get("ThreadID", current[2]) != current[2]):
                 continue
-            frame = get("Image!Function", fields[-1])
-            current[3].append(frame.replace(";", ":") or "?")
+            current[3].append(frame_name(get("Image!Function", fields[-1])))
     flush()
     return dict(folded)
 
@@ -291,8 +319,8 @@ def find_xperf() -> str | None:
     return None
 
 
-def load_samples(path: Path, processes: str) -> dict:
-    """Folded stacks from any of the forms --samples takes."""
+def load_samples(path: Path, processes: str, keep_dump: bool = False, symbols: str = "") -> dict:
+    """Folded stacks from any of the forms --samples takes. Text is read a line at a time."""
     name = path.name.lower()
     if name.endswith(".folded"):
         return read_folded(path.read_text(encoding="utf-8", errors="replace"))
@@ -302,19 +330,32 @@ def load_samples(path: Path, processes: str) -> dict:
             raise SystemExit("profile_build: turning a .etl trace into stacks needs xperf (Windows Performance Toolkit, in the "
                              "Windows ADK); without it, open the trace in Windows Performance Analyzer")
         dump = path.with_suffix(".dump.txt")
-        subprocess.run([xperf, "-i", str(path), "-o", str(dump), "-symbols", "-a", "dumper", "-stacktimeshifting"], check=True)
-        return fold_xperf_dump(dump.read_text(encoding="utf-8", errors="replace"), processes)
+        env = dict(os.environ)
+        if symbols:
+            env["_NT_SYMBOL_PATH"] = symbols + (";" + env["_NT_SYMBOL_PATH"] if env.get("_NT_SYMBOL_PATH") else "")
+        print(f"profile_build: xperf is writing the trace's events as text (symbols from {env.get('_NT_SYMBOL_PATH') or 'nowhere'}); "
+              "this takes minutes and many GB")
+        subprocess.run([xperf, "-i", str(path), "-o", str(dump), "-symbols", "-a", "dumper", "-stacktimeshifting"], check=True, env=env)
+        try:
+            with dump.open(encoding="utf-8", errors="replace") as f:
+                return fold_xperf_dump(f, processes)
+        finally:
+            if not keep_dump:
+                dump.unlink(missing_ok=True)  # (about 10 times the trace; stacks.folded keeps what it says)
     if name.endswith(".data"):
         perf = shutil.which("perf")
         if not perf:
             raise SystemExit("profile_build: reading perf.data needs perf")
-        text = subprocess.run([perf, "script", "-i", str(path), "-F", "comm,tid,time,ip,sym,dso"], capture_output=True, text=True,
-                              errors="replace", check=True).stdout
-        return fold_perf_script(text)
-    text = path.read_text(encoding="utf-8", errors="replace")
-    if "SampledProfile" in text[:200000]:
-        return fold_xperf_dump(text, processes)
-    return fold_perf_script(text)
+        with subprocess.Popen([perf, "script", "-i", str(path), "-F", "comm,tid,time,ip,sym,dso"], stdout=subprocess.PIPE, text=True,
+                              errors="replace") as script:
+            folded = fold_perf_script(script.stdout)
+        if script.returncode != 0:
+            raise SystemExit(f"profile_build: perf script failed (exit code {script.returncode})")
+        return folded
+    with path.open(encoding="utf-8", errors="replace") as f:
+        is_xperf = "SampledProfile" in f.read(200000)
+    with path.open(encoding="utf-8", errors="replace") as f:
+        return fold_xperf_dump(f, processes) if is_xperf else fold_perf_script(f)
 
 
 def hot_functions(folded: dict, top: int) -> list:
@@ -540,7 +581,9 @@ def cmd_run(args) -> int:
     if not report.exists():
         print(f"profile_build: the build wrote no report (exit code {code})", file=sys.stderr)
         return code or 2
-    folded = load_samples(trace, args.processes) if trace and trace.exists() else None
+    # (Our programs' PDBs are beside them: the folder of the ucc-build that ran, and of the shim.)
+    symbols = args.symbols or ";".join(sorted({str(Path(c).resolve().parent) for c in command if c.lower().endswith(("ucc-build.exe", "ucc-shim.exe", "ucc.exe"))}))
+    folded = load_samples(trace, args.processes, args.keep_dump, symbols) if trace and trace.exists() else None
     profile = build_profile(json.loads(report.read_text(encoding="utf-8")))
     write_outputs(profile, folded, str(trace) if trace else "", out, args.top)
     print(f"profile_build: {out / 'profile.md'}" + (f", {out / 'flame.svg'}" if folded is not None else ""))
@@ -575,7 +618,7 @@ def print_phases(profile: dict) -> None:
 def cmd_report(args) -> int:
     report = json.loads(Path(args.report).read_text(encoding="utf-8"))
     profile = build_profile(report)
-    folded = load_samples(Path(args.samples), args.processes) if args.samples else None
+    folded = load_samples(Path(args.samples), args.processes, args.keep_dump, args.symbols) if args.samples else None
     out = Path(args.out).resolve()
     write_outputs(profile, folded, args.samples or "", out, args.top)
     print(f"profile_build: {out / 'profile.md'}")
@@ -598,6 +641,8 @@ def main(argv=None) -> int:
     common.add_argument("--out", default="build-profile", help="where the profile goes (default build-profile)")
     common.add_argument("--top", type=int, default=25, help="rows per table in profile.md")
     common.add_argument("--processes", default=DEFAULT_PROCESSES, help="regex: the processes of a whole-machine trace (ETW) that count")
+    common.add_argument("--symbols", default="", help="ETW: folders of PDBs for xperf, before _NT_SYMBOL_PATH (run: the folders of ucc-build and the shim)")
+    common.add_argument("--keep-dump", action="store_true", help="ETW: keep xperf's text dump (about 10 times the trace)")
     check = argparse.ArgumentParser(add_help=False)
     check.add_argument("--threshold", type=float, default=10.0, help="percent a phase may grow (default 10)")
     check.add_argument("--min-ms", type=float, default=2000.0, help="growth below this many ms is noise (default 2000)")

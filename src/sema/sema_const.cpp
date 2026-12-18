@@ -3378,7 +3378,22 @@ static bool zero_member(Eval* e, QualType type, u32 init, u32 depth) {
     return (v.bits == 0 && v.object == 0) || fail(e, Why::Call);
 }
 
+static bool init_fields_inner(Eval* e, QualType record, u32 body, u32 depth);
+
 bool init_fields(Eval* e, QualType record, u32 body, u32 depth) {
+    // (A default member initializer that makes its own class, "int k = X<A().k>::n;" in A, would
+    // never end: the third time one record is open at once, it does not.)
+    Sema* s = e->s;
+    u32 same = 0;
+    for (u32 i = 0; i < s->open_record_count; ++i) same += s->open_records[i] == record;
+    if (same >= 3 || s->open_record_count >= 64) return fail(e, Why::Call);
+    s->open_records[s->open_record_count++] = record;
+    bool done = init_fields_inner(e, record, body, depth);
+    --s->open_record_count;
+    return done;
+}
+
+static bool init_fields_inner(Eval* e, QualType record, u32 body, u32 depth) {
     Sema* s = e->s;
     const Parser* p = s->p;
     const Type c = canonical_type(s, record);
@@ -3668,7 +3683,22 @@ static bool construct_delegated(Eval* e, QualType record, u32 mi, u32 depth) {
     return true;
 }
 
+static bool construct_inner(Eval* e, QualType type, const Value* args, const Expr* typed, u32 argc, Value* out, u32 depth);
+
 bool construct(Eval* e, QualType type, const Value* args, const Expr* typed, u32 argc, Value* out, u32 depth) {
+    // (A default argument that makes its own class, "B(int k = X<B().k>::n)", would never end: the
+    // third time one class is being made at once, it does not.)
+    Sema* s = e->s;
+    u32 same = 0;
+    for (u32 i = 0; i < s->open_made_count; ++i) same += s->open_made[i] == type;
+    if (same >= 3 || s->open_made_count >= 64) return fail(e, Why::Call);
+    s->open_made[s->open_made_count++] = type;
+    bool done = construct_inner(e, type, args, typed, argc, out, depth);
+    --s->open_made_count;
+    return done;
+}
+
+static bool construct_inner(Eval* e, QualType type, const Value* args, const Expr* typed, u32 argc, Value* out, u32 depth) {
     Sema* s = e->s;
     const Parser* p = s->p;
     QualType record = canonical(s, type) & ~kQualMask;
@@ -3874,6 +3904,8 @@ bool construct(Eval* e, QualType type, const Value* args, const Expr* typed, u32
 }
 
 }  // namespace
+
+bool function_is_constexpr(const Sema* s, u32 fn) { return is_constexpr_function(s, fn); }
 
 // Whether class type `record` is an aggregate the evaluator fills from a braced list: no
 // constructor or destructor of its own, nothing virtual, no bases, members that are all named.

@@ -49,10 +49,12 @@ CXX/basic/basic.start/basic.start.init/p2.cpp
 CXX/basic/basic.stc/basic.stc.dynamic/p2-nodef.cpp
 CXX/basic/basic.stc/basic.stc.dynamic/p2-noexceptions.cpp
 CXX/class.access/class.protected/p1-cxx11.cpp
+CXX/class.derived/class.abstract/p5.cpp
 CXX/class.derived/p2.cpp
 CXX/class/class.compare/class.compare.default/p5.cpp
 CXX/class/class.friend/p1-ambiguous.cpp
 CXX/class/class.friend/p1-cxx11.cpp
+CXX/class/class.mem/p5-0x.cpp
 CXX/class/class.nest/p3.cpp
 CXX/class/p1-0x.cpp
 CXX/class/p6-0x.cpp
@@ -97,6 +99,7 @@ CXX/expr/expr.prim/expr.prim.lambda/p18.cpp
 CXX/expr/expr.prim/expr.prim.lambda/p20.cpp
 CXX/expr/expr.prim/expr.prim.lambda/p21.cpp
 CXX/expr/expr.prim/expr.prim.lambda/p9.cpp
+CXX/expr/expr.prim/expr.prim.req/p3.cpp
 CXX/expr/expr.unary/expr.unary.noexcept/sema.cpp
 CXX/expr/expr.unary/expr.unary.op/p3.cpp
 CXX/expr/p8.cpp
@@ -330,6 +333,7 @@ Sema/enum-constant-type.cpp
 Sema/enum-increment.c
 Sema/enum-packed.c
 Sema/eval-info.c
+Sema/fallthrough-attr.c
 Sema/format-string-percentm.c
 Sema/format-strings-bitfield-promotion.cxx
 Sema/gnu-attributes.c
@@ -404,6 +408,7 @@ SemaCXX/PR57778.cpp
 SemaCXX/PR6562.cpp
 SemaCXX/PR6618.cpp
 SemaCXX/PR68885.cpp
+SemaCXX/PR86790.cpp
 SemaCXX/PR9884.cpp
 SemaCXX/PR9902.cpp
 SemaCXX/PR9908.cpp
@@ -458,6 +463,9 @@ SemaCXX/decltype-pr4444.cpp
 SemaCXX/decltype-pr4448.cpp
 SemaCXX/decltype-this.cpp
 SemaCXX/default-argument-temporaries.cpp
+SemaCXX/deprecated-copy-with-dtor.cpp
+SemaCXX/deprecated-copy-with-user-provided-copy.cpp
+SemaCXX/deprecated-copy-with-user-provided-dtor.cpp
 SemaCXX/devirtualize-vtable-marking.cpp
 SemaCXX/dllimport-memptr.cpp
 SemaCXX/do-while-scope.cpp
@@ -491,6 +499,7 @@ SemaCXX/member-expr-anonymous-union.cpp
 SemaCXX/member-expr-static.cpp
 SemaCXX/member-location.cpp
 SemaCXX/member-pointer-size.cpp
+SemaCXX/ms-const-member-expr.cpp
 SemaCXX/ms-iunknown-template-function.cpp
 SemaCXX/ms_integer_suffix.cpp
 SemaCXX/new-delete-predefined-decl-2.cpp

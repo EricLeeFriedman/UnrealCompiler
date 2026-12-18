@@ -68,15 +68,22 @@ folded.
   build starts. A compile server that was already running is not one of them: add
   `--system-wide` (perf's `-a`, which needs the right to profile the whole machine). The
   stacks are only as deep as the frame pointers in the binaries allow.
-- **Windows:** `wpr -start CPU -filemode` before the build and `wpr -stop <out>\trace.etl`
-  after it, which needs an elevated prompt. WPR ships with Windows 10 and later. The trace holds
-  the whole machine; `--processes` (a regular expression, by default the build's own programs:
-  `ucc`, `clang`, `lld`, `link`, `cl` and the scheduler) picks what counts. Turning the trace into
-  stacks needs `xperf` from the Windows Performance Toolkit (Windows ADK), found on PATH or in
-  `Program Files (x86)\Windows Kits\10\Windows Performance Toolkit`. Without it the trace
-  is still written, for Windows Performance Analyzer. Symbols come from `_NT_SYMBOL_PATH`; our
-  programs' PDBs are beside them. **Not tried on a real build yet:** the xperf dump's columns are
-  read from the dump's own header lines, and the unit test covers that format only.
+- **Windows:** `wpr -start CPU -filemode` runs before the build and `wpr -stop <out>\trace.etl`
+  after it. WPR ships with Windows 10 and later and needs an elevated prompt.
+  - **Which processes count.** The trace holds the whole machine. `--processes` picks what
+    counts: a regular expression matched against the whole process name. The default is the
+    build's own programs: `ucc*`, `clang*`, `lld*`, `link`, `cl` and `ld`.
+  - **Turning it into stacks.** This needs `xperf` from the Windows Performance Toolkit (Windows
+    ADK). The tool looks on PATH and in `Program Files (x86)\Windows Kits\10\Windows Performance Toolkit`.
+    Without xperf the trace is still written, for Windows Performance Analyzer.
+  - **Size and time.** xperf writes every event of the trace as text and the tool reads that a
+    line at a time. On a 101 s build of 39 unity files on 8 jobs, the trace was 2.4 GB, the text
+    23.6 GB, xperf took 21 minutes and the folding 8. The text is deleted afterwards unless you
+    pass `--keep-dump`.
+  - **Symbols.** These come from `--symbols` and then `_NT_SYMBOL_PATH`. `run` passes the folders
+    of the ucc-build and shim it ran, where our PDBs are. LLVM's release binaries have no PDBs.
+  - **Frames without a symbol.** These count as their module's (`clang.exe!?`), so the time per
+    program still adds up.
 
 The phase records cost one small file per compile (written once, read and deleted by ucc-build),
 so they can stay on for any build. Sampling at 999 Hz costs a few percent of CPU.

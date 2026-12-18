@@ -275,6 +275,14 @@ struct ParseDiag {
 };
 UC_ASSERT_PLAIN_DATA(ParseDiag);
 
+// A static_assert's condition, kept for semantic analysis to type: the expression and the scope the
+// declaration is in.
+struct StaticAssertNote {
+    u32 node;
+    u32 scope;
+};
+UC_ASSERT_PLAIN_DATA(StaticAssertNote);
+
 struct ParseStats {
     u64 tokens;
     u64 declarations;
@@ -450,6 +458,7 @@ struct Parser {
     Array<u32> closer_log;          // template argument lists' "<" first given a closer during a
                                     //   tentative parse (dropped from `closers` when it is ended)
     Array<ParseDiag> diags;
+    Array<StaticAssertNote> static_asserts;
     Array<u32> guesses;             // the first tokens a guess was made at, for looking into them
     // For semantic analysis:
     Array<u32> tok_ref;             // by token: the declaration lookup found for a name there; at a

@@ -524,6 +524,22 @@ void os_delete_file(OsStr path) { DeleteFileW(path.ptr); }
 
 void os_make_dir(OsStr path) { CreateDirectoryW(path.ptr, nullptr); }
 
+u64 os_lock_file(OsStr path) {
+    HANDLE file = CreateFileW(path.ptr, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_ALWAYS,
+                              FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file == INVALID_HANDLE_VALUE) return 0;
+    OVERLAPPED at = {};
+    if (!LockFileEx(file, LOCKFILE_EXCLUSIVE_LOCK, 0, 1, 0, &at)) {
+        CloseHandle(file);
+        return 0;
+    }
+    return reinterpret_cast<u64>(file);
+}
+
+void os_unlock_file(u64 lock) {
+    if (lock != 0) CloseHandle(reinterpret_cast<HANDLE>(lock));
+}
+
 OsStr os_null_device(Arena* arena) { return os_from_cstr(arena, "NUL"); }
 
 // UBA starts every process it runs, and every process those start, with UbaDetours.dll injected.

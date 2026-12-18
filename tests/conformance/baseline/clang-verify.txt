@@ -410,6 +410,7 @@ SemaCXX/P1155.cpp
 SemaCXX/P30636.cpp
 SemaCXX/PR10243.cpp
 SemaCXX/PR10447.cpp
+SemaCXX/PR19955.cpp
 SemaCXX/PR20110.cpp
 SemaCXX/PR22637.cpp
 SemaCXX/PR23334.cpp
@@ -478,6 +479,7 @@ SemaCXX/decltype-pr4444.cpp
 SemaCXX/decltype-pr4448.cpp
 SemaCXX/decltype-this.cpp
 SemaCXX/default-argument-temporaries.cpp
+SemaCXX/deleted-function-access.cpp
 SemaCXX/deprecated-copy-with-dtor.cpp
 SemaCXX/deprecated-copy-with-user-provided-copy.cpp
 SemaCXX/deprecated-copy-with-user-provided-dtor.cpp

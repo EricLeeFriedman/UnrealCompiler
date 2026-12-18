@@ -547,9 +547,18 @@ def not_generated_reasons(folder):
                 lines = open(w.group(1).replace("\\", "/"), encoding="utf-8", errors="replace").read().splitlines()
                 n = int(w.group(2))
                 out.append("      SRC: " + " | ".join(l.strip() for l in lines[max(0, n - 1):n + 9]))
-                if "stl_vector" in w.group(1):
-                    pair = open(w.group(1).replace("\\", "/").replace("stl_vector.h", "stl_pair.h"), encoding="utf-8", errors="replace").read().splitlines()
-                    out.append("      PAIR: " + " | ".join(str(i) + ":" + l.strip() for i, l in enumerate(pair) if re.search(r"requires|explicit\(|_S_|__is_|is_constructible", l))[:5000])
+                if "stl_vector" in w.group(1) and not getattr(not_generated_reasons, "dumped", False):
+                    not_generated_reasons.dumped = True
+                    base = w.group(1).replace("\\", "/")
+                    for name, lo, hi in (("stl_vector.h", 470, 520), ("stl_pair.h", 100, 700), ("stl_map.h", 800, 900)):
+                        try:
+                            src = open(base.replace("stl_vector.h", name), encoding="utf-8", errors="replace").read().splitlines()
+                        except OSError:
+                            continue
+                        for i in range(lo, min(hi, len(src))):
+                            t = src[i].strip()
+                            if t and not t.startswith("//") and not t.startswith("*") and not t.startswith("/*"):
+                                print("DUMP " + name + ":" + str(i + 1) + ": " + t, flush=True)
             except OSError:
                 pass
     return "\n".join(out)

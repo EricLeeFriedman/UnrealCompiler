@@ -1,0 +1,15 @@
+struct S { int i; long l; };
+int g = 5;
+int& ref() { return g; }
+int run() {
+    S s = {3, 4};
+    S* p = &s;
+    decltype(auto) a = ref();
+    decltype(auto) b = a;
+    decltype(auto) c = s.i;
+    decltype(auto) d = p->l;
+    decltype(auto) e = (s.i);
+    b = 10;
+    e = 7;
+    return g * 1000 + c * 100 + (int)d * 10 + s.i;
+}

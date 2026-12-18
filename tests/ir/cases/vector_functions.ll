@@ -132,24 +132,24 @@ L0:
 
 define dso_local i32 @"?run@@YAHXZ"() {
 L0:
-  %v44 = alloca <4 x float>, align 1
-  %v45 = alloca <4 x float>, align 1
-  %v46 = alloca <4 x float>, align 1
-  %v47 = alloca <4 x float>, align 1
-  %v48 = alloca <2 x double>, align 1
-  %v49 = alloca <2 x double>, align 1
-  %v50 = alloca <2 x double>, align 1
-  %v51 = alloca <4 x float>, align 1
-  %v52 = alloca <4 x float>, align 1
+  %v44 = alloca <4 x float>, align 16
+  %v45 = alloca <4 x float>, align 16
+  %v46 = alloca <4 x float>, align 16
+  %v47 = alloca <4 x float>, align 16
+  %v48 = alloca <2 x double>, align 16
+  %v49 = alloca <2 x double>, align 16
+  %v50 = alloca <2 x double>, align 16
+  %v51 = alloca <4 x float>, align 16
+  %v52 = alloca <4 x float>, align 16
   %v53 = alloca <2 x float>, align 1
-  %v54 = alloca <4 x float>, align 1
-  %v55 = alloca <4 x float>, align 1
-  %v56 = alloca <2 x double>, align 1
-  %v57 = alloca <2 x double>, align 1
-  %v58 = alloca <4 x float>, align 1
-  %v59 = alloca <4 x i32>, align 1
-  %v60 = alloca <4 x i32>, align 1
-  %v61 = alloca <4 x i32>, align 1
+  %v54 = alloca <4 x float>, align 16
+  %v55 = alloca <4 x float>, align 16
+  %v56 = alloca <2 x double>, align 16
+  %v57 = alloca <2 x double>, align 16
+  %v58 = alloca <4 x float>, align 16
+  %v59 = alloca <4 x i32>, align 16
+  %v60 = alloca <4 x i32>, align 16
+  %v61 = alloca <4 x i32>, align 16
   store <4 x float> zeroinitializer, ptr %v44, align 1
   %t0 = sitofp i32 1 to float
   store float %t0, ptr %v44, align 4

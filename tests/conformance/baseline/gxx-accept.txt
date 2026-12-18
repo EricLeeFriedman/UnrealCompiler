@@ -236,6 +236,7 @@ cpp0x/auto38.C
 cpp0x/auto45.C
 cpp0x/auto46.C
 cpp0x/auto47.C
+cpp0x/auto5.C
 cpp0x/auto53.C
 cpp0x/auto57.C
 cpp0x/bind.C
@@ -1482,6 +1483,7 @@ cpp1y/attributes-enum-1.C
 cpp1y/auto-96647.C
 cpp1y/auto-fn1.C
 cpp1y/auto-fn14.C
+cpp1y/auto-fn15.C
 cpp1y/auto-fn16.C
 cpp1y/auto-fn19.C
 cpp1y/auto-fn23.C
@@ -1600,6 +1602,7 @@ cpp1y/constexpr-void1.C
 cpp1y/constexpr-void2.C
 cpp1y/cplusplus_1y.C
 cpp1y/decltype-auto3.C
+cpp1y/decltype-auto4.C
 cpp1y/decltype-auto6.C
 cpp1y/digit-sep-pp-number.C
 cpp1y/digit-sep.C
@@ -1951,6 +1954,8 @@ cpp1z/decomp50.C
 cpp1z/decomp53.C
 cpp1z/decomp56.C
 cpp1z/decomp57.C
+cpp1z/decomp58.C
+cpp1z/decomp59.C
 cpp1z/elide1.C
 cpp1z/elide3.C
 cpp1z/elide4.C
@@ -2059,6 +2064,7 @@ cpp23/auto-fncast16.C
 cpp23/auto-fncast17.C
 cpp23/auto-fncast18.C
 cpp23/auto-fncast4.C
+cpp23/auto-fncast9.C
 cpp23/consteval-if11.C
 cpp23/consteval-if13.C
 cpp23/consteval-if6.C

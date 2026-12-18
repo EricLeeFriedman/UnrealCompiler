@@ -1,0 +1,10 @@
+struct A { int x; int y; };
+int run() {
+    A a = {3, 4};
+    auto p = new auto(a);
+    auto q = new auto(7);
+    auto r = new auto{9};
+    int s = p->x * 100 + p->y * 10 + *q + *r;
+    delete p; delete q; delete r;
+    return s;
+}

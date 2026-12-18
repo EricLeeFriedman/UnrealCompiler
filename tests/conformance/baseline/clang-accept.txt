@@ -24,6 +24,7 @@ C/C99/n629.c
 C/C99/n725.c
 C/C99/n782.c
 C/C99/n835.c
+C/drs/dr411.c
 C/drs/dr464.c
 C/drs/dr483.c
 CXX/basic/basic.link/p6.cpp

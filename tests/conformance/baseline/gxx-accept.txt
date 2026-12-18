@@ -937,6 +937,7 @@ cpp0x/move-return2.C
 cpp0x/move-return4.C
 cpp0x/named.C
 cpp0x/narrowing1.C
+cpp0x/new3.C
 cpp0x/new5.C
 cpp0x/noexcept09.C
 cpp0x/noexcept10.C

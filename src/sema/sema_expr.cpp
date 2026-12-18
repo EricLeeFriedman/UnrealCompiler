@@ -11386,17 +11386,32 @@ static QualType declared_type_of_name(Typer* t, const Node& n) {
     return declared != 0 && !is_unresolved(s, declared) ? declared : 0;
 }
 
-// Whether the expression at `node`, of type `type`, is a cast to void or a comma: its type says
-// nothing of whether its operands have one.
-static bool discards_value(Sema* s, u32 node, QualType type) {
+// Whether the expression at `node`, of type `type`, discards a value that certainly has no
+// type: an operand of a comma, or of a cast to void, that has none and is judged ill-formed.
+// (Operands that have a type are left alone: "decltype(A{1, 2}, T())", brace elision that
+// expr_valid does not follow.)
+static bool discards_invalid(Typer* t, u32 node, QualType type, u32 depth) {
+    Sema* s = t->s;
     const Parser* p = s->p;
     while (node != 0 && p->nodes.data[node].kind == NodeKind::Paren) node = p->nodes.data[node].first;
-    if (node == 0) return false;
-    const NodeKind k = p->nodes.data[node].kind;
-    if (k == NodeKind::Comma) return true;
-    if (k != NodeKind::CStyleCast && k != NodeKind::NamedCast && k != NodeKind::Construct) return false;
-    const Type c = canonical_type(s, type);
-    return c.kind == TypeKind::Builtin && c.builtin == Builtin::Void;
+    if (node == 0 || depth > 16) return false;
+    const Node& n = p->nodes.data[node];
+    if (n.kind == NodeKind::Comma) {
+        for (u32 child = n.first; child != 0; child = p->nodes.data[child].next) {
+            Expr e = type_expr(t, child, 0);
+            if (t->invalid) return true;
+            if (e.type == 0 ? expr_valid(t, child, 0) == 0 : discards_invalid(t, child, e.type, depth + 1)) return true;
+        }
+        return false;
+    }
+    if (n.kind != NodeKind::CStyleCast && n.kind != NodeKind::NamedCast && n.kind != NodeKind::Construct) return false;
+    const Type c = type != 0 ? canonical_type(s, type) : Type{};
+    if (c.kind != TypeKind::Builtin || c.builtin != Builtin::Void) return false;
+    u32 operand = n.first != 0 ? p->nodes.data[n.first].next : 0;
+    if (operand == 0 || p->nodes.data[operand].next != 0) return false;
+    Expr e = type_expr(t, operand, 0);
+    if (t->invalid) return true;
+    return e.type == 0 ? expr_valid(t, operand, 0) == 0 : discards_invalid(t, operand, e.type, depth + 1);
 }
 
 // The type "decltype(operand)" stands for in instance env.inst of template env.of, where the
@@ -11426,7 +11441,7 @@ static QualType instance_decltype(Sema* s, u32 operand, Env env, bool* invalid) 
     if (e.type == 0 && !t.invalid && expr_valid(&t, operand, 0) == 0) t.invalid = true;
     // (Nor one whose value is discarded, "decltype((void)(declval<S&>() << declval<T>()))" or
     // "decltype(declval<T>().foo(), void())": void whatever its operand, which may have none.)
-    if (e.type != 0 && !t.invalid && discards_value(s, operand, e.type) && expr_valid(&t, operand, 0) == 0) t.invalid = true;
+    if (e.type != 0 && !t.invalid && discards_invalid(&t, operand, e.type, 0)) t.invalid = true;
     QualType named = e.type != 0 && !t.invalid ? declared_type_of_name(&t, s->p->nodes.data[operand]) : 0;
     --s->unevaluated;
     if (t.invalid) *invalid = true;

@@ -14552,6 +14552,42 @@ struct StatementCheck {
     bool overflow;
 };
 
+// Whether control can run off the end of statement `node` into the next one, as far as is plain: an
+// assignment, an increment, an empty statement or block, an "if" that may skip its body or whose branch
+// does. Anything else (a call that might not return, a loop, a jump, a try) is taken not to.
+static bool statement_runs_on(const Sema* s, u32 node, u32 depth) {
+    const Parser* p = s->p;
+    if (node == 0 || depth > 32) return false;
+    const Node& t = p->nodes.data[node];
+    switch (t.kind) {
+        case NodeKind::Assign:
+        case NodeKind::Postfix: return true;
+        case NodeKind::Unary: return static_cast<Tok>(t.op) == Tok::PlusPlus || static_cast<Tok>(t.op) == Tok::MinusMinus;
+        case NodeKind::Null: {
+            // ("[[fallthrough]];" and "__attribute__((fallthrough));" are null statements with the word before them.)
+            for (u32 k = t.tok; k > 0 && t.tok - k < 8; --k) {
+                const PpToken& w = tok_at(s, k - 1);
+                if (w.kind == Tok::Semi || w.kind == Tok::LBrace || w.kind == Tok::RBrace || w.kind == Tok::Colon) break;
+                if (w.kind == Tok::Identifier && str_eq(ident_text(s, w.ident), str_lit("fallthrough"))) return false;
+            }
+            return true;
+        }
+        case NodeKind::Compound: return t.first == 0 || statement_runs_on(s, t.last, depth + 1);
+        case NodeKind::If: {
+            u32 then_branch = 0;
+            u32 else_branch = 0;
+            u32 count = 0;
+            for (u32 c = t.first; c != 0; c = p->nodes.data[c].next, ++count) {
+                if (count == 1) then_branch = c;
+                if (count == 2) else_branch = c;
+            }
+            if (t.op != 0 || count < 2) return false;
+            return else_branch == 0 || statement_runs_on(s, then_branch, depth + 1) || statement_runs_on(s, else_branch, depth + 1);
+        }
+        default: return false;
+    }
+}
+
 static void check_statements(StatementCheck* c, u32 node, u32 loops, u32 switches, u32 depth) {
     const Parser* p = c->s->p;
     for (; node != 0; node = p->nodes.data[node].next) {
@@ -14598,6 +14634,18 @@ static void check_statements(StatementCheck* c, u32 node, u32 loops, u32 switche
             case NodeKind::SehExcept:
             case NodeKind::SehFinally: break;
             default: continue;  // an expression, a declaration: no statement of this function inside
+        }
+        if (n.kind == NodeKind::Compound && (c->s->options.warnings & kWarnImplicitFallthrough)) {
+            // A case label right after a statement that is an assignment, an increment or a decrement: control
+            // runs into it ("[[fallthrough]];" is a null statement here; a call might not return, so is left).
+            for (u32 prev = 0, cur = n.first; cur != 0; prev = cur, cur = p->nodes.data[cur].next) {
+                NodeKind label = p->nodes.data[cur].kind;
+                if (prev == 0 || (label != NodeKind::Case && label != NodeKind::Default)) continue;
+                u32 last = prev;
+                for (u32 steps = 0; steps < 64 && (p->nodes.data[last].kind == NodeKind::Case || p->nodes.data[last].kind == NodeKind::Default); ++steps) last = p->nodes.data[last].last;
+                bool runs_on = last != 0 && statement_runs_on(c->s, last, 0);
+                if (runs_on) sema_report(c->s, p->nodes.data[cur].tok, DiagSeverity::Warning, DiagCode::ImplicitFallthrough);
+            }
         }
         if (depth < 200) check_statements(c, n.first, inner_loops, inner_switches, depth + 1);
     }

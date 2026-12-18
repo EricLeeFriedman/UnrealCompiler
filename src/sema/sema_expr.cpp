@@ -14796,6 +14796,27 @@ static void check_function_statements(Sema* s, u32 decl) {
     }
 }
 
+// The initializer of a variable at namespace scope, of a data member, and the default of a parameter,
+// typed as an expression in a body is, so that the errors found there are found here too:
+// "int z = f(1);" with no f that takes 1, "int b = g();" with g declared nowhere.
+static void check_global_initializer(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if (d.init == 0 || (d.flags & (kDeclTemplated | kDeclSpecialization))) return;
+    if (d.kind == DeclKind::Var) {
+        if (p->scopes.data[d.scope].kind != ScopeKind::Namespace) return;
+    } else if (d.kind != DeclKind::Field && d.kind != DeclKind::Param) {
+        return;
+    }
+    if (decl_is_dependent(s, decl)) return;
+    NodeKind k = p->nodes.data[d.init].kind;
+    if (k == NodeKind::InitList || k == NodeKind::ParenInit || k == NodeKind::Body || k == NodeKind::Lambda) return;
+    Typer t = {};
+    typer_begin(s, &t, decl);
+    if (t.in_template) return;
+    type_expr(&t, d.init, 0);
+}
+
 // "A() : m(1) {}" where "m" is no member and no base class of A: not found, or a variable or function.
 // "Unknown u;": a variable, field or parameter whose type is the one identifier before its name, and
 // nothing is declared by that name anywhere (so no scope, base class or namespace can supply it).
@@ -14905,6 +14926,7 @@ Str sema_print_expression_types(Sema* s, Arena* arena) {
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_constexpr_variable(s, decl);
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_function_statements(s, decl);
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_member_initializers(s, decl);
+    for (u32 decl = 1; decl < p->decls.count; ++decl) check_global_initializer(s, decl);
     for (u32 i = 0; i < p->static_asserts.count; ++i) check_static_assert(s, p->static_asserts.data[i]);
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_unknown_type(s, decl);
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_using_declaration(s, decl);

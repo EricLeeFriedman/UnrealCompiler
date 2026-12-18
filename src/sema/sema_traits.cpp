@@ -1384,7 +1384,7 @@ Answer class_assignable(Sema* s, QualType cls, QualType source, bool rvalue, boo
 // Whether every base and member of class `def` is assigned, from an rvalue or an lvalue, as the
 // copy or move assignment a class is given or defaults does it. `others`: it declares an operator= that
 // something else may choose.
-static Answer members_assignable(Sema* s, u32 def, u32 env, bool rvalue, bool others, u32 depth) {
+static Answer members_assignable_walk(Sema* s, u32 def, u32 env, bool rvalue, bool others, u32 depth) {
     const Parser* p = s->p;
     Why why = Why::None;
     Answer no = others ? Answer::Unknown : Answer::No;
@@ -1441,6 +1441,17 @@ static Answer members_assignable(Sema* s, u32 def, u32 env, bool rvalue, bool ot
         }
         if (!is_scalar_type(m)) result = Answer::Unknown;
     }
+    return result;
+}
+
+// (Remembered by the class and how it is assigned: classes share members, and walking each as a tree
+// takes time exponential in the depth. A class met again while it is being worked out is not known.)
+static Answer members_assignable(Sema* s, u32 def, u32 env, bool rvalue, bool others, u32 depth) {
+    u64 key = (u64{def} << 32) | (u64{env} << 2) | (rvalue ? 1u : 0u) | (others ? 2u : 0u);
+    if (const u32* known = s->assignable_members.find(key)) return *known == 4 ? Answer::Unknown : static_cast<Answer>(*known - 1);
+    s->assignable_members.put(key, 4);
+    Answer result = members_assignable_walk(s, def, env, rvalue, others, depth);
+    s->assignable_members.put(key, static_cast<u32>(result) + 1);
     return result;
 }
 

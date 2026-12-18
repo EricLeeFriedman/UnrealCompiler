@@ -551,6 +551,9 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::ThisOutsideMember: return "'this' used in a function that is not a non-static member function";
         case DiagCode::MemberWithoutObject: return "a member function that is not static is called without an object";
         case DiagCode::MemberInitializerName: return "a member initializer names no member or base class";
+        case DiagCode::FormatMissingArguments: return "a printf format has more conversions than data arguments";
+        case DiagCode::FormatExtraArguments: return "a data argument is not used by the printf format";
+        case DiagCode::FormatArgumentType: return "a printf conversion does not take the type of its argument";
         case DiagCode::ImplicitFallthrough: return "a case label is reached by falling through from the statement before it";
         case DiagCode::UnusedVariable: return "a local variable is never used";
         case DiagCode::DeprecatedCopy: return "the implicit copy constructor of this class is deprecated: it declares a copy assignment operator or a destructor";

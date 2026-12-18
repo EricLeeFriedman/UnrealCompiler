@@ -5237,6 +5237,179 @@ static bool member_overloads(Sema* s, u32 decl, u32 inst, u32* fns, QualType* po
     return *count > 1;
 }
 
+// The "format" of a printf-like function: the index (from 0) of its format string parameter, or ~0u. By name for the
+// C library's, or by the attribute "format(printf, n, m)" written in its declaration.
+static constexpr u32 kScanfFlag = 0x40000000u;  // (the index of a scanf-like function's format, with this bit)
+static u32 printf_format_index(Sema* s, u32 fn) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[fn];
+    if (d.kind != DeclKind::Function) return ~0u;
+    const DeclSyntax* x = syntax_or_null(s, fn);
+    if (x != nullptr) {
+        for (u32 k = x->spec_first; k + 5 < x->decl_end && k + 5 < p->toks.count; ++k) {
+            if (tok_at(s, k).kind != Tok::Identifier || kw_at(s, k) == Kw::attribute) continue;
+            Str w = ident_text(s, tok_at(s, k).ident);
+            if (!(str_eq(w, str_lit("format")) || str_eq(w, str_lit("__format__"))) || !tok_is(s, k + 1, Tok::LParen) || tok_at(s, k + 2).kind != Tok::Identifier) continue;
+            Str kind = ident_text(s, tok_at(s, k + 2).ident);
+            if (!(str_eq(kind, str_lit("printf")) || str_eq(kind, str_lit("__printf__"))) || !tok_is(s, k + 3, Tok::Comma) || tok_at(s, k + 4).kind != Tok::Number) continue;
+            Str digits = pp_spelling(p->pp, &s->scratch, tok_at(s, k + 4));
+            u32 n = 0;
+            for (u64 i = 0; i < digits.len && digits.data[i] >= '0' && digits.data[i] <= '9'; ++i) n = n * 10 + static_cast<u32>(digits.data[i] - '0');
+            return n == 0 ? ~0u : n - 1;
+        }
+    }
+    if (d.name >= kNameSpecial || p->scopes.data[d.scope].kind != ScopeKind::Namespace) return ~0u;
+    Str name = ident_text(s, d.name);
+    if (str_eq(name, str_lit("printf"))) return 0;
+    if (str_eq(name, str_lit("fprintf")) || str_eq(name, str_lit("sprintf")) || str_eq(name, str_lit("dprintf"))) return 1;
+    if (str_eq(name, str_lit("snprintf"))) return 2;
+    if (str_eq(name, str_lit("scanf"))) return kScanfFlag | 0;
+    if (str_eq(name, str_lit("fscanf")) || str_eq(name, str_lit("sscanf"))) return kScanfFlag | 1;
+    return ~0u;
+}
+
+// -Wformat for a call of a printf-like function whose format is a string literal: more conversions than data
+// arguments, data arguments with no conversion, and an argument whose type the conversion does not take (by
+// the conversion's kind, and for the plain, "l" and "ll" lengths the integer's rank).
+static void check_printf_call(Typer* t, u32 fn, const u32* arg_nodes, const Expr* arg_types, u32 argc) {
+    Sema* s = t->s;
+    const Parser* p = s->p;
+    if (!(s->options.warnings & kWarnFormat)) return;
+    u32 format_at = printf_format_index(s, fn);
+    bool scan = format_at != ~0u && (format_at & kScanfFlag) != 0;
+    format_at &= ~kScanfFlag;
+    if (format_at == ~0u || format_at >= argc) return;
+    u32 lit = arg_nodes[format_at];
+    while (p->nodes.data[lit].kind == NodeKind::Paren && p->nodes.data[lit].first != 0) lit = p->nodes.data[lit].first;
+    const Node& ln = p->nodes.data[lit];
+    if (ln.kind != NodeKind::String || ln.extra <= ln.tok || ln.extra - ln.tok > 8) return;
+    char text[512];
+    u32 len = 0;
+    for (u32 k = ln.tok; k < ln.extra; ++k) {
+        Str q = pp_spelling(p->pp, &s->scratch, tok_at(s, k));
+        if (q.len < 2 || q.data[0] != '"') return;  // (a prefixed literal: not read)
+        for (u64 i = 1; i + 1 < q.len; ++i) {
+            if (len == sizeof(text)) return;
+            text[len++] = q.data[i];
+        }
+    }
+    struct Conversion {
+        char kind;
+        u8 length;  // 0 none, 1 hh, 2 h, 3 l, 4 ll, 5 L, 6 j, 7 z, 8 t
+        u32 arg;
+    };
+    Conversion conversions[32] = {};
+    u32 count = 0;
+    u32 next_arg = format_at + 1;
+    if (scan) {
+        // scanf: every conversion that is not "%*" or "%%" stores through a pointer.
+        for (u32 i = 0; i < len; ++i) {
+            if (text[i] != '%') continue;
+            ++i;
+            if (i < len && text[i] == '%') continue;
+            bool suppressed = i < len && text[i] == '*';
+            if (suppressed) ++i;
+            while (i < len && text[i] >= '0' && text[i] <= '9') ++i;
+            while (i < len && (text[i] == 'h' || text[i] == 'l' || text[i] == 'L' || text[i] == 'j' || text[i] == 'z' || text[i] == 't' || text[i] == 'q')) ++i;
+            if (i >= len) return;
+            char kind = text[i];
+            if (kind == '[') {
+                if (i + 1 < len && text[i + 1] == '^') ++i;
+                if (i + 1 < len && text[i + 1] == ']') ++i;
+                while (i < len && text[i] != ']') ++i;
+                if (i >= len) return;
+                kind = 's';
+            } else if (!(kind == 'd' || kind == 'i' || kind == 'u' || kind == 'o' || kind == 'x' || kind == 'X' || kind == 'c' || kind == 's' || kind == 'p' || kind == 'f' ||
+                         kind == 'e' || kind == 'E' || kind == 'g' || kind == 'G' || kind == 'a' || kind == 'A' || kind == 'S' || kind == 'C')) {
+                return;
+            }
+            if (suppressed) continue;
+            if (count == 32) return;
+            conversions[count++] = Conversion{'p', 0, next_arg++};
+        }
+        u32 scan_args = argc - format_at - 1;
+        if (count > scan_args) {
+            sema_report(s, ln.tok, DiagSeverity::Warning, DiagCode::FormatMissingArguments);
+            return;
+        }
+        if (scan_args > count) {
+            sema_report(s, p->nodes.data[arg_nodes[format_at + 1 + count]].tok, DiagSeverity::Warning, DiagCode::FormatExtraArguments);
+            return;
+        }
+        for (u32 c = 0; c < count; ++c) {
+            if (arg_types[conversions[c].arg].type == 0) continue;
+            TypeKind k = canonical_type(s, arg_types[conversions[c].arg].type).kind;
+            if (k != TypeKind::Pointer && k != TypeKind::Array) sema_report(s, p->nodes.data[arg_nodes[conversions[c].arg]].tok, DiagSeverity::Warning, DiagCode::FormatArgumentType);
+        }
+        return;
+    }
+    for (u32 i = 0; i < len; ++i) {
+        if (text[i] != '%') continue;
+        ++i;
+        if (i < len && text[i] == '%') continue;
+        while (i < len && (text[i] == '-' || text[i] == '+' || text[i] == ' ' || text[i] == '#' || text[i] == '0' || text[i] == '\'')) ++i;
+        if (i < len && text[i] == '*') { ++next_arg; ++i; } else while (i < len && text[i] >= '0' && text[i] <= '9') ++i;
+        if (i < len && text[i] == '$') return;  // (positional)
+        if (i < len && text[i] == '.') {
+            ++i;
+            if (i < len && text[i] == '*') { ++next_arg; ++i; } else while (i < len && text[i] >= '0' && text[i] <= '9') ++i;
+        }
+        u8 length = 0;
+        if (i < len && text[i] == 'h') { length = 2; ++i; if (i < len && text[i] == 'h') { length = 1; ++i; } }
+        else if (i < len && text[i] == 'l') { length = 3; ++i; if (i < len && text[i] == 'l') { length = 4; ++i; } }
+        else if (i < len && (text[i] == 'L' || text[i] == 'q')) { length = 5; ++i; }
+        else if (i < len && text[i] == 'j') { length = 6; ++i; }
+        else if (i < len && text[i] == 'z') { length = 7; ++i; }
+        else if (i < len && text[i] == 't') { length = 8; ++i; }
+        if (i >= len) return;
+        char kind = text[i];
+        if (!(kind == 'd' || kind == 'i' || kind == 'u' || kind == 'o' || kind == 'x' || kind == 'X' || kind == 'c' || kind == 's' || kind == 'p' || kind == 'f' ||
+              kind == 'F' || kind == 'e' || kind == 'E' || kind == 'g' || kind == 'G' || kind == 'a' || kind == 'A' || kind == 'n' || kind == 'S' || kind == 'C')) return;
+        if (count == 32) return;
+        conversions[count++] = Conversion{kind, length, next_arg++};
+    }
+    u32 data_args = argc - format_at - 1;
+    if (count > data_args) {
+        sema_report(s, ln.tok, DiagSeverity::Warning, DiagCode::FormatMissingArguments);
+        return;
+    }
+    if (next_arg < argc && data_args > count) {
+        sema_report(s, p->nodes.data[arg_nodes[next_arg]].tok, DiagSeverity::Warning, DiagCode::FormatExtraArguments);
+        return;
+    }
+    for (u32 c = 0; c < count; ++c) {
+        const Conversion& v = conversions[c];
+        if (v.arg >= argc || arg_types[v.arg].type == 0 || v.kind == 'n') continue;
+        QualType at = arg_types[v.arg].type;
+        const Type a = canonical_type(s, at);
+        bool ok = true;
+        switch (v.kind) {
+            case 'd': case 'i': case 'u': case 'o': case 'x': case 'X': {
+                if (a.kind == TypeKind::Enum) break;
+                if (a.kind != TypeKind::Builtin) { ok = a.kind != TypeKind::Pointer && a.kind != TypeKind::Array && a.kind != TypeKind::Function; break; }
+                Builtin b = a.builtin;
+                bool floating = b == Builtin::Float || b == Builtin::Double || b == Builtin::LongDouble || b == Builtin::Float16 || b == Builtin::Float128;
+                if (floating) { ok = false; break; }
+                // (The rank of the integer after the promotions: int, long or long long.)
+                u32 rank = b == Builtin::Long || b == Builtin::ULong ? 1 : b == Builtin::LongLong || b == Builtin::ULongLong ? 2 : b == Builtin::Int128 || b == Builtin::UInt128 ? 3 : 0;
+                if (v.length == 0 || v.length == 1 || v.length == 2) ok = rank == 0;
+                else if (v.length == 3) ok = rank == 1;
+                else if (v.length == 4) ok = rank == 2;
+                break;
+            }
+            case 'c': case 'C': ok = a.kind == TypeKind::Enum || (a.kind == TypeKind::Builtin && a.builtin != Builtin::Float && a.builtin != Builtin::Double && a.builtin != Builtin::LongDouble); break;
+            case 'f': case 'F': case 'e': case 'E': case 'g': case 'G': case 'a': case 'A':
+                ok = a.kind == TypeKind::Builtin && (a.builtin == Builtin::Float || a.builtin == Builtin::Double || a.builtin == Builtin::LongDouble);
+                if (ok && a.builtin == Builtin::LongDouble && v.length != 5 && builtin_size(Builtin::LongDouble) != builtin_size(Builtin::Double)) ok = false;
+                break;
+            case 's': case 'S': ok = a.kind == TypeKind::Pointer || a.kind == TypeKind::Array; break;
+            case 'p': ok = a.kind == TypeKind::Pointer || a.kind == TypeKind::Array || a.kind == TypeKind::Function || (a.kind == TypeKind::Builtin && a.builtin == Builtin::NullPtr); break;
+            default: break;
+        }
+        if (!ok) sema_report(s, p->nodes.data[arg_nodes[v.arg]].tok, DiagSeverity::Warning, DiagCode::FormatArgumentType);
+    }
+}
+
 Expr call_expr(Typer* t, u32 node, const Node& n, u32 depth) {
     // "(o.*m)(args)": the member function is named here, where it is called.
     const Parser* p = t->s->p;
@@ -6147,6 +6320,16 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
                 !t->in_template && t->body_inst == 0 && !p->lang_c) {
                 sema_report(s, target->tok, DiagSeverity::Error, DiagCode::MemberWithoutObject);
             }
+            if ((s->options.warnings & kWarnFormat) && !t->judging && !t->in_template && t->body_inst == 0 && s->unevaluated == 0 && use_count == 0 && listed == argc &&
+                target->kind == NodeKind::Name && p->decls.data[fn].kind == DeclKind::Function && printf_format_index(s, fn) != ~0u) {
+                u32 arg_nodes[kMaxCallArgs] = {};
+                Expr typed[kMaxCallArgs] = {};
+                for (u32 i = 0; i < argc; ++i) {
+                    arg_nodes[i] = written_args[i].node;
+                    typed[i] = arg_type(i);
+                }
+                check_printf_call(t, fn, arg_nodes, typed, argc);
+            }
             judge_chosen(t, fn);
             note_callee(s, node_key(t, node), fn, inst);
             return call_result(s, fn, inst);
@@ -6357,6 +6540,12 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
         // (Two functions that are not templates, every argument by a standard conversion, and no
         // rule left out that would decide it: an error.)
         sema_report(s, target->tok, DiagSeverity::Error, DiagCode::AmbiguousCall);
+    }
+    if (r.kind == Overload::Chosen && (s->options.warnings & kWarnFormat) && !t->judging && !t->in_template && t->body_inst == 0 && s->unevaluated == 0 && target->kind == NodeKind::Name &&
+        set_at == ~0u && templates_at == ~0u && !any_list && written_less == 0 && use_count == 0 && argc <= kMaxCallArgs && p->decls.data[r.decl].kind == DeclKind::Function) {
+        u32 arg_nodes[kMaxCallArgs] = {};
+        for (u32 i = 0; i < argc; ++i) arg_nodes[i] = written_args[i].node;
+        check_printf_call(t, r.decl, arg_nodes, args, argc);
     }
     if (r.kind == Overload::Chosen && !p->lang_c && !t->judging && !t->in_template && t->body_inst == 0 && s->unevaluated == 0 && target->kind == NodeKind::Name &&
         set_at == ~0u && templates_at == ~0u && !any_list && written_less == 0 && p->decls.data[r.decl].kind == DeclKind::Function &&
@@ -7398,6 +7587,49 @@ void report_invalid_initialization(Sema* s, Typer* t, u32 decl, QualType type) {
     report_invalid_conversion(s, t, type, value_node, direct);
 }
 
+// Whether the token spells a number that is zero, "0", "0u", "0.0", "0.f" (not hexadecimal).
+static bool zero_literal(Sema* s, u32 node) {
+    const Node& n = s->p->nodes.data[node];
+    if (n.kind != NodeKind::Number) return false;
+    Temp temp = temp_begin(&s->scratch);
+    Str text = pp_spelling(s->p->pp, &s->scratch, tok_at(s, n.tok));
+    u64 len = text.len;
+    bool zero = len != 0 && !(len > 1 && text.data[0] == '0' && (text.data[1] == 'x' || text.data[1] == 'X' || text.data[1] == 'b' || text.data[1] == 'B'));
+    while (zero && len > 1 && (text.data[len - 1] == 'u' || text.data[len - 1] == 'U' || text.data[len - 1] == 'l' || text.data[len - 1] == 'L' || text.data[len - 1] == 'f' || text.data[len - 1] == 'F')) --len;
+    for (u64 i = 0; zero && i < len; ++i) zero = text.data[i] == '0' || text.data[i] == '.' || text.data[i] == '\'';
+    temp_end(temp);
+    return zero;
+}
+
+// Whether evaluating the expression divides by the literal zero, "1 / 0", "x % 0", "1.0 / 0.0":
+// no constant expression. Looks through parentheses, casts, unary and binary operators; only
+// the left side of "&&" and "||" (the right may not be evaluated), and not into anything else.
+static bool divides_by_zero(Sema* s, u32 node, u32 depth) {
+    const Parser* p = s->p;
+    if (node == 0 || depth > 16) return false;
+    const Node& n = p->nodes.data[node];
+    switch (n.kind) {
+        case NodeKind::Paren: case NodeKind::ParenInit: return n.first != 0 && p->nodes.data[n.first].next == 0 && divides_by_zero(s, n.first, depth + 1);
+        case NodeKind::Unary: return n.op != static_cast<u16>(Tok::Amp) && divides_by_zero(s, n.first, depth + 1);
+        case NodeKind::CStyleCast: case NodeKind::NamedCast: {
+            u32 operand = n.first;
+            while (operand != 0 && p->nodes.data[operand].next != 0) operand = p->nodes.data[operand].next;
+            return divides_by_zero(s, operand, depth + 1);
+        }
+        case NodeKind::Binary: {
+            u32 right = n.first != 0 ? p->nodes.data[n.first].next : 0;
+            if (n.first == 0 || right == 0) return false;
+            if (n.op == static_cast<u16>(Tok::Slash) || n.op == static_cast<u16>(Tok::Percent)) {
+                if (zero_literal(s, right)) return true;
+            }
+            if (divides_by_zero(s, n.first, depth + 1)) return true;
+            if (n.op == static_cast<u16>(Tok::AmpAmp) || n.op == static_cast<u16>(Tok::PipePipe)) return false;
+            return divides_by_zero(s, right, depth + 1);
+        }
+        default: return false;
+    }
+}
+
 // A constexpr variable of a number, an enumeration or a pointer type that is not given a value,
 // "constexpr int i;", or whose initializer is the plain name of another variable that is no
 // constant, "constexpr int j = i;" with "int i;": an error ([dcl.constexpr]/10, [expr.const]).
@@ -7414,6 +7646,10 @@ static void check_constexpr_variable(Sema* s, u32 decl) {
     const Type c = canonical_type(s, type);
     if (c.kind != TypeKind::Pointer && !(c.kind == TypeKind::Builtin && c.builtin != Builtin::Void) && c.kind != TypeKind::Enum) return;
     if (d.init == 0) {
+        sema_report(s, d.tok, DiagSeverity::Error, DiagCode::ConstexprNotConstant);
+        return;
+    }
+    if (divides_by_zero(s, d.init, 0)) {
         sema_report(s, d.tok, DiagSeverity::Error, DiagCode::ConstexprNotConstant);
         return;
     }
@@ -7471,6 +7707,43 @@ static void check_constexpr_call(Sema* s, u32 decl) {
     const Decl& f = p->decls.data[fn];
     if (f.kind != DeclKind::Function || (f.flags & (kDeclTemplated | kDeclSpecialization)) || decl_is_dependent(s, fn) || function_is_constexpr(s, fn)) return;
     if (p->scopes.data[f.scope].flags & kScopeTemplated) return;
+    sema_report(s, d.tok, DiagSeverity::Error, DiagCode::ConstexprNotConstant);
+}
+
+// Whether a declaration says "dllimport" (as "__declspec(dllimport)" or "__attribute__((dllimport))")
+// between the start of its declaration and its name, and has no definition here.
+static bool declared_imported(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if ((d.kind != DeclKind::Var && d.kind != DeclKind::Function) || d.init != 0 || (d.flags & (kDeclTemplated | kDeclSpecialization))) return false;
+    for (u32 t = d.tok, steps = 0; t > 1 && steps < 48; ++steps) {
+        --t;
+        const PpToken& word = tok_at(s, t);
+        if (word.kind == Tok::Semi || word.kind == Tok::LBrace || word.kind == Tok::RBrace) return false;
+        if (word.kind == Tok::Identifier && str_eq(ident_text(s, word.ident), str_lit("dllimport"))) return true;
+    }
+    return false;
+}
+
+// A constexpr variable given the address of a variable or function that is imported from a DLL,
+// "constexpr int* p = &imported;": the address is only known when the program is loaded, so it
+// is no constant ([expr.const]; clang-cl and MinGW both say so).
+static void check_constexpr_import(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if (d.kind != DeclKind::Var || d.init == 0 || (d.flags & (kDeclTemplated | kDeclSpecialization)) || !has_specifier(s, decl, Kw::constexpr_)) return;
+    if (p->scopes.data[d.scope].kind == ScopeKind::Class || (p->scopes.data[d.scope].flags & kScopeTemplated) || variable_is_extern(s, decl) || decl_is_dependent(s, decl) || p->lang_c) return;
+    u32 node = d.init;
+    for (u32 steps = 0; steps < 8 && node != 0; ++steps) {
+        const Node& n = p->nodes.data[node];
+        if ((n.kind == NodeKind::ParenInit || n.kind == NodeKind::Paren) && n.first != 0 && p->nodes.data[n.first].next == 0) node = n.first;
+        else break;
+    }
+    const Node& amp = p->nodes.data[node];
+    if (amp.kind != NodeKind::Unary || amp.op != static_cast<u16>(Tok::Amp) || amp.first == 0) return;
+    const Node& name = p->nodes.data[amp.first];
+    if (name.kind != NodeKind::Name || name.ref == 0 || name.ref >= p->decls.count) return;
+    if (!declared_imported(s, name.ref)) return;
     sema_report(s, d.tok, DiagSeverity::Error, DiagCode::ConstexprNotConstant);
 }
 
@@ -14944,6 +15217,7 @@ Str sema_print_expression_types(Sema* s, Arena* arena) {
         s->expr_info.data[d.init] = kPrvalue;
     }
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_constexpr_variable(s, decl);
+    for (u32 decl = 1; decl < p->decls.count; ++decl) check_constexpr_import(s, decl);
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_function_statements(s, decl);
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_member_initializers(s, decl);
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_global_initializer(s, decl);

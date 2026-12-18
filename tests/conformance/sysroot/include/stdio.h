@@ -8,6 +8,11 @@ typedef struct _UcFile FILE;
 extern FILE* stdin;
 extern FILE* stdout;
 extern FILE* stderr;
+#ifndef SEEK_SET
+#define SEEK_SET 0
+#define SEEK_CUR 1
+#define SEEK_END 2
+#endif
 #define EOF (-1)
 #define BUFSIZ 512
 int printf(const char*, ...);
@@ -29,6 +34,19 @@ int fflush(FILE*);
 FILE* fopen(const char*, const char*);
 int fclose(FILE*);
 size_t fread(void*, size_t, size_t, FILE*);
+char* fgets(char*, int, FILE*);
+int fgetc(FILE*);
+int getc(FILE*);
+int ungetc(int, FILE*);
+int feof(FILE*);
+int ferror(FILE*);
+int fseek(FILE*, long, int);
+long ftell(FILE*);
+void rewind(FILE*);
+int scanf(const char*, ...);
+int fscanf(FILE*, const char*, ...);
+void perror(const char*);
+int remove(const char*);
 size_t fwrite(const void*, size_t, size_t, FILE*);
 #ifdef __cplusplus
 }

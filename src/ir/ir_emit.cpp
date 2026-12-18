@@ -1488,6 +1488,17 @@ bool is_variable_array(Sema* s, QualType type) {
     return c.kind == TypeKind::Array && (c.flags & kTypeVariable) != 0;
 }
 
+// Whether `type` is a C variable-length array or a fixed-size array of them, "int pos[3][n]".
+bool contains_variable_array(Sema* s, QualType type) {
+    for (u32 depth = 0; depth < 16; ++depth) {
+        const Type c = canonical_type(s, type);
+        if (c.kind != TypeKind::Array) return false;
+        if (c.flags & kTypeVariable) return true;
+        type = c.a;
+    }
+    return false;
+}
+
 // The type of an object in memory, written to `a`: a scalar's, an array's of them, or so many
 // bytes for a plain class. False if it is none of those.
 bool put_object_type(Sema* s, Arena* a, QualType type, u32* align) {
@@ -17207,6 +17218,45 @@ void variable_array(Emit* e, u32 decl, QualType type) {
     }
     QualType element = c.a;
     u32 align = 0;
+    if (!is_variable_array(s, type) || contains_variable_array(s, element)) {
+        // "double work[x][y][z]": every bound is evaluated here, outermost first, and the whole is one allocation of
+        // bytes (a subscript steps by the size of one element, variable_bytes, from the bounds kept here).
+        for (QualType level = type; contains_variable_array(s, level) && e->why == nullptr; level = canonical_type(s, level).a) {
+            const Type lc = canonical_type(s, level);
+            if (!(lc.flags & kTypeVariable)) continue;
+            Val bound = rvalue(e, lc.b);
+            if (e->why != nullptr) return;
+            if (bound.scalar.kind != kInt) {
+                fail(e, "a variable-length array whose bound is not an integer");
+                return;
+            }
+            Str count = to_scalar(e, bound, Scalar{kInt, 64, bound.scalar.is_signed}, false);
+            if (e->why != nullptr) return;
+            if (e->variable_count >= 32) {
+                fail(e, "too many variable-length array bounds");
+                return;
+            }
+            e->variable_bounds[e->variable_count] = lc.b;
+            e->variable_counts[e->variable_count++] = count;
+        }
+        Str total = variable_bytes(e, type, 0);
+        if (e->why != nullptr) return;
+        if (total.len == 0) {
+            fail(e, "a variable-length array of elements whose size is not known");
+            return;
+        }
+        flush_temps(e);
+        ensure_block(e);
+        Str saved = temp_slot(e, 8, 8);
+        if (e->why != nullptr) return;
+        Str stack = temp_name(e);
+        putf(e->out, "  %.*s = call ptr @llvm.stacksave.p0()\n", S(stack));
+        putf(e->out, "  store ptr %.*s, ptr %.*s, align 8\n", S(stack), S(saved));
+        putf(e->out, "  %%v%u = alloca i8, i64 %.*s, align 16\n", decl, S(total));
+        e->m->uses_stacksave = true;
+        push_stack_restore(e, saved);
+        return;
+    }
     u64 at = arena_pos(e->out);
     if (!put_object_type(s, e->out, element, &align)) {
         fail(e, "a variable-length array of elements whose size is not known");
@@ -17250,7 +17300,7 @@ Str variable_bytes(Emit* e, QualType type, u32 depth) {
     u64 constant = 0;
     u32 align = 0;
     Why why = Why::None;
-    if (!is_variable_array(s, type)) {
+    if (!contains_variable_array(s, type)) {
         if (!sema_size_align(s, type, &constant, &align, &why)) return Str{};
         char digits[24];
         u32 length = format_u64(digits, constant);
@@ -17259,6 +17309,15 @@ Str variable_bytes(Emit* e, QualType type, u32 depth) {
     if (depth > 8) return Str{};
     const Type c = canonical_type(s, type);
     Str count = {};
+    if (!(c.flags & kTypeVariable)) {
+        // (A fixed number of variable-length arrays: that number of them.)
+        Str one = variable_bytes(e, c.a, depth + 1);
+        if (one.len == 0) return Str{};
+        ensure_block(e);
+        Str made = temp_name(e);
+        putf(e->out, "  %.*s = mul i64 %u, %.*s\n", S(made), c.b, S(one));
+        return made;
+    }
     for (u32 i = 0; i < e->variable_count; ++i) {
         if (e->variable_bounds[i] == c.b) count = e->variable_counts[i];
     }
@@ -17280,7 +17339,7 @@ Str variable_bytes(Emit* e, QualType type, u32 depth) {
 // `type` is not one.
 bool variable_array_size(Emit* e, QualType type, Val* size) {
     Sema* s = e->s;
-    if (type == 0 || !is_variable_array(s, type)) return false;
+    if (type == 0 || !contains_variable_array(s, type)) return false;
     Str bytes = variable_bytes(e, type, 0);
     if (bytes.len == 0) return false;
     Val v = {};
@@ -17451,7 +17510,7 @@ void declare_local(Emit* e, u32 decl, bool made_now = false) {
         fail(e, "a local variable with no type");
         return;
     }
-    if (is_variable_array(s, type)) {
+    if (contains_variable_array(s, type)) {
         variable_array(e, decl, type);
         return;
     }
@@ -20042,7 +20101,7 @@ void put_local_slots(Emit* e, u32 node, u32 depth) {
                 fail(e, "a local variable with no type");
                 return;
             }
-            if (is_variable_array(s, type)) continue;  // (made where it is declared)
+            if (contains_variable_array(s, type)) continue;  // (made where it is declared)
             if (made_in_result(e, decl)) {
                 // (Made where the result is, which the return statements return.)
                 putf(e->out, "  %%v%u = getelementptr inbounds i8, ptr %%ret, i64 0\n", decl);

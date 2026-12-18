@@ -1701,6 +1701,12 @@ Answer assignable_by_conversion(Sema* s, QualType cls, QualType source) {
 }
 }  // namespace
 
+// Whether class `type` has a pure virtual function that is not overridden.
+bool class_is_abstract(Sema* s, QualType type) {
+    Why why = Why::None;
+    return class_trait(s, Trait::IsAbstract, type, &why) == Answer::Yes;
+}
+
 // What the constructor chosen for some arguments says of making the class from them: no where
 // none takes them or the one chosen is deleted, or, asked from `outside` the class (a trait), is
 // not public; yes where it is one the class declares. (One it does not declare: not told here,

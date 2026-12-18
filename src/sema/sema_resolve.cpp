@@ -1045,6 +1045,61 @@ bool specifier_has_body(const Sema* s, u32 t, u32 after) {
 // decl-specifiers: the type they name with its qualifiers, or 0 if they name none (a
 // constructor). Stops at the first token that cannot continue them, and at a name once a type
 // has been seen: that name is the declarator's.
+// What one of clang's type-transform builtins ("__remove_cvref(T)", "__add_pointer(T)") makes of
+// the operand type; 0 where the operand is not one it applies to.
+static QualType apply_type_transform(Sema* s, Str name, QualType operand) {
+    auto is = [&](const char* spelling) { return str_eq(name, str_from_cstr(spelling)); };
+    QualType whole = canonical(s, operand);
+    const Type ct = canonical_type(s, operand);
+    const bool is_ref = ct.kind == TypeKind::LValueRef || ct.kind == TypeKind::RValueRef;
+    QualType referred = is_ref ? canonical(s, ct.a) : whole;
+    const Type rt = canonical_type(s, referred);
+    if (is("__remove_const")) return whole & ~kQualConst;
+    if (is("__remove_volatile")) return whole & ~kQualVolatile;
+    if (is("__remove_cv")) return whole & ~(kQualConst | kQualVolatile);
+    if (is("__remove_reference")) return referred;
+    if (is("__remove_cvref")) return referred & ~(kQualConst | kQualVolatile);
+    if (is("__remove_pointer")) return rt.kind == TypeKind::Pointer ? canonical(s, rt.a) : referred;
+    if (is("__remove_extent")) return rt.kind == TypeKind::Array ? canonical(s, rt.a) : referred;
+    if (is("__remove_all_extents")) {
+        QualType x = referred;
+        for (u32 steps = 0; steps < 16 && type_of(s, x).kind == TypeKind::Array; ++steps) x = canonical(s, type_of(s, x).a);
+        return x;
+    }
+    if (is("__add_lvalue_reference") || is("__add_rvalue_reference")) {
+        const bool rvalue = is("__add_rvalue_reference");
+        if (is_ref) return ct.kind == TypeKind::LValueRef || !rvalue ? type_reference(s, canonical(s, ct.a), false) : whole;
+        if (rt.kind == TypeKind::Builtin && rt.builtin == Builtin::Void) return whole;
+        if (rt.kind == TypeKind::Function && (rt.flags & (kTypeConst | kTypeVolatile | kTypeRefLValue | kTypeRefRValue))) return whole;
+        return type_reference(s, whole, rvalue);
+    }
+    if (is("__add_pointer")) {
+        if (rt.kind == TypeKind::Function && (rt.flags & (kTypeConst | kTypeVolatile | kTypeRefLValue | kTypeRefRValue))) return referred;
+        return type_pointer(s, referred);
+    }
+    if (is("__decay")) {
+        if (rt.kind == TypeKind::Array) return type_pointer(s, canonical(s, rt.a));
+        if (rt.kind == TypeKind::Function) return type_pointer(s, referred);
+        return referred & ~(kQualConst | kQualVolatile);
+    }
+    if (is("__make_signed") || is("__make_unsigned")) {
+        const bool to_unsigned = is("__make_unsigned");
+        if (rt.kind != TypeKind::Builtin) return 0;
+        Builtin result = Builtin::None;
+        switch (rt.builtin) {
+            case Builtin::Char: case Builtin::SChar: case Builtin::UChar: result = to_unsigned ? Builtin::UChar : Builtin::SChar; break;
+            case Builtin::Short: case Builtin::UShort: result = to_unsigned ? Builtin::UShort : Builtin::Short; break;
+            case Builtin::Int: case Builtin::UInt: result = to_unsigned ? Builtin::UInt : Builtin::Int; break;
+            case Builtin::Long: case Builtin::ULong: result = to_unsigned ? Builtin::ULong : Builtin::Long; break;
+            case Builtin::LongLong: case Builtin::ULongLong: result = to_unsigned ? Builtin::ULongLong : Builtin::LongLong; break;
+            case Builtin::Int128: case Builtin::UInt128: result = to_unsigned ? Builtin::UInt128 : Builtin::Int128; break;
+            default: return 0;
+        }
+        return type_builtin(s, result) | (qt_quals(referred) & (kQualConst | kQualVolatile));
+    }
+    return 0;
+}
+
 QualType read_specifiers(Reader* r) {
     Sema* s = r->s;
     u32 quals = 0;
@@ -1207,6 +1262,26 @@ QualType read_specifiers(Reader* r) {
                     }
                     named = type_unresolved(s, Why::Auto, t);
                     break;
+                }
+                case Kw::type_transform: {
+                    if (named != 0 || base != Builtin::None) goto done;
+                    if (!(t + 1 < r->end && tok_is(s, t + 1, Tok::LParen))) {
+                        r->pos = t + 1;
+                        named = type_unresolved(s, Why::Syntax, t);
+                        continue;
+                    }
+                    u32 close = skip_group(s, t + 1, r->end);
+                    r->pos = close;
+                    QualType operand = read_type_id(s, t + 2, close - 1, r->env);
+                    if (operand == 0) {
+                        named = type_unresolved(s, Why::Syntax, t);
+                    } else if (is_unresolved(s, operand)) {
+                        named = type_unresolved(s, unresolved_why(s, operand), t);
+                    } else {
+                        QualType made = apply_type_transform(s, ident_text(s, tok_at(s, t).ident), operand);
+                        named = made != 0 ? made : type_unresolved(s, Why::Substitution, t);
+                    }
+                    continue;
                 }
                 case Kw::underlying_type: {
                     if (named != 0 || base != Builtin::None) goto done;

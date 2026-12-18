@@ -701,7 +701,9 @@ UbaStats uba_stop(Uba* uba, bool print_summary) {
     }
     if (uba->coordinator_thread_started) ucc::os_thread_join(&uba->coordinator_thread);
     if (uba->coordinator) uba->coordinator_api.destroy(uba->coordinator);
-    if (uba->session && print_summary) api.SessionServer_PrintSummary(uba->session);
+    // UBA's summary counts only what went to agents; with none sent it is all zeros (a "Wall Time
+    // 0ms" that reads like the build's), so it is left out.
+    if (uba->session && print_summary && atomic_load(&uba->stats.sent) != 0) api.SessionServer_PrintSummary(uba->session);
     if (uba->network) api.NetworkServer_Stop(uba->network);
     if (uba->session) api.SessionServer_Destroy(uba->session);
     if (uba->storage) api.StorageServer_Destroy(uba->storage);

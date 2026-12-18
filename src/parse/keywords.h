@@ -36,7 +36,7 @@ namespace uc {
     X(extension, "__extension__") X(typeof_, "__typeof__") X(uuidof, "__uuidof") X(interface_, "__interface") \
     X(super, "__super") X(if_exists, "__if_exists") X(if_not_exists, "__if_not_exists") X(noop, "__noop") \
     X(single_inheritance, "__single_inheritance") X(multiple_inheritance, "__multiple_inheritance") \
-    X(virtual_inheritance, "__virtual_inheritance") X(underlying_type, "__underlying_type") \
+    X(virtual_inheritance, "__virtual_inheritance") X(underlying_type, "__underlying_type") X(type_transform, "__add_lvalue_reference") \
     X(builtin_offsetof, "__builtin_offsetof") X(builtin_va_arg, "__builtin_va_arg") \
     X(builtin_bit_cast, "__builtin_bit_cast") X(builtin_choose_expr, "__builtin_choose_expr") \
     X(builtin_types_compatible_p, "__builtin_types_compatible_p") X(thread, "__thread") \
@@ -52,6 +52,7 @@ namespace uc {
     X("_vectorcall", vectorcall_) X("__inline", inline_) X("__inline__", inline_) X("_inline", inline_) \
     X("__restrict__", restrict_) X("__const", const_) X("__const__", const_) X("__volatile", volatile_) \
     X("__volatile__", volatile_) X("__signed", signed_) X("__signed__", signed_) X("__typeof", typeof_) X("__typeof_unqual", typeof_) X("__typeof_unqual__", typeof_) \
+    X("__add_rvalue_reference", type_transform) X("__add_pointer", type_transform) X("__remove_cv", type_transform) X("__remove_const", type_transform) X("__remove_volatile", type_transform) X("__remove_cvref", type_transform) X("__remove_reference", type_transform) X("__remove_pointer", type_transform) X("__remove_extent", type_transform) X("__remove_all_extents", type_transform) X("__decay", type_transform) X("__make_signed", type_transform) X("__make_unsigned", type_transform) \
     X("__decltype", decltype_) X("__auto_type", auto_) X("_Static_assert", static_assert_) X("_Thread_local", thread_local_) \
     X("__wchar_t", wchar_t_) X("_Bool", bool_) X("__nullptr", nullptr_) X("__char8_t", char8_t_) \
     X("_int8", int8) X("_int16", int16) X("_int32", int32) X("_int64", int64) X("_uuidof", uuidof) \

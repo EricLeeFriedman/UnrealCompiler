@@ -229,6 +229,17 @@ u32 memory_load_percent() {
     return GlobalMemoryStatusEx(&status) ? status.dwMemoryLoad : 0;
 }
 
+static u64 filetime_u64(const FILETIME& t) { return (static_cast<u64>(t.dwHighDateTime) << 32) | t.dwLowDateTime; }
+
+bool cpu_times(CpuTimes* times) {
+    FILETIME idle = {}, kernel = {}, user = {};
+    if (!GetSystemTimes(&idle, &kernel, &user)) return false;
+    // Kernel time includes the idle time.
+    times->total = filetime_u64(kernel) + filetime_u64(user);
+    times->busy = times->total - filetime_u64(idle);
+    return true;
+}
+
 // ---------------------------------------------------------------- child processes
 
 static const DWORD kPipeBufferBytes = 64 * 1024;
@@ -433,6 +444,11 @@ SpawnResult spawn_and_wait(Spawner* spawner, Arena* arena, const SpawnDesc& desc
                                                 sizeof(totals), nullptr)) {
         // Both count 100 ns ticks.
         result.cpu_ns = static_cast<u64>(totals.TotalUserTime.QuadPart + totals.TotalKernelTime.QuadPart) * 100;
+        // Committed memory at its most, of the process and those it started; the scheduler
+        // keeps it in the history to tell whether the action fits next time.
+        JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits = {};
+        if (QueryInformationJobObject(accounting, JobObjectExtendedLimitInformation, &limits, sizeof(limits), nullptr))
+            result.peak_bytes = limits.PeakJobMemoryUsed;
     } else if (GetProcessTimes(process.hProcess, &created_at, &exited_at, &kernel, &user)) {
         u64 ticks = ((static_cast<u64>(kernel.dwHighDateTime) << 32) | kernel.dwLowDateTime) +
                     ((static_cast<u64>(user.dwHighDateTime) << 32) | user.dwLowDateTime);

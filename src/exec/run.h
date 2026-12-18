@@ -13,6 +13,16 @@ namespace uc::exec {
 // the others into the page file, which costs far more than waiting for one to finish.
 constexpr u32 kDefaultMemoryLimitPercent = 90;
 
+// Adaptive job count. A fixed one per physical core left a 24-thread machine's CPU about 65%
+// busy, because actions wait on files and processes start and end. Above that floor, one more
+// action may start each time the CPU, smoothed over about a second, is less busy than this,
+// every slot is taken and memory has room; up to the ceiling (RunOptions::max_jobs).
+constexpr u32 kDefaultCpuTargetPercent = 95;
+// The controller raises the count only this far below the memory brake, and lowers it again
+// (only for starting further actions: a running one is never stopped) past it.
+constexpr u32 kAdaptiveMemoryMarginPercent = 10;
+constexpr u32 kDefaultAdaptIntervalMs = 500;  // how often the CPU is read
+
 // Carries out one action and waits for it. Called from worker threads, each with its own arena,
 // which holds the returned output until the action has been reported. The default starts the
 // action's command; tests substitute their own.
@@ -38,6 +48,12 @@ UC_ASSERT_PLAIN_DATA(RemoteRunner);
 
 struct RunOptions {
     u32 jobs;            // actions at once; 0 = default_job_count()
+    // The ceiling of the adaptive job count. 0 = default_max_job_count() when `jobs` is 0, and
+    // `jobs` (no adapting) when it is not. No higher than `jobs` turns adapting off.
+    u32 max_jobs;
+    u32 cpu_target_percent;     // start more while the CPU is less busy than this; 0 = kDefaultCpuTargetPercent
+    u32 adapt_interval_ms;      // 0 = kDefaultAdaptIntervalMs
+    bool (*cpu_times)(CpuTimes*);  // null = cpu_times. For tests.
     bool stop_on_error;  // after the first failure start nothing new (running actions finish)
     bool quiet;          // print only failures
     // The memory brake: while this much of physical memory is in use, in percent, no further
@@ -77,6 +93,10 @@ struct RunSummary {
     u32 skipped;
     u32 peak_running;  // actions running at once, here and on agents, at the most
     u32 memory_holds;  // times the memory brake began holding actions back
+    u32 max_jobs;      // the adaptive ceiling; equal to `jobs` when not adapting
+    u32 peak_jobs;     // the most job slots the controller opened (at least `jobs`)
+    u32 raises;        // times it opened another
+    u32 lowers;        // times memory made it close one
     u32 remote;        // actions that ran on agents
     u32 returned;      // actions agents gave back, which then ran here
     u64 wall_ns;
@@ -88,6 +108,8 @@ UC_ASSERT_PLAIN_DATA(RunSummary);
 // How many job slots run_graph gives `actions` actions: options.jobs, or default_job_count(),
 // but no more than there are actions or than it can run, and at least 1.
 u32 run_job_count(const RunOptions& options, u32 actions);
+// The adaptive ceiling for the same: at least run_job_count's answer.
+u32 run_max_job_count(const RunOptions& options, u32 actions);
 // The most job slots run_graph runs, whatever options.jobs asks for, and the most remote slots.
 constexpr u32 kMaxJobs = 256;
 constexpr u32 kMaxRemoteJobs = 1024;

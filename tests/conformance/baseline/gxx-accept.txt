@@ -1366,6 +1366,7 @@ cpp0x/variadic116.C
 cpp0x/variadic117.C
 cpp0x/variadic12.C
 cpp0x/variadic120.C
+cpp0x/variadic121.C
 cpp0x/variadic122.C
 cpp0x/variadic123.C
 cpp0x/variadic124.C

@@ -7625,6 +7625,9 @@ std/utilities/variant/variant.variant/variant.mod/emplace_type_init_list_args.pa
 std/utilities/variant/variant.variant/variant.status/index.pass.cpp
 std/utilities/variant/variant.variant/variant.status/valueless_by_exception.pass.cpp
 std/utilities/variant/variant.variant/variant.swap/swap.pass.cpp
+std/utilities/variant/variant.visit.member/robust_against_adl.pass.cpp
+std/utilities/variant/variant.visit.member/visit.pass.cpp
+std/utilities/variant/variant.visit.member/visit_return_type.pass.cpp
 std/utilities/variant/variant.visit/robust_against_adl.pass.cpp
 std/utilities/variant/variant.visit/visit.pass.cpp
 std/utilities/variant/variant.visit/visit_return_type.pass.cpp

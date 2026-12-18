@@ -2060,6 +2060,16 @@ void add_candidate(Set* set, u32 decl, u32 inst, const Expr* object, const Expr*
         return;
     }
     c.decl = fn;
+    // "obj.f(args)" of a function declared "f(this Self&& self, ...)": the object is its first
+    // argument, which is not judged here: the call is not known.
+    for (u32 child = p->decls.data[fn].first_child; child != 0; child = p->decls.data[child].next) {
+        if (p->decls.data[child].kind != DeclKind::Param) continue;
+        if (p->decls.data[child].reserved & kParamExplicitObject) {
+            set->list.push(c);
+            return;
+        }
+        break;
+    }
     bool deduced = false;
     if (c.is_template) {
         // First what is cheap to see: a parameter that could not take its argument whatever

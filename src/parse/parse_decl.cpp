@@ -983,7 +983,7 @@ bool parameter_clause(Parser* p, Declarator* d, bool strict, u32* proto_out) {
     while (!at(p, Tok::RParen)) {
         if (eat(p, Tok::Ellipsis)) break;
         skip_attributes(p);
-        eat_kw(p, Kw::this_);
+        bool explicit_object = eat_kw(p, Kw::this_);
         if (at_identifier_list_name(p)) {
             // (Its type, int until a declaration says otherwise, is read from no specifiers.)
             u32 name_tok = p->pos;
@@ -1016,6 +1016,7 @@ bool parameter_clause(Parser* p, Declarator* d, bool strict, u32* proto_out) {
                             pd.is_pack ? kDeclPack : 0);
         adopt(p, &ds.orphans, param);
         adopt(p, &pd.params, param);
+        if (param != 0 && explicit_object) p->decls.data[param].reserved |= kParamExplicitObject;
         if (param != 0) {
             DeclSyntax* syntax = syntax_of(p, param);
             syntax->spec_first = ds.first_tok;

@@ -590,6 +590,7 @@ CodeGen/attr-error.c
 CodeGen/attr-func-def.c
 CodeGen/attr-function-return.cpp
 CodeGen/attr-leaf.c
+CodeGen/attr-loader-uninitialized.c
 CodeGen/attr-maybeundef-template.cpp
 CodeGen/attr-maybeundef.c
 CodeGen/attr-minsize.cpp
@@ -993,6 +994,8 @@ CodeGen/pragma-visibility.c
 CodeGen/preferred_name-chain.cpp
 CodeGen/preferred_name.cpp
 CodeGen/prefetch-addr-spaces.c
+CodeGen/private-extern-redef.c
+CodeGen/private-extern.c
 CodeGen/ps4-dllimport-dllexport.c
 CodeGen/pseudo-probe-emit.c
 CodeGen/push-hidden-visibility-subclass.cpp
@@ -1088,6 +1091,7 @@ CodeGen/vector-scalar.c
 CodeGen/vector.c
 CodeGen/vectorcall.c
 CodeGen/vfprintf.c
+CodeGen/visibility.c
 CodeGen/vla-2.c
 CodeGen/vla-3.c
 CodeGen/vla.c

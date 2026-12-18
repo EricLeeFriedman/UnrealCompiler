@@ -54,7 +54,7 @@ namespace uc {
     X("__volatile__", volatile_) X("__signed", signed_) X("__signed__", signed_) X("__typeof", typeof_) X("__typeof_unqual", typeof_) X("__typeof_unqual__", typeof_) \
     X("__add_rvalue_reference", type_transform) X("__add_pointer", type_transform) X("__remove_cv", type_transform) X("__remove_const", type_transform) X("__remove_volatile", type_transform) X("__remove_cvref", type_transform) X("__remove_reference", type_transform) X("__remove_reference_t", type_transform) X("__remove_pointer", type_transform) X("__remove_extent", type_transform) X("__remove_all_extents", type_transform) X("__decay", type_transform) X("__make_signed", type_transform) X("__make_unsigned", type_transform) \
     X("__decltype", decltype_) X("__auto_type", auto_) X("_Static_assert", static_assert_) X("_Thread_local", thread_local_) \
-    X("__wchar_t", wchar_t_) X("_Bool", bool_) X("__nullptr", nullptr_) X("__char8_t", char8_t_) \
+    X("__private_extern__", extern_) X("__wchar_t", wchar_t_) X("_Bool", bool_) X("__nullptr", nullptr_) X("__char8_t", char8_t_) \
     X("_int8", int8) X("_int16", int16) X("_int32", int32) X("_int64", int64) X("_uuidof", uuidof) \
     X("_declspec", declspec) X("__FUNCSIG__", func_name) X("__FUNCDNAME__", func_name) \
     X("__PRETTY_FUNCTION__", func_name) X("__func__", func_name) X("L__FUNCTION__", func_name) \

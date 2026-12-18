@@ -41,8 +41,7 @@ struct Runner {
     u32 running;
     u32 running_local;  // of `running`, those on this machine (the memory brake counts these)
     bool stopping;
-    u32 workers_waiting;  // worker threads that have started and wait for `go`
-    bool go;              // every worker has started and the heap is sealed
+    bool go;  // every worker has started and the heap is sealed
     bool holding;         // the memory brake is on
     u32 memory_limit;     // percent; 100 = no brake
     u32 (*memory_load)();
@@ -355,8 +354,6 @@ static void end_action(Runner* r, Arena* arena, u32 index, const SpawnResult& sp
 }
 
 static void wait_for_go(Runner* r) {
-    ++r->workers_waiting;
-    cond_wake_all(&r->changed);
     while (!r->go) cond_wait(&r->changed, &r->lock);
 }
 
@@ -519,11 +516,10 @@ bool run_graph(Graph* graph, const RunOptions& options, RunActionFn run_action, 
         }
         ++running_workers;
     }
-    // From here until the workers are done, nothing may use the heap. Starting a thread may
-    // (the runtime allocates for it, and a sanitizer's start-up does), so the workers hold off
-    // until every one of them is running.
+    // From here until the workers are done, nothing may use the heap. os_thread_start returns
+    // once a thread is past the runtime's start-up, which may allocate; the workers hold off until
+    // the heap is sealed, so all their work is checked.
     lock_acquire(&r->lock);
-    while (r->workers_waiting != running_workers) cond_wait(&r->changed, &r->lock);
     heap_seal();
     r->go = true;
     cond_wake_all(&r->changed);

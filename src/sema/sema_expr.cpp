@@ -1127,7 +1127,9 @@ Expr string_type(Sema* s, const Node& n, u32* suffixed = nullptr) {
         if (!string_units(s, tok_at(s, t), builtin_size(element), &one)) return unknown();
         units += one;
     }
-    return lvalue(type_array(s, type_builtin(s, element) | kQualConst, units + 1, false));
+    Expr result = lvalue(type_array(s, type_builtin(s, element) | kQualConst, units + 1, false));
+    result.is_string = element == Builtin::Char;
+    return result;
 }
 
 
@@ -9415,10 +9417,10 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
 static void keep_type(Typer* t, u32 node, Expr e) {
     Sema* s = t->s;
     if (t->body_inst != 0 || t->variant != 0) {
-        s->inst_exprs.put(node_key(t, node), u64{e.type} | (u64{e.category} << 32) | (u64{e.is_null} << 34) | (u64{e.bit_width} << 40));
+        s->inst_exprs.put(node_key(t, node), u64{e.type} | (u64{e.category} << 32) | (u64{e.is_null} << 34) | (u64{e.is_string} << 36) | (u64{e.bit_width} << 40));
     } else if (node < s->expr_types.count) {
         s->expr_types.data[node] = e.type != 0 ? e.type : 1;
-        s->expr_info.data[node] = static_cast<u8>(e.category | (e.is_null ? 4 : 0));
+        s->expr_info.data[node] = static_cast<u8>(e.category | (e.is_null ? 4 : 0) | (e.is_string ? 8 : 0));
         s->expr_bits.data[node] = e.bit_width;
     }
 }
@@ -9445,6 +9447,7 @@ Expr type_expr(Typer* t, u32 node, u32 depth) {
             e.type = static_cast<QualType>(*kept);
             e.category = static_cast<u8>((*kept >> 32) & 3);
             e.is_null = ((*kept >> 34) & 1) != 0;
+            e.is_string = ((*kept >> 36) & 1) != 0;
             e.bit_width = static_cast<u8>(*kept >> 40);
             // (Found not valid when it was typed: so again, "decltype(T::query(P{}), void())"
             // asked twice of one partial specialization's arguments.)
@@ -9454,7 +9457,7 @@ Expr type_expr(Typer* t, u32 node, u32 depth) {
         bool was_invalid = t->invalid;
         Expr e = type_expr_uncached(t, node, depth);
         bool found_invalid = t->invalid && !was_invalid;
-        s->inst_exprs.put(key, u64{e.type} | (u64{e.category} << 32) | (u64{e.is_null} << 34) | (u64{found_invalid} << 35) | (u64{e.bit_width} << 40));
+        s->inst_exprs.put(key, u64{e.type} | (u64{e.category} << 32) | (u64{e.is_null} << 34) | (u64{found_invalid} << 35) | (u64{e.is_string} << 36) | (u64{e.bit_width} << 40));
         return e;
     }
     // Kept by node: an operand is asked about by each expression above it.
@@ -9467,6 +9470,7 @@ Expr type_expr(Typer* t, u32 node, u32 depth) {
                 u8 info = s->expr_info.data[node];
                 e.category = info & 3;
                 e.is_null = (info & 4) != 0;
+                e.is_string = (info & 8) != 0;
                 e.bit_width = s->expr_bits.data[node];
             }
             return e;
@@ -9475,7 +9479,7 @@ Expr type_expr(Typer* t, u32 node, u32 depth) {
     Expr e = type_expr_uncached(t, node, depth);
     if (node < s->expr_types.count) {
         s->expr_types.data[node] = e.type != 0 ? e.type : 1;
-        s->expr_info.data[node] = static_cast<u8>(e.category | (e.is_null ? 4 : 0));
+        s->expr_info.data[node] = static_cast<u8>(e.category | (e.is_null ? 4 : 0) | (e.is_string ? 8 : 0));
         s->expr_bits.data[node] = e.bit_width;
     }
     return e;

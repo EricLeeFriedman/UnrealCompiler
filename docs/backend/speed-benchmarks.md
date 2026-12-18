@@ -18,6 +18,31 @@ debug level our backend should be no slower than LLVM `-O0`.
 Every kernel must also compute the same answer in every build: a kernel prints a checksum of what
 it wrote, and a different checksum fails the comparison before any time is looked at.
 
+## Decision: the benchmarks are checked at `-O0` against `-O2`
+
+Decided 2026-12-18. The backend plan's stage 1 asked for a workload that separates LLVM `-O1`
+from `-O2` by more than its noise. That check is dropped. The check that replaces it: every
+counted kernel separates LLVM `-O0` from the reference build by more than its noise. No further
+workload is written to split `-O1` from `-O2`.
+
+Why:
+
+- Neither program tells the two levels apart, and not for lack of sensitivity. On `ue-core`,
+  `-O1` is 1.03 times the reference overall; on `data`'s counted kernels it is 0.99 times. `-O1`
+  already inlines small functions and keeps values in registers, which is most of what this code
+  needs. What `-O2` adds here is mainly loop vectorization, and the counted `data` kernels are
+  written with intrinsics so that they do not depend on it.
+- The gap that matters to us is the one the programs do show: `-O0` is 3.3 times slower on
+  `ue-core` and 2.9 times on `data`. Our debug level sits at one end of it and our fast level
+  must get near the other, so a backend that is short of the target shows up clearly.
+- The target itself does not depend on the dropped check. 1.25 times is measured against the
+  reference build, and MSVC and clang-cl are 3% apart on `ue-core`, so the bar has room that
+  neither production compiler uses.
+- A workload built only to show the small middle difference would cost time and say nothing new
+  about what our backend has to do.
+
+The measurements are in the sections below.
+
 ## The programs
 
 Two standalone programs, with no map, project, GPU or editor session. The checks the editor

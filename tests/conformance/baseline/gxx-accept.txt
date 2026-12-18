@@ -2210,6 +2210,7 @@ cpp2a/concepts-requires29a.C
 cpp2a/concepts-requires3.C
 cpp2a/concepts-requires30.C
 cpp2a/concepts-requires31.C
+cpp2a/concepts-requires32.C
 cpp2a/concepts-requires35.C
 cpp2a/concepts-requires36.C
 cpp2a/concepts-requires37.C

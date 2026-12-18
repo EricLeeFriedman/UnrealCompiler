@@ -51,7 +51,7 @@ namespace uc {
     X("_cdecl", cdecl_) X("_stdcall", stdcall_) X("_fastcall", fastcall_) X("_thiscall", thiscall_) \
     X("_vectorcall", vectorcall_) X("__inline", inline_) X("__inline__", inline_) X("_inline", inline_) \
     X("__restrict__", restrict_) X("__const", const_) X("__const__", const_) X("__volatile", volatile_) \
-    X("__volatile__", volatile_) X("__signed", signed_) X("__signed__", signed_) X("__typeof", typeof_) \
+    X("__volatile__", volatile_) X("__signed", signed_) X("__signed__", signed_) X("__typeof", typeof_) X("__typeof_unqual", typeof_) X("__typeof_unqual__", typeof_) \
     X("__decltype", decltype_) X("__auto_type", auto_) X("_Static_assert", static_assert_) X("_Thread_local", thread_local_) \
     X("__wchar_t", wchar_t_) X("_Bool", bool_) X("__nullptr", nullptr_) X("__char8_t", char8_t_) \
     X("_int8", int8) X("_int16", int16) X("_int32", int32) X("_int64", int64) X("_uuidof", uuidof) \

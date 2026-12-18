@@ -64,7 +64,7 @@ void keyword_table_init(KeywordTable* table, PpSession* session, Arena* arena) {
                 if (!underscore) kw = Kw::none;
                 break;
             case Kw::catch_: case Kw::char8_t_: case Kw::char16_t_: case Kw::char32_t_: case Kw::class_: case Kw::concept_:
-            case Kw::consteval_: case Kw::constexpr_: case Kw::constinit_: case Kw::const_cast_: case Kw::co_await_:
+            case Kw::consteval_: case Kw::constinit_: case Kw::const_cast_: case Kw::co_await_:
             case Kw::co_return_: case Kw::co_yield_: case Kw::decltype_: case Kw::delete_: case Kw::dynamic_cast_:
             case Kw::explicit_: case Kw::export_: case Kw::false_: case Kw::friend_: case Kw::mutable_: case Kw::namespace_:
             case Kw::new_: case Kw::noexcept_: case Kw::nullptr_: case Kw::operator_: case Kw::private_: case Kw::protected_:

@@ -31,6 +31,7 @@ C/C99/n725.c
 C/drs/dr411.c
 C/drs/dr464.c
 C/drs/dr483.c
+CXX/basic/basic.def.odr/p1-var.cpp
 CXX/basic/basic.link/p6.cpp
 CXX/basic/basic.lookup/basic.lookup.argdep/p2-template-id.cpp
 CXX/basic/basic.lookup/basic.lookup.argdep/p4-friend-in-reachable-class.cpp

@@ -7,8 +7,6 @@
 
 namespace uc::exec {
 
-static const u32 kMaxWorkers = 256;
-static const u32 kMaxRemoteWorkers = 1024;
 static const u64 kWorkerArenaReserve = gigabytes(1);  // one action's captured output
 
 struct Runner;
@@ -258,6 +256,7 @@ static void end_action(Runner* r, Arena* arena, u32 index, const SpawnResult& sp
     result->peak_bytes = spawn.peak_bytes;
     result->state = ok ? ActionState::Succeeded : ActionState::Failed;
     r->summary.cpu_ns += spawn.cpu_ns;
+    r->summary.busy_ns += spawn.wall_ns;
     if (remote) ++r->summary.remote;
     --r->running;
     if (!remote) --r->running_local;
@@ -386,6 +385,11 @@ static void worker_main(void* param) {
     }
 }
 
+u32 run_job_count(const RunOptions& options, u32 actions) {
+    u32 jobs = options.jobs ? options.jobs : default_job_count();
+    return max_of<u32>(1, min_of(jobs, min_of(actions, kMaxJobs)));
+}
+
 bool run_graph(Graph* graph, const RunOptions& options, RunActionFn run_action, void* context,
                Slice<ActionResult>* results, RunSummary* summary) {
     u32 n = graph->actions.count;
@@ -394,7 +398,7 @@ bool run_graph(Graph* graph, const RunOptions& options, RunActionFn run_action, 
     r->options = options;
     r->memory_limit = options.memory_limit_percent ? options.memory_limit_percent : kDefaultMemoryLimitPercent;
     r->memory_load = options.memory_load ? options.memory_load : memory_load_percent;
-    u32 remote_slots = options.remote.take_slot && options.remote.run ? min_of(options.remote.slots, kMaxRemoteWorkers) : 0;
+    u32 remote_slots = options.remote.take_slot && options.remote.run ? min_of(options.remote.slots, kMaxRemoteJobs) : 0;
     r->options.remote.slots = remote_slots;
     r->run_action = run_action;
     r->context = context;
@@ -411,8 +415,7 @@ bool run_graph(Graph* graph, const RunOptions& options, RunActionFn run_action, 
         if (r->missing[i] == 0) ready_push(r, &graph->scratch, i);
     }
 
-    u32 jobs = options.jobs ? options.jobs : default_job_count();
-    jobs = max_of<u32>(1, min_of(jobs, min_of(n, kMaxWorkers)));
+    u32 jobs = run_job_count(options, n);
     r->summary.jobs = jobs;
     r->started_ns = ucc::os_now_ns();
 

@@ -75,14 +75,22 @@ struct RunSummary {
     u32 succeeded;
     u32 failed;
     u32 skipped;
-    u32 peak_running;
+    u32 peak_running;  // actions running at once, here and on agents, at the most
     u32 memory_holds;  // times the memory brake began holding actions back
     u32 remote;        // actions that ran on agents
     u32 returned;      // actions agents gave back, which then ran here
     u64 wall_ns;
-    u64 cpu_ns;  // of the processes that were run
+    u64 cpu_ns;   // of the processes that were run
+    u64 busy_ns;  // the actions' wall times added up: over wall_ns, how many ran at once on average
 };
 UC_ASSERT_PLAIN_DATA(RunSummary);
+
+// How many job slots run_graph gives `actions` actions: options.jobs, or default_job_count(),
+// but no more than there are actions or than it can run, and at least 1.
+u32 run_job_count(const RunOptions& options, u32 actions);
+// The most job slots run_graph runs, whatever options.jobs asks for, and the most remote slots.
+constexpr u32 kMaxJobs = 256;
+constexpr u32 kMaxRemoteJobs = 1024;
 
 // What the default RunActionFn needs.
 struct ActionRunner {

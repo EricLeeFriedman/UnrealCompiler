@@ -1288,6 +1288,13 @@ bool at_decl_specifier_keyword(Kw k) {
     }
 }
 
+// Whether `decl` is a typedef of a function type written "typedef R F(args);": its name is followed by "(".
+static bool names_function_typedef(const Parser* p, u32 decl) {
+    if (decl == 0 || p->decls.data[decl].kind != DeclKind::Typedef) return false;
+    u32 tok = p->decls.data[decl].tok;
+    return tok != 0 && tok + 1 < p->toks.count && p->toks.data[tok + 1].kind == Tok::LParen;
+}
+
 u32 declaring_scope(const Parser* p, const Declarator* d) {
     return scope_for_declaration(p, d->redirect_scope != 0 ? d->outer_scope : p->scope);
 }
@@ -1330,7 +1337,8 @@ u32 declare_entity(Parser* p, DeclSpec* ds, Declarator* d, DeclCtx ctx) {
     bool qualified = d->qualifier_scope != 0 || (d->flags & kNameQualified);
     if (ds->is_typedef) {
         kind = DeclKind::Typedef;
-    } else if (d->is_function) {
+    } else if (d->is_function || (d->plain && !ds->is_friend && names_function_typedef(p, ds->type_decl))) {
+        // ("typedef int F(int); F f;" declares a function f.)
         kind = DeclKind::Function;
     } else if (ctx == DeclCtx::Class && !ds->is_static && !qualified) {
         kind = DeclKind::Field;

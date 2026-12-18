@@ -86,6 +86,7 @@ conversion/cond1.C
 conversion/cond2.C
 conversion/cond3.C
 conversion/cond6.C
+conversion/memfn1.C
 conversion/op2.C
 conversion/pr59879.C
 conversion/ptrmem1.C

@@ -552,6 +552,7 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::FriendDefinedInLocalClass: return "a friend function is defined in a class defined inside a function";
         case DiagCode::QualifiedFriendDefinition: return "a friend function definition is written with a qualified name";
         case DiagCode::ReferenceWithoutInitializer: return "a reference variable is declared without an initializer";
+        case DiagCode::LocalOfEnclosingFunction: return "a function of a local class uses a local variable of the function around the class";
         case DiagCode::ThisOutsideMember: return "'this' used in a function that is not a non-static member function";
         case DiagCode::MemberWithoutObject: return "a member function that is not static is called without an object";
         case DiagCode::MemberInitializerName: return "a member initializer names no member or base class";

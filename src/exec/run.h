@@ -17,7 +17,7 @@ constexpr u32 kDefaultMemoryLimitPercent = 90;
 // busy, because actions wait on files and processes start and end. Above that floor, one more
 // action may start each time the CPU, smoothed over about a second, is less busy than this,
 // every slot is taken and memory has room; up to the ceiling (RunOptions::max_jobs).
-constexpr u32 kDefaultCpuTargetPercent = 95;
+constexpr u32 kDefaultCpuTargetPercent = 100;
 // The controller raises the count only this far below the memory brake, and lowers it again
 // (only for starting further actions: a running one is never stopped) past it.
 constexpr u32 kAdaptiveMemoryMarginPercent = 10;

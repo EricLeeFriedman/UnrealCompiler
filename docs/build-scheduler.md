@@ -391,7 +391,7 @@ and `ucc-build` starts more actions while the CPU has idle time:
 
 - It reads the whole machine's CPU use (`GetSystemTimes`) every 500 ms, while an action is ready
   and every slot is taken, and smooths it (half the last reading, half the new one).
-- While the CPU is less than 95% busy (`--cpu-target`), it opens one more slot, at most one a
+- While the CPU is less than 100% busy (`--cpu-target`), it opens one more slot, at most one a
   second so an action just started shows in the reading before the next. The ceiling is two per
   logical core (`--max-jobs`).
 - While memory in use is within 10 points of the memory brake (80% by default) it opens none, and

@@ -42,7 +42,7 @@ static const char kUsage[] =
     "                     the CPU has idle time; a number here fixes the count unless --max-jobs)\n"
     "  --max-jobs <n>     start more actions while the CPU has idle time, up to n (default: two per\n"
     "                     logical core; no more than --jobs turns this off)\n"
-    "  --cpu-target <p>   start more while the CPU is less than p% busy (default 95)\n"
+    "  --cpu-target <p>   start more while the CPU is less than p% busy (default 100)\n"
     "  --memory-limit <p> start nothing new while p% of memory is in use (default 90, 100 = never hold)\n"
     "  --stop-on-error    start nothing new after the first failure\n"
     "  --no-pch-debug-info  run PCH compiles exactly as UBT wrote them\n"

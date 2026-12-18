@@ -636,7 +636,7 @@ static void test_run_adaptive(Arena* arena) {
     graph_destroy(g);
 
     // A busy CPU: the floor only.
-    atomic_store(&g_cpu_busy_percent, 99u);
+    atomic_store(&g_cpu_busy_percent, 100u);
     g = load(arena, json.chars.data);
     FakeRun busy = {};
     busy.sleep_ms = 10;

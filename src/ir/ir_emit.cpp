@@ -20692,6 +20692,21 @@ bool decided_branch(Emit* e, u32 node, u32* taken, u32* init) {
         if (known) *init = kids[at];
     } else {
         known = eval_node(s, kids[at], e->typer.env, &value, &why);
+        if (!known) {
+            // (A variable or parameter of a class whose constexpr conversion reads nothing of it, "if constexpr (v)".)
+            u32 named = kids[at];
+            while (p->nodes.data[named].kind == NodeKind::Paren && p->nodes.data[named].first != 0) named = p->nodes.data[named].first;
+            const Node& nn = p->nodes.data[named];
+            if (nn.kind == NodeKind::Name && nn.ref != 0 && (p->decls.data[nn.ref].kind == DeclKind::Var || p->decls.data[nn.ref].kind == DeclKind::Param)) {
+                Expr typed = body_expr(&e->typer, named);
+                bool held = false;
+                if (typed.type != 0 && !is_unresolved(s, typed.type) && canonical_type(s, typed.type).kind == TypeKind::Record && object_condition(s, typed.type, e->typer.env, &held)) {
+                    known = true;
+                    value = Value{};
+                    value.bits = held ? 1 : 0;
+                }
+            }
+        }
     }
     if (pushed != 0) s->pack_subs.truncate(s->pack_subs.count - pushed);
     if (!known && cond.kind == NodeKind::DeclStmt) return false;

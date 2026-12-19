@@ -8704,6 +8704,22 @@ bool object_arg_converted(Sema* s, const TArg& in, QualType to, TArg* out) {
     return true;
 }
 
+bool object_condition(Sema* s, QualType type, Env env, bool* value) {
+    Eval e = {s, env, Why::None, nullptr, 0};
+    Temp temp = temp_begin(&s->scratch);
+    Cells own = {};
+    own.cap = kEvalCells;
+    own.data = push_array<Value>(&s->scratch, own.cap);
+    e.cells = &own;
+    Value object = {};
+    Value result = {};
+    bool ok = local_object(&e, canonical(s, type) & ~kQualMask, 0, &object, 0) && is_record_value(s, object) &&
+              cast_by_conversion(&e, object, type_builtin(s, Builtin::Bool), &result, 0) && result.object == 0 && !own_kind(s, result);
+    if (ok) *value = result.bits != 0;
+    temp_end(temp);
+    return ok;
+}
+
 bool eval_node_converted(Sema* s, u32 node, Env env, Value* out, Why* why) {
     if (!param_or_variable(s->p, s->p->nodes.data[node])) {
         *why = Why::Constant;

@@ -6857,6 +6857,7 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
         set_at = at;
         set_name = named;
     }
+    bool written_dependent = false;  // a template argument written names a parameter still unbound here
     auto resolve_now = [&]() -> OverloadResult {
         OverloadResult got = {};
         if (written_less != 0) {
@@ -6866,6 +6867,9 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
             Why why = Why::None;
             // The arguments are copied to Sema::targs by whoever keeps them.
             if (read_body_template_args(t, written_less, &written, &why)) {
+                for (u32 w = 0; w < written.count; ++w) {
+                    if (arg_is_dependent(s, written.data[w])) written_dependent = true;
+                }
                 s->lookup_before = with_adl ? target->tok : 0;
                 s->lookup_adl_all = t->body_inst != 0 || t->judging;
                 s->contrived_object = qualified_member;
@@ -6961,7 +6965,7 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
         // where it is only judged) and sema looked at every candidate. (Not for "(f)(x)": the functions a
         // using-declaration in the block brings in are not among the candidates of a call written so.)
         if (r.why == kWhyNoCandidate && !p->lang_c && callee.kind != NodeKind::Paren && !t->judging && !t->in_template && t->body_inst == 0 && s->unevaluated == 0 &&
-            (target->kind == NodeKind::Name || (target->kind == NodeKind::Member && object_or_null != nullptr && object.type != 0)) && set_at == ~0u && templates_at == ~0u && !any_list && written_less == 0) {
+            (target->kind == NodeKind::Name || (target->kind == NodeKind::Member && object_or_null != nullptr && object.type != 0)) && set_at == ~0u && templates_at == ~0u && !any_list && !written_dependent) {
             sema_report(s, target->tok, DiagSeverity::Error, DiagCode::NoMatchingFunction);
         }
     }

@@ -525,6 +525,7 @@ cpp0x/decltype-71879.C
 cpp0x/decltype-96652.C
 cpp0x/decltype-bitfield2.C
 cpp0x/decltype-call2.C
+cpp0x/decltype-call3.C
 cpp0x/decltype-call4.C
 cpp0x/decltype-call5.C
 cpp0x/decltype-call6.C
@@ -2120,6 +2121,7 @@ cpp23/explicit-obj-ops-mem-assignment.C
 cpp23/explicit-obj-ops-mem-call.C
 cpp23/explicit-obj-ops-mem-subscript.C
 cpp23/explicit-obj-ops-non-mem-dep.C
+cpp23/explicit-obj-ops-non-mem-non-dep.C
 cpp23/explicit-obj-ops-requires-mem.C
 cpp23/explicit-obj-ops-requires-non-mem.C
 cpp23/ext-floating1.C

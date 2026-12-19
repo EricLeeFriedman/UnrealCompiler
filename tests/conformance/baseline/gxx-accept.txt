@@ -1438,6 +1438,7 @@ cpp0x/variadic37.C
 cpp0x/variadic43.C
 cpp0x/variadic45.C
 cpp0x/variadic46.C
+cpp0x/variadic47.C
 cpp0x/variadic48.C
 cpp0x/variadic49.C
 cpp0x/variadic5.C

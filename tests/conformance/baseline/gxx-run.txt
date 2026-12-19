@@ -221,6 +221,7 @@ ext/builtin7.C
 ext/cleanup-2.C
 ext/cleanup-3.C
 ext/cleanup-4.C
+ext/complex3.C
 ext/complit4.C
 ext/cond2.C
 ext/cond3.C

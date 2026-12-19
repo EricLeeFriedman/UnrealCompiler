@@ -860,6 +860,12 @@ Conv convert_value(Sema* s, const Expr& arg, QualType to, bool user_ok, bool con
             return c.rank == Rank::None || c.rank == Rank::Unknown ? conv_of(Rank::Conversion) : c;
         }
     }
+    // (A complex number from a real or another complex one, and a real one from a complex one, as
+    // GCC takes them in C++: a conversion, so "f(1)" prefers "f(double)" to "f(_Complex int)".)
+    if ((t.kind == TypeKind::Complex && (is_number(f) || f.kind == TypeKind::Enum || f.kind == TypeKind::Complex)) || (f.kind == TypeKind::Complex && is_number(t))) {
+        // (To a complex number from a real one, worse than any standard conversion.)
+        return conv_of(t.kind == TypeKind::Complex && f.kind != TypeKind::Complex ? Rank::User : Rank::Conversion);
+    }
     return convert_value_cxx(s, arg, from, f, to, t, contextual);
 }
 

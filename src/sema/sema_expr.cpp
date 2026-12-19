@@ -9237,6 +9237,14 @@ Expr conditional_of(Sema* s, const Expr& a, const Expr& b, bool* invalid) {
         if (common == Builtin::None) return unknown();
         return prvalue(type_builtin(s, common));
     }
+    if ((pa.kind == TypeKind::Complex || pb.kind == TypeKind::Complex) && (pa.kind == TypeKind::Complex || is_arithmetic(pa)) && (pb.kind == TypeKind::Complex || is_arithmetic(pb))) {
+        // A complex number and a real or another complex one: the complex type of the two parts' usual arithmetic conversions.
+        Builtin ea = pa.kind == TypeKind::Complex ? canonical_type(s, pa.a).builtin : promoted(s, a);
+        Builtin eb = pb.kind == TypeKind::Complex ? canonical_type(s, pb.a).builtin : promoted(s, b);
+        Builtin common = common_type(ea, eb);
+        if (common == Builtin::None) return unknown();
+        return prvalue(type_complex(s, type_builtin(s, common)));
+    }
     // A pointer, or a pointer to a member ("c ? &T::f : 0", the safe-bool idiom), and a null
     // pointer constant.
     bool null_a = a.is_null || (pa.kind == TypeKind::Builtin && pa.builtin == Builtin::NullPtr);

@@ -2908,7 +2908,22 @@ bool deducible_from(Sema* s, u32 general, u32 special, u32 argc, bool swap = fal
         const Type ft = type_of(s, from);
         // A parameter pack takes whatever is left, and nothing but a pack is deduced from one:
         // so of two templates alike up to here, the one without the pack is the more specialized.
-        if (pt.kind == TypeKind::PackExpansion) return i + 1 == gt.c;
+        if (pt.kind == TypeKind::PackExpansion) {
+            // (Both a pack: what the special one repeats must give what the general one does, "const wrap<Args>&..." is
+            // not deducible from "const Args&...".)
+            if (ft.kind == TypeKind::PackExpansion && i + 1 == gt.c) {
+                QualType element = canonical(s, pt.a);
+                QualType given = canonical(s, ft.a);
+                const Type et = type_of(s, element);
+                const Type gt2 = type_of(s, given);
+                if (et.kind == TypeKind::LValueRef || et.kind == TypeKind::RValueRef) element = canonical(s, et.a);
+                if (gt2.kind == TypeKind::LValueRef || gt2.kind == TypeKind::RValueRef) given = canonical(s, gt2.a);
+                element &= ~kQualMask;
+                given &= ~kQualMask;
+                if (is_unresolved(s, element) && type_of(s, element).kind != TypeKind::Param && !deduce_type(&d, element, given, 0)) return false;
+            }
+            return i + 1 == gt.c;
+        }
         if (ft.kind == TypeKind::PackExpansion) return false;
         if (pt.kind == TypeKind::LValueRef || pt.kind == TypeKind::RValueRef) pattern = canonical(s, pt.a);
         if (ft.kind == TypeKind::LValueRef || ft.kind == TypeKind::RValueRef) from = canonical(s, ft.a);
@@ -3395,7 +3410,10 @@ static bool class_certainly_unrelated(Sema* s, QualType wanted, QualType given_t
     const Type w = type_of(s, canonical(s, wanted));
     const Type g0 = canonical_type(s, given_type);
     const Type given = g0.kind == TypeKind::LValueRef || g0.kind == TypeKind::RValueRef ? canonical_type(s, g0.a) : g0;
-    if (w.kind != TypeKind::Record || given.kind != TypeKind::Record || w.d == 0 || s->insts.data[w.d].tmpl == 0) return false;
+    if (w.kind != TypeKind::Record || w.d == 0 || s->insts.data[w.d].tmpl == 0) return false;
+    // (A number, an enumeration or a pointer is no specialization of a template, and deduction does not convert: "const wrap<Args>&" given an int.)
+    if ((given.kind == TypeKind::Builtin || given.kind == TypeKind::Enum || given.kind == TypeKind::Pointer) && is_unresolved(s, canonical(s, wanted))) return true;
+    if (given.kind != TypeKind::Record) return false;
     u32 tmpl_wanted = s->insts.data[w.d].tmpl;
     Entity stack[32] = {};
     u32 count = 0;

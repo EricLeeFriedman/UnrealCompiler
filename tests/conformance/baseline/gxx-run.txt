@@ -220,6 +220,7 @@ ext/cleanup-4.C
 ext/complit4.C
 ext/cond2.C
 ext/cond3.C
+ext/cond4.C
 ext/fnname1.C
 ext/fnname2.C
 ext/fnname3.C

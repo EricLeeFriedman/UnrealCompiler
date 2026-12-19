@@ -8379,8 +8379,49 @@ static bool pointer_to_other_class(Sema* s, QualType from, QualType to) {
 }
 
 // GNU's "a ?: b" of numbers or pointers: a, evaluated once, if it is true, else b.
-Val elvis_made(Emit* e, const Expr& typed, u32 first, u32 second) {
+Val elvis_made(Emit* e, const Expr& typed, u32 first, u32 second, Str into) {
     Scalar sc = scalar_of(e->s, typed.type);
+    const RecordLayout* layout = sc.kind == kNone && typed.category == kPrvalue ? plain_layout(e->s, typed.type) : nullptr;
+    if (layout != nullptr) {
+        // An object: the first operand made in a temporary, tested through its conversion function;
+        // the result is a copy of it, or else the second operand made in the result's place.
+        QualType cls = canonical(e->s, typed.type) & ~kQualMask;
+        Str held = temp_slot(e, layout->size, layout->align);
+        Str made = into.len != 0 ? into : temp_slot(e, layout->size, layout->align);
+        if (e->why != nullptr) return Val{};
+        object_into(e, first, held, cls);
+        if (e->why != nullptr) return Val{};
+        push_temp(e, held, cls);
+        Val object = {};
+        object.text = held;
+        object.type = cls;
+        object.is_lvalue = true;
+        Val flag = through_conversion(e, object, true, true);
+        if (e->why != nullptr) return Val{};
+        Str bit = to_scalar(e, flag.is_lvalue ? load(e, flag) : flag, Scalar{kBool, 8, false}, false);
+        if (e->why != nullptr) return Val{};
+        u32 yes = e->labels++;
+        u32 no = e->labels++;
+        u32 end = e->labels++;
+        branch_if(e, bit, yes, no);
+        begin_block(e, yes);
+        copy_object(e, made, held, cls, false, 0);
+        if (e->why != nullptr) return Val{};
+        branch(e, end);
+        begin_block(e, no);
+        ++e->conditional;
+        object_into(e, second, made, cls);
+        --e->conditional;
+        if (e->why != nullptr) return Val{};
+        branch(e, end);
+        begin_block(e, end);
+        Val v = {};
+        v.type = typed.type;
+        v.text = made;
+        v.is_lvalue = true;
+        if (into.len == 0) push_temp(e, made, cls);
+        return v;
+    }
     if (sc.kind == kNone || sc.kind == kVoid) return fail(e, "a conditional with no middle operand, of this type");
     if (typed.category != kPrvalue) {
         // (Of two lvalues, one of the two objects, "f() ?: x": its address.)
@@ -8449,7 +8490,7 @@ Val conditional_made(Emit* e, u32 node, Str into) {
     u32 first = n.first;
     u32 second = first != 0 ? s->p->nodes.data[first].next : 0;
     u32 third = second != 0 ? s->p->nodes.data[second].next : 0;
-    if (third == 0 && second != 0) return elvis_made(e, typed, first, second);
+    if (third == 0 && second != 0) return elvis_made(e, typed, first, second, into);
     if (third == 0) return fail(e, "a conditional without its middle operand");
     Scalar sc = scalar_of(s, typed.type);
     // (Two xvalues of one type, "c ? MoveTemp(a) : MoveTemp(b)", are one of the two objects

@@ -15983,7 +15983,7 @@ u32 local_anonymous_class(const Parser* p, u32 field) {
     for (u32 steps = 0; c != 0 && steps < 16; ++steps) {
         const Decl& d = p->decls.data[c];
         if (d.kind != DeclKind::Class) return 0;
-        if (d.reserved & kClassAnonymousLocal) return c;
+        if (d.reserved & (kClassAnonymousLocal | kClassAnonymousGlobal)) return c;
         if (!(d.reserved & kClassAnonymousMember)) return 0;
         c = d.parent;
     }

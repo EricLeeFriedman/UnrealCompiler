@@ -4,6 +4,7 @@ DRs/dr1511-2.C
 DRs/dr1693-1.C
 DRs/dr1778.C
 DRs/dr188.C
+DRs/dr1940.C
 DRs/dr2137-2.C
 DRs/dr2237-2.C
 DRs/dr2237-3.C
@@ -1359,6 +1360,7 @@ cpp0x/variadic-ttp9.C
 cpp0x/variadic-unify-2.C
 cpp0x/variadic-unify.C
 cpp0x/variadic-unresolved.C
+cpp0x/variadic-value1.C
 cpp0x/variadic1.C
 cpp0x/variadic101.C
 cpp0x/variadic102.C
@@ -3012,6 +3014,7 @@ init/pr109868.C
 init/pr25811-3.C
 init/pr43890.C
 init/pr48859.C
+init/pr53932.C
 init/pr69658.C
 init/pr70501.C
 init/ptrfn1.C
@@ -3048,6 +3051,8 @@ init/void1.C
 init/volatile1.C
 init/volatile2.C
 lookup/anon2.C
+lookup/anon3.C
+lookup/anon4.C
 lookup/anon5.C
 lookup/builtin1.C
 lookup/builtin2.C

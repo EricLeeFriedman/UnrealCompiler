@@ -3023,6 +3023,8 @@ init/pr48859.C
 init/pr53932.C
 init/pr69658.C
 init/pr70501.C
+init/pr83993-1.C
+init/pr83993-2.C
 init/ptrfn1.C
 init/ptrfn3.C
 init/ptrfn4.C

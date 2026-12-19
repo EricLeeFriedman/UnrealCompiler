@@ -1,0 +1,9 @@
+struct A {
+    char d[6];
+    int n;
+    A(int k) : d("hey"), n(k) { d[0] = 'H'; }
+};
+int run() {
+    A a(3);
+    return a.d[0] + a.d[1] + a.d[2] + a.d[3] + a.d[4] + a.n;
+}

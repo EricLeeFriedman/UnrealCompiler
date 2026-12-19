@@ -13,6 +13,7 @@ cpp/ucnid-2.C
 cpp/ucnid-3-utf8.C
 cpp/ucnid-3.C
 cpp/utf16-pr41698-1.C
+cpp0x/addressof1.C
 cpp0x/anon-union1.C
 cpp0x/auto14.C
 cpp0x/constexpr-70001-2.C

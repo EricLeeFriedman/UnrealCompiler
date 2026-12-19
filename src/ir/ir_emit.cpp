@@ -10844,7 +10844,9 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
         Val object = expr(e, args[0]);
         e->place_of = outer_place;
         if (e->why != nullptr) return Val{};
-        if (!object.is_lvalue || object.bit_width != 0) return fail(e, "the address of something that has none");
+        // (A function: the value its name is is its address.)
+        bool function = !object.is_lvalue && object.scalar.kind == kPointer && canonical_type(s, body_expr(&e->typer, args[0]).type).kind == TypeKind::Function;
+        if ((!object.is_lvalue && !function) || object.bit_width != 0) return fail(e, "the address of something that has none");
         v.text = object.text;
         return v;
     }

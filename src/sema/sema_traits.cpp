@@ -307,10 +307,11 @@ static bool befriends(Sema* s, u32 base, u32 key, u32 derived) {
         if (named != 0 && p->decls.data[named].kind == DeclKind::Class && tag_key(s, named) == key) return true;
         // ("template <class A, class B> friend struct pair;": every instance of that template, which the parser has no
         // declaration for: by its name.)
-        if (named == 0 && tok_at(s, name).kind == Tok::Identifier && p->decls.data[derived].name != 0 && p->decls.data[derived].name == tok_at(s, name).ident &&
-            t > sx->spec_end + 1 && tok_is(s, t - 1, Tok::Greater)) {
-            return true;
-        }
+        // (Or one the parser found: the template declared before "struct pair;", a friend declaration of it names that declaration, which is not the
+        // definition's: the same template by its name.)
+        bool template_friend = t > sx->spec_end + 1 && tok_is(s, t - 1, Tok::Greater) && tok_at(s, name).kind == Tok::Identifier && p->decls.data[derived].name != 0 &&
+                               p->decls.data[derived].name == tok_at(s, name).ident;
+        if (template_friend && (named == 0 || p->decls.data[named].name == p->decls.data[derived].name)) return true;
     }
     return false;
 }

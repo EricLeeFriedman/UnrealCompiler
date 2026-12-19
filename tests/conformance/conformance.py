@@ -539,28 +539,7 @@ def run_multi_source_test(args, folder_path):
 
 def not_generated_reasons(folder):
     text = open(os.path.join(folder, "ucc.ll"), encoding="utf-8", errors="replace").read()
-    out = []
-    for m in re.findall(r"^; not generated: ([^:]*): (.*)$(\n;   at .*)?", text, re.M):
-        where = m[2].strip()
-        out.append(m[1] + "  [" + m[0][:90] + "] " + where)
-        w = re.search(r"at (.*)\((\d+)\)", where)
-        if w:
-            try:
-                lines = open(w.group(1).replace("\\", "/"), encoding="utf-8", errors="replace").read().splitlines()
-                n = int(w.group(2))
-                out.append("      SRC: " + " | ".join(l.strip() for l in lines[max(0, n - 1):n + 9]))
-                if "stl_vector" in w.group(1) and not getattr(not_generated_reasons, "dumped", False):
-                    not_generated_reasons.dumped = True
-                    import base64, subprocess
-                    blob = subprocess.run("tar czf - -C /usr/include c++/14 x86_64-linux-gnu/c++/14 2>/dev/null", shell=True, capture_output=True).stdout
-                    text = base64.b64encode(blob).decode()
-                    print("B64BEGIN " + str(len(text)), flush=True)
-                    for i in range(0, len(text), 3000):
-                        print("B64 " + text[i:i + 3000], flush=True)
-                    print("B64END", flush=True)
-            except OSError:
-                pass
-    return "\n".join(out)
+    return "\n".join(re.findall(r"^; not generated: [^:]*: (.*)$", text, re.M))
 
 
 def run_torture_test(args, path):

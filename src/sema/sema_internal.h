@@ -306,6 +306,7 @@ bool eval_node(Sema* s, u32 node, Env env, Value* out, Why* why);
 // The same, of a variable or parameter of a class with one constexpr conversion function to a
 // number: what that function gives.
 bool eval_node_converted(Sema* s, u32 node, Env env, Value* out, Why* why);
+u32 operator_function_name(Sema* s, u32 tok);
 bool object_arg_converted(Sema* s, const TArg& in, QualType to, TArg* out);
 // "noexcept(e)": 1 if evaluating `operand` certainly throws nothing, 0 if it may throw, -1 if
 // that is not told here. Read where `env` is, as a decltype's operand is.
@@ -862,6 +863,7 @@ QualType body_closure_result(Typer* t, u32 lambda);
 bool body_is_init_capture(Sema* s, u32 decl);
 // Whether a lambda's parameters end in a C ellipsis, "[X](...) { ... }".
 bool lambda_c_variadic(Sema* s, u32 lambda);
+bool lambda_is_consteval(Sema* s, u32 lambda);
 // The type of the string literal at `node`, an array of its characters ("const char[3]" of
 // "ab"); 0 for one with a suffix or one not read here.
 QualType string_literal_type(Sema* s, u32 node);

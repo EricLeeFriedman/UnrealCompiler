@@ -133,6 +133,7 @@ compiler-rt/test/asan/TestCases/debug_report.cpp
 compiler-rt/test/asan/TestCases/debug_stacks.cpp
 compiler-rt/test/asan/TestCases/deep_stack_uaf.cpp
 compiler-rt/test/asan/TestCases/deep_tail_call.cpp
+compiler-rt/test/asan/TestCases/default_options.cpp
 compiler-rt/test/asan/TestCases/describe_address.cpp
 compiler-rt/test/asan/TestCases/error_report_callback.cpp
 compiler-rt/test/asan/TestCases/force_inline_opt0.cpp
@@ -163,7 +164,6 @@ compiler-rt/test/asan/TestCases/max_redzone.cpp
 compiler-rt/test/asan/TestCases/memcmp_strict_test.cpp
 compiler-rt/test/asan/TestCases/memcmp_test.cpp
 compiler-rt/test/asan/TestCases/memset_test.cpp
-compiler-rt/test/asan/TestCases/non-executable-pc.cpp
 compiler-rt/test/asan/TestCases/null_deref.cpp
 compiler-rt/test/asan/TestCases/on_error_callback.cpp
 compiler-rt/test/asan/TestCases/partial_right.cpp
@@ -175,6 +175,7 @@ compiler-rt/test/asan/TestCases/printf-1.c
 compiler-rt/test/asan/TestCases/printf-4.c
 compiler-rt/test/asan/TestCases/printf-m.c
 compiler-rt/test/asan/TestCases/realloc.cpp
+compiler-rt/test/asan/TestCases/report_error_summary.cpp
 compiler-rt/test/asan/TestCases/sanity_check_pure_c.c
 compiler-rt/test/asan/TestCases/set_shadow_test.c
 compiler-rt/test/asan/TestCases/sleep_for_debugger.c
@@ -185,7 +186,6 @@ compiler-rt/test/asan/TestCases/stack-buffer-overflow-with-position.cpp
 compiler-rt/test/asan/TestCases/stack-buffer-overflow.cpp
 compiler-rt/test/asan/TestCases/stack-frame-demangle.cpp
 compiler-rt/test/asan/TestCases/stack-oob-frames.cpp
-compiler-rt/test/asan/TestCases/strcat-overlap.cpp
 compiler-rt/test/asan/TestCases/strcat_strict.c
 compiler-rt/test/asan/TestCases/strchr_strict.c
 compiler-rt/test/asan/TestCases/strcmp.c
@@ -237,6 +237,7 @@ compiler-rt/test/asan/TestCases/zero_page_pc.cpp
 compiler-rt/test/cfi/anon-namespace.cpp
 compiler-rt/test/cfi/bad-split.cpp
 compiler-rt/test/cfi/base-derived-destructor.cpp
+compiler-rt/test/cfi/cross-dso-diagnostic.cpp
 compiler-rt/test/cfi/cross-dso/icall/icall-from-dso.cpp
 compiler-rt/test/cfi/cross-dso/icall/icall.cpp
 compiler-rt/test/cfi/cross-dso/shadow_is_read_only.cpp
@@ -257,6 +258,7 @@ compiler-rt/test/cfi/vdtor.cpp
 compiler-rt/test/cfi/vtable-may-alias.cpp
 compiler-rt/test/dfsan/atomic.cpp
 compiler-rt/test/dfsan/basic.c
+compiler-rt/test/dfsan/custom.cpp
 compiler-rt/test/dfsan/dfsan_get_track_origins.c
 compiler-rt/test/dfsan/event_callbacks.c
 compiler-rt/test/dfsan/fast8labels.c
@@ -357,7 +359,6 @@ compiler-rt/test/fuzzer/ThreeBytes.cpp
 compiler-rt/test/fuzzer/TimeoutEmptyTest.cpp
 compiler-rt/test/fuzzer/UninitializedStrlen.cpp
 compiler-rt/test/fuzzer/UseAfterDtor.cpp
-compiler-rt/test/gwp_asan/backtrace.c
 compiler-rt/test/gwp_asan/double_delete.cpp
 compiler-rt/test/gwp_asan/double_deletea.cpp
 compiler-rt/test/gwp_asan/double_free.cpp
@@ -417,6 +418,7 @@ compiler-rt/test/hwasan/TestCases/report-unmapped.cpp
 compiler-rt/test/hwasan/TestCases/rich-stack.c
 compiler-rt/test/hwasan/TestCases/sanitizer_malloc.cpp
 compiler-rt/test/hwasan/TestCases/secondary-tag-zero.c
+compiler-rt/test/hwasan/TestCases/set-error-report-callback.cpp
 compiler-rt/test/hwasan/TestCases/short-granule-and-match-all-tag.cpp
 compiler-rt/test/hwasan/TestCases/short-granule-disabled.cpp
 compiler-rt/test/hwasan/TestCases/stack-uar-realign.c
@@ -442,24 +444,17 @@ compiler-rt/test/lsan/TestCases/Linux/leak_check_segv.cpp
 compiler-rt/test/lsan/TestCases/Linux/signal_during_stop_the_world.cpp
 compiler-rt/test/lsan/TestCases/create_thread_leak.cpp
 compiler-rt/test/lsan/TestCases/default_options.cpp
-compiler-rt/test/lsan/TestCases/disabler.c
 compiler-rt/test/lsan/TestCases/disabler.cpp
-compiler-rt/test/lsan/TestCases/do_leak_check_override.cpp
 compiler-rt/test/lsan/TestCases/flag_tries.c
 compiler-rt/test/lsan/TestCases/high_allocator_contention.cpp
-compiler-rt/test/lsan/TestCases/ignore_object.c
 compiler-rt/test/lsan/TestCases/ignore_object_errors.cpp
 compiler-rt/test/lsan/TestCases/leak_check_at_exit.cpp
 compiler-rt/test/lsan/TestCases/leak_check_before_thread_started.cpp
 compiler-rt/test/lsan/TestCases/link_turned_off.cpp
 compiler-rt/test/lsan/TestCases/lsan_annotations.cpp
-compiler-rt/test/lsan/TestCases/malloc_zero.c
 compiler-rt/test/lsan/TestCases/many_threads_detach.cpp
-compiler-rt/test/lsan/TestCases/many_tls_keys_pthread.cpp
-compiler-rt/test/lsan/TestCases/many_tls_keys_thread.cpp
 compiler-rt/test/lsan/TestCases/new_array_with_dtor_0.cpp
 compiler-rt/test/lsan/TestCases/print_suppressions.cpp
-compiler-rt/test/lsan/TestCases/realloc_too_big.c
 compiler-rt/test/lsan/TestCases/realloc_zero.c
 compiler-rt/test/lsan/TestCases/recoverable_leak_check.cpp
 compiler-rt/test/lsan/TestCases/register_root_region.cpp
@@ -516,7 +511,6 @@ compiler-rt/test/msan/Linux/syscalls.cpp
 compiler-rt/test/msan/Linux/syscalls_sigaction.cpp
 compiler-rt/test/msan/Linux/tcgetattr.cpp
 compiler-rt/test/msan/Linux/xattr.cpp
-compiler-rt/test/msan/__strxfrm_l.cpp
 compiler-rt/test/msan/alloca.cpp
 compiler-rt/test/msan/backtrace.cpp
 compiler-rt/test/msan/bsearch.cpp
@@ -531,12 +525,9 @@ compiler-rt/test/msan/dladdr_test.c
 compiler-rt/test/msan/dlerror.cpp
 compiler-rt/test/msan/dlopen_executable.cpp
 compiler-rt/test/msan/errno.cpp
-compiler-rt/test/msan/eventfd.cpp
 compiler-rt/test/msan/fgets_fputs.cpp
 compiler-rt/test/msan/fread_fwrite.cpp
 compiler-rt/test/msan/fstat.cpp
-compiler-rt/test/msan/fstat64.cpp
-compiler-rt/test/msan/fstatat64.cpp
 compiler-rt/test/msan/ftime.cpp
 compiler-rt/test/msan/getaddrinfo-positive.cpp
 compiler-rt/test/msan/getaddrinfo.cpp
@@ -579,7 +570,6 @@ compiler-rt/test/msan/sigaction.cpp
 compiler-rt/test/msan/sigaltstack.cpp
 compiler-rt/test/msan/sigwait.cpp
 compiler-rt/test/msan/sigwaitinfo.cpp
-compiler-rt/test/msan/stat64.cpp
 compiler-rt/test/msan/strcmp.c
 compiler-rt/test/msan/strerror_r-non-gnu.c
 compiler-rt/test/msan/strndup.cpp
@@ -617,11 +607,6 @@ compiler-rt/test/profile/ContinuousSyncMode/image-with-mcdc.c
 compiler-rt/test/profile/ContinuousSyncMode/online-merging.c
 compiler-rt/test/profile/ContinuousSyncMode/pid-substitution.c
 compiler-rt/test/profile/ContinuousSyncMode/set-filename.c
-compiler-rt/test/profile/Linux/binary-id-debuginfod.c
-compiler-rt/test/profile/Linux/binary-id-lookup.c
-compiler-rt/test/profile/Linux/binary-id-offset.c
-compiler-rt/test/profile/Linux/binary-id-padding.c
-compiler-rt/test/profile/Linux/binary-id.c
 compiler-rt/test/profile/Linux/corrupted-profile.c
 compiler-rt/test/profile/Linux/counter_promo_for.c
 compiler-rt/test/profile/Linux/counter_promo_nest.c
@@ -635,7 +620,6 @@ compiler-rt/test/profile/Linux/instrprof-dir.c
 compiler-rt/test/profile/Linux/instrprof-merge-vp.c
 compiler-rt/test/profile/Linux/instrprof-show-debug-info-correlation.c
 compiler-rt/test/profile/Linux/instrprof-weak-symbol.c
-compiler-rt/test/profile/Linux/profile-version.c
 compiler-rt/test/profile/Posix/gcov-execlp.c
 compiler-rt/test/profile/Posix/gcov-fork.c
 compiler-rt/test/profile/Posix/instrprof-empty-profile.c
@@ -721,10 +705,7 @@ compiler-rt/test/sanitizer_common/TestCases/Linux/ptsname.c
 compiler-rt/test/sanitizer_common/TestCases/Linux/pvalloc-overflow.cpp
 compiler-rt/test/sanitizer_common/TestCases/Linux/recv_msg_trunc.cpp
 compiler-rt/test/sanitizer_common/TestCases/Linux/replace_dlopen_main_program_test.cpp
-compiler-rt/test/sanitizer_common/TestCases/Linux/resize_tls_dynamic.cpp
 compiler-rt/test/sanitizer_common/TestCases/Linux/sched_getparam.cpp
-compiler-rt/test/sanitizer_common/TestCases/Linux/sem_init_glibc.cpp
-compiler-rt/test/sanitizer_common/TestCases/Linux/setuid.c
 compiler-rt/test/sanitizer_common/TestCases/Linux/signal_segv_handler.cpp
 compiler-rt/test/sanitizer_common/TestCases/Linux/signal_send.cpp
 compiler-rt/test/sanitizer_common/TestCases/Linux/signal_trap_handler.cpp
@@ -735,9 +716,7 @@ compiler-rt/test/sanitizer_common/TestCases/Linux/timerfd.cpp
 compiler-rt/test/sanitizer_common/TestCases/Linux/ttyent.cpp
 compiler-rt/test/sanitizer_common/TestCases/Linux/unexpected_format_specifier_test.cpp
 compiler-rt/test/sanitizer_common/TestCases/Posix/access.cpp
-compiler-rt/test/sanitizer_common/TestCases/Posix/arc4random.cpp
 compiler-rt/test/sanitizer_common/TestCases/Posix/bsearch.cpp
-compiler-rt/test/sanitizer_common/TestCases/Posix/create_thread_fail.cpp
 compiler-rt/test/sanitizer_common/TestCases/Posix/create_thread_loop.cpp
 compiler-rt/test/sanitizer_common/TestCases/Posix/create_thread_loop2.cpp
 compiler-rt/test/sanitizer_common/TestCases/Posix/dump_instruction_bytes.cpp
@@ -747,18 +726,13 @@ compiler-rt/test/sanitizer_common/TestCases/Posix/fgets.cpp
 compiler-rt/test/sanitizer_common/TestCases/Posix/fpe.cpp
 compiler-rt/test/sanitizer_common/TestCases/Posix/fputc_putc_putchar.cpp
 compiler-rt/test/sanitizer_common/TestCases/Posix/fputs_puts.cpp
-compiler-rt/test/sanitizer_common/TestCases/Posix/fseek.cpp
-compiler-rt/test/sanitizer_common/TestCases/Posix/fts.cpp
 compiler-rt/test/sanitizer_common/TestCases/Posix/getc_unlocked.cpp
 compiler-rt/test/sanitizer_common/TestCases/Posix/getcpuclockid.c
-compiler-rt/test/sanitizer_common/TestCases/Posix/getfsent.cpp
 compiler-rt/test/sanitizer_common/TestCases/Posix/getrandom.c
 compiler-rt/test/sanitizer_common/TestCases/Posix/getusershell.cpp
 compiler-rt/test/sanitizer_common/TestCases/Posix/huge_malloc.c
 compiler-rt/test/sanitizer_common/TestCases/Posix/lstat.cpp
-compiler-rt/test/sanitizer_common/TestCases/Posix/lstat64.cpp
 compiler-rt/test/sanitizer_common/TestCases/Posix/mmap_test.c
-compiler-rt/test/sanitizer_common/TestCases/Posix/nl_langinfo.cpp
 compiler-rt/test/sanitizer_common/TestCases/Posix/popen.cpp
 compiler-rt/test/sanitizer_common/TestCases/Posix/posix_memalign-alignment.cpp
 compiler-rt/test/sanitizer_common/TestCases/Posix/posix_spawn.c
@@ -773,8 +747,6 @@ compiler-rt/test/sanitizer_common/TestCases/Posix/sanitizer_set_report_path_test
 compiler-rt/test/sanitizer_common/TestCases/Posix/sem_open.cpp
 compiler-rt/test/sanitizer_common/TestCases/Posix/setvbuf.cpp
 compiler-rt/test/sanitizer_common/TestCases/Posix/signal.cpp
-compiler-rt/test/sanitizer_common/TestCases/Posix/strlcat.cpp
-compiler-rt/test/sanitizer_common/TestCases/Posix/strlcpy.cpp
 compiler-rt/test/sanitizer_common/TestCases/Posix/strxfrm.c
 compiler-rt/test/sanitizer_common/TestCases/Posix/uname.c
 compiler-rt/test/sanitizer_common/TestCases/Posix/variadic-open.cpp
@@ -783,13 +755,12 @@ compiler-rt/test/sanitizer_common/TestCases/Posix/wcsxfrm.c
 compiler-rt/test/sanitizer_common/TestCases/corelimit.cpp
 compiler-rt/test/sanitizer_common/TestCases/ctype.c
 compiler-rt/test/sanitizer_common/TestCases/dlsym_alloc.c
-compiler-rt/test/sanitizer_common/TestCases/external_symbolizer_path.cpp
 compiler-rt/test/sanitizer_common/TestCases/fopen_nullptr.c
 compiler-rt/test/sanitizer_common/TestCases/frexp.cpp
+compiler-rt/test/sanitizer_common/TestCases/onprint.cpp
 compiler-rt/test/sanitizer_common/TestCases/options-help.cpp
 compiler-rt/test/sanitizer_common/TestCases/options-include.cpp
 compiler-rt/test/sanitizer_common/TestCases/options-invalid.cpp
-compiler-rt/test/sanitizer_common/TestCases/print-stack-trace-markup.cpp
 compiler-rt/test/sanitizer_common/TestCases/print-stack-trace.cpp
 compiler-rt/test/sanitizer_common/TestCases/pthread_mutexattr_get.cpp
 compiler-rt/test/sanitizer_common/TestCases/reallocarray-overflow.cpp
@@ -1251,6 +1222,7 @@ lldb/test/API/functionalities/load_lazy/main.cpp
 lldb/test/API/functionalities/load_lazy/t1.c
 lldb/test/API/functionalities/load_lazy/t2_0.c
 lldb/test/API/functionalities/load_lazy/t2_1.c
+lldb/test/API/functionalities/load_unload/a.cpp
 lldb/test/API/functionalities/load_unload/b.cpp
 lldb/test/API/functionalities/load_unload/c.cpp
 lldb/test/API/functionalities/load_unload/d.cpp
@@ -1565,6 +1537,7 @@ lldb/test/API/lang/cpp/unique-types4/main.cpp
 lldb/test/API/lang/cpp/unsigned_types/main.cpp
 lldb/test/API/lang/cpp/virtual-functions/main.cpp
 lldb/test/API/lang/cpp/virtual-overload/main.cpp
+lldb/test/API/lang/cpp/wchar_t/main.cpp
 lldb/test/API/lang/mixed/foo.cpp
 lldb/test/API/lang/mixed/main.c
 lldb/test/API/lang/objc/modules-inline-functions/myModule.c

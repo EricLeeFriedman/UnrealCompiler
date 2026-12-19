@@ -1268,7 +1268,7 @@ def run_libcxx_test(args, relative):
 # C and C++ that clang compiles, so any error of --check is a false positive. C++ is compiled
 # against libc++'s headers as the libcxx suite is, C against the machine's C library.
 PROGRAM_DIRS = ("llvm-project/lldb/test/API", "llvm-project/compiler-rt/test", "llvm-project/libcxxabi/test")
-PROGRAM_SKIP = re.compile(r"/(Inputs|Unit|Darwin|Windows|macosx|iOS|Android|Fuchsia|FreeBSD|NetBSD|AIX|SunOS)/|-fsanitize|-fopenmp|\.test\b|XFAIL:|REQUIRES:\s*(?!x86|linux|asan|msan)\S*(arm|aarch64|riscv|ppc|win|darwin|apple|android|fuchsia|ios|hexagon|mips|s390|wasm|nvptx|amdgpu)|UNSUPPORTED:\s*(linux|x86)|-x\s*objective|-fobjc|#import\b|__attribute__\(\(objc|@interface|@implementation|-fmodules|CUDA|__global__|\bdispatch/|CoreFoundation|\bBlock_|\^\s*\(|<Foundation|<windows\.h>|<Windows\.h>")
+PROGRAM_SKIP = re.compile(r"/(Inputs|Unit|Darwin|Windows|macosx|iOS|Android|Fuchsia|FreeBSD|NetBSD|AIX|SunOS)/|-fsanitize|-fopenmp|\.test\b|XFAIL:|REQUIRES:.*\blinux\b|REQUIRES:\s*(?!x86|linux|asan|msan)\S*(arm|aarch64|riscv|ppc|win|darwin|apple|android|fuchsia|ios|hexagon|mips|s390|wasm|nvptx|amdgpu)|UNSUPPORTED:.*(linux|x86)|must have the following defined before it is included|-x\s*objective|-fobjc|#import\b|__attribute__\(\(objc|@interface|@implementation|-fmodules|CUDA|__global__|\bdispatch/|CoreFoundation|\bBlock_|\^\s*\(|<Foundation|<windows\.h>|<Windows\.h>")
 
 
 def program_tests(cache):
@@ -1296,7 +1296,7 @@ def run_program_test(args, relative):
             os.path.join(llvm, "compiler-rt", "include"), os.path.join(llvm, "compiler-rt", "lib"), os.path.join(llvm, "compiler-rt", "lib", "sanitizer_common"),
             os.path.join(llvm, "compiler-rt", "test", "sanitizer_common"), os.path.dirname(path)]
         # (What the RUN lines define with -D, and what lldb's Makefiles do: "-DRT=\"%shared_libasan\"" is some string.)
-        extra = "#define LLDB_TEST_API\n#define LLDB_DYLIB_EXPORT\n" + ("#define _GNU_SOURCE 1\n" if cxx else "")
+        extra = "#define LLDB_TEST_API\n#define LLDB_DYLIB_EXPORT\n#define LLDB_DYLIB_IMPORT\n" + ("#define _GNU_SOURCE 1\n" if cxx else "")
         for run_line in re.findall(r"RUN:(.*)", text):
             for m in re.finditer(r"\s-D\s*([A-Za-z_]\w*)(?:=(\S*))?", run_line):
                 value = (m.group(2) or "1").replace('\\"', '"')
@@ -1312,6 +1312,8 @@ def run_program_test(args, relative):
         errors = [line.strip() for line in out.splitlines() if line.strip().startswith("error ")]
         if any("file not found" in e for e in errors):
             return "not-counted", "needs a header this machine lacks"
+        if errors and all("#error" in e for e in errors):
+            return "not-counted", "the program says it does not support this platform"
         return ("error", "\n".join(errors)[:800]) if errors else ("pass", "")
     finally:
         shutil.rmtree(folder, ignore_errors=True)

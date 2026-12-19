@@ -608,6 +608,7 @@ u32 function_definition(Sema* s, u32 fn, u32 inst) {
     // A later declaration in the same namespace.
     const u32* latest = p->names.find((u64{pd.scope} << 32) | pd.name);
     u32 steps = 0;
+    u32 loose_later = 0;
     for (u32 x = latest != nullptr ? *latest : 0; x != 0 && steps < 256; x = p->decls.data[x].prev_named, ++steps) {
         const Decl& xd = p->decls.data[x];
         if (x == placed || xd.kind != pd.kind || xd.scope != pd.scope) continue;
@@ -615,8 +616,13 @@ u32 function_definition(Sema* s, u32 fn, u32 inst) {
         // and then "static void f(int i) { ... }".)
         if (p->lang_c && !is_template && xd.init != 0 && p->nodes.data[xd.init].kind == NodeKind::Body) return x;
         u32 other = is_template ? xd.target : x;
-        if (defines(s, fn, other, inst, &type)) return other;
+        if (defines(s, fn, other, inst, &type)) {
+            // (The one whose requires-clause is written as `fn`'s, among several of one type.)
+            if (same_trailing_clause(s, fn, other)) return other;
+            if (loose_later == 0) loose_later = other;
+        }
     }
+    if (loose_later != 0) return loose_later;
     if (p->scopes.data[pd.scope].kind != ScopeKind::Class) {
         if (p->scopes.data[pd.scope].kind != ScopeKind::Namespace) return fn;
         // A function (or function template) of a namespace defined outside it by a qualified
@@ -637,6 +643,7 @@ u32 function_definition(Sema* s, u32 fn, u32 inst) {
                          !is_explicit_specialization(s, scope_owner);
     outside_definitions(s);
     const u32* head = s->outside_defs.find((u64{pd.scope} << 32) | pd.name);
+    u32 loose = 0;
     for (u32 at = head != nullptr ? *head : 0; at != 0; at = s->outside_list.data[at - 1].inst) {
         u32 x = s->outside_list.data[at - 1].decl;
         const Decl& xd = p->decls.data[x];
@@ -652,8 +659,15 @@ u32 function_definition(Sema* s, u32 fn, u32 inst) {
         // declared, holds what is written for its fellow specializations too: its own are
         // those written with its arguments.)
         if (owner_partial && other != 0 && !qualifier_is_primary(s, other) && !qualifier_is_spec(s, other, scope_owner)) continue;
-        if (defines(s, fn, other, inst, &type)) return other;
+        if (defines(s, fn, other, inst, &type)) {
+            // (Of several of one type, "void g() requires C<T>" and "void g() requires (!C<T>)": the
+            // one whose requires-clause is written as `fn`'s; any, if none is, as its template
+            // parameters may be named otherwise.)
+            if (same_trailing_clause(s, fn, other)) return other;
+            if (loose == 0) loose = other;
+        }
     }
+    if (loose != 0) return loose;
     // A member of a partial specialization defined outside it, "C<T, void>::f": among the
     // class template's own, those whose qualifier is not its parameters.
     u32 owner = p->scopes.data[pd.scope].owner;
@@ -2243,6 +2257,24 @@ u32 capture_mode(Sema* s, u32 lambda, u32 name) {
     return by_default;
 }
 
+// Whether the lambda's specifiers (after its parameters, before its body) say `keyword`.
+static bool lambda_says(Sema* s, u32 lambda, Kw keyword) {
+    u32 tok = skip_group(s, s->p->nodes.data[lambda].tok, s->p->toks.count);
+    u32 limit = s->p->toks.count;
+    if (tok < limit && tok_is(s, tok, Tok::Less)) {
+        u32 after = skip_template_args(s, tok);
+        if (after != 0) tok = after;
+    }
+    if (tok < limit && tok_is(s, tok, Tok::LParen)) tok = skip_group(s, tok, limit);
+    for (u32 steps = 0; tok < limit && steps < 64; ++tok, ++steps) {
+        const PpToken& t = tok_at(s, tok);
+        if (t.kind == Tok::LBrace || t.kind == Tok::Arrow) return false;
+        if (kw_of(t) == keyword) return true;
+        if (t.kind == Tok::LParen || t.kind == Tok::LSquare) tok = skip_group(s, tok, limit) - 1;
+    }
+    return false;
+}
+
 // Whether the lambda is declared mutable: its call operator is then not const.
 bool lambda_is_mutable(Sema* s, u32 lambda) {
     u32 tok = skip_group(s, s->p->nodes.data[lambda].tok, s->p->toks.count);
@@ -2410,6 +2442,9 @@ u32 lambda_pack_param(Sema* s, u32 lambda) {
 
 // Whether the lambda's parameters end in a C ellipsis, "[X](...) { return X; }" (Sequencer's
 // FChannelGroupModel tooltip): it takes any number of arguments past its own.
+// Whether the lambda is declared consteval: a call of it is a constant evaluation.
+bool lambda_is_consteval(Sema* s, u32 lambda) { return lambda_says(s, lambda, Kw::consteval_); }
+
 bool lambda_c_variadic(Sema* s, u32 lambda) {
     const Parser* p = s->p;
     const Node& n = p->nodes.data[lambda];
@@ -6325,6 +6360,13 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
             } else {
                 r = resolve_call(s, t->function, 0, name.ident, 0, nullptr, adl_args, argc, true, nullptr, 0);
             }
+            if (r.kind == Overload::None && operator_name >= kNameOperatorNew && operator_name <= kNameOperatorDeleteArray && argc == 1) {
+                // The global allocation functions are declared in every translation unit
+                // ([basic.stc.dynamic]/2): "operator new(n)" and "operator delete(p)" with no <new>.
+                bool allocates = operator_name == kNameOperatorNew || operator_name == kNameOperatorNewArray;
+                s->callees.put(node_key(t, node), u64{0xFFFFFFFEu} << 32);
+                return allocates ? prvalue(type_pointer(s, type_builtin(s, Builtin::Void))) : prvalue(type_builtin(s, Builtin::Void));
+            }
             if (r.kind == Overload::None) t->invalid = true;
             // (Being judged, a call no candidate is certainly the best for is not well-formed, as
             // below: "decltype(operator<<(declval<PrintStream&>(), declval<C>()))" of an enum,
@@ -7682,6 +7724,12 @@ static bool declares_constructor(Sema* s, u32 def) {
 }
 
 }  // namespace
+
+// At "operator": the operator function's name (see operator_name_at), for the code generator.
+u32 operator_function_name(Sema* s, u32 tok) {
+    return operator_name_at(s, tok);
+}
+
 
 bool assignment_members(Sema* s, QualType self, bool* declares, bool* can_move, bool* templates) {
     const Parser* p = s->p;

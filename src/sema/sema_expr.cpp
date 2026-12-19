@@ -7651,6 +7651,16 @@ static void report_bool_decrement(Typer* t, const Node& n, const Expr& operand) 
     if (c.kind == TypeKind::Builtin && c.builtin == Builtin::Bool) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::DecrementOfBool);
 }
 
+// "~" of a floating-point number or a pointer, and "-" of a pointer: errors (clang's "invalid argument type to unary expression").
+static void report_invalid_unary_operand(Typer* t, const Node& n, Tok op, const Expr& operand) {
+    Sema* s = t->s;
+    if ((op != Tok::Tilde && op != Tok::Minus) || t->judging || t->body_inst != 0 || s->unevaluated != 0 || operand.type == 0) return;
+    const Type c = canonical_type(s, operand.type);
+    if (c.kind != TypeKind::Pointer && is_unresolved(s, operand.type)) return;
+    bool floating = c.kind == TypeKind::Builtin && (c.builtin == Builtin::Float || c.builtin == Builtin::Double || c.builtin == Builtin::LongDouble);
+    if (c.kind == TypeKind::Pointer || (floating && op == Tok::Tilde)) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::InvalidOperands);
+}
+
 Expr unary_expr(Typer* t, const Node& n, u32 depth) {
     Sema* s = t->s;
     Tok op = static_cast<Tok>(n.op);
@@ -7757,8 +7767,18 @@ Expr unary_expr(Typer* t, const Node& n, u32 depth) {
         }
     }
     Expr e = type_expr(t, n.first, depth + 1);
+    if (e.type == 0 && (op == Tok::Tilde || op == Tok::Minus)) {
+        // (A name of a parameter or variable declared as a pointer to what depends on a template parameter: "~pt" for "T* pt".)
+        const Node& operand = s->p->nodes.data[n.first];
+        if (operand.kind == NodeKind::Name && operand.ref != 0 && (s->p->decls.data[operand.ref].kind == DeclKind::Param || s->p->decls.data[operand.ref].kind == DeclKind::Var)) {
+            // (Its declarator is "*" then the name: the type is unresolved, so no more of it is known.)
+            const u32 name_tok = s->p->decls.data[operand.ref].tok;
+            if (name_tok > 0 && tok_is(s, name_tok - 1, Tok::Star) && decl_is_dependent(s, operand.ref)) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::InvalidOperands);
+        }
+    }
     if (e.type == 0) return unknown();
     if (op == Tok::MinusMinus) report_bool_decrement(t, n, e);
+    report_invalid_unary_operand(t, n, op, e);
     if ((op == Tok::PlusPlus || op == Tok::MinusMinus) && modifies_const_scalar(t, e)) {
         t->invalid = true;
         return unknown();

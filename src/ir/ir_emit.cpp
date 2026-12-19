@@ -15185,6 +15185,25 @@ Val cast_expr(Emit* e, u32 node) {
         construct_into(e, typed.type & ~kQualMask, node, true, made.text);
         return made;
     }
+    if (typed.category != kPrvalue && n.kind == NodeKind::NamedCast && kw_at(s, n.tok) == Kw::static_cast_ && canonical_type(s, typed.type).kind == TypeKind::Record &&
+        (typed.category == kXvalue || (qt_quals(canonical(s, typed.type)) & kQualConst))) {
+        // "static_cast<const S&>(0)" of something that is not an object of a class: a temporary of
+        // the class made from it, as "const S& r(0);" binds.
+        Expr operand = body_expr(&e->typer, operand_node);
+        QualType from = operand.type != 0 && !is_unresolved(s, operand.type) ? canonical(s, operand.type) & ~kQualMask : 0;
+        const RecordLayout* layout = from != 0 && canonical_type(s, from).kind != TypeKind::Record ? plain_layout(s, typed.type) : nullptr;
+        if (layout != nullptr) {
+            Val made = {};
+            made.text = temp_slot(e, layout->size, layout->align);
+            made.type = typed.type;
+            made.scalar = scalar_of(s, typed.type);
+            made.is_lvalue = true;
+            if (e->why != nullptr) return Val{};
+            push_temp(e, made.text, canonical(s, typed.type) & ~kQualMask);
+            construct_into(e, canonical(s, typed.type) & ~kQualMask, operand_node, true, made.text);
+            return made;
+        }
+    }
     if (typed.category != kPrvalue && n.kind == NodeKind::NamedCast && kw_at(s, n.tok) == Kw::static_cast_) {
         // "static_cast<const T&>(p)" of an object of a class T is not related to: a temporary T
         // made from it, as "const T& t(p);" binds ([expr.static.cast]/4).

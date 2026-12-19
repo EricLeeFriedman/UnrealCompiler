@@ -2088,6 +2088,8 @@ cpp1z/using7.C
 cpp1z/using8.C
 cpp23/attr-assume10.C
 cpp23/attr-assume7.C
+cpp23/auto-array.C
+cpp23/auto-array3.C
 cpp23/auto-fncast1.C
 cpp23/auto-fncast10.C
 cpp23/auto-fncast14.C

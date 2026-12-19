@@ -1830,6 +1830,27 @@ bool simple_declarator(Sema* s, u32 decl, Tok* op) {
     return false;
 }
 
+// "auto (*p)[3]", "auto (&r)[3]" and "auto (&&r)[3]": a pointer or a reference to an array of
+// auto, whose bound is written. `op` is the '*', '&' or '&&'.
+static bool paren_array_declarator(Sema* s, u32 decl, Tok* op) {
+    const DeclSyntax* sx = syntax_or_null(s, decl);
+    if (sx == nullptr) return false;
+    u32 name = s->p->decls.data[decl].tok;
+    u32 first = sx->decl_first;
+    if (name != first + 2 || !tok_is(s, first, Tok::LParen) || !tok_is(s, name + 1, Tok::RParen) || !tok_is(s, name + 2, Tok::LSquare)) return false;
+    Tok k = tok_at(s, first + 1).kind;
+    if (k != Tok::Star && k != Tok::Amp && k != Tok::AmpAmp) return false;
+    u32 at = name + 2;
+    for (u32 steps = 0; steps < 8 && at < sx->decl_end && tok_is(s, at, Tok::LSquare); ++steps) {
+        u32 after = skip_group(s, at, sx->decl_end);
+        if (after <= at) return false;
+        at = after;
+    }
+    if (at != sx->decl_end) return false;
+    *op = k;
+    return true;
+}
+
 // "auto** x" and "auto* const x": a declarator of pointers alone, each '*' with the qualifiers
 // written after it (in `quals`, the first '*' first). False for any other. (Or a reference to
 // such a pointer, "auto*& x": `ref` is its '&' or '&&', else Tok::None.)
@@ -2161,6 +2182,17 @@ Expr auto_variable(Typer* t, u32 decl, u32 depth) {
     u32 stars = 0;
     if (!is_auto) return unknown();
     bool member_pointer = false;
+    Tok paren_op = Tok::None;
+    if (!simple_declarator(s, decl, &op) && paren_array_declarator(s, decl, &paren_op)) {
+        // "auto (*p)[3] = &a;", "auto (&r)[3] = a;": the initializer's own type, if it is the pointer
+        // to an array or the array. (The pointer or reference is made by body_auto_type.)
+        if (quals != 0) return unknown();
+        Expr source = auto_source(t, decl, depth);
+        if (source.type == 0) return unknown();
+        const Type sc = canonical_type(s, source.type);
+        if (paren_op == Tok::Star ? !(sc.kind == TypeKind::Pointer && canonical_type(s, sc.a).kind == TypeKind::Array) : sc.kind != TypeKind::Array) return unknown();
+        return lvalue(source.type);
+    }
     if (!simple_declarator(s, decl, &op)) {
         Tok ref = Tok::None;
         if (!pointer_declarator(s, decl, star_quals, &stars, &ref)) {
@@ -14836,6 +14868,14 @@ QualType body_auto_type(Typer* t, u32 decl) {
         u32 star_quals[8] = {};
         u32 stars = 0;
         Tok ref = Tok::None;
+        Tok array_op = Tok::None;
+        if (paren_array_declarator(s, decl, &array_op)) {
+            // (What the initializer is, or a reference to it: its array type is the bound written.)
+            const Type c = canonical_type(s, e.type);
+            if (array_op == Tok::Star) return c.kind == TypeKind::Pointer && canonical_type(s, c.a).kind == TypeKind::Array ? e.type : 0;
+            if (c.kind != TypeKind::Array) return 0;
+            return type_reference(s, e.type, array_op == Tok::AmpAmp);
+        }
         if (!pointer_declarator(s, decl, star_quals, &stars, &ref)) return canonical_type(s, e.type).kind == TypeKind::MemberPointer ? e.type : 0;
         return ref == Tok::None ? e.type : type_reference(s, e.type, ref == Tok::AmpAmp);
     }

@@ -1572,6 +1572,11 @@ u32 leading_requires(const Sema* s, u32 decl) {
             continue;
         }
         const PpToken& t = tok_at(s, tok);
+        // (An empty braced initializer in the clause, "requires (T{} + T{})": passed over.)
+        if (t.kind == Tok::RBrace && tok >= 2 && tok_at(s, tok - 1).kind == Tok::LBrace && (tok_at(s, tok - 2).kind == Tok::Identifier || tok_at(s, tok - 2).kind == Tok::Greater)) {
+            tok -= 2;
+            continue;
+        }
         if (t.kind == Tok::Semi || t.kind == Tok::LBrace || t.kind == Tok::RBrace) return first_seen;
         Kw k = kw_of(t);
         if (k == Kw::requires_) {
@@ -1597,7 +1602,10 @@ int clause_holds(Sema* s, u32 tok, Env env) {
     if (node == nullptr || *node == 0) return -1;
     Value v = {};
     Why why = Why::None;
-    if (!eval_node(s, *node, env, &v, &why)) return why == Why::Substitution ? 0 : -1;
+    if (!eval_node(s, *node, env, &v, &why)) {
+        // (An expression that cannot be formed with these arguments, "T{} + T{}" of a class with no "operator+", is not satisfied.)
+        return why == Why::Substitution || unevaluated_invalid(s, *node, env) ? 0 : -1;
+    }
     return v.bits != 0 ? 1 : 0;
 }
 

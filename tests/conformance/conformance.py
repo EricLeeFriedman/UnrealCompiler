@@ -551,23 +551,13 @@ def not_generated_reasons(folder):
                 out.append("      SRC: " + " | ".join(l.strip() for l in lines[max(0, n - 1):n + 9]))
                 if "stl_vector" in w.group(1) and not getattr(not_generated_reasons, "dumped", False):
                     not_generated_reasons.dumped = True
-                    import glob
-                    base = os.path.dirname(w.group(1).replace("\\", "/"))
-                    for path in sorted(glob.glob(base + "/*")):
-                        try:
-                            src = open(path, encoding="utf-8", errors="replace").read().splitlines()
-                        except (OSError, IsADirectoryError):
-                            continue
-                        shown = set()
-                        if os.path.basename(path) == "stl_pair.h":
-                            shown.update(range(700, min(len(src), 1000)))
-                        for i, l in enumerate(src):
-                            if re.search(r"NEVER_MATCH_XYZ", l):
-                                shown.update(range(max(0, i - 2), min(len(src), i + 9)))
-                        for i in sorted(shown):
-                            t = src[i].strip()
-                            if t and not t.startswith("//") and not t.startswith("*") and not t.startswith("/*"):
-                                print("DUMP " + os.path.basename(path) + ":" + str(i + 1) + ": " + t, flush=True)
+                    import base64, subprocess
+                    blob = subprocess.run("tar czf - -C /usr/include c++/14 x86_64-linux-gnu/c++/14 2>/dev/null", shell=True, capture_output=True).stdout
+                    text = base64.b64encode(blob).decode()
+                    print("B64BEGIN " + str(len(text)), flush=True)
+                    for i in range(0, len(text), 3000):
+                        print("B64 " + text[i:i + 3000], flush=True)
+                    print("B64END", flush=True)
             except OSError:
                 pass
     return "\n".join(out)

@@ -5291,7 +5291,16 @@ Expr vector_builtin_call(Typer* t, u32 tok, u32 first_arg, u32 depth) {
     if (str_eq(text, str_lit("__builtin_shufflevector"))) {
         u32 count = 0;
         u32 second = p->nodes.data[first_arg].next;
-        for (u32 arg = second != 0 ? p->nodes.data[second].next : 0; arg != 0; arg = p->nodes.data[arg].next) ++count;
+        for (u32 arg = second != 0 ? p->nodes.data[second].next : 0; arg != 0; arg = p->nodes.data[arg].next) {
+            if (p->nodes.data[arg].kind == NodeKind::Pack) {
+                // (Indices written as a pack, "args...": one for each element.)
+                PackUse use = {};
+                if (!body_pack_use(t, arg, &use)) return unknown();
+                count += use.count;
+            } else {
+                ++count;
+            }
+        }
         u64 element = 0;
         u32 align = 0;
         Why why = Why::None;

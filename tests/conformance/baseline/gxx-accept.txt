@@ -3501,6 +3501,7 @@ template/array31.C
 template/array33.C
 template/array34.C
 template/array35.C
+template/array36.C
 template/array37.C
 template/array4.C
 template/array5.C

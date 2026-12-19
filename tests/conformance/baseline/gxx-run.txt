@@ -359,6 +359,7 @@ torture/pr77745.C
 torture/pr79180.C
 torture/pr79671.C
 torture/pr80129.C
+torture/pr81365.C
 torture/pr81877.C
 torture/pr81884.C
 torture/pr83283.C

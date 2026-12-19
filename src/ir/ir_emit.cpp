@@ -12821,9 +12821,24 @@ Val call_expr(Emit* e, u32 node) {
         u64 offset = 0;
         u64 from_offset = 0;
         bool down = false;
-        if (e->this_class == 0 || !class_offset(s, e->this_class, assigned, &offset, &down) || down) return fail(e, "an assignment by name of a class that is not this one's base");
-        Str self = this_pointer(e);
-        Str to = offset_address(e, self, offset);
+        Str to = {};
+        const Node& called = p->nodes.data[n.first];
+        if (called.kind == NodeKind::Member && called.first != 0) {
+            // "x.operator=(y)" and "x.Base::operator=(y)": x's part of that class, which x is or has as a base.
+            Val object = called.op == static_cast<u16>(Tok::Arrow) ? arrow_object(e, called.first) : expr(e, called.first);
+            if (e->why != nullptr) return Val{};
+            bool arrow = called.op == static_cast<u16>(Tok::Arrow);
+            // (Through "->": the pointer, to the object.)
+            QualType held = arrow && canonical_type(s, object.type).kind == TypeKind::Pointer ? canonical_type(s, object.type).a : object.type;
+            if ((!arrow && !object.is_lvalue) || canonical_type(s, held).kind != TypeKind::Record || !class_offset(s, canonical(s, held) & ~kQualMask, assigned, &offset, &down) || down) {
+                return fail(e, "an assignment by name to an object that is not of this class");
+            }
+            to = offset_address(e, object.text, offset);
+        } else {
+            if (e->this_class == 0 || !class_offset(s, e->this_class, assigned, &offset, &down) || down) return fail(e, "an assignment by name of a class that is not this one's base");
+            Str self = this_pointer(e);
+            to = offset_address(e, self, offset);
+        }
         Val from = expr(e, p->nodes.data[n.first].next);
         if (e->why != nullptr) return Val{};
         if (!from.is_lvalue || !class_offset(s, from.type & ~kQualMask, assigned, &from_offset, &down) || down) return fail(e, "an assignment by name from something else");

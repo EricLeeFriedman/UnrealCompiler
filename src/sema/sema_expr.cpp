@@ -7554,6 +7554,14 @@ static bool modifies_const_scalar(Typer* t, const Expr& e) {
     return k == TypeKind::Builtin || k == TypeKind::Pointer || k == TypeKind::Enum || k == TypeKind::MemberPointer;
 }
 
+// "--b" and "b--" of a bool (C++): an error, though incrementing one only was.
+static void report_bool_decrement(Typer* t, const Node& n, const Expr& operand) {
+    Sema* s = t->s;
+    if (s->p->lang_c || t->in_template || t->judging || t->body_inst != 0 || s->unevaluated != 0 || operand.type == 0 || is_unresolved(s, operand.type)) return;
+    const Type c = canonical_type(s, operand.type);
+    if (c.kind == TypeKind::Builtin && c.builtin == Builtin::Bool) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::DecrementOfBool);
+}
+
 Expr unary_expr(Typer* t, const Node& n, u32 depth) {
     Sema* s = t->s;
     Tok op = static_cast<Tok>(n.op);
@@ -7661,6 +7669,7 @@ Expr unary_expr(Typer* t, const Node& n, u32 depth) {
     }
     Expr e = type_expr(t, n.first, depth + 1);
     if (e.type == 0) return unknown();
+    if (op == Tok::MinusMinus) report_bool_decrement(t, n, e);
     if ((op == Tok::PlusPlus || op == Tok::MinusMinus) && modifies_const_scalar(t, e)) {
         t->invalid = true;
         return unknown();
@@ -9925,6 +9934,7 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
             // "x++" is operator++ with an int after x.
             Expr operands[2] = {type_expr(t, n.first, depth + 1), prvalue(type_builtin(s, Builtin::Int))};
             if (operands[0].type == 0) return unknown();
+            if (static_cast<Tok>(n.op) == Tok::MinusMinus) report_bool_decrement(t, n, operands[0]);
             if (modifies_const_scalar(t, operands[0])) {
                 t->invalid = true;
                 return unknown();

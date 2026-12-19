@@ -4111,6 +4111,7 @@ template/sfinae27.C
 template/sfinae28.C
 template/sfinae29.C
 template/sfinae31.C
+template/sfinae32.C
 template/sfinae4.C
 template/sfinae5.C
 template/sfinae6_neg.C

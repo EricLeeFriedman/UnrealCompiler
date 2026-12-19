@@ -8144,6 +8144,9 @@ Val increment(Emit* e, u32 operand, bool up, Val* old) {
     } else if (sc.kind == kFloat) {
         next.text = temp_name(e);
         putf(e->out, "  %.*s = fadd %s %.*s, %s\n", S(next.text), reg_type(sc), S(current.text), up ? "1.0" : "-1.0");
+    } else if (sc.kind == kBool) {
+        // (Incrementing a bool makes it true; "--b" is an error, which semantic analysis reports: the object is left as it was.)
+        if (up) next.text = str_lit("true");
     } else {
         return fail(e, "an increment of this type");
     }

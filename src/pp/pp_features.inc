@@ -36,6 +36,7 @@ const Feature kHasFeature[] = {
     {"autortfm_sanitizer", 0},
     {"blocks", 0},
     {"builtin_clz", 0},
+    {"cxx_access_control_sfinae", 1},
     {"cxx_alias_templates", 1},
     {"cxx_alignas", 1},
     {"cxx_alignof", 1},

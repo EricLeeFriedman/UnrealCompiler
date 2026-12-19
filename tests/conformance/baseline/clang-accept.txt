@@ -148,6 +148,7 @@ CXX/temp/temp.decls/temp.variadic/sizeofpack.cpp
 CXX/temp/temp.deduct.guide/p2.cpp
 CXX/temp/temp.fct.spec/temp.arg.explicit/p3-0x.cpp
 CXX/temp/temp.fct.spec/temp.arg.explicit/p9-0x.cpp
+CXX/temp/temp.fct.spec/temp.deduct/cwg1170.cpp
 CXX/temp/temp.fct.spec/temp.deduct/sfinae-1.cpp
 CXX/temp/temp.fct.spec/temp.deduct/temp.deduct.call/p2.cpp
 CXX/temp/temp.fct.spec/temp.deduct/temp.deduct.conv/p2.cpp
@@ -333,6 +334,7 @@ Sema/x86-no-x87.cpp
 Sema/x86_64-no-x87.cpp
 SemaCXX/2008-01-11-BadWarning.cpp
 SemaCXX/GH106182.cpp
+SemaCXX/GH41441.cpp
 SemaCXX/GH62596.cpp
 SemaCXX/MicrosoftCompatibilityNoExceptions.cpp
 SemaCXX/P1155.cpp

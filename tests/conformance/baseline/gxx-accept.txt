@@ -804,6 +804,7 @@ cpp0x/initlist94.C
 cpp0x/initlist95.C
 cpp0x/inline-ns3.C
 cpp0x/inline-ns6.C
+cpp0x/inline-ns8.C
 cpp0x/inline-ns9.C
 cpp0x/lambda/lambda-104403.C
 cpp0x/lambda/lambda-50220.C
@@ -3145,6 +3146,7 @@ lookup/template2.C
 lookup/template3.C
 lookup/two-stage3.C
 lookup/typedef1.C
+lookup/using-10.C
 lookup/using.C
 lookup/using14.C
 lookup/using19.C

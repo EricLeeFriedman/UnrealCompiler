@@ -301,6 +301,7 @@ struct Module {
     Array<Str> static_end_names;   // the static locals to end when the program does: each one's name,
     Array<QualType> static_end_types;  //   and its type
     Array<u32> making_globals;     // the variables being made by made_at_start now (their index in `used`): one that names itself
+    Array<u32> anonymous_unions;   // the unnamed unions of namespaces whose object this module has defined
     Array<u32> failed_globals;     // the variables of namespaces whose value is computed when the program
                                    //   starts and could not be: what names them is not generated
     u32 global_inits;              // how many functions there are that llvm.global_ctors runs when the program starts:
@@ -6220,8 +6221,27 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
     if (d.kind == DeclKind::TemplateValueParam) return constant_expr(e, node, typed.type);
     if (u32 local = d.kind == DeclKind::Field ? local_anonymous_class(p, decl) : 0; local != 0) {
         // A member of an unnamed union alone in a block: of that local object.
-        char* text = static_cast<char*>(arena_push(e->scratch, 16, 1));
-        int len = std::snprintf(text, 16, "%%v%u", local);
+        char* text = static_cast<char*>(arena_push(e->scratch, 40, 1));
+        int len = std::snprintf(text, 40, "%%v%u", local);
+        if (p->decls.data[local].reserved & kClassAnonymousGlobal) {
+            // (Of a namespace, "static union { int i; };": the program's one object of it, in this
+            // module, zero until written.)
+            QualType whole = type_record(s, tag_key(s, local), 0);
+            Why why = Why::None;
+            u64 size = 0;
+            u32 align = 0;
+            if (!sema_size_align(s, whole, &size, &align, &why) || size == 0) return fail(e, "an unnamed union of a namespace whose size is not known");
+            len = std::snprintf(text, 40, "@\"anonymous.union.%u\"", local);
+            bool defined = false;
+            for (u32 i = 0; i < e->m->anonymous_unions.count; ++i) defined = defined || e->m->anonymous_unions.data[i] == local;
+            if (!defined) {
+                e->m->anonymous_unions.push(local);
+                char* made = static_cast<char*>(arena_push(e->m->scratch, 160, 1));
+                int made_len = std::snprintf(made, 160, "@\"anonymous.union.%u\" = internal global [%llu x i8] zeroinitializer, align %u\n\n", local, static_cast<unsigned long long>(size), align);
+                e->m->static_definitions.push(Str{made, static_cast<u64>(made_len)});
+            }
+            return field_of(e, Str{text, static_cast<u64>(len)}, whole, decl, typed.type, typed.bit_width);
+        }
         return field_of(e, Str{text, static_cast<u64>(len)}, type_record(s, tag_key(s, local), e->typer.body_inst), decl, typed.type, typed.bit_width);
     }
     if (d.kind == DeclKind::Field) {
@@ -30144,6 +30164,7 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
     m->special_decls.init(scratch, 16);
     m->thunks.init(scratch, 16);
     m->failed_globals.init(scratch, 16);
+    m->anonymous_unions.init(scratch, 4);
     m->making_globals.init(scratch, 8);
     m->global_init_names.init(scratch, 16);
     m->global_init_priorities.init(scratch, 16);

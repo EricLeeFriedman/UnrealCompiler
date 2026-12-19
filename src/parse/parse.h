@@ -393,6 +393,9 @@ inline constexpr u8 kClassAnonymousMember = 1;
 // ... an unnamed struct or union that is a local object of the block it is written in: its
 // members are named alone, as the object's.
 inline constexpr u8 kClassAnonymousLocal = 1 << 1;
+// ... an unnamed union that is an object of a namespace ("static union { int i; };"): its members are
+// named alone, as the object's.
+inline constexpr u8 kClassAnonymousGlobal = 1 << 2;
 // ... an explicit instantiation, "template class X<int>;" or "extern template class X<int>;":
 // it names X<int>, made as it would be anyway, and specializes nothing.
 inline constexpr u8 kClassInstantiation = 1 << 7;

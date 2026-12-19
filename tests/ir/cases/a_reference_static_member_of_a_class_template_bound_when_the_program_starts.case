@@ -1,0 +1,12 @@
+int g = 5;
+template <class T>
+struct Holder {
+  static T& make() { return g; }
+  static T& ref;
+};
+template <class T>
+T& Holder<T>::ref = Holder<T>::make();
+int run() {
+  Holder<int>::ref = 7;
+  return Holder<int>::ref + g;
+}

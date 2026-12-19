@@ -423,6 +423,8 @@ struct Emit {
     bool delegate;         // set for one object made: by the constructor that hands it to another,
                            //   which is told the object is whole as this one was ("%is_most_derived")
     bool delegate_call;    // set for one call of a constructor: as `delegate`, for that call
+    bool object_last;      // set for one call of a member function: the arguments are evaluated before the object
+                           //   (C++17's "b = a" and "b += a": the right operand first)
     u32 call_site;         // while a call's default arguments are generated: the call's token, which is
                            //   where "__builtin_LINE()" written in one of them is
     u32 epilogue;          // a destructor: the label where that begins
@@ -6480,7 +6482,10 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
                 // (Or one defined outside the class for every instance with no initializer: each
                 // object file that uses an instance's makes it, as the declaration in the class
                 // says, and the program keeps one.)
-                u32 outside = placed && d.init == 0 && !is_reference(s, declared) ? sema_template_member_definition(s, decl) : 0;
+                u32 outside = placed && d.init == 0 ? sema_template_member_definition(s, decl) : 0;
+                // (Or a reference whose definition's initializer the declaration found carries, an
+                // instance the program explicitly instantiates: that one.)
+                if (placed && d.init != 0 && is_reference(s, declared) && !has_specifier(s, decl, Kw::inline_) && !has_specifier(s, decl, Kw::constexpr_)) outside = decl;
                 if (outside != 0 && p->decls.data[outside].init == 0) {
                     if (!made_at_start(e, decl, member_inst, declared)) return fail(e, "a static member of a class template's instance that is not made when the program starts");
                     defined_here = false;
@@ -6520,9 +6525,20 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
                     if (!made_at_start(e, decl, member_inst, declared)) return fail(e, "a static inline member of a class template's instance that is not made when the program starts");
                     defined_here = false;
                 }
-                Str member_name = placed && !defined_here && !is_reference(s, declared) ? mangled(e, decl, member_inst) : Str{};
+                bool reference_member = is_reference(s, declared);
+                Str member_name = placed && !defined_here && (!reference_member || outside != 0) ? mangled(e, decl, member_inst) : Str{};
                 if (member_name.len == 0) return fail(e, "a static member of a class template");
                 note_used(e->m, member_name, decl, member_inst, false);
+                if (reference_member) {
+                    // A reference, made when the program starts, holds the address of what it
+                    // is bound to: that is the value.
+                    ensure_block(e);
+                    v.text = temp_name(e);
+                    putf(e->out, "  %.*s = load ptr, ptr @\"%.*s\", align 8%c", S(v.text), S(member_name), 10);
+                    v.type = canonical_type(s, declared).a;
+                    v.scalar = scalar_of(s, v.type);
+                    return v;
+                }
                 char* member_text = static_cast<char*>(arena_push(e->scratch, member_name.len + 3, 1));
                 member_text[0] = '@';
                 member_text[1] = '"';
@@ -8989,6 +9005,8 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
     e->part_call = false;
     bool delegate_call = e->delegate_call;
     e->delegate_call = false;
+    bool object_last = e->object_last;
+    e->object_last = false;
     // (A constructor is called for an object at `constructed`, not for an expression.)
     Expr typed = constructed.len != 0 || e->call_type != 0 ? Expr{} : body_expr(&e->typer, node);
     if (constructed.len == 0 && e->call_type == 0 && typed.type == 0) return fail(e, "a call with no type");
@@ -9023,6 +9041,83 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
     bool is_virtual = false;
     u32 slot = 0;
     const Scope& home = home_scope(p, callee);
+    u64 table_at = 0;
+    bool object_pending = false;
+    auto place_object = [&]() -> bool {
+    QualType cls = 0;
+    if (object_node != 0 || given != nullptr) {
+        if (given != nullptr && given_count == 0) { fail(e, "a call of a member function with no object"); return false; }
+        Val target = given != nullptr ? given[0] : arrow ? arrow_object(e, object_node) : expr(e, object_node);
+        if (given != nullptr) {
+            ++given;
+            --given_count;
+        }
+        if (e->why != nullptr) return false;
+        cls = target.type;
+        if (arrow) {
+            const Type pc = canonical_type(s, target.type);
+            if (pc.kind != TypeKind::Pointer) { fail(e, "-> on something that is not a pointer"); return false; }
+            cls = pc.a;
+        } else if (!target.is_lvalue) {
+            { fail(e, "a member function called on a temporary"); return false; }
+        }
+        object = target.text;
+    } else {
+        object = this_pointer(e);
+        cls = e->this_class;
+    }
+    if (e->why != nullptr) return false;
+    // The function may be a base's: "this" is then that part of the object.
+    Why why = Why::None;
+    const RecordLayout* layout = sema_type_layout(s, cls, &why);
+    u64 offset = 0;
+    // (Of a class template's instance: that instance among the bases, where the same
+    // template may be a base more than once, "ParmBase<int, 0>, ParmBase<int, 1>".)
+    u32 owner_instance = class_instance(s, callee_inst);
+    const RecordLayout* owner_layout = owner_instance != 0 ? sema_type_layout(s, type_record(s, tag_key(s, home.owner), owner_instance), &why) : nullptr;
+    bool placed = layout != nullptr && (owner_layout != nullptr ? base_layout_place(s, layout, owner_layout, &offset, 0) : base_place(s, layout, home.owner, &offset, 0));
+    if (!placed && layout != nullptr) {
+        // In a virtual base: its place is read from the object's vbtable, at the entry
+        // for that base, from where the vbptr is.
+        const RecordLayout* vbase = nullptr;
+        u32 index = 0;
+        if (vbase_place(s, layout, home.owner, owner_layout, &vbase, &index, &offset)) {
+            object = virtual_base_address(e, object, layout->vbptr_offset, index);
+            placed = true;
+        }
+    }
+    if (!placed) {
+        { fail(e, "a call of a member function of a base whose place is not known"); return false; }
+    }
+    object = offset_address(e, object, offset);
+    // (And of that part, where the function takes "this": the table its slot is in.)
+    const RecordLayout* home_layout = nullptr;
+    if (is_virtual) {
+        Why home_why = Why::None;
+        home_layout = owner_layout != nullptr ? owner_layout : sema_type_layout(s, type_record(s, tag_key(s, home.owner), owner_instance), &home_why);
+    }
+    if (home_layout != nullptr && home_layout->vbase_count != 0 && table_at >= home_layout->nv_size) {
+        // A table in one of the class's virtual bases (an override of that base's
+        // function): where that base is is read from the vbtable, as the part may be
+        // one of an object of a class derived from it, which has the base elsewhere.
+        const RecordLayout copy = *home_layout;
+        bool found = false;
+        for (u32 i = copy.base_count - copy.vbase_count; i < copy.base_count && !found; ++i) {
+            const BasePlace base = s->bases.data[copy.first_base + i];
+            Why vb_why = Why::None;
+            const RecordLayout* bl = layout_of(s, base.decl, base.inst, &vb_why);
+            u32 index = 0;
+            if (bl == nullptr || base.offset > table_at || table_at - base.offset >= (bl->vbase_count != 0 ? bl->nv_size : bl->size)) continue;
+            if (!(copy.flags & kLayoutVbptr) || !vbtable_index(s, &copy, bl, &index, 0)) break;
+            object = offset_address(e, virtual_base_address(e, object, copy.vbptr_offset, index), table_at - base.offset);
+            found = true;
+        }
+        if (!found) { fail(e, "a call of a virtual function whose table's place is not known"); return false; }
+    } else {
+        object = offset_address(e, object, is_virtual ? table_at : this_shift(s, callee, callee_inst));
+    }
+        return true;
+    };
     if (closure != nullptr) {
         // A lambda's function is given its closure's address first.
         object = closure->object;
@@ -9060,82 +9155,12 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
                 }
             }
             if (unknown) return fail(e, "a call of a function that may be virtual");
-            u64 table_at = 0;
             if (is_virtual && !sema_vtable_place(s, declared, class_instance(s, callee_inst), &table_at, &slot)) {
                 return fail(e, "a call of a virtual function whose slot is not known");
             }
-            QualType cls = 0;
-            if (object_node != 0 || given != nullptr) {
-                if (given != nullptr && given_count == 0) return fail(e, "a call of a member function with no object");
-                Val target = given != nullptr ? given[0] : arrow ? arrow_object(e, object_node) : expr(e, object_node);
-                if (given != nullptr) {
-                    ++given;
-                    --given_count;
-                }
-                if (e->why != nullptr) return Val{};
-                cls = target.type;
-                if (arrow) {
-                    const Type pc = canonical_type(s, target.type);
-                    if (pc.kind != TypeKind::Pointer) return fail(e, "-> on something that is not a pointer");
-                    cls = pc.a;
-                } else if (!target.is_lvalue) {
-                    return fail(e, "a member function called on a temporary");
-                }
-                object = target.text;
-            } else {
-                object = this_pointer(e);
-                cls = e->this_class;
-            }
-            if (e->why != nullptr) return Val{};
-            // The function may be a base's: "this" is then that part of the object.
-            Why why = Why::None;
-            const RecordLayout* layout = sema_type_layout(s, cls, &why);
-            u64 offset = 0;
-            // (Of a class template's instance: that instance among the bases, where the same
-            // template may be a base more than once, "ParmBase<int, 0>, ParmBase<int, 1>".)
-            u32 owner_instance = class_instance(s, callee_inst);
-            const RecordLayout* owner_layout = owner_instance != 0 ? sema_type_layout(s, type_record(s, tag_key(s, home.owner), owner_instance), &why) : nullptr;
-            bool placed = layout != nullptr && (owner_layout != nullptr ? base_layout_place(s, layout, owner_layout, &offset, 0) : base_place(s, layout, home.owner, &offset, 0));
-            if (!placed && layout != nullptr) {
-                // In a virtual base: its place is read from the object's vbtable, at the entry
-                // for that base, from where the vbptr is.
-                const RecordLayout* vbase = nullptr;
-                u32 index = 0;
-                if (vbase_place(s, layout, home.owner, owner_layout, &vbase, &index, &offset)) {
-                    object = virtual_base_address(e, object, layout->vbptr_offset, index);
-                    placed = true;
-                }
-            }
-            if (!placed) {
-                return fail(e, "a call of a member function of a base whose place is not known");
-            }
-            object = offset_address(e, object, offset);
-            // (And of that part, where the function takes "this": the table its slot is in.)
-            const RecordLayout* home_layout = nullptr;
-            if (is_virtual) {
-                Why home_why = Why::None;
-                home_layout = owner_layout != nullptr ? owner_layout : sema_type_layout(s, type_record(s, tag_key(s, home.owner), owner_instance), &home_why);
-            }
-            if (home_layout != nullptr && home_layout->vbase_count != 0 && table_at >= home_layout->nv_size) {
-                // A table in one of the class's virtual bases (an override of that base's
-                // function): where that base is is read from the vbtable, as the part may be
-                // one of an object of a class derived from it, which has the base elsewhere.
-                const RecordLayout copy = *home_layout;
-                bool found = false;
-                for (u32 i = copy.base_count - copy.vbase_count; i < copy.base_count && !found; ++i) {
-                    const BasePlace base = s->bases.data[copy.first_base + i];
-                    Why vb_why = Why::None;
-                    const RecordLayout* bl = layout_of(s, base.decl, base.inst, &vb_why);
-                    u32 index = 0;
-                    if (bl == nullptr || base.offset > table_at || table_at - base.offset >= (bl->vbase_count != 0 ? bl->nv_size : bl->size)) continue;
-                    if (!(copy.flags & kLayoutVbptr) || !vbtable_index(s, &copy, bl, &index, 0)) break;
-                    object = offset_address(e, virtual_base_address(e, object, copy.vbptr_offset, index), table_at - base.offset);
-                    found = true;
-                }
-                if (!found) return fail(e, "a call of a virtual function whose table's place is not known");
-            } else {
-                object = offset_address(e, object, is_virtual ? table_at : this_shift(s, callee, callee_inst));
-            }
+            // (C++17's "b = a" with an operator=: `a` first, so the object is placed after the arguments.)
+            object_pending = object_last && given == nullptr && object_node != 0 && !arrow;
+            if (!object_pending && !place_object()) return Val{};
             has_object = true;
         }
     } else if (home.kind != ScopeKind::Namespace && !(home.kind == ScopeKind::Block || home.kind == ScopeKind::Function)) {
@@ -9553,6 +9578,7 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
     v.type = by_reference ? canonical_type(s, ft.a).a : typed.type;
     v.scalar = scalar_of(s, v.type);
     v.is_lvalue = by_reference;
+    if (object_pending && !place_object()) return Val{};
     // An object that is the result is made where the caller wants it, or in a temporary.
     Str made = {};
     if (result.how == kPassAddress || result.how == kPassCoerced) {
@@ -13264,7 +13290,15 @@ Val operator_call(Emit* e, u32 node) {
         e->into = into;
         return call_given(e, node, turned_by.decl, turned_by.inst, turned_by.value.type, given, 2, Str{});
     }
-    if (is_member) return emit_call(e, node, callee, callee_inst, operands[0], false, operands + 1, one ? 0 : 1, postfix);
+    if (is_member) {
+        // "b = a" and "b @= a" (P0145R2): the right operand is evaluated before the left, which an overloaded operator keeps.
+        Tok written_tok = tok_at(s, n.tok).kind;
+        bool assignment = (n.kind == NodeKind::Binary || n.kind == NodeKind::Assign) && !one && (written_tok == Tok::Equal || written_tok == Tok::PlusEqual || written_tok == Tok::MinusEqual ||
+                          written_tok == Tok::StarEqual || written_tok == Tok::SlashEqual || written_tok == Tok::PercentEqual || written_tok == Tok::AmpEqual ||
+                          written_tok == Tok::PipeEqual || written_tok == Tok::CaretEqual || written_tok == Tok::LessLessEqual || written_tok == Tok::GreaterGreaterEqual);
+        e->object_last = assignment;
+        return emit_call(e, node, callee, callee_inst, operands[0], false, operands + 1, one ? 0 : 1, postfix);
+    }
     // (A static operator[], C++23: called with the index alone, the object still evaluated.)
     if (n.kind == NodeKind::Subscript && home_scope(p, callee).kind == ScopeKind::Class) return emit_call(e, node, callee, callee_inst, operands[0], false, operands + 1, 1, false);
     return emit_call(e, node, callee, callee_inst, 0, false, operands, one ? 1 : 2, postfix);

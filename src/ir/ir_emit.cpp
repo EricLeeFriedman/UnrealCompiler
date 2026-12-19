@@ -12267,7 +12267,7 @@ Val new_expr(Emit* e, u32 node) {
         empty_init = in.first == in.last && p->nodes.data[in.first].kind == NodeKind::Pack && body_pack_use(&e->typer, in.first, &use) && use.count == 0;
     }
     bool plain_array = canonical_type(s, made).kind == TypeKind::Array && !is_array_of_objects(s, made, bound != 0) && empty_init &&
-                       ((bound == 0 && placement != 0 && (!has_init || p->nodes.data[init].kind == NodeKind::ParenInit)) || (bound != 0 && placement == 0 && !has_init));
+                       ((bound == 0 && placement != 0 && (!has_init || p->nodes.data[init].kind == NodeKind::ParenInit)) || (bound != 0 && placement == 0 && (!has_init || p->nodes.data[init].kind == NodeKind::ParenInit)));
     if ((canonical_type(s, made).kind == TypeKind::Array && !plain_array) || !sema_size_align(s, made, &size, &align, &why) || size == 0) return fail(e, "new of this type");
     Scalar sc = scalar_of(s, made);
     bool is_class = canonical_type(s, made).kind == TypeKind::Record;
@@ -20692,6 +20692,21 @@ bool decided_branch(Emit* e, u32 node, u32* taken, u32* init) {
         if (known) *init = kids[at];
     } else {
         known = eval_node(s, kids[at], e->typer.env, &value, &why);
+        if (!known) {
+            // (A variable or parameter of a class whose constexpr conversion reads nothing of it, "if constexpr (v)".)
+            u32 named = kids[at];
+            while (p->nodes.data[named].kind == NodeKind::Paren && p->nodes.data[named].first != 0) named = p->nodes.data[named].first;
+            const Node& nn = p->nodes.data[named];
+            if (nn.kind == NodeKind::Name && nn.ref != 0 && (p->decls.data[nn.ref].kind == DeclKind::Var || p->decls.data[nn.ref].kind == DeclKind::Param)) {
+                Expr typed = body_expr(&e->typer, named);
+                bool held = false;
+                if (typed.type != 0 && !is_unresolved(s, typed.type) && canonical_type(s, typed.type).kind == TypeKind::Record && object_condition(s, typed.type, e->typer.env, &held)) {
+                    known = true;
+                    value = Value{};
+                    value.bits = held ? 1 : 0;
+                }
+            }
+        }
     }
     if (pushed != 0) s->pack_subs.truncate(s->pack_subs.count - pushed);
     if (!known && cond.kind == NodeKind::DeclStmt) return false;
@@ -22341,6 +22356,11 @@ i32 lambda_info(Emit* e, u32 lambda) {
             } else if (sc.kind != kNone && sc.kind != kVoid) {
                 ok = sema_size_align(s, c->type, &bytes, &align, &why);
                 size = static_cast<u32>(bytes);
+            } else if (cc.kind == TypeKind::Function) {
+                // "[f]" of a reference to a function: the closure holds that reference, an address.
+                ok = true;
+                size = 8;
+                align = 8;
             }
             if (!ok || size == 0) {
                 fail(e, "a lambda that captures a copy of an object that is not plain bytes");
@@ -22675,6 +22695,9 @@ Val lambda_expr(Emit* e, u32 node) {
             Val value = load(e, from);
             value.scalar = sc;  // (a copy is of the variable's own type)
             store(e, convert(e, value, c.type, false), field);
+        } else if (cc.kind == TypeKind::Function) {
+            // (A reference to a function: its address, which is what the name gives.)
+            putf(e->out, "  store ptr %.*s, ptr %.*s, align 8\n", S(address), S(field));
         } else {
             if (c.object) {
                 // An object copied as its class copies it; a closure as its captures are.
@@ -23220,7 +23243,7 @@ bool emit_lambda(Emit* outer, u32 index, const char** why) {
             const Capture c = m->captures.data[info.first_capture + i];
             u32 slot = c.element != 0 ? p->decls.count + c.element : c.decl;
             putf(e->out, "  %%c%u = getelementptr inbounds i8, ptr %%closure, i64 %u\n", i, c.offset);
-            if (c.by_ref) {
+            if (c.by_ref || (!c.is_init && canonical_type(s, c.type).kind == TypeKind::Function)) {  // (a copy of a reference to a function holds its address)
                 putf(e->out, "  %%r%u = load ptr, ptr %%c%u, align 8\n  store ptr %%r%u, ptr %%v%u, align 8\n", i, i, i, slot);
             } else {
                 putf(e->out, "  store ptr %%c%u, ptr %%v%u, align 8\n", i, slot);

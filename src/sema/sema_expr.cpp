@@ -5922,6 +5922,11 @@ static bool lists_make_parameters(Typer* t, const OverloadResult& r, const Expr*
         if (list_name.len == 16 && std::memcmp(list_name.data, "initializer_list", 16) == 0) continue;
         // (A number or a pointer from "{}": a zero.)
         if (args[i].list_count == 0 && (pc.kind == TypeKind::Builtin || pc.kind == TypeKind::Pointer || pc.kind == TypeKind::MemberPointer || pc.kind == TypeKind::Enum)) continue;
+        // ("{}" to an array of a known bound of numbers or pointers: zeros.)
+        if (args[i].list_count == 0 && pc.kind == TypeKind::Array && pc.b != 0 && !(pc.flags & kTypeIncomplete)) {
+            const Type element = canonical_type(s, pc.a);
+            if (element.kind == TypeKind::Builtin || element.kind == TypeKind::Pointer || element.kind == TypeKind::Enum) continue;
+        }
         // (A number or a pointer from one initializer: that one converted, as judged.)
         if (args[i].list_count == 1 && (pc.kind == TypeKind::Builtin || pc.kind == TypeKind::Pointer || pc.kind == TypeKind::MemberPointer || pc.kind == TypeKind::Enum)) continue;
         // (An array of a known bound from initializers all of its element type, "count({1, 2})".)
@@ -9247,6 +9252,14 @@ Expr conditional_of(Sema* s, const Expr& a, const Expr& b, bool* invalid) {
         Builtin common = common_type(promoted(s, a), promoted(s, b));
         if (common == Builtin::None) return unknown();
         return prvalue(type_builtin(s, common));
+    }
+    if ((pa.kind == TypeKind::Complex || pb.kind == TypeKind::Complex) && (pa.kind == TypeKind::Complex || is_arithmetic(pa)) && (pb.kind == TypeKind::Complex || is_arithmetic(pb))) {
+        // A complex number and a real or another complex one: the complex type of the two parts' usual arithmetic conversions.
+        Builtin ea = pa.kind == TypeKind::Complex ? canonical_type(s, pa.a).builtin : promoted(s, a);
+        Builtin eb = pb.kind == TypeKind::Complex ? canonical_type(s, pb.a).builtin : promoted(s, b);
+        Builtin common = common_type(ea, eb);
+        if (common == Builtin::None) return unknown();
+        return prvalue(type_complex(s, type_builtin(s, common)));
     }
     // A pointer, or a pointer to a member ("c ? &T::f : 0", the safe-bool idiom), and a null
     // pointer constant.

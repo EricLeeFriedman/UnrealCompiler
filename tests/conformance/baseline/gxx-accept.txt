@@ -746,6 +746,7 @@ cpp0x/initlist-array17.C
 cpp0x/initlist-array2.C
 cpp0x/initlist-array20.C
 cpp0x/initlist-array21.C
+cpp0x/initlist-array3.C
 cpp0x/initlist-array5.C
 cpp0x/initlist-array6.C
 cpp0x/initlist-base1.C
@@ -820,6 +821,7 @@ cpp0x/lambda/lambda-61148.C
 cpp0x/lambda/lambda-61358.C
 cpp0x/lambda/lambda-67370.C
 cpp0x/lambda/lambda-68177.C
+cpp0x/lambda/lambda-70383.C
 cpp0x/lambda/lambda-89158.C
 cpp0x/lambda/lambda-89387.C
 cpp0x/lambda/lambda-93597.C
@@ -1757,6 +1759,7 @@ cpp1y/pr79253.C
 cpp1y/pr79393.C
 cpp1y/pr79937-5.C
 cpp1y/pr80194.C
+cpp1y/pr81574.C
 cpp1y/pr82410.C
 cpp1y/pr83406.C
 cpp1y/pr83739.C
@@ -1924,6 +1927,8 @@ cpp1z/constexpr-if-lambda6.C
 cpp1z/constexpr-if1.C
 cpp1z/constexpr-if10.C
 cpp1z/constexpr-if12.C
+cpp1z/constexpr-if14.C
+cpp1z/constexpr-if16.C
 cpp1z/constexpr-if18.C
 cpp1z/constexpr-if2.C
 cpp1z/constexpr-if20.C
@@ -4108,6 +4113,7 @@ template/sfinae27.C
 template/sfinae28.C
 template/sfinae29.C
 template/sfinae31.C
+template/sfinae32.C
 template/sfinae4.C
 template/sfinae5.C
 template/sfinae6_neg.C

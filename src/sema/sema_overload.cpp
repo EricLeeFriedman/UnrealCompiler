@@ -65,6 +65,9 @@ struct Conv {
     // A promotion of an enum with a fixed underlying type to that type itself, which is better
     // than its promotion to what the underlying type promotes to (DR 1601).
     bool promotes_to_underlying;
+    // A list in braces made an array of this many elements (255 at most): of two such conversions
+    // of the same rank, the one to the smaller array is better, [over.ics.rank]/3.1.
+    u8 list_array_count;
 };
 UC_ASSERT_PLAIN_DATA(Conv);
 
@@ -97,6 +100,7 @@ static bool told_user(const Conv& a, const Conv& b) { return a.rank == Rank::Use
 int compare_conv(const Conv& a, const Conv& b) {
     if (a.rank != b.rank) return a.rank < b.rank ? -1 : 1;
     if (a.to_initializer_list != b.to_initializer_list) return a.to_initializer_list ? -1 : 1;
+    if (a.list_array_count != 0 && b.list_array_count != 0 && a.list_array_count != b.list_array_count) return a.list_array_count < b.list_array_count ? -1 : 1;
     if (a.rank == Rank::Promotion && a.promotes_to_underlying != b.promotes_to_underlying) return a.promotes_to_underlying ? -1 : 1;
     // (Through a constructor or a conversion function: what it makes is a value, which an
     // rvalue reference takes before an lvalue reference does. That is the move constructor
@@ -860,6 +864,12 @@ Conv convert_value(Sema* s, const Expr& arg, QualType to, bool user_ok, bool con
             return c.rank == Rank::None || c.rank == Rank::Unknown ? conv_of(Rank::Conversion) : c;
         }
     }
+    // (A complex number from a real or another complex one, and a real one from a complex one, as
+    // GCC takes them in C++: a conversion, so "f(1)" prefers "f(double)" to "f(_Complex int)".)
+    if ((t.kind == TypeKind::Complex && (is_number(f) || f.kind == TypeKind::Enum || f.kind == TypeKind::Complex)) || (f.kind == TypeKind::Complex && is_number(t))) {
+        // (To a complex number from a real one, worse than any standard conversion.)
+        return conv_of(t.kind == TypeKind::Complex && f.kind != TypeKind::Complex ? Rank::User : Rank::Conversion);
+    }
     return convert_value_cxx(s, arg, from, f, to, t, contextual);
 }
 
@@ -1462,6 +1472,18 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
             c.rref = tc.kind == TypeKind::RValueRef;
             return c;
         }
+        if (arg.list_count == 0 && target_kind == TypeKind::Array && type_of(s, target).b != 0 && arg.designated == 0 && !(type_of(s, target).flags & kTypeIncomplete)) {
+            // "{}" to an array of a known bound: each element made from nothing.
+            const QualType element = canonical(s, type_of(s, target).a);
+            const Type et = canonical_type(s, element);
+            if (!is_unresolved(s, element) && (et.kind == TypeKind::Builtin || et.kind == TypeKind::Pointer || et.kind == TypeKind::Enum)) {
+                Conv c = conv_of(Rank::Exact);
+                c.is_ref = is_ref;
+                c.rref = tc.kind == TypeKind::RValueRef;
+                c.list_array_count = static_cast<u8>(min_of<u64>(type_of(s, target).b, 255));
+                return c;
+            }
+        }
         if (arg.list_count == 1 && arg.list_nested >= 3 && arg.list_nested < 255 &&
             (target_kind == TypeKind::Builtin || target_kind == TypeKind::Pointer || target_kind == TypeKind::MemberPointer || target_kind == TypeKind::Enum)) {
             // (A list holding a list of several, "{{a, b}}": nothing that is not a class or an
@@ -1569,6 +1591,7 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
                 Conv c = conv_of(Rank::Exact);
                 c.is_ref = is_ref;
                 c.rref = tc.kind == TypeKind::RValueRef;
+                c.list_array_count = static_cast<u8>(min_of<u64>(at.b, 255));
                 return c;
             }
             const Type from_elem = canonical_type(s, arg.type);
@@ -1590,6 +1613,7 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
                 if (c.rank != Rank::Unknown && c.rank != Rank::None) {
                     c.is_ref = is_ref;
                     c.rref = tc.kind == TypeKind::RValueRef;
+                    c.list_array_count = static_cast<u8>(min_of<u64>(at.b, 255));
                 }
                 return c;
             }
@@ -1639,6 +1663,7 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
                 Conv made = conv_of(worst);
                 made.is_ref = is_ref;
                 made.rref = tc.kind == TypeKind::RValueRef;
+                made.list_array_count = static_cast<u8>(min_of<u64>(at.b, 255));
                 return made;
             }
         }

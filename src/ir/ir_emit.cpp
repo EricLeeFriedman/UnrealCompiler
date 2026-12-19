@@ -16538,8 +16538,8 @@ static Val expr_here(Emit* e, u32 node) {
                 if (e->why != nullptr) return Val{};
                 return convert(e, value, typed.type & ~kQualMask, true);
             }
-            if (p->lang_c && canonical_type(s, typed.type).kind == TypeKind::Array) {
-                // (C's array, "(int[]){ 1, 2 }": its elements in a slot of its own.)
+            if (canonical_type(s, typed.type).kind == TypeKind::Array) {
+                // (C's array, "(int[]){ 1, 2 }", which C++ compilers take too: its elements in a slot of its own.)
                 u64 size = 0;
                 u32 align = 0;
                 Why why = Why::None;

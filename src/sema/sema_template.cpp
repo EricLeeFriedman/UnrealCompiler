@@ -429,6 +429,23 @@ static bool variable_arg(Sema* s, u32 tmpl, u32 parent, u32 param, const TArg* b
 // How one argument fills one parameter. False with *why if it cannot.
 bool convert_arg(Sema* s, u32 tmpl, u32 parent, u32 param, const TArg* bound, u32 count, const TArg& in, TArg* out, Why* why) {
     *out = in;
+    if (in.kind == ArgKind::Dependent && in.reserved == kArgOverloads && s->p->decls.data[param].kind == DeclKind::TemplateValueParam) {
+        // Functions of several types by one name, for a parameter of a pointer to a function: the one of that
+        // type ("F<f>" of a class's static f(int) beside its f()).
+        QualType want = value_param_type(s, tmpl, parent, param, bound, count);
+        const Type wt = want != 0 && !is_unresolved(s, want) ? canonical_type(s, want) : Type{};
+        if (wt.kind == TypeKind::Pointer || wt.kind == TypeKind::Function) {
+            TArg chosen = in;
+            if (overload_of_type(s, in, wt.kind == TypeKind::Function ? canonical(s, want) & ~kQualMask : canonical(s, wt.a) & ~kQualMask, &chosen)) {
+                *out = chosen;
+                return true;
+            }
+            if (chosen.kind == ArgKind::Dependent && chosen.reserved != kArgOverloads && static_cast<Why>(chosen.value) == Why::Substitution) {
+                *why = Why::Substitution;
+                return false;
+            }
+        }
+    }
     if (in.kind == ArgKind::Dependent || in.kind == ArgKind::Expansion) return true;
     switch (s->p->decls.data[param].kind) {
         case DeclKind::TemplateTypeParam:
@@ -502,6 +519,16 @@ bool default_arg(Sema* s, const TemplateInfo* ti, u32 parent, u32 index, const T
             if ((!evaluated || v.object != 0) && w != Why::Dependent && object_value_arg(s, pd.init, Env{temp, param}, &object)) {
                 // An object of a class, "V Id = V{3}".
                 return convert_arg(s, ti->key, parent, param, bound, count, object, out, why);
+            }
+            if (!evaluated && w != Why::Dependent) {
+                // A function the parameter's type picks, "int (*cmp)(T, T) = cmp1" of a function template cmp1.
+                QualType want = value_param_type(s, ti->key, parent, param, bound, count);
+                const Type wt = want != 0 && !is_unresolved(s, want) ? canonical_type(s, want) : Type{};
+                TArg chosen = {};
+                if (wt.kind == TypeKind::Pointer && canonical_type(s, wt.a).kind == TypeKind::Function &&
+                    function_address_to(s, pd.init, Env{temp, param}, canonical(s, wt.a) & ~kQualMask, &chosen, 0) && chosen.kind == ArgKind::Value) {
+                    return convert_arg(s, ti->key, parent, param, bound, count, chosen, out, why);
+                }
             }
             if (!evaluated) {
                 const Node& n0 = p->nodes.data[pd.init];
@@ -4389,6 +4416,28 @@ u32 scope_lent_by(const Sema* s, u32 class_decl) {
     u32 tmpl = d.target;
     u32 primary = tmpl != 0 && p->decls.data[tmpl].kind == DeclKind::ClassTemplate ? p->decls.data[tmpl].target : 0;
     return primary != 0 && primary != class_decl && p->decls.data[primary].own_scope == d.own_scope ? primary : 0;
+}
+
+// Whether two explicit specializations ("template <> struct A<int>") of one class template name the
+// same arguments, each of them a plain type or value known now. False when that is not certain.
+bool same_explicit_specialization(Sema* s, u32 a, u32 b) {
+    const Parser* p = s->p;
+    const Decl& da = p->decls.data[a];
+    const Decl& db = p->decls.data[b];
+    if (da.target == 0 || da.target != db.target || p->decls.data[da.target].kind != DeclKind::ClassTemplate) return false;
+    if (has_own_params(s, a) || has_own_params(s, b)) return false;
+    SpecPattern pa = {};
+    SpecPattern pb = {};
+    Why why = Why::None;
+    if (!spec_pattern(s, da.target, a, 0, &pa, &why) || !spec_pattern(s, db.target, b, 0, &pb, &why)) return false;
+    if (pa.raw || pb.raw || pa.count != pb.count) return false;
+    for (u32 i = 0; i < pa.count; ++i) {
+        const TArg& x = s->targs.data[pa.first + i];
+        const TArg& y = s->targs.data[pb.first + i];
+        if (x.kind != y.kind || (x.kind != ArgKind::Type && x.kind != ArgKind::Value) || arg_is_dependent(s, x) || arg_is_dependent(s, y)) return false;
+        if (x.kind == ArgKind::Type ? canonical(s, x.type) != canonical(s, y.type) : (x.value != y.value || canonical(s, x.type) != canonical(s, y.type))) return false;
+    }
+    return true;
 }
 
 u32 function_template_inst(Sema* s, u32 tmpl, u32 parent, const TArg* args, u32 count) { return shared_temp_inst(s, tmpl, parent, args, count); }

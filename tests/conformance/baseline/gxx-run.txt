@@ -13,6 +13,7 @@ cpp/ucnid-2.C
 cpp/ucnid-3-utf8.C
 cpp/ucnid-3.C
 cpp/utf16-pr41698-1.C
+cpp0x/addressof1.C
 cpp0x/anon-union1.C
 cpp0x/auto14.C
 cpp0x/constexpr-70001-2.C
@@ -172,6 +173,7 @@ cpp2a/is-constant-evaluated1.C
 cpp2a/is-constant-evaluated2.C
 cpp2a/is-constant-evaluated5.C
 cpp2a/paren-init2.C
+cpp2a/paren-init27.C
 cpp2a/paren-init5.C
 cpp2a/range-for10.C
 cpp2a/range-for11.C
@@ -211,6 +213,7 @@ ext/anon-struct7.C
 ext/attribute-test-1.C
 ext/attribute-test-3.C
 ext/attribute-test-4.C
+ext/builtin-convertvector-1.C
 ext/builtin7.C
 ext/cleanup-2.C
 ext/cleanup-3.C
@@ -218,6 +221,7 @@ ext/cleanup-4.C
 ext/complit4.C
 ext/cond2.C
 ext/cond3.C
+ext/cond4.C
 ext/fnname1.C
 ext/fnname2.C
 ext/fnname3.C
@@ -357,6 +361,7 @@ torture/pr77745.C
 torture/pr79180.C
 torture/pr79671.C
 torture/pr80129.C
+torture/pr81365.C
 torture/pr81877.C
 torture/pr81884.C
 torture/pr83283.C

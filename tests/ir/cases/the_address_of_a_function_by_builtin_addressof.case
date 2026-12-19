@@ -1,0 +1,14 @@
+template <typename T> T* addressof(T& x) noexcept { return __builtin_addressof(x); }
+struct T { static T tt; T* p; T(): p(addressof(tt)) {} T* operator&() const { return p; } };
+T T::tt; T t;
+void baz(){}
+int run(){
+  int r=0;
+  if (__builtin_addressof(T::tt) == __builtin_addressof(t)) r|=1;
+  if (addressof(T::tt) == addressof(t)) r|=2;
+  if (&T::tt != &t) r|=4;
+  if (__builtin_addressof(baz) != baz) r|=8;
+  if (addressof(baz) != baz) r|=16;
+  return r+7;
+}
+

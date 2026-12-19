@@ -1,0 +1,26 @@
+template <typename T> using id = T;
+struct S { S() { s++; } ~S() { s--; } S(int) { s++; } static int s; };
+int S::s = 0;
+S mk() { return S(1); }
+int run() {
+    int r = 0;
+    for (int c = 0; c < 2; ++c) {
+        {
+            const S& x = c ? mk() : S(2);
+            if (S::s != 1) r |= 1;
+        }
+        if (S::s != 0) r |= 2;
+    }
+    {
+        const S& b = static_cast<const S&>(0);
+        if (S::s != 1) r |= 4;
+    }
+    if (S::s != 0) r |= 8;
+    {
+        int i = 1;
+        S&& a = id<S[3]>{1, 2, 3}[i];
+        if (S::s != 3) r |= 16;
+    }
+    if (S::s != 0) r |= 32;
+    return r + 7;
+}

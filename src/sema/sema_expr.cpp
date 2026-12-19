@@ -16247,16 +16247,31 @@ static bool function_only_attribute(Sema* s, u32 tok) {
            str_eq(text, str_lit("cfi_canonical_jump_table"));
 }
 
+// The attributes of a function that a variable given one ignores, with a warning (-Wignored-attributes).
+static bool function_attribute_ignored_on_variable(Sema* s, u32 tok) {
+    const PpToken& word = tok_at(s, tok);
+    if (word.kind != Tok::Identifier || word.reserved != 0) return false;
+    Str text = ident_text(s, word.ident);
+    if (text.len > 4 && text.data[0] == '_' && text.data[1] == '_' && text.data[text.len - 1] == '_' && text.data[text.len - 2] == '_') text = Str{text.data + 2, text.len - 4};
+    return str_eq(text, str_lit("leaf")) || str_eq(text, str_lit("noduplicate")) || str_eq(text, str_lit("returns_twice")) || str_eq(text, str_lit("no_stack_protector")) ||
+           str_eq(text, str_lit("noinline")) || str_eq(text, str_lit("force_align_arg_pointer")) || str_eq(text, str_lit("malloc"));
+}
+
 static void check_function_only_attributes(Sema* s, u32 decl) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
     if ((d.kind != DeclKind::Var && d.kind != DeclKind::Field && d.kind != DeclKind::Param) || (d.name == 0 && d.kind != DeclKind::Param) || (d.flags & (kDeclTemplated | kDeclHidden | kDeclLambda))) return;
     const DeclSyntax* x = syntax_or_null(s, decl);
     if (x == nullptr || x->decl_end > p->toks.count) return;
+    u32 nest = 0;  // (the parentheses of a declarator, "void (__attribute__((x)) *p)(void)", around the attribute)
     for (u32 t = x->spec_first; t < x->decl_end; ++t) {
         bool gnu = kw_at(s, t) == Kw::attribute && tok_is(s, t + 1, Tok::LParen) && tok_is(s, t + 2, Tok::LParen);
         bool std_list = tok_is(s, t, Tok::LSquare) && tok_is(s, t + 1, Tok::LSquare);
-        if (!gnu && !std_list) continue;
+        if (!gnu && !std_list) {
+            if (tok_is(s, t, Tok::LParen)) ++nest;
+            else if (tok_is(s, t, Tok::RParen) && nest > 0) --nest;
+            continue;
+        }
         u32 depth = 0;
         u32 u = t + (gnu ? 1 : 0);
         for (; u < x->decl_end && u < t + 64; ++u) {
@@ -16270,6 +16285,9 @@ static void check_function_only_attributes(Sema* s, u32 decl) {
                 sema_report(s, u, DiagSeverity::Error, DiagCode::FunctionOnlyAttribute);
                 return;
             }
+            bool ignored = nest == 0 && (s->options.warnings & kWarnIgnoredAttributes) && function_attribute_ignored_on_variable(s, u) &&
+                           (tok_is(s, u - 1, Tok::LParen) || tok_is(s, u - 1, Tok::Comma)) && tok_is(s, u - 2, Tok::LParen);
+            if (ignored) sema_report(s, u, DiagSeverity::Warning, DiagCode::IgnoredFunctionAttribute);
         }
         t = u;
     }

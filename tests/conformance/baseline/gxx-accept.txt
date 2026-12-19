@@ -611,6 +611,8 @@ cpp0x/dependent1.C
 cpp0x/dependent2.C
 cpp0x/dependent3.C
 cpp0x/depr-copy3.C
+cpp0x/desig2.C
+cpp0x/desig3.C
 cpp0x/dyncast1.C
 cpp0x/elision.C
 cpp0x/elision2.C

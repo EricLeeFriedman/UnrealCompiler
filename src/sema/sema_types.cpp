@@ -574,6 +574,7 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::IncompleteType: return "sizeof or alignof of a class that is never defined";
         case DiagCode::TypedefConflicting: return "a typedef is declared again as another type";
         case DiagCode::InlineInBlock: return "a function declared in a block cannot be inline";
+        case DiagCode::DefaultArgumentUsesParameter: return "a default argument names a parameter of its function";
         case DiagCode::DecrementOfBool: return "a bool is decremented";
         case DiagCode::StringTooLong: return "a string does not fit the array it initializes";
         case DiagCode::OperatorNeedsClassParameter: return "an operator function needs a parameter of class or enumeration type";

@@ -43,6 +43,7 @@ CXX/basic/basic.lookup/basic.lookup.qual/namespace.qual/p4.cpp
 CXX/basic/basic.lookup/basic.lookup.qual/p6-0x.cpp
 CXX/basic/basic.lookup/basic.lookup.qual/p6.cpp
 CXX/basic/basic.lookup/basic.lookup.udir/p1.cpp
+CXX/basic/basic.lookup/basic.lookup.unqual/p11.cpp
 CXX/basic/basic.lookup/basic.lookup.unqual/p12.cpp
 CXX/basic/basic.lookup/basic.lookup.unqual/p13.cpp
 CXX/basic/basic.lookup/basic.lookup.unqual/p14.cpp
@@ -96,6 +97,7 @@ CXX/dcl.decl/dcl.init/dcl.init.string/p2.cpp
 CXX/dcl.decl/dcl.meaning/dcl.fct.default/p10.cpp
 CXX/dcl.decl/dcl.meaning/dcl.fct.default/p2.cpp
 CXX/dcl.decl/dcl.meaning/dcl.fct.default/p5.cpp
+CXX/dcl.decl/dcl.meaning/dcl.fct.default/p9.cpp
 CXX/dcl.decl/dcl.name/p1.cpp
 CXX/drs/cwg273.cpp
 CXX/drs/cwg722.cpp

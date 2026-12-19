@@ -6498,6 +6498,54 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
                 return e;
             }
         }
+        if (operator_name_at(s, target->tok) == kNameOperatorTok + static_cast<u32>(Tok::Equal) && argc == 1 && target->first != 0 && !t->in_template &&
+            (target->op == static_cast<u16>(Tok::Period) || target->op == static_cast<u16>(Tok::Arrow))) {
+            // "x.operator=(y)" and "x.Base::operator=(y)" of the assignment the class is given: the object x (or its
+            // Base part) assigned from y.
+            Entity cls = {};
+            u32 quals = 0;
+            u8 cat = 0;
+            Type qc = {};
+            if (object_class(t, target->first, target->op == static_cast<u16>(Tok::Arrow), &cls, &quals, &cat, depth + 1)) qc = canonical_type(s, type_record(s, cls.decl, cls.inst));
+            if (qc.kind == TypeKind::Record && target->tok >= 2 && tok_is(s, target->tok - 1, Tok::ColonColon)) {
+                u32 start = target->tok - 2;  // (the qualifier's first name)
+                for (u32 steps = 0; steps < 8 && start >= 2 && tok_is(s, start - 1, Tok::ColonColon) && tok_at(s, start - 2).kind == Tok::Identifier; ++steps) start -= 2;
+                QualType qualifier = 0;
+                bool is_namespace = false;
+                Why why = Why::None;
+                qc = {};
+                if (tok_at(s, start).kind == Tok::Identifier && read_qualifier(s, start, target->tok - 1, t->env, &qualifier, &is_namespace, &why) && !is_namespace &&
+                    qualifier != 0 && !is_unresolved(s, qualifier)) {
+                    qc = canonical_type(s, qualifier);
+                } else if (start + 2 == target->tok && tok_at(s, start).kind == Tok::Identifier) {
+                    // (One name, which the parser does not look up after "." or "->": the object's class or one
+                    // of its bases that has it.)
+                    Entity stack[32] = {};
+                    u32 count = 0;
+                    stack[count++] = cls;
+                    for (u32 next = 0; next < count && qc.kind != TypeKind::Record; ++next) {
+                        if (s->p->decls.data[stack[next].decl].name == tok_at(s, start).ident) qc = canonical_type(s, type_record(s, tag_key(s, stack[next].decl), stack[next].inst));
+                        u32 def = 0;
+                        u32 env = 0;
+                        const BaseSpec* bases = nullptr;
+                        u32 base_count = 0;
+                        Why named_why = Why::None;
+                        if (qc.kind == TypeKind::Record || !class_pattern(s, stack[next].decl, stack[next].inst, &def, &env, &named_why) ||
+                            !class_bases(s, def, env, &bases, &base_count, &named_why)) {
+                            continue;
+                        }
+                        for (u32 b = 0; b < base_count && count < 32; ++b) stack[count++] = Entity{bases[b].decl, bases[b].inst};
+                    }
+                }
+            }
+            u32 found_assign = 0;
+            u32 found_inst = 0;
+            Why look_why = Why::None;
+            if (qc.kind == TypeKind::Record && lookup_in_class(s, qc.a, qc.d, kNameOperatorTok + static_cast<u32>(Tok::Equal), &found_assign, &found_inst, &look_why, 0) == Found::No) {
+                Expr assigned = {};
+                if (implicit_assignment_call(t, node, *target, qc, depth, &assigned)) return assigned;
+            }
+        }
         if (!member_decl(t, *target, &found, &inst, &object_quals, &category, depth, &written_less)) return unknown();
         DeclKind kind = p->decls.data[found].kind;
         if (kind == DeclKind::Function && p->decls.data[found].name == kNameConversion) {

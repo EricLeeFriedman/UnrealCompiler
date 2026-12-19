@@ -84,6 +84,7 @@ cpp0x/rvo.C
 cpp0x/temp-extend1.C
 cpp0x/union3.C
 cpp0x/variadic-init.C
+cpp0x/variadic-value1.C
 cpp0x/variadic68.C
 cpp0x/variadic70.C
 cpp0x/variadic80.C
@@ -303,6 +304,7 @@ template/array13.C
 template/call1.C
 template/const1.C
 template/conv2.C
+template/conv3.C
 template/ctor2.C
 template/deduce1.C
 template/friend18.C

@@ -4515,8 +4515,12 @@ static bool conversion_named(Typer* t, u32 op_tok, Entity cls, u32* decl, u32* i
         if (!class_pattern(s, stack[next].decl, stack[next].inst, &def, &env, &why)) return false;
         u32 scope = p->decls.data[def].own_scope;
         const u32* found = scope != 0 ? p->names.find((u64{scope} << 32) | kNameConversion) : nullptr;
+        // (A function that is no template is the one named before a template that could be too: two passes.)
+        for (u32 pass = 0; pass < 2; ++pass)
         for (u32 x = found != nullptr ? *found : 0, steps = 0; x != 0 && steps < 64; x = p->decls.data[x].prev_named, ++steps) {
             const Decl& d = p->decls.data[x];
+            if (pass == 0 && !(d.scope == scope && d.kind == DeclKind::Function && !(d.flags & kDeclTemplated))) continue;
+            if (pass == 1 && !(d.scope == scope && d.kind == DeclKind::FunctionTemplate)) continue;
             if (d.scope == scope && d.kind == DeclKind::FunctionTemplate && d.target != 0) {
                 // "a.operator int()" of "template <class T> operator T()": its instance for it.
                 u32 made = 0;

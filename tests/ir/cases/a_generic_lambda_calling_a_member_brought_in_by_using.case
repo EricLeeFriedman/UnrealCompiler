@@ -1,0 +1,9 @@
+struct Base { int k = 3; int Bar(int x) { return x * k; } };
+struct A : Base {
+    using Base::Bar;
+    int run_it() {
+        auto l = [&](auto v) { return Bar(v) + 1; };
+        return l(5);
+    }
+};
+int run() { A a; return a.run_it(); }

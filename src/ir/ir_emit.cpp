@@ -20334,11 +20334,34 @@ void statement_inner(Emit* e, u32 node) {
                 if (e->why != nullptr) return;
                 // (A function, "F& pick() { return c ? f : g; }": its address, the value its name is.)
                 if (!object.is_lvalue && object.scalar.kind == kPointer && canonical_type(s, canonical_type(s, e->result).a).kind == TypeKind::Function) object.is_lvalue = true;
-                if (!object.is_lvalue) {
+                Str bound = {};
+                if (!object.is_lvalue && object.scalar.kind != kNone && object.scalar.kind != kVoid) {
+                    // A number or pointer that is made by a conversion, "const int* const& f() { return ptr; }" for an "int*": the
+                    // address of a temporary that holds it (as clang does; the caller's use of it dangles).
+                    QualType referred = canonical_type(s, e->result).a;
+                    Scalar rs = scalar_of(s, referred);
+                    if (rs.kind == kNone || rs.kind == kVoid) {
+                        fail(e, "a reference returned to a temporary");
+                        return;
+                    }
+                    Val value = convert(e, object, referred & ~kQualMask, false);
+                    if (e->why != nullptr) return;
+                    u64 size = 0;
+                    u32 align = 0;
+                    Why size_why = Why::None;
+                    if (!sema_size_align(s, referred, &size, &align, &size_why)) {
+                        fail(e, "a reference returned to a temporary");
+                        return;
+                    }
+                    bound = temp_slot(e, static_cast<u32>(size), align);
+                    ensure_block(e);
+                    store(e, value, bound);
+                } else if (!object.is_lvalue) {
                     fail(e, "a reference returned to a temporary");
                     return;
+                } else {
+                    bound = reference_to(e, object, canonical_type(s, e->result).a);
                 }
-                Str bound = reference_to(e, object, canonical_type(s, e->result).a);
                 if (e->why != nullptr) return;
                 leave(e);
                 ensure_block(e);
@@ -21666,7 +21689,9 @@ void init_members(Emit* e, u32 body, const RecordLayout* layout, u64 base, u32* 
         if (kind == TypeKind::Array) {
             // ("Pad()": nothing in the parentheses, zeros.)
             bool empty = (in.kind == NodeKind::MemInit || in.kind == NodeKind::ParenInit) && in.first == 0;
-            if (in.kind != NodeKind::InitList && !empty) {
+            // ("Name("012")": an array of characters made from a string literal in parentheses, as "{"012"}".)
+            bool literal_only = (in.kind == NodeKind::MemInit || in.kind == NodeKind::ParenInit) && in.first != 0 && in.first == in.last && p->nodes.data[in.first].kind == NodeKind::String;
+            if (in.kind != NodeKind::InitList && !empty && !literal_only) {
                 fail(e, "an array member with an initializer that is not a list");
                 return;
             }
@@ -22128,8 +22153,12 @@ bool names_this(Emit* e, u32 node, u32 depth) {
         const Decl& d = p->decls.data[named];
         bool member = p->scopes.data[d.scope].kind == ScopeKind::Class && !(d.flags & kDeclFriend);
         if (member && d.kind == DeclKind::Field) return true;
-        if (member && (d.kind == DeclKind::Function || d.kind == DeclKind::FunctionTemplate)) {
+        if (member && (d.kind == DeclKind::Function || d.kind == DeclKind::FunctionTemplate || d.kind == DeclKind::UsingDecl)) {
+            // (A using-declaration of a base's member, "using Base::Bar;": the function it brings in.)
             u32 fn = d.kind == DeclKind::FunctionTemplate ? d.target : named;
+            for (u32 hops = 0; hops < 8 && fn != 0 && p->decls.data[fn].kind == DeclKind::UsingDecl; ++hops) fn = p->decls.data[fn].target;
+            if (fn != 0 && p->decls.data[fn].kind == DeclKind::FunctionTemplate) fn = p->decls.data[fn].target;
+            if (fn != 0 && p->decls.data[fn].kind == DeclKind::Field) return true;
             if (fn != 0 && !has_specifier(s, member_declaration(s, fn, 0), Kw::static_)) return true;
         }
     }

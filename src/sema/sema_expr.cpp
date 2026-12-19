@@ -5291,7 +5291,16 @@ Expr vector_builtin_call(Typer* t, u32 tok, u32 first_arg, u32 depth) {
     if (str_eq(text, str_lit("__builtin_shufflevector"))) {
         u32 count = 0;
         u32 second = p->nodes.data[first_arg].next;
-        for (u32 arg = second != 0 ? p->nodes.data[second].next : 0; arg != 0; arg = p->nodes.data[arg].next) ++count;
+        for (u32 arg = second != 0 ? p->nodes.data[second].next : 0; arg != 0; arg = p->nodes.data[arg].next) {
+            if (p->nodes.data[arg].kind == NodeKind::Pack) {
+                // (Indices written as a pack, "args...": one for each element.)
+                PackUse use = {};
+                if (!body_pack_use(t, arg, &use)) return unknown();
+                count += use.count;
+            } else {
+                ++count;
+            }
+        }
         u64 element = 0;
         u32 align = 0;
         Why why = Why::None;
@@ -6100,6 +6109,7 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
     Expr by_count = {};    // what the call returns, where the number of arguments alone says
     u32 written_less = 0;  // the "<" of template arguments written after the function's name
     u32 using_also = 0;    // what a using-declaration inside the function names
+    u32 using_tok = 0;     // and the token of its name
     Expr object = {};
     const Expr* object_or_null = nullptr;
     // A member named by its qualified name, "T::f(x)", where there is no "this" to call it on.
@@ -6438,6 +6448,7 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
                 continue;
             }
             if (where != ScopeKind::Block && where != ScopeKind::Function) break;
+            using_tok = p->decls.data[found].tok;
             found = p->decls.data[found].target;
             also = found;
         }
@@ -6461,7 +6472,8 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
         if (!qualified && !is_member && !(p->decls.data[found].flags & kDeclLocal)) {
             // An unqualified call of a function that is not a member: which functions are
             // meant depends on the arguments' types too, whose namespaces are looked in.
-            with_adl = true;
+            // (Not for a name in parentheses, "(f)(v)": that keeps argument-dependent lookup out, [basic.lookup.argdep]/1.)
+            with_adl = callee.kind != NodeKind::Paren;
             for (u32 i = 0; i < listed; ++i) {
                 if (arg_type(i).type == 0 && !names_overloads(i)) return unknown();
             }
@@ -6717,7 +6729,9 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
                 s->lookup_before = with_adl ? target->tok : 0;
                 s->lookup_adl_all = t->body_inst != 0 || t->judging;
                 s->contrived_object = qualified_member;
+                s->lookup_name_tok = target->kind == NodeKind::Name && target->extra != 0 && target->extra != target->tok ? target->tok : 0;
                 got = resolve_call(s, t->function, found, p->decls.data[found].name, inst, object_or_null, args, argc, with_adl, written.data, written.count);
+                s->lookup_name_tok = 0;
             }
             temp_end(temp);
         } else {
@@ -6725,8 +6739,10 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
             s->lookup_adl_all = t->body_inst != 0 || t->judging;
             s->lookup_also = with_adl ? using_also : 0;
             s->contrived_object = qualified_member;
+            s->lookup_name_tok = target->kind == NodeKind::Name && target->extra != 0 && target->extra != target->tok ? target->tok : with_adl ? using_tok : 0;
             got = resolve_call(s, t->function, found, p->decls.data[found].name, inst, object_or_null, args, argc, with_adl, nullptr, 0);
             s->lookup_also = 0;
+            s->lookup_name_tok = 0;
         }
         return got;
     };

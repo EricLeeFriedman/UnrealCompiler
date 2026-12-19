@@ -62,6 +62,9 @@ struct Conv {
     bool second_to_bool;
     u8 second_depth;     // derived-to-base after it: how many classes up, 0 if none
     bool second_to_void;
+    // A promotion of an enum with a fixed underlying type to that type itself, which is better
+    // than its promotion to what the underlying type promotes to (DR 1601).
+    bool promotes_to_underlying;
 };
 UC_ASSERT_PLAIN_DATA(Conv);
 
@@ -94,6 +97,7 @@ static bool told_user(const Conv& a, const Conv& b) { return a.rank == Rank::Use
 int compare_conv(const Conv& a, const Conv& b) {
     if (a.rank != b.rank) return a.rank < b.rank ? -1 : 1;
     if (a.to_initializer_list != b.to_initializer_list) return a.to_initializer_list ? -1 : 1;
+    if (a.rank == Rank::Promotion && a.promotes_to_underlying != b.promotes_to_underlying) return a.promotes_to_underlying ? -1 : 1;
     // (Through a constructor or a conversion function: what it makes is a value, which an
     // rvalue reference takes before an lvalue reference does. That is the move constructor
     // before the copy constructor for "T x = y" where y's class converts itself to T.)
@@ -882,15 +886,18 @@ Conv convert_value_cxx(Sema* s, const Expr& arg, QualType from, Type f, QualType
             Expr plain = arg;
             plain.type = from;
             Builtin promoted = expr_promoted(s, plain);
+            bool to_underlying = false;
             bool promotes = promoted == t.builtin && !(f.kind == TypeKind::Builtin && f.builtin == t.builtin) && !is_floating_builtin(promoted);
             if (f.kind == TypeKind::Builtin && f.builtin == Builtin::Float && t.builtin == Builtin::Double) promotes = true;
             if (from_unscoped && !promotes) {
                 // An enum with a fixed underlying type also promotes to that type.
                 u32 def = tag_definition(s, f.a);
                 QualType under = decl_type(s, def != 0 ? def : f.a, f.d);
-                if (under != 0 && !is_unresolved(s, under) && (canonical(s, under) & ~kQualMask) == to) promotes = true;
+                if (under != 0 && !is_unresolved(s, under) && (canonical(s, under) & ~kQualMask) == to) promotes = to_underlying = true;
             }
-            return conv_of(promotes ? Rank::Promotion : Rank::Conversion);
+            Conv result = conv_of(promotes ? Rank::Promotion : Rank::Conversion);
+            result.promotes_to_underlying = to_underlying;
+            return result;
         }
         case TypeKind::Enum: return conv_of(Rank::None);  // only from itself
         case TypeKind::Pointer: {
@@ -1857,13 +1864,14 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
         c.function = (bits >> 31 & 1) != 0;
         c.pointee_told = (bits >> 32 & 1) != 0;
         c.pointee_quals = static_cast<u8>((bits >> 33) & kQualMask);
+        c.promotes_to_underlying = (bits >> 40 & 1) != 0;
         return c;
     }
     Conv c = convert(s, arg, to, true, false, 0);
     if (c.user_fn != 0) return c;  // (what tells it from another is more than is kept)
     u64 bits = static_cast<u64>(c.rank) | (u64{c.ref_quals} << 8) | (u64{c.depth} << 16) | (u64{c.perfect} << 24) | (u64{c.is_ref} << 25) |
                (u64{c.rref} << 26) | (u64{c.qualifies} << 27) | (u64{c.to_bool} << 28) | (u64{c.to_void} << 29) | (u64{c.user_at_best} << 30) |
-               (u64{c.function} << 31) | (u64{c.pointee_told} << 32) | (u64{c.pointee_quals} << 33);
+               (u64{c.function} << 31) | (u64{c.pointee_told} << 32) | (u64{c.pointee_quals} << 33) | (u64{c.promotes_to_underlying} << 40);
     s->conversions[arg.category].put(key, bits);
     return c;
 }
@@ -2449,6 +2457,9 @@ static bool friend_class_encloses(Sema* s, u32 decl, u32 tok) {
 // the same type, and its default arguments may be on either declaration, so the one with the
 // fewest required parameters is kept.
 // `friend_defs` are the definitions of the classes whose friends are found.
+static u32 qualifier_scope(Sema* s, u32 name_tok);
+static void add_reached_candidates(Set* set, u32 qualifier, u32 done, u32 name, const Expr* args, u32 argc);
+
 void add_scope_candidates(Set* set, u32 first, u32 inst, const Expr* object, const Expr* args, u32 argc, bool reversed, bool friends_too,
                           const u32* friend_defs, u32 friend_def_count) {
     Sema* s = set->s;
@@ -2632,6 +2643,11 @@ void add_scope_candidates(Set* set, u32 first, u32 inst, const Expr* object, con
                 bool in_class = p->scopes.data[scope].kind == ScopeKind::Class;
                 add_scope_candidates(set, found, found_inst, object, args, argc, reversed, in_class || friends_too, in_class ? nullptr : friend_defs,
                                      in_class ? 0 : friend_def_count);
+                // ("using foo::f;" names the functions of that name that "foo" reaches too.)
+                if (!in_class && d.target != 0 && p->scopes.data[p->decls.data[found].scope].kind == ScopeKind::Namespace) {
+                    u32 qualifier = qualifier_scope(s, d.tok);
+                    if (qualifier != 0) add_reached_candidates(set, qualifier, p->decls.data[found].scope, d.name, args, argc);
+                }
                 --set->using_depth;
                 if (p->scopes.data[scope].kind == ScopeKind::Class) {
                     for (u32 i = before; i < set->list.count; ++i) set->list.data[i].inherited = true;
@@ -2687,6 +2703,32 @@ void linked_scopes(const Parser* p, u32 scope, u32* out, u32* count, u32 cap, bo
         u32 owner = p->scopes.data[linked].owner;
         if (inline_only && (owner == 0 || !(p->decls.data[owner].flags & kDeclInline))) continue;
         linked_scopes(p, linked, out, count, cap, inline_only);
+    }
+}
+
+// The scope of the namespace a name is qualified with, "foo" for the name at `name_tok` in
+// "foo::f" (through a namespace alias), 0 if it is not qualified by a namespace.
+static u32 qualifier_scope(Sema* s, u32 name_tok) {
+    const Parser* p = s->p;
+    if (name_tok < 2 || !tok_is(s, name_tok - 1, Tok::ColonColon)) return 0;
+    u32 d = p->tok_ref.data[name_tok - 2];
+    for (u32 steps = 0; d != 0 && steps < 4 && p->decls.data[d].kind == DeclKind::NamespaceAlias; ++steps) d = p->decls.data[d].target;
+    return d != 0 && p->decls.data[d].kind == DeclKind::Namespace ? p->decls.data[d].own_scope : 0;
+}
+
+// The functions named `name` in the namespaces that the namespace at `qualifier` reaches by
+// using-directives and inline namespaces, beside those in the scope `done`: qualified lookup
+// follows them ([namespace.qual]/2), so "foo::f" finds the functions of "using namespace foo1;"
+// and "using foo::f;" brings them in too.
+static void add_reached_candidates(Set* set, u32 qualifier, u32 done, u32 name, const Expr* args, u32 argc) {
+    const Parser* p = set->s->p;
+    u32 level[32] = {};
+    u32 level_count = 0;
+    linked_scopes(p, qualifier, level, &level_count, 32, false);
+    for (u32 i = 0; i < level_count; ++i) {
+        if (level[i] == done) continue;
+        const u32* found = p->names.find((u64{level[i]} << 32) | name);
+        if (found != nullptr && *found != 0) add_scope_candidates(set, *found, 0, nullptr, args, argc, false, false, nullptr, 0);
     }
 }
 
@@ -3676,12 +3718,23 @@ OverloadResult resolve_call(Sema* s, u32 function, u32 first, u32 name, u32 inst
         if ((set.declared == 0 || also) && !set.overflow && named != 0 && p->scopes.data[p->decls.data[named].scope].kind == ScopeKind::Namespace) {
             add_scope_candidates(&set, named, 0, nullptr, args, argc, false, false, nullptr, 0);
         }
+        // (A using-declaration in the function, "using bar::f;", names what "bar" reaches too.)
+        u32 using_tok = s->lookup_name_tok;
+        s->lookup_name_tok = 0;
+        if (using_tok != 0 && named != 0 && p->scopes.data[p->decls.data[named].scope].kind == ScopeKind::Namespace) {
+            u32 qualifier = qualifier_scope(s, using_tok);
+            if (qualifier != 0) add_reached_candidates(&set, qualifier, p->decls.data[named].scope, name, args, argc);
+        }
     } else {
         // A member, or a qualified name: the declarations where lookup found it. A friend
         // declared in a namespace is not found by a qualified name.
         bool is_member = first != 0 && p->scopes.data[p->decls.data[first].scope].kind == ScopeKind::Class;
         add_scope_candidates(&set, first, inst, object, args, argc, false, is_member, nullptr, 0);
-        if (first != 0 && !is_member && p->scopes.data[p->decls.data[first].scope].kind == ScopeKind::Namespace) {
+        u32 qualifier = s->lookup_name_tok != 0 ? qualifier_scope(s, s->lookup_name_tok) : 0;
+        s->lookup_name_tok = 0;
+        if (first != 0 && !is_member && qualifier != 0 && p->scopes.data[p->decls.data[first].scope].kind == ScopeKind::Namespace) {
+            add_reached_candidates(&set, qualifier, p->decls.data[first].scope, p->decls.data[first].name, args, argc);
+        } else if (first != 0 && !is_member && p->scopes.data[p->decls.data[first].scope].kind == ScopeKind::Namespace) {
             // The functions of that name in the namespace's inline namespaces are its own too:
             // "std::hypot" with "hypot(double, double, double)" declared in std and the
             // two-argument ones in the inline namespace that "using ::hypot;" is in.

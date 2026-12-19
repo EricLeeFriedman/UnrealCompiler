@@ -8548,6 +8548,16 @@ Val conditional_made(Emit* e, u32 node, Str into) {
                     return fail(e, "a conditional of lvalues of two classes, one converted by a conversion function");
                 }
             }
+            if (s->p->nodes.data[operands[i]].kind == NodeKind::Throw) {
+                // (An operand that throws, "c ? a : throw x": no value; its path never reaches the join.)
+                expr(e, operands[i]);
+                if (e->why != nullptr) return Val{};
+                values[i] = str_lit("null");
+                ensure_block(e);
+                from[i] = e->block;
+                branch(e, end);
+                continue;
+            }
             Val v = with_address(e, expr(e, operands[i]));
             if (e->why == nullptr && !v.is_lvalue) {
                 // A constant, which has a value here and no place ("c ? x : kNone" where kNone
@@ -9802,6 +9812,19 @@ Val vector_builtin(Emit* e, Str name, QualType type, const u32* args, u32 argc, 
             u32 third = p->nodes.data[p->nodes.data[p->nodes.data[callee].next].next].next;
             for (u32 arg = third; arg != 0; arg = p->nodes.data[arg].next) {
                 u64 at = 0;
+                if (p->nodes.data[arg].kind == NodeKind::Pack) {
+                    // (Places written as a pack, "__builtin_shufflevector(a, b, args...)": one for each element.)
+                    PackUse use = {};
+                    if (!body_pack_use(&e->typer, arg, &use)) return fail(e, "a shuffle whose places are not constants");
+                    for (u32 k = 0; k < use.count; ++k) {
+                        u32 before = body_pack_begin(&e->typer, use, k);
+                        bool got = count < 64 && immediate(p->nodes.data[arg].first, &at);
+                        body_pack_end(&e->typer, use, before);
+                        if (!got) return fail(e, "a shuffle whose places are not constants");
+                        places[count++] = static_cast<i64>(static_cast<i32>(static_cast<u32>(at)));
+                    }
+                    continue;
+                }
                 if (count == 64 || !immediate(arg, &at)) return fail(e, "a shuffle whose places are not constants");
                 places[count++] = static_cast<i64>(static_cast<i32>(static_cast<u32>(at)));
             }
@@ -12352,6 +12375,20 @@ Val delete_expr(Emit* e, u32 node) {
     const Node& n = p->nodes.data[node];
     bool is_array = n.op == 1;
     Expr operand = n.first != 0 ? body_expr(&e->typer, n.first) : Expr{};
+    // (An object of a class that converts to a pointer, "delete smart_pointer": the pointer it gives.)
+    Val converted = {};
+    bool through = false;
+    if (operand.type != 0 && !is_unresolved(s, operand.type) && canonical_type(s, operand.type).kind == TypeKind::Record) {
+        Val object = expr(e, n.first);
+        if (e->why != nullptr) return Val{};
+        u32 inst = 0;
+        u32 fn = class_pointer_function(s, object.type, &inst);
+        if (fn == 0) return fail(e, "delete of an object that does not convert to a pointer");
+        converted = member_result(e, object, fn, inst, conversion_target(s, fn, inst));
+        if (e->why != nullptr) return Val{};
+        operand.type = converted.type;
+        through = true;
+    }
     if (operand.type == 0 || canonical_type(s, operand.type).kind != TypeKind::Pointer) return fail(e, "delete of something that is not a pointer");
     QualType held = canonical_type(s, operand.type).a & ~kQualMask;
     u64 size = 0;
@@ -12411,7 +12448,7 @@ Val delete_expr(Emit* e, u32 node) {
             bool listed = false;
             for (u32 k = 0; k < e->m->deleters.count; ++k) listed = listed || e->m->deleters.data[k] == held;
             if (!listed) e->m->deleters.push(held);
-            Val pointer = rvalue(e, n.first);
+            Val pointer = through ? converted : rvalue(e, n.first);
             if (e->why != nullptr) return Val{};
             ensure_block(e);
             Str there = temp_name(e);
@@ -12430,7 +12467,7 @@ Val delete_expr(Emit* e, u32 node) {
             return v;
         }
     }
-    Val pointer = rvalue(e, n.first);
+    Val pointer = through ? converted : rvalue(e, n.first);
     if (e->why != nullptr) return Val{};
     ensure_block(e);
     Str there = temp_name(e);

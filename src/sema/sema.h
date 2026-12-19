@@ -513,6 +513,7 @@ enum class DiagCode : u16 {
     TypedefConflicting,
     InlineInBlock,
     JumpBypassesVariable,
+    DefaultArgumentUsesParameter,
     DecrementOfBool,
     StringTooLong,
     OperatorNeedsClassParameter,

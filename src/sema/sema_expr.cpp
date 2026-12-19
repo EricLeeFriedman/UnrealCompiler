@@ -7651,6 +7651,16 @@ static void report_bool_decrement(Typer* t, const Node& n, const Expr& operand) 
     if (c.kind == TypeKind::Builtin && c.builtin == Builtin::Bool) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::DecrementOfBool);
 }
 
+// "~" of a floating-point number or a pointer, and "-" of a pointer: errors (clang's "invalid argument type to unary expression").
+static void report_invalid_unary_operand(Typer* t, const Node& n, Tok op, const Expr& operand) {
+    Sema* s = t->s;
+    if ((op != Tok::Tilde && op != Tok::Minus) || t->judging || t->body_inst != 0 || s->unevaluated != 0 || operand.type == 0) return;
+    const Type c = canonical_type(s, operand.type);
+    if (c.kind != TypeKind::Pointer && is_unresolved(s, operand.type)) return;
+    bool floating = c.kind == TypeKind::Builtin && (c.builtin == Builtin::Float || c.builtin == Builtin::Double || c.builtin == Builtin::LongDouble);
+    if (c.kind == TypeKind::Pointer || (floating && op == Tok::Tilde)) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::InvalidOperands);
+}
+
 Expr unary_expr(Typer* t, const Node& n, u32 depth) {
     Sema* s = t->s;
     Tok op = static_cast<Tok>(n.op);
@@ -7757,8 +7767,18 @@ Expr unary_expr(Typer* t, const Node& n, u32 depth) {
         }
     }
     Expr e = type_expr(t, n.first, depth + 1);
+    if (e.type == 0 && (op == Tok::Tilde || op == Tok::Minus)) {
+        // (A name of a parameter or variable declared as a pointer to what depends on a template parameter: "~pt" for "T* pt".)
+        const Node& operand = s->p->nodes.data[n.first];
+        if (operand.kind == NodeKind::Name && operand.ref != 0 && (s->p->decls.data[operand.ref].kind == DeclKind::Param || s->p->decls.data[operand.ref].kind == DeclKind::Var)) {
+            // (Its declarator is "*" then the name: the type is unresolved, so no more of it is known.)
+            const u32 name_tok = s->p->decls.data[operand.ref].tok;
+            if (name_tok > 0 && tok_is(s, name_tok - 1, Tok::Star) && decl_is_dependent(s, operand.ref)) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::InvalidOperands);
+        }
+    }
     if (e.type == 0) return unknown();
     if (op == Tok::MinusMinus) report_bool_decrement(t, n, e);
+    report_invalid_unary_operand(t, n, op, e);
     if ((op == Tok::PlusPlus || op == Tok::MinusMinus) && modifies_const_scalar(t, e)) {
         t->invalid = true;
         return unknown();
@@ -8330,14 +8350,14 @@ static bool never_defined_class(Sema* s, QualType type) {
 
 // A variable or field whose type is a class the translation unit never defines: an error, wherever
 // the object is. (A class defined later is incomplete up to its definition, which is not judged; nor are
-// templates, extern declarations, static data members, or what is not plainly a class.)
+// templates, extern declarations, static data members that are not inline, or what is not plainly a class.)
 static void check_incomplete_object(Sema* s, u32 decl) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
     if (d.kind != DeclKind::Var && d.kind != DeclKind::Field) return;
     if ((d.flags & (kDeclTemplated | kDeclSpecialization | kDeclFriend | kDeclHidden | kDeclPack)) || d.name == 0 || d.name >= kNameSpecial) return;
     const Scope& home = p->scopes.data[d.scope];
-    if ((home.flags & kScopeTemplated) || home.kind == ScopeKind::TemplateParams || (d.kind == DeclKind::Var && home.kind == ScopeKind::Class)) return;
+    if ((home.flags & kScopeTemplated) || home.kind == ScopeKind::TemplateParams || (d.kind == DeclKind::Var && home.kind == ScopeKind::Class && !has_specifier(s, decl, Kw::inline_) && !has_specifier(s, decl, Kw::constexpr_))) return;
     if (d.kind == DeclKind::Var && (has_specifier(s, decl, Kw::extern_) || has_specifier(s, decl, Kw::typedef_))) return;
     if (decl_is_dependent(s, decl)) return;
     QualType type = decl_type(s, decl, 0);
@@ -16370,6 +16390,25 @@ static void check_function_statements(Sema* s, u32 decl) {
 // The initializer of a variable at namespace scope, of a data member, and the default of a parameter,
 // typed as an expression in a body is, so that the errors found there are found here too:
 // "int z = f(1);" with no f that takes 1, "int b = g();" with g declared nowhere.
+// A parameter of the function named in a default argument's value, outside what is not evaluated: an error.
+static void report_parameters_in_default(Sema* s, u32 node, u32 depth) {
+    const Parser* p = s->p;
+    if (node == 0 || depth > 64) return;
+    const Node& n = p->nodes.data[node];
+    switch (n.kind) {
+        case NodeKind::Sizeof: case NodeKind::SizeofPack: case NodeKind::Alignof: case NodeKind::Noexcept: case NodeKind::Typeid: case NodeKind::Lambda: case NodeKind::Requires:
+        case NodeKind::Type:
+            return;
+        case NodeKind::Name:
+            if (n.ref != 0 && n.ref < p->decls.count && p->decls.data[n.ref].kind == DeclKind::Param && n.extra == n.tok) {
+                sema_report(s, n.tok, DiagSeverity::Error, DiagCode::DefaultArgumentUsesParameter);
+            }
+            return;
+        default: break;
+    }
+    for (u32 c = n.first; c != 0; c = p->nodes.data[c].next) report_parameters_in_default(s, c, depth + 1);
+}
+
 static void check_global_initializer(Sema* s, u32 decl) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
@@ -16380,6 +16419,7 @@ static void check_global_initializer(Sema* s, u32 decl) {
         return;
     }
     if (decl_is_dependent(s, decl)) return;
+    if (d.kind == DeclKind::Param && !p->lang_c) report_parameters_in_default(s, d.init, 0);
     NodeKind k = p->nodes.data[d.init].kind;
     if (k == NodeKind::InitList || k == NodeKind::ParenInit || k == NodeKind::Body || k == NodeKind::Lambda) return;
     Typer t = {};

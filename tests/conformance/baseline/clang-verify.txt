@@ -43,6 +43,7 @@ CXX/basic/basic.lookup/basic.lookup.qual/namespace.qual/p4.cpp
 CXX/basic/basic.lookup/basic.lookup.qual/p6-0x.cpp
 CXX/basic/basic.lookup/basic.lookup.qual/p6.cpp
 CXX/basic/basic.lookup/basic.lookup.udir/p1.cpp
+CXX/basic/basic.lookup/basic.lookup.unqual/p11.cpp
 CXX/basic/basic.lookup/basic.lookup.unqual/p12.cpp
 CXX/basic/basic.lookup/basic.lookup.unqual/p13.cpp
 CXX/basic/basic.lookup/basic.lookup.unqual/p14.cpp
@@ -64,6 +65,7 @@ CXX/class/class.local/p3.cpp
 CXX/class/class.local/p4.cpp
 CXX/class/class.mem/p5-0x.cpp
 CXX/class/class.nest/p3.cpp
+CXX/class/class.static/class.static.data/p2.cpp
 CXX/class/class.union/class.union.anon/p4.cpp
 CXX/class/p1-0x.cpp
 CXX/class/p6-0x.cpp
@@ -95,6 +97,7 @@ CXX/dcl.decl/dcl.init/dcl.init.string/p2.cpp
 CXX/dcl.decl/dcl.meaning/dcl.fct.default/p10.cpp
 CXX/dcl.decl/dcl.meaning/dcl.fct.default/p2.cpp
 CXX/dcl.decl/dcl.meaning/dcl.fct.default/p5.cpp
+CXX/dcl.decl/dcl.meaning/dcl.fct.default/p9.cpp
 CXX/dcl.decl/dcl.name/p1.cpp
 CXX/drs/cwg273.cpp
 CXX/drs/cwg722.cpp
@@ -134,6 +137,8 @@ CXX/module/module.unit/p7/t4.cpp
 CXX/module/module.unit/p7/t5.cpp
 CXX/module/module.unit/p7/t7.cpp
 CXX/module/module.unit/p7/t8.cpp
+CXX/over/over.built/p10.cpp
+CXX/over/over.built/p11.cpp
 CXX/over/over.built/p13.cpp
 CXX/over/over.built/p14.cpp
 CXX/over/over.built/p18.cpp
@@ -154,6 +159,7 @@ CXX/over/over.match/over.match.best/p1.cpp
 CXX/over/over.match/over.match.funcs/over.match.copy/p1.cpp
 CXX/over/over.match/over.match.funcs/over.match.ref/p1.cpp
 CXX/over/over.oper/over.literal/p7.cpp
+CXX/over/over.oper/over.oper.general/p1.cpp
 CXX/special/class.conv/class.conv.ctor/p1.cpp
 CXX/special/class.copy/p12-0x.cpp
 CXX/special/class.copy/p15-0x.cpp

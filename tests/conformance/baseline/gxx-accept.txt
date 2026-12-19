@@ -4021,6 +4021,7 @@ template/ptrmem28.C
 template/ptrmem29.C
 template/ptrmem3.C
 template/ptrmem32.C
+template/ptrmem33.C
 template/ptrmem34.C
 template/ptrmem5.C
 template/ptrmem9.C

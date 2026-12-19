@@ -300,7 +300,8 @@ bool convert_value(Sema* s, QualType param_type, const TArg& in, TArg* out) {
         const Type& given = canonical_type(s, in.type);
         if (!(given.kind == TypeKind::Builtin && given.builtin == Builtin::NullPtr)) return false;
         out->type = type_of(s, param_type).canonical;
-        out->value = 0;
+        // (A null pointer to a data member is -1, not the offset zero of the first member.)
+        out->value = ct.kind == TypeKind::MemberPointer && canonical_type(s, ct.a).kind != TypeKind::Function ? ~u64{0} : 0;
         return true;
     }
     if (ct.kind == TypeKind::Builtin) {

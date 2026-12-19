@@ -4673,7 +4673,7 @@ u32 class_conversion_to(Sema* s, QualType from, QualType to, u32* inst, bool exp
 // from `to` (Eigen's sparse evaluator, "operator const Derived&() const", bound to a
 // "const SparseCompressedBase<Derived>&"): one const-qualified for a const object, else the
 // one that is not, if the class has it. 0 if there is none.
-u32 class_conversion_to_base(Sema* s, QualType from, QualType to, bool from_const, u32* inst) {
+static u32 conversion_to_base(Sema* s, QualType from, QualType to, bool from_const, bool by_value, u32* inst) {
     const Parser* p = s->p;
     const Type fc = canonical_type(s, from);
     const Type tc = canonical_type(s, to);
@@ -4694,10 +4694,11 @@ u32 class_conversion_to_base(Sema* s, QualType from, QualType to, bool from_cons
         if (type == 0 || target == 0 || is_unresolved(s, type) || is_unresolved(s, target)) continue;
         const Type ft = canonical_type(s, type);
         const Type rt = canonical_type(s, target);
-        if (ft.kind != TypeKind::Function || (rt.kind != TypeKind::LValueRef && rt.kind != TypeKind::RValueRef)) continue;
+        // (A reference to a class derived from `to`, or with `by_value` the class itself returned.)
+        if (ft.kind != TypeKind::Function || (by_value ? rt.kind != TypeKind::Record : (rt.kind != TypeKind::LValueRef && rt.kind != TypeKind::RValueRef))) continue;
         bool is_const = (ft.flags & kTypeConst) != 0;
         if (from_const && !is_const) continue;
-        const Type held = canonical_type(s, rt.a);
+        const Type held = by_value ? rt : canonical_type(s, rt.a);
         bool derived = false;
         if (held.kind != TypeKind::Record || !is_base_of(s, Entity{tc.a, tc.d}, Entity{held.a, held.d}, &derived, &why, 0) || !derived) continue;
         // (Declared again where it is defined: the latest stands for it.)
@@ -4714,7 +4715,7 @@ u32 class_conversion_to_base(Sema* s, QualType from, QualType to, bool from_cons
     for (u32 i = 0; i < base_count; ++i) {
         if (bases[i].decl == def) continue;
         u32 base_inst = 0;
-        u32 in_base = class_conversion_to_base(s, type_record(s, tag_key(s, bases[i].decl), bases[i].inst), to, from_const, &base_inst);
+        u32 in_base = conversion_to_base(s, type_record(s, tag_key(s, bases[i].decl), bases[i].inst), to, from_const, by_value, &base_inst);
         if (in_base != 0) {
             *inst = base_inst;
             return in_base;
@@ -4722,6 +4723,11 @@ u32 class_conversion_to_base(Sema* s, QualType from, QualType to, bool from_cons
     }
     return 0;
 }
+
+u32 class_conversion_to_base(Sema* s, QualType from, QualType to, bool from_const, u32* inst) { return conversion_to_base(s, from, to, from_const, false, inst); }
+
+// The conversion function of `from` that returns an object of a class derived from `to`, by value.
+u32 class_conversion_to_derived_value(Sema* s, QualType from, QualType to, bool from_const, u32* inst) { return conversion_to_base(s, from, to, from_const, true, inst); }
 
 QualType conversion_target(Sema* s, u32 fn, u32 inst) {
     u32 tok = s->p->decls.data[fn].tok;

@@ -263,6 +263,7 @@ init/ptrmem4.C
 init/ref16.C
 init/ref19.C
 init/ref20.C
+init/ref22.C
 init/ref4.C
 init/static2.C
 init/static3.C

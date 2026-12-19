@@ -300,6 +300,7 @@ struct Module {
     Array<u8> static_made;         //   and 1 if its bytes are its value and the guard only registers its end
     Array<Str> static_end_names;   // the static locals to end when the program does: each one's name,
     Array<QualType> static_end_types;  //   and its type
+    Array<u32> making_globals;     // the variables being made by made_at_start now (their index in `used`): one that names itself
     Array<u32> failed_globals;     // the variables of namespaces whose value is computed when the program
                                    //   starts and could not be: what names them is not generated
     u32 global_inits;              // how many functions there are that llvm.global_ctors runs when the program starts:
@@ -5716,6 +5717,13 @@ bool made_at_start(Module* m, u32 pattern, u32 var_inst, QualType type) {
     if (name.len == 0) return false;
     u32 index = note_used(m, name, pattern, var_inst, false);
     if (m->used.data[index].defined) return true;
+    // (Being made further out: a variable whose initializer names itself, through another
+    // instance, "S<N>::C = S<(N+1)%2>::C", is the same variable the second time.)
+    for (u32 i = 0; i < m->making_globals.count; ++i) {
+        if (m->making_globals.data[i] == index) return true;
+    }
+    u32 making = m->making_globals.count;
+    m->making_globals.push(index);
     // (Inside a pack's expansion, "(Bases<I>::Name, ...)": the instance names every argument,
     // and the expansion's substitutions are set aside while it is made, then put back.)
     u32 subs = s->pack_subs.count;
@@ -5725,6 +5733,7 @@ bool made_at_start(Module* m, u32 pattern, u32 var_inst, QualType type) {
     u64 at = arena_pos(m->out);
     u32 failed = m->failed_globals.count;
     emit_global_made(m, pattern, type, var_inst);
+    m->making_globals.truncate(making);
     s->pack_subs.truncate(0);
     for (u32 i = 0; i < subs; ++i) s->pack_subs.push(kept[i]);
     if (m->failed_globals.count != failed) {
@@ -29937,6 +29946,7 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
     m->special_decls.init(scratch, 16);
     m->thunks.init(scratch, 16);
     m->failed_globals.init(scratch, 16);
+    m->making_globals.init(scratch, 8);
     m->global_init_names.init(scratch, 16);
     m->global_init_priorities.init(scratch, 16);
     m->attribute_ctors.init(scratch, 4);

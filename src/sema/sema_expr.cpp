@@ -1658,6 +1658,8 @@ static QualType array_from_list(Sema* s, u32 init, Env env, QualType type) {
         // (Nor for a class that declares a constructor, which is no aggregate: each clause
         // makes one, "FAnsiStringView Names[] = {"a", "b"};".)
         bool whole = false;
+        bool elided = false;
+        bool whole_clause = false;
         u32 def = 0;
         u32 def_env = 0;
         Why def_why = Why::None;
@@ -1701,7 +1703,36 @@ static QualType array_from_list(Sema* s, u32 init, Env env, QualType type) {
                     if (mt.kind == TypeKind::LValueRef || mt.kind == TypeKind::RValueRef) made = mt.a;
                     if (made != 0 && !invalid && (canonical(s, made) & ~kQualMask) == (canonical(s, c.a) & ~kQualMask)) continue;
                 }
-                if (k != NodeKind::InitList && k != NodeKind::Construct) return type;
+                if (k != NodeKind::InitList && k != NodeKind::Construct) {
+                    elided = true;
+                    continue;
+                }
+                whole_clause = true;
+            }
+            if (elided) {
+                // Braces left out around each element of an array of aggregates, "A x[] = {4, 8, 12, 18};"
+                // of "struct A { unsigned a; }": the initializers fill the members of one element after
+                // another. (Only where every clause is such a value and the members are numbers.)
+                u32 slots = 0;
+                if (element.kind == TypeKind::Record) {
+                    Why layout_why = Why::None;
+                    const RecordLayout* layout = sema_type_layout(s, c.a, &layout_why);
+                    slots = layout != nullptr ? layout->field_count : 0;
+                    for (u32 f = 0; layout != nullptr && f < layout->field_count; ++f) {
+                        u32 field = s->field_decls.data[layout->first_field + f];
+                        QualType ft = p->decls.data[field].kind == DeclKind::Field ? decl_type(s, field, layout->inst) : 0;
+                        TypeKind fk = ft != 0 && !is_unresolved(s, ft) ? canonical_type(s, ft).kind : TypeKind::Function;
+                        if (fk != TypeKind::Builtin && fk != TypeKind::Pointer && fk != TypeKind::Enum) slots = 0;
+                    }
+                }
+                u32 clauses = 0;
+                for (u32 child = n.first; child != 0; child = p->nodes.data[child].next) {
+                    NodeKind ck = p->nodes.data[child].kind;
+                    if (ck == NodeKind::Pack || ck == NodeKind::Designator || ck == NodeKind::InitList) return type;
+                    ++clauses;
+                }
+                if (whole_clause || slots == 0 || clauses == 0 || !plain_aggregate(s, c.a)) return type;
+                return type_array(s, canonical(s, c.a) | qt_quals(canonical(s, type)), (clauses + slots - 1) / slots, false);
             }
         }
         for (u32 child = n.first; child != 0; child = p->nodes.data[child].next) {
@@ -6435,7 +6466,8 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
         if (!qualified && !is_member && !(p->decls.data[found].flags & kDeclLocal)) {
             // An unqualified call of a function that is not a member: which functions are
             // meant depends on the arguments' types too, whose namespaces are looked in.
-            with_adl = true;
+            // (Not for a name in parentheses, "(f)(v)": that keeps argument-dependent lookup out, [basic.lookup.argdep]/1.)
+            with_adl = callee.kind != NodeKind::Paren;
             for (u32 i = 0; i < listed; ++i) {
                 if (arg_type(i).type == 0 && !names_overloads(i)) return unknown();
             }
@@ -8288,6 +8320,26 @@ static void check_redefinition(Sema* s, u32 decl) {
         }
         return;
     }
+    if (d.kind == DeclKind::Field && d.name == 0 && d.init != 0 && !p->lang_c) {
+        // An unnamed bit-field with a default member initializer, "int : 2 = 1;".
+        const DeclSyntax* bx = syntax_or_null(s, decl);
+        if (bx != nullptr && bx->extra != 0 && !(d.flags & (kDeclTemplated | kDeclHidden))) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::AnonymousBitFieldInit);
+        return;
+    }
+    if (d.kind == DeclKind::Typedef && !p->lang_c && d.name != 0 && d.name < kNameSpecial && d.prev_named != 0 && !(d.flags & (kDeclTemplated | kDeclSpecialization | kDeclFriend | kDeclHidden | kDeclLambda | kDeclPack | kDeclLocal))) {
+        // A typedef declared again in one class, "typedef int T; typedef int T;": a class's members are declared once
+        // (unlike a namespace's, where the same type is allowed again).
+        const Scope& thome = p->scopes.data[d.scope];
+        if (thome.kind == ScopeKind::Class && !(thome.flags & kScopeTemplated)) {
+            for (u32 before = d.prev_named, steps = 0; before != 0 && steps < 256; before = p->decls.data[before].prev_named, ++steps) {
+                const Decl& o = p->decls.data[before];
+                if (o.scope != d.scope || o.kind != DeclKind::Typedef || (o.flags & (kDeclTemplated | kDeclSpecialization | kDeclFriend | kDeclHidden | kDeclLambda | kDeclPack | kDeclLocal))) continue;
+                sema_report(s, d.tok, DiagSeverity::Error, DiagCode::TypedefRedefined);
+                return;
+            }
+        }
+        return;
+    }
     if ((d.kind == DeclKind::Var || d.kind == DeclKind::Param) && (d.flags & kDeclLocal)) {
         // A variable declared where another variable (or a parameter) of its name is declared in the
         // same block, "void f(int a) { int a; }". Only the plain cases: no template, extern, typedef.
@@ -8393,10 +8445,40 @@ static void check_redefinition(Sema* s, u32 decl) {
             }
         }
     }
+    if (is_class && (d.flags & (kDeclDefinition | kDeclSpecialization)) == (kDeclDefinition | kDeclSpecialization) && !(d.flags & (kDeclTemplated | kDeclFriend | kDeclHidden)) && d.name != 0 && d.target != 0 &&
+        !(p->scopes.data[d.scope].flags & kScopeTemplated) && p->scopes.data[d.scope].kind == ScopeKind::Namespace && !decl_is_dependent(s, decl)) {
+        // An explicit specialization of a class template defined twice, "template <> struct A<int> {}; template <> struct A<int> {};".
+        const u32* last = s->spec_last.find(d.target);
+        u32 first = last != nullptr ? *last : 0;
+        s->spec_last.put(d.target, decl);
+        if (first != 0) s->spec_prev.put(decl, first);
+        for (u32 before = first, steps = 0; before != 0 && steps < 256; ++steps) {
+            if (p->decls.data[before].scope == d.scope && same_explicit_specialization(s, decl, before)) {
+                sema_report(s, d.tok, DiagSeverity::Error, DiagCode::ClassRedefined);
+                return;
+            }
+            const u32* prev = s->spec_prev.find(before);
+            before = prev != nullptr ? *prev : 0;
+        }
+        return;
+    }
+    if (d.kind == DeclKind::ClassTemplate && d.target != 0 && d.name != 0 && d.name < kNameSpecial && !(d.flags & (kDeclSpecialization | kDeclFriend | kDeclHidden)) &&
+        (p->decls.data[d.target].flags & kDeclDefinition) && !(p->decls.data[d.target].flags & (kDeclSpecialization | kDeclFriend | kDeclHidden)) &&
+        p->scopes.data[d.scope].kind == ScopeKind::Namespace && !(p->scopes.data[d.scope].flags & kScopeTemplated)) {
+        // A class template defined twice, "template <class T> struct A {}; template <class U> struct A {};".
+        for (u32 before = d.prev_named, steps = 0; before != 0 && steps < 256; before = p->decls.data[before].prev_named, ++steps) {
+            const Decl& o = p->decls.data[before];
+            if (o.scope != d.scope || o.kind != DeclKind::ClassTemplate || o.target == 0 || (o.flags & (kDeclSpecialization | kDeclFriend | kDeclHidden))) continue;
+            if (!(p->decls.data[o.target].flags & kDeclDefinition) || (p->decls.data[o.target].flags & (kDeclSpecialization | kDeclFriend | kDeclHidden))) continue;
+            sema_report(s, d.tok, DiagSeverity::Error, DiagCode::ClassRedefined);
+            return;
+        }
+        return;
+    }
     if ((!is_class && !is_function) || !(d.flags & kDeclDefinition) || d.name == 0) return;
     if (d.flags & (kDeclTemplated | kDeclSpecialization | kDeclFriend | kDeclHidden | kDeclLambda | kDeclPack)) return;
     const Scope& home = p->scopes.data[d.scope];
-    if ((home.flags & kScopeTemplated) || (home.kind != ScopeKind::Namespace && !(is_class && home.kind == ScopeKind::Class))) return;
+    if ((home.flags & kScopeTemplated) || (home.kind != ScopeKind::Namespace && home.kind != ScopeKind::Class)) return;
     if (is_function && (p->lang_c || d.name >= kNameSpecial)) return;
     if (is_function) {
         const DeclSyntax* x = syntax_or_null(s, decl);
@@ -16032,6 +16114,45 @@ static void check_returns(Sema* s, u32 decl) {
 // "A() : m(1) {}" where "m" is no member and no base class of A: not found, or a variable or function.
 // "Unknown u;": a variable, field or parameter whose type is the one identifier before its name, and
 // nothing is declared by that name anywhere (so no scope, base class or namespace can supply it).
+// A variable, field or parameter with an attribute that applies to functions only, "int i __attribute__((flatten));" or
+// "[[gnu::flatten]] int i;": an error. Only the attributes whose message is known to be that one.
+static bool function_only_attribute(Sema* s, u32 tok) {
+    const PpToken& word = tok_at(s, tok);
+    if (word.kind != Tok::Identifier || word.reserved != 0) return false;
+    Str text = ident_text(s, word.ident);
+    if (text.len > 4 && text.data[0] == '_' && text.data[1] == '_' && text.data[text.len - 1] == '_' && text.data[text.len - 2] == '_') text = Str{text.data + 2, text.len - 4};
+    return str_eq(text, str_lit("flatten")) || str_eq(text, str_lit("no_split_stack")) || str_eq(text, str_lit("no_speculative_load_hardening")) ||
+           str_eq(text, str_lit("cfi_canonical_jump_table"));
+}
+
+static void check_function_only_attributes(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if ((d.kind != DeclKind::Var && d.kind != DeclKind::Field && d.kind != DeclKind::Param) || (d.name == 0 && d.kind != DeclKind::Param) || (d.flags & (kDeclTemplated | kDeclHidden | kDeclLambda))) return;
+    const DeclSyntax* x = syntax_or_null(s, decl);
+    if (x == nullptr || x->decl_end > p->toks.count) return;
+    for (u32 t = x->spec_first; t < x->decl_end; ++t) {
+        bool gnu = kw_at(s, t) == Kw::attribute && tok_is(s, t + 1, Tok::LParen) && tok_is(s, t + 2, Tok::LParen);
+        bool std_list = tok_is(s, t, Tok::LSquare) && tok_is(s, t + 1, Tok::LSquare);
+        if (!gnu && !std_list) continue;
+        u32 depth = 0;
+        u32 u = t + (gnu ? 1 : 0);
+        for (; u < x->decl_end && u < t + 64; ++u) {
+            if (tok_is(s, u, Tok::LParen) || tok_is(s, u, Tok::LSquare)) ++depth;
+            else if (tok_is(s, u, Tok::RParen) || tok_is(s, u, Tok::RSquare)) {
+                if (depth <= 1) break;
+                --depth;
+            }
+            bool named = function_only_attribute(s, u) && (tok_is(s, u - 1, Tok::LParen) || tok_is(s, u - 1, Tok::Comma) || tok_is(s, u - 1, Tok::LSquare) || tok_is(s, u - 1, Tok::ColonColon));
+            if (named && (!tok_is(s, u - 1, Tok::ColonColon) || (u >= 2 && tok_at(s, u - 2).kind == Tok::Identifier))) {
+                sema_report(s, u, DiagSeverity::Error, DiagCode::FunctionOnlyAttribute);
+                return;
+            }
+        }
+        t = u;
+    }
+}
+
 static void check_unknown_type(Sema* s, u32 decl) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
@@ -16042,7 +16163,7 @@ static void check_unknown_type(Sema* s, u32 decl) {
     const PpToken& before = tok_at(s, d.tok - 2);
     if (before.kind != Tok::Semi && before.kind != Tok::LBrace && before.kind != Tok::RBrace && before.kind != Tok::LParen && before.kind != Tok::Comma) return;
     Str text = ident_text(s, type.ident);
-    if (text.len == 0 || text.data[0] == '_' || sema_name_is_declared(s, type.ident)) return;
+    if (text.len == 0 || text.data[0] == '_' || (!p->lang_c && sema_name_is_declared(s, type.ident))) return;
     sema_report(s, d.tok - 1, DiagSeverity::Error, DiagCode::UnknownTypeName);
 }
 
@@ -16144,6 +16265,7 @@ Str sema_print_expression_types(Sema* s, Arena* arena) {
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_global_initializer(s, decl);
     for (u32 i = 0; i < p->static_asserts.count; ++i) check_static_assert(s, p->static_asserts.data[i]);
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_unknown_type(s, decl);
+    for (u32 decl = 1; decl < p->decls.count; ++decl) check_function_only_attributes(s, decl);
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_using_declaration(s, decl);
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_incomplete_object(s, decl);
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_reference_initialized(s, decl);

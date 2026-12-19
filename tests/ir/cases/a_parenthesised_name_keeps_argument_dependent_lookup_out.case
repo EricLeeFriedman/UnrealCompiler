@@ -1,0 +1,9 @@
+namespace N {
+struct S {};
+int f(const S&) { return 1; }
+}
+int f(const N::S&) { return 7; }
+int run() {
+    N::S v;
+    return (f)(v);
+}

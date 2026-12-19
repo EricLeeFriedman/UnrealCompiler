@@ -571,10 +571,13 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::IncompleteObject: return "a variable or field has the type of a class that is never defined";
         case DiagCode::IncompleteType: return "sizeof or alignof of a class that is never defined";
         case DiagCode::ClassRedefined: return "a class is defined twice in one scope";
+        case DiagCode::AnonymousBitFieldInit: return "an unnamed bit-field cannot have a default member initializer";
+        case DiagCode::TypedefRedefined: return "a typedef is declared twice in one class";
         case DiagCode::EnumeratorRedefined: return "an enumerator is declared twice in one scope";
         case DiagCode::VariableConflicting: return "a variable is declared again with a different type";
         case DiagCode::LocalRedefined: return "a variable is declared twice in one block";
         case DiagCode::FunctionConflicting: return "a function is declared again with a different type";
+        case DiagCode::FunctionOnlyAttribute: return "this attribute applies to functions only";
         case DiagCode::FunctionWithoutType: return "a function is declared with no type";
         case DiagCode::FunctionRedefined: return "a function is defined twice with the same type";
         case DiagCode::VariableRedefined: return "a variable is defined twice with the same type";
@@ -692,6 +695,8 @@ void sema_begin(Sema* s, Parser* p, const SemaOptions& options) {
     for (HashMap<u64, u64>& cache : s->conversions) cache.init(&s->arena);
     s->inst_specs.init(&s->arena);
     s->spec_args.init(&s->arena);
+    s->spec_last.init(&s->arena);
+    s->spec_prev.init(&s->arena);
     s->function_spec_insts.init(&s->arena, 1 << 4);
     Type none = {};
     s->types.push(none);

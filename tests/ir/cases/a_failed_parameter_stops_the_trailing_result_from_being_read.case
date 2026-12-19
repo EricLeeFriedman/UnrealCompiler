@@ -1,0 +1,12 @@
+template <int I> struct count { using type = typename count<I - 1>::type; };
+template <> struct count<0> { using type = void; };
+template <bool, typename T = void> struct enable_if {};
+template <typename T> struct enable_if<true, T> { typedef T type; };
+template <int I>
+auto foo(typename enable_if<(I >= 0)>::type* = nullptr) -> typename count<I>::type { }
+template <int I>
+int foo(typename enable_if<(I < 0)>::type* = nullptr) { return I + 8; }
+int run() {
+    foo<2>();
+    return foo<-1>();
+}

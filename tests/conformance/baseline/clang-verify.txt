@@ -53,6 +53,7 @@ CXX/basic/basic.stc/basic.stc.dynamic/p2-noexceptions.cpp
 CXX/class.access/class.protected/p1-cxx11.cpp
 CXX/class.derived/class.abstract/p5.cpp
 CXX/class.derived/p2.cpp
+CXX/class/class.bit/p1.cpp
 CXX/class/class.compare/class.compare.default/p5.cpp
 CXX/class/class.friend/p1-ambiguous.cpp
 CXX/class/class.friend/p1-cxx11.cpp
@@ -78,6 +79,7 @@ CXX/dcl.dcl/dcl.attr/dcl.attr.unused/p1.cpp
 CXX/dcl.dcl/dcl.attr/dcl.attr.unused/p4.cpp
 CXX/dcl.dcl/dcl.enum/p2.cpp
 CXX/dcl.dcl/dcl.spec/dcl.type/dcl.type.decltype/p1.cpp
+CXX/dcl.dcl/dcl.spec/dcl.typedef/p4.cpp
 CXX/dcl.decl/dcl.fct.def/dcl.fct.def.general/p8.cpp
 CXX/dcl.decl/dcl.init/dcl.init.aggr/p7.cpp
 CXX/dcl.decl/dcl.init/dcl.init.general/p16-cxx20.cpp
@@ -229,6 +231,7 @@ Misc/predefines.c
 Misc/sloc-usage.cpp
 Misc/verify.c
 Misc/warn-in-system-header.c
+Parser/CompoundStmtScope.c
 Parser/MicrosoftExtensionsInlineAsm.c
 Parser/altivec-bool-128.c
 Parser/argument_redef.c
@@ -453,8 +456,12 @@ SemaCXX/atomic-builtin-compound-assignment-overload.cpp
 SemaCXX/attr-aligned.cpp
 SemaCXX/attr-callback-broken.cpp
 SemaCXX/attr-callback.cpp
+SemaCXX/attr-cfi-canonical-jump-table.cpp
 SemaCXX/attr-disable-tail-calls.cpp
 SemaCXX/attr-exclude_from_explicit_instantiation.explicit_instantiation.cpp
+SemaCXX/attr-flatten.cpp
+SemaCXX/attr-no-speculative-load-hardening.cpp
+SemaCXX/attr-no-split-stack.cpp
 SemaCXX/attr-nodebug.cpp
 SemaCXX/attr-notail.cpp
 SemaCXX/bitfield.cpp

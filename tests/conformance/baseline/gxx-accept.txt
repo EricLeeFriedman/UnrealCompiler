@@ -1206,6 +1206,7 @@ cpp0x/rv-template1.C
 cpp0x/rv-this.C
 cpp0x/rv-this2.C
 cpp0x/rv10.C
+cpp0x/scoped_enum10.C
 cpp0x/scoped_enum12.C
 cpp0x/scoped_enum3.C
 cpp0x/scoped_enum4.C
@@ -1281,6 +1282,8 @@ cpp0x/temp_default3.C
 cpp0x/temp_default5.C
 cpp0x/temp_default6.C
 cpp0x/temp_default7.C
+cpp0x/temp_default8.C
+cpp0x/trailing10.C
 cpp0x/trailing11.C
 cpp0x/trailing13.C
 cpp0x/trailing16.C
@@ -2827,6 +2830,7 @@ ext/vector10.C
 ext/vector12.C
 ext/vector16.C
 ext/vector17.C
+ext/vector18.C
 ext/vector25.C
 ext/vector29.C
 ext/vector3.C
@@ -3071,6 +3075,7 @@ lookup/hidden-temp-class6.C
 lookup/koenig10.C
 lookup/koenig11.C
 lookup/koenig12.C
+lookup/koenig13.C
 lookup/koenig14.C
 lookup/koenig2.C
 lookup/koenig3.C
@@ -3501,6 +3506,7 @@ template/array31.C
 template/array33.C
 template/array34.C
 template/array35.C
+template/array36.C
 template/array37.C
 template/array4.C
 template/array5.C
@@ -3691,6 +3697,7 @@ template/explicit7.C
 template/expr1.C
 template/field1.C
 template/fn-ptr1.C
+template/fn-ptr3.C
 template/fn-ptr4.C
 template/fn-ref1.C
 template/fnspec3.C
@@ -3748,6 +3755,7 @@ template/friend72.C
 template/friend73.C
 template/friend8.C
 template/friend9.C
+template/func1.C
 template/incomplete12.C
 template/incomplete6.C
 template/incomplete7.C
@@ -3772,6 +3780,7 @@ template/init9.C
 template/injected2.C
 template/instantiate10.C
 template/instantiate4.C
+template/instantiate6.C
 template/instantiate8.C
 template/koenig1.C
 template/koenig10.C
@@ -3888,9 +3897,11 @@ template/nontype-fn1.C
 template/nontype1.C
 template/nontype11.C
 template/nontype14.C
+template/nontype15.C
 template/nontype17.C
 template/nontype19.C
 template/nontype2.C
+template/nontype22.C
 template/nontype23.C
 template/nontype24.C
 template/nontype27.C
@@ -3914,8 +3925,10 @@ template/overload11.C
 template/overload13.C
 template/overload14.C
 template/overload15.C
+template/overload2.C
 template/overload3.C
 template/overload4.C
+template/overload5.C
 template/overload8.C
 template/param2.C
 template/param4.C

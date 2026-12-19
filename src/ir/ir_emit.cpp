@@ -101,7 +101,7 @@ struct Scalar {
     u8 kind;
     u8 bits;         // kInt and kFloat: 8, 16, 32 or 64; kVector and kComplex: of one element
     bool is_signed;  // kInt, and a kVector's or kComplex's elements if they are integers
-    u8 lanes;        // kVector: how many elements
+    u16 lanes;       // kVector: how many elements
     bool lane_float; // kVector and kComplex: the elements are floating
 };
 UC_ASSERT_PLAIN_DATA(Scalar);
@@ -300,6 +300,7 @@ struct Module {
     Array<u8> static_made;         //   and 1 if its bytes are its value and the guard only registers its end
     Array<Str> static_end_names;   // the static locals to end when the program does: each one's name,
     Array<QualType> static_end_types;  //   and its type
+    Array<u32> making_globals;     // the variables being made by made_at_start now (their index in `used`): one that names itself
     Array<u32> failed_globals;     // the variables of namespaces whose value is computed when the program
                                    //   starts and could not be: what names them is not generated
     u32 global_inits;              // how many functions there are that llvm.global_ctors runs when the program starts:
@@ -772,12 +773,12 @@ Scalar scalar_of(Sema* s, QualType type) {
             Scalar element = scalar_of(s, c.a);
             if ((element.kind != kInt && element.kind != kFloat) || element.bits == 0) return none;
             u32 lanes = c.b * 8 / element.bits;
-            if (lanes == 0 || lanes > 64 || (lanes & (lanes - 1)) != 0) return none;
+            if (lanes == 0 || lanes > 256 || (lanes & (lanes - 1)) != 0) return none;
             Scalar v = {};
             v.kind = kVector;
             v.bits = element.bits;
             v.is_signed = element.is_signed;
-            v.lanes = static_cast<u8>(lanes);
+            v.lanes = static_cast<u16>(lanes);
             v.lane_float = element.kind == kFloat;
             return v;
         }
@@ -844,16 +845,15 @@ const char* reg_type(Scalar sc) {
         case kFloat: return sc.bits == 16 ? "half" : sc.bits == 32 ? "float" : "double";
         case kInt: return sc.bits == 8 ? "i8" : sc.bits == 16 ? "i16" : sc.bits == 32 ? "i32" : sc.bits == 128 ? "i128" : "i64";
         case kVector: {
-            static const char* const floats[2][7] = {{"<1 x float>", "<2 x float>", "<4 x float>", "<8 x float>", "<16 x float>", "<32 x float>", "<64 x float>"},
-                                                     {"<1 x double>", "<2 x double>", "<4 x double>", "<8 x double>", "<16 x double>", "<32 x double>",
-                                                      "<64 x double>"}};
-            static const char* const ints[4][7] = {{"<1 x i8>", "<2 x i8>", "<4 x i8>", "<8 x i8>", "<16 x i8>", "<32 x i8>", "<64 x i8>"},
-                                                   {"<1 x i16>", "<2 x i16>", "<4 x i16>", "<8 x i16>", "<16 x i16>", "<32 x i16>", "<64 x i16>"},
-                                                   {"<1 x i32>", "<2 x i32>", "<4 x i32>", "<8 x i32>", "<16 x i32>", "<32 x i32>", "<64 x i32>"},
-                                                   {"<1 x i64>", "<2 x i64>", "<4 x i64>", "<8 x i64>", "<16 x i64>", "<32 x i64>", "<64 x i64>"}};
+            static const char* const floats[2][9] = {{"<1 x float>", "<2 x float>", "<4 x float>", "<8 x float>", "<16 x float>", "<32 x float>", "<64 x float>", "<128 x float>", "<256 x float>"},
+                                                     {"<1 x double>", "<2 x double>", "<4 x double>", "<8 x double>", "<16 x double>", "<32 x double>", "<64 x double>", "<128 x double>", "<256 x double>"}};
+            static const char* const ints[4][9] = {{"<1 x i8>", "<2 x i8>", "<4 x i8>", "<8 x i8>", "<16 x i8>", "<32 x i8>", "<64 x i8>", "<128 x i8>", "<256 x i8>"},
+                                                   {"<1 x i16>", "<2 x i16>", "<4 x i16>", "<8 x i16>", "<16 x i16>", "<32 x i16>", "<64 x i16>", "<128 x i16>", "<256 x i16>"},
+                                                   {"<1 x i32>", "<2 x i32>", "<4 x i32>", "<8 x i32>", "<16 x i32>", "<32 x i32>", "<64 x i32>", "<128 x i32>", "<256 x i32>"},
+                                                   {"<1 x i64>", "<2 x i64>", "<4 x i64>", "<8 x i64>", "<16 x i64>", "<32 x i64>", "<64 x i64>", "<128 x i64>", "<256 x i64>"}};
             u32 lanes = 0;
             while ((1u << lanes) < sc.lanes) ++lanes;
-            if (lanes > 6) return nullptr;
+            if (lanes > 8) return nullptr;
             if (sc.lane_float) return floats[sc.bits == 64 ? 1 : 0][lanes];
             return ints[sc.bits == 8 ? 0 : sc.bits == 16 ? 1 : sc.bits == 32 ? 2 : 3][lanes];
         }
@@ -5717,6 +5717,13 @@ bool made_at_start(Module* m, u32 pattern, u32 var_inst, QualType type) {
     if (name.len == 0) return false;
     u32 index = note_used(m, name, pattern, var_inst, false);
     if (m->used.data[index].defined) return true;
+    // (Being made further out: a variable whose initializer names itself, through another
+    // instance, "S<N>::C = S<(N+1)%2>::C", is the same variable the second time.)
+    for (u32 i = 0; i < m->making_globals.count; ++i) {
+        if (m->making_globals.data[i] == index) return true;
+    }
+    u32 making = m->making_globals.count;
+    m->making_globals.push(index);
     // (Inside a pack's expansion, "(Bases<I>::Name, ...)": the instance names every argument,
     // and the expansion's substitutions are set aside while it is made, then put back.)
     u32 subs = s->pack_subs.count;
@@ -5726,6 +5733,7 @@ bool made_at_start(Module* m, u32 pattern, u32 var_inst, QualType type) {
     u64 at = arena_pos(m->out);
     u32 failed = m->failed_globals.count;
     emit_global_made(m, pattern, type, var_inst);
+    m->making_globals.truncate(making);
     s->pack_subs.truncate(0);
     for (u32 i = 0; i < subs; ++i) s->pack_subs.push(kept[i]);
     if (m->failed_globals.count != failed) {
@@ -8379,8 +8387,49 @@ static bool pointer_to_other_class(Sema* s, QualType from, QualType to) {
 }
 
 // GNU's "a ?: b" of numbers or pointers: a, evaluated once, if it is true, else b.
-Val elvis_made(Emit* e, const Expr& typed, u32 first, u32 second) {
+Val elvis_made(Emit* e, const Expr& typed, u32 first, u32 second, Str into) {
     Scalar sc = scalar_of(e->s, typed.type);
+    const RecordLayout* layout = sc.kind == kNone && typed.category == kPrvalue ? plain_layout(e->s, typed.type) : nullptr;
+    if (layout != nullptr) {
+        // An object: the first operand made in a temporary, tested through its conversion function;
+        // the result is a copy of it, or else the second operand made in the result's place.
+        QualType cls = canonical(e->s, typed.type) & ~kQualMask;
+        Str held = temp_slot(e, layout->size, layout->align);
+        Str made = into.len != 0 ? into : temp_slot(e, layout->size, layout->align);
+        if (e->why != nullptr) return Val{};
+        object_into(e, first, held, cls);
+        if (e->why != nullptr) return Val{};
+        push_temp(e, held, cls);
+        Val object = {};
+        object.text = held;
+        object.type = cls;
+        object.is_lvalue = true;
+        Val flag = through_conversion(e, object, true, true);
+        if (e->why != nullptr) return Val{};
+        Str bit = to_scalar(e, flag.is_lvalue ? load(e, flag) : flag, Scalar{kBool, 8, false}, false);
+        if (e->why != nullptr) return Val{};
+        u32 yes = e->labels++;
+        u32 no = e->labels++;
+        u32 end = e->labels++;
+        branch_if(e, bit, yes, no);
+        begin_block(e, yes);
+        copy_object(e, made, held, cls, false, 0);
+        if (e->why != nullptr) return Val{};
+        branch(e, end);
+        begin_block(e, no);
+        ++e->conditional;
+        object_into(e, second, made, cls);
+        --e->conditional;
+        if (e->why != nullptr) return Val{};
+        branch(e, end);
+        begin_block(e, end);
+        Val v = {};
+        v.type = typed.type;
+        v.text = made;
+        v.is_lvalue = true;
+        if (into.len == 0) push_temp(e, made, cls);
+        return v;
+    }
     if (sc.kind == kNone || sc.kind == kVoid) return fail(e, "a conditional with no middle operand, of this type");
     if (typed.category != kPrvalue) {
         // (Of two lvalues, one of the two objects, "f() ?: x": its address.)
@@ -8449,7 +8498,7 @@ Val conditional_made(Emit* e, u32 node, Str into) {
     u32 first = n.first;
     u32 second = first != 0 ? s->p->nodes.data[first].next : 0;
     u32 third = second != 0 ? s->p->nodes.data[second].next : 0;
-    if (third == 0 && second != 0) return elvis_made(e, typed, first, second);
+    if (third == 0 && second != 0) return elvis_made(e, typed, first, second, into);
     if (third == 0) return fail(e, "a conditional without its middle operand");
     Scalar sc = scalar_of(s, typed.type);
     // (Two xvalues of one type, "c ? MoveTemp(a) : MoveTemp(b)", are one of the two objects
@@ -10911,7 +10960,9 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
         Val object = expr(e, args[0]);
         e->place_of = outer_place;
         if (e->why != nullptr) return Val{};
-        if (!object.is_lvalue || object.bit_width != 0) return fail(e, "the address of something that has none");
+        // (A function: the value its name is is its address.)
+        bool function = !object.is_lvalue && object.scalar.kind == kPointer && canonical_type(s, body_expr(&e->typer, args[0]).type).kind == TypeKind::Function;
+        if ((!object.is_lvalue && !function) || object.bit_width != 0) return fail(e, "the address of something that has none");
         v.text = object.text;
         return v;
     }
@@ -14513,7 +14564,12 @@ void construct_into(Emit* e, QualType type, u32 init, bool direct, Str to) {
     }
     if (r.implicit == kImplicitAggregate && p->lang_c && !is_list && init != 0 && union_from_member(e, type, init, to)) return;
     if (r.implicit == kImplicitAggregate) {
-        // "T(a, b)" of an aggregate: its members from the arguments, as from "{a, b}".
+        // "T(a, b)" of an aggregate: its members from the arguments, as from "{a, b}". (Or the
+        // one operand of a cast, "static_cast<Aggr>(42)" or "(Aggr)42": the first member from it.)
+        if (!is_list && init != 0 && p->nodes.data[init].next == 0) {
+            first = init;
+            is_list = true;
+        }
         if (!is_list || first == 0) {
             fail(e, "an aggregate made from parentheses written this way");
             return;
@@ -15149,6 +15205,25 @@ Val cast_expr(Emit* e, u32 node) {
         push_temp(e, made.text, typed.type & ~kQualMask);
         construct_into(e, typed.type & ~kQualMask, node, true, made.text);
         return made;
+    }
+    if (typed.category != kPrvalue && n.kind == NodeKind::NamedCast && kw_at(s, n.tok) == Kw::static_cast_ && canonical_type(s, typed.type).kind == TypeKind::Record &&
+        (typed.category == kXvalue || (qt_quals(canonical(s, typed.type)) & kQualConst))) {
+        // "static_cast<const S&>(0)" of something that is not an object of a class: a temporary of
+        // the class made from it, as "const S& r(0);" binds.
+        Expr operand = body_expr(&e->typer, operand_node);
+        QualType from = operand.type != 0 && !is_unresolved(s, operand.type) ? canonical(s, operand.type) & ~kQualMask : 0;
+        const RecordLayout* layout = from != 0 && canonical_type(s, from).kind != TypeKind::Record ? plain_layout(s, typed.type) : nullptr;
+        if (layout != nullptr) {
+            Val made = {};
+            made.text = temp_slot(e, layout->size, layout->align);
+            made.type = typed.type;
+            made.scalar = scalar_of(s, typed.type);
+            made.is_lvalue = true;
+            if (e->why != nullptr) return Val{};
+            push_temp(e, made.text, canonical(s, typed.type) & ~kQualMask);
+            construct_into(e, canonical(s, typed.type) & ~kQualMask, operand_node, true, made.text);
+            return made;
+        }
     }
     if (typed.category != kPrvalue && n.kind == NodeKind::NamedCast && kw_at(s, n.tok) == Kw::static_cast_) {
         // "static_cast<const T&>(p)" of an object of a class T is not related to: a temporary T
@@ -29883,6 +29958,7 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
     m->special_decls.init(scratch, 16);
     m->thunks.init(scratch, 16);
     m->failed_globals.init(scratch, 16);
+    m->making_globals.init(scratch, 8);
     m->global_init_names.init(scratch, 16);
     m->global_init_priorities.init(scratch, 16);
     m->attribute_ctors.init(scratch, 4);

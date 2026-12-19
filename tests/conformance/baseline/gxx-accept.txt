@@ -3921,6 +3921,7 @@ template/overload11.C
 template/overload13.C
 template/overload14.C
 template/overload15.C
+template/overload2.C
 template/overload3.C
 template/overload4.C
 template/overload5.C

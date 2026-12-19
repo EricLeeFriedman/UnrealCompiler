@@ -7858,7 +7858,15 @@ Expr binary_expr(Typer* t, const Node& n, u32 depth) {
         }
     }
     if (operands[0].type == 0 || operands[1].type == 0) return unknown();
-    if (op == Tok::ArrowStar || op == Tok::PeriodStar) {
+    // "b->*b" where operator->* takes the two operands is an ordinary operator call, not
+    // the built-in member selection below, which needs a pointer to member on the right.
+    bool user_member_op = false;
+    if (op == Tok::ArrowStar && canonical_type(s, operands[1].type).kind != TypeKind::MemberPointer) {
+        TypeKind k0 = canonical_type(s, operands[0].type).kind;
+        TypeKind k1 = canonical_type(s, operands[1].type).kind;
+        user_member_op = k0 == TypeKind::Record || k1 == TypeKind::Record;
+    }
+    if ((op == Tok::ArrowStar || op == Tok::PeriodStar) && !user_member_op) {
         // "p->*m" and "o.*m": the member m points to, of the object. A member function so
         // named can only be called, and is typed as the function it is.
         const Type mc = canonical_type(s, operands[1].type);

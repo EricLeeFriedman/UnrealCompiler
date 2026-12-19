@@ -14446,7 +14446,12 @@ void construct_into(Emit* e, QualType type, u32 init, bool direct, Str to) {
     }
     if (r.implicit == kImplicitAggregate && p->lang_c && !is_list && init != 0 && union_from_member(e, type, init, to)) return;
     if (r.implicit == kImplicitAggregate) {
-        // "T(a, b)" of an aggregate: its members from the arguments, as from "{a, b}".
+        // "T(a, b)" of an aggregate: its members from the arguments, as from "{a, b}". (Or the
+        // one operand of a cast, "static_cast<Aggr>(42)" or "(Aggr)42": the first member from it.)
+        if (!is_list && init != 0 && p->nodes.data[init].next == 0) {
+            first = init;
+            is_list = true;
+        }
         if (!is_list || first == 0) {
             fail(e, "an aggregate made from parentheses written this way");
             return;

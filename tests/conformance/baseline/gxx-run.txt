@@ -171,6 +171,7 @@ cpp2a/is-constant-evaluated1.C
 cpp2a/is-constant-evaluated2.C
 cpp2a/is-constant-evaluated5.C
 cpp2a/paren-init2.C
+cpp2a/paren-init27.C
 cpp2a/paren-init5.C
 cpp2a/range-for10.C
 cpp2a/range-for11.C

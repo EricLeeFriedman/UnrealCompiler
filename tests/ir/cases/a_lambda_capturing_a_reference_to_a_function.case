@@ -1,0 +1,6 @@
+int twice(int x) { return x * 2; }
+int run() {
+    int (&f)(int) = twice;
+    auto l = [f](int v) { return f(v) + 1; };
+    return l(20);
+}

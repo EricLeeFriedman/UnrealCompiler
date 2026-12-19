@@ -22312,6 +22312,11 @@ i32 lambda_info(Emit* e, u32 lambda) {
             } else if (sc.kind != kNone && sc.kind != kVoid) {
                 ok = sema_size_align(s, c->type, &bytes, &align, &why);
                 size = static_cast<u32>(bytes);
+            } else if (cc.kind == TypeKind::Function) {
+                // "[f]" of a reference to a function: the closure holds that reference, an address.
+                ok = true;
+                size = 8;
+                align = 8;
             }
             if (!ok || size == 0) {
                 fail(e, "a lambda that captures a copy of an object that is not plain bytes");
@@ -22646,6 +22651,9 @@ Val lambda_expr(Emit* e, u32 node) {
             Val value = load(e, from);
             value.scalar = sc;  // (a copy is of the variable's own type)
             store(e, convert(e, value, c.type, false), field);
+        } else if (cc.kind == TypeKind::Function) {
+            // (A reference to a function: its address, which is what the name gives.)
+            putf(e->out, "  store ptr %.*s, ptr %.*s, align 8\n", S(address), S(field));
         } else {
             if (c.object) {
                 // An object copied as its class copies it; a closure as its captures are.
@@ -23191,7 +23199,7 @@ bool emit_lambda(Emit* outer, u32 index, const char** why) {
             const Capture c = m->captures.data[info.first_capture + i];
             u32 slot = c.element != 0 ? p->decls.count + c.element : c.decl;
             putf(e->out, "  %%c%u = getelementptr inbounds i8, ptr %%closure, i64 %u\n", i, c.offset);
-            if (c.by_ref) {
+            if (c.by_ref || (!c.is_init && canonical_type(s, c.type).kind == TypeKind::Function)) {  // (a copy of a reference to a function holds its address)
                 putf(e->out, "  %%r%u = load ptr, ptr %%c%u, align 8\n  store ptr %%r%u, ptr %%v%u, align 8\n", i, i, i, slot);
             } else {
                 putf(e->out, "  store ptr %%c%u, ptr %%v%u, align 8\n", i, slot);

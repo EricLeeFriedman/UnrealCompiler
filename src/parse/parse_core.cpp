@@ -718,7 +718,7 @@ void scope_link(Parser* p, u32 from, u32 to) {
     for (u32 l = p->scopes.data[from].first_link; l != 0; l = p->links.data[l].next) {
         if (p->links.data[l].scope == to) return;
     }
-    ScopeLink link = {to, p->scopes.data[from].first_link};
+    ScopeLink link = {to, p->scopes.data[from].first_link, p->pos};
     p->scopes.data[from].first_link = p->links.push(link);
 }
 

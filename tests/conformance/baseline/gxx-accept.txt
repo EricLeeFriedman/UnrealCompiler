@@ -2784,6 +2784,7 @@ ext/pr53605.C
 ext/pr58834.C
 ext/pr69145-1.C
 ext/pr69145-2-very-long-filename.cc
+ext/pr70571.C
 ext/pr71290.C
 ext/pr83996.C
 ext/pr93998.C
@@ -2842,13 +2843,16 @@ ext/vector16.C
 ext/vector17.C
 ext/vector18.C
 ext/vector25.C
+ext/vector27.C
 ext/vector29.C
 ext/vector3.C
+ext/vector31.C
 ext/vector33.C
 ext/vector4.C
 ext/vector42.C
 ext/vector5.C
 ext/vector7.C
+ext/vector9.C
 ext/visibility/anon10.C
 ext/visibility/anon3.C
 ext/visibility/anon5.C
@@ -3006,6 +3010,7 @@ init/pr25811-3.C
 init/pr43890.C
 init/pr48859.C
 init/pr69658.C
+init/pr70501.C
 init/ptrfn1.C
 init/ptrfn3.C
 init/ptrfn4.C
@@ -3416,6 +3421,7 @@ pr82413.C
 pr83979.C
 pr84231.C
 pr85026.C
+pr86159.C
 pr86240.C
 pr86374.C
 pr86696.C
@@ -4428,6 +4434,7 @@ torture/pr68470.C
 torture/pr68852.C
 torture/pr69136.C
 torture/pr69851.C
+torture/pr70251.C
 torture/pr71308.C
 torture/pr71405.C
 torture/pr71448.C
@@ -4485,6 +4492,7 @@ torture/pr99777.C
 torture/predcom-1.C
 torture/str_empty.C
 torture/uninit-pr112766.C
+torture/vector-struct-1.C
 tree-ssa/builtin1.C
 tree-ssa/obj-type-ref.C
 tree-ssa/pr15791-1.C

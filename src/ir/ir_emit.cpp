@@ -6913,6 +6913,25 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
                 // (Or a lambda's function, "int (*const F)(int) = [](int x) {...};": the address
                 // of the function its closure converts to.)
                 if (!plain_address) plain_address = closure_init(e, number_init);
+                // (Or the address of an element of an array of a namespace, "&a[0]" or "&b[1]" of "extern int b[]": the
+                // variable's address and a number of elements, computed where it is read.)
+                if (!plain_address) {
+                    u32 sub = number_init;
+                    for (u32 k = 0; k < 8 && sub != 0 && p->nodes.data[sub].kind == NodeKind::Paren; ++k) sub = p->nodes.data[sub].first;
+                    if (sub != 0 && p->nodes.data[sub].kind == NodeKind::Unary && static_cast<Tok>(p->nodes.data[sub].op) == Tok::Amp && p->nodes.data[sub].first != 0 &&
+                        p->nodes.data[p->nodes.data[sub].first].kind == NodeKind::Subscript) {
+                        const Node& element = p->nodes.data[p->nodes.data[sub].first];
+                        u32 array_node = element.first;
+                        u32 index_node = array_node != 0 ? p->nodes.data[array_node].next : 0;
+                        const Node* array_name = array_node != 0 ? &p->nodes.data[array_node] : nullptr;
+                        u32 array_decl = array_name != nullptr && array_name->kind == NodeKind::Name ? array_name->ref : 0;
+                        Value at = {};
+                        Why at_why = Why::None;
+                        plain_address = array_decl != 0 && p->decls.data[array_decl].kind == DeclKind::Var && p->scopes.data[p->decls.data[array_decl].scope].kind == ScopeKind::Namespace &&
+                                        index_node != 0 && p->nodes.data[index_node].next == 0 && canonical_type(s, decl_type(s, array_decl, 0)).kind == TypeKind::Array &&
+                                        eval_node(s, index_node, e->typer.env, &at, &at_why) && at.object == 0;
+                    }
+                }
             }
             // (A const integer of a namespace that is not constexpr and whose initializer is not
             // a constant, "const int32 StaticModuleId = RegisterModule(...)": the variable itself,

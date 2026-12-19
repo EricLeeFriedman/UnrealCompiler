@@ -305,6 +305,8 @@ bool constant_node_image(Sema* s, u32 node, Env env, QualType type, u8* out, u64
 // The value of a constant expression. False with *why if it cannot be evaluated: Dependent if
 // that is because a template parameter has no argument.
 bool eval_node(Sema* s, u32 node, Env env, Value* out, Why* why);
+// The declaration and class instance a name node names, as a constant expression reads it.
+bool resolve_name_node(Sema* s, u32 node, Env env, u32* decl, u32* inst);
 // The same, of a variable or parameter of a class with one constexpr conversion function to a
 // number: what that function gives.
 bool eval_node_converted(Sema* s, u32 node, Env env, Value* out, Why* why);

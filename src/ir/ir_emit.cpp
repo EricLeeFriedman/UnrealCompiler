@@ -424,6 +424,8 @@ struct Emit {
     bool delegate;         // set for one object made: by the constructor that hands it to another,
                            //   which is told the object is whole as this one was ("%is_most_derived")
     bool delegate_call;    // set for one call of a constructor: as `delegate`, for that call
+    u32 forced_member;     // a static member a template's pointer parameter names: its declaration, and
+    u32 forced_member_inst;  // the instance of its class; 0 if none, else the name being emitted is that member
     bool object_last;      // set for one call of a member function: the arguments are evaluated before the object
                            //   (C++17's "b = a" and "b += a": the right operand first)
     u32 call_site;         // while a call's default arguments are generated: the call's token, which is
@@ -6160,6 +6162,11 @@ Val member_function_value(Emit* e, u32 decl, u32 inst, QualType type) {
 // instance of the class it is in. (A member of an object that is only named, so that nothing
 // is left out by not working the object out.)
 static bool static_member_named(Emit* e, u32 node, u32* decl, u32* inst) {
+    if (e->forced_member != 0) {
+        *decl = e->forced_member;
+        *inst = e->forced_member_inst;
+        return true;
+    }
     const Node& n = e->s->p->nodes.data[node];
     if (n.kind == NodeKind::Name) return body_name(&e->typer, node, decl, inst);
     if (n.kind != NodeKind::Member || n.first == 0) return false;
@@ -6223,7 +6230,15 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
         }
         if (find_binding(s, e->typer.env.inst, decl, &given) && given.kind == ArgKind::Value && given.reserved == kArgVariable) {
             // A variable it refers to: that variable; its address, for a pointer.
+            u32 saved_member = e->forced_member;
+            u32 saved_member_inst = e->forced_member_inst;
+            if ((given.value >> 32) != 0) {
+                e->forced_member = static_cast<u32>(given.value);
+                e->forced_member_inst = static_cast<u32>(given.value >> 32);
+            }
             Val variable = declared_expr(e, node, static_cast<u32>(given.value));
+            e->forced_member = saved_member;
+            e->forced_member_inst = saved_member_inst;
             if (e->why != nullptr || canonical_type(s, given.type).kind != TypeKind::Pointer) return variable;
             if (!variable.is_lvalue) return fail(e, "a template's pointer parameter to a variable with no address");
             variable.is_lvalue = false;
@@ -13656,6 +13671,22 @@ u32 array_items_into(Emit* e, u32 first_item, Str to, QualType type, bool elided
             // here on ("ufbx_real_list v[3] = { 0 }").
             next = list_items_into(e, item, offset_address(e, to, index * element_size), c.a & ~kQualMask, true);
             ++index;
+            continue;
+        }
+        if (p->nodes.data[item].kind == NodeKind::Designator && !elided && tok_is(s, p->nodes.data[item].tok, Tok::LSquare) && p->nodes.data[item].first != 0 &&
+            p->nodes.data[item].first != p->nodes.data[item].last) {
+            // "[2] = value" (C++'s, "member{[0] = {.f = 1}, [1] = {.f = 2}}"): the element at that index, the ones before it left as they were.
+            const Node& dn = p->nodes.data[item];
+            Value at_index = {};
+            Why index_why = Why::None;
+            const RecordLayout* gap_layout = canonical_type(s, c.a).kind == TypeKind::Record ? plain_layout(s, c.a) : nullptr;
+            bool gaps_plain = canonical_type(s, c.a).kind != TypeKind::Record || (gap_layout != nullptr && special_trivial(s, gap_layout, kSpecialDefault, 0));
+            if (!gaps_plain || !eval_node(s, dn.first, e->typer.env, &at_index, &index_why) || at_index.object != 0 || at_index.bits < index || at_index.bits >= c.b) {
+                fail(e, "a list of initializers of this form");
+                return 0;
+            }
+            index = at_index.bits;
+            element_from(dn.last);
             continue;
         }
         if (p->nodes.data[item].kind != NodeKind::Pack) {

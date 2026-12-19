@@ -1192,7 +1192,8 @@ bool declarator_level(Parser* p, Declarator* d, u32 flags, u8* first, bool top) 
         if (at(p, Tok::LParen)) {
             if (flags & (kDeclaratorConversion | kDeclaratorNew)) break;
             bool strict = (flags & kDeclaratorStrict) != 0;
-            if ((flags & kDeclaratorMaybeInit) && top && d->has_name && *first == 0 && !looks_like_parameters(p, strict)) break;
+            // (After the parameters of a pointer to function, "void (*f)(int)(g)": an initializer too, a function returning a function being none.)
+            if ((flags & kDeclaratorMaybeInit) && top && d->has_name && !looks_like_parameters(p, strict)) break;
             // (After an array's bound, "char x[](\"hello\")": an initializer, there being no arrays
             // of functions.)
             if ((flags & kDeclaratorMaybeInit) && top && d->has_name && after_bound) break;

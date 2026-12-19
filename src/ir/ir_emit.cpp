@@ -6502,6 +6502,13 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
                 // (Or one defined outside the class for every instance with no initializer: each
                 // object file that uses an instance's makes it, as the declaration in the class
                 // says, and the program keeps one.)
+                // (Or one with its value in the class and defined again outside it without one, "const
+                // unsigned X<T>::value;", whose object is wanted: each object file that uses the instance
+                // makes it from the value in the class, and the program keeps one.)
+                if (placed && d.init != 0 && is_const && !is_reference(s, declared) && defined_here && sema_template_member_definition(s, decl) != 0) {
+                    if (!made_at_start(e, decl, member_inst, declared)) return fail(e, "a static member of a class template's instance that is not made when the program starts");
+                    defined_here = false;
+                }
                 u32 outside = placed && d.init == 0 ? sema_template_member_definition(s, decl) : 0;
                 // (Or a reference whose definition's initializer the declaration found carries, an
                 // instance the program explicitly instantiates: that one.)

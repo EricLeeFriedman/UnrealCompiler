@@ -2457,6 +2457,9 @@ static bool friend_class_encloses(Sema* s, u32 decl, u32 tok) {
 // the same type, and its default arguments may be on either declaration, so the one with the
 // fewest required parameters is kept.
 // `friend_defs` are the definitions of the classes whose friends are found.
+static u32 qualifier_scope(Sema* s, u32 name_tok);
+static void add_reached_candidates(Set* set, u32 qualifier, u32 done, u32 name, const Expr* args, u32 argc);
+
 void add_scope_candidates(Set* set, u32 first, u32 inst, const Expr* object, const Expr* args, u32 argc, bool reversed, bool friends_too,
                           const u32* friend_defs, u32 friend_def_count) {
     Sema* s = set->s;
@@ -2640,6 +2643,11 @@ void add_scope_candidates(Set* set, u32 first, u32 inst, const Expr* object, con
                 bool in_class = p->scopes.data[scope].kind == ScopeKind::Class;
                 add_scope_candidates(set, found, found_inst, object, args, argc, reversed, in_class || friends_too, in_class ? nullptr : friend_defs,
                                      in_class ? 0 : friend_def_count);
+                // ("using foo::f;" names the functions of that name that "foo" reaches too.)
+                if (!in_class && d.target != 0 && p->scopes.data[p->decls.data[found].scope].kind == ScopeKind::Namespace) {
+                    u32 qualifier = qualifier_scope(s, d.tok);
+                    if (qualifier != 0) add_reached_candidates(set, qualifier, p->decls.data[found].scope, d.name, args, argc);
+                }
                 --set->using_depth;
                 if (p->scopes.data[scope].kind == ScopeKind::Class) {
                     for (u32 i = before; i < set->list.count; ++i) set->list.data[i].inherited = true;
@@ -2695,6 +2703,32 @@ void linked_scopes(const Parser* p, u32 scope, u32* out, u32* count, u32 cap, bo
         u32 owner = p->scopes.data[linked].owner;
         if (inline_only && (owner == 0 || !(p->decls.data[owner].flags & kDeclInline))) continue;
         linked_scopes(p, linked, out, count, cap, inline_only);
+    }
+}
+
+// The scope of the namespace a name is qualified with, "foo" for the name at `name_tok` in
+// "foo::f" (through a namespace alias), 0 if it is not qualified by a namespace.
+static u32 qualifier_scope(Sema* s, u32 name_tok) {
+    const Parser* p = s->p;
+    if (name_tok < 2 || !tok_is(s, name_tok - 1, Tok::ColonColon)) return 0;
+    u32 d = p->tok_ref.data[name_tok - 2];
+    for (u32 steps = 0; d != 0 && steps < 4 && p->decls.data[d].kind == DeclKind::NamespaceAlias; ++steps) d = p->decls.data[d].target;
+    return d != 0 && p->decls.data[d].kind == DeclKind::Namespace ? p->decls.data[d].own_scope : 0;
+}
+
+// The functions named `name` in the namespaces that the namespace at `qualifier` reaches by
+// using-directives and inline namespaces, beside those in the scope `done`: qualified lookup
+// follows them ([namespace.qual]/2), so "foo::f" finds the functions of "using namespace foo1;"
+// and "using foo::f;" brings them in too.
+static void add_reached_candidates(Set* set, u32 qualifier, u32 done, u32 name, const Expr* args, u32 argc) {
+    const Parser* p = set->s->p;
+    u32 level[32] = {};
+    u32 level_count = 0;
+    linked_scopes(p, qualifier, level, &level_count, 32, false);
+    for (u32 i = 0; i < level_count; ++i) {
+        if (level[i] == done) continue;
+        const u32* found = p->names.find((u64{level[i]} << 32) | name);
+        if (found != nullptr && *found != 0) add_scope_candidates(set, *found, 0, nullptr, args, argc, false, false, nullptr, 0);
     }
 }
 
@@ -3684,12 +3718,23 @@ OverloadResult resolve_call(Sema* s, u32 function, u32 first, u32 name, u32 inst
         if ((set.declared == 0 || also) && !set.overflow && named != 0 && p->scopes.data[p->decls.data[named].scope].kind == ScopeKind::Namespace) {
             add_scope_candidates(&set, named, 0, nullptr, args, argc, false, false, nullptr, 0);
         }
+        // (A using-declaration in the function, "using bar::f;", names what "bar" reaches too.)
+        u32 using_tok = s->lookup_name_tok;
+        s->lookup_name_tok = 0;
+        if (using_tok != 0 && named != 0 && p->scopes.data[p->decls.data[named].scope].kind == ScopeKind::Namespace) {
+            u32 qualifier = qualifier_scope(s, using_tok);
+            if (qualifier != 0) add_reached_candidates(&set, qualifier, p->decls.data[named].scope, name, args, argc);
+        }
     } else {
         // A member, or a qualified name: the declarations where lookup found it. A friend
         // declared in a namespace is not found by a qualified name.
         bool is_member = first != 0 && p->scopes.data[p->decls.data[first].scope].kind == ScopeKind::Class;
         add_scope_candidates(&set, first, inst, object, args, argc, false, is_member, nullptr, 0);
-        if (first != 0 && !is_member && p->scopes.data[p->decls.data[first].scope].kind == ScopeKind::Namespace) {
+        u32 qualifier = s->lookup_name_tok != 0 ? qualifier_scope(s, s->lookup_name_tok) : 0;
+        s->lookup_name_tok = 0;
+        if (first != 0 && !is_member && qualifier != 0 && p->scopes.data[p->decls.data[first].scope].kind == ScopeKind::Namespace) {
+            add_reached_candidates(&set, qualifier, p->decls.data[first].scope, p->decls.data[first].name, args, argc);
+        } else if (first != 0 && !is_member && p->scopes.data[p->decls.data[first].scope].kind == ScopeKind::Namespace) {
             // The functions of that name in the namespace's inline namespaces are its own too:
             // "std::hypot" with "hypot(double, double, double)" declared in std and the
             // two-argument ones in the inline namespace that "using ::hypot;" is in.

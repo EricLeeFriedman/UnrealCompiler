@@ -4628,6 +4628,8 @@ bool member_decl(Typer* t, const Node& n, u32* decl, u32* inst, u32* quals, u8* 
             }
             if (depth_angle != 0 || at < 2 || tok_at(s, at - 1).kind != Tok::Identifier || skip_template_args(s, at) != start) break;
             start = at - 2;
+            // ("d.template B<T>::foo()": the keyword before the name, which the qualifier begins at.)
+            if (kw_at(s, start) == Kw::template_ && start >= 1) --start;
         }
         ++start;
         if (start >= after - 1 || !(tok_is(s, start - 1, Tok::Arrow) || tok_is(s, start - 1, Tok::Period))) return false;

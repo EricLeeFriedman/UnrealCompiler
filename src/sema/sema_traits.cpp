@@ -3468,4 +3468,13 @@ int class_list_value_inits(Sema* s, QualType cls) {
     return class_value_init(s, t0, c, Trait::IsConstructible, &why, false) == Answer::Yes ? 1 : -1;
 }
 
+int type_is_trivial(Sema* s, QualType type) {
+    if (type == 0 || is_unresolved(s, type)) return -1;
+    Why why = Why::None;
+    Answer c = class_trait(s, Trait::HasTrivialConstructor, type, &why);
+    Answer d = class_trait(s, Trait::HasTrivialDestructor, type, &why);
+    if (c == Answer::No || d == Answer::No) return 0;
+    return c == Answer::Yes && d == Answer::Yes ? 1 : -1;
+}
+
 }  // namespace uc

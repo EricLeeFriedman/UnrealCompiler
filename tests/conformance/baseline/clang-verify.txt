@@ -172,6 +172,7 @@ CXX/special/class.dtor/p2.cpp
 CXX/special/class.free/p1.cpp
 CXX/special/class.free/p6.cpp
 CXX/stmt.stmt/stmt.ambig/p1-0x.cpp
+CXX/stmt.stmt/stmt.dcl/p3-0x.cpp
 CXX/stmt.stmt/stmt.label/p1.cpp
 CXX/stmt.stmt/stmt.select/stmt.switch/p2-0x.cpp
 CXX/temp/temp.arg/temp.arg.type/p2-cxx0x.cpp

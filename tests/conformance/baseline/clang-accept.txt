@@ -167,6 +167,7 @@ CXX/temp/temp.param/p10.cpp
 CXX/temp/temp.param/p13.cpp
 CXX/temp/temp.param/p8.cpp
 CXX/temp/temp.res/temp.local/p7.cpp
+CXX/temp/temp.spec/temp.expl.spec/p1.cpp
 CXX/temp/temp.spec/temp.expl.spec/p11.cpp
 CXX/temp/temp.spec/temp.expl.spec/p8.cpp
 CXX/temp/temp.spec/temp.expl.spec/p9.cpp

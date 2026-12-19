@@ -513,6 +513,7 @@ enum class DiagCode : u16 {
     VariableConflicting,
     FunctionConflicting,
     FunctionWithoutType,
+    FunctionOnlyAttribute,
     Count,
 };
 struct SemaDiag {

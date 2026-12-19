@@ -453,8 +453,12 @@ SemaCXX/atomic-builtin-compound-assignment-overload.cpp
 SemaCXX/attr-aligned.cpp
 SemaCXX/attr-callback-broken.cpp
 SemaCXX/attr-callback.cpp
+SemaCXX/attr-cfi-canonical-jump-table.cpp
 SemaCXX/attr-disable-tail-calls.cpp
 SemaCXX/attr-exclude_from_explicit_instantiation.explicit_instantiation.cpp
+SemaCXX/attr-flatten.cpp
+SemaCXX/attr-no-speculative-load-hardening.cpp
+SemaCXX/attr-no-split-stack.cpp
 SemaCXX/attr-nodebug.cpp
 SemaCXX/attr-notail.cpp
 SemaCXX/bitfield.cpp

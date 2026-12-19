@@ -6461,7 +6461,8 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
         if (!qualified && !is_member && !(p->decls.data[found].flags & kDeclLocal)) {
             // An unqualified call of a function that is not a member: which functions are
             // meant depends on the arguments' types too, whose namespaces are looked in.
-            with_adl = true;
+            // (Not for a name in parentheses, "(f)(v)": that keeps argument-dependent lookup out, [basic.lookup.argdep]/1.)
+            with_adl = callee.kind != NodeKind::Paren;
             for (u32 i = 0; i < listed; ++i) {
                 if (arg_type(i).type == 0 && !names_overloads(i)) return unknown();
             }

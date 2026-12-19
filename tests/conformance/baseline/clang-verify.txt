@@ -231,6 +231,7 @@ Misc/predefines.c
 Misc/sloc-usage.cpp
 Misc/verify.c
 Misc/warn-in-system-header.c
+Parser/CompoundStmtScope.c
 Parser/MicrosoftExtensionsInlineAsm.c
 Parser/altivec-bool-128.c
 Parser/argument_redef.c

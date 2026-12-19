@@ -1910,8 +1910,11 @@ QualType read_declarator(Reader* r, QualType base, bool* has_name) {
                     // count<I>::type" for I = -1 would otherwise instantiate count<-1>, count<-2>...)
                     QualType probe = read_function(r, one.open, one.close - 1, type_builtin(s, Builtin::Void), one.flags);
                     const Type pt = !is_unresolved(s, probe) ? canonical_type(s, probe) : Type{};
-                    bool failed = is_unresolved(s, probe) && (static_cast<Why>(type_of(s, probe).a) == Why::Substitution || static_cast<Why>(type_of(s, probe).a) == Why::Incomplete);
-                    for (u32 pi = 0; pt.kind == TypeKind::Function && pi < pt.c && !failed; ++pi) {
+                    // (Not where a pack is written: "auto (Args...) -> R" is unresolved only until its pack has elements.)
+                    bool has_pack = false;
+                    for (u32 tk = one.open; tk < one.close && !has_pack; ++tk) has_pack = tok_is(s, tk, Tok::Ellipsis);
+                    bool failed = !has_pack && is_unresolved(s, probe) && (static_cast<Why>(type_of(s, probe).a) == Why::Substitution || static_cast<Why>(type_of(s, probe).a) == Why::Incomplete);
+                    for (u32 pi = 0; !has_pack && pt.kind == TypeKind::Function && pi < pt.c && !failed; ++pi) {
                         QualType param = s->type_lists.data[pt.b + pi];
                         // (Under pointers, references and arrays: "typename enable_if<false>::type *".)
                         for (u32 peel = 0; peel < 8 && param != 0 && !is_unresolved(s, param); ++peel) {

@@ -1764,7 +1764,9 @@ static QualType array_from_list(Sema* s, u32 init, Env env, QualType type) {
             if (k == NodeKind::Designator) return type;
             ++bound;
         }
-        if (bound == 0) return type;
+        // (An empty list in a function, "double Px[] = {};": a zero-length array, as GNU has it. Not
+        // where an earlier declaration may give the bound, "T C::a[] = {};".)
+        if (bound == 0 && !(env.of != 0 && (p->decls.data[env.of].flags & kDeclLocal))) return type;
     } else {
         return type;
     }

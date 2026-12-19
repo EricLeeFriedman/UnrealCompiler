@@ -672,6 +672,11 @@ bool put_template_arg(Mangler* m, const TArg& arg, u32 depth) {
                 put(m, str_lit("$0A@"));
                 return true;
             }
+            if (vt.kind == TypeKind::MemberPointer && !m->auto_value && arg.reserved == 0) {
+                // A null pointer to a member: a data member's is -1 ("$0?0@"), a member function's zero ("$0A@").
+                put(m, type_of(s, canonical(s, vt.a)).kind == TypeKind::Function ? str_lit("$0A@") : str_lit("$0?0@"));
+                return true;
+            }
             if (arg.type != 0 && vt.kind != TypeKind::Builtin && vt.kind != TypeKind::Enum) return false;
             if (vt.kind == TypeKind::Builtin && (vt.builtin == Builtin::NullPtr || vt.builtin == Builtin::Float || vt.builtin == Builtin::Double)) return false;
             put(m, str_lit("$0"));

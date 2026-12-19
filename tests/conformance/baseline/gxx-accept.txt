@@ -4026,6 +4026,7 @@ template/ptrmem28.C
 template/ptrmem29.C
 template/ptrmem3.C
 template/ptrmem32.C
+template/ptrmem33.C
 template/ptrmem34.C
 template/ptrmem5.C
 template/ptrmem9.C
@@ -4348,6 +4349,7 @@ torture/pr50672.C
 torture/pr51198.C
 torture/pr51436.C
 torture/pr51482.C
+torture/pr51600.C
 torture/pr51737.C
 torture/pr51959.C
 torture/pr52582.C

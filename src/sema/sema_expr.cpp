@@ -1658,6 +1658,8 @@ static QualType array_from_list(Sema* s, u32 init, Env env, QualType type) {
         // (Nor for a class that declares a constructor, which is no aggregate: each clause
         // makes one, "FAnsiStringView Names[] = {"a", "b"};".)
         bool whole = false;
+        bool elided = false;
+        bool whole_clause = false;
         u32 def = 0;
         u32 def_env = 0;
         Why def_why = Why::None;
@@ -1701,7 +1703,36 @@ static QualType array_from_list(Sema* s, u32 init, Env env, QualType type) {
                     if (mt.kind == TypeKind::LValueRef || mt.kind == TypeKind::RValueRef) made = mt.a;
                     if (made != 0 && !invalid && (canonical(s, made) & ~kQualMask) == (canonical(s, c.a) & ~kQualMask)) continue;
                 }
-                if (k != NodeKind::InitList && k != NodeKind::Construct) return type;
+                if (k != NodeKind::InitList && k != NodeKind::Construct) {
+                    elided = true;
+                    continue;
+                }
+                whole_clause = true;
+            }
+            if (elided) {
+                // Braces left out around each element of an array of aggregates, "A x[] = {4, 8, 12, 18};"
+                // of "struct A { unsigned a; }": the initializers fill the members of one element after
+                // another. (Only where every clause is such a value and the members are numbers.)
+                u32 slots = 0;
+                if (element.kind == TypeKind::Record) {
+                    Why layout_why = Why::None;
+                    const RecordLayout* layout = sema_type_layout(s, c.a, &layout_why);
+                    slots = layout != nullptr ? layout->field_count : 0;
+                    for (u32 f = 0; layout != nullptr && f < layout->field_count; ++f) {
+                        u32 field = s->field_decls.data[layout->first_field + f];
+                        QualType ft = p->decls.data[field].kind == DeclKind::Field ? decl_type(s, field, layout->inst) : 0;
+                        TypeKind fk = ft != 0 && !is_unresolved(s, ft) ? canonical_type(s, ft).kind : TypeKind::Function;
+                        if (fk != TypeKind::Builtin && fk != TypeKind::Pointer && fk != TypeKind::Enum) slots = 0;
+                    }
+                }
+                u32 clauses = 0;
+                for (u32 child = n.first; child != 0; child = p->nodes.data[child].next) {
+                    NodeKind ck = p->nodes.data[child].kind;
+                    if (ck == NodeKind::Pack || ck == NodeKind::Designator || ck == NodeKind::InitList) return type;
+                    ++clauses;
+                }
+                if (whole_clause || slots == 0 || clauses == 0 || !plain_aggregate(s, c.a)) return type;
+                return type_array(s, canonical(s, c.a) | qt_quals(canonical(s, type)), (clauses + slots - 1) / slots, false);
             }
         }
         for (u32 child = n.first; child != 0; child = p->nodes.data[child].next) {

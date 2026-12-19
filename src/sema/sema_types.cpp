@@ -584,6 +584,7 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::LocalRedefined: return "a variable is declared twice in one block";
         case DiagCode::FunctionConflicting: return "a function is declared again with a different type";
         case DiagCode::FunctionOnlyAttribute: return "this attribute applies to functions only";
+        case DiagCode::IgnoredFunctionAttribute: return "this attribute applies to functions only and is ignored here";
         case DiagCode::FunctionWithoutType: return "a function is declared with no type";
         case DiagCode::FunctionRedefined: return "a function is defined twice with the same type";
         case DiagCode::VariableRedefined: return "a variable is defined twice with the same type";

@@ -1107,6 +1107,9 @@ groups `-Wall` and `-Wextra` (unused variables and printf formats), `-Wunused` a
 - **`-Wformat`**: a printf-family call (or a function declared `format(printf, n, m)`) whose
   literal format has more or fewer conversions than arguments, or an argument whose type does
   not fit its conversion; for scanf-family calls, the count and a non-pointer argument.
+- **`-Wignored-attributes`**: a function-only attribute (`leaf`, `noduplicate`, `returns_twice`,
+  `no_stack_protector`, `noinline`, `force_align_arg_pointer`, `malloc`) written on a variable.
+  Part of `-Weverything` only; the clang-verify harness passes it, as clang has it on by default.
 - **`-Wimplicit-fallthrough`**: a case label reached by running on from the case before it;
   `[[fallthrough]]` stops it. Not part of `-Wall` or `-Wextra`, as in clang.
 - **`-Wdeprecated-copy`** and its `-with-dtor`, `-with-user-provided-copy` and

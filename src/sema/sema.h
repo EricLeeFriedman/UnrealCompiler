@@ -522,6 +522,7 @@ enum class DiagCode : u16 {
     FunctionConflicting,
     FunctionWithoutType,
     FunctionOnlyAttribute,
+    IgnoredFunctionAttribute,
     Count,
 };
 struct SemaDiag {

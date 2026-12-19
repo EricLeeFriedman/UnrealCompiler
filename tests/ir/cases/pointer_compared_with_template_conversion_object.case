@@ -1,0 +1,9 @@
+// "ptr == obj" where obj's class converts to any pointer by a template: the conversion for ptr's type is called.
+struct Null {
+    template <class T> operator T*() const { return 0; }
+};
+Null none;
+int run() {
+    int* ptr = none;
+    return (ptr == none) * 2 + (ptr != none);
+}

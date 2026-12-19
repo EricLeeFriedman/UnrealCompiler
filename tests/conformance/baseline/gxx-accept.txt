@@ -4,6 +4,7 @@ DRs/dr1511-2.C
 DRs/dr1693-1.C
 DRs/dr1778.C
 DRs/dr188.C
+DRs/dr1940.C
 DRs/dr2137-2.C
 DRs/dr2237-2.C
 DRs/dr2237-3.C
@@ -1169,6 +1170,7 @@ cpp0x/range-for21.C
 cpp0x/range-for22.C
 cpp0x/range-for24.C
 cpp0x/range-for25.C
+cpp0x/range-for32.C
 cpp0x/range-for34.C
 cpp0x/range-for37.C
 cpp0x/range-for38.C
@@ -2697,6 +2699,8 @@ ext/complex2.C
 ext/complex5.C
 ext/complex6.C
 ext/complit13.C
+ext/complit14.C
+ext/complit17.C
 ext/complit2.C
 ext/complit5.C
 ext/complit6.C
@@ -2711,7 +2715,9 @@ ext/dllexport4a.cc
 ext/dllexport5a.cc
 ext/flexarray-subst.C
 ext/flexary1.C
+ext/flexary10.C
 ext/flexary16.C
+ext/flexary24.C
 ext/flexary33.C
 ext/flexary35.C
 ext/flexary38.C
@@ -3014,6 +3020,7 @@ init/pr109868.C
 init/pr25811-3.C
 init/pr43890.C
 init/pr48859.C
+init/pr53932.C
 init/pr69658.C
 init/pr70501.C
 init/pr83993-1.C
@@ -3052,6 +3059,8 @@ init/void1.C
 init/volatile1.C
 init/volatile2.C
 lookup/anon2.C
+lookup/anon3.C
+lookup/anon4.C
 lookup/anon5.C
 lookup/builtin1.C
 lookup/builtin2.C
@@ -4770,6 +4779,7 @@ warn/Wparentheses-6.C
 warn/Wparentheses-7.C
 warn/Wparentheses-8.C
 warn/Wparentheses-9.C
+warn/Wplacement-new-size-1.C
 warn/Wplacement-new-size-10.C
 warn/Wplacement-new-size-11.C
 warn/Wplacement-new-size-3.C
@@ -4860,6 +4870,7 @@ warn/Wstring-literal-comparison-2.C
 warn/Wstring-literal-comparison-3.C
 warn/Wstring-literal-comparison-4.C
 warn/Wstringop-overflow-1.C
+warn/Wstringop-overflow-3.C
 warn/Wstringop-overflow-5.C
 warn/Wstringop-overflow-7.C
 warn/Wsubobject-linkage-1.C

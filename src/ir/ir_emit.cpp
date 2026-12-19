@@ -301,6 +301,7 @@ struct Module {
     Array<Str> static_end_names;   // the static locals to end when the program does: each one's name,
     Array<QualType> static_end_types;  //   and its type
     Array<u32> making_globals;     // the variables being made by made_at_start now (their index in `used`): one that names itself
+    Array<u32> anonymous_unions;   // the unnamed unions of namespaces whose object this module has defined
     Array<u32> failed_globals;     // the variables of namespaces whose value is computed when the program
                                    //   starts and could not be: what names them is not generated
     u32 global_inits;              // how many functions there are that llvm.global_ctors runs when the program starts:
@@ -5271,6 +5272,40 @@ Str thread_address(Emit* e, Str name) {
 i32 lambda_info(Emit* e, u32 lambda);
 bool emit_lambda(Emit* e, u32 index, const char** why);
 
+// The bytes past a class's own size that the elements of its flexible array member take, "struct A
+// a = {2, {1, 2}}" of "struct A { int n; int a[]; }": 0 for any other. (The object is made that
+// much larger, rounded up to its alignment.)
+u64 flexible_extra(Sema* s, QualType type, u32 init) {
+    const Parser* p = s->p;
+    if (init == 0 || p->nodes.data[init].kind != NodeKind::InitList || canonical_type(s, type).kind != TypeKind::Record) return 0;
+    const RecordLayout* layout = plain_layout(s, type);
+    if (layout == nullptr || layout->field_count == 0 || (layout->flags & kLayoutUnion)) return 0;
+    u32 last = s->field_decls.data[layout->first_field + layout->field_count - 1];
+    if (p->decls.data[last].kind != DeclKind::Field) return 0;
+    QualType last_type = decl_type(s, last, layout->inst);
+    if (last_type == 0 || is_unresolved(s, last_type)) return 0;
+    const Type lc = canonical_type(s, last_type);
+    if (lc.kind != TypeKind::Array || !(lc.flags & kTypeIncomplete)) return 0;
+    // (The list's item for it, the one after as many as there are members before: with no
+    // designators, no packs and no braces left out.)
+    u32 item = p->nodes.data[init].first;
+    for (u32 i = 0; i + 1 < layout->field_count && item != 0; ++i) {
+        if (p->nodes.data[item].kind == NodeKind::Designator || p->nodes.data[item].kind == NodeKind::Pack) return 0;
+        item = p->nodes.data[item].next;
+    }
+    if (item == 0 || p->nodes.data[item].next != 0 || p->nodes.data[item].kind != NodeKind::InitList) return 0;
+    u64 count = 0;
+    for (u32 element = p->nodes.data[item].first; element != 0; element = p->nodes.data[element].next, ++count) {
+        if (p->nodes.data[element].kind == NodeKind::Designator || p->nodes.data[element].kind == NodeKind::Pack) return 0;
+    }
+    u64 element_size = 0;
+    u32 element_align = 0;
+    Why why = Why::None;
+    if (!sema_size_align(s, lc.a, &element_size, &element_align, &why)) return 0;
+    u64 end = s->field_offsets.data[layout->first_field + layout->field_count - 1] / 8 + count * element_size;
+    return end > layout->size ? ((end + layout->align - 1) / layout->align) * layout->align - layout->size : 0;
+}
+
 Str static_local(Emit* e, u32 decl, Str* guard = nullptr, u32* bit = nullptr, bool* made = nullptr) {
     Sema* s = e->s;
     const Parser* p = s->p;
@@ -5441,8 +5476,10 @@ Str static_local(Emit* e, u32 decl, Str* guard = nullptr, u32* bit = nullptr, bo
     // LocalNetAnalyticsMap)": its bytes in each thread's copy from the start, its ending registered
     // the first time through in that thread.)
     bool destroyed = !ok && needs_destruction(s, type, 0);
+    u64 flexible = flexible_extra(s, type, d.init);
     if (!ok && !reference && (d.init != 0 || tables_only || c.kind == TypeKind::Record) && (c.kind == TypeKind::Array || c.kind == TypeKind::Record || c.kind == TypeKind::Vector || sc.kind == kPointer) && !(c.flags & kTypeIncomplete) &&
         sema_size_align(s, type, &size, &align, &why) && (destroyed || !needs_destruction(s, type, 0))) {
+        size += flexible;
         QualType element = c.kind == TypeKind::Array ? canonical(s, c.a) : canonical(s, type);
         is_constant = !destroyed && (((qt_quals(canonical(s, type)) | qt_quals(element)) & kQualConst) != 0 || has_specifier(s, decl, Kw::constexpr_)) && !has_mutable_member(s, type, 0);
         // (Its lambdas typed first, as for a global: the evaluator does not type them, and a
@@ -5487,6 +5524,7 @@ Str static_local(Emit* e, u32 decl, Str* guard = nullptr, u32* bit = nullptr, bo
             fail(e, "a static local variable made the first time through, of this type");
             return Str{};
         }
+        size += flexible;
         guarded = true;
         Str zero = sc.kind == kBool ? str_lit("0") : zero_text(s, type, sc);  // (a bool in memory is an i8)
         std::snprintf(value, 32, "%.*s", S(zero));
@@ -6220,8 +6258,27 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
     if (d.kind == DeclKind::TemplateValueParam) return constant_expr(e, node, typed.type);
     if (u32 local = d.kind == DeclKind::Field ? local_anonymous_class(p, decl) : 0; local != 0) {
         // A member of an unnamed union alone in a block: of that local object.
-        char* text = static_cast<char*>(arena_push(e->scratch, 16, 1));
-        int len = std::snprintf(text, 16, "%%v%u", local);
+        char* text = static_cast<char*>(arena_push(e->scratch, 40, 1));
+        int len = std::snprintf(text, 40, "%%v%u", local);
+        if (p->decls.data[local].reserved & kClassAnonymousGlobal) {
+            // (Of a namespace, "static union { int i; };": the program's one object of it, in this
+            // module, zero until written.)
+            QualType whole = type_record(s, tag_key(s, local), 0);
+            Why why = Why::None;
+            u64 size = 0;
+            u32 align = 0;
+            if (!sema_size_align(s, whole, &size, &align, &why) || size == 0) return fail(e, "an unnamed union of a namespace whose size is not known");
+            len = std::snprintf(text, 40, "@\"anonymous.union.%u\"", local);
+            bool defined = false;
+            for (u32 i = 0; i < e->m->anonymous_unions.count; ++i) defined = defined || e->m->anonymous_unions.data[i] == local;
+            if (!defined) {
+                e->m->anonymous_unions.push(local);
+                char* made = static_cast<char*>(arena_push(e->m->scratch, 160, 1));
+                int made_len = std::snprintf(made, 160, "@\"anonymous.union.%u\" = internal global [%llu x i8] zeroinitializer, align %u\n\n", local, static_cast<unsigned long long>(size), align);
+                e->m->static_definitions.push(Str{made, static_cast<u64>(made_len)});
+            }
+            return field_of(e, Str{text, static_cast<u64>(len)}, whole, decl, typed.type, typed.bit_width);
+        }
         return field_of(e, Str{text, static_cast<u64>(len)}, type_record(s, tag_key(s, local), e->typer.body_inst), decl, typed.type, typed.bit_width);
     }
     if (d.kind == DeclKind::Field) {
@@ -13473,7 +13530,22 @@ void make_elements(Emit* e, QualType element, Str array, u64 count, u64 element_
 u32 array_items_into(Emit* e, u32 first_item, Str to, QualType type, bool elided) {
     Sema* s = e->s;
     const Parser* p = s->p;
-    const Type c = canonical_type(s, type);
+    Type c = canonical_type(s, type);
+    if (c.kind == TypeKind::Array && (c.flags & kTypeIncomplete) && first_item == 0) return 0;  // (a flexible array member given none: no bytes)
+    if (c.kind == TypeKind::Array && (c.flags & kTypeIncomplete) && !elided) {
+        // (A flexible array member given its elements, "struct A a = {2, {1, 2}}": as many as are
+        // written. The object it is in has the room, where it is made.)
+        u64 count = 0;
+        for (u32 item = first_item; item != 0; item = p->nodes.data[item].next, ++count) {
+            if (p->nodes.data[item].kind == NodeKind::Designator || p->nodes.data[item].kind == NodeKind::Pack) break;
+        }
+        bool plain = true;
+        for (u32 item = first_item; item != 0; item = p->nodes.data[item].next) plain = plain && p->nodes.data[item].kind != NodeKind::Designator && p->nodes.data[item].kind != NodeKind::Pack;
+        if (plain && count != 0) {
+            type = type_array(s, c.a, count, false);
+            c = canonical_type(s, type);
+        }
+    }
     u64 size = 0;
     u64 element_size = 0;
     u32 align = 0;
@@ -16600,8 +16672,8 @@ static Val expr_here(Emit* e, u32 node) {
                 if (e->why != nullptr) return Val{};
                 return convert(e, value, typed.type & ~kQualMask, true);
             }
-            if (p->lang_c && canonical_type(s, typed.type).kind == TypeKind::Array) {
-                // (C's array, "(int[]){ 1, 2 }": its elements in a slot of its own.)
+            if (canonical_type(s, typed.type).kind == TypeKind::Array) {
+                // (C's array, "(int[]){ 1, 2 }", which C++ compilers take too: its elements in a slot of its own.)
                 u64 size = 0;
                 u32 align = 0;
                 Why why = Why::None;
@@ -26490,6 +26562,7 @@ static void emit_global_made_here(Module* m, u32 var, QualType type, u32 inst, b
         m->failed_globals.push(var);
         return;
     }
+    size += flexible_extra(s, held, d.init);  // (its flexible array's elements, "struct A a = {1, {2, 3}}")
     align = max_of(align, sema_decl_align(s, var, inst));  // (or as declared, "alignas(16) T x;")
     u64 start = arena_pos(m->out);
     Emit emit;  // plain-data-ok: emit_clear zeroes all but the stacks, read only below their counts
@@ -30163,6 +30236,7 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
     m->special_decls.init(scratch, 16);
     m->thunks.init(scratch, 16);
     m->failed_globals.init(scratch, 16);
+    m->anonymous_unions.init(scratch, 4);
     m->making_globals.init(scratch, 8);
     m->global_init_names.init(scratch, 16);
     m->global_init_priorities.init(scratch, 16);

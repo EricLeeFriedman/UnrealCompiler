@@ -8,6 +8,7 @@ AST/ByteCode/extern.cpp
 AST/ByteCode/ms.cpp
 AST/ast-nttp-template-tree-compares.cpp
 AST/fixed-point-zero-init.cpp
+AST/issue53742.cpp
 AST/nested-array-init-loop-in-lambda-capture.cpp
 C/C11/n1310.c
 C/C11/n1460.c
@@ -160,6 +161,7 @@ CXX/special/class.copy/p8-cxx11.cpp
 CXX/special/class.dtor/p2.cpp
 CXX/special/class.free/p1.cpp
 CXX/special/class.free/p6.cpp
+CXX/stmt.stmt/stmt.ambig/p1-0x.cpp
 CXX/stmt.stmt/stmt.select/stmt.switch/p2-0x.cpp
 CXX/temp/temp.arg/temp.arg.type/p2-cxx0x.cpp
 CXX/temp/temp.constr/temp.constr.order/non-template-functions.cpp
@@ -343,7 +345,10 @@ Sema/arg-scope.c
 Sema/array-declared-as-incorrect-type.c
 Sema/assign-null.c
 Sema/attr-callback.c
+Sema/attr-leaf.c
 Sema/attr-lifetimebound-no-crash.cpp
+Sema/attr-noduplicate.c
+Sema/attr-noinline.c
 Sema/attr-nothrow.c
 Sema/bitfield-layout.c
 Sema/bitfield-layout_1.c
@@ -394,6 +399,7 @@ Sema/no-format-y2k-turnsoff-format.c
 Sema/no-warn-missing-prototype.c
 Sema/no-warn-unused-const-variables.c
 Sema/no-warn-void-ptr-uneval.c
+Sema/no_stack_protector.c
 Sema/no_stack_protector.cpp
 Sema/overloaded-func-transparent-union.c
 Sema/pid_t.c
@@ -427,6 +433,7 @@ Sema/warn-printf-insufficient-data-args.c
 Sema/warn-strict-prototypes.cpp
 Sema/warn-variable-not-needed.c
 Sema/weak-import-on-enum.c
+Sema/x86-attr-force-align-arg-pointer.c
 SemaCXX/2008-01-11-BadWarning.cpp
 SemaCXX/GH106182.cpp
 SemaCXX/GH41441.cpp

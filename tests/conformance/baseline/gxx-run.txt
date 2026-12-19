@@ -84,6 +84,7 @@ cpp0x/rvo.C
 cpp0x/temp-extend1.C
 cpp0x/union3.C
 cpp0x/variadic-init.C
+cpp0x/variadic-value1.C
 cpp0x/variadic68.C
 cpp0x/variadic70.C
 cpp0x/variadic80.C
@@ -284,8 +285,10 @@ lookup/using27.C
 lookup/using33.C
 lookup/using36.C
 lookup/using37.C
+lookup/using39.C
 lookup/using42.C
 lookup/using44.C
+lookup/using45.C
 overload/conv-op4.C
 overload/defarg10.C
 parse/ambig11.C

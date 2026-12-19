@@ -1,0 +1,15 @@
+// "b.A<int>::f(1)": the member of the base class template's instance the qualifier names, though a derived member f hides it.
+template <class T>
+struct A {
+    int f(int) { return 1; }
+    int f(double) { return 2; }
+};
+template <class T>
+struct B : A<T> {
+    using A<T>::f;
+    int f(int) { return 3; }
+};
+int run() {
+    B<int> b;
+    return b.f(1) * 100 + b.f(1.0) * 10 + b.A<int>::f(1);
+}

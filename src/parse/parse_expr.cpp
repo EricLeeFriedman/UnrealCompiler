@@ -498,6 +498,13 @@ bool parse_name(Parser* p, NameInfo* out, u32 mode) {
             }
         }
 
+        // "c.A<int>::f()": the object's class is not looked into here, but the class template
+        // before the "::" is a name of the context, which semantic analysis reads the qualifier from.
+        if (dependent && !qualified && (mode & kNameMember) && at(p, Tok::Less) && template_args_then_scope(p)) {
+            u32 found = lookup_unqualified(p, name);
+            if (classify(p, found) == NameKind::ClassTemplate) p->tok_ref.data[out->name_tok] = found;
+        }
+
         // Is it the name of the class it is looked up in: a constructor's name?
         bool names_class = qualified && previous_name == name;
         if (decl != 0) {

@@ -6919,6 +6919,18 @@ Expr builtin_unary(Sema* s, Tok op, const Expr& e) {
         if (op == Tok::Tilde && floating) return unknown();
         return prvalue(canonical(s, e.type) & ~kQualMask);
     }
+    if (canonical_type(s, e.type).kind == TypeKind::Vector && op == Tok::Exclaim) {
+        // A vector's "!": a vector of signed integers as wide as the elements, all ones where the
+        // element is zero (as its comparisons give).
+        const Type vc = canonical_type(s, e.type);
+        u64 size = 0;
+        u32 align = 0;
+        Why why = Why::None;
+        if (!sema_size_align(s, vc.a, &size, &align, &why)) return unknown();
+        Builtin element = size == 8 ? Builtin::LongLong : size == 4 ? Builtin::Long : size == 2 ? Builtin::Short : size == 1 ? Builtin::Char : Builtin::None;
+        if (element == Builtin::None) return unknown();
+        return prvalue(type_vector(s, type_builtin(s, element), static_cast<u32>(vc.b)));
+    }
     const Type c = canonical_type(s, e.type);
     switch (op) {
         case Tok::Star: {
@@ -8948,6 +8960,20 @@ Expr conditional_expr(Typer* t, const Node& n, u32 depth) {
     if (throw_yes || throw_no) return type_expr(t, throw_yes ? no : yes, depth + 1);
     Expr a = type_expr(t, yes, depth + 1);
     Expr b = type_expr(t, no, depth + 1);
+    if (a.type != 0 && b.type != 0 && !is_unresolved(s, a.type) && !is_unresolved(s, b.type) &&
+        (canonical_type(s, a.type).kind == TypeKind::Vector || canonical_type(s, b.type).kind == TypeKind::Vector)) {
+        // A vector for the condition: the vector the operands are (a number is a vector of it).
+        Expr c = type_expr(t, n.first, depth + 1);
+        if (c.type != 0 && !is_unresolved(s, c.type) && canonical_type(s, c.type).kind == TypeKind::Vector) {
+            QualType va = canonical(s, a.type) & ~kQualMask;
+            QualType vb = canonical(s, b.type) & ~kQualMask;
+            bool ya = canonical_type(s, va).kind == TypeKind::Vector;
+            bool yb = canonical_type(s, vb).kind == TypeKind::Vector;
+            if (ya && yb) return va == vb ? prvalue(va) : unknown();
+            if (ya || yb) return prvalue(ya ? va : vb);
+            return unknown();
+        }
+    }
     bool invalid = false;
     Expr e = conditional_of(s, a, b, &invalid);
     if (invalid) t->invalid = true;

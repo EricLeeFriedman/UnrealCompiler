@@ -7395,8 +7395,17 @@ Val comparison(Emit* e, Tok op, Val a, Val b, QualType type) {
     if (e->why != nullptr) return Val{};
     Scalar sc = {};
     if (a.scalar.kind == kVector || b.scalar.kind == kVector) {
-        // Two vectors, element by element: all ones in an element where it holds.
+        // Two vectors, element by element: all ones in an element where it holds. (A number
+        // with a vector is a vector of it.)
         Scalar made = scalar_of(e->s, type);
+        if (a.scalar.kind != kVector && b.scalar.kind == kVector) {
+            a.text = vector_splat(e, b.scalar, a);
+            a.scalar = b.scalar;
+        } else if (b.scalar.kind != kVector && a.scalar.kind == kVector) {
+            b.text = vector_splat(e, a.scalar, b);
+            b.scalar = a.scalar;
+        }
+        if (e->why != nullptr) return Val{};
         Scalar va = a.scalar;
         if (va.kind != kVector || b.scalar.kind != kVector || made.kind != kVector || va.lanes != b.scalar.lanes || va.bits != b.scalar.bits ||
             va.lane_float != b.scalar.lane_float || made.lanes != va.lanes || made.bits != va.bits || made.lane_float) {
@@ -8078,6 +8087,19 @@ Val unary_expr(Emit* e, u32 node) {
             return v;
         }
         case Tok::Exclaim: {
+            if (v.scalar.kind == kVector) {
+                // A vector, element by element: all ones where the element is zero.
+                Val operand = rvalue(e, n.first);
+                if (e->why != nullptr) return Val{};
+                Scalar from = operand.scalar;
+                if (from.kind != kVector || from.lanes != v.scalar.lanes || from.bits != v.scalar.bits || v.scalar.lane_float) return fail(e, "a negation of this vector");
+                ensure_block(e);
+                Str bits = temp_name(e);
+                v.text = temp_name(e);
+                putf(e->out, "  %.*s = %s %s %s %.*s, zeroinitializer\n", S(bits), from.lane_float ? "fcmp" : "icmp", from.lane_float ? "oeq" : "eq", reg_type(from), S(operand.text));
+                putf(e->out, "  %.*s = sext <%u x i1> %.*s to %s\n", S(v.text), static_cast<unsigned>(from.lanes), S(bits), reg_type(v.scalar));
+                return v;
+            }
             Str bit = condition(e, n.first);
             if (e->why != nullptr) return Val{};
             ensure_block(e);
@@ -8501,6 +8523,35 @@ Val conditional_made(Emit* e, u32 node, Str into) {
     if (third == 0 && second != 0) return elvis_made(e, typed, first, second, into);
     if (third == 0) return fail(e, "a conditional without its middle operand");
     Scalar sc = scalar_of(s, typed.type);
+    const Expr condition_type = body_expr(&e->typer, first);
+    if (sc.kind == kVector && condition_type.type != 0 && !is_unresolved(s, condition_type.type) && canonical_type(s, condition_type.type).kind == TypeKind::Vector) {
+        // A vector for the condition, "x < y ? a : b": each element from a where the condition's
+        // element is not zero, else from b. (A number for either is a vector of it.)
+        Val cond = rvalue(e, first);
+        Val yes = rvalue(e, second);
+        Val no = rvalue(e, third);
+        if (e->why != nullptr) return Val{};
+        if (cond.scalar.kind != kVector || cond.scalar.lanes != sc.lanes) return fail(e, "a conditional by a vector of another size");
+        if (yes.scalar.kind != kVector) {
+            yes.text = vector_splat(e, sc, yes);
+            yes.scalar = sc;
+        }
+        if (no.scalar.kind != kVector) {
+            no.text = vector_splat(e, sc, no);
+            no.scalar = sc;
+        }
+        if (e->why != nullptr) return Val{};
+        if (yes.scalar.bits != sc.bits || no.scalar.bits != sc.bits || yes.scalar.lanes != sc.lanes || no.scalar.lanes != sc.lanes) return fail(e, "a conditional of vectors of another kind");
+        ensure_block(e);
+        Str bits = temp_name(e);
+        Val v = {};
+        v.type = typed.type;
+        v.scalar = sc;
+        v.text = temp_name(e);
+        putf(e->out, "  %.*s = icmp ne %s %.*s, zeroinitializer\n", S(bits), reg_type(cond.scalar), S(cond.text));
+        putf(e->out, "  %.*s = select <%u x i1> %.*s, %s %.*s, %s %.*s\n", S(v.text), static_cast<unsigned>(sc.lanes), S(bits), reg_type(sc), S(yes.text), reg_type(sc), S(no.text));
+        return v;
+    }
     // (Two xvalues of one type, "c ? MoveTemp(a) : MoveTemp(b)", are one of the two objects
     // too: whoever takes the result moves from it, not from a temporary made from it first.)
     bool is_lvalue = typed.category == kLvalue || typed.category == kXvalue;

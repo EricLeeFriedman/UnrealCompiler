@@ -4216,6 +4216,7 @@ Val member_expr(Emit* e, u32 node) {
 Val through_conversion(Emit* e, Val object, bool explicit_too, bool to_bool = false);
 Val through_conversion_to(Emit* e, Val object, QualType to, bool rvalue);
 Val member_result(Emit* e, Val object, u32 fn, u32 inst, QualType target);
+Val through_conversion_to(Emit* e, Val object, QualType to, bool rvalue);
 
 // An operand of a comparison at `node`, beside the one at `other`: where it is an object of a
 // class and the other is a pointer or nullptr, the class's conversion to a pointer, the one
@@ -4231,6 +4232,9 @@ Val pointer_operand(Emit* e, u32 node, u32 other) {
         u32 inst = 0;
         u32 fn = pointer && class_scalar_function(s, v.type, false, &inst) == 0 ? class_pointer_function(s, v.type, &inst) : 0;
         if (fn != 0) return member_result(e, v, fn, inst, conversion_target(s, fn, inst));
+        // (Beside a pointer, of a class whose conversion is a template, "operator T*()": its
+        // instance for that pointer's type, "ptr == null".)
+        if (bt.kind == TypeKind::Pointer) return through_conversion_to(e, v, beside.type, false);
         return through_conversion(e, v, false);
     }
     return v.is_lvalue ? load(e, v) : v;

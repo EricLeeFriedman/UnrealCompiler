@@ -7,6 +7,7 @@ abi/no_unique_address7.C
 abi/offsetof.C
 abi/param1.C
 conversion/bitfield3.C
+conversion/cond4.C
 conversion/ptrmem8.C
 cpp/ucnid-2-utf8.C
 cpp/ucnid-2.C

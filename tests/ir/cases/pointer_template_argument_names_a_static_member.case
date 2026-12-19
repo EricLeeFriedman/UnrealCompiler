@@ -1,0 +1,8 @@
+// A pointer template argument naming a static array member of a class template's instance: each instance has its own.
+template <const char *N> struct A { static const char *p; };
+template <const char *N> const char *A<N>::p = N;
+template <class T> struct D { static const char c[1]; typedef A<c> C; };
+template <class T> const char D<T>::c[1] = "";
+int run() {
+    return (D<int>::C::p == D<int>::c) * 4 + (D<float>::C::p == D<float>::c) * 2 + (D<float>::C::p != D<int>::c);
+}

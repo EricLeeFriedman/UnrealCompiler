@@ -1206,6 +1206,7 @@ cpp0x/rv-template1.C
 cpp0x/rv-this.C
 cpp0x/rv-this2.C
 cpp0x/rv10.C
+cpp0x/scoped_enum10.C
 cpp0x/scoped_enum12.C
 cpp0x/scoped_enum3.C
 cpp0x/scoped_enum4.C

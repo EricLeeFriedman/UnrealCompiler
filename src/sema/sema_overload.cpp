@@ -2696,7 +2696,7 @@ void linked_scopes(const Parser* p, u32 scope, u32* out, u32* count, u32 cap, bo
 // around both ([namespace.udir]/2): appended to `later`, with that namespace's scope as `inst`.
 // ("using namespace BlueprintDslTest;" in namespace Scope, beside Scope's unnamed namespace's
 // PrintOf: BlueprintDslTest::PrintOf is as if global, hidden by the unnamed one's.)
-static void nearby_scopes(const Parser* p, u32 level, u32 scope, u32* out, u32* count, u32 cap, Entity* later, u32* later_count, u32 later_cap) {
+static void nearby_scopes(const Parser* p, u32 level, u32 scope, u32* out, u32* count, u32 cap, Entity* later, u32* later_count, u32 later_cap, u32 before) {
     for (u32 i = 0; i < *count; ++i) {
         if (out[i] == scope) return;
     }
@@ -2705,6 +2705,8 @@ static void nearby_scopes(const Parser* p, u32 level, u32 scope, u32* out, u32* 
     for (u32 l = p->scopes.data[scope].first_link; l != 0; l = p->links.data[l].next) {
         u32 linked = p->links.data[l].scope;
         if (p->scopes.data[linked].kind != ScopeKind::Namespace) continue;
+        // (A using-directive written after the call does not count for it.)
+        if (before != 0 && p->links.data[l].tok >= before) continue;
         u32 around = level;
         for (; around != 0; around = p->scopes.data[around].parent) {
             u32 in = linked;
@@ -2712,7 +2714,7 @@ static void nearby_scopes(const Parser* p, u32 level, u32 scope, u32* out, u32* 
             if (in == around) break;
         }
         if (around == level || around == 0) {
-            nearby_scopes(p, level, linked, out, count, cap, later, later_count, later_cap);
+            nearby_scopes(p, level, linked, out, count, cap, later, later_count, later_cap, before);
             continue;
         }
         bool known = false;
@@ -2943,17 +2945,19 @@ void add_nonmember_candidates(Set* set, u32 from, u32 name, const Expr* args, u3
     u32 local_count = block_directives(s, from, set->before != 0 ? set->before : set->directives_at, local, 16);
     // Unqualified lookup: of what is declared before the call, where that is known.
     set->phase = set->before != 0 ? 1 : 0;
+    // (Not for an instance's calls: the directives written before the point it is made at count there.)
+    const u32 limit = set->adl_all ? 0 : set->before;
     Entity later[16] = {};  // `decl` a namespace's scope, `inst` the scope of the namespace its names are looked up in
     u32 later_count = 0;
     for (u32 sc = from != 0 ? p->decls.data[from].scope : 0; sc != 0; sc = p->scopes.data[sc].parent) {
         if (p->scopes.data[sc].kind != ScopeKind::Namespace) continue;
         u32 level[32] = {};
         u32 level_count = 0;
-        nearby_scopes(p, sc, sc, level, &level_count, 32, later, &later_count, 16);
+        nearby_scopes(p, sc, sc, level, &level_count, 32, later, &later_count, 16, limit);
         // (And those of namespaces a using-directive further in names, which are as if declared
         // here, the nearest namespace around both.)
         for (u32 i = 0; i < later_count; ++i) {
-            if (later[i].inst == sc) nearby_scopes(p, sc, later[i].decl, level, &level_count, 32, later, &later_count, 16);
+            if (later[i].inst == sc) nearby_scopes(p, sc, later[i].decl, level, &level_count, 32, later, &later_count, 16, limit);
         }
         // (A using-directive in the function's body: the namespace's names are as if declared
         // in the nearest namespace around both the function and it.)
@@ -4673,7 +4677,7 @@ u32 class_conversion_to(Sema* s, QualType from, QualType to, u32* inst, bool exp
 // from `to` (Eigen's sparse evaluator, "operator const Derived&() const", bound to a
 // "const SparseCompressedBase<Derived>&"): one const-qualified for a const object, else the
 // one that is not, if the class has it. 0 if there is none.
-u32 class_conversion_to_base(Sema* s, QualType from, QualType to, bool from_const, u32* inst) {
+static u32 conversion_to_base(Sema* s, QualType from, QualType to, bool from_const, bool by_value, u32* inst) {
     const Parser* p = s->p;
     const Type fc = canonical_type(s, from);
     const Type tc = canonical_type(s, to);
@@ -4694,10 +4698,11 @@ u32 class_conversion_to_base(Sema* s, QualType from, QualType to, bool from_cons
         if (type == 0 || target == 0 || is_unresolved(s, type) || is_unresolved(s, target)) continue;
         const Type ft = canonical_type(s, type);
         const Type rt = canonical_type(s, target);
-        if (ft.kind != TypeKind::Function || (rt.kind != TypeKind::LValueRef && rt.kind != TypeKind::RValueRef)) continue;
+        // (A reference to a class derived from `to`, or with `by_value` the class itself returned.)
+        if (ft.kind != TypeKind::Function || (by_value ? rt.kind != TypeKind::Record : (rt.kind != TypeKind::LValueRef && rt.kind != TypeKind::RValueRef))) continue;
         bool is_const = (ft.flags & kTypeConst) != 0;
         if (from_const && !is_const) continue;
-        const Type held = canonical_type(s, rt.a);
+        const Type held = by_value ? rt : canonical_type(s, rt.a);
         bool derived = false;
         if (held.kind != TypeKind::Record || !is_base_of(s, Entity{tc.a, tc.d}, Entity{held.a, held.d}, &derived, &why, 0) || !derived) continue;
         // (Declared again where it is defined: the latest stands for it.)
@@ -4714,7 +4719,7 @@ u32 class_conversion_to_base(Sema* s, QualType from, QualType to, bool from_cons
     for (u32 i = 0; i < base_count; ++i) {
         if (bases[i].decl == def) continue;
         u32 base_inst = 0;
-        u32 in_base = class_conversion_to_base(s, type_record(s, tag_key(s, bases[i].decl), bases[i].inst), to, from_const, &base_inst);
+        u32 in_base = conversion_to_base(s, type_record(s, tag_key(s, bases[i].decl), bases[i].inst), to, from_const, by_value, &base_inst);
         if (in_base != 0) {
             *inst = base_inst;
             return in_base;
@@ -4722,6 +4727,11 @@ u32 class_conversion_to_base(Sema* s, QualType from, QualType to, bool from_cons
     }
     return 0;
 }
+
+u32 class_conversion_to_base(Sema* s, QualType from, QualType to, bool from_const, u32* inst) { return conversion_to_base(s, from, to, from_const, false, inst); }
+
+// The conversion function of `from` that returns an object of a class derived from `to`, by value.
+u32 class_conversion_to_derived_value(Sema* s, QualType from, QualType to, bool from_const, u32* inst) { return conversion_to_base(s, from, to, from_const, true, inst); }
 
 QualType conversion_target(Sema* s, u32 fn, u32 inst) {
     u32 tok = s->p->decls.data[fn].tok;

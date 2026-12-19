@@ -2798,6 +2798,16 @@ bool starts_declaration(Parser* p) {
                 Tok after = tk(p);
                 result = after == Tok::Semi || after == Tok::Equal || after == Tok::Comma || after == Tok::LBrace || after == Tok::Colon ||
                          after == Tok::LParen;
+                if (after == Tok::LParen) {
+                    // "T(a)(1)(2);" is a call: the initializer "(1)" is not followed by another "(".
+                    u32 q = p->pos, depth = 0;
+                    for (; q < p->toks.count; ++q) {
+                        Tok kind = p->toks.data[q].kind;
+                        if (kind == Tok::LParen) ++depth;
+                        else if (kind == Tok::RParen && --depth == 0) { ++q; break; }
+                    }
+                    if (q < p->toks.count && p->toks.data[q].kind == Tok::LParen) result = false;
+                }
             }
             declarator_leave(p, &d);
         }

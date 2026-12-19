@@ -1,0 +1,18 @@
+// A friend defined in a class names a member type its base class template gives.
+template <class C, class T, class D = long> struct Iter { typedef D difference_type; };
+struct Bit : Iter<int, bool> {
+    long off;
+    friend long operator-(const Bit& x, const Bit& y) { return x.off - y.off; }
+};
+struct It : Bit {
+    typedef It iterator;
+    It() { off = 0; }
+    friend It operator+(const iterator& x, difference_type n) { It r; r.off = x.off + n; return r; }
+    friend It operator-(const iterator& x, difference_type n) { It r; r.off = x.off - n; return r; }
+};
+int run() {
+    It a;
+    It b = a + 10;
+    It c = b - 3;
+    return static_cast<int>(c - a) + static_cast<int>(b - c);
+}

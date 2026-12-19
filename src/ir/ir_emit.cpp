@@ -2271,6 +2271,20 @@ Str reference_to(Emit* e, Val object, QualType referred) {
                 return reference_to(e, held, referred);
             }
         }
+        if (object.is_lvalue) {
+            // (Or a conversion function that returns an object of a class derived from this one:
+            // the part of the temporary it makes, "const A& r = x" for "operator B()".)
+            converter = class_conversion_to_derived_value(s, from, to, (canonical(s, object.type) & kQualConst) != 0, &converter_inst);
+            target = converter != 0 ? conversion_target(s, converter, converter_inst) : 0;
+            if (target != 0) {
+                Val made = call_given(e, 0, converter, converter_inst, target, &object, 1, Str{});
+                if (e->why != nullptr) return Str{};
+                Val held = made;
+                held.type = canonical(s, target) & ~kQualMask;
+                held.is_lvalue = true;
+                return reference_to(e, held, referred);
+            }
+        }
         fail(e, "a reference bound to an object of a class that is not derived from its own");
         return Str{};
     }
@@ -7468,6 +7482,46 @@ Val logical(Emit* e, const Node& n, bool is_and, QualType type) {
     return v;
 }
 
+// "a && b" and "a || b" over vectors (or a vector and a number): each element is tested against
+// zero, the tests joined element by element (both operands are evaluated), and the result is all
+// ones in an element where it holds.
+Val vector_logical(Emit* e, const Node& n, bool is_and, QualType type) {
+    Val sides[2] = {expr(e, n.first), Val{}};
+    if (e->why != nullptr) return Val{};
+    if (sides[0].is_lvalue) sides[0] = load(e, sides[0]);
+    if (e->why != nullptr) return Val{};
+    sides[1] = expr(e, n.last);
+    if (e->why != nullptr) return Val{};
+    if (sides[1].is_lvalue) sides[1] = load(e, sides[1]);
+    if (e->why != nullptr) return Val{};
+    Scalar made = scalar_of(e->s, type);
+    Scalar shape = sides[0].scalar.kind == kVector ? sides[0].scalar : sides[1].scalar;
+    if (shape.kind != kVector || made.kind != kVector || made.lanes != shape.lanes || made.bits != shape.bits) return fail(e, "a logical operator on these vectors");
+    Str bits[2] = {};
+    for (u32 i = 0; i < 2 && e->why == nullptr; ++i) {
+        if (sides[i].scalar.kind != kVector) {
+            sides[i].text = vector_splat(e, shape, sides[i]);
+            sides[i].scalar = shape;
+        } else if (sides[i].scalar.lanes != shape.lanes || sides[i].scalar.bits != shape.bits) {
+            return fail(e, "a logical operator on vectors of different shapes");
+        }
+        if (e->why != nullptr) return Val{};
+        ensure_block(e);
+        bits[i] = temp_name(e);
+        bool fl = shape.lane_float;
+        putf(e->out, "  %.*s = %s %s %s %.*s, zeroinitializer\n", S(bits[i]), fl ? "fcmp" : "icmp", fl ? "une" : "ne", reg_type(shape), S(sides[i].text));
+    }
+    if (e->why != nullptr) return Val{};
+    Str joined = temp_name(e);
+    Val v = {};
+    v.type = type;
+    v.scalar = made;
+    v.text = temp_name(e);
+    putf(e->out, "  %.*s = %s <%u x i1> %.*s, %.*s\n", S(joined), is_and ? "and" : "or", static_cast<unsigned>(shape.lanes), S(bits[0]), S(bits[1]));
+    putf(e->out, "  %.*s = sext <%u x i1> %.*s to %s\n", S(v.text), static_cast<unsigned>(shape.lanes), S(joined), reg_type(made));
+    return v;
+}
+
 // Whether the node is an operator the program overloads: semantic analysis named a function.
 bool is_overloaded(Emit* e, u32 node) {
     u32 decl = 0;
@@ -7491,6 +7545,7 @@ Val binary_expr(Emit* e, u32 node) {
         default: return fail(e, "an operator on objects whose function is not chosen");
     }
     Tok op = tok_at(s, n.tok).kind;
+    if ((op == Tok::AmpAmp || op == Tok::PipePipe) && scalar_of(s, typed.type).kind == kVector) return vector_logical(e, n, op == Tok::AmpAmp, typed.type);
     if (op == Tok::AmpAmp || op == Tok::PipePipe) return logical(e, n, op == Tok::AmpAmp, typed.type);
     if ((op == Tok::ArrowStar || op == Tok::PeriodStar) && typed.type != 0) {
         // "o.*m" and "p->*m" of a pointer to a data member: the member at the offset it holds,
@@ -18211,12 +18266,18 @@ void declare_local_inner(Emit* e, u32 decl, bool made_now) {
             // (Not one of a class with this one as a virtual base, "const C0& r = C1();": that
             // part of the temporary is what is referred to.)
             bool virtual_base = false;
+            if (from_class && converter == 0 && canonical_type(s, referred).kind == TypeKind::Record) {
+                // (Or one whose conversion function returns an object of a class derived from this
+                // one, "operator B()" for "const A& r = x": the A part of that temporary.)
+                u32 derived_inst = 0;
+                if (class_conversion_to_derived_value(s, from, referred, (canonical(s, given.type) & kQualConst) != 0, &derived_inst) != 0) virtual_base = true;
+            }
             if (from_class && from != referred && canonical_type(s, referred).kind == TypeKind::Record) {
                 const Type fc = canonical_type(s, from);
                 const Type tc = canonical_type(s, referred);
                 Why base_why = Why::None;
                 bool is_base = false;
-                virtual_base = is_base_of(s, Entity{tc.a, tc.d}, Entity{fc.a, fc.d}, &is_base, &base_why, 0) && is_base;
+                virtual_base = virtual_base || (is_base_of(s, Entity{tc.a, tc.d}, Entity{fc.a, fc.d}, &is_base, &base_why, 0) && is_base);
             }
             if (from != 0 && from != referred && canonical_type(s, referred).kind == TypeKind::Record && !virtual_base &&
                 (!from_class || (!(class_offset(s, from, referred, &offset, &down) && !down) && (converter == 0 || by_value)))) {
@@ -21737,7 +21798,7 @@ i32 lambda_info(Emit* e, u32 lambda) {
     u32 this_align = 0;
     if (copy_this) {
         Why this_why = Why::None;
-        if (e->this_class == 0 || !bytes_type(s, e->this_class, 0) || needs_destruction(s, e->this_class, 0) || !sema_size_align(s, e->this_class, &this_bytes, &this_align, &this_why) ||
+        if (e->this_class == 0 || needs_destruction(s, e->this_class, 0) || !sema_size_align(s, e->this_class, &this_bytes, &this_align, &this_why) ||
             this_bytes == 0) {
             fail(e, "a lambda that captures a copy of *this");
             return -1;
@@ -22186,8 +22247,14 @@ Val lambda_expr(Emit* e, u32 node) {
             u32 align = 0;
             Why copy_why = Why::None;
             if (!sema_size_align(s, info.this_class, &bytes, &align, &copy_why)) return fail(e, "a lambda that captures a copy of *this");
-            e->m->uses_memcpy = true;
-            putf(e->out, "  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %.*s, ptr align 1 %.*s, i64 %llu, i1 false)\n", S(field), S(self), static_cast<unsigned long long>(bytes));
+            if (!bytes_type(s, info.this_class, 0)) {
+                // (A class with a copy constructor of its own: the closure's copy is made by it.)
+                copy_object(e, field, self, info.this_class, false, 0);
+                if (e->why != nullptr) return Val{};
+            } else {
+                e->m->uses_memcpy = true;
+                putf(e->out, "  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %.*s, ptr align 1 %.*s, i64 %llu, i1 false)\n", S(field), S(self), static_cast<unsigned long long>(bytes));
+            }
         } else {
             putf(e->out, "  store ptr %.*s, ptr %.*s, align 8\n", S(self), S(field));
         }

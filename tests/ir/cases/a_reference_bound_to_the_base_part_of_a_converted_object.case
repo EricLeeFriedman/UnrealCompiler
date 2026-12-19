@@ -1,0 +1,11 @@
+struct P { int p; };
+struct A { int a; A() : a(1) {} A(const A&) : a(100) {} };
+struct B : P, A { B() { p = 5; a = 6; } };
+struct X { int calls; X() : calls(0) {} operator B() { ++calls; return B(); } };
+int run() {
+    X x;
+    const A& r = x;
+    const P& q = x;
+    if (x.calls != 2) return 0;
+    return r.a + q.p - 4;
+}

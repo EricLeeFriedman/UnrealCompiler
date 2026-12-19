@@ -135,6 +135,7 @@ cpp1z/fold-lambda.C
 cpp1z/inh-ctor38.C
 cpp1z/init-statement3.C
 cpp1z/init-statement7.C
+cpp1z/lambda-this2.C
 cpp23/charlit-encoding1.C
 cpp23/consteval-if3.C
 cpp23/explicit-obj-basic5.C
@@ -226,6 +227,7 @@ ext/stmtexpr6.C
 ext/stmtexpr8.C
 ext/tmplattr4.C
 ext/tmplattr5.C
+ext/vector30.C
 ext/vector37.C
 inherit/conv2.C
 inherit/null1.C
@@ -263,6 +265,7 @@ init/ptrmem4.C
 init/ref16.C
 init/ref19.C
 init/ref20.C
+init/ref22.C
 init/ref4.C
 init/static2.C
 init/static3.C
@@ -282,6 +285,7 @@ overload/conv-op4.C
 overload/defarg10.C
 parse/ambig11.C
 parse/fn-typedef1.C
+parse/functor1.C
 pr106687.C
 pr98499.C
 tc1/dr128.C

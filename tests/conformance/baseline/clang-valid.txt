@@ -842,6 +842,7 @@ CodeGen/init-memset.c
 CodeGen/init-randomized-struct-fwd-decl.c
 CodeGen/init-with-member-expr.c
 CodeGen/init.c
+CodeGen/inline-asm-mixed-style.c
 CodeGen/inline-asm-mrv.c
 CodeGen/inline-asm-x86-flag-output.c
 CodeGen/inline-builtin-asm-name.c

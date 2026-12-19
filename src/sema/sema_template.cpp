@@ -993,7 +993,9 @@ bool deduce_arg(Deduction* d, const TArg& pattern, const TArg& arg) {
         case ArgKind::ValueParam: {
             int slot = slot_of(d, static_cast<u32>(pattern.value));
             if (slot < 0) return true;
-            if (arg.kind != ArgKind::Value && arg.kind != ArgKind::ValueParam) return false;
+            // (Ordering two partial specializations, an expression of the other's parameters,
+            // "H<-N>" against "H<M>": M stands for it, as a value of its own.)
+            if (arg.kind != ArgKind::Value && arg.kind != ArgKind::ValueParam && !(d->ordering && arg.kind == ArgKind::Dependent)) return false;
             return bind_slot(d, slot, arg);
         }
         case ArgKind::Template: {
@@ -2402,8 +2404,11 @@ bool same_trailing_clause(const Sema* s, u32 a_fn, u32 b_fn) {
     for (u32 i = 1; i < 512 && a + i < s->p->toks.count && b + i < s->p->toks.count; ++i) {
         const PpToken& x = tok_at(s, a + i);
         const PpToken& y = tok_at(s, b + i);
+        // (Both end where the clause does, one before a body and the other before a ';', a
+        // declaration and its definition.)
+        auto ends = [](Tok k) { return k == Tok::LBrace || k == Tok::Semi || k == Tok::Equal || k == Tok::Colon; };
+        if (depth == 0 && ends(x.kind) && ends(y.kind)) return true;
         if (x.kind != y.kind || (x.kind == Tok::Identifier && x.ident != y.ident) || (x.kind == Tok::Number && x.length != y.length)) return false;
-        if (depth == 0 && (x.kind == Tok::LBrace || x.kind == Tok::Semi || x.kind == Tok::Equal || x.kind == Tok::Colon)) return true;
         if (x.kind == Tok::LParen || x.kind == Tok::LSquare || x.kind == Tok::LBrace) ++depth;
         if (x.kind == Tok::RParen || x.kind == Tok::RSquare || x.kind == Tok::RBrace) --depth;
     }
@@ -5833,7 +5838,15 @@ Found lookup_in_class(Sema* s, u32 class_decl, u32 inst, u32 name, u32* decl, u3
 Found lookup_inherited(Sema* s, Env env, u32 name, u32* decl, u32* member_inst, Why* why) {
     const Parser* p = s->p;
     if (env.of == 0) return Found::No;
-    for (u32 sc = p->decls.data[env.of].scope; sc > 1; sc = p->scopes.data[sc].parent) {
+    u32 start = p->decls.data[env.of].scope;
+    // (A friend defined in a class is looked up as the class's members are, "friend It operator+(const iterator&, difference_type)":
+    // its scope is the namespace, its parent the class.)
+    const Decl& of = p->decls.data[env.of];
+    if (of.kind == DeclKind::Function && of.parent != 0 && p->decls.data[of.parent].kind == DeclKind::Class && p->decls.data[of.parent].own_scope != 0 &&
+        p->scopes.data[start].kind == ScopeKind::Namespace) {
+        start = p->decls.data[of.parent].own_scope;
+    }
+    for (u32 sc = start; sc > 1; sc = p->scopes.data[sc].parent) {
         const Scope& scope = p->scopes.data[sc];
         if (scope.kind != ScopeKind::Class || scope.owner == 0) continue;
         u32 cls = scope.owner;

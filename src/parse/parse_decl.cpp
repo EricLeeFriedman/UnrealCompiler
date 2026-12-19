@@ -2594,6 +2594,29 @@ bool parse_declaration(Parser* p, DeclCtx ctx) {
         bump(p);
         return true;
     }
+    // "__attribute__((weak)) extern \"C\" void f();": the linkage specification is the declaration's, the
+    // attributes are of what it declares. The two tokens "extern" and "C" are moved before the attributes.
+    if ((at_kw(p, Kw::attribute) || at_kw(p, Kw::declspec)) && p->tentative == 0) {
+        u32 i = p->pos;
+        const u32 count = p->toks.count;
+        while (i + 1 < count && (kw_of(p->toks.data[i]) == Kw::attribute || kw_of(p->toks.data[i]) == Kw::declspec) && p->toks.data[i + 1].kind == Tok::LParen) {
+            u32 depth = 0;
+            i += 1;
+            for (; i < count; ++i) {
+                if (p->toks.data[i].kind == Tok::LParen) ++depth;
+                if (p->toks.data[i].kind == Tok::RParen && --depth == 0) {
+                    ++i;
+                    break;
+                }
+            }
+        }
+        if (i != p->pos && i + 2 < count && kw_of(p->toks.data[i]) == Kw::extern_ && p->toks.data[i + 1].kind == Tok::StringLiteral) {
+            PpToken linkage[2] = {p->toks.data[i], p->toks.data[i + 1]};
+            for (u32 k = i + 1; k >= p->pos + 2; --k) p->toks.data[k] = p->toks.data[k - 2];
+            p->toks.data[p->pos] = linkage[0];
+            p->toks.data[p->pos + 1] = linkage[1];
+        }
+    }
     // A module declaration or import, "module m;", "module;", "module :private;", "import m;",
     // "import <h>;": names nothing the code after it uses, so it is only passed over.
     if (ctx == DeclCtx::Namespace && p->tentative == 0 && !p->lang_c && (at_word(p, kWord_module_) || at_word(p, kWord_import_))) {
@@ -2775,6 +2798,16 @@ bool starts_declaration(Parser* p) {
                 Tok after = tk(p);
                 result = after == Tok::Semi || after == Tok::Equal || after == Tok::Comma || after == Tok::LBrace || after == Tok::Colon ||
                          after == Tok::LParen;
+                if (after == Tok::LParen) {
+                    // "T(a)(1)(2);" is a call: the initializer "(1)" is not followed by another "(".
+                    u32 q = p->pos, depth = 0;
+                    for (; q < p->toks.count; ++q) {
+                        Tok kind = p->toks.data[q].kind;
+                        if (kind == Tok::LParen) ++depth;
+                        else if (kind == Tok::RParen && --depth == 0) { ++q; break; }
+                    }
+                    if (q < p->toks.count && p->toks.data[q].kind == Tok::LParen) result = false;
+                }
             }
             declarator_leave(p, &d);
         }

@@ -135,6 +135,7 @@ cpp1z/fold-lambda.C
 cpp1z/inh-ctor38.C
 cpp1z/init-statement3.C
 cpp1z/init-statement7.C
+cpp1z/lambda-this2.C
 cpp23/charlit-encoding1.C
 cpp23/consteval-if3.C
 cpp23/explicit-obj-basic5.C
@@ -153,11 +154,13 @@ cpp23/subscript13.C
 cpp23/subscript3.C
 cpp23/subscript9.C
 cpp2a/bitfield1.C
+cpp2a/concepts-fn2.C
 cpp2a/concepts-pr84140.C
 cpp2a/consteval1.C
 cpp2a/consteval18.C
 cpp2a/consteval2.C
 cpp2a/consteval27.C
+cpp2a/consteval4.C
 cpp2a/consteval5.C
 cpp2a/constinit9.C
 cpp2a/desig25.C
@@ -202,6 +205,7 @@ expr/lval2.C
 expr/ptrmem11.C
 expr/ptrmem4.C
 ext/alias-decl-attr3.C
+ext/alias-decl-attr4.C
 ext/alignof1.C
 ext/anon-struct7.C
 ext/attribute-test-1.C
@@ -223,6 +227,7 @@ ext/stmtexpr6.C
 ext/stmtexpr8.C
 ext/tmplattr4.C
 ext/tmplattr5.C
+ext/vector30.C
 ext/vector37.C
 inherit/conv2.C
 inherit/null1.C
@@ -235,6 +240,7 @@ init/array33.C
 init/array39.C
 init/array41.C
 init/array41a.C
+init/array51.C
 init/attrib1.C
 init/bitfield2.C
 init/byval1.C
@@ -259,6 +265,7 @@ init/ptrmem4.C
 init/ref16.C
 init/ref19.C
 init/ref20.C
+init/ref22.C
 init/ref4.C
 init/static2.C
 init/static3.C
@@ -278,6 +285,7 @@ overload/conv-op4.C
 overload/defarg10.C
 parse/ambig11.C
 parse/fn-typedef1.C
+parse/functor1.C
 pr106687.C
 pr98499.C
 tc1/dr128.C
@@ -296,8 +304,10 @@ template/init8.C
 template/mem-partial2.C
 template/new11.C
 template/non-dependent1.C
+template/partial1.C
 template/ptrmem30.C
 template/qualttp16.C
+template/sfinae15.C
 template/spec10.C
 template/spec21.C
 template/spec29.C
@@ -355,6 +365,7 @@ torture/pr90313.cc
 torture/pr92152.C
 torture/pr92384.C
 torture/pr94303.C
+torture/pr95493.C
 torture/pr96881-1.C
 torture/pr96881-2.C
 torture/pr97474.C

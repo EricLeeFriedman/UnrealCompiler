@@ -87,6 +87,13 @@ a feature the runner does not model is not counted; the experimental library is 
 headers and clang's own, because libc++ is the library for that target. Not run: the `.verify.cpp`,
 `.fail.cpp` and `.sh.cpp` tests, and the module tests.
 
+**Test programs of other LLVM projects** (`programs`). The C and C++ test programs of lldb (`test/API`),
+compiler-rt (`test`) and libc++abi (`test`), each compiled by `ucc-frontend --check` (C++ against libc++'s
+headers, C against the machine's C library), with the `-D` options of its RUN lines. They are ordinary code
+clang compiles, so any error from us is a false positive. Not counted: tests for sanitizers only, for Darwin
+or Windows, or that say `REQUIRES: linux` (the job has the Windows target's predefined macros), Blocks,
+`XFAIL` tests, and files that include a header the machine does not have.
+
 **GCC's C++ tests** (`gxx-run`, `gxx-accept`). GCC 14's `gcc/testsuite/g++.dg`. `gxx-run` takes the `dg-do run`
 tests (the torture folder included): compiled by `ucc-frontend --ir`, linked and run, passing on exit status 0.
 `gxx-accept` takes the compile tests with no `dg-error` line, as valid code: no error from `--ir` or `--check`, and
@@ -97,6 +104,12 @@ source file, or a check of the assembly, and the folders for sanitizers, OpenMP,
 
 **Valid code** (`clang-accept`). clang's tests that say `expected-no-diagnostics`, each RUN line
 as a job with `--ir`: no error, and every function generated.
+
+**More valid code** (`clang-valid`). clang's tests with RUN lines that are not `-verify` and do not
+expect clang to fail (`not %clang_cc1`), for an x86 target: `CodeGen`, `CodeGenCXX`, `CodeGenCoroutines`,
+and other folders such as `Layout`, `Headers`, `Frontend`, `AST` and `Analysis`. Each is compiled by
+`ucc-frontend --check` and passes with no error, so every failure is a false positive. Files that need
+`-ffixed-point` are not counted.
 
 **Diagnostics** (clang's `-verify` tests). Each `%clang_cc1 ... -verify` RUN line becomes one job,
 with that line's `-D`, `-U` and `-I`, as C or C++. The test's `expected-error` and
@@ -116,27 +129,29 @@ On 2026-12-15, with C's implicit declarations (#637), the C library's `__builtin
 
 | Suite | Tests | Counted | Pass | |
 |---|---|---|---|---|
-| GCC torture (`gcc.c-torture/execute`) | 1,708 | 1,437 | 1,435 | 99.9% |
-| llvm-test-suite `SingleSource`, C | 391 | 231 | 230 | 99.6% |
+| GCC torture (`gcc.c-torture/execute`) | 1,708 | 1,441 | 1,441 | 100% |
+| llvm-test-suite `SingleSource`, C | 391 | 238 | 238 | 100% |
 | llvm-test-suite `SingleSource`, C++ (Windows) | 123 | 102 | 102 | 100% |
 | MSVC STL `tests/std` (Windows) | 822 | 763 | 730 | 95.7% |
 | clang `-verify`, C and C++ | 3,963 | 3,540 | 611 | 17.3% |
 | clang, valid code compiled (`clang-accept`) | 3,963 | 610 | 525 | 86.1% |
+| clang, more valid code checked (`clang-valid`) | | 2,105 | 2,059 | 97.8% |
+| lldb, compiler-rt and libc++abi test programs (`programs`) | | 1,712 | 1,679 | 98.1% |
 | libc++ `test/std` and `test/libcxx` (`libcxx`) | 8,139 | 7,650 | 7,629 | 99.7% |
 | GCC 14 `g++.dg`, programs that run (`gxx-run`) | 1,325 | 417 | 340 | 81.5% |
 | GCC 14 `g++.dg`, valid code compiled (`gxx-accept`) | 11,968 | 5,442 | 5,057 | 92.9% |
 
-The MSVC STL row was measured on 2026-12-17. The two clang rows are from 2026-12-17, after the
+The two C program rows, `clang-valid` and `programs` were measured on 2026-12-18. The MSVC STL row was measured on 2026-12-17. The two clang rows are from 2026-12-17, after the
 frontend's first errors (below) and C++20 module declarations and imports, which the parser now
 passes over.
 
 Before those changes 523 passed (36.4%): 691 tests called a function that was never declared,
 which C89 allows (most call `abort()` and `exit()` with no header), and 248 called a library
-function by its built-in name (`__builtin_abort`, `__builtin_memset`). Of those that still fail, 1
-has a function our frontend does not generate (an assembly constraint), and 1 does not link (a
-static local made of label differences, `&&a - &&b`, which a global's constant image cannot hold yet, so it is
-made on the first call with the C++ runtime's guard functions, which do not link on Linux). The one `SingleSource` program that fails passes `_Float16` values, which the
-code generator does not have yet.
+function by its built-in name (`__builtin_abort`, `__builtin_memset`). The last three failures
+now pass too: an x87 assembly constraint (`"t"` and `"u"`, the top two registers of the x87 stack), a C
+static local made of label differences (`&&a - &&b`), which is now made on the first call with a plain flag as
+its guard instead of the C++ runtime's guard functions, and the `SingleSource` program that passes `_Float16`
+values, whose arithmetic is done as a `float`'s and rounded back, as clang does without half-precision hardware.
 
 Two STL tests compile but are left out of the baseline because their results vary from run to run.
 GH_002431 passes only some of the time. GH_005315_destructor_tombstones runs 2 of its 23 death tests, picked

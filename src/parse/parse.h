@@ -271,6 +271,7 @@ UC_ASSERT_PLAIN_DATA(Scope);
 struct ScopeLink {
     u32 scope;
     u32 next;
+    u32 tok;  // the token the parser was at when the link was made: a using-directive's names count from there on
 };
 UC_ASSERT_PLAIN_DATA(ScopeLink);
 

@@ -1,0 +1,12 @@
+// No <new> here: the global allocation functions are declared in every translation unit.
+int run() {
+    int* p = (int*) operator new (sizeof(int) * 2);
+    p[0] = 20;
+    p[1] = 22;
+    int s = p[0] + p[1];
+    ::operator delete(p);
+    char* q = static_cast<char*>(::operator new(4));
+    q[0] = 1;
+    operator delete(q);
+    return s;
+}

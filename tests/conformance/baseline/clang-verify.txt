@@ -254,6 +254,7 @@ Parser/ext-int.cpp
 Parser/for.cpp
 Parser/gh30908-scope-balance-on-invalid-var-direct-init-2.cpp
 Parser/if-scope-c90.c
+Parser/if-scope-c99.c
 Parser/knr_parameter_attributes.c
 Parser/ms-inline-asm-nested-braces.c
 Parser/namelookup-bug-1.c
@@ -267,7 +268,9 @@ Parser/recursion-limits.cpp
 Parser/sizeof-missing-parens.c
 Parser/slh-asm-goto-no-warn.cpp
 Parser/top-level-semi-cxx0x.cpp
+Parser/traditional_arg_scope.c
 Parser/types.c
+Parser/while-loop-outside-function.c
 Parser/x64-windows-calling-convention-handling.c
 Preprocessor/c17.c
 Preprocessor/c2x.c
@@ -316,6 +319,7 @@ Sema/GH70594.cpp
 Sema/MicrosoftCompatibility-x64.c
 Sema/PR2727.c
 Sema/PR2728.c
+Sema/PR28181.c
 Sema/PR2923.c
 Sema/PR69717.cpp
 Sema/PR84368.cpp
@@ -326,6 +330,7 @@ Sema/address-unaligned.c
 Sema/align-x86-abi7.c
 Sema/arg-scope-c99.c
 Sema/arg-scope.c
+Sema/array-declared-as-incorrect-type.c
 Sema/assign-null.c
 Sema/attr-callback.c
 Sema/attr-lifetimebound-no-crash.cpp
@@ -594,6 +599,7 @@ SemaCXX/vtordisp-mode.cpp
 SemaCXX/warn-new-overaligned-2.cpp
 SemaCXX/warn-throw-out-noexcept-coro.cpp
 SemaCXX/warn-unsequenced-coro.cpp
+SemaCXX/warn-unused-local-typedef-x86asm.cpp
 SemaCXX/warn-unused-private-field-delayed-template.cpp
 SemaTemplate/PR25708.cpp
 SemaTemplate/PR77189.cpp

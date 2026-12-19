@@ -1,0 +1,8 @@
+struct P { int a; int b; };
+P make(int x) { P p = {x, x + 1}; return p; }
+int run() {
+    P* arr = new P[3]{make(5), make(7)};
+    int r = arr[0].a + arr[0].b * 10 + arr[1].a * 100 + arr[1].b * 1000 + arr[2].a + arr[2].b;
+    delete[] arr;
+    return r;
+}

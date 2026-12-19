@@ -760,6 +760,7 @@ cpp0x/initlist-explicit3.C
 cpp0x/initlist-new1.C
 cpp0x/initlist-new2.C
 cpp0x/initlist-new3.C
+cpp0x/initlist-new5.C
 cpp0x/initlist-pmf1.C
 cpp0x/initlist-postfix-open-square.C
 cpp0x/initlist-protected.C
@@ -1715,6 +1716,7 @@ cpp1y/nsdmi-aggr3.C
 cpp1y/nsdmi-aggr4.C
 cpp1y/nsdmi-aggr6.C
 cpp1y/nsdmi-aggr7.C
+cpp1y/nsdmi-aggr8.C
 cpp1y/nsdmi-aggr9.C
 cpp1y/nsdmi-union2.C
 cpp1y/parameter-pack-1.C

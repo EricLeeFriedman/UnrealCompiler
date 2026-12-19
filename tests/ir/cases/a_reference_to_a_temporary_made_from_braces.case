@@ -1,0 +1,8 @@
+struct A { int v = 7; int w; };
+int run() {
+    const A& a = A{};
+    A&& b{};
+    const A& c{};
+    b.v += 1;
+    return a.v + b.v * 10 + c.v * 100 + c.w + b.w;
+}

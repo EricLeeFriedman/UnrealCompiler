@@ -12494,7 +12494,15 @@ Val new_expr(Emit* e, u32 node) {
             }
             if (has_init && !made_each) {
                 // "new T[n]()": zeros.
-                if (p->nodes.data[init].first != 0 && (is_class || p->nodes.data[init].kind != NodeKind::InitList)) return fail(e, "new of an array with initializers");
+                if (p->nodes.data[init].first != 0 && p->nodes.data[init].kind != NodeKind::InitList) return fail(e, "new of an array with initializers");
+                if (p->nodes.data[init].first != 0 && is_class) {
+                    // "new Foo[1]{get_foo()}" of a plain class: each element a copy of the object its initializer is.
+                    u64 at_item = 0;
+                    for (u32 item = p->nodes.data[init].first; item != 0; item = p->nodes.data[item].next, ++at_item) {
+                        NodeKind item_kind = p->nodes.data[item].kind;
+                        if (item_kind == NodeKind::Pack || item_kind == NodeKind::InitList || item_kind == NodeKind::Designator) return fail(e, "new of an array with initializers");
+                    }
+                }
                 e->m->uses_memset = true;
                 putf(e->out, "  call void @llvm.memset.p0.i64(ptr align 1 %.*s, i8 0, i64 %.*s, i1 false)\n", S(v.text), S(bytes));
                 // "new char[n]{0}" of numbers or pointers: the first elements from the
@@ -12503,6 +12511,14 @@ Val new_expr(Emit* e, u32 node) {
                 for (u32 item = p->nodes.data[init].first; item != 0 && e->why == nullptr; item = p->nodes.data[item].next, ++at) {
                     NodeKind item_kind = p->nodes.data[item].kind;
                     if (item_kind == NodeKind::Pack || item_kind == NodeKind::InitList || item_kind == NodeKind::Designator) return fail(e, "new of an array with initializers");
+                    if (is_class) {
+                        Val object = expr(e, item);
+                        if (e->why != nullptr) return Val{};
+                        if (canonical_type(s, object.type).kind != TypeKind::Record || tag_key(s, canonical_type(s, object.type).a) != tag_key(s, canonical_type(s, made).a)) return fail(e, "new of an array with initializers");
+                        ensure_block(e);
+                        copy_object(e, at == 0 ? v.text : offset_address(e, v.text, at * size), object.text, made, false, 0);
+                        continue;
+                    }
                     Val given = rvalue(e, item);
                     if (e->why != nullptr) return Val{};
                     Val value = convert(e, given, made, false);
@@ -18606,7 +18622,26 @@ void declare_local_inner(Emit* e, u32 decl, bool made_now) {
     Str address = Str{slot, static_cast<u64>(len)};
     if (is_reference(s, type)) {
         if (zero) {
-            fail(e, "a reference with no initializer");
+            // "const A& a{}" and "A&& a{}": a temporary of the type referred to, made from nothing, that lives as long as the reference.
+            const Type rt = canonical_type(s, type);
+            QualType held = canonical(s, rt.a);
+            u32 held_quals = qt_quals(held);
+            u64 size = 0;
+            u32 align = 0;
+            Why why = Why::None;
+            bool takes_temporary = in->kind == NodeKind::InitList && (rt.kind == TypeKind::RValueRef || ((held_quals & kQualConst) && !(held_quals & kQualVolatile)));
+            if (!takes_temporary || e->static_members.len != 0 || !sema_size_align(s, held, &size, &align, &why) || size > 0xFFFFFFFFull) {
+                fail(e, "a reference with no initializer");
+                return;
+            }
+            Str held_at = temp_slot(e, static_cast<u32>(size), align);
+            if (e->why != nullptr) return;
+            construct_into(e, held & ~kQualMask, init, true, held_at);
+            if (e->why != nullptr) return;
+            ensure_block(e);
+            putf(e->out, "  store ptr %.*s, ptr %.*s, align 8\n", S(held_at), S(address));
+            flush_temps(e);
+            push_clean(e, held_at, held & ~kQualMask);
             return;
         }
         QualType referred = canonical(s, canonical_type(s, type).a) & ~kQualMask;

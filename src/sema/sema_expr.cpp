@@ -8325,6 +8325,46 @@ static void check_redefinition(Sema* s, u32 decl) {
         }
         return;
     }
+    if (is_function && p->lang_c && d.name != 0 && d.name < kNameSpecial && d.prev_named != 0 && !(d.flags & (kDeclTemplated | kDeclSpecialization | kDeclFriend | kDeclHidden | kDeclLambda | kDeclPack | kDeclLocal))) {
+        // A function of a C file declared again with another type, "void f(int); void f(long);": the return type, the number of
+        // parameters, whether they end in "...", or a parameter, between two declarations that both have a prototype.
+        const Scope& fhome = p->scopes.data[d.scope];
+        if (fhome.kind == ScopeKind::Namespace && !declared_with_attribute_list(s, decl)) {
+            QualType mine = decl_type(s, decl, 0);
+            if (mine != 0 && !is_unresolved(s, mine) && canonical_type(s, mine).kind == TypeKind::Function) {
+                for (u32 before = d.prev_named, steps = 0; before != 0 && steps < 256; before = p->decls.data[before].prev_named, ++steps) {
+                    const Decl& o = p->decls.data[before];
+                    if (o.scope != d.scope || o.kind != DeclKind::Function || (o.flags & (kDeclTemplated | kDeclSpecialization | kDeclFriend | kDeclHidden | kDeclLambda | kDeclPack | kDeclLocal))) continue;
+                    if (declared_with_attribute_list(s, before)) continue;
+                    QualType theirs = decl_type(s, before, 0);
+                    if (theirs == 0 || is_unresolved(s, theirs) || canonical_type(s, theirs).kind != TypeKind::Function) continue;
+                    const Type& fa = canonical_type(s, mine);
+                    const Type& fb = canonical_type(s, theirs);
+                    if (fa.a == 0 || fb.a == 0 || is_unresolved(s, fa.a) || is_unresolved(s, fb.a)) continue;
+                    bool conflict = variable_types_conflict(s, canonical(s, fa.a) & ~kQualMask, canonical(s, fb.a) & ~kQualMask, true, 0);
+                    if (!conflict && !((fa.flags | fb.flags) & kTypeNoProto)) {
+                        if ((fa.flags ^ fb.flags) & kTypeVariadic) conflict = true;
+                        else if (fa.c != fb.c) conflict = true;
+                        else {
+                            for (u32 k = 0; k < fa.c && !conflict; ++k) {
+                                QualType pa = s->type_lists.data[fa.b + k];
+                                QualType pb = s->type_lists.data[fb.b + k];
+                                if (pa == 0 || pb == 0 || is_unresolved(s, pa) || is_unresolved(s, pb)) continue;
+                                // (A union may be a transparent union, which is compatible with each of its members.)
+                                const Type& ca = canonical_type(s, pa);
+                                const Type& cb = canonical_type(s, pb);
+                                if ((ca.kind == TypeKind::Record && (p->decls.data[ca.a].flags & kDeclUnion)) || (cb.kind == TypeKind::Record && (p->decls.data[cb.a].flags & kDeclUnion))) continue;
+                                conflict = variable_types_conflict(s, canonical(s, pa) & ~kQualMask, canonical(s, pb) & ~kQualMask, true, 0);
+                            }
+                        }
+                    }
+                    if (!conflict) continue;
+                    sema_report(s, d.tok, DiagSeverity::Error, DiagCode::FunctionConflicting);
+                    return;
+                }
+            }
+        }
+    }
     if ((!is_class && !is_function) || !(d.flags & kDeclDefinition) || d.name == 0) return;
     if (d.flags & (kDeclTemplated | kDeclSpecialization | kDeclFriend | kDeclHidden | kDeclLambda | kDeclPack)) return;
     const Scope& home = p->scopes.data[d.scope];

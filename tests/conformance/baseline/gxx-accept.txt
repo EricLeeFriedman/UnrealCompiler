@@ -3005,6 +3005,7 @@ init/ref2.C
 init/ref21.C
 init/ref23.C
 init/ref3.C
+init/ref5.C
 init/ref6.C
 init/ref7.C
 init/save1.C
@@ -3198,6 +3199,7 @@ overload/ref-conv1.C
 overload/ref-conv2.C
 overload/ref1.C
 overload/reftemp1.C
+overload/reftemp2.C
 overload/rvalue1.C
 overload/rvalue2.C
 overload/rvalue3.C

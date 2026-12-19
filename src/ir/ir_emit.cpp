@@ -2271,6 +2271,20 @@ Str reference_to(Emit* e, Val object, QualType referred) {
                 return reference_to(e, held, referred);
             }
         }
+        if (object.is_lvalue) {
+            // (Or a conversion function that returns an object of a class derived from this one:
+            // the part of the temporary it makes, "const A& r = x" for "operator B()".)
+            converter = class_conversion_to_derived_value(s, from, to, (canonical(s, object.type) & kQualConst) != 0, &converter_inst);
+            target = converter != 0 ? conversion_target(s, converter, converter_inst) : 0;
+            if (target != 0) {
+                Val made = call_given(e, 0, converter, converter_inst, target, &object, 1, Str{});
+                if (e->why != nullptr) return Str{};
+                Val held = made;
+                held.type = canonical(s, target) & ~kQualMask;
+                held.is_lvalue = true;
+                return reference_to(e, held, referred);
+            }
+        }
         fail(e, "a reference bound to an object of a class that is not derived from its own");
         return Str{};
     }
@@ -18211,12 +18225,18 @@ void declare_local_inner(Emit* e, u32 decl, bool made_now) {
             // (Not one of a class with this one as a virtual base, "const C0& r = C1();": that
             // part of the temporary is what is referred to.)
             bool virtual_base = false;
+            if (from_class && converter == 0 && canonical_type(s, referred).kind == TypeKind::Record) {
+                // (Or one whose conversion function returns an object of a class derived from this
+                // one, "operator B()" for "const A& r = x": the A part of that temporary.)
+                u32 derived_inst = 0;
+                if (class_conversion_to_derived_value(s, from, referred, (canonical(s, given.type) & kQualConst) != 0, &derived_inst) != 0) virtual_base = true;
+            }
             if (from_class && from != referred && canonical_type(s, referred).kind == TypeKind::Record) {
                 const Type fc = canonical_type(s, from);
                 const Type tc = canonical_type(s, referred);
                 Why base_why = Why::None;
                 bool is_base = false;
-                virtual_base = is_base_of(s, Entity{tc.a, tc.d}, Entity{fc.a, fc.d}, &is_base, &base_why, 0) && is_base;
+                virtual_base = virtual_base || (is_base_of(s, Entity{tc.a, tc.d}, Entity{fc.a, fc.d}, &is_base, &base_why, 0) && is_base);
             }
             if (from != 0 && from != referred && canonical_type(s, referred).kind == TypeKind::Record && !virtual_base &&
                 (!from_class || (!(class_offset(s, from, referred, &offset, &down) && !down) && (converter == 0 || by_value)))) {

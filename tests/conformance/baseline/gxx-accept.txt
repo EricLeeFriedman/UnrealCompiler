@@ -2348,8 +2348,10 @@ cpp2a/constexpr-virtual7.C
 cpp2a/constexpr-virtual8.C
 cpp2a/constexpr-virtual9.C
 cpp2a/cplusplus.C
+cpp2a/desig12.C
 cpp2a/desig14.C
 cpp2a/desig17.C
+cpp2a/desig18.C
 cpp2a/desig19.C
 cpp2a/desig22.C
 cpp2a/desig24.C

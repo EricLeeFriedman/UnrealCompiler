@@ -142,6 +142,7 @@ CXX/over/over.built/p23.cpp
 CXX/over/over.built/p24.cpp
 CXX/over/over.built/p25.cpp
 CXX/over/over.built/p26.cpp
+CXX/over/over.built/p5.cpp
 CXX/over/over.built/p6.cpp
 CXX/over/over.built/p7.cpp
 CXX/over/over.built/p8.cpp

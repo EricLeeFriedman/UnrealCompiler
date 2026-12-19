@@ -6925,11 +6925,11 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
                         u32 index_node = array_node != 0 ? p->nodes.data[array_node].next : 0;
                         const Node* array_name = array_node != 0 ? &p->nodes.data[array_node] : nullptr;
                         u32 array_decl = array_name != nullptr && array_name->kind == NodeKind::Name ? array_name->ref : 0;
-                        Value at = {};
-                        Why at_why = Why::None;
+                        Value element_value = {};
+                        Why element_why = Why::None;
                         plain_address = array_decl != 0 && p->decls.data[array_decl].kind == DeclKind::Var && p->scopes.data[p->decls.data[array_decl].scope].kind == ScopeKind::Namespace &&
                                         index_node != 0 && p->nodes.data[index_node].next == 0 && canonical_type(s, decl_type(s, array_decl, 0)).kind == TypeKind::Array &&
-                                        eval_node(s, index_node, e->typer.env, &at, &at_why) && at.object == 0;
+                                        eval_node(s, index_node, e->typer.env, &element_value, &element_why) && element_value.object == 0;
                     }
                 }
             }

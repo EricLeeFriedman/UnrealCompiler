@@ -1927,6 +1927,8 @@ cpp1z/constexpr-if-lambda6.C
 cpp1z/constexpr-if1.C
 cpp1z/constexpr-if10.C
 cpp1z/constexpr-if12.C
+cpp1z/constexpr-if14.C
+cpp1z/constexpr-if16.C
 cpp1z/constexpr-if18.C
 cpp1z/constexpr-if2.C
 cpp1z/constexpr-if20.C
@@ -4111,6 +4113,7 @@ template/sfinae27.C
 template/sfinae28.C
 template/sfinae29.C
 template/sfinae31.C
+template/sfinae32.C
 template/sfinae4.C
 template/sfinae5.C
 template/sfinae6_neg.C

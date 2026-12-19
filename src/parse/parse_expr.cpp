@@ -884,7 +884,7 @@ bool parse_primary(Parser* p) {
                 if ((cur(p).flags & kTokHasUdSuffix) && p->tentative == 0) {
                     // (Adjacent literals with user-defined suffixes must all have the same one.)
                     Str text = pp_spelling(p->pp, &p->arena, cur(p));
-                    u32 quote = text.len;
+                    u64 quote = text.len;
                     while (quote > 0 && text.data[quote - 1] != '"') --quote;
                     Str mine = quote > 0 ? Str{text.data + quote, text.len - quote} : Str{};
                     if (mine.len != 0 && suffix.len != 0 && !str_eq(mine, suffix)) fail(p, "differing user-defined suffixes in string literal concatenation");

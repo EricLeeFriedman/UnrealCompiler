@@ -2699,6 +2699,7 @@ ext/bitfield1.C
 ext/bitfield6.C
 ext/builtin-bswap1.C
 ext/builtin-has-attribute.C
+ext/builtin-object-size3.C
 ext/builtin-shufflevector-1.C
 ext/builtin-shufflevector-3.C
 ext/builtin-shufflevector-4.C
@@ -4379,12 +4380,14 @@ torture/pr45709.C
 torture/pr45854.C
 torture/pr45874.C
 torture/pr45875.C
+torture/pr45877.C
 torture/pr46367.C
 torture/pr46383.C
 torture/pr46469.C
 torture/pr47290.C
 torture/pr47313.C
 torture/pr47714.C
+torture/pr48165.C
 torture/pr48600.C
 torture/pr49615.C
 torture/pr49720.C

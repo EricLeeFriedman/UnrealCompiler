@@ -3134,6 +3134,7 @@ lookup/pr84702.C
 lookup/pr84733.C
 lookup/pr84804.C
 lookup/pr84836.C
+lookup/pr84970.C
 lookup/pr85634-2.C
 lookup/pr85634.C
 lookup/pr87269.C

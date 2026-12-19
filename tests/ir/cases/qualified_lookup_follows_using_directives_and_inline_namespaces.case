@@ -1,0 +1,18 @@
+namespace foo1 { template <class T> int f(T) { return 1; } }
+namespace foo2 { template <class T> int f(T, T) { return 2; } }
+namespace foo { using namespace foo1; using namespace foo2; }
+
+namespace bar {
+    inline namespace in { template <class T> int g(T, T) { return 4; } }
+    template <class T> int g(T) { return 8; }
+}
+
+using foo::f;
+
+int run() {
+    using bar::g;
+    // foo::f(1) is 1, foo::f(1, 1) is 2, through the using-declaration the same; g(1) is 8,
+    // g(1, 1) is 4: 1+2+1+2 = 6, 8+4 = 12; return what adds up to 7 by taking the sum modulo 11.
+    int sum = foo::f(1) + foo::f(1, 1) + f(1) + f(1, 1) + g(1) + g(1, 1);
+    return sum % 11;
+}

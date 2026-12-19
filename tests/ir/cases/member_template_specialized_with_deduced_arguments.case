@@ -1,0 +1,12 @@
+template <class T> struct bar {
+    template <class U> int func(U* x);
+    int plain(int v) { return v; }
+};
+template <> template <> int bar<double>::func(int* x) { return *x + 5; }
+template <> template <> int bar<double>::func(char* x) { return *x + 9; }
+int run() {
+    bar<double> b;
+    int i = 1;
+    char c = 2;
+    return b.func(&i) + b.func(&c) + b.plain(3);
+}

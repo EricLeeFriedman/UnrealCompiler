@@ -13638,6 +13638,22 @@ u32 array_items_into(Emit* e, u32 first_item, Str to, QualType type, bool elided
             ++index;
             continue;
         }
+        if (p->nodes.data[item].kind == NodeKind::Designator && !elided && tok_is(s, p->nodes.data[item].tok, Tok::LSquare) && p->nodes.data[item].first != 0 &&
+            p->nodes.data[item].first != p->nodes.data[item].last) {
+            // "[2] = value" (C++'s, "member{[0] = {.f = 1}, [1] = {.f = 2}}"): the element at that index, the ones before it left as they were.
+            const Node& dn = p->nodes.data[item];
+            Value at_index = {};
+            Why index_why = Why::None;
+            const RecordLayout* gap_layout = canonical_type(s, c.a).kind == TypeKind::Record ? plain_layout(s, c.a) : nullptr;
+            bool gaps_plain = canonical_type(s, c.a).kind != TypeKind::Record || (gap_layout != nullptr && special_trivial(s, gap_layout, kSpecialDefault, 0));
+            if (!gaps_plain || !eval_node(s, dn.first, e->typer.env, &at_index, &index_why) || at_index.object != 0 || at_index.bits < index || at_index.bits >= c.b) {
+                fail(e, "a list of initializers of this form");
+                return 0;
+            }
+            index = at_index.bits;
+            element_from(dn.last);
+            continue;
+        }
         if (p->nodes.data[item].kind != NodeKind::Pack) {
             element_from(item);
             continue;

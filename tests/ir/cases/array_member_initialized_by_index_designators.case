@@ -1,0 +1,9 @@
+struct S {
+    S();
+    struct { int f; int g; } m[3];
+};
+S::S() : m{[0] = {.f = 4, .g = 5}, [2] = {.f = 6}} {}
+int run() {
+    S s;
+    return s.m[0].f + s.m[0].g * 10 + s.m[1].f * 100 + s.m[2].f * 1000 + s.m[2].g;
+}

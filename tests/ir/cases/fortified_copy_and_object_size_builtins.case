@@ -1,0 +1,8 @@
+int run() {
+    char a[8] = {1, 2, 3, 4, 5, 6, 7, 8};
+    char b[8] = {};
+    char c[8] = {};
+    __builtin___memcpy_chk(b, a, 8, __builtin_object_size(b, 0));
+    __builtin___memmove_chk(c + 1, a, 4, __builtin_object_size(c + 1, 1));
+    return b[7] * 100 + c[4] * 10;
+}

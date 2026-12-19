@@ -16051,6 +16051,9 @@ struct StatementCheck {
     u32 label_count;
     u32 gotos[64];
     u32 goto_count;
+    u32 repeated[64];  // labels named a second time
+    u32 repeated_count;
+    bool local_labels;  // GNU's "__label__": the same name may be a label of each block
     bool overflow;
 };
 
@@ -16109,13 +16112,19 @@ static void check_statements(StatementCheck* c, u32 node, u32 loops, u32 switche
                 break;
             case NodeKind::Label: {
                 if (c->label_count < 64) {
-                    // (Not whether a name is used twice: GNU's "__label__" declares a label of one block.)
+                    // (A name used twice is told after the walk: GNU's "__label__" declares a label of one block.)
+                    for (u32 k = 0; k < c->label_count; ++k) {
+                        if (tok_at(c->s, c->labels[k]).ident == tok_at(c->s, n.tok).ident && c->repeated_count < 64) c->repeated[c->repeated_count++] = n.tok;
+                    }
                     c->labels[c->label_count++] = n.tok;
                 } else {
                     c->overflow = true;
                 }
                 break;
             }
+            case NodeKind::Null:
+                if (kw_at(c->s, n.tok) == Kw::label) c->local_labels = true;
+                break;
             case NodeKind::Goto:
                 if (n.op == 0 && n.extra != 0) {
                     if (c->goto_count < 64) c->gotos[c->goto_count++] = n.extra;
@@ -16126,7 +16135,22 @@ static void check_statements(StatementCheck* c, u32 node, u32 loops, u32 switche
             case NodeKind::Do:
             case NodeKind::For:
             case NodeKind::RangeFor: ++inner_loops; break;
-            case NodeKind::Switch: ++inner_switches; break;
+            case NodeKind::Switch: {
+                ++inner_switches;
+                // Its default labels, not those of a switch inside it: a second one is the error.
+                u32 stack[64] = {};
+                u32 top = 0;
+                u32 defaults = 0;
+                for (u32 child = n.first; child != 0 && top < 64; child = p->nodes.data[child].next) stack[top++] = child;
+                for (u32 steps = 0; top != 0 && steps < 4096; ++steps) {
+                    u32 at = stack[--top];
+                    NodeKind kind = p->nodes.data[at].kind;
+                    if (kind == NodeKind::Switch || kind == NodeKind::Lambda) continue;
+                    if (kind == NodeKind::Default && ++defaults == 2) sema_report(c->s, p->nodes.data[at].tok, DiagSeverity::Error, DiagCode::MultipleDefaults);
+                    for (u32 child = p->nodes.data[at].first; child != 0 && top < 64; child = p->nodes.data[child].next) stack[top++] = child;
+                }
+                break;
+            }
             case NodeKind::Body:
             case NodeKind::Compound:
             case NodeKind::If:
@@ -16161,6 +16185,9 @@ static void check_function_statements(Sema* s, u32 decl) {
     c.s = s;
     check_statements(&c, d.init, 0, 0, 0);
     if (c.overflow) return;
+    if (!c.local_labels) {
+        for (u32 k = 0; k < c.repeated_count; ++k) sema_report(s, c.repeated[k], DiagSeverity::Error, DiagCode::LabelRedefined);
+    }
     for (u32 g = 0; g < c.goto_count; ++g) {
         bool found = false;
         for (u32 l = 0; l < c.label_count && !found; ++l) found = tok_at(s, c.labels[l]).ident == tok_at(s, c.gotos[g]).ident;

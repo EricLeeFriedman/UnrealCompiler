@@ -5765,6 +5765,32 @@ static bool function_is_const(Sema* s, u32 fn, u32 inst) {
     return ft.kind == TypeKind::Function && (ft.flags & kTypeConst) != 0;
 }
 
+// A member named `name` of `layout`, or of an unnamed struct or union among its members, as many
+// deep as there are: its declaration, the instance its class is in, and its offset in bits.
+static bool find_member_through_unnamed(Sema* s, const RecordLayout* layout, u32 name, u32 depth, u64* bits, u32* member, u32* member_inst) {
+    const Parser* p = s->p;
+    for (u32 k = 0; layout != nullptr && k < layout->field_count; ++k) {
+        u32 here = s->field_decls.data[layout->first_field + k];
+        const Decl& hd = p->decls.data[here];
+        if (hd.kind == DeclKind::Field && hd.name == name) {
+            *bits = s->field_offsets.data[layout->first_field + k];
+            *member = here;
+            *member_inst = layout->inst;
+            return true;
+        }
+        if (hd.kind == DeclKind::Class && hd.name == 0 && depth < 8) {
+            Why why = Why::None;
+            const RecordLayout* inner = layout_of(s, here, layout->inst, &why);
+            u64 inner_bits = 0;
+            if (inner != nullptr && find_member_through_unnamed(s, inner, name, depth + 1, &inner_bits, member, member_inst)) {
+                *bits = s->field_offsets.data[layout->first_field + k] + inner_bits;
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
 Val rvalue_for(Emit* e, u32 node, QualType target) {
     Sema* s = e->s;
     const Parser* p = s->p;
@@ -13701,8 +13727,25 @@ u32 list_items_into(Emit* e, u32 first_item, Str to, QualType type, bool elided)
                 while (index < layout->field_count && p->decls.data[s->field_decls.data[layout->first_field + index]].name != word.ident) ++index;
                 item = dn.last;
                 if (index >= layout->field_count) {
-                    fail(e, "a list of initializers of this form");
-                    return 0;
+                    // (A member of an unnamed struct or union in it, "union { union { char a; }; char b[1]; }" given ".a".)
+                    u64 found_bits = 0;
+                    u32 member = 0;
+                    u32 member_inst = 0;
+                    if (!find_member_through_unnamed(s, layout, word.ident, 0, &found_bits, &member, &member_inst) || found_bits % 8 != 0) {
+                        fail(e, "a list of initializers of this form");
+                        return 0;
+                    }
+                    QualType member_type = decl_type(s, member, member_inst);
+                    Scalar sc = member_type != 0 && !is_unresolved(s, member_type) ? scalar_of(s, member_type) : Scalar{};
+                    bool bits_field = false;
+                    field_bit_width(s, member, member_inst, &bits_field);
+                    if (sc.kind == kNone || sc.kind == kVoid || bits_field || p->nodes.data[dn.last].kind == NodeKind::InitList) {
+                        fail(e, "a list of initializers for a member of this kind");
+                        return 0;
+                    }
+                    Val value = convert(e, rvalue_for(e, dn.last, member_type & ~kQualMask), member_type & ~kQualMask, false);
+                    store(e, value, offset_address(e, to, found_bits / 8));
+                    continue;
                 }
             } else {
             bool inner_done = false;
@@ -13713,15 +13756,15 @@ u32 list_items_into(Emit* e, u32 first_item, Str to, QualType type, bool elided)
                 if (p->decls.data[here].kind == DeclKind::Class && p->decls.data[here].name == 0) {
                     Why inner_why = Why::None;
                     const RecordLayout* inner = layout_of(s, here, layout->inst, &inner_why);
-                    for (u32 k = 0; inner != nullptr && k < inner->field_count && !inner_done; ++k) {
-                        u32 member = s->field_decls.data[inner->first_field + k];
-                        if (p->decls.data[member].kind != DeclKind::Field || p->decls.data[member].name != word.ident) continue;
-                        QualType member_type = decl_type(s, member, inner->inst);
+                    u64 inner_bits = 0;
+                    u32 member = 0;
+                    u32 member_inst = 0;
+                    if (find_member_through_unnamed(s, inner, word.ident, 0, &inner_bits, &member, &member_inst)) {
+                        QualType member_type = decl_type(s, member, member_inst);
                         Scalar sc = member_type != 0 && !is_unresolved(s, member_type) ? scalar_of(s, member_type) : Scalar{};
                         bool bits_field = false;
-                        field_bit_width(s, member, inner->inst, &bits_field);
+                        field_bit_width(s, member, member_inst, &bits_field);
                         u64 outer_bits = s->field_offsets.data[layout->first_field + index];
-                        u64 inner_bits = s->field_offsets.data[inner->first_field + k];
                         // (Or an object, ".Statement = { .Cursor = c }": made from what is written.)
                         bool object = sc.kind == kNone && member_type != 0 && !is_unresolved(s, member_type) && canonical_type(s, member_type).kind == TypeKind::Record;
                         if ((!object && (sc.kind == kNone || sc.kind == kVoid || p->nodes.data[dn.last].kind == NodeKind::InitList)) || bits_field || outer_bits % 8 != 0 ||

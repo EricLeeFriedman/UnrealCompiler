@@ -3072,6 +3072,7 @@ lookup/hidden-temp-class6.C
 lookup/koenig10.C
 lookup/koenig11.C
 lookup/koenig12.C
+lookup/koenig13.C
 lookup/koenig14.C
 lookup/koenig2.C
 lookup/koenig3.C

@@ -4,6 +4,7 @@ DRs/dr1511-2.C
 DRs/dr1693-1.C
 DRs/dr1778.C
 DRs/dr188.C
+DRs/dr1940.C
 DRs/dr2137-2.C
 DRs/dr2237-2.C
 DRs/dr2237-3.C
@@ -88,6 +89,7 @@ conversion/cond3.C
 conversion/cond6.C
 conversion/memfn1.C
 conversion/op2.C
+conversion/op6.C
 conversion/pr59879.C
 conversion/ptrmem1.C
 conversion/real-to-int1.C
@@ -636,6 +638,8 @@ cpp0x/error5.C
 cpp0x/explicit13.C
 cpp0x/explicit14.C
 cpp0x/extern_template-3.C
+cpp0x/extern_template-4.C
+cpp0x/extern_template-5.C
 cpp0x/fallthrough2.C
 cpp0x/fntmpdefarg-partial1.C
 cpp0x/fntmpdefarg1.C
@@ -1166,6 +1170,7 @@ cpp0x/range-for21.C
 cpp0x/range-for22.C
 cpp0x/range-for24.C
 cpp0x/range-for25.C
+cpp0x/range-for32.C
 cpp0x/range-for34.C
 cpp0x/range-for37.C
 cpp0x/range-for38.C
@@ -1607,6 +1612,7 @@ cpp1y/constexpr-union1.C
 cpp1y/constexpr-union2.C
 cpp1y/constexpr-void1.C
 cpp1y/constexpr-void2.C
+cpp1y/context-conv1.C
 cpp1y/cplusplus_1y.C
 cpp1y/decltype-auto3.C
 cpp1y/decltype-auto4.C
@@ -1614,6 +1620,7 @@ cpp1y/decltype-auto6.C
 cpp1y/digit-sep-line.C
 cpp1y/digit-sep-pp-number.C
 cpp1y/digit-sep.C
+cpp1y/dr1560.C
 cpp1y/feat-vla.C
 cpp1y/lambda-conv2.C
 cpp1y/lambda-generic-107437.C
@@ -1789,12 +1796,15 @@ cpp1y/var-templ5.C
 cpp1y/var-templ50.C
 cpp1y/var-templ51.C
 cpp1y/var-templ52.C
+cpp1y/var-templ55.C
 cpp1y/var-templ56.C
 cpp1y/var-templ57.C
 cpp1y/var-templ58a.C
 cpp1y/var-templ6.C
 cpp1y/var-templ62.C
 cpp1y/var-templ63.C
+cpp1y/var-templ68.C
+cpp1y/var-templ68a.C
 cpp1y/var-templ7.C
 cpp1y/var-templ70.C
 cpp1y/var-templ71.C
@@ -2340,8 +2350,10 @@ cpp2a/constexpr-virtual7.C
 cpp2a/constexpr-virtual8.C
 cpp2a/constexpr-virtual9.C
 cpp2a/cplusplus.C
+cpp2a/desig12.C
 cpp2a/desig14.C
 cpp2a/desig17.C
+cpp2a/desig18.C
 cpp2a/desig19.C
 cpp2a/desig22.C
 cpp2a/desig24.C
@@ -2511,6 +2523,7 @@ eh/cleanup2.C
 eh/cleanup3.C
 eh/cleanup4.C
 eh/comdat1.C
+eh/cond2.C
 eh/cond3.C
 eh/crash1.C
 eh/dead1.C
@@ -2550,11 +2563,13 @@ expr/cast7.C
 expr/cast8.C
 expr/cast9.C
 expr/cond14.C
+expr/cond15.C
 expr/cond3.C
 expr/cond4.C
 expr/cond7.C
 expr/const1.C
 expr/crash-1.C
+expr/delete1.C
 expr/discarded1.C
 expr/div-by-zero1.C
 expr/dtor2.C
@@ -2597,6 +2612,7 @@ ext/asm4.C
 ext/asm5.C
 ext/asm6.C
 ext/atomic-1.C
+ext/atomic-2.C
 ext/attr-access-2.C
 ext/attr-aligned01.C
 ext/attr-assume-aligned.C
@@ -2666,6 +2682,7 @@ ext/bitfield1.C
 ext/bitfield6.C
 ext/builtin-bswap1.C
 ext/builtin-has-attribute.C
+ext/builtin-shufflevector-1.C
 ext/builtin-shufflevector-3.C
 ext/builtin-shufflevector-4.C
 ext/builtin12.C
@@ -2682,6 +2699,8 @@ ext/complex2.C
 ext/complex5.C
 ext/complex6.C
 ext/complit13.C
+ext/complit14.C
+ext/complit17.C
 ext/complit2.C
 ext/complit5.C
 ext/complit6.C
@@ -2696,7 +2715,9 @@ ext/dllexport4a.cc
 ext/dllexport5a.cc
 ext/flexarray-subst.C
 ext/flexary1.C
+ext/flexary10.C
 ext/flexary16.C
+ext/flexary24.C
 ext/flexary33.C
 ext/flexary35.C
 ext/flexary38.C
@@ -2774,6 +2795,7 @@ ext/pr53605.C
 ext/pr58834.C
 ext/pr69145-1.C
 ext/pr69145-2-very-long-filename.cc
+ext/pr70571.C
 ext/pr71290.C
 ext/pr83996.C
 ext/pr93998.C
@@ -2832,13 +2854,16 @@ ext/vector16.C
 ext/vector17.C
 ext/vector18.C
 ext/vector25.C
+ext/vector27.C
 ext/vector29.C
 ext/vector3.C
+ext/vector31.C
 ext/vector33.C
 ext/vector4.C
 ext/vector42.C
 ext/vector5.C
 ext/vector7.C
+ext/vector9.C
 ext/visibility/anon10.C
 ext/visibility/anon3.C
 ext/visibility/anon5.C
@@ -2995,7 +3020,9 @@ init/pr109868.C
 init/pr25811-3.C
 init/pr43890.C
 init/pr48859.C
+init/pr53932.C
 init/pr69658.C
+init/pr70501.C
 init/ptrfn1.C
 init/ptrfn3.C
 init/ptrfn4.C
@@ -3030,6 +3057,8 @@ init/void1.C
 init/volatile1.C
 init/volatile2.C
 lookup/anon2.C
+lookup/anon3.C
+lookup/anon4.C
 lookup/anon5.C
 lookup/builtin1.C
 lookup/builtin2.C
@@ -3117,6 +3146,7 @@ lookup/pr84702.C
 lookup/pr84733.C
 lookup/pr84804.C
 lookup/pr84836.C
+lookup/pr84970.C
 lookup/pr85634-2.C
 lookup/pr85634.C
 lookup/pr87269.C
@@ -3386,6 +3416,7 @@ pr64353.C
 pr65049.C
 pr65295.C
 pr66655_1.cc
+pr67989.C
 pr68449.C
 pr68770.C
 pr68831.C
@@ -3406,6 +3437,7 @@ pr82413.C
 pr83979.C
 pr84231.C
 pr85026.C
+pr86159.C
 pr86240.C
 pr86374.C
 pr86696.C
@@ -3577,6 +3609,7 @@ template/conv19.C
 template/conv20.C
 template/conv5.C
 template/conv6.C
+template/conv9.C
 template/crash10.C
 template/crash113.C
 template/crash12.C
@@ -3980,6 +4013,7 @@ template/pr70610.C
 template/pr71406.C
 template/pr71826.C
 template/pr81899.C
+template/pr83988.C
 template/pr84434.C
 template/pr84973-3.C
 template/pr84973.C
@@ -4014,6 +4048,7 @@ template/ptrmem28.C
 template/ptrmem29.C
 template/ptrmem3.C
 template/ptrmem32.C
+template/ptrmem33.C
 template/ptrmem34.C
 template/ptrmem5.C
 template/ptrmem9.C
@@ -4312,6 +4347,7 @@ torture/pr42883.C
 torture/pr42890.C
 torture/pr43879-1_0.C
 torture/pr43880.C
+torture/pr43905.C
 torture/pr44206.C
 torture/pr44809.C
 torture/pr44813.C
@@ -4336,6 +4372,7 @@ torture/pr50672.C
 torture/pr51198.C
 torture/pr51436.C
 torture/pr51482.C
+torture/pr51600.C
 torture/pr51737.C
 torture/pr51959.C
 torture/pr52582.C
@@ -4416,6 +4453,7 @@ torture/pr68470.C
 torture/pr68852.C
 torture/pr69136.C
 torture/pr69851.C
+torture/pr70251.C
 torture/pr71308.C
 torture/pr71405.C
 torture/pr71448.C
@@ -4473,6 +4511,7 @@ torture/pr99777.C
 torture/predcom-1.C
 torture/str_empty.C
 torture/uninit-pr112766.C
+torture/vector-struct-1.C
 tree-ssa/builtin1.C
 tree-ssa/obj-type-ref.C
 tree-ssa/pr15791-1.C
@@ -4738,6 +4777,7 @@ warn/Wparentheses-6.C
 warn/Wparentheses-7.C
 warn/Wparentheses-8.C
 warn/Wparentheses-9.C
+warn/Wplacement-new-size-1.C
 warn/Wplacement-new-size-10.C
 warn/Wplacement-new-size-11.C
 warn/Wplacement-new-size-3.C
@@ -4828,6 +4868,7 @@ warn/Wstring-literal-comparison-2.C
 warn/Wstring-literal-comparison-3.C
 warn/Wstring-literal-comparison-4.C
 warn/Wstringop-overflow-1.C
+warn/Wstringop-overflow-3.C
 warn/Wstringop-overflow-5.C
 warn/Wstringop-overflow-7.C
 warn/Wsubobject-linkage-1.C

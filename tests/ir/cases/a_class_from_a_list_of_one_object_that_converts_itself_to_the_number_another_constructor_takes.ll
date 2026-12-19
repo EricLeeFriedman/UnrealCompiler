@@ -70,11 +70,11 @@ L0:
   %t4 = trunc i64 %t3 to i32
   %t5 = load ptr, ptr %this.addr, align 8
   store i32 %t4, ptr %t5, align 4
-  %t6 = load ptr, ptr %this.addr, align 8
-  %t7 = getelementptr inbounds i8, ptr %t6, i64 4
-  %t8 = load ptr, ptr %v45, align 8
-  %t9 = call ptr @"?begin@?$initializer_list@UCounter@@@std@@QEBAPEBUCounter@@XZ"(ptr %t8)
-  %t10 = call ptr @"??4Counter@@QEAAAEAU0@AEBU0@@Z"(ptr %t7, ptr %t9)
+  %t6 = load ptr, ptr %v45, align 8
+  %t7 = call ptr @"?begin@?$initializer_list@UCounter@@@std@@QEBAPEBUCounter@@XZ"(ptr %t6)
+  %t8 = load ptr, ptr %this.addr, align 8
+  %t9 = getelementptr inbounds i8, ptr %t8, i64 4
+  %t10 = call ptr @"??4Counter@@QEAAAEAU0@AEBU0@@Z"(ptr %t9, ptr %t7)
   %t11 = load ptr, ptr %this.addr, align 8
   ret ptr %t11
 }

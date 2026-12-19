@@ -1,0 +1,12 @@
+int twice(int v) { return v * 2; }
+int thrice(int v) { return v * 3; }
+template <typename T>
+int pick(T v) {
+  int (*f)(T)(twice);
+  return f(v);
+}
+int run() {
+  int (*g)(int)(thrice);
+  int (*h)(int)(&twice);
+  return g(5) * 100 + h(4) * 10 + pick(1);
+}

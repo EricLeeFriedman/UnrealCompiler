@@ -185,6 +185,7 @@ Misc/predefines.c
 Parser/MicrosoftExtensionsInlineAsm.c
 Parser/attr-external-source-symbol-cxx11.cpp
 Parser/c2x-func-prototype.c
+Parser/compound_literal.c
 Parser/cxx-bool.cpp
 Parser/cxx-extern-c-array.cpp
 Parser/cxx-typeof.cpp
@@ -502,6 +503,7 @@ SemaTemplate/gh61159.cpp
 SemaTemplate/instantiate-array.cpp
 SemaTemplate/instantiate-attr.cpp
 SemaTemplate/instantiate-decl-init.cpp
+SemaTemplate/instantiate-declref-ice.cpp
 SemaTemplate/instantiate-deeply.cpp
 SemaTemplate/instantiate-dependent-nested-name.cpp
 SemaTemplate/instantiate-elab-type-specifier.cpp

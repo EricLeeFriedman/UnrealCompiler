@@ -42,14 +42,14 @@ L1:
 L2:
   %t13 = load ptr, ptr %m0, align 8
   store ptr %t13, ptr %v54, align 8
-  %t14 = load ptr, ptr %v54, align 8
   call void @llvm.memset.p0.i64(ptr align 4 %m2, i8 0, i64 8, i1 false)
-  %t15 = load float, ptr %v52, align 4
-  store float %t15, ptr %m2, align 4
-  %t16 = getelementptr inbounds i8, ptr %m2, i64 4
-  %t17 = load float, ptr %v53, align 4
-  store float %t17, ptr %t16, align 4
-  call void @"??YPt@@QEAAXAEBU0@@Z"(ptr %t14, ptr %m2)
+  %t14 = load float, ptr %v52, align 4
+  store float %t14, ptr %m2, align 4
+  %t15 = getelementptr inbounds i8, ptr %m2, i64 4
+  %t16 = load float, ptr %v53, align 4
+  store float %t16, ptr %t15, align 4
+  %t17 = load ptr, ptr %v54, align 8
+  call void @"??YPt@@QEAAXAEBU0@@Z"(ptr %t17, ptr %m2)
   br label %L3
 L3:
   %t18 = load ptr, ptr %m0, align 8
@@ -57,22 +57,22 @@ L3:
   store ptr %t19, ptr %m0, align 8
   br label %L1
 L4:
-  %t20 = sext i32 0 to i64
-  %t21 = mul i64 %t20, 8
-  %t22 = getelementptr inbounds i8, ptr %v51, i64 %t21
   call void @llvm.memset.p0.i64(ptr align 4 %m3, i8 0, i64 8, i1 false)
-  store float 0x3FE0000000000000, ptr %m3, align 4
-  %t23 = getelementptr inbounds i8, ptr %m3, i64 4
-  store float 0x3FE0000000000000, ptr %t23, align 4
-  %t24 = load i64, ptr %m3, align 4
-  %t25 = call ptr @"??ZPt@@QEAAAEAU0@U0@@Z"(ptr %t22, i64 %t24)
+  store float 0x3FD0000000000000, ptr %m3, align 4
+  %t20 = getelementptr inbounds i8, ptr %m3, i64 4
+  %t21 = sitofp i32 0 to float
+  store float %t21, ptr %t20, align 4
+  %t22 = load i64, ptr %m3, align 4
   call void @llvm.memset.p0.i64(ptr align 4 %m4, i8 0, i64 8, i1 false)
-  store float 0x3FD0000000000000, ptr %m4, align 4
-  %t26 = getelementptr inbounds i8, ptr %m4, i64 4
-  %t27 = sitofp i32 0 to float
-  store float %t27, ptr %t26, align 4
-  %t28 = load i64, ptr %m4, align 4
-  %t29 = call ptr @"??ZPt@@QEAAAEAU0@U0@@Z"(ptr %t25, i64 %t28)
+  store float 0x3FE0000000000000, ptr %m4, align 4
+  %t23 = getelementptr inbounds i8, ptr %m4, i64 4
+  store float 0x3FE0000000000000, ptr %t23, align 4
+  %t24 = load i64, ptr %m4, align 4
+  %t25 = sext i32 0 to i64
+  %t26 = mul i64 %t25, 8
+  %t27 = getelementptr inbounds i8, ptr %v51, i64 %t26
+  %t28 = call ptr @"??ZPt@@QEAAAEAU0@U0@@Z"(ptr %t27, i64 %t24)
+  %t29 = call ptr @"??ZPt@@QEAAAEAU0@U0@@Z"(ptr %t28, i64 %t22)
   %t30 = sext i32 0 to i64
   %t31 = mul i64 %t30, 8
   %t32 = getelementptr inbounds i8, ptr %v51, i64 %t31

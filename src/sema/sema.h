@@ -506,6 +506,12 @@ enum class DiagCode : u16 {
     AssignToConst,
     NegativeArraySize,
     ClassRedefined,
+    UnionMembersInitialized,
+    DeclaresNothing,
+    TypedefConflicting,
+    InlineInBlock,
+    StringTooLong,
+    OperatorNeedsClassParameter,
     TypedefRedefined,
     AnonymousBitFieldInit,
     FunctionRedefined,
@@ -516,6 +522,7 @@ enum class DiagCode : u16 {
     FunctionConflicting,
     FunctionWithoutType,
     FunctionOnlyAttribute,
+    IgnoredFunctionAttribute,
     Count,
 };
 struct SemaDiag {

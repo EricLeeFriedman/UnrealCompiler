@@ -1,0 +1,12 @@
+long M[2];
+int run() {
+  long v = 5;
+  long r = 0;
+  __atomic_store(M, &v, 5);
+  long old = __atomic_exchange_n(M, 9, 5);
+  long w = 3;
+  __atomic_exchange(M, &w, &r, 5);
+  long got = 0;
+  __atomic_load(M, &got, 5);
+  return old * 1000 + r * 100 + got;
+}

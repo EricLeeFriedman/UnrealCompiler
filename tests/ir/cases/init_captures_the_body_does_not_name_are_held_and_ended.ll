@@ -127,11 +127,11 @@ L0:
   %v55 = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8
   store ptr %a0, ptr %v55, align 8
-  %t0 = load ptr, ptr %this.addr, align 8
-  %t1 = load ptr, ptr %v55, align 8
-  %t2 = call ptr @"??$Fwd@V<lambda_1>@?0??run@@YAHXZ@@@YA$$QEAV<lambda_1>@?0??run@@YAHXZ@AEAV0?0??1@YAHXZ@@Z"(ptr %t1)
-  %t3 = call ptr @"??0R@@QEAA@$$QEAU0@@Z"(ptr %m0, ptr %t2)
-  %t4 = call ptr @"??$?4V<lambda_1>@?0???$Init@V<lambda_1>@?0??run@@YAHXZ@@Task@@QEAAX$$QEAV0?0??run@@YAHXZ@@Z@@Delegate@@QEAAAEAU0@$$QEAV<lambda_1>@?0???$Init@V<lambda_1>@?0??run@@YAHXZ@@Task@@QEAAX$$QEAV1?0??run@@YAHXZ@@Z@@Z"(ptr %t0, ptr %m0)
+  %t0 = load ptr, ptr %v55, align 8
+  %t1 = call ptr @"??$Fwd@V<lambda_1>@?0??run@@YAHXZ@@@YA$$QEAV<lambda_1>@?0??run@@YAHXZ@AEAV0?0??1@YAHXZ@@Z"(ptr %t0)
+  %t2 = call ptr @"??0R@@QEAA@$$QEAU0@@Z"(ptr %m0, ptr %t1)
+  %t3 = load ptr, ptr %this.addr, align 8
+  %t4 = call ptr @"??$?4V<lambda_1>@?0???$Init@V<lambda_1>@?0??run@@YAHXZ@@Task@@QEAAX$$QEAV0?0??run@@YAHXZ@@Z@@Delegate@@QEAAAEAU0@$$QEAV<lambda_1>@?0???$Init@V<lambda_1>@?0??run@@YAHXZ@@Task@@QEAAX$$QEAV1?0??run@@YAHXZ@@Z@@Z"(ptr %t3, ptr %m0)
   call void @"??1R@@QEAA@XZ"(ptr %m0)
   ret void
 }

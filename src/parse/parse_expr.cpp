@@ -883,7 +883,19 @@ bool parse_primary(Parser* p) {
         case Tok::Utf16StringLiteral:
         case Tok::Utf32StringLiteral: {
             u32 made = node_new(p, NodeKind::String, p->pos);
-            while (is_string_literal(tk(p)) || at_kw(p, Kw::func_name)) bump(p);
+            Str suffix = {};
+            while (is_string_literal(tk(p)) || at_kw(p, Kw::func_name)) {
+                if ((cur(p).flags & kTokHasUdSuffix) && p->tentative == 0) {
+                    // (Adjacent literals with user-defined suffixes must all have the same one.)
+                    Str text = pp_spelling(p->pp, &p->arena, cur(p));
+                    u64 quote = text.len;
+                    while (quote > 0 && text.data[quote - 1] != '"') --quote;
+                    Str mine = quote > 0 ? Str{text.data + quote, text.len - quote} : Str{};
+                    if (mine.len != 0 && suffix.len != 0 && !str_eq(mine, suffix)) fail(p, "differing user-defined suffixes in string literal concatenation");
+                    if (mine.len != 0) suffix = mine;
+                }
+                bump(p);
+            }
             if (made != 0) p->nodes.data[made].extra = p->pos;
             p->node = made;
             return true;

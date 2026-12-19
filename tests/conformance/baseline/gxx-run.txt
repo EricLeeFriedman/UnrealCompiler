@@ -34,6 +34,7 @@ cpp0x/enum3.C
 cpp0x/implicit2.C
 cpp0x/implicit3.C
 cpp0x/inh-ctor21.C
+cpp0x/initlist-array7.C
 cpp0x/initlist-base4.C
 cpp0x/initlist-ctor2.C
 cpp0x/initlist-nrv1.C

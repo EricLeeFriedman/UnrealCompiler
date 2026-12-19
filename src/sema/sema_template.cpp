@@ -2377,8 +2377,11 @@ bool same_trailing_clause(const Sema* s, u32 a_fn, u32 b_fn) {
     for (u32 i = 1; i < 512 && a + i < s->p->toks.count && b + i < s->p->toks.count; ++i) {
         const PpToken& x = tok_at(s, a + i);
         const PpToken& y = tok_at(s, b + i);
+        // (Both end where the clause does, one before a body and the other before a ';', a
+        // declaration and its definition.)
+        auto ends = [](Tok k) { return k == Tok::LBrace || k == Tok::Semi || k == Tok::Equal || k == Tok::Colon; };
+        if (depth == 0 && ends(x.kind) && ends(y.kind)) return true;
         if (x.kind != y.kind || (x.kind == Tok::Identifier && x.ident != y.ident) || (x.kind == Tok::Number && x.length != y.length)) return false;
-        if (depth == 0 && (x.kind == Tok::LBrace || x.kind == Tok::Semi || x.kind == Tok::Equal || x.kind == Tok::Colon)) return true;
         if (x.kind == Tok::LParen || x.kind == Tok::LSquare || x.kind == Tok::LBrace) ++depth;
         if (x.kind == Tok::RParen || x.kind == Tok::RSquare || x.kind == Tok::RBrace) --depth;
     }

@@ -153,11 +153,13 @@ cpp23/subscript13.C
 cpp23/subscript3.C
 cpp23/subscript9.C
 cpp2a/bitfield1.C
+cpp2a/concepts-fn2.C
 cpp2a/concepts-pr84140.C
 cpp2a/consteval1.C
 cpp2a/consteval18.C
 cpp2a/consteval2.C
 cpp2a/consteval27.C
+cpp2a/consteval4.C
 cpp2a/consteval5.C
 cpp2a/constinit9.C
 cpp2a/desig25.C
@@ -235,6 +237,7 @@ init/array33.C
 init/array39.C
 init/array41.C
 init/array41a.C
+init/array51.C
 init/attrib1.C
 init/bitfield2.C
 init/byval1.C

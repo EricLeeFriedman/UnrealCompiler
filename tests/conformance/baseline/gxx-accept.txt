@@ -4224,6 +4224,7 @@ tls/thread_local14-aux.cc
 torture/20080625-1.C
 torture/20090329-1.C
 torture/20090706-1.C
+torture/20120420-1.C
 torture/PR58294.C
 torture/init-list1.C
 torture/ipa-cp-1.C
@@ -4242,6 +4243,7 @@ torture/pr110742.C
 torture/pr115694.C
 torture/pr27218.C
 torture/pr31081-1.C
+torture/pr31081-2.C
 torture/pr31579.C
 torture/pr32304.C
 torture/pr32563.C
@@ -4289,6 +4291,7 @@ torture/pr42704.C
 torture/pr42714.C
 torture/pr42760.C
 torture/pr42871.C
+torture/pr42883.C
 torture/pr42890.C
 torture/pr43879-1_0.C
 torture/pr43880.C
@@ -4320,6 +4323,7 @@ torture/pr51737.C
 torture/pr51959.C
 torture/pr52582.C
 torture/pr52772.C
+torture/pr52918-1.C
 torture/pr52918-2.C
 torture/pr53011.C
 torture/pr53161.C
@@ -4422,6 +4426,7 @@ torture/pr81354.C
 torture/pr81812.C
 torture/pr81987.C
 torture/pr82060.C
+torture/pr82154.C
 torture/pr82902.C
 torture/pr83293.C
 torture/pr83471.C
@@ -4537,6 +4542,7 @@ warn/Warray-bounds-17.C
 warn/Warray-bounds-18.C
 warn/Warray-bounds-19.C
 warn/Warray-bounds-2.C
+warn/Warray-bounds-20.C
 warn/Warray-bounds-21.C
 warn/Warray-bounds-22.C
 warn/Warray-bounds-24.C
@@ -4610,6 +4616,7 @@ warn/Wfree-nonheap-object-2.C
 warn/Wfree-nonheap-object-4.C
 warn/Wfree-nonheap-object-5.C
 warn/Wfree-nonheap-object-6.C
+warn/Wfree-nonheap-object.C
 warn/Wignored-attributes-1.C
 warn/Wignored-attributes-2.C
 warn/Wignored-qualifiers1.C
@@ -4637,6 +4644,7 @@ warn/Wmemset-transposed-args-1.C
 warn/Wmismatched-new-delete-4.C
 warn/Wmismatched-new-delete-6.C
 warn/Wmismatched-new-delete-7.C
+warn/Wmismatched-new-delete.C
 warn/Wmismatched-tags-10.C
 warn/Wmismatched-tags-11.C
 warn/Wmismatched-tags-2.C
@@ -4935,6 +4943,7 @@ warn/Wunused-var-7.C
 warn/Wunused-var-9.C
 warn/Wunused-var30.C
 warn/Wuse-after-free2.C
+warn/Wuse-after-free3.C
 warn/Wuse-after-free4.C
 warn/Wuse-after-free5.C
 warn/Wuseless-cast.C

@@ -270,6 +270,7 @@ struct Module {
     Array<u32> special_kinds;      //   classes with virtual bases the module defines (called by name): the
     Array<u32> special_decls;      //   class, the kSpecial kind, and the declaration that is "= default", or 0
     bool uses_delete;
+    bool uses_delete_plain;       // "operator delete(void*)", called by name
     bool uses_new;                 // "operator new(size_t)", and the three below: the array form, and the two that free
     bool uses_new_array;
     bool uses_delete_array;
@@ -12702,6 +12703,35 @@ Val call_expr(Emit* e, u32 node) {
                 return nothing;
             }
         }
+        // "operator new (n)" and "operator delete (p)" with no declaration in sight: the global
+        // allocation functions every translation unit has.
+        if (p->nodes.data[n.first].next != 0 && p->nodes.data[p->nodes.data[n.first].next].next == 0) {
+            u32 target = n.first;
+            while (p->nodes.data[target].kind == NodeKind::Paren && p->nodes.data[target].first != 0) target = p->nodes.data[target].first;
+            u32 op = p->nodes.data[target].kind == NodeKind::Name && p->nodes.data[target].ref == 0 ? operator_function_name(s, p->nodes.data[target].tok) : 0;
+            if (op == kNameOperatorNew || op == kNameOperatorDelete) {
+                Val arg = rvalue(e, p->nodes.data[n.first].next);
+                if (e->why != nullptr) return Val{};
+                Val made = {};
+                if (op == kNameOperatorNew) {
+                    Str bytes = to_scalar(e, arg, Scalar{kInt, 64, false}, false);
+                    if (e->why != nullptr) return Val{};
+                    ensure_block(e);
+                    made.text = temp_name(e);
+                    putf(e->out, "  %.*s = call noundef nonnull ptr @\"??2@YAPEAX_K@Z\"(i64 %.*s)\n", S(made.text), S(bytes));
+                    e->m->uses_new = true;
+                    made.type = type_pointer(s, type_builtin(s, Builtin::Void));
+                    made.scalar = Scalar{kPointer, 64, false};
+                    return made;
+                }
+                ensure_block(e);
+                putf(e->out, "  call void @\"??3@YAXPEAX@Z\"(ptr %.*s)\n", S(arg.text));
+                e->m->uses_delete_plain = true;
+                made.type = type_builtin(s, Builtin::Void);
+                made.scalar = Scalar{kVoid, 0, false};
+                return made;
+            }
+        }
         // One of the compiler's own functions, perhaps.
         u32 named = n.first;
         while (p->nodes.data[named].kind == NodeKind::Paren && p->nodes.data[named].first != 0) named = p->nodes.data[named].first;
@@ -22300,6 +22330,19 @@ Val closure_call(Emit* e, u32 node, u32 object_node, const TArg* explicit_types,
     // would make one.)
     Str into = e->into;
     e->into = Str{};
+    // (A call of a consteval lambda is its value, worked out here, as a consteval function's is:
+    // "__builtin_is_constant_evaluated()" in its body is then true.)
+    if (object_node == 0) {
+        QualType called = body_expr(&e->typer, n.first).type;
+        const Type cc = called != 0 ? canonical_type(s, called) : Type{};
+        if (cc.kind == TypeKind::Closure && lambda_is_consteval(s, cc.a)) {
+            QualType type = body_expr(&e->typer, node).type;
+            Scalar scalar = scalar_of(s, type);
+            Value value = {};
+            Why why = Why::None;
+            if ((scalar.kind == kInt || scalar.kind == kBool) && eval_node(s, node, e->typer.env, &value, &why)) return constant_of(e, type, value);
+        }
+    }
     // (The closure first: a lambda called where it is written is made, and generated, here.)
     Val object = expr(e, object_node != 0 ? object_node : n.first);
     if (e->why != nullptr) return Val{};
@@ -23888,6 +23931,11 @@ void emit_array_variable(Module* m, u32 var, QualType type) {
         } else {
             put(m->out, str_lit("zeroinitializer"));
         }
+    } else if (member_pointers) {
+        // (Written elements: each a null (-1) or a member's offset, as the object's bytes.)
+        arena_reset_to(m->out, start);
+        emit_global_made(m, var, type, 0);
+        return;
     } else if (p->nodes.data[d.init].kind == NodeKind::InitList) {
         put(m->out, str_lit("["));
         bool ok = true;
@@ -24897,8 +24945,13 @@ static bool image_scalar(Emit* e, ConstImage* image, QualType type, u32 node, u6
         if (bytes != 4) return false;
         u64 v = 0;
         TArg given = {};
+        Value zero = {};
+        Why zero_why = Why::None;
         if (p->nodes.data[inner].kind == NodeKind::Nullptr) {
             v = 0xFFFFFFFFu;
+        } else if (p->nodes.data[inner].kind == NodeKind::Number && scalar_of(s, body_expr(&e->typer, inner).type).kind == kInt &&
+                   eval_node(s, inner, e->typer.env, &zero, &zero_why) && zero.bits == 0) {
+            v = 0xFFFFFFFFu;  // (a null pointer constant, "{ 0 }")
         } else if (function_address_to(s, inner, e->typer.env, 0, &given, 0) && given.reserved == kArgMember &&
                    canonical_type(s, given.type).kind == TypeKind::MemberPointer &&
                    (canonical(s, canonical_type(s, given.type).a) & ~kQualMask) == (canonical(s, tc.a) & ~kQualMask)) {
@@ -30131,6 +30184,7 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
     if (m->uses_delete) declare_once(out, m, str_lit("dso_local void @\"??3@YAXPEAX_K@Z\"(ptr, i64)"));
     if (m->uses_new_aligned) declare_once(out, m, str_lit("dso_local noundef nonnull ptr @\"??2@YAPEAX_KW4align_val_t@std@@@Z\"(i64, i64)"));
     if (m->uses_delete_aligned) declare_once(out, m, str_lit("dso_local void @\"??3@YAXPEAX_KW4align_val_t@std@@@Z\"(ptr, i64, i64)"));
+    if (m->uses_delete_plain) declare_once(out, m, str_lit("dso_local void @\"??3@YAXPEAX@Z\"(ptr)"));
     if (m->uses_new) declare_once(out, m, str_lit("dso_local noundef nonnull ptr @\"??2@YAPEAX_K@Z\"(i64)"));
     if (m->uses_new_array) declare_once(out, m, str_lit("dso_local noundef nonnull ptr @\"??_U@YAPEAX_K@Z\"(i64)"));
     if (m->uses_delete_array) declare_once(out, m, str_lit("dso_local void @\"??_V@YAXPEAX@Z\"(ptr)"));

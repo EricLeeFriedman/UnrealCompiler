@@ -608,6 +608,7 @@ u32 function_definition(Sema* s, u32 fn, u32 inst) {
     // A later declaration in the same namespace.
     const u32* latest = p->names.find((u64{pd.scope} << 32) | pd.name);
     u32 steps = 0;
+    u32 loose_later = 0;
     for (u32 x = latest != nullptr ? *latest : 0; x != 0 && steps < 256; x = p->decls.data[x].prev_named, ++steps) {
         const Decl& xd = p->decls.data[x];
         if (x == placed || xd.kind != pd.kind || xd.scope != pd.scope) continue;
@@ -615,8 +616,13 @@ u32 function_definition(Sema* s, u32 fn, u32 inst) {
         // and then "static void f(int i) { ... }".)
         if (p->lang_c && !is_template && xd.init != 0 && p->nodes.data[xd.init].kind == NodeKind::Body) return x;
         u32 other = is_template ? xd.target : x;
-        if (defines(s, fn, other, inst, &type)) return other;
+        if (defines(s, fn, other, inst, &type)) {
+            // (The one whose requires-clause is written as `fn`'s, among several of one type.)
+            if (same_trailing_clause(s, fn, other)) return other;
+            if (loose_later == 0) loose_later = other;
+        }
     }
+    if (loose_later != 0) return loose_later;
     if (p->scopes.data[pd.scope].kind != ScopeKind::Class) {
         if (p->scopes.data[pd.scope].kind != ScopeKind::Namespace) return fn;
         // A function (or function template) of a namespace defined outside it by a qualified
@@ -637,6 +643,7 @@ u32 function_definition(Sema* s, u32 fn, u32 inst) {
                          !is_explicit_specialization(s, scope_owner);
     outside_definitions(s);
     const u32* head = s->outside_defs.find((u64{pd.scope} << 32) | pd.name);
+    u32 loose = 0;
     for (u32 at = head != nullptr ? *head : 0; at != 0; at = s->outside_list.data[at - 1].inst) {
         u32 x = s->outside_list.data[at - 1].decl;
         const Decl& xd = p->decls.data[x];
@@ -652,8 +659,15 @@ u32 function_definition(Sema* s, u32 fn, u32 inst) {
         // declared, holds what is written for its fellow specializations too: its own are
         // those written with its arguments.)
         if (owner_partial && other != 0 && !qualifier_is_primary(s, other) && !qualifier_is_spec(s, other, scope_owner)) continue;
-        if (defines(s, fn, other, inst, &type)) return other;
+        if (defines(s, fn, other, inst, &type)) {
+            // (Of several of one type, "void g() requires C<T>" and "void g() requires (!C<T>)": the
+            // one whose requires-clause is written as `fn`'s; any, if none is, as its template
+            // parameters may be named otherwise.)
+            if (same_trailing_clause(s, fn, other)) return other;
+            if (loose == 0) loose = other;
+        }
     }
+    if (loose != 0) return loose;
     // A member of a partial specialization defined outside it, "C<T, void>::f": among the
     // class template's own, those whose qualifier is not its parameters.
     u32 owner = p->scopes.data[pd.scope].owner;
@@ -2243,6 +2257,24 @@ u32 capture_mode(Sema* s, u32 lambda, u32 name) {
     return by_default;
 }
 
+// Whether the lambda's specifiers (after its parameters, before its body) say `keyword`.
+static bool lambda_says(Sema* s, u32 lambda, Kw keyword) {
+    u32 tok = skip_group(s, s->p->nodes.data[lambda].tok, s->p->toks.count);
+    u32 limit = s->p->toks.count;
+    if (tok < limit && tok_is(s, tok, Tok::Less)) {
+        u32 after = skip_template_args(s, tok);
+        if (after != 0) tok = after;
+    }
+    if (tok < limit && tok_is(s, tok, Tok::LParen)) tok = skip_group(s, tok, limit);
+    for (u32 steps = 0; tok < limit && steps < 64; ++tok, ++steps) {
+        const PpToken& t = tok_at(s, tok);
+        if (t.kind == Tok::LBrace || t.kind == Tok::Arrow) return false;
+        if (kw_of(t) == keyword) return true;
+        if (t.kind == Tok::LParen || t.kind == Tok::LSquare) tok = skip_group(s, tok, limit) - 1;
+    }
+    return false;
+}
+
 // Whether the lambda is declared mutable: its call operator is then not const.
 bool lambda_is_mutable(Sema* s, u32 lambda) {
     u32 tok = skip_group(s, s->p->nodes.data[lambda].tok, s->p->toks.count);
@@ -2410,6 +2442,9 @@ u32 lambda_pack_param(Sema* s, u32 lambda) {
 
 // Whether the lambda's parameters end in a C ellipsis, "[X](...) { return X; }" (Sequencer's
 // FChannelGroupModel tooltip): it takes any number of arguments past its own.
+// Whether the lambda is declared consteval: a call of it is a constant evaluation.
+bool lambda_is_consteval(Sema* s, u32 lambda) { return lambda_says(s, lambda, Kw::consteval_); }
+
 bool lambda_c_variadic(Sema* s, u32 lambda) {
     const Parser* p = s->p;
     const Node& n = p->nodes.data[lambda];
@@ -6317,6 +6352,13 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
             } else {
                 r = resolve_call(s, t->function, 0, name.ident, 0, nullptr, adl_args, argc, true, nullptr, 0);
             }
+            if (r.kind == Overload::None && operator_name >= kNameOperatorNew && operator_name <= kNameOperatorDeleteArray && argc == 1) {
+                // The global allocation functions are declared in every translation unit
+                // ([basic.stc.dynamic]/2): "operator new(n)" and "operator delete(p)" with no <new>.
+                bool allocates = operator_name == kNameOperatorNew || operator_name == kNameOperatorNewArray;
+                s->callees.put(node_key(t, node), u64{0xFFFFFFFEu} << 32);
+                return allocates ? prvalue(type_pointer(s, type_builtin(s, Builtin::Void))) : prvalue(type_builtin(s, Builtin::Void));
+            }
             if (r.kind == Overload::None) t->invalid = true;
             // (Being judged, a call no candidate is certainly the best for is not well-formed, as
             // below: "decltype(operator<<(declval<PrintStream&>(), declval<C>()))" of an enum,
@@ -7675,6 +7717,12 @@ static bool declares_constructor(Sema* s, u32 def) {
 
 }  // namespace
 
+// At "operator": the operator function's name (see operator_name_at), for the code generator.
+u32 operator_function_name(Sema* s, u32 tok) {
+    return operator_name_at(s, tok);
+}
+
+
 bool assignment_members(Sema* s, QualType self, bool* declares, bool* can_move, bool* templates) {
     const Parser* p = s->p;
     const Type c = canonical_type(s, self);
@@ -8290,6 +8338,46 @@ static void check_redefinition(Sema* s, u32 decl) {
             return;
         }
         return;
+    }
+    if (is_function && p->lang_c && d.name != 0 && d.name < kNameSpecial && d.prev_named != 0 && !(d.flags & (kDeclTemplated | kDeclSpecialization | kDeclFriend | kDeclHidden | kDeclLambda | kDeclPack | kDeclLocal))) {
+        // A function of a C file declared again with another type, "void f(int); void f(long);": the return type, the number of
+        // parameters, whether they end in "...", or a parameter, between two declarations that both have a prototype.
+        const Scope& fhome = p->scopes.data[d.scope];
+        if (fhome.kind == ScopeKind::Namespace && !declared_with_attribute_list(s, decl)) {
+            QualType mine = decl_type(s, decl, 0);
+            if (mine != 0 && !is_unresolved(s, mine) && canonical_type(s, mine).kind == TypeKind::Function) {
+                for (u32 before = d.prev_named, steps = 0; before != 0 && steps < 256; before = p->decls.data[before].prev_named, ++steps) {
+                    const Decl& o = p->decls.data[before];
+                    if (o.scope != d.scope || o.kind != DeclKind::Function || (o.flags & (kDeclTemplated | kDeclSpecialization | kDeclFriend | kDeclHidden | kDeclLambda | kDeclPack | kDeclLocal))) continue;
+                    if (declared_with_attribute_list(s, before)) continue;
+                    QualType theirs = decl_type(s, before, 0);
+                    if (theirs == 0 || is_unresolved(s, theirs) || canonical_type(s, theirs).kind != TypeKind::Function) continue;
+                    const Type& fa = canonical_type(s, mine);
+                    const Type& fb = canonical_type(s, theirs);
+                    if (fa.a == 0 || fb.a == 0 || is_unresolved(s, fa.a) || is_unresolved(s, fb.a)) continue;
+                    bool conflict = variable_types_conflict(s, canonical(s, fa.a) & ~kQualMask, canonical(s, fb.a) & ~kQualMask, true, 0);
+                    if (!conflict && !((fa.flags | fb.flags) & kTypeNoProto)) {
+                        if ((fa.flags ^ fb.flags) & kTypeVariadic) conflict = true;
+                        else if (fa.c != fb.c) conflict = true;
+                        else {
+                            for (u32 k = 0; k < fa.c && !conflict; ++k) {
+                                QualType pa = s->type_lists.data[fa.b + k];
+                                QualType pb = s->type_lists.data[fb.b + k];
+                                if (pa == 0 || pb == 0 || is_unresolved(s, pa) || is_unresolved(s, pb)) continue;
+                                // (A union may be a transparent union, which is compatible with each of its members.)
+                                const Type& ca = canonical_type(s, pa);
+                                const Type& cb = canonical_type(s, pb);
+                                if ((ca.kind == TypeKind::Record && (p->decls.data[ca.a].flags & kDeclUnion)) || (cb.kind == TypeKind::Record && (p->decls.data[cb.a].flags & kDeclUnion))) continue;
+                                conflict = variable_types_conflict(s, canonical(s, pa) & ~kQualMask, canonical(s, pb) & ~kQualMask, true, 0);
+                            }
+                        }
+                    }
+                    if (!conflict) continue;
+                    sema_report(s, d.tok, DiagSeverity::Error, DiagCode::FunctionConflicting);
+                    return;
+                }
+            }
+        }
     }
     if ((!is_class && !is_function) || !(d.flags & kDeclDefinition) || d.name == 0) return;
     if (d.flags & (kDeclTemplated | kDeclSpecialization | kDeclFriend | kDeclHidden | kDeclLambda | kDeclPack)) return;

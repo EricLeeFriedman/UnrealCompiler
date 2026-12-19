@@ -6480,7 +6480,10 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
                 // (Or one defined outside the class for every instance with no initializer: each
                 // object file that uses an instance's makes it, as the declaration in the class
                 // says, and the program keeps one.)
-                u32 outside = placed && d.init == 0 && !is_reference(s, declared) ? sema_template_member_definition(s, decl) : 0;
+                u32 outside = placed && d.init == 0 ? sema_template_member_definition(s, decl) : 0;
+                // (Or a reference whose definition's initializer the declaration found carries, an
+                // instance the program explicitly instantiates: that one.)
+                if (placed && d.init != 0 && is_reference(s, declared) && !has_specifier(s, decl, Kw::inline_) && !has_specifier(s, decl, Kw::constexpr_)) outside = decl;
                 if (outside != 0 && p->decls.data[outside].init == 0) {
                     if (!made_at_start(e, decl, member_inst, declared)) return fail(e, "a static member of a class template's instance that is not made when the program starts");
                     defined_here = false;
@@ -6520,9 +6523,20 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
                     if (!made_at_start(e, decl, member_inst, declared)) return fail(e, "a static inline member of a class template's instance that is not made when the program starts");
                     defined_here = false;
                 }
-                Str member_name = placed && !defined_here && !is_reference(s, declared) ? mangled(e, decl, member_inst) : Str{};
+                bool reference_member = is_reference(s, declared);
+                Str member_name = placed && !defined_here && (!reference_member || outside != 0) ? mangled(e, decl, member_inst) : Str{};
                 if (member_name.len == 0) return fail(e, "a static member of a class template");
                 note_used(e->m, member_name, decl, member_inst, false);
+                if (reference_member) {
+                    // A reference, made when the program starts, holds the address of what it
+                    // is bound to: that is the value.
+                    ensure_block(e);
+                    v.text = temp_name(e);
+                    putf(e->out, "  %.*s = load ptr, ptr @\"%.*s\", align 8%c", S(v.text), S(member_name), 10);
+                    v.type = canonical_type(s, declared).a;
+                    v.scalar = scalar_of(s, v.type);
+                    return v;
+                }
                 char* member_text = static_cast<char*>(arena_push(e->scratch, member_name.len + 3, 1));
                 member_text[0] = '@';
                 member_text[1] = '"';

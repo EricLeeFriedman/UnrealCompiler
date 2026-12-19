@@ -287,6 +287,7 @@ Parser/namelookup-bug-1.c
 Parser/namelookup-bug-2.c
 Parser/namespace-alias-attr.cpp
 Parser/offsetof.c
+Parser/parenthesis-balance.cpp
 Parser/parmvardecl_conversion.c
 Parser/pointer-arithmetic.c
 Parser/pragma-options.cpp
@@ -520,6 +521,7 @@ SemaCXX/crash-GH10518.cpp
 SemaCXX/crash-GH121274.cpp
 SemaCXX/cxx0x-constexpr-const.cpp
 SemaCXX/cxx11-unused.cpp
+SemaCXX/cxx1z-init-statement.cpp
 SemaCXX/cxx20-constinit.cpp
 SemaCXX/cxx23-assume-disabled.cpp
 SemaCXX/cxx2a-lambda-equals-this.cpp

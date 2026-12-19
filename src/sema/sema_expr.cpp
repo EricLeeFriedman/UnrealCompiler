@@ -4108,7 +4108,7 @@ static bool name_is_undeclared(Typer* t, const Node& n) {
         if (!strtab_find(&pp->session->idents, str_lit("__STDC_VERSION__"), &version) || version.value >= pp->macro_of.count || pp->macro_of.data[version.value] == 0) return !sema_name_is_declared(s, word.ident);
         return true;
     }
-    return !sema_name_is_declared(s, word.ident);
+    return !sema_name_is_declared_outside_blocks(s, word.ident);
 }
 
 // "N::f" where N is a namespace and the parser found no declaration of that name in it (nor in

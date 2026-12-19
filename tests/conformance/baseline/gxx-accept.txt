@@ -1169,6 +1169,7 @@ cpp0x/range-for21.C
 cpp0x/range-for22.C
 cpp0x/range-for24.C
 cpp0x/range-for25.C
+cpp0x/range-for32.C
 cpp0x/range-for34.C
 cpp0x/range-for37.C
 cpp0x/range-for38.C
@@ -2697,6 +2698,8 @@ ext/complex2.C
 ext/complex5.C
 ext/complex6.C
 ext/complit13.C
+ext/complit14.C
+ext/complit17.C
 ext/complit2.C
 ext/complit5.C
 ext/complit6.C

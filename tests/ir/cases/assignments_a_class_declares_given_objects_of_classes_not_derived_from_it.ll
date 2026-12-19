@@ -42,9 +42,9 @@ L0:
   %v27 = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8
   store ptr %a0, ptr %v27, align 8
-  %t0 = load ptr, ptr %this.addr, align 8
-  %t1 = load ptr, ptr %v27, align 8
-  %t2 = call ptr @"??4Planes@@QEAAAEAU0@AEBUDesc@@@Z"(ptr %t0, ptr %t1)
+  %t0 = load ptr, ptr %v27, align 8
+  %t1 = load ptr, ptr %this.addr, align 8
+  %t2 = call ptr @"??4Planes@@QEAAAEAU0@AEBUDesc@@@Z"(ptr %t1, ptr %t0)
   ret void
 }
 

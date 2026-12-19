@@ -15,9 +15,9 @@ L0:
   store i32 0, ptr %t3, align 4
   %t4 = getelementptr inbounds i8, ptr %v46, i64 36
   store i32 0, ptr %t4, align 4
-  %t5 = getelementptr inbounds i8, ptr %v46, i64 16
-  %t6 = call ptr @"??0Buf@@QEAA@H@Z"(ptr %m0, i32 3)
-  %t7 = call ptr @"??4Buf@@QEAAAEAU0@$$QEAU0@@Z"(ptr %t5, ptr %m0)
+  %t5 = call ptr @"??0Buf@@QEAA@H@Z"(ptr %m0, i32 3)
+  %t6 = getelementptr inbounds i8, ptr %v46, i64 16
+  %t7 = call ptr @"??4Buf@@QEAAAEAU0@$$QEAU0@@Z"(ptr %t6, ptr %m0)
   call void @"??1Buf@@QEAA@XZ"(ptr %m0)
   %t8 = call ptr @"??0Buf@@QEAA@H@Z"(ptr %m1, i32 5)
   %t9 = call ptr @"??4Buf@@QEAAAEAU0@$$QEAU0@@Z"(ptr %v46, ptr %m1)

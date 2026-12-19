@@ -53,9 +53,9 @@ L0:
   %v34 = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8
   store ptr %a0, ptr %v34, align 8
-  %t0 = load ptr, ptr %this.addr, align 8
-  %t1 = load ptr, ptr %v34, align 8
-  %t2 = call ptr @"??4?$NP@UUO@@@@QEAAAEAU0@PEAUUO@@@Z"(ptr %t0, ptr %t1)
+  %t0 = load ptr, ptr %v34, align 8
+  %t1 = load ptr, ptr %this.addr, align 8
+  %t2 = call ptr @"??4?$NP@UUO@@@@QEAAAEAU0@PEAUUO@@@Z"(ptr %t1, ptr %t0)
   ret void
 }
 

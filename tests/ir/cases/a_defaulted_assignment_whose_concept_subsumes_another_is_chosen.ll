@@ -52,9 +52,9 @@ L0:
   %v23 = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8
   store ptr %a0, ptr %v23, align 8
-  %t0 = load ptr, ptr %this.addr, align 8
-  %t1 = load ptr, ptr %v23, align 8
-  %t2 = call ptr @"??4Odd@@QEAAAEAU0@AEBU0@@Z"(ptr %t0, ptr %t1)
+  %t0 = load ptr, ptr %v23, align 8
+  %t1 = load ptr, ptr %this.addr, align 8
+  %t2 = call ptr @"??4Odd@@QEAAAEAU0@AEBU0@@Z"(ptr %t1, ptr %t0)
   %t3 = load ptr, ptr %v23, align 8
   %t4 = getelementptr inbounds i8, ptr %t3, i64 4
   %t5 = load i32, ptr %t4, align 4

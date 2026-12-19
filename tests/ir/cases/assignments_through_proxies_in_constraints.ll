@@ -3,17 +3,17 @@ target triple = "x86_64-pc-windows-msvc"
 
 define dso_local i32 @"?run@@YAHXZ"() {
 L0:
-  %m0 = alloca [8 x i8], align 8
-  %m1 = alloca [4 x i8], align 4
+  %m0 = alloca [4 x i8], align 4
+  %m1 = alloca [8 x i8], align 8
   %v43 = alloca i32, align 4
   %v44 = alloca [8 x i8], align 8
   %v45 = alloca i32, align 4
   store i32 0, ptr %v43, align 4
   call void @llvm.memset.p0.i64(ptr align 8 %v44, i8 0, i64 8, i1 false)
   store ptr %v43, ptr %v44, align 8
-  call void @"??Dout_it@@QEBA?AUproxy@@XZ"(ptr %v44, ptr sret([8 x i8]) align 8 %m0)
-  store i32 7, ptr %m1, align 4
-  call void @"??$?4H@proxy@@QEBAX$$QEAH@Z"(ptr %m0, ptr %m1)
+  store i32 7, ptr %m0, align 4
+  call void @"??Dout_it@@QEBA?AUproxy@@XZ"(ptr %v44, ptr sret([8 x i8]) align 8 %m1)
+  call void @"??$?4H@proxy@@QEBAX$$QEAH@Z"(ptr %m1, ptr %m0)
   store i32 0, ptr %v45, align 4
   %t0 = load i32, ptr %v45, align 4
   %t1 = add nsw i32 %t0, 10
@@ -36,19 +36,6 @@ L0:
   ret i32 %t14
 }
 
-define linkonce_odr dso_local void @"??Dout_it@@QEBA?AUproxy@@XZ"(ptr %this, ptr sret([8 x i8]) align 8 %ret) comdat {
-L0:
-  %this.addr = alloca ptr, align 8
-  store ptr %this, ptr %this.addr, align 8
-  call void @llvm.memset.p0.i64(ptr align 8 %ret, i8 0, i64 8, i1 false)
-  %t0 = load ptr, ptr %this.addr, align 8
-  %t1 = load ptr, ptr %t0, align 8
-  store ptr %t1, ptr %ret, align 8
-  ret void
-}
-
-$"??Dout_it@@QEBA?AUproxy@@XZ" = comdat any
-
 define linkonce_odr dso_local void @"??$?4H@proxy@@QEBAX$$QEAH@Z"(ptr %this, ptr %a0) comdat {
 L0:
   %this.addr = alloca ptr, align 8
@@ -64,6 +51,19 @@ L0:
 }
 
 $"??$?4H@proxy@@QEBAX$$QEAH@Z" = comdat any
+
+define linkonce_odr dso_local void @"??Dout_it@@QEBA?AUproxy@@XZ"(ptr %this, ptr sret([8 x i8]) align 8 %ret) comdat {
+L0:
+  %this.addr = alloca ptr, align 8
+  store ptr %this, ptr %this.addr, align 8
+  call void @llvm.memset.p0.i64(ptr align 8 %ret, i8 0, i64 8, i1 false)
+  %t0 = load ptr, ptr %this.addr, align 8
+  %t1 = load ptr, ptr %t0, align 8
+  store ptr %t1, ptr %ret, align 8
+  ret void
+}
+
+$"??Dout_it@@QEBA?AUproxy@@XZ" = comdat any
 
 define linkonce_odr dso_local i32 @"??$pick@AEBH@@YAHXZ"() comdat {
 L0:

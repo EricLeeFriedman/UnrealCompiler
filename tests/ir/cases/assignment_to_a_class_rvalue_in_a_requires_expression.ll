@@ -32,29 +32,16 @@ L0:
   store i32 7, ptr %v37, align 4
   call void @llvm.memset.p0.i64(ptr align 8 %v38, i8 0, i64 8, i1 false)
   store ptr %v36, ptr %v38, align 8
-  call void @"??DIter@@QEBA?AUProxy@@XZ"(ptr %v38, ptr sret([8 x i8]) align 8 %m0)
-  call void @llvm.memset.p0.i64(ptr align 8 %m1, i8 0, i64 8, i1 false)
-  store ptr %v37, ptr %m1, align 8
-  %t12 = call ptr @"??4Proxy@@QEBAAEBU0@AEBU0@@Z"(ptr %m0, ptr %m1)
+  call void @llvm.memset.p0.i64(ptr align 8 %m0, i8 0, i64 8, i1 false)
+  store ptr %v37, ptr %m0, align 8
+  call void @"??DIter@@QEBA?AUProxy@@XZ"(ptr %v38, ptr sret([8 x i8]) align 8 %m1)
+  %t12 = call ptr @"??4Proxy@@QEBAAEBU0@AEBU0@@Z"(ptr %m1, ptr %m0)
   %t13 = load i32, ptr %v35, align 4
   %t14 = load i32, ptr %v36, align 4
   %t15 = mul nsw i32 %t14, 10
   %t16 = add nsw i32 %t13, %t15
   ret i32 %t16
 }
-
-define linkonce_odr dso_local void @"??DIter@@QEBA?AUProxy@@XZ"(ptr %this, ptr sret([8 x i8]) align 8 %ret) comdat {
-L0:
-  %this.addr = alloca ptr, align 8
-  store ptr %this, ptr %this.addr, align 8
-  call void @llvm.memset.p0.i64(ptr align 8 %ret, i8 0, i64 8, i1 false)
-  %t0 = load ptr, ptr %this.addr, align 8
-  %t1 = load ptr, ptr %t0, align 8
-  store ptr %t1, ptr %ret, align 8
-  ret void
-}
-
-$"??DIter@@QEBA?AUProxy@@XZ" = comdat any
 
 define linkonce_odr dso_local ptr @"??4Proxy@@QEBAAEBU0@AEBU0@@Z"(ptr %this, ptr %a0) comdat {
 L0:
@@ -73,6 +60,19 @@ L0:
 }
 
 $"??4Proxy@@QEBAAEBU0@AEBU0@@Z" = comdat any
+
+define linkonce_odr dso_local void @"??DIter@@QEBA?AUProxy@@XZ"(ptr %this, ptr sret([8 x i8]) align 8 %ret) comdat {
+L0:
+  %this.addr = alloca ptr, align 8
+  store ptr %this, ptr %this.addr, align 8
+  call void @llvm.memset.p0.i64(ptr align 8 %ret, i8 0, i64 8, i1 false)
+  %t0 = load ptr, ptr %this.addr, align 8
+  %t1 = load ptr, ptr %t0, align 8
+  store ptr %t1, ptr %ret, align 8
+  ret void
+}
+
+$"??DIter@@QEBA?AUProxy@@XZ" = comdat any
 
 declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)
 

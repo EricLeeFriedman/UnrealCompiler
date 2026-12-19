@@ -196,18 +196,18 @@ L0:
   %v93 = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8
   store ptr %a0, ptr %v93, align 8
-  %t0 = load ptr, ptr %this.addr, align 8
-  %t1 = load ptr, ptr %this.addr, align 8
-  %t2 = getelementptr inbounds i8, ptr %t1, i64 256
-  %t3 = load i32, ptr %t2, align 4
-  %t4 = add nsw i32 %t3, 1
-  store i32 %t4, ptr %t2, align 4
-  %t5 = sext i32 %t3 to i64
-  %t6 = mul i64 %t5, 64
-  %t7 = getelementptr inbounds i8, ptr %t0, i64 %t6
-  %t8 = load ptr, ptr %v93, align 8
-  %t9 = call ptr @"??$mv@UFunc@@@@YA$$QEAUFunc@@AEAU0@@Z"(ptr %t8)
-  %t10 = call ptr @"??4Func@@QEAAAEAU0@$$QEAU0@@Z"(ptr %t7, ptr %t9)
+  %t0 = load ptr, ptr %v93, align 8
+  %t1 = call ptr @"??$mv@UFunc@@@@YA$$QEAUFunc@@AEAU0@@Z"(ptr %t0)
+  %t2 = load ptr, ptr %this.addr, align 8
+  %t3 = load ptr, ptr %this.addr, align 8
+  %t4 = getelementptr inbounds i8, ptr %t3, i64 256
+  %t5 = load i32, ptr %t4, align 4
+  %t6 = add nsw i32 %t5, 1
+  store i32 %t6, ptr %t4, align 4
+  %t7 = sext i32 %t5 to i64
+  %t8 = mul i64 %t7, 64
+  %t9 = getelementptr inbounds i8, ptr %t2, i64 %t8
+  %t10 = call ptr @"??4Func@@QEAAAEAU0@$$QEAU0@@Z"(ptr %t9, ptr %t1)
   call void @"??1Func@@QEAA@XZ"(ptr %a0)
   ret void
 }

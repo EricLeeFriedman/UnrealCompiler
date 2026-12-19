@@ -84,6 +84,7 @@ cpp0x/rvo.C
 cpp0x/temp-extend1.C
 cpp0x/union3.C
 cpp0x/variadic-init.C
+cpp0x/variadic-value1.C
 cpp0x/variadic68.C
 cpp0x/variadic70.C
 cpp0x/variadic80.C
@@ -132,6 +133,7 @@ cpp1z/decomp5.C
 cpp1z/decomp7.C
 cpp1z/decomp8.C
 cpp1z/decomp9.C
+cpp1z/eval-order3.C
 cpp1z/fold-lambda.C
 cpp1z/inh-ctor38.C
 cpp1z/init-statement3.C
@@ -291,6 +293,7 @@ parse/ambig11.C
 parse/fn-typedef1.C
 parse/functor1.C
 pr106687.C
+pr94920-1.C
 pr98499.C
 tc1/dr128.C
 tc1/dr185.C
@@ -301,6 +304,7 @@ template/array13.C
 template/call1.C
 template/const1.C
 template/conv2.C
+template/conv3.C
 template/ctor2.C
 template/deduce1.C
 template/friend18.C

@@ -115,11 +115,15 @@ bool template_args_then_scope(Parser* p) {
     return ok;
 }
 
-// "a.x<int>;": arguments after a member's name that end the expression (a name before a
-// comparison "a.x < b > ;" would have nothing to compare with).
+// "a.x<int>;": arguments after a member's name that end the expression, or are followed by an
+// operator (a name before a comparison "a.x < b > ;" would have nothing to compare with).
 bool guess_member_variable_template_args(Parser* p) {
     Mark mark = look_begin(p);
-    bool ok = parse_template_args(p) && (at(p, Tok::Semi) || at(p, Tok::RParen));
+    // (Or an operator or another separator after them, "a.x<int> + 4", "a.x<T> && b": the member
+    // is a template of that name, which the declarations say some class has.)
+    bool ok = parse_template_args(p) && (at(p, Tok::Semi) || at(p, Tok::RParen) || at(p, Tok::Comma) || at(p, Tok::RSquare) || at(p, Tok::RBrace) ||
+                                         at(p, Tok::Question) || at(p, Tok::Colon) || at(p, Tok::AmpAmp) || at(p, Tok::PipePipe) || at(p, Tok::EqualEqual) ||
+                                         at(p, Tok::ExclaimEqual) || at(p, Tok::Plus) || at(p, Tok::Minus) || at(p, Tok::Star) || at(p, Tok::Slash));
     look_end(p, mark);
     return ok;
 }
@@ -818,6 +822,10 @@ bool parse_new(Parser* p) {
     if (ok) {
         if (at(p, Tok::LParen)) {
             u32 init = node_new(p, NodeKind::ParenInit, p->pos);
+            // "new char[]()": an array of no written bound, which empty parentheses give none.
+            if (!typed && p->tentative == 0 && p->pos >= 2 && p->toks.data[p->pos - 1].kind == Tok::RSquare && p->toks.data[p->pos - 2].kind == Tok::LSquare && peek(p).kind == Tok::RParen) {
+                fail(p, "cannot determine allocated array size from initializer");
+            }
             bump(p);
             ok = parse_expression_list(p, Tok::RParen);
             if (ok) {
@@ -879,7 +887,19 @@ bool parse_primary(Parser* p) {
         case Tok::Utf16StringLiteral:
         case Tok::Utf32StringLiteral: {
             u32 made = node_new(p, NodeKind::String, p->pos);
-            while (is_string_literal(tk(p)) || at_kw(p, Kw::func_name)) bump(p);
+            Str suffix = {};
+            while (is_string_literal(tk(p)) || at_kw(p, Kw::func_name)) {
+                if ((cur(p).flags & kTokHasUdSuffix) && p->tentative == 0) {
+                    // (Adjacent literals with user-defined suffixes must all have the same one.)
+                    Str text = pp_spelling(p->pp, &p->arena, cur(p));
+                    u64 quote = text.len;
+                    while (quote > 0 && text.data[quote - 1] != '"') --quote;
+                    Str mine = quote > 0 ? Str{text.data + quote, text.len - quote} : Str{};
+                    if (mine.len != 0 && suffix.len != 0 && !str_eq(mine, suffix)) fail(p, "differing user-defined suffixes in string literal concatenation");
+                    if (mine.len != 0) suffix = mine;
+                }
+                bump(p);
+            }
             if (made != 0) p->nodes.data[made].extra = p->pos;
             p->node = made;
             return true;

@@ -1,0 +1,16 @@
+typedef int v4si __attribute__((vector_size(16)));
+
+template <typename T, int... places>
+struct shuffled {
+    static auto shuffle(T a, T b) -> decltype(__builtin_shufflevector(a, b, places...)) {
+        return __builtin_shufflevector(a, b, places...);
+    }
+};
+
+int run() {
+    v4si a = {1, 2, 3, 4};
+    v4si b = {5, 6, 7, 8};
+    v4si c = shuffled<v4si, 0, 1, 4, 5>::shuffle(a, b);
+    // c is {1, 2, 5, 6}
+    return c[0] + c[1] + c[2] - 1;
+}

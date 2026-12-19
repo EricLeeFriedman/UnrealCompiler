@@ -570,6 +570,12 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::DeprecatedCopy: return "the implicit copy constructor of this class is deprecated: it declares a copy assignment operator or a destructor";
         case DiagCode::IncompleteObject: return "a variable or field has the type of a class that is never defined";
         case DiagCode::IncompleteType: return "sizeof or alignof of a class that is never defined";
+        case DiagCode::TypedefConflicting: return "a typedef is declared again as another type";
+        case DiagCode::InlineInBlock: return "a function declared in a block cannot be inline";
+        case DiagCode::StringTooLong: return "a string does not fit the array it initializes";
+        case DiagCode::OperatorNeedsClassParameter: return "an operator function needs a parameter of class or enumeration type";
+        case DiagCode::DeclaresNothing: return "a declaration that declares nothing";
+        case DiagCode::UnionMembersInitialized: return "more than one member of a union has a default member initializer";
         case DiagCode::ClassRedefined: return "a class is defined twice in one scope";
         case DiagCode::AnonymousBitFieldInit: return "an unnamed bit-field cannot have a default member initializer";
         case DiagCode::TypedefRedefined: return "a typedef is declared twice in one class";
@@ -578,6 +584,7 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::LocalRedefined: return "a variable is declared twice in one block";
         case DiagCode::FunctionConflicting: return "a function is declared again with a different type";
         case DiagCode::FunctionOnlyAttribute: return "this attribute applies to functions only";
+        case DiagCode::IgnoredFunctionAttribute: return "this attribute applies to functions only and is ignored here";
         case DiagCode::FunctionWithoutType: return "a function is declared with no type";
         case DiagCode::FunctionRedefined: return "a function is defined twice with the same type";
         case DiagCode::VariableRedefined: return "a variable is defined twice with the same type";

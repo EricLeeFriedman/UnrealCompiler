@@ -78,6 +78,7 @@ CXX/dcl.dcl/dcl.attr/dcl.attr.unused/p1.cpp
 CXX/dcl.dcl/dcl.attr/dcl.attr.unused/p4.cpp
 CXX/dcl.dcl/dcl.enum/p2.cpp
 CXX/dcl.dcl/dcl.spec/dcl.type/dcl.type.decltype/p1.cpp
+CXX/dcl.dcl/dcl.spec/dcl.typedef/p4.cpp
 CXX/dcl.decl/dcl.fct.def/dcl.fct.def.general/p8.cpp
 CXX/dcl.decl/dcl.init/dcl.init.aggr/p7.cpp
 CXX/dcl.decl/dcl.init/dcl.init.general/p16-cxx20.cpp

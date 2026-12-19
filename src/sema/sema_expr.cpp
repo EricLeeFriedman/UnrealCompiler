@@ -8283,6 +8283,20 @@ static void check_redefinition(Sema* s, u32 decl) {
         }
         return;
     }
+    if (d.kind == DeclKind::Typedef && !p->lang_c && d.name != 0 && d.name < kNameSpecial && d.prev_named != 0 && !(d.flags & (kDeclTemplated | kDeclSpecialization | kDeclFriend | kDeclHidden | kDeclLambda | kDeclPack | kDeclLocal))) {
+        // A typedef declared again in one class, "typedef int T; typedef int T;": a class's members are declared once
+        // (unlike a namespace's, where the same type is allowed again).
+        const Scope& thome = p->scopes.data[d.scope];
+        if (thome.kind == ScopeKind::Class && !(thome.flags & kScopeTemplated)) {
+            for (u32 before = d.prev_named, steps = 0; before != 0 && steps < 256; before = p->decls.data[before].prev_named, ++steps) {
+                const Decl& o = p->decls.data[before];
+                if (o.scope != d.scope || o.kind != DeclKind::Typedef || (o.flags & (kDeclTemplated | kDeclSpecialization | kDeclFriend | kDeclHidden | kDeclLambda | kDeclPack | kDeclLocal))) continue;
+                sema_report(s, d.tok, DiagSeverity::Error, DiagCode::TypedefRedefined);
+                return;
+            }
+        }
+        return;
+    }
     if ((d.kind == DeclKind::Var || d.kind == DeclKind::Param) && (d.flags & kDeclLocal)) {
         // A variable declared where another variable (or a parameter) of its name is declared in the
         // same block, "void f(int a) { int a; }". Only the plain cases: no template, extern, typedef.

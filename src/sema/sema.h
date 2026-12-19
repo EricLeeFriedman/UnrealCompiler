@@ -506,6 +506,7 @@ enum class DiagCode : u16 {
     AssignToConst,
     NegativeArraySize,
     ClassRedefined,
+    TypedefRedefined,
     FunctionRedefined,
     VariableRedefined,
     EnumeratorRedefined,

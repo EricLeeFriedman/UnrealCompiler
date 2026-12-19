@@ -4331,6 +4331,7 @@ torture/pr42883.C
 torture/pr42890.C
 torture/pr43879-1_0.C
 torture/pr43880.C
+torture/pr43905.C
 torture/pr44206.C
 torture/pr44809.C
 torture/pr44813.C

@@ -1,0 +1,26 @@
+static int length(const char* s) {
+  int n = 0;
+  while (s[n] != 0) ++n;
+  return n;
+}
+int total = 0;
+namespace N {
+struct C {
+  C();
+  ~C();
+  int operator+(int) const;
+  int operator[](int) const;
+};
+C::C() { total += length(__PRETTY_FUNCTION__); }
+C::~C() { total += length(__PRETTY_FUNCTION__) * 10; }
+int C::operator+(int) const { return length(__PRETTY_FUNCTION__); }
+int C::operator[](int) const { return length(__PRETTY_FUNCTION__); }
+}  // namespace N
+int run() {
+  int r = 0;
+  {
+    N::C c;
+    r = (c + 1) * 100 + c[1];
+  }
+  return r + total;
+}

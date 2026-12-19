@@ -15306,10 +15306,16 @@ Str lambda_function_name(Typer* t, const Node& n, Arena* arena) {
 static Str plain_pretty_function_text(Sema* s, u32 fn, Arena* arena) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[fn];
-    if (d.kind != DeclKind::Function || (d.flags & (kDeclTemplated | kDeclSpecialization | kDeclLambda | kDeclLocal)) || d.name == 0 || d.name >= kNameSpecial) return Str{};
+    // (An operator is named "operator[]", "operator()", "operator+".)
+    const char* operator_text = d.name >= kNameSpecial ? operator_name_text(d.name) : nullptr;
+    if (d.kind != DeclKind::Function || (d.flags & (kDeclTemplated | kDeclSpecialization | kDeclLambda | kDeclLocal)) || d.name == 0 ||
+        (d.name >= kNameSpecial && operator_text == nullptr && d.name != kNameConstructor && d.name != kNameDestructor)) {
+        return Str{};
+    }
+    bool structor = d.name == kNameConstructor || d.name == kNameDestructor;
     QualType type = decl_type(s, fn, 0);
     const Type ft = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type) : Type{};
-    if (ft.kind != TypeKind::Function || (ft.flags & (kTypeVariadic | kTypeVolatile | kTypeRefLValue | kTypeRefRValue)) || ft.a == 0 || is_unresolved(s, ft.a)) return Str{};
+    if (ft.kind != TypeKind::Function || (ft.flags & (kTypeVariadic | kTypeVolatile | kTypeRefLValue | kTypeRefRValue)) || (!structor && (ft.a == 0 || is_unresolved(s, ft.a)))) return Str{};
     u32 chain[32] = {};
     u32 depth = 0;
     for (u32 sc = d.scope; sc > 1; sc = p->scopes.data[sc].parent) {
@@ -15336,14 +15342,25 @@ static Str plain_pretty_function_text(Sema* s, u32 fn, Arena* arena) {
     if (declared == 0) return Str{};
     if (member && has_specifier(s, declared, Kw::static_)) put(str_lit("static "));
     if (member && has_specifier(s, declared, Kw::virtual_)) put(str_lit("virtual "));
-    put_type(ft.a);
-    put(str_lit(" "));
+    if (!structor) {
+        put_type(ft.a);
+        put(str_lit(" "));
+    }
     for (u32 i = depth; i-- > 0;) {
         const Decl& scope = p->decls.data[chain[i]];
         put(scope.name == 0 || scope.name == kNameAnonNamespace ? str_lit("(anonymous namespace)") : ident_text(s, scope.name));
         put(str_lit("::"));
     }
-    put(ident_text(s, d.name));
+    if (structor) {
+        if (depth == 0 || p->scopes.data[d.scope].kind != ScopeKind::Class) return Str{};
+        if (d.name == kNameDestructor) put(str_lit("~"));
+        put(ident_text(s, p->decls.data[chain[0]].name));
+    } else if (operator_text != nullptr) {
+        put(str_lit("operator"));
+        put(str_from_cstr(operator_text));
+    } else {
+        put(ident_text(s, d.name));
+    }
     put(str_lit("("));
     for (u32 i = 0; i < ft.c; ++i) {
         if (i != 0) put(str_lit(", "));

@@ -482,6 +482,8 @@ enum class DiagCode : u16 {
     JumpOutsideLoop,
     CaseOutsideSwitch,
     UndeclaredLabel,
+    LabelRedefined,
+    MultipleDefaults,
     IncompleteObject,
     UnusedVariable,
     FormatMissingArguments,

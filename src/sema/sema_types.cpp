@@ -552,6 +552,8 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::JumpOutsideLoop: return "break or continue is not in a loop (or a switch, for break)";
         case DiagCode::CaseOutsideSwitch: return "case or default is not in a switch";
         case DiagCode::UndeclaredLabel: return "goto names a label that is not in the function";
+        case DiagCode::MultipleDefaults: return "a switch with more than one default label";
+        case DiagCode::LabelRedefined: return "a label of this name is already in the function";
         case DiagCode::VirtualInUnion: return "a union has a virtual function";
         case DiagCode::StaticMemberInLocalClass: return "a static data member is declared in a class defined inside a function";
         case DiagCode::TemplateInLocalClass: return "a template is declared in a class defined inside a function";

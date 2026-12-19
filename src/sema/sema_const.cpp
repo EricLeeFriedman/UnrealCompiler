@@ -8670,6 +8670,11 @@ int param_constraint_holds(Sema* s, u32 param, const TArg& argument, Env env) {
     return v.bits != 0 ? 1 : 0;
 }
 
+bool resolve_name_node(Sema* s, u32 node, Env env, u32* decl, u32* inst) {
+    Eval e = {s, env, Why::None, nullptr, 0};
+    return resolve_name(&e, s->p->nodes.data[node], decl, inst);
+}
+
 bool eval_node(Sema* s, u32 node, Env env, Value* out, Why* why) {
     Eval e = {s, env, Why::None, nullptr, 0};
     // (A floating value is the evaluator's own: what asks for a value here reads its bits as

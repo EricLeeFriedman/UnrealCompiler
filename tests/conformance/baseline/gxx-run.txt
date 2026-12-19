@@ -316,6 +316,7 @@ template/new11.C
 template/non-dependent1.C
 template/partial1.C
 template/ptrmem30.C
+template/qualified-id2.C
 template/qualttp16.C
 template/sfinae15.C
 template/spec10.C

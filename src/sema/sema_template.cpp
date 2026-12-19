@@ -4965,7 +4965,7 @@ namespace {
 // The variable of static storage that expression `node` names, "perm4", or whose address it
 // takes, "&x" (*address set): as a kArgVariable argument. False if it is neither. (A named
 // variable is taken so only where its type is an array or a class: a number named is its value.)
-bool static_variable_arg(Sema* s, u32 node, TArg* out, bool any_type = false) {
+bool static_variable_arg(Sema* s, u32 node, Env env, TArg* out, bool any_type = false) {
     const Parser* p = s->p;
     while (p->nodes.data[node].kind == NodeKind::Paren && p->nodes.data[node].first != 0) node = p->nodes.data[node].first;
     bool address = p->nodes.data[node].kind == NodeKind::Unary && p->nodes.data[node].op == static_cast<u16>(Tok::Amp);
@@ -4973,8 +4973,15 @@ bool static_variable_arg(Sema* s, u32 node, TArg* out, bool any_type = false) {
     const Node& n = p->nodes.data[node];
     if (node == 0 || n.kind != NodeKind::Name || n.ref == 0) return false;
     const Decl& d = p->decls.data[n.ref];
-    if (d.kind != DeclKind::Var || (d.flags & (kDeclLocal | kDeclTemplated | kDeclSpecialization)) || p->scopes.data[d.scope].kind != ScopeKind::Namespace) return false;
-    QualType type = decl_type(s, n.ref, 0);
+    u32 decl = n.ref;
+    u32 inst = 0;
+    if (d.kind == DeclKind::Var && !(d.flags & kDeclLocal) && p->scopes.data[d.scope].kind == ScopeKind::Class) {
+        // A static data member, "S::c" or "D<int>::c": in the instance of its class the name says.
+        if (!resolve_name_node(s, node, env, &decl, &inst)) return false;
+    } else if (d.kind != DeclKind::Var || (d.flags & (kDeclLocal | kDeclTemplated | kDeclSpecialization)) || p->scopes.data[d.scope].kind != ScopeKind::Namespace) {
+        return false;
+    }
+    QualType type = decl_type(s, decl, inst);
     if (type == 0 || is_unresolved(s, type)) return false;
     TypeKind kind = canonical_type(s, type).kind;
     if (!address && !any_type && kind != TypeKind::Array && kind != TypeKind::Record) return false;
@@ -4982,7 +4989,7 @@ bool static_variable_arg(Sema* s, u32 node, TArg* out, bool any_type = false) {
     out->kind = ArgKind::Value;
     out->reserved = kArgVariable;
     out->type = address ? type_pointer(s, canonical(s, type)) : canonical(s, type);
-    out->value = n.ref;
+    out->value = decl | (u64{inst} << 32);
     return true;
 }
 
@@ -5025,7 +5032,7 @@ bool read_one_arg(Sema* s, u32 first, u32 end, Env env, TArg* out, Why* why) {
         if (string_arg(s, *node, out)) return true;
         // A variable, for a parameter that is a reference or a pointer (convert_arg makes it its
         // value for one that is not).
-        if (static_variable_arg(s, *node, out)) return true;
+        if (static_variable_arg(s, *node, env, out)) return true;
         Value v = {};
         Why w = Why::None;
         bool evaluated = eval_node(s, *node, env, &v, &w);
@@ -5081,7 +5088,7 @@ bool read_one_arg(Sema* s, u32 first, u32 end, Env env, TArg* out, Why* why) {
         }
         // A variable of a number that is no constant, for a parameter that is a reference to one,
         // "A<n>" of "template <int& V>": the variable itself.
-        if (w != Why::Dependent && static_variable_arg(s, *node, out, true)) return true;
+        if (w != Why::Dependent && static_variable_arg(s, *node, env, out, true)) return true;
         // An object of a class made here, "V{3}": kept in Sema::const_cells.
         if (w != Why::Dependent && object_value_arg(s, *node, env, out)) return true;
         const Node& n = p->nodes.data[*node];

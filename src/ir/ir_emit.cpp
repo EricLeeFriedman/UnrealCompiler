@@ -424,6 +424,8 @@ struct Emit {
     bool delegate;         // set for one object made: by the constructor that hands it to another,
                            //   which is told the object is whole as this one was ("%is_most_derived")
     bool delegate_call;    // set for one call of a constructor: as `delegate`, for that call
+    u32 forced_member;     // a static member a template's pointer parameter names: its declaration, and
+    u32 forced_member_inst;  // the instance of its class; 0 if none, else the name being emitted is that member
     bool object_last;      // set for one call of a member function: the arguments are evaluated before the object
                            //   (C++17's "b = a" and "b += a": the right operand first)
     u32 call_site;         // while a call's default arguments are generated: the call's token, which is
@@ -6156,6 +6158,11 @@ Val member_function_value(Emit* e, u32 decl, u32 inst, QualType type) {
 // instance of the class it is in. (A member of an object that is only named, so that nothing
 // is left out by not working the object out.)
 static bool static_member_named(Emit* e, u32 node, u32* decl, u32* inst) {
+    if (e->forced_member != 0) {
+        *decl = e->forced_member;
+        *inst = e->forced_member_inst;
+        return true;
+    }
     const Node& n = e->s->p->nodes.data[node];
     if (n.kind == NodeKind::Name) return body_name(&e->typer, node, decl, inst);
     if (n.kind != NodeKind::Member || n.first == 0) return false;
@@ -6219,7 +6226,15 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
         }
         if (find_binding(s, e->typer.env.inst, decl, &given) && given.kind == ArgKind::Value && given.reserved == kArgVariable) {
             // A variable it refers to: that variable; its address, for a pointer.
+            u32 saved_member = e->forced_member;
+            u32 saved_member_inst = e->forced_member_inst;
+            if ((given.value >> 32) != 0) {
+                e->forced_member = static_cast<u32>(given.value);
+                e->forced_member_inst = static_cast<u32>(given.value >> 32);
+            }
             Val variable = declared_expr(e, node, static_cast<u32>(given.value));
+            e->forced_member = saved_member;
+            e->forced_member_inst = saved_member_inst;
             if (e->why != nullptr || canonical_type(s, given.type).kind != TypeKind::Pointer) return variable;
             if (!variable.is_lvalue) return fail(e, "a template's pointer parameter to a variable with no address");
             variable.is_lvalue = false;

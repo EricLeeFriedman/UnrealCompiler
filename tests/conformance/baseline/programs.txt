@@ -1481,6 +1481,7 @@ lldb/test/API/lang/cpp/multiple-inheritance/main.cpp
 lldb/test/API/lang/cpp/namespace/main.cpp
 lldb/test/API/lang/cpp/namespace/ns.cpp
 lldb/test/API/lang/cpp/namespace/ns2.cpp
+lldb/test/API/lang/cpp/namespace/ns3.cpp
 lldb/test/API/lang/cpp/namespace_conflicts/main.cpp
 lldb/test/API/lang/cpp/namespace_definitions/a.cpp
 lldb/test/API/lang/cpp/namespace_definitions/b.cpp

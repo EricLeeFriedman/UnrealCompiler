@@ -2696,7 +2696,7 @@ void linked_scopes(const Parser* p, u32 scope, u32* out, u32* count, u32 cap, bo
 // around both ([namespace.udir]/2): appended to `later`, with that namespace's scope as `inst`.
 // ("using namespace BlueprintDslTest;" in namespace Scope, beside Scope's unnamed namespace's
 // PrintOf: BlueprintDslTest::PrintOf is as if global, hidden by the unnamed one's.)
-static void nearby_scopes(const Parser* p, u32 level, u32 scope, u32* out, u32* count, u32 cap, Entity* later, u32* later_count, u32 later_cap) {
+static void nearby_scopes(const Parser* p, u32 level, u32 scope, u32* out, u32* count, u32 cap, Entity* later, u32* later_count, u32 later_cap, u32 before) {
     for (u32 i = 0; i < *count; ++i) {
         if (out[i] == scope) return;
     }
@@ -2705,6 +2705,8 @@ static void nearby_scopes(const Parser* p, u32 level, u32 scope, u32* out, u32* 
     for (u32 l = p->scopes.data[scope].first_link; l != 0; l = p->links.data[l].next) {
         u32 linked = p->links.data[l].scope;
         if (p->scopes.data[linked].kind != ScopeKind::Namespace) continue;
+        // (A using-directive written after the call does not count for it.)
+        if (before != 0 && p->links.data[l].tok >= before) continue;
         u32 around = level;
         for (; around != 0; around = p->scopes.data[around].parent) {
             u32 in = linked;
@@ -2712,7 +2714,7 @@ static void nearby_scopes(const Parser* p, u32 level, u32 scope, u32* out, u32* 
             if (in == around) break;
         }
         if (around == level || around == 0) {
-            nearby_scopes(p, level, linked, out, count, cap, later, later_count, later_cap);
+            nearby_scopes(p, level, linked, out, count, cap, later, later_count, later_cap, before);
             continue;
         }
         bool known = false;
@@ -2943,17 +2945,19 @@ void add_nonmember_candidates(Set* set, u32 from, u32 name, const Expr* args, u3
     u32 local_count = block_directives(s, from, set->before != 0 ? set->before : set->directives_at, local, 16);
     // Unqualified lookup: of what is declared before the call, where that is known.
     set->phase = set->before != 0 ? 1 : 0;
+    // (Not for an instance's calls: the directives written before the point it is made at count there.)
+    const u32 limit = set->adl_all ? 0 : set->before;
     Entity later[16] = {};  // `decl` a namespace's scope, `inst` the scope of the namespace its names are looked up in
     u32 later_count = 0;
     for (u32 sc = from != 0 ? p->decls.data[from].scope : 0; sc != 0; sc = p->scopes.data[sc].parent) {
         if (p->scopes.data[sc].kind != ScopeKind::Namespace) continue;
         u32 level[32] = {};
         u32 level_count = 0;
-        nearby_scopes(p, sc, sc, level, &level_count, 32, later, &later_count, 16);
+        nearby_scopes(p, sc, sc, level, &level_count, 32, later, &later_count, 16, limit);
         // (And those of namespaces a using-directive further in names, which are as if declared
         // here, the nearest namespace around both.)
         for (u32 i = 0; i < later_count; ++i) {
-            if (later[i].inst == sc) nearby_scopes(p, sc, later[i].decl, level, &level_count, 32, later, &later_count, 16);
+            if (later[i].inst == sc) nearby_scopes(p, sc, later[i].decl, level, &level_count, 32, later, &later_count, 16, limit);
         }
         // (A using-directive in the function's body: the namespace's names are as if declared
         // in the nearest namespace around both the function and it.)

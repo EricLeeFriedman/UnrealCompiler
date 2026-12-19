@@ -4025,6 +4025,14 @@ static bool name_is_undeclared(Typer* t, const Node& n) {
          (n.tok >= 3 && tok_is(s, n.tok - 1, Tok::Star) && tok_is(s, n.tok - 2, Tok::LParen) && tok_is(s, n.tok - 3, Tok::RParen)))) {
         return false;
     }
+    // (In C a name is looked up in the scopes around it only: one declared elsewhere, in another block or function, is not found.)
+    if (s->p->lang_c) {
+        // (Not C90, where "if (x > sizeof(enum {a, b}))" declares them in the block around the "if".)
+        StrId version = {};
+        const Pp* pp = s->p->pp;
+        if (!strtab_find(&pp->session->idents, str_lit("__STDC_VERSION__"), &version) || version.value >= pp->macro_of.count || pp->macro_of.data[version.value] == 0) return !sema_name_is_declared(s, word.ident);
+        return true;
+    }
     return !sema_name_is_declared(s, word.ident);
 }
 
@@ -15967,6 +15975,36 @@ static void check_return_values(Sema* s, Typer* t, QualType type, u32 node, u32 
     }
 }
 
+// In C, the expressions a function body has as statements: an expression statement, a condition, a "return" operand, typed
+// as an expression in a body is, so that the errors found in them are found here (a name that is declared nowhere).
+static void type_c_statements(Sema* s, Typer* t, u32 node, u32 depth) {
+    const Parser* p = s->p;
+    for (; node != 0; node = p->nodes.data[node].next) {
+        const Node& n = p->nodes.data[node];
+        switch (n.kind) {
+            case NodeKind::Return:
+                if (n.first != 0) type_expr(t, n.first, 0);
+                continue;
+            case NodeKind::Body: case NodeKind::Compound: case NodeKind::If: case NodeKind::Switch: case NodeKind::While: case NodeKind::Do:
+            case NodeKind::For: case NodeKind::Label: case NodeKind::Case: case NodeKind::Default:
+                if (depth < 100) type_c_statements(s, t, n.first, depth + 1);
+                break;
+            default:
+                if (n.kind >= NodeKind::Number && n.kind < NodeKind::Type && n.kind != NodeKind::Lambda && n.kind != NodeKind::StmtExpr) type_expr(t, node, 0);
+                continue;
+        }
+    }
+}
+
+static void check_c_function_bodies(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if (!p->lang_c || d.kind != DeclKind::Function || d.init == 0 || p->nodes.data[d.init].kind != NodeKind::Body || (d.flags & kDeclHidden)) return;
+    Typer t = {};
+    typer_begin(s, &t, decl);
+    type_c_statements(s, &t, d.init, 0);
+}
+
 static void check_returns(Sema* s, u32 decl) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
@@ -16117,6 +16155,7 @@ Str sema_print_expression_types(Sema* s, Arena* arena) {
     parse_print_bodies(s->p, arena, annotate_expression, &a);
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_constexpr_call(s, decl);
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_returns(s, decl);
+    for (u32 decl = 1; decl < p->decls.count; ++decl) check_c_function_bodies(s, decl);
     // The bodies of the template instances that calls resolved to: typing one may ask for more.
     for (u32 i = 0; i < s->body_insts.count; ++i) {
         Entity body = s->body_insts.data[i];

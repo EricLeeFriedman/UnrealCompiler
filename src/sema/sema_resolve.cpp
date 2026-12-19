@@ -1047,7 +1047,7 @@ QualType read_name_type(Reader* r, u32 written_first = 0) {
 }
 
 bool is_calling_convention(Kw k) {
-    return k == Kw::cdecl_ || k == Kw::stdcall_ || k == Kw::fastcall_ || k == Kw::thiscall_ || k == Kw::vectorcall_;
+    return k == Kw::cdecl_ || k == Kw::stdcall_ || k == Kw::fastcall_ || k == Kw::thiscall_ || k == Kw::vectorcall_ || k == Kw::regcall_ || k == Kw::pascal_;
 }
 
 // A class or enum specifier at `t`, ending at `after`: whether it has a body.
@@ -1165,7 +1165,7 @@ QualType read_specifiers(Reader* r) {
                 case Kw::volatile_: quals |= kQualVolatile; break;
                 case Kw::restrict_: quals |= kQualRestrict; break;
                 case Kw::unaligned: case Kw::ptr32: case Kw::ptr64: case Kw::sptr: case Kw::uptr: case Kw::w64: case Kw::cdecl_:
-                case Kw::stdcall_: case Kw::fastcall_: case Kw::thiscall_: case Kw::vectorcall_: case Kw::typedef_: case Kw::static_:
+                case Kw::stdcall_: case Kw::fastcall_: case Kw::thiscall_: case Kw::vectorcall_: case Kw::regcall_: case Kw::pascal_: case Kw::typedef_: case Kw::static_:
                 case Kw::extern_: case Kw::inline_: case Kw::virtual_: case Kw::friend_: case Kw::constexpr_: case Kw::consteval_:
                 case Kw::constinit_: case Kw::mutable_: case Kw::register_: case Kw::thread_local_: case Kw::thread:
                 case Kw::forceinline: case Kw::noreturn_: case Kw::extension:

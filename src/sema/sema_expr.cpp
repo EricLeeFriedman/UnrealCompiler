@@ -7860,7 +7860,15 @@ Expr binary_expr(Typer* t, const Node& n, u32 depth) {
         }
     }
     if (operands[0].type == 0 || operands[1].type == 0) return unknown();
-    if (op == Tok::ArrowStar || op == Tok::PeriodStar) {
+    // "b->*b" where operator->* takes the two operands is an ordinary operator call, not
+    // the built-in member selection below, which needs a pointer to member on the right.
+    bool user_member_op = false;
+    if (op == Tok::ArrowStar && canonical_type(s, operands[1].type).kind != TypeKind::MemberPointer) {
+        TypeKind k0 = canonical_type(s, operands[0].type).kind;
+        TypeKind k1 = canonical_type(s, operands[1].type).kind;
+        user_member_op = k0 == TypeKind::Record || k1 == TypeKind::Record;
+    }
+    if ((op == Tok::ArrowStar || op == Tok::PeriodStar) && !user_member_op) {
         // "p->*m" and "o.*m": the member m points to, of the object. A member function so
         // named can only be called, and is typed as the function it is.
         const Type mc = canonical_type(s, operands[1].type);
@@ -8501,6 +8509,26 @@ static bool variable_types_conflict(const Sema* s, QualType a, QualType b, bool 
         // (Not a specialization of a template or a class in one: those may be one type that two instances name.)
         case TypeKind::Record: case TypeKind::Enum: return ta.d == 0 && tb.d == 0 && ta.a != tb.a;
         default: return false;
+    }
+}
+
+// "inline" on a typedef, a parameter or a member that is not a function (and in C, on a variable), and a C variable in a block that is
+// thread-local and neither static nor extern: errors, as clang gives them.
+static void check_specifier_use(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if (d.name == 0 || (d.flags & (kDeclHidden | kDeclTemplated | kDeclSpecialization | kDeclFriend))) return;
+    // (A block's variable, in C++ too.)
+    bool block_variable = d.kind == DeclKind::Var && p->scopes.data[d.scope].kind == ScopeKind::Block;
+    bool inline_here = (d.kind == DeclKind::Typedef || d.kind == DeclKind::Param || d.kind == DeclKind::Field || block_variable || (d.kind == DeclKind::Var && p->lang_c)) &&
+                       has_specifier(s, decl, Kw::inline_);
+    if (inline_here && !decl_is_dependent(s, decl)) {
+        sema_report(s, d.tok, DiagSeverity::Error, DiagCode::InlineNotOnFunction);
+        return;
+    }
+    if (p->lang_c && d.kind == DeclKind::Var && p->scopes.data[d.scope].kind == ScopeKind::Block && has_specifier(s, decl, Kw::thread_local_) &&
+        !has_specifier(s, decl, Kw::static_) && !has_specifier(s, decl, Kw::extern_)) {
+        sema_report(s, d.tok, DiagSeverity::Error, DiagCode::ThreadLocalNotGlobal);
     }
 }
 
@@ -16724,6 +16752,7 @@ Str sema_print_expression_types(Sema* s, Arena* arena) {
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_union_virtual(s, decl);
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_local_class_member(s, decl);
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_qualified_friend(s, decl);
+    for (u32 decl = 1; decl < p->decls.count; ++decl) check_specifier_use(s, decl);
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_redefinition(s, decl);
     check_unused_variables(s, arena);
     if (s->options.warnings & kWarnDeprecated) {

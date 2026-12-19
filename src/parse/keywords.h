@@ -30,7 +30,7 @@ namespace uc {
     X(int8, "__int8") X(int16, "__int16") X(int32, "__int32") X(int64, "__int64") X(int128, "__int128") X(int128_t, "__int128_t") X(uint128_t, "__uint128_t") \
     X(float128, "__float128") X(float16, "_Float16") X(complex_, "_Complex") X(bf16, "__bf16") X(declspec, "__declspec") X(attribute, "__attribute__") \
     X(cdecl_, "__cdecl") X(stdcall_, "__stdcall") X(fastcall_, "__fastcall") X(thiscall_, "__thiscall") \
-    X(vectorcall_, "__vectorcall") X(forceinline, "__forceinline") X(ptr32, "__ptr32") X(ptr64, "__ptr64") \
+    X(vectorcall_, "__vectorcall") X(regcall_, "__regcall") X(pascal_, "__pascal") X(forceinline, "__forceinline") X(ptr32, "__ptr32") X(ptr64, "__ptr64") \
     X(sptr, "__sptr") X(uptr, "__uptr") X(w64, "__w64") X(unaligned, "__unaligned") X(restrict_, "__restrict") \
     X(seh_try, "__try") X(seh_except, "__except") X(seh_finally, "__finally") X(seh_leave, "__leave") \
     X(extension, "__extension__") X(typeof_, "__typeof__") X(uuidof, "__uuidof") X(interface_, "__interface") \
@@ -49,7 +49,7 @@ namespace uc {
     X("__alignof", alignof_) X("__alignof__", alignof_) X("_Alignof", alignof_) X("__builtin_alignof", alignof_) \
     X("_Alignas", alignas_) X("__asm", asm_) X("_asm", asm_) X("__asm__", asm_) X("__attribute", attribute) \
     X("_cdecl", cdecl_) X("_stdcall", stdcall_) X("_fastcall", fastcall_) X("_thiscall", thiscall_) \
-    X("_vectorcall", vectorcall_) X("__inline", inline_) X("__inline__", inline_) X("_inline", inline_) \
+    X("_vectorcall", vectorcall_) X("_pascal", pascal_) X("__inline", inline_) X("__inline__", inline_) X("_inline", inline_) \
     X("__restrict__", restrict_) X("__const", const_) X("__const__", const_) X("__volatile", volatile_) \
     X("__volatile__", volatile_) X("__signed", signed_) X("__signed__", signed_) X("__typeof", typeof_) X("__typeof_unqual", typeof_) X("__typeof_unqual__", typeof_) \
     X("__add_rvalue_reference", type_transform) X("__add_pointer", type_transform) X("__remove_cv", type_transform) X("__remove_const", type_transform) X("__remove_volatile", type_transform) X("__remove_cvref", type_transform) X("__remove_reference", type_transform) X("__remove_reference_t", type_transform) X("__remove_pointer", type_transform) X("__remove_extent", type_transform) X("__remove_all_extents", type_transform) X("__decay", type_transform) X("__make_signed", type_transform) X("__make_unsigned", type_transform) \

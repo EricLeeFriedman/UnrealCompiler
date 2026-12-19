@@ -673,6 +673,8 @@ CodeGen/builtins-x86-reduce.c
 CodeGen/builtinshufflevector.c
 CodeGen/builtinshufflevector2.c
 CodeGen/byval-memcpy-elim.c
+CodeGen/c11atomics-ios.c
+CodeGen/c11atomics.c
 CodeGen/calling-conv-ignored.c
 CodeGen/cast-emit.c
 CodeGen/cast.c
@@ -1011,6 +1013,9 @@ CodeGen/push-hidden-visibility-subclass.cpp
 CodeGen/rdpru-builtins.c
 CodeGen/redef-ext-inline.c
 CodeGen/redefine_extname.c
+CodeGen/regcall.c
+CodeGen/regcall2.c
+CodeGen/regcall4.c
 CodeGen/regparm-struct.c
 CodeGen/regparm.c
 CodeGen/relax.c
@@ -1104,6 +1109,7 @@ CodeGen/vfprintf.c
 CodeGen/visibility.c
 CodeGen/vla-2.c
 CodeGen/vla-3.c
+CodeGen/vla-4.c
 CodeGen/vla.c
 CodeGen/vlt_to_pointer.c
 CodeGen/volatile-1.c
@@ -1642,6 +1648,7 @@ CodeGenCXX/mangle-unnamed.cpp
 CodeGenCXX/mangle-variadic-templates.cpp
 CodeGenCXX/mangle-win-ccs.cpp
 CodeGenCXX/mangle-win64-ccs.cpp
+CodeGenCXX/mangle-windows.cpp
 CodeGenCXX/member-data-pointers.cpp
 CodeGenCXX/member-expr-references-variable.cpp
 CodeGenCXX/member-expressions.cpp
@@ -1805,6 +1812,8 @@ CodeGenCXX/ptrauth-type-info-vtable.cpp
 CodeGenCXX/redefine_extname.cpp
 CodeGenCXX/reference-cast.cpp
 CodeGenCXX/reference-temporary-ms.cpp
+CodeGenCXX/regcall.cpp
+CodeGenCXX/regcall4.cpp
 CodeGenCXX/regparm.cpp
 CodeGenCXX/reinterpret-cast.cpp
 CodeGenCXX/rtti-fundamental.cpp

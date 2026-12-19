@@ -19,7 +19,7 @@ bool is_qualifier(Kw k) {
     switch (k) {
         case Kw::const_: case Kw::volatile_: case Kw::restrict_: case Kw::unaligned: case Kw::ptr32: case Kw::ptr64:
         case Kw::sptr: case Kw::uptr: case Kw::w64: case Kw::cdecl_: case Kw::stdcall_: case Kw::fastcall_:
-        case Kw::thiscall_: case Kw::vectorcall_: return true;
+        case Kw::thiscall_: case Kw::vectorcall_: case Kw::regcall_: case Kw::pascal_: return true;
         default: return false;
     }
 }
@@ -1082,7 +1082,7 @@ bool is_grouping(Parser* p, u32 flags) {
     }
     if (next.kind == Tok::Identifier && next.reserved != 0) {
         switch (kw_of(next)) {
-            case Kw::cdecl_: case Kw::stdcall_: case Kw::fastcall_: case Kw::thiscall_: case Kw::vectorcall_:
+            case Kw::cdecl_: case Kw::stdcall_: case Kw::fastcall_: case Kw::thiscall_: case Kw::vectorcall_: case Kw::regcall_: case Kw::pascal_:
             case Kw::operator_: case Kw::attribute: return true;  // ("void (__attribute__((format(printf, 1, 2))) *f)(const char*, ...)")
             default: return false;
         }
@@ -1289,6 +1289,7 @@ bool at_decl_specifier_keyword(Kw k) {
         case Kw::constexpr_: case Kw::constinit_: case Kw::consteval_: case Kw::inline_: case Kw::friend_: case Kw::mutable_:
         case Kw::class_: case Kw::struct_: case Kw::union_: case Kw::interface_: case Kw::enum_: case Kw::forceinline:
         case Kw::virtual_: case Kw::explicit_: case Kw::const_: case Kw::volatile_: case Kw::noreturn_: case Kw::unaligned:
+        case Kw::cdecl_: case Kw::stdcall_: case Kw::fastcall_: case Kw::thiscall_: case Kw::vectorcall_: case Kw::regcall_: case Kw::pascal_:
             return true;
         default: return false;
     }
@@ -1915,6 +1916,8 @@ bool parse_decl_specifiers(Parser* p, DeclSpec* ds, DeclCtx ctx) {
                 case Kw::inline_: case Kw::consteval_: case Kw::constinit_: case Kw::forceinline: case Kw::noreturn_:
                 case Kw::extension: case Kw::const_: case Kw::volatile_: case Kw::restrict_: case Kw::unaligned:
                 case Kw::w64: case Kw::ptr32: case Kw::ptr64: case Kw::sptr: case Kw::uptr:
+                // (A calling convention first, "__stdcall int f();": it names the function's, as it does after the type.)
+                case Kw::cdecl_: case Kw::stdcall_: case Kw::fastcall_: case Kw::thiscall_: case Kw::vectorcall_: case Kw::regcall_: case Kw::pascal_:
                     bump(p);
                     continue;
                 case Kw::explicit_: {
@@ -2763,6 +2766,10 @@ bool starts_declaration(Parser* p) {
             case Kw::using_: case Kw::namespace_: case Kw::static_assert_: case Kw::template_: case Kw::declspec:
             case Kw::attribute: case Kw::alignas_:
                 return true;
+            // ("_Atomic(float) x = 2.0f;": the specifier with a type. "_Atomic x" and the like read as declarations by the specifiers.)
+            case Kw::atomic_:
+                if (peek(p).kind == Tok::LParen) return true;
+                break;
             case Kw::auto_: {
                 if (peek(p).kind == Tok::LBrace) return false;
                 if (peek(p).kind != Tok::LParen) return true;

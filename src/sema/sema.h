@@ -483,6 +483,8 @@ enum class DiagCode : u16 {
     CaseOutsideSwitch,
     UndeclaredLabel,
     LabelRedefined,
+    InlineNotOnFunction,
+    ThreadLocalNotGlobal,
     MultipleDefaults,
     IncompleteObject,
     UnusedVariable,

@@ -4517,6 +4517,16 @@ static bool conversion_named(Typer* t, u32 op_tok, Entity cls, u32* decl, u32* i
         const u32* found = scope != 0 ? p->names.find((u64{scope} << 32) | kNameConversion) : nullptr;
         for (u32 x = found != nullptr ? *found : 0, steps = 0; x != 0 && steps < 64; x = p->decls.data[x].prev_named, ++steps) {
             const Decl& d = p->decls.data[x];
+            if (d.scope == scope && d.kind == DeclKind::FunctionTemplate && d.target != 0) {
+                // "a.operator int()" of "template <class T> operator T()": its instance for it.
+                u32 made = 0;
+                if (deduce_conversion(s, x, env, target, &made) == 1) {
+                    *decl = d.target;
+                    *inst = made;
+                    return true;
+                }
+                continue;
+            }
             if (d.scope != scope || d.kind != DeclKind::Function || (d.flags & kDeclTemplated)) continue;
             QualType converts_to = conversion_target(s, x, env);
             if (converts_to == 0 || is_unresolved(s, converts_to) || canonical(s, converts_to) != canonical(s, target)) continue;

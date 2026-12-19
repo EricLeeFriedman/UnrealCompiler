@@ -135,6 +135,7 @@ cpp1z/fold-lambda.C
 cpp1z/inh-ctor38.C
 cpp1z/init-statement3.C
 cpp1z/init-statement7.C
+cpp1z/lambda-this2.C
 cpp23/charlit-encoding1.C
 cpp23/consteval-if3.C
 cpp23/explicit-obj-basic5.C

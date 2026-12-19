@@ -1,0 +1,15 @@
+struct A {
+    int a, z;
+    A() : a(4), z(0) {}
+    A(const A& x) : a(x.a), z(1) {}
+    int use() {
+        auto c = [*this] { return &a; };
+        auto h = [*this] { return a + z; };
+        auto j = [&] { return a + z; };
+        if (c() == &a) return 0;
+        if (*c() != 4) return 0;
+        if (h() != 5 || j() != 4) return 0;
+        return 7;
+    }
+};
+int run() { A a; return a.use(); }

@@ -21737,7 +21737,7 @@ i32 lambda_info(Emit* e, u32 lambda) {
     u32 this_align = 0;
     if (copy_this) {
         Why this_why = Why::None;
-        if (e->this_class == 0 || !bytes_type(s, e->this_class, 0) || needs_destruction(s, e->this_class, 0) || !sema_size_align(s, e->this_class, &this_bytes, &this_align, &this_why) ||
+        if (e->this_class == 0 || needs_destruction(s, e->this_class, 0) || !sema_size_align(s, e->this_class, &this_bytes, &this_align, &this_why) ||
             this_bytes == 0) {
             fail(e, "a lambda that captures a copy of *this");
             return -1;
@@ -22186,8 +22186,14 @@ Val lambda_expr(Emit* e, u32 node) {
             u32 align = 0;
             Why copy_why = Why::None;
             if (!sema_size_align(s, info.this_class, &bytes, &align, &copy_why)) return fail(e, "a lambda that captures a copy of *this");
-            e->m->uses_memcpy = true;
-            putf(e->out, "  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %.*s, ptr align 1 %.*s, i64 %llu, i1 false)\n", S(field), S(self), static_cast<unsigned long long>(bytes));
+            if (!bytes_type(s, info.this_class, 0)) {
+                // (A class with a copy constructor of its own: the closure's copy is made by it.)
+                copy_object(e, field, self, info.this_class, false, 0);
+                if (e->why != nullptr) return Val{};
+            } else {
+                e->m->uses_memcpy = true;
+                putf(e->out, "  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %.*s, ptr align 1 %.*s, i64 %llu, i1 false)\n", S(field), S(self), static_cast<unsigned long long>(bytes));
+            }
         } else {
             putf(e->out, "  store ptr %.*s, ptr %.*s, align 8\n", S(self), S(field));
         }

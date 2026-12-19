@@ -429,6 +429,23 @@ static bool variable_arg(Sema* s, u32 tmpl, u32 parent, u32 param, const TArg* b
 // How one argument fills one parameter. False with *why if it cannot.
 bool convert_arg(Sema* s, u32 tmpl, u32 parent, u32 param, const TArg* bound, u32 count, const TArg& in, TArg* out, Why* why) {
     *out = in;
+    if (in.kind == ArgKind::Dependent && in.reserved == kArgOverloads && s->p->decls.data[param].kind == DeclKind::TemplateValueParam) {
+        // Functions of several types by one name, for a parameter of a pointer to a function: the one of that
+        // type ("F<f>" of a class's static f(int) beside its f()).
+        QualType want = value_param_type(s, tmpl, parent, param, bound, count);
+        const Type wt = want != 0 && !is_unresolved(s, want) ? canonical_type(s, want) : Type{};
+        if (wt.kind == TypeKind::Pointer || wt.kind == TypeKind::Function) {
+            TArg chosen = in;
+            if (overload_of_type(s, in, wt.kind == TypeKind::Function ? canonical(s, want) & ~kQualMask : canonical(s, wt.a) & ~kQualMask, &chosen)) {
+                *out = chosen;
+                return true;
+            }
+            if (chosen.kind == ArgKind::Dependent && chosen.reserved != kArgOverloads && static_cast<Why>(chosen.value) == Why::Substitution) {
+                *why = Why::Substitution;
+                return false;
+            }
+        }
+    }
     if (in.kind == ArgKind::Dependent || in.kind == ArgKind::Expansion) return true;
     switch (s->p->decls.data[param].kind) {
         case DeclKind::TemplateTypeParam:
@@ -502,6 +519,16 @@ bool default_arg(Sema* s, const TemplateInfo* ti, u32 parent, u32 index, const T
             if ((!evaluated || v.object != 0) && w != Why::Dependent && object_value_arg(s, pd.init, Env{temp, param}, &object)) {
                 // An object of a class, "V Id = V{3}".
                 return convert_arg(s, ti->key, parent, param, bound, count, object, out, why);
+            }
+            if (!evaluated && w != Why::Dependent) {
+                // A function the parameter's type picks, "int (*cmp)(T, T) = cmp1" of a function template cmp1.
+                QualType want = value_param_type(s, ti->key, parent, param, bound, count);
+                const Type wt = want != 0 && !is_unresolved(s, want) ? canonical_type(s, want) : Type{};
+                TArg chosen = {};
+                if (wt.kind == TypeKind::Pointer && canonical_type(s, wt.a).kind == TypeKind::Function &&
+                    function_address_to(s, pd.init, Env{temp, param}, canonical(s, wt.a) & ~kQualMask, &chosen, 0) && chosen.kind == ArgKind::Value) {
+                    return convert_arg(s, ti->key, parent, param, bound, count, chosen, out, why);
+                }
             }
             if (!evaluated) {
                 const Node& n0 = p->nodes.data[pd.init];

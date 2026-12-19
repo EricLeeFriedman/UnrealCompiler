@@ -285,8 +285,10 @@ lookup/using27.C
 lookup/using33.C
 lookup/using36.C
 lookup/using37.C
+lookup/using39.C
 lookup/using42.C
 lookup/using44.C
+lookup/using45.C
 overload/conv-op4.C
 overload/defarg10.C
 parse/ambig11.C

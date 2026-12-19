@@ -15988,6 +15988,45 @@ static void check_returns(Sema* s, u32 decl) {
 // "A() : m(1) {}" where "m" is no member and no base class of A: not found, or a variable or function.
 // "Unknown u;": a variable, field or parameter whose type is the one identifier before its name, and
 // nothing is declared by that name anywhere (so no scope, base class or namespace can supply it).
+// A variable, field or parameter with an attribute that applies to functions only, "int i __attribute__((flatten));" or
+// "[[gnu::flatten]] int i;": an error. Only the attributes whose message is known to be that one.
+static bool function_only_attribute(Sema* s, u32 tok) {
+    const PpToken& word = tok_at(s, tok);
+    if (word.kind != Tok::Identifier || word.reserved != 0) return false;
+    Str text = ident_text(s, word.ident);
+    if (text.len > 4 && text.data[0] == '_' && text.data[1] == '_' && text.data[text.len - 1] == '_' && text.data[text.len - 2] == '_') text = Str{text.data + 2, text.len - 4};
+    return str_eq(text, str_lit("flatten")) || str_eq(text, str_lit("no_split_stack")) || str_eq(text, str_lit("no_speculative_load_hardening")) ||
+           str_eq(text, str_lit("cfi_canonical_jump_table"));
+}
+
+static void check_function_only_attributes(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if ((d.kind != DeclKind::Var && d.kind != DeclKind::Field && d.kind != DeclKind::Param) || (d.name == 0 && d.kind != DeclKind::Param) || (d.flags & (kDeclTemplated | kDeclHidden | kDeclLambda))) return;
+    const DeclSyntax* x = syntax_or_null(s, decl);
+    if (x == nullptr || x->decl_end > p->toks.count) return;
+    for (u32 t = x->spec_first; t < x->decl_end; ++t) {
+        bool gnu = kw_at(s, t) == Kw::attribute && tok_is(s, t + 1, Tok::LParen) && tok_is(s, t + 2, Tok::LParen);
+        bool std_list = tok_is(s, t, Tok::LSquare) && tok_is(s, t + 1, Tok::LSquare);
+        if (!gnu && !std_list) continue;
+        u32 depth = 0;
+        u32 u = t + (gnu ? 1 : 0);
+        for (; u < x->decl_end && u < t + 64; ++u) {
+            if (tok_is(s, u, Tok::LParen) || tok_is(s, u, Tok::LSquare)) ++depth;
+            else if (tok_is(s, u, Tok::RParen) || tok_is(s, u, Tok::RSquare)) {
+                if (depth <= 1) break;
+                --depth;
+            }
+            bool named = function_only_attribute(s, u) && (tok_is(s, u - 1, Tok::LParen) || tok_is(s, u - 1, Tok::Comma) || tok_is(s, u - 1, Tok::LSquare) || tok_is(s, u - 1, Tok::ColonColon));
+            if (named && (!tok_is(s, u - 1, Tok::ColonColon) || (u >= 2 && tok_at(s, u - 2).kind == Tok::Identifier))) {
+                sema_report(s, u, DiagSeverity::Error, DiagCode::FunctionOnlyAttribute);
+                return;
+            }
+        }
+        t = u;
+    }
+}
+
 static void check_unknown_type(Sema* s, u32 decl) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
@@ -16100,6 +16139,7 @@ Str sema_print_expression_types(Sema* s, Arena* arena) {
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_global_initializer(s, decl);
     for (u32 i = 0; i < p->static_asserts.count; ++i) check_static_assert(s, p->static_asserts.data[i]);
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_unknown_type(s, decl);
+    for (u32 decl = 1; decl < p->decls.count; ++decl) check_function_only_attributes(s, decl);
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_using_declaration(s, decl);
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_incomplete_object(s, decl);
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_reference_initialized(s, decl);

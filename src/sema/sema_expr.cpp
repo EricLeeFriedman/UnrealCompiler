@@ -8314,6 +8314,12 @@ static void check_redefinition(Sema* s, u32 decl) {
         }
         return;
     }
+    if (d.kind == DeclKind::Field && d.name == 0 && d.init != 0 && !p->lang_c) {
+        // An unnamed bit-field with a default member initializer, "int : 2 = 1;".
+        const DeclSyntax* bx = syntax_or_null(s, decl);
+        if (bx != nullptr && bx->extra != 0 && !(d.flags & (kDeclTemplated | kDeclHidden))) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::AnonymousBitFieldInit);
+        return;
+    }
     if (d.kind == DeclKind::Typedef && !p->lang_c && d.name != 0 && d.name < kNameSpecial && d.prev_named != 0 && !(d.flags & (kDeclTemplated | kDeclSpecialization | kDeclFriend | kDeclHidden | kDeclLambda | kDeclPack | kDeclLocal))) {
         // A typedef declared again in one class, "typedef int T; typedef int T;": a class's members are declared once
         // (unlike a namespace's, where the same type is allowed again).
@@ -16138,7 +16144,7 @@ static void check_unknown_type(Sema* s, u32 decl) {
     const PpToken& before = tok_at(s, d.tok - 2);
     if (before.kind != Tok::Semi && before.kind != Tok::LBrace && before.kind != Tok::RBrace && before.kind != Tok::LParen && before.kind != Tok::Comma) return;
     Str text = ident_text(s, type.ident);
-    if (text.len == 0 || text.data[0] == '_' || sema_name_is_declared(s, type.ident)) return;
+    if (text.len == 0 || text.data[0] == '_' || (!p->lang_c && sema_name_is_declared(s, type.ident))) return;
     sema_report(s, d.tok - 1, DiagSeverity::Error, DiagCode::UnknownTypeName);
 }
 

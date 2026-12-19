@@ -53,6 +53,7 @@ CXX/basic/basic.stc/basic.stc.dynamic/p2-noexceptions.cpp
 CXX/class.access/class.protected/p1-cxx11.cpp
 CXX/class.derived/class.abstract/p5.cpp
 CXX/class.derived/p2.cpp
+CXX/class/class.bit/p1.cpp
 CXX/class/class.compare/class.compare.default/p5.cpp
 CXX/class/class.friend/p1-ambiguous.cpp
 CXX/class/class.friend/p1-cxx11.cpp
@@ -230,6 +231,7 @@ Misc/predefines.c
 Misc/sloc-usage.cpp
 Misc/verify.c
 Misc/warn-in-system-header.c
+Parser/CompoundStmtScope.c
 Parser/MicrosoftExtensionsInlineAsm.c
 Parser/altivec-bool-128.c
 Parser/argument_redef.c

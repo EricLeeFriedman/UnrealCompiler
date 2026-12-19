@@ -88,6 +88,7 @@ conversion/cond3.C
 conversion/cond6.C
 conversion/memfn1.C
 conversion/op2.C
+conversion/op6.C
 conversion/pr59879.C
 conversion/ptrmem1.C
 conversion/real-to-int1.C
@@ -1606,6 +1607,7 @@ cpp1y/constexpr-union1.C
 cpp1y/constexpr-union2.C
 cpp1y/constexpr-void1.C
 cpp1y/constexpr-void2.C
+cpp1y/context-conv1.C
 cpp1y/cplusplus_1y.C
 cpp1y/decltype-auto3.C
 cpp1y/decltype-auto4.C
@@ -1613,6 +1615,7 @@ cpp1y/decltype-auto6.C
 cpp1y/digit-sep-line.C
 cpp1y/digit-sep-pp-number.C
 cpp1y/digit-sep.C
+cpp1y/dr1560.C
 cpp1y/feat-vla.C
 cpp1y/lambda-conv2.C
 cpp1y/lambda-generic-107437.C
@@ -2510,6 +2513,7 @@ eh/cleanup2.C
 eh/cleanup3.C
 eh/cleanup4.C
 eh/comdat1.C
+eh/cond2.C
 eh/cond3.C
 eh/crash1.C
 eh/dead1.C
@@ -2549,11 +2553,13 @@ expr/cast7.C
 expr/cast8.C
 expr/cast9.C
 expr/cond14.C
+expr/cond15.C
 expr/cond3.C
 expr/cond4.C
 expr/cond7.C
 expr/const1.C
 expr/crash-1.C
+expr/delete1.C
 expr/discarded1.C
 expr/div-by-zero1.C
 expr/dtor2.C

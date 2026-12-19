@@ -7278,6 +7278,8 @@ static void report_scalar_operands(Typer* t, Tok op, const Expr* operands, u32 c
     if (bad) sema_report(s, t->op_tok, DiagSeverity::Error, DiagCode::InvalidOperands);
 }
 
+static bool never_defined_class(Sema* s, QualType type);
+
 Expr operator_expr(Typer* t, Tok op, u32 name, const Expr* operands, u32 count, u32 rewritten) {
     Sema* s = t->s;
     // A comma with an operand of type void, "(f(), Result)": no operator function takes one, so
@@ -7345,6 +7347,15 @@ Expr operator_expr(Typer* t, Tok op, u32 name, const Expr* operands, u32 count, 
                        op == Tok::LessLess || op == Tok::GreaterGreater || (op == Tok::Amp && count == 2) ||
                        (op == Tok::Minus && c0.kind != TypeKind::Pointer);
         if (mixed && no_pair) t->invalid = true;
+    }
+    if (!any_class && !any_enum && t->judging && count == 2 && (op == Tok::Plus || op == Tok::Minus)) {
+        // (Judged, a pointer to a class that is never defined: no arithmetic on it, "decltype(p + n)" of a "T*" with T incomplete.)
+        for (u32 side = 0; side < 2; ++side) {
+            const Type pc = canonical_type(s, operands[side].type);
+            const Type nc = canonical_type(s, operands[1 - side].type);
+            if (pc.kind != TypeKind::Pointer || nc.kind != TypeKind::Builtin || !builtin_is_integer(nc.builtin) || canonical_type(s, pc.a).kind != TypeKind::Record) continue;
+            if (never_defined_class(s, canonical(s, pc.a))) t->invalid = true;
+        }
     }
     if (!any_class && !any_enum) {
         report_scalar_operands(t, op, operands, count);

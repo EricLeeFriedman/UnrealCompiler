@@ -822,6 +822,10 @@ bool parse_new(Parser* p) {
     if (ok) {
         if (at(p, Tok::LParen)) {
             u32 init = node_new(p, NodeKind::ParenInit, p->pos);
+            // "new char[]()": an array of no written bound, which empty parentheses give none.
+            if (!typed && p->tentative == 0 && p->pos >= 2 && p->toks.data[p->pos - 1].kind == Tok::RSquare && p->toks.data[p->pos - 2].kind == Tok::LSquare && peek(p).kind == Tok::RParen) {
+                fail(p, "cannot determine allocated array size from initializer");
+            }
             bump(p);
             ok = parse_expression_list(p, Tok::RParen);
             if (ok) {

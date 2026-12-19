@@ -9696,7 +9696,23 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
             return e;
         }
         case NodeKind::This: {
-            if (t->free_function && t->cls == 0 && !t->in_template && t->body_inst == 0 && s->unevaluated == 0) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::ThisOutsideMember);
+            bool written_here = true;
+            if (t->function != 0 && p->decls.data[t->function].kind == DeclKind::Var) {
+                // (A variable's own initializer: not the "this" of a default member initializer of a class it makes an object of, "A a{};".)
+                u32 stack[64] = {p->decls.data[t->function].init};
+                u32 top = stack[0] != 0 ? 1 : 0;
+                written_here = false;
+                for (u32 steps = 0; top != 0 && steps < 4096 && !written_here; ++steps) {
+                    u32 at = stack[--top];
+                    if (at == node) {
+                        written_here = true;
+                        break;
+                    }
+                    if (p->nodes.data[at].next != 0 && top < 64 && at != p->decls.data[t->function].init) stack[top++] = p->nodes.data[at].next;
+                    if (p->nodes.data[at].first != 0 && top < 64) stack[top++] = p->nodes.data[at].first;
+                }
+            }
+            if (t->free_function && written_here && t->cls == 0 && !t->in_template && t->body_inst == 0 && s->unevaluated == 0) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::ThisOutsideMember);
             if (t->cls == 0 || !t->this_known) return unknown();
             QualType cls = t->this_type != 0 ? t->this_type : type_record(s, tag_key(s, t->cls), 0);
             return prvalue(type_pointer(s, cls | (t->is_const ? u32{kQualConst} : 0u)));
@@ -10255,7 +10271,8 @@ void typer_begin(Sema* s, Typer* t, u32 function) {
     const Scope& scope = p->scopes.data[d.scope];
     const DeclSyntax* sx = syntax_or_null(s, function);
     bool is_static = sx != nullptr && (sx->extra & kSyntaxStatic) != 0;
-    t->free_function = d.kind == DeclKind::Function && scope.kind == ScopeKind::Namespace && !(d.flags & kDeclFriend);
+    // (Or a variable of a namespace, whose initializer has no object either: "int x = this;".)
+    t->free_function = (d.kind == DeclKind::Function || (d.kind == DeclKind::Var && !(d.flags & kDeclLocal))) && scope.kind == ScopeKind::Namespace && !(d.flags & kDeclFriend);
     if (scope.kind == ScopeKind::Class && scope.owner != 0 && !(d.flags & kDeclFriend)) {
         // A definition outside the class does not repeat "static": the declaration inside says.
         // (One written in the class says for itself: "static int f(int)" beside "int f() const".)

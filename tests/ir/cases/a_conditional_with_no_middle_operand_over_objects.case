@@ -1,0 +1,17 @@
+int made;
+int alive;
+struct S {
+    int i;
+    S(int v) : i(v) { ++made; ++alive; }
+    S(const S& o) : i(o.i) { ++made; ++alive; }
+    ~S() { --alive; }
+    operator bool() { return i != 0; }
+};
+S pick(int a, int b) { return S(a) ?: S(b); }
+int run() {
+    S x = pick(5, 9);
+    if (x.i != 5 || made != 2) return 0;
+    S y = pick(0, 9);
+    if (y.i != 9 || made != 4 || alive != 2) return 0;
+    return 7;
+}

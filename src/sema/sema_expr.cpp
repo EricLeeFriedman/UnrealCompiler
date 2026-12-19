@@ -3948,12 +3948,22 @@ static void through_variable_template_using(const Parser* p, u32* decl) {
     if (at != 0 && p->decls.data[at].kind == DeclKind::VarTemplate) *decl = at;
 }
 
+bool member_decl(Typer* t, const Node& n, u32* decl, u32* inst, u32* quals, u8* category, u32 depth, u32* written_less);
+
 // "v<args>" where v is a variable template: the specialization, by its arguments.
 bool variable_instance(Typer* t, const Node& n, u32* pattern, u32* inst_out) {
     Sema* s = t->s;
     u32 decl = 0;
     u32 inst = 0;
-    if (!resolve_name(t, n, &decl, &inst)) return false;
+    if (n.kind == NodeKind::Member) {
+        // "a.x<int>": the member found through the object.
+        u32 quals = 0;
+        u8 category = kLvalue;
+        u32 written_less = 0;
+        if (!member_decl(t, n, &decl, &inst, &quals, &category, 0, &written_less) || written_less == 0) return false;
+    } else if (!resolve_name(t, n, &decl, &inst)) {
+        return false;
+    }
     through_variable_template_using(s->p, &decl);
     if (s->p->decls.data[decl].kind != DeclKind::VarTemplate) return false;
     u32 less = n.tok + 1;
@@ -4642,7 +4652,8 @@ Expr member_expr(Typer* t, const Node& n, u32 depth) {
     u32 inst = 0;
     u32 quals = 0;
     u8 category = kLvalue;
-    if (!member_decl(t, n, &decl, &inst, &quals, &category, depth)) return unknown();
+    u32 written_less = 0;
+    if (!member_decl(t, n, &decl, &inst, &quals, &category, depth, &written_less)) return unknown();
     const Decl& d = s->p->decls.data[decl];
     switch (d.kind) {
         case DeclKind::Field: {
@@ -4655,6 +4666,23 @@ Expr member_expr(Typer* t, const Node& n, u32 depth) {
         }
         case DeclKind::Var: return of_declared(s, expr_decl_type(s, decl, inst), true);
         case DeclKind::Enumerator: return decl_expr(t, decl, inst, depth);
+        case DeclKind::VarTemplate: {
+            // A static member variable template named through an object, "a.x<int>": the
+            // specialization, as "A::x<int>" names it.
+            u32 less = written_less;
+            if (less == 0) return unknown();
+            Temp temp = temp_begin(&s->scratch);
+            Array<TArg> args = {};
+            args.init(&s->scratch, 8);
+            Why why = Why::None;
+            u32 pattern = 0;
+            u32 var_inst = 0;
+            bool ok = read_body_template_args(t, less, &args, &why) &&
+                      variable_template_instance(s, template_key(s, decl), inst, args.data, args.count, &pattern, &var_inst, &why);
+            temp_end(temp);
+            if (!ok) return unknown();
+            return of_declared(s, expr_decl_type(s, pattern, var_inst), true);
+        }
         // (A static member function named through an object, "((C*)0)->F" in
         // GET_MEMBER_NAME_CHECKED: the function, as "C::F" names it.)
         case DeclKind::Function:
@@ -15734,7 +15762,8 @@ OverloadResult body_constructor(Typer* t, QualType type, u32 init, bool direct) 
 bool body_member(Typer* t, u32 node, u32* decl, u32* inst) {
     u32 quals = 0;
     u8 category = kLvalue;
-    return member_decl(t, t->s->p->nodes.data[node], decl, inst, &quals, &category, 0);
+    u32 written_less = 0;
+    return member_decl(t, t->s->p->nodes.data[node], decl, inst, &quals, &category, 0, &written_less);
 }
 
 bool body_name(Typer* t, u32 node, u32* decl, u32* inst) { return resolve_name(t, t->s->p->nodes.data[node], decl, inst); }

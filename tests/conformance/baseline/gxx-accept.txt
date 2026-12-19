@@ -2826,6 +2826,7 @@ ext/vector10.C
 ext/vector12.C
 ext/vector16.C
 ext/vector17.C
+ext/vector18.C
 ext/vector25.C
 ext/vector29.C
 ext/vector3.C

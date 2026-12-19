@@ -16177,6 +16177,17 @@ struct StatementCheck {
     u32 goto_count;
     u32 repeated[64];  // labels named a second time
     u32 repeated_count;
+    // C++: where a jump may not go. Each goto's own token, each label's chain of enclosing blocks (innermost last), and the variables
+    // that are initialized or not trivial, with the block each is declared in.
+    u32 goto_tok[64];
+    u32 label_chain[64][12];
+    u32 label_depth[64];
+    u32 var_tok[64];
+    u32 var_scope[64];
+    u32 var_count;
+    u32 scope_stack[12];
+    u32 scope_depth;
+    u32 scope_serial;
     bool local_labels;  // GNU's "__label__": the same name may be a label of each block
     bool overflow;
 };
@@ -16240,6 +16251,8 @@ static void check_statements(StatementCheck* c, u32 node, u32 loops, u32 switche
                     for (u32 k = 0; k < c->label_count; ++k) {
                         if (tok_at(c->s, c->labels[k]).ident == tok_at(c->s, n.tok).ident && c->repeated_count < 64) c->repeated[c->repeated_count++] = n.tok;
                     }
+                    for (u32 k = 0; k < c->scope_depth; ++k) c->label_chain[c->label_count][k] = c->scope_stack[k];
+                    c->label_depth[c->label_count] = c->scope_depth;
                     c->labels[c->label_count++] = n.tok;
                 } else {
                     c->overflow = true;
@@ -16251,7 +16264,10 @@ static void check_statements(StatementCheck* c, u32 node, u32 loops, u32 switche
                 break;
             case NodeKind::Goto:
                 if (n.op == 0 && n.extra != 0) {
-                    if (c->goto_count < 64) c->gotos[c->goto_count++] = n.extra;
+                    if (c->goto_count < 64) {
+                        c->goto_tok[c->goto_count] = n.tok;
+                        c->gotos[c->goto_count++] = n.extra;
+                    }
                     else c->overflow = true;
                 }
                 continue;
@@ -16283,8 +16299,27 @@ static void check_statements(StatementCheck* c, u32 node, u32 loops, u32 switche
             case NodeKind::SehTry:
             case NodeKind::SehExcept:
             case NodeKind::SehFinally: break;
+            case NodeKind::DeclStmt: {
+                // (C++: a variable a jump may not go past: one that is initialized, or whose type is not trivial.)
+                if (c->s->p->lang_c) continue;
+                for (u32 x = n.ref; x < n.extra && x < c->s->p->decls.count && c->var_count < 64; ++x) {
+                    const Decl& v = c->s->p->decls.data[x];
+                    if (v.kind != DeclKind::Var || (v.flags & kDeclTemplated) || has_specifier(c->s, x, Kw::static_) || has_specifier(c->s, x, Kw::extern_) || has_specifier(c->s, x, Kw::typedef_)) continue;
+                    bool bypassable = v.init != 0;
+                    if (!bypassable) {
+                        QualType type = decl_type(c->s, x, 0);
+                        bypassable = type_is_trivial(c->s, type) == 0;
+                    }
+                    if (!bypassable || c->scope_depth == 0) continue;
+                    c->var_tok[c->var_count] = v.tok;
+                    c->var_scope[c->var_count++] = c->scope_stack[c->scope_depth - 1];
+                }
+                continue;
+            }
             default: continue;  // an expression, a declaration: no statement of this function inside
         }
+        bool opened = (n.kind == NodeKind::Compound || n.kind == NodeKind::Body || n.kind == NodeKind::For || n.kind == NodeKind::RangeFor || n.kind == NodeKind::If || n.kind == NodeKind::Switch || n.kind == NodeKind::While) && c->scope_depth < 12;
+        if (opened) c->scope_stack[c->scope_depth++] = ++c->scope_serial;
         if (n.kind == NodeKind::Compound && (c->s->options.warnings & kWarnImplicitFallthrough)) {
             // A case label right after a statement that is an assignment, an increment or a decrement: control
             // runs into it ("[[fallthrough]];" is a null statement here; a call might not return, so is left).
@@ -16298,6 +16333,7 @@ static void check_statements(StatementCheck* c, u32 node, u32 loops, u32 switche
             }
         }
         if (depth < 200) check_statements(c, n.first, inner_loops, inner_switches, depth + 1);
+        if (opened) --c->scope_depth;
     }
 }
 
@@ -16316,6 +16352,18 @@ static void check_function_statements(Sema* s, u32 decl) {
         bool found = false;
         for (u32 l = 0; l < c.label_count && !found; ++l) found = tok_at(s, c.labels[l]).ident == tok_at(s, c.gotos[g]).ident;
         if (!found) sema_report(s, c.gotos[g], DiagSeverity::Error, DiagCode::UndeclaredLabel);
+    }
+    if (c.local_labels || p->lang_c) return;
+    for (u32 g = 0; g < c.goto_count; ++g) {
+        for (u32 l = 0; l < c.label_count; ++l) {
+            if (tok_at(s, c.labels[l]).ident != tok_at(s, c.gotos[g]).ident) continue;
+            for (u32 v = 0; v < c.var_count; ++v) {
+                if (c.goto_tok[g] >= c.var_tok[v] || c.var_tok[v] >= c.labels[l]) continue;
+                bool inside = false;
+                for (u32 k = 0; k < c.label_depth[l] && !inside; ++k) inside = c.label_chain[l][k] == c.var_scope[v];
+                if (inside) sema_report(s, c.goto_tok[g], DiagSeverity::Error, DiagCode::JumpBypassesVariable);
+            }
+        }
     }
 }
 

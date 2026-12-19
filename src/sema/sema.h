@@ -507,6 +507,7 @@ enum class DiagCode : u16 {
     NegativeArraySize,
     ClassRedefined,
     TypedefRedefined,
+    AnonymousBitFieldInit,
     FunctionRedefined,
     VariableRedefined,
     EnumeratorRedefined,

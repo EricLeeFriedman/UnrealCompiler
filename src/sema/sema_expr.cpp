@@ -8283,6 +8283,12 @@ static void check_redefinition(Sema* s, u32 decl) {
         }
         return;
     }
+    if (d.kind == DeclKind::Field && d.name == 0 && d.init != 0 && !p->lang_c) {
+        // An unnamed bit-field with a default member initializer, "int : 2 = 1;".
+        const DeclSyntax* bx = syntax_or_null(s, decl);
+        if (bx != nullptr && bx->extra != 0 && !(d.flags & (kDeclTemplated | kDeclHidden))) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::AnonymousBitFieldInit);
+        return;
+    }
     if (d.kind == DeclKind::Typedef && !p->lang_c && d.name != 0 && d.name < kNameSpecial && d.prev_named != 0 && !(d.flags & (kDeclTemplated | kDeclSpecialization | kDeclFriend | kDeclHidden | kDeclLambda | kDeclPack | kDeclLocal))) {
         // A typedef declared again in one class, "typedef int T; typedef int T;": a class's members are declared once
         // (unlike a namespace's, where the same type is allowed again).

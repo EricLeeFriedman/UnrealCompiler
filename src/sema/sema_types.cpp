@@ -571,6 +571,7 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::IncompleteObject: return "a variable or field has the type of a class that is never defined";
         case DiagCode::IncompleteType: return "sizeof or alignof of a class that is never defined";
         case DiagCode::ClassRedefined: return "a class is defined twice in one scope";
+        case DiagCode::AnonymousBitFieldInit: return "an unnamed bit-field cannot have a default member initializer";
         case DiagCode::TypedefRedefined: return "a typedef is declared twice in one class";
         case DiagCode::EnumeratorRedefined: return "an enumerator is declared twice in one scope";
         case DiagCode::VariableConflicting: return "a variable is declared again with a different type";

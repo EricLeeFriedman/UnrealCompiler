@@ -2493,6 +2493,8 @@ bool parse_simple_declaration(Parser* p, DeclCtx ctx, u32 end, bool* range) {
                 syntax->decl_end = colon_tok;
                 syntax->extra = p->node;
             }
+            // (A default member initializer on it is an error that sema reports.)
+            if (!parse_initializer(p, field)) return false;
         } else {
             Declarator d = {};
             u32 flags = kDeclaratorNamed;
@@ -2582,6 +2584,11 @@ bool parse_simple_declaration(Parser* p, DeclCtx ctx, u32 end, bool* range) {
             if (!ok) return false;
         }
         if (!eat(p, Tok::Comma)) break;
+        // "int a, [[x]] b;": an attribute list cannot start a later declarator of a declaration.
+        if (!p->lang_c && p->tentative == 0 && at(p, Tok::LSquare) && peek(p).kind == Tok::LSquare) {
+            fail(p, "an attribute list cannot appear here");
+            skip_attributes(p);
+        }
     }
     give(p, &ds.orphans);
     if (end == kEndCondition) return true;

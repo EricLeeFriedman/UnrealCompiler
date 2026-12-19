@@ -533,11 +533,23 @@ bool sema_name_is_declared(Sema* s, u32 ident) {
         s->declared_names_built = true;
         s->declared_names.init(&s->arena, 1 << 12);
         for (u32 d = 1; d < p->decls.count; ++d) {
-            if (p->decls.data[d].name != 0) s->declared_names.put(p->decls.data[d].name, 1);
+            const Decl& decl = p->decls.data[d];
+            if (decl.name == 0) continue;
+            // 2: only variables and parameters of blocks and functions so far; 1: anything else.
+            const bool local = (decl.kind == DeclKind::Var || decl.kind == DeclKind::Param) && decl.scope != 0 &&
+                               (p->scopes.data[decl.scope].kind == ScopeKind::Block || p->scopes.data[decl.scope].kind == ScopeKind::Function);
+            const u32* have = s->declared_names.find(decl.name);
+            if (have == nullptr || (!local && *have == 2)) s->declared_names.put(decl.name, local ? 2 : 1);
         }
     }
     if (p->module_unit != 0) return true;  // (what a module exports is not read: any name may be declared there)
     return s->declared_names.find(ident) != nullptr;
+}
+
+bool sema_name_is_declared_outside_blocks(Sema* s, u32 ident) {
+    if (!sema_name_is_declared(s, ident)) return false;
+    const u32* have = s->declared_names.find(ident);
+    return have == nullptr || *have != 2;
 }
 
 const char* sema_diag_text(DiagCode code) {

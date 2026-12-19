@@ -2763,6 +2763,10 @@ bool starts_declaration(Parser* p) {
             case Kw::using_: case Kw::namespace_: case Kw::static_assert_: case Kw::template_: case Kw::declspec:
             case Kw::attribute: case Kw::alignas_:
                 return true;
+            // ("_Atomic(float) x = 2.0f;": the specifier with a type. "_Atomic x" and the like read as declarations by the specifiers.)
+            case Kw::atomic_:
+                if (peek(p).kind == Tok::LParen) return true;
+                break;
             case Kw::auto_: {
                 if (peek(p).kind == Tok::LBrace) return false;
                 if (peek(p).kind != Tok::LParen) return true;

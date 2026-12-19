@@ -64,6 +64,8 @@ u32 tag_key(Sema* s, u32 decl);
 u32 tag_definition(Sema* s, u32 decl);
 // Inside a template: what is declared there depends on its parameters.
 bool decl_is_dependent(const Sema* s, u32 decl);
+// Whether two explicit specializations of one class template have the same arguments (false if not certain).
+bool same_explicit_specialization(Sema* s, u32 a, u32 b);
 // The type written as a type-id in tokens [first, end): decl-specifiers and an abstract declarator.
 QualType read_type_id(Sema* s, u32 first, u32 end, Env env);
 // The function type a captureless lambda's closure type converts to a pointer to; 0 if not known.

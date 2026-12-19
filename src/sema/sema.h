@@ -673,6 +673,8 @@ struct Sema {
     HashMap<u32, u32> function_spec_insts;  // a function template's explicit specialization to the instance it
                                             //   is (specialized_template), or 0 if that is not known
     HashMap<u32, u32> inst_specs; // an instance to the explicit specialization that declares it, or 0
+    HashMap<u32, u32> spec_last;  // a class template to the last explicit specialization of it seen defined at namespace scope
+    HashMap<u32, u32> spec_prev;  // that specialization to the one defined before it
     HashMap<u32, u64> spec_args;  // a specialization at namespace scope to its own arguments: first << 32 | count
     Array<Entity> completed;      // classes in an instance whose definition was needed, in order
     Array<PackSub> pack_subs;

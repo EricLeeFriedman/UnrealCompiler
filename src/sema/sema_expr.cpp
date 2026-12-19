@@ -8388,10 +8388,27 @@ static void check_redefinition(Sema* s, u32 decl) {
             }
         }
     }
+    if (is_class && (d.flags & (kDeclDefinition | kDeclSpecialization)) == (kDeclDefinition | kDeclSpecialization) && !(d.flags & (kDeclTemplated | kDeclFriend | kDeclHidden)) && d.name != 0 && d.target != 0 &&
+        !(p->scopes.data[d.scope].flags & kScopeTemplated) && p->scopes.data[d.scope].kind == ScopeKind::Namespace && !decl_is_dependent(s, decl)) {
+        // An explicit specialization of a class template defined twice, "template <> struct A<int> {}; template <> struct A<int> {};".
+        const u32* last = s->spec_last.find(d.target);
+        u32 first = last != nullptr ? *last : 0;
+        s->spec_last.put(d.target, decl);
+        if (first != 0) s->spec_prev.put(decl, first);
+        for (u32 before = first, steps = 0; before != 0 && steps < 256; ++steps) {
+            if (p->decls.data[before].scope == d.scope && same_explicit_specialization(s, decl, before)) {
+                sema_report(s, d.tok, DiagSeverity::Error, DiagCode::ClassRedefined);
+                return;
+            }
+            const u32* prev = s->spec_prev.find(before);
+            before = prev != nullptr ? *prev : 0;
+        }
+        return;
+    }
     if ((!is_class && !is_function) || !(d.flags & kDeclDefinition) || d.name == 0) return;
     if (d.flags & (kDeclTemplated | kDeclSpecialization | kDeclFriend | kDeclHidden | kDeclLambda | kDeclPack)) return;
     const Scope& home = p->scopes.data[d.scope];
-    if ((home.flags & kScopeTemplated) || (home.kind != ScopeKind::Namespace && !(is_class && home.kind == ScopeKind::Class))) return;
+    if ((home.flags & kScopeTemplated) || (home.kind != ScopeKind::Namespace && home.kind != ScopeKind::Class)) return;
     if (is_function && (p->lang_c || d.name >= kNameSpecial)) return;
     if (is_function) {
         const DeclSyntax* x = syntax_or_null(s, decl);

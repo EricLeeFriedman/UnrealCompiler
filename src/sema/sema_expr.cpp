@@ -8515,6 +8515,16 @@ static bool variable_types_conflict(const Sema* s, QualType a, QualType b, bool 
 static void check_specifier_use(Sema* s, u32 decl) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
+    if (d.kind == DeclKind::Var && d.init != 0 && d.scope != 0 && p->scopes.data[d.scope].kind == ScopeKind::Class && d.parent == p->scopes.data[d.scope].owner &&
+        !(d.flags & (kDeclTemplated | kDeclSpecialization | kDeclHidden)) && !decl_is_dependent(s, decl) && has_specifier(s, decl, Kw::static_)) {
+        // A static data member initialized in its class and again where it is defined outside it.
+        outside_definitions(s);
+        const u32* head = s->outside_defs.find((u64{d.scope} << 32) | d.name);
+        for (u32 at = head != nullptr ? *head : 0; at != 0; at = s->outside_list.data[at - 1].inst) {
+            const Decl& o = p->decls.data[s->outside_list.data[at - 1].decl];
+            if (o.kind == DeclKind::Var && o.init != 0 && !(o.flags & (kDeclTemplated | kDeclSpecialization))) sema_report(s, o.tok, DiagSeverity::Error, DiagCode::StaticMemberReinitialized);
+        }
+    }
     if (d.name == 0 || (d.flags & (kDeclHidden | kDeclTemplated | kDeclSpecialization | kDeclFriend))) return;
     // (A block's variable, in C++ too.)
     bool block_variable = d.kind == DeclKind::Var && p->scopes.data[d.scope].kind == ScopeKind::Block;

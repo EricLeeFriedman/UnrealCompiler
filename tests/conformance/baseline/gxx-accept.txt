@@ -2431,11 +2431,13 @@ cpp2a/nontype-class23.C
 cpp2a/nontype-class24.C
 cpp2a/nontype-class26.C
 cpp2a/nontype-class27.C
+cpp2a/nontype-class28.C
 cpp2a/nontype-class3.C
 cpp2a/nontype-class30.C
 cpp2a/nontype-class31.C
 cpp2a/nontype-class32.C
 cpp2a/nontype-class33.C
+cpp2a/nontype-class35.C
 cpp2a/nontype-class36.C
 cpp2a/nontype-class37.C
 cpp2a/nontype-class39.C
@@ -2458,6 +2460,8 @@ cpp2a/nontype-class59.C
 cpp2a/nontype-class6.C
 cpp2a/nontype-class60.C
 cpp2a/nontype-class62.C
+cpp2a/nontype-class63.C
+cpp2a/nontype-class63a.C
 cpp2a/nontype-class65.C
 cpp2a/nontype-class7.C
 cpp2a/nontype-class8.C

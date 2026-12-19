@@ -488,6 +488,12 @@ bool convert_arg(Sema* s, u32 tmpl, u32 parent, u32 param, const TArg* bound, u3
                 *why = Why::Substitution;
                 return false;
             }
+            if (in.reserved == 0 && type != 0 && !is_unresolved(s, type) && canonical_type(s, type).kind == TypeKind::Record) {
+                // A number for a parameter of class type: the object its constructor makes of it.
+                TArg made = {};
+                *out = object_arg(s, type, in, &made) ? made : dependent_arg(Why::Constant);
+                return true;
+            }
             if (!convert_value(s, type, in, out)) *out = dependent_arg(Why::Constant);
             return true;
         }

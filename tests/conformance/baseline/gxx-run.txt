@@ -174,6 +174,7 @@ cpp2a/fn-template5.C
 cpp2a/is-constant-evaluated1.C
 cpp2a/is-constant-evaluated2.C
 cpp2a/is-constant-evaluated5.C
+cpp2a/nontype-class29.C
 cpp2a/paren-init2.C
 cpp2a/paren-init27.C
 cpp2a/paren-init5.C

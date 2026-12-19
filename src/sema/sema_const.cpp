@@ -9250,7 +9250,8 @@ bool object_value_arg(Sema* s, u32 node, Env env, TArg* out) {
 }
 
 bool object_arg(Sema* s, QualType record, const TArg& in, TArg* out) {
-    if (in.reserved != kArgObject || record == 0 || is_unresolved(s, record) || canonical_type(s, record).kind != TypeKind::Record) return false;
+    // (An object, or a number the class's constructor takes: "B<42>" for "template <A a>".)
+    if ((in.reserved != kArgObject && in.reserved != 0) || in.kind != ArgKind::Value || record == 0 || is_unresolved(s, record) || canonical_type(s, record).kind != TypeKind::Record) return false;
     Temp temp = temp_begin(&s->scratch);
     Cells own = {};
     own.cap = 4096;
@@ -9258,8 +9259,8 @@ bool object_arg(Sema* s, QualType record, const TArg& in, TArg* out) {
     Eval e = {s, Env{}, Why::None, nullptr, 0, &own};
     Value arg = value_of_arg(s, in);
     Expr typed = {};
-    typed.type = in.type;
-    typed.category = kLvalue;
+    typed.type = in.type != 0 ? in.type : type_builtin(s, Builtin::Int);
+    typed.category = in.reserved == kArgObject ? kLvalue : kPrvalue;
     Value object = {};
     bool ok = construct(&e, record, &arg, &typed, 1, &object, 0) && keep_result(&e, &object, ~0u);
     temp_end(temp);

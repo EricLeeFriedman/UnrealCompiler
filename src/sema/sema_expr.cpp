@@ -8510,6 +8510,26 @@ static bool variable_types_conflict(const Sema* s, QualType a, QualType b, bool 
     }
 }
 
+// "inline" on a typedef, a parameter or a member that is not a function (and in C, on a variable), and a C variable in a block that is
+// thread-local and neither static nor extern: errors, as clang gives them.
+static void check_specifier_use(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if (d.name == 0 || (d.flags & (kDeclHidden | kDeclTemplated | kDeclSpecialization | kDeclFriend))) return;
+    // (A block's variable, in C++ too.)
+    bool block_variable = d.kind == DeclKind::Var && p->scopes.data[d.scope].kind == ScopeKind::Block;
+    bool inline_here = (d.kind == DeclKind::Typedef || d.kind == DeclKind::Param || d.kind == DeclKind::Field || block_variable || (d.kind == DeclKind::Var && p->lang_c)) &&
+                       has_specifier(s, decl, Kw::inline_);
+    if (inline_here && !decl_is_dependent(s, decl)) {
+        sema_report(s, d.tok, DiagSeverity::Error, DiagCode::InlineNotOnFunction);
+        return;
+    }
+    if (p->lang_c && d.kind == DeclKind::Var && p->scopes.data[d.scope].kind == ScopeKind::Block && has_specifier(s, decl, Kw::thread_local_) &&
+        !has_specifier(s, decl, Kw::static_) && !has_specifier(s, decl, Kw::extern_)) {
+        sema_report(s, d.tok, DiagSeverity::Error, DiagCode::ThreadLocalNotGlobal);
+    }
+}
+
 static void check_redefinition(Sema* s, u32 decl) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
@@ -16730,6 +16750,7 @@ Str sema_print_expression_types(Sema* s, Arena* arena) {
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_union_virtual(s, decl);
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_local_class_member(s, decl);
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_qualified_friend(s, decl);
+    for (u32 decl = 1; decl < p->decls.count; ++decl) check_specifier_use(s, decl);
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_redefinition(s, decl);
     check_unused_variables(s, arena);
     if (s->options.warnings & kWarnDeprecated) {

@@ -554,6 +554,8 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::UndeclaredLabel: return "goto names a label that is not in the function";
         case DiagCode::MultipleDefaults: return "a switch with more than one default label";
         case DiagCode::LabelRedefined: return "a label of this name is already in the function";
+        case DiagCode::InlineNotOnFunction: return "'inline' on something that is not a function";
+        case DiagCode::ThreadLocalNotGlobal: return "a thread-local variable in a block that is not static or extern";
         case DiagCode::VirtualInUnion: return "a union has a virtual function";
         case DiagCode::StaticMemberInLocalClass: return "a static data member is declared in a class defined inside a function";
         case DiagCode::TemplateInLocalClass: return "a template is declared in a class defined inside a function";

@@ -8144,6 +8144,9 @@ Val increment(Emit* e, u32 operand, bool up, Val* old) {
     } else if (sc.kind == kFloat) {
         next.text = temp_name(e);
         putf(e->out, "  %.*s = fadd %s %.*s, %s\n", S(next.text), reg_type(sc), S(current.text), up ? "1.0" : "-1.0");
+    } else if (sc.kind == kBool) {
+        // (Incrementing a bool makes it true; "--b" is an error, which semantic analysis reports: the object is left as it was.)
+        if (up) next.text = str_lit("true");
     } else {
         return fail(e, "an increment of this type");
     }
@@ -10805,9 +10808,21 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
             putf(e->out, "  %.*s = select i1 %.*s, i32 %.*s, i32 %.*s\n", S(v.text), S(zero), S(kinds[4]), S(by_nan));
             return v;
         }
+        // "__builtin_object_size(p, kind)": the size of the object p points into, not known here: -1 for the
+        // maximum kinds (0 and 1), 0 for the minimum ones (2 and 3), as clang answers without optimizing.
+        if (str_eq(rest, str_lit("object_size")) && argc == 2) {
+            Value kind = {};
+            Why why = Why::None;
+            if (!eval_node(s, args[1], e->typer.env, &kind, &why)) return fail(e, "__builtin_object_size of a kind that is not a constant");
+            v.text = (kind.bits & 2) != 0 ? str_lit("0") : str_lit("-1");
+            return v;
+        }
+        // The fortified copies, "__builtin___memcpy_chk(d, s, n, object_size)": the copy, as the object's size is not
+        // known here to check against.
+        bool checked = str_eq(rest, str_lit("__memcpy_chk")) || str_eq(rest, str_lit("__memmove_chk"));
         // memcpy and memmove: LLVM's own, giving the destination.
-        bool memcpy = str_eq(rest, str_lit("memcpy"));
-        if ((memcpy || str_eq(rest, str_lit("memmove"))) && argc == 3) {
+        bool memcpy = str_eq(rest, str_lit("memcpy")) || str_eq(rest, str_lit("__memcpy_chk"));
+        if ((memcpy || str_eq(rest, str_lit("memmove")) || checked) && argc == (checked ? 4u : 3u)) {
             Val to = rvalue(e, args[0]);
             Val from = rvalue(e, args[1]);
             Val count = rvalue(e, args[2]);
@@ -12821,9 +12836,24 @@ Val call_expr(Emit* e, u32 node) {
         u64 offset = 0;
         u64 from_offset = 0;
         bool down = false;
-        if (e->this_class == 0 || !class_offset(s, e->this_class, assigned, &offset, &down) || down) return fail(e, "an assignment by name of a class that is not this one's base");
-        Str self = this_pointer(e);
-        Str to = offset_address(e, self, offset);
+        Str to = {};
+        const Node& called = p->nodes.data[n.first];
+        if (called.kind == NodeKind::Member && called.first != 0) {
+            // "x.operator=(y)" and "x.Base::operator=(y)": x's part of that class, which x is or has as a base.
+            Val object = called.op == static_cast<u16>(Tok::Arrow) ? arrow_object(e, called.first) : expr(e, called.first);
+            if (e->why != nullptr) return Val{};
+            bool arrow = called.op == static_cast<u16>(Tok::Arrow);
+            // (Through "->": the pointer, to the object.)
+            QualType held = arrow && canonical_type(s, object.type).kind == TypeKind::Pointer ? canonical_type(s, object.type).a : object.type;
+            if ((!arrow && !object.is_lvalue) || canonical_type(s, held).kind != TypeKind::Record || !class_offset(s, canonical(s, held) & ~kQualMask, assigned, &offset, &down) || down) {
+                return fail(e, "an assignment by name to an object that is not of this class");
+            }
+            to = offset_address(e, object.text, offset);
+        } else {
+            if (e->this_class == 0 || !class_offset(s, e->this_class, assigned, &offset, &down) || down) return fail(e, "an assignment by name of a class that is not this one's base");
+            Str self = this_pointer(e);
+            to = offset_address(e, self, offset);
+        }
         Val from = expr(e, p->nodes.data[n.first].next);
         if (e->why != nullptr) return Val{};
         if (!from.is_lvalue || !class_offset(s, from.type & ~kQualMask, assigned, &from_offset, &down) || down) return fail(e, "an assignment by name from something else");

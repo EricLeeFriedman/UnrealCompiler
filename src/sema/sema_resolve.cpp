@@ -2424,8 +2424,21 @@ static QualType read_decl_type(Sema* s, u32 decl, u32 inst, bool as_written) {
             if (vectorable) {
                 u32 size = 0;
                 bool elements = false;
+                // ("using V __attribute__((vector_size(16))) = float;": the attribute is after the name.)
+                u32 alias_end = 0;
+                if (d.kind == DeclKind::Typedef && d.tok > 0 && kw_at(s, d.tok - 1) == Kw::using_) {
+                    for (u32 tok = d.tok + 1; tok < s->p->toks.count && tok < d.tok + 256; ++tok) {
+                        if (tok_is(s, tok, Tok::Equal)) {
+                            alias_end = tok;
+                            break;
+                        }
+                        if (tok_is(s, tok, Tok::Semi)) break;
+                        if (tok_is(s, tok, Tok::LParen) || tok_is(s, tok, Tok::LSquare)) tok = skip_group(s, tok, s->p->toks.count) - 1;
+                    }
+                }
                 if (read_vector_attribute(s, syntax->spec_first, syntax->spec_end, env, &size, &elements) ||
-                    read_vector_attribute(s, syntax->decl_first, syntax->decl_end, env, &size, &elements)) {
+                    read_vector_attribute(s, syntax->decl_first, syntax->decl_end, env, &size, &elements) ||
+                    (alias_end != 0 && read_vector_attribute(s, d.tok + 1, alias_end, env, &size, &elements))) {
                     u32 bytes = size;
                     if (elements) {
                         u64 element = 0;

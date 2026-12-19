@@ -153,6 +153,7 @@ cpp23/subscript13.C
 cpp23/subscript3.C
 cpp23/subscript9.C
 cpp2a/bitfield1.C
+cpp2a/concepts-fn2.C
 cpp2a/concepts-pr84140.C
 cpp2a/consteval1.C
 cpp2a/consteval18.C
@@ -203,6 +204,7 @@ expr/lval2.C
 expr/ptrmem11.C
 expr/ptrmem4.C
 ext/alias-decl-attr3.C
+ext/alias-decl-attr4.C
 ext/alignof1.C
 ext/anon-struct7.C
 ext/attribute-test-1.C
@@ -359,6 +361,7 @@ torture/pr90313.cc
 torture/pr92152.C
 torture/pr92384.C
 torture/pr94303.C
+torture/pr95493.C
 torture/pr96881-1.C
 torture/pr96881-2.C
 torture/pr97474.C

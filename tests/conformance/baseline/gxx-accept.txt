@@ -4343,6 +4343,7 @@ torture/pr50672.C
 torture/pr51198.C
 torture/pr51436.C
 torture/pr51482.C
+torture/pr51600.C
 torture/pr51737.C
 torture/pr51959.C
 torture/pr52582.C

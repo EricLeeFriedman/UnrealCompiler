@@ -1,0 +1,5 @@
+int run() {
+    double a[] = {};
+    int b[] = {};
+    return 7 + static_cast<int>(sizeof(a)) + static_cast<int>(sizeof(b));
+}

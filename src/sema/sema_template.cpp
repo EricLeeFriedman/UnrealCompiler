@@ -4418,6 +4418,28 @@ u32 scope_lent_by(const Sema* s, u32 class_decl) {
     return primary != 0 && primary != class_decl && p->decls.data[primary].own_scope == d.own_scope ? primary : 0;
 }
 
+// Whether two explicit specializations ("template <> struct A<int>") of one class template name the
+// same arguments, each of them a plain type or value known now. False when that is not certain.
+bool same_explicit_specialization(Sema* s, u32 a, u32 b) {
+    const Parser* p = s->p;
+    const Decl& da = p->decls.data[a];
+    const Decl& db = p->decls.data[b];
+    if (da.target == 0 || da.target != db.target || p->decls.data[da.target].kind != DeclKind::ClassTemplate) return false;
+    if (has_own_params(s, a) || has_own_params(s, b)) return false;
+    SpecPattern pa = {};
+    SpecPattern pb = {};
+    Why why = Why::None;
+    if (!spec_pattern(s, da.target, a, 0, &pa, &why) || !spec_pattern(s, db.target, b, 0, &pb, &why)) return false;
+    if (pa.raw || pb.raw || pa.count != pb.count) return false;
+    for (u32 i = 0; i < pa.count; ++i) {
+        const TArg& x = s->targs.data[pa.first + i];
+        const TArg& y = s->targs.data[pb.first + i];
+        if (x.kind != y.kind || (x.kind != ArgKind::Type && x.kind != ArgKind::Value) || arg_is_dependent(s, x) || arg_is_dependent(s, y)) return false;
+        if (x.kind == ArgKind::Type ? canonical(s, x.type) != canonical(s, y.type) : (x.value != y.value || canonical(s, x.type) != canonical(s, y.type))) return false;
+    }
+    return true;
+}
+
 u32 function_template_inst(Sema* s, u32 tmpl, u32 parent, const TArg* args, u32 count) { return shared_temp_inst(s, tmpl, parent, args, count); }
 
 bool arg_is_dependent(const Sema* s, const TArg& a) { return args_why(s, &a, 1) != Why::None; }

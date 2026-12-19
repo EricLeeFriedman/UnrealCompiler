@@ -637,6 +637,8 @@ cpp0x/error5.C
 cpp0x/explicit13.C
 cpp0x/explicit14.C
 cpp0x/extern_template-3.C
+cpp0x/extern_template-4.C
+cpp0x/extern_template-5.C
 cpp0x/fallthrough2.C
 cpp0x/fntmpdefarg-partial1.C
 cpp0x/fntmpdefarg1.C

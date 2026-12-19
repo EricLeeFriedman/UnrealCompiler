@@ -2672,6 +2672,7 @@ ext/bitfield1.C
 ext/bitfield6.C
 ext/builtin-bswap1.C
 ext/builtin-has-attribute.C
+ext/builtin-shufflevector-1.C
 ext/builtin-shufflevector-3.C
 ext/builtin-shufflevector-4.C
 ext/builtin12.C

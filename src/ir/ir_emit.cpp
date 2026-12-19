@@ -9812,6 +9812,19 @@ Val vector_builtin(Emit* e, Str name, QualType type, const u32* args, u32 argc, 
             u32 third = p->nodes.data[p->nodes.data[p->nodes.data[callee].next].next].next;
             for (u32 arg = third; arg != 0; arg = p->nodes.data[arg].next) {
                 u64 at = 0;
+                if (p->nodes.data[arg].kind == NodeKind::Pack) {
+                    // (Places written as a pack, "__builtin_shufflevector(a, b, args...)": one for each element.)
+                    PackUse use = {};
+                    if (!body_pack_use(&e->typer, arg, &use)) return fail(e, "a shuffle whose places are not constants");
+                    for (u32 k = 0; k < use.count; ++k) {
+                        u32 before = body_pack_begin(&e->typer, use, k);
+                        bool got = count < 64 && immediate(p->nodes.data[arg].first, &at);
+                        body_pack_end(&e->typer, use, before);
+                        if (!got) return fail(e, "a shuffle whose places are not constants");
+                        places[count++] = static_cast<i64>(static_cast<i32>(static_cast<u32>(at)));
+                    }
+                    continue;
+                }
                 if (count == 64 || !immediate(arg, &at)) return fail(e, "a shuffle whose places are not constants");
                 places[count++] = static_cast<i64>(static_cast<i32>(static_cast<u32>(at)));
             }

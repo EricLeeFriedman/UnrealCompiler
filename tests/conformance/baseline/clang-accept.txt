@@ -185,6 +185,7 @@ Misc/predefines.c
 Parser/MicrosoftExtensionsInlineAsm.c
 Parser/attr-external-source-symbol-cxx11.cpp
 Parser/c2x-func-prototype.c
+Parser/compound_literal.c
 Parser/cxx-bool.cpp
 Parser/cxx-extern-c-array.cpp
 Parser/cxx-typeof.cpp

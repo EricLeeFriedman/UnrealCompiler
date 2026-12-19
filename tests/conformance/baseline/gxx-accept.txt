@@ -2606,6 +2606,7 @@ ext/asm4.C
 ext/asm5.C
 ext/asm6.C
 ext/atomic-1.C
+ext/atomic-2.C
 ext/attr-access-2.C
 ext/attr-aligned01.C
 ext/attr-assume-aligned.C
@@ -3401,6 +3402,7 @@ pr64353.C
 pr65049.C
 pr65295.C
 pr66655_1.cc
+pr67989.C
 pr68449.C
 pr68770.C
 pr68831.C

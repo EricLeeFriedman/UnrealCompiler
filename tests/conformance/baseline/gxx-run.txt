@@ -213,6 +213,7 @@ ext/anon-struct7.C
 ext/attribute-test-1.C
 ext/attribute-test-3.C
 ext/attribute-test-4.C
+ext/builtin-convertvector-1.C
 ext/builtin7.C
 ext/cleanup-2.C
 ext/cleanup-3.C

@@ -2608,6 +2608,7 @@ ext/asm4.C
 ext/asm5.C
 ext/asm6.C
 ext/atomic-1.C
+ext/atomic-2.C
 ext/attr-access-2.C
 ext/attr-aligned01.C
 ext/attr-assume-aligned.C
@@ -3403,6 +3404,7 @@ pr64353.C
 pr65049.C
 pr65295.C
 pr66655_1.cc
+pr67989.C
 pr68449.C
 pr68770.C
 pr68831.C
@@ -3595,6 +3597,7 @@ template/conv19.C
 template/conv20.C
 template/conv5.C
 template/conv6.C
+template/conv9.C
 template/crash10.C
 template/crash113.C
 template/crash12.C
@@ -3998,6 +4001,7 @@ template/pr70610.C
 template/pr71406.C
 template/pr71826.C
 template/pr81899.C
+template/pr83988.C
 template/pr84434.C
 template/pr84973-3.C
 template/pr84973.C
@@ -4331,6 +4335,7 @@ torture/pr42883.C
 torture/pr42890.C
 torture/pr43879-1_0.C
 torture/pr43880.C
+torture/pr43905.C
 torture/pr44206.C
 torture/pr44809.C
 torture/pr44813.C

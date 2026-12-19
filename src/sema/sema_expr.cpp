@@ -4517,6 +4517,16 @@ static bool conversion_named(Typer* t, u32 op_tok, Entity cls, u32* decl, u32* i
         const u32* found = scope != 0 ? p->names.find((u64{scope} << 32) | kNameConversion) : nullptr;
         for (u32 x = found != nullptr ? *found : 0, steps = 0; x != 0 && steps < 64; x = p->decls.data[x].prev_named, ++steps) {
             const Decl& d = p->decls.data[x];
+            if (d.scope == scope && d.kind == DeclKind::FunctionTemplate && d.target != 0) {
+                // "a.operator int()" of "template <class T> operator T()": its instance for it.
+                u32 made = 0;
+                if (deduce_conversion(s, x, env, target, &made) == 1) {
+                    *decl = d.target;
+                    *inst = made;
+                    return true;
+                }
+                continue;
+            }
             if (d.scope != scope || d.kind != DeclKind::Function || (d.flags & kDeclTemplated)) continue;
             QualType converts_to = conversion_target(s, x, env);
             if (converts_to == 0 || is_unresolved(s, converts_to) || canonical(s, converts_to) != canonical(s, target)) continue;
@@ -5292,12 +5302,16 @@ Expr atomic_builtin_call(Typer* t, u32 tok, u32 first_arg, u32 depth) {
     if (c11 && (str_eq(rest, str_lit("compare_exchange_weak")) || str_eq(rest, str_lit("compare_exchange_strong")))) rest = str_lit("compare_exchange_n");
     Expr first = type_expr(t, first_arg, depth + 1);
     if (first.type == 0) return unknown();
+    // (An array is its first element's address.)
     const Type pointer = canonical_type(s, first.type);
-    if (pointer.kind != TypeKind::Pointer) return unknown();
+    if (pointer.kind != TypeKind::Pointer && pointer.kind != TypeKind::Array) return unknown();
     QualType pointee = canonical(s, pointer.a) & ~kQualMask;
     const Type pc = canonical_type(s, pointee);
     bool whole = (pc.kind == TypeKind::Builtin && builtin_is_integer(pc.builtin) && pc.builtin != Builtin::Bool) || pc.kind == TypeKind::Enum;
     if (!whole && pc.kind != TypeKind::Pointer) return unknown();
+    // (The forms by pointers, "__atomic_store(p, &v, order)": the value is read or written
+    // through the second, or third, argument: nothing.)
+    if (!c11 && (str_eq(rest, str_lit("load")) || str_eq(rest, str_lit("store")) || str_eq(rest, str_lit("exchange")))) return prvalue(type_builtin(s, Builtin::Void));
     static const char* const gives_value[] = {"fetch_add", "fetch_sub", "fetch_and", "fetch_or", "fetch_xor", "exchange_n", "load_n"};
     for (const char* known : gives_value) {
         if (str_eq(rest, str_from_cstr(known))) return prvalue(pointee);
@@ -15306,10 +15320,16 @@ Str lambda_function_name(Typer* t, const Node& n, Arena* arena) {
 static Str plain_pretty_function_text(Sema* s, u32 fn, Arena* arena) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[fn];
-    if (d.kind != DeclKind::Function || (d.flags & (kDeclTemplated | kDeclSpecialization | kDeclLambda | kDeclLocal)) || d.name == 0 || d.name >= kNameSpecial) return Str{};
+    // (An operator is named "operator[]", "operator()", "operator+".)
+    const char* operator_text = d.name >= kNameSpecial ? operator_name_text(d.name) : nullptr;
+    if (d.kind != DeclKind::Function || (d.flags & (kDeclTemplated | kDeclSpecialization | kDeclLambda | kDeclLocal)) || d.name == 0 ||
+        (d.name >= kNameSpecial && operator_text == nullptr && d.name != kNameConstructor && d.name != kNameDestructor)) {
+        return Str{};
+    }
+    bool structor = d.name == kNameConstructor || d.name == kNameDestructor;
     QualType type = decl_type(s, fn, 0);
     const Type ft = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type) : Type{};
-    if (ft.kind != TypeKind::Function || (ft.flags & (kTypeVariadic | kTypeVolatile | kTypeRefLValue | kTypeRefRValue)) || ft.a == 0 || is_unresolved(s, ft.a)) return Str{};
+    if (ft.kind != TypeKind::Function || (ft.flags & (kTypeVariadic | kTypeVolatile | kTypeRefLValue | kTypeRefRValue)) || (!structor && (ft.a == 0 || is_unresolved(s, ft.a)))) return Str{};
     u32 chain[32] = {};
     u32 depth = 0;
     for (u32 sc = d.scope; sc > 1; sc = p->scopes.data[sc].parent) {
@@ -15336,14 +15356,25 @@ static Str plain_pretty_function_text(Sema* s, u32 fn, Arena* arena) {
     if (declared == 0) return Str{};
     if (member && has_specifier(s, declared, Kw::static_)) put(str_lit("static "));
     if (member && has_specifier(s, declared, Kw::virtual_)) put(str_lit("virtual "));
-    put_type(ft.a);
-    put(str_lit(" "));
+    if (!structor) {
+        put_type(ft.a);
+        put(str_lit(" "));
+    }
     for (u32 i = depth; i-- > 0;) {
         const Decl& scope = p->decls.data[chain[i]];
         put(scope.name == 0 || scope.name == kNameAnonNamespace ? str_lit("(anonymous namespace)") : ident_text(s, scope.name));
         put(str_lit("::"));
     }
-    put(ident_text(s, d.name));
+    if (structor) {
+        if (depth == 0 || p->scopes.data[d.scope].kind != ScopeKind::Class) return Str{};
+        if (d.name == kNameDestructor) put(str_lit("~"));
+        put(ident_text(s, p->decls.data[chain[0]].name));
+    } else if (operator_text != nullptr) {
+        put(str_lit("operator"));
+        put(str_from_cstr(operator_text));
+    } else {
+        put(ident_text(s, d.name));
+    }
     put(str_lit("("));
     for (u32 i = 0; i < ft.c; ++i) {
         if (i != 0) put(str_lit(", "));

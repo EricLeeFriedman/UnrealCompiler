@@ -1905,11 +1905,32 @@ QualType read_declarator(Reader* r, QualType base, bool* has_name) {
                     r->pos = (k == Kw::restrict_ || k == Kw::unaligned) ? q + 1 : skip_attribute(s, q, r->end);
                 } else if (x.kind == Tok::Arrow) {
                     ++r->pos;
-                    Reader sub = {s, r->pos, r->end, 0, r->env, false};
-                    QualType spec = read_specifiers(&sub);
-                    bool named = false;
-                    one.trailing = spec != 0 ? read_declarator(&sub, spec, &named) : type_unresolved(s, Why::Syntax, q);
-                    r->pos = sub.pos;
+                    // (The parameters are substituted before the result, [temp.deduct]/7: where one fails the
+                    // result is not looked at, "auto f(typename enable_if<(I>=0)>::type* = 0) -> typename
+                    // count<I>::type" for I = -1 would otherwise instantiate count<-1>, count<-2>...)
+                    QualType probe = read_function(r, one.open, one.close - 1, type_builtin(s, Builtin::Void), one.flags);
+                    const Type pt = !is_unresolved(s, probe) ? canonical_type(s, probe) : Type{};
+                    bool failed = is_unresolved(s, probe) && (static_cast<Why>(type_of(s, probe).a) == Why::Substitution || static_cast<Why>(type_of(s, probe).a) == Why::Incomplete);
+                    for (u32 pi = 0; pt.kind == TypeKind::Function && pi < pt.c && !failed; ++pi) {
+                        QualType param = s->type_lists.data[pt.b + pi];
+                        // (Under pointers, references and arrays: "typename enable_if<false>::type *".)
+                        for (u32 peel = 0; peel < 8 && param != 0 && !is_unresolved(s, param); ++peel) {
+                            const Type inner = canonical_type(s, param);
+                            if (inner.kind != TypeKind::Pointer && inner.kind != TypeKind::LValueRef && inner.kind != TypeKind::RValueRef && inner.kind != TypeKind::Array) break;
+                            param = inner.a;
+                        }
+                        failed = param != 0 && is_unresolved(s, param) && (static_cast<Why>(type_of(s, param).a) == Why::Substitution || static_cast<Why>(type_of(s, param).a) == Why::Incomplete);
+                    }
+                    if (failed) {
+                        one.trailing = type_unresolved(s, Why::Substitution, q);
+                        r->pos = r->end;
+                    } else {
+                        Reader sub = {s, r->pos, r->end, 0, r->env, false};
+                        QualType spec = read_specifiers(&sub);
+                        bool named = false;
+                        one.trailing = spec != 0 ? read_declarator(&sub, spec, &named) : type_unresolved(s, Why::Syntax, q);
+                        r->pos = sub.pos;
+                    }
                 } else {
                     break;
                 }

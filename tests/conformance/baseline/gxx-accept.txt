@@ -1282,6 +1282,7 @@ cpp0x/temp_default5.C
 cpp0x/temp_default6.C
 cpp0x/temp_default7.C
 cpp0x/temp_default8.C
+cpp0x/trailing10.C
 cpp0x/trailing11.C
 cpp0x/trailing13.C
 cpp0x/trailing16.C

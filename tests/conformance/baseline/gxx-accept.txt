@@ -2711,7 +2711,9 @@ ext/dllexport4a.cc
 ext/dllexport5a.cc
 ext/flexarray-subst.C
 ext/flexary1.C
+ext/flexary10.C
 ext/flexary16.C
+ext/flexary24.C
 ext/flexary33.C
 ext/flexary35.C
 ext/flexary38.C
@@ -4768,6 +4770,7 @@ warn/Wparentheses-6.C
 warn/Wparentheses-7.C
 warn/Wparentheses-8.C
 warn/Wparentheses-9.C
+warn/Wplacement-new-size-1.C
 warn/Wplacement-new-size-10.C
 warn/Wplacement-new-size-11.C
 warn/Wplacement-new-size-3.C
@@ -4858,6 +4861,7 @@ warn/Wstring-literal-comparison-2.C
 warn/Wstring-literal-comparison-3.C
 warn/Wstring-literal-comparison-4.C
 warn/Wstringop-overflow-1.C
+warn/Wstringop-overflow-3.C
 warn/Wstringop-overflow-5.C
 warn/Wstringop-overflow-7.C
 warn/Wsubobject-linkage-1.C

@@ -5271,6 +5271,40 @@ Str thread_address(Emit* e, Str name) {
 i32 lambda_info(Emit* e, u32 lambda);
 bool emit_lambda(Emit* e, u32 index, const char** why);
 
+// The bytes past a class's own size that the elements of its flexible array member take, "struct A
+// a = {2, {1, 2}}" of "struct A { int n; int a[]; }": 0 for any other. (The object is made that
+// much larger, rounded up to its alignment.)
+u64 flexible_extra(Sema* s, QualType type, u32 init) {
+    const Parser* p = s->p;
+    if (init == 0 || p->nodes.data[init].kind != NodeKind::InitList || canonical_type(s, type).kind != TypeKind::Record) return 0;
+    const RecordLayout* layout = plain_layout(s, type);
+    if (layout == nullptr || layout->field_count == 0 || (layout->flags & kLayoutUnion)) return 0;
+    u32 last = s->field_decls.data[layout->first_field + layout->field_count - 1];
+    if (p->decls.data[last].kind != DeclKind::Field) return 0;
+    QualType last_type = decl_type(s, last, layout->inst);
+    if (last_type == 0 || is_unresolved(s, last_type)) return 0;
+    const Type lc = canonical_type(s, last_type);
+    if (lc.kind != TypeKind::Array || !(lc.flags & kTypeIncomplete)) return 0;
+    // (The list's item for it, the one after as many as there are members before: with no
+    // designators, no packs and no braces left out.)
+    u32 item = p->nodes.data[init].first;
+    for (u32 i = 0; i + 1 < layout->field_count && item != 0; ++i) {
+        if (p->nodes.data[item].kind == NodeKind::Designator || p->nodes.data[item].kind == NodeKind::Pack) return 0;
+        item = p->nodes.data[item].next;
+    }
+    if (item == 0 || p->nodes.data[item].next != 0 || p->nodes.data[item].kind != NodeKind::InitList) return 0;
+    u64 count = 0;
+    for (u32 element = p->nodes.data[item].first; element != 0; element = p->nodes.data[element].next, ++count) {
+        if (p->nodes.data[element].kind == NodeKind::Designator || p->nodes.data[element].kind == NodeKind::Pack) return 0;
+    }
+    u64 element_size = 0;
+    u32 element_align = 0;
+    Why why = Why::None;
+    if (!sema_size_align(s, lc.a, &element_size, &element_align, &why)) return 0;
+    u64 end = s->field_offsets.data[layout->first_field + layout->field_count - 1] / 8 + count * element_size;
+    return end > layout->size ? ((end + layout->align - 1) / layout->align) * layout->align - layout->size : 0;
+}
+
 Str static_local(Emit* e, u32 decl, Str* guard = nullptr, u32* bit = nullptr, bool* made = nullptr) {
     Sema* s = e->s;
     const Parser* p = s->p;
@@ -5441,8 +5475,10 @@ Str static_local(Emit* e, u32 decl, Str* guard = nullptr, u32* bit = nullptr, bo
     // LocalNetAnalyticsMap)": its bytes in each thread's copy from the start, its ending registered
     // the first time through in that thread.)
     bool destroyed = !ok && needs_destruction(s, type, 0);
+    u64 flexible = flexible_extra(s, type, d.init);
     if (!ok && !reference && (d.init != 0 || tables_only || c.kind == TypeKind::Record) && (c.kind == TypeKind::Array || c.kind == TypeKind::Record || c.kind == TypeKind::Vector || sc.kind == kPointer) && !(c.flags & kTypeIncomplete) &&
         sema_size_align(s, type, &size, &align, &why) && (destroyed || !needs_destruction(s, type, 0))) {
+        size += flexible;
         QualType element = c.kind == TypeKind::Array ? canonical(s, c.a) : canonical(s, type);
         is_constant = !destroyed && (((qt_quals(canonical(s, type)) | qt_quals(element)) & kQualConst) != 0 || has_specifier(s, decl, Kw::constexpr_)) && !has_mutable_member(s, type, 0);
         // (Its lambdas typed first, as for a global: the evaluator does not type them, and a
@@ -5487,6 +5523,7 @@ Str static_local(Emit* e, u32 decl, Str* guard = nullptr, u32* bit = nullptr, bo
             fail(e, "a static local variable made the first time through, of this type");
             return Str{};
         }
+        size += flexible;
         guarded = true;
         Str zero = sc.kind == kBool ? str_lit("0") : zero_text(s, type, sc);  // (a bool in memory is an i8)
         std::snprintf(value, 32, "%.*s", S(zero));
@@ -13454,7 +13491,22 @@ void make_elements(Emit* e, QualType element, Str array, u64 count, u64 element_
 u32 array_items_into(Emit* e, u32 first_item, Str to, QualType type, bool elided) {
     Sema* s = e->s;
     const Parser* p = s->p;
-    const Type c = canonical_type(s, type);
+    Type c = canonical_type(s, type);
+    if (c.kind == TypeKind::Array && (c.flags & kTypeIncomplete) && first_item == 0) return 0;  // (a flexible array member given none: no bytes)
+    if (c.kind == TypeKind::Array && (c.flags & kTypeIncomplete) && !elided) {
+        // (A flexible array member given its elements, "struct A a = {2, {1, 2}}": as many as are
+        // written. The object it is in has the room, where it is made.)
+        u64 count = 0;
+        for (u32 item = first_item; item != 0; item = p->nodes.data[item].next, ++count) {
+            if (p->nodes.data[item].kind == NodeKind::Designator || p->nodes.data[item].kind == NodeKind::Pack) break;
+        }
+        bool plain = true;
+        for (u32 item = first_item; item != 0; item = p->nodes.data[item].next) plain = plain && p->nodes.data[item].kind != NodeKind::Designator && p->nodes.data[item].kind != NodeKind::Pack;
+        if (plain && count != 0) {
+            type = type_array(s, c.a, count, false);
+            c = canonical_type(s, type);
+        }
+    }
     u64 size = 0;
     u64 element_size = 0;
     u32 align = 0;
@@ -26471,6 +26523,7 @@ static void emit_global_made_here(Module* m, u32 var, QualType type, u32 inst, b
         m->failed_globals.push(var);
         return;
     }
+    size += flexible_extra(s, held, d.init);  // (its flexible array's elements, "struct A a = {1, {2, 3}}")
     align = max_of(align, sema_decl_align(s, var, inst));  // (or as declared, "alignas(16) T x;")
     u64 start = arena_pos(m->out);
     Emit emit;  // plain-data-ok: emit_clear zeroes all but the stacks, read only below their counts

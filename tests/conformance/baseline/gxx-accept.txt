@@ -3775,6 +3775,7 @@ template/init9.C
 template/injected2.C
 template/instantiate10.C
 template/instantiate4.C
+template/instantiate6.C
 template/instantiate8.C
 template/koenig1.C
 template/koenig10.C

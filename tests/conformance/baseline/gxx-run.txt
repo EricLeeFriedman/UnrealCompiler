@@ -236,6 +236,7 @@ init/array33.C
 init/array39.C
 init/array41.C
 init/array41a.C
+init/array51.C
 init/attrib1.C
 init/bitfield2.C
 init/byval1.C

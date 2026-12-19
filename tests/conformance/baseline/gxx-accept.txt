@@ -821,6 +821,7 @@ cpp0x/lambda/lambda-61148.C
 cpp0x/lambda/lambda-61358.C
 cpp0x/lambda/lambda-67370.C
 cpp0x/lambda/lambda-68177.C
+cpp0x/lambda/lambda-70383.C
 cpp0x/lambda/lambda-89158.C
 cpp0x/lambda/lambda-89387.C
 cpp0x/lambda/lambda-93597.C
@@ -1758,6 +1759,7 @@ cpp1y/pr79253.C
 cpp1y/pr79393.C
 cpp1y/pr79937-5.C
 cpp1y/pr80194.C
+cpp1y/pr81574.C
 cpp1y/pr82410.C
 cpp1y/pr83406.C
 cpp1y/pr83739.C

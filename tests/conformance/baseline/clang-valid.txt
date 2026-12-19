@@ -673,6 +673,8 @@ CodeGen/builtins-x86-reduce.c
 CodeGen/builtinshufflevector.c
 CodeGen/builtinshufflevector2.c
 CodeGen/byval-memcpy-elim.c
+CodeGen/c11atomics-ios.c
+CodeGen/c11atomics.c
 CodeGen/calling-conv-ignored.c
 CodeGen/cast-emit.c
 CodeGen/cast.c
@@ -1104,6 +1106,7 @@ CodeGen/vfprintf.c
 CodeGen/visibility.c
 CodeGen/vla-2.c
 CodeGen/vla-3.c
+CodeGen/vla-4.c
 CodeGen/vla.c
 CodeGen/vlt_to_pointer.c
 CodeGen/volatile-1.c

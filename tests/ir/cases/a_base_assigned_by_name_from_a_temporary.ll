@@ -10,9 +10,9 @@ L0:
   %t0 = call ptr @"??0?$Buf@UView@@@@QEAA@H@Z"(ptr %v46, i32 3)
   %t1 = call ptr @"??0View@@QEAA@H@Z"(ptr %v47, i32 9)
   %t2 = call ptr @"??0?$Buf@UView@@@@QEAA@H@Z"(ptr %v48, i32 0)
-  %t3 = getelementptr inbounds i8, ptr %v48, i64 4
-  %t4 = getelementptr inbounds i8, ptr %v47, i64 4
-  %t5 = call ptr @"??4Counted@@QEAAAEAU0@AEBU0@@Z"(ptr %t3, ptr %t4)
+  %t3 = getelementptr inbounds i8, ptr %v47, i64 4
+  %t4 = getelementptr inbounds i8, ptr %v48, i64 4
+  %t5 = call ptr @"??4Counted@@QEAAAEAU0@AEBU0@@Z"(ptr %t4, ptr %t3)
   call void @"?set@Holder@@QEAAXXZ"(ptr %v49)
   %t6 = load i32, ptr %v46, align 4
   %t7 = getelementptr inbounds i8, ptr %v46, i64 4

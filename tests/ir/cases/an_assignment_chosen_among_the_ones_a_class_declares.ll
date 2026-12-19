@@ -61,10 +61,10 @@ L0:
   %v42 = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8
   store ptr %a0, ptr %v42, align 8
-  %t0 = load ptr, ptr %this.addr, align 8
-  %t1 = load ptr, ptr %v42, align 8
-  %t2 = load ptr, ptr %t1, align 8
-  %t3 = call ptr @"??4Ptr@@QEAAAEAU0@PEAUObj@@@Z"(ptr %t0, ptr %t2)
+  %t0 = load ptr, ptr %v42, align 8
+  %t1 = load ptr, ptr %t0, align 8
+  %t2 = load ptr, ptr %this.addr, align 8
+  %t3 = call ptr @"??4Ptr@@QEAAAEAU0@PEAUObj@@@Z"(ptr %t2, ptr %t1)
   %t4 = load ptr, ptr %this.addr, align 8
   ret ptr %t4
 }

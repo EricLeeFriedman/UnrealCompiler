@@ -132,6 +132,7 @@ cpp1z/decomp5.C
 cpp1z/decomp7.C
 cpp1z/decomp8.C
 cpp1z/decomp9.C
+cpp1z/eval-order3.C
 cpp1z/fold-lambda.C
 cpp1z/inh-ctor38.C
 cpp1z/init-statement3.C

@@ -16163,6 +16163,25 @@ static void check_function_statements(Sema* s, u32 decl) {
 // The initializer of a variable at namespace scope, of a data member, and the default of a parameter,
 // typed as an expression in a body is, so that the errors found there are found here too:
 // "int z = f(1);" with no f that takes 1, "int b = g();" with g declared nowhere.
+// A parameter of the function named in a default argument's value, outside what is not evaluated: an error.
+static void report_parameters_in_default(Sema* s, u32 node, u32 depth) {
+    const Parser* p = s->p;
+    if (node == 0 || depth > 64) return;
+    const Node& n = p->nodes.data[node];
+    switch (n.kind) {
+        case NodeKind::Sizeof: case NodeKind::SizeofPack: case NodeKind::Alignof: case NodeKind::Noexcept: case NodeKind::Typeid: case NodeKind::Lambda: case NodeKind::Requires:
+        case NodeKind::Type:
+            return;
+        case NodeKind::Name:
+            if (n.ref != 0 && n.ref < p->decls.count && p->decls.data[n.ref].kind == DeclKind::Param && n.extra == n.tok) {
+                sema_report(s, n.tok, DiagSeverity::Error, DiagCode::DefaultArgumentUsesParameter);
+            }
+            return;
+        default: break;
+    }
+    for (u32 c = n.first; c != 0; c = p->nodes.data[c].next) report_parameters_in_default(s, c, depth + 1);
+}
+
 static void check_global_initializer(Sema* s, u32 decl) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
@@ -16173,6 +16192,7 @@ static void check_global_initializer(Sema* s, u32 decl) {
         return;
     }
     if (decl_is_dependent(s, decl)) return;
+    if (d.kind == DeclKind::Param && !p->lang_c) report_parameters_in_default(s, d.init, 0);
     NodeKind k = p->nodes.data[d.init].kind;
     if (k == NodeKind::InitList || k == NodeKind::ParenInit || k == NodeKind::Body || k == NodeKind::Lambda) return;
     Typer t = {};

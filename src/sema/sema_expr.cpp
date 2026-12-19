@@ -8285,14 +8285,14 @@ static bool never_defined_class(Sema* s, QualType type) {
 
 // A variable or field whose type is a class the translation unit never defines: an error, wherever
 // the object is. (A class defined later is incomplete up to its definition, which is not judged; nor are
-// templates, extern declarations, static data members, or what is not plainly a class.)
+// templates, extern declarations, static data members that are not inline, or what is not plainly a class.)
 static void check_incomplete_object(Sema* s, u32 decl) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
     if (d.kind != DeclKind::Var && d.kind != DeclKind::Field) return;
     if ((d.flags & (kDeclTemplated | kDeclSpecialization | kDeclFriend | kDeclHidden | kDeclPack)) || d.name == 0 || d.name >= kNameSpecial) return;
     const Scope& home = p->scopes.data[d.scope];
-    if ((home.flags & kScopeTemplated) || home.kind == ScopeKind::TemplateParams || (d.kind == DeclKind::Var && home.kind == ScopeKind::Class)) return;
+    if ((home.flags & kScopeTemplated) || home.kind == ScopeKind::TemplateParams || (d.kind == DeclKind::Var && home.kind == ScopeKind::Class && !has_specifier(s, decl, Kw::inline_) && !has_specifier(s, decl, Kw::constexpr_))) return;
     if (d.kind == DeclKind::Var && (has_specifier(s, decl, Kw::extern_) || has_specifier(s, decl, Kw::typedef_))) return;
     if (decl_is_dependent(s, decl)) return;
     QualType type = decl_type(s, decl, 0);

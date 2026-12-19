@@ -64,6 +64,7 @@ CXX/class/class.local/p3.cpp
 CXX/class/class.local/p4.cpp
 CXX/class/class.mem/p5-0x.cpp
 CXX/class/class.nest/p3.cpp
+CXX/class/class.static/class.static.data/p2.cpp
 CXX/class/class.union/class.union.anon/p4.cpp
 CXX/class/p1-0x.cpp
 CXX/class/p6-0x.cpp
@@ -188,6 +189,7 @@ CXX/temp/temp.decls/temp.variadic/sizeofpack.cpp
 CXX/temp/temp.deduct.guide/p2.cpp
 CXX/temp/temp.fct.spec/temp.arg.explicit/p3-0x.cpp
 CXX/temp/temp.fct.spec/temp.arg.explicit/p9-0x.cpp
+CXX/temp/temp.fct.spec/temp.deduct/cwg1170.cpp
 CXX/temp/temp.fct.spec/temp.deduct/sfinae-1.cpp
 CXX/temp/temp.fct.spec/temp.deduct/temp.deduct.call/basic.cpp
 CXX/temp/temp.fct.spec/temp.deduct/temp.deduct.call/p1-0x.cpp

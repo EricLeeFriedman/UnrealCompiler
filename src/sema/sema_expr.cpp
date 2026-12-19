@@ -5302,12 +5302,16 @@ Expr atomic_builtin_call(Typer* t, u32 tok, u32 first_arg, u32 depth) {
     if (c11 && (str_eq(rest, str_lit("compare_exchange_weak")) || str_eq(rest, str_lit("compare_exchange_strong")))) rest = str_lit("compare_exchange_n");
     Expr first = type_expr(t, first_arg, depth + 1);
     if (first.type == 0) return unknown();
+    // (An array is its first element's address.)
     const Type pointer = canonical_type(s, first.type);
-    if (pointer.kind != TypeKind::Pointer) return unknown();
+    if (pointer.kind != TypeKind::Pointer && pointer.kind != TypeKind::Array) return unknown();
     QualType pointee = canonical(s, pointer.a) & ~kQualMask;
     const Type pc = canonical_type(s, pointee);
     bool whole = (pc.kind == TypeKind::Builtin && builtin_is_integer(pc.builtin) && pc.builtin != Builtin::Bool) || pc.kind == TypeKind::Enum;
     if (!whole && pc.kind != TypeKind::Pointer) return unknown();
+    // (The forms by pointers, "__atomic_store(p, &v, order)": the value is read or written
+    // through the second, or third, argument: nothing.)
+    if (!c11 && (str_eq(rest, str_lit("load")) || str_eq(rest, str_lit("store")) || str_eq(rest, str_lit("exchange")))) return prvalue(type_builtin(s, Builtin::Void));
     static const char* const gives_value[] = {"fetch_add", "fetch_sub", "fetch_and", "fetch_or", "fetch_xor", "exchange_n", "load_n"};
     for (const char* known : gives_value) {
         if (str_eq(rest, str_from_cstr(known))) return prvalue(pointee);

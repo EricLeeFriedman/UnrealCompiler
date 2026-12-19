@@ -10842,12 +10842,38 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
             }
         }
         const Type pointer = argc != 0 ? canonical_type(s, body_expr(&e->typer, args[0]).type) : Type{};
-        if (pointer.kind != TypeKind::Pointer) return fail(e, "an atomic operation on this");
+        if (pointer.kind != TypeKind::Pointer && pointer.kind != TypeKind::Array) return fail(e, "an atomic operation on this");
         QualType held = canonical(s, pointer.a) & ~kQualMask;
         Scalar sc = scalar_of(s, held);
         if (sc.kind != kInt && sc.kind != kPointer) return fail(e, "an atomic operation on this");
         const char* ty = reg_type(sc);
         u32 align = scalar_align(sc);
+        if (!c11 && ((str_eq(rest, str_lit("load")) && argc == 3) || (str_eq(rest, str_lit("store")) && argc == 3) || (str_eq(rest, str_lit("exchange")) && argc == 4))) {
+            // By pointers: "__atomic_store(p, &v, order)" writes *&v to *p, "__atomic_load(p, r,
+            // order)" writes *p to *r, "__atomic_exchange(p, &v, r, order)" does both.
+            Val place = rvalue(e, args[0]);
+            Val other = rvalue(e, args[1]);
+            Val result = {};
+            if (str_eq(rest, str_lit("exchange"))) result = rvalue(e, p->nodes.data[args[1]].next);
+            if (e->why != nullptr) return Val{};
+            ensure_block(e);
+            if (str_eq(rest, str_lit("load"))) {
+                Str got = temp_name(e);
+                putf(e->out, "  %.*s = load atomic %s, ptr %.*s seq_cst, align %u\n", S(got), ty, S(place.text), align);
+                putf(e->out, "  store %s %.*s, ptr %.*s, align %u\n", ty, S(got), S(other.text), align);
+                return v;
+            }
+            Str wanted = temp_name(e);
+            putf(e->out, "  %.*s = load %s, ptr %.*s, align %u\n", S(wanted), ty, S(other.text), align);
+            if (str_eq(rest, str_lit("store"))) {
+                putf(e->out, "  store atomic %s %.*s, ptr %.*s seq_cst, align %u\n", ty, S(wanted), S(place.text), align);
+                return v;
+            }
+            Str was = temp_name(e);
+            putf(e->out, "  %.*s = atomicrmw xchg ptr %.*s, %s %.*s seq_cst, align %u\n", S(was), S(place.text), ty, S(wanted), align);
+            putf(e->out, "  store %s %.*s, ptr %.*s, align %u\n", ty, S(was), S(result.text), align);
+            return v;
+        }
         const char* operation = str_eq(rest, str_lit("fetch_add")) ? "add" : str_eq(rest, str_lit("fetch_sub")) ? "sub" : str_eq(rest, str_lit("fetch_and")) ? "and"
                                 : str_eq(rest, str_lit("fetch_or")) ? "or" : str_eq(rest, str_lit("fetch_xor")) ? "xor" : str_eq(rest, str_lit("exchange_n")) ? "xchg" : nullptr;
         if (operation != nullptr && argc == 3 && (sc.kind == kInt || operation[1] == 'c')) {

@@ -10528,9 +10528,21 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
             putf(e->out, "  %.*s = select i1 %.*s, i32 %.*s, i32 %.*s\n", S(v.text), S(zero), S(kinds[4]), S(by_nan));
             return v;
         }
+        // "__builtin_object_size(p, kind)": the size of the object p points into, not known here: -1 for the
+        // maximum kinds (0 and 1), 0 for the minimum ones (2 and 3), as clang answers without optimizing.
+        if (str_eq(rest, str_lit("object_size")) && argc == 2) {
+            Value kind = {};
+            Why why = Why::None;
+            if (!eval_node(s, args[1], e->typer.env, &kind, &why)) return fail(e, "__builtin_object_size of a kind that is not a constant");
+            v.text = (kind.bits & 2) != 0 ? str_lit("0") : str_lit("-1");
+            return v;
+        }
+        // The fortified copies, "__builtin___memcpy_chk(d, s, n, object_size)": the copy, as the object's size is not
+        // known here to check against.
+        bool checked = str_eq(rest, str_lit("__memcpy_chk")) || str_eq(rest, str_lit("__memmove_chk"));
         // memcpy and memmove: LLVM's own, giving the destination.
-        bool memcpy = str_eq(rest, str_lit("memcpy"));
-        if ((memcpy || str_eq(rest, str_lit("memmove"))) && argc == 3) {
+        bool memcpy = str_eq(rest, str_lit("memcpy")) || str_eq(rest, str_lit("__memcpy_chk"));
+        if ((memcpy || str_eq(rest, str_lit("memmove")) || checked) && argc == (checked ? 4u : 3u)) {
             Val to = rvalue(e, args[0]);
             Val from = rvalue(e, args[1]);
             Val count = rvalue(e, args[2]);

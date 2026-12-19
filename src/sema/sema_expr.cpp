@@ -16340,6 +16340,41 @@ static void check_operator_parameters(Sema* s, u32 decl) {
     sema_report(s, d.tok, DiagSeverity::Error, DiagCode::OperatorNeedsClassParameter);
 }
 
+// The members of union `cls` that have a default member initializer, counting those of the unions without a
+// name inside it: the number of them, and the second of them in `second`.
+static u32 union_initializers(const Parser* p, u32 cls, u32* second, u32 so_far, u32 depth) {
+    u32 count = so_far;
+    if (depth > 8) return count;
+    for (u32 c = p->decls.data[cls].first_child; c != 0; c = p->decls.data[c].next) {
+        const Decl& m = p->decls.data[c];
+        if (m.kind == DeclKind::Field && m.init != 0) {
+            if (++count == 2 && *second == 0) *second = c;
+        } else if (m.kind == DeclKind::Class && m.name == 0 && m.reserved == kClassAnonymousMember && (m.flags & kDeclUnion)) {
+            count = union_initializers(p, c, second, count, depth + 1);
+        }
+    }
+    return count;
+}
+
+// "union U { int x = 0; union { int y = 1; }; };": one member of a union is initialized at most.
+static void check_union_initializers(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if (d.kind == DeclKind::Class && d.name == 0 && d.reserved == kClassAnonymousMember && (d.flags & kDeclDefinition) && d.first_child == 0 &&
+        !(d.flags & (kDeclTemplated | kDeclSpecialization | kDeclHidden | kDeclTypedefName))) {
+        // "union {};": it declares nothing.
+        sema_report(s, d.tok, DiagSeverity::Warning, DiagCode::DeclaresNothing);
+        return;
+    }
+    if (d.kind != DeclKind::Class || !(d.flags & kDeclUnion) || !(d.flags & kDeclDefinition) || (d.flags & (kDeclTemplated | kDeclSpecialization | kDeclHidden))) return;
+    if (d.name == 0 && d.reserved == kClassAnonymousMember) return;  // (counted with the union around it)
+    for (u32 sc = d.scope, steps = 0; sc != 0 && steps < 64; sc = p->scopes.data[sc].parent, ++steps) {
+        if (p->scopes.data[sc].flags & kScopeTemplated) return;
+    }
+    u32 second = 0;
+    if (union_initializers(p, decl, &second, 0, 0) >= 2 && second != 0) sema_report(s, p->decls.data[second].tok, DiagSeverity::Error, DiagCode::UnionMembersInitialized);
+}
+
 // The condition of each static_assert, typed as an expression in a body is, so that the errors found in
 // it are found. (Whether it holds is not judged.) In a function, where the function is; elsewhere, where
 // the namespace or class is. Not in templates.
@@ -16438,6 +16473,7 @@ Str sema_print_expression_types(Sema* s, Arena* arena) {
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_global_initializer(s, decl);
     for (u32 i = 0; i < p->static_asserts.count; ++i) check_static_assert(s, p->static_asserts.data[i]);
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_unknown_type(s, decl);
+    for (u32 decl = 1; decl < p->decls.count; ++decl) check_union_initializers(s, decl);
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_string_fits(s, decl);
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_operator_parameters(s, decl);
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_function_only_attributes(s, decl);

@@ -63,6 +63,7 @@ CXX/class/class.local/p3.cpp
 CXX/class/class.local/p4.cpp
 CXX/class/class.mem/p5-0x.cpp
 CXX/class/class.nest/p3.cpp
+CXX/class/class.union/class.union.anon/p4.cpp
 CXX/class/p1-0x.cpp
 CXX/class/p6-0x.cpp
 CXX/conv/conv.prom/p2.cpp

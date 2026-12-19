@@ -574,6 +574,8 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::InlineInBlock: return "a function declared in a block cannot be inline";
         case DiagCode::StringTooLong: return "a string does not fit the array it initializes";
         case DiagCode::OperatorNeedsClassParameter: return "an operator function needs a parameter of class or enumeration type";
+        case DiagCode::DeclaresNothing: return "a declaration that declares nothing";
+        case DiagCode::UnionMembersInitialized: return "more than one member of a union has a default member initializer";
         case DiagCode::ClassRedefined: return "a class is defined twice in one scope";
         case DiagCode::AnonymousBitFieldInit: return "an unnamed bit-field cannot have a default member initializer";
         case DiagCode::TypedefRedefined: return "a typedef is declared twice in one class";

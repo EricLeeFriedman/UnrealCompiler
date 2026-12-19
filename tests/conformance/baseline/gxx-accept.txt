@@ -1175,6 +1175,7 @@ cpp0x/range-for32.C
 cpp0x/range-for34.C
 cpp0x/range-for37.C
 cpp0x/range-for38.C
+cpp0x/ref-bind1.C
 cpp0x/ref-bind5.C
 cpp0x/ref-bind6.C
 cpp0x/ref-bind7.C
@@ -1438,6 +1439,7 @@ cpp0x/variadic37.C
 cpp0x/variadic43.C
 cpp0x/variadic45.C
 cpp0x/variadic46.C
+cpp0x/variadic47.C
 cpp0x/variadic48.C
 cpp0x/variadic49.C
 cpp0x/variadic5.C
@@ -1730,6 +1732,7 @@ cpp1y/paren6.C
 cpp1y/pr57644.C
 cpp1y/pr59635.C
 cpp1y/pr60943.C
+cpp1y/pr61636-1.C
 cpp1y/pr64382.C
 cpp1y/pr64626-1.C
 cpp1y/pr66443-cxx14-3.C
@@ -1746,6 +1749,7 @@ cpp1y/pr77539.C
 cpp1y/pr77591.C
 cpp1y/pr78523.C
 cpp1y/pr78550.C
+cpp1y/pr78551.C
 cpp1y/pr78774.C
 cpp1y/pr79253.C
 cpp1y/pr79393.C

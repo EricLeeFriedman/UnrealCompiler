@@ -62,6 +62,9 @@ struct Conv {
     bool second_to_bool;
     u8 second_depth;     // derived-to-base after it: how many classes up, 0 if none
     bool second_to_void;
+    // A promotion of an enum with a fixed underlying type to that type itself, which is better
+    // than its promotion to what the underlying type promotes to (DR 1601).
+    bool promotes_to_underlying;
 };
 UC_ASSERT_PLAIN_DATA(Conv);
 
@@ -94,6 +97,7 @@ static bool told_user(const Conv& a, const Conv& b) { return a.rank == Rank::Use
 int compare_conv(const Conv& a, const Conv& b) {
     if (a.rank != b.rank) return a.rank < b.rank ? -1 : 1;
     if (a.to_initializer_list != b.to_initializer_list) return a.to_initializer_list ? -1 : 1;
+    if (a.rank == Rank::Promotion && a.promotes_to_underlying != b.promotes_to_underlying) return a.promotes_to_underlying ? -1 : 1;
     // (Through a constructor or a conversion function: what it makes is a value, which an
     // rvalue reference takes before an lvalue reference does. That is the move constructor
     // before the copy constructor for "T x = y" where y's class converts itself to T.)
@@ -882,15 +886,18 @@ Conv convert_value_cxx(Sema* s, const Expr& arg, QualType from, Type f, QualType
             Expr plain = arg;
             plain.type = from;
             Builtin promoted = expr_promoted(s, plain);
+            bool to_underlying = false;
             bool promotes = promoted == t.builtin && !(f.kind == TypeKind::Builtin && f.builtin == t.builtin) && !is_floating_builtin(promoted);
             if (f.kind == TypeKind::Builtin && f.builtin == Builtin::Float && t.builtin == Builtin::Double) promotes = true;
             if (from_unscoped && !promotes) {
                 // An enum with a fixed underlying type also promotes to that type.
                 u32 def = tag_definition(s, f.a);
                 QualType under = decl_type(s, def != 0 ? def : f.a, f.d);
-                if (under != 0 && !is_unresolved(s, under) && (canonical(s, under) & ~kQualMask) == to) promotes = true;
+                if (under != 0 && !is_unresolved(s, under) && (canonical(s, under) & ~kQualMask) == to) promotes = to_underlying = true;
             }
-            return conv_of(promotes ? Rank::Promotion : Rank::Conversion);
+            Conv result = conv_of(promotes ? Rank::Promotion : Rank::Conversion);
+            result.promotes_to_underlying = to_underlying;
+            return result;
         }
         case TypeKind::Enum: return conv_of(Rank::None);  // only from itself
         case TypeKind::Pointer: {
@@ -1857,13 +1864,14 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
         c.function = (bits >> 31 & 1) != 0;
         c.pointee_told = (bits >> 32 & 1) != 0;
         c.pointee_quals = static_cast<u8>((bits >> 33) & kQualMask);
+        c.promotes_to_underlying = (bits >> 40 & 1) != 0;
         return c;
     }
     Conv c = convert(s, arg, to, true, false, 0);
     if (c.user_fn != 0) return c;  // (what tells it from another is more than is kept)
     u64 bits = static_cast<u64>(c.rank) | (u64{c.ref_quals} << 8) | (u64{c.depth} << 16) | (u64{c.perfect} << 24) | (u64{c.is_ref} << 25) |
                (u64{c.rref} << 26) | (u64{c.qualifies} << 27) | (u64{c.to_bool} << 28) | (u64{c.to_void} << 29) | (u64{c.user_at_best} << 30) |
-               (u64{c.function} << 31) | (u64{c.pointee_told} << 32) | (u64{c.pointee_quals} << 33);
+               (u64{c.function} << 31) | (u64{c.pointee_told} << 32) | (u64{c.pointee_quals} << 33) | (u64{c.promotes_to_underlying} << 40);
     s->conversions[arg.category].put(key, bits);
     return c;
 }

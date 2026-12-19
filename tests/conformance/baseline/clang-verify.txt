@@ -78,7 +78,9 @@ CXX/dcl.dcl/basic.namespace/namespace.udir/p6.cpp
 CXX/dcl.dcl/dcl.attr/dcl.attr.unused/p1.cpp
 CXX/dcl.dcl/dcl.attr/dcl.attr.unused/p4.cpp
 CXX/dcl.dcl/dcl.enum/p2.cpp
+CXX/dcl.dcl/dcl.spec/dcl.fct.spec/p3.cpp
 CXX/dcl.dcl/dcl.spec/dcl.type/dcl.type.decltype/p1.cpp
+CXX/dcl.dcl/dcl.spec/dcl.typedef/p3.cpp
 CXX/dcl.dcl/dcl.spec/dcl.typedef/p4.cpp
 CXX/dcl.decl/dcl.fct.def/dcl.fct.def.general/p8.cpp
 CXX/dcl.decl/dcl.init/dcl.init.aggr/p7.cpp
@@ -87,6 +89,7 @@ CXX/dcl.decl/dcl.init/dcl.init.ref/basic.cpp
 CXX/dcl.decl/dcl.init/dcl.init.ref/p1.cpp
 CXX/dcl.decl/dcl.init/dcl.init.ref/p3.cpp
 CXX/dcl.decl/dcl.init/dcl.init.string/p1.cpp
+CXX/dcl.decl/dcl.init/dcl.init.string/p2.cpp
 CXX/dcl.decl/dcl.meaning/dcl.fct.default/p10.cpp
 CXX/dcl.decl/dcl.meaning/dcl.fct.default/p2.cpp
 CXX/dcl.decl/dcl.meaning/dcl.fct.default/p5.cpp
@@ -111,6 +114,7 @@ CXX/expr/expr.prim/expr.prim.lambda/p9.cpp
 CXX/expr/expr.prim/expr.prim.req/p3.cpp
 CXX/expr/expr.unary/expr.unary.noexcept/sema.cpp
 CXX/expr/expr.unary/expr.unary.op/p3.cpp
+CXX/expr/p3.cpp
 CXX/expr/p8.cpp
 CXX/expr/p9.cpp
 CXX/lex/lex.literal/lex.ccon/p1.cpp

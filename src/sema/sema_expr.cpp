@@ -8320,6 +8320,30 @@ static void check_redefinition(Sema* s, u32 decl) {
         if (bx != nullptr && bx->extra != 0 && !(d.flags & (kDeclTemplated | kDeclHidden))) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::AnonymousBitFieldInit);
         return;
     }
+    if (d.kind == DeclKind::Typedef && d.name != 0 && d.name < kNameSpecial && d.prev_named != 0 && !(d.flags & (kDeclTemplated | kDeclSpecialization | kDeclFriend | kDeclHidden | kDeclLambda | kDeclPack))) {
+        // A typedef declared again as another type, "typedef int I; typedef char I;". Only the sure cases of
+        // variable_types_conflict, and not inside a template.
+        const Scope& qhome = p->scopes.data[d.scope];
+        if (!(qhome.flags & kScopeTemplated) && qhome.kind != ScopeKind::Class && !decl_is_dependent(s, decl) && !declared_with_attribute_list(s, decl) && has_specifier(s, decl, Kw::typedef_)) {
+            for (u32 before = d.prev_named, steps = 0; before != 0 && steps < 256; before = p->decls.data[before].prev_named, ++steps) {
+                const Decl& o = p->decls.data[before];
+                if (o.scope != d.scope || o.kind != DeclKind::Typedef || (o.flags & (kDeclTemplated | kDeclSpecialization | kDeclFriend | kDeclHidden | kDeclLambda | kDeclPack))) continue;
+                if (declared_with_attribute_list(s, before) || decl_is_dependent(s, before) || !has_specifier(s, before, Kw::typedef_)) continue;
+                QualType mine = decl_type(s, decl, 0);
+                QualType theirs = decl_type(s, before, 0);
+                if (mine == 0 || theirs == 0 || is_unresolved(s, mine) || is_unresolved(s, theirs)) continue;
+                if (!variable_types_conflict(s, mine, theirs, p->lang_c, 0)) continue;
+                sema_report(s, d.tok, DiagSeverity::Error, DiagCode::TypedefConflicting);
+                return;
+            }
+        }
+    }
+    if (d.kind == DeclKind::Function && !p->lang_c && (d.flags & kDeclLocal) && !(d.flags & (kDeclTemplated | kDeclSpecialization | kDeclFriend | kDeclHidden | kDeclLambda)) &&
+        d.name != 0 && d.name < kNameSpecial && has_specifier(s, decl, Kw::inline_) && p->scopes.data[d.scope].kind == ScopeKind::Block) {
+        // "inline void f();" in a block: a function declared there cannot be inline.
+        sema_report(s, d.tok, DiagSeverity::Error, DiagCode::InlineInBlock);
+        return;
+    }
     if (d.kind == DeclKind::Typedef && !p->lang_c && d.name != 0 && d.name < kNameSpecial && d.prev_named != 0 && !(d.flags & (kDeclTemplated | kDeclSpecialization | kDeclFriend | kDeclHidden | kDeclLambda | kDeclPack | kDeclLocal))) {
         // A typedef declared again in one class, "typedef int T; typedef int T;": a class's members are declared once
         // (unlike a namespace's, where the same type is allowed again).
@@ -16161,6 +16185,57 @@ static void check_unknown_type(Sema* s, u32 decl) {
     sema_report(s, d.tok - 1, DiagSeverity::Error, DiagCode::UnknownTypeName);
 }
 
+// "char a[1] = "f";": a string that does not fit the array of characters it initializes, in C++ (C only
+// warns, and may leave the null character out). Only a plain array of one bound and a literal of the same kind of character.
+static void check_string_fits(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if ((d.kind != DeclKind::Var && d.kind != DeclKind::Field) || p->lang_c || d.init == 0 || (d.flags & (kDeclTemplated | kDeclSpecialization | kDeclHidden | kDeclPack)) || decl_is_dependent(s, decl)) return;
+    if (p->scopes.data[d.scope].flags & kScopeTemplated) return;
+    u32 init = d.init;
+    if (p->nodes.data[init].kind == NodeKind::InitList && p->nodes.data[init].first != 0 && p->nodes.data[init].first == p->nodes.data[init].last) init = p->nodes.data[init].first;
+    if (p->nodes.data[init].kind != NodeKind::String) return;
+    QualType type = decl_type(s, decl, 0);
+    if (type == 0 || is_unresolved(s, type)) return;
+    const Type c = canonical_type(s, type);
+    if (c.kind != TypeKind::Array || (c.flags & (kTypeIncomplete | kTypeVariable))) return;
+    const Type element = canonical_type(s, c.a);
+    if (element.kind != TypeKind::Builtin || !builtin_is_integer(element.builtin) || element.builtin == Builtin::Bool) return;
+    Expr e = string_type(s, p->nodes.data[init]);
+    if (e.type == 0 || is_unresolved(s, e.type)) return;
+    const Type lit = type_of(s, e.type);
+    if (lit.kind != TypeKind::Array) return;
+    const Type lit_element = canonical_type(s, lit.a);
+    if (lit_element.kind != TypeKind::Builtin || builtin_size(lit_element.builtin) != builtin_size(element.builtin)) return;
+    u64 chars = lit.b - 1;
+    if (chars >= c.b) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::StringTooLong);
+}
+
+// "double operator+(double, double);": an operator function of a namespace needs a parameter that is a class or an enumeration.
+static void check_operator_parameters(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if (d.kind != DeclKind::Function || p->lang_c || d.name < kNameOperatorTok || d.name >= kNameOperatorTok + static_cast<u32>(Tok::Count)) return;
+    if (d.flags & (kDeclTemplated | kDeclSpecialization | kDeclHidden | kDeclLambda | kDeclFriend) || decl_is_dependent(s, decl)) return;
+    const Scope& home = p->scopes.data[d.scope];
+    if (home.kind != ScopeKind::Namespace || (home.flags & kScopeTemplated)) return;
+    QualType type = decl_type(s, decl, 0);
+    if (type == 0 || is_unresolved(s, type) || canonical_type(s, type).kind != TypeKind::Function) return;
+    const Type f = canonical_type(s, type);
+    if (f.c == 0) return;
+    for (u32 i = 0; i < f.c; ++i) {
+        QualType param = s->type_lists.data[f.b + i];
+        if (param == 0 || is_unresolved(s, param)) return;
+        Type t = canonical_type(s, param);
+        if (t.kind == TypeKind::LValueRef || t.kind == TypeKind::RValueRef) {
+            if (t.a == 0 || is_unresolved(s, t.a)) return;
+            t = canonical_type(s, t.a);
+        }
+        if (t.kind != TypeKind::Builtin && t.kind != TypeKind::Pointer && t.kind != TypeKind::Array) return;
+    }
+    sema_report(s, d.tok, DiagSeverity::Error, DiagCode::OperatorNeedsClassParameter);
+}
+
 // The condition of each static_assert, typed as an expression in a body is, so that the errors found in
 // it are found. (Whether it holds is not judged.) In a function, where the function is; elsewhere, where
 // the namespace or class is. Not in templates.
@@ -16259,6 +16334,8 @@ Str sema_print_expression_types(Sema* s, Arena* arena) {
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_global_initializer(s, decl);
     for (u32 i = 0; i < p->static_asserts.count; ++i) check_static_assert(s, p->static_asserts.data[i]);
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_unknown_type(s, decl);
+    for (u32 decl = 1; decl < p->decls.count; ++decl) check_string_fits(s, decl);
+    for (u32 decl = 1; decl < p->decls.count; ++decl) check_operator_parameters(s, decl);
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_function_only_attributes(s, decl);
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_using_declaration(s, decl);
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_incomplete_object(s, decl);

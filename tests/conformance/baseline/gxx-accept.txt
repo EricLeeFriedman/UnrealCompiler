@@ -3595,6 +3595,7 @@ template/conv19.C
 template/conv20.C
 template/conv5.C
 template/conv6.C
+template/conv9.C
 template/crash10.C
 template/crash113.C
 template/crash12.C
@@ -3998,6 +3999,7 @@ template/pr70610.C
 template/pr71406.C
 template/pr71826.C
 template/pr81899.C
+template/pr83988.C
 template/pr84434.C
 template/pr84973-3.C
 template/pr84973.C

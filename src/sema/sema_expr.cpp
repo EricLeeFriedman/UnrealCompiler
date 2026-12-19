@@ -5922,6 +5922,11 @@ static bool lists_make_parameters(Typer* t, const OverloadResult& r, const Expr*
         if (list_name.len == 16 && std::memcmp(list_name.data, "initializer_list", 16) == 0) continue;
         // (A number or a pointer from "{}": a zero.)
         if (args[i].list_count == 0 && (pc.kind == TypeKind::Builtin || pc.kind == TypeKind::Pointer || pc.kind == TypeKind::MemberPointer || pc.kind == TypeKind::Enum)) continue;
+        // ("{}" to an array of a known bound of numbers or pointers: zeros.)
+        if (args[i].list_count == 0 && pc.kind == TypeKind::Array && pc.b != 0 && !(pc.flags & kTypeIncomplete)) {
+            const Type element = canonical_type(s, pc.a);
+            if (element.kind == TypeKind::Builtin || element.kind == TypeKind::Pointer || element.kind == TypeKind::Enum) continue;
+        }
         // (A number or a pointer from one initializer: that one converted, as judged.)
         if (args[i].list_count == 1 && (pc.kind == TypeKind::Builtin || pc.kind == TypeKind::Pointer || pc.kind == TypeKind::MemberPointer || pc.kind == TypeKind::Enum)) continue;
         // (An array of a known bound from initializers all of its element type, "count({1, 2})".)

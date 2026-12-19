@@ -746,6 +746,7 @@ cpp0x/initlist-array17.C
 cpp0x/initlist-array2.C
 cpp0x/initlist-array20.C
 cpp0x/initlist-array21.C
+cpp0x/initlist-array3.C
 cpp0x/initlist-array5.C
 cpp0x/initlist-array6.C
 cpp0x/initlist-base1.C

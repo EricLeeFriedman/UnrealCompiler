@@ -602,6 +602,7 @@ SemaCXX/template-instantiation.cpp
 SemaCXX/template-multiple-attr-propagation.cpp
 SemaCXX/template-specialization-fatal.cpp
 SemaCXX/this-type-deduction-concept.cpp
+SemaCXX/this.cpp
 SemaCXX/thread-safety-coro.cpp
 SemaCXX/thread-safety-reference-handling.cpp
 SemaCXX/trivial-constructor.cpp

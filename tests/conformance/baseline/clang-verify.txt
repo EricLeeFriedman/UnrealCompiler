@@ -137,6 +137,8 @@ CXX/module/module.unit/p7/t4.cpp
 CXX/module/module.unit/p7/t5.cpp
 CXX/module/module.unit/p7/t7.cpp
 CXX/module/module.unit/p7/t8.cpp
+CXX/over/over.built/p10.cpp
+CXX/over/over.built/p11.cpp
 CXX/over/over.built/p13.cpp
 CXX/over/over.built/p14.cpp
 CXX/over/over.built/p18.cpp
@@ -157,6 +159,7 @@ CXX/over/over.match/over.match.best/p1.cpp
 CXX/over/over.match/over.match.funcs/over.match.copy/p1.cpp
 CXX/over/over.match/over.match.funcs/over.match.ref/p1.cpp
 CXX/over/over.oper/over.literal/p7.cpp
+CXX/over/over.oper/over.oper.general/p1.cpp
 CXX/special/class.conv/class.conv.ctor/p1.cpp
 CXX/special/class.copy/p12-0x.cpp
 CXX/special/class.copy/p15-0x.cpp

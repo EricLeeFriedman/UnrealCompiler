@@ -552,6 +552,8 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::JumpOutsideLoop: return "break or continue is not in a loop (or a switch, for break)";
         case DiagCode::CaseOutsideSwitch: return "case or default is not in a switch";
         case DiagCode::UndeclaredLabel: return "goto names a label that is not in the function";
+        case DiagCode::MultipleDefaults: return "a switch with more than one default label";
+        case DiagCode::LabelRedefined: return "a label of this name is already in the function";
         case DiagCode::VirtualInUnion: return "a union has a virtual function";
         case DiagCode::StaticMemberInLocalClass: return "a static data member is declared in a class defined inside a function";
         case DiagCode::TemplateInLocalClass: return "a template is declared in a class defined inside a function";
@@ -573,6 +575,7 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::TypedefConflicting: return "a typedef is declared again as another type";
         case DiagCode::InlineInBlock: return "a function declared in a block cannot be inline";
         case DiagCode::DefaultArgumentUsesParameter: return "a default argument names a parameter of its function";
+        case DiagCode::DecrementOfBool: return "a bool is decremented";
         case DiagCode::StringTooLong: return "a string does not fit the array it initializes";
         case DiagCode::OperatorNeedsClassParameter: return "an operator function needs a parameter of class or enumeration type";
         case DiagCode::DeclaresNothing: return "a declaration that declares nothing";

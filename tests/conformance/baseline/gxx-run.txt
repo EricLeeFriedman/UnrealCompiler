@@ -223,6 +223,7 @@ ext/builtin7.C
 ext/cleanup-2.C
 ext/cleanup-3.C
 ext/cleanup-4.C
+ext/complex3.C
 ext/complit4.C
 ext/cond2.C
 ext/cond3.C
@@ -250,6 +251,7 @@ init/array39.C
 init/array41.C
 init/array41a.C
 init/array51.C
+init/assign1.C
 init/attrib1.C
 init/bitfield2.C
 init/byval1.C

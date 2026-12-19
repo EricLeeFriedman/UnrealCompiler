@@ -1830,6 +1830,27 @@ bool simple_declarator(Sema* s, u32 decl, Tok* op) {
     return false;
 }
 
+// "auto (*p)[3]", "auto (&r)[3]" and "auto (&&r)[3]": a pointer or a reference to an array of
+// auto, whose bound is written. `op` is the '*', '&' or '&&'.
+static bool paren_array_declarator(Sema* s, u32 decl, Tok* op) {
+    const DeclSyntax* sx = syntax_or_null(s, decl);
+    if (sx == nullptr) return false;
+    u32 name = s->p->decls.data[decl].tok;
+    u32 first = sx->decl_first;
+    if (name != first + 2 || !tok_is(s, first, Tok::LParen) || !tok_is(s, name + 1, Tok::RParen) || !tok_is(s, name + 2, Tok::LSquare)) return false;
+    Tok k = tok_at(s, first + 1).kind;
+    if (k != Tok::Star && k != Tok::Amp && k != Tok::AmpAmp) return false;
+    u32 at = name + 2;
+    for (u32 steps = 0; steps < 8 && at < sx->decl_end && tok_is(s, at, Tok::LSquare); ++steps) {
+        u32 after = skip_group(s, at, sx->decl_end);
+        if (after <= at) return false;
+        at = after;
+    }
+    if (at != sx->decl_end) return false;
+    *op = k;
+    return true;
+}
+
 // "auto** x" and "auto* const x": a declarator of pointers alone, each '*' with the qualifiers
 // written after it (in `quals`, the first '*' first). False for any other. (Or a reference to
 // such a pointer, "auto*& x": `ref` is its '&' or '&&', else Tok::None.)
@@ -2161,6 +2182,17 @@ Expr auto_variable(Typer* t, u32 decl, u32 depth) {
     u32 stars = 0;
     if (!is_auto) return unknown();
     bool member_pointer = false;
+    Tok paren_op = Tok::None;
+    if (!simple_declarator(s, decl, &op) && paren_array_declarator(s, decl, &paren_op)) {
+        // "auto (*p)[3] = &a;", "auto (&r)[3] = a;": the initializer's own type, if it is the pointer
+        // to an array or the array. (The pointer or reference is made by body_auto_type.)
+        if (quals != 0) return unknown();
+        Expr source = auto_source(t, decl, depth);
+        if (source.type == 0) return unknown();
+        const Type sc = canonical_type(s, source.type);
+        if (paren_op == Tok::Star ? !(sc.kind == TypeKind::Pointer && canonical_type(s, sc.a).kind == TypeKind::Array) : sc.kind != TypeKind::Array) return unknown();
+        return lvalue(source.type);
+    }
     if (!simple_declarator(s, decl, &op)) {
         Tok ref = Tok::None;
         if (!pointer_declarator(s, decl, star_quals, &stars, &ref)) {
@@ -5208,7 +5240,12 @@ Expr builtin_call(Sema* s, u32 tok) {
     // (It returns the pointer it is given, as a void*.)
     if (str_eq(text, str_lit("__builtin_assume_aligned"))) return prvalue(type_pointer(s, type_builtin(s, Builtin::Void)));
     // (They return the destination.)
-    if (str_eq(text, str_lit("__builtin_memcpy")) || str_eq(text, str_lit("__builtin_memmove"))) return prvalue(type_pointer(s, type_builtin(s, Builtin::Void)));
+    if (str_eq(text, str_lit("__builtin_memcpy")) || str_eq(text, str_lit("__builtin_memmove")) || str_eq(text, str_lit("__builtin___memcpy_chk")) ||
+        str_eq(text, str_lit("__builtin___memmove_chk"))) {
+        return prvalue(type_pointer(s, type_builtin(s, Builtin::Void)));
+    }
+    // (The size of the object a pointer points into.)
+    if (str_eq(text, str_lit("__builtin_object_size"))) return prvalue(type_builtin(s, Builtin::ULongLong));
     // (It returns where the character is, in the string it is given; clang declares it as "char* (char const*, ...)",
     // so "char* p = __builtin_char_memchr(const_string, c, n);" is accepted.)
     if (str_eq(text, str_lit("__builtin_char_memchr"))) return prvalue(type_pointer(s, type_builtin(s, Builtin::Char)));
@@ -6564,6 +6601,54 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
                 return e;
             }
         }
+        if (operator_name_at(s, target->tok) == kNameOperatorTok + static_cast<u32>(Tok::Equal) && argc == 1 && target->first != 0 && !t->in_template &&
+            (target->op == static_cast<u16>(Tok::Period) || target->op == static_cast<u16>(Tok::Arrow))) {
+            // "x.operator=(y)" and "x.Base::operator=(y)" of the assignment the class is given: the object x (or its
+            // Base part) assigned from y.
+            Entity cls = {};
+            u32 quals = 0;
+            u8 cat = 0;
+            Type qc = {};
+            if (object_class(t, target->first, target->op == static_cast<u16>(Tok::Arrow), &cls, &quals, &cat, depth + 1)) qc = canonical_type(s, type_record(s, cls.decl, cls.inst));
+            if (qc.kind == TypeKind::Record && target->tok >= 2 && tok_is(s, target->tok - 1, Tok::ColonColon)) {
+                u32 start = target->tok - 2;  // (the qualifier's first name)
+                for (u32 steps = 0; steps < 8 && start >= 2 && tok_is(s, start - 1, Tok::ColonColon) && tok_at(s, start - 2).kind == Tok::Identifier; ++steps) start -= 2;
+                QualType qualifier = 0;
+                bool is_namespace = false;
+                Why why = Why::None;
+                qc = {};
+                if (tok_at(s, start).kind == Tok::Identifier && read_qualifier(s, start, target->tok - 1, t->env, &qualifier, &is_namespace, &why) && !is_namespace &&
+                    qualifier != 0 && !is_unresolved(s, qualifier)) {
+                    qc = canonical_type(s, qualifier);
+                } else if (start + 2 == target->tok && tok_at(s, start).kind == Tok::Identifier) {
+                    // (One name, which the parser does not look up after "." or "->": the object's class or one
+                    // of its bases that has it.)
+                    Entity stack[32] = {};
+                    u32 count = 0;
+                    stack[count++] = cls;
+                    for (u32 next = 0; next < count && qc.kind != TypeKind::Record; ++next) {
+                        if (s->p->decls.data[stack[next].decl].name == tok_at(s, start).ident) qc = canonical_type(s, type_record(s, tag_key(s, stack[next].decl), stack[next].inst));
+                        u32 def = 0;
+                        u32 env = 0;
+                        const BaseSpec* bases = nullptr;
+                        u32 base_count = 0;
+                        Why named_why = Why::None;
+                        if (qc.kind == TypeKind::Record || !class_pattern(s, stack[next].decl, stack[next].inst, &def, &env, &named_why) ||
+                            !class_bases(s, def, env, &bases, &base_count, &named_why)) {
+                            continue;
+                        }
+                        for (u32 b = 0; b < base_count && count < 32; ++b) stack[count++] = Entity{bases[b].decl, bases[b].inst};
+                    }
+                }
+            }
+            u32 found_assign = 0;
+            u32 found_inst = 0;
+            Why look_why = Why::None;
+            if (qc.kind == TypeKind::Record && lookup_in_class(s, qc.a, qc.d, kNameOperatorTok + static_cast<u32>(Tok::Equal), &found_assign, &found_inst, &look_why, 0) == Found::No) {
+                Expr assigned = {};
+                if (implicit_assignment_call(t, node, *target, qc, depth, &assigned)) return assigned;
+            }
+        }
         if (!member_decl(t, *target, &found, &inst, &object_quals, &category, depth, &written_less)) return unknown();
         DeclKind kind = p->decls.data[found].kind;
         if (kind == DeclKind::Function && p->decls.data[found].name == kNameConversion) {
@@ -7278,6 +7363,10 @@ static void report_scalar_operands(Typer* t, Tok op, const Expr* operands, u32 c
         case Tok::Minus: case Tok::MinusEqual:
             bad = (kind[1] == 3 && kind[0] != 3) || (kind[0] == 3 && kind[1] == 2);
             break;
+        case Tok::EqualEqual: case Tok::ExclaimEqual: case Tok::Less: case Tok::Greater: case Tok::LessEqual: case Tok::GreaterEqual:
+            // A pointer with an integer that is not a null pointer constant (C++: an error; C only warns).
+            bad = !s->p->lang_c && ((kind[0] == 3 && kind[1] == 1 && !operands[1].is_null) || (kind[1] == 3 && kind[0] == 1 && !operands[0].is_null));
+            break;
         default: break;
     }
     if (bad) sema_report(s, t->op_tok, DiagSeverity::Error, DiagCode::InvalidOperands);
@@ -7554,6 +7643,14 @@ static bool modifies_const_scalar(Typer* t, const Expr& e) {
     return k == TypeKind::Builtin || k == TypeKind::Pointer || k == TypeKind::Enum || k == TypeKind::MemberPointer;
 }
 
+// "--b" and "b--" of a bool (C++): an error, though incrementing one only was.
+static void report_bool_decrement(Typer* t, const Node& n, const Expr& operand) {
+    Sema* s = t->s;
+    if (s->p->lang_c || t->in_template || t->judging || t->body_inst != 0 || s->unevaluated != 0 || operand.type == 0 || is_unresolved(s, operand.type)) return;
+    const Type c = canonical_type(s, operand.type);
+    if (c.kind == TypeKind::Builtin && c.builtin == Builtin::Bool) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::DecrementOfBool);
+}
+
 Expr unary_expr(Typer* t, const Node& n, u32 depth) {
     Sema* s = t->s;
     Tok op = static_cast<Tok>(n.op);
@@ -7661,6 +7758,7 @@ Expr unary_expr(Typer* t, const Node& n, u32 depth) {
     }
     Expr e = type_expr(t, n.first, depth + 1);
     if (e.type == 0) return unknown();
+    if (op == Tok::MinusMinus) report_bool_decrement(t, n, e);
     if ((op == Tok::PlusPlus || op == Tok::MinusMinus) && modifies_const_scalar(t, e)) {
         t->invalid = true;
         return unknown();
@@ -9253,6 +9351,14 @@ Expr conditional_of(Sema* s, const Expr& a, const Expr& b, bool* invalid) {
         if (common == Builtin::None) return unknown();
         return prvalue(type_builtin(s, common));
     }
+    if ((pa.kind == TypeKind::Complex || pb.kind == TypeKind::Complex) && (pa.kind == TypeKind::Complex || is_arithmetic(pa)) && (pb.kind == TypeKind::Complex || is_arithmetic(pb))) {
+        // A complex number and a real or another complex one: the complex type of the two parts' usual arithmetic conversions.
+        Builtin ea = pa.kind == TypeKind::Complex ? canonical_type(s, pa.a).builtin : promoted(s, a);
+        Builtin eb = pb.kind == TypeKind::Complex ? canonical_type(s, pb.a).builtin : promoted(s, b);
+        Builtin common = common_type(ea, eb);
+        if (common == Builtin::None) return unknown();
+        return prvalue(type_complex(s, type_builtin(s, common)));
+    }
     // A pointer, or a pointer to a member ("c ? &T::f : 0", the safe-bool idiom), and a null
     // pointer constant.
     bool null_a = a.is_null || (pa.kind == TypeKind::Builtin && pa.builtin == Builtin::NullPtr);
@@ -9701,7 +9807,23 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
             return e;
         }
         case NodeKind::This: {
-            if (t->free_function && t->cls == 0 && !t->in_template && t->body_inst == 0 && s->unevaluated == 0) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::ThisOutsideMember);
+            bool written_here = true;
+            if (t->function != 0 && p->decls.data[t->function].kind == DeclKind::Var) {
+                // (A variable's own initializer: not the "this" of a default member initializer of a class it makes an object of, "A a{};".)
+                u32 stack[64] = {p->decls.data[t->function].init};
+                u32 top = stack[0] != 0 ? 1 : 0;
+                written_here = false;
+                for (u32 steps = 0; top != 0 && steps < 4096 && !written_here; ++steps) {
+                    u32 at = stack[--top];
+                    if (at == node) {
+                        written_here = true;
+                        break;
+                    }
+                    if (p->nodes.data[at].next != 0 && top < 64 && at != p->decls.data[t->function].init) stack[top++] = p->nodes.data[at].next;
+                    if (p->nodes.data[at].first != 0 && top < 64) stack[top++] = p->nodes.data[at].first;
+                }
+            }
+            if (t->free_function && written_here && t->cls == 0 && !t->in_template && t->body_inst == 0 && s->unevaluated == 0) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::ThisOutsideMember);
             if (t->cls == 0 || !t->this_known) return unknown();
             QualType cls = t->this_type != 0 ? t->this_type : type_record(s, tag_key(s, t->cls), 0);
             return prvalue(type_pointer(s, cls | (t->is_const ? u32{kQualConst} : 0u)));
@@ -9925,6 +10047,7 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
             // "x++" is operator++ with an int after x.
             Expr operands[2] = {type_expr(t, n.first, depth + 1), prvalue(type_builtin(s, Builtin::Int))};
             if (operands[0].type == 0) return unknown();
+            if (static_cast<Tok>(n.op) == Tok::MinusMinus) report_bool_decrement(t, n, operands[0]);
             if (modifies_const_scalar(t, operands[0])) {
                 t->invalid = true;
                 return unknown();
@@ -10260,7 +10383,8 @@ void typer_begin(Sema* s, Typer* t, u32 function) {
     const Scope& scope = p->scopes.data[d.scope];
     const DeclSyntax* sx = syntax_or_null(s, function);
     bool is_static = sx != nullptr && (sx->extra & kSyntaxStatic) != 0;
-    t->free_function = d.kind == DeclKind::Function && scope.kind == ScopeKind::Namespace && !(d.flags & kDeclFriend);
+    // (Or a variable of a namespace, whose initializer has no object either: "int x = this;".)
+    t->free_function = (d.kind == DeclKind::Function || (d.kind == DeclKind::Var && !(d.flags & kDeclLocal))) && scope.kind == ScopeKind::Namespace && !(d.flags & kDeclFriend);
     if (scope.kind == ScopeKind::Class && scope.owner != 0 && !(d.flags & kDeclFriend)) {
         // A definition outside the class does not repeat "static": the declaration inside says.
         // (One written in the class says for itself: "static int f(int)" beside "int f() const".)
@@ -14748,6 +14872,14 @@ QualType body_auto_type(Typer* t, u32 decl) {
         u32 star_quals[8] = {};
         u32 stars = 0;
         Tok ref = Tok::None;
+        Tok array_op = Tok::None;
+        if (paren_array_declarator(s, decl, &array_op)) {
+            // (What the initializer is, or a reference to it: its array type is the bound written.)
+            const Type c = canonical_type(s, e.type);
+            if (array_op == Tok::Star) return c.kind == TypeKind::Pointer && canonical_type(s, c.a).kind == TypeKind::Array ? e.type : 0;
+            if (c.kind != TypeKind::Array) return 0;
+            return type_reference(s, e.type, array_op == Tok::AmpAmp);
+        }
         if (!pointer_declarator(s, decl, star_quals, &stars, &ref)) return canonical_type(s, e.type).kind == TypeKind::MemberPointer ? e.type : 0;
         return ref == Tok::None ? e.type : type_reference(s, e.type, ref == Tok::AmpAmp);
     }
@@ -16043,6 +16175,9 @@ struct StatementCheck {
     u32 label_count;
     u32 gotos[64];
     u32 goto_count;
+    u32 repeated[64];  // labels named a second time
+    u32 repeated_count;
+    bool local_labels;  // GNU's "__label__": the same name may be a label of each block
     bool overflow;
 };
 
@@ -16101,13 +16236,19 @@ static void check_statements(StatementCheck* c, u32 node, u32 loops, u32 switche
                 break;
             case NodeKind::Label: {
                 if (c->label_count < 64) {
-                    // (Not whether a name is used twice: GNU's "__label__" declares a label of one block.)
+                    // (A name used twice is told after the walk: GNU's "__label__" declares a label of one block.)
+                    for (u32 k = 0; k < c->label_count; ++k) {
+                        if (tok_at(c->s, c->labels[k]).ident == tok_at(c->s, n.tok).ident && c->repeated_count < 64) c->repeated[c->repeated_count++] = n.tok;
+                    }
                     c->labels[c->label_count++] = n.tok;
                 } else {
                     c->overflow = true;
                 }
                 break;
             }
+            case NodeKind::Null:
+                if (kw_at(c->s, n.tok) == Kw::label) c->local_labels = true;
+                break;
             case NodeKind::Goto:
                 if (n.op == 0 && n.extra != 0) {
                     if (c->goto_count < 64) c->gotos[c->goto_count++] = n.extra;
@@ -16118,7 +16259,22 @@ static void check_statements(StatementCheck* c, u32 node, u32 loops, u32 switche
             case NodeKind::Do:
             case NodeKind::For:
             case NodeKind::RangeFor: ++inner_loops; break;
-            case NodeKind::Switch: ++inner_switches; break;
+            case NodeKind::Switch: {
+                ++inner_switches;
+                // Its default labels, not those of a switch inside it: a second one is the error.
+                u32 stack[64] = {};
+                u32 top = 0;
+                u32 defaults = 0;
+                for (u32 child = n.first; child != 0 && top < 64; child = p->nodes.data[child].next) stack[top++] = child;
+                for (u32 steps = 0; top != 0 && steps < 4096; ++steps) {
+                    u32 at = stack[--top];
+                    NodeKind kind = p->nodes.data[at].kind;
+                    if (kind == NodeKind::Switch || kind == NodeKind::Lambda) continue;
+                    if (kind == NodeKind::Default && ++defaults == 2) sema_report(c->s, p->nodes.data[at].tok, DiagSeverity::Error, DiagCode::MultipleDefaults);
+                    for (u32 child = p->nodes.data[at].first; child != 0 && top < 64; child = p->nodes.data[child].next) stack[top++] = child;
+                }
+                break;
+            }
             case NodeKind::Body:
             case NodeKind::Compound:
             case NodeKind::If:
@@ -16153,6 +16309,9 @@ static void check_function_statements(Sema* s, u32 decl) {
     c.s = s;
     check_statements(&c, d.init, 0, 0, 0);
     if (c.overflow) return;
+    if (!c.local_labels) {
+        for (u32 k = 0; k < c.repeated_count; ++k) sema_report(s, c.repeated[k], DiagSeverity::Error, DiagCode::LabelRedefined);
+    }
     for (u32 g = 0; g < c.goto_count; ++g) {
         bool found = false;
         for (u32 l = 0; l < c.label_count && !found; ++l) found = tok_at(s, c.labels[l]).ident == tok_at(s, c.gotos[g]).ident;

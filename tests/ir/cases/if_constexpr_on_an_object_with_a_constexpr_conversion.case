@@ -1,0 +1,16 @@
+template<class T, T V> struct ic { constexpr operator T() const { return V; } };
+struct Flag { constexpr operator bool() const { return true; } };
+struct No { constexpr operator bool() const { return false; } };
+Flag gflag;
+int run() {
+    int r = 0;
+    auto f = [](auto v) { if constexpr (v) return 1; else return 2; };
+    r += f(ic<bool, true>{});
+    r += f(ic<bool, false>{}) * 10;
+    r += f(Flag{}) * 100;
+    r += f(No{}) * 1000;
+    if constexpr (gflag) r += 10000;
+    No local;
+    if constexpr (local) r += 100000;
+    return r;
+}

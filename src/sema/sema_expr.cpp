@@ -6925,8 +6925,9 @@ Expr builtin_binary(Sema* s, Tok op, const Expr& a, const Expr& b) {
             case Tok::Plus: case Tok::Minus: case Tok::Star: case Tok::Slash: case Tok::Amp: case Tok::Pipe: case Tok::Caret:
             case Tok::Percent: case Tok::LessLess: case Tok::GreaterGreater:
                 return va == vb ? prvalue(va) : unknown();
-            case Tok::EqualEqual: case Tok::ExclaimEqual: case Tok::Less: case Tok::Greater: case Tok::LessEqual: case Tok::GreaterEqual: {
-                // A comparison gives a vector of signed integers as wide as the elements,
+            case Tok::EqualEqual: case Tok::ExclaimEqual: case Tok::Less: case Tok::Greater: case Tok::LessEqual: case Tok::GreaterEqual:
+            case Tok::AmpAmp: case Tok::PipePipe: {
+                // A comparison ("&&" and "||" too, over the elements) gives a vector of signed integers as wide as the elements,
                 // all ones where it holds: the first of long long, long, int, short and
                 // char that is that wide (so "long" for 32 bits here).
                 if (va != vb) return unknown();

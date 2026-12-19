@@ -7468,6 +7468,46 @@ Val logical(Emit* e, const Node& n, bool is_and, QualType type) {
     return v;
 }
 
+// "a && b" and "a || b" over vectors (or a vector and a number): each element is tested against
+// zero, the tests joined element by element (both operands are evaluated), and the result is all
+// ones in an element where it holds.
+Val vector_logical(Emit* e, const Node& n, bool is_and, QualType type) {
+    Val sides[2] = {expr(e, n.first), Val{}};
+    if (e->why != nullptr) return Val{};
+    if (sides[0].is_lvalue) sides[0] = load(e, sides[0]);
+    if (e->why != nullptr) return Val{};
+    sides[1] = expr(e, n.last);
+    if (e->why != nullptr) return Val{};
+    if (sides[1].is_lvalue) sides[1] = load(e, sides[1]);
+    if (e->why != nullptr) return Val{};
+    Scalar made = scalar_of(e->s, type);
+    Scalar shape = sides[0].scalar.kind == kVector ? sides[0].scalar : sides[1].scalar;
+    if (shape.kind != kVector || made.kind != kVector || made.lanes != shape.lanes || made.bits != shape.bits) return fail(e, "a logical operator on these vectors");
+    Str bits[2] = {};
+    for (u32 i = 0; i < 2 && e->why == nullptr; ++i) {
+        if (sides[i].scalar.kind != kVector) {
+            sides[i].text = vector_splat(e, shape, sides[i]);
+            sides[i].scalar = shape;
+        } else if (sides[i].scalar.lanes != shape.lanes || sides[i].scalar.bits != shape.bits) {
+            return fail(e, "a logical operator on vectors of different shapes");
+        }
+        if (e->why != nullptr) return Val{};
+        ensure_block(e);
+        bits[i] = temp_name(e);
+        bool fl = shape.lane_float;
+        putf(e->out, "  %.*s = %s %s %s %.*s, zeroinitializer\n", S(bits[i]), fl ? "fcmp" : "icmp", fl ? "une" : "ne", reg_type(shape), S(sides[i].text));
+    }
+    if (e->why != nullptr) return Val{};
+    Str joined = temp_name(e);
+    Val v = {};
+    v.type = type;
+    v.scalar = made;
+    v.text = temp_name(e);
+    putf(e->out, "  %.*s = %s <%u x i1> %.*s, %.*s\n", S(joined), is_and ? "and" : "or", static_cast<unsigned>(shape.lanes), S(bits[0]), S(bits[1]));
+    putf(e->out, "  %.*s = sext <%u x i1> %.*s to %s\n", S(v.text), static_cast<unsigned>(shape.lanes), S(joined), reg_type(made));
+    return v;
+}
+
 // Whether the node is an operator the program overloads: semantic analysis named a function.
 bool is_overloaded(Emit* e, u32 node) {
     u32 decl = 0;
@@ -7491,6 +7531,7 @@ Val binary_expr(Emit* e, u32 node) {
         default: return fail(e, "an operator on objects whose function is not chosen");
     }
     Tok op = tok_at(s, n.tok).kind;
+    if ((op == Tok::AmpAmp || op == Tok::PipePipe) && scalar_of(s, typed.type).kind == kVector) return vector_logical(e, n, op == Tok::AmpAmp, typed.type);
     if (op == Tok::AmpAmp || op == Tok::PipePipe) return logical(e, n, op == Tok::AmpAmp, typed.type);
     if ((op == Tok::ArrowStar || op == Tok::PeriodStar) && typed.type != 0) {
         // "o.*m" and "p->*m" of a pointer to a data member: the member at the offset it holds,

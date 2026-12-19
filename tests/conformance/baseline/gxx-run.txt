@@ -224,6 +224,7 @@ ext/stmtexpr6.C
 ext/stmtexpr8.C
 ext/tmplattr4.C
 ext/tmplattr5.C
+ext/vector30.C
 ext/vector37.C
 inherit/conv2.C
 inherit/null1.C

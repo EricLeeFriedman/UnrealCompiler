@@ -479,6 +479,14 @@ bool convert_arg(Sema* s, u32 tmpl, u32 parent, u32 param, const TArg* bound, u3
                 *why = Why::Substitution;
                 return false;
             }
+            if (in.reserved == kArgMember && type != 0 && in.type != 0 && !is_unresolved(s, type) && !is_unresolved(s, in.type) &&
+                canonical_type(s, type).kind == TypeKind::MemberPointer && canonical_type(s, in.type).kind == TypeKind::MemberPointer &&
+                (canonical(s, canonical_type(s, type).a) & ~kQualMask) != (canonical(s, canonical_type(s, in.type).a) & ~kQualMask)) {
+                // A data member of another type than the parameter's pointer to a member
+                // ("int (T::*)" given "&Y::p" with p a char*): it does not fit.
+                *why = Why::Substitution;
+                return false;
+            }
             if (!convert_value(s, type, in, out)) *out = dependent_arg(Why::Constant);
             return true;
         }

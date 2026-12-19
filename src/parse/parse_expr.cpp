@@ -115,11 +115,15 @@ bool template_args_then_scope(Parser* p) {
     return ok;
 }
 
-// "a.x<int>;": arguments after a member's name that end the expression (a name before a
-// comparison "a.x < b > ;" would have nothing to compare with).
+// "a.x<int>;": arguments after a member's name that end the expression, or are followed by an
+// operator (a name before a comparison "a.x < b > ;" would have nothing to compare with).
 bool guess_member_variable_template_args(Parser* p) {
     Mark mark = look_begin(p);
-    bool ok = parse_template_args(p) && (at(p, Tok::Semi) || at(p, Tok::RParen));
+    // (Or an operator or another separator after them, "a.x<int> + 4", "a.x<T> && b": the member
+    // is a template of that name, which the declarations say some class has.)
+    bool ok = parse_template_args(p) && (at(p, Tok::Semi) || at(p, Tok::RParen) || at(p, Tok::Comma) || at(p, Tok::RSquare) || at(p, Tok::RBrace) ||
+                                         at(p, Tok::Question) || at(p, Tok::Colon) || at(p, Tok::AmpAmp) || at(p, Tok::PipePipe) || at(p, Tok::EqualEqual) ||
+                                         at(p, Tok::ExclaimEqual) || at(p, Tok::Plus) || at(p, Tok::Minus) || at(p, Tok::Star) || at(p, Tok::Slash));
     look_end(p, mark);
     return ok;
 }

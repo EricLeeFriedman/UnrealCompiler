@@ -4140,6 +4140,7 @@ template/sizeof6.C
 template/sizeof7.C
 template/sizeof8.C
 template/sizeof9.C
+template/spec11.C
 template/spec13.C
 template/spec18.C
 template/spec19.C

@@ -30496,10 +30496,15 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
         if (member_inst == 0 && (d.flags & kDeclSpecialization) && specialized_template(s, decl, &spec_inst) == 0) continue;
         // (A member template's, "template <> template <> int C<int>::f<int>(int)": its instance
         // in the class's.)
-        if (member_inst != 0 && (d.flags & kDeclSpecialization) && tok_is(s, d.tok + 1, Tok::Less)) {
+        // (Or with its arguments left to be deduced, "template <> template <> int C<int>::f(int*)".)
+        if (member_inst != 0 && (d.flags & kDeclSpecialization)) {
+            bool written = tok_is(s, d.tok + 1, Tok::Less);
             u32 made = 0;
-            if (specialized_member_template(s, decl, member_inst, &made) == 0) continue;
-            spec_inst = made;
+            if (specialized_member_template(s, decl, member_inst, &made) == 0) {
+                if (written) continue;
+            } else {
+                spec_inst = made;
+            }
         }
         // One that other object files cannot call waits until something here calls it.
         bool comdat = false;

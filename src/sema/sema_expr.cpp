@@ -7363,6 +7363,10 @@ static void report_scalar_operands(Typer* t, Tok op, const Expr* operands, u32 c
         case Tok::Minus: case Tok::MinusEqual:
             bad = (kind[1] == 3 && kind[0] != 3) || (kind[0] == 3 && kind[1] == 2);
             break;
+        case Tok::EqualEqual: case Tok::ExclaimEqual: case Tok::Less: case Tok::Greater: case Tok::LessEqual: case Tok::GreaterEqual:
+            // A pointer with an integer that is not a null pointer constant (C++: an error; C only warns).
+            bad = !s->p->lang_c && ((kind[0] == 3 && kind[1] == 1 && !operands[1].is_null) || (kind[1] == 3 && kind[0] == 1 && !operands[0].is_null));
+            break;
         default: break;
     }
     if (bad) sema_report(s, t->op_tok, DiagSeverity::Error, DiagCode::InvalidOperands);

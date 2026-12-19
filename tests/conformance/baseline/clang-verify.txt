@@ -134,6 +134,7 @@ CXX/module/module.unit/p7/t4.cpp
 CXX/module/module.unit/p7/t5.cpp
 CXX/module/module.unit/p7/t7.cpp
 CXX/module/module.unit/p7/t8.cpp
+CXX/over/over.built/p13.cpp
 CXX/over/over.built/p14.cpp
 CXX/over/over.built/p18.cpp
 CXX/over/over.built/p19.cpp
@@ -190,6 +191,7 @@ CXX/temp/temp.decls/temp.variadic/sizeofpack.cpp
 CXX/temp/temp.deduct.guide/p2.cpp
 CXX/temp/temp.fct.spec/temp.arg.explicit/p3-0x.cpp
 CXX/temp/temp.fct.spec/temp.arg.explicit/p9-0x.cpp
+CXX/temp/temp.fct.spec/temp.deduct/cwg1170.cpp
 CXX/temp/temp.fct.spec/temp.deduct/sfinae-1.cpp
 CXX/temp/temp.fct.spec/temp.deduct/temp.deduct.call/basic.cpp
 CXX/temp/temp.fct.spec/temp.deduct/temp.deduct.call/p1-0x.cpp

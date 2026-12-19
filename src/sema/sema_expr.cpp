@@ -4996,7 +4996,9 @@ Expr call_object(Typer* t, u64 call, u32 callee, u32 argc, u32 depth, u32 object
         // (Which function it is may not be told by that, though what it returns is: two that
         // differ in what they take. Then it is chosen below, for whoever generates the call.)
         bool chosen = call == 0 || s->callees.find(call) != nullptr;
-        if ((quick.type != 0 && chosen) || argc > kMaxCallArgs) return quick;
+        // (Not where judged, "is F invocable with these": one operator() that takes that many arguments may still not take these,
+        // "int&&" given an lvalue.)
+        if ((quick.type != 0 && chosen && !t->judging) || argc > kMaxCallArgs) return quick;
         // Not told by the number of arguments: the class's operator() chosen for their types.
         const Parser* p = s->p;
         Expr args[kMaxCallArgs] = {};

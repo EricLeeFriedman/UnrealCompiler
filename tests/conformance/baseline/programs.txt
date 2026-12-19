@@ -164,7 +164,6 @@ compiler-rt/test/asan/TestCases/max_redzone.cpp
 compiler-rt/test/asan/TestCases/memcmp_strict_test.cpp
 compiler-rt/test/asan/TestCases/memcmp_test.cpp
 compiler-rt/test/asan/TestCases/memset_test.cpp
-compiler-rt/test/asan/TestCases/non-executable-pc.cpp
 compiler-rt/test/asan/TestCases/null_deref.cpp
 compiler-rt/test/asan/TestCases/on_error_callback.cpp
 compiler-rt/test/asan/TestCases/partial_right.cpp
@@ -187,7 +186,6 @@ compiler-rt/test/asan/TestCases/stack-buffer-overflow-with-position.cpp
 compiler-rt/test/asan/TestCases/stack-buffer-overflow.cpp
 compiler-rt/test/asan/TestCases/stack-frame-demangle.cpp
 compiler-rt/test/asan/TestCases/stack-oob-frames.cpp
-compiler-rt/test/asan/TestCases/strcat-overlap.cpp
 compiler-rt/test/asan/TestCases/strcat_strict.c
 compiler-rt/test/asan/TestCases/strchr_strict.c
 compiler-rt/test/asan/TestCases/strcmp.c
@@ -513,7 +511,6 @@ compiler-rt/test/msan/Linux/syscalls.cpp
 compiler-rt/test/msan/Linux/syscalls_sigaction.cpp
 compiler-rt/test/msan/Linux/tcgetattr.cpp
 compiler-rt/test/msan/Linux/xattr.cpp
-compiler-rt/test/msan/__strxfrm_l.cpp
 compiler-rt/test/msan/alloca.cpp
 compiler-rt/test/msan/backtrace.cpp
 compiler-rt/test/msan/bsearch.cpp
@@ -528,12 +525,9 @@ compiler-rt/test/msan/dladdr_test.c
 compiler-rt/test/msan/dlerror.cpp
 compiler-rt/test/msan/dlopen_executable.cpp
 compiler-rt/test/msan/errno.cpp
-compiler-rt/test/msan/eventfd.cpp
 compiler-rt/test/msan/fgets_fputs.cpp
 compiler-rt/test/msan/fread_fwrite.cpp
 compiler-rt/test/msan/fstat.cpp
-compiler-rt/test/msan/fstat64.cpp
-compiler-rt/test/msan/fstatat64.cpp
 compiler-rt/test/msan/ftime.cpp
 compiler-rt/test/msan/getaddrinfo-positive.cpp
 compiler-rt/test/msan/getaddrinfo.cpp
@@ -576,7 +570,6 @@ compiler-rt/test/msan/sigaction.cpp
 compiler-rt/test/msan/sigaltstack.cpp
 compiler-rt/test/msan/sigwait.cpp
 compiler-rt/test/msan/sigwaitinfo.cpp
-compiler-rt/test/msan/stat64.cpp
 compiler-rt/test/msan/strcmp.c
 compiler-rt/test/msan/strerror_r-non-gnu.c
 compiler-rt/test/msan/strndup.cpp
@@ -614,11 +607,6 @@ compiler-rt/test/profile/ContinuousSyncMode/image-with-mcdc.c
 compiler-rt/test/profile/ContinuousSyncMode/online-merging.c
 compiler-rt/test/profile/ContinuousSyncMode/pid-substitution.c
 compiler-rt/test/profile/ContinuousSyncMode/set-filename.c
-compiler-rt/test/profile/Linux/binary-id-debuginfod.c
-compiler-rt/test/profile/Linux/binary-id-lookup.c
-compiler-rt/test/profile/Linux/binary-id-offset.c
-compiler-rt/test/profile/Linux/binary-id-padding.c
-compiler-rt/test/profile/Linux/binary-id.c
 compiler-rt/test/profile/Linux/corrupted-profile.c
 compiler-rt/test/profile/Linux/counter_promo_for.c
 compiler-rt/test/profile/Linux/counter_promo_nest.c
@@ -632,7 +620,6 @@ compiler-rt/test/profile/Linux/instrprof-dir.c
 compiler-rt/test/profile/Linux/instrprof-merge-vp.c
 compiler-rt/test/profile/Linux/instrprof-show-debug-info-correlation.c
 compiler-rt/test/profile/Linux/instrprof-weak-symbol.c
-compiler-rt/test/profile/Linux/profile-version.c
 compiler-rt/test/profile/Posix/gcov-execlp.c
 compiler-rt/test/profile/Posix/gcov-fork.c
 compiler-rt/test/profile/Posix/instrprof-empty-profile.c
@@ -745,7 +732,6 @@ compiler-rt/test/sanitizer_common/TestCases/Posix/getrandom.c
 compiler-rt/test/sanitizer_common/TestCases/Posix/getusershell.cpp
 compiler-rt/test/sanitizer_common/TestCases/Posix/huge_malloc.c
 compiler-rt/test/sanitizer_common/TestCases/Posix/lstat.cpp
-compiler-rt/test/sanitizer_common/TestCases/Posix/lstat64.cpp
 compiler-rt/test/sanitizer_common/TestCases/Posix/mmap_test.c
 compiler-rt/test/sanitizer_common/TestCases/Posix/popen.cpp
 compiler-rt/test/sanitizer_common/TestCases/Posix/posix_memalign-alignment.cpp
@@ -775,7 +761,6 @@ compiler-rt/test/sanitizer_common/TestCases/onprint.cpp
 compiler-rt/test/sanitizer_common/TestCases/options-help.cpp
 compiler-rt/test/sanitizer_common/TestCases/options-include.cpp
 compiler-rt/test/sanitizer_common/TestCases/options-invalid.cpp
-compiler-rt/test/sanitizer_common/TestCases/print-stack-trace-markup.cpp
 compiler-rt/test/sanitizer_common/TestCases/print-stack-trace.cpp
 compiler-rt/test/sanitizer_common/TestCases/pthread_mutexattr_get.cpp
 compiler-rt/test/sanitizer_common/TestCases/reallocarray-overflow.cpp
@@ -1237,6 +1222,7 @@ lldb/test/API/functionalities/load_lazy/main.cpp
 lldb/test/API/functionalities/load_lazy/t1.c
 lldb/test/API/functionalities/load_lazy/t2_0.c
 lldb/test/API/functionalities/load_lazy/t2_1.c
+lldb/test/API/functionalities/load_unload/a.cpp
 lldb/test/API/functionalities/load_unload/b.cpp
 lldb/test/API/functionalities/load_unload/c.cpp
 lldb/test/API/functionalities/load_unload/d.cpp

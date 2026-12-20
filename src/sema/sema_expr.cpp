@@ -15833,10 +15833,18 @@ Str pretty_function_text(Sema* s, u32 fn, u32 inst, Arena* arena) {
     u32 params[16];  // plain-data-ok: template_params fills `count`
     u32 count = template_params(s, in.tmpl, params, 16);
     if (count == 0 || count != in.bind_count) return Str{};
+    u32 named_params = 0;
     for (u32 i = 0; i < count; ++i) {
         const Decl& pd = p->decls.data[params[i]];
-        if (pd.kind != DeclKind::TemplateTypeParam || (pd.flags & kDeclPack) || pd.name == 0 || pd.name >= kNameSpecial) return Str{};
+        if ((pd.flags & kDeclPack) || pd.name >= kNameSpecial) return Str{};
+        // (A parameter with no name, "template <class T, int>", is left out of the list, as clang does.)
+        if (pd.name == 0) {
+            if (pd.kind != DeclKind::TemplateTypeParam && pd.kind != DeclKind::TemplateValueParam) return Str{};
+            continue;
+        }
+        if (pd.kind != DeclKind::TemplateTypeParam) return Str{};
         if (s->targs.data[in.first_bind + i].kind != ArgKind::Type) return Str{};
+        ++named_params;
     }
     // The result type's words, before the name and its qualifiers: names, "::", the words of
     // built-in types and "const". (What declares the function, "constexpr", "inline", is left
@@ -15929,9 +15937,14 @@ Str pretty_function_text(Sema* s, u32 fn, u32 inst, Arena* arena) {
         put(str_lit("::"));
     }
     put(ident_text(s, d.name));
-    put(str_lit("() ["));
+    put(str_lit("()"));
+    if (named_params == 0) return Str{reinterpret_cast<const char*>(arena->base) + start, arena->pos - start};
+    put(str_lit(" ["));
+    bool first_printed = true;
     for (u32 i = 0; i < count; ++i) {
-        if (i != 0) put(str_lit(", "));
+        if (p->decls.data[params[i]].name == 0) continue;
+        if (!first_printed) put(str_lit(", "));
+        first_printed = false;
         put(ident_text(s, p->decls.data[params[i]].name));
         put(str_lit(" = "));
         char printed[512];  // plain-data-ok: filled up to `len`

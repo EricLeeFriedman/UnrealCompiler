@@ -8734,6 +8734,35 @@ static void check_redefinition(Sema* s, u32 decl) {
             }
         }
     }
+    if (is_function && !p->lang_c && d.name != 0 && d.name < kNameSpecial && d.prev_named != 0 && !(d.flags & (kDeclTemplated | kDeclSpecialization | kDeclFriend | kDeclHidden | kDeclLambda | kDeclPack | kDeclLocal))) {
+        // A function of a namespace declared again in C++ with the same parameters and another return type, "int f(int); float f(int);".
+        // (Only where the parameters are the same types exactly, and nothing is a template or has an unresolved type.)
+        const Scope& fhome = p->scopes.data[d.scope];
+        if (fhome.kind == ScopeKind::Namespace && !(fhome.flags & kScopeTemplated) && !declared_with_attribute_list(s, decl) && !decl_is_dependent(s, decl)) {
+            QualType mine = decl_type(s, decl, 0);
+            if (mine != 0 && !is_unresolved(s, mine) && canonical_type(s, mine).kind == TypeKind::Function) {
+                for (u32 before = d.prev_named, steps = 0; before != 0 && steps < 256; before = p->decls.data[before].prev_named, ++steps) {
+                    const Decl& o = p->decls.data[before];
+                    if (o.scope != d.scope || o.kind != DeclKind::Function || (o.flags & (kDeclTemplated | kDeclSpecialization | kDeclFriend | kDeclHidden | kDeclLambda | kDeclPack | kDeclLocal))) continue;
+                    if (declared_with_attribute_list(s, before) || decl_is_dependent(s, before)) continue;
+                    QualType theirs = decl_type(s, before, 0);
+                    if (theirs == 0 || is_unresolved(s, theirs) || canonical_type(s, theirs).kind != TypeKind::Function) continue;
+                    const Type& fa = canonical_type(s, mine);
+                    const Type& fb = canonical_type(s, theirs);
+                    if (fa.a == 0 || fb.a == 0 || is_unresolved(s, fa.a) || is_unresolved(s, fb.a) || fa.c != fb.c || ((fa.flags | fb.flags) & kTypeNoProto) || ((fa.flags ^ fb.flags) & kTypeVariadic)) continue;
+                    bool same = true;
+                    for (u32 k = 0; k < fa.c && same; ++k) {
+                        QualType pa = s->type_lists.data[fa.b + k];
+                        QualType pb = s->type_lists.data[fb.b + k];
+                        same = pa != 0 && pb != 0 && !is_unresolved(s, pa) && !is_unresolved(s, pb) && (canonical(s, pa) & ~kQualMask) == (canonical(s, pb) & ~kQualMask);
+                    }
+                    if (!same || (canonical(s, fa.a) & ~kQualMask) == (canonical(s, fb.a) & ~kQualMask)) continue;
+                    sema_report(s, d.tok, DiagSeverity::Error, DiagCode::FunctionConflicting);
+                    return;
+                }
+            }
+        }
+    }
     if (is_class && (d.flags & (kDeclDefinition | kDeclSpecialization)) == (kDeclDefinition | kDeclSpecialization) && !(d.flags & (kDeclTemplated | kDeclFriend | kDeclHidden)) && d.name != 0 && d.target != 0 &&
         !(p->scopes.data[d.scope].flags & kScopeTemplated) && p->scopes.data[d.scope].kind == ScopeKind::Namespace && !decl_is_dependent(s, decl)) {
         // An explicit specialization of a class template defined twice, "template <> struct A<int> {}; template <> struct A<int> {};".

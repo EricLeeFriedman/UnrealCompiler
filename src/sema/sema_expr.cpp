@@ -9959,6 +9959,12 @@ Expr cast_expr(Typer* t, const Node& n) {
     QualType type = node_type(t, n.first);
     if (type == 0) type = deduced_class(t, n.first, s->p->nodes.data[n.first].next, 0);
     if (type == 0) return unknown();
+    // (A cast to a type that failed to substitute, "static_cast<T&&>(x)" for a void T: the
+    // expression is not valid, which a judged context takes as a failed substitution.)
+    if (is_unresolved(s, type) && unresolved_why(s, type) == Why::Substitution) {
+        if (t->judging) t->invalid = true;
+        return unknown();
+    }
     const Type c = canonical_type(s, type);
     if (c.kind == TypeKind::LValueRef) return lvalue(canonical(s, c.a));
     if (c.kind == TypeKind::RValueRef) {

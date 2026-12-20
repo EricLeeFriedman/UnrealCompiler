@@ -1,0 +1,17 @@
+using fn = void();
+using arr = char[42];
+struct Immobile { Immobile() = default; Immobile(Immobile const&) = delete; };
+struct Explicit { explicit Explicit(int) {} };
+int run() {
+    int r = 0;
+    r += __is_convertible_to(fn, fn&) ? 1 : 0;
+    r += __is_convertible_to(fn, fn&&) ? 2 : 0;
+    r += __is_convertible_to(fn, fn*) ? 4 : 0;
+    r += __is_convertible_to(fn, fn) ? 8 : 0;
+    r += __is_convertible_to(const arr, const arr&) ? 16 : 0;
+    r += __is_convertible_to(arr, arr&) ? 32 : 0;
+    r += __is_convertible_to(Immobile, Immobile) ? 64 : 0;
+    r += __is_convertible_to(Immobile&, Immobile) ? 128 : 0;
+    r += __is_convertible_to(int, Explicit) ? 256 : 0;
+    return r;
+}

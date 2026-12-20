@@ -3968,6 +3968,17 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
             const Type at = type_of(s, canonical(s, param));
             if (at.kind == TypeKind::Array || at.kind == TypeKind::DependentArray) param = type_pointer(s, at.a);
         }
+        {
+            // (A void given to a reference parameter, "f(g())" for "f(T&&)" and a g that returns
+            // void: T would be void and "void&&" is a reference to void, a failed substitution.
+            // No reference binds a void either.)
+            const Type rp = canonical_type(s, param);
+            const Type vt = canonical_type(s, args[i].type);
+            if ((rp.kind == TypeKind::LValueRef || rp.kind == TypeKind::RValueRef) && vt.kind == TypeKind::Builtin && vt.builtin == Builtin::Void &&
+                args[i].category == kPrvalue) {
+                return 0;
+            }
+        }
         if (deduce_from_argument(&d, param, args[i])) continue;
         // Not matched, where nothing is deduced: the argument is converted to the parameter's
         // type once the other arguments have said what that is.

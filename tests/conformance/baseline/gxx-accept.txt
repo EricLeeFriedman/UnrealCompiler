@@ -1922,6 +1922,7 @@ cpp1z/class-deduction86.C
 cpp1z/class-deduction88.C
 cpp1z/class-deduction89.C
 cpp1z/class-deduction91.C
+cpp1z/class-deduction92.C
 cpp1z/class-deduction93.C
 cpp1z/class-deduction95.C
 cpp1z/class-deduction97.C
@@ -3169,6 +3170,7 @@ lookup/member4.C
 lookup/member5.C
 lookup/memfn1.C
 lookup/name-clash1.C
+lookup/name-clash10.C
 lookup/name-clash15.C
 lookup/name-clash16.C
 lookup/name-clash2.C

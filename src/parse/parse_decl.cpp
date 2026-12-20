@@ -1103,6 +1103,11 @@ bool is_grouping(Parser* p, u32 flags) {
             // "(min)(args)" in a class with a dependent base that has a min: the name alone in
             // the parentheses is the declarator's, as a type's would not be there.
             grouping = !(flags & kDeclaratorAbstract);
+        } else if (n.kind == NameKind::Type && at(p, Tok::RParen) && (peek(p).kind == Tok::LParen || peek(p).kind == Tok::LSquare) &&
+                   !(flags & kDeclaratorAbstract)) {
+            // "foo (bar)();" with "bar" a class: it names the function, hiding the class (a
+            // parameter list could not stand without a name before it).
+            grouping = true;
         } else if (n.kind == NameKind::Type || n.kind == NameKind::ClassTemplate || n.kind == NameKind::Dependent) {
             grouping = false;
         } else {

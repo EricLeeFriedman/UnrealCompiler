@@ -9975,11 +9975,15 @@ Expr new_expr(Typer* t, u32 node, u32 depth) {
     if ((type == 0 || is_unresolved(s, type)) && !array) {
         // "new TLambdaHandler(Id, MoveTemp(Lambda))": a class template named without arguments,
         // which the initializer's arguments deduce.
+        bool initialized = false;
         for (u32 child = s->p->nodes.data[type_node].next; child != 0; child = s->p->nodes.data[child].next) {
             const Node& init = s->p->nodes.data[child];
             if (init.kind == NodeKind::ParenInit) type = deduced_class(t, type_node, init.first, depth);
             if (init.kind == NodeKind::InitList) type = deduced_class(t, type_node, child, depth);
+            initialized = initialized || init.kind == NodeKind::ParenInit || init.kind == NodeKind::InitList;
         }
+        // ("new A" with no initializer is "new A()": a class template whose arguments all have defaults.)
+        if (!initialized) type = deduced_class(t, type_node, 0, depth);
     }
     if ((type == 0 || is_unresolved(s, type)) && !array && end == tn.tok + 1 && kw_at(s, tn.tok) == Kw::auto_) {
         // "new auto(x)": what "auto v(x)" would be.

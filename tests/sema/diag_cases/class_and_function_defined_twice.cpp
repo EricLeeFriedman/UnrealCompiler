@@ -37,4 +37,4 @@ struct Members {
 };
 void Members::n() {}
 template <class T> void t() {}
-template <class T> void t() {}
+template <class T> void t() {}  // error

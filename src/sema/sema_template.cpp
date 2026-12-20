@@ -3135,6 +3135,72 @@ bool function_template_again(Sema* s, u32 a, u32 b) {
     return deducible_from(s, a, b, at.c) && deducible_from(s, b, a, at.c) && reference_qualifier_order(s, a, b, at.c) == 0;
 }
 
+// Whether type `x` (of the first template) and `y` (of the second) are the same type with the
+// templates' parameters standing for each other by position: only the plain forms, anything
+// else is "not known to be".
+static bool same_by_position(Sema* s, QualType x, QualType y, const Deduction& da, const Deduction& db, u32 depth) {
+    if (x == 0 || y == 0 || depth > 16) return false;
+    if ((qt_quals(x) & kQualMask) != (qt_quals(y) & kQualMask)) return false;
+    const Type& tx = type_of(s, x & ~kQualMask);
+    const Type& ty = type_of(s, y & ~kQualMask);
+    if (tx.kind != ty.kind || tx.flags != ty.flags) return false;
+    switch (tx.kind) {
+        case TypeKind::Builtin: return tx.builtin == ty.builtin;
+        case TypeKind::Pointer: case TypeKind::LValueRef: case TypeKind::RValueRef: return same_by_position(s, tx.a, ty.a, da, db, depth + 1);
+        case TypeKind::Array: return tx.b == ty.b && same_by_position(s, tx.a, ty.a, da, db, depth + 1);
+        // (A class that is not an instance of a template: the arguments of one may differ in ways not known here.)
+        case TypeKind::Record: case TypeKind::Enum: return tx.a == ty.a && tx.d == 0 && ty.d == 0 && !(s->p->decls.data[tx.a].flags & (kDeclTemplated | kDeclSpecialization));
+        case TypeKind::Param: {
+            u32 i = 0;
+            u32 j = 0;
+            while (i < da.count && da.params[i] != tx.a) ++i;
+            while (j < db.count && db.params[j] != ty.a) ++j;
+            return i < da.count && i == j && j < db.count;
+        }
+        default: return false;
+    }
+}
+
+// Whether two function templates are the same one declared twice, so that defining both is a
+// redefinition: function_template_again, and the parameter and return types are the same with
+// the template parameters in the same places (not "f(T, U)" and "f(U, T)"). Only the plain
+// forms of types are known to be the same.
+bool function_template_redefined(Sema* s, u32 a, u32 b) {
+    if (!function_template_again(s, a, b)) return false;
+    const Parser* p = s->p;
+    QualType a_type = decl_type_written(s, p->decls.data[a].target);
+    QualType b_type = decl_type_written(s, p->decls.data[b].target);
+    if (a_type == 0 || b_type == 0) return false;
+    const Type at = type_of(s, type_of(s, a_type).canonical);
+    const Type bt = type_of(s, type_of(s, b_type).canonical);
+    if (at.kind != TypeKind::Function || bt.kind != TypeKind::Function || at.c != bt.c) return false;
+    Deduction da = {};
+    Deduction db = {};
+    deduction_begin(s, &da, a);
+    deduction_begin(s, &db, b);
+    if (da.count != db.count || ((at.flags ^ bt.flags) & kTypeVariadic)) return false;
+    // (A parameter declared "auto", or "True auto": a parameter of the template that is not in its list, possibly constrained.)
+    for (u32 which = 0; which < 2; ++which) {
+        u32 fn = p->decls.data[which == 0 ? a : b].target;
+        u32 open = p->decls.data[fn].tok + 1;
+        if (!tok_is(s, open, Tok::LParen)) return false;
+        u32 close = skip_group(s, open, p->toks.count);
+        for (u32 tok = open; tok < close; ++tok) {
+            if (kw_at(s, tok) == Kw::auto_) return false;
+        }
+    }
+    // (Constraints are compared by their concept's name alone: not known to be the same here, "same_as<bool>" and "same_as<int>".)
+    for (u32 i = 0; i < da.count; ++i) {
+        if (param_constraint_word(s, da.params[i]) != 0 || param_constraint_word(s, db.params[i]) != 0) return false;
+    }
+    if (leading_requires(s, p->decls.data[a].target) != 0 || leading_requires(s, p->decls.data[b].target) != 0) return false;
+    if (!same_by_position(s, at.a, bt.a, da, db, 0)) return false;
+    for (u32 i = 0; i < at.c; ++i) {
+        if (!same_by_position(s, s->type_lists.data[at.b + i], s->type_lists.data[bt.b + i], da, db, 0)) return false;
+    }
+    return true;
+}
+
 // Whether the constraint at `node` has, among the parts it is a conjunction of, an atomic one
 // of its own: not a concept's name ("C<T>" is the concept's own constraint, which another
 // template's may share). Such a part is in no other template's constraints, so they cannot

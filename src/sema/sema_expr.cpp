@@ -11279,6 +11279,8 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
             const Type tc = canonical_type(s, to.type);
             bool numbers = fc.kind == TypeKind::Builtin && tc.kind == TypeKind::Builtin && fc.builtin > Builtin::Void && fc.builtin < Builtin::NullPtr && tc.builtin > Builtin::Void && tc.builtin < Builtin::NullPtr;
             if (numbers || (canonical(s, from.type) & ~kQualMask) == (canonical(s, to.type) & ~kQualMask)) return 1;
+            // (A pointer, an array, or a pointer to a member, to "bool(p)": a conversion every one of them has.)
+            if (tc.kind == TypeKind::Builtin && tc.builtin == Builtin::Bool && (fc.kind == TypeKind::Pointer || fc.kind == TypeKind::Array || fc.kind == TypeKind::MemberPointer)) return 1;
             // (A number or a pointer from an object of a class, "U(n)" of _Signed128: by a
             // conversion function to it, an explicit one too.)
             u32 converter_inst = 0;

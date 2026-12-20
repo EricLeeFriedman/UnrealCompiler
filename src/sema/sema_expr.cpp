@@ -8097,7 +8097,7 @@ static bool class_uses_base_assignment(Sema* s, QualType self) {
 // where the number is a float, or a struct made a scalar (the rest is a warning there).
 void report_invalid_conversion(Sema* s, Typer* t, QualType type, u32 value_node, bool direct = false, bool returned = false) {
     const Parser* p = s->p;
-    if (value_node == 0 || t->in_template || t->judging || t->body_inst != 0 || s->unevaluated != 0) return;
+    if (value_node == 0 || t->in_template || t->judging || s->unevaluated != 0) return;
     if (p->nodes.data[value_node].kind == NodeKind::InitList) return;
     const Type to = canonical_type(s, type);
     bool to_pointer = to.kind == TypeKind::Pointer;

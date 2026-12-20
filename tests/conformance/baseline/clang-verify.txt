@@ -184,6 +184,7 @@ CXX/temp/temp.decls/temp.alias/p1.cpp
 CXX/temp/temp.decls/temp.class.spec/p9.cpp
 CXX/temp/temp.decls/temp.class.spec/temp.class.order/p2.cpp
 CXX/temp/temp.decls/temp.class.spec/temp.class.spec.mfunc/p1.cpp
+CXX/temp/temp.decls/temp.class/temp.mem.class/p1.cpp
 CXX/temp/temp.decls/temp.class/temp.mem.func/p1-retmem.cpp
 CXX/temp/temp.decls/temp.class/temp.mem.func/pr5056.cpp
 CXX/temp/temp.decls/temp.fct/temp.func.order/p2.cpp

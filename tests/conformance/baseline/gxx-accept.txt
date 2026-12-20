@@ -2085,6 +2085,7 @@ cpp1z/typename-tmpl-tmpl-parm.C
 cpp1z/udlit-utf8char.C
 cpp1z/using-variadic3.C
 cpp1z/using2.C
+cpp1z/using4.C
 cpp1z/using7.C
 cpp1z/using8.C
 cpp23/attr-assume10.C

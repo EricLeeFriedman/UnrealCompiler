@@ -433,6 +433,7 @@ Sema/pragma-pack-4.c
 Sema/pragma-pack-5.c
 Sema/pragma-pack-6.c
 Sema/redefinition-same-header.c
+Sema/return-non-void.c
 Sema/return-silent.c
 Sema/source_location.c
 Sema/struct-cast.c

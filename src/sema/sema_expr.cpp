@@ -16730,17 +16730,18 @@ static void check_return_values(Sema* s, Typer* t, QualType type, u32 node, u32 
 
 // In C, the expressions a function body has as statements: an expression statement, a condition, a "return" operand, typed
 // as an expression in a body is, so that the errors found in them are found here (a name that is declared nowhere).
-static void type_c_statements(Sema* s, Typer* t, u32 node, u32 depth) {
+static void type_c_statements(Sema* s, Typer* t, u32 node, u32 depth, bool returns_value) {
     const Parser* p = s->p;
     for (; node != 0; node = p->nodes.data[node].next) {
         const Node& n = p->nodes.data[node];
         switch (n.kind) {
             case NodeKind::Return:
                 if (n.first != 0) type_expr(t, n.first, 0);
+                else if (returns_value && (s->options.warnings & kWarnReturnType)) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::ReturnWithoutValue);
                 continue;
             case NodeKind::Body: case NodeKind::Compound: case NodeKind::If: case NodeKind::Switch: case NodeKind::While: case NodeKind::Do:
             case NodeKind::For: case NodeKind::Label: case NodeKind::Case: case NodeKind::Default:
-                if (depth < 100) type_c_statements(s, t, n.first, depth + 1);
+                if (depth < 100) type_c_statements(s, t, n.first, depth + 1, returns_value);
                 break;
             default:
                 if (n.kind >= NodeKind::Number && n.kind < NodeKind::Type && n.kind != NodeKind::Lambda && n.kind != NodeKind::StmtExpr) type_expr(t, node, 0);
@@ -16755,7 +16756,16 @@ static void check_c_function_bodies(Sema* s, u32 decl) {
     if (!p->lang_c || d.kind != DeclKind::Function || d.init == 0 || p->nodes.data[d.init].kind != NodeKind::Body || (d.flags & kDeclHidden)) return;
     Typer t = {};
     typer_begin(s, &t, decl);
-    type_c_statements(s, &t, d.init, 0);
+    bool returns_value = false;
+    QualType ft = decl_type(s, decl, 0);
+    if (ft != 0 && !is_unresolved(s, ft) && canonical_type(s, ft).kind == TypeKind::Function) {
+        QualType rt = canonical_type(s, ft).a;
+        if (rt != 0 && !is_unresolved(s, rt)) {
+            const Type& r = canonical_type(s, rt);
+            returns_value = r.kind == TypeKind::Pointer || (r.kind == TypeKind::Builtin && r.builtin != Builtin::Void);
+        }
+    }
+    type_c_statements(s, &t, d.init, 0, returns_value);
 }
 
 static void check_returns(Sema* s, u32 decl) {

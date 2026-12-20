@@ -9527,6 +9527,20 @@ Expr conditional_of(Sema* s, const Expr& a, const Expr& b, bool* invalid) {
             // (Each made from the other, "c ? tuple<const int&>{} : tuple<int>{}": ill-formed,
             // [expr.cond]/4.)
             if (to_a.kind == Overload::Chosen && to_b.kind == Overload::Chosen) *invalid = true;
+            if (not_a && not_b) {
+                // Neither converts to the other, [expr.cond]/6: the built-in operator of the types each
+                // converts to is what is chosen, "c ? c1 : c2" of two classes whose one conversion is to int.
+                Expr from_a = {};
+                Expr from_b = {};
+                if (class_scalar_conversion(s, a, false, &from_a) == 1 && class_scalar_conversion(s, b, false, &from_b) == 1 && from_a.type != 0 && from_b.type != 0 &&
+                    !is_unresolved(s, from_a.type) && !is_unresolved(s, from_b.type)) {
+                    const Type fa = canonical_type(s, from_a.type);
+                    const Type fb = canonical_type(s, from_b.type);
+                    if ((is_arithmetic(fa) || fa.kind == TypeKind::Enum) && (is_arithmetic(fb) || fb.kind == TypeKind::Enum)) {
+                        return conditional_of(s, prvalue(canonical(s, from_a.type) & ~kQualMask), prvalue(canonical(s, from_b.type) & ~kQualMask), invalid);
+                    }
+                }
+            }
         }
         return unknown();
     }

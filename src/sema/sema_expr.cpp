@@ -1931,6 +1931,8 @@ Expr auto_source(Typer* t, u32 decl, u32 depth) {
 // member not in parentheses, whose declared type is not worked out here.
 bool resolve_name(Typer* t, const Node& n, u32* decl, u32* inst);
 u32 operator_name_at(Sema* s, u32 tok);
+bool is_init_capture(Sema* s, u32 decl);
+Expr init_capture(Typer* t, u32 decl, u32 depth);
 
 QualType decltype_auto_variable(Typer* t, u32 decl, u32 depth) {
     Sema* s = t->s;
@@ -1958,6 +1960,14 @@ QualType decltype_auto_variable(Typer* t, u32 decl, u32 depth) {
         if (!resolve_name(t, p->nodes.data[init], &named, &named_inst)) return 0;
         DeclKind named_kind = p->decls.data[named].kind;
         if (named_kind != DeclKind::Var && named_kind != DeclKind::Param) return 0;
+        if (t->lambda_count != 0 && is_init_capture(s, named)) {
+            // A name an init-capture declared, "[x = x, &y = y] { decltype(auto) a = x; }": the type it was declared with, a reference for "&y = y", and no
+            // "const" the lambda's call operator adds.
+            Expr captured = init_capture(t, named, depth + 1);
+            if (captured.type == 0 || is_unresolved(s, captured.type)) return 0;
+            QualType base = canonical(s, captured.type);
+            return tok_is(s, p->decls.data[named].tok - 1, Tok::Amp) ? type_reference(s, base, false) : base & ~kQualMask;
+        }
         QualType declared = expr_decl_type(s, named, named_inst);
         // (Of another "decltype(auto)" variable, "decltype(auto) j = i;": what that one is.)
         if ((declared == 0 || is_unresolved(s, declared)) && named_kind == DeclKind::Var && named != decl) declared = decltype_auto_variable(t, named, depth + 1);

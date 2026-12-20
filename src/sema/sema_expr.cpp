@@ -1937,6 +1937,21 @@ u32 operator_name_at(Sema* s, u32 tok);
 bool is_init_capture(Sema* s, u32 decl);
 Expr init_capture(Typer* t, u32 decl, u32 depth);
 
+// What decltype of a structured binding's name is: the type of the member (or element) it names, as it
+// is declared ([dcl.type.decltype]), with the cv of the object it is a part of (a mutable member without
+// const); of a tuple-like one the type std::tuple_element gives, a reference as it is. 0 if not worked out.
+QualType binding_declared_type(Typer* t, u32 decl) {
+    Sema* s = t->s;
+    BindingOf b = {};
+    if (!binding_of(t, decl, &b)) return 0;
+    if (b.kind == kBindTuple) return b.element != 0 && !is_unresolved(s, b.element) ? canonical(s, b.element) : 0;
+    if (b.kind != kBindField && b.kind != kBindArray) return 0;
+    QualType declared = b.kind == kBindField ? expr_decl_type(s, b.field, b.field_inst) : b.value.type;
+    if (declared == 0 || is_unresolved(s, declared)) return 0;
+    TypeKind dk = canonical_type(s, declared).kind;
+    return b.kind == kBindField && dk != TypeKind::LValueRef && dk != TypeKind::RValueRef && b.value.type != 0 ? canonical(s, b.value.type) : canonical(s, declared);
+}
+
 QualType decltype_auto_variable(Typer* t, u32 decl, u32 depth) {
     Sema* s = t->s;
     const Parser* p = s->p;
@@ -1962,6 +1977,7 @@ QualType decltype_auto_variable(Typer* t, u32 decl, u32 depth) {
         u32 named_inst = 0;
         if (!resolve_name(t, p->nodes.data[init], &named, &named_inst)) return 0;
         DeclKind named_kind = p->decls.data[named].kind;
+        if (named_kind == DeclKind::Binding) return binding_declared_type(t, named);
         if (named_kind != DeclKind::Var && named_kind != DeclKind::Param) return 0;
         if (t->lambda_count != 0 && is_init_capture(s, named)) {
             // A name an init-capture declared, "[x = x, &y = y] { decltype(auto) a = x; }": the type it was declared with, a reference for "&y = y", and no
@@ -13136,14 +13152,8 @@ QualType decltype_type(Sema* s, u32 tok, Env env, bool* invalid) {
             } else if (kind == DeclKind::Binding) {
                 // A structured binding: the type of the member (or element) it names, as the member is declared
                 // ([dcl.type.decltype]), with the cv of the object it is a part of (a mutable member without const).
-                BindingOf b = {};
-                if (binding_of(&t, decl, &b) && (b.kind == kBindField || b.kind == kBindArray)) {
-                    QualType declared = b.kind == kBindField ? expr_decl_type(s, b.field, b.field_inst) : b.value.type;
-                    if (declared != 0 && !is_unresolved(s, declared)) {
-                        TypeKind dk = canonical_type(s, declared).kind;
-                        out = b.kind == kBindField && dk != TypeKind::LValueRef && dk != TypeKind::RValueRef && b.value.type != 0 ? canonical(s, b.value.type) : canonical(s, declared);
-                    }
-                }
+                QualType declared = binding_declared_type(&t, decl);
+                if (declared != 0) out = declared;
             } else if (kind == DeclKind::Enumerator) {
                 // An enumerator: its enumeration, "decltype(T::F)" of a scoped enum a template declares.
                 Expr e = type_expr(&t, *kept, 0);
@@ -14853,6 +14863,7 @@ bool binding_of(Typer* t, u32 binding, BindingOf* out) {
             out->get_fn = r.decl;
             out->get_inst = r.inst;
             out->got = r.value;
+            out->element = named;
             const Type nc = canonical_type(s, named);
             out->value = lvalue(nc.kind == TypeKind::LValueRef || nc.kind == TypeKind::RValueRef ? canonical(s, nc.a) : canonical(s, named));
             return true;

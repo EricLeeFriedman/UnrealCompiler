@@ -4799,6 +4799,10 @@ bool member_decl(Typer* t, const Node& n, u32* decl, u32* inst, u32* quals, u8* 
         for (u32 c = s->p->decls.data[cls.decl].first_child; c != 0 && !using_enum; c = s->p->decls.data[c].next) using_enum = s->p->decls.data[c].kind == DeclKind::UsingEnum;
         if (plain_name && !using_enum && !t->in_template && !t->judging && t->body_inst == 0 && s->unevaluated == 0 && !s->p->lang_c) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::NoMember);
     }
+    if (found == Found::Yes && name.kind == Tok::Identifier && !t->in_template && !t->judging && t->body_inst == 0 && s->unevaluated == 0 && !s->p->lang_c &&
+        member_in_unrelated_bases(s, cls.decl, cls.inst, ident)) {
+        sema_report(s, n.tok, DiagSeverity::Error, DiagCode::MemberInTwoBases);
+    }
     if (found == Found::Yes) through_using(s, decl, inst);
     // (A member function: where every function of that name in its class is private and this code is not in the class, the call
     // is an error whichever one is chosen.)
@@ -12406,6 +12410,9 @@ static bool unevaluated_typer(Sema* s, u32 node, Env env, Typer* t) {
         t->function = env.of;
         t->body_inst = env.inst;
         t->judging = true;
+        // (An expression in the body of a lambda in such an initializer, of a variable its capture list declares,
+        // "auto y = [q = 5]() { return q + 1; }();": typed in that lambda, as its body is.)
+        if (names_init_capture(s, node, 0)) t->lambda_count = lambdas_around(s, p->nodes.data[node].tok, t->lambdas);
         return true;
     }
     // (In the function's own declaration the typer cannot begin: it reads the function's type.)
@@ -13043,6 +13050,17 @@ QualType decltype_type(Sema* s, u32 tok, Env env, bool* invalid) {
                     // the class its initializer deduces.)
                     QualType deduced = body_auto_type(&t, decl);
                     if (deduced != 0 && !is_unresolved(s, deduced)) out = deduced;
+                }
+            } else if (kind == DeclKind::Binding) {
+                // A structured binding: the type of the member (or element) it names, as the member is declared
+                // ([dcl.type.decltype]), with the cv of the object it is a part of (a mutable member without const).
+                BindingOf b = {};
+                if (binding_of(&t, decl, &b) && (b.kind == kBindField || b.kind == kBindArray)) {
+                    QualType declared = b.kind == kBindField ? expr_decl_type(s, b.field, b.field_inst) : b.value.type;
+                    if (declared != 0 && !is_unresolved(s, declared)) {
+                        TypeKind dk = canonical_type(s, declared).kind;
+                        out = b.kind == kBindField && dk != TypeKind::LValueRef && dk != TypeKind::RValueRef && b.value.type != 0 ? canonical(s, b.value.type) : canonical(s, declared);
+                    }
                 }
             } else if (kind == DeclKind::Enumerator) {
                 // An enumerator: its enumeration, "decltype(T::F)" of a scoped enum a template declares.

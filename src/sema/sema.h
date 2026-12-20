@@ -481,6 +481,7 @@ enum class DiagCode : u16 {
     NoMatchingConstructor,
     InvalidConversion,
     NoMember,
+    MemberInTwoBases,
     ConstexprNotConstant,
     JumpOutsideLoop,
     CaseOutsideSwitch,

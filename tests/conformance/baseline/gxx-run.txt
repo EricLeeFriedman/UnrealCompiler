@@ -107,6 +107,7 @@ cpp1y/lambda-generic-static2.C
 cpp1y/lambda-generic-variadic21.C
 cpp1y/lambda-init11.C
 cpp1y/lambda-init3.C
+cpp1y/lambda-init4.C
 cpp1y/nsdmi-aggr1.C
 cpp1y/nsdmi-aggr14.C
 cpp1y/nsdmi-aggr15.C

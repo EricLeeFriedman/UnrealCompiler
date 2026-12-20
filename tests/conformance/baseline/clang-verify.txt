@@ -52,6 +52,7 @@ CXX/basic/basic.scope/basic.scope.pdecl/p9.cpp
 CXX/basic/basic.start/basic.start.init/p2.cpp
 CXX/basic/basic.stc/basic.stc.dynamic/p2-nodef.cpp
 CXX/basic/basic.stc/basic.stc.dynamic/p2-noexceptions.cpp
+CXX/class.access/class.access.nest/p1.cpp
 CXX/class.access/class.protected/p1-cxx11.cpp
 CXX/class.derived/class.abstract/p5.cpp
 CXX/class.derived/p2.cpp

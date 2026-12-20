@@ -1,0 +1,15 @@
+// A template template parameter's default is read before the parameter's own name is in scope,
+// so "template <class...> class And = And" names the template outside (libc++'s tuple constructors).
+template <bool B, class T = int> struct Enable {};
+template <class T> struct Enable<true, T> { using type = T; };
+template <class...> struct And { static constexpr bool value = true; };
+template <class T> struct W {
+  template <class U, template <class...> class And = And, typename Enable<And<T>::value, int>::type = 0>
+  W(U) {}
+  W() {}
+};
+template <class T> int pick() {
+  if constexpr (__is_constructible(W<T>, int)) return 1;
+  else return 3;
+}
+int run() { return pick<int>(); }

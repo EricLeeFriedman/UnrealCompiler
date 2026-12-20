@@ -2261,19 +2261,24 @@ bool parse_template_parameter_list(Parser* p, TemplateHead* head) {
                 name_tok = p->pos;
                 bump(p);
             }
-            u32 decl = declare(p, DeclKind::TemplateTemplateParam, name, name_tok, head->scope, pack ? kDeclPack : 0);
-            adopt(p, &inner.params, decl);
-            if (inner.scope != 0 && decl != 0) p->scopes.data[inner.scope].owner = decl;
+            // (Its default is read before the parameter's own name is in scope, [basic.scope.pdecl]:
+            // "template <template <class...> class _And = _And>" names the _And outside.)
+            u32 default_first = 0;
+            u32 default_end = 0;
             if (eat(p, Tok::Equal)) {
-                u32 default_first = p->pos;
+                default_first = p->pos;
                 NameInfo n = {};
                 ok = parse_name(p, &n, kNameWantType);
                 if (!ok) break;
-                if (decl != 0) {
-                    DeclSyntax* syntax = syntax_of(p, decl);
-                    syntax->spec_first = default_first;
-                    syntax->spec_end = p->pos;
-                }
+                default_end = p->pos;
+            }
+            u32 decl = declare(p, DeclKind::TemplateTemplateParam, name, name_tok, head->scope, pack ? kDeclPack : 0);
+            adopt(p, &inner.params, decl);
+            if (inner.scope != 0 && decl != 0) p->scopes.data[inner.scope].owner = decl;
+            if (default_first != 0 && decl != 0) {
+                DeclSyntax* syntax = syntax_of(p, decl);
+                syntax->spec_first = default_first;
+                syntax->spec_end = default_end;
             }
         } else {
             bool type_param = false;

@@ -1670,6 +1670,7 @@ cpp1y/lambda-generic-ice8.C
 cpp1y/lambda-generic-ice9.C
 cpp1y/lambda-generic-local-class1.C
 cpp1y/lambda-generic-local-class2.C
+cpp1y/lambda-generic-local-fn1.C
 cpp1y/lambda-generic-mixed.C
 cpp1y/lambda-generic-nested2.C
 cpp1y/lambda-generic-nested3.C
@@ -3860,6 +3861,7 @@ template/linkage2.C
 template/linkage3.C
 template/linkage4.C
 template/local-fn1.C
+template/local-fn2.C
 template/local-var1.C
 template/local10.C
 template/local2.C

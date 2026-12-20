@@ -4605,6 +4605,82 @@ static bool conversion_named(Typer* t, u32 op_tok, Entity cls, u32* decl, u32* i
     return false;
 }
 
+// Whether class `cls` has the class with tag key `key` among its bases, or cannot be told (a base that is not known).
+static bool derives_or_unknown(Sema* s, u32 cls, u32 key) {
+    Entity stack[32] = {};
+    u32 count = 0;
+    stack[count++] = Entity{cls, 0};
+    for (u32 next = 0; next < count; ++next) {
+        u32 def = 0;
+        u32 env = 0;
+        Why why = Why::None;
+        const BaseSpec* bases = nullptr;
+        u32 base_count = 0;
+        if (!class_pattern(s, stack[next].decl, stack[next].inst, &def, &env, &why) || !class_bases(s, def, env, &bases, &base_count, &why)) return true;
+        for (u32 i = 0; i < base_count; ++i) {
+            if (bases[i].decl == 0) return true;
+            if (tag_key(s, bases[i].decl) == key) return true;
+            if (count < 32) stack[count++] = Entity{bases[i].decl, bases[i].inst};
+        }
+    }
+    return false;
+}
+
+// Whether data member `member` (a field or a static member variable) is certainly not accessible where `t` is
+// typing: it is private (or protected) in its class, and the code is not in that class, nor in one nested in it
+// (nor, for a protected one, in a class derived from it), and the class names no friend at all. Only the sure case.
+static bool member_access_denied(Typer* t, u32 member, u32 named_class) {
+    Sema* s = t->s;
+    const Parser* p = s->p;
+    const Decl& m = p->decls.data[member];
+    if (m.kind != DeclKind::Field && m.kind != DeclKind::Var) return false;
+    u8 access = m.reserved & kDeclAccessMask;
+    if (access != kDeclPrivate && access != kDeclProtected) return false;
+    if (m.scope == 0 || p->scopes.data[m.scope].kind != ScopeKind::Class) return false;
+    u32 owner = p->scopes.data[m.scope].owner;
+    if (owner == 0 || p->lang_c) return false;
+    // (Only a member of the class the object has: one found in a base is open to a friend of the derived class, and more.)
+    if (named_class == 0 || tag_key(s, named_class) != tag_key(s, owner)) return false;
+    // (A class with a friend declaration, as a declaration or written anywhere in its body: not looked into.)
+    for (u32 c = p->decls.data[owner].first_child; c != 0; c = p->decls.data[c].next) {
+        if (p->decls.data[c].flags & kDeclFriend) return false;
+    }
+    {
+        u32 at = p->decls.data[owner].tok;
+        while (at < p->toks.count && !tok_is(s, at, Tok::LBrace) && !tok_is(s, at, Tok::Semi)) ++at;
+        if (at >= p->toks.count || !tok_is(s, at, Tok::LBrace)) return false;
+        u32 level = 0;
+        for (; at < p->toks.count; ++at) {
+            if (tok_is(s, at, Tok::LBrace)) ++level;
+            else if (tok_is(s, at, Tok::RBrace) && --level == 0) break;
+            else if (kw_at(s, at) == Kw::friend_) return false;
+        }
+    }
+    u32 key = tag_key(s, owner);
+    // The classes the code is in: the function's class and those around it, by scope and by declaration.
+    u32 starts[3] = {t->function, t->cls, 0};
+    for (u32 i = 0; i < 2; ++i) {
+        u32 at = starts[i];
+        for (u32 steps = 0; at != 0 && steps < 64; at = p->decls.data[at].parent, ++steps) {
+            const Decl& a = p->decls.data[at];
+            if (a.kind == DeclKind::Class && (at == owner || tag_key(s, at) == key)) return false;
+            if (a.kind == DeclKind::Class && access == kDeclProtected) {
+                if (derives_or_unknown(s, at, key)) return false;
+            }
+            for (u32 sc = a.scope, k = 0; sc != 0 && k < 64; sc = p->scopes.data[sc].parent, ++k) {
+                u32 o = p->scopes.data[sc].owner;
+                if (p->scopes.data[sc].kind == ScopeKind::Class && o != 0) {
+                    if (o == owner || tag_key(s, o) == key) return false;
+                    if (access == kDeclProtected) {
+                        if (derives_or_unknown(s, o, key)) return false;
+                    }
+                }
+            }
+        }
+    }
+    return true;
+}
+
 bool member_decl(Typer* t, const Node& n, u32* decl, u32* inst, u32* quals, u8* category, u32 depth, u32* written_less = nullptr) {
     Sema* s = t->s;
     const PpToken& name = tok_at(s, n.tok);
@@ -4720,6 +4796,13 @@ bool member_decl(Typer* t, const Node& n, u32* decl, u32* inst, u32* quals, u8* 
         if (plain_name && !using_enum && !t->in_template && !t->judging && t->body_inst == 0 && s->unevaluated == 0 && !s->p->lang_c) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::NoMember);
     }
     if (found == Found::Yes) through_using(s, decl, inst);
+    if (found == Found::Yes && member_access_denied(t, *decl, cls.decl)) {
+        if (t->judging) {
+            t->invalid = true;
+            return false;
+        }
+        if (!t->in_template && t->body_inst == 0) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::MemberNotAccessible);
+    }
     return found == Found::Yes;
 }
 

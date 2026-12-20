@@ -1789,6 +1789,7 @@ bool parse_template_declaration(Parser* p, DeclCtx ctx) {
     ++p->head_count;
     ++p->template_depth;
     bool ok = true;
+    bool had_requires = at_kw(p, Kw::requires_);
     if (at_kw(p, Kw::requires_)) {
         // What the clause declares (a requires-expression's parameters) follows the template's
         // parameters, inside the template.
@@ -1799,6 +1800,7 @@ bool parse_template_declaration(Parser* p, DeclCtx ctx) {
     }
     if (ok && at_kw(p, Kw::concept_)) {
         bump(p);
+        if (had_requires) fail(p, "a concept cannot have associated constraints");
         if (!at_ident(p)) {
             ok = fail(p, "expected the concept's name");
         } else {

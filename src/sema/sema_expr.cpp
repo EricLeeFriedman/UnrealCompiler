@@ -8316,6 +8316,16 @@ static void report_deleted_constructor(Sema* s, Typer* t, u32 tok, const Overloa
     sema_report(s, tok, DiagSeverity::Error, DiagCode::DeletedFunction);
 }
 
+// A variable made by a constructor that is private, from outside its class: an error, where the constructor chosen is one
+// the class declares (not templated), in code as written.
+static void report_private_constructor(Sema* s, Typer* t, u32 tok, const OverloadResult& r) {
+    const Parser* p = s->p;
+    if (r.kind != Overload::Chosen || r.implicit != kImplicitNone || p->lang_c || t->in_template || t->judging || t->body_inst != 0 || r.decl == 0 || r.decl >= p->decls.count) return;
+    const Decl& d = p->decls.data[r.decl];
+    if (d.kind != DeclKind::Function || d.name != kNameConstructor || (d.flags & (kDeclTemplated | kDeclSpecialization)) || (p->scopes.data[d.scope].flags & kScopeTemplated)) return;
+    if (member_access_denied(t, r.decl, 0)) sema_report(s, tok, DiagSeverity::Error, DiagCode::MemberNotAccessible);
+}
+
 // A variable of a number, an enumeration or a pointer type "T x = e;" (or "T x(e);").
 void report_invalid_initialization(Sema* s, Typer* t, u32 decl, QualType type) {
     const Parser* p = s->p;
@@ -13935,6 +13945,7 @@ static Str annotate_declarations(Sema* s, Typer* t, u32 node, Arena* scratch) {
             report_no_constructor(s, t, d.tok, r);
             report_deleted_constructor(s, t, d.tok, r);
         }
+        if (d.init == 0 || p->nodes.data[d.init].kind == NodeKind::ParenInit) report_private_constructor(s, t, d.tok, r);
         if (r.kind == Overload::None || (r.kind == Overload::Chosen && r.implicit == kImplicitAggregate)) {
             put_text(scratch, str_lit("-"));
         } else if (r.kind == Overload::Chosen) {

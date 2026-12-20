@@ -8524,6 +8524,41 @@ static void check_incomplete_object(Sema* s, u32 decl) {
     sema_report(s, d.tok, DiagSeverity::Error, DiagCode::IncompleteObject);
 }
 
+// Whether `type` is a class that is abstract, itself (not a reference, pointer or array of it).
+static bool is_abstract_object_type(Sema* s, QualType type) {
+    if (type == 0 || is_unresolved(s, type)) return false;
+    Type c = canonical_type(s, type);
+    if (c.kind != TypeKind::Record || c.a == 0 || c.d != 0 || decl_is_dependent(s, c.a)) return false;
+    const Decl& cls = s->p->decls.data[c.a];
+    if (cls.kind != DeclKind::Class || (cls.flags & (kDeclTemplated | kDeclSpecialization)) || (s->p->scopes.data[cls.scope].flags & kScopeTemplated)) return false;
+    return class_is_abstract(s, canonical(s, type_record(s, tag_key(s, c.a), c.d)) & ~kQualMask);
+}
+
+// A function defined with a parameter of an abstract class (by value), "void f(A a) {}", or returning one; and a
+// handler's exception declaration with no name, "catch (A)".
+static void check_abstract_signature(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if (d.kind == DeclKind::Var && d.name == 0 && !p->lang_c && p->scopes.data[d.scope].kind == ScopeKind::Block && p->scopes.data[d.scope].reserved == kScopeOfStatement &&
+        !(d.flags & (kDeclTemplated | kDeclSpecialization | kDeclFriend | kDeclHidden | kDeclLambda | kDeclPack)) && !(p->scopes.data[d.scope].flags & kScopeTemplated) && !decl_is_dependent(s, decl)) {
+        if (is_abstract_object_type(s, decl_type(s, decl, 0))) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::AbstractClassObject);
+        return;
+    }
+    if (d.kind != DeclKind::Function || p->lang_c || d.init == 0 || p->nodes.data[d.init].kind != NodeKind::Body) return;
+    if ((d.flags & (kDeclTemplated | kDeclSpecialization | kDeclFriend | kDeclHidden | kDeclLambda | kDeclPack)) || (p->scopes.data[d.scope].flags & kScopeTemplated)) return;
+    if (decl_is_dependent(s, decl)) return;
+    QualType ft = decl_type(s, decl, 0);
+    if (ft != 0 && !is_unresolved(s, ft)) {
+        Type fc = canonical_type(s, ft);
+        if (fc.kind == TypeKind::Function && fc.a != 0 && is_abstract_object_type(s, fc.a)) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::AbstractClassObject);
+    }
+    for (u32 c = d.first_child; c != 0; c = p->decls.data[c].next) {
+        const Decl& param = p->decls.data[c];
+        if (param.kind != DeclKind::Param || (param.flags & kDeclPack)) continue;
+        if (is_abstract_object_type(s, decl_type(s, c, 0))) sema_report(s, param.tok, DiagSeverity::Error, DiagCode::AbstractClassObject);
+    }
+}
+
 // "int& r;" of a variable that is no member, parameter or extern declaration: a reference must be given
 // what it refers to. Only where the declarator ends with ";" or "," (not a range-for, a handler's or a
 // condition's variable, which are not initialised there).
@@ -17330,6 +17365,7 @@ Str sema_print_expression_types(Sema* s, Arena* arena) {
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_function_only_attributes(s, decl);
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_using_declaration(s, decl);
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_incomplete_object(s, decl);
+    for (u32 decl = 1; decl < p->decls.count; ++decl) check_abstract_signature(s, decl);
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_reference_initialized(s, decl);
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_union_virtual(s, decl);
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_local_class_member(s, decl);

@@ -484,6 +484,7 @@ enum class DiagCode : u16 {
     UndeclaredLabel,
     LabelRedefined,
     InlineNotOnFunction,
+    UnusedExpressionResult,
     StaticMemberReinitialized,
     ThreadLocalNotGlobal,
     MultipleDefaults,

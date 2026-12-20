@@ -435,6 +435,7 @@ Sema/source_location.c
 Sema/struct-cast.c
 Sema/suppress-deprecated.c
 Sema/typedef-prototype.c
+Sema/typerep-typespec.c
 Sema/typo-correction-ambiguity.c
 Sema/typo-correction-ambiguity.cpp
 Sema/typo-correction-no-hang.cpp
@@ -444,6 +445,7 @@ Sema/unroll-template-value-crash.cpp
 Sema/va_arg_x86_64.c
 Sema/varargs_unreachable.c
 Sema/vector_swizzle_length.c
+Sema/warn-binary-conditional-expression-unused.c
 Sema/warn-gnu-designators.c
 Sema/warn-memset-bad-sizeof.c
 Sema/warn-missing-variable-declarations-register.c

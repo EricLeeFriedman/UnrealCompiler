@@ -859,6 +859,7 @@ struct BindingOf {
     u32 get_fn;
     u32 get_inst;
     Expr got;
+    QualType element;  // std::tuple_element<index, E>::type, which decltype of the name is
     Expr value;  // the name, as an expression
 };
 UC_ASSERT_PLAIN_DATA(BindingOf);

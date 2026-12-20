@@ -1,0 +1,8 @@
+template <class T> T twice(T t) { return t + t; }
+using L = decltype([] { return twice(21); });
+using M = decltype([](int x) { return x * 3; });
+int run() {
+  L l;
+  M m;
+  return L()() + l() + m(5);
+}

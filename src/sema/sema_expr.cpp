@@ -4120,6 +4120,8 @@ static bool name_is_undeclared(Typer* t, const Node& n) {
     if (word.kind != Tok::Identifier || word.reserved != 0 || tok_is(s, n.tok + 1, Tok::Less) || tok_is(s, n.tok + 1, Tok::ColonColon)) return false;
     Str text = ident_text(s, word.ident);
     if (text.len == 0 || text.data[0] == '_') return false;
+    // (Nor "&&label", the address of a label.)
+    if (n.tok >= 1 && tok_is(s, n.tok - 1, Tok::AmpAmp)) return false;
     // (Nor "decltype(T())(f) = x;" or "T(*g)(int);", which the parser reads as expressions: a
     // parenthesized name after a ")" is a declarator there.)
     if (n.tok >= 2 && tok_is(s, n.tok + 1, Tok::RParen) &&
@@ -10370,6 +10372,11 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
                 // (Or a concept's requires-expression, "requires(const T& o) { [](...) {}(o); }":
                 // its closure is the concept's, in the instance it is judged for.)
                 if (function == 0 && inside == 0 && site.kind == DeclKind::Concept) function = t->function;
+                // (Or "decltype" where a type is named, "using L = decltype([] { ... });": its closure is that type's.)
+                if (function == 0 && inside == 0 && site.kind == DeclKind::Typedef && site_scope.kind == ScopeKind::Namespace && !(site.flags & (kDeclLocal | kDeclTemplated)) &&
+                    !(site_scope.flags & kScopeTemplated) && t->body_inst == 0) {
+                    function = t->function;
+                }
                 if (function == 0 && inside != 0) {
                     // (A lambda in the body of one in such an initializer: named, as that one is,
                     // with the variable, counted through its whole initializer.)
@@ -12833,7 +12840,7 @@ QualType decltype_type(Sema* s, u32 tok, Env env, bool* invalid) {
             if (parent == 0 || p->decls.data[parent].kind != DeclKind::Enum || decl_is_dependent(s, parent)) return 0;
             return type_enum(s, tag_key(s, parent), 0);
         }
-        if (named == 0 && n.kind != NodeKind::Name && n.kind != NodeKind::Lambda) {
+        if (named == 0 && n.kind != NodeKind::Name) {
             // Any other expression, "typedef __typeof__(sizeof(int)) size_t;": typed where it
             // is written. (C's typeof of an lvalue is its type, not a reference.)
             Typer t = {};
@@ -14352,6 +14359,8 @@ static Str annotate_expression_word(void* context, u32 node, u32 function, const
         // A name has no word, but in an instance a template's value parameter is the literal
         // clang puts in its place.
         const Node& name = s->p->nodes.data[node];
+        // (A name nothing declares is an error wherever it stands: a condition, an expression statement, "return x;".)
+        if (name.ref == 0 && a->typer.body_inst == 0) type_expr(&a->typer, node, 0);
         if (a->typer.body_inst == 0 || name.ref == 0 || s->p->decls.data[name.ref].kind != DeclKind::TemplateValueParam) return Str{};
         Expr value = type_expr(&a->typer, node, 0);
         if (value.type == 0) return Str{};

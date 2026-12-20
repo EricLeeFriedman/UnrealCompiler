@@ -1,0 +1,9 @@
+// A function is an lvalue, so a "void (&)()" is made from "void (&&)()".
+template <class T> T&& declval() noexcept;
+template <class T, class A, class = void> struct Constructible { static constexpr bool value = false; };
+template <class T, class A> struct Constructible<T, A, decltype((void)T(declval<A>()))> { static constexpr bool value = true; };
+void fn() {}
+int run() {
+    return (__is_constructible(void (&)(), void (&&)()) ? 1 : 0) + (__is_constructible(void (&&)(), void (&)()) ? 10 : 0) +
+           (__is_constructible(void (&)(), void()) ? 100 : 0);
+}

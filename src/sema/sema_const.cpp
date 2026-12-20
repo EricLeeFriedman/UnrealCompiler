@@ -6269,6 +6269,12 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
                 continue;
             }
             viable = ct.kind == TypeKind::Param || ct.kind == TypeKind::Enum || (ct.kind == TypeKind::Builtin && builtin_is_integer(ct.builtin));
+            // (A pointer, null here, converts to no integer or enumeration but a bool: "f(unsigned long long)" is not
+            // a candidate for "static_cast<int*>(nullptr)".)
+            if (viable && args[i].type != 0 && !is_unresolved(s, args[i].type) && canonical_type(s, args[i].type).kind == TypeKind::Pointer &&
+                ct.kind != TypeKind::Param && !(ct.kind == TypeKind::Builtin && ct.builtin == Builtin::Bool)) {
+                viable = false;
+            }
             // (Likewise an integer of the parameter's own type: "f(unsigned)" over
             // "f(unsigned long long)" for 4u.)
             if (viable && ct.kind == TypeKind::Builtin && of_builtin(s, args[i], ct.builtin)) ++exact;

@@ -6489,7 +6489,6 @@ std/utilities/any/any.nonmembers/swap.pass.cpp
 std/utilities/charconv/charconv.from.chars/floating_point.pass.cpp
 std/utilities/charconv/charconv.from.chars/integral.pass.cpp
 std/utilities/charconv/charconv.from.chars/integral.roundtrip.pass.cpp
-std/utilities/charconv/charconv.msvc/test.pass.cpp
 std/utilities/charconv/charconv.syn/chars_format.pass.cpp
 std/utilities/charconv/charconv.syn/from_chars_result.operator_bool.pass.cpp
 std/utilities/charconv/charconv.syn/from_chars_result.pass.cpp

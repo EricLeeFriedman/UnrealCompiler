@@ -113,6 +113,7 @@ CXX/expr/expr.post/expr.ref/p3.cpp
 CXX/expr/expr.post/expr.static.cast/p3-0x.cpp
 CXX/expr/expr.post/expr.static.cast/p9-0x.cpp
 CXX/expr/expr.post/expr.type.conv/p1-0x.cpp
+CXX/expr/expr.prim/expr.prim.id/mixed-constraints.cpp
 CXX/expr/expr.prim/expr.prim.lambda/p15.cpp
 CXX/expr/expr.prim/expr.prim.lambda/p18.cpp
 CXX/expr/expr.prim/expr.prim.lambda/p20.cpp

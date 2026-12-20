@@ -19,6 +19,7 @@ C/C23/n2359.c
 C/C23/n2412.c
 C/C23/n2670.c
 C/C23/n2886.c
+C/C23/n2930.c
 C/C23/n3017.c
 C/C2y/n3192.c
 C/C2y/n3262.c
@@ -444,6 +445,7 @@ Sema/return-silent.c
 Sema/source_location.c
 Sema/struct-cast.c
 Sema/suppress-deprecated.c
+Sema/thread_local.c
 Sema/typedef-prototype.c
 Sema/typerep-typespec.c
 Sema/typo-correction-ambiguity.c

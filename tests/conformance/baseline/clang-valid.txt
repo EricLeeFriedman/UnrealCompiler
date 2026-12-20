@@ -626,6 +626,7 @@ CodeGen/attr-weakref2.c
 CodeGen/attr-x86-interrupt.c
 CodeGen/attribute_constructor.c
 CodeGen/attributes.c
+CodeGen/auto.c
 CodeGen/available-externally-hidden.cpp
 CodeGen/avoidTBAAonASMstore.cpp
 CodeGen/basic-block-sections.c
@@ -957,6 +958,7 @@ CodeGen/nonnull.c
 CodeGen/noplt.c
 CodeGen/nousejumptable.c
 CodeGen/nullptr-arithmetic.c
+CodeGen/nullptr.c
 CodeGen/object-size.c
 CodeGen/object-size.cpp
 CodeGen/offsetof.c
@@ -1071,6 +1073,7 @@ CodeGen/tbaa.cpp
 CodeGen/temporary-lifetime-exceptions.cpp
 CodeGen/temporary-lifetime.cpp
 CodeGen/tentative-decls.c
+CodeGen/thread_local.c
 CodeGen/tls-maxalign-modflag.c
 CodeGen/tls-model.cpp
 CodeGen/transparent-union-redecl.c

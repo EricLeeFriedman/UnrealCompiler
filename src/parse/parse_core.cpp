@@ -82,6 +82,19 @@ void keyword_table_init(KeywordTable* table, PpSession* session, Arena* arena) {
     }
     table->c_kw_of[table->words[kWord_restrict_word]] = static_cast<u8>(Kw::restrict_);
     table->c_kw_of[table->words[kWord_typeof_word]] = static_cast<u8>(Kw::typeof_);
+    // (C23 makes the ones C++ spells without an underscore keywords: "true", "false", "nullptr", "bool", "thread_local", "alignas", "alignof",
+    // and "typeof_unqual".)
+    table->c23_kw_of = push_array_zero<u8>(arena, table->limit);
+    for (u32 i = 0; i < table->limit; ++i) table->c23_kw_of[i] = table->c_kw_of[i];
+    for (const Spelling& s : kSpellings) {
+        switch (s.kw) {
+            case Kw::true_: case Kw::false_: case Kw::nullptr_: case Kw::bool_: case Kw::thread_local_: case Kw::alignas_: case Kw::alignof_:
+                table->c23_kw_of[strtab_intern(idents, str_from_cstr(s.text)).value] = static_cast<u8>(s.kw);
+                break;
+            default: break;
+        }
+    }
+    table->c23_kw_of[table->words[kWord_typeof_unqual_word]] = static_cast<u8>(Kw::typeof_);
     for (const AltToken& a : kAltTokens) {
         table->tok_of[strtab_intern(idents, str_from_cstr(a.text)).value] = static_cast<u8>(a.kind);
     }
@@ -233,7 +246,7 @@ void take_tokens(Parser* p, u32 from) {
         t.reserved = 0;
         if (t.kind == Tok::Identifier && t.ident < keywords->limit) {
             if (p->lang_c) {
-                t.reserved = keywords->c_kw_of[t.ident];
+                t.reserved = p->c23 ? keywords->c23_kw_of[t.ident] : keywords->c_kw_of[t.ident];
             } else if (u8 alt = keywords->tok_of[t.ident]) {
                 t.kind = static_cast<Tok>(alt);
             } else {
@@ -300,6 +313,18 @@ void parser_begin(Parser* p, Pp* pp) {
     p->pp = pp;
     // In C every name a declaration gives linkage has C's linkage, as in extern "C".
     p->lang_c = pp->options.lang_c;
+    // C23: the value the last "#define __STDC_VERSION__" of the predefines gives, 202311 or later.
+    p->c23 = false;
+    if (p->lang_c) {
+        const Str& text = pp->options.predefines;
+        const Str key = str_lit("#define __STDC_VERSION__ ");
+        for (u64 i = 0; i + key.len < text.len; ++i) {
+            if (text.data[i] != '#' || memcmp(text.data + i, key.data, key.len) != 0) continue;
+            u64 value = 0;
+            for (u64 k = i + key.len; k < text.len && text.data[k] >= '0' && text.data[k] <= '9'; ++k) value = value * 10 + static_cast<u64>(text.data[k] - '0');
+            p->c23 = value >= 202311;
+        }
+    }
     p->c_linkage = p->lang_c ? 1 : 0;
 
     p->toks.init(&p->tok_arena, pp->out.count + 1);

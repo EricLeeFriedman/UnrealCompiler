@@ -482,6 +482,7 @@ SemaCXX/PR57778.cpp
 SemaCXX/PR6562.cpp
 SemaCXX/PR6618.cpp
 SemaCXX/PR68885.cpp
+SemaCXX/PR8012.cpp
 SemaCXX/PR86790.cpp
 SemaCXX/PR9884.cpp
 SemaCXX/PR9902.cpp
@@ -572,6 +573,7 @@ SemaCXX/implicit-int.cpp
 SemaCXX/incomplete-array-extent.cpp
 SemaCXX/indirect-goto.cpp
 SemaCXX/invalid-if-constexpr.cpp
+SemaCXX/invalid-template-declaration.cpp
 SemaCXX/issue547.cpp
 SemaCXX/lambda-attributes.cpp
 SemaCXX/lambda-expressions-gh56071.cpp

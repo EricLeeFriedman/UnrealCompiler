@@ -756,6 +756,12 @@ Conv convert_value(Sema* s, const Expr& arg, QualType to, bool user_ok, bool con
         f = type_of(s, from);
     }
     if (from == to) {
+        // (A class made from an lvalue, or a const one, by the copy its members delete: "T(const T&) = default" of
+        // a class holding a reference to an rvalue is not there to make it, so it is not converted to.)
+        if (f.kind == TypeKind::Record && (arg.category == kLvalue || (qt_quals(canonical(s, arg.type)) & kQualConst)) && arg.category != kPrvalue &&
+            class_copy_deleted_by_members(s, f.a, f.d)) {
+            return conv_of(Rank::None);
+        }
         Conv c = conv_of(Rank::Exact);
         c.perfect = true;
         return c;

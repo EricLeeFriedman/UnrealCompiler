@@ -8557,6 +8557,10 @@ static void check_declaration_forms(Sema* s, u32 decl) {
         return;
     }
     if ((d.flags & kDeclTemplated) || decl_is_dependent(s, decl)) return;
+    if (d.kind == DeclKind::Param && d.name >= kNameOperatorTok) {
+        sema_report(s, d.tok, DiagSeverity::Error, DiagCode::OperatorAsParameterName);
+        return;
+    }
     if (d.kind == DeclKind::Param) {
         if (p->lang_c && d.init != 0) {
             sema_report(s, d.tok, DiagSeverity::Error, DiagCode::CDefaultArgument);
@@ -8582,6 +8586,13 @@ static void check_declaration_forms(Sema* s, u32 decl) {
                 const Type& f = canonical_type(s, ft);
                 if (f.c == 0 && !(f.flags & (kTypeVariadic | kTypeNoProto))) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::AllocationFunctionNoParameter);
             }
+        }
+        return;
+    }
+    if (d.kind == DeclKind::VarTemplate && d.target != 0 && p->scopes.data[d.scope].kind == ScopeKind::Class) {
+        const DeclSyntax* sx = syntax_or_null(s, d.target);
+        if (sx != nullptr && !(sx->extra & kSyntaxStatic) && p->decls.data[d.target].kind == DeclKind::Field) {
+            sema_report(s, d.tok, DiagSeverity::Error, DiagCode::NonStaticMemberTemplate);
         }
         return;
     }
@@ -11310,6 +11321,8 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
             const Type tc = canonical_type(s, to.type);
             bool numbers = fc.kind == TypeKind::Builtin && tc.kind == TypeKind::Builtin && fc.builtin > Builtin::Void && fc.builtin < Builtin::NullPtr && tc.builtin > Builtin::Void && tc.builtin < Builtin::NullPtr;
             if (numbers || (canonical(s, from.type) & ~kQualMask) == (canonical(s, to.type) & ~kQualMask)) return 1;
+            // (A pointer, an array, or a pointer to a member, to "bool(p)": a conversion every one of them has.)
+            if (tc.kind == TypeKind::Builtin && tc.builtin == Builtin::Bool && (fc.kind == TypeKind::Pointer || fc.kind == TypeKind::Array || fc.kind == TypeKind::MemberPointer)) return 1;
             // (A number or a pointer from an object of a class, "U(n)" of _Signed128: by a
             // conversion function to it, an explicit one too.)
             u32 converter_inst = 0;
@@ -12626,6 +12639,12 @@ QualType decltype_type(Sema* s, u32 tok, Env env, bool* invalid) {
         if (trailing) return trailing_decltype(s, tok, fn, env, *kept, invalid);
         const Node& n = p->nodes.data[*kept];
         const Scope& around = p->scopes.data[p->decls.data[fn].scope];
+        if (env.inst == 0 && n.kind == NodeKind::Name && n.ref != 0 && n.ref != fn && p->decls.data[n.ref].kind == DeclKind::Function &&
+            !(p->decls.data[n.ref].flags & kDeclTemplated) && (n.extra == 0 || n.extra == n.tok)) {
+            // A function, in the parameters of another, "void f(decltype(foo)*)": its function type.
+            QualType type = decl_type(s, n.ref, 0);
+            return type != 0 && !is_unresolved(s, type) ? type : 0;
+        }
         if (env.inst == 0 && env.of == fn && n.kind == NodeKind::Name && (n.extra == 0 || n.extra == n.tok) && around.kind == ScopeKind::Class &&
             around.owner != 0 && tok_at(s, n.tok).kind == Tok::Identifier) {
             // A data member of the function's class, "const decltype(Input)& GetInput() const"

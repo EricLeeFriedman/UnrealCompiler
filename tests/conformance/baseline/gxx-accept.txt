@@ -2047,6 +2047,7 @@ cpp1z/nodiscard9.C
 cpp1z/noexcept-type11.C
 cpp1z/noexcept-type11a.C
 cpp1z/noexcept-type13.C
+cpp1z/noexcept-type14.C
 cpp1z/noexcept-type15.C
 cpp1z/noexcept-type17.C
 cpp1z/noexcept-type2.C
@@ -2070,6 +2071,7 @@ cpp1z/nontype-auto21.C
 cpp1z/nontype-auto22.C
 cpp1z/nontype-auto23.C
 cpp1z/nontype-auto24.C
+cpp1z/nontype-auto4.C
 cpp1z/nontype-auto5.C
 cpp1z/nontype-auto8.C
 cpp1z/nontype-auto9.C
@@ -2702,6 +2704,7 @@ ext/attrib64.C
 ext/attrib65.C
 ext/attrib66.C
 ext/attrib7.C
+ext/attribute-may-alias-1.C
 ext/attribute-may-alias-2.C
 ext/attribute-may-alias-3.C
 ext/attribute-may-alias-4.C
@@ -3230,6 +3233,8 @@ lookup/using54.C
 lookup/using56.C
 lookup/using60.C
 lookup/using62.C
+lookup/using63.C
+lookup/using64.C
 lookup/using65.C
 lookup/using66.C
 lookup/using66a.C
@@ -3635,6 +3640,7 @@ template/const7.C
 template/const8.C
 template/constant1.C
 template/constant2.C
+template/conv10.C
 template/conv14.C
 template/conv16.C
 template/conv19.C
@@ -5048,6 +5054,7 @@ warn/Wuse-after-free5.C
 warn/Wuseless-cast.C
 warn/Wuseless-cast2.C
 warn/Wuseless-cast3.C
+warn/Wvexing-parse2.C
 warn/Wvexing-parse5.C
 warn/Wvexing-parse7.C
 warn/Wvexing-parse8.C

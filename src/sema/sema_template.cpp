@@ -678,6 +678,8 @@ struct Deduction {
                              //   "T&&" of one is not a forwarding reference, [temp.deduct.call]/3
     u64 written_packs;       // the packs (by slot) whose first elements are written, "f<int>(t)":
                              //   a longer pack deduced that starts with them extends them
+    u64 from_bound;          // the type parameters (by slot) that were given size_t by an array bound, "T n" of "int (&)[n]":
+                             //   another argument's type for them wins
     bool ordering;           // two templates are ordered: the other's parameters are unique
                              //   invented values, which no expression of this one's stands for
 };
@@ -700,6 +702,11 @@ bool bind_slot(Deduction* d, int slot, const TArg& arg) {
     }
     // (A type written for the parameter, "f<C>(x)", may be as written, not its canonical form:
     // the same type all the same.)
+    if (have->kind == ArgKind::Type && arg.kind == ArgKind::Type && ((d->from_bound >> (slot & 63)) & 1) != 0 && canonical(d->s, have->type) != canonical(d->s, arg.type)) {
+        *have = arg;
+        d->from_bound &= ~(u64{1} << (slot & 63));
+        return true;
+    }
     if (have->kind == ArgKind::Type && arg.kind == ArgKind::Type && have->type != arg.type) return canonical(d->s, have->type) == canonical(d->s, arg.type);
     // (A pack whose first elements are written, "accept_tuple<int>(t3)" of a tuple<int, float,
     // double>: the deduced pack, if it starts with them, [temp.arg.explicit]/9.)
@@ -919,7 +926,19 @@ bool deduce_type(Deduction* d, QualType pattern, QualType arg, u32 depth) {
                     TArg converted = {};
                     const DeclSyntax* sx = syntax_or_null(s, pt.b);
                     QualType type = sx != nullptr && sx->spec_first != 0 ? read_type_id(s, sx->spec_first, sx->spec_end, Env{0, pt.b}) : 0;
-                    if (type == 0 || is_unresolved(s, type)) type = type_builtin(s, Builtin::ULongLong);
+                    if (type == 0 || is_unresolved(s, type)) {
+                        // (A bound whose parameter is typed by another, "template <class T, T n> void h(int (&)[n])":
+                        // that one is the type of a bound, size_t, [temp.deduct.type]/17.)
+                        const Type declared = type != 0 ? type_of(s, canonical(s, type)) : Type{};
+                        int type_slot = declared.kind == TypeKind::Param ? slot_of(d, declared.a) : -1;
+                        if (type_slot >= 0 && d->slots[type_slot].kind == ArgKind::Type) {
+                            type = d->slots[type_slot].type;  // (deduced from another argument: any integer type takes a bound)
+                        } else {
+                            type = type_builtin(s, Builtin::ULongLong);
+                            if (type_slot >= 0 && !bind_slot(d, type_slot, type_arg(type))) return false;
+                            if (type_slot >= 0) d->from_bound |= u64{1} << (type_slot & 63);
+                        }
+                    }
                     if (!convert_value(s, type, bound, &converted)) converted = bound;
                     if (!bind_slot(d, slot, converted)) return false;
                 }
@@ -1058,6 +1077,7 @@ void deduction_begin(Sema* s, Deduction* d, u32 spec) {
     // (Each field: a Deduction may be in scratch memory that is not zeroed.)
     d->class_params = false;
     d->written_packs = 0;
+    d->from_bound = 0;
     d->ordering = false;
 }
 

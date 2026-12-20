@@ -493,6 +493,8 @@ enum class DiagCode : u16 {
     UnusedExpressionResult,
     StaticMemberReinitialized,
     ReturnWithoutValue,
+    OperatorAsParameterName,
+    NonStaticMemberTemplate,
     ThreadLocalNotGlobal,
     MultipleDefaults,
     IncompleteObject,

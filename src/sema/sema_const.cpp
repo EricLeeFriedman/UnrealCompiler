@@ -6263,6 +6263,11 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
                 if (floating && ct.builtin == canonical_type(s, args[i].type).builtin) ++exact;
                 continue;
             }
+            // (A nullptr_t converts to no integer, nor to an enum: only to a pointer, handled above, or itself.)
+            if (args[i].type != 0 && !is_unresolved(s, args[i].type) && canonical_type(s, args[i].type).kind == TypeKind::Builtin && canonical_type(s, args[i].type).builtin == Builtin::NullPtr) {
+                viable = ct.kind == TypeKind::Param || (ct.kind == TypeKind::Builtin && ct.builtin == Builtin::NullPtr);
+                continue;
+            }
             viable = ct.kind == TypeKind::Param || ct.kind == TypeKind::Enum || (ct.kind == TypeKind::Builtin && builtin_is_integer(ct.builtin));
             // (Likewise an integer of the parameter's own type: "f(unsigned)" over
             // "f(unsigned long long)" for 4u.)

@@ -554,6 +554,7 @@ cpp0x/decltype36.C
 cpp0x/decltype38.C
 cpp0x/decltype40.C
 cpp0x/decltype42.C
+cpp0x/decltype44.C
 cpp0x/decltype45.C
 cpp0x/decltype46.C
 cpp0x/decltype47.C
@@ -1397,6 +1398,7 @@ cpp0x/variadic128.C
 cpp0x/variadic129.C
 cpp0x/variadic13.C
 cpp0x/variadic131.C
+cpp0x/variadic132.C
 cpp0x/variadic133.C
 cpp0x/variadic139.C
 cpp0x/variadic14.C

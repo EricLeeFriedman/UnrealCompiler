@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Runs `ucc-frontend --check` on each tests/sema/diag_cases/*.cpp or *.cxx (a case that declares a constructor is .cxx: the plain-data lint reads .cpp as our code) and compares the lines it reports
+"""Runs `ucc-frontend --check` on each tests/sema/diag_cases/*.cpp, *.cxx or *.c (a case that declares a constructor is .cxx: the plain-data lint reads .cpp as our code) and compares the lines it reports
 with the lines the case marks `// error`: every marked line gets one error, no other line does.
 A case with no marked line is valid code (it must get none)."""
 import os
@@ -13,7 +13,7 @@ def main():
     frontend = sys.argv[1]
     cases = os.path.join(os.path.dirname(os.path.abspath(__file__)), "diag_cases")
     failed = 0
-    names = sorted(n for n in os.listdir(cases) if n.endswith((".cpp", ".cxx")))
+    names = sorted(n for n in os.listdir(cases) if n.endswith((".cpp", ".cxx", ".c")))
     with tempfile.TemporaryDirectory() as folder:
         open(os.path.join(folder, "pre.h"), "w").close()
         for name in names:

@@ -1,0 +1,7 @@
+template <int N>
+auto make() -> decltype(_BitInt(N){}) { return _BitInt(N){3}; }
+int run() {
+  _BitInt(8) x = _BitInt(8){5};
+  unsigned _BitInt(12) y = (unsigned _BitInt(12)){7};
+  return x + y + make<9>();
+}

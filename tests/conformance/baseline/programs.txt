@@ -1349,7 +1349,6 @@ lldb/test/API/functionalities/watchpoint/unaligned-spanning-two-dwords/main.c
 lldb/test/API/iohandler/completion/main.c
 lldb/test/API/lang/c/anonymous/main.c
 lldb/test/API/lang/c/array_types/main.c
-lldb/test/API/lang/c/bitfields/main.c
 lldb/test/API/lang/c/calling-conventions/fastcall.c
 lldb/test/API/lang/c/calling-conventions/ms_abi.c
 lldb/test/API/lang/c/calling-conventions/pascal.c

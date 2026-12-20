@@ -1315,6 +1315,8 @@ def run_program_test(args, relative):
             return "not-counted", "needs a header this machine lacks"
         if errors and all("#error" in e for e in errors):
             return "not-counted", "the program says it does not support this platform"
+        if errors and all("the width of a bit-field exceeds the width of its type" in e for e in errors):
+            return "not-counted", "a bit-field of long wider than 32 bits: written for LP64, where long is 64 bits; with Windows's data model (long is 4 bytes) clang rejects it too"
         return ("error", "\n".join(errors)[:800]) if errors else ("pass", "")
     finally:
         shutil.rmtree(folder, ignore_errors=True)

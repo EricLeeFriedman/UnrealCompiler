@@ -4120,6 +4120,8 @@ static bool name_is_undeclared(Typer* t, const Node& n) {
     if (word.kind != Tok::Identifier || word.reserved != 0 || tok_is(s, n.tok + 1, Tok::Less) || tok_is(s, n.tok + 1, Tok::ColonColon)) return false;
     Str text = ident_text(s, word.ident);
     if (text.len == 0 || text.data[0] == '_') return false;
+    // (Nor "&&label", the address of a label.)
+    if (n.tok >= 1 && tok_is(s, n.tok - 1, Tok::AmpAmp)) return false;
     // (Nor "decltype(T())(f) = x;" or "T(*g)(int);", which the parser reads as expressions: a
     // parenthesized name after a ")" is a declarator there.)
     if (n.tok >= 2 && tok_is(s, n.tok + 1, Tok::RParen) &&
@@ -14278,6 +14280,8 @@ static Str annotate_expression_word(void* context, u32 node, u32 function, const
         // A name has no word, but in an instance a template's value parameter is the literal
         // clang puts in its place.
         const Node& name = s->p->nodes.data[node];
+        // (A name nothing declares is an error wherever it stands: a condition, an expression statement, "return x;".)
+        if (name.ref == 0 && a->typer.body_inst == 0) type_expr(&a->typer, node, 0);
         if (a->typer.body_inst == 0 || name.ref == 0 || s->p->decls.data[name.ref].kind != DeclKind::TemplateValueParam) return Str{};
         Expr value = type_expr(&a->typer, node, 0);
         if (value.type == 0) return Str{};

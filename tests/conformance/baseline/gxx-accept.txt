@@ -3867,7 +3867,10 @@ template/local9.C
 template/lookup1.C
 template/lookup10.C
 template/lookup11.C
+template/lookup12.C
+template/lookup13.C
 template/lookup14.C
+template/lookup15.C
 template/lookup16.C
 template/lookup18.C
 template/lookup3.C

@@ -1,0 +1,8 @@
+int run() {
+  int i = 5;
+  for (int i = 0; i < 3; ++i) {}
+  if (int i = 7; i) {}
+  switch (int i = 2; i) { case 2: break; }
+  { int i = 9; (void)i; }
+  return i;
+}

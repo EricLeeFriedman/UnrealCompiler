@@ -4108,7 +4108,7 @@ static bool name_is_undeclared(Typer* t, const Node& n) {
         if (!strtab_find(&pp->session->idents, str_lit("__STDC_VERSION__"), &version) || version.value >= pp->macro_of.count || pp->macro_of.data[version.value] == 0) return !sema_name_is_declared(s, word.ident);
         return true;
     }
-    return !sema_name_is_declared(s, word.ident);
+    return !sema_name_is_declared_outside_blocks(s, word.ident);
 }
 
 // "N::f" where N is a namespace and the parser found no declaration of that name in it (nor in
@@ -4628,6 +4628,8 @@ bool member_decl(Typer* t, const Node& n, u32* decl, u32* inst, u32* quals, u8* 
             }
             if (depth_angle != 0 || at < 2 || tok_at(s, at - 1).kind != Tok::Identifier || skip_template_args(s, at) != start) break;
             start = at - 2;
+            // ("d.template B<T>::foo()": the keyword before the name, which the qualifier begins at.)
+            if (kw_at(s, start) == Kw::template_ && start >= 1) --start;
         }
         ++start;
         if (start >= after - 1 || !(tok_is(s, start - 1, Tok::Arrow) || tok_is(s, start - 1, Tok::Period))) return false;
@@ -8519,6 +8521,16 @@ static bool variable_types_conflict(const Sema* s, QualType a, QualType b, bool 
 static void check_specifier_use(Sema* s, u32 decl) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
+    if (d.kind == DeclKind::Var && d.init != 0 && d.scope != 0 && p->scopes.data[d.scope].kind == ScopeKind::Class && d.parent == p->scopes.data[d.scope].owner &&
+        !(d.flags & (kDeclTemplated | kDeclSpecialization | kDeclHidden)) && !decl_is_dependent(s, decl) && has_specifier(s, decl, Kw::static_)) {
+        // A static data member initialized in its class and again where it is defined outside it.
+        outside_definitions(s);
+        const u32* head = s->outside_defs.find((u64{d.scope} << 32) | d.name);
+        for (u32 at = head != nullptr ? *head : 0; at != 0; at = s->outside_list.data[at - 1].inst) {
+            const Decl& o = p->decls.data[s->outside_list.data[at - 1].decl];
+            if (o.kind == DeclKind::Var && o.init != 0 && !(o.flags & (kDeclTemplated | kDeclSpecialization))) sema_report(s, o.tok, DiagSeverity::Error, DiagCode::StaticMemberReinitialized);
+        }
+    }
     if (d.name == 0 || (d.flags & (kDeclHidden | kDeclTemplated | kDeclSpecialization | kDeclFriend))) return;
     // (A block's variable, in C++ too.)
     bool block_variable = d.kind == DeclKind::Var && p->scopes.data[d.scope].kind == ScopeKind::Block;

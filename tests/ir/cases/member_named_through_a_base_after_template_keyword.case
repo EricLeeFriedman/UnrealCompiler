@@ -1,0 +1,16 @@
+template <typename T> struct B {
+    int i;
+    int foo() { return i + 1; }
+};
+template <typename T> struct D : B<T> {};
+template <typename T> int fn(D<T> d) {
+    d.template B<T>::i = 4;
+    int a = d.template B<T>::foo();
+    int b = D<T>().template B<T>::foo();
+    int c = d.template D<T>::template B<T>::foo();
+    return a + b * 10 + c * 100;
+}
+template <typename T> struct X : B<T> {
+    int xfn() { this->i = 2; return this->template B<T>::foo(); }
+};
+int run() { D<int> d = {}; X<int> x = {}; return fn(d) + x.xfn(); }

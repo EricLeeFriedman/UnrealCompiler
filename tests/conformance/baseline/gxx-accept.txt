@@ -1625,6 +1625,7 @@ cpp1y/cplusplus_1y.C
 cpp1y/decltype-auto3.C
 cpp1y/decltype-auto4.C
 cpp1y/decltype-auto6.C
+cpp1y/decltype-auto7.C
 cpp1y/digit-sep-line.C
 cpp1y/digit-sep-pp-number.C
 cpp1y/digit-sep.C
@@ -3203,6 +3204,7 @@ lookup/two-stage3.C
 lookup/typedef1.C
 lookup/using-10.C
 lookup/using.C
+lookup/using11.C
 lookup/using14.C
 lookup/using19.C
 lookup/using21.C

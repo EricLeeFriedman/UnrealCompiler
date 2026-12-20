@@ -44,6 +44,11 @@ u32 find_tag(const Parser* p, u32 decl, bool want_enum) {
     for (u32 d = decl; d != 0 && steps < 64; d = p->decls.data[d].prev_named, ++steps) {
         DeclKind kind = p->decls.data[d].kind;
         if (want_enum ? kind == DeclKind::Enum : (kind == DeclKind::Class || kind == DeclKind::ClassTemplate)) return d;
+        // (A using-declaration brings in what its name stands for in the namespace it names: a function and an enum of one name, the enum too.)
+        if (kind == DeclKind::UsingDecl && p->decls.data[d].target != 0 && steps < 8) {
+            u32 through = find_tag(p, p->decls.data[d].target, want_enum);
+            if (through != 0) return through;
+        }
     }
     return 0;
 }

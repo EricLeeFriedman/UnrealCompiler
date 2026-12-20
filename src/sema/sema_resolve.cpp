@@ -2033,6 +2033,7 @@ QualType read_declarator(Reader* r, QualType base, bool* has_name) {
         } else {
             QualType ret = one.trailing != 0 ? one.trailing : base;
             u16 function_flags = one.flags;
+            u32 noexcept_param = 0;
             if (one.noexcept_tok != 0 && !s->p->lang_c && tok_is(s, one.noexcept_tok + 1, Tok::LParen) && tok_is(s, one.noexcept_tok + 3, Tok::RParen) &&
                 (kw_at(s, one.noexcept_tok + 2) == Kw::true_ || kw_at(s, one.noexcept_tok + 2) == Kw::false_)) {
                 // ("noexcept(true)" and "noexcept(false)", the C library's: told without a value worked out.)
@@ -2042,9 +2043,22 @@ QualType read_declarator(Reader* r, QualType base, bool* has_name) {
                 const u32* kept = s->p->noexcepts.find(one.noexcept_tok);
                 Value v = {};
                 Why why = Why::None;
-                if (kept != nullptr && *kept != 0 && s->unevaluated <= kMaxUnevaluated && eval_node(s, *kept, r->env, &v, &why) && v.bits != 0) function_flags |= kTypeNoexcept;
+                if (kept != nullptr && *kept != 0 && s->unevaluated <= kMaxUnevaluated) {
+                    if (eval_node(s, *kept, r->env, &v, &why)) {
+                        if (v.bits != 0) function_flags |= kTypeNoexcept;
+                    } else if (s->p->nodes.data[*kept].kind == NodeKind::Name && s->p->nodes.data[*kept].ref != 0 &&
+                               s->p->decls.data[s->p->nodes.data[*kept].ref].kind == DeclKind::TemplateValueParam) {
+                        // ("noexcept(E)" of a template's parameter E: a type that says which, for deduction.)
+                        noexcept_param = s->p->nodes.data[*kept].ref;
+                        function_flags |= kTypeNoexceptParam;
+                    }
+                }
             }
             base = read_function(r, one.open, one.close - 1, ret, function_flags);
+            if (noexcept_param != 0) {
+                const Type made = type_of(s, canonical(s, base));
+                if (made.kind == TypeKind::Function) base = type_function(s, made.a, s->type_lists.data + made.b, made.c, static_cast<u16>(made.flags & ~kTypeUnresolvedPart), noexcept_param);
+            }
         }
     }
     if (inner_first != 0) {

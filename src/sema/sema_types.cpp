@@ -72,6 +72,7 @@ QualType make(Sema* s, TypeKind kind, Builtin builtin, u16 flags, u32 a, u32 b, 
         case TypeKind::Function:
             unresolved = part_unresolved(s, a);
             for (u32 i = 0; i < count && !unresolved; ++i) unresolved = part_unresolved(s, params[i]);
+            if (flags & kTypeNoexceptParam) unresolved = true;
             break;
         default: break;
     }
@@ -120,7 +121,7 @@ QualType type_array(Sema* s, QualType element, u64 bound, bool incomplete) {
     return make(s, TypeKind::Array, Builtin::None, flags, element, b, 0, nullptr, 0, c);
 }
 
-QualType type_function(Sema* s, QualType ret, const QualType* params, u32 count, u16 flags) {
+QualType type_function(Sema* s, QualType ret, const QualType* params, u32 count, u16 flags, u32 d) {
     // The canonical type has no sugar, and no top-level qualifiers on its parameters.
     bool sugared = canonical(s, ret) != ret;
     for (u32 i = 0; i < count && !sugared; ++i) sugared = (canonical(s, params[i]) & ~kQualMask) != params[i];
@@ -129,10 +130,10 @@ QualType type_function(Sema* s, QualType ret, const QualType* params, u32 count,
         Temp temp = temp_begin(&s->scratch);
         QualType* canon = push_array<QualType>(&s->scratch, count + 1);
         for (u32 i = 0; i < count; ++i) canon[i] = canonical(s, params[i]) & ~kQualMask;
-        c = type_function(s, canonical(s, ret), canon, count, flags);
+        c = type_function(s, canonical(s, ret), canon, count, flags, d);
         temp_end(temp);
     }
-    return make(s, TypeKind::Function, Builtin::None, flags, ret, 0, count, params, count, c);
+    return make(s, TypeKind::Function, Builtin::None, flags, ret, 0, count, params, count, c, d);
 }
 
 QualType type_without_noexcept(Sema* s, QualType type) {

@@ -1,0 +1,19 @@
+// "noexcept(E)" in a template's parameter: E is deduced from whether the argument does not throw, and
+// the instance mangles its function pointer type by it ("_E" or not).
+void quiet() noexcept {}
+void loud() {}
+
+template <bool E>
+constexpr bool is_quiet(void (*)() noexcept(E)) { return E; }
+
+template <bool E>
+void take(void (*)() noexcept(E)) {}
+
+static_assert(is_quiet(quiet));
+static_assert(!is_quiet(loud));
+
+int run() {
+  take(quiet);
+  take(loud);
+  return is_quiet(quiet) + is_quiet(loud);
+}

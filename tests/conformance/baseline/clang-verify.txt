@@ -179,6 +179,7 @@ CXX/stmt.stmt/stmt.ambig/p1-0x.cpp
 CXX/stmt.stmt/stmt.dcl/p3-0x.cpp
 CXX/stmt.stmt/stmt.label/p1.cpp
 CXX/stmt.stmt/stmt.select/stmt.switch/p2-0x.cpp
+CXX/temp/concept/p4.cpp
 CXX/temp/temp.arg/temp.arg.type/p2-cxx0x.cpp
 CXX/temp/temp.constr/temp.constr.order/non-template-functions.cpp
 CXX/temp/temp.decls/p3.cpp
@@ -265,6 +266,7 @@ Parser/MicrosoftExtensionsInlineAsm.c
 Parser/altivec-bool-128.c
 Parser/argument_redef.c
 Parser/attr-external-source-symbol-cxx11.cpp
+Parser/attr-order.cpp
 Parser/backtrack-crash.cpp
 Parser/compound_literal.c
 Parser/control-scope.c

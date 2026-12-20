@@ -1789,6 +1789,7 @@ bool parse_template_declaration(Parser* p, DeclCtx ctx) {
     ++p->head_count;
     ++p->template_depth;
     bool ok = true;
+    bool had_requires = at_kw(p, Kw::requires_);
     if (at_kw(p, Kw::requires_)) {
         // What the clause declares (a requires-expression's parameters) follows the template's
         // parameters, inside the template.
@@ -1799,6 +1800,7 @@ bool parse_template_declaration(Parser* p, DeclCtx ctx) {
     }
     if (ok && at_kw(p, Kw::concept_)) {
         bump(p);
+        if (had_requires) fail(p, "a concept cannot have associated constraints");
         if (!at_ident(p)) {
             ok = fail(p, "expected the concept's name");
         } else {
@@ -1891,6 +1893,26 @@ bool parse_decl_specifiers(Parser* p, DeclSpec* ds, DeclCtx ctx) {
         case DeclCtx::TypeOnly:
         case DeclCtx::Conversion: name_mode = kNameWantType; break;
         default: break;
+    }
+    if (p->tentative == 0 && (at_kw(p, Kw::declspec) || at_kw(p, Kw::attribute) || at(p, Tok::LSquare))) {
+        // "__declspec(x) [[y]] int f();" is an error in clang: scan the attributes ahead of the type.
+        Mark mark = look_begin(p);
+        bool declspec = false;
+        bool bad = false;
+        for (u32 guard = 0; guard < 64 && !bad; ++guard) {
+            if (at_kw(p, Kw::declspec) || at_kw(p, Kw::attribute)) {
+                declspec = declspec || at_kw(p, Kw::declspec);
+                bump(p);
+                if (!at(p, Tok::LParen) || !skip_balanced(p)) break;
+            } else if (at(p, Tok::LSquare) && peek(p).kind == Tok::LSquare) {
+                if (declspec) bad = true;
+                else if (!skip_balanced(p)) break;
+            } else {
+                break;
+            }
+        }
+        look_end(p, mark);
+        if (bad) fail(p, "an attribute list cannot appear here");
     }
     for (;;) {
         if (skip_attributes(p)) continue;

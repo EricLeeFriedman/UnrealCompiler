@@ -676,6 +676,7 @@ SemaTemplate/generic-lambda.cpp
 SemaTemplate/gh57362.cpp
 SemaTemplate/gh57943.cpp
 SemaTemplate/gh61159.cpp
+SemaTemplate/implicit-instantiation-1.cpp
 SemaTemplate/instantiate-array.cpp
 SemaTemplate/instantiate-attr.cpp
 SemaTemplate/instantiate-decl-init.cpp

@@ -696,6 +696,7 @@ cpp0x/gen-attrs-56.C
 cpp0x/gen-attrs-57.C
 cpp0x/gen-attrs-6.C
 cpp0x/gen-attrs-60.C
+cpp0x/gen-attrs-63.C
 cpp0x/gen-attrs-66.C
 cpp0x/gen-attrs-68.C
 cpp0x/gen-attrs-69.C
@@ -4186,6 +4187,7 @@ template/static8.C
 template/stmtexpr1.C
 template/string1.C
 template/strlen1.C
+template/subst1.C
 template/template-id-1.C
 template/template-id-4.C
 template/template-keyword3.C

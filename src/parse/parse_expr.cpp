@@ -35,6 +35,7 @@ bool is_builtin_type_keyword(Kw k) {
         case Kw::float128:
         case Kw::float16:
         case Kw::complex_:
+        case Kw::bitint:
         case Kw::bf16: return true;
         default: return false;
     }
@@ -1065,6 +1066,8 @@ bool parse_primary(Parser* p) {
                 bump(p);
                 NameInfo n = {};
                 if (!parse_name(p, &n, kNameAfterDependent)) return false;
+                // "decltype(x)::B{42}": a value made of the class the name names.
+                if (at(p, Tok::LBrace)) return parse_functional_cast_tail(p, node_type(p, decltype_tok));
                 u32 made = node_new(p, NodeKind::Name, n.name_tok);
                 if (made != 0) p->nodes.data[made].extra = first;
                 p->node = made;

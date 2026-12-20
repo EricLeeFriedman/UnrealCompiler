@@ -32,6 +32,7 @@ enum ContextWord : u32 {
 struct KeywordTable {
     u8* kw_of;   // by identifier id below `limit`: the Kw, or 0
     u8* c_kw_of; // the same in C
+    u8* c23_kw_of; // the same in C23, where true, false, nullptr, bool, thread_local, alignas, alignof and typeof_unqual are keywords
     u8* tok_of;  // by identifier id below `limit`: the operator an alternative token stands for, or 0
     u32 limit;
     u32 words[kWordCount];  // the identifier ids of UC_CONTEXT_WORDS
@@ -512,6 +513,7 @@ struct Parser {
     u32 tentative;      // > 0: looking ahead; nothing is declared and errors only fail the attempt
     u32 c_linkage;      // > 0: inside extern "C" (in C, everywhere)
     bool lang_c;        // the translation unit is C (PpOptions::lang_c)
+    bool c23;           // C, and __STDC_VERSION__ is C23's or later: its keywords are on
     u32 class_depth;    // classes being defined around the current token
     u32 template_depth; // template parameter lists around the current token
     u8 module_unit;     // after "module M;": 1 for an implementation unit, 2 for "export module M;", 0 before any

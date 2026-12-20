@@ -826,6 +826,10 @@ Scalar scalar_of(Sema* s, QualType type) {
                 case Builtin::ULongLong: return Scalar{kInt, 64, false};
                 case Builtin::Int128: return Scalar{kInt, 128, true};
                 case Builtin::UInt128: return Scalar{kInt, 128, false};
+                // (A _BitInt of up to 64 bits: wider ones are not generated yet.)
+                // (`lanes` 1 marks one: it is not promoted.)
+                case Builtin::BitInt: return c.a <= 64 ? Scalar{kInt, static_cast<u8>(c.a), true, 1, false} : none;
+                case Builtin::UBitInt: return c.a <= 64 ? Scalar{kInt, static_cast<u8>(c.a), false, 1, false} : none;
                 case Builtin::Float16: return Scalar{kFloat, 16, false};
                 case Builtin::Float: return Scalar{kFloat, 32, false};
                 case Builtin::Double:
@@ -849,7 +853,12 @@ const char* reg_type(Scalar sc) {
             return sc.bits == 8 ? "{ i8, i8 }" : sc.bits == 16 ? "{ i16, i16 }" : sc.bits == 32 ? "{ i32, i32 }" : "{ i64, i64 }";
         }
         case kFloat: return sc.bits == 16 ? "half" : sc.bits == 32 ? "float" : "double";
-        case kInt: return sc.bits == 8 ? "i8" : sc.bits == 16 ? "i16" : sc.bits == 32 ? "i32" : sc.bits == 128 ? "i128" : "i64";
+        case kInt: {
+            // (A _BitInt's width is any from 1 to 64.)
+            static const char* const widths[64] = {"i1","i2","i3","i4","i5","i6","i7","i8","i9","i10","i11","i12","i13","i14","i15","i16","i17","i18","i19","i20","i21","i22","i23","i24","i25","i26","i27","i28","i29","i30","i31","i32","i33","i34","i35","i36","i37","i38","i39","i40","i41","i42","i43","i44","i45","i46","i47","i48","i49","i50","i51","i52","i53","i54","i55","i56","i57","i58","i59","i60","i61","i62","i63","i64"};
+            if (sc.bits == 128) return "i128";
+            return sc.bits >= 1 && sc.bits <= 64 ? widths[sc.bits - 1] : "i64";
+        }
         case kVector: {
             static const char* const floats[2][9] = {{"<1 x float>", "<2 x float>", "<4 x float>", "<8 x float>", "<16 x float>", "<32 x float>", "<64 x float>", "<128 x float>", "<256 x float>"},
                                                      {"<1 x double>", "<2 x double>", "<4 x double>", "<8 x double>", "<16 x double>", "<32 x double>", "<64 x double>", "<128 x double>", "<256 x double>"}};
@@ -875,6 +884,7 @@ u32 scalar_align(Scalar sc) {
     // may be anywhere: loads and stores claim nothing about where it is, and LLVM aligns the
     // slots it keeps as it likes.)
     if (sc.kind == kVector) return 1;
+    if (sc.kind == kInt && sc.bits < 64 && sc.bits != 8 && sc.bits != 16 && sc.bits != 32) return sc.bits <= 8 ? 1 : sc.bits <= 16 ? 2 : sc.bits <= 32 ? 4 : 8;  // (a _BitInt)
     return sc.kind == kPointer || sc.kind == kPair ? 8 : sc.kind == kBool ? 1 : sc.bits / 8u;
 }
 
@@ -4324,6 +4334,7 @@ Val arrow_object(Emit* e, u32 node) {
 
 // The integral promotions: what is narrower than int becomes int.
 Scalar promoted(Scalar sc) {
+    if (sc.kind == kInt && sc.lanes == 1) return sc;  // (a _BitInt keeps its width)
     if (sc.kind == kBool || (sc.kind == kInt && sc.bits < 32)) return Scalar{kInt, 32, true};
     return sc;
 }
@@ -4338,6 +4349,20 @@ Scalar common_scalar(Scalar a, Scalar b) {
     }
     a = promoted(a);
     b = promoted(b);
+    if (a.lanes == 1 || b.lanes == 1) {
+        // A _BitInt and another integer: the rank of a _BitInt is its width, a standard type's a little above its own; the signs decide
+        // between two of one rank or when the unsigned one is the lower.
+        auto rank = [](Scalar x) -> u32 { return (u32{x.bits} << 3) + (x.lanes == 1 ? 0u : 4u); };
+        bool a_wins = rank(a) >= rank(b);
+        if (a.is_signed == b.is_signed) return a_wins ? a : b;
+        const Scalar& u = a.is_signed ? b : a;
+        const Scalar& g = a.is_signed ? a : b;
+        if (rank(u) >= rank(g)) return u;
+        if (g.bits > u.bits) return g;
+        Scalar r = g;
+        r.is_signed = false;
+        return r;
+    }
     if (a.bits == b.bits) return Scalar{kInt, a.bits, a.is_signed && b.is_signed};
     return a.bits > b.bits ? a : b;
 }

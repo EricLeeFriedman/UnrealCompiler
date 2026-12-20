@@ -19,6 +19,7 @@ C/C23/n2359.c
 C/C23/n2412.c
 C/C23/n2670.c
 C/C23/n2886.c
+C/C23/n2930.c
 C/C23/n3017.c
 C/C2y/n3192.c
 C/C2y/n3262.c
@@ -444,6 +445,7 @@ Sema/return-silent.c
 Sema/source_location.c
 Sema/struct-cast.c
 Sema/suppress-deprecated.c
+Sema/thread_local.c
 Sema/typedef-prototype.c
 Sema/typerep-typespec.c
 Sema/typo-correction-ambiguity.c
@@ -573,6 +575,7 @@ SemaCXX/gh53815.cpp
 SemaCXX/gh84473.cpp
 SemaCXX/gnu-case-ranges.cpp
 SemaCXX/goto2.cpp
+SemaCXX/has_unique_object_reps_bitint.cpp
 SemaCXX/has_unique_object_reps_member_ptr.cpp
 SemaCXX/has_unique_object_reps_no_unique_addr.cpp
 SemaCXX/imaginary-constants.cpp
@@ -605,6 +608,7 @@ SemaCXX/no-warn-composite-pointer-type.cpp
 SemaCXX/nothrow-as-noexcept-ctor.cpp
 SemaCXX/nullability-declspec.cpp
 SemaCXX/nullptr-98.cpp
+SemaCXX/overload-bitint.cpp
 SemaCXX/overload-value-dep-arg.cpp
 SemaCXX/overloaded-builtin-operators-0x.cpp
 SemaCXX/overloaded-operators-display-order-crash.cpp

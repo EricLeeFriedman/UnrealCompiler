@@ -4799,6 +4799,10 @@ bool member_decl(Typer* t, const Node& n, u32* decl, u32* inst, u32* quals, u8* 
         for (u32 c = s->p->decls.data[cls.decl].first_child; c != 0 && !using_enum; c = s->p->decls.data[c].next) using_enum = s->p->decls.data[c].kind == DeclKind::UsingEnum;
         if (plain_name && !using_enum && !t->in_template && !t->judging && t->body_inst == 0 && s->unevaluated == 0 && !s->p->lang_c) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::NoMember);
     }
+    if (found == Found::Yes && name.kind == Tok::Identifier && !t->in_template && !t->judging && t->body_inst == 0 && s->unevaluated == 0 && !s->p->lang_c &&
+        member_in_unrelated_bases(s, cls.decl, cls.inst, ident)) {
+        sema_report(s, n.tok, DiagSeverity::Error, DiagCode::MemberInTwoBases);
+    }
     if (found == Found::Yes) through_using(s, decl, inst);
     // (A member function: where every function of that name in its class is private and this code is not in the class, the call
     // is an error whichever one is chosen.)
@@ -4896,7 +4900,7 @@ bool lambda_explicit_args(Typer* t, const Node& member, TArg* out, u32* count) {
 // `object_node`: the object, where it is not `callee` itself ("f.operator()<T>(args)", whose
 // callee is the member).
 static bool member_overloads(Sema* s, u32 decl, u32 inst, u32* fns, QualType* pointers, u32* count);
-static bool function_overloads(Sema* s, u32 decl, u32* fns, u32* count);
+static bool function_overloads(Sema* s, u32 decl, u32* fns, u32* count, bool skip_templates = false);
 
 // The type of the pointer "&C::f" (or "&f"), the name of several functions, is where it is given
 // to a lambda's parameter `param` declared with "auto" inside, "auto* (C::*Make)(int)": that of
@@ -5618,8 +5622,11 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth);
 
 // The functions a name stands for where several plain functions of a namespace go by it
 // (`decl` the declaration lookup found): each one once, however often it is declared. False if
-// the name is not that: one function, a member, or a template among them.
-static bool function_overloads(Sema* s, u32 decl, u32* fns, u32* count) {
+// the name is not that: one function, a member, or a template among them. (With `skip_templates`
+// the function templates of that name are left out, and one plain function beside them is a set:
+// "Baz(Foo, 1.0f)" with "template <class T> T Foo(int);" and "int Foo();". The parameter the set is
+// given to then picks the plain function, a non-template being preferred, [over.over].)
+static bool function_overloads(Sema* s, u32 decl, u32* fns, u32* count, bool skip_templates) {
     const Parser* p = s->p;
     *count = 0;
     if (decl == 0 || p->decls.data[decl].kind != DeclKind::Function || p->decls.data[decl].name == 0) return false;
@@ -5628,9 +5635,14 @@ static bool function_overloads(Sema* s, u32 decl, u32* fns, u32* count) {
     const u32* latest = p->names.find((u64{scope} << 32) | p->decls.data[decl].name);
     QualType types[8] = {};
     u32 steps = 0;
+    bool skipped = false;
     for (u32 x = latest != nullptr ? *latest : 0; x != 0; x = p->decls.data[x].prev_named) {
         const Decl& d = p->decls.data[x];
         if (d.scope != scope) continue;
+        if (skip_templates && ++steps <= 64 && (d.kind == DeclKind::FunctionTemplate || (d.kind == DeclKind::Function && (d.flags & kDeclTemplated)))) {
+            skipped = true;
+            continue;
+        }
         if (++steps > 64 || d.kind != DeclKind::Function || (d.flags & (kDeclTemplated | kDeclSpecialization))) return false;
         QualType type = decl_type(s, x, 0);
         if (type == 0 || is_unresolved(s, type)) return false;
@@ -5642,7 +5654,7 @@ static bool function_overloads(Sema* s, u32 decl, u32* fns, u32* count) {
         types[*count] = type;
         fns[(*count)++] = x;
     }
-    return *count > 1;
+    return *count > 1 || (skipped && *count == 1);
 }
 
 // The member functions "&C::f" stands for where several of the class's own functions go by
@@ -6298,7 +6310,7 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
         u32 fns[8] = {};
         u32 count = 0;
         if (named == 0 || p->nodes.data[named].kind != NodeKind::Name) return false;
-        if (function_overloads(s, p->nodes.data[named].ref, fns, &count)) return true;
+        if (function_overloads(s, p->nodes.data[named].ref, fns, &count, true)) return true;
         {
             // (Or "&C::f" of several member functions of C, "TAttribute(this, &S::GetTooltip)".)
             const Node& nn = p->nodes.data[named];
@@ -6930,7 +6942,7 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
             templates_name = named;
             continue;
         }
-        if (function_overloads(s, p->nodes.data[named].ref, set_fns, &set_count)) {
+        if (function_overloads(s, p->nodes.data[named].ref, set_fns, &set_count, true)) {
             for (u32 i = 0; i < set_count; ++i) {
                 QualType fn_type = decl_type(s, set_fns[i], 0);
                 if (fn_type == 0 || is_unresolved(s, fn_type)) return by_count;
@@ -7228,6 +7240,8 @@ Expr builtin_unary(Sema* s, Tok op, const Expr& e) {
             [[fallthrough]];
         case Tok::Minus:
         case Tok::Tilde: {
+            // (A _BitInt is not promoted: it keeps its width.)
+            if (c.kind == TypeKind::Builtin && (c.builtin == Builtin::BitInt || c.builtin == Builtin::UBitInt)) return prvalue(canonical(s, e.type) & ~kQualMask);
             Builtin b = promoted(s, e);
             if (b == Builtin::None || (op == Tok::Tilde && is_floating(b))) return unknown();
             return prvalue(type_builtin(s, b));
@@ -7249,10 +7263,68 @@ Expr builtin_unary(Sema* s, Tok op, const Expr& e) {
     }
 }
 
+bool is_bit_int(const Type& c) { return c.kind == TypeKind::Builtin && (c.builtin == Builtin::BitInt || c.builtin == Builtin::UBitInt); }
+
+// An integer operand as C23's usual arithmetic conversions weigh it: its width, whether it is signed, and its rank (a _BitInt's is
+// its width, shifted; a standard type's is its place among them, so that int outranks a _BitInt(32)). False if it is no integer.
+struct IntegerOperand {
+    u32 width;
+    bool is_signed;
+    u32 rank;
+    Builtin standard;  // the standard type it is, or None for a _BitInt
+};
+
+bool integer_operand(Sema* s, const Expr& e, IntegerOperand* out) {
+    const Type c = canonical_type(s, e.type);
+    if (is_bit_int(c)) {
+        *out = IntegerOperand{c.a, c.builtin == Builtin::BitInt, c.a << 3, Builtin::None};
+        return true;
+    }
+    if (c.kind != TypeKind::Builtin || !builtin_is_integer(c.builtin)) return false;
+    Builtin b = promoted(s, e);
+    if (b == Builtin::None || !builtin_is_integer(b)) return false;
+    u32 width = builtin_size(b) * 8;
+    u32 place = integer_rank(b) == 1 ? 4 : integer_rank(b) == 2 ? 5 : integer_rank(b) == 3 ? 6 : 7;
+    *out = IntegerOperand{width, builtin_is_signed(b), place + (width << 3), b};
+    return true;
+}
+
+// The usual arithmetic conversions of two integers, one of them a _BitInt: the type both are converted to. 0 if either is no integer.
+QualType bit_int_common(Sema* s, const Expr& a, const Expr& b) {
+    IntegerOperand x = {};
+    IntegerOperand y = {};
+    if (!integer_operand(s, a, &x) || !integer_operand(s, b, &y)) return 0;
+    if (x.is_signed == y.is_signed) {
+        const IntegerOperand& w = x.rank >= y.rank ? x : y;
+        return w.standard == Builtin::None ? type_bit_int(s, w.width, w.is_signed) : type_builtin(s, w.standard);
+    }
+    const IntegerOperand& u = x.is_signed ? y : x;
+    const IntegerOperand& g = x.is_signed ? x : y;
+    if (u.rank >= g.rank) return u.standard == Builtin::None ? type_bit_int(s, u.width, false) : type_builtin(s, u.standard);
+    if (g.width > u.width) return g.standard == Builtin::None ? type_bit_int(s, g.width, true) : type_builtin(s, g.standard);
+    // (The signed one cannot hold the unsigned one's values: the unsigned type of the signed one's width.)
+    return g.standard == Builtin::None ? type_bit_int(s, g.width, false) : type_builtin(s, unsigned_of(g.standard));
+}
+
 // The built-in binary operator `op` on operands that are not classes.
 Expr builtin_binary(Sema* s, Tok op, const Expr& a, const Expr& b) {
     const Type ca = canonical_type(s, a.type);
     const Type cb = canonical_type(s, b.type);
+    if ((is_bit_int(ca) || is_bit_int(cb)) && (is_arithmetic(ca) && is_arithmetic(cb)) && !is_floating(ca.builtin) && !is_floating(cb.builtin)) {
+        // A _BitInt with another integer: no promotion, the wider of the two (or the one the signs decide).
+        switch (op) {
+            case Tok::Plus: case Tok::Minus: case Tok::Star: case Tok::Slash: case Tok::Percent: case Tok::Amp: case Tok::Pipe: case Tok::Caret: {
+                QualType common = bit_int_common(s, a, b);
+                if (common == 0) return unknown();
+                return prvalue(common);
+            }
+            case Tok::LessLess: case Tok::GreaterGreater:
+                return prvalue(is_bit_int(ca) ? canonical(s, a.type) & ~kQualMask : type_builtin(s, promoted(s, a)));
+            case Tok::EqualEqual: case Tok::ExclaimEqual: case Tok::Less: case Tok::Greater: case Tok::LessEqual: case Tok::GreaterEqual:
+                return prvalue(type_builtin(s, Builtin::Bool));
+            default: break;
+        }
+    }
     if (ca.kind == TypeKind::Complex || cb.kind == TypeKind::Complex) {
         // C's complex numbers, with each other or with real numbers: in the complex type of
         // the two parts' usual arithmetic conversions.
@@ -8310,6 +8382,16 @@ static void report_deleted_constructor(Sema* s, Typer* t, u32 tok, const Overloa
             (param.kind == TypeKind::Pointer && canonical_type(s, param.a).kind == TypeKind::Function)) return;
     }
     sema_report(s, tok, DiagSeverity::Error, DiagCode::DeletedFunction);
+}
+
+// A variable made by a constructor that is private, from outside its class: an error, where the constructor chosen is one
+// the class declares (not templated), in code as written.
+static void report_private_constructor(Sema* s, Typer* t, u32 tok, const OverloadResult& r) {
+    const Parser* p = s->p;
+    if (r.kind != Overload::Chosen || r.implicit != kImplicitNone || p->lang_c || t->in_template || t->judging || t->body_inst != 0 || r.decl == 0 || r.decl >= p->decls.count) return;
+    const Decl& d = p->decls.data[r.decl];
+    if (d.kind != DeclKind::Function || d.name != kNameConstructor || (d.flags & (kDeclTemplated | kDeclSpecialization)) || (p->scopes.data[d.scope].flags & kScopeTemplated)) return;
+    if (member_access_denied(t, r.decl, 0)) sema_report(s, tok, DiagSeverity::Error, DiagCode::MemberNotAccessible);
 }
 
 // A variable of a number, an enumeration or a pointer type "T x = e;" (or "T x(e);").
@@ -9975,11 +10057,15 @@ Expr new_expr(Typer* t, u32 node, u32 depth) {
     if ((type == 0 || is_unresolved(s, type)) && !array) {
         // "new TLambdaHandler(Id, MoveTemp(Lambda))": a class template named without arguments,
         // which the initializer's arguments deduce.
+        bool initialized = false;
         for (u32 child = s->p->nodes.data[type_node].next; child != 0; child = s->p->nodes.data[child].next) {
             const Node& init = s->p->nodes.data[child];
             if (init.kind == NodeKind::ParenInit) type = deduced_class(t, type_node, init.first, depth);
             if (init.kind == NodeKind::InitList) type = deduced_class(t, type_node, child, depth);
+            initialized = initialized || init.kind == NodeKind::ParenInit || init.kind == NodeKind::InitList;
         }
+        // ("new A" with no initializer is "new A()": a class template whose arguments all have defaults.)
+        if (!initialized) type = deduced_class(t, type_node, 0, depth);
     }
     if ((type == 0 || is_unresolved(s, type)) && !array && end == tn.tok + 1 && kw_at(s, tn.tok) == Kw::auto_) {
         // "new auto(x)": what "auto v(x)" would be.
@@ -12342,6 +12428,9 @@ static bool unevaluated_typer(Sema* s, u32 node, Env env, Typer* t) {
         t->function = env.of;
         t->body_inst = env.inst;
         t->judging = true;
+        // (An expression in the body of a lambda in such an initializer, of a variable its capture list declares,
+        // "auto y = [q = 5]() { return q + 1; }();": typed in that lambda, as its body is.)
+        if (names_init_capture(s, node, 0)) t->lambda_count = lambdas_around(s, p->nodes.data[node].tok, t->lambdas);
         return true;
     }
     // (In the function's own declaration the typer cannot begin: it reads the function's type.)
@@ -12979,6 +13068,17 @@ QualType decltype_type(Sema* s, u32 tok, Env env, bool* invalid) {
                     // the class its initializer deduces.)
                     QualType deduced = body_auto_type(&t, decl);
                     if (deduced != 0 && !is_unresolved(s, deduced)) out = deduced;
+                }
+            } else if (kind == DeclKind::Binding) {
+                // A structured binding: the type of the member (or element) it names, as the member is declared
+                // ([dcl.type.decltype]), with the cv of the object it is a part of (a mutable member without const).
+                BindingOf b = {};
+                if (binding_of(&t, decl, &b) && (b.kind == kBindField || b.kind == kBindArray)) {
+                    QualType declared = b.kind == kBindField ? expr_decl_type(s, b.field, b.field_inst) : b.value.type;
+                    if (declared != 0 && !is_unresolved(s, declared)) {
+                        TypeKind dk = canonical_type(s, declared).kind;
+                        out = b.kind == kBindField && dk != TypeKind::LValueRef && dk != TypeKind::RValueRef && b.value.type != 0 ? canonical(s, b.value.type) : canonical(s, declared);
+                    }
                 }
             } else if (kind == DeclKind::Enumerator) {
                 // An enumerator: its enumeration, "decltype(T::F)" of a scoped enum a template declares.
@@ -13913,6 +14013,7 @@ static Str annotate_declarations(Sema* s, Typer* t, u32 node, Arena* scratch) {
             report_no_constructor(s, t, d.tok, r);
             report_deleted_constructor(s, t, d.tok, r);
         }
+        if (d.init == 0 || p->nodes.data[d.init].kind == NodeKind::ParenInit) report_private_constructor(s, t, d.tok, r);
         if (r.kind == Overload::None || (r.kind == Overload::Chosen && r.implicit == kImplicitAggregate)) {
             put_text(scratch, str_lit("-"));
         } else if (r.kind == Overload::Chosen) {

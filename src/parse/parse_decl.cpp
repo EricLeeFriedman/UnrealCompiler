@@ -10,7 +10,7 @@ bool is_builtin_type(Kw k) {
         case Kw::void_: case Kw::bool_: case Kw::char_: case Kw::char8_t_: case Kw::char16_t_: case Kw::char32_t_:
         case Kw::wchar_t_: case Kw::short_: case Kw::int_: case Kw::long_: case Kw::signed_: case Kw::unsigned_:
         case Kw::float_: case Kw::double_: case Kw::int8: case Kw::int16: case Kw::int32: case Kw::int64:
-        case Kw::int128: case Kw::int128_t: case Kw::uint128_t: case Kw::float128: case Kw::float16: case Kw::complex_: case Kw::bf16: return true;
+        case Kw::int128: case Kw::int128_t: case Kw::uint128_t: case Kw::float128: case Kw::float16: case Kw::complex_: case Kw::bf16: case Kw::bitint: return true;
         default: return false;
     }
 }
@@ -1103,6 +1103,11 @@ bool is_grouping(Parser* p, u32 flags) {
             // "(min)(args)" in a class with a dependent base that has a min: the name alone in
             // the parentheses is the declarator's, as a type's would not be there.
             grouping = !(flags & kDeclaratorAbstract);
+        } else if (n.kind == NameKind::Type && at(p, Tok::RParen) && (peek(p).kind == Tok::LParen || peek(p).kind == Tok::LSquare) &&
+                   !(flags & kDeclaratorAbstract)) {
+            // "foo (bar)();" with "bar" a class: it names the function, hiding the class (a
+            // parameter list could not stand without a name before it).
+            grouping = true;
         } else if (n.kind == NameKind::Type || n.kind == NameKind::ClassTemplate || n.kind == NameKind::Dependent) {
             grouping = false;
         } else {
@@ -2135,6 +2140,23 @@ bool parse_decl_specifiers(Parser* p, DeclSpec* ds, DeclCtx ctx) {
                     continue;
                 }
                 case Kw::super: break;  // a name
+                case Kw::bitint: {
+                    // C23's "_BitInt(N)": the width is a constant expression, kept as decltype's is.
+                    u32 keyword_tok = p->pos;
+                    bump(p);
+                    if (!expect(p, Tok::LParen, "expected '(' after _BitInt")) {
+                        ok = false;
+                        break;
+                    }
+                    u32 saved = nest_begin(p);
+                    ok = parse_assignment_expression(p);
+                    if (ok && p->tentative == 0 && p->node != 0) p->decltypes.put(keyword_tok, p->node);
+                    nest_end(p, saved);
+                    ok = ok && expect(p, Tok::RParen, "expected ')' after _BitInt's width");
+                    if (!ok) break;
+                    ds->has_type = true;
+                    continue;
+                }
                 default:
                     if (is_builtin_type(k)) {
                         ds->has_type = true;

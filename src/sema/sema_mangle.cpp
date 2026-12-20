@@ -1223,6 +1223,32 @@ bool put_type(Mangler* m, QualType type, bool is_parameter) {
     const Type c = type_of(s, q);
     switch (c.kind) {
         case TypeKind::Builtin: {
+            if (c.builtin == Builtin::BitInt || c.builtin == Builtin::UBitInt) {
+                // C23's _BitInt(N) is a template-id in the namespace __clang: "U?$_BitInt@$06@__clang@@" for _BitInt(7), "_UBitInt" if unsigned,
+                // the width written as a template argument is.
+                char text[40] = {};
+                u32 length = 0;
+                const char* head = c.builtin == Builtin::BitInt ? "?$_BitInt@$0" : "?$_UBitInt@$0";
+                for (; head[length] != 0; ++length) text[length] = head[length];
+                u64 n = c.a;
+                if (n >= 1 && n <= 10) {
+                    text[length++] = static_cast<char>('0' + (n - 1));
+                } else {
+                    char digits[16] = {};
+                    u32 count = 0;
+                    for (; n != 0; n >>= 4) digits[count++] = static_cast<char>('A' + (n & 15));
+                    while (count != 0) text[length++] = digits[--count];
+                    text[length++] = '@';
+                }
+                // (The text is copied: a name that came before is told apart by what it says.)
+                char* kept = static_cast<char*>(arena_push(&s->scratch, length, 1));
+                for (u32 i = 0; i < length; ++i) kept[i] = text[i];
+                put(m, 'U');
+                put_name(m, Str{kept, length});
+                put_name(m, str_lit("__clang"));
+                put(m, '@');
+                return true;
+            }
             const char* code = builtin_code(c.builtin);
             if (code == nullptr) return false;
             put(m, str_from_cstr(code));

@@ -626,6 +626,7 @@ CodeGen/attr-weakref2.c
 CodeGen/attr-x86-interrupt.c
 CodeGen/attribute_constructor.c
 CodeGen/attributes.c
+CodeGen/auto.c
 CodeGen/available-externally-hidden.cpp
 CodeGen/avoidTBAAonASMstore.cpp
 CodeGen/basic-block-sections.c
@@ -665,11 +666,13 @@ CodeGen/builtin-sqrt.c
 CodeGen/builtin-unpredictable.c
 CodeGen/builtin-unwind-init.c
 CodeGen/builtin_clrsb.c
+CodeGen/builtins-elementwise-math.c
 CodeGen/builtins-memcpy-inline.c
 CodeGen/builtins-memset-inline.c
 CodeGen/builtins-ms.c
 CodeGen/builtins-nondeterministic-value.c
 CodeGen/builtins-x86-reduce.c
+CodeGen/builtins.c
 CodeGen/builtinshufflevector.c
 CodeGen/builtinshufflevector2.c
 CodeGen/byval-memcpy-elim.c
@@ -786,6 +789,7 @@ CodeGen/exact-div-expr.c
 CodeGen/exceptions-seh-leave.c
 CodeGen/exprs-strictfp.c
 CodeGen/exprs.c
+CodeGen/ext-int.c
 CodeGen/ext-vector-indexing.c
 CodeGen/ext-vector-member-alignment.c
 CodeGen/ext-vector.c
@@ -940,6 +944,7 @@ CodeGen/ms_struct.c
 CodeGen/ms_this.cpp
 CodeGen/msvc_pragma_alloc_text.cpp
 CodeGen/mult-alt-x86.c
+CodeGen/musttail-sret.cpp
 CodeGen/no-builtin-2.c
 CodeGen/no-builtin.cpp
 CodeGen/no-common.c
@@ -957,6 +962,7 @@ CodeGen/nonnull.c
 CodeGen/noplt.c
 CodeGen/nousejumptable.c
 CodeGen/nullptr-arithmetic.c
+CodeGen/nullptr.c
 CodeGen/object-size.c
 CodeGen/object-size.cpp
 CodeGen/offsetof.c
@@ -1071,6 +1077,7 @@ CodeGen/tbaa.cpp
 CodeGen/temporary-lifetime-exceptions.cpp
 CodeGen/temporary-lifetime.cpp
 CodeGen/tentative-decls.c
+CodeGen/thread_local.c
 CodeGen/tls-maxalign-modflag.c
 CodeGen/tls-model.cpp
 CodeGen/transparent-union-redecl.c
@@ -1469,6 +1476,7 @@ CodeGenCXX/debug-info-qualifiers.cpp
 CodeGenCXX/debug-info-range-for-var-names.cpp
 CodeGenCXX/debug-info-rvalue-ref.cpp
 CodeGenCXX/debug-info-scope.cpp
+CodeGenCXX/debug-info-simple-template-names.cpp
 CodeGenCXX/debug-info-static-fns.cpp
 CodeGenCXX/debug-info-struct-align.cpp
 CodeGenCXX/debug-info-template-align.cpp
@@ -1553,6 +1561,7 @@ CodeGenCXX/exceptions-seh-filter-uwtable.cpp
 CodeGenCXX/exceptions.cpp
 CodeGenCXX/explicit-instantiation.cpp
 CodeGenCXX/expr.cpp
+CodeGenCXX/ext-int-vector-abi.cpp
 CodeGenCXX/ext-vector-type-conditional.cpp
 CodeGenCXX/extern-section-attribute.cpp
 CodeGenCXX/externc-used-not-replaced.cpp

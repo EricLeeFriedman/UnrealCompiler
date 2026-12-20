@@ -146,8 +146,11 @@ Download the new release and replace the `UnrealCompiler` folder. If the new rel
 `ucc-package.txt` has a different `format` from the old one, run `install-ucc.ps1` again. UBT's
 warning says so when this is needed. Under Perforce, check the UBT files out first, as in step 2.
 
-A new release usually costs only the files it compiles differently. A release that changes the
-compiler's path (format 4 renamed it from `bin\clang-cl.exe` to `bin\ucc.exe`) relinks every
-module once.
+A new release recompiles everything the old one compiled, as a new MSVC does: UBT records the
+package's `version` with each compile (`20.1.8 ucc <version>`, edit 14 in
+[ubt-compiler-ucc.md](ubt-compiler-ucc.md)), and an object recorded with another version is out of date.
+Format 5 added that record, so an engine installed from an earlier package needs `install-ucc.ps1`
+once more. Until then UBT does not use the new package, and its warning says why. (Before format 5, a new release
+recompiled nothing, and objects from the old compiler stayed in the build.)
 
 The package folder is a download, not source: don't add it to Perforce or git.

@@ -28,7 +28,7 @@ namespace uc {
     X(void_, "void") X(volatile_, "volatile") X(wchar_t_, "wchar_t") X(while_, "while") \
     /* Microsoft and GNU */ \
     X(int8, "__int8") X(int16, "__int16") X(int32, "__int32") X(int64, "__int64") X(int128, "__int128") X(int128_t, "__int128_t") X(uint128_t, "__uint128_t") \
-    X(float128, "__float128") X(float16, "_Float16") X(complex_, "_Complex") X(bf16, "__bf16") X(declspec, "__declspec") X(attribute, "__attribute__") \
+    X(float128, "__float128") X(float16, "_Float16") X(complex_, "_Complex") X(bitint, "_BitInt") X(bf16, "__bf16") X(declspec, "__declspec") X(attribute, "__attribute__") \
     X(cdecl_, "__cdecl") X(stdcall_, "__stdcall") X(fastcall_, "__fastcall") X(thiscall_, "__thiscall") \
     X(vectorcall_, "__vectorcall") X(regcall_, "__regcall") X(pascal_, "__pascal") X(forceinline, "__forceinline") X(ptr32, "__ptr32") X(ptr64, "__ptr64") \
     X(sptr, "__sptr") X(uptr, "__uptr") X(w64, "__w64") X(unaligned, "__unaligned") X(restrict_, "__restrict") \
@@ -46,7 +46,7 @@ namespace uc {
 
 // X("other spelling", name)
 #define UC_KEYWORD_ALIASES(X) \
-    X("__alignof", alignof_) X("__alignof__", alignof_) X("_Alignof", alignof_) X("__builtin_alignof", alignof_) \
+    X("_ExtInt", bitint) X("__alignof", alignof_) X("__alignof__", alignof_) X("_Alignof", alignof_) X("__builtin_alignof", alignof_) \
     X("_Alignas", alignas_) X("__asm", asm_) X("_asm", asm_) X("__asm__", asm_) X("__attribute", attribute) \
     X("_cdecl", cdecl_) X("_stdcall", stdcall_) X("_fastcall", fastcall_) X("_thiscall", thiscall_) \
     X("_vectorcall", vectorcall_) X("_pascal", pascal_) X("__inline", inline_) X("__inline__", inline_) X("_inline", inline_) \
@@ -100,7 +100,7 @@ namespace uc {
     X(func, "__func__") X(likely, "likely") X(unlikely, "unlikely") \
     X(pack, "pack") X(push, "push") X(pop, "pop") \
     X(vtordisp, "vtordisp") X(on, "on") X(off, "off") X(comment, "comment") X(lib, "lib") X(linker, "linker") X(detect_mismatch, "detect_mismatch") \
-    X(restrict_word, "restrict") X(typeof_word, "typeof") X(vector_size, "vector_size") X(vector_size_, "__vector_size__")
+    X(restrict_word, "restrict") X(typeof_word, "typeof") X(typeof_unqual_word, "typeof_unqual") X(vector_size, "vector_size") X(vector_size_, "__vector_size__")
 
 #define UC_KEYWORD_ENUM(name, spelling) name,
 enum class Kw : u8 {

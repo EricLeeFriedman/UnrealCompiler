@@ -3002,8 +3002,7 @@ static u32 block_operator_usings(Sema* s, u32 from, u32 before, u32 name, u32* o
             if (d.kind == DeclKind::UsingDecl && (d.flags & kDeclLocal) && d.name >= kNameSpecial && d.target != 0) s->local_operator_usings = 2;
         }
     }
-    // (A literal operator is found by its own lookup, which a using-declaration in the block already hides the outer ones for.)
-    if (s->local_operator_usings != 2 || from == 0 || before == 0 || name < kNameSpecial || name == kNameLiteralOperator) return 0;
+    if (s->local_operator_usings != 2 || from == 0 || before == 0 || name < kNameSpecial) return 0;
     u32 count = 0;
     for (u32 c = p->decls.data[from].first_child; c != 0 && count < cap; c = p->decls.data[c].next) {
         const Decl& d = p->decls.data[c];
@@ -3044,7 +3043,15 @@ void add_nonmember_candidates(Set* set, u32 from, u32 name, const Expr* args, u3
     const u32 limit = set->adl_all ? 0 : set->before;
     Entity later[16] = {};  // `decl` a namespace's scope, `inst` the scope of the namespace its names are looked up in
     u32 later_count = 0;
-    for (u32 sc = from != 0 ? p->decls.data[from].scope : 0; sc != 0; sc = p->scopes.data[sc].parent) {
+    // A using-declaration of the operator in the function's body: unqualified lookup finds what it
+    // names in the block and goes no further, so the namespaces' own declarations are hidden.
+    u32 named[8] = {};
+    u32 named_count = block_operator_usings(s, from, set->before != 0 ? set->before : set->directives_at, name, named, 8);
+    for (u32 i = 0; i < named_count; ++i) {
+        if (p->decls.data[named[i]].kind == DeclKind::UsingDecl) continue;
+        add_scope_candidates(set, named[i], 0, nullptr, args, argc, reversed, false, assoc.defs, assoc.class_count);
+    }
+    for (u32 sc = named_count == 0 && from != 0 ? p->decls.data[from].scope : 0; sc != 0; sc = p->scopes.data[sc].parent) {
         if (p->scopes.data[sc].kind != ScopeKind::Namespace) continue;
         u32 level[32] = {};
         u32 level_count = 0;
@@ -3071,15 +3078,6 @@ void add_nonmember_candidates(Set* set, u32 from, u32 name, const Expr* args, u3
             if (seen_count < 96) seen[seen_count++] = level[i];
         }
         if (any) break;
-    }
-    // (A using-declaration of the operator in the function's body: what it names.)
-    {
-        u32 named[8] = {};
-        u32 named_count = block_operator_usings(s, from, set->before != 0 ? set->before : set->directives_at, name, named, 8);
-        for (u32 i = 0; i < named_count; ++i) {
-            if (p->decls.data[named[i]].kind == DeclKind::UsingDecl) continue;
-            add_scope_candidates(set, named[i], 0, nullptr, args, argc, reversed, false, assoc.defs, assoc.class_count);
-        }
     }
     // The arguments' namespaces: for a call in a template's instance, all that is declared in
     // them, since the instance is made after the template is written.

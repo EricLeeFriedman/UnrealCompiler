@@ -191,6 +191,10 @@ QualType type_complex(Sema* s, QualType element) {
     return make(s, TypeKind::Complex, Builtin::None, 0, element, 0, 0, nullptr, 0, c);
 }
 
+QualType type_bit_int(Sema* s, u32 width, bool is_signed) {
+    return make(s, TypeKind::Builtin, is_signed ? Builtin::BitInt : Builtin::UBitInt, 0, width, 0, 0, nullptr, 0, 0);
+}
+
 QualType type_written(Sema* s, QualType type, u32 first, u32 end, u32 inst) {
     if (type == 0) return 0;
     return make(s, TypeKind::Written, Builtin::None, 0, type, first, end, nullptr, 0, canonical(s, type), inst);
@@ -291,7 +295,7 @@ bool builtin_is_integer(Builtin b) {
         case Builtin::Bool: case Builtin::Char: case Builtin::SChar: case Builtin::UChar: case Builtin::WChar: case Builtin::Char8:
         case Builtin::Char16: case Builtin::Char32: case Builtin::Short: case Builtin::UShort: case Builtin::Int: case Builtin::UInt:
         case Builtin::Long: case Builtin::ULong: case Builtin::LongLong: case Builtin::ULongLong: case Builtin::Int128:
-        case Builtin::UInt128: return true;
+        case Builtin::UInt128: case Builtin::BitInt: case Builtin::UBitInt: return true;
         default: return false;
     }
 }
@@ -299,7 +303,7 @@ bool builtin_is_integer(Builtin b) {
 bool builtin_is_signed(Builtin b) {
     switch (b) {
         case Builtin::Char: case Builtin::SChar: case Builtin::Short: case Builtin::Int: case Builtin::Long: case Builtin::LongLong:
-        case Builtin::Int128: return true;
+        case Builtin::Int128: case Builtin::BitInt: return true;
         default: return false;
     }
 }
@@ -384,6 +388,13 @@ bool sema_size_align(Sema* s, QualType t, u64* size, u32* align, Why* why) {
     const Type& ty = canonical_type(s, t);
     switch (ty.kind) {
         case TypeKind::Builtin:
+            if (ty.builtin == Builtin::BitInt || ty.builtin == Builtin::UBitInt) {
+                // A _BitInt takes the smallest power of two bytes up to eight, then whole eight-byte words, aligned as far as eight.
+                u32 width = ty.a;
+                *size = width <= 8 ? 1 : width <= 16 ? 2 : width <= 32 ? 4 : width <= 64 ? 8 : (u64{width} + 63) / 64 * 8;
+                *align = static_cast<u32>(*size > 8 ? 8 : *size);
+                return true;
+            }
             *size = builtin_size(ty.builtin);
             *align = static_cast<u32>(*size == 0 ? 1 : *size);
             if (ty.builtin == Builtin::Void) {

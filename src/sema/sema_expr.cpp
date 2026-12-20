@@ -7228,6 +7228,8 @@ Expr builtin_unary(Sema* s, Tok op, const Expr& e) {
             [[fallthrough]];
         case Tok::Minus:
         case Tok::Tilde: {
+            // (A _BitInt is not promoted: it keeps its width.)
+            if (c.kind == TypeKind::Builtin && (c.builtin == Builtin::BitInt || c.builtin == Builtin::UBitInt)) return prvalue(canonical(s, e.type) & ~kQualMask);
             Builtin b = promoted(s, e);
             if (b == Builtin::None || (op == Tok::Tilde && is_floating(b))) return unknown();
             return prvalue(type_builtin(s, b));
@@ -7249,10 +7251,68 @@ Expr builtin_unary(Sema* s, Tok op, const Expr& e) {
     }
 }
 
+bool is_bit_int(const Type& c) { return c.kind == TypeKind::Builtin && (c.builtin == Builtin::BitInt || c.builtin == Builtin::UBitInt); }
+
+// An integer operand as C23's usual arithmetic conversions weigh it: its width, whether it is signed, and its rank (a _BitInt's is
+// its width, shifted; a standard type's is its place among them, so that int outranks a _BitInt(32)). False if it is no integer.
+struct IntegerOperand {
+    u32 width;
+    bool is_signed;
+    u32 rank;
+    Builtin standard;  // the standard type it is, or None for a _BitInt
+};
+
+bool integer_operand(Sema* s, const Expr& e, IntegerOperand* out) {
+    const Type c = canonical_type(s, e.type);
+    if (is_bit_int(c)) {
+        *out = IntegerOperand{c.a, c.builtin == Builtin::BitInt, c.a << 3, Builtin::None};
+        return true;
+    }
+    if (c.kind != TypeKind::Builtin || !builtin_is_integer(c.builtin)) return false;
+    Builtin b = promoted(s, e);
+    if (b == Builtin::None || !builtin_is_integer(b)) return false;
+    u32 width = builtin_size(b) * 8;
+    u32 place = integer_rank(b) == 1 ? 4 : integer_rank(b) == 2 ? 5 : integer_rank(b) == 3 ? 6 : 7;
+    *out = IntegerOperand{width, builtin_is_signed(b), place + (width << 3), b};
+    return true;
+}
+
+// The usual arithmetic conversions of two integers, one of them a _BitInt: the type both are converted to. 0 if either is no integer.
+QualType bit_int_common(Sema* s, const Expr& a, const Expr& b) {
+    IntegerOperand x = {};
+    IntegerOperand y = {};
+    if (!integer_operand(s, a, &x) || !integer_operand(s, b, &y)) return 0;
+    if (x.is_signed == y.is_signed) {
+        const IntegerOperand& w = x.rank >= y.rank ? x : y;
+        return w.standard == Builtin::None ? type_bit_int(s, w.width, w.is_signed) : type_builtin(s, w.standard);
+    }
+    const IntegerOperand& u = x.is_signed ? y : x;
+    const IntegerOperand& g = x.is_signed ? x : y;
+    if (u.rank >= g.rank) return u.standard == Builtin::None ? type_bit_int(s, u.width, false) : type_builtin(s, u.standard);
+    if (g.width > u.width) return g.standard == Builtin::None ? type_bit_int(s, g.width, true) : type_builtin(s, g.standard);
+    // (The signed one cannot hold the unsigned one's values: the unsigned type of the signed one's width.)
+    return g.standard == Builtin::None ? type_bit_int(s, g.width, false) : type_builtin(s, unsigned_of(g.standard));
+}
+
 // The built-in binary operator `op` on operands that are not classes.
 Expr builtin_binary(Sema* s, Tok op, const Expr& a, const Expr& b) {
     const Type ca = canonical_type(s, a.type);
     const Type cb = canonical_type(s, b.type);
+    if ((is_bit_int(ca) || is_bit_int(cb)) && (is_arithmetic(ca) && is_arithmetic(cb)) && !is_floating(ca.builtin) && !is_floating(cb.builtin)) {
+        // A _BitInt with another integer: no promotion, the wider of the two (or the one the signs decide).
+        switch (op) {
+            case Tok::Plus: case Tok::Minus: case Tok::Star: case Tok::Slash: case Tok::Percent: case Tok::Amp: case Tok::Pipe: case Tok::Caret: {
+                QualType common = bit_int_common(s, a, b);
+                if (common == 0) return unknown();
+                return prvalue(common);
+            }
+            case Tok::LessLess: case Tok::GreaterGreater:
+                return prvalue(is_bit_int(ca) ? canonical(s, a.type) & ~kQualMask : type_builtin(s, promoted(s, a)));
+            case Tok::EqualEqual: case Tok::ExclaimEqual: case Tok::Less: case Tok::Greater: case Tok::LessEqual: case Tok::GreaterEqual:
+                return prvalue(type_builtin(s, Builtin::Bool));
+            default: break;
+        }
+    }
     if (ca.kind == TypeKind::Complex || cb.kind == TypeKind::Complex) {
         // C's complex numbers, with each other or with real numbers: in the complex type of
         // the two parts' usual arithmetic conversions.

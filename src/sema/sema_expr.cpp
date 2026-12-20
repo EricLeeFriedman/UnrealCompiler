@@ -7350,7 +7350,7 @@ static void report_invalid_operands(Typer* t, Tok op, const Expr* operands, u32 
 // them (not an enumeration, class, nullptr or vector, nor what depends on a template parameter).
 static void report_scalar_operands(Typer* t, Tok op, const Expr* operands, u32 count) {
     Sema* s = t->s;
-    if (count != 2 || t->op_tok == 0 || t->judging || t->body_inst != 0 || s->unevaluated != 0) return;
+    if (count != 2 || t->op_tok == 0 || t->judging || s->unevaluated != 0) return;
     // kinds: 1 integer, 2 floating, 3 pointer
     u32 kind[2] = {0, 0};
     for (u32 i = 0; i < 2; ++i) {
@@ -7675,7 +7675,7 @@ static void report_bool_decrement(Typer* t, const Node& n, const Expr& operand) 
 // "~" of a floating-point number or a pointer, and "-" of a pointer: errors (clang's "invalid argument type to unary expression").
 static void report_invalid_unary_operand(Typer* t, const Node& n, Tok op, const Expr& operand) {
     Sema* s = t->s;
-    if ((op != Tok::Tilde && op != Tok::Minus) || t->judging || t->body_inst != 0 || s->unevaluated != 0 || operand.type == 0) return;
+    if ((op != Tok::Tilde && op != Tok::Minus) || t->judging || s->unevaluated != 0 || operand.type == 0) return;
     const Type c = canonical_type(s, operand.type);
     if (c.kind != TypeKind::Pointer && is_unresolved(s, operand.type)) return;
     bool floating = c.kind == TypeKind::Builtin && (c.builtin == Builtin::Float || c.builtin == Builtin::Double || c.builtin == Builtin::LongDouble);

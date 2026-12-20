@@ -8573,6 +8573,13 @@ static void check_declaration_forms(Sema* s, u32 decl) {
         }
         return;
     }
+    if (d.kind == DeclKind::VarTemplate && d.target != 0 && p->scopes.data[d.scope].kind == ScopeKind::Class) {
+        const DeclSyntax* sx = syntax_or_null(s, d.target);
+        if (sx != nullptr && !(sx->extra & kSyntaxStatic) && p->decls.data[d.target].kind == DeclKind::Field) {
+            sema_report(s, d.tok, DiagSeverity::Error, DiagCode::NonStaticMemberTemplate);
+        }
+        return;
+    }
     if (d.kind == DeclKind::Enum && d.name != 0 && d.name < kNameSpecial && tok_is(s, d.tok + 1, Tok::Colon) && (kw_at(s, d.tok + 2) == Kw::float_ || kw_at(s, d.tok + 2) == Kw::double_)) {
         sema_report(s, d.tok, DiagSeverity::Error, DiagCode::EnumUnderlyingNotIntegral);
     }

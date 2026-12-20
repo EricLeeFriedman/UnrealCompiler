@@ -571,6 +571,7 @@ SemaCXX/implicit-int.cpp
 SemaCXX/incomplete-array-extent.cpp
 SemaCXX/indirect-goto.cpp
 SemaCXX/invalid-if-constexpr.cpp
+SemaCXX/invalid-template-declaration.cpp
 SemaCXX/issue547.cpp
 SemaCXX/lambda-attributes.cpp
 SemaCXX/lambda-expressions-gh56071.cpp

@@ -1,0 +1,11 @@
+struct foo { int v; };
+struct bar { int w; };
+// "bar" in parentheses names the function, hiding the class.
+foo (bar)(int k) { foo f = {k + 1}; return f; }
+struct Holder { struct Part { int a; int b; }; };
+Holder h;
+int run() {
+    foo f = bar(41);
+    auto p = decltype(h)::Part{f.v, 5};
+    return p.a + p.b;
+}

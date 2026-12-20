@@ -30967,6 +30967,8 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
             continue;
         }
         bool var_template = used.inst != 0 && s->insts.data[used.inst].tmpl != 0 && s->p->decls.data[s->insts.data[used.inst].tmpl].kind == DeclKind::VarTemplate;
+        // (One only declared, "template <class T> extern T pi;", is defined elsewhere.)
+        if (var_template && used.decl != 0 && s->p->decls.data[used.decl].init == 0 && has_specifier(s, used.decl, Kw::extern_)) var_template = false;
         u64 member_bits = 0;
         bool inline_member = used.decl != 0 && !var_template && inline_member_value(s, used.decl, used.inst, &member_bits);
         inline_member = inline_member || (used.decl != 0 && !var_template && inline_zero_array_member(s, used.decl, used.inst));

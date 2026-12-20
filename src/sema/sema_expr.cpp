@@ -12423,6 +12423,15 @@ QualType decltype_type(Sema* s, u32 tok, Env env, bool* invalid) {
             }
         }
     }
+    if (fn == 0 && env.inst == 0 && env.of != 0 && p->decls.data[env.of].kind == DeclKind::Var && !(p->decls.data[env.of].flags & kDeclLocal)) {
+        // A lambda with "auto" parameters written in a variable's initializer, read for one call's
+        // types (bind_auto_subs): typed where that initializer is, as its body is.
+        for (u32 i = 0; i < s->pack_subs.count && fn == 0; ++i) {
+            u32 owner = p->decls.data[s->pack_subs.data[i].param].kind == DeclKind::Param ? p->decls.data[s->pack_subs.data[i].param].parent : 0;
+            for (u32 steps = 0; owner != 0 && owner != env.of && steps < 64; ++steps) owner = p->decls.data[owner].parent;
+            if (owner == env.of) fn = env.of;
+        }
+    }
     // (Before a function template's declaration, in its parameters or the requires-clause
     // after them: the function's own parameters are not named there, and its type is not made yet.)
     const DeclSyntax* head = fn != 0 ? syntax_or_null(s, fn) : nullptr;

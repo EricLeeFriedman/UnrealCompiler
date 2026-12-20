@@ -9297,6 +9297,17 @@ Expr assign_expr(Typer* t, const Node& n, u32 depth) {
 
 Expr conditional_of(Sema* s, const Expr& a, const Expr& b, bool* invalid);
 
+// Of two function types that differ in noexcept alone, the one that may throw (what a pointer to
+// the other converts to); 0 if they are not so.
+static QualType noexcept_composite(Sema* s, QualType a, QualType b) {
+    const Type fa = canonical_type(s, a);
+    const Type fb = canonical_type(s, b);
+    if (fa.kind != TypeKind::Function || fb.kind != TypeKind::Function || ((fa.flags ^ fb.flags) & kTypeNoexcept) == 0) return 0;
+    QualType plain_a = type_without_noexcept(s, a & ~kQualMask);
+    if (plain_a != type_without_noexcept(s, b & ~kQualMask)) return 0;
+    return plain_a;
+}
+
 Expr conditional_expr(Typer* t, const Node& n, u32 depth) {
     Sema* s = t->s;
     u32 yes = s->p->nodes.data[n.first].next;
@@ -9588,6 +9599,8 @@ Expr conditional_of(Sema* s, const Expr& a, const Expr& b, bool* invalid) {
         const Type ca2 = type_of(s, to_a);
         const Type cb2 = type_of(s, to_b);
         if ((to_a & ~kQualMask) == (to_b & ~kQualMask)) return prvalue(type_pointer(s, (to_a & ~kQualMask) | quals));
+        // (Functions that differ in noexcept: the one that may throw, [conv.fctptr].)
+        if (QualType may_throw = noexcept_composite(s, to_a, to_b); may_throw != 0) return prvalue(type_pointer(s, may_throw | quals));
         if (ca2.kind == TypeKind::Builtin && ca2.builtin == Builtin::Void) return prvalue(type_pointer(s, (to_a & ~kQualMask) | quals));
         if (cb2.kind == TypeKind::Builtin && cb2.builtin == Builtin::Void) return prvalue(type_pointer(s, (to_b & ~kQualMask) | quals));
         if (ca2.kind == TypeKind::Record && cb2.kind == TypeKind::Record) {
@@ -9613,6 +9626,7 @@ Expr conditional_of(Sema* s, const Expr& a, const Expr& b, bool* invalid) {
         QualType to_a = canonical(s, pa.a);
         QualType to_b = canonical(s, pb.a);
         if ((to_a & ~kQualMask) == (to_b & ~kQualMask)) return prvalue(type_member_pointer(s, (to_a & ~kQualMask) | qt_quals(to_a) | qt_quals(to_b), canonical(s, pa.b)));
+        if (QualType may_throw = noexcept_composite(s, to_a, to_b); may_throw != 0) return prvalue(type_member_pointer(s, may_throw | qt_quals(to_a) | qt_quals(to_b), canonical(s, pa.b)));
     }
     if (s->p->lang_c && ((ca.kind == TypeKind::Builtin && ca.builtin == Builtin::Void) || (cb.kind == TypeKind::Builtin && cb.builtin == Builtin::Void))) {
         // GNU C: one side void, "c ? abort() : 0": void.

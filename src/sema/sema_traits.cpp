@@ -1028,6 +1028,15 @@ Answer class_trait(Sema* s, Trait trait, QualType type, Why* why) {
 // ([conv.qual]): through pointers and arrays (an array's qualifiers are its elements', one of
 // unknown bound is the target of an array of known bound), const added at any level and every
 // level above it const too. No where a type differs, Unknown where a member pointer is met.
+// Whether `from` is a function type that does not throw, and `to` the same function type that may
+// ([conv.fctptr]: what a pointer to the one converts to a pointer to the other by).
+bool noexcept_narrows(Sema* s, QualType from, QualType to) {
+    const Type f = canonical_type(s, from);
+    const Type t = canonical_type(s, to);
+    if (f.kind != TypeKind::Function || t.kind != TypeKind::Function || !(f.flags & kTypeNoexcept) || (t.flags & kTypeNoexcept)) return false;
+    return type_without_noexcept(s, from & ~kQualMask) == (canonical(s, to) & ~kQualMask);
+}
+
 Answer qualification_conversion(Sema* s, QualType a, QualType b) {
     bool consts_above = true;
     for (u32 depth = 0; depth < 32; ++depth) {
@@ -1266,6 +1275,7 @@ Answer converts(Sema* s, QualType from, QualType to, Why* why) {
             const Type at = type_of(s, a);
             const Type bt = type_of(s, b);
             if ((a & ~kQualMask) == (b & ~kQualMask)) return Answer::Yes;
+            if (noexcept_narrows(s, a, b)) return Answer::Yes;
             if (bt.kind == TypeKind::Builtin && bt.builtin == Builtin::Void) return answer(at.kind != TypeKind::Function);
             if (at.kind == TypeKind::Record && bt.kind == TypeKind::Record) {
                 bool derived = false;
@@ -1286,6 +1296,9 @@ Answer converts(Sema* s, QualType from, QualType to, Why* why) {
                 QualType a = canonical(s, pf.a);
                 QualType b = canonical(s, tt.a);
                 if ((a & ~kQualMask) == (b & ~kQualMask)) return answer((qt_quals(a) & ~qt_quals(b)) == 0);
+                if (noexcept_narrows(s, a, b)) return Answer::Yes;
+                // (The other way, a function that may throw to one that does not: no conversion.)
+                if (type_without_noexcept(s, a & ~kQualMask) == type_without_noexcept(s, b & ~kQualMask)) return Answer::No;
             }
             return Answer::Unknown;
         case TypeKind::Closure: {

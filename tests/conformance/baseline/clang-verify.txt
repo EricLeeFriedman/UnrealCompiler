@@ -265,6 +265,7 @@ Parser/MicrosoftExtensionsInlineAsm.c
 Parser/altivec-bool-128.c
 Parser/argument_redef.c
 Parser/attr-external-source-symbol-cxx11.cpp
+Parser/attr-order.cpp
 Parser/backtrack-crash.cpp
 Parser/compound_literal.c
 Parser/control-scope.c

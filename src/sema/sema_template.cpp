@@ -5955,6 +5955,12 @@ bool variable_template_instance(Sema* s, u32 tmpl, u32 parent, const TArg* args,
             in->pattern = p->decls.data[ti->definition].target;
             in->first_bind = in->first_arg;
             in->bind_count = in->arg_count;
+        } else if (p->decls.data[tmpl].kind == DeclKind::VarTemplate && p->decls.data[tmpl].target != 0) {
+            // (Only declared, "template <class T> extern T pi;": the declaration is the pattern, and the
+            // variable is one that is defined elsewhere.)
+            in->pattern = p->decls.data[tmpl].target;
+            in->first_bind = in->first_arg;
+            in->bind_count = in->arg_count;
         } else {
             return fail_inst(s, inst, Why::Incomplete, why);
         }

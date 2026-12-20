@@ -3780,7 +3780,10 @@ bool resolve_name(Typer* t, const Node& n, u32* decl, u32* inst) {
             u32 named_at = kw_at(s, end) == Kw::template_ && end + 1 == n.tok ? n.tok : end;
             // ("&A::operator()", "&A::operator==": the operator function's name.)
             u32 ident = named_at == n.tok ? operator_name_at(s, n.tok) : 0;
-            if (named_at != n.tok || (ident == 0 && (name.kind != Tok::Identifier || name.reserved != 0))) return false;
+            // ("&A::operator int": the conversion function, the name being the word, or the type after it.)
+            bool conversion = ident == 0 && kw_at(s, end) == Kw::operator_ && (end == n.tok || end + 1 == n.tok) && operator_name_at(s, end) == 0;
+            if (conversion) ident = kNameConversion;
+            if ((named_at != n.tok && !conversion) || (ident == 0 && (name.kind != Tok::Identifier || name.reserved != 0))) return false;
             if (ident == 0) ident = name.ident;
             QualType type = 0;
             bool is_namespace = false;
@@ -3830,6 +3833,15 @@ bool resolve_name(Typer* t, const Node& n, u32* decl, u32* inst) {
                 }
                 Found found = lookup_in_class(s, c.a, c.d, ident, decl, inst, &why, 0);
                 if (found == Found::No) t->invalid = true;
+                if (found == Found::Yes && conversion) {
+                    // (Of several conversion functions, which one the type names is not told here.)
+                    const Decl& cd = s->p->decls.data[*decl];
+                    u32 same = 0;
+                    for (u32 x = *decl; x != 0 && same < 2; x = s->p->decls.data[x].prev_named) {
+                        if (s->p->decls.data[x].scope == cd.scope) ++same;
+                    }
+                    if (same != 1 || cd.kind != DeclKind::Function) return false;
+                }
                 return found == Found::Yes;
             }
         }
@@ -8843,6 +8855,24 @@ static void check_redefinition(Sema* s, u32 decl) {
             if (o.scope != d.scope || o.kind != DeclKind::ClassTemplate || o.target == 0 || (o.flags & (kDeclSpecialization | kDeclFriend | kDeclHidden))) continue;
             if (!(p->decls.data[o.target].flags & kDeclDefinition) || (p->decls.data[o.target].flags & (kDeclSpecialization | kDeclFriend | kDeclHidden))) continue;
             sema_report(s, d.tok, DiagSeverity::Error, DiagCode::ClassRedefined);
+            return;
+        }
+        return;
+    }
+    if (d.kind == DeclKind::FunctionTemplate && d.target != 0 && d.name != 0 && d.name < kNameSpecial && !p->lang_c && !(d.flags & (kDeclSpecialization | kDeclFriend | kDeclHidden)) &&
+        (p->decls.data[d.target].flags & kDeclDefinition) && !(p->decls.data[d.target].flags & (kDeclSpecialization | kDeclFriend | kDeclHidden)) &&
+        p->scopes.data[d.scope].kind == ScopeKind::Namespace && !(p->scopes.data[d.scope].flags & kScopeTemplated)) {
+        // A function template defined twice, "template <class T> void f(T) {} template <class U> void f(U) {}".
+        const DeclSyntax* x = syntax_or_null(s, d.target);
+        if (x != nullptr && (x->extra & (kSyntaxDefaulted | kSyntaxDeleted))) return;
+        for (u32 before = d.prev_named, steps = 0; before != 0 && steps < 256; before = p->decls.data[before].prev_named, ++steps) {
+            const Decl& o = p->decls.data[before];
+            if (o.scope != d.scope || o.kind != DeclKind::FunctionTemplate || o.target == 0 || (o.flags & (kDeclSpecialization | kDeclFriend | kDeclHidden))) continue;
+            if (!(p->decls.data[o.target].flags & kDeclDefinition) || (p->decls.data[o.target].flags & (kDeclSpecialization | kDeclFriend | kDeclHidden))) continue;
+            const DeclSyntax* ox = syntax_or_null(s, o.target);
+            if (ox != nullptr && (ox->extra & (kSyntaxDefaulted | kSyntaxDeleted))) continue;
+            if (!function_template_redefined(s, decl, before)) continue;
+            sema_report(s, d.tok, DiagSeverity::Error, DiagCode::FunctionRedefined);
             return;
         }
         return;

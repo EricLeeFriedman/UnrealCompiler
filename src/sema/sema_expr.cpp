@@ -4818,7 +4818,8 @@ bool member_decl(Typer* t, const Node& n, u32* decl, u32* inst, u32* quals, u8* 
             t->invalid = true;
             return false;
         }
-        if (!t->in_template && t->body_inst == 0) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::MemberNotAccessible);
+        // Plain code is not reported for now: an access error on real engine code was wrong (see docs), so only the judged
+        // contexts (SFINAE) use the result until a full-corpus sweep shows no false errors.
     }
     return found == Found::Yes;
 }

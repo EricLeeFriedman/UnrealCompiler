@@ -1,0 +1,52 @@
+struct Trivial {};
+struct UserProvided { UserProvided(const UserProvided &) {} };
+struct NonConstCopy { NonConstCopy(NonConstCopy &) = default; };
+struct DefaultedSpecialMembers {
+  DefaultedSpecialMembers(const DefaultedSpecialMembers &) = default;
+  DefaultedSpecialMembers(DefaultedSpecialMembers &) = default;
+  DefaultedSpecialMembers(DefaultedSpecialMembers &&) = default;
+};
+struct VFn { virtual void f() {} };
+struct VBase : virtual Trivial {};
+struct TemplateCtor { template<typename T> TemplateCtor(T &) {} };
+struct TemplateCtorMember { TemplateCtor tc; };
+struct MutableTemplateCtorMember { mutable TemplateCtor mtc; };
+struct MutableTemplateCtorMember2 {
+  MutableTemplateCtorMember2(const MutableTemplateCtorMember2 &) = default;
+  MutableTemplateCtorMember2(MutableTemplateCtorMember2 &&) = default;
+  mutable TemplateCtor mtc;
+};
+struct TNT {
+  TNT(const TNT &) = default;
+  TNT(TNT &) {}
+  TNT(TNT &&) = default;
+  TNT(const TNT &&) {}
+};
+struct DerivedFromTNT : TNT {};
+struct TNTMember { TNT tnt; };
+struct NCCTNT : NonConstCopy, TNT {};
+struct TemplateCtorNoMove {
+  TemplateCtorNoMove(const TemplateCtorNoMove &) = default;
+  template<typename T> TemplateCtorNoMove(T &&) {}
+};
+struct UseTemplateCtorNoMove { TemplateCtorNoMove tcnm; };
+struct TemplateCtorNoMoveSFINAE {
+  TemplateCtorNoMoveSFINAE(const TemplateCtorNoMoveSFINAE &) = default;
+  template<typename T, typename U = typename T::error> TemplateCtorNoMoveSFINAE(T &&) {}
+};
+struct UseTemplateCtorNoMoveSFINAE { TemplateCtorNoMoveSFINAE tcnm; };
+struct PrivateMove {
+  PrivateMove(const PrivateMove &) = default;
+private:
+  PrivateMove(PrivateMove &&) {}
+};
+struct NoAccess { PrivateMove pm; };
+struct TopNoAccess : NoAccess {};
+
+#define T(X) void take_##X(X) {} X give_##X(X *p) { return *p; }
+T(Trivial) T(UserProvided) T(NonConstCopy) T(DefaultedSpecialMembers) T(VFn) T(VBase) T(TemplateCtor) T(TemplateCtorMember)
+T(MutableTemplateCtorMember) T(MutableTemplateCtorMember2) T(TNT) T(DerivedFromTNT) T(TNTMember) T(NCCTNT)
+T(TemplateCtorNoMove) T(UseTemplateCtorNoMove) T(TemplateCtorNoMoveSFINAE) T(UseTemplateCtorNoMoveSFINAE)
+T(PrivateMove) T(NoAccess) T(TopNoAccess)
+
+int run() { return 0; }

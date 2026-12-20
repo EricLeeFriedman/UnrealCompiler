@@ -100,7 +100,7 @@ namespace uc {
     X(func, "__func__") X(likely, "likely") X(unlikely, "unlikely") \
     X(pack, "pack") X(push, "push") X(pop, "pop") \
     X(vtordisp, "vtordisp") X(on, "on") X(off, "off") X(comment, "comment") X(lib, "lib") X(linker, "linker") X(detect_mismatch, "detect_mismatch") \
-    X(restrict_word, "restrict") X(typeof_word, "typeof") X(vector_size, "vector_size") X(vector_size_, "__vector_size__")
+    X(restrict_word, "restrict") X(typeof_word, "typeof") X(typeof_unqual_word, "typeof_unqual") X(vector_size, "vector_size") X(vector_size_, "__vector_size__")
 
 #define UC_KEYWORD_ENUM(name, spelling) name,
 enum class Kw : u8 {

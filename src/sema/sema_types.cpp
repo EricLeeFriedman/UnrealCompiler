@@ -517,6 +517,7 @@ void sema_destroy(Sema* s) {
 enum : u32 { kMaxDiags = 256 };
 
 void sema_report(Sema* s, u32 tok, DiagSeverity severity, DiagCode code) {
+    if (s->report_muted != 0) return;
     if (s->diags.arena == nullptr) s->diags.init(&s->arena);
     if (s->diags.count >= kMaxDiags) return;
     for (u32 i = 0; i < s->diags.count; ++i) {

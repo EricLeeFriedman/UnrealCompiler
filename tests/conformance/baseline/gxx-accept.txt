@@ -2440,6 +2440,7 @@ cpp2a/lambda-this1.C
 cpp2a/lambda-this2.C
 cpp2a/lambda-uneval10.C
 cpp2a/lambda-uneval15.C
+cpp2a/lambda-uneval4.C
 cpp2a/lambda-uneval7.C
 cpp2a/lambda-uneval8.C
 cpp2a/nested-inline-ns1.C

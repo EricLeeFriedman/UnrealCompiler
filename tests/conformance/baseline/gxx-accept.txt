@@ -1887,6 +1887,7 @@ cpp1z/class-deduction29.C
 cpp1z/class-deduction3.C
 cpp1z/class-deduction30.C
 cpp1z/class-deduction31.C
+cpp1z/class-deduction33.C
 cpp1z/class-deduction34.C
 cpp1z/class-deduction36.C
 cpp1z/class-deduction38.C
@@ -1985,6 +1986,7 @@ cpp1z/conv-tmpl1.C
 cpp1z/cplusplus_1z.C
 cpp1z/decomp-constexpr1.C
 cpp1z/decomp-lambda1.C
+cpp1z/decomp11.C
 cpp1z/decomp15.C
 cpp1z/decomp18.C
 cpp1z/decomp20.C
@@ -3293,6 +3295,7 @@ overload/rvalue1.C
 overload/rvalue2.C
 overload/rvalue3.C
 overload/scope1.C
+overload/template1.C
 overload/using1.C
 overload/virtual1.C
 parse/access1.C

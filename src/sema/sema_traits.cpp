@@ -399,6 +399,8 @@ u32 compute_facts(Sema* s, u32 def, u32 inst, u32 depth) {
             const Type ct = canonical_type(s, type);
             if (ct.kind == TypeKind::LValueRef || ct.kind == TypeKind::RValueRef) {
                 facts |= kClassReferenceOrConst | kClassNonTrivialDefault | kClassDeletedDefault;
+                // (A reference to an rvalue cannot be copied: the implicit copy is deleted.)
+                if (ct.kind == TypeKind::RValueRef) facts |= kClassDeletedCopy;
             } else if ((qt_quals(canonical(s, type)) & kQualConst) && member.init == 0) {
                 facts |= kClassReferenceOrConst;
             } else if (ct.kind == TypeKind::Closure && !lambda_captures_nothing(s, ct.a)) {
@@ -2129,6 +2131,7 @@ static Answer implicit_copy_members(Sema* s, u32 decl, u32 inst) {
             }
             if (type == 0 || is_unresolved(s, type)) return Answer::Unknown;
             Type t = canonical_type(s, type);
+            if (t.kind == TypeKind::RValueRef) return Answer::No;  // (it cannot be copied)
             while (t.kind == TypeKind::Array) t = canonical_type(s, t.a);
             if (t.kind != TypeKind::Record) continue;
             QualType whole = type_record(s, t.a, t.d);
@@ -2143,6 +2146,16 @@ static Answer implicit_copy_members(Sema* s, u32 decl, u32 inst) {
                                 ? s->p->decls.data[copy.decl].reserved & kDeclAccessMask
                                 : 0;
                 if (made == Answer::No) return Answer::No;
+                // (A copy the base defaults, deleted by what it holds: "Leaf(const Leaf&) = default" of a reference to an rvalue.)
+                if (made == Answer::Yes && copy.kind == Overload::Chosen && copy.decl != 0) {
+                    const DeclSyntax* bx = syntax_or_null(s, copy.decl);
+                    u32 base_facts = 0;
+                    Why base_why = Why::None;
+                    if (bx != nullptr && (bx->extra & kSyntaxDefaulted) && class_facts(s, t.a, t.d, &base_facts, &base_why, 0) && (base_facts & kClassDeletedCopy) &&
+                        implicit_copy_members(s, t.a, t.d) == Answer::No) {
+                        return Answer::No;
+                    }
+                }
                 if (made == Answer::Yes || access == kDeclProtected) break;
             }
             QualType operands[2] = {whole, type_reference(s, whole | kQualConst, false)};
@@ -2172,6 +2185,16 @@ static bool implicit_copy_deleted(Sema* s, u32 decl, u32 inst) {
     Why why = Why::None;
     if (!class_facts(s, decl, inst, &facts, &why, 0)) return false;
     return (facts & kClassMoveNoCopy) || ((facts & kClassDeletedCopy) && implicit_copy_members(s, decl, inst) == Answer::No);
+}
+
+// Whether the copy constructor of a class is certainly deleted by what it holds, a reference to
+// an rvalue in it or in a base or field (std::tuple<T&&>); not one declared "= delete", which is
+// not told here.
+bool class_copy_deleted_by_members(Sema* s, u32 decl, u32 inst) {
+    u32 facts = 0;
+    Why why = Why::None;
+    if (!class_facts(s, decl, inst, &facts, &why, 0)) return false;
+    return (facts & kClassDeletedCopy) && !(facts & kClassUnknown) && implicit_copy_members(s, decl, inst) == Answer::No;
 }
 
 bool eval_type_trait(Sema* s, u32 node, Env env, Value* out, Why* why) {
@@ -2697,6 +2720,19 @@ bool trait_value(Sema* s, Trait trait, const QualType* types, u32 count, Value* 
                         (chosen.implicit == kImplicitCopy || (chosen.implicit != kImplicitNone && source.kind == TypeKind::LValueRef)) && plain.kind == TypeKind::Record &&
                         plain.a == c0.a && plain.d == c0.d && implicit_copy_deleted(s, c0.a, c0.d)) {
                         usable = Answer::No;
+                    }
+                    // (A copy constructor it defaults, "T(const T&) = default", is deleted as the
+                    // implicit one is where a base or field cannot be copied: a class with a
+                    // reference to an rvalue, libc++'s tuple<T&&>.)
+                    if (usable == Answer::Yes && chosen.kind == Overload::Chosen && chosen.implicit == kImplicitNone && chosen.decl != 0 && plain.kind == TypeKind::Record &&
+                        plain.a == c0.a && plain.d == c0.d) {
+                        const DeclSyntax* dx = syntax_or_null(s, chosen.decl);
+                        if (dx != nullptr && (dx->extra & kSyntaxDefaulted)) {
+                            QualType ctor_type = decl_type(s, chosen.decl, c0.d);
+                            const Type ct = ctor_type != 0 && !is_unresolved(s, ctor_type) ? canonical_type(s, ctor_type) : Type{};
+                            const Type first = ct.kind == TypeKind::Function && ct.c != 0 ? canonical_type(s, s->type_lists.data[ct.b]) : Type{};
+                            if (first.kind == TypeKind::LValueRef && implicit_copy_members(s, c0.a, c0.d) == Answer::No) usable = Answer::No;
+                        }
                     }
                     // (The copy or the move from a number, a pointer or an enum: it would be
                     // given what a constructor makes of it, and that constructor would take the

@@ -853,6 +853,7 @@ cpp0x/lambda/lambda-conv4.C
 cpp0x/lambda/lambda-conv5.C
 cpp0x/lambda/lambda-conv6.C
 cpp0x/lambda/lambda-conv7.C
+cpp0x/lambda/lambda-conv9.C
 cpp0x/lambda/lambda-current-inst1.C
 cpp0x/lambda/lambda-decltype2.C
 cpp0x/lambda/lambda-decltype4.C
@@ -2147,6 +2148,7 @@ cpp23/ext-floating6.C
 cpp23/lambda-attr1.C
 cpp23/lambda-specifiers2.C
 cpp23/lookup2.C
+cpp23/static-operator-call1.C
 cpp23/static-operator-call3.C
 cpp23/static-operator-call6.C
 cpp23/subscript15.C

@@ -12342,6 +12342,9 @@ static bool unevaluated_typer(Sema* s, u32 node, Env env, Typer* t) {
         t->function = env.of;
         t->body_inst = env.inst;
         t->judging = true;
+        // (An expression in the body of a lambda in such an initializer, of a variable its capture list declares,
+        // "auto y = [q = 5]() { return q + 1; }();": typed in that lambda, as its body is.)
+        if (names_init_capture(s, node, 0)) t->lambda_count = lambdas_around(s, p->nodes.data[node].tok, t->lambdas);
         return true;
     }
     // (In the function's own declaration the typer cannot begin: it reads the function's type.)

@@ -493,6 +493,7 @@ SemaCXX/PR86790.cpp
 SemaCXX/PR9884.cpp
 SemaCXX/PR9902.cpp
 SemaCXX/PR9908.cpp
+SemaCXX/access-control-check.cpp
 SemaCXX/address-packed-member-memops.cpp
 SemaCXX/address-space-arithmetic.cpp
 SemaCXX/align-x86-abi7.cpp

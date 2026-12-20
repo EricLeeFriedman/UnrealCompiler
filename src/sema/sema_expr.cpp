@@ -8557,6 +8557,10 @@ static void check_declaration_forms(Sema* s, u32 decl) {
         return;
     }
     if ((d.flags & kDeclTemplated) || decl_is_dependent(s, decl)) return;
+    if (d.kind == DeclKind::UsingDecl && d.target != 0 && p->decls.data[d.target].kind == DeclKind::Namespace) {
+        sema_report(s, d.tok, DiagSeverity::Error, DiagCode::UsingNamespaceDeclaration);
+        return;
+    }
     if (d.kind == DeclKind::Param && d.name >= kNameOperatorTok) {
         sema_report(s, d.tok, DiagSeverity::Error, DiagCode::OperatorAsParameterName);
         return;

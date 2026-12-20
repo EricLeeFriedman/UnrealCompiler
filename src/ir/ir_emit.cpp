@@ -8250,6 +8250,17 @@ Val unary_expr(Emit* e, u32 node) {
         Expr operand = body_expr(&e->typer, n.first);
         if (operand.type != 0 && canonical_type(s, operand.type).kind == TypeKind::Closure) return closure_pointer(e, n.first, typed.type);
     }
+    if (op == Tok::Star) {
+        // "*lambda": that function, which is where the pointer to it points.
+        Expr operand = body_expr(&e->typer, n.first);
+        if (operand.type != 0 && canonical_type(s, operand.type).kind == TypeKind::Closure && typed.type != 0 && canonical_type(s, typed.type).kind == TypeKind::Function) {
+            Val made = closure_pointer(e, n.first, type_pointer(s, canonical(s, typed.type) & ~kQualMask));
+            if (e->why != nullptr) return Val{};
+            made.type = typed.type;
+            made.is_lvalue = true;
+            return made;
+        }
+    }
     switch (op) {
         case Tok::PlusPlus:
         case Tok::MinusMinus: {

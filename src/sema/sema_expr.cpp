@@ -7916,9 +7916,10 @@ Expr unary_expr(Typer* t, const Node& n, u32 depth) {
         t->invalid = true;
         return unknown();
     }
-    if (op == Tok::Plus && canonical_type(s, e.type).kind == TypeKind::Closure) {
+    if ((op == Tok::Plus || op == Tok::Star) && canonical_type(s, e.type).kind == TypeKind::Closure) {
         // "+lambda": a lambda that captures nothing converts to a pointer to its function
-        // (UE's TFuncPtrTypeIfPossible asks); one that captures, or may, does not.
+        // (UE's TFuncPtrTypeIfPossible asks); one that captures, or may, does not. "*lambda" is
+        // that function, the pointer indirected.
         const Type c = canonical_type(s, e.type);
         const Parser* p = s->p;
         u32 open = p->nodes.data[c.a].tok;
@@ -7939,6 +7940,7 @@ Expr unary_expr(Typer* t, const Node& n, u32 depth) {
         Expr none[kMaxCallArgs] = {};
         QualType function = body_closure_function(t, e.type, none, ln.op);
         if (function == 0) return unknown();
+        if (op == Tok::Star) return lvalue(function);
         return prvalue(type_pointer(s, function));
     }
     t->deleted_operator = false;

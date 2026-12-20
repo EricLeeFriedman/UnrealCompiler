@@ -662,6 +662,8 @@ struct Sema {
     QualType adl_extra[8];              // for the next unqualified call's lookup: more types whose namespaces are looked in too (the
     u32 adl_extra_count;                //   function types of an overloaded name given as an argument), taken and cleared by it
     bool contrived_object;              // a call with no object, "T::f(x)" where there is no "this": a member function that takes one fits it as any
+    u8 local_operator_usings;           // whether any using-declaration of an operator is written in a block: 0 not known yet,
+                                        // 1 none, 2 some
     u8 local_directives;                // whether any using-directive is written in a block: 0 not known yet,
                                         //   1 none, 2 some
     u32 deducing_fn;                    // the function whose result is being worked out from its body, its

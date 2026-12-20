@@ -2990,6 +2990,33 @@ static u32 block_directives(Sema* s, u32 from, u32 before, u32* out, u32 cap) {
     return count;
 }
 
+// The declarations named by the using-declarations of operator `name` written in function `from`'s
+// body before token `before`, in a block still open there ("using N::operator<<; os << value;"),
+// appended to `out`: how many.
+static u32 block_operator_usings(Sema* s, u32 from, u32 before, u32 name, u32* out, u32 cap) {
+    const Parser* p = s->p;
+    if (s->local_operator_usings == 0) {
+        s->local_operator_usings = 1;
+        for (u32 x = 1; x < p->decls.count && s->local_operator_usings == 1; ++x) {
+            const Decl& d = p->decls.data[x];
+            if (d.kind == DeclKind::UsingDecl && (d.flags & kDeclLocal) && d.name >= kNameSpecial && d.target != 0) s->local_operator_usings = 2;
+        }
+    }
+    if (s->local_operator_usings != 2 || from == 0 || before == 0 || name < kNameSpecial) return 0;
+    u32 count = 0;
+    for (u32 c = p->decls.data[from].first_child; c != 0 && count < cap; c = p->decls.data[c].next) {
+        const Decl& d = p->decls.data[c];
+        if (d.kind != DeclKind::UsingDecl || d.name != name || d.target == 0 || d.tok >= before || !(d.flags & kDeclLocal)) continue;
+        int depth = 0;
+        for (u32 tok = d.tok; tok < before && depth >= 0; ++tok) {
+            if (tok_is(s, tok, Tok::LBrace)) ++depth;
+            if (tok_is(s, tok, Tok::RBrace)) --depth;
+        }
+        if (depth >= 0) out[count++] = d.target;
+    }
+    return count;
+}
+
 void add_nonmember_candidates(Set* set, u32 from, u32 name, const Expr* args, u32 argc, bool reversed) {
     Sema* s = set->s;
     const Parser* p = s->p;
@@ -3043,6 +3070,15 @@ void add_nonmember_candidates(Set* set, u32 from, u32 name, const Expr* args, u3
             if (seen_count < 96) seen[seen_count++] = level[i];
         }
         if (any) break;
+    }
+    // (A using-declaration of the operator in the function's body: what it names.)
+    {
+        u32 named[8] = {};
+        u32 named_count = block_operator_usings(s, from, set->before != 0 ? set->before : set->directives_at, name, named, 8);
+        for (u32 i = 0; i < named_count; ++i) {
+            if (p->decls.data[named[i]].kind == DeclKind::UsingDecl) continue;
+            add_scope_candidates(set, named[i], 0, nullptr, args, argc, reversed, false, assoc.defs, assoc.class_count);
+        }
     }
     // The arguments' namespaces: for a call in a template's instance, all that is declared in
     // them, since the instance is made after the template is written.
@@ -3655,6 +3691,9 @@ OverloadResult resolve_operator(Sema* s, u32 function, u32 name, const Expr* ope
     u32 local[16] = {};
     u32 local_count = block_directives(s, function, operator_at, local, 16);
     for (u32 i = 0; i < local_count; ++i) key = hash_u64(key ^ (u64{local[i]} << 24) ^ 0xD6E8FEB86659FD93ull);
+    u32 using_named[8] = {};
+    u32 using_count = block_operator_usings(s, function, operator_at, name, using_named, 8);
+    for (u32 i = 0; i < using_count; ++i) key = hash_u64(key ^ (u64{using_named[i]} << 20) ^ 0x7C0F3A5B91D2E864ull);
     for (u32 i = 0; i < count; ++i) {
         u64 operand = (u64{canonical(s, operands[i].type)} << 16) | (u64{operands[i].bit_width} << 4) | (u64{operands[i].category} << 1) | u64{operands[i].is_null};
         key = hash_u64(key ^ operand ^ (u64{i} << 60));
@@ -3673,7 +3712,7 @@ OverloadResult resolve_operator(Sema* s, u32 function, u32 name, const Expr* ope
     Set set = {};
     set.s = s;
     set.list.init(&s->scratch, 32);
-    set.directives_at = local_count != 0 ? operator_at : 0;
+    set.directives_at = local_count != 0 || using_count != 0 ? operator_at : 0;
     bool members_only = name == kNameOperatorCall || name == kNameOperatorSubscript || name == kNameOperatorTok + static_cast<u32>(Tok::Equal) ||
                         name == kNameOperatorTok + static_cast<u32>(Tok::Arrow);
     add_member_candidates(&set, name, &operands[0], operands + 1, count - 1, false);

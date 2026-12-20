@@ -112,6 +112,7 @@ CXX/module/module.unit/p7/t8.cpp
 CXX/over/over.built/p14.cpp
 CXX/over/over.built/p24.cpp
 CXX/over/over.built/p25.cpp
+CXX/over/over.built/p26.cpp
 CXX/over/over.built/p6.cpp
 CXX/over/over.built/p7.cpp
 CXX/over/over.built/p8.cpp

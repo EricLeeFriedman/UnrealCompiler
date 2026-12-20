@@ -2010,6 +2010,9 @@ QualType read_declarator(Reader* r, QualType base, bool* has_name) {
                     const Node& n = s->p->nodes.data[*node];
                     u32 param = 0;
                     if (n.kind == NodeKind::Name && n.ref != 0 && s->p->decls.data[n.ref].kind == DeclKind::TemplateValueParam) param = n.ref;
+                    // (One an alias template's parameter stands for another's: "b<c>" of "template <long a> using b = const char[a];".)
+                    TArg bound = {};
+                    if (param != 0 && r->env.inst != 0 && find_binding(s, r->env.inst, param, &bound) && bound.kind == ArgKind::ValueParam) param = static_cast<u32>(bound.value);
                     base = type_dependent_array(s, base, param);
                 } else if ((s->p->lang_c || r->local_object) && why != Why::Substitution) {
                     // C: a bound that is not a constant makes a variable-length array.

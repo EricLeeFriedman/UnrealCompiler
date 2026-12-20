@@ -10028,6 +10028,40 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
         }
         case NodeKind::Subscript: {
             u32 index_node = p->nodes.data[n.first].next;
+            Expr comma_index = {};
+            if (index_node != 0 && p->nodes.data[index_node].next != 0 && !p->lang_c) {
+                // "a[b, c]" of a pointer or an array: the comma operator, so the last index, as
+                // before C++23 ([expr.sub]; GCC and MSVC go on reading it so). The others are evaluated.
+                Expr base = type_expr(t, n.first, depth + 1);
+                if (base.type != 0 && !is_unresolved(s, base.type)) {
+                    TypeKind bk = canonical_type(s, base.type).kind;
+                    if (bk == TypeKind::Pointer || bk == TypeKind::Array) {
+                        bool objects = false;
+                        for (u32 k = index_node; k != 0 && p->nodes.data[k].next != 0; k = p->nodes.data[k].next) {
+                            Expr lead = type_expr(t, k, depth + 1);
+                            if (lead.type == 0 || is_unresolved(s, lead.type)) return unknown();
+                            TypeKind lk = canonical_type(s, lead.type).kind;
+                            objects = objects || lk == TypeKind::Record || lk == TypeKind::Enum;
+                        }
+                        index_node = n.last;
+                        if (objects) {
+                            // (Two indices, the first of a class: its operator comma, if there is one.)
+                            u32 lead_node = p->nodes.data[n.first].next;
+                            if (p->nodes.data[lead_node].next != n.last) return unknown();
+                            Expr operands[2] = {type_expr(t, lead_node, depth + 1), type_expr(t, n.last, depth + 1)};
+                            if (operands[1].type == 0) return unknown();
+                            OverloadResult r = resolve_operator(s, t->function, kNameOperatorTok + static_cast<u32>(Tok::Comma), operands, 2, false);
+                            if (r.kind == Overload::Chosen) {
+                                judge_chosen(t, r.decl);
+                                note_callee(s, node_key(t, node), r.decl, r.inst);
+                                comma_index = r.value;
+                            } else if (r.kind != Overload::None) {
+                                return unknown();
+                            }
+                        }
+                    }
+                }
+            }
             if (index_node == 0 || p->nodes.data[index_node].next != 0) {
                 // "m[i, j]" and "m[]": an operator[] of the object's class that takes as many
                 // (C++23), mdspan's.
@@ -10051,7 +10085,7 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
                 return r.value;
             }
             Expr object = type_expr(t, n.first, depth + 1);
-            Expr index = type_expr(t, index_node, depth + 1);
+            Expr index = comma_index.type != 0 ? comma_index : type_expr(t, index_node, depth + 1);
             if (object.type == 0) return unknown();
             const Type oc = canonical_type(s, object.type);
             if (oc.kind == TypeKind::Record && index.type == 0 && !t->in_template && p->nodes.data[index_node].kind == NodeKind::InitList) {

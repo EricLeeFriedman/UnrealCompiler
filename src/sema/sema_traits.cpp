@@ -44,6 +44,26 @@ int declared_noexcept(Sema* s, u32 fn) {
     return 0;
 }
 
+// Whether function `fn` says it does not throw in a way that "noexcept(f())" counts but that is not a
+// noexcept function: "throw()" and "__attribute__((nothrow))", "__declspec(nothrow)", "[[gnu::nothrow]]"
+// (on the Microsoft ABI nothing enforces these, so no code is made for them).
+bool declared_nothrow_spec(Sema* s, u32 fn) {
+    const Parser* p = s->p;
+    const DeclSyntax* sx = syntax_or_null(s, fn);
+    if (sx == nullptr) return false;
+    for (u32 t = sx->decl_first; t < sx->decl_end; ++t) {
+        const PpToken& at = tok_at(s, t);
+        if (at.kind == Tok::Identifier && str_eq(ident_text(s, at.ident), str_lit("nothrow"))) return true;
+    }
+    u32 tok = p->decls.data[fn].tok;
+    while (tok < sx->decl_end && !tok_is(s, tok, Tok::LParen)) ++tok;
+    u32 after = tok < sx->decl_end ? skip_group(s, tok, sx->decl_end) : 0;
+    for (u32 t = after; t != 0 && t + 2 < sx->decl_end; ++t) {
+        if (kw_at(s, t) == Kw::throw_) return tok_is(s, t + 1, Tok::LParen) && tok_is(s, t + 2, Tok::RParen);
+    }
+    return false;
+}
+
 bool declared_may_throw(Sema* s, u32 fn) {
     const Parser* p = s->p;
     const DeclSyntax* sx = syntax_or_null(s, fn);
@@ -227,6 +247,7 @@ enum : u32 {
     kClassDefaultedMove = 1 << 28,       // it declares its move constructor "= default" (not inherited)
     kClassDefaultedMoveAssign = 1 << 29, // ... its move assignment "= default"
     kClassDeletedCopyAssign = 1 << 30,   // its copy assignment is declared "= delete"
+    kClassCopyNonConst = 1u << 31,       // its copy constructors all take a non-const reference, "T(T&)"
 };
 
 const u32 kClassInherited = kClassUnknown | kClassNonTrivialDefault | kClassNonTrivialCopy | kClassNonTrivialMove |
@@ -375,6 +396,8 @@ u32 compute_facts(Sema* s, u32 def, u32 inst, u32 depth) {
     bool declares_move = false;
     bool declares_move_assign = false;
     bool declares_copy = false;
+    bool copy_non_const = false;
+    bool copy_const = false;
     bool copy_usable = false;         // a copy constructor that is not deleted, whose requires-clause holds
     bool constrained_copy = false;    // one of those with a requires-clause
     bool plain_deleted_copy = false;  // a deleted copy constructor with no requires-clause
@@ -443,6 +466,7 @@ u32 compute_facts(Sema* s, u32 def, u32 inst, u32 depth) {
                 if ((member.reserved & kDeclAccessMask) == kDeclPrivate) dtor |= kClassPrivateDtor;
                 for (u32 t = member.tok, end = fx != nullptr ? fx->decl_end : 0; t + 2 < end; ++t) {
                     if (kw_at(s, t) == Kw::noexcept_ && tok_is(s, t + 1, Tok::LParen) && kw_at(s, t + 2) == Kw::false_) dtor |= kClassThrowingDtor;
+                    if (kw_at(s, t) == Kw::throw_ && tok_is(s, t + 1, Tok::LParen) && !tok_is(s, t + 2, Tok::RParen)) dtor |= kClassThrowingDtor;  // ("throw(int)")
                 }
                 if ((member.reserved & kDeclAccessMask) == kDeclProtected) dtor |= kClassProtectedDtor;
                 if (provided) dtor |= kClassNonTrivialDtor;
@@ -502,6 +526,10 @@ u32 compute_facts(Sema* s, u32 def, u32 inst, u32 depth) {
                 if (by_ref && move && (is_ctor || is_assign)) declares_move = true;
                 if (by_ref && move && is_assign) declares_move_assign = true;
                 if (by_ref && !move && is_ctor) declares_copy = true;
+                if (by_ref && !move && is_ctor) {
+                    if (qt_quals(pt.a) & kQualConst) copy_const = true;
+                    else copy_non_const = true;
+                }
                 if (by_ref && !move && is_assign) declares_copy_assign = true;
                 // (One that takes the class by value is a copy assignment too, [class.copy.assign]/1:
                 // "generator& operator=(generator)" of a class that only moves.)
@@ -574,6 +602,7 @@ u32 compute_facts(Sema* s, u32 def, u32 inst, u32 depth) {
     if (declares_copy && !copy_usable && !plain_deleted_copy) facts |= kClassDeletedCopy;
     // (A move it declares, and no copy: the copy constructor it is given is deleted,
     // [class.copy.ctor]/6.)
+    if (copy_non_const && !copy_const) facts |= kClassCopyNonConst;
     if (declares_move && !declares_copy) facts |= kClassMoveNoCopy;
     if (declares_move && !declares_copy_assign) facts |= kClassMoveNoCopyAssign;
     if (declares_move && !declares_copy_assign && !declares_move_assign) facts |= kClassMoveCtorOnly;
@@ -2852,6 +2881,8 @@ bool trait_value(Sema* s, Trait trait, const QualType* types, u32 count, Value* 
                     bool move = source.kind != TypeKind::LValueRef;
                     if (facts & (move ? (kClassNonTrivialMove | kClassNonTrivialCopy) : (kClassNonTrivialCopy | kClassMoveNoCopy))) result = Answer::No;
                     if (facts & kClassNonTrivialDtor) result = Answer::No;
+                    // (A copy that takes a non-const reference, "T(T&)", is of a non-const lvalue alone.)
+                    if ((facts & kClassCopyNonConst) && !(facts & kClassMoveNoCopy) && (move || (qt_quals(source.a) & kQualConst))) result = Answer::No;
                     // (A copy it deletes, or a base's deleted copy that deletes its own: no copy
                     // at all, "struct is_odd : no_copy" of a function object that must not be copied.)
                     if (!move && (facts & kClassDeletedCopy) && !(facts & kClassUnknown)) result = Answer::No;
@@ -2867,7 +2898,7 @@ bool trait_value(Sema* s, Trait trait, const QualType* types, u32 count, Value* 
                     // plain one where nothing else is in the way, "M(const M&) = delete; M(M&&) =
                     // default;" of a move-only type.)
                     if (move && (facts & kClassDefaultedMove)) against &= ~kClassDeletedCopy;
-                    if (!(facts & against)) result = Answer::Yes;
+                    if (result != Answer::No && !(facts & against)) result = Answer::Yes;
                 } else if (plain.kind != TypeKind::Record) {
                     // From a number or a pointer: by a constructor of the class that takes it,
                     // never one of the trivial three ("string from const char*").

@@ -10141,7 +10141,9 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
             if (t->free_function && written_here && t->cls == 0 && !t->in_template && t->body_inst == 0 && s->unevaluated == 0) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::ThisOutsideMember);
             if (t->cls == 0 || !t->this_known) return unknown();
             QualType cls = t->this_type != 0 ? t->this_type : type_record(s, tag_key(s, t->cls), 0);
-            return prvalue(type_pointer(s, cls | (t->is_const ? u32{kQualConst} : 0u)));
+            // ("void f() volatile" and "void f() __restrict": the object's type is qualified; the pointer is "C *__restrict".)
+            QualType pointer = type_pointer(s, cls | (t->is_const ? u32{kQualConst} : 0u) | (t->is_volatile ? u32{kQualVolatile} : 0u));
+            return prvalue(t->is_restrict ? pointer | kQualRestrict : pointer);
         }
         case NodeKind::Paren: {
             if (n.first == 0) return unknown();
@@ -10668,7 +10670,7 @@ Expr type_expr(Typer* t, u32 node, u32 depth) {
 // declared const, read from what stands after its parameters: "auto f() const noexcept(x)
 // requires C<const T>", the parentheses of a noexcept or throw passed over, and nothing of a
 // requires-clause or trailing return type counted.
-static bool const_after_parameters(Sema* s, u32 first, u32 end) {
+static bool qualifier_after_parameters(Sema* s, u32 first, u32 end, Kw which) {
     bool is_const = false;
     for (u32 tok = end, steps = 0; tok > first && steps < 256; ++steps) {
         --tok;
@@ -10676,7 +10678,7 @@ static bool const_after_parameters(Sema* s, u32 first, u32 end) {
             is_const = false;
             continue;
         }
-        if (kw_at(s, tok) == Kw::const_) is_const = true;
+        if (kw_at(s, tok) == which) is_const = true;
         if (!tok_is(s, tok, Tok::RParen)) continue;
         // (A group: "noexcept(...)" or "throw(...)" is passed over; the parameters end the search.)
         u32 depth = 0;
@@ -10692,6 +10694,8 @@ static bool const_after_parameters(Sema* s, u32 first, u32 end) {
     }
     return is_const;
 }
+
+static bool const_after_parameters(Sema* s, u32 first, u32 end) { return qualifier_after_parameters(s, first, end, Kw::const_); }
 
 bool same_parameters(Sema* s, u32 function, u32 member, u32 inst, bool compare) {
     // ("const" after its parameters, read from what is written: its type may depend on a
@@ -10771,6 +10775,8 @@ void typer_begin(Sema* s, Typer* t, u32 function) {
                 // A default member initializer: read as in a constructor of the class.
             } else if (ft.kind == TypeKind::Function) {
                 t->is_const = (ft.flags & kTypeConst) != 0;
+                t->is_volatile = (ft.flags & kTypeVolatile) != 0;
+                if (sx != nullptr) t->is_restrict = qualifier_after_parameters(s, sx->decl_first, sx->decl_end, Kw::restrict_);
             } else if (type != 0 && is_unresolved(s, type) && unresolved_why(s, type) == Why::Cycle && sx != nullptr) {
                 // Its type is being worked out from what this very body returns ("auto f()
                 // const { return m; }"): what stands after its parameters says.
@@ -10831,6 +10837,8 @@ void typer_begin_inst(Sema* s, Typer* t, u32 function, u32 inst) {
         // A default member initializer: read as in a constructor of the class.
     } else if (ft.kind == TypeKind::Function) {
         t->is_const = (ft.flags & kTypeConst) != 0;
+        t->is_volatile = (ft.flags & kTypeVolatile) != 0;
+        if (sx != nullptr) t->is_restrict = qualifier_after_parameters(s, sx->decl_first, sx->decl_end, Kw::restrict_);
     } else if (type != 0 && is_unresolved(s, type) && unresolved_why(s, type) == Why::Cycle && sx != nullptr) {
         // Its type is being worked out from what this very body returns ("decltype(auto) f(
         // const L& l) const { return l(m); }"): what stands after its parameters says.
@@ -11768,6 +11776,7 @@ static int function_throws(Sema* s, u32 fn, u32 inst, u32 depth) {
     }
     // ("noexcept(condition)": the condition, in that instance.)
     int declared = depth > 8 ? declared_noexcept(s, fn) : noexcept_in(s, fn, inst);
+    if (declared == 0 && declared_nothrow_spec(s, fn)) declared = 1;
     return declared < 0 ? -1 : declared == 1 ? 0 : 1;
 }
 
@@ -12010,10 +12019,16 @@ static int expression_throws(Typer* t, u32 node, u32 depth) {
         case NodeKind::Call: {
             u32 fn = 0;
             u32 inst = 0;
-            // (Through a pointer to a function or a member function, "(Obj.*Pmf)(Args...)": its
-            // type, which says nothing of noexcept here, so it may throw.)
+            // (Through a pointer to a function or a member function, "(Obj.*Pmf)(Args...)": it may throw
+            // unless that function's type is noexcept.)
             const u64* through = s->callees.find(node_key(t, node));
-            if (through != nullptr && static_cast<u32>(*through >> 32) == 0xFFFFFFFCu && static_cast<u32>(*through) != 0) return 1;
+            if (through != nullptr && static_cast<u32>(*through >> 32) == 0xFFFFFFFCu && static_cast<u32>(*through) != 0) {
+                QualType called = QualType{static_cast<u32>(*through) << 3};
+                if (is_unresolved(s, called)) return -1;
+                if (!(canonical_type(s, called).flags & kTypeNoexcept)) return 1;
+                for (u32 a = n.first; a != 0; a = p->nodes.data[a].next) child(a);
+                return result;
+            }
             if (t->function != 0 && p->decls.data[t->function].kind == DeclKind::Function && through != nullptr && static_cast<u32>(*through >> 32) == 0xFFFFFFFCu && static_cast<u32>(*through) == 0 && n.first != 0 &&
                 p->nodes.data[n.first].kind == NodeKind::Member && p->nodes.data[n.first].first != 0) {
                 // (A destructor named, "p->~T()": the object's own type is ended: its destructor
@@ -12949,6 +12964,8 @@ int requirement_expr(Sema* s, u32 node, Env env, QualType* of_expression) {
             t.this_known = true;
             t.this_type = head.this_type;
             t.is_const = head.is_const;
+            t.is_volatile = head.is_volatile;
+            t.is_restrict = head.is_restrict;
         }
     }
     // (Inside a generic lambda's body, read for one call's types: kept apart for each,
@@ -17098,6 +17115,8 @@ static void check_static_assert(Sema* s, const StaticAssertNote& note) {
         const Scope& sc = p->scopes.data[scope];
         if (sc.flags & kScopeTemplated) return;
         if (sc.kind == ScopeKind::TemplateParams) return;
+        // (A lambda's own scope, or its captures', in a function: its body says what the function's own does, of "this" and its members.)
+        if (sc.kind == ScopeKind::Function && sc.owner == 0 && sc.parent != 0) continue;
         if (sc.kind == ScopeKind::Function || sc.kind == ScopeKind::Class || sc.kind == ScopeKind::Namespace) {
             owner = sc.owner != 0 ? sc.owner : p->global_decl;
             break;

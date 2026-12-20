@@ -1804,6 +1804,7 @@ struct Suffix {
     u32 close;      // the token after the matching closer
     u16 flags;      // a function's qualifiers
     QualType trailing;
+    u32 noexcept_tok;  // "noexcept" written with a condition, whose value says if the type is
 };
 
 // Whether the expression is made of numbers and operators alone, no name: what does not depend on
@@ -1919,8 +1920,16 @@ QualType read_declarator(Reader* r, QualType base, bool* has_name) {
                     one.flags |= kTypeRefRValue;
                     ++r->pos;
                 } else if (k == Kw::noexcept_ || k == Kw::throw_) {
-                    ++r->pos;
-                    if (r->pos < r->end && tok_is(s, r->pos, Tok::LParen)) r->pos = skip_group(s, r->pos, r->end);
+                    u32 spec = r->pos++;
+                    bool condition = r->pos < r->end && tok_is(s, r->pos, Tok::LParen);
+                    if (condition) r->pos = skip_group(s, r->pos, r->end);
+                    if (k == Kw::throw_) {
+                        if (condition && r->pos == spec + 3) one.flags |= kTypeNoexcept;  // ("throw()")
+                    } else if (!condition) {
+                        one.flags |= kTypeNoexcept;
+                    } else {
+                        one.noexcept_tok = spec;
+                    }
                 } else if (k == Kw::restrict_ || k == Kw::unaligned || k == Kw::declspec || k == Kw::attribute ||
                            (x.kind == Tok::LSquare && q + 1 < r->end && tok_is(s, q + 1, Tok::LSquare))) {
                     r->pos = (k == Kw::restrict_ || k == Kw::unaligned) ? q + 1 : skip_attribute(s, q, r->end);
@@ -2007,7 +2016,19 @@ QualType read_declarator(Reader* r, QualType base, bool* has_name) {
             base = type_array(s, base, v.bits, false);
         } else {
             QualType ret = one.trailing != 0 ? one.trailing : base;
-            base = read_function(r, one.open, one.close - 1, ret, one.flags);
+            u16 function_flags = one.flags;
+            if (one.noexcept_tok != 0 && !s->p->lang_c && tok_is(s, one.noexcept_tok + 1, Tok::LParen) && tok_is(s, one.noexcept_tok + 3, Tok::RParen) &&
+                (kw_at(s, one.noexcept_tok + 2) == Kw::true_ || kw_at(s, one.noexcept_tok + 2) == Kw::false_)) {
+                // ("noexcept(true)" and "noexcept(false)", the C library's: told without a value worked out.)
+                if (kw_at(s, one.noexcept_tok + 2) == Kw::true_) function_flags |= kTypeNoexcept;
+            } else if (one.noexcept_tok != 0 && !s->p->lang_c) {
+                // "noexcept(condition)": a function type that does not throw where it holds.
+                const u32* kept = s->p->noexcepts.find(one.noexcept_tok);
+                Value v = {};
+                Why why = Why::None;
+                if (kept != nullptr && *kept != 0 && s->unevaluated <= kMaxUnevaluated && eval_node(s, *kept, r->env, &v, &why) && v.bits != 0) function_flags |= kTypeNoexcept;
+            }
+            base = read_function(r, one.open, one.close - 1, ret, function_flags);
         }
     }
     if (inner_first != 0) {

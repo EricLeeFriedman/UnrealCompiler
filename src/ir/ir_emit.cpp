@@ -1207,7 +1207,7 @@ static bool constrained_sibling_holds(Sema* s, u32 def, u32 fn, u32 inst) {
         if (child == fn || d.kind != DeclKind::Function || d.name != p->decls.data[fn].name || !has_trailing_requires(s, child)) continue;
         if (type == 0) type = decl_type(s, fn, inst);
         QualType other = decl_type(s, child, inst);
-        if (type == 0 || other == 0 || is_unresolved(s, type) || is_unresolved(s, other) || canonical(s, type) != canonical(s, other)) continue;
+        if (type == 0 || other == 0 || is_unresolved(s, type) || is_unresolved(s, other) || type_without_noexcept(s, type) != type_without_noexcept(s, other)) continue;
         // (Over one with a clause too, only where its clause subsumes that one's: "operator=(const
         // B&) requires copyable<T> && trivial<T> = default" over "... requires copy_constructible<T>".)
         if (trailing_clause_holds(s, child, inst) == 1 && (!has_trailing_requires(s, fn) || trailing_clause_order(s, child, fn) < 0)) return true;
@@ -6483,7 +6483,7 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
         // (Every declaration of the name is looked at: one function may be declared hundreds of
         // times in a unity file, and the walk stops at the first of another type.)
         const u32* latest = p->names.find((u64{d.scope} << 32) | d.name);
-        QualType own_type = canonical(s, decl_type(s, decl, fn_inst));
+        QualType own_type = type_without_noexcept(s, decl_type(s, decl, fn_inst));
         for (u32 x = latest != nullptr ? *latest : 0; x != 0; x = p->decls.data[x].prev_named) {
             const Decl& other = p->decls.data[x];
             if (other.scope != d.scope || x == decl) continue;
@@ -6493,7 +6493,7 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
             // a variable to the parser: the same function.)
             bool same_kind = (other.kind == DeclKind::Function && !(other.flags & kDeclTemplated)) || (other.kind == DeclKind::Var && other.init == 0);
             QualType other_type = same_kind ? decl_type(s, x, fn_inst) : 0;
-            if (other_type == 0 || canonical(s, other_type) != own_type) {
+            if (other_type == 0 || type_without_noexcept(s, other_type) != own_type) {
                 return fail(e, "a function's name as a value where several go by it");
             }
         }
@@ -24466,7 +24466,7 @@ Str address_constant(Module* m, u32 node, QualType pointer) {
             for (u32 x = latest != nullptr ? *latest : 0, steps = 0; x != 0 && steps < 64 && one; x = p->decls.data[x].prev_named, ++steps) {
                 if (p->decls.data[x].scope != p->decls.data[fn].scope || x == fn) continue;
                 QualType other = p->decls.data[x].kind == DeclKind::Function ? decl_type(s, x, 0) : 0;
-                if (p->decls.data[x].kind == DeclKind::FunctionTemplate || (other != 0 && fn_type != 0 && canonical(s, other) != canonical(s, fn_type))) one = false;
+                if (p->decls.data[x].kind == DeclKind::FunctionTemplate || (other != 0 && fn_type != 0 && type_without_noexcept(s, other) != type_without_noexcept(s, fn_type))) one = false;
             }
             if (!one || fn_type == 0 || is_unresolved(s, fn_type)) return Str{};
             // (Not another DLL's: its address is read from the import table when the program

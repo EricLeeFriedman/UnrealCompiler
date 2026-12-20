@@ -950,6 +950,8 @@ bool deduce_type(Deduction* d, QualType pattern, QualType arg, u32 depth) {
         case TypeKind::Function: {
             const u16 mask = kTypeVariadic | kTypeConst | kTypeVolatile | kTypeRefLValue | kTypeRefRValue;
             if (at.kind != TypeKind::Function || ((at.flags ^ pt.flags) & mask) != 0) return false;
+            // (A pattern that does not throw takes only a function type that does not; one that may, either.)
+            if ((pt.flags & kTypeNoexcept) && !(at.flags & kTypeNoexcept)) return false;
             if (!deduce_type(d, pt.a, at.a, depth + 1)) return false;
             for (u32 i = 0; i < pt.c; ++i) {
                 QualType pp = s->type_lists.data[pt.b + i];
@@ -4819,7 +4821,7 @@ u32 sema_friend_template_definition(Sema* s, u32 fn, u32 inst, u32* out) {
         if (body == 0 || p->nodes.data[body].kind != NodeKind::Body || !same_template_params(s, tmpl, x)) continue;
         u32 made = function_template_inst(s, x, 0, s->targs.data + in.first_bind, in.bind_count);
         QualType other = decl_type(s, xd.target, made);
-        if (other == 0 || is_unresolved(s, other) || canonical(s, other) != canonical(s, type)) continue;
+        if (other == 0 || is_unresolved(s, other) || type_without_noexcept(s, other) != type_without_noexcept(s, type)) continue;
         *out = made;
         return xd.target;
     }

@@ -25,6 +25,7 @@ QualType type_member_pointer(Sema* s, QualType pointee, QualType cls);
 bool inheritance_model(Sema* s, QualType cls, u32* model);
 QualType type_array(Sema* s, QualType element, u64 bound, bool incomplete);
 QualType type_function(Sema* s, QualType ret, const QualType* params, u32 count, u16 flags);
+QualType type_without_noexcept(Sema* s, QualType type);  // the canonical function type with its noexcept dropped; any other type canonical
 QualType type_record(Sema* s, u32 class_decl, u32 inst);
 QualType type_enum(Sema* s, u32 enum_decl, u32 inst);
 QualType type_typedef(Sema* s, u32 typedef_decl, QualType underlying, u32 inst);

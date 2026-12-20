@@ -325,7 +325,7 @@ bool same_function(Sema* s, u32 fn, u32 other, u32 inst, QualType* type) {
     }
     if (*type == 0 || is_unresolved(s, *type)) return false;
     QualType other_type = decl_type(s, other, inst);
-    if (other_type == 0 || is_unresolved(s, other_type) || canonical(s, other_type) != canonical(s, *type)) return false;
+    if (other_type == 0 || is_unresolved(s, other_type) || type_without_noexcept(s, other_type) != type_without_noexcept(s, *type)) return false;
     // A conversion function's type has no result: what it converts to tells two apart
     // ("operator T*()" and "operator BitmapRef<T, N>()").
     if (p->decls.data[fn].name == kNameConversion) {
@@ -522,7 +522,7 @@ u32 function_definition(Sema* s, u32 fn, u32 inst) {
             const Decl& xd = p->decls.data[x];
             if (xd.kind != DeclKind::Function || xd.scope != home || xd.init == 0 || p->nodes.data[xd.init].kind != NodeKind::Body) continue;
             QualType other = decl_type(s, x, 0);
-            if (other != 0 && !is_unresolved(s, other) && canonical(s, other) == canonical(s, type)) return x;
+            if (other != 0 && !is_unresolved(s, other) && type_without_noexcept(s, other) == type_without_noexcept(s, type)) return x;
         }
     }
     bool is_template = d.parent != 0 && p->decls.data[d.parent].kind == DeclKind::FunctionTemplate;
@@ -540,7 +540,7 @@ u32 function_definition(Sema* s, u32 fn, u32 inst) {
             for (u32 at = *head; at != 0 && type != 0 && !is_unresolved(s, type); at = s->special_list.data[at - 1].inst) {
                 u32 x = s->special_list.data[at - 1].decl;
                 QualType other = type_to_specialize(s, x, inst, placeholder, &placeholder);
-                if (other == 0 || is_unresolved(s, other) || canonical(s, other) != canonical(s, type)) continue;
+                if (other == 0 || is_unresolved(s, other) || type_without_noexcept(s, other) != type_without_noexcept(s, type)) continue;
                 // (Of the same type, "template <> int Get<int>()" and "template <> int
                 // Get<float>()": the one whose arguments are the instance's.)
                 if (!specializes(s, x, inst)) continue;
@@ -3710,7 +3710,7 @@ Expr decl_expr(Typer* t, u32 decl, u32 inst, u32 depth) {
                     if ((d.flags & kDeclLocal) && t->use_tok != 0 && p->decls.data[x].tok > t->use_tok) continue;
                     if (k == DeclKind::FunctionTemplate) return unknown();
                     QualType other = expr_decl_type(s, x, inst);
-                    if (other == 0 || is_unresolved(s, other) || canonical(s, other) != canonical(s, type)) return unknown();
+                    if (other == 0 || is_unresolved(s, other) || type_without_noexcept(s, other) != type_without_noexcept(s, type)) return unknown();
                 }
                 return lvalue(canonical(s, type));
             }
@@ -3972,7 +3972,7 @@ bool resolve_name(Typer* t, const Node& n, u32* decl, u32* inst) {
                     const Decl& o = p->decls.data[x];
                     if (o.scope != d.scope || o.kind != DeclKind::Function || (o.flags & kDeclTemplated)) continue;
                     QualType other = decl_type(s, x, 0);
-                    if (other == 0 || is_unresolved(s, other) || canonical(s, other) != canonical(s, type)) continue;
+                    if (other == 0 || is_unresolved(s, other) || type_without_noexcept(s, other) != type_without_noexcept(s, type)) continue;
                     *decl = x;
                     break;
                 }
@@ -4344,7 +4344,7 @@ u32 pick_function(Sema* s, u32 first, u32 inst, u32 argc, u32 object_quals, bool
         // "T& f()" and "const T& f() const".
         const Type& x = type_of(s, types[fits[0]]);
         const Type& y = type_of(s, types[fits[1]]);
-        bool same_params = x.c == y.c && (x.flags ^ y.flags) == kTypeConst;
+        bool same_params = x.c == y.c && ((x.flags ^ y.flags) & ~kTypeNoexcept) == kTypeConst;
         for (u32 i = 0; same_params && i < x.c; ++i) same_params = s->type_lists.data[x.b + i] == s->type_lists.data[y.b + i];
         if (same_params) {
             bool want_const = (object_quals & kQualConst) != 0;

@@ -291,7 +291,8 @@ bool convert_value(Sema* s, QualType param_type, const TArg& in, TArg* out) {
     u64 bits = in.value;
     // A function's address for a parameter that is a pointer to a function, a data member's for
     // one that is a pointer to a member: as given.
-    if ((in.reserved == kArgFunction && ct.kind == TypeKind::Pointer) || (in.reserved == kArgMember && ct.kind == TypeKind::MemberPointer)) return true;
+    // (A parameter written as a function type, "void g(const int&)", is a pointer to it: [temp.param]/8.)
+    if ((in.reserved == kArgFunction && (ct.kind == TypeKind::Pointer || ct.kind == TypeKind::Function)) || (in.reserved == kArgMember && ct.kind == TypeKind::MemberPointer)) return true;
     // A member function's for a parameter that is a pointer to a member function of that type
     // (of another type, convert_arg tells the arguments do not fit).
     if (in.reserved == kArgFunction && ct.kind == TypeKind::MemberPointer) return true;

@@ -1400,6 +1400,7 @@ cpp0x/variadic139.C
 cpp0x/variadic14.C
 cpp0x/variadic140.C
 cpp0x/variadic141.C
+cpp0x/variadic142.C
 cpp0x/variadic143.C
 cpp0x/variadic145.C
 cpp0x/variadic146.C
@@ -3253,6 +3254,7 @@ overload/bit-field1.C
 overload/builtin2.C
 overload/builtin3.C
 overload/cond1.C
+overload/cond2.C
 overload/conv-op2.C
 overload/conv-op3.C
 overload/defarg11.C
@@ -3467,6 +3469,7 @@ pr77812.C
 pr79091.C
 pr79095-5.C
 pr80287.C
+pr80374.C
 pr80707.C
 pr81308-2.C
 pr82155.C
@@ -5011,6 +5014,7 @@ warn/Wunused-parm-4.C
 warn/Wunused-parm-5.C
 warn/Wunused-parm-6.C
 warn/Wunused-parm-7.C
+warn/Wunused-parm-8.C
 warn/Wunused-parm-9.C
 warn/Wunused-result-1.C
 warn/Wunused-result-2.C

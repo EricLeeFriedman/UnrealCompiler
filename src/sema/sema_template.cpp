@@ -4126,6 +4126,14 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
                     (element & ~kQualMask) != (given_element & ~kQualMask)) {
                     return 0;
                 }
+                // (Or of a bound another argument fixed to another one: "T (&)[N], T (&)[N]" given a
+                // "char[3]" and a "char[4]".)
+                const Type wanted_array = type_of(s, wanted);
+                const Type given_array = canonical_type(s, args[i].type);
+                if (wanted_array.kind == TypeKind::DependentArray && wanted_array.b != 0 && !(given_array.flags & kTypeIncomplete)) {
+                    int bound_slot = slot_of(&d, wanted_array.b);
+                    if (bound_slot >= 0 && d.slots[bound_slot].kind == ArgKind::Value && d.slots[bound_slot].value != given_array.b) return 0;
+                }
                 // (Or of a bare parameter another argument fixed to something else: "_Elem (&)[N]"
                 // of a stream of char and an unsigned char array.)
                 const Type named_element = element != 0 ? type_of(s, element) : Type{};

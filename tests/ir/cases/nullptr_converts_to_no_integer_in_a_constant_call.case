@@ -1,0 +1,14 @@
+enum is { gen = 1, hit = 2 };
+constexpr is g1(int) { return hit; }
+constexpr is g1(...) { return gen; }
+constexpr is g2(unsigned long long) { return hit; }
+constexpr is g2(void*) { return gen; }
+template <class T> constexpr is t1(T) { return gen; }
+constexpr is t1(int) { return hit; }
+constexpr is a = g1(nullptr);
+constexpr is b = g2(nullptr);
+constexpr is c = t1(nullptr);
+constexpr is d = g1(0);
+int run() {
+    return a * 1000 + b * 100 + c * 10 + d;
+}

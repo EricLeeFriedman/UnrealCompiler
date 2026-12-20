@@ -1110,6 +1110,10 @@ groups `-Wall` and `-Wextra` (unused variables and printf formats), `-Wunused` a
 - **`-Wignored-attributes`**: a function-only attribute (`leaf`, `noduplicate`, `returns_twice`,
   `no_stack_protector`, `noinline`, `force_align_arg_pointer`, `malloc`) written on a variable.
   Part of `-Weverything` only; the clang-verify harness passes it, as clang has it on by default.
+- **`-Wunused-value`** (also under `-Wunused` and `-Weverything`): in C only, an expression
+  statement made of names, literals and operators with no effect (`x + 1;`, `a ? : b;`,
+  `(T *)0;`); not a volatile object, a call, an assignment, an increment or a cast to `void`.
+  The clang-verify harness passes it, as clang has it on by default.
 - **`-Wimplicit-fallthrough`**: a case label reached by running on from the case before it;
   `[[fallthrough]]` stops it. Not part of `-Wall` or `-Wextra`, as in clang.
 - **`-Wdeprecated-copy`** and its `-with-dtor`, `-with-user-provided-copy` and

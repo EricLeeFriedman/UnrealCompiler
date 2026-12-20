@@ -696,6 +696,7 @@ cpp0x/gen-attrs-56.C
 cpp0x/gen-attrs-57.C
 cpp0x/gen-attrs-6.C
 cpp0x/gen-attrs-60.C
+cpp0x/gen-attrs-63.C
 cpp0x/gen-attrs-66.C
 cpp0x/gen-attrs-68.C
 cpp0x/gen-attrs-69.C
@@ -1625,6 +1626,7 @@ cpp1y/cplusplus_1y.C
 cpp1y/decltype-auto3.C
 cpp1y/decltype-auto4.C
 cpp1y/decltype-auto6.C
+cpp1y/decltype-auto7.C
 cpp1y/digit-sep-line.C
 cpp1y/digit-sep-pp-number.C
 cpp1y/digit-sep.C
@@ -3203,6 +3205,7 @@ lookup/two-stage3.C
 lookup/typedef1.C
 lookup/using-10.C
 lookup/using.C
+lookup/using11.C
 lookup/using14.C
 lookup/using19.C
 lookup/using21.C
@@ -4186,6 +4189,7 @@ template/static8.C
 template/stmtexpr1.C
 template/string1.C
 template/strlen1.C
+template/subst1.C
 template/template-id-1.C
 template/template-id-4.C
 template/template-keyword3.C

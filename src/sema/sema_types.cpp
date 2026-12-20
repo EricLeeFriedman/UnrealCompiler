@@ -517,6 +517,7 @@ void sema_destroy(Sema* s) {
 enum : u32 { kMaxDiags = 256 };
 
 void sema_report(Sema* s, u32 tok, DiagSeverity severity, DiagCode code) {
+    if (s->report_muted != 0) return;
     if (s->diags.arena == nullptr) s->diags.init(&s->arena);
     if (s->diags.count >= kMaxDiags) return;
     for (u32 i = 0; i < s->diags.count; ++i) {
@@ -567,6 +568,7 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::MultipleDefaults: return "a switch with more than one default label";
         case DiagCode::LabelRedefined: return "a label of this name is already in the function";
         case DiagCode::StaticMemberReinitialized: return "a static data member defined with an initializer outside its class, which has one inside";
+        case DiagCode::UnusedExpressionResult: return "the result of this expression is not used";
         case DiagCode::InlineNotOnFunction: return "'inline' on something that is not a function";
         case DiagCode::ThreadLocalNotGlobal: return "a thread-local variable in a block that is not static or extern";
         case DiagCode::VirtualInUnion: return "a union has a virtual function";

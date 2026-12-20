@@ -16877,6 +16877,19 @@ static Val expr_here(Emit* e, u32 node) {
                 array_into(e, list, v.text, typed.type & ~kQualMask);
                 return v;
             }
+            if (canonical_type(s, typed.type).kind == TypeKind::Closure && (n.first == 0 || p->nodes.data[n.first].next == 0)) {
+                // "L()" of a closure that captures nothing, "using L = decltype([] { ... });": an
+                // object with no bytes to set.
+                u32 size = 0;
+                u32 align = 1;
+                if (!closure_size(e, typed.type & ~kQualMask, &size, &align)) return Val{};
+                if (size > 1 || closure_with_objects(e->m, s, typed.type & ~kQualMask) != nullptr) return fail(e, "a temporary closure that holds something");
+                Val v = {};
+                v.text = temp_slot(e, size, align);
+                v.type = typed.type;
+                v.is_lvalue = true;
+                return v;
+            }
             const RecordLayout* layout = plain_layout(s, typed.type);
             if (layout == nullptr && n.first != 0) {
                 // (Of a class derived from the closures of lambdas written in its arguments,
@@ -18590,8 +18603,18 @@ void declare_local_inner(Emit* e, u32 decl, bool made_now) {
         // "auto f = [...] { ... };": the closure, whose bytes are what it captures.
         u32 size = 0;
         u32 align = 1;
-        if (d.init == 0 || !closure_size(e, type, &size, &align)) {
+        if (!closure_size(e, type, &size, &align)) {
             fail(e, "a variable of a lambda's type with no lambda");
+            return;
+        }
+        if (d.init == 0) {
+            // "L l;" of a lambda written in decltype, "using L = decltype([] { ... });": a closure
+            // that captures nothing, made by default, has no bytes to set.
+            if (size > 1 || closure_with_objects(e->m, s, type) != nullptr) {
+                fail(e, "a variable of a lambda's type with no lambda");
+                return;
+            }
+            ensure_block(e);
             return;
         }
         // ("auto f([...] { ... });" and "auto f{[...] { ... }};": the same.)
@@ -23016,7 +23039,10 @@ i32 namespace_lambda(Emit* e, const Type& c) {
     // (Or a static member's in its class, "constexpr static auto F = [](...) {...};", of a class
     // template's instance too, `c.d`.)
     bool in_class = p->scopes.data[vd.scope].kind == ScopeKind::Class && vd.parent == p->scopes.data[vd.scope].owner;
-    if (vd.kind != DeclKind::Var || vd.init != c.a || (p->scopes.data[vd.scope].kind != ScopeKind::Namespace && !in_class)) return -1;
+    // (Or a lambda written in "decltype" where a type is named, "using L = decltype([] { ... });": its
+    // closure is that type.)
+    bool in_type = vd.kind == DeclKind::Typedef && c.d == 0 && p->scopes.data[vd.scope].kind == ScopeKind::Namespace;
+    if (!in_type && (vd.kind != DeclKind::Var || vd.init != c.a || (p->scopes.data[vd.scope].kind != ScopeKind::Namespace && !in_class))) return -1;
     // (Or a variable template's specialization, "template <int X> constexpr auto F = [](auto& x) {...};".)
     bool of_variable_template = c.d != 0 && s->insts.data[c.d].tmpl != 0 && p->decls.data[s->insts.data[c.d].tmpl].kind == DeclKind::VarTemplate;
     if (c.d != 0 && !in_class && !of_variable_template) return -1;

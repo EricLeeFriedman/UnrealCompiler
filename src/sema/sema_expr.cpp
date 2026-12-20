@@ -16746,6 +16746,54 @@ static void check_member_initializers(Sema* s, u32 decl) {
     }
 }
 
+// A constructor of a union that initializes two of its members, "E() : a(1), b(2) {}": an error at the second. (A member of an anonymous
+// struct counts as the struct; one of an anonymous union as itself.) Not outside the class, in a template, or for a base.
+static void check_union_member_initializers(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if (d.kind != DeclKind::Function || d.init == 0 || p->nodes.data[d.init].kind != NodeKind::Body || d.scope == 0 || decl_is_dependent(s, decl) || p->lang_c) return;
+    const Scope& home = p->scopes.data[d.scope];
+    if (home.kind != ScopeKind::Class || home.owner == 0 || !(p->decls.data[home.owner].flags & kDeclUnion) || d.parent != home.owner) return;
+    u32 first = 0;
+    for (u32 child = p->nodes.data[d.init].first; child != 0; child = p->nodes.data[child].next) {
+        const Node& n = p->nodes.data[child];
+        if (n.kind != NodeKind::MemInit || n.ref == 0 || p->decls.data[n.ref].kind != DeclKind::Field) continue;
+        u32 cur = n.ref;
+        bool inside = false;
+        for (u32 steps = 0; steps < 16; ++steps) {
+            const Scope& sc = p->scopes.data[p->decls.data[cur].scope];
+            if (sc.kind != ScopeKind::Class || sc.owner == 0) break;
+            if (sc.owner == home.owner) {
+                inside = true;
+                break;
+            }
+            const Decl& owner = p->decls.data[sc.owner];
+            if (owner.name != 0 || owner.reserved != kClassAnonymousMember) break;
+            if (owner.flags & kDeclUnion) {
+                // (Its own members count apart; check that it is one of this union's.)
+                u32 up = sc.owner;
+                for (u32 more = 0; more < 16; ++more) {
+                    const Scope& us = p->scopes.data[p->decls.data[up].scope];
+                    if (us.kind != ScopeKind::Class || us.owner == 0) break;
+                    if (us.owner == home.owner) {
+                        inside = true;
+                        break;
+                    }
+                    up = us.owner;
+                }
+                break;
+            }
+            cur = sc.owner;
+        }
+        if (!inside) continue;
+        if (first == 0) first = cur;
+        else if (cur != first) {
+            sema_report(s, n.tok, DiagSeverity::Error, DiagCode::UnionMembersInitialized);
+            return;
+        }
+    }
+}
+
 // "using N::name;" where N is a namespace and the parser found no declaration of that name in it:
 // an error. Only a plain qualifier of identifiers, outside templates.
 static void check_using_declaration(Sema* s, u32 decl) {
@@ -16801,6 +16849,7 @@ Str sema_print_expression_types(Sema* s, Arena* arena) {
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_constexpr_import(s, decl);
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_function_statements(s, decl);
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_member_initializers(s, decl);
+    for (u32 decl = 1; decl < p->decls.count; ++decl) check_union_member_initializers(s, decl);
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_global_initializer(s, decl);
     for (u32 i = 0; i < p->static_asserts.count; ++i) check_static_assert(s, p->static_asserts.data[i]);
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_unknown_type(s, decl);

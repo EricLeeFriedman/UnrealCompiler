@@ -12271,6 +12271,7 @@ int noexcept_operand(Sema* s, u32 operand, Env env) {
 // A typer for the expression at `node` in `env`, as unevaluated_type types it. False if there
 // is none: in the function's own declaration, which the typer cannot begin in.
 static bool names_init_capture(Sema* s, u32 node, u32 depth);
+static bool names_local_variable(Sema* s, u32 node, u32 depth);
 static u32 lambdas_around(Sema* s, u32 tok, u32* out);
 
 static bool unevaluated_typer(Sema* s, u32 node, Env env, Typer* t) {
@@ -12485,6 +12486,22 @@ static bool names_init_capture(Sema* s, u32 node, u32 depth) {
 // The Lambda nodes whose bodies token `tok` is in, outermost first: how many. (Looked for
 // through every Lambda node, Sema::lambda_nodes: a lambda in a variable's initializer is not a
 // child of the statement.)
+// Whether the expression names a local variable or parameter (not inside a lambda in it): inside a lambda, a
+// copy it captures is what "decltype(x)" and "decltype((x))" see (const where the lambda is not mutable).
+static bool names_local_variable(Sema* s, u32 node, u32 depth) {
+    const Parser* p = s->p;
+    if (node == 0 || depth > 32) return false;
+    const Node& n = p->nodes.data[node];
+    if (n.kind == NodeKind::Name && n.ref != 0 && (p->decls.data[n.ref].kind == DeclKind::Var || p->decls.data[n.ref].kind == DeclKind::Param) &&
+        (p->decls.data[n.ref].flags & kDeclLocal))
+        return true;
+    if (n.kind == NodeKind::Lambda) return false;
+    for (u32 c = n.first; c != 0; c = p->nodes.data[c].next) {
+        if (names_local_variable(s, c, depth + 1)) return true;
+    }
+    return false;
+}
+
 static u32 lambdas_around(Sema* s, u32 tok, u32* out) {
     const Parser* p = s->p;
     u32 seen = s->lambda_nodes_seen == 0 ? 1 : s->lambda_nodes_seen;
@@ -12883,7 +12900,7 @@ QualType decltype_type(Sema* s, u32 tok, Env env, bool* invalid) {
             }
         }
     }
-    if (t.lambda_count == 0 && names_init_capture(s, *kept, 0)) {
+    if (t.lambda_count == 0 && (names_init_capture(s, *kept, 0) || names_local_variable(s, *kept, 0))) {
         // Inside a lambda, of a variable its capture list declares, "decltype(Callback(T{}, 0))"
         // of "[Callback = Forward<Func>(InCallback)]": typed in that lambda, as its body is.
         t.lambda_count = lambdas_around(s, tok, t.lambdas);

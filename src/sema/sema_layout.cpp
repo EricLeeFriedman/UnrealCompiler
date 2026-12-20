@@ -927,6 +927,12 @@ bool build(Sema* s, u32 def, u32 inst, u32 name_decl, RecordLayout* out, Why* wh
     Why align_why = Why::None;
     u32 own_align = read_align_attributes(s, sx->spec_first, sx->spec_end, env, nullptr, &align_why);
     own_align = max_of(own_align, read_align_attributes(s, leading_attributes(s, sx->spec_first), sx->spec_first, env, nullptr, &align_why));
+    // (GNU attributes after the closing brace, "struct C { char c; } __attribute__((aligned(8)));": the class's too.)
+    if (sx->decl_end != 0) {
+        u32 after = sx->decl_end;
+        while (after < s->p->toks.count && kw_at(s, after) == Kw::attribute) after = skip_attribute(s, after, s->p->toks.count);
+        if (after > sx->decl_end) own_align = max_of(own_align, read_align_attributes(s, sx->decl_end, after, env, nullptr, &align_why));
+    }
     if (align_why != Why::None) {
         if (s->options.trace != nullptr) trace_not_laid_out(s, def, inst, 0, align_why);
         *why = align_why;

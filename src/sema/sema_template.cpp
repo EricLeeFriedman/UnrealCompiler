@@ -420,6 +420,9 @@ static bool variable_arg(Sema* s, u32 tmpl, u32 parent, u32 param, const TArg* b
     Why w = Why::None;
     TArg value = {};
     if (!decl_value_any(s, static_cast<u32>(in.value), static_cast<u32>(in.value >> 32), &v, &w)) {
+        // (A variable that is not const, of a class that holds nothing, "E g; W<g>": its value is the one any object of it has.)
+        TArg empty = {};
+        if (empty_object_arg(s, canonical(s, in.type) & ~kQualMask, &empty)) return convert_arg(s, tmpl, parent, param, bound, count, empty, out, why);
         *out = dependent_arg(w == Why::None ? Why::Constant : w);
         return true;
     }

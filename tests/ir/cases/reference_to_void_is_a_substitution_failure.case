@@ -1,0 +1,9 @@
+template <class...> using void_t = void;
+template <class T, class = void> struct AddRef { using type = T; };
+template <class T> struct AddRef<T, void_t<T&>> { using type = T&; };
+template <class A, class B> struct Same { static constexpr int value = 0; };
+template <class A> struct Same<A, A> { static constexpr int value = 1; };
+int run() {
+    return Same<void, AddRef<void>::type>::value * 1 + Same<const void, AddRef<const void>::type>::value * 2 +
+           Same<int&, AddRef<int>::type>::value * 4;
+}

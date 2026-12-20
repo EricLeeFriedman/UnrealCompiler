@@ -526,7 +526,7 @@ Rank constructor_conversion(Sema* s, const Expr& arg, const Type& to, u32 depth)
 // The conversion function that converts, where it is the only one: *pick_fn (0 if none was
 // told, ~0u once two may, or a template that may not), and the conversion after it in *pick.
 void conversion_functions(Sema* s, Entity from, QualType to, bool contextual, u32 depth, bool* any, bool* unknown, u32* pick_fn, Conv* pick,
-                          QualType* pick_target, u8 category = 0) {
+                          QualType* pick_target, u8 category = 0, u32 object_quals = 0) {
     const Parser* p = s->p;
     if (depth > 16) {
         *unknown = true;
@@ -600,6 +600,16 @@ void conversion_functions(Sema* s, Entity from, QualType to, bool contextual, u3
             const Type dt = declared != 0 && !is_unresolved(s, declared) ? canonical_type(s, declared) : Type{};
             if (dt.kind == TypeKind::Function && (((dt.flags & kTypeRefRValue) && category == kLvalue) || ((dt.flags & kTypeRefLValue) && category != kLvalue))) continue;
         }
+        if (object_quals != 0 && !has_explicit_object_param(p, x)) {
+            // (A function that is not const is no candidate for a const object, nor one that is not volatile for a volatile
+            // one, [over.match.funcs]/4: "const C" to int, of "operator int()" without const.)
+            QualType declared = decl_type(s, x, env);
+            const Type dt = declared != 0 && !is_unresolved(s, declared) ? canonical_type(s, declared) : Type{};
+            if (dt.kind == TypeKind::Function) {
+                u32 have = ((dt.flags & kTypeConst) ? u32{kQualConst} : 0u) | ((dt.flags & kTypeVolatile) ? u32{kQualVolatile} : 0u);
+                if ((object_quals & ~have) != 0) continue;
+            }
+        }
         // (An rvalue reference wanted: a function that returns an lvalue reference is no candidate,
         // [over.match.ref]/1.1, "const int&&" from a class with "operator int&()".)
         if (canonical_type(s, to).kind == TypeKind::RValueRef && canonical_type(s, target).kind == TypeKind::LValueRef) continue;
@@ -645,7 +655,7 @@ void conversion_functions(Sema* s, Entity from, QualType to, bool contextual, u3
             *unknown = true;
             continue;
         }
-        conversion_functions(s, Entity{b.decl, b.inst}, to, contextual, depth + 1, any, unknown, pick_fn, pick, pick_target, category);
+        conversion_functions(s, Entity{b.decl, b.inst}, to, contextual, depth + 1, any, unknown, pick_fn, pick, pick_target, category, object_quals);
     }
 }
 
@@ -837,7 +847,7 @@ Conv convert_value(Sema* s, const Expr& arg, QualType to, bool user_ok, bool con
         Rank by_constructor = constructor_conversion(s, arg, t, depth);
         bool any = by_constructor == Rank::User;
         bool unknown = by_constructor == Rank::Unknown;
-        if (f.kind == TypeKind::Record) conversion_functions(s, Entity{f.a, f.d}, to, contextual, depth, &any, &unknown, nullptr, nullptr, nullptr, arg.category);
+        if (f.kind == TypeKind::Record) conversion_functions(s, Entity{f.a, f.d}, to, contextual, depth, &any, &unknown, nullptr, nullptr, nullptr, arg.category, qt_quals(canonical(s, arg.type)));
         Conv made = conv_of(unknown ? Rank::Unknown : any ? Rank::User : Rank::None);
         made.user_at_best = unknown;
         return made;
@@ -850,7 +860,7 @@ Conv convert_value(Sema* s, const Expr& arg, QualType to, bool user_ok, bool con
         u32 pick_fn = 0;
         Conv pick = {};
         QualType pick_target = 0;
-        conversion_functions(s, Entity{f.a, f.d}, to, contextual, depth, &any, &unknown, &pick_fn, &pick, &pick_target, arg.category);
+        conversion_functions(s, Entity{f.a, f.d}, to, contextual, depth, &any, &unknown, &pick_fn, &pick, &pick_target, arg.category, qt_quals(canonical(s, arg.type)));
         Conv made = conv_of(unknown ? Rank::Unknown : any ? Rank::User : Rank::None);
         made.user_at_best = unknown;
         if (made.rank == Rank::User && pick_fn != 0 && pick_fn != ~0u) {

@@ -185,6 +185,7 @@ bool function_templates_surely_tied(Sema* s, u32 a, u32 b, u32 argc);
 // deducible from the other's, and no constraint on either. Two that a call finds both viable
 // and that pass this are one template, or the call would be ambiguous.
 bool function_template_again(Sema* s, u32 a, u32 b);
+bool function_template_redefined(Sema* s, u32 a, u32 b);
 // Whether function templates `a` and `b` declare alike template parameters (sema_expr.cpp).
 bool same_template_params(Sema* s, u32 a, u32 b);
 // The value of a variable template's specialization.

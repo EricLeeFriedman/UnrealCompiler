@@ -8793,6 +8793,24 @@ static void check_redefinition(Sema* s, u32 decl) {
         }
         return;
     }
+    if (d.kind == DeclKind::FunctionTemplate && d.target != 0 && d.name != 0 && d.name < kNameSpecial && !p->lang_c && !(d.flags & (kDeclSpecialization | kDeclFriend | kDeclHidden)) &&
+        (p->decls.data[d.target].flags & kDeclDefinition) && !(p->decls.data[d.target].flags & (kDeclSpecialization | kDeclFriend | kDeclHidden)) &&
+        p->scopes.data[d.scope].kind == ScopeKind::Namespace && !(p->scopes.data[d.scope].flags & kScopeTemplated)) {
+        // A function template defined twice, "template <class T> void f(T) {} template <class U> void f(U) {}".
+        const DeclSyntax* x = syntax_or_null(s, d.target);
+        if (x != nullptr && (x->extra & (kSyntaxDefaulted | kSyntaxDeleted))) return;
+        for (u32 before = d.prev_named, steps = 0; before != 0 && steps < 256; before = p->decls.data[before].prev_named, ++steps) {
+            const Decl& o = p->decls.data[before];
+            if (o.scope != d.scope || o.kind != DeclKind::FunctionTemplate || o.target == 0 || (o.flags & (kDeclSpecialization | kDeclFriend | kDeclHidden))) continue;
+            if (!(p->decls.data[o.target].flags & kDeclDefinition) || (p->decls.data[o.target].flags & (kDeclSpecialization | kDeclFriend | kDeclHidden))) continue;
+            const DeclSyntax* ox = syntax_or_null(s, o.target);
+            if (ox != nullptr && (ox->extra & (kSyntaxDefaulted | kSyntaxDeleted))) continue;
+            if (!function_template_redefined(s, decl, before)) continue;
+            sema_report(s, d.tok, DiagSeverity::Error, DiagCode::FunctionRedefined);
+            return;
+        }
+        return;
+    }
     if ((!is_class && !is_function) || !(d.flags & kDeclDefinition) || d.name == 0) return;
     if (d.flags & (kDeclTemplated | kDeclSpecialization | kDeclFriend | kDeclHidden | kDeclLambda | kDeclPack)) return;
     const Scope& home = p->scopes.data[d.scope];

@@ -3710,11 +3710,27 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
     bool has_pack = false;  // "Args&&... args": the last parameter takes all the arguments left
     bool mid_pack = false;  // "Args&&... args, const A& a": a pack with parameters after it
     u32 pack_at = 0;        // (the parameters before it)
+    // (In an instance of a class, a function's parameter pack of the class's own pack has a parameter
+    // for each element already, "f(B... bs, C... cs)": the packs the function type holds fewer
+    // expansions of than the declaration names are those, the first ones.)
+    u32 pack_decls = 0;
+    for (u32 c = p->decls.data[fn].first_child; c != 0; c = p->decls.data[c].next) {
+        const Decl& pd = p->decls.data[c];
+        if (pd.kind == DeclKind::Param && (pd.flags & kDeclPack) && p->scopes.data[pd.scope].kind == ScopeKind::Function && p->scopes.data[pd.scope].owner == fn) ++pack_decls;
+    }
+    u32 expansions = 0;
+    for (u32 k = 0; k < ft.c; ++k) expansions += type_of(s, canonical(s, s->type_lists.data[ft.b + k])).kind == TypeKind::PackExpansion ? 1u : 0u;
+    u32 expanded_packs = pack_decls > expansions ? pack_decls - expansions : 0;
+    u32 expanded_seen = 0;
     for (u32 c = p->decls.data[fn].first_child; c != 0; c = p->decls.data[c].next) {
         const Decl& pd = p->decls.data[c];
         if (pd.kind != DeclKind::Param) continue;
         const Scope& ps = p->scopes.data[pd.scope];
         if (ps.kind != ScopeKind::Function || ps.owner != fn) continue;
+        if ((pd.flags & kDeclPack) && expanded_seen < expanded_packs && expanded_packs != 0 && expansions <= 1) {
+            ++expanded_seen;
+            continue;
+        }
         if (has_pack) mid_pack = true;  // a pack that is not last: not deduced, left empty
         if (pd.flags & kDeclPack) {
             if (has_pack) return -1;
@@ -3724,6 +3740,12 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
         }
         ++declared;
         if (pd.init == 0) needed = declared;
+    }
+    if (expanded_seen != 0) {
+        // (Those parameters stand before the pack; none of them has a default argument to leave out.)
+        if (needed != 0 && needed != declared) return -1;
+        declared = ft.c - expansions;
+        needed = declared;
     }
     if (mid_pack) {
         // ([temp.deduct.type]/10: a pack that is not last takes no part in deduction, and is empty
@@ -3945,6 +3967,17 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
             // says: "int Map[TNum<T>::Value]" takes part in deduction as an "int*".)
             const Type at = type_of(s, canonical(s, param));
             if (at.kind == TypeKind::Array || at.kind == TypeKind::DependentArray) param = type_pointer(s, at.a);
+        }
+        {
+            // (A void given to a reference parameter, "f(g())" for "f(T&&)" and a g that returns
+            // void: T would be void and "void&&" is a reference to void, a failed substitution.
+            // No reference binds a void either.)
+            const Type rp = canonical_type(s, param);
+            const Type vt = canonical_type(s, args[i].type);
+            if ((rp.kind == TypeKind::LValueRef || rp.kind == TypeKind::RValueRef) && vt.kind == TypeKind::Builtin && vt.builtin == Builtin::Void &&
+                args[i].category == kPrvalue) {
+                return 0;
+            }
         }
         if (deduce_from_argument(&d, param, args[i])) continue;
         // Not matched, where nothing is deduced: the argument is converted to the parameter's

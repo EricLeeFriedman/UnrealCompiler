@@ -1093,6 +1093,34 @@ bool bytes_class(Sema* s, const RecordLayout* layout, u32 depth) {
 
 bool copy_trivial(Sema* s, QualType type, u32 depth);
 
+// Whether a class has a constructor template that takes one reference to a template parameter
+// that is not const, "template <class T> X(T &)" or "X(T &&)": what the copy of an object that is
+// not const (a mutable member) chooses over the copy constructor, as a match that needs no added
+// "const".
+static bool has_forwarding_constructor_template(Sema* s, const RecordLayout* layout) {
+    const Parser* p = s->p;
+    for (u32 child = p->decls.data[layout->decl].first_child; child != 0; child = p->decls.data[child].next) {
+        const Decl& d = p->decls.data[child];
+        if (d.kind != DeclKind::FunctionTemplate || d.name != kNameConstructor || (d.flags & kDeclFriend) || d.target == 0) continue;
+        const DeclSyntax* sx = syntax_or_null(s, d.target);
+        if (sx != nullptr && (sx->extra & kSyntaxDeleted)) continue;
+        // (The first parameter's own type: the function's is not made while it depends on the template's.)
+        u32 param = p->decls.data[d.target].first_child;
+        while (param != 0 && p->decls.data[param].kind != DeclKind::Param) param = p->decls.data[param].next;
+        if (param == 0) continue;
+        // ("T &" or "T &&": the parameter's type is one word that names a template type parameter, and the
+        // declarator has a reference.)
+        const DeclSyntax* ps = syntax_or_null(s, param);
+        if (ps == nullptr || ps->spec_end != ps->spec_first + 1) continue;
+        u32 named = p->tok_ref.data[ps->spec_first];
+        if (named == 0 || p->decls.data[named].kind != DeclKind::TemplateTypeParam) continue;
+        for (u32 t = ps->decl_first; t < ps->decl_end; ++t) {
+            if (tok_is(s, t, Tok::Amp) || tok_is(s, t, Tok::AmpAmp)) return true;
+        }
+    }
+    return false;
+}
+
 // Whether a class has a copy constructor that is trivial and not deleted, as clang's Microsoft
 // ABI asks of a class passed by value in a register (getRecordArgABI): its own declared
 // "= default" in the class, or the implicit one, which a move constructor or move assignment
@@ -1105,11 +1133,21 @@ bool copy_trivial_class(Sema* s, const RecordLayout* layout, u32 depth) {
     QualType self = type_record(s, tag_key(s, copy.name_decl != 0 ? copy.name_decl : copy.decl), copy.inst);
     bool copy_declared = false;
     bool copy_defaulted = false;
+    bool copy_takes_const = false;
     bool move_declared = false;
     for (u32 child = p->decls.data[copy.decl].first_child; child != 0; child = p->decls.data[child].next) {
         const Decl& d = p->decls.data[child];
         if (d.kind == DeclKind::Field) {
-            if (!copy_trivial(s, decl_type(s, child, copy.inst), depth + 1)) return false;
+            QualType member = decl_type(s, child, copy.inst);
+            if (!copy_trivial(s, member, depth + 1)) return false;
+            // (A mutable member is copied from an object that is not const: by a constructor template
+            // that takes it as it is, not by the copy constructor.)
+            if (member != 0 && !is_unresolved(s, member) && has_specifier(s, child, Kw::mutable_)) {
+                const Type mc = canonical_type(s, member);
+                Why inner_why = Why::None;
+                const RecordLayout* inner = mc.kind == TypeKind::Record ? sema_type_layout(s, member, &inner_why) : nullptr;
+                if (inner != nullptr && has_forwarding_constructor_template(s, inner)) return false;
+            }
             continue;
         }
         if (d.kind != DeclKind::Function || (d.flags & kDeclFriend)) continue;
@@ -1127,10 +1165,14 @@ bool copy_trivial_class(Sema* s, const RecordLayout* layout, u32 depth) {
         }
         if (!constructor) continue;
         copy_declared = true;
+        if (qt_quals(canonical(s, taken.a)) & kQualConst) copy_takes_const = true;
         const DeclSyntax* sx = syntax_or_null(s, child);
         if (sx != nullptr && (sx->extra & kSyntaxDefaulted) && !(sx->extra & kSyntaxDeleted)) copy_defaulted = true;
     }
     if (copy_declared ? !copy_defaulted : move_declared) return false;
+    // (Of a base or a member, copied from a const object: the copy constructors that are declared all take a
+    // non-const reference, so there is none to use, and the copy of what holds it is deleted.)
+    if (depth > 0 && copy_declared && !copy_takes_const) return false;
     for (u32 i = 0; i < copy.field_count; ++i) {
         // An unnamed struct or union that is a member: its own members.
         u32 field = s->field_decls.data[copy.first_field + i];

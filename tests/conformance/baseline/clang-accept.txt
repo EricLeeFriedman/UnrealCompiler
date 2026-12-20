@@ -238,6 +238,7 @@ Sema/PR2728.c
 Sema/PR2923.c
 Sema/PR69717.cpp
 Sema/PR84368.cpp
+Sema/PR85343.cpp
 Sema/address-constant.c
 Sema/address-packed-member-memops.c
 Sema/address-unaligned.c

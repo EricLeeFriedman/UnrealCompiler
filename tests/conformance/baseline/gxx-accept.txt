@@ -2047,6 +2047,7 @@ cpp1z/nodiscard9.C
 cpp1z/noexcept-type11.C
 cpp1z/noexcept-type11a.C
 cpp1z/noexcept-type13.C
+cpp1z/noexcept-type14.C
 cpp1z/noexcept-type15.C
 cpp1z/noexcept-type17.C
 cpp1z/noexcept-type2.C
@@ -5053,6 +5054,7 @@ warn/Wuse-after-free5.C
 warn/Wuseless-cast.C
 warn/Wuseless-cast2.C
 warn/Wuseless-cast3.C
+warn/Wvexing-parse2.C
 warn/Wvexing-parse5.C
 warn/Wvexing-parse7.C
 warn/Wvexing-parse8.C

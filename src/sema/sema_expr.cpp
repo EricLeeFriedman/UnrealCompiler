@@ -4799,6 +4799,10 @@ bool member_decl(Typer* t, const Node& n, u32* decl, u32* inst, u32* quals, u8* 
         for (u32 c = s->p->decls.data[cls.decl].first_child; c != 0 && !using_enum; c = s->p->decls.data[c].next) using_enum = s->p->decls.data[c].kind == DeclKind::UsingEnum;
         if (plain_name && !using_enum && !t->in_template && !t->judging && t->body_inst == 0 && s->unevaluated == 0 && !s->p->lang_c) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::NoMember);
     }
+    if (found == Found::Yes && name.kind == Tok::Identifier && !t->in_template && !t->judging && t->body_inst == 0 && s->unevaluated == 0 && !s->p->lang_c &&
+        member_in_unrelated_bases(s, cls.decl, cls.inst, ident)) {
+        sema_report(s, n.tok, DiagSeverity::Error, DiagCode::MemberInTwoBases);
+    }
     if (found == Found::Yes) through_using(s, decl, inst);
     // (A member function: where every function of that name in its class is private and this code is not in the class, the call
     // is an error whichever one is chosen.)

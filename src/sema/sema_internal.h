@@ -199,6 +199,9 @@ enum class Found : u8 { No, Yes, Unknown };
 // A member `name` of a class, looked for in its definition and then in its bases. With Yes,
 // *decl is the latest declaration of the name and *member_inst the instance it is in.
 Found lookup_in_class(Sema* s, u32 class_decl, u32 inst, u32 name, u32* decl, u32* member_inst, Why* why, u32 depth);
+// Whether a member `name` that the class does not declare is declared by two of its direct bases that
+// have nothing to do with one another (no virtual bases, no templates): the lookup is ambiguous.
+bool member_in_unrelated_bases(Sema* s, u32 class_decl, u32 inst, u32 name);
 void through_using(Sema* s, u32* decl, u32* inst);
 // A using-declaration in a class naming a member function of a base, "using FBase::Get;": that
 // function, where the base declares one of that name. True with *decl unchanged if `*decl` is

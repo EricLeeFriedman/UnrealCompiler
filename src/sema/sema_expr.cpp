@@ -8868,6 +8868,10 @@ static void check_redefinition(Sema* s, u32 decl) {
                 bits = 1;
             } else if (fc.builtin == Builtin::BitInt || fc.builtin == Builtin::UBitInt) {
                 bits = fc.a;
+            } else if (fc.builtin == Builtin::Long || fc.builtin == Builtin::ULong) {
+                bits = 64;  // (32 in this ABI, 64 where the program may be meant for: the wider is never an error that is not one there)
+            } else if (fc.builtin == Builtin::WChar) {
+                bits = 32;
             } else if (sema_size_align(s, ft, &size, &align, &size_why)) {
                 bits = size * 8;
             }

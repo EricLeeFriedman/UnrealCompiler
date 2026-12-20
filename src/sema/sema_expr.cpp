@@ -10158,8 +10158,23 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
             if (t->cls == 0 || !t->this_known) return unknown();
             QualType cls = t->this_type != 0 ? t->this_type : type_record(s, tag_key(s, t->cls), 0);
             // ("void f() volatile" and "void f() __restrict": the object's type is qualified; the pointer is "C *__restrict".)
-            QualType pointer = type_pointer(s, cls | (t->is_const ? u32{kQualConst} : 0u) | (t->is_volatile ? u32{kQualVolatile} : 0u));
-            return prvalue(t->is_restrict ? pointer | kQualRestrict : pointer);
+            bool is_const = t->is_const;
+            bool is_restrict = t->is_restrict;
+            // ("[*this]": the lambda has a copy of the object, which it sees const unless the lambda is mutable, and no
+            // longer "__restrict".)
+            for (u32 i = t->lambda_count; i > 0; --i) {
+                u32 lambda = t->lambdas[i - 1];
+                u32 open = p->nodes.data[lambda].tok;
+                u32 close = skip_group(s, open, p->toks.count);
+                bool copies = false;
+                for (u32 tok = open + 1; tok + 1 < close && !copies; ++tok) copies = tok_is(s, tok, Tok::Star) && kw_at(s, tok + 1) == Kw::this_;
+                if (!copies) continue;
+                if (!lambda_is_mutable(s, lambda)) is_const = true;
+                is_restrict = false;
+                break;
+            }
+            QualType pointer = type_pointer(s, cls | (is_const ? u32{kQualConst} : 0u) | (t->is_volatile ? u32{kQualVolatile} : 0u));
+            return prvalue(is_restrict ? pointer | kQualRestrict : pointer);
         }
         case NodeKind::Paren: {
             if (n.first == 0) return unknown();
@@ -12497,6 +12512,7 @@ static bool names_local_variable(Sema* s, u32 node, u32 depth) {
     if (n.kind == NodeKind::Name && n.ref != 0 && (p->decls.data[n.ref].kind == DeclKind::Var || p->decls.data[n.ref].kind == DeclKind::Param) &&
         (p->decls.data[n.ref].flags & kDeclLocal))
         return true;
+    if (n.kind == NodeKind::This) return true;  // ("[*this]" makes it another object)
     if (n.kind == NodeKind::Lambda) return false;
     for (u32 c = n.first; c != 0; c = p->nodes.data[c].next) {
         if (names_local_variable(s, c, depth + 1)) return true;

@@ -8543,6 +8543,52 @@ static bool variable_types_conflict(const Sema* s, QualType a, QualType b, bool 
     }
 }
 
+// Declarations clang rejects on how they are written: a parameter named and of type void, a default argument in C, a virtual constructor or member
+// function template, operator new or delete with no parameter, an enum whose underlying type is float or double.
+static void check_declaration_forms(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if ((d.flags & (kDeclTemplated | kDeclSpecialization | kDeclHidden | kDeclLambda)) || decl_is_dependent(s, decl)) return;
+    if (d.kind == DeclKind::Param) {
+        if (p->lang_c && d.init != 0) {
+            sema_report(s, d.tok, DiagSeverity::Error, DiagCode::CDefaultArgument);
+            return;
+        }
+        if (d.name != 0 && d.name < kNameSpecial) {
+            QualType type = decl_type(s, decl, 0);
+            if (type != 0 && !is_unresolved(s, type) && canonical_type(s, type).kind == TypeKind::Builtin && canonical_type(s, type).builtin == Builtin::Void) {
+                sema_report(s, d.tok, DiagSeverity::Error, DiagCode::VoidParameterNamed);
+            }
+        }
+        return;
+    }
+    if (d.kind == DeclKind::Function) {
+        const DeclSyntax* sx = syntax_or_null(s, decl);
+        if (d.name == kNameConstructor && sx != nullptr && (sx->extra & kSyntaxVirtual) && p->scopes.data[d.scope].kind == ScopeKind::Class) {
+            sema_report(s, d.tok, DiagSeverity::Error, DiagCode::VirtualConstructor);
+            return;
+        }
+        if (d.name == kNameOperatorNew || d.name == kNameOperatorDelete || d.name == kNameOperatorNewArray || d.name == kNameOperatorDeleteArray) {
+            QualType ft = decl_type(s, decl, 0);
+            if (ft != 0 && !is_unresolved(s, ft) && canonical_type(s, ft).kind == TypeKind::Function) {
+                const Type& f = canonical_type(s, ft);
+                if (f.c == 0 && !(f.flags & (kTypeVariadic | kTypeNoProto))) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::AllocationFunctionNoParameter);
+            }
+        }
+        return;
+    }
+    if (d.kind == DeclKind::FunctionTemplate && d.target != 0 && p->scopes.data[d.scope].kind == ScopeKind::Class) {
+        const DeclSyntax* sx = syntax_or_null(s, d.target);
+        if (sx != nullptr && (sx->extra & kSyntaxVirtual) && p->decls.data[d.target].kind == DeclKind::Function && p->decls.data[d.target].name != kNameDestructor) {
+            sema_report(s, d.tok, DiagSeverity::Error, DiagCode::VirtualMemberTemplate);
+        }
+        return;
+    }
+    if (d.kind == DeclKind::Enum && d.name != 0 && d.name < kNameSpecial && tok_is(s, d.tok + 1, Tok::Colon) && (kw_at(s, d.tok + 2) == Kw::float_ || kw_at(s, d.tok + 2) == Kw::double_)) {
+        sema_report(s, d.tok, DiagSeverity::Error, DiagCode::EnumUnderlyingNotIntegral);
+    }
+}
+
 // "inline" on a typedef, a parameter or a member that is not a function (and in C, on a variable), and a C variable in a block that is
 // thread-local and neither static nor extern: errors, as clang gives them.
 static void check_specifier_use(Sema* s, u32 decl) {
@@ -10040,6 +10086,40 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
         }
         case NodeKind::Subscript: {
             u32 index_node = p->nodes.data[n.first].next;
+            Expr comma_index = {};
+            if (index_node != 0 && p->nodes.data[index_node].next != 0 && !p->lang_c) {
+                // "a[b, c]" of a pointer or an array: the comma operator, so the last index, as
+                // before C++23 ([expr.sub]; GCC and MSVC go on reading it so). The others are evaluated.
+                Expr base = type_expr(t, n.first, depth + 1);
+                if (base.type != 0 && !is_unresolved(s, base.type)) {
+                    TypeKind bk = canonical_type(s, base.type).kind;
+                    if (bk == TypeKind::Pointer || bk == TypeKind::Array) {
+                        bool objects = false;
+                        for (u32 k = index_node; k != 0 && p->nodes.data[k].next != 0; k = p->nodes.data[k].next) {
+                            Expr lead = type_expr(t, k, depth + 1);
+                            if (lead.type == 0 || is_unresolved(s, lead.type)) return unknown();
+                            TypeKind lk = canonical_type(s, lead.type).kind;
+                            objects = objects || lk == TypeKind::Record || lk == TypeKind::Enum;
+                        }
+                        index_node = n.last;
+                        if (objects) {
+                            // (Two indices, the first of a class: its operator comma, if there is one.)
+                            u32 lead_node = p->nodes.data[n.first].next;
+                            if (p->nodes.data[lead_node].next != n.last) return unknown();
+                            Expr operands[2] = {type_expr(t, lead_node, depth + 1), type_expr(t, n.last, depth + 1)};
+                            if (operands[1].type == 0) return unknown();
+                            OverloadResult r = resolve_operator(s, t->function, kNameOperatorTok + static_cast<u32>(Tok::Comma), operands, 2, false);
+                            if (r.kind == Overload::Chosen) {
+                                judge_chosen(t, r.decl);
+                                note_callee(s, node_key(t, node), r.decl, r.inst);
+                                comma_index = r.value;
+                            } else if (r.kind != Overload::None) {
+                                return unknown();
+                            }
+                        }
+                    }
+                }
+            }
             if (index_node == 0 || p->nodes.data[index_node].next != 0) {
                 // "m[i, j]" and "m[]": an operator[] of the object's class that takes as many
                 // (C++23), mdspan's.
@@ -10063,7 +10143,7 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
                 return r.value;
             }
             Expr object = type_expr(t, n.first, depth + 1);
-            Expr index = type_expr(t, index_node, depth + 1);
+            Expr index = comma_index.type != 0 ? comma_index : type_expr(t, index_node, depth + 1);
             if (object.type == 0) return unknown();
             const Type oc = canonical_type(s, object.type);
             if (oc.kind == TypeKind::Record && index.type == 0 && !t->in_template && p->nodes.data[index_node].kind == NodeKind::InitList) {
@@ -16976,6 +17056,7 @@ Str sema_print_expression_types(Sema* s, Arena* arena) {
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_local_class_member(s, decl);
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_qualified_friend(s, decl);
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_specifier_use(s, decl);
+    for (u32 decl = 1; decl < p->decls.count; ++decl) check_declaration_forms(s, decl);
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_redefinition(s, decl);
     check_unused_variables(s, arena);
     if (s->options.warnings & kWarnDeprecated) {

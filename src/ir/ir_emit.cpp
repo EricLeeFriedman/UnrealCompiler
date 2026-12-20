@@ -244,6 +244,7 @@ struct Module {
     HashMap<u64, u32> used_index;  // a name's hash to its place in `used`, + 1
     HashMap<u64, u32> string_of_node;  // a string literal's node to its place in `strings`, + 1: one object for it
     HashMap<u64, u32> const_object_of_decl;  // a const variable of a namespace with no name, whose address is taken: its place in `strings`
+    HashMap<u64, u32> under_aligned;  // an address known to be aligned less than its type is (address_key): that alignment
     Array<Entity> wanted;          // functions that are called and that only this module can define (static,
                                    //   inline, in a template's instance): generated after the rest
     HashMap<u64, u32> is_wanted;   // by instance << 32 | declaration
@@ -3004,6 +3005,17 @@ void put_static_zero(Arena* out, Sema* s, QualType type, u64 size) {
     temp_end(temp);
 }
 
+// An address of the function being generated, as Module::under_aligned keys it.
+static u64 address_key(Emit* e, Str address) { return hash_str(address, (u64{e->inst} << 32) | e->fn); }
+
+// The alignment to claim for the object of alignment `align` at `address`: less where the address
+// came from a cast of one known to be aligned less (pointer_through_cast).
+u32 address_align(Emit* e, Str address, u32 align) {
+    if (address.len == 0 || e->m->under_aligned.count == 0) return align;
+    const u32* known = e->m->under_aligned.find(address_key(e, address));
+    return known != nullptr && *known < align ? *known : align;
+}
+
 void copy_bytes(Emit* e, Str to, Str from, const RecordLayout* layout, bool assign = false) {
     if (e->why != nullptr || layout->size == 0) return;
     if (from.len != 0 && !bytes_class(e->s, layout, 0)) {
@@ -3023,8 +3035,8 @@ void copy_bytes(Emit* e, Str to, Str from, const RecordLayout* layout, bool assi
             kept = temp_name(e);
             putf(e->out, "  %.*s = load ptr, ptr %.*s, align 8\n", S(kept), S(to));
         }
-        putf(e->out, "  call void @llvm.memcpy.p0.p0.i64(ptr align %u %.*s, ptr align %u %.*s, i64 %u, i1 false)\n", layout->align, S(to), layout->align,
-             S(from), layout->size);
+        putf(e->out, "  call void @llvm.memcpy.p0.p0.i64(ptr align %u %.*s, ptr align %u %.*s, i64 %u, i1 false)\n", address_align(e, to, layout->align), S(to),
+             address_align(e, from, layout->align), S(from), layout->size);
         if (kept.len != 0) {
             putf(e->out, "  store ptr %.*s, ptr %.*s, align 8\n", S(kept), S(to));
         } else {
@@ -3705,7 +3717,8 @@ void copy_object(Emit* e, Str to, Str from, QualType type, bool assign, u32 dept
         // gives one copyable at all copies them.
         ensure_block(e);
         e->m->uses_memcpy = true;
-        putf(e->out, "  call void @llvm.memcpy.p0.p0.i64(ptr align %u %.*s, ptr align %u %.*s, i64 %u, i1 false)\n", layout.align, S(to), layout.align, S(from), layout.size);
+        putf(e->out, "  call void @llvm.memcpy.p0.p0.i64(ptr align %u %.*s, ptr align %u %.*s, i64 %u, i1 false)\n", address_align(e, to, layout.align), S(to),
+             address_align(e, from, layout.align), S(from), layout.size);
         return;
     }
     Why why = Why::None;
@@ -8165,6 +8178,51 @@ Val increment(Emit* e, u32 operand, bool up, Val* old) {
 }
 
 static u32 addressed_label(Emit* e, u32 name);
+// "*(const FVector4f*)&Compressed.Rotation[0]": a pointer cast from the address of an object (or
+// an array's first element) is aligned only as that object is, not as the type it is cast to
+// (16 for FVector4f): Module::under_aligned notes `address`, the pointer's value, as aligned so
+// for the object of `type` it points to, so that copying it does not claim more (an aligned SSE
+// load, movaps, of an address that is not, faults), as clang has it.
+// (Through a pointer that is not such a cast, the type's alignment is claimed, as clang does.)
+static void pointer_through_cast(Emit* e, u32 node, QualType type, Str address) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    u32 at = node;
+    bool cast = false;
+    for (u32 steps = 0; at != 0 && steps < 8; ++steps) {
+        const Node& n = p->nodes.data[at];
+        if (n.kind == NodeKind::Paren && n.first != 0) {
+            at = n.first;
+        } else if ((n.kind == NodeKind::CStyleCast || (n.kind == NodeKind::NamedCast && kw_at(s, n.tok) != Kw::dynamic_cast_)) && n.last != 0) {
+            cast = true;
+            at = n.last;
+        } else {
+            break;
+        }
+    }
+    if (!cast || at == 0) return;
+    // The object: what "&x" takes the address of, or the array whose first element's address it is.
+    const Node& source = p->nodes.data[at];
+    QualType object = 0;
+    if (source.kind == NodeKind::Unary && tok_at(s, source.tok).kind == Tok::Amp && source.first != 0 && !is_overloaded(e, at)) {
+        Expr of = body_expr(&e->typer, source.first);
+        if (of.category != kLvalue) return;
+        object = of.type;
+    } else {
+        Expr of = body_expr(&e->typer, at);
+        if (of.type == 0 || is_unresolved(s, of.type) || canonical_type(s, of.type).kind != TypeKind::Array) return;
+        object = canonical_type(s, of.type).a;
+    }
+    if (object == 0 || is_unresolved(s, object) || is_reference(s, object) || canonical_type(s, object).kind == TypeKind::Function) return;
+    u64 size = 0;
+    u32 known = 0;
+    u32 align = 0;
+    Why why = Why::None;
+    if (!sema_size_align(s, canonical(s, object) & ~kQualMask, &size, &known, &why) || known == 0) return;
+    if (!sema_size_align(s, canonical(s, type) & ~kQualMask, &size, &align, &why) || align <= known) return;
+    e->m->under_aligned.put(address_key(e, address), known);
+}
+
 Val unary_expr(Emit* e, u32 node) {
     Sema* s = e->s;
     const Node& n = s->p->nodes.data[node];
@@ -8205,6 +8263,7 @@ Val unary_expr(Emit* e, u32 node) {
             // (Through a pointer to a function: the function, whose address the pointer is.)
             v.text = pointer.text;
             v.is_lvalue = true;
+            pointer_through_cast(e, n.first, typed.type, pointer.text);
             return v;
         }
         case Tok::Amp: {
@@ -9596,7 +9655,7 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
                     if (!from.is_lvalue || canonical(s, from.type & ~kQualMask) != canonical(s, param & ~kQualMask)) return fail(e, "an argument that is another lambda's closure");
                     ensure_block(e);
                     e->m->uses_memcpy = true;
-                    putf(e->out, "  call void @llvm.memcpy.p0.p0.i64(ptr align %u %.*s, ptr align %u %.*s, i64 %u, i1 false)\n", pass.align, S(copy), pass.align, S(from.text),
+                    putf(e->out, "  call void @llvm.memcpy.p0.p0.i64(ptr align %u %.*s, ptr align %u %.*s, i64 %u, i1 false)\n", pass.align, S(copy), address_align(e, from.text, pass.align), S(from.text),
                          pass.size);
                 } else if (given_here != nullptr) {
                     // (Of a class derived from the parameter's, not virtually: its part of that class.)
@@ -9647,8 +9706,8 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
                 if (e->why != nullptr) return Val{};
                 ensure_block(e);
                 e->m->uses_memcpy = true;
-                putf(e->out, "  call void @llvm.memcpy.p0.p0.i64(ptr align %u %.*s, ptr align %u %.*s, i64 %u, i1 false)\n", layout->align, S(copy), layout->align,
-                     S(from.text), layout->size);
+                putf(e->out, "  call void @llvm.memcpy.p0.p0.i64(ptr align %u %.*s, ptr align %u %.*s, i64 %u, i1 false)\n", layout->align, S(copy),
+                     address_align(e, from.text, layout->align), S(from.text), layout->size);
                 Val v = {};
                 if (layout->size == 1 || layout->size == 2 || layout->size == 4 || layout->size == 8) {
                     v.scalar = Scalar{kInt, static_cast<u8>(layout->size * 8), false};
@@ -20467,7 +20526,7 @@ void statement_inner(Emit* e, u32 node) {
                 } else {
                     ensure_block(e);
                     e->m->uses_memcpy = true;
-                    putf(e->out, "  call void @llvm.memcpy.p0.p0.i64(ptr align %u %.*s, ptr align %u %.*s, i64 %u, i1 false)\n", pass.align, S(into), pass.align, S(from.text), pass.size);
+                    putf(e->out, "  call void @llvm.memcpy.p0.p0.i64(ptr align %u %.*s, ptr align %u %.*s, i64 %u, i1 false)\n", pass.align, S(into), address_align(e, from.text, pass.align), S(from.text), pass.size);
                 }
                 leave(e);
                 ensure_block(e);
@@ -30403,6 +30462,7 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
     m->used_index.init(scratch, 64);
     m->string_of_node.init(scratch, 64);
     m->const_object_of_decl.init(scratch, 16);
+    m->under_aligned.init(scratch, 16);
     m->wanted.init(scratch, 64);
     m->is_wanted.init(scratch, 64);
     m->instantiated_names.init(scratch, 16);

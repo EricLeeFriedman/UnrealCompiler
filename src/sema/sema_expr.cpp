@@ -8536,7 +8536,15 @@ static bool variable_types_conflict(const Sema* s, QualType a, QualType b, bool 
 static void check_declaration_forms(Sema* s, u32 decl) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
-    if ((d.flags & (kDeclTemplated | kDeclSpecialization | kDeclHidden | kDeclLambda)) || decl_is_dependent(s, decl)) return;
+    if (d.flags & (kDeclSpecialization | kDeclHidden | kDeclLambda)) return;
+    if (d.kind == DeclKind::FunctionTemplate && d.target != 0 && p->scopes.data[d.scope].kind == ScopeKind::Class) {
+        const DeclSyntax* sx = syntax_or_null(s, d.target);
+        if (sx != nullptr && (sx->extra & kSyntaxVirtual) && p->decls.data[d.target].kind == DeclKind::Function && p->decls.data[d.target].name != kNameDestructor) {
+            sema_report(s, d.tok, DiagSeverity::Error, DiagCode::VirtualMemberTemplate);
+        }
+        return;
+    }
+    if ((d.flags & kDeclTemplated) || decl_is_dependent(s, decl)) return;
     if (d.kind == DeclKind::Param) {
         if (p->lang_c && d.init != 0) {
             sema_report(s, d.tok, DiagSeverity::Error, DiagCode::CDefaultArgument);
@@ -8562,13 +8570,6 @@ static void check_declaration_forms(Sema* s, u32 decl) {
                 const Type& f = canonical_type(s, ft);
                 if (f.c == 0 && !(f.flags & (kTypeVariadic | kTypeNoProto))) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::AllocationFunctionNoParameter);
             }
-        }
-        return;
-    }
-    if (d.kind == DeclKind::FunctionTemplate && d.target != 0 && p->scopes.data[d.scope].kind == ScopeKind::Class) {
-        const DeclSyntax* sx = syntax_or_null(s, d.target);
-        if (sx != nullptr && (sx->extra & kSyntaxVirtual) && p->decls.data[d.target].kind == DeclKind::Function && p->decls.data[d.target].name != kNameDestructor) {
-            sema_report(s, d.tok, DiagSeverity::Error, DiagCode::VirtualMemberTemplate);
         }
         return;
     }

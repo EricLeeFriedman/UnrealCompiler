@@ -192,6 +192,7 @@ CXX/temp/temp.decls/temp.fct/temp.func.order/p3.cpp
 CXX/temp/temp.decls/temp.fct/temp.func.order/p5.cpp
 CXX/temp/temp.decls/temp.fct/temp.over.link/p4.cpp
 CXX/temp/temp.decls/temp.mem/p2.cpp
+CXX/temp/temp.decls/temp.mem/p3.cpp
 CXX/temp/temp.decls/temp.variadic/deduction.cpp
 CXX/temp/temp.decls/temp.variadic/example-bind.cpp
 CXX/temp/temp.decls/temp.variadic/example-function.cpp

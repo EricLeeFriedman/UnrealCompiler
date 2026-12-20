@@ -10137,6 +10137,21 @@ Expr new_expr(Typer* t, u32 node, u32 depth) {
         }
     }
     if (type == 0 || is_unresolved(s, type)) return unknown();
+    if (t->judging && !array) {
+        // ("new T" with no initializer, judged: void has no object, and a const number, enumeration or
+        // pointer is default-initialized, which is ill-formed for it. default_initializable's "::new T".)
+        bool initialized = false;
+        for (u32 child = s->p->nodes.data[type_node].next; child != 0; child = s->p->nodes.data[child].next) {
+            NodeKind ck = s->p->nodes.data[child].kind;
+            initialized = initialized || ck == NodeKind::ParenInit || ck == NodeKind::InitList;
+        }
+        const Type made = canonical_type(s, type);
+        bool scalar = made.kind == TypeKind::Builtin || made.kind == TypeKind::Pointer || made.kind == TypeKind::Enum;
+        if ((made.kind == TypeKind::Builtin && made.builtin == Builtin::Void) || (!initialized && scalar && (qt_quals(canonical(s, type)) & kQualConst))) {
+            t->invalid = true;
+            return unknown();
+        }
+    }
     if (array) {
         // Further bounds, "new T[n][3]", make the element an array of them, constants each, the
         // last the innermost.
@@ -11669,6 +11684,24 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
                 for (u32 arg = list ? part.first : child; arg != 0; arg = list ? p->nodes.data[arg].next : 0) {
                     int one = expr_valid(t, arg, depth + 1);
                     if (one <= 0) return one;
+                }
+            }
+            {
+                // ("::new T" with no initializer of a const number, enumeration or pointer: the
+                // object is default-initialized, which is ill-formed for a const one, [dcl.init]/7.
+                // default_initializable's "::new T".)
+                bool initialized = false;
+                u32 written = 0;
+                for (u32 child = n.first; child != 0; child = p->nodes.data[child].next) {
+                    NodeKind ck = p->nodes.data[child].kind;
+                    if (ck == NodeKind::Type && written == 0) written = child;
+                    else if (ck == NodeKind::ParenInit || ck == NodeKind::InitList) initialized = true;
+                }
+                QualType made = !initialized && written != 0 ? node_type(t, written) : 0;
+                if (made != 0 && !is_unresolved(s, made) && canonical_type(s, made).kind == TypeKind::Builtin && canonical_type(s, made).builtin == Builtin::Void) return 0;
+                if (made != 0 && !is_unresolved(s, made) && (qt_quals(canonical(s, made)) & kQualConst)) {
+                    TypeKind mk = canonical_type(s, made).kind;
+                    if (mk == TypeKind::Builtin || mk == TypeKind::Pointer || mk == TypeKind::Enum) return 0;
                 }
             }
             return type_expr(t, node, 0).type != 0 ? 1 : -1;

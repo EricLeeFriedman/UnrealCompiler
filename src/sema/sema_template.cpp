@@ -6036,6 +6036,52 @@ Found lookup_in_class(Sema* s, u32 class_decl, u32 inst, u32 name, u32* decl, u3
     return Found::No;
 }
 
+bool member_in_unrelated_bases(Sema* s, u32 class_decl, u32 inst, u32 name) {
+    const Parser* p = s->p;
+    if (inst != 0 || (p->decls.data[class_decl].flags & (kDeclTemplated | kDeclSpecialization))) return false;
+    u32 def = 0;
+    u32 env = 0;
+    Why why = Why::None;
+    if (!class_pattern(s, class_decl, inst, &def, &env, &why)) return false;
+    u32 scope = p->decls.data[def].own_scope;
+    const u32* own = scope != 0 ? p->names.find((u64{scope} << 32) | name) : nullptr;
+    if (own != nullptr && *own != 0) return false;
+    if (lookup_anonymous(p, def, name, 0) != 0) return false;
+    const BaseSpec* bases = nullptr;
+    u32 count = 0;
+    if (!class_bases(s, def, env, &bases, &count, &why)) return false;
+    u32 owners[8] = {};
+    u32 decls[8] = {};
+    u32 found = 0;
+    for (u32 i = 0; i < count; ++i) {
+        if (bases[i].is_virtual || bases[i].inst != 0 || found >= 8 || (p->decls.data[bases[i].decl].flags & (kDeclTemplated | kDeclSpecialization))) return false;
+        u32 d = 0;
+        u32 d_inst = 0;
+        Found r = lookup_in_class(s, bases[i].decl, bases[i].inst, name, &d, &d_inst, &why, 0);
+        if (r == Found::Unknown) return false;
+        if (r == Found::No) continue;
+        const Decl& dd = p->decls.data[d];
+        if (d_inst != 0 || (dd.kind != DeclKind::Field && dd.kind != DeclKind::Function && dd.kind != DeclKind::Var) || (dd.flags & (kDeclTemplated | kDeclSpecialization | kDeclFriend | kDeclHidden | kDeclPack))) return false;
+        u32 owner = p->scopes.data[dd.scope].owner;
+        if (owner == 0 || p->decls.data[owner].kind != DeclKind::Class || (p->decls.data[owner].flags & (kDeclTemplated | kDeclSpecialization))) return false;
+        owners[found] = owner;
+        decls[found] = d;
+        ++found;
+    }
+    if (found < 2) return false;
+    // (Where two of the classes that declare it are one, or one derives from another, a rule other than ambiguity may decide.)
+    for (u32 i = 0; i < found; ++i) {
+        for (u32 j = i + 1; j < found; ++j) {
+            if (owners[i] == owners[j]) return false;
+            bool related = false;
+            Why rel_why = Why::None;
+            if (!is_base_of(s, Entity{owners[i], 0}, Entity{owners[j], 0}, &related, &rel_why, 0) || related) return false;
+            if (!is_base_of(s, Entity{owners[j], 0}, Entity{owners[i], 0}, &related, &rel_why, 0) || related) return false;
+        }
+    }
+    return true;
+}
+
 Found lookup_inherited(Sema* s, Env env, u32 name, u32* decl, u32* member_inst, Why* why) {
     const Parser* p = s->p;
     if (env.of == 0) return Found::No;

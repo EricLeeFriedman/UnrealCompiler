@@ -324,6 +324,7 @@ int noexcept_operand(Sema* s, u32 operand, Env env);
 int declared_noexcept(Sema* s, u32 fn);
 // Whether `fn` says outright that it may throw: "noexcept(false)" or "throw(...)".
 bool declared_may_throw(Sema* s, u32 fn);
+bool declared_nothrow_spec(Sema* s, u32 fn);
 // The concept that `decl` names: itself, or the concept a using-declaration brings in. 0 when
 // it names no concept.
 u32 named_concept(const Parser* p, u32 decl);
@@ -469,6 +470,8 @@ struct Typer {
     u32 cls;            // the class the function is a member of: its definition, or 0
     u32 cls_inst;
     bool is_const;      // a const member function
+    bool is_volatile;   // a volatile one
+    bool is_restrict;   // one declared __restrict
     u32 lambdas[kMaxLambdaDepth];  // the Lambda nodes the expression is in the body of, outermost first
     u32 lambda_count;
     u32 body_inst;      // typing a template's body in this instance; 0 for a body as it is written

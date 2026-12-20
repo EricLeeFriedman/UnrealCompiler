@@ -1080,6 +1080,7 @@ cpp0x/nullptr29.C
 cpp0x/nullptr30.C
 cpp0x/nullptr33.C
 cpp0x/nullptr38.C
+cpp0x/nullptr39.C
 cpp0x/nullptr40.C
 cpp0x/nullptr41.C
 cpp0x/overload-conv-1.C

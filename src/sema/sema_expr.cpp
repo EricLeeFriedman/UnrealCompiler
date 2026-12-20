@@ -102,10 +102,13 @@ void note_callee(Sema* s, u64 call, u32 fn, u32 inst) {
 }
 
 // Where validity is judged: a function chosen that is deleted makes the expression ill-formed.
+static bool member_access_denied(Typer* t, u32 member, u32 named_class);
 void judge_chosen(Typer* t, u32 fn) {
     if (!t->judging || fn == 0) return;
     const DeclSyntax* sx = syntax_or_null(t->s, fn);
     if (sx != nullptr && (sx->extra & kSyntaxDeleted)) t->invalid = true;
+    // (A private member function, constructor or operator chosen from outside its class: not valid there.)
+    if (member_access_denied(t, fn, 0)) t->invalid = true;
 }
 
 // Whether two lists of template arguments are the same, a type however it was written: the
@@ -4633,14 +4636,15 @@ static bool member_access_denied(Typer* t, u32 member, u32 named_class) {
     Sema* s = t->s;
     const Parser* p = s->p;
     const Decl& m = p->decls.data[member];
-    if (m.kind != DeclKind::Field && m.kind != DeclKind::Var) return false;
+    if (m.kind != DeclKind::Field && m.kind != DeclKind::Var && m.kind != DeclKind::Function) return false;
     u8 access = m.reserved & kDeclAccessMask;
     if (access != kDeclPrivate && access != kDeclProtected) return false;
+    if (m.kind == DeclKind::Function && access != kDeclPrivate) return false;  // (a protected function: not looked into)
     if (m.scope == 0 || p->scopes.data[m.scope].kind != ScopeKind::Class) return false;
     u32 owner = p->scopes.data[m.scope].owner;
     if (owner == 0 || p->lang_c) return false;
     // (Only a member of the class the object has: one found in a base is open to a friend of the derived class, and more.)
-    if (named_class == 0 || tag_key(s, named_class) != tag_key(s, owner)) return false;
+    if (access == kDeclProtected && (named_class == 0 || tag_key(s, named_class) != tag_key(s, owner))) return false;
     // (A class with a friend declaration, as a declaration or written anywhere in its body: not looked into.)
     for (u32 c = p->decls.data[owner].first_child; c != 0; c = p->decls.data[c].next) {
         if (p->decls.data[c].flags & kDeclFriend) return false;

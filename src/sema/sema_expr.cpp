@@ -4800,7 +4800,20 @@ bool member_decl(Typer* t, const Node& n, u32* decl, u32* inst, u32* quals, u8* 
         if (plain_name && !using_enum && !t->in_template && !t->judging && t->body_inst == 0 && s->unevaluated == 0 && !s->p->lang_c) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::NoMember);
     }
     if (found == Found::Yes) through_using(s, decl, inst);
-    if (found == Found::Yes && member_access_denied(t, *decl, cls.decl)) {
+    // (A member function: where every function of that name in its class is private and this code is not in the class, the call
+    // is an error whichever one is chosen.)
+    bool all_private_functions = false;
+    if (found == Found::Yes && s->p->decls.data[*decl].kind == DeclKind::Function && member_access_denied(t, *decl, 0)) {
+        all_private_functions = true;
+        const Decl& chosen = s->p->decls.data[*decl];
+        u32 owner = s->p->scopes.data[chosen.scope].owner;
+        for (u32 c = s->p->decls.data[owner].first_child; c != 0; c = s->p->decls.data[c].next) {
+            const Decl& other = s->p->decls.data[c];
+            if (other.name != chosen.name || (other.kind != DeclKind::Function && other.kind != DeclKind::FunctionTemplate && other.kind != DeclKind::UsingDecl)) continue;
+            if (other.kind != DeclKind::Function || !member_access_denied(t, c, 0)) all_private_functions = false;
+        }
+    }
+    if (found == Found::Yes && (all_private_functions || (s->p->decls.data[*decl].kind != DeclKind::Function && member_access_denied(t, *decl, cls.decl)))) {
         if (t->judging) {
             t->invalid = true;
             return false;

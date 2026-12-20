@@ -9270,6 +9270,32 @@ bool object_value_arg(Sema* s, u32 node, Env env, TArg* out) {
     return true;
 }
 
+bool empty_object_arg(Sema* s, QualType record, TArg* out) {
+    if (record == 0 || is_unresolved(s, record)) return false;
+    const Type rc = canonical_type(s, record);
+    if (rc.kind != TypeKind::Record) return false;
+    // (A class that holds nothing: copying an object of it reads no memory, so any one is the
+    // same constant, "E g; W<g>".)
+    Why layout_why = Why::None;
+    const RecordLayout* layout = layout_of(s, rc.a, rc.d, &layout_why);
+    if (layout == nullptr || !(layout->flags & kLayoutEmpty)) return false;
+    Temp temp = temp_begin(&s->scratch);
+    Cells own = {};
+    own.cap = 4096;
+    own.data = push_array<Value>(&s->scratch, own.cap);
+    Eval e = {s, Env{}, Why::None, nullptr, 0, &own};
+    Value object = {};
+    bool ok = construct(&e, record, nullptr, nullptr, 0, &object, 0) && keep_result(&e, &object, ~0u);
+    temp_end(temp);
+    if (!ok) return false;
+    *out = {};
+    out->kind = ArgKind::Value;
+    out->reserved = kArgObject;
+    out->type = canonical(s, record) & ~kQualMask;
+    out->value = object.object;
+    return true;
+}
+
 bool object_arg(Sema* s, QualType record, const TArg& in, TArg* out) {
     // (An object, or a number the class's constructor takes: "B<42>" for "template <A a>".)
     if ((in.reserved != kArgObject && in.reserved != 0) || in.kind != ArgKind::Value || record == 0 || is_unresolved(s, record) || canonical_type(s, record).kind != TypeKind::Record) return false;

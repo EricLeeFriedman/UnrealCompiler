@@ -266,6 +266,8 @@ bool string_arg(Sema* s, u32 node, TArg* out);
 // A template argument that is an object (kArgObject), for a parameter of class type `record`:
 // the object of that class its constexpr constructor makes from it, as a kArgObject.
 bool object_arg(Sema* s, QualType record, const TArg& in, TArg* out);
+// An object of a class that holds nothing, as a template argument: any one is the same constant.
+bool empty_object_arg(Sema* s, QualType record, TArg* out);
 // An expression written as a template argument that makes an object of a class ("V{3}",
 // "TVariantName<0>()"): that object, kept in Sema::const_cells, as a kArgObject. False if
 // constant evaluation does not make one.

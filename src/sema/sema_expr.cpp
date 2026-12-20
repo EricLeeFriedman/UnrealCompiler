@@ -7334,7 +7334,7 @@ static OverloadResult equal_beats_unequal(Sema* s, u32 function, const OverloadR
 static void report_invalid_operands(Typer* t, Tok op, const Expr* operands, u32 count) {
     Sema* s = t->s;
     if (count != 2 || op == Tok::Equal || op == Tok::Comma || t->op_tok == 0) return;
-    if (s->p->lang_c || t->in_template || t->judging || t->body_inst != 0 || s->unevaluated != 0) return;
+    if (s->p->lang_c || t->in_template || t->judging || s->unevaluated != 0) return;
     for (u32 i = 0; i < 2; ++i) {
         if (operands[i].type == 0 || is_unresolved(s, operands[i].type)) return;
         const Type c = canonical_type(s, operands[i].type);
@@ -10082,6 +10082,40 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
         }
         case NodeKind::Subscript: {
             u32 index_node = p->nodes.data[n.first].next;
+            Expr comma_index = {};
+            if (index_node != 0 && p->nodes.data[index_node].next != 0 && !p->lang_c) {
+                // "a[b, c]" of a pointer or an array: the comma operator, so the last index, as
+                // before C++23 ([expr.sub]; GCC and MSVC go on reading it so). The others are evaluated.
+                Expr base = type_expr(t, n.first, depth + 1);
+                if (base.type != 0 && !is_unresolved(s, base.type)) {
+                    TypeKind bk = canonical_type(s, base.type).kind;
+                    if (bk == TypeKind::Pointer || bk == TypeKind::Array) {
+                        bool objects = false;
+                        for (u32 k = index_node; k != 0 && p->nodes.data[k].next != 0; k = p->nodes.data[k].next) {
+                            Expr lead = type_expr(t, k, depth + 1);
+                            if (lead.type == 0 || is_unresolved(s, lead.type)) return unknown();
+                            TypeKind lk = canonical_type(s, lead.type).kind;
+                            objects = objects || lk == TypeKind::Record || lk == TypeKind::Enum;
+                        }
+                        index_node = n.last;
+                        if (objects) {
+                            // (Two indices, the first of a class: its operator comma, if there is one.)
+                            u32 lead_node = p->nodes.data[n.first].next;
+                            if (p->nodes.data[lead_node].next != n.last) return unknown();
+                            Expr operands[2] = {type_expr(t, lead_node, depth + 1), type_expr(t, n.last, depth + 1)};
+                            if (operands[1].type == 0) return unknown();
+                            OverloadResult r = resolve_operator(s, t->function, kNameOperatorTok + static_cast<u32>(Tok::Comma), operands, 2, false);
+                            if (r.kind == Overload::Chosen) {
+                                judge_chosen(t, r.decl);
+                                note_callee(s, node_key(t, node), r.decl, r.inst);
+                                comma_index = r.value;
+                            } else if (r.kind != Overload::None) {
+                                return unknown();
+                            }
+                        }
+                    }
+                }
+            }
             if (index_node == 0 || p->nodes.data[index_node].next != 0) {
                 // "m[i, j]" and "m[]": an operator[] of the object's class that takes as many
                 // (C++23), mdspan's.
@@ -10105,7 +10139,7 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
                 return r.value;
             }
             Expr object = type_expr(t, n.first, depth + 1);
-            Expr index = type_expr(t, index_node, depth + 1);
+            Expr index = comma_index.type != 0 ? comma_index : type_expr(t, index_node, depth + 1);
             if (object.type == 0) return unknown();
             const Type oc = canonical_type(s, object.type);
             if (oc.kind == TypeKind::Record && index.type == 0 && !t->in_template && p->nodes.data[index_node].kind == NodeKind::InitList) {
@@ -10753,6 +10787,7 @@ struct Annotation {
     Typer typer;
     u32 function;
     u32 inst;      // if not 0: the instance the body is typed in
+    bool undecided;  // an "if constexpr" of the body could not be decided: both branches are printed, one of them not taken, so nothing in the rest of it is reported
 };
 
 // Whether the expression at `node` is well-formed with the typer's template arguments, as far
@@ -13887,13 +13922,18 @@ static int annotate_branch(void* context, u32 node, u32 function) {
     if (condition == 0 || p->nodes.data[condition].kind == NodeKind::DeclStmt) return 0;
     Value value = {};
     Why why = Why::None;
-    if (!eval_node(s, condition, a->typer.env, &value, &why)) return 0;
+    if (!eval_node(s, condition, a->typer.env, &value, &why)) {
+        a->undecided = true;
+        return 0;
+    }
     return value.bits != 0 ? 1 : 2;
 }
 
 static Str annotate_expression(void* context, u32 node, u32 function, const u32* lambdas, u32 lambda_count, Arena* scratch) {
     Annotation* a = static_cast<Annotation*>(context);
+    a->s->report_muted += a->undecided;
     Str word = annotate_expression_word(context, node, function, lambdas, lambda_count, scratch);
+    a->s->report_muted -= a->undecided;
     if (a->s->p->nodes.data[node].kind != NodeKind::New) return word;
     // "new T(a)": after the expression's type, the constructor.
     u64 start = scratch->pos;
@@ -14926,7 +14966,9 @@ QualType deduced_return(Sema* s, u32 fn, u32 inst, bool as_decltype, QualType wr
     bool kept = s->returns_deducing_count < kMaxReturnsDeducing;
     if (kept) s->returns_deducing[s->returns_deducing_count++] = Entity{fn, inst};
     s->closure_results.put(key, 0);
+    ++s->report_muted;  // (the body is typed to know what a candidate returns, which clang does not ask until one is chosen)
     QualType result = deduce_return(s, fn, inst, as_decltype, written);
+    --s->report_muted;
     if (kept) --s->returns_deducing_count;
     s->closure_results.put(key, result);
     return result;
@@ -17053,6 +17095,7 @@ Str sema_print_expression_types(Sema* s, Arena* arena) {
         *static_cast<char*>(arena_push(arena, 1, 1)) = ' ';
         a.function = 0;
         a.inst = body.inst;
+        a.undecided = false;
         parse_print_body(s->p, arena, body.decl, annotate_expression, &a, annotate_branch);
     }
     return Str{reinterpret_cast<const char*>(arena->base) + start, arena->pos - start};

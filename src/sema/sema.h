@@ -616,6 +616,7 @@ struct Sema {
     // these (deduced_return).
     Entity returns_deducing[kMaxReturnsDeducing];
     u32 returns_deducing_count;
+    u32 report_muted;  // above 0: sema_report drops what it is given (a body typed only to deduce what a candidate returns)
     Array<Entity> body_insts;     // the functions in an instance that a call resolved to and that have a body
                                   //   here: the bodies to instantiate, in the order they were asked for
     HashMap<u64, u32> outside_defs;     // a class's scope << 32 | a name to the latest function or function
@@ -670,6 +671,8 @@ struct Sema {
     QualType adl_extra[8];              // for the next unqualified call's lookup: more types whose namespaces are looked in too (the
     u32 adl_extra_count;                //   function types of an overloaded name given as an argument), taken and cleared by it
     bool contrived_object;              // a call with no object, "T::f(x)" where there is no "this": a member function that takes one fits it as any
+    u8 local_operator_usings;           // whether any using-declaration of an operator is written in a block: 0 not known yet,
+                                        // 1 none, 2 some
     u8 local_directives;                // whether any using-directive is written in a block: 0 not known yet,
                                         //   1 none, 2 some
     u32 deducing_fn;                    // the function whose result is being worked out from its body, its

@@ -8675,6 +8675,15 @@ static void check_redefinition(Sema* s, u32 decl) {
         }
         return;
     }
+    if (d.kind == DeclKind::Param && d.name != 0 && d.name < kNameSpecial && d.prev_named != 0 && !(d.flags & (kDeclTemplated | kDeclSpecialization | kDeclFriend | kDeclHidden | kDeclLambda | kDeclPack))) {
+        // A parameter named like an earlier one of the same list, "void f(int x, int x)".
+        for (u32 before = d.prev_named, steps = 0; before != 0 && steps < 256; before = p->decls.data[before].prev_named, ++steps) {
+            const Decl& o = p->decls.data[before];
+            if (o.scope != d.scope || o.kind != DeclKind::Param || (o.flags & (kDeclTemplated | kDeclSpecialization | kDeclFriend | kDeclHidden | kDeclLambda | kDeclPack))) continue;
+            sema_report(s, d.tok, DiagSeverity::Error, DiagCode::LocalRedefined);
+            return;
+        }
+    }
     if ((d.kind == DeclKind::Var || d.kind == DeclKind::Param) && (d.flags & kDeclLocal)) {
         // A variable declared where another variable (or a parameter) of its name is declared in the
         // same block, "void f(int a) { int a; }". Only the plain cases: no template, extern, typedef.
@@ -8686,16 +8695,23 @@ static void check_redefinition(Sema* s, u32 decl) {
         // (And those of the region around the outermost block of a function, "void f(int a) { int a; }", or of
         // a statement's substatement, "if (int x = f()) { int x; }": C has the second only for none of them.)
         u32 outer = 0;
-        if (lhome.kind == ScopeKind::Block && lhome.reserved != kScopeOfStatement && lhome.parent != 0) {
+        if (lhome.kind == ScopeKind::Block && lhome.reserved == kScopeOfStatement && !p->lang_c && lhome.parent != 0 && p->scopes.data[lhome.parent].kind == ScopeKind::Function) {
+            // (A function's try block has handlers: "void f(int i) try { } catch (int i) { }".)
+            outer = lhome.parent;
+        } else if (lhome.kind == ScopeKind::Block && lhome.reserved != kScopeOfStatement && lhome.parent != 0) {
             const Scope& around = p->scopes.data[lhome.parent];
             if (around.kind == ScopeKind::Function || (!p->lang_c && around.kind == ScopeKind::Block && around.reserved == kScopeOfStatement)) outer = lhome.parent;
         }
+        // (A handler's body is a block inside the handler's own region: "void f(int i) try { } catch (...) { int i; }".)
+        u32 outer2 = 0;
+        if (outer != 0 && !p->lang_c && p->scopes.data[outer].reserved == kScopeOfStatement && p->scopes.data[outer].parent != 0 && p->scopes.data[p->scopes.data[outer].parent].kind == ScopeKind::Function) outer2 = p->scopes.data[outer].parent;
         const u32* around_names = outer != 0 ? p->names.find((u64{outer} << 32) | d.name) : nullptr;
-        for (u32 pass = 0; pass < 2; ++pass) {
-            u32 first = pass == 0 ? d.prev_named : around_names != nullptr ? *around_names : 0;
+        const u32* around2_names = outer2 != 0 ? p->names.find((u64{outer2} << 32) | d.name) : nullptr;
+        for (u32 pass = 0; pass < 3; ++pass) {
+            u32 first = pass == 0 ? d.prev_named : pass == 1 ? (around_names != nullptr ? *around_names : 0) : (around2_names != nullptr ? *around2_names : 0);
             for (u32 before = first, steps = 0; before != 0 && steps < 256; before = p->decls.data[before].prev_named, ++steps) {
                 const Decl& o = p->decls.data[before];
-                if (o.scope != (pass == 0 ? d.scope : outer) || (o.kind != DeclKind::Var && o.kind != DeclKind::Param) || (o.flags & (kDeclTemplated | kDeclSpecialization | kDeclFriend | kDeclHidden | kDeclLambda | kDeclPack))) continue;
+                if (o.scope != (pass == 0 ? d.scope : pass == 1 ? outer : outer2) || (o.kind != DeclKind::Var && o.kind != DeclKind::Param) || (o.flags & (kDeclTemplated | kDeclSpecialization | kDeclFriend | kDeclHidden | kDeclLambda | kDeclPack))) continue;
                 if (o.kind == DeclKind::Var && (variable_is_extern(s, before) || has_specifier(s, before, Kw::typedef_))) continue;
                 sema_report(s, d.tok, DiagSeverity::Error, DiagCode::LocalRedefined);
                 return;

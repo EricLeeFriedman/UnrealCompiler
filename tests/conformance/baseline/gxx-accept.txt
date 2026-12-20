@@ -3230,6 +3230,8 @@ lookup/using54.C
 lookup/using56.C
 lookup/using60.C
 lookup/using62.C
+lookup/using63.C
+lookup/using64.C
 lookup/using65.C
 lookup/using66.C
 lookup/using66a.C

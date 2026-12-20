@@ -950,6 +950,33 @@ bool deduce_type(Deduction* d, QualType pattern, QualType arg, u32 depth) {
         case TypeKind::Function: {
             const u16 mask = kTypeVariadic | kTypeConst | kTypeVolatile | kTypeRefLValue | kTypeRefRValue;
             if (at.kind != TypeKind::Function || ((at.flags ^ pt.flags) & mask) != 0) return false;
+            if (pt.flags & kTypeNoexceptParam) {
+                // "noexcept(E)": E is whether the argument does not throw.
+                int slot = slot_of(d, pt.d);
+                if (slot >= 0) {
+                    TArg bound = {};
+                    if (at.flags & kTypeNoexceptParam) {
+                        bound.kind = ArgKind::ValueParam;
+                        bound.value = at.d;
+                    } else {
+                        bound.kind = ArgKind::Value;
+                        bound.value = (at.flags & kTypeNoexcept) ? 1 : 0;
+                        TArg converted = {};
+                        const DeclSyntax* sx = syntax_or_null(s, pt.d);
+                        QualType type = sx != nullptr && sx->spec_first != 0 ? read_type_id(s, sx->spec_first, sx->spec_end, Env{0, pt.d}) : 0;
+                        // (Only a parameter of type bool is deduced, [temp.deduct.type]/12: any other leaves it for the call to fail.)
+                        const Type declared = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type) : Type{};
+                        if (declared.kind == TypeKind::Builtin && declared.builtin == Builtin::Bool && convert_value(s, type, bound, &converted)) {
+                            bound = converted;
+                        } else {
+                            slot = -1;
+                        }
+                    }
+                    if (slot >= 0 && !bind_slot(d, slot, bound)) return false;
+                }
+            } else if (at.flags & kTypeNoexceptParam) {
+                return false;
+            }
             // (A pattern that does not throw takes only a function type that does not; one that may, either.)
             if ((pt.flags & kTypeNoexcept) && !(at.flags & kTypeNoexcept)) return false;
             if (!deduce_type(d, pt.a, at.a, depth + 1)) return false;

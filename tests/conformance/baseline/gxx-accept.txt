@@ -1903,6 +1903,7 @@ cpp1z/class-deduction62.C
 cpp1z/class-deduction63.C
 cpp1z/class-deduction71.C
 cpp1z/class-deduction75.C
+cpp1z/class-deduction76.C
 cpp1z/class-deduction77.C
 cpp1z/class-deduction78.C
 cpp1z/class-deduction80.C
@@ -2050,11 +2051,13 @@ cpp1z/noexcept-type13.C
 cpp1z/noexcept-type14.C
 cpp1z/noexcept-type15.C
 cpp1z/noexcept-type17.C
+cpp1z/noexcept-type18.C
 cpp1z/noexcept-type2.C
 cpp1z/noexcept-type20.C
 cpp1z/noexcept-type21.C
 cpp1z/noexcept-type22.C
 cpp1z/noexcept-type24.C
+cpp1z/noexcept-type25.C
 cpp1z/noexcept-type26.C
 cpp1z/noexcept-type5.C
 cpp1z/nontype-auto1.C
@@ -3253,6 +3256,7 @@ overload/bit-field1.C
 overload/builtin2.C
 overload/builtin3.C
 overload/cond1.C
+overload/cond2.C
 overload/conv-op2.C
 overload/conv-op3.C
 overload/defarg11.C

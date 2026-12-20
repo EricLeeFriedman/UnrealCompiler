@@ -344,6 +344,7 @@ Preprocessor/pragma_sysheader.c
 Preprocessor/undef-x86.c
 Preprocessor/unterminated.c
 Preprocessor/warn-macro-undef.c
+Sema/2009-07-17-VoidParameter.c
 Sema/GH126231.cpp
 Sema/GH70594.cpp
 Sema/MicrosoftCompatibility-x64.c
@@ -389,6 +390,7 @@ Sema/constant-builtins-fmaximum-num.cpp
 Sema/constant-builtins-fmin.cpp
 Sema/constant-builtins-fminimum-num.cpp
 Sema/default.c
+Sema/default1.c
 Sema/embed_compound_literal.c
 Sema/enum-constant-type.cpp
 Sema/enum-increment.c
@@ -463,6 +465,7 @@ SemaCXX/P1155.cpp
 SemaCXX/P30636.cpp
 SemaCXX/PR10243.cpp
 SemaCXX/PR10447.cpp
+SemaCXX/PR12778.cpp
 SemaCXX/PR19955.cpp
 SemaCXX/PR20110.cpp
 SemaCXX/PR22637.cpp
@@ -517,6 +520,7 @@ SemaCXX/constexpr-single-element-array.cpp
 SemaCXX/constexpr-turing-cxx2a.cpp
 SemaCXX/constexpr-turing.cpp
 SemaCXX/constexpr-vectors.cpp
+SemaCXX/constructor-recovery.cpp
 SemaCXX/converting-constructor.cpp
 SemaCXX/coreturn-eh.cpp
 SemaCXX/coroutine-builtins.cpp

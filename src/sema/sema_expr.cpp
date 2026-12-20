@@ -8531,6 +8531,52 @@ static bool variable_types_conflict(const Sema* s, QualType a, QualType b, bool 
     }
 }
 
+// Declarations clang rejects on how they are written: a parameter named and of type void, a default argument in C, a virtual constructor or member
+// function template, operator new or delete with no parameter, an enum whose underlying type is float or double.
+static void check_declaration_forms(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if ((d.flags & (kDeclTemplated | kDeclSpecialization | kDeclHidden | kDeclLambda)) || decl_is_dependent(s, decl)) return;
+    if (d.kind == DeclKind::Param) {
+        if (p->lang_c && d.init != 0) {
+            sema_report(s, d.tok, DiagSeverity::Error, DiagCode::CDefaultArgument);
+            return;
+        }
+        if (d.name != 0 && d.name < kNameSpecial) {
+            QualType type = decl_type(s, decl, 0);
+            if (type != 0 && !is_unresolved(s, type) && canonical_type(s, type).kind == TypeKind::Builtin && canonical_type(s, type).builtin == Builtin::Void) {
+                sema_report(s, d.tok, DiagSeverity::Error, DiagCode::VoidParameterNamed);
+            }
+        }
+        return;
+    }
+    if (d.kind == DeclKind::Function) {
+        const DeclSyntax* sx = syntax_or_null(s, decl);
+        if (d.name == kNameConstructor && sx != nullptr && (sx->extra & kSyntaxVirtual) && p->scopes.data[d.scope].kind == ScopeKind::Class) {
+            sema_report(s, d.tok, DiagSeverity::Error, DiagCode::VirtualConstructor);
+            return;
+        }
+        if (d.name == kNameOperatorNew || d.name == kNameOperatorDelete || d.name == kNameOperatorNewArray || d.name == kNameOperatorDeleteArray) {
+            QualType ft = decl_type(s, decl, 0);
+            if (ft != 0 && !is_unresolved(s, ft) && canonical_type(s, ft).kind == TypeKind::Function) {
+                const Type& f = canonical_type(s, ft);
+                if (f.c == 0 && !(f.flags & (kTypeVariadic | kTypeNoProto))) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::AllocationFunctionNoParameter);
+            }
+        }
+        return;
+    }
+    if (d.kind == DeclKind::FunctionTemplate && d.target != 0 && p->scopes.data[d.scope].kind == ScopeKind::Class) {
+        const DeclSyntax* sx = syntax_or_null(s, d.target);
+        if (sx != nullptr && (sx->extra & kSyntaxVirtual) && p->decls.data[d.target].kind == DeclKind::Function && p->decls.data[d.target].name != kNameDestructor) {
+            sema_report(s, d.tok, DiagSeverity::Error, DiagCode::VirtualMemberTemplate);
+        }
+        return;
+    }
+    if (d.kind == DeclKind::Enum && d.name != 0 && d.name < kNameSpecial && tok_is(s, d.tok + 1, Tok::Colon) && (kw_at(s, d.tok + 2) == Kw::float_ || kw_at(s, d.tok + 2) == Kw::double_)) {
+        sema_report(s, d.tok, DiagSeverity::Error, DiagCode::EnumUnderlyingNotIntegral);
+    }
+}
+
 // "inline" on a typedef, a parameter or a member that is not a function (and in C, on a variable), and a C variable in a block that is
 // thread-local and neither static nor extern: errors, as clang gives them.
 static void check_specifier_use(Sema* s, u32 decl) {
@@ -16964,6 +17010,7 @@ Str sema_print_expression_types(Sema* s, Arena* arena) {
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_local_class_member(s, decl);
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_qualified_friend(s, decl);
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_specifier_use(s, decl);
+    for (u32 decl = 1; decl < p->decls.count; ++decl) check_declaration_forms(s, decl);
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_redefinition(s, decl);
     check_unused_variables(s, arena);
     if (s->options.warnings & kWarnDeprecated) {

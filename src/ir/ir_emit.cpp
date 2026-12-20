@@ -6471,6 +6471,8 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
         for (u32 x = latest != nullptr ? *latest : 0; x != 0; x = p->decls.data[x].prev_named) {
             const Decl& other = p->decls.data[x];
             if (other.scope != d.scope || x == decl) continue;
+            // (A function declared in a block is seen from where it is declared on.)
+            if ((d.flags & kDeclLocal) && other.tok > p->nodes.data[node].tok) continue;
             // (A declaration through a typedef of the function's type, "static AesFunc F;", is
             // a variable to the parser: the same function.)
             bool same_kind = (other.kind == DeclKind::Function && !(other.flags & kDeclTemplated)) || (other.kind == DeclKind::Var && other.init == 0);

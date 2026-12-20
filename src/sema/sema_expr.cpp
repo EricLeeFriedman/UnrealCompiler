@@ -3696,6 +3696,8 @@ Expr decl_expr(Typer* t, u32 decl, u32 inst, u32 depth) {
                 for (u32 x = latest != nullptr ? *latest : 0; x != 0; x = p->decls.data[x].prev_named) {
                     DeclKind k = p->decls.data[x].kind;
                     if (x == decl || p->decls.data[x].scope != d.scope || (k != DeclKind::Function && k != DeclKind::FunctionTemplate)) continue;
+                    // (Functions declared in a block are seen from where they are declared on.)
+                    if ((d.flags & kDeclLocal) && t->use_tok != 0 && p->decls.data[x].tok > t->use_tok) continue;
                     if (k == DeclKind::FunctionTemplate) return unknown();
                     QualType other = expr_decl_type(s, x, inst);
                     if (other == 0 || is_unresolved(s, other) || canonical(s, other) != canonical(s, type)) return unknown();
@@ -4221,7 +4223,10 @@ Expr name_expr(Typer* t, u32 node, const Node& n, u32 depth) {
         return e;
     }
     report_enclosing_local(t, n, decl);
-    return decl_expr(t, decl, inst, depth);
+    t->use_tok = n.tok;
+    Expr named = decl_expr(t, decl, inst, depth);
+    t->use_tok = 0;
+    return named;
 }
 
 // ---- calls ----------------------------------------------------------------------------------

@@ -567,6 +567,7 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::UndeclaredLabel: return "goto names a label that is not in the function";
         case DiagCode::MultipleDefaults: return "a switch with more than one default label";
         case DiagCode::LabelRedefined: return "a label of this name is already in the function";
+        case DiagCode::NonStaticMemberTemplate: return "a non-static data member declared as a template";
         case DiagCode::StaticMemberReinitialized: return "a static data member defined with an initializer outside its class, which has one inside";
         case DiagCode::UnusedExpressionResult: return "the result of this expression is not used";
         case DiagCode::VoidParameterNamed: return "a parameter that has a name and the type void";

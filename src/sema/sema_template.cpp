@@ -702,9 +702,9 @@ bool bind_slot(Deduction* d, int slot, const TArg& arg) {
     }
     // (A type written for the parameter, "f<C>(x)", may be as written, not its canonical form:
     // the same type all the same.)
-    if (have->kind == ArgKind::Type && arg.kind == ArgKind::Type && slot < 64 && (d->from_bound & (u64{1} << slot)) && canonical(d->s, have->type) != canonical(d->s, arg.type)) {
+    if (have->kind == ArgKind::Type && arg.kind == ArgKind::Type && ((d->from_bound >> (slot & 63)) & 1) != 0 && canonical(d->s, have->type) != canonical(d->s, arg.type)) {
         *have = arg;
-        d->from_bound &= ~(u64{1} << slot);
+        d->from_bound &= ~(u64{1} << (slot & 63));
         return true;
     }
     if (have->kind == ArgKind::Type && arg.kind == ArgKind::Type && have->type != arg.type) return canonical(d->s, have->type) == canonical(d->s, arg.type);
@@ -936,7 +936,7 @@ bool deduce_type(Deduction* d, QualType pattern, QualType arg, u32 depth) {
                         } else {
                             type = type_builtin(s, Builtin::ULongLong);
                             if (type_slot >= 0 && !bind_slot(d, type_slot, type_arg(type))) return false;
-                            if (type_slot >= 0 && type_slot < 64) d->from_bound |= u64{1} << type_slot;
+                            if (type_slot >= 0) d->from_bound |= u64{1} << (type_slot & 63);
                         }
                     }
                     if (!convert_value(s, type, bound, &converted)) converted = bound;

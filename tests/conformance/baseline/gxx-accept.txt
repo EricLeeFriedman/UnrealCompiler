@@ -1495,6 +1495,7 @@ cpp0x/vt-65790.C
 cpp0x/warn_cxx0x2.C
 cpp0x/warn_cxx0x3.C
 cpp0x/warn_cxx0x4.C
+cpp1y/69098-2.C
 cpp1y/69098.C
 cpp1y/alias-decl1.C
 cpp1y/alias-decl2.C
@@ -1814,6 +1815,8 @@ cpp1y/var-templ5.C
 cpp1y/var-templ50.C
 cpp1y/var-templ51.C
 cpp1y/var-templ52.C
+cpp1y/var-templ53.C
+cpp1y/var-templ54.C
 cpp1y/var-templ55.C
 cpp1y/var-templ56.C
 cpp1y/var-templ57.C
@@ -2497,6 +2500,7 @@ cpp2a/nontype-class63a.C
 cpp2a/nontype-class65.C
 cpp2a/nontype-class7.C
 cpp2a/nontype-class8.C
+cpp2a/nontype-class9.C
 cpp2a/nontype-float2.C
 cpp2a/paren-init15.C
 cpp2a/paren-init16.C

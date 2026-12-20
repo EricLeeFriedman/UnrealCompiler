@@ -147,6 +147,9 @@ void _Init_thread_header(int* guard) { if (*guard == 0) *guard = -1; else _Init_
 void _Init_thread_footer(int* guard) { *guard = ++uc_global_epoch; _Init_thread_epoch = uc_global_epoch; }
 void _Init_thread_abort(int* guard) { *guard = 0; }
 int __tlregdtor(void (*destructor)(void)) { return atexit(destructor); }
+// A thread's thread_local objects made late, as clang-cl tests before using a class template's (one thread here, whose are made).
+thread_local char __tls_guard = 1;
+void __dyn_tls_on_demand_init(void) {}
 }
 """
 HOST_RUNTIME = re.sub(r'"(\?\?[^"]*)"', lambda m: '"' + host_name(m.group(1)) + '"', HOST_RUNTIME)

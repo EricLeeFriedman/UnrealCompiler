@@ -2167,6 +2167,9 @@ cpp2a/class-deduction-aggr6.C
 cpp2a/class-deduction-aggr7.C
 cpp2a/class-deduction-aggr8.C
 cpp2a/class-deduction-aggr9.C
+cpp2a/comma2.C
+cpp2a/comma3.C
+cpp2a/comma4.C
 cpp2a/concepts-alias5.C
 cpp2a/concepts-class5a.C
 cpp2a/concepts-conv2.C

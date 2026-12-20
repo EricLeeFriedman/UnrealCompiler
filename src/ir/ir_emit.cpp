@@ -5730,6 +5730,9 @@ Val function_address(Emit* e, u32 decl, u32 fn_inst, QualType fn_type) {
 // function ("constexpr Fn P = &F;", "Holder::P").
 Val constant_of(Emit* e, QualType type, const Value& value) {
     Sema* s = e->s;
+    // (An address the evaluator holds in its cells, of a string literal or an object, is no number:
+    // its bits are an index there, not the address.)
+    if (value.object != 0) return fail(e, "an address the evaluator holds, as a constant");
     if (!is_function_address(s, value)) {
         Val made = constant(e, type, value.bits);
         if (made.scalar.kind == kInt && made.scalar.bits == 128 && e->why == nullptr) made.text = wide_text(e->scratch, value.bits, made.scalar, constant_negative(value));
@@ -6758,7 +6761,12 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
             Value value = {};
             Why why = Why::None;
             Scalar sc = scalar_of(s, declared);
-            if (sc.kind != kNone && (qt_quals(canonical(s, declared)) & kQualConst) && eval_node(s, node, e->typer.env, &value, &why)) return constant_of(e, typed.type, value);
+            // (Not a pointer to an object, "inline static const TCHAR* const Flag = TEXT("X");" or
+            // "= &G": the evaluator holds such an address in its cells, which is no number, and
+            // the variable the program keeps holds it.)
+            if (sc.kind != kNone && (qt_quals(canonical(s, declared)) & kQualConst) && eval_node(s, node, e->typer.env, &value, &why) && value.object == 0) {
+                return constant_of(e, typed.type, value);
+            }
             if (!made_at_start(e, decl, 0, declared)) return fail(e, "a static inline member that is not made when the program starts");
             kept = true;
         }
@@ -15740,7 +15748,21 @@ Val subscript_expr(Emit* e, u32 node) {
     const Node& n = s->p->nodes.data[node];
     Expr typed = body_expr(&e->typer, node);
     if (typed.type == 0) return fail(e, "a subscript with no type");
-    if (is_overloaded(e, node)) return operator_call(e, node);
+    // "a[b, c]" of a pointer or an array: the comma operator (before C++23), so the last index; the
+    // others are evaluated first, or by the operator comma function where the first is a class's.
+    bool comma_list = false;
+    u32 comma_callee = 0;
+    u32 comma_inst = 0;
+    {
+        u32 first_index = n.first != 0 ? s->p->nodes.data[n.first].next : 0;
+        Expr whole = first_index != 0 && first_index != n.last ? body_expr(&e->typer, n.first) : Expr{};
+        TypeKind whole_kind = whole.type != 0 ? canonical_type(s, whole.type).kind : TypeKind::None;
+        comma_list = whole_kind == TypeKind::Pointer || whole_kind == TypeKind::Array;
+        if (comma_list && is_overloaded(e, node)) {
+            if (!body_callee(&e->typer, node, &comma_callee, &comma_inst)) return fail(e, "a subscript with a comma operator with no function");
+        }
+    }
+    if (!comma_list && is_overloaded(e, node)) return operator_call(e, node);
     {
         // An element of a vector: the vector in memory is its elements one after another.
         Expr whole = body_expr(&e->typer, n.first);
@@ -15786,7 +15808,23 @@ Val subscript_expr(Emit* e, u32 node) {
     } else {
         a = rvalue(e, n.first);
     }
-    Val b = rvalue(e, n.last);
+    Val b = {};
+    if (comma_list) {
+        u32 lead = s->p->nodes.data[n.first].next;
+        if (comma_callee != 0) {
+            bool member = home_scope(s->p, comma_callee).kind == ScopeKind::Class && !has_specifier(s, member_declaration(s, comma_callee, comma_inst), Kw::static_);
+            u32 operands[2] = {lead, n.last};
+            Val made = member ? emit_call(e, node, comma_callee, comma_inst, operands[0], false, operands + 1, 1, false) : emit_call(e, node, 0 + comma_callee, comma_inst, 0, false, operands, 2, false);
+            if (e->why != nullptr) return Val{};
+            b = made.is_lvalue ? load(e, made) : made;
+        } else {
+            for (u32 k = lead; k != 0 && k != n.last && e->why == nullptr; k = s->p->nodes.data[k].next) expr(e, k);
+            if (e->why != nullptr) return Val{};
+            b = rvalue(e, n.last);
+        }
+    } else {
+        b = rvalue(e, n.last);
+    }
     if (e->why != nullptr) return Val{};
     // "p[i]" and "i[p]" are both *(p + i).
     if (a.scalar.kind != kPointer) {
@@ -30856,21 +30894,24 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
         u64 member_bits = 0;
         bool inline_member = used.decl != 0 && !var_template && inline_member_value(s, used.decl, used.inst, &member_bits);
         inline_member = inline_member || (used.decl != 0 && !var_template && inline_zero_array_member(s, used.decl, used.inst));
+        // (One declared "thread_local" too, "inline static thread_local int R;" or "template <class T>
+        // thread_local int V;": one for each thread.)
+        bool per_thread = (inline_member || var_template) && has_specifier(s, used.decl, Kw::thread_local_);
         if (inline_member && member_bits != 0) {
             // A static member declared inline (or constexpr) in its class with a number for its
             // value: defined here, and one kept by the program.
             QualType var_type = decl_type(s, used.decl, used.inst);
             Scalar sc = scalar_of(s, var_type);
             // (A floating one's bits are a double's, written in hexadecimal as LLVM takes them.)
-            putf(out, sc.kind == kFloat ? "$\"%.*s\" = comdat any\n\n@\"%.*s\" = linkonce_odr dso_local %s %s 0x%016llX, comdat, align %u\n\n"
-                                        : "$\"%.*s\" = comdat any\n\n@\"%.*s\" = linkonce_odr dso_local %s %s %llu, comdat, align %u\n\n",
-                 S(used.name), S(used.name), (qt_quals(canonical(s, var_type)) & kQualConst) ? "constant" : "global", mem_type(sc),
+            putf(out, sc.kind == kFloat ? "$\"%.*s\" = comdat any\n\n@\"%.*s\" = linkonce_odr dso_local %s%s %s 0x%016llX, comdat, align %u\n\n"
+                                        : "$\"%.*s\" = comdat any\n\n@\"%.*s\" = linkonce_odr dso_local %s%s %s %llu, comdat, align %u\n\n",
+                 S(used.name), S(used.name), per_thread ? "thread_local " : "", (qt_quals(canonical(s, var_type)) & kQualConst) ? "constant" : "global", mem_type(sc),
                  static_cast<unsigned long long>(member_bits), scalar_align(sc));
             continue;
         }
         if (var_template || inline_member) {
             // A variable template's specialization: defined here, zero, and one kept by the program.
-            putf(out, "$\"%.*s\" = comdat any\n\n@\"%.*s\" = linkonce_odr dso_local global ", S(used.name), S(used.name));
+            putf(out, "$\"%.*s\" = comdat any\n\n@\"%.*s\" = linkonce_odr dso_local %sglobal ", S(used.name), S(used.name), per_thread ? "thread_local " : "");
             u64 at = arena_pos(out);
             u32 var_align = 1;
             QualType var_type = decl_type(s, used.decl, used.inst);

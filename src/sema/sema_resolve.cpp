@@ -537,6 +537,8 @@ Named resolve_using(Sema* s, u32 decl, u32 inst, u32 tok, bool with_args) {
     bool outside = false;
     u32 owner = owner_inst(s, decl, inst, &outside);
     if (outside) return named_late(s, tok);
+    // ("using ::S;": the global namespace's, which the parser found.)
+    if (first + 1 == name_tok && d.target != 0) return resolve_decl(s, d.target, inst, tok, with_args);
     Reader q = {s, first, name_tok - 1, 0, Env{owner, decl}, false};
     bool single = false;
     Named base = read_name(&q, &single);

@@ -569,6 +569,12 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::LabelRedefined: return "a label of this name is already in the function";
         case DiagCode::StaticMemberReinitialized: return "a static data member defined with an initializer outside its class, which has one inside";
         case DiagCode::UnusedExpressionResult: return "the result of this expression is not used";
+        case DiagCode::VoidParameterNamed: return "a parameter that has a name and the type void";
+        case DiagCode::CDefaultArgument: return "a default argument in C";
+        case DiagCode::VirtualConstructor: return "a constructor declared virtual";
+        case DiagCode::VirtualMemberTemplate: return "virtual on a member function template";
+        case DiagCode::AllocationFunctionNoParameter: return "operator new or operator delete with no parameter";
+        case DiagCode::EnumUnderlyingNotIntegral: return "an enumeration whose underlying type is not an integer type";
         case DiagCode::InlineNotOnFunction: return "'inline' on something that is not a function";
         case DiagCode::ThreadLocalNotGlobal: return "a thread-local variable in a block that is not static or extern";
         case DiagCode::VirtualInUnion: return "a union has a virtual function";

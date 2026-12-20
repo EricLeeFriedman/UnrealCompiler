@@ -47,6 +47,8 @@ CXX/basic/basic.lookup/basic.lookup.unqual/p11.cpp
 CXX/basic/basic.lookup/basic.lookup.unqual/p12.cpp
 CXX/basic/basic.lookup/basic.lookup.unqual/p13.cpp
 CXX/basic/basic.lookup/basic.lookup.unqual/p14.cpp
+CXX/basic/basic.lookup/basic.lookup.unqual/p15.cpp
+CXX/basic/basic.scope/basic.scope.local/p2.cpp
 CXX/basic/basic.scope/basic.scope.local/p4-0x.cpp
 CXX/basic/basic.scope/basic.scope.pdecl/p9.cpp
 CXX/basic/basic.start/basic.start.init/p2.cpp

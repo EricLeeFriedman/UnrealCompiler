@@ -6891,6 +6891,8 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
                 if (dx != nullptr && (dx->extra & kSyntaxDeleted)) sema_report(s, target->tok, DiagSeverity::Error, DiagCode::DeletedFunction);
             }
             judge_chosen(t, fn);
+            if (!t->judging && !t->in_template && t->body_inst == 0 && s->unevaluated == 0 && !p->lang_c && member_access_denied(t, fn, 0))
+                sema_report(s, target->tok, DiagSeverity::Error, DiagCode::MemberNotAccessible);
             note_callee(s, node_key(t, node), fn, inst);
             return call_result(s, fn, inst);
         }
@@ -7150,6 +7152,10 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
         if (!lists_make_parameters(t, r, args, list_nodes, listed, depth)) return unknown();
     }
     if (r.kind == Overload::Chosen) judge_chosen(t, r.decl);
+    // (The function chosen is a private member function and this code is not in its class or a friend: an error. This is the
+    // function overload resolution picked, not the first one found by name.)
+    if (r.kind == Overload::Chosen && !t->judging && !t->in_template && t->body_inst == 0 && s->unevaluated == 0 && !p->lang_c && member_access_denied(t, r.decl, 0))
+        sema_report(s, target->tok, DiagSeverity::Error, DiagCode::MemberNotAccessible);
     if (r.kind == Overload::Chosen) note_callee(s, node_key(t, node), r.decl, r.inst);
     if (r.kind != Overload::Chosen) s->callees.put(node_key(t, node), (u64{0xFFFFFFFFu} << 32) | r.why);
     return r.kind == Overload::Chosen || r.kind == Overload::AllReturn ? r.value : by_count;
@@ -8810,6 +8816,15 @@ static void check_redefinition(Sema* s, u32 decl) {
         }
         return;
     }
+    if (d.kind == DeclKind::Param && d.name != 0 && d.name < kNameSpecial && d.prev_named != 0 && !(d.flags & (kDeclTemplated | kDeclSpecialization | kDeclFriend | kDeclHidden | kDeclLambda | kDeclPack))) {
+        // A parameter named like an earlier one of the same list, "void f(int x, int x)".
+        for (u32 before = d.prev_named, steps = 0; before != 0 && steps < 256; before = p->decls.data[before].prev_named, ++steps) {
+            const Decl& o = p->decls.data[before];
+            if (o.scope != d.scope || o.kind != DeclKind::Param || (o.flags & (kDeclTemplated | kDeclSpecialization | kDeclFriend | kDeclHidden | kDeclLambda | kDeclPack))) continue;
+            sema_report(s, d.tok, DiagSeverity::Error, DiagCode::LocalRedefined);
+            return;
+        }
+    }
     if ((d.kind == DeclKind::Var || d.kind == DeclKind::Param) && (d.flags & kDeclLocal)) {
         // A variable declared where another variable (or a parameter) of its name is declared in the
         // same block, "void f(int a) { int a; }". Only the plain cases: no template, extern, typedef.
@@ -8821,16 +8836,23 @@ static void check_redefinition(Sema* s, u32 decl) {
         // (And those of the region around the outermost block of a function, "void f(int a) { int a; }", or of
         // a statement's substatement, "if (int x = f()) { int x; }": C has the second only for none of them.)
         u32 outer = 0;
-        if (lhome.kind == ScopeKind::Block && lhome.reserved != kScopeOfStatement && lhome.parent != 0) {
+        if (lhome.kind == ScopeKind::Block && lhome.reserved == kScopeOfStatement && !p->lang_c && lhome.parent != 0 && p->scopes.data[lhome.parent].kind == ScopeKind::Function) {
+            // (A function's try block has handlers: "void f(int i) try { } catch (int i) { }".)
+            outer = lhome.parent;
+        } else if (lhome.kind == ScopeKind::Block && lhome.reserved != kScopeOfStatement && lhome.parent != 0) {
             const Scope& around = p->scopes.data[lhome.parent];
             if (around.kind == ScopeKind::Function || (!p->lang_c && around.kind == ScopeKind::Block && around.reserved == kScopeOfStatement)) outer = lhome.parent;
         }
+        // (A handler's body is a block inside the handler's own region: "void f(int i) try { } catch (...) { int i; }".)
+        u32 outer2 = 0;
+        if (outer != 0 && !p->lang_c && p->scopes.data[outer].reserved == kScopeOfStatement && p->scopes.data[outer].parent != 0 && p->scopes.data[p->scopes.data[outer].parent].kind == ScopeKind::Function) outer2 = p->scopes.data[outer].parent;
         const u32* around_names = outer != 0 ? p->names.find((u64{outer} << 32) | d.name) : nullptr;
-        for (u32 pass = 0; pass < 2; ++pass) {
-            u32 first = pass == 0 ? d.prev_named : around_names != nullptr ? *around_names : 0;
+        const u32* around2_names = outer2 != 0 ? p->names.find((u64{outer2} << 32) | d.name) : nullptr;
+        for (u32 pass = 0; pass < 3; ++pass) {
+            u32 first = pass == 0 ? d.prev_named : pass == 1 ? (around_names != nullptr ? *around_names : 0) : (around2_names != nullptr ? *around2_names : 0);
             for (u32 before = first, steps = 0; before != 0 && steps < 256; before = p->decls.data[before].prev_named, ++steps) {
                 const Decl& o = p->decls.data[before];
-                if (o.scope != (pass == 0 ? d.scope : outer) || (o.kind != DeclKind::Var && o.kind != DeclKind::Param) || (o.flags & (kDeclTemplated | kDeclSpecialization | kDeclFriend | kDeclHidden | kDeclLambda | kDeclPack))) continue;
+                if (o.scope != (pass == 0 ? d.scope : pass == 1 ? outer : outer2) || (o.kind != DeclKind::Var && o.kind != DeclKind::Param) || (o.flags & (kDeclTemplated | kDeclSpecialization | kDeclFriend | kDeclHidden | kDeclLambda | kDeclPack))) continue;
                 if (o.kind == DeclKind::Var && (variable_is_extern(s, before) || has_specifier(s, before, Kw::typedef_))) continue;
                 sema_report(s, d.tok, DiagSeverity::Error, DiagCode::LocalRedefined);
                 return;
@@ -9957,11 +9979,15 @@ Expr new_expr(Typer* t, u32 node, u32 depth) {
     if ((type == 0 || is_unresolved(s, type)) && !array) {
         // "new TLambdaHandler(Id, MoveTemp(Lambda))": a class template named without arguments,
         // which the initializer's arguments deduce.
+        bool initialized = false;
         for (u32 child = s->p->nodes.data[type_node].next; child != 0; child = s->p->nodes.data[child].next) {
             const Node& init = s->p->nodes.data[child];
             if (init.kind == NodeKind::ParenInit) type = deduced_class(t, type_node, init.first, depth);
             if (init.kind == NodeKind::InitList) type = deduced_class(t, type_node, child, depth);
+            initialized = initialized || init.kind == NodeKind::ParenInit || init.kind == NodeKind::InitList;
         }
+        // ("new A" with no initializer is "new A()": a class template whose arguments all have defaults.)
+        if (!initialized) type = deduced_class(t, type_node, 0, depth);
     }
     if ((type == 0 || is_unresolved(s, type)) && !array && end == tn.tok + 1 && kw_at(s, tn.tok) == Kw::auto_) {
         // "new auto(x)": what "auto v(x)" would be.
@@ -10162,8 +10188,23 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
             if (t->cls == 0 || !t->this_known) return unknown();
             QualType cls = t->this_type != 0 ? t->this_type : type_record(s, tag_key(s, t->cls), 0);
             // ("void f() volatile" and "void f() __restrict": the object's type is qualified; the pointer is "C *__restrict".)
-            QualType pointer = type_pointer(s, cls | (t->is_const ? u32{kQualConst} : 0u) | (t->is_volatile ? u32{kQualVolatile} : 0u));
-            return prvalue(t->is_restrict ? pointer | kQualRestrict : pointer);
+            bool is_const = t->is_const;
+            bool is_restrict = t->is_restrict;
+            // ("[*this]": the lambda has a copy of the object, which it sees const unless the lambda is mutable, and no
+            // longer "__restrict".)
+            for (u32 i = t->lambda_count; i > 0; --i) {
+                u32 lambda = t->lambdas[i - 1];
+                u32 open = p->nodes.data[lambda].tok;
+                u32 close = skip_group(s, open, p->toks.count);
+                bool copies = false;
+                for (u32 tok = open + 1; tok + 1 < close && !copies; ++tok) copies = tok_is(s, tok, Tok::Star) && kw_at(s, tok + 1) == Kw::this_;
+                if (!copies) continue;
+                if (!lambda_is_mutable(s, lambda)) is_const = true;
+                is_restrict = false;
+                break;
+            }
+            QualType pointer = type_pointer(s, cls | (is_const ? u32{kQualConst} : 0u) | (t->is_volatile ? u32{kQualVolatile} : 0u));
+            return prvalue(is_restrict ? pointer | kQualRestrict : pointer);
         }
         case NodeKind::Paren: {
             if (n.first == 0) return unknown();
@@ -12501,6 +12542,7 @@ static bool names_local_variable(Sema* s, u32 node, u32 depth) {
     if (n.kind == NodeKind::Name && n.ref != 0 && (p->decls.data[n.ref].kind == DeclKind::Var || p->decls.data[n.ref].kind == DeclKind::Param) &&
         (p->decls.data[n.ref].flags & kDeclLocal))
         return true;
+    if (n.kind == NodeKind::This) return true;  // ("[*this]" makes it another object)
     if (n.kind == NodeKind::Lambda) return false;
     for (u32 c = n.first; c != 0; c = p->nodes.data[c].next) {
         if (names_local_variable(s, c, depth + 1)) return true;

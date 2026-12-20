@@ -552,9 +552,12 @@ bool sema_name_is_declared(Sema* s, u32 ident) {
     if (!s->declared_names_built) {
         s->declared_names_built = true;
         s->declared_names.init(&s->arena, 1 << 12);
+        s->declared_first.init(&s->arena, 1 << 12);
         for (u32 d = 1; d < p->decls.count; ++d) {
             const Decl& decl = p->decls.data[d];
             if (decl.name == 0) continue;
+            const u32* first = s->declared_first.find(decl.name);
+            if (first == nullptr || decl.tok < *first) s->declared_first.put(decl.name, decl.tok);
             // 2: only variables and parameters of blocks and functions so far; 1: anything else.
             const bool local = (decl.kind == DeclKind::Var || decl.kind == DeclKind::Param) && decl.scope != 0 &&
                                (p->scopes.data[decl.scope].kind == ScopeKind::Block || p->scopes.data[decl.scope].kind == ScopeKind::Function);
@@ -570,6 +573,12 @@ bool sema_name_is_declared_outside_blocks(Sema* s, u32 ident) {
     if (!sema_name_is_declared(s, ident)) return false;
     const u32* have = s->declared_names.find(ident);
     return have == nullptr || *have != 2;
+}
+
+bool sema_name_declared_only_after(Sema* s, u32 ident, u32 tok) {
+    if (!sema_name_is_declared(s, ident) || s->p->module_unit != 0) return false;
+    const u32* first = s->declared_first.find(ident);
+    return first != nullptr && *first > tok;
 }
 
 const char* sema_diag_text(DiagCode code) {

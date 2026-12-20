@@ -4135,7 +4135,16 @@ static bool name_is_undeclared(Typer* t, const Node& n) {
         if (!strtab_find(&pp->session->idents, str_lit("__STDC_VERSION__"), &version) || version.value >= pp->macro_of.count || pp->macro_of.data[version.value] == 0) return !sema_name_is_declared(s, word.ident);
         return true;
     }
-    return !sema_name_is_declared_outside_blocks(s, word.ident);
+    if (!sema_name_is_declared_outside_blocks(s, word.ident)) return true;
+    // (Or declared only further on, "void f() { g(1); } void g(int);": a name is found where it is
+    // used from what is declared before it, outside a class, whose members are all seen in a member
+    // function. Declared in a block, only that.)
+    const Parser* p = s->p;
+    if (t->cls != 0 || t->function == 0 || t->this_known) return false;
+    const Decl& fn = p->decls.data[t->function];
+    if (fn.kind != DeclKind::Function || p->scopes.data[fn.scope].kind != ScopeKind::Namespace || (fn.flags & (kDeclTemplated | kDeclLambda | kDeclFriend)) || (p->scopes.data[fn.scope].flags & kScopeTemplated)) return false;
+    if (fn.parent != 0 && p->decls.data[fn.parent].kind != DeclKind::Namespace) return false;
+    return sema_name_declared_only_after(s, word.ident, n.tok);
 }
 
 // "N::f" where N is a namespace and the parser found no declaration of that name in it (nor in

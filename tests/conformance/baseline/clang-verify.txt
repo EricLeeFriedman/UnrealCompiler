@@ -380,6 +380,7 @@ Sema/attr-nothrow.c
 Sema/bitfield-layout.c
 Sema/bitfield-layout_1.c
 Sema/bitfield-promote.c
+Sema/bitint-bitfield-promote.c
 Sema/block-return-1.c
 Sema/block-return-2.c
 Sema/block-return-3.c
@@ -404,6 +405,7 @@ Sema/enum-constant-type.cpp
 Sema/enum-increment.c
 Sema/enum-packed.c
 Sema/eval-info.c
+Sema/ext-int.c
 Sema/fallthrough-attr.c
 Sema/format-string-percentm.c
 Sema/format-strings-bitfield-promotion.cxx

@@ -1562,6 +1562,7 @@ CodeGenCXX/exceptions.cpp
 CodeGenCXX/explicit-instantiation.cpp
 CodeGenCXX/expr.cpp
 CodeGenCXX/ext-int-vector-abi.cpp
+CodeGenCXX/ext-int.cpp
 CodeGenCXX/ext-vector-type-conditional.cpp
 CodeGenCXX/extern-section-attribute.cpp
 CodeGenCXX/externc-used-not-replaced.cpp

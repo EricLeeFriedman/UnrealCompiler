@@ -1199,6 +1199,13 @@ bool parse_primary(Parser* p) {
         default: break;
     }
     if (is_builtin_type_keyword(kw_of(t))) {
+        bool bit_precise = false;
+        for (u32 q = p->pos; q < p->toks.count && is_builtin_type_keyword(kw_of(p->toks.data[q])); ++q) bit_precise = bit_precise || kw_of(p->toks.data[q]) == Kw::bitint;
+        if (bit_precise) {
+            // "_BitInt(8){5}": the type, whose width is written in parentheses, then the arguments.
+            if (!parse_type_id(p, DeclCtx::TypeId)) return false;
+            return parse_functional_cast_tail(p, node_type(p, first));
+        }
         while (is_builtin_type_keyword(kw(p))) bump(p);
         return parse_functional_cast_tail(p, node_type(p, first));
     }

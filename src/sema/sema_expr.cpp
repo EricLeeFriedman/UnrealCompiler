@@ -8850,6 +8850,30 @@ static void check_redefinition(Sema* s, u32 decl) {
         }
         return;
     }
+    if (d.kind == DeclKind::Field && p->lang_c && d.name != 0 && !(d.flags & (kDeclTemplated | kDeclHidden))) {
+        // In C, a bit-field wider than its type, "int x : 40;", "_BitInt(4) A : 8;" (a bool's is one bit).
+        const DeclSyntax* bx = syntax_or_null(s, decl);
+        QualType ft = bx != nullptr && bx->extra != 0 && !decl_is_dependent(s, decl) ? decl_type(s, decl, 0) : 0;
+        const Type fc = ft != 0 && !is_unresolved(s, ft) ? canonical_type(s, ft) : Type{};
+        if (fc.kind == TypeKind::Builtin && builtin_is_integer(fc.builtin)) {
+            Value written = {};
+            Why width_why = Why::None;
+            bool is_bit_field = eval_node(s, bx->extra, Env{0, decl}, &written, &width_why);
+            u64 width = written.bits;
+            u64 size = 0;
+            u32 align = 0;
+            Why size_why = Why::None;
+            u64 bits = 0;
+            if (fc.builtin == Builtin::Bool) {
+                bits = 1;
+            } else if (fc.builtin == Builtin::BitInt || fc.builtin == Builtin::UBitInt) {
+                bits = fc.a;
+            } else if (sema_size_align(s, ft, &size, &align, &size_why)) {
+                bits = size * 8;
+            }
+            if (is_bit_field && bits != 0 && width > bits) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::BitFieldTooWide);
+        }
+    }
     if (d.kind == DeclKind::Field && d.name == 0 && d.init != 0 && !p->lang_c) {
         // An unnamed bit-field with a default member initializer, "int : 2 = 1;".
         const DeclSyntax* bx = syntax_or_null(s, decl);

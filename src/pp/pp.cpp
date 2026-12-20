@@ -1394,6 +1394,48 @@ int expand_macro(Pp* pp, const PpToken& name, u32 macro_id, PpToken* out) {
 
 // ---- directives ------------------------------------------------------------------------------
 
+// "__VA_OPT__(...)" in a variadic macro's body, as it is defined: its "(" and ")" are there, it is not
+// nested, "##" is not first or last in it, and "#" in it is followed by a parameter.
+void check_va_opt(Pp* pp, PpContext* c, const Directive& d, u32 loc) {
+    const PpToken* tokens = c->file->tokens;
+    for (u32 i = d.body_tok; i < d.end_tok; ++i) {
+        if (tokens[i].kind != Tok::VaOpt) continue;
+        if (i + 1 >= d.end_tok || tokens[i + 1].kind != Tok::LParen) {
+            pp_error(pp, loc, "missing '(' following __VA_OPT__");
+            return;
+        }
+        u32 depth = 1;
+        u32 j = i + 2;
+        for (; j < d.end_tok && depth != 0; ++j) {
+            Tok k = tokens[j].kind;
+            if (k == Tok::VaOpt) {
+                pp_error(pp, loc, "__VA_OPT__ cannot be nested within its own replacement list");
+                return;
+            }
+            if (k == Tok::LParen) ++depth;
+            if (k == Tok::RParen) --depth;
+            if (depth == 0) break;
+            if (k == Tok::Hash && (j + 1 >= d.end_tok || tokens[j + 1].kind != Tok::MacroParam)) {
+                pp_error(pp, loc, "'#' is not followed by a macro parameter");
+                return;
+            }
+        }
+        if (depth != 0) {
+            pp_error(pp, loc, "missing ')' after __VA_OPT__");
+            return;
+        }
+        // (`j` is the ")": the tokens between are i + 2 up to it.)
+        if (j > i + 2 && tokens[i + 2].kind == Tok::PasteOp) {
+            pp_error(pp, loc, "'##' cannot appear at start of __VA_OPT__ argument");
+            return;
+        }
+        if (j > i + 2 && tokens[j - 1].kind == Tok::PasteOp) {
+            pp_error(pp, loc, "'##' cannot appear at end of __VA_OPT__ argument");
+            return;
+        }
+    }
+}
+
 void define_macro(Pp* pp, PpContext* c, u32 directive_index) {
     const Directive& d = c->file->directives[directive_index];
     u32 loc = c->loc_base + c->file->tokens[d.hash_tok].loc;
@@ -1405,6 +1447,7 @@ void define_macro(Pp* pp, PpContext* c, u32 directive_index) {
         pp_error(pp, loc, "'defined' cannot be used as a macro name");
         return;
     }
+    if (d.flags & kDirHasVaOpt) check_va_opt(pp, c, d, loc);
     PpMacro macro = {};
     macro.file = pp->tu_files.data[c->tu_file].file;
     macro.directive = directive_index;

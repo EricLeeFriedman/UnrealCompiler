@@ -4900,7 +4900,7 @@ bool lambda_explicit_args(Typer* t, const Node& member, TArg* out, u32* count) {
 // `object_node`: the object, where it is not `callee` itself ("f.operator()<T>(args)", whose
 // callee is the member).
 static bool member_overloads(Sema* s, u32 decl, u32 inst, u32* fns, QualType* pointers, u32* count);
-static bool function_overloads(Sema* s, u32 decl, u32* fns, u32* count);
+static bool function_overloads(Sema* s, u32 decl, u32* fns, u32* count, bool skip_templates = false);
 
 // The type of the pointer "&C::f" (or "&f"), the name of several functions, is where it is given
 // to a lambda's parameter `param` declared with "auto" inside, "auto* (C::*Make)(int)": that of
@@ -5622,8 +5622,11 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth);
 
 // The functions a name stands for where several plain functions of a namespace go by it
 // (`decl` the declaration lookup found): each one once, however often it is declared. False if
-// the name is not that: one function, a member, or a template among them.
-static bool function_overloads(Sema* s, u32 decl, u32* fns, u32* count) {
+// the name is not that: one function, a member, or a template among them. (With `skip_templates`
+// the function templates of that name are left out, and one plain function beside them is a set:
+// "Baz(Foo, 1.0f)" with "template <class T> T Foo(int);" and "int Foo();". The parameter the set is
+// given to then picks the plain function, a non-template being preferred, [over.over].)
+static bool function_overloads(Sema* s, u32 decl, u32* fns, u32* count, bool skip_templates) {
     const Parser* p = s->p;
     *count = 0;
     if (decl == 0 || p->decls.data[decl].kind != DeclKind::Function || p->decls.data[decl].name == 0) return false;
@@ -5632,9 +5635,14 @@ static bool function_overloads(Sema* s, u32 decl, u32* fns, u32* count) {
     const u32* latest = p->names.find((u64{scope} << 32) | p->decls.data[decl].name);
     QualType types[8] = {};
     u32 steps = 0;
+    bool skipped = false;
     for (u32 x = latest != nullptr ? *latest : 0; x != 0; x = p->decls.data[x].prev_named) {
         const Decl& d = p->decls.data[x];
         if (d.scope != scope) continue;
+        if (skip_templates && ++steps <= 64 && (d.kind == DeclKind::FunctionTemplate || (d.kind == DeclKind::Function && (d.flags & kDeclTemplated)))) {
+            skipped = true;
+            continue;
+        }
         if (++steps > 64 || d.kind != DeclKind::Function || (d.flags & (kDeclTemplated | kDeclSpecialization))) return false;
         QualType type = decl_type(s, x, 0);
         if (type == 0 || is_unresolved(s, type)) return false;
@@ -5646,7 +5654,7 @@ static bool function_overloads(Sema* s, u32 decl, u32* fns, u32* count) {
         types[*count] = type;
         fns[(*count)++] = x;
     }
-    return *count > 1;
+    return *count > 1 || (skipped && *count == 1);
 }
 
 // The member functions "&C::f" stands for where several of the class's own functions go by
@@ -6302,7 +6310,7 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
         u32 fns[8] = {};
         u32 count = 0;
         if (named == 0 || p->nodes.data[named].kind != NodeKind::Name) return false;
-        if (function_overloads(s, p->nodes.data[named].ref, fns, &count)) return true;
+        if (function_overloads(s, p->nodes.data[named].ref, fns, &count, true)) return true;
         {
             // (Or "&C::f" of several member functions of C, "TAttribute(this, &S::GetTooltip)".)
             const Node& nn = p->nodes.data[named];
@@ -6934,7 +6942,7 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
             templates_name = named;
             continue;
         }
-        if (function_overloads(s, p->nodes.data[named].ref, set_fns, &set_count)) {
+        if (function_overloads(s, p->nodes.data[named].ref, set_fns, &set_count, true)) {
             for (u32 i = 0; i < set_count; ++i) {
                 QualType fn_type = decl_type(s, set_fns[i], 0);
                 if (fn_type == 0 || is_unresolved(s, fn_type)) return by_count;

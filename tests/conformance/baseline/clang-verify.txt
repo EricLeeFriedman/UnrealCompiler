@@ -546,6 +546,7 @@ SemaCXX/dllimport-memptr.cpp
 SemaCXX/do-while-scope.cpp
 SemaCXX/empty-class-layout.cpp
 SemaCXX/err-missing-noreturn-2.cpp
+SemaCXX/fntype-decl.cpp
 SemaCXX/format-strings-0x-nopedantic.cpp
 SemaCXX/friend-out-of-line.cpp
 SemaCXX/funcdname.cpp

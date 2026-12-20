@@ -6887,6 +6887,8 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
                 if (dx != nullptr && (dx->extra & kSyntaxDeleted)) sema_report(s, target->tok, DiagSeverity::Error, DiagCode::DeletedFunction);
             }
             judge_chosen(t, fn);
+            if (!t->judging && !t->in_template && t->body_inst == 0 && s->unevaluated == 0 && !p->lang_c && member_access_denied(t, fn, 0))
+                sema_report(s, target->tok, DiagSeverity::Error, DiagCode::MemberNotAccessible);
             note_callee(s, node_key(t, node), fn, inst);
             return call_result(s, fn, inst);
         }
@@ -7146,6 +7148,10 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
         if (!lists_make_parameters(t, r, args, list_nodes, listed, depth)) return unknown();
     }
     if (r.kind == Overload::Chosen) judge_chosen(t, r.decl);
+    // (The function chosen is a private member function and this code is not in its class or a friend: an error. This is the
+    // function overload resolution picked, not the first one found by name.)
+    if (r.kind == Overload::Chosen && !t->judging && !t->in_template && t->body_inst == 0 && s->unevaluated == 0 && !p->lang_c && member_access_denied(t, r.decl, 0))
+        sema_report(s, target->tok, DiagSeverity::Error, DiagCode::MemberNotAccessible);
     if (r.kind == Overload::Chosen) note_callee(s, node_key(t, node), r.decl, r.inst);
     if (r.kind != Overload::Chosen) s->callees.put(node_key(t, node), (u64{0xFFFFFFFFu} << 32) | r.why);
     return r.kind == Overload::Chosen || r.kind == Overload::AllReturn ? r.value : by_count;

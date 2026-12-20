@@ -1,0 +1,29 @@
+// "Data[1] = *(const FVector4f*)&Compressed.Rotation[0];": the cast pointer is aligned only as the member is (4 here, at an
+// offset of 12), not as the 16-aligned class it is cast to, so copying through it may not use an aligned 16-byte load.
+struct alignas(16) V4 { float X, Y, Z, W; };
+struct V3 { float X, Y, Z; };
+struct CT { V3 T; unsigned short R[4]; unsigned short S[4]; };
+struct alignas(16) H { long long Pad; CT C; };
+struct D { V4 Data[3]; };
+static void build(D& d, const CT& c) {
+    d.Data[1] = *(const V4*)&c.R[0];
+    d.Data[2] = *(const V4*)(c.R);
+}
+static int take(V4 v) { return static_cast<int>(v.X + v.W); }
+static void put(CT& c, const V4& v) { *(V4*)&c.R[0] = v; }
+int run() {
+    H h = {};
+    h.C.T = {1, 2, 3};
+    for (int i = 0; i < 4; ++i) { h.C.R[i] = static_cast<unsigned short>(i + 1); h.C.S[i] = static_cast<unsigned short>(10 * i); }
+    D d = {};
+    build(d, h.C);
+    unsigned short got[8];
+    __builtin_memcpy(got, &d.Data[1], 16);
+    int sum = 0;
+    for (int i = 0; i < 8; ++i) sum = sum * 3 + got[i];
+    __builtin_memcpy(got, &d.Data[2], 16);
+    for (int i = 0; i < 8; ++i) sum = sum * 3 + got[i];
+    V4 v = {5, 6, 7, 8};
+    put(h.C, v);
+    return sum + take(*(const V4*)&h.C.R[0]) + static_cast<int>(h.C.T.Z);
+}

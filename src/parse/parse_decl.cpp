@@ -1789,6 +1789,7 @@ bool parse_template_declaration(Parser* p, DeclCtx ctx) {
     ++p->head_count;
     ++p->template_depth;
     bool ok = true;
+    bool had_requires = at_kw(p, Kw::requires_);
     if (at_kw(p, Kw::requires_)) {
         // What the clause declares (a requires-expression's parameters) follows the template's
         // parameters, inside the template.
@@ -1799,6 +1800,7 @@ bool parse_template_declaration(Parser* p, DeclCtx ctx) {
     }
     if (ok && at_kw(p, Kw::concept_)) {
         bump(p);
+        if (had_requires) fail(p, "a concept cannot have associated constraints");
         if (!at_ident(p)) {
             ok = fail(p, "expected the concept's name");
         } else {
@@ -1891,6 +1893,26 @@ bool parse_decl_specifiers(Parser* p, DeclSpec* ds, DeclCtx ctx) {
         case DeclCtx::TypeOnly:
         case DeclCtx::Conversion: name_mode = kNameWantType; break;
         default: break;
+    }
+    if (p->tentative == 0 && (at_kw(p, Kw::declspec) || at_kw(p, Kw::attribute) || at(p, Tok::LSquare))) {
+        // "__declspec(x) [[y]] int f();" is an error in clang: scan the attributes ahead of the type.
+        Mark mark = look_begin(p);
+        bool declspec = false;
+        bool bad = false;
+        for (u32 guard = 0; guard < 64 && !bad; ++guard) {
+            if (at_kw(p, Kw::declspec) || at_kw(p, Kw::attribute)) {
+                declspec = declspec || at_kw(p, Kw::declspec);
+                bump(p);
+                if (!at(p, Tok::LParen) || !skip_balanced(p)) break;
+            } else if (at(p, Tok::LSquare) && peek(p).kind == Tok::LSquare) {
+                if (declspec) bad = true;
+                else if (!skip_balanced(p)) break;
+            } else {
+                break;
+            }
+        }
+        look_end(p, mark);
+        if (bad) fail(p, "an attribute list cannot appear here");
     }
     for (;;) {
         if (skip_attributes(p)) continue;
@@ -2261,19 +2283,24 @@ bool parse_template_parameter_list(Parser* p, TemplateHead* head) {
                 name_tok = p->pos;
                 bump(p);
             }
-            u32 decl = declare(p, DeclKind::TemplateTemplateParam, name, name_tok, head->scope, pack ? kDeclPack : 0);
-            adopt(p, &inner.params, decl);
-            if (inner.scope != 0 && decl != 0) p->scopes.data[inner.scope].owner = decl;
+            // (Its default is read before the parameter's own name is in scope, [basic.scope.pdecl]:
+            // "template <template <class...> class _And = _And>" names the _And outside.)
+            u32 default_first = 0;
+            u32 default_end = 0;
             if (eat(p, Tok::Equal)) {
-                u32 default_first = p->pos;
+                default_first = p->pos;
                 NameInfo n = {};
                 ok = parse_name(p, &n, kNameWantType);
                 if (!ok) break;
-                if (decl != 0) {
-                    DeclSyntax* syntax = syntax_of(p, decl);
-                    syntax->spec_first = default_first;
-                    syntax->spec_end = p->pos;
-                }
+                default_end = p->pos;
+            }
+            u32 decl = declare(p, DeclKind::TemplateTemplateParam, name, name_tok, head->scope, pack ? kDeclPack : 0);
+            adopt(p, &inner.params, decl);
+            if (inner.scope != 0 && decl != 0) p->scopes.data[inner.scope].owner = decl;
+            if (default_first != 0 && decl != 0) {
+                DeclSyntax* syntax = syntax_of(p, decl);
+                syntax->spec_first = default_first;
+                syntax->spec_end = default_end;
             }
         } else {
             bool type_param = false;

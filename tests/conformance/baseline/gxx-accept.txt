@@ -1080,6 +1080,7 @@ cpp0x/nullptr29.C
 cpp0x/nullptr30.C
 cpp0x/nullptr33.C
 cpp0x/nullptr38.C
+cpp0x/nullptr39.C
 cpp0x/nullptr40.C
 cpp0x/nullptr41.C
 cpp0x/overload-conv-1.C
@@ -1400,6 +1401,7 @@ cpp0x/variadic139.C
 cpp0x/variadic14.C
 cpp0x/variadic140.C
 cpp0x/variadic141.C
+cpp0x/variadic142.C
 cpp0x/variadic143.C
 cpp0x/variadic145.C
 cpp0x/variadic146.C
@@ -1769,6 +1771,7 @@ cpp1y/pr83406.C
 cpp1y/pr83739.C
 cpp1y/pr83817.C
 cpp1y/pr84496.C
+cpp1y/pr87410.C
 cpp1y/pr88872.C
 cpp1y/pr89767.C
 cpp1y/regress1.C
@@ -1903,6 +1906,7 @@ cpp1z/class-deduction62.C
 cpp1z/class-deduction63.C
 cpp1z/class-deduction71.C
 cpp1z/class-deduction75.C
+cpp1z/class-deduction76.C
 cpp1z/class-deduction77.C
 cpp1z/class-deduction78.C
 cpp1z/class-deduction80.C
@@ -2047,13 +2051,16 @@ cpp1z/nodiscard9.C
 cpp1z/noexcept-type11.C
 cpp1z/noexcept-type11a.C
 cpp1z/noexcept-type13.C
+cpp1z/noexcept-type14.C
 cpp1z/noexcept-type15.C
 cpp1z/noexcept-type17.C
+cpp1z/noexcept-type18.C
 cpp1z/noexcept-type2.C
 cpp1z/noexcept-type20.C
 cpp1z/noexcept-type21.C
 cpp1z/noexcept-type22.C
 cpp1z/noexcept-type24.C
+cpp1z/noexcept-type25.C
 cpp1z/noexcept-type26.C
 cpp1z/noexcept-type5.C
 cpp1z/nontype-auto1.C
@@ -2070,6 +2077,7 @@ cpp1z/nontype-auto21.C
 cpp1z/nontype-auto22.C
 cpp1z/nontype-auto23.C
 cpp1z/nontype-auto24.C
+cpp1z/nontype-auto4.C
 cpp1z/nontype-auto5.C
 cpp1z/nontype-auto8.C
 cpp1z/nontype-auto9.C
@@ -2702,6 +2710,7 @@ ext/attrib64.C
 ext/attrib65.C
 ext/attrib66.C
 ext/attrib7.C
+ext/attribute-may-alias-1.C
 ext/attribute-may-alias-2.C
 ext/attribute-may-alias-3.C
 ext/attribute-may-alias-4.C
@@ -3250,6 +3259,7 @@ overload/bit-field1.C
 overload/builtin2.C
 overload/builtin3.C
 overload/cond1.C
+overload/cond2.C
 overload/conv-op2.C
 overload/conv-op3.C
 overload/defarg11.C
@@ -3464,6 +3474,7 @@ pr77812.C
 pr79091.C
 pr79095-5.C
 pr80287.C
+pr80374.C
 pr80707.C
 pr81308-2.C
 pr82155.C
@@ -3637,6 +3648,7 @@ template/const7.C
 template/const8.C
 template/constant1.C
 template/constant2.C
+template/conv10.C
 template/conv14.C
 template/conv16.C
 template/conv19.C
@@ -4629,6 +4641,7 @@ uninit-pred-4.C
 uninit-pred-loop-1_a.C
 uninit-pred-loop_1.C
 warn/Waddress-2.C
+warn/Waddress-3.C
 warn/Waddress-5.C
 warn/Waddress-6.C
 warn/Waddress-8.C
@@ -5006,6 +5019,7 @@ warn/Wunused-parm-4.C
 warn/Wunused-parm-5.C
 warn/Wunused-parm-6.C
 warn/Wunused-parm-7.C
+warn/Wunused-parm-8.C
 warn/Wunused-parm-9.C
 warn/Wunused-result-1.C
 warn/Wunused-result-2.C
@@ -5050,6 +5064,7 @@ warn/Wuse-after-free5.C
 warn/Wuseless-cast.C
 warn/Wuseless-cast2.C
 warn/Wuseless-cast3.C
+warn/Wvexing-parse2.C
 warn/Wvexing-parse5.C
 warn/Wvexing-parse7.C
 warn/Wvexing-parse8.C

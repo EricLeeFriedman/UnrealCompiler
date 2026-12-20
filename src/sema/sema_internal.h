@@ -24,7 +24,8 @@ QualType type_member_pointer(Sema* s, QualType pointee, QualType cls);
 // 1 multiple, 2 virtual; false if the class is not defined.
 bool inheritance_model(Sema* s, QualType cls, u32* model);
 QualType type_array(Sema* s, QualType element, u64 bound, bool incomplete);
-QualType type_function(Sema* s, QualType ret, const QualType* params, u32 count, u16 flags);
+QualType type_function(Sema* s, QualType ret, const QualType* params, u32 count, u16 flags, u32 d = 0);
+QualType type_without_noexcept(Sema* s, QualType type);  // the canonical function type with its noexcept dropped; any other type canonical
 QualType type_record(Sema* s, u32 class_decl, u32 inst);
 QualType type_enum(Sema* s, u32 enum_decl, u32 inst);
 QualType type_typedef(Sema* s, u32 typedef_decl, QualType underlying, u32 inst);
@@ -185,6 +186,7 @@ bool function_templates_surely_tied(Sema* s, u32 a, u32 b, u32 argc);
 // deducible from the other's, and no constraint on either. Two that a call finds both viable
 // and that pass this are one template, or the call would be ambiguous.
 bool function_template_again(Sema* s, u32 a, u32 b);
+bool function_template_redefined(Sema* s, u32 a, u32 b);
 // Whether function templates `a` and `b` declare alike template parameters (sema_expr.cpp).
 bool same_template_params(Sema* s, u32 a, u32 b);
 // The value of a variable template's specialization.
@@ -264,6 +266,8 @@ bool string_arg(Sema* s, u32 node, TArg* out);
 // A template argument that is an object (kArgObject), for a parameter of class type `record`:
 // the object of that class its constexpr constructor makes from it, as a kArgObject.
 bool object_arg(Sema* s, QualType record, const TArg& in, TArg* out);
+// An object of a class that holds nothing, as a template argument: any one is the same constant.
+bool empty_object_arg(Sema* s, QualType record, TArg* out);
 // An expression written as a template argument that makes an object of a class ("V{3}",
 // "TVariantName<0>()"): that object, kept in Sema::const_cells, as a kArgObject. False if
 // constant evaluation does not make one.
@@ -320,6 +324,7 @@ int noexcept_operand(Sema* s, u32 operand, Env env);
 int declared_noexcept(Sema* s, u32 fn);
 // Whether `fn` says outright that it may throw: "noexcept(false)" or "throw(...)".
 bool declared_may_throw(Sema* s, u32 fn);
+bool declared_nothrow_spec(Sema* s, u32 fn);
 // The concept that `decl` names: itself, or the concept a using-declaration brings in. 0 when
 // it names no concept.
 u32 named_concept(const Parser* p, u32 decl);
@@ -465,6 +470,8 @@ struct Typer {
     u32 cls;            // the class the function is a member of: its definition, or 0
     u32 cls_inst;
     bool is_const;      // a const member function
+    bool is_volatile;   // a volatile one
+    bool is_restrict;   // one declared __restrict
     u32 lambdas[kMaxLambdaDepth];  // the Lambda nodes the expression is in the body of, outermost first
     u32 lambda_count;
     u32 body_inst;      // typing a template's body in this instance; 0 for a body as it is written
@@ -1115,6 +1122,7 @@ bool template_function_for(Sema* s, u32 found, u32 found_inst, QualType wanted, 
 
 // __is_enum(T) and the like: the TypeTrait node's value.
 bool eval_type_trait(Sema* s, u32 node, Env env, Value* out, Why* why);
+bool class_copy_deleted_by_members(Sema* s, u32 decl, u32 inst);
 // Whether a value of type `source` can be assigned to `target` (a reference type for an lvalue),
 // as __is_assignable says: 1, 0, or -1 where that is not decided.
 int assignable_types(Sema* s, QualType target, QualType source);

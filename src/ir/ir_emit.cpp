@@ -244,6 +244,7 @@ struct Module {
     HashMap<u64, u32> used_index;  // a name's hash to its place in `used`, + 1
     HashMap<u64, u32> string_of_node;  // a string literal's node to its place in `strings`, + 1: one object for it
     HashMap<u64, u32> const_object_of_decl;  // a const variable of a namespace with no name, whose address is taken: its place in `strings`
+    HashMap<u64, u32> under_aligned;  // an address known to be aligned less than its type is (address_key): that alignment
     Array<Entity> wanted;          // functions that are called and that only this module can define (static,
                                    //   inline, in a template's instance): generated after the rest
     HashMap<u64, u32> is_wanted;   // by instance << 32 | declaration
@@ -1206,7 +1207,7 @@ static bool constrained_sibling_holds(Sema* s, u32 def, u32 fn, u32 inst) {
         if (child == fn || d.kind != DeclKind::Function || d.name != p->decls.data[fn].name || !has_trailing_requires(s, child)) continue;
         if (type == 0) type = decl_type(s, fn, inst);
         QualType other = decl_type(s, child, inst);
-        if (type == 0 || other == 0 || is_unresolved(s, type) || is_unresolved(s, other) || canonical(s, type) != canonical(s, other)) continue;
+        if (type == 0 || other == 0 || is_unresolved(s, type) || is_unresolved(s, other) || type_without_noexcept(s, type) != type_without_noexcept(s, other)) continue;
         // (Over one with a clause too, only where its clause subsumes that one's: "operator=(const
         // B&) requires copyable<T> && trivial<T> = default" over "... requires copy_constructible<T>".)
         if (trailing_clause_holds(s, child, inst) == 1 && (!has_trailing_requires(s, fn) || trailing_clause_order(s, child, fn) < 0)) return true;
@@ -3004,6 +3005,17 @@ void put_static_zero(Arena* out, Sema* s, QualType type, u64 size) {
     temp_end(temp);
 }
 
+// An address of the function being generated, as Module::under_aligned keys it.
+static u64 address_key(Emit* e, Str address) { return hash_str(address, (u64{e->inst} << 32) | e->fn); }
+
+// The alignment to claim for the object of alignment `align` at `address`: less where the address
+// came from a cast of one known to be aligned less (pointer_through_cast).
+u32 address_align(Emit* e, Str address, u32 align) {
+    if (address.len == 0 || e->m->under_aligned.count == 0) return align;
+    const u32* known = e->m->under_aligned.find(address_key(e, address));
+    return known != nullptr && *known < align ? *known : align;
+}
+
 void copy_bytes(Emit* e, Str to, Str from, const RecordLayout* layout, bool assign = false) {
     if (e->why != nullptr || layout->size == 0) return;
     if (from.len != 0 && !bytes_class(e->s, layout, 0)) {
@@ -3023,8 +3035,8 @@ void copy_bytes(Emit* e, Str to, Str from, const RecordLayout* layout, bool assi
             kept = temp_name(e);
             putf(e->out, "  %.*s = load ptr, ptr %.*s, align 8\n", S(kept), S(to));
         }
-        putf(e->out, "  call void @llvm.memcpy.p0.p0.i64(ptr align %u %.*s, ptr align %u %.*s, i64 %u, i1 false)\n", layout->align, S(to), layout->align,
-             S(from), layout->size);
+        putf(e->out, "  call void @llvm.memcpy.p0.p0.i64(ptr align %u %.*s, ptr align %u %.*s, i64 %u, i1 false)\n", address_align(e, to, layout->align), S(to),
+             address_align(e, from, layout->align), S(from), layout->size);
         if (kept.len != 0) {
             putf(e->out, "  store ptr %.*s, ptr %.*s, align 8\n", S(kept), S(to));
         } else {
@@ -3705,7 +3717,8 @@ void copy_object(Emit* e, Str to, Str from, QualType type, bool assign, u32 dept
         // gives one copyable at all copies them.
         ensure_block(e);
         e->m->uses_memcpy = true;
-        putf(e->out, "  call void @llvm.memcpy.p0.p0.i64(ptr align %u %.*s, ptr align %u %.*s, i64 %u, i1 false)\n", layout.align, S(to), layout.align, S(from), layout.size);
+        putf(e->out, "  call void @llvm.memcpy.p0.p0.i64(ptr align %u %.*s, ptr align %u %.*s, i64 %u, i1 false)\n", address_align(e, to, layout.align), S(to),
+             address_align(e, from, layout.align), S(from), layout.size);
         return;
     }
     Why why = Why::None;
@@ -6470,7 +6483,7 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
         // (Every declaration of the name is looked at: one function may be declared hundreds of
         // times in a unity file, and the walk stops at the first of another type.)
         const u32* latest = p->names.find((u64{d.scope} << 32) | d.name);
-        QualType own_type = canonical(s, decl_type(s, decl, fn_inst));
+        QualType own_type = type_without_noexcept(s, decl_type(s, decl, fn_inst));
         for (u32 x = latest != nullptr ? *latest : 0; x != 0; x = p->decls.data[x].prev_named) {
             const Decl& other = p->decls.data[x];
             if (other.scope != d.scope || x == decl) continue;
@@ -6480,7 +6493,7 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
             // a variable to the parser: the same function.)
             bool same_kind = (other.kind == DeclKind::Function && !(other.flags & kDeclTemplated)) || (other.kind == DeclKind::Var && other.init == 0);
             QualType other_type = same_kind ? decl_type(s, x, fn_inst) : 0;
-            if (other_type == 0 || canonical(s, other_type) != own_type) {
+            if (other_type == 0 || type_without_noexcept(s, other_type) != own_type) {
                 return fail(e, "a function's name as a value where several go by it");
             }
         }
@@ -8165,6 +8178,51 @@ Val increment(Emit* e, u32 operand, bool up, Val* old) {
 }
 
 static u32 addressed_label(Emit* e, u32 name);
+// "*(const FVector4f*)&Compressed.Rotation[0]": a pointer cast from the address of an object (or
+// an array's first element) is aligned only as that object is, not as the type it is cast to
+// (16 for FVector4f): Module::under_aligned notes `address`, the pointer's value, as aligned so
+// for the object of `type` it points to, so that copying it does not claim more (an aligned SSE
+// load, movaps, of an address that is not, faults), as clang has it.
+// (Through a pointer that is not such a cast, the type's alignment is claimed, as clang does.)
+static void pointer_through_cast(Emit* e, u32 node, QualType type, Str address) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    u32 at = node;
+    bool cast = false;
+    for (u32 steps = 0; at != 0 && steps < 8; ++steps) {
+        const Node& n = p->nodes.data[at];
+        if (n.kind == NodeKind::Paren && n.first != 0) {
+            at = n.first;
+        } else if ((n.kind == NodeKind::CStyleCast || (n.kind == NodeKind::NamedCast && kw_at(s, n.tok) != Kw::dynamic_cast_)) && n.last != 0) {
+            cast = true;
+            at = n.last;
+        } else {
+            break;
+        }
+    }
+    if (!cast || at == 0) return;
+    // The object: what "&x" takes the address of, or the array whose first element's address it is.
+    const Node& source = p->nodes.data[at];
+    QualType object = 0;
+    if (source.kind == NodeKind::Unary && tok_at(s, source.tok).kind == Tok::Amp && source.first != 0 && !is_overloaded(e, at)) {
+        Expr of = body_expr(&e->typer, source.first);
+        if (of.category != kLvalue) return;
+        object = of.type;
+    } else {
+        Expr of = body_expr(&e->typer, at);
+        if (of.type == 0 || is_unresolved(s, of.type) || canonical_type(s, of.type).kind != TypeKind::Array) return;
+        object = canonical_type(s, of.type).a;
+    }
+    if (object == 0 || is_unresolved(s, object) || is_reference(s, object) || canonical_type(s, object).kind == TypeKind::Function) return;
+    u64 size = 0;
+    u32 known = 0;
+    u32 align = 0;
+    Why why = Why::None;
+    if (!sema_size_align(s, canonical(s, object) & ~kQualMask, &size, &known, &why) || known == 0) return;
+    if (!sema_size_align(s, canonical(s, type) & ~kQualMask, &size, &align, &why) || align <= known) return;
+    e->m->under_aligned.put(address_key(e, address), known);
+}
+
 Val unary_expr(Emit* e, u32 node) {
     Sema* s = e->s;
     const Node& n = s->p->nodes.data[node];
@@ -8205,6 +8263,7 @@ Val unary_expr(Emit* e, u32 node) {
             // (Through a pointer to a function: the function, whose address the pointer is.)
             v.text = pointer.text;
             v.is_lvalue = true;
+            pointer_through_cast(e, n.first, typed.type, pointer.text);
             return v;
         }
         case Tok::Amp: {
@@ -9393,14 +9452,30 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
         declarations[2] = definition_of(s, callee, callee_inst);
         u32 declaration_count = 3;
         if (callee_inst == 0) declaration_count += sema_redeclarations(s, callee, declarations + 3, kMaxDeclarations);
+        // (A parameter pack before them is one parameter written, and a type for each element in the function's: the written ones are counted back.)
+        u32 written_params = 0;
+        u32 pack_at = ~0u;  // the written parameter that is the pack
+        for (u32 child = p->decls.data[declarations[0]].first_child; child != 0; child = p->decls.data[child].next) {
+            const Decl& pd = p->decls.data[child];
+            if (pd.kind != DeclKind::Param || p->scopes.data[pd.scope].owner != declarations[0]) continue;
+            if ((pd.flags & kDeclPack) && pack_at == ~0u) pack_at = written_params;
+            ++written_params;
+        }
+        // (Its elements: what the function has more than the parameters written but for the pack.)
+        const u32 pack_size = pack_at != ~0u && ft.c + 1 >= written_params + ahead ? ft.c + 1 - written_params - ahead : 0;
         for (u32 at = all_count; at + ahead < ft.c && at < kMaxCallArgs; ++at) {
             u32 found = 0;
+            u32 place = at + ahead;  // the parameter written, for the type's place
+            if (pack_at != ~0u) {
+                if (place >= pack_at && place < pack_at + pack_size) break;
+                if (place >= pack_at + pack_size) place = place - pack_size + 1;
+            }
             for (u32 which = 0; which < declaration_count && found == 0; ++which) {
                 u32 index = 0;
                 for (u32 child = p->decls.data[declarations[which]].first_child; child != 0; child = p->decls.data[child].next) {
                     const Decl& pd = p->decls.data[child];
                     if (pd.kind != DeclKind::Param || p->scopes.data[pd.scope].owner != declarations[which]) continue;
-                    if (index++ == at + ahead) found = pd.init;
+                    if (index++ == place) found = pd.init;
                 }
                 if (found != 0) default_owner = declarations[which];
             }
@@ -9596,7 +9671,7 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
                     if (!from.is_lvalue || canonical(s, from.type & ~kQualMask) != canonical(s, param & ~kQualMask)) return fail(e, "an argument that is another lambda's closure");
                     ensure_block(e);
                     e->m->uses_memcpy = true;
-                    putf(e->out, "  call void @llvm.memcpy.p0.p0.i64(ptr align %u %.*s, ptr align %u %.*s, i64 %u, i1 false)\n", pass.align, S(copy), pass.align, S(from.text),
+                    putf(e->out, "  call void @llvm.memcpy.p0.p0.i64(ptr align %u %.*s, ptr align %u %.*s, i64 %u, i1 false)\n", pass.align, S(copy), address_align(e, from.text, pass.align), S(from.text),
                          pass.size);
                 } else if (given_here != nullptr) {
                     // (Of a class derived from the parameter's, not virtually: its part of that class.)
@@ -9647,8 +9722,8 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
                 if (e->why != nullptr) return Val{};
                 ensure_block(e);
                 e->m->uses_memcpy = true;
-                putf(e->out, "  call void @llvm.memcpy.p0.p0.i64(ptr align %u %.*s, ptr align %u %.*s, i64 %u, i1 false)\n", layout->align, S(copy), layout->align,
-                     S(from.text), layout->size);
+                putf(e->out, "  call void @llvm.memcpy.p0.p0.i64(ptr align %u %.*s, ptr align %u %.*s, i64 %u, i1 false)\n", layout->align, S(copy),
+                     address_align(e, from.text, layout->align), S(from.text), layout->size);
                 Val v = {};
                 if (layout->size == 1 || layout->size == 2 || layout->size == 4 || layout->size == 8) {
                     v.scalar = Scalar{kInt, static_cast<u8>(layout->size * 8), false};
@@ -20467,7 +20542,7 @@ void statement_inner(Emit* e, u32 node) {
                 } else {
                     ensure_block(e);
                     e->m->uses_memcpy = true;
-                    putf(e->out, "  call void @llvm.memcpy.p0.p0.i64(ptr align %u %.*s, ptr align %u %.*s, i64 %u, i1 false)\n", pass.align, S(into), pass.align, S(from.text), pass.size);
+                    putf(e->out, "  call void @llvm.memcpy.p0.p0.i64(ptr align %u %.*s, ptr align %u %.*s, i64 %u, i1 false)\n", pass.align, S(into), address_align(e, from.text, pass.align), S(from.text), pass.size);
                 }
                 leave(e);
                 ensure_block(e);
@@ -24407,7 +24482,7 @@ Str address_constant(Module* m, u32 node, QualType pointer) {
             for (u32 x = latest != nullptr ? *latest : 0, steps = 0; x != 0 && steps < 64 && one; x = p->decls.data[x].prev_named, ++steps) {
                 if (p->decls.data[x].scope != p->decls.data[fn].scope || x == fn) continue;
                 QualType other = p->decls.data[x].kind == DeclKind::Function ? decl_type(s, x, 0) : 0;
-                if (p->decls.data[x].kind == DeclKind::FunctionTemplate || (other != 0 && fn_type != 0 && canonical(s, other) != canonical(s, fn_type))) one = false;
+                if (p->decls.data[x].kind == DeclKind::FunctionTemplate || (other != 0 && fn_type != 0 && type_without_noexcept(s, other) != type_without_noexcept(s, fn_type))) one = false;
             }
             if (!one || fn_type == 0 || is_unresolved(s, fn_type)) return Str{};
             // (Not another DLL's: its address is read from the import table when the program
@@ -30403,6 +30478,7 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
     m->used_index.init(scratch, 64);
     m->string_of_node.init(scratch, 64);
     m->const_object_of_decl.init(scratch, 16);
+    m->under_aligned.init(scratch, 16);
     m->wanted.init(scratch, 64);
     m->is_wanted.init(scratch, 64);
     m->instantiated_names.init(scratch, 16);
@@ -30891,6 +30967,8 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
             continue;
         }
         bool var_template = used.inst != 0 && s->insts.data[used.inst].tmpl != 0 && s->p->decls.data[s->insts.data[used.inst].tmpl].kind == DeclKind::VarTemplate;
+        // (One only declared, "template <class T> extern T pi;", is defined elsewhere.)
+        if (var_template && used.decl != 0 && s->p->decls.data[used.decl].init == 0 && has_specifier(s, used.decl, Kw::extern_)) var_template = false;
         u64 member_bits = 0;
         bool inline_member = used.decl != 0 && !var_template && inline_member_value(s, used.decl, used.inst, &member_bits);
         inline_member = inline_member || (used.decl != 0 && !var_template && inline_zero_array_member(s, used.decl, used.inst));

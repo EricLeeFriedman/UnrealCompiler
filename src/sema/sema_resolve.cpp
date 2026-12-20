@@ -1268,6 +1268,18 @@ QualType read_specifiers(Reader* r) {
                         Reader sub = {s, at, spec_end, 0, r->env, false};
                         bool single = false;
                         found = read_name(&sub, &single);
+                        if (found.kind == NamedKind::Type && at + 1 == spec_end && found.type != 0 && type_of(s, found.type).kind == TypeKind::Typedef) {
+                            // "struct S" beside "typedef struct S S;": the tag, not the typedef's name for it, which may have attributes of its own.
+                            const Decl& tdef = s->p->decls.data[type_of(s, found.type).a];
+                            const u32* head = s->p->names.find((u64{tdef.scope} << 32) | tdef.name);
+                            for (u32 x = head != nullptr ? *head : 0, steps = 0; x != 0 && steps < 64; x = s->p->decls.data[x].prev_named, ++steps) {
+                                const Decl& xd = s->p->decls.data[x];
+                                if (xd.scope != tdef.scope || (xd.kind != DeclKind::Class && xd.kind != DeclKind::Enum) || (xd.flags & kDeclHidden)) continue;
+                                Named tag = resolve_decl(s, x, r->env.inst, t, false);
+                                if (tag.kind == NamedKind::Type) found = tag;
+                                break;
+                            }
+                        }
                         if (found.kind != NamedKind::Type) {
                             // "struct X" where nothing reads as a name: what the parser found.
                             Named parsed = resolve_decl(s, s->p->tok_ref.data[t], r->env.inst, t, false);
@@ -1594,6 +1606,14 @@ bool member_pointer_at(Reader* r, u32* cls_end, u32* after) {
     return false;
 }
 
+// Whether a function-type suffix could follow `close`: the parentheses are then a parameter list
+// ("T (U) const", "T (U) -> R"), where a lone name in them is a type.
+static bool is_unresolved_name_ahead(Sema* s, u32 close, u32 end) {
+    if (close >= end) return false;
+    Kw k = kw_at(s, close);
+    return k == Kw::const_ || k == Kw::volatile_ || k == Kw::noexcept_ || tok_is(s, close, Tok::Arrow) || tok_is(s, close, Tok::Amp) || tok_is(s, close, Tok::AmpAmp);
+}
+
 bool is_grouping(Reader* r) {
     Sema* s = r->s;
     u32 n = r->pos + 1;
@@ -1605,6 +1625,11 @@ bool is_grouping(Reader* r) {
     if (t.kind == Tok::LSquare && n + 1 < r->end && tok_is(s, n + 1, Tok::LSquare)) return true;
     u32 close = skip_group(s, r->pos, r->end);
     if (r->name_tok > r->pos && r->name_tok < close) return true;
+    if (t.kind == Tok::Identifier && t.reserved == 0 && close == n + 2 && close <= r->end && s->p->tok_ref.data[n] == 0 && !is_unresolved_name_ahead(s, close, r->end)) {
+        // "void f(auto (x))": a name that no declaration is found for, where a parameter's type
+        // would be one: it is the declaration's own name, in parentheses.
+        return true;
+    }
     if (t.kind == Tok::Identifier && close == n + 2 && close < r->end && tok_is(s, close, Tok::LSquare)) {
         // "V(Transform)[3]": the name a declaration declares, in parentheses of its own, then
         // an array's bound (no function type is followed by one).
@@ -1804,6 +1829,7 @@ struct Suffix {
     u32 close;      // the token after the matching closer
     u16 flags;      // a function's qualifiers
     QualType trailing;
+    u32 noexcept_tok;  // "noexcept" written with a condition, whose value says if the type is
 };
 
 // Whether the expression is made of numbers and operators alone, no name: what does not depend on
@@ -1919,8 +1945,16 @@ QualType read_declarator(Reader* r, QualType base, bool* has_name) {
                     one.flags |= kTypeRefRValue;
                     ++r->pos;
                 } else if (k == Kw::noexcept_ || k == Kw::throw_) {
-                    ++r->pos;
-                    if (r->pos < r->end && tok_is(s, r->pos, Tok::LParen)) r->pos = skip_group(s, r->pos, r->end);
+                    u32 spec = r->pos++;
+                    bool condition = r->pos < r->end && tok_is(s, r->pos, Tok::LParen);
+                    if (condition) r->pos = skip_group(s, r->pos, r->end);
+                    if (k == Kw::throw_) {
+                        if (condition && r->pos == spec + 3) one.flags |= kTypeNoexcept;  // ("throw()")
+                    } else if (!condition) {
+                        one.flags |= kTypeNoexcept;
+                    } else {
+                        one.noexcept_tok = spec;
+                    }
                 } else if (k == Kw::restrict_ || k == Kw::unaligned || k == Kw::declspec || k == Kw::attribute ||
                            (x.kind == Tok::LSquare && q + 1 < r->end && tok_is(s, q + 1, Tok::LSquare))) {
                     r->pos = (k == Kw::restrict_ || k == Kw::unaligned) ? q + 1 : skip_attribute(s, q, r->end);
@@ -1988,6 +2022,9 @@ QualType read_declarator(Reader* r, QualType base, bool* has_name) {
                     const Node& n = s->p->nodes.data[*node];
                     u32 param = 0;
                     if (n.kind == NodeKind::Name && n.ref != 0 && s->p->decls.data[n.ref].kind == DeclKind::TemplateValueParam) param = n.ref;
+                    // (One an alias template's parameter stands for another's: "b<c>" of "template <long a> using b = const char[a];".)
+                    TArg bound = {};
+                    if (param != 0 && r->env.inst != 0 && find_binding(s, r->env.inst, param, &bound) && bound.kind == ArgKind::ValueParam) param = static_cast<u32>(bound.value);
                     base = type_dependent_array(s, base, param);
                 } else if ((s->p->lang_c || r->local_object) && why != Why::Substitution) {
                     // C: a bound that is not a constant makes a variable-length array.
@@ -2007,7 +2044,33 @@ QualType read_declarator(Reader* r, QualType base, bool* has_name) {
             base = type_array(s, base, v.bits, false);
         } else {
             QualType ret = one.trailing != 0 ? one.trailing : base;
-            base = read_function(r, one.open, one.close - 1, ret, one.flags);
+            u16 function_flags = one.flags;
+            u32 noexcept_param = 0;
+            if (one.noexcept_tok != 0 && !s->p->lang_c && tok_is(s, one.noexcept_tok + 1, Tok::LParen) && tok_is(s, one.noexcept_tok + 3, Tok::RParen) &&
+                (kw_at(s, one.noexcept_tok + 2) == Kw::true_ || kw_at(s, one.noexcept_tok + 2) == Kw::false_)) {
+                // ("noexcept(true)" and "noexcept(false)", the C library's: told without a value worked out.)
+                if (kw_at(s, one.noexcept_tok + 2) == Kw::true_) function_flags |= kTypeNoexcept;
+            } else if (one.noexcept_tok != 0 && !s->p->lang_c) {
+                // "noexcept(condition)": a function type that does not throw where it holds.
+                const u32* kept = s->p->noexcepts.find(one.noexcept_tok);
+                Value v = {};
+                Why why = Why::None;
+                if (kept != nullptr && *kept != 0 && s->unevaluated <= kMaxUnevaluated) {
+                    if (eval_node(s, *kept, r->env, &v, &why)) {
+                        if (v.bits != 0) function_flags |= kTypeNoexcept;
+                    } else if (s->p->nodes.data[*kept].kind == NodeKind::Name && s->p->nodes.data[*kept].ref != 0 &&
+                               s->p->decls.data[s->p->nodes.data[*kept].ref].kind == DeclKind::TemplateValueParam) {
+                        // ("noexcept(E)" of a template's parameter E: a type that says which, for deduction.)
+                        noexcept_param = s->p->nodes.data[*kept].ref;
+                        function_flags |= kTypeNoexceptParam;
+                    }
+                }
+            }
+            base = read_function(r, one.open, one.close - 1, ret, function_flags);
+            if (noexcept_param != 0) {
+                const Type made = type_of(s, canonical(s, base));
+                if (made.kind == TypeKind::Function) base = type_function(s, made.a, s->type_lists.data + made.b, made.c, static_cast<u16>(made.flags & ~kTypeUnresolvedPart), noexcept_param);
+            }
         }
     }
     if (inner_first != 0) {

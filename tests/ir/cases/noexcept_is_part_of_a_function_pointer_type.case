@@ -1,0 +1,29 @@
+// noexcept is part of a function type (C++17): a pointer to a function that does not throw is a
+// different type, and mangles with "_E" where it ends.
+void plain() {}
+void quiet() noexcept {}
+void old_quiet() throw() {}
+int add(int a, int b) noexcept { return a + b; }
+struct S {
+  void m() noexcept {}
+  void n() {}
+};
+
+void takes_quiet(void (*)() noexcept) {}
+void takes_plain(void (*)()) {}
+void takes_ref(void (&)() noexcept) {}
+int takes_binary(int (*)(int, int) noexcept) { return 0; }
+void takes_member(void (S::*)() noexcept) {}
+void takes_member_plain(void (S::*)()) {}
+
+int run() {
+  takes_quiet(quiet);
+  takes_quiet(old_quiet);
+  takes_plain(plain);
+  takes_plain(quiet);
+  takes_ref(quiet);
+  takes_member(&S::m);
+  takes_member_plain(&S::m);
+  takes_member_plain(&S::n);
+  return takes_binary(add);
+}

@@ -72,6 +72,7 @@ QualType make(Sema* s, TypeKind kind, Builtin builtin, u16 flags, u32 a, u32 b, 
         case TypeKind::Function:
             unresolved = part_unresolved(s, a);
             for (u32 i = 0; i < count && !unresolved; ++i) unresolved = part_unresolved(s, params[i]);
+            if (flags & kTypeNoexceptParam) unresolved = true;
             break;
         default: break;
     }
@@ -120,7 +121,7 @@ QualType type_array(Sema* s, QualType element, u64 bound, bool incomplete) {
     return make(s, TypeKind::Array, Builtin::None, flags, element, b, 0, nullptr, 0, c);
 }
 
-QualType type_function(Sema* s, QualType ret, const QualType* params, u32 count, u16 flags) {
+QualType type_function(Sema* s, QualType ret, const QualType* params, u32 count, u16 flags, u32 d) {
     // The canonical type has no sugar, and no top-level qualifiers on its parameters.
     bool sugared = canonical(s, ret) != ret;
     for (u32 i = 0; i < count && !sugared; ++i) sugared = (canonical(s, params[i]) & ~kQualMask) != params[i];
@@ -129,10 +130,17 @@ QualType type_function(Sema* s, QualType ret, const QualType* params, u32 count,
         Temp temp = temp_begin(&s->scratch);
         QualType* canon = push_array<QualType>(&s->scratch, count + 1);
         for (u32 i = 0; i < count; ++i) canon[i] = canonical(s, params[i]) & ~kQualMask;
-        c = type_function(s, canonical(s, ret), canon, count, flags);
+        c = type_function(s, canonical(s, ret), canon, count, flags, d);
         temp_end(temp);
     }
-    return make(s, TypeKind::Function, Builtin::None, flags, ret, 0, count, params, count, c);
+    return make(s, TypeKind::Function, Builtin::None, flags, ret, 0, count, params, count, c, d);
+}
+
+QualType type_without_noexcept(Sema* s, QualType type) {
+    QualType c = canonical(s, type);
+    const Type f = type_of(s, c);
+    if (f.kind != TypeKind::Function || !(f.flags & kTypeNoexcept) || (f.flags & kTypeUnresolvedPart)) return c;
+    return canonical(s, type_function(s, f.a, s->type_lists.data + f.b, f.c, static_cast<u16>(f.flags & ~kTypeNoexcept)));
 }
 
 QualType type_record(Sema* s, u32 class_decl, u32 inst) {
@@ -567,6 +575,11 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::UndeclaredLabel: return "goto names a label that is not in the function";
         case DiagCode::MultipleDefaults: return "a switch with more than one default label";
         case DiagCode::LabelRedefined: return "a label of this name is already in the function";
+        case DiagCode::ReturnWithoutValue: return "a return statement with no value in a function that does not return void";
+        case DiagCode::NonStaticMemberTemplate: return "a non-static data member declared as a template";
+        case DiagCode::OperatorAsParameterName: return "an operator used as the name of a parameter";
+        case DiagCode::UsingNamespaceDeclaration: return "a using-declaration that names a namespace";
+        case DiagCode::MemberNotAccessible: return "a private or protected member used where it is not accessible";
         case DiagCode::StaticMemberReinitialized: return "a static data member defined with an initializer outside its class, which has one inside";
         case DiagCode::UnusedExpressionResult: return "the result of this expression is not used";
         case DiagCode::VoidParameterNamed: return "a parameter that has a name and the type void";

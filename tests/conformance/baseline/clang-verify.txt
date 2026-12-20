@@ -82,6 +82,7 @@ CXX/dcl.dcl/basic.namespace/namespace.def/p2.cpp
 CXX/dcl.dcl/basic.namespace/namespace.def/p8.cpp
 CXX/dcl.dcl/basic.namespace/namespace.udecl/p10.cpp
 CXX/dcl.dcl/basic.namespace/namespace.udecl/p13.cpp
+CXX/dcl.dcl/basic.namespace/namespace.udecl/p6-cxx11.cpp
 CXX/dcl.dcl/basic.namespace/namespace.udir/p6.cpp
 CXX/dcl.dcl/dcl.attr/dcl.attr.unused/p1.cpp
 CXX/dcl.dcl/dcl.attr/dcl.attr.unused/p4.cpp
@@ -108,6 +109,7 @@ CXX/drs/cwg273.cpp
 CXX/drs/cwg722.cpp
 CXX/except/except.spec/canonical.cpp
 CXX/except/except.spec/p2-places-1z.cpp
+CXX/except/except.spec/template.cpp
 CXX/expr/expr.cast/p4-0x.cpp
 CXX/expr/expr.cond/p4.cpp
 CXX/expr/expr.const/p3-0x-nowarn.cpp
@@ -179,6 +181,7 @@ CXX/stmt.stmt/stmt.ambig/p1-0x.cpp
 CXX/stmt.stmt/stmt.dcl/p3-0x.cpp
 CXX/stmt.stmt/stmt.label/p1.cpp
 CXX/stmt.stmt/stmt.select/stmt.switch/p2-0x.cpp
+CXX/temp/concept/p4.cpp
 CXX/temp/temp.arg/temp.arg.type/p2-cxx0x.cpp
 CXX/temp/temp.constr/temp.constr.order/non-template-functions.cpp
 CXX/temp/temp.decls/p3.cpp
@@ -194,6 +197,7 @@ CXX/temp/temp.decls/temp.fct/temp.func.order/p3.cpp
 CXX/temp/temp.decls/temp.fct/temp.func.order/p5.cpp
 CXX/temp/temp.decls/temp.fct/temp.over.link/p4.cpp
 CXX/temp/temp.decls/temp.mem/p2.cpp
+CXX/temp/temp.decls/temp.mem/p3.cpp
 CXX/temp/temp.decls/temp.variadic/deduction.cpp
 CXX/temp/temp.decls/temp.variadic/example-bind.cpp
 CXX/temp/temp.decls/temp.variadic/example-function.cpp
@@ -264,6 +268,7 @@ Parser/MicrosoftExtensionsInlineAsm.c
 Parser/altivec-bool-128.c
 Parser/argument_redef.c
 Parser/attr-external-source-symbol-cxx11.cpp
+Parser/attr-order.cpp
 Parser/backtrack-crash.cpp
 Parser/compound_literal.c
 Parser/control-scope.c
@@ -434,6 +439,7 @@ Sema/pragma-pack-4.c
 Sema/pragma-pack-5.c
 Sema/pragma-pack-6.c
 Sema/redefinition-same-header.c
+Sema/return-non-void.c
 Sema/return-silent.c
 Sema/source_location.c
 Sema/struct-cast.c
@@ -482,6 +488,7 @@ SemaCXX/PR57778.cpp
 SemaCXX/PR6562.cpp
 SemaCXX/PR6618.cpp
 SemaCXX/PR68885.cpp
+SemaCXX/PR8012.cpp
 SemaCXX/PR86790.cpp
 SemaCXX/PR9884.cpp
 SemaCXX/PR9902.cpp
@@ -572,6 +579,7 @@ SemaCXX/implicit-int.cpp
 SemaCXX/incomplete-array-extent.cpp
 SemaCXX/indirect-goto.cpp
 SemaCXX/invalid-if-constexpr.cpp
+SemaCXX/invalid-template-declaration.cpp
 SemaCXX/issue547.cpp
 SemaCXX/lambda-attributes.cpp
 SemaCXX/lambda-expressions-gh56071.cpp

@@ -54,6 +54,7 @@ struct Eval {
                              // operator[]: where its return statement puts the place it names
     bool in_default_argument;  // a parameter's default argument: where a call is written is not known
     u32 call_node;             // the call eval_call is about to make, for eval_call_in (which is given a copy)
+    u32 seek;                  // a switch jumping to its label inside the body: that Case or Default node, until it is reached
 };
 
 // A parameter declared inside a function's body, not one of the function's own: a
@@ -2380,6 +2381,50 @@ bool local_object(Eval* e, QualType type, u32 init, Value* out, u32 depth);
 
 Flow exec(Eval* e, u32 node, Value* result, u32 depth);
 
+// Whether `target` is `root` or stands inside it.
+static bool node_has(const Parser* p, u32 root, u32 target, u32 depth) {
+    if (root == target) return true;
+    if (depth > 96) return false;
+    for (u32 c = p->nodes.data[root].first; c != 0; c = p->nodes.data[c].next) {
+        if (node_has(p, c, target, depth + 1)) return true;
+    }
+    return false;
+}
+
+// The label of a switch's body that a value jumps to: the "case" whose value it is (`pass` 0) or
+// the "default" (`pass` 1), wherever in the body they stand (Duff's device has them inside a loop),
+// but not those of a switch inside it. 0 if none; `failed` is set where a label is not read.
+static u32 switch_label(Eval* e, u32 node, u64 wanted, u32 pass, bool* failed, u32 depth) {
+    const Parser* p = e->s->p;
+    if (depth > 96) {
+        *failed = true;
+        return 0;
+    }
+    for (u32 c = p->nodes.data[node].first; c != 0; c = p->nodes.data[c].next) {
+        const Node& n = p->nodes.data[c];
+        if (n.kind == NodeKind::Switch) continue;
+        if (n.kind == NodeKind::Default && pass == 1) return c;
+        if (n.kind == NodeKind::Case) {
+            if (n.op != 0 || n.first == 0) {
+                *failed = true;
+                return 0;
+            }
+            if (pass == 0) {
+                Value at = {};
+                if (!eval(e, n.first, &at, depth + 1)) {
+                    *failed = true;
+                    return 0;
+                }
+                u64 value = at.is_unsigned || at.width == 64 ? at.bits : static_cast<u64>(value_signed(at));
+                if (value == wanted) return c;
+            }
+        }
+        u32 inside = switch_label(e, c, wanted, pass, failed, depth + 1);
+        if (inside != 0 || *failed) return inside;
+    }
+    return 0;
+}
+
 // "unsigned w[4] = {1}": the elements of `array` past the `*length` listed, zero, appended to
 // the cells. (Out of exec, as exec_range_for is.)
 static bool zero_rest(Eval* e, const Type& array, u64* length) {
@@ -2619,10 +2664,20 @@ Flow exec(Eval* e, u32 node, Value* result, u32 depth) {
                     fail(e, Why::Call);
                     return Flow::Fail;
                 }
+                // (Jumping to a label in a later statement: the ones before it are not run.)
+                if (e->seek != 0 && !node_has(p, child, e->seek, 0)) continue;
                 Flow flow = exec(e, child, result, depth + 1);
                 if (flow != Flow::Next) return flow;
             }
             return Flow::Next;
+        case NodeKind::Case:
+        case NodeKind::Default: {
+            // A label met in order, or the one a switch jumped to: its statement runs.
+            if (e->seek == node) e->seek = 0;
+            u32 inner = n.kind == NodeKind::Case ? (n.first != 0 ? p->nodes.data[n.first].next : 0) : n.first;
+            if (inner == 0) return Flow::Next;
+            return exec(e, inner, result, depth + 1);
+        }
         case NodeKind::Return:
             if (n.first == 0) {
                 // ("return;" of a function that returns nothing, MSVC's basic_string::_Construct.)
@@ -2661,6 +2716,10 @@ Flow exec(Eval* e, u32 node, Value* result, u32 depth) {
             }
             return Flow::Return;
         case NodeKind::If: {
+            if (e->seek != 0) {
+                fail(e, Why::Call);
+                return Flow::Fail;
+            }
             bool has_init = (n.reserved & 1) != 0;
             bool has_else = (n.reserved & 2) != 0;
             u32 child = n.first;
@@ -2852,50 +2911,20 @@ Flow exec(Eval* e, u32 node, Value* result, u32 depth) {
             Value on = {};
             if (!eval(e, cond, &on, depth + 1)) return Flow::Fail;
             u64 wanted = on.is_unsigned || on.width == 64 ? on.bits : static_cast<u64>(value_signed(on));
-            u32 start = 0;
-            for (u32 pass = 0; pass < 2 && start == 0; ++pass) {
-                for (u32 child = p->nodes.data[body].first; child != 0 && start == 0; child = p->nodes.data[child].next) {
-                    for (u32 x = child, steps = 0; x != 0 && steps < 4096; ++steps) {
-                        const Node label = p->nodes.data[x];
-                        if (label.kind == NodeKind::Default) {
-                            if (pass == 1) start = child;
-                            x = label.first;
-                        } else if (label.kind == NodeKind::Case) {
-                            if (label.op != 0 || label.first == 0) {
-                                fail(e, Why::Call);
-                                return Flow::Fail;
-                            }
-                            Value at = {};
-                            if (pass == 0) {
-                                if (!eval(e, label.first, &at, depth + 1)) return Flow::Fail;
-                                u64 value = at.is_unsigned || at.width == 64 ? at.bits : static_cast<u64>(value_signed(at));
-                                if (value == wanted) start = child;
-                            }
-                            x = p->nodes.data[label.first].next;
-                        } else {
-                            break;
-                        }
-                    }
-                }
+            bool failed = false;
+            u32 label = switch_label(e, body, wanted, 0, &failed, 0);
+            if (label == 0 && !failed) label = switch_label(e, body, wanted, 1, &failed, 0);
+            if (failed || e->seek != 0) {
+                fail(e, Why::Call);
+                return Flow::Fail;
             }
-            for (u32 child = start; child != 0; child = p->nodes.data[child].next) {
-                u32 x = child;
-                for (u32 steps = 0; x != 0 && steps < 4096; ++steps) {
-                    const Node label = p->nodes.data[x];
-                    if (label.kind == NodeKind::Default) {
-                        x = label.first;
-                    } else if (label.kind == NodeKind::Case && label.first != 0) {
-                        x = p->nodes.data[label.first].next;
-                    } else {
-                        break;
-                    }
-                }
-                if (x == 0) continue;
-                Flow flow = exec(e, x, result, depth + 1);
-                if (flow == Flow::Break) return Flow::Next;
-                if (flow != Flow::Next) return flow;
-            }
-            return Flow::Next;
+            if (label == 0) return Flow::Next;
+            // The body from that label, to a break.
+            e->seek = label;
+            Flow flow = exec(e, body, result, depth + 1);
+            e->seek = 0;
+            if (flow == Flow::Break) return Flow::Next;
+            return flow;
         }
         case NodeKind::For:
         case NodeKind::While:
@@ -2926,7 +2955,9 @@ Flow exec(Eval* e, u32 node, Value* result, u32 depth) {
                 fail(e, Why::Call);
                 return Flow::Fail;
             }
-            if (init != 0 && p->nodes.data[init].kind != NodeKind::None) {
+            // (A switch jumped to a label in the body: the first time round, no init and no condition.)
+            bool jumped_in = e->seek != 0;
+            if (init != 0 && !jumped_in && p->nodes.data[init].kind != NodeKind::None) {
                 Flow flow = exec(e, init, result, depth + 1);
                 if (flow != Flow::Next) return flow == Flow::Return ? flow : Flow::Fail;
             }
@@ -2937,7 +2968,7 @@ Flow exec(Eval* e, u32 node, Value* result, u32 depth) {
                 }
                 // (What the condition and the body declare is gone when the body is done.)
                 u32 declared = e->frame != nullptr ? e->frame->count : 0;
-                if (!(first && n.kind == NodeKind::Do) && p->nodes.data[cond].kind != NodeKind::None) {
+                if (!(first && (n.kind == NodeKind::Do || jumped_in)) && p->nodes.data[cond].kind != NodeKind::None) {
                     Value holds = {};
                     if (p->nodes.data[cond].kind == NodeKind::DeclStmt) {
                         // "while (char c = *p++)": the variable, and whether it is not zero.
@@ -9267,6 +9298,32 @@ bool object_value_arg(Sema* s, u32 node, Env env, TArg* out) {
     out->reserved = kArgObject;
     out->type = canonical(s, v.type) & ~kQualMask;
     out->value = v.object;
+    return true;
+}
+
+bool empty_object_arg(Sema* s, QualType record, TArg* out) {
+    if (record == 0 || is_unresolved(s, record)) return false;
+    const Type rc = canonical_type(s, record);
+    if (rc.kind != TypeKind::Record) return false;
+    // (A class that holds nothing: copying an object of it reads no memory, so any one is the
+    // same constant, "E g; W<g>".)
+    Why layout_why = Why::None;
+    const RecordLayout* layout = layout_of(s, rc.a, rc.d, &layout_why);
+    if (layout == nullptr || !(layout->flags & kLayoutEmpty)) return false;
+    Temp temp = temp_begin(&s->scratch);
+    Cells own = {};
+    own.cap = 4096;
+    own.data = push_array<Value>(&s->scratch, own.cap);
+    Eval e = {s, Env{}, Why::None, nullptr, 0, &own};
+    Value object = {};
+    bool ok = construct(&e, record, nullptr, nullptr, 0, &object, 0) && keep_result(&e, &object, ~0u);
+    temp_end(temp);
+    if (!ok) return false;
+    *out = {};
+    out->kind = ArgKind::Value;
+    out->reserved = kArgObject;
+    out->type = canonical(s, record) & ~kQualMask;
+    out->value = object.object;
     return true;
 }
 

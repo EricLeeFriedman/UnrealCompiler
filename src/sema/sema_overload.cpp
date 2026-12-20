@@ -740,6 +740,16 @@ QualType closure_function_type(Sema* s, QualType closure) {
 
 namespace {
 
+// Whether function type `from` is `to` made not to throw: a pointer to it converts to one to `to`,
+// [conv.fctptr].
+bool noexcept_dropped(Sema* s, QualType from, QualType to) {
+    const Type f = type_of(s, canonical(s, from));
+    const Type t = type_of(s, canonical(s, to));
+    if (f.kind != TypeKind::Function || t.kind != TypeKind::Function || !(f.flags & kTypeNoexcept) || (t.flags & kTypeNoexcept)) return false;
+    if ((f.flags | t.flags) & kTypeUnresolvedPart) return false;
+    return canonical(s, type_function(s, f.a, s->type_lists.data + f.b, f.c, static_cast<u16>(f.flags & ~kTypeNoexcept))) == (canonical(s, to) & ~kQualMask);
+}
+
 Conv convert_value_cxx(Sema* s, const Expr& arg, QualType from, Type f, QualType to, Type t, bool contextual);
 
 Conv convert_value(Sema* s, const Expr& arg, QualType to, bool user_ok, bool contextual, u32 depth) {
@@ -756,6 +766,12 @@ Conv convert_value(Sema* s, const Expr& arg, QualType to, bool user_ok, bool con
         f = type_of(s, from);
     }
     if (from == to) {
+        // (A class made from an lvalue, or a const one, by the copy its members delete: "T(const T&) = default" of
+        // a class holding a reference to an rvalue is not there to make it, so it is not converted to.)
+        if (f.kind == TypeKind::Record && (arg.category == kLvalue || (qt_quals(canonical(s, arg.type)) & kQualConst)) && arg.category != kPrvalue &&
+            class_copy_deleted_by_members(s, f.a, f.d)) {
+            return conv_of(Rank::None);
+        }
         Conv c = conv_of(Rank::Exact);
         c.perfect = true;
         return c;
@@ -975,8 +991,15 @@ Conv convert_value_cxx(Sema* s, const Expr& arg, QualType from, Type f, QualType
                 c.qualifies = true;
                 return c;
             }
-            // Pointers to functions of different types: none. (noexcept is no part of a function
-            // type here, so they differ in more than that.)
+            // A pointer to a function that does not throw converts to one to the same function that
+            // may ([conv.fctptr]); the other way, not.
+            if (noexcept_dropped(s, fp, tp)) {
+                // (A conversion, so the pointer that needs none is the better one.)
+                Conv c = conv_of(Rank::Exact);
+                c.qualifies = true;
+                return c;
+            }
+            // Pointers to functions of different types: none.
             if (fpt.kind == TypeKind::Function && tpt.kind == TypeKind::Function && !(fpt.flags & kTypeUnresolvedPart) && !(tpt.flags & kTypeUnresolvedPart)) {
                 return conv_of(Rank::None);
             }
@@ -1047,7 +1070,7 @@ Conv convert_value_cxx(Sema* s, const Expr& arg, QualType from, Type f, QualType
             QualType fm = canonical(s, f.a);
             QualType tm = canonical(s, t.a);
             if (is_unresolved(s, fm) || is_unresolved(s, tm) || is_unresolved(s, f.b) || is_unresolved(s, t.b)) return conv_of(Rank::Unknown);
-            if ((fm & ~kQualMask) != (tm & ~kQualMask)) {
+            if ((fm & ~kQualMask) != (tm & ~kQualMask) && !noexcept_dropped(s, fm, tm)) {
                 // (A member of a member pointer, "int A::* A::*" to "int const A::* const A::*": the
                 // qualifiers go in at each level, which is not worked out here.)
                 TypeKind fk = canonical_type(s, fm).kind;
@@ -2380,7 +2403,8 @@ void add_candidate(Set* set, u32 decl, u32 inst, const Expr* object, const Expr*
     }
     // A parameter pack of the class's own, "R operator()(Params... params)" in an instance: the
     // function's type has one parameter for each of the pack's, and takes exactly that many.
-    if (pack && (!c.is_template || deduced) && !variadic && argc != ft.c) {
+    // (The parameters after it may have defaults, "f(int a, T... b, int c = 1)": the pack's elements are each given, and not the defaulted ones.)
+    if (pack && (!c.is_template || deduced) && !variadic && (argc > ft.c || ft.c < declared || argc < needed + (ft.c - declared))) {
         return;
     }
     // The object a member function is called on.
@@ -2562,7 +2586,7 @@ void add_scope_candidates(Set* set, u32 first, u32 inst, const Expr* object, con
                         const Candidate& c = set->list.data[k];
                         if (c.is_template || p->decls.data[c.decl].kind != DeclKind::Function) continue;
                         QualType other = expr_decl_type(s, c.decl, c.inst);
-                        have = other != 0 && canonical(s, other) == canonical(s, type);
+                        have = other != 0 && type_without_noexcept(s, other) == type_without_noexcept(s, type);
                     }
                     if (!have) add_candidate(set, x, of, object, args, argc, reversed);
                 }
@@ -2581,7 +2605,7 @@ void add_scope_candidates(Set* set, u32 first, u32 inst, const Expr* object, con
                 QualType other = expr_decl_type(s, have.decl, have.inst);
                 // (Not one with another requires-clause: another function, "B& operator=(const B&)
                 // requires copyable<T> && trivial<T> = default;" beside one that copies by hand.)
-                if (other != 0 && canonical(s, other) == canonical(s, type) && same_trailing_clause(s, x, have.decl) && has_explicit_object_param(p, x) == has_explicit_object_param(p, have.decl)) again = true;
+                if (other != 0 && type_without_noexcept(s, other) == type_without_noexcept(s, type) && same_trailing_clause(s, x, have.decl) && has_explicit_object_param(p, x) == has_explicit_object_param(p, have.decl)) again = true;
             }
             if (again) continue;
         }
@@ -2702,7 +2726,7 @@ void add_scope_candidates(Set* set, u32 first, u32 inst, const Expr* object, con
             if (c.is_template && (own.tmpl == 0 || own.inst == 0 || !same_template_params(s, own.tmpl, c.tmpl))) continue;
             QualType other = expr_decl_type(s, own.decl, own.inst);
             const Type of = other != 0 && !is_unresolved(s, other) ? canonical_type(s, other) : Type{};
-            if (of.kind != TypeKind::Function || of.c != ft.c || of.flags != ft.flags) continue;
+            if (of.kind != TypeKind::Function || of.c != ft.c || (of.flags ^ ft.flags) & ~kTypeNoexcept) continue;
             hidden = true;
             for (u32 a = 0; a < ft.c && hidden; ++a) hidden = canonical(s, s->type_lists.data[ft.b + a]) == canonical(s, s->type_lists.data[of.b + a]);
         }
@@ -4226,7 +4250,7 @@ static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u
                 const Candidate& have = set.list.data[i];
                 if (have.is_template || have.decl == 0) continue;
                 QualType other = decl_type(s, have.decl, env);
-                if (other != 0 && canonical(s, other) == canonical(s, type) && same_trailing_clause(s, x, have.decl)) again = true;
+                if (other != 0 && type_without_noexcept(s, other) == type_without_noexcept(s, type) && same_trailing_clause(s, x, have.decl)) again = true;
             }
         }
         if (!again) add_candidate(&set, x, env, nullptr, args, argc, false);
@@ -4273,7 +4297,7 @@ static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u
                     const Candidate& have = set.list.data[i];
                     if (have.is_template || have.decl == 0) continue;
                     QualType other = decl_type(s, have.decl, have.inst);
-                    if (other != 0 && canonical(s, other) == canonical(s, type)) again = true;
+                    if (other != 0 && type_without_noexcept(s, other) == type_without_noexcept(s, type)) again = true;
                 }
             }
             if (again) continue;

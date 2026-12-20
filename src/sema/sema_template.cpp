@@ -306,7 +306,13 @@ bool convert_value(Sema* s, QualType param_type, const TArg& in, TArg* out) {
         return true;
     }
     if (ct.kind == TypeKind::Builtin) {
-        if (ct.builtin == Builtin::Bool) {
+        if (ct.builtin == Builtin::NullPtr) {
+            // "template <decltype(nullptr)>" given "nullptr": its one value.
+            if (in.reserved != 0 || in.type == 0) return false;
+            const Type& given = canonical_type(s, in.type);
+            if (!(given.kind == TypeKind::Builtin && given.builtin == Builtin::NullPtr)) return false;
+            bits = 0;
+        } else if (ct.builtin == Builtin::Bool) {
             bits = bits != 0 ? 1 : 0;
         } else if (builtin_is_integer(ct.builtin)) {
             u32 size = builtin_size(ct.builtin);
@@ -414,6 +420,9 @@ static bool variable_arg(Sema* s, u32 tmpl, u32 parent, u32 param, const TArg* b
     Why w = Why::None;
     TArg value = {};
     if (!decl_value_any(s, static_cast<u32>(in.value), static_cast<u32>(in.value >> 32), &v, &w)) {
+        // (A variable that is not const, of a class that holds nothing, "E g; W<g>": its value is the one any object of it has.)
+        TArg empty = {};
+        if (empty_object_arg(s, canonical(s, in.type) & ~kQualMask, &empty)) return convert_arg(s, tmpl, parent, param, bound, count, empty, out, why);
         *out = dependent_arg(w == Why::None ? Why::Constant : w);
         return true;
     }
@@ -678,6 +687,8 @@ struct Deduction {
                              //   "T&&" of one is not a forwarding reference, [temp.deduct.call]/3
     u64 written_packs;       // the packs (by slot) whose first elements are written, "f<int>(t)":
                              //   a longer pack deduced that starts with them extends them
+    u64 from_bound;          // the type parameters (by slot) that were given size_t by an array bound, "T n" of "int (&)[n]":
+                             //   another argument's type for them wins
     bool ordering;           // two templates are ordered: the other's parameters are unique
                              //   invented values, which no expression of this one's stands for
 };
@@ -700,6 +711,11 @@ bool bind_slot(Deduction* d, int slot, const TArg& arg) {
     }
     // (A type written for the parameter, "f<C>(x)", may be as written, not its canonical form:
     // the same type all the same.)
+    if (have->kind == ArgKind::Type && arg.kind == ArgKind::Type && ((d->from_bound >> (slot & 63)) & 1) != 0 && canonical(d->s, have->type) != canonical(d->s, arg.type)) {
+        *have = arg;
+        d->from_bound &= ~(u64{1} << (slot & 63));
+        return true;
+    }
     if (have->kind == ArgKind::Type && arg.kind == ArgKind::Type && have->type != arg.type) return canonical(d->s, have->type) == canonical(d->s, arg.type);
     // (A pack whose first elements are written, "accept_tuple<int>(t3)" of a tuple<int, float,
     // double>: the deduced pack, if it starts with them, [temp.arg.explicit]/9.)
@@ -919,7 +935,19 @@ bool deduce_type(Deduction* d, QualType pattern, QualType arg, u32 depth) {
                     TArg converted = {};
                     const DeclSyntax* sx = syntax_or_null(s, pt.b);
                     QualType type = sx != nullptr && sx->spec_first != 0 ? read_type_id(s, sx->spec_first, sx->spec_end, Env{0, pt.b}) : 0;
-                    if (type == 0 || is_unresolved(s, type)) type = type_builtin(s, Builtin::ULongLong);
+                    if (type == 0 || is_unresolved(s, type)) {
+                        // (A bound whose parameter is typed by another, "template <class T, T n> void h(int (&)[n])":
+                        // that one is the type of a bound, size_t, [temp.deduct.type]/17.)
+                        const Type declared = type != 0 ? type_of(s, canonical(s, type)) : Type{};
+                        int type_slot = declared.kind == TypeKind::Param ? slot_of(d, declared.a) : -1;
+                        if (type_slot >= 0 && d->slots[type_slot].kind == ArgKind::Type) {
+                            type = d->slots[type_slot].type;  // (deduced from another argument: any integer type takes a bound)
+                        } else {
+                            type = type_builtin(s, Builtin::ULongLong);
+                            if (type_slot >= 0 && !bind_slot(d, type_slot, type_arg(type))) return false;
+                            if (type_slot >= 0) d->from_bound |= u64{1} << (type_slot & 63);
+                        }
+                    }
                     if (!convert_value(s, type, bound, &converted)) converted = bound;
                     if (!bind_slot(d, slot, converted)) return false;
                 }
@@ -931,6 +959,35 @@ bool deduce_type(Deduction* d, QualType pattern, QualType arg, u32 depth) {
         case TypeKind::Function: {
             const u16 mask = kTypeVariadic | kTypeConst | kTypeVolatile | kTypeRefLValue | kTypeRefRValue;
             if (at.kind != TypeKind::Function || ((at.flags ^ pt.flags) & mask) != 0) return false;
+            if (pt.flags & kTypeNoexceptParam) {
+                // "noexcept(E)": E is whether the argument does not throw.
+                int slot = slot_of(d, pt.d);
+                if (slot >= 0) {
+                    TArg bound = {};
+                    if (at.flags & kTypeNoexceptParam) {
+                        bound.kind = ArgKind::ValueParam;
+                        bound.value = at.d;
+                    } else {
+                        bound.kind = ArgKind::Value;
+                        bound.value = (at.flags & kTypeNoexcept) ? 1 : 0;
+                        TArg converted = {};
+                        const DeclSyntax* sx = syntax_or_null(s, pt.d);
+                        QualType type = sx != nullptr && sx->spec_first != 0 ? read_type_id(s, sx->spec_first, sx->spec_end, Env{0, pt.d}) : 0;
+                        // (Only a parameter of type bool is deduced, [temp.deduct.type]/12: any other leaves it for the call to fail.)
+                        const Type declared = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type) : Type{};
+                        if (declared.kind == TypeKind::Builtin && declared.builtin == Builtin::Bool && convert_value(s, type, bound, &converted)) {
+                            bound = converted;
+                        } else {
+                            slot = -1;
+                        }
+                    }
+                    if (slot >= 0 && !bind_slot(d, slot, bound)) return false;
+                }
+            } else if (at.flags & kTypeNoexceptParam) {
+                return false;
+            }
+            // (A pattern that does not throw takes only a function type that does not; one that may, either.)
+            if ((pt.flags & kTypeNoexcept) && !(at.flags & kTypeNoexcept)) return false;
             if (!deduce_type(d, pt.a, at.a, depth + 1)) return false;
             for (u32 i = 0; i < pt.c; ++i) {
                 QualType pp = s->type_lists.data[pt.b + i];
@@ -1058,6 +1115,7 @@ void deduction_begin(Sema* s, Deduction* d, u32 spec) {
     // (Each field: a Deduction may be in scratch memory that is not zeroed.)
     d->class_params = false;
     d->written_packs = 0;
+    d->from_bound = 0;
     d->ordering = false;
 }
 
@@ -3135,6 +3193,72 @@ bool function_template_again(Sema* s, u32 a, u32 b) {
     return deducible_from(s, a, b, at.c) && deducible_from(s, b, a, at.c) && reference_qualifier_order(s, a, b, at.c) == 0;
 }
 
+// Whether type `x` (of the first template) and `y` (of the second) are the same type with the
+// templates' parameters standing for each other by position: only the plain forms, anything
+// else is "not known to be".
+static bool same_by_position(Sema* s, QualType x, QualType y, const Deduction& da, const Deduction& db, u32 depth) {
+    if (x == 0 || y == 0 || depth > 16) return false;
+    if ((qt_quals(x) & kQualMask) != (qt_quals(y) & kQualMask)) return false;
+    const Type& tx = type_of(s, x & ~kQualMask);
+    const Type& ty = type_of(s, y & ~kQualMask);
+    if (tx.kind != ty.kind || tx.flags != ty.flags) return false;
+    switch (tx.kind) {
+        case TypeKind::Builtin: return tx.builtin == ty.builtin;
+        case TypeKind::Pointer: case TypeKind::LValueRef: case TypeKind::RValueRef: return same_by_position(s, tx.a, ty.a, da, db, depth + 1);
+        case TypeKind::Array: return tx.b == ty.b && same_by_position(s, tx.a, ty.a, da, db, depth + 1);
+        // (A class that is not an instance of a template: the arguments of one may differ in ways not known here.)
+        case TypeKind::Record: case TypeKind::Enum: return tx.a == ty.a && tx.d == 0 && ty.d == 0 && !(s->p->decls.data[tx.a].flags & (kDeclTemplated | kDeclSpecialization));
+        case TypeKind::Param: {
+            u32 i = 0;
+            u32 j = 0;
+            while (i < da.count && da.params[i] != tx.a) ++i;
+            while (j < db.count && db.params[j] != ty.a) ++j;
+            return i < da.count && i == j && j < db.count;
+        }
+        default: return false;
+    }
+}
+
+// Whether two function templates are the same one declared twice, so that defining both is a
+// redefinition: function_template_again, and the parameter and return types are the same with
+// the template parameters in the same places (not "f(T, U)" and "f(U, T)"). Only the plain
+// forms of types are known to be the same.
+bool function_template_redefined(Sema* s, u32 a, u32 b) {
+    if (!function_template_again(s, a, b)) return false;
+    const Parser* p = s->p;
+    QualType a_type = decl_type_written(s, p->decls.data[a].target);
+    QualType b_type = decl_type_written(s, p->decls.data[b].target);
+    if (a_type == 0 || b_type == 0) return false;
+    const Type at = type_of(s, type_of(s, a_type).canonical);
+    const Type bt = type_of(s, type_of(s, b_type).canonical);
+    if (at.kind != TypeKind::Function || bt.kind != TypeKind::Function || at.c != bt.c) return false;
+    Deduction da = {};
+    Deduction db = {};
+    deduction_begin(s, &da, a);
+    deduction_begin(s, &db, b);
+    if (da.count != db.count || ((at.flags ^ bt.flags) & kTypeVariadic)) return false;
+    // (A parameter declared "auto", or "True auto": a parameter of the template that is not in its list, possibly constrained.)
+    for (u32 which = 0; which < 2; ++which) {
+        u32 fn = p->decls.data[which == 0 ? a : b].target;
+        u32 open = p->decls.data[fn].tok + 1;
+        if (!tok_is(s, open, Tok::LParen)) return false;
+        u32 close = skip_group(s, open, p->toks.count);
+        for (u32 tok = open; tok < close; ++tok) {
+            if (kw_at(s, tok) == Kw::auto_) return false;
+        }
+    }
+    // (Constraints are compared by their concept's name alone: not known to be the same here, "same_as<bool>" and "same_as<int>".)
+    for (u32 i = 0; i < da.count; ++i) {
+        if (param_constraint_word(s, da.params[i]) != 0 || param_constraint_word(s, db.params[i]) != 0) return false;
+    }
+    if (leading_requires(s, p->decls.data[a].target) != 0 || leading_requires(s, p->decls.data[b].target) != 0) return false;
+    if (!same_by_position(s, at.a, bt.a, da, db, 0)) return false;
+    for (u32 i = 0; i < at.c; ++i) {
+        if (!same_by_position(s, s->type_lists.data[at.b + i], s->type_lists.data[bt.b + i], da, db, 0)) return false;
+    }
+    return true;
+}
+
 // Whether the constraint at `node` has, among the parts it is a conjunction of, an atomic one
 // of its own: not a concept's name ("C<T>" is the concept's own constraint, which another
 // template's may share). Such a part is in no other template's constraints, so they cannot
@@ -4733,7 +4857,7 @@ u32 sema_friend_template_definition(Sema* s, u32 fn, u32 inst, u32* out) {
         if (body == 0 || p->nodes.data[body].kind != NodeKind::Body || !same_template_params(s, tmpl, x)) continue;
         u32 made = function_template_inst(s, x, 0, s->targs.data + in.first_bind, in.bind_count);
         QualType other = decl_type(s, xd.target, made);
-        if (other == 0 || is_unresolved(s, other) || canonical(s, other) != canonical(s, type)) continue;
+        if (other == 0 || is_unresolved(s, other) || type_without_noexcept(s, other) != type_without_noexcept(s, type)) continue;
         *out = made;
         return xd.target;
     }
@@ -5829,6 +5953,12 @@ bool variable_template_instance(Sema* s, u32 tmpl, u32 parent, const TArg* args,
             in->bind_count = chosen.bind_count;
         } else if (ti->definition != 0) {
             in->pattern = p->decls.data[ti->definition].target;
+            in->first_bind = in->first_arg;
+            in->bind_count = in->arg_count;
+        } else if (p->decls.data[tmpl].kind == DeclKind::VarTemplate && p->decls.data[tmpl].target != 0) {
+            // (Only declared, "template <class T> extern T pi;": the declaration is the pattern, and the
+            // variable is one that is defined elsewhere.)
+            in->pattern = p->decls.data[tmpl].target;
             in->first_bind = in->first_arg;
             in->bind_count = in->arg_count;
         } else {

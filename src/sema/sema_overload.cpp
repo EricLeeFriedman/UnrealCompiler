@@ -3002,7 +3002,8 @@ static u32 block_operator_usings(Sema* s, u32 from, u32 before, u32 name, u32* o
             if (d.kind == DeclKind::UsingDecl && (d.flags & kDeclLocal) && d.name >= kNameSpecial && d.target != 0) s->local_operator_usings = 2;
         }
     }
-    if (s->local_operator_usings != 2 || from == 0 || before == 0 || name < kNameSpecial) return 0;
+    // (A literal operator is found by its own lookup, which a using-declaration in the block already hides the outer ones for.)
+    if (s->local_operator_usings != 2 || from == 0 || before == 0 || name < kNameSpecial || name == kNameLiteralOperator) return 0;
     u32 count = 0;
     for (u32 c = p->decls.data[from].first_child; c != 0 && count < cap; c = p->decls.data[c].next) {
         const Decl& d = p->decls.data[c];

@@ -1878,7 +1878,12 @@ QualType read_declarator(Reader* r, QualType base, bool* has_name) {
         }
         if (tok.kind == Tok::Amp || tok.kind == Tok::AmpAmp) {
             ++r->pos;
-            base = type_reference(s, base, tok.kind == Tok::AmpAmp);
+            // (A reference to void, "T&" of a T that is void: no type; in a substitution a failure. Not of a pattern a pack is expanded
+            // in, "Args&&...", whose pack may be empty, nor of a parameter written with a name, "_Callable&& _Obj" of a
+            // function template's own parameter, which deduction decides.)
+            const Type& referee = canonical_type(s, base);
+            if (!is_unresolved(s, base) && referee.kind == TypeKind::Builtin && referee.builtin == Builtin::Void && !tok_is(s, r->pos, Tok::Ellipsis)) base = type_unresolved(s, Why::Substitution, t);
+            else base = type_reference(s, base, tok.kind == Tok::AmpAmp);
             read_pointer_quals(r);
             continue;
         }

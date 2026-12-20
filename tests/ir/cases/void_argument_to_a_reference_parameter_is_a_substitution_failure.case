@@ -1,0 +1,22 @@
+// "f(g())" for "f(T&&)" and a g that returns void would make T void and "void&&", no type: a
+// partial specialization whose argument is that call is not a match, whatever its base class.
+template <class T> struct Add { using type = T&&; };
+template <> struct Add<void> { using type = void; };
+template <class T> typename Add<T>::type declval() noexcept;
+struct Invoker {
+    template <class C, class... A>
+    static auto call(C&& obj, A&&... args) -> decltype(static_cast<C&&>(obj)(static_cast<A&&>(args)...));
+};
+template <class...> using void_t = void;
+template <class R> struct Common { using type = R; };
+template <class V, class F, class A> struct Traits { static constexpr bool callable = false; };
+template <class F, class A> struct Traits<void_t<decltype(Invoker::call(declval<F>(), declval<A>()))>, F, A>
+    : Common<decltype(Invoker::call(declval<F>(), declval<A>()))> {
+    static constexpr bool callable = true;
+};
+struct Fn { int operator()(int a) const { return a + 1; } };
+int run() {
+    Traits<void, void, int> none{};
+    Traits<void, Fn, int> some{};
+    return (none.callable ? 100 : 0) + (some.callable ? 1 : 0);
+}

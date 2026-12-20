@@ -741,6 +741,7 @@ struct Sema {
     SemaStats stats;
     Array<SemaDiag> diags;        // what sema_report was given: empty unless the program is wrong
     u32 error_count;              // the errors among them
+    HashMap<u32, u32> declared_first;  // the first token any declaration of a name is at (built with declared_names)
     HashMap<u32, u32> declared_names;  // every name some declaration has, by identifier: built the first time a name is
     u32 open_records[64];            // the records init_fields is making now, to stop one that makes itself
     u32 open_record_count;
@@ -762,6 +763,8 @@ bool sema_name_is_declared(Sema* s, u32 ident);
 // Like it, but false for a name that only variables and parameters of blocks and functions have (the parser
 // looked those up by scope, so a use it left unresolved is outside them).
 bool sema_name_is_declared_outside_blocks(Sema* s, u32 ident);
+// Whether every declaration of the name is after token `tok` (and there is one): not found where `tok` is used.
+bool sema_name_declared_only_after(Sema* s, u32 ident, u32 tok);
 // Our own wording for a diagnostic.
 const char* sema_diag_text(DiagCode code);
 

@@ -606,6 +606,7 @@ SemaCXX/ms-iunknown-template-function.cpp
 SemaCXX/ms_integer_suffix.cpp
 SemaCXX/new-delete-predefined-decl-2.cpp
 SemaCXX/new-delete-predefined-decl.cpp
+SemaCXX/no-implicit-builtin-decls.cpp
 SemaCXX/no-warn-composite-pointer-type.cpp
 SemaCXX/nothrow-as-noexcept-ctor.cpp
 SemaCXX/nullability-declspec.cpp

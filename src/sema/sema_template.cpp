@@ -306,7 +306,13 @@ bool convert_value(Sema* s, QualType param_type, const TArg& in, TArg* out) {
         return true;
     }
     if (ct.kind == TypeKind::Builtin) {
-        if (ct.builtin == Builtin::Bool) {
+        if (ct.builtin == Builtin::NullPtr) {
+            // "template <decltype(nullptr)>" given "nullptr": its one value.
+            if (in.reserved != 0 || in.type == 0) return false;
+            const Type& given = canonical_type(s, in.type);
+            if (!(given.kind == TypeKind::Builtin && given.builtin == Builtin::NullPtr)) return false;
+            bits = 0;
+        } else if (ct.builtin == Builtin::Bool) {
             bits = bits != 0 ? 1 : 0;
         } else if (builtin_is_integer(ct.builtin)) {
             u32 size = builtin_size(ct.builtin);

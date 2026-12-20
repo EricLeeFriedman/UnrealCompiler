@@ -12942,6 +12942,17 @@ QualType decltype_type(Sema* s, u32 tok, Env env, bool* invalid) {
                     QualType deduced = body_auto_type(&t, decl);
                     if (deduced != 0 && !is_unresolved(s, deduced)) out = deduced;
                 }
+            } else if (kind == DeclKind::Binding) {
+                // A structured binding: the type of the member (or element) it names, as the member is declared
+                // ([dcl.type.decltype]), with the cv of the object it is a part of (a mutable member without const).
+                BindingOf b = {};
+                if (binding_of(&t, decl, &b) && (b.kind == kBindField || b.kind == kBindArray)) {
+                    QualType declared = b.kind == kBindField ? expr_decl_type(s, b.field, b.field_inst) : b.value.type;
+                    if (declared != 0 && !is_unresolved(s, declared)) {
+                        TypeKind dk = canonical_type(s, declared).kind;
+                        out = b.kind == kBindField && dk != TypeKind::LValueRef && dk != TypeKind::RValueRef && b.value.type != 0 ? canonical(s, b.value.type) : canonical(s, declared);
+                    }
+                }
             } else if (kind == DeclKind::Enumerator) {
                 // An enumerator: its enumeration, "decltype(T::F)" of a scoped enum a template declares.
                 Expr e = type_expr(&t, *kept, 0);

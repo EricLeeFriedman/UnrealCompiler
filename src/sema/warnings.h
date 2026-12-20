@@ -19,10 +19,11 @@ enum : u32 {
     kWarnDeprecated = kWarnDeprecatedCopyDeclared | kWarnDeprecatedCopyProvided | kWarnDeprecatedDtorDeclared | kWarnDeprecatedDtorProvided,
     kWarnImplicitFallthrough = 1u << 1,
     kWarnIgnoredAttributes = 1u << 7,  // -Wignored-attributes: an attribute put where it does nothing
+    kWarnReturnType = 1u << 9,  // -Wreturn-type: "return;" in a function that returns a value (an error in clang unless this is turned off)
     kWarnUnusedValue = 1u << 8,  // -Wunused-value: an expression statement whose value is not used
     kWarnFormat = 1u << 6,  // -Wformat: printf-like calls
     kWarnAll = kWarnUnusedVariable | kWarnFormat,  // (-Wall, -Wextra)
-    kWarnEverything = kWarnUnusedVariable | kWarnImplicitFallthrough | kWarnDeprecated | kWarnFormat | kWarnIgnoredAttributes | kWarnUnusedValue,
+    kWarnEverything = kWarnUnusedVariable | kWarnImplicitFallthrough | kWarnDeprecated | kWarnFormat | kWarnIgnoredAttributes | kWarnUnusedValue | kWarnReturnType,
 };
 
 // `flag` is one command-line argument ("-Wunused-variable", "-Wno-unused"); returns `warnings` with it applied.
@@ -32,7 +33,7 @@ inline u32 sema_apply_warning_flag(u32 warnings, Str flag) {
         u32 bits;
     };
     static const Named kNamed[] = {
-        {"unused-variable", kWarnUnusedVariable}, {"unused", kWarnUnusedVariable | kWarnUnusedValue}, {"unused-value", kWarnUnusedValue}, {"format", kWarnFormat}, {"format-insufficient-args", kWarnFormat},
+        {"unused-variable", kWarnUnusedVariable}, {"unused", kWarnUnusedVariable | kWarnUnusedValue}, {"unused-value", kWarnUnusedValue}, {"return-type", kWarnReturnType}, {"format", kWarnFormat}, {"format-insufficient-args", kWarnFormat},
         {"format-extra-args", kWarnFormat}, {"all", kWarnAll}, {"extra", kWarnAll}, {"everything", kWarnEverything},
         {"implicit-fallthrough", kWarnImplicitFallthrough}, {"ignored-attributes", kWarnIgnoredAttributes},
         {"deprecated", kWarnDeprecated}, {"deprecated-copy", kWarnDeprecatedCopyDeclared | kWarnDeprecatedCopyProvided},

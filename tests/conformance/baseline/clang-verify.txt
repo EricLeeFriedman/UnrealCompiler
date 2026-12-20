@@ -80,6 +80,7 @@ CXX/dcl.dcl/basic.namespace/namespace.def/p2.cpp
 CXX/dcl.dcl/basic.namespace/namespace.def/p8.cpp
 CXX/dcl.dcl/basic.namespace/namespace.udecl/p10.cpp
 CXX/dcl.dcl/basic.namespace/namespace.udecl/p13.cpp
+CXX/dcl.dcl/basic.namespace/namespace.udecl/p6-cxx11.cpp
 CXX/dcl.dcl/basic.namespace/namespace.udir/p6.cpp
 CXX/dcl.dcl/dcl.attr/dcl.attr.unused/p1.cpp
 CXX/dcl.dcl/dcl.attr/dcl.attr.unused/p4.cpp
@@ -434,6 +435,7 @@ Sema/pragma-pack-4.c
 Sema/pragma-pack-5.c
 Sema/pragma-pack-6.c
 Sema/redefinition-same-header.c
+Sema/return-non-void.c
 Sema/return-silent.c
 Sema/source_location.c
 Sema/struct-cast.c
@@ -482,6 +484,7 @@ SemaCXX/PR57778.cpp
 SemaCXX/PR6562.cpp
 SemaCXX/PR6618.cpp
 SemaCXX/PR68885.cpp
+SemaCXX/PR8012.cpp
 SemaCXX/PR86790.cpp
 SemaCXX/PR9884.cpp
 SemaCXX/PR9902.cpp

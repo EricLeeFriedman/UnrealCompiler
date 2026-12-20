@@ -8557,6 +8557,14 @@ static void check_declaration_forms(Sema* s, u32 decl) {
         return;
     }
     if ((d.flags & kDeclTemplated) || decl_is_dependent(s, decl)) return;
+    if (d.kind == DeclKind::UsingDecl && d.target != 0 && p->decls.data[d.target].kind == DeclKind::Namespace) {
+        sema_report(s, d.tok, DiagSeverity::Error, DiagCode::UsingNamespaceDeclaration);
+        return;
+    }
+    if (d.kind == DeclKind::Param && d.name >= kNameOperatorTok) {
+        sema_report(s, d.tok, DiagSeverity::Error, DiagCode::OperatorAsParameterName);
+        return;
+    }
     if (d.kind == DeclKind::Param) {
         if (p->lang_c && d.init != 0) {
             sema_report(s, d.tok, DiagSeverity::Error, DiagCode::CDefaultArgument);
@@ -9523,6 +9531,20 @@ Expr conditional_of(Sema* s, const Expr& a, const Expr& b, bool* invalid) {
             // (Each made from the other, "c ? tuple<const int&>{} : tuple<int>{}": ill-formed,
             // [expr.cond]/4.)
             if (to_a.kind == Overload::Chosen && to_b.kind == Overload::Chosen) *invalid = true;
+            if (not_a && not_b) {
+                // Neither converts to the other, [expr.cond]/6: the built-in operator of the types each
+                // converts to is what is chosen, "c ? c1 : c2" of two classes whose one conversion is to int.
+                Expr from_a = {};
+                Expr from_b = {};
+                if (class_scalar_conversion(s, a, false, &from_a) == 1 && class_scalar_conversion(s, b, false, &from_b) == 1 && from_a.type != 0 && from_b.type != 0 &&
+                    !is_unresolved(s, from_a.type) && !is_unresolved(s, from_b.type)) {
+                    const Type fa = canonical_type(s, from_a.type);
+                    const Type fb = canonical_type(s, from_b.type);
+                    if ((is_arithmetic(fa) || fa.kind == TypeKind::Enum) && (is_arithmetic(fb) || fb.kind == TypeKind::Enum)) {
+                        return conditional_of(s, prvalue(canonical(s, from_a.type) & ~kQualMask), prvalue(canonical(s, from_b.type) & ~kQualMask), invalid);
+                    }
+                }
+            }
         }
         return unknown();
     }
@@ -12635,6 +12657,12 @@ QualType decltype_type(Sema* s, u32 tok, Env env, bool* invalid) {
         if (trailing) return trailing_decltype(s, tok, fn, env, *kept, invalid);
         const Node& n = p->nodes.data[*kept];
         const Scope& around = p->scopes.data[p->decls.data[fn].scope];
+        if (env.inst == 0 && n.kind == NodeKind::Name && n.ref != 0 && n.ref != fn && p->decls.data[n.ref].kind == DeclKind::Function &&
+            !(p->decls.data[n.ref].flags & kDeclTemplated) && (n.extra == 0 || n.extra == n.tok)) {
+            // A function, in the parameters of another, "void f(decltype(foo)*)": its function type.
+            QualType type = decl_type(s, n.ref, 0);
+            return type != 0 && !is_unresolved(s, type) ? type : 0;
+        }
         if (env.inst == 0 && env.of == fn && n.kind == NodeKind::Name && (n.extra == 0 || n.extra == n.tok) && around.kind == ScopeKind::Class &&
             around.owner != 0 && tok_at(s, n.tok).kind == Tok::Identifier) {
             // A data member of the function's class, "const decltype(Input)& GetInput() const"
@@ -16720,17 +16748,18 @@ static void check_return_values(Sema* s, Typer* t, QualType type, u32 node, u32 
 
 // In C, the expressions a function body has as statements: an expression statement, a condition, a "return" operand, typed
 // as an expression in a body is, so that the errors found in them are found here (a name that is declared nowhere).
-static void type_c_statements(Sema* s, Typer* t, u32 node, u32 depth) {
+static void type_c_statements(Sema* s, Typer* t, u32 node, u32 depth, bool returns_value) {
     const Parser* p = s->p;
     for (; node != 0; node = p->nodes.data[node].next) {
         const Node& n = p->nodes.data[node];
         switch (n.kind) {
             case NodeKind::Return:
                 if (n.first != 0) type_expr(t, n.first, 0);
+                else if (returns_value && (s->options.warnings & kWarnReturnType)) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::ReturnWithoutValue);
                 continue;
             case NodeKind::Body: case NodeKind::Compound: case NodeKind::If: case NodeKind::Switch: case NodeKind::While: case NodeKind::Do:
             case NodeKind::For: case NodeKind::Label: case NodeKind::Case: case NodeKind::Default:
-                if (depth < 100) type_c_statements(s, t, n.first, depth + 1);
+                if (depth < 100) type_c_statements(s, t, n.first, depth + 1, returns_value);
                 break;
             default:
                 if (n.kind >= NodeKind::Number && n.kind < NodeKind::Type && n.kind != NodeKind::Lambda && n.kind != NodeKind::StmtExpr) type_expr(t, node, 0);
@@ -16745,7 +16774,16 @@ static void check_c_function_bodies(Sema* s, u32 decl) {
     if (!p->lang_c || d.kind != DeclKind::Function || d.init == 0 || p->nodes.data[d.init].kind != NodeKind::Body || (d.flags & kDeclHidden)) return;
     Typer t = {};
     typer_begin(s, &t, decl);
-    type_c_statements(s, &t, d.init, 0);
+    bool returns_value = false;
+    QualType ft = decl_type(s, decl, 0);
+    if (ft != 0 && !is_unresolved(s, ft) && canonical_type(s, ft).kind == TypeKind::Function) {
+        QualType rt = canonical_type(s, ft).a;
+        if (rt != 0 && !is_unresolved(s, rt)) {
+            const Type& r = canonical_type(s, rt);
+            returns_value = r.kind == TypeKind::Pointer || (r.kind == TypeKind::Builtin && r.builtin != Builtin::Void);
+        }
+    }
+    type_c_statements(s, &t, d.init, 0, returns_value);
 }
 
 static void check_returns(Sema* s, u32 decl) {

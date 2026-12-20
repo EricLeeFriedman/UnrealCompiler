@@ -1814,6 +1814,8 @@ bool mangle_function(Mangler* m, u32 fn) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[fn];
     QualType type = decl_type(s, fn, m->inst);
+    // (A function declared in a function template's body whose type names no parameter: as written.)
+    if ((type == 0 || is_unresolved(s, type)) && m->inst == 0 && (d.flags & kDeclLocal)) type = decl_type_written(s, fn);
     if (type == 0 || is_unresolved(s, type)) return false;
     Type ft = canonical_type(s, type);
     if (ft.kind != TypeKind::Function) return false;
@@ -1859,7 +1861,8 @@ bool mangle_function(Mangler* m, u32 fn) {
         u32 steps = 0;
         while (placed_scope != 0 && steps++ < 256 &&
                (p->scopes.data[placed_scope].kind == ScopeKind::Block || p->scopes.data[placed_scope].kind == ScopeKind::Function ||
-                p->scopes.data[placed_scope].kind == ScopeKind::Class || p->scopes.data[placed_scope].kind == ScopeKind::Redirect)) {
+                p->scopes.data[placed_scope].kind == ScopeKind::Class || p->scopes.data[placed_scope].kind == ScopeKind::Redirect ||
+                p->scopes.data[placed_scope].kind == ScopeKind::TemplateParams)) {
             placed_scope = p->scopes.data[placed_scope].parent;
         }
         if (placed_scope == 0 || p->scopes.data[placed_scope].kind != ScopeKind::Namespace) return false;
@@ -2733,7 +2736,13 @@ static bool mangle_uncached(Sema* s, u32 decl, u32 inst, Arena* out) {
     bool local_extern = d.kind == DeclKind::Var && (d.flags & kDeclLocal) && !(d.flags & (kDeclHidden | kDeclLambda)) && variable_is_extern(s, decl);
     if ((d.flags & (kDeclLocal | kDeclHidden | kDeclLambda)) && !local_function && !local_extern) return false;
     // A member of a class template, or a function template's function, is named in an instance.
-    if (inst == 0 && ((d.flags & kDeclTemplated) || decl_is_dependent(s, decl))) return false;
+    // (Except a function declared in a function template's body whose type names no template parameter: it is the namespace's.)
+    bool same_everywhere = false;
+    if (local_function) {
+        QualType written = decl_type_written(s, decl);
+        same_everywhere = written != 0 && !is_unresolved(s, written);
+    }
+    if (inst == 0 && ((d.flags & kDeclTemplated) || decl_is_dependent(s, decl)) && !same_everywhere) return false;
     for (u32 i = inst; i != 0; i = s->insts.data[i].parent) {
         const Inst& in = s->insts.data[i];
         if (in.flags & (kInstDependent | kInstRaw)) return false;

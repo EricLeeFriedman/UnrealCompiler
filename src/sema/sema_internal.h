@@ -461,6 +461,7 @@ struct Typer {
     Sema* s;
     Env env;            // the function being read
     u32 function;
+    u32 use_tok;        // the name being typed as a value, so a function declared in a block after it is not seen: 0 elsewhere
     u32 cls;            // the class the function is a member of: its definition, or 0
     u32 cls_inst;
     bool is_const;      // a const member function

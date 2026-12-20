@@ -1,0 +1,11 @@
+// "template <class T, T n> void h(int (&)[n])": the bound is size_t, and T is that; where T is
+// deduced from another argument the bound converts to it.
+template <class T, T n> int h(int (&)[n]) { return static_cast<int>(n); }
+template <class T, T n> int f(T, int (&)[n]) { return static_cast<int>(n); }
+template <class T, T n> int g(int (&)[n], T) { return static_cast<int>(n); }
+
+int run() {
+  const int i = 42;
+  int ar[i];
+  return h(ar) + f(i, ar) + g(ar, i);
+}

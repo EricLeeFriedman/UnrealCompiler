@@ -6051,7 +6051,6 @@ bool member_in_unrelated_bases(Sema* s, u32 class_decl, u32 inst, u32 name) {
     u32 count = 0;
     if (!class_bases(s, def, env, &bases, &count, &why)) return false;
     u32 owners[8] = {};
-    u32 decls[8] = {};
     u32 found = 0;
     for (u32 i = 0; i < count; ++i) {
         if (bases[i].is_virtual || bases[i].inst != 0 || found >= 8 || (p->decls.data[bases[i].decl].flags & (kDeclTemplated | kDeclSpecialization))) return false;
@@ -6065,7 +6064,6 @@ bool member_in_unrelated_bases(Sema* s, u32 class_decl, u32 inst, u32 name) {
         u32 owner = p->scopes.data[dd.scope].owner;
         if (owner == 0 || p->decls.data[owner].kind != DeclKind::Class || (p->decls.data[owner].flags & (kDeclTemplated | kDeclSpecialization))) return false;
         owners[found] = owner;
-        decls[found] = d;
         ++found;
     }
     if (found < 2) return false;

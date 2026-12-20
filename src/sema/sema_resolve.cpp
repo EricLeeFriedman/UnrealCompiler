@@ -1844,6 +1844,26 @@ bool number_expression(Sema* s, u32 node) {
     }
 }
 
+// Whether the type that ends at token `at` (a "&" or "&&") is the first argument of a template's name, "void_t<T&>": where
+// "void&" is a failed substitution. Not of a cast's, "static_cast<T&&>(x)", nor a parameter's, whose function template's
+// own parameter deduction decides.
+static bool first_template_argument(Sema* s, u32 at) {
+    u32 q = at;
+    for (u32 steps = 0; q > 0 && steps < 16; ++steps) {
+        const PpToken& z = tok_at(s, q - 1);
+        if (z.kind == Tok::Identifier || z.kind == Tok::ColonColon) {
+            --q;
+            continue;
+        }
+        break;
+    }
+    if (q < 2 || !tok_is(s, q - 1, Tok::Less)) return false;
+    const PpToken& name = tok_at(s, q - 2);
+    if (name.kind != Tok::Identifier) return false;
+    Kw k = kw_of(name);
+    return k != Kw::static_cast_ && k != Kw::dynamic_cast_ && k != Kw::const_cast_ && k != Kw::reinterpret_cast_;
+}
+
 QualType read_declarator(Reader* r, QualType base, bool* has_name) {
     Sema* s = r->s;
     // Pointer operators, applied in order.
@@ -1860,9 +1880,10 @@ QualType read_declarator(Reader* r, QualType base, bool* has_name) {
         if (tok.kind == Tok::Amp || tok.kind == Tok::AmpAmp) {
             ++r->pos;
             // (A reference to void, "T&" of a T that is void: no type; in a substitution a failure. Not of a pattern a pack is expanded
-            // in, "Args&&...", whose pack may be empty.)
+            // in, "Args&&...", whose pack may be empty, nor of a parameter written with a name, "_Callable&& _Obj" of a
+            // function template's own parameter, which deduction decides.)
             const Type& referee = canonical_type(s, base);
-            if (!is_unresolved(s, base) && referee.kind == TypeKind::Builtin && referee.builtin == Builtin::Void && !tok_is(s, r->pos, Tok::Ellipsis)) base = type_unresolved(s, Why::Substitution, t);
+            if (!is_unresolved(s, base) && referee.kind == TypeKind::Builtin && referee.builtin == Builtin::Void && !tok_is(s, r->pos, Tok::Ellipsis) && first_template_argument(s, t)) base = type_unresolved(s, Why::Substitution, t);
             else base = type_reference(s, base, tok.kind == Tok::AmpAmp);
             read_pointer_quals(r);
             continue;

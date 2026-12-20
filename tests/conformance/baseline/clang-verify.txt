@@ -107,6 +107,7 @@ CXX/drs/cwg273.cpp
 CXX/drs/cwg722.cpp
 CXX/except/except.spec/canonical.cpp
 CXX/except/except.spec/p2-places-1z.cpp
+CXX/except/except.spec/template.cpp
 CXX/expr/expr.cast/p4-0x.cpp
 CXX/expr/expr.cond/p4.cpp
 CXX/expr/expr.const/p3-0x-nowarn.cpp

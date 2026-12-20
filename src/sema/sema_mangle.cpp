@@ -373,7 +373,7 @@ const char* builtin_code(Builtin b) {
 char qualifier_code(u32 quals) { return static_cast<char>('A' + ((quals & kQualConst) ? 1 : 0) + ((quals & kQualVolatile) ? 2 : 0)); }
 
 bool put_type(Mangler* m, QualType type, bool is_parameter);
-bool put_function(Mangler* m, const Type& ft, bool special, u32 fn = 0, bool templated = false);
+bool put_function(Mangler* m, const Type& ft, bool special, u32 fn = 0, bool templated = false, bool in_type = false);
 bool mangle_function(Mangler* m, u32 fn);
 bool put_array_of_arrays(Mangler* m, QualType q);
 bool scope_of_local(const Parser* p, u32 node, u32 var, u32 current, u32* opened, u32* found, u32 depth);
@@ -567,7 +567,7 @@ bool put_template_arg(Mangler* m, const TArg& arg, u32 depth) {
                 } else {
                     put(m, str_lit("$$A6"));
                 }
-                return put_function(m, fc, false, 0);
+                return put_function(m, fc, false, 0, false, true);
             }
             bool pointer = kind == TypeKind::Pointer || kind == TypeKind::LValueRef || kind == TypeKind::RValueRef;
             if (!pointer && (qt_quals(q) & (kQualConst | kQualVolatile))) {
@@ -916,7 +916,7 @@ static void put_written_result(Mangler* m, const WrittenResult& w) {
 // parameters and "Z". `special` for a constructor or destructor, which returns nothing: "@".
 // `fn` is the declaration, where there is one: a parameter that is a pointer keeps the
 // qualifiers it is declared with ("T* const p" is "Q"), which the function's type does not hold.
-bool put_function(Mangler* m, const Type& ft, bool special, u32 fn, bool templated) {
+bool put_function(Mangler* m, const Type& ft, bool special, u32 fn, bool templated, bool in_type) {
     Sema* s = m->s;
     put(m, 'A');  // __cdecl, the only convention on x64
     WrittenResult deduced = fn != 0 && !special ? written_result(s, fn) : WrittenResult{};
@@ -1015,7 +1015,13 @@ bool put_function(Mangler* m, const Type& ft, bool special, u32 fn, bool templat
         }
         put(m, (ft.flags & kTypeVariadic) ? 'Z' : '@');
     }
-    put(m, 'Z');
+    // (A function type that does not throw, as a pointer's or reference's, ends "_E" for the "Z";
+    // a function's own name does not say it.)
+    if (in_type && (ft.flags & kTypeNoexcept)) {
+        put(m, str_lit("_E"));
+    } else {
+        put(m, 'Z');
+    }
     return true;
 }
 
@@ -1241,7 +1247,7 @@ bool put_type(Mangler* m, QualType type, bool is_parameter) {
                 put(m, '6');
                 // (The function type as written, not the canonical one: MSVC keeps a pointer
                 // parameter's own qualifiers in it, "void (*)(void* const)" is "P6AXQEAX@Z".)
-                return put_function(m, written_function(s, type, c.kind, pc), false);
+                return put_function(m, written_function(s, type, c.kind, pc), false, 0, false, true);
             }
             put(m, 'E');  // a 64-bit pointer
             if (qt_quals(q) & kQualRestrict) put(m, 'I');  // __restrict
@@ -1313,7 +1319,7 @@ bool put_type(Mangler* m, QualType type, bool is_parameter) {
             if (mc.flags & kTypeRefLValue) put(m, 'G');
             if (mc.flags & kTypeRefRValue) put(m, 'H');
             put(m, static_cast<char>('A' + ((mc.flags & kTypeConst) ? 1 : 0) + ((mc.flags & kTypeVolatile) ? 2 : 0)));
-            return put_function(m, written_function(s, type, TypeKind::MemberPointer, mc), false);
+            return put_function(m, written_function(s, type, TypeKind::MemberPointer, mc), false, 0, false, true);
         }
         case TypeKind::Record:
         case TypeKind::Enum: {
@@ -1668,7 +1674,7 @@ u32 in_class_declaration(Sema* s, u32 fn, u32 cls, u32 inst) {
         if (x == fn || d.kind != DeclKind::Function || (d.parent != cls && x == named)) continue;
         if (!specialization && (nd.kind == DeclKind::FunctionTemplate) != fn_templated) continue;
         QualType other = decl_type(s, x, inst);
-        if (other == 0 || is_unresolved(s, other) || canonical(s, other) != canonical(s, type)) continue;
+        if (other == 0 || is_unresolved(s, other) || type_without_noexcept(s, other) != type_without_noexcept(s, type)) continue;
         // Conversion functions differ in what they convert to, which their types do not say.
         if (d.name == kNameConversion) {
             QualType a = conversion_target(s, fn, inst);
@@ -1694,7 +1700,7 @@ u32 first_declaration(Sema* s, u32 fn) {
         if (x >= first || d.kind != DeclKind::Function || d.scope != p->decls.data[fn].scope) continue;
         if (d.flags & (kDeclTemplated | kDeclSpecialization)) continue;
         QualType other = decl_type(s, x, 0);
-        if (other != 0 && !is_unresolved(s, other) && canonical(s, other) == canonical(s, type)) first = x;
+        if (other != 0 && !is_unresolved(s, other) && type_without_noexcept(s, other) == type_without_noexcept(s, type)) first = x;
     }
     return first;
 }
@@ -2103,7 +2109,7 @@ u32 sema_redeclarations(Sema* s, u32 decl, u32* out, u32 cap) {
             u32 x = s->special_list.data[at - 1].decl;
             if (x == decl) continue;
             QualType other = decl_type(s, x, 0);
-            if (other == 0 || is_unresolved(s, other) || canonical(s, other) != canonical(s, type)) continue;
+            if (other == 0 || is_unresolved(s, other) || type_without_noexcept(s, other) != type_without_noexcept(s, type)) continue;
             if (same_written_args(s, d.tok, p->decls.data[x].tok) || same_specialization(s, decl, x)) out[count++] = x;
         }
         return count;
@@ -2164,7 +2170,7 @@ u32 sema_redeclarations(Sema* s, u32 decl, u32* out, u32 cap) {
         if (o.flags & kDeclSpecialization) continue;
         if (is_function) {
             QualType other = decl_type(s, x, 0);
-            if (other == 0 || is_unresolved(s, other) || canonical(s, other) != canonical(s, type)) continue;
+            if (other == 0 || is_unresolved(s, other) || type_without_noexcept(s, other) != type_without_noexcept(s, type)) continue;
             if (d.name == kNameConversion) {
                 QualType a = conversion_target(s, decl, 0);
                 QualType b = conversion_target(s, x, 0);

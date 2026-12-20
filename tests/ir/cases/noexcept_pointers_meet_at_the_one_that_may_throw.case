@@ -1,0 +1,20 @@
+// A conditional of two pointers to functions that differ in noexcept alone has the pointer that may
+// throw as its type ([expr.type]/4); so does one of pointers to members.
+void plain() {}
+void quiet() noexcept {}
+struct S {
+  void m() {}
+  void n() noexcept {}
+};
+
+void takes(void (*)()) {}
+void takes_member(void (S::*)()) {}
+
+bool c;
+int run() {
+  takes(c ? plain : quiet);
+  takes(c ? quiet : plain);
+  takes_member(c ? &S::m : &S::n);
+  return __is_convertible(void (*)() noexcept, void (*)()) + __is_convertible(void (S::*)() noexcept, void (S::*)()) +
+         __is_convertible(void (*)(), void (*)() noexcept) + __is_convertible(void (S::*)(), void (S::*)() noexcept);
+}

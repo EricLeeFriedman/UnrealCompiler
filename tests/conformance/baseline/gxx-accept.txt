@@ -4633,6 +4633,7 @@ uninit-pred-4.C
 uninit-pred-loop-1_a.C
 uninit-pred-loop_1.C
 warn/Waddress-2.C
+warn/Waddress-3.C
 warn/Waddress-5.C
 warn/Waddress-6.C
 warn/Waddress-8.C

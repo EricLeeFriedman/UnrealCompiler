@@ -1,0 +1,13 @@
+// A parameter whose type is decltype of a function name, "void f(decltype(foo)*)", and one
+// declared with its name in parentheses after "auto" or a template parameter.
+void foo() {}
+int bar(int x) { return x; }
+
+int takes_function_pointer(decltype(foo)* p) { return p != 0; }
+int takes_other_pointer(decltype(bar)* p) { return p(2); }
+int auto_parenthesised(auto (x)) { return x; }
+template <class T> int template_parenthesised(T (x)) { return x; }
+
+int run() {
+  return takes_function_pointer(foo) + takes_other_pointer(bar) + auto_parenthesised(3) + template_parenthesised(4);
+}

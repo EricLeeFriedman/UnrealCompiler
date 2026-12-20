@@ -1594,6 +1594,14 @@ bool member_pointer_at(Reader* r, u32* cls_end, u32* after) {
     return false;
 }
 
+// Whether a function-type suffix could follow `close`: the parentheses are then a parameter list
+// ("T (U) const", "T (U) -> R"), where a lone name in them is a type.
+static bool is_unresolved_name_ahead(Sema* s, u32 close, u32 end) {
+    if (close >= end) return false;
+    Kw k = kw_at(s, close);
+    return k == Kw::const_ || k == Kw::volatile_ || k == Kw::noexcept_ || tok_is(s, close, Tok::Arrow) || tok_is(s, close, Tok::Amp) || tok_is(s, close, Tok::AmpAmp);
+}
+
 bool is_grouping(Reader* r) {
     Sema* s = r->s;
     u32 n = r->pos + 1;
@@ -1605,6 +1613,11 @@ bool is_grouping(Reader* r) {
     if (t.kind == Tok::LSquare && n + 1 < r->end && tok_is(s, n + 1, Tok::LSquare)) return true;
     u32 close = skip_group(s, r->pos, r->end);
     if (r->name_tok > r->pos && r->name_tok < close) return true;
+    if (t.kind == Tok::Identifier && t.reserved == 0 && close == n + 2 && close <= r->end && s->p->tok_ref.data[n] == 0 && !is_unresolved_name_ahead(s, close, r->end)) {
+        // "void f(auto (x))": a name that no declaration is found for, where a parameter's type
+        // would be one: it is the declaration's own name, in parentheses.
+        return true;
+    }
     if (t.kind == Tok::Identifier && close == n + 2 && close < r->end && tok_is(s, close, Tok::LSquare)) {
         // "V(Transform)[3]": the name a declaration declares, in parentheses of its own, then
         // an array's bound (no function type is followed by one).

@@ -12626,6 +12626,12 @@ QualType decltype_type(Sema* s, u32 tok, Env env, bool* invalid) {
         if (trailing) return trailing_decltype(s, tok, fn, env, *kept, invalid);
         const Node& n = p->nodes.data[*kept];
         const Scope& around = p->scopes.data[p->decls.data[fn].scope];
+        if (env.inst == 0 && n.kind == NodeKind::Name && n.ref != 0 && n.ref != fn && p->decls.data[n.ref].kind == DeclKind::Function &&
+            !(p->decls.data[n.ref].flags & kDeclTemplated) && (n.extra == 0 || n.extra == n.tok)) {
+            // A function, in the parameters of another, "void f(decltype(foo)*)": its function type.
+            QualType type = decl_type(s, n.ref, 0);
+            return type != 0 && !is_unresolved(s, type) ? type : 0;
+        }
         if (env.inst == 0 && env.of == fn && n.kind == NodeKind::Name && (n.extra == 0 || n.extra == n.tok) && around.kind == ScopeKind::Class &&
             around.owner != 0 && tok_at(s, n.tok).kind == Tok::Identifier) {
             // A data member of the function's class, "const decltype(Input)& GetInput() const"

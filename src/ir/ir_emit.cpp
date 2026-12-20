@@ -5730,6 +5730,9 @@ Val function_address(Emit* e, u32 decl, u32 fn_inst, QualType fn_type) {
 // function ("constexpr Fn P = &F;", "Holder::P").
 Val constant_of(Emit* e, QualType type, const Value& value) {
     Sema* s = e->s;
+    // (An address the evaluator holds in its cells, of a string literal or an object, is no number:
+    // its bits are an index there, not the address.)
+    if (value.object != 0) return fail(e, "an address the evaluator holds, as a constant");
     if (!is_function_address(s, value)) {
         Val made = constant(e, type, value.bits);
         if (made.scalar.kind == kInt && made.scalar.bits == 128 && e->why == nullptr) made.text = wide_text(e->scratch, value.bits, made.scalar, constant_negative(value));
@@ -6758,7 +6761,12 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
             Value value = {};
             Why why = Why::None;
             Scalar sc = scalar_of(s, declared);
-            if (sc.kind != kNone && (qt_quals(canonical(s, declared)) & kQualConst) && eval_node(s, node, e->typer.env, &value, &why)) return constant_of(e, typed.type, value);
+            // (Not a pointer to an object, "inline static const TCHAR* const Flag = TEXT("X");" or
+            // "= &G": the evaluator holds such an address in its cells, which is no number, and
+            // the variable the program keeps holds it.)
+            if (sc.kind != kNone && (qt_quals(canonical(s, declared)) & kQualConst) && eval_node(s, node, e->typer.env, &value, &why) && value.object == 0) {
+                return constant_of(e, typed.type, value);
+            }
             if (!made_at_start(e, decl, 0, declared)) return fail(e, "a static inline member that is not made when the program starts");
             kept = true;
         }
@@ -30856,21 +30864,24 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
         u64 member_bits = 0;
         bool inline_member = used.decl != 0 && !var_template && inline_member_value(s, used.decl, used.inst, &member_bits);
         inline_member = inline_member || (used.decl != 0 && !var_template && inline_zero_array_member(s, used.decl, used.inst));
+        // (One declared "thread_local" too, "inline static thread_local int R;" or "template <class T>
+        // thread_local int V;": one for each thread.)
+        bool per_thread = (inline_member || var_template) && has_specifier(s, used.decl, Kw::thread_local_);
         if (inline_member && member_bits != 0) {
             // A static member declared inline (or constexpr) in its class with a number for its
             // value: defined here, and one kept by the program.
             QualType var_type = decl_type(s, used.decl, used.inst);
             Scalar sc = scalar_of(s, var_type);
             // (A floating one's bits are a double's, written in hexadecimal as LLVM takes them.)
-            putf(out, sc.kind == kFloat ? "$\"%.*s\" = comdat any\n\n@\"%.*s\" = linkonce_odr dso_local %s %s 0x%016llX, comdat, align %u\n\n"
-                                        : "$\"%.*s\" = comdat any\n\n@\"%.*s\" = linkonce_odr dso_local %s %s %llu, comdat, align %u\n\n",
-                 S(used.name), S(used.name), (qt_quals(canonical(s, var_type)) & kQualConst) ? "constant" : "global", mem_type(sc),
+            putf(out, sc.kind == kFloat ? "$\"%.*s\" = comdat any\n\n@\"%.*s\" = linkonce_odr dso_local %s%s %s 0x%016llX, comdat, align %u\n\n"
+                                        : "$\"%.*s\" = comdat any\n\n@\"%.*s\" = linkonce_odr dso_local %s%s %s %llu, comdat, align %u\n\n",
+                 S(used.name), S(used.name), per_thread ? "thread_local " : "", (qt_quals(canonical(s, var_type)) & kQualConst) ? "constant" : "global", mem_type(sc),
                  static_cast<unsigned long long>(member_bits), scalar_align(sc));
             continue;
         }
         if (var_template || inline_member) {
             // A variable template's specialization: defined here, zero, and one kept by the program.
-            putf(out, "$\"%.*s\" = comdat any\n\n@\"%.*s\" = linkonce_odr dso_local global ", S(used.name), S(used.name));
+            putf(out, "$\"%.*s\" = comdat any\n\n@\"%.*s\" = linkonce_odr dso_local %sglobal ", S(used.name), S(used.name), per_thread ? "thread_local " : "");
             u64 at = arena_pos(out);
             u32 var_align = 1;
             QualType var_type = decl_type(s, used.decl, used.inst);

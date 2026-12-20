@@ -1,0 +1,16 @@
+int G = 7;
+int Arr[4] = {1, 2, 3, 4};
+struct A { inline static const wchar_t* const P = L"ab"; };
+struct C { inline static const char* const P = "cd"; };
+struct D { inline static const int* const P = &G; };
+namespace N { struct E { inline static const wchar_t* const P{L"e"}; }; }
+struct F { static inline const int* const P = &Arr[2]; };
+struct H { const static inline char* const P = "h"; };
+struct I { inline static const int* const P = Arr; };
+struct Z { inline static const char* const P = nullptr; };
+struct B { static constexpr const wchar_t* P = L"b"; };
+template <class T> struct TT { inline static const char* const P = "t"; };
+int run() {
+    return A::P[1] + C::P[0] * 2 + *D::P * 3 + N::E::P[0] * 4 + *F::P * 5 + H::P[0] * 6 + I::P[3] * 7 + (Z::P == nullptr) * 8 + B::P[0] * 9 +
+           TT<int>::P[0] * 10;
+}

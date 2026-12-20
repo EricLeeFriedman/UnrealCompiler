@@ -1670,6 +1670,7 @@ cpp1y/lambda-generic-ice8.C
 cpp1y/lambda-generic-ice9.C
 cpp1y/lambda-generic-local-class1.C
 cpp1y/lambda-generic-local-class2.C
+cpp1y/lambda-generic-local-fn1.C
 cpp1y/lambda-generic-mixed.C
 cpp1y/lambda-generic-nested2.C
 cpp1y/lambda-generic-nested3.C
@@ -2166,6 +2167,9 @@ cpp2a/class-deduction-aggr6.C
 cpp2a/class-deduction-aggr7.C
 cpp2a/class-deduction-aggr8.C
 cpp2a/class-deduction-aggr9.C
+cpp2a/comma2.C
+cpp2a/comma3.C
+cpp2a/comma4.C
 cpp2a/concepts-alias5.C
 cpp2a/concepts-class5a.C
 cpp2a/concepts-conv2.C
@@ -3860,6 +3864,7 @@ template/linkage2.C
 template/linkage3.C
 template/linkage4.C
 template/local-fn1.C
+template/local-fn2.C
 template/local-var1.C
 template/local10.C
 template/local2.C

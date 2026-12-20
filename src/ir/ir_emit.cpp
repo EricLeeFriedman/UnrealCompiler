@@ -15748,7 +15748,21 @@ Val subscript_expr(Emit* e, u32 node) {
     const Node& n = s->p->nodes.data[node];
     Expr typed = body_expr(&e->typer, node);
     if (typed.type == 0) return fail(e, "a subscript with no type");
-    if (is_overloaded(e, node)) return operator_call(e, node);
+    // "a[b, c]" of a pointer or an array: the comma operator (before C++23), so the last index; the
+    // others are evaluated first, or by the operator comma function where the first is a class's.
+    bool comma_list = false;
+    u32 comma_callee = 0;
+    u32 comma_inst = 0;
+    {
+        u32 first_index = n.first != 0 ? s->p->nodes.data[n.first].next : 0;
+        Expr whole = first_index != 0 && first_index != n.last ? body_expr(&e->typer, n.first) : Expr{};
+        TypeKind whole_kind = whole.type != 0 ? canonical_type(s, whole.type).kind : TypeKind::None;
+        comma_list = whole_kind == TypeKind::Pointer || whole_kind == TypeKind::Array;
+        if (comma_list && is_overloaded(e, node)) {
+            if (!body_callee(&e->typer, node, &comma_callee, &comma_inst)) return fail(e, "a subscript with a comma operator with no function");
+        }
+    }
+    if (!comma_list && is_overloaded(e, node)) return operator_call(e, node);
     {
         // An element of a vector: the vector in memory is its elements one after another.
         Expr whole = body_expr(&e->typer, n.first);
@@ -15794,7 +15808,23 @@ Val subscript_expr(Emit* e, u32 node) {
     } else {
         a = rvalue(e, n.first);
     }
-    Val b = rvalue(e, n.last);
+    Val b = {};
+    if (comma_list) {
+        u32 lead = s->p->nodes.data[n.first].next;
+        if (comma_callee != 0) {
+            bool member = home_scope(s->p, comma_callee).kind == ScopeKind::Class && !has_specifier(s, member_declaration(s, comma_callee, comma_inst), Kw::static_);
+            u32 operands[2] = {lead, n.last};
+            Val made = member ? emit_call(e, node, comma_callee, comma_inst, operands[0], false, operands + 1, 1, false) : emit_call(e, node, 0 + comma_callee, comma_inst, 0, false, operands, 2, false);
+            if (e->why != nullptr) return Val{};
+            b = made.is_lvalue ? load(e, made) : made;
+        } else {
+            for (u32 k = lead; k != 0 && k != n.last && e->why == nullptr; k = s->p->nodes.data[k].next) expr(e, k);
+            if (e->why != nullptr) return Val{};
+            b = rvalue(e, n.last);
+        }
+    } else {
+        b = rvalue(e, n.last);
+    }
     if (e->why != nullptr) return Val{};
     // "p[i]" and "i[p]" are both *(p + i).
     if (a.scalar.kind != kPointer) {

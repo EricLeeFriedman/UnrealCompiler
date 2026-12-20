@@ -1,0 +1,8 @@
+int x = 4;
+auto y = [&r = x, x = x + 1]() -> int {
+  r += 2;
+  return x + 2;
+}();
+auto z = [q = 5](int a) { return q + a; }(1);
+static auto w = [q = z + 1]() { return q * 2; }();
+int run() { return x * 100 + y * 10 + z + w; }

@@ -608,6 +608,7 @@ struct Sema {
     // these (deduced_return).
     Entity returns_deducing[kMaxReturnsDeducing];
     u32 returns_deducing_count;
+    u32 report_muted;  // above 0: sema_report drops what it is given (a body typed only to deduce what a candidate returns)
     Array<Entity> body_insts;     // the functions in an instance that a call resolved to and that have a body
                                   //   here: the bodies to instantiate, in the order they were asked for
     HashMap<u64, u32> outside_defs;     // a class's scope << 32 | a name to the latest function or function

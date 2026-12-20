@@ -7319,7 +7319,7 @@ static OverloadResult equal_beats_unequal(Sema* s, u32 function, const OverloadR
 static void report_invalid_operands(Typer* t, Tok op, const Expr* operands, u32 count) {
     Sema* s = t->s;
     if (count != 2 || op == Tok::Equal || op == Tok::Comma || t->op_tok == 0) return;
-    if (s->p->lang_c || t->in_template || t->judging || t->body_inst != 0 || s->unevaluated != 0) return;
+    if (s->p->lang_c || t->in_template || t->judging || s->unevaluated != 0) return;
     for (u32 i = 0; i < 2; ++i) {
         if (operands[i].type == 0 || is_unresolved(s, operands[i].type)) return;
         const Type c = canonical_type(s, operands[i].type);
@@ -10655,6 +10655,7 @@ struct Annotation {
     Typer typer;
     u32 function;
     u32 inst;      // if not 0: the instance the body is typed in
+    bool undecided;  // an "if constexpr" of the body could not be decided: both branches are printed, one of them not taken, so nothing in the rest of it is reported
 };
 
 // Whether the expression at `node` is well-formed with the typer's template arguments, as far
@@ -13789,13 +13790,18 @@ static int annotate_branch(void* context, u32 node, u32 function) {
     if (condition == 0 || p->nodes.data[condition].kind == NodeKind::DeclStmt) return 0;
     Value value = {};
     Why why = Why::None;
-    if (!eval_node(s, condition, a->typer.env, &value, &why)) return 0;
+    if (!eval_node(s, condition, a->typer.env, &value, &why)) {
+        a->undecided = true;
+        return 0;
+    }
     return value.bits != 0 ? 1 : 2;
 }
 
 static Str annotate_expression(void* context, u32 node, u32 function, const u32* lambdas, u32 lambda_count, Arena* scratch) {
     Annotation* a = static_cast<Annotation*>(context);
+    a->s->report_muted += a->undecided;
     Str word = annotate_expression_word(context, node, function, lambdas, lambda_count, scratch);
+    a->s->report_muted -= a->undecided;
     if (a->s->p->nodes.data[node].kind != NodeKind::New) return word;
     // "new T(a)": after the expression's type, the constructor.
     u64 start = scratch->pos;
@@ -14828,7 +14834,9 @@ QualType deduced_return(Sema* s, u32 fn, u32 inst, bool as_decltype, QualType wr
     bool kept = s->returns_deducing_count < kMaxReturnsDeducing;
     if (kept) s->returns_deducing[s->returns_deducing_count++] = Entity{fn, inst};
     s->closure_results.put(key, 0);
+    ++s->report_muted;  // (the body is typed to know what a candidate returns, which clang does not ask until one is chosen)
     QualType result = deduce_return(s, fn, inst, as_decltype, written);
+    --s->report_muted;
     if (kept) --s->returns_deducing_count;
     s->closure_results.put(key, result);
     return result;
@@ -16906,6 +16914,7 @@ Str sema_print_expression_types(Sema* s, Arena* arena) {
         *static_cast<char*>(arena_push(arena, 1, 1)) = ' ';
         a.function = 0;
         a.inst = body.inst;
+        a.undecided = false;
         parse_print_body(s->p, arena, body.decl, annotate_expression, &a, annotate_branch);
     }
     return Str{reinterpret_cast<const char*>(arena->base) + start, arena->pos - start};

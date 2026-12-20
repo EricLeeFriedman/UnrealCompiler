@@ -16336,6 +16336,8 @@ static bool statement_runs_on(const Sema* s, u32 node, u32 depth) {
     }
 }
 
+static bool value_unused_plainly(Sema* s, u32 node, u32 depth);
+
 static void check_statements(StatementCheck* c, u32 node, u32 loops, u32 switches, u32 depth) {
     const Parser* p = c->s->p;
     for (; node != 0; node = p->nodes.data[node].next) {
@@ -16426,6 +16428,12 @@ static void check_statements(StatementCheck* c, u32 node, u32 loops, u32 switche
             }
             default: continue;  // an expression, a declaration: no statement of this function inside
         }
+        if ((n.kind == NodeKind::Compound || n.kind == NodeKind::Body) && c->s->p->lang_c && (c->s->options.warnings & kWarnUnusedValue)) {
+            // (C: a statement that is an expression with no effect.)
+            for (u32 cur = n.first; cur != 0; cur = p->nodes.data[cur].next) {
+                if (value_unused_plainly(c->s, cur, 0)) sema_report(c->s, p->nodes.data[cur].tok, DiagSeverity::Warning, DiagCode::UnusedExpressionResult);
+            }
+        }
         bool opened = (n.kind == NodeKind::Compound || n.kind == NodeKind::Body || n.kind == NodeKind::For || n.kind == NodeKind::RangeFor || n.kind == NodeKind::If || n.kind == NodeKind::Switch || n.kind == NodeKind::While) && c->scope_depth < 12;
         if (opened) c->scope_stack[c->scope_depth++] = ++c->scope_serial;
         if (n.kind == NodeKind::Compound && (c->s->options.warnings & kWarnImplicitFallthrough)) {
@@ -16442,6 +16450,46 @@ static void check_statements(StatementCheck* c, u32 node, u32 loops, u32 switche
         }
         if (depth < 200) check_statements(c, n.first, inner_loops, inner_switches, depth + 1);
         if (opened) --c->scope_depth;
+    }
+}
+
+// -Wunused-value, in C only: whether an expression statement is made of names, literals and operators with no effect, so its result is
+// plainly not used ("a ? : b;", "x + 1;", "(T *)0;"). Names of volatile objects, calls, assignments, increments and casts to void are not.
+static bool value_unused_plainly(Sema* s, u32 node, u32 depth) {
+    const Parser* p = s->p;
+    if (node == 0 || depth > 16) return false;
+    const Node& n = p->nodes.data[node];
+    switch (n.kind) {
+        case NodeKind::Number: case NodeKind::Char: return true;
+        case NodeKind::Name: {
+            if (n.ref == 0) return false;
+            const Decl& r = p->decls.data[n.ref];
+            if (r.kind != DeclKind::Var && r.kind != DeclKind::Param) return false;
+            QualType type = decl_type(s, n.ref, 0);
+            return type != 0 && !is_unresolved(s, type) && !(canonical(s, type) & kQualVolatile) && canonical_type(s, type).kind != TypeKind::Array;
+        }
+        case NodeKind::Paren: return value_unused_plainly(s, n.first, depth + 1);
+        case NodeKind::Unary: {
+            Tok op = static_cast<Tok>(n.op);
+            return (op == Tok::Minus || op == Tok::Plus || op == Tok::Tilde || op == Tok::Exclaim) && value_unused_plainly(s, n.first, depth + 1);
+        }
+        case NodeKind::Binary: return n.first != 0 && value_unused_plainly(s, n.first, depth + 1) && value_unused_plainly(s, p->nodes.data[n.first].next, depth + 1);
+        case NodeKind::Conditional: {
+            // (Its condition may have effects: "++a ? : b;". What it gives is what the other operands are.)
+            for (u32 child = n.first != 0 ? p->nodes.data[n.first].next : 0; child != 0; child = p->nodes.data[child].next) {
+                if (!value_unused_plainly(s, child, depth + 1)) return false;
+            }
+            return n.first != 0 && p->nodes.data[n.first].next != 0;
+        }
+        case NodeKind::CStyleCast: {
+            const Node& type = p->nodes.data[n.first];
+            if (type.kind != NodeKind::Type) return false;
+            for (u32 t = type.tok; t < type.extra; ++t) {
+                if (kw_at(s, t) == Kw::void_) return false;
+            }
+            return value_unused_plainly(s, type.next, depth + 1);
+        }
+        default: return false;
     }
 }
 

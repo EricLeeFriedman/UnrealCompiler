@@ -1,0 +1,15 @@
+// "static_cast<Target>(x)" where Target's explicit constructor taking x's class is deleted: that
+// constructor is chosen, over the conversion function, so it is ill-formed.
+struct Source;
+struct Target {
+    Target() = default;
+    explicit Target(Source) = delete;
+};
+struct Source {
+    operator Target() const;
+};
+template <class T> T&& declval() noexcept;
+template <class From, class To, class = void> struct Castable { static constexpr bool value = false; };
+template <class From, class To> struct Castable<From, To, decltype((void)static_cast<To>(declval<From>()))> { static constexpr bool value = true; };
+struct Plain { operator Target() const { return Target(); } };
+int run() { return (Castable<Source, Target>::value ? 100 : 0) + (Castable<Target, Target>::value ? 1 : 0) + (Castable<Plain, Target>::value ? 10 : 0); }

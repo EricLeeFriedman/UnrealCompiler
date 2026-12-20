@@ -9993,6 +9993,20 @@ Expr cast_expr(Typer* t, const Node& n) {
             return unknown();
         }
     }
+    if (t->judging && n.kind == NodeKind::NamedCast && kw_at(s, n.tok) == Kw::static_cast_ && c.kind == TypeKind::Record && operand != 0 &&
+        s->p->nodes.data[operand].next == 0 && s->p->nodes.data[operand].kind != NodeKind::InitList && s->p->nodes.data[operand].kind != NodeKind::Pack) {
+        // ("static_cast<T>(e)" of a class T: as "T t(e)" would make it. Where the constructor chosen
+        // is deleted that is ill-formed, a conversion function of e's class no way round it.)
+        Expr object = type_expr(t, operand, 1);
+        if (t->invalid) return unknown();
+        if (object.type != 0 && !is_unresolved(s, object.type)) {
+            OverloadResult made = constructors_for(s, canonical(s, type) & ~kQualMask, &object, 1, false, false, true);
+            if (made.kind == Overload::Chosen && constructor_usable(s, made) == 0) {
+                t->invalid = true;
+                return unknown();
+            }
+        }
+    }
     if (t->judging && n.kind == NodeKind::Construct && c.kind == TypeKind::Record) {
         // ("T(f())" where f returns void: no constructor takes a void, SFINAE's
         // "decltype(FBinaryValue(DeclVal<B>().MakeOwned()))" for a MakeOwned that returns nothing.)
@@ -11409,7 +11423,11 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
             // ("static_cast<TStringView>(declval<FString&>())", UE::CConvertibleTo's test).
             // (None takes it, where every constructor was seen: ill-formed.)
             if (is_static && target != 0 && !is_unresolved(s, target) && canonical_type(s, target).kind == TypeKind::Record) {
-                Overload made = constructors_for(s, canonical(s, target) & ~kQualMask, &from, 1, false, false, true).kind;
+                OverloadResult made_result = constructors_for(s, canonical(s, target) & ~kQualMask, &from, 1, false, false, true);
+                Overload made = made_result.kind;
+                // (A deleted constructor chosen is a failure, "explicit Target(From) = delete" is not
+                // stepped around by From's conversion function.)
+                if (made == Overload::Chosen && constructor_usable(s, made_result) == 0) return 0;
                 if (made == Overload::Chosen) return 1;
                 // (Or by a conversion function of the value's class to it, an explicit one
                 // too, "static_cast<strong_ordering>(weird)" of "explicit operator Ordering()".)

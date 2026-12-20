@@ -1206,6 +1206,8 @@ Answer converts(Sema* s, QualType from, QualType to, Why* why) {
     bool from_lvalue = ft.kind == TypeKind::LValueRef || ft.kind == TypeKind::Function;
     QualType source = ft.kind == TypeKind::LValueRef || ft.kind == TypeKind::RValueRef ? canonical(s, ft.a) : cf;
     const Type st = type_of(s, source);
+    // (A reference to a function is an lvalue, however it is declared: "void (&&)()".)
+    if (ft.kind == TypeKind::RValueRef && st.kind == TypeKind::Function) from_lvalue = true;
     if (tt.kind == TypeKind::LValueRef || tt.kind == TypeKind::RValueRef) {
         QualType target = canonical(s, tt.a);
         const Type rt = type_of(s, target);
@@ -2777,8 +2779,10 @@ bool trait_value(Sema* s, Trait trait, const QualType* types, u32 count, Value* 
                     // (Not from an lvalue where it declares a move and no copy: that copy is deleted.)
                     u32 against = kClassUnknown | kClassNonTrivialCopy | kClassNonTrivialMove | kClassDeletedCopy | kClassDeletedDtor | kClassNonTrivialDtor;
                     // (From an lvalue the copy is chosen, never the move, which is then not in the way.)
-                    if (source.kind == TypeKind::LValueRef) against = (against & ~kClassNonTrivialMove) | kClassMoveNoCopy;
-                    if (!(facts & against) && !(source.kind != TypeKind::LValueRef && declares_deleted_move(s, Entity{c0.a, c0.d}, false))) result = Answer::Yes;
+                    // (A const rvalue likewise: the move takes no const, so the copy is chosen.)
+                    bool copied = source.kind == TypeKind::LValueRef || (qt_quals(source.kind == TypeKind::RValueRef ? canonical(s, source.a) : canonical(s, types[1])) & kQualConst) != 0;
+                    if (copied) against = (against & ~kClassNonTrivialMove) | kClassMoveNoCopy;
+                    if (!(facts & against) && !(!copied && declares_deleted_move(s, Entity{c0.a, c0.d}, false))) result = Answer::Yes;
                 }
                 if (result == Answer::Unknown && (trait == Trait::IsConstructible || trait == Trait::IsNothrowConstructible) && !is_ref) {
                     // From anything else, or by a copy or a move the class declares: yes if a

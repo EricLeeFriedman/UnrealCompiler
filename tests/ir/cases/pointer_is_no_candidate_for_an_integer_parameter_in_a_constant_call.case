@@ -1,0 +1,9 @@
+// A null pointer given to "f(unsigned long long)" and "f(T)" with a constraint: the integer
+// overload is no candidate, and the template is chosen.
+enum class which { other, integer };
+template <class T> constexpr which f(T) { return which::other; }
+constexpr which f(unsigned long long) { return which::integer; }
+constexpr bool check() {
+    return f(static_cast<int*>(nullptr)) == which::other && f(0ull) == which::integer && f(3) == which::other;
+}
+int run() { return check() ? 7 : 0; }

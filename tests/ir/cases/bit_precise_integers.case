@@ -1,0 +1,18 @@
+long sizes() { return sizeof(_BitInt(7)) + sizeof(_BitInt(9)) * 10 + sizeof(_BitInt(33)) * 100 + sizeof(_BitInt(65)) * 1000 + alignof(_BitInt(33)) * 10000; }
+_BitInt(7) add7(_BitInt(7) x, _BitInt(7) y) { return x + y; }
+unsigned _BitInt(40) mul40(unsigned _BitInt(40) x) { return x * 3; }
+int widen(_BitInt(7) x) { return x + 1; }
+_BitInt(33) cmp33(_BitInt(33) a, _BitInt(33) b) { return a < b ? a : b; }
+long cast(int x) { return (long)(_BitInt(12))x; }
+int run() {
+  int total = (int)sizes();
+  total += add7(60, 10);
+  total += (int)mul40(5000000000ull);
+  total += widen(-3);
+  total += (int)cmp33(5, -9);
+  total += (int)cast(4097);
+  _BitInt(12) l = 100;
+  l += 3000;
+  total += l;
+  return total;
+}

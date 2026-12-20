@@ -35,6 +35,7 @@ bool is_builtin_type_keyword(Kw k) {
         case Kw::float128:
         case Kw::float16:
         case Kw::complex_:
+        case Kw::bitint:
         case Kw::bf16: return true;
         default: return false;
     }

@@ -1169,6 +1169,8 @@ QualType read_specifiers(Reader* r) {
     bool is_signed = false;
     bool is_unsigned = false;
     bool saw_int = false;
+    u32 bit_int_width = 0;  // _BitInt(N): N, once read; 0 if the type is not one
+    bool saw_bit_int = false;
     bool complex = false;  // "_Complex double"
     Builtin base = Builtin::None;
     QualType named = 0;
@@ -1208,6 +1210,21 @@ QualType read_specifiers(Reader* r) {
                 case Kw::declspec:
                 case Kw::attribute:
                 case Kw::alignas_: r->pos = skip_attribute(s, t, r->end); continue;
+                case Kw::bitint: {
+                    // C23's "_BitInt(N)": N is the constant the parser kept for the keyword.
+                    const u32* width_node = s->p->decltypes.find(t);
+                    if (width_node == nullptr || t + 1 >= r->end || !tok_is(s, t + 1, Tok::LParen)) {
+                        r->pos = r->end;
+                        return type_unresolved(s, Why::Syntax, t);
+                    }
+                    r->pos = skip_group(s, t + 1, r->end);
+                    Value v = {};
+                    Why why = Why::None;
+                    if (!eval_node(s, *width_node, r->env, &v, &why)) return type_unresolved(s, why == Why::None ? Why::Constant : why, t);
+                    saw_bit_int = true;
+                    bit_int_width = v.bits > 0xFFFFFFFFull ? 0xFFFFFFFFu : static_cast<u32>(v.bits);
+                    continue;
+                }
                 case Kw::void_: base = Builtin::Void; break;
                 case Kw::bool_: base = Builtin::Bool; break;
                 case Kw::char_: base = Builtin::Char; break;
@@ -1472,7 +1489,9 @@ QualType read_specifiers(Reader* r) {
     }
 done:
     QualType result = 0;
-    if (named != 0) {
+    if (saw_bit_int) {
+        result = type_bit_int(s, bit_int_width, !is_unsigned);
+    } else if (named != 0) {
         result = named;
     } else {
         Builtin b = base;

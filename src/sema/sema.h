@@ -62,6 +62,7 @@ enum class TypeKind : u8 {
 enum class Builtin : u8 {
     None, Void, Bool, Char, SChar, UChar, WChar, Char8, Char16, Char32, Short, UShort, Int, UInt, Long, ULong,
     LongLong, ULongLong, Int128, UInt128, Float16, Float, Double, LongDouble, Float128, BFloat16, NullPtr,
+    BitInt, UBitInt,  // C23's _BitInt(N): the width is the Type's `a`
 };
 
 enum : u16 {

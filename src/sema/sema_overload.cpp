@@ -2403,7 +2403,8 @@ void add_candidate(Set* set, u32 decl, u32 inst, const Expr* object, const Expr*
     }
     // A parameter pack of the class's own, "R operator()(Params... params)" in an instance: the
     // function's type has one parameter for each of the pack's, and takes exactly that many.
-    if (pack && (!c.is_template || deduced) && !variadic && argc != ft.c) {
+    // (The parameters after it may have defaults, "f(int a, T... b, int c = 1)": the pack's elements are each given, and not the defaulted ones.)
+    if (pack && (!c.is_template || deduced) && !variadic && (argc > ft.c || ft.c < declared || argc < needed + (ft.c - declared))) {
         return;
     }
     // The object a member function is called on.

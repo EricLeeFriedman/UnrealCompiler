@@ -9452,14 +9452,30 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
         declarations[2] = definition_of(s, callee, callee_inst);
         u32 declaration_count = 3;
         if (callee_inst == 0) declaration_count += sema_redeclarations(s, callee, declarations + 3, kMaxDeclarations);
+        // (A parameter pack before them is one parameter written, and a type for each element in the function's: the written ones are counted back.)
+        u32 written_params = 0;
+        u32 pack_at = ~0u;  // the written parameter that is the pack
+        for (u32 child = p->decls.data[declarations[0]].first_child; child != 0; child = p->decls.data[child].next) {
+            const Decl& pd = p->decls.data[child];
+            if (pd.kind != DeclKind::Param || p->scopes.data[pd.scope].owner != declarations[0]) continue;
+            if ((pd.flags & kDeclPack) && pack_at == ~0u) pack_at = written_params;
+            ++written_params;
+        }
+        // (Its elements: what the function has more than the parameters written but for the pack.)
+        const u32 pack_size = pack_at != ~0u && ft.c + 1 >= written_params + ahead ? ft.c + 1 - written_params - ahead : 0;
         for (u32 at = all_count; at + ahead < ft.c && at < kMaxCallArgs; ++at) {
             u32 found = 0;
+            u32 place = at + ahead;  // the parameter written, for the type's place
+            if (pack_at != ~0u) {
+                if (place >= pack_at && place < pack_at + pack_size) break;
+                if (place >= pack_at + pack_size) place = place - pack_size + 1;
+            }
             for (u32 which = 0; which < declaration_count && found == 0; ++which) {
                 u32 index = 0;
                 for (u32 child = p->decls.data[declarations[which]].first_child; child != 0; child = p->decls.data[child].next) {
                     const Decl& pd = p->decls.data[child];
                     if (pd.kind != DeclKind::Param || p->scopes.data[pd.scope].owner != declarations[which]) continue;
-                    if (index++ == at + ahead) found = pd.init;
+                    if (index++ == place) found = pd.init;
                 }
                 if (found != 0) default_owner = declarations[which];
             }

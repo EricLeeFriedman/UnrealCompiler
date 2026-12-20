@@ -1400,6 +1400,7 @@ cpp0x/variadic139.C
 cpp0x/variadic14.C
 cpp0x/variadic140.C
 cpp0x/variadic141.C
+cpp0x/variadic142.C
 cpp0x/variadic143.C
 cpp0x/variadic145.C
 cpp0x/variadic146.C

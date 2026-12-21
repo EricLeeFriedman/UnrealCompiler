@@ -52,6 +52,9 @@ QualType make(Sema* s, TypeKind kind, Builtin builtin, u16 flags, u32 a, u32 b, 
         if (count != 0) s->type_lists.append(params, count);
     }
     t.next = head != nullptr ? *head : 0;
+    // (A type is named by its index shifted past the four qualifier bits: past 2^28 types the name
+    // would wrap and mean another type, a miscompile, so that is fatal.)
+    if (s->types.count >= (u32{1} << 28)) UC_FATAL("too many types: a type's index no longer fits beside its qualifier bits");
     u32 index = s->types.push(t);
     s->type_hash.put(key, index);
     ++s->stats.types;

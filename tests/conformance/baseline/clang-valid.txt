@@ -1087,6 +1087,7 @@ CodeGen/tune-cpu.c
 CodeGen/typedef-func.c
 CodeGen/typedef.c
 CodeGen/types.c
+CodeGen/ucn-identifiers.c
 CodeGen/uint128_t.c
 CodeGen/unaligned-decl.c
 CodeGen/unaligned-expr.c

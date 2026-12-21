@@ -1,0 +1,7 @@
+extern int \u00FCber(int);
+extern int \U000000FCber(int);
+int caf\u00e9 = 3;
+int run() {
+  return \u00FCber(0) + \u00fcber(1) + \U000000FCber(2) + caf\u00e9;
+}
+int über(int x) { return x + 1; }

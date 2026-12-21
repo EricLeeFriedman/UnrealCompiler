@@ -2376,7 +2376,22 @@ static bool derives_from_instance_of(Sema* s, u32 decl, u32 inst, u32 tmpl, u32 
 bool class_deduction_fails(Sema* s, u32 tmpl, u32 parent, const Expr* args, u32 argc) {
     const Parser* p = s->p;
     u32 cls = p->decls.data[tmpl].target;
-    if (parent != 0 || argc == 0 || p->decls.data[tmpl].kind != DeclKind::ClassTemplate || cls == 0 || p->decls.data[cls].kind != DeclKind::Class) return false;
+    if (parent != 0 || p->decls.data[tmpl].kind != DeclKind::ClassTemplate || cls == 0 || p->decls.data[cls].kind != DeclKind::Class) return false;
+    if (argc == 0) {
+        // "vector()": nothing is deduced from no argument, so it fails where a parameter that is no pack has no
+        // default. (Not where a guide is written for it, or the class is an alias's: those are not judged.)
+        const Decl& td0 = p->decls.data[tmpl];
+        const u32* written = p->names.find((u64{td0.scope} << 32) | kNameDeductionGuide);
+        if (written != nullptr && *written != 0) return false;
+        Deduction none = {};
+        deduction_begin(s, &none, tmpl);
+        if (none.count == 0 || none.count >= kMaxParams) return false;
+        for (u32 i = 0; i < none.count; ++i) {
+            const Decl& pd = p->decls.data[none.params[i]];
+            if (!(pd.flags & kDeclPack) && pd.init == 0) return true;
+        }
+        return false;
+    }
     for (u32 i = 0; i < argc; ++i) {
         if (args[i].type == 0 || is_unresolved(s, args[i].type)) return false;
     }

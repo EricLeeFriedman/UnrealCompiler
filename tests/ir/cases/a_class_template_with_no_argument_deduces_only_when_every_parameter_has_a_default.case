@@ -1,0 +1,26 @@
+template <class T>
+struct Needs {
+  Needs() {}
+};
+template <class T = int>
+struct Defaulted {
+  Defaulted() {}
+};
+template <class... Ts>
+struct Pack {
+  Pack() {}
+};
+template <class T, class D = int>
+struct Half {
+  Half() {}
+};
+template <template <class...> class CT>
+concept DeducesFromNothing = requires { CT(); };
+template <bool B>
+struct Flag {
+  static const int value = B ? 1 : 2;
+};
+int run() {
+  return Flag<DeducesFromNothing<Needs>>::value * 1000 + Flag<DeducesFromNothing<Defaulted>>::value * 100 + Flag<DeducesFromNothing<Pack>>::value * 10 +
+         Flag<DeducesFromNothing<Half>>::value;
+}

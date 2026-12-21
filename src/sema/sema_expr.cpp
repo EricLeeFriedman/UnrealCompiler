@@ -11609,8 +11609,8 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
                         if (read != 0 && is_unresolved(s, read) && unresolved_why(s, read) == Why::Substitution) return 0;
                     }
                 }
-                if (target == 0 && !listed && several) {
-                    // "TStringView(Ptr, Size)": a class template's instance its arguments deduce.
+                if (target == 0 && !listed && (several || operand == 0)) {
+                    // "TStringView(Ptr, Size)", or "vector()" with no argument: a class template's instance its arguments deduce.
                     int all = 1;
                     for (u32 arg = operand; arg != 0 && all != 0; arg = p->nodes.data[arg].next) {
                         int one = expr_valid(t, arg, depth + 1);

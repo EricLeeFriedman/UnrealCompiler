@@ -9146,8 +9146,10 @@ static void check_redefinition(Sema* s, u32 decl) {
     if ((!is_class && !is_function) || !(d.flags & kDeclDefinition) || d.name == 0) return;
     if (d.flags & (kDeclTemplated | kDeclSpecialization | kDeclFriend | kDeclHidden | kDeclLambda | kDeclPack)) return;
     const Scope& home = p->scopes.data[d.scope];
-    if ((home.flags & kScopeTemplated) || (home.kind != ScopeKind::Namespace && home.kind != ScopeKind::Class)) return;
-    if (is_function && (p->lang_c || d.name >= kNameSpecial)) return;
+    // (C: a struct defined twice in one block is an error too.)
+    if ((home.flags & kScopeTemplated) || (home.kind != ScopeKind::Namespace && home.kind != ScopeKind::Class && !(is_class && p->lang_c && home.kind == ScopeKind::Block))) return;
+    // (C: not for an inline function, which "extern inline" and the GNU rules let be defined again.)
+    if (is_function && (d.name >= kNameSpecial || (p->lang_c && (has_specifier(s, decl, Kw::inline_) || has_specifier(s, decl, Kw::extern_))))) return;
     if (is_function) {
         const DeclSyntax* x = syntax_or_null(s, decl);
         if (x == nullptr || (x->extra & (kSyntaxDefaulted | kSyntaxDeleted)) || declared_with_attributes(s, decl) || has_trailing_requires(s, decl)) return;
@@ -9162,6 +9164,7 @@ static void check_redefinition(Sema* s, u32 decl) {
         }
         const DeclSyntax* ox = syntax_or_null(s, before);
         if (ox == nullptr || (ox->extra & (kSyntaxDefaulted | kSyntaxDeleted)) || declared_with_attributes(s, before) || has_trailing_requires(s, before)) continue;
+        if (p->lang_c && (has_specifier(s, before, Kw::inline_) || has_specifier(s, before, Kw::extern_))) continue;
         QualType mine = decl_type(s, decl, 0);
         QualType theirs = decl_type(s, before, 0);
         if (mine == 0 || theirs == 0 || is_unresolved(s, mine) || is_unresolved(s, theirs) || canonical(s, mine) != canonical(s, theirs)) continue;

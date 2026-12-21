@@ -1,0 +1,11 @@
+struct P { int x; int y; };
+struct Q { P a; int b[3]; };
+Q q1 = { .a.y = 5, .b[1] = 7 };
+P arr[3] = { [2].x = 3, [0].y = 4 };
+struct Outer { Q q; int tail; };
+Outer o = { .q.a.x = 11, .q.b[2] = 12, .tail = 13 };
+int run() {
+  Q l = { .a.y = 8, .b[0] = 2 };
+  P larr[2] = { [1].y = 3 };
+  return q1.a.y * 1 + q1.b[1] * 2 + arr[2].x * 3 + arr[0].y * 4 + l.a.y * 5 + l.b[0] * 6 + larr[1].y * 7 + o.q.a.x * 8 + o.q.b[2] * 9 + o.tail * 10;
+}

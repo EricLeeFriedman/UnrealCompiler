@@ -424,6 +424,9 @@ u32 builtin_size(Builtin b);
 enum : u8 { kPrvalue = 0, kLvalue = 1, kXvalue = 2 };
 
 // What is known about an expression. `type` is 0 if it is not known.
+// address_set of an argument that names overloaded functions not settled yet: it deduces nothing, and takes the parameter it is given to.
+constexpr u32 kUnsettledSet = 0xFFFFFFFFu;
+
 struct Expr {
     QualType type;
     u8 category;

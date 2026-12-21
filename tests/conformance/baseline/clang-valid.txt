@@ -1584,6 +1584,7 @@ CodeGenCXX/gh62818.cpp
 CodeGenCXX/global-array-destruction.cpp
 CodeGenCXX/global-dtor-no-atexit.cpp
 CodeGenCXX/global-init-darwin.cpp
+CodeGenCXX/global-init.cpp
 CodeGenCXX/globalinit-loc.cpp
 CodeGenCXX/goto.cpp
 CodeGenCXX/ignored-bitfield-conditional.cpp

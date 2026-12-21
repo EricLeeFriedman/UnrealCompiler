@@ -1173,6 +1173,7 @@ cpp0x/pr92447.C
 cpp0x/pr92524.C
 cpp0x/pr94616.C
 cpp0x/range-for11.C
+cpp0x/range-for17.C
 cpp0x/range-for18.C
 cpp0x/range-for2.C
 cpp0x/range-for20.C
@@ -3522,6 +3523,7 @@ rtti/crash2.C
 rtti/crash3.C
 rtti/crash4.C
 rtti/dyncast1.C
+rtti/pr109042.C
 rtti/typeid13.C
 sso-1.C
 sso-2.C

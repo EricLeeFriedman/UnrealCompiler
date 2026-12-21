@@ -941,6 +941,7 @@ Expr number_type(Sema* s, u32 tok) {
         u32 longs = 0;
         u32 microsoft = 0;  // "i8", "i16": the width the suffix names
         bool imaginary = false;  // (GNU's "200i": a complex number of integer parts)
+        bool bit_precise = false;
         bool ok = true;
         for (; i < text.len && ok; ++i) {
             char c = text.data[i];
@@ -948,6 +949,9 @@ Expr number_type(Sema* s, u32 tok) {
                 is_unsigned = true;
             } else if (c == 'l' || c == 'L') {
                 ++longs;
+            } else if ((c == 'w' || c == 'W') && !bit_precise && i + 1 < text.len && (text.data[i + 1] == 'b' || text.data[i + 1] == 'B')) {
+                bit_precise = true;  // C23's "5wb" and "5uwb": a _BitInt just wide enough
+                ++i;
             } else if ((c == 'i' || c == 'I') && i + 2 < text.len && text.data[i + 1] == '6' && text.data[i + 2] == '4') {
                 longs = 2;
                 i += 2;
@@ -965,7 +969,16 @@ Expr number_type(Sema* s, u32 tok) {
                 ok = false;  // size_t's z, a user-defined literal
             }
         }
-        if (ok && microsoft != 0) {
+        if (ok && bit_precise && s->p->lang_c && longs == 0 && microsoft == 0 && !imaginary) {
+            // Its width: the bits the value takes, and a sign bit for a signed one.
+            u32 width = 0;
+            for (u64 v = value; v != 0; v >>= 1) ++width;
+            if (!is_unsigned) ++width;
+            if (width == 0) width = 1;
+            result = prvalue(type_bit_int(s, width, !is_unsigned));
+        } else if (ok && bit_precise) {
+            ok = false;
+        } else if (ok && microsoft != 0) {
             // Microsoft's "127i8" and "5ui16" are of exactly that width: char (as clang has
             // it) or short, or the unsigned type of that width. One too large for it is left.
             u64 most = microsoft == 8 ? (is_unsigned ? 0xFFull : 0x7Full) : (is_unsigned ? 0xFFFFull : 0x7FFFull);
@@ -10749,7 +10762,14 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
                 if (info != 0 && (p->decls.data[info].flags & kDeclHidden)) {
                     for (u32 q = 1; q < p->decls.count; ++q) {
                         const Decl& c = p->decls.data[q];
-                        if (c.name == info_name.value && c.kind == DeclKind::Class && !(c.flags & kDeclHidden) && c.first_child != 0) info = q;
+                        if (c.name == info_name.value && c.kind == DeclKind::Class && !(c.flags & kDeclHidden)) {
+                            // (One written with members, or "namespace std { struct type_info; }": a class that is only declared, as clang
+                            // takes it, std's.)
+                            const Scope& home = p->scopes.data[c.scope];
+                            bool in_std = home.kind == ScopeKind::Namespace && home.owner != 0 && tok_at(s, p->decls.data[home.owner].tok).kind == Tok::Identifier &&
+                                          str_eq(ident_text(s, tok_at(s, p->decls.data[home.owner].tok).ident), str_lit("std"));
+                            if (c.first_child != 0 || in_std) info = q;
+                        }
                     }
                 }
                 if (info == 0) return unknown();

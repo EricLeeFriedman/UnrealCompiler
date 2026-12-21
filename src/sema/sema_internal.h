@@ -950,8 +950,11 @@ enum class Overload : u8 {
 };
 // How deep operands that are only judged (Sema::unevaluated) may nest before one is not judged:
 // deep enough for a range adaptor's constraint that asks whether its view's call is noexcept,
-// which asks of the view's constructor ("lst | views::take(n)" of MSVC's STL).
-enum : u32 { kMaxUnevaluated = 16 };
+// which asks of the view's constructor ("lst | views::take(n)" of MSVC's STL), and a CPO's
+// noexcept that asks of an iterator's iter_move, whose own asks of its element's (zip | transform
+// of MSVC's STL nests past 16). A nest cut at the limit is not judged, and that stays: a chain of
+// more than the limit left the whole function undecided for good.
+enum : u32 { kMaxUnevaluated = 32 };
 
 struct OverloadResult {
     Overload kind;

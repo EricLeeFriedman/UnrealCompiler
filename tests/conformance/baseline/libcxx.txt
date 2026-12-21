@@ -3975,7 +3975,6 @@ std/localization/locales/locale/locale.types/locale.category/category.pass.cpp
 std/localization/locales/locale/locale.types/locale.facet/tested_elsewhere.pass.cpp
 std/localization/locales/locale/locale.types/locale.id/tested_elsewhere.pass.cpp
 std/localization/localization.general/nothing_to_do.pass.cpp
-std/numerics/bit/bit.cast/bcx.pass.cpp
 std/numerics/bit/bit.cast/bit_cast.compile.pass.cpp
 std/numerics/bit/bit.endian/endian.pass.cpp
 std/numerics/bit/bit.pow.two/bit_ceil.pass.cpp

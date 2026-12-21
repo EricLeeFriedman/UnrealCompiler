@@ -8587,7 +8587,14 @@ void report_invalid_conversion(Sema* s, Typer* t, QualType type, u32 value_node,
     // type of "&f" here, of one of them, is not known to be.)
     if (from.kind == TypeKind::Pointer && to_pointer && canonical_type(s, from.a).kind == TypeKind::Function && canonical_type(s, to.a).kind == TypeKind::Function &&
         type_without_noexcept(s, canonical(s, from.a) & ~kQualMask) == type_without_noexcept(s, canonical(s, to.a) & ~kQualMask)) {
-        return;
+        // (Only a name written alone, "&f": not "&f<0>", which is one function.)
+        u32 named = value_node;
+        for (u32 steps = 0; steps < 8; ++steps) {
+            const Node& around = p->nodes.data[named];
+            if (!((around.kind == NodeKind::Paren || (around.kind == NodeKind::Unary && static_cast<Tok>(around.op) == Tok::Amp)) && around.first != 0)) break;
+            named = around.first;
+        }
+        if (p->nodes.data[named].kind == NodeKind::Name && !tok_is(s, p->nodes.data[named].tok + 1, Tok::Less)) return;
     }
     bool from_pointer = from.kind == TypeKind::Pointer;
     bool from_floating = from.kind == TypeKind::Builtin && (from.builtin == Builtin::Float || from.builtin == Builtin::Double || from.builtin == Builtin::LongDouble);

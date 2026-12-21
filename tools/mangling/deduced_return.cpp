@@ -37,7 +37,7 @@ auto g5() { return []() { return 1; }; }
 inline auto g6() { return [] { static int z; return ++z; }; }
 int use2() { return g1() + g2() + g3<int>() + g4()(1) + g5()() + g6()(); }
 // Lambda numbering: the class names show in the names of the call instances.
-template <class F> int call(F f) { return f(); }
+template <class F> __declspec(noinline) int call(F f) { return f(); }
 int h1() { return call([] { return 1; }) + call([] { return 2; }) + call([] { return call([] { return 3; }); }); }
 auto h2() { return call([] { return 1; }); }
 struct K { int m() { return call([] { return 1; }); } };

@@ -29,7 +29,7 @@ jobs:
           mkdir out
           cl 2>&1 | Select-Object -First 1
           foreach ($f in Get-ChildItem tools/mangling/*.cpp) {
-            cl /nologo /std:c++20 /c /EHsc /Fo:out\$($f.BaseName).obj $f.FullName
+            cl /nologo /std:c++20 /Od /c /EHsc /Fo:out\$($f.BaseName).obj $f.FullName
             dumpbin /nologo /symbols out\$($f.BaseName).obj | Select-String 'External|Static' | ForEach-Object { $_.Line }  | Tee-Object -FilePath out\$($f.BaseName).symbols.txt
           }
       - uses: actions/upload-artifact@v4

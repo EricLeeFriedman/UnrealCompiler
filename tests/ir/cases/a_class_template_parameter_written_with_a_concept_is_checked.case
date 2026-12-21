@@ -1,0 +1,15 @@
+template <class T> concept Small = sizeof(T) <= 4;
+template <class T> concept Plain = requires { T{}; };
+template <Small S> struct Box { S v; };
+template <class S> requires Small<S> struct Box2 { S v; };
+template <class T> concept CanBox = requires { typename Box<T>; };
+template <class T> concept CanBox2 = requires { typename Box2<T>; };
+template <class T> requires CanBox<T> int pick(T) { return 1; }
+template <class T> int pick(T) requires (!CanBox<T>) { return 2; }
+template <class T> requires CanBox2<T> int pick2(T) { return 10; }
+template <class T> int pick2(T) requires (!CanBox2<T>) { return 20; }
+struct Big { long a, b; };
+int run() {
+  Box<int> b = {3};
+  return pick(b.v) * 1000 + pick(Big{}) * 100 + pick2(1) + pick2(Big{});
+}

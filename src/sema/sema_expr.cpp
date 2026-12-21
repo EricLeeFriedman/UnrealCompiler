@@ -6089,6 +6089,8 @@ static bool without_this(Typer* t) {
     if (d.kind == DeclKind::Class || d.kind == DeclKind::ClassTemplate) return true;
     // (A concept's constraint, or an alias template's or a variable template's own: no object either.)
     if (d.kind == DeclKind::Concept || d.kind == DeclKind::AliasTemplate || d.kind == DeclKind::VarTemplate) return true;
+    // (A variable in a namespace, a variable template's own: no object either.)
+    if (d.kind == DeclKind::Var) return p->scopes.data[d.scope].kind == ScopeKind::Namespace;
     if (d.kind != DeclKind::Function) return false;
     if (p->scopes.data[d.scope].kind != ScopeKind::Class || (d.flags & kDeclFriend)) return p->scopes.data[d.scope].kind == ScopeKind::Namespace;
     return is_static_member(t->s, f);

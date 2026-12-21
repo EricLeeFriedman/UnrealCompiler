@@ -3837,6 +3837,8 @@ Expr decl_expr(Typer* t, u32 decl, u32 inst, u32 depth) {
 // The declaration a Name node names and the instance it is in. For a qualified name the
 // qualifier is read again: "A<int>::x" is x in that specialization, which the parser, with no
 // types, could not know. False if it is not known.
+static bool class_defined(Sema* s, u32 decl, u32 inst);
+
 bool resolve_name(Typer* t, const Node& n, u32* decl, u32* inst) {
     Sema* s = t->s;
     // A qualified name is looked up in what its qualifier names, whether or not the parser
@@ -3907,7 +3909,7 @@ bool resolve_name(Typer* t, const Node& n, u32* decl, u32* inst) {
                     // A name that no member of the class (or a base) has, "T::error" in an instance where T is a class known whole:
                     // an error, where it is typed as written (not where it is only judged or asked about).
                     if (t->body_inst != 0 && !(s->insts.data[t->body_inst].flags & (kInstDependent | kInstRaw)) &&
-                        (c.d == 0 || !(s->insts.data[c.d].flags & (kInstDependent | kInstRaw))) && name.kind == Tok::Identifier && ident == name.ident && !conversion &&
+                        (c.d == 0 || !(s->insts.data[c.d].flags & (kInstDependent | kInstRaw))) && name.kind == Tok::Identifier && ident == name.ident && !conversion && class_defined(s, c.a, c.d) &&
                         !t->judging && !t->in_template && s->unevaluated == 0 && !s->p->lang_c && !tok_is(s, n.tok + 1, Tok::Less)) {
                         sema_report(s, n.tok, DiagSeverity::Error, DiagCode::NoMember);
                     }
@@ -4779,6 +4781,14 @@ static bool member_access_denied(Typer* t, u32 member, u32 named_class) {
     return true;
 }
 
+// Whether a class has a definition (an instance of a template that is only declared for its arguments has none).
+static bool class_defined(Sema* s, u32 decl, u32 inst) {
+    u32 def = 0;
+    u32 env = 0;
+    Why why = Why::None;
+    return class_pattern(s, decl, inst, &def, &env, &why) && def != 0;
+}
+
 bool member_decl(Typer* t, const Node& n, u32* decl, u32* inst, u32* quals, u8* category, u32 depth, u32* written_less = nullptr) {
     Sema* s = t->s;
     const PpToken& name = tok_at(s, n.tok);
@@ -4898,7 +4908,7 @@ bool member_decl(Typer* t, const Node& n, u32* decl, u32* inst, u32* quals, u8* 
         // (In an instance of a template: where the class is known whole, not a placeholder of arguments not known.)
         bool in_instance = t->body_inst != 0 && !(s->insts.data[t->body_inst].flags & (kInstDependent | kInstRaw)) &&
                            (cls.inst == 0 || !(s->insts.data[cls.inst].flags & (kInstDependent | kInstRaw)));
-        if (plain_name && !using_enum && (!t->in_template || concrete) && !t->judging && (t->body_inst == 0 || in_instance) && s->unevaluated == 0 && !s->p->lang_c) {
+        if (plain_name && !using_enum && (!t->in_template || concrete) && !t->judging && (t->body_inst == 0 || (in_instance && class_defined(s, cls.decl, cls.inst))) && s->unevaluated == 0 && !s->p->lang_c) {
             sema_report(s, n.tok, DiagSeverity::Error, DiagCode::NoMember);
         }
     }

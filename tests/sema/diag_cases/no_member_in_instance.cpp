@@ -28,3 +28,9 @@ template <class T> int qualified_probe() { if constexpr (requires { T::missing()
 template <class T> auto qualified_sfinae(int) -> decltype(T::missing()) { return T::missing(); }
 template <class T> int qualified_sfinae(...) { return 0; }
 int use2() { return probe<A>(A()) + has(A()) + discarded(A()) + qualified_probe<A>() + qualified_sfinae<A>(1); }
+
+// A class that is only declared for these arguments has no members to look in: not this error.
+template <class T> struct OnlyDeclared;
+template <> struct OnlyDeclared<int> { int x; };
+template <class T> int on_declared(OnlyDeclared<T>& o) { return o.space; }
+int use3(OnlyDeclared<char>& c) { return on_declared<char>(c); }

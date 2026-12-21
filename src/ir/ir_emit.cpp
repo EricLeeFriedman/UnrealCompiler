@@ -6744,8 +6744,8 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
         return local_value(e, decl, bound);
     }
     if (d.kind != DeclKind::Var && d.kind != DeclKind::Param) return fail(e, "a name that is not a variable");
-    if (d.kind == DeclKind::Param && (d.flags & kDeclPack)) {
-        // A parameter pack, named inside "pattern...": the parameter the element being
+    if ((d.kind == DeclKind::Param || d.kind == DeclKind::Var) && (d.flags & kDeclPack)) {
+        // A parameter pack, or an init-capture pack, named inside "pattern...": the parameter the element being
         // generated is.
         u32 at = e->typer.pack_at;
         if (decl != 0 && decl == e->pack2_param) {
@@ -22585,6 +22585,41 @@ void capture_decl(Emit* e, u32 lambda, u32 decl, u32 first, u32 depth) {
                 if (sc.kind == kInt || sc.kind == kBool) return;
             }
         }
+        if (is_init && (d.flags & kDeclPack)) {
+            // An init-capture pack, "[...xs = args]": one capture for each element of the pack
+            // it is initialized from, which is the enclosing function's own.
+            const Node& in = p->nodes.data[d.init];
+            u32 named = in.kind == NodeKind::Name ? in.ref : 0;
+            if (named == 0 || named != e->pack_param) {
+                fail(e, "a lambda's capture pack initialized from anything but the function's parameter pack");
+                return;
+            }
+            for (u32 i = first; i < e->m->captures.count; ++i) {
+                if (e->m->captures.data[i].decl == decl) return;
+            }
+            bool by_ref = tok_is(s, d.tok - 1, Tok::Amp);
+            for (u32 k = 0; k < e->pack_count; ++k) {
+                QualType type = s->type_lists.data[e->pack_type_at + k];
+                if (type == 0 || is_unresolved(s, type)) {
+                    fail(e, "a lambda that captures a variable with no type");
+                    return;
+                }
+                if (is_reference(s, type)) type = canonical_type(s, type).a;
+                if (!by_ref) {
+                    const Type tc = canonical_type(s, type);
+                    type = canonical(s, type) & ~kQualMask;
+                    if (tc.kind == TypeKind::Array) type = type_pointer(s, tc.a);
+                    if (tc.kind == TypeKind::Function) type = type_pointer(s, type);
+                }
+                Capture c = {};
+                c.decl = decl;
+                c.element = k + 1;
+                c.type = type;
+                c.by_ref = by_ref;
+                e->m->captures.push(c);
+            }
+            return;
+        }
         if (!is_init && d.kind == DeclKind::Param && (d.flags & kDeclPack)) {
             // The enclosing function's parameter pack, "[&Args...]": each element, as a
             // variable of its own.
@@ -22905,7 +22940,9 @@ i32 lambda_info(Emit* e, u32 lambda) {
                          u64{info.size} | (u64{info.align} << 32) | (u64{required} << kClosureRequiredShift) | (info.has_objects ? kClosureHasObjects : 0));
     for (u32 i = 0; i < info.capture_count; ++i) {
         if (m->captures.data[info.first_capture + i].element == 0) continue;
-        info.pack_param = e->pack_param;
+        // (An init-capture pack's elements are named by the pack it declares.)
+        const u32 held = m->captures.data[info.first_capture + i].decl;
+        info.pack_param = p->decls.data[held].kind == DeclKind::Var ? held : e->pack_param;
         info.pack_count = e->pack_count;
         info.pack_type_at = e->pack_type_at;
     }

@@ -20,6 +20,7 @@ enum : u32 {
     kWarnImplicitFallthrough = 1u << 1,
     kWarnIgnoredAttributes = 1u << 7,  // -Wignored-attributes: an attribute put where it does nothing
     kWarnReturnType = 1u << 9,  // -Wreturn-type: "return;" in a function that returns a value (an error in clang unless this is turned off)
+    kWarnNarrowingOff = 1u << 10,  // -Wno-c++11-narrowing (the only one of these that is on without a flag): a list's narrowing is not an error
     kWarnUnusedValue = 1u << 8,  // -Wunused-value: an expression statement whose value is not used
     kWarnFormat = 1u << 6,  // -Wformat: printf-like calls
     kWarnAll = kWarnUnusedVariable | kWarnFormat,  // (-Wall, -Wextra)
@@ -45,6 +46,7 @@ inline u32 sema_apply_warning_flag(u32 warnings, Str flag) {
     Str name = {flag.data + 2, flag.len - 2};
     bool off = name.len > 3 && name.data[0] == 'n' && name.data[1] == 'o' && name.data[2] == '-';
     if (off) name = Str{name.data + 3, name.len - 3};
+    if (str_eq(name, str_from_cstr("c++11-narrowing")) || str_eq(name, str_from_cstr("narrowing"))) return off ? (warnings | kWarnNarrowingOff) : (warnings & ~kWarnNarrowingOff);
     for (const Named& n : kNamed) {
         if (str_eq(name, str_from_cstr(n.name))) return off ? (warnings & ~n.bits) : (warnings | n.bits);
     }

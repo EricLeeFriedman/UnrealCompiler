@@ -100,6 +100,7 @@ CXX/expr/p9.cpp
 CXX/lex/lex.literal/lex.ccon/p1.cpp
 CXX/lex/lex.literal/lex.string/p4.cpp
 CXX/lex/lex.trigraph/p3.cpp
+CXX/module/basic/basic.link/module-declaration.cpp
 CXX/module/dcl.dcl/dcl.module/p5.cpp
 CXX/module/module.reach/p4/TransitiveImport.cpp
 CXX/module/module.unit/p7/t1.cpp
@@ -259,6 +260,7 @@ Sema/builtins-gnu-mode.c
 Sema/builtins-x86.cpp
 Sema/c2x-func-prototype.c
 Sema/c2x-warn-strict-prototypes.c
+Sema/calling-conv-complete-params.c
 Sema/check-increment.c
 Sema/complex-promotion.c
 Sema/const-ptr-int-ptr-cast.c

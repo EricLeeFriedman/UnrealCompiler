@@ -1923,6 +1923,28 @@ QualType read_declarator(Reader* r, QualType base, bool* has_name) {
             r->pos = skip_attribute(s, t, r->end);
             continue;
         }
+        if (k == Kw::decltype_ && t + 1 < r->end && tok_is(s, t + 1, Tok::LParen)) {
+            // A pointer to a member of the class decltype(x) is, "int decltype(s)::*p": its references and qualifiers dropped.
+            u32 close = skip_group(s, t + 1, r->end);
+            if (close != 0 && close + 1 < r->end && tok_is(s, close, Tok::ColonColon) && tok_is(s, close + 1, Tok::Star)) {
+                bool invalid = false;
+                QualType operand = decltype_type(s, t, r->env, &invalid);
+                QualType cls = 0;
+                if (operand != 0 && !invalid && !is_unresolved(s, operand)) {
+                    QualType bare = canonical(s, operand) & ~kQualMask;
+                    Type c = canonical_type(s, bare);
+                    if (c.kind == TypeKind::LValueRef || c.kind == TypeKind::RValueRef) {
+                        bare = canonical(s, c.a) & ~kQualMask;
+                        c = canonical_type(s, c.a);
+                    }
+                    if (c.kind == TypeKind::Record) cls = bare;
+                }
+                r->pos = close + 2;
+                base = cls != 0 ? type_member_pointer(s, base, cls) : type_unresolved(s, invalid ? Why::Substitution : Why::Decltype, t);
+                base = add_quals(s, base, read_pointer_quals(r));
+                continue;
+            }
+        }
         if (is_name_token(tok) || tok.kind == Tok::ColonColon) {
             u32 cls_end = 0;
             u32 after = 0;

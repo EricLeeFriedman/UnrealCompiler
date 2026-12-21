@@ -511,6 +511,7 @@ enum class DiagCode : u16 {
     UnusedVariable,
     UnusedLabel,
     UnusedParameter,
+    DeprecatedDeclaration,
     FormatMissingArguments,
     FormatExtraArguments,
     FormatArgumentType,

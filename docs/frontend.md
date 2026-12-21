@@ -1120,6 +1120,10 @@ groups `-Wall` and `-Wextra` (unused variables and printf formats), `-Wunused` a
   `-with-user-provided-dtor` forms (all under `-Wdeprecated`): a copy made by the implicit copy
   constructor of a class that declares a copy assignment operator or a destructor.
 
+One check is an error rather than a warning, as in clang: a list initializer of a number
+(`T x{e}`, `T x = {e}`, an array's elements) that narrows a variable, parameter or member of a
+wider or other type. `-Wno-c++11-narrowing` or `-Wno-narrowing` turns it off.
+
 ### Mangled names
 
 `sema_mangle.cpp` writes the name a function or a variable has in an object file, the Microsoft
@@ -1307,8 +1311,6 @@ clang does and ours leaves out, so the two numbers say little yet.
   answered.
 - **Constexpr functions** beyond returns, ifs and local integer constants, overloaded ones, and
   floating-point constants are not evaluated.
-- **`__single_inheritance` and `#pragma pointers_to_members`** are not followed: the defaults are
-  assumed.
 - **Lambdas'** closure classes are not laid out, and their conversions are not judged.
 - **Expressions** that depend on a template's parameters, lambdas themselves, and calls and
   operators that a function template with a parameter pack could take have no type (above).
@@ -2357,9 +2359,15 @@ table and "AA", that calls whatever the object's table has there; every object f
 needs it defines it. "(p->*m)(args)" and "(o.*m)(args)" call through the pointer, on the part
 of the object that is the pointer's class. "p->*m" of a member function is typed only where
 it is called, and is ill-formed anywhere else, so a template that asks for it as a value is
-not chosen. Pointers to members of classes with several bases, and to data members, are not
-generated yet. In names such a type is "P8" the class, "E", how "this" is qualified, and the
+not chosen. In names such a type is "P8" the class, "E", how "this" is qualified, and the
 function.
+
+Pointers to members take the four forms of the Microsoft ABI, by the inheritance model of the
+class, with clang-cl's sizes and layouts: single, multiple, virtual (a class with a virtual
+base, found through the object's vbtable) and unspecified (a class that is only declared).
+`__single_inheritance`, `__multiple_inheritance` and `__virtual_inheritance` after `struct`,
+`class` or `union` set a class's model, and `#pragma pointers_to_members` sets it for the
+classes declared after it. A member pointer of a virtual base works on a derived object.
 
 A function that takes any number of arguments is defined with them; reading them is not
 generated yet.

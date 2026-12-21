@@ -7263,6 +7263,11 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
         sema_report(s, target->tok, DiagSeverity::Error, DiagCode::MemberNotAccessible);
     if (r.kind == Overload::Chosen) note_callee(s, node_key(t, node), r.decl, r.inst);
     if (r.kind != Overload::Chosen) s->callees.put(node_key(t, node), (u64{0xFFFFFFFFu} << 32) | r.why);
+    if (r.kind == Overload::Chosen && r.value.category == kPrvalue && r.value.type != 0 && !is_unresolved(s, r.value.type) && canonical_type(s, r.value.type).kind == TypeKind::Function) {
+        // (A function that returns a function type, "declval<void() const>()": no such function, in a substitution a failure.)
+        t->invalid = true;
+        return unknown();
+    }
     return r.kind == Overload::Chosen || r.kind == Overload::AllReturn ? r.value : by_count;
 }
 

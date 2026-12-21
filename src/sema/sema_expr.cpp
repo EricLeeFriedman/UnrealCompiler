@@ -4882,7 +4882,11 @@ bool member_decl(Typer* t, const Node& n, u32* decl, u32* inst, u32* quals, u8* 
         // (Not of a class that has "using enum E;": the enumerators are its members, which lookup does not follow.)
         bool using_enum = false;
         for (u32 c = s->p->decls.data[cls.decl].first_child; c != 0 && !using_enum; c = s->p->decls.data[c].next) using_enum = s->p->decls.data[c].kind == DeclKind::UsingEnum;
-        if (plain_name && !using_enum && !t->in_template && !t->judging && t->body_inst == 0 && s->unevaluated == 0 && !s->p->lang_c) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::NoMember);
+        // (In a template too, where the object is of a class that is not a template's or in one, with nothing dependent: no base
+        // could bring the member in at instantiation.)
+        bool concrete = cls.inst == 0 && !decl_is_dependent(s, cls.decl) && !(s->p->scopes.data[s->p->decls.data[cls.decl].scope].flags & kScopeTemplated) &&
+                        !(s->p->decls.data[cls.decl].flags & (kDeclTemplated | kDeclSpecialization));
+        if (plain_name && !using_enum && (!t->in_template || concrete) && !t->judging && t->body_inst == 0 && s->unevaluated == 0 && !s->p->lang_c) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::NoMember);
     }
     if (found == Found::Yes && name.kind == Tok::Identifier && !t->in_template && !t->judging && t->body_inst == 0 && s->unevaluated == 0 && !s->p->lang_c &&
         member_in_unrelated_bases(s, cls.decl, cls.inst, ident)) {
@@ -6079,6 +6083,8 @@ static bool without_this(Typer* t) {
     // (In a class template's arguments, a partial specialization's "C<T, decltype(T::g())>":
     // no function at all.)
     if (d.kind == DeclKind::Class || d.kind == DeclKind::ClassTemplate) return true;
+    // (A concept's constraint, or an alias template's or a variable template's own: no object either.)
+    if (d.kind == DeclKind::Concept || d.kind == DeclKind::AliasTemplate || d.kind == DeclKind::VarTemplate) return true;
     if (d.kind != DeclKind::Function) return false;
     if (p->scopes.data[d.scope].kind != ScopeKind::Class || (d.flags & kDeclFriend)) return p->scopes.data[d.scope].kind == ScopeKind::Namespace;
     return is_static_member(t->s, f);

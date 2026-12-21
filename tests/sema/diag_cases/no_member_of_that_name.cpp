@@ -37,5 +37,5 @@ void wrong(S s, S* p, S& r) {
 template <class T>
 void in_template(T t, S s) {
     t.anything();
-    s.missing = 1;
+    s.missing = 1;   // error (S is not dependent)
 }

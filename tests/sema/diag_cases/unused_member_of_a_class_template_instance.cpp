@@ -13,7 +13,7 @@ void helper(int);
 void two(int, int);
 int main_use() { Box<int> b = {}; return b.used(); }
 template <class T> struct Wrapper {
-    void via_pattern() { two(1.5); }
+    void via_pattern() { two(1.5); }  // error
     void never() { two(2.5); }
 };
-void use2() { Wrapper<int> w; w.via_pattern(); }
+void use2() { Wrapper<int> w = {}; w.via_pattern(); }

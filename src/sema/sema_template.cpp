@@ -1661,7 +1661,8 @@ u32 leading_requires(const Sema* s, u32 decl) {
             tok = at;
             continue;
         }
-        if (k == Kw::template_) return first_seen;
+        // ("typename OL::template mapping<OE>" in the clause is no "template <...>" that begins it.)
+        if (k == Kw::template_ && !(tok > 0 && tok_at(s, tok - 1).kind == Tok::ColonColon)) return first_seen;
     }
     return first_seen;
 }

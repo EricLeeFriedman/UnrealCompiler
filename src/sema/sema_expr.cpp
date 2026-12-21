@@ -8512,11 +8512,87 @@ static void report_private_constructor(Sema* s, Typer* t, u32 tok, const Overloa
     if (member_access_denied(t, r.decl, 0)) sema_report(s, tok, DiagSeverity::Error, DiagCode::MemberNotAccessible);
 }
 
+
+// Whether numbers of `from`'s type with `from_bits` bits are all values of the number type `to`.
+static bool number_fits(const Type& from, u32 from_bits, const Type& to) {
+    bool from_int = builtin_is_integer(from.builtin);
+    bool to_int = builtin_is_integer(to.builtin);
+    u32 to_bits = to.builtin == Builtin::BitInt || to.builtin == Builtin::UBitInt ? to.a : builtin_size(to.builtin) * 8;
+    bool from_signed = builtin_is_signed(from.builtin);
+    bool to_signed = builtin_is_signed(to.builtin);
+    if (from_int && to_int) {
+        if (to.builtin == Builtin::Bool) return from.builtin == Builtin::Bool;
+        return from_signed == to_signed ? to_bits >= from_bits : (!from_signed && to_signed && to_bits > from_bits);
+    }
+    if (!from_int && !to_int) return to_bits >= from_bits;
+    return false;  // (an integer to a float, or a float to an integer)
+}
+
+// One number `node` made into an object of the number type `type` by a list's initializer
+// ("int x{e};", an element of "short a[] = {e};"): an error if that narrows. Only where sure: a
+// variable or a parameter (not a constant) of a bigger or other type, or a constant integer that does
+// not fit.
+static void report_narrowing(Sema* s, Typer* t, QualType type, u32 node) {
+    const Parser* p = s->p;
+    if (node == 0 || p->lang_c || t->in_template || t->judging || s->unevaluated != 0 || (s->options.warnings & kWarnNarrowingOff)) return;
+    const Node& n = p->nodes.data[node];
+    if (n.kind == NodeKind::InitList || n.kind == NodeKind::Designator || n.kind == NodeKind::Pack) return;
+    const Type to = canonical_type(s, type);
+    if (to.kind != TypeKind::Builtin || to.builtin <= Builtin::Void || to.builtin == Builtin::NullPtr) return;
+    Expr value = type_expr(t, node, 0);
+    if (value.type == 0 || is_unresolved(s, value.type) || value.is_list || value.is_null) return;
+    const Type from = canonical_type(s, value.type);
+    if (from.kind != TypeKind::Builtin || from.builtin <= Builtin::Void || from.builtin == Builtin::NullPtr) return;
+    bool wide = from.builtin == Builtin::BitInt || from.builtin == Builtin::UBitInt;
+    u32 from_bits = wide ? from.a : builtin_size(from.builtin) * 8;
+    if (value.bit_width != 0) from_bits = value.bit_width - 1u;
+    if (from_bits == 0 || (builtin_size(to.builtin) == 0 && to.builtin != Builtin::BitInt && to.builtin != Builtin::UBitInt)) return;
+    if (value.bit_width == 0 && from.builtin == to.builtin && (!wide || from.a == to.a)) return;
+    if (number_fits(from, from_bits, to)) return;
+    if (to.builtin == Builtin::Bool) return;
+    // (A constant that fits is no narrowing; one that does not is judged by its value only for the
+    // plain integers it is simple for. Anything not plainly a variable is left alone.)
+    bool leaf = false;
+    if (n.kind == NodeKind::Name || n.kind == NodeKind::Member) {
+        if (n.kind == NodeKind::Name && n.ref != 0 && (p->decls.data[n.ref].kind == DeclKind::Var || p->decls.data[n.ref].kind == DeclKind::Param || p->decls.data[n.ref].kind == DeclKind::Field)) {
+            QualType declared = decl_type(s, n.ref, 0);
+            leaf = declared != 0 && !is_unresolved(s, declared) && !(declared & kQualConst) && !(value.type & kQualConst) &&
+                   canonical_type(s, declared).kind == TypeKind::Builtin;
+        } else if (n.kind == NodeKind::Member && value.category == kLvalue && !(value.type & kQualConst)) {
+            leaf = true;
+        }
+    }
+    if (!leaf) return;
+    sema_report(s, n.tok, DiagSeverity::Error, DiagCode::NarrowingConversion);
+}
+
+// "T x{e};", "T x = {e};" and "T a[] = {e, ...};" of numbers: see report_narrowing.
+static void report_narrowing_list(Sema* s, Typer* t, QualType type, u32 list, u32 depth) {
+    const Parser* p = s->p;
+    if (list == 0 || depth > 4 || p->nodes.data[list].kind != NodeKind::InitList || p->lang_c) return;
+    const Type c = canonical_type(s, type);
+    if (c.kind == TypeKind::Builtin) {
+        u32 only = p->nodes.data[list].first;
+        if (only != 0 && p->nodes.data[only].next == 0) report_narrowing(s, t, type, only);
+    } else if (c.kind == TypeKind::Array) {
+        const Type e = canonical_type(s, c.a);
+        for (u32 item = p->nodes.data[list].first; item != 0; item = p->nodes.data[item].next) {
+            if (p->nodes.data[item].kind == NodeKind::Designator) return;
+            if (e.kind == TypeKind::Builtin) report_narrowing(s, t, c.a, item);
+            else if (e.kind == TypeKind::Array && p->nodes.data[item].kind == NodeKind::InitList) report_narrowing_list(s, t, c.a, item, depth + 1);
+        }
+    }
+}
+
 // A variable of a number, an enumeration or a pointer type "T x = e;" (or "T x(e);").
 void report_invalid_initialization(Sema* s, Typer* t, u32 decl, QualType type) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
     if (d.init == 0) return;
+    if (p->nodes.data[d.init].kind == NodeKind::InitList) {
+        report_narrowing_list(s, t, type, d.init, 0);
+        return;
+    }
     u32 value_node = d.init;
     bool direct = p->nodes.data[d.init].kind == NodeKind::ParenInit;
     if (direct) {
@@ -14251,6 +14327,7 @@ static Str annotate_declarations(Sema* s, Typer* t, u32 node, Arena* scratch) {
         }
         if (c.kind != TypeKind::Record) {
             if (!is_array) report_invalid_initialization(s, t, decl, type);
+            else report_narrowing_list(s, t, canonical(s, declared), d.init, 0);
             put_text(scratch, str_lit("-"));
             continue;
         }
@@ -17312,6 +17389,13 @@ static void check_global_initializer(Sema* s, u32 decl) {
     if (decl_is_dependent(s, decl)) return;
     if (d.kind == DeclKind::Param && !p->lang_c) report_parameters_in_default(s, d.init, 0);
     NodeKind k = p->nodes.data[d.init].kind;
+    if (k == NodeKind::InitList && (d.kind == DeclKind::Var || d.kind == DeclKind::Field)) {
+        Typer nt = {};
+        typer_begin(s, &nt, decl);
+        QualType nty = decl_type(s, decl, 0);
+        if (!nt.in_template && nty != 0 && !is_unresolved(s, nty)) report_narrowing_list(s, &nt, nty, d.init, 0);
+        return;
+    }
     if (k == NodeKind::InitList || k == NodeKind::ParenInit || k == NodeKind::Body || k == NodeKind::Lambda) return;
     Typer t = {};
     typer_begin(s, &t, decl);

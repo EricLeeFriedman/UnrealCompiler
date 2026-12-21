@@ -532,6 +532,7 @@ enum class DiagCode : u16 {
     NegativeArraySize,
     ClassRedefined,
     UnionMembersInitialized,
+    NarrowingConversion,
     DeclaresNothing,
     TypedefConflicting,
     InlineInBlock,

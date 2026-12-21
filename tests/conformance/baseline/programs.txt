@@ -1282,7 +1282,6 @@ lldb/test/API/functionalities/signal/handle-abrt/main.c
 lldb/test/API/functionalities/signal/handle-segv/main.c
 lldb/test/API/functionalities/signal/main.c
 lldb/test/API/functionalities/signal/raise/main.c
-lldb/test/API/functionalities/source-map/Trivial/main.c
 lldb/test/API/functionalities/stats_api/main.c
 lldb/test/API/functionalities/step-avoids-no-debug/with-debug.c
 lldb/test/API/functionalities/step-avoids-no-debug/without-debug.c

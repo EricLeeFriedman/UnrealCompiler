@@ -588,6 +588,9 @@ void conversion_functions(Sema* s, Entity from, QualType to, bool contextual, u3
         int is_explicit = contextual ? 0 : explicit_in(s, x, env);
         if (is_explicit < 0) *unknown = true;
         if (is_explicit != 0) continue;
+        // ("operator bool() const requires (Select != 0)": a function whose clause does not hold
+        // is no candidate.)
+        if (has_trailing_requires(s, x) && trailing_clause_holds(s, x, env) == 0) continue;
         QualType target = conversion_target(s, x, env);
         if (target == 0 || is_unresolved(s, target)) {
             *unknown = true;

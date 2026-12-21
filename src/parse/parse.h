@@ -273,6 +273,7 @@ struct ScopeLink {
     u32 scope;
     u32 next;
     u32 tok;  // the token the parser was at when the link was made: a using-directive's names count from there on
+    u32 dependent;  // a base named with template arguments that depend on a template parameter: not looked in by an unqualified name, [temp.dep]
 };
 UC_ASSERT_PLAIN_DATA(ScopeLink);
 
@@ -527,6 +528,7 @@ struct Parser {
     u32 global_decl;    // the translation unit
     u32 explicit_instantiation;  // > 0: inside "template declaration" without <...>
     u32 node;           // what the last expression or statement parsed made; 0 while looking ahead
+    bool lookup_skip_dependent;  // the lookup under way is an unqualified name's: it does not enter a dependent base
     bool lookup_dependent;  // the last failed lookup passed a dependent base
     ParseStats stats;
 };

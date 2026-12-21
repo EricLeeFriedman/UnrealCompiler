@@ -3998,6 +3998,16 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
                 names_undeduced(&d, param, 0)) {
                 return 0;
             }
+            // (An array whose element is deduced already, "T (&)[N]" given a "const int[5]" after T took int from the argument
+            // before: the elements differ, no call. An array converts to no other.)
+            if ((want.kind == TypeKind::DependentArray || want.kind == TypeKind::Array) && given.kind == TypeKind::Array) {
+                const Type element = type_of(s, canonical(s, want.a));
+                int element_slot = element.kind == TypeKind::Param ? slot_of(&d, element.a) : -1;
+                if (element_slot >= 0 && d.slots[element_slot].kind == ArgKind::Type && !is_unresolved(s, d.slots[element_slot].type) &&
+                    canonical(s, d.slots[element_slot].type) != (canonical(s, given.a) | qt_quals(canonical(s, args[i].type)))) {
+                    return 0;
+                }
+            }
         }
         // (Every parameter it names deduced already, from the arguments before it, as types:
         // "operator*(T, const TVector<T, 3>&)" given a float and a TVector<double, 3>. The

@@ -1,0 +1,11 @@
+// An unqualified name in a class template is not looked up in a base that depends on a template
+// parameter ([temp.dep]/3): the function in the namespace is called, not the base's. A base that
+// does not depend on one is looked in.
+namespace detail {
+    constexpr bool permissive() { return false; }
+    template <class> struct B { static constexpr bool permissive() { return true; } };
+    template <class T> struct P : B<T> { static constexpr bool test() { return permissive(); } };
+    template <class T> struct Q : B<int> { static constexpr bool test() { return permissive(); } };
+    template <class T> struct R : B<T> { constexpr bool test() const { return this->permissive(); } };
+}
+int run() { return (detail::P<int>::test() ? 1 : 0) + (detail::Q<int>::test() ? 10 : 0) + (detail::R<int>{}.test() ? 100 : 0); }

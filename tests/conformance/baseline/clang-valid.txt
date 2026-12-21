@@ -647,6 +647,7 @@ CodeGen/builtin-align.c
 CodeGen/builtin-allow-runtime-check.cpp
 CodeGen/builtin-assume-aligned.c
 CodeGen/builtin-assume-separate-storage.c
+CodeGen/builtin-complex.c
 CodeGen/builtin-constant-p.c
 CodeGen/builtin-counted-by-ref.c
 CodeGen/builtin-cpu-is.c
@@ -1095,6 +1096,7 @@ CodeGen/union-align.c
 CodeGen/union-init.c
 CodeGen/union-init2.c
 CodeGen/union-non-trivial-member.cpp
+CodeGen/union.c
 CodeGen/unique-internal-linkage-names-dwarf.c
 CodeGen/unique-internal-linkage-names-dwarf.cpp
 CodeGen/unique-internal-linkage-names.c
@@ -1609,6 +1611,7 @@ CodeGenCXX/inline-template-hint.cpp
 CodeGenCXX/instantiate-init.cpp
 CodeGenCXX/instantiate-temporaries.cpp
 CodeGenCXX/invariant.group-for-vptrs.cpp
+CodeGenCXX/lambda-conversion-op-cc.cpp
 CodeGenCXX/lambda-deterministic-captures.cpp
 CodeGenCXX/lambda-to-function-pointer-conversion.cpp
 CodeGenCXX/linetable-cleanup.cpp
@@ -1953,6 +1956,7 @@ CodeGenCXX/weak-external.cpp
 CodeGenCXX/windows-implicit-dllexport-template-specialization.cpp
 CodeGenCXX/windows-instantiate-dllexport-template-specialization.cpp
 CodeGenCXX/windows-itanium-dllexport.cpp
+CodeGenCXX/windows-itanium-init-guard.cpp
 CodeGenCXX/windows-itanium-type-info.cpp
 CodeGenCXX/windows-x86-swiftcall.cpp
 CodeGenCXX/x86_32-arguments.cpp
@@ -2037,6 +2041,7 @@ Frontend/windows-nul.c
 Headers/cpuid.c
 Headers/ms-no-wchar.cpp
 Headers/ms-null-ms-header-vs-stddef.cpp
+Headers/ms-wchar.c
 Headers/pconfigintin.c
 Headers/sgxintrin.c
 Headers/stdint-typeof-MINMAX.cpp

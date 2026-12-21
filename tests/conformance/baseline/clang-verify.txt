@@ -426,6 +426,7 @@ Sema/many-logical-ops.c
 Sema/mingw-macro-qualified-type.c
 Sema/mms-bitfields.c
 Sema/negative-shift-wrapv.c
+Sema/nested-redef.c
 Sema/no-format-y2k-turnsoff-format.c
 Sema/no-warn-missing-prototype.c
 Sema/no-warn-unused-const-variables.c

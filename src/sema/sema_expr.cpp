@@ -8251,7 +8251,7 @@ Expr binary_expr(Typer* t, const Node& n, u32 depth) {
                 bool lvalue_object = op == Tok::ArrowStar || operands[0].category == kLvalue;
                 if (((object_quals & kQualConst) && !(fn.flags & kTypeConst)) || ((object_quals & kQualVolatile) && !(fn.flags & kTypeVolatile)) ||
                     ((fn.flags & kTypeRefRValue) && lvalue_object) ||
-                    ((fn.flags & kTypeRefLValue) && !(fn.flags & kTypeConst) && !lvalue_object)) {
+                    ((fn.flags & kTypeRefLValue) && (!(fn.flags & kTypeConst) || (fn.flags & kTypeVolatile)) && !lvalue_object)) {
                     t->invalid = true;
                     return unknown();
                 }

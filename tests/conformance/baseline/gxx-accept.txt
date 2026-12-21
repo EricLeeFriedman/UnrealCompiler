@@ -1721,6 +1721,7 @@ cpp1y/lambda-init18.C
 cpp1y/lambda-init20.C
 cpp1y/lambda-var-templ1.C
 cpp1y/noexcept2.C
+cpp1y/nontype1.C
 cpp1y/nsdmi-aggr10.C
 cpp1y/nsdmi-aggr11.C
 cpp1y/nsdmi-aggr13.C

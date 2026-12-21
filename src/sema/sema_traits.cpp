@@ -2292,6 +2292,18 @@ bool class_copy_deleted_by_members(Sema* s, u32 decl, u32 inst) {
     return (facts & kClassDeletedCopy) && !(facts & kClassUnknown) && implicit_copy_members(s, decl, inst) == Answer::No;
 }
 
+int class_constructible_from(Sema* s, QualType cls, const Expr& arg) {
+    if (arg.type == 0 || is_unresolved(s, arg.type)) return -1;
+    QualType given = arg.type;
+    if (arg.category == kLvalue) given = type_reference(s, given, false);
+    else if (arg.category == kXvalue) given = type_reference(s, given, true);
+    QualType types[2] = {cls, given};
+    Value value = {};
+    Why why = Why::None;
+    if (!trait_value(s, Trait::IsConstructible, types, 2, &value, &why)) return -1;
+    return value.bits != 0 ? 1 : 0;
+}
+
 bool eval_type_trait(Sema* s, u32 node, Env env, Value* out, Why* why) {
     const Parser* p = s->p;
     const Node n = p->nodes.data[node];

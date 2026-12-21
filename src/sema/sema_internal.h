@@ -380,6 +380,8 @@ bool class_member(Sema* s, QualType cls, Str name, u32* decl, u32* inst);
 // if it declares any other operator=, a template or one that takes something else: the class
 // is still given its copy and move assignments beside those, for an object of the class.)
 bool assignment_members(Sema* s, QualType self, bool* declares, bool* can_move, bool* templates);
+// Whether std::is_constructible<cls, the type of `arg`> holds, as arg is an expression: 1 or 0, -1 if not decided.
+int class_constructible_from(Sema* s, QualType cls, const Expr& arg);
 // std::strong_ordering and its kin, by name: the class <compare> declares, or 0.
 QualType std_ordering(Sema* s, Str name);
 // The value of the expression at `node` as a double, where it is a number the evaluator works out:

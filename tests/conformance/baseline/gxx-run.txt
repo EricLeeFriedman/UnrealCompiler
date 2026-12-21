@@ -64,6 +64,7 @@ cpp0x/mutable1.C
 cpp0x/nsdmi-defer4.C
 cpp0x/nsdmi-template1.C
 cpp0x/nsdmi-union1.C
+cpp0x/nsdmi-union5.C
 cpp0x/nsdmi-virtual1.C
 cpp0x/nsdmi-virtual1a.C
 cpp0x/nsdmi1.C

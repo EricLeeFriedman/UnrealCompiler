@@ -17521,9 +17521,9 @@ static u32 union_initializers(const Parser* p, u32 cls, u32* second, u32 so_far,
 static void check_union_initializers(Sema* s, u32 decl) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
-    if (d.kind == DeclKind::Class && d.name == 0 && d.reserved == kClassAnonymousMember && (d.flags & kDeclDefinition) && d.first_child == 0 &&
+    if (d.kind == DeclKind::Class && d.name == 0 && d.reserved == kClassAnonymousMember && (d.flags & kDeclDefinition) && d.first_child == 0 && !s->p->lang_c &&
         !(d.flags & (kDeclTemplated | kDeclSpecialization | kDeclHidden | kDeclTypedefName))) {
-        // "union {};": it declares nothing.
+        // "union {};": it declares nothing. (In C an anonymous struct or union with no members is a GNU extension's, an empty member.)
         sema_report(s, d.tok, DiagSeverity::Warning, DiagCode::DeclaresNothing);
         return;
     }

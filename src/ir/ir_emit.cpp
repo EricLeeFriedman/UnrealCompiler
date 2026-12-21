@@ -3565,10 +3565,14 @@ void destroy_object(Emit* e, Str address, QualType type, u32 depth) {
         u64 element_size = 0;
         u32 element_align = 0;
         Why size_why = Why::None;
-        if (array.b == 0 || (array.flags & kTypeIncomplete) || !sema_size_align(s, element, &element_size, &element_align, &size_why) || element_size == 0) {
+        // (GNU's "T a[0]": no elements, so nothing to destroy.)
+        if (array.b == 0 && !(array.flags & kTypeIncomplete)) return;
+        if (array.b == 0 || (array.flags & kTypeIncomplete) || !sema_size_align(s, element, &element_size, &element_align, &size_why)) {
             fail(e, "an array of objects with destructors whose size is not known");
             return;
         }
+        // (An array of those arrays: still no elements.)
+        if (element_size == 0) return;
         if (array.b <= 4) {
             for (u32 i = array.b; i-- > 0 && e->why == nullptr;) destroy_object(e, offset_address(e, address, u64{i} * element_size), element, depth + 1);
             return;
@@ -3976,7 +3980,9 @@ void copy_object(Emit* e, Str to, Str from, QualType type, bool assign, u32 dept
                     element = canonical_type(s, element).a & ~kQualMask;
                 }
                 u64 each = count != 0 ? size / count : 0;
-                if (canonical_type(s, element).kind != TypeKind::Record || count == 0) {
+                // (An array of no elements has nothing to copy.)
+                if (count == 0) continue;
+                if (canonical_type(s, element).kind != TypeKind::Record) {
                     fail(e, "a copy of an array of objects that are not plain bytes");
                     return;
                 }

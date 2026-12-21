@@ -328,6 +328,7 @@ Sema/unroll-template-value-crash.cpp
 Sema/va_arg_x86_64.c
 Sema/varargs_unreachable.c
 Sema/warn-alloca.c
+Sema/warn-extern-main.c
 Sema/warn-gnu-designators.c
 Sema/warn-memset-bad-sizeof.c
 Sema/warn-missing-variable-declarations-register.c
@@ -485,6 +486,7 @@ SemaCXX/warn-static-const-float.cpp
 SemaCXX/warn-throw-out-noexcept-coro.cpp
 SemaCXX/warn-unsequenced-coro.cpp
 SemaCXX/warn-unused-private-field-delayed-template.cpp
+SemaCXX/zero-length-arrays.cpp
 SemaTemplate/PR25708.cpp
 SemaTemplate/PR77189.cpp
 SemaTemplate/ackermann.cpp

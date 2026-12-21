@@ -1,0 +1,17 @@
+inline void* operator new(decltype(sizeof 0), void* p) noexcept { return p; }
+struct X {};
+struct Y { Y(int) {} };
+template <class T, class A> concept Cast = requires(A a) { T(a); };
+template <class T, class A> concept Placed = requires(void* p, A a) { ::new (p) T(a); };
+int run() {
+  int r = 0;
+  if (!Cast<int, X>) r += 1;
+  if (!Cast<X, int>) r += 2;
+  if (!Cast<X, X*>) r += 4;
+  if (Cast<X, X>) r += 8;
+  if (Cast<int, char>) r += 16;
+  if (!Placed<int, X>) r += 32;
+  if (!Placed<X, int>) r += 64;
+  if (Placed<Y, int>) r += 128;
+  return r;
+}

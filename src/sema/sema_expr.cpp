@@ -9418,7 +9418,11 @@ static void check_redefinition(Sema* s, u32 decl) {
         return;
     }
     if ((!is_class && !is_function) || !(d.flags & kDeclDefinition) || d.name == 0) return;
-    if (d.flags & (kDeclTemplated | kDeclSpecialization | kDeclFriend | kDeclHidden | kDeclLambda | kDeclPack)) return;
+    // (An explicit specialization of a function template, "template <> void f(int) {}", is defined once too, as the one of its
+    // type that an earlier specialization is.)
+    bool specialization = is_function && (d.flags & kDeclSpecialization) && !(d.flags & kDeclTemplated) && p->scopes.data[d.scope].kind == ScopeKind::Namespace;
+    if (d.flags & (kDeclTemplated | kDeclFriend | kDeclHidden | kDeclLambda | kDeclPack)) return;
+    if ((d.flags & kDeclSpecialization) && !specialization) return;
     const Scope& home = p->scopes.data[d.scope];
     // (C: a struct defined twice in one block is an error too.)
     if ((home.flags & kScopeTemplated) || (home.kind != ScopeKind::Namespace && home.kind != ScopeKind::Class && !(is_class && p->lang_c && home.kind == ScopeKind::Block))) return;
@@ -9430,7 +9434,8 @@ static void check_redefinition(Sema* s, u32 decl) {
     }
     for (u32 before = d.prev_named, steps = 0; before != 0 && steps < 256; before = p->decls.data[before].prev_named, ++steps) {
         const Decl& o = p->decls.data[before];
-        if (o.scope != d.scope || o.kind != d.kind || !(o.flags & kDeclDefinition) || (o.flags & (kDeclTemplated | kDeclSpecialization | kDeclFriend | kDeclHidden | kDeclLambda))) continue;
+        if (o.scope != d.scope || o.kind != d.kind || !(o.flags & kDeclDefinition) || (o.flags & (kDeclTemplated | kDeclFriend | kDeclHidden | kDeclLambda))) continue;
+        if (((o.flags & kDeclSpecialization) != 0) != specialization) continue;
         if (is_class) {
             if ((o.flags & kDeclUnion) != (d.flags & kDeclUnion)) continue;
             sema_report(s, d.tok, DiagSeverity::Error, DiagCode::ClassRedefined);
@@ -10308,6 +10313,59 @@ bool deduced_class_fails(Typer* t, u32 type_node, u32 first_arg) {
     return class_deduction_fails(s, key, owner, args, argc);
 }
 
+// How many base class subobjects of class `base` an object of class `derived` has, counting a
+// virtual base once however many ways it is reached; false if that is not known.
+static bool base_subobjects(Sema* s, Entity base, Entity derived, u32* count, bool* virtual_seen, u32 depth) {
+    if (base.decl == derived.decl && base.inst == derived.inst) {
+        *count += 1;
+        return true;
+    }
+    if (depth > 32) return false;
+    Why why = Why::None;
+    u32 def = 0;
+    u32 env = 0;
+    const BaseSpec* bases = nullptr;
+    u32 n = 0;
+    if (!class_pattern(s, derived.decl, derived.inst, &def, &env, &why) || !class_bases(s, def, env, &bases, &n, &why)) return false;
+    for (u32 i = 0; i < n; ++i) {
+        if (bases[i].decl == 0) return false;
+        u32 before = *count;
+        if (!base_subobjects(s, base, Entity{bases[i].decl, bases[i].inst}, count, virtual_seen, depth + 1)) return false;
+        if (bases[i].is_virtual && *count > before) {
+            if (*virtual_seen) *count = before;  // (a virtual base is one object)
+            *virtual_seen = true;
+        }
+    }
+    return true;
+}
+
+// Whether "static_cast<To>(from)" of pointers is certainly not valid: to or from a pointer to a
+// class that is not the other's, or is an ambiguous base of it, or between pointers to
+// unrelated numbers, or to a number.
+static bool static_cast_certainly_invalid(Sema* s, QualType to, QualType from) {
+    const Type tc = canonical_type(s, to);
+    const Type fc = canonical_type(s, from);
+    if (fc.kind != TypeKind::Pointer) return false;
+    if (tc.kind == TypeKind::Enum) return true;
+    if (tc.kind == TypeKind::Builtin) return tc.builtin != Builtin::Bool && tc.builtin != Builtin::Void;
+    if (tc.kind != TypeKind::Pointer) return false;
+    QualType tp = canonical(s, tc.a) & ~kQualMask;
+    QualType fp = canonical(s, fc.a) & ~kQualMask;
+    if (tp == fp || is_unresolved(s, tp) || is_unresolved(s, fp)) return false;
+    const Type tt = canonical_type(s, tp);
+    const Type ft = canonical_type(s, fp);
+    if (tt.kind == TypeKind::Builtin && ft.kind == TypeKind::Builtin) return tt.builtin != Builtin::Void && ft.builtin != Builtin::Void;
+    if (tt.kind != TypeKind::Record || ft.kind != TypeKind::Record) return false;
+    // (From a derived class to a base, or from a base down to a derived one: by exactly one subobject.)
+    u32 up = 0;
+    u32 down = 0;
+    bool seen_up = false;
+    bool seen_down = false;
+    if (!base_subobjects(s, Entity{tt.a, tt.d}, Entity{ft.a, ft.d}, &up, &seen_up, 0)) return false;
+    if (!base_subobjects(s, Entity{ft.a, ft.d}, Entity{tt.a, tt.d}, &down, &seen_down, 0)) return false;
+    return up != 1 && down != 1;
+}
+
 Expr cast_expr(Typer* t, const Node& n) {
     Sema* s = t->s;
     if (n.kind == NodeKind::Construct && n.first != 0 && kw_at(s, s->p->nodes.data[n.first].tok) == Kw::auto_) {
@@ -10368,6 +10426,17 @@ Expr cast_expr(Typer* t, const Node& n) {
                 t->invalid = true;
                 return unknown();
             }
+        }
+    }
+    if (t->judging && n.kind == NodeKind::NamedCast && kw_at(s, n.tok) == Kw::static_cast_ && (c.kind == TypeKind::Pointer || c.kind == TypeKind::Builtin || c.kind == TypeKind::Enum) &&
+        operand != 0 && s->p->nodes.data[operand].next == 0 && s->p->nodes.data[operand].kind != NodeKind::InitList && s->p->nodes.data[operand].kind != NodeKind::Pack) {
+        // ("static_cast<T>(p)" of a pointer p that has no such conversion, SFINAE's: an ambiguous
+        // base, or a class or number that is not related.)
+        Expr object = type_expr(t, operand, 1);
+        if (t->invalid) return unknown();
+        if (object.type != 0 && !is_unresolved(s, object.type) && static_cast_certainly_invalid(s, type, object.type)) {
+            t->invalid = true;
+            return unknown();
         }
     }
     if (t->judging && n.kind == NodeKind::Construct && c.kind == TypeKind::Record) {

@@ -1,0 +1,31 @@
+// "static_cast<T>(p)" in the bound of a parameter's array: where it is not valid (an ambiguous
+// base, an unrelated class or number, a pointer to a number) the overload is dropped.
+struct B {};
+struct B1 : B {};
+struct B2 : B {};
+struct D : B1, B2 {};
+struct E : B {};
+struct V1 : virtual B {};
+struct V2 : virtual B {};
+struct VD : V1, V2 {};
+
+template <class T> T create();
+
+typedef char one[1];
+typedef char two[2];
+
+template <class T, class From> one &f(char (*)[sizeof static_cast<T>(create<From>())]);
+template <class T, class From> two &f(...);
+
+int run() {
+    int r = 0;
+    r += sizeof f<int, D *>(0) == sizeof(two) ? 1 : 0;
+    r += sizeof f<B *, D *>(0) == sizeof(two) ? 2 : 0;
+    r += sizeof f<B *, E *>(0) == sizeof(one) ? 4 : 0;
+    r += sizeof f<B *, VD *>(0) == sizeof(one) ? 8 : 0;
+    r += sizeof f<E *, B *>(0) == sizeof(one) ? 16 : 0;
+    r += sizeof f<D *, B *>(0) == sizeof(two) ? 32 : 0;
+    r += sizeof f<char *, int *>(0) == sizeof(two) ? 64 : 0;
+    r += sizeof f<void *, E *>(0) == sizeof(one) ? 128 : 0;
+    return r;
+}

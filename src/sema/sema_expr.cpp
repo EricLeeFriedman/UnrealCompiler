@@ -10041,6 +10041,9 @@ Expr conditional_of(Sema* s, const Expr& a, const Expr& b, bool* invalid) {
                         return conditional_of(s, prvalue(canonical(s, from_a.type) & ~kQualMask), prvalue(canonical(s, from_b.type) & ~kQualMask), invalid);
                     }
                 }
+                // (Neither made from the other, and no common scalar they convert to: ill-formed,
+                // "std::common_type_t<A, B>" of two unrelated classes is no type.)
+                *invalid = true;
             }
         }
         return unknown();

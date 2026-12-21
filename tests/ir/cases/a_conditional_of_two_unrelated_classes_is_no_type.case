@@ -1,0 +1,15 @@
+struct B { int v; };
+template <unsigned S> struct A {
+  int v;
+  operator B() const requires (S != 0) { return B{}; }
+};
+struct P { int v; };
+struct Q { int v; };
+template <class X, class Y> concept HasCond = requires(const X& x, const Y& y) { true ? x : y; };
+template <class X, class Y> constexpr int has() { return HasCond<X, Y> ? 1 : 0; }
+static_assert(!HasCond<A<0>, B>);
+static_assert(HasCond<A<1>, B>);
+static_assert(!HasCond<P, Q>);
+int run() {
+  return has<A<1>, B>() * 100 + has<P, Q>() * 10 + has<P, P>();
+}

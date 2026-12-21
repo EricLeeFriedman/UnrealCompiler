@@ -8,7 +8,7 @@ compile yet goes to LLVM's own clang-cl, which ships in the same package, so a b
 completes.
 
 It plugs into Unreal Build Tool (UBT) as a compiler of its own, `Compiler=Ucc`, with a small
-patch to eight UBT files. It also has a build scheduler, `ucc-build`, a standalone program that
+patch to nine UBT files. It also has a build scheduler, `ucc-build`, a standalone program that
 runs a UBT build's whole action list with whatever compiler the build uses
 ([docs/build-scheduler.md](docs/build-scheduler.md)).
 

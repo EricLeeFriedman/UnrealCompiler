@@ -1,0 +1,16 @@
+// "p[n]" of a pointer to a class that is not defined is not valid in a return type: that
+// overload is dropped, and the other is called. Where the class is defined it is the better one.
+struct Incomplete;
+struct Complete {
+    int x;
+};
+
+template <class T> char f(T *p, decltype(&p[0]));
+template <class T> int f(T *, ...);
+
+int run() {
+    int r = 0;
+    r += sizeof(f<Incomplete>(nullptr, nullptr)) == sizeof(int) ? 1 : 0;
+    r += sizeof(f<Complete>(nullptr, nullptr)) == sizeof(char) ? 2 : 0;
+    return r;
+}

@@ -64,6 +64,7 @@ cpp0x/mutable1.C
 cpp0x/nsdmi-defer4.C
 cpp0x/nsdmi-template1.C
 cpp0x/nsdmi-union1.C
+cpp0x/nsdmi-union5.C
 cpp0x/nsdmi-virtual1.C
 cpp0x/nsdmi-virtual1a.C
 cpp0x/nsdmi1.C
@@ -217,6 +218,7 @@ ext/alias-decl-attr4.C
 ext/alignof1.C
 ext/anon-struct7.C
 ext/attribute-test-1.C
+ext/attribute-test-2.C
 ext/attribute-test-3.C
 ext/attribute-test-4.C
 ext/builtin-convertvector-1.C

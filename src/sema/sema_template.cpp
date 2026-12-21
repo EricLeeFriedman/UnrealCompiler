@@ -5418,6 +5418,16 @@ bool read_one_arg(Sema* s, u32 first, u32 end, Env env, TArg* out, Why* why) {
             }
             if (function_address_arg(s, *node, env, out, 0)) return true;
         }
+        if (w != Why::Dependent && p->nodes.data[*node].kind == NodeKind::Name) {
+            // A non-static data member named with no object, "A<T::value>" of a T whose value is
+            // one: not a constant, so a failed substitution here.
+            u32 named = 0;
+            u32 named_inst = 0;
+            if (resolve_name_node(s, *node, env, &named, &named_inst) && named != 0 && p->decls.data[named].kind == DeclKind::Field) {
+                *out = dependent_arg(Why::Substitution);
+                return true;
+            }
+        }
         *out = dependent_arg(w == Why::None ? Why::Constant : w);
         return true;
     }

@@ -11018,6 +11018,17 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
             }
             const Type pc = canonical_type(s, decayed(s, object));
             if (pc.kind != TypeKind::Pointer || promoted(s, index) == Builtin::None || is_floating(promoted(s, index))) return unknown();
+            if (t->judging && canonical_type(s, pc.a).kind == TypeKind::Record) {
+                // (A pointer to a class that is not defined has no element to name: not valid,
+                // SFINAE's "decltype(p[n])".)
+                u64 size = 0;
+                u32 align = 0;
+                Why why = Why::None;
+                if (!sema_size_align(s, canonical(s, pc.a), &size, &align, &why) && why == Why::Incomplete) {
+                    t->invalid = true;
+                    return unknown();
+                }
+            }
             Expr e = lvalue(canonical(s, pc.a));
             // An element of an array that is not an lvalue is not one either.
             if (canonical_type(s, object.type).kind == TypeKind::Array && object.category == kPrvalue) e.category = kXvalue;

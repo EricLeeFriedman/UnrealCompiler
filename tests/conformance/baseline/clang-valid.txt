@@ -1641,6 +1641,7 @@ CodeGenCXX/mangle-ms-auto-return.cpp
 CodeGenCXX/mangle-ms-auto-templates-memptrs.cpp
 CodeGenCXX/mangle-ms-auto-templates-nullptr.cpp
 CodeGenCXX/mangle-ms-auto-templates.cpp
+CodeGenCXX/mangle-ms-back-references-pr13207.cpp
 CodeGenCXX/mangle-ms-cxx11.cpp
 CodeGenCXX/mangle-ms-cxx14.cpp
 CodeGenCXX/mangle-ms-cxx17.cpp
@@ -1793,6 +1794,7 @@ CodeGenCXX/pr20897.cpp
 CodeGenCXX/pr24097.cpp
 CodeGenCXX/pr27030.cpp
 CodeGenCXX/pr28360.cpp
+CodeGenCXX/pr29160.cpp
 CodeGenCXX/pr31054.cpp
 CodeGenCXX/pr34163.cpp
 CodeGenCXX/pr40771-ctad-with-lambda-copy-capture.cpp

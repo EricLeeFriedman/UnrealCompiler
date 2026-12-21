@@ -7205,7 +7205,25 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
         // arguments: an error, but only where it is typed as written (not in a template, not
         // where it is only judged) and sema looked at every candidate. (Not for "(f)(x)": the functions a
         // using-declaration in the block brings in are not among the candidates of a call written so.)
-        if (r.why == kWhyNoCandidate && !p->lang_c && callee.kind != NodeKind::Paren && !t->judging && !t->in_template && t->body_inst == 0 && s->unevaluated == 0 &&
+        // (In an instance: only where no argument is of a class or enumeration type, which argument-dependent lookup could find more
+        // functions for, and each type is known.)
+        bool instance_plain = true;
+        if (t->body_inst != 0) {
+            for (u32 i = 0; i < argc && instance_plain; ++i) {
+                QualType at_type = args[i].type;
+                for (u32 level = 0; level < 8 && at_type != 0; ++level) {
+                    const Type ac = canonical_type(s, at_type);
+                    if (is_unresolved(s, at_type) || ac.kind == TypeKind::Record || ac.kind == TypeKind::Enum || ac.kind == TypeKind::None) {
+                        instance_plain = false;
+                        break;
+                    }
+                    if (ac.kind == TypeKind::Pointer || ac.kind == TypeKind::LValueRef || ac.kind == TypeKind::RValueRef || ac.kind == TypeKind::Array) at_type = ac.a;
+                    else break;
+                }
+                if (args[i].type == 0) instance_plain = false;
+            }
+        }
+        if (r.why == kWhyNoCandidate && !p->lang_c && callee.kind != NodeKind::Paren && !t->judging && !t->in_template && s->unevaluated == 0 && instance_plain &&
             (target->kind == NodeKind::Name || (target->kind == NodeKind::Member && object_or_null != nullptr && object.type != 0)) && set_at == ~0u && templates_at == ~0u && !any_list && !written_dependent) {
             sema_report(s, target->tok, DiagSeverity::Error, DiagCode::NoMatchingFunction);
         }

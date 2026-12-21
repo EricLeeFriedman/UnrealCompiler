@@ -5290,6 +5290,11 @@ bool read_one_arg(Sema* s, u32 first, u32 end, Env env, TArg* out, Why* why) {
             out->type = v.type;
             out->value = v.width == 64 || v.is_unsigned ? v.bits : static_cast<u64>(value_signed(v));
             if (is_function_address(s, v)) out->reserved = kArgFunction;  // (a function's address)
+            if (v.type != 0 && !is_unresolved(s, v.type) && canonical_type(s, v.type).kind == TypeKind::MemberPointer &&
+                canonical_type(s, canonical_type(s, v.type).a).kind != TypeKind::Function) {
+                out->reserved = kArgMember;  // (a pointer to a data member, "mptr" of "constexpr int X::* mptr = &X::y;")
+                out->type = canonical(s, v.type);
+            }
             if (v.type == 0) out->reserved2 = static_cast<u16>((v.width == 64 ? 3 : 1) + (v.is_unsigned ? 1 : 0));
             return true;
         }

@@ -134,7 +134,7 @@ L2:
   %t15 = load ptr, ptr %v28, align 8
   store ptr %t15, ptr %t14, align 8
   call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m2, ptr align 8 %m3, i64 16, i1 false)
-  %t16 = call i32 @"??$call@V<lambda_1>@?0??sum_of_captures@@YAHXZ@@@YAHV<lambda_1>@?0??sum_of_captures@@YAHXZ@@Z"(ptr %m2)
+  %t16 = call i32 @"??$call@V<lambda_1>@?1??sum_of_captures@@YAHXZ@@@YAHV<lambda_1>@?1??sum_of_captures@@YAHXZ@@Z"(ptr %m2)
   %t17 = load i32, ptr %v25, align 4
   %t18 = add nsw i32 %t17, %t16
   store i32 %t18, ptr %v25, align 4
@@ -143,14 +143,14 @@ L2:
   store i32 %t20, ptr %m5, align 4
   call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m4, ptr align 4 %m5, i64 4, i1 false)
   %t21 = load i32, ptr %m4, align 4
-  %t22 = call i32 @"??$call@V<lambda_2>@?0??sum_of_captures@@YAHXZ@@@YAHV<lambda_2>@?0??sum_of_captures@@YAHXZ@@Z"(i32 %t21)
+  %t22 = call i32 @"??$call@V<lambda_2>@?1??sum_of_captures@@YAHXZ@@@YAHV<lambda_2>@?1??sum_of_captures@@YAHXZ@@Z"(i32 %t21)
   %t23 = load i32, ptr %v25, align 4
   %t24 = add nsw i32 %t23, %t22
   store i32 %t24, ptr %v25, align 4
   %t25 = load ptr, ptr %v28, align 8
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %m7, ptr align 1 %t25, i64 16, i1 false)
   call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m6, ptr align 8 %m7, i64 16, i1 false)
-  %t26 = call i32 @"??$call@V<lambda_3>@?0??sum_of_captures@@YAHXZ@@@YAHV<lambda_3>@?0??sum_of_captures@@YAHXZ@@Z"(ptr %m6)
+  %t26 = call i32 @"??$call@V<lambda_3>@?1??sum_of_captures@@YAHXZ@@@YAHV<lambda_3>@?1??sum_of_captures@@YAHXZ@@Z"(ptr %m6)
   %t27 = load i32, ptr %v25, align 4
   %t28 = add nsw i32 %t27, %t26
   store i32 %t28, ptr %v25, align 4
@@ -174,7 +174,7 @@ L4:
   %t35 = load ptr, ptr %v31, align 8
   store ptr %t35, ptr %t34, align 8
   call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m8, ptr align 8 %m9, i64 16, i1 false)
-  %t36 = call i32 @"??$call@V<lambda_4>@?0??sum_of_captures@@YAHXZ@@@YAHV<lambda_4>@?0??sum_of_captures@@YAHXZ@@Z"(ptr %m8)
+  %t36 = call i32 @"??$call@V<lambda_4>@?1??sum_of_captures@@YAHXZ@@@YAHV<lambda_4>@?1??sum_of_captures@@YAHXZ@@Z"(ptr %m8)
   %t37 = mul nsw i32 %t36, 1000000
   %t38 = load i32, ptr %v25, align 4
   %t39 = add nsw i32 %t38, %t37
@@ -188,7 +188,7 @@ L4:
 
 $"?sum_of_captures@@YAHXZ" = comdat any
 
-define linkonce_odr dso_local i32 @"??$call@V<lambda_1>@?0??sum_of_captures@@YAHXZ@@@YAHV<lambda_1>@?0??sum_of_captures@@YAHXZ@@Z"(ptr %a0) comdat {
+define linkonce_odr dso_local i32 @"??$call@V<lambda_1>@?1??sum_of_captures@@YAHXZ@@@YAHV<lambda_1>@?1??sum_of_captures@@YAHXZ@@Z"(ptr %a0) comdat {
 L0:
   %v20 = alloca ptr, align 8
   store ptr %a0, ptr %v20, align 8
@@ -197,9 +197,9 @@ L0:
   ret i32 %t1
 }
 
-$"??$call@V<lambda_1>@?0??sum_of_captures@@YAHXZ@@@YAHV<lambda_1>@?0??sum_of_captures@@YAHXZ@@Z" = comdat any
+$"??$call@V<lambda_1>@?1??sum_of_captures@@YAHXZ@@@YAHV<lambda_1>@?1??sum_of_captures@@YAHXZ@@Z" = comdat any
 
-define linkonce_odr dso_local i32 @"??$call@V<lambda_2>@?0??sum_of_captures@@YAHXZ@@@YAHV<lambda_2>@?0??sum_of_captures@@YAHXZ@@Z"(i32 %a0) comdat {
+define linkonce_odr dso_local i32 @"??$call@V<lambda_2>@?1??sum_of_captures@@YAHXZ@@@YAHV<lambda_2>@?1??sum_of_captures@@YAHXZ@@Z"(i32 %a0) comdat {
 L0:
   %v20 = alloca [4 x i8], align 4
   store i32 %a0, ptr %v20, align 4
@@ -207,9 +207,9 @@ L0:
   ret i32 %t0
 }
 
-$"??$call@V<lambda_2>@?0??sum_of_captures@@YAHXZ@@@YAHV<lambda_2>@?0??sum_of_captures@@YAHXZ@@Z" = comdat any
+$"??$call@V<lambda_2>@?1??sum_of_captures@@YAHXZ@@@YAHV<lambda_2>@?1??sum_of_captures@@YAHXZ@@Z" = comdat any
 
-define linkonce_odr dso_local i32 @"??$call@V<lambda_3>@?0??sum_of_captures@@YAHXZ@@@YAHV<lambda_3>@?0??sum_of_captures@@YAHXZ@@Z"(ptr %a0) comdat {
+define linkonce_odr dso_local i32 @"??$call@V<lambda_3>@?1??sum_of_captures@@YAHXZ@@@YAHV<lambda_3>@?1??sum_of_captures@@YAHXZ@@Z"(ptr %a0) comdat {
 L0:
   %v20 = alloca ptr, align 8
   store ptr %a0, ptr %v20, align 8
@@ -218,9 +218,9 @@ L0:
   ret i32 %t1
 }
 
-$"??$call@V<lambda_3>@?0??sum_of_captures@@YAHXZ@@@YAHV<lambda_3>@?0??sum_of_captures@@YAHXZ@@Z" = comdat any
+$"??$call@V<lambda_3>@?1??sum_of_captures@@YAHXZ@@@YAHV<lambda_3>@?1??sum_of_captures@@YAHXZ@@Z" = comdat any
 
-define linkonce_odr dso_local i32 @"??$call@V<lambda_4>@?0??sum_of_captures@@YAHXZ@@@YAHV<lambda_4>@?0??sum_of_captures@@YAHXZ@@Z"(ptr %a0) comdat {
+define linkonce_odr dso_local i32 @"??$call@V<lambda_4>@?1??sum_of_captures@@YAHXZ@@@YAHV<lambda_4>@?1??sum_of_captures@@YAHXZ@@Z"(ptr %a0) comdat {
 L0:
   %v20 = alloca ptr, align 8
   store ptr %a0, ptr %v20, align 8
@@ -229,7 +229,7 @@ L0:
   ret i32 %t1
 }
 
-$"??$call@V<lambda_4>@?0??sum_of_captures@@YAHXZ@@@YAHV<lambda_4>@?0??sum_of_captures@@YAHXZ@@Z" = comdat any
+$"??$call@V<lambda_4>@?1??sum_of_captures@@YAHXZ@@@YAHV<lambda_4>@?1??sum_of_captures@@YAHXZ@@Z" = comdat any
 
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 

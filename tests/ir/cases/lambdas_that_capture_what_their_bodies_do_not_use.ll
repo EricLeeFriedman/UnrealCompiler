@@ -67,7 +67,7 @@ L0:
   store ptr %t0, ptr %m1, align 8
   call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m0, ptr align 8 %m1, i64 8, i1 false)
   %t1 = load i64, ptr %m0, align 8
-  %t2 = call i32 @"??$call@V<lambda_1>@?0???R<lambda_3>@?0??captures@@YAHXZ@QEBA?A?<auto>@@XZ@@@YAHV<lambda_1>@?0???R<lambda_3>@?0??captures@@YAHXZ@QEBA?A?<auto>@@XZ@@Z"(i64 %t1)
+  %t2 = call i32 @"??$call@V<lambda_1>@?1???R<lambda_3>@?1??captures@@YAHXZ@QEBA@XZ@@@YAHV<lambda_1>@?1???R<lambda_3>@?1??captures@@YAHXZ@QEBA@XZ@@Z"(i64 %t1)
   ret i32 %t2
 }
 
@@ -108,7 +108,7 @@ L0:
   %t2 = load double, ptr %v17, align 8
   store double %t2, ptr %t1, align 8
   call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m0, ptr align 8 %m1, i64 16, i1 false)
-  %t3 = call i32 @"??$call@V<lambda_1>@?0??captures@@YAHXZ@@@YAHV<lambda_1>@?0??captures@@YAHXZ@@Z"(ptr %m0)
+  %t3 = call i32 @"??$call@V<lambda_1>@?1??captures@@YAHXZ@@@YAHV<lambda_1>@?1??captures@@YAHXZ@@Z"(ptr %m0)
   store i32 %t3, ptr %v19, align 4
   %t4 = load i8, ptr %v18, align 1
   store i8 %t4, ptr %m3, align 1
@@ -118,7 +118,7 @@ L0:
   %t7 = load double, ptr %v17, align 8
   store double %t7, ptr %t6, align 8
   call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m2, ptr align 8 %m3, i64 24, i1 false)
-  %t8 = call i32 @"??$call@V<lambda_2>@?0??captures@@YAHXZ@@@YAHV<lambda_2>@?0??captures@@YAHXZ@@Z"(ptr %m2)
+  %t8 = call i32 @"??$call@V<lambda_2>@?1??captures@@YAHXZ@@@YAHV<lambda_2>@?1??captures@@YAHXZ@@Z"(ptr %m2)
   %t9 = mul nsw i32 %t8, 1000
   %t10 = load i32, ptr %v19, align 4
   %t11 = add nsw i32 %t10, %t9
@@ -126,7 +126,7 @@ L0:
   store ptr %v16, ptr %m5, align 8
   call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m4, ptr align 8 %m5, i64 8, i1 false)
   %t12 = load i64, ptr %m4, align 8
-  %t13 = call i32 @"??$call@V<lambda_3>@?0??captures@@YAHXZ@@@YAHV<lambda_3>@?0??captures@@YAHXZ@@Z"(i64 %t12)
+  %t13 = call i32 @"??$call@V<lambda_3>@?1??captures@@YAHXZ@@@YAHV<lambda_3>@?1??captures@@YAHXZ@@Z"(i64 %t12)
   %t14 = mul nsw i32 %t13, 100000
   %t15 = load i32, ptr %v19, align 4
   %t16 = add nsw i32 %t15, %t14
@@ -136,7 +136,7 @@ L0:
   %t18 = load i32, ptr %v16, align 4
   store i32 %t18, ptr %t17, align 4
   call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m6, ptr align 8 %m7, i64 16, i1 false)
-  %t19 = call i32 @"??$call@V<lambda_4>@?0??captures@@YAHXZ@@@YAHV<lambda_4>@?0??captures@@YAHXZ@@Z"(ptr %m6)
+  %t19 = call i32 @"??$call@V<lambda_4>@?1??captures@@YAHXZ@@@YAHV<lambda_4>@?1??captures@@YAHXZ@@Z"(ptr %m6)
   %t20 = mul nsw i32 %t19, 10000000
   %t21 = load i32, ptr %v19, align 4
   %t22 = add nsw i32 %t21, %t20
@@ -147,7 +147,7 @@ L0:
 
 $"?captures@@YAHXZ" = comdat any
 
-define linkonce_odr dso_local i32 @"??$call@V<lambda_1>@?0??captures@@YAHXZ@@@YAHV<lambda_1>@?0??captures@@YAHXZ@@Z"(ptr %a0) comdat {
+define linkonce_odr dso_local i32 @"??$call@V<lambda_1>@?1??captures@@YAHXZ@@@YAHV<lambda_1>@?1??captures@@YAHXZ@@Z"(ptr %a0) comdat {
 L0:
   %v12 = alloca ptr, align 8
   store ptr %a0, ptr %v12, align 8
@@ -158,9 +158,9 @@ L0:
   ret i32 %t3
 }
 
-$"??$call@V<lambda_1>@?0??captures@@YAHXZ@@@YAHV<lambda_1>@?0??captures@@YAHXZ@@Z" = comdat any
+$"??$call@V<lambda_1>@?1??captures@@YAHXZ@@@YAHV<lambda_1>@?1??captures@@YAHXZ@@Z" = comdat any
 
-define linkonce_odr dso_local i32 @"??$call@V<lambda_2>@?0??captures@@YAHXZ@@@YAHV<lambda_2>@?0??captures@@YAHXZ@@Z"(ptr %a0) comdat {
+define linkonce_odr dso_local i32 @"??$call@V<lambda_2>@?1??captures@@YAHXZ@@@YAHV<lambda_2>@?1??captures@@YAHXZ@@Z"(ptr %a0) comdat {
 L0:
   %v12 = alloca ptr, align 8
   store ptr %a0, ptr %v12, align 8
@@ -171,9 +171,9 @@ L0:
   ret i32 %t3
 }
 
-$"??$call@V<lambda_2>@?0??captures@@YAHXZ@@@YAHV<lambda_2>@?0??captures@@YAHXZ@@Z" = comdat any
+$"??$call@V<lambda_2>@?1??captures@@YAHXZ@@@YAHV<lambda_2>@?1??captures@@YAHXZ@@Z" = comdat any
 
-define linkonce_odr dso_local i32 @"??$call@V<lambda_1>@?0???R<lambda_3>@?0??captures@@YAHXZ@QEBA?A?<auto>@@XZ@@@YAHV<lambda_1>@?0???R<lambda_3>@?0??captures@@YAHXZ@QEBA?A?<auto>@@XZ@@Z"(i64 %a0) comdat {
+define linkonce_odr dso_local i32 @"??$call@V<lambda_1>@?1???R<lambda_3>@?1??captures@@YAHXZ@QEBA@XZ@@@YAHV<lambda_1>@?1???R<lambda_3>@?1??captures@@YAHXZ@QEBA@XZ@@Z"(i64 %a0) comdat {
 L0:
   %v12 = alloca [8 x i8], align 8
   store i64 %a0, ptr %v12, align 8
@@ -183,9 +183,9 @@ L0:
   ret i32 %t2
 }
 
-$"??$call@V<lambda_1>@?0???R<lambda_3>@?0??captures@@YAHXZ@QEBA?A?<auto>@@XZ@@@YAHV<lambda_1>@?0???R<lambda_3>@?0??captures@@YAHXZ@QEBA?A?<auto>@@XZ@@Z" = comdat any
+$"??$call@V<lambda_1>@?1???R<lambda_3>@?1??captures@@YAHXZ@QEBA@XZ@@@YAHV<lambda_1>@?1???R<lambda_3>@?1??captures@@YAHXZ@QEBA@XZ@@Z" = comdat any
 
-define linkonce_odr dso_local i32 @"??$call@V<lambda_3>@?0??captures@@YAHXZ@@@YAHV<lambda_3>@?0??captures@@YAHXZ@@Z"(i64 %a0) comdat {
+define linkonce_odr dso_local i32 @"??$call@V<lambda_3>@?1??captures@@YAHXZ@@@YAHV<lambda_3>@?1??captures@@YAHXZ@@Z"(i64 %a0) comdat {
 L0:
   %v12 = alloca [8 x i8], align 8
   store i64 %a0, ptr %v12, align 8
@@ -195,9 +195,9 @@ L0:
   ret i32 %t2
 }
 
-$"??$call@V<lambda_3>@?0??captures@@YAHXZ@@@YAHV<lambda_3>@?0??captures@@YAHXZ@@Z" = comdat any
+$"??$call@V<lambda_3>@?1??captures@@YAHXZ@@@YAHV<lambda_3>@?1??captures@@YAHXZ@@Z" = comdat any
 
-define linkonce_odr dso_local i32 @"??$call@V<lambda_4>@?0??captures@@YAHXZ@@@YAHV<lambda_4>@?0??captures@@YAHXZ@@Z"(ptr %a0) comdat {
+define linkonce_odr dso_local i32 @"??$call@V<lambda_4>@?1??captures@@YAHXZ@@@YAHV<lambda_4>@?1??captures@@YAHXZ@@Z"(ptr %a0) comdat {
 L0:
   %v12 = alloca ptr, align 8
   store ptr %a0, ptr %v12, align 8
@@ -208,7 +208,7 @@ L0:
   ret i32 %t3
 }
 
-$"??$call@V<lambda_4>@?0??captures@@YAHXZ@@@YAHV<lambda_4>@?0??captures@@YAHXZ@@Z" = comdat any
+$"??$call@V<lambda_4>@?1??captures@@YAHXZ@@@YAHV<lambda_4>@?1??captures@@YAHXZ@@Z" = comdat any
 
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 

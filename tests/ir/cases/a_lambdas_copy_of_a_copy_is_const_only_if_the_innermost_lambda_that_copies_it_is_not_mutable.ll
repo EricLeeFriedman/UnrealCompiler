@@ -149,14 +149,14 @@ L0:
   %t10 = load ptr, ptr %this.addr, align 8
   %t11 = getelementptr inbounds i8, ptr %m0, i64 16
   store ptr %t10, ptr %t11, align 8
-  call void @"??$Run@V<lambda_1>@?0???R1?0??go@RHI@@QEAAHPEAUTex@@@Z@QEBA?A?<auto>@@XZ@@RHI@@QEAAX$$QEAV<lambda_1>@?0???R1?0??go@0@QEAAHPEAUTex@@@Z@QEBA?A?<auto>@@XZ@@Z"(ptr %t6, ptr %m0)
+  call void @"??$Run@V<lambda_1>@?1???R1?1??go@RHI@@QEAAHPEAUTex@@@Z@QEBA@XZ@@RHI@@QEAAX$$QEAV<lambda_1>@?1???R1?1??go@0@QEAAHPEAUTex@@@Z@QEBA@XZ@@Z"(ptr %t6, ptr %m0)
   %t12 = load ptr, ptr %this.addr, align 8
   %t13 = load ptr, ptr %v36, align 8
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %m1, ptr align 1 %t13, i64 8, i1 false)
   %t14 = getelementptr inbounds i8, ptr %m1, i64 8
   %t15 = load ptr, ptr %v37, align 8
   store ptr %t15, ptr %t14, align 8
-  call void @"??$Run@V<lambda_2>@?0???R<lambda_1>@?0??go@RHI@@QEAAHPEAUTex@@@Z@QEBA?A?<auto>@@XZ@@RHI@@QEAAX$$QEAV<lambda_2>@?0???R<lambda_1>@?0??go@0@QEAAHPEAUTex@@@Z@QEBA?A?<auto>@@XZ@@Z"(ptr %t12, ptr %m1)
+  call void @"??$Run@V<lambda_2>@?1???R<lambda_1>@?1??go@RHI@@QEAAHPEAUTex@@@Z@QEBA@XZ@@RHI@@QEAAX$$QEAV<lambda_2>@?1???R<lambda_1>@?1??go@0@QEAAHPEAUTex@@@Z@QEBA@XZ@@Z"(ptr %t12, ptr %m1)
   ret void
 }
 
@@ -264,7 +264,7 @@ L0:
   %t8 = getelementptr inbounds i8, ptr %m0, i64 8
   %t9 = load ptr, ptr %v37, align 8
   store ptr %t9, ptr %t8, align 8
-  call void @"??$Run@V<lambda_1>@?0???R<lambda_3>@?0??go@RHI@@QEAAHPEAUTex@@@Z@QEBA?A?<auto>@@XZ@@RHI@@QEAAX$$QEAV<lambda_1>@?0???R<lambda_3>@?0??go@0@QEAAHPEAUTex@@@Z@QEBA?A?<auto>@@XZ@@Z"(ptr %t6, ptr %m0)
+  call void @"??$Run@V<lambda_1>@?1???R<lambda_3>@?1??go@RHI@@QEAAHPEAUTex@@@Z@QEBA@XZ@@RHI@@QEAAX$$QEAV<lambda_1>@?1???R<lambda_3>@?1??go@0@QEAAHPEAUTex@@@Z@QEBA@XZ@@Z"(ptr %t6, ptr %m0)
   ret void
 }
 
@@ -346,7 +346,7 @@ L3:
 
 $"??$Defer@UTex@@@RHI@@QEAAXAEAU?$Ptr@UTex@@@@@Z" = comdat any
 
-define linkonce_odr dso_local void @"??$Run@V<lambda_1>@?0???R1?0??go@RHI@@QEAAHPEAUTex@@@Z@QEBA?A?<auto>@@XZ@@RHI@@QEAAX$$QEAV<lambda_1>@?0???R1?0??go@0@QEAAHPEAUTex@@@Z@QEBA?A?<auto>@@XZ@@Z"(ptr %this, ptr %a0) comdat {
+define linkonce_odr dso_local void @"??$Run@V<lambda_1>@?1???R1?1??go@RHI@@QEAAHPEAUTex@@@Z@QEBA@XZ@@RHI@@QEAAX$$QEAV<lambda_1>@?1???R1?1??go@0@QEAAHPEAUTex@@@Z@QEBA@XZ@@Z"(ptr %this, ptr %a0) comdat {
 L0:
   %this.addr = alloca ptr, align 8
   %v31 = alloca ptr, align 8
@@ -357,9 +357,9 @@ L0:
   ret void
 }
 
-$"??$Run@V<lambda_1>@?0???R1?0??go@RHI@@QEAAHPEAUTex@@@Z@QEBA?A?<auto>@@XZ@@RHI@@QEAAX$$QEAV<lambda_1>@?0???R1?0??go@0@QEAAHPEAUTex@@@Z@QEBA?A?<auto>@@XZ@@Z" = comdat any
+$"??$Run@V<lambda_1>@?1???R1?1??go@RHI@@QEAAHPEAUTex@@@Z@QEBA@XZ@@RHI@@QEAAX$$QEAV<lambda_1>@?1???R1?1??go@0@QEAAHPEAUTex@@@Z@QEBA@XZ@@Z" = comdat any
 
-define linkonce_odr dso_local void @"??$Run@V<lambda_2>@?0???R<lambda_1>@?0??go@RHI@@QEAAHPEAUTex@@@Z@QEBA?A?<auto>@@XZ@@RHI@@QEAAX$$QEAV<lambda_2>@?0???R<lambda_1>@?0??go@0@QEAAHPEAUTex@@@Z@QEBA?A?<auto>@@XZ@@Z"(ptr %this, ptr %a0) comdat {
+define linkonce_odr dso_local void @"??$Run@V<lambda_2>@?1???R<lambda_1>@?1??go@RHI@@QEAAHPEAUTex@@@Z@QEBA@XZ@@RHI@@QEAAX$$QEAV<lambda_2>@?1???R<lambda_1>@?1??go@0@QEAAHPEAUTex@@@Z@QEBA@XZ@@Z"(ptr %this, ptr %a0) comdat {
 L0:
   %this.addr = alloca ptr, align 8
   %v31 = alloca ptr, align 8
@@ -370,9 +370,9 @@ L0:
   ret void
 }
 
-$"??$Run@V<lambda_2>@?0???R<lambda_1>@?0??go@RHI@@QEAAHPEAUTex@@@Z@QEBA?A?<auto>@@XZ@@RHI@@QEAAX$$QEAV<lambda_2>@?0???R<lambda_1>@?0??go@0@QEAAHPEAUTex@@@Z@QEBA?A?<auto>@@XZ@@Z" = comdat any
+$"??$Run@V<lambda_2>@?1???R<lambda_1>@?1??go@RHI@@QEAAHPEAUTex@@@Z@QEBA@XZ@@RHI@@QEAAX$$QEAV<lambda_2>@?1???R<lambda_1>@?1??go@0@QEAAHPEAUTex@@@Z@QEBA@XZ@@Z" = comdat any
 
-define linkonce_odr dso_local void @"??$Run@V<lambda_1>@?0???R<lambda_3>@?0??go@RHI@@QEAAHPEAUTex@@@Z@QEBA?A?<auto>@@XZ@@RHI@@QEAAX$$QEAV<lambda_1>@?0???R<lambda_3>@?0??go@0@QEAAHPEAUTex@@@Z@QEBA?A?<auto>@@XZ@@Z"(ptr %this, ptr %a0) comdat {
+define linkonce_odr dso_local void @"??$Run@V<lambda_1>@?1???R<lambda_3>@?1??go@RHI@@QEAAHPEAUTex@@@Z@QEBA@XZ@@RHI@@QEAAX$$QEAV<lambda_1>@?1???R<lambda_3>@?1??go@0@QEAAHPEAUTex@@@Z@QEBA@XZ@@Z"(ptr %this, ptr %a0) comdat {
 L0:
   %this.addr = alloca ptr, align 8
   %v31 = alloca ptr, align 8
@@ -383,7 +383,7 @@ L0:
   ret void
 }
 
-$"??$Run@V<lambda_1>@?0???R<lambda_3>@?0??go@RHI@@QEAAHPEAUTex@@@Z@QEBA?A?<auto>@@XZ@@RHI@@QEAAX$$QEAV<lambda_1>@?0???R<lambda_3>@?0??go@0@QEAAHPEAUTex@@@Z@QEBA?A?<auto>@@XZ@@Z" = comdat any
+$"??$Run@V<lambda_1>@?1???R<lambda_3>@?1??go@RHI@@QEAAHPEAUTex@@@Z@QEBA@XZ@@RHI@@QEAAX$$QEAV<lambda_1>@?1???R<lambda_3>@?1??go@0@QEAAHPEAUTex@@@Z@QEBA@XZ@@Z" = comdat any
 
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 

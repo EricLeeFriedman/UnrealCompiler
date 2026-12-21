@@ -60,7 +60,7 @@ L0:
   %v73 = alloca ptr, align 8
   store ptr %a0, ptr %v73, align 8
   store i32 6, ptr %m1, align 4
-  %t0 = call i32 @"??$Invoke@V<lambda_1>@?0??r5@@YAHPEAUW@@@Z@H@@YAH$$QEAV<lambda_1>@?0??r5@@YAHPEAUW@@@Z@$$QEAH@Z"(ptr %m0, ptr %m1)
+  %t0 = call i32 @"??$Invoke@V<lambda_1>@?1??r5@@YAHPEAUW@@@Z@H@@YAH$$QEAV<lambda_1>@?1??r5@@YAHPEAUW@@@Z@$$QEAH@Z"(ptr %m0, ptr %m1)
   %t1 = load ptr, ptr %v73, align 8
   %t2 = load i32, ptr %t1, align 4
   %t3 = add nsw i32 %t0, %t2
@@ -174,7 +174,7 @@ L0:
 
 $"??$Invoke@P8W@@EBAHXZAEBU1@$$VU1@@@YAHP8W@@EBAHXZAEBU0@@Z" = comdat any
 
-define linkonce_odr dso_local i32 @"??$Invoke@V<lambda_1>@?0??r5@@YAHPEAUW@@@Z@H@@YAH$$QEAV<lambda_1>@?0??r5@@YAHPEAUW@@@Z@$$QEAH@Z"(ptr %a0, ptr %a1) comdat {
+define linkonce_odr dso_local i32 @"??$Invoke@V<lambda_1>@?1??r5@@YAHPEAUW@@@Z@H@@YAH$$QEAV<lambda_1>@?1??r5@@YAHPEAUW@@@Z@$$QEAH@Z"(ptr %a0, ptr %a1) comdat {
 L0:
   %v37 = alloca ptr, align 8
   %v79 = alloca ptr, align 8
@@ -187,7 +187,7 @@ L0:
   ret i32 %t3
 }
 
-$"??$Invoke@V<lambda_1>@?0??r5@@YAHPEAUW@@@Z@H@@YAH$$QEAV<lambda_1>@?0??r5@@YAHPEAUW@@@Z@$$QEAH@Z" = comdat any
+$"??$Invoke@V<lambda_1>@?1??r5@@YAHPEAUW@@@Z@H@@YAH$$QEAV<lambda_1>@?1??r5@@YAHPEAUW@@@Z@$$QEAH@Z" = comdat any
 
 define linkonce_odr dso_local ptr @"??$Deref@UW@@AEAPEAU1@@P@@YAAEAUW@@AEAPEAU1@ZZ"(ptr %a0, ...) comdat {
 L0:

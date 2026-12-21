@@ -43,8 +43,8 @@ L0:
   store i32 %t0, ptr %m1, align 4
   call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m0, ptr align 4 %m1, i64 4, i1 false)
   %t1 = load i32, ptr %m0, align 4
-  call void @"??$make@V<lambda_1>@?0???$twice@HH@@YAHH@Z@@@YA?AU?$Holder@V<lambda_1>@?0???$twice@HH@@YAHH@Z@@@V<lambda_1>@?0???$twice@HH@@YAHH@Z@@Z"(ptr sret([4 x i8]) align 4 %v28, i32 %t1)
-  %t2 = call i32 @"??$call@HH@?$Holder@V<lambda_1>@?0???$twice@HH@@YAHH@Z@@@QEBAHHH@Z"(ptr %v28, i32 2, i32 2)
+  call void @"??$make@V<lambda_1>@?1???$twice@HH@@YAHH@Z@@@YA?AU?$Holder@V<lambda_1>@?1???$twice@HH@@YAHH@Z@@@V<lambda_1>@?1???$twice@HH@@YAHH@Z@@Z"(ptr sret([4 x i8]) align 4 %v28, i32 %t1)
+  %t2 = call i32 @"??$call@HH@?$Holder@V<lambda_1>@?1???$twice@HH@@YAHH@Z@@@QEBAHHH@Z"(ptr %v28, i32 2, i32 2)
   ret i32 %t2
 }
 
@@ -128,7 +128,7 @@ L0:
 
 $"??$forward@UEvent@@N@@YAHUEvent@@0N@Z" = comdat any
 
-define linkonce_odr dso_local void @"??$make@V<lambda_1>@?0???$twice@HH@@YAHH@Z@@@YA?AU?$Holder@V<lambda_1>@?0???$twice@HH@@YAHH@Z@@@V<lambda_1>@?0???$twice@HH@@YAHH@Z@@Z"(ptr sret([4 x i8]) align 4 %ret, i32 %a0) comdat {
+define linkonce_odr dso_local void @"??$make@V<lambda_1>@?1???$twice@HH@@YAHH@Z@@@YA?AU?$Holder@V<lambda_1>@?1???$twice@HH@@YAHH@Z@@@V<lambda_1>@?1???$twice@HH@@YAHH@Z@@Z"(ptr sret([4 x i8]) align 4 %ret, i32 %a0) comdat {
 L0:
   %v21 = alloca [4 x i8], align 4
   store i32 %a0, ptr %v21, align 4
@@ -137,7 +137,7 @@ L0:
   ret void
 }
 
-$"??$make@V<lambda_1>@?0???$twice@HH@@YAHH@Z@@@YA?AU?$Holder@V<lambda_1>@?0???$twice@HH@@YAHH@Z@@@V<lambda_1>@?0???$twice@HH@@YAHH@Z@@Z" = comdat any
+$"??$make@V<lambda_1>@?1???$twice@HH@@YAHH@Z@@@YA?AU?$Holder@V<lambda_1>@?1???$twice@HH@@YAHH@Z@@@V<lambda_1>@?1???$twice@HH@@YAHH@Z@@Z" = comdat any
 
 define internal i32 @"lambda.5"(ptr %closure, i32 %a0, i32 %a1) {
 L0:
@@ -158,7 +158,7 @@ L0:
   ret i32 %t6
 }
 
-define linkonce_odr dso_local i32 @"??$call@HH@?$Holder@V<lambda_1>@?0???$twice@HH@@YAHH@Z@@@QEBAHHH@Z"(ptr %this, i32 %a0, i32 %a1) comdat {
+define linkonce_odr dso_local i32 @"??$call@HH@?$Holder@V<lambda_1>@?1???$twice@HH@@YAHH@Z@@@QEBAHHH@Z"(ptr %this, i32 %a0, i32 %a1) comdat {
 L0:
   %this.addr = alloca ptr, align 8
   %v55 = alloca i32, align 4
@@ -173,7 +173,7 @@ L0:
   ret i32 %t3
 }
 
-$"??$call@HH@?$Holder@V<lambda_1>@?0???$twice@HH@@YAHH@Z@@@QEBAHHH@Z" = comdat any
+$"??$call@HH@?$Holder@V<lambda_1>@?1???$twice@HH@@YAHH@Z@@@QEBAHHH@Z" = comdat any
 
 define linkonce_odr dso_local i32 @"?Execute@Event@@QEBAHN@Z"(ptr %this, double %a0) comdat {
 L0:

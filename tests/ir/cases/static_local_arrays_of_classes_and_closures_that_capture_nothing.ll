@@ -110,7 +110,7 @@ L0:
   %v31 = alloca i32, align 4
   store i32 %a0, ptr %v31, align 4
   %t0 = load i32, ptr %v31, align 4
-  %t1 = call i32 @"lambda.1"(ptr @"?twice@?1??h@@YAHH@Z@4V<lambda_1>@?0??1@YAHH@Z@A", i32 %t0)
+  %t1 = call i32 @"lambda.1"(ptr @"?twice@?1??h@@YAHH@Z@4V<lambda_1>@?1??1@YAHH@Z@A", i32 %t0)
   ret i32 %t1
 }
 
@@ -156,9 +156,9 @@ declare nonnull ptr @llvm.threadlocal.address.p0(ptr nonnull)
 
 @"static.29.2" = internal global [1 x i8] zeroinitializer, align 1
 
-$"?twice@?1??h@@YAHH@Z@4V<lambda_1>@?0??1@YAHH@Z@A" = comdat any
+$"?twice@?1??h@@YAHH@Z@4V<lambda_1>@?1??1@YAHH@Z@A" = comdat any
 
-@"?twice@?1??h@@YAHH@Z@4V<lambda_1>@?0??1@YAHH@Z@A" = linkonce_odr dso_local global [1 x i8] zeroinitializer, comdat, align 1
+@"?twice@?1??h@@YAHH@Z@4V<lambda_1>@?1??1@YAHH@Z@A" = linkonce_odr dso_local global [1 x i8] zeroinitializer, comdat, align 1
 
 declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)
 

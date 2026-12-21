@@ -37,18 +37,18 @@ L0:
   store i32 %t0, ptr %m0, align 4
   call void @llvm.memcpy.p0.p0.i64(ptr align 4 %v49, ptr align 4 %m0, i64 4, i1 false)
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %v51, ptr align 1 %m1, i64 1, i1 false)
-  %t1 = call ptr @"??$?0AEAV<lambda_1>@?0??run@@YAHXZ@@?$Holder@V<lambda_1>@?0??run@@YAHXZ@@@QEAA@AEAV<lambda_1>@?0??run@@YAHXZ@@Z"(ptr %v53, ptr %v49)
+  %t1 = call ptr @"??$?0AEAV<lambda_1>@?1??run@@YAHXZ@@?$Holder@V<lambda_1>@?1??run@@YAHXZ@@@QEAA@AEAV<lambda_1>@?1??run@@YAHXZ@@Z"(ptr %v53, ptr %v49)
   %t2 = zext i1 true to i32
   %t3 = mul nsw i32 %t2, 10
   %t4 = zext i1 true to i32
   %t5 = add nsw i32 %t4, %t3
-  %t6 = call i32 @"?call@?$Holder@V<lambda_1>@?0??run@@YAHXZ@@@QEAAHH@Z"(ptr %v53, i32 1)
+  %t6 = call i32 @"?call@?$Holder@V<lambda_1>@?1??run@@YAHXZ@@@QEAAHH@Z"(ptr %v53, i32 1)
   %t7 = mul nsw i32 %t6, 1000
   %t8 = add nsw i32 %t5, %t7
   ret i32 %t8
 }
 
-define linkonce_odr dso_local ptr @"??$?0AEAV<lambda_1>@?0??run@@YAHXZ@@?$Holder@V<lambda_1>@?0??run@@YAHXZ@@@QEAA@AEAV<lambda_1>@?0??run@@YAHXZ@@Z"(ptr %this, ptr %a0) comdat {
+define linkonce_odr dso_local ptr @"??$?0AEAV<lambda_1>@?1??run@@YAHXZ@@?$Holder@V<lambda_1>@?1??run@@YAHXZ@@@QEAA@AEAV<lambda_1>@?1??run@@YAHXZ@@Z"(ptr %this, ptr %a0) comdat {
 L0:
   %this.addr = alloca ptr, align 8
   %v42 = alloca ptr, align 8
@@ -62,9 +62,9 @@ L0:
   ret ptr %t3
 }
 
-$"??$?0AEAV<lambda_1>@?0??run@@YAHXZ@@?$Holder@V<lambda_1>@?0??run@@YAHXZ@@@QEAA@AEAV<lambda_1>@?0??run@@YAHXZ@@Z" = comdat any
+$"??$?0AEAV<lambda_1>@?1??run@@YAHXZ@@?$Holder@V<lambda_1>@?1??run@@YAHXZ@@@QEAA@AEAV<lambda_1>@?1??run@@YAHXZ@@Z" = comdat any
 
-define linkonce_odr dso_local i32 @"?call@?$Holder@V<lambda_1>@?0??run@@YAHXZ@@@QEAAHH@Z"(ptr %this, i32 %a0) comdat {
+define linkonce_odr dso_local i32 @"?call@?$Holder@V<lambda_1>@?1??run@@YAHXZ@@@QEAAHH@Z"(ptr %this, i32 %a0) comdat {
 L0:
   %this.addr = alloca ptr, align 8
   %v45 = alloca i32, align 4
@@ -76,7 +76,7 @@ L0:
   ret i32 %t2
 }
 
-$"?call@?$Holder@V<lambda_1>@?0??run@@YAHXZ@@@QEAAHH@Z" = comdat any
+$"?call@?$Holder@V<lambda_1>@?1??run@@YAHXZ@@@QEAAHH@Z" = comdat any
 
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 

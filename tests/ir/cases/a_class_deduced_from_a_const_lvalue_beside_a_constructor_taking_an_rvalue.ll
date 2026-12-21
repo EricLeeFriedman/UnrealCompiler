@@ -77,13 +77,13 @@ L0:
   store ptr %t6, ptr %m1, align 8
   call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m0, ptr align 8 %m1, i64 8, i1 false)
   %t7 = load i64, ptr %m0, align 8
-  %t8 = call i32 @"??$call@V<lambda_1>@?0??run@@YAHXZ@@@YAHV<lambda_1>@?0??run@@YAHXZ@PEAUS@@@Z"(i64 %t7, ptr %v32)
+  %t8 = call i32 @"??$call@V<lambda_1>@?1??run@@YAHXZ@@@YAHV<lambda_1>@?1??run@@YAHXZ@PEAUS@@@Z"(i64 %t7, ptr %v32)
   store i32 %t8, ptr %v38, align 4
   %t9 = load ptr, ptr %v35, align 8
   store ptr %t9, ptr %m3, align 8
   call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m2, ptr align 8 %m3, i64 8, i1 false)
   %t10 = load i64, ptr %m2, align 8
-  %t11 = call i32 @"??$call@V<lambda_2>@?0??run@@YAHXZ@@@YAHV<lambda_2>@?0??run@@YAHXZ@PEAUS@@@Z"(i64 %t10, ptr %v32)
+  %t11 = call i32 @"??$call@V<lambda_2>@?1??run@@YAHXZ@@@YAHV<lambda_2>@?1??run@@YAHXZ@PEAUS@@@Z"(i64 %t10, ptr %v32)
   store i32 %t11, ptr %v40, align 4
   %t12 = load ptr, ptr %v36, align 8
   %t13 = load i32, ptr %t12, align 4
@@ -139,7 +139,7 @@ L0:
 
 $"??0?$Opt@PEAUS@@@@QEAA@XZ" = comdat any
 
-define linkonce_odr dso_local i32 @"??$call@V<lambda_1>@?0??run@@YAHXZ@@@YAHV<lambda_1>@?0??run@@YAHXZ@PEAUS@@@Z"(i64 %a0, ptr %a1) comdat {
+define linkonce_odr dso_local i32 @"??$call@V<lambda_1>@?1??run@@YAHXZ@@@YAHV<lambda_1>@?1??run@@YAHXZ@PEAUS@@@Z"(i64 %a0, ptr %a1) comdat {
 L0:
   %v26 = alloca [8 x i8], align 8
   %v27 = alloca ptr, align 8
@@ -164,9 +164,9 @@ L3:
   ret i32 %t7
 }
 
-$"??$call@V<lambda_1>@?0??run@@YAHXZ@@@YAHV<lambda_1>@?0??run@@YAHXZ@PEAUS@@@Z" = comdat any
+$"??$call@V<lambda_1>@?1??run@@YAHXZ@@@YAHV<lambda_1>@?1??run@@YAHXZ@PEAUS@@@Z" = comdat any
 
-define linkonce_odr dso_local i32 @"??$call@V<lambda_2>@?0??run@@YAHXZ@@@YAHV<lambda_2>@?0??run@@YAHXZ@PEAUS@@@Z"(i64 %a0, ptr %a1) comdat {
+define linkonce_odr dso_local i32 @"??$call@V<lambda_2>@?1??run@@YAHXZ@@@YAHV<lambda_2>@?1??run@@YAHXZ@PEAUS@@@Z"(i64 %a0, ptr %a1) comdat {
 L0:
   %v26 = alloca [8 x i8], align 8
   %v27 = alloca ptr, align 8
@@ -191,7 +191,7 @@ L3:
   ret i32 %t7
 }
 
-$"??$call@V<lambda_2>@?0??run@@YAHXZ@@@YAHV<lambda_2>@?0??run@@YAHXZ@PEAUS@@@Z" = comdat any
+$"??$call@V<lambda_2>@?1??run@@YAHXZ@@@YAHV<lambda_2>@?1??run@@YAHXZ@PEAUS@@@Z" = comdat any
 
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 

@@ -1058,8 +1058,8 @@ static bool lambda_call_shape(Sema* s, u32 lambda, u32* arrow, bool* is_mutable)
 }
 
 // The whole name of the call operator of the lambda at `lambda` (not generic), in `inst`:
-// "??R<lambda_0>@?0??f@@YAHXZ@" and its type, as clang writes it: "QEBA?A?<auto>@@" (or "QEBA@"
-// for a result written; "QEAA" for a mutable one), its parameters, and "Z" ("XZ" for none).
+// "??R<lambda_1>@?1??f@@YAHXZ@" and its type, as cl.exe writes it: "QEBA@" (the result is not written, deduced or not; clang has "?A?<auto>@@"
+// for a deduced one; "QEAA" for a mutable one), its parameters, and "Z" ("XZ" for none).
 // With `generic`, a generic lambda's too: one name for all of its instances, "??$?R<auto>@"
 // and "<auto>@" for each parameter whose type is "auto" (clang names each instance apart, from
 // its arguments, which the class is not told of here). For a class declared in its body, which
@@ -1093,14 +1093,8 @@ bool put_lambda_call(Mangler* m, u32 lambda, u32 inst, bool generic = false) {
     --m->out->pos;
     // (What it returns, when written, is "@" as clang has it.)
     put(m, is_mutable ? str_lit("QEAA") : str_lit("QEBA"));
-    if (arrow == 0) {
-        // (A name like any other: "?A?6@" where "<auto>" was written before.)
-        put(m, str_lit("?A?"));
-        put_name(m, str_lit("<auto>"));
-        put(m, '@');
-    } else {
-        put(m, '@');
-    }
+    // (A result that is deduced is written as "@", as cl.exe does; clang writes "?A?<auto>@@".)
+    put(m, '@');
     const Node& ln = p->nodes.data[lambda];
     u32 param = ln.ref;
     for (u32 i = 0; i < ln.op; ++i, param = p->decls.data[param].next) {
@@ -1523,7 +1517,7 @@ bool put_type(Mangler* m, QualType type, bool is_parameter) {
                     std::memcpy(kept, text, static_cast<u64>(len));
                     put(m, 'V');
                     put_name(m, Str{kept, static_cast<u64>(len)});
-                    put(m, str_lit("?0?"));
+                    put(m, str_lit("?1?"));
                     u32 outer = m->inst;
                     m->inst = c.d;
                     bool ok = mangle_function(m, function);
@@ -1548,7 +1542,7 @@ bool put_type(Mangler* m, QualType type, bool is_parameter) {
                 std::memcpy(kept, text, static_cast<u64>(len));
                 put(m, 'V');
                 put_name(m, Str{kept, static_cast<u64>(len)});
-                put(m, str_lit("?0?"));
+                put(m, str_lit("?1?"));
                 if (put_lambda_call(m, around, c.d)) {
                     put(m, '@');
                     return true;
@@ -1608,7 +1602,7 @@ bool put_type(Mangler* m, QualType type, bool is_parameter) {
             std::memcpy(kept, text, static_cast<u64>(len));
             put(m, 'V');
             put_name(m, Str{kept, static_cast<u64>(len)});
-            put(m, str_lit("?0?"));
+            put(m, str_lit("?1?"));
             u32 outer = m->inst;
             m->inst = c.d;
             bool ok = mangle_function(m, function);

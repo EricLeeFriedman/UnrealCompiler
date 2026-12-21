@@ -67,7 +67,6 @@ already passes cannot set this target: start-up and the automation tests take th
 | `hash` | an open-addressing table of 64-bit keys: build, then look up hits and misses |
 | `sweep` | boxes sorted on one axis, overlapping pairs found |
 | `tokenize` | 48 MB of generated text split into names, numbers and marks, names interned |
-| `interpret` | a small register machine run through a `switch` |
 
 The first five are simple loops over arrays, and each comes twice: plain, and the same loop
 written with SSE intrinsics (`transform.simd` and so on; `bits.simd` uses `popcnt`). LLVM `-O2`
@@ -245,8 +244,9 @@ What this says:
   value is stored to memory and loaded back between one intrinsic and the next. Keeping values in
   registers and inlining small functions is what the target asks of our backend here; a loop
   vectorizer is not needed to meet it.
-- `interpret` barely changes with the level (its registers live in an array in memory either
-  way), so it says little as it stands. It is to be rewritten or dropped.
+- `interpret`, a small register machine run through a `switch`, barely changed with the level
+  (its registers live in an array in memory either way), so it said little. It was dropped from
+  the program on 2026-12-21; its row above stays as the record of this run.
 - `sort` and `blend.simd` were noisy on this machine and need a quiet one before their numbers
   mean anything.
 

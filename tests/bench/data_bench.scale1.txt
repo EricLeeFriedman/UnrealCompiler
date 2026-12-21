@@ -12,4 +12,3 @@ sort             6c2e0ac765d2788e
 hash             9f0c40ffdd7ff51f
 sweep            8cdb1fa20fbbfd7a
 tokenize         383deb7764d3c136
-interpret        491ae6d8a831b052

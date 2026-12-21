@@ -4286,6 +4286,38 @@ static void report_enclosing_local(Typer* t, const Node& n, u32 decl) {
     }
 }
 
+// Whether `decl`, or an earlier declaration of the same name in its scope, is written with a
+// "deprecated" attribute: "[[deprecated]]", "__attribute__((deprecated))" or "__declspec(deprecated)".
+static bool decl_is_deprecated(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    for (u32 d = decl, steps = 0; d != 0 && steps < 64; d = p->decls.data[d].prev_named, ++steps) {
+        const DeclSyntax* x = syntax_or_null(s, d);
+        if (x == nullptr) continue;
+        bool in_attribute = false;
+        for (u32 t = x->spec_first; t < x->decl_end && t < p->toks.count; ++t) {
+            if (kw_at(s, t) == Kw::attribute || kw_at(s, t) == Kw::declspec || (tok_is(s, t, Tok::LSquare) && tok_is(s, t + 1, Tok::LSquare))) in_attribute = true;
+            if (!in_attribute || t == 0 || tok_at(s, t).kind != Tok::Identifier) continue;
+            if (!tok_is(s, t - 1, Tok::LParen) && !tok_is(s, t - 1, Tok::LSquare) && !tok_is(s, t - 1, Tok::Comma) && !tok_is(s, t - 1, Tok::ColonColon)) continue;
+            Str text = ident_text(s, tok_at(s, t).ident);
+            if (str_eq(text, str_lit("deprecated")) || str_eq(text, str_lit("__deprecated__"))) return true;
+        }
+    }
+    return false;
+}
+
+// -Wdeprecated-declarations: a function or variable marked deprecated is used by name, outside a
+// deprecated function (which may use it, as it may use itself).
+static void report_deprecated_use(Typer* t, const Node& n, u32 decl) {
+    Sema* s = t->s;
+    if (!(s->options.warnings & kWarnDeprecatedDeclarations) || t->in_template || t->judging || t->body_inst != 0 || s->unevaluated != 0) return;
+    const Decl& d = s->p->decls.data[decl];
+    if (d.kind != DeclKind::Function && d.kind != DeclKind::Var) return;
+    if (!decl_is_deprecated(s, decl)) return;
+    if (t->function != 0 && decl_is_deprecated(s, t->function)) return;
+    if (parse_warnings_off_at(s->p, n.tok) & 1) return;
+    sema_report(s, n.tok, DiagSeverity::Warning, DiagCode::DeprecatedDeclaration);
+}
+
 Expr name_expr(Typer* t, u32 node, const Node& n, u32 depth) {
     u32 decl = 0;
     u32 inst = 0;
@@ -4294,6 +4326,7 @@ Expr name_expr(Typer* t, u32 node, const Node& n, u32 depth) {
         report_missing_namespace_member(t, n);
         return unknown();
     }
+    report_deprecated_use(t, n, decl);
     through_variable_template_using(t->s->p, &decl);
     if (t->s->p->decls.data[decl].kind == DeclKind::VarTemplate) {
         // A variable template's specialization is a variable of the type declared, with the arguments.

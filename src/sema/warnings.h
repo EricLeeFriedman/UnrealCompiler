@@ -16,7 +16,8 @@ enum : u32 {
     kWarnDeprecatedCopyProvided = 1u << 3,
     kWarnDeprecatedDtorDeclared = 1u << 4,
     kWarnDeprecatedDtorProvided = 1u << 5,
-    kWarnDeprecated = kWarnDeprecatedCopyDeclared | kWarnDeprecatedCopyProvided | kWarnDeprecatedDtorDeclared | kWarnDeprecatedDtorProvided,
+    kWarnDeprecatedDeclarations = 1u << 13,  // -Wdeprecated-declarations: a use of what is marked deprecated
+    kWarnDeprecated = kWarnDeprecatedDeclarations | kWarnDeprecatedCopyDeclared | kWarnDeprecatedCopyProvided | kWarnDeprecatedDtorDeclared | kWarnDeprecatedDtorProvided,
     kWarnImplicitFallthrough = 1u << 1,
     kWarnIgnoredAttributes = 1u << 7,  // -Wignored-attributes: an attribute put where it does nothing
     kWarnReturnType = 1u << 9,  // -Wreturn-type: "return;" in a function that returns a value (an error in clang unless this is turned off)
@@ -39,7 +40,7 @@ inline u32 sema_apply_warning_flag(u32 warnings, Str flag) {
         {"unused-variable", kWarnUnusedVariable}, {"unused", kWarnUnusedVariable | kWarnUnusedValue | kWarnUnusedLabel}, {"unused-label", kWarnUnusedLabel}, {"unused-parameter", kWarnUnusedParameter}, {"unused-value", kWarnUnusedValue}, {"return-type", kWarnReturnType}, {"format", kWarnFormat}, {"format-insufficient-args", kWarnFormat},
         {"format-extra-args", kWarnFormat}, {"all", kWarnAll | kWarnUnusedLabel}, {"extra", kWarnAll | kWarnUnusedLabel | kWarnUnusedParameter}, {"everything", kWarnEverything},
         {"implicit-fallthrough", kWarnImplicitFallthrough}, {"ignored-attributes", kWarnIgnoredAttributes},
-        {"deprecated", kWarnDeprecated}, {"deprecated-copy", kWarnDeprecatedCopyDeclared | kWarnDeprecatedCopyProvided},
+        {"deprecated", kWarnDeprecated}, {"deprecated-declarations", kWarnDeprecatedDeclarations}, {"deprecated-copy", kWarnDeprecatedCopyDeclared | kWarnDeprecatedCopyProvided},
         {"deprecated-copy-with-user-provided-copy", kWarnDeprecatedCopyProvided},
         {"deprecated-copy-with-dtor", kWarnDeprecatedDtorDeclared | kWarnDeprecatedDtorProvided}, {"deprecated-copy-dtor", kWarnDeprecatedDtorDeclared | kWarnDeprecatedDtorProvided},
         {"deprecated-copy-with-user-provided-dtor", kWarnDeprecatedDtorProvided},

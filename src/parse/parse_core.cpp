@@ -236,7 +236,68 @@ void pragma_unused(Parser* p, const PpToken* t, u32 count) {
     }
 }
 
+// "#pragma clang diagnostic push | pop | ignored "-Wdeprecated-declarations" | warning ..." (also GCC) and MSVC's
+// "#pragma warning(push | pop | disable : 4996 | default : 4996)": what is switched off for -Wdeprecated-declarations.
+bool spelled_as(const Parser* p, const PpToken& t, const char* word) {
+    if (t.kind != Tok::Identifier) return false;
+    return str_eq(strtab_get(&p->pp->session->idents, StrId{t.ident}), Str{word, std::strlen(word)});
+}
+
+void pragma_diagnostic(Parser* p, const PpToken* t, u32 count) {
+    if (count < 2 || t[0].kind != Tok::Identifier) return;
+    const bool clang = spelled_as(p, t[0], "clang") || spelled_as(p, t[0], "GCC");
+    const bool msvc = spelled_as(p, t[0], "warning");
+    if (!clang && !msvc) return;
+    u32 old = p->diag_off;
+    bool push = false;
+    bool pop = false;
+    int set = -1;  // 1: turned off, 0: on again
+    if (clang) {
+        if (!spelled_as(p, t[1], "diagnostic") || count < 3) return;
+        push = spelled_as(p, t[2], "push");
+        pop = spelled_as(p, t[2], "pop");
+        const bool ignored = spelled_as(p, t[2], "ignored");
+        if ((ignored || spelled_as(p, t[2], "warning") || spelled_as(p, t[2], "error") || spelled_as(p, t[2], "fatal")) && count > 3 && t[3].kind == Tok::StringLiteral) {
+            u64 mark = p->arena.pos;
+            Str text = pp_spelling(p->pp, &p->arena, t[3]);
+            bool names = false;
+            for (u64 i = 0; i + 11 <= text.len; ++i) names = names || memcmp(text.data + i, "Wdeprecated", 11) == 0;
+            p->arena.pos = mark;
+            if (names) set = ignored ? 1 : 0;
+        }
+    } else if (t[1].kind == Tok::LParen && count > 2) {
+        push = spelled_as(p, t[2], "push");
+        pop = spelled_as(p, t[2], "pop");
+        const bool off = spelled_as(p, t[2], "disable") || spelled_as(p, t[2], "suppress");
+        if (off || spelled_as(p, t[2], "default") || spelled_as(p, t[2], "once") || spelled_as(p, t[2], "error")) {
+            bool names = false;
+            for (u32 i = 3; i < count; ++i) {
+                if (t[i].kind != Tok::Number) continue;
+                u64 mark = p->arena.pos;
+                Str text = pp_spelling(p->pp, &p->arena, t[i]);
+                names = names || (text.len == 4 && memcmp(text.data, "4996", 4) == 0);
+                p->arena.pos = mark;
+            }
+            if (names) set = off ? 1 : 0;
+        }
+    }
+    if (push && p->diag_depth < 32) p->diag_stack[p->diag_depth++] = p->diag_off;
+    if (pop && p->diag_depth > 0) p->diag_off = p->diag_stack[--p->diag_depth];
+    if (set == 1) p->diag_off |= 1;
+    if (set == 0) p->diag_off &= ~1u;
+    if (p->diag_off != old) {
+        PackChange change = {p->toks.count, p->diag_off};
+        p->diag_changes.push(change);
+    }
+}
+
 }  // namespace
+
+u32 parse_warnings_off_at(const Parser* p, u32 tok) {
+    u32 off = 0;
+    for (u64 i = 0; i < p->diag_changes.count && p->diag_changes.data[i].tok <= tok; ++i) off = p->diag_changes.data[i].value;
+    return off;
+}
 
 // ---- set up ---------------------------------------------------------------------------------
 
@@ -266,6 +327,7 @@ void take_tokens(Parser* p, u32 from) {
                 pragma_vtordisp(p, pp->out.data + pragma_first, i - pragma_first);
                 pragma_pointers_to_members(p, pp->out.data + pragma_first, i - pragma_first);
                 pragma_unused(p, pp->out.data + pragma_first, i - pragma_first);
+                pragma_diagnostic(p, pp->out.data + pragma_first, i - pragma_first);
                 // What the object file tells the linker: kept for the module.
                 const PpToken& word = pp->out.data[pragma_first];
                 const u32* words = keywords->words;
@@ -364,6 +426,7 @@ void parser_begin(Parser* p, Pp* pp) {
     p->toks.init(&p->tok_arena, pp->out.count + 1);
     p->packs.init(&p->arena);
     p->vtordisps.init(&p->arena);
+    p->diag_changes.init(&p->arena);
     p->ptms.init(&p->arena);
     p->pragma_unused.init(&p->arena);
     p->vtordisp_value = 0;

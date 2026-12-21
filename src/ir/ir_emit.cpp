@@ -92,8 +92,10 @@ namespace {
 
 // kPair: a pointer to a member function of a class with more than one base, the function's address
 // and the adjustment of "this", { ptr, i32 }. kComplex: C's "_Complex T", its real and imaginary
-// parts side by side, { T, T }.
-enum : u8 { kNone, kVoid, kBool, kInt, kFloat, kPointer, kVector, kPair, kComplex };
+// parts side by side, { T, T }. kMember: a pointer to a member of the Microsoft ABI's virtual or
+// unspecified inheritance model, `bits` fields (2 to 4) of { ptr, i32, ... } for a function (lane_float)
+// and { i32, i32, ... } for data; null is the last field -1 (a function: its pointer null).
+enum : u8 { kNone, kVoid, kBool, kInt, kFloat, kPointer, kVector, kPair, kComplex, kMember };
 enum : u32 { kNoLabel = 0xFFFFFFFFu };
 
 // What a type is to the machine. A bool is one bit as a value and a byte in memory.
@@ -767,9 +769,22 @@ Scalar scalar_of(Sema* s, QualType type) {
             u32 align = 0;
             Why why = Why::None;
             if (!sema_size_align(s, type, &size, &align, &why)) return none;
+            bool function = canonical_type(s, c.a).kind == TypeKind::Function;
+            if (size > 16 || (!function && size == 8) || (!function && size == 12)) {
+                // (One of the virtual or the unspecified inheritance model: its fields, more than one.)
+                Scalar member = {};
+                member.kind = kMember;
+                member.lane_float = function;
+                member.bits = static_cast<u8>(function ? (size == 24 ? 4 : 3) : (size == 12 ? 3 : 2));
+                if (function && size == 16) {
+                    u32 model = 0;
+                    if (!inheritance_model(s, c.b, &model) || model != 2) return Scalar{kPair, 128, false};
+                }
+                return member;
+            }
             // (A pointer to a data member of a class with no virtual base is the member's offset,
             // a 32-bit number; null is -1.)
-            if (canonical_type(s, c.a).kind != TypeKind::Function) return size == 4 ? Scalar{kInt, 32, true} : none;
+            if (!function) return size == 4 ? Scalar{kInt, 32, true} : none;
             if (size == 16) return Scalar{kPair, 128, false};
             if (size != 8) return none;
             return Scalar{kPointer, 64, false};
@@ -848,6 +863,9 @@ const char* reg_type(Scalar sc) {
         case kBool: return "i1";
         case kPointer: return "ptr";
         case kPair: return "{ ptr, i32 }";
+        case kMember:
+            if (sc.lane_float) return sc.bits == 4 ? "{ ptr, i32, i32, i32 }" : "{ ptr, i32, i32 }";
+            return sc.bits == 3 ? "{ i32, i32, i32 }" : "{ i32, i32 }";
         case kComplex: {
             if (sc.lane_float) return sc.bits == 32 ? "{ float, float }" : "{ double, double }";
             return sc.bits == 8 ? "{ i8, i8 }" : sc.bits == 16 ? "{ i16, i16 }" : sc.bits == 32 ? "{ i32, i32 }" : "{ i64, i64 }";
@@ -885,6 +903,7 @@ u32 scalar_align(Scalar sc) {
     // slots it keeps as it likes.)
     if (sc.kind == kVector) return 1;
     if (sc.kind == kInt && sc.bits < 64 && sc.bits != 8 && sc.bits != 16 && sc.bits != 32) return sc.bits <= 8 ? 1 : sc.bits <= 16 ? 2 : sc.bits <= 32 ? 4 : 8;  // (a _BitInt)
+    if (sc.kind == kMember) return sc.lane_float ? 8 : 4;
     return sc.kind == kPointer || sc.kind == kPair ? 8 : sc.kind == kBool ? 1 : sc.bits / 8u;
 }
 
@@ -1848,6 +1867,8 @@ Val complex_part_val(Emit* e, Scalar sc, Str value, u32 index) {
 
 // The value `v` as a value of the machine type `to`. `is_explicit` for a cast that is written,
 // which may turn a pointer into an integer or back.
+Str zero_text(Sema* s, QualType type, Scalar sc);
+
 Str to_scalar(Emit* e, Val v, Scalar to, bool is_explicit) {
     if (e->why != nullptr) return Str{};
     Scalar from = v.scalar;
@@ -1903,6 +1924,29 @@ Str to_scalar(Emit* e, Val v, Scalar to, bool is_explicit) {
         Str x = to_scalar(e, v, complex_part(to), is_explicit);
         if (e->why != nullptr) return Str{};
         return complex_make(e, to, x, to.lane_float ? str_lit("0.0") : str_lit("0"));
+    }
+    if (from.kind == kMember || to.kind == kMember) {
+        // A pointer to a member of the virtual or the unspecified inheritance model: null where its
+        // last field is -1 (a function: where the function is null); made from a null pointer constant.
+        ensure_block(e);
+        if (from.kind == kMember && to.kind == kMember && from.bits == to.bits && from.lane_float == to.lane_float) return v.text;
+        if (from.kind == kMember && to.kind == kBool) {
+            Str field = temp_name(e);
+            Str made = temp_name(e);
+            if (from.lane_float) {
+                putf(e->out, "  %.*s = extractvalue %s %.*s, 0\n", S(field), reg_type(from), S(v.text));
+                putf(e->out, "  %.*s = icmp ne ptr %.*s, null\n", S(made), S(field));
+            } else {
+                putf(e->out, "  %.*s = extractvalue %s %.*s, %u\n", S(field), reg_type(from), S(v.text), static_cast<u32>(from.bits) - 1);
+                putf(e->out, "  %.*s = icmp ne i32 %.*s, -1\n", S(made), S(field));
+            }
+            return made;
+        }
+        if (to.kind == kMember && (from.kind == kInt || from.kind == kPointer) && (str_eq(v.text, str_lit("0")) || str_eq(v.text, str_lit("null")))) {
+            return zero_text(e->s, 0, to);
+        }
+        fail(e, "a conversion of a pointer to a member of this kind");
+        return Str{};
     }
     if (from.kind == kPair || to.kind == kPair) {
         // A pointer to a member function and its adjustment: true where the function is not
@@ -2113,6 +2157,10 @@ static bool computed_alike(Sema* s, u32 node, u32 depth, bool callee) {
 // The value of a number or a pointer that is zero-initialized: for a pointer to a data member,
 // -1, its null (0 is a first member's offset).
 Str zero_text(Sema* s, QualType type, Scalar sc) {
+    if (sc.kind == kMember) {
+        if (sc.lane_float) return sc.bits == 4 ? str_lit("{ ptr null, i32 0, i32 0, i32 -1 }") : str_lit("{ ptr null, i32 0, i32 -1 }");
+        return sc.bits == 3 ? str_lit("{ i32 0, i32 0, i32 -1 }") : str_lit("{ i32 0, i32 -1 }");
+    }
     if (sc.kind == kVector || sc.kind == kPair || sc.kind == kComplex) return str_lit("zeroinitializer");
     if (sc.kind == kPointer) return str_lit("null");
     if (sc.kind == kFloat) return str_lit("0.0");
@@ -2129,6 +2177,52 @@ Val convert(Emit* e, Val v, QualType to, bool is_explicit) {
     made.type = to;
     made.scalar = scalar_of(s, to);
     if (made.scalar.kind == kVoid) return made;
+    if (e->why == nullptr && v.type != 0 && canonical_type(s, to).kind == TypeKind::MemberPointer && made.scalar.kind == kMember && canonical_type(s, v.type).kind == TypeKind::MemberPointer &&
+        (v.scalar.kind == kInt || v.scalar.kind == kPointer || v.scalar.kind == kPair || v.scalar.kind == kMember) &&
+        (canonical_type(s, canonical_type(s, v.type).a).kind == TypeKind::Function) == made.scalar.lane_float) {
+        // A pointer to a member of one class as one of another of the virtual or the unspecified model: the offset or the
+        // adjustment grows by where the base is in the derived class. Null stays null.
+        const Type from = canonical_type(s, v.type);
+        QualType from_class = canonical(s, from.b) & ~kQualMask;
+        QualType to_class = canonical(s, canonical_type(s, to).b) & ~kQualMask;
+        u64 offset = 0;
+        bool down = false;
+        if (from_class != to_class && (!class_offset(s, to_class, from_class, &offset, &down) || down)) return fail(e, "a pointer to a member of a class that is not a base, as one of this kind");
+        if (from_class == to_class) offset = 0;
+        if (v.scalar.kind == kMember && (v.scalar.bits != made.scalar.bits || offset != 0)) return fail(e, "a pointer to a member of this kind as one of another");
+        if (v.scalar.kind == kMember) {
+            made.text = v.text;
+            return made;
+        }
+        ensure_block(e);
+        const char* ty = reg_type(made.scalar);
+        Str built = temp_name(e);
+        Str is_null = temp_name(e);
+        Str head = temp_name(e);
+        Str moved = temp_name(e);
+        if (made.scalar.lane_float) {
+            // (A function's address alone, or with the adjustment beside it.)
+            Str function = v.text;
+            Str adjust = str_lit("0");
+            if (v.scalar.kind == kPair) {
+                function = temp_name(e);
+                adjust = temp_name(e);
+                putf(e->out, "  %.*s = extractvalue { ptr, i32 } %.*s, 0\n", S(function), S(v.text));
+                putf(e->out, "  %.*s = extractvalue { ptr, i32 } %.*s, 1\n", S(adjust), S(v.text));
+            }
+            putf(e->out, "  %.*s = insertvalue %s zeroinitializer, ptr %.*s, 0\n", S(head), ty, S(function));
+            putf(e->out, "  %.*s = add i32 %.*s, %llu\n", S(moved), S(adjust), static_cast<unsigned long long>(offset));
+            putf(e->out, "  %.*s = insertvalue %s %.*s, i32 %.*s, 1\n", S(built), ty, S(head), S(moved));
+            putf(e->out, "  %.*s = icmp eq ptr %.*s, null\n", S(is_null), S(function));
+        } else {
+            putf(e->out, "  %.*s = icmp eq i32 %.*s, -1\n", S(is_null), S(v.text));
+            putf(e->out, "  %.*s = add i32 %.*s, %llu\n", S(moved), S(v.text), static_cast<unsigned long long>(offset));
+            putf(e->out, "  %.*s = insertvalue %s zeroinitializer, i32 %.*s, 0\n", S(built), ty, S(moved));
+        }
+        made.text = temp_name(e);
+        putf(e->out, "  %.*s = select i1 %.*s, %s %.*s, %s %.*s\n", S(made.text), S(is_null), ty, S(zero_text(s, 0, made.scalar)), ty, S(built));
+        return made;
+    }
     if (e->why == nullptr && v.type != 0 && canonical_type(s, to).kind == TypeKind::MemberPointer && made.scalar.kind == kInt) {
         const Type from = canonical_type(s, v.type);
         if (from.kind == TypeKind::Builtin && (from.builtin == Builtin::NullPtr || (v.scalar.kind == kInt && str_eq(v.text, str_lit("0"))))) {
@@ -2389,17 +2483,20 @@ struct Passing {
 };
 UC_ASSERT_PLAIN_DATA(Passing);
 
-// Whether `type` is a pointer to a data member of a class not defined here ("int
-// FIncomplete::*", what TObjectPtr's comparisons with NULL take). The MSVC ABI makes it the
-// form that fits any class, three 32-bit numbers: 12 bytes, null being {0, 0, -1}.
-bool member_data_of_incomplete(Sema* s, QualType type) {
-    if (type == 0 || is_unresolved(s, type)) return false;
-    const Type c = canonical_type(s, type);
-    if (c.kind != TypeKind::MemberPointer || canonical_type(s, c.a).kind == TypeKind::Function) return false;
-    u64 size = 0;
-    u32 align = 0;
-    Why why = Why::None;
-    return canonical_type(s, c.b).kind == TypeKind::Record && !sema_size_align(s, c.b, &size, &align, &why);
+// A pointer to a member of the virtual or the unspecified model travels as a class of its size does: 8 bytes (data of the
+// virtual model) as an integer, any other by the address of a copy (a result, where the caller says).
+void member_passing(Passing* pass) {
+    if (pass->scalar.kind != kMember) return;
+    const bool function = pass->scalar.lane_float;
+    pass->size = function ? (pass->scalar.bits == 4 ? 24u : 16u) : (pass->scalar.bits == 3 ? 12u : 8u);
+    pass->align = function ? 8u : 4u;
+    if (pass->size == 8) {
+        pass->how = kPassCoerced;
+        pass->scalar = Scalar{kInt, 64, false};
+    } else {
+        pass->how = kPassAddress;
+        pass->scalar = Scalar{};
+    }
 }
 
 // A complex number travels as a class of its two parts does: as an integer of its size where
@@ -2417,13 +2514,6 @@ void complex_passing(Passing* pass) {
 Passing param_passing(Sema* s, QualType type) {
     Passing pass = {};
     if (type == 0 || is_unresolved(s, type)) return pass;
-    if (member_data_of_incomplete(s, type)) {
-        // (Of 12 bytes: by the address of a copy.)
-        pass.how = kPassAddress;
-        pass.size = 12;
-        pass.align = 4;
-        return pass;
-    }
     if (canonical_type(s, type).kind == TypeKind::Record) {
         const RecordLayout* layout = plain_layout(s, type);
         if (layout == nullptr || layout->size == 0) return pass;
@@ -2446,6 +2536,7 @@ Passing param_passing(Sema* s, QualType type) {
         pass.align = 8;
     }
     complex_passing(&pass);
+    member_passing(&pass);
     if (pass.scalar.kind == kInt && pass.scalar.bits == 128) {
         // A 128-bit integer: by the address of a copy.
         pass.how = kPassAddress;
@@ -2597,6 +2688,7 @@ Passing result_passing(Sema* s, QualType type, bool with_this) {
             pass.align = 8;
         }
         complex_passing(&pass);
+        member_passing(&pass);
         if (pass.scalar.kind == kInt && pass.scalar.bits == 128) {
             // A 128-bit integer: in XMM0, as two 64-bit halves.
             pass.how = kPassCoerced;
@@ -6039,6 +6131,64 @@ Val rvalue_for(Emit* e, u32 node, QualType target) {
     return function_address(e, decl, inst, canonical(s, canonical_type(s, target).a) & ~kQualMask);
 }
 
+// An object's part at `on`, of class `cls`, for a pointer to a member of the virtual or the unspecified inheritance model
+// in `value`: where the object's vbtable puts the virtual base the pointer's last field names (index 0: the part itself). A
+// class of the virtual model has its vbptr at a place its layout says, one of the unspecified model's in a field.
+Str member_virtual_base(Emit* e, Str on, Scalar held, QualType cls, Str value) {
+    Sema* s = e->s;
+    const bool function = held.lane_float;
+    const bool unspecified = held.bits == (function ? 4 : 3);
+    const char* ty = reg_type(held);
+    ensure_block(e);
+    Str index = temp_name(e);
+    putf(e->out, "  %.*s = extractvalue %s %.*s, %u\n", S(index), ty, S(value), static_cast<u32>(held.bits) - 1);
+    u32 vbptr_offset = 0;
+    if (!unspecified) {
+        const Type owner = canonical_type(s, cls);
+        Why why = Why::None;
+        const RecordLayout* layout = owner.kind == TypeKind::Record ? layout_of(s, owner.a, owner.d, &why) : nullptr;
+        if (layout == nullptr || !(layout->flags & kLayoutVbptr)) {
+            fail(e, "a pointer to a member of a class whose layout is not known");
+            return on;
+        }
+        vbptr_offset = layout->vbptr_offset;
+    }
+    u32 with_label = 0;
+    u32 join_label = 0;
+    u32 start_label = e->block;
+    Str vbptr_at = {};
+    if (unspecified) {
+        Str vbptr_field = temp_name(e);
+        Str has = temp_name(e);
+        putf(e->out, "  %.*s = extractvalue %s %.*s, %u\n", S(vbptr_field), ty, S(value), function ? 2u : 1u);
+        putf(e->out, "  %.*s = icmp ne i32 %.*s, 0\n", S(has), S(index));
+        with_label = e->labels++;
+        join_label = e->labels++;
+        branch_if(e, has, with_label, join_label);
+        begin_block(e, with_label);
+        vbptr_at = temp_name(e);
+        putf(e->out, "  %.*s = getelementptr inbounds i8, ptr %.*s, i32 %.*s\n", S(vbptr_at), S(on), S(vbptr_field));
+    } else {
+        vbptr_at = offset_address(e, on, vbptr_offset);
+    }
+    Str table = temp_name(e);
+    Str scaled = temp_name(e);
+    Str slot = temp_name(e);
+    Str entry = temp_name(e);
+    Str base = temp_name(e);
+    putf(e->out, "  %.*s = load ptr, ptr %.*s, align 8\n", S(table), S(vbptr_at));
+    putf(e->out, "  %.*s = ashr exact i32 %.*s, 2\n", S(scaled), S(index));
+    putf(e->out, "  %.*s = getelementptr inbounds i32, ptr %.*s, i32 %.*s\n", S(slot), S(table), S(scaled));
+    putf(e->out, "  %.*s = load i32, ptr %.*s, align 4\n", S(entry), S(slot));
+    putf(e->out, "  %.*s = getelementptr inbounds i8, ptr %.*s, i32 %.*s\n", S(base), S(vbptr_at), S(entry));
+    if (!unspecified) return base;
+    u32 with_end = e->block;
+    begin_block(e, join_label);
+    Str joined = temp_name(e);
+    putf(e->out, "  %.*s = phi ptr [ %.*s, %%L%u ], [ %.*s, %%L%u ]\n", S(joined), S(on), start_label, S(base), with_end);
+    return joined;
+}
+
 // A pointer to a member function of a class with more than one base: the function's address
 // and the adjustment of "this", as a constant.
 Val member_pair(Emit* e, Val function, u64 adjust, QualType type) {
@@ -6048,6 +6198,20 @@ Val member_pair(Emit* e, Val function, u64 adjust, QualType type) {
     made.text = Str{text, static_cast<u64>(len)};
     made.type = type;
     made.scalar = Scalar{kPair, 128, false};
+    return made;
+}
+
+// The pointer to a member function made of `function` and the adjustment, in the form `held` has: a pair, a
+// virtual inheritance model's three fields ({ function, adjustment, vbtable index 0 }), or the address alone.
+Val member_wrap(Emit* e, Scalar held, Val function, u64 adjust, QualType type) {
+    if (held.kind == kPair) return member_pair(e, function, adjust, type);
+    if (held.kind != kMember) return function;
+    char* text = static_cast<char*>(arena_push(e->scratch, function.text.len + 64, 1));
+    int len = std::snprintf(text, function.text.len + 64, "{ ptr %.*s, i32 %llu, i32 0 }", S(function.text), static_cast<unsigned long long>(adjust));
+    Val made = {};
+    made.text = Str{text, static_cast<u64>(len)};
+    made.type = type;
+    made.scalar = held;
     return made;
 }
 
@@ -6062,7 +6226,8 @@ Val member_pointer_value(Emit* e, u32 node, QualType type) {
     const Type mc = canonical_type(s, type);
     if (canonical_type(s, mc.a).kind != TypeKind::Function) {
         // "&C::m" of a data member: its offset in a C, as a 32-bit number.
-        if (scalar_of(s, type).kind != kInt) return fail(e, "a pointer to a data member of a class with a virtual base");
+        Scalar data_held = scalar_of(s, type);
+        if (data_held.kind != kInt && !(data_held.kind == kMember && data_held.bits == 2)) return fail(e, "a pointer to a data member of a class with a virtual base");
         u32 field_node = p->nodes.data[node].first;
         while (field_node != 0 && p->nodes.data[field_node].kind == NodeKind::Paren) field_node = p->nodes.data[field_node].first;
         u32 field = 0;
@@ -6109,6 +6274,13 @@ Val member_pointer_value(Emit* e, u32 node, QualType type) {
         made.text = Str{text, static_cast<u64>(len)};
         made.type = type;
         made.scalar = Scalar{kInt, 32, true};
+        if (data_held.kind == kMember) {
+            // (The virtual inheritance model: { offset, vbtable index }, 0 for a member that is not in a virtual base.)
+            char* pair = static_cast<char*>(arena_push(e->scratch, 48, 1));
+            int pair_len = std::snprintf(pair, 48, "{ i32 %.*s, i32 0 }", len, text);
+            made.text = Str{pair, static_cast<u64>(pair_len)};
+            made.scalar = data_held;
+        }
         return made;
     }
     Scalar held = scalar_of(s, type);
@@ -6158,7 +6330,7 @@ Val member_function_value(Emit* e, u32 decl, u32 inst, QualType type) {
     Module* m = e->m;
     const Type mc = canonical_type(s, type);
     Scalar held = scalar_of(s, type);
-    if (held.kind != kPointer && held.kind != kPair) return fail(e, "a pointer to a member function of a class with a virtual base");
+    if (held.kind != kPointer && held.kind != kPair && !(held.kind == kMember && held.bits == 3)) return fail(e, "a pointer to a member function of a class with a virtual base");
     u32 declared = member_declaration(s, decl, inst);
     bool unknown = false;
     bool is_virtual = (function_facts(s, declared, class_instance(s, inst), &unknown) & kFactVirtual) != 0;
@@ -6167,7 +6339,7 @@ Val member_function_value(Emit* e, u32 decl, u32 inst, QualType type) {
     // (Of a class with more than one base: the function and where the class it is a member of
     // is in the one the pointer names, which "this" is moved by.)
     u64 adjust = 0;
-    if (held.kind == kPair) {
+    if (held.kind == kPair || held.kind == kMember) {
         bool down = false;
         QualType owner = type_record(s, tag_key(s, home_scope(p, declared).owner), class_instance(s, inst));
         if (!class_offset(s, canonical(s, mc.b) & ~kQualMask, canonical(s, owner) & ~kQualMask, &adjust, &down) || down) {
@@ -6177,15 +6349,14 @@ Val member_function_value(Emit* e, u32 decl, u32 inst, QualType type) {
     if (!is_virtual) {
         Val made = function_address(e, decl, inst, fn_type);
         made.type = type;
-        if (held.kind == kPair) made = member_pair(e, made, adjust, type);
-        return made;
+        return member_wrap(e, held, made, adjust, type);
     }
     // (The slot may be in a base's table further into the class, as an overrider of that base's
     // function is: "this" is moved to that table too.)
     u32 slot = 0;
     u64 table = 0;
     if (!sema_vtable_place(s, declared, class_instance(s, inst), &table, &slot)) return fail(e, "a pointer to a virtual function whose slot is not known");
-    if (table != 0 && held.kind != kPair) return fail(e, "a pointer to a virtual function in a base's table");
+    if (table != 0 && held.kind != kPair && held.kind != kMember) return fail(e, "a pointer to a virtual function in a base's table");
     adjust += table;
     u64 key = (u64{0x80000000u | class_instance(s, inst)} << 32) | declared;
     Val made = {};
@@ -6194,7 +6365,7 @@ Val member_function_value(Emit* e, u32 decl, u32 inst, QualType type) {
     for (u32 i = 0; i < m->static_keys.count; ++i) {
         if (m->static_keys.data[i] != key) continue;
         made.text = m->static_names.data[i];
-        return held.kind == kPair ? member_pair(e, made, adjust, type) : made;
+        return member_wrap(e, held, made, adjust, type);
     }
     // The name: the class the function is declared in, and the slot's offset as names write numbers.
     u64 name_at = arena_pos(e->scratch);
@@ -6222,7 +6393,7 @@ Val member_function_value(Emit* e, u32 decl, u32 inst, QualType type) {
     for (u32 i = 0; i < m->static_names.count; ++i) {
         if (!str_eq(m->static_names.data[i], name)) continue;
         made.text = m->static_names.data[i];
-        return held.kind == kPair ? member_pair(e, made, adjust, type) : made;
+        return member_wrap(e, held, made, adjust, type);
     }
     u64 text_at = arena_pos(e->scratch);
     putf(e->scratch, "$%.*s = comdat any\n\n", static_cast<int>(name.len - 1), name.data + 1);
@@ -6237,7 +6408,7 @@ Val member_function_value(Emit* e, u32 decl, u32 inst, QualType type) {
     m->static_definitions.push(text);
     m->static_guards.push(Str{});
     made.text = name;
-    return held.kind == kPair ? member_pair(e, made, adjust, type) : made;
+    return member_wrap(e, held, made, adjust, type);
 }
 
 // What declaration `decl`, named by the expression at `node`, means as an operand.
@@ -7803,7 +7974,8 @@ Val binary_expr(Emit* e, u32 node) {
         // in the part of the object that is of the class it names.
         Expr held = body_expr(&e->typer, n.last);
         const Type mc = held.type != 0 ? canonical_type(s, held.type) : Type{};
-        if (mc.kind != TypeKind::MemberPointer || canonical_type(s, mc.a).kind == TypeKind::Function || scalar_of(s, held.type).kind != kInt) {
+        Scalar data_held = held.type != 0 ? scalar_of(s, held.type) : Scalar{};
+        if (mc.kind != TypeKind::MemberPointer || canonical_type(s, mc.a).kind == TypeKind::Function || (data_held.kind != kInt && data_held.kind != kMember)) {
             return fail(e, "a pointer to a member of this kind");
         }
         Val object = op == Tok::ArrowStar ? arrow_star_object(e, n.first) : expr(e, n.first);
@@ -7824,6 +7996,21 @@ Val binary_expr(Emit* e, u32 node) {
         Val offset = rvalue(e, n.last);
         if (e->why != nullptr) return Val{};
         ensure_block(e);
+        if (data_held.kind == kMember) {
+            // (The virtual or the unspecified inheritance model: { offset, [vbptr offset,] vbtable index }.)
+            base = member_virtual_base(e, base, data_held, mc.b, offset.text);
+            if (e->why != nullptr) return Val{};
+            Str field = temp_name(e);
+            Str place = temp_name(e);
+            putf(e->out, "  %.*s = extractvalue %s %.*s, 0\n", S(field), reg_type(data_held), S(offset.text));
+            putf(e->out, "  %.*s = getelementptr inbounds i8, ptr %.*s, i32 %.*s\n", S(place), S(base), S(field));
+            Val member = {};
+            member.text = place;
+            member.type = typed.type;
+            member.scalar = scalar_of(s, typed.type);
+            member.is_lvalue = true;
+            return member;
+        }
         Str wide = temp_name(e);
         Str place = temp_name(e);
         putf(e->out, "  %.*s = sext i32 %.*s to i64\n", S(wide), S(offset.text));
@@ -7866,11 +8053,63 @@ Val binary_expr(Emit* e, u32 node) {
     }
     if ((op == Tok::EqualEqual || op == Tok::ExclaimEqual) && a.type != 0 && b.type != 0) {
         // A pointer to a data member compared with null: with -1.
-        bool a_member = canonical_type(s, a.type).kind == TypeKind::MemberPointer && a.scalar.kind == kInt;
-        bool b_member = canonical_type(s, b.type).kind == TypeKind::MemberPointer && b.scalar.kind == kInt;
+        bool a_member = canonical_type(s, a.type).kind == TypeKind::MemberPointer && (a.scalar.kind == kInt || a.scalar.kind == kMember);
+        bool b_member = canonical_type(s, b.type).kind == TypeKind::MemberPointer && (b.scalar.kind == kInt || b.scalar.kind == kMember);
         if (a_member && !b_member) b = convert(e, b, a.type & ~kQualMask, false);
         if (b_member && !a_member) a = convert(e, a, b.type & ~kQualMask, false);
         if (e->why != nullptr) return Val{};
+        if (a.scalar.kind == kMember || b.scalar.kind == kMember) {
+            // Two pointers to members of the virtual or the unspecified inheritance model: every field the
+            // same, a function's others only where the function is not null.
+            Scalar sc = a.scalar.kind == kMember ? a.scalar : b.scalar;
+            QualType common = a.scalar.kind == kMember ? a.type & ~kQualMask : b.type & ~kQualMask;
+            Str x = convert(e, a, common, false).text;
+            Str y = convert(e, b, common, false).text;
+            if (e->why != nullptr) return Val{};
+            ensure_block(e);
+            Str equal = {};  // the fields before this one are all the same
+            Str same_function = {};
+            Str is_null = {};
+            for (u32 field = 0; field < sc.bits; ++field) {
+                Str fx = temp_name(e);
+                Str fy = temp_name(e);
+                Str same = temp_name(e);
+                const bool code = sc.lane_float && field == 0;
+                putf(e->out, "  %.*s = extractvalue %s %.*s, %u\n", S(fx), reg_type(sc), S(x), field);
+                putf(e->out, "  %.*s = extractvalue %s %.*s, %u\n", S(fy), reg_type(sc), S(y), field);
+                putf(e->out, "  %.*s = icmp eq %s %.*s, %.*s\n", S(same), code ? "ptr" : "i32", S(fx), S(fy));
+                if (code) {
+                    same_function = same;
+                    is_null = temp_name(e);
+                    putf(e->out, "  %.*s = icmp eq ptr %.*s, null\n", S(is_null), S(fx));
+                } else if (equal.len == 0) {
+                    equal = same;
+                } else {
+                    Str joined = temp_name(e);
+                    putf(e->out, "  %.*s = and i1 %.*s, %.*s\n", S(joined), S(equal), S(same));
+                    equal = joined;
+                }
+            }
+            if (sc.lane_float) {
+                // (A function: the same function, and either null or the other fields the same.)
+                Str either = temp_name(e);
+                Str both = temp_name(e);
+                putf(e->out, "  %.*s = or i1 %.*s, %.*s\n", S(either), S(is_null), S(equal));
+                putf(e->out, "  %.*s = and i1 %.*s, %.*s\n", S(both), S(same_function), S(either));
+                equal = both;
+            }
+            Val result = {};
+            result.type = type_builtin(s, Builtin::Bool);
+            result.scalar = Scalar{kBool, 1, false};
+            result.text = equal;
+            if (op == Tok::ExclaimEqual) {
+                result.text = temp_name(e);
+                putf(e->out, "  %.*s = xor i1 %.*s, true\n", S(result.text), S(equal));
+            } else if (op != Tok::EqualEqual) {
+                return fail(e, "an ordering of pointers to members");
+            }
+            return convert(e, result, typed.type, false);
+        }
         if (a.scalar.kind == kPair || b.scalar.kind == kPair) {
             // Two pointers to member functions: the same function, and either null or with the
             // same adjustment.
@@ -9721,16 +9960,7 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
             } else {
                 // An object: a copy of it, which is the callee's own.
                 Str copy = temp_slot(e, pass.size, pass.align);
-                if (member_data_of_incomplete(s, param)) {
-                    // (A pointer to a data member of a class not defined here: only null, "NULL"
-                    // or "nullptr", is followed.)
-                    Value zero = {};
-                    Why zero_why = Why::None;
-                    bool null = given_here == nullptr && (p->nodes.data[arg].kind == NodeKind::Nullptr || (eval_node(s, arg, e->typer.env, &zero, &zero_why) && zero.bits == 0));
-                    if (!null) return fail(e, "a pointer to a member of a class not defined here that is not null");
-                    ensure_block(e);
-                    putf(e->out, "  store { i32, i32, i32 } { i32 0, i32 0, i32 -1 }, ptr %.*s, align 4\n", S(copy));
-                } else if (pass.scalar.kind == kPair || scalar_of(s, param).kind == kComplex || scalar_of(s, param).bits == 128) {
+                if (pass.scalar.kind == kPair || scalar_of(s, param).kind == kComplex || scalar_of(s, param).kind == kMember || scalar_of(s, param).bits == 128) {
                     // (A pointer to a member function of 16 bytes, or a complex number: its value,
                     // stored there.)
                     Val value = given_here == nullptr ? rvalue_for(e, arg, param & ~kQualMask) : given_here[at].is_lvalue ? load(e, given_here[at]) : given_here[at];
@@ -9963,7 +10193,7 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
     if (made.len != 0) {
         v.text = made;
         Scalar own = scalar_of(s, v.type);
-        v.scalar = own.kind == kPair || own.kind == kComplex || (own.kind == kInt && own.bits == 128) ? own : Scalar{};
+        v.scalar = own.kind == kPair || own.kind == kComplex || own.kind == kMember || (own.kind == kInt && own.bits == 128) ? own : Scalar{};
     }
     return v;
 }
@@ -13081,7 +13311,7 @@ Val call_expr(Emit* e, u32 node) {
                 if (held.type != 0 && canonical_type(s, held.type).kind == TypeKind::MemberPointer) {
                     const Type mc = canonical_type(s, held.type);
                     Scalar held_scalar = scalar_of(s, held.type);
-                    if (canonical_type(s, mc.a).kind != TypeKind::Function || (held_scalar.kind != kPointer && held_scalar.kind != kPair)) {
+                    if (canonical_type(s, mc.a).kind != TypeKind::Function || (held_scalar.kind != kPointer && held_scalar.kind != kPair && held_scalar.kind != kMember)) {
                         return fail(e, "a call through a pointer to a member of this kind");
                     }
                     Val object = op == Tok::ArrowStar ? arrow_star_object(e, tn.first) : expr(e, tn.first);
@@ -13107,7 +13337,23 @@ Val call_expr(Emit* e, u32 node) {
                     Val function = rvalue(e, right);
                     if (e->why != nullptr) return Val{};
                     Str on = offset_address(e, object.text, offset);
-                    if (held_scalar.kind == kPair) {
+                    if (held_scalar.kind == kMember) {
+                        // The virtual or the unspecified inheritance model: { function, adjustment, [vbptr offset,]
+                        // vbtable index }. "this" is the object's virtual base where the index says so (through the
+                        // object's vbtable), moved by the adjustment.
+                        ensure_block(e);
+                        const char* ty = reg_type(held_scalar);
+                        Str address = temp_name(e);
+                        Str adjust = temp_name(e);
+                        putf(e->out, "  %.*s = extractvalue %s %.*s, 0\n", S(address), ty, S(function.text));
+                        putf(e->out, "  %.*s = extractvalue %s %.*s, 1\n", S(adjust), ty, S(function.text));
+                        on = member_virtual_base(e, on, held_scalar, mc.b, function.text);
+                        if (e->why != nullptr) return Val{};
+                        Str moved = temp_name(e);
+                        putf(e->out, "  %.*s = getelementptr inbounds i8, ptr %.*s, i32 %.*s\n", S(moved), S(on), S(adjust));
+                        function.text = address;
+                        on = moved;
+                    } else if (held_scalar.kind == kPair) {
                         // The function, and "this" moved by the adjustment beside it.
                         ensure_block(e);
                         Str address = temp_name(e);
@@ -20714,7 +20960,7 @@ void statement_inner(Emit* e, u32 node) {
             }
             Val value = rvalue_for(e, n.first, e->result & ~kQualMask);
             if (e->why != nullptr) return;
-            if (sc.kind == kComplex || (sc.kind == kInt && sc.bits == 128)) {
+            if (sc.kind == kComplex || sc.kind == kMember || (sc.kind == kInt && sc.bits == 128)) {
                 // A complex number or a 128-bit integer: stored where the caller said, or handed
                 // back in a register.
                 Val made = convert(e, value, e->result & ~kQualMask, false);
@@ -25044,7 +25290,21 @@ static void emit_variable_here(Module* m, u32 var) {
     bool comdat = false;
     const char* linkage = linkage_of(s, var, 0, false, &comdat);
     const bool is_constant = (qt_quals(canonical(s, type)) & kQualConst) != 0;
-    bool parts = sc.kind == kVector || sc.kind == kComplex || sc.kind == kPair;
+    if (sc.kind == kMember) {
+        // A pointer to a member of the virtual or the unspecified model: null where there is no initializer, or it is
+        // "nullptr" or 0; any other is made when the program starts.
+        u32 given = d.init;
+        if (given != 0 && (p->nodes.data[given].kind == NodeKind::ParenInit || p->nodes.data[given].kind == NodeKind::InitList)) {
+            given = p->nodes.data[given].first == p->nodes.data[given].last ? p->nodes.data[given].first : u32{0xFFFFFFFFu};
+        }
+        bool null = given == 0 || (given != 0xFFFFFFFFu && (p->nodes.data[given].kind == NodeKind::Nullptr || (p->nodes.data[given].kind == NodeKind::Number && bits == 0)));
+        if (!null) {
+            emit_global_made(m, var, type);
+            return;
+        }
+        bits = 0;
+    }
+    bool parts = sc.kind == kVector || sc.kind == kComplex || sc.kind == kPair || sc.kind == kMember;
     if (parts && bits != 0) {
         // (Of more than one part: only zero is written here.)
         emit_global_made(m, var, type);
@@ -25056,6 +25316,8 @@ static void emit_variable_here(Module* m, u32 var) {
         put(m->out, str_lit("null"));
     } else if (sc.kind == kFloat) {
         put(m->out, floating);
+    } else if (sc.kind == kMember) {
+        put(m->out, zero_text(s, type, sc));
     } else if (parts) {
         put(m->out, str_lit("zeroinitializer"));
     } else {

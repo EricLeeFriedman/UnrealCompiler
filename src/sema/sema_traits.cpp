@@ -555,6 +555,9 @@ u32 compute_facts(Sema* s, u32 def, u32 inst, u32 depth) {
                         if (!(extra & kSyntaxDeleted) && constrained) constrained_copy = true;
                     }
                 } else if (is_assign) {
+                    // (One declared const, "const tuple& operator=(const tuple&) const", is taken by
+                    // a const object only: it makes no plain assignment less trivial.)
+                    if (ft.flags & kTypeConst) continue;
                     // (One whose requires-clause does not hold is none; of those that hold, one
                     // that a more constrained one beats is not eligible, [class.prop]/1, so what
                     // they add waits for all of them, below.)

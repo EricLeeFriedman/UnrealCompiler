@@ -1,0 +1,14 @@
+template <unsigned S> struct Imp {
+  operator int() const requires (S != 0) { return 7; }
+};
+template <unsigned S> struct Both {
+  operator int() const requires (S != 0) { return 7; }
+  explicit operator int() const requires (S < 2) { return 9; }
+};
+void take(int);
+template <class T> constexpr int to_int() { return requires(T t) { take(t); } ? 1 : 0; }
+int run() {
+  Imp<1> a;
+  Both<2> b;
+  return to_int<Imp<0>>() * 1000 + to_int<Imp<1>>() * 100 + to_int<Both<0>>() * 10 + to_int<Both<2>>() + static_cast<int>(a) + static_cast<int>(b);
+}

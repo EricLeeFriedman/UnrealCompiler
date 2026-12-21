@@ -954,7 +954,24 @@ enum class Overload : u8 {
 // noexcept that asks of an iterator's iter_move, whose own asks of its element's (zip | transform
 // of MSVC's STL nests past 16). A nest cut at the limit is not judged, and that stays: a chain of
 // more than the limit left the whole function undecided for good.
-enum : u32 { kMaxUnevaluated = 32 };
+enum : u32 { kMaxUnevaluated = 32, kMaxCutRetries = 256 };
+// Whether one more operand that is only judged is too deep to be: counted in Sema::depth_cuts, so
+// that a failure recorded for good (a class's bases, an instance's constraints, a deduced return)
+// can be told from one that only the limit cut short, which is computed again from a shallower depth.
+inline bool unevaluated_too_deep(Sema* s) {
+    if (s->unevaluated <= kMaxUnevaluated) return false;
+    ++s->depth_cuts;
+    return true;
+}
+// Whether a failure that was worked out since `cuts` (a read of Sema::depth_cuts) was cut short by that
+// limit, and is to be asked again rather than recorded. Only so many are let go that way in a
+// translation unit (Sema::cut_retries), or a chain deeper than the limit would ask again at every
+// level, once for each.
+inline bool cut_short(Sema* s, u32 cuts) {
+    if (s->depth_cuts == cuts || s->cut_retries >= kMaxCutRetries) return false;
+    ++s->cut_retries;
+    return true;
+}
 
 struct OverloadResult {
     Overload kind;

@@ -99,7 +99,7 @@ int noexcept_in(Sema* s, u32 fn, u32 inst) {
     int declared = declared_noexcept(s, fn);
     if (declared >= 0) return declared;
     u32 condition = noexcept_condition(s, fn);
-    if (condition == 0 || s->unevaluated > kMaxUnevaluated) return -1;
+    if (condition == 0 || unevaluated_too_deep(s)) return -1;
     Value value = {};
     Why why = Why::None;
     if (!eval_node(s, condition, Env{inst, fn}, &value, &why)) return -1;

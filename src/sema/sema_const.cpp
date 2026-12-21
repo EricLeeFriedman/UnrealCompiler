@@ -8409,6 +8409,7 @@ bool local_of_bound_lambda(Sema* s, u32 decl) {
 
 bool variable_value(Sema* s, u32 decl, u32 inst, Value* out, Why* why) {
     const Parser* p = s->p;
+    const u32 cuts = s->depth_cuts;
     bool per_call = local_of_bound_lambda(s, decl);
     if (per_call && (info_of(s, decl, inst)->state & kInfoValueBusy)) {
         *why = Why::Cycle;
@@ -8646,7 +8647,8 @@ bool variable_value(Sema* s, u32 decl, u32 inst, Value* out, Why* why) {
     }
     DeclInfo* info = info_of(s, decl, inst);
     if (!ok) {
-        info->state |= kInfoValueFailed;
+        // (Not recorded where the limit on judged operands cut it short: asked again.)
+        if (!cut_short(s, cuts)) info->state |= kInfoValueFailed;
         info->why = reason == Why::None ? Why::Constant : reason;
         *why = info->why;
         return false;

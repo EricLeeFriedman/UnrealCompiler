@@ -1288,8 +1288,17 @@ bool class_bases(Sema* s, u32 def, u32 inst, const BaseSpec** out, u32* count, W
     BaseSpec list[64];  // plain-data-ok: read_bases fills `n`
     u32 n = 0;
     Why reason = Why::None;
+    const u32 cuts = s->depth_cuts;
     bool ok = read_bases(s, def, inst, list, 64, &n, &reason);
     DeclInfo* info = info_of(s, def, inst);
+    if (!ok && cut_short(s, cuts)) {
+        // (Cut short by the limit on judged operands: not recorded, asked again from a shallower depth.)
+        info->state = static_cast<u16>(info->state & ~kInfoBasesBusy);
+        *out = s->base_specs.data;
+        *count = 0;
+        *why = reason == Why::None ? Why::Syntax : reason;
+        return false;
+    }
     info->first_base = s->base_specs.count;
     info->base_count = ok ? n : 0;
     if (ok && n != 0) s->base_specs.append(list, n);
@@ -1338,6 +1347,7 @@ const RecordLayout* layout_of(Sema* s, u32 class_decl, u32 inst, Why* why) {
     info->state |= kInfoLayoutBusy;
     RecordLayout layout = {};
     Why reason = Why::None;
+    const u32 cuts = s->depth_cuts;
     bool ok = build(s, def, env, class_decl, &layout, &reason);
     info = info_of(s, def, env);
     info->state = static_cast<u16>((info->state & ~kInfoLayoutBusy) | kInfoLayoutDone);
@@ -1345,7 +1355,8 @@ const RecordLayout* layout_of(Sema* s, u32 class_decl, u32 inst, Why* why) {
         info->why = reason == Why::None ? Why::Syntax : reason;
         *why = info->why;
         // (A closure the generator has not laid out yet: asked again, it may be known.)
-        if (reason == Why::Closure) info->state = static_cast<u16>(info->state & ~kInfoLayoutDone);
+        // (Or one the limit on judged operands cut short.)
+        if (reason == Why::Closure || cut_short(s, cuts)) info->state = static_cast<u16>(info->state & ~kInfoLayoutDone);
         return nullptr;
     }
     info->layout = s->layouts.push(layout) + 1;

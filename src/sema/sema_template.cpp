@@ -5754,7 +5754,7 @@ static int models_value(Sema* s, u32 tmpl, const TArg* args, u32 count, Value* o
         holds = static_cast<int>(*known) - 1;
     } else {
         // One many concepts deep gets no answer.
-        if (s->unevaluated > kMaxUnevaluated) {
+        if (unevaluated_too_deep(s)) {
             *why = Why::Constraint;
             return 0;
         }

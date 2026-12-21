@@ -701,6 +701,8 @@ struct Sema {
                                         //   that are just its parameters are read as those parameters (deduce_class_arguments)
     u32 unevaluated;                    // inside this many operands that are only judged, not evaluated:
                                         //   the functions they name are not wanted as bodies
+    u32 cut_retries;                    // how many failures were not recorded for that (limited by kMaxCutRetries)
+    u32 depth_cuts;                     // how many times the limit on that nesting cut an operand short
     HashMap<u64, u64> lambda_functions;  // a Lambda node to the function its expression is written in, and
                                          //   << 32 the Lambda whose body it is in, if any
     HashMap<u64, u64> deductions;       // a hash of a function template and a call's argument types to what

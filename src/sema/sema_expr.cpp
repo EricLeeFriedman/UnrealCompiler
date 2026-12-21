@@ -8583,11 +8583,13 @@ void report_invalid_conversion(Sema* s, Typer* t, QualType type, u32 value_node,
         for (u32 k = literal.tok; only_u8 && k < literal.extra; ++k) only_u8 = tok_at(s, k).kind == Tok::Utf8StringLiteral;
         if (only_u8 && element.kind == TypeKind::Builtin && element.builtin == Builtin::Char8) return;
     }
-    // ("void (*p)() noexcept = &f;" of overloads "f() noexcept" and "f()": the one of the type wanted, which the
-    // type of "&f" here, of one of them, is not known to be.)
+    // ("void (*p)() noexcept = &f;" of overloads "f() noexcept" and "f()": [over.over]/4 takes the function whose type is
+    // the target's, noexcept as part of it. The type of "&f" here is one of the overloads' and does not look at the target,
+    // so where the name is an overload set only the target can say; this is a gap, not a rule: no error is reported.)
     if (from.kind == TypeKind::Pointer && to_pointer && canonical_type(s, from.a).kind == TypeKind::Function && canonical_type(s, to.a).kind == TypeKind::Function &&
         type_without_noexcept(s, canonical(s, from.a) & ~kQualMask) == type_without_noexcept(s, canonical(s, to.a) & ~kQualMask)) {
-        // (Only a name written alone, "&f": not "&f<0>", which is one function.)
+        // (Only a name written alone, "&f", which may be an overload set; "&f<0>" names one specialization, whose type is its own,
+        // so a noexcept mismatch there is an error, [except.spec].)
         u32 named = value_node;
         for (u32 steps = 0; steps < 8; ++steps) {
             const Node& around = p->nodes.data[named];

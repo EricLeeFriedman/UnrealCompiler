@@ -326,6 +326,7 @@ Sema/unroll-template-value-crash.cpp
 Sema/va_arg_x86_64.c
 Sema/varargs_unreachable.c
 Sema/warn-alloca.c
+Sema/warn-extern-main.c
 Sema/warn-gnu-designators.c
 Sema/warn-memset-bad-sizeof.c
 Sema/warn-missing-variable-declarations-register.c

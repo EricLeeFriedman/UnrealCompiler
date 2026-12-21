@@ -5275,7 +5275,7 @@ bool read_one_arg(Sema* s, u32 first, u32 end, Env env, TArg* out, Why* why) {
             }
         }
         // A list in braces, "X<{1, 2}>": made into the parameter's class once that is known (convert_arg).
-        if (p->nodes.data[*node].kind == NodeKind::InitList && (p->nodes.data[*node].first == 0 || p->nodes.data[p->nodes.data[*node].first].kind != NodeKind::Designator)) {
+        if (p->nodes.data[*node].kind == NodeKind::InitList) {
             *out = {};
             out->kind = ArgKind::Value;
             out->reserved = kArgBraced;

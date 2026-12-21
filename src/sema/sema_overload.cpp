@@ -1167,7 +1167,8 @@ Conv convert(Sema* s, const Expr& arg, QualType to, bool user_ok, bool contextua
         // "&f" of function templates: to a pointer to a function, or to a member, of a type
         // one of them deduces, exactly; to nothing else.
         const Type tc = canonical_type(s, to);
-        QualType function = tc.kind == TypeKind::Pointer || tc.kind == TypeKind::MemberPointer ? canonical(s, tc.a) & ~kQualMask : 0;
+        // (Or to a reference to a function, [over.over]: "x * f" of "operator*(X, int (&)(int))".)
+        QualType function = tc.kind == TypeKind::Pointer || tc.kind == TypeKind::MemberPointer || tc.kind == TypeKind::LValueRef ? canonical(s, tc.a) & ~kQualMask : 0;
         u32 decl = 0;
         u32 inst = 0;
         if (function == 0 || type_of(s, function).kind != TypeKind::Function) return conv_of(Rank::None);

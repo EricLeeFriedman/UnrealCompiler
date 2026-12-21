@@ -3847,6 +3847,33 @@ Expr decl_expr(Typer* t, u32 decl, u32 inst, u32 depth) {
 // types, could not know. False if it is not known.
 static bool class_defined(Sema* s, u32 decl, u32 inst);
 
+// Whether the token may be in the pattern of a pack expansion or a fold, "(args * this->m[Is] + ... + 0)":
+// an "..." follows it in the statement, outside the brackets it is in or after leaving them, or precedes
+// it so. A pattern over no elements is never looked at in an instance, so what is wrong in it is no error.
+static bool in_pack_expansion(Sema* s, u32 tok) {
+    u32 depth = 0;
+    for (u32 k = tok + 1, steps = 0; k < s->p->toks.count && steps < 400; ++k, ++steps) {
+        Tok kind = tok_at(s, k).kind;
+        if (kind == Tok::LParen || kind == Tok::LSquare || kind == Tok::LBrace) ++depth;
+        else if (kind == Tok::RParen || kind == Tok::RSquare || kind == Tok::RBrace) {
+            if (depth > 0) --depth;
+            else if (kind == Tok::RBrace) break;
+        } else if (kind == Tok::Semi && depth == 0) break;
+        else if (kind == Tok::Ellipsis && depth == 0) return true;
+    }
+    depth = 0;
+    for (u32 k = tok, steps = 0; k > 0 && steps < 400; --k, ++steps) {
+        Tok kind = tok_at(s, k - 1).kind;
+        if (kind == Tok::RParen || kind == Tok::RSquare || kind == Tok::RBrace) ++depth;
+        else if (kind == Tok::LParen || kind == Tok::LSquare || kind == Tok::LBrace) {
+            if (depth > 0) --depth;
+            else if (kind == Tok::LBrace) break;
+        } else if ((kind == Tok::Semi || kind == Tok::LBrace) && depth == 0) break;
+        else if (kind == Tok::Ellipsis && depth == 0) return true;
+    }
+    return false;
+}
+
 bool resolve_name(Typer* t, const Node& n, u32* decl, u32* inst) {
     Sema* s = t->s;
     // A qualified name is looked up in what its qualifier names, whether or not the parser
@@ -3918,7 +3945,7 @@ bool resolve_name(Typer* t, const Node& n, u32* decl, u32* inst) {
                     // an error, where it is typed as written (not where it is only judged or asked about).
                     if (t->body_inst != 0 && !(s->insts.data[t->body_inst].flags & (kInstDependent | kInstRaw)) &&
                         (c.d == 0 || !(s->insts.data[c.d].flags & (kInstDependent | kInstRaw))) && name.kind == Tok::Identifier && ident == name.ident && !conversion && class_defined(s, c.a, c.d) &&
-                        !t->judging && !t->in_template && s->unevaluated == 0 && !s->p->lang_c && !tok_is(s, n.tok + 1, Tok::Less)) {
+                        !t->judging && !t->in_template && s->unevaluated == 0 && !s->p->lang_c && !tok_is(s, n.tok + 1, Tok::Less) && !in_pack_expansion(s, n.tok)) {
                         sema_report(s, n.tok, DiagSeverity::Error, DiagCode::NoMember);
                     }
                 }
@@ -4949,7 +4976,7 @@ bool member_decl(Typer* t, const Node& n, u32* decl, u32* inst, u32* quals, u8* 
         // (In an instance of a template: where the class is known whole, not a placeholder of arguments not known.)
         bool in_instance = t->body_inst != 0 && !(s->insts.data[t->body_inst].flags & (kInstDependent | kInstRaw)) &&
                            (cls.inst == 0 || !(s->insts.data[cls.inst].flags & (kInstDependent | kInstRaw)));
-        if (plain_name && !using_enum && (!t->in_template || concrete) && !t->judging && (t->body_inst == 0 || (in_instance && class_defined(s, cls.decl, cls.inst))) && s->unevaluated == 0 && !s->p->lang_c) {
+        if (plain_name && !using_enum && (!t->in_template || concrete) && !t->judging && (t->body_inst == 0 || (in_instance && class_defined(s, cls.decl, cls.inst) && !in_pack_expansion(s, n.tok))) && s->unevaluated == 0 && !s->p->lang_c) {
             sema_report(s, n.tok, DiagSeverity::Error, DiagCode::NoMember);
         }
     }
@@ -7300,6 +7327,7 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
                 if (args[i].type == 0) instance_plain = false;
             }
         }
+        if (instance_plain && t->body_inst != 0 && in_pack_expansion(s, target->tok)) instance_plain = false;
         if (r.why == kWhyNoCandidate && !p->lang_c && callee.kind != NodeKind::Paren && !t->judging && !t->in_template && s->unevaluated == 0 && instance_plain &&
             (target->kind == NodeKind::Name || (target->kind == NodeKind::Member && object_or_null != nullptr && object.type != 0)) && set_at == ~0u && templates_at == ~0u && !any_list && !written_dependent) {
             sema_report(s, target->tok, DiagSeverity::Error, DiagCode::NoMatchingFunction);
@@ -8555,6 +8583,21 @@ void report_invalid_conversion(Sema* s, Typer* t, QualType type, u32 value_node,
         bool only_u8 = literal.kind == NodeKind::String && literal.extra > literal.tok;
         for (u32 k = literal.tok; only_u8 && k < literal.extra; ++k) only_u8 = tok_at(s, k).kind == Tok::Utf8StringLiteral;
         if (only_u8 && element.kind == TypeKind::Builtin && element.builtin == Builtin::Char8) return;
+    }
+    // ("void (*p)() noexcept = &f;" of overloads "f() noexcept" and "f()": [over.over]/4 takes the function whose type is
+    // the target's, noexcept as part of it. The type of "&f" here is one of the overloads' and does not look at the target,
+    // so where the name is an overload set only the target can say; this is a gap, not a rule: no error is reported.)
+    if (from.kind == TypeKind::Pointer && to_pointer && canonical_type(s, from.a).kind == TypeKind::Function && canonical_type(s, to.a).kind == TypeKind::Function &&
+        type_without_noexcept(s, canonical(s, from.a) & ~kQualMask) == type_without_noexcept(s, canonical(s, to.a) & ~kQualMask)) {
+        // (Only a name written alone, "&f", which may be an overload set; "&f<0>" names one specialization, whose type is its own,
+        // so a noexcept mismatch there is an error, [except.spec].)
+        u32 named = value_node;
+        for (u32 steps = 0; steps < 8; ++steps) {
+            const Node& around = p->nodes.data[named];
+            if (!((around.kind == NodeKind::Paren || (around.kind == NodeKind::Unary && static_cast<Tok>(around.op) == Tok::Amp)) && around.first != 0)) break;
+            named = around.first;
+        }
+        if (p->nodes.data[named].kind == NodeKind::Name && !tok_is(s, p->nodes.data[named].tok + 1, Tok::Less)) return;
     }
     bool from_pointer = from.kind == TypeKind::Pointer;
     bool from_floating = from.kind == TypeKind::Builtin && (from.builtin == Builtin::Float || from.builtin == Builtin::Double || from.builtin == Builtin::LongDouble);
@@ -17211,7 +17254,7 @@ bool template_function_for(Sema* s, u32 found, u32 found_inst, QualType wanted, 
         QualType type = expr_decl_type(s, x, found_inst);
         // (Declared again, in its class and where it is defined: one function, of one type. The
         // first declaration stands for it.)
-        if (type != 0 && !is_unresolved(s, type) && (canonical(s, type) & ~kQualMask) == wanted) plain = x;
+        if (type != 0 && !is_unresolved(s, type) && type_without_noexcept(s, canonical(s, type) & ~kQualMask) == type_without_noexcept(s, wanted)) plain = x;
     }
     if (plain != 0) {
         *decl = plain;
@@ -17225,7 +17268,7 @@ bool template_function_for(Sema* s, u32 found, u32 found_inst, QualType wanted, 
         u32 made = 0;
         if (deduce_call(s, x, found_inst, nullptr, 0, &to, kDeduceAddress, &made) != 1 || made == 0) continue;
         QualType type = expr_decl_type(s, other.target, made);
-        if (type == 0 || is_unresolved(s, type) || (canonical(s, type) & ~kQualMask) != wanted) continue;
+        if (type == 0 || is_unresolved(s, type) || type_without_noexcept(s, canonical(s, type) & ~kQualMask) != type_without_noexcept(s, wanted)) continue;
         // (One declared again is the same function.)
         if (matched != 0 && (*decl == other.target || *inst == made)) continue;
         ++matched;
@@ -17268,7 +17311,7 @@ bool body_function_for(Typer* t, u32 node, QualType target, u32* decl, u32* inst
         u32 matched = 0;
         for (u32 i = 0; i < count; ++i) {
             QualType type = expr_decl_type(s, fns[i], insts[i]);
-            if (type == 0 || is_unresolved(s, type) || (canonical(s, type) & ~kQualMask) != wanted) continue;
+            if (type == 0 || is_unresolved(s, type) || type_without_noexcept(s, canonical(s, type) & ~kQualMask) != type_without_noexcept(s, wanted)) continue;
             ++matched;
             *decl = fns[i];
             *inst = insts[i];
@@ -17283,7 +17326,7 @@ bool body_function_for(Typer* t, u32 node, QualType target, u32* decl, u32* inst
         const Decl& other = p->decls.data[x];
         if (other.scope != d.scope || other.kind != DeclKind::Function || (other.flags & kDeclTemplated)) continue;
         QualType type = expr_decl_type(s, x, found_inst);
-        if (type == 0 || is_unresolved(s, type) || (canonical(s, type) & ~kQualMask) != wanted) continue;
+        if (type == 0 || is_unresolved(s, type) || type_without_noexcept(s, canonical(s, type) & ~kQualMask) != type_without_noexcept(s, wanted)) continue;
         *decl = x;
         *inst = found_inst;
         return true;

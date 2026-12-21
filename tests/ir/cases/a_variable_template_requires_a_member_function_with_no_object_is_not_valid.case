@@ -1,0 +1,16 @@
+struct Clock {
+  using time_point = int;
+  static constexpr bool is_steady = false;
+  time_point now();
+  static time_point stat();
+};
+template <class C> constexpr bool has_now = requires { C::now(); };
+template <class C> constexpr bool has_both = requires { C::is_steady; C::now(); };
+template <class C> constexpr bool has_stat = requires { C::stat(); };
+int run() {
+  int r = 0;
+  if (!has_now<Clock>) r += 1;
+  if (!has_both<Clock>) r += 2;
+  if (has_stat<Clock>) r += 4;
+  return r;
+}

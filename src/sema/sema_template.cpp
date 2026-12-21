@@ -476,6 +476,12 @@ bool convert_arg(Sema* s, u32 tmpl, u32 parent, u32 param, const TArg* bound, u3
             }
             QualType type = value_param_type(s, tmpl, parent, param, bound, count);
             if (in.reserved == kArgVariable) return variable_arg(s, tmpl, parent, param, bound, count, type, in, out, why);
+            if (in.reserved == kArgBraced) {
+                // A list in braces for a parameter of class type: the object its constructor makes of the elements.
+                TArg made = {};
+                *out = braced_object_arg(s, type, in, &made) ? made : dependent_arg(Why::Constant);
+                return true;
+            }
             if (in.reserved == kArgObject && object_arg_converted(s, in, type, out)) return true;
             if (in.reserved == kArgObject) {
                 // An object for a parameter of class type: the class's object made from it.
@@ -3674,6 +3680,14 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
             return 0;
         }
         d.slots[i] = written[i];
+        if (written[i].reserved == kArgBraced) {
+            // A list in braces, "f<{10, 20}>()": the object of the parameter's class its constructor makes of it.
+            QualType record = param_kind == DeclKind::TemplateValueParam ? value_param_type(s, tmpl, parent, d.params[i], d.slots, i) : 0;
+            TArg made = {};
+            if (!braced_object_arg(s, record, written[i], &made)) return -1;
+            d.slots[i] = made;
+            continue;
+        }
         if (written[i].reserved == kArgVariable && param_kind == DeclKind::TemplateValueParam) {
             // A variable: itself for a reference or a pointer, else its value.
             Why why = Why::None;
@@ -5242,6 +5256,14 @@ bool read_one_arg(Sema* s, u32 first, u32 end, Env env, TArg* out, Why* why) {
                 out->value = (u64{parent} << 32) | tmpl;
                 return true;
             }
+        }
+        // A list in braces, "X<{1, 2}>": made into the parameter's class once that is known (convert_arg).
+        if (p->nodes.data[*node].kind == NodeKind::InitList && (p->nodes.data[*node].first == 0 || p->nodes.data[p->nodes.data[*node].first].kind != NodeKind::Designator)) {
+            *out = {};
+            out->kind = ArgKind::Value;
+            out->reserved = kArgBraced;
+            out->value = u64{*node} | (u64{env.inst} << 32);
+            return true;
         }
         // A string literal, for a parameter of a class type made from one.
         if (string_arg(s, *node, out)) return true;

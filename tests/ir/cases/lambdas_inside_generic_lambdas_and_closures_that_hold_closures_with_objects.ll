@@ -170,7 +170,7 @@ L0:
   %t0 = call ptr @"??0Obj26@@QEAA@H@Z"(ptr %v71, i32 5)
   %t1 = call ptr @"??0Obj26@@QEAA@AEBU0@@Z"(ptr %m1, ptr %v71)
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %m0, ptr align 1 %m1, i64 4, i1 false)
-  %t2 = call i32 @"??$pass26@V<lambda_1>@?1??holds26@@YAHXZ@@@YAHV<lambda_1>@?1??holds26@@YAHXZ@@Z"(ptr %m0)
+  %t2 = call i32 @"??$pass26@V<lambda_1>@?2??holds26@@YAHXZ@@@YAHV<lambda_1>@?2??holds26@@YAHXZ@@Z"(ptr %m0)
   store i32 %t2, ptr %v70, align 4
   call void @"??1Obj26@@QEAA@XZ"(ptr %v71)
   %t3 = load i32, ptr %v70, align 4
@@ -343,7 +343,7 @@ L0:
   ret i32 %t5
 }
 
-define linkonce_odr dso_local i32 @"??$pass26@V<lambda_1>@?1??holds26@@YAHXZ@@@YAHV<lambda_1>@?1??holds26@@YAHXZ@@Z"(ptr %a0) comdat {
+define linkonce_odr dso_local i32 @"??$pass26@V<lambda_1>@?2??holds26@@YAHXZ@@@YAHV<lambda_1>@?2??holds26@@YAHXZ@@Z"(ptr %a0) comdat {
 L0:
   %m0 = alloca [8 x i8], align 4
   %m1 = alloca [8 x i8], align 4
@@ -362,14 +362,14 @@ L0:
   %t4 = getelementptr inbounds i8, ptr %m1, i64 4
   %t5 = getelementptr inbounds i8, ptr %v67, i64 4
   %t6 = call ptr @"??0Obj26@@QEAA@AEBU0@@Z"(ptr %t4, ptr %t5)
-  %t7 = call i32 @"??$call26@V<lambda_1>@?1???$pass26@V<lambda_1>@?1??holds26@@YAHXZ@@@YAHV1?1??holds26@@YAHXZ@@Z@@@YAHV<lambda_1>@?1???$pass26@V<lambda_1>@?1??holds26@@YAHXZ@@@YAHV0?1??holds26@@YAHXZ@@Z@@Z"(ptr %m1)
+  %t7 = call i32 @"??$call26@V<lambda_1>@?1???$pass26@V<lambda_1>@?2??holds26@@YAHXZ@@@YAHV1?2??holds26@@YAHXZ@@Z@@@YAHV<lambda_1>@?1???$pass26@V<lambda_1>@?2??holds26@@YAHXZ@@@YAHV0?2??holds26@@YAHXZ@@Z@@Z"(ptr %m1)
   %t8 = getelementptr inbounds i8, ptr %v67, i64 4
   call void @"??1Obj26@@QEAA@XZ"(ptr %t8)
   call void @"??1Obj26@@QEAA@XZ"(ptr %a0)
   ret i32 %t7
 }
 
-$"??$pass26@V<lambda_1>@?1??holds26@@YAHXZ@@@YAHV<lambda_1>@?1??holds26@@YAHXZ@@Z" = comdat any
+$"??$pass26@V<lambda_1>@?2??holds26@@YAHXZ@@@YAHV<lambda_1>@?2??holds26@@YAHXZ@@Z" = comdat any
 
 define linkonce_odr dso_local void @"??1Obj26@@QEAA@XZ"(ptr %this) comdat {
 L0:
@@ -416,7 +416,7 @@ L0:
 
 $"??R?$Wrap26@V<lambda_2_1>@?1??nested26@@YAHAEBUWeights26@@@Z@@@QEBA_NAEAH0@Z" = comdat any
 
-define linkonce_odr dso_local i32 @"??$call26@V<lambda_1>@?1???$pass26@V<lambda_1>@?1??holds26@@YAHXZ@@@YAHV1?1??holds26@@YAHXZ@@Z@@@YAHV<lambda_1>@?1???$pass26@V<lambda_1>@?1??holds26@@YAHXZ@@@YAHV0?1??holds26@@YAHXZ@@Z@@Z"(ptr %a0) comdat {
+define linkonce_odr dso_local i32 @"??$call26@V<lambda_1>@?1???$pass26@V<lambda_1>@?2??holds26@@YAHXZ@@@YAHV1?2??holds26@@YAHXZ@@Z@@@YAHV<lambda_1>@?1???$pass26@V<lambda_1>@?2??holds26@@YAHXZ@@@YAHV0?2??holds26@@YAHXZ@@Z@@Z"(ptr %a0) comdat {
 L0:
   %v59 = alloca ptr, align 8
   store ptr %a0, ptr %v59, align 8
@@ -427,7 +427,7 @@ L0:
   ret i32 %t1
 }
 
-$"??$call26@V<lambda_1>@?1???$pass26@V<lambda_1>@?1??holds26@@YAHXZ@@@YAHV1?1??holds26@@YAHXZ@@Z@@@YAHV<lambda_1>@?1???$pass26@V<lambda_1>@?1??holds26@@YAHXZ@@@YAHV0?1??holds26@@YAHXZ@@Z@@Z" = comdat any
+$"??$call26@V<lambda_1>@?1???$pass26@V<lambda_1>@?2??holds26@@YAHXZ@@@YAHV1?2??holds26@@YAHXZ@@Z@@@YAHV<lambda_1>@?1???$pass26@V<lambda_1>@?2??holds26@@YAHXZ@@@YAHV0?2??holds26@@YAHXZ@@Z@@Z" = comdat any
 
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 

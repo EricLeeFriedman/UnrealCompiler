@@ -56,7 +56,7 @@ L0:
   call void @"?pred@?$Base@H$00@@QEAA@XZ"(ptr %t0, ptr sret([1 x i8]) align 1 %m1)
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %m0, ptr align 1 %m1, i64 1, i1 false)
   %t1 = load i8, ptr %m0, align 1
-  %t2 = call i32 @"??$apply@V<lambda_1>@?1??pred@?$Base@H$00@@QEAA@XZ@@@YAHV<lambda_1>@?1??pred@?$Base@H$00@@QEAA@XZ@@Z"(i8 %t1)
+  %t2 = call i32 @"??$apply@V<lambda_1>@?4??pred@?$Base@H$00@@QEAA@XZ@@@YAHV<lambda_1>@?4??pred@?$Base@H$00@@QEAA@XZ@@Z"(i8 %t1)
   br i1 true, label %L1, label %L2
 L1:
   br label %L3
@@ -80,7 +80,7 @@ L0:
   call void @"?pred@?$Base@H$0A@@@QEAA@XZ"(ptr %t0, ptr sret([8 x i8]) align 8 %m1)
   call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m0, ptr align 8 %m1, i64 8, i1 false)
   %t1 = load i64, ptr %m0, align 8
-  %t2 = call i32 @"??$apply@V<lambda_2>@?1??pred@?$Base@H$0A@@@QEAA@XZ@@@YAHV<lambda_2>@?1??pred@?$Base@H$0A@@@QEAA@XZ@@Z"(i64 %t1)
+  %t2 = call i32 @"??$apply@V<lambda_2>@?6??pred@?$Base@H$0A@@@QEAA@XZ@@@YAHV<lambda_2>@?6??pred@?$Base@H$0A@@@QEAA@XZ@@Z"(i64 %t1)
   br i1 false, label %L1, label %L2
 L1:
   br label %L3
@@ -181,7 +181,7 @@ L3:
 
 $"?direct@?$Base@H$0A@@@QEAAHXZ" = comdat any
 
-define linkonce_odr dso_local i32 @"??$apply@V<lambda_1>@?1??pred@?$Base@H$00@@QEAA@XZ@@@YAHV<lambda_1>@?1??pred@?$Base@H$00@@QEAA@XZ@@Z"(i8 %a0) comdat {
+define linkonce_odr dso_local i32 @"??$apply@V<lambda_1>@?4??pred@?$Base@H$00@@QEAA@XZ@@@YAHV<lambda_1>@?4??pred@?$Base@H$00@@QEAA@XZ@@Z"(i8 %a0) comdat {
 L0:
   %m0 = alloca [4 x i8], align 4
   %m1 = alloca [4 x i8], align 4
@@ -200,9 +200,9 @@ L3:
   ret i32 %t1
 }
 
-$"??$apply@V<lambda_1>@?1??pred@?$Base@H$00@@QEAA@XZ@@@YAHV<lambda_1>@?1??pred@?$Base@H$00@@QEAA@XZ@@Z" = comdat any
+$"??$apply@V<lambda_1>@?4??pred@?$Base@H$00@@QEAA@XZ@@@YAHV<lambda_1>@?4??pred@?$Base@H$00@@QEAA@XZ@@Z" = comdat any
 
-define linkonce_odr dso_local i32 @"??$apply@V<lambda_2>@?1??pred@?$Base@H$0A@@@QEAA@XZ@@@YAHV<lambda_2>@?1??pred@?$Base@H$0A@@@QEAA@XZ@@Z"(i64 %a0) comdat {
+define linkonce_odr dso_local i32 @"??$apply@V<lambda_2>@?6??pred@?$Base@H$0A@@@QEAA@XZ@@@YAHV<lambda_2>@?6??pred@?$Base@H$0A@@@QEAA@XZ@@Z"(i64 %a0) comdat {
 L0:
   %m0 = alloca [4 x i8], align 4
   %m1 = alloca [4 x i8], align 4
@@ -221,7 +221,7 @@ L3:
   ret i32 %t1
 }
 
-$"??$apply@V<lambda_2>@?1??pred@?$Base@H$0A@@@QEAA@XZ@@@YAHV<lambda_2>@?1??pred@?$Base@H$0A@@@QEAA@XZ@@Z" = comdat any
+$"??$apply@V<lambda_2>@?6??pred@?$Base@H$0A@@@QEAA@XZ@@@YAHV<lambda_2>@?6??pred@?$Base@H$0A@@@QEAA@XZ@@Z" = comdat any
 
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 

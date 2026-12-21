@@ -145,7 +145,7 @@ L0:
   store i32 0, ptr %v49, align 4
   store ptr %v49, ptr %m0, align 8
   store ptr %v49, ptr %m1, align 8
-  call void @"lambda.4"(ptr @"?di@?2???$test@H$00@@YAHXZ@4V<lambda_4>@?1???$test@H$00@@YAHXZ@A", ptr %m0, ptr %m1, ptr %v20, ptr %v21, ptr %v20, ptr %v20, ptr %v21)
+  call void @"lambda.4"(ptr @"?di@?2???$test@H$00@@YAHXZ@4V<lambda_4>@?2???$test@H$00@@YAHXZ@A", ptr %m0, ptr %m1, ptr %v20, ptr %v21, ptr %v20, ptr %v20, ptr %v21)
   ret i32 0
 }
 
@@ -166,9 +166,9 @@ $"?base@?1???$test@H$00@@YAHXZ@4V<lambda_1>@?1???$test@H$00@@YAHXZ@A" = comdat a
 
 @"?base@?1???$test@H$00@@YAHXZ@4V<lambda_1>@?1???$test@H$00@@YAHXZ@A" = linkonce_odr dso_local global [1 x i8] zeroinitializer, comdat, align 1
 
-$"?di@?2???$test@H$00@@YAHXZ@4V<lambda_4>@?1???$test@H$00@@YAHXZ@A" = comdat any
+$"?di@?2???$test@H$00@@YAHXZ@4V<lambda_4>@?2???$test@H$00@@YAHXZ@A" = comdat any
 
-@"?di@?2???$test@H$00@@YAHXZ@4V<lambda_4>@?1???$test@H$00@@YAHXZ@A" = linkonce_odr dso_local global [1 x i8] zeroinitializer, comdat, align 1
+@"?di@?2???$test@H$00@@YAHXZ@4V<lambda_4>@?2???$test@H$00@@YAHXZ@A" = linkonce_odr dso_local global [1 x i8] zeroinitializer, comdat, align 1
 
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 

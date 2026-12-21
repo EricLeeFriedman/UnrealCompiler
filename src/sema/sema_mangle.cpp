@@ -416,6 +416,125 @@ bool lambda_ordinal(const Parser* p, u32 node, u32 lambda, u32* count, u32 depth
     return false;
 }
 
+// The scope number cl.exe writes after "<lambda_N>@?" for the lambda at `lambda`: counted in the
+// statements of the function (or lambda) whose body is `root`. The body's block is 1; then in the
+// order written each block takes the next number, and so do the statements that open a scope of
+// their own: an "if" takes two before its block (one more for its "else"), a loop or switch one, a
+// range-for three. A lambda in a statement with no block of its own, "if (b) f([] {});", is 0.
+// *counter is the last number taken, *scope the block the walk is in.
+static bool lambda_scope_walk(const Parser* p, u32 node, u32 lambda, u32* counter, u32 scope, u32* found, u32 depth) {
+    if (depth > 200) return false;
+    for (u32 at = node; at != 0; at = p->nodes.data[at].next) {
+        const Node& n = p->nodes.data[at];
+        if (at == lambda) {
+            *found = scope;
+            return true;
+        }
+        switch (n.kind) {
+            case NodeKind::Lambda: {
+                // (Its parameters' defaults are written where it is; its body is numbered on its own.)
+                u32 param = n.ref;
+                for (u32 i = 0; i < n.op && param != 0; ++i, param = p->decls.data[param].next) {
+                    if (p->decls.data[param].kind == DeclKind::Param && p->decls.data[param].init != 0 &&
+                        lambda_scope_walk(p, p->decls.data[param].init, lambda, counter, scope, found, depth + 1)) return true;
+                }
+                break;
+            }
+            case NodeKind::Compound: {
+                u32 mine = ++*counter;
+                if (lambda_scope_walk(p, n.first, lambda, counter, mine, found, depth + 1)) return true;
+                break;
+            }
+            case NodeKind::If: {
+                bool has_else = (n.reserved & 2) != 0;
+                u32 count = 0;
+                for (u32 c = n.first; c != 0; c = p->nodes.data[c].next) ++count;
+                u32 then_at = n.first;
+                for (u32 k = 0; k + (has_else ? 2 : 1) < count; ++k) then_at = p->nodes.data[then_at].next;
+                // The condition (and its init statement) first.
+                for (u32 c = n.first; c != 0 && c != then_at; c = p->nodes.data[c].next) {
+                    Node saved = p->nodes.data[c];
+                    (void)saved;
+                    u32 only = c;
+                    const Node& cn = p->nodes.data[only];
+                    if (only == lambda) {
+                        *found = scope;
+                        return true;
+                    }
+                    if (cn.first != 0 && lambda_scope_walk(p, cn.first, lambda, counter, scope, found, depth + 1)) return true;
+                }
+                *counter += 2;
+                u32 else_at = has_else ? p->nodes.data[then_at].next : 0;
+                bool braced = p->nodes.data[then_at].kind == NodeKind::Compound;
+                if (braced) {
+                    u32 mine = ++*counter;
+                    if (lambda_scope_walk(p, p->nodes.data[then_at].first, lambda, counter, mine, found, depth + 1)) return true;
+                } else if (lambda_scope_walk(p, then_at, lambda, counter, 0, found, depth + 1)) {
+                    return true;
+                }
+                if (else_at != 0) {
+                    ++*counter;
+                    if (p->nodes.data[else_at].kind == NodeKind::Compound) {
+                        u32 mine = ++*counter;
+                        if (lambda_scope_walk(p, p->nodes.data[else_at].first, lambda, counter, mine, found, depth + 1)) return true;
+                    } else if (lambda_scope_walk(p, else_at, lambda, counter, 0, found, depth + 1)) {
+                        return true;
+                    }
+                }
+                break;
+            }
+            case NodeKind::While: case NodeKind::For: case NodeKind::Switch: case NodeKind::Do: case NodeKind::RangeFor: {
+                *counter += n.kind == NodeKind::RangeFor ? 3 : 1;
+                // (Its parts before the body are walked in the scope around it, the body last.)
+                u32 last = n.first;
+                if (n.kind != NodeKind::Do) {
+                    for (u32 c = n.first; c != 0; c = p->nodes.data[c].next) last = c;
+                }
+                for (u32 c = n.first; c != 0 && c != last; c = p->nodes.data[c].next) {
+                    if (c == lambda) {
+                        *found = scope;
+                        return true;
+                    }
+                    if (p->nodes.data[c].first != 0 && lambda_scope_walk(p, p->nodes.data[c].first, lambda, counter, scope, found, depth + 1)) return true;
+                }
+                if (last != 0) {
+                    if (p->nodes.data[last].kind == NodeKind::Compound) {
+                        u32 mine = ++*counter;
+                        if (lambda_scope_walk(p, p->nodes.data[last].first, lambda, counter, mine, found, depth + 1)) return true;
+                    } else if (lambda_scope_walk(p, last, lambda, counter, 0, found, depth + 1)) {
+                        return true;
+                    }
+                    if (n.kind == NodeKind::Do && lambda_scope_walk(p, p->nodes.data[last].next, lambda, counter, scope, found, depth + 1)) return true;
+                }
+                break;
+            }
+            case NodeKind::DeclStmt: {
+                for (u32 decl = n.ref; decl < n.extra; ++decl) {
+                    const Decl& d = p->decls.data[decl];
+                    if ((d.kind == DeclKind::Var || d.kind == DeclKind::Decomposition) && d.parent == n.last && d.init != 0 &&
+                        lambda_scope_walk(p, d.init, lambda, counter, scope, found, depth + 1)) return true;
+                }
+                break;
+            }
+            default:
+                if (n.first != 0 && lambda_scope_walk(p, n.first, lambda, counter, scope, found, depth + 1)) return true;
+                break;
+        }
+        if (depth == 0) break;
+    }
+    return false;
+}
+
+// The text "?N?" that follows "<lambda_M>" for the lambda at `lambda` written in the body `root`.
+static void put_lambda_scope(Mangler* m, u32 root, u32 lambda) {
+    u32 counter = 0;
+    u32 found = 1;
+    if (root != 0) lambda_scope_walk(m->s->p, root, lambda, &counter, 1, &found, 0);
+    put(m, '?');
+    put_number(m, static_cast<i64>(found) + 1);  // (a number n is written as the digit n - 1)
+    put(m, '?');
+}
+
 // The innermost lambda in the tree at `node` whose body the lambda at `lambda` is written in:
 // *around is that, if `lambda` is found (0 if it is in none). `outer` is the one being looked in.
 bool lambda_around(const Parser* p, u32 node, u32 lambda, u32 outer, u32* around, u32 depth) {
@@ -1542,7 +1661,7 @@ bool put_type(Mangler* m, QualType type, bool is_parameter) {
                 std::memcpy(kept, text, static_cast<u64>(len));
                 put(m, 'V');
                 put_name(m, Str{kept, static_cast<u64>(len)});
-                put(m, str_lit("?1?"));
+                put_lambda_scope(m, p->nodes.data[around].last, c.a);
                 if (put_lambda_call(m, around, c.d)) {
                     put(m, '@');
                     return true;
@@ -1602,7 +1721,7 @@ bool put_type(Mangler* m, QualType type, bool is_parameter) {
             std::memcpy(kept, text, static_cast<u64>(len));
             put(m, 'V');
             put_name(m, Str{kept, static_cast<u64>(len)});
-            put(m, str_lit("?1?"));
+            put_lambda_scope(m, fd.init, c.a);
             u32 outer = m->inst;
             m->inst = c.d;
             bool ok = mangle_function(m, function);

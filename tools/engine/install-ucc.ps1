@@ -7,7 +7,7 @@
 .DESCRIPTION
     Runs install_ucc.py (beside this script) with the engine's own Python, which:
       - copies UccPackage.cs and UccBuildExecutor.cs to Engine\Restricted\UnrealCompiler\,
-      - adds seventeen marked lines to eight UBT files (docs/ubt-compiler-ucc.md lists them),
+      - adds eighteen marked lines to nine UBT files (docs/ubt-compiler-ucc.md lists them),
       - with -Project, sets Compiler=Ucc in the project's Config\DefaultEngine.ini (check it in, and
         every machine, UGS and Horde build with Ucc),
     and then runs Engine\Build\BatchFiles\BuildUBT.bat. Distributed builds through Horde need

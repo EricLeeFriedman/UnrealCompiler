@@ -53,10 +53,10 @@ Check that:
 
 ## 3. Apply the engine change
 
-If the engine is in Perforce, open the eight files first:
+If the engine is in Perforce, open the nine files first:
 
 ```powershell
-p4 edit Engine/Source/Programs/UnrealBuildTool/Platform/Windows/UEBuildWindows.cs Engine/Source/Programs/UnrealBuildTool/Platform/Windows/MicrosoftPlatformSDK.cs Engine/Source/Programs/UnrealBuildTool/Platform/Windows/VCEnvironment.cs Engine/Source/Programs/UnrealBuildTool/Executors/ExecutorFactory.cs Engine/Source/Programs/UnrealBuildTool/System/HotReload.cs Engine/Source/Programs/UnrealBuildTool/Configuration/UEBuildTarget.cs Engine/Source/Programs/UnrealBuildTool/Configuration/Rules/TargetRules.cs Engine/Source/Programs/UnrealBuildTool/Configuration/Descriptors/TargetDescriptor.cs
+p4 edit Engine/Source/Programs/UnrealBuildTool/Platform/Windows/UEBuildWindows.cs Engine/Source/Programs/UnrealBuildTool/Platform/Windows/MicrosoftPlatformSDK.cs Engine/Source/Programs/UnrealBuildTool/Platform/Windows/VCEnvironment.cs Engine/Source/Programs/UnrealBuildTool/Platform/Windows/VCCompileAction.cs Engine/Source/Programs/UnrealBuildTool/Executors/ExecutorFactory.cs Engine/Source/Programs/UnrealBuildTool/System/HotReload.cs Engine/Source/Programs/UnrealBuildTool/Configuration/UEBuildTarget.cs Engine/Source/Programs/UnrealBuildTool/Configuration/Rules/TargetRules.cs Engine/Source/Programs/UnrealBuildTool/Configuration/Descriptors/TargetDescriptor.cs
 ```
 
 Also open the project's `<folder of PROJECT>\Config\DefaultEngine.ini` (`p4 edit`), since the installer
@@ -143,7 +143,7 @@ A crash or an error here that a build with the normal compiler does not have is 
 ## 6. Submitting
 
 Don't submit or commit anything unless the person asks you to. When they do, submit together: the
-eight UBT files, `Engine\Restricted\UnrealCompiler\`, the package folder (`PKGDIR`) and the
+nine UBT files, `Engine\Restricted\UnrealCompiler\`, the package folder (`PKGDIR`) and the
 project's `DefaultEngine.ini`. A machine that syncs the ini without the engine change fails to
 read `Compiler=Ucc`.
 
@@ -155,7 +155,7 @@ Undo only the steps that you did, in reverse order:
    It prints `install_ucc: removed from <ROOT>`, puts back the project's `Compiler=` line it
    replaced (`... Compiler=Ucc taken out`), and rebuilds UBT. Under Perforce, `p4 revert` of the ini
    does the same. Then the same command with
-   `-Check` must list every edit as `not applied`. Under Perforce, also `p4 revert` the eight
+   `-Check` must list every edit as `not applied`. Under Perforce, also `p4 revert` the nine
    files you opened in step 3.
 2. Delete `PKGDIR`, and put `PKGDIR.old` back if you moved one aside.
 3. Repeat step 1 (record the starting state). It must report the same compiler as before.

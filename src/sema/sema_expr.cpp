@@ -10153,6 +10153,21 @@ Expr new_expr(Typer* t, u32 node, u32 depth) {
         }
     }
     if (type == 0 || is_unresolved(s, type)) return unknown();
+    if (t->judging && !array) {
+        // ("new T" with no initializer, judged: void has no object, and a const number, enumeration or
+        // pointer is default-initialized, which is ill-formed for it. default_initializable's "::new T".)
+        bool initialized = false;
+        for (u32 child = s->p->nodes.data[type_node].next; child != 0; child = s->p->nodes.data[child].next) {
+            NodeKind ck = s->p->nodes.data[child].kind;
+            initialized = initialized || ck == NodeKind::ParenInit || ck == NodeKind::InitList;
+        }
+        const Type made = canonical_type(s, type);
+        bool scalar = made.kind == TypeKind::Builtin || made.kind == TypeKind::Pointer || made.kind == TypeKind::Enum;
+        if ((made.kind == TypeKind::Builtin && made.builtin == Builtin::Void) || (!initialized && scalar && (qt_quals(canonical(s, type)) & kQualConst))) {
+            t->invalid = true;
+            return unknown();
+        }
+    }
     if (array) {
         // Further bounds, "new T[n][3]", make the element an array of them, constants each, the
         // last the innermost.
@@ -11685,6 +11700,24 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
                 for (u32 arg = list ? part.first : child; arg != 0; arg = list ? p->nodes.data[arg].next : 0) {
                     int one = expr_valid(t, arg, depth + 1);
                     if (one <= 0) return one;
+                }
+            }
+            {
+                // ("::new T" with no initializer of a const number, enumeration or pointer: the
+                // object is default-initialized, which is ill-formed for a const one, [dcl.init]/7.
+                // default_initializable's "::new T".)
+                bool initialized = false;
+                u32 written = 0;
+                for (u32 child = n.first; child != 0; child = p->nodes.data[child].next) {
+                    NodeKind ck = p->nodes.data[child].kind;
+                    if (ck == NodeKind::Type && written == 0) written = child;
+                    else if (ck == NodeKind::ParenInit || ck == NodeKind::InitList) initialized = true;
+                }
+                QualType made = !initialized && written != 0 ? node_type(t, written) : 0;
+                if (made != 0 && !is_unresolved(s, made) && canonical_type(s, made).kind == TypeKind::Builtin && canonical_type(s, made).builtin == Builtin::Void) return 0;
+                if (made != 0 && !is_unresolved(s, made) && (qt_quals(canonical(s, made)) & kQualConst)) {
+                    TypeKind mk = canonical_type(s, made).kind;
+                    if (mk == TypeKind::Builtin || mk == TypeKind::Pointer || mk == TypeKind::Enum) return 0;
                 }
             }
             return type_expr(t, node, 0).type != 0 ? 1 : -1;
@@ -14870,11 +14903,22 @@ bool binding_of(Typer* t, u32 binding, BindingOf* out) {
         }
     }
     // Otherwise each name a member, in the order they are declared, of a class whose members
-    // are all its own. (Members of a base: not followed.)
+    // are all its own, or all those of its one base, which itself has no members of its own
+    // ([dcl.struct.bind]/4, "struct X5 : X4 {}").
     u32 def = 0;
     u32 env = 0;
     Why why = Why::None;
-    if (!class_pattern(s, oc.a, oc.d, &def, &env, &why)) return false;
+    Type holder_type = oc;
+    for (u32 depth = 0; depth < 16; ++depth) {
+        if (!class_pattern(s, holder_type.a, holder_type.d, &def, &env, &why)) return false;
+        bool own = false;
+        for (u32 child = p->decls.data[def].first_child; child != 0 && !own; child = p->decls.data[child].next) own = p->decls.data[child].kind == DeclKind::Field;
+        if (own) break;
+        const RecordLayout* layout = layout_of(s, holder_type.a, holder_type.d, &why);
+        if (layout == nullptr || layout->base_count != 1 || layout->vbase_count != 0) break;
+        const BasePlace base = s->bases.data[layout->first_base];
+        holder_type = type_of(s, type_record(s, base.decl, base.inst));
+    }
     u32 at = 0;
     u32 chosen = 0;
     for (u32 child = p->decls.data[def].first_child; child != 0; child = p->decls.data[child].next) {
@@ -14888,7 +14932,7 @@ bool binding_of(Typer* t, u32 binding, BindingOf* out) {
     out->kind = kBindField;
     out->field = chosen;
     out->field_inst = env;
-    out->holder = object & ~kQualMask;
+    out->holder = type_record(s, holder_type.a, holder_type.d) & ~kQualMask;
     out->value = field_expr(s, chosen, env, quals);
     return out->value.type != 0;
 }

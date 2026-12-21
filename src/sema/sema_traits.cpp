@@ -2533,6 +2533,27 @@ bool trait_value(Sema* s, Trait trait, const QualType* types, u32 count, Value* 
             if (count == 2 && is_ref) {
                 // A reference from one argument: it binds as it would be given the argument.
                 result = converts(s, types[1], types[0], why);
+                if (result == Answer::No && trait == Trait::IsConstructible) {
+                    // (Direct initialization also uses an explicit conversion function whose result
+                    // binds the reference, "explicit operator int&() const", [over.match.ref].)
+                    const Type from = canonical_type(s, types[1]);
+                    QualType class_type = from.kind == TypeKind::LValueRef || from.kind == TypeKind::RValueRef ? canonical(s, from.a) : canonical(s, types[1]);
+                    u32 converter_inst = 0;
+                    u32 converter = canonical_type(s, class_type).kind == TypeKind::Record ? class_conversion_to(s, types[1], canonical_type(s, types[0]).a, &converter_inst, true) : 0;
+                    // (Not a template's: "operator T()" deduces T from the referee and makes a value, no reference.)
+                    if (converter != 0 && !(s->p->decls.data[converter].flags & kDeclTemplated) && s->p->decls.data[converter].kind != DeclKind::FunctionTemplate) {
+                        QualType made = conversion_target(s, converter, converter_inst);
+                        if (made != 0 && !is_unresolved(s, made) && (canonical_type(s, made).kind == TypeKind::LValueRef || canonical_type(s, made).kind == TypeKind::RValueRef)) {
+                            // (It binds where it gives no more qualified object, and a reference of the kind that binds:
+                            // an rvalue reference takes no lvalue, an lvalue reference to a non-const takes no rvalue.)
+                            const Type got = canonical_type(s, made);
+                            const Type want = canonical_type(s, types[0]);
+                            bool const_target = (qt_quals(canonical(s, want.a)) & kQualConst) != 0;
+                            bool kind_ok = want.kind == TypeKind::RValueRef ? got.kind == TypeKind::RValueRef : (got.kind == TypeKind::LValueRef || const_target);
+                            if (kind_ok && (qt_quals(canonical(s, got.a)) & ~qt_quals(canonical(s, want.a))) == 0) result = Answer::Yes;
+                        }
+                    }
+                }
                 break;
             }
             if (count == 2 && c0.kind == TypeKind::Array) {

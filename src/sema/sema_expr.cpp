@@ -4312,7 +4312,8 @@ u32 pick_function(Sema* s, u32 first, u32 inst, u32 argc, u32 object_quals, bool
     enum : u32 { kCap = 16 };
     QualType types[kCap] = {};
     u32 decls[kCap] = {};
-    u32 required[kCap] = {};
+    u32 required[kCap] = {};  // parameters with no default on any declaration of the function, as bits
+    u32 more_than_bits = 0;
     u32 count = 0;
     u32 steps = 0;
     for (u32 x = first; x != 0; x = p->decls.data[x].prev_named) {
@@ -4349,7 +4350,8 @@ u32 pick_function(Sema* s, u32 first, u32 inst, u32 argc, u32 object_quals, bool
             const Scope& ps = p->scopes.data[pd.scope];
             if (ps.kind != ScopeKind::Function || ps.owner != x) continue;
             ++params;
-            if (pd.init == 0) needed = params;
+            if (pd.init == 0 && params <= 32) needed |= 1u << (params - 1);
+            if (params > 32) more_than_bits = 1;
         }
         if (params != ft.c) return 0;  // a parameter pack, or "(void)" written some other way
         u32 at = 0;
@@ -4371,15 +4373,20 @@ u32 pick_function(Sema* s, u32 first, u32 inst, u32 argc, u32 object_quals, bool
                 decls[at] = x;
                 required[at] = needed;
             }
-        } else if (needed < required[at]) {
-            required[at] = needed;
+        } else {
+            // (A default argument given by a later declaration of the same function, "void g(int,
+            // int = 7); void g(int = 5, int);": a parameter has one if any declaration gives it.)
+            required[at] &= needed;
         }
     }
+    if (more_than_bits != 0) return 0;
     u32 fits[kCap] = {};
     u32 fit_count = 0;
     for (u32 i = 0; i < count; ++i) {
         const Type& ft = type_of(s, types[i]);
-        if (argc >= required[i] && (argc <= ft.c || (ft.flags & (kTypeVariadic | kTypeNoProto)) != 0)) fits[fit_count++] = i;
+        u32 least = 0;
+        while (least < 32 && (required[i] >> least) != 0) ++least;  // the last parameter with no default
+        if (argc >= least && (argc <= ft.c || (ft.flags & (kTypeVariadic | kTypeNoProto)) != 0)) fits[fit_count++] = i;
     }
     if (fit_count == 0) return 0;
     if (fit_count == 1) return decls[fits[0]];

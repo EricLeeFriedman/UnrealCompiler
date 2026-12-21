@@ -1500,6 +1500,7 @@ CodeGenCXX/decl-ref-inheritance.cpp
 CodeGenCXX/decl-ref-init.cpp
 CodeGenCXX/default-arg-temps.cpp
 CodeGenCXX/default-arguments-with-immediate.cpp
+CodeGenCXX/default-arguments.cpp
 CodeGenCXX/default-constructor-for-members.cpp
 CodeGenCXX/defaulted-template-alias.cpp
 CodeGenCXX/defaulted_equality_ignore_unnamed_bitfields.cpp

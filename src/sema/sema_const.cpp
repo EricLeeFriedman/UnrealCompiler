@@ -487,6 +487,12 @@ Value convert_to(const Sema* s, Value v, QualType t, bool* ok) {
         v.type = type_of(s, t).canonical;
         return v;
     }
+    if (c.kind == TypeKind::MemberPointer && v.object == 0 && v.type != 0 && !is_unresolved(s, v.type) && canonical_type(s, c.a).kind != TypeKind::Function &&
+        (canonical(s, v.type) & ~kQualMask) == (canonical(s, t) & ~kQualMask)) {
+        // A pointer to a data member, of its own type: itself (its offset).
+        *ok = true;
+        return v;
+    }
     if (c.kind == TypeKind::Builtin && c.builtin == Builtin::Bool && v.object != 0 && !is_record_value(s, v)) {
         // A pointer into an array, to bool: true, at its first element too ("bool b = Str;").
         *ok = true;
@@ -7807,6 +7813,15 @@ bool eval(Eval* e, u32 node, Value* out, u32 depth) {
             if (static_cast<Tok>(n.op) == Tok::Amp && referred_place(e, n.first, out)) return true;
             if (static_cast<Tok>(n.op) == Tok::Amp && function_value(e, node, out)) return true;
             if (static_cast<Tok>(n.op) == Tok::Amp && variable_address(e, n.first, out)) return true;
+            if (static_cast<Tok>(n.op) == Tok::Amp && s->p->nodes.data[n.first].kind == NodeKind::Name) {
+                // "&C::m" of a data member: its offset, a pointer to a member of that class.
+                TArg member = {};
+                if (function_address_arg(s, node, e->env, &member, depth + 1) && member.reserved == kArgMember) {
+                    *out = make_value(member.value, 64, false);
+                    out->type = member.type;
+                    return true;
+                }
+            }
             Value v = {};
             if (!eval(e, n.first, &v, depth + 1)) return false;
             if (static_cast<Tok>(n.op) == Tok::Exclaim && is_record_value(s, v)) {

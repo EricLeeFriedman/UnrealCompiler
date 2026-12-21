@@ -5334,10 +5334,14 @@ Expr call_object(Typer* t, u64 call, u32 callee, u32 argc, u32 depth, u32 object
         // (Judged: an argument that certainly does not convert to its parameter makes no call,
         // "decltype(pf(make<const int&>::it()))" for a "void (*pf)(int&)".)
         const Parser* p = s->p;
-        u32 arg = p->nodes.data[callee].next;
-        for (u32 i = 0; i < c.c && arg != 0; ++i, arg = p->nodes.data[arg].next) {
-            if (p->nodes.data[arg].kind == NodeKind::InitList || p->nodes.data[arg].kind == NodeKind::Pack) break;
-            Expr given = type_expr(t, arg, depth + 1);
+        // (An argument written as a pack, "f(args...)": one for each element.)
+        Expr given_args[kMaxCallArgs] = {};
+        u32 given_count = 0;
+        for (u32 arg = p->nodes.data[callee].next; arg != 0 && given_count < c.c; arg = p->nodes.data[arg].next) {
+            if (p->nodes.data[arg].kind == NodeKind::InitList || !typed_arguments(t, arg, given_args, &given_count, depth)) break;
+        }
+        for (u32 i = 0; i < c.c && i < given_count; ++i) {
+            const Expr& given = given_args[i];
             QualType declared = canonical(s, s->type_lists.data[c.b + i]);
             if (given.type == 0 || is_unresolved(s, given.type) || is_unresolved(s, declared)) continue;
             if (expr_converts(s, given, declared) == 0) {
@@ -8198,11 +8202,34 @@ Expr binary_expr(Typer* t, const Node& n, u32 depth) {
             oc = canonical_type(s, oc.a);
         }
         if (oc.kind != TypeKind::Record && oc.kind != TypeKind::Closure) return unknown();
+        // (An object of a class that is neither the member's class nor derived from it has no such member; of classes that are
+        // not instances of templates, which a partial specialization names two ways.)
+        const Type mcls = type_of(s, canonical(s, mc.b));
+        if (mcls.kind == TypeKind::Record && oc.kind == TypeKind::Record && mcls.d == 0 && oc.d == 0 && mcls.a != oc.a) {
+            bool derived = false;
+            Why base_why = Why::None;
+            if (is_base_of(s, Entity{mcls.a, mcls.d}, Entity{oc.a, oc.d}, &derived, &base_why, 0) && !derived) {
+                t->invalid = true;
+                return unknown();
+            }
+        }
         QualType member = canonical(s, mc.a);
         if (type_of(s, member).kind == TypeKind::Function) {
             if (t->called_member != n.first) {
                 t->invalid = true;
                 return unknown();
+            }
+            // (The object's qualifiers and category against the member function's: not a const
+            // object for one that is not const, nor an lvalue for "&&" or an rvalue for a plain "&".)
+            const Type fn = canonical_type(s, member);
+            if (!(fn.flags & kTypeUnresolvedPart)) {
+                bool lvalue_object = op == Tok::ArrowStar || operands[0].category == kLvalue;
+                if (((object_quals & kQualConst) && !(fn.flags & kTypeConst)) || ((object_quals & kQualVolatile) && !(fn.flags & kTypeVolatile)) ||
+                    ((fn.flags & kTypeRefRValue) && lvalue_object) ||
+                    ((fn.flags & kTypeRefLValue) && !(fn.flags & kTypeConst) && !lvalue_object)) {
+                    t->invalid = true;
+                    return unknown();
+                }
             }
             return lvalue(member & ~kQualMask);
         }

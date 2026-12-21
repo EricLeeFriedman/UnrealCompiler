@@ -1,0 +1,22 @@
+struct Tag {};
+struct Other {};
+struct Derived : Tag {};
+using Pmf = int (Tag::*)(int);
+using RPmf = int (Tag::*)(int) &&;
+using CPmf = int (Tag::*)(int) const;
+using Fp = void (*)(Tag&, int);
+template <class T> T&& declval();
+template <class F, class O, class... A> concept Dot = requires { (declval<O>().*declval<F>())(declval<A>()...); };
+template <class F, class... A> concept Call = requires { declval<F>()(declval<A>()...); };
+int run() {
+  int r = 0;
+  if (!Dot<Pmf, const Tag&, int>) r += 1;
+  if (!Dot<RPmf, Tag&, int>) r += 2;
+  if (Dot<RPmf, Tag, int>) r += 4;
+  if (Dot<CPmf, const Tag&, int>) r += 8;
+  if (!Dot<Pmf, Other&, int>) r += 16;
+  if (Dot<Pmf, Derived&, int>) r += 32;
+  if (!Call<Fp, const Tag&, int>) r += 64;
+  if (Call<Fp, Tag&, char>) r += 128;
+  return r;
+}

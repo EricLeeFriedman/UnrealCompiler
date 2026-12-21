@@ -5525,7 +5525,9 @@ Str static_local(Emit* e, u32 decl, Str* guard = nullptr, u32* bit = nullptr, bo
             }
         }
         // Declared nowhere else: this declaration is that variable's, named as the namespace's.
-        Str name = mangled(e, decl, 0);
+        // (In a template's instance, its type is the instance's.)
+        Str name = mangled(e, decl, e->inst);
+        if (name.len == 0 && e->inst != 0) name = mangled(e, decl, 0);
         if (name.len == 0) {
             fail(e, "a local variable that is extern, of a variable declared nowhere else");
             return Str{};

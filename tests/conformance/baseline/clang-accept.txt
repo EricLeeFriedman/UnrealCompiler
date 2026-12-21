@@ -494,6 +494,7 @@ SemaTemplate/alias-church-numerals.cpp
 SemaTemplate/alias-template-template-param.cpp
 SemaTemplate/alignas.cpp
 SemaTemplate/argument-dependent-lookup.cpp
+SemaTemplate/array-redeclaration.cpp
 SemaTemplate/array-to-pointer-decay.cpp
 SemaTemplate/atomics.cpp
 SemaTemplate/concepts-GH53354.cpp
@@ -502,6 +503,7 @@ SemaTemplate/crash-unparsed-exception.cpp
 SemaTemplate/cxx17-inline-variables.cpp
 SemaTemplate/cxx2a-constraint-caching.cpp
 SemaTemplate/deduction-guide-partial-ordering.cpp
+SemaTemplate/default-arguments-cxx0x.cpp
 SemaTemplate/default-member-init.cpp
 SemaTemplate/defaulted.cpp
 SemaTemplate/deferred-concept-inst.cpp

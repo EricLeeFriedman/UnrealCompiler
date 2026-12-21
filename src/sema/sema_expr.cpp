@@ -9466,6 +9466,39 @@ static void check_unused_variables(Sema* s, Arena* arena) {
     arena->pos = mark;
 }
 
+// -Wunused-parameter: a parameter of a function that is defined (a body) and never named in anything. Not
+// where the function or the parameter has an attribute (naked, unused, maybe_unused), or a pack.
+static void check_unused_parameters(Sema* s, Arena* arena) {
+    if (!(s->options.warnings & kWarnUnusedParameter)) return;
+    const Parser* p = s->p;
+    u64 mark = arena->pos;
+    u8* used = push_array_zero<u8>(arena, p->decls.count);
+    for (u32 n = 1; n < p->nodes.count; ++n) {
+        const Node& node = p->nodes.data[n];
+        if (node.ref != 0 && node.ref < p->decls.count && node.kind == NodeKind::Name) used[node.ref] = 1;
+    }
+    for (u32 decl = 1; decl < p->decls.count; ++decl) {
+        const Decl& d = p->decls.data[decl];
+        if (d.kind != DeclKind::Param || used[decl] || d.name == 0 || d.name >= kNameSpecial || d.parent == 0) continue;
+        if (d.flags & (kDeclHidden | kDeclPack | kDeclDependent)) continue;
+        bool pragma_named = false;
+        for (u32 k = 0; k < p->pragma_unused.count && !pragma_named; ++k) pragma_named = p->pragma_unused.data[k] == d.name;
+        if (pragma_named) continue;
+        const Decl& fn = p->decls.data[d.parent];
+        if (fn.kind != DeclKind::Function || fn.init == 0 || p->nodes.data[fn.init].kind != NodeKind::Body || (fn.flags & kDeclLambda)) continue;
+        if (declared_with_attribute_list(s, decl)) continue;
+        const DeclSyntax* x = syntax_or_null(s, d.parent);
+        if (x == nullptr) continue;
+        bool attributed = false;
+        for (u32 t = x->spec_first; t < p->nodes.data[fn.init].tok && t < p->toks.count && !attributed; ++t) {
+            attributed = kw_at(s, t) == Kw::attribute || kw_at(s, t) == Kw::declspec || (tok_is(s, t, Tok::LSquare) && tok_is(s, t + 1, Tok::LSquare));
+        }
+        if (attributed) continue;
+        sema_report(s, d.tok, DiagSeverity::Warning, DiagCode::UnusedParameter);
+    }
+    arena->pos = mark;
+}
+
 Expr assign_expr(Typer* t, const Node& n, u32 depth) {
     Sema* s = t->s;
     u32 right_node = s->p->nodes.data[n.first].next;
@@ -17145,6 +17178,7 @@ struct StatementCheck {
     u32 scope_stack[12];
     u32 scope_depth;
     u32 scope_serial;
+    bool computed_goto;  // "goto *p;": any label may be used
     bool local_labels;  // GNU's "__label__": the same name may be a label of each block
     bool overflow;
 };
@@ -17222,6 +17256,7 @@ static void check_statements(StatementCheck* c, u32 node, u32 loops, u32 switche
                 if (kw_at(c->s, n.tok) == Kw::label) c->local_labels = true;
                 break;
             case NodeKind::Goto:
+                if (n.op != 0) c->computed_goto = true;
                 if (n.op == 0 && n.extra != 0) {
                     if (c->goto_count < 64) {
                         c->goto_tok[c->goto_count] = n.tok;
@@ -17357,6 +17392,20 @@ static void check_function_statements(Sema* s, u32 decl) {
         bool found = false;
         for (u32 l = 0; l < c.label_count && !found; ++l) found = tok_at(s, c.labels[l]).ident == tok_at(s, c.gotos[g]).ident;
         if (!found) sema_report(s, c.gotos[g], DiagSeverity::Error, DiagCode::UndeclaredLabel);
+    }
+    // -Wunused-label: a label no goto names (and no attribute, no computed goto, no "&&label").
+    if ((s->options.warnings & kWarnUnusedLabel) && !c.computed_goto && !c.local_labels && !decl_is_dependent(s, decl)) {
+        for (u32 l = 0; l < c.label_count; ++l) {
+            bool named = false;
+            for (u32 g = 0; g < c.goto_count && !named; ++g) named = tok_at(s, c.labels[l]).ident == tok_at(s, c.gotos[g]).ident;
+            if (named || kw_at(s, c.labels[l] + 2) == Kw::attribute || tok_is(s, c.labels[l] + 2, Tok::LSquare)) continue;
+            bool address_taken = false;
+            for (u32 t = d.init; t < p->nodes.count && !address_taken; ++t) {
+                const Node& un = p->nodes.data[t];
+                address_taken = un.kind == NodeKind::Unary && un.op == static_cast<u32>(Tok::AmpAmp);
+            }
+            if (!address_taken) sema_report(s, c.labels[l], DiagSeverity::Warning, DiagCode::UnusedLabel);
+        }
     }
     if (c.local_labels || p->lang_c) return;
     for (u32 g = 0; g < c.goto_count; ++g) {
@@ -17827,6 +17876,7 @@ Str sema_print_expression_types(Sema* s, Arena* arena) {
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_declaration_forms(s, decl);
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_redefinition(s, decl);
     check_unused_variables(s, arena);
+    check_unused_parameters(s, arena);
     if (s->options.warnings & kWarnDeprecated) {
         for (u32 decl = 1; decl < p->decls.count; ++decl) check_deprecated_copy(s, decl);
     }

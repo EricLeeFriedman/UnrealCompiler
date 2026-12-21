@@ -5,7 +5,7 @@ target triple = "x86_64-pc-windows-msvc"
 
 @"?N@@3HA" = internal global i32 0, align 4
 
-@"?g@@3PEQM@@HEQ1@" = internal global [4 x i8] c"\0C\00\00\00", align 4
+@"?g@@3PEQM@@HEQ1@" = internal global i32 12, align 4
 
 @"?gf@@3P8M@@EBAHXZEQ1@" = internal global <{ ptr }> <{ ptr @"?get@M@@QEBAHXZ" }>, align 8
 

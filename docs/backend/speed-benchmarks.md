@@ -212,46 +212,47 @@ reuses the rules it compiled from the edited one.
 ## `data` on Windows: MSVC against clang-cl, and LLVM's levels
 
 `data` after `interpret` was dropped, built by clang-cl 20.1.8 at `/O2`, `-O1` and `-O0` and by
-MSVC 14.52 (cl 19.52) at `/O2`, two runs each on 2026-12-21. The machine is a desktop: AMD
-Ryzen 9 5900X, 12 cores, 64 GB, Windows 11. This is the recorded baseline for `data`.
+MSVC 14.52 (cl 19.52) at `/O2`, two runs each in one sitting on 2026-12-21. The machine is a
+desktop: AMD Ryzen 9 5900X, 12 cores, 64 GB, Windows 11. This is the recorded baseline for
+`data`.
 
 | Kernel | clang-cl `/O2`, ms | MSVC `/O2` | `-O1` | `-O0` | Noise |
 |---|---|---|---|---|---|
-| (`transform`) | 351.5 | 1.05x | 4.09x | 13.50x | 14.0% |
-| (`integrate`) | 595.1 | 1.29x | 1.13x | 3.24x | 8.8% |
-| (`cull`) | 526.9 | 1.06x | 1.00x | 1.68x | 0.6% |
-| (`blend`) | 2077.0 | 1.06x | 1.08x | 2.70x | 11.9% |
-| `transform.simd` | 344.8 | 1.05x | 1.10x | 14.50x | 9.3% |
-| `integrate.simd` | 150.5 | 1.05x | 1.04x | 17.18x | 11.8% |
-| `cull.simd` | 105.4 | 1.12x | 1.05x | 9.79x | 6.1% |
-| `blend.simd` | 564.8 | 1.03x | 1.00x | 7.08x | 10.3% |
-| (`bits`) | 369.1 | 1.97x | 1.87x | 5.45x | 7.1% |
-| `bits.simd` | 374.8 | 1.26x | 0.92x | 3.27x | 5.3% |
-| `sort` | 250.8 | 1.11x | 1.06x | 2.30x | 9.6% |
-| `hash` | 357.0 | 1.01x | 1.00x | 1.96x | 5.5% |
-| `sweep` | 461.8 | 1.11x | 1.05x | 1.77x | 4.6% |
-| `tokenize` | 398.4 | 1.07x | 0.99x | 1.81x | 4.9% |
-| Geometric mean, counted kernels | | 1.09x | 1.02x | 4.53x | |
-| Geometric mean, all kernels | | 1.14x | 1.19x | 4.35x | |
+| (`transform`) | 349.3 | 1.00x | 3.75x | 13.47x | 3.3% |
+| (`integrate`) | 588.8 | 1.25x | 1.00x | 3.26x | 0.6% |
+| (`cull`) | 517.3 | 1.08x | 0.99x | 1.70x | 0.8% |
+| (`blend`) | 2041.3 | 1.02x | 1.00x | 2.71x | 0.7% |
+| `transform.simd` | 341.5 | 1.02x | 1.05x | 14.11x | 1.1% |
+| `integrate.simd` | 148.3 | 1.02x | 1.00x | 16.89x | 1.2% |
+| `cull.simd` | 104.7 | 1.10x | 1.02x | 9.68x | 0.3% |
+| `blend.simd` | 552.4 | 1.00x | 1.00x | 7.15x | 0.8% |
+| (`bits`) | 366.3 | 1.92x | 1.83x | 5.42x | 0.5% |
+| `bits.simd` | 371.9 | 1.23x | 0.91x | 3.18x | 0.3% |
+| `sort` | 249.0 | 1.05x | 1.05x | 2.22x | 2.9% |
+| `hash` | 354.9 | 1.02x | 0.99x | 1.98x | 1.7% |
+| `sweep` | 457.8 | 1.08x | 1.05x | 1.73x | 0.9% |
+| `tokenize` | 395.6 | 0.98x | 0.98x | 1.79x | 0.5% |
+| Geometric mean, counted kernels | | 1.05x | 1.00x | 4.47x | |
+| Geometric mean, all kernels | | 1.11x | 1.15x | 4.32x | |
 
 All four builds give the expected checksum on every kernel, and the source built with MSVC as
 written.
 
 What this says:
 
-- **MSVC is 1.09 times clang-cl on the counted kernels**, and its slowest counted kernel is
-  `bits.simd` at 1.26 times. Like `ue-core` (1.03 times), the two production compilers sit well
-  inside the 1.25 bar overall, though here one kernel of MSVC's reaches it.
+- **MSVC is 1.05 times clang-cl on the counted kernels**, and its slowest counted kernel is
+  `bits.simd` at 1.23 times. Like `ue-core` (1.03 times), the two production compilers sit well
+  inside the 1.25 bar.
 - **Every kernel separates `-O0` from `-O2` by more than its noise**, the check that stage 1
   asks for. `-O0` is 4.5 times slower overall and 7 to 17 times on the kernels written with
   intrinsics.
-- **`-O1` is 1.02 times `-O2` on the counted kernels**, as on Linux. The plain `transform` loop
-  is 4.09 times slower at `-O1`, where it is not vectorized; MSVC vectorizes it (1.05 times) but
-  not plain `bits` (1.97 times).
-- The noise column is the largest of the four builds'. The second runs of MSVC and of `-O0` were
-  disturbed by something else on the machine (5% to 12% slower on most kernels). Each kernel
-  keeps its fastest repetition, so the ratios move little, but a quieter rerun of MSVC would
-  tighten its 1.09.
+- **`-O1` is the same speed as `-O2` on the counted kernels**, as on Linux. The plain
+  `transform` loop is 3.75 times slower at `-O1`, where it is not vectorized; MSVC vectorizes it
+  (1.00 times) but not plain `bits` (1.92 times).
+- **The machine must be quiet.** These numbers are a second sitting. The first, an hour
+  earlier, ran while Windows Update was scanning and installing: noise was up to 14% and MSVC
+  read 1.09 times. With the machine at about 2% load, noise is 0.3% to 3.3%. Before a run, check
+  that total CPU load is a few percent and that no update is in progress.
 
 The builds:
 

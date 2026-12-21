@@ -35,7 +35,7 @@ L0:
   store ptr %t1, ptr %m1, align 8
   call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m0, ptr align 8 %m1, i64 8, i1 false)
   %t2 = load i64, ptr %m0, align 8
-  %t3 = call zeroext i1 @"??$WithType@V<lambda_1>@?0??Do@E@@QEBA_NG@Z@@@YA?A_TGV<lambda_1>@?0??Do@E@@QEBA_NG@Z@@Z"(i16 %t0, i64 %t2)
+  %t3 = call zeroext i1 @"??$WithType@V<lambda_1>@?1??Do@E@@QEBA_NG@Z@@@YA?A_TGV<lambda_1>@?1??Do@E@@QEBA_NG@Z@@Z"(i16 %t0, i64 %t2)
   ret i1 %t3
 }
 
@@ -64,7 +64,7 @@ L0:
   %t0 = load ptr, ptr %this.addr, align 8
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %m0, ptr align 1 %m1, i64 1, i1 false)
   %t1 = load i8, ptr %m0, align 1
-  %t2 = call zeroext i1 @"??$Unary@HV<lambda_2_1>@?0??Do@E@@QEBA_NG@Z@@E@@QEBA_NV<lambda_2_1>@?0??Do@0@QEBA_NG@Z@@Z"(ptr %t0, i8 %t1)
+  %t2 = call zeroext i1 @"??$Unary@HV<lambda_2_1>@?1??Do@E@@QEBA_NG@Z@@E@@QEBA_NV<lambda_2_1>@?1??Do@0@QEBA_NG@Z@@Z"(ptr %t0, i8 %t1)
   ret i1 %t2
 }
 
@@ -91,11 +91,11 @@ L0:
   %t0 = load ptr, ptr %this.addr, align 8
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %m0, ptr align 1 %m1, i64 1, i1 false)
   %t1 = load i8, ptr %m0, align 1
-  %t2 = call zeroext i1 @"??$Unary@MV<lambda_2_2>@?0??Do@E@@QEBA_NG@Z@@E@@QEBA_NV<lambda_2_2>@?0??Do@0@QEBA_NG@Z@@Z"(ptr %t0, i8 %t1)
+  %t2 = call zeroext i1 @"??$Unary@MV<lambda_2_2>@?1??Do@E@@QEBA_NG@Z@@E@@QEBA_NV<lambda_2_2>@?1??Do@0@QEBA_NG@Z@@Z"(ptr %t0, i8 %t1)
   ret i1 %t2
 }
 
-define linkonce_odr dso_local zeroext i1 @"??$WithType@V<lambda_1>@?0??Do@E@@QEBA_NG@Z@@@YA?A_TGV<lambda_1>@?0??Do@E@@QEBA_NG@Z@@Z"(i16 %a0, i64 %a1) comdat {
+define linkonce_odr dso_local zeroext i1 @"??$WithType@V<lambda_1>@?1??Do@E@@QEBA_NG@Z@@@YA?A_TGV<lambda_1>@?1??Do@E@@QEBA_NG@Z@@Z"(i16 %a0, i64 %a1) comdat {
 L0:
   %v18 = alloca i16, align 2
   %v19 = alloca [8 x i8], align 8
@@ -119,7 +119,7 @@ L1:
   unreachable
 }
 
-$"??$WithType@V<lambda_1>@?0??Do@E@@QEBA_NG@Z@@@YA?A_TGV<lambda_1>@?0??Do@E@@QEBA_NG@Z@@Z" = comdat any
+$"??$WithType@V<lambda_1>@?1??Do@E@@QEBA_NG@Z@@@YA?A_TGV<lambda_1>@?1??Do@E@@QEBA_NG@Z@@Z" = comdat any
 
 define linkonce_odr dso_local i32 @"?Parse@?$Traits@H@@SAHH@Z"(i32 %a0) comdat {
 L0:
@@ -132,7 +132,7 @@ L0:
 
 $"?Parse@?$Traits@H@@SAHH@Z" = comdat any
 
-define linkonce_odr dso_local zeroext i1 @"??$Unary@HV<lambda_2_1>@?0??Do@E@@QEBA_NG@Z@@E@@QEBA_NV<lambda_2_1>@?0??Do@0@QEBA_NG@Z@@Z"(ptr %this, i8 %a0) comdat {
+define linkonce_odr dso_local zeroext i1 @"??$Unary@HV<lambda_2_1>@?1??Do@E@@QEBA_NG@Z@@E@@QEBA_NV<lambda_2_1>@?1??Do@0@QEBA_NG@Z@@Z"(ptr %this, i8 %a0) comdat {
 L0:
   %this.addr = alloca ptr, align 8
   %v28 = alloca [1 x i8], align 1
@@ -147,7 +147,7 @@ L0:
   ret i1 %t5
 }
 
-$"??$Unary@HV<lambda_2_1>@?0??Do@E@@QEBA_NG@Z@@E@@QEBA_NV<lambda_2_1>@?0??Do@0@QEBA_NG@Z@@Z" = comdat any
+$"??$Unary@HV<lambda_2_1>@?1??Do@E@@QEBA_NG@Z@@E@@QEBA_NV<lambda_2_1>@?1??Do@0@QEBA_NG@Z@@Z" = comdat any
 
 define linkonce_odr dso_local float @"?Parse@?$Traits@M@@SAMH@Z"(i32 %a0) comdat {
 L0:
@@ -161,7 +161,7 @@ L0:
 
 $"?Parse@?$Traits@M@@SAMH@Z" = comdat any
 
-define linkonce_odr dso_local zeroext i1 @"??$Unary@MV<lambda_2_2>@?0??Do@E@@QEBA_NG@Z@@E@@QEBA_NV<lambda_2_2>@?0??Do@0@QEBA_NG@Z@@Z"(ptr %this, i8 %a0) comdat {
+define linkonce_odr dso_local zeroext i1 @"??$Unary@MV<lambda_2_2>@?1??Do@E@@QEBA_NG@Z@@E@@QEBA_NV<lambda_2_2>@?1??Do@0@QEBA_NG@Z@@Z"(ptr %this, i8 %a0) comdat {
 L0:
   %this.addr = alloca ptr, align 8
   %v28 = alloca [1 x i8], align 1
@@ -177,7 +177,7 @@ L0:
   ret i1 %t6
 }
 
-$"??$Unary@MV<lambda_2_2>@?0??Do@E@@QEBA_NG@Z@@E@@QEBA_NV<lambda_2_2>@?0??Do@0@QEBA_NG@Z@@Z" = comdat any
+$"??$Unary@MV<lambda_2_2>@?1??Do@E@@QEBA_NG@Z@@E@@QEBA_NV<lambda_2_2>@?1??Do@0@QEBA_NG@Z@@Z" = comdat any
 
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 

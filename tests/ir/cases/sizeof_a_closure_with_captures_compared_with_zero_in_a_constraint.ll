@@ -45,7 +45,7 @@ L0:
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %m1, ptr align 1 %t0, i64 16, i1 false)
   %t1 = getelementptr inbounds i8, ptr %m1, i64 16
   store i32 0, ptr %t1, align 4
-  %t2 = call ptr @"??$?0V<lambda_1>@?0??SortView@@YAHUFView@@@Z@@FFunctionRef@@QEAA@$$QEAV<lambda_1>@?0??SortView@@YAHUFView@@@Z@@Z"(ptr %m0, ptr %m1)
+  %t2 = call ptr @"??$?0V<lambda_1>@?1??SortView@@YAHUFView@@@Z@@FFunctionRef@@QEAA@$$QEAV<lambda_1>@?1??SortView@@YAHUFView@@@Z@@Z"(ptr %m0, ptr %m1)
   %t3 = call i32 @"?Sort@@YAHUFFunctionRef@@@Z"(ptr %m0)
   ret i32 %t3
 }
@@ -77,7 +77,7 @@ L0:
   ret i32 %t1
 }
 
-define linkonce_odr dso_local ptr @"??$?0V<lambda_1>@?0??SortView@@YAHUFView@@@Z@@FFunctionRef@@QEAA@$$QEAV<lambda_1>@?0??SortView@@YAHUFView@@@Z@@Z"(ptr %this, ptr %a0) comdat {
+define linkonce_odr dso_local ptr @"??$?0V<lambda_1>@?1??SortView@@YAHUFView@@@Z@@FFunctionRef@@QEAA@$$QEAV<lambda_1>@?1??SortView@@YAHUFView@@@Z@@Z"(ptr %this, ptr %a0) comdat {
 L0:
   %m0 = alloca [1 x i8], align 1
   %this.addr = alloca ptr, align 8
@@ -94,7 +94,7 @@ L0:
   ret ptr %t4
 }
 
-$"??$?0V<lambda_1>@?0??SortView@@YAHUFView@@@Z@@FFunctionRef@@QEAA@$$QEAV<lambda_1>@?0??SortView@@YAHUFView@@@Z@@Z" = comdat any
+$"??$?0V<lambda_1>@?1??SortView@@YAHUFView@@@Z@@FFunctionRef@@QEAA@$$QEAV<lambda_1>@?1??SortView@@YAHUFView@@@Z@@Z" = comdat any
 
 define internal i32 @"?Sort@@YAHUFFunctionRef@@@Z"(ptr %a0) {
 L0:

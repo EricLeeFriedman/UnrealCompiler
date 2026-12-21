@@ -53,7 +53,7 @@ L0:
   %t2 = call i32 @"lambda.1"(ptr %t1, ptr %m2)
   %t3 = add nsw i32 %t0, %t2
   store i32 %t3, ptr %v45, align 4
-  %t4 = call i32 @"??$Call@U?$Overloaded@V<lambda_3>@?0??run@@YAHXZ@V<lambda_4>@?0??2@YAHXZ@@@@@YAH$$QEAU?$Overloaded@V<lambda_3>@?0??run@@YAHXZ@V<lambda_4>@?0??2@YAHXZ@@@@Z"(ptr %m3)
+  %t4 = call i32 @"??$Call@U?$Overloaded@V<lambda_3>@?1??run@@YAHXZ@V<lambda_4>@?1??2@YAHXZ@@@@@YAH$$QEAU?$Overloaded@V<lambda_3>@?1??run@@YAHXZ@V<lambda_4>@?1??2@YAHXZ@@@@Z"(ptr %m3)
   %t5 = load i32, ptr %v45, align 4
   %t6 = add nsw i32 %t5, %t4
   store i32 %t6, ptr %v45, align 4
@@ -93,7 +93,7 @@ L0:
   ret i32 %t2
 }
 
-define linkonce_odr dso_local i32 @"??$Call@U?$Overloaded@V<lambda_3>@?0??run@@YAHXZ@V<lambda_4>@?0??2@YAHXZ@@@@@YAH$$QEAU?$Overloaded@V<lambda_3>@?0??run@@YAHXZ@V<lambda_4>@?0??2@YAHXZ@@@@Z"(ptr %a0) comdat {
+define linkonce_odr dso_local i32 @"??$Call@U?$Overloaded@V<lambda_3>@?1??run@@YAHXZ@V<lambda_4>@?1??2@YAHXZ@@@@@YAH$$QEAU?$Overloaded@V<lambda_3>@?1??run@@YAHXZ@V<lambda_4>@?1??2@YAHXZ@@@@Z"(ptr %a0) comdat {
 L0:
   %m0 = alloca [4 x i8], align 4
   %m1 = alloca [4 x i8], align 4
@@ -111,7 +111,7 @@ L0:
   ret i32 %t5
 }
 
-$"??$Call@U?$Overloaded@V<lambda_3>@?0??run@@YAHXZ@V<lambda_4>@?0??2@YAHXZ@@@@@YAH$$QEAU?$Overloaded@V<lambda_3>@?0??run@@YAHXZ@V<lambda_4>@?0??2@YAHXZ@@@@Z" = comdat any
+$"??$Call@U?$Overloaded@V<lambda_3>@?1??run@@YAHXZ@V<lambda_4>@?1??2@YAHXZ@@@@@YAH$$QEAU?$Overloaded@V<lambda_3>@?1??run@@YAHXZ@V<lambda_4>@?1??2@YAHXZ@@@@Z" = comdat any
 
 define internal void @"lambda.6"(ptr %closure, ptr %a0) {
 L0:
@@ -149,7 +149,7 @@ L0:
   store ptr %t4, ptr %m2, align 8
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %t3, ptr align 1 %m2, i64 8, i1 false)
   %t5 = load i32, ptr %v35, align 4
-  call void @"??$Visit@U?$Overloaded@V<lambda_1>@?0???0View@@QEAA@H@Z@V<lambda_2>@?0???02@QEAA@H@Z@@@@@YAX$$QEAU?$Overloaded@V<lambda_1>@?0???0View@@QEAA@H@Z@V<lambda_2>@?0???02@QEAA@H@Z@@@H@Z"(ptr %m0, i32 %t5)
+  call void @"??$Visit@U?$Overloaded@V<lambda_1>@?1???0View@@QEAA@H@Z@V<lambda_2>@?1???02@QEAA@H@Z@@@@@YAX$$QEAU?$Overloaded@V<lambda_1>@?1???0View@@QEAA@H@Z@V<lambda_2>@?1???02@QEAA@H@Z@@@H@Z"(ptr %m0, i32 %t5)
   %t6 = load ptr, ptr %this.addr, align 8
   ret ptr %t6
 }
@@ -189,7 +189,7 @@ L0:
   ret void
 }
 
-define linkonce_odr dso_local void @"??$Visit@U?$Overloaded@V<lambda_1>@?0???0View@@QEAA@H@Z@V<lambda_2>@?0???02@QEAA@H@Z@@@@@YAX$$QEAU?$Overloaded@V<lambda_1>@?0???0View@@QEAA@H@Z@V<lambda_2>@?0???02@QEAA@H@Z@@@H@Z"(ptr %a0, i32 %a1) comdat {
+define linkonce_odr dso_local void @"??$Visit@U?$Overloaded@V<lambda_1>@?1???0View@@QEAA@H@Z@V<lambda_2>@?1???02@QEAA@H@Z@@@@@YAX$$QEAU?$Overloaded@V<lambda_1>@?1???0View@@QEAA@H@Z@V<lambda_2>@?1???02@QEAA@H@Z@@@H@Z"(ptr %a0, i32 %a1) comdat {
 L0:
   %m0 = alloca [4 x i8], align 4
   %m1 = alloca [8 x i8], align 8
@@ -228,7 +228,7 @@ L3:
   ret void
 }
 
-$"??$Visit@U?$Overloaded@V<lambda_1>@?0???0View@@QEAA@H@Z@V<lambda_2>@?0???02@QEAA@H@Z@@@@@YAX$$QEAU?$Overloaded@V<lambda_1>@?0???0View@@QEAA@H@Z@V<lambda_2>@?0???02@QEAA@H@Z@@@H@Z" = comdat any
+$"??$Visit@U?$Overloaded@V<lambda_1>@?1???0View@@QEAA@H@Z@V<lambda_2>@?1???02@QEAA@H@Z@@@@@YAX$$QEAU?$Overloaded@V<lambda_1>@?1???0View@@QEAA@H@Z@V<lambda_2>@?1???02@QEAA@H@Z@@@H@Z" = comdat any
 
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 

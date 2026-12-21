@@ -53,7 +53,7 @@ L0:
   %t3 = load ptr, ptr %this.addr, align 8
   %t4 = load i32, ptr %t3, align 4
   store i32 %t4, ptr %t2, align 4
-  call void @"?Add@?$Arr@USortable@?1???$?R<auto>@<lambda_1>@?0??Go@Reg@@QEAAHXZ@QEBA?A?<auto>@@<auto>@H@Z@@@QEAAXAEBUSortable@?1???$?R<auto>@<lambda_1>@?0??Go@Reg@@QEAAHXZ@QEBA?A?<auto>@@<auto>@H@Z@@Z"(ptr %v36, ptr %m0)
+  call void @"?Add@?$Arr@USortable@?1???$?R<auto>@<lambda_1>@?1??Go@Reg@@QEAAHXZ@QEBA@<auto>@H@Z@@@QEAAXAEBUSortable@?1???$?R<auto>@<lambda_1>@?1??Go@Reg@@QEAAHXZ@QEBA@<auto>@H@Z@@Z"(ptr %v36, ptr %m0)
   call void @llvm.memset.p0.i64(ptr align 4 %m1, i8 0, i64 8, i1 false)
   %t5 = load ptr, ptr %v30, align 8
   %t6 = load i32, ptr %t5, align 4
@@ -64,10 +64,10 @@ L0:
   %t10 = load i32, ptr %t9, align 4
   %t11 = add nsw i32 %t10, 1
   store i32 %t11, ptr %t8, align 4
-  call void @"?Add@?$Arr@USortable@?1???$?R<auto>@<lambda_1>@?0??Go@Reg@@QEAAHXZ@QEBA?A?<auto>@@<auto>@H@Z@@@QEAAXAEBUSortable@?1???$?R<auto>@<lambda_1>@?0??Go@Reg@@QEAAHXZ@QEBA?A?<auto>@@<auto>@H@Z@@Z"(ptr %v36, ptr %m1)
+  call void @"?Add@?$Arr@USortable@?1???$?R<auto>@<lambda_1>@?1??Go@Reg@@QEAAHXZ@QEBA@<auto>@H@Z@@@QEAAXAEBUSortable@?1???$?R<auto>@<lambda_1>@?1??Go@Reg@@QEAAHXZ@QEBA@<auto>@H@Z@@Z"(ptr %v36, ptr %m1)
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %m2, ptr align 1 %m3, i64 1, i1 false)
   %t12 = load i8, ptr %m2, align 1
-  call void @"??$Sort@V<lambda_2_1>@?0??Go@Reg@@QEAAHXZ@@?$Arr@USortable@?1???$?R<auto>@<lambda_1>@?0??Go@Reg@@QEAAHXZ@QEBA?A?<auto>@@<auto>@H@Z@@@QEAAXV<lambda_2_1>@?0??Go@Reg@@QEAAHXZ@@Z"(ptr %v36, i8 %t12)
+  call void @"??$Sort@V<lambda_2_1>@?1??Go@Reg@@QEAAHXZ@@?$Arr@USortable@?1???$?R<auto>@<lambda_1>@?1??Go@Reg@@QEAAHXZ@QEBA@<auto>@H@Z@@@QEAAXV<lambda_2_1>@?1??Go@Reg@@QEAAHXZ@@Z"(ptr %v36, i8 %t12)
   store i32 0, ptr %v39, align 4
   br label %L1
 L1:
@@ -148,7 +148,7 @@ L0:
   %t3 = load ptr, ptr %this.addr, align 8
   %t4 = load i32, ptr %t3, align 4
   store i32 %t4, ptr %t2, align 4
-  call void @"?Add@?$Arr@USortable@?1???$?R<auto>@<lambda_1>@?0??Go@Reg@@QEAAHXZ@QEBA?A?<auto>@@<auto>@H@Z@@@QEAAXAEBUSortable@?1???$?R<auto>@<lambda_1>@?0??Go@Reg@@QEAAHXZ@QEBA?A?<auto>@@<auto>@H@Z@@Z"(ptr %v36, ptr %m0)
+  call void @"?Add@?$Arr@USortable@?1???$?R<auto>@<lambda_1>@?1??Go@Reg@@QEAAHXZ@QEBA@<auto>@H@Z@@@QEAAXAEBUSortable@?1???$?R<auto>@<lambda_1>@?1??Go@Reg@@QEAAHXZ@QEBA@<auto>@H@Z@@Z"(ptr %v36, ptr %m0)
   call void @llvm.memset.p0.i64(ptr align 4 %m1, i8 0, i64 8, i1 false)
   %t5 = load ptr, ptr %v30, align 8
   %t6 = load i32, ptr %t5, align 4
@@ -159,10 +159,10 @@ L0:
   %t10 = load i32, ptr %t9, align 4
   %t11 = add nsw i32 %t10, 1
   store i32 %t11, ptr %t8, align 4
-  call void @"?Add@?$Arr@USortable@?1???$?R<auto>@<lambda_1>@?0??Go@Reg@@QEAAHXZ@QEBA?A?<auto>@@<auto>@H@Z@@@QEAAXAEBUSortable@?1???$?R<auto>@<lambda_1>@?0??Go@Reg@@QEAAHXZ@QEBA?A?<auto>@@<auto>@H@Z@@Z"(ptr %v36, ptr %m1)
+  call void @"?Add@?$Arr@USortable@?1???$?R<auto>@<lambda_1>@?1??Go@Reg@@QEAAHXZ@QEBA@<auto>@H@Z@@@QEAAXAEBUSortable@?1???$?R<auto>@<lambda_1>@?1??Go@Reg@@QEAAHXZ@QEBA@<auto>@H@Z@@Z"(ptr %v36, ptr %m1)
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %m2, ptr align 1 %m3, i64 1, i1 false)
   %t12 = load i8, ptr %m2, align 1
-  call void @"??$Sort@V<lambda_2_2>@?0??Go@Reg@@QEAAHXZ@@?$Arr@USortable@?1???$?R<auto>@<lambda_1>@?0??Go@Reg@@QEAAHXZ@QEBA?A?<auto>@@<auto>@H@Z@@@QEAAXV<lambda_2_2>@?0??Go@Reg@@QEAAHXZ@@Z"(ptr %v36, i8 %t12)
+  call void @"??$Sort@V<lambda_2_2>@?1??Go@Reg@@QEAAHXZ@@?$Arr@USortable@?1???$?R<auto>@<lambda_1>@?1??Go@Reg@@QEAAHXZ@QEBA@<auto>@H@Z@@@QEAAXV<lambda_2_2>@?1??Go@Reg@@QEAAHXZ@@Z"(ptr %v36, i8 %t12)
   store i32 0, ptr %v39, align 4
   br label %L1
 L1:
@@ -225,7 +225,7 @@ L0:
 
 $"?Go@Reg@@QEAAHXZ" = comdat any
 
-define linkonce_odr dso_local void @"?Add@?$Arr@USortable@?1???$?R<auto>@<lambda_1>@?0??Go@Reg@@QEAAHXZ@QEBA?A?<auto>@@<auto>@H@Z@@@QEAAXAEBUSortable@?1???$?R<auto>@<lambda_1>@?0??Go@Reg@@QEAAHXZ@QEBA?A?<auto>@@<auto>@H@Z@@Z"(ptr %this, ptr %a0) comdat {
+define linkonce_odr dso_local void @"?Add@?$Arr@USortable@?1???$?R<auto>@<lambda_1>@?1??Go@Reg@@QEAAHXZ@QEBA@<auto>@H@Z@@@QEAAXAEBUSortable@?1???$?R<auto>@<lambda_1>@?1??Go@Reg@@QEAAHXZ@QEBA@<auto>@H@Z@@Z"(ptr %this, ptr %a0) comdat {
 L0:
   %this.addr = alloca ptr, align 8
   %v17 = alloca ptr, align 8
@@ -245,9 +245,9 @@ L0:
   ret void
 }
 
-$"?Add@?$Arr@USortable@?1???$?R<auto>@<lambda_1>@?0??Go@Reg@@QEAAHXZ@QEBA?A?<auto>@@<auto>@H@Z@@@QEAAXAEBUSortable@?1???$?R<auto>@<lambda_1>@?0??Go@Reg@@QEAAHXZ@QEBA?A?<auto>@@<auto>@H@Z@@Z" = comdat any
+$"?Add@?$Arr@USortable@?1???$?R<auto>@<lambda_1>@?1??Go@Reg@@QEAAHXZ@QEBA@<auto>@H@Z@@@QEAAXAEBUSortable@?1???$?R<auto>@<lambda_1>@?1??Go@Reg@@QEAAHXZ@QEBA@<auto>@H@Z@@Z" = comdat any
 
-define linkonce_odr dso_local void @"??$Sort@V<lambda_2_1>@?0??Go@Reg@@QEAAHXZ@@?$Arr@USortable@?1???$?R<auto>@<lambda_1>@?0??Go@Reg@@QEAAHXZ@QEBA?A?<auto>@@<auto>@H@Z@@@QEAAXV<lambda_2_1>@?0??Go@Reg@@QEAAHXZ@@Z"(ptr %this, i8 %a0) comdat {
+define linkonce_odr dso_local void @"??$Sort@V<lambda_2_1>@?1??Go@Reg@@QEAAHXZ@@?$Arr@USortable@?1???$?R<auto>@<lambda_1>@?1??Go@Reg@@QEAAHXZ@QEBA@<auto>@H@Z@@@QEAAXV<lambda_2_1>@?1??Go@Reg@@QEAAHXZ@@Z"(ptr %this, i8 %a0) comdat {
 L0:
   %this.addr = alloca ptr, align 8
   %v20 = alloca [1 x i8], align 1
@@ -298,9 +298,9 @@ L4:
   ret void
 }
 
-$"??$Sort@V<lambda_2_1>@?0??Go@Reg@@QEAAHXZ@@?$Arr@USortable@?1???$?R<auto>@<lambda_1>@?0??Go@Reg@@QEAAHXZ@QEBA?A?<auto>@@<auto>@H@Z@@@QEAAXV<lambda_2_1>@?0??Go@Reg@@QEAAHXZ@@Z" = comdat any
+$"??$Sort@V<lambda_2_1>@?1??Go@Reg@@QEAAHXZ@@?$Arr@USortable@?1???$?R<auto>@<lambda_1>@?1??Go@Reg@@QEAAHXZ@QEBA@<auto>@H@Z@@@QEAAXV<lambda_2_1>@?1??Go@Reg@@QEAAHXZ@@Z" = comdat any
 
-define linkonce_odr dso_local void @"??$Sort@V<lambda_2_2>@?0??Go@Reg@@QEAAHXZ@@?$Arr@USortable@?1???$?R<auto>@<lambda_1>@?0??Go@Reg@@QEAAHXZ@QEBA?A?<auto>@@<auto>@H@Z@@@QEAAXV<lambda_2_2>@?0??Go@Reg@@QEAAHXZ@@Z"(ptr %this, i8 %a0) comdat {
+define linkonce_odr dso_local void @"??$Sort@V<lambda_2_2>@?1??Go@Reg@@QEAAHXZ@@?$Arr@USortable@?1???$?R<auto>@<lambda_1>@?1??Go@Reg@@QEAAHXZ@QEBA@<auto>@H@Z@@@QEAAXV<lambda_2_2>@?1??Go@Reg@@QEAAHXZ@@Z"(ptr %this, i8 %a0) comdat {
 L0:
   %this.addr = alloca ptr, align 8
   %v20 = alloca [1 x i8], align 1
@@ -351,7 +351,7 @@ L4:
   ret void
 }
 
-$"??$Sort@V<lambda_2_2>@?0??Go@Reg@@QEAAHXZ@@?$Arr@USortable@?1???$?R<auto>@<lambda_1>@?0??Go@Reg@@QEAAHXZ@QEBA?A?<auto>@@<auto>@H@Z@@@QEAAXV<lambda_2_2>@?0??Go@Reg@@QEAAHXZ@@Z" = comdat any
+$"??$Sort@V<lambda_2_2>@?1??Go@Reg@@QEAAHXZ@@?$Arr@USortable@?1???$?R<auto>@<lambda_1>@?1??Go@Reg@@QEAAHXZ@QEBA@<auto>@H@Z@@@QEAAXV<lambda_2_2>@?1??Go@Reg@@QEAAHXZ@@Z" = comdat any
 
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 

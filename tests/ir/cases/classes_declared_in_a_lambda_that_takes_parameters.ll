@@ -18,25 +18,25 @@ L0:
   %this = load ptr, ptr %this.at, align 8
   store ptr %this, ptr %this.addr, align 8
   store float %a0, ptr %v25, align 4
-  %t0 = load atomic i32, ptr @"?$TSS0@?1???R<lambda_1>@?0??f@A@@QEAAHXZ@QEBA?A?<auto>@@M@Z@4HA" unordered, align 4
+  %t0 = load atomic i32, ptr @"?$TSS0@?1???R<lambda_1>@?1??f@A@@QEAAHXZ@QEBA@M@Z@4HA" unordered, align 4
   %t1 = call align 4 ptr @llvm.threadlocal.address.p0(ptr align 4 @_Init_thread_epoch)
   %t2 = load i32, ptr %t1, align 4
   %t3 = icmp sgt i32 %t0, %t2
   br i1 %t3, label %L1, label %L3
 L1:
-  call void @_Init_thread_header(ptr @"?$TSS0@?1???R<lambda_1>@?0??f@A@@QEAAHXZ@QEBA?A?<auto>@@M@Z@4HA")
-  %t4 = load atomic i32, ptr @"?$TSS0@?1???R<lambda_1>@?0??f@A@@QEAAHXZ@QEBA?A?<auto>@@M@Z@4HA" unordered, align 4
+  call void @_Init_thread_header(ptr @"?$TSS0@?1???R<lambda_1>@?1??f@A@@QEAAHXZ@QEBA@M@Z@4HA")
+  %t4 = load atomic i32, ptr @"?$TSS0@?1???R<lambda_1>@?1??f@A@@QEAAHXZ@QEBA@M@Z@4HA" unordered, align 4
   %t5 = icmp eq i32 %t4, -1
   br i1 %t5, label %L2, label %L3
 L2:
-  %v29 = getelementptr inbounds i8, ptr @"?stat@?1???R<lambda_1>@?0??f@A@@QEAAHXZ@QEBA?A?<auto>@@M@Z@4U?$Counted@UFStat@?1???R<lambda_1>@?0??f@A@@QEAAHXZ@QEBA?A?<auto>@@M@Z@@@A", i64 0
-  %t6 = call ptr @"??0?$Counted@UFStat@?1???R<lambda_1>@?0??f@A@@QEAAHXZ@QEBA?A?<auto>@@M@Z@@@QEAA@XZ"(ptr %v29)
-  call void @_Init_thread_footer(ptr @"?$TSS0@?1???R<lambda_1>@?0??f@A@@QEAAHXZ@QEBA?A?<auto>@@M@Z@4HA")
+  %v29 = getelementptr inbounds i8, ptr @"?stat@?1???R<lambda_1>@?1??f@A@@QEAAHXZ@QEBA@M@Z@4U?$Counted@UFStat@?1???R<lambda_1>@?1??f@A@@QEAAHXZ@QEBA@M@Z@@@A", i64 0
+  %t6 = call ptr @"??0?$Counted@UFStat@?1???R<lambda_1>@?1??f@A@@QEAAHXZ@QEBA@M@Z@@@QEAA@XZ"(ptr %v29)
+  call void @_Init_thread_footer(ptr @"?$TSS0@?1???R<lambda_1>@?1??f@A@@QEAAHXZ@QEBA@M@Z@4HA")
   br label %L3
 L3:
   %t7 = load ptr, ptr %this.addr, align 8
   %t8 = load i32, ptr %t7, align 4
-  %t9 = load i32, ptr @"?stat@?1???R<lambda_1>@?0??f@A@@QEAAHXZ@QEBA?A?<auto>@@M@Z@4U?$Counted@UFStat@?1???R<lambda_1>@?0??f@A@@QEAAHXZ@QEBA?A?<auto>@@M@Z@@@A", align 4
+  %t9 = load i32, ptr @"?stat@?1???R<lambda_1>@?1??f@A@@QEAAHXZ@QEBA@M@Z@4U?$Counted@UFStat@?1???R<lambda_1>@?1??f@A@@QEAAHXZ@QEBA@M@Z@@@A", align 4
   %t10 = add nsw i32 %t8, %t9
   %t11 = load float, ptr %v25, align 4
   %t12 = fptosi float %t11 to i32
@@ -52,20 +52,20 @@ L0:
   store ptr %a0, ptr %v31, align 8
   store ptr %a1, ptr %v32, align 8
   store i32 %a2, ptr %v33, align 4
-  %t0 = load atomic i32, ptr @"?$TSS0@?1???R<lambda_2>@?0??f@A@@QEAAHXZ@QEBA?A?<auto>@@AEBUG@@0H@Z@4HA" unordered, align 4
+  %t0 = load atomic i32, ptr @"?$TSS0@?1???R<lambda_2>@?1??f@A@@QEAAHXZ@QEBA@AEBUG@@0H@Z@4HA" unordered, align 4
   %t1 = call align 4 ptr @llvm.threadlocal.address.p0(ptr align 4 @_Init_thread_epoch)
   %t2 = load i32, ptr %t1, align 4
   %t3 = icmp sgt i32 %t0, %t2
   br i1 %t3, label %L1, label %L3
 L1:
-  call void @_Init_thread_header(ptr @"?$TSS0@?1???R<lambda_2>@?0??f@A@@QEAAHXZ@QEBA?A?<auto>@@AEBUG@@0H@Z@4HA")
-  %t4 = load atomic i32, ptr @"?$TSS0@?1???R<lambda_2>@?0??f@A@@QEAAHXZ@QEBA?A?<auto>@@AEBUG@@0H@Z@4HA" unordered, align 4
+  call void @_Init_thread_header(ptr @"?$TSS0@?1???R<lambda_2>@?1??f@A@@QEAAHXZ@QEBA@AEBUG@@0H@Z@4HA")
+  %t4 = load atomic i32, ptr @"?$TSS0@?1???R<lambda_2>@?1??f@A@@QEAAHXZ@QEBA@AEBUG@@0H@Z@4HA" unordered, align 4
   %t5 = icmp eq i32 %t4, -1
   br i1 %t5, label %L2, label %L3
 L2:
-  %v37 = getelementptr inbounds i8, ptr @"?stat@?1???R<lambda_2>@?0??f@A@@QEAAHXZ@QEBA?A?<auto>@@AEBUG@@0H@Z@4U?$Counted@UFStat@?1???R<lambda_2>@?0??f@A@@QEAAHXZ@QEBA?A?<auto>@@AEBUG@@0H@Z@@@A", i64 0
-  %t6 = call ptr @"??0?$Counted@UFStat@?1???R<lambda_2>@?0??f@A@@QEAAHXZ@QEBA?A?<auto>@@AEBUG@@0H@Z@@@QEAA@XZ"(ptr %v37)
-  call void @_Init_thread_footer(ptr @"?$TSS0@?1???R<lambda_2>@?0??f@A@@QEAAHXZ@QEBA?A?<auto>@@AEBUG@@0H@Z@4HA")
+  %v37 = getelementptr inbounds i8, ptr @"?stat@?1???R<lambda_2>@?1??f@A@@QEAAHXZ@QEBA@AEBUG@@0H@Z@4U?$Counted@UFStat@?1???R<lambda_2>@?1??f@A@@QEAAHXZ@QEBA@AEBUG@@0H@Z@@@A", i64 0
+  %t6 = call ptr @"??0?$Counted@UFStat@?1???R<lambda_2>@?1??f@A@@QEAAHXZ@QEBA@AEBUG@@0H@Z@@@QEAA@XZ"(ptr %v37)
+  call void @_Init_thread_footer(ptr @"?$TSS0@?1???R<lambda_2>@?1??f@A@@QEAAHXZ@QEBA@AEBUG@@0H@Z@4HA")
   br label %L3
 L3:
   %t7 = load ptr, ptr %v31, align 8
@@ -75,7 +75,7 @@ L3:
   %t11 = add nsw i32 %t8, %t10
   %t12 = load i32, ptr %v33, align 4
   %t13 = add nsw i32 %t11, %t12
-  %t14 = load i32, ptr @"?stat@?1???R<lambda_2>@?0??f@A@@QEAAHXZ@QEBA?A?<auto>@@AEBUG@@0H@Z@4U?$Counted@UFStat@?1???R<lambda_2>@?0??f@A@@QEAAHXZ@QEBA?A?<auto>@@AEBUG@@0H@Z@@@A", align 4
+  %t14 = load i32, ptr @"?stat@?1???R<lambda_2>@?1??f@A@@QEAAHXZ@QEBA@AEBUG@@0H@Z@4U?$Counted@UFStat@?1???R<lambda_2>@?1??f@A@@QEAAHXZ@QEBA@AEBUG@@0H@Z@@@A", align 4
   %t15 = add nsw i32 %t13, %t14
   ret i32 %t15
 }
@@ -84,23 +84,23 @@ define internal zeroext i1 @"lambda.2"(ptr %closure, float %a0) {
 L0:
   %v39 = alloca float, align 4
   store float %a0, ptr %v39, align 4
-  %t0 = load atomic i32, ptr @"?$TSS0@?1???R<lambda_3>@?0??f@A@@QEAAHXZ@QEBA@M@Z@4HA" unordered, align 4
+  %t0 = load atomic i32, ptr @"?$TSS0@?1???R<lambda_3>@?1??f@A@@QEAAHXZ@QEBA@M@Z@4HA" unordered, align 4
   %t1 = call align 4 ptr @llvm.threadlocal.address.p0(ptr align 4 @_Init_thread_epoch)
   %t2 = load i32, ptr %t1, align 4
   %t3 = icmp sgt i32 %t0, %t2
   br i1 %t3, label %L1, label %L3
 L1:
-  call void @_Init_thread_header(ptr @"?$TSS0@?1???R<lambda_3>@?0??f@A@@QEAAHXZ@QEBA@M@Z@4HA")
-  %t4 = load atomic i32, ptr @"?$TSS0@?1???R<lambda_3>@?0??f@A@@QEAAHXZ@QEBA@M@Z@4HA" unordered, align 4
+  call void @_Init_thread_header(ptr @"?$TSS0@?1???R<lambda_3>@?1??f@A@@QEAAHXZ@QEBA@M@Z@4HA")
+  %t4 = load atomic i32, ptr @"?$TSS0@?1???R<lambda_3>@?1??f@A@@QEAAHXZ@QEBA@M@Z@4HA" unordered, align 4
   %t5 = icmp eq i32 %t4, -1
   br i1 %t5, label %L2, label %L3
 L2:
-  %v43 = getelementptr inbounds i8, ptr @"?stat@?1???R<lambda_3>@?0??f@A@@QEAAHXZ@QEBA@M@Z@4U?$Counted@UFStat@?1???R<lambda_3>@?0??f@A@@QEAAHXZ@QEBA@M@Z@@@A", i64 0
-  %t6 = call ptr @"??0?$Counted@UFStat@?1???R<lambda_3>@?0??f@A@@QEAAHXZ@QEBA@M@Z@@@QEAA@XZ"(ptr %v43)
-  call void @_Init_thread_footer(ptr @"?$TSS0@?1???R<lambda_3>@?0??f@A@@QEAAHXZ@QEBA@M@Z@4HA")
+  %v43 = getelementptr inbounds i8, ptr @"?stat@?1???R<lambda_3>@?1??f@A@@QEAAHXZ@QEBA@M@Z@4U?$Counted@UFStat@?1???R<lambda_3>@?1??f@A@@QEAAHXZ@QEBA@M@Z@@@A", i64 0
+  %t6 = call ptr @"??0?$Counted@UFStat@?1???R<lambda_3>@?1??f@A@@QEAAHXZ@QEBA@M@Z@@@QEAA@XZ"(ptr %v43)
+  call void @_Init_thread_footer(ptr @"?$TSS0@?1???R<lambda_3>@?1??f@A@@QEAAHXZ@QEBA@M@Z@4HA")
   br label %L3
 L3:
-  %t7 = load i32, ptr @"?stat@?1???R<lambda_3>@?0??f@A@@QEAAHXZ@QEBA@M@Z@4U?$Counted@UFStat@?1???R<lambda_3>@?0??f@A@@QEAAHXZ@QEBA@M@Z@@@A", align 4
+  %t7 = load i32, ptr @"?stat@?1???R<lambda_3>@?1??f@A@@QEAAHXZ@QEBA@M@Z@4U?$Counted@UFStat@?1???R<lambda_3>@?1??f@A@@QEAAHXZ@QEBA@M@Z@@@A", align 4
   %t8 = icmp eq i32 %t7, 11
   ret i1 %t8
 }
@@ -111,24 +111,24 @@ L0:
   %v45 = alloca i32, align 4
   %v50 = alloca [4 x i8], align 4
   store i32 %a0, ptr %v45, align 4
-  %t0 = load atomic i32, ptr @"?$TSS0@?1???R<lambda_4>@?0??f@A@@QEAAHXZ@QEBA@H@Z@4HA" unordered, align 4
+  %t0 = load atomic i32, ptr @"?$TSS0@?1???R<lambda_4>@?1??f@A@@QEAAHXZ@QEBA@H@Z@4HA" unordered, align 4
   %t1 = call align 4 ptr @llvm.threadlocal.address.p0(ptr align 4 @_Init_thread_epoch)
   %t2 = load i32, ptr %t1, align 4
   %t3 = icmp sgt i32 %t0, %t2
   br i1 %t3, label %L1, label %L3
 L1:
-  call void @_Init_thread_header(ptr @"?$TSS0@?1???R<lambda_4>@?0??f@A@@QEAAHXZ@QEBA@H@Z@4HA")
-  %t4 = load atomic i32, ptr @"?$TSS0@?1???R<lambda_4>@?0??f@A@@QEAAHXZ@QEBA@H@Z@4HA" unordered, align 4
+  call void @_Init_thread_header(ptr @"?$TSS0@?1???R<lambda_4>@?1??f@A@@QEAAHXZ@QEBA@H@Z@4HA")
+  %t4 = load atomic i32, ptr @"?$TSS0@?1???R<lambda_4>@?1??f@A@@QEAAHXZ@QEBA@H@Z@4HA" unordered, align 4
   %t5 = icmp eq i32 %t4, -1
   br i1 %t5, label %L2, label %L3
 L2:
-  %v49 = getelementptr inbounds i8, ptr @"?stat@?1???R<lambda_4>@?0??f@A@@QEAAHXZ@QEBA@H@Z@4U?$Counted@UFStat@?1???R<lambda_4>@?0??f@A@@QEAAHXZ@QEBA@H@Z@@@A", i64 0
-  %t6 = call ptr @"??0?$Counted@UFStat@?1???R<lambda_4>@?0??f@A@@QEAAHXZ@QEBA@H@Z@@@QEAA@XZ"(ptr %v49)
-  call void @_Init_thread_footer(ptr @"?$TSS0@?1???R<lambda_4>@?0??f@A@@QEAAHXZ@QEBA@H@Z@4HA")
+  %v49 = getelementptr inbounds i8, ptr @"?stat@?1???R<lambda_4>@?1??f@A@@QEAAHXZ@QEBA@H@Z@4U?$Counted@UFStat@?1???R<lambda_4>@?1??f@A@@QEAAHXZ@QEBA@H@Z@@@A", i64 0
+  %t6 = call ptr @"??0?$Counted@UFStat@?1???R<lambda_4>@?1??f@A@@QEAAHXZ@QEBA@H@Z@@@QEAA@XZ"(ptr %v49)
+  call void @_Init_thread_footer(ptr @"?$TSS0@?1???R<lambda_4>@?1??f@A@@QEAAHXZ@QEBA@H@Z@4HA")
   br label %L3
 L3:
   call void @llvm.memset.p0.i64(ptr align 4 %v50, i8 0, i64 4, i1 false)
-  %t7 = load i32, ptr @"?stat@?1???R<lambda_4>@?0??f@A@@QEAAHXZ@QEBA@H@Z@4U?$Counted@UFStat@?1???R<lambda_4>@?0??f@A@@QEAAHXZ@QEBA@H@Z@@@A", align 4
+  %t7 = load i32, ptr @"?stat@?1???R<lambda_4>@?1??f@A@@QEAAHXZ@QEBA@H@Z@4U?$Counted@UFStat@?1???R<lambda_4>@?1??f@A@@QEAAHXZ@QEBA@H@Z@@@A", align 4
   %t8 = load i32, ptr %v45, align 4
   %t9 = add nsw i32 %t7, %t8
   store i32 %t9, ptr %v50, align 4
@@ -141,23 +141,23 @@ define internal i32 @"lambda.4"(ptr %closure, i32 %a0) {
 L0:
   %v52 = alloca i32, align 4
   store i32 %a0, ptr %v52, align 4
-  %t0 = load atomic i32, ptr @"?$TSS0@?1???R<lambda_5>@?0??f@A@@QEAAHXZ@QEBA?A?<auto>@@H@Z@4HA" unordered, align 4
+  %t0 = load atomic i32, ptr @"?$TSS0@?1???R<lambda_5>@?1??f@A@@QEAAHXZ@QEBA@H@Z@4HA" unordered, align 4
   %t1 = call align 4 ptr @llvm.threadlocal.address.p0(ptr align 4 @_Init_thread_epoch)
   %t2 = load i32, ptr %t1, align 4
   %t3 = icmp sgt i32 %t0, %t2
   br i1 %t3, label %L1, label %L3
 L1:
-  call void @_Init_thread_header(ptr @"?$TSS0@?1???R<lambda_5>@?0??f@A@@QEAAHXZ@QEBA?A?<auto>@@H@Z@4HA")
-  %t4 = load atomic i32, ptr @"?$TSS0@?1???R<lambda_5>@?0??f@A@@QEAAHXZ@QEBA?A?<auto>@@H@Z@4HA" unordered, align 4
+  call void @_Init_thread_header(ptr @"?$TSS0@?1???R<lambda_5>@?1??f@A@@QEAAHXZ@QEBA@H@Z@4HA")
+  %t4 = load atomic i32, ptr @"?$TSS0@?1???R<lambda_5>@?1??f@A@@QEAAHXZ@QEBA@H@Z@4HA" unordered, align 4
   %t5 = icmp eq i32 %t4, -1
   br i1 %t5, label %L2, label %L3
 L2:
-  %v56 = getelementptr inbounds i8, ptr @"?stat@?1???R<lambda_5>@?0??f@A@@QEAAHXZ@QEBA?A?<auto>@@H@Z@4U?$Counted@UFStat@?1???R<lambda_5>@?0??f@A@@QEAAHXZ@QEBA?A?<auto>@@H@Z@@@A", i64 0
-  %t6 = call ptr @"??0?$Counted@UFStat@?1???R<lambda_5>@?0??f@A@@QEAAHXZ@QEBA?A?<auto>@@H@Z@@@QEAA@XZ"(ptr %v56)
-  call void @_Init_thread_footer(ptr @"?$TSS0@?1???R<lambda_5>@?0??f@A@@QEAAHXZ@QEBA?A?<auto>@@H@Z@4HA")
+  %v56 = getelementptr inbounds i8, ptr @"?stat@?1???R<lambda_5>@?1??f@A@@QEAAHXZ@QEBA@H@Z@4U?$Counted@UFStat@?1???R<lambda_5>@?1??f@A@@QEAAHXZ@QEBA@H@Z@@@A", i64 0
+  %t6 = call ptr @"??0?$Counted@UFStat@?1???R<lambda_5>@?1??f@A@@QEAAHXZ@QEBA@H@Z@@@QEAA@XZ"(ptr %v56)
+  call void @_Init_thread_footer(ptr @"?$TSS0@?1???R<lambda_5>@?1??f@A@@QEAAHXZ@QEBA@H@Z@4HA")
   br label %L3
 L3:
-  %t7 = load i32, ptr @"?stat@?1???R<lambda_5>@?0??f@A@@QEAAHXZ@QEBA?A?<auto>@@H@Z@4U?$Counted@UFStat@?1???R<lambda_5>@?0??f@A@@QEAAHXZ@QEBA?A?<auto>@@H@Z@@@A", align 4
+  %t7 = load i32, ptr @"?stat@?1???R<lambda_5>@?1??f@A@@QEAAHXZ@QEBA@H@Z@4U?$Counted@UFStat@?1???R<lambda_5>@?1??f@A@@QEAAHXZ@QEBA@H@Z@@@A", align 4
   %t8 = load i32, ptr %v52, align 4
   %t9 = add nsw i32 %t7, %t8
   ret i32 %t9
@@ -205,110 +205,110 @@ L0:
 
 $"?f@A@@QEAAHXZ" = comdat any
 
-define linkonce_odr dso_local ptr @"??0?$Counted@UFStat@?1???R<lambda_1>@?0??f@A@@QEAAHXZ@QEBA?A?<auto>@@M@Z@@@QEAA@XZ"(ptr %this) comdat {
+define linkonce_odr dso_local ptr @"??0?$Counted@UFStat@?1???R<lambda_1>@?1??f@A@@QEAAHXZ@QEBA@M@Z@@@QEAA@XZ"(ptr %this) comdat {
 L0:
   %this.addr = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8
   %t0 = load ptr, ptr %this.addr, align 8
   %t1 = load ptr, ptr %this.addr, align 8
-  %t2 = call i32 @"?Start@FStat@?1???R<lambda_1>@?0??f@A@@QEAAHXZ@QEBA?A?<auto>@@M@Z@SAHXZ"()
+  %t2 = call i32 @"?Start@FStat@?1???R<lambda_1>@?1??f@A@@QEAAHXZ@QEBA@M@Z@SAHXZ"()
   store i32 %t2, ptr %t1, align 4
   %t3 = load ptr, ptr %this.addr, align 8
   ret ptr %t3
 }
 
-$"??0?$Counted@UFStat@?1???R<lambda_1>@?0??f@A@@QEAAHXZ@QEBA?A?<auto>@@M@Z@@@QEAA@XZ" = comdat any
+$"??0?$Counted@UFStat@?1???R<lambda_1>@?1??f@A@@QEAAHXZ@QEBA@M@Z@@@QEAA@XZ" = comdat any
 
-define linkonce_odr dso_local ptr @"??0?$Counted@UFStat@?1???R<lambda_2>@?0??f@A@@QEAAHXZ@QEBA?A?<auto>@@AEBUG@@0H@Z@@@QEAA@XZ"(ptr %this) comdat {
+define linkonce_odr dso_local ptr @"??0?$Counted@UFStat@?1???R<lambda_2>@?1??f@A@@QEAAHXZ@QEBA@AEBUG@@0H@Z@@@QEAA@XZ"(ptr %this) comdat {
 L0:
   %this.addr = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8
   %t0 = load ptr, ptr %this.addr, align 8
   %t1 = load ptr, ptr %this.addr, align 8
-  %t2 = call i32 @"?Start@FStat@?1???R<lambda_2>@?0??f@A@@QEAAHXZ@QEBA?A?<auto>@@AEBUG@@0H@Z@SAHXZ"()
+  %t2 = call i32 @"?Start@FStat@?1???R<lambda_2>@?1??f@A@@QEAAHXZ@QEBA@AEBUG@@0H@Z@SAHXZ"()
   store i32 %t2, ptr %t1, align 4
   %t3 = load ptr, ptr %this.addr, align 8
   ret ptr %t3
 }
 
-$"??0?$Counted@UFStat@?1???R<lambda_2>@?0??f@A@@QEAAHXZ@QEBA?A?<auto>@@AEBUG@@0H@Z@@@QEAA@XZ" = comdat any
+$"??0?$Counted@UFStat@?1???R<lambda_2>@?1??f@A@@QEAAHXZ@QEBA@AEBUG@@0H@Z@@@QEAA@XZ" = comdat any
 
-define linkonce_odr dso_local ptr @"??0?$Counted@UFStat@?1???R<lambda_3>@?0??f@A@@QEAAHXZ@QEBA@M@Z@@@QEAA@XZ"(ptr %this) comdat {
+define linkonce_odr dso_local ptr @"??0?$Counted@UFStat@?1???R<lambda_3>@?1??f@A@@QEAAHXZ@QEBA@M@Z@@@QEAA@XZ"(ptr %this) comdat {
 L0:
   %this.addr = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8
   %t0 = load ptr, ptr %this.addr, align 8
   %t1 = load ptr, ptr %this.addr, align 8
-  %t2 = call i32 @"?Start@FStat@?1???R<lambda_3>@?0??f@A@@QEAAHXZ@QEBA@M@Z@SAHXZ"()
+  %t2 = call i32 @"?Start@FStat@?1???R<lambda_3>@?1??f@A@@QEAAHXZ@QEBA@M@Z@SAHXZ"()
   store i32 %t2, ptr %t1, align 4
   %t3 = load ptr, ptr %this.addr, align 8
   ret ptr %t3
 }
 
-$"??0?$Counted@UFStat@?1???R<lambda_3>@?0??f@A@@QEAAHXZ@QEBA@M@Z@@@QEAA@XZ" = comdat any
+$"??0?$Counted@UFStat@?1???R<lambda_3>@?1??f@A@@QEAAHXZ@QEBA@M@Z@@@QEAA@XZ" = comdat any
 
-define linkonce_odr dso_local ptr @"??0?$Counted@UFStat@?1???R<lambda_4>@?0??f@A@@QEAAHXZ@QEBA@H@Z@@@QEAA@XZ"(ptr %this) comdat {
+define linkonce_odr dso_local ptr @"??0?$Counted@UFStat@?1???R<lambda_4>@?1??f@A@@QEAAHXZ@QEBA@H@Z@@@QEAA@XZ"(ptr %this) comdat {
 L0:
   %this.addr = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8
   %t0 = load ptr, ptr %this.addr, align 8
   %t1 = load ptr, ptr %this.addr, align 8
-  %t2 = call i32 @"?Start@FStat@?1???R<lambda_4>@?0??f@A@@QEAAHXZ@QEBA@H@Z@SAHXZ"()
+  %t2 = call i32 @"?Start@FStat@?1???R<lambda_4>@?1??f@A@@QEAAHXZ@QEBA@H@Z@SAHXZ"()
   store i32 %t2, ptr %t1, align 4
   %t3 = load ptr, ptr %this.addr, align 8
   ret ptr %t3
 }
 
-$"??0?$Counted@UFStat@?1???R<lambda_4>@?0??f@A@@QEAAHXZ@QEBA@H@Z@@@QEAA@XZ" = comdat any
+$"??0?$Counted@UFStat@?1???R<lambda_4>@?1??f@A@@QEAAHXZ@QEBA@H@Z@@@QEAA@XZ" = comdat any
 
-define linkonce_odr dso_local ptr @"??0?$Counted@UFStat@?1???R<lambda_5>@?0??f@A@@QEAAHXZ@QEBA?A?<auto>@@H@Z@@@QEAA@XZ"(ptr %this) comdat {
+define linkonce_odr dso_local ptr @"??0?$Counted@UFStat@?1???R<lambda_5>@?1??f@A@@QEAAHXZ@QEBA@H@Z@@@QEAA@XZ"(ptr %this) comdat {
 L0:
   %this.addr = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8
   %t0 = load ptr, ptr %this.addr, align 8
   %t1 = load ptr, ptr %this.addr, align 8
-  %t2 = call i32 @"?Start@FStat@?1???R<lambda_5>@?0??f@A@@QEAAHXZ@QEBA?A?<auto>@@H@Z@SAHXZ"()
+  %t2 = call i32 @"?Start@FStat@?1???R<lambda_5>@?1??f@A@@QEAAHXZ@QEBA@H@Z@SAHXZ"()
   store i32 %t2, ptr %t1, align 4
   %t3 = load ptr, ptr %this.addr, align 8
   ret ptr %t3
 }
 
-$"??0?$Counted@UFStat@?1???R<lambda_5>@?0??f@A@@QEAAHXZ@QEBA?A?<auto>@@H@Z@@@QEAA@XZ" = comdat any
+$"??0?$Counted@UFStat@?1???R<lambda_5>@?1??f@A@@QEAAHXZ@QEBA@H@Z@@@QEAA@XZ" = comdat any
 
-define linkonce_odr dso_local i32 @"?Start@FStat@?1???R<lambda_1>@?0??f@A@@QEAAHXZ@QEBA?A?<auto>@@M@Z@SAHXZ"() comdat {
+define linkonce_odr dso_local i32 @"?Start@FStat@?1???R<lambda_1>@?1??f@A@@QEAAHXZ@QEBA@M@Z@SAHXZ"() comdat {
 L0:
   ret i32 7
 }
 
-$"?Start@FStat@?1???R<lambda_1>@?0??f@A@@QEAAHXZ@QEBA?A?<auto>@@M@Z@SAHXZ" = comdat any
+$"?Start@FStat@?1???R<lambda_1>@?1??f@A@@QEAAHXZ@QEBA@M@Z@SAHXZ" = comdat any
 
-define linkonce_odr dso_local i32 @"?Start@FStat@?1???R<lambda_2>@?0??f@A@@QEAAHXZ@QEBA?A?<auto>@@AEBUG@@0H@Z@SAHXZ"() comdat {
+define linkonce_odr dso_local i32 @"?Start@FStat@?1???R<lambda_2>@?1??f@A@@QEAAHXZ@QEBA@AEBUG@@0H@Z@SAHXZ"() comdat {
 L0:
   ret i32 9
 }
 
-$"?Start@FStat@?1???R<lambda_2>@?0??f@A@@QEAAHXZ@QEBA?A?<auto>@@AEBUG@@0H@Z@SAHXZ" = comdat any
+$"?Start@FStat@?1???R<lambda_2>@?1??f@A@@QEAAHXZ@QEBA@AEBUG@@0H@Z@SAHXZ" = comdat any
 
-define linkonce_odr dso_local i32 @"?Start@FStat@?1???R<lambda_3>@?0??f@A@@QEAAHXZ@QEBA@M@Z@SAHXZ"() comdat {
+define linkonce_odr dso_local i32 @"?Start@FStat@?1???R<lambda_3>@?1??f@A@@QEAAHXZ@QEBA@M@Z@SAHXZ"() comdat {
 L0:
   ret i32 11
 }
 
-$"?Start@FStat@?1???R<lambda_3>@?0??f@A@@QEAAHXZ@QEBA@M@Z@SAHXZ" = comdat any
+$"?Start@FStat@?1???R<lambda_3>@?1??f@A@@QEAAHXZ@QEBA@M@Z@SAHXZ" = comdat any
 
-define linkonce_odr dso_local i32 @"?Start@FStat@?1???R<lambda_4>@?0??f@A@@QEAAHXZ@QEBA@H@Z@SAHXZ"() comdat {
+define linkonce_odr dso_local i32 @"?Start@FStat@?1???R<lambda_4>@?1??f@A@@QEAAHXZ@QEBA@H@Z@SAHXZ"() comdat {
 L0:
   ret i32 13
 }
 
-$"?Start@FStat@?1???R<lambda_4>@?0??f@A@@QEAAHXZ@QEBA@H@Z@SAHXZ" = comdat any
+$"?Start@FStat@?1???R<lambda_4>@?1??f@A@@QEAAHXZ@QEBA@H@Z@SAHXZ" = comdat any
 
-define linkonce_odr dso_local i32 @"?Start@FStat@?1???R<lambda_5>@?0??f@A@@QEAAHXZ@QEBA?A?<auto>@@H@Z@SAHXZ"() comdat {
+define linkonce_odr dso_local i32 @"?Start@FStat@?1???R<lambda_5>@?1??f@A@@QEAAHXZ@QEBA@H@Z@SAHXZ"() comdat {
 L0:
   ret i32 15
 }
 
-$"?Start@FStat@?1???R<lambda_5>@?0??f@A@@QEAAHXZ@QEBA?A?<auto>@@H@Z@SAHXZ" = comdat any
+$"?Start@FStat@?1???R<lambda_5>@?1??f@A@@QEAAHXZ@QEBA@H@Z@SAHXZ" = comdat any
 
 @_Init_thread_epoch = external thread_local global i32, align 4
 
@@ -318,45 +318,45 @@ declare dso_local void @_Init_thread_footer(ptr)
 
 declare nonnull ptr @llvm.threadlocal.address.p0(ptr nonnull)
 
-$"?stat@?1???R<lambda_1>@?0??f@A@@QEAAHXZ@QEBA?A?<auto>@@M@Z@4U?$Counted@UFStat@?1???R<lambda_1>@?0??f@A@@QEAAHXZ@QEBA?A?<auto>@@M@Z@@@A" = comdat any
+$"?stat@?1???R<lambda_1>@?1??f@A@@QEAAHXZ@QEBA@M@Z@4U?$Counted@UFStat@?1???R<lambda_1>@?1??f@A@@QEAAHXZ@QEBA@M@Z@@@A" = comdat any
 
-@"?stat@?1???R<lambda_1>@?0??f@A@@QEAAHXZ@QEBA?A?<auto>@@M@Z@4U?$Counted@UFStat@?1???R<lambda_1>@?0??f@A@@QEAAHXZ@QEBA?A?<auto>@@M@Z@@@A" = linkonce_odr dso_local global [4 x i8] zeroinitializer, comdat, align 4
+@"?stat@?1???R<lambda_1>@?1??f@A@@QEAAHXZ@QEBA@M@Z@4U?$Counted@UFStat@?1???R<lambda_1>@?1??f@A@@QEAAHXZ@QEBA@M@Z@@@A" = linkonce_odr dso_local global [4 x i8] zeroinitializer, comdat, align 4
 
-$"?$TSS0@?1???R<lambda_1>@?0??f@A@@QEAAHXZ@QEBA?A?<auto>@@M@Z@4HA" = comdat any
+$"?$TSS0@?1???R<lambda_1>@?1??f@A@@QEAAHXZ@QEBA@M@Z@4HA" = comdat any
 
-@"?$TSS0@?1???R<lambda_1>@?0??f@A@@QEAAHXZ@QEBA?A?<auto>@@M@Z@4HA" = linkonce_odr dso_local global i32 0, comdat, align 4
+@"?$TSS0@?1???R<lambda_1>@?1??f@A@@QEAAHXZ@QEBA@M@Z@4HA" = linkonce_odr dso_local global i32 0, comdat, align 4
 
-$"?stat@?1???R<lambda_2>@?0??f@A@@QEAAHXZ@QEBA?A?<auto>@@AEBUG@@0H@Z@4U?$Counted@UFStat@?1???R<lambda_2>@?0??f@A@@QEAAHXZ@QEBA?A?<auto>@@AEBUG@@0H@Z@@@A" = comdat any
+$"?stat@?1???R<lambda_2>@?1??f@A@@QEAAHXZ@QEBA@AEBUG@@0H@Z@4U?$Counted@UFStat@?1???R<lambda_2>@?1??f@A@@QEAAHXZ@QEBA@AEBUG@@0H@Z@@@A" = comdat any
 
-@"?stat@?1???R<lambda_2>@?0??f@A@@QEAAHXZ@QEBA?A?<auto>@@AEBUG@@0H@Z@4U?$Counted@UFStat@?1???R<lambda_2>@?0??f@A@@QEAAHXZ@QEBA?A?<auto>@@AEBUG@@0H@Z@@@A" = linkonce_odr dso_local global [4 x i8] zeroinitializer, comdat, align 4
+@"?stat@?1???R<lambda_2>@?1??f@A@@QEAAHXZ@QEBA@AEBUG@@0H@Z@4U?$Counted@UFStat@?1???R<lambda_2>@?1??f@A@@QEAAHXZ@QEBA@AEBUG@@0H@Z@@@A" = linkonce_odr dso_local global [4 x i8] zeroinitializer, comdat, align 4
 
-$"?$TSS0@?1???R<lambda_2>@?0??f@A@@QEAAHXZ@QEBA?A?<auto>@@AEBUG@@0H@Z@4HA" = comdat any
+$"?$TSS0@?1???R<lambda_2>@?1??f@A@@QEAAHXZ@QEBA@AEBUG@@0H@Z@4HA" = comdat any
 
-@"?$TSS0@?1???R<lambda_2>@?0??f@A@@QEAAHXZ@QEBA?A?<auto>@@AEBUG@@0H@Z@4HA" = linkonce_odr dso_local global i32 0, comdat, align 4
+@"?$TSS0@?1???R<lambda_2>@?1??f@A@@QEAAHXZ@QEBA@AEBUG@@0H@Z@4HA" = linkonce_odr dso_local global i32 0, comdat, align 4
 
-$"?stat@?1???R<lambda_3>@?0??f@A@@QEAAHXZ@QEBA@M@Z@4U?$Counted@UFStat@?1???R<lambda_3>@?0??f@A@@QEAAHXZ@QEBA@M@Z@@@A" = comdat any
+$"?stat@?1???R<lambda_3>@?1??f@A@@QEAAHXZ@QEBA@M@Z@4U?$Counted@UFStat@?1???R<lambda_3>@?1??f@A@@QEAAHXZ@QEBA@M@Z@@@A" = comdat any
 
-@"?stat@?1???R<lambda_3>@?0??f@A@@QEAAHXZ@QEBA@M@Z@4U?$Counted@UFStat@?1???R<lambda_3>@?0??f@A@@QEAAHXZ@QEBA@M@Z@@@A" = linkonce_odr dso_local global [4 x i8] zeroinitializer, comdat, align 4
+@"?stat@?1???R<lambda_3>@?1??f@A@@QEAAHXZ@QEBA@M@Z@4U?$Counted@UFStat@?1???R<lambda_3>@?1??f@A@@QEAAHXZ@QEBA@M@Z@@@A" = linkonce_odr dso_local global [4 x i8] zeroinitializer, comdat, align 4
 
-$"?$TSS0@?1???R<lambda_3>@?0??f@A@@QEAAHXZ@QEBA@M@Z@4HA" = comdat any
+$"?$TSS0@?1???R<lambda_3>@?1??f@A@@QEAAHXZ@QEBA@M@Z@4HA" = comdat any
 
-@"?$TSS0@?1???R<lambda_3>@?0??f@A@@QEAAHXZ@QEBA@M@Z@4HA" = linkonce_odr dso_local global i32 0, comdat, align 4
+@"?$TSS0@?1???R<lambda_3>@?1??f@A@@QEAAHXZ@QEBA@M@Z@4HA" = linkonce_odr dso_local global i32 0, comdat, align 4
 
-$"?stat@?1???R<lambda_4>@?0??f@A@@QEAAHXZ@QEBA@H@Z@4U?$Counted@UFStat@?1???R<lambda_4>@?0??f@A@@QEAAHXZ@QEBA@H@Z@@@A" = comdat any
+$"?stat@?1???R<lambda_4>@?1??f@A@@QEAAHXZ@QEBA@H@Z@4U?$Counted@UFStat@?1???R<lambda_4>@?1??f@A@@QEAAHXZ@QEBA@H@Z@@@A" = comdat any
 
-@"?stat@?1???R<lambda_4>@?0??f@A@@QEAAHXZ@QEBA@H@Z@4U?$Counted@UFStat@?1???R<lambda_4>@?0??f@A@@QEAAHXZ@QEBA@H@Z@@@A" = linkonce_odr dso_local global [4 x i8] zeroinitializer, comdat, align 4
+@"?stat@?1???R<lambda_4>@?1??f@A@@QEAAHXZ@QEBA@H@Z@4U?$Counted@UFStat@?1???R<lambda_4>@?1??f@A@@QEAAHXZ@QEBA@H@Z@@@A" = linkonce_odr dso_local global [4 x i8] zeroinitializer, comdat, align 4
 
-$"?$TSS0@?1???R<lambda_4>@?0??f@A@@QEAAHXZ@QEBA@H@Z@4HA" = comdat any
+$"?$TSS0@?1???R<lambda_4>@?1??f@A@@QEAAHXZ@QEBA@H@Z@4HA" = comdat any
 
-@"?$TSS0@?1???R<lambda_4>@?0??f@A@@QEAAHXZ@QEBA@H@Z@4HA" = linkonce_odr dso_local global i32 0, comdat, align 4
+@"?$TSS0@?1???R<lambda_4>@?1??f@A@@QEAAHXZ@QEBA@H@Z@4HA" = linkonce_odr dso_local global i32 0, comdat, align 4
 
-$"?stat@?1???R<lambda_5>@?0??f@A@@QEAAHXZ@QEBA?A?<auto>@@H@Z@4U?$Counted@UFStat@?1???R<lambda_5>@?0??f@A@@QEAAHXZ@QEBA?A?<auto>@@H@Z@@@A" = comdat any
+$"?stat@?1???R<lambda_5>@?1??f@A@@QEAAHXZ@QEBA@H@Z@4U?$Counted@UFStat@?1???R<lambda_5>@?1??f@A@@QEAAHXZ@QEBA@H@Z@@@A" = comdat any
 
-@"?stat@?1???R<lambda_5>@?0??f@A@@QEAAHXZ@QEBA?A?<auto>@@H@Z@4U?$Counted@UFStat@?1???R<lambda_5>@?0??f@A@@QEAAHXZ@QEBA?A?<auto>@@H@Z@@@A" = linkonce_odr dso_local global [4 x i8] zeroinitializer, comdat, align 4
+@"?stat@?1???R<lambda_5>@?1??f@A@@QEAAHXZ@QEBA@H@Z@4U?$Counted@UFStat@?1???R<lambda_5>@?1??f@A@@QEAAHXZ@QEBA@H@Z@@@A" = linkonce_odr dso_local global [4 x i8] zeroinitializer, comdat, align 4
 
-$"?$TSS0@?1???R<lambda_5>@?0??f@A@@QEAAHXZ@QEBA?A?<auto>@@H@Z@4HA" = comdat any
+$"?$TSS0@?1???R<lambda_5>@?1??f@A@@QEAAHXZ@QEBA@H@Z@4HA" = comdat any
 
-@"?$TSS0@?1???R<lambda_5>@?0??f@A@@QEAAHXZ@QEBA?A?<auto>@@H@Z@4HA" = linkonce_odr dso_local global i32 0, comdat, align 4
+@"?$TSS0@?1???R<lambda_5>@?1??f@A@@QEAAHXZ@QEBA@H@Z@4HA" = linkonce_odr dso_local global i32 0, comdat, align 4
 
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 

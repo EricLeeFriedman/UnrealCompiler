@@ -19,9 +19,9 @@ L0:
   %v37 = alloca i32, align 4
   %v38 = alloca i32, align 4
   store i32 25, ptr %v36, align 4
-  %t0 = call i32 @"??$write_padded@$00V<lambda_1>@?0??run@@YAHXZ@@@YAHHI$$QEAV<lambda_1>@?0??run@@YAHXZ@@Z"(i32 64, i32 1, ptr %m0)
+  %t0 = call i32 @"??$write_padded@$00V<lambda_1>@?1??run@@YAHXZ@@@YAHHI$$QEAV<lambda_1>@?1??run@@YAHXZ@@Z"(i32 64, i32 1, ptr %m0)
   store i32 %t0, ptr %v37, align 4
-  %t1 = call i32 @"??$write_padded@$01V<lambda_2>@?0??run@@YAHXZ@@@YAHHI$$QEAV<lambda_2>@?0??run@@YAHXZ@@Z"(i32 64, i32 2, ptr %m1)
+  %t1 = call i32 @"??$write_padded@$01V<lambda_2>@?1??run@@YAHXZ@@@YAHHI$$QEAV<lambda_2>@?1??run@@YAHXZ@@Z"(i32 64, i32 2, ptr %m1)
   store i32 %t1, ptr %v38, align 4
   %t2 = load i32, ptr %v37, align 4
   %t3 = load i32, ptr %v38, align 4
@@ -47,7 +47,7 @@ L6:
   ret i32 %t10
 }
 
-define linkonce_odr dso_local i32 @"??$write_padded@$00V<lambda_1>@?0??run@@YAHXZ@@@YAHHI$$QEAV<lambda_1>@?0??run@@YAHXZ@@Z"(i32 %a0, i32 %a1, ptr %a2) comdat {
+define linkonce_odr dso_local i32 @"??$write_padded@$00V<lambda_1>@?1??run@@YAHXZ@@@YAHHI$$QEAV<lambda_1>@?1??run@@YAHXZ@@Z"(i32 %a0, i32 %a1, ptr %a2) comdat {
 L0:
   %v19 = alloca i32, align 4
   %v20 = alloca i32, align 4
@@ -83,9 +83,9 @@ L3:
   ret i32 %t14
 }
 
-$"??$write_padded@$00V<lambda_1>@?0??run@@YAHXZ@@@YAHHI$$QEAV<lambda_1>@?0??run@@YAHXZ@@Z" = comdat any
+$"??$write_padded@$00V<lambda_1>@?1??run@@YAHXZ@@@YAHHI$$QEAV<lambda_1>@?1??run@@YAHXZ@@Z" = comdat any
 
-define linkonce_odr dso_local i32 @"??$write_padded@$01V<lambda_2>@?0??run@@YAHXZ@@@YAHHI$$QEAV<lambda_2>@?0??run@@YAHXZ@@Z"(i32 %a0, i32 %a1, ptr %a2) comdat {
+define linkonce_odr dso_local i32 @"??$write_padded@$01V<lambda_2>@?1??run@@YAHXZ@@@YAHHI$$QEAV<lambda_2>@?1??run@@YAHXZ@@Z"(i32 %a0, i32 %a1, ptr %a2) comdat {
 L0:
   %v19 = alloca i32, align 4
   %v20 = alloca i32, align 4
@@ -121,7 +121,7 @@ L3:
   ret i32 %t14
 }
 
-$"??$write_padded@$01V<lambda_2>@?0??run@@YAHXZ@@@YAHHI$$QEAV<lambda_2>@?0??run@@YAHXZ@@Z" = comdat any
+$"??$write_padded@$01V<lambda_2>@?1??run@@YAHXZ@@@YAHHI$$QEAV<lambda_2>@?1??run@@YAHXZ@@Z" = comdat any
 
 define linkonce_odr dso_local zeroext i1 @"??$divisible@$00@@YA_NAEAI@Z"(ptr %a0) comdat {
 L0:

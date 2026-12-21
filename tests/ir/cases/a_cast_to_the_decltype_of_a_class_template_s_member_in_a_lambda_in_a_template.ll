@@ -18,7 +18,7 @@ L0:
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %v34, ptr align 1 %m0, i64 1, i1 false)
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %m1, ptr align 1 %v34, i64 1, i1 false)
   %t0 = load i8, ptr %m1, align 1
-  %t1 = call double @"??$in_lambda@V<lambda_1>@?0??run@@YAHXZ@@@YANNV<lambda_1>@?0??run@@YAHXZ@@Z"(double 0x4004000000000000, i8 %t0)
+  %t1 = call double @"??$in_lambda@V<lambda_1>@?1??run@@YAHXZ@@@YANNV<lambda_1>@?1??run@@YAHXZ@@Z"(double 0x4004000000000000, i8 %t0)
   %t2 = sitofp i32 10 to double
   %t3 = fmul double %t1, %t2
   %t4 = fptosi double %t3 to i32
@@ -49,7 +49,7 @@ L0:
   ret double %t5
 }
 
-define linkonce_odr dso_local double @"??$in_lambda@V<lambda_1>@?0??run@@YAHXZ@@@YANNV<lambda_1>@?0??run@@YAHXZ@@Z"(double %a0, i8 %a1) comdat {
+define linkonce_odr dso_local double @"??$in_lambda@V<lambda_1>@?1??run@@YAHXZ@@@YANNV<lambda_1>@?1??run@@YAHXZ@@Z"(double %a0, i8 %a1) comdat {
 L0:
   %m0 = alloca [16 x i8], align 8
   %v18 = alloca double, align 8
@@ -66,7 +66,7 @@ L0:
   ret double %t2
 }
 
-$"??$in_lambda@V<lambda_1>@?0??run@@YAHXZ@@@YANNV<lambda_1>@?0??run@@YAHXZ@@Z" = comdat any
+$"??$in_lambda@V<lambda_1>@?1??run@@YAHXZ@@@YANNV<lambda_1>@?1??run@@YAHXZ@@Z" = comdat any
 
 define internal i32 @"lambda.2"(ptr %closure) {
 L0:

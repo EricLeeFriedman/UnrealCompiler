@@ -7232,55 +7232,70 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
     if (set_n == 0) {
         r = resolve_now();
     } else {
-        // Each of the functions in turn, as a pointer to it (with several names, each combination
-        // of them): the one whose pointers are exactly what the function chosen for it takes.
-        u32 combos = 1;
-        for (u32 k = 0; k < set_n; ++k) combos *= sets[k].count;
-        if (combos > 64) return by_count;
-        u32 fits = 0;
-        u32 picked_combo = 0;
-        for (u32 combo = 0; combo < combos; ++combo) {
-            u32 rest = combo;
-            u32 pick[4] = {};
-            for (u32 k = 0; k < set_n; ++k) {
-                pick[k] = rest % sets[k].count;
-                rest /= sets[k].count;
-                args[sets[k].at] = prvalue(sets[k].pointers[pick[k]]);
-            }
-            OverloadResult tried = resolve_now();
-            if (tried.kind != Overload::Chosen) continue;
+        // Each name on its own, [temp.deduct.call]/6: each of its functions in turn, as a pointer to
+        // it, with the other names left out of deduction; the name is settled where exactly one of
+        // them makes a call whose parameter is exactly that pointer. Names that are not settled
+        // yet are tried again once the others are, and a name left unsettled is no call here.
+        // (The work is the sum of the sets' sizes for each round, not their product.)
+        auto exact_for = [&](const OverloadResult& tried, u32 k, QualType pointer) -> bool {
+            if (tried.kind != Overload::Chosen) return false;
             QualType chosen_type = decl_type(s, tried.decl, tried.inst);
             const Type ct = chosen_type != 0 && !is_unresolved(s, chosen_type) ? canonical_type(s, chosen_type) : Type{};
-            if (ct.kind != TypeKind::Function) continue;
-            bool exact = true;
-            for (u32 k = 0; k < set_n && exact; ++k) {
-                QualType pointer = sets[k].pointers[pick[k]];
-                if (sets[k].at >= ct.c) {
-                    exact = false;
-                    break;
+            if (ct.kind != TypeKind::Function || sets[k].at >= ct.c) return false;
+            QualType param = canonical(s, s->type_lists.data[ct.b + sets[k].at]) & ~kQualMask;
+            if (param == canonical(s, pointer)) return true;
+            // (A pointer to a member of a class derived from the function's: the same function
+            // type, and the pointer converted to it, [over.over].)
+            const Type pt = type_of(s, param);
+            const Type mt = type_of(s, canonical(s, pointer));
+            if (pt.kind != TypeKind::MemberPointer || mt.kind != TypeKind::MemberPointer || canonical(s, pt.a) != canonical(s, mt.a)) return false;
+            const Type pc = canonical_type(s, pt.b);
+            const Type mc = canonical_type(s, mt.b);
+            bool derived = false;
+            Why base_why = Why::None;
+            return pc.kind == TypeKind::Record && mc.kind == TypeKind::Record && is_base_of(s, Entity{mc.a, mc.d}, Entity{pc.a, pc.d}, &derived, &base_why, 0) && derived;
+        };
+        bool settled[4] = {};
+        u32 pick[4] = {};
+        u32 settled_count = 0;
+        for (u32 round = 0; round < set_n && settled_count < set_n; ++round) {
+            bool progress = false;
+            for (u32 k = 0; k < set_n; ++k) {
+                if (settled[k]) continue;
+                for (u32 o = 0; o < set_n; ++o) {
+                    if (o == k) continue;
+                    if (settled[o]) {
+                        args[sets[o].at] = prvalue(sets[o].pointers[pick[o]]);
+                    } else {
+                        args[sets[o].at] = prvalue(type_builtin(s, Builtin::NullPtr));
+                        args[sets[o].at].address_set = kUnsettledSet;
+                    }
                 }
-                QualType param = canonical(s, s->type_lists.data[ct.b + sets[k].at]) & ~kQualMask;
-                if (param == canonical(s, pointer)) continue;
-                // (A pointer to a member of a class derived from the function's: the same function
-                // type, and the pointer converted to it, [over.over].)
-                const Type pt = type_of(s, param);
-                const Type mt = type_of(s, canonical(s, pointer));
-                if (pt.kind != TypeKind::MemberPointer || mt.kind != TypeKind::MemberPointer || canonical(s, pt.a) != canonical(s, mt.a)) {
-                    exact = false;
-                    break;
+                u32 fits = 0;
+                u32 which = 0;
+                for (u32 i = 0; i < sets[k].count; ++i) {
+                    args[sets[k].at] = prvalue(sets[k].pointers[i]);
+                    OverloadResult tried = resolve_now();
+                    if (!exact_for(tried, k, sets[k].pointers[i])) continue;
+                    ++fits;
+                    which = i;
                 }
-                const Type pc = canonical_type(s, pt.b);
-                const Type mc = canonical_type(s, mt.b);
-                bool derived = false;
-                Why base_why = Why::None;
-                exact = pc.kind == TypeKind::Record && mc.kind == TypeKind::Record && is_base_of(s, Entity{mc.a, mc.d}, Entity{pc.a, pc.d}, &derived, &base_why, 0) && derived;
+                if (fits != 1) continue;
+                settled[k] = true;
+                pick[k] = which;
+                ++settled_count;
+                progress = true;
             }
-            if (!exact) continue;
-            ++fits;
-            picked_combo = combo;
-            r = tried;
+            if (!progress) break;
         }
-        if (fits != 1) return by_count;
+        if (settled_count != set_n) return by_count;
+        for (u32 k = 0; k < set_n; ++k) args[sets[k].at] = prvalue(sets[k].pointers[pick[k]]);
+        r = resolve_now();
+        for (u32 k = 0; k < set_n; ++k) {
+            if (!exact_for(r, k, sets[k].pointers[pick[k]])) return by_count;
+        }
+        u32 picked_combo = 0;
+        for (u32 k = set_n; k-- > 0;) picked_combo = picked_combo * sets[k].count + pick[k];
         u32 rest = picked_combo;
         for (u32 k = 0; k < set_n; ++k) {
             const ArgSet& one = sets[k];

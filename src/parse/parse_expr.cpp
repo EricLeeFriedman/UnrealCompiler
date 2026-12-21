@@ -1541,7 +1541,7 @@ bool parse_lambda(Parser* p) {
             }
         }
         if (at(p, Tok::Star)) bump(p);  // *this
-        eat(p, Tok::Ellipsis);
+        bool pack = eat(p, Tok::Ellipsis);  // ("[...xs = args]": an init-capture pack)
         if (at_kw(p, Kw::this_)) {
             bump(p);
         } else if (at_ident(p)) {
@@ -1554,7 +1554,7 @@ bool parse_lambda(Parser* p) {
             if (at(p, Tok::Equal) || at(p, Tok::LBrace) || at(p, Tok::LParen)) {
                 // An init-capture declares a variable, which its own initializer does not see:
                 // "[x = x + 1]" reads the x around the lambda. It is named once that is read.
-                u32 var = declare_unnamed(p, DeclKind::Var, name, name_tok, p->scope, 0);
+                u32 var = declare_unnamed(p, DeclKind::Var, name, name_tok, p->scope, pack ? kDeclPack : 0);
                 u32 saved_parent = p->parent;
                 ChildList* saved_orphans = p->orphans;
                 if (var != 0) {

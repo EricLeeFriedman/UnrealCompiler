@@ -2079,7 +2079,7 @@ QualType read_declarator(Reader* r, QualType base, bool* has_name) {
                 const u32* kept = s->p->noexcepts.find(one.noexcept_tok);
                 Value v = {};
                 Why why = Why::None;
-                if (kept != nullptr && *kept != 0 && s->unevaluated <= kMaxUnevaluated) {
+                if (kept != nullptr && *kept != 0 && !unevaluated_too_deep(s)) {
                     if (eval_node(s, *kept, r->env, &v, &why)) {
                         if (v.bits != 0) function_flags |= kTypeNoexcept;
                     } else if (s->p->nodes.data[*kept].kind == NodeKind::Name && s->p->nodes.data[*kept].ref != 0 &&
@@ -2352,10 +2352,12 @@ static QualType read_decl_type(Sema* s, u32 decl, u32 inst, bool as_written) {
                               !expands_a_pack(s, decl));
         }
     }
+    u32 type_cuts = 0;
     if (!as_written && !bound) {
         if (info->state & kInfoTypeDone) return info->type;
         if (info->state & kInfoTypeBusy) return type_unresolved(s, Why::Cycle, d.tok);
         info->state |= kInfoTypeBusy;
+        type_cuts = s->depth_cuts;
     }
     // (A type that is remembered is the declaration's in its instance, and not the elements of
     // packs being expanded where it is first asked for: those may be the same template's own,
@@ -2639,6 +2641,8 @@ static QualType read_decl_type(Sema* s, u32 decl, u32 inst, bool as_written) {
     info->type = result;
     info->align = max_of(info->align, align);
     info->state = static_cast<u16>((info->state & ~kInfoTypeBusy) | kInfoTypeDone);
+    // (Not kept where the limit on judged operands cut it short: asked again.)
+    if ((result == 0 || is_unresolved(s, result)) && cut_short(s, type_cuts)) info->state = static_cast<u16>(info->state & ~kInfoTypeDone);
     return result;
 }
 

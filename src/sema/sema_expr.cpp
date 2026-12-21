@@ -1207,6 +1207,31 @@ static u32 class_instance_text(Sema* s, u32 cls, u32 inst, char* out, u32 cap) {
     return to;
 }
 
+// The name of function `fn` alone, as "__func__" is: its identifier, or its class's for a constructor
+// (with "~" for a destructor); empty for the other names.
+static Str own_function_name(Sema* s, u32 function, Arena* arena) {
+    const Parser* p = s->p;
+    const Decl& fn = p->decls.data[function];
+    if (fn.kind != DeclKind::Function) return Str{};
+    Str name = {};
+    bool tilde = false;
+    if (fn.name != 0 && fn.name < kNameSpecial) {
+        name = ident_text(s, fn.name);
+    } else if (fn.name == kNameConstructor || fn.name == kNameDestructor) {
+        const Scope& fs = p->scopes.data[fn.scope];
+        u32 cls = fs.kind == ScopeKind::Class ? fs.owner : fn.parent;
+        if (cls == 0 || p->decls.data[cls].name == 0 || p->decls.data[cls].name >= kNameSpecial) return Str{};
+        name = ident_text(s, p->decls.data[cls].name);
+        tilde = fn.name == kNameDestructor;
+    } else {
+        return Str{};
+    }
+    u64 start = arena->pos;
+    if (tilde) *static_cast<char*>(arena_push(arena, 1, 1)) = '~';
+    std::memcpy(arena_push(arena, name.len, 1), name.data, name.len);
+    return Str{reinterpret_cast<const char*>(arena->base) + start, arena->pos - start};
+}
+
 // "__FUNCTION__" (qualified) or "__func__" in a member of a class template's instance.
 static Str instance_member_name(Typer* t, bool qualified, u32 owner, u32 owner_inst, Str prefix, Arena* arena) {
     Sema* s = t->s;
@@ -1379,7 +1404,16 @@ Expr function_name_type(Typer* t, const Node& n) {
     u32 owner = 0;
     Str prefix = {};
     u32 owner_inst = 0;
-    if (!function_name_place(t, &owner, &prefix, &owner_inst)) return unknown();
+    if (!function_name_place(t, &owner, &prefix, &owner_inst)) {
+        // (The name alone, "__func__" or "L__FUNCTION__", is the function's own, however it is nested: a
+        // member of a class template's partial specialization, say, which has no instance to print.)
+        if (qualified) return unknown();
+        Temp temp = temp_begin(&s->scratch);
+        u64 own = own_function_name(s, t->function, &s->scratch).len;
+        temp_end(temp);
+        if (own == 0) return unknown();
+        return lvalue(type_array(s, type_builtin(s, wide ? Builtin::WChar : Builtin::Char) | kQualConst, own + 1, false));
+    }
     if (owner_inst != 0) {
         Temp temp = temp_begin(&s->scratch);
         u64 length = instance_member_name(t, qualified, owner, owner_inst, prefix, &s->scratch).len;
@@ -1399,7 +1433,8 @@ Expr function_name_type(Typer* t, const Node& n) {
     } else {
         return unknown();
     }
-    for (u32 parent = owner; parent != 0; parent = p->decls.data[parent].parent) {
+    // (The name alone, "__func__", does not hold the scopes around it: only __FUNCTION__ is spelled with them.)
+    for (u32 parent = qualified ? owner : 0; parent != 0; parent = p->decls.data[parent].parent) {
         const Decl& d = p->decls.data[parent];
         if (d.kind != DeclKind::Namespace && d.kind != DeclKind::Class) return unknown();
         if (d.kind == DeclKind::Namespace && d.parent == 0 && d.name == 0) break;  // the global namespace
@@ -3051,6 +3086,7 @@ QualType closure_result(Typer* t, u32 lambda, const QualType* bound = nullptr, u
     };
     if (const QualType* known = s->closure_results.find(key)) return *known;
     s->closure_results.put(key, 0);
+    const u32 cuts = s->depth_cuts;
     QualType result = 0;
     // A parameter declared auto makes it a template: each call's types make a function of it.
     bool generic = false;
@@ -3200,7 +3236,9 @@ QualType closure_result(Typer* t, u32 lambda, const QualType* bound = nullptr, u
             }
         }
     }
-    s->closure_results.put(key, result);
+    // (Not kept where the limit on judged operands cut it short: asked again.)
+    if (result == 0 && cut_short(s, cuts)) s->closure_results.remove(key);
+    else s->closure_results.put(key, result);
     return result;
 }
 
@@ -10891,8 +10929,11 @@ Expr type_expr(Typer* t, u32 node, u32 depth) {
             return e;
         }
         bool was_invalid = t->invalid;
+        const u32 cuts = s->depth_cuts;
         Expr e = type_expr_uncached(t, node, depth);
         bool found_invalid = t->invalid && !was_invalid;
+        // (An answer the limit on judged operands cut short is not kept, so it is asked again.)
+        if ((found_invalid || e.type == 0 || is_unresolved(s, e.type)) && cut_short(s, cuts)) return e;
         s->inst_exprs.put(key, u64{e.type} | (u64{e.category} << 32) | (u64{e.is_null} << 34) | (u64{found_invalid} << 35) | (u64{e.is_string} << 36) | (u64{e.bit_width} << 40));
         return e;
     }
@@ -10912,7 +10953,9 @@ Expr type_expr(Typer* t, u32 node, u32 depth) {
             return e;
         }
     }
+    const u32 cuts = s->depth_cuts;
     Expr e = type_expr_uncached(t, node, depth);
+    if ((e.type == 0 || is_unresolved(s, e.type)) && cut_short(s, cuts)) return e;
     if (node < s->expr_types.count) {
         s->expr_types.data[node] = e.type != 0 ? e.type : 1;
         s->expr_info.data[node] = static_cast<u8>(e.category | (e.is_null ? 4 : 0) | (e.is_string ? 8 : 0));
@@ -12026,7 +12069,7 @@ static int lambda_noexcept_for_call(Typer* t, u32 lambda, u32 call, QualType clo
     u32 pushed = bind_auto_subs(&there);
     int result = -1;
     const Node& cn = p->nodes.data[*condition];
-    if (cn.kind == NodeKind::Noexcept && cn.first != 0 && s->unevaluated <= kMaxUnevaluated) {
+    if (cn.kind == NodeKind::Noexcept && cn.first != 0 && !unevaluated_too_deep(s)) {
         // ("noexcept(noexcept(e))": whether e may throw, typed inside the lambda for this call.)
         ++s->unevaluated;
         int throws = expression_throws(&there, cn.first, 1);
@@ -12506,7 +12549,7 @@ static int expression_throws(Typer* t, u32 node, u32 depth) {
 
 int noexcept_operand(Sema* s, u32 operand, Env env) {
     const Parser* p = s->p;
-    if (operand == 0 || s->unevaluated > kMaxUnevaluated) return -1;
+    if (operand == 0 || unevaluated_too_deep(s)) return -1;
     u32 fn = env.of;
     while (fn != 0 && p->decls.data[fn].kind != DeclKind::Function) fn = p->decls.data[fn].parent;
     Typer t = {};
@@ -12544,7 +12587,7 @@ static u32 lambdas_around(Sema* s, u32 tok, u32* out);
 
 static bool unevaluated_typer(Sema* s, u32 node, Env env, Typer* t) {
     const Parser* p = s->p;
-    if (node == 0 || env.of == 0 || s->unevaluated > kMaxUnevaluated) return false;
+    if (node == 0 || env.of == 0 || unevaluated_too_deep(s)) return false;
     u32 around = env.of;
     while (around != 0 && p->decls.data[around].kind != DeclKind::Function) around = p->decls.data[around].parent;
     if (p->decls.data[env.of].kind == DeclKind::Field && around != 0) {
@@ -12827,7 +12870,7 @@ QualType decltype_type(Sema* s, u32 tok, Env env, bool* invalid) {
     const Parser* p = s->p;
     *invalid = false;
     const u32* kept = p->decltypes.find(tok);
-    if (kept == nullptr || *kept == 0 || s->unevaluated > kMaxUnevaluated) return 0;
+    if (kept == nullptr || *kept == 0 || unevaluated_too_deep(s)) return 0;
     // The function it is written in: its parameters and locals are what the operand names.
     u32 fn = env.of;
     while (fn != 0 && p->decls.data[fn].kind != DeclKind::Function) fn = p->decls.data[fn].parent;
@@ -13245,7 +13288,7 @@ QualType decltype_type(Sema* s, u32 tok, Env env, bool* invalid) {
 }
 
 int requirement_expr(Sema* s, u32 node, Env env, QualType* of_expression) {
-    if (node == 0 || s->unevaluated > kMaxUnevaluated) return -1;
+    if (node == 0 || unevaluated_too_deep(s)) return -1;
     // A typer with no function: the names the expression can use are the requires-expression's
     // own parameters and what is declared around the concept, which is where lookup starts.
     Typer t = {};
@@ -13299,7 +13342,7 @@ int requirement_expr(Sema* s, u32 node, Env env, QualType* of_expression) {
 int body_requires(Typer* t, u32 node) {
     Sema* s = t->s;
     const Parser* p = s->p;
-    if (node == 0 || p->nodes.data[node].kind != NodeKind::Requires || s->unevaluated > kMaxUnevaluated) return -1;
+    if (node == 0 || p->nodes.data[node].kind != NodeKind::Requires || unevaluated_too_deep(s)) return -1;
     int all = 1;
     for (u32 child = p->nodes.data[node].first; child != 0; child = p->nodes.data[child].next) {
         const Node r = p->nodes.data[child];
@@ -13327,7 +13370,7 @@ int body_requires(Typer* t, u32 node) {
 int function_requires(Sema* s, u32 node, Env env) {
     const Parser* p = s->p;
     u32 fn = env.of;
-    if (node == 0 || fn == 0 || p->decls.data[fn].kind != DeclKind::Function || s->unevaluated > kMaxUnevaluated) return -1;
+    if (node == 0 || fn == 0 || p->decls.data[fn].kind != DeclKind::Function || unevaluated_too_deep(s)) return -1;
     if (env.inst == 0 && decl_is_dependent(s, fn)) return -1;
     // (Not in the function's own declaration, which the typer reads to begin.)
     const DeclSyntax* sx = syntax_or_null(s, fn);
@@ -15484,11 +15527,14 @@ QualType deduced_return(Sema* s, u32 fn, u32 inst, bool as_decltype, QualType wr
     bool kept = s->returns_deducing_count < kMaxReturnsDeducing;
     if (kept) s->returns_deducing[s->returns_deducing_count++] = Entity{fn, inst};
     s->closure_results.put(key, 0);
+    const u32 cuts = s->depth_cuts;
     ++s->report_muted;  // (the body is typed to know what a candidate returns, which clang does not ask until one is chosen)
     QualType result = deduce_return(s, fn, inst, as_decltype, written);
     --s->report_muted;
     if (kept) --s->returns_deducing_count;
-    s->closure_results.put(key, result);
+    // (Not kept where the limit on judged operands cut it short: asked again.)
+    if ((result == 0 || is_unresolved(s, result)) && cut_short(s, cuts)) s->closure_results.remove(key);
+    else s->closure_results.put(key, result);
     return result;
 }
 
@@ -16478,7 +16524,7 @@ Str function_name_of(Typer* t, const Node& n, Arena* arena) {
     u32 owner = 0;
     Str prefix = {};
     u32 owner_inst = 0;
-    if (!function_name_place(t, &owner, &prefix, &owner_inst)) return Str{};
+    if (!function_name_place(t, &owner, &prefix, &owner_inst)) return qualified ? Str{} : own_function_name(s, t->function, arena);
     if (owner_inst != 0) return instance_member_name(t, qualified, owner, owner_inst, prefix, arena);
     // "static " or "virtual ", the scopes outermost first, then the name.
     u32 chain[32] = {};

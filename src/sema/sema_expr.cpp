@@ -7086,8 +7086,18 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
     u32 at = 0;
     // (One argument may be the name of functions several go by, "&DumpSchemaStats": it has no
     // type of its own; the parameter it is given to picks the one, [over.over].)
-    u32 set_at = ~0u;
-    u32 set_name = 0;
+    // (Several may be, "compare(foo, foo, a)": the combination of one function from each that
+    // the call can be of, when exactly one can.)
+    struct ArgSet {
+        u32 at;
+        u32 name;
+        u32 count;
+        u32 fns[8];
+        QualType pointers[8];
+        u32 insts[8];
+    };
+    ArgSet sets[4] = {};
+    u32 set_n = 0;
     u32 set_fns[8] = {};
     QualType set_pointers[8] = {};
     u32 set_count = 0;
@@ -7103,7 +7113,9 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
         bool address = named != 0 && p->nodes.data[named].kind == NodeKind::Unary && p->nodes.data[named].op == static_cast<u32>(Tok::Amp);
         if (address) named = p->nodes.data[named].first;
         while (named != 0 && p->nodes.data[named].kind == NodeKind::Paren) named = p->nodes.data[named].first;
-        if (set_at != ~0u || named == 0 || p->nodes.data[named].kind != NodeKind::Name) return by_count;
+        if (set_n == 4 || named == 0 || p->nodes.data[named].kind != NodeKind::Name) return by_count;
+        set_count = 0;
+        set_inst = 0;
         if (u32 tmpl = 0, tmpl_inst = 0; !tok_is(s, p->nodes.data[named].tok + 1, Tok::Less) && resolve_name(t, p->nodes.data[named], &tmpl, &tmpl_inst) &&
                                          p->decls.data[tmpl].kind == DeclKind::FunctionTemplate && templates_at == ~0u) {
             // (Or "&C::f" of function templates, no arguments written: what it converts to is
@@ -7171,8 +7183,17 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
             }
             for (u32 i = 0; i < set_count; ++i) set_insts[i] = set_inst;
         }
-        set_at = at;
-        set_name = named;
+        {
+            ArgSet& made = sets[set_n++];
+            made.at = at;
+            made.name = named;
+            made.count = set_count;
+            for (u32 i = 0; i < set_count; ++i) {
+                made.fns[i] = set_fns[i];
+                made.pointers[i] = set_pointers[i];
+                made.insts[i] = set_insts[i];
+            }
+        }
     }
     bool written_dependent = false;  // a template argument written names a parameter still unbound here
     auto resolve_now = [&]() -> OverloadResult {
@@ -7208,56 +7229,80 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
         return got;
     };
     OverloadResult r = {};
-    if (set_at == ~0u) {
+    if (set_n == 0) {
         r = resolve_now();
     } else {
-        // Each of the functions in turn, as a pointer to it: the one whose pointer is exactly
-        // what the function chosen for it takes.
-        u32 picked = 0;
+        // Each of the functions in turn, as a pointer to it (with several names, each combination
+        // of them): the one whose pointers are exactly what the function chosen for it takes.
+        u32 combos = 1;
+        for (u32 k = 0; k < set_n; ++k) combos *= sets[k].count;
+        if (combos > 64) return by_count;
         u32 fits = 0;
-        u32 picked_at = 0;
-        for (u32 i = 0; i < set_count; ++i) {
-            QualType pointer = set_pointers[i];
-            args[set_at] = prvalue(pointer);
+        u32 picked_combo = 0;
+        for (u32 combo = 0; combo < combos; ++combo) {
+            u32 rest = combo;
+            u32 pick[4] = {};
+            for (u32 k = 0; k < set_n; ++k) {
+                pick[k] = rest % sets[k].count;
+                rest /= sets[k].count;
+                args[sets[k].at] = prvalue(sets[k].pointers[pick[k]]);
+            }
             OverloadResult tried = resolve_now();
             if (tried.kind != Overload::Chosen) continue;
             QualType chosen_type = decl_type(s, tried.decl, tried.inst);
             const Type ct = chosen_type != 0 && !is_unresolved(s, chosen_type) ? canonical_type(s, chosen_type) : Type{};
-            if (ct.kind != TypeKind::Function || set_at >= ct.c) continue;
-            QualType param = canonical(s, s->type_lists.data[ct.b + set_at]) & ~kQualMask;
-            if (param != canonical(s, pointer)) {
+            if (ct.kind != TypeKind::Function) continue;
+            bool exact = true;
+            for (u32 k = 0; k < set_n && exact; ++k) {
+                QualType pointer = sets[k].pointers[pick[k]];
+                if (sets[k].at >= ct.c) {
+                    exact = false;
+                    break;
+                }
+                QualType param = canonical(s, s->type_lists.data[ct.b + sets[k].at]) & ~kQualMask;
+                if (param == canonical(s, pointer)) continue;
                 // (A pointer to a member of a class derived from the function's: the same function
                 // type, and the pointer converted to it, [over.over].)
                 const Type pt = type_of(s, param);
                 const Type mt = type_of(s, canonical(s, pointer));
-                if (pt.kind != TypeKind::MemberPointer || mt.kind != TypeKind::MemberPointer || canonical(s, pt.a) != canonical(s, mt.a)) continue;
+                if (pt.kind != TypeKind::MemberPointer || mt.kind != TypeKind::MemberPointer || canonical(s, pt.a) != canonical(s, mt.a)) {
+                    exact = false;
+                    break;
+                }
                 const Type pc = canonical_type(s, pt.b);
                 const Type mc = canonical_type(s, mt.b);
                 bool derived = false;
                 Why base_why = Why::None;
-                if (pc.kind != TypeKind::Record || mc.kind != TypeKind::Record || !is_base_of(s, Entity{mc.a, mc.d}, Entity{pc.a, pc.d}, &derived, &base_why, 0) || !derived) continue;
+                exact = pc.kind == TypeKind::Record && mc.kind == TypeKind::Record && is_base_of(s, Entity{mc.a, mc.d}, Entity{pc.a, pc.d}, &derived, &base_why, 0) && derived;
             }
+            if (!exact) continue;
             ++fits;
-            picked = set_fns[i];
-            picked_at = i;
+            picked_combo = combo;
             r = tried;
         }
         if (fits != 1) return by_count;
-        args[set_at] = prvalue(set_pointers[picked_at]);
-        note_callee(s, node_key(t, set_name), picked, set_insts[picked_at]);
-        // (The argument "&C::F<P...>" of member function templates was typed before one was
-        // chosen, and had no type: it has that one's now.)
-        if (p->decls.data[picked].kind == DeclKind::Function && (p->decls.data[picked].flags & kDeclTemplated) && written_args[set_at].use == 0) {
-            for (u32 x = written_args[set_at].node; x != 0 && x != set_name; x = p->nodes.data[x].first) {
-                if (p->nodes.data[x].kind != NodeKind::Paren && p->nodes.data[x].kind != NodeKind::Unary) break;
-                forget_type(t, x);
+        u32 rest = picked_combo;
+        for (u32 k = 0; k < set_n; ++k) {
+            const ArgSet& one = sets[k];
+            u32 at_k = rest % one.count;
+            rest /= one.count;
+            u32 picked = one.fns[at_k];
+            args[one.at] = prvalue(one.pointers[at_k]);
+            note_callee(s, node_key(t, one.name), picked, one.insts[at_k]);
+            // (The argument "&C::F<P...>" of member function templates was typed before one was
+            // chosen, and had no type: it has that one's now.)
+            if (p->decls.data[picked].kind == DeclKind::Function && (p->decls.data[picked].flags & kDeclTemplated) && written_args[one.at].use == 0) {
+                for (u32 x = written_args[one.at].node; x != 0 && x != one.name; x = p->nodes.data[x].first) {
+                    if (p->nodes.data[x].kind != NodeKind::Paren && p->nodes.data[x].kind != NodeKind::Unary) break;
+                    forget_type(t, x);
+                }
+                // (The name itself is the function chosen, for whoever generates the pointer.)
+                QualType fn_type = expr_decl_type(s, picked, one.insts[at_k]);
+                if (fn_type != 0) keep_type(t, one.name, lvalue(fn_type));
+                type_expr(t, written_args[one.at].node, 0);
             }
-            // (The name itself is the function chosen, for whoever generates the pointer.)
-            QualType fn_type = expr_decl_type(s, picked, set_insts[picked_at]);
-            if (fn_type != 0) keep_type(t, set_name, lvalue(fn_type));
-            type_expr(t, written_args[set_at].node, 0);
+            judge_chosen(t, picked);
         }
-        judge_chosen(t, picked);
     }
     if (templates_at != ~0u) {
         // The instance of the templates the parameter chosen deduces: the function named.
@@ -7300,25 +7345,25 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
             }
         }
         if (r.why == kWhyNoCandidate && !p->lang_c && callee.kind != NodeKind::Paren && !t->judging && !t->in_template && s->unevaluated == 0 && instance_plain &&
-            (target->kind == NodeKind::Name || (target->kind == NodeKind::Member && object_or_null != nullptr && object.type != 0)) && set_at == ~0u && templates_at == ~0u && !any_list && !written_dependent) {
+            (target->kind == NodeKind::Name || (target->kind == NodeKind::Member && object_or_null != nullptr && object.type != 0)) && set_n == 0 && templates_at == ~0u && !any_list && !written_dependent) {
             sema_report(s, target->tok, DiagSeverity::Error, DiagCode::NoMatchingFunction);
         }
     }
     if (r.kind != Overload::Chosen && r.why == kWhyAmbiguous && r.surely_ambiguous && !p->lang_c && !t->judging && !t->in_template && t->body_inst == 0 &&
-        s->unevaluated == 0 && target->kind == NodeKind::Name && set_at == ~0u && templates_at == ~0u && !any_list && written_less == 0) {
+        s->unevaluated == 0 && target->kind == NodeKind::Name && set_n == 0 && templates_at == ~0u && !any_list && written_less == 0) {
         // (Two functions that are not templates, every argument by a standard conversion, and no
         // rule left out that would decide it: an error.)
         sema_report(s, target->tok, DiagSeverity::Error, DiagCode::AmbiguousCall);
     }
     if (r.kind == Overload::Chosen && (s->options.warnings & kWarnFormat) && !t->judging && !t->in_template && t->body_inst == 0 && s->unevaluated == 0 && target->kind == NodeKind::Name &&
-        set_at == ~0u && templates_at == ~0u && !any_list && written_less == 0 && use_count == 0 && argc <= kMaxCallArgs && p->decls.data[r.decl].kind == DeclKind::Function) {
+        set_n == 0 && templates_at == ~0u && !any_list && written_less == 0 && use_count == 0 && argc <= kMaxCallArgs && p->decls.data[r.decl].kind == DeclKind::Function) {
         u32 arg_nodes[kMaxCallArgs] = {};
         for (u32 i = 0; i < argc; ++i) arg_nodes[i] = written_args[i].node;
         check_printf_call(t, r.decl, arg_nodes, args, argc);
     }
     if (r.kind == Overload::Chosen && !p->lang_c && !t->judging && !t->in_template && t->body_inst == 0 && s->unevaluated == 0 &&
         (target->kind == NodeKind::Name || (target->kind == NodeKind::Member && object_or_null != nullptr && object.type != 0)) &&
-        set_at == ~0u && templates_at == ~0u && !any_list && written_less == 0 && p->decls.data[r.decl].kind == DeclKind::Function &&
+        set_n == 0 && templates_at == ~0u && !any_list && written_less == 0 && p->decls.data[r.decl].kind == DeclKind::Function &&
         !(p->decls.data[r.decl].flags & kDeclTemplated) && r.inst == 0) {
         // A call whose best function is declared "= delete": an error, where the call is typed as written.
         // (Not with an argument that is a function or points to one: sema does not rank the conversion that drops "noexcept".)

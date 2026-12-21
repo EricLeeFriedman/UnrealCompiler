@@ -209,11 +209,66 @@ the shared response file that holds `/Ox`, so it wins; `clang-cl -###` on a resp
 the level that reaches the compiler. After restoring the file, update its timestamp, or UBT
 reuses the rules it compiled from the edited one.
 
-## What LLVM's own levels show on `data`
+## `data` on Windows: MSVC against clang-cl, and LLVM's levels
+
+`data` after `interpret` was dropped, built by clang-cl 20.1.8 at `/O2`, `-O1` and `-O0` and by
+MSVC 14.52 (cl 19.52) at `/O2`, two runs each on 2026-12-21. The machine is a desktop: AMD
+Ryzen 9 5900X, 12 cores, 64 GB, Windows 11. This is the recorded baseline for `data`.
+
+| Kernel | clang-cl `/O2`, ms | MSVC `/O2` | `-O1` | `-O0` | Noise |
+|---|---|---|---|---|---|
+| (`transform`) | 351.5 | 1.05x | 4.09x | 13.50x | 14.0% |
+| (`integrate`) | 595.1 | 1.29x | 1.13x | 3.24x | 8.8% |
+| (`cull`) | 526.9 | 1.06x | 1.00x | 1.68x | 0.6% |
+| (`blend`) | 2077.0 | 1.06x | 1.08x | 2.70x | 11.9% |
+| `transform.simd` | 344.8 | 1.05x | 1.10x | 14.50x | 9.3% |
+| `integrate.simd` | 150.5 | 1.05x | 1.04x | 17.18x | 11.8% |
+| `cull.simd` | 105.4 | 1.12x | 1.05x | 9.79x | 6.1% |
+| `blend.simd` | 564.8 | 1.03x | 1.00x | 7.08x | 10.3% |
+| (`bits`) | 369.1 | 1.97x | 1.87x | 5.45x | 7.1% |
+| `bits.simd` | 374.8 | 1.26x | 0.92x | 3.27x | 5.3% |
+| `sort` | 250.8 | 1.11x | 1.06x | 2.30x | 9.6% |
+| `hash` | 357.0 | 1.01x | 1.00x | 1.96x | 5.5% |
+| `sweep` | 461.8 | 1.11x | 1.05x | 1.77x | 4.6% |
+| `tokenize` | 398.4 | 1.07x | 0.99x | 1.81x | 4.9% |
+| Geometric mean, counted kernels | | 1.09x | 1.02x | 4.53x | |
+| Geometric mean, all kernels | | 1.14x | 1.19x | 4.35x | |
+
+All four builds give the expected checksum on every kernel, and the source built with MSVC as
+written.
+
+What this says:
+
+- **MSVC is 1.09 times clang-cl on the counted kernels**, and its slowest counted kernel is
+  `bits.simd` at 1.26 times. Like `ue-core` (1.03 times), the two production compilers sit well
+  inside the 1.25 bar overall, though here one kernel of MSVC's reaches it.
+- **Every kernel separates `-O0` from `-O2` by more than its noise**, the check that stage 1
+  asks for. `-O0` is 4.5 times slower overall and 7 to 17 times on the kernels written with
+  intrinsics.
+- **`-O1` is 1.02 times `-O2` on the counted kernels**, as on Linux. The plain `transform` loop
+  is 4.09 times slower at `-O1`, where it is not vectorized; MSVC vectorizes it (1.05 times) but
+  not plain `bits` (1.97 times).
+- The noise column is the largest of the four builds'. The second runs of MSVC and of `-O0` were
+  disturbed by something else on the machine (5% to 12% slower on most kernels). Each kernel
+  keeps its fastest repetition, so the ratios move little, but a quieter rerun of MSVC would
+  tighten its 1.09.
+
+The builds:
+
+```
+clang-cl /O2 -msse4.2 -mpopcnt /clang:-ffp-contract=off /GR- /EHs-c- data_bench.cpp
+cl /O2 /fp:precise /GR- /EHs-c- data_bench.cpp
+```
+
+`/clang:-O1` or `/clang:-O0` last gives the other levels. clang-cl ignores a bare
+`-ffp-contract=off` with a warning, so it goes through `/clang:`. MSVC needs no flag for the
+`.simd` kernels.
+
+## What LLVM's own levels show on `data`, first look on Linux
 
 `data` built by clang 20.1.8 for Linux at three levels, two runs each, on a 4-core Xeon virtual
 machine on 2026-12-18. These are a first look from a shared machine, not the recorded baseline:
-that comes from a quiet Windows machine, with MSVC beside it.
+that is the Windows run above.
 
 | Kernel | `-O2`, ms | `-O1` | `-O0` | Noise |
 |---|---|---|---|---|
@@ -252,5 +307,4 @@ What this says:
 
 ## Not measured yet
 
-- `data` on Windows, with MSVC beside LLVM.
 - Our backend, which does not write objects yet.

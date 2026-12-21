@@ -7989,10 +7989,17 @@ Val binary_expr(Emit* e, u32 node) {
         }
         u64 base_offset = 0;
         bool down = false;
-        if (!class_offset(s, canonical(s, object_class) & ~kQualMask, canonical(s, mc.b) & ~kQualMask, &base_offset, &down) || down) {
-            return fail(e, "a pointer to a member of a base whose place is not known");
+        bool by_vbtable = false;
+        QualType object_plain = canonical(s, object_class) & ~kQualMask;
+        QualType member_plain = canonical(s, mc.b) & ~kQualMask;
+        if (!class_offset(s, object_plain, member_plain, &base_offset, &down) || down) {
+            // (A virtual base's part: where the object's vbtable says.)
+            if (!in_virtual_base(s, object_plain, member_plain)) return fail(e, "a pointer to a member of a base whose place is not known");
+            by_vbtable = true;
         }
-        Str base = offset_address(e, object.text, base_offset);
+        Str base = by_vbtable ? virtual_base_part(e, object.text, object_plain, member_plain) : offset_address(e, object.text, base_offset);
+        if (e->why != nullptr) return Val{};
+        if (base.len == 0) return fail(e, "a pointer to a member of a virtual base whose place is not known");
         Val offset = rvalue(e, n.last);
         if (e->why != nullptr) return Val{};
         ensure_block(e);
@@ -13331,12 +13338,19 @@ Val call_expr(Emit* e, u32 node) {
                     // (A lambda's closure has no base: the pointer is to its own function.)
                     bool same_closure = canonical_type(s, mc.b).kind == TypeKind::Closure &&
                                         (canonical(s, object_class) & ~kQualMask) == (canonical(s, mc.b) & ~kQualMask);
+                    bool by_vbtable = false;
                     if (!same_closure && (!class_offset(s, canonical(s, object_class) & ~kQualMask, canonical(s, mc.b) & ~kQualMask, &offset, &down) || down)) {
-                        return fail(e, "a call through a pointer to a member of a base whose place is not known");
+                        // (A virtual base's part: where the object's vbtable says.)
+                        if (!in_virtual_base(s, canonical(s, object_class) & ~kQualMask, canonical(s, mc.b) & ~kQualMask)) {
+                            return fail(e, "a call through a pointer to a member of a base whose place is not known");
+                        }
+                        by_vbtable = true;
                     }
                     Val function = rvalue(e, right);
                     if (e->why != nullptr) return Val{};
-                    Str on = offset_address(e, object.text, offset);
+                    Str on = by_vbtable ? virtual_base_part(e, object.text, canonical(s, object_class) & ~kQualMask, canonical(s, mc.b) & ~kQualMask) : offset_address(e, object.text, offset);
+                    if (e->why != nullptr) return Val{};
+                    if (on.len == 0) return fail(e, "a call through a pointer to a member of a virtual base whose place is not known");
                     if (held_scalar.kind == kMember) {
                         // The virtual or the unspecified inheritance model: { function, adjustment, [vbptr offset,]
                         // vbtable index }. "this" is the object's virtual base where the index says so (through the

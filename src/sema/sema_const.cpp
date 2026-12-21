@@ -6010,6 +6010,12 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
             inst = named_inst;
         }
     }
+    // ("using test::to_bool;" in a namespace: the functions of that name where they are declared.)
+    for (u32 hops = 0; hops < 4 && p->decls.data[found].kind == DeclKind::UsingDecl && p->decls.data[found].target != 0 &&
+                       p->scopes.data[p->decls.data[found].scope].kind != ScopeKind::Class;
+         ++hops) {
+        found = p->decls.data[found].target;
+    }
     u32 scope = p->decls.data[found].scope;
     u32 steps = 0;
     // (Each candidate there is taken away by substitution failing, in its deduction or its

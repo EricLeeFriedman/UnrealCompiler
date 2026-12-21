@@ -1,0 +1,36 @@
+namespace test {
+enum class Flag : bool { no, yes };
+template <class T> constexpr bool to_bool(T t) noexcept { return static_cast<bool>(t); }
+constexpr bool plain(bool b) { return b; }
+}
+namespace n {
+using test::to_bool;
+using test::plain;
+using test::Flag;
+template <class T> unsigned a() requires (to_bool(Flag::no));
+template <class T> unsigned b() requires (plain(false));
+template <class T> unsigned c() requires (to_bool(Flag::yes));
+template <class T> unsigned d() requires (plain(true));
+template <class T> struct S {
+  unsigned size() requires (to_bool(Flag::no));
+  unsigned size() const requires (to_bool(Flag::no));
+  unsigned other() requires (to_bool(Flag::yes));
+};
+template <class T> constexpr bool ha = requires { a<T>(); };
+template <class T> constexpr bool hb = requires { b<T>(); };
+template <class T> constexpr bool hc = requires { c<T>(); };
+template <class T> constexpr bool hd = requires { d<T>(); };
+template <class T> constexpr bool hs = requires(S<T>& s) { s.size(); };
+template <class T> constexpr bool ho = requires(S<T>& s) { s.other(); };
+int run() {
+  int r = 0;
+  if (!ha<int>) r += 1;
+  if (!hb<int>) r += 2;
+  if (hc<int>) r += 4;
+  if (hd<int>) r += 8;
+  if (!hs<int>) r += 16;
+  if (ho<int>) r += 32;
+  return r;
+}
+}
+int run() { return n::run(); }

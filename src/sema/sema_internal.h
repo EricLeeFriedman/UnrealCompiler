@@ -631,6 +631,8 @@ bool body_literal_operator(Typer* t, u32 node, u32* fn, u32* inst, QualType* arr
 bool body_number_literal_operator(Typer* t, u32 node, u32* fn, u32* inst, bool* raw);
 u64 number_user_suffix(Str text, bool* floating);
 bool body_uuidof(Typer* t, u32 node, u8* guid);
+bool class_uuid(Sema* s, u32 cls, u8* guid);
+QualType guid_type(Sema* s);
 // A constructor's initializer "Base<Ts>(args)...", which is one for each element of the packs
 // it names, each for the base that element makes: the packs, as body_pack_use gives them.
 // False if the initializer is not followed by "...", or its packs have no arguments here.

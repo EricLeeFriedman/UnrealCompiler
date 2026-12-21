@@ -5021,12 +5021,21 @@ Val typeid_expr(Emit* e, u32 node) {
 
 // "__uuidof(T)": the GUID T's class is declared with, as clang-cl has it: a constant of the
 // module's own, one for the program, "_GUID_" and its digits in lower case.
+Val uuid_object(Emit* e, const u8* g);
 Val uuid_expr(Emit* e, u32 node) {
-    Module* m = e->m;
     Expr typed = body_expr(&e->typer, node);
     if (typed.type == 0) return fail(e, "a __uuidof or typeid with no type");
     u8 g[16] = {};
     if (!body_uuidof(&e->typer, node, g)) return fail(e, "a __uuidof of a class with no uuid declared");
+    Val v = uuid_object(e, g);
+    v.type = typed.type;
+    return v;
+}
+
+// The constant of the GUID `g`, as clang-cl has it: one of the module's own, "_GUID_" and its
+// digits in lower case; it is the object's address.
+Val uuid_object(Emit* e, const u8* g) {
+    Module* m = e->m;
     char* name = static_cast<char*>(arena_push(e->scratch, 48, 1));
     int len = std::snprintf(name, 48, "_GUID_%02x%02x%02x%02x_%02x%02x_%02x%02x_%02x%02x_%02x%02x%02x%02x%02x%02x", g[0], g[1], g[2], g[3], g[4], g[5], g[6], g[7], g[8],
                             g[9], g[10], g[11], g[12], g[13], g[14], g[15]);
@@ -5048,7 +5057,6 @@ Val uuid_expr(Emit* e, u32 node) {
     int text_len = std::snprintf(text, 48, "@%.*s", S(guid));
     Val v = {};
     v.text = Str{text, static_cast<u64>(text_len)};
-    v.type = typed.type;
     v.is_lvalue = true;
     return v;
 }
@@ -6514,6 +6522,17 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
             // (A member function, "template <T (R::*M)() const>" given "&R::Get": the pointer to it.)
             QualType wanted = typed.type != 0 && canonical_type(s, typed.type).kind == TypeKind::MemberPointer ? typed.type : given.type;
             return member_function_value(e, static_cast<u32>(given.value), static_cast<u32>(given.value >> 32), wanted);
+        }
+        if (find_binding(s, e->typer.env.inst, decl, &given) && given.kind == ArgKind::Value && given.reserved == kArgUuid) {
+            // The address of a class's GUID, "&__uuidof(C)".
+            u8 g[16] = {};
+            if (!class_uuid(s, static_cast<u32>(given.value), g)) return fail(e, "a template's pointer parameter to a GUID of a class with no uuid declared");
+            Val guid = uuid_object(e, g);
+            if (e->why != nullptr) return guid;
+            guid.is_lvalue = false;
+            guid.type = canonical(s, given.type) & ~kQualMask;
+            guid.scalar = scalar_of(s, guid.type);
+            return guid;
         }
         if (find_binding(s, e->typer.env.inst, decl, &given) && given.kind == ArgKind::Value && given.reserved == kArgVariable) {
             // A variable it refers to: that variable; its address, for a pointer.

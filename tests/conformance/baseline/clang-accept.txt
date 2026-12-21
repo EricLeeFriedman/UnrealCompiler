@@ -351,6 +351,7 @@ SemaCXX/PR22637.cpp
 SemaCXX/PR23334.cpp
 SemaCXX/PR29152.cpp
 SemaCXX/PR35832.cpp
+SemaCXX/PR40395.cpp
 SemaCXX/PR41139.cpp
 SemaCXX/PR5086-ambig-resolution-enum.cpp
 SemaCXX/PR51712-large-array-constexpr-check-oom.cpp

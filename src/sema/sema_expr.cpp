@@ -3801,6 +3801,7 @@ Expr decl_expr(Typer* t, u32 decl, u32 inst, u32 depth) {
                 // (An object of a class: the template parameter object, a const lvalue.)
                 if (arg.reserved == kArgObject) return lvalue((canonical(s, arg.type) & ~kQualMask) | kQualConst);
                 // (A variable it refers to: that variable. Its address: a pointer.)
+                if (arg.reserved == kArgUuid) return prvalue(canonical(s, arg.type) & ~kQualMask);
                 if (arg.reserved == kArgVariable) return canonical_type(s, arg.type).kind == TypeKind::Pointer ? prvalue(canonical(s, arg.type) & ~kQualMask) : lvalue(canonical(s, arg.type));
                 if (arg.type == 0) {
                     // A literal written for a function template's parameter carries no type:
@@ -11185,13 +11186,7 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
                 return lvalue(type | kQualConst);
             }
             if (kw_at(s, n.tok) != Kw::uuidof) return unknown();
-            StrId guid_name = {};
-            if (!strtab_find(&p->pp->session->idents, str_lit("_GUID"), &guid_name)) return unknown();
-            const u32* found = p->names.find((u64{1} << 32) | guid_name.value);
-            u32 guid = found != nullptr ? *found : 0;
-            while (guid != 0 && p->decls.data[guid].kind != DeclKind::Class) guid = p->decls.data[guid].prev_named;
-            if (guid == 0) return unknown();
-            QualType type = type_record(s, guid, 0);
+            QualType type = guid_type(s);
             if (type == 0) return unknown();
             return lvalue(type | kQualConst);
         }
@@ -15130,6 +15125,18 @@ u32 stmt_expr_value(const Parser* p, u32 node) {
     return statement ? 0 : last;
 }
 
+// The class "_GUID" (the global struct guiddef.h declares), which "__uuidof" is an object of; 0 if
+// the program has none.
+QualType guid_type(Sema* s) {
+    const Parser* p = s->p;
+    StrId guid_name = {};
+    if (!strtab_find(&p->pp->session->idents, str_lit("_GUID"), &guid_name)) return 0;
+    const u32* found = p->names.find((u64{1} << 32) | guid_name.value);
+    u32 guid = found != nullptr ? *found : 0;
+    while (guid != 0 && p->decls.data[guid].kind != DeclKind::Class) guid = p->decls.data[guid].prev_named;
+    return guid == 0 ? 0 : type_record(s, guid, 0);
+}
+
 // "__uuidof(x)": the 16 bytes of the GUID x's class is declared with ("__declspec(uuid("..."))"
 // on any declaration of it), x a type or an expression, through pointers, references and
 // arrays. False if it has none or the operand has no type here.
@@ -15145,7 +15152,12 @@ bool body_uuidof(Typer* t, u32 node, u8* guid) {
         type = c.a;
     }
     if (type == 0 || is_unresolved(s, type) || canonical_type(s, type).kind != TypeKind::Record) return false;
-    u32 cls = canonical_type(s, type).a;
+    return class_uuid(s, canonical_type(s, type).a, guid);
+}
+
+// The 16 bytes of the GUID the class `cls` is declared with, on any declaration of it.
+bool class_uuid(Sema* s, u32 cls, u8* guid) {
+    const Parser* p = s->p;
     u32 all[16] = {};
     u32 count = sema_redeclarations(s, cls, all, 16);
     for (u32 i = 0; i < count; ++i) {

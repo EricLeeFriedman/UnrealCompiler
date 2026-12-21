@@ -603,7 +603,20 @@ bool put_template_arg(Mangler* m, const TArg& arg, u32 depth) {
                 } else {
                     put(m, str_lit("$1"));
                 }
-                return sema_mangle(s, static_cast<u32>(arg.value), static_cast<u32>(arg.value >> 32), m->out);
+                u32 var = static_cast<u32>(arg.value);
+                const Parser* p = s->p;
+                if (p->decls.data[var].flags & kDeclLocal) {
+                    // A function's static local: named as the function names it.
+                    u32 fn = 0;
+                    for (u32 at = p->decls.data[var].scope, steps = 0; at > 1 && steps < 64; at = p->scopes.data[at].parent, ++steps) {
+                        if (p->scopes.data[at].kind == ScopeKind::Function && p->scopes.data[at].owner != 0) {
+                            fn = p->scopes.data[at].owner;
+                            break;
+                        }
+                    }
+                    return fn != 0 && sema_mangle_static_local(s, var, fn, static_cast<u32>(arg.value >> 32), 0, m->out);
+                }
+                return sema_mangle(s, var, static_cast<u32>(arg.value >> 32), m->out);
             }
             if (arg.reserved == kArgFunction) {
                 // A function's address: "$1" and the function's whole name. For a parameter

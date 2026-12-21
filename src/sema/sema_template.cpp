@@ -5207,6 +5207,11 @@ bool static_variable_arg(Sema* s, u32 node, Env env, TArg* out, bool any_type = 
     if (d.kind == DeclKind::Var && !(d.flags & kDeclLocal) && p->scopes.data[d.scope].kind == ScopeKind::Class) {
         // A static data member, "S::c" or "D<int>::c": in the instance of its class the name says.
         if (!resolve_name_node(s, node, env, &decl, &inst)) return false;
+    } else if (d.kind == DeclKind::Var && (d.flags & kDeclLocal) && !(d.flags & (kDeclTemplated | kDeclSpecialization)) && has_specifier(s, decl, Kw::static_) &&
+               !has_specifier(s, decl, Kw::thread_local_)) {
+        // A function's static local, "static constexpr Foo foo; X<foo> x;": in the instance of the
+        // function the template argument is written in.
+        inst = env.inst;
     } else if (d.kind != DeclKind::Var || (d.flags & (kDeclLocal | kDeclTemplated | kDeclSpecialization)) || p->scopes.data[d.scope].kind != ScopeKind::Namespace) {
         return false;
     }

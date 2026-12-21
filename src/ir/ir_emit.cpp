@@ -6027,11 +6027,12 @@ static bool anonymous_member_defaults(Sema* s, const RecordLayout* layout, u64 b
         if (hd.kind != DeclKind::Field || hd.init == 0) continue;
         QualType type = decl_type(s, here, layout->inst);
         Scalar scalar = type == 0 || is_unresolved(s, type) ? Scalar{} : scalar_of(s, type);
-        if ((scalar.kind != kInt && scalar.kind != kBool) || bits % 8 != 0 || bits / 8 + scalar.bits / 8 > size || scalar.bits % 8 != 0 || is_reference(s, type)) return false;
+        if ((scalar.kind != kInt && scalar.kind != kBool) || bits % 8 != 0 || bits / 8 + scalar.bits / 8u > size || scalar.bits % 8u != 0 || is_reference(s, type)) return false;
         Value value = {};
         Why why = Why::None;
         if (!eval_node(s, hd.init, Env{layout->inst, here}, &value, &why) || value.object != 0) return false;
-        for (u32 b = 0; b < scalar.bits / 8; ++b) bytes[bits / 8 + b] = static_cast<u8>(value.bits >> (8 * b));
+        const u32 width_bytes = scalar.bits / 8u;
+        for (u32 b = 0; b < width_bytes; ++b) bytes[bits / 8 + b] = static_cast<u8>(value.bits >> (8 * b));
     }
     return true;
 }

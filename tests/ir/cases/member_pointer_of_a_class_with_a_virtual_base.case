@@ -1,0 +1,8 @@
+struct V { int v; };
+struct A : virtual V { int f(int x) { return x + d; } int d; A() : d(4) { v = 1; } };
+int run() {
+    A a;
+    int (A::*p)(int) = &A::f;
+    int A::*q = &A::d;
+    return (a.*p)(3) + a.*q;
+}

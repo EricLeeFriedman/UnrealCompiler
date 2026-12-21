@@ -21,7 +21,7 @@ QualType type_pointer(Sema* s, QualType pointee);
 QualType type_reference(Sema* s, QualType referee, bool rvalue);
 QualType type_member_pointer(Sema* s, QualType pointee, QualType cls);
 // The inheritance model of a class for its member pointers (MicrosoftCXXABI): 0 single,
-// 1 multiple, 2 virtual; false if the class is not defined.
+// 1 multiple, 2 virtual, 3 unspecified (a class that is only declared); false if the class cannot be laid out.
 bool inheritance_model(Sema* s, QualType cls, u32* model);
 QualType type_array(Sema* s, QualType element, u64 bound, bool incomplete);
 QualType type_function(Sema* s, QualType ret, const QualType* params, u32 count, u16 flags, u32 d = 0);

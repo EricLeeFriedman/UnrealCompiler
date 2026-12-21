@@ -137,6 +137,7 @@ cpp0x/Wredundant-move9.C
 cpp0x/Wunused-parm.C
 cpp0x/Wunused-value1.C
 cpp0x/Wunused-variable-1.C
+cpp0x/Wzero-as-null-pointer-constant-1.C
 cpp0x/Wzero-as-null-pointer-constant-2.C
 cpp0x/Wzero-as-null-pointer-constant-3.C
 cpp0x/access01.C
@@ -4405,6 +4406,7 @@ torture/pr40321.C
 torture/pr40388.C
 torture/pr40460.C
 torture/pr40492.C
+torture/pr40991.C
 torture/pr41144.C
 torture/pr41257-2.C
 torture/pr41257.C
@@ -4681,6 +4683,7 @@ warn/Warray-bounds-20.C
 warn/Warray-bounds-21.C
 warn/Warray-bounds-22.C
 warn/Warray-bounds-24.C
+warn/Warray-bounds-25.C
 warn/Warray-bounds-26.C
 warn/Warray-bounds-3.C
 warn/Warray-bounds-5.C
@@ -5095,6 +5098,7 @@ warn/Wwrite-strings-1.C
 warn/Wwrite-strings-7.C
 warn/Wwrite-strings-8.C
 warn/Wxor-used-as-pow-named-op.C
+warn/Wzero-as-null-pointer-constant-1.C
 warn/Wzero-as-null-pointer-constant-2.C
 warn/Wzero-as-null-pointer-constant-3.C
 warn/Wzero-as-null-pointer-constant-4.C
@@ -5171,6 +5175,7 @@ warn/noeffect6.C
 warn/noeffect7.C
 warn/noeffect8.C
 warn/nonnull1.C
+warn/nonnull3.C
 warn/noreturn-10.C
 warn/noreturn-2.C
 warn/noreturn-3.C

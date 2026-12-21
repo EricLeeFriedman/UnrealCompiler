@@ -20,14 +20,13 @@ enum : u32 {
     kWarnImplicitFallthrough = 1u << 1,
     kWarnIgnoredAttributes = 1u << 7,  // -Wignored-attributes: an attribute put where it does nothing
     kWarnReturnType = 1u << 9,  // -Wreturn-type: "return;" in a function that returns a value (an error in clang unless this is turned off)
-    // (-Wunused-label and -Wunused-parameter are on only when named: none of -Wall, -Wextra or -Wunused turns them on.)
     kWarnUnusedLabel = 1u << 11,      // -Wunused-label
-    kWarnUnusedParameter = 1u << 12,  // -Wunused-parameter (-Wextra)
+    kWarnUnusedParameter = 1u << 12,  // -Wunused-parameter: on only when named (-Wextra does not turn it on yet: see #806)
     kWarnNarrowingOff = 1u << 10,  // -Wno-c++11-narrowing (the only one of these that is on without a flag): a list's narrowing is not an error
     kWarnUnusedValue = 1u << 8,  // -Wunused-value: an expression statement whose value is not used
     kWarnFormat = 1u << 6,  // -Wformat: printf-like calls
     kWarnAll = kWarnUnusedVariable | kWarnFormat,  // (-Wall, -Wextra)
-    kWarnEverything = kWarnUnusedVariable | kWarnImplicitFallthrough | kWarnDeprecated | kWarnFormat | kWarnIgnoredAttributes | kWarnUnusedValue | kWarnReturnType,
+    kWarnEverything = kWarnUnusedVariable | kWarnImplicitFallthrough | kWarnDeprecated | kWarnFormat | kWarnIgnoredAttributes | kWarnUnusedValue | kWarnReturnType | kWarnUnusedLabel,
 };
 
 // `flag` is one command-line argument ("-Wunused-variable", "-Wno-unused"); returns `warnings` with it applied.
@@ -37,8 +36,8 @@ inline u32 sema_apply_warning_flag(u32 warnings, Str flag) {
         u32 bits;
     };
     static const Named kNamed[] = {
-        {"unused-variable", kWarnUnusedVariable}, {"unused", kWarnUnusedVariable | kWarnUnusedValue}, {"unused-label", kWarnUnusedLabel}, {"unused-parameter", kWarnUnusedParameter}, {"unused-value", kWarnUnusedValue}, {"return-type", kWarnReturnType}, {"format", kWarnFormat}, {"format-insufficient-args", kWarnFormat},
-        {"format-extra-args", kWarnFormat}, {"all", kWarnAll}, {"extra", kWarnAll}, {"everything", kWarnEverything},
+        {"unused-variable", kWarnUnusedVariable}, {"unused", kWarnUnusedVariable | kWarnUnusedValue | kWarnUnusedLabel}, {"unused-label", kWarnUnusedLabel}, {"unused-parameter", kWarnUnusedParameter}, {"unused-value", kWarnUnusedValue}, {"return-type", kWarnReturnType}, {"format", kWarnFormat}, {"format-insufficient-args", kWarnFormat},
+        {"format-extra-args", kWarnFormat}, {"all", kWarnAll | kWarnUnusedLabel}, {"extra", kWarnAll | kWarnUnusedLabel}, {"everything", kWarnEverything},
         {"implicit-fallthrough", kWarnImplicitFallthrough}, {"ignored-attributes", kWarnIgnoredAttributes},
         {"deprecated", kWarnDeprecated}, {"deprecated-copy", kWarnDeprecatedCopyDeclared | kWarnDeprecatedCopyProvided},
         {"deprecated-copy-with-user-provided-copy", kWarnDeprecatedCopyProvided},

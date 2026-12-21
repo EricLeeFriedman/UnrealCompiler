@@ -227,6 +227,15 @@ void pragma_pointers_to_members(Parser* p, const PpToken* t, u32 count) {
     }
 }
 
+// "#pragma unused(a, b)": the names it says are used.
+void pragma_unused(Parser* p, const PpToken* t, u32 count) {
+    const u32* words = p->keywords->words;
+    if (count < 3 || t[0].kind != Tok::Identifier || t[0].ident != words[kWord_unused_pragma] || t[1].kind != Tok::LParen) return;
+    for (u32 i = 2; i < count; ++i) {
+        if (t[i].kind == Tok::Identifier) p->pragma_unused.push(t[i].ident);
+    }
+}
+
 }  // namespace
 
 // ---- set up ---------------------------------------------------------------------------------
@@ -256,6 +265,7 @@ void take_tokens(Parser* p, u32 from) {
                 pragma_pack(p, &pack, pp->out.data + pragma_first, i - pragma_first);
                 pragma_vtordisp(p, pp->out.data + pragma_first, i - pragma_first);
                 pragma_pointers_to_members(p, pp->out.data + pragma_first, i - pragma_first);
+                pragma_unused(p, pp->out.data + pragma_first, i - pragma_first);
                 // What the object file tells the linker: kept for the module.
                 const PpToken& word = pp->out.data[pragma_first];
                 const u32* words = keywords->words;
@@ -355,6 +365,7 @@ void parser_begin(Parser* p, Pp* pp) {
     p->packs.init(&p->arena);
     p->vtordisps.init(&p->arena);
     p->ptms.init(&p->arena);
+    p->pragma_unused.init(&p->arena);
     p->vtordisp_value = 0;
     p->vtordisp_depth = 0;
     p->linker_pragmas.init(&p->arena);

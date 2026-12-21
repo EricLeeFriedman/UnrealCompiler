@@ -509,6 +509,8 @@ enum class DiagCode : u16 {
     MultipleDefaults,
     IncompleteObject,
     UnusedVariable,
+    UnusedLabel,
+    UnusedParameter,
     FormatMissingArguments,
     FormatExtraArguments,
     FormatArgumentType,

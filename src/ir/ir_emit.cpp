@@ -19563,6 +19563,19 @@ void range_for_statement(Emit* e, u32 node) {
         over.text = slot;
         over.is_lvalue = true;
     }
+    if (!over.is_lvalue && over.scalar.kind == kInt && canonical_type(s, rf.over.type).kind == TypeKind::Enum) {
+        // An enumeration that is a value, "for (auto e : e1)": "auto&& __range" holds it.
+        u64 range_size = 0;
+        u32 range_align = 0;
+        Why range_why = Why::None;
+        if (sema_size_align(s, rf.over.type, &range_size, &range_align, &range_why)) {
+            Str slot = temp_slot(e, static_cast<u32>(range_size), range_align);
+            ensure_block(e);
+            store(e, over, slot);
+            over.text = slot;
+            over.is_lvalue = true;
+        }
+    }
     if (!over.is_lvalue) {
         fail(e, "a range-based for over a value that is not an object");
         return;
@@ -19679,7 +19692,7 @@ void range_for_statement(Emit* e, u32 node) {
         Val a = load(e, it);
         Val b = load(e, end);
         more = temp_name(e);
-        putf(e->out, "  %.*s = icmp ne ptr %.*s, %.*s\n", S(more), S(a.text), S(b.text));
+        putf(e->out, "  %.*s = icmp ne %s %.*s, %.*s\n", S(more), a.scalar.kind == kPointer ? "ptr" : mem_type(a.scalar), S(a.text), S(b.text));
     } else {
         Val operands[2] = {it, end};
         if (rf.differ_reversed) {

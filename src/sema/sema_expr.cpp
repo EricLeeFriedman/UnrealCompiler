@@ -1207,6 +1207,31 @@ static u32 class_instance_text(Sema* s, u32 cls, u32 inst, char* out, u32 cap) {
     return to;
 }
 
+// The name of function `fn` alone, as "__func__" is: its identifier, or its class's for a constructor
+// (with "~" for a destructor); empty for the other names.
+static Str own_function_name(Sema* s, u32 function, Arena* arena) {
+    const Parser* p = s->p;
+    const Decl& fn = p->decls.data[function];
+    if (fn.kind != DeclKind::Function) return Str{};
+    Str name = {};
+    bool tilde = false;
+    if (fn.name != 0 && fn.name < kNameSpecial) {
+        name = ident_text(s, fn.name);
+    } else if (fn.name == kNameConstructor || fn.name == kNameDestructor) {
+        const Scope& fs = p->scopes.data[fn.scope];
+        u32 cls = fs.kind == ScopeKind::Class ? fs.owner : fn.parent;
+        if (cls == 0 || p->decls.data[cls].name == 0 || p->decls.data[cls].name >= kNameSpecial) return Str{};
+        name = ident_text(s, p->decls.data[cls].name);
+        tilde = fn.name == kNameDestructor;
+    } else {
+        return Str{};
+    }
+    u64 start = arena->pos;
+    if (tilde) *static_cast<char*>(arena_push(arena, 1, 1)) = '~';
+    std::memcpy(arena_push(arena, name.len, 1), name.data, name.len);
+    return Str{reinterpret_cast<const char*>(arena->base) + start, arena->pos - start};
+}
+
 // "__FUNCTION__" (qualified) or "__func__" in a member of a class template's instance.
 static Str instance_member_name(Typer* t, bool qualified, u32 owner, u32 owner_inst, Str prefix, Arena* arena) {
     Sema* s = t->s;
@@ -1379,7 +1404,16 @@ Expr function_name_type(Typer* t, const Node& n) {
     u32 owner = 0;
     Str prefix = {};
     u32 owner_inst = 0;
-    if (!function_name_place(t, &owner, &prefix, &owner_inst)) return unknown();
+    if (!function_name_place(t, &owner, &prefix, &owner_inst)) {
+        // (The name alone, "__func__" or "L__FUNCTION__", is the function's own, however it is nested: a
+        // member of a class template's partial specialization, say, which has no instance to print.)
+        if (qualified) return unknown();
+        Temp temp = temp_begin(&s->scratch);
+        u64 own = own_function_name(s, t->function, &s->scratch).len;
+        temp_end(temp);
+        if (own == 0) return unknown();
+        return lvalue(type_array(s, type_builtin(s, wide ? Builtin::WChar : Builtin::Char) | kQualConst, own + 1, false));
+    }
     if (owner_inst != 0) {
         Temp temp = temp_begin(&s->scratch);
         u64 length = instance_member_name(t, qualified, owner, owner_inst, prefix, &s->scratch).len;
@@ -1399,7 +1433,8 @@ Expr function_name_type(Typer* t, const Node& n) {
     } else {
         return unknown();
     }
-    for (u32 parent = owner; parent != 0; parent = p->decls.data[parent].parent) {
+    // (The name alone, "__func__", does not hold the scopes around it: only __FUNCTION__ is spelled with them.)
+    for (u32 parent = qualified ? owner : 0; parent != 0; parent = p->decls.data[parent].parent) {
         const Decl& d = p->decls.data[parent];
         if (d.kind != DeclKind::Namespace && d.kind != DeclKind::Class) return unknown();
         if (d.kind == DeclKind::Namespace && d.parent == 0 && d.name == 0) break;  // the global namespace
@@ -16478,7 +16513,7 @@ Str function_name_of(Typer* t, const Node& n, Arena* arena) {
     u32 owner = 0;
     Str prefix = {};
     u32 owner_inst = 0;
-    if (!function_name_place(t, &owner, &prefix, &owner_inst)) return Str{};
+    if (!function_name_place(t, &owner, &prefix, &owner_inst)) return qualified ? Str{} : own_function_name(s, t->function, arena);
     if (owner_inst != 0) return instance_member_name(t, qualified, owner, owner_inst, prefix, arena);
     // "static " or "virtual ", the scopes outermost first, then the name.
     u32 chain[32] = {};

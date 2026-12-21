@@ -1140,6 +1140,7 @@ LIBCXX_NOT_COUNTED = (
     ("coroutine.handle.noop/noop_coroutine.pass.cpp", "needs a coroutine runtime the harness does not model"),
     ("pairs.pair/assign_pair_cxx03.pass.cpp", "tests the C++03 emulation mode, which the harness does not model"),
     ("charconv.msvc/test.pass.cpp", "bit_cast<double>(uint64_t) needs sizeof(uint64_t) == 8, but the machine's C library says unsigned long for uint64_t and the data model here is Windows's (long is 4 bytes); clang rejects that mix too"),
+    ("numerics/bit/bit.cast/bit_cast.pass.cpp", "bit_cast<double>(std::int64_t) needs sizeof(std::int64_t) == 8, but the machine's C library says long for it and the data model here is Windows's (long is 4 bytes); clang rejects that mix too"),
 )
 # What the harness makes of the machine: not Windows, as libc++'s own configuration reads it.
 LIBCXX_PREDEFINES = """#undef _MSC_VER

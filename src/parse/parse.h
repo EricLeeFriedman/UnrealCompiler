@@ -505,6 +505,7 @@ struct Parser {
     Array<PackChange> ptms;         // #pragma pointers_to_members, in token order: the model + 1 it forces
                                     //   on the classes after it (0: best_case, the class's own)
     Array<PackChange> vtordisps;    // #pragma vtordisp, in token order: its mode + 1
+    Array<u32> pragma_unused;       // the identifiers named by #pragma unused(a, b)
     u32 ptm_value;                  // what the last #pragma pointers_to_members leaves (ptms' values)
     u32 vtordisp_value;             // the mode + 1 it leaves after the tokens taken so far (0: the
                                     //   default, 1), and the values pushes kept

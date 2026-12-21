@@ -1872,6 +1872,13 @@ QualType read_declarator(Reader* r, QualType base, bool* has_name) {
         Kw k = kw_of(tok);
         if (tok.kind == Tok::Star) {
             ++r->pos;
+            // (A pointer to a function with a qualifier, "void() const": no type, in a substitution a failure.)
+            const Type& pointee = canonical_type(s, base);
+            if (!is_unresolved(s, base) && pointee.kind == TypeKind::Function && (pointee.flags & (kTypeConst | kTypeVolatile | kTypeRefLValue | kTypeRefRValue))) {
+                base = type_unresolved(s, Why::Substitution, t);
+                read_pointer_quals(r);
+                continue;
+            }
             base = type_pointer(s, base);
             base = add_quals(s, base, read_pointer_quals(r));
             continue;
@@ -1882,7 +1889,8 @@ QualType read_declarator(Reader* r, QualType base, bool* has_name) {
             // in, "Args&&...", whose pack may be empty, nor of a parameter written with a name, "_Callable&& _Obj" of a
             // function template's own parameter, which deduction decides.)
             const Type& referee = canonical_type(s, base);
-            if (!is_unresolved(s, base) && referee.kind == TypeKind::Builtin && referee.builtin == Builtin::Void && !tok_is(s, r->pos, Tok::Ellipsis)) base = type_unresolved(s, Why::Substitution, t);
+            const bool abominable = referee.kind == TypeKind::Function && (referee.flags & (kTypeConst | kTypeVolatile | kTypeRefLValue | kTypeRefRValue));
+            if (!is_unresolved(s, base) && ((referee.kind == TypeKind::Builtin && referee.builtin == Builtin::Void) || abominable) && !tok_is(s, r->pos, Tok::Ellipsis)) base = type_unresolved(s, Why::Substitution, t);
             else base = type_reference(s, base, tok.kind == Tok::AmpAmp);
             read_pointer_quals(r);
             continue;

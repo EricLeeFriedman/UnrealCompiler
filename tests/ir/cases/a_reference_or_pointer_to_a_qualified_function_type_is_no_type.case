@@ -1,0 +1,15 @@
+template <class T> T&& declval();
+template <class T> auto probe(int) -> decltype(declval<T>(), 1);
+template <class T> long probe(...);
+template <class T> struct Ptrable { template <class U, class = U*> static char test(int); template <class U> static long test(...); enum { value = sizeof(test<T>(0)) == 1 }; };
+int run() {
+  int r = 0;
+  if (sizeof(probe<void() const>(0)) == sizeof(long)) r += 1;
+  if (sizeof(probe<void() volatile>(0)) == sizeof(long)) r += 2;
+  if (sizeof(probe<void() &&>(0)) == sizeof(long)) r += 4;
+  if (sizeof(probe<void()>(0)) == sizeof(int)) r += 8;
+  if (sizeof(probe<int>(0)) == sizeof(int)) r += 16;
+  if (!Ptrable<void() const>::value) r += 32;
+  if (Ptrable<void()>::value) r += 64;
+  return r;
+}

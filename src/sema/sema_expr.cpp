@@ -10525,6 +10525,23 @@ Expr fold_expr(Typer* t, u32 node, u32 depth) {
             made = operands[1];
             continue;
         }
+        if (op == Tok::PeriodStar || op == Tok::ArrowStar) {
+            // "(object .* ... .* members)": the built-in selection of a data member, as "o.*m"
+            // and "p->*m" have it. (A member function, or a class's own operator, is not followed.)
+            const Type mc = canonical_type(s, operands[1].type);
+            Type oc = canonical_type(s, operands[0].type);
+            if (mc.kind != TypeKind::MemberPointer || type_of(s, canonical(s, mc.a)).kind == TypeKind::Function) return unknown();
+            u32 object_quals = qt_quals(canonical(s, operands[0].type));
+            if (op == Tok::ArrowStar) {
+                if (oc.kind != TypeKind::Pointer) return unknown();
+                object_quals = qt_quals(canonical(s, oc.a));
+                oc = canonical_type(s, oc.a);
+            }
+            if (oc.kind != TypeKind::Record) return unknown();
+            made = lvalue(canonical(s, mc.a) | (object_quals & (kQualConst | kQualVolatile)));
+            if (op == Tok::PeriodStar && operands[0].category != kLvalue) made.category = kXvalue;
+            continue;
+        }
         u64 key = t->op_key;
         t->op_key = 0;
         made = operator_expr(t, op, kNameOperatorTok + static_cast<u32>(op), operands, 2, 0);

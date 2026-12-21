@@ -10054,6 +10054,16 @@ Expr conditional_of(Sema* s, const Expr& a, const Expr& b, bool* invalid) {
             // warning.)
             if (ca2.kind != TypeKind::Function && cb2.kind != TypeKind::Function) return prvalue(type_pointer(s, type_builtin(s, Builtin::Void) | quals));
         }
+        else {
+            // Pointers to two different object types, neither related to the other (a class and
+            // an int, two classes that share no base): no composite pointer type, [expr.type]/4,
+            // so "std::common_type_t<A*, int*>" is no type.
+            auto plain = [](TypeKind k) { return k == TypeKind::Builtin || k == TypeKind::Record || k == TypeKind::Enum; };
+            if (plain(ca2.kind) && plain(cb2.kind)) {
+                *invalid = true;
+                return unknown();
+            }
+        }
     }
     if (pa.kind == TypeKind::MemberPointer && pb.kind == TypeKind::MemberPointer && canonical(s, pa.b) == canonical(s, pb.b)) {
         // Pointers to members of one class that differ in the qualifiers of what they point to:

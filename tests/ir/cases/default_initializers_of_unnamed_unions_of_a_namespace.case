@@ -1,0 +1,8 @@
+static union { int i = 7; };
+static union { struct { int a; short b = 5; }; long c; };
+namespace { union { char x = 'q'; int y; }; }
+extern "C" void abort();
+int run() {
+  if (i != 7 || b != 5 || a != 0 || x != 'q') abort();
+  return 0;
+}

@@ -6010,6 +6010,32 @@ static bool find_member_through_unnamed(Sema* s, const RecordLayout* layout, u32
     return false;
 }
 
+// The default member initializers of an unnamed union or struct of a namespace, "static union { int i = 7; };",
+// written into `bytes` (zero where none is): only numbers and enumerations whose values are constants. False if
+// one is something else, which this does not make.
+static bool anonymous_member_defaults(Sema* s, const RecordLayout* layout, u64 base_bits, u8* bytes, u64 size, u32 depth) {
+    const Parser* p = s->p;
+    for (u32 k = 0; layout != nullptr && k < layout->field_count; ++k) {
+        u32 here = s->field_decls.data[layout->first_field + k];
+        const Decl& hd = p->decls.data[here];
+        u64 bits = base_bits + s->field_offsets.data[layout->first_field + k];
+        if (hd.kind == DeclKind::Class && hd.name == 0 && depth < 8) {
+            Why why = Why::None;
+            if (!anonymous_member_defaults(s, layout_of(s, here, layout->inst, &why), bits, bytes, size, depth + 1)) return false;
+            continue;
+        }
+        if (hd.kind != DeclKind::Field || hd.init == 0) continue;
+        QualType type = decl_type(s, here, layout->inst);
+        Scalar scalar = type == 0 || is_unresolved(s, type) ? Scalar{} : scalar_of(s, type);
+        if ((scalar.kind != kInt && scalar.kind != kBool) || bits % 8 != 0 || bits / 8 + scalar.bits / 8 > size || scalar.bits % 8 != 0 || is_reference(s, type)) return false;
+        Value value = {};
+        Why why = Why::None;
+        if (!eval_node(s, hd.init, Env{layout->inst, here}, &value, &why) || value.object != 0) return false;
+        for (u32 b = 0; b < scalar.bits / 8; ++b) bytes[bits / 8 + b] = static_cast<u8>(value.bits >> (8 * b));
+    }
+    return true;
+}
+
 Val rvalue_for(Emit* e, u32 node, QualType target) {
     Sema* s = e->s;
     const Parser* p = s->p;
@@ -6547,8 +6573,24 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
             if (!defined) {
                 e->m->anonymous_unions.push(local);
                 char* made = static_cast<char*>(arena_push(e->m->scratch, 160, 1));
-                int made_len = std::snprintf(made, 160, "@\"anonymous.union.%u\" = internal global [%llu x i8] zeroinitializer, align %u\n\n", local, static_cast<unsigned long long>(size), align);
-                e->m->static_definitions.push(Str{made, static_cast<u64>(made_len)});
+                // (With its members' default initializers, "static union { int i = 7; };": their constant bytes.)
+                u8* bytes = static_cast<u8*>(arena_push(e->scratch, size, 1));
+                std::memset(bytes, 0, size);
+                const RecordLayout* layout = layout_of(s, local, 0, &why);
+                if (!anonymous_member_defaults(s, layout, 0, bytes, size, 0)) return fail(e, "an unnamed union of a namespace whose default member initializer is not a constant number");
+                bool any = false;
+                for (u64 i = 0; i < size; ++i) any = any || bytes[i] != 0;
+                int made_len = 0;
+                if (!any) {
+                    made_len = std::snprintf(made, 160, "@\"anonymous.union.%u\" = internal global [%llu x i8] zeroinitializer, align %u\n\n", local, static_cast<unsigned long long>(size), align);
+                    e->m->static_definitions.push(Str{made, static_cast<u64>(made_len)});
+                } else {
+                    char* long_text = static_cast<char*>(arena_push(e->m->scratch, 128 + size * 3, 1));
+                    int at = std::snprintf(long_text, 128, "@\"anonymous.union.%u\" = internal global [%llu x i8] c\"", local, static_cast<unsigned long long>(size));
+                    for (u64 i = 0; i < size; ++i) at += std::snprintf(long_text + at, 4, "\\%02X", bytes[i]);
+                    at += std::snprintf(long_text + at, 40, "\", align %u\n\n", align);
+                    e->m->static_definitions.push(Str{long_text, static_cast<u64>(at)});
+                }
             }
             return field_of(e, Str{text, static_cast<u64>(len)}, whole, decl, typed.type, typed.bit_width);
         }

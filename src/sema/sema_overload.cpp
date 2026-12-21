@@ -1079,6 +1079,7 @@ Conv convert_value_cxx(Sema* s, const Expr& arg, QualType from, Type f, QualType
             // "int (W::*)()".)
             QualType fm = canonical(s, f.a);
             QualType tm = canonical(s, t.a);
+            bool deep_gained = false;
             if (is_unresolved(s, fm) || is_unresolved(s, tm) || is_unresolved(s, f.b) || is_unresolved(s, t.b)) return conv_of(Rank::Unknown);
             if ((fm & ~kQualMask) != (tm & ~kQualMask) && !noexcept_dropped(s, fm, tm)) {
                 // (A member of a member pointer, "int A::* A::*" to "int const A::* const A::*": the
@@ -1086,7 +1087,44 @@ Conv convert_value_cxx(Sema* s, const Expr& arg, QualType from, Type f, QualType
                 TypeKind fk = canonical_type(s, fm).kind;
                 TypeKind tk = canonical_type(s, tm).kind;
                 bool deeper = (fk == TypeKind::MemberPointer || fk == TypeKind::Pointer) && fk == tk;
-                return conv_of(deeper ? Rank::Unknown : Rank::None);
+                if (!deeper) return conv_of(Rank::None);
+                // ([conv.qual]: a qualifier added at one level needs "const" at every level before it, down to the member's type.)
+                QualType x = fm;
+                QualType y = tm;
+                bool all_const = true;
+                bool gained = false;
+                for (u32 level = 0; level < 16; ++level) {
+                    const Type tx = type_of(s, x);
+                    const Type ty = type_of(s, y);
+                    if (((tx.flags | ty.flags) & kTypeUnresolvedPart) || is_unresolved(s, x) || is_unresolved(s, y)) return conv_of(Rank::Unknown);
+                    u32 qx = qt_quals(x);
+                    u32 qy = qt_quals(y);
+                    if ((qx | qy) != qy) return conv_of(Rank::None);
+                    if (qx != qy) {
+                        gained = true;
+                        if (!all_const) return conv_of(Rank::None);
+                    }
+                    if (!(qy & kQualConst)) all_const = false;
+                    if (tx.kind == TypeKind::Pointer && ty.kind == TypeKind::Pointer) {
+                        x = canonical(s, tx.a);
+                        y = canonical(s, ty.a);
+                        continue;
+                    }
+                    if (tx.kind == TypeKind::MemberPointer && ty.kind == TypeKind::MemberPointer) {
+                        if (is_unresolved(s, tx.b) || is_unresolved(s, ty.b)) return conv_of(Rank::Unknown);
+                        if (canonical(s, tx.b) != canonical(s, ty.b)) return conv_of(Rank::None);
+                        x = canonical(s, tx.a);
+                        y = canonical(s, ty.a);
+                        continue;
+                    }
+                    if ((x & ~kQualMask) != (y & ~kQualMask)) {
+                        bool simple = tx.kind == ty.kind && (tx.kind == TypeKind::Builtin || tx.kind == TypeKind::Record || tx.kind == TypeKind::Enum);
+                        return conv_of(simple ? Rank::None : Rank::Unknown);
+                    }
+                    break;
+                }
+                // (The class at the outer level may be a derived one: that is judged below, as for one level.)
+                deep_gained = gained;
             }
             if ((qt_quals(fm) | qt_quals(tm)) != qt_quals(tm)) return conv_of(Rank::None);
             const Type fc = canonical_type(s, f.b);
@@ -1100,7 +1138,7 @@ Conv convert_value_cxx(Sema* s, const Expr& arg, QualType from, Type f, QualType
                 c = conv_of(Rank::Conversion);
                 c.depth = static_cast<u8>(min_of(d, 255));
             }
-            c.qualifies = qt_quals(fm) != qt_quals(tm);
+            c.qualifies = qt_quals(fm) != qt_quals(tm) || deep_gained;
             return c;
         }
         case TypeKind::Array:

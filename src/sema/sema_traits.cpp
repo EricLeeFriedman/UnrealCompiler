@@ -801,7 +801,7 @@ static i64 unique_bits(Sema* s, QualType type, Why* why, u32 depth, bool any_cop
             u32 model = 0;
             if (!inheritance_model(s, c.b, &model)) return -2;
             bool function = canonical_type(s, c.a).kind == TypeKind::Function;
-            if (function && model == 1) return -1;
+            if (function && (model == 1 || model == 3)) return -1;
             u64 size = 0;
             u32 align = 0;
             if (!sema_size_align(s, type, &size, &align, why)) return -2;

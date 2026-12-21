@@ -429,6 +429,7 @@ SemaCXX/lookup-through-export.cpp
 SemaCXX/lookup-through-linkage.cpp
 SemaCXX/member-expr-anonymous-union.cpp
 SemaCXX/member-expr-static.cpp
+SemaCXX/member-pointer-size.cpp
 SemaCXX/ms-iunknown-template-function.cpp
 SemaCXX/ms_integer_suffix.cpp
 SemaCXX/new-delete-predefined-decl.cpp

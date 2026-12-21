@@ -349,6 +349,12 @@ bool inheritance_model(Sema* s, QualType cls, u32* model) {
     Why why = Why::None;
     const RecordLayout* layout = layout_of(s, c.a, c.d, &why);
     if (layout == nullptr && why == Why::Cycle) return inheritance_model_by_bases(s, c.a, c.d, model, 0);
+    if (layout == nullptr && why == Why::Incomplete) {
+        // (A class that is only declared: the most general representation, which fits whichever
+        // the class would have, MSVC's unspecified inheritance.)
+        *model = 3;
+        return true;
+    }
     if (layout == nullptr) return false;
     if (layout->vbase_count != 0) {
         *model = 2;
@@ -416,10 +422,10 @@ bool sema_size_align(Sema* s, QualType t, u64* size, u32* align, Why* why) {
             }
             bool function = canonical_type(s, ty.a).kind == TypeKind::Function;
             if (function) {
-                *size = model == 0 ? 8 : 16;
+                *size = model == 0 ? 8 : model == 3 ? 24 : 16;
                 *align = 8;
             } else {
-                *size = model == 2 ? 8 : 4;
+                *size = model == 3 ? 12 : model == 2 ? 8 : 4;
                 *align = 4;
             }
             return true;

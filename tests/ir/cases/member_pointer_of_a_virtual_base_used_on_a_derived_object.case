@@ -1,0 +1,12 @@
+struct V { int v; int w(int x) { return x + v; } V() : v(10) {} };
+struct A : virtual V { int d; A() : d(4) {} };
+struct B : A { int e; B() : e(5) {} };
+int run() {
+    A a;
+    B b;
+    A* pa = &a;
+    B* pb = &b;
+    int (V::*p)(int) = &V::w;
+    int V::*q = &V::v;
+    return (a.*p)(1) + a.*q + (pa->*p)(2) + pa->*q + (b.*p)(3) + b.*q + (pb->*p)(4) + pb->*q;
+}

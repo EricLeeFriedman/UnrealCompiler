@@ -1645,6 +1645,7 @@ CodeGenCXX/mangle-ms-exception-spec.cpp
 CodeGenCXX/mangle-ms-md5.cpp
 CodeGenCXX/mangle-ms-return-qualifiers.cpp
 CodeGenCXX/mangle-ms-string-literals.cpp
+CodeGenCXX/mangle-ms-templates-memptrs-2.cpp
 CodeGenCXX/mangle-ms-templates-memptrs.cpp
 CodeGenCXX/mangle-ms-templates.cpp
 CodeGenCXX/mangle-ms-thunks-covariant.cpp

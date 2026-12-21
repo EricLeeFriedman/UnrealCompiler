@@ -204,6 +204,29 @@ void pragma_vtordisp(Parser* p, const PpToken* t, u32 count) {
     }
 }
 
+// "#pragma pointers_to_members(full_generality[, single_inheritance | multiple_inheritance |
+// virtual_inheritance])" or "(best_case)": every class after it has the model the pragma names
+// (virtual_inheritance and no model both mean the general, unspecified one), or its own.
+void pragma_pointers_to_members(Parser* p, const PpToken* t, u32 count) {
+    const u32* words = p->keywords->words;
+    if (count < 4 || t[0].kind != Tok::Identifier || t[0].ident != words[kWord_ptm] || t[1].kind != Tok::LParen) return;
+    u32 value = 0;
+    if (t[2].kind == Tok::Identifier && t[2].ident == words[kWord_full_generality]) {
+        value = 4;
+        if (count > 5 && t[3].kind == Tok::Comma && t[4].kind == Tok::Identifier) {
+            if (t[4].ident == words[kWord_single_inh]) value = 1;
+            if (t[4].ident == words[kWord_multiple_inh]) value = 2;
+        }
+    } else if (!(t[2].kind == Tok::Identifier && t[2].ident == words[kWord_best_case])) {
+        return;
+    }
+    if (value != p->ptm_value) {
+        p->ptm_value = value;
+        PackChange change = {p->toks.count, value};
+        p->ptms.push(change);
+    }
+}
+
 }  // namespace
 
 // ---- set up ---------------------------------------------------------------------------------
@@ -232,6 +255,7 @@ void take_tokens(Parser* p, u32 from) {
                 in_pragma = false;
                 pragma_pack(p, &pack, pp->out.data + pragma_first, i - pragma_first);
                 pragma_vtordisp(p, pp->out.data + pragma_first, i - pragma_first);
+                pragma_pointers_to_members(p, pp->out.data + pragma_first, i - pragma_first);
                 // What the object file tells the linker: kept for the module.
                 const PpToken& word = pp->out.data[pragma_first];
                 const u32* words = keywords->words;
@@ -330,6 +354,7 @@ void parser_begin(Parser* p, Pp* pp) {
     p->toks.init(&p->tok_arena, pp->out.count + 1);
     p->packs.init(&p->arena);
     p->vtordisps.init(&p->arena);
+    p->ptms.init(&p->arena);
     p->vtordisp_value = 0;
     p->vtordisp_depth = 0;
     p->linker_pragmas.init(&p->arena);

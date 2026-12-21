@@ -346,6 +346,30 @@ bool inheritance_model(Sema* s, QualType cls, u32* model) {
         return true;
     }
     if (c.kind != TypeKind::Record) return false;
+    // "struct __single_inheritance S" and "#pragma pointers_to_members(full_generality, ...)".
+    const DeclSyntax* sx = syntax_or_null(s, c.a);
+    if (sx != nullptr && (sx->extra & kSyntaxModelMask) != 0) {
+        *model = ((sx->extra & kSyntaxModelMask) >> 24) - 1;
+        return true;
+    }
+    if (s->p->ptms.count != 0) {
+        const Array<PackChange>& changes = s->p->ptms;
+        u32 tok = s->p->decls.data[c.a].tok;
+        u32 lo = 0;
+        u32 hi = changes.count;
+        while (lo < hi) {
+            u32 mid = (lo + hi) / 2;
+            if (changes.data[mid].tok <= tok) {
+                lo = mid + 1;
+            } else {
+                hi = mid;
+            }
+        }
+        if (lo != 0 && changes.data[lo - 1].value != 0) {
+            *model = changes.data[lo - 1].value - 1;
+            return true;
+        }
+    }
     Why why = Why::None;
     const RecordLayout* layout = layout_of(s, c.a, c.d, &why);
     if (layout == nullptr && why == Why::Cycle) return inheritance_model_by_bases(s, c.a, c.d, model, 0);

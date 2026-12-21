@@ -587,6 +587,12 @@ bool parse_class_specifier(Parser* p, DeclSpec* ds, const ParentSave& outer, boo
     bool is_class = at_kw(p, Kw::class_);
     bump(p);
     skip_attributes(p);
+    // "struct __single_inheritance S": the model of this class's member pointers (MSVC).
+    u32 model_bits = 0;
+    if (at_kw(p, Kw::single_inheritance) || at_kw(p, Kw::multiple_inheritance) || at_kw(p, Kw::virtual_inheritance)) {
+        model_bits = at_kw(p, Kw::single_inheritance) ? kSyntaxModelSingle : at_kw(p, Kw::multiple_inheritance) ? kSyntaxModelMultiple : kSyntaxModelVirtual;
+        bump(p);
+    }
     NameInfo n = {};
     bool named = false;
     if (at_ident(p) || at(p, Tok::ColonColon)) {
@@ -623,6 +629,7 @@ bool parse_class_specifier(Parser* p, DeclSpec* ds, const ParentSave& outer, boo
             }
         }
         ds->type_decl = found != 0 ? found : n.decl;
+        if (model_bits != 0 && found != 0 && p->tentative == 0) syntax_of(p, found)->extra |= model_bits;
         if (n.kind == NameKind::Dependent || n.dependent_scope) ds->is_dependent = true;
         bool declares = false;
         bool elaborated = false;
@@ -690,6 +697,7 @@ bool parse_class_specifier(Parser* p, DeclSpec* ds, const ParentSave& outer, boo
         if (ds->is_friend) p->decls.data[cls].flags |= kDeclFriend;
         claim_set_owner(p, c, cls);
         if (found == 0) ds->type_decl = c.is_template ? p->decls.data[cls].parent : cls;
+        if (model_bits != 0) syntax_of(p, cls)->extra |= model_bits;
         p->parent = my_parent;
         p->orphans = my_orphans;
         return true;
@@ -827,6 +835,7 @@ bool parse_class_specifier(Parser* p, DeclSpec* ds, const ParentSave& outer, boo
         syntax->spec_end = brace_tok;
         syntax->decl_end = p->pos;
         if (is_final) syntax->extra |= kSyntaxFinal;
+        syntax->extra |= model_bits;
         p->scopes.data[class_scope].flags |= kScopeComplete;
         if (p->class_depth == 0) ok = run_deferred(p, deferred_from);
     }

@@ -2096,6 +2096,7 @@ cpp1z/nontype-auto4.C
 cpp1z/nontype-auto5.C
 cpp1z/nontype-auto8.C
 cpp1z/nontype-auto9.C
+cpp1z/nontype5.C
 cpp1z/pr110216.C
 cpp1z/pr78771.C
 cpp1z/pr79143.C

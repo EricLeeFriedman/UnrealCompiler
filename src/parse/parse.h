@@ -370,6 +370,10 @@ enum : u32 {
     kSyntaxStatic = 1 << 3,
     kSyntaxDefaulted = 1 << 4, // "= default"
     kSyntaxDeleted = 1 << 5,   // "= delete"
+    kSyntaxModelSingle = 1u << 24,    // Class: written "__single_inheritance", "__multiple_inheritance" or
+    kSyntaxModelMultiple = 2u << 24,  //   "__virtual_inheritance" (MSVC): the model of its member pointers
+    kSyntaxModelVirtual = 3u << 24,
+    kSyntaxModelMask = 3u << 24,
     kSyntaxNoType = 1u << 30,  // Function: written with no type, and no constructor, destructor or conversion
 };
 
@@ -498,7 +502,10 @@ struct Parser {
     Array<PackChange> packs;        // #pragma pack, in token order
     u32 pack_value;                 // the value #pragma pack leaves after the tokens taken so far,
     u32 pack_depth;                 //   and how many pushes are open (parser_append)
+    Array<PackChange> ptms;         // #pragma pointers_to_members, in token order: the model + 1 it forces
+                                    //   on the classes after it (0: best_case, the class's own)
     Array<PackChange> vtordisps;    // #pragma vtordisp, in token order: its mode + 1
+    u32 ptm_value;                  // what the last #pragma pointers_to_members leaves (ptms' values)
     u32 vtordisp_value;             // the mode + 1 it leaves after the tokens taken so far (0: the
                                     //   default, 1), and the values pushes kept
     u32 vtordisp_depth;

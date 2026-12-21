@@ -6975,7 +6975,7 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
                     defined_here = false;
                 }
                 bool reference_member = is_reference(s, declared);
-                Str member_name = placed && !defined_here && (!reference_member || outside != 0) ? mangled(e, decl, member_inst) : Str{};
+                Str member_name = placed && !defined_here && (!reference_member || outside != 0 || d.init == 0) ? mangled(e, decl, member_inst) : Str{};
                 if (member_name.len == 0) return fail(e, "a static member of a class template");
                 note_used(e->m, member_name, decl, member_inst, false);
                 if (reference_member) {

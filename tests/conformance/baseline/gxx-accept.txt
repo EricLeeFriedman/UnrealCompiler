@@ -4155,6 +4155,7 @@ template/qualttp9.C
 template/ref1.C
 template/ref10.C
 template/ref11.C
+template/ref2.C
 template/ref4.C
 template/ref6.C
 template/ref7.C
@@ -4221,6 +4222,7 @@ template/spec3.C
 template/spec34.C
 template/spec5.C
 template/spec6.C
+template/spec7.C
 template/spec9.C
 template/static11.C
 template/static12.C

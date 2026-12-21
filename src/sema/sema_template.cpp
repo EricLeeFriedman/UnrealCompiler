@@ -5738,6 +5738,39 @@ QualType apply_template(Sema* s, u32 tmpl, u32 parent, const TArg* args, u32 cou
     return result;
 }
 
+// For a member class template `tmpl` of a class template's instance `parent`: the template the
+// program writes for that instance alone, "template <> template <class U> struct A<int>::B
+// { ... };" (a ClassTemplate declared outside the class, whose qualifier names `parent`), with a
+// definition. 0 if there is none.
+static u32 member_class_template_specialization(Sema* s, u32 tmpl, u32 parent) {
+    const Parser* p = s->p;
+    if (parent == 0 || p->decls.data[tmpl].kind != DeclKind::ClassTemplate) return 0;
+    const Decl& primary = p->decls.data[tmpl];
+    if (primary.scope == 0 || p->scopes.data[primary.scope].kind != ScopeKind::Class) return 0;
+    for (u32 x = 1; x < p->decls.count; ++x) {
+        const Decl& xd = p->decls.data[x];
+        if (x == tmpl || xd.kind != DeclKind::ClassTemplate || xd.name != primary.name || xd.scope != primary.scope || xd.target == 0) continue;
+        if (xd.parent == p->scopes.data[xd.scope].owner || (xd.flags & (kDeclHidden | kDeclFriend)) || !(p->decls.data[xd.target].flags & kDeclDefinition)) continue;
+        // The qualifier is written between the "struct" and the name: "A<int>::".
+        u32 name = xd.tok;
+        if (name < 3 || !tok_is(s, name - 1, Tok::ColonColon)) continue;
+        u32 head = name - 1;
+        for (u32 back = 0; head > 0 && back < 64; ++back) {
+            Kw k = kw_at(s, head - 1);
+            if (k == Kw::class_ || k == Kw::struct_ || k == Kw::union_) break;
+            --head;
+        }
+        if (head == 0 || head >= name - 1) continue;
+        QualType type = 0;
+        bool is_namespace = false;
+        Why why = Why::None;
+        if (!read_qualifier(s, head, name - 1, Env{0, x}, &type, &is_namespace, &why) || is_namespace || type == 0 || is_unresolved(s, type)) continue;
+        const Type c = canonical_type(s, type);
+        if (c.kind == TypeKind::Record && c.d == parent) return x;
+    }
+    return 0;
+}
+
 bool inst_complete(Sema* s, u32 inst, Why* why) {
     const Parser* p = s->p;
     {
@@ -5788,6 +5821,10 @@ bool inst_complete(Sema* s, u32 inst, Why* why) {
         }
         first_bind = chosen.first_bind;
         bind_count = chosen.bind_count;
+    } else if (u32 own = member_class_template_specialization(s, copy.tmpl, copy.parent); own != 0) {
+        // A member class template the program defines for one instance of the class around it,
+        // "template <> template <class U> struct A<int>::B { ... }": that definition.
+        pattern = p->decls.data[own].target;
     } else if (ti->definition != 0) {
         pattern = p->decls.data[ti->definition].target;
     }

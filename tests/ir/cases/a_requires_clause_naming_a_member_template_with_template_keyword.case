@@ -1,0 +1,11 @@
+struct L { template <class T> struct mapping { T v; }; };
+template <class OL, class T> requires (sizeof(typename OL::template mapping<T>) > 4)
+void wide(OL, T);
+template <class T> requires (sizeof(L::template mapping<T>) > 4)
+void wide2(T);
+template <class OL, class T> constexpr int has_wide() { return requires(OL o, T t) { wide(o, t); } ? 1 : 0; }
+template <class T> constexpr int has_wide2() { return requires(T t) { wide2(t); } ? 1 : 0; }
+struct Wide { long a, b; };
+int run() {
+  return has_wide<L, Wide>() * 1000 + has_wide<L, int>() * 100 + has_wide2<Wide>() * 10 + has_wide2<int>();
+}

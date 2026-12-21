@@ -3844,6 +3844,8 @@ Expr decl_expr(Typer* t, u32 decl, u32 inst, u32 depth) {
 // The declaration a Name node names and the instance it is in. For a qualified name the
 // qualifier is read again: "A<int>::x" is x in that specialization, which the parser, with no
 // types, could not know. False if it is not known.
+static bool class_defined(Sema* s, u32 decl, u32 inst);
+
 bool resolve_name(Typer* t, const Node& n, u32* decl, u32* inst) {
     Sema* s = t->s;
     // A qualified name is looked up in what its qualifier names, whether or not the parser
@@ -3909,7 +3911,16 @@ bool resolve_name(Typer* t, const Node& n, u32* decl, u32* inst) {
                     return false;
                 }
                 Found found = lookup_in_class(s, c.a, c.d, ident, decl, inst, &why, 0);
-                if (found == Found::No) t->invalid = true;
+                if (found == Found::No) {
+                    t->invalid = true;
+                    // A name that no member of the class (or a base) has, "T::error" in an instance where T is a class known whole:
+                    // an error, where it is typed as written (not where it is only judged or asked about).
+                    if (t->body_inst != 0 && !(s->insts.data[t->body_inst].flags & (kInstDependent | kInstRaw)) &&
+                        (c.d == 0 || !(s->insts.data[c.d].flags & (kInstDependent | kInstRaw))) && name.kind == Tok::Identifier && ident == name.ident && !conversion && class_defined(s, c.a, c.d) &&
+                        !t->judging && !t->in_template && s->unevaluated == 0 && !s->p->lang_c && !tok_is(s, n.tok + 1, Tok::Less)) {
+                        sema_report(s, n.tok, DiagSeverity::Error, DiagCode::NoMember);
+                    }
+                }
                 if (found == Found::Yes && conversion) {
                     // (Of several conversion functions, which one the type names is not told here.)
                     const Decl& cd = s->p->decls.data[*decl];
@@ -4810,6 +4821,14 @@ static bool member_access_denied(Typer* t, u32 member, u32 named_class) {
     return true;
 }
 
+// Whether a class has a definition (an instance of a template that is only declared for its arguments has none).
+static bool class_defined(Sema* s, u32 decl, u32 inst) {
+    u32 def = 0;
+    u32 env = 0;
+    Why why = Why::None;
+    return class_pattern(s, decl, inst, &def, &env, &why) && def != 0;
+}
+
 bool member_decl(Typer* t, const Node& n, u32* decl, u32* inst, u32* quals, u8* category, u32 depth, u32* written_less = nullptr) {
     Sema* s = t->s;
     const PpToken& name = tok_at(s, n.tok);
@@ -4926,7 +4945,12 @@ bool member_decl(Typer* t, const Node& n, u32* decl, u32* inst, u32* quals, u8* 
         // could bring the member in at instantiation.)
         bool concrete = cls.inst == 0 && !decl_is_dependent(s, cls.decl) && !(s->p->scopes.data[s->p->decls.data[cls.decl].scope].flags & kScopeTemplated) &&
                         !(s->p->decls.data[cls.decl].flags & (kDeclTemplated | kDeclSpecialization));
-        if (plain_name && !using_enum && (!t->in_template || concrete) && !t->judging && t->body_inst == 0 && s->unevaluated == 0 && !s->p->lang_c) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::NoMember);
+        // (In an instance of a template: where the class is known whole, not a placeholder of arguments not known.)
+        bool in_instance = t->body_inst != 0 && !(s->insts.data[t->body_inst].flags & (kInstDependent | kInstRaw)) &&
+                           (cls.inst == 0 || !(s->insts.data[cls.inst].flags & (kInstDependent | kInstRaw)));
+        if (plain_name && !using_enum && (!t->in_template || concrete) && !t->judging && (t->body_inst == 0 || (in_instance && class_defined(s, cls.decl, cls.inst))) && s->unevaluated == 0 && !s->p->lang_c) {
+            sema_report(s, n.tok, DiagSeverity::Error, DiagCode::NoMember);
+        }
     }
     if (found == Found::Yes && name.kind == Tok::Identifier && !t->in_template && !t->judging && t->body_inst == 0 && s->unevaluated == 0 && !s->p->lang_c &&
         member_in_unrelated_bases(s, cls.decl, cls.inst, ident)) {
@@ -5333,6 +5357,18 @@ Expr call_object(Typer* t, u64 call, u32 callee, u32 argc, u32 depth, u32 object
                 if (argc < pointee.c || (argc > pointee.c && !(pointee.flags & (kTypeVariadic | kTypeNoProto)))) {
                     t->invalid = true;
                     return unknown();
+                }
+                if (t->judging && !any_list) {
+                    // (Judged: an argument that certainly does not convert to its parameter makes no call,
+                    // "f(p)" of a "const char*" for an object that converts to "void (*)(long)".)
+                    for (u32 i = 0; i < pointee.c && i < at; ++i) {
+                        QualType declared = canonical(s, s->type_lists.data[pointee.b + i]);
+                        if (args[i].type == 0 || is_unresolved(s, args[i].type) || is_unresolved(s, declared)) continue;
+                        if (expr_converts(s, args[i], declared) == 0) {
+                            t->invalid = true;
+                            return unknown();
+                        }
+                    }
                 }
                 return of_declared(s, pointee.a, false);
             }
@@ -7814,6 +7850,12 @@ Expr operator_expr(Typer* t, Tok op, u32 name, const Expr* operands, u32 count, 
                        (op == Tok::Minus && c0.kind != TypeKind::Pointer);
         if (mixed && no_pair) t->invalid = true;
     }
+    if (!any_class && !any_enum && t->judging && count == 2 && (op == Tok::Less || op == Tok::Greater || op == Tok::LessEqual || op == Tok::GreaterEqual)) {
+        // (Judged, std::nullptr_t against itself with an ordering: no such operator, "totally_ordered<std::nullptr_t>" is false.)
+        const Type c0 = canonical_type(s, operands[0].type);
+        const Type c1 = canonical_type(s, operands[1].type);
+        if (c0.kind == TypeKind::Builtin && c0.builtin == Builtin::NullPtr && c1.kind == TypeKind::Builtin && c1.builtin == Builtin::NullPtr) t->invalid = true;
+    }
     if (!any_class && !any_enum && t->judging && count == 2 && (op == Tok::Plus || op == Tok::Minus)) {
         // (Judged, a pointer to a class that is never defined: no arithmetic on it, "decltype(p + n)" of a "T*" with T incomplete.)
         for (u32 side = 0; side < 2; ++side) {
@@ -10081,6 +10123,9 @@ Expr conditional_of(Sema* s, const Expr& a, const Expr& b, bool* invalid) {
                         return conditional_of(s, prvalue(canonical(s, from_a.type) & ~kQualMask), prvalue(canonical(s, from_b.type) & ~kQualMask), invalid);
                     }
                 }
+                // (Neither made from the other, and no common scalar they convert to: ill-formed,
+                // "std::common_type_t<A, B>" of two unrelated classes is no type.)
+                *invalid = true;
             }
         }
         return unknown();
@@ -10556,6 +10601,23 @@ Expr fold_expr(Typer* t, u32 node, u32 depth) {
         bool plain = kinds[0] != TypeKind::Record && kinds[0] != TypeKind::Enum && kinds[1] != TypeKind::Record && kinds[1] != TypeKind::Enum;
         if (op == Tok::Comma && plain) {
             made = operands[1];
+            continue;
+        }
+        if (op == Tok::PeriodStar || op == Tok::ArrowStar) {
+            // "(object .* ... .* members)": the built-in selection of a data member, as "o.*m"
+            // and "p->*m" have it. (A member function, or a class's own operator, is not followed.)
+            const Type mc = canonical_type(s, operands[1].type);
+            Type oc = canonical_type(s, operands[0].type);
+            if (mc.kind != TypeKind::MemberPointer || type_of(s, canonical(s, mc.a)).kind == TypeKind::Function) return unknown();
+            u32 object_quals = qt_quals(canonical(s, operands[0].type));
+            if (op == Tok::ArrowStar) {
+                if (oc.kind != TypeKind::Pointer) return unknown();
+                object_quals = qt_quals(canonical(s, oc.a));
+                oc = canonical_type(s, oc.a);
+            }
+            if (oc.kind != TypeKind::Record) return unknown();
+            made = lvalue(canonical(s, mc.a) | (object_quals & (kQualConst | kQualVolatile)));
+            if (op == Tok::PeriodStar && operands[0].category != kLvalue) made.category = kXvalue;
             continue;
         }
         u64 key = t->op_key;

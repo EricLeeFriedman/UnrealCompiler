@@ -787,6 +787,7 @@ cpp0x/initlist111.C
 cpp0x/initlist112.C
 cpp0x/initlist113.C
 cpp0x/initlist115.C
+cpp0x/initlist118.C
 cpp0x/initlist119.C
 cpp0x/initlist120.C
 cpp0x/initlist121.C
@@ -1987,6 +1988,8 @@ cpp1z/constexpr-lambda4.C
 cpp1z/constexpr-lambda5.C
 cpp1z/constexpr-lambda9.C
 cpp1z/constexpr-ref2.C
+cpp1z/constexpr-template1.C
+cpp1z/constexpr-template2.C
 cpp1z/constexpr-tracking-const1.C
 cpp1z/conv-tmpl1.C
 cpp1z/cplusplus_1z.C
@@ -2000,6 +2003,7 @@ cpp1z/decomp20.C
 cpp1z/decomp28.C
 cpp1z/decomp31.C
 cpp1z/decomp33.C
+cpp1z/decomp36.C
 cpp1z/decomp38.C
 cpp1z/decomp40.C
 cpp1z/decomp44.C
@@ -2018,6 +2022,7 @@ cpp1z/fallthrough1.C
 cpp1z/fallthrough2.C
 cpp1z/fold-ice1.C
 cpp1z/fold-lambda2.C
+cpp1z/fold-lambda3.C
 cpp1z/fold10.C
 cpp1z/fold11.C
 cpp1z/fold4.C
@@ -2096,6 +2101,7 @@ cpp1z/nontype-auto4.C
 cpp1z/nontype-auto5.C
 cpp1z/nontype-auto8.C
 cpp1z/nontype-auto9.C
+cpp1z/nontype4.C
 cpp1z/nontype5.C
 cpp1z/pr110216.C
 cpp1z/pr78771.C
@@ -2442,6 +2448,9 @@ cpp2a/lambda-generic5.C
 cpp2a/lambda-generic6.C
 cpp2a/lambda-generic8.C
 cpp2a/lambda-generic9.C
+cpp2a/lambda-pack-init1.C
+cpp2a/lambda-pack-init3.C
+cpp2a/lambda-pack-init6.C
 cpp2a/lambda-requires1.C
 cpp2a/lambda-targ2a.C
 cpp2a/lambda-targ5.C

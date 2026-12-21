@@ -7958,6 +7958,68 @@ Val vector_logical(Emit* e, const Node& n, bool is_and, QualType type) {
     return v;
 }
 
+// "o.*m" and "p->*m" of a pointer to a data member (of type `held_type`): the member at the
+// offset it holds, in the part of the object that is of the class it names. `offset` is the
+// pointer's value, or is empty and read from `offset_node` once the object's part is found.
+static Val data_member_access(Emit* e, Tok op, Val object, Val offset, u32 offset_node, QualType held_type, QualType result_type) {
+    Sema* s = e->s;
+    // "o.*m" and "p->*m" of a pointer to a data member: the member at the offset it holds,
+    // in the part of the object that is of the class it names.
+    const Type mc = held_type != 0 ? canonical_type(s, held_type) : Type{};
+    Scalar data_held = held_type != 0 ? scalar_of(s, held_type) : Scalar{};
+    if (mc.kind != TypeKind::MemberPointer || canonical_type(s, mc.a).kind == TypeKind::Function || (data_held.kind != kInt && data_held.kind != kMember)) {
+        return fail(e, "a pointer to a member of this kind");
+    }
+    QualType object_class = object.type;
+    if (op == Tok::ArrowStar) {
+        if (canonical_type(s, object.type).kind != TypeKind::Pointer) return fail(e, "->* on something that is not a pointer");
+        object_class = canonical_type(s, object.type).a;
+    } else if (!object.is_lvalue) {
+        return fail(e, ".* on a temporary");
+    }
+    u64 base_offset = 0;
+    bool down = false;
+    bool by_vbtable = false;
+    QualType object_plain = canonical(s, object_class) & ~kQualMask;
+    QualType member_plain = canonical(s, mc.b) & ~kQualMask;
+    if (!class_offset(s, object_plain, member_plain, &base_offset, &down) || down) {
+        // (A virtual base's part: where the object's vbtable says.)
+        if (!in_virtual_base(s, object_plain, member_plain)) return fail(e, "a pointer to a member of a base whose place is not known");
+        by_vbtable = true;
+    }
+    Str base = by_vbtable ? virtual_base_part(e, object.text, object_plain, member_plain) : offset_address(e, object.text, base_offset);
+    if (e->why != nullptr) return Val{};
+    if (base.len == 0) return fail(e, "a pointer to a member of a virtual base whose place is not known");
+    if (offset.text.len == 0) offset = rvalue(e, offset_node);
+    if (e->why != nullptr) return Val{};
+    ensure_block(e);
+    if (data_held.kind == kMember) {
+        // (The virtual or the unspecified inheritance model: { offset, [vbptr offset,] vbtable index }.)
+        base = member_virtual_base(e, base, data_held, mc.b, offset.text);
+        if (e->why != nullptr) return Val{};
+        Str field = temp_name(e);
+        Str place = temp_name(e);
+        putf(e->out, "  %.*s = extractvalue %s %.*s, 0\n", S(field), reg_type(data_held), S(offset.text));
+        putf(e->out, "  %.*s = getelementptr inbounds i8, ptr %.*s, i32 %.*s\n", S(place), S(base), S(field));
+        Val member = {};
+        member.text = place;
+        member.type = result_type;
+        member.scalar = scalar_of(s, result_type);
+        member.is_lvalue = true;
+        return member;
+    }
+    Str wide = temp_name(e);
+    Str place = temp_name(e);
+    putf(e->out, "  %.*s = sext i32 %.*s to i64\n", S(wide), S(offset.text));
+    putf(e->out, "  %.*s = getelementptr inbounds i8, ptr %.*s, i64 %.*s\n", S(place), S(base), S(wide));
+    Val member = {};
+    member.text = place;
+    member.type = result_type;
+    member.scalar = scalar_of(s, result_type);
+    member.is_lvalue = true;
+    return member;
+}
+
 // Whether the node is an operator the program overloads: semantic analysis named a function.
 bool is_overloaded(Emit* e, u32 node) {
     u32 decl = 0;
@@ -7984,64 +8046,10 @@ Val binary_expr(Emit* e, u32 node) {
     if ((op == Tok::AmpAmp || op == Tok::PipePipe) && scalar_of(s, typed.type).kind == kVector) return vector_logical(e, n, op == Tok::AmpAmp, typed.type);
     if (op == Tok::AmpAmp || op == Tok::PipePipe) return logical(e, n, op == Tok::AmpAmp, typed.type);
     if ((op == Tok::ArrowStar || op == Tok::PeriodStar) && typed.type != 0) {
-        // "o.*m" and "p->*m" of a pointer to a data member: the member at the offset it holds,
-        // in the part of the object that is of the class it names.
         Expr held = body_expr(&e->typer, n.last);
-        const Type mc = held.type != 0 ? canonical_type(s, held.type) : Type{};
-        Scalar data_held = held.type != 0 ? scalar_of(s, held.type) : Scalar{};
-        if (mc.kind != TypeKind::MemberPointer || canonical_type(s, mc.a).kind == TypeKind::Function || (data_held.kind != kInt && data_held.kind != kMember)) {
-            return fail(e, "a pointer to a member of this kind");
-        }
         Val object = op == Tok::ArrowStar ? arrow_star_object(e, n.first) : expr(e, n.first);
         if (e->why != nullptr) return Val{};
-        QualType object_class = object.type;
-        if (op == Tok::ArrowStar) {
-            if (canonical_type(s, object.type).kind != TypeKind::Pointer) return fail(e, "->* on something that is not a pointer");
-            object_class = canonical_type(s, object.type).a;
-        } else if (!object.is_lvalue) {
-            return fail(e, ".* on a temporary");
-        }
-        u64 base_offset = 0;
-        bool down = false;
-        bool by_vbtable = false;
-        QualType object_plain = canonical(s, object_class) & ~kQualMask;
-        QualType member_plain = canonical(s, mc.b) & ~kQualMask;
-        if (!class_offset(s, object_plain, member_plain, &base_offset, &down) || down) {
-            // (A virtual base's part: where the object's vbtable says.)
-            if (!in_virtual_base(s, object_plain, member_plain)) return fail(e, "a pointer to a member of a base whose place is not known");
-            by_vbtable = true;
-        }
-        Str base = by_vbtable ? virtual_base_part(e, object.text, object_plain, member_plain) : offset_address(e, object.text, base_offset);
-        if (e->why != nullptr) return Val{};
-        if (base.len == 0) return fail(e, "a pointer to a member of a virtual base whose place is not known");
-        Val offset = rvalue(e, n.last);
-        if (e->why != nullptr) return Val{};
-        ensure_block(e);
-        if (data_held.kind == kMember) {
-            // (The virtual or the unspecified inheritance model: { offset, [vbptr offset,] vbtable index }.)
-            base = member_virtual_base(e, base, data_held, mc.b, offset.text);
-            if (e->why != nullptr) return Val{};
-            Str field = temp_name(e);
-            Str place = temp_name(e);
-            putf(e->out, "  %.*s = extractvalue %s %.*s, 0\n", S(field), reg_type(data_held), S(offset.text));
-            putf(e->out, "  %.*s = getelementptr inbounds i8, ptr %.*s, i32 %.*s\n", S(place), S(base), S(field));
-            Val member = {};
-            member.text = place;
-            member.type = typed.type;
-            member.scalar = scalar_of(s, typed.type);
-            member.is_lvalue = true;
-            return member;
-        }
-        Str wide = temp_name(e);
-        Str place = temp_name(e);
-        putf(e->out, "  %.*s = sext i32 %.*s to i64\n", S(wide), S(offset.text));
-        putf(e->out, "  %.*s = getelementptr inbounds i8, ptr %.*s, i64 %.*s\n", S(place), S(base), S(wide));
-        Val member = {};
-        member.text = place;
-        member.type = typed.type;
-        member.scalar = scalar_of(s, typed.type);
-        member.is_lvalue = true;
-        return member;
+        return data_member_access(e, op, object, Val{}, n.last, held.type, typed.type);
     }
     bool compares = op == Tok::EqualEqual || op == Tok::ExclaimEqual || op == Tok::Less || op == Tok::Greater || op == Tok::LessEqual || op == Tok::GreaterEqual;
     Val a = compares ? pointer_operand(e, n.first, n.last) : rvalue(e, n.first);
@@ -8815,6 +8823,28 @@ static void fold_step(Emit* e, u32 node, Tok op, Expr* so_far, Val* made, const 
     Val rv = before ? *made : one;
     if (left.type == 0 || right.type == 0) {
         fail(e, "a fold over something with no type");
+        return;
+    }
+    if (op == Tok::PeriodStar || op == Tok::ArrowStar) {
+        // "(object .* ... .* members)": each pointer to a data member takes the member of what
+        // is made so far.
+        const Type mc = canonical_type(s, right.type);
+        if (mc.kind != TypeKind::MemberPointer || canonical_type(s, mc.a).kind == TypeKind::Function) {
+            fail(e, "a fold over pointers to members of this kind");
+            return;
+        }
+        Val object = lv;
+        Val offset = rv;
+        if (op == Tok::ArrowStar && object.is_lvalue) object = load(e, object);
+        if (offset.is_lvalue) offset = load(e, offset);
+        if (e->why != nullptr) return;
+        QualType result_type = canonical(s, mc.a) | (qt_quals(canonical(s, left.type)) & kQualMask);
+        *made = data_member_access(e, op, object, offset, 0, right.type, result_type);
+        if (e->why != nullptr) return;
+        Expr result = {};
+        result.type = result_type;
+        result.category = kLvalue;
+        *so_far = result;
         return;
     }
     bool arith = op == Tok::Plus || op == Tok::Minus || op == Tok::Star || op == Tok::Slash || op == Tok::Percent || op == Tok::Amp || op == Tok::Pipe ||

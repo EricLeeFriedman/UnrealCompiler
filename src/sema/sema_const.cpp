@@ -9400,7 +9400,14 @@ bool braced_object_arg(Sema* s, QualType record, const TArg& in, TArg* out) {
     own.data = push_array<Value>(&s->scratch, own.cap);
     Eval e = {s, Env{inst, 0}, Why::None, nullptr, 0, &own};
     bool ok = true;
-    for (u32 c = p->nodes.data[node].first; c != 0 && ok; c = p->nodes.data[c].next) {
+    Value object = {};
+    // (An aggregate: its members from the list as a declaration's would, with designators, lists
+    // of their own and braces left out.)
+    bool aggregate = plain_aggregate(s, record);
+    if (aggregate) {
+        ok = aggregate_object(&e, record, p->nodes.data[node].first, &object, 0) && keep_result(&e, &object, ~0u);
+    }
+    for (u32 c = p->nodes.data[node].first; !aggregate && c != 0 && ok; c = p->nodes.data[c].next) {
         NodeKind kind = p->nodes.data[c].kind;
         if (argc == kMaxElements || kind == NodeKind::Designator || kind == NodeKind::InitList || kind == NodeKind::Pack) {
             ok = false;
@@ -9411,8 +9418,7 @@ bool braced_object_arg(Sema* s, QualType record, const TArg& in, TArg* out) {
         typed[argc].category = kPrvalue;
         ++argc;
     }
-    Value object = {};
-    ok = ok && construct(&e, record, argc != 0 ? args : nullptr, argc != 0 ? typed : nullptr, argc, &object, 0) && keep_result(&e, &object, ~0u);
+    if (!aggregate) ok = ok && construct(&e, record, argc != 0 ? args : nullptr, argc != 0 ? typed : nullptr, argc, &object, 0) && keep_result(&e, &object, ~0u);
     temp_end(temp);
     if (!ok) return false;
     *out = {};

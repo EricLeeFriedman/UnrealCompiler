@@ -1500,6 +1500,7 @@ CodeGenCXX/decl-ref-inheritance.cpp
 CodeGenCXX/decl-ref-init.cpp
 CodeGenCXX/default-arg-temps.cpp
 CodeGenCXX/default-arguments-with-immediate.cpp
+CodeGenCXX/default-arguments.cpp
 CodeGenCXX/default-constructor-for-members.cpp
 CodeGenCXX/defaulted-template-alias.cpp
 CodeGenCXX/defaulted_equality_ignore_unnamed_bitfields.cpp
@@ -1584,6 +1585,7 @@ CodeGenCXX/gh62818.cpp
 CodeGenCXX/global-array-destruction.cpp
 CodeGenCXX/global-dtor-no-atexit.cpp
 CodeGenCXX/global-init-darwin.cpp
+CodeGenCXX/global-init.cpp
 CodeGenCXX/globalinit-loc.cpp
 CodeGenCXX/goto.cpp
 CodeGenCXX/ignored-bitfield-conditional.cpp

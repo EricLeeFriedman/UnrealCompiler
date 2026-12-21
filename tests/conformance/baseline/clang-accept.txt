@@ -440,6 +440,7 @@ SemaCXX/overload-value-dep-arg.cpp
 SemaCXX/overloaded-builtin-operators-0x.cpp
 SemaCXX/override-in-system-header.cpp
 SemaCXX/placement-new-ms-__noop.cpp
+SemaCXX/pr50497-crash-typeid.cpp
 SemaCXX/pr62174.cpp
 SemaCXX/pr98102.cpp
 SemaCXX/pragma-pack.cpp

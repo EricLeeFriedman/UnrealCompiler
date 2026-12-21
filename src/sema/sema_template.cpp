@@ -4305,7 +4305,19 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
     }
     // A parameter nothing was deduced for takes its default argument; one that has none
     // cannot be deduced, and the template does not take the call.
-    if (int filled = deduce_defaults(s, &d, tmpl, parent); filled != 1) return filled;
+    if (int filled = deduce_defaults(s, &d, tmpl, parent); filled != 1) {
+        // (Not where a parameter is of a type that is not worked out, "__simd_vector<T, N>" of a
+        // vector-extension alias: the argument may well deduce what is left.)
+        if (filled == 0) {
+            for (u32 i = 0; i < argc && i < ft.c; ++i) {
+                if (is_unresolved(s, s->type_lists.data[ft.b + i]) && args[i].type != 0 && !is_unresolved(s, args[i].type) &&
+                    canonical_type(s, args[i].type).kind == TypeKind::Vector) {
+                    return -1;
+                }
+            }
+        }
+        return filled;
+    }
     u32 inst = shared_temp_inst(s, tmpl, parent, d.slots, d.count);
     // Its constraints, with the arguments in place: a parameter written with a concept,
     // "template <C T>", then the requires-clauses.

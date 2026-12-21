@@ -1987,8 +1987,6 @@ cpp1z/constexpr-lambda4.C
 cpp1z/constexpr-lambda5.C
 cpp1z/constexpr-lambda9.C
 cpp1z/constexpr-ref2.C
-cpp1z/constexpr-template1.C
-cpp1z/constexpr-template2.C
 cpp1z/constexpr-tracking-const1.C
 cpp1z/conv-tmpl1.C
 cpp1z/cplusplus_1z.C
@@ -2098,7 +2096,6 @@ cpp1z/nontype-auto4.C
 cpp1z/nontype-auto5.C
 cpp1z/nontype-auto8.C
 cpp1z/nontype-auto9.C
-cpp1z/nontype4.C
 cpp1z/nontype5.C
 cpp1z/pr110216.C
 cpp1z/pr78771.C

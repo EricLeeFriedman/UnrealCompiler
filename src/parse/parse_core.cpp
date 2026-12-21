@@ -227,6 +227,15 @@ void pragma_pointers_to_members(Parser* p, const PpToken* t, u32 count) {
     }
 }
 
+// "#pragma unused(a, b)": the names it says are used.
+void pragma_unused(Parser* p, const PpToken* t, u32 count) {
+    const u32* words = p->keywords->words;
+    if (count < 3 || t[0].kind != Tok::Identifier || t[0].ident != words[kWord_unused_pragma] || t[1].kind != Tok::LParen) return;
+    for (u32 i = 2; i < count; ++i) {
+        if (t[i].kind == Tok::Identifier) p->pragma_unused.push(t[i].ident);
+    }
+}
+
 }  // namespace
 
 // ---- set up ---------------------------------------------------------------------------------
@@ -256,6 +265,7 @@ void take_tokens(Parser* p, u32 from) {
                 pragma_pack(p, &pack, pp->out.data + pragma_first, i - pragma_first);
                 pragma_vtordisp(p, pp->out.data + pragma_first, i - pragma_first);
                 pragma_pointers_to_members(p, pp->out.data + pragma_first, i - pragma_first);
+                pragma_unused(p, pp->out.data + pragma_first, i - pragma_first);
                 // What the object file tells the linker: kept for the module.
                 const PpToken& word = pp->out.data[pragma_first];
                 const u32* words = keywords->words;
@@ -355,6 +365,7 @@ void parser_begin(Parser* p, Pp* pp) {
     p->packs.init(&p->arena);
     p->vtordisps.init(&p->arena);
     p->ptms.init(&p->arena);
+    p->pragma_unused.init(&p->arena);
     p->vtordisp_value = 0;
     p->vtordisp_depth = 0;
     p->linker_pragmas.init(&p->arena);
@@ -726,9 +737,12 @@ static void parse_aligned_operands(Parser* p, u32 first, u32 last) {
     if (p->tentative != 0) return;
     for (u32 i = first; i + 3 < last; ++i) {
         if (p->toks.data[i].kind != Tok::Identifier || p->toks.data[i + 1].kind != Tok::LParen) continue;
-        if (p->toks.data[i + 3].kind == Tok::RParen) continue;  // (a number or a name alone: read from its token)
         Str name = pp_spelling(p->pp, &p->arena, p->toks.data[i]);
-        if (!str_eq(name, str_lit("aligned")) && !str_eq(name, str_lit("__aligned__"))) continue;
+        // (The size of a vector too, "ext_vector_type(N)" of an alias template, where a name alone is
+        // the template's parameter or a constant.)
+        bool vector = str_eq(name, str_lit("vector_size")) || str_eq(name, str_lit("__vector_size__")) || str_eq(name, str_lit("ext_vector_type")) || str_eq(name, str_lit("__ext_vector_type__"));
+        if (p->toks.data[i + 3].kind == Tok::RParen && !(vector && p->toks.data[i + 2].kind == Tok::Identifier)) continue;  // (a number or a name alone: read from its token)
+        if (!vector && !str_eq(name, str_lit("aligned")) && !str_eq(name, str_lit("__aligned__"))) continue;
         u32 saved_pos = p->pos;
         p->pos = i + 2;
         Mark mark = look_begin(p);

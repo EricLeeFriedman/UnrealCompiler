@@ -751,6 +751,7 @@ TEST(warning_flags_turn_warnings_on_and_off_in_order) {
     w = sema_apply_warning_flag(w, str_lit("-Wno-unused-variable"));
     CHECK((w & kWarnUnusedVariable) == 0);
     w = sema_apply_warning_flag(w, str_lit("-Wno-format"));
+    w = sema_apply_warning_flag(w, str_lit("-Wno-unused-label"));
     CHECK_EQ(w, 0u);
     w = sema_apply_warning_flag(w, str_lit("-Wunused"));
     CHECK((w & kWarnUnusedVariable) != 0);

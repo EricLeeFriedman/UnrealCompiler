@@ -207,6 +207,7 @@ CXX/temp/temp.decls/temp.variadic/example-function.cpp
 CXX/temp/temp.decls/temp.variadic/example-tuple.cpp
 CXX/temp/temp.decls/temp.variadic/injected-class-name.cpp
 CXX/temp/temp.decls/temp.variadic/p1.cpp
+CXX/temp/temp.decls/temp.variadic/p2.cpp
 CXX/temp/temp.decls/temp.variadic/partial-ordering.cpp
 CXX/temp/temp.decls/temp.variadic/sizeofpack.cpp
 CXX/temp/temp.deduct.guide/p2.cpp
@@ -546,6 +547,7 @@ SemaCXX/coroutine-dealloc.cpp
 SemaCXX/coroutine-no-move-ctor.cpp
 SemaCXX/crash-GH10518.cpp
 SemaCXX/crash-GH121274.cpp
+SemaCXX/cv-unqual-rvalues.cpp
 SemaCXX/cxx0x-constexpr-const.cpp
 SemaCXX/cxx11-unused.cpp
 SemaCXX/cxx1z-init-statement.cpp
@@ -671,6 +673,7 @@ SemaCXX/warn-new-overaligned-2.cpp
 SemaCXX/warn-throw-out-noexcept-coro.cpp
 SemaCXX/warn-unsequenced-coro.cpp
 SemaCXX/warn-unused-local-typedef-x86asm.cpp
+SemaCXX/warn-unused-parameters.cpp
 SemaCXX/warn-unused-private-field-delayed-template.cpp
 SemaTemplate/PR25708.cpp
 SemaTemplate/PR77189.cpp
@@ -731,6 +734,7 @@ SemaTemplate/operator-function-id-template.cpp
 SemaTemplate/overload-uneval.cpp
 SemaTemplate/partial-order.cpp
 SemaTemplate/pragma-ms_struct.cpp
+SemaTemplate/recursive-template-instantiation.cpp
 SemaTemplate/sugar-crashes.cpp
 SemaTemplate/temp-param-subst-linear.cpp
 SemaTemplate/template-args-deduction-aggregates.cpp

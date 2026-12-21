@@ -28,3 +28,11 @@ int use() {
            t1(1) + t2(2) + t3<int>()() + TS<int>().m(3) + S().member() + (int)S().const_member() + S::static_member() + S().dec() +
            (int)sizeof(f9());
 }
+// The same without a deduced return type, to see what changes.
+int g1() { return [](int x) { return x * 2; }(1); }
+int g2() { static int c; return [] { static int in; return ++in; }() + c; }
+template <class T> int g3() { return [] { static int s; return ++s; }(); }
+auto g4() { return [](int x) { return x * 2; }; }
+auto g5() { return []() { return 1; }; }
+inline auto g6() { return [] { static int z; return ++z; }; }
+int use2() { return g1() + g2() + g3<int>() + g4()(1) + g5()() + g6()(); }

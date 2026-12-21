@@ -478,6 +478,7 @@ cpp0x/constexpr-stmtexpr2.C
 cpp0x/constexpr-switch.C
 cpp0x/constexpr-switch2.C
 cpp0x/constexpr-synth1.C
+cpp0x/constexpr-targ2.C
 cpp0x/constexpr-targ3.C
 cpp0x/constexpr-temp1.C
 cpp0x/constexpr-temp2.C
@@ -4274,6 +4275,7 @@ template/typedef12.C
 template/typedef14.C
 template/typedef15.C
 template/typedef16.C
+template/typedef17.C
 template/typedef18.C
 template/typedef21.C
 template/typedef23.C
@@ -4576,6 +4578,7 @@ torture/pr90982.C
 torture/pr91155.C
 torture/pr91270.C
 torture/pr91280.C
+torture/pr92421.C
 torture/pr94202.C
 torture/pr94216.C
 torture/pr95548.C

@@ -1,0 +1,11 @@
+typedef int (function_type)(int) const;
+struct Base {
+    virtual function_type f = 0;
+};
+struct Derived : Base {
+    int f(int x) const { return x + 1; }
+};
+int run() {
+    Derived d;
+    return d.f(5);
+}

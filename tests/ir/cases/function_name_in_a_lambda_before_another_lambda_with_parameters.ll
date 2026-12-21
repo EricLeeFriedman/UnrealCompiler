@@ -62,7 +62,7 @@ L1:
   store ptr %v24, ptr %m2, align 8
   call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m1, ptr align 8 %m2, i64 8, i1 false)
   %t5 = load i64, ptr %m1, align 8
-  %t6 = call i32 @"??$find@V<lambda_2>@?0??f@S@@QEAAHPEAH_N@Z@@@YAHHV<lambda_2>@?0??f@S@@QEAAHPEAH_N@Z@@Z"(i32 %t4, i64 %t5)
+  %t6 = call i32 @"??$find@V<lambda_2>@?4??f@S@@QEAAHPEAH_N@Z@@@YAHHV<lambda_2>@?4??f@S@@QEAAHPEAH_N@Z@@Z"(i32 %t4, i64 %t5)
   %t7 = icmp ne i32 %t6, 0
   %t8 = xor i1 %t7, true
   br i1 %t8, label %L3, label %L4
@@ -85,7 +85,7 @@ L0:
   ret i32 %t0
 }
 
-define linkonce_odr dso_local i32 @"??$find@V<lambda_2>@?0??f@S@@QEAAHPEAH_N@Z@@@YAHHV<lambda_2>@?0??f@S@@QEAAHPEAH_N@Z@@Z"(i32 %a0, i64 %a1) comdat {
+define linkonce_odr dso_local i32 @"??$find@V<lambda_2>@?4??f@S@@QEAAHPEAH_N@Z@@@YAHHV<lambda_2>@?4??f@S@@QEAAHPEAH_N@Z@@Z"(i32 %a0, i64 %a1) comdat {
 L0:
   %v12 = alloca i32, align 4
   %v13 = alloca [8 x i8], align 8
@@ -103,7 +103,7 @@ L3:
   ret i32 %t2
 }
 
-$"??$find@V<lambda_2>@?0??f@S@@QEAAHPEAH_N@Z@@@YAHHV<lambda_2>@?0??f@S@@QEAAHPEAH_N@Z@@Z" = comdat any
+$"??$find@V<lambda_2>@?4??f@S@@QEAAHPEAH_N@Z@@@YAHHV<lambda_2>@?4??f@S@@QEAAHPEAH_N@Z@@Z" = comdat any
 
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 

@@ -56,10 +56,10 @@ L0:
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %v83, ptr align 1 %m1, i64 1, i1 false)
   %t0 = call i32 @"?Draw@Grid@@QEBAHXZ"(ptr %v79)
   %t1 = mul nsw i32 %t0, 100
-  %t2 = call i32 @"??$pick@V<lambda_1>@?0??run@@YAHXZ@@@YAHAEAV<lambda_1>@?0??run@@YAHXZ@@Z"(ptr %v80)
+  %t2 = call i32 @"??$pick@V<lambda_1>@?1??run@@YAHXZ@@@YAHAEAV<lambda_1>@?1??run@@YAHXZ@@Z"(ptr %v80)
   %t3 = mul nsw i32 %t2, 10
   %t4 = add nsw i32 %t1, %t3
-  %t5 = call i32 @"??$pick@V<lambda_2>@?0??run@@YAHXZ@@@YAHAEAV<lambda_2>@?0??run@@YAHXZ@@Z"(ptr %v83)
+  %t5 = call i32 @"??$pick@V<lambda_2>@?1??run@@YAHXZ@@@YAHAEAV<lambda_2>@?1??run@@YAHXZ@@Z"(ptr %v83)
   %t6 = add nsw i32 %t4, %t5
   ret i32 %t6
 }
@@ -132,32 +132,32 @@ L0:
   %t0 = load ptr, ptr %this.addr, align 8
   store ptr %t0, ptr %m0, align 8
   call void @llvm.memcpy.p0.p0.i64(ptr align 8 %v75, ptr align 8 %m0, i64 8, i1 false)
-  %t1 = call ptr @"??$?0V<lambda_1>@?0??Draw@Grid@@QEBAHXZ@@?$Ref@$$A6A?AUV@@AEBU1@@Z@@QEAA@AEAV<lambda_1>@?0??Draw@Grid@@QEBAHXZ@@Z"(ptr %m1, ptr %v75)
+  %t1 = call ptr @"??$?0V<lambda_1>@?1??Draw@Grid@@QEBAHXZ@@?$Ref@$$A6A?AUV@@AEBU1@@Z@@QEAA@AEAV<lambda_1>@?1??Draw@Grid@@QEBAHXZ@@Z"(ptr %m1, ptr %v75)
   %t2 = call i32 @"?use@@YAHU?$Ref@$$A6A?AUV@@AEBU1@@Z@@@Z"(ptr %m1)
   ret i32 %t2
 }
 
 $"?Draw@Grid@@QEBAHXZ" = comdat any
 
-define linkonce_odr dso_local i32 @"??$pick@V<lambda_1>@?0??run@@YAHXZ@@@YAHAEAV<lambda_1>@?0??run@@YAHXZ@@Z"(ptr %a0) comdat {
+define linkonce_odr dso_local i32 @"??$pick@V<lambda_1>@?1??run@@YAHXZ@@@YAHAEAV<lambda_1>@?1??run@@YAHXZ@@Z"(ptr %a0) comdat {
 L0:
   %v68 = alloca ptr, align 8
   store ptr %a0, ptr %v68, align 8
   ret i32 2
 }
 
-$"??$pick@V<lambda_1>@?0??run@@YAHXZ@@@YAHAEAV<lambda_1>@?0??run@@YAHXZ@@Z" = comdat any
+$"??$pick@V<lambda_1>@?1??run@@YAHXZ@@@YAHAEAV<lambda_1>@?1??run@@YAHXZ@@Z" = comdat any
 
-define linkonce_odr dso_local i32 @"??$pick@V<lambda_2>@?0??run@@YAHXZ@@@YAHAEAV<lambda_2>@?0??run@@YAHXZ@@Z"(ptr %a0) comdat {
+define linkonce_odr dso_local i32 @"??$pick@V<lambda_2>@?1??run@@YAHXZ@@@YAHAEAV<lambda_2>@?1??run@@YAHXZ@@Z"(ptr %a0) comdat {
 L0:
   %v64 = alloca ptr, align 8
   store ptr %a0, ptr %v64, align 8
   ret i32 1
 }
 
-$"??$pick@V<lambda_2>@?0??run@@YAHXZ@@@YAHAEAV<lambda_2>@?0??run@@YAHXZ@@Z" = comdat any
+$"??$pick@V<lambda_2>@?1??run@@YAHXZ@@@YAHAEAV<lambda_2>@?1??run@@YAHXZ@@Z" = comdat any
 
-define linkonce_odr dso_local ptr @"??$?0V<lambda_1>@?0??Draw@Grid@@QEBAHXZ@@?$Ref@$$A6A?AUV@@AEBU1@@Z@@QEAA@AEAV<lambda_1>@?0??Draw@Grid@@QEBAHXZ@@Z"(ptr %this, ptr %a0) comdat {
+define linkonce_odr dso_local ptr @"??$?0V<lambda_1>@?1??Draw@Grid@@QEBAHXZ@@?$Ref@$$A6A?AUV@@AEBU1@@Z@@QEAA@AEAV<lambda_1>@?1??Draw@Grid@@QEBAHXZ@@Z"(ptr %this, ptr %a0) comdat {
 L0:
   %this.addr = alloca ptr, align 8
   %v55 = alloca ptr, align 8
@@ -168,14 +168,14 @@ L0:
   %t2 = load ptr, ptr %v55, align 8
   store ptr %t2, ptr %t1, align 8
   %t3 = getelementptr inbounds i8, ptr %t1, i64 8
-  store ptr @"??$thunk@V<lambda_1>@?0??Draw@Grid@@QEBAHXZ@@?$Ref@$$A6A?AUV@@AEBU1@@Z@@SA?AUV@@PEAXAEBU1@@Z", ptr %t3, align 8
+  store ptr @"??$thunk@V<lambda_1>@?1??Draw@Grid@@QEBAHXZ@@?$Ref@$$A6A?AUV@@AEBU1@@Z@@SA?AUV@@PEAXAEBU1@@Z", ptr %t3, align 8
   %t4 = load ptr, ptr %this.addr, align 8
   ret ptr %t4
 }
 
-$"??$?0V<lambda_1>@?0??Draw@Grid@@QEBAHXZ@@?$Ref@$$A6A?AUV@@AEBU1@@Z@@QEAA@AEAV<lambda_1>@?0??Draw@Grid@@QEBAHXZ@@Z" = comdat any
+$"??$?0V<lambda_1>@?1??Draw@Grid@@QEBAHXZ@@?$Ref@$$A6A?AUV@@AEBU1@@Z@@QEAA@AEAV<lambda_1>@?1??Draw@Grid@@QEBAHXZ@@Z" = comdat any
 
-define linkonce_odr dso_local void @"??$thunk@V<lambda_1>@?0??Draw@Grid@@QEBAHXZ@@?$Ref@$$A6A?AUV@@AEBU1@@Z@@SA?AUV@@PEAXAEBU1@@Z"(ptr sret([16 x i8]) align 8 %ret, ptr %a0, ptr %a1) comdat {
+define linkonce_odr dso_local void @"??$thunk@V<lambda_1>@?1??Draw@Grid@@QEBAHXZ@@?$Ref@$$A6A?AUV@@AEBU1@@Z@@SA?AUV@@PEAXAEBU1@@Z"(ptr sret([16 x i8]) align 8 %ret, ptr %a0, ptr %a1) comdat {
 L0:
   %v50 = alloca ptr, align 8
   %v51 = alloca ptr, align 8
@@ -187,7 +187,7 @@ L0:
   ret void
 }
 
-$"??$thunk@V<lambda_1>@?0??Draw@Grid@@QEBAHXZ@@?$Ref@$$A6A?AUV@@AEBU1@@Z@@SA?AUV@@PEAXAEBU1@@Z" = comdat any
+$"??$thunk@V<lambda_1>@?1??Draw@Grid@@QEBAHXZ@@?$Ref@$$A6A?AUV@@AEBU1@@Z@@SA?AUV@@PEAXAEBU1@@Z" = comdat any
 
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 

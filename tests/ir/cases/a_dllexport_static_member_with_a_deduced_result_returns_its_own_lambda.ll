@@ -11,7 +11,7 @@ L0:
   store i32 %t0, ptr %m1, align 4
   call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m0, ptr align 4 %m1, i64 4, i1 false)
   %t1 = load i32, ptr %m0, align 4
-  call void @"??$make@V<lambda_1>@?0??OnThread@PromiseUtil@@SA@H@Z@@@YA?AU?$box@V<lambda_1>@?0??OnThread@PromiseUtil@@SA@H@Z@@@V<lambda_1>@?0??OnThread@PromiseUtil@@SA@H@Z@@Z"(ptr sret([4 x i8]) align 4 %ret, i32 %t1)
+  call void @"??$make@V<lambda_1>@?1??OnThread@PromiseUtil@@SA@H@Z@@@YA?AU?$box@V<lambda_1>@?1??OnThread@PromiseUtil@@SA@H@Z@@@V<lambda_1>@?1??OnThread@PromiseUtil@@SA@H@Z@@Z"(ptr sret([4 x i8]) align 4 %ret, i32 %t1)
   ret void
 }
 
@@ -25,7 +25,7 @@ L0:
   store i32 %t0, ptr %m1, align 4
   call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m0, ptr align 4 %m1, i64 4, i1 false)
   %t1 = load i32, ptr %m0, align 4
-  call void @"??$make@V<lambda_1>@?0??Twice@PromiseUtil@@SA@H@Z@@@YA?AU?$box@V<lambda_1>@?0??Twice@PromiseUtil@@SA@H@Z@@@V<lambda_1>@?0??Twice@PromiseUtil@@SA@H@Z@@Z"(ptr sret([4 x i8]) align 4 %ret, i32 %t1)
+  call void @"??$make@V<lambda_1>@?1??Twice@PromiseUtil@@SA@H@Z@@@YA?AU?$box@V<lambda_1>@?1??Twice@PromiseUtil@@SA@H@Z@@@V<lambda_1>@?1??Twice@PromiseUtil@@SA@H@Z@@Z"(ptr sret([4 x i8]) align 4 %ret, i32 %t1)
   ret void
 }
 
@@ -80,7 +80,7 @@ L0:
   ret i32 %t3
 }
 
-define linkonce_odr dso_local void @"??$make@V<lambda_1>@?0??OnThread@PromiseUtil@@SA@H@Z@@@YA?AU?$box@V<lambda_1>@?0??OnThread@PromiseUtil@@SA@H@Z@@@V<lambda_1>@?0??OnThread@PromiseUtil@@SA@H@Z@@Z"(ptr sret([4 x i8]) align 4 %ret, i32 %a0) comdat {
+define linkonce_odr dso_local void @"??$make@V<lambda_1>@?1??OnThread@PromiseUtil@@SA@H@Z@@@YA?AU?$box@V<lambda_1>@?1??OnThread@PromiseUtil@@SA@H@Z@@@V<lambda_1>@?1??OnThread@PromiseUtil@@SA@H@Z@@Z"(ptr sret([4 x i8]) align 4 %ret, i32 %a0) comdat {
 L0:
   %v17 = alloca [4 x i8], align 4
   store i32 %a0, ptr %v17, align 4
@@ -89,9 +89,9 @@ L0:
   ret void
 }
 
-$"??$make@V<lambda_1>@?0??OnThread@PromiseUtil@@SA@H@Z@@@YA?AU?$box@V<lambda_1>@?0??OnThread@PromiseUtil@@SA@H@Z@@@V<lambda_1>@?0??OnThread@PromiseUtil@@SA@H@Z@@Z" = comdat any
+$"??$make@V<lambda_1>@?1??OnThread@PromiseUtil@@SA@H@Z@@@YA?AU?$box@V<lambda_1>@?1??OnThread@PromiseUtil@@SA@H@Z@@@V<lambda_1>@?1??OnThread@PromiseUtil@@SA@H@Z@@Z" = comdat any
 
-define linkonce_odr dso_local void @"??$make@V<lambda_1>@?0??Twice@PromiseUtil@@SA@H@Z@@@YA?AU?$box@V<lambda_1>@?0??Twice@PromiseUtil@@SA@H@Z@@@V<lambda_1>@?0??Twice@PromiseUtil@@SA@H@Z@@Z"(ptr sret([4 x i8]) align 4 %ret, i32 %a0) comdat {
+define linkonce_odr dso_local void @"??$make@V<lambda_1>@?1??Twice@PromiseUtil@@SA@H@Z@@@YA?AU?$box@V<lambda_1>@?1??Twice@PromiseUtil@@SA@H@Z@@@V<lambda_1>@?1??Twice@PromiseUtil@@SA@H@Z@@Z"(ptr sret([4 x i8]) align 4 %ret, i32 %a0) comdat {
 L0:
   %v17 = alloca [4 x i8], align 4
   store i32 %a0, ptr %v17, align 4
@@ -100,7 +100,7 @@ L0:
   ret void
 }
 
-$"??$make@V<lambda_1>@?0??Twice@PromiseUtil@@SA@H@Z@@@YA?AU?$box@V<lambda_1>@?0??Twice@PromiseUtil@@SA@H@Z@@@V<lambda_1>@?0??Twice@PromiseUtil@@SA@H@Z@@Z" = comdat any
+$"??$make@V<lambda_1>@?1??Twice@PromiseUtil@@SA@H@Z@@@YA?AU?$box@V<lambda_1>@?1??Twice@PromiseUtil@@SA@H@Z@@@V<lambda_1>@?1??Twice@PromiseUtil@@SA@H@Z@@Z" = comdat any
 
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 

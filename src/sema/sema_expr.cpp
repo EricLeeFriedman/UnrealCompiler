@@ -15215,7 +15215,12 @@ bool binding_of(Typer* t, u32 binding, BindingOf* out) {
     for (u32 depth = 0; depth < 16; ++depth) {
         if (!class_pattern(s, holder_type.a, holder_type.d, &def, &env, &why)) return false;
         bool own = false;
-        for (u32 child = p->decls.data[def].first_child; child != 0 && !own; child = p->decls.data[child].next) own = p->decls.data[child].kind == DeclKind::Field;
+        for (u32 child = p->decls.data[def].first_child; child != 0 && !own; child = p->decls.data[child].next) {
+            // (An unnamed bit-field is padding, not a member: [dcl.struct.bind].)
+            bool padding = false;
+            if (p->decls.data[child].kind == DeclKind::Field && p->decls.data[child].name == 0) (void)field_bit_width(s, child, env, &padding);
+            own = p->decls.data[child].kind == DeclKind::Field && !padding;
+        }
         if (own) break;
         const RecordLayout* layout = layout_of(s, holder_type.a, holder_type.d, &why);
         if (layout == nullptr || layout->base_count != 1 || layout->vbase_count != 0) break;
@@ -15227,7 +15232,12 @@ bool binding_of(Typer* t, u32 binding, BindingOf* out) {
     for (u32 child = p->decls.data[def].first_child; child != 0; child = p->decls.data[child].next) {
         const Decl& cd = p->decls.data[child];
         if (cd.kind != DeclKind::Field) continue;
-        if (cd.name == 0) return false;  // (an anonymous union's or a bit-field with no name)
+        if (cd.name == 0) {
+            bool padding = false;
+            (void)field_bit_width(s, child, env, &padding);
+            if (padding) continue;  // (an unnamed bit-field is no member)
+            return false;           // (an anonymous union's)
+        }
         if (at == out->index) chosen = child;
         ++at;
     }

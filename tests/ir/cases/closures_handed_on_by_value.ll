@@ -79,7 +79,7 @@ L0:
   store ptr %t4, ptr %m1, align 8
   call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m0, ptr align 8 %m1, i64 8, i1 false)
   %t5 = load i64, ptr %m0, align 8
-  call void @"??$all@V<lambda_1>@?0??sum_all@@YAHAEBUActor@@_N@Z@@Actor@@QEBAX_NV<lambda_1>@?0??sum_all@@YAHAEBU0@0@Z@@Z"(ptr %t1, i1 zeroext %t3, i64 %t5)
+  call void @"??$all@V<lambda_1>@?1??sum_all@@YAHAEBUActor@@_N@Z@@Actor@@QEBAX_NV<lambda_1>@?1??sum_all@@YAHAEBU0@0@Z@@Z"(ptr %t1, i1 zeroext %t3, i64 %t5)
   %t6 = load i32, ptr %v42, align 4
   ret i32 %t6
 }
@@ -129,14 +129,14 @@ L0:
   %t2 = load ptr, ptr %v45, align 8
   store ptr %t2, ptr %t1, align 8
   call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m0, ptr align 8 %m1, i64 16, i1 false)
-  call void @"??$all@V<lambda_1>@?0??count_all@@YAHAEBUActor@@@Z@@Actor@@QEBAX_NV<lambda_1>@?0??count_all@@YAHAEBU0@@Z@@Z"(ptr %t0, i1 zeroext true, ptr %m0)
+  call void @"??$all@V<lambda_1>@?1??count_all@@YAHAEBUActor@@@Z@@Actor@@QEBAX_NV<lambda_1>@?1??count_all@@YAHAEBU0@@Z@@Z"(ptr %t0, i1 zeroext true, ptr %m0)
   %t3 = load i32, ptr %v47, align 4
   ret i32 %t3
 }
 
 $"?count_all@@YAHAEBUActor@@@Z" = comdat any
 
-define linkonce_odr dso_local void @"??$all@V<lambda_1>@?0??sum_all@@YAHAEBUActor@@_N@Z@@Actor@@QEBAX_NV<lambda_1>@?0??sum_all@@YAHAEBU0@0@Z@@Z"(ptr %this, i1 zeroext %a0, i64 %a1) comdat {
+define linkonce_odr dso_local void @"??$all@V<lambda_1>@?1??sum_all@@YAHAEBUActor@@_N@Z@@Actor@@QEBAX_NV<lambda_1>@?1??sum_all@@YAHAEBU0@0@Z@@Z"(ptr %this, i1 zeroext %a0, i64 %a1) comdat {
 L0:
   %m0 = alloca [8 x i8], align 8
   %this.addr = alloca ptr, align 8
@@ -151,13 +151,13 @@ L0:
   %t3 = trunc i8 %t2 to i1
   call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m0, ptr align 8 %v34, i64 8, i1 false)
   %t4 = load i64, ptr %m0, align 8
-  call void @"??$each@UComp@@V<lambda_1>@?0??sum_all@@YAHAEBUActor@@_N@Z@@Actor@@QEBAXH_NV<lambda_1>@?0??sum_all@@YAHAEBU0@0@Z@@Z"(ptr %t1, i32 0, i1 zeroext %t3, i64 %t4)
+  call void @"??$each@UComp@@V<lambda_1>@?1??sum_all@@YAHAEBUActor@@_N@Z@@Actor@@QEBAXH_NV<lambda_1>@?1??sum_all@@YAHAEBU0@0@Z@@Z"(ptr %t1, i32 0, i1 zeroext %t3, i64 %t4)
   ret void
 }
 
-$"??$all@V<lambda_1>@?0??sum_all@@YAHAEBUActor@@_N@Z@@Actor@@QEBAX_NV<lambda_1>@?0??sum_all@@YAHAEBU0@0@Z@@Z" = comdat any
+$"??$all@V<lambda_1>@?1??sum_all@@YAHAEBUActor@@_N@Z@@Actor@@QEBAX_NV<lambda_1>@?1??sum_all@@YAHAEBU0@0@Z@@Z" = comdat any
 
-define linkonce_odr dso_local void @"??$all@V<lambda_1>@?0??count_all@@YAHAEBUActor@@@Z@@Actor@@QEBAX_NV<lambda_1>@?0??count_all@@YAHAEBU0@@Z@@Z"(ptr %this, i1 zeroext %a0, ptr %a1) comdat {
+define linkonce_odr dso_local void @"??$all@V<lambda_1>@?1??count_all@@YAHAEBUActor@@@Z@@Actor@@QEBAX_NV<lambda_1>@?1??count_all@@YAHAEBU0@@Z@@Z"(ptr %this, i1 zeroext %a0, ptr %a1) comdat {
 L0:
   %m0 = alloca [16 x i8], align 8
   %this.addr = alloca ptr, align 8
@@ -172,13 +172,13 @@ L0:
   %t3 = trunc i8 %t2 to i1
   %t4 = load ptr, ptr %v34, align 8
   call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m0, ptr align 8 %t4, i64 16, i1 false)
-  call void @"??$each@UComp@@V<lambda_1>@?0??count_all@@YAHAEBUActor@@@Z@@Actor@@QEBAXH_NV<lambda_1>@?0??count_all@@YAHAEBU0@@Z@@Z"(ptr %t1, i32 0, i1 zeroext %t3, ptr %m0)
+  call void @"??$each@UComp@@V<lambda_1>@?1??count_all@@YAHAEBUActor@@@Z@@Actor@@QEBAXH_NV<lambda_1>@?1??count_all@@YAHAEBU0@@Z@@Z"(ptr %t1, i32 0, i1 zeroext %t3, ptr %m0)
   ret void
 }
 
-$"??$all@V<lambda_1>@?0??count_all@@YAHAEBUActor@@@Z@@Actor@@QEBAX_NV<lambda_1>@?0??count_all@@YAHAEBU0@@Z@@Z" = comdat any
+$"??$all@V<lambda_1>@?1??count_all@@YAHAEBUActor@@@Z@@Actor@@QEBAX_NV<lambda_1>@?1??count_all@@YAHAEBU0@@Z@@Z" = comdat any
 
-define linkonce_odr dso_local void @"??$each@UComp@@V<lambda_1>@?0??sum_all@@YAHAEBUActor@@_N@Z@@Actor@@QEBAXH_NV<lambda_1>@?0??sum_all@@YAHAEBU0@0@Z@@Z"(ptr %this, i32 %a0, i1 zeroext %a1, i64 %a2) comdat {
+define linkonce_odr dso_local void @"??$each@UComp@@V<lambda_1>@?1??sum_all@@YAHAEBUActor@@_N@Z@@Actor@@QEBAXH_NV<lambda_1>@?1??sum_all@@YAHAEBU0@0@Z@@Z"(ptr %this, i32 %a0, i1 zeroext %a1, i64 %a2) comdat {
 L0:
   %m0 = alloca [8 x i8], align 8
   %m1 = alloca [8 x i8], align 8
@@ -199,22 +199,22 @@ L1:
   %t4 = load i32, ptr %v27, align 4
   call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m0, ptr align 8 %v29, i64 8, i1 false)
   %t5 = load i64, ptr %m0, align 8
-  call void @"??$each@UComp@@$00V<lambda_1>@?0??sum_all@@YAHAEBUActor@@_N@Z@@Actor@@QEBAXHV<lambda_1>@?0??sum_all@@YAHAEBU0@_N@Z@@Z"(ptr %t3, i32 %t4, i64 %t5)
+  call void @"??$each@UComp@@$00V<lambda_1>@?1??sum_all@@YAHAEBUActor@@_N@Z@@Actor@@QEBAXHV<lambda_1>@?1??sum_all@@YAHAEBU0@_N@Z@@Z"(ptr %t3, i32 %t4, i64 %t5)
   br label %L3
 L2:
   %t6 = load ptr, ptr %this.addr, align 8
   %t7 = load i32, ptr %v27, align 4
   call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m1, ptr align 8 %v29, i64 8, i1 false)
   %t8 = load i64, ptr %m1, align 8
-  call void @"??$each@UComp@@$0A@V<lambda_1>@?0??sum_all@@YAHAEBUActor@@_N@Z@@Actor@@QEBAXHV<lambda_1>@?0??sum_all@@YAHAEBU0@_N@Z@@Z"(ptr %t6, i32 %t7, i64 %t8)
+  call void @"??$each@UComp@@$0A@V<lambda_1>@?1??sum_all@@YAHAEBUActor@@_N@Z@@Actor@@QEBAXHV<lambda_1>@?1??sum_all@@YAHAEBU0@_N@Z@@Z"(ptr %t6, i32 %t7, i64 %t8)
   br label %L3
 L3:
   ret void
 }
 
-$"??$each@UComp@@V<lambda_1>@?0??sum_all@@YAHAEBUActor@@_N@Z@@Actor@@QEBAXH_NV<lambda_1>@?0??sum_all@@YAHAEBU0@0@Z@@Z" = comdat any
+$"??$each@UComp@@V<lambda_1>@?1??sum_all@@YAHAEBUActor@@_N@Z@@Actor@@QEBAXH_NV<lambda_1>@?1??sum_all@@YAHAEBU0@0@Z@@Z" = comdat any
 
-define linkonce_odr dso_local void @"??$each@UComp@@V<lambda_1>@?0??count_all@@YAHAEBUActor@@@Z@@Actor@@QEBAXH_NV<lambda_1>@?0??count_all@@YAHAEBU0@@Z@@Z"(ptr %this, i32 %a0, i1 zeroext %a1, ptr %a2) comdat {
+define linkonce_odr dso_local void @"??$each@UComp@@V<lambda_1>@?1??count_all@@YAHAEBUActor@@@Z@@Actor@@QEBAXH_NV<lambda_1>@?1??count_all@@YAHAEBU0@@Z@@Z"(ptr %this, i32 %a0, i1 zeroext %a1, ptr %a2) comdat {
 L0:
   %m0 = alloca [16 x i8], align 8
   %m1 = alloca [16 x i8], align 8
@@ -235,22 +235,22 @@ L1:
   %t4 = load i32, ptr %v27, align 4
   %t5 = load ptr, ptr %v29, align 8
   call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m0, ptr align 8 %t5, i64 16, i1 false)
-  call void @"??$each@UComp@@$00V<lambda_1>@?0??count_all@@YAHAEBUActor@@@Z@@Actor@@QEBAXHV<lambda_1>@?0??count_all@@YAHAEBU0@@Z@@Z"(ptr %t3, i32 %t4, ptr %m0)
+  call void @"??$each@UComp@@$00V<lambda_1>@?1??count_all@@YAHAEBUActor@@@Z@@Actor@@QEBAXHV<lambda_1>@?1??count_all@@YAHAEBU0@@Z@@Z"(ptr %t3, i32 %t4, ptr %m0)
   br label %L3
 L2:
   %t6 = load ptr, ptr %this.addr, align 8
   %t7 = load i32, ptr %v27, align 4
   %t8 = load ptr, ptr %v29, align 8
   call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m1, ptr align 8 %t8, i64 16, i1 false)
-  call void @"??$each@UComp@@$0A@V<lambda_1>@?0??count_all@@YAHAEBUActor@@@Z@@Actor@@QEBAXHV<lambda_1>@?0??count_all@@YAHAEBU0@@Z@@Z"(ptr %t6, i32 %t7, ptr %m1)
+  call void @"??$each@UComp@@$0A@V<lambda_1>@?1??count_all@@YAHAEBUActor@@@Z@@Actor@@QEBAXHV<lambda_1>@?1??count_all@@YAHAEBU0@@Z@@Z"(ptr %t6, i32 %t7, ptr %m1)
   br label %L3
 L3:
   ret void
 }
 
-$"??$each@UComp@@V<lambda_1>@?0??count_all@@YAHAEBUActor@@@Z@@Actor@@QEBAXH_NV<lambda_1>@?0??count_all@@YAHAEBU0@@Z@@Z" = comdat any
+$"??$each@UComp@@V<lambda_1>@?1??count_all@@YAHAEBUActor@@@Z@@Actor@@QEBAXH_NV<lambda_1>@?1??count_all@@YAHAEBU0@@Z@@Z" = comdat any
 
-define linkonce_odr dso_local void @"??$each@UComp@@$00V<lambda_1>@?0??sum_all@@YAHAEBUActor@@_N@Z@@Actor@@QEBAXHV<lambda_1>@?0??sum_all@@YAHAEBU0@_N@Z@@Z"(ptr %this, i32 %a0, i64 %a1) comdat {
+define linkonce_odr dso_local void @"??$each@UComp@@$00V<lambda_1>@?1??sum_all@@YAHAEBUActor@@_N@Z@@Actor@@QEBAXHV<lambda_1>@?1??sum_all@@YAHAEBU0@_N@Z@@Z"(ptr %this, i32 %a0, i64 %a1) comdat {
 L0:
   %m0 = alloca [8 x i8], align 8
   %m1 = alloca [8 x i8], align 8
@@ -308,7 +308,7 @@ L10:
   %t19 = load i32, ptr %v21, align 4
   call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m2, ptr align 8 %v22, i64 8, i1 false)
   %t20 = load i64, ptr %m2, align 8
-  call void @"??$each@UComp@@$00V<lambda_1>@?0??sum_all@@YAHAEBUActor@@_N@Z@@Actor@@QEBAXHV<lambda_1>@?0??sum_all@@YAHAEBU0@_N@Z@@Z"(ptr %t18, i32 %t19, i64 %t20)
+  call void @"??$each@UComp@@$00V<lambda_1>@?1??sum_all@@YAHAEBUActor@@_N@Z@@Actor@@QEBAXHV<lambda_1>@?1??sum_all@@YAHAEBU0@_N@Z@@Z"(ptr %t18, i32 %t19, i64 %t20)
   br label %L11
 L11:
   br label %L3
@@ -347,9 +347,9 @@ L3:
   ret void
 }
 
-$"??$each@UComp@@$00V<lambda_1>@?0??sum_all@@YAHAEBUActor@@_N@Z@@Actor@@QEBAXHV<lambda_1>@?0??sum_all@@YAHAEBU0@_N@Z@@Z" = comdat any
+$"??$each@UComp@@$00V<lambda_1>@?1??sum_all@@YAHAEBUActor@@_N@Z@@Actor@@QEBAXHV<lambda_1>@?1??sum_all@@YAHAEBU0@_N@Z@@Z" = comdat any
 
-define linkonce_odr dso_local void @"??$each@UComp@@$0A@V<lambda_1>@?0??sum_all@@YAHAEBUActor@@_N@Z@@Actor@@QEBAXHV<lambda_1>@?0??sum_all@@YAHAEBU0@_N@Z@@Z"(ptr %this, i32 %a0, i64 %a1) comdat {
+define linkonce_odr dso_local void @"??$each@UComp@@$0A@V<lambda_1>@?1??sum_all@@YAHAEBUActor@@_N@Z@@Actor@@QEBAXHV<lambda_1>@?1??sum_all@@YAHAEBU0@_N@Z@@Z"(ptr %this, i32 %a0, i64 %a1) comdat {
 L0:
   %m0 = alloca [8 x i8], align 8
   %m1 = alloca [8 x i8], align 8
@@ -407,7 +407,7 @@ L10:
   %t19 = load i32, ptr %v21, align 4
   call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m2, ptr align 8 %v22, i64 8, i1 false)
   %t20 = load i64, ptr %m2, align 8
-  call void @"??$each@UComp@@$0A@V<lambda_1>@?0??sum_all@@YAHAEBUActor@@_N@Z@@Actor@@QEBAXHV<lambda_1>@?0??sum_all@@YAHAEBU0@_N@Z@@Z"(ptr %t18, i32 %t19, i64 %t20)
+  call void @"??$each@UComp@@$0A@V<lambda_1>@?1??sum_all@@YAHAEBUActor@@_N@Z@@Actor@@QEBAXHV<lambda_1>@?1??sum_all@@YAHAEBU0@_N@Z@@Z"(ptr %t18, i32 %t19, i64 %t20)
   br label %L11
 L11:
   br label %L3
@@ -446,9 +446,9 @@ L3:
   ret void
 }
 
-$"??$each@UComp@@$0A@V<lambda_1>@?0??sum_all@@YAHAEBUActor@@_N@Z@@Actor@@QEBAXHV<lambda_1>@?0??sum_all@@YAHAEBU0@_N@Z@@Z" = comdat any
+$"??$each@UComp@@$0A@V<lambda_1>@?1??sum_all@@YAHAEBUActor@@_N@Z@@Actor@@QEBAXHV<lambda_1>@?1??sum_all@@YAHAEBU0@_N@Z@@Z" = comdat any
 
-define linkonce_odr dso_local void @"??$each@UComp@@$00V<lambda_1>@?0??count_all@@YAHAEBUActor@@@Z@@Actor@@QEBAXHV<lambda_1>@?0??count_all@@YAHAEBU0@@Z@@Z"(ptr %this, i32 %a0, ptr %a1) comdat {
+define linkonce_odr dso_local void @"??$each@UComp@@$00V<lambda_1>@?1??count_all@@YAHAEBUActor@@@Z@@Actor@@QEBAXHV<lambda_1>@?1??count_all@@YAHAEBU0@@Z@@Z"(ptr %this, i32 %a0, ptr %a1) comdat {
 L0:
   %m0 = alloca [8 x i8], align 8
   %m1 = alloca [8 x i8], align 8
@@ -507,7 +507,7 @@ L10:
   %t20 = load i32, ptr %v21, align 4
   %t21 = load ptr, ptr %v22, align 8
   call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m2, ptr align 8 %t21, i64 16, i1 false)
-  call void @"??$each@UComp@@$00V<lambda_1>@?0??count_all@@YAHAEBUActor@@@Z@@Actor@@QEBAXHV<lambda_1>@?0??count_all@@YAHAEBU0@@Z@@Z"(ptr %t19, i32 %t20, ptr %m2)
+  call void @"??$each@UComp@@$00V<lambda_1>@?1??count_all@@YAHAEBUActor@@@Z@@Actor@@QEBAXHV<lambda_1>@?1??count_all@@YAHAEBU0@@Z@@Z"(ptr %t19, i32 %t20, ptr %m2)
   br label %L11
 L11:
   br label %L3
@@ -547,9 +547,9 @@ L3:
   ret void
 }
 
-$"??$each@UComp@@$00V<lambda_1>@?0??count_all@@YAHAEBUActor@@@Z@@Actor@@QEBAXHV<lambda_1>@?0??count_all@@YAHAEBU0@@Z@@Z" = comdat any
+$"??$each@UComp@@$00V<lambda_1>@?1??count_all@@YAHAEBUActor@@@Z@@Actor@@QEBAXHV<lambda_1>@?1??count_all@@YAHAEBU0@@Z@@Z" = comdat any
 
-define linkonce_odr dso_local void @"??$each@UComp@@$0A@V<lambda_1>@?0??count_all@@YAHAEBUActor@@@Z@@Actor@@QEBAXHV<lambda_1>@?0??count_all@@YAHAEBU0@@Z@@Z"(ptr %this, i32 %a0, ptr %a1) comdat {
+define linkonce_odr dso_local void @"??$each@UComp@@$0A@V<lambda_1>@?1??count_all@@YAHAEBUActor@@@Z@@Actor@@QEBAXHV<lambda_1>@?1??count_all@@YAHAEBU0@@Z@@Z"(ptr %this, i32 %a0, ptr %a1) comdat {
 L0:
   %m0 = alloca [8 x i8], align 8
   %m1 = alloca [8 x i8], align 8
@@ -608,7 +608,7 @@ L10:
   %t20 = load i32, ptr %v21, align 4
   %t21 = load ptr, ptr %v22, align 8
   call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m2, ptr align 8 %t21, i64 16, i1 false)
-  call void @"??$each@UComp@@$0A@V<lambda_1>@?0??count_all@@YAHAEBUActor@@@Z@@Actor@@QEBAXHV<lambda_1>@?0??count_all@@YAHAEBU0@@Z@@Z"(ptr %t19, i32 %t20, ptr %m2)
+  call void @"??$each@UComp@@$0A@V<lambda_1>@?1??count_all@@YAHAEBUActor@@@Z@@Actor@@QEBAXHV<lambda_1>@?1??count_all@@YAHAEBU0@@Z@@Z"(ptr %t19, i32 %t20, ptr %m2)
   br label %L11
 L11:
   br label %L3
@@ -648,7 +648,7 @@ L3:
   ret void
 }
 
-$"??$each@UComp@@$0A@V<lambda_1>@?0??count_all@@YAHAEBUActor@@@Z@@Actor@@QEBAXHV<lambda_1>@?0??count_all@@YAHAEBU0@@Z@@Z" = comdat any
+$"??$each@UComp@@$0A@V<lambda_1>@?1??count_all@@YAHAEBUActor@@@Z@@Actor@@QEBAXHV<lambda_1>@?1??count_all@@YAHAEBU0@@Z@@Z" = comdat any
 
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 

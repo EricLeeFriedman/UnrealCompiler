@@ -49,7 +49,7 @@ L0:
   %m0 = alloca [8 x i8], align 8
   %m1 = alloca [8 x i8], align 8
   %v32 = alloca ptr, align 8
-  store ptr @"??$Apply@V<lambda_1>@?0???$Make@P6AHH@Z@@YA?A_PP6AHH@Z@Z@@@YAHV<lambda_1>@?0???$Make@P6AHH@Z@@YA?A_PP6AHH@Z@Z@H@Z", ptr %v32, align 8
+  store ptr @"??$Apply@V<lambda_1>@?1???$Make@P6AHH@Z@@YA?A_PP6AHH@Z@Z@@@YAHV<lambda_1>@?1???$Make@P6AHH@Z@@YA?A_PP6AHH@Z@Z@H@Z", ptr %v32, align 8
   %t0 = load ptr, ptr %v32, align 8
   call void @"??$Make@P6AHH@Z@@YA?A_PP6AHH@Z@Z"(ptr sret([8 x i8]) align 8 %m1, ptr @"?Twice@@YAHH@Z")
   call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m0, ptr align 8 %m1, i64 8, i1 false)
@@ -58,7 +58,7 @@ L0:
   ret i32 %t2
 }
 
-define linkonce_odr dso_local i32 @"??$Apply@V<lambda_1>@?0???$Make@P6AHH@Z@@YA?A_PP6AHH@Z@Z@@@YAHV<lambda_1>@?0???$Make@P6AHH@Z@@YA?A_PP6AHH@Z@Z@H@Z"(i64 %a0, i32 %a1) comdat {
+define linkonce_odr dso_local i32 @"??$Apply@V<lambda_1>@?1???$Make@P6AHH@Z@@YA?A_PP6AHH@Z@Z@@@YAHV<lambda_1>@?1???$Make@P6AHH@Z@@YA?A_PP6AHH@Z@Z@H@Z"(i64 %a0, i32 %a1) comdat {
 L0:
   %v27 = alloca [8 x i8], align 8
   %v28 = alloca i32, align 4
@@ -69,7 +69,7 @@ L0:
   ret i32 %t1
 }
 
-$"??$Apply@V<lambda_1>@?0???$Make@P6AHH@Z@@YA?A_PP6AHH@Z@Z@@@YAHV<lambda_1>@?0???$Make@P6AHH@Z@@YA?A_PP6AHH@Z@Z@H@Z" = comdat any
+$"??$Apply@V<lambda_1>@?1???$Make@P6AHH@Z@@YA?A_PP6AHH@Z@Z@@@YAHV<lambda_1>@?1???$Make@P6AHH@Z@@YA?A_PP6AHH@Z@Z@H@Z" = comdat any
 
 define linkonce_odr dso_local i32 @"?Twice@@YAHH@Z"(i32 %a0) comdat {
 L0:

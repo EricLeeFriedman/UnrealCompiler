@@ -28,7 +28,7 @@ L0:
   %t4 = load ptr, ptr %this.addr, align 8
   %t5 = getelementptr inbounds i8, ptr %m0, i64 8
   store ptr %t4, ptr %t5, align 8
-  call void @"??$make_continuable@PEAUBuffer@@V<lambda_1>@?0???R2?0??Write@1@QEAAH_N@Z@QEBA?A?<auto>@@XZ@@@YA?A_P$$QEAV<lambda_1>@?0???R0?0??Write@Buffer@@QEAAH_N@Z@QEBA?A?<auto>@@XZ@@Z"(ptr sret([24 x i8]) align 8 %ret, ptr %m0)
+  call void @"??$make_continuable@PEAUBuffer@@V<lambda_1>@?1???R2?1??Write@1@QEAAH_N@Z@QEBA@XZ@@@YA?A_P$$QEAV<lambda_1>@?1???R0?1??Write@Buffer@@QEAAH_N@Z@QEBA@XZ@@Z"(ptr sret([24 x i8]) align 8 %ret, ptr %m0)
   ret void
 }
 
@@ -50,7 +50,7 @@ L0:
   %t5 = getelementptr inbounds i8, ptr %m0, i64 8
   store ptr %t4, ptr %t5, align 8
   call void @llvm.memcpy.p0.p0.i64(ptr align 8 %v42, ptr align 8 %m0, i64 16, i1 false)
-  call void @"??$then@V<lambda_1>@?0??Write@Buffer@@QEAAH_N@Z@@@YA?AUErased@@AEAV<lambda_1>@?0??Write@Buffer@@QEAAH_N@Z@@Z"(ptr sret([16 x i8]) align 8 %v44, ptr %v42)
+  call void @"??$then@V<lambda_1>@?1??Write@Buffer@@QEAAH_N@Z@@@YA?AUErased@@AEAV<lambda_1>@?1??Write@Buffer@@QEAAH_N@Z@@Z"(ptr sret([16 x i8]) align 8 %v44, ptr %v42)
   %t6 = getelementptr inbounds i8, ptr %v44, i64 8
   %t7 = load ptr, ptr %t6, align 8
   %t8 = load ptr, ptr %v44, align 8
@@ -60,7 +60,7 @@ L0:
 
 $"?Write@Buffer@@QEAAH_N@Z" = comdat any
 
-define linkonce_odr dso_local void @"??$make_continuable@PEAUBuffer@@V<lambda_1>@?0???R2?0??Write@1@QEAAH_N@Z@QEBA?A?<auto>@@XZ@@@YA?A_P$$QEAV<lambda_1>@?0???R0?0??Write@Buffer@@QEAAH_N@Z@QEBA?A?<auto>@@XZ@@Z"(ptr sret([24 x i8]) align 8 %ret, ptr %a0) comdat {
+define linkonce_odr dso_local void @"??$make_continuable@PEAUBuffer@@V<lambda_1>@?1???R2?1??Write@1@QEAAH_N@Z@QEBA@XZ@@@YA?A_P$$QEAV<lambda_1>@?1???R0?1??Write@Buffer@@QEAAH_N@Z@QEBA@XZ@@Z"(ptr sret([24 x i8]) align 8 %ret, ptr %a0) comdat {
 L0:
   %v19 = alloca ptr, align 8
   store ptr %a0, ptr %v19, align 8
@@ -72,9 +72,9 @@ L0:
   ret void
 }
 
-$"??$make_continuable@PEAUBuffer@@V<lambda_1>@?0???R2?0??Write@1@QEAAH_N@Z@QEBA?A?<auto>@@XZ@@@YA?A_P$$QEAV<lambda_1>@?0???R0?0??Write@Buffer@@QEAAH_N@Z@QEBA?A?<auto>@@XZ@@Z" = comdat any
+$"??$make_continuable@PEAUBuffer@@V<lambda_1>@?1???R2?1??Write@1@QEAAH_N@Z@QEBA@XZ@@@YA?A_P$$QEAV<lambda_1>@?1???R0?1??Write@Buffer@@QEAAH_N@Z@QEBA@XZ@@Z" = comdat any
 
-define linkonce_odr dso_local void @"??$then@V<lambda_1>@?0??Write@Buffer@@QEAAH_N@Z@@@YA?AUErased@@AEAV<lambda_1>@?0??Write@Buffer@@QEAAH_N@Z@@Z"(ptr sret([16 x i8]) align 8 %ret, ptr %a0) comdat {
+define linkonce_odr dso_local void @"??$then@V<lambda_1>@?1??Write@Buffer@@QEAAH_N@Z@@@YA?AUErased@@AEAV<lambda_1>@?1??Write@Buffer@@QEAAH_N@Z@@Z"(ptr sret([16 x i8]) align 8 %ret, ptr %a0) comdat {
 L0:
   %v34 = alloca ptr, align 8
   store ptr %a0, ptr %v34, align 8
@@ -82,11 +82,11 @@ L0:
   %t0 = load ptr, ptr %v34, align 8
   store ptr %t0, ptr %ret, align 8
   %t1 = getelementptr inbounds i8, ptr %ret, i64 8
-  store ptr @"??$call_erased@V<lambda_1>@?0??Write@Buffer@@QEAAH_N@Z@@@YAHPEAX@Z", ptr %t1, align 8
+  store ptr @"??$call_erased@V<lambda_1>@?1??Write@Buffer@@QEAAH_N@Z@@@YAHPEAX@Z", ptr %t1, align 8
   ret void
 }
 
-$"??$then@V<lambda_1>@?0??Write@Buffer@@QEAAH_N@Z@@@YA?AUErased@@AEAV<lambda_1>@?0??Write@Buffer@@QEAAH_N@Z@@Z" = comdat any
+$"??$then@V<lambda_1>@?1??Write@Buffer@@QEAAH_N@Z@@@YA?AUErased@@AEAV<lambda_1>@?1??Write@Buffer@@QEAAH_N@Z@@Z" = comdat any
 
 define internal i32 @"lambda.2"(ptr %closure, i32 %a0) {
 L0:
@@ -126,7 +126,7 @@ L3:
   ret i32 %t8
 }
 
-define linkonce_odr dso_local i32 @"??$call_erased@V<lambda_1>@?0??Write@Buffer@@QEAAH_N@Z@@@YAHPEAX@Z"(ptr %a0) comdat {
+define linkonce_odr dso_local i32 @"??$call_erased@V<lambda_1>@?1??Write@Buffer@@QEAAH_N@Z@@@YAHPEAX@Z"(ptr %a0) comdat {
 L0:
   %m0 = alloca [1 x i8], align 1
   %v23 = alloca ptr, align 8
@@ -141,7 +141,7 @@ L0:
   ret i32 %t4
 }
 
-$"??$call_erased@V<lambda_1>@?0??Write@Buffer@@QEAAH_N@Z@@@YAHPEAX@Z" = comdat any
+$"??$call_erased@V<lambda_1>@?1??Write@Buffer@@QEAAH_N@Z@@@YAHPEAX@Z" = comdat any
 
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 

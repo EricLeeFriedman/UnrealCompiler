@@ -49,7 +49,7 @@ L0:
   call void @"?make_counter@inst@@SA@AEAH@Z"(ptr sret([8 x i8]) align 8 %m1, ptr %v25)
   call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m0, ptr align 8 %m1, i64 8, i1 false)
   %t0 = load i64, ptr %m0, align 8
-  %t1 = call i32 @"??$use@V<lambda_1>@?0??make_counter@inst@@SA@AEAH@Z@@@YAHV<lambda_1>@?0??make_counter@inst@@SA@AEAH@Z@H@Z"(i64 %t0, i32 3)
+  %t1 = call i32 @"??$use@V<lambda_1>@?1??make_counter@inst@@SA@AEAH@Z@@@YAHV<lambda_1>@?1??make_counter@inst@@SA@AEAH@Z@H@Z"(i64 %t0, i32 3)
   %t2 = load i32, ptr %v25, align 4
   %t3 = add nsw i32 %t1, %t2
   ret i32 %t3
@@ -57,7 +57,7 @@ L0:
 
 $"??$call@H@inst@@SAHXZ" = comdat any
 
-define linkonce_odr dso_local i32 @"??$use@V<lambda_1>@?0??make_counter@inst@@SA@AEAH@Z@@@YAHV<lambda_1>@?0??make_counter@inst@@SA@AEAH@Z@H@Z"(i64 %a0, i32 %a1) comdat {
+define linkonce_odr dso_local i32 @"??$use@V<lambda_1>@?1??make_counter@inst@@SA@AEAH@Z@@@YAHV<lambda_1>@?1??make_counter@inst@@SA@AEAH@Z@H@Z"(i64 %a0, i32 %a1) comdat {
 L0:
   %v12 = alloca [8 x i8], align 8
   %v13 = alloca i32, align 4
@@ -70,7 +70,7 @@ L0:
   ret i32 %t3
 }
 
-$"??$use@V<lambda_1>@?0??make_counter@inst@@SA@AEAH@Z@@@YAHV<lambda_1>@?0??make_counter@inst@@SA@AEAH@Z@H@Z" = comdat any
+$"??$use@V<lambda_1>@?1??make_counter@inst@@SA@AEAH@Z@@@YAHV<lambda_1>@?1??make_counter@inst@@SA@AEAH@Z@H@Z" = comdat any
 
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 

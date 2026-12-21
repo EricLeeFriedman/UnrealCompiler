@@ -37,7 +37,7 @@ L0:
   %t3 = call i32 @"??$Sum@HV<lambda_1>@DefaultIndexGetter@Private@Helpers@@@Helpers@@YAHPEBHHV<lambda_1>@DefaultIndexGetter@Private@0@@Z"(ptr %v25, i32 3, i8 %t2)
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %m1, ptr align 1 %m2, i64 1, i1 false)
   %t4 = load i8, ptr %m1, align 1
-  %t5 = call i32 @"??$Sum@HV<lambda_1>@?0??run@@YAHXZ@@Helpers@@YAHPEBHHV<lambda_1>@?0??run@@YAHXZ@@Z"(ptr %v25, i32 3, i8 %t4)
+  %t5 = call i32 @"??$Sum@HV<lambda_1>@?1??run@@YAHXZ@@Helpers@@YAHPEBHHV<lambda_1>@?1??run@@YAHXZ@@Z"(ptr %v25, i32 3, i8 %t4)
   %t6 = mul nsw i32 %t5, 100
   %t7 = add nsw i32 %t3, %t6
   ret i32 %t7
@@ -85,7 +85,7 @@ L4:
   ret i32 %t16
 }
 
-define linkonce_odr dso_local i32 @"??$Sum@HV<lambda_1>@?0??run@@YAHXZ@@Helpers@@YAHPEBHHV<lambda_1>@?0??run@@YAHXZ@@Z"(ptr %a0, i32 %a1, i8 %a2) comdat {
+define linkonce_odr dso_local i32 @"??$Sum@HV<lambda_1>@?1??run@@YAHXZ@@Helpers@@YAHPEBHHV<lambda_1>@?1??run@@YAHXZ@@Z"(ptr %a0, i32 %a1, i8 %a2) comdat {
 L0:
   %v17 = alloca ptr, align 8
   %v18 = alloca i32, align 4
@@ -127,7 +127,7 @@ L4:
   ret i32 %t16
 }
 
-$"??$Sum@HV<lambda_1>@?0??run@@YAHXZ@@Helpers@@YAHPEBHHV<lambda_1>@?0??run@@YAHXZ@@Z" = comdat any
+$"??$Sum@HV<lambda_1>@?1??run@@YAHXZ@@Helpers@@YAHPEBHHV<lambda_1>@?1??run@@YAHXZ@@Z" = comdat any
 
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 

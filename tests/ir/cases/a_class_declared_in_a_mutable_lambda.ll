@@ -33,7 +33,7 @@ L0:
   %t0 = load ptr, ptr %v37, align 8
   %t1 = load i32, ptr %t0, align 4
   store i32 %t1, ptr %m0, align 4
-  call void @"??$Enqueue@UFTag_12@?1???R<lambda_1>@?0??AddRender@B@@QEAAXH@Z@QEAA?A?<auto>@@XZ@V2?0???R2?0??34@QEAAXH@Z@QEAA?A?5@XZ@@Dispatcher@@SAX$$QEAV<lambda_1>@?0???R1?0??AddRender@B@@QEAAXH@Z@QEAA?A?<auto>@@XZ@@Z"(ptr %m0)
+  call void @"??$Enqueue@UFTag_12@?1???R<lambda_1>@?1??AddRender@B@@QEAAXH@Z@QEAA@XZ@V2?1???R2?1??34@QEAAXH@Z@QEAA@XZ@@Dispatcher@@SAX$$QEAV<lambda_1>@?1???R1?1??AddRender@B@@QEAAXH@Z@QEAA@XZ@@Z"(ptr %m0)
   ret void
 }
 
@@ -47,25 +47,25 @@ L0:
   %t0 = load ptr, ptr %this.addr, align 8
   %t1 = load i32, ptr %v37, align 4
   store i32 %t1, ptr %m0, align 4
-  call void @"??$AddCommandL@V<lambda_1>@?0??AddRender@B@@QEAAXH@Z@@B@@QEAAX$$QEAV<lambda_1>@?0??AddRender@0@QEAAXH@Z@@Z"(ptr %t0, ptr %m0)
+  call void @"??$AddCommandL@V<lambda_1>@?1??AddRender@B@@QEAAXH@Z@@B@@QEAAX$$QEAV<lambda_1>@?1??AddRender@0@QEAAXH@Z@@Z"(ptr %t0, ptr %m0)
   ret void
 }
 
 $"?AddRender@B@@QEAAXH@Z" = comdat any
 
-define linkonce_odr dso_local void @"??$Enqueue@UFTag_12@?1???R<lambda_1>@?0??AddRender@B@@QEAAXH@Z@QEAA?A?<auto>@@XZ@V2?0???R2?0??34@QEAAXH@Z@QEAA?A?5@XZ@@Dispatcher@@SAX$$QEAV<lambda_1>@?0???R1?0??AddRender@B@@QEAAXH@Z@QEAA?A?<auto>@@XZ@@Z"(ptr %a0) comdat {
+define linkonce_odr dso_local void @"??$Enqueue@UFTag_12@?1???R<lambda_1>@?1??AddRender@B@@QEAAXH@Z@QEAA@XZ@V2?1???R2?1??34@QEAAXH@Z@QEAA@XZ@@Dispatcher@@SAX$$QEAV<lambda_1>@?1???R1?1??AddRender@B@@QEAAXH@Z@QEAA@XZ@@Z"(ptr %a0) comdat {
 L0:
   %v25 = alloca ptr, align 8
   store ptr %a0, ptr %v25, align 8
-  %t0 = call ptr @"?Name@FTag_12@?1???R<lambda_1>@?0??AddRender@B@@QEAAXH@Z@QEAA?A?<auto>@@XZ@SAPEBDXZ"()
+  %t0 = call ptr @"?Name@FTag_12@?1???R<lambda_1>@?1??AddRender@B@@QEAAXH@Z@QEAA@XZ@SAPEBDXZ"()
   %t1 = load ptr, ptr %v25, align 8
   call void @"lambda.1"(ptr %t1)
   ret void
 }
 
-$"??$Enqueue@UFTag_12@?1???R<lambda_1>@?0??AddRender@B@@QEAAXH@Z@QEAA?A?<auto>@@XZ@V2?0???R2?0??34@QEAAXH@Z@QEAA?A?5@XZ@@Dispatcher@@SAX$$QEAV<lambda_1>@?0???R1?0??AddRender@B@@QEAAXH@Z@QEAA?A?<auto>@@XZ@@Z" = comdat any
+$"??$Enqueue@UFTag_12@?1???R<lambda_1>@?1??AddRender@B@@QEAAXH@Z@QEAA@XZ@V2?1???R2?1??34@QEAAXH@Z@QEAA@XZ@@Dispatcher@@SAX$$QEAV<lambda_1>@?1???R1?1??AddRender@B@@QEAAXH@Z@QEAA@XZ@@Z" = comdat any
 
-define linkonce_odr dso_local void @"??$AddCommandL@V<lambda_1>@?0??AddRender@B@@QEAAXH@Z@@B@@QEAAX$$QEAV<lambda_1>@?0??AddRender@0@QEAAXH@Z@@Z"(ptr %this, ptr %a0) comdat {
+define linkonce_odr dso_local void @"??$AddCommandL@V<lambda_1>@?1??AddRender@B@@QEAAXH@Z@@B@@QEAAX$$QEAV<lambda_1>@?1??AddRender@0@QEAAXH@Z@@Z"(ptr %this, ptr %a0) comdat {
 L0:
   %this.addr = alloca ptr, align 8
   %v34 = alloca ptr, align 8
@@ -76,14 +76,14 @@ L0:
   ret void
 }
 
-$"??$AddCommandL@V<lambda_1>@?0??AddRender@B@@QEAAXH@Z@@B@@QEAAX$$QEAV<lambda_1>@?0??AddRender@0@QEAAXH@Z@@Z" = comdat any
+$"??$AddCommandL@V<lambda_1>@?1??AddRender@B@@QEAAXH@Z@@B@@QEAAX$$QEAV<lambda_1>@?1??AddRender@0@QEAAXH@Z@@Z" = comdat any
 
-define linkonce_odr dso_local ptr @"?Name@FTag_12@?1???R<lambda_1>@?0??AddRender@B@@QEAAXH@Z@QEAA?A?<auto>@@XZ@SAPEBDXZ"() comdat {
+define linkonce_odr dso_local ptr @"?Name@FTag_12@?1???R<lambda_1>@?1??AddRender@B@@QEAAXH@Z@QEAA@XZ@SAPEBDXZ"() comdat {
 L0:
   ret ptr @.str.0
 }
 
-$"?Name@FTag_12@?1???R<lambda_1>@?0??AddRender@B@@QEAAXH@Z@QEAA?A?<auto>@@XZ@SAPEBDXZ" = comdat any
+$"?Name@FTag_12@?1???R<lambda_1>@?1??AddRender@B@@QEAAXH@Z@QEAA@XZ@SAPEBDXZ" = comdat any
 
 @.str.0 = private unnamed_addr constant [2 x i8] c"t\00", align 1
 

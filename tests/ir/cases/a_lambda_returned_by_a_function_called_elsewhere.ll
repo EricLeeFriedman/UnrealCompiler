@@ -130,12 +130,12 @@ L0:
   store i8 %t5, ptr %m3, align 1
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %m2, ptr align 1 %m3, i64 1, i1 false)
   %t6 = load i8, ptr %m2, align 1
-  %t7 = call i32 @"??$Use@V<lambda_1>@?0??Two@@YA@XZ@@@YAHV<lambda_1>@?0??Two@@YA@XZ@@Z"(i8 %t6)
+  %t7 = call i32 @"??$Use@V<lambda_1>@?1??Two@@YA@XZ@@@YAHV<lambda_1>@?1??Two@@YA@XZ@@Z"(i8 %t6)
   %t8 = mul nsw i32 %t7, 1000
   %t9 = add nsw i32 %t4, %t8
   call void @"?Weight@@YA@AEBUPrm@@M@Z"(ptr sret([40 x i8]) align 8 %m5, ptr %v34, float 0x3FF0000000000000)
   call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m4, ptr align 8 %m5, i64 40, i1 false)
-  %t10 = call i32 @"??$Use@V<lambda_1>@?0??Weight@@YA@AEBUPrm@@M@Z@@@YAHV<lambda_1>@?0??Weight@@YA@AEBUPrm@@M@Z@@Z"(ptr %m4)
+  %t10 = call i32 @"??$Use@V<lambda_1>@?1??Weight@@YA@AEBUPrm@@M@Z@@@YAHV<lambda_1>@?1??Weight@@YA@AEBUPrm@@M@Z@@Z"(ptr %m4)
   %t11 = mul nsw i32 %t10, 10000
   %t12 = add nsw i32 %t9, %t11
   store i32 %t12, ptr %v36, align 4
@@ -143,7 +143,7 @@ L0:
   ret i32 %t13
 }
 
-define linkonce_odr dso_local i32 @"??$Use@V<lambda_1>@?0??Two@@YA@XZ@@@YAHV<lambda_1>@?0??Two@@YA@XZ@@Z"(i8 %a0) comdat {
+define linkonce_odr dso_local i32 @"??$Use@V<lambda_1>@?1??Two@@YA@XZ@@@YAHV<lambda_1>@?1??Two@@YA@XZ@@Z"(i8 %a0) comdat {
 L0:
   %v30 = alloca [1 x i8], align 1
   store i8 %a0, ptr %v30, align 1
@@ -151,9 +151,9 @@ L0:
   ret i32 %t0
 }
 
-$"??$Use@V<lambda_1>@?0??Two@@YA@XZ@@@YAHV<lambda_1>@?0??Two@@YA@XZ@@Z" = comdat any
+$"??$Use@V<lambda_1>@?1??Two@@YA@XZ@@@YAHV<lambda_1>@?1??Two@@YA@XZ@@Z" = comdat any
 
-define internal i32 @"??$Use@V<lambda_1>@?0??Weight@@YA@AEBUPrm@@M@Z@@@YAHV<lambda_1>@?0??Weight@@YA@AEBUPrm@@M@Z@@Z"(ptr %a0) {
+define internal i32 @"??$Use@V<lambda_1>@?1??Weight@@YA@AEBUPrm@@M@Z@@@YAHV<lambda_1>@?1??Weight@@YA@AEBUPrm@@M@Z@@Z"(ptr %a0) {
 L0:
   %v30 = alloca ptr, align 8
   store ptr %a0, ptr %v30, align 8

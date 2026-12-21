@@ -38,7 +38,7 @@ L0:
   store i32 %t0, ptr %m0, align 4
   call void @llvm.memcpy.p0.p0.i64(ptr align 4 %v80, ptr align 4 %m0, i64 4, i1 false)
   call void @llvm.memset.p0.i64(ptr align 4 %v85, i8 0, i64 4, i1 false)
-  %t1 = call ptr @"??$?4V<lambda_2>@?0??run@@YAHXZ@@?$Fn@$$A6AXAEAUCtx@@PEBH@Z@@QEAAAEAU0@AEAV<lambda_2>@?0??run@@YAHXZ@@Z"(ptr %v85, ptr %v80)
+  %t1 = call ptr @"??$?4V<lambda_2>@?1??run@@YAHXZ@@?$Fn@$$A6AXAEAUCtx@@PEBH@Z@@QEAAAEAU0@AEAV<lambda_2>@?1??run@@YAHXZ@@Z"(ptr %v85, ptr %v80)
   store i32 1, ptr %v86, align 4
   %t2 = load ptr, ptr %v77, align 8
   call void @"lambda.3"(ptr %v80, ptr %t2, ptr %v86)
@@ -152,7 +152,7 @@ L0:
 
 $"?Send@Ctx@@QEAAXH@Z" = comdat any
 
-define linkonce_odr dso_local ptr @"??$?4V<lambda_2>@?0??run@@YAHXZ@@?$Fn@$$A6AXAEAUCtx@@PEBH@Z@@QEAAAEAU0@AEAV<lambda_2>@?0??run@@YAHXZ@@Z"(ptr %this, ptr %a0) comdat {
+define linkonce_odr dso_local ptr @"??$?4V<lambda_2>@?1??run@@YAHXZ@@?$Fn@$$A6AXAEAUCtx@@PEBH@Z@@QEAAAEAU0@AEAV<lambda_2>@?1??run@@YAHXZ@@Z"(ptr %this, ptr %a0) comdat {
 L0:
   %this.addr = alloca ptr, align 8
   %v69 = alloca ptr, align 8
@@ -165,7 +165,7 @@ L0:
   ret ptr %t2
 }
 
-$"??$?4V<lambda_2>@?0??run@@YAHXZ@@?$Fn@$$A6AXAEAUCtx@@PEBH@Z@@QEAAAEAU0@AEAV<lambda_2>@?0??run@@YAHXZ@@Z" = comdat any
+$"??$?4V<lambda_2>@?1??run@@YAHXZ@@?$Fn@$$A6AXAEAUCtx@@PEBH@Z@@QEAAAEAU0@AEAV<lambda_2>@?1??run@@YAHXZ@@Z" = comdat any
 
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 

@@ -33,13 +33,13 @@ L0:
   %t3 = call i32 @"?Fractional@Filter@@QEBAHXZ"(ptr %v77)
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %m0, ptr align 1 %m1, i64 1, i1 false)
   %t4 = load i8, ptr %m0, align 1
-  %t5 = call i32 @"??$Forward@V<lambda_1>@?0??run@@YAHXZ@@@YAHV<lambda_1>@?0??run@@YAHXZ@@Z"(i8 %t4)
+  %t5 = call i32 @"??$Forward@V<lambda_1>@?1??run@@YAHXZ@@@YAHV<lambda_1>@?1??run@@YAHXZ@@Z"(i8 %t4)
   %t6 = mul nsw i32 %t5, 100
   %t7 = add nsw i32 %t3, %t6
   ret i32 %t7
 }
 
-define linkonce_odr dso_local void @"??$Projection@PEQRate@@IAEBV<lambda_1>@?0??Fractional@Filter@@QEBAHXZ@@@YA?A_P$$QEAPEQRate@@IAEBV<lambda_1>@?0??Fractional@Filter@@QEBAHXZ@@Z"(ptr sret([16 x i8]) align 8 %ret, ptr %a0, ptr %a1) comdat {
+define linkonce_odr dso_local void @"??$Projection@PEQRate@@IAEBV<lambda_1>@?1??Fractional@Filter@@QEBAHXZ@@@YA?A_P$$QEAPEQRate@@IAEBV<lambda_1>@?1??Fractional@Filter@@QEBAHXZ@@Z"(ptr sret([16 x i8]) align 8 %ret, ptr %a0, ptr %a1) comdat {
 L0:
   %m0 = alloca [16 x i8], align 8
   %m1 = alloca [8 x i8], align 8
@@ -52,13 +52,13 @@ L0:
   store i32 %t1, ptr %m0, align 4
   %t2 = getelementptr inbounds i8, ptr %m0, i64 8
   %t3 = load ptr, ptr %v81, align 8
-  call void @"??$Projection@AEBV<lambda_1>@?0??Fractional@Filter@@QEBAHXZ@$$V@@YA?A_PAEBV<lambda_1>@?0??Fractional@Filter@@QEBAHXZ@@Z"(ptr sret([8 x i8]) align 8 %m1, ptr %t3)
+  call void @"??$Projection@AEBV<lambda_1>@?1??Fractional@Filter@@QEBAHXZ@$$V@@YA?A_PAEBV<lambda_1>@?1??Fractional@Filter@@QEBAHXZ@@Z"(ptr sret([8 x i8]) align 8 %m1, ptr %t3)
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %t2, ptr align 1 %m1, i64 8, i1 false)
   call void @llvm.memcpy.p0.p0.i64(ptr align 8 %ret, ptr align 8 %m0, i64 16, i1 false)
   ret void
 }
 
-$"??$Projection@PEQRate@@IAEBV<lambda_1>@?0??Fractional@Filter@@QEBAHXZ@@@YA?A_P$$QEAPEQRate@@IAEBV<lambda_1>@?0??Fractional@Filter@@QEBAHXZ@@Z" = comdat any
+$"??$Projection@PEQRate@@IAEBV<lambda_1>@?1??Fractional@Filter@@QEBAHXZ@@@YA?A_P$$QEAPEQRate@@IAEBV<lambda_1>@?1??Fractional@Filter@@QEBAHXZ@@Z" = comdat any
 
 define internal i32 @"lambda.4"(ptr %closure, ptr %a0, ptr %a1) {
 L0:
@@ -78,7 +78,7 @@ L0:
   ret i32 %t5
 }
 
-define linkonce_odr dso_local i32 @"??$Forward@V<lambda_1>@?0??run@@YAHXZ@@@YAHV<lambda_1>@?0??run@@YAHXZ@@Z"(i8 %a0) comdat {
+define linkonce_odr dso_local i32 @"??$Forward@V<lambda_1>@?1??run@@YAHXZ@@@YAHV<lambda_1>@?1??run@@YAHXZ@@Z"(i8 %a0) comdat {
 L0:
   %m0 = alloca [1 x i8], align 1
   %m1 = alloca [4 x i8], align 4
@@ -92,7 +92,7 @@ L0:
   ret i32 %t0
 }
 
-$"??$Forward@V<lambda_1>@?0??run@@YAHXZ@@@YAHV<lambda_1>@?0??run@@YAHXZ@@Z" = comdat any
+$"??$Forward@V<lambda_1>@?1??run@@YAHXZ@@@YAHV<lambda_1>@?1??run@@YAHXZ@@Z" = comdat any
 
 define linkonce_odr dso_local i32 @"??$Projection@PEQRate@@I$$V@@YA?A_P$$QEAPEQRate@@I@Z"(ptr %a0) comdat {
 L0:
@@ -110,7 +110,7 @@ L0:
 
 $"??$Projection@PEQRate@@I$$V@@YA?A_P$$QEAPEQRate@@I@Z" = comdat any
 
-define linkonce_odr dso_local void @"??$Projection@AEBV<lambda_1>@?0??Fractional@Filter@@QEBAHXZ@$$V@@YA?A_PAEBV<lambda_1>@?0??Fractional@Filter@@QEBAHXZ@@Z"(ptr sret([8 x i8]) align 8 %ret, ptr %a0) comdat {
+define linkonce_odr dso_local void @"??$Projection@AEBV<lambda_1>@?1??Fractional@Filter@@QEBAHXZ@$$V@@YA?A_PAEBV<lambda_1>@?1??Fractional@Filter@@QEBAHXZ@@Z"(ptr sret([8 x i8]) align 8 %ret, ptr %a0) comdat {
 L0:
   %v45 = alloca ptr, align 8
   store ptr %a0, ptr %v45, align 8
@@ -119,7 +119,7 @@ L0:
   ret void
 }
 
-$"??$Projection@AEBV<lambda_1>@?0??Fractional@Filter@@QEBAHXZ@$$V@@YA?A_PAEBV<lambda_1>@?0??Fractional@Filter@@QEBAHXZ@@Z" = comdat any
+$"??$Projection@AEBV<lambda_1>@?1??Fractional@Filter@@QEBAHXZ@$$V@@YA?A_PAEBV<lambda_1>@?1??Fractional@Filter@@QEBAHXZ@@Z" = comdat any
 
 define internal zeroext i1 @"lambda.0"(ptr %closure, i32 %a0) {
 L0:
@@ -158,9 +158,9 @@ L0:
   call void @llvm.memcpy.p0.p0.i64(ptr align 8 %v69, ptr align 8 %m0, i64 8, i1 false)
   %t1 = load ptr, ptr %this.addr, align 8
   store i32 0, ptr %m2, align 4
-  call void @"??$Projection@PEQRate@@IAEBV<lambda_1>@?0??Fractional@Filter@@QEBAHXZ@@@YA?A_P$$QEAPEQRate@@IAEBV<lambda_1>@?0??Fractional@Filter@@QEBAHXZ@@Z"(ptr sret([16 x i8]) align 8 %m3, ptr %m2, ptr %v69)
+  call void @"??$Projection@PEQRate@@IAEBV<lambda_1>@?1??Fractional@Filter@@QEBAHXZ@@@YA?A_P$$QEAPEQRate@@IAEBV<lambda_1>@?1??Fractional@Filter@@QEBAHXZ@@Z"(ptr sret([16 x i8]) align 8 %m3, ptr %m2, ptr %v69)
   call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m1, ptr align 8 %m3, i64 16, i1 false)
-  %t2 = call i32 @"??$Count@URate@@V<lambda_1>@?0???$Projection@PEQRate@@IAEBV<lambda_1>@?0??Fractional@Filter@@QEBAHXZ@@@YA?A_P$$QEAPEQ1@IAEBV2?0??Fractional@Filter@@QEBAHXZ@@Z@@@YAHAEAY02$$CBURate@@V<lambda_1>@?0???$Projection@PEQRate@@IAEBV<lambda_1>@?0??Fractional@Filter@@QEBAHXZ@@@YA?A_P$$QEAPEQ0@IAEBV1?0??Fractional@Filter@@QEBAHXZ@@Z@@Z"(ptr %t1, ptr %m1)
+  %t2 = call i32 @"??$Count@URate@@V<lambda_1>@?9???$Projection@PEQRate@@IAEBV<lambda_1>@?1??Fractional@Filter@@QEBAHXZ@@@YA?A_P$$QEAPEQ1@IAEBV2?1??Fractional@Filter@@QEBAHXZ@@Z@@@YAHAEAY02$$CBURate@@V<lambda_1>@?9???$Projection@PEQRate@@IAEBV<lambda_1>@?1??Fractional@Filter@@QEBAHXZ@@@YA?A_P$$QEAPEQ0@IAEBV1?1??Fractional@Filter@@QEBAHXZ@@Z@@Z"(ptr %t1, ptr %m1)
   %t3 = mul nsw i32 %t2, 10
   %t4 = load ptr, ptr %this.addr, align 8
   %t5 = getelementptr inbounds i8, ptr %t4, i64 12
@@ -197,7 +197,7 @@ L0:
   ret i1 %t5
 }
 
-define linkonce_odr dso_local i32 @"??$Count@URate@@V<lambda_1>@?0???$Projection@PEQRate@@IAEBV<lambda_1>@?0??Fractional@Filter@@QEBAHXZ@@@YA?A_P$$QEAPEQ1@IAEBV2?0??Fractional@Filter@@QEBAHXZ@@Z@@@YAHAEAY02$$CBURate@@V<lambda_1>@?0???$Projection@PEQRate@@IAEBV<lambda_1>@?0??Fractional@Filter@@QEBAHXZ@@@YA?A_P$$QEAPEQ0@IAEBV1?0??Fractional@Filter@@QEBAHXZ@@Z@@Z"(ptr %a0, ptr %a1) comdat {
+define linkonce_odr dso_local i32 @"??$Count@URate@@V<lambda_1>@?9???$Projection@PEQRate@@IAEBV<lambda_1>@?1??Fractional@Filter@@QEBAHXZ@@@YA?A_P$$QEAPEQ1@IAEBV2?1??Fractional@Filter@@QEBAHXZ@@Z@@@YAHAEAY02$$CBURate@@V<lambda_1>@?9???$Projection@PEQRate@@IAEBV<lambda_1>@?1??Fractional@Filter@@QEBAHXZ@@@YA?A_P$$QEAPEQ0@IAEBV1?1??Fractional@Filter@@QEBAHXZ@@Z@@Z"(ptr %a0, ptr %a1) comdat {
 L0:
   %m0 = alloca [8 x i8], align 8
   %m1 = alloca [8 x i8], align 8
@@ -245,7 +245,7 @@ L4:
   ret i32 %t14
 }
 
-$"??$Count@URate@@V<lambda_1>@?0???$Projection@PEQRate@@IAEBV<lambda_1>@?0??Fractional@Filter@@QEBAHXZ@@@YA?A_P$$QEAPEQ1@IAEBV2?0??Fractional@Filter@@QEBAHXZ@@Z@@@YAHAEAY02$$CBURate@@V<lambda_1>@?0???$Projection@PEQRate@@IAEBV<lambda_1>@?0??Fractional@Filter@@QEBAHXZ@@@YA?A_P$$QEAPEQ0@IAEBV1?0??Fractional@Filter@@QEBAHXZ@@Z@@Z" = comdat any
+$"??$Count@URate@@V<lambda_1>@?9???$Projection@PEQRate@@IAEBV<lambda_1>@?1??Fractional@Filter@@QEBAHXZ@@@YA?A_P$$QEAPEQ1@IAEBV2?1??Fractional@Filter@@QEBAHXZ@@Z@@@YAHAEAY02$$CBURate@@V<lambda_1>@?9???$Projection@PEQRate@@IAEBV<lambda_1>@?1??Fractional@Filter@@QEBAHXZ@@@YA?A_P$$QEAPEQ0@IAEBV1?1??Fractional@Filter@@QEBAHXZ@@Z@@Z" = comdat any
 
 define linkonce_odr dso_local ptr @"??$?RAEBURate@@@?$Field@PEQRate@@I@@QEBA?A_TAEBURate@@@Z"(ptr %this, ptr %a0) comdat {
 L0:

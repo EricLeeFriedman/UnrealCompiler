@@ -65,14 +65,14 @@ L0:
   %m5 = alloca [1 x i8], align 1
   %m6 = alloca [4 x i8], align 4
   %m7 = alloca [1 x i8], align 1
-  %t0 = call ptr @"??$?0V<lambda_2_1>@?0??Go@S@@SAHHU?$Ref@$$A6AHH@Z@@0@Z@@?$Ref@$$A6AHH@Z@@QEAA@$$QEAV<lambda_2_1>@?0??Go@S@@SAHHU0@0@Z@@Z"(ptr %m0, ptr %m1)
+  %t0 = call ptr @"??$?0V<lambda_2_1>@?1??Go@S@@SAHHU?$Ref@$$A6AHH@Z@@0@Z@@?$Ref@$$A6AHH@Z@@QEAA@$$QEAV<lambda_2_1>@?1??Go@S@@SAHHU0@0@Z@@Z"(ptr %m0, ptr %m1)
   %t1 = load i32, ptr %m0, align 4
-  %t2 = call ptr @"??$?0V<lambda_1_1>@?0??Go@S@@SAHHU?$Ref@$$A6AHH@Z@@0@Z@@?$Ref@$$A6AHH@Z@@QEAA@$$QEAV<lambda_1_1>@?0??Go@S@@SAHHU0@0@Z@@Z"(ptr %m2, ptr %m3)
+  %t2 = call ptr @"??$?0V<lambda_1_1>@?1??Go@S@@SAHHU?$Ref@$$A6AHH@Z@@0@Z@@?$Ref@$$A6AHH@Z@@QEAA@$$QEAV<lambda_1_1>@?1??Go@S@@SAHHU0@0@Z@@Z"(ptr %m2, ptr %m3)
   %t3 = load i32, ptr %m2, align 4
   %t4 = call i32 @"?Go@S@@SAHHU?$Ref@$$A6AHH@Z@@0@Z"(i32 3, i32 %t1, i32 %t3)
-  %t5 = call ptr @"??$?0V<lambda_0>@?0???$Islands@H@@YAHHU?$Ref@$$A6AHH@Z@@0@Z@@?$Ref@$$A6AHH@Z@@QEAA@$$QEAV<lambda_0>@?0???$Islands@H@@YAHHU0@0@Z@@Z"(ptr %m4, ptr %m5)
+  %t5 = call ptr @"??$?0V<lambda_0>@?1???$Islands@H@@YAHHU?$Ref@$$A6AHH@Z@@0@Z@@?$Ref@$$A6AHH@Z@@QEAA@$$QEAV<lambda_0>@?1???$Islands@H@@YAHHU0@0@Z@@Z"(ptr %m4, ptr %m5)
   %t6 = load i32, ptr %m4, align 4
-  %t7 = call ptr @"??$?0V<lambda_1>@?0???$Islands@H@@YAHHU?$Ref@$$A6AHH@Z@@0@Z@@?$Ref@$$A6AHH@Z@@QEAA@$$QEAV<lambda_1>@?0???$Islands@H@@YAHHU0@0@Z@@Z"(ptr %m6, ptr %m7)
+  %t7 = call ptr @"??$?0V<lambda_1>@?1???$Islands@H@@YAHHU?$Ref@$$A6AHH@Z@@0@Z@@?$Ref@$$A6AHH@Z@@QEAA@$$QEAV<lambda_1>@?1???$Islands@H@@YAHHU0@0@Z@@Z"(ptr %m6, ptr %m7)
   %t8 = load i32, ptr %m6, align 4
   %t9 = call i32 @"??$Islands@H@@YAHHU?$Ref@$$A6AHH@Z@@0@Z"(i32 1, i32 %t6, i32 %t8)
   %t10 = mul nsw i32 %t9, 1000
@@ -80,7 +80,7 @@ L0:
   ret i32 %t11
 }
 
-define linkonce_odr dso_local ptr @"??$?0V<lambda_2_1>@?0??Go@S@@SAHHU?$Ref@$$A6AHH@Z@@0@Z@@?$Ref@$$A6AHH@Z@@QEAA@$$QEAV<lambda_2_1>@?0??Go@S@@SAHHU0@0@Z@@Z"(ptr %this, ptr %a0) comdat {
+define linkonce_odr dso_local ptr @"??$?0V<lambda_2_1>@?1??Go@S@@SAHHU?$Ref@$$A6AHH@Z@@0@Z@@?$Ref@$$A6AHH@Z@@QEAA@$$QEAV<lambda_2_1>@?1??Go@S@@SAHHU0@0@Z@@Z"(ptr %this, ptr %a0) comdat {
 L0:
   %this.addr = alloca ptr, align 8
   %v17 = alloca ptr, align 8
@@ -95,9 +95,9 @@ L0:
   ret ptr %t4
 }
 
-$"??$?0V<lambda_2_1>@?0??Go@S@@SAHHU?$Ref@$$A6AHH@Z@@0@Z@@?$Ref@$$A6AHH@Z@@QEAA@$$QEAV<lambda_2_1>@?0??Go@S@@SAHHU0@0@Z@@Z" = comdat any
+$"??$?0V<lambda_2_1>@?1??Go@S@@SAHHU?$Ref@$$A6AHH@Z@@0@Z@@?$Ref@$$A6AHH@Z@@QEAA@$$QEAV<lambda_2_1>@?1??Go@S@@SAHHU0@0@Z@@Z" = comdat any
 
-define linkonce_odr dso_local ptr @"??$?0V<lambda_1_1>@?0??Go@S@@SAHHU?$Ref@$$A6AHH@Z@@0@Z@@?$Ref@$$A6AHH@Z@@QEAA@$$QEAV<lambda_1_1>@?0??Go@S@@SAHHU0@0@Z@@Z"(ptr %this, ptr %a0) comdat {
+define linkonce_odr dso_local ptr @"??$?0V<lambda_1_1>@?1??Go@S@@SAHHU?$Ref@$$A6AHH@Z@@0@Z@@?$Ref@$$A6AHH@Z@@QEAA@$$QEAV<lambda_1_1>@?1??Go@S@@SAHHU0@0@Z@@Z"(ptr %this, ptr %a0) comdat {
 L0:
   %this.addr = alloca ptr, align 8
   %v17 = alloca ptr, align 8
@@ -112,9 +112,9 @@ L0:
   ret ptr %t4
 }
 
-$"??$?0V<lambda_1_1>@?0??Go@S@@SAHHU?$Ref@$$A6AHH@Z@@0@Z@@?$Ref@$$A6AHH@Z@@QEAA@$$QEAV<lambda_1_1>@?0??Go@S@@SAHHU0@0@Z@@Z" = comdat any
+$"??$?0V<lambda_1_1>@?1??Go@S@@SAHHU?$Ref@$$A6AHH@Z@@0@Z@@?$Ref@$$A6AHH@Z@@QEAA@$$QEAV<lambda_1_1>@?1??Go@S@@SAHHU0@0@Z@@Z" = comdat any
 
-define linkonce_odr dso_local ptr @"??$?0V<lambda_0>@?0???$Islands@H@@YAHHU?$Ref@$$A6AHH@Z@@0@Z@@?$Ref@$$A6AHH@Z@@QEAA@$$QEAV<lambda_0>@?0???$Islands@H@@YAHHU0@0@Z@@Z"(ptr %this, ptr %a0) comdat {
+define linkonce_odr dso_local ptr @"??$?0V<lambda_0>@?1???$Islands@H@@YAHHU?$Ref@$$A6AHH@Z@@0@Z@@?$Ref@$$A6AHH@Z@@QEAA@$$QEAV<lambda_0>@?1???$Islands@H@@YAHHU0@0@Z@@Z"(ptr %this, ptr %a0) comdat {
 L0:
   %this.addr = alloca ptr, align 8
   %v17 = alloca ptr, align 8
@@ -129,9 +129,9 @@ L0:
   ret ptr %t4
 }
 
-$"??$?0V<lambda_0>@?0???$Islands@H@@YAHHU?$Ref@$$A6AHH@Z@@0@Z@@?$Ref@$$A6AHH@Z@@QEAA@$$QEAV<lambda_0>@?0???$Islands@H@@YAHHU0@0@Z@@Z" = comdat any
+$"??$?0V<lambda_0>@?1???$Islands@H@@YAHHU?$Ref@$$A6AHH@Z@@0@Z@@?$Ref@$$A6AHH@Z@@QEAA@$$QEAV<lambda_0>@?1???$Islands@H@@YAHHU0@0@Z@@Z" = comdat any
 
-define linkonce_odr dso_local ptr @"??$?0V<lambda_1>@?0???$Islands@H@@YAHHU?$Ref@$$A6AHH@Z@@0@Z@@?$Ref@$$A6AHH@Z@@QEAA@$$QEAV<lambda_1>@?0???$Islands@H@@YAHHU0@0@Z@@Z"(ptr %this, ptr %a0) comdat {
+define linkonce_odr dso_local ptr @"??$?0V<lambda_1>@?1???$Islands@H@@YAHHU?$Ref@$$A6AHH@Z@@0@Z@@?$Ref@$$A6AHH@Z@@QEAA@$$QEAV<lambda_1>@?1???$Islands@H@@YAHHU0@0@Z@@Z"(ptr %this, ptr %a0) comdat {
 L0:
   %this.addr = alloca ptr, align 8
   %v17 = alloca ptr, align 8
@@ -146,7 +146,7 @@ L0:
   ret ptr %t4
 }
 
-$"??$?0V<lambda_1>@?0???$Islands@H@@YAHHU?$Ref@$$A6AHH@Z@@0@Z@@?$Ref@$$A6AHH@Z@@QEAA@$$QEAV<lambda_1>@?0???$Islands@H@@YAHHU0@0@Z@@Z" = comdat any
+$"??$?0V<lambda_1>@?1???$Islands@H@@YAHHU?$Ref@$$A6AHH@Z@@0@Z@@?$Ref@$$A6AHH@Z@@QEAA@$$QEAV<lambda_1>@?1???$Islands@H@@YAHHU0@0@Z@@Z" = comdat any
 
 define linkonce_odr dso_local i32 @"??$Islands@H@@YAHHU?$Ref@$$A6AHH@Z@@0@Z"(i32 %a0, i32 %a1, i32 %a2) comdat {
 L0:

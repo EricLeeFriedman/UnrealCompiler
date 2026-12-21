@@ -52,7 +52,7 @@ L0:
   %t0 = load ptr, ptr %v44, align 8
   store i32 1, ptr %t0, align 4
   %t1 = call ptr @"?Make@T@P@U@@CAAEAV123@XZ"()
-  %t2 = call ptr @"??$Find@V<lambda_1>@?0??0T@P@U@@SAAEAUB@34@PEBXAEAH@Z@@T@P@U@@AEAAAEAUB@12@I$$QEAV<lambda_1>@?0??Find@012@SAAEAU312@PEBXAEAH@Z@@Z"(ptr %t1, i32 3, ptr %m0)
+  %t2 = call ptr @"??$Find@V<lambda_1>@?1??0T@P@U@@SAAEAUB@34@PEBXAEAH@Z@@T@P@U@@AEAAAEAUB@12@I$$QEAV<lambda_1>@?1??Find@012@SAAEAU312@PEBXAEAH@Z@@Z"(ptr %t1, i32 3, ptr %m0)
   ret ptr %t2
 }
 
@@ -90,7 +90,7 @@ L0:
   %t3 = load ptr, ptr %v48, align 8
   %t4 = load i32, ptr %t3, align 4
   %t5 = urem i32 %t2, %t4
-  %t6 = call ptr @"??$Find@V<lambda_1>@?0??Go@T@P@U@@SAHI@Z@@T@P@U@@AEAAAEAUB@12@I$$QEAV<lambda_1>@?0??Go@012@SAHI@Z@@Z"(ptr %t1, i32 %t5, ptr %m0)
+  %t6 = call ptr @"??$Find@V<lambda_1>@?1??Go@T@P@U@@SAHI@Z@@T@P@U@@AEAAAEAUB@12@I$$QEAV<lambda_1>@?1??Go@012@SAHI@Z@@Z"(ptr %t1, i32 %t5, ptr %m0)
   %t7 = load i32, ptr %t6, align 4
   %t8 = trunc i64 8 to i32
   %t9 = add nsw i32 %t7, %t8
@@ -105,7 +105,7 @@ L0:
   ret i32 %t0
 }
 
-define linkonce_odr dso_local ptr @"??$Find@V<lambda_1>@?0??0T@P@U@@SAAEAUB@34@PEBXAEAH@Z@@T@P@U@@AEAAAEAUB@12@I$$QEAV<lambda_1>@?0??Find@012@SAAEAU312@PEBXAEAH@Z@@Z"(ptr %this, i32 %a0, ptr %a1) comdat {
+define linkonce_odr dso_local ptr @"??$Find@V<lambda_1>@?1??0T@P@U@@SAAEAUB@34@PEBXAEAH@Z@@T@P@U@@AEAAAEAUB@12@I$$QEAV<lambda_1>@?1??Find@012@SAAEAU312@PEBXAEAH@Z@@Z"(ptr %this, i32 %a0, ptr %a1) comdat {
 L0:
   %this.addr = alloca ptr, align 8
   %v38 = alloca i32, align 4
@@ -138,9 +138,9 @@ L2:
   ret ptr %t14
 }
 
-$"??$Find@V<lambda_1>@?0??0T@P@U@@SAAEAUB@34@PEBXAEAH@Z@@T@P@U@@AEAAAEAUB@12@I$$QEAV<lambda_1>@?0??Find@012@SAAEAU312@PEBXAEAH@Z@@Z" = comdat any
+$"??$Find@V<lambda_1>@?1??0T@P@U@@SAAEAUB@34@PEBXAEAH@Z@@T@P@U@@AEAAAEAUB@12@I$$QEAV<lambda_1>@?1??Find@012@SAAEAU312@PEBXAEAH@Z@@Z" = comdat any
 
-define linkonce_odr dso_local ptr @"??$Find@V<lambda_1>@?0??Go@T@P@U@@SAHI@Z@@T@P@U@@AEAAAEAUB@12@I$$QEAV<lambda_1>@?0??Go@012@SAHI@Z@@Z"(ptr %this, i32 %a0, ptr %a1) comdat {
+define linkonce_odr dso_local ptr @"??$Find@V<lambda_1>@?1??Go@T@P@U@@SAHI@Z@@T@P@U@@AEAAAEAUB@12@I$$QEAV<lambda_1>@?1??Go@012@SAHI@Z@@Z"(ptr %this, i32 %a0, ptr %a1) comdat {
 L0:
   %this.addr = alloca ptr, align 8
   %v38 = alloca i32, align 4
@@ -173,5 +173,5 @@ L2:
   ret ptr %t14
 }
 
-$"??$Find@V<lambda_1>@?0??Go@T@P@U@@SAHI@Z@@T@P@U@@AEAAAEAUB@12@I$$QEAV<lambda_1>@?0??Go@012@SAHI@Z@@Z" = comdat any
+$"??$Find@V<lambda_1>@?1??Go@T@P@U@@SAHI@Z@@T@P@U@@AEAAAEAUB@12@I$$QEAV<lambda_1>@?1??Go@012@SAHI@Z@@Z" = comdat any
 

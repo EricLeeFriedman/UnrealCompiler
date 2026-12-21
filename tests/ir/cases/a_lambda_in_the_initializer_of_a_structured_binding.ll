@@ -51,7 +51,7 @@ L0:
   store i32 %a0, ptr %v36, align 4
   %t0 = load i32, ptr %v36, align 4
   store i32 %t0, ptr %m1, align 4
-  %t1 = call ptr @"??$?0V<lambda_1>@?0??g@@YAHH@Z@@?$Fn@$$A6AHH@Z@@QEAA@$$QEAV<lambda_1>@?0??g@@YAHH@Z@@Z"(ptr %m0, ptr %m1)
+  %t1 = call ptr @"??$?0V<lambda_1>@?1??g@@YAHH@Z@@?$Fn@$$A6AHH@Z@@QEAA@$$QEAV<lambda_1>@?1??g@@YAHH@Z@@Z"(ptr %m0, ptr %m1)
   %t2 = call i64 @"?each@@YA?AUP@@U?$Fn@$$A6AHH@Z@@@Z"(ptr %m0)
   store i64 %t2, ptr %v38, align 4
   store ptr %v38, ptr %v39, align 8
@@ -84,7 +84,7 @@ L0:
   ret i32 %t2
 }
 
-define linkonce_odr dso_local ptr @"??$?0V<lambda_1>@?0??g@@YAHH@Z@@?$Fn@$$A6AHH@Z@@QEAA@$$QEAV<lambda_1>@?0??g@@YAHH@Z@@Z"(ptr %this, ptr %a0) comdat {
+define linkonce_odr dso_local ptr @"??$?0V<lambda_1>@?1??g@@YAHH@Z@@?$Fn@$$A6AHH@Z@@QEAA@$$QEAV<lambda_1>@?1??g@@YAHH@Z@@Z"(ptr %this, ptr %a0) comdat {
 L0:
   %m0 = alloca [1 x i8], align 1
   %this.addr = alloca ptr, align 8
@@ -101,7 +101,7 @@ L0:
   ret ptr %t4
 }
 
-$"??$?0V<lambda_1>@?0??g@@YAHH@Z@@?$Fn@$$A6AHH@Z@@QEAA@$$QEAV<lambda_1>@?0??g@@YAHH@Z@@Z" = comdat any
+$"??$?0V<lambda_1>@?1??g@@YAHH@Z@@?$Fn@$$A6AHH@Z@@QEAA@$$QEAV<lambda_1>@?1??g@@YAHH@Z@@Z" = comdat any
 
 define internal i32 @"lambda.1.invoke"(ptr %a0, i32 %a1) {
 L0:

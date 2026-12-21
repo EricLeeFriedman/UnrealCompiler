@@ -45,7 +45,7 @@ L0:
   %t0 = load ptr, ptr %this.addr, align 8
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %m0, ptr align 1 %m1, i64 1, i1 false)
   %t1 = load i8, ptr %m0, align 1
-  %t2 = call ptr @"??$Down@V<lambda_1>@?0??Get@S@@QEBAAEBHXZ@@S@@QEBA?A_TV<lambda_1>@?0??Get@0@QEBAAEBHXZ@@Z"(ptr %t0, i8 %t1)
+  %t2 = call ptr @"??$Down@V<lambda_1>@?1??Get@S@@QEBAAEBHXZ@@S@@QEBA?A_TV<lambda_1>@?1??Get@0@QEBAAEBHXZ@@Z"(ptr %t0, i8 %t1)
   ret ptr %t2
 }
 
@@ -60,7 +60,7 @@ L0:
   ret ptr %t1
 }
 
-define linkonce_odr dso_local ptr @"??$Down@V<lambda_1>@?0??Get@S@@QEBAAEBHXZ@@S@@QEBA?A_TV<lambda_1>@?0??Get@0@QEBAAEBHXZ@@Z"(ptr %this, i8 %a0) comdat {
+define linkonce_odr dso_local ptr @"??$Down@V<lambda_1>@?1??Get@S@@QEBAAEBHXZ@@S@@QEBA?A_TV<lambda_1>@?1??Get@0@QEBAAEBHXZ@@Z"(ptr %this, i8 %a0) comdat {
 L0:
   %this.addr = alloca ptr, align 8
   %v19 = alloca [1 x i8], align 1
@@ -71,7 +71,7 @@ L0:
   ret ptr %t1
 }
 
-$"??$Down@V<lambda_1>@?0??Get@S@@QEBAAEBHXZ@@S@@QEBA?A_TV<lambda_1>@?0??Get@0@QEBAAEBHXZ@@Z" = comdat any
+$"??$Down@V<lambda_1>@?1??Get@S@@QEBAAEBHXZ@@S@@QEBA?A_TV<lambda_1>@?1??Get@0@QEBAAEBHXZ@@Z" = comdat any
 
 define linkonce_odr dso_local ptr @"?Get@D@@QEBAAEBHXZ"(ptr %this) comdat {
 L0:

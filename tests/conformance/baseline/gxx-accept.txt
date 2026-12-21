@@ -1996,6 +1996,7 @@ cpp1z/decomp20.C
 cpp1z/decomp28.C
 cpp1z/decomp31.C
 cpp1z/decomp33.C
+cpp1z/decomp38.C
 cpp1z/decomp40.C
 cpp1z/decomp44.C
 cpp1z/decomp45.C

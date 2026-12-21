@@ -7812,7 +7812,16 @@ bool eval(Eval* e, u32 node, Value* out, u32 depth) {
             if (static_cast<Tok>(n.op) == Tok::Exclaim && is_record_value(s, v)) {
                 // ("!std::is_same<V, ESkip>()": of the bool its conversion function gives.)
                 Value b = {};
-                if (!cast_by_conversion(e, v, type_builtin(s, Builtin::Bool), &b, depth + 1)) return false;
+                if (!cast_by_conversion(e, v, type_builtin(s, Builtin::Bool), &b, depth + 1)) {
+                    // (Or by a conversion to a number, "!C<int, 6>{}": made a bool after it.)
+                    Eval probe = *e;
+                    probe.why = Why::None;
+                    Value converted = {};
+                    if (!eval_operand(&probe, n.first, Tok::Exclaim, &converted, depth + 1) || is_record_value(s, converted) || converted.object != 0) return false;
+                    *e = probe;
+                    *out = bool_value(s, !is_true(s, converted));
+                    return true;
+                }
                 *out = bool_value(s, b.bits == 0);
                 return true;
             }
@@ -7831,6 +7840,20 @@ bool eval(Eval* e, u32 node, Value* out, u32 depth) {
             if (static_cast<Tok>(n.op) == Tok::Star && is_record_value(s, v) && s->p->nodes.data[n.first].kind == NodeKind::This) {
                 *out = v;  // "*this": the object
                 return true;
+            }
+            if ((static_cast<Tok>(n.op) == Tok::Minus || static_cast<Tok>(n.op) == Tok::Tilde) && is_record_value(s, v)) {
+                // (A class with no operator- (operator~) of its own, "-C<int, 6>{}": the built-in one, of what its
+                // one conversion function gives.)
+                u32 own_fn = 0;
+                u32 own_inst = 0;
+                Eval probe = *e;
+                if (!operator_function(s, node, e->env, &own_fn, &own_inst, nullptr)) {
+                    Value converted = {};
+                    if (!eval_operand(&probe, n.first, static_cast<Tok>(n.op), &converted, depth + 1) || is_record_value(s, converted) || converted.object != 0 || is_floating(s, converted)) return fail(e, Why::Constant);
+                    *e = probe;
+                    *out = static_cast<Tok>(n.op) == Tok::Minus ? make_value(0 - converted.bits, converted.width, converted.is_unsigned) : make_value(~converted.bits, converted.width, converted.is_unsigned);
+                    return true;
+                }
             }
             if ((static_cast<Tok>(n.op) == Tok::Star || static_cast<Tok>(n.op) == Tok::Minus || static_cast<Tok>(n.op) == Tok::Tilde) && is_record_value(s, v)) {
                 // "*it" of an iterator: its operator*.

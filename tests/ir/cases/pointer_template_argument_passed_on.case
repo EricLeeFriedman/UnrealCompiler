@@ -1,0 +1,11 @@
+int n = 3;
+int m = 4;
+template <int* V> struct B { static int get() { return *V; } };
+template <int& R> struct C { static int get() { return R; } };
+template <int* V> int through_pointer() { B<V> b; return b.get(); }
+template <int& R> int through_reference() { C<R> c; return c.get(); }
+template <int* V> int deduced(B<V>) { return B<V>::get(); }
+int run() {
+    B<&m> b;
+    return through_pointer<&n>() + through_reference<m>() + deduced(b);
+}

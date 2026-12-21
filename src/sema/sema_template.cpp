@@ -1661,7 +1661,8 @@ u32 leading_requires(const Sema* s, u32 decl) {
             tok = at;
             continue;
         }
-        if (k == Kw::template_) return first_seen;
+        // ("typename OL::template mapping<OE>" in the clause is no "template <...>" that begins it.)
+        if (k == Kw::template_ && !(tok > 0 && tok_at(s, tok - 1).kind == Tok::ColonColon)) return first_seen;
     }
     return first_seen;
 }
@@ -5275,7 +5276,7 @@ bool read_one_arg(Sema* s, u32 first, u32 end, Env env, TArg* out, Why* why) {
             }
         }
         // A list in braces, "X<{1, 2}>": made into the parameter's class once that is known (convert_arg).
-        if (p->nodes.data[*node].kind == NodeKind::InitList && (p->nodes.data[*node].first == 0 || p->nodes.data[p->nodes.data[*node].first].kind != NodeKind::Designator)) {
+        if (p->nodes.data[*node].kind == NodeKind::InitList) {
             *out = {};
             out->kind = ArgKind::Value;
             out->reserved = kArgBraced;

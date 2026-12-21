@@ -1,0 +1,32 @@
+name: MSVC names
+# Compiles tools/mangling/*.cpp with cl.exe and prints the symbol names it gives them, the ground truth the
+# mangler is checked against.
+on:
+  pull_request:
+    paths:
+      - tools/mangling/**
+      - .github/workflows/msvc-names.yml
+  workflow_dispatch:
+jobs:
+  names:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: MSVC environment
+        shell: pwsh
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          cmd /c "`"$vs\VC\Auxiliary\Build\vcvars64.bat`" >nul && set" | ForEach-Object { if ($_ -match '^([^=]+)=(.*)$') { "$($matches[1])=$($matches[2])" >> $env:GITHUB_ENV } }
+      - name: Names
+        shell: pwsh
+        run: |
+          mkdir out
+          foreach ($f in Get-ChildItem tools/mangling/*.cpp) {
+            cl /nologo /std:c++20 /c /EHsc /Fo:out\$($f.BaseName).obj $f.FullName
+            dumpbin /nologo /symbols out\$($f.BaseName).obj | Select-String 'External|Static' | ForEach-Object { $_.Line }  | Tee-Object -FilePath out\$($f.BaseName).symbols.txt
+          }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: msvc-names
+          path: out/*.symbols.txt

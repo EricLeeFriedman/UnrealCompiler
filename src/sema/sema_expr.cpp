@@ -14903,11 +14903,22 @@ bool binding_of(Typer* t, u32 binding, BindingOf* out) {
         }
     }
     // Otherwise each name a member, in the order they are declared, of a class whose members
-    // are all its own. (Members of a base: not followed.)
+    // are all its own, or all those of its one base, which itself has no members of its own
+    // ([dcl.struct.bind]/4, "struct X5 : X4 {}").
     u32 def = 0;
     u32 env = 0;
     Why why = Why::None;
-    if (!class_pattern(s, oc.a, oc.d, &def, &env, &why)) return false;
+    Type holder_type = oc;
+    for (u32 depth = 0; depth < 16; ++depth) {
+        if (!class_pattern(s, holder_type.a, holder_type.d, &def, &env, &why)) return false;
+        bool own = false;
+        for (u32 child = p->decls.data[def].first_child; child != 0 && !own; child = p->decls.data[child].next) own = p->decls.data[child].kind == DeclKind::Field;
+        if (own) break;
+        const RecordLayout* layout = layout_of(s, holder_type.a, holder_type.d, &why);
+        if (layout == nullptr || layout->base_count != 1 || layout->vbase_count != 0) break;
+        const BasePlace base = s->bases.data[layout->first_base];
+        holder_type = type_of(s, type_record(s, base.decl, base.inst));
+    }
     u32 at = 0;
     u32 chosen = 0;
     for (u32 child = p->decls.data[def].first_child; child != 0; child = p->decls.data[child].next) {
@@ -14921,7 +14932,7 @@ bool binding_of(Typer* t, u32 binding, BindingOf* out) {
     out->kind = kBindField;
     out->field = chosen;
     out->field_inst = env;
-    out->holder = object & ~kQualMask;
+    out->holder = type_record(s, holder_type.a, holder_type.d) & ~kQualMask;
     out->value = field_expr(s, chosen, env, quals);
     return out->value.type != 0;
 }

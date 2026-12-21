@@ -1,0 +1,7 @@
+struct S { int v; };
+template <class T> struct ImplicitTo { operator T() const { return nullptr; } };
+using F = ImplicitTo<void (*)(long)>;
+template <class A> constexpr int callable() { return requires(F f, A a) { f(a); } ? 1 : 0; }
+int run() {
+  return callable<int>() * 1000 + callable<const char*>() * 100 + callable<const S&>() * 10 + callable<char>();
+}

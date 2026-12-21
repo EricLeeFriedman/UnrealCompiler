@@ -5294,6 +5294,18 @@ Expr call_object(Typer* t, u64 call, u32 callee, u32 argc, u32 depth, u32 object
                     t->invalid = true;
                     return unknown();
                 }
+                if (t->judging && !any_list) {
+                    // (Judged: an argument that certainly does not convert to its parameter makes no call,
+                    // "f(p)" of a "const char*" for an object that converts to "void (*)(long)".)
+                    for (u32 i = 0; i < pointee.c && i < at; ++i) {
+                        QualType declared = canonical(s, s->type_lists.data[pointee.b + i]);
+                        if (args[i].type == 0 || is_unresolved(s, args[i].type) || is_unresolved(s, declared)) continue;
+                        if (expr_converts(s, args[i], declared) == 0) {
+                            t->invalid = true;
+                            return unknown();
+                        }
+                    }
+                }
                 return of_declared(s, pointee.a, false);
             }
         }

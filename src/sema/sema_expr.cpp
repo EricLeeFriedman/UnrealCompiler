@@ -9146,8 +9146,10 @@ static void check_redefinition(Sema* s, u32 decl) {
     if ((!is_class && !is_function) || !(d.flags & kDeclDefinition) || d.name == 0) return;
     if (d.flags & (kDeclTemplated | kDeclSpecialization | kDeclFriend | kDeclHidden | kDeclLambda | kDeclPack)) return;
     const Scope& home = p->scopes.data[d.scope];
-    if ((home.flags & kScopeTemplated) || (home.kind != ScopeKind::Namespace && home.kind != ScopeKind::Class)) return;
-    if (is_function && (p->lang_c || d.name >= kNameSpecial)) return;
+    // (C: a struct defined twice in one block is an error too.)
+    if ((home.flags & kScopeTemplated) || (home.kind != ScopeKind::Namespace && home.kind != ScopeKind::Class && !(is_class && p->lang_c && home.kind == ScopeKind::Block))) return;
+    // (C: not for an inline function, which "extern inline" and the GNU rules let be defined again.)
+    if (is_function && (d.name >= kNameSpecial || (p->lang_c && (has_specifier(s, decl, Kw::inline_) || has_specifier(s, decl, Kw::extern_))))) return;
     if (is_function) {
         const DeclSyntax* x = syntax_or_null(s, decl);
         if (x == nullptr || (x->extra & (kSyntaxDefaulted | kSyntaxDeleted)) || declared_with_attributes(s, decl) || has_trailing_requires(s, decl)) return;
@@ -9162,6 +9164,7 @@ static void check_redefinition(Sema* s, u32 decl) {
         }
         const DeclSyntax* ox = syntax_or_null(s, before);
         if (ox == nullptr || (ox->extra & (kSyntaxDefaulted | kSyntaxDeleted)) || declared_with_attributes(s, before) || has_trailing_requires(s, before)) continue;
+        if (p->lang_c && (has_specifier(s, before, Kw::inline_) || has_specifier(s, before, Kw::extern_))) continue;
         QualType mine = decl_type(s, decl, 0);
         QualType theirs = decl_type(s, before, 0);
         if (mine == 0 || theirs == 0 || is_unresolved(s, mine) || is_unresolved(s, theirs) || canonical(s, mine) != canonical(s, theirs)) continue;
@@ -14751,7 +14754,7 @@ static bool range_free(Sema* s, u32 function, const Expr& over, Str word, u32* f
     // "for (const FActiveGameplayEffect& Effect : &ActiveGameplayEffects)" by the container's
     // friends "begin(const FActiveGameplayEffectsContainer*)" and "end(...)".)
     bool to_class = c.kind == TypeKind::Pointer && canonical_type(s, c.a).kind == TypeKind::Record;
-    if ((c.kind != TypeKind::Record && !to_class) || !strtab_find(&s->p->pp->session->idents, word, &id)) return false;
+    if ((c.kind != TypeKind::Record && c.kind != TypeKind::Enum && !to_class) || !strtab_find(&s->p->pp->session->idents, word, &id)) return false;
     OverloadResult r = resolve_call(s, function, 0, id.value, 0, nullptr, &over, 1, true, nullptr, 0);
     if (r.kind != Overload::Chosen || r.value.type == 0) return false;
     *fn = r.decl;
@@ -15056,7 +15059,9 @@ bool range_for_info(Typer* t, u32 node, RangeFor* out, u32 depth) {
         want_body(s, unequal.decl, unequal.inst);
         return true;
     }
-    if (ic.kind != TypeKind::Record) return false;
+    // (An enumeration is an iterator too, with the operators ++ and * declared for it: "for (auto e : e1)".)
+    bool enum_iterator = ic.kind == TypeKind::Enum && ec.kind == TypeKind::Enum && out->iterator == out->sentinel;
+    if (ic.kind != TypeKind::Record && !enum_iterator) return false;
     Expr operands[2] = {lvalue(out->iterator), lvalue(out->sentinel)};
     OverloadResult differ = resolve_operator(s, t->function, kNameOperatorTok + static_cast<u32>(Tok::ExclaimEqual), operands, 2, false);
     // (Or by operator== where it beats an operator!= that takes one through a constructor: the
@@ -15074,6 +15079,11 @@ bool range_for_info(Typer* t, u32 node, RangeFor* out, u32 depth) {
         // No operator compares them: the built-in one, each made a bool by its one conversion
         // function ("operator bool() const", of an iterator that is false at the end).
         out->differ_negated = false;
+        if (enum_iterator) {
+            differ.kind = Overload::Chosen;
+            differ.decl = 0;
+            differ.inst = 0;
+        } else {
         out->it_bool_fn = class_scalar_function(s, out->iterator, false, &out->it_bool_inst);
         out->end_bool_fn = class_scalar_function(s, out->sentinel, false, &out->end_bool_inst);
         QualType bool_type = type_builtin(s, Builtin::Bool);
@@ -15086,6 +15096,7 @@ bool range_for_info(Typer* t, u32 node, RangeFor* out, u32 depth) {
         differ.kind = Overload::Chosen;
         differ.decl = 0;
         differ.inst = 0;
+        }
     }
     OverloadResult next = resolve_operator(s, t->function, kNameOperatorTok + static_cast<u32>(Tok::PlusPlus), operands, 1, false);
     OverloadResult star = resolve_operator(s, t->function, kNameOperatorTok + static_cast<u32>(Tok::Star), operands, 1, false);

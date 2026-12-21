@@ -66,7 +66,7 @@ void keyword_table_init(KeywordTable* table, PpSession* session, Arena* arena) {
                 if (!underscore) kw = Kw::none;
                 break;
             case Kw::catch_: case Kw::char8_t_: case Kw::char16_t_: case Kw::char32_t_: case Kw::class_: case Kw::concept_:
-            case Kw::consteval_: case Kw::constinit_: case Kw::const_cast_: case Kw::co_await_:
+            case Kw::consteval_: case Kw::constexpr_: case Kw::constinit_: case Kw::const_cast_: case Kw::co_await_:
             case Kw::co_return_: case Kw::co_yield_: case Kw::decltype_: case Kw::delete_: case Kw::dynamic_cast_:
             case Kw::explicit_: case Kw::export_: case Kw::false_: case Kw::friend_: case Kw::mutable_: case Kw::namespace_:
             case Kw::new_: case Kw::noexcept_: case Kw::nullptr_: case Kw::operator_: case Kw::private_: case Kw::protected_:
@@ -82,13 +82,13 @@ void keyword_table_init(KeywordTable* table, PpSession* session, Arena* arena) {
     }
     table->c_kw_of[table->words[kWord_restrict_word]] = static_cast<u8>(Kw::restrict_);
     table->c_kw_of[table->words[kWord_typeof_word]] = static_cast<u8>(Kw::typeof_);
-    // (C23 makes the ones C++ spells without an underscore keywords: "true", "false", "nullptr", "bool", "thread_local", "alignas", "alignof",
+    // (C23 makes the ones C++ spells without an underscore keywords: "true", "false", "nullptr", "bool", "thread_local", "alignas", "alignof", "constexpr",
     // and "typeof_unqual".)
     table->c23_kw_of = push_array_zero<u8>(arena, table->limit);
     for (u32 i = 0; i < table->limit; ++i) table->c23_kw_of[i] = table->c_kw_of[i];
     for (const Spelling& s : kSpellings) {
         switch (s.kw) {
-            case Kw::true_: case Kw::false_: case Kw::nullptr_: case Kw::bool_: case Kw::thread_local_: case Kw::alignas_: case Kw::alignof_:
+            case Kw::true_: case Kw::false_: case Kw::nullptr_: case Kw::bool_: case Kw::thread_local_: case Kw::alignas_: case Kw::alignof_: case Kw::constexpr_:
                 table->c23_kw_of[strtab_intern(idents, str_from_cstr(s.text)).value] = static_cast<u8>(s.kw);
                 break;
             default: break;

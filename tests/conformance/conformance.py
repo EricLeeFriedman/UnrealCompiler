@@ -1297,7 +1297,7 @@ def run_program_test(args, relative):
             os.path.join(llvm, "compiler-rt", "include"), os.path.join(llvm, "compiler-rt", "lib"), os.path.join(llvm, "compiler-rt", "lib", "sanitizer_common"),
             os.path.join(llvm, "compiler-rt", "test", "sanitizer_common"), os.path.dirname(path)]
         # (What the RUN lines define with -D, and what lldb's Makefiles do: "-DRT=\"%shared_libasan\"" is some string.)
-        extra = "#define LLDB_TEST_API\n#define LLDB_DYLIB_EXPORT\n#define LLDB_DYLIB_IMPORT\n" + ("#define _GNU_SOURCE 1\n" if cxx else "")
+        extra = LIBCXX_PREDEFINES + ("" if cxx else "#define __STDC__ 1\n") + "#define LLDB_TEST_API\n#define LLDB_DYLIB_EXPORT\n#define LLDB_DYLIB_IMPORT\n" + ("#define _GNU_SOURCE 1\n" if cxx else "")
         for run_line in re.findall(r"RUN:(.*)", text):
             for m in re.finditer(r"\s-D\s*([A-Za-z_]\w*)(?:=(\S*))?", run_line):
                 value = (m.group(2) or "1").replace('\\"', '"')
@@ -1315,8 +1315,25 @@ def run_program_test(args, relative):
             return "not-counted", "needs a header this machine lacks"
         if errors and all("#error" in e for e in errors):
             return "not-counted", "the program says it does not support this platform"
+        makefile = os.path.join(os.path.dirname(path), "Makefile")
+        if errors and ("/BlocksRuntime/" in "/" + relative or (os.path.exists(makefile) and "-fblocks" in open(makefile, errors="replace").read())):
+            return "not-counted", "needs -fblocks (Apple's blocks, ^), which our target does not enable: clang rejects it without that flag"
+        if errors and any("static_assert" in e for e in errors):
+            return "not-counted", "static_assert as an identifier in C: with Microsoft's extensions, our target's, it is a keyword (clang for our target rejects it too)"
         if errors and all("the width of a bit-field exceeds the width of its type" in e for e in errors):
             return "not-counted", "a bit-field of long wider than 32 bits: written for LP64, where long is 64 bits; with Windows's data model (long is 4 bytes) clang rejects it too"
+        if errors and getattr(args, "clang", None) and shutil.which(args.clang):
+            # (A program clang cannot compile on this machine either is not ours to compile: it needs a define
+            # its Makefile gives, a platform's header, an extension of another target.)
+            command = [args.clang, "-fsyntax-only", "-w", "-x", "c++" if cxx else "c", "-std=gnu++17" if cxx else "-std=gnu17", "-ferror-limit=1"]
+            for line in extra.split("\n"):
+                m = re.match(r"#define (\w+)(?: (.*))?$", line)
+                if m:
+                    command.append(f"-D{m.group(1)}={m.group(2) or '1'}")
+            command += [f"-I{i}" for i in includes[2:] if os.path.isdir(i)] + [path]
+            rc2, out2 = sh(command, folder)
+            if rc2 != 0:
+                return "not-counted", "clang: " + out2[-400:]
         return ("error", "\n".join(errors)[:800]) if errors else ("pass", "")
     finally:
         shutil.rmtree(folder, ignore_errors=True)

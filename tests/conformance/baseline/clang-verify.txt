@@ -632,6 +632,7 @@ SemaCXX/pragma-unused.cpp
 SemaCXX/predefined-expr-msvc.cpp
 SemaCXX/prefetch-enum.cpp
 SemaCXX/ptrtomember-overload-resolution.cpp
+SemaCXX/qualification-conversion.cpp
 SemaCXX/qualified-member-enum.cpp
 SemaCXX/qualified-names-diag.cpp
 SemaCXX/rdar42746401.cpp

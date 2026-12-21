@@ -9363,6 +9363,45 @@ bool empty_object_arg(Sema* s, QualType record, TArg* out) {
     return true;
 }
 
+bool braced_object_arg(Sema* s, QualType record, const TArg& in, TArg* out) {
+    const Parser* p = s->p;
+    if (in.reserved != kArgBraced || record == 0 || is_unresolved(s, record) || canonical_type(s, record).kind != TypeKind::Record) return false;
+    u32 node = static_cast<u32>(in.value);
+    u32 inst = static_cast<u32>(in.value >> 32);
+    if (p->nodes.data[node].kind != NodeKind::InitList) return false;
+    constexpr u32 kMaxElements = 8;
+    Value args[kMaxElements] = {};
+    Expr typed[kMaxElements] = {};
+    u32 argc = 0;
+    Temp temp = temp_begin(&s->scratch);
+    Cells own = {};
+    own.cap = 4096;
+    own.data = push_array<Value>(&s->scratch, own.cap);
+    Eval e = {s, Env{inst, 0}, Why::None, nullptr, 0, &own};
+    bool ok = true;
+    for (u32 c = p->nodes.data[node].first; c != 0 && ok; c = p->nodes.data[c].next) {
+        NodeKind kind = p->nodes.data[c].kind;
+        if (argc == kMaxElements || kind == NodeKind::Designator || kind == NodeKind::InitList || kind == NodeKind::Pack) {
+            ok = false;
+            break;
+        }
+        ok = eval(&e, c, &args[argc], 0) && args[argc].object == 0;
+        typed[argc].type = args[argc].type != 0 ? args[argc].type : type_builtin(s, Builtin::Int);
+        typed[argc].category = kPrvalue;
+        ++argc;
+    }
+    Value object = {};
+    ok = ok && construct(&e, record, argc != 0 ? args : nullptr, argc != 0 ? typed : nullptr, argc, &object, 0) && keep_result(&e, &object, ~0u);
+    temp_end(temp);
+    if (!ok) return false;
+    *out = {};
+    out->kind = ArgKind::Value;
+    out->reserved = kArgObject;
+    out->type = canonical(s, record) & ~kQualMask;
+    out->value = object.object;
+    return true;
+}
+
 bool object_arg(Sema* s, QualType record, const TArg& in, TArg* out) {
     // (An object, or a number the class's constructor takes: "B<42>" for "template <A a>".)
     if ((in.reserved != kArgObject && in.reserved != 0) || in.kind != ArgKind::Value || record == 0 || is_unresolved(s, record) || canonical_type(s, record).kind != TypeKind::Record) return false;

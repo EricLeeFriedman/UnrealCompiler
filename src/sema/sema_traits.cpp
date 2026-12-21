@@ -801,7 +801,7 @@ static i64 unique_bits(Sema* s, QualType type, Why* why, u32 depth, bool any_cop
             u32 model = 0;
             if (!inheritance_model(s, c.b, &model)) return -2;
             bool function = canonical_type(s, c.a).kind == TypeKind::Function;
-            if (function && model == 1) return -1;
+            if (function && (model == 1 || model == 3)) return -1;
             u64 size = 0;
             u32 align = 0;
             if (!sema_size_align(s, type, &size, &align, why)) return -2;
@@ -1479,6 +1479,19 @@ Answer assignable_from_scalar(Sema* s, QualType cls, QualType source, bool rvalu
         OverloadResult r = resolve_operator(s, 0, kNameOperatorTok + static_cast<u32>(Tok::Equal), operands, 2, false);
         if (r.kind == Overload::Chosen) return r.decl != 0 && chosen_deleted(s, r.decl) ? Answer::No : Answer::Yes;
         if (r.kind != Overload::None) unknown = true;
+        // (None of the templates takes it, "optional<int> = int" where the scalar one is left out: where the class declares
+        // no copy or move assignment, the ones it is given take an object made from the value, by a constructor that is not
+        // explicit.)
+        if (r.kind == Overload::None && quals == 0 && !rvalue) {
+            bool declares_own = false;
+            bool can_move = false;
+            bool declares_templates = false;
+            u32 facts = 0;
+            if (assignment_members(s, cls, &declares_own, &can_move, &declares_templates) && !declares_own && class_facts(s, c.a, c.d, &facts, why, 0) &&
+                !(facts & (kClassUnknown | kClassDeletedCopy | kClassReferenceOrConst | kClassMoveNoCopyAssign)) && converts(s, source, cls, why) == Answer::Yes) {
+                return Answer::Yes;
+            }
+        }
         // (Of a const object, none: the assignments a class is given are not const.)
         if (r.kind == Overload::None && (quals & kQualConst) && !unknown) return Answer::No;
     }
@@ -2290,6 +2303,18 @@ bool class_copy_deleted_by_members(Sema* s, u32 decl, u32 inst) {
     Why why = Why::None;
     if (!class_facts(s, decl, inst, &facts, &why, 0)) return false;
     return (facts & kClassDeletedCopy) && !(facts & kClassUnknown) && implicit_copy_members(s, decl, inst) == Answer::No;
+}
+
+int class_constructible_from(Sema* s, QualType cls, const Expr& arg) {
+    if (arg.type == 0 || is_unresolved(s, arg.type)) return -1;
+    QualType given = arg.type;
+    if (arg.category == kLvalue) given = type_reference(s, given, false);
+    else if (arg.category == kXvalue) given = type_reference(s, given, true);
+    QualType types[2] = {cls, given};
+    Value value = {};
+    Why why = Why::None;
+    if (!trait_value(s, Trait::IsConstructible, types, 2, &value, &why)) return -1;
+    return value.bits != 0 ? 1 : 0;
 }
 
 bool eval_type_trait(Sema* s, u32 node, Env env, Value* out, Why* why) {

@@ -1306,11 +1306,14 @@ bool at_decl_specifier_keyword(Kw k) {
     }
 }
 
-// Whether `decl` is a typedef of a function type written "typedef R F(args);": its name is followed by "(".
+// Whether `decl` is a typedef of a function type written "typedef R F(args);" or "typedef R (F)(args);": its name is followed by "(".
 static bool names_function_typedef(const Parser* p, u32 decl) {
     if (decl == 0 || p->decls.data[decl].kind != DeclKind::Typedef) return false;
     u32 tok = p->decls.data[decl].tok;
-    return tok != 0 && tok + 1 < p->toks.count && p->toks.data[tok + 1].kind == Tok::LParen;
+    if (tok == 0 || tok + 1 >= p->toks.count) return false;
+    // ("typedef void (F)(int);": the name is in parentheses.)
+    if (p->toks.data[tok + 1].kind == Tok::RParen && tok + 2 < p->toks.count && p->toks.data[tok - 1].kind == Tok::LParen) return p->toks.data[tok + 2].kind == Tok::LParen;
+    return p->toks.data[tok + 1].kind == Tok::LParen;
 }
 
 u32 declaring_scope(const Parser* p, const Declarator* d) {
@@ -2582,7 +2585,9 @@ bool parse_simple_declaration(Parser* p, DeclCtx ctx, u32 end, bool* range) {
             }
             if (d.knr_open != 0 && d.is_function && !ds.is_typedef && decl != 0 && !knr_declarations(p, decl, d.knr_open)) return false;
             bool ok = true;
-            if (d.is_function && !ds.is_typedef) {
+            // ("F f = 0;" of a typedef of a function type is a pure specifier as "f(int) = 0" is.)
+            bool function_like = d.is_function || (decl != 0 && p->decls.data[decl].kind == DeclKind::Function && d.plain);
+            if (function_like && !ds.is_typedef) {
                 for (;;) {
                     if (skip_attributes(p)) continue;
                     if (at_word(p, kWord_override_) || at_word(p, kWord_final_) || at_word(p, kWord_sealed) || at_word(p, kWord_abstract)) {

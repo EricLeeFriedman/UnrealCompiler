@@ -5334,10 +5334,14 @@ Expr call_object(Typer* t, u64 call, u32 callee, u32 argc, u32 depth, u32 object
         // (Judged: an argument that certainly does not convert to its parameter makes no call,
         // "decltype(pf(make<const int&>::it()))" for a "void (*pf)(int&)".)
         const Parser* p = s->p;
-        u32 arg = p->nodes.data[callee].next;
-        for (u32 i = 0; i < c.c && arg != 0; ++i, arg = p->nodes.data[arg].next) {
-            if (p->nodes.data[arg].kind == NodeKind::InitList || p->nodes.data[arg].kind == NodeKind::Pack) break;
-            Expr given = type_expr(t, arg, depth + 1);
+        // (An argument written as a pack, "f(args...)": one for each element.)
+        Expr given_args[kMaxCallArgs] = {};
+        u32 given_count = 0;
+        for (u32 arg = p->nodes.data[callee].next; arg != 0 && given_count < c.c; arg = p->nodes.data[arg].next) {
+            if (p->nodes.data[arg].kind == NodeKind::InitList || !typed_arguments(t, arg, given_args, &given_count, depth)) break;
+        }
+        for (u32 i = 0; i < c.c && i < given_count; ++i) {
+            const Expr& given = given_args[i];
             QualType declared = canonical(s, s->type_lists.data[c.b + i]);
             if (given.type == 0 || is_unresolved(s, given.type) || is_unresolved(s, declared)) continue;
             if (expr_converts(s, given, declared) == 0) {
@@ -8216,11 +8220,34 @@ Expr binary_expr(Typer* t, const Node& n, u32 depth) {
             oc = canonical_type(s, oc.a);
         }
         if (oc.kind != TypeKind::Record && oc.kind != TypeKind::Closure) return unknown();
+        // (An object of a class that is neither the member's class nor derived from it has no such member; of classes that are
+        // not instances of templates, which a partial specialization names two ways.)
+        const Type mcls = type_of(s, canonical(s, mc.b));
+        if (mcls.kind == TypeKind::Record && oc.kind == TypeKind::Record && mcls.d == 0 && oc.d == 0 && mcls.a != oc.a) {
+            bool derived = false;
+            Why base_why = Why::None;
+            if (is_base_of(s, Entity{mcls.a, mcls.d}, Entity{oc.a, oc.d}, &derived, &base_why, 0) && !derived) {
+                t->invalid = true;
+                return unknown();
+            }
+        }
         QualType member = canonical(s, mc.a);
         if (type_of(s, member).kind == TypeKind::Function) {
             if (t->called_member != n.first) {
                 t->invalid = true;
                 return unknown();
+            }
+            // (The object's qualifiers and category against the member function's: not a const
+            // object for one that is not const, nor an lvalue for "&&" or an rvalue for a plain "&".)
+            const Type fn = canonical_type(s, member);
+            if (!(fn.flags & kTypeUnresolvedPart)) {
+                bool lvalue_object = op == Tok::ArrowStar || operands[0].category == kLvalue;
+                if (((object_quals & kQualConst) && !(fn.flags & kTypeConst)) || ((object_quals & kQualVolatile) && !(fn.flags & kTypeVolatile)) ||
+                    ((fn.flags & kTypeRefRValue) && lvalue_object) ||
+                    ((fn.flags & kTypeRefLValue) && !(fn.flags & kTypeConst) && !lvalue_object)) {
+                    t->invalid = true;
+                    return unknown();
+                }
             }
             return lvalue(member & ~kQualMask);
         }
@@ -11765,9 +11792,20 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
             if (from.type != 0 && !is_unresolved(s, from.type) && written != 0 && !is_unresolved(s, written) && canonical_type(s, written).kind == TypeKind::Record) {
                 // (A class from one value, "FStringView(s)": by a constructor chosen for it, or
                 // ill-formed where none takes it, "A(p)" of a pointer and an "A(int)" alone.)
-                Overload made = constructors_for(s, canonical(s, written) & ~kQualMask, &from, 1, false, false, true).kind;
+                OverloadResult made_result = constructors_for(s, canonical(s, written) & ~kQualMask, &from, 1, false, false, true);
+                Overload made = made_result.kind;
+                // (A class with no constructor of its own, one value: its first member made from it, C++20; not where it
+                // has none or the value does not convert: "X(1)" of an empty class.)
+                if (made == Overload::Chosen && made_result.implicit == kImplicitAggregate && class_constructible_from(s, canonical(s, written) & ~kQualMask, from) == 0) return 0;
                 if (made == Overload::Chosen) return 1;
                 if (made == Overload::None) return 0;
+            }
+            if (from.type != 0 && !is_unresolved(s, from.type) && written != 0 && !is_unresolved(s, written) && canonical_type(s, from.type).kind == TypeKind::Record) {
+                // (A number, a pointer or an enumeration from an object of a class, "int(x)": only by a conversion
+                // function of its class to it, an explicit one too; where it has none, not valid.)
+                const Type wc = canonical_type(s, written);
+                bool scalar = wc.kind == TypeKind::Pointer || wc.kind == TypeKind::Enum || (wc.kind == TypeKind::Builtin && wc.builtin > Builtin::Void && wc.builtin < Builtin::NullPtr);
+                if (scalar && class_scalar_conversion_to(s, from, written) == 0) return 0;
             }
             Expr to = type_expr(t, node, 0);
             if (from.type != 0 && to.type == 0 && written == 0 && deduced_class_fails(t, n.first, operand)) return 0;
@@ -11815,6 +11853,44 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
                 if (made != 0 && !is_unresolved(s, made) && (qt_quals(canonical(s, made)) & kQualConst)) {
                     TypeKind mk = canonical_type(s, made).kind;
                     if (mk == TypeKind::Builtin || mk == TypeKind::Pointer || mk == TypeKind::Enum) return 0;
+                }
+            }
+            {
+                // ("::new (p) int(x)", "::new X(1)": the one value that initializes it, as "T(x)" is judged: a number
+                // from a class with no conversion function to it, or a class no constructor takes it, is not valid.
+                // std::construct_at's requirement.)
+                u32 written = 0;
+                u32 paren = 0;
+                for (u32 child = n.first; child != 0; child = p->nodes.data[child].next) {
+                    if (p->nodes.data[child].kind == NodeKind::Type && written == 0) written = child;
+                    else if (p->nodes.data[child].kind == NodeKind::ParenInit) paren = child;
+                }
+                u32 only = paren != 0 ? p->nodes.data[paren].first : 0;
+                if (written != 0 && only != 0 && p->nodes.data[only].next == 0 && p->nodes.data[only].kind != NodeKind::InitList) {
+                    QualType made = node_type(t, written);
+                    // ("::new (p) T(declval<Args>()...)" of one argument: that one.)
+                    PackUse use = {};
+                    u32 before = 0;
+                    bool packed = p->nodes.data[only].kind == NodeKind::Pack;
+                    Expr from = {};
+                    if (!packed) {
+                        from = type_expr(t, only, 0);
+                    } else if (body_pack_use(t, only, &use) && use.count == 1) {
+                        before = body_pack_begin(t, use, 0);
+                        from = type_expr(t, p->nodes.data[only].first, 1);
+                        body_pack_end(t, use, before);
+                    }
+                    if (made != 0 && !is_unresolved(s, made) && from.type != 0 && !is_unresolved(s, from.type)) {
+                        const Type wc = canonical_type(s, made);
+                        const Type fc = canonical_type(s, from.type);
+                        bool scalar = wc.kind == TypeKind::Pointer || wc.kind == TypeKind::Enum || (wc.kind == TypeKind::Builtin && wc.builtin > Builtin::Void && wc.builtin < Builtin::NullPtr);
+                        if (scalar && fc.kind == TypeKind::Record && class_scalar_conversion_to(s, from, made) == 0) return 0;
+                        if (wc.kind == TypeKind::Record) {
+                            OverloadResult made_result = constructors_for(s, canonical(s, made) & ~kQualMask, &from, 1, false, false, true);
+                            if (made_result.kind == Overload::None) return 0;
+                            if (made_result.kind == Overload::Chosen && made_result.implicit == kImplicitAggregate && class_constructible_from(s, canonical(s, made) & ~kQualMask, from) == 0) return 0;
+                        }
+                    }
                 }
             }
             return type_expr(t, node, 0).type != 0 ? 1 : -1;
@@ -17490,9 +17566,9 @@ static u32 union_initializers(const Parser* p, u32 cls, u32* second, u32 so_far,
 static void check_union_initializers(Sema* s, u32 decl) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
-    if (d.kind == DeclKind::Class && d.name == 0 && d.reserved == kClassAnonymousMember && (d.flags & kDeclDefinition) && d.first_child == 0 &&
+    if (d.kind == DeclKind::Class && d.name == 0 && d.reserved == kClassAnonymousMember && (d.flags & kDeclDefinition) && d.first_child == 0 && !s->p->lang_c &&
         !(d.flags & (kDeclTemplated | kDeclSpecialization | kDeclHidden | kDeclTypedefName))) {
-        // "union {};": it declares nothing.
+        // "union {};": it declares nothing. (In C an anonymous struct or union with no members is a GNU extension's, an empty member.)
         sema_report(s, d.tok, DiagSeverity::Warning, DiagCode::DeclaresNothing);
         return;
     }

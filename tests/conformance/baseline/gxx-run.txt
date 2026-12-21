@@ -217,6 +217,7 @@ ext/alias-decl-attr4.C
 ext/alignof1.C
 ext/anon-struct7.C
 ext/attribute-test-1.C
+ext/attribute-test-2.C
 ext/attribute-test-3.C
 ext/attribute-test-4.C
 ext/builtin-convertvector-1.C

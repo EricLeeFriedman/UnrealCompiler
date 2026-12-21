@@ -277,6 +277,9 @@ bool empty_object_arg(Sema* s, QualType record, TArg* out);
 // "TVariantName<0>()"): that object, kept in Sema::const_cells, as a kArgObject. False if
 // constant evaluation does not make one.
 bool object_value_arg(Sema* s, u32 node, Env env, TArg* out);
+// The object of class `record` a list in braces (kArgBraced `in`) makes, by its constructor from the elements, as a
+// kArgObject. False if an element is not a constant or the class takes them in no way followed here.
+bool braced_object_arg(Sema* s, QualType record, const TArg& in, TArg* out);
 // The bytes of an object of a class that constant evaluation made (a Value whose object is in
 // Sema::const_cells), as `size` bytes of memory hold it. False if one of its members is one
 // this does not write (a pointer that is not null, a floating-point number, a bit-field).

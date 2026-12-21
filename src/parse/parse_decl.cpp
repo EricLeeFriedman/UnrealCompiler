@@ -1137,6 +1137,31 @@ bool parse_pointer_operators(Parser* p, bool* any) {
             *any = true;
             continue;
         }
+        if (at_kw(p, Kw::decltype_) && peek(p).kind == Tok::LParen) {
+            // A pointer to a member of a class named by decltype: decltype(x)::*.
+            u32 decltype_tok = p->pos;
+            bool ok = false;
+            {
+                Mark mark = look_begin(p);
+                bump(p);
+                ok = skip_balanced(p) && at(p, Tok::ColonColon) && peek(p).kind == Tok::Star;
+                look_end(p, mark);
+            }
+            if (!ok) return true;
+            bump(p);
+            bump(p);
+            u32 node = p->node;
+            u32 saved = nest_begin(p);
+            ok = parse_expression(p);
+            if (ok && p->tentative == 0 && p->node != 0) p->decltypes.put(decltype_tok, p->node);
+            nest_end(p, saved);
+            p->node = node;
+            if (!ok || !expect(p, Tok::RParen, "expected ')' after decltype's operand")) return false;
+            bump(p);
+            bump(p);
+            *any = true;
+            continue;
+        }
         if (at_ident(p) || k == Tok::ColonColon) {
             // A pointer to member: X::*.
             if (k != Tok::ColonColon && peek(p).kind != Tok::ColonColon && peek(p).kind != Tok::Less) return true;
@@ -2665,6 +2690,9 @@ bool parse_simple_declaration(Parser* p, DeclCtx ctx, u32 end, bool* range) {
     }
     give(p, &ds.orphans);
     if (end == kEndCondition) return true;
+    // (In C the last member of a struct or union without its ";", "struct T { int a; char b } t;": clang takes it with a
+    // warning. In C++ it is an error.)
+    if (p->lang_c && ctx == DeclCtx::Class && at(p, Tok::RBrace)) return true;
     return expect(p, Tok::Semi, "expected ';' after the declaration");
 }
 

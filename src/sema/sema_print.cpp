@@ -701,7 +701,26 @@ void put_wrapped(Sema* s, Buf* out, QualType inner, Str declarator, Str op, u32 
     put_type(s, out, inner, text_of(&d), brief);
 }
 
+void put_type_inner(Sema* s, Buf* out, QualType t, Str declarator, u8 brief);
+
+// A type's name. One that holds itself many times at each of many levels ("Foo<A, A, A, ...>" with each A the same
+// of the level below, ten levels deep) is not printed whole: its text would be longer than the buffer, and it would
+// take longer than anyone waits for. After four thousand types in one name, nothing more is added.
 void put_type(Sema* s, Buf* out, QualType t, Str declarator, u8 brief) {
+    const bool top = !s->print_limited;
+    if (top) {
+        s->print_limited = true;
+        s->print_budget = 1 << 12;
+    } else if (s->print_budget == 0) {
+        return;
+    } else {
+        --s->print_budget;
+    }
+    put_type_inner(s, out, t, declarator, brief);
+    if (top) s->print_limited = false;
+}
+
+void put_type_inner(Sema* s, Buf* out, QualType t, Str declarator, u8 brief) {
     const Type ty = type_of(s, t);
     u32 quals = qt_quals(t);
     switch (ty.kind) {

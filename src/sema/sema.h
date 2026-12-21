@@ -511,6 +511,7 @@ enum class DiagCode : u16 {
     UnusedVariable,
     UnusedLabel,
     UnusedParameter,
+    DeprecatedDeclaration,
     FormatMissingArguments,
     FormatExtraArguments,
     FormatArgumentType,
@@ -568,6 +569,8 @@ struct Sema {
     SemaOptions options;
     Arena arena;
     Arena scratch;                // for what lives during one call; nothing in `arena` grows into it
+    bool print_limited;           // a type's name is being printed: print_budget more types in it, then nothing
+    u32 print_budget;
     // These tables each have an arena of their own, so they grow in place and a reference to one
     // of their elements stays good while more are made.
     Arena type_arena;

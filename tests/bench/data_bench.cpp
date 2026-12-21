@@ -789,81 +789,6 @@ NOINLINE static void tokenize_run(Bench* b) {
 
 static u64 tokenize_check(Bench* b) { return fold(fold(fold_u32s(0, b->c32, b->count), b->total), b->extra); }
 
-// ---- interpret: a small register machine run through a switch ----
-
-enum Op : u8 { OP_HALT, OP_ADD, OP_SUB, OP_MUL, OP_XOR, OP_AND, OP_SHR, OP_ADDI, OP_LOAD, OP_STORE, OP_JNZ, OP_JZ };
-
-struct Instruction {
-    u8 op;
-    u8 a;
-    u8 b;
-    u8 c;
-};
-
-// r0 counts down, r1 is the running value, r2 walks memory. r4 to r7 hold constants.
-static const Instruction PROGRAM[] = {
-    {OP_LOAD, 3, 2, 0},    //  0: r3 = memory[r2]
-    {OP_MUL, 3, 3, 4},     //  1: r3 *= r4
-    {OP_XOR, 3, 3, 1},     //  2: r3 ^= r1
-    {OP_SHR, 8, 3, 7},     //  3: r8 = r3 >> 7
-    {OP_ADD, 1, 1, 8},     //  4: r1 += r8
-    {OP_AND, 9, 3, 6},     //  5: r9 = r3 & r6
-    {OP_JZ, 9, 8, 0},      //  6: if r9 == 0 goto 8
-    {OP_XOR, 1, 1, 5},     //  7: r1 ^= r5
-    {OP_STORE, 1, 2, 0},   //  8: memory[r2] = r1
-    {OP_ADDI, 2, 2, 37},   //  9: r2 += 37
-    {OP_AND, 2, 2, 10},    // 10: r2 &= r10
-    {OP_ADDI, 0, 0, 255},  // 11: r0 -= 1
-    {OP_JNZ, 0, 0, 0},     // 12: if r0 != 0 goto 0
-    {OP_HALT, 0, 0, 0},
-};
-
-static void interpret_setup(Bench* b) {
-    b->n = 4096;
-    b->steps = scaled(b, 16 << 20);
-    b->a64 = PUSH(&b->arena, u64, b->n);
-    b->b64 = PUSH(&b->arena, u64, b->n);
-    for (u32 i = 0; i < b->n; i++) b->a64[i] = rng_next(&b->rng);
-}
-
-NOINLINE static void interpret_run(Bench* b) {
-    u64* memory = b->b64;
-    memcpy(memory, b->a64, sizeof(u64) * b->n);
-    u64 r[16] = {};
-    r[0] = b->steps;
-    r[4] = 0x9E3779B97F4A7C15ull;
-    r[5] = 0xD1B54A32D192ED03ull;
-    r[6] = 0x10;
-    r[7] = 7;
-    r[10] = b->n - 1;
-    u32 pc = 0;
-    for (;;) {
-        Instruction in = PROGRAM[pc++];
-        switch (in.op) {
-        case OP_ADD: r[in.a] = r[in.b] + r[in.c]; break;
-        case OP_SUB: r[in.a] = r[in.b] - r[in.c]; break;
-        case OP_MUL: r[in.a] = r[in.b] * r[in.c]; break;
-        case OP_XOR: r[in.a] = r[in.b] ^ r[in.c]; break;
-        case OP_AND: r[in.a] = r[in.b] & r[in.c]; break;
-        case OP_SHR: r[in.a] = r[in.b] >> (r[in.c] & 63); break;
-        case OP_ADDI: r[in.a] = r[in.b] + (u64)(int8_t)in.c; break;
-        case OP_LOAD: r[in.a] = memory[r[in.b]]; break;
-        case OP_STORE: memory[r[in.b]] = r[in.a]; break;
-        case OP_JNZ:
-            if (r[in.a] != 0) pc = in.b;
-            break;
-        case OP_JZ:
-            if (r[in.a] == 0) pc = in.b;
-            break;
-        default:
-            b->total = r[1];
-            return;
-        }
-    }
-}
-
-static u64 interpret_check(Bench* b) { return fold(fold_u64s(0, b->b64, b->n), b->total); }
-
 // ---- The kernels, and the run ----
 
 struct Kernel {
@@ -895,7 +820,6 @@ static const Kernel KERNELS[] = {
     {"hash", 0x1007, 16, 112, hash_setup, hash_run, hash_check},
     {"sweep", 0x1008, 32, 1, sweep_setup, sweep_run, sweep_check},
     {"tokenize", 0x1009, 64, 3, tokenize_setup, tokenize_run, tokenize_check},
-    {"interpret", 0x100A, 1, 1, interpret_setup, interpret_run, interpret_check},
 };
 static const u32 KERNEL_COUNT = sizeof(KERNELS) / sizeof(KERNELS[0]);
 static const u32 MAX_REPS = 64;

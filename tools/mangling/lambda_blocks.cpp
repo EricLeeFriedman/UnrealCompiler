@@ -18,7 +18,7 @@ int p14(bool b) { int a = 1; int c = 2; { L; } return a + c; }
 int p15(bool b) { if (b) { L; } else { L; } return 0; }
 int p16(bool b) { if (b) { L; } if (b) { L; } return 0; }
 int p17(bool b) { do { L; } while (0); return 0; }
-int p18(bool b) { for (int x : {1, 2}) { L; } return 0; }
+int p18(bool b) { int arr[2] = {1, 2}; for (int x : arr) { L; } return 0; }
 int p19(bool b) { { int z = 0; L; } return 0; }
 int p20(bool b) { if (b) L; else L; return 0; }
 int p21(bool b) { { L; } L; return 0; }

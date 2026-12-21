@@ -68,7 +68,7 @@ L0:
   %v42 = alloca [1 x i8], align 1
   store i32 %a0, ptr %v40, align 4
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %v42, ptr align 1 %m0, i64 1, i1 false)
-  call void @"??$Invoke@AEAV<lambda_1>@?0??C@@YA?AUR@@H@Z@AEAH@@YA?AUR@@AEAV<lambda_1>@?0??C@@YA?AU0@H@Z@AEAH@Z"(ptr sret([4 x i8]) align 4 %ret, ptr %v42, ptr %v40)
+  call void @"??$Invoke@AEAV<lambda_1>@?1??C@@YA?AUR@@H@Z@AEAH@@YA?AUR@@AEAV<lambda_1>@?1??C@@YA?AU0@H@Z@AEAH@Z"(ptr sret([4 x i8]) align 4 %ret, ptr %v42, ptr %v40)
   ret void
 }
 
@@ -125,7 +125,7 @@ L0:
 
 $"??0Var@@QEAA@H@Z" = comdat any
 
-define linkonce_odr dso_local void @"??$Invoke@AEAV<lambda_1>@?0??C@@YA?AUR@@H@Z@AEAH@@YA?AUR@@AEAV<lambda_1>@?0??C@@YA?AU0@H@Z@AEAH@Z"(ptr sret([4 x i8]) align 4 %ret, ptr %a0, ptr %a1) comdat {
+define linkonce_odr dso_local void @"??$Invoke@AEAV<lambda_1>@?1??C@@YA?AUR@@H@Z@AEAH@@YA?AUR@@AEAV<lambda_1>@?1??C@@YA?AU0@H@Z@AEAH@Z"(ptr sret([4 x i8]) align 4 %ret, ptr %a0, ptr %a1) comdat {
 L0:
   %v36 = alloca ptr, align 8
   %v49 = alloca ptr, align 8
@@ -138,7 +138,7 @@ L0:
   ret void
 }
 
-$"??$Invoke@AEAV<lambda_1>@?0??C@@YA?AUR@@H@Z@AEAH@@YA?AUR@@AEAV<lambda_1>@?0??C@@YA?AU0@H@Z@AEAH@Z" = comdat any
+$"??$Invoke@AEAV<lambda_1>@?1??C@@YA?AUR@@H@Z@AEAH@@YA?AUR@@AEAV<lambda_1>@?1??C@@YA?AU0@H@Z@AEAH@Z" = comdat any
 
 define linkonce_odr dso_local void @"??1Var@@QEAA@XZ"(ptr %this) comdat {
 L0:

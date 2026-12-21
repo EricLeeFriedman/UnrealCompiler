@@ -17,13 +17,13 @@ L0:
   store i32 %a0, ptr %v21, align 4
   %t0 = load i32, ptr %v21, align 4
   store i32 %t0, ptr %m0, align 4
-  call void @"??$make@V<lambda_1>@?0??all@@YA@H@Z@@@YA?A_P$$QEAV<lambda_1>@?0??all@@YA@H@Z@@Z"(ptr sret([8 x i8]) align 4 %ret, ptr %m0)
+  call void @"??$make@V<lambda_1>@?1??all@@YA@H@Z@@@YA?A_P$$QEAV<lambda_1>@?1??all@@YA@H@Z@@Z"(ptr sret([8 x i8]) align 4 %ret, ptr %m0)
   ret void
 }
 
 $"?all@@YA@H@Z" = comdat any
 
-define linkonce_odr dso_local void @"??$make@V<lambda_1>@?0??all@@YA@H@Z@@@YA?A_P$$QEAV<lambda_1>@?0??all@@YA@H@Z@@Z"(ptr sret([8 x i8]) align 4 %ret, ptr %a0) comdat {
+define linkonce_odr dso_local void @"??$make@V<lambda_1>@?1??all@@YA@H@Z@@@YA?A_P$$QEAV<lambda_1>@?1??all@@YA@H@Z@@Z"(ptr sret([8 x i8]) align 4 %ret, ptr %a0) comdat {
 L0:
   %v18 = alloca ptr, align 8
   store ptr %a0, ptr %v18, align 8
@@ -35,7 +35,7 @@ L0:
   ret void
 }
 
-$"??$make@V<lambda_1>@?0??all@@YA@H@Z@@@YA?A_P$$QEAV<lambda_1>@?0??all@@YA@H@Z@@Z" = comdat any
+$"??$make@V<lambda_1>@?1??all@@YA@H@Z@@@YA?A_P$$QEAV<lambda_1>@?1??all@@YA@H@Z@@Z" = comdat any
 
 define internal i32 @"lambda.2"(ptr %closure, ptr %a0) {
 L0:

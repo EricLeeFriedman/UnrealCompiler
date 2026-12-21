@@ -99,7 +99,7 @@ namespace uc {
     X(and_eq_, "and_eq") X(or_eq_, "or_eq") X(xor_eq_, "xor_eq") X(c_, "C") X(nsconst, "__NSConstantString") \
     X(func, "__func__") X(likely, "likely") X(unlikely, "unlikely") \
     X(pack, "pack") X(push, "push") X(pop, "pop") \
-    X(ptm, "pointers_to_members") X(full_generality, "full_generality") X(best_case, "best_case") X(single_inh, "single_inheritance") X(multiple_inh, "multiple_inheritance") X(virtual_inh, "virtual_inheritance") \
+    X(unused_pragma, "unused") X(ptm, "pointers_to_members") X(full_generality, "full_generality") X(best_case, "best_case") X(single_inh, "single_inheritance") X(multiple_inh, "multiple_inheritance") X(virtual_inh, "virtual_inheritance") \
     X(vtordisp, "vtordisp") X(on, "on") X(off, "off") X(comment, "comment") X(lib, "lib") X(linker, "linker") X(detect_mismatch, "detect_mismatch") \
     X(restrict_word, "restrict") X(typeof_word, "typeof") X(typeof_unqual_word, "typeof_unqual") X(vector_size, "vector_size") X(vector_size_, "__vector_size__")
 

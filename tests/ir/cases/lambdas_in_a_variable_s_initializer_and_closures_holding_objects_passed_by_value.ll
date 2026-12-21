@@ -85,7 +85,7 @@ L0:
   %t0 = load ptr, ptr %v45, align 8
   %t1 = call ptr @"??0Id@@QEAA@AEBU0@@Z"(ptr %m1, ptr %t0)
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %m0, ptr align 1 %m1, i64 4, i1 false)
-  %t2 = call i32 @"??$find@V<lambda_1>@?0??use@@YAHAEBUId@@@Z@@@YAHV<lambda_1>@?0??use@@YAHAEBUId@@@Z@@Z"(ptr %m0)
+  %t2 = call i32 @"??$find@V<lambda_1>@?1??use@@YAHAEBUId@@@Z@@@YAHV<lambda_1>@?1??use@@YAHAEBUId@@@Z@@Z"(ptr %m0)
   ret i32 %t2
 }
 
@@ -169,7 +169,7 @@ L0:
 
 $"?get@Id@@QEBAHXZ" = comdat any
 
-define linkonce_odr dso_local i32 @"??$find@V<lambda_1>@?0??use@@YAHAEBUId@@@Z@@@YAHV<lambda_1>@?0??use@@YAHAEBUId@@@Z@@Z"(ptr %a0) comdat {
+define linkonce_odr dso_local i32 @"??$find@V<lambda_1>@?1??use@@YAHAEBUId@@@Z@@@YAHV<lambda_1>@?1??use@@YAHAEBUId@@@Z@@Z"(ptr %a0) comdat {
 L0:
   %v42 = alloca ptr, align 8
   store ptr %a0, ptr %v42, align 8
@@ -186,7 +186,7 @@ L3:
   ret i32 %t2
 }
 
-$"??$find@V<lambda_1>@?0??use@@YAHAEBUId@@@Z@@@YAHV<lambda_1>@?0??use@@YAHAEBUId@@@Z@@Z" = comdat any
+$"??$find@V<lambda_1>@?1??use@@YAHAEBUId@@@Z@@@YAHV<lambda_1>@?1??use@@YAHAEBUId@@@Z@@Z" = comdat any
 
 define linkonce_odr dso_local ptr @"??0Id@@QEAA@H@Z"(ptr %this, i32 %a0) comdat {
 L0:

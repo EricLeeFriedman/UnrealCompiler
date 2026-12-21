@@ -12,7 +12,7 @@ L0:
   %v94 = alloca [4 x i8], align 4
   call void @llvm.memset.p0.i64(ptr align 4 %v94, i8 0, i64 4, i1 false)
   %t0 = call i32 @"??$Make@H@@YAHHAEBU?$Arr@H@@@Z"(i32 0, ptr %v94)
-  %t1 = call i32 @"??$Make@V<lambda_1>@?0??run@@YAHXZ@H@@YAHH$$QEAV<lambda_1>@?0??run@@YAHXZ@@Z"(i32 0, ptr %m0)
+  %t1 = call i32 @"??$Make@V<lambda_1>@?1??run@@YAHXZ@H@@YAHH$$QEAV<lambda_1>@?1??run@@YAHXZ@@Z"(i32 0, ptr %m0)
   %t2 = mul nsw i32 %t1, 10
   %t3 = add nsw i32 %t0, %t2
   %t4 = sext i32 10 to i64
@@ -35,7 +35,7 @@ L0:
 
 $"??$Make@H@@YAHHAEBU?$Arr@H@@@Z" = comdat any
 
-define linkonce_odr dso_local i32 @"??$Make@V<lambda_1>@?0??run@@YAHXZ@H@@YAHH$$QEAV<lambda_1>@?0??run@@YAHXZ@@Z"(i32 %a0, ptr %a1) comdat {
+define linkonce_odr dso_local i32 @"??$Make@V<lambda_1>@?1??run@@YAHXZ@H@@YAHH$$QEAV<lambda_1>@?1??run@@YAHXZ@@Z"(i32 %a0, ptr %a1) comdat {
 L0:
   %v60 = alloca i32, align 4
   %v61 = alloca ptr, align 8
@@ -44,7 +44,7 @@ L0:
   ret i32 1
 }
 
-$"??$Make@V<lambda_1>@?0??run@@YAHXZ@H@@YAHH$$QEAV<lambda_1>@?0??run@@YAHXZ@@Z" = comdat any
+$"??$Make@V<lambda_1>@?1??run@@YAHXZ@H@@YAHH$$QEAV<lambda_1>@?1??run@@YAHXZ@@Z" = comdat any
 
 declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)
 

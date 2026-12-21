@@ -4473,7 +4473,7 @@ QualType declared_type(Emit* e, u32 decl) {
     if (kind == DeclKind::Decomposition) return body_auto_type(&e->typer, decl);
     if (kind == DeclKind::Binding) {
         BindingOf b = {};
-        if (!binding_of(&e->typer, decl, &b) || b.value.bit_width != 0) return 0;
+        if (!binding_of(&e->typer, decl, &b)) return 0;
         return type_reference(e->s, b.value.type, false);
     }
     // (A variable of a namespace or of a class that is in no template is of no instance: not of
@@ -6741,7 +6741,21 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
         // A name of a structured binding: its slot holds the address of what it names.
         QualType bound = declared_type(e, decl);
         if (bound == 0 || is_unresolved(s, bound)) return fail(e, "a structured binding that is not followed");
-        return local_value(e, decl, bound);
+        Val named = local_value(e, decl, bound);
+        BindingOf b = {};
+        if (e->why == nullptr && binding_of(&e->typer, decl, &b) && b.value.bit_width != 0 && b.kind == kBindField) {
+            // A bit-field: its slot holds the address of the byte its lowest bit is in; how many
+            // bits, and how far up, are the member's.
+            Why why = Why::None;
+            const RecordLayout* layout = sema_type_layout(s, b.holder, &why);
+            u64 offset = 0;
+            u32 bit = 0;
+            u32 owner_inst = 0;
+            if (layout == nullptr || !field_place(s, layout, b.field, &offset, 0, &bit, &owner_inst)) return fail(e, "a structured binding of a member whose place is not known");
+            named.bit_width = static_cast<u8>(b.value.bit_width - 1);
+            named.bit_shift = static_cast<u8>(bit);
+        }
+        return named;
     }
     if (d.kind != DeclKind::Var && d.kind != DeclKind::Param) return fail(e, "a name that is not a variable");
     if (d.kind == DeclKind::Param && (d.flags & kDeclPack)) {
@@ -19469,7 +19483,7 @@ void bind_names(Emit* e, u32 whole, u32 node) {
     }
     for (u32 name = whole + 1; name < p->decls.count && p->decls.data[name].kind == DeclKind::Binding && e->why == nullptr; ++name) {
         BindingOf b = {};
-        if (!binding_of(&e->typer, name, &b) || b.value.bit_width != 0) {
+        if (!binding_of(&e->typer, name, &b) || (b.value.bit_width != 0 && b.kind != kBindField)) {
             fail(e, "a structured binding that is not followed");
             return;
         }
@@ -19494,7 +19508,7 @@ void bind_names(Emit* e, u32 whole, u32 node) {
                     fail(e, "a structured binding of a member with no type");
                     return;
                 }
-                Val member = field_of(e, object.text, b.holder, b.field, field_type, 0);
+                Val member = field_of(e, object.text, b.holder, b.field, field_type, b.value.bit_width);
                 if (e->why != nullptr) return;
                 // (A member that is a reference: field_of gives what it refers to.)
                 address = member.text;

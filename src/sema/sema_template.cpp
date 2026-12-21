@@ -4305,7 +4305,19 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
     }
     // A parameter nothing was deduced for takes its default argument; one that has none
     // cannot be deduced, and the template does not take the call.
-    if (int filled = deduce_defaults(s, &d, tmpl, parent); filled != 1) return filled;
+    if (int filled = deduce_defaults(s, &d, tmpl, parent); filled != 1) {
+        // (Not where a parameter is of a type that is not worked out, "__simd_vector<T, N>" of a
+        // vector-extension alias: the argument may well deduce what is left.)
+        if (filled == 0) {
+            for (u32 i = 0; i < argc && i < ft.c; ++i) {
+                if (is_unresolved(s, s->type_lists.data[ft.b + i]) && args[i].type != 0 && !is_unresolved(s, args[i].type) &&
+                    canonical_type(s, args[i].type).kind == TypeKind::Vector) {
+                    return -1;
+                }
+            }
+        }
+        return filled;
+    }
     u32 inst = shared_temp_inst(s, tmpl, parent, d.slots, d.count);
     // Its constraints, with the arguments in place: a parameter written with a concept,
     // "template <C T>", then the requires-clauses.
@@ -5603,7 +5615,11 @@ static bool class_clause_fails(Sema* s, u32 tmpl, u32 inst) {
     if (!(flags & kInstClauseDone)) {
         s->insts.data[inst].flags |= kInstClauseDone;
         u32 clause = leading_requires(s, tmpl);
-        if (clause != 0) {
+        u32 params[64] = {};
+        u32 param_count = template_params(s, tmpl, params, 64);
+        bool constrained = false;
+        for (u32 i = 0; i < param_count; ++i) constrained = constrained || is_constrained_param(s, params[i]);
+        if (clause != 0 || constrained) {
             // (With the primary template's parameters bound to the arguments, as a partial
             // specialization's clause is read: the instance's own definition is not chosen yet.)
             const Inst in = s->insts.data[inst];
@@ -5615,6 +5631,12 @@ static bool class_clause_fails(Sema* s, u32 tmpl, u32 inst) {
             s->insts.data[bound].pattern = pattern;
             temp_end(temp);
             if (clause_holds(s, clause, Env{bound, pattern}) == 0) s->insts.data[inst].flags |= kInstClauseFails;
+            // ("template <std::semiregular S> class move_sentinel": each parameter written with a
+            // concept takes what it is given.)
+            for (u32 i = 0; i < param_count && i < in.arg_count; ++i) {
+                if (!is_constrained_param(s, params[i])) continue;
+                if (param_constraint_holds(s, params[i], s->targs.data[in.first_arg + i], Env{bound, pattern}) == 0) s->insts.data[inst].flags |= kInstClauseFails;
+            }
         }
     }
     return (s->insts.data[inst].flags & kInstClauseFails) != 0;

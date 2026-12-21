@@ -38,7 +38,7 @@ L0:
   %t0 = trunc i32 5 to i16
   store i16 %t0, ptr %v67, align 2
   %t1 = load i32, ptr %v66, align 4
-  %t2 = call i32 @"??$Each@V<lambda_1>@?0??run@@YAHXZ@@?$Box@F@@QEAAH$$QEAV<lambda_1>@?0??run@@YAHXZ@@Z"(ptr %v67, ptr %m0)
+  %t2 = call i32 @"??$Each@V<lambda_1>@?1??run@@YAHXZ@@?$Box@F@@QEAAH$$QEAV<lambda_1>@?1??run@@YAHXZ@@Z"(ptr %v67, ptr %m0)
   %t3 = add nsw i32 %t1, %t2
   ret i32 %t3
 }
@@ -64,8 +64,8 @@ L0:
   %t3 = getelementptr inbounds i8, ptr %m0, i64 8
   store ptr %t2, ptr %t3, align 8
   call void @llvm.memcpy.p0.p0.i64(ptr align 8 %v37, ptr align 8 %m0, i64 16, i1 false)
-  call void @"??$Apply@AEAV<lambda_1>@?0???$FlushTo@UFVisitor@?1??Flush@State@@QEAAXXZ@@State@@QEAAX$$QEAUFVisitor@?1??Flush@2@QEAAXXZ@@Z@AEAULine@@@@YA?A_TAEAV<lambda_1>@?0???$FlushTo@UFVisitor@?1??Flush@State@@QEAAXXZ@@State@@QEAAX$$QEAUFVisitor@?1??Flush@1@QEAAXXZ@@Z@AEAULine@@@Z"(ptr %v37, ptr %v35)
-  call void @"??$Apply@AEAV<lambda_1>@?0???$FlushTo@UFVisitor@?1??Flush@State@@QEAAXXZ@@State@@QEAAX$$QEAUFVisitor@?1??Flush@2@QEAAXXZ@@Z@AEAURec@@@@YA?A_TAEAV<lambda_1>@?0???$FlushTo@UFVisitor@?1??Flush@State@@QEAAXXZ@@State@@QEAAX$$QEAUFVisitor@?1??Flush@1@QEAAXXZ@@Z@AEAURec@@@Z"(ptr %v37, ptr %v36)
+  call void @"??$Apply@AEAV<lambda_1>@?1???$FlushTo@UFVisitor@?1??Flush@State@@QEAAXXZ@@State@@QEAAX$$QEAUFVisitor@?1??Flush@2@QEAAXXZ@@Z@AEAULine@@@@YA?A_TAEAV<lambda_1>@?1???$FlushTo@UFVisitor@?1??Flush@State@@QEAAXXZ@@State@@QEAAX$$QEAUFVisitor@?1??Flush@1@QEAAXXZ@@Z@AEAULine@@@Z"(ptr %v37, ptr %v35)
+  call void @"??$Apply@AEAV<lambda_1>@?1???$FlushTo@UFVisitor@?1??Flush@State@@QEAAXXZ@@State@@QEAAX$$QEAUFVisitor@?1??Flush@2@QEAAXXZ@@Z@AEAURec@@@@YA?A_TAEAV<lambda_1>@?1???$FlushTo@UFVisitor@?1??Flush@State@@QEAAXXZ@@State@@QEAAX$$QEAUFVisitor@?1??Flush@1@QEAAXXZ@@Z@AEAURec@@@Z"(ptr %v37, ptr %v36)
   ret void
 }
 
@@ -89,7 +89,7 @@ L0:
   ret i32 %t6
 }
 
-define linkonce_odr dso_local i32 @"??$Each@V<lambda_1>@?0??run@@YAHXZ@@?$Box@F@@QEAAH$$QEAV<lambda_1>@?0??run@@YAHXZ@@Z"(ptr %this, ptr %a0) comdat {
+define linkonce_odr dso_local i32 @"??$Each@V<lambda_1>@?1??run@@YAHXZ@@?$Box@F@@QEAAH$$QEAV<lambda_1>@?1??run@@YAHXZ@@Z"(ptr %this, ptr %a0) comdat {
 L0:
   %m0 = alloca [8 x i8], align 8
   %this.addr = alloca ptr, align 8
@@ -103,7 +103,7 @@ L0:
   ret i32 %t2
 }
 
-$"??$Each@V<lambda_1>@?0??run@@YAHXZ@@?$Box@F@@QEAAH$$QEAV<lambda_1>@?0??run@@YAHXZ@@Z" = comdat any
+$"??$Each@V<lambda_1>@?1??run@@YAHXZ@@?$Box@F@@QEAAH$$QEAV<lambda_1>@?1??run@@YAHXZ@@Z" = comdat any
 
 define internal void @"lambda.4"(ptr %closure, ptr %a0) {
 L0:
@@ -123,7 +123,7 @@ L0:
   ret void
 }
 
-define linkonce_odr dso_local void @"??$Apply@AEAV<lambda_1>@?0???$FlushTo@UFVisitor@?1??Flush@State@@QEAAXXZ@@State@@QEAAX$$QEAUFVisitor@?1??Flush@2@QEAAXXZ@@Z@AEAULine@@@@YA?A_TAEAV<lambda_1>@?0???$FlushTo@UFVisitor@?1??Flush@State@@QEAAXXZ@@State@@QEAAX$$QEAUFVisitor@?1??Flush@1@QEAAXXZ@@Z@AEAULine@@@Z"(ptr %a0, ptr %a1) comdat {
+define linkonce_odr dso_local void @"??$Apply@AEAV<lambda_1>@?1???$FlushTo@UFVisitor@?1??Flush@State@@QEAAXXZ@@State@@QEAAX$$QEAUFVisitor@?1??Flush@2@QEAAXXZ@@Z@AEAULine@@@@YA?A_TAEAV<lambda_1>@?1???$FlushTo@UFVisitor@?1??Flush@State@@QEAAXXZ@@State@@QEAAX$$QEAUFVisitor@?1??Flush@1@QEAAXXZ@@Z@AEAULine@@@Z"(ptr %a0, ptr %a1) comdat {
 L0:
   %v19 = alloca ptr, align 8
   %v20 = alloca ptr, align 8
@@ -135,7 +135,7 @@ L0:
   ret void
 }
 
-$"??$Apply@AEAV<lambda_1>@?0???$FlushTo@UFVisitor@?1??Flush@State@@QEAAXXZ@@State@@QEAAX$$QEAUFVisitor@?1??Flush@2@QEAAXXZ@@Z@AEAULine@@@@YA?A_TAEAV<lambda_1>@?0???$FlushTo@UFVisitor@?1??Flush@State@@QEAAXXZ@@State@@QEAAX$$QEAUFVisitor@?1??Flush@1@QEAAXXZ@@Z@AEAULine@@@Z" = comdat any
+$"??$Apply@AEAV<lambda_1>@?1???$FlushTo@UFVisitor@?1??Flush@State@@QEAAXXZ@@State@@QEAAX$$QEAUFVisitor@?1??Flush@2@QEAAXXZ@@Z@AEAULine@@@@YA?A_TAEAV<lambda_1>@?1???$FlushTo@UFVisitor@?1??Flush@State@@QEAAXXZ@@State@@QEAAX$$QEAUFVisitor@?1??Flush@1@QEAAXXZ@@Z@AEAULine@@@Z" = comdat any
 
 define internal void @"lambda.5"(ptr %closure, ptr %a0) {
 L0:
@@ -159,7 +159,7 @@ L0:
   ret void
 }
 
-define linkonce_odr dso_local void @"??$Apply@AEAV<lambda_1>@?0???$FlushTo@UFVisitor@?1??Flush@State@@QEAAXXZ@@State@@QEAAX$$QEAUFVisitor@?1??Flush@2@QEAAXXZ@@Z@AEAURec@@@@YA?A_TAEAV<lambda_1>@?0???$FlushTo@UFVisitor@?1??Flush@State@@QEAAXXZ@@State@@QEAAX$$QEAUFVisitor@?1??Flush@1@QEAAXXZ@@Z@AEAURec@@@Z"(ptr %a0, ptr %a1) comdat {
+define linkonce_odr dso_local void @"??$Apply@AEAV<lambda_1>@?1???$FlushTo@UFVisitor@?1??Flush@State@@QEAAXXZ@@State@@QEAAX$$QEAUFVisitor@?1??Flush@2@QEAAXXZ@@Z@AEAURec@@@@YA?A_TAEAV<lambda_1>@?1???$FlushTo@UFVisitor@?1??Flush@State@@QEAAXXZ@@State@@QEAAX$$QEAUFVisitor@?1??Flush@1@QEAAXXZ@@Z@AEAURec@@@Z"(ptr %a0, ptr %a1) comdat {
 L0:
   %v19 = alloca ptr, align 8
   %v20 = alloca ptr, align 8
@@ -171,7 +171,7 @@ L0:
   ret void
 }
 
-$"??$Apply@AEAV<lambda_1>@?0???$FlushTo@UFVisitor@?1??Flush@State@@QEAAXXZ@@State@@QEAAX$$QEAUFVisitor@?1??Flush@2@QEAAXXZ@@Z@AEAURec@@@@YA?A_TAEAV<lambda_1>@?0???$FlushTo@UFVisitor@?1??Flush@State@@QEAAXXZ@@State@@QEAAX$$QEAUFVisitor@?1??Flush@1@QEAAXXZ@@Z@AEAURec@@@Z" = comdat any
+$"??$Apply@AEAV<lambda_1>@?1???$FlushTo@UFVisitor@?1??Flush@State@@QEAAXXZ@@State@@QEAAX$$QEAUFVisitor@?1??Flush@2@QEAAXXZ@@Z@AEAURec@@@@YA?A_TAEAV<lambda_1>@?1???$FlushTo@UFVisitor@?1??Flush@State@@QEAAXXZ@@State@@QEAAX$$QEAUFVisitor@?1??Flush@1@QEAAXXZ@@Z@AEAURec@@@Z" = comdat any
 
 define linkonce_odr dso_local void @"??RFVisitor@?1??Flush@State@@QEAAXXZ@QEAAXAEBULine@@@Z"(ptr %this, ptr %a0) comdat {
 L0:

@@ -1,0 +1,12 @@
+// "T (&)[N], T (&)[N]" given a "int[5]" and a "const int[5]": T is int from the first and
+// const int from the second, so the call is not viable (is_swappable_with of two such arrays).
+template <class T> T&& declval() noexcept;
+template <class T, unsigned long N> void sw(T (&)[N], T (&)[N]) noexcept;
+template <class...> using void_t = void;
+template <class A, class B, class = void> struct Can { static constexpr bool value = false; };
+template <class A, class B> struct Can<A, B, void_t<decltype(sw(declval<A>(), declval<B>()))>> { static constexpr bool value = true; };
+int run() {
+    return (Can<int(&)[5], int(&)[5]>::value ? 1 : 0) + (Can<int(&)[5], const int(&)[5]>::value ? 10 : 0) +
+           (Can<const int(&)[5], int(&)[5]>::value ? 100 : 0) + (Can<const int(&)[5], const int(&)[5]>::value ? 1000 : 0) +
+           (Can<int(&)[5], int(&)[4]>::value ? 10000 : 0);
+}

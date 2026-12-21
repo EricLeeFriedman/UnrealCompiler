@@ -738,12 +738,25 @@ u32 scope_push(Parser* p, ScopeKind kind, u32 owner) {
 
 void scope_pop(Parser* p) { p->scope = p->scopes.data[p->scope].parent; }
 
-void scope_link(Parser* p, u32 from, u32 to) {
+bool tokens_depend(Parser* p, u32 first, u32 last) {
+    for (u32 t = first; t < last && t < p->tok_ref.count; ++t) {
+        u32 decl = p->tok_ref.data[t];
+        if (decl == 0) continue;
+        const Decl& d = p->decls.data[decl];
+        if (d.kind == DeclKind::TemplateTypeParam || d.kind == DeclKind::TemplateValueParam || d.kind == DeclKind::TemplateTemplateParam ||
+            ((d.kind == DeclKind::Typedef || d.kind == DeclKind::UsingDecl) && (d.flags & kDeclDependent))) {
+            return true;
+        }
+    }
+    return false;
+}
+
+void scope_link(Parser* p, u32 from, u32 to, bool dependent) {
     if (from == 0 || to == 0 || from == to) return;
     for (u32 l = p->scopes.data[from].first_link; l != 0; l = p->links.data[l].next) {
         if (p->links.data[l].scope == to) return;
     }
-    ScopeLink link = {to, p->scopes.data[from].first_link, p->pos};
+    ScopeLink link = {to, p->scopes.data[from].first_link, p->pos, dependent ? 1u : 0u};
     p->scopes.data[from].first_link = p->links.push(link);
 }
 
@@ -948,14 +961,18 @@ u32 lookup_local(Parser* p, u32 scope, u32 name) {
     return decl == 0 ? 0 : *found;
 }
 
-static u32 lookup_linked(Parser* p, u32 scope, u32 name) {
+static u32 lookup_linked(Parser* p, u32 scope, u32 name, bool inner = false) {
     Scope* s = &p->scopes.data[scope];
     if (s->stamp == p->stamp) return 0;
     s->stamp = p->stamp;
     if (u32 found = lookup_local(p, scope, name)) return found;
     if (s->flags & kScopeDependentBase) p->lookup_dependent = true;
     for (u32 l = s->first_link; l != 0; l = p->links.data[l].next) {
-        if (u32 found = lookup_linked(p, p->links.data[l].scope, name)) return found;
+        // (An unqualified name is not looked up in a base that depends on a template parameter, [temp.dep]/3: a name
+        // the enclosing scopes declare is that one. Found nowhere, it is looked up again in the instance.)
+        // (Only the bases of the classes the name is written in: the bases of a base are as that base's instance has them.)
+        if (!inner && p->lookup_skip_dependent && p->links.data[l].dependent) continue;
+        if (u32 found = lookup_linked(p, p->links.data[l].scope, name, true)) return found;
     }
     return 0;
 }
@@ -973,6 +990,7 @@ u32 lookup_member(Parser* p, u32 scope, u32 name) {
     ++p->stats.lookups;
     ++p->stamp;
     p->lookup_dependent = false;
+    p->lookup_skip_dependent = false;
     return lookup_linked(p, scope, name);
 }
 
@@ -980,6 +998,7 @@ u32 lookup_unqualified(Parser* p, u32 name) {
     ++p->stats.lookups;
     ++p->stamp;
     p->lookup_dependent = false;
+    p->lookup_skip_dependent = true;
     u32 written_in = 0;
     // A using-directive in a block makes the namespace's names as if declared in the namespace
     // around the function, so after the scopes between: the members of the class a member

@@ -554,12 +554,13 @@ bool parse_base_clause(Parser* p, u32 class_scope) {
         } else {
             eat_kw(p, Kw::typename_);
             NameInfo n = {};
+            u32 name_first = p->pos;
             if (!parse_name(p, &n, kNameWantType)) return false;
             if (n.decl != 0 && class_scope != 0) {
                 bool dependent = false;
                 u32 base_scope = qualifier_scope(p, n.decl, &dependent);
                 if (base_scope != 0) {
-                    scope_link(p, class_scope, base_scope);
+                    scope_link(p, class_scope, base_scope, (n.flags & kNameHasTemplateArgs) && tokens_depend(p, name_first, p->pos));
                     // With template arguments, a specialization may be what is inherited.
                     known = !(n.flags & kNameHasTemplateArgs);
                 }

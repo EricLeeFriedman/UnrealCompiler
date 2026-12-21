@@ -163,6 +163,9 @@ enum : u8 {
                        // pointer ("template <auto& E>" given "perm4", "template <int* P>" given "&x"):
                        // `value` its declaration | its instance << 32, and `type` the variable's type
                        // (for a reference) or the pointer's
+    kArgBraced = 7,    // ... a list in braces, "X<{1, 2}>", for a parameter of class type: `value` its node |
+                       // its instance << 32; the object its constructor makes of the elements, once the
+                       // parameter's type is known, is a kArgObject
 };
 struct TArg {
     ArgKind kind;

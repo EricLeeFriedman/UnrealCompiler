@@ -11774,9 +11774,20 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
             if (from.type != 0 && !is_unresolved(s, from.type) && written != 0 && !is_unresolved(s, written) && canonical_type(s, written).kind == TypeKind::Record) {
                 // (A class from one value, "FStringView(s)": by a constructor chosen for it, or
                 // ill-formed where none takes it, "A(p)" of a pointer and an "A(int)" alone.)
-                Overload made = constructors_for(s, canonical(s, written) & ~kQualMask, &from, 1, false, false, true).kind;
+                OverloadResult made_result = constructors_for(s, canonical(s, written) & ~kQualMask, &from, 1, false, false, true);
+                Overload made = made_result.kind;
+                // (A class with no constructor of its own, one value: its first member made from it, C++20; not where it
+                // has none or the value does not convert: "X(1)" of an empty class.)
+                if (made == Overload::Chosen && made_result.implicit == kImplicitAggregate && class_constructible_from(s, canonical(s, written) & ~kQualMask, from) == 0) return 0;
                 if (made == Overload::Chosen) return 1;
                 if (made == Overload::None) return 0;
+            }
+            if (from.type != 0 && !is_unresolved(s, from.type) && written != 0 && !is_unresolved(s, written) && canonical_type(s, from.type).kind == TypeKind::Record) {
+                // (A number, a pointer or an enumeration from an object of a class, "int(x)": only by a conversion
+                // function of its class to it, an explicit one too; where it has none, not valid.)
+                const Type wc = canonical_type(s, written);
+                bool scalar = wc.kind == TypeKind::Pointer || wc.kind == TypeKind::Enum || (wc.kind == TypeKind::Builtin && wc.builtin > Builtin::Void && wc.builtin < Builtin::NullPtr);
+                if (scalar && class_scalar_conversion_to(s, from, written) == 0) return 0;
             }
             Expr to = type_expr(t, node, 0);
             if (from.type != 0 && to.type == 0 && written == 0 && deduced_class_fails(t, n.first, operand)) return 0;
@@ -11824,6 +11835,44 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
                 if (made != 0 && !is_unresolved(s, made) && (qt_quals(canonical(s, made)) & kQualConst)) {
                     TypeKind mk = canonical_type(s, made).kind;
                     if (mk == TypeKind::Builtin || mk == TypeKind::Pointer || mk == TypeKind::Enum) return 0;
+                }
+            }
+            {
+                // ("::new (p) int(x)", "::new X(1)": the one value that initializes it, as "T(x)" is judged: a number
+                // from a class with no conversion function to it, or a class no constructor takes it, is not valid.
+                // std::construct_at's requirement.)
+                u32 written = 0;
+                u32 paren = 0;
+                for (u32 child = n.first; child != 0; child = p->nodes.data[child].next) {
+                    if (p->nodes.data[child].kind == NodeKind::Type && written == 0) written = child;
+                    else if (p->nodes.data[child].kind == NodeKind::ParenInit) paren = child;
+                }
+                u32 only = paren != 0 ? p->nodes.data[paren].first : 0;
+                if (written != 0 && only != 0 && p->nodes.data[only].next == 0 && p->nodes.data[only].kind != NodeKind::InitList) {
+                    QualType made = node_type(t, written);
+                    // ("::new (p) T(declval<Args>()...)" of one argument: that one.)
+                    PackUse use = {};
+                    u32 before = 0;
+                    bool packed = p->nodes.data[only].kind == NodeKind::Pack;
+                    Expr from = {};
+                    if (!packed) {
+                        from = type_expr(t, only, 0);
+                    } else if (body_pack_use(t, only, &use) && use.count == 1) {
+                        before = body_pack_begin(t, use, 0);
+                        from = type_expr(t, p->nodes.data[only].first, 1);
+                        body_pack_end(t, use, before);
+                    }
+                    if (made != 0 && !is_unresolved(s, made) && from.type != 0 && !is_unresolved(s, from.type)) {
+                        const Type wc = canonical_type(s, made);
+                        const Type fc = canonical_type(s, from.type);
+                        bool scalar = wc.kind == TypeKind::Pointer || wc.kind == TypeKind::Enum || (wc.kind == TypeKind::Builtin && wc.builtin > Builtin::Void && wc.builtin < Builtin::NullPtr);
+                        if (scalar && fc.kind == TypeKind::Record && class_scalar_conversion_to(s, from, made) == 0) return 0;
+                        if (wc.kind == TypeKind::Record) {
+                            OverloadResult made_result = constructors_for(s, canonical(s, made) & ~kQualMask, &from, 1, false, false, true);
+                            if (made_result.kind == Overload::None) return 0;
+                            if (made_result.kind == Overload::Chosen && made_result.implicit == kImplicitAggregate && class_constructible_from(s, canonical(s, made) & ~kQualMask, from) == 0) return 0;
+                        }
+                    }
                 }
             }
             return type_expr(t, node, 0).type != 0 ? 1 : -1;
@@ -17499,9 +17548,9 @@ static u32 union_initializers(const Parser* p, u32 cls, u32* second, u32 so_far,
 static void check_union_initializers(Sema* s, u32 decl) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
-    if (d.kind == DeclKind::Class && d.name == 0 && d.reserved == kClassAnonymousMember && (d.flags & kDeclDefinition) && d.first_child == 0 &&
+    if (d.kind == DeclKind::Class && d.name == 0 && d.reserved == kClassAnonymousMember && (d.flags & kDeclDefinition) && d.first_child == 0 && !s->p->lang_c &&
         !(d.flags & (kDeclTemplated | kDeclSpecialization | kDeclHidden | kDeclTypedefName))) {
-        // "union {};": it declares nothing.
+        // "union {};": it declares nothing. (In C an anonymous struct or union with no members is a GNU extension's, an empty member.)
         sema_report(s, d.tok, DiagSeverity::Warning, DiagCode::DeclaresNothing);
         return;
     }

@@ -483,6 +483,7 @@ SemaCXX/warn-static-const-float.cpp
 SemaCXX/warn-throw-out-noexcept-coro.cpp
 SemaCXX/warn-unsequenced-coro.cpp
 SemaCXX/warn-unused-private-field-delayed-template.cpp
+SemaCXX/zero-length-arrays.cpp
 SemaTemplate/PR25708.cpp
 SemaTemplate/PR77189.cpp
 SemaTemplate/ackermann.cpp

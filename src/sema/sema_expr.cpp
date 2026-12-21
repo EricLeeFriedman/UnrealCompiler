@@ -3503,6 +3503,13 @@ bool pack_use_between(Typer* t, u32 first, u32 end, PackUse* out, const InnerExp
             const PpToken& word = tok_at(s, tok);
             if (word.kind != Tok::Identifier || word.reserved != 0) continue;
             u32 decl = p->tok_ref.data[tok];
+            // (An init-capture pack, "[...xs = args]": the pack it is initialized from.)
+            if (decl != 0 && p->decls.data[decl].kind == DeclKind::Var && (p->decls.data[decl].flags & kDeclPack) && p->decls.data[decl].init != 0) {
+                u32 init = p->decls.data[decl].init;
+                const Node& in = p->nodes.data[init];
+                if (in.kind == NodeKind::InitList || in.kind == NodeKind::ParenInit) init = in.first != 0 && in.first == in.last ? in.first : 0;
+                if (init != 0 && p->nodes.data[init].kind == NodeKind::Name) decl = p->nodes.data[init].ref;
+            }
             if (decl == 0 || p->decls.data[decl].kind != DeclKind::Param || !(p->decls.data[decl].flags & kDeclPack)) continue;
             if (out->param != 0 && out->param != decl) return false;
             out->param = decl;
@@ -8275,7 +8282,7 @@ Expr binary_expr(Typer* t, const Node& n, u32 depth) {
                 bool lvalue_object = op == Tok::ArrowStar || operands[0].category == kLvalue;
                 if (((object_quals & kQualConst) && !(fn.flags & kTypeConst)) || ((object_quals & kQualVolatile) && !(fn.flags & kTypeVolatile)) ||
                     ((fn.flags & kTypeRefRValue) && lvalue_object) ||
-                    ((fn.flags & kTypeRefLValue) && !(fn.flags & kTypeConst) && !lvalue_object)) {
+                    ((fn.flags & kTypeRefLValue) && (!(fn.flags & kTypeConst) || (fn.flags & kTypeVolatile)) && !lvalue_object)) {
                     t->invalid = true;
                     return unknown();
                 }

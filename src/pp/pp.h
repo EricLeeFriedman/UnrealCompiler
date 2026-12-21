@@ -220,6 +220,7 @@ struct PpTuFile {
     u32 loc_base;    // its text occupies locations [loc_base, loc_base + text.len]
     u32 dir_node;    // the directory quoted includes in it are looked for in first
     u32 once;        // #pragma once was seen
+    u32 system;      // found in a system directory, or included from such a file: its warnings are not shown
     Str name;        // as __FILE__ gives it: how the file was first named
     Str dir_name;    // `name` without its last component
     u32 line_from;   // #line: locations at or after this one use the two fields below
@@ -377,6 +378,9 @@ Str pp_spelling(const Pp* pp, Arena* arena, const PpToken& token);
 // Where `loc` is: the file as __FILE__ would name it and the 1-based line, both after #line.
 // Returns false for scratch locations.
 bool pp_presumed(Pp* pp, u32 loc, Str* file, u32* line);
+// Whether `loc` is in a system header: one found in a system directory (-isystem, /imsvc, /external:I,
+// the compiler's own include directory), or included by one by a relative name.
+bool pp_in_system_header(Pp* pp, u32 loc);
 // How far into its line the place `loc` is, counted from 1. False for a place no file has.
 bool pp_column(Pp* pp, u32 loc, u32* column);
 

@@ -273,6 +273,7 @@ u32 tu_file_for(Pp* pp, u32 file_index, const Found& found, Str name) {
     } else {
         f.dir_name = {f.name.data, cut > 1 ? cut - 1 : 1};
     }
+    f.system = found.dir_index != 0 && found.dir_index - 1 >= pp->system_dirs_from;
     u32 index = pp->tu_files.push(f);
     pp->tu_file_of.put(file_index, index);
     return index;
@@ -1548,6 +1549,7 @@ void do_include(Pp* pp, PpContext* c, const Directive& d) {
         return;
     }
     u32 tu_file = tu_file_for(pp, file_index, found, name);
+    if (found.dir_index == 0 && pp->tu_files.data[c->tu_file].system) pp->tu_files.data[tu_file].system = 1;
     if (pp->tu_files.data[tu_file].once) {
         ++pp->stats.includes_skipped;
         return;
@@ -2072,6 +2074,11 @@ bool pp_presumed(Pp* pp, u32 loc, Str* file, u32* line) {
         if (f.line_name.len != 0) *file = f.line_name;
     }
     return true;
+}
+
+bool pp_in_system_header(Pp* pp, u32 loc) {
+    if (loc >= kPpScratchBase) return false;
+    return pp->tu_files.data[tu_file_at(pp, loc)].system != 0;
 }
 
 bool pp_column(Pp* pp, u32 loc, u32* column) {

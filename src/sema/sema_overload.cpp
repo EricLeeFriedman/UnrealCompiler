@@ -4631,7 +4631,7 @@ static int scalar_conversion(Sema* s, QualType object, bool explicit_too, u8 onl
             const Type ft = canonical_type(s, type);
             if (ft.kind != TypeKind::Function) return -1;
             if (is_const && !(ft.flags & kTypeConst)) continue;
-            if (rvalue && (ft.flags & kTypeRefLValue) && !(ft.flags & kTypeConst)) continue;
+            if (rvalue && (ft.flags & kTypeRefLValue) && (!(ft.flags & kTypeConst) || (ft.flags & kTypeVolatile))) continue;
             if (lvalue && (ft.flags & kTypeRefRValue)) continue;
             // (Nor one whose requires-clause does not hold: view_interface's "operator bool()
             // const requires _Can_empty<const _Derived>" of a view that is empty only unconst.)
@@ -4803,7 +4803,7 @@ u32 class_conversion_to(Sema* s, QualType from, QualType to, u32* inst, bool exp
                 // holds the qualifier.)
                 QualType made_type = decl_type(s, d.target, made);
                 u32 made_flags = made_type != 0 && !is_unresolved(s, made_type) ? canonical_type(s, made_type).flags : 0;
-                if (rvalue && (made_flags & kTypeRefLValue) && !(made_flags & kTypeConst)) continue;
+                if (rvalue && (made_flags & kTypeRefLValue) && (!(made_flags & kTypeConst) || (made_flags & kTypeVolatile))) continue;
                 if (lvalue && (made_flags & kTypeRefRValue)) continue;
                 *inst = made;
                 return d.target;
@@ -4824,7 +4824,7 @@ u32 class_conversion_to(Sema* s, QualType from, QualType to, u32* inst, bool exp
         // "operator T() &" not at all; for an lvalue, not "operator T() &&".)
         QualType type = decl_type(s, x, env);
         u32 flags = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type).flags : 0;
-        if (rvalue && (flags & kTypeRefLValue) && !(flags & kTypeConst)) continue;
+        if (rvalue && (flags & kTypeRefLValue) && (!(flags & kTypeConst) || (flags & kTypeVolatile))) continue;
         if (lvalue && (flags & kTypeRefRValue)) continue;
         bool by_rvalue = (flags & kTypeRefRValue) != 0;
         // (A deleted one only where nothing else is: with the object's category not given, of

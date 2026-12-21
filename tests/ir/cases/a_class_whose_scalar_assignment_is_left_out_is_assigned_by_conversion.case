@@ -1,0 +1,23 @@
+// An operator= template that leaves out the value's own type, a non-template one that takes
+// something else, and the copy and move assignments the class is given: assignable from the value
+// where it converts to the class (std::optional<int> = int).
+struct Nil {};
+template <class T>
+struct Box {
+  T value;
+  Box() : value() {}
+  Box(const T& v) : value(v) {}
+  Box& operator=(Nil) { return *this; }
+  template <class U = T>
+    requires(!(__is_scalar(T) && __is_same_as(T, U)))
+  Box& operator=(U&&) {
+    return *this;
+  }
+};
+template <bool B>
+struct Flag {
+  static const int value = B ? 1 : 2;
+};
+int run() {
+  return Flag<__is_assignable(Box<long>&, long)>::value * 10 + Flag<__is_assignable(Box<long>&, Nil)>::value;
+}

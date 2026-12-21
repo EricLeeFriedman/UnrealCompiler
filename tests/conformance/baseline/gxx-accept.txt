@@ -4276,6 +4276,7 @@ template/typedef12.C
 template/typedef14.C
 template/typedef15.C
 template/typedef16.C
+template/typedef17.C
 template/typedef18.C
 template/typedef21.C
 template/typedef23.C

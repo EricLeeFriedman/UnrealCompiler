@@ -1479,6 +1479,19 @@ Answer assignable_from_scalar(Sema* s, QualType cls, QualType source, bool rvalu
         OverloadResult r = resolve_operator(s, 0, kNameOperatorTok + static_cast<u32>(Tok::Equal), operands, 2, false);
         if (r.kind == Overload::Chosen) return r.decl != 0 && chosen_deleted(s, r.decl) ? Answer::No : Answer::Yes;
         if (r.kind != Overload::None) unknown = true;
+        // (None of the templates takes it, "optional<int> = int" where the scalar one is left out: where the class declares
+        // no copy or move assignment, the ones it is given take an object made from the value, by a constructor that is not
+        // explicit.)
+        if (r.kind == Overload::None && quals == 0 && !rvalue) {
+            bool declares_own = false;
+            bool can_move = false;
+            bool declares_templates = false;
+            u32 facts = 0;
+            if (assignment_members(s, cls, &declares_own, &can_move, &declares_templates) && !declares_own && class_facts(s, c.a, c.d, &facts, why, 0) &&
+                !(facts & (kClassUnknown | kClassDeletedCopy | kClassReferenceOrConst | kClassMoveNoCopyAssign)) && converts(s, source, cls, why) == Answer::Yes) {
+                return Answer::Yes;
+            }
+        }
         // (Of a const object, none: the assignments a class is given are not const.)
         if (r.kind == Overload::None && (quals & kQualConst) && !unknown) return Answer::No;
     }

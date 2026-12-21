@@ -701,9 +701,12 @@ static void parse_aligned_operands(Parser* p, u32 first, u32 last) {
     if (p->tentative != 0) return;
     for (u32 i = first; i + 3 < last; ++i) {
         if (p->toks.data[i].kind != Tok::Identifier || p->toks.data[i + 1].kind != Tok::LParen) continue;
-        if (p->toks.data[i + 3].kind == Tok::RParen) continue;  // (a number or a name alone: read from its token)
         Str name = pp_spelling(p->pp, &p->arena, p->toks.data[i]);
-        if (!str_eq(name, str_lit("aligned")) && !str_eq(name, str_lit("__aligned__"))) continue;
+        // (The size of a vector too, "ext_vector_type(N)" of an alias template, where a name alone is
+        // the template's parameter or a constant.)
+        bool vector = str_eq(name, str_lit("vector_size")) || str_eq(name, str_lit("__vector_size__")) || str_eq(name, str_lit("ext_vector_type")) || str_eq(name, str_lit("__ext_vector_type__"));
+        if (p->toks.data[i + 3].kind == Tok::RParen && !(vector && p->toks.data[i + 2].kind == Tok::Identifier)) continue;  // (a number or a name alone: read from its token)
+        if (!vector && !str_eq(name, str_lit("aligned")) && !str_eq(name, str_lit("__aligned__"))) continue;
         u32 saved_pos = p->pos;
         p->pos = i + 2;
         Mark mark = look_begin(p);

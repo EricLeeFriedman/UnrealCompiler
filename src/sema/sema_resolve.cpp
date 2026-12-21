@@ -274,11 +274,24 @@ static bool attribute_arithmetic(Sema* s, u32* at, u32 end, Env env, u64* out, u
 static bool read_vector_attribute(Sema* s, u32 first, u32 end, Env env, u32* size, bool* elements) {
     for (u32 t = first; t + 3 < end; ++t) {
         bool bytes = text_is(s, t, "vector_size") || text_is(s, t, "__vector_size__");
-        bool count = text_is(s, t, "ext_vector_type");
+        bool count = text_is(s, t, "ext_vector_type") || text_is(s, t, "__ext_vector_type__");
         if (!(bytes || count) || !tok_is(s, t + 1, Tok::LParen)) continue;
         u64 value = 0;
         u32 at = t + 2;
-        if (!attribute_arithmetic(s, &at, end, env, &value, 0) || at >= end || !tok_is(s, at, Tok::RParen)) return false;
+        // (More than a number: "ext_vector_type(N)" of an alias template, parsed.)
+        const u32* operand = s->p->bounds.find(t);
+        if (operand != nullptr) {
+            Value v = {};
+            Why reason = Why::None;
+            if (!eval_node(s, *operand, env, &v, &reason)) {
+                *size = 0;
+                *elements = count;
+                return true;
+            }
+            value = v.bits;
+        } else if (!attribute_arithmetic(s, &at, end, env, &value, 0) || at >= end || !tok_is(s, at, Tok::RParen)) {
+            return false;
+        }
         *size = static_cast<u32>(value);
         *elements = count;
         return true;

@@ -9367,7 +9367,11 @@ static void check_redefinition(Sema* s, u32 decl) {
         return;
     }
     if ((!is_class && !is_function) || !(d.flags & kDeclDefinition) || d.name == 0) return;
-    if (d.flags & (kDeclTemplated | kDeclSpecialization | kDeclFriend | kDeclHidden | kDeclLambda | kDeclPack)) return;
+    // (An explicit specialization of a function template, "template <> void f(int) {}", is defined once too, as the one of its
+    // type that an earlier specialization is.)
+    bool specialization = is_function && (d.flags & kDeclSpecialization) && !(d.flags & kDeclTemplated) && p->scopes.data[d.scope].kind == ScopeKind::Namespace;
+    if (d.flags & (kDeclTemplated | kDeclFriend | kDeclHidden | kDeclLambda | kDeclPack)) return;
+    if ((d.flags & kDeclSpecialization) && !specialization) return;
     const Scope& home = p->scopes.data[d.scope];
     // (C: a struct defined twice in one block is an error too.)
     if ((home.flags & kScopeTemplated) || (home.kind != ScopeKind::Namespace && home.kind != ScopeKind::Class && !(is_class && p->lang_c && home.kind == ScopeKind::Block))) return;
@@ -9379,7 +9383,8 @@ static void check_redefinition(Sema* s, u32 decl) {
     }
     for (u32 before = d.prev_named, steps = 0; before != 0 && steps < 256; before = p->decls.data[before].prev_named, ++steps) {
         const Decl& o = p->decls.data[before];
-        if (o.scope != d.scope || o.kind != d.kind || !(o.flags & kDeclDefinition) || (o.flags & (kDeclTemplated | kDeclSpecialization | kDeclFriend | kDeclHidden | kDeclLambda))) continue;
+        if (o.scope != d.scope || o.kind != d.kind || !(o.flags & kDeclDefinition) || (o.flags & (kDeclTemplated | kDeclFriend | kDeclHidden | kDeclLambda))) continue;
+        if (((o.flags & kDeclSpecialization) != 0) != specialization) continue;
         if (is_class) {
             if ((o.flags & kDeclUnion) != (d.flags & kDeclUnion)) continue;
             sema_report(s, d.tok, DiagSeverity::Error, DiagCode::ClassRedefined);

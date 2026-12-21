@@ -4134,6 +4134,7 @@ template/qualttp22.C
 template/qualttp9.C
 template/ref1.C
 template/ref10.C
+template/ref11.C
 template/ref4.C
 template/ref6.C
 template/ref7.C

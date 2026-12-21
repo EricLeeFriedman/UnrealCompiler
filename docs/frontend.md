@@ -1099,7 +1099,7 @@ of its job line. The clang `-verify` conformance run uses it.
 
 Warnings are off by default, so an engine build prints none. clang-cl style flags turn them on,
 in a compile through `ucc.exe` and in `ucc-frontend` alike: `-W<name>`, `-Wno-<name>`, and the
-groups `-Wall` and `-Wextra` (unused variables and printf formats), `-Wunused` and `-Weverything`.
+groups `-Wall` and `-Wextra` (unused variables and printf formats; `-Wextra` also unused parameters), `-Wunused` and `-Weverything`.
 `/W0` to `/W4` change nothing yet. The warnings so far:
 
 - **`-Wunused-variable`**: a local variable of scalar, enum or pointer type that is never used

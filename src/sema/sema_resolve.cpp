@@ -1353,6 +1353,15 @@ QualType read_specifiers(Reader* r) {
                 }
                 case Kw::auto_: {
                     if (named != 0 || base != Builtin::None) goto done;
+                    if (s->p->lang_c && t + 1 < r->end) {
+                        // ("auto int x;" of C before C23: a storage class, as the parser read it.)
+                        Kw after = kw_at(s, t + 1);
+                        if (after == Kw::void_ || after == Kw::bool_ || after == Kw::char_ || after == Kw::short_ || after == Kw::int_ || after == Kw::long_ || after == Kw::signed_ ||
+                            after == Kw::unsigned_ || after == Kw::float_ || after == Kw::double_ || after == Kw::struct_ || after == Kw::union_ || after == Kw::enum_) {
+                            r->pos = t + 1;
+                            continue;
+                        }
+                    }
                     // A parameter of an abbreviated function template, "void f(auto x)": the
                     // template parameter the parser invented for it.
                     u32 invented = s->p->tok_ref.data[t];

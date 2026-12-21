@@ -2011,6 +2011,15 @@ bool parse_decl_specifiers(Parser* p, DeclSpec* ds, DeclCtx ctx) {
                         done = true;
                         break;
                     }
+                    if (p->lang_c) {
+                        // ("auto int x;" is the storage class of C before C23, which has no effect on
+                        // a local; "auto x = 1;" is C23's deduced type.)
+                        Kw after = kw_of(peek(p));
+                        if (is_builtin_type(after) || after == Kw::struct_ || after == Kw::union_ || after == Kw::enum_) {
+                            bump(p);
+                            continue;
+                        }
+                    }
                     ds->has_type = true;
                     ds->is_auto = true;
                     ds->is_dependent = true;

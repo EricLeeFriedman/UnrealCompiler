@@ -1,0 +1,1239 @@
+// The baseline code generator: one pass over each function that chooses instructions, assigns
+// registers and writes bytes together.
+//
+// Before it, one analysis (cg_analyze.cpp) orders the blocks, counts the uses of every value, and
+// gives a callee-saved register to the variables that matter most: the program's own locals that
+// are only loaded and stored, and the values that more than one block uses. Such a variable has
+// its register (or, when they run out, a place in the frame) for as long as it is live, so nothing
+// has to agree at the ends of blocks: that is its home, everywhere.
+//
+// All other values live inside one block. They take the caller-saved registers as they come, move
+// to a slot in the frame when those run out or a call would lose them, and are gone after their
+// last use, which the use counts tell. A value with a home may be in such a register as well, as
+// a copy; at the start of a block that is reached from elsewhere the copies are forgotten.
+//
+// Work is saved where it costs nothing to know that it can be:
+//   - an address that is a constant distance from the frame or a symbol is never computed, and one
+//     only used to load and store is part of those instructions;
+//   - a load of a variable that has a register makes no code: the value is that register until the
+//     variable is written, when whoever still needs the old value gets a copy first;
+//   - a compare used by the branch or select after it leaves its answer in the flags.
+//
+// The frame. Offsets count up from the stack pointer after the prologue: the space for the
+// arguments of calls, then slots as they are asked for, then the saved registers. So an offset is
+// final when it is handed out although the size of the frame is only known at the end; the
+// prologue is written last, in front of the body. A function that moves its stack pointer (an
+// alloca of a size not known here) keeps its value after the prologue in rbp and counts from that.
+#include "backend/cg.h"
+
+#include <algorithm>
+#include <bit>
+#include <cstdarg>
+#include <cstdio>
+
+namespace uc::be {
+
+namespace {
+constexpr u32 TEMP_GPRS = reg_bit(RAX) | reg_bit(RCX) | reg_bit(RDX) | reg_bit(R8) | reg_bit(R9) | reg_bit(R10);
+constexpr u32 TEMP_XMMS = reg_bit(XMM0) | reg_bit(XMM1) | reg_bit(XMM2) | reg_bit(XMM3) | reg_bit(XMM4);
+}  // namespace
+
+void cg_fail(FnCg* c, const char* format, ...) {
+    if (c->failed) return;
+    c->failed = true;
+    va_list list;  // plain-data-ok: va_start fills it
+    va_start(list, format);
+    vsnprintf(c->error->message, sizeof(c->error->message), format, list);
+    va_end(list);
+}
+
+// ---- types ----------------------------------------------------------------------------------------
+
+const TyInfo& type_info_slow(FnCg* c, TypeId t) {
+    if (t >= c->type_capacity) {
+        u32 capacity = max_of<u32>(c->m->types.count, t + 1) + 256;
+        TyInfo* grown = push_array_zero<TyInfo>(&c->cg->misc, capacity);
+        if (c->type_capacity) memcpy(grown, c->types, u64{c->type_capacity} * sizeof(TyInfo));
+        c->types = grown;
+        c->type_capacity = capacity;
+    }
+    TyInfo ti = {};
+    ti.ready = 1;
+    const Type type = c->m->types[t];
+    ti.kind = type.kind;
+    switch (type.kind) {
+        case TY_VOID: case TY_LABEL: case TY_TOKEN: case TY_METADATA: case TY_FUNCTION: break;
+        case TY_INT:
+            ti.bits = static_cast<u32>(type.count);
+            ti.store = (ti.bits + 7) / 8;
+            ti.cls = ti.bits <= 64 ? C_GPR : C_MEM;
+            ti.size = ti.bits <= 32 ? 4 : 8;
+            // (In whole words, which the operations on wide integers work in.)
+            ti.cell = ti.bits <= 64 ? ti.size : (ti.bits + 63) / 64 * 8;
+            break;
+        case TY_PTR: ti = TyInfo{C_GPR, 8, TY_PTR, 1, 64, 8, 8}; break;
+        case TY_FLOAT: ti = TyInfo{C_XMM, 4, TY_FLOAT, 1, 32, 4, 4}; break;
+        case TY_DOUBLE: ti = TyInfo{C_XMM, 8, TY_DOUBLE, 1, 64, 8, 8}; break;
+        case TY_HALF: ti = TyInfo{C_XMM, 4, TY_HALF, 1, 16, 2, 4}; break;
+        case TY_VECTOR: {
+            const TyInfo elem = type_info(c, type.elem);
+            ti.store = static_cast<u32>(type_store_size(c->m, t));
+            bool whole = elem.kind == TY_PTR || elem.kind == TY_FLOAT || elem.kind == TY_DOUBLE ||
+                         (elem.kind == TY_INT && (elem.bits == 8 || elem.bits == 16 || elem.bits == 32 || elem.bits == 64));
+            if (whole && ti.store == 16) {
+                ti.cls = C_XMM;
+                ti.size = 16;
+                ti.cell = 16;
+            } else {
+                ti.cls = C_MEM;
+                ti.cell = static_cast<u32>(align_up(type.count * max_of<u32>(elem.store, 1), 16));
+            }
+            break;
+        }
+        case TY_ARRAY: case TY_STRUCT: {
+            u64 size = type_size(c->m, t);
+            ti.cls = C_MEM;
+            ti.store = static_cast<u32>(size);
+            ti.cell = static_cast<u32>(align_up(max_of<u64>(size, 1), 8));
+            if (size > 0x7FFF0000) cg_fail(c, "a value of more than 2 GB");
+            break;
+        }
+        default: cg_fail(c, "a value of a type we do not generate (kind %u)", type.kind); break;
+    }
+    c->types[t] = ti;
+    return c->types[t];
+}
+
+VecInfo vec_info(FnCg* c, TypeId vector) {
+    const Type type = c->m->types[vector];
+    const TyInfo elem = type_info(c, type.elem);
+    VecInfo v = {};
+    v.elem = type.elem;
+    v.kind = elem.kind;
+    v.count = static_cast<u32>(type.count);
+    v.bits = elem.bits;
+    v.stride = max_of<u32>(elem.store, 1);
+    return v;
+}
+
+// ---- frame ----------------------------------------------------------------------------------------
+
+i32 frame_alloc(FnCg* c, u32 size, u32 align) {
+    c->frame_size = static_cast<u32>(align_up(c->frame_size, align));
+    u32 at = c->frame_size;
+    c->frame_size += size;
+    if (c->frame_size > 0x7FFF0000) cg_fail(c, "a stack frame of more than 2 GB");
+    return static_cast<i32>(at);
+}
+
+namespace {
+
+// A slot of 8 or 16 bytes, one that is free when there is one.
+i32 slot_alloc(FnCg* c, u32 size) {
+    u32 which = size > 8;
+    if (c->free_slots[which].count) return c->free_slots[which].pop();
+    return frame_alloc(c, which ? 16 : 8, which ? 16 : 8);
+}
+// Free after this instruction. (Not in a function that calls setjmp: what was there when it was
+// called must still be there when it returns again.)
+void slot_free(FnCg* c, i32 slot, u32 size) {
+    if (!c->returns_twice) c->dead_slots[size > 8].push(slot);
+}
+
+}  // namespace
+
+i32 temp_slot(FnCg* c, u32 size) {
+    if (size > 16) return frame_alloc(c, size, 16);
+    i32 slot = slot_alloc(c, size);
+    slot_free(c, slot, size);
+    return slot;
+}
+
+// ---- registers ------------------------------------------------------------------------------------
+
+namespace {
+
+inline u32 class_mask(u8 cls) { return cls == C_XMM ? TEMP_XMMS : TEMP_GPRS; }
+
+// A value in a temporary register moves to memory: nothing to do when it is there already.
+void spill(FnCg* c, Reg r) {
+    Value* v = &c->values[c->owner[r] - 1];
+    if (!(v->flags & VF_IN_MEM)) {
+        if (v->slot == NO_SLOT) v->slot = slot_alloc(c, v->size);
+        x_store(&c->a, v->size, frame_mem(c, v->slot), r);
+        v->flags |= VF_IN_MEM;
+    }
+    v->reg = NO_REG;
+    c->owner[r] = 0;
+}
+
+inline void move_reg(FnCg* c, u8 cls, u32 size, Reg to, Reg from) {
+    if (to == from) return;
+    if (cls == C_XMM) x_rr(&c->a, X_MOVAPS, to, from);
+    else mov_rr(&c->a, size, to, from);
+}
+
+// A value with a register of its own is found there, whatever else holds a copy.
+inline Reg home_reg(const FnCg* c, const Value* v) {
+    return v->var ? c->vars[v->var].reg : NO_REG;
+}
+
+}  // namespace
+
+Reg take_reg(FnCg* c, u8 cls) {
+    u32 set = class_mask(cls) & ~c->locked & ~c->taken;
+    u32 free = 0;
+    for (u32 left = set; left; left &= left - 1) {
+        u32 r = static_cast<u32>(std::countr_zero(left));
+        if (!c->owner[r]) {
+            free = 1u << r;
+            break;
+        }
+    }
+    Reg r = NO_REG;
+    if (free) {
+        r = static_cast<Reg>(std::countr_zero(free));
+    } else {
+        if (!set) {
+            cg_fail(c, "an instruction that needs more registers than there are");
+            return cls == C_XMM ? XMM0 : RAX;
+        }
+        // One whose value is in memory as well, else each in turn.
+        u32 pick = 0;
+        for (u32 left = set; left; left &= left - 1) {
+            u32 n = static_cast<u32>(std::countr_zero(left));
+            if (c->values[c->owner[n] - 1].flags & VF_IN_MEM) {
+                pick = 1u << n;
+                break;
+            }
+        }
+        if (!pick) {
+            u32 later = set & ~((1u << (c->next_victim & 31)) - 1);
+            pick = later ? later & (0u - later) : set & (0u - set);
+        }
+        r = static_cast<Reg>(std::countr_zero(pick));
+        c->next_victim = r + 1u;
+        spill(c, r);
+    }
+    c->taken |= reg_bit(r);
+    c->locked |= reg_bit(r);
+    return r;
+}
+
+void claim(FnCg* c, Reg r) {
+    if (c->owner[r]) {
+        Value* v = &c->values[c->owner[r] - 1];
+        u32 free = class_mask(v->cls) & ~c->locked & ~c->taken & ~reg_bit(r);
+        Reg to = NO_REG;
+        for (u32 left = free; left; left &= left - 1) {
+            u32 n = static_cast<u32>(std::countr_zero(left));
+            if (!c->owner[n]) {
+                to = static_cast<Reg>(n);
+                break;
+            }
+        }
+        if (v->flags & VF_IN_MEM) {
+            v->reg = NO_REG;
+        } else if (to != NO_REG) {
+            move_reg(c, v->cls, v->size, to, r);
+            c->owner[to] = c->owner[r];
+            v->reg = to;
+        } else {
+            spill(c, r);
+        }
+        c->owner[r] = 0;
+    }
+    c->taken |= reg_bit(r);
+    c->locked |= reg_bit(r);
+}
+
+bool const_int(FnCg* c, Operand o, TypeId t, i64* out) {
+    const TyInfo ti = type_info(c, t);
+    if (ti.cls != C_GPR) return false;
+    u64 bits = 0;
+    if (op_kind(o) == OPK_IMM) {
+        bits = static_cast<u64>(op_imm_value(o));
+    } else if (op_kind(o) == OPK_CONST) {
+        const Const k = c->m->consts[op_payload(o)];
+        if (k.kind == CK_INT) bits = k.bits;
+        else if (k.kind != CK_ZERO && k.kind != CK_UNDEF && k.kind != CK_POISON) return false;
+    } else {
+        return false;
+    }
+    *out = ti.bits >= 64 ? static_cast<i64>(bits) : static_cast<i64>(bits << (64 - ti.bits)) >> (64 - ti.bits);
+    return true;
+}
+
+bool is_undef(FnCg* c, Operand o) {
+    if (op_kind(o) != OPK_CONST) return false;
+    u8 kind = c->m->consts[op_payload(o)].kind;
+    return kind == CK_UNDEF || kind == CK_POISON;
+}
+
+namespace {
+
+// Puts operand `o` in `to` without touching what the allocator knows: `to` is SCRATCH, XSCRATCH or
+// a register nothing is in. Does not touch the flags.
+void peek_to(FnCg* c, Reg to, Operand o, TypeId t) {
+    Asm* a = &c->a;
+    const TyInfo ti = type_info(c, t);
+    if (is_value(o)) {
+        Value* v = value_of(c, o);
+        Reg home = home_reg(c, v);
+        if (v->flags & VF_LAZY) {
+            Operand base = o;
+            i32 disp = 0;
+            if (v->var) {
+                base = c->folds[v->var].base;
+                disp = c->folds[v->var].disp;
+            }
+            if (op_kind(base) == OPK_GLOBAL) lea(a, to, mem_ref(ref_make(REF_SYMBOL, op_payload(base)), disp));
+            else lea(a, to, frame_mem(c, value_of(c, base)->slot + disp));
+        } else if (v->reg != NO_REG) {
+            move_reg(c, v->cls, v->size, to, v->reg);
+        } else if (home != NO_REG) {
+            move_reg(c, v->cls, v->size, to, home);
+        } else if (v->flags & VF_IN_MEM) {
+            x_load(a, v->size, to, frame_mem(c, v->slot));
+        } else {
+            cg_fail(c, "a value that is used before it is made (instruction %u)", op_payload(o) - 1);
+        }
+        return;
+    }
+    if (ti.cls == C_XMM) {
+        u64 bits = 0;
+        bool simple = ti.size <= 8;
+        if (op_kind(o) == OPK_CONST) {
+            const Const k = c->m->consts[op_payload(o)];
+            if (k.kind == CK_FP) bits = k.bits;
+            else if (k.kind == CK_ZERO || k.kind == CK_UNDEF || k.kind == CK_POISON) simple = true;
+        }
+        if (simple && bits == 0) {
+            x_rr(a, X_XORPS, to, to);
+        } else {
+            x_load(a, ti.size, to, pool_mem(simple ? pool_bytes(c, &bits, ti.size, ti.size) : pool_operand(c, o, t)));
+        }
+        return;
+    }
+    i64 value = 0;
+    if (const_int(c, o, t, &value)) {
+        mov_ri(a, to, ti.size == 4 ? static_cast<u32>(value) : static_cast<u64>(value));
+    } else if (op_kind(o) == OPK_GLOBAL) {
+        load_symbol(c, to, op_payload(o), 0);
+    } else if (op_kind(o) == OPK_CONST && c->m->consts[op_payload(o)].kind == CK_ADDR) {
+        load_address_const(c, to, c->m->addrs[static_cast<u32>(c->m->consts[op_payload(o)].bits)]);
+    } else {
+        cg_fail(c, "a constant of a kind we do not generate");
+    }
+}
+
+}  // namespace
+
+void load_to(FnCg* c, Reg to, Operand o, TypeId t) {
+    if (is_value(o) && (value_of(c, o)->flags & VF_DEFERRED)) {
+        Reg r = use_reg(c, o, t);
+        mov_rr(&c->a, 4, to, r);
+        return;
+    }
+    peek_to(c, to, o, t);
+}
+
+void load_fixed(FnCg* c, Reg to, Operand o, TypeId t) {
+    Value* v = is_value(o) ? value_of(c, o) : nullptr;
+    if (v && v->reg == to) {
+        // (A value with no other use is left where it is; one with more moves away, and its bits stay.)
+        if (v->uses == 1) {
+            c->taken |= reg_bit(to);
+            c->locked |= reg_bit(to);
+        } else {
+            claim(c, to);
+        }
+        return;
+    }
+    claim(c, to);
+    load_to(c, to, o, t);
+}
+
+Reg use_reg(FnCg* c, Operand o, TypeId t) {
+    if (!is_value(o)) {
+        Reg r = take_reg(c, type_info(c, t).cls);
+        peek_to(c, r, o, t);
+        return r;
+    }
+    Value* v = value_of(c, o);
+    if (v->flags & VF_DEFERRED) {
+        // (Used by something that wants the value, not the flags.)
+        v->flags = static_cast<u8>(v->flags & ~VF_DEFERRED);
+        Flags fl = gen_compare(c, c->insts[op_payload(o) - 1]);
+        Reg r = take_g(c);
+        flags_to_reg(c, fl, r);
+        c->taken &= ~reg_bit(r);
+        v->reg = r;
+        v->flags |= VF_ZX;
+        c->owner[r] = op_payload(o);
+        return r;
+    }
+    Reg home = home_reg(c, v);
+    if (v->reg == NO_REG && !(v->flags & VF_LAZY) && home != NO_REG) return home;
+    if (v->reg != NO_REG) {
+        c->locked |= reg_bit(v->reg);
+        return v->reg;
+    }
+    if (v->flags & VF_FOLDED) {
+        cg_fail(c, "a folded address used as a value");
+        return RAX;
+    }
+    Reg r = take_reg(c, v->cls);
+    peek_to(c, r, o, t);
+    if (!(v->flags & VF_LAZY)) {
+        // It stays in the register for the uses to come.
+        c->taken &= ~reg_bit(r);
+        c->owner[r] = op_payload(o);
+        v->reg = r;
+    }
+    return r;
+}
+
+namespace {
+
+Reg use_extended(FnCg* c, Operand o, TypeId t, bool sign) {
+    const TyInfo ti = type_info(c, t);
+    i64 value = 0;
+    if (const_int(c, o, t, &value)) {
+        if (!sign && ti.bits < 64) value = static_cast<i64>(static_cast<u64>(value) & ((u64{1} << ti.bits) - 1));
+        Reg r = take_g(c);
+        mov_ri(&c->a, r, ti.size == 4 ? static_cast<u32>(value) : static_cast<u64>(value));
+        return r;
+    }
+    Reg r = use_reg(c, o, t);
+    if (ti.bits == 32 || ti.bits == 64) return r;
+    if (!sign && is_value(o) && (value_of(c, o)->flags & VF_ZX)) return r;
+    Reg to = take_g(c);
+    extend_reg(c, to, r, ti.bits, sign, ti.size);
+    return to;
+}
+
+}  // namespace
+
+Reg use_zext(FnCg* c, Operand o, TypeId t) { return use_extended(c, o, t, false); }
+Reg use_sext(FnCg* c, Operand o, TypeId t) { return use_extended(c, o, t, true); }
+
+void consume(FnCg* c, Operand o) {
+    if (!is_value(o)) return;
+    Value* v = value_of(c, o);
+    if (v->uses == 0) return;  // (a phi's operands are not consumed, so a count can only be too high)
+    if (--v->uses != 0 || (v->flags & VF_LAZY)) return;
+    if (v->reg != NO_REG) {
+        c->owner[v->reg] = 0;
+        v->reg = NO_REG;
+    }
+    if (v->flags & VF_CROSS) return;  // (its home stays: the block may run again)
+    if (v->slot != NO_SLOT) {
+        if (v->cls != C_MEM) slot_free(c, v->slot, v->size);
+        else if (type_info(c, inst_result_type(c->m, c->f, &c->insts[op_payload(o) - 1])).cell <= 16) slot_free(c, v->slot, 16);
+        v->slot = NO_SLOT;
+        v->flags = static_cast<u8>(v->flags & ~VF_IN_MEM);
+    }
+}
+
+Reg def_reg(FnCg* c, u32 i, Reg prefer) {
+    Value* v = &c->values[i];
+    Reg home = home_reg(c, v);
+    if (home != NO_REG) return home;
+    Reg r = prefer;
+    bool ours = r != NO_REG && r != SCRATCH && r != XSCRATCH && (class_mask(v->cls) & reg_bit(r)) && !c->owner[r];
+    if (!ours) r = take_reg(c, v->cls);
+    c->taken &= ~reg_bit(r);
+    c->locked |= reg_bit(r);
+    c->owner[r] = i + 1;
+    v->reg = r;
+    return r;
+}
+
+void def_done(FnCg* c, u32 i, u8 more_flags) {
+    Value* v = &c->values[i];
+    v->flags |= more_flags;
+    if (v->reg == NO_REG) return;  // (in the register that is its home)
+    if (v->flags & VF_CROSS) {
+        if (v->slot == NO_SLOT) v->slot = slot_alloc(c, v->size);
+        x_store(&c->a, v->size, frame_mem(c, v->slot), v->reg);
+        v->flags |= VF_IN_MEM;
+    }
+    if (v->uses == 0) {
+        c->owner[v->reg] = 0;
+        v->reg = NO_REG;
+    }
+}
+
+void def_from(FnCg* c, u32 i, Reg r, u8 more_flags) {
+    c->taken &= ~reg_bit(r);
+    Reg to = def_reg(c, i, r);
+    move_reg(c, c->values[i].cls, c->values[i].size, to, r);
+    def_done(c, i, more_flags);
+}
+
+Mem def_mem(FnCg* c, u32 i) {
+    Value* v = &c->values[i];
+    if (v->slot == NO_SLOT) {
+        u32 cell = type_info(c, inst_result_type(c->m, c->f, &c->insts[i])).cell;
+        v->slot = cell <= 16 ? slot_alloc(c, 16) : frame_alloc(c, cell, 16);
+    }
+    v->flags |= VF_IN_MEM;
+    if (v->uses == 0 && !(v->flags & VF_CROSS) && type_info(c, inst_result_type(c->m, c->f, &c->insts[i])).cell <= 16) slot_free(c, v->slot, 16);
+    return frame_mem(c, v->slot);
+}
+
+void end_inst(FnCg* c) {
+    c->locked = 0;
+    c->taken = 0;
+    for (u32 k = 0; k < 2; k++) {
+        if (!c->dead_slots[k].count) continue;
+        c->free_slots[k].append(c->dead_slots[k].data, c->dead_slots[k].count);
+        c->dead_slots[k].clear();
+    }
+}
+
+void spill_volatile(FnCg* c) {
+    for (u32 left = TEMP_GPRS | TEMP_XMMS; left; left &= left - 1) {
+        Reg r = static_cast<Reg>(std::countr_zero(left));
+        if (c->owner[r]) spill(c, r);
+    }
+}
+
+// ---- edges ----------------------------------------------------------------------------------------
+
+namespace {
+
+u32 phi_source(const FnCg* c, const Inst& phi, u32 from) {
+    const u32* x = c->extra + phi.a;
+    for (u32 e = 0; e < phi.b; e++) {
+        if (x[2 * e + 1] == from) return x[2 * e];
+    }
+    return op_const(C_UNDEF);
+}
+
+// Writes `o` to the home of phi `i`, or to the slot beside it when its block is reached by indirectbr.
+void write_phi(FnCg* c, u32 i, Operand o, TypeId t, bool shadow, const Mem* from) {
+    Value* v = &c->values[i];
+    const TyInfo ti = type_info(c, t);
+    if (ti.cls == C_MEM) {
+        Mem to = frame_mem(c, v->slot);
+        if (shadow) to = mem_plus(to, static_cast<i32>(align_up(ti.cell, 16)));
+        if (from) copy_mem(c, to, *from, ti.cell);
+        else if (!is_undef(c, o)) copy_mem(c, to, use_mem(c, o, t), ti.cell);
+        return;
+    }
+    Reg home = home_reg(c, v);
+    Reg via = ti.cls == C_XMM ? XSCRATCH : SCRATCH;
+    if (home != NO_REG && !shadow) {
+        if (from) x_load(&c->a, v->size, home, *from);
+        else peek_to(c, home, o, t);
+        return;
+    }
+    if (from) {
+        x_load(&c->a, v->size, via, *from);
+    } else if (is_value(o) && value_of(c, o)->reg != NO_REG && !(value_of(c, o)->flags & VF_LAZY)) {
+        via = value_of(c, o)->reg;
+    } else {
+        peek_to(c, via, o, t);
+    }
+    Mem to = shadow ? frame_mem(c, c->vars[v->var].slot) : frame_mem(c, v->slot);
+    x_store(&c->a, v->size, to, via);
+}
+
+// The slots phis of a block reached by indirectbr are written to, made when first asked for.
+void need_shadow(FnCg* c, u32 i) {
+    Value* v = &c->values[i];
+    if (v->cls == C_MEM) return;
+    Var* var = &c->vars[v->var];
+    // (A phi whose home is a slot has it in both; then the shadow is another.)
+    if (var->reg != NO_REG ? var->slot == NO_SLOT : var->slot == v->slot) var->slot = frame_alloc(c, max_of<u32>(v->size, 8), max_of<u32>(v->size, 8));
+}
+
+}  // namespace
+
+bool edge_has_moves(FnCg* c, u32 to) {
+    const Block& b = c->blocks[to];
+    for (u32 i = b.first_inst; i < b.first_inst + b.inst_count && c->insts[i].op == OP_PHI; i++) {
+        if (c->values[i].flags & VF_DEAD) continue;
+        Operand o = phi_source(c, c->insts[i], c->block);
+        if (!is_undef(c, o) && o != op_value(i + 1)) return true;
+    }
+    return false;
+}
+
+void gen_edge(FnCg* c, u32 to) {
+    const Block& b = c->blocks[to];
+    bool shadow = c->block_flags[to] & BF_SHADOW;
+    u32 end = b.first_inst + b.inst_count;
+    struct Saved { u32 phi; i32 slot; };
+    Saved* saved = nullptr;
+    u32 saved_count = 0, phi_count = 0;
+    while (b.first_inst + phi_count < end && c->insts[b.first_inst + phi_count].op == OP_PHI) phi_count++;
+    // Phis change together: one that is given another phi of the same block must read it before
+    // that one is written, so those are put aside first.
+    for (u32 i = b.first_inst; i < b.first_inst + phi_count && !shadow; i++) {
+        if (c->values[i].flags & VF_DEAD) continue;
+        Operand o = phi_source(c, c->insts[i], c->block);
+        u32 from = is_value(o) ? op_payload(o) - 1 : ~0u;
+        if (from == ~0u || from == i || from < b.first_inst || from >= b.first_inst + phi_count) continue;
+        if (!saved) saved = push_array<Saved>(c->scratch, phi_count);
+        const TyInfo ti = type_info(c, c->insts[i].type);
+        i32 slot = temp_slot(c, ti.cls == C_MEM ? ti.cell : 16);
+        if (ti.cls == C_MEM) {
+            copy_mem(c, frame_mem(c, slot), use_mem(c, o, c->insts[i].type), ti.cell);
+        } else {
+            Reg via = ti.cls == C_XMM ? XSCRATCH : SCRATCH;
+            peek_to(c, via, o, c->insts[i].type);
+            x_store(&c->a, ti.size, frame_mem(c, slot), via);
+        }
+        saved[saved_count++] = Saved{i, slot};
+    }
+    for (u32 i = b.first_inst, next = 0; i < b.first_inst + phi_count; i++) {
+        if (c->values[i].flags & VF_DEAD) continue;
+        if (next < saved_count && saved[next].phi == i) {
+            Mem from = frame_mem(c, saved[next++].slot);
+            write_phi(c, i, 0, c->insts[i].type, false, &from);
+            continue;
+        }
+        Operand o = phi_source(c, c->insts[i], c->block);
+        if (is_undef(c, o) || (o == op_value(i + 1) && !shadow)) continue;
+        if (shadow) need_shadow(c, i);
+        write_phi(c, i, o, c->insts[i].type, shadow, nullptr);
+    }
+}
+
+void jump_to_block(FnCg* c, u32 to) {
+    if (c->at + 1 < c->order_count && c->order[c->at + 1] == to) return;
+    jmp_to(&c->a, to);
+}
+
+namespace {
+
+// ---- blocks ---------------------------------------------------------------------------------------
+
+// At the start of a block: which registers still hold what they did.
+void enter_block(FnCg* c) {
+    bool follows = c->at > 0 && c->pred_count[c->block] == 1;
+    if (follows) {
+        // (Its one predecessor must be the block just generated.)
+        u32 before = c->order[c->at - 1];
+        const Inst& t = c->insts[c->blocks[before].first_inst + c->blocks[before].inst_count - 1];
+        follows = (t.op == OP_BR && t.a == c->block) || (t.op == OP_CONDBR && (t.b == c->block || t.type == c->block)) ||
+                  (t.op == OP_INVOKE && reinterpret_cast<const CallWords*>(c->extra + t.a)->normal == c->block);
+    }
+    for (u32 left = TEMP_GPRS | TEMP_XMMS; left; left &= left - 1) {
+        u32 r = static_cast<u32>(std::countr_zero(left));
+        if (!c->owner[r]) continue;
+        Value* v = &c->values[c->owner[r] - 1];
+        if (follows && (v->flags & VF_CROSS) && v->uses) continue;
+        v->reg = NO_REG;
+        c->owner[r] = 0;
+    }
+    c->aliases.clear();
+}
+
+void gen_phis_shadow(FnCg* c) {
+    const Block& b = c->blocks[c->block];
+    for (u32 i = b.first_inst; i < b.first_inst + b.inst_count && c->insts[i].op == OP_PHI; i++) {
+        Value* v = &c->values[i];
+        if (v->flags & VF_DEAD) continue;
+        const TyInfo ti = type_info(c, c->insts[i].type);
+        if (ti.cls == C_MEM) {
+            Mem home = frame_mem(c, v->slot);
+            copy_mem(c, home, mem_plus(home, static_cast<i32>(align_up(ti.cell, 16))), ti.cell);
+            continue;
+        }
+        need_shadow(c, i);
+        Reg home = home_reg(c, v), via = home != NO_REG ? home : ti.cls == C_XMM ? XSCRATCH : SCRATCH;
+        x_load(&c->a, v->size, via, frame_mem(c, c->vars[v->var].slot));
+        if (home == NO_REG) x_store(&c->a, v->size, frame_mem(c, v->slot), via);
+    }
+}
+
+void gen_condbr(FnCg* c, const Inst& inst) {
+    u32 yes = inst.b, no = inst.type;
+    if (yes == no) {
+        consume(c, inst.a);
+        gen_edge(c, yes);
+        jump_to_block(c, yes);
+        return;
+    }
+    i64 known = 0;
+    if (const_int(c, inst.a, T_I1, &known)) {
+        // (The other block may still be reached from elsewhere, so it is generated all the same.)
+        u32 to = known & 1 ? yes : no;
+        gen_edge(c, to);
+        jump_to_block(c, to);
+        return;
+    }
+    Flags fl = gen_condition(c, inst.a);
+    bool yes_moves = edge_has_moves(c, yes), no_moves = edge_has_moves(c, no);
+    u32 next = c->at + 1 < c->order_count ? c->order[c->at + 1] : ~0u;
+    if (!yes_moves && (no_moves || no == next || yes != next)) {
+        jump_if(c, fl, true, yes);
+        if (no_moves) gen_edge(c, no);
+        jump_to_block(c, no);
+        return;
+    }
+    if (!no_moves) {
+        jump_if(c, fl, false, no);
+        if (yes_moves) gen_edge(c, yes);
+        jump_to_block(c, yes);
+        return;
+    }
+    u32 other = asm_label(&c->a);
+    jump_if(c, fl, false, other);
+    gen_edge(c, yes);
+    jmp_to(&c->a, yes);
+    asm_bind(&c->a, other);
+    gen_edge(c, no);
+    jump_to_block(c, no);
+}
+
+struct Case { u64 value; u32 target; };
+
+// A jump table to write after the code: `count` cases from `first`, and where values between them go.
+struct Table { u32 label; u32 first, count; u32 otherwise; };
+
+void compare_with(FnCg* c, Reg r, u32 size, u64 value) {
+    if (size == 4 || static_cast<i64>(value) == static_cast<i32>(value)) {
+        alu_ri(&c->a, ALU_CMP, size, r, static_cast<i32>(value));
+    } else {
+        mov_ri(&c->a, SCRATCH, value);
+        alu_rr(&c->a, ALU_CMP, size, r, SCRATCH);
+    }
+}
+
+// Cases sorted[lo, hi) of a switch on `r`: a jump table when they are dense, else by halves.
+void gen_cases(FnCg* c, Reg r, Reg spare, u32 size, u32 otherwise, const Case* cases, u32 lo, u32 hi, Array<Table>* tables) {
+    Asm* a = &c->a;
+    if (hi - lo <= 3) {
+        for (u32 k = lo; k < hi; k++) {
+            compare_with(c, r, size, cases[k].value);
+            jcc_to(a, CC_E, cases[k].target);
+        }
+        jmp_to(a, otherwise);
+        return;
+    }
+    u64 range = cases[hi - 1].value - cases[lo].value;
+    if (range / 4 < hi - lo) {
+        Table table = {asm_label(a), lo, hi - lo, otherwise};
+        // spare = r - lowest; spare = table[spare]; jump to table + spare
+        u64 lowest = cases[lo].value;
+        if (static_cast<i64>(lowest) == static_cast<i32>(lowest) && lowest != static_cast<u64>(INT32_MIN)) {
+            mov_rr(a, size, spare, r);
+            if (lowest) alu_ri(a, ALU_SUB, size, spare, static_cast<i32>(lowest));
+        } else {
+            mov_ri(a, spare, u64{0} - lowest);
+            alu_rr(a, ALU_ADD, size, spare, r);
+        }
+        alu_ri(a, ALU_CMP, size, spare, static_cast<i32>(range));
+        jcc_to(a, CC_A, otherwise);
+        Mem at = {MEM_BLOCK, NO_REG, NO_REG, 0, 0, {}, 0, table.label};
+        lea(a, SCRATCH, at);
+        x_rm(a, X_MOVSXD, spare, mem_index(SCRATCH, spare, 2, 0));
+        alu_rr(a, ALU_ADD, 8, spare, SCRATCH);
+        jmp_r(a, spare);
+        tables->push(table);
+        return;
+    }
+    u32 middle = lo + (hi - lo) / 2;
+    u32 upper = asm_label(a);
+    compare_with(c, r, size, cases[middle].value);
+    jcc_to(a, CC_AE, upper);
+    gen_cases(c, r, spare, size, otherwise, cases, lo, middle, tables);
+    asm_bind(a, upper);
+    gen_cases(c, r, spare, size, otherwise, cases, middle, hi, tables);
+}
+
+void gen_switch(FnCg* c, const Inst& inst, Array<Table>* tables, Array<Case>* all_cases) {
+    const u32* x = c->extra + inst.b;
+    u32 otherwise = x[0], n = x[1];
+    const TyInfo ti = type_info(c, inst.type);
+    if (ti.cls != C_GPR) {
+        // A wide integer: one compare after another, a word at a time.
+        Mem value = use_mem(c, inst.a, inst.type);
+        for (u32 k = 0; k < n; k++) {
+            Mem with = use_mem(c, x[2 + 2 * k], inst.type);
+            u32 differs = asm_label(&c->a), top = ti.bits & 63;
+            for (u32 w = 0; w < ti.cell; w += 8) {
+                mov_rm(&c->a, 8, SCRATCH, mem_plus(value, static_cast<i32>(w)));
+                alu_rm(&c->a, ALU_XOR, 8, SCRATCH, mem_plus(with, static_cast<i32>(w)));
+                if (top && w + 8 == ti.cell) shift_ri(&c->a, SH_SHL, 8, SCRATCH, static_cast<u8>(64 - top));
+                test_rr(&c->a, 8, SCRATCH, SCRATCH);
+                jcc_to(&c->a, CC_NE, differs);
+            }
+            gen_edge(c, x[3 + 2 * k]);
+            jmp_to(&c->a, x[3 + 2 * k]);
+            asm_bind(&c->a, differs);
+        }
+        gen_edge(c, otherwise);
+        jump_to_block(c, otherwise);
+        return;
+    }
+    Reg r = use_zext(c, inst.a, inst.type);
+    Reg spare = take_g(c);
+    // An edge that moves values goes through a stub of its own.
+    struct Stub { u32 block, label; };
+    Stub* stubs = push_array<Stub>(c->scratch, u64{n} + 1);
+    u32 stub_count = 0;
+    auto target_of = [&](u32 block) {
+        if (!edge_has_moves(c, block)) return block;
+        for (u32 k = 0; k < stub_count; k++) {
+            if (stubs[k].block == block) return stubs[k].label;
+        }
+        stubs[stub_count] = Stub{block, asm_label(&c->a)};
+        return stubs[stub_count++].label;
+    };
+    Case* sorted = push_array<Case>(c->scratch, n);
+    u32 count = 0;
+    u32 other = target_of(otherwise);
+    for (u32 k = 0; k < n; k++) {
+        if (x[3 + 2 * k] == otherwise) continue;
+        i64 value = 0;
+        const_int(c, x[2 + 2 * k], inst.type, &value);
+        u64 bits = ti.bits >= 64 ? static_cast<u64>(value) : static_cast<u64>(value) & ((u64{1} << ti.bits) - 1);
+        sorted[count++] = Case{bits, target_of(x[3 + 2 * k])};
+    }
+    std::sort(sorted, sorted + count, [](const Case& p, const Case& q) { return p.value < q.value; });
+    u32 first_table = tables->count;
+    gen_cases(c, r, spare, ti.size, other, sorted, 0, count, tables);
+    for (u32 k = first_table; k < tables->count; k++) {
+        Table* table = &(*tables)[k];
+        u32 at = all_cases->count;
+        all_cases->append(sorted + table->first, table->count);
+        table->first = at;
+    }
+    for (u32 k = 0; k < stub_count; k++) {
+        asm_bind(&c->a, stubs[k].label);
+        gen_edge(c, stubs[k].block);
+        jmp_to(&c->a, stubs[k].block);
+    }
+}
+
+void gen_indirectbr(FnCg* c, const Inst& inst) {
+    const u32* x = c->extra + inst.b;
+    Reg r = use_reg(c, inst.a, T_PTR);
+    // Every block it may go to is given its phis (in slots beside their homes, which a block that is
+    // not taken does not miss).
+    for (u32 k = 0; k < x[0]; k++) gen_edge(c, x[1 + k]);
+    jmp_r(&c->a, r);
+}
+
+void gen_inst(FnCg* c, u32 i, const Inst& inst) {
+    switch (inst.op) {
+        case OP_ADD: case OP_SUB: case OP_MUL: case OP_UDIV: case OP_SDIV: case OP_UREM: case OP_SREM: case OP_SHL: case OP_LSHR: case OP_ASHR:
+        case OP_AND: case OP_OR: case OP_XOR:
+            if (is_vector(c, inst.type)) gen_vector_binary(c, i, inst);
+            else if (c->values[i].cls == C_MEM) gen_wide_binary(c, i, inst);
+            else gen_binary(c, i, inst);
+            break;
+        case OP_FADD: case OP_FSUB: case OP_FMUL: case OP_FDIV: case OP_FREM:
+            if (is_vector(c, inst.type)) gen_vector_binary(c, i, inst);
+            else gen_fp_binary(c, i, inst);
+            break;
+        case OP_FNEG:
+            if (is_vector(c, inst.type)) gen_vector_fneg(c, i, inst);
+            else gen_fneg(c, i, inst);
+            break;
+        case OP_FREEZE: gen_freeze(c, i, inst); break;
+        case OP_ICMP: case OP_FCMP:
+            if (is_vector(c, inst.type)) gen_vector_cmp(c, i, inst);
+            else gen_cmp(c, i, inst);
+            break;
+        case OP_TRUNC: case OP_ZEXT: case OP_SEXT: case OP_FPTRUNC: case OP_FPEXT: case OP_FPTOUI: case OP_FPTOSI: case OP_UITOFP: case OP_SITOFP:
+        case OP_PTRTOINT: case OP_INTTOPTR: case OP_BITCAST:
+            if (inst.op == OP_BITCAST && (is_vector(c, inst.type) || is_vector(c, inst.b))) gen_bitcast(c, i, inst);
+            else if (is_vector(c, inst.type)) gen_vector_cast(c, i, inst);
+            else if (c->values[i].cls == C_MEM || type_info(c, inst.b).cls == C_MEM) gen_wide_cast(c, i, inst);
+            else gen_cast(c, i, inst);
+            break;
+        case OP_ALLOCA: gen_alloca(c, i, inst); break;
+        case OP_LOAD: gen_load(c, i, inst); break;
+        case OP_STORE: gen_store(c, i, inst); break;
+        case OP_PTRADD: gen_ptradd(c, i, inst); break;
+        case OP_GEP: gen_gep(c, i, inst); break;
+        case OP_SELECT: gen_select(c, i, inst); break;
+        case OP_CALL: case OP_INVOKE: gen_call(c, i, inst); break;
+        case OP_EXTRACTVALUE: gen_extractvalue(c, i, inst); break;
+        case OP_INSERTVALUE: gen_insertvalue(c, i, inst); break;
+        case OP_EXTRACTELEMENT: gen_extractelement(c, i, inst); break;
+        case OP_INSERTELEMENT: gen_insertelement(c, i, inst); break;
+        case OP_SHUFFLEVECTOR: gen_shuffle(c, i, inst); break;
+        case OP_ATOMICRMW: gen_atomicrmw(c, i, inst); break;
+        case OP_CMPXCHG: gen_cmpxchg(c, i, inst); break;
+        case OP_FENCE:
+            if ((inst.flags & MEM_ORDER) >> MEM_ORDER_SHIFT == AO_SEQ_CST) {
+                static constexpr u8 mfence[] = {0x0F, 0xAE, 0xF0};
+                x_bytes(&c->a, mfence, 3);
+            }
+            break;
+        case OP_VA_ARG: gen_va_arg(c, i, inst); break;
+        case OP_RET: gen_ret(c, inst); break;
+        case OP_BR:
+            gen_edge(c, inst.a);
+            jump_to_block(c, inst.a);
+            break;
+        case OP_CONDBR: gen_condbr(c, inst); break;
+        case OP_INDIRECTBR: gen_indirectbr(c, inst); break;
+        case OP_UNREACHABLE: ud2(&c->a); break;
+        default: cg_fail(c, "exception handling (instruction kind %u)", inst.op); break;
+    }
+}
+
+// ---- the prologue and what is patched when the frame is known -------------------------------------
+
+constexpr Reg PUSH_ORDER[] = {RBP, R15, R14, R13, R12, RDI, RSI, RBX};  // (as LLVM's functions do)
+
+u32 pushed_bytes(const FnCg* c) {
+    u32 n = 0;
+    for (Reg r : PUSH_ORDER) n += (c->saved & reg_bit(r)) ? 8 : 0;
+    return n;
+}
+
+void finish_frame(FnCg* c) {
+    c->frame_known = true;
+    u32 xmms = static_cast<u32>(std::popcount(c->saved >> XMM0));
+    if (xmms) {
+        c->frame_size = static_cast<u32>(align_up(c->frame_size, 16));
+        c->xmm_saves = c->frame_size;
+        c->frame_size += 16 * xmms;
+    }
+    // At a call the stack pointer is a multiple of 16: the return address, the pushes and this add up to one.
+    u32 pushed = 8 + pushed_bytes(c);
+    if (c->frame_size == 0 && !c->has_calls) return;
+    c->stack_bytes = static_cast<u32>(align_up(c->frame_size + pushed, 16)) - pushed;
+}
+
+}  // namespace
+
+void emit_epilogue(FnCg* c) {
+    // The one at the end of the function knows the frame. One before a tail call does not: its
+    // offsets are written as four bytes and filled in by write_function.
+    Asm* a = &c->a;
+    constexpr i32 LATER = 0x7FFFFF00;
+    bool known = c->frame_known;
+    for (u32 left = c->saved >> XMM0, k = 0; left; left &= left - 1, k++) {
+        x_rm(a, X_MOVAPS, static_cast<Reg>(XMM0 + std::countr_zero(left)), frame_mem(c, known ? static_cast<i32>(c->xmm_saves + 16 * k) : LATER));
+        if (!known) c->epilogue_fields.push(EpilogueField{asm_at(a) - 4, k + 1});
+    }
+    if (c->dynamic_stack) {
+        lea(a, RSP, mem_base(RBP, known ? static_cast<i32>(c->stack_bytes) : LATER));
+    } else if (!known || c->stack_bytes) {
+        alu_ri(a, ALU_ADD, 8, RSP, known ? static_cast<i32>(c->stack_bytes) : LATER);
+    }
+    if (!known) c->epilogue_fields.push(EpilogueField{asm_at(a) - 4, 0});
+    for (u32 k = sizeof(PUSH_ORDER); k-- > 0;) {
+        if (c->saved & reg_bit(PUSH_ORDER[k])) pop_r(a, PUSH_ORDER[k]);
+    }
+}
+
+namespace {
+
+// Unwind codes are written as the prologue goes, and stored last first.
+struct Unwind {
+    u16 codes[64];
+    u32 count;
+};
+enum : u32 { UWOP_PUSH_NONVOL = 0, UWOP_ALLOC_LARGE = 1, UWOP_ALLOC_SMALL = 2, UWOP_SET_FPREG = 3, UWOP_SAVE_XMM128 = 8, UWOP_SAVE_XMM128_FAR = 9 };
+void unwind_code(Unwind* u, u32 at, u32 op, u32 info) { u->codes[u->count++] = static_cast<u16>(at | op << 8 | info << 12); }
+// (The operand of a code comes after it, and everything is reversed at the end: so it is pushed first, high half first.)
+void unwind_operand(Unwind* u, u32 value) { u->codes[u->count++] = static_cast<u16>(value); }
+
+void write_prologue(FnCg* c, Asm* a, Unwind* u) {
+    u32 size = c->stack_bytes;
+    if (c->saves_arguments) {
+        // (The caller left room for its first four arguments above the return address.)
+        static constexpr Reg registers[] = {RCX, RDX, R8, R9};
+        for (u32 k = 0; k < 4; k++) mov_mr(a, 8, mem_base(RSP, static_cast<i32>(8 + 8 * k)), registers[k]);
+    }
+    for (Reg r : PUSH_ORDER) {
+        if (!(c->saved & reg_bit(r))) continue;
+        push_r(a, r);
+        unwind_code(u, asm_at(a), UWOP_PUSH_NONVOL, r);
+    }
+    if (size) {
+        if (size >= 4096) {
+            // Touches every page on the way down, as Windows wants.
+            mov_ri(a, RAX, size);
+            call_ref(a, extern_ref(c, str_lit("__chkstk")));
+            alu_rr(a, ALU_SUB, 8, RSP, RAX);
+        } else {
+            alu_ri(a, ALU_SUB, 8, RSP, static_cast<i32>(size));
+        }
+        if (size <= 128) {
+            unwind_code(u, asm_at(a), UWOP_ALLOC_SMALL, size / 8 - 1);
+        } else if (size / 8 <= 0xFFFF) {
+            unwind_operand(u, size / 8);
+            unwind_code(u, asm_at(a), UWOP_ALLOC_LARGE, 0);
+        } else {
+            unwind_operand(u, size >> 16);
+            unwind_operand(u, size & 0xFFFF);
+            unwind_code(u, asm_at(a), UWOP_ALLOC_LARGE, 1);
+        }
+    }
+    if (c->dynamic_stack) {
+        mov_rr(a, 8, RBP, RSP);
+        unwind_code(u, asm_at(a), UWOP_SET_FPREG, 0);
+    }
+    u32 at = c->xmm_saves;
+    for (u32 left = c->saved >> XMM0; left; left &= left - 1, at += 16) {
+        u32 n = static_cast<u32>(std::countr_zero(left));
+        x_rm(a, X_MOVAPS_ST, static_cast<Reg>(XMM0 + n), mem_base(RSP, static_cast<i32>(at)));
+        if (at / 16 <= 0xFFFF) {
+            unwind_operand(u, at / 16);
+            unwind_code(u, asm_at(a), UWOP_SAVE_XMM128, n);
+        } else {
+            unwind_operand(u, at >> 16);
+            unwind_operand(u, at & 0xFFFF);
+            unwind_code(u, asm_at(a), UWOP_SAVE_XMM128_FAR, n);
+        }
+    }
+}
+
+void patch32(Asm* a, u32 offset, u32 value) { memcpy(a->start + offset, &value, 4); }
+
+// Joins the prologue and the body, fills in what waited for the frame's size, and appends the
+// function to the module's code.
+void write_function(FnCg* c, const Array<Table>& tables, const Array<Case>& cases) {
+    Codegen* cg = c->cg;
+    Asm* a = &c->a;
+    // Tables go after the code, four bytes for each value: how far its block is from the table.
+    u32 body_size = asm_at(a);
+    if (tables.count) {
+        while (asm_at(a) & 3) int3(a);
+        for (const Table& table : tables) {
+            asm_bind(a, table.label);
+            u32 base = asm_at(a);
+            u64 lowest = cases[table.first].value;
+            u32 next = 0;
+            for (u64 value = lowest; next < table.count; value++) {
+                u32 target = table.otherwise;
+                if (cases[table.first + next].value == value) target = cases[table.first + next++].target;
+                asm_room(a);
+                put32(a, ((target & LABEL_BIT) ? a->labels[target & ~LABEL_BIT] : c->block_start[target]) - base);
+            }
+        }
+    }
+    for (const Fixup& fix : a->fixups) {
+        u32 to = (fix.target & LABEL_BIT) ? a->labels[fix.target & ~LABEL_BIT] : c->block_start[fix.target];
+        patch32(a, fix.offset, to - (fix.offset + 4));
+    }
+    for (const EpilogueField& field : c->epilogue_fields) patch32(a, field.offset, field.what ? c->xmm_saves + 16 * (field.what - 1) : c->stack_bytes);
+    u32 above = c->stack_bytes + 8 + pushed_bytes(c);
+    for (u32 offset : a->incoming) {
+        u32 disp = 0;
+        memcpy(&disp, a->start + offset, 4);
+        patch32(a, offset, disp + above);
+    }
+    u32 size = asm_at(a);
+
+    Asm prologue = {};
+    asm_begin(&prologue, &cg->prologue_code, c->scratch);
+    Unwind unwind = {};
+    write_prologue(c, &prologue, &unwind);
+    u32 shift = asm_at(&prologue);
+
+    FunctionCode out = {};
+    out.function = static_cast<u32>(c->f - c->m->functions.data);
+    while (cg->code.count & 15) cg->code.push(0xCC);
+    out.code = cg->code.count;
+    out.code_size = shift + size;
+    out.body_size = shift + body_size;
+    cg->code.append(prologue.start, shift);
+    cg->code.append(a->start, size);
+    // (Tables are four-byte aligned from the start of the body: only their speed depends on it.)
+    out.first_reloc = cg->relocs.count;
+    cg->relocs.append(prologue.relocs.data, prologue.relocs.count);
+    for (CodeReloc reloc : a->relocs) {
+        reloc.offset += shift;
+        cg->relocs.push(reloc);
+    }
+    out.reloc_count = cg->relocs.count - out.first_reloc;
+    out.first_unwind = cg->unwind.count;
+    out.unwind_count = static_cast<u8>(unwind.count);
+    out.prologue_size = static_cast<u8>(shift);
+    for (u32 k = unwind.count; k-- > 0;) cg->unwind.push(unwind.codes[k]);
+    if (c->dynamic_stack) out.frame_register = RBP;
+    for (u32 b = 0; b < c->f->block_count; b++) {
+        if (c->block_flags[b] & BF_ADDRESS) cg->labels.push(BlockLabel{c->f->symbol, b, shift + c->block_start[b]});
+    }
+    cg->functions.push(out);
+}
+
+void find_address_taken_blocks(Module* m, Codegen* cg) {
+    for (const ConstAddr& addr : m->addrs) {
+        if (addr.block) cg->taken_blocks.push(BlockLabel{addr.symbol, addr.block - 1, 0});
+        if (addr.minus_block) cg->taken_blocks.push(BlockLabel{addr.minus, addr.minus_block - 1, 0});
+    }
+    for (const RareReloc& rare : m->rare_relocs) {
+        if (rare.addr.block) cg->taken_blocks.push(BlockLabel{rare.addr.symbol, rare.addr.block - 1, 0});
+        if (rare.addr.minus_block) cg->taken_blocks.push(BlockLabel{rare.addr.minus, rare.addr.minus_block - 1, 0});
+    }
+}
+
+bool returns_twice_name(Str name) {
+    return name_is(name, "setjmp") || name_is(name, "_setjmp") || name_is(name, "_setjmpex") || name_is(name, "sigsetjmp") || name_is(name, "llvm.eh.sjlj.setjmp");
+}
+
+// What decides the shape of the frame, looked for before anything is placed in it.
+void scan_calls(FnCg* c) {
+    Module* m = c->m;
+    for (u32 i = 0; i < c->f->inst_count; i++) {
+        const Inst& inst = c->insts[i];
+        if (inst.op == OP_ALLOCA && inst.a) {
+            i64 n = 0;
+            if (!const_int(c, inst.a, inst.b, &n)) c->dynamic_stack = true;
+        }
+        if (inst.op != OP_CALL && inst.op != OP_INVOKE) continue;
+        const CallWords* call = reinterpret_cast<const CallWords*>(c->extra + inst.a);
+        if (op_kind(call->callee) == OPK_GLOBAL && returns_twice_name(symbol_name(m, op_payload(call->callee)))) c->returns_twice = true;
+        if (call->fn_attrs && (m->fn_attrs[call->fn_attrs].flags & FA_RETURNS_TWICE)) c->returns_twice = true;
+        if (inst.flags & CALL_FORWARDS_VARARGS) c->forwards_arguments = true;
+        // (llvm.eh.sjlj.longjmp brings back rsp and rbp alone, so the function restores all the others.)
+        if (op_kind(call->callee) == OPK_GLOBAL && name_is(symbol_name(m, op_payload(call->callee)), "llvm.eh.sjlj.setjmp")) {
+            for (Reg r : PUSH_ORDER) c->saved |= reg_bit(r);
+            for (u32 r = XMM6; r <= XMM15; r++) c->saved |= reg_bit(static_cast<Reg>(r));
+        }
+    }
+}
+
+bool gen_function(Codegen* cg, Module* m, u32 index, FnCg* keep, CodegenError* error) {
+    arena_reset(&cg->scratch);
+    FnCg c = {};
+    c.cg = cg;
+    c.m = m;
+    c.f = &m->functions[index];
+    c.insts = m->insts.data + c.f->first_inst;
+    c.blocks = m->blocks.data + c.f->first_block;
+    c.extra = m->extra.data + c.f->first_extra;
+    c.scratch = &cg->scratch;
+    c.types = keep->types;
+    c.type_capacity = keep->type_capacity;
+    c.error = error;
+    c.sret_slot = c.forward_slot = NO_SLOT;
+    for (u32 k = 0; k < 2; k++) {
+        c.free_slots[k].init(c.scratch);
+        c.dead_slots[k].init(c.scratch);
+    }
+    c.aliases.init(c.scratch);
+    c.epilogue_fields.init(c.scratch);
+    Array<Table> tables = {};
+    tables.init(c.scratch);
+    Array<Case> cases = {};
+    cases.init(c.scratch);
+    asm_begin(&c.a, &cg->body_code, c.scratch);
+
+    scan_calls(&c);
+    c.outgoing = c.frame_size = outgoing_size(&c);
+    analyze(&c);
+    if (c.dynamic_stack) c.saved |= reg_bit(RBP);
+    for (const BlockLabel& taken : cg->taken_blocks) {
+        if (taken.symbol == c.f->symbol) c.block_flags[taken.block] |= BF_ADDRESS;
+    }
+    c.epilogue = asm_label(&c.a);
+    // The phis that live in the frame have their places before anything jumps to them.
+    for (u32 k = 0; k < c.order_count && !c.failed; k++) {
+        const Block& b = c.blocks[c.order[k]];
+        for (u32 i = b.first_inst; i < b.first_inst + b.inst_count && c.insts[i].op == OP_PHI; i++) {
+            Value* v = &c.values[i];
+            if (v->flags & VF_DEAD) continue;
+            if (v->cls == C_MEM) {
+                u32 cell = static_cast<u32>(align_up(type_info(&c, c.insts[i].type).cell, 16));
+                v->slot = frame_alloc(&c, (c.block_flags[c.order[k]] & BF_SHADOW) ? 2 * cell : cell, 16);
+            }
+            v->flags |= VF_IN_MEM;
+        }
+    }
+    if (!c.failed) gen_arguments(&c);
+    for (c.at = 0; c.at < c.order_count && !c.failed; c.at++) {
+        c.block = c.order[c.at];
+        c.block_start[c.block] = asm_at(&c.a);
+        if (c.at) enter_block(&c);
+        if (c.block_flags[c.block] & BF_SHADOW) gen_phis_shadow(&c);
+        const Block& b = c.blocks[c.block];
+        for (u32 i = b.first_inst; i < b.first_inst + b.inst_count && !c.failed; i++) {
+            const Inst& inst = c.insts[i];
+            if (inst.op == OP_ARG || inst.op == OP_PHI || (c.values[i].flags & (VF_DEAD | VF_LAZY | VF_FOLDED | VF_DEFERRED))) continue;
+            if (inst.op == OP_SWITCH) gen_switch(&c, inst, &tables, &cases);
+            else gen_inst(&c, i, inst);
+            end_inst(&c);
+        }
+    }
+    if (!c.failed) {
+        // A block that is never reached but whose address is taken starts where the function ends.
+        for (u32 b = 0; b < c.f->block_count; b++) {
+            if (c.position[b] == ~0u) c.block_start[b] = asm_at(&c.a);
+        }
+        finish_frame(&c);
+        asm_bind(&c.a, c.epilogue);
+        if (c.epilogue_used) {
+            emit_epilogue(&c);
+            ret(&c.a);
+        } else {
+            int3(&c.a);
+        }
+        write_function(&c, tables, cases);
+    }
+    keep->types = c.types;
+    keep->type_capacity = c.type_capacity;
+    if (c.failed) error->function = index;
+    return !c.failed;
+}
+
+}  // namespace
+
+// ---- the module -----------------------------------------------------------------------------------
+
+bool codegen_init(Codegen* cg) {
+    static constexpr const char* names[] = {"code", "code relocations", "unwind codes", "function code", "constant pool", "constants", "constant relocations", "extern names", "block labels"};
+    for (u32 i = 0; i < 9; i++) {
+        if (!arena_init(&cg->arenas[i], {.reserve_size = gigabytes(4), .name = names[i]})) return false;
+    }
+    if (!arena_init(&cg->misc, {.reserve_size = gigabytes(4), .name = "code generator"}) ||
+        !arena_init(&cg->scratch, {.reserve_size = gigabytes(16), .commit_chunk = megabytes(1), .name = "code generator scratch"}) ||
+        !arena_init(&cg->body_code, {.reserve_size = gigabytes(4), .name = "function body"}) ||
+        !arena_init(&cg->prologue_code, {.reserve_size = megabytes(1), .name = "function prologue"})) {
+        return false;
+    }
+    codegen_reset(cg);
+    return true;
+}
+
+void codegen_destroy(Codegen* cg) {
+    for (Arena& arena : cg->arenas) arena_destroy(&arena);
+    arena_destroy(&cg->misc);
+    arena_destroy(&cg->scratch);
+    arena_destroy(&cg->body_code);
+    arena_destroy(&cg->prologue_code);
+    *cg = Codegen{};
+}
+
+void codegen_reset(Codegen* cg) {
+    for (Arena& arena : cg->arenas) arena_reset(&arena);
+    arena_reset(&cg->misc);
+    arena_reset(&cg->scratch);
+    cg->code.init(&cg->arenas[0]);
+    cg->relocs.init(&cg->arenas[1]);
+    cg->unwind.init(&cg->arenas[2]);
+    cg->functions.init(&cg->arenas[3]);
+    cg->pool.init(&cg->arenas[4]);
+    cg->pool_data.init(&cg->arenas[5]);
+    cg->pool_relocs.init(&cg->arenas[6]);
+    cg->externs.init(&cg->arenas[7]);
+    cg->labels.init(&cg->arenas[8]);
+    cg->taken_blocks.init(&cg->misc);
+    cg->pool_index.init(&cg->misc);
+}
+
+bool codegen_module(Codegen* cg, Module* m, CodegenError* error) {
+    find_address_taken_blocks(m, cg);
+    FnCg keep = {};
+    for (u32 i = 1; i < m->functions.count; i++) {
+        if (!gen_function(cg, m, i, &keep, error)) return false;
+    }
+    return true;
+}
+
+}  // namespace uc::be

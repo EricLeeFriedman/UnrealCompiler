@@ -6,6 +6,8 @@
 //   ucc-backend print <module.ll> -o <out.ll>    read a module and write it back as LLVM IR
 //   ucc-backend bench [--repeat N] <module.ll> ...
 //                                                read every module N times; print bytes per second
+//   ucc-backend compile <module.ll> -o <out.obj> ...
+//                                                generate code for a module and write its object
 //   ucc-backend object-stubs <module.ll> -o <out.obj> ...
 //                                                write the module's object with a `ret` for every function
 //
@@ -13,11 +15,11 @@
 //
 // Exit status 0, or 1 with the reason on stderr (a module the backend does not read is named with
 // the line that stopped it).
+#include "backend/compile.h"
 #include "backend/ir.h"
 #include "backend/ir_print.h"
 #include "backend/ir_read.h"
 #include "backend/ir_verify.h"
-#include "backend/object_stubs.h"
 #include "base/thread_arenas.h"
 
 #include <chrono>
@@ -35,6 +37,7 @@ int usage() {
     fprintf(stderr, "usage: ucc-backend check <module.ll> ...\n"
                     "       ucc-backend roundtrip <module.ll> ...\n"
                     "       ucc-backend print <module.ll> -o <out.ll>\n"
+                    "       ucc-backend compile <module.ll> -o <out.obj> ...\n"
                     "       ucc-backend bench [--repeat N] <module.ll> ...\n");
     return 1;
 }
@@ -93,7 +96,7 @@ int main(int argc, char** argv) {
     }
     const char* command = argv[1];
     int status = 0;
-    if (strcmp(command, "object-stubs") == 0) return object_stubs_main(argc - 2, argv + 2, m, &files, &scratch);
+    if (strcmp(command, "compile") == 0 || strcmp(command, "object-stubs") == 0) return compile_main(command[0] == 'o', argc - 2, argv + 2, m, &files, &scratch);
     if (strcmp(command, "check") == 0 || strcmp(command, "print") == 0 || strcmp(command, "roundtrip") == 0) {
         bool print = strcmp(command, "print") == 0;
         bool roundtrip = strcmp(command, "roundtrip") == 0;

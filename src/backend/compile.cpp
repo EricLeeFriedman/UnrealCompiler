@@ -1,7 +1,8 @@
-// `ucc-backend object-stubs`: an object with the module's data and, for every function it defines,
-// one byte of code (`ret`). It is how the object writer (coff.h) is tested without the code
-// generator: compared with LLVM's object, everything that is not code must be the same.
-#include "backend/object_stubs.h"
+// `ucc-backend compile`: a module to an object with our own backend.
+// `ucc-backend object-stubs`: the same with one byte of code (`ret`) for every function. It is how
+// the object writer (coff.h) is tested without the code generator: compared with LLVM's object,
+// everything that is not code must be the same.
+#include "backend/compile.h"
 
 #include "backend/coff.h"
 #include "backend/ir_read.h"
@@ -10,41 +11,6 @@
 #include <cstdio>
 
 namespace uc::be {
-
-#if !__has_include("backend/codegen.cpp")
-// ==== TEMPORARY: until codegen.cpp is in the tree. Delete this block with its first commit. ====
-bool codegen_init(Codegen* cg) {
-    for (Arena& arena : cg->arenas) {
-        if (!arena_init(&arena, {.reserve_size = gigabytes(4), .name = "code tables"})) return false;
-    }
-    if (!arena_init(&cg->misc, {.reserve_size = gigabytes(4), .name = "code strings"})) return false;
-    if (!arena_init(&cg->scratch, {.reserve_size = gigabytes(4), .name = "code scratch"})) return false;
-    codegen_reset(cg);
-    return true;
-}
-void codegen_destroy(Codegen* cg) {
-    for (Arena& arena : cg->arenas) arena_destroy(&arena);
-    arena_destroy(&cg->misc);
-    arena_destroy(&cg->scratch);
-    *cg = {};
-}
-void codegen_reset(Codegen* cg) {
-    for (Arena& arena : cg->arenas) arena_reset(&arena);
-    arena_reset(&cg->misc);
-    arena_reset(&cg->scratch);
-    cg->code.init(&cg->arenas[0]);
-    cg->relocs.init(&cg->arenas[1]);
-    cg->unwind.init(&cg->arenas[2]);
-    cg->functions.init(&cg->arenas[3]);
-    cg->pool.init(&cg->arenas[4]);
-    cg->pool_data.init(&cg->arenas[5]);
-    cg->pool_relocs.init(&cg->arenas[6]);
-    cg->externs.init(&cg->arenas[7]);
-    cg->labels.init(&cg->arenas[8]);
-    cg->pool_index.init(&cg->misc);
-}
-// ==== end of the temporary block ====
-#endif
 
 namespace {
 
@@ -65,7 +31,7 @@ void fill_stubs(Codegen* cg, const Module* m) {
     }
 }
 
-bool write_stubs(Module* m, Codegen* cg, const char* input, const char* output, Arena* files, Arena* scratch) {
+bool compile_module(Module* m, Codegen* cg, bool stubs, const char* input, const char* output, Arena* files, Arena* scratch) {
     arena_reset(files);
     module_reset(m);
     codegen_reset(cg);
@@ -84,7 +50,16 @@ bool write_stubs(Module* m, Codegen* cg, const char* input, const char* output, 
         fprintf(stderr, "%s: not valid: %s\n", input, verify_error.message);
         return false;
     }
-    fill_stubs(cg, m);
+    if (stubs) {
+        fill_stubs(cg, m);
+    } else {
+        CodegenError error = {};
+        if (!codegen_module(cg, m, &error)) {
+            Str name = symbol_name(m, m->functions[error.function].symbol);
+            fprintf(stderr, "%s: not generated: %.*s: %s\n", input, static_cast<int>(name.len), name.data, error.message);
+            return false;
+        }
+    }
     CoffError coff_error = {};
     Str object = coff_write(m, cg, files, scratch, &coff_error);
     if (!object.data) {
@@ -100,7 +75,7 @@ bool write_stubs(Module* m, Codegen* cg, const char* input, const char* output, 
 
 }  // namespace
 
-int object_stubs_main(int argc, char** argv, Module* m, Arena* files, Arena* scratch) {
+int compile_main(bool stubs, int argc, char** argv, Module* m, Arena* files, Arena* scratch) {
     Codegen* cg = push_struct_zero<Codegen>(scratch);
     if (!codegen_init(cg)) {
         fprintf(stderr, "ucc-backend: cannot reserve memory\n");
@@ -109,11 +84,11 @@ int object_stubs_main(int argc, char** argv, Module* m, Arena* files, Arena* scr
     int status = 0;
     for (int i = 0; i < argc; i += 3) {
         if (i + 2 >= argc || strcmp(argv[i + 1], "-o") != 0) {
-            fprintf(stderr, "usage: ucc-backend object-stubs <module.ll> -o <out.obj> [<module.ll> -o <out.obj> ...]\n");
+            fprintf(stderr, "usage: ucc-backend %s <module.ll> -o <out.obj> [<module.ll> -o <out.obj> ...]\n", stubs ? "object-stubs" : "compile");
             status = 1;
             break;
         }
-        if (!write_stubs(m, cg, argv[i], argv[i + 2], files, scratch)) status = 1;
+        if (!compile_module(m, cg, stubs, argv[i], argv[i + 2], files, scratch)) status = 1;
     }
     codegen_destroy(cg);
     return status;

@@ -87,6 +87,8 @@ struct Codegen {
     HashIndex pool_index;  // by the bytes and relocations of a constant
     Arena misc;
     Arena scratch;         // what one function needs; empty between functions
+    Arena body_code, prologue_code;  // the function being generated, before its parts are joined
+    Array<BlockLabel> taken_blocks;  // whose address something in the module is (offset: not used)
 };
 UC_ASSERT_PLAIN_DATA(Codegen);
 

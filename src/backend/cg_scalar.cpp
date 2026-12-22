@@ -1,0 +1,693 @@
+// Arithmetic, compares, casts and selects of values that fit a register.
+#include "backend/cg.h"
+
+#include <bit>
+#include <utility>
+
+namespace uc::be {
+
+void extend_reg(FnCg* c, Reg to, Reg from, u32 bits, bool sign, u32 size) {
+    Asm* a = &c->a;
+    if (bits == 8) {
+        x_rr(a, x_size(sign ? X_MOVSX8 : X_MOVZX8, sign ? size : 4), to, from);
+    } else if (bits == 16) {
+        x_rr(a, x_size(sign ? X_MOVSX16 : X_MOVZX16, sign ? size : 4), to, from);
+    } else if (bits == 32) {
+        if (sign && size == 8) x_rr(a, X_MOVSXD, to, from);
+        else mov_rr(a, 4, to, from);
+    } else if (bits >= 64) {
+        if (to != from) mov_rr(a, 8, to, from);
+    } else if (!sign && bits < 32) {
+        if (to != from) mov_rr(a, 4, to, from);
+        alu_ri(a, ALU_AND, 4, to, static_cast<i32>((1u << bits) - 1));
+    } else {
+        u32 width = bits < 32 && size == 4 ? 32 : 64;
+        if (to != from) mov_rr(a, width / 8, to, from);
+        shift_ri(a, SH_SHL, width / 8, to, static_cast<u8>(width - bits));
+        shift_ri(a, sign ? SH_SAR : SH_SHR, width / 8, to, static_cast<u8>(width - bits));
+    }
+}
+
+// ---- integers -------------------------------------------------------------------------------------
+
+namespace {
+
+// `to` = x op y, where `to` may be either.
+void alu_three(FnCg* c, Alu op, u32 size, Reg to, Reg x, Reg y) {
+    Asm* a = &c->a;
+    if (to == y && to != x) {
+        if (op != ALU_SUB) {
+            alu_rr(a, op, size, to, x);
+            return;
+        }
+        mov_rr(a, size, SCRATCH, y);
+        y = SCRATCH;
+    }
+    if (to != x) mov_rr(a, size, to, x);
+    alu_rr(a, op, size, to, y);
+}
+
+void gen_shift(FnCg* c, u32 i, const Inst& inst) {
+    Asm* a = &c->a;
+    const TyInfo ti = type_info(c, inst.type);
+    Shift op = inst.op == OP_SHL ? SH_SHL : inst.op == OP_LSHR ? SH_SHR : SH_SAR;
+    auto operand = [&]() {
+        return inst.op == OP_SHL ? use_reg(c, inst.a, inst.type) : inst.op == OP_LSHR ? use_zext(c, inst.a, inst.type) : use_sext(c, inst.a, inst.type);
+    };
+    i64 by = 0;
+    if (const_int(c, inst.b, inst.type, &by)) {
+        Reg x = operand();
+        consume(c, inst.a);
+        Reg to = def_reg(c, i, x);
+        if (to != x) mov_rr(a, ti.size, to, x);
+        if (by & (ti.size * 8 - 1)) shift_ri(a, op, ti.size, to, static_cast<u8>(by & (ti.size * 8 - 1)));
+        def_done(c, i, inst.op == OP_LSHR || ti.bits == 32 ? VF_ZX : u8{0});
+        return;
+    }
+    load_fixed(c, RCX, inst.b, inst.type);
+    if (ti.bits < 8) extend_reg(c, RCX, RCX, ti.bits, false, 4);
+    Reg x = operand();
+    consume(c, inst.a);
+    consume(c, inst.b);
+    Reg to = def_reg(c, i, x == RCX ? NO_REG : x);
+    if (to != x) mov_rr(a, ti.size, to, x);
+    shift_rcl(a, op, ti.size, to);
+    def_done(c, i, inst.op == OP_LSHR || ti.bits == 32 ? VF_ZX : u8{0});
+}
+
+void gen_divide(FnCg* c, u32 i, const Inst& inst) {
+    Asm* a = &c->a;
+    const TyInfo ti = type_info(c, inst.type);
+    bool sign = inst.op == OP_SDIV || inst.op == OP_SREM, rest = inst.op == OP_UREM || inst.op == OP_SREM;
+    i64 by = 0;
+    if (!sign && const_int(c, inst.b, inst.type, &by)) {
+        u64 n = ti.bits >= 64 ? static_cast<u64>(by) : static_cast<u64>(by) & ((u64{1} << ti.bits) - 1);
+        if (is_pow2(n) && (!rest || n <= 0x40000000)) {
+            Reg x = use_zext(c, inst.a, inst.type);
+            consume(c, inst.a);
+            Reg to = def_reg(c, i, x);
+            if (to != x) mov_rr(a, ti.size, to, x);
+            if (rest) alu_ri(a, ALU_AND, ti.size, to, static_cast<i32>(n - 1));
+            else if (n != 1) shift_ri(a, SH_SHR, ti.size, to, static_cast<u8>(std::countr_zero(n)));
+            def_done(c, i, VF_ZX);
+            return;
+        }
+    }
+    claim(c, RDX);
+    load_fixed(c, RAX, inst.a, inst.type);
+    if (ti.bits != ti.size * 8) extend_reg(c, RAX, RAX, ti.bits, sign, ti.size);
+    // (Not in rax or rdx, which are taken. When both operands are one value it has moved, or is in rax.)
+    Reg y = inst.b == inst.a ? RAX : sign ? use_sext(c, inst.b, inst.type) : use_zext(c, inst.b, inst.type);
+    if (y == RAX) {
+        mov_rr(a, ti.size, SCRATCH, RAX);
+        y = SCRATCH;
+    }
+    consume(c, inst.a);
+    consume(c, inst.b);
+    if (sign) {
+        if (ti.size == 8) cqo(a);
+        else cdq(a);
+    } else {
+        alu_rr(a, ALU_XOR, 4, RDX, RDX);
+    }
+    unary_r(a, sign ? UN_IDIV : UN_DIV, ti.size, y);
+    def_from(c, i, rest ? RDX : RAX, !sign || ti.bits == 32 ? VF_ZX : u8{0});
+}
+
+}  // namespace
+
+void gen_binary(FnCg* c, u32 i, const Inst& inst) {
+    Asm* a = &c->a;
+    if (inst.op == OP_SHL || inst.op == OP_LSHR || inst.op == OP_ASHR) return gen_shift(c, i, inst);
+    if (inst.op == OP_UDIV || inst.op == OP_SDIV || inst.op == OP_UREM || inst.op == OP_SREM) return gen_divide(c, i, inst);
+    const TyInfo ti = type_info(c, inst.type);
+    u8 clean = ti.bits == 32 ? VF_ZX : u8{0};
+    Operand p = inst.a, q = inst.b;
+    i32 imm = 0;
+    if (inst.op != OP_SUB && const_i32(c, p, inst.type, &imm)) {
+        p = inst.b;
+        q = inst.a;
+    }
+    if (const_i32(c, q, inst.type, &imm)) {
+        Reg x = use_reg(c, p, inst.type);
+        consume(c, p);
+        Reg to = def_reg(c, i, x);
+        if (inst.op == OP_MUL) {
+            if (is_pow2(static_cast<u32>(imm))) {
+                if (to != x) mov_rr(a, ti.size, to, x);
+                if (imm != 1) shift_ri(a, SH_SHL, ti.size, to, static_cast<u8>(std::countr_zero(static_cast<u32>(imm))));
+                if (imm < 0 && ti.size == 8) unary_r(a, UN_NEG, 8, to);  // (-2^31, sign-extended)
+            } else {
+                imul_rri(a, ti.size, to, x, imm);
+            }
+        } else {
+            Alu op = inst.op == OP_ADD ? ALU_ADD : inst.op == OP_SUB ? ALU_SUB : inst.op == OP_AND ? ALU_AND : inst.op == OP_OR ? ALU_OR : ALU_XOR;
+            if (to != x && (op == ALU_ADD || (op == ALU_SUB && imm != INT32_MIN))) {
+                // (A three-operand add. In 32 bits, for the zeroes above the result.)
+                x_rm(a, ti.size == 8 ? X_LEA : 0x8D, to, mem_base(x, op == ALU_ADD ? imm : -imm));
+            } else {
+                if (to != x) mov_rr(a, ti.size, to, x);
+                alu_ri(a, op, ti.size, to, imm);
+            }
+        }
+        def_done(c, i, clean);
+        return;
+    }
+    Reg x = use_reg(c, p, inst.type), y = use_reg(c, q, inst.type);
+    consume(c, p);
+    consume(c, q);
+    Reg to = def_reg(c, i, x);
+    if (inst.op == OP_MUL) {
+        if (to == y) std::swap(x, y);
+        if (to != x) mov_rr(a, ti.size, to, x);
+        x_rr(a, x_size(X_IMUL, ti.size), to, y);
+    } else {
+        Alu op = inst.op == OP_ADD ? ALU_ADD : inst.op == OP_SUB ? ALU_SUB : inst.op == OP_AND ? ALU_AND : inst.op == OP_OR ? ALU_OR : ALU_XOR;
+        alu_three(c, op, ti.size, to, x, y);
+    }
+    def_done(c, i, clean);
+}
+
+// ---- floating point -------------------------------------------------------------------------------
+
+namespace {
+
+constexpr Enc fp_scalar(u32 size) { return size == 8 ? E_F2 : E_F3; }
+constexpr Enc fp_compare(u32 size) { return size == 8 ? X_UCOMISD : X_UCOMISS; }
+
+// A half, as the float of the same value, in `to`. (Its runtime function takes and returns xmm0.)
+void half_to_float(FnCg* c, Operand o) {
+    load_fixed(c, XMM0, o, T_HALF);
+    consume(c, o);
+    spill_volatile(c);
+    call_runtime(c, "__extendhfsf2");
+}
+
+bool fp_constant(FnCg* c, Operand o) { return op_kind(o) == OPK_CONST && c->m->consts[op_payload(o)].kind == CK_FP; }
+
+}  // namespace
+
+void gen_fp_binary(FnCg* c, u32 i, const Inst& inst) {
+    Asm* a = &c->a;
+    const TyInfo ti = type_info(c, inst.type);
+    Enc op = inst.op == OP_FADD ? X_ADDPS : inst.op == OP_FSUB ? X_SUBPS : inst.op == OP_FMUL ? X_MULPS : X_DIVPS;
+    if (ti.kind == TY_HALF) {
+        // In float, which is exact enough that rounding twice gives the half's own result.
+        i32 slot = temp_slot(c, 4);
+        half_to_float(c, inst.a);
+        x_store(a, 4, frame_mem(c, slot), XMM0);
+        c->taken = c->locked = 0;
+        half_to_float(c, inst.b);
+        x_rr(a, X_MOVAPS, XMM1, XMM0);
+        x_load(a, 4, XMM0, frame_mem(c, slot));
+        if (inst.op == OP_FREM) call_runtime(c, "fmodf");
+        else x_rr(a, op | E_F3, XMM0, XMM1);
+        call_runtime(c, "__truncsfhf2");
+        c->taken = c->locked = reg_bit(XMM0);
+        def_from(c, i, XMM0);
+        return;
+    }
+    if (inst.op == OP_FREM) {
+        // (Each operand is loaded where the call wants it; the first may not be moved by the second.)
+        load_fixed(c, XMM0, inst.a, inst.type);
+        load_fixed(c, XMM1, inst.b, inst.type);
+        consume(c, inst.a);
+        consume(c, inst.b);
+        spill_volatile(c);
+        call_runtime(c, ti.size == 8 ? "fmod" : "fmodf");
+        c->taken = c->locked = reg_bit(XMM0);
+        def_from(c, i, XMM0);
+        return;
+    }
+    op |= fp_scalar(ti.size);
+    Operand p = inst.a, q = inst.b;
+    if ((inst.op == OP_FADD || inst.op == OP_FMUL) && fp_constant(c, p) && !fp_constant(c, q)) {
+        p = inst.b;
+        q = inst.a;
+    }
+    Reg x = use_reg(c, p, inst.type);
+    if (fp_constant(c, q)) {
+        consume(c, p);
+        Reg to = def_reg(c, i, x);
+        if (to != x) x_rr(a, X_MOVAPS, to, x);
+        x_rm(a, op, to, pool_mem(pool_operand(c, q, inst.type)));
+        def_done(c, i);
+        return;
+    }
+    Reg y = use_reg(c, q, inst.type);
+    consume(c, p);
+    consume(c, q);
+    Reg to = def_reg(c, i, x);
+    if (to == y && to != x) {
+        x_rr(a, X_MOVAPS, XSCRATCH, y);
+        y = XSCRATCH;
+    }
+    if (to != x) x_rr(a, X_MOVAPS, to, x);
+    x_rr(a, op, to, y);
+    def_done(c, i);
+}
+
+void gen_fneg(FnCg* c, u32 i, const Inst& inst) {
+    Asm* a = &c->a;
+    const TyInfo ti = type_info(c, inst.type);
+    u64 signs[2] = {};
+    signs[0] = signs[1] = ti.kind == TY_DOUBLE ? 0x8000000000000000 : ti.kind == TY_FLOAT ? 0x8000000080000000 : 0x8000800080008000;
+    Reg x = use_reg(c, inst.a, inst.type);
+    consume(c, inst.a);
+    Reg to = def_reg(c, i, x);
+    if (to != x) x_rr(a, X_MOVAPS, to, x);
+    x_rm(a, X_XORPS, to, pool_mem(pool_bytes(c, signs, 16, 16)));
+    def_done(c, i);
+}
+
+void gen_freeze(FnCg* c, u32 i, const Inst& inst) {
+    Value* v = &c->values[i];
+    if (v->cls == C_MEM) {
+        copy_mem(c, def_mem(c, i), use_mem(c, inst.a, inst.type), type_info(c, inst.type).cell);
+        consume(c, inst.a);
+        return;
+    }
+    Reg x = use_reg(c, inst.a, inst.type);
+    consume(c, inst.a);
+    Reg to = def_reg(c, i, x);
+    if (to != x) {
+        if (v->cls == C_XMM) x_rr(&c->a, X_MOVAPS, to, x);
+        else mov_rr(&c->a, v->size, to, x);
+    }
+    def_done(c, i);
+}
+
+// ---- compares -------------------------------------------------------------------------------------
+
+namespace {
+
+constexpr Cond int_cond(u8 predicate) {
+    switch (predicate) {
+        case P_EQ: return CC_E;
+        case P_NE: return CC_NE;
+        case P_UGT: return CC_A;
+        case P_UGE: return CC_AE;
+        case P_ULT: return CC_B;
+        case P_ULE: return CC_BE;
+        case P_SGT: return CC_G;
+        case P_SGE: return CC_GE;
+        case P_SLT: return CC_L;
+        default: return CC_LE;
+    }
+}
+constexpr u8 swapped(u8 predicate) {
+    switch (predicate) {
+        case P_UGT: return P_ULT;
+        case P_UGE: return P_ULE;
+        case P_ULT: return P_UGT;
+        case P_ULE: return P_UGE;
+        case P_SGT: return P_SLT;
+        case P_SGE: return P_SLE;
+        case P_SLT: return P_SGT;
+        case P_SLE: return P_SGE;
+        default: return predicate;
+    }
+}
+
+Flags one(Cond cc) { return Flags{cc, cc, FL_ONE}; }
+
+// The flags after `ucomis x, y` that mean the predicate; `*swap` when it must be `ucomis y, x`.
+Flags fp_flags(u8 predicate, bool* swap) {
+    *swap = predicate == P_OLT || predicate == P_OLE || predicate == P_FUGT || predicate == P_FUGE;
+    switch (predicate) {
+        case P_OEQ: return Flags{CC_E, CC_NP, FL_AND};
+        case P_UNE: return Flags{CC_NE, CC_P, FL_OR};
+        case P_OGT: case P_OLT: return one(CC_A);
+        case P_OGE: case P_OLE: return one(CC_AE);
+        case P_ONE: return one(CC_NE);
+        case P_ORD: return one(CC_NP);
+        case P_UEQ: return one(CC_E);
+        case P_FUGT: case P_FULT: return one(CC_B);
+        case P_FUGE: case P_FULE: return one(CC_BE);
+        default: return one(CC_P);
+    }
+}
+
+// Flags that say yes, or no, whatever came before.
+Flags constant_flags(FnCg* c, bool yes) {
+    alu_rr(&c->a, ALU_CMP, 4, RSP, RSP);
+    return one(yes ? CC_E : CC_NE);
+}
+
+}  // namespace
+
+Flags fp_compare_flags(FnCg* c, u32 predicate, u32 size, Reg x, Reg y) {
+    if (predicate == P_FALSE || predicate == P_TRUE) return constant_flags(c, predicate == P_TRUE);
+    bool swap = false;
+    Flags fl = fp_flags(static_cast<u8>(predicate), &swap);
+    x_rr(&c->a, fp_compare(size), swap ? y : x, swap ? x : y);
+    return fl;
+}
+
+Flags gen_compare(FnCg* c, const Inst& cmp) {
+    Asm* a = &c->a;
+    const TyInfo ti = type_info(c, cmp.type);
+    if (cmp.op == OP_FCMP) {
+        if (cmp.sub == P_FALSE || cmp.sub == P_TRUE) {
+            consume(c, cmp.a);
+            consume(c, cmp.b);
+            return constant_flags(c, cmp.sub == P_TRUE);
+        }
+        bool swap = false;
+        Flags fl = fp_flags(cmp.sub, &swap);
+        if (ti.kind == TY_HALF) {
+            i32 slot = temp_slot(c, 4);
+            half_to_float(c, cmp.a);
+            x_store(a, 4, frame_mem(c, slot), XMM0);
+            c->taken = c->locked = 0;
+            half_to_float(c, cmp.b);
+            x_rr(a, X_MOVAPS, XMM1, XMM0);
+            x_load(a, 4, XMM0, frame_mem(c, slot));
+            x_rr(a, X_UCOMISS, swap ? XMM1 : XMM0, swap ? XMM0 : XMM1);
+            c->taken = c->locked = 0;
+            return fl;
+        }
+        Operand p = swap ? cmp.b : cmp.a, q = swap ? cmp.a : cmp.b;
+        Reg x = use_reg(c, p, cmp.type);
+        if (fp_constant(c, q)) {
+            x_rm(a, fp_compare(ti.size), x, pool_mem(pool_operand(c, q, cmp.type)));
+        } else {
+            x_rr(a, fp_compare(ti.size), x, use_reg(c, q, cmp.type));
+        }
+        consume(c, p);
+        consume(c, q);
+        return fl;
+    }
+    if (ti.cls == C_MEM) return gen_wide_compare(c, cmp);
+    Operand p = cmp.a, q = cmp.b;
+    u8 predicate = cmp.sub;
+    i32 imm = 0;
+    if (const_i32(c, p, cmp.type, &imm)) {
+        std::swap(p, q);
+        predicate = swapped(predicate);
+    }
+    bool direct = ti.bits == 8 || ti.bits == 16 || ti.bits == 32 || ti.bits == 64;
+    bool sign = predicate >= P_SGT;
+    u32 size = direct ? ti.bits / 8 : ti.size;
+    auto operand = [&](Operand o) { return direct ? use_reg(c, o, cmp.type) : sign ? use_sext(c, o, cmp.type) : use_zext(c, o, cmp.type); };
+    Reg x = operand(p);
+    if (const_i32(c, q, cmp.type, &imm)) {
+        if (!direct && !sign) {
+            if (ti.bits < 32) imm &= static_cast<i32>((1u << ti.bits) - 1);
+            else if (imm < 0) {
+                alu_rr(a, ALU_CMP, size, x, use_zext(c, q, cmp.type));
+                consume(c, p);
+                return one(int_cond(predicate));
+            }
+        }
+        if (imm == 0 && (predicate == P_EQ || predicate == P_NE || sign)) test_rr(a, size, x, x);
+        else alu_ri(a, ALU_CMP, size, x, imm);
+    } else {
+        alu_rr(a, ALU_CMP, size, x, operand(q));
+    }
+    consume(c, p);
+    consume(c, q);
+    return one(int_cond(predicate));
+}
+
+Flags gen_condition(FnCg* c, Operand o) {
+    if (is_value(o)) {
+        Value* v = value_of(c, o);
+        if (v->flags & VF_DEFERRED) {
+            v->uses = 0;
+            return gen_compare(c, c->insts[op_payload(o) - 1]);
+        }
+    }
+    Reg r = use_reg(c, o, T_I1);
+    test_ri(&c->a, 1, r, 1);
+    consume(c, o);
+    return one(CC_NE);
+}
+
+void flags_to_reg(FnCg* c, Flags fl, Reg to) {
+    Asm* a = &c->a;
+    setcc(a, fl.a, to);
+    if (fl.mode != FL_ONE) {
+        setcc(a, fl.b, SCRATCH);
+        alu_rr(a, fl.mode == FL_AND ? ALU_AND : ALU_OR, 1, to, SCRATCH);
+    }
+    x_rr(a, X_MOVZX8, to, to);
+}
+
+void jump_if(FnCg* c, Flags fl, bool when, u32 target) {
+    Asm* a = &c->a;
+    if (fl.mode == FL_ONE) {
+        jcc_to(a, when ? fl.a : cond_not(fl.a), target);
+        return;
+    }
+    // "a and b" when true, and "a or b" when false, need both tests to go the same way.
+    bool both = (fl.mode == FL_AND) == when;
+    Cond first = when ? fl.a : cond_not(fl.a), second = when ? fl.b : cond_not(fl.b);
+    if (!both) {
+        jcc_to(a, first, target);
+        jcc_to(a, second, target);
+        return;
+    }
+    u32 skip = asm_label(a);
+    jcc_to(a, cond_not(first), skip);
+    jcc_to(a, second, target);
+    asm_bind(a, skip);
+}
+
+void gen_cmp(FnCg* c, u32 i, const Inst& inst) {
+    Flags fl = gen_compare(c, inst);
+    Reg to = def_reg(c, i);
+    flags_to_reg(c, fl, to);
+    def_done(c, i, VF_ZX);
+}
+
+// ---- casts ----------------------------------------------------------------------------------------
+
+void fp_to_u64(FnCg* c, Reg to, Reg from, u32 size, Reg more) {
+    // Below 2^63 the signed conversion is right as it is; from there on it gives the sign bit
+    // alone, and the conversion of x - 2^63 has the rest.
+    Asm* a = &c->a;
+    Enc convert = (size == 8 ? X_CVTTSD2SI : X_CVTTSS2SI) | E_W;
+    u64 half_range = size == 8 ? 0x43E0000000000000 : 0x5F000000;
+    x_rr(a, convert, to, from);
+    x_rr(a, X_MOVAPS, XSCRATCH, from);
+    x_rm(a, X_SUBPS | fp_scalar(size), XSCRATCH, pool_mem(pool_bytes(c, &half_range, size, size)));
+    x_rr(a, convert, SCRATCH, XSCRATCH);
+    mov_rr(a, 8, more, to);
+    shift_ri(a, SH_SAR, 8, more, 63);
+    alu_rr(a, ALU_AND, 8, SCRATCH, more);
+    alu_rr(a, ALU_OR, 8, to, SCRATCH);
+}
+
+void u64_to_fp(FnCg* c, Reg to, Reg from, u32 size, Reg more) {
+    // With the top bit set: half of it, with the bit that is lost kept so that rounding sees it, twice.
+    Asm* a = &c->a;
+    Enc convert = (size == 8 ? X_CVTSI2SD : X_CVTSI2SS) | E_W;
+    u32 big = asm_label(a), done = asm_label(a);
+    test_rr(a, 8, from, from);
+    jcc_to(a, CC_S, big);
+    x_rr(a, convert, to, from);
+    jmp_to(a, done);
+    asm_bind(a, big);
+    mov_rr(a, 8, SCRATCH, from);
+    mov_rr(a, 4, more, from);
+    shift_ri(a, SH_SHR, 8, SCRATCH, 1);
+    alu_ri(a, ALU_AND, 4, more, 1);
+    alu_rr(a, ALU_OR, 8, SCRATCH, more);
+    x_rr(a, convert, to, SCRATCH);
+    x_rr(a, X_ADDPS | fp_scalar(size), to, to);
+    asm_bind(a, done);
+}
+
+void gen_cast(FnCg* c, u32 i, const Inst& inst) {
+    Asm* a = &c->a;
+    const TyInfo to_type = type_info(c, inst.type), from_type = type_info(c, inst.b);
+    switch (inst.op) {
+        case OP_TRUNC: case OP_ZEXT: case OP_SEXT: case OP_PTRTOINT: case OP_INTTOPTR: {
+            Reg x = NO_REG;
+            u8 clean = 0;
+            if (inst.op == OP_TRUNC || to_type.bits <= from_type.bits) {
+                x = use_reg(c, inst.a, inst.b);
+                consume(c, inst.a);
+                Reg to = def_reg(c, i, x);
+                if (to != x) mov_rr(a, to_type.size, to, x);
+            } else {
+                bool sign = inst.op == OP_SEXT;
+                bool zx = is_value(inst.a) && (value_of(c, inst.a)->flags & VF_ZX);
+                x = use_reg(c, inst.a, inst.b);
+                consume(c, inst.a);
+                Reg to = def_reg(c, i, x);
+                if (!sign && zx) {
+                    if (to != x) mov_rr(a, to_type.size, to, x);
+                } else {
+                    extend_reg(c, to, x, from_type.bits, sign, to_type.size);
+                }
+                clean = !sign || to_type.bits == 32 ? VF_ZX : u8{0};
+            }
+            def_done(c, i, clean);
+            return;
+        }
+        case OP_BITCAST: {
+            Reg x = use_reg(c, inst.a, inst.b);
+            consume(c, inst.a);
+            if (to_type.cls == from_type.cls) {
+                Reg to = def_reg(c, i, x);
+                if (to != x) {
+                    if (to_type.cls == C_XMM) x_rr(a, X_MOVAPS, to, x);
+                    else mov_rr(a, to_type.size, to, x);
+                }
+            } else {
+                Reg to = def_reg(c, i);
+                Enc wide = to_type.size == 8 ? E_W : 0;
+                if (to_type.cls == C_XMM) x_rr(a, X_MOVD_TO_XMM | wide, to, x);
+                else x_rr(a, X_MOVD_FROM_XMM | wide, x, to);
+            }
+            def_done(c, i);
+            return;
+        }
+        case OP_FPEXT: case OP_FPTRUNC: {
+            if (from_type.kind == TY_HALF || to_type.kind == TY_HALF) {
+                load_fixed(c, XMM0, inst.a, inst.b);
+                consume(c, inst.a);
+                spill_volatile(c);
+                if (from_type.kind == TY_HALF) {
+                    call_runtime(c, "__extendhfsf2");
+                    if (to_type.size == 8) x_rr(a, X_CVTSS2SD, XMM0, XMM0);
+                } else {
+                    call_runtime(c, from_type.size == 8 ? "__truncdfhf2" : "__truncsfhf2");
+                }
+                c->taken = c->locked = reg_bit(XMM0);
+                def_from(c, i, XMM0);
+                return;
+            }
+            Reg x = use_reg(c, inst.a, inst.b);
+            consume(c, inst.a);
+            Reg to = def_reg(c, i, x);
+            x_rr(a, inst.op == OP_FPEXT ? X_CVTSS2SD : X_CVTSD2SS, to, x);
+            def_done(c, i);
+            return;
+        }
+        case OP_FPTOSI: case OP_FPTOUI: {
+            bool sign = inst.op == OP_FPTOSI;
+            u32 size = from_type.size;
+            Reg x = NO_REG;
+            if (from_type.kind == TY_HALF) {
+                half_to_float(c, inst.a);
+                c->taken = c->locked = reg_bit(XMM0);
+                x = XMM0;
+            } else {
+                x = use_reg(c, inst.a, inst.b);
+                consume(c, inst.a);
+            }
+            Reg to = def_reg(c, i);
+            Enc convert = size == 8 ? X_CVTTSD2SI : X_CVTTSS2SI;
+            if (sign || to_type.bits < 64) {
+                // (An unsigned result of up to 63 bits is in range of the signed 64-bit conversion.)
+                x_rr(a, !sign || to_type.size == 8 ? convert | E_W : convert, to, x);
+            } else {
+                fp_to_u64(c, to, x, size, take_g(c));
+            }
+            def_done(c, i);
+            return;
+        }
+        case OP_SITOFP: case OP_UITOFP: {
+            bool sign = inst.op == OP_SITOFP;
+            bool half = to_type.kind == TY_HALF;
+            u32 size = to_type.size;
+            Enc convert = size == 8 ? X_CVTSI2SD : X_CVTSI2SS;
+            Reg x = NO_REG;
+            if (half) {
+                claim(c, XMM0);
+            }
+            if (sign) {
+                x = use_sext(c, inst.a, inst.b);
+            } else if (from_type.bits == 32) {
+                // (As 64 bits, where every unsigned 32-bit number is positive.)
+                Reg narrow = use_reg(c, inst.a, inst.b);
+                mov_rr(a, 4, SCRATCH, narrow);
+                x = SCRATCH;
+            } else {
+                x = use_zext(c, inst.a, inst.b);
+            }
+            consume(c, inst.a);
+            Reg to = half ? XMM0 : def_reg(c, i);
+            x_rr(a, X_XORPS, to, to);  // (the conversion keeps the rest of the register: this ends the wait for it)
+            if (sign || from_type.bits < 64) {
+                bool wide = from_type.size == 8 || (!sign && from_type.bits == 32);
+                x_rr(a, wide ? convert | E_W : convert, to, x);
+            } else {
+                u64_to_fp(c, to, x, size, take_g(c));
+            }
+            if (half) {
+                spill_volatile(c);
+                call_runtime(c, "__truncsfhf2");
+                c->taken = c->locked = reg_bit(XMM0);
+                def_from(c, i, XMM0);
+                return;
+            }
+            def_done(c, i);
+            return;
+        }
+        default: cg_fail(c, "a cast (instruction kind %u)", inst.op); return;
+    }
+}
+
+// ---- select ---------------------------------------------------------------------------------------
+
+void gen_select(FnCg* c, u32 i, const Inst& inst) {
+    Asm* a = &c->a;
+    const u32* x = c->extra + inst.b;
+    if (is_vector(c, x[2])) {
+        gen_vector_select(c, i, inst);
+        return;
+    }
+    Value* v = &c->values[i];
+    if (v->cls == C_MEM) {
+        Mem yes = use_mem(c, x[0], inst.type), no = use_mem(c, x[1], inst.type);
+        u32 cell = type_info(c, inst.type).cell;
+        Flags fl = gen_condition(c, inst.a);
+        Mem to = def_mem(c, i);
+        u32 other = asm_label(a), done = asm_label(a);
+        jump_if(c, fl, false, other);
+        copy_mem(c, to, yes, cell);
+        jmp_to(a, done);
+        asm_bind(a, other);
+        copy_mem(c, to, no, cell);
+        asm_bind(a, done);
+        consume(c, x[0]);
+        consume(c, x[1]);
+        return;
+    }
+    // Both values are in registers before the compare: loading one could need the flags' place.
+    Reg yes = use_reg(c, x[0], inst.type), no = use_reg(c, x[1], inst.type);
+    Flags fl = gen_condition(c, inst.a);
+    consume(c, x[0]);
+    consume(c, x[1]);
+    if (v->cls == C_XMM) {
+        Reg to = def_reg(c, i, yes);
+        // (`to` starts as one and is overwritten with the other when the condition says so.)
+        bool start_yes = to != no;
+        Reg start = start_yes ? yes : no, other = start_yes ? no : yes;
+        if (to != start) x_rr(a, X_MOVAPS, to, start);
+        u32 done = asm_label(a);
+        jump_if(c, fl, start_yes, done);
+        x_rr(a, X_MOVAPS, to, other);
+        asm_bind(a, done);
+        def_done(c, i);
+        return;
+    }
+    // Where both flags must say yes, start with yes and let either take it back; else the other way round.
+    bool start_yes = fl.mode == FL_AND;
+    Reg start = start_yes ? yes : no, other = start_yes ? no : yes;
+    Reg to = def_reg(c, i, start);
+    if (to == other && to != start) {
+        mov_rr(a, v->size, SCRATCH, other);
+        other = SCRATCH;
+    }
+    if (to != start) mov_rr(a, v->size, to, start);
+    cmov_rr(a, start_yes ? cond_not(fl.a) : fl.a, v->size, to, other);
+    if (fl.mode != FL_ONE) cmov_rr(a, start_yes ? cond_not(fl.b) : fl.b, v->size, to, other);
+    def_done(c, i);
+}
+
+}  // namespace uc::be

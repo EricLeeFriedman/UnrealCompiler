@@ -1,0 +1,597 @@
+// What the generator must know about a function before it writes code for it: the order of the
+// blocks, how often each value is used and whether another block uses it, which addresses can be
+// part of the instruction that uses them, and which variables get a register of their own.
+//
+// Everything is a pass over the function's instructions or blocks in order; nothing is solved to a
+// fixed point except the stretch of blocks a variable is live in, and that over loops only.
+#include "backend/cg.h"
+
+#include <algorithm>
+
+namespace uc::be {
+
+namespace {
+
+const Inst& inst_at(const FnCg* c, u32 i) { return c->insts[i]; }
+
+// visit(operand, UseKind) for each operand of an instruction that is not a phi.
+template <class Visit>
+void visit_uses(FnCg* c, const Inst& inst, Visit visit) {
+    const u32* x = c->extra;
+    switch (inst.op) {
+        case OP_ADD: case OP_SUB: case OP_MUL: case OP_UDIV: case OP_SDIV: case OP_UREM: case OP_SREM: case OP_SHL: case OP_LSHR: case OP_ASHR:
+        case OP_AND: case OP_OR: case OP_XOR: case OP_FADD: case OP_FSUB: case OP_FMUL: case OP_FDIV: case OP_FREM: case OP_ICMP: case OP_FCMP:
+            visit(inst.a, USE_PLAIN);
+            visit(inst.b, USE_PLAIN);
+            break;
+        case OP_FNEG: case OP_FREEZE: case OP_TRUNC: case OP_ZEXT: case OP_SEXT: case OP_FPTRUNC: case OP_FPEXT: case OP_FPTOUI: case OP_FPTOSI:
+        case OP_UITOFP: case OP_SITOFP: case OP_PTRTOINT: case OP_INTTOPTR: case OP_BITCAST: case OP_EXTRACTVALUE: case OP_VA_ARG:
+        case OP_SWITCH: case OP_INDIRECTBR: case OP_ALLOCA:
+            visit(inst.a, USE_PLAIN);
+            break;
+        case OP_LOAD:
+            visit(inst.a, USE_ADDRESS);
+            break;
+        case OP_STORE:
+            visit(inst.a, USE_STORED);
+            visit(inst.b, USE_ADDRESS);
+            break;
+        case OP_PTRADD:
+            visit(inst.a, USE_PTR_BASE);
+            visit(inst.b, USE_PLAIN);
+            break;
+        case OP_GEP:
+            visit(x[inst.a], USE_PTR_BASE);
+            for (u32 k = 0; k < inst.b; k++) visit(x[inst.a + 2 + 2 * k], USE_PLAIN);
+            break;
+        case OP_SELECT:
+            visit(inst.a, USE_CONDITION);
+            visit(x[inst.b], USE_PLAIN);
+            visit(x[inst.b + 1], USE_PLAIN);
+            break;
+        case OP_CALL: case OP_INVOKE: {
+            const CallWords* call = reinterpret_cast<const CallWords*>(x + inst.a);
+            const CallArg* args = reinterpret_cast<const CallArg*>(x + inst.a + CALL_WORDS);
+            visit(call->callee, USE_PLAIN);
+            for (u32 k = 0; k < call->arg_count; k++) visit(args[k].value, USE_PLAIN);
+            break;
+        }
+        case OP_INSERTVALUE: case OP_INSERTELEMENT:
+            visit(x[inst.a], USE_PLAIN);
+            visit(x[inst.a + 1], USE_PLAIN);
+            if (inst.op == OP_INSERTELEMENT) visit(x[inst.a + 2], USE_PLAIN);
+            break;
+        case OP_EXTRACTELEMENT:
+            visit(inst.a, USE_PLAIN);
+            visit(x[inst.b + 1], USE_PLAIN);
+            break;
+        case OP_SHUFFLEVECTOR:
+            visit(x[inst.a], USE_PLAIN);
+            visit(x[inst.a + 1], USE_PLAIN);
+            break;
+        case OP_ATOMICRMW:
+            visit(inst.a, USE_PLAIN);
+            visit(inst.b, USE_PLAIN);
+            break;
+        case OP_CMPXCHG:
+            for (u32 k = 0; k < 3; k++) visit(x[inst.a + k], USE_PLAIN);
+            break;
+        case OP_RET:
+            if (inst.type != T_VOID) visit(inst.a, USE_PLAIN);
+            break;
+        case OP_CONDBR:
+            visit(inst.a, USE_CONDITION);
+            break;
+        default:
+            break;
+    }
+}
+
+// An instruction that need not be generated when nothing uses its value.
+bool removable(const Inst& inst) {
+    if (inst.op == OP_LOAD) return !(inst.flags & (MEM_VOLATILE | MEM_ORDER));
+    if (inst.op >= OP_ADD && inst.op <= OP_BITCAST) return true;
+    switch (inst.op) {
+        case OP_PTRADD: case OP_GEP: case OP_SELECT: case OP_PHI: case OP_EXTRACTVALUE: case OP_INSERTVALUE: case OP_EXTRACTELEMENT:
+        case OP_INSERTELEMENT: case OP_SHUFFLEVECTOR: case OP_ALLOCA:
+            return true;
+        default: return false;
+    }
+}
+
+template <class Visit>
+void visit_successors(FnCg* c, const Inst& t, Visit visit) {
+    const u32* x = c->extra;
+    switch (t.op) {
+        case OP_BR: visit(t.a); break;
+        case OP_CONDBR:
+            visit(t.b);
+            if (t.type != t.b) visit(t.type);
+            break;
+        case OP_SWITCH:
+            visit(x[t.b]);
+            for (u32 k = 0; k < x[t.b + 1]; k++) visit(x[t.b + 3 + 2 * k]);
+            break;
+        case OP_INDIRECTBR:
+            for (u32 k = 0; k < x[t.b]; k++) visit(x[t.b + 1 + k]);
+            break;
+        case OP_INVOKE: visit(reinterpret_cast<const CallWords*>(x + t.a)->normal); break;
+        default: break;
+    }
+}
+
+const Inst& terminator(const FnCg* c, u32 block) { return c->insts[c->blocks[block].first_inst + c->blocks[block].inst_count - 1]; }
+
+// Reverse postorder: every block after what leads to it, but for the edges that close loops.
+void order_blocks(FnCg* c) {
+    u32 n = c->f->block_count;
+    c->order = push_array<u32>(c->scratch, n);
+    c->position = push_array<u32>(c->scratch, n);
+    c->pred_count = push_array_zero<u32>(c->scratch, n);
+    c->block_flags = push_array_zero<u8>(c->scratch, n);
+    c->block_start = push_array_zero<u32>(c->scratch, n);
+    memset(c->position, 0xFF, u64{n} * 4);
+    struct Visit { u32 block, next, first, count; };
+    Temp temp = temp_begin(c->scratch);
+    Visit* stack = push_array<Visit>(c->scratch, n);
+    Array<u32> successors = {};
+    successors.init(c->scratch);
+    u8* seen = push_array_zero<u8>(c->scratch, n);
+    u32 depth = 0, done = n;
+    auto enter = [&](u32 block) {
+        seen[block] = 1;
+        u32 first = successors.count;
+        const Inst& t = terminator(c, block);
+        // (Visited last to first, so the first successor comes straight after its block when it can.)
+        visit_successors(c, t, [&](u32 to) {
+            c->pred_count[to]++;
+            successors.push(to);
+            if (t.op == OP_INDIRECTBR) c->block_flags[to] |= BF_SHADOW;
+        });
+        stack[depth++] = Visit{block, successors.count - first, first, successors.count - first};
+    };
+    enter(0);
+    while (depth) {
+        Visit* v = &stack[depth - 1];
+        if (v->next == 0) {
+            c->order[--done] = v->block;
+            successors.truncate(v->first);
+            depth--;
+            continue;
+        }
+        u32 to = successors[v->first + --v->next];
+        if (!seen[to]) enter(to);
+    }
+    c->order_count = n - done;
+    memmove(c->order, c->order + done, u64{c->order_count} * 4);
+    for (u32 k = 0; k < c->order_count; k++) c->position[c->order[k]] = k;
+    temp_end(temp);
+}
+
+struct Loop { u32 first, last; };  // positions: from where a back edge goes to where it leaves
+
+struct Analysis {
+    FnCg* c;
+    Array<Loop> loops;
+    u32* address_uses;  // by instruction: how many of its uses are as the address of a load or store
+    u32* only_user;     // by instruction: the last instruction seen to use it (its only one when uses is 1)
+    u32* access_type;   // by alloca: the type it is loaded and stored as; ~0: not only loaded and stored whole
+};
+
+void find_loops(Analysis* an) {
+    FnCg* c = an->c;
+    an->loops.init(c->scratch);
+    c->loop_depth = push_array_zero<u32>(c->scratch, u64{c->order_count} + 1);
+    for (u32 k = 0; k < c->order_count; k++) {
+        visit_successors(c, terminator(c, c->order[k]), [&](u32 to) {
+            u32 head = c->position[to];
+            if (head > k) return;
+            for (Loop& loop : an->loops) {
+                if (loop.first == head) {
+                    loop.last = k;  // (k only grows)
+                    return;
+                }
+            }
+            an->loops.push(Loop{head, k});
+        });
+    }
+    for (const Loop& loop : an->loops) {
+        c->loop_depth[loop.first]++;
+        c->loop_depth[loop.last + 1]--;
+    }
+    for (u32 k = 1; k < c->order_count; k++) c->loop_depth[k] += c->loop_depth[k - 1];
+}
+
+// The compile-time distance `inst` (a ptradd or getelementptr) moves its base by, and its one index
+// that is not constant with its scale. False when it has more, or one that is not 64 bits.
+bool address_parts(FnCg* c, const Inst& inst, Operand* base, Operand* index, u64* scale, i64* disp) {
+    *index = 0;
+    *scale = 1;
+    *disp = 0;
+    if (inst.op == OP_PTRADD) {
+        *base = inst.a;
+        if (const_int(c, inst.b, inst.type, disp)) return true;
+        *index = inst.b;
+        return type_info(c, inst.type).bits == 64;
+    }
+    const u32* x = c->extra + inst.a;
+    *base = x[0];
+    TypeId t = inst.type;
+    for (u32 k = 0; k < inst.b; k++) {
+        TypeId index_type = x[1 + 2 * k];
+        Operand o = x[2 + 2 * k];
+        i64 v = 0;
+        bool constant = const_int(c, o, index_type, &v);
+        if (k > 0 && c->m->types[t].kind == TY_STRUCT) {
+            *disp += static_cast<i64>(type_member_offset(c->m, t, static_cast<u64>(v)));
+            t = type_member(c->m, t, static_cast<u64>(v));
+            continue;
+        }
+        u64 step = 0;
+        if (k == 0) {
+            step = type_size(c->m, t);
+        } else {
+            bool vector = c->m->types[t].kind == TY_VECTOR;
+            t = c->m->types[t].elem;
+            step = vector ? type_store_size(c->m, t) : type_size(c->m, t);
+        }
+        if (constant) {
+            *disp += v * static_cast<i64>(step);
+        } else {
+            if (*index || type_info(c, index_type).bits != 64) return false;
+            *index = o;
+            *scale = step;
+        }
+    }
+    return true;
+}
+
+void count_uses(Analysis* an) {
+    FnCg* c = an->c;
+    for (u32 k = 0; k < c->order_count; k++) {
+        u32 block = c->order[k];
+        const Block& b = c->blocks[block];
+        for (u32 i = b.first_inst; i < b.first_inst + b.inst_count; i++) {
+            const Inst& inst = inst_at(c, i);
+            if (inst.op == OP_PHI) {
+                c->values[i].flags |= VF_CROSS;
+                const u32* x = c->extra + inst.a;
+                for (u32 e = 0; e < inst.b; e++) {
+                    if (!is_value(x[2 * e]) || c->position[x[2 * e + 1]] == ~0u) continue;
+                    u32 v = op_payload(x[2 * e]) - 1;
+                    c->values[v].uses++;
+                    an->only_user[v] = i;
+                    an->access_type[v] = ~0u;
+                    if (c->block_of[v] != x[2 * e + 1]) c->values[v].flags |= VF_CROSS;
+                }
+                continue;
+            }
+            visit_uses(c, inst, [&](Operand o, UseKind kind) {
+                if (!is_value(o)) return;
+                u32 v = op_payload(o) - 1;
+                c->values[v].uses++;
+                an->only_user[v] = i;
+                if (kind == USE_ADDRESS) an->address_uses[v]++;
+                if (c->block_of[v] != block) c->values[v].flags |= VF_CROSS;
+                if (inst_at(c, v).op != OP_ALLOCA) return;
+                // A variable that is only read and written whole, always as one kind of scalar.
+                if (kind != USE_ADDRESS || (inst.flags & (MEM_VOLATILE | MEM_ORDER | MEM_GS | MEM_FS))) {
+                    an->access_type[v] = ~0u;
+                } else if (an->access_type[v] == 0) {
+                    an->access_type[v] = inst.type;
+                } else if (an->access_type[v] != ~0u && an->access_type[v] != inst.type) {
+                    const TyInfo& was = type_info(c, an->access_type[v]);
+                    const TyInfo& now = type_info(c, inst.type);
+                    if (was.cls != now.cls || was.store != now.store || was.bits != now.bits) an->access_type[v] = ~0u;
+                }
+            });
+        }
+    }
+}
+
+bool constant_alloca(FnCg* c, const Inst& inst) {
+    i64 n = 0;
+    return !inst.a || const_int(c, inst.a, inst.b, &n);
+}
+
+// Backwards over the function, so that an instruction is seen after everything that uses it (but
+// for phis): drops what nothing uses, and folds addresses into what loads and stores through them.
+void fold_addresses(Analysis* an) {
+    FnCg* c = an->c;
+    for (u32 k = c->order_count; k-- > 0;) {
+        const Block& b = c->blocks[c->order[k]];
+        for (u32 i = b.first_inst + b.inst_count; i-- > b.first_inst;) {
+            const Inst& inst = inst_at(c, i);
+            Value* v = &c->values[i];
+            if (v->uses == 0 && removable(inst)) {
+                v->flags |= VF_DEAD;
+                if (inst.op == OP_PHI) continue;  // (what it would have been given stays, as used in vain)
+                visit_uses(c, inst, [&](Operand o, UseKind kind) {
+                    if (!is_value(o)) return;
+                    c->values[op_payload(o) - 1].uses--;
+                    if (kind == USE_ADDRESS) an->address_uses[op_payload(o) - 1]--;
+                });
+                continue;
+            }
+            if ((inst.op == OP_ICMP || inst.op == OP_FCMP) && v->uses == 1 && !(v->flags & VF_CROSS) && !is_vector(c, inst.type)) {
+                const Inst& user = inst_at(c, an->only_user[i]);
+                if (user.op == OP_CONDBR || (user.op == OP_SELECT && user.a == op_value(i + 1))) v->flags |= VF_DEFERRED;
+                continue;
+            }
+            if (inst.op != OP_PTRADD && inst.op != OP_GEP) continue;
+            Operand base = 0, index = 0;
+            u64 scale = 0;
+            i64 disp = 0;
+            if (!address_parts(c, inst, &base, &index, &scale, &disp) || disp != static_cast<i32>(disp)) continue;
+            bool in_use = v->uses == an->address_uses[i] && !(v->flags & VF_CROSS);
+            if (index && (!in_use || (scale != 1 && scale != 2 && scale != 4 && scale != 8))) continue;
+            if (!is_value(base) && op_kind(base) != OPK_GLOBAL) continue;
+            if (!in_use && is_value(base)) continue;  // (lazy_addresses looks again, with the allocas known)
+            if (op_kind(base) == OPK_GLOBAL && !symbol_is_plain(c, op_payload(base))) continue;
+            v->flags |= in_use ? VF_FOLDED : VF_LAZY;
+            u8 log2 = scale == 8 ? 3 : scale == 4 ? 2 : scale == 2 ? 1 : 0;
+            v->var = c->folds.push(Fold{base, index, static_cast<i32>(disp), index ? log2 : u8{0}, {}});
+            if (!in_use) continue;
+            // Its uses are now uses of what it is made of.
+            if (is_value(base)) {
+                c->values[op_payload(base) - 1].uses += v->uses - 1;
+                an->address_uses[op_payload(base) - 1] += v->uses;
+            }
+            if (index && is_value(index)) c->values[op_payload(index) - 1].uses += v->uses - 1;
+        }
+    }
+}
+
+// Forward: a constant distance from a stack slot (or from such an address) needs no register at
+// all, wherever it is used.
+void lazy_addresses(Analysis* an) {
+    FnCg* c = an->c;
+    for (u32 k = 0; k < c->order_count; k++) {
+        const Block& b = c->blocks[c->order[k]];
+        for (u32 i = b.first_inst; i < b.first_inst + b.inst_count; i++) {
+            const Inst& inst = inst_at(c, i);
+            Value* v = &c->values[i];
+            if ((inst.op != OP_PTRADD && inst.op != OP_GEP) || (v->flags & (VF_DEAD | VF_FOLDED | VF_LAZY)) || v->cls != C_GPR) continue;
+            Operand base = 0, index = 0;
+            u64 scale = 0;
+            i64 disp = 0;
+            if (!address_parts(c, inst, &base, &index, &scale, &disp) || index || !is_value(base)) continue;
+            const Value& from = c->values[op_payload(base) - 1];
+            if (!(from.flags & VF_LAZY)) continue;
+            if (from.var) {
+                const Fold inner = c->folds[from.var];
+                disp += inner.disp;
+                base = inner.base;
+            }
+            if (disp != static_cast<i32>(disp)) continue;
+            v->flags |= VF_LAZY;
+            v->var = c->folds.push(Fold{base, 0, static_cast<i32>(disp), 0, {}});
+        }
+    }
+}
+
+// Every alloca: a variable of its own, or a place in the frame.
+void place_allocas(Analysis* an) {
+    FnCg* c = an->c;
+    for (u32 k = 0; k < c->order_count; k++) {
+        const Block& b = c->blocks[c->order[k]];
+        for (u32 i = b.first_inst; i < b.first_inst + b.inst_count; i++) {
+            const Inst& inst = inst_at(c, i);
+            Value* v = &c->values[i];
+            if (inst.op != OP_ALLOCA || (v->flags & VF_DEAD)) continue;
+            i64 n = 1;
+            if (!constant_alloca(c, inst) || (inst.a && (const_int(c, inst.a, inst.b, &n), k != 0))) {
+                c->dynamic_stack = true;
+                continue;
+            }
+            u64 size = type_size(c->m, inst.type) * static_cast<u64>(n);
+            u32 align = (inst.flags & MEM_ALIGN) ? 1u << ((inst.flags & MEM_ALIGN) - 1) : static_cast<u32>(type_align(c->m, inst.type));
+            u32 access = an->access_type[i];
+            if (access != ~0u && access != 0 && !c->returns_twice) {
+                const TyInfo& ti = type_info(c, access);
+                if (ti.cls != C_MEM && ti.store <= size && ti.kind != TY_HALF) {
+                    Var var = {};
+                    var.inst = i;
+                    var.reg = NO_REG;
+                    var.cls = ti.cls;
+                    var.size = ti.size;
+                    var.is_alloca = 1;
+                    var.slot = NO_SLOT;
+                    var.first = ~0u;
+                    var.type = access;
+                    v->var = c->vars.push(var);
+                    continue;
+                }
+            }
+            if (size > 0x7FFF0000 || c->frame_size + size > 0x7FFF0000) {
+                cg_fail(c, "a stack frame of more than 2 GB");
+                return;
+            }
+            if (align > 16) {
+                // The frame is aligned to 16: room to find an aligned address in, which is then a value
+                // like any other.
+                v->flags |= VF_CROSS;
+                c->overaligned.push(Overaligned{i, frame_alloc(c, static_cast<u32>(size) + align, 16), align});
+            } else {
+                v->flags |= VF_LAZY;
+                v->slot = frame_alloc(c, max_of<u32>(static_cast<u32>(size), 1), max_of<u32>(align, size >= 16 ? 16u : 1u));
+            }
+        }
+    }
+}
+
+// A variable for every value with a home, and the blocks and weight of each variable.
+void find_live_ranges(Analysis* an) {
+    FnCg* c = an->c;
+    auto touch = [&](u32 var, u32 position) {
+        Var* v = &c->vars[var];
+        v->first = min_of(v->first, position);
+        v->last = max_of(v->last, position);
+        v->weight += 1u << (3 * min_of(c->loop_depth[position], 6u));
+    };
+    for (u32 k = 0; k < c->order_count; k++) {
+        const Block& b = c->blocks[c->order[k]];
+        for (u32 i = b.first_inst; i < b.first_inst + b.inst_count; i++) {
+            Value* v = &c->values[i];
+            if (!(v->flags & VF_CROSS) || (v->flags & (VF_DEAD | VF_LAZY | VF_FOLDED)) || (v->cls != C_GPR && v->cls != C_XMM) || v->var) continue;
+            Var var = {};
+            var.inst = i;
+            var.reg = NO_REG;
+            var.cls = v->cls;
+            var.size = v->size;
+            var.slot = NO_SLOT;
+            var.first = var.last = k;
+            var.type = inst_result_type(c->m, c->f, &inst_at(c, i));
+            v->var = c->vars.push(var);
+        }
+    }
+    // The use of a folded address is a use of its parts.
+    auto use = [&](auto& self, Operand o, u32 position) -> void {
+        if (!is_value(o)) return;
+        const Value& v = *value_of(c, o);
+        if (v.flags & (VF_FOLDED | VF_LAZY)) {
+            if (!v.var) return;
+            const Fold fold = c->folds[v.var];
+            self(self, fold.base, position);
+            self(self, fold.index, position);
+            return;
+        }
+        if (v.var) touch(v.var, position);
+    };
+    for (u32 k = 0; k < c->order_count; k++) {
+        const Block& b = c->blocks[c->order[k]];
+        for (u32 i = b.first_inst; i < b.first_inst + b.inst_count; i++) {
+            const Inst& inst = inst_at(c, i);
+            const Value& v = c->values[i];
+            if (v.flags & VF_DEAD) continue;
+            if (inst.op == OP_PHI) {
+                const u32* x = c->extra + inst.a;
+                for (u32 e = 0; e < inst.b; e++) {
+                    u32 from = c->position[x[2 * e + 1]];
+                    if (from == ~0u) continue;
+                    if (v.var) touch(v.var, from);  // (written at the end of each block it comes from)
+                    use(use, x[2 * e], from);
+                }
+                if (v.var) touch(v.var, k);
+                continue;
+            }
+            // (A folded address is not an instruction any more; what uses it counts.)
+            if (v.flags & (VF_FOLDED | VF_LAZY)) continue;
+            if (v.var && !c->vars[v.var].is_alloca) touch(v.var, k);
+            // (A deferred compare is generated in the block of its user, which is its own.)
+            visit_uses(c, inst, [&](Operand o, UseKind) { use(use, o, k); });
+        }
+    }
+    // Live around the loops it is used in: a value made before a loop and used in it lives to the
+    // loop's end; what a variable of the program holds may come from any round of any loop it is in.
+    for (u32 n = 1; n < c->vars.count; n++) {
+        Var* v = &c->vars[n];
+        if (v->first == ~0u) v->first = v->last = 0;
+        for (bool changed = true; changed;) {
+            changed = false;
+            for (const Loop& loop : an->loops) {
+                if (loop.first > v->last || loop.last < v->first) continue;
+                if (v->is_alloca) {
+                    if (loop.first < v->first) { v->first = loop.first; changed = true; }
+                    if (loop.last > v->last) { v->last = loop.last; changed = true; }
+                } else if (loop.first > v->first && loop.last > v->last) {
+                    v->last = loop.last;
+                    changed = true;
+                }
+            }
+        }
+    }
+}
+
+struct Stretch { u32 first, last, next; };  // blocks a register is taken for
+
+void choose_registers(FnCg* c) {
+    u32 n = c->vars.count;
+    if (n <= 1) return;
+    // The callee-saved registers, those that need no REX prefix first.
+    static constexpr Reg general[] = {RBX, RSI, RDI, RBP, R14, R15, R12, R13};
+    static constexpr Reg vector[] = {XMM6, XMM7, XMM8, XMM9, XMM10, XMM11, XMM12, XMM13, XMM14, XMM15};
+    Temp temp = temp_begin(c->scratch);
+    if (!c->returns_twice) {
+        struct Ranked { u32 weight, var; };
+        Ranked* ranked = push_array<Ranked>(c->scratch, n);
+        u32 count = 0;
+        for (u32 k = 1; k < n; k++) ranked[count++] = Ranked{c->vars[k].weight, k};
+        std::sort(ranked, ranked + count, [](const Ranked& x, const Ranked& y) { return x.weight != y.weight ? x.weight > y.weight : x.var < y.var; });
+        Array<Stretch> stretches = {};
+        stretches.init(c->scratch);
+        stretches.push(Stretch{});
+        u32 heads[32] = {};
+        // (Past the few hundred that matter most, a variable is looked for a register no longer.)
+        for (u32 k = 0; k < count && k < 512; k++) {
+            Var* v = &c->vars[ranked[k].var];
+            bool xmm = v->cls == C_XMM;
+            Slice<const Reg> set = xmm ? Slice<const Reg>{vector, 10} : Slice<const Reg>{general, 8};
+            for (Reg r : set) {
+                if (r == RBP && c->dynamic_stack) continue;
+                // A register not used yet costs a save and a restore.
+                if (!(c->saved & reg_bit(r)) && v->weight < 4) continue;
+                bool free = true;
+                for (u32 s = heads[r]; s; s = stretches[s].next) {
+                    if (stretches[s].first <= v->last && v->first <= stretches[s].last) {
+                        free = false;
+                        break;
+                    }
+                }
+                if (!free) continue;
+                heads[r] = stretches.push(Stretch{v->first, v->last, heads[r]});
+                v->reg = r;
+                c->saved |= reg_bit(r);
+                break;
+            }
+        }
+    }
+    temp_end(temp);
+    for (u32 k = 1; k < n; k++) {
+        Var* v = &c->vars[k];
+        if (v->reg != NO_REG) continue;
+        v->slot = frame_alloc(c, max_of<u32>(v->size, 4), max_of<u32>(v->size, 4));
+        if (!v->is_alloca) c->values[v->inst].slot = v->slot;
+    }
+}
+
+}  // namespace
+
+void analyze(FnCg* c) {
+    Analysis an = {};
+    an.c = c;
+    u32 n = c->f->inst_count;
+    c->values = push_array_zero<Value>(c->scratch, n);
+    c->block_of = push_array<u32>(c->scratch, n);
+    an.address_uses = push_array_zero<u32>(c->scratch, n);
+    an.only_user = push_array_zero<u32>(c->scratch, n);
+    an.access_type = push_array_zero<u32>(c->scratch, n);
+    c->folds.init(c->scratch);
+    c->folds.push(Fold{});
+    c->vars.init(c->scratch);
+    c->vars.push(Var{});
+    c->overaligned.init(c->scratch);
+    for (u32 i = 0; i < c->f->arg_count; i++) c->block_of[i] = 0;
+    for (u32 b = 0; b < c->f->block_count; b++) {
+        for (u32 k = 0; k < c->blocks[b].inst_count; k++) c->block_of[c->blocks[b].first_inst + k] = b;
+    }
+    for (u32 i = 0; i < n; i++) {
+        Value* v = &c->values[i];
+        const TyInfo& ti = type_info(c, inst_result_type(c->m, c->f, &c->insts[i]));
+        v->cls = ti.cls;
+        v->size = ti.size;
+        v->reg = NO_REG;
+        v->slot = NO_SLOT;
+    }
+    order_blocks(c);
+    find_loops(&an);
+    count_uses(&an);
+    fold_addresses(&an);
+    place_allocas(&an);
+    if (c->failed) return;
+    lazy_addresses(&an);
+    find_live_ranges(&an);
+    choose_registers(c);
+}
+
+}  // namespace uc::be

@@ -1,0 +1,10 @@
+template <class T> constexpr int adds() { return requires(T p) { p + 1; } ? 1 : 0; }
+template <class T> constexpr int incs() { return requires(T p) { ++p; } ? 1 : 0; }
+template <class T> constexpr int posts() { return requires(T p) { p--; } ? 1 : 0; }
+template <class T> constexpr int plus_eq() { return requires(T p) { p += 1; } ? 1 : 0; }
+template <class T> constexpr int subs() { return requires(T p, T q) { p - q; } ? 1 : 0; }
+template <class T> constexpr int unary() { return requires(T p) { +p; } ? 1 : 0; }
+int run() {
+  return adds<int*>() * 100000 + adds<int (*)(int)>() * 10000 + incs<int*>() * 1000 + incs<int (*)(int)>() * 100 + posts<int (*)(int)>() * 10 +
+         plus_eq<int (*)(int)>() + subs<int (*)(int)>() * 2 + subs<int*>() * 20 + unary<int (*)(int)>() * 200000;
+}

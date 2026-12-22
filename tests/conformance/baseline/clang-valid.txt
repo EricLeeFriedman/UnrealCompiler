@@ -1087,6 +1087,7 @@ CodeGen/tune-cpu.c
 CodeGen/typedef-func.c
 CodeGen/typedef.c
 CodeGen/types.c
+CodeGen/ucn-identifiers.c
 CodeGen/uint128_t.c
 CodeGen/unaligned-decl.c
 CodeGen/unaligned-expr.c
@@ -1287,6 +1288,7 @@ CodeGenCXX/atomic-align.cpp
 CodeGenCXX/atomic-builtin-compound-assignment-overload.cpp
 CodeGenCXX/atomic-dllexport.cpp
 CodeGenCXX/atomic-inline.cpp
+CodeGenCXX/atomic.cpp
 CodeGenCXX/attr-annotate-destructor.cpp
 CodeGenCXX/attr-annotate.cpp
 CodeGenCXX/attr-annotate2.cpp
@@ -1513,6 +1515,7 @@ CodeGenCXX/dereferenceable.cpp
 CodeGenCXX/derived-cast.cpp
 CodeGenCXX/derived-to-base-conv.cpp
 CodeGenCXX/derived-to-base.cpp
+CodeGenCXX/designated-init.cpp
 CodeGenCXX/destructor-calls.cpp
 CodeGenCXX/destructor-crash.cpp
 CodeGenCXX/destructor-debug-info.cpp

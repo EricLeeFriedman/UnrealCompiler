@@ -479,6 +479,20 @@ bool has_designator(const Parser* p, u32 list) {
     return false;
 }
 
+// Whether `list` has a chain of designators, ".a.b" or "[2].x", in C++ (clang's extension).
+bool has_chain(const Parser* p, u32 list) {
+    for (u32 item = p->nodes.data[list].first; item != 0; item = p->nodes.data[item].next) {
+        NodeKind kind = p->nodes.data[item].kind;
+        if (kind == NodeKind::Designator) {
+            for (u32 child = p->nodes.data[item].first; child != 0; child = p->nodes.data[child].next) {
+                if (p->nodes.data[child].kind == NodeKind::Designator) return true;
+            }
+        }
+        if (kind == NodeKind::InitList && has_chain(p, item)) return true;
+    }
+    return false;
+}
+
 // Whether `list`, of an object of `type`, leaves out the braces of an array's elements that
 // are aggregates, "struct S a[] = {1, 2, 3, 4};": rewrite_list puts them in, so that the
 // array's bound is the count of its elements, not of the values.
@@ -495,7 +509,10 @@ bool elides_braces(Sema* s, u32 list, QualType type) {
 }
 
 // Whether rewrite_list has something to do for `list`.
-bool needs_rewrite(Sema* s, u32 list, QualType type) { return has_designator(s->p, list) || elides_braces(s, list, type); }
+bool needs_rewrite(Sema* s, u32 list, QualType type) {
+    if (!s->p->lang_c) return has_chain(s->p, list);
+    return has_designator(s->p, list) || elides_braces(s, list, type);
+}
 
 // Rewrites `list`, the initializer of an object of `type`, if it has designators.
 void rewrite_list(Sema* s, u32 list, QualType type, Env env) {
@@ -535,12 +552,15 @@ void c_designated_inits(Sema* s) {
         NodeKind kind = p->nodes.data[unparen(p, d.init)].kind;
         if (kind != NodeKind::InitList && kind != NodeKind::CompoundLiteral) continue;
         QualType type = decl_type_fresh(s, decl, 0);
-        if (u32 list = literal_list(s, d.init, type, Env{0, decl})) p->decls.data[decl].init = list;
+        if (p->lang_c) {
+            if (u32 list = literal_list(s, d.init, type, Env{0, decl})) p->decls.data[decl].init = list;
+        }
         if (p->nodes.data[p->decls.data[decl].init].kind != NodeKind::InitList || !needs_rewrite(s, p->decls.data[decl].init, type)) continue;
         rewrite_list(s, p->decls.data[decl].init, type, Env{0, decl});
     }
     // "(T){...}": the type is written in the node before the list. Each is read where it is
     // written: in the body of a function or the initializer of a variable.
+    if (!p->lang_c) return;
     for (u32 decl = 1; decl < decl_count; ++decl) {
         const Decl& d = p->decls.data[decl];
         if ((d.kind != DeclKind::Var && d.kind != DeclKind::Function) || d.init == 0) continue;

@@ -1,0 +1,26 @@
+// A class taken by value from an lvalue is the exact conversion even where its copy constructor is deleted:
+// it beats a conversion through another class's constructor, and then the call is ill-formed. A call that
+// is only judged (decltype in a requires, is_invocable_v) is then not valid, [over.match.best], [dcl.fct.def.delete]
+// (MSVC STL P0323R12 expected).
+namespace std {
+template <class T> T&& declval();
+template <bool B> struct bool_constant { static constexpr bool value = B; };
+template <class F, class... A> auto test(int) -> decltype(declval<F>()(declval<A>()...), bool_constant<true>{});
+template <class F, class... A> bool_constant<false> test(...);
+template <class F, class... A> constexpr bool is_invocable_v = decltype(test<F, A...>(0))::value;
+}
+struct NoCopy { NoCopy() {} NoCopy(const NoCopy&) = delete; NoCopy(NoCopy&&) {} };
+struct Taker { Taker(const NoCopy&) {} };
+struct Callee {
+  void operator()(NoCopy) {}
+  void operator()(Taker) {}
+};
+void by_value(NoCopy) {}
+int run() {
+  int r = 0;
+  r += std::is_invocable_v<void (*)(NoCopy), const NoCopy&> ? 1 : 0;
+  r += std::is_invocable_v<void (*)(NoCopy), NoCopy&&> ? 2 : 0;
+  r += std::is_invocable_v<Callee, const NoCopy&> ? 4 : 0;
+  r += std::is_invocable_v<Callee, NoCopy&&> ? 8 : 0;
+  return r;
+}

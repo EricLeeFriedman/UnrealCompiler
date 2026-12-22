@@ -1,0 +1,8 @@
+template <class D> struct Base {};
+template <class T> T* f(Base<T>&);
+struct A : Base<A> {};
+struct P : private Base<P> {};
+struct Q : protected Base<Q> {};
+struct S : private Base<S> { static int inside() { S s; return requires { f(s); } ? 1 : 0; } };
+template <class T> constexpr int ok() { return requires(T& t) { f(t); } ? 1 : 0; }
+int run() { return ok<A>() * 1000 + ok<P>() * 100 + ok<Q>() * 10 + ok<S>(); }

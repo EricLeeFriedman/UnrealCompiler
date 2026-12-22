@@ -44,7 +44,7 @@ VERSION = 1
 
 # The phases of a build, in the order a compile goes through them. The first group is our frontend's
 # own record (cc_compile.cpp, CcProfile); the rest come from the actions' times.
-RECORD_PHASES = ["predefines", "pch_image", "init", "preprocess", "parse", "sema_ir", "write", "share_apply", "llvm"]
+RECORD_PHASES = ["predefines", "pch_image", "init", "preprocess", "parse", "sema_ir", "write", "share_apply", "backend", "llvm"]
 PHASES = RECORD_PHASES[:-1] + ["frontend_other", "llvm", "shim", "clang_cl_fallback", "clang_cl", "link", "other"]
 PHASE_NOTES = {
     "predefines": "arguments, response files, predefined macros",
@@ -55,6 +55,7 @@ PHASE_NOTES = {
     "sema_ir": "semantic analysis and IR text",
     "write": "writing the module, share index, dependency file",
     "share_apply": "applying the share step's decisions",
+    "backend": "our own backend, in place of LLVM (UCC_BACKEND=ours)",
     "frontend_other": "the rest of our frontend process",
     "llvm": "LLVM: -O2 and code generation (clang)",
     "shim": "process starts, the shim, the compile server",

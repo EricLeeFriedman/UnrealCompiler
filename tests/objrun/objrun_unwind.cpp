@@ -564,6 +564,9 @@ struct ExceptionPointers {
 };
 UC_ASSERT_PLAIN_DATA(ExceptionPointers);
 
+// A return address is looked up as it is, as Windows does. LLVM 20 ends a range one byte after the call and
+// may begin the next at the same address (`__try { __try { f(); } __finally { g(); } } __finally { h(); }` at
+// -O2): then h runs twice. A backend avoids it with an instruction between the two.
 UC_MS int rt_c_specific_handler(ExceptionRecord* record, u64 frame, WinContext* context, DispatcherContext* dc) {
     Raise* raise = reinterpret_cast<Raise*>(record);
     u32 count = 0;

@@ -1,0 +1,16 @@
+#pragma once
+#include <stddef.h>
+namespace std {
+template <class T, size_t N> struct array {
+    using value_type = T;
+    T items[N];
+    T* begin() { return items; }
+    T* end() { return items + N; }
+    const T* begin() const { return items; }
+    const T* end() const { return items + N; }
+    T* data() { return items; }
+    constexpr size_t size() const { return N; }
+    T& operator[](size_t i) { return items[i]; }
+    const T& operator[](size_t i) const { return items[i]; }
+};
+}

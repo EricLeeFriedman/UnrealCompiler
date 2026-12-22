@@ -1,0 +1,90 @@
+// std::vector in its simplest form: the members the test programs use, and the strong guarantee's cleanup
+// when an element's constructor throws.
+#pragma once
+#include <algorithm>
+#include <initializer_list>
+#include <iterator>
+#include <new>
+namespace std {
+template <class T> class allocator {};
+template <class T, class A = allocator<T>> class vector {
+public:
+    using value_type = T;
+    using size_type = size_t;
+    using difference_type = ptrdiff_t;
+    using reference = T&;
+    using const_reference = const T&;
+    using iterator = T*;
+    using const_iterator = const T*;
+    using reverse_iterator = std::reverse_iterator<iterator>;
+    vector() : first_(nullptr), last_(nullptr), end_(nullptr) {}
+    explicit vector(size_t n) : vector() { resize(n); }
+    vector(size_t n, const T& v) : vector() { resize(n, v); }
+    vector(int n, const T& v) : vector() { resize(static_cast<size_t>(n), v); }
+    vector(initializer_list<T> list) : vector() { insert(end(), list.begin(), list.end()); }
+    template <class I> vector(I first, I last) : vector() { for (; first != last; ++first) push_back(*first); }
+    vector(const vector& other) : vector() { insert(end(), other.begin(), other.end()); }
+    vector(vector&& other) noexcept : vector() { swap(other); }
+    vector& operator=(vector other) { swap(other); return *this; }
+    ~vector() { clear(); ::operator delete(first_); }
+    iterator begin() { return first_; }
+    iterator end() { return last_; }
+    const_iterator begin() const { return first_; }
+    const_iterator end() const { return last_; }
+    reverse_iterator rbegin() { return reverse_iterator(last_); }
+    reverse_iterator rend() { return reverse_iterator(first_); }
+    size_t size() const { return static_cast<size_t>(last_ - first_); }
+    size_t capacity() const { return static_cast<size_t>(end_ - first_); }
+    bool empty() const { return first_ == last_; }
+    T* data() { return first_; }
+    const T* data() const { return first_; }
+    T& operator[](size_t i) { return first_[i]; }
+    const T& operator[](size_t i) const { return first_[i]; }
+    T& front() { return *first_; }
+    T& back() { return last_[-1]; }
+    const T& front() const { return *first_; }
+    const T& back() const { return last_[-1]; }
+    void reserve(size_t n) {
+        if (n <= capacity()) return;
+        vector grown;
+        grown.first_ = grown.last_ = static_cast<T*>(::operator new(n * sizeof(T)));
+        grown.end_ = grown.first_ + n;
+        for (T* p = first_; p != last_; ++p, ++grown.last_) new (static_cast<void*>(grown.last_)) T(std::move(*p));
+        swap(grown);
+    }
+    void push_back(const T& v) {
+        if (last_ == end_) {
+            T kept(v);
+            reserve(empty() ? 4 : size() * 2);
+            new (static_cast<void*>(last_)) T(std::move(kept));
+        } else {
+            new (static_cast<void*>(last_)) T(v);
+        }
+        ++last_;
+    }
+    void pop_back() { (--last_)->~T(); }
+    void clear() { while (last_ != first_) pop_back(); }
+    void resize(size_t n) { while (size() > n) pop_back(); reserve(n); for (; size() < n; ++last_) new (static_cast<void*>(last_)) T(); }
+    void resize(size_t n, const T& v) { while (size() > n) pop_back(); reserve(n); for (; size() < n; ++last_) new (static_cast<void*>(last_)) T(v); }
+    template <class I> void insert(iterator at, I first, I last) {
+        size_t from = static_cast<size_t>(at - first_), had = size();
+        for (; first != last; ++first) push_back(*first);
+        std::reverse(first_ + from, first_ + had);
+        std::reverse(first_ + had, last_);
+        std::reverse(first_ + from, last_);
+    }
+    iterator insert(iterator at, const T& v) {
+        size_t from = static_cast<size_t>(at - first_);
+        push_back(v);
+        for (size_t i = size() - 1; i > from; i--) std::swap(first_[i], first_[i - 1]);
+        return first_ + from;
+    }
+    iterator erase(iterator at) { std::copy(at + 1, last_, at); pop_back(); return at; }
+    void swap(vector& other) { std::swap(first_, other.first_); std::swap(last_, other.last_); std::swap(end_, other.end_); }
+private:
+    T* first_;
+    T* last_;
+    T* end_;
+};
+template <class T, class A> bool operator==(const vector<T, A>& a, const vector<T, A>& b) { return a.size() == b.size() && equal(a.begin(), a.end(), b.begin()); }
+}

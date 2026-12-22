@@ -1,0 +1,32 @@
+#pragma once
+#include <math.h>
+namespace std {
+using ::fabs;
+using ::sqrt;
+using ::sin;
+using ::cos;
+using ::tan;
+using ::atan;
+using ::atan2;
+using ::exp;
+using ::log;
+using ::log10;
+using ::pow;
+using ::floor;
+using ::ceil;
+using ::fmod;
+using ::fmax;
+using ::fmin;
+}
+#include <cstdlib>
+namespace std {
+inline float fabs(float v) { return ::fabsf(v); }
+inline float sqrt(float v) { return ::sqrtf(v); }
+inline float fmax(float a, float b) { return __builtin_fmaxf(a, b); }
+inline float fmin(float a, float b) { return __builtin_fminf(a, b); }
+inline bool isnan(double v) { return v != v; }
+inline bool signbit(double v) { return __builtin_signbit(v) != 0; }
+inline float floor(float v) { return ::floorf(v); }
+inline float ceil(float v) { return ::ceilf(v); }
+inline float pow(float a, float b) { return ::powf(a, b); }
+}

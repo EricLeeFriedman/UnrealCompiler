@@ -27,6 +27,7 @@ python3 tests/conformance/conformance.py show bt.json      # every test that did
 |---|---|
 | `backend-torture` | GCC's C torture tests |
 | `backend-singlesource` | llvm-test-suite's single-file C programs |
+| `backend-singlesource-cxx` | its C++ programs, with the exceptions they throw |
 | `backend-cases` | the modules recorded in `tests/ir/cases`, each run through its `run()` |
 
 Options:
@@ -35,7 +36,7 @@ Options:
   `printed-O2` ([our IR in the middle](#our-ir-in-the-middle)), `interp`
   ([the interpreter](#the-interpreter)), or a command with `{in}` and `{out}` in it, such as `"build/release/bin/ucc-backend {in} -o {out}"`. A command
   needs `--candidate-name`, which names its baseline. The defaults are `llvm-O2` and `llvm-O0`.
-- `--ir clang` (the default) or `--ir ucc`: whose module of each C program the backends compile.
+- `--ir clang` (the default) or `--ir ucc`: whose module of each program the backends compile.
   With clang's module a backend fault cannot be taken for a frontend fault. With ours
   (`--ucc-frontend`), the backend sees the IR it will see in a real build.
 - `--only <text>`, `--skip <text>` (give `check` the same `--skip`), `--jobs N`, `--objrun <exe>`,
@@ -43,7 +44,7 @@ Options:
 
 `check` compares a run with `tests/conformance/baseline/<suite>.<ir>.<candidate>.txt`, the tests
 that passed when it was last updated, and fails if any of them no longer passes. `check --update`
-records the ones that pass now. CI runs all five combinations on every pull request (the "Backend
+records the ones that pass now. CI runs all seven combinations on every pull request (the "Backend
 suites" job).
 
 One module by hand:
@@ -70,7 +71,7 @@ the same output.
 | `timeout` | still running after 180 seconds (1,800 for the interpreter) |
 | `exit` | a different exit status |
 | `output` | different output; the detail has the first line that differs |
-| `unsupported` | the candidate's program threw a C++ exception, which the runner cannot unwind, or needs something the interpreter does not do |
+| `unsupported` | the candidate's program threw an exception nothing caught, its unwind tables could not be followed (the detail says where), or it needs something the interpreter does not do |
 
 ## The object runner
 
@@ -96,7 +97,7 @@ What it does as a linker does:
 The stand-in runtime (`objrun_runtime.cpp`) is the C library that
 `tests/conformance/sysroot/include` declares, plus what a compiler calls on its own: `__chkstk`,
 128-bit division and conversions, complex multiplication and division, `operator new` and
-`delete`, the guards of function-local statics, `atexit`. Every function takes its arguments the
+`delete`, the guards of function-local statics, `atexit`, `dynamic_cast` and `typeid`, and exceptions. Every function takes its arguments the
 Windows way. Where Windows and Linux differ, Windows wins: `long` is 32 bits, a `va_list` is a
 pointer to 8-byte slots (so `printf` and `sscanf` read their arguments themselves), `rand()` is the
 Windows runtime's generator, and callbacks such as `qsort`'s comparison are called the Windows way.
@@ -111,20 +112,55 @@ Two choices make runs repeatable:
   pointer in an `int` runs, and a program that prints an address prints the same one twice.
 
 Exit status: the program's own; 120 when the objects could not be loaded; 121 when the program
-needed what the runtime does not have. The runner's own messages go to stderr and start with
+needed what the runtime does not have or threw an exception nothing caught. The runner's own messages go to stderr and start with
 `ucc-objrun:`. A program that faults is reported like this, and then ends by the same signal:
 
 ```
 ucc-objrun: SIGSEGV in read_through+0x4 (main.c.obj), touching a null pointer
 ```
 
+### Exceptions
+
+C++ exceptions and structured ones (`__try`) work as on Windows, from what the objects say: the
+unwind codes in `.xdata`, the C++ tables `__CxxFrameHandler3` reads and the scope tables
+`__C_specific_handler` reads. A wrong table shows as wrong output, a crash, or one of the messages
+below. The code is `tests/objrun/objrun_unwind.cpp`, and the top of that file says how it works.
+
+- **C++**: `throw`, `throw;`, `catch` by value, reference, pointer and `...`, nested in every way, and
+  destruction of the exception object. An exception that leaves a destructor called during
+  unwinding, or a `noexcept` function, calls `std::terminate`.
+- **Structured**: filters, `__except`, `__finally`, `RaiseException`, `_local_unwind`, exceptions raised
+  inside filters and `__finally` blocks.
+- **Hardware faults** in the program, or in the runtime on its behalf (`strlen` of a null pointer), are
+  raised as the exception Windows has for them: access violation, division by zero, illegal
+  instruction, breakpoint. A division that overflows is reported as a division by zero.
+- **`longjmp`** unwinds the frames it leaves, so their destructors and `__finally` blocks run.
+- **Callbacks.** An exception may pass through the runtime's own frames: out of `qsort`'s comparison
+  and to the caller of `qsort`. A runtime function that calls back into the program links a `Crossing`
+  around the call. A new one that does must too, or an exception in the callback finds no handler.
+
+An exception nothing takes ends the program with a line that says what it was. A fault nothing
+takes ends it by its signal, as before.
+
+```
+ucc-objrun: an uncaught C++ exception ended the program: struct app::Error
+ucc-objrun: an uncaught structured exception 0xE0001234 ended the program, raised in main+0x21 (main.c.obj)
+ucc-objrun: the unwind information leads outside the stack in read+0x1c (main.c.obj)
+```
+
+One thing to know when writing tables: an address is looked up as it is, as Windows does, and the
+address of a waiting call is the one after it. If a guarded range starts right there, the call
+counts as inside it. LLVM 20 writes such tables for nested `__finally` blocks at `-O2`, and the outer
+block then runs twice, here and, going by how Windows looks addresses up, there. Our backend must keep an instruction between the two.
+
 ### What it does not do
 
-- **Exceptions.** `.pdata` and `.xdata` are loaded, but nothing unwinds through them. A C++ `throw`
-  ends the program with status 121, and structured exceptions are not caught. Exception tests
-  run on Windows CI.
+- **Exceptions through interpreted functions.** The interpreter does not unwind.
 - **Threads.** There is one thread.
-- **RTTI helpers.** `dynamic_cast` and `typeid` need the Windows runtime.
+- **The rest of the C++ library.** `tests/conformance/sysroot/include_cxx` has small stand-ins for the headers
+  test programs use most (`<iostream>`, `<vector>`, `<string>`, `<exception>`), written for the tests. There
+  is no `<map>`, `<deque>`, `<fstream>`, `<thread>` or `std::exception_ptr`.
+- **`__CxxFrameHandler4`**, which our compiler does not use.
 - **The rest of the C library.** A function that is missing is an undefined symbol, and the test is
   not counted. Add it to the table at the end of `objrun_runtime.cpp`, with a case in
   `tests/objrun/objrun_test.py`.
@@ -147,6 +183,8 @@ the runner's image):
 | llvm-test-suite C | clang | 391 | 228 | 228 |
 | llvm-test-suite C | our frontend | 391 | 247 | 244 |
 | Recorded modules (`tests/ir/cases`) | our frontend | 1,636 | 1,622 | 1,621 |
+| llvm-test-suite C++ | clang | 123 | 97 | 97 |
+| llvm-test-suite C++ | our frontend | 123 | 96 | 96 |
 
 Two runs of every suite gave the same status for every test.
 
@@ -165,7 +203,12 @@ faults of the tools:
   only the `-O0` object still needs.
 - `gnu_builtins_of_types_and_jumps_and_c_typing_rules_in_c` prints a different number at `-O0`.
 
-Most tests that are not counted are not standalone programs (GCC's `builtins` folder needs a
+Of the 26 C++ programs not counted with clang's modules, 13 need a header or a function the stand-in
+library does not have, 6 use an integer extension LLVM removed, 5 use C++ of before 2011
+(`std::set_unexpected`, `<ext/hash_map>`), and 2 need Intel's intrinsics header. Of the 102 programs that
+pass on Windows (`singlesource-cxx`), 93 are counted here.
+
+Most of the other tests that are not counted are not standalone programs (GCC's `builtins` folder needs a
 second file), are rejected by clang (GNU extensions, K&R definitions clang refuses), or have
 undefined behaviour that makes the `-O2` reference abort.
 
@@ -287,8 +330,8 @@ at `-O2`:
 - **Not counted for `ours`, as for the interpreter:** programs LLVM's `-O0` and `-O2` disagree on. The
   harness asks only when our result is not the reference's.
 - **Functions with inline assembly** go to the reference: our backend does not read assembly text.
-- **Nothing here unwinds**, so functions with exception handlers are generated without them
-  (`--no-handlers`). Exceptions are tested on Windows, in stage 4.
+- **The code generator does not write handlers yet**, so functions with exception handlers are generated without them
+  (`--no-handlers`). The runner is ready for them.
 
 `tools/backend/compare_objects.py` compares the same objects with LLVM's: data bytes, relocations,
 sections and symbols are the same in every recorded module and C program that compiles.
@@ -317,6 +360,7 @@ each suite has a baseline in `tests/conformance/baseline`, and CI fails if a tes
 | Mixed objects: each program above with half its functions from each backend | calls, returns, struct passing across the two | Linux | 5,057 (what LLVM `-O0` mixed with LLVM `-O2` passes, of 5,068, when set; 5,359 now) | 5,349 | stage 3; 8 of the others in stage 4 |
 | Encoder: every instruction form we emit, disassembled by LLVM | the bytes of each instruction | Linux | 137,580 | 137,580 | stage 3 |
 | Fuzzing: Csmith and YARPGen programs | code no test suite has | Linux | 1 hour with no difference | 1 hour, 7,889 modules the same | stage 3 |
+| `backend-singlesource-cxx`, clang's IR and ours | C++ programs with exceptions, against a small stand-in library | Linux | 97 and 96 | 0 | stage 4 |
 | llvm-test-suite `SingleSource`, C++ | exceptions, the C++ run time, the STL in use | Windows | 102 | 0 | stage 4 |
 | MSVC STL `tests/std` | the standard library Unreal builds against: Windows ABI, unwinding, threads, atomics | Windows | the tests the LLVM route passes (730 on 2026-12-16) | 0 | stage 4 |
 

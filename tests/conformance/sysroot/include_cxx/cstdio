@@ -1,0 +1,21 @@
+#pragma once
+#include <stdio.h>
+namespace std {
+using ::FILE;
+using ::printf;
+using ::fprintf;
+using ::sprintf;
+using ::snprintf;
+using ::puts;
+using ::putchar;
+using ::fputs;
+using ::fputc;
+using ::fflush;
+using ::fopen;
+using ::fclose;
+using ::fread;
+using ::fwrite;
+using ::fgets;
+using ::getchar;
+using ::sscanf;
+}

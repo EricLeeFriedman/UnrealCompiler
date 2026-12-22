@@ -48,7 +48,7 @@ Suites:
                  ucc.exe (--ucc, the shim with our frontend on) compiles ours with the same command
                  line. A program our frontend did not compile itself is a "fallback".
 
-  backend-torture, backend-singlesource, backend-cases
+  backend-torture, backend-singlesource, backend-singlesource-cxx, backend-cases
                  The backend's suites (docs/backend-testing.md): the same C programs, and the
                  modules recorded in tests/ir/cases, each compiled to a Windows object by a
                  reference backend (--reference, LLVM at -O2) and by a candidate (--candidate), both
@@ -238,11 +238,13 @@ def std_defines(run, cxx):
     return f"#undef {name}\n" + (f"#define {name} {value}\n" if value else "")
 
 
-def write_job(folder, main, language, predefines_extra="", includes=(), embeds=()):
+def write_job(folder, main, language, predefines_extra="", includes=(), embeds=(), library=False):
     predefines = open(os.path.join(SYSROOT, "predefines_cxx.h" if language == "c++" else "predefines_c.h")).read()
     with open(os.path.join(folder, "predefines.h"), "w") as f:
         f.write(predefines + predefines_extra)
     lines = [f"cwd {os.path.dirname(main)}", f"main {main}"] + [f"I {i}" for i in includes] + [f"E {e}" for e in embeds]
+    if library:  # (the small C++ library, for programs that are run)
+        lines += [f"S {os.path.join(SYSROOT, 'include_cxx')}"]
     lines += [f"S {os.path.join(SYSROOT, 'include')}", f"predefines {os.path.join(folder, 'predefines.h')}", f"lang {language}"]
     with open(os.path.join(folder, "t.job"), "w") as f:
         f.write("\n".join(lines) + "\n")
@@ -1310,16 +1312,21 @@ def compare_backends(args, folder, modules, entry=None, extra_objects=(), tag=""
 
 
 def backend_module(args, folder, path, flags):
-    """(None, the module's path) for the C program `path`, or (status, detail) when there is none."""
+    """(None, the module's path) for the C or C++ program `path`, or (status, detail) when there is none."""
+    cxx = path.endswith(".cpp")
     if args.ir == "clang":
+        language = ["-x", "c", "-std=gnu17"]
+        if cxx:
+            language = ["-x", "c++", "-std=gnu++14", "-fexceptions", "-fcxx-exceptions"]
+            flags = ["-isystem", os.path.join(SYSROOT, "include_cxx"), *flags]
         # (Not marked optnone: the module is the same for every backend, and one that optimises may.)
         command = [args.clang, "--target=x86_64-pc-windows-msvc", "-nostdinc", "-isystem", os.path.join(SYSROOT, "include"), "-I", os.path.dirname(path),
-                   *flags, "-O0", "-Xclang", "-disable-O0-optnone", "-S", "-emit-llvm", "-fno-builtin", "-o", "clang.ll", "-x", "c", "-std=gnu17", path]
+                   *flags, "-O0", "-Xclang", "-disable-O0-optnone", "-S", "-emit-llvm", "-fno-builtin", "-o", "clang.ll", *language, path]
         rc, out = sh(command, folder)
         if rc != 0:
             return "not-counted", "clang: " + out[-800:]
         return None, os.path.join(folder, "clang.ll")
-    write_job(folder, path, "c", includes=[os.path.dirname(path)])
+    write_job(folder, path, "c++" if cxx else "c", includes=[os.path.dirname(path)], library=cxx, predefines_extra=std_defines("-std=c++14", True) if cxx else "")
     rc, out = run_frontend(args.ucc_frontend, folder, ir=True)
     errors = [line.strip() for line in out.splitlines() if line.strip().startswith("error ")]
     counts = re.search(r"functions (\d+) generated (\d+)", out)
@@ -1635,11 +1642,12 @@ def run(args):
             suite_name = f"backend-torture.{args.ir}-ir.{backend_candidate_name(args)}"
         else:
             root = os.path.join(args.cache, SINGLE_SOURCE)
+            tops, ending = (SINGLE_SOURCE_CXX_DIRS, ".cpp") if args.suite.endswith("-cxx") else (SINGLE_SOURCE_DIRS, ".c")
             tests = sorted(os.path.relpath(os.path.join(f, n), root).replace(os.sep, "/")
-                           for top in SINGLE_SOURCE_DIRS for f, _, names in os.walk(os.path.join(root, top))
-                           for n in names if n.endswith(".c") and not SINGLE_SOURCE_SKIP.search("/" + os.path.relpath(os.path.join(f, n), root).replace(os.sep, "/")))
+                           for top in tops for f, _, names in os.walk(os.path.join(root, top))
+                           for n in names if n.endswith(ending) and not SINGLE_SOURCE_SKIP.search("/" + os.path.relpath(os.path.join(f, n), root).replace(os.sep, "/")))
             one = lambda t: run_backend_program(args, os.path.join(root, t), ["-w"])
-            suite_name = f"backend-singlesource.{args.ir}-ir.{backend_candidate_name(args)}"
+            suite_name = f"{args.suite}.{args.ir}-ir.{backend_candidate_name(args)}"
     elif args.suite == "torture":
         root = os.path.join(args.cache, TORTURE)
         tests = sorted(os.path.relpath(os.path.join(f, n), root).replace(os.sep, "/")
@@ -1749,7 +1757,7 @@ def main():
     p.add_argument("--cache", required=True)
     p = sub.add_parser("run")
     p.add_argument("suite", choices=["torture", "singlesource", "multisource", "multisource-cxx", "singlesource-cxx", "msvc-stl", "clang-verify", "clang-accept", "clang-valid", "programs", "libcxx", "gxx-run", "gxx-accept",
-                                    "backend-torture", "backend-singlesource", "backend-cases"])
+                                    "backend-torture", "backend-singlesource", "backend-singlesource-cxx", "backend-cases"])
     p.add_argument("--objrun", help="backend suites: ucc-objrun (default: the one in build/)")
     p.add_argument("--reference", default="llvm-O2", help="backend suites: the backend whose object is right (tools/backend/backends.py)")
     p.add_argument("--candidate", default="llvm-O0", help="backend suites: the backend under test: llvm-O0, llvm-O1, llvm-O2, printed-O0, printed-O2, interp (our interpreter), or a command with {in} and {out}")

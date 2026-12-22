@@ -1,0 +1,21 @@
+#pragma once
+#include <exception>
+#include <string>
+namespace std {
+#define UC_ERROR(name, base)                                        \
+    class name : public base {                                      \
+    public:                                                         \
+        explicit name(const char* text) : base(text) {}             \
+        explicit name(const string& text) : base(text.c_str()) {}   \
+    }
+UC_ERROR(logic_error, exception);
+UC_ERROR(runtime_error, exception);
+UC_ERROR(invalid_argument, logic_error);
+UC_ERROR(domain_error, logic_error);
+UC_ERROR(length_error, logic_error);
+UC_ERROR(out_of_range, logic_error);
+UC_ERROR(range_error, runtime_error);
+UC_ERROR(overflow_error, runtime_error);
+UC_ERROR(underflow_error, runtime_error);
+#undef UC_ERROR
+}

@@ -304,6 +304,19 @@ UC_MS u64 rt_type_info_hash(const TypeInfoData* data) {
 }
 UC_MS void rt_type_info_destroy_list(void*) {}
 
+// The same as members of type_info, which a header may only declare. (Its data follows its vtable pointer.)
+struct TypeInfo {
+    u64 vtable;
+    TypeInfoData data;
+};
+UC_MS bool rt_type_info_equal(const TypeInfo* a, const TypeInfo* b) { return rt_type_info_compare(&a->data, &b->data) == 0; }
+UC_MS bool rt_type_info_unequal(const TypeInfo* a, const TypeInfo* b) { return rt_type_info_compare(&a->data, &b->data) != 0; }
+UC_MS bool rt_type_info_before(const TypeInfo* a, const TypeInfo* b) { return rt_type_info_compare(&a->data, &b->data) < 0; }
+UC_MS const char* rt_type_info_name_member(TypeInfo* t) { return rt_type_info_name(&t->data, nullptr); }
+UC_MS const char* rt_type_info_raw_name(const TypeInfo* t) { return t->data.decorated; }
+UC_MS u64 rt_type_info_hash_code(const TypeInfo* t) { return rt_type_info_hash(&t->data); }
+UC_MS void rt_type_info_destructor(TypeInfo*) {}
+
 // ---- arrays --------------------------------------------------------------------------------------------
 
 using MsMember = UC_MS void (*)(u64 object);
@@ -364,6 +377,10 @@ const RtSymbol g_symbols[] = {
     UC_F("__RTDynamicCast", rt_dynamic_cast), UC_F("__RTCastToVoid", rt_cast_to_void), UC_F("__RTtypeid", rt_typeid),
     UC_F("__std_type_info_name", rt_type_info_name), UC_F("__std_type_info_compare", rt_type_info_compare),
     UC_F("__std_type_info_hash", rt_type_info_hash), UC_F("__std_type_info_destroy_list", rt_type_info_destroy_list),
+    UC_F("??8type_info@@QEBA_NAEBV0@@Z", rt_type_info_equal), UC_F("??9type_info@@QEBA_NAEBV0@@Z", rt_type_info_unequal),
+    UC_F("?before@type_info@@QEBA_NAEBV1@@Z", rt_type_info_before), UC_F("?name@type_info@@QEBAPEBDXZ", rt_type_info_name_member),
+    UC_F("?raw_name@type_info@@QEBAPEBDXZ", rt_type_info_raw_name), UC_F("?hash_code@type_info@@QEBA_KXZ", rt_type_info_hash_code),
+    UC_F("??1type_info@@UEAA@XZ", rt_type_info_destructor),
     UC_F("__std_exception_copy", rt_std_exception_copy), UC_F("__std_exception_destroy", rt_std_exception_destroy),
     UC_F("??_L@YAXPEAX_K1P6AX0@Z2@Z", rt_array_construct), UC_F("__ehvec_ctor", rt_array_construct),
     UC_F("??_M@YAXPEAX_K1P6AX0@Z@Z", rt_array_destroy), UC_F("__ehvec_dtor", rt_array_destroy),

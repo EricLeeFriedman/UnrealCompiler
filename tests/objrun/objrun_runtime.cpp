@@ -99,6 +99,13 @@ uc_rt_setjmp:
 )");
 
 extern "C" {
+// Read by a sanitizer's runtime when the runner is built with one: what the loaded program leaks, or asks
+// malloc for, is its own affair.
+const char* __asan_default_options();
+const char* __asan_default_options() { return "detect_leaks=0:allocator_may_return_null=1"; }
+const char* __tsan_default_options();
+const char* __tsan_default_options() { return "allocator_may_return_null=1"; }
+
 float _Complex __mulsc3(float, float, float, float);
 float _Complex __divsc3(float, float, float, float);
 double _Complex __muldc3(double, double, double, double);
@@ -661,15 +668,17 @@ UC_MS void* rt_bsearch(const void* key, const void* base, u64 count, u64 size, M
     return const_cast<char*>(found);
 }
 
+// (A null pointer is the program's fault, for the program to have: not one for a sanitizer to stop the runner at.)
+#define UC_ANY_POINTER __attribute__((no_sanitize("undefined")))
 UC_MS void* rt_memcpy(void* d, const void* s, u64 n) { return memcpy(d, s, n); }
 UC_MS void* rt_memmove(void* d, const void* s, u64 n) { return memmove(d, s, n); }
 UC_MS void* rt_mempcpy(void* d, const void* s, u64 n) { return static_cast<char*>(memmove(d, s, n)) + n; }
 UC_MS void* rt_memset(void* d, int c, u64 n) { return memset(d, c, n); }
 UC_MS int rt_memcmp(const void* a, const void* b, u64 n) { return memcmp(a, b, n); }
 UC_MS void* rt_memchr(const void* p, int c, u64 n) { return const_cast<void*>(memchr(p, c, n)); }
-UC_MS u64 rt_strlen(const char* s) { return strlen(s); }
+UC_ANY_POINTER UC_MS u64 rt_strlen(const char* s) { return strlen(s); }
 UC_MS u64 rt_strnlen(const char* s, u64 n) { return strnlen(s, n); }
-UC_MS char* rt_strcpy(char* d, const char* s) { return strcpy(d, s); }
+UC_ANY_POINTER UC_MS char* rt_strcpy(char* d, const char* s) { return strcpy(d, s); }
 UC_MS char* rt_strncpy(char* d, const char* s, u64 n) { return strncpy(d, s, n); }
 UC_MS char* rt_strcat(char* d, const char* s) { return strcat(d, s); }
 UC_MS char* rt_strncat(char* d, const char* s, u64 n) { return strncat(d, s, n); }

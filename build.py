@@ -513,7 +513,9 @@ def tests(bin_dir, info, out):
     t["engine.install"] = ([py, "-m", "unittest", "discover", "-s", str(REPO / "tools/engine"), "-p", "test_*.py", "-v"], {})
     t["backend.bisect"] = ([py, str(REPO / "tests/backend/bisect_test.py"), str(out / "tests" / "backend_bisect")],
                            {"skip": "SKIPPED:", "timeout": 300})
-    t["backend.encoder"] = ([py, str(REPO / "tests/backend/encoder_test.py"), b("encoder_forms")], {})
+    t["backend.encoder"] = ([py, str(REPO / "tests/backend/encoder_test.py"), b("encoder_forms")], {"skip": "SKIPPED:"})
+    t["backend.codegen"] = ([py, str(REPO / "tests/backend/codegen_test.py"), b("ucc-backend"), b("ucc-objrun"), str(out / "tests" / "backend_codegen")],
+                            {"skip": "SKIPPED:"})
     t["backend.objects"] = ([py, str(REPO / "tests/backend/objects_test.py"), b("ucc-backend"), str(out / "tests" / "backend_objects")],
                             {"skip": "SKIPPED:", "timeout": 300})
     t["lint.no_heap"] = ([py, str(REPO / "tools/lint/check_no_heap.py"), str(REPO / "src")], {})

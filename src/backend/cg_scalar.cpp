@@ -95,7 +95,7 @@ void gen_divide(FnCg* c, u32 i, const Inst& inst) {
     }
     claim(c, RDX);
     load_fixed(c, RAX, inst.a, inst.type);
-    if (ti.bits != ti.size * 8) extend_reg(c, RAX, RAX, ti.bits, sign, ti.size);
+    if (ti.bits != u32{ti.size} * 8) extend_reg(c, RAX, RAX, ti.bits, sign, ti.size);
     // (Not in rax or rdx, which are taken. When both operands are one value it has moved, or is in rax.)
     Reg y = inst.b == inst.a ? RAX : sign ? use_sext(c, inst.b, inst.type) : use_zext(c, inst.b, inst.type);
     if (y == RAX) {

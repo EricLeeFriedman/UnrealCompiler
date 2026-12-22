@@ -1159,6 +1159,8 @@ bool gen_function(Codegen* cg, Module* m, u32 index, FnCg* keep, CodegenError* e
             if (inst.op == OP_SWITCH) gen_switch(&c, inst, &tables, &cases);
             else gen_inst(&c, i, inst);
             end_inst(&c);
+            // (The callee returns for this function: the ret after the call has nothing to do.)
+            if (inst.op == OP_CALL && inst.sub == TAIL_MUSTTAIL) break;
         }
     }
     if (!c.failed) {

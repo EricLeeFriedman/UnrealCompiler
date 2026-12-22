@@ -1077,7 +1077,17 @@ bool deduce_arg(Deduction* d, const TArg& pattern, const TArg& arg) {
             // (Ordering two partial specializations, an expression of the other's parameters,
             // "H<-N>" against "H<M>": M stands for it, as a value of its own.)
             if (arg.kind != ArgKind::Value && arg.kind != ArgKind::ValueParam && !(d->ordering && arg.kind == ArgKind::Dependent)) return false;
-            return bind_slot(d, slot, arg);
+            if (!bind_slot(d, slot, arg)) return false;
+            if (arg.kind == ArgKind::Value && arg.reserved == kArgObject && arg.type != 0 && !is_unresolved(s, arg.type)) {
+                // (The type of a parameter of class type that names others, "template <class T, A<T> V>"
+                // given an object of "A<int>": T is int, [temp.deduct.type]/9.)
+                const DeclSyntax* sx = syntax_or_null(s, static_cast<u32>(pattern.value));
+                QualType declared = sx != nullptr && sx->spec_first != 0 ? read_type_id(s, sx->spec_first, sx->spec_end, Env{0, static_cast<u32>(pattern.value)}) : 0;
+                if (declared != 0 && is_unresolved(s, declared) && canonical_type(s, declared).kind == TypeKind::Record) {
+                    return deduce_type(d, declared, canonical(s, arg.type) & ~kQualMask, 0);
+                }
+            }
+            return true;
         }
         case ArgKind::Template: {
             u32 tmpl = static_cast<u32>(pattern.value);

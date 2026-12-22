@@ -1375,6 +1375,7 @@ cpp0x/variadic-ttp6.C
 cpp0x/variadic-ttp8.C
 cpp0x/variadic-ttp9.C
 cpp0x/variadic-unify-2.C
+cpp0x/variadic-unify-3.C
 cpp0x/variadic-unify.C
 cpp0x/variadic-unresolved.C
 cpp0x/variadic1.C

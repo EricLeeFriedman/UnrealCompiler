@@ -1,0 +1,13 @@
+// "T<N>..." of a pack of template template parameters: each argument is an instance of some
+// template taking an int, and N is the one value they share.
+template <int> struct S { char c; };
+template <int> struct R { long v; };
+
+template <template <int> class... T, int N>
+int count(T<N>...) {
+    return sizeof...(T) * 100 + N;
+}
+
+int run() {
+    return count(S<2>{}) + count(S<3>{}, R<3>{}, S<3>{});
+}

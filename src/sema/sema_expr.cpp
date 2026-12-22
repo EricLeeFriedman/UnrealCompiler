@@ -6454,6 +6454,29 @@ static QualType static_member_class(Typer* t) {
     return type_record(s, p->decls.data[in.tmpl].target, cls_inst);
 }
 
+// Where validity is judged: a class object passed to a by-value parameter of its own class is made by
+// that class's copy, so a copy the class's members delete makes the call ill-formed. The function is
+// still the one chosen ([over.best.ics]: the conversion is an identity whatever the copy does).
+static void judge_by_value_copies(Typer* t, const OverloadResult& r, const Expr* args, u32 argc) {
+    if (!t->judging || t->invalid || r.decl == 0) return;
+    Sema* s = t->s;
+    QualType chosen_type = decl_type(s, r.decl, r.inst);
+    if (chosen_type == 0 || is_unresolved(s, chosen_type)) return;
+    const Type ft = canonical_type(s, chosen_type);
+    if (ft.kind != TypeKind::Function) return;
+    for (u32 i = 0; i < argc && i < ft.c; ++i) {
+        if (args[i].type == 0 || is_unresolved(s, args[i].type) || args[i].is_list || args[i].category == kPrvalue) continue;
+        const QualType param = canonical(s, s->type_lists.data[ft.b + i]);
+        const Type pc = type_of(s, param);
+        const Type ac = canonical_type(s, args[i].type);
+        if (pc.kind != TypeKind::Record || ac.kind != TypeKind::Record || pc.a != ac.a || pc.d != ac.d) continue;
+        if (class_copy_deleted_by_members(s, pc.a, pc.d) || class_constructible_from(s, param & ~kQualMask, args[i]) == 0) {
+            t->invalid = true;
+            return;
+        }
+    }
+}
+
 static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
     Sema* s = t->s;
     const Parser* p = s->p;
@@ -7440,6 +7463,7 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
         if (!lists_make_parameters(t, r, args, list_nodes, listed, depth)) return unknown();
     }
     if (r.kind == Overload::Chosen) judge_chosen(t, r.decl);
+    if (r.kind == Overload::Chosen) judge_by_value_copies(t, r, args, argc);
     // (The function chosen is a private member function and this code is not in its class or a friend: an error. This is the
     // function overload resolution picked, not the first one found by name.)
     if (r.kind == Overload::Chosen && !t->judging && !t->in_template && t->body_inst == 0 && s->unevaluated == 0 && !p->lang_c && member_access_denied(t, r.decl, 0))

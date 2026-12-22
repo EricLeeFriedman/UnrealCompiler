@@ -2300,7 +2300,8 @@ bool read_qualifier(Sema* s, u32 first, u32 end, Env env, QualType* type, bool* 
             bare = canonical(s, c.a) & ~kQualMask;
             c = canonical_type(s, c.a);
         }
-        if (c.kind != TypeKind::Record && c.kind != TypeKind::Enum) {
+        // (Or a lambda's closure, "decltype(f)::operator()".)
+        if (c.kind != TypeKind::Record && c.kind != TypeKind::Enum && c.kind != TypeKind::Closure) {
             *why = invalid ? Why::Substitution : Why::Decltype;
             return false;
         }

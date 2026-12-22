@@ -4304,7 +4304,7 @@ Val expr(Emit* e, u32 node);
 Val rvalue(Emit* e, u32 node);
 Val lambda_expr(Emit* e, u32 node);
 Val closure_call(Emit* e, u32 node, u32 object_node = 0, const TArg* explicit_types = nullptr, u32 explicit_count = 0);
-Val closure_pointer(Emit* e, u32 node, QualType target);
+Val closure_pointer(Emit* e, u32 node, QualType target, QualType of_type = 0);
 Val arrow_star_object(Emit* e, u32 node);
 i32 generic_lambda_for(Emit* e, u32 index, QualType closure, const Expr* given, u32 given_count, const TArg* explicit_types = nullptr, u32 explicit_count = 0);
 i32 namespace_lambda(Emit* e, const Type& c);
@@ -9627,10 +9627,16 @@ bool put_signature_type(Emit* e, QualType type, bool is_result) {
 // The function a lambda that captures nothing converts to, "+[](int x) { ... }": a function of
 // the lambda's own type ("lambda.N.invoke") that calls the lambda's function with no closure, as
 // clang's __invoke does. The lambda written at `node` is made first. Its address, of `target`.
-Val closure_pointer(Emit* e, u32 node, QualType target) {
+Val closure_pointer(Emit* e, u32 node, QualType target, QualType of_type) {
     Sema* s = e->s;
     Module* m = e->m;
-    Val object = expr(e, node);
+    // (Of a closure's type alone, "&decltype(f)::operator()": no object.)
+    Val object = {};
+    if (of_type != 0) {
+        object.type = of_type;
+    } else {
+        object = expr(e, node);
+    }
     if (e->why != nullptr) return Val{};
     const Type c = object.type != 0 ? canonical_type(s, object.type) : Type{};
     if (c.kind != TypeKind::Closure) return fail(e, "a function pointer made from something that is not a closure");
@@ -9654,6 +9660,20 @@ Val closure_pointer(Emit* e, u32 node, QualType target) {
             const Type pc = canonical_type(s, param);
             given[i].type = pc.kind == TypeKind::LValueRef || pc.kind == TypeKind::RValueRef ? pc.a : param;
             given[i].category = pc.kind == TypeKind::LValueRef ? kLvalue : pc.kind == TypeKind::RValueRef ? kXvalue : kPrvalue;
+            if (i == 0 && of_type != 0 && (pc.kind == TypeKind::LValueRef || pc.kind == TypeKind::RValueRef)) {
+                // (The object a lambda takes by value, "this auto self", of a function type that
+                // takes a reference: "auto" is that reference, [temp.deduct.funcaddr].)
+                u32 first = s->p->nodes.data[c.a].ref;
+                const DeclSyntax* sx = first != 0 ? syntax_or_null(s, first) : nullptr;
+                bool by_value = sx != nullptr && (s->p->decls.data[first].reserved & kParamExplicitObject) != 0;
+                for (u32 tok = sx != nullptr ? sx->decl_first : 0; by_value && tok < sx->decl_end; ++tok) {
+                    if (tok_is(s, tok, Tok::Amp) || tok_is(s, tok, Tok::AmpAmp)) by_value = false;
+                }
+                if (by_value) {
+                    given[i].type = param;
+                    given[i].category = kPrvalue;
+                }
+            }
         }
         index = generic_lambda_for(e, static_cast<u32>(index), object.type, given, wanted_fn.c);
         if (index < 0) return Val{};
@@ -16563,6 +16583,27 @@ Val cast_expr(Emit* e, u32 node) {
         nothing.type = typed.type;
         nothing.scalar = Scalar{kVoid, 0, false};
         return nothing;
+    }
+    {
+        // "static_cast<int (*)(int)>(&decltype(f)::operator())" of a lambda that takes its object, "[](this auto self)":
+        // the instance the type chooses, a plain function.
+        u32 inner = operand_node;
+        while (inner != 0 && s->p->nodes.data[inner].kind == NodeKind::Paren) inner = s->p->nodes.data[inner].first;
+        const Node& amp = s->p->nodes.data[inner];
+        if (inner != 0 && n.kind == NodeKind::NamedCast && kw_at(s, n.tok) == Kw::static_cast_ && amp.kind == NodeKind::Unary && static_cast<Tok>(amp.op) == Tok::Amp &&
+            canonical_type(s, typed.type).kind == TypeKind::Pointer) {
+            const Node& name = s->p->nodes.data[amp.first];
+            if (name.kind == NodeKind::Name && name.ref == 0 && name.extra != 0 && name.tok >= name.extra + 2 && tok_is(s, name.tok - 1, Tok::ColonColon) &&
+                operator_function_name(s, name.tok) == kNameOperatorCall) {
+                QualType qualifier = 0;
+                bool is_namespace = false;
+                Why why = Why::None;
+                if (read_qualifier(s, name.extra, name.tok - 1, e->typer.env, &qualifier, &is_namespace, &why) && !is_namespace && qualifier != 0 &&
+                    !is_unresolved(s, qualifier) && canonical_type(s, qualifier).kind == TypeKind::Closure) {
+                    return closure_pointer(e, 0, typed.type, canonical(s, qualifier) & ~kQualMask);
+                }
+            }
+        }
     }
     {
         // "static_cast<int (*)(int)>(lambda)": the function the lambda converts to.

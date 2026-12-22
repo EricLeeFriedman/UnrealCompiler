@@ -1,0 +1,19 @@
+template <class T> int f(T) { return int(sizeof(T)); }
+typedef struct { int x; } Global;
+typedef enum { G1 } GlobalEnum;
+int one() {
+    typedef struct { int y; } B;
+    typedef enum { E1 } E;
+    typedef union { int u; } U;
+    B b = {};
+    E e = E1;
+    U u = {};
+    Global g = {};
+    return f(b) + f(e) + f(u) + f(g) + f(G1);
+}
+template <class T> int two(T v) {
+    typedef struct { int z; } Inner;
+    Inner i = {};
+    return f(i) + f(v);
+}
+int run() { return one() + two(1); }

@@ -727,6 +727,18 @@ bool put_template_arg(Mangler* m, const TArg& arg, u32 depth) {
                 for (int i = 0; i < len; ++i) put(m, text[i]);
                 return true;
             }
+            if (arg.reserved == kArgParamObject && vt.kind == TypeKind::Record) {
+                // The template parameter object of a class, by reference or by address: "$1", its special name "?__N"
+                // (as a name "?" begins), its value as a template argument of the class is, and "@" to end the name.
+                u32 length = 0;
+                const Value* slots = constant_object_slots(s, static_cast<u32>(arg.value), &length);
+                if (slots == nullptr) return false;
+                u32 at = 0;
+                put(m, str_lit("$1??__N"));
+                if (!put_object_value(m, arg.type, slots, length, &at, true, 0)) return false;
+                put(m, '@');
+                return true;
+            }
             if (arg.reserved == kArgVariable) {
                 // A variable, or its address: "$1" and the variable's whole name. (For a pointer
                 // declared "auto", "$M" and its type first.)
@@ -1316,7 +1328,8 @@ bool put_local_home(Mangler* m, u32 cls, u32 inst) {
     // defined outside its class too: which of the function's classes with no name it is, as
     // clang numbers them. In one that is inline or a template's, the number of its scope, as a
     // named one's.)
-    if (d.name == 0) {
+    bool typedef_named = d.name == 0 && (d.flags & kDeclTypedefName) != 0 && d.target != 0;
+    if (d.name == 0 && !typedef_named) {
         bool inline_member = p->scopes.data[fd.scope].kind == ScopeKind::Class && fd.parent == p->scopes.data[fd.scope].owner;
         bool written_inline = false;
         for (u32 tok = fx != nullptr ? fx->spec_first : 0; fx != nullptr && tok < fx->spec_end && !written_inline; ++tok) {
@@ -1327,7 +1340,10 @@ bool put_local_home(Mangler* m, u32 cls, u32 inst) {
         }
         shared = inst != 0 || (fd.flags & kDeclTemplated) || inline_member || written_inline;
     }
-    if (shared) {
+    if (typedef_named) {
+        // (Counted among those of its typedef's name, as cl.exe does: the first.)
+        number = 1;
+    } else if (shared) {
         u32 opened = 0;
         if (!scope_of_local(p, fd.init, cls, 0, &opened, &number, 0) || number == 0) return false;
     } else {
@@ -1505,10 +1521,10 @@ bool put_type(Mangler* m, QualType type, bool is_parameter) {
         case TypeKind::Enum: {
             const Decl& d = p->decls.data[c.a];
             // "typedef struct { ... } X;", "typedef enum { ... } E;": it goes by the typedef's name.
-            bool by_typedef = d.name == 0 && (d.flags & kDeclTypedefName) != 0 && d.target != 0 && c.d == 0;
+            bool by_typedef = d.name == 0 && (d.flags & kDeclTypedefName) != 0 && d.target != 0 && (c.d == 0 || (d.flags & kDeclLocal));
             u32 own_name = by_typedef ? d.target : d.name;
             Str unnamed = {};
-            if (own_name == 0 && c.kind == TypeKind::Enum && !by_typedef && !(d.flags & kDeclLocal)) {
+            if (own_name == 0 && c.kind == TypeKind::Enum && !by_typedef) {
                 // An enum with no name, "enum { INDEX_NONE = -1 };": "<unnamed-enum-" and its
                 // first enumerator's name, as clang names it. (In a class template's instance,
                 // "Traits<T>::GameThreadOnly", that instance is its scope.)
@@ -1527,6 +1543,12 @@ bool put_type(Mangler* m, QualType type, bool is_parameter) {
                 unnamed = Str{text, 15 + enumerator.len};
                 put(m, str_lit("W4"));
                 put_name(m, unnamed);
+                if ((d.flags & kDeclLocal) && p->scopes.data[d.scope].kind != ScopeKind::Class) {
+                    // (Declared in a function: its home, as a named one's: "W4<unnamed-enum-A>@?1??one@@YAHXZ@".)
+                    if (!put_local_home(m, c.a, c.d)) return false;
+                    put(m, '@');
+                    return true;
+                }
                 return put_scope(m, c.a, c.d);
             }
             if (own_name == 0 && c.kind == TypeKind::Record && c.d == 0) {
@@ -1552,7 +1574,7 @@ bool put_type(Mangler* m, QualType type, bool is_parameter) {
                 // (as a static local's is) where other object files may define the function
                 // too; else which of the function's classes of that name it is, from 1. An
                 // enum so too, after "W4".
-                if (by_typedef) return false;
+                // (One with no name that a typedef names, "typedef struct { } B;", by that name.)
                 if (c.kind == TypeKind::Enum) {
                     put(m, str_lit("W4"));
                 } else {
@@ -2650,6 +2672,21 @@ bool scope_of_local(const Parser* p, u32 node, u32 var, u32 current, u32* opened
 }
 
 }  // namespace
+
+bool sema_mangle_parameter_object(Sema* s, const TArg& arg, Arena* out) {
+    if (arg.kind != ArgKind::Value || arg.reserved != kArgParamObject || canonical_type(s, arg.type).kind != TypeKind::Record) return false;
+    u32 length = 0;
+    const Value* slots = constant_object_slots(s, static_cast<u32>(arg.value), &length);
+    if (slots == nullptr) return false;
+    Mangler m = {};
+    m.s = s;
+    m.out = out;
+    u32 at = 0;
+    put(&m, str_lit("??__N"));
+    if (!put_object_value(&m, arg.type, slots, length, &at, true, 0)) return false;
+    put(&m, '@');
+    return true;
+}
 
 bool sema_mangle_static_local(Sema* s, u32 var, u32 fn, u32 inst, QualType type, Arena* out, u32 lambda) {
     const Parser* p = s->p;

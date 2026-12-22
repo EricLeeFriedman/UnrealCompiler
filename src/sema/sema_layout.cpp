@@ -821,7 +821,7 @@ bool build(Sema* s, u32 def, u32 inst, u32 name_decl, RecordLayout* out, Why* wh
     }
     const DeclSyntax* sx = syntax_or_null(s, def);
     if (sx == nullptr || sx->spec_end == 0) return fail(why, Why::Syntax);
-    if (s->depth > 100) return fail(why, Why::Cycle);
+    if (s->depth > 1000) return fail(why, Why::Cycle);
     ++s->depth;
 
     Temp temp = temp_begin(&s->scratch);
@@ -1316,7 +1316,7 @@ bool is_base_of(Sema* s, Entity base, Entity derived, bool* result, Why* why, u3
         return true;
     }
     *result = false;
-    if (depth > 64) return fail(why, Why::Cycle);
+    if (depth > 1000) return fail(why, Why::Cycle);
     u32 def = 0;
     u32 env = 0;
     if (!class_pattern(s, derived.decl, derived.inst, &def, &env, why)) return false;
@@ -1397,7 +1397,7 @@ const RecordLayout* sema_type_layout(Sema* s, QualType record, Why* why) {
 // those of its unnamed members, and those of its bases.
 bool field_place(Sema* s, const RecordLayout* layout, u32 field, u64* offset, u32 depth, u32* bit, u32* owner_inst) {
     const Parser* p = s->p;
-    if (depth > 32) return false;
+    if (depth > 1000) return false;
     for (u32 i = 0; i < layout->field_count; ++i) {
         u32 decl = s->field_decls.data[layout->first_field + i];
         u64 bits = s->field_offsets.data[layout->first_field + i];
@@ -1489,7 +1489,7 @@ static bool nv_part_place(Sema* s, const RecordLayout* layout, const RecordLayou
         *offset = 0;
         return true;
     }
-    if (depth > 32) return false;
+    if (depth > 1000) return false;
     for (u32 i = 0; i + layout->vbase_count < layout->base_count; ++i) {
         const BasePlace base = s->bases.data[layout->first_base + i];
         Why why = Why::None;
@@ -1928,7 +1928,7 @@ static bool vtable_at(Sema* s, u32 class_decl, u32 inst, u64 offset, Array<VSlot
 // Whether the class of `layout` is `target`'s or derived from it.
 static bool derives_from(Sema* s, const RecordLayout* layout, const RecordLayout* target, u32 depth) {
     if (layout == target) return true;
-    if (depth > 64) return false;
+    if (depth > 1000) return false;
     for (u32 i = 0; i < layout->base_count; ++i) {
         const BasePlace& base = s->bases.data[layout->first_base + i];
         Why why = Why::None;

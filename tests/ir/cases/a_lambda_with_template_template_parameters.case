@@ -1,0 +1,26 @@
+template <int I>
+class Y {
+public:
+    int value() const { return I; }
+};
+template <int... I>
+class X {
+public:
+    int count() const { return sizeof...(I); }
+};
+template <typename T, unsigned I>
+class U {};
+template <template <typename, unsigned> typename...>
+class Z {};
+
+inline auto one = []<template <int> typename T, int I>(T<I>& a) { return a.value() + I; };
+inline auto many = []<template <int...> typename T, int... I>(T<I...>& a) { return a.count(); };
+inline auto packed = []<template <typename, unsigned> typename... T>(Z<T...>&) { return 7; };
+
+int run() {
+    auto defaulted = []<typename T, T v = T(5)>(T a) { return a + v; };
+    Y<3> y;
+    X<1, 2, 3> x;
+    Z<U, U> z;
+    return one(y) + defaulted(1) + many(x) + packed(z);
+}

@@ -1,0 +1,21 @@
+// "c ? a : b" of a class value and a const lvalue of a class whose copy constructor is deleted
+// (declared so, or deleted by the move constructor it declares) is ill-formed: the lvalue is
+// copied into the result, [expr.cond]/7. Judged in a requires or a SFINAE context it is a
+// substitution failure (MSVC STL common_reference of a move-only class).
+struct Moved { Moved() = default; Moved(Moved&&) = default; };
+struct Deleted { Deleted() = default; Deleted(Deleted&&) = default; Deleted(const Deleted&) = delete; };
+struct Derived : Moved {};
+template <class T> T ret();
+template <class...> using void_t = void;
+template <class T, class U, class = void> struct has_cond { static constexpr bool value = false; };
+template <class T, class U> struct has_cond<T, U, void_t<decltype(false ? ret<T>() : ret<U>())>> { static constexpr bool value = true; };
+int run() {
+  int r = 0;
+  r += has_cond<const Moved&, Moved>::value ? 1 : 0;
+  r += has_cond<const Deleted&, Deleted>::value ? 2 : 0;
+  r += has_cond<Moved&&, Moved>::value ? 4 : 0;
+  r += has_cond<const Moved&, Derived>::value ? 8 : 0;
+  r += has_cond<Moved&&, Derived>::value ? 16 : 0;
+  r += has_cond<Moved, const Moved&>::value ? 32 : 0;
+  return r;
+}

@@ -77,6 +77,8 @@ bool parse_operator_id(Parser* p, NameInfo* out) {
         case Tok::StringLiteral:
             // operator"" _x, or operator""_x where the suffix is part of the string token.
             bump(p);
+            // (More empty strings join it, CWG 1473: operator"" "" _x.)
+            while (tk(p) == Tok::StringLiteral) bump(p);
             // (The suffix may be a keyword's spelling: operator""if.)
             if (tk(p) == Tok::Identifier) bump(p);
             out->name = kNameLiteralOperator;

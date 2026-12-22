@@ -1,0 +1,11 @@
+// "template <class T, A<T> V> void f(B<V>)" given "B<a>" of an object a of "A<int>": T is int.
+template <class T> struct A { T x; };
+template <auto> struct B {};
+
+template <class T, A<T> V> int f(B<V>) { return sizeof(T); }
+
+int run() {
+    constexpr A<int> a{};
+    constexpr A<char> b{};
+    return f(B<a>{}) * 10 + f(B<b>{});
+}

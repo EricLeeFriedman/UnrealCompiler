@@ -1,0 +1,26 @@
+// A class with two conversion functions to another class, one to "const E&" and one to "E&&", is
+// not assignable to it when E has a copy and a move assignment: each takes it by a conversion that is
+// ambiguous, and an ambiguous conversion sequence is indistinguishable from any other
+// user-defined one, so neither assignment is better, [over.best.ics]/10, [over.match.best]
+// (MSVC STL P0323R12 expected).
+struct E {
+  E(int) {}
+  E(const E&) = default;
+  E& operator=(const E&) { return *this; }
+  E& operator=(E&&) { return *this; }
+};
+struct Two {
+  operator const E&() &&;
+  operator E&&() &&;
+};
+struct One {
+  operator E&&() &&;
+};
+template <class T, class U> constexpr bool assignable = __is_assignable(T, U);
+int run() {
+  int r = 0;
+  r += assignable<E&, Two> ? 1 : 0;
+  r += assignable<E&, One> ? 2 : 0;
+  r += assignable<E&, int> ? 4 : 0;
+  return r;
+}

@@ -1,0 +1,16 @@
+// From Sequencer on UE 5.9: FOutlinerItemModelMixin, and TOutlinerModelMixin<FViewModel> that
+// derives from it, have several bases that each declare "static TAutoRegisterViewModelTypeID<...>
+// ID". "decltype(T::ID)" for them is ambiguous, so AddStaticType's template that names it is no
+// candidate, and the one taking void* is called.
+template <class T> struct TypeID { int id; };
+struct A { static TypeID<A> ID; };
+struct B { static TypeID<B> ID; };
+struct E { static TypeID<E> ID; };
+struct AB : A, B {};
+template <class X> struct Mix : X, AB {};
+TypeID<A> A::ID = {1};
+TypeID<B> B::ID = {2};
+TypeID<E> E::ID = {3};
+template <class T, class U = decltype(T::ID)> int add(T*) { TypeID<T>& id = T::ID; return id.id; }
+template <class T> int add(void*) { return 100; }
+int run() { return add<A>((A*)nullptr) + add<AB>((AB*)nullptr) * 10 + add<Mix<E>>((Mix<E>*)nullptr) * 1000; }

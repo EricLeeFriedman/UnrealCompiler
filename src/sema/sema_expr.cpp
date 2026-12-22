@@ -4028,6 +4028,12 @@ bool resolve_name(Typer* t, const Node& n, u32* decl, u32* inst) {
                         sema_report(s, n.tok, DiagSeverity::Error, DiagCode::NoMember);
                     }
                 }
+                if (found == Found::Yes && !conversion && name.kind == Tok::Identifier && member_in_unrelated_bases(s, c.a, c.d, ident)) {
+                    // A member two unrelated bases declare, "T::ID" of a class with several bases that each have
+                    // "static ... ID": the name is ambiguous, so a substitution that writes it fails.
+                    t->invalid = true;
+                    return false;
+                }
                 if (found == Found::Yes && conversion) {
                     // (Of several conversion functions, which one the type names is not told here.)
                     const Decl& cd = s->p->decls.data[*decl];

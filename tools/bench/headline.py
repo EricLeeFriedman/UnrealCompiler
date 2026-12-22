@@ -6,11 +6,12 @@ build's exit. docs/benchmark-headline.md says how to prepare the machine and rea
   msvc      stock UBT, MSVC
   clang-cl  stock UBT, clang-cl 20.1.8
   ours      our build scheduler and frontend: UBT exports its actions, full_build.py plans them and
-            ucc-build runs the plan (full_build.py build --fallback)
+            ucc-build runs the plan (full_build.py build --fallback); with --package, the compiles
+            are the package's ucc.exe, and --backend says who makes the objects
 
     tools\bench\headline.bat state
     tools\bench\headline.bat run msvc --repeat 3
-    tools\bench\headline.bat run ours --repeat 3 [--history]
+    tools\bench\headline.bat run ours --repeat 3 [--history] [--package DIR [--backend ours]]
     tools\bench\headline.bat run all --repeat 3
     tools\bench\headline.bat check
 
@@ -70,15 +71,38 @@ def row_commands(args: argparse.Namespace, row: str, cfg: Dict[str, Any], v: "be
     py = sys.executable or "python"
     full_build = [py, str(HERE / "full_build.py"), "--work", str(work)]
     actions = work / "actions.json"
-    build = [*full_build, "build", "--jobs", str(args.jobs), "--fallback", "--ucc-build", args.ucc_build]
+    if args.package:
+        ucc_build = str(Path(args.package) / "Win64" / "ucc-build.exe")
+        plan = ["--package", args.package]
+        build = [*full_build, "build", "--jobs", str(args.jobs), "--ucc-build", ucc_build]
+    else:
+        plan = ["--ucc-frontend", args.ucc_frontend, "--clang", args.clang, "--clang-cl", args.clang_cl]
+        build = [*full_build, "build", "--jobs", str(args.jobs), "--fallback", "--ucc-build", args.ucc_build]
     if args.history:
         build += ["--history", str(Path(args.results) / "ucc-build-history.txt")]
     return [
         # UBT writes its action graph and runs UHT, building nothing.
         ("export", ubt(cfg, v, proj, "ours", [f"-WriteOutdatedActions={actions}", f"-Log={work / 'ubt-export.log'}"], args.jobs)),
-        ("plan", [*full_build, "plan", "--actions", str(actions), "--ucc-frontend", args.ucc_frontend, "--clang", args.clang, "--clang-cl", args.clang_cl]),
+        ("plan", [*full_build, "plan", "--actions", str(actions), *plan]),
         ("build", build),
     ]
+
+
+def package_env(args: argparse.Namespace, work: Path) -> Dict[str, str]:
+    """What the package's ucc.exe reads: the backend, and a log and an empty cache of the repetition's own."""
+    return {"UCC_BACKEND": args.backend, "UCC_FRONTEND_LOG": str(work / "frontend.log"), "UCC_CACHE_DIR": str(work / "cache")}
+
+
+def compiled_by(log: Path) -> Dict[str, int]:
+    """How many compiles each compiler and backend made, from ucc.exe's log (shim_main.cpp's frontend_log)."""
+    counts: Dict[str, int] = {}
+    if log.exists():
+        for line in log.read_text(encoding="utf-8", errors="replace").splitlines():
+            parts = line.split("\t")
+            if len(parts) >= 4:
+                who = ", ".join([parts[0], *([":".join(parts[3].split(":")[:2])] if parts[3].startswith("backend: ") else [])])
+                counts[who] = counts.get(who, 0) + 1
+    return counts
 
 
 def run_once(args: argparse.Namespace, row: str, rep: int, cfg: Dict[str, Any], v: "bench.Vars", proj: Dict[str, Any],
@@ -94,6 +118,9 @@ def run_once(args: argparse.Namespace, row: str, rep: int, cfg: Dict[str, Any], 
         runner.say(f"{row}: clean failed with exit code {code} ({folder / 'clean.log'})")
         return {"rep": rep, "ok": False, "wall_s": 0.0, "steps": [], "clean_exit_code": code}
     work = folder / "full-build"
+    with_package = row == "ours" and bool(args.package)
+    if with_package:
+        env = {**env, **package_env(args, work)}
     steps = []
     total = 0.0
     ok = True
@@ -108,7 +135,11 @@ def run_once(args: argparse.Namespace, row: str, rep: int, cfg: Dict[str, Any], 
             break
     runner.say(f"{row}, repetition {rep}: {'ok' if ok else 'FAILED'} in {total:.1f} s"
                + "".join(f"; {s['step']} {s['wall_s']} s" for s in steps if len(steps) > 1))
-    return {"rep": rep, "ok": ok, "wall_s": round(total, 1), "steps": steps}
+    result = {"rep": rep, "ok": ok, "wall_s": round(total, 1), "steps": steps}
+    if with_package:
+        result["compiled_by"] = compiled_by(work / "frontend.log")
+        runner.say(f"{row}, repetition {rep}: compiled by {result['compiled_by']}")
+    return result
 
 
 def cmd_run(args: argparse.Namespace) -> int:
@@ -132,6 +163,8 @@ def cmd_run(args: argparse.Namespace) -> int:
         result = {"row": row, "project": proj["target"], "jobs": args.jobs, "history": bool(args.history and row == "ours"),
                   "repeat": args.repeat, "median_s": round(statistics.median(good), 1) if good else None, "reps": reps[row],
                   "machine": machine, "dry_run": args.dry_run}
+        if row == "ours" and args.package:
+            result.update({"package": args.package, "backend": args.backend})
         outs[row].mkdir(parents=True, exist_ok=True)
         (outs[row] / "results.json").write_text(json.dumps(result, indent=1), encoding="utf-8")
         if len(good) == args.repeat:
@@ -224,6 +257,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     r.add_argument("--ucc-build", default=str(REPO / "build" / "default" / "src" / "exec" / "Release" / "ucc-build.exe"))
     r.add_argument("--clang", default=r"C:\Program Files\LLVM\bin\clang.exe")
     r.add_argument("--clang-cl", default=r"C:\Program Files\LLVM\bin\clang-cl.exe")
+    r.add_argument("--package", metavar="DIR", help="ours: this package's ucc.exe and ucc-build.exe (docs/packaging.md), in place of the four programs above")
+    r.add_argument("--backend", choices=["llvm", "ours", "ours-only"], default="llvm", help="with --package: who makes the objects (UCC_BACKEND)")
     sub.add_parser("state", help="check the machine before a run")
     c = sub.add_parser("check", help="the built editor starts and quits, and passes the tests")
     c.add_argument("--tests", nargs="*", default=["System.Core"])

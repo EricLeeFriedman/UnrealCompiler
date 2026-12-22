@@ -487,9 +487,25 @@ def plan_actions(actions: List[Dict[str, Any]], work: Path, ucc_frontend: str, c
     return {"actions": out, "ours": ours, "kept_compiles": kept - len(stubs), "share": groups, "pch": images, "stubs": stubs}
 
 
+def plan_with_package(actions: List[Dict[str, Any]], package: Path) -> List[Dict[str, Any]]:
+    """The build as the package makes it (docs/packaging.md): every clang-cl compile, PCHs too, is
+    one ucc.exe with the same arguments. ucc.exe makes the object with the backend UCC_BACKEND names,
+    and gives clang-cl what it cannot compile."""
+    ucc = str(package / "Win64" / "toolchain" / "bin" / "ucc.exe")
+    return [dict(a, CommandPath=ucc) if a.get("Type") == "Compile" and "clang-cl" in ntpath.basename(a.get("CommandPath", "")).lower() else a
+            for a in actions]
+
+
 def cmd_plan(args) -> int:
     work = Path(args.work)
     exported = json.loads(Path(args.actions).read_text(encoding="utf-8-sig"))
+    if args.package:
+        plan = dict(exported, Actions=plan_with_package(exported["Actions"], Path(args.package).resolve()))
+        work.mkdir(parents=True, exist_ok=True)
+        (work / "plan.json").write_text(json.dumps(plan, indent=1), encoding="utf-8")
+        compiles = sum(1 for a, b in zip(exported["Actions"], plan["Actions"]) if a is not b)
+        print(f"{compiles} compiles by the package's ucc.exe, {sum(1 for a in plan['Actions'] if a.get('Type') == 'Link')} links")
+        return 0
     try:
         planned = plan_actions(exported["Actions"], work, str(Path(args.ucc_frontend).resolve()), args.clang, args.clang_cl, args.debug_info,
                                share=args.share_inline or args.share_profile, share_declare_over=args.share_declare_over, pch=args.pch,
@@ -722,6 +738,7 @@ def main() -> int:
     p.add_argument("--ucc-frontend", "--sema-dump", default=str(REPO / "build" / "release" / "bin" / ("ucc-frontend.exe" if os.name == "nt" else "ucc-frontend")))
     p.add_argument("--clang", default=r"C:\Program Files\LLVM\bin\clang.exe", help="the LLVM step (our module to an object)")
     p.add_argument("--clang-cl", default=r"C:\Program Files\LLVM\bin\clang-cl.exe", help="lists each compile's predefined macros")
+    p.add_argument("--package", metavar="DIR", help="every compile is one run of this package's ucc.exe (plan_with_package); the options below do not apply")
     p.add_argument("--debug-info", action="store_true", help="modules with debug info (six times the disk)")
     p.add_argument("--share-inline", action="store_true", help="each DLL compiles its shared inline functions once (share_inline.py)")
     p.add_argument("--share-profile", action="store_true",

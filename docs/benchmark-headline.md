@@ -127,6 +127,14 @@ measured separately ([full-build.md](full-build.md)). `<work>` is the repetition
 `full-build` folder (below). `build.json` there has the build's own wall time, the frontend
 pass's, and how many compiles went back to clang-cl.
 
+**With a package.** `run ours --package <folder>` builds as the shipped package does
+([packaging.md](packaging.md)): each clang-cl compile, PCHs included, is one run of the package's
+`ucc.exe` with the same arguments, under the package's `ucc-build.exe`. That is our full setup: the
+frontend starts from shared PCH images and hands its module on in memory. `--backend ours` has our own
+backend make the objects (`UCC_BACKEND=ours`, [self-host.md](self-host.md#the-switch)); the default is
+LLVM. `results.json` then counts who made the objects under `compiled_by`, and each repetition has its
+own log and starts with an empty cache. Make the package with `tools\package\make_package.py`.
+
 **With history.** `run ours --history` passes `--history <results>\ucc-build-history.txt` to
 ucc-build (both of `build`'s passes). ucc-build then orders its actions by the times of earlier
 runs and adds this run's times to the file. Report such a run as "with history" and say how many

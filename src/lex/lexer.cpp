@@ -152,28 +152,43 @@ static bool is_identifier_code_point(u32 cp) {
     return true;
 }
 
-// \uXXXX or \UXXXXXXXX at `p`. Returns its length if it names an identifier character, else 0.
-static u32 identifier_ucn(const char* p) {
-    if (p[0] != '\\' || (p[1] != 'u' && p[1] != 'U')) return 0;
-    u32 digits = p[1] == 'u' ? 4 : 8;
+// \uXXXX or \UXXXXXXXX at `p`, with any backslash-newlines among its characters (a UCN written over
+// several lines, which line splicing joins). Returns the bytes it takes up if it names an
+// identifier character, else 0; `*plain` is whether it has no splice in it.
+static u32 identifier_ucn(const char* p, bool* plain) {
+    u32 total = 0;
+    u32 size = 0;
+    if (*p != '\\') return 0;
+    total = 1;
+    char kind = peek(p + total, &size);
+    if (kind != 'u' && kind != 'U') return 0;
+    bool clean = size == 1;
+    total += size;
+    u32 digits = kind == 'u' ? 4 : 8;
     u32 value = 0;
     for (u32 i = 0; i < digits; ++i) {
-        char c = p[2 + i];
+        char c = peek(p + total, &size);
         u32 d = 0;
         if (c >= '0' && c <= '9') d = static_cast<u32>(c - '0');
         else if (c >= 'a' && c <= 'f') d = static_cast<u32>(c - 'a') + 10;
         else if (c >= 'A' && c <= 'F') d = static_cast<u32>(c - 'A') + 10;
         else return 0;
+        if (size != 1) clean = false;
+        total += size;
         value = value << 4 | d;
     }
-    return value >= 0xA0 && value <= 0x10FFFF && is_identifier_code_point(value) ? 2 + digits : 0;
+    if (value < 0xA0 || value > 0x10FFFF || !is_identifier_code_point(value)) return 0;
+    *plain = clean;
+    return total;
 }
 
 // A UCN or a UTF-8 identifier character at the cursor, if there is one.
 static bool eat_extended_identifier_char(Cursor* c) {
     u32 n = 0;
+    bool plain = true;
     if (*c->p == '\\') {
-        n = identifier_ucn(c->p);
+        n = identifier_ucn(c->p, &plain);
+        if (n != 0 && !plain) c->flags |= kTokNeedsCleaning;
     } else if (static_cast<u8>(*c->p) >= 0x80) {
         u32 cp = 0;
         n = utf8_decode(c->p, &cp);
@@ -663,8 +678,10 @@ void lex_file(Array<Token>* out, Str text) {
 
         case '\\': {
             // Only a UCN that names an identifier character starts a token here.
-            u32 ucn = identifier_ucn(c.p - 1);
+            bool plain = true;
+            u32 ucn = identifier_ucn(c.p - 1, &plain);
             if (ucn) {
+                if (!plain) c.flags |= kTokNeedsCleaning;
                 c.p += ucn - 1;
                 lex_identifier_continue(&c);
                 kind = Tok::Identifier;

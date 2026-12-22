@@ -109,6 +109,7 @@ cpp/pr53690.C
 cpp/pragma-float-const-decimal64-1.C
 cpp/string-2.C
 cpp/stringop-1.C
+cpp/ucn-2.C
 cpp0x/Wdtor1.C
 cpp0x/Wliteral-suffix2.C
 cpp0x/Wnarrowing9.C

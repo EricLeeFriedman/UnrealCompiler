@@ -11281,6 +11281,13 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
                     !(site_scope.flags & kScopeTemplated) && t->body_inst == 0) {
                     function = t->function;
                 }
+                if (function == 0 && inside == 0 && site.kind == DeclKind::Typedef && site_scope.kind == ScopeKind::Namespace && !(site.flags & kDeclLocal) &&
+                    (site.flags & kDeclTemplated) && !(site_scope.flags & kScopeTemplated)) {
+                    // (Or an alias template's, "template <class T> using L = decltype([] { ... });": each
+                    // instance's lambda is a class of its own, which cl.exe numbers by when it first needs
+                    // it. Ours is told apart by the instance and is this object file's alone.)
+                    function = t->function;
+                }
                 if (function == 0 && inside != 0) {
                     // (A lambda in the body of one in such an initializer: named, as that one is,
                     // with the variable, counted through its whole initializer.)

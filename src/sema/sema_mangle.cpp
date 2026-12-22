@@ -1703,7 +1703,11 @@ bool put_type(Mangler* m, QualType type, bool is_parameter) {
                 // file, as cl.exe does), "<lambda_N>" where a type is named at namespace scope.
                 char text[32] = {};
                 bool in_function = fd.kind == DeclKind::Function;
-                int len = std::snprintf(text, sizeof(text), in_function ? "<lambda_%u_>" : "<lambda_%u>", in_decltype);
+                // (An alias template's: told apart by its instance, "<lambda_N_I>", which only this object
+                // file's names, internal.)
+                bool of_alias_template = !in_function && (fd.flags & kDeclTemplated) != 0 && c.d != 0;
+                int len = of_alias_template ? std::snprintf(text, sizeof(text), "<lambda_%u_%u>", in_decltype, c.d)
+                                            : std::snprintf(text, sizeof(text), in_function ? "<lambda_%u_>" : "<lambda_%u>", in_decltype);
                 char* kept = static_cast<char*>(arena_push(&s->arena, static_cast<u64>(len), 1));
                 std::memcpy(kept, text, static_cast<u64>(len));
                 put(m, 'V');

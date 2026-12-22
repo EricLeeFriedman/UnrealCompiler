@@ -11,6 +11,7 @@ as the backend under test and LLVM at `-O2` as the reference.
 |---|---|
 | `tools/backend/split_module.py` | Splits one LLVM IR module into two that link in its place |
 | `tools/backend/bisect_backends.py` | Narrows a failure to a module, then to a function |
+| `tools/backend/hybrid.py` | An Unreal build with some modules from our backend, and the bisector on it |
 | `tools/backend/fuzz.py` | Random C programs from Csmith and YARPGen through both backends |
 
 A backend, to all three, is a command that makes an object from a module, with `{in}` and `{out}`
@@ -83,6 +84,27 @@ How a mixture is tested is one of:
 Objects are kept under `<work>/objects` by backend and module text, so nothing is compiled twice.
 The result is printed and written to `<work>/result.json`, and `<work>/repro` holds the two
 modules of the final split.
+
+## A real build
+
+`tools/backend/hybrid.py` does the same in an Unreal build. It starts from a build of
+[`full_build.py`](full-build.md#the-build-itself-windows) whose modules and objects are still on disk, and swaps
+objects: our backend compiles the modules chosen, and only the links that read an object that
+changed run again. The frontend does not run.
+
+```
+python tools/backend/hybrid.py set --ours 1%
+python tools/backend/hybrid.py set --ours link:UnrealEditor-Core
+python tools/backend/hybrid.py set --ours none
+python tools/backend/hybrid.py bisect --ours 10% --check "python tools/bench/full_build.py check --engine <engine> --project <project>"
+```
+
+- **Which modules.** `all`, `none`, a share (10% includes the modules of 1%), all those of a DLL, a module's name or a file
+  of them. The rest come from LLVM.
+- **A failure** goes to `bisect`, with any command that shows it. It ends with the function, the two halves of its module,
+  and the build as LLVM made it.
+- **Nothing falls back in silence.** `set` lists each module our backend refuses and ends with status 1. Modules our
+  frontend left functions out of stay with the compiler they had, and are counted.
 
 ## Fuzzing
 

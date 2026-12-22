@@ -1,0 +1,21 @@
+template <class T> struct Ref { using type = T; };
+template <class T, class... A> concept Constructs = __is_constructible(T, A...);
+template <bool C> struct It {
+    It() = default;
+    It(It<!C>) requires C;
+    It(It&&) = default;
+};
+struct N { N() = default; N(N&&) = default; };
+struct O { O(N); };
+struct P { P(int, N); };
+int run() {
+    int r = 0;
+    if (__is_constructible(O, N)) r += 1;
+    if (__is_constructible(O, N&)) r += 10;
+    if (__is_constructible(O, N&&)) r += 100;
+    if (__is_constructible(It<true>, It<false>)) r += 1000;
+    if (__is_constructible(It<true>, It<false>&)) r += 10000;
+    if (__is_constructible(P, int, N)) r += 100000;
+    if (__is_constructible(P, int, N&)) r += 1000000;
+    return r;
+}

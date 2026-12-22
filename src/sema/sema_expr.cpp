@@ -6567,22 +6567,7 @@ static QualType static_member_class(Typer* t) {
 // still the one chosen ([over.best.ics]: the conversion is an identity whatever the copy does).
 static void judge_by_value_copies(Typer* t, const OverloadResult& r, const Expr* args, u32 argc) {
     if (!t->judging || t->invalid || r.decl == 0) return;
-    Sema* s = t->s;
-    QualType chosen_type = decl_type(s, r.decl, r.inst);
-    if (chosen_type == 0 || is_unresolved(s, chosen_type)) return;
-    const Type ft = canonical_type(s, chosen_type);
-    if (ft.kind != TypeKind::Function) return;
-    for (u32 i = 0; i < argc && i < ft.c; ++i) {
-        if (args[i].type == 0 || is_unresolved(s, args[i].type) || args[i].is_list || args[i].category == kPrvalue) continue;
-        const QualType param = canonical(s, s->type_lists.data[ft.b + i]);
-        const Type pc = type_of(s, param);
-        const Type ac = canonical_type(s, args[i].type);
-        if (pc.kind != TypeKind::Record || ac.kind != TypeKind::Record || pc.a != ac.a || pc.d != ac.d) continue;
-        if (class_copy_deleted_by_members(s, pc.a, pc.d) || class_constructible_from(s, param & ~kQualMask, args[i]) == 0) {
-            t->invalid = true;
-            return;
-        }
-    }
+    if (by_value_copy_impossible(t->s, r, args, argc)) t->invalid = true;
 }
 
 // Where validity is judged: an argument of a class bound to a parameter of one of its direct bases (by value or by

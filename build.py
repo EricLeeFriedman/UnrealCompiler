@@ -70,7 +70,7 @@ COMPONENTS = {
     "ir": (["src/ir/ir_emit.cpp"], ["sema"]),
     "server_core": (["src/server/" + f for f in ("args.cpp", "cc_args.cpp", "client.cpp", "config.cpp", "os_posix.cpp",
                                                  "os_win32.cpp", "protocol.cpp")], ["base"]),
-    "cc": (["src/server/cc_compile.cpp", "src/server/cc_share.cpp"], ["server_core", "sema", "ir"]),
+    "cc": (["src/server/cc_compile.cpp", "src/server/cc_share.cpp"], ["server_core", "sema", "ir", "backend"]),
     # Our own backend (docs/backend.md): the IR, its reader, printer and verifier.
     "backend": (["src/backend/" + f for f in ("ir.cpp", "ir_print.cpp", "ir_read.cpp", "ir_verify.cpp", "interp.cpp", "coff.cpp",
                                               "compile.cpp", "x64.cpp", "codegen.cpp", "cg_analyze.cpp", "cg_call.cpp", "cg_intrinsic.cpp",
@@ -500,6 +500,8 @@ def tests(bin_dir, info, out):
     t["ucc_protocol"] = ([b("ucc_protocol_test")], {})
     t["ucc_end_to_end"] = ([py, str(REPO / "tests/server/end_to_end_test.py"), "--server", b("ucc-server"),
                             "--shim", b("ucc-shim"), "--compiler", b("ucc_fake_compiler")], {})
+    t["ucc_backend_switch"] = ([py, str(REPO / "tests/server/backend_switch_test.py"), "--server", b("ucc-server"), "--shim", b("ucc-shim"),
+                                "--compiler", b("ucc_fake_compiler"), "--objrun", b("ucc-objrun")], {})
     t["ucc_passthrough_check"] = ([py, "-m", "unittest", "discover", "-s", str(REPO / "tools/ubt"), "-v"],
                                   {"env": {"UCC_TEST_SERVER": b("ucc-server"), "UCC_TEST_SHIM": b("ucc-shim"),
                                            "UCC_TEST_COMPILER": b("ucc_fake_compiler"),

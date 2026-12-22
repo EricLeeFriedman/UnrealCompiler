@@ -10,6 +10,9 @@
 //                                                generate code for a module and write its object
 //                                                (--no-handlers: functions that catch or clean up are
 //                                                made without that, for the test runner, which does not unwind)
+//   ucc-backend times [--no-handlers] [--repeat N] -o <out.obj> <module.ll> ...
+//                                                the same, printing what each step took for each module
+//                                                (tools/backend/compare_cost.py)
 //   ucc-backend object-stubs <module.ll> -o <out.obj> ...
 //                                                write the module's object with a `ret` for every function
 //
@@ -40,6 +43,7 @@ int usage() {
                     "       ucc-backend roundtrip <module.ll> ...\n"
                     "       ucc-backend print <module.ll> -o <out.ll>\n"
                     "       ucc-backend compile <module.ll> -o <out.obj> ...\n"
+                    "       ucc-backend times [--no-handlers] [--repeat N] -o <out.obj> <module.ll> ...\n"
                     "       ucc-backend bench [--repeat N] <module.ll> ...\n");
     return 1;
 }
@@ -85,6 +89,9 @@ int main(int argc, char** argv) {
     }
     argv = expand_arguments(&arguments, &argc, argv);
     if (argc < 3) return usage();
+    const char* command = argv[1];
+    if (strcmp(command, "compile") == 0 || strcmp(command, "object-stubs") == 0) return compile_main(command[0] == 'o', argc - 2, argv + 2);
+    if (strcmp(command, "times") == 0) return times_main(argc - 2, argv + 2);
     Module* m = nullptr;
     if (!arena_init(&files, {.reserve_size = gigabytes(64), .commit_chunk = megabytes(4), .name = "module text"}) ||
         !arena_init(&scratch, {.reserve_size = gigabytes(16), .commit_chunk = megabytes(1), .name = "backend scratch"})) {
@@ -96,9 +103,7 @@ int main(int argc, char** argv) {
         fprintf(stderr, "ucc-backend: cannot reserve memory\n");
         return 1;
     }
-    const char* command = argv[1];
     int status = 0;
-    if (strcmp(command, "compile") == 0 || strcmp(command, "object-stubs") == 0) return compile_main(command[0] == 'o', argc - 2, argv + 2, m, &files, &scratch);
     if (strcmp(command, "check") == 0 || strcmp(command, "print") == 0 || strcmp(command, "roundtrip") == 0) {
         bool print = strcmp(command, "print") == 0;
         bool roundtrip = strcmp(command, "roundtrip") == 0;

@@ -1,0 +1,27 @@
+// "[&Args...]" of a constructor template's empty pack, then of a pack of one: the second closure
+// holds a reference, and is passed to the other constructor whole (Unreal's TStaticArray).
+struct in_place_t {};
+template <class E> struct pair {
+    E elements[2];
+    template <class... A> explicit pair(in_place_t place, A &&...args) : pair(place, 0, [&args...](int) { return E(args...); }) {}
+private:
+    template <class G> pair(in_place_t, int first, G make) : elements{make(first), make(1)} {}
+};
+struct value {
+    int v;
+    value() : v(1) {}
+    value(int i) : v(i) {}
+};
+struct holds_none {
+    pair<value> held;
+    holds_none() : held(in_place_t()) {}
+};
+struct holds_one {
+    pair<value> held;
+    holds_one(int i) : held(in_place_t(), i) {}
+};
+int run() {
+    holds_none a;
+    holds_one b(20);
+    return a.held.elements[0].v + b.held.elements[0].v + b.held.elements[1].v;
+}

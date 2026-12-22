@@ -2588,22 +2588,11 @@ Passing param_passing(const Module* m, Sema* s, QualType type) {
     if (type == 0 || is_unresolved(s, type) || canonical_type(s, type).kind != TypeKind::Closure) return param_passing(s, type);
     const Type c = canonical_type(s, type);
     Passing pass = {};
-    // (The lambda's info is by the instance its body is typed in, which for one written in a
-    // constructor's member initializer may not be the one its closure type names: then the
-    // only info of that lambda.)
-    u32 exact = 0;
-    u32 by_node = 0;
-    u32 nodes = 0;
+    // (Of the instance the closure's type names: the same lambda in another instance may capture
+    // something else, as "[&Args...]" does of another pack.)
     for (u32 i = 0; i < m->lambdas.count; ++i) {
         const LambdaInfo& info = m->lambdas.data[i];
-        if (info.node != c.a || info.remote) continue;
-        if (info.inst == c.d && info.bind == c.b) exact = i + 1;
-        by_node = i + 1;
-        ++nodes;
-    }
-    u32 chosen = exact != 0 ? exact : nodes == 1 ? by_node : 0;
-    for (u32 i = chosen != 0 ? chosen - 1 : m->lambdas.count; i < m->lambdas.count; ++i) {
-        const LambdaInfo& info = m->lambdas.data[i];
+        if (info.node != c.a || info.inst != c.d || info.bind != c.b || info.remote) continue;
         pass.size = info.size;
         pass.align = info.align;
         // (One that holds objects is passed as such a class is: in a register where each
@@ -2636,7 +2625,7 @@ Passing result_passing(const Module* m, Sema* s, QualType type, bool with_this) 
     bool captures = with_this;
     for (u32 i = 0; i < m->lambdas.count && !captures; ++i) {
         const LambdaInfo& info = m->lambdas.data[i];
-        if (info.node == c.a && !info.remote) captures = info.capture_count != 0 || info.this_offset != kNoThis || info.pack_count != 0;
+        if (info.node == c.a && info.inst == c.d && info.bind == c.b && !info.remote) captures = info.capture_count != 0 || info.this_offset != kNoThis || info.pack_count != 0;
     }
     if (captures) {
         pass.how = kPassAddress;

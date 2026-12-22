@@ -1270,6 +1270,7 @@ cpp0x/sfinae38.C
 cpp0x/sfinae39.C
 cpp0x/sfinae4.C
 cpp0x/sfinae40.C
+cpp0x/sfinae41.C
 cpp0x/sfinae42.C
 cpp0x/sfinae43.C
 cpp0x/sfinae44.C
@@ -2534,6 +2535,7 @@ cpp2a/nontype-class58.C
 cpp2a/nontype-class59.C
 cpp2a/nontype-class6.C
 cpp2a/nontype-class60.C
+cpp2a/nontype-class61.C
 cpp2a/nontype-class62.C
 cpp2a/nontype-class63.C
 cpp2a/nontype-class63a.C

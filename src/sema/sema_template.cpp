@@ -1623,6 +1623,7 @@ bool deduce_from_argument(Deduction* d, QualType param, const Expr& arg) {
         // (More than one base that deduces differently: no deduction, [temp.deduct.call]/4.3.)
         TArg first_found[kMaxParams];  // plain-data-ok: copied from the slots when a base deduces
         bool found = false;
+        Entity found_base = {};
         for (u32 next = 0; next < count; ++next) {
             u32 def = 0;
             u32 env = 0;
@@ -1640,10 +1641,24 @@ bool deduce_from_argument(Deduction* d, QualType param, const Expr& arg) {
                     bool ok = deduce_type(d, pattern, pointers ? type_pointer(s, base) | qt_quals(from) : base, 0);
                     if (ok && !found) {
                         found = true;
+                        found_base = Entity{bases[i].decl, bases[i].inst};
                         std::memcpy(static_cast<void*>(first_found), d->slots, sizeof(first_found));
                     } else if (ok && std::memcmp(first_found, d->slots, sizeof(first_found)) != 0) {
-                        std::memcpy(static_cast<void*>(d->slots), saved, sizeof(saved));
-                        return false;
+                        // (One a base of the other: the derived one is what is meant, [temp.deduct.call]/4.3 as CWG 2303 has it.)
+                        Entity now = Entity{bases[i].decl, bases[i].inst};
+                        bool now_is_base = false;
+                        bool found_is_base = false;
+                        Why base_why = Why::None;
+                        bool known = is_base_of(s, now, found_base, &now_is_base, &base_why, 0) && is_base_of(s, found_base, now, &found_is_base, &base_why, 0);
+                        if (known && now_is_base) {
+                            // (the one found stays)
+                        } else if (known && found_is_base) {
+                            found_base = now;
+                            std::memcpy(static_cast<void*>(first_found), d->slots, sizeof(first_found));
+                        } else {
+                            std::memcpy(static_cast<void*>(d->slots), saved, sizeof(saved));
+                            return false;
+                        }
                     }
                     std::memcpy(static_cast<void*>(d->slots), saved, sizeof(saved));
                 }

@@ -56,11 +56,11 @@ L0:
   %v38 = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8
   store ptr %a0, ptr %v38, align 8
-  %t0 = load ptr, ptr %this.addr, align 8
-  %t1 = load ptr, ptr %v38, align 8
-  %t2 = getelementptr inbounds i8, ptr %t1, i64 8
-  %t3 = call ptr @"??B?$OPtr@UEffect@@@@QEBAPEAUEffect@@XZ"(ptr %t2)
-  %t4 = call ptr @"??4Reverb@@QEAAAEAU0@PEAUEffect@@@Z"(ptr %t0, ptr %t3)
+  %t0 = load ptr, ptr %v38, align 8
+  %t1 = getelementptr inbounds i8, ptr %t0, i64 8
+  %t2 = call ptr @"??B?$OPtr@UEffect@@@@QEBAPEAUEffect@@XZ"(ptr %t1)
+  %t3 = load ptr, ptr %this.addr, align 8
+  %t4 = call ptr @"??4Reverb@@QEAAAEAU0@PEAUEffect@@@Z"(ptr %t3, ptr %t2)
   ret void
 }
 

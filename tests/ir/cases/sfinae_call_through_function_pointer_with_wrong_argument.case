@@ -1,0 +1,6 @@
+template <typename T> struct make { static T&& it(); };
+void (*pf)(int&) = 0;
+template <typename T>
+int bar(T const& x, decltype(pf(make<T const&>::it()))* = 0) { return 1; }
+int bar(...) { return 0; }
+int run() { return bar(42) == 0 ? 7 : 0; }

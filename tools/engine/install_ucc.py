@@ -88,6 +88,12 @@ EDITS = [
     Edit("System/HotReload.cs", '"clang-cl.exe"',
          ["\t\t\t\t\t\t|| Action.CommandPath.GetFileName().Equals(UccPackage.CompilerFileName, StringComparison.OrdinalIgnoreCase) " + MARKER],
          within="// Update dependency file path for cl or clang-cl", why="live coding's dependency files"),
+    # 14 in docs/ubt-compiler-ucc.md. What UBT records for each compile (its "producing attributes", with the command line):
+    #    ucc.exe reports clang's version (20.1.8) whatever the package, so without the package's own
+    #    version a new package would recompile nothing and the old package's objects would stay.
+    Edit("Platform/Windows/VCCompileAction.cs", "CompilerVersion = environment.CompilerVersion.ToString();",
+         ["\t\t\tif (CompilerType == WindowsCompiler.Ucc) { CompilerVersion = UccPackage.CompileVersion(CompilerVersion, environment.CompilerPath); } " + MARKER],
+         within="public VCCompileAction(VCEnvironment environment)", why="a new package recompiles"),
     # 8. Its own intermediate folders (<Target>Ucc, as IWYU builds get <Target>IWYU), so Ucc and
     #    MSVC objects never overwrite each other and switching compilers rebuilds nothing.
     Edit("Configuration/UEBuildTarget.cs", "ProfilingCompile,",

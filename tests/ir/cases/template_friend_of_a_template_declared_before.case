@@ -1,0 +1,32 @@
+// A template friend of a base class names a template declared before it: that friend still reaches the private destructor.
+template<bool C, class T> struct enable_if {};
+template<class T> struct enable_if<true, T> { typedef T type; };
+
+template<typename A, typename B> struct Pair;
+
+template<typename U1, typename U2> class PairBase {
+    template<typename T1, typename T2> friend struct Pair;
+    PairBase() = default;
+    ~PairBase() = default;
+    PairBase(const PairBase&) = default;
+    PairBase& operator=(const PairBase&) = delete;
+};
+
+template<typename A, typename B>
+struct Pair : public PairBase<A, B> {
+    A first;
+    B second;
+    constexpr Pair(const Pair&) = default;
+    constexpr Pair(Pair&&) = default;
+    constexpr Pair(A a, B b) : first(a), second(b) {}
+};
+
+template<typename T>
+typename enable_if<__is_constructible(Pair<int, int>, T), int>::type sum(T&& p) {
+    return p.first + p.second;
+}
+
+int run() {
+    Pair<int, int> p(3, 4);
+    return sum(p);
+}

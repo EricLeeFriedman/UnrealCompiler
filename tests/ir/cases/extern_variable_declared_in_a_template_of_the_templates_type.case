@@ -1,0 +1,20 @@
+int counter;
+int table[3];
+template <typename T> int g(T v) {
+  extern int counter;
+  extern T table[3];
+  ++counter;
+  table[0] = v;
+  return counter + table[0];
+}
+template <int n> void bump() {
+  extern int counter;
+  extern int several[n];
+  several[0] = n;
+  ++counter;
+}
+int several[4];
+int run() {
+  bump<4>();
+  return g(2);
+}

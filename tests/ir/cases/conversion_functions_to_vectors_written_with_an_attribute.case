@@ -1,0 +1,12 @@
+struct Holder {
+  __attribute__((vector_size(16))) char bytes;
+  operator __attribute__((vector_size(16))) short (void) { return (__attribute__((vector_size(16))) short) bytes; }
+  operator __attribute__((vector_size(16))) unsigned int (void) { return (__attribute__((vector_size(16))) unsigned int) bytes; }
+};
+int run() {
+  Holder h;
+  h.bytes = (__attribute__((vector_size(16))) char){1, 0, 2, 0, 3, 0, 4, 0, 5, 0, 6, 0, 7, 0, 8, 0};
+  __attribute__((vector_size(16))) short s = (__attribute__((vector_size(16))) short) h;
+  __attribute__((vector_size(16))) unsigned int u = (__attribute__((vector_size(16))) unsigned int) h;
+  return s[1] + s[7] + (int) u[0];
+}

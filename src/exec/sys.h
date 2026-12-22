@@ -37,8 +37,31 @@ Str temp_dir(Arena* arena);
 // wide command line, because `argv` has already been converted to the ANSI code page.
 Slice<Str> program_args(Arena* arena, int argc, char** argv);
 
-// How many actions to run at once when not told: one per physical core, as UBT does.
-u32 default_job_count();
+// The processor's cores, across all processor groups: `physical` counts each core once however
+// many hardware threads it has (0 where the system does not say), `logical` counts the hardware
+// threads.
+struct CpuCores {
+    u32 physical;
+    u32 logical;
+};
+UC_ASSERT_PLAIN_DATA(CpuCores);
+
+CpuCores cpu_cores();
+
+// How many actions to run at once when not told: one per physical core, as UBT does; one per
+// logical core where the physical cores are not known.
+inline u32 default_job_count() {
+    CpuCores cores = cpu_cores();
+    return cores.physical ? cores.physical : cores.logical;
+}
+
+// The default ceiling of the adaptive job count: two per logical core. The controller only
+// climbs while the CPU has idle time, so this is reached only when actions spend much of their
+// time waiting.
+inline u32 default_max_job_count() { return cpu_cores().logical * 2; }
+
+// Physical memory, in bytes. 0 where it is not measured.
+u64 physical_memory_bytes();
 
 // Reads what is available on this process's standard input, waiting for some: the byte count,
 // 0 at the end of input, -1 on an error.
@@ -79,6 +102,18 @@ void cond_wake_all(Cond* cond);
 
 // How much of physical memory is in use, 0 to 100. 0 where it is not measured.
 u32 memory_load_percent();
+
+// Processor time of the whole machine, every process and every logical core, since it started:
+// `busy` is the part spent running anything, `total` adds the idle time. Two readings apart give
+// how busy the CPU was in between. Both in the system's own units.
+struct CpuTimes {
+    u64 busy;
+    u64 total;
+};
+UC_ASSERT_PLAIN_DATA(CpuTimes);
+
+// False where it is not measured.
+bool cpu_times(CpuTimes* times);
 
 // ---------------------------------------------------------------- child processes
 

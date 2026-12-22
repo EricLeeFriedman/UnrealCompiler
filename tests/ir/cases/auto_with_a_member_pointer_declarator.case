@@ -1,0 +1,10 @@
+struct A {
+    int f() { return 3; }
+    int v = 4;
+};
+int run() {
+    auto (A::*fp)() = &A::f;
+    auto (A::*dp) = &A::v;
+    A a;
+    return (a.*fp)() + a.*dp;
+}

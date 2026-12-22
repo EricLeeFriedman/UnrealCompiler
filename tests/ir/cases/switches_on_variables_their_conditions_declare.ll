@@ -54,7 +54,7 @@ L0:
   store ptr %v28, ptr %m1, align 8
   call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m0, ptr align 8 %m1, i64 8, i1 false)
   %t0 = load i64, ptr %m0, align 8
-  %t1 = call i32 @"??$each@V<lambda_1>@?0??switches@@YAHXZ@@@YAHV<lambda_1>@?0??switches@@YAHXZ@@Z"(i64 %t0)
+  %t1 = call i32 @"??$each@V<lambda_1>@?1??switches@@YAHXZ@@@YAHV<lambda_1>@?1??switches@@YAHXZ@@Z"(i64 %t0)
   %t2 = load i32, ptr %v28, align 4
   %t3 = add nsw i32 %t2, %t1
   store i32 %t3, ptr %v28, align 4
@@ -138,7 +138,7 @@ L3:
 
 $"?get@M@@QEBA?AW4Op@@H@Z" = comdat any
 
-define linkonce_odr dso_local i32 @"??$each@V<lambda_1>@?0??switches@@YAHXZ@@@YAHV<lambda_1>@?0??switches@@YAHXZ@@Z"(i64 %a0) comdat {
+define linkonce_odr dso_local i32 @"??$each@V<lambda_1>@?1??switches@@YAHXZ@@@YAHV<lambda_1>@?1??switches@@YAHXZ@@Z"(i64 %a0) comdat {
 L0:
   %v21 = alloca [8 x i8], align 8
   %v24 = alloca [4 x i8], align 4
@@ -171,7 +171,7 @@ L4:
   ret i32 %t8
 }
 
-$"??$each@V<lambda_1>@?0??switches@@YAHXZ@@@YAHV<lambda_1>@?0??switches@@YAHXZ@@Z" = comdat any
+$"??$each@V<lambda_1>@?1??switches@@YAHXZ@@@YAHV<lambda_1>@?1??switches@@YAHXZ@@Z" = comdat any
 
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 

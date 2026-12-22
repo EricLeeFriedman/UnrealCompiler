@@ -31,7 +31,7 @@ jobs:
           if [ "${{ github.event_name }}" = "pull_request" ]; then base="${{ github.event.pull_request.base.sha }}"; else base="${{ github.event.before }}"; fi
           if ! git cat-file -e "$base^{commit}" 2>/dev/null; then echo "build=true" >> "$GITHUB_OUTPUT"; echo "package=true" >> "$GITHUB_OUTPUT"; exit 0; fi
           changed="$(git diff --name-only "$base" HEAD)"
-          if echo "$changed" | grep -qE '^(src/|tests/|tools/lint/|tools/backend/|build\.py$|\.github/workflows/ci\.yml$)'; then
+          if echo "$changed" | grep -qE '^(src/|tests/|tools/lint/|tools/backend/|tools/profile/|build\.py$|\.github/workflows/ci\.yml$)'; then
             echo "build=true" >> "$GITHUB_OUTPUT"
           else
             echo "build=false" >> "$GITHUB_OUTPUT"
@@ -257,7 +257,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.build == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@v4
       - uses: actions/cache@v4
@@ -277,6 +277,16 @@ jobs:
         run: |
           python3 tests/conformance/conformance.py run singlesource --cache ~/conformance-cache --ucc-frontend build/bin/ucc-frontend --out singlesource.json
           python3 tests/conformance/conformance.py check singlesource.json
+      - name: llvm-test-suite MultiSource
+        if: always()
+        run: |
+          python3 tests/conformance/conformance.py run multisource --cache ~/conformance-cache --ucc-frontend build/bin/ucc-frontend --out multisource.json
+          python3 tests/conformance/conformance.py check multisource.json
+      - name: llvm-test-suite MultiSource C++
+        if: always()
+        run: |
+          python3 tests/conformance/conformance.py run multisource-cxx --cache ~/conformance-cache --ucc-frontend build/bin/ucc-frontend --out multisource-cxx.json
+          python3 tests/conformance/conformance.py check multisource-cxx.json
       - name: clang -verify
         if: always()
         run: |
@@ -287,6 +297,31 @@ jobs:
         run: |
           python3 tests/conformance/conformance.py run clang-accept --cache ~/conformance-cache --ucc-frontend build/bin/ucc-frontend --out clang-accept.json
           python3 tests/conformance/conformance.py check clang-accept.json
+      - name: clang, more valid code compiled
+        if: always()
+        run: |
+          python3 tests/conformance/conformance.py run clang-valid --cache ~/conformance-cache --ucc-frontend build/bin/ucc-frontend --out clang-valid.json
+          python3 tests/conformance/conformance.py check clang-valid.json
+      - name: LLVM's other test programs compiled
+        if: always()
+        run: |
+          python3 tests/conformance/conformance.py run programs --cache ~/conformance-cache --ucc-frontend build/bin/ucc-frontend --out programs.json
+          python3 tests/conformance/conformance.py check programs.json
+      - name: libc++'s own tests
+        if: always()
+        run: |
+          python3 tests/conformance/conformance.py run libcxx --cache ~/conformance-cache --ucc-frontend build/bin/ucc-frontend --out libcxx.json
+          python3 tests/conformance/conformance.py check libcxx.json
+      - name: GCC g++.dg, programs that run
+        if: always()
+        run: |
+          python3 tests/conformance/conformance.py run gxx-run --cache ~/conformance-cache --ucc-frontend build/bin/ucc-frontend --out gxx-run.json
+          python3 tests/conformance/conformance.py check gxx-run.json
+      - name: GCC g++.dg, valid code compiled
+        if: always()
+        run: |
+          python3 tests/conformance/conformance.py run gxx-accept --cache ~/conformance-cache --ucc-frontend build/bin/ucc-frontend --out gxx-accept.json
+          python3 tests/conformance/conformance.py check gxx-accept.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:

@@ -1,0 +1,58 @@
+// From continuable and function2: "std::is_convertible<proxy_continuable<Hint, Lambda>, function<...>>"
+// in a function template given the lambda: the class is no base of the other, and its
+// lambda base converts to no class, so the wrapper's constructor template decides.
+namespace std {
+template <class T> T&& declval();
+template <class T> T&& move(T& t) { return static_cast<T&&>(t); }
+template <bool B> struct bool_constant { static constexpr bool value = B; };
+using true_type = bool_constant<true>; using false_type = bool_constant<false>;
+template <bool B, class T = void> struct enable_if {};
+template <class T> struct enable_if<true, T> { using type = T; };
+template <bool B, class T = void> using enable_if_t = typename enable_if<B, T>::type;
+template <class T> struct remove_reference { using type = T; };
+template <class T> struct remove_reference<T&> { using type = T; };
+template <class T> struct remove_reference<T&&> { using type = T; };
+template <class T> using decay_t = typename remove_reference<T>::type;
+}
+template <class...> using void_t = void;
+template <class...> struct identity {};
+template <typename T, typename Args, typename = void> struct can_invoke : std::false_type {};
+template <typename T, typename... Args>
+struct can_invoke<T, identity<Args...>, decltype((void)std::declval<T>()(std::declval<Args>()...))> : std::true_type {};
+template <class Sig> struct trait;
+template <class R, class... A> struct trait<R(A...)> { template <class T> using callable = T&; using arguments = identity<A...>; };
+template <class R, class... A> struct trait<R(A...) const> { template <class T> using callable = T const&; using arguments = identity<A...>; };
+template <class T, class Sig> struct accepts_one : can_invoke<typename trait<Sig>::template callable<T>, typename trait<Sig>::arguments> {};
+template <class T, class Sigs, class = void> struct accepts_all : std::false_type {};
+template <class T, class... Sigs> struct accepts_all<T, identity<Sigs...>, void_t<std::enable_if_t<accepts_one<T, Sigs>::value>...>> : std::true_type {};
+struct is_ready_arg_t {};
+struct unpack_arg_t {};
+struct promise { int* out; void operator()(int v) { *out = v; } };
+template <class... Sigs> struct function {
+  void* p;
+  function() = default;
+  explicit function(function const&) = default;
+  explicit function(function&&) = default;
+  template <class T, std::enable_if_t<accepts_all<std::decay_t<T>, identity<Sigs...>>::value>* = nullptr>
+  function(T&& callable) : p(&callable) {}
+};
+template <typename C> struct proxy : C {
+  explicit proxy(C c) : C(std::move(c)) {}
+  using C::operator();
+  bool operator()(is_ready_arg_t) const noexcept { return false; }
+  int operator()(unpack_arg_t) { return 7; }
+};
+using F = function<void(promise), bool(is_ready_arg_t) const, int(unpack_arg_t)>;
+template <class C> struct holder { F data_; explicit holder(C&& c) : data_(std::move(c)) {} };
+template <class L> int conv_of(L) { return __is_convertible_to(proxy<L>, F) ? 1 : 2; }
+template <class L> int acc_of(L) { return accepts_all<proxy<L>, identity<void(promise), bool(is_ready_arg_t) const, int(unpack_arg_t)>>::value ? 1 : 2; }
+template <class L> int inv_of(L) { return can_invoke<proxy<L>&, identity<promise>>::value ? 1 : 2; }
+template <class L> int inv2_of(L) { return can_invoke<proxy<L> const&, identity<is_ready_arg_t>>::value ? 1 : 2; }
+template <class L> int inv3_of(L) { return can_invoke<proxy<L>&, identity<unpack_arg_t>>::value ? 1 : 2; }
+int run() {
+    auto g = [](auto&& p) { p(5); };
+    auto l = [](promise p) { p(5); };
+    auto c = [g](promise p) { g(p); };
+    return conv_of(g) + acc_of(g) * 10 + inv_of(g) * 100 + inv2_of(g) * 1000 + inv3_of(g) * 10000 +
+           (conv_of(l) + acc_of(l) * 10 + conv_of(c) * 100) * 100000;
+}

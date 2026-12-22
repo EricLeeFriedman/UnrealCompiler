@@ -292,6 +292,23 @@ TEST(pp_locations_name_file_and_line) {
     fixture_end(&f);
 }
 
+TEST(pp_knows_which_tokens_are_in_system_headers) {
+    Fixture f = {};
+    fixture_begin(&f);
+    unit_begin(&f);
+    unit_file(&f, "main.cpp", "own\n#include <p.h>\n#include <s.h>\nlast\n");
+    unit_file(&f, "inc/p.h", "project\n");
+    unit_file(&f, "sys/s.h", "system\n#include \"t.h\"\n");
+    unit_file(&f, "sys/t.h", "nested\n");
+    CHECK_TOKENS(unit_run(&f), "own project system nested last");
+    REQUIRE(f.pp.out.count >= 5);
+    // main.cpp and a header of an ordinary include directory are the project's; a system directory's
+    // headers, and what they include by a relative name, are not.
+    bool want[] = {false, false, true, true, false};
+    for (u32 i = 0; i < 5; ++i) CHECK_EQ(pp_in_system_header(&f.pp, f.pp.out[i].loc), want[i]);
+    fixture_end(&f);
+}
+
 TEST(pp_session_reads_a_shared_header_once) {
     Fixture f = {};
     fixture_begin(&f);

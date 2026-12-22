@@ -50,12 +50,13 @@ All paths are under `Engine/Source/Programs/UnrealBuildTool/`.
 | 11 | `Configuration/Descriptors/TargetDescriptor.cs` | in `public UnrealIntermediateEnvironment IntermediateEnvironment`, `return UnrealIntermediateEnvironment.Default;` | before it: `if (UccPackage.UsesUcc(this)) { return UnrealIntermediateEnvironment.Ucc; }` | UBT finds a target's makefile with the descriptor's environment, before the rules exist. `UsesUcc` reads the compiler as `WindowsTargetRules` does: the command line, then BuildConfiguration.xml, then the project's Engine ini |
 | 12 | `Executors/ExecutorFactory.cs` | `public ActionExecutor GetExecutor(` | first line of its body: `{ ActionExecutor? uccBuild = UccBuildExecutor.TryCreate(targetDescriptors, logger); if (uccBuild != null) { return uccBuild; } }` | the ucc-build executor, when a package is found |
 | 13 | same | `public ActionExecutor? PrecreateExecutor(` | the same line | UBT asks here first for most builds |
+| 14 | `Platform/Windows/VCCompileAction.cs` | in `public VCCompileAction(VCEnvironment environment)`, `CompilerVersion = environment.CompilerVersion.ToString();` | after it: `if (CompilerType == WindowsCompiler.Ucc) { CompilerVersion = UccPackage.CompileVersion(CompilerVersion, environment.CompilerPath); }` | UBT recompiles an object when the command's recorded version changes. `ucc.exe`'s file version is always clang's (20.1.8), so this adds the package's own version (`20.1.8 ucc 2026-12-20-25d7dd36`): moving to another package recompiles everything the old one compiled, as moving to another MSVC does |
 
 And two files, copied to `Engine/Restricted/UnrealCompiler/Source/Programs/UnrealBuildTool/`
 (UBT's project compiles `Restricted/*/Source/Programs/UnrealBuildTool/**/*.cs`):
 
 - `UccPackage.cs`: finding and checking the package, the compiler's name, and whether a target
-  builds with Ucc (used by edits 4, 5, 7, 11, 12 and 13).
+  builds with Ucc, and the package's version for each compile (used by edits 4, 5, 7, 11, 12, 13 and 14).
 - `UccBuildExecutor.cs`: the UBT executor that hands each build's actions to `ucc-build`, the
   build scheduler.
 

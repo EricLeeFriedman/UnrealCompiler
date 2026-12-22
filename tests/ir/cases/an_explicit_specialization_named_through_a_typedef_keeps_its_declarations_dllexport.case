@@ -1,0 +1,16 @@
+// From SlateIM on UE 5.9: "template<> bool SLATEIM_API SpinBox(int32&, const FSpinBoxParams<int32>&);",
+// then "template<> bool SpinBox<int32>(...) {...}": the same specialization, its argument named
+// through a typedef (int32 is FPlatformTypes::int32), so its definition is exported as declared.
+struct PT { typedef signed int int32; };
+typedef PT::int32 int32;
+namespace IM {
+template <class T> struct Params { T Min; };
+template <class T> bool Spin(T& v, const Params<T>& p = Params<T>());
+template <> bool __declspec(dllexport) Spin(float& v, const Params<float>& p);
+template <> bool __declspec(dllexport) Spin(int32& v, const Params<int32>& p);
+}
+namespace IM {
+template <> bool Spin<float>(float& v, const Params<float>& p) { return v > p.Min; }
+template <> bool Spin<int32>(int32& v, const Params<int32>& p) { return v > p.Min; }
+}
+int run() { float f = 2.f; int i = 3; return IM::Spin(f, {1.f}) + IM::Spin(i, {5}) * 10 + IM::Spin(i, {1}) * 100; }

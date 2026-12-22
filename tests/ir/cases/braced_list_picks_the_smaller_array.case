@@ -1,0 +1,6 @@
+// A braced list given to two array references: "{}" and lists that fit both make the smaller array's overload the better.
+int pick(int const (&)[2]) { return 1; }
+int pick(int const (&)[3]) { return 2; }
+int run() {
+    return pick({}) * 1000 + pick({1}) * 100 + pick({1, 2}) * 10 + pick({1, 2, 3});
+}

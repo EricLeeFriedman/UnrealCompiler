@@ -1,0 +1,13 @@
+// An alias template of an array whose bound is its parameter, "b<c>" where c is a parameter of the function
+// template: the bound is deduced from the argument, though the alias's parameter is a long and c an int.
+template <long a> using b = const char[a];
+template <typename, int c, int e, typename f>
+constexpr int g(b<c> &, b<e> &, f) { return c * 10 + e; }
+template <int a> using ints = int[a];
+template <int n>
+int sum(ints<n> &x) { return x[0] + n; }
+
+int run() {
+  int v[3] = {1, 2, 3};
+  return g<int>("ab", "c", 1) + sum(v);
+}

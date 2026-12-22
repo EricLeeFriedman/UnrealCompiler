@@ -1,0 +1,12 @@
+// From BlueprintToolsets on UE 5.9: "namespace Scope { using namespace Test; namespace { PrintOf(...) } }":
+// Test's names are as if declared in the global namespace, the nearest around both Scope and Test,
+// so Scope's unnamed namespace's PrintOf hides Test's (not two functions alike, ambiguous).
+struct BP { int n; };
+namespace Test { inline int PrintOf(BP& b, const char*) { return 1; } int Other(BP&) { return 10; } }
+namespace Scope {
+using namespace Test;
+namespace { int PrintOf(BP& b, const char*) { return 2; } }
+struct Spec { int Define(BP& b) { return PrintOf(b, "x") + Other(b); } };
+namespace Inner { using namespace ::Test; int Get(BP& b) { return PrintOf(b, "y") * 100; } }
+}
+int run() { BP b{0}; Scope::Spec s; return s.Define(b) + Scope::Inner::Get(b); }

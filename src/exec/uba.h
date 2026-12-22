@@ -101,15 +101,42 @@ struct UbaApi {
 };
 UC_ASSERT_PLAIN_DATA(UbaApi);
 
+// How much of an agent a remote action takes. An agent runs processes until their weights add up
+// to its logical processor count, and kills the newest when its memory runs low (UbaAgent's
+// -MemKillLoadPercent, 90% of its commit limit by default), which then runs here. So a compile
+// weighs its expected peak memory over the memory an agent has per logical processor:
+// `mb_per_weight`, kUbaMbPerWeight at first and lower each time an agent kills a compile for
+// memory (UbaWeightControl). Never below 1 or above kUbaMaxWeight.
+//   - A compile that ran in an earlier build expects the peak it had then (Action::peak_mb, from
+//     the history), or its module's average for a new file (history_apply).
+//   - One never measured expects kUbaUnknownPeakMb: the first build on a machine has no history,
+//     and with weight 1 for all an agent with 24 logical processors and 63 GB killed 480 compiles.
+constexpr u32 kUbaMbPerWeight = 2048;
+constexpr u32 kUbaMinMbPerWeight = 512;
+constexpr u32 kUbaUnknownPeakMb = 3072;
+constexpr float kUbaMaxWeight = 8.0f;
+float uba_remote_weight(u32 peak_mb, u32 mb_per_weight);
+
+// Lowers the memory per weight when agents kill compiles for memory, and raises it back slowly
+// while none do. One shortage kills several compiles a few seconds apart, so kills within
+// kUbaLowerIntervalNs of a lowering count as the same one.
+constexpr u64 kUbaLowerIntervalNs = u64{10} * 1000000000;
+constexpr u64 kUbaRaiseIntervalNs = u64{60} * 1000000000;
+struct UbaWeightControl {
+    u32 mb_per_weight;  // 0: kUbaMbPerWeight
+    u32 kills_seen;     // memory kills counted when it last looked
+    u64 changed_ns;     // when mb_per_weight last moved, or when the control started
+};
+UC_ASSERT_PLAIN_DATA(UbaWeightControl);
+// Takes the memory kills counted so far and the time; returns the memory per weight to send with.
+u32 uba_weight_control_update(UbaWeightControl* control, u32 kills, u64 now_ns);
+
+// Whether a line of UBA's log says an agent gave a process back because its memory ran low
+// ("Client <name> returned process <id> to queue (Running out of memory)").
+bool uba_log_is_memory_kill(const UbaChar* text, u32 length);
+
 // Epic's coordinator interface (UbaCoordinator.h): a C++ object whose virtual functions are
 // called through its table. `create_info` is a UbaCoordinatorCreateInfo.
-// The weight UBA gives a remote action that peaked at `peak_mb` on an agent before (0: unknown):
-// 1 up to kUbaMbPerWeight, more above it, at most kUbaMaxWeight. Agents commonly have about 2 GB
-// of memory for each logical processor.
-constexpr u32 kUbaMbPerWeight = 2048;
-constexpr float kUbaMaxWeight = 4.0f;
-float uba_remote_weight(u32 peak_mb);
-
 struct UbaCoordinatorApi {
     void* (*create)(const void* create_info);
     void (*destroy)(void* coordinator);
@@ -120,8 +147,10 @@ struct UbaStats {
     u32 agents;     // connections asked for: by the coordinator, --uba-agents or the control input
     u32 sent;       // actions queued for agents
     u32 ran;        // of those, finished on an agent
-    u32 given_back; // given back unfinished by an agent (it disconnected): run here instead
+    u32 given_back; // given back unfinished by an agent (it disconnected, or killed it for memory): run here instead
     u32 failed;     // failed on an agent: run here instead, its output in the log
+    u32 memory_kills;   // of those given back, killed by an agent whose memory ran low
+    u32 mb_per_weight;  // the memory per weight at the end (UbaWeightControl)
 };
 UC_ASSERT_PLAIN_DATA(UbaStats);
 
@@ -146,7 +175,8 @@ UC_ASSERT_PLAIN_DATA(UbaLocalRunner);
 // A RunActionFn; `context` is a UbaLocalRunner*.
 SpawnResult uba_run_local(void* context, Arena* arena, const Graph& graph, u32 action);
 
-// Lets go of the agents and closes the session. `print_summary`: UBA's own summary to stdout.
+// Lets go of the agents and closes the session. `print_summary`: UBA's own summary to stdout,
+// when any action went to an agent.
 UbaStats uba_stop(Uba* uba, bool print_summary);
 
 // Exposed for tests: the action a remote process was queued for, from the description it was

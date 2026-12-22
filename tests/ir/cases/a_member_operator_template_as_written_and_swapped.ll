@@ -25,7 +25,7 @@ L0:
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %m1, ptr align 1 %v40, i64 4, i1 false)
   call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m0, ptr align 4 %m1, i64 4, i1 false)
   %t0 = load i32, ptr %m0, align 4
-  %t1 = call zeroext i1 @"??$any@V<lambda_1>@?0??contains@@YA_NUCV@@@Z@@@YA_NV<lambda_1>@?0??contains@@YA_NUCV@@@Z@@Z"(i32 %t0)
+  %t1 = call zeroext i1 @"??$any@V<lambda_1>@?1??contains@@YA_NUCV@@@Z@@@YA_NV<lambda_1>@?1??contains@@YA_NUCV@@@Z@@Z"(i32 %t0)
   ret i1 %t1
 }
 
@@ -72,7 +72,7 @@ L0:
 
 $"??$?8$00@?$TV@$00@@QEBA_NAEBU0@@Z" = comdat any
 
-define linkonce_odr dso_local zeroext i1 @"??$any@V<lambda_1>@?0??contains@@YA_NUCV@@@Z@@@YA_NV<lambda_1>@?0??contains@@YA_NUCV@@@Z@@Z"(i32 %a0) comdat {
+define linkonce_odr dso_local zeroext i1 @"??$any@V<lambda_1>@?1??contains@@YA_NUCV@@@Z@@@YA_NV<lambda_1>@?1??contains@@YA_NUCV@@@Z@@Z"(i32 %a0) comdat {
 L0:
   %v36 = alloca [4 x i8], align 4
   %v39 = alloca [1 x i8], align 1
@@ -81,7 +81,7 @@ L0:
   ret i1 %t0
 }
 
-$"??$any@V<lambda_1>@?0??contains@@YA_NUCV@@@Z@@@YA_NV<lambda_1>@?0??contains@@YA_NUCV@@@Z@@Z" = comdat any
+$"??$any@V<lambda_1>@?1??contains@@YA_NUCV@@@Z@@@YA_NV<lambda_1>@?1??contains@@YA_NUCV@@@Z@@Z" = comdat any
 
 define linkonce_odr dso_local ptr @"??0CV@@QEAA@H@Z"(ptr %this, i32 %a0) comdat {
 L0:

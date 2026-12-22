@@ -1,0 +1,21 @@
+template <int N> struct Link {
+  static int f() noexcept(noexcept(Link<N - 1>::f())) { return Link<N - 1>::f() + 1; }
+};
+template <> struct Link<0> {
+  static int f() noexcept { return 0; }
+};
+// Nests Link<20>'s condition under 14 more of its own: past the limit on judged operands.
+template <int N> struct Deep {
+  static int f() noexcept(noexcept(Deep<N - 1>::f())) { return Deep<N - 1>::f() + 1; }
+};
+template <> struct Deep<0> {
+  static int f() noexcept(noexcept(Link<20>::f())) { return Link<20>::f(); }
+};
+template <bool B> struct Flag { static const int value = B ? 1 : 2; };
+template <bool B> struct Holder { int v; };
+// What it is cut short in is not known; what it asked of Link<20> must be asked again.
+struct Probe : Holder<noexcept(Deep<14>::f())> {};
+int run() {
+  Probe* p = nullptr;
+  return (p != nullptr) + Flag<noexcept(Link<20>::f())>::value * 10 + Link<20>::f();
+}

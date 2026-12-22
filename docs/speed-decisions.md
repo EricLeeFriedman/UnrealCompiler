@@ -63,7 +63,10 @@ same bytes with and without them; run that check before suspecting them.
 - **Risks:** correctness: an image used for a compile it does not fit (other predefines, packing,
   language, working folder, compiler build, or `__DATE__`/`__TIME__` in the header). Each of these
   is checked and falls back to text; a missed condition would be a silent wrong parse. Disk: over
-  3 GB for an editor build.
+  3 GB for an editor build. After a package upgrade the images are the old build's: ucc-build,
+  and otherwise the first compile that finds one, makes each again from the arguments the `.pch`
+  lists, from the headers as they are then; a header changed without UBT compiling the PCH again
+  would be read as changed, which a compile reading it as text does too.
 - **Measured:** preprocessing and parsing 119 s to 28 s on the 179 files
   ([build-scheduler.md](build-scheduler.md)).
 
@@ -123,6 +126,22 @@ same bytes with and without them; run that check before suspecting them.
 - **Risks:** correctness: a missing dependency between two actions shows up as a race here where
   UBT's order happened to hide it. Behaviour and binary size: none.
 - **Measured:** [build-scheduler.md](build-scheduler.md).
+
+### Adaptive job count (`ucc-build`)
+- **What it does:** starts more actions than one per physical core while the machine's CPU is less
+  than 100% busy and memory is 10 points or more short of the memory brake, up to two per logical
+  core, and closes slots again when memory gets close
+  ([build-scheduler.md](build-scheduler.md#adaptive-job-count)).
+- **When it is on:** builds through `ucc-build` without `--jobs`.
+- **Turn it off:** `--jobs <n>` (fixed count), or `--max-jobs` no higher than `--jobs`; through
+  UBT, `UCC_BUILD_ARGS=--jobs <n>`.
+- **Effect on the output:** output-neutral: the same commands, only started at other times.
+- **Risks:** correctness: the same as more jobs (a missing dependency shows up as a race sooner).
+  Behaviour: more memory in use at once; a large file can still start in a slot above the floor
+  when no earlier build measured it, and the memory brake is then what holds the rest back. The
+  machine is busier, which affects anyone using it while it builds. Binary size: none.
+- **Measured:** not yet on a full build: the one data point is 20 fixed jobs on a 14-core,
+  20-thread machine, 7% faster than 14 ([build-scheduler.md](build-scheduler.md)).
 
 ## Off by default
 

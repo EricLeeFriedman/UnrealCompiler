@@ -50,6 +50,8 @@ void keyword_table_init(KeywordTable* table, PpSession* session, Arena* arena) {
     for (const Spelling& s : kSpellings) {
         table->kw_of[strtab_intern(idents, str_from_cstr(s.text)).value] = static_cast<u8>(s.kw);
     }
+    // (And GNU's "typeof" in C++: clang's default there, and no C++ program of ours names anything so.)
+    table->kw_of[table->words[kWord_typeof_word]] = static_cast<u8>(Kw::typeof_);
     // C's keywords: C++'s, less the ones only C++ has, which are identifiers in C ("new", "class",
     // and "bool" and "wchar_t", which C's headers define as macros and typedefs; _Bool and the
     // other spellings with an underscore stay), and with C's "restrict" and GNU's "typeof". The
@@ -80,6 +82,19 @@ void keyword_table_init(KeywordTable* table, PpSession* session, Arena* arena) {
     }
     table->c_kw_of[table->words[kWord_restrict_word]] = static_cast<u8>(Kw::restrict_);
     table->c_kw_of[table->words[kWord_typeof_word]] = static_cast<u8>(Kw::typeof_);
+    // (C23 makes the ones C++ spells without an underscore keywords: "true", "false", "nullptr", "bool", "thread_local", "alignas", "alignof", "constexpr",
+    // and "typeof_unqual".)
+    table->c23_kw_of = push_array_zero<u8>(arena, table->limit);
+    for (u32 i = 0; i < table->limit; ++i) table->c23_kw_of[i] = table->c_kw_of[i];
+    for (const Spelling& s : kSpellings) {
+        switch (s.kw) {
+            case Kw::true_: case Kw::false_: case Kw::nullptr_: case Kw::bool_: case Kw::thread_local_: case Kw::alignas_: case Kw::alignof_: case Kw::constexpr_:
+                table->c23_kw_of[strtab_intern(idents, str_from_cstr(s.text)).value] = static_cast<u8>(s.kw);
+                break;
+            default: break;
+        }
+    }
+    table->c23_kw_of[table->words[kWord_typeof_unqual_word]] = static_cast<u8>(Kw::typeof_);
     for (const AltToken& a : kAltTokens) {
         table->tok_of[strtab_intern(idents, str_from_cstr(a.text)).value] = static_cast<u8>(a.kind);
     }
@@ -189,7 +204,100 @@ void pragma_vtordisp(Parser* p, const PpToken* t, u32 count) {
     }
 }
 
+// "#pragma pointers_to_members(full_generality[, single_inheritance | multiple_inheritance |
+// virtual_inheritance])" or "(best_case)": every class after it has the model the pragma names
+// (virtual_inheritance and no model both mean the general, unspecified one), or its own.
+void pragma_pointers_to_members(Parser* p, const PpToken* t, u32 count) {
+    const u32* words = p->keywords->words;
+    if (count < 4 || t[0].kind != Tok::Identifier || t[0].ident != words[kWord_ptm] || t[1].kind != Tok::LParen) return;
+    u32 value = 0;
+    if (t[2].kind == Tok::Identifier && t[2].ident == words[kWord_full_generality]) {
+        value = 4;
+        if (count > 5 && t[3].kind == Tok::Comma && t[4].kind == Tok::Identifier) {
+            if (t[4].ident == words[kWord_single_inh]) value = 1;
+            if (t[4].ident == words[kWord_multiple_inh]) value = 2;
+        }
+    } else if (!(t[2].kind == Tok::Identifier && t[2].ident == words[kWord_best_case])) {
+        return;
+    }
+    if (value != p->ptm_value) {
+        p->ptm_value = value;
+        PackChange change = {p->toks.count, value};
+        p->ptms.push(change);
+    }
+}
+
+// "#pragma unused(a, b)": the names it says are used.
+void pragma_unused(Parser* p, const PpToken* t, u32 count) {
+    const u32* words = p->keywords->words;
+    if (count < 3 || t[0].kind != Tok::Identifier || t[0].ident != words[kWord_unused_pragma] || t[1].kind != Tok::LParen) return;
+    for (u32 i = 2; i < count; ++i) {
+        if (t[i].kind == Tok::Identifier) p->pragma_unused.push(t[i].ident);
+    }
+}
+
+// "#pragma clang diagnostic push | pop | ignored "-Wdeprecated-declarations" | warning ..." (also GCC) and MSVC's
+// "#pragma warning(push | pop | disable : 4996 | default : 4996)": what is switched off for -Wdeprecated-declarations.
+bool spelled_as(const Parser* p, const PpToken& t, const char* word) {
+    if (t.kind != Tok::Identifier) return false;
+    return str_eq(strtab_get(&p->pp->session->idents, StrId{t.ident}), Str{word, std::strlen(word)});
+}
+
+void pragma_diagnostic(Parser* p, const PpToken* t, u32 count) {
+    if (count < 2 || t[0].kind != Tok::Identifier) return;
+    const bool clang = spelled_as(p, t[0], "clang") || spelled_as(p, t[0], "GCC");
+    const bool msvc = spelled_as(p, t[0], "warning");
+    if (!clang && !msvc) return;
+    u32 old = p->diag_off;
+    bool push = false;
+    bool pop = false;
+    int set = -1;  // 1: turned off, 0: on again
+    if (clang) {
+        if (!spelled_as(p, t[1], "diagnostic") || count < 3) return;
+        push = spelled_as(p, t[2], "push");
+        pop = spelled_as(p, t[2], "pop");
+        const bool ignored = spelled_as(p, t[2], "ignored");
+        if ((ignored || spelled_as(p, t[2], "warning") || spelled_as(p, t[2], "error") || spelled_as(p, t[2], "fatal")) && count > 3 && t[3].kind == Tok::StringLiteral) {
+            u64 mark = p->arena.pos;
+            Str text = pp_spelling(p->pp, &p->arena, t[3]);
+            bool names = false;
+            for (u64 i = 0; i + 11 <= text.len; ++i) names = names || memcmp(text.data + i, "Wdeprecated", 11) == 0;
+            p->arena.pos = mark;
+            if (names) set = ignored ? 1 : 0;
+        }
+    } else if (t[1].kind == Tok::LParen && count > 2) {
+        push = spelled_as(p, t[2], "push");
+        pop = spelled_as(p, t[2], "pop");
+        const bool off = spelled_as(p, t[2], "disable") || spelled_as(p, t[2], "suppress");
+        if (off || spelled_as(p, t[2], "default") || spelled_as(p, t[2], "once") || spelled_as(p, t[2], "error")) {
+            bool names = false;
+            for (u32 i = 3; i < count; ++i) {
+                if (t[i].kind != Tok::Number) continue;
+                u64 mark = p->arena.pos;
+                Str text = pp_spelling(p->pp, &p->arena, t[i]);
+                names = names || (text.len == 4 && memcmp(text.data, "4996", 4) == 0);
+                p->arena.pos = mark;
+            }
+            if (names) set = off ? 1 : 0;
+        }
+    }
+    if (push && p->diag_depth < 32) p->diag_stack[p->diag_depth++] = p->diag_off;
+    if (pop && p->diag_depth > 0) p->diag_off = p->diag_stack[--p->diag_depth];
+    if (set == 1) p->diag_off |= 1;
+    if (set == 0) p->diag_off &= ~1u;
+    if (p->diag_off != old) {
+        PackChange change = {p->toks.count, p->diag_off};
+        p->diag_changes.push(change);
+    }
+}
+
 }  // namespace
+
+u32 parse_warnings_off_at(const Parser* p, u32 tok) {
+    u32 off = 0;
+    for (u64 i = 0; i < p->diag_changes.count && p->diag_changes.data[i].tok <= tok; ++i) off = p->diag_changes.data[i].value;
+    return off;
+}
 
 // ---- set up ---------------------------------------------------------------------------------
 
@@ -217,6 +325,9 @@ void take_tokens(Parser* p, u32 from) {
                 in_pragma = false;
                 pragma_pack(p, &pack, pp->out.data + pragma_first, i - pragma_first);
                 pragma_vtordisp(p, pp->out.data + pragma_first, i - pragma_first);
+                pragma_pointers_to_members(p, pp->out.data + pragma_first, i - pragma_first);
+                pragma_unused(p, pp->out.data + pragma_first, i - pragma_first);
+                pragma_diagnostic(p, pp->out.data + pragma_first, i - pragma_first);
                 // What the object file tells the linker: kept for the module.
                 const PpToken& word = pp->out.data[pragma_first];
                 const u32* words = keywords->words;
@@ -231,13 +342,16 @@ void take_tokens(Parser* p, u32 from) {
         t.reserved = 0;
         if (t.kind == Tok::Identifier && t.ident < keywords->limit) {
             if (p->lang_c) {
-                t.reserved = keywords->c_kw_of[t.ident];
+                t.reserved = p->c23 ? keywords->c23_kw_of[t.ident] : keywords->c_kw_of[t.ident];
             } else if (u8 alt = keywords->tok_of[t.ident]) {
                 t.kind = static_cast<Tok>(alt);
             } else {
                 t.reserved = keywords->kw_of[t.ident];
             }
         }
+        // A built-in trait's name (and SEH's __except) is the keyword only before its "(": libstdc++ declares "struct __is_void", "__make_unsigned" and
+        // others of the same names, which clang then reads as ordinary names.
+        if (!p->lang_c && p->toks.count != 0 && (p->toks.last().reserved == static_cast<u8>(Kw::type_trait) || p->toks.last().reserved == static_cast<u8>(Kw::type_transform) || p->toks.last().reserved == static_cast<u8>(Kw::seh_except)) && t.kind != Tok::LParen) p->toks.last().reserved = 0;
         p->toks.push(t);
     }
     PpToken eof = {};
@@ -295,11 +409,26 @@ void parser_begin(Parser* p, Pp* pp) {
     p->pp = pp;
     // In C every name a declaration gives linkage has C's linkage, as in extern "C".
     p->lang_c = pp->options.lang_c;
+    // C23: the value the last "#define __STDC_VERSION__" of the predefines gives, 202311 or later.
+    p->c23 = false;
+    if (p->lang_c) {
+        const Str& text = pp->options.predefines;
+        const Str key = str_lit("#define __STDC_VERSION__ ");
+        for (u64 i = 0; i + key.len < text.len; ++i) {
+            if (text.data[i] != '#' || memcmp(text.data + i, key.data, key.len) != 0) continue;
+            u64 value = 0;
+            for (u64 k = i + key.len; k < text.len && text.data[k] >= '0' && text.data[k] <= '9'; ++k) value = value * 10 + static_cast<u64>(text.data[k] - '0');
+            p->c23 = value >= 202311;
+        }
+    }
     p->c_linkage = p->lang_c ? 1 : 0;
 
     p->toks.init(&p->tok_arena, pp->out.count + 1);
     p->packs.init(&p->arena);
     p->vtordisps.init(&p->arena);
+    p->diag_changes.init(&p->arena);
+    p->ptms.init(&p->arena);
+    p->pragma_unused.init(&p->arena);
     p->vtordisp_value = 0;
     p->vtordisp_depth = 0;
     p->linker_pragmas.init(&p->arena);
@@ -319,6 +448,7 @@ void parser_begin(Parser* p, Pp* pp) {
     p->split_log.init(&p->arena);
     p->closer_log.init(&p->arena);
     p->diags.init(&p->arena);
+    p->static_asserts.init(&p->arena);
     p->guesses.init(&p->arena);
     p->tok_ref.data = push_array_zero<u32>(&p->tok_arena, p->toks.count);
     p->tok_ref.count = p->toks.count;
@@ -390,7 +520,12 @@ bool fail(Parser* p, const char* message) {
 
 bool expect(Parser* p, Tok kind, const char* message) {
     if (eat(p, kind)) return true;
-    return fail(p, message);
+    fail(p, message);
+    // A missing ';' is reported and then taken as there, as clang does, so the rest of the file is still
+    // checked. (Not while a tentative parse is looking: there it is only a no.)
+    if (kind != Tok::Semi || p->tentative != 0 || p->pretended_semi == p->pos + 1) return false;
+    p->pretended_semi = p->pos + 1;
+    return true;
 }
 
 Mark look_begin(Parser* p) {
@@ -512,20 +647,179 @@ static bool parse_alignas(Parser* p) {
     return true;
 }
 
+// How many arguments an attribute takes, for the ones whose count is fixed (by Attr.td). Names
+// without underscores around them; max 255 means any number.
+struct AttrArity {
+    const char* name;
+    u8 min;
+    u8 max;
+};
+
+static const AttrArity kAttrArity[] = {
+    // takes no arguments
+    {"noreturn", 0, 0}, {"cdecl", 0, 0}, {"fastcall", 0, 0}, {"stdcall", 0, 0}, {"thiscall", 0, 0}, {"vectorcall", 0, 0},
+    {"noinline", 0, 0}, {"nomerge", 0, 0}, {"always_inline", 0, 0}, {"unused", 0, 0}, {"loader_uninitialized", 0, 0},
+    {"mig_server_routine", 0, 0}, {"nocf_check", 0, 0}, {"internal_linkage", 0, 0}, {"xray_always_instrument", 0, 0},
+    {"xray_never_instrument", 0, 0}, {"flatten", 0, 0}, {"no_speculative_load_hardening", 0, 0}, {"no_split_stack", 0, 0},
+    {"speculative_load_hardening", 0, 0}, {"guarded_var", 0, 0}, {"pt_guarded_var", 0, 0}, {"const", 0, 0},
+    {"nothrow", 0, 0}, {"used", 0, 0}, {"weak", 0, 0}, {"disable_tail_calls", 0, 0}, {"leaf", 0, 0},
+    {"maybe_undef", 0, 0}, {"naked", 0, 0}, {"nodebug", 0, 0}, {"noduplicate", 0, 0}, {"not_tail_called", 0, 0},
+    {"returns_twice", 0, 0}, {"standalone_debug", 0, 0}, {"pure", 0, 0}, {"hot", 0, 0}, {"cold", 0, 0}, {"packed", 0, 0},
+    {"transparent_union", 0, 0}, {"may_alias", 0, 0}, {"optnone", 0, 0}, {"minsize", 0, 0}, {"no_instrument_function", 0, 0},
+    {"no_caller_saved_registers", 0, 0}, {"no_stack_protector", 0, 0}, {"noescape", 0, 0}, {"returns_nonnull", 0, 0},
+    {"ms_abi", 0, 0}, {"sysv_abi", 0, 0}, {"fallthrough", 0, 0}, {"musttail", 0, 0}, {"lifetimebound", 0, 0},
+    {"maybe_unused", 0, 0}, {"trivial_abi", 0, 0}, {"empty_bases", 0, 0}, {"uninitialized", 0, 0}, {"likely", 0, 0}, {"unlikely", 0, 0}, {"carries_dependency", 0, 0},
+    {"os_consumed", 0, 0}, {"os_returns_retained", 0, 0}, {"os_returns_not_retained", 0, 0}, {"os_consumes_this", 0, 0},
+    // takes at most one
+    {"deprecated", 0, 1}, {"nodiscard", 0, 1},
+    // takes exactly one argument
+    {"pcs", 1, 1}, {"alloc_align", 1, 1}, {"cleanup", 1, 1}, {"btf_decl_tag", 1, 1}, {"btf_type_tag", 1, 1},
+    {"guarded_by", 1, 1}, {"pt_guarded_by", 1, 1}, {"lock_returned", 1, 1}, {"enforce_tcb", 1, 1},
+    {"enforce_tcb_leaf", 1, 1}, {"preferred_type", 1, 1}, {"regparm", 1, 1}, {"tls_model", 1, 1},
+    {"enum_extensibility", 1, 1}, {"init_priority", 1, 1}, {"section", 1, 1}, {"alias", 1, 1}, {"visibility", 1, 1},
+    {"mode", 1, 1}, {"vector_size", 1, 1}, {"ext_vector_type", 1, 1}, {"format_arg", 1, 1}, {"error", 1, 1},
+    {"warning", 1, 1}, {"pass_object_size", 1, 1}, {"pass_dynamic_object_size", 1, 1}, {"min_vector_width", 1, 1},
+    {"capability", 1, 1}, {"shared_capability", 1, 1}, {"set_typestate", 1, 1}, {"test_typestate", 1, 1},
+    {"acquire_handle", 1, 1},
+    // takes at least one
+    {"annotate", 1, 255}, {"annotate_type", 1, 255}, {"acquired_after", 1, 255}, {"acquired_before", 1, 255},
+    {"alloc_size", 1, 2}, {"assume_aligned", 1, 2}, {"requires_capability", 1, 255},
+    {"requires_shared_capability", 1, 255}, {"callable_when", 1, 255}, {"locks_excluded", 1, 255},
+    {"exclusive_locks_required", 1, 255}, {"shared_locks_required", 1, 255}, {"no_sanitize", 1, 255},
+};
+
+static bool is_underscored(Str s) { return s.len > 4 && s.data[0] == '_' && s.data[1] == '_' && s.data[s.len - 1] == '_' && s.data[s.len - 2] == '_'; }
+
+// The tokens [first, last) are an attribute list ("a, gnu::b(1, 2)", the inside of [[ ]] or of
+// __attribute__(( ))): reports one whose argument count is not what the attribute takes. Only
+// names this knows are looked at, and only in the spellings clang gives them.
+static void check_attribute_list(Parser* p, u32 first, u32 last, bool brackets) {
+    if (p->tentative != 0) return;
+    u32 i = first;
+    while (i < last) {
+        u32 name_tok = i;
+        bool scoped = false;
+        bool known_scope = false;
+        PpToken t = p->toks.data[i];
+        if (!(t.kind == Tok::Identifier)) return;
+        Str name = pp_spelling(p->pp, &p->arena, t);
+        if (brackets && str_eq(name, str_lit("using"))) return;
+        if (i + 2 < last && p->toks.data[i + 1].kind == Tok::ColonColon && p->toks.data[i + 2].kind == Tok::Identifier) {
+            Str scope = pp_spelling(p->pp, &p->arena, t);
+            known_scope = str_eq(scope, str_lit("gnu")) || str_eq(scope, str_lit("clang")) || str_eq(scope, str_lit("__gnu__")) ||
+                          str_eq(scope, str_lit("__clang__")) || str_eq(scope, str_lit("msvc"));
+            scoped = true;
+            i += 2;
+            name_tok = i;
+            name = pp_spelling(p->pp, &p->arena, p->toks.data[i]);
+        }
+        ++i;
+        u32 count = 0;
+        bool has_args = false;
+        if (i < last && p->toks.data[i].kind == Tok::LParen) {
+            has_args = true;
+            u32 depth = 0;
+            bool any = false;
+            for (; i < last; ++i) {
+                Tok k = p->toks.data[i].kind;
+                if (k == Tok::LParen || k == Tok::LSquare || k == Tok::LBrace) {
+                    if (++depth == 1) continue;
+                } else if (k == Tok::RParen || k == Tok::RSquare || k == Tok::RBrace) {
+                    if (--depth == 0) {
+                        ++i;
+                        break;
+                    }
+                } else if (k == Tok::Comma && depth == 1) {
+                    ++count;
+                    any = false;
+                    continue;
+                }
+                any = true;
+            }
+            if (any) ++count;
+        }
+        if (is_underscored(name)) {
+            name.data += 2;
+            name.len -= 4;
+        }
+        // Unscoped inside [[ ]] are the standard attributes only.
+        bool standard = str_eq(name, str_lit("noreturn")) || str_eq(name, str_lit("fallthrough")) || str_eq(name, str_lit("maybe_unused")) ||
+                        str_eq(name, str_lit("likely")) || str_eq(name, str_lit("unlikely")) || str_eq(name, str_lit("carries_dependency")) ||
+                        str_eq(name, str_lit("deprecated")) || str_eq(name, str_lit("nodiscard"));
+        if (scoped ? known_scope : (!brackets || standard)) {
+            for (const AttrArity& a : kAttrArity) {
+                if (!str_eq(name, str_from_cstr(a.name))) continue;
+                if (count < a.min || count > a.max) {
+                    u32 saved = p->pos;
+                    p->pos = name_tok;
+                    fail(p, has_args || a.min == 0 ? "attribute has the wrong number of arguments" : "attribute needs arguments");
+                    p->pos = saved;
+                }
+                break;
+            }
+        }
+        // Skip to the next item: past a pack "..." and the comma.
+        while (i < last && p->toks.data[i].kind != Tok::Comma) ++i;
+        if (i < last) ++i;
+    }
+}
+
+static void parse_aligned_operands(Parser* p, u32 first, u32 last);
+
 bool skip_attributes(Parser* p) {
     bool any = false;
     for (;;) {
         if (at(p, Tok::LSquare) && peek(p).kind == Tok::LSquare) {
+            u32 start = p->pos;
             if (!skip_balanced(p)) return any;
+            if (p->pos >= start + 4) check_attribute_list(p, start + 2, p->pos - 2, true);
         } else if (at_kw(p, Kw::alignas_) && parse_alignas(p)) {
             // parsed
         } else if (at_kw(p, Kw::declspec) || at_kw(p, Kw::attribute) || at_kw(p, Kw::alignas_)) {
+            bool gnu = at_kw(p, Kw::attribute);
+            bool declspec = at_kw(p, Kw::declspec);
             bump(p);
+            u32 start = p->pos;
             if (!at(p, Tok::LParen) || !skip_balanced(p)) return any;
+            if (gnu && p->pos >= start + 4) parse_aligned_operands(p, start + 2, p->pos - 2);
+            if (gnu && p->pos >= start + 4 && p->toks.data[start + 1].kind == Tok::LParen) check_attribute_list(p, start + 2, p->pos - 2, false);
+            // (__declspec(empty_bases(1)): the names in it are read as an attribute list, without the second pair of parentheses.)
+            else if (declspec && p->pos >= start + 3) check_attribute_list(p, start + 1, p->pos - 1, false);
         } else {
             return any;
         }
         any = true;
+    }
+}
+
+// GNU's aligned(operand) among the tokens [first, last) of an __attribute__ list, when its operand
+// is more than a number ("aligned(__alignof(T) * 2)"): parsed as alignas's is and kept in
+// Parser::bounds under the "aligned" token, so that its names are found and semantic analysis can
+// evaluate it. An operand this cannot parse is only stepped over.
+static void parse_aligned_operands(Parser* p, u32 first, u32 last) {
+    if (p->tentative != 0) return;
+    for (u32 i = first; i + 3 < last; ++i) {
+        if (p->toks.data[i].kind != Tok::Identifier || p->toks.data[i + 1].kind != Tok::LParen) continue;
+        Str name = pp_spelling(p->pp, &p->arena, p->toks.data[i]);
+        // (The size of a vector too, "ext_vector_type(N)" of an alias template, where a name alone is
+        // the template's parameter or a constant.)
+        bool vector = str_eq(name, str_lit("vector_size")) || str_eq(name, str_lit("__vector_size__")) || str_eq(name, str_lit("ext_vector_type")) || str_eq(name, str_lit("__ext_vector_type__"));
+        if (p->toks.data[i + 3].kind == Tok::RParen && !(vector && p->toks.data[i + 2].kind == Tok::Identifier)) continue;  // (a number or a name alone: read from its token)
+        if (!vector && !str_eq(name, str_lit("aligned")) && !str_eq(name, str_lit("__aligned__"))) continue;
+        u32 saved_pos = p->pos;
+        p->pos = i + 2;
+        Mark mark = look_begin(p);
+        bool is_value = parse_constant_expression(p) && at(p, Tok::RParen);
+        look_end(p, mark);
+        if (is_value) {
+            u32 saved = nest_begin(p);
+            p->node = 0;
+            bool ok = parse_constant_expression(p);
+            u32 node = p->node;
+            nest_end(p, saved);
+            if (ok && node != 0) p->bounds.put(i, node);
+        }
+        p->pos = saved_pos;
     }
 }
 
@@ -546,12 +840,25 @@ u32 scope_push(Parser* p, ScopeKind kind, u32 owner) {
 
 void scope_pop(Parser* p) { p->scope = p->scopes.data[p->scope].parent; }
 
-void scope_link(Parser* p, u32 from, u32 to) {
+bool tokens_depend(Parser* p, u32 first, u32 last) {
+    for (u32 t = first; t < last && t < p->tok_ref.count; ++t) {
+        u32 decl = p->tok_ref.data[t];
+        if (decl == 0) continue;
+        const Decl& d = p->decls.data[decl];
+        if (d.kind == DeclKind::TemplateTypeParam || d.kind == DeclKind::TemplateValueParam || d.kind == DeclKind::TemplateTemplateParam ||
+            ((d.kind == DeclKind::Typedef || d.kind == DeclKind::UsingDecl) && (d.flags & kDeclDependent))) {
+            return true;
+        }
+    }
+    return false;
+}
+
+void scope_link(Parser* p, u32 from, u32 to, bool dependent) {
     if (from == 0 || to == 0 || from == to) return;
     for (u32 l = p->scopes.data[from].first_link; l != 0; l = p->links.data[l].next) {
         if (p->links.data[l].scope == to) return;
     }
-    ScopeLink link = {to, p->scopes.data[from].first_link};
+    ScopeLink link = {to, p->scopes.data[from].first_link, p->pos, dependent ? 1u : 0u};
     p->scopes.data[from].first_link = p->links.push(link);
 }
 
@@ -588,6 +895,8 @@ u32 node_new(Parser* p, NodeKind kind, u32 tok) {
 void node_add(Parser* p, u32 parent, u32 child) {
     if (parent == 0 || child == 0) return;
     Node* to = &p->nodes.data[parent];
+    // (Already the last: a statement that failed and was skipped leaves the one before it as the node.)
+    if (to->last == child) return;
     if (to->last != 0) {
         p->nodes.data[to->last].next = child;
     } else {
@@ -733,6 +1042,16 @@ u32 lookup_local(Parser* p, u32 scope, u32 name) {
     // declaration before it, if any. (ranges::iter_move, the object, beside the views'
     // iterators' "friend iter_move(const _Iterator&)".)
     u32 decl = *found;
+    // In C a struct, union or enum is in the tag namespace, apart from the typedefs and variables of the same
+    // name: "typedef struct S *S; struct S { ... };" has the typedef for S, not the struct defined after it.
+    // (find_tag still reaches the tag from there.)
+    if (p->lang_c && (p->decls.data[decl].kind == DeclKind::Class || p->decls.data[decl].kind == DeclKind::Enum)) {
+        u32 other = p->decls.data[decl].prev_named;
+        for (u32 steps = 0; other != 0 && steps < 64; other = p->decls.data[other].prev_named, ++steps) {
+            const Decl& o = p->decls.data[other];
+            if (o.scope == scope && o.kind != DeclKind::Class && o.kind != DeclKind::Enum) return other;
+        }
+    }
     for (u32 steps = 0; decl != 0 && steps < 64; ++steps) {
         const Decl& d = p->decls.data[decl];
         bool friend_function = (d.flags & kDeclFriend) && (d.kind == DeclKind::Function || d.kind == DeclKind::FunctionTemplate) &&
@@ -744,14 +1063,18 @@ u32 lookup_local(Parser* p, u32 scope, u32 name) {
     return decl == 0 ? 0 : *found;
 }
 
-static u32 lookup_linked(Parser* p, u32 scope, u32 name) {
+static u32 lookup_linked(Parser* p, u32 scope, u32 name, bool inner = false) {
     Scope* s = &p->scopes.data[scope];
     if (s->stamp == p->stamp) return 0;
     s->stamp = p->stamp;
     if (u32 found = lookup_local(p, scope, name)) return found;
     if (s->flags & kScopeDependentBase) p->lookup_dependent = true;
     for (u32 l = s->first_link; l != 0; l = p->links.data[l].next) {
-        if (u32 found = lookup_linked(p, p->links.data[l].scope, name)) return found;
+        // (An unqualified name is not looked up in a base that depends on a template parameter, [temp.dep]/3: a name
+        // the enclosing scopes declare is that one. Found nowhere, it is looked up again in the instance.)
+        // (Only the bases of the classes the name is written in: the bases of a base are as that base's instance has them.)
+        if (!inner && p->lookup_skip_dependent && p->links.data[l].dependent) continue;
+        if (u32 found = lookup_linked(p, p->links.data[l].scope, name, true)) return found;
     }
     return 0;
 }
@@ -769,6 +1092,7 @@ u32 lookup_member(Parser* p, u32 scope, u32 name) {
     ++p->stats.lookups;
     ++p->stamp;
     p->lookup_dependent = false;
+    p->lookup_skip_dependent = false;
     return lookup_linked(p, scope, name);
 }
 
@@ -776,6 +1100,7 @@ u32 lookup_unqualified(Parser* p, u32 name) {
     ++p->stats.lookups;
     ++p->stamp;
     p->lookup_dependent = false;
+    p->lookup_skip_dependent = true;
     u32 written_in = 0;
     // A using-directive in a block makes the namespace's names as if declared in the namespace
     // around the function, so after the scopes between: the members of the class a member

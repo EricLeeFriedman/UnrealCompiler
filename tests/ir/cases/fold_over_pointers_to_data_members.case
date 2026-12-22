@@ -1,0 +1,23 @@
+// A fold over ".*" of pointers to data members: each takes the member of what is made so far,
+// and the result is the innermost member, which is assigned.
+struct Inner {
+    int v;
+};
+struct Outer {
+    int pad;
+    Inner in;
+};
+
+template <class U, class... Vs> int get(U &u, Vs... vs) { return (u .* ... .* vs); }
+template <class U, class... Vs> void set(U &u, int x, Vs... vs) { (u .* ... .* vs) = x; }
+template <class U, class... Vs> int through(U *u, Vs... vs) { return (u ->* ... ->* vs); }
+
+int run() {
+    Outer o = {1, {2}};
+    set(o, 7, &Outer::in, &Inner::v);
+    int a = get(o, &Outer::in, &Inner::v);
+    int b = get(o, &Outer::pad);
+    Inner i = {5};
+    int c = through(&i, &Inner::v);
+    return a * 100 + b * 10 + c;
+}

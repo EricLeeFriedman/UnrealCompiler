@@ -1,0 +1,11 @@
+// A class with a move constructor and no copy constructor: a const rvalue of it takes the copy
+// constructor, which is deleted.
+struct MoveOnly {
+    MoveOnly() = default;
+    MoveOnly(MoveOnly&&) = default;
+    MoveOnly& operator=(MoveOnly&&) = default;
+};
+int run() {
+    return (__is_constructible(MoveOnly, MoveOnly const) ? 1 : 0) + (__is_constructible(MoveOnly, MoveOnly const&&) ? 10 : 0) +
+           (__is_constructible(MoveOnly, MoveOnly) ? 100 : 0) + (__is_constructible(MoveOnly, MoveOnly&&) ? 1000 : 0);
+}

@@ -1,0 +1,22 @@
+// A class with "template <class T> operator T()" (UE's FVariant) given to functions that take
+// different classes: each by a different function made from the template, so the call is
+// ambiguous, and a test of whether it is well-formed is false ([over.ics.rank]/3.3).
+typedef unsigned uint32;
+struct A { int a; };
+struct B { int b; };
+struct D { int d; D(int x) : d(x) {} };
+uint32 GetTypeHash(const A&) { return 1; }
+uint32 GetTypeHash(const B&) { return 2; }
+uint32 GetTypeHash(D) { return 3; }
+struct V { int v; template <class T> operator T() const { return T(); } };
+struct W { int v; operator A() const { return A(); } operator B() const { return B(); } };
+struct One { int v; operator A() const { return A{7}; } };
+struct C { template <typename T> auto Requires(uint32& Result, const T& Val) -> decltype(Result = GetTypeHash(Val)); };
+template <typename Concept, typename... Ts> char (&ModelsResolve(decltype(&Concept::template Requires<Ts...>)*))[2];
+template <typename Concept, typename... Ts> char (&ModelsResolve(...))[1];
+template <typename Concept, typename... Args> constexpr bool TModels_V = sizeof(ModelsResolve<Concept, Args...>(0)) == 2;
+template <class T> auto f(int) -> decltype(GetTypeHash(T()), 1) { return 1; }
+template <class T> int f(...) { return 2; }
+int run() {
+    return f<V>(0) + f<W>(0) * 10 + f<One>(0) * 100 + (TModels_V<C, V> ? 1000 : 2000) + (TModels_V<C, A> ? 10000 : 20000) + (TModels_V<C, One> ? 100000 : 200000);
+}

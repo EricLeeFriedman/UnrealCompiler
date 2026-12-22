@@ -102,6 +102,8 @@ bool is_name_token(const PpToken& t) { return t.kind == Tok::Identifier && t.res
 
 }  // namespace
 
+static bool attribute_arithmetic(Sema* s, u32* at, u32 end, Env env, u64* out, u32 depth);
+
 u32 read_align_attributes(Sema* s, u32 first, u32 end, Env env, bool* no_unique_address, Why* why) {
     u32 align = 0;
     for (u32 t = first; t < end;) {
@@ -154,7 +156,22 @@ u32 read_align_attributes(Sema* s, u32 first, u32 end, Env env, bool* no_unique_
             for (u32 i = t + 2; i < after; ++i) {
                 if (text_is(s, i, "align") || text_is(s, i, "aligned") || text_is(s, i, "__aligned__")) {
                     u64 value = 16;  // "aligned" alone: the largest alignment of any type
-                    if (i + 3 < after && tok_is(s, i + 1, Tok::LParen) && token_integer(s, i + 2, &value)) i += 3;
+                    u32 at = i + 2;
+                    u64 written = 0;
+                    const u32* operand = s->p->bounds.find(i);
+                    if (operand != nullptr) {
+                        // (More than a number: "aligned(__alignof(T) * 2)", parsed.)
+                        Value v = {};
+                        Why reason = Why::None;
+                        if (eval_node(s, *operand, env, &v, &reason)) {
+                            value = v.bits;
+                        } else if (*why == Why::None) {
+                            *why = reason == Why::None ? Why::Constant : reason;
+                        }
+                    } else if (i + 3 < after && tok_is(s, i + 1, Tok::LParen) && attribute_arithmetic(s, &at, after - 1, env, &written, 0) && at < after - 1 && tok_is(s, at, Tok::RParen)) {
+                        value = written;
+                        i = at;
+                    }
                     align = max_of<u32>(align, static_cast<u32>(value));
                 }
             }
@@ -180,15 +197,27 @@ u32 read_align_attributes(Sema* s, u32 first, u32 end, Env env, bool* no_unique_
 
 // The value of an attribute's argument written of integers, + - * /, parentheses and the
 // sizeof of a builtin type, "(4)*sizeof(float)": from *at, which is moved past it.
-static bool attribute_arithmetic(Sema* s, u32* at, u32 end, u64* out, u32 depth);
 
-static bool attribute_factor(Sema* s, u32* at, u32 end, u64* out, u32 depth) {
+static bool attribute_factor(Sema* s, u32* at, u32 end, Env env, u64* out, u32 depth) {
     if (*at >= end || depth > 16) return false;
     if (tok_is(s, *at, Tok::LParen)) {
         ++*at;
-        if (!attribute_arithmetic(s, at, end, out, depth + 1) || *at >= end || !tok_is(s, *at, Tok::RParen)) return false;
+        if (!attribute_arithmetic(s, at, end, env, out, depth + 1) || *at >= end || !tok_is(s, *at, Tok::RParen)) return false;
         ++*at;
         return true;
+    }
+    if ((kw_at(s, *at) == Kw::sizeof_ || kw_at(s, *at) == Kw::alignof_) && *at + 1 < end && tok_is(s, *at + 1, Tok::LParen)) {
+        // (Of a type that is named: "__alignof(T)", a template's.)
+        u32 close = skip_group(s, *at + 1, end);
+        QualType type = close > *at + 3 && close <= end ? read_type_id(s, *at + 2, close - 1, env) : 0;
+        u64 size = 0;
+        u32 type_align = 0;
+        Why why = Why::None;
+        if (type != 0 && !is_unresolved(s, type) && sema_size_align(s, type, &size, &type_align, &why)) {
+            *out = kw_at(s, *at) == Kw::sizeof_ ? size : type_align;
+            *at = close;
+            return true;
+        }
     }
     if (kw_at(s, *at) == Kw::sizeof_ && *at + 1 < end && tok_is(s, *at + 1, Tok::LParen)) {
         // (Of a type of keywords: "sizeof(unsigned short)".)
@@ -217,39 +246,52 @@ static bool attribute_factor(Sema* s, u32* at, u32 end, u64* out, u32 depth) {
     return true;
 }
 
-static bool attribute_term(Sema* s, u32* at, u32 end, u64* out, u32 depth) {
-    if (!attribute_factor(s, at, end, out, depth)) return false;
+static bool attribute_term(Sema* s, u32* at, u32 end, Env env, u64* out, u32 depth) {
+    if (!attribute_factor(s, at, end, env, out, depth)) return false;
     while (*at < end && (tok_is(s, *at, Tok::Star) || tok_is(s, *at, Tok::Slash))) {
         bool times = tok_is(s, *at, Tok::Star);
         ++*at;
         u64 other = 0;
-        if (!attribute_factor(s, at, end, &other, depth) || (!times && other == 0)) return false;
+        if (!attribute_factor(s, at, end, env, &other, depth) || (!times && other == 0)) return false;
         *out = times ? *out * other : *out / other;
     }
     return true;
 }
 
-static bool attribute_arithmetic(Sema* s, u32* at, u32 end, u64* out, u32 depth) {
-    if (!attribute_term(s, at, end, out, depth)) return false;
+static bool attribute_arithmetic(Sema* s, u32* at, u32 end, Env env, u64* out, u32 depth) {
+    if (!attribute_term(s, at, end, env, out, depth)) return false;
     while (*at < end && (tok_is(s, *at, Tok::Plus) || tok_is(s, *at, Tok::Minus))) {
         bool plus = tok_is(s, *at, Tok::Plus);
         ++*at;
         u64 other = 0;
-        if (!attribute_term(s, at, end, &other, depth)) return false;
+        if (!attribute_term(s, at, end, env, &other, depth)) return false;
         *out = plus ? *out + other : *out - other;
     }
     return true;
 }
 
 // The vector_size / ext_vector_type attribute among [first, end), in bytes or elements.
-static bool read_vector_attribute(Sema* s, u32 first, u32 end, u32* size, bool* elements) {
+static bool read_vector_attribute(Sema* s, u32 first, u32 end, Env env, u32* size, bool* elements) {
     for (u32 t = first; t + 3 < end; ++t) {
         bool bytes = text_is(s, t, "vector_size") || text_is(s, t, "__vector_size__");
-        bool count = text_is(s, t, "ext_vector_type");
+        bool count = text_is(s, t, "ext_vector_type") || text_is(s, t, "__ext_vector_type__");
         if (!(bytes || count) || !tok_is(s, t + 1, Tok::LParen)) continue;
         u64 value = 0;
         u32 at = t + 2;
-        if (!attribute_arithmetic(s, &at, end, &value, 0) || at >= end || !tok_is(s, at, Tok::RParen)) return false;
+        // (More than a number: "ext_vector_type(N)" of an alias template, parsed.)
+        const u32* operand = s->p->bounds.find(t);
+        if (operand != nullptr) {
+            Value v = {};
+            Why reason = Why::None;
+            if (!eval_node(s, *operand, env, &v, &reason)) {
+                *size = 0;
+                *elements = count;
+                return true;
+            }
+            value = v.bits;
+        } else if (!attribute_arithmetic(s, &at, end, env, &value, 0) || at >= end || !tok_is(s, at, Tok::RParen)) {
+            return false;
+        }
         *size = static_cast<u32>(value);
         *elements = count;
         return true;
@@ -508,9 +550,30 @@ Named resolve_using(Sema* s, u32 decl, u32 inst, u32 tok, bool with_args) {
     bool outside = false;
     u32 owner = owner_inst(s, decl, inst, &outside);
     if (outside) return named_late(s, tok);
+    // ("using ::S;": the global namespace's, which the parser found.)
+    if (first + 1 == name_tok && d.target != 0) return resolve_decl(s, d.target, inst, tok, with_args);
     Reader q = {s, first, name_tok - 1, 0, Env{owner, decl}, false};
     bool single = false;
     Named base = read_name(&q, &single);
+    // "using typename T::type...;" where T is a pack of the class: the name is found in each
+    // element, and one of them stands for it here.
+    if (base.kind == NamedKind::None && tok_is(s, name_tok + 1, Tok::Ellipsis) && first + 2 == name_tok && owner != 0) {
+        u32 cls = s->insts.data[owner].tmpl != 0 ? s->insts.data[owner].tmpl : 0;
+        u32 params[16];  // plain-data-ok: template_params fills `count`
+        u32 count = cls != 0 ? template_params(s, cls, params, 16) : 0;
+        for (u32 i = 0; i < count && i < 16; ++i) {
+            const Decl& pd = p->decls.data[params[i]];
+            TArg arg = {};
+            if (pd.kind != DeclKind::TemplateTypeParam || !(pd.flags & kDeclPack) || pd.name != tok_at(s, first).ident) continue;
+            if (find_binding(s, owner, params[i], &arg) && arg.kind == ArgKind::Pack && pack_count(arg) != 0) {
+                const TArg& one = s->targs.data[pack_first(arg)];
+                if (one.kind == ArgKind::Type) {
+                    base = named_type(s, one.type, tok);
+                }
+            }
+            break;
+        }
+    }
     // ("using G::M;" in a template's body: the member of a namespace the parser found.)
     if (base.kind == NamedKind::Namespace && d.target != 0) return resolve_decl(s, d.target, inst, tok, with_args);
     if (base.kind != NamedKind::Type) return base.kind == NamedKind::None ? base : named_none(s, Why::Syntax, tok);
@@ -1018,7 +1081,7 @@ QualType read_name_type(Reader* r, u32 written_first = 0) {
 }
 
 bool is_calling_convention(Kw k) {
-    return k == Kw::cdecl_ || k == Kw::stdcall_ || k == Kw::fastcall_ || k == Kw::thiscall_ || k == Kw::vectorcall_;
+    return k == Kw::cdecl_ || k == Kw::stdcall_ || k == Kw::fastcall_ || k == Kw::thiscall_ || k == Kw::vectorcall_ || k == Kw::regcall_ || k == Kw::pascal_;
 }
 
 // A class or enum specifier at `t`, ending at `after`: whether it has a body.
@@ -1045,6 +1108,72 @@ bool specifier_has_body(const Sema* s, u32 t, u32 after) {
 // decl-specifiers: the type they name with its qualifiers, or 0 if they name none (a
 // constructor). Stops at the first token that cannot continue them, and at a name once a type
 // has been seen: that name is the declarator's.
+// What one of clang's type-transform builtins ("__remove_cvref(T)", "__add_pointer(T)") makes of
+// the operand type; 0 where the operand is not one it applies to.
+static QualType apply_type_transform(Sema* s, Str name, QualType operand) {
+    auto is = [&](const char* spelling) { return str_eq(name, str_from_cstr(spelling)); };
+    QualType whole = canonical(s, operand);
+    const Type ct = canonical_type(s, operand);
+    const bool is_ref = ct.kind == TypeKind::LValueRef || ct.kind == TypeKind::RValueRef;
+    QualType referred = is_ref ? canonical(s, ct.a) : whole;
+    const Type rt = canonical_type(s, referred);
+    if (is("__remove_const")) return whole & ~kQualConst;
+    if (is("__remove_volatile")) return whole & ~kQualVolatile;
+    if (is("__remove_cv")) return whole & ~(kQualConst | kQualVolatile);
+    if (is("__remove_reference") || is("__remove_reference_t")) return referred;
+    if (is("__remove_cvref")) return referred & ~(kQualConst | kQualVolatile);
+    if (is("__remove_pointer")) return rt.kind == TypeKind::Pointer ? canonical(s, rt.a) : referred;
+    if (is("__remove_extent")) return rt.kind == TypeKind::Array ? canonical(s, rt.a) : referred;
+    if (is("__remove_all_extents")) {
+        QualType x = referred;
+        for (u32 steps = 0; steps < 16 && type_of(s, x).kind == TypeKind::Array; ++steps) x = canonical(s, type_of(s, x).a);
+        return x;
+    }
+    if (is("__add_lvalue_reference") || is("__add_rvalue_reference")) {
+        const bool rvalue = is("__add_rvalue_reference");
+        if (is_ref) return ct.kind == TypeKind::LValueRef || !rvalue ? type_reference(s, canonical(s, ct.a), false) : whole;
+        if (rt.kind == TypeKind::Builtin && rt.builtin == Builtin::Void) return whole;
+        if (rt.kind == TypeKind::Function && (rt.flags & (kTypeConst | kTypeVolatile | kTypeRefLValue | kTypeRefRValue))) return whole;
+        return type_reference(s, whole, rvalue);
+    }
+    if (is("__add_pointer")) {
+        if (rt.kind == TypeKind::Function && (rt.flags & (kTypeConst | kTypeVolatile | kTypeRefLValue | kTypeRefRValue))) return referred;
+        return type_pointer(s, referred);
+    }
+    if (is("__decay")) {
+        if (rt.kind == TypeKind::Array) return type_pointer(s, canonical(s, rt.a));
+        if (rt.kind == TypeKind::Function) return type_pointer(s, referred);
+        return referred & ~(kQualConst | kQualVolatile);
+    }
+    if (is("__make_signed") || is("__make_unsigned")) {
+        const bool to_unsigned = is("__make_unsigned");
+        if (rt.kind != TypeKind::Builtin) return 0;
+        Builtin result = Builtin::None;
+        switch (rt.builtin) {
+            case Builtin::Char: case Builtin::SChar: case Builtin::UChar: result = to_unsigned ? Builtin::UChar : Builtin::SChar; break;
+            case Builtin::Short: case Builtin::UShort: result = to_unsigned ? Builtin::UShort : Builtin::Short; break;
+            case Builtin::Int: case Builtin::UInt: result = to_unsigned ? Builtin::UInt : Builtin::Int; break;
+            case Builtin::Long: case Builtin::ULong: result = to_unsigned ? Builtin::ULong : Builtin::Long; break;
+            case Builtin::LongLong: case Builtin::ULongLong: result = to_unsigned ? Builtin::ULongLong : Builtin::LongLong; break;
+            case Builtin::Int128: case Builtin::UInt128: result = to_unsigned ? Builtin::UInt128 : Builtin::Int128; break;
+            default: return 0;
+        }
+        return type_builtin(s, result) | (qt_quals(referred) & (kQualConst | kQualVolatile));
+    }
+    return 0;
+}
+
+// Whether the identifier at token `t` is the name of a type, as the parser found it: a variable, a parameter
+// or a name not declared is not.
+static bool names_a_type(const Sema* s, u32 t) {
+    u32 ref = t < s->p->tok_ref.count ? s->p->tok_ref.data[t] : 0;
+    if (ref == 0) return false;
+    switch (s->p->decls.data[ref].kind) {
+        case DeclKind::Var: case DeclKind::Param: case DeclKind::Field: case DeclKind::Function: case DeclKind::Enumerator: return false;
+        default: return true;
+    }
+}
+
 QualType read_specifiers(Reader* r) {
     Sema* s = r->s;
     u32 quals = 0;
@@ -1053,6 +1182,8 @@ QualType read_specifiers(Reader* r) {
     bool is_signed = false;
     bool is_unsigned = false;
     bool saw_int = false;
+    u32 bit_int_width = 0;  // _BitInt(N): N, once read; 0 if the type is not one
+    bool saw_bit_int = false;
     bool complex = false;  // "_Complex double"
     Builtin base = Builtin::None;
     QualType named = 0;
@@ -1070,7 +1201,7 @@ QualType read_specifiers(Reader* r) {
                 case Kw::volatile_: quals |= kQualVolatile; break;
                 case Kw::restrict_: quals |= kQualRestrict; break;
                 case Kw::unaligned: case Kw::ptr32: case Kw::ptr64: case Kw::sptr: case Kw::uptr: case Kw::w64: case Kw::cdecl_:
-                case Kw::stdcall_: case Kw::fastcall_: case Kw::thiscall_: case Kw::vectorcall_: case Kw::typedef_: case Kw::static_:
+                case Kw::stdcall_: case Kw::fastcall_: case Kw::thiscall_: case Kw::vectorcall_: case Kw::regcall_: case Kw::pascal_: case Kw::typedef_: case Kw::static_:
                 case Kw::extern_: case Kw::inline_: case Kw::virtual_: case Kw::friend_: case Kw::constexpr_: case Kw::consteval_:
                 case Kw::constinit_: case Kw::mutable_: case Kw::register_: case Kw::thread_local_: case Kw::thread:
                 case Kw::forceinline: case Kw::noreturn_: case Kw::extension:
@@ -1092,6 +1223,21 @@ QualType read_specifiers(Reader* r) {
                 case Kw::declspec:
                 case Kw::attribute:
                 case Kw::alignas_: r->pos = skip_attribute(s, t, r->end); continue;
+                case Kw::bitint: {
+                    // C23's "_BitInt(N)": N is the constant the parser kept for the keyword.
+                    const u32* width_node = s->p->decltypes.find(t);
+                    if (width_node == nullptr || t + 1 >= r->end || !tok_is(s, t + 1, Tok::LParen)) {
+                        r->pos = r->end;
+                        return type_unresolved(s, Why::Syntax, t);
+                    }
+                    r->pos = skip_group(s, t + 1, r->end);
+                    Value v = {};
+                    Why why = Why::None;
+                    if (!eval_node(s, *width_node, r->env, &v, &why)) return type_unresolved(s, why == Why::None ? Why::Constant : why, t);
+                    saw_bit_int = true;
+                    bit_int_width = v.bits > 0xFFFFFFFFull ? 0xFFFFFFFFu : static_cast<u32>(v.bits);
+                    continue;
+                }
                 case Kw::void_: base = Builtin::Void; break;
                 case Kw::bool_: base = Builtin::Bool; break;
                 case Kw::char_: base = Builtin::Char; break;
@@ -1111,6 +1257,8 @@ QualType read_specifiers(Reader* r) {
                 case Kw::int32: base = Builtin::Int; break;
                 case Kw::int64: base = Builtin::LongLong; break;
                 case Kw::int128: base = Builtin::Int128; break;
+                case Kw::int128_t: base = Builtin::Int128; break;
+                case Kw::uint128_t: base = Builtin::Int128; is_unsigned = true; break;
                 case Kw::float16: base = Builtin::Float16; break;
                 case Kw::float128: base = Builtin::Float128; break;
                 case Kw::bf16: base = Builtin::BFloat16; break;
@@ -1150,6 +1298,18 @@ QualType read_specifiers(Reader* r) {
                         Reader sub = {s, at, spec_end, 0, r->env, false};
                         bool single = false;
                         found = read_name(&sub, &single);
+                        if (found.kind == NamedKind::Type && at + 1 == spec_end && found.type != 0 && type_of(s, found.type).kind == TypeKind::Typedef) {
+                            // "struct S" beside "typedef struct S S;": the tag, not the typedef's name for it, which may have attributes of its own.
+                            const Decl& tdef = s->p->decls.data[type_of(s, found.type).a];
+                            const u32* head = s->p->names.find((u64{tdef.scope} << 32) | tdef.name);
+                            for (u32 x = head != nullptr ? *head : 0, steps = 0; x != 0 && steps < 64; x = s->p->decls.data[x].prev_named, ++steps) {
+                                const Decl& xd = s->p->decls.data[x];
+                                if (xd.scope != tdef.scope || (xd.kind != DeclKind::Class && xd.kind != DeclKind::Enum) || (xd.flags & kDeclHidden)) continue;
+                                Named tag = resolve_decl(s, x, r->env.inst, t, false);
+                                if (tag.kind == NamedKind::Type) found = tag;
+                                break;
+                            }
+                        }
                         if (found.kind != NamedKind::Type) {
                             // "struct X" where nothing reads as a name: what the parser found.
                             Named parsed = resolve_decl(s, s->p->tok_ref.data[t], r->env.inst, t, false);
@@ -1193,6 +1353,15 @@ QualType read_specifiers(Reader* r) {
                 }
                 case Kw::auto_: {
                     if (named != 0 || base != Builtin::None) goto done;
+                    if (s->p->lang_c && t + 1 < r->end) {
+                        // ("auto int x;" of C before C23: a storage class, as the parser read it.)
+                        Kw after = kw_at(s, t + 1);
+                        if (after == Kw::void_ || after == Kw::bool_ || after == Kw::char_ || after == Kw::short_ || after == Kw::int_ || after == Kw::long_ || after == Kw::signed_ ||
+                            after == Kw::unsigned_ || after == Kw::float_ || after == Kw::double_ || after == Kw::struct_ || after == Kw::union_ || after == Kw::enum_) {
+                            r->pos = t + 1;
+                            continue;
+                        }
+                    }
                     // A parameter of an abbreviated function template, "void f(auto x)": the
                     // template parameter the parser invented for it.
                     u32 invented = s->p->tok_ref.data[t];
@@ -1207,6 +1376,26 @@ QualType read_specifiers(Reader* r) {
                     }
                     named = type_unresolved(s, Why::Auto, t);
                     break;
+                }
+                case Kw::type_transform: {
+                    if (named != 0 || base != Builtin::None) goto done;
+                    if (!(t + 1 < r->end && tok_is(s, t + 1, Tok::LParen))) {
+                        r->pos = t + 1;
+                        named = type_unresolved(s, Why::Syntax, t);
+                        continue;
+                    }
+                    u32 close = skip_group(s, t + 1, r->end);
+                    r->pos = close;
+                    QualType operand = read_type_id(s, t + 2, close - 1, r->env);
+                    if (operand == 0) {
+                        named = type_unresolved(s, Why::Syntax, t);
+                    } else if (is_unresolved(s, operand)) {
+                        named = type_unresolved(s, unresolved_why(s, operand), t);
+                    } else {
+                        QualType made = apply_type_transform(s, ident_text(s, tok_at(s, t).ident), operand);
+                        named = made != 0 ? made : type_unresolved(s, Why::Substitution, t);
+                    }
+                    continue;
                 }
                 case Kw::underlying_type: {
                     if (named != 0 || base != Builtin::None) goto done;
@@ -1244,12 +1433,28 @@ QualType read_specifiers(Reader* r) {
                 case Kw::typeof_:
                 case Kw::atomic_:
                     if (k == Kw::atomic_ && !(t + 1 < r->end && tok_is(s, t + 1, Tok::LParen))) {
-                        // "_Atomic T": the type it qualifies, which is laid out the same here.
+                        // "_Atomic T": T, atomic.
+                        quals |= kQualAtomic;
                         r->pos = t + 1;
                         continue;
                     }
                     if (named != 0 || base != Builtin::None) goto done;
                     r->pos = t + 1 < r->end && tok_is(s, t + 1, Tok::LParen) ? skip_group(s, t + 1, r->end) : t + 1;
+                    if (k == Kw::typeof_ && !(t + 1 < r->end && tok_is(s, t + 1, Tok::LParen))) {
+                        // "typeof x": the operand ends where the parser says.
+                        const u32* operand_end = s->p->decltypes.find(t) != nullptr ? s->p->closers.find(t) : nullptr;
+                        if (operand_end != nullptr && *operand_end > t + 1 && *operand_end <= r->end) {
+                            bool invalid = false;
+                            QualType operand = decltype_type(s, t, r->env, &invalid);
+                            if (operand != 0 && !invalid && !is_unresolved(s, operand)) {
+                                const Type& ct = type_of(s, operand);
+                                if (ct.kind == TypeKind::LValueRef || ct.kind == TypeKind::RValueRef) operand = ct.a;
+                            }
+                            r->pos = *operand_end;
+                            named = operand != 0 && !invalid ? operand : type_unresolved(s, invalid ? Why::Substitution : Why::Decltype, t);
+                            continue;
+                        }
+                    }
                     if (k != Kw::complex_ && r->pos > t + 3) {
                         // "_Atomic(T)" is T, laid out the same here; "typeof(T)" is T, and
                         // "typeof(x)" the type of x without a reference (the parser kept x as
@@ -1266,6 +1471,8 @@ QualType read_specifiers(Reader* r) {
                             operand = read_type_id(s, t + 2, r->pos - 1, r->env);
                         }
                         named = operand != 0 && !invalid ? operand : type_unresolved(s, invalid ? Why::Substitution : Why::Decltype, t);
+                        // ("_Atomic(T)": T, atomic.)
+                        if (k == Kw::atomic_) quals |= kQualAtomic;
                         continue;
                     }
                     named = type_unresolved(s, Why::Decltype, t);
@@ -1283,6 +1490,7 @@ QualType read_specifiers(Reader* r) {
             // A name is the type only if there is none yet; otherwise it is the declarator's.
             // (In C "_Complex z" is of double: z is the declarator's.)
             if (named != 0 || base != Builtin::None || saw_int || longs || shorts || is_signed || is_unsigned || (complex && s->p->lang_c)) break;
+            if (s->p->lang_c && tok.kind == Tok::Identifier && !names_a_type(s, t)) break;  // (C89's implicit int: "register m", "const n".)
             {
                 // A type-constraint, "std::same_as<int> auto x": the concept's name (and its
                 // arguments) before the placeholder, which is the type.
@@ -1306,7 +1514,9 @@ QualType read_specifiers(Reader* r) {
     }
 done:
     QualType result = 0;
-    if (named != 0) {
+    if (saw_bit_int) {
+        result = type_bit_int(s, bit_int_width, !is_unsigned);
+    } else if (named != 0) {
         result = named;
     } else {
         Builtin b = base;
@@ -1440,6 +1650,14 @@ bool member_pointer_at(Reader* r, u32* cls_end, u32* after) {
     return false;
 }
 
+// Whether a function-type suffix could follow `close`: the parentheses are then a parameter list
+// ("T (U) const", "T (U) -> R"), where a lone name in them is a type.
+static bool is_unresolved_name_ahead(Sema* s, u32 close, u32 end) {
+    if (close >= end) return false;
+    Kw k = kw_at(s, close);
+    return k == Kw::const_ || k == Kw::volatile_ || k == Kw::noexcept_ || tok_is(s, close, Tok::Arrow) || tok_is(s, close, Tok::Amp) || tok_is(s, close, Tok::AmpAmp);
+}
+
 bool is_grouping(Reader* r) {
     Sema* s = r->s;
     u32 n = r->pos + 1;
@@ -1451,6 +1669,11 @@ bool is_grouping(Reader* r) {
     if (t.kind == Tok::LSquare && n + 1 < r->end && tok_is(s, n + 1, Tok::LSquare)) return true;
     u32 close = skip_group(s, r->pos, r->end);
     if (r->name_tok > r->pos && r->name_tok < close) return true;
+    if (t.kind == Tok::Identifier && t.reserved == 0 && close == n + 2 && close <= r->end && s->p->tok_ref.data[n] == 0 && !is_unresolved_name_ahead(s, close, r->end)) {
+        // "void f(auto (x))": a name that no declaration is found for, where a parameter's type
+        // would be one: it is the declaration's own name, in parentheses.
+        return true;
+    }
     if (t.kind == Tok::Identifier && close == n + 2 && close < r->end && tok_is(s, close, Tok::LSquare)) {
         // "V(Transform)[3]": the name a declaration declares, in parentheses of its own, then
         // an array's bound (no function type is followed by one).
@@ -1477,6 +1700,8 @@ u32 read_pointer_quals(Reader* r) {
             quals |= kQualVolatile;
         } else if (k == Kw::restrict_) {
             quals |= kQualRestrict;
+        } else if (k == Kw::atomic_ && !tok_is(s, r->pos + 1, Tok::LParen)) {
+            quals |= kQualAtomic;  // ("int* _Atomic p")
         } else if (k == Kw::ptr32 || k == Kw::ptr64 || k == Kw::unaligned || k == Kw::sptr || k == Kw::uptr || is_calling_convention(k)) {
         } else if (k == Kw::declspec || k == Kw::attribute ||
                    (tok_is(s, r->pos, Tok::LSquare) && r->pos + 1 < r->end && tok_is(s, r->pos + 1, Tok::LSquare))) {
@@ -1590,7 +1815,8 @@ QualType read_function(Reader* r, u32 open, u32 close, QualType ret, u16 flags) 
                 }
                 if (!(tok.kind == Tok::Comma && depth == 0)) continue;
             }
-            // One parameter: [start, t).
+            // One parameter: [start, t). (An explicit object parameter, "this S& self": from its type.)
+            if (t > start && kw_at(s, start) == Kw::this_) ++start;
             if (t == start + 1 && tok_is(s, start, Tok::Ellipsis)) {
                 flags |= kTypeVariadic;
             } else if (t > start) {
@@ -1649,7 +1875,20 @@ struct Suffix {
     u32 close;      // the token after the matching closer
     u16 flags;      // a function's qualifiers
     QualType trailing;
+    u32 noexcept_tok;  // "noexcept" written with a condition, whose value says if the type is
 };
+
+// Whether the expression is made of numbers and operators alone, no name: what does not depend on
+// anything, and so is told the same wherever it is.
+bool number_expression(Sema* s, u32 node) {
+    const Node& n = s->p->nodes.data[node];
+    switch (n.kind) {
+        case NodeKind::Number: return true;
+        case NodeKind::Paren: case NodeKind::Unary: return n.first != 0 && number_expression(s, n.first);
+        case NodeKind::Binary: return n.first != 0 && s->p->nodes.data[n.first].next != 0 && number_expression(s, n.first) && number_expression(s, s->p->nodes.data[n.first].next);
+        default: return false;
+    }
+}
 
 QualType read_declarator(Reader* r, QualType base, bool* has_name) {
     Sema* s = r->s;
@@ -1660,13 +1899,26 @@ QualType read_declarator(Reader* r, QualType base, bool* has_name) {
         Kw k = kw_of(tok);
         if (tok.kind == Tok::Star) {
             ++r->pos;
+            // (A pointer to a function with a qualifier, "void() const": no type, in a substitution a failure.)
+            const Type& pointee = canonical_type(s, base);
+            if (!is_unresolved(s, base) && pointee.kind == TypeKind::Function && (pointee.flags & (kTypeConst | kTypeVolatile | kTypeRefLValue | kTypeRefRValue))) {
+                base = type_unresolved(s, Why::Substitution, t);
+                read_pointer_quals(r);
+                continue;
+            }
             base = type_pointer(s, base);
             base = add_quals(s, base, read_pointer_quals(r));
             continue;
         }
         if (tok.kind == Tok::Amp || tok.kind == Tok::AmpAmp) {
             ++r->pos;
-            base = type_reference(s, base, tok.kind == Tok::AmpAmp);
+            // (A reference to void, "T&" of a T that is void: no type; in a substitution a failure. Not of a pattern a pack is expanded
+            // in, "Args&&...", whose pack may be empty, nor of a parameter written with a name, "_Callable&& _Obj" of a
+            // function template's own parameter, which deduction decides.)
+            const Type& referee = canonical_type(s, base);
+            const bool abominable = referee.kind == TypeKind::Function && (referee.flags & (kTypeConst | kTypeVolatile | kTypeRefLValue | kTypeRefRValue));
+            if (!is_unresolved(s, base) && ((referee.kind == TypeKind::Builtin && referee.builtin == Builtin::Void) || abominable) && !tok_is(s, r->pos, Tok::Ellipsis)) base = type_unresolved(s, Why::Substitution, t);
+            else base = type_reference(s, base, tok.kind == Tok::AmpAmp);
             read_pointer_quals(r);
             continue;
         }
@@ -1684,6 +1936,28 @@ QualType read_declarator(Reader* r, QualType base, bool* has_name) {
         if (k == Kw::declspec || k == Kw::attribute || (tok.kind == Tok::LSquare && t + 1 < r->end && tok_is(s, t + 1, Tok::LSquare))) {
             r->pos = skip_attribute(s, t, r->end);
             continue;
+        }
+        if (k == Kw::decltype_ && t + 1 < r->end && tok_is(s, t + 1, Tok::LParen)) {
+            // A pointer to a member of the class decltype(x) is, "int decltype(s)::*p": its references and qualifiers dropped.
+            u32 close = skip_group(s, t + 1, r->end);
+            if (close != 0 && close + 1 < r->end && tok_is(s, close, Tok::ColonColon) && tok_is(s, close + 1, Tok::Star)) {
+                bool invalid = false;
+                QualType operand = decltype_type(s, t, r->env, &invalid);
+                QualType cls = 0;
+                if (operand != 0 && !invalid && !is_unresolved(s, operand)) {
+                    QualType bare = canonical(s, operand) & ~kQualMask;
+                    Type c = canonical_type(s, bare);
+                    if (c.kind == TypeKind::LValueRef || c.kind == TypeKind::RValueRef) {
+                        bare = canonical(s, c.a) & ~kQualMask;
+                        c = canonical_type(s, c.a);
+                    }
+                    if (c.kind == TypeKind::Record) cls = bare;
+                }
+                r->pos = close + 2;
+                base = cls != 0 ? type_member_pointer(s, base, cls) : type_unresolved(s, invalid ? Why::Substitution : Why::Decltype, t);
+                base = add_quals(s, base, read_pointer_quals(r));
+                continue;
+            }
         }
         if (is_name_token(tok) || tok.kind == Tok::ColonColon) {
             u32 cls_end = 0;
@@ -1752,18 +2026,52 @@ QualType read_declarator(Reader* r, QualType base, bool* has_name) {
                     one.flags |= kTypeRefRValue;
                     ++r->pos;
                 } else if (k == Kw::noexcept_ || k == Kw::throw_) {
-                    ++r->pos;
-                    if (r->pos < r->end && tok_is(s, r->pos, Tok::LParen)) r->pos = skip_group(s, r->pos, r->end);
+                    u32 spec = r->pos++;
+                    bool condition = r->pos < r->end && tok_is(s, r->pos, Tok::LParen);
+                    if (condition) r->pos = skip_group(s, r->pos, r->end);
+                    if (k == Kw::throw_) {
+                        if (condition && r->pos == spec + 3) one.flags |= kTypeNoexcept;  // ("throw()")
+                    } else if (!condition) {
+                        one.flags |= kTypeNoexcept;
+                    } else {
+                        one.noexcept_tok = spec;
+                    }
                 } else if (k == Kw::restrict_ || k == Kw::unaligned || k == Kw::declspec || k == Kw::attribute ||
                            (x.kind == Tok::LSquare && q + 1 < r->end && tok_is(s, q + 1, Tok::LSquare))) {
                     r->pos = (k == Kw::restrict_ || k == Kw::unaligned) ? q + 1 : skip_attribute(s, q, r->end);
                 } else if (x.kind == Tok::Arrow) {
                     ++r->pos;
-                    Reader sub = {s, r->pos, r->end, 0, r->env, false};
-                    QualType spec = read_specifiers(&sub);
-                    bool named = false;
-                    one.trailing = spec != 0 ? read_declarator(&sub, spec, &named) : type_unresolved(s, Why::Syntax, q);
-                    r->pos = sub.pos;
+                    // (The parameters are substituted before the result, [temp.deduct]/7: where one fails the
+                    // result is not looked at, "auto f(typename enable_if<(I>=0)>::type* = 0) -> typename
+                    // count<I>::type" for I = -1 would otherwise instantiate count<-1>, count<-2>...)
+                    QualType probe = read_function(r, one.open, one.close - 1, type_builtin(s, Builtin::Void), one.flags);
+                    // (A function with a parameter that is unresolved is itself marked so: its kind is still its own.)
+                    const Type pt = canonical_type(s, probe);
+                    // (Not where a pack is written: "auto (Args...) -> R" is unresolved only until its pack has elements.)
+                    bool has_pack = false;
+                    for (u32 tk = one.open; tk < one.close && !has_pack; ++tk) has_pack = tok_is(s, tk, Tok::Ellipsis);
+                    bool failed = !has_pack && pt.kind == TypeKind::Unresolved && (static_cast<Why>(pt.a) == Why::Substitution || static_cast<Why>(pt.a) == Why::Incomplete);
+                    for (u32 pi = 0; !has_pack && pt.kind == TypeKind::Function && pi < pt.c && !failed; ++pi) {
+                        QualType param = s->type_lists.data[pt.b + pi];
+                        // (Under pointers, references and arrays: "typename enable_if<false>::type *".)
+                        for (u32 peel = 0; peel < 8 && param != 0; ++peel) {
+                            const Type inner = canonical_type(s, param);
+                            if (inner.kind != TypeKind::Pointer && inner.kind != TypeKind::LValueRef && inner.kind != TypeKind::RValueRef && inner.kind != TypeKind::Array) break;
+                            param = inner.a;
+                        }
+                        const Type last = param != 0 ? canonical_type(s, param) : Type{};
+                        failed = last.kind == TypeKind::Unresolved && (static_cast<Why>(last.a) == Why::Substitution || static_cast<Why>(last.a) == Why::Incomplete);
+                    }
+                    if (failed) {
+                        one.trailing = type_unresolved(s, Why::Substitution, q);
+                        r->pos = r->end;
+                    } else {
+                        Reader sub = {s, r->pos, r->end, 0, r->env, false};
+                        QualType spec = read_specifiers(&sub);
+                        bool named = false;
+                        one.trailing = spec != 0 ? read_declarator(&sub, spec, &named) : type_unresolved(s, Why::Syntax, q);
+                        r->pos = sub.pos;
+                    }
                 } else {
                     break;
                 }
@@ -1782,7 +2090,7 @@ QualType read_declarator(Reader* r, QualType base, bool* has_name) {
         if (tok_is(s, one.open, Tok::LSquare)) {
             const u32* node = s->p->bounds.find(one.open);
             if (node == nullptr) {
-                if (one.close == one.open + 2) {
+                if (one.close == one.open + 2 || (s->p->lang_c && one.close == one.open + 3 && tok_is(s, one.open + 1, Tok::Star))) {  // ("[]", and C99's "[*]")
                     base = type_array(s, base, 0, true);
                 } else {
                     base = type_unresolved(s, Why::Constant, one.open);
@@ -1797,6 +2105,9 @@ QualType read_declarator(Reader* r, QualType base, bool* has_name) {
                     const Node& n = s->p->nodes.data[*node];
                     u32 param = 0;
                     if (n.kind == NodeKind::Name && n.ref != 0 && s->p->decls.data[n.ref].kind == DeclKind::TemplateValueParam) param = n.ref;
+                    // (One an alias template's parameter stands for another's: "b<c>" of "template <long a> using b = const char[a];".)
+                    TArg bound = {};
+                    if (param != 0 && r->env.inst != 0 && find_binding(s, r->env.inst, param, &bound) && bound.kind == ArgKind::ValueParam) param = static_cast<u32>(bound.value);
                     base = type_dependent_array(s, base, param);
                 } else if ((s->p->lang_c || r->local_object) && why != Why::Substitution) {
                     // C: a bound that is not a constant makes a variable-length array.
@@ -1807,14 +2118,42 @@ QualType read_declarator(Reader* r, QualType base, bool* has_name) {
                 continue;
             }
             if (!v.is_unsigned && value_signed(v) < 0) {
-                // A negative bound: no type, "int(&)[!!B * 2 - 1]" failing to substitute.
+                // A negative bound: no type, "int(&)[!!B * 2 - 1]" failing to substitute. Written
+                // with numbers alone, "int a[-1];", it is an error whatever the context.
+                if (!s->p->lang_c && number_expression(s, *node)) sema_report(s, one.open, DiagSeverity::Error, DiagCode::NegativeArraySize);
                 base = type_unresolved(s, Why::Substitution, one.open);
                 continue;
             }
             base = type_array(s, base, v.bits, false);
         } else {
             QualType ret = one.trailing != 0 ? one.trailing : base;
-            base = read_function(r, one.open, one.close - 1, ret, one.flags);
+            u16 function_flags = one.flags;
+            u32 noexcept_param = 0;
+            if (one.noexcept_tok != 0 && !s->p->lang_c && tok_is(s, one.noexcept_tok + 1, Tok::LParen) && tok_is(s, one.noexcept_tok + 3, Tok::RParen) &&
+                (kw_at(s, one.noexcept_tok + 2) == Kw::true_ || kw_at(s, one.noexcept_tok + 2) == Kw::false_)) {
+                // ("noexcept(true)" and "noexcept(false)", the C library's: told without a value worked out.)
+                if (kw_at(s, one.noexcept_tok + 2) == Kw::true_) function_flags |= kTypeNoexcept;
+            } else if (one.noexcept_tok != 0 && !s->p->lang_c) {
+                // "noexcept(condition)": a function type that does not throw where it holds.
+                const u32* kept = s->p->noexcepts.find(one.noexcept_tok);
+                Value v = {};
+                Why why = Why::None;
+                if (kept != nullptr && *kept != 0 && !unevaluated_too_deep(s)) {
+                    if (eval_node(s, *kept, r->env, &v, &why)) {
+                        if (v.bits != 0) function_flags |= kTypeNoexcept;
+                    } else if (s->p->nodes.data[*kept].kind == NodeKind::Name && s->p->nodes.data[*kept].ref != 0 &&
+                               s->p->decls.data[s->p->nodes.data[*kept].ref].kind == DeclKind::TemplateValueParam) {
+                        // ("noexcept(E)" of a template's parameter E: a type that says which, for deduction.)
+                        noexcept_param = s->p->nodes.data[*kept].ref;
+                        function_flags |= kTypeNoexceptParam;
+                    }
+                }
+            }
+            base = read_function(r, one.open, one.close - 1, ret, function_flags);
+            if (noexcept_param != 0) {
+                const Type made = type_of(s, canonical(s, base));
+                if (made.kind == TypeKind::Function) base = type_function(s, made.a, s->type_lists.data + made.b, made.c, static_cast<u16>(made.flags & ~kTypeUnresolvedPart), noexcept_param);
+            }
         }
     }
     if (inner_first != 0) {
@@ -1834,7 +2173,7 @@ QualType read_type_id(Sema* s, u32 first, u32 end, Env env) {
     // (GNU's "(__attribute__((vector_size(16))) float){...}": a vector of the type.)
     u32 vector_size = 0;
     bool elements = false;
-    if (!is_unresolved(s, spec) && canonical_type(s, spec).kind == TypeKind::Builtin && read_vector_attribute(s, first, r.pos, &vector_size, &elements) && !elements &&
+    if (!is_unresolved(s, spec) && canonical_type(s, spec).kind == TypeKind::Builtin && read_vector_attribute(s, first, r.pos, env, &vector_size, &elements) && !elements &&
         vector_size != 0) {
         spec = type_vector(s, spec, vector_size);
     }
@@ -2072,10 +2411,12 @@ static QualType read_decl_type(Sema* s, u32 decl, u32 inst, bool as_written) {
                               !expands_a_pack(s, decl));
         }
     }
+    u32 type_cuts = 0;
     if (!as_written && !bound) {
         if (info->state & kInfoTypeDone) return info->type;
         if (info->state & kInfoTypeBusy) return type_unresolved(s, Why::Cycle, d.tok);
         info->state |= kInfoTypeBusy;
+        type_cuts = s->depth_cuts;
     }
     // (A type that is remembered is the declaration's in its instance, and not the elements of
     // packs being expanded where it is first asked for: those may be the same template's own,
@@ -2148,6 +2489,12 @@ static QualType read_decl_type(Sema* s, u32 decl, u32 inst, bool as_written) {
             Why align_why = Why::None;
             align = read_align_attributes(s, syntax->spec_first, syntax->spec_end, env, &no_unique_address, &align_why);
             align = max_of(align, read_align_attributes(s, syntax->decl_first, syntax->decl_end, env, &no_unique_address, &align_why));
+            if (d.kind == DeclKind::Typedef && d.tok != 0 && (kw_at(s, d.tok + 1) == Kw::attribute || kw_at(s, d.tok + 1) == Kw::declspec)) {
+                // (An alias's, "using T __attribute__((aligned(8))) = char[3];": written before its "=".)
+                u32 before = d.tok + 1;
+                while (before < syntax->spec_first && !tok_is(s, before, Tok::Equal)) ++before;
+                align = max_of(align, read_align_attributes(s, d.tok + 1, before, env, nullptr, &align_why));
+            }
             if (no_unique_address) info_of(s, decl, inst)->facts |= kFactNoUniqueAddress;
             if (align_why != Why::None && (d.kind == DeclKind::Field || d.kind == DeclKind::Typedef)) {
                 DeclInfo* unknown = info_of(s, decl, inst);
@@ -2228,13 +2575,16 @@ static QualType read_decl_type(Sema* s, u32 decl, u32 inst, bool as_written) {
                         result = deduced;
                     }
                 }
-                if (d.init != 0 && !as_written && inst != 0 && result != 0 && is_unresolved(s, result) && unresolved_why(s, result) == Why::Auto &&
+                if (d.init != 0 && !as_written && inst != 0 && result != 0 && is_unresolved(s, result) &&
+                    (unresolved_why(s, result) == Why::Auto || unresolved_why(s, result) == Why::Template) &&
                     p->scopes.data[d.scope].kind == ScopeKind::Class && !(d.flags & kDeclLocal)) {
                     // A static member of a class template's instance declared "static constexpr
                     // auto npos{static_cast<size_type>(-1)};": what its initializer makes it there.
+                    // (Or with a class template's name, "constexpr static TStringLiteral Name =
+                    // Literal;": the class its arguments are deduced to.)
                     Typer t = {};
                     body_begin_variable_inst(s, &t, decl, inst);
-                    QualType deduced = body_auto_type(&t, decl);
+                    QualType deduced = unresolved_why(s, result) == Why::Auto ? body_auto_type(&t, decl) : deduced_class_variable(&t, decl, 0);
                     if (deduced != 0 && !is_unresolved(s, deduced)) {
                         TypeKind kind = canonical_type(s, deduced).kind;
                         if (is_constexpr && kind != TypeKind::LValueRef && kind != TypeKind::RValueRef) deduced = add_quals(s, deduced, kQualConst);
@@ -2267,8 +2617,21 @@ static QualType read_decl_type(Sema* s, u32 decl, u32 inst, bool as_written) {
             if (vectorable) {
                 u32 size = 0;
                 bool elements = false;
-                if (read_vector_attribute(s, syntax->spec_first, syntax->spec_end, &size, &elements) ||
-                    read_vector_attribute(s, syntax->decl_first, syntax->decl_end, &size, &elements)) {
+                // ("using V __attribute__((vector_size(16))) = float;": the attribute is after the name.)
+                u32 alias_end = 0;
+                if (d.kind == DeclKind::Typedef && d.tok > 0 && kw_at(s, d.tok - 1) == Kw::using_) {
+                    for (u32 tok = d.tok + 1; tok < s->p->toks.count && tok < d.tok + 256; ++tok) {
+                        if (tok_is(s, tok, Tok::Equal)) {
+                            alias_end = tok;
+                            break;
+                        }
+                        if (tok_is(s, tok, Tok::Semi)) break;
+                        if (tok_is(s, tok, Tok::LParen) || tok_is(s, tok, Tok::LSquare)) tok = skip_group(s, tok, s->p->toks.count) - 1;
+                    }
+                }
+                if (read_vector_attribute(s, syntax->spec_first, syntax->spec_end, env, &size, &elements) ||
+                    read_vector_attribute(s, syntax->decl_first, syntax->decl_end, env, &size, &elements) ||
+                    (alias_end != 0 && read_vector_attribute(s, d.tok + 1, alias_end, env, &size, &elements))) {
                     u32 bytes = size;
                     if (elements) {
                         u64 element = 0;
@@ -2277,6 +2640,16 @@ static QualType read_decl_type(Sema* s, u32 decl, u32 inst, bool as_written) {
                         bytes = sema_size_align(s, result, &element, &element_align, &why) ? static_cast<u32>(element * size) : 0;
                     }
                     result = bytes != 0 ? type_vector(s, result, bytes) : type_unresolved(s, Why::Syntax, d.tok);
+                }
+            }
+            if (d.kind == DeclKind::Function && result != 0 && !is_unresolved(s, result) && canonical_type(s, result).kind == TypeKind::Function) {
+                // (A function that returns a vector, "__attribute__((vector_size(16))) unsigned f();".)
+                const Type ft = canonical_type(s, result);
+                u32 size = 0;
+                bool elements = false;
+                if (ft.a != 0 && !is_unresolved(s, ft.a) && canonical_type(s, ft.a).kind == TypeKind::Builtin &&
+                    read_vector_attribute(s, syntax->spec_first, syntax->spec_end, env, &size, &elements) && !elements && size != 0) {
+                    result = type_function(s, type_vector(s, ft.a, size), s->type_lists.data + ft.b, ft.c, static_cast<u16>(ft.flags));
                 }
             }
             break;
@@ -2327,6 +2700,8 @@ static QualType read_decl_type(Sema* s, u32 decl, u32 inst, bool as_written) {
     info->type = result;
     info->align = max_of(info->align, align);
     info->state = static_cast<u16>((info->state & ~kInfoTypeBusy) | kInfoTypeDone);
+    // (Not kept where the limit on judged operands cut it short: asked again.)
+    if ((result == 0 || is_unresolved(s, result)) && cut_short(s, type_cuts)) info->state = static_cast<u16>(info->state & ~kInfoTypeDone);
     return result;
 }
 

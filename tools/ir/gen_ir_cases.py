@@ -61,6 +61,7 @@ HOST_TRIPLE = "x86_64-pc-linux-gnu"
 # Cases that cannot match off Windows, and why. Their failures are printed but not counted, so
 # the modules can still be written there; Windows still checks them in full.
 HOST_DIFFERENCES = {
+    "static_member_of_a_dllimport_class_template_instance_is_not_defined": "the host has no dllimport",
     "variadic_function_definitions_with_va_start": "a Windows va_list is not the host's",
     "objects_passed_through_the_arguments_of_a_variadic_function": "a Windows va_list is not the host's",
     "variadic_arguments_read_by_va_arg_and_copied_by_va_copy": "a Windows va_list is not the host's",
@@ -71,6 +72,8 @@ HOST_DIFFERENCES = {
     "a_try_in_a_handler_and_a_try_in_a_try_block": "catching needs the Windows runtime",
     "thrown_class_pointers_virtual_bases_and_function_try_blocks": "catching needs the Windows runtime",
     "destructors_run_as_an_exception_passes": "catching needs the Windows runtime",
+    "what_leaves_a_function_declared_not_to_throw_calls_terminate": "catching needs the Windows runtime",
+    "an_exception_out_of_a_coroutines_body_goes_to_its_promise": "catching needs the Windows runtime",
     "constructor_handlers_and_c_functions_that_may_throw": "catching needs the Windows runtime",
     "lambda_call_in_try_may_throw": "catching needs the Windows runtime",
     "structured_exceptions_caught_by_filters": "structured exceptions need the Windows runtime",
@@ -144,6 +147,9 @@ void _Init_thread_header(int* guard) { if (*guard == 0) *guard = -1; else _Init_
 void _Init_thread_footer(int* guard) { *guard = ++uc_global_epoch; _Init_thread_epoch = uc_global_epoch; }
 void _Init_thread_abort(int* guard) { *guard = 0; }
 int __tlregdtor(void (*destructor)(void)) { return atexit(destructor); }
+// A thread's thread_local objects made late, as clang-cl tests before using a class template's (one thread here, whose are made).
+thread_local char __tls_guard = 1;
+void __dyn_tls_on_demand_init(void) {}
 }
 """
 HOST_RUNTIME = re.sub(r'"(\?\?[^"]*)"', lambda m: '"' + host_name(m.group(1)) + '"', HOST_RUNTIME)
@@ -227,6 +233,8 @@ def linkages(text):
             kind = "shared"
         else:
             kind = "strong"
+        # (clang writes a byte that is not ASCII as "\\C3"; ours may write it as it is.)
+        name = re.sub(r"\\([0-9A-Fa-f]{2})", lambda x: bytes([int(x.group(1), 16)]).decode("latin-1"), name.encode("utf-8").decode("latin-1") if any(ord(ch) > 127 for ch in name) else name)
         found[name] = kind + ("+dllexport" if "dllexport" in words else "")
     return found
 

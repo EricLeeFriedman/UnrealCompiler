@@ -37,7 +37,7 @@ L0:
   store i32 %t5, ptr %v57, align 4
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %m5, ptr align 1 %m6, i64 1, i1 false)
   %t6 = load i8, ptr %m5, align 1
-  %t7 = call i32 @"??$WithType@V<lambda_1>@?0??run@@YAHXZ@@@YAHV<lambda_1>@?0??run@@YAHXZ@@Z"(i8 %t6)
+  %t7 = call i32 @"??$WithType@V<lambda_1>@?1??run@@YAHXZ@@@YAHV<lambda_1>@?1??run@@YAHXZ@@Z"(i8 %t6)
   store i32 %t7, ptr %v58, align 4
   %t8 = load i32, ptr %v56, align 4
   %t9 = load i32, ptr %v57, align 4
@@ -103,7 +103,7 @@ L0:
   ret i32 %t2
 }
 
-define linkonce_odr dso_local i32 @"??$WithType@V<lambda_1>@?0??run@@YAHXZ@@@YAHV<lambda_1>@?0??run@@YAHXZ@@Z"(i8 %a0) comdat {
+define linkonce_odr dso_local i32 @"??$WithType@V<lambda_1>@?1??run@@YAHXZ@@@YAHV<lambda_1>@?1??run@@YAHXZ@@Z"(i8 %a0) comdat {
 L0:
   %v52 = alloca [1 x i8], align 1
   store i8 %a0, ptr %v52, align 1
@@ -111,7 +111,7 @@ L0:
   ret i32 %t0
 }
 
-$"??$WithType@V<lambda_1>@?0??run@@YAHXZ@@@YAHV<lambda_1>@?0??run@@YAHXZ@@Z" = comdat any
+$"??$WithType@V<lambda_1>@?1??run@@YAHXZ@@@YAHV<lambda_1>@?1??run@@YAHXZ@@Z" = comdat any
 
 define linkonce_odr dso_local ptr @"??0FName@@QEAA@W4EName@@@Z"(ptr %this, i32 %a0) comdat {
 L0:

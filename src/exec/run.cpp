@@ -7,8 +7,6 @@
 
 namespace uc::exec {
 
-static const u32 kMaxWorkers = 256;
-static const u32 kMaxRemoteWorkers = 1024;
 static const u64 kWorkerArenaReserve = gigabytes(1);  // one action's captured output
 
 struct Runner;
@@ -43,11 +41,22 @@ struct Runner {
     u32 running;
     u32 running_local;  // of `running`, those on this machine (the memory brake counts these)
     bool stopping;
-    u32 workers_waiting;  // worker threads that have started and wait for `go`
-    bool go;              // every worker has started and the heap is sealed
+    bool go;  // every worker has started and the heap is sealed
     bool holding;         // the memory brake is on
     u32 memory_limit;     // percent; 100 = no brake
     u32 (*memory_load)();
+    // The adaptive job count (kDefaultCpuTargetPercent): local actions start while fewer than
+    // `allowed` run, which moves between summary.jobs and summary.max_jobs.
+    u32 allowed;
+    u32 cpu_target;           // percent
+    u64 adapt_interval_ns;
+    bool (*cpu_times)(CpuTimes*);
+    CpuTimes cpu_last;        // the last reading; total 0 = none yet
+    u32 cpu_busy;             // percent, smoothed
+    u32 cpu_samples;
+    u64 last_sample_ns;
+    u64 last_raise_ns;
+    u64 physical_bytes;       // 0 = not known: no action is held back for its expected size
     RunSummary summary;
 };
 UC_ASSERT_PLAIN_DATA(Worker);
@@ -123,6 +132,58 @@ static u32 ready_pop(Runner* r) {
     u32 action = heap_pop(*r->graph, r->ready_remote, &r->ready_remote_count);
     remote_demand(r);
     return action;
+}
+
+// The action ready_pop would take, without taking it.
+static u32 ready_peek(const Runner* r) {
+    if (r->ready_count != 0 && (r->ready_remote_count == 0 || more_urgent(*r->graph, r->ready[0], r->ready_remote[0])))
+        return r->ready[0];
+    return r->ready_remote[0];
+}
+
+// ---------------------------------------------------------------- the adaptive job count
+
+// Reads the CPU and memory, at most once an interval, and moves `allowed`. Called under the lock
+// by a worker that has an action to start but no slot for it, so every slot is busy. A slot opens
+// while the CPU is less busy than the target and memory is well short of the brake, at most one
+// per two intervals so that an action just started shows in the reading first; one closes each
+// interval memory is past that.
+static void adapt(Runner* r) {
+    u64 now = ucc::os_now_ns();
+    if (r->last_sample_ns != 0 && now - r->last_sample_ns < r->adapt_interval_ns) return;
+    r->last_sample_ns = now;
+    CpuTimes times = {};
+    if (!r->cpu_times(&times)) return;
+    CpuTimes last = r->cpu_last;
+    r->cpu_last = times;
+    if (last.total == 0 || times.total <= last.total || times.busy < last.busy) return;
+    u64 busy = min_of<u64>(100, (times.busy - last.busy) * 100 / (times.total - last.total));
+    // Half the old reading and half the new: over about a second, steady enough not to flap.
+    r->cpu_busy = r->cpu_samples++ == 0 ? static_cast<u32>(busy) : (r->cpu_busy + static_cast<u32>(busy)) / 2;
+
+    if (r->memory_limit < 100 && r->memory_load() + kAdaptiveMemoryMarginPercent >= r->memory_limit) {
+        if (r->allowed > r->summary.jobs) {
+            --r->allowed;
+            ++r->summary.lowers;
+        }
+        return;
+    }
+    if (r->cpu_busy < r->cpu_target && r->allowed < r->summary.max_jobs && now - r->last_raise_ns >= 2 * r->adapt_interval_ns) {
+        ++r->allowed;
+        ++r->summary.raises;
+        r->summary.peak_jobs = max_of(r->summary.peak_jobs, r->allowed);
+        r->last_raise_ns = now;
+    }
+}
+
+// Whether `action` may start in a slot above the floor: an action that peaked at more memory in
+// an earlier build than is free now, short of the margin, waits for a slot within it instead.
+static bool fits_above_floor(const Runner* r, u32 action) {
+    u32 peak_mb = r->graph->actions[action].peak_mb;
+    if (peak_mb == 0 || r->physical_bytes == 0) return true;
+    u32 load = r->memory_load() + kAdaptiveMemoryMarginPercent;
+    if (load >= 100) return false;
+    return (u64{peak_mb} << 20) <= r->physical_bytes / 100 * (100 - load);
 }
 
 // ---------------------------------------------------------------- running one action
@@ -258,6 +319,7 @@ static void end_action(Runner* r, Arena* arena, u32 index, const SpawnResult& sp
     result->peak_bytes = spawn.peak_bytes;
     result->state = ok ? ActionState::Succeeded : ActionState::Failed;
     r->summary.cpu_ns += spawn.cpu_ns;
+    r->summary.busy_ns += spawn.wall_ns;
     if (remote) ++r->summary.remote;
     --r->running;
     if (!remote) --r->running_local;
@@ -292,8 +354,6 @@ static void end_action(Runner* r, Arena* arena, u32 index, const SpawnResult& sp
 }
 
 static void wait_for_go(Runner* r) {
-    ++r->workers_waiting;
-    cond_wake_all(&r->changed);
     while (!r->go) cond_wait(&r->changed, &r->lock);
 }
 
@@ -318,6 +378,16 @@ static void local_worker(Worker* worker) {
             continue;
         }
         r->holding = false;
+
+        // Above the floor, a slot is taken only once the controller has opened it. A worker
+        // without one looks again each interval, and on any change.
+        if (r->running_local >= r->summary.jobs) {
+            adapt(r);
+            if (r->running_local >= r->allowed || !fits_above_floor(r, ready_peek(r))) {
+                cond_wait_ms(&r->changed, &r->lock, static_cast<u32>(r->adapt_interval_ns / 1000000));
+                continue;
+            }
+        }
 
         u32 index = ready_pop(r);
         begin_action(r, index, false);
@@ -386,6 +456,16 @@ static void worker_main(void* param) {
     }
 }
 
+u32 run_job_count(const RunOptions& options, u32 actions) {
+    u32 jobs = options.jobs ? options.jobs : default_job_count();
+    return max_of<u32>(1, min_of(jobs, min_of(actions, kMaxJobs)));
+}
+
+u32 run_max_job_count(const RunOptions& options, u32 actions) {
+    u32 ceiling = options.max_jobs ? options.max_jobs : options.jobs ? options.jobs : default_max_job_count();
+    return max_of(run_job_count(options, actions), min_of(ceiling, min_of(actions, kMaxJobs)));
+}
+
 bool run_graph(Graph* graph, const RunOptions& options, RunActionFn run_action, void* context,
                Slice<ActionResult>* results, RunSummary* summary) {
     u32 n = graph->actions.count;
@@ -394,7 +474,7 @@ bool run_graph(Graph* graph, const RunOptions& options, RunActionFn run_action, 
     r->options = options;
     r->memory_limit = options.memory_limit_percent ? options.memory_limit_percent : kDefaultMemoryLimitPercent;
     r->memory_load = options.memory_load ? options.memory_load : memory_load_percent;
-    u32 remote_slots = options.remote.take_slot && options.remote.run ? min_of(options.remote.slots, kMaxRemoteWorkers) : 0;
+    u32 remote_slots = options.remote.take_slot && options.remote.run ? min_of(options.remote.slots, kMaxRemoteJobs) : 0;
     r->options.remote.slots = remote_slots;
     r->run_action = run_action;
     r->context = context;
@@ -411,17 +491,24 @@ bool run_graph(Graph* graph, const RunOptions& options, RunActionFn run_action, 
         if (r->missing[i] == 0) ready_push(r, &graph->scratch, i);
     }
 
-    u32 jobs = options.jobs ? options.jobs : default_job_count();
-    jobs = max_of<u32>(1, min_of(jobs, min_of(n, kMaxWorkers)));
+    u32 jobs = run_job_count(options, n);
     r->summary.jobs = jobs;
+    r->summary.max_jobs = run_max_job_count(options, n);
+    r->summary.peak_jobs = jobs;
+    r->allowed = jobs;
+    r->cpu_target = options.cpu_target_percent ? options.cpu_target_percent : kDefaultCpuTargetPercent;
+    r->adapt_interval_ns = u64{options.adapt_interval_ms ? options.adapt_interval_ms : kDefaultAdaptIntervalMs} * 1000000;
+    r->cpu_times = options.cpu_times ? options.cpu_times : cpu_times;
+    if (r->summary.max_jobs > jobs && r->memory_limit < 100) r->physical_bytes = physical_memory_bytes();
+    u32 local_slots = r->summary.max_jobs;
     r->started_ns = ucc::os_now_ns();
 
-    Worker* workers = push_array_zero<Worker>(&graph->arena, u64{jobs} + remote_slots);
+    Worker* workers = push_array_zero<Worker>(&graph->arena, u64{local_slots} + remote_slots);
     u32 running_workers = 0;
-    for (u32 i = 0; i < jobs + remote_slots && n != 0; ++i) {
+    for (u32 i = 0; i < local_slots + remote_slots && n != 0; ++i) {
         Worker* worker = &workers[i];
         worker->runner = r;
-        worker->remote = i >= jobs;
+        worker->remote = i >= local_slots;
         if (!arena_init(&worker->arena, {.reserve_size = kWorkerArenaReserve, .name = "scheduler worker"})) break;
         if (!ucc::os_thread_start(&worker->thread, worker_main, worker)) {
             arena_destroy(&worker->arena);
@@ -429,11 +516,10 @@ bool run_graph(Graph* graph, const RunOptions& options, RunActionFn run_action, 
         }
         ++running_workers;
     }
-    // From here until the workers are done, nothing may use the heap. Starting a thread may
-    // (the runtime allocates for it, and a sanitizer's start-up does), so the workers hold off
-    // until every one of them is running.
+    // From here until the workers are done, nothing may use the heap. os_thread_start returns
+    // once a thread is past the runtime's start-up, which may allocate; the workers hold off until
+    // the heap is sealed, so all their work is checked.
     lock_acquire(&r->lock);
-    while (r->workers_waiting != running_workers) cond_wait(&r->changed, &r->lock);
     heap_seal();
     r->go = true;
     cond_wake_all(&r->changed);

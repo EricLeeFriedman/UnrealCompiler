@@ -1,0 +1,6 @@
+extern const int a[];
+const int a[] = {1, 2, 3, 4};
+int plain[5] = {9, 8, 7, 6, 5};
+const int* const b = &a[1];
+int* const c = &plain[3];
+int run() { return b[1] * 100 + c[-1] * 10 + c[0]; }

@@ -50,12 +50,13 @@ It finds the engine in the folders above the package. If the package is not unde
 folder, pass `-Engine <the folder that holds Engine\>`. It runs the installer with the engine's
 own Python and then rebuilds UBT.
 
-The installer adds `Compiler=Ucc` and `ucc-build`, the build scheduler. It makes fifteen marked
-edits in eight UBT files and adds two files:
+The installer adds `Compiler=Ucc` and `ucc-build`, the build scheduler. It makes sixteen marked
+edits in nine UBT files and adds two files:
 
 - `Engine\Source\Programs\UnrealBuildTool\Platform\Windows\UEBuildWindows.cs`
 - `Engine\Source\Programs\UnrealBuildTool\Platform\Windows\MicrosoftPlatformSDK.cs`
 - `Engine\Source\Programs\UnrealBuildTool\Platform\Windows\VCEnvironment.cs`
+- `Engine\Source\Programs\UnrealBuildTool\Platform\Windows\VCCompileAction.cs`
 - `Engine\Source\Programs\UnrealBuildTool\Executors\ExecutorFactory.cs`
 - `Engine\Source\Programs\UnrealBuildTool\System\HotReload.cs`
 - `Engine\Source\Programs\UnrealBuildTool\Configuration\UEBuildTarget.cs`
@@ -67,7 +68,7 @@ edits in eight UBT files and adds two files:
 With `-Project`, it also makes Ucc the project's compiler (step 3). Without it, it changes no
 setting, and you choose the compiler yourself.
 
-If the engine is in Perforce, check those eight files out first (`p4 edit`). The installer clears
+If the engine is in Perforce, check those nine files out first (`p4 edit`). The installer clears
 the read-only flag on them anyway, so that the build works before you submit. Running it again
 changes nothing. `-Check` reports whether every edit is in place; with `-Project`, it also says which
 compiler the project's builds will use and which file sets it.
@@ -146,8 +147,13 @@ Download the new release and replace the `UnrealCompiler` folder. If the new rel
 `ucc-package.txt` has a different `format` from the old one, run `install-ucc.ps1` again. UBT's
 warning says so when this is needed. Under Perforce, check the UBT files out first, as in step 2.
 
-A new release usually costs only the files it compiles differently. A release that changes the
-compiler's path (format 4 renamed it from `bin\clang-cl.exe` to `bin\ucc.exe`) relinks every
-module once.
+A new release recompiles everything the old one compiled, as a new MSVC does: UBT records the
+package's `version` with each compile (`20.1.8 ucc <version>`, edit 14 in
+[ubt-compiler-ucc.md](ubt-compiler-ucc.md)), and an object recorded with another version is out of date.
+Format 5 added that record, so an engine installed from an earlier package needs `install-ucc.ps1`
+once more. Until then UBT does not use the new package, and its warning says why. (Before format 5, a new release
+recompiled nothing, and objects from the old compiler stayed in the build.)
 
-The package folder is a download, not source: don't add it to Perforce or git.
+The package folder is a download, not source: replace it whole, never merge a new release into an old
+folder. Check it in only so that other machines, UGS and Horde get it with the engine change; then
+submit each update as one change, with added and deleted files (`p4 reconcile`).

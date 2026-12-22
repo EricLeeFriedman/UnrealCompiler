@@ -54,6 +54,14 @@ u64 pch_key(const PpOptions& o, u32 pack, u32 prefix_includes, bool date_time) {
 
 u64 pch_program() { return mix(reinterpret_cast<u64>(&pch_program), os_program_stamp()); }
 
+bool pch_from_other_program(const char* path) {
+    PchHeader header = {};
+    if (os_read_file_head(path, &header, sizeof(header)) < sizeof(header)) return false;
+    // (Every format so far starts "UCPCH" and two digits.)
+    if (std::memcmp(header.magic, kMagic, 5) != 0) return false;
+    return std::memcmp(header.magic, kMagic, sizeof(kMagic)) != 0 || header.program != pch_program();
+}
+
 bool pch_write(const char* path, const Pp* pp, const PpOptions& options, u32 pack, u64 stamp) {
     u32 arenas = arena_placed_count();
     if (arenas > kMaxArenas) return false;

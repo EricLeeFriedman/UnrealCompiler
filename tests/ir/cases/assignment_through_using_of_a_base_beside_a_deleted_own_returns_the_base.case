@@ -1,0 +1,18 @@
+struct Cat {};
+struct Leopard : Cat {
+    int spots_;
+    Leopard() = default;
+    Leopard(const Leopard&) = default;
+    Leopard(Leopard&&) = default;
+    Leopard& operator=(Leopard&) && = delete;
+    using Cat::operator=;
+};
+template <class A, class B> struct same { static const bool v = false; };
+template <class A> struct same<A, A> { static const bool v = true; };
+Leopard& dl(); const Leopard& cl();
+int run() {
+    int bits = 0;
+    if (same<Leopard&, decltype(dl() = cl())>::v) bits |= 1;
+    if (same<Cat&, decltype(dl() = cl())>::v) bits |= 2;
+    return bits;
+}

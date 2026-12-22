@@ -84,6 +84,21 @@ FILES = {
 		}
 }
 """,
+    "Platform/Windows/VCCompileAction.cs": """class VCCompileAction
+{
+		public VCCompileAction(VCEnvironment environment)
+		{
+			CompilerExe = FileItem.GetItemByFileReference(environment.CompilerPath);
+			CompilerType = environment.Compiler;
+			CompilerVersion = environment.CompilerVersion.ToString();
+			ToolChainVersion = environment.ToolChainVersion.ToString();
+		}
+		public VCCompileAction(VCCompileAction inAction)
+		{
+			CompilerVersion = inAction.CompilerVersion;
+		}
+}
+""",
     "System/HotReload.cs": """class HotReload
 {
 		static bool IsLiveCodingAction(LinkedAction Action)
@@ -265,6 +280,13 @@ class InstallUcc(unittest.TestCase):
         env = self.text("Platform/Windows/VCEnvironment.cs")
         self.assertEqual(env.count("WindowsCompiler.Ucc"), 2)
         self.assertIn("return UccPackage.CompilerFile(CompilerDir);", env)
+
+        # Each compile records the package's version with clang's, so a new package recompiles.
+        action = self.text("Platform/Windows/VCCompileAction.cs").split("\r\n")
+        at = next(i for i, l in enumerate(action) if "UccPackage.CompileVersion(" in l)
+        self.assertEqual(action[at - 1].strip(), "CompilerVersion = environment.CompilerVersion.ToString();")
+        self.assertIn("if (CompilerType == WindowsCompiler.Ucc)", action[at])
+        self.assertEqual(sum("UccPackage" in l for l in action), 1)  # not in the copy constructor
 
         # Live coding knows ucc.exe wherever it knows clang-cl.exe: the line after each one.
         reload = self.text("System/HotReload.cs").split("\r\n")

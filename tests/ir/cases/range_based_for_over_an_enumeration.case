@@ -1,0 +1,12 @@
+// A range-based for over an enumeration whose begin, end, * and ++ are declared for it.
+enum E { e1, e2, e3, X };
+E operator*(E e) { return e; }
+E begin(E e) { return e; }
+E end(E e) { return X; }
+E operator++(E &e) { return e = E(e + 1); }
+
+int run() {
+    int sum = 0;
+    for (auto e : e1) sum += e;
+    return sum;
+}

@@ -1,0 +1,12 @@
+struct NotStatic {
+  int now();
+};
+struct Static {
+  static int now();
+};
+template <class T>
+concept HasNow = requires { T::now(); };
+template <bool B> struct Flag { static const int value = B ? 1 : 2; };
+int run() {
+  return Flag<HasNow<NotStatic>>::value * 10 + Flag<HasNow<Static>>::value;
+}

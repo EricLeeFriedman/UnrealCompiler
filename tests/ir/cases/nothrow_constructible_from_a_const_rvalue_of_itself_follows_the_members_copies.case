@@ -1,0 +1,15 @@
+// From TextureGraphInsight on UE 5.9: MSVC's vector::emplace_back of a const rvalue asks
+// "is_nothrow_constructible<_Ty, const _Ty>" in an if constexpr. Only the copy constructor takes a
+// const rvalue; the one a class is given throws where a member's copy may (std::set's).
+struct Set { Set() {} Set(const Set&) {} int n = 0; };
+struct Desc { Set Meta; int W = 0; Desc() {} };
+struct Rec { Rec() {} static const Rec null; Desc D; mutable bool b = false; };
+struct Rec2 { Rec2() {} Desc D; };
+struct Rec3 { Rec3() {} static const Rec3 null; int x = 0; };
+int run() {
+  int a = 0;
+  if constexpr (__is_nothrow_constructible(Rec, const Rec)) a += 1; else a += 2;
+  if constexpr (__is_nothrow_constructible(Rec2, const Rec2)) a += 10; else a += 20;
+  if constexpr (__is_nothrow_constructible(Rec3, const Rec3)) a += 100; else a += 200;
+  return a;
+}

@@ -1,0 +1,31 @@
+// From InstallBundleManager on UE 5.9: TArray declares a copy constructor of its own beside an
+// allocator member that only moves; FString copies it by "= default", and a class deriving from an
+// abstract class holding an FString is copy constructible, so a TPair of it is made from an rvalue.
+struct Alloc { Alloc() {} Alloc(Alloc&& o) : p(o.p) { o.p = nullptr; } Alloc& operator=(Alloc&&) { return *this; } int* p = nullptr; };
+struct Arr {
+  Arr() {}
+  Arr(const Arr& o) : n(o.n) {}
+  Arr(Arr&& o) : a(static_cast<Alloc&&>(o.a)), n(o.n) {}
+  Alloc a;
+  int n = 0;
+};
+struct Str { Str() = default; Str(const Str&) = default; Str(Str&&) = default; Arr data; };
+struct Base { virtual ~Base() {} virtual int Path() const = 0; protected: Base() {} Str s; };
+class Stats : public Base {
+public:
+  Stats(int n) : name(n) {}
+  virtual ~Stats() = default;
+  virtual int Path() const override { return name; }
+private:
+  int name;
+};
+int run() {
+  int a = 0;
+  if constexpr (__is_constructible(Arr, const Arr&)) a += 1;
+  if constexpr (__is_constructible(Str, const Str&)) a += 10;
+  if constexpr (__is_constructible(Stats, Stats&&)) a += 100;
+  if constexpr (__is_constructible(Stats, const Stats&)) a += 1000;
+  Stats s(3);
+  Stats t(static_cast<Stats&&>(s));
+  return a + t.Path();
+}

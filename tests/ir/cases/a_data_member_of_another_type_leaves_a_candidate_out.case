@@ -1,0 +1,12 @@
+template <class T, int (T::*)> struct foo {};
+
+template <class T> int f(foo<T, &T::ob_type>*) { return 3; }
+template <class T> char f(...) { return 4; }
+
+struct X { int ob_type; };
+struct Y { char* ob_type; };
+
+int run() {
+    // X's member is an int: the first. Y's is a char*: the first drops out, the second is left.
+    return f<X>(0) + f<Y>(0);
+}

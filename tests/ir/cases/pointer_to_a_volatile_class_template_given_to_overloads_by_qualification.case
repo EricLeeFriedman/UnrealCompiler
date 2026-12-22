@@ -1,0 +1,22 @@
+template <class T>
+struct A {
+    T value;
+};
+
+template <class T>
+int lock_free(const volatile A<T>*) {
+    return 1;
+}
+
+template <class T>
+int lock_free(const A<T>*) {
+    return 2;
+}
+
+int run() {
+    A<int> plain = {1};
+    volatile A<int> v = {2};
+    const A<int> c = {3};
+    const volatile A<int> cv = {4};
+    return lock_free(&plain) * 1000 + lock_free(&v) * 100 + lock_free(&c) * 10 + lock_free(&cv);
+}

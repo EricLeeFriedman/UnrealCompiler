@@ -5,6 +5,10 @@ every step, and stop at the first check that fails: report the step, the command
 output. Do not work around a failed check by editing engine files by hand. People should read
 [use-compiler-ucc.md](use-compiler-ucc.md) instead; it has the same steps with background.
 
+If the project already builds with Ucc (`PKGDIR\ucc-package.txt` exists and `install-ucc.ps1 -Check`
+reports `compiler: Ucc`), you are updating to a new release: follow [Updating](#updating) instead of
+steps 1 to 6.
+
 ## Inputs
 
 Find these before you start, and confirm any you have to guess with the person who asked:
@@ -42,8 +46,8 @@ gh release download --repo EricLeeFriedman/UnrealCompiler --pattern UnrealCompil
 Expand-Archive $env:TEMP\ucc\UnrealCompiler-Win64.zip -DestinationPath (Split-Path $PKGDIR) -Force
 ```
 
-Don't add `PKGDIR` to Perforce or git: it is a download. If `PKGDIR` already exists, move it aside first, for example to `PKGDIR.old`. Don't merge an old
-package and a new one.
+Don't add `PKGDIR` to Perforce or git now: step 6 says when it is submitted. If `PKGDIR` already
+exists, move it aside first, for example to `PKGDIR.old`. Don't merge an old package and a new one.
 
 Check that:
 
@@ -53,10 +57,10 @@ Check that:
 
 ## 3. Apply the engine change
 
-If the engine is in Perforce, open the eight files first:
+If the engine is in Perforce, open the nine files first:
 
 ```powershell
-p4 edit Engine/Source/Programs/UnrealBuildTool/Platform/Windows/UEBuildWindows.cs Engine/Source/Programs/UnrealBuildTool/Platform/Windows/MicrosoftPlatformSDK.cs Engine/Source/Programs/UnrealBuildTool/Platform/Windows/VCEnvironment.cs Engine/Source/Programs/UnrealBuildTool/Executors/ExecutorFactory.cs Engine/Source/Programs/UnrealBuildTool/System/HotReload.cs Engine/Source/Programs/UnrealBuildTool/Configuration/UEBuildTarget.cs Engine/Source/Programs/UnrealBuildTool/Configuration/Rules/TargetRules.cs Engine/Source/Programs/UnrealBuildTool/Configuration/Descriptors/TargetDescriptor.cs
+p4 edit Engine/Source/Programs/UnrealBuildTool/Platform/Windows/UEBuildWindows.cs Engine/Source/Programs/UnrealBuildTool/Platform/Windows/MicrosoftPlatformSDK.cs Engine/Source/Programs/UnrealBuildTool/Platform/Windows/VCEnvironment.cs Engine/Source/Programs/UnrealBuildTool/Platform/Windows/VCCompileAction.cs Engine/Source/Programs/UnrealBuildTool/Executors/ExecutorFactory.cs Engine/Source/Programs/UnrealBuildTool/System/HotReload.cs Engine/Source/Programs/UnrealBuildTool/Configuration/UEBuildTarget.cs Engine/Source/Programs/UnrealBuildTool/Configuration/Rules/TargetRules.cs Engine/Source/Programs/UnrealBuildTool/Configuration/Descriptors/TargetDescriptor.cs
 ```
 
 Also open the project's `<folder of PROJECT>\Config\DefaultEngine.ini` (`p4 edit`), since the installer
@@ -143,9 +147,53 @@ A crash or an error here that a build with the normal compiler does not have is 
 ## 6. Submitting
 
 Don't submit or commit anything unless the person asks you to. When they do, submit together: the
-eight UBT files, `Engine\Restricted\UnrealCompiler\`, the package folder (`PKGDIR`) and the
+nine UBT files, `Engine\Restricted\UnrealCompiler\`, the package folder (`PKGDIR`) and the
 project's `DefaultEngine.ini`. A machine that syncs the ini without the engine change fails to
 read `Compiler=Ucc`.
+
+## Updating
+
+Use this when the project already builds with Ucc and you are moving it to a new release. Each
+step has the same checks as the install step it names. Run every command from `ROOT`, and stop at
+the first check that fails, as above.
+
+1. **Note the old package.** Note the `format =` and `version =` lines of `PKGDIR\ucc-package.txt`.
+   If the engine is under Perforce, run `p4 opened` as in step 1, and check whether `PKGDIR` is
+   in the depot (`p4 files "$PKGDIR\..."`). If it is, `p4 edit` its files before you replace them.
+2. **Swap the package.** Move `PKGDIR` to `PKGDIR.old`, then download and expand the new release
+   as in step 2, with the same checks. Note the new `format =` and `version =` lines. If the
+   version is the one you noted in 1, the project already has this release: put `PKGDIR.old`
+   back and stop.
+3. **Check the engine change with the new package's installer.** Use the installer in the new
+   `PKGDIR`, not the old one: it compares the engine with the new release's edits.
+
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File $PKGDIR\Engine\install-ucc.ps1 -Engine $ROOT -Project $PROJECT -Check
+   ```
+
+   - If it prints `install_ucc: <ROOT>: applied` and `compiler: Ucc, set in ...`, and exits with
+     0, the engine change is current. Skip to 4. This is the usual case.
+   - If it lists problems (an edit `not applied`, or a file under `Engine\Restricted\UnrealCompiler\`
+     that `differs from` the package), the new release changed the engine change. Run step 3 in
+     full: under Perforce, open the nine UBT files, the project's `DefaultEngine.ini` and the files
+     under `Engine\Restricted\UnrealCompiler\` first, then run the installer and `-Check` again.
+     A `format =` that changed between 1 and 2 always means this.
+   - A `BuildConfiguration.xml` or a missing anchor is handled as in step 3.
+4. **Plan a build** as in step 4. The log must name the new version:
+   `Compiler=Ucc: using <PKGDIR> (version <new version>)`. A `Compiler=Ucc:` warning instead
+   says why UBT can't use the package, for example a format the engine doesn't read: go back to 3.
+   Expect `ucc-check.json` to list every compile: a new release recompiles everything the old one
+   compiled.
+5. **Build and start the editor** as in step 5, with the same report. The build is a full one.
+6. **Submit** only if the person asks, as in step 6. Submit the new package (under Perforce,
+   `p4 reconcile` the `PKGDIR` folder so added and deleted files are included), and, only if you
+   ran the installer in 3, the files it changed. Delete `PKGDIR.old` once the update is done (or
+   submitted).
+
+To roll back an update, put `PKGDIR.old` back as `PKGDIR`. If you ran the installer in 3, run the
+old package's installer (`PKGDIR.old\Engine\install-ucc.ps1` before you move it back), or under
+Perforce `p4 revert` the files you opened. Then plan a build as in step 4: it must name the old
+version.
 
 ## Rollback
 
@@ -155,7 +203,7 @@ Undo only the steps that you did, in reverse order:
    It prints `install_ucc: removed from <ROOT>`, puts back the project's `Compiler=` line it
    replaced (`... Compiler=Ucc taken out`), and rebuilds UBT. Under Perforce, `p4 revert` of the ini
    does the same. Then the same command with
-   `-Check` must list every edit as `not applied`. Under Perforce, also `p4 revert` the eight
+   `-Check` must list every edit as `not applied`. Under Perforce, also `p4 revert` the nine
    files you opened in step 3.
 2. Delete `PKGDIR`, and put `PKGDIR.old` back if you moved one aside.
 3. Repeat step 1 (record the starting state). It must report the same compiler as before.

@@ -43,6 +43,18 @@ inline T atomic_sub(T* p, std::type_identity_t<T> value) {
     return std::atomic_ref<T>(*p).fetch_sub(value);
 }
 
+// Blocks while *p equals `old`. It can return early, so callers loop on the condition.
+template <class T>
+inline void atomic_wait(const T* p, std::type_identity_t<T> old) {
+    std::atomic_ref<T>(*const_cast<T*>(p)).wait(old);
+}
+
+// Wakes every thread blocked in atomic_wait on p.
+template <class T>
+inline void atomic_notify_all(T* p) {
+    std::atomic_ref<T>(*p).notify_all();
+}
+
 // Raises *p to `value` if it is lower.
 template <class T>
 inline void atomic_max(T* p, std::type_identity_t<T> value) {

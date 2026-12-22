@@ -1,0 +1,21 @@
+// "b = a" and "b @= a" with an overloaded member operator: the right operand is evaluated before the left (P0145R2).
+int last;
+int note(int i) {
+    if (i < last) last = 1000;
+    else last = i;
+    return i;
+}
+struct A {
+    int v;
+    A(int i) : v(note(i)) {}
+    A& operator=(const A&) { return *this; }
+    A& operator+=(int) { return *this; }
+};
+A a(0);
+A& aref(int i) { note(i); return a; }
+int run() {
+    last = 0;
+    aref(2) = A(1);
+    aref(4) += note(3);
+    return last;
+}

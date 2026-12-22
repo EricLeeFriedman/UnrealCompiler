@@ -69,9 +69,9 @@ L0:
   %v39 = alloca ptr, align 8
   store ptr %a0, ptr %v38, align 8
   store ptr %a1, ptr %v39, align 8
-  %t0 = load ptr, ptr %v38, align 8
-  %t1 = load ptr, ptr %v39, align 8
-  %t2 = call ptr @"??4Plain@@QEAAAEAU0@AEBU0@@Z"(ptr %t0, ptr %t1)
+  %t0 = load ptr, ptr %v39, align 8
+  %t1 = load ptr, ptr %v38, align 8
+  %t2 = call ptr @"??4Plain@@QEAAAEAU0@AEBU0@@Z"(ptr %t1, ptr %t0)
   ret i32 1
 }
 
@@ -83,9 +83,9 @@ L0:
   %v39 = alloca ptr, align 8
   store ptr %a0, ptr %v38, align 8
   store ptr %a1, ptr %v39, align 8
-  %t0 = load ptr, ptr %v38, align 8
-  %t1 = load ptr, ptr %v39, align 8
-  %t2 = call ptr @"??4Quiet@@QEAAAEAU0@AEBU0@@Z"(ptr %t0, ptr %t1)
+  %t0 = load ptr, ptr %v39, align 8
+  %t1 = load ptr, ptr %v38, align 8
+  %t2 = call ptr @"??4Quiet@@QEAAAEAU0@AEBU0@@Z"(ptr %t1, ptr %t0)
   ret i32 2
 }
 

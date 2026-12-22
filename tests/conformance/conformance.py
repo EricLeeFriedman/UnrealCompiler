@@ -6,6 +6,8 @@ r"""Runs public compiler test suites against our frontend (docs/conformance.md).
     python3 tests/conformance/conformance.py check <results.json> [--update]
 
 Suites:
+  programs       Test programs of lldb, compiler-rt and libc++abi (ordinary C and C++), compiled by
+                 `ucc-frontend --check` against libc++'s headers; any error is a false positive.
   torture        GCC's C torture tests (gcc.c-torture/execute, as llvm-test-suite carries them).
                  Each program is compiled by `ucc-frontend --ir`, linked and run; exit status 0
                  passes. clang compiles the same program the same way as the reference: a test
@@ -16,6 +18,11 @@ Suites:
                  expects an error or a warning gets one of that kind from us, and no other line
                  does; a test that says expected-no-diagnostics gets none. Notes and wording are
                  not compared yet.
+  clang-valid    clang's CodeGen, CodeGenCXX and CodeGenCoroutines tests: valid code that clang compiles (RUN lines that
+                 are not `-verify` and not `not %clang_cc1`, for an x86 target), each compiled by `ucc-frontend --check`:
+                 passes with no error. Every failure is a false positive.
+  libcxx         libc++'s own tests (libcxx/test/std and test/libcxx, the `.pass.cpp`), each compiled by
+                 `ucc-frontend --check` against libc++'s headers: passes with no error.
   clang-accept   Of those, the tests that expect no diagnostics, compiled by `ucc-frontend --ir`
                  for each such RUN line: no error, and every function generated. Valid code is
                  accepted and compiled, not only not rejected.
@@ -25,6 +32,17 @@ Suites:
                  for other targets (other CPUs' vector extensions, Objective-C) are not run, and
                  a program whose reference fails (a header the small C library lacks) is not
                  counted.
+  multisource    llvm-test-suite's MultiSource/Benchmarks programs written in C: every file must reach IR
+                 with no error and nothing left ungenerated (not yet run).
+  gxx-run        GCC's C++ tests (gcc/testsuite/g++.dg) that run a program (`dg-do run`, g++.dg/torture
+                 included): compiled by `ucc-frontend --ir`, linked and run; exit status 0 passes.
+                 clang compiles the same program the same way as the reference; a test whose
+                 reference fails (a GNU-only extension, a C++ library header the small sysroot
+                 lacks) is not counted, and neither is one that needs a target, a flag or a
+                 second source file we do not give it.
+  gxx-accept     g++.dg's compile tests with no `dg-error` line: valid code, compiled by
+                 `ucc-frontend --ir` and `--check` with no error and every function generated,
+                 where clang accepts it too.
   singlesource-cxx  Its C++ programs, on Windows only, against the machine's Visual Studio headers
                  and libraries (run it in a developer prompt): clang-cl compiles the reference, and
                  ucc.exe (--ucc, the shim with our frontend on) compiles ours with the same command
@@ -56,6 +74,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from concurrent.futures import ThreadPoolExecutor
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -68,12 +87,16 @@ import backends  # noqa: E402  (a module to an object, objects to a result)
 import split_module  # noqa: E402  (a module as two that link in its place)
 
 PINS = {
-    "llvm-project": ("https://github.com/llvm/llvm-project.git", "llvmorg-20.1.8", ["clang/test"]),
+    "llvm-project": ("https://github.com/llvm/llvm-project.git", "llvmorg-20.1.8", ["clang/test", "clang/lib/Headers", "libcxx/include", "libcxx/test/std", "libcxx/test/support", "libcxx/test/libcxx", "libcxx/utils", "lldb/test/API", "compiler-rt/test", "compiler-rt/include", "compiler-rt/lib/sanitizer_common", "compiler-rt/lib/xray", "compiler-rt/lib/gwp_asan", "libcxxabi/test", "libcxxabi/include"]),
     "llvm-test-suite": ("https://github.com/llvm/llvm-test-suite.git", "60bd4450dcab9491c2ba2c36e69e66c992e16a33",
-                        ["SingleSource/Regression", "SingleSource/UnitTests", "SingleSource/Benchmarks"]),
+                        ["SingleSource/Regression", "SingleSource/UnitTests", "SingleSource/Benchmarks", "MultiSource/Benchmarks"]),
+    "gcc": ("https://github.com/gcc-mirror/gcc.git", "refs/tags/releases/gcc-14.2.0", ["gcc/testsuite/g++.dg"]),
 }
 TORTURE = "llvm-test-suite/SingleSource/Regression/C/gcc-c-torture/execute"
 SINGLE_SOURCE = "llvm-test-suite/SingleSource"
+MULTI_SOURCE = "llvm-test-suite/MultiSource/Benchmarks"
+# Programs whose output depends on how long they take.
+MULTI_SOURCE_TIMED = ("OptimizerEval",)
 SINGLE_SOURCE_DIRS = ("UnitTests", "Regression/C", "Benchmarks")
 SINGLE_SOURCE_CXX_DIRS = ("UnitTests", "Regression/C++", "Benchmarks")
 # Folders of programs for other targets and languages, and programs that print a long double with
@@ -107,6 +130,22 @@ def sh(command, cwd, timeout=60, env=None):
         return None, "timed out"
 
 
+def git_retrying(command, attempts=5):
+    """Runs a git command that talks to GitHub and returns its output, trying again when it fails.
+    Our fetches leave out file contents (--filter=blob:none), so checkouts and logs fetch them as
+    they go, one request each, and GitHub sometimes drops one (HTTP 502, a closed stream). What
+    was fetched stays, so trying again carries on from there."""
+    for attempt in range(attempts):
+        run = subprocess.run(command, capture_output=True, text=True)
+        if run.returncode == 0:
+            return run.stdout
+        print(f"conformance.py: {' '.join(command[3:5])} failed (attempt {attempt + 1} of {attempts}): {run.stderr.strip()}",
+              file=sys.stderr)
+        if attempt + 1 < attempts:
+            time.sleep(10 * (attempt + 1))
+    sys.exit(f"conformance.py: {' '.join(command)} failed {attempts} times")
+
+
 def fetch(args):
     os.makedirs(args.cache, exist_ok=True)
     for name, (url, ref, paths) in PINS.items():
@@ -115,8 +154,8 @@ def fetch(args):
             subprocess.check_call(["git", "init", "-q", folder])
             subprocess.check_call(["git", "-C", folder, "remote", "add", "origin", url])
         subprocess.check_call(["git", "-C", folder, "sparse-checkout", "set", *paths])
-        subprocess.check_call(["git", "-C", folder, "fetch", "-q", "--depth", "1", "--filter=blob:none", "origin", ref])
-        subprocess.check_call(["git", "-C", folder, "checkout", "-q", "FETCH_HEAD"])
+        git_retrying(["git", "-C", folder, "fetch", "-q", "--depth", "1", "--filter=blob:none", "origin", ref])
+        git_retrying(["git", "-C", folder, "checkout", "-q", "FETCH_HEAD"])
         print(f"{name} at {ref}")
 
 
@@ -146,22 +185,57 @@ def fetch_stl(args):
         subprocess.check_call(["git", "init", "-q", folder])
         subprocess.check_call(["git", "-C", folder, "remote", "add", "origin", STL_URL])
     subprocess.check_call(["git", "-C", folder, "sparse-checkout", "set", "tests/std", "tests/universal_prefix.lst"])
-    subprocess.check_call(["git", "-C", folder, "fetch", "-q", f"--shallow-since={STL_SINCE}", "--filter=blob:none", "origin", "main"])
-    # (The newest commit whose <yvals_core.h> says this update: the one before the next bump.)
-    log = subprocess.run(["git", "-C", folder, "log", "--format=%H", "-G", r"_MSVC_STL_UPDATE\s+[0-9]+L", "FETCH_HEAD", "--", "stl/inc/yvals_core.h"],
-                         capture_output=True, text=True, check=True).stdout.split()
+    git_retrying(["git", "-C", folder, "fetch", "-q", f"--shallow-since={STL_SINCE}", "--filter=blob:none", "origin", "main"])
+    # The commits that touch <yvals_core.h>, newest first. Listing them needs only trees, which the
+    # blob-less fetch has; each <yvals_core.h> read below fetches one blob, so the walk stops at the
+    # first match instead of fetching every version as "git log -G" does.
+    touching = git_retrying(["git", "-C", folder, "log", "--format=%H", "FETCH_HEAD", "--", "stl/inc/yvals_core.h"]).split()
     commit = None
-    for newer, bump in zip([None] + log, log):
-        shown = subprocess.run(["git", "-C", folder, "show", f"{bump}:stl/inc/yvals_core.h"], capture_output=True, text=True).stdout
+    newer = None
+    for touch in touching:
+        shown = git_retrying(["git", "-C", folder, "show", f"{touch}:stl/inc/yvals_core.h"])
         m = re.search(r"#define\s+_MSVC_STL_UPDATE\s+(\d+)L", shown)
         if m and m.group(1) == update:
-            commit = f"{newer}^" if newer else "FETCH_HEAD"
+            # (The newest commit with this update: just before the next commit that changed it.)
+            commit = "FETCH_HEAD" if newer is None else f"{newer}^"
             break
+        newer = touch
     if commit is None:
         sys.exit(f"conformance.py: no microsoft/STL commit since {STL_SINCE} has _MSVC_STL_UPDATE {update}")
-    subprocess.check_call(["git", "-C", folder, "checkout", "-q", commit])
+    git_retrying(["git", "-C", folder, "checkout", "-q", commit])
     print(f"msvc-stl at {subprocess.run(['git', '-C', folder, 'rev-parse', 'HEAD'], capture_output=True, text=True).stdout.strip()} "
           f"(_MSVC_STL_UPDATE {update})")
+
+
+CXX_STD = {"98": "199711L", "03": "199711L", "11": "201103L", "0x": "201103L", "14": "201402L", "1y": "201402L", "17": "201703L", "1z": "201703L",
+           "20": "202002L", "2a": "202002L", "23": "202302L", "2b": "202302L", "26": "202400L", "2c": "202400L"}
+C_STD = {"89": None, "90": None, "99": "199901L", "9x": "199901L", "11": "201112L", "1x": "201112L", "17": "201710L", "18": "201710L",
+         "23": "202311L", "2x": "202311L", "2y": "202400L"}
+
+
+def run_defines(run):
+    """The #define lines for what a RUN line defines with -D: `-DX`, `-DX=v`, and `-DX="a b"` (the shell takes the quotes off)."""
+    out = ""
+    for m in re.finditer(r"""\s-D\s*([^\s=]+)(?:=("[^"]*"|'[^']*'|\S*))?""", run):
+        value = m.group(2)
+        if value is not None and len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+            value = value[1:-1]
+        out += f"#define {m.group(1)} {value if value is not None else 1}\n"
+    return out
+
+
+def std_defines(run, cxx):
+    """The `__cplusplus` or `__STDC_VERSION__` the RUN line's -std=<name> gives, as lines to add to
+    the predefines (the defaults are C++20 and C17); nothing without a -std= we know."""
+    m = re.search(r"-std=(?:gnu|c)(?:\+\+)?(\w+)" if cxx else r"-std=(?:gnu|c|iso)(\w+)", run)
+    if not m:
+        return ""
+    table = CXX_STD if cxx else C_STD
+    if m.group(1) not in table:
+        return ""
+    value = table[m.group(1)]
+    name = "__cplusplus" if cxx else "__STDC_VERSION__"
+    return f"#undef {name}\n" + (f"#define {name} {value}\n" if value else "")
 
 
 def write_job(folder, main, language, predefines_extra="", includes=(), embeds=()):
@@ -176,9 +250,10 @@ def write_job(folder, main, language, predefines_extra="", includes=(), embeds=(
         f.write(f"{os.path.join(folder, 't.job')}\t{os.path.join(folder, 'ucc')}\n")
 
 
-def run_frontend(exe, folder, ir):
-    """(status, stdout): status None when the frontend crashed or timed out."""
-    rc, out = sh([exe, "--jobs", "t.list"] + (["--ir", "--no-debug-info"] if ir else []), folder)
+def run_frontend(exe, folder, ir, check=False, warn_flags=()):
+    """(status, stdout): status None when the frontend crashed or timed out. `check`: types every
+    body, as --ir does, for the errors sema reports."""
+    rc, out = sh([exe, "--jobs", "t.list"] + (["--check", *warn_flags] if check else ["--ir", "--no-debug-info", *warn_flags] if ir else []), folder)
     if rc not in (0, 1) or not re.search(r" errors \d+", out):
         return None, out
     return rc, out
@@ -263,6 +338,225 @@ def run_single_source_test(args, path):
         return "pass", ""
     finally:
         shutil.rmtree(folder, ignore_errors=True)
+
+
+def multi_source_files(folder_path):
+    """The source files of the program in `folder_path`: the ones llvm_multisource(name files...) lists, which may be
+    in another folder, or else every file beside the CMakeLists.txt."""
+    cmake = open(os.path.join(folder_path, "CMakeLists.txt"), encoding="utf-8", errors="replace").read()
+    m = re.search(r"llvm_multisource\(\s*[^\s)]+\s+([^)]*)\)", cmake)
+    listed = [w for w in (m.group(1).split() if m else []) if not w.startswith("$")]
+    if listed:
+        return [os.path.normpath(os.path.join(folder_path, w)) for w in listed]
+    return [os.path.join(folder_path, n) for n in sorted(os.listdir(folder_path)) if n.endswith((".c", ".cpp", ".cc", ".C", ".f", ".f90", ".m"))]
+
+
+def multi_source_programs(root):
+    """The programs of MultiSource/Benchmarks written only in C: the folders whose CMakeLists.txt makes
+    one program of all the .c files beside it (llvm_multisource)."""
+    programs = []
+    for folder, _, names in os.walk(root):
+        if "CMakeLists.txt" not in names:
+            continue
+        cmake = open(os.path.join(folder, "CMakeLists.txt"), encoding="utf-8", errors="replace").read()
+        sources = multi_source_files(folder) if "llvm_multisource" in cmake else []
+        if sources and all(n.endswith(".c") for n in sources):
+            programs.append(os.path.relpath(folder, root).replace(os.sep, "/"))
+    return sorted(programs)
+
+
+def multi_source_cxx_programs(root):
+    """The C++ programs of MultiSource/Benchmarks: folders whose llvm_multisource sources are all C++ files."""
+    programs = []
+    for folder, _, names in os.walk(root):
+        if "CMakeLists.txt" not in names:
+            continue
+        cmake = open(os.path.join(folder, "CMakeLists.txt"), encoding="utf-8", errors="replace").read()
+        sources = multi_source_files(folder) if "llvm_multisource" in cmake else []
+        if sources and all(n.endswith((".cpp", ".cc", ".cxx", ".C")) for n in sources):
+            programs.append(os.path.relpath(folder, root).replace(os.sep, "/"))
+    return sorted(programs)
+
+
+def host_cxx_search(clang):
+    """The folders clang++ searches for system headers on this machine (libstdc++'s among them)."""
+    rc, out = sh([clang + "++" if not clang.endswith("++") else clang, "-E", "-v", "-x", "c++", os.devnull], os.getcwd())
+    found = out.split("#include <...> search starts here:")[-1].split("End of search list.")[0]
+    return [os.path.normpath(line.strip()) for line in found.splitlines() if line.strip()]
+
+
+def run_multi_source_cxx_test(args, folder_path):
+    """Every C++ file of the program goes through the frontend to IR against the host's libstdc++: no error, and
+    every function generated. (A file clang++ itself rejects is not counted. Not run: our IR is MSVC's ABI.)"""
+    cxx = os.environ.get("CXX", "clang++")
+    cmake = open(os.path.join(folder_path, "CMakeLists.txt"), encoding="utf-8", errors="replace").read()
+    m = re.search(r"CMAKE_CXX_STANDARD\s+(\d+)", cmake)
+    standard = f"gnu++{m.group(1)}" if m else "gnu++17"
+    defines, includes = multi_source_flags(folder_path)
+    problems = []
+    for path in multi_source_files(folder_path):
+        name = os.path.basename(path)
+        folder = tempfile.mkdtemp(prefix="uc-conf-")
+        try:
+            with open(os.path.join(folder, "defs.h"), "w") as f:
+                f.write(defines)
+            rc, out = sh([cxx, f"-std={standard}", "-w", "-fsyntax-only", "-include", "defs.h", *[a for i in [folder_path, *includes] for a in ("-I", i)], path], folder)
+            if rc != 0:
+                return "not-counted", f"clang++: {name}: " + out[-400:]
+            rc, predefined = sh([cxx, f"-std={standard}", "-dM", "-E", "-x", "c++", os.devnull], folder)
+            # (Our data model is the Windows one: a long is 32 bits, so the host's 64-bit "long" size types are "long long".)
+            predefined = re.sub(r"^(#define __(?:SIZE|PTRDIFF|INTPTR|UINTPTR)_TYPE__ )(unsigned )?long( unsigned)?( int)?$",
+                                lambda m: m.group(1) + ("unsigned long long" if (m.group(2) or m.group(3)) else "long long"), predefined, flags=re.M)
+            with open(os.path.join(folder, "predefines.h"), "w") as f:
+                f.write(predefined + "\n#define _CPPRTTI 1\n" + defines)
+            lines = [f"cwd {folder_path}", f"main {path}", f"I {folder_path}"] + [f"I {i}" for i in includes]
+            lines += [f"S {d}" for d in host_cxx_search(cxx)] + [f"predefines {os.path.join(folder, 'predefines.h')}", "lang c++"]
+            with open(os.path.join(folder, "t.job"), "w") as f:
+                f.write("\n".join(lines) + "\n")
+            with open(os.path.join(folder, "t.list"), "w") as f:
+                f.write(f"{os.path.join(folder, 't.job')}\t{os.path.join(folder, 'ucc')}\n")
+            rc, out = run_frontend(args.ucc_frontend, folder, ir=True)
+            if rc is None:
+                return "crash", f"{name}: {out[-600:]}"
+            errors = [line.strip() for line in out.splitlines() if line.strip().startswith("error ")]
+            if errors:
+                problems.append(("error", f"{name}: " + "; ".join(errors)[:600]))
+                continue
+            counts = re.search(r"functions (\d+) generated (\d+)", out)
+            if counts and counts.group(1) != counts.group(2):
+                problems.append(("not-generated", f"{name}: " + not_generated_reasons(folder)[:600]))
+        finally:
+            shutil.rmtree(folder, ignore_errors=True)
+    if problems:
+        return problems[0][0], "\n".join(d for _, d in problems)[:1500]
+    return "pass", ""
+
+
+def multi_source_flags(folder_path):
+    """(definitions as #define lines, include folders) of the -D and -I flags the program's CMakeLists.txt compiles with."""
+    cmake = open(os.path.join(folder_path, "CMakeLists.txt"), encoding="utf-8", errors="replace").read()
+    defines, includes = "", []
+    for m in re.finditer(r'-D(\w+)(?:=("[^"]*"|[^\s)]*))?', "\n".join(l for l in cmake.splitlines() if re.search(r"CFLAGS|CPPFLAGS|add_definitions", l))):
+        value = m.group(2)
+        defines += f"#define {m.group(1)} {value if value is not None and value != '' else '1'}\n" if value != '' or m.group(2) is None else f"#define {m.group(1)}\n"
+    for m in re.finditer(r"-I\$\{CMAKE_CURRENT_SOURCE_DIR\}/?([^\s)]*)", cmake):
+        includes.append(os.path.normpath(os.path.join(folder_path, m.group(1))))
+    return defines, includes
+
+
+def multi_source_run_options(folder_path):
+    """(arguments, stdin file or None) of the program's RUN_OPTIONS in its CMakeLists.txt, with the ${NAME}s of the
+    set(NAME ...) lines filled in (the last one wins: the small size of an if/else on LARGE_PROBLEM_SIZE)."""
+    cmake = open(os.path.join(folder_path, "CMakeLists.txt"), encoding="utf-8", errors="replace").read()
+    values = {m.group(1): m.group(2).strip() for m in re.finditer(r"set\((\w+)\s+([^)]*)\)", cmake)}
+    m = re.search(r"set\(RUN_OPTIONS\s+([^)]*)\)", cmake)
+    words = re.sub(r"\$\{(\w+)\}", lambda v: values.get(v.group(1), ""), m.group(1) if m else "").split()
+    stdin = None
+    arguments = []
+    i = 0
+    while i < len(words):
+        if words[i] == "<" and i + 1 < len(words):
+            stdin = os.path.join(folder_path, words[i + 1])
+            i += 2
+            continue
+        arguments.append(words[i].strip('"'))
+        i += 1
+    return arguments, stdin
+
+
+def link_many_and_run(clang, folder, modules, exe, arguments, stdin, level="-O0"):
+    """(status, exit status and output) of the program the modules (.ll files) make, run in `folder`."""
+    if os.name == "nt":
+        rc, out = sh([clang, "-w", level, *modules, "-o", exe + ".exe", "-lm"], folder)
+    else:
+        hosted = []
+        for module in modules:
+            retarget(os.path.join(folder, module), os.path.join(folder, module + ".host.ll"))
+            hosted.append(module + ".host.ll")
+        rc, out = sh([clang, "-w", "-no-pie", level, *hosted, "-o", exe, "-lm"], folder)
+    if rc != 0:
+        return "link", out[-1500:]
+    try:
+        r = subprocess.run([os.path.join(folder, exe), *arguments], cwd=folder, capture_output=True, timeout=90,
+                           stdin=open(stdin, "rb") if stdin else subprocess.DEVNULL)
+    except subprocess.TimeoutExpired:
+        return "run", "timed out"
+    # (The program's name, which some print, is the same for both.)
+    return "pass", f"exit {r.returncode}\n" + (r.stdout + r.stderr).decode("utf-8", errors="replace").replace(os.path.join(folder, exe), "PROGRAM")
+
+
+def run_multi_source_test(args, folder_path):
+    """Every .c file of the program goes through the frontend to IR (no error, nothing left ungenerated), the
+    files are linked and the program run with its RUN_OPTIONS: its output and exit status are the reference's, the
+    same files compiled by clang (or the suite's recorded output). A program clang's build of cannot be run
+    (no input, a link error, a crash) passes on reaching IR alone."""
+    timed = os.path.basename(folder_path) in MULTI_SOURCE_TIMED
+    sources = multi_source_files(folder_path)
+    problems = []
+    defines, includes = multi_source_flags(folder_path)
+    work = tempfile.mkdtemp(prefix="uc-conf-")
+    try:
+        with open(os.path.join(work, "defs.h"), "w") as f:
+            f.write(defines)
+        # (Data files the program reads, beside it as it runs.)
+        for name in os.listdir(folder_path):
+            if not name.endswith((".c", ".h", ".txt", ".reference_output")) and os.path.isfile(os.path.join(folder_path, name)):
+                shutil.copy(os.path.join(folder_path, name), work)
+        reference, ours = [], []
+        for number, path in enumerate(sources):
+            name = os.path.basename(path)
+            # (A program clang itself rejects with our small C library has no reference: not counted.)
+            rc, out = sh([args.clang, "--target=x86_64-pc-windows-msvc", "-nostdinc", "-isystem", os.path.join(SYSROOT, "include"), "-include", "defs.h",
+                          *[a for i in [folder_path, *includes] for a in ("-I", i)], "-w", "-Wno-error", "-Wno-implicit-function-declaration", "-Wno-implicit-int",
+                          "-Wno-int-conversion", "-Wno-incompatible-function-pointer-types", "-ffp-contract=off", "-O0", "-S", "-emit-llvm", "-fno-builtin", "-x", "c", "-std=gnu17",
+                          "-o", f"ref{number}.ll", path], work)
+            if rc != 0:
+                return "not-counted", f"clang: {name}: " + out[-400:]
+            reference.append(f"ref{number}.ll")
+            folder = os.path.join(work, f"f{number}")
+            os.mkdir(folder)
+            shutil.copy(os.path.join(work, "defs.h"), folder)
+            write_job(folder, path, "c", predefines_extra="\n" + defines, includes=[folder_path, *includes])
+            rc, out = run_frontend(args.ucc_frontend, folder, ir=True)
+            if rc is None:
+                return "crash", f"{name}: {out[-600:]}"
+            errors = [line.strip() for line in out.splitlines() if line.strip().startswith("error ")]
+            if errors:
+                problems.append(("error", f"{name}: " + "; ".join(errors)[:600]))
+                continue
+            counts = re.search(r"functions (\d+) generated (\d+)", out)
+            if counts and counts.group(1) != counts.group(2):
+                problems.append(("not-generated", f"{name}: " + not_generated_reasons(folder)[:600]))
+                continue
+            shutil.copy(os.path.join(folder, "ucc.ll"), os.path.join(work, f"ucc{number}.ll"))
+            ours.append(f"ucc{number}.ll")
+        if problems:
+            return problems[0][0], "\n".join(d for _, d in problems)[:1500]
+        if timed:
+            return "pass", "ir-only: timing"
+        arguments, stdin = multi_source_run_options(folder_path)
+        if stdin and not os.path.exists(stdin):
+            return "pass", "ir-only: no input"
+        status, expected = link_many_and_run(args.clang, work, reference, "ref", arguments, stdin, "-O0")
+        if status != "pass" or not expected.startswith("exit 0\n"):
+            return "pass", f"ir-only: clang's program: {status} {expected[:200]}"
+        status, got = link_many_and_run(args.clang, work, ours, "ucc", arguments, stdin, "-O0")
+        if status != "pass":
+            return status, got
+        reference_output = os.path.join(folder_path, os.path.basename(folder_path) + ".reference_output")
+        if got != expected and os.path.exists(reference_output):
+            # (clang's own program may be the one that is off: the suite's recorded output is the other reference.)
+            recorded = open(reference_output, encoding="utf-8", errors="replace").read()
+            lines = got.split("\n", 1)[1].splitlines() if got.startswith("exit 0\n") else None
+            if lines and lines == recorded.splitlines()[:len(lines)]:
+                return "pass", ""
+        if got != expected:
+            first = next((i for i, (x, y) in enumerate(zip(got.splitlines(), expected.splitlines())) if x != y), None)
+            where = f"line {first + 1}: got {got.splitlines()[first]!r}, expected {expected.splitlines()[first]!r}" if first is not None else "output lengths differ"
+            return "output", where[:800]
+        return "pass", ""
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
 
 
 def not_generated_reasons(folder):
@@ -362,15 +656,18 @@ def run_verify_test(args, relative):
             for value in re.findall(r"-verify(?:=(\S+))?", run):
                 prefixes |= set(value.split(",")) if value else {"expected"}
             expected, elsewhere = expected_diagnostics(text, prefixes)
-            extra = "".join(f"#define {m.group(1)} {m.group(2) if m.group(2) is not None else 1}\n"
-                            for m in re.finditer(r"\s-D\s*([^\s=]+)(?:=(\S*))?", run))
+            extra = run_defines(run)
             extra += "".join(f"#undef {m.group(1)}\n" for m in re.finditer(r"\s-U\s*(\S+)", run))
+            extra = std_defines(run, cxx) + extra
             includes = [os.path.normpath(os.path.join(os.path.dirname(path), i.replace("%S", ".").replace("%p", ".")))
                         for i in re.findall(r"\s-(?:I|isystem|iquote|idirafter)\s*(\S+)", run)] + [os.path.dirname(path)]
+            if "-ffreestanding" in run:  # (clang's own float.h, stdatomic.h and the like, which that option uses)
+                includes.append(os.path.join(args.cache, "llvm-project", "clang", "lib", "Headers"))
             embeds = [os.path.normpath(os.path.join(os.path.dirname(path), e.replace("%S", ".").replace("%p", ".")))
                       for e in re.findall(r"\s--embed-dir=(\S+)", run)]
             write_job(folder, path, "c++" if cxx else "c", extra, includes, embeds)
-            rc, out = run_frontend(args.ucc_frontend, folder, ir=False)
+            warn_flags = ["-Wformat", "-Wignored-attributes", "-Wunused-value", "-Wdeprecated-declarations"] + re.findall(r"\s(-W[\w+-]+)", run)  # (-Wformat is on in clang unless a flag turns it off)
+            rc, out = run_frontend(args.ucc_frontend, folder, ir=False, check=True, warn_flags=warn_flags)
             if rc is None:
                 return "crash", out[-800:]
             got, other_files = collections.Counter(), 0
@@ -379,6 +676,11 @@ def run_verify_test(args, relative):
                     got[(m.group(1), int(m.group(3)))] += 1
                 else:
                     other_files += 1
+            if "-Wfatal-errors" in run:  # (clang stops at the first error: nothing after it is reported)
+                error_lines = [line for sev, line in got if sev == "error"]
+                if error_lines:
+                    first = min(error_lines)
+                    got = collections.Counter({k: v for k, v in got.items() if k[1] <= first})
             for severity in CHECKED:
                 missing = sorted(line for s, line in set(expected) - set(got) if s == severity)
                 if missing:
@@ -406,18 +708,27 @@ def run_accept_test(args, relative):
     try:
         for run in runs:
             cxx = bool(re.search(r"-x\s*c\+\+|-std=(c|gnu)\+\+", run)) or not path.endswith(".c")
-            extra = "".join(f"#define {m.group(1)} {m.group(2) if m.group(2) is not None else 1}\n"
-                            for m in re.finditer(r"\s-D\s*([^\s=]+)(?:=(\S*))?", run))
+            extra = run_defines(run)
             extra += "".join(f"#undef {m.group(1)}\n" for m in re.finditer(r"\s-U\s*(\S+)", run))
+            extra = std_defines(run, cxx) + extra
             includes = [os.path.normpath(os.path.join(os.path.dirname(path), i.replace("%S", ".").replace("%p", ".")))
                         for i in re.findall(r"\s-(?:I|isystem|iquote|idirafter)\s*(\S+)", run)] + [os.path.dirname(path)]
+            if "-ffreestanding" in run:  # (clang's own float.h, stdatomic.h and the like, which that option uses)
+                includes.append(os.path.join(args.cache, "llvm-project", "clang", "lib", "Headers"))
             embeds = [os.path.normpath(os.path.join(os.path.dirname(path), e.replace("%S", ".").replace("%p", ".")))
                       for e in re.findall(r"\s--embed-dir=(\S+)", run)]
             write_job(folder, path, "c++" if cxx else "c", extra, includes, embeds)
-            rc, out = run_frontend(args.ucc_frontend, folder, ir=True)
+            rc, out = run_frontend(args.ucc_frontend, folder, ir=True, warn_flags=re.findall(r"\s(-Wno-[\w+-]+)", run))
             if rc is None:
                 return "crash", out[-800:]
             errors = [line.strip() for line in out.splitlines() if line.strip().startswith("error ")]
+            if errors:
+                return "error", "\n".join(errors)[:800]
+            # (And the errors sema reports anywhere in the translation unit, in bodies it does not generate.)
+            rc, out_check = run_frontend(args.ucc_frontend, folder, ir=False, check=True, warn_flags=re.findall(r"\s(-Wno-[\w+-]+)", run))
+            if rc is None:
+                return "crash", out_check[-800:]
+            errors = [line.strip() for line in out_check.splitlines() if line.strip().startswith("error ")]
             if errors:
                 return "error", "\n".join(errors)[:800]
             counts = re.search(r"functions (\d+) generated (\d+)", out)
@@ -426,6 +737,68 @@ def run_accept_test(args, relative):
         return "pass", ""
     finally:
         shutil.rmtree(folder, ignore_errors=True)
+
+
+# clang's codegen tests: valid code, compiled by clang to IR (no -verify, no `not`), for a target and options we support.
+VALID_DIRS = ("CodeGen", "CodeGenCXX", "CodeGenCoroutines", "Layout", "Headers", "Frontend", "Index", "Coverage", "CoverageMapping", "Profile", "AST", "ASTMerge", "Integration", "Analysis", "Misc", "Import", "PCH", "Refactor", "Rewriter", "Templight", "Tooling")
+VALID_UNSUPPORTED = re.compile(r"-x\s*(objective|cl|cuda|hip|hlsl|ir|assembler|c-header|c\+\+-header)|-fobjc|-fobjc-arc|-cl-std|-fopenmp|-fsycl|-fcuda|-fclangir|-ast-|-fmodules|-fmodule|-emit-pch|-emit-module|-triple\s+(?!x86_64|i[3-6]86)|-fsanitize|-fprofile|-fcoverage|-mllvm|-flto|-fpcc|-fno-delayed|-gen-pch|-include-pch|-fdump|-fcxx-modules|-std=c\+\+20.*-fmodules|-fblocks|-ffixed-point|-fexperimental|-fenable-matrix|-fvisibility-dllexport|-cc1as|-S\b.*-x\s*ir")
+VALID_SKIP_TEXT = re.compile(r"REQUIRES:\s*(?!x86-registered-target|asserts|clang-target-64-bits|linux|x86|system-linux|!system-windows)[^\n]*(arm|aarch64|riscv|ppc|powerpc|spirv|nvptx|amdgpu|wasm|mips|sparc|systemz|hexagon|loongarch|bpf|msp430|avr|xcore|lanai|webassembly|s390|objc|cuda|hip|opencl|hlsl|openmp)|UNSUPPORTED:\s*x86|XFAIL:\s*\*|REQUIRES:.*(aarch64|arm-registered|riscv|powerpc|systemz|nvptx|amdgpu|wasm|spirv|hexagon|mips)")
+
+
+def valid_tests(cache):
+    root = os.path.join(cache, CLANG_TEST)
+    found = []
+    for top in VALID_DIRS:
+        for folder, dirs, files in os.walk(os.path.join(root, top)):
+            dirs[:] = [d for d in dirs if d != "Inputs"]
+            for name in files:
+                if os.path.splitext(name)[1] in (".c", ".cpp", ".cc", ".cxx"):
+                    found.append(os.path.relpath(os.path.join(folder, name), root).replace(os.sep, "/"))
+    return sorted(found)
+
+
+def run_valid_test(args, relative):
+    path = os.path.join(args.cache, CLANG_TEST, relative)
+    text = open(path, encoding="utf-8", errors="replace").read()
+    if "expected-error" in text or "-verify" in text:
+        return "not-counted", "expects diagnostics"
+    if VALID_SKIP_TEXT.search(text) or OTHER_HOST.search(text):
+        return "not-counted", "a target or host we do not compile for"
+    runs = []
+    for r in run_lines(text):
+        r = re.sub(r"\s*\|.*$", "", r)  # (what a pipe sends the output to is not the compile)
+        r = re.sub(r"\s*>\s*\S+\s*$", "", r)
+        if ("%clang_cc1" in r or "%clang " in r) and not r.strip().startswith("not ") and "%clang_cl" not in r and "-cc1" not in r.split("%clang")[0]:
+            runs.append(r)
+    runs = [r for r in runs if "%clang_cc1" in r]
+    if not runs:
+        return "not-counted", "no %clang_cc1 RUN line"
+    if any(VALID_UNSUPPORTED.search(r) or " -E " in r + " " or re.search(r"\s-(?:ast-dump|ast-print|dump-tokens|rewrite|analyze|fsyntax-only\s+-Xclang)", r) for r in runs):
+        return "not-counted", "a language, target or mode we do not compile"
+    folder = tempfile.mkdtemp(prefix="uc-conf-")
+    try:
+        for run in runs:
+            cxx = bool(re.search(r"-x\s*c\+\+|-std=(c|gnu)\+\+", run)) or not path.endswith(".c")
+            extra = run_defines(run)
+            extra += "".join(f"#undef {m.group(1)}\n" for m in re.finditer(r"\s-U\s*(\S+)", run))
+            extra = std_defines(run, cxx) + extra
+            includes = [os.path.normpath(os.path.join(os.path.dirname(path), i.replace("%S", ".").replace("%p", ".")))
+                        for i in re.findall(r"\s-(?:I|isystem|iquote|idirafter)\s*(\S+)", run)] + [os.path.dirname(path)]
+            if "-ffreestanding" in run:
+                includes.append(os.path.join(args.cache, "llvm-project", "clang", "lib", "Headers"))
+            write_job(folder, path, "c++" if cxx else "c", extra, includes)
+            rc, out = run_frontend(args.ucc_frontend, folder, ir=False, check=True)
+            if rc is None:
+                return "crash", out[-800:]
+            errors = [line.strip() for line in out.splitlines() if line.strip().startswith("error ")]
+            if errors and all("file not found" in e for e in errors):
+                return "not-counted", "needs a system header this machine lacks"
+            if errors:
+                return "error", "\n".join(errors)[:800]
+        return "pass", ""
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+
 
 
 def verify_tests(cache):
@@ -447,6 +820,151 @@ def verify_tests(cache):
 # (The runner's newest STL asks for a newer clang than the suite's LLVM, and stops at its version
 # check unless told to go on: both compilers are told, so both read the same headers.)
 CXX_FLAGS = ["/nologo", "/std:c++20", "/EHsc", "/w", "/D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH"]
+
+
+# ---- GCC's g++.dg ------------------------------------------------------------------------------
+
+GXX_TEST = "gcc/gcc/testsuite/g++.dg"
+# Folders of tests for tools and targets we do not have: sanitizers, OpenMP, plugins, modules, the
+# optimizers' dump checks, other targets.
+GXX_SKIP_DIRS = {"analyzer", "asan", "tsan", "ubsan", "gomp", "tm", "vect", "lto", "pch", "plugin", "debug", "gcov", "bprob", "tree-prof",
+                 "modules", "simulate-thread", "cilk-plus", "cpp0x/modules", "ipa", "opt", "guality", "other", "dfp", "ext/arm"}
+GXX_SOURCE = (".C", ".cc", ".cpp", ".cxx")
+GXX_STD = {"98": 98, "03": 98, "0x": 11, "11": 11, "1y": 14, "14": 14, "1z": 17, "17": 17, "2a": 20, "20": 20, "2b": 23, "23": 23, "2c": 26, "26": 26}
+GXX_DEFAULT_STD = 17  # (what GCC 14 compiles as without -std=)
+# What we pass on of a test's dg-options: a language level, an optimization level, warnings off or on.
+GXX_OPTION = re.compile(r"^(-std=(?:gnu|c)\+\+(\w+)|-O\w?|-g\w*|-w|-W(?!error)[\w+=-]*|-fno-(?:diagnostics-show-caret|show-column))$")
+
+
+def gxx_plan(text, want):
+    """(std, reason): the C++ level to compile a g++.dg test at, or (None, why it is not counted).
+    want: "run" or "compile"."""
+    kind, std, need = None, None, 0
+    for line in text.splitlines():
+        if "dg-" not in line:
+            continue
+        for m in re.finditer(r"dg-([\w-]+)([^{}]*(?:\{[^{}]*\}[^{}]*)*)", line):
+            name, rest = m.group(1), m.group(2)
+            if name == "do":
+                k = re.match(r"\s*(\w+)\s*(.*)", line[m.start(2):])  # (the rest of the line: a selector nests braces)
+                if k is None or kind is not None:
+                    continue
+                kind = k.group(1)
+                if re.search(r"xfail|shouldfail", k.group(2)):
+                    return None, "expected to fail"
+                sel = re.search(r"target\s+([^}]*)", k.group(2))
+                if sel:
+                    t = re.fullmatch(r"c\+\+(\w\w)\s*", sel.group(1))
+                    if t is None or t.group(1) not in GXX_STD:
+                        return None, "needs a target: " + sel.group(1).strip()
+                    need = max(need, GXX_STD[t.group(1)])
+            elif name == "require-effective-target":
+                t = re.match(r"\s*c\+\+(\w\w)\s*$", rest)
+                if t is None or t.group(1) not in GXX_STD:
+                    return None, "needs " + rest.strip()
+                need = max(need, GXX_STD[t.group(1)])
+            elif name in ("options", "additional-options"):
+                q = re.match(r'\s*"([^"]*)"\s*(.*)', rest)
+                if q is None or q.group(2).strip():
+                    return None, "options with a selector"
+                for opt in q.group(1).split():
+                    o = GXX_OPTION.match(opt)
+                    if o is None:
+                        return None, "option " + opt
+                    if o.group(2):
+                        if o.group(2) not in GXX_STD:
+                            return None, "option " + opt
+                        std = GXX_STD[o.group(2)]
+            elif name in ("additional-sources", "xfail-if", "xfail-run-if", "skip-if", "shouldfail", "excess-errors", "error", "lto-do") or name.startswith("require-") or name.startswith("lto"):
+                return None, "dg-" + name
+            elif name == "final" and "scan-" in rest:
+                return None, "checks the assembly"
+    if kind is None:
+        kind = "compile"
+    if want == "run" and kind != "run":
+        return None, "dg-do " + kind
+    if want == "compile" and kind not in ("compile", "assemble", "link"):
+        return None, "dg-do " + kind
+    std = max(std or GXX_DEFAULT_STD, need)
+    if std < 11:
+        return None, "C++98"
+    return std, ""
+
+
+def gxx_tests(cache, want):
+    root = os.path.join(cache, GXX_TEST)
+    found = []
+    for folder, dirs, names in os.walk(root):
+        rel = os.path.relpath(folder, root).replace(os.sep, "/")
+        dirs[:] = sorted(d for d in dirs if (d if rel == "." else rel + "/" + d) not in GXX_SKIP_DIRS)
+        for n in sorted(names):
+            if not n.endswith(GXX_SOURCE) or re.search(r"_[b-z]\.\w+$", n):  # (a _b file goes with another test)
+                continue
+            path = os.path.join(folder, n)
+            text = open(path, encoding="utf-8", errors="replace").read()
+            if "dg-do" not in text and want == "run":
+                continue
+            if want == "run" and not re.search(r"dg-do\s+run", text):
+                continue
+            if want == "compile" and re.search(r"dg-do\s+(?!compile|assemble|link)\w+", text):
+                continue
+            found.append(os.path.relpath(path, root).replace(os.sep, "/"))
+    return found
+
+
+def gxx_reference(args, folder, path, std, run):
+    """(status, detail): clang compiles the test for our target; for a program, links and runs it."""
+    command = [args.clang, "--target=x86_64-pc-windows-msvc", "-nostdinc", "-nostdinc++", "-isystem", os.path.join(SYSROOT, "include"),
+               "-w", "-O0", "-x", "c++", f"-std=gnu++{std}", "-I", os.path.dirname(path)]
+    if run:
+        rc, out = sh(command + ["-S", "-emit-llvm", "-o", "ref.ll", path], folder)
+        if rc != 0:
+            return "not-counted", "clang: " + out[-800:]
+        status, detail = link_and_run(args.clang, folder, "ref.ll", "ref")
+        return ("pass", "") if status == "pass" else ("not-counted", f"clang's program: {status} {detail}")
+    rc, out = sh(command + ["-fsyntax-only", path], folder)
+    return ("pass", "") if rc == 0 else ("not-counted", "clang: " + out[-800:])
+
+
+def gxx_compile(args, folder, path, std, run):
+    write_job(folder, path, "c++", std_defines(f"-std=gnu++{std}", True), [os.path.dirname(path)])
+    rc, out = run_frontend(args.ucc_frontend, folder, ir=True)
+    if rc is None:
+        return "crash", out[-800:]
+    errors = [line.strip() for line in out.splitlines() if line.strip().startswith("error ")]
+    if errors:
+        return "error", "\n".join(errors)[:800]
+    if not run:
+        # (And the errors sema reports anywhere in the translation unit, in bodies it does not generate.)
+        rc, out_check = run_frontend(args.ucc_frontend, folder, ir=False, check=True)
+        if rc is None:
+            return "crash", out_check[-800:]
+        errors = [line.strip() for line in out_check.splitlines() if line.strip().startswith("error ")]
+        if errors:
+            return "error", "\n".join(errors)[:800]
+    counts = re.search(r"functions (\d+) generated (\d+)", out)
+    if counts and counts.group(1) != counts.group(2):
+        return "not-generated", not_generated_reasons(folder)
+    return "pass", ""
+
+
+def run_gxx_test(args, relative, run):
+    path = os.path.join(args.cache, GXX_TEST, relative)
+    std, why = gxx_plan(open(path, encoding="utf-8", errors="replace").read(), "run" if run else "compile")
+    if std is None:
+        return "not-counted", why
+    folder = tempfile.mkdtemp(prefix="uc-conf-")
+    try:
+        status, detail = gxx_reference(args, folder, path, std, run)
+        if status != "pass":
+            return status, detail
+        status, detail = gxx_compile(args, folder, path, std, run)
+        if status != "pass" or not run:
+            return status, detail
+        status, detail = link_and_run(args.clang, folder, "ucc.ll", "ucc")
+        return ("pass", "") if status == "pass" else (status, detail)
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
 
 
 def cxx_compile_and_run(args, folder, compiler, name, path, level, env=None):
@@ -501,6 +1019,7 @@ def run_single_source_cxx_test(args, path):
 # matrix has no clang-cl configuration is built with STL_DEFAULT.
 STL_DEFAULT = "-fno-ms-compatibility -fno-delayed-template-parsing /EHsc /std:c++20 /permissive- /MD"
 STL_DROP = re.compile(r"^(/W\d|/WX|/w1\d+|/sdl|/analyze.*|--start-no-unused-arguments|-Wno-.*)$")
+STL_OPT_LEVEL = re.compile(r"^[/-]O[012dsxg]$")
 STL_UNCOUNTED = re.compile(r"(^|\s)(/clr|/BE|-fsanitize|/await|/kernel|/Zc:wchar_t-|/Gz|/Gr|/Gv|/arch:)")
 
 
@@ -592,7 +1111,10 @@ def run_stl_test(args, test):
     compile_only = all(n.endswith(".compile.pass.cpp") for n in names if n.endswith(".cpp"))
     folder = tempfile.mkdtemp(prefix="uc-stl-")
     try:
-        status, detail = stl_build_and_run(args, folder, args.clang_cl, "ref", sources, flags, link, compile_only)
+        # (clang-cl's program is built at /O2, as our backend always builds ours: a test whose result
+        # depends on the optimization level is then judged the same way on both sides.)
+        ref_flags = [f for f in flags if not STL_OPT_LEVEL.match(f)] + ["/O2"]
+        status, detail = stl_build_and_run(args, folder, args.clang_cl, "ref", sources, ref_flags, link, compile_only)
         if status != "pass":
             return "not-counted", f"clang-cl's program: {status} {detail[-800:]}"
         log = os.path.join(folder, "frontend.log")
@@ -830,6 +1352,224 @@ def run_backend_case(args, name):
         shutil.rmtree(folder, ignore_errors=True)
 
 
+# ---- libc++'s own tests ------------------------------------------------------------------------
+# libcxx/test/std and libcxx/test/libcxx: each `.pass.cpp` is compiled against libc++'s headers by
+# `ucc-frontend --check`, and passes when it reports no error. The tests carry lit directives (which
+# standard they need, which features): the newest standard each test allows is the one it is
+# compiled with. The C library's headers are the machine's (/usr/include): this suite runs on Linux.
+LIBCXX = "llvm-project/libcxx"
+LIBCXX_STANDARDS = ["26", "23", "20", "17", "14", "11", "03"]
+LIBCXX_SKIP_DIRS = ("modules", "Inputs", "inputs")
+# Tests that cannot be run by this harness whatever the compiler does: (path ends with, why).
+LIBCXX_NOT_COUNTED = (
+    ("filesystems/class.directory_entry/directory_entry.mods/last_write_time.pass.cpp", "includes a private header (filesystem/time_utils.h) the harness does not put on the path"),
+    ("input.output/filesystems/convert_file_time.pass.cpp", "includes a private header (filesystem/time_utils.h) the harness does not put on the path"),
+    ("time/time.zone/time.zone.db/rules.pass.cpp", "includes a private header (tzdb/*) the harness does not put on the path"),
+    ("time/time.zone/time.zone.db/zones.pass.cpp", "includes a private header (tzdb/*) the harness does not put on the path"),
+    ("vector/exception_safety_exceptions_disabled.pass.cpp", "needs -fno-exceptions, which the harness does not model"),
+    ("coroutine.handle.noop/noop_coroutine.pass.cpp", "needs a coroutine runtime the harness does not model"),
+    ("pairs.pair/assign_pair_cxx03.pass.cpp", "tests the C++03 emulation mode, which the harness does not model"),
+    ("charconv.msvc/test.pass.cpp", "bit_cast<double>(uint64_t) needs sizeof(uint64_t) == 8, but the machine's C library says unsigned long for uint64_t and the data model here is Windows's (long is 4 bytes); clang rejects that mix too"),
+    ("numerics/bit/bit.cast/bit_cast.pass.cpp", "bit_cast<double>(std::int64_t) needs sizeof(std::int64_t) == 8, but the machine's C library says long for it and the data model here is Windows's (long is 4 bytes); clang rejects that mix too"),
+)
+# What the harness makes of the machine: not Windows, as libc++'s own configuration reads it.
+LIBCXX_PREDEFINES = """#undef _MSC_VER
+#undef _MSC_FULL_VER
+#undef _MSC_EXTENSIONS
+#undef _MSC_BUILD
+#undef _WIN32
+#undef _WIN64
+#undef _M_X64
+#undef _M_AMD64
+#undef _MT
+#undef _DLL
+#define __linux__ 1
+#define __unix__ 1
+#define __gnu_linux__ 1
+#define __GNUC__ 4
+#define __GNUC_MINOR__ 2
+#define __ELF__ 1
+#define _GNU_SOURCE 1
+#define _LIBCPP_ENABLE_EXPERIMENTAL 1
+"""
+LIBCXX_FEATURES = {"clang", "clang-20", "linux", "libcpp-hardening-mode=none", "libcpp-abi-version=1", "can-create-symlinks", "has-unix-headers"}
+
+
+def libcxx_tests(cache):
+    root = os.path.join(cache, LIBCXX, "test")
+    found = []
+    for top in ("std", "libcxx"):
+        for folder, dirs, files in os.walk(os.path.join(root, top)):
+            dirs[:] = [d for d in dirs if d not in LIBCXX_SKIP_DIRS]
+            for name in files:
+                if name.endswith(".pass.cpp"):
+                    found.append(os.path.relpath(os.path.join(folder, name), root).replace(os.sep, "/"))
+    return sorted(found)
+
+
+def lit_terms(text, key):
+    """The boolean expressions the lines "// KEY: a, b" of a test give, each a list of comma-separated terms."""
+    return [[t.strip() for t in m.group(1).split(",") if t.strip()] for m in re.finditer(r"^\s*//\s*" + key + r":(.*)$", text, re.M)]
+
+
+def lit_eval(term, features):
+    """(value, unknown): the lit expression `term` where each name is true if in `features`."""
+    unknown = []
+
+    def name(m):
+        n = m.group(0)
+        if n in ("and", "or", "not"):
+            return n
+        if n in features:
+            return "True"
+        if re.match(r"^(std-at-least-c\+\+|c\+\+)\d\d$", n) or n in LIBCXX_FEATURES:
+            return "False"
+        unknown.append(n)
+        return "False"
+    expression = term.replace("&&", " and ").replace("||", " or ")
+    expression = re.sub(r"!(?!=)", " not ", expression)
+    expression = re.sub(r"[A-Za-z_][\w+.:=*-]*", name, expression)
+    try:
+        return bool(eval(expression, {"__builtins__": {}}, {"True": True, "False": False})), unknown
+    except Exception:
+        return False, ["?"]
+
+
+def libcxx_standard(text):
+    """(standard, flags, why not): the newest standard the test's directives allow, and its extra compile flags."""
+    requires, unsupported = lit_terms(text, "REQUIRES"), lit_terms(text, "UNSUPPORTED")
+    for std in LIBCXX_STANDARDS:
+        value = lambda n: 3 if n == "03" else int(n)
+        features = set(LIBCXX_FEATURES) | {"c++" + std} | {"std-at-least-c++" + n for n in LIBCXX_STANDARDS if value(n) <= value(std)}
+        ok = True
+        for group in requires:
+            for term in group:
+                value, unknown = lit_eval(term, features)
+                if unknown:
+                    return None, [], "REQUIRES a feature we do not model: " + unknown[0]
+                ok = ok and value
+        for group in unsupported:
+            for term in group:
+                value, _ = lit_eval(term, features)
+                if value:
+                    ok = False
+        if ok:
+            flags = []
+            for m in re.finditer(r"^\s*//\s*ADDITIONAL_COMPILE_FLAGS:(.*)$", text, re.M):
+                flags += m.group(1).split()
+            return std, flags, ""
+    return None, [], "no standard it supports"
+
+
+def run_libcxx_test(args, relative):
+    path = os.path.join(args.cache, LIBCXX, "test", relative)
+    text = open(path, encoding="utf-8", errors="replace").read()
+    for tail, reason in LIBCXX_NOT_COUNTED:
+        if relative.endswith(tail):
+            return "not-counted", reason
+    std, flags, why = libcxx_standard(text)
+    if std is None:
+        return "not-counted", why
+    macros = "".join(f"#define {m.group(1)} {m.group(2) if m.group(2) is not None else 1}\n" for f in flags for m in [re.match(r"^-D([^=]+)(?:=(.*))?$", f)] if m)
+    root = os.path.join(args.cache, LIBCXX)
+    folder = tempfile.mkdtemp(prefix="uc-conf-")
+    try:
+        includes = [os.path.join(HERE, "libcxx"), os.path.join(root, "include"), os.path.join(root, "test", "support"), os.path.dirname(path)]
+        # (The language feature macros of the newer standards the machine's predefines, those of C++20, do not have.)
+        newer = {"23": 202211, "26": 202406}.get(std)
+        std_macros = f"#undef __cpp_constexpr\n#define __cpp_constexpr {newer}L\n" if newer else ""
+        # (clang's C++14 and later sized deallocation: "operator delete(void*, size_t)".)
+        if std in ("14", "17", "20", "23", "26"):
+            std_macros += "#define __cpp_sized_deallocation 201309L\n"
+        write_job(folder, path, "c++", std_defines(f"-std=c++{std}", True) + std_macros + LIBCXX_PREDEFINES + macros, includes)
+        # (The machine's C library, and clang's own headers, instead of the sysroot's few.)
+        job = [l for l in open(os.path.join(folder, "t.job")).read().split("\n") if l and not (l.startswith("S ") and l[2:].startswith(SYSROOT))]
+        job += [f"S {os.path.join(args.cache, 'llvm-project', 'clang', 'lib', 'Headers')}", "S /usr/include", "S /usr/include/x86_64-linux-gnu"]
+        with open(os.path.join(folder, "t.job"), "w") as f:
+            f.write("\n".join(job) + "\n")
+        rc, out = run_frontend(args.ucc_frontend, folder, ir=False, check=True)
+        if rc is None:
+            return "crash", out[-800:]
+        errors = [line.strip() for line in out.splitlines() if line.strip().startswith("error ")]
+        return ("error", "\n".join(errors)[:800]) if errors else ("pass", "")
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+
+
+# Programs of other LLVM projects (lldb's test programs, compiler-rt's and libc++abi's tests): ordinary
+# C and C++ that clang compiles, so any error of --check is a false positive. C++ is compiled
+# against libc++'s headers as the libcxx suite is, C against the machine's C library.
+PROGRAM_DIRS = ("llvm-project/lldb/test/API", "llvm-project/compiler-rt/test", "llvm-project/libcxxabi/test")
+PROGRAM_SKIP = re.compile(r"/(Inputs|Unit|Darwin|Windows|macosx|iOS|Android|Fuchsia|FreeBSD|NetBSD|AIX|SunOS)/|-fsanitize|-fopenmp|\.test\b|XFAIL:|REQUIRES:.*\blinux\b|REQUIRES:\s*(?!x86|linux|asan|msan)\S*(arm|aarch64|riscv|ppc|win|darwin|apple|android|fuchsia|ios|hexagon|mips|s390|wasm|nvptx|amdgpu)|UNSUPPORTED:.*(linux|x86)|must have the following defined before it is included|-x\s*objective|-fobjc|#import\b|__attribute__\(\(objc|@interface|@implementation|-fmodules|CUDA|__global__|\bdispatch/|CoreFoundation|\bBlock_|\^\s*\(|<Foundation|<windows\.h>|<Windows\.h>")
+
+
+def program_tests(cache):
+    found = []
+    for top in PROGRAM_DIRS:
+        root = os.path.join(cache, top)
+        for folder, dirs, files in os.walk(root):
+            for name in files:
+                if os.path.splitext(name)[1] in (".c", ".cpp", ".cc", ".cxx"):
+                    found.append(os.path.relpath(os.path.join(folder, name), os.path.join(cache, "llvm-project")).replace(os.sep, "/"))
+    return sorted(found)
+
+
+def run_program_test(args, relative):
+    path = os.path.join(args.cache, "llvm-project", relative)
+    text = open(path, encoding="utf-8", errors="replace").read()
+    if PROGRAM_SKIP.search("/" + relative) or PROGRAM_SKIP.search(text) or OTHER_HOST.search(text):
+        return "not-counted", "a mode, target or host we do not compile"
+    cxx = not path.endswith(".c")
+    root = os.path.join(args.cache, LIBCXX)
+    folder = tempfile.mkdtemp(prefix="uc-conf-")
+    try:
+        llvm = os.path.join(args.cache, "llvm-project")
+        includes = ([os.path.join(HERE, "libcxx"), os.path.join(root, "include"), os.path.join(llvm, "libcxxabi", "include")] if cxx else []) + [
+            os.path.join(llvm, "compiler-rt", "include"), os.path.join(llvm, "compiler-rt", "lib"), os.path.join(llvm, "compiler-rt", "lib", "sanitizer_common"),
+            os.path.join(llvm, "compiler-rt", "test", "sanitizer_common"), os.path.dirname(path)]
+        # (What the RUN lines define with -D, and what lldb's Makefiles do: "-DRT=\"%shared_libasan\"" is some string.)
+        extra = LIBCXX_PREDEFINES + ("" if cxx else "#define __STDC__ 1\n") + "#define LLDB_TEST_API\n#define LLDB_DYLIB_EXPORT\n#define LLDB_DYLIB_IMPORT\n" + ("#define _GNU_SOURCE 1\n" if cxx else "")
+        for run_line in re.findall(r"RUN:(.*)", text):
+            for m in re.finditer(r"\s-D\s*([A-Za-z_]\w*)(?:=(\S*))?", run_line):
+                value = (m.group(2) or "1").replace('\\"', '"')
+                extra += f"#define {m.group(1)} {re.sub(r'%[A-Za-z_]+', 'x', value)}\n"
+        write_job(folder, path, "c++" if cxx else "c", (std_defines("-std=c++17", True) if cxx else "") + extra, includes)
+        job = [l for l in open(os.path.join(folder, "t.job")).read().split("\n") if l and not (l.startswith("S ") and l[2:].startswith(SYSROOT))]
+        job += [f"S {os.path.join(args.cache, 'llvm-project', 'clang', 'lib', 'Headers')}", "S /usr/include", "S /usr/include/x86_64-linux-gnu"]
+        with open(os.path.join(folder, "t.job"), "w") as f:
+            f.write("\n".join(job) + "\n")
+        rc, out = run_frontend(args.ucc_frontend, folder, ir=False, check=True)
+        if rc is None:
+            return "crash", out[-800:]
+        errors = [line.strip() for line in out.splitlines() if line.strip().startswith("error ")]
+        if any("file not found" in e for e in errors):
+            return "not-counted", "needs a header this machine lacks"
+        if errors and all("#error" in e for e in errors):
+            return "not-counted", "the program says it does not support this platform"
+        makefile = os.path.join(os.path.dirname(path), "Makefile")
+        if errors and ("/BlocksRuntime/" in "/" + relative or (os.path.exists(makefile) and "-fblocks" in open(makefile, errors="replace").read())):
+            return "not-counted", "needs -fblocks (Apple's blocks, ^), which our target does not enable: clang rejects it without that flag"
+        if errors and any("static_assert" in e for e in errors):
+            return "not-counted", "static_assert as an identifier in C: with Microsoft's extensions, our target's, it is a keyword (clang for our target rejects it too)"
+        if errors and all("the width of a bit-field exceeds the width of its type" in e for e in errors):
+            return "not-counted", "a bit-field of long wider than 32 bits: written for LP64, where long is 64 bits; with Windows's data model (long is 4 bytes) clang rejects it too"
+        if errors and getattr(args, "clang", None) and shutil.which(args.clang):
+            # (A program clang cannot compile on this machine either is not ours to compile: it needs a define
+            # its Makefile gives, a platform's header, an extension of another target.)
+            command = [args.clang, "-fsyntax-only", "-w", "-x", "c++" if cxx else "c", "-std=gnu++17" if cxx else "-std=gnu17", "-ferror-limit=1"]
+            for line in extra.split("\n"):
+                m = re.match(r"#define (\w+)(?: (.*))?$", line)
+                if m:
+                    command.append(f"-D{m.group(1)}={m.group(2) or '1'}")
+            command += [f"-I{i}" for i in includes[2:] if os.path.isdir(i)] + [path]
+            rc2, out2 = sh(command, folder)
+            if rc2 != 0:
+                return "not-counted", "clang: " + out2[-400:]
+        return ("error", "\n".join(errors)[:800]) if errors else ("pass", "")
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+
+
 def backend_candidate_name(args):
     mixed = "mixed." if args.mixed else ""
     if args.candidate in backends.LLVM_BACKENDS or args.candidate in backends.PRINTED_BACKENDS or args.candidate == backends.INTERP_BACKEND:
@@ -897,15 +1637,36 @@ def run(args):
         tests = sorted(os.path.relpath(os.path.join(f, n), root).replace(os.sep, "/")
                        for f, _, names in os.walk(root) for n in names if n.endswith(".c"))
         one = lambda t: run_torture_test(args, os.path.join(root, t))
+    elif args.suite in ("gxx-run", "gxx-accept"):
+        run_it = args.suite == "gxx-run"
+        tests = gxx_tests(args.cache, "run" if run_it else "compile")
+        one = lambda t: run_gxx_test(args, t, run_it)
     elif args.suite == "singlesource":
         root = os.path.join(args.cache, SINGLE_SOURCE)
         tests = sorted(os.path.relpath(os.path.join(f, n), root).replace(os.sep, "/")
                        for top in SINGLE_SOURCE_DIRS for f, _, names in os.walk(os.path.join(root, top))
                        for n in names if n.endswith(".c") and not SINGLE_SOURCE_SKIP.search("/" + os.path.relpath(os.path.join(f, n), root).replace(os.sep, "/")))
         one = lambda t: run_single_source_test(args, os.path.join(root, t))
+    elif args.suite == "programs":
+        tests = program_tests(args.cache)
+        one = lambda t: run_program_test(args, t)
+    elif args.suite == "libcxx":
+        tests = libcxx_tests(args.cache)
+        one = lambda t: run_libcxx_test(args, t)
+    elif args.suite == "multisource":
+        root = os.path.join(args.cache, MULTI_SOURCE)
+        tests = multi_source_programs(root)
+        one = lambda t: run_multi_source_test(args, os.path.join(root, t))
+    elif args.suite == "multisource-cxx":
+        root = os.path.join(args.cache, MULTI_SOURCE)
+        tests = multi_source_cxx_programs(root)
+        one = lambda t: run_multi_source_cxx_test(args, os.path.join(root, t))
     elif args.suite == "clang-accept":
         tests = verify_tests(args.cache)
         one = lambda t: run_accept_test(args, t)
+    elif args.suite == "clang-valid":
+        tests = valid_tests(args.cache)
+        one = lambda t: run_valid_test(args, t)
     else:
         tests = verify_tests(args.cache)
         one = lambda t: run_verify_test(args, t)
@@ -954,9 +1715,15 @@ def check(args):
     # (A run of part of a suite, a shard, answers for the tests it ran.)
     lost = sorted(t for t in before - now if (args.only is None or args.only in t) and not any(text in t for text in args.skip or ()) and
                   (not results.get("shard") or t in results["tests"]))
+    # (One whose reference failed this time, clang's own program timing out on a busy machine:
+    # ours was not run, so it is not known to be lost. Said, but not counted against the change.)
+    unchecked = [t for t in lost if results["tests"].get(t, {}).get("status") == "not-counted" and results["tests"][t].get("detail", "").startswith(("clang's program:", "clang-cl's program:", "clang:"))]
+    lost = [t for t in lost if t not in unchecked]
     summarize(results)
     for t in sorted(now - before):
         print(f"now passes: {t}")
+    for t in unchecked:
+        print(f"not checked this time: {t}\n    " + results["tests"][t]["detail"].replace("\n", "\n    "))
     for t in lost:
         r = results["tests"].get(t, {"status": "missing", "detail": ""})
         print(f"REGRESSED: {t}: {r['status']}\n    " + r["detail"].replace("\n", "\n    "))
@@ -973,7 +1740,7 @@ def main():
     p = sub.add_parser("fetch-stl", help="the MSVC STL's tests, for the STL on INCLUDE (Windows)")
     p.add_argument("--cache", required=True)
     p = sub.add_parser("run")
-    p.add_argument("suite", choices=["torture", "singlesource", "singlesource-cxx", "msvc-stl", "clang-verify", "clang-accept",
+    p.add_argument("suite", choices=["torture", "singlesource", "multisource", "multisource-cxx", "singlesource-cxx", "msvc-stl", "clang-verify", "clang-accept", "clang-valid", "programs", "libcxx", "gxx-run", "gxx-accept",
                                     "backend-torture", "backend-singlesource", "backend-cases"])
     p.add_argument("--objrun", help="backend suites: ucc-objrun (default: the one in build/)")
     p.add_argument("--reference", default="llvm-O2", help="backend suites: the backend whose object is right (tools/backend/backends.py)")

@@ -37,6 +37,12 @@
 // those compiles, so UBA sends it to the machine that runs them; it does not know of the image.
 // When clang-cl has to compile one of those after all, the shim passes it the forced includes
 // so that clang does not try to read that .pch (cc_without_our_pchs).
+//
+// An image is only for the build of ucc that made it, and UBT does not know of it: when the
+// package is upgraded, UBT keeps every PCH that is up to date, with the image the old build
+// made. The first compile that finds such an image makes it again, from the arguments the .pch
+// lists, while the others wait for it (cc_refresh_pch_image); ucc-build does the same for every
+// PCH a build uses before it starts, and says so.
 #pragma once
 
 #include "server/cc_args.h"
@@ -79,9 +85,29 @@ struct CcSettings {
     bool no_pch_image;    // our .pch files are not images of the header (pch_image = 0 in
                           //   ucc.cfg, or UCC_NO_PCH_IMAGE)
     bool verbose;         // a line of timings on stderr
+    bool profile;         // a phase record in <object>.ucc.prof (UCC_PROFILE, docs/profiling.md)
     u32 stage;            // 0: the whole compile; kCcStageIr or kCcStageLlvm: one half of it
 };
 UC_ASSERT_PLAIN_DATA(CcSettings);
+
+// The file beside the object that a compile with CcSettings::profile appends its phase record to.
+constexpr const char* kCcProfileSuffix = ".ucc.prof";
+
+// What became of the image of a .pch (cc_refresh_pch_image). Also the exit code of
+// `clang-cl.exe --ucc-pch-image <pch>`, which ucc-build runs for each PCH of a build.
+enum CcImageState : i32 {
+    kCcImageNone = 0,     // the .pch names no image, or it is not there
+    kCcImageCurrent = 1,  // this build of ucc made it
+    kCcImageRemade = 2,   // another build made it, and it was made again for this one
+    kCcImageStale = 3,    // another build made it, and it is not made again here (under UBA)
+    kCcImageFailed = 4,   // another build made it, and it could not be made again: it is deleted
+};
+
+// Makes the image of the .pch at `pch` (a .pch of ours, cc_args.h) again if another build of
+// ucc made it, by the compile that wrote the .pch (cc_pch_creator_args), at the same stamp. One
+// process at a time does so, through a lock file beside the image (<image>.lock); one that waited
+// for another finds the image made. Call before setting up a frontend in the process.
+CcImageState cc_refresh_pch_image(Arena* arena, const CcSettings& settings, Str pch);
 
 // Compiles the clang-cl compile `args` (already split, before response files are expanded) in
 // this process. Returns 0 when the object, and the dependency file if one was asked for, are
@@ -93,6 +119,6 @@ const char* cc_exit_reason(i32 code);
 
 // The flags full_build.py's LLVM step gives clang: the build's /Ox as -O2, and a zero time stamp
 // in the COFF header so that the same module always makes the same bytes.
-extern const char* const kCcBackendFlags[7];
+extern const char* const kCcBackendFlags[8];
 
 }  // namespace uc::ucc

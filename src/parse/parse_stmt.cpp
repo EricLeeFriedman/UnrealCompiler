@@ -58,6 +58,7 @@ bool parse_declaration_or_expression_statement(Parser* p) {
     return parse_expression(p) && expect(p, Tok::Semi, "expected ';' after the expression");
 }
 
+bool parse_substatement(Parser* p);
 bool parse_for(Parser* p) {
     u32 for_tok = p->pos;
     bump(p);  // for
@@ -111,7 +112,7 @@ bool parse_for(Parser* p) {
         node_add(p, made, p->node != 0 ? p->node : node_new(p, NodeKind::None, for_tok));
     }
     nest_end(p, saved_greater);
-    ok = ok && expect(p, Tok::RParen, "expected ')' after the for statement's head") && parse_statement(p);
+    ok = ok && expect(p, Tok::RParen, "expected ')' after the for statement's head") && parse_substatement(p);
     node_add(p, made, p->node);
     p->node = made;
     return ok;
@@ -125,6 +126,7 @@ bool parse_handlers(Parser* p, u32 parent) {
         if (!expect(p, Tok::LParen, "expected '(' after catch")) return false;
         u32 outer_scope = p->scope;
         scope_push(p, ScopeKind::Block, 0);
+        p->scopes.data[p->scope].reserved = kScopeOfStatement;
         bool ok = true;
         if (!eat(p, Tok::Ellipsis)) {
             u32 tok = p->pos;
@@ -157,7 +159,16 @@ bool parse_handlers(Parser* p, u32 parent) {
 }
 
 // A statement in its own scope: the body of an if, a loop.
-bool parse_substatement(Parser* p) { return parse_statement(p); }
+bool parse_substatement(Parser* p) {
+    // (One that is a block has its own scope already.)
+    if (at(p, Tok::LBrace) || p->tentative != 0 || p->lang_c) return parse_statement(p);
+    u32 outer_scope = p->scope;
+    scope_push(p, ScopeKind::Block, 0);
+    p->scopes.data[p->scope].reserved = kScopeOfSubstatement;
+    bool ok = parse_statement(p);
+    p->scope = outer_scope;
+    return ok;
+}
 
 // A statement that is a keyword and ";".
 bool parse_keyword_statement(Parser* p, NodeKind kind) {
@@ -186,6 +197,7 @@ bool parse_compound_statement(Parser* p) {
     u32 outer_scope = p->scope;
     u32 saved_greater = nest_begin(p);
     scope_push(p, ScopeKind::Block, 0);
+    u32 block_scope = p->scope;
     bool ok = true;
     while (ok && !at(p, Tok::RBrace)) {
         if (at(p, Tok::Eof)) {
@@ -193,7 +205,31 @@ bool parse_compound_statement(Parser* p) {
             break;
         }
         ok = parse_statement(p);
-        if (ok) node_add(p, made, p->node);
+        if (ok) {
+            node_add(p, made, p->node);
+        } else if (p->tentative == 0 && p->error_count != 0) {
+            // A statement that does not parse is reported, then skipped to its ';' (or the block's '}'),
+            // so the statements after it are still checked, as clang does.
+            p->scope = block_scope;
+            u32 start = p->pos;
+            u32 depth = 0;
+            while (!at(p, Tok::Eof)) {
+                if (at(p, Tok::LParen) || at(p, Tok::LSquare) || at(p, Tok::LBrace)) {
+                    ++depth;
+                } else if (at(p, Tok::RParen) || at(p, Tok::RSquare)) {
+                    if (depth != 0) --depth;
+                } else if (at(p, Tok::RBrace)) {
+                    if (depth == 0) break;
+                    --depth;
+                } else if (at(p, Tok::Semi) && depth == 0) {
+                    bump(p);
+                    break;
+                }
+                bump(p);
+            }
+            if (p->pos == start && !at(p, Tok::RBrace) && !at(p, Tok::Eof)) bump(p);
+            ok = true;
+        }
     }
     if (ok) bump(p);
     p->scope = outer_scope;
@@ -257,6 +293,16 @@ bool parse_statement(Parser* p) {
             return parse_declaration_or_expression_statement(p);
         }
     }
+    // "__declspec(dllimport) extern float G;" in a block: the declspec is the declaration's
+    // (imported, as clang-cl has it), so it is read with the declaration.
+    if (p->pos != before && starts_declaration(p)) {
+        for (u32 at = before; at < p->pos; ++at) {
+            if (kw_of(p->toks.data[at]) == Kw::declspec) {
+                p->pos = before;
+                return parse_declaration_statement(p);
+            }
+        }
+    }
     const PpToken& t = cur(p);
     switch (t.kind) {
         case Tok::LBrace: return parse_compound_statement(p);
@@ -313,6 +359,7 @@ bool parse_statement(Parser* p) {
             u16 form = eat_kw(p, Kw::constexpr_) ? 1 : 0;
             u32 outer_scope = p->scope;
             scope_push(p, ScopeKind::Block, 0);
+            p->scopes.data[p->scope].reserved = kScopeOfStatement;
             bool ok = true;
             bool has_init = false;
             if (at(p, Tok::Exclaim) || at_kw(p, Kw::consteval_)) {
@@ -350,6 +397,7 @@ bool parse_statement(Parser* p) {
             bump(p);
             u32 outer_scope = p->scope;
             scope_push(p, ScopeKind::Block, 0);
+            p->scopes.data[p->scope].reserved = kScopeOfStatement;
             bool ok = expect(p, Tok::LParen, "expected '('");
             bool has_init = false;
             if (ok) {
@@ -381,6 +429,7 @@ bool parse_statement(Parser* p) {
         case Kw::for_: {
             u32 outer_scope = p->scope;
             scope_push(p, ScopeKind::Block, 0);
+            p->scopes.data[p->scope].reserved = kScopeOfStatement;
             bool ok = parse_for(p);
             p->scope = outer_scope;
             return ok;
@@ -498,7 +547,13 @@ bool parse_statement(Parser* p) {
                 nest_end(p, saved);
                 if (!ok || !expect(p, Tok::RParen, "expected ')' after the asm statement")) return false;
                 p->node = made;
-            } else if (!at(p, Tok::LBrace) || !skip_balanced(p)) {
+            } else if (at(p, Tok::LBrace)) {
+                if (!skip_balanced(p)) return fail(p, "expected the asm statement's text");
+            } else if (!at(p, Tok::RBrace) && !at(p, Tok::Eof) && !(cur(p).flags & kTokStartOfLine)) {
+                // MS: "__asm mov eax, x" is one line of instructions, up to the end of the line (or
+                // the next __asm, or a '}' that closes the block it sits in).
+                while (!at(p, Tok::Eof) && !at(p, Tok::RBrace) && !at_kw(p, Kw::asm_) && !(cur(p).flags & kTokStartOfLine)) bump(p);
+            } else {
                 return fail(p, "expected the asm statement's text");
             }
             eat(p, Tok::Semi);

@@ -1,0 +1,19 @@
+// From function2 (fu2): "void_t<decltype(bool(std::declval<T>()))>" is a valid type only for a T
+// that converts to bool, explicit conversions too, as a static_cast: a class with no conversion
+// function makes the partial specialization fail.
+namespace std {
+template <class T> T&& declval();
+template <bool B> struct bool_constant { static constexpr bool value = B; };
+using true_type = bool_constant<true>;
+using false_type = bool_constant<false>;
+template <class...> using void_t = void;
+}
+template <typename T, typename = void> struct has_bool_op : std::false_type {};
+template <typename T> struct has_bool_op<T, std::void_t<decltype(bool(std::declval<T>()))>> : std::true_type {};
+struct Callable { int v; bool operator()(int) const noexcept { return true; } };
+struct Explicit { explicit operator bool() const { return true; } };
+struct ToInt { operator int() const { return 1; } };
+int run() {
+    return has_bool_op<Callable>::value + 2 * has_bool_op<Explicit>::value + 4 * has_bool_op<int*>::value +
+           8 * has_bool_op<ToInt>::value;
+}

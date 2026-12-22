@@ -253,13 +253,13 @@ L57:
   store i32 %t75, ptr %v80, align 4
   store i32 3, ptr %v81, align 4
   store ptr %v81, ptr %m0, align 8
-  %t76 = call i32 @"??$closure_bits@V<lambda_1>@?0??run@@YAHXZ@@@YAHAEBV<lambda_1>@?0??run@@YAHXZ@@Z"(ptr %m0)
+  %t76 = call i32 @"??$closure_bits@V<lambda_1>@?1??run@@YAHXZ@@@YAHAEBV<lambda_1>@?1??run@@YAHXZ@@Z"(ptr %m0)
   %t77 = shl i32 %t76, 17
   %t78 = load i32, ptr %v80, align 4
   %t79 = or i32 %t78, %t77
   store i32 %t79, ptr %v80, align 4
   store ptr %v81, ptr %m1, align 8
-  %t80 = call i32 @"??$closure_bits@V<lambda_2>@?0??run@@YAHXZ@@@YAHAEBV<lambda_2>@?0??run@@YAHXZ@@Z"(ptr %m1)
+  %t80 = call i32 @"??$closure_bits@V<lambda_2>@?1??run@@YAHXZ@@@YAHAEBV<lambda_2>@?1??run@@YAHXZ@@Z"(ptr %m1)
   %t81 = shl i32 %t80, 20
   %t82 = load i32, ptr %v80, align 4
   %t83 = or i32 %t82, %t81
@@ -268,7 +268,7 @@ L57:
   ret i32 %t84
 }
 
-define linkonce_odr dso_local i32 @"??$closure_bits@V<lambda_1>@?0??run@@YAHXZ@@@YAHAEBV<lambda_1>@?0??run@@YAHXZ@@Z"(ptr %a0) comdat {
+define linkonce_odr dso_local i32 @"??$closure_bits@V<lambda_1>@?1??run@@YAHXZ@@@YAHAEBV<lambda_1>@?1??run@@YAHXZ@@Z"(ptr %a0) comdat {
 L0:
   %v75 = alloca ptr, align 8
   store ptr %a0, ptr %v75, align 8
@@ -300,9 +300,9 @@ L9:
   ret i32 %t6
 }
 
-$"??$closure_bits@V<lambda_1>@?0??run@@YAHXZ@@@YAHAEBV<lambda_1>@?0??run@@YAHXZ@@Z" = comdat any
+$"??$closure_bits@V<lambda_1>@?1??run@@YAHXZ@@@YAHAEBV<lambda_1>@?1??run@@YAHXZ@@Z" = comdat any
 
-define linkonce_odr dso_local i32 @"??$closure_bits@V<lambda_2>@?0??run@@YAHXZ@@@YAHAEBV<lambda_2>@?0??run@@YAHXZ@@Z"(ptr %a0) comdat {
+define linkonce_odr dso_local i32 @"??$closure_bits@V<lambda_2>@?1??run@@YAHXZ@@@YAHAEBV<lambda_2>@?1??run@@YAHXZ@@Z"(ptr %a0) comdat {
 L0:
   %v75 = alloca ptr, align 8
   store ptr %a0, ptr %v75, align 8
@@ -334,5 +334,5 @@ L9:
   ret i32 %t6
 }
 
-$"??$closure_bits@V<lambda_2>@?0??run@@YAHXZ@@@YAHAEBV<lambda_2>@?0??run@@YAHXZ@@Z" = comdat any
+$"??$closure_bits@V<lambda_2>@?1??run@@YAHXZ@@@YAHAEBV<lambda_2>@?1??run@@YAHXZ@@Z" = comdat any
 

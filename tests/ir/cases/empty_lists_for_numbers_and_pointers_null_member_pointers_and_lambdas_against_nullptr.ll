@@ -222,7 +222,7 @@ L0:
   %m2 = alloca [1 x i8], align 1
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %m1, ptr align 1 %m2, i64 1, i1 false)
   %t0 = load i8, ptr %m1, align 1
-  %t1 = call ptr @"??$?0V<lambda_1>@?0??call6@@YAHXZ@@B6@@QEAA@V<lambda_1>@?0??call6@@YAHXZ@@Z"(ptr %m0, i8 %t0)
+  %t1 = call ptr @"??$?0V<lambda_1>@?1??call6@@YAHXZ@@B6@@QEAA@V<lambda_1>@?1??call6@@YAHXZ@@Z"(ptr %m0, i8 %t0)
   %t2 = load i8, ptr %m0, align 1
   %t3 = call i32 @"?pick6@@YAHUB6@@@Z"(i8 %t2)
   ret i32 %t3
@@ -258,7 +258,7 @@ L0:
 
 $"??0H@@QEAA@XZ" = comdat any
 
-define linkonce_odr dso_local ptr @"??$?0V<lambda_1>@?0??call6@@YAHXZ@@B6@@QEAA@V<lambda_1>@?0??call6@@YAHXZ@@Z"(ptr %this, i8 %a0) comdat {
+define linkonce_odr dso_local ptr @"??$?0V<lambda_1>@?1??call6@@YAHXZ@@B6@@QEAA@V<lambda_1>@?1??call6@@YAHXZ@@Z"(ptr %this, i8 %a0) comdat {
 L0:
   %this.addr = alloca ptr, align 8
   %v62 = alloca [1 x i8], align 1
@@ -271,7 +271,7 @@ L0:
   ret ptr %t2
 }
 
-$"??$?0V<lambda_1>@?0??call6@@YAHXZ@@B6@@QEAA@V<lambda_1>@?0??call6@@YAHXZ@@Z" = comdat any
+$"??$?0V<lambda_1>@?1??call6@@YAHXZ@@B6@@QEAA@V<lambda_1>@?1??call6@@YAHXZ@@Z" = comdat any
 
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 

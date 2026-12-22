@@ -47,7 +47,7 @@ L0:
   %t13 = sitofp i32 40 to float
   store float %t13, ptr %t12, align 4
   %t14 = load i8, ptr %m0, align 1
-  call void @"??$map@V<lambda_1>@?0??run@@YAHXZ@U?$Vec@$03M@@U3@$0A@$00$01$02@@YA?AU?$Vec@$03M@@U?$index_sequence@$0A@$00$01$02@std@@$$QEAV<lambda_1>@?0??run@@YAHXZ@AEBU0@2@Z"(ptr sret([16 x i8]) align 4 %v37, i8 %t14, ptr %m1, ptr %v35, ptr %v36)
+  call void @"??$map@V<lambda_1>@?1??run@@YAHXZ@U?$Vec@$03M@@U3@$0A@$00$01$02@@YA?AU?$Vec@$03M@@U?$index_sequence@$0A@$00$01$02@std@@$$QEAV<lambda_1>@?1??run@@YAHXZ@AEBU0@2@Z"(ptr sret([16 x i8]) align 4 %v37, i8 %t14, ptr %m1, ptr %v35, ptr %v36)
   %t15 = call float @"??A?$Vec@$03M@@QEBAMH@Z"(ptr %v37, i32 0)
   %t16 = call float @"??A?$Vec@$03M@@QEBAMH@Z"(ptr %v37, i32 1)
   %t17 = sitofp i32 10 to float
@@ -90,7 +90,7 @@ L0:
   ret float %t9
 }
 
-define linkonce_odr dso_local void @"??$map@V<lambda_1>@?0??run@@YAHXZ@U?$Vec@$03M@@U3@$0A@$00$01$02@@YA?AU?$Vec@$03M@@U?$index_sequence@$0A@$00$01$02@std@@$$QEAV<lambda_1>@?0??run@@YAHXZ@AEBU0@2@Z"(ptr sret([16 x i8]) align 4 %ret, i8 %a0, ptr %a1, ptr %a2, ptr %a3) comdat {
+define linkonce_odr dso_local void @"??$map@V<lambda_1>@?1??run@@YAHXZ@U?$Vec@$03M@@U3@$0A@$00$01$02@@YA?AU?$Vec@$03M@@U?$index_sequence@$0A@$00$01$02@std@@$$QEAV<lambda_1>@?1??run@@YAHXZ@AEBU0@2@Z"(ptr sret([16 x i8]) align 4 %ret, i8 %a0, ptr %a1, ptr %a2, ptr %a3) comdat {
 L0:
   %m0 = alloca [24 x i8], align 8
   %v27 = alloca [1 x i8], align 1
@@ -127,7 +127,7 @@ L0:
   ret void
 }
 
-$"??$map@V<lambda_1>@?0??run@@YAHXZ@U?$Vec@$03M@@U3@$0A@$00$01$02@@YA?AU?$Vec@$03M@@U?$index_sequence@$0A@$00$01$02@std@@$$QEAV<lambda_1>@?0??run@@YAHXZ@AEBU0@2@Z" = comdat any
+$"??$map@V<lambda_1>@?1??run@@YAHXZ@U?$Vec@$03M@@U3@$0A@$00$01$02@@YA?AU?$Vec@$03M@@U?$index_sequence@$0A@$00$01$02@std@@$$QEAV<lambda_1>@?1??run@@YAHXZ@AEBU0@2@Z" = comdat any
 
 define linkonce_odr dso_local float @"??A?$Vec@$03M@@QEBAMH@Z"(ptr %this, i32 %a0) comdat {
 L0:

@@ -41,33 +41,33 @@ L0:
 
 define internal i32 @"lambda.0"(ptr %closure) {
 L0:
-  %t0 = load atomic i32, ptr @"?$TSS0@?1???R<lambda_1>@?0??Counter@@YAHXZ@QEBA?A?<auto>@@XZ@4HA" unordered, align 4
+  %t0 = load atomic i32, ptr @"?$TSS0@?1???R<lambda_1>@?1??Counter@@YAHXZ@QEBA@XZ@4HA" unordered, align 4
   %t1 = call align 4 ptr @llvm.threadlocal.address.p0(ptr align 4 @_Init_thread_epoch)
   %t2 = load i32, ptr %t1, align 4
   %t3 = icmp sgt i32 %t0, %t2
   br i1 %t3, label %L1, label %L3
 L1:
-  call void @_Init_thread_header(ptr @"?$TSS0@?1???R<lambda_1>@?0??Counter@@YAHXZ@QEBA?A?<auto>@@XZ@4HA")
-  %t4 = load atomic i32, ptr @"?$TSS0@?1???R<lambda_1>@?0??Counter@@YAHXZ@QEBA?A?<auto>@@XZ@4HA" unordered, align 4
+  call void @_Init_thread_header(ptr @"?$TSS0@?1???R<lambda_1>@?1??Counter@@YAHXZ@QEBA@XZ@4HA")
+  %t4 = load atomic i32, ptr @"?$TSS0@?1???R<lambda_1>@?1??Counter@@YAHXZ@QEBA@XZ@4HA" unordered, align 4
   %t5 = icmp eq i32 %t4, -1
   br i1 %t5, label %L2, label %L3
 L2:
-  %v15 = getelementptr inbounds i8, ptr @"?inner@?1???R<lambda_1>@?0??Counter@@YAHXZ@QEBA?A?<auto>@@XZ@4HA", i64 0
+  %v15 = getelementptr inbounds i8, ptr @"?inner@?1???R<lambda_1>@?1??Counter@@YAHXZ@QEBA@XZ@4HA", i64 0
   %t6 = call i32 @"?slow@@YAHH@Z"(i32 9)
   store i32 %t6, ptr %v15, align 4
-  call void @_Init_thread_footer(ptr @"?$TSS0@?1???R<lambda_1>@?0??Counter@@YAHXZ@QEBA?A?<auto>@@XZ@4HA")
+  call void @_Init_thread_footer(ptr @"?$TSS0@?1???R<lambda_1>@?1??Counter@@YAHXZ@QEBA@XZ@4HA")
   br label %L3
 L3:
-  %t7 = load i32, ptr @"?inner@?1???R<lambda_1>@?0??Counter@@YAHXZ@QEBA?A?<auto>@@XZ@4HA", align 4
+  %t7 = load i32, ptr @"?inner@?1???R<lambda_1>@?1??Counter@@YAHXZ@QEBA@XZ@4HA", align 4
   %t8 = add nsw i32 %t7, 1
-  store i32 %t8, ptr @"?inner@?1???R<lambda_1>@?0??Counter@@YAHXZ@QEBA?A?<auto>@@XZ@4HA", align 4
-  %t9 = load i32, ptr @"?inner@?1???R<lambda_1>@?0??Counter@@YAHXZ@QEBA?A?<auto>@@XZ@4HA", align 4
+  store i32 %t8, ptr @"?inner@?1???R<lambda_1>@?1??Counter@@YAHXZ@QEBA@XZ@4HA", align 4
+  %t9 = load i32, ptr @"?inner@?1???R<lambda_1>@?1??Counter@@YAHXZ@QEBA@XZ@4HA", align 4
   ret i32 %t9
 }
 
 define linkonce_odr dso_local i32 @"?Counter@@YAHXZ"() comdat {
 L0:
-  %t0 = call i32 @"lambda.0"(ptr @"?f@?1??Counter@@YAHXZ@4V<lambda_1>@?0??1@YAHXZ@A")
+  %t0 = call i32 @"lambda.0"(ptr @"?f@?1??Counter@@YAHXZ@4V<lambda_1>@?1??1@YAHXZ@A")
   ret i32 %t0
 }
 
@@ -75,10 +75,10 @@ $"?Counter@@YAHXZ" = comdat any
 
 define internal i32 @"lambda.1"(ptr %closure) {
 L0:
-  %t0 = load i32, ptr @"?n@?1???R<lambda_1>@?0???$PerType@H@@YAHXZ@QEBA?A?<auto>@@XZ@4HA", align 4
+  %t0 = load i32, ptr @"?n@?1???R<lambda_1>@?1???$PerType@H@@YAHXZ@QEBA@XZ@4HA", align 4
   %t1 = add nsw i32 %t0, 1
-  store i32 %t1, ptr @"?n@?1???R<lambda_1>@?0???$PerType@H@@YAHXZ@QEBA?A?<auto>@@XZ@4HA", align 4
-  %t2 = load i32, ptr @"?n@?1???R<lambda_1>@?0???$PerType@H@@YAHXZ@QEBA?A?<auto>@@XZ@4HA", align 4
+  store i32 %t1, ptr @"?n@?1???R<lambda_1>@?1???$PerType@H@@YAHXZ@QEBA@XZ@4HA", align 4
+  %t2 = load i32, ptr @"?n@?1???R<lambda_1>@?1???$PerType@H@@YAHXZ@QEBA@XZ@4HA", align 4
   ret i32 %t2
 }
 
@@ -95,10 +95,10 @@ $"??$PerType@H@@YAHXZ" = comdat any
 
 define internal i32 @"lambda.2"(ptr %closure) {
 L0:
-  %t0 = load i32, ptr @"?n@?1???R<lambda_1>@?0???$PerType@D@@YAHXZ@QEBA?A?<auto>@@XZ@4HA", align 4
+  %t0 = load i32, ptr @"?n@?1???R<lambda_1>@?1???$PerType@D@@YAHXZ@QEBA@XZ@4HA", align 4
   %t1 = add nsw i32 %t0, 1
-  store i32 %t1, ptr @"?n@?1???R<lambda_1>@?0???$PerType@D@@YAHXZ@QEBA?A?<auto>@@XZ@4HA", align 4
-  %t2 = load i32, ptr @"?n@?1???R<lambda_1>@?0???$PerType@D@@YAHXZ@QEBA?A?<auto>@@XZ@4HA", align 4
+  store i32 %t1, ptr @"?n@?1???R<lambda_1>@?1???$PerType@D@@YAHXZ@QEBA@XZ@4HA", align 4
+  %t2 = load i32, ptr @"?n@?1???R<lambda_1>@?1???$PerType@D@@YAHXZ@QEBA@XZ@4HA", align 4
   ret i32 %t2
 }
 
@@ -121,10 +121,10 @@ L0:
   store ptr %this, ptr %this.addr, align 8
   %t0 = load ptr, ptr %this.addr, align 8
   %t1 = load i32, ptr %t0, align 4
-  %t2 = load i32, ptr @"?w@?1???R<lambda_1>@?0??Bump@Holder@@QEAAHXZ@QEBA?A?<auto>@@XZ@4HA", align 4
+  %t2 = load i32, ptr @"?w@?1???R<lambda_1>@?1??Bump@Holder@@QEAAHXZ@QEBA@XZ@4HA", align 4
   %t3 = add nsw i32 %t2, %t1
-  store i32 %t3, ptr @"?w@?1???R<lambda_1>@?0??Bump@Holder@@QEAAHXZ@QEBA?A?<auto>@@XZ@4HA", align 4
-  %t4 = load i32, ptr @"?w@?1???R<lambda_1>@?0??Bump@Holder@@QEAAHXZ@QEBA?A?<auto>@@XZ@4HA", align 4
+  store i32 %t3, ptr @"?w@?1???R<lambda_1>@?1??Bump@Holder@@QEAAHXZ@QEBA@XZ@4HA", align 4
+  %t4 = load i32, ptr @"?w@?1???R<lambda_1>@?1??Bump@Holder@@QEAAHXZ@QEBA@XZ@4HA", align 4
   ret i32 %t4
 }
 
@@ -177,29 +177,29 @@ declare dso_local void @_Init_thread_footer(ptr)
 
 declare nonnull ptr @llvm.threadlocal.address.p0(ptr nonnull)
 
-$"?inner@?1???R<lambda_1>@?0??Counter@@YAHXZ@QEBA?A?<auto>@@XZ@4HA" = comdat any
+$"?inner@?1???R<lambda_1>@?1??Counter@@YAHXZ@QEBA@XZ@4HA" = comdat any
 
-@"?inner@?1???R<lambda_1>@?0??Counter@@YAHXZ@QEBA?A?<auto>@@XZ@4HA" = linkonce_odr dso_local global i32 0, comdat, align 4
+@"?inner@?1???R<lambda_1>@?1??Counter@@YAHXZ@QEBA@XZ@4HA" = linkonce_odr dso_local global i32 0, comdat, align 4
 
-$"?$TSS0@?1???R<lambda_1>@?0??Counter@@YAHXZ@QEBA?A?<auto>@@XZ@4HA" = comdat any
+$"?$TSS0@?1???R<lambda_1>@?1??Counter@@YAHXZ@QEBA@XZ@4HA" = comdat any
 
-@"?$TSS0@?1???R<lambda_1>@?0??Counter@@YAHXZ@QEBA?A?<auto>@@XZ@4HA" = linkonce_odr dso_local global i32 0, comdat, align 4
+@"?$TSS0@?1???R<lambda_1>@?1??Counter@@YAHXZ@QEBA@XZ@4HA" = linkonce_odr dso_local global i32 0, comdat, align 4
 
-$"?f@?1??Counter@@YAHXZ@4V<lambda_1>@?0??1@YAHXZ@A" = comdat any
+$"?f@?1??Counter@@YAHXZ@4V<lambda_1>@?1??1@YAHXZ@A" = comdat any
 
-@"?f@?1??Counter@@YAHXZ@4V<lambda_1>@?0??1@YAHXZ@A" = linkonce_odr dso_local global [1 x i8] zeroinitializer, comdat, align 1
+@"?f@?1??Counter@@YAHXZ@4V<lambda_1>@?1??1@YAHXZ@A" = linkonce_odr dso_local global [1 x i8] zeroinitializer, comdat, align 1
 
-$"?n@?1???R<lambda_1>@?0???$PerType@H@@YAHXZ@QEBA?A?<auto>@@XZ@4HA" = comdat any
+$"?n@?1???R<lambda_1>@?1???$PerType@H@@YAHXZ@QEBA@XZ@4HA" = comdat any
 
-@"?n@?1???R<lambda_1>@?0???$PerType@H@@YAHXZ@QEBA?A?<auto>@@XZ@4HA" = linkonce_odr dso_local global i32 4, comdat, align 4
+@"?n@?1???R<lambda_1>@?1???$PerType@H@@YAHXZ@QEBA@XZ@4HA" = linkonce_odr dso_local global i32 4, comdat, align 4
 
-$"?n@?1???R<lambda_1>@?0???$PerType@D@@YAHXZ@QEBA?A?<auto>@@XZ@4HA" = comdat any
+$"?n@?1???R<lambda_1>@?1???$PerType@D@@YAHXZ@QEBA@XZ@4HA" = comdat any
 
-@"?n@?1???R<lambda_1>@?0???$PerType@D@@YAHXZ@QEBA?A?<auto>@@XZ@4HA" = linkonce_odr dso_local global i32 1, comdat, align 4
+@"?n@?1???R<lambda_1>@?1???$PerType@D@@YAHXZ@QEBA@XZ@4HA" = linkonce_odr dso_local global i32 1, comdat, align 4
 
-$"?w@?1???R<lambda_1>@?0??Bump@Holder@@QEAAHXZ@QEBA?A?<auto>@@XZ@4HA" = comdat any
+$"?w@?1???R<lambda_1>@?1??Bump@Holder@@QEAAHXZ@QEBA@XZ@4HA" = comdat any
 
-@"?w@?1???R<lambda_1>@?0??Bump@Holder@@QEAAHXZ@QEBA?A?<auto>@@XZ@4HA" = linkonce_odr dso_local global i32 50, comdat, align 4
+@"?w@?1???R<lambda_1>@?1??Bump@Holder@@QEAAHXZ@QEBA@XZ@4HA" = linkonce_odr dso_local global i32 50, comdat, align 4
 
 @"static.27.5" = internal global i32 7, align 4
 

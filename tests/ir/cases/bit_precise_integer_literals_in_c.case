@@ -1,0 +1,6 @@
+int run(void) {
+  int total = sizeof(5wb) * 1 + sizeof(300uwb) * 10 + sizeof(100000000000wb) * 100;
+  total += _Generic(1wb, _BitInt(2): 100, default: 0);
+  total += _Generic(255uwb, unsigned _BitInt(8): 1000, default: 0);
+  return total;
+}

@@ -1,0 +1,12 @@
+struct Empty {
+  Empty() noexcept = default;
+  Empty(const Empty&) noexcept {}
+  Empty& operator=(const Empty&) = default;
+  const Empty& operator=(const Empty&) const noexcept { return *this; }
+};
+template <bool B> struct Flag { static const int value = B ? 1 : 2; };
+int run() {
+  Empty a, b;
+  a = b;
+  return Flag<__is_trivially_assignable(Empty&, Empty&&)>::value * 10 + Flag<__is_trivially_assignable(Empty&, const Empty&)>::value;
+}

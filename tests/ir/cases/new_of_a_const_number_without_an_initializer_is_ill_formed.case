@@ -1,0 +1,10 @@
+// "::new T" with no initializer default-initializes: ill-formed for a const number, enumeration or
+// pointer, and for void. (default_initializable's requirement.)
+template <class T, class = void> struct CanNew { static constexpr bool value = false; };
+template <class T> struct CanNew<T, decltype((void)::new T)> { static constexpr bool value = true; };
+enum E { a };
+int run() {
+    return (CanNew<int>::value ? 1 : 0) + (CanNew<int const>::value ? 10 : 0) + (CanNew<int const*>::value ? 100 : 0) +
+           (CanNew<int* const>::value ? 1000 : 0) + (CanNew<E const>::value ? 10000 : 0) + (CanNew<void>::value ? 100000 : 0) +
+           (CanNew<int volatile>::value ? 2 : 0);
+}

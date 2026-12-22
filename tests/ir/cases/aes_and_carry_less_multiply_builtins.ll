@@ -10,13 +10,13 @@ L0:
   ret i32 %t3
 }
 
-define internal i64 @"?mix@@YA_J_J0@Z"(i64 %a0, i64 %a1) "target-features"="+cmov,+crc32,+cx8,+fxsr,+mmx,+popcnt,+sse,+sse2,+sse3,+sse4.1,+sse4.2,+ssse3,+x87,+aes,+pclmul" {
+define internal i64 @"?mix@@YA_J_J0@Z"(i64 %a0, i64 %a1) "target-features"="+cmov,+crc32,+cx16,+cx8,+fxsr,+mmx,+popcnt,+sse,+sse2,+sse3,+sse4.1,+sse4.2,+ssse3,+x87,+aes,+pclmul" {
 L0:
   %v13 = alloca i64, align 8
   %v14 = alloca i64, align 8
-  %v16 = alloca <2 x i64>, align 1
-  %v17 = alloca <2 x i64>, align 1
-  %v18 = alloca <2 x i64>, align 1
+  %v16 = alloca <2 x i64>, align 16
+  %v17 = alloca <2 x i64>, align 16
+  %v18 = alloca <2 x i64>, align 16
   store i64 %a0, ptr %v13, align 8
   store i64 %a1, ptr %v14, align 8
   store <2 x i64> zeroinitializer, ptr %v16, align 1

@@ -1,0 +1,8 @@
+struct S { int f() const volatile&; int g() const&; int h() &; };
+template <class O> constexpr int callable_f() { return requires(O o) { o.f(); } ? 1 : 0; }
+template <class O> constexpr int callable_g() { return requires(O o) { o.g(); } ? 1 : 0; }
+template <class O> constexpr int ptr_f() { return requires(O o, int (S::*p)() const volatile&) { (static_cast<O&&>(o).*p)(); } ? 1 : 0; }
+template <class O> constexpr int ptr_h() { return requires(O o, int (S::*p)() &) { (static_cast<O&&>(o).*p)(); } ? 1 : 0; }
+int run() {
+  return callable_f<S>() * 10000 + callable_f<S&>() * 1000 + callable_g<S>() * 100 + ptr_f<S>() * 10 + ptr_f<S&>() + ptr_h<S>() * 20000;
+}

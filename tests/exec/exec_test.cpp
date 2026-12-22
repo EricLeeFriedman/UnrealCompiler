@@ -401,6 +401,7 @@ struct FakeRun {
     u32 peak;         // atomic
     u64 fail_mask;    // bit i: action i exits with code 3
     u64 no_start_mask;
+    u32 sleep_ms;     // how long each action takes
 };
 
 static SpawnResult fake_run(void* context, Arena* arena, const Graph& graph, u32 action) {
@@ -411,6 +412,7 @@ static SpawnResult fake_run(void* context, Arena* arena, const Graph& graph, u32
     result.started = !((fake->no_start_mask >> action) & 1);
     result.exit_code = result.started ? (((fake->fail_mask >> action) & 1) ? 3 : 0) : -1;
     result.os_error = result.started ? 0 : 2;
+    if (fake->sleep_ms) ucc::os_sleep_ms(fake->sleep_ms);
     result.wall_ns = 1000;
     result.cpu_ns = 500;
     Str status = graph_str(&graph, graph.actions[action].status);
@@ -583,6 +585,98 @@ static void test_run_memory_brake(Arena* arena) {
     graph_destroy(g);
 }
 
+// The adaptive job count, with the CPU reading made up: each reading adds 100 ticks, of which
+// g_cpu_busy_percent were busy.
+static u32 g_cpu_busy_percent;  // atomic
+static u64 g_cpu_ticks;         // atomic
+
+static bool fake_cpu_times(CpuTimes* times) {
+    u64 total = atomic_add(&g_cpu_ticks, u64{100}) + 100;
+    times->total = total;
+    times->busy = total / 100 * atomic_load(&g_cpu_busy_percent);
+    return true;
+}
+
+static u32 memory_quiet() { return 10; }
+static u32 memory_high() { return 85; }
+
+static void test_run_adaptive(Arena* arena) {
+    // 40 actions that do not wait on each other, 10 ms each.
+    Text json = {};
+    text_init(&json, arena);
+    put(&json, "{\"Actions\":[");
+    for (u32 i = 0; i < 40; ++i) {
+        if (i) put_char(&json, ',');
+        put(&json, "{\"Id\":");
+        put_u64(&json, i);
+        put_char(&json, '}');
+    }
+    put(&json, "]}");
+    put_char(&json, '\0');
+
+    RunOptions options = {};
+    options.jobs = 2;
+    options.max_jobs = 6;
+    options.quiet = true;
+    options.adapt_interval_ms = 1;
+    options.cpu_times = fake_cpu_times;
+    options.memory_load = memory_quiet;
+    Slice<ActionResult> results = {};
+    RunSummary summary = {};
+
+    // An idle CPU: more slots open, never past the ceiling.
+    atomic_store(&g_cpu_busy_percent, 20u);
+    Graph* g = load(arena, json.chars.data);
+    FakeRun idle = {};
+    idle.sleep_ms = 10;
+    CHECK(run_graph(g, options, fake_run, &idle, &results, &summary));
+    CHECK(summary.succeeded == 40 && summary.jobs == 2 && summary.max_jobs == 6);
+    CHECK(summary.peak_jobs > 2 && summary.peak_jobs <= 6 && summary.raises != 0);
+    CHECK(idle.peak > 2 && idle.peak <= 6 && summary.peak_running <= 6);
+    graph_destroy(g);
+
+    // A busy CPU: the floor only.
+    atomic_store(&g_cpu_busy_percent, 100u);
+    g = load(arena, json.chars.data);
+    FakeRun busy = {};
+    busy.sleep_ms = 10;
+    CHECK(run_graph(g, options, fake_run, &busy, &results, &summary));
+    CHECK(summary.succeeded == 40 && summary.peak_jobs == 2 && summary.raises == 0 && busy.peak <= 2);
+    graph_destroy(g);
+
+    // Memory close to the brake: no more slots, however idle the CPU.
+    atomic_store(&g_cpu_busy_percent, 20u);
+    options.memory_load = memory_high;
+    g = load(arena, json.chars.data);
+    FakeRun full = {};
+    full.sleep_ms = 10;
+    CHECK(run_graph(g, options, fake_run, &full, &results, &summary));
+    CHECK(summary.succeeded == 40 && summary.peak_jobs == 2 && full.peak <= 2);
+    graph_destroy(g);
+
+    // Actions known to need more memory than is free start only within the floor.
+    options.memory_load = memory_quiet;
+    g = load(arena, json.chars.data);
+    for (u32 i = 0; i < 40; ++i) g->actions[i].peak_mb = 0xFFFFFFFFu;
+    FakeRun large = {};
+    large.sleep_ms = 10;
+    CHECK(run_graph(g, options, fake_run, &large, &results, &summary));
+    CHECK(summary.succeeded == 40 && large.peak <= 2);
+    graph_destroy(g);
+
+    // --jobs alone fixes the count.
+    options.max_jobs = 0;
+    g = load(arena, json.chars.data);
+    FakeRun fixed = {};
+    fixed.sleep_ms = 1;
+    CHECK(run_graph(g, options, fake_run, &fixed, &results, &summary));
+    CHECK(summary.max_jobs == 2 && summary.peak_jobs == 2 && fixed.peak <= 2);
+    CHECK(run_max_job_count(options, 40) == 2);
+    options.jobs = 0;
+    CHECK(run_max_job_count(options, 1) == 1 && run_max_job_count(options, 1000) >= run_job_count(options, 1000));
+    graph_destroy(g);
+}
+
 // ---------------------------------------------------------------- history
 
 static void put_history_line(Text* text, u64 key, u32 ms) {
@@ -648,6 +742,8 @@ static void test_history(Arena* arena) {
     // Every action ran, so every one gets a new time; the entry of the absent action is kept.
     results[3].state = ActionState::Failed;
     results[2].peak_bytes = 3000ull << 20;  // as an agent measured it
+    results[2].remote = true;
+    results[0].peak_bytes = 100ull << 20;  // here, maybe through the compile server: does not lower it
     Text fresh = {};
     text_init(&fresh, arena);
     put_history(&fresh, g, results, text_str(&old));
@@ -667,6 +763,37 @@ static void test_history(Arena* arena) {
     // The peak measured this time, or else the one kept from before.
     CHECK(again->actions[2].peak_mb == 3000 && again->actions[0].peak_mb == 5120 && again->actions[1].peak_mb == 0);
     graph_destroy(again);
+
+    // A new file in a module expects the memory its module's other files peaked at; that estimate
+    // is not written back as its own.
+    Graph* grouped = load(arena, kBuild);
+    Text peaks = {};
+    text_init(&peaks, arena);
+    put(&peaks, "ucc-build history 1\n");
+    {
+        char line[64];
+        int n = snprintf(line, sizeof(line), "%016llx 4000 2500\n", static_cast<unsigned long long>(history_key(*grouped, 1)));
+        put(&peaks, Str{line, static_cast<u64>(n)});
+    }
+    history_apply(grouped, text_str(&peaks));
+    CHECK(grouped->actions[2].peak_mb == 2500 && (grouped->actions[2].flags & kActionPeakEstimated));
+    CHECK(grouped->actions[1].peak_mb == 2500 && !(grouped->actions[1].flags & kActionPeakEstimated));
+    Slice<ActionResult> grouped_results = {};
+    grouped_results.data = push_array_zero<ActionResult>(arena, grouped->actions.count);
+    grouped_results.count = grouped->actions.count;
+    grouped_results[2].state = ActionState::Succeeded;
+    grouped_results[2].wall_ns = 5000000;
+    grouped_results[2].peak_bytes = 900ull << 20;
+    Text grouped_out = {};
+    text_init(&grouped_out, arena);
+    put_history(&grouped_out, grouped, grouped_results, Str{});
+    put_char(&grouped_out, '\0');
+    {
+        char line[64];
+        snprintf(line, sizeof(line), "%016llx 5 900\n", static_cast<unsigned long long>(history_key(*grouped, 2)));
+        CHECK(strstr(grouped_out.chars.data, line) != nullptr);
+    }
+    graph_destroy(grouped);
 
     // An empty history changes nothing.
     Graph* plain = load(arena, kBuild);
@@ -874,6 +1001,7 @@ struct FakeUba {
     u32 fail_action;
     u32 gave_back;   // atomic
     u32 cancelled;   // atomic
+    u32 summaries;   // UBA's summary printed
     u32 requests;    // atomic: the agent's requests for work
     u32 stop_agent;  // atomic
     ucc::OsThread agent;
@@ -966,7 +1094,7 @@ static void fake_cancel(const void* h, bool) {
     atomic_add(&g_uba.cancelled, 1u);
 }
 static void fake_destroy_const(const void*) {}
-static void fake_summary(void*) {}
+static void fake_summary(void*) { ++g_uba.summaries; }
 static const void* fake_get_start_info(const void* process) { return process; }
 
 static UbaApi fake_uba_api() {
@@ -1010,8 +1138,41 @@ static SpawnResult fake_held_local(void* context, Arena* arena, const Graph& gra
 }
 
 static void test_uba(Arena* arena) {
-    CHECK(uba_remote_weight(0) == 1.0f && uba_remote_weight(kUbaMbPerWeight) == 1.0f);
-    CHECK(uba_remote_weight(kUbaMbPerWeight * 3 / 2) == 1.5f && uba_remote_weight(1u << 30) == kUbaMaxWeight);
+    CHECK(uba_remote_weight(1, 0) == 1.0f && uba_remote_weight(kUbaMbPerWeight, 0) == 1.0f);
+    CHECK(uba_remote_weight(kUbaMbPerWeight * 3 / 2, 0) == 1.5f && uba_remote_weight(1u << 30, 0) == kUbaMaxWeight);
+    // Never measured: weighed as kUbaUnknownPeakMb, more than a light compile.
+    CHECK(uba_remote_weight(0, kUbaMbPerWeight) == static_cast<float>(kUbaUnknownPeakMb) / kUbaMbPerWeight);
+    CHECK(uba_remote_weight(3000, 1000) == 3.0f);
+
+    // Memory kills lower the memory per weight, once per shortage; quiet minutes raise it back.
+    {
+        UbaWeightControl control = {};
+        u64 t = 5 * kUbaLowerIntervalNs;
+        control.changed_ns = t;
+        CHECK(uba_weight_control_update(&control, 0, t + 1) == kUbaMbPerWeight);
+        CHECK(uba_weight_control_update(&control, 1, t + 2) == kUbaMbPerWeight / 4 * 3);
+        CHECK(uba_weight_control_update(&control, 3, t + 3) == kUbaMbPerWeight / 4 * 3);  // the same shortage
+        t += kUbaLowerIntervalNs + 3;
+        CHECK(uba_weight_control_update(&control, 4, t) == kUbaMbPerWeight / 4 * 3 / 4 * 3);
+        u32 low = 0;
+        for (u32 kills = 5; kills < 40; ++kills) {
+            t += kUbaLowerIntervalNs;
+            low = uba_weight_control_update(&control, kills, t);
+        }
+        CHECK(low == kUbaMinMbPerWeight);
+        CHECK(uba_weight_control_update(&control, 39, t + kUbaRaiseIntervalNs - 1) == kUbaMinMbPerWeight);
+        t += kUbaRaiseIntervalNs;
+        CHECK(uba_weight_control_update(&control, 39, t) == kUbaMinMbPerWeight + kUbaMinMbPerWeight / 8);
+        for (u32 i = 0; i < 100; ++i) {
+            t += kUbaRaiseIntervalNs;
+            low = uba_weight_control_update(&control, 39, t);
+        }
+        CHECK(low == kUbaMbPerWeight);
+    }
+    CHECK(uba_log_is_memory_kill(UBA_TEXT("Client helper-1 returned process 12 to queue (Running out of memory)"), 68));
+    CHECK(!uba_log_is_memory_kill(UBA_TEXT("Client helper-1 returned process 12 to queue (Disconnected)"), 59));
+    CHECK(!uba_log_is_memory_kill(UBA_TEXT("(Running out of memory)"), 23));
+    CHECK(!uba_log_is_memory_kill(nullptr, 0));
 
     CHECK(uba_action_from_description(UBA_TEXT("Actor.cpp #12")) == 12);
     CHECK(uba_action_from_description(UBA_TEXT("#0")) == 0);
@@ -1073,6 +1234,7 @@ static void test_uba(Arena* arena) {
     CHECK(g_uba.gave_back == 1 && g_uba.cancelled == 1);
     CHECK(local.count == 4);  // 0, 1, 2 and the link
     CHECK(atomic_load(&g_uba.requests) != 0);
+    CHECK(g_uba.summaries == 1);  // actions went to agents
     graph_destroy(g);
 
 #if !defined(_WIN32)
@@ -1100,7 +1262,8 @@ static void test_uba(Arena* arena) {
     CHECK(spawner_init(&runner.spawner));
     UbaLocalRunner uba_local = {&runner, uba};
     SpawnResult spawned = uba_run_local(&uba_local, arena, *g, 0);
-    uba_stop(uba, false);
+    uba_stop(uba, true);
+    CHECK(g_uba.summaries == 0);  // nothing went to an agent: UBA's summary would be all zeros
     CHECK(spawned.started && spawned.exit_code == 0);
     CHECK(g_uba.registered_count == 1 && same(s(g_uba.registered[0]), push_str(arena, text_str(&out)).data));
     graph_destroy(g);
@@ -1126,6 +1289,7 @@ int main() {
     test_run_failure(&arena);
     test_run_empty(&arena);
     test_run_memory_brake(&arena);
+    test_run_adaptive(&arena);
     test_run_remote(&arena);
     test_uba(&arena);
     test_history(&arena);

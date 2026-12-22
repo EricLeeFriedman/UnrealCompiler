@@ -5,9 +5,11 @@
 // real critical path, and the build's time can be estimated before it starts.
 //
 // The file is a header line, then one line per action: a 16-digit hexadecimal key, the wall
-// time in milliseconds and, for an action that has run on a UBA agent, the memory it peaked at
-// there in MB (Action::peak_mb, which weighs it for the next agent: uba_remote_weight). The key is a hash of the action's first output path (or of its command
-// when it has no outputs), so it names the same action in every later export of the build.
+// time in milliseconds and the memory it peaked at in MB, where known (Action::peak_mb, which
+// weighs it for the next agent: uba_remote_weight). A peak measured on an agent replaces the old
+// one; one measured here only raises it. The key is a hash of the action's first output path (or
+// of its command when it has no outputs), so it names the same action in every later export of
+// the build.
 #pragma once
 
 #include "exec/graph.h"

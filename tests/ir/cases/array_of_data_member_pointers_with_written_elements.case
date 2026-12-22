@@ -1,0 +1,16 @@
+struct A { int i; int j; };
+typedef int A::*pam_t;
+pam_t first[2] = { 0 };
+pam_t both[2] = { 0, 0 };
+pam_t none[2] = { nullptr, 0 };
+pam_t named[3] = { &A::j, 0, &A::i };
+int run() {
+    A a = {5, 7};
+    unsigned char* p = (unsigned char*)first;
+    for (unsigned k = 0; k < sizeof first; ++k) if (p[k] != 0xff) return 1;
+    p = (unsigned char*)both;
+    for (unsigned k = 0; k < sizeof both; ++k) if (p[k] != 0xff) return 2;
+    if (!(none[0] == nullptr && none[1] == nullptr)) return 3;
+    if (a.*named[0] != 7 || named[1] != nullptr || a.*named[2] != 5) return 4;
+    return 7;
+}

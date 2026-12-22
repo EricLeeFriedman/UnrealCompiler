@@ -1,0 +1,18 @@
+// From MuCOE and UAFAnimNode on UE 5.9: "static_cast<const FInstancedStruct&>(Value)" of a
+// TInstancedStruct, whose "explicit operator const FInstancedStruct&() const &" returns the reference
+// the cast binds, [dcl.init.ref]/5.1.2; its "&& = delete" one is not for an lvalue. No temporary.
+struct IS { IS() {} IS(const IS& o) : k(o.k) {} int k = 4; };
+template <class T> struct TIS {
+  explicit operator const IS&() const & { return s; }
+  explicit operator const IS&() && = delete;
+  IS s;
+};
+IS get(const TIS<int>& v) { return static_cast<const IS&>(v); }
+IS get2() { const TIS<int> v; return static_cast<const IS&>(v); }
+struct Req { IS d; };
+int run() { TIS<int> t; Req r; r.d = static_cast<const IS&>(t); return get(t).k + get2().k + r.d.k; }
+struct NT { explicit operator const IS&() const & { return s; } IS s; };
+int a1(const TIS<int>& v) { const IS& r = static_cast<const IS&>(v); return r.k; }
+int a2(const NT& v) { const IS& r = static_cast<const IS&>(v); return r.k; }
+IS a3(const NT& v) { return static_cast<const IS&>(v); }
+IS a4(const TIS<int>& v) { const IS& r = static_cast<const IS&>(v); return r; }

@@ -63,7 +63,7 @@ L0:
   %this.addr = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8
   %t0 = load ptr, ptr %this.addr, align 8
-  %t1 = call zeroext i1 @"??$down@V<lambda_1>@?0??sim@Data@@QEBA_NXZ@@Data@@QEBA?A_TAEBV<lambda_1>@?0??sim@0@QEBA_NXZ@@Z"(ptr %t0, ptr %m0)
+  %t1 = call zeroext i1 @"??$down@V<lambda_1>@?1??sim@Data@@QEBA_NXZ@@Data@@QEBA?A_TAEBV<lambda_1>@?1??sim@0@QEBA_NXZ@@Z"(ptr %t0, ptr %m0)
   ret i1 %t1
 }
 
@@ -79,7 +79,7 @@ L0:
   %t0 = load ptr, ptr %this.addr, align 8
   %t1 = load i32, ptr %v51, align 4
   store i32 %t1, ptr %m0, align 4
-  call void @"??$down@V<lambda_1>@?0??set@Data@@QEAAXH@Z@@Data@@QEAA?A_TAEBV<lambda_1>@?0??set@0@QEAAXH@Z@@Z"(ptr %t0, ptr %m0)
+  call void @"??$down@V<lambda_1>@?1??set@Data@@QEAAXH@Z@@Data@@QEAA?A_TAEBV<lambda_1>@?1??set@0@QEAAXH@Z@@Z"(ptr %t0, ptr %m0)
   ret void
 }
 
@@ -103,7 +103,7 @@ L0:
   ret i1 %t1
 }
 
-define linkonce_odr dso_local zeroext i1 @"??$down@V<lambda_1>@?0??sim@Data@@QEBA_NXZ@@Data@@QEBA?A_TAEBV<lambda_1>@?0??sim@0@QEBA_NXZ@@Z"(ptr %this, ptr %a0) comdat {
+define linkonce_odr dso_local zeroext i1 @"??$down@V<lambda_1>@?1??sim@Data@@QEBA_NXZ@@Data@@QEBA?A_TAEBV<lambda_1>@?1??sim@0@QEBA_NXZ@@Z"(ptr %this, ptr %a0) comdat {
 L0:
   %this.addr = alloca ptr, align 8
   %v46 = alloca ptr, align 8
@@ -129,7 +129,7 @@ L3:
   unreachable
 }
 
-$"??$down@V<lambda_1>@?0??sim@Data@@QEBA_NXZ@@Data@@QEBA?A_TAEBV<lambda_1>@?0??sim@0@QEBA_NXZ@@Z" = comdat any
+$"??$down@V<lambda_1>@?1??sim@Data@@QEBA_NXZ@@Data@@QEBA?A_TAEBV<lambda_1>@?1??sim@0@QEBA_NXZ@@Z" = comdat any
 
 define internal void @"lambda.4"(ptr %closure, ptr %a0) {
 L0:
@@ -161,7 +161,7 @@ L0:
   ret void
 }
 
-define linkonce_odr dso_local void @"??$down@V<lambda_1>@?0??set@Data@@QEAAXH@Z@@Data@@QEAA?A_TAEBV<lambda_1>@?0??set@0@QEAAXH@Z@@Z"(ptr %this, ptr %a0) comdat {
+define linkonce_odr dso_local void @"??$down@V<lambda_1>@?1??set@Data@@QEAAXH@Z@@Data@@QEAA?A_TAEBV<lambda_1>@?1??set@0@QEAAXH@Z@@Z"(ptr %this, ptr %a0) comdat {
 L0:
   %this.addr = alloca ptr, align 8
   %v42 = alloca ptr, align 8
@@ -187,7 +187,7 @@ L3:
   ret void
 }
 
-$"??$down@V<lambda_1>@?0??set@Data@@QEAAXH@Z@@Data@@QEAA?A_TAEBV<lambda_1>@?0??set@0@QEAAXH@Z@@Z" = comdat any
+$"??$down@V<lambda_1>@?1??set@Data@@QEAAXH@Z@@Data@@QEAA?A_TAEBV<lambda_1>@?1??set@0@QEAAXH@Z@@Z" = comdat any
 
 define linkonce_odr dso_local zeroext i1 @"?get@PA@@QEBA_NXZ"(ptr %this) comdat {
 L0:

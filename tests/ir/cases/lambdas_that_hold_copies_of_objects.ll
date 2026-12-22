@@ -64,7 +64,7 @@ L0:
   %v56 = alloca [4 x i8], align 4
   %t0 = call ptr @"??0Arr@@QEAA@H@Z"(ptr %v49, i32 4)
   %t1 = call ptr @"??0Arr@@QEAA@AEBU0@@Z"(ptr %m0, ptr %v49)
-  %t2 = call i32 @"??$apply@V<lambda_1>@?0??run@@YAHXZ@@@YAHAEBV<lambda_1>@?0??run@@YAHXZ@H@Z"(ptr %m0, i32 3)
+  %t2 = call i32 @"??$apply@V<lambda_1>@?1??run@@YAHXZ@@@YAHAEBV<lambda_1>@?1??run@@YAHXZ@H@Z"(ptr %m0, i32 3)
   store i32 %t2, ptr %v50, align 4
   call void @"??1Arr@@QEAA@XZ"(ptr %m0)
   %t3 = call ptr @"??0Arr@@QEAA@AEBU0@@Z"(ptr %m1, ptr %v49)
@@ -72,7 +72,7 @@ L0:
   %t5 = load i32, ptr %v50, align 4
   store i32 %t5, ptr %t4, align 4
   call void @llvm.memcpy.p0.p0.i64(ptr align 8 %v52, ptr align 8 %m1, i64 24, i1 false)
-  %t6 = call i32 @"??$apply@V<lambda_2>@?0??run@@YAHXZ@@@YAHAEBV<lambda_2>@?0??run@@YAHXZ@H@Z"(ptr %v52, i32 5)
+  %t6 = call i32 @"??$apply@V<lambda_2>@?2??run@@YAHXZ@@@YAHAEBV<lambda_2>@?2??run@@YAHXZ@H@Z"(ptr %v52, i32 5)
   %t7 = call i32 @"lambda.0"(ptr %v52, i32 1)
   %t8 = add nsw i32 %t6, %t7
   %t9 = load i32, ptr %v50, align 4
@@ -99,7 +99,7 @@ L2:
 L3:
   %t20 = call ptr @"??0Arr@@QEAA@AEBU0@@Z"(ptr %m2, ptr %v49)
   store i8 1, ptr %m3, align 1
-  %t21 = call i32 @"??$apply@V<lambda_3>@?0??run@@YAHXZ@@@YAHAEBV<lambda_3>@?0??run@@YAHXZ@H@Z"(ptr %m2, i32 100)
+  %t21 = call i32 @"??$apply@V<lambda_3>@?1??run@@YAHXZ@@@YAHAEBV<lambda_3>@?1??run@@YAHXZ@H@Z"(ptr %m2, i32 100)
   br label %L5
 L4:
   br label %L5
@@ -292,7 +292,7 @@ L4:
 
 $"?sum@Arr@@QEBAHXZ" = comdat any
 
-define linkonce_odr dso_local i32 @"??$apply@V<lambda_1>@?0??run@@YAHXZ@@@YAHAEBV<lambda_1>@?0??run@@YAHXZ@H@Z"(ptr %a0, i32 %a1) comdat {
+define linkonce_odr dso_local i32 @"??$apply@V<lambda_1>@?1??run@@YAHXZ@@@YAHAEBV<lambda_1>@?1??run@@YAHXZ@H@Z"(ptr %a0, i32 %a1) comdat {
 L0:
   %v30 = alloca ptr, align 8
   %v31 = alloca i32, align 4
@@ -304,7 +304,7 @@ L0:
   ret i32 %t2
 }
 
-$"??$apply@V<lambda_1>@?0??run@@YAHXZ@@@YAHAEBV<lambda_1>@?0??run@@YAHXZ@H@Z" = comdat any
+$"??$apply@V<lambda_1>@?1??run@@YAHXZ@@@YAHAEBV<lambda_1>@?1??run@@YAHXZ@H@Z" = comdat any
 
 define linkonce_odr dso_local void @"??1Arr@@QEAA@XZ"(ptr %this) comdat {
 L0:
@@ -330,7 +330,7 @@ L1:
 
 $"??1Arr@@QEAA@XZ" = comdat any
 
-define linkonce_odr dso_local i32 @"??$apply@V<lambda_2>@?0??run@@YAHXZ@@@YAHAEBV<lambda_2>@?0??run@@YAHXZ@H@Z"(ptr %a0, i32 %a1) comdat {
+define linkonce_odr dso_local i32 @"??$apply@V<lambda_2>@?2??run@@YAHXZ@@@YAHAEBV<lambda_2>@?2??run@@YAHXZ@H@Z"(ptr %a0, i32 %a1) comdat {
 L0:
   %v30 = alloca ptr, align 8
   %v31 = alloca i32, align 4
@@ -342,7 +342,7 @@ L0:
   ret i32 %t2
 }
 
-$"??$apply@V<lambda_2>@?0??run@@YAHXZ@@@YAHAEBV<lambda_2>@?0??run@@YAHXZ@H@Z" = comdat any
+$"??$apply@V<lambda_2>@?2??run@@YAHXZ@@@YAHAEBV<lambda_2>@?2??run@@YAHXZ@H@Z" = comdat any
 
 define linkonce_odr dso_local ptr @"?live@@YAAEAHXZ"() comdat {
 L0:
@@ -351,7 +351,7 @@ L0:
 
 $"?live@@YAAEAHXZ" = comdat any
 
-define linkonce_odr dso_local i32 @"??$apply@V<lambda_3>@?0??run@@YAHXZ@@@YAHAEBV<lambda_3>@?0??run@@YAHXZ@H@Z"(ptr %a0, i32 %a1) comdat {
+define linkonce_odr dso_local i32 @"??$apply@V<lambda_3>@?1??run@@YAHXZ@@@YAHAEBV<lambda_3>@?1??run@@YAHXZ@H@Z"(ptr %a0, i32 %a1) comdat {
 L0:
   %v30 = alloca ptr, align 8
   %v31 = alloca i32, align 4
@@ -363,7 +363,7 @@ L0:
   ret i32 %t2
 }
 
-$"??$apply@V<lambda_3>@?0??run@@YAHXZ@@@YAHAEBV<lambda_3>@?0??run@@YAHXZ@H@Z" = comdat any
+$"??$apply@V<lambda_3>@?1??run@@YAHXZ@@@YAHAEBV<lambda_3>@?1??run@@YAHXZ@H@Z" = comdat any
 
 define internal i32 @"lambda.4"(ptr %closure) {
 L0:
@@ -396,7 +396,7 @@ L0:
   store ptr %t4, ptr %t5, align 8
   %t6 = load ptr, ptr %v44, align 8
   %t7 = call ptr @"??0Arr@@QEAA@AEBU0@@Z"(ptr %m1, ptr %t6)
-  %t8 = call i32 @"??$both@V<lambda_1>@?0??total@Data@@QEAAHAEBUArr@@H@Z@V<lambda_2>@?0??23@QEAAH0H@Z@@@YAHAEBV<lambda_1>@?0??total@Data@@QEAAHAEBUArr@@H@Z@AEBV<lambda_2>@?0??12@QEAAH0H@Z@@Z"(ptr %m0, ptr %m1)
+  %t8 = call i32 @"??$both@V<lambda_1>@?1??total@Data@@QEAAHAEBUArr@@H@Z@V<lambda_2>@?1??23@QEAAH0H@Z@@@YAHAEBV<lambda_1>@?1??total@Data@@QEAAHAEBUArr@@H@Z@AEBV<lambda_2>@?1??12@QEAAH0H@Z@@Z"(ptr %m0, ptr %m1)
   call void @"??1Arr@@QEAA@XZ"(ptr %m1)
   call void @"??1Arr@@QEAA@XZ"(ptr %m0)
   ret i32 %t8
@@ -439,7 +439,7 @@ L0:
   ret i32 %t10
 }
 
-define linkonce_odr dso_local i32 @"??$both@V<lambda_1>@?0??total@Data@@QEAAHAEBUArr@@H@Z@V<lambda_2>@?0??23@QEAAH0H@Z@@@YAHAEBV<lambda_1>@?0??total@Data@@QEAAHAEBUArr@@H@Z@AEBV<lambda_2>@?0??12@QEAAH0H@Z@@Z"(ptr %a0, ptr %a1) comdat {
+define linkonce_odr dso_local i32 @"??$both@V<lambda_1>@?1??total@Data@@QEAAHAEBUArr@@H@Z@V<lambda_2>@?1??23@QEAAH0H@Z@@@YAHAEBV<lambda_1>@?1??total@Data@@QEAAHAEBUArr@@H@Z@AEBV<lambda_2>@?1??12@QEAAH0H@Z@@Z"(ptr %a0, ptr %a1) comdat {
 L0:
   %v36 = alloca ptr, align 8
   %v37 = alloca ptr, align 8
@@ -456,7 +456,7 @@ L0:
   ret i32 %t5
 }
 
-$"??$both@V<lambda_1>@?0??total@Data@@QEAAHAEBUArr@@H@Z@V<lambda_2>@?0??23@QEAAH0H@Z@@@YAHAEBV<lambda_1>@?0??total@Data@@QEAAHAEBUArr@@H@Z@AEBV<lambda_2>@?0??12@QEAAH0H@Z@@Z" = comdat any
+$"??$both@V<lambda_1>@?1??total@Data@@QEAAHAEBUArr@@H@Z@V<lambda_2>@?1??23@QEAAH0H@Z@@@YAHAEBV<lambda_1>@?1??total@Data@@QEAAHAEBUArr@@H@Z@AEBV<lambda_2>@?1??12@QEAAH0H@Z@@Z" = comdat any
 
 declare dso_local noundef nonnull ptr @"??_U@YAPEAX_K@Z"(i64)
 

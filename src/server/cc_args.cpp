@@ -1,4 +1,5 @@
 #include "server/cc_args.h"
+#include "sema/warnings.h"
 
 #include "base/array.h"
 #include "base/os.h"
@@ -296,6 +297,7 @@ CcCompile cc_read(Arena* arena, Slice<Str> args) {
             }
             cc.pack = number ? n : 1;
         }
+        if (a.len > 2 && a.data[0] == '-' && a.data[1] == 'W') cc.warnings = sema_apply_warning_flag(cc.warnings, a);
         if (a.len < 2 || (a.data[0] != '/' && a.data[0] != '-')) continue;
         Str flag = after(a, 1);
         if (is(flag, "Zl")) no_default_libs = true;
@@ -303,6 +305,7 @@ CcCompile cc_read(Arena* arena, Slice<Str> args) {
         else if (is(flag, "MDd")) runtime = "msvcrtd";
         else if (is(flag, "MT")) runtime = "libcmt";
         else if (is(flag, "MTd")) runtime = "libcmtd";
+        else if (is(flag, "vd0") || is(flag, "vd1") || is(flag, "vd2")) cc.vtordisp = static_cast<u32>(flag.data[2] - '0') + 1;
     }
     if (!no_default_libs) {
         Str* libs = push_array<Str>(arena, 2);
@@ -413,6 +416,30 @@ u64 cc_pch_image_stamp(Arena* arena, Str path) {
         stamp = stamp << 4 | digit;
     }
     return stamp;
+}
+
+Slice<Str> cc_pch_creator_args(Arena* arena, Str path) {
+    Bytes bytes = {};
+    if (!os_read_file(arena, os_from_utf8(arena, {reinterpret_cast<const u8*>(path.data), path.len}), &bytes)) return {};
+    Str text = {reinterpret_cast<const char*>(bytes.data), bytes.size};
+    u64 magic = sizeof(kCcPchMagic) - 1;
+    if (text.len < magic || memcmp(text.data, kCcPchMagic, magic) != 0) return {};
+    Array<Str> args = {};
+    args.init(arena, 4);
+    for (u64 at = magic; at < text.len;) {
+        u64 end = at;
+        while (end < text.len && text.data[end] != '\n') ++end;
+        Str line = {text.data + at, end - at};
+        if (starts_with(line, kCcPchArgLine)) args.push(push_str(arena, after(line, sizeof(kCcPchArgLine) - 1)));
+        at = end + 1;
+    }
+    if (args.count != 0) return to_slice(args);
+    Str pch = str_lit(".pch");
+    if (path.len <= pch.len || !ends_with_nocase(path, ".pch")) return {};
+    Str rsp = join(arena, Str{path.data, path.len - pch.len}, ".obj.rsp");
+    if (!os_file_exists(os_from_utf8(arena, {reinterpret_cast<const u8*>(rsp.data), rsp.len}))) return {};
+    args.push(join(arena, str_lit("@"), rsp.data));
+    return to_slice(args);
 }
 
 // The value of a forced include at args[*i] (/FI<x>, -FI<x>, or /FI <x>), stepping past a

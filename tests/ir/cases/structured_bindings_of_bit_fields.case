@@ -1,0 +1,23 @@
+// Structured bindings of the bit-fields of a class, read and written, with unnamed bit-fields
+// between them that are not members.
+struct A {
+    unsigned char : 1, a1 : 1, a2 : 2, : 1, a3 : 3;
+};
+
+int read(const A &a) {
+    const auto &[x, y, z] = a;
+    return x + y + z;
+}
+
+void write(A &a) {
+    auto &[x, y, z] = a;
+    x = 1;
+    y = 2;
+    z = 3;
+}
+
+int run() {
+    A a = {};
+    write(a);
+    return read(a) * 10 + a.a1 + a.a2 * 2 + a.a3 * 4;
+}

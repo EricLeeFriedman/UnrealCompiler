@@ -1,0 +1,16 @@
+struct S {
+    template <class T> static constexpr T v = T(2);
+};
+
+template <class T>
+struct A {
+    template <class U> static constexpr U x = 3;
+};
+
+int run() {
+    A<int> a;
+    S s;
+    S* p = &s;
+    // a.x<int> is 3, A<int>::x<int> is 3, s.v<int> is 2, p->v<long> is 2: 3 + 3 + 2 + 2 = 10, less 3.
+    return a.x<int> + A<int>::x<int> + s.v<int> + static_cast<int>(p->v<long>) - 3;
+}

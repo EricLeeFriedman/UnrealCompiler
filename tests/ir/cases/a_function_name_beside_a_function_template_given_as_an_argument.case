@@ -1,0 +1,7 @@
+template <typename T> T Foo(int) { return T(); }
+int Foo() { return 7; }
+int Baz(int (*f)(), float x) { return f() + (int)x; }
+int Both(int (*f)()) { return f(); }
+int run() {
+  return Baz(Foo, 1.0f) + Both(Foo);
+}

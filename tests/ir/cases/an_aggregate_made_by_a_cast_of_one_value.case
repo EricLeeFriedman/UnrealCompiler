@@ -1,0 +1,10 @@
+struct Aggr { int x; int y; };
+struct Base { int i; Base(int i_) : i{i_} {} };
+struct BaseAggr : Base { };
+int run() {
+    Aggr a = static_cast<Aggr>(42);
+    Aggr b = (Aggr)5;
+    BaseAggr c = static_cast<BaseAggr>(9);
+    if (a.x != 42 || a.y != 0 || b.x != 5 || b.y != 0 || c.i != 9) return 0;
+    return 7;
+}

@@ -1,0 +1,23 @@
+struct V { int v; V() : v(10) {} };
+struct B { int b; int h(int x) { return x + b; } B() : b(7) {} };
+struct A : B, virtual V {
+    virtual int g(int x) { return x * 2 + d; }
+    int f(int x) { return x + v + d; }
+    int d;
+    A() : d(4) {}
+};
+int run() {
+    A a;
+    A* pa = &a;
+    int (A::*pg)(int) = &A::g;
+    int (A::*pf)(int) = &A::f;
+    int (A::*ph)(int) = &A::h;
+    int (A::*pn)(int) = 0;
+    int A::*pd = &A::d;
+    int A::*pb = &A::b;
+    int total = (a.*pg)(3) + (pa->*pf)(1) + (a.*ph)(2) + a.*pd + pa->*pb;
+    if (pn == 0 && pg != 0 && pg != pf && pf == pf && !pn && pd != 0) total += 1000;
+    pn = pf;
+    total += (a.*pn)(5);
+    return total;
+}

@@ -5,9 +5,12 @@ Benchmarks/BenchmarkGame/partialsums.c
 Benchmarks/BenchmarkGame/puzzle.c
 Benchmarks/BenchmarkGame/recursive.c
 Benchmarks/BenchmarkGame/spectral-norm.c
+Benchmarks/CoyoteBench/almabench.c
 Benchmarks/CoyoteBench/huffbench.c
 Benchmarks/CoyoteBench/lpbench.c
 Benchmarks/Linpack/linpack-pc.c
+Benchmarks/McGill/chomp.c
+Benchmarks/McGill/exptree.c
 Benchmarks/McGill/queens.c
 Benchmarks/Misc/evalloop.c
 Benchmarks/Misc/ffbench.c
@@ -22,6 +25,7 @@ Benchmarks/Misc/flops-8.c
 Benchmarks/Misc/fp-convert.c
 Benchmarks/Misc/himenobmtxpa.c
 Benchmarks/Misc/lowercase.c
+Benchmarks/Misc/mandel.c
 Benchmarks/Misc/matmul_f64_4x4.c
 Benchmarks/Misc/pi.c
 Benchmarks/Misc/revertBits.c
@@ -31,6 +35,7 @@ Benchmarks/Misc/whetstone.c
 Benchmarks/Shootout/ackermann.c
 Benchmarks/Shootout/ary3.c
 Benchmarks/Shootout/fib2.c
+Benchmarks/Shootout/hash.c
 Benchmarks/Shootout/heapsort.c
 Benchmarks/Shootout/hello.c
 Benchmarks/Shootout/lists.c
@@ -40,6 +45,7 @@ Benchmarks/Shootout/nestedloop.c
 Benchmarks/Shootout/objinst.c
 Benchmarks/Shootout/random.c
 Benchmarks/Shootout/sieve.c
+Benchmarks/Shootout/strcat.c
 Benchmarks/Stanford/Bubblesort.c
 Benchmarks/Stanford/FloatMM.c
 Benchmarks/Stanford/IntMM.c
@@ -73,6 +79,7 @@ Regression/C/bigstack.c
 Regression/C/callargs.c
 Regression/C/casts.c
 Regression/C/compare.c
+Regression/C/float16-smoke.c
 Regression/C/globalrefs.c
 Regression/C/matrixTranspose.c
 Regression/C/pointer_arithmetic.c
@@ -118,6 +125,7 @@ UnitTests/2003-10-13-SwitchTest.c
 UnitTests/2003-10-29-ScalarReplBug.c
 UnitTests/2004-02-02-NegativeZero.c
 UnitTests/2004-06-20-StaticBitfieldInit.c
+UnitTests/2004-11-28-GlobalBoolLayout.c
 UnitTests/2005-05-12-Int64ToFP.c
 UnitTests/2005-05-13-SDivTwo.c
 UnitTests/2005-07-15-Bitfield-ABI.c

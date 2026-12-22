@@ -1,0 +1,10 @@
+struct A {
+  template <typename T>
+  operator T() { return T(7); }
+};
+template <int N>
+int get() {
+  A a;
+  return a.operator int() + N + A().operator long();
+}
+int run() { return get<3>(); }

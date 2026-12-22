@@ -8,7 +8,7 @@ compile yet goes to LLVM's own clang-cl, which ships in the same package, so a b
 completes.
 
 It plugs into Unreal Build Tool (UBT) as a compiler of its own, `Compiler=Ucc`, with a small
-patch to eight UBT files. It also has a build scheduler, `ucc-build`, a standalone program that
+patch to nine UBT files. It also has a build scheduler, `ucc-build`, a standalone program that
 runs a UBT build's whole action list with whatever compiler the build uses
 ([docs/build-scheduler.md](docs/build-scheduler.md)).
 
@@ -92,6 +92,7 @@ forth with your usual compiler afterwards only relinks.
 | `tools/bench/` | Benchmark runners: the headline build (`headline.py`), the incremental build matrix (`bench.py`), and the whole build with our frontend (`full_build.py`) |
 | `tools/ubt/` | The drop-in toolchain for stock UBT (`-Compiler=ClangCustom`), and checks that outputs match clang-cl |
 | `tools/engine/` | The engine pin (`engine.lock.json`), `fetch-engine.ps1`, and the UBT patch for `Compiler=Ucc` (`install_ucc.py`, [docs/ubt-compiler-ucc.md](docs/ubt-compiler-ucc.md)) |
+| `tools/profile/` | Profiles a whole build: time by phase, module and file, and one flame graph over every process ([docs/profiling.md](docs/profiling.md)) |
 | `tools/package/` | Makes the release package, `UnrealCompiler-Win64.zip` ([docs/packaging.md](docs/packaging.md)) |
 | `projects/BlankCpp/` | Minimal C++ project used as the small benchmark |
 | `docs/` | Install, design, setup and benchmark guides; distributed builds with Horde in [docs/distributed-builds.md](docs/distributed-builds.md) |

@@ -1,0 +1,11 @@
+struct S { int operator,(int) { return 2; } };
+int run() {
+  int a[4] = {10, 20, 30, 40};
+  int i = 0;
+  int x = a[i++, i + 1];
+  int* p = a;
+  int y = p[i++, 0];
+  S s;
+  int z = a[s, 5];
+  return x + y + z + i;
+}

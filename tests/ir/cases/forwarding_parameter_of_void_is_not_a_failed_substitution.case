@@ -1,0 +1,17 @@
+template <class T> T&& declval() noexcept;
+struct Invoker {
+    template <class C, class... A>
+    static constexpr auto call(C&& obj, A&&... args) noexcept(noexcept(static_cast<C&&>(obj)(static_cast<A&&>(args)...)))
+        -> decltype(static_cast<C&&>(obj)(static_cast<A&&>(args)...)) {
+        return static_cast<C&&>(obj)(static_cast<A&&>(args)...);
+    }
+};
+template <class F, class... A> struct Result { using type = decltype(Invoker::call(declval<F>(), declval<A>()...)); };
+template <class T, bool = __is_constructible(T)> struct H { using type = T; };
+template <class T> struct H<T, false> { using type = int; };
+struct Fn { int operator()(int a) const { return a + 1; } };
+int run() {
+    typename H<Result<Fn, int>>::type v{};
+    (void)v;
+    return Invoker::call(Fn{}, 41);
+}

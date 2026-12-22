@@ -7,7 +7,7 @@
 .DESCRIPTION
     Runs install_ucc.py (beside this script) with the engine's own Python, which:
       - copies UccPackage.cs and UccBuildExecutor.cs to Engine\Restricted\UnrealCompiler\,
-      - adds seventeen marked lines to eight UBT files (docs/ubt-compiler-ucc.md lists them),
+      - adds eighteen marked lines to nine UBT files (docs/ubt-compiler-ucc.md lists them),
       - with -Project, sets Compiler=Ucc in the project's Config\DefaultEngine.ini (check it in, and
         every machine, UGS and Horde build with Ucc),
     and then runs Engine\Build\BatchFiles\BuildUBT.bat. Distributed builds through Horde need
@@ -53,8 +53,18 @@ if ($Project) { $arguments += @("--project", $Project) }
 $python = $null
 $dir = if ($Engine) { (Resolve-Path $Engine).Path } else { (Resolve-Path $PSScriptRoot).Path }
 while ($dir) {
-    $candidate = Join-Path $dir "Engine\Binaries\ThirdParty\Python3\Win64\python.exe"
-    if (Test-Path $candidate) { $python = $candidate; if (-not $Engine) { $Engine = $dir }; break }
+    # Engine\Binaries\ThirdParty\Python3\Win64 up to UE 5.8; from 5.9 under a version folder
+    # (Python3\3.13\Win64), the newest taken if there are several.
+    $pythonRoot = Join-Path $dir "Engine\Binaries\ThirdParty\Python3"
+    $candidates = @(Join-Path $pythonRoot "Win64\python.exe")
+    if (Test-Path $pythonRoot) {
+        $candidates += Get-ChildItem $pythonRoot -Directory |
+            Where-Object { $_.Name -match '^\d+(\.\d+)*$' } |
+            Sort-Object { [version]($_.Name + $(if ($_.Name -notmatch '\.') { '.0' })) } -Descending |
+            ForEach-Object { Join-Path $_.FullName "Win64\python.exe" }
+    }
+    $candidate = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+    if ($candidate) { $python = $candidate; if (-not $Engine) { $Engine = $dir }; break }
     $dir = Split-Path $dir -Parent
 }
 if (-not $python) { $python = "python" }

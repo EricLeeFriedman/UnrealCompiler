@@ -36,7 +36,7 @@ QualType make(Sema* s, TypeKind kind, Builtin builtin, u16 flags, u32 a, u32 b, 
     u32* head = s->type_hash.find(key);
     if (head != nullptr) {
         for (u32 i = *head; i != 0; i = s->types.data[i].next) {
-            if (same_type(s, s->types.data[i], kind, builtin, flags, a, b, c, d, params, count)) return i << 3;
+            if (same_type(s, s->types.data[i], kind, builtin, flags, a, b, c, d, params, count)) return i << 4;
         }
     }
     Type t = {};
@@ -52,11 +52,14 @@ QualType make(Sema* s, TypeKind kind, Builtin builtin, u16 flags, u32 a, u32 b, 
         if (count != 0) s->type_lists.append(params, count);
     }
     t.next = head != nullptr ? *head : 0;
+    // (A type is named by its index shifted past the four qualifier bits: past 2^28 types the name
+    // would wrap and mean another type, a miscompile, so that is fatal.)
+    if (s->types.count >= (u32{1} << 28)) UC_FATAL("too many types: a type's index no longer fits beside its qualifier bits");
     u32 index = s->types.push(t);
     s->type_hash.put(key, index);
     ++s->stats.types;
     Type* made = &s->types.data[index];
-    made->canonical = canonical_of != 0 ? canonical_of : index << 3;
+    made->canonical = canonical_of != 0 ? canonical_of : index << 4;
     // Whether an unresolved type is part of it.
     bool unresolved = kind == TypeKind::Unresolved;
     switch (kind) {
@@ -72,11 +75,12 @@ QualType make(Sema* s, TypeKind kind, Builtin builtin, u16 flags, u32 a, u32 b, 
         case TypeKind::Function:
             unresolved = part_unresolved(s, a);
             for (u32 i = 0; i < count && !unresolved; ++i) unresolved = part_unresolved(s, params[i]);
+            if (flags & kTypeNoexceptParam) unresolved = true;
             break;
         default: break;
     }
     if (unresolved && kind != TypeKind::Unresolved) s->types.data[index].flags |= kTypeUnresolvedPart;
-    return index << 3;
+    return index << 4;
 }
 
 }  // namespace
@@ -120,7 +124,7 @@ QualType type_array(Sema* s, QualType element, u64 bound, bool incomplete) {
     return make(s, TypeKind::Array, Builtin::None, flags, element, b, 0, nullptr, 0, c);
 }
 
-QualType type_function(Sema* s, QualType ret, const QualType* params, u32 count, u16 flags) {
+QualType type_function(Sema* s, QualType ret, const QualType* params, u32 count, u16 flags, u32 d) {
     // The canonical type has no sugar, and no top-level qualifiers on its parameters.
     bool sugared = canonical(s, ret) != ret;
     for (u32 i = 0; i < count && !sugared; ++i) sugared = (canonical(s, params[i]) & ~kQualMask) != params[i];
@@ -129,13 +133,23 @@ QualType type_function(Sema* s, QualType ret, const QualType* params, u32 count,
         Temp temp = temp_begin(&s->scratch);
         QualType* canon = push_array<QualType>(&s->scratch, count + 1);
         for (u32 i = 0; i < count; ++i) canon[i] = canonical(s, params[i]) & ~kQualMask;
-        c = type_function(s, canonical(s, ret), canon, count, flags);
+        c = type_function(s, canonical(s, ret), canon, count, flags, d);
         temp_end(temp);
     }
-    return make(s, TypeKind::Function, Builtin::None, flags, ret, 0, count, params, count, c);
+    return make(s, TypeKind::Function, Builtin::None, flags, ret, 0, count, params, count, c, d);
+}
+
+QualType type_without_noexcept(Sema* s, QualType type) {
+    QualType c = canonical(s, type);
+    const Type f = type_of(s, c);
+    if (f.kind != TypeKind::Function || !(f.flags & kTypeNoexcept) || (f.flags & kTypeUnresolvedPart)) return c;
+    return canonical(s, type_function(s, f.a, s->type_lists.data + f.b, f.c, static_cast<u16>(f.flags & ~kTypeNoexcept)));
 }
 
 QualType type_record(Sema* s, u32 class_decl, u32 inst) {
+    // (A base that is a lambda's closure has no class: BaseSpec and BasePlace hold the closure's
+    // type in place of the instance, which is the base's type.)
+    if (class_decl == 0 && inst != 0) return inst;
     return make(s, TypeKind::Record, Builtin::None, 0, class_decl, 0, 0, nullptr, 0, 0, inst);
 }
 
@@ -178,6 +192,10 @@ QualType type_complex(Sema* s, QualType element) {
     QualType canon = canonical(s, element) & ~kQualMask;
     QualType c = canon == element ? 0 : type_complex(s, canon);
     return make(s, TypeKind::Complex, Builtin::None, 0, element, 0, 0, nullptr, 0, c);
+}
+
+QualType type_bit_int(Sema* s, u32 width, bool is_signed) {
+    return make(s, TypeKind::Builtin, is_signed ? Builtin::BitInt : Builtin::UBitInt, 0, width, 0, 0, nullptr, 0, 0);
 }
 
 QualType type_written(Sema* s, QualType type, u32 first, u32 end, u32 inst) {
@@ -280,7 +298,7 @@ bool builtin_is_integer(Builtin b) {
         case Builtin::Bool: case Builtin::Char: case Builtin::SChar: case Builtin::UChar: case Builtin::WChar: case Builtin::Char8:
         case Builtin::Char16: case Builtin::Char32: case Builtin::Short: case Builtin::UShort: case Builtin::Int: case Builtin::UInt:
         case Builtin::Long: case Builtin::ULong: case Builtin::LongLong: case Builtin::ULongLong: case Builtin::Int128:
-        case Builtin::UInt128: return true;
+        case Builtin::UInt128: case Builtin::BitInt: case Builtin::UBitInt: return true;
         default: return false;
     }
 }
@@ -288,7 +306,7 @@ bool builtin_is_integer(Builtin b) {
 bool builtin_is_signed(Builtin b) {
     switch (b) {
         case Builtin::Char: case Builtin::SChar: case Builtin::Short: case Builtin::Int: case Builtin::Long: case Builtin::LongLong:
-        case Builtin::Int128: return true;
+        case Builtin::Int128: case Builtin::BitInt: return true;
         default: return false;
     }
 }
@@ -331,9 +349,39 @@ bool inheritance_model(Sema* s, QualType cls, u32* model) {
         return true;
     }
     if (c.kind != TypeKind::Record) return false;
+    // "struct __single_inheritance S" and "#pragma pointers_to_members(full_generality, ...)".
+    const DeclSyntax* sx = syntax_or_null(s, c.a);
+    if (sx != nullptr && (sx->extra & kSyntaxModelMask) != 0) {
+        *model = ((sx->extra & kSyntaxModelMask) >> 24) - 1;
+        return true;
+    }
+    if (s->p->ptms.count != 0) {
+        const Array<PackChange>& changes = s->p->ptms;
+        u32 tok = s->p->decls.data[c.a].tok;
+        u32 lo = 0;
+        u32 hi = changes.count;
+        while (lo < hi) {
+            u32 mid = (lo + hi) / 2;
+            if (changes.data[mid].tok <= tok) {
+                lo = mid + 1;
+            } else {
+                hi = mid;
+            }
+        }
+        if (lo != 0 && changes.data[lo - 1].value != 0) {
+            *model = changes.data[lo - 1].value - 1;
+            return true;
+        }
+    }
     Why why = Why::None;
     const RecordLayout* layout = layout_of(s, c.a, c.d, &why);
     if (layout == nullptr && why == Why::Cycle) return inheritance_model_by_bases(s, c.a, c.d, model, 0);
+    if (layout == nullptr && why == Why::Incomplete) {
+        // (A class that is only declared: the most general representation, which fits whichever
+        // the class would have, MSVC's unspecified inheritance.)
+        *model = 3;
+        return true;
+    }
     if (layout == nullptr) return false;
     if (layout->vbase_count != 0) {
         *model = 2;
@@ -363,13 +411,38 @@ u32 sema_decl_align(Sema* s, u32 var, u32 inst) {
         Why why = Why::None;
         align = max_of(align, read_align_attributes(s, leading_attributes(s, sx->spec_first), sx->spec_first, Env{inst, var}, nullptr, &why));
     }
+    // (And that of a typedef it is declared with, "typedef int T __attribute__((aligned(32))); T x;".)
+    u32 by_type = sema_required_align(s, decl_type(s, var, inst));
+    if (by_type != ~0u) align = max_of(align, by_type);
     return align;
 }
 
+static bool size_align_unqualified(Sema* s, QualType t, u64* size, u32* align, Why* why);
+
+// What an object takes: an _Atomic one, as clang lays it out, is a power of two bytes up to 16,
+// and aligned to its whole size ("_Atomic(struct { char a, b, c; })" is 4 bytes, aligned to 4).
 bool sema_size_align(Sema* s, QualType t, u64* size, u32* align, Why* why) {
+    if (!size_align_unqualified(s, t, size, align, why)) return false;
+    if ((qt_quals(canonical(s, t)) & kQualAtomic) != 0 && *size != 0 && *size <= 16 && canonical_type(s, t).kind != TypeKind::Array) {
+        u64 rounded = 1;
+        while (rounded < *size) rounded <<= 1;
+        *size = rounded;
+        if (*align < rounded) *align = static_cast<u32>(rounded);
+    }
+    return true;
+}
+
+static bool size_align_unqualified(Sema* s, QualType t, u64* size, u32* align, Why* why) {
     const Type& ty = canonical_type(s, t);
     switch (ty.kind) {
         case TypeKind::Builtin:
+            if (ty.builtin == Builtin::BitInt || ty.builtin == Builtin::UBitInt) {
+                // A _BitInt takes the smallest power of two bytes up to eight, then whole eight-byte words, aligned as far as eight.
+                u32 width = ty.a;
+                *size = width <= 8 ? 1 : width <= 16 ? 2 : width <= 32 ? 4 : width <= 64 ? 8 : (u64{width} + 63) / 64 * 8;
+                *align = static_cast<u32>(*size > 8 ? 8 : *size);
+                return true;
+            }
             *size = builtin_size(ty.builtin);
             *align = static_cast<u32>(*size == 0 ? 1 : *size);
             if (ty.builtin == Builtin::Void) {
@@ -391,10 +464,10 @@ bool sema_size_align(Sema* s, QualType t, u64* size, u32* align, Why* why) {
             }
             bool function = canonical_type(s, ty.a).kind == TypeKind::Function;
             if (function) {
-                *size = model == 0 ? 8 : 16;
+                *size = model == 0 ? 8 : model == 3 ? 24 : 16;
                 *align = 8;
             } else {
-                *size = model == 2 ? 8 : 4;
+                *size = model == 3 ? 12 : model == 2 ? 8 : 4;
                 *align = 4;
             }
             return true;
@@ -508,6 +581,145 @@ void sema_destroy(Sema* s) {
     *s = {};
 }
 
+enum : u32 { kMaxDiags = 256 };
+
+void sema_report(Sema* s, u32 tok, DiagSeverity severity, DiagCode code) {
+    if (s->report_muted != 0) return;
+    // A name made by ## has no place of its own (its spelling is in scratch text): the diagnostic goes
+    // where the tokens before it are.
+    while (tok != 0 && tok < s->p->toks.count && s->p->toks.data[tok].loc >= kPpScratchBase) --tok;
+    // A warning in a system header is not the project's to fix (clang does the same).
+    if (severity == DiagSeverity::Warning && tok < s->p->toks.count && pp_in_system_header(s->p->pp, s->p->toks.data[tok].loc)) return;
+    if (s->diags.arena == nullptr) s->diags.init(&s->arena);
+    if (s->diags.count >= kMaxDiags) return;
+    for (u32 i = 0; i < s->diags.count; ++i) {
+        if (s->diags.data[i].tok == tok && s->diags.data[i].code == static_cast<u16>(code)) return;
+    }
+    SemaDiag diag = {tok, static_cast<u8>(severity), static_cast<u16>(code)};
+    s->diags.push(diag);
+    s->error_count += severity == DiagSeverity::Error;
+}
+
+bool sema_name_is_declared(Sema* s, u32 ident) {
+    const Parser* p = s->p;
+    if (!s->declared_names_built) {
+        s->declared_names_built = true;
+        s->declared_names.init(&s->arena, 1 << 12);
+        s->declared_first.init(&s->arena, 1 << 12);
+        for (u32 d = 1; d < p->decls.count; ++d) {
+            const Decl& decl = p->decls.data[d];
+            if (decl.name == 0) continue;
+            const u32* first = s->declared_first.find(decl.name);
+            if (first == nullptr || decl.tok < *first) s->declared_first.put(decl.name, decl.tok);
+            // 2: only variables and parameters of blocks and functions so far; 1: anything else.
+            const bool local = (decl.kind == DeclKind::Var || decl.kind == DeclKind::Param) && decl.scope != 0 &&
+                               (p->scopes.data[decl.scope].kind == ScopeKind::Block || p->scopes.data[decl.scope].kind == ScopeKind::Function);
+            const u32* have = s->declared_names.find(decl.name);
+            if (have == nullptr || (!local && *have == 2)) s->declared_names.put(decl.name, local ? 2 : 1);
+        }
+    }
+    if (p->module_unit != 0) return true;  // (what a module exports is not read: any name may be declared there)
+    return s->declared_names.find(ident) != nullptr;
+}
+
+bool sema_name_is_declared_outside_blocks(Sema* s, u32 ident) {
+    if (!sema_name_is_declared(s, ident)) return false;
+    const u32* have = s->declared_names.find(ident);
+    return have == nullptr || *have != 2;
+}
+
+bool sema_name_declared_only_after(Sema* s, u32 ident, u32 tok) {
+    if (!sema_name_is_declared(s, ident) || s->p->module_unit != 0) return false;
+    const u32* first = s->declared_first.find(ident);
+    return first != nullptr && *first > tok;
+}
+
+const char* sema_diag_text(DiagCode code) {
+    switch (code) {
+        case DiagCode::AmbiguousCall: return "more than one function of this name fits these arguments equally well";
+        case DiagCode::NoMatchingConstructor: return "no constructor of this class can take these arguments";
+        case DiagCode::UndeclaredIdentifier: return "a name that is not declared";
+        case DiagCode::UnknownTypeName: return "a type name that is not declared";
+        case DiagCode::NoMatchingFunction: return "no function of this name can take these arguments";
+        case DiagCode::ConstexprNotConstant: return "a constexpr variable is not given a constant value";
+        case DiagCode::NoMember: return "the class has no member of this name";
+        case DiagCode::BitFieldTooWide: return "the width of a bit-field exceeds the width of its type";
+        case DiagCode::MemberInTwoBases: return "a member of this name is in two base classes of the object's class";
+        case DiagCode::JumpOutsideLoop: return "break or continue is not in a loop (or a switch, for break)";
+        case DiagCode::CaseOutsideSwitch: return "case or default is not in a switch";
+        case DiagCode::UndeclaredLabel: return "goto names a label that is not in the function";
+        case DiagCode::MultipleDefaults: return "a switch with more than one default label";
+        case DiagCode::LabelRedefined: return "a label of this name is already in the function";
+        case DiagCode::ReturnWithoutValue: return "a return statement with no value in a function that does not return void";
+        case DiagCode::NonStaticMemberTemplate: return "a non-static data member declared as a template";
+        case DiagCode::OperatorAsParameterName: return "an operator used as the name of a parameter";
+        case DiagCode::UsingNamespaceDeclaration: return "a using-declaration that names a namespace";
+        case DiagCode::MemberNotAccessible: return "a private or protected member used where it is not accessible";
+        case DiagCode::StaticMemberReinitialized: return "a static data member defined with an initializer outside its class, which has one inside";
+        case DiagCode::UnusedExpressionResult: return "the result of this expression is not used";
+        case DiagCode::VoidParameterNamed: return "a parameter that has a name and the type void";
+        case DiagCode::CDefaultArgument: return "a default argument in C";
+        case DiagCode::VirtualConstructor: return "a constructor declared virtual";
+        case DiagCode::VirtualMemberTemplate: return "virtual on a member function template";
+        case DiagCode::AllocationFunctionNoParameter: return "operator new or operator delete with no parameter";
+        case DiagCode::EnumUnderlyingNotIntegral: return "an enumeration whose underlying type is not an integer type";
+        case DiagCode::InlineNotOnFunction: return "'inline' on something that is not a function";
+        case DiagCode::ThreadLocalNotGlobal: return "a thread-local variable in a block that is not static or extern";
+        case DiagCode::VirtualInUnion: return "a union has a virtual function";
+        case DiagCode::StaticMemberInLocalClass: return "a static data member is declared in a class defined inside a function";
+        case DiagCode::TemplateInLocalClass: return "a template is declared in a class defined inside a function";
+        case DiagCode::FriendDefinedInLocalClass: return "a friend function is defined in a class defined inside a function";
+        case DiagCode::QualifiedFriendDefinition: return "a friend function definition is written with a qualified name";
+        case DiagCode::ReferenceWithoutInitializer: return "a reference variable is declared without an initializer";
+        case DiagCode::LocalOfEnclosingFunction: return "a function of a local class uses a local variable of the function around the class";
+        case DiagCode::ThisOutsideMember: return "'this' used in a function that is not a non-static member function";
+        case DiagCode::MemberWithoutObject: return "a member function that is not static is called without an object";
+        case DiagCode::MemberInitializerName: return "a member initializer names no member or base class";
+        case DiagCode::FormatMissingArguments: return "a printf format has more conversions than data arguments";
+        case DiagCode::FormatExtraArguments: return "a data argument is not used by the printf format";
+        case DiagCode::FormatArgumentType: return "a printf conversion does not take the type of its argument";
+        case DiagCode::ImplicitFallthrough: return "a case label is reached by falling through from the statement before it";
+        case DiagCode::UnusedLabel: return "unused label";
+        case DiagCode::UnusedParameter: return "unused parameter";
+        case DiagCode::DeprecatedDeclaration: return "a function, variable or member marked deprecated is used";
+        case DiagCode::UnusedVariable: return "a local variable is never used";
+        case DiagCode::DeprecatedCopy: return "the implicit copy constructor of this class is deprecated: it declares a copy assignment operator or a destructor";
+        case DiagCode::IncompleteObject: return "a variable or field has the type of a class that is never defined";
+        case DiagCode::IncompleteType: return "sizeof or alignof of a class that is never defined";
+        case DiagCode::TypedefConflicting: return "a typedef is declared again as another type";
+        case DiagCode::InlineInBlock: return "a function declared in a block cannot be inline";
+        case DiagCode::JumpBypassesVariable: return "a goto jumps past the declaration of a variable that is initialized or has a non-trivial constructor or destructor";
+        case DiagCode::DefaultArgumentUsesParameter: return "a default argument names a parameter of its function";
+        case DiagCode::DecrementOfBool: return "a bool is decremented";
+        case DiagCode::StringTooLong: return "a string does not fit the array it initializes";
+        case DiagCode::OperatorNeedsClassParameter: return "an operator function needs a parameter of class or enumeration type";
+        case DiagCode::DeclaresNothing: return "a declaration that declares nothing";
+        case DiagCode::NarrowingConversion: return "non-constant-expression cannot be narrowed in initializer list";
+        case DiagCode::UnionMembersInitialized: return "more than one member of a union has a default member initializer";
+        case DiagCode::ClassRedefined: return "a class is defined twice in one scope";
+        case DiagCode::AnonymousBitFieldInit: return "an unnamed bit-field cannot have a default member initializer";
+        case DiagCode::TypedefRedefined: return "a typedef is declared twice in one class";
+        case DiagCode::EnumeratorRedefined: return "an enumerator is declared twice in one scope";
+        case DiagCode::VariableConflicting: return "a variable is declared again with a different type";
+        case DiagCode::LocalRedefined: return "a variable is declared twice in one block";
+        case DiagCode::FunctionConflicting: return "a function is declared again with a different type";
+        case DiagCode::FunctionOnlyAttribute: return "this attribute applies to functions only";
+        case DiagCode::IgnoredFunctionAttribute: return "this attribute applies to functions only and is ignored here";
+        case DiagCode::FunctionWithoutType: return "a function is declared with no type";
+        case DiagCode::FunctionRedefined: return "a function is defined twice with the same type";
+        case DiagCode::VariableRedefined: return "a variable is defined twice with the same type";
+        case DiagCode::AssignToConst: return "a const variable is assigned to";
+        case DiagCode::NegativeArraySize: return "an array is declared with a negative size";
+        case DiagCode::AbstractClassObject: return "an object of an abstract class is made";
+        case DiagCode::DeletedFunction: return "the function called is deleted";
+        case DiagCode::InvalidOperands: return "invalid operands to the operator";
+        case DiagCode::InvalidConversion: return "the value cannot be converted to the type of the variable";
+        case DiagCode::None:
+        case DiagCode::Count: break;
+    }
+    return "a problem in the program";
+}
+
 void sema_begin(Sema* s, Parser* p, const SemaOptions& options) {
     Arena arena = s->arena;
     Arena scratch = s->scratch;
@@ -597,10 +809,12 @@ void sema_begin(Sema* s, Parser* p, const SemaOptions& options) {
     s->exported_bases.init(&s->arena, 16);
     s->instantiated_here.init(&s->arena, 16);
     s->imported_members.init(&s->arena, 4);
+    s->extern_instances.init(&s->arena, 4);
     s->special_defs.init(&s->arena, 1 << 6);
     s->special_list.init(&s->arena, 16);
     s->deduction_insts.init(&s->arena);
     s->deductions.init(&s->arena, 1 << 10);
+    s->assignable_members.init(&s->arena, 1 << 8);
     s->lambda_functions.init(&s->arena, 1 << 8);
     s->models.init(&s->arena, 1 << 8);
     s->operator_results.init(&s->arena, 1 << 10);
@@ -608,6 +822,8 @@ void sema_begin(Sema* s, Parser* p, const SemaOptions& options) {
     for (HashMap<u64, u64>& cache : s->conversions) cache.init(&s->arena);
     s->inst_specs.init(&s->arena);
     s->spec_args.init(&s->arena);
+    s->spec_last.init(&s->arena);
+    s->spec_prev.init(&s->arena);
     s->function_spec_insts.init(&s->arena, 1 << 4);
     Type none = {};
     s->types.push(none);
@@ -615,7 +831,7 @@ void sema_begin(Sema* s, Parser* p, const SemaOptions& options) {
         s->builtin[b] = make(s, TypeKind::Builtin, static_cast<Builtin>(b), 0, 0, 0, 0, nullptr, 0, 0);
     }
     templates_begin(s);
-    if (p->lang_c) c_designated_inits(s);
+    if (p->lang_c || p->cxx_designator_chains) c_designated_inits(s);
 }
 
 const char* why_name(Why why) {

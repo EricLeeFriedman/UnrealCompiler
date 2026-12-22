@@ -1,0 +1,7 @@
+// From ControlRigPhysics on UE 5.9: "ENGINE_API const void GetManifoldPointData(...) const;" is
+// named as returning void ("X"), as clang-cl names it; the qualifiers of a void result are
+// dropped, unlike those of "const int f()" ("?BH").
+struct Data { int n; const void Get(int* out) const; const int Count() const { return n; } };
+const void Data::Get(int* out) const { *out = n * 2; }
+const void (*pick())(int*) { return nullptr; }
+int run() { Data d{4}; int x = 0; d.Get(&x); return x + d.Count() + (pick() == nullptr); }

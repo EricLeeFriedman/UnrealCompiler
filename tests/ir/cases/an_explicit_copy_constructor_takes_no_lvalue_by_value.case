@@ -1,0 +1,14 @@
+struct E {
+    E() = default;
+    E(E&&) = default;
+    explicit E(const E&) = default;
+};
+struct P {
+    P() = default;
+    P(const P&) = default;
+};
+template <class T> struct W { W(T) {} };
+template <class T> concept CanWrap = requires(T&& t) { W<__remove_reference_t(T)>(static_cast<T&&>(t)); };
+int run() {
+    return CanWrap<E&> * 1 + CanWrap<E> * 10 + CanWrap<P&> * 100 + __is_constructible(W<E>, E&) * 1000 + __is_constructible(W<E>, E) * 10000;
+}

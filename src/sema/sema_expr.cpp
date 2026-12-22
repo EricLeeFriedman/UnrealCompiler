@@ -12544,6 +12544,7 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
                 // (A class with no constructor of its own, one value: its first member made from it, C++20; not where it
                 // has none or the value does not convert: "X(1)" of an empty class.)
                 if (made == Overload::Chosen && made_result.implicit == kImplicitAggregate && class_constructible_from(s, canonical(s, written) & ~kQualMask, from) == 0) return 0;
+                if (made == Overload::Chosen && by_value_copy_impossible(s, made_result, &from, 1)) return 0;
                 if (made == Overload::Chosen) return 1;
                 if (made == Overload::None) return 0;
             }

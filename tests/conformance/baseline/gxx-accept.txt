@@ -2146,7 +2146,9 @@ cpp23/auto-fncast14.C
 cpp23/auto-fncast16.C
 cpp23/auto-fncast17.C
 cpp23/auto-fncast18.C
+cpp23/auto-fncast2.C
 cpp23/auto-fncast4.C
+cpp23/auto-fncast8.C
 cpp23/auto-fncast9.C
 cpp23/consteval-if11.C
 cpp23/consteval-if13.C
@@ -3998,7 +4000,9 @@ template/memclass5.C
 template/memfriend1.C
 template/memfriend12.C
 template/memfriend18.C
+template/memfriend2.C
 template/memfriend3.C
+template/memfriend4.C
 template/memfriend5.C
 template/memfriend9.C
 template/meminit3.C

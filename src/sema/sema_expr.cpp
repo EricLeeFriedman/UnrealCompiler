@@ -6593,6 +6593,24 @@ static void judge_by_value_copies(Typer* t, const OverloadResult& r, const Expr*
     if (by_value_copy_impossible(t->s, r, args, argc)) t->invalid = true;
 }
 
+// Whether the class (`decl`, `inst`) has the class (`target`, `target_inst`) as a base, direct or further up; with
+// `public_only`, by a path of public bases only.
+static bool class_reaches_base(Sema* s, u32 decl, u32 inst, u32 target, u32 target_inst, bool public_only, u32 depth) {
+    if (depth > 16) return false;
+    u32 def = 0;
+    u32 env = 0;
+    Why why = Why::None;
+    const BaseSpec* bases = nullptr;
+    u32 base_count = 0;
+    if (!class_pattern(s, decl, inst, &def, &env, &why) || !class_bases(s, def, env, &bases, &base_count, &why)) return false;
+    for (u32 b = 0; b < base_count; ++b) {
+        if (bases[b].decl == 0 || (public_only && bases[b].access != kBaseSpecPublic)) continue;
+        if (tag_key(s, bases[b].decl) == tag_key(s, target) && bases[b].inst == target_inst) return true;
+        if (class_reaches_base(s, bases[b].decl, bases[b].inst, target, target_inst, public_only, depth + 1)) return true;
+    }
+    return false;
+}
+
 // Where validity is judged: an argument of a class bound to a parameter of one of its direct bases (by value or by
 // reference) that the class derives from privately or protectedly, from code outside that class: the conversion is made
 // ([over.best.ics] ranks it) and then found inaccessible, so the call is ill-formed. Only the sure case: a direct base
@@ -6612,17 +6630,9 @@ static void judge_base_access(Typer* t, const OverloadResult& r, const Expr* arg
         Type ac = canonical_type(s, args[i].type);
         if (ac.kind == TypeKind::LValueRef || ac.kind == TypeKind::RValueRef) ac = canonical_type(s, ac.a);
         if (pc.kind != TypeKind::Record || ac.kind != TypeKind::Record || (pc.a == ac.a && pc.d == ac.d)) continue;
-        u32 def = 0;
-        u32 env = 0;
-        Why why = Why::None;
-        const BaseSpec* bases = nullptr;
-        u32 base_count = 0;
-        if (!class_pattern(s, ac.a, ac.d, &def, &env, &why) || !class_bases(s, def, env, &bases, &base_count, &why)) continue;
-        bool hidden = false;
-        for (u32 b = 0; b < base_count; ++b) {
-            if (bases[b].decl == 0 || bases[b].access == kBaseSpecPublic) continue;
-            if (tag_key(s, bases[b].decl) == tag_key(s, pc.a) && bases[b].inst == pc.d) hidden = true;
-        }
+        // (A base reached only through a private or protected one, however far up: "class D : private R<D>" where R<D>
+        // derives publicly from the base the parameter takes.)
+        bool hidden = class_reaches_base(s, ac.a, ac.d, pc.a, pc.d, false, 0) && !class_reaches_base(s, ac.a, ac.d, pc.a, pc.d, true, 0);
         if (!hidden) continue;
         // (Not from inside the class, nor with a friend declared in it.)
         const u32 key = tag_key(s, ac.a);
@@ -17620,6 +17630,22 @@ void special_definitions(Sema* s) {
         s->special_list.push(Entity{x, *head});
         *head = static_cast<u32>(s->special_list.count);
     }
+    // (A member template's of an explicit specialization of a class template, "template <> void
+    // A<char>::f<int>()", is written against the primary's scope: also listed in each such class's.)
+    for (u32 x = 1; x < p->decls.count; ++x) {
+        const Decl& xd = p->decls.data[x];
+        if (xd.kind != DeclKind::Function || !(xd.flags & kDeclSpecialization) || xd.name == 0 || xd.scope == 0 || (xd.reserved & kFunctionInstantiation)) continue;
+        if (p->scopes.data[xd.scope].kind != ScopeKind::Class || p->scopes.data[xd.scope].owner == 0) continue;
+        u32 primary = p->scopes.data[xd.scope].owner;
+        for (u32 c = 1; c < p->decls.count; ++c) {
+            const Decl& cd = p->decls.data[c];
+            if (cd.kind != DeclKind::Class || !(cd.flags & kDeclSpecialization) || cd.own_scope == 0 || cd.own_scope == xd.scope || cd.target == 0) continue;
+            if (p->decls.data[cd.target].kind != DeclKind::ClassTemplate || p->decls.data[cd.target].target != primary || !is_explicit_specialization(s, c)) continue;
+            u32* head = s->special_defs.find_or_add((u64{cd.own_scope} << 32) | xd.name, 0);
+            s->special_list.push(Entity{x, *head});
+            *head = static_cast<u32>(s->special_list.count);
+        }
+    }
 }
 
 u32 specialized_template(Sema* s, u32 spec, u32* inst) { return specialized_member_template(s, spec, 0, inst); }
@@ -17644,11 +17670,20 @@ u32 specialized_member_template(Sema* s, u32 spec, u32 owner, u32* inst) {
     for (u32 i = 0; i < ft.c; ++i) args[i] = of_declared(s, s->type_lists.data[ft.b + i], false);
     u32 found = 0;
     u32 found_template = 0;
-    const u32* latest = p->names.find((u64{d.scope} << 32) | d.name);
+    // (Written outside the class of an explicit specialization, "template <> void A<char>::f<int>()":
+    // the member templates it specializes are in that class, not the primary template's.)
+    u32 home = d.scope;
+    if (owner != 0) {
+        u32 pattern = s->insts.data[owner].pattern;
+        if (pattern != 0 && p->decls.data[pattern].kind == DeclKind::Class && p->decls.data[pattern].own_scope != 0 && is_explicit_specialization(s, pattern)) {
+            home = p->decls.data[pattern].own_scope;
+        }
+    }
+    const u32* latest = p->names.find((u64{home} << 32) | d.name);
     u32 steps = 0;
     for (u32 x = latest != nullptr ? *latest : 0; read && x != 0 && steps < 256; x = p->decls.data[x].prev_named, ++steps) {
         const Decl& xd = p->decls.data[x];
-        if (xd.scope != d.scope || xd.kind != DeclKind::FunctionTemplate || xd.target == 0) continue;
+        if (xd.scope != home || xd.kind != DeclKind::FunctionTemplate || xd.target == 0) continue;
         u32 key = x;
         u32 made = 0;
         if (deduce_call(s, key, owner, written.data, written.count, args, ft.c, &made) != 1 || made == 0) {

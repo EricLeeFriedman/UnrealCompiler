@@ -1,0 +1,14 @@
+int run() {
+  auto f0 = [](this auto self) { return self; };
+  auto by_value = static_cast<int (*)(int)>(&decltype(f0)::operator());
+  auto by_lref = static_cast<int (*)(int&)>(&decltype(f0)::operator());
+  auto by_clref = static_cast<int (*)(int const&)>(&decltype(f0)::operator());
+  auto f1 = [](this auto&& self) { return self + 1; };
+  auto f1_lref = static_cast<int (*)(int&)>(&decltype(f1)::operator());
+  auto f1_rref = static_cast<int (*)(int&&)>(&decltype(f1)::operator());
+  auto plain = [](int x) { return x * 3; };
+  using P = decltype(plain);
+  int (P::*member)(int) const = &decltype(plain)::operator();
+  int magic = 42;
+  return by_value(magic) + by_lref(magic) + by_clref(magic) + f1_lref(magic) + f1_rref(7) + (plain.*member)(2);
+}

@@ -142,9 +142,33 @@ good:
   ret i32 0
 }
 
+; "if (!!0 || !!0)", as a frontend that folds nothing writes it.
+define internal i32 @either() {
+entry:
+  %a = icmp ne i32 0, 0
+  %b = xor i1 %a, true
+  %c = xor i1 %b, true
+  br i1 %c, label %known, label %second
+second:
+  %d = icmp ne i32 0, 0
+  %e = and i1 %d, true
+  %f = or i1 %e, %a
+  br label %known
+known:
+  %g = phi i1 [ true, %entry ], [ %f, %second ]
+  br i1 %g, label %bad, label %good
+bad:
+  call void asm sideeffect "dmb ishst", ""()
+  ret i32 1
+good:
+  ret i32 0
+}
+
 define i32 @main() {
+  %z = call i32 @either()
   %n0 = call i32 @not_reached(i32 7)
-  %s0 = sub i32 %n0, 7
+  %s00 = sub i32 %n0, 7
+  %s0 = or i32 %s00, %z
   %n1 = call i32 @eq()
   %s1 = or i32 %s0, %n1
   %n2 = call i32 @ne()

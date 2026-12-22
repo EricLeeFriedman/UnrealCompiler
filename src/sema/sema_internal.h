@@ -132,6 +132,8 @@ bool read_template_args(Sema* s, u32 less, Env env, Array<TArg>* out, Why* why);
 // The type "template<arguments>" names: a class template's specialization, or what an alias
 // template stands for. `parent` is the instance the template is a member of.
 QualType apply_template(Sema* s, u32 tmpl, u32 parent, const TArg* args, u32 count, u32 tok);
+// The arguments written for a template template parameter's template, then the defaults its own parameters declare for the ones left out.
+bool ttp_default_args(Sema* s, u32 ttp, u32 inst, const TArg* args, u32 count, Array<TArg>* out);
 // Chooses the definition of a class template's specialization: the template's or one of its
 // specializations'. False with *why if there is none or it cannot be told.
 bool inst_complete(Sema* s, u32 inst, Why* why);

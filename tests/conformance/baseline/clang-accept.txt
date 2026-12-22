@@ -536,6 +536,7 @@ SemaTemplate/instantiate-overloaded-arrow.cpp
 SemaTemplate/instantiate-partial-spec.cpp
 SemaTemplate/instantiate-static-local.cpp
 SemaTemplate/instantiation-default-3.cpp
+SemaTemplate/issue150.cpp
 SemaTemplate/member-initializers.cpp
 SemaTemplate/member-specialization.cpp
 SemaTemplate/nested-linkage.cpp

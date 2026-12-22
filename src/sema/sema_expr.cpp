@@ -7946,7 +7946,7 @@ Expr operator_expr(Typer* t, Tok op, u32 name, const Expr* operands, u32 count, 
         if (c0.kind == TypeKind::Builtin && c0.builtin == Builtin::NullPtr && c1.kind == TypeKind::Builtin && c1.builtin == Builtin::NullPtr) t->invalid = true;
     }
     if (!any_class && !any_enum && t->judging &&
-        (op == Tok::Plus || op == Tok::Minus || op == Tok::PlusEqual || op == Tok::MinusEqual || op == Tok::PlusPlus || op == Tok::MinusMinus)) {
+        (((op == Tok::Plus || op == Tok::Minus) && count == 2) || op == Tok::PlusEqual || op == Tok::MinusEqual || op == Tok::PlusPlus || op == Tok::MinusMinus)) {
         // (Judged, a pointer to a function: no arithmetic on it, [expr.add] wants an object type; "++p" of an "int (*)(int)"
         // keeps it out of "_Cpp17_iterator".)
         for (u32 side = 0; side < count && side < 2; ++side) {

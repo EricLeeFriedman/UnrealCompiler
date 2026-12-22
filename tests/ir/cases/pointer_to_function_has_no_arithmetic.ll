@@ -25,7 +25,10 @@ L0:
   %t19 = call i32 @"??$subs@PEAH@@YAHXZ"()
   %t20 = mul nsw i32 %t19, 20
   %t21 = add nsw i32 %t18, %t20
-  ret i32 %t21
+  %t22 = call i32 @"??$unary@P6AHH@Z@@YAHXZ"()
+  %t23 = mul nsw i32 %t22, 200000
+  %t24 = add nsw i32 %t21, %t23
+  ret i32 %t24
 }
 
 define linkonce_odr dso_local i32 @"??$adds@PEAH@@YAHXZ"() comdat {
@@ -139,4 +142,18 @@ L3:
 }
 
 $"??$subs@PEAH@@YAHXZ" = comdat any
+
+define linkonce_odr dso_local i32 @"??$unary@P6AHH@Z@@YAHXZ"() comdat {
+L0:
+  br i1 true, label %L1, label %L2
+L1:
+  br label %L3
+L2:
+  br label %L3
+L3:
+  %t0 = phi i32 [ 1, %L1 ], [ 0, %L2 ]
+  ret i32 %t0
+}
+
+$"??$unary@P6AHH@Z@@YAHXZ" = comdat any
 

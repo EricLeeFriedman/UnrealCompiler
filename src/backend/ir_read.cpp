@@ -249,6 +249,7 @@ struct Reader {
     Local* locals;
     u32 local_capacity;
     u32 local_count;
+    u32 locals_defined;
     u32 generation;
     u32 unnamed_args;
     bool block_open;
@@ -722,6 +723,7 @@ void local_define(Reader* r, Local* l, u32 id) {
         return;
     }
     l->id = id;
+    r->locals_defined++;
     for (u32 loc = l->chain; loc != CHAIN_END;) {
         u32* slot = slot_at(r, loc);
         loc = *slot;
@@ -3196,6 +3198,7 @@ void parse_function(Reader* r, bool define) {
     // A new function begins: its names, and (for a definition) its ranges.
     r->generation++;
     r->local_count = 0;
+    r->locals_defined = 0;
     r->unnamed_args = 0;
     r->fn = Function{};
     r->fn.symbol = symbol;
@@ -3329,8 +3332,9 @@ void parse_function(Reader* r, bool define) {
     r->body_text.data[m->functions.count] = r->p;
     parse_body(r);
     if (r->failed) return;
-    // Every name used must have been defined.
-    for (u32 i = 0; i < r->local_capacity; i++) {
+    // Every name used must have been defined. (The table is only read to name one that is not: it stays as
+    // large as the largest function so far needed, and most functions are small.)
+    for (u32 i = 0; r->locals_defined != r->local_count && i < r->local_capacity; i++) {
         const Local* l = &r->locals[i];
         if (l->generation == r->generation && l->id == 0) {
             fail(r, l->is_block ? "a block that is used and never defined" : "a value that is used and never defined", Str{l->name, l->len});

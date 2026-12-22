@@ -393,8 +393,8 @@ On 80 modules spread evenly over the UE compile suite (83 MB of text, 53,728 fun
 
 | | Ours | LLVM `-O0` | LLVM `-O2` |
 |---|---|---|---|
-| CPU, all modules | 0.62 s: 49% reading, 24% generating code, 5% the object, 22% writing the file | 7.7 s (12.5 times ours) | 26.1 s (42 times ours) |
-| the same with clang's start left out | | 11.2 times ours | 40.9 times ours |
+| CPU, all modules | 0.43 s: 53% reading, 32% generating code, 6% the object, 8% writing the file | 7.6 s (17.5 times ours) | 26.2 s (61 times ours) |
+| the same with clang's start left out | | 15.9 times ours | 59 times ours |
 | code | 4.9 MB | 5.8 MB | 2.9 MB |
 | stack frames of the functions in both objects | | ours are 0.89 times LLVM's in total, median 1.00 | ours are 1.03 times, median 1.00 |
 
@@ -415,7 +415,7 @@ each suite has a baseline in `tests/conformance/baseline`, and CI fails if a tes
 
 | Suite | What it checks | Runs on | Counted | Ours | Due by |
 |---|---|---|---|---|---|
-| `backend-cases`: the modules recorded in `tests/ir/cases` | C++ as our frontend writes it: classes, virtual calls, lambdas, statics | Linux | 1,935 | 1,935 | stage 3 |
+| `backend-cases`: the modules recorded in `tests/ir/cases` | C++ as our frontend writes it: classes, virtual calls, lambdas, statics | Linux | 1,955 | 1,955 | stage 3 |
 | `backend-torture`, clang's IR | C code generation, with the frontend ruled out | Linux | 1,482 | 1,482 | stage 3 |
 | `backend-torture`, our IR | the same, on the IR of a real build | Linux | 1,487 | 1,487 | stage 3 |
 | `backend-singlesource`, clang's IR | larger C programs and benchmarks, output compared | Linux | 233 | 233 | stage 3 |
@@ -430,7 +430,7 @@ each suite has a baseline in `tests/conformance/baseline`, and CI fails if a tes
 | llvm-test-suite `SingleSource`, C++ | exceptions, the C++ run time, the STL in use | Windows | 102 | 102 | stage 4 |
 | MSVC STL `tests/std` | the standard library Unreal builds against: Windows ABI, unwinding, threads, atomics | Windows | the tests the LLVM route passes (758 on 2026-12-22) | 758 | stage 4 |
 | Self-host | a 100,000-line program: stage 2 passes its tests, stages 2 and 3 give the same objects | Windows | 107 objects | 107 | stage 4 |
-| The UE compile suite, compiled | every construct of 23,080 modules, with no module handed to LLVM | Linux | 23,080 | 13,900 so far, none left to LLVM | stage 4 |
+| The UE compile suite, compiled | every construct of 23,080 modules, with no module handed to LLVM | Linux | 23,080 (19.2 million functions; 88 functions in 14 modules are not in the IR, as the frontend does not generate them yet) | 23,080 | stage 4 |
 | The UE compile suite, objects compared | symbols, COMDATs, relocations, data bytes and exception tables against LLVM's object; frame sizes | Linux | a sample of 463 | 449, and 14 but for code that never runs | stage 4 |
 | Editor automation tests in a hybrid build | Unreal itself, a module at a time | Windows desktop | `System.Core` 623, Smoke 426 | 0 | stage 5 |
 

@@ -486,6 +486,13 @@ void inst_operands(Module* m, const Function* f, const Inst* inst, Array<TypedOp
 // Appends the blocks an instruction can pass control to. An invoke's are its normal block, then its unwind block.
 void inst_successors(const Module* m, const Function* f, const Inst* inst, Array<u32>* out);
 
+// The same as places to write, for a pass that copies an instruction and gives the copy other operands: `extra`
+// is the function's extra words, `inst` an instruction whose extra words are in it.
+void inst_operand_slots(Module* m, u32* extra, Inst* inst, Array<Operand*>* out);
+void inst_successor_slots(u32* extra, Inst* inst, Array<u32*>* out);
+// The field of `inst` that says where its extra words start, and how many it has; null when it has none.
+u32* inst_extra_field(const Module* m, const u32* extra, Inst* inst, u32* count);
+
 inline Str symbol_name(const Module* m, u32 symbol) { return strtab_get(&m->strings, m->symbols.data[symbol].name); }
 
 }  // namespace uc::be

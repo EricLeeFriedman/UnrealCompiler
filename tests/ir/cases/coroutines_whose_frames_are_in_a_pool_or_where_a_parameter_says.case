@@ -1,0 +1,92 @@
+// Coroutines whose frames are in a pool, or where a parameter says.
+namespace std {
+template <class R, class... A> struct coroutine_traits { using promise_type = typename R::promise_type; };
+template <class P = void> struct coroutine_handle;
+template <> struct coroutine_handle<void> {
+  void* p = nullptr;
+  static coroutine_handle from_address(void* a) noexcept { coroutine_handle h; h.p = a; return h; }
+  void* address() const noexcept { return p; }
+  void resume() const { __builtin_coro_resume(p); }
+  bool done() const { return __builtin_coro_done(p); }
+  void destroy() const { __builtin_coro_destroy(p); }
+};
+template <class P> struct coroutine_handle {
+  void* p = nullptr;
+  static coroutine_handle from_promise(P& pr) noexcept { coroutine_handle h; h.p = __builtin_coro_promise(&pr, alignof(P), true); return h; }
+  static coroutine_handle from_address(void* a) noexcept { coroutine_handle h; h.p = a; return h; }
+  operator coroutine_handle<>() const noexcept { return coroutine_handle<>::from_address(p); }
+  void* address() const noexcept { return p; }
+  P& promise() const { return *static_cast<P*>(__builtin_coro_promise(p, alignof(P), false)); }
+  void resume() const { __builtin_coro_resume(p); }
+  bool done() const { return __builtin_coro_done(p); }
+  void destroy() const { __builtin_coro_destroy(p); }
+};
+struct suspend_always { bool await_ready() const noexcept { return false; } void await_suspend(coroutine_handle<>) const noexcept {} void await_resume() const noexcept {} };
+struct suspend_never { bool await_ready() const noexcept { return true; } void await_suspend(coroutine_handle<>) const noexcept {} void await_resume() const noexcept {} };
+}
+typedef unsigned long long u64;
+inline u64 trace_hash = 1469598103934665603ull;
+inline void note(u64 v) { trace_hash = (trace_hash ^ v) * 1099511628211ull; trace_hash ^= trace_hash >> 29; }
+inline int alive = 0;
+struct Noisy {
+  int id; Noisy* self;
+  Noisy(int i) : id(i), self(this) { ++alive; note(i); }
+  Noisy(const Noisy& o) : id(o.id + 100), self(this) { ++alive; note(id); }
+  Noisy(Noisy&& o) noexcept : id(o.id + 1000), self(this) { ++alive; o.id = -1; note(id); }
+  ~Noisy() { --alive; note(id * 7 + (self == this ? 1 : 99)); id = -5; }
+};
+struct Gen {
+  struct promise_type {
+    int value = 0;
+    Gen get_return_object() { return Gen{std::coroutine_handle<promise_type>::from_promise(*this)}; }
+    std::suspend_always initial_suspend() noexcept { return {}; }
+    std::suspend_always final_suspend() noexcept { return {}; }
+    std::suspend_always yield_value(int v) { value = v; return {}; }
+    void return_void() {}
+    void unhandled_exception() {}
+  };
+  std::coroutine_handle<promise_type> h;
+  explicit Gen(std::coroutine_handle<promise_type> x) : h(x) {}
+  Gen(Gen&& o) noexcept : h(o.h) { o.h.p = nullptr; }
+  Gen(const Gen&) = delete;
+  ~Gen() { if (h.p) h.destroy(); }
+  bool next() { h.resume(); return !h.done(); }
+  int get() { return h.promise().value; }
+};
+inline int finish() { note(alive); return static_cast<int>(trace_hash & 0x3fffffff); }
+typedef decltype(sizeof 0) size_t;
+alignas(16) char pool[4096]; int used = 0; int frees = 0;
+struct R {
+  std::coroutine_handle<> h; int code;
+  struct promise_type {
+    int got = 0;
+    static void* operator new(size_t n) noexcept { void* p = pool + used; used += int(n + 15) & ~15; return p; }
+    static void operator delete(void* p, size_t n) { ++frees; note(static_cast<char*>(p) - pool == 0); note(n < 4096); }
+    R get_return_object() { return R{std::coroutine_handle<promise_type>::from_promise(*this), 1}; }
+    std::suspend_always initial_suspend() noexcept { return {}; }
+    std::suspend_never final_suspend() noexcept { return {}; }
+    void return_void() {}
+    void unhandled_exception() {}
+  };
+};
+R f(Noisy n, int k) { note(n.id); co_await std::suspend_always{}; note(k); }
+struct S { // placement form given the parameters
+  struct promise_type {
+    static void* operator new(size_t n, int& a, char* where) { note(a); return where; }
+    static void operator delete(void* p) { ++frees; }
+    S get_return_object() { return {std::coroutine_handle<promise_type>::from_promise(*this)}; }
+    std::suspend_never initial_suspend() noexcept { return {}; }
+    std::suspend_always final_suspend() noexcept { return {}; }
+    void return_void() {}
+    void unhandled_exception() {}
+  };
+  std::coroutine_handle<promise_type> h;
+};
+alignas(16) char place[2048];
+S g(int a, char* where) { a += 5; co_await std::suspend_always{}; note(a + 1); }
+S kept; R kept_r;
+int run() {
+  kept_r = f(Noisy(4), 9); note(kept_r.code); kept_r.h.resume(); kept_r.h.resume(); note(frees);
+  kept = g(3, place); S* volatile at = &kept; note(at->h.p == (void*)place); at->h.resume(); note(at->h.done()); at->h.destroy(); note(frees);
+  return finish();
+}

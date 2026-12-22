@@ -15,6 +15,7 @@ parts are, what is not generated yet, and how it is tested.
 | `cg_intrinsic.cpp`, `cg_x86.cpp` | `llvm.*` and `llvm.x86.*` |
 | `x64.h`, `x64.cpp` | The encoder: a function for each shape of instruction |
 | `coff.h`, `coff.cpp` | The object writer: sections, COMDATs, symbols, relocations, `.pdata` and `.xdata` |
+| `coro.h`, `coro.cpp` | Before all of it: coroutines made into ordinary functions ([coroutines.md](coroutines.md)) |
 | `compile.cpp` | The command: many modules in one run, each `module.ll -o object.obj` |
 
 ## What is not generated yet
@@ -27,7 +28,8 @@ written.
   Linux, where nothing unwinds; such an object must not be used on Windows. Unwind tables, which let
   an exception pass through a function, are always written.
 - **`llvm.eh.recoverfp` and `llvm.localescape`**, which `__except` filters use.
-- **Coroutines** (`llvm.coro.*`).
+- **Some forms of coroutine** that neither our frontend nor clang writes: see [coroutines.md](coroutines.md), which says how
+  the others are made into ordinary functions before this.
 - **Inline assembly with text in it.** An empty one, used as a barrier, is accepted.
 - **`__vectorcall` with floating-point or vector arguments**, which Unreal's vector math uses, and calling
   conventions that are not Windows ones (`swiftcall`, `preserve_none`).

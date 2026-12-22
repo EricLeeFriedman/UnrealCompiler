@@ -327,9 +327,9 @@ static TypeId memory_pointer_type(Module* m, u16 flags) {
     return T_PTR;
 }
 
-void inst_operands(Module* m, const Function* f, const Inst* inst, Array<TypedOperand>* out) {
-    const u32* extra = function_extra(m, f);
-    auto add = [&](Operand value, TypeId type) { out->push(TypedOperand{value, type}); };
+// Calls `add(slot, type)` with every place in `inst` and its extra words that holds a value.
+template <class Add>
+static inline void walk_operands(Module* m, u32* extra, Inst* inst, Add add) {
     switch (inst->op) {
         case OP_ADD: case OP_SUB: case OP_MUL: case OP_UDIV: case OP_SDIV: case OP_UREM: case OP_SREM: case OP_SHL: case OP_LSHR:
         case OP_ASHR: case OP_AND: case OP_OR: case OP_XOR: case OP_FADD: case OP_FSUB: case OP_FMUL: case OP_FDIV: case OP_FREM:
@@ -363,18 +363,18 @@ void inst_operands(Module* m, const Function* f, const Inst* inst, Array<TypedOp
             add(inst->b, inst->type);
             break;
         case OP_GEP: {
-            const u32* x = extra + inst->a;
+            u32* x = extra + inst->a;
             add(x[0], T_PTR);
             for (u32 i = 0; i < inst->b; i++) add(x[2 + 2 * i], x[1 + 2 * i]);
             break;
         }
         case OP_PHI: {
-            const u32* x = extra + inst->a;
+            u32* x = extra + inst->a;
             for (u32 i = 0; i < inst->b; i++) add(x[2 * i], inst->type);
             break;
         }
         case OP_SELECT: {
-            const u32* x = extra + inst->b;
+            u32* x = extra + inst->b;
             add(inst->a, x[2]);
             add(x[0], inst->type);
             add(x[1], inst->type);
@@ -382,41 +382,37 @@ void inst_operands(Module* m, const Function* f, const Inst* inst, Array<TypedOp
         }
         case OP_CALL:
         case OP_INVOKE: {
-            CallWords call;  // plain-data-ok: memcpy fills it
-            memcpy(&call, extra + inst->a, sizeof(call));
-            add(call.callee, T_PTR);
-            for (u32 i = 0; i < call.arg_count; i++) {
-                CallArg arg;  // plain-data-ok: memcpy fills it
-                memcpy(&arg, extra + inst->a + CALL_WORDS + i * CALL_ARG_WORDS, sizeof(arg));
-                add(arg.value, arg.type);
-            }
-            if (call.funclet) add(call.funclet, T_TOKEN);
+            CallWords* call = reinterpret_cast<CallWords*>(extra + inst->a);
+            CallArg* args = reinterpret_cast<CallArg*>(extra + inst->a + CALL_WORDS);
+            add(call->callee, T_PTR);
+            for (u32 i = 0; i < call->arg_count; i++) add(args[i].value, args[i].type);
+            if (call->funclet) add(call->funclet, T_TOKEN);
             break;
         }
         case OP_EXTRACTVALUE:
             add(inst->a, extra[inst->b]);
             break;
         case OP_INSERTVALUE: {
-            const u32* x = extra + inst->a;
+            u32* x = extra + inst->a;
             add(x[0], inst->type);
             add(x[1], x[2]);
             break;
         }
         case OP_EXTRACTELEMENT: {
-            const u32* x = extra + inst->b;
+            u32* x = extra + inst->b;
             add(inst->a, x[0]);
             add(x[1], x[2]);
             break;
         }
         case OP_INSERTELEMENT: {
-            const u32* x = extra + inst->a;
+            u32* x = extra + inst->a;
             add(x[0], inst->type);
             add(x[1], static_cast<TypeId>(m->types[inst->type].elem));
             add(x[2], x[3]);
             break;
         }
         case OP_SHUFFLEVECTOR: {
-            const u32* x = extra + inst->a;
+            u32* x = extra + inst->a;
             add(x[0], x[2]);
             add(x[1], x[2]);
             break;
@@ -426,7 +422,7 @@ void inst_operands(Module* m, const Function* f, const Inst* inst, Array<TypedOp
             add(inst->b, inst->type);
             break;
         case OP_CMPXCHG: {
-            const u32* x = extra + inst->a;
+            u32* x = extra + inst->a;
             add(x[0], T_PTR);
             add(x[1], inst->type);
             add(x[2], inst->type);
@@ -453,7 +449,7 @@ void inst_operands(Module* m, const Function* f, const Inst* inst, Array<TypedOp
             break;
         case OP_CATCHPAD:
         case OP_CLEANUPPAD: {
-            const u32* x = extra + inst->b;
+            u32* x = extra + inst->b;
             add(inst->a, T_TOKEN);
             for (u32 i = 0; i < x[0]; i++) add(x[2 + 2 * i], x[1 + 2 * i]);
             break;
@@ -463,48 +459,113 @@ void inst_operands(Module* m, const Function* f, const Inst* inst, Array<TypedOp
     }
 }
 
-void inst_successors(const Module* m, const Function* f, const Inst* inst, Array<u32>* out) {
-    const u32* extra = function_extra(m, f);
+void inst_operands(Module* m, const Function* f, const Inst* inst, Array<TypedOperand>* out) {
+    walk_operands(m, function_extra(m, f), const_cast<Inst*>(inst), [&](Operand& slot, TypeId type) { out->push(TypedOperand{slot, type}); });
+}
+
+void inst_operand_slots(Module* m, u32* extra, Inst* inst, Array<Operand*>* out) {
+    walk_operands(m, extra, inst, [&](Operand& slot, TypeId) { out->push(&slot); });
+}
+
+// Calls `add(slot)` with every place in `inst` and its extra words that names a block.
+template <class Add>
+static inline void walk_successors(u32* extra, Inst* inst, Add add) {
     switch (inst->op) {
         case OP_BR:
-            out->push(inst->a);
+            add(inst->a);
             break;
         case OP_CONDBR:
-            out->push(inst->b);
-            out->push(inst->type);
+            add(inst->b);
+            add(inst->type);
             break;
         case OP_SWITCH: {
-            const u32* x = extra + inst->b;
-            out->push(x[0]);
-            for (u32 i = 0; i < x[1]; i++) out->push(x[3 + 2 * i]);
+            u32* x = extra + inst->b;
+            add(x[0]);
+            for (u32 i = 0; i < x[1]; i++) add(x[3 + 2 * i]);
             break;
         }
         case OP_INDIRECTBR: {
-            const u32* x = extra + inst->b;
-            for (u32 i = 0; i < x[0]; i++) out->push(x[1 + i]);
+            u32* x = extra + inst->b;
+            for (u32 i = 0; i < x[0]; i++) add(x[1 + i]);
             break;
         }
         case OP_INVOKE: {
-            CallWords call;  // plain-data-ok: memcpy fills it
-            memcpy(&call, extra + inst->a, sizeof(call));
-            out->push(call.normal);
-            out->push(call.unwind);
+            CallWords* call = reinterpret_cast<CallWords*>(extra + inst->a);
+            add(call->normal);
+            add(call->unwind);
             break;
         }
         case OP_CATCHSWITCH: {
-            const u32* x = extra + inst->a;
-            for (u32 i = 0; i < x[2]; i++) out->push(x[3 + i]);
-            if (x[1] != NO_BLOCK) out->push(x[1]);
+            u32* x = extra + inst->a;
+            for (u32 i = 0; i < x[2]; i++) add(x[3 + i]);
+            if (x[1] != NO_BLOCK) add(x[1]);
             break;
         }
         case OP_CATCHRET:
-            out->push(inst->b);
+            add(inst->b);
             break;
         case OP_CLEANUPRET:
-            if (inst->b != NO_BLOCK) out->push(inst->b);
+            if (inst->b != NO_BLOCK) add(inst->b);
             break;
         default:
             break;
+    }
+}
+
+void inst_successors(const Module* m, const Function* f, const Inst* inst, Array<u32>* out) {
+    walk_successors(function_extra(m, f), const_cast<Inst*>(inst), [&](u32& slot) { out->push(slot); });
+}
+
+void inst_successor_slots(u32* extra, Inst* inst, Array<u32*>* out) {
+    walk_successors(extra, inst, [&](u32& slot) { out->push(&slot); });
+}
+
+// The extra words of an instruction that has them: `count` from offset `*field`. Null when it has none.
+u32* inst_extra_field(const Module* m, const u32* extra, Inst* inst, u32* count) {
+    switch (inst->op) {
+        case OP_GEP:
+            *count = 1 + 2 * inst->b;
+            return &inst->a;
+        case OP_PHI:
+            *count = 2 * inst->b;
+            return &inst->a;
+        case OP_SELECT:
+        case OP_EXTRACTELEMENT:
+            *count = 3;
+            return &inst->b;
+        case OP_CALL:
+        case OP_INVOKE:
+            *count = CALL_WORDS + CALL_ARG_WORDS * reinterpret_cast<const CallWords*>(extra + inst->a)->arg_count;
+            return &inst->a;
+        case OP_EXTRACTVALUE:
+            *count = 2 + extra[inst->b + 1];
+            return &inst->b;
+        case OP_INSERTVALUE:
+            *count = 4 + extra[inst->a + 3];
+            return &inst->a;
+        case OP_SHUFFLEVECTOR:
+            *count = 3 + static_cast<u32>(m->types.data[inst->type].count);
+            return &inst->a;
+        case OP_INSERTELEMENT:
+        case OP_CMPXCHG:
+            *count = 4;
+            return &inst->a;
+        case OP_SWITCH:
+            *count = 2 + 2 * extra[inst->b + 1];
+            return &inst->b;
+        case OP_INDIRECTBR:
+            *count = 1 + extra[inst->b];
+            return &inst->b;
+        case OP_CATCHSWITCH:
+            *count = 3 + extra[inst->a + 2];
+            return &inst->a;
+        case OP_CATCHPAD:
+        case OP_CLEANUPPAD:
+            *count = 1 + 2 * extra[inst->b];
+            return &inst->b;
+        default:
+            *count = 0;
+            return nullptr;
     }
 }
 

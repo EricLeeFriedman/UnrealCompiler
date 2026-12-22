@@ -3,7 +3,10 @@
 //   ucc-backend check <module.ll> ...            read each module and verify it
 //   ucc-backend roundtrip <module.ll> ...        the same, then print it, read the print and print that:
 //                                                the second reading must verify and print the same text
-//   ucc-backend print <module.ll> -o <out.ll>    read a module and write it back as LLVM IR
+//   ucc-backend print [--split-coroutines] <module.ll> -o <out.ll>
+//                                                read a module and write it back as LLVM IR
+//                                                (--split-coroutines: with its coroutines made into ordinary
+//                                                functions, coro.h, and verified after that)
 //   ucc-backend bench [--repeat N] <module.ll> ...
 //                                                read every module N times; print bytes per second
 //   ucc-backend compile [--no-handlers] <module.ll> -o <out.obj> ...
@@ -18,6 +21,7 @@
 // Exit status 0, or 1 with the reason on stderr (a module the backend does not read is named with
 // the line that stopped it).
 #include "backend/compile.h"
+#include "backend/coro.h"
 #include "backend/ir.h"
 #include "backend/ir_print.h"
 #include "backend/ir_read.h"
@@ -38,7 +42,7 @@ double now_seconds() { return std::chrono::duration<double>(std::chrono::steady_
 int usage() {
     fprintf(stderr, "usage: ucc-backend check <module.ll> ...\n"
                     "       ucc-backend roundtrip <module.ll> ...\n"
-                    "       ucc-backend print <module.ll> -o <out.ll>\n"
+                    "       ucc-backend print [--split-coroutines] <module.ll> -o <out.ll>\n"
                     "       ucc-backend compile <module.ll> -o <out.obj> ...\n"
                     "       ucc-backend bench [--repeat N] <module.ll> ...\n");
     return 1;
@@ -103,9 +107,14 @@ int main(int argc, char** argv) {
         bool print = strcmp(command, "print") == 0;
         bool roundtrip = strcmp(command, "roundtrip") == 0;
         const char* out_path = nullptr;
+        bool split = false;
         for (int i = 2; i < argc; i++) {
             if (strcmp(argv[i], "-o") == 0 && i + 1 < argc) {
                 out_path = argv[++i];
+                continue;
+            }
+            if (print && strcmp(argv[i], "--split-coroutines") == 0) {
+                split = true;
                 continue;
             }
             arena_reset(&files);
@@ -127,6 +136,20 @@ int main(int argc, char** argv) {
                 fprintf(stderr, "%s: not valid: %s\n", argv[i], verify_error.message);
                 status = 1;
                 continue;
+            }
+            if (split) {
+                CoroError coro_error = {};
+                if (!coro_lower(m, &scratch, &coro_error)) {
+                    Str name = symbol_name(m, m->functions[coro_error.function].symbol);
+                    fprintf(stderr, "%s: not split: %.*s: %s\n", argv[i], static_cast<int>(name.len), name.data, coro_error.message);
+                    status = 1;
+                    continue;
+                }
+                if (!ir_verify(m, &scratch, &verify_error)) {
+                    fprintf(stderr, "%s: not valid once split: %s\n", argv[i], verify_error.message);
+                    status = 1;
+                    continue;
+                }
             }
             if (roundtrip) {
                 Str first = ir_print(m, &files);

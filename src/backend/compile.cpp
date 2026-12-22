@@ -5,6 +5,7 @@
 #include "backend/compile.h"
 
 #include "backend/coff.h"
+#include "backend/coro.h"
 #include "backend/ir_read.h"
 #include "backend/ir_verify.h"
 
@@ -53,6 +54,12 @@ bool compile_module(Module* m, Codegen* cg, bool stubs, const char* input, const
     if (stubs) {
         fill_stubs(cg, m);
     } else {
+        CoroError coro_error = {};
+        if (!coro_lower(m, scratch, &coro_error)) {
+            Str name = symbol_name(m, m->functions[coro_error.function].symbol);
+            fprintf(stderr, "%s: not generated: %.*s: %s\n", input, static_cast<int>(name.len), name.data, coro_error.message);
+            return false;
+        }
         CodegenError error = {};
         if (!codegen_module(cg, m, &error)) {
             Str name = symbol_name(m, m->functions[error.function].symbol);

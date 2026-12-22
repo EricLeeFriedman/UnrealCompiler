@@ -4936,6 +4936,46 @@ static bool class_defined(Sema* s, u32 decl, u32 inst) {
     return class_pattern(s, decl, inst, &def, &env, &why) && def != 0;
 }
 
+// The class (or other type) that one name written before "::" after "." or "->" stands for, which
+// the parser does not look up: "Base" of "this->Base::f()", with `cls` the object's class. 0 if none.
+static QualType object_qualifier_named(Typer* t, Entity cls, u32 ident) {
+    Sema* s = t->s;
+    // A type the object's class has ("_Base", a typedef of its base).
+    u32 named = 0;
+    u32 named_inst = 0;
+    Why why = Why::None;
+    if (lookup_in_class(s, cls.decl, cls.inst, ident, &named, &named_inst, &why, 0) == Found::Yes) {
+        // (A class by its name is a base, found below: what lookup finds may be the
+        // name the class has inside itself.)
+        if (s->p->decls.data[named].kind == DeclKind::Typedef) {
+            QualType type = decl_type(s, named, named_inst);
+            if (type != 0) return type;
+        }
+    }
+    // (The object's class itself by its name, "this->D::f()".)
+    if (s->p->decls.data[cls.decl].name == ident) return type_record(s, tag_key(s, cls.decl), cls.inst);
+    // (Or a base of it by its name, "d.C::f()".)
+    Entity stack[32] = {};
+    u32 count = 0;
+    stack[count++] = cls;
+    for (u32 next = 0; next < count; ++next) {
+        u32 def = 0;
+        u32 env = 0;
+        const BaseSpec* bases = nullptr;
+        u32 base_count = 0;
+        if (!class_pattern(s, stack[next].decl, stack[next].inst, &def, &env, &why) || !class_bases(s, def, env, &bases, &base_count, &why)) break;
+        for (u32 b = 0; b < base_count; ++b) {
+            if (s->p->decls.data[bases[b].decl].name == ident) return type_record(s, tag_key(s, bases[b].decl), bases[b].inst);
+            if (count < 32) stack[count++] = Entity{bases[b].decl, bases[b].inst};
+        }
+    }
+    // (Or a type the context names, "p->ArrayType::f()" with ArrayType a member of the
+    // class the function is in.)
+    QualType qualifier = context_type_named(t, ident);
+    // (Or a template's type parameter, "a.TGeometryA::BoundingBox()": what it is here.)
+    return qualifier != 0 ? qualifier : template_param_named(t, ident);
+}
+
 bool member_decl(Typer* t, const Node& n, u32* decl, u32* inst, u32* quals, u8* category, u32 depth, u32* written_less = nullptr) {
     Sema* s = t->s;
     const PpToken& name = tok_at(s, n.tok);
@@ -4996,39 +5036,7 @@ bool member_decl(Typer* t, const Node& n, u32* decl, u32* inst, u32* quals, u8* 
         bool is_namespace = false;
         Why qualifier_why = Why::None;
         if (start + 1 == after - 1) {
-            // One name, which the parser does not look up after "->": a type the object's class
-            // has ("_Base", a typedef of its base).
-            u32 named = 0;
-            u32 named_inst = 0;
-            Why named_why = Why::None;
-            if (lookup_in_class(s, cls.decl, cls.inst, tok_at(s, start).ident, &named, &named_inst, &named_why, 0) == Found::Yes) {
-                DeclKind named_kind = s->p->decls.data[named].kind;
-                // (A class by its name is a base, found below: what lookup finds may be the
-                // name the class has inside itself.)
-                if (named_kind == DeclKind::Typedef) qualifier = decl_type(s, named, named_inst);
-            }
-            // (The object's class itself by its name, "this->D::f()".)
-            if (qualifier == 0 && s->p->decls.data[cls.decl].name == tok_at(s, start).ident) qualifier = type_record(s, tag_key(s, cls.decl), cls.inst);
-            // (Or a base of it by its name, "d.C::f()".)
-            Entity stack[32] = {};
-            u32 count = 0;
-            stack[count++] = cls;
-            for (u32 next = 0; next < count && qualifier == 0; ++next) {
-                u32 def = 0;
-                u32 env = 0;
-                const BaseSpec* bases = nullptr;
-                u32 base_count = 0;
-                if (!class_pattern(s, stack[next].decl, stack[next].inst, &def, &env, &named_why) || !class_bases(s, def, env, &bases, &base_count, &named_why)) break;
-                for (u32 b = 0; b < base_count && qualifier == 0; ++b) {
-                    if (s->p->decls.data[bases[b].decl].name == tok_at(s, start).ident) qualifier = type_record(s, tag_key(s, bases[b].decl), bases[b].inst);
-                    if (count < 32) stack[count++] = Entity{bases[b].decl, bases[b].inst};
-                }
-            }
-            // (Or a type the context names, "p->ArrayType::f()" with ArrayType a member of the
-            // class the function is in.)
-            if (qualifier == 0) qualifier = context_type_named(t, tok_at(s, start).ident);
-            // (Or a template's type parameter, "a.TGeometryA::BoundingBox()": what it is here.)
-            if (qualifier == 0) qualifier = template_param_named(t, tok_at(s, start).ident);
+            qualifier = object_qualifier_named(t, cls, tok_at(s, start).ident);
         }
         if (qualifier == 0 && !read_qualifier(s, start, after - 1, t->env, &qualifier, &is_namespace, &qualifier_why)) return false;
         if (is_namespace || qualifier == 0 || is_unresolved(s, qualifier)) return false;
@@ -7127,28 +7135,12 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
                 bool is_namespace = false;
                 Why why = Why::None;
                 qc = {};
-                if (tok_at(s, start).kind == Tok::Identifier && read_qualifier(s, start, target->tok - 1, t->env, &qualifier, &is_namespace, &why) && !is_namespace &&
+                bool is_name = tok_at(s, start).kind == Tok::Identifier;
+                // (One name is the object's class's own before the context's: a "Base" that a base has too.)
+                if (is_name && start + 2 == target->tok) qualifier = object_qualifier_named(t, cls, tok_at(s, start).ident);
+                if (is_name && (qualifier != 0 || read_qualifier(s, start, target->tok - 1, t->env, &qualifier, &is_namespace, &why)) && !is_namespace &&
                     qualifier != 0 && !is_unresolved(s, qualifier)) {
                     qc = canonical_type(s, qualifier);
-                } else if (start + 2 == target->tok && tok_at(s, start).kind == Tok::Identifier) {
-                    // (One name, which the parser does not look up after "." or "->": the object's class or one
-                    // of its bases that has it.)
-                    Entity stack[32] = {};
-                    u32 count = 0;
-                    stack[count++] = cls;
-                    for (u32 next = 0; next < count && qc.kind != TypeKind::Record; ++next) {
-                        if (s->p->decls.data[stack[next].decl].name == tok_at(s, start).ident) qc = canonical_type(s, type_record(s, tag_key(s, stack[next].decl), stack[next].inst));
-                        u32 def = 0;
-                        u32 env = 0;
-                        const BaseSpec* bases = nullptr;
-                        u32 base_count = 0;
-                        Why named_why = Why::None;
-                        if (qc.kind == TypeKind::Record || !class_pattern(s, stack[next].decl, stack[next].inst, &def, &env, &named_why) ||
-                            !class_bases(s, def, env, &bases, &base_count, &named_why)) {
-                            continue;
-                        }
-                        for (u32 b = 0; b < base_count && count < 32; ++b) stack[count++] = Entity{bases[b].decl, bases[b].inst};
-                    }
                 }
             }
             u32 found_assign = 0;

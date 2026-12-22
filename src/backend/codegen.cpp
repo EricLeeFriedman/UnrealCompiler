@@ -265,6 +265,78 @@ bool const_int(FnCg* c, Operand o, TypeId t, i64* out) {
     return true;
 }
 
+namespace {
+
+bool branch_target(FnCg* c, const Inst& t, u32* budget, u32* to);
+
+// The value of an integer that is the same whatever the function is given (sign-extended from its
+// width): a constant, or what comparisons, "&", "|", "^" and phis make of constants, as in
+// "if (!!0 || !!0)". `budget`: how many instructions may still be looked at.
+bool known_value(FnCg* c, Operand o, TypeId type, u32* budget, i64* out) {
+    if (const_int(c, o, type, out)) return true;
+    if (!is_value(o) || *budget == 0) return false;
+    --*budget;
+    u32 at = op_payload(o) - 1;
+    const Inst& inst = c->insts[at];
+    i64 a = 0, b = 0;
+    switch (inst.op) {
+        case OP_ICMP: {
+            if (!known_value(c, inst.a, inst.type, budget, &a) || !known_value(c, inst.b, inst.type, budget, &b)) return false;
+            // (Sign-extended, both keep their order as unsigned numbers too.)
+            u64 ua = static_cast<u64>(a), ub = static_cast<u64>(b);
+            bool holds = false;
+            switch (inst.sub) {
+                case P_EQ: holds = a == b; break;
+                case P_NE: holds = a != b; break;
+                case P_UGT: holds = ua > ub; break;
+                case P_UGE: holds = ua >= ub; break;
+                case P_ULT: holds = ua < ub; break;
+                case P_ULE: holds = ua <= ub; break;
+                case P_SGT: holds = a > b; break;
+                case P_SGE: holds = a >= b; break;
+                case P_SLT: holds = a < b; break;
+                case P_SLE: holds = a <= b; break;
+                default: return false;
+            }
+            *out = holds ? -1 : 0;
+            return true;
+        }
+        case OP_XOR: case OP_AND: case OP_OR:
+            if (!known_value(c, inst.a, inst.type, budget, &a) || !known_value(c, inst.b, inst.type, budget, &b)) return false;
+            *out = inst.op == OP_XOR ? a ^ b : inst.op == OP_AND ? a & b : a | b;
+            return true;
+        case OP_PHI: {
+            // The same from every block that can go to this one.
+            const u32* from = c->extra + inst.a;
+            u32 found = 0;
+            for (u32 e = 0; e < inst.b; e++) {
+                const Inst& t = terminator(c, from[2 * e + 1]);
+                u32 to = 0;
+                if (t.op == OP_CONDBR && branch_target(c, t, budget, &to) && to != c->block_of[at]) continue;
+                if (!known_value(c, from[2 * e], inst.type, budget, &b) || (found++ != 0 && a != b)) return false;
+                a = b;
+            }
+            *out = a;
+            return found != 0;
+        }
+        default: return false;
+    }
+}
+
+bool branch_target(FnCg* c, const Inst& t, u32* budget, u32* to) {
+    i64 holds = 0;
+    if (!known_value(c, t.a, T_I1, budget, &holds)) return false;
+    *to = holds & 1 ? t.b : t.type;
+    return true;
+}
+
+}  // namespace
+
+bool known_branch(FnCg* c, const Inst& t, u32* to) {
+    u32 budget = 24;
+    return branch_target(c, t, &budget, to);
+}
+
 bool is_undef(FnCg* c, Operand o) {
     if (op_kind(o) != OPK_CONST) return false;
     u8 kind = c->m->consts[op_payload(o)].kind;
@@ -633,8 +705,8 @@ void enter_block(FnCg* c) {
         // (Its one predecessor must be the block just generated.)
         u32 before = c->order[c->at - 1];
         const Inst& t = c->insts[c->blocks[before].first_inst + c->blocks[before].inst_count - 1];
-        follows = (t.op == OP_BR && t.a == c->block) || (t.op == OP_CONDBR && (t.b == c->block || t.type == c->block)) ||
-                  (t.op == OP_INVOKE && reinterpret_cast<const CallWords*>(c->extra + t.a)->normal == c->block);
+        follows = (t.op == OP_BR && t.a == c->block) || (t.op == OP_INVOKE && reinterpret_cast<const CallWords*>(c->extra + t.a)->normal == c->block);
+        if (t.op == OP_CONDBR) visit_successors(c, t, [&](u32 to) { follows |= to == c->block; });
     }
     for (u32 left = TEMP_GPRS | TEMP_XMMS; left; left &= left - 1) {
         u32 r = static_cast<u32>(std::countr_zero(left));
@@ -677,10 +749,8 @@ void gen_condbr(FnCg* c, const Inst& inst) {
         jump_to_block(c, yes);
         return;
     }
-    i64 known = 0;
-    if (const_int(c, inst.a, T_I1, &known)) {
-        // (The other block may still be reached from elsewhere, so it is generated all the same.)
-        u32 to = known & 1 ? yes : no;
+    if (u32 to = 0; known_branch(c, inst, &to)) {
+        consume(c, inst.a);
         gen_edge(c, to);
         jump_to_block(c, to);
         return;

@@ -1620,6 +1620,7 @@ bool deduce_from_argument(Deduction* d, QualType param, const Expr& arg) {
         bool any_template = pct.d != 0 && s->p->decls.data[s->insts.data[pct.d].tmpl].kind == DeclKind::TemplateTemplateParam;
         TArg first[kMaxParams];  // plain-data-ok: copied from the slots when a base gives a deduction
         bool found = false;
+        Entity first_base = {};
         Entity stack[64] = {};
         u32 count = 0;
         stack[count++] = Entity{fct.a, fct.d};
@@ -1638,11 +1639,23 @@ bool deduce_from_argument(Deduction* d, QualType param, const Expr& arg) {
                         // (Two bases that give different arguments: no deduction, [temp.deduct.call]/4.3.)
                         if (!found) {
                             std::memcpy(static_cast<void*>(first), d->slots, sizeof(first));
+                            first_base = Entity{bases[i].decl, bases[i].inst};
                             found = true;
                         } else if (std::memcmp(first, d->slots, sizeof(first)) != 0) {
-                            std::memcpy(static_cast<void*>(d->slots), saved, sizeof(saved));
-                            d->ambiguous_base = true;
-                            return false;
+                            // (Of two that are bases of one another the more derived one is deduced from, [temp.deduct.call]/4.3, CWG 2303.)
+                            bool is_base = false;
+                            Why base_why = Why::None;
+                            const Entity here = Entity{bases[i].decl, bases[i].inst};
+                            if (is_base_of(s, here, first_base, &is_base, &base_why, 0) && is_base) {
+                                // (the one kept is the more derived: nothing to change)
+                            } else if (is_base_of(s, first_base, here, &is_base, &base_why, 0) && is_base) {
+                                std::memcpy(static_cast<void*>(first), d->slots, sizeof(first));
+                                first_base = here;
+                            } else {
+                                std::memcpy(static_cast<void*>(d->slots), saved, sizeof(saved));
+                                d->ambiguous_base = true;
+                                return false;
+                            }
                         }
                     }
                     std::memcpy(static_cast<void*>(d->slots), saved, sizeof(saved));

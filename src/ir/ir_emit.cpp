@@ -472,6 +472,7 @@ struct Emit {
     Str variable_counts[32];   //   and how many elements it was evaluated to where it was declared
     u32 variable_count;
     u32 temp_count;
+    u32 temp_floor;  // the temporaries below this one wait for an expression the statements being generated are inside (a statement expression's)
     u32 loop_clean[64];    // by loop or switch: how many of clean_at were alive when it began (a break leaves those)
     u32 continue_clean[64];  //   and how many when the loop a continue goes back to began
     u32 conditional;       // > 0: generating something that may not be evaluated, where a temporary
@@ -4187,7 +4188,7 @@ void push_temp(Emit* e, Str address, QualType type) {
 // The end of an expression that is not part of another: its temporaries are destroyed, last
 // made first.
 void flush_temps(Emit* e) {
-    while (e->temp_count != 0 && e->why == nullptr) {
+    while (e->temp_count > e->temp_floor && e->why == nullptr) {
         --e->temp_count;
         if (e->terminated) continue;
         Str flag = e->stacks.temp_flag[e->temp_count];
@@ -4216,7 +4217,7 @@ void flush_temps(Emit* e) {
         branch(e, done);
         begin_block(e, done);
     }
-    e->temp_count = 0;
+    e->temp_count = e->temp_floor;
     eh_mark(e);
 }
 
@@ -16563,9 +16564,10 @@ static Val statement_expr(Emit* e, u32 node) {
     u32 last = stmt_expr_value(p, node);
     Expr typed = body_expr(&e->typer, node);
     if (block == 0 || typed.type == 0) return fail(e, "a statement expression with no type");
-    // (Its statements end the temporaries made before them, as each full expression does: none
-    // that need ending may be waiting.)
-    if (e->temp_count != 0) return fail(e, "a statement expression after temporaries with destructors");
+    // (Its statements end the temporaries made inside them, as each full expression does, not
+    // those of the expression it is in: they wait below temp_floor.)
+    u32 floor_was = e->temp_floor;
+    e->temp_floor = e->temp_count;
     if (e->scope_depth == 256) return fail(e, "statements nested this deep");
     u32 alive = e->clean_count;
     e->scope_clean[e->scope_depth] = e->clean_count;
@@ -16607,7 +16609,7 @@ static Val statement_expr(Emit* e, u32 node) {
             result.is_lvalue = true;
             if (needs_destruction(s, typed.type, 0)) {
                 // (The temporary its expression made, now not that expression's to end.)
-                if (e->temp_count == 0 || e->stacks.temp_flag[e->temp_count - 1].len != 0 || !str_eq(e->stacks.temp_at[e->temp_count - 1], made.text)) {
+                if (e->temp_count <= e->temp_floor || e->stacks.temp_flag[e->temp_count - 1].len != 0 || !str_eq(e->stacks.temp_at[e->temp_count - 1], made.text)) {
                     fail(e, "a statement expression whose value is an object of this type");
                 } else {
                     --e->temp_count;
@@ -16622,6 +16624,7 @@ static Val statement_expr(Emit* e, u32 node) {
         expr(e, last);
     }
     flush_temps(e);
+    e->temp_floor = floor_was;
     --e->scope_depth;
     if (e->why != nullptr) return Val{};
     if (!e->terminated) destroy_down_to(e, alive);
@@ -19624,7 +19627,7 @@ void declare_local_inner(Emit* e, u32 decl, bool made_now) {
         }
         // (Bound to one temporary, the value of "F(G())" or "c ? F(G()) : H()": that one lives as
         // long as the reference, and the others end with the expression, made or not.)
-        for (u32 i = 0; i < e->temp_count; ++i) {
+        for (u32 i = e->temp_floor; i < e->temp_count; ++i) {
             if (!str_eq(e->stacks.temp_at[i], object.text) || e->stacks.temp_flag[i].len != 0) continue;
             Str kept_at = e->stacks.temp_at[i];
             QualType kept_type = e->stacks.temp_type[i];
@@ -19642,14 +19645,14 @@ void declare_local_inner(Emit* e, u32 decl, bool made_now) {
             return;
         }
         // A temporary a reference is bound to lives as long as the reference.
-        for (u32 i = 0; i < e->temp_count; ++i) {
+        for (u32 i = e->temp_floor; i < e->temp_count; ++i) {
             if (e->stacks.temp_flag[i].len != 0) {
                 fail(e, "a reference bound to a temporary that may not have been made");
                 return;
             }
             push_clean(e, e->stacks.temp_at[i], e->stacks.temp_type[i]);
         }
-        e->temp_count = 0;
+        e->temp_count = e->temp_floor;
         eh_mark(e);
         return;
     }

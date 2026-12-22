@@ -13,6 +13,7 @@ parts are, what is not generated yet, and how it is tested.
 | `cg_scalar.cpp`, `cg_memory.cpp`, `cg_call.cpp` | Integers and floats; loads, stores, atomics and block copies; calls, returns and variable arguments |
 | `cg_vector.cpp`, `cg_wide.cpp`, `cg_lane.cpp` | Vectors of 128 bits; integers over 64 bits and aggregates; everything else, a lane at a time |
 | `cg_intrinsic.cpp`, `cg_x86.cpp` | `llvm.*` and `llvm.x86.*` |
+| `cg_asm.cpp`, `asm_text.cpp` | Inline assembly: its operands and registers; the assembler for its text |
 | `x64.h`, `x64.cpp` | The encoder: a function for each shape of instruction |
 | `coff.h`, `coff.cpp` | The object writer: sections, COMDATs, symbols, relocations, `.pdata` and `.xdata` |
 | `compile.cpp` | The command: many modules in one run, each `module.ll -o object.obj` |
@@ -28,7 +29,10 @@ written.
   an exception pass through a function, are always written.
 - **`llvm.eh.recoverfp` and `llvm.localescape`**, which `__except` filters use.
 - **Coroutines** (`llvm.coro.*`).
-- **Inline assembly with text in it.** An empty one, used as a barrier, is accepted.
+- **Inline assembly that names an instruction the assembler does not know.** It knows both dialects
+  and the integer, SSE to SSE4.2, AES, SHA and x87 instructions in the table of `asm_text.cpp`; the
+  error names the one that is missing. Not there: VEX and EVEX forms, MMX, the address of a symbol
+  as a 32-bit constant or beside a register, and `asm goto`.
 - **Calling conventions that are not Windows ones** (`swiftcall`, `preserve_none`, `sysv_abi`, `__regcall`).
 - **Rare forms:** `inalloca` arguments, atomic operations on 128-bit integers other than compare
   and exchange, `llvm.frexp` and some types of `llvm.is.fpclass`.
@@ -50,7 +54,8 @@ python3 tools/backend/fuzz.py run --tools ~/fuzz-tools --work /tmp/fuzz --good l
 
 - **The encoder.** `tests/backend/encoder_forms.cpp` writes every instruction form the generator
   uses, with every register where one can stand and every way to name memory: 137,580 instructions,
-  each beside the text it should be. `encoder_test.py` has LLVM's `llvm-mc` disassemble the bytes and
+  each beside the text it should be. `asm_forms.txt` has 3,061 more, which the assembler of inline
+  assembly reads. `encoder_test.py` has LLVM's `llvm-mc` disassemble the bytes and
   compares. **An instruction added to the generator is added there too.**
 - **Objects.** `compare_objects.py` compares everything in the object that does not follow from the
   code with LLVM's object: data bytes, relocations, sections, COMDATs, symbols.

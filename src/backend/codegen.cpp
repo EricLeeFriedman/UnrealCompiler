@@ -1089,6 +1089,7 @@ void scan_calls(FnCg* c) {
         }
         if (inst.op != OP_CALL && inst.op != OP_INVOKE) continue;
         const CallWords* call = reinterpret_cast<const CallWords*>(c->extra + inst.a);
+        if (const Str* text = called_asm(c, call)) scan_inline_asm(c, inst, call, reinterpret_cast<const CallArg*>(c->extra + inst.a + CALL_WORDS), *text);
         if (op_kind(call->callee) == OPK_GLOBAL && returns_twice_name(symbol_name(m, op_payload(call->callee)))) c->returns_twice = true;
         if (call->fn_attrs && (m->fn_attrs[call->fn_attrs].flags & FA_RETURNS_TWICE)) c->returns_twice = true;
         if (inst.flags & CALL_FORWARDS_VARARGS) c->forwards_arguments = true;
@@ -1129,6 +1130,12 @@ bool gen_function(Codegen* cg, Module* m, u32 index, FnCg* keep, CodegenError* e
     scan_calls(&c);
     c.outgoing = c.frame_size = outgoing_size(&c);
     analyze(&c);
+    // A naked function is its assembly and nothing else, which has a stack frame if it wants one.
+    bool naked = m->fn_attrs[m->symbols[c.f->symbol].attrs].flags & FA_NAKED;
+    if (naked) {
+        c.dynamic_stack = c.has_calls = false;
+        c.saved = c.outgoing = c.frame_size = 0;
+    }
     if (c.dynamic_stack) c.saved |= reg_bit(RBP);
     for (const BlockLabel& taken : cg->taken_blocks) {
         if (taken.symbol == c.f->symbol) c.block_flags[taken.block] |= BF_ADDRESS;
@@ -1147,7 +1154,7 @@ bool gen_function(Codegen* cg, Module* m, u32 index, FnCg* keep, CodegenError* e
             v->flags |= VF_IN_MEM;
         }
     }
-    if (!c.failed) gen_arguments(&c);
+    if (!c.failed && !naked) gen_arguments(&c);
     for (c.at = 0; c.at < c.order_count && !c.failed; c.at++) {
         c.block = c.order[c.at];
         c.block_start[c.block] = asm_at(&c.a);
@@ -1169,6 +1176,7 @@ bool gen_function(Codegen* cg, Module* m, u32 index, FnCg* keep, CodegenError* e
         for (u32 b = 0; b < c.f->block_count; b++) {
             if (c.position[b] == ~0u) c.block_start[b] = asm_at(&c.a);
         }
+        if (naked && (c.frame_size || c.saved)) cg_fail(&c, "a naked function with something in it that needs a frame");
         finish_frame(&c);
         asm_bind(&c.a, c.epilogue);
         if (c.epilogue_used) {

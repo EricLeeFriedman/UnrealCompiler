@@ -73,8 +73,8 @@ COMPONENTS = {
     "cc": (["src/server/cc_compile.cpp", "src/server/cc_share.cpp"], ["server_core", "sema", "ir"]),
     # Our own backend (docs/backend.md): the IR, its reader, printer and verifier.
     "backend": (["src/backend/" + f for f in ("ir.cpp", "ir_print.cpp", "ir_read.cpp", "ir_verify.cpp", "interp.cpp", "coff.cpp",
-                                              "compile.cpp", "x64.cpp", "codegen.cpp", "cg_analyze.cpp", "cg_call.cpp", "cg_intrinsic.cpp",
-                                              "cg_lane.cpp", "cg_memory.cpp", "cg_scalar.cpp", "cg_vector.cpp", "cg_wide.cpp", "cg_x86.cpp")], ["base"]),
+                                              "compile.cpp", "x64.cpp", "codegen.cpp", "cg_analyze.cpp", "cg_asm.cpp", "cg_call.cpp", "cg_intrinsic.cpp",
+                                              "asm_text.cpp", "cg_lane.cpp", "cg_memory.cpp", "cg_scalar.cpp", "cg_vector.cpp", "cg_wide.cpp", "cg_x86.cpp")], ["base"]),
     "exec_core": (["src/exec/" + f for f in ("cmdline.cpp", "graph.cpp", "history.cpp", "json.cpp", "pch_images.cpp",
                                              "report.cpp", "run.cpp", "sys_posix.cpp", "sys_win32.cpp", "uba.cpp")],
                   ["server_core", "base"]),

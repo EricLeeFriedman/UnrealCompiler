@@ -260,7 +260,10 @@ u32 outgoing_size(FnCg* c) {
             case OP_CALL: case OP_INVOKE: {
                 const CallWords* call = reinterpret_cast<const CallWords*>(c->extra + inst.a);
                 const CallArg* args = reinterpret_cast<const CallArg*>(c->extra + inst.a + CALL_WORDS);
-                if (op_kind(call->callee) == OPK_CONST && m->consts[op_payload(call->callee)].kind == CK_ASM) break;
+                if (const Str* text = called_asm(c, call)) {
+                    calls |= inline_asm_calls(*text);
+                    break;
+                }
                 if (u32 which = called_intrinsic(c, call)) {
                     calls |= intrinsic_calls(which);
                     break;
@@ -303,8 +306,8 @@ void gen_call(FnCg* c, u32 i, const Inst& inst) {
     Module* m = c->m;
     const CallWords* call = reinterpret_cast<const CallWords*>(c->extra + inst.a);
     const CallArg* args = reinterpret_cast<const CallArg*>(c->extra + inst.a + CALL_WORDS);
-    if (op_kind(call->callee) == OPK_CONST && m->consts[op_payload(call->callee)].kind == CK_ASM) {
-        gen_inline_asm(c, i, inst, call, args, m->asms[static_cast<u32>(m->consts[op_payload(call->callee)].bits)]);
+    if (const Str* text = called_asm(c, call)) {
+        gen_inline_asm(c, i, inst, call, args, *text);
         return;
     }
     if (u32 which = called_intrinsic(c, call)) {

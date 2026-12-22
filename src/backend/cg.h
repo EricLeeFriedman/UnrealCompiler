@@ -1,6 +1,6 @@
 // Inside the code generator: the state of the function being generated, and what its files
 // (codegen.cpp, cg_analyze.cpp, cg_scalar.cpp, cg_memory.cpp, cg_call.cpp, cg_intrinsic.cpp,
-// cg_vector.cpp, cg_wide.cpp, cg_lane.cpp, cg_x86.cpp) call in each other. The design is described at the top of codegen.cpp.
+// cg_vector.cpp, cg_wide.cpp, cg_lane.cpp, cg_x86.cpp, cg_asm.cpp) call in each other. The design is described at the top of codegen.cpp.
 #pragma once
 
 #include "backend/codegen.h"
@@ -396,11 +396,23 @@ inline u32 called_intrinsic(const FnCg* c, const CallWords* call) {
 void gen_intrinsic(FnCg* c, u32 i, const Inst& inst, const CallWords* call, const CallArg* args, u32 which);
 bool gen_x86_intrinsic(FnCg* c, u32 i, const Inst& inst, const CallWords* call, const CallArg* args, u32 entry);
 u32 find_x86_intrinsic(Str name);  // `name` is what comes after "llvm.x86."; ~0: not one we generate
-void gen_inline_asm(FnCg* c, u32 i, const Inst& inst, const CallWords* call, const CallArg* args, Str text);
 // True for an intrinsic that turns into a call of a library function, or may.
 bool intrinsic_calls(u32 which);
 // True for one that does nothing with its arguments, which are then not uses.
 bool intrinsic_ignores_arguments(u32 which);
+
+// ---- inline assembly (cg_asm.cpp) -----------------------------------------------------------------
+
+// `text`: the assembly and its constraints, as LLVM writes them.
+void gen_inline_asm(FnCg* c, u32 i, const Inst& inst, const CallWords* call, const CallArg* args, Str text);
+// Before anything is generated: which callee-saved registers it changes.
+void scan_inline_asm(FnCg* c, const Inst& inst, const CallWords* call, const CallArg* args, Str text);
+bool inline_asm_calls(Str text);  // it may call something, which needs a frame
+// The assembly a call "calls", or null.
+inline const Str* called_asm(const FnCg* c, const CallWords* call) {
+    if (op_kind(call->callee) != OPK_CONST || c->m->consts[op_payload(call->callee)].kind != CK_ASM) return nullptr;
+    return &c->m->asms[static_cast<u32>(c->m->consts[op_payload(call->callee)].bits)];
+}
 
 // ---- the function (codegen.cpp) -------------------------------------------------------------------
 

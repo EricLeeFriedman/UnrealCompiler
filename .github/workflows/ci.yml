@@ -800,9 +800,7 @@ jobs:
       - name: "Data sections, symbols and relocations against LLVM's, on the recorded modules that compile"
         if: always()
         run: |
-          # (The suite gives functions with inline assembly to LLVM; as whole modules these four are not ours yet.)
-          grep -vxE 'assembly_with_several_outputs_and_named_registers|gnu_inline_assembly|msvc_intrinsics_declared_by_intrin_h_are_instructions|msvc_intrinsics_with_no_function_in_the_runtime' \
-            tests/conformance/baseline/backend-cases.ours.txt | sed 's|.*|tests/ir/cases/&.ll|' > modules.txt
+          sed 's|.*|tests/ir/cases/&.ll|' tests/conformance/baseline/backend-cases.ours.txt > modules.txt
           python3 tools/backend/compare_objects.py -j 4 --command "compile --no-handlers" --backend build/bin/ucc-backend --clang "$PWD/llvm/bin/clang" --work compare-work @modules.txt
       - name: Fuzz our backend against LLVM -O2
         if: always()

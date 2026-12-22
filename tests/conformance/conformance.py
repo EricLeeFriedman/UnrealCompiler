@@ -1165,8 +1165,8 @@ MIXED_SEED = 1
 
 
 def functions_with_assembly(module):
-    """The functions of a split_module.Module that hold inline assembly with text, which our own
-    backends do not read, and that can move to another module."""
+    """The functions of a split_module.Module that hold inline assembly with text, which the
+    interpreter does not read, and that can move to another module."""
     movable = set(module.movable())
     return [f.plain for f in module.functions() if f.plain in movable and
             any(m.group(1) not in ASSEMBLY_INTERPRETED for line in module.lines[f.first:f.last] for m in ASSEMBLY.finditer(line))]
@@ -1182,7 +1182,7 @@ def mixed_pieces(args, folder, modules):
         try:
             module = split_module.Module(text)
             chosen = split_module.half(module, MIXED_SEED)
-            if args.candidate in OUR_OWN and " asm " in text:
+            if args.candidate == backends.INTERP_BACKEND and " asm " in text:
                 held = set(functions_with_assembly(module))
                 chosen = [name for name in chosen if name not in held]
             rest_text, chosen_text = module.split(chosen) if chosen else (text, "")
@@ -1202,19 +1202,20 @@ def mixed_pieces(args, folder, modules):
     return pieces, None, None
 
 
-# `asm "text", "constraints"` in a call, with the words that may stand before the text.
-# The backends that are ours: neither has a reader of assembly text.
+# The backends that are ours. The interpreter has no reader of assembly text.
 OUR_OWN = (backends.INTERP_BACKEND, backends.OUR_BACKEND)
+# `asm "text", "constraints"` in a call, with the words that may stand before the text.
 ASSEMBLY = re.compile(r'\basm\s+(?:(?:sideeffect|alignstack|inteldialect|unwind)\s+)*"([^"]*)"')
 # The assembly the interpreter does itself: none (clang's way to hide a value from the optimiser) and `nop`.
 ASSEMBLY_INTERPRETED = ("", "nop")
 
 
 def assembly_pieces(args, folder, modules):
-    """[(module path, backend)] for the interpreter and our code generator: they work on IR, and the
-    text of inline assembly is the machine's own, which no reading of the IR gives a meaning to. So a function
-    that holds assembly with text is compiled by the reference backend, in a module of its own
-    (tools/backend/split_module.py), and ours does everything else of the program and calls it. A module with no such function, or whose function cannot move, stays whole."""
+    """[(module path, backend)] for the interpreter: it works on IR, and the text of inline
+    assembly is the machine's own, which no reading of the IR gives a meaning to. So a function that
+    holds assembly with text is compiled by the reference backend, in a module of its own
+    (tools/backend/split_module.py), and the interpreter does everything else of the program and calls
+    it. A module with no such function, or whose function cannot move, stays whole."""
     pieces = []
     for i, path in enumerate(modules):
         text = open(path, encoding="utf-8", errors="surrogateescape", newline="").read()
@@ -1266,7 +1267,7 @@ def compare_backends(args, folder, modules, entry=None, extra_objects=(), tag=""
             pieces, status, detail = mixed_pieces(args, folder, modules)
             if status:
                 return status, detail
-        elif side == "cand" and args.candidate in OUR_OWN:
+        elif side == "cand" and args.candidate == backends.INTERP_BACKEND:
             pieces = assembly_pieces(args, folder, modules)
         for i, (module, piece_backend) in enumerate(pieces):
             obj = os.path.join(folder, f"{tag}{side}{i}.obj")

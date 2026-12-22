@@ -18,7 +18,8 @@ filters.
 
 What is not compared, as it follows from the code: the bytes and relocations of code, unwind
 tables (.pdata, .xdata) and the labels for them, functions that are always inlined, the constants code reads (__real@..., what stands before the variables in
-.rdata, or what is thrown in .xdata), the functions of the runtime library code calls without the module naming them (memset), .llvm_addrsig, debug sections,
+.rdata, or what is thrown in .xdata), the functions of the runtime library code calls without the module naming them (memset),
+whether the parts of a coroutine are in its COMDAT (ours are, LLVM's are not), the names of the coroutine that does nothing, .llvm_addrsig, debug sections,
 the order of sections and symbols, the time stamp.
 
 Options:
@@ -58,6 +59,10 @@ CODE_FUNCTIONS = re.compile(r"\?(dtor|catch|catch_dtor|filt|fin)\$|.*\.(resume|d
 
 # (Names LLVM gives the funclets of a function, which nothing refers to; ours have none.)
 FUNCLET_NAMES = re.compile(r"\?(dtor|catch|catch_dtor)\$")
+# The parts a coroutine is split into. LLVM leaves them outside the coroutine's COMDAT, and ours are in it.
+COROUTINE_PARTS = re.compile(r".*\.(resume|destroy|cleanup)$")
+# The coroutine that does nothing: LLVM's names for it are private.
+NOOP_COROUTINE = re.compile(r"(\.L)?(__NoopCoro_ResumeDestroy|NoopCoro\.Frame\.Const)$")
 
 
 class BadObject(Exception):
@@ -345,6 +350,8 @@ class Comparison:
                 extra = b[len(a):]
                 if not a and all(code_constants(s) for s in b) or (not a and self.only_code_constants(b, self.theirs)):
                     continue
+                if not b and all(s.flags & CODE and s.symbols and all(COROUTINE_PARTS.match(y.name) for y in s.symbols) for s in a):
+                    continue
                 if not b and (all(s.leader in self.optional for s in a) or self.only_code_constants(a, self.ours)):
                     continue
                 self.differ("section %s: %d, LLVM %d%s", identity, len(a), len(b),
@@ -399,6 +406,8 @@ class Comparison:
         addend = int.from_bytes(s.data[at:at + size], "little", signed=True)
         y = obj.symbols[index]
         name = symbol_name(y.name)
+        if NOOP_COROUTINE.match(name):
+            name = name.removeprefix(".L")
         if y.is_section:
             t = obj.sections[y.section]
             name = "(%s)" % t.identity
@@ -487,7 +496,9 @@ class Comparison:
         ours, theirs = self.symbol_table(self.ours, None), self.symbol_table(self.theirs, self.shift)
         for name in sorted(set(ours) | set(theirs)):
             a, b = ours.get(name), theirs.get(name)
-            if a == b:
+            if a == b or NOOP_COROUTINE.match(name):
+                continue
+            if a and b and COROUTINE_PARTS.match(name) and [x[1:] for x in a] == [x[1:] for x in b]:
                 continue
             if not a and self.stubs and (CODE_FUNCTIONS.match(name) or all(x[0] == "undefined" for x in b)):
                 continue

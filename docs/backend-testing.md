@@ -331,8 +331,8 @@ at `-O2`:
 - **Functions with inline assembly** are ours too; only the interpreter hands them to the reference.
 
 `tools/backend/compare_objects.py` compares the same objects with LLVM's: data bytes, relocations,
-sections and symbols are the same in every recorded module and C program that compiles, but for five modules with
-coroutines, which LLVM's own passes name and place differently. Of 463 modules spread evenly over the UE compile suite,
+sections and symbols are the same in every recorded module and C program that compiles. (The
+parts of a coroutine are in its COMDAT in ours and outside it in LLVM's, which the tool allows.) Of 463 modules spread evenly over the UE compile suite,
 449 are the same as LLVM's too, exception tables included. The other 14 have clean-ups for calls behind a branch on a
 constant that is never taken, which LLVM leaves out: with those branches folded in the module, all 14 are the same.
 

@@ -1,0 +1,7 @@
+template <class D> struct Base {};
+template <class T> T* f(Base<T>&);
+struct A : Base<A> {};
+struct Two : Base<Two>, Base<A> {};
+struct Deep : A {};
+template <class T> constexpr int ok() { return requires(T& t) { f(t); } ? 1 : 0; }
+int run() { return ok<A>() * 100 + ok<Two>() * 10 + ok<Deep>(); }

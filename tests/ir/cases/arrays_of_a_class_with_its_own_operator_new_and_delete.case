@@ -1,0 +1,32 @@
+typedef unsigned long long size_t;
+extern "C" void* malloc(size_t);
+extern "C" void free(void*);
+int g_log;
+struct Plain {
+    Plain() : v(1) {}
+    int v;
+    void* operator new[](size_t n) { g_log = g_log * 10 + 1; return malloc(n); }
+    void operator delete[](void* p) { g_log = g_log * 10 + 2; free(p); }
+};
+struct Counted {
+    ~Counted() {}
+    int v;
+    void* operator new[](size_t n) { g_log = g_log * 10 + 4; return malloc(n); }
+    void operator delete[](void* p) { g_log = g_log * 10 + 5; free(p); }
+};
+struct Only {
+    ~Only() {}
+    void* operator new[](size_t n) { g_log = g_log * 10 + 6; return malloc(n); }
+    void operator delete[](void* p, size_t n) { g_log = g_log * 10 + 7 + int(n == 3 * sizeof(Only) + 8); free(p); }
+};
+int run() {
+    unsigned n = 3;
+    Plain* a = new Plain[n];
+    Counted* b = new Counted[n];
+    Only* c = new Only[n];
+    int r = a[0].v;
+    delete[] a;
+    delete[] b;
+    delete[] c;
+    return r + g_log;
+}

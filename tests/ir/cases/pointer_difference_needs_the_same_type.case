@@ -1,0 +1,8 @@
+struct B {};
+struct D : B {};
+struct U {};
+template <class P, class Q> constexpr int sub() { return requires(P p, Q q) { p - q; } ? 1 : 0; }
+int run() {
+  return sub<B*, B*>() * 100000 + sub<const B*, B*>() * 10000 + sub<B*, D*>() * 1000 + sub<D*, B*>() * 100 + sub<B*, U*>() * 10 + sub<int*, long*>() +
+         sub<int*, int>() * 2 + sub<volatile int*, const int*>() * 20;
+}

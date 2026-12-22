@@ -1,0 +1,8 @@
+int f(double (a)) {
+    int (*g)(int(a));
+    int (*h)(int(a), int);
+    g = 0;
+    h = 0;
+    return (g == 0) + (h == 0) + int(a);
+}
+int run() { return f(3.0); }

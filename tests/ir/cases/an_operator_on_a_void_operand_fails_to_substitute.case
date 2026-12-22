@@ -1,0 +1,18 @@
+// A built-in operator on an operand of type void is ill-formed: "!f()" of a function that
+// returns void is no expression, so a requires-expression or a SFINAE context that has it is false
+// (MSVC STL not_fn with a callable whose non-const call returns void).
+template <class C> concept can_negate = requires(C&& f) { !f(); };
+template <class C> concept can_plus = requires(C&& f) { +f(); };
+template <class C> concept can_deref = requires(C&& f) { *f(); };
+struct Returns_void { void operator()() {} };
+struct Returns_bool { bool operator()() const { return true; } };
+struct Returns_int { int operator()() const { return 1; } };
+int run() {
+  int r = 0;
+  r += can_negate<Returns_void&> ? 1 : 0;
+  r += can_negate<const Returns_bool&> ? 2 : 0;
+  r += can_plus<Returns_void&> ? 4 : 0;
+  r += can_plus<const Returns_int&> ? 8 : 0;
+  r += can_deref<const Returns_int&> ? 16 : 0;
+  return r;
+}

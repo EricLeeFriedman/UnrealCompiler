@@ -371,6 +371,15 @@ QualType class_param_type(Sema* s, u32 param, QualType type, const TArg& in, u32
     bool outside = false;
     u32 owner = owner_inst(s, named, parent, &outside);
     if (outside) return 0;
+    if (in.reserved == kArgBraced) {
+        // "{}" for "template <A V>": made of no arguments, as "A{}" is, [temp.arg.nontype]/1.
+        u32 list = static_cast<u32>(in.value & 0xFFFFFFFFu);
+        if (list == 0 || p->nodes.data[list].kind != NodeKind::InitList || p->nodes.data[list].first != 0) return 0;
+        // (Nothing is deduced from no argument: the class with its parameters' defaults and packs empty, where that is valid.)
+        if (class_deduction_fails(s, template_key(s, named), owner, nullptr, 0)) return 0;
+        QualType made = apply_template(s, template_key(s, named), owner, nullptr, 0, name_tok);
+        return made != 0 && !is_unresolved(s, made) ? made : 0;
+    }
     Expr arg = {};
     arg.type = in.type;
     arg.category = kLvalue;
@@ -496,7 +505,8 @@ bool convert_arg(Sema* s, u32 tmpl, u32 parent, u32 param, const TArg* bound, u3
             if (in.reserved == kArgBraced) {
                 // A list in braces for a parameter of class type: the object its constructor makes of the elements.
                 TArg made = {};
-                *out = braced_object_arg(s, type, in, &made) ? made : dependent_arg(Why::Constant);
+                QualType record = type == 0 || is_unresolved(s, type) ? class_param_type(s, param, type, in, parent) : type;
+                *out = braced_object_arg(s, record, in, &made) ? made : dependent_arg(Why::Constant);
                 return true;
             }
             if (in.reserved == kArgObject && parameter_object_arg(s, in, type, out)) return true;
@@ -3840,6 +3850,7 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
         if (written[i].reserved == kArgBraced) {
             // A list in braces, "f<{10, 20}>()": the object of the parameter's class its constructor makes of it.
             QualType record = param_kind == DeclKind::TemplateValueParam ? value_param_type(s, tmpl, parent, d.params[i], d.slots, i) : 0;
+            if (param_kind == DeclKind::TemplateValueParam && (record == 0 || is_unresolved(s, record))) record = class_param_type(s, d.params[i], record, written[i], parent);
             TArg made = {};
             if (!braced_object_arg(s, record, written[i], &made)) return -1;
             d.slots[i] = made;

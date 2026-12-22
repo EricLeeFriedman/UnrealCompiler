@@ -1446,6 +1446,16 @@ u32 declare_entity(Parser* p, DeclSpec* ds, Declarator* d, DeclCtx ctx) {
             // its declaration in the class.)
             u32 spec_scope = written_partial_specialization_scope(p, d->name_tok, scope);
             if (spec_scope != 0) scope = spec_scope;
+        } else if (p->head_count != 0 && d->template_qualifiers != 0 && d->fixed_qualifiers == d->template_qualifiers && d->has_template_args &&
+                   (d->flags & kNameIsConstructor) == 0) {
+            // ("template <> void A<char>::f<int>()" where A<char> is an explicit specialization: a member
+            // of it, which needs no head of its own, so the head is this declaration's.)
+            u32 spec_scope = written_specialization_scope(p, d->name_tok, scope);
+            if (spec_scope != 0) {
+                scope = spec_scope;
+                --d->template_qualifiers;
+                --d->fixed_qualifiers;
+            }
         }
     } else if (ds->is_friend) {
         scope = namespace_scope_around(p, scope);

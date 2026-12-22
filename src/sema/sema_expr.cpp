@@ -12883,8 +12883,13 @@ static bool head_typer(Sema* s, u32 tok, u32 fn, Env env, Typer* out) {
         t.cls = scope.owner;
         t.cls_inst = cls_inst;
         // "f(...) const -> decltype(...)": the qualifier is between the parameters and the arrow.
-        for (u32 k = tok; k > d.tok && !tok_is(s, k, Tok::RParen); --k) {
-            if (kw_at(s, k) == Kw::const_) t.is_const = true;
+        // (Past a "noexcept(...)" between the qualifier and the clause: "const& noexcept(true) requires ...".)
+        if (sx != nullptr) {
+            t.is_const = const_after_parameters(s, sx->decl_first, tok);
+        } else {
+            for (u32 k = tok; k > d.tok && !tok_is(s, k, Tok::RParen); --k) {
+                if (kw_at(s, k) == Kw::const_) t.is_const = true;
+            }
         }
         const Inst* in = cls_inst != 0 ? &s->insts.data[cls_inst] : nullptr;
         if (in == nullptr) {
@@ -17624,6 +17629,22 @@ void special_definitions(Sema* s) {
         s->special_list.push(Entity{x, *head});
         *head = static_cast<u32>(s->special_list.count);
     }
+    // (A member template's of an explicit specialization of a class template, "template <> void
+    // A<char>::f<int>()", is written against the primary's scope: also listed in each such class's.)
+    for (u32 x = 1; x < p->decls.count; ++x) {
+        const Decl& xd = p->decls.data[x];
+        if (xd.kind != DeclKind::Function || !(xd.flags & kDeclSpecialization) || xd.name == 0 || xd.scope == 0 || (xd.reserved & kFunctionInstantiation)) continue;
+        if (p->scopes.data[xd.scope].kind != ScopeKind::Class || p->scopes.data[xd.scope].owner == 0) continue;
+        u32 primary = p->scopes.data[xd.scope].owner;
+        for (u32 c = 1; c < p->decls.count; ++c) {
+            const Decl& cd = p->decls.data[c];
+            if (cd.kind != DeclKind::Class || !(cd.flags & kDeclSpecialization) || cd.own_scope == 0 || cd.own_scope == xd.scope || cd.target == 0) continue;
+            if (p->decls.data[cd.target].kind != DeclKind::ClassTemplate || p->decls.data[cd.target].target != primary || !is_explicit_specialization(s, c)) continue;
+            u32* head = s->special_defs.find_or_add((u64{cd.own_scope} << 32) | xd.name, 0);
+            s->special_list.push(Entity{x, *head});
+            *head = static_cast<u32>(s->special_list.count);
+        }
+    }
 }
 
 u32 specialized_template(Sema* s, u32 spec, u32* inst) { return specialized_member_template(s, spec, 0, inst); }
@@ -17648,11 +17669,20 @@ u32 specialized_member_template(Sema* s, u32 spec, u32 owner, u32* inst) {
     for (u32 i = 0; i < ft.c; ++i) args[i] = of_declared(s, s->type_lists.data[ft.b + i], false);
     u32 found = 0;
     u32 found_template = 0;
-    const u32* latest = p->names.find((u64{d.scope} << 32) | d.name);
+    // (Written outside the class of an explicit specialization, "template <> void A<char>::f<int>()":
+    // the member templates it specializes are in that class, not the primary template's.)
+    u32 home = d.scope;
+    if (owner != 0) {
+        u32 pattern = s->insts.data[owner].pattern;
+        if (pattern != 0 && p->decls.data[pattern].kind == DeclKind::Class && p->decls.data[pattern].own_scope != 0 && is_explicit_specialization(s, pattern)) {
+            home = p->decls.data[pattern].own_scope;
+        }
+    }
+    const u32* latest = p->names.find((u64{home} << 32) | d.name);
     u32 steps = 0;
     for (u32 x = latest != nullptr ? *latest : 0; read && x != 0 && steps < 256; x = p->decls.data[x].prev_named, ++steps) {
         const Decl& xd = p->decls.data[x];
-        if (xd.scope != d.scope || xd.kind != DeclKind::FunctionTemplate || xd.target == 0) continue;
+        if (xd.scope != home || xd.kind != DeclKind::FunctionTemplate || xd.target == 0) continue;
         u32 key = x;
         u32 made = 0;
         if (deduce_call(s, key, owner, written.data, written.count, args, ft.c, &made) != 1 || made == 0) {

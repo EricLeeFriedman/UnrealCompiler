@@ -1,0 +1,20 @@
+struct Pinned { Pinned() = default; Pinned(const Pinned&) = delete; };
+constexpr Pinned pinned_object{};
+template <class T> T&& fwd(T& t) { return static_cast<T&&>(t); }
+template <class T> T&& fwd(T&& t) { return static_cast<T&&>(t); }
+struct L2 {
+    template <class X> constexpr X&& operator()(X&& t) const noexcept { return fwd<X>(t); }
+    template <class X> void operator()(X&&) = delete;
+};
+struct R2 { template <class X> constexpr const Pinned& operator()(X&&) const noexcept { return pinned_object; } };
+struct Pl {
+    L2 l;
+    R2 r;
+    template <class T> void operator()(T&&) & = delete;
+    template <class T> decltype(auto) operator()(T&& v) & noexcept(noexcept(r(l(fwd<T>(v))))) requires requires { r(l(fwd<T>(v))); } { return r(l(fwd<T>(v))); }
+    template <class T> decltype(auto) operator()(T&& v) const& noexcept(noexcept(r(l(fwd<T>(v))))) requires requires { r(l(fwd<T>(v))); } { return r(l(fwd<T>(v))); }
+};
+constexpr bool callable_on_const() { const Pl cw{}; return requires { cw(1); }; }
+int run() {
+    return callable_on_const() * 1 + 6;
+}

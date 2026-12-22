@@ -4654,6 +4654,11 @@ static u32 pick_arrow(Sema* s, u32 found, u32* inst, u32 quals, bool* certain) {
     for (u32 x = d.prev_named; x != 0; x = p->decls.data[x].prev_named) {
         if (p->decls.data[x].scope == d.scope) return 0;  // (more than one)
     }
+    // "S* operator->(this S& self)": the only one, taking the object as its parameter.
+    if (d.kind == DeclKind::Function && has_explicit_object_param(p, found)) {
+        *certain = true;
+        return found;
+    }
     if (d.kind != DeclKind::FunctionTemplate || d.target == 0 || p->decls.data[d.target].kind != DeclKind::Function) return 0;
     u32 made = 0;
     if (deduce_call(s, found, *inst, nullptr, 0, nullptr, 0, &made) != 1) return 0;

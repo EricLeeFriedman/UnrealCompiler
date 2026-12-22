@@ -261,7 +261,7 @@ constexpr LibraryName LIBRARY[] = {
 u32 fp_operands(u32 op) {
     switch (op) {
         case LN_FMULADD: case LN_FMA: return 3;
-        case OP_FADD: case OP_FSUB: case OP_FMUL: case OP_FDIV: case OP_FREM: case OP_FCMP: case LN_COPYSIGN: case LN_MAXNUM: case LN_MINNUM: case LN_POW: case LN_ATAN2: return 2;
+        case OP_FADD: case OP_FSUB: case OP_FMUL: case OP_FDIV: case OP_FREM: case OP_FCMP: case LN_COPYSIGN: case LN_MAXIMUM: case LN_MINIMUM: case LN_MAXNUM: case LN_MINNUM: case LN_POW: case LN_ATAN2: return 2;
         default: return 1;
     }
 }
@@ -284,13 +284,13 @@ void lane_fp(FnCg* c, u32 op, u32 sub, u8 kind) {
         for (u32 k = 1; k < n; k++) x_store(a, 4, frame_mem(c, slots + static_cast<i32>(4 * k)), static_cast<Reg>(XMM0 + k));
         for (u32 k = 0; k < n; k++) {
             if (k) x_load(a, 4, XMM0, frame_mem(c, slots + static_cast<i32>(4 * k)));
-            call_runtime(c, "__extendhfsf2");
+            extend_half(c);
             x_store(a, 4, frame_mem(c, slots + static_cast<i32>(4 * k)), XMM0);
         }
         for (u32 k = 0; k < n; k++) x_load(a, 4, static_cast<Reg>(XMM0 + k), frame_mem(c, slots + static_cast<i32>(4 * k)));
         mov_rm(a, 4, RDX, frame_mem(c, slots + 12));
         lane_fp(c, op, sub, TY_FLOAT);
-        if (op != OP_FCMP) call_runtime(c, "__truncsfhf2");
+        if (op != OP_FCMP) round_to_half(c);
         return;
     }
     u32 size = kind == TY_DOUBLE ? 8 : 4;
@@ -311,11 +311,32 @@ void lane_fp(FnCg* c, u32 op, u32 sub, u8 kind) {
             x_rr(a, X_ORPS, XMM0, XMM1);
             return;
         case LN_SQRT: x_rr(a, X_SQRTPS | scalar, XMM0, XMM0); return;
+        case LN_CANONICALIZE: {
+            u64 one = size == 8 ? 0x3FF0000000000000 : 0x3F800000;
+            x_rm(a, X_MULPS | scalar, XMM0, pool_mem(pool_bytes(c, &one, size, size)));
+            return;
+        }
         case LN_FMULADD:
             x_rr(a, X_MULPS | scalar, XMM0, XMM1);
             x_rr(a, X_ADDPS | scalar, XMM0, XMM2);
             return;
         case OP_FCMP: flags_to_reg(c, fp_compare_flags(c, sub, size, XMM0, XMM1), RAX); return;
+        case LN_MAXIMUM: case LN_MINIMUM: {
+            // Unlike maxnum: a NaN is the result, and -0 is less than 0. The instruction does neither.
+            u32 differ = asm_label(a), nan = asm_label(a), end = asm_label(a);
+            x_rr(a, size == 8 ? X_UCOMISD : X_UCOMISS, XMM0, XMM1);
+            jcc_to(a, CC_P, nan);
+            jcc_to(a, CC_NE, differ);
+            x_rr(a, op == LN_MAXIMUM ? X_ANDPS : X_ORPS, XMM0, XMM1);
+            jmp_to(a, end);
+            asm_bind(a, nan);
+            x_rr(a, X_ADDPS | scalar, XMM0, XMM1);
+            jmp_to(a, end);
+            asm_bind(a, differ);
+            x_rr(a, (op == LN_MAXIMUM ? X_MAXPS : X_MINPS) | scalar, XMM0, XMM1);
+            asm_bind(a, end);
+            return;
+        }
         case LN_POWI: call_runtime(c, size == 8 ? "__powidf2" : "__powisf2"); return;
         default: break;
     }
@@ -338,16 +359,17 @@ void lane_cast(FnCg* c, u32 op, TypeId from_type, TypeId to_type) {
             return;
         case OP_FPEXT: case OP_FPTRUNC:
             if (from.kind == TY_HALF) {
-                call_runtime(c, "__extendhfsf2");
+                extend_half(c);
                 if (to.size == 8) x_rr(a, X_CVTSS2SD, XMM0, XMM0);
             } else if (to.kind == TY_HALF) {
-                call_runtime(c, from.size == 8 ? "__truncdfhf2" : "__truncsfhf2");
+                if (from.size == 8) call_runtime(c, "__truncdfhf2");
+                else round_to_half(c);
             } else {
                 x_rr(a, op == OP_FPEXT ? X_CVTSS2SD : X_CVTSD2SS, XMM0, XMM0);
             }
             return;
         case OP_FPTOSI: case OP_FPTOUI:
-            if (from.kind == TY_HALF) call_runtime(c, "__extendhfsf2");
+            if (from.kind == TY_HALF) extend_half(c);
             if (op == OP_FPTOUI && to.bits == 64) fp_to_u64(c, RAX, XMM0, from.size, RCX);
             else x_rr(a, (from.size == 8 ? X_CVTTSD2SI : X_CVTTSS2SI) | E_W, RAX, XMM0);
             return;
@@ -359,7 +381,7 @@ void lane_cast(FnCg* c, u32 op, TypeId from_type, TypeId to_type) {
                 extend_reg(c, RAX, RAX, from.bits, op == OP_SITOFP, 8);
                 x_rr(a, (to.size == 8 ? X_CVTSI2SD : X_CVTSI2SS) | E_W, XMM0, RAX);
             }
-            if (to.kind == TY_HALF) call_runtime(c, "__truncsfhf2");
+            if (to.kind == TY_HALF) round_to_half(c);
             return;
         default: cg_fail(c, "a cast (instruction kind %u)", op); return;
     }

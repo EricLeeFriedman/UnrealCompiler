@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The x64 encoder against LLVM: every instruction form the code generator writes, as bytes
 (tests/backend/encoder_forms.cpp), disassembled by llvm-mc. The text must be the instruction meant,
-operand for operand.
+operand for operand. And the assembler of inline assembly in the same way: each line of asm_forms.txt.
 
     encoder_test.py <encoder_forms>
 
@@ -29,7 +29,8 @@ def find_llvm_mc():
 
 def disassemble(llvm_mc, lines):
     """What llvm-mc reads in each line of bytes; None when it is not one instruction."""
-    r = subprocess.run([llvm_mc, "--disassemble", "--triple=x86_64-pc-windows-msvc", "--mattr=+sse4.2,+aes,+sha,+waitpkg,+lzcnt,+bmi,+crc32,+popcnt,+cx16,+pclmul,+f16c",
+    r = subprocess.run([llvm_mc, "--disassemble", "--triple=x86_64-pc-windows-msvc", "--mattr=+sse4.2,+aes,+sha,+waitpkg,+lzcnt,+bmi,+crc32,+popcnt,+cx16,+pclmul,+f16c,+adx,+movbe,+rdrnd,+rdseed,+fsgsbase,+clflushopt,"
+                        "+clwb,+xsaveopt,+rtm,+serialize,+prfchw",
                         "--output-asm-variant=1"], input="\n".join(lines) + "\n", capture_output=True, encoding="utf-8")
     # (It prints the prefix `lock` on a line of its own.)
     text = [normal(line) for line in r.stdout.replace("\tlock\n", "\tlock ").splitlines() if line.strip() and not line.strip().startswith(".")]
@@ -70,11 +71,13 @@ def main():
     if not llvm_mc:
         print("SKIPPED: no llvm-mc of LLVM 20 or later")
         return 0
-    r = subprocess.run([sys.argv[1]], capture_output=True, encoding="utf-8")
-    if r.returncode != 0:
-        print(f"{sys.argv[1]} failed: {r.stderr}")
-        return 1
-    forms = [line.split("\t") for line in r.stdout.splitlines()]
+    forms = []
+    for more in ([], [os.path.join(os.path.dirname(os.path.abspath(__file__)), "asm_forms.txt")]):
+        r = subprocess.run([sys.argv[1], *more], capture_output=True, encoding="utf-8")
+        if r.returncode != 0:
+            print(f"{sys.argv[1]} {' '.join(more)} failed: {r.stderr}")
+            return 1
+        forms += [line.split("\t") for line in r.stdout.splitlines()]
     size = 20000
     chunks = [forms[i:i + size] for i in range(0, len(forms), size)]
     with concurrent.futures.ThreadPoolExecutor(os.cpu_count()) as pool:

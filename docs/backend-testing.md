@@ -329,7 +329,7 @@ at `-O2`:
   LLVM's own levels do not agree on when mixed.
 - **Not counted for `ours`, as for the interpreter:** programs LLVM's `-O0` and `-O2` disagree on. The
   harness asks only when our result is not the reference's.
-- **Functions with inline assembly** go to the reference: our backend does not read assembly text.
+- **Functions with inline assembly** are ours too; only the interpreter hands them to the reference.
 - **The code generator does not write handlers yet**, so functions with exception handlers are generated without them
   (`--no-handlers`). The runner is ready for them.
 

@@ -280,6 +280,7 @@ UC_ASSERT_PLAIN_DATA(ParamAttr);
 enum : u32 {
     FA_NORETURN = 1, FA_RETURNS_TWICE = 2, FA_NAKED = 4, FA_NOINLINE = 8, FA_ALWAYSINLINE = 16, FA_NOUNWIND = 32,
     FA_OPTNONE = 64, FA_NOBUILTIN = 128, FA_STRICTFP = 256,
+    FA_F16C = 512, FA_AVX = 1024,  // the target features have +f16c, +avx or any later one
 };
 struct FnAttr {
     StrId text;  // the keywords and "#n" as written (a group's text is Module::attr_groups[n])
@@ -305,6 +306,7 @@ enum : u8 {
     SF_CONSTANT = 16,      // a variable that is `constant`
     SF_EXTERNALLY_INITIALIZED = 32,
     SF_NUMBERED = 64,      // named by a number (@0) in the text
+    SF_VECTORCALL = 128,   // a function called by __vectorcall, which its name in the object says too
 };
 
 // A named thing with an address: a function, a variable or an alias.
@@ -315,7 +317,7 @@ struct Symbol {
     u8 visibility;
     u8 dll;
     u8 flags;
-    u8 tls;
+    u8 tls;               // a variable's TlsModel; of an SF_VECTORCALL function: how many parameters are sret
     u8 align_log2_plus1;  // 0: not given
     u8 intrinsic;         // an Intrinsic, for a function LLVM itself defines
     TypeId type;          // a function's type, a variable's value type, an alias's value type

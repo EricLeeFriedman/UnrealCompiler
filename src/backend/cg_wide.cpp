@@ -386,7 +386,7 @@ void gen_wide_cast(FnCg* c, u32 i, const Inst& inst) {
             consume(c, inst.a);
             bool wide = to_type.size == 8;
             call_128(c, sign ? (wide ? "__floattidf" : "__floattisf") : (wide ? "__floatuntidf" : "__floatuntisf"), &x, nullptr);
-            if (to_type.kind == TY_HALF) call_runtime(c, "__truncsfhf2");
+            if (to_type.kind == TY_HALF) round_to_half(c);
             c->taken = c->locked = reg_bit(XMM0);
             def_from(c, i, XMM0);
             return;
@@ -400,7 +400,7 @@ void gen_wide_cast(FnCg* c, u32 i, const Inst& inst) {
             load_fixed(c, XMM0, inst.a, inst.b);
             consume(c, inst.a);
             spill_volatile(c);
-            if (from_type.kind == TY_HALF) call_runtime(c, "__extendhfsf2");
+            if (from_type.kind == TY_HALF) extend_half(c);
             call_runtime(c, sign ? (wide ? "__fixdfti" : "__fixsfti") : (wide ? "__fixunsdfti" : "__fixunssfti"));
             c->taken = c->locked = 0;
             x_store(a, 16, def_mem(c, i), XMM0);

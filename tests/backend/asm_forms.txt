@@ -1,0 +1,3065 @@
+# What the assembler of inline assembly is given and what LLVM reads in the bytes it writes: see
+# write_assembled in encoder_forms.cpp. Every instruction of its table, in Intel's syntax.
+nop
+pause
+cpuid
+xgetbv
+xsetbv
+rdtsc
+rdtscp
+rdpmc
+rdmsr
+wrmsr
+mfence
+lfence
+sfence
+int3
+ud2
+hlt
+cli
+sti
+cld
+std
+clc
+stc
+cmc
+lahf
+sahf
+leave
+pushf => pushfq
+pushfq
+popf => popfq
+popfq
+cbw
+cwde
+cdqe
+cwd
+cdq
+cqo
+xlatb
+syscall
+sysenter
+swapgs
+wbinvd
+invd
+clts
+monitor
+mwait
+iretq
+emms
+serialize
+xend
+xtest
+endbr64
+movsb => movsb byte ptr es:[rdi], byte ptr [rsi]
+movsw => movsw word ptr es:[rdi], word ptr [rsi]
+movsd => movsd dword ptr es:[rdi], dword ptr [rsi]
+movsq => movsq qword ptr es:[rdi], qword ptr [rsi]
+stosb => stosb byte ptr es:[rdi], al
+stosw => stosw word ptr es:[rdi], ax
+stosd => stosd dword ptr es:[rdi], eax
+stosq => stosq qword ptr es:[rdi], rax
+lodsb => lodsb al, byte ptr [rsi]
+lodsw => lodsw ax, word ptr [rsi]
+lodsd => lodsd eax, dword ptr [rsi]
+lodsq => lodsq rax, qword ptr [rsi]
+scasb => scasb al, byte ptr es:[rdi]
+scasw => scasw ax, word ptr es:[rdi]
+scasd => scasd eax, dword ptr es:[rdi]
+scasq => scasq rax, qword ptr es:[rdi]
+cmpsb => cmpsb byte ptr [rsi], byte ptr es:[rdi]
+cmpsw => cmpsw word ptr [rsi], word ptr es:[rdi]
+cmpsd => cmpsd dword ptr [rsi], dword ptr es:[rdi]
+cmpsq => cmpsq qword ptr [rsi], qword ptr es:[rdi]
+add cl, sil
+add sil, r9b
+add ah, cl
+add byte ptr [rsp + 8], sil
+add byte ptr [r13 + 4*r9 - 300], sil
+add r9b, byte ptr [r13 + 4*r9 - 300]
+add r9b, byte ptr gs:[88]
+add r9b, byte ptr [rax]
+add r9b, 5
+add byte ptr [rsp + 8], 5
+add r9b, 100
+add byte ptr [rsp + 8], 100
+add cx, si
+add si, r9w
+add word ptr [rsp + 8], si
+add word ptr [r13 + 4*r9 - 300], si
+add r9w, word ptr [r13 + 4*r9 - 300]
+add r9w, word ptr gs:[88]
+add r9w, word ptr [rax]
+add r9w, 5
+add word ptr [rsp + 8], 5
+add r9w, -3
+add word ptr [rsp + 8], -3
+add r9w, 1000
+add word ptr [rsp + 8], 1000
+add ecx, esi
+add esi, r9d
+add dword ptr [rsp + 8], esi
+add dword ptr [r13 + 4*r9 - 300], esi
+add r9d, dword ptr [r13 + 4*r9 - 300]
+add r9d, dword ptr gs:[88]
+add r9d, dword ptr [rax]
+add r9d, 5
+add dword ptr [rsp + 8], 5
+add r9d, -3
+add dword ptr [rsp + 8], -3
+add r9d, 1000
+add dword ptr [rsp + 8], 1000
+add rcx, rsi
+add rsi, r9
+add qword ptr [rsp + 8], rsi
+add qword ptr [r13 + 4*r9 - 300], rsi
+add r9, qword ptr [r13 + 4*r9 - 300]
+add r9, qword ptr gs:[88]
+add r9, qword ptr [rax]
+add r9, 5
+add qword ptr [rsp + 8], 5
+add r9, -3
+add qword ptr [rsp + 8], -3
+add r9, 1000
+add qword ptr [rsp + 8], 1000
+or cl, sil
+or sil, r9b
+or ah, cl
+or byte ptr [rsp + 8], sil
+or byte ptr [r13 + 4*r9 - 300], sil
+or r9b, byte ptr [r13 + 4*r9 - 300]
+or r9b, byte ptr gs:[88]
+or r9b, byte ptr [rax]
+or r9b, 5
+or byte ptr [rsp + 8], 5
+or r9b, 100
+or byte ptr [rsp + 8], 100
+or cx, si
+or si, r9w
+or word ptr [rsp + 8], si
+or word ptr [r13 + 4*r9 - 300], si
+or r9w, word ptr [r13 + 4*r9 - 300]
+or r9w, word ptr gs:[88]
+or r9w, word ptr [rax]
+or r9w, 5
+or word ptr [rsp + 8], 5
+or r9w, -3
+or word ptr [rsp + 8], -3
+or r9w, 1000
+or word ptr [rsp + 8], 1000
+or ecx, esi
+or esi, r9d
+or dword ptr [rsp + 8], esi
+or dword ptr [r13 + 4*r9 - 300], esi
+or r9d, dword ptr [r13 + 4*r9 - 300]
+or r9d, dword ptr gs:[88]
+or r9d, dword ptr [rax]
+or r9d, 5
+or dword ptr [rsp + 8], 5
+or r9d, -3
+or dword ptr [rsp + 8], -3
+or r9d, 1000
+or dword ptr [rsp + 8], 1000
+or rcx, rsi
+or rsi, r9
+or qword ptr [rsp + 8], rsi
+or qword ptr [r13 + 4*r9 - 300], rsi
+or r9, qword ptr [r13 + 4*r9 - 300]
+or r9, qword ptr gs:[88]
+or r9, qword ptr [rax]
+or r9, 5
+or qword ptr [rsp + 8], 5
+or r9, -3
+or qword ptr [rsp + 8], -3
+or r9, 1000
+or qword ptr [rsp + 8], 1000
+adc cl, sil
+adc sil, r9b
+adc ah, cl
+adc byte ptr [rsp + 8], sil
+adc byte ptr [r13 + 4*r9 - 300], sil
+adc r9b, byte ptr [r13 + 4*r9 - 300]
+adc r9b, byte ptr gs:[88]
+adc r9b, byte ptr [rax]
+adc r9b, 5
+adc byte ptr [rsp + 8], 5
+adc r9b, 100
+adc byte ptr [rsp + 8], 100
+adc cx, si
+adc si, r9w
+adc word ptr [rsp + 8], si
+adc word ptr [r13 + 4*r9 - 300], si
+adc r9w, word ptr [r13 + 4*r9 - 300]
+adc r9w, word ptr gs:[88]
+adc r9w, word ptr [rax]
+adc r9w, 5
+adc word ptr [rsp + 8], 5
+adc r9w, -3
+adc word ptr [rsp + 8], -3
+adc r9w, 1000
+adc word ptr [rsp + 8], 1000
+adc ecx, esi
+adc esi, r9d
+adc dword ptr [rsp + 8], esi
+adc dword ptr [r13 + 4*r9 - 300], esi
+adc r9d, dword ptr [r13 + 4*r9 - 300]
+adc r9d, dword ptr gs:[88]
+adc r9d, dword ptr [rax]
+adc r9d, 5
+adc dword ptr [rsp + 8], 5
+adc r9d, -3
+adc dword ptr [rsp + 8], -3
+adc r9d, 1000
+adc dword ptr [rsp + 8], 1000
+adc rcx, rsi
+adc rsi, r9
+adc qword ptr [rsp + 8], rsi
+adc qword ptr [r13 + 4*r9 - 300], rsi
+adc r9, qword ptr [r13 + 4*r9 - 300]
+adc r9, qword ptr gs:[88]
+adc r9, qword ptr [rax]
+adc r9, 5
+adc qword ptr [rsp + 8], 5
+adc r9, -3
+adc qword ptr [rsp + 8], -3
+adc r9, 1000
+adc qword ptr [rsp + 8], 1000
+sbb cl, sil
+sbb sil, r9b
+sbb ah, cl
+sbb byte ptr [rsp + 8], sil
+sbb byte ptr [r13 + 4*r9 - 300], sil
+sbb r9b, byte ptr [r13 + 4*r9 - 300]
+sbb r9b, byte ptr gs:[88]
+sbb r9b, byte ptr [rax]
+sbb r9b, 5
+sbb byte ptr [rsp + 8], 5
+sbb r9b, 100
+sbb byte ptr [rsp + 8], 100
+sbb cx, si
+sbb si, r9w
+sbb word ptr [rsp + 8], si
+sbb word ptr [r13 + 4*r9 - 300], si
+sbb r9w, word ptr [r13 + 4*r9 - 300]
+sbb r9w, word ptr gs:[88]
+sbb r9w, word ptr [rax]
+sbb r9w, 5
+sbb word ptr [rsp + 8], 5
+sbb r9w, -3
+sbb word ptr [rsp + 8], -3
+sbb r9w, 1000
+sbb word ptr [rsp + 8], 1000
+sbb ecx, esi
+sbb esi, r9d
+sbb dword ptr [rsp + 8], esi
+sbb dword ptr [r13 + 4*r9 - 300], esi
+sbb r9d, dword ptr [r13 + 4*r9 - 300]
+sbb r9d, dword ptr gs:[88]
+sbb r9d, dword ptr [rax]
+sbb r9d, 5
+sbb dword ptr [rsp + 8], 5
+sbb r9d, -3
+sbb dword ptr [rsp + 8], -3
+sbb r9d, 1000
+sbb dword ptr [rsp + 8], 1000
+sbb rcx, rsi
+sbb rsi, r9
+sbb qword ptr [rsp + 8], rsi
+sbb qword ptr [r13 + 4*r9 - 300], rsi
+sbb r9, qword ptr [r13 + 4*r9 - 300]
+sbb r9, qword ptr gs:[88]
+sbb r9, qword ptr [rax]
+sbb r9, 5
+sbb qword ptr [rsp + 8], 5
+sbb r9, -3
+sbb qword ptr [rsp + 8], -3
+sbb r9, 1000
+sbb qword ptr [rsp + 8], 1000
+and cl, sil
+and sil, r9b
+and ah, cl
+and byte ptr [rsp + 8], sil
+and byte ptr [r13 + 4*r9 - 300], sil
+and r9b, byte ptr [r13 + 4*r9 - 300]
+and r9b, byte ptr gs:[88]
+and r9b, byte ptr [rax]
+and r9b, 5
+and byte ptr [rsp + 8], 5
+and r9b, 100
+and byte ptr [rsp + 8], 100
+and cx, si
+and si, r9w
+and word ptr [rsp + 8], si
+and word ptr [r13 + 4*r9 - 300], si
+and r9w, word ptr [r13 + 4*r9 - 300]
+and r9w, word ptr gs:[88]
+and r9w, word ptr [rax]
+and r9w, 5
+and word ptr [rsp + 8], 5
+and r9w, -3
+and word ptr [rsp + 8], -3
+and r9w, 1000
+and word ptr [rsp + 8], 1000
+and ecx, esi
+and esi, r9d
+and dword ptr [rsp + 8], esi
+and dword ptr [r13 + 4*r9 - 300], esi
+and r9d, dword ptr [r13 + 4*r9 - 300]
+and r9d, dword ptr gs:[88]
+and r9d, dword ptr [rax]
+and r9d, 5
+and dword ptr [rsp + 8], 5
+and r9d, -3
+and dword ptr [rsp + 8], -3
+and r9d, 1000
+and dword ptr [rsp + 8], 1000
+and rcx, rsi
+and rsi, r9
+and qword ptr [rsp + 8], rsi
+and qword ptr [r13 + 4*r9 - 300], rsi
+and r9, qword ptr [r13 + 4*r9 - 300]
+and r9, qword ptr gs:[88]
+and r9, qword ptr [rax]
+and r9, 5
+and qword ptr [rsp + 8], 5
+and r9, -3
+and qword ptr [rsp + 8], -3
+and r9, 1000
+and qword ptr [rsp + 8], 1000
+sub cl, sil
+sub sil, r9b
+sub ah, cl
+sub byte ptr [rsp + 8], sil
+sub byte ptr [r13 + 4*r9 - 300], sil
+sub r9b, byte ptr [r13 + 4*r9 - 300]
+sub r9b, byte ptr gs:[88]
+sub r9b, byte ptr [rax]
+sub r9b, 5
+sub byte ptr [rsp + 8], 5
+sub r9b, 100
+sub byte ptr [rsp + 8], 100
+sub cx, si
+sub si, r9w
+sub word ptr [rsp + 8], si
+sub word ptr [r13 + 4*r9 - 300], si
+sub r9w, word ptr [r13 + 4*r9 - 300]
+sub r9w, word ptr gs:[88]
+sub r9w, word ptr [rax]
+sub r9w, 5
+sub word ptr [rsp + 8], 5
+sub r9w, -3
+sub word ptr [rsp + 8], -3
+sub r9w, 1000
+sub word ptr [rsp + 8], 1000
+sub ecx, esi
+sub esi, r9d
+sub dword ptr [rsp + 8], esi
+sub dword ptr [r13 + 4*r9 - 300], esi
+sub r9d, dword ptr [r13 + 4*r9 - 300]
+sub r9d, dword ptr gs:[88]
+sub r9d, dword ptr [rax]
+sub r9d, 5
+sub dword ptr [rsp + 8], 5
+sub r9d, -3
+sub dword ptr [rsp + 8], -3
+sub r9d, 1000
+sub dword ptr [rsp + 8], 1000
+sub rcx, rsi
+sub rsi, r9
+sub qword ptr [rsp + 8], rsi
+sub qword ptr [r13 + 4*r9 - 300], rsi
+sub r9, qword ptr [r13 + 4*r9 - 300]
+sub r9, qword ptr gs:[88]
+sub r9, qword ptr [rax]
+sub r9, 5
+sub qword ptr [rsp + 8], 5
+sub r9, -3
+sub qword ptr [rsp + 8], -3
+sub r9, 1000
+sub qword ptr [rsp + 8], 1000
+xor cl, sil
+xor sil, r9b
+xor ah, cl
+xor byte ptr [rsp + 8], sil
+xor byte ptr [r13 + 4*r9 - 300], sil
+xor r9b, byte ptr [r13 + 4*r9 - 300]
+xor r9b, byte ptr gs:[88]
+xor r9b, byte ptr [rax]
+xor r9b, 5
+xor byte ptr [rsp + 8], 5
+xor r9b, 100
+xor byte ptr [rsp + 8], 100
+xor cx, si
+xor si, r9w
+xor word ptr [rsp + 8], si
+xor word ptr [r13 + 4*r9 - 300], si
+xor r9w, word ptr [r13 + 4*r9 - 300]
+xor r9w, word ptr gs:[88]
+xor r9w, word ptr [rax]
+xor r9w, 5
+xor word ptr [rsp + 8], 5
+xor r9w, -3
+xor word ptr [rsp + 8], -3
+xor r9w, 1000
+xor word ptr [rsp + 8], 1000
+xor ecx, esi
+xor esi, r9d
+xor dword ptr [rsp + 8], esi
+xor dword ptr [r13 + 4*r9 - 300], esi
+xor r9d, dword ptr [r13 + 4*r9 - 300]
+xor r9d, dword ptr gs:[88]
+xor r9d, dword ptr [rax]
+xor r9d, 5
+xor dword ptr [rsp + 8], 5
+xor r9d, -3
+xor dword ptr [rsp + 8], -3
+xor r9d, 1000
+xor dword ptr [rsp + 8], 1000
+xor rcx, rsi
+xor rsi, r9
+xor qword ptr [rsp + 8], rsi
+xor qword ptr [r13 + 4*r9 - 300], rsi
+xor r9, qword ptr [r13 + 4*r9 - 300]
+xor r9, qword ptr gs:[88]
+xor r9, qword ptr [rax]
+xor r9, 5
+xor qword ptr [rsp + 8], 5
+xor r9, -3
+xor qword ptr [rsp + 8], -3
+xor r9, 1000
+xor qword ptr [rsp + 8], 1000
+cmp cl, sil
+cmp sil, r9b
+cmp ah, cl
+cmp byte ptr [rsp + 8], sil
+cmp byte ptr [r13 + 4*r9 - 300], sil
+cmp r9b, byte ptr [r13 + 4*r9 - 300]
+cmp r9b, byte ptr gs:[88]
+cmp r9b, byte ptr [rax]
+cmp r9b, 5
+cmp byte ptr [rsp + 8], 5
+cmp r9b, 100
+cmp byte ptr [rsp + 8], 100
+cmp cx, si
+cmp si, r9w
+cmp word ptr [rsp + 8], si
+cmp word ptr [r13 + 4*r9 - 300], si
+cmp r9w, word ptr [r13 + 4*r9 - 300]
+cmp r9w, word ptr gs:[88]
+cmp r9w, word ptr [rax]
+cmp r9w, 5
+cmp word ptr [rsp + 8], 5
+cmp r9w, -3
+cmp word ptr [rsp + 8], -3
+cmp r9w, 1000
+cmp word ptr [rsp + 8], 1000
+cmp ecx, esi
+cmp esi, r9d
+cmp dword ptr [rsp + 8], esi
+cmp dword ptr [r13 + 4*r9 - 300], esi
+cmp r9d, dword ptr [r13 + 4*r9 - 300]
+cmp r9d, dword ptr gs:[88]
+cmp r9d, dword ptr [rax]
+cmp r9d, 5
+cmp dword ptr [rsp + 8], 5
+cmp r9d, -3
+cmp dword ptr [rsp + 8], -3
+cmp r9d, 1000
+cmp dword ptr [rsp + 8], 1000
+cmp rcx, rsi
+cmp rsi, r9
+cmp qword ptr [rsp + 8], rsi
+cmp qword ptr [r13 + 4*r9 - 300], rsi
+cmp r9, qword ptr [r13 + 4*r9 - 300]
+cmp r9, qword ptr gs:[88]
+cmp r9, qword ptr [rax]
+cmp r9, 5
+cmp qword ptr [rsp + 8], 5
+cmp r9, -3
+cmp qword ptr [rsp + 8], -3
+cmp r9, 1000
+cmp qword ptr [rsp + 8], 1000
+test cl, sil
+test sil, r9b
+test ah, cl
+test byte ptr [rsp + 8], sil
+test byte ptr [r13 + 4*r9 - 300], sil
+test r9b, 5
+test byte ptr [rsp + 8], 5
+test r9b, 100
+test byte ptr [rsp + 8], 100
+test cx, si
+test si, r9w
+test word ptr [rsp + 8], si
+test word ptr [r13 + 4*r9 - 300], si
+test r9w, 5
+test word ptr [rsp + 8], 5
+test r9w, -3 => test r9w, 65533
+test word ptr [rsp + 8], -3 => test word ptr [rsp + 8], 65533
+test r9w, 1000
+test word ptr [rsp + 8], 1000
+test ecx, esi
+test esi, r9d
+test dword ptr [rsp + 8], esi
+test dword ptr [r13 + 4*r9 - 300], esi
+test r9d, 5
+test dword ptr [rsp + 8], 5
+test r9d, -3 => test r9d, 4294967293
+test dword ptr [rsp + 8], -3 => test dword ptr [rsp + 8], 4294967293
+test r9d, 1000
+test dword ptr [rsp + 8], 1000
+test rcx, rsi
+test rsi, r9
+test qword ptr [rsp + 8], rsi
+test qword ptr [r13 + 4*r9 - 300], rsi
+test r9, 5
+test qword ptr [rsp + 8], 5
+test r9, -3
+test qword ptr [rsp + 8], -3
+test r9, 1000
+test qword ptr [rsp + 8], 1000
+movq xmm9, r12
+movq r12, xmm9
+movq xmm9, xmm2
+movq xmm9, qword ptr [rsp + 8]
+movq qword ptr [rsp + 8], xmm9
+mov cl, sil
+mov sil, r9b
+mov ah, cl
+mov byte ptr [rsp + 8], sil
+mov byte ptr [r13 + 4*r9 - 300], sil
+mov r9b, byte ptr [r13 + 4*r9 - 300]
+mov r9b, byte ptr gs:[88]
+mov r9b, byte ptr [rax]
+mov r9b, 5
+mov byte ptr [rsp + 8], 5
+mov r9b, 100
+mov byte ptr [rsp + 8], 100
+mov cx, si
+mov si, r9w
+mov word ptr [rsp + 8], si
+mov word ptr [r13 + 4*r9 - 300], si
+mov r9w, word ptr [r13 + 4*r9 - 300]
+mov r9w, word ptr gs:[88]
+mov r9w, word ptr [rax]
+mov r9w, 5
+mov word ptr [rsp + 8], 5
+mov r9w, -3 => mov r9w, 65533
+mov word ptr [rsp + 8], -3 => mov word ptr [rsp + 8], 65533
+mov r9w, 1000
+mov word ptr [rsp + 8], 1000
+mov ecx, esi
+mov esi, r9d
+mov dword ptr [rsp + 8], esi
+mov dword ptr [r13 + 4*r9 - 300], esi
+mov r9d, dword ptr [r13 + 4*r9 - 300]
+mov r9d, dword ptr gs:[88]
+mov r9d, dword ptr [rax]
+mov r9d, 5
+mov dword ptr [rsp + 8], 5
+mov r9d, -3 => mov r9d, 4294967293
+mov dword ptr [rsp + 8], -3 => mov dword ptr [rsp + 8], 4294967293
+mov r9d, 1000
+mov dword ptr [rsp + 8], 1000
+mov rcx, rsi
+mov rsi, r9
+mov qword ptr [rsp + 8], rsi
+mov qword ptr [r13 + 4*r9 - 300], rsi
+mov r9, qword ptr [r13 + 4*r9 - 300]
+mov r9, qword ptr gs:[88]
+mov r9, qword ptr [rax]
+mov r9, 5
+mov qword ptr [rsp + 8], 5
+mov r9, -3
+mov qword ptr [rsp + 8], -3
+mov r9, 1000
+mov qword ptr [rsp + 8], 1000
+movabs rcx, 1311768467463790320
+movabs r9, 5
+xchg cl, sil => xchg sil, cl
+xchg sil, r9b => xchg r9b, sil
+xchg ah, cl => xchg cl, ah
+xchg byte ptr [rsp + 8], sil
+xchg byte ptr [r13 + 4*r9 - 300], sil
+xchg cx, si => xchg si, cx
+xchg si, r9w => xchg r9w, si
+xchg word ptr [rsp + 8], si
+xchg word ptr [r13 + 4*r9 - 300], si
+xchg ecx, esi => xchg esi, ecx
+xchg esi, r9d => xchg r9d, esi
+xchg dword ptr [rsp + 8], esi
+xchg dword ptr [r13 + 4*r9 - 300], esi
+xchg rcx, rsi => xchg rsi, rcx
+xchg rsi, r9 => xchg r9, rsi
+xchg qword ptr [rsp + 8], rsi
+xchg qword ptr [r13 + 4*r9 - 300], rsi
+xadd cl, sil
+xadd sil, r9b
+xadd ah, cl
+xadd byte ptr [rsp + 8], sil
+xadd byte ptr [r13 + 4*r9 - 300], sil
+xadd cx, si
+xadd si, r9w
+xadd word ptr [rsp + 8], si
+xadd word ptr [r13 + 4*r9 - 300], si
+xadd ecx, esi
+xadd esi, r9d
+xadd dword ptr [rsp + 8], esi
+xadd dword ptr [r13 + 4*r9 - 300], esi
+xadd rcx, rsi
+xadd rsi, r9
+xadd qword ptr [rsp + 8], rsi
+xadd qword ptr [r13 + 4*r9 - 300], rsi
+cmpxchg cl, sil
+cmpxchg sil, r9b
+cmpxchg ah, cl
+cmpxchg byte ptr [rsp + 8], sil
+cmpxchg byte ptr [r13 + 4*r9 - 300], sil
+cmpxchg cx, si
+cmpxchg si, r9w
+cmpxchg word ptr [rsp + 8], si
+cmpxchg word ptr [r13 + 4*r9 - 300], si
+cmpxchg ecx, esi
+cmpxchg esi, r9d
+cmpxchg dword ptr [rsp + 8], esi
+cmpxchg dword ptr [r13 + 4*r9 - 300], esi
+cmpxchg rcx, rsi
+cmpxchg rsi, r9
+cmpxchg qword ptr [rsp + 8], rsi
+cmpxchg qword ptr [r13 + 4*r9 - 300], rsi
+cmpxchg8b [rsp + 8] => cmpxchg8b qword ptr [rsp + 8]
+cmpxchg8b [r13 + 4*r9 - 300] => cmpxchg8b qword ptr [r13 + 4*r9 - 300]
+cmpxchg16b [rsp + 8] => cmpxchg16b xmmword ptr [rsp + 8]
+cmpxchg16b [r13 + 4*r9 - 300] => cmpxchg16b xmmword ptr [r13 + 4*r9 - 300]
+not cl
+not sil
+not r9b
+not ah
+not byte ptr [rsp + 8]
+not byte ptr [r13 + 4*r9 - 300]
+not cx
+not si
+not r9w
+not word ptr [rsp + 8]
+not word ptr [r13 + 4*r9 - 300]
+not ecx
+not esi
+not r9d
+not dword ptr [rsp + 8]
+not dword ptr [r13 + 4*r9 - 300]
+not rcx
+not rsi
+not r9
+not r12
+not qword ptr [rsp + 8]
+not qword ptr [r13 + 4*r9 - 300]
+neg cl
+neg sil
+neg r9b
+neg ah
+neg byte ptr [rsp + 8]
+neg byte ptr [r13 + 4*r9 - 300]
+neg cx
+neg si
+neg r9w
+neg word ptr [rsp + 8]
+neg word ptr [r13 + 4*r9 - 300]
+neg ecx
+neg esi
+neg r9d
+neg dword ptr [rsp + 8]
+neg dword ptr [r13 + 4*r9 - 300]
+neg rcx
+neg rsi
+neg r9
+neg r12
+neg qword ptr [rsp + 8]
+neg qword ptr [r13 + 4*r9 - 300]
+mul cl
+mul sil
+mul r9b
+mul ah
+mul byte ptr [rsp + 8]
+mul byte ptr [r13 + 4*r9 - 300]
+mul cx
+mul si
+mul r9w
+mul word ptr [rsp + 8]
+mul word ptr [r13 + 4*r9 - 300]
+mul ecx
+mul esi
+mul r9d
+mul dword ptr [rsp + 8]
+mul dword ptr [r13 + 4*r9 - 300]
+mul rcx
+mul rsi
+mul r9
+mul r12
+mul qword ptr [rsp + 8]
+mul qword ptr [r13 + 4*r9 - 300]
+div cl
+div sil
+div r9b
+div ah
+div byte ptr [rsp + 8]
+div byte ptr [r13 + 4*r9 - 300]
+div cx
+div si
+div r9w
+div word ptr [rsp + 8]
+div word ptr [r13 + 4*r9 - 300]
+div ecx
+div esi
+div r9d
+div dword ptr [rsp + 8]
+div dword ptr [r13 + 4*r9 - 300]
+div rcx
+div rsi
+div r9
+div r12
+div qword ptr [rsp + 8]
+div qword ptr [r13 + 4*r9 - 300]
+idiv cl
+idiv sil
+idiv r9b
+idiv ah
+idiv byte ptr [rsp + 8]
+idiv byte ptr [r13 + 4*r9 - 300]
+idiv cx
+idiv si
+idiv r9w
+idiv word ptr [rsp + 8]
+idiv word ptr [r13 + 4*r9 - 300]
+idiv ecx
+idiv esi
+idiv r9d
+idiv dword ptr [rsp + 8]
+idiv dword ptr [r13 + 4*r9 - 300]
+idiv rcx
+idiv rsi
+idiv r9
+idiv r12
+idiv qword ptr [rsp + 8]
+idiv qword ptr [r13 + 4*r9 - 300]
+inc cl
+inc sil
+inc r9b
+inc ah
+inc byte ptr [rsp + 8]
+inc byte ptr [r13 + 4*r9 - 300]
+inc cx
+inc si
+inc r9w
+inc word ptr [rsp + 8]
+inc word ptr [r13 + 4*r9 - 300]
+inc ecx
+inc esi
+inc r9d
+inc dword ptr [rsp + 8]
+inc dword ptr [r13 + 4*r9 - 300]
+inc rcx
+inc rsi
+inc r9
+inc r12
+inc qword ptr [rsp + 8]
+inc qword ptr [r13 + 4*r9 - 300]
+dec cl
+dec sil
+dec r9b
+dec ah
+dec byte ptr [rsp + 8]
+dec byte ptr [r13 + 4*r9 - 300]
+dec cx
+dec si
+dec r9w
+dec word ptr [rsp + 8]
+dec word ptr [r13 + 4*r9 - 300]
+dec ecx
+dec esi
+dec r9d
+dec dword ptr [rsp + 8]
+dec dword ptr [r13 + 4*r9 - 300]
+dec rcx
+dec rsi
+dec r9
+dec r12
+dec qword ptr [rsp + 8]
+dec qword ptr [r13 + 4*r9 - 300]
+imul cl
+imul sil
+imul r9b
+imul ah
+imul byte ptr [rsp + 8]
+imul byte ptr [r13 + 4*r9 - 300]
+imul cx
+imul si
+imul r9w
+imul word ptr [rsp + 8]
+imul word ptr [r13 + 4*r9 - 300]
+imul si, r9w
+imul si, r9w, 9
+imul si, r9w, 900
+imul si, word ptr [rsp + 8]
+imul si, word ptr [rsp + 8], 9
+imul si, word ptr [rsp + 8], 900
+imul ecx
+imul esi
+imul r9d
+imul dword ptr [rsp + 8]
+imul dword ptr [r13 + 4*r9 - 300]
+imul esi, r9d
+imul esi, r9d, 9
+imul esi, r9d, 900
+imul esi, dword ptr [rsp + 8]
+imul esi, dword ptr [rsp + 8], 9
+imul esi, dword ptr [rsp + 8], 900
+imul rcx
+imul rsi
+imul r9
+imul r12
+imul qword ptr [rsp + 8]
+imul qword ptr [r13 + 4*r9 - 300]
+imul rsi, r9
+imul rsi, r9, 9
+imul rsi, r9, 900
+imul rsi, qword ptr [rsp + 8]
+imul rsi, qword ptr [rsp + 8], 9
+imul rsi, qword ptr [rsp + 8], 900
+rol cl, 1 => rol cl
+rol cl, 7
+rol cl, cl
+rol sil, 1 => rol sil
+rol sil, 7
+rol sil, cl
+rol r9b, 1 => rol r9b
+rol r9b, 7
+rol r9b, cl
+rol ah, 1 => rol ah
+rol ah, 7
+rol ah, cl
+rol byte ptr [rsp + 8], 1 => rol byte ptr [rsp + 8]
+rol byte ptr [rsp + 8], 7
+rol byte ptr [rsp + 8], cl
+rol byte ptr [r13 + 4*r9 - 300], 1 => rol byte ptr [r13 + 4*r9 - 300]
+rol byte ptr [r13 + 4*r9 - 300], 7
+rol byte ptr [r13 + 4*r9 - 300], cl
+rol cx, 1 => rol cx
+rol cx, 7
+rol cx, cl
+rol si, 1 => rol si
+rol si, 7
+rol si, cl
+rol r9w, 1 => rol r9w
+rol r9w, 7
+rol r9w, cl
+rol word ptr [rsp + 8], 1 => rol word ptr [rsp + 8]
+rol word ptr [rsp + 8], 7
+rol word ptr [rsp + 8], cl
+rol word ptr [r13 + 4*r9 - 300], 1 => rol word ptr [r13 + 4*r9 - 300]
+rol word ptr [r13 + 4*r9 - 300], 7
+rol word ptr [r13 + 4*r9 - 300], cl
+rol ecx, 1 => rol ecx
+rol ecx, 7
+rol ecx, cl
+rol esi, 1 => rol esi
+rol esi, 7
+rol esi, cl
+rol r9d, 1 => rol r9d
+rol r9d, 7
+rol r9d, cl
+rol dword ptr [rsp + 8], 1 => rol dword ptr [rsp + 8]
+rol dword ptr [rsp + 8], 7
+rol dword ptr [rsp + 8], cl
+rol dword ptr [r13 + 4*r9 - 300], 1 => rol dword ptr [r13 + 4*r9 - 300]
+rol dword ptr [r13 + 4*r9 - 300], 7
+rol dword ptr [r13 + 4*r9 - 300], cl
+rol rcx, 1 => rol rcx
+rol rcx, 7
+rol rcx, cl
+rol rsi, 1 => rol rsi
+rol rsi, 7
+rol rsi, cl
+rol r9, 1 => rol r9
+rol r9, 7
+rol r9, cl
+rol r12, 1 => rol r12
+rol r12, 7
+rol r12, cl
+rol qword ptr [rsp + 8], 1 => rol qword ptr [rsp + 8]
+rol qword ptr [rsp + 8], 7
+rol qword ptr [rsp + 8], cl
+rol qword ptr [r13 + 4*r9 - 300], 1 => rol qword ptr [r13 + 4*r9 - 300]
+rol qword ptr [r13 + 4*r9 - 300], 7
+rol qword ptr [r13 + 4*r9 - 300], cl
+ror cl, 1 => ror cl
+ror cl, 7
+ror cl, cl
+ror sil, 1 => ror sil
+ror sil, 7
+ror sil, cl
+ror r9b, 1 => ror r9b
+ror r9b, 7
+ror r9b, cl
+ror ah, 1 => ror ah
+ror ah, 7
+ror ah, cl
+ror byte ptr [rsp + 8], 1 => ror byte ptr [rsp + 8]
+ror byte ptr [rsp + 8], 7
+ror byte ptr [rsp + 8], cl
+ror byte ptr [r13 + 4*r9 - 300], 1 => ror byte ptr [r13 + 4*r9 - 300]
+ror byte ptr [r13 + 4*r9 - 300], 7
+ror byte ptr [r13 + 4*r9 - 300], cl
+ror cx, 1 => ror cx
+ror cx, 7
+ror cx, cl
+ror si, 1 => ror si
+ror si, 7
+ror si, cl
+ror r9w, 1 => ror r9w
+ror r9w, 7
+ror r9w, cl
+ror word ptr [rsp + 8], 1 => ror word ptr [rsp + 8]
+ror word ptr [rsp + 8], 7
+ror word ptr [rsp + 8], cl
+ror word ptr [r13 + 4*r9 - 300], 1 => ror word ptr [r13 + 4*r9 - 300]
+ror word ptr [r13 + 4*r9 - 300], 7
+ror word ptr [r13 + 4*r9 - 300], cl
+ror ecx, 1 => ror ecx
+ror ecx, 7
+ror ecx, cl
+ror esi, 1 => ror esi
+ror esi, 7
+ror esi, cl
+ror r9d, 1 => ror r9d
+ror r9d, 7
+ror r9d, cl
+ror dword ptr [rsp + 8], 1 => ror dword ptr [rsp + 8]
+ror dword ptr [rsp + 8], 7
+ror dword ptr [rsp + 8], cl
+ror dword ptr [r13 + 4*r9 - 300], 1 => ror dword ptr [r13 + 4*r9 - 300]
+ror dword ptr [r13 + 4*r9 - 300], 7
+ror dword ptr [r13 + 4*r9 - 300], cl
+ror rcx, 1 => ror rcx
+ror rcx, 7
+ror rcx, cl
+ror rsi, 1 => ror rsi
+ror rsi, 7
+ror rsi, cl
+ror r9, 1 => ror r9
+ror r9, 7
+ror r9, cl
+ror r12, 1 => ror r12
+ror r12, 7
+ror r12, cl
+ror qword ptr [rsp + 8], 1 => ror qword ptr [rsp + 8]
+ror qword ptr [rsp + 8], 7
+ror qword ptr [rsp + 8], cl
+ror qword ptr [r13 + 4*r9 - 300], 1 => ror qword ptr [r13 + 4*r9 - 300]
+ror qword ptr [r13 + 4*r9 - 300], 7
+ror qword ptr [r13 + 4*r9 - 300], cl
+rcl cl, 1 => rcl cl
+rcl cl, 7
+rcl cl, cl
+rcl sil, 1 => rcl sil
+rcl sil, 7
+rcl sil, cl
+rcl r9b, 1 => rcl r9b
+rcl r9b, 7
+rcl r9b, cl
+rcl ah, 1 => rcl ah
+rcl ah, 7
+rcl ah, cl
+rcl byte ptr [rsp + 8], 1 => rcl byte ptr [rsp + 8]
+rcl byte ptr [rsp + 8], 7
+rcl byte ptr [rsp + 8], cl
+rcl byte ptr [r13 + 4*r9 - 300], 1 => rcl byte ptr [r13 + 4*r9 - 300]
+rcl byte ptr [r13 + 4*r9 - 300], 7
+rcl byte ptr [r13 + 4*r9 - 300], cl
+rcl cx, 1 => rcl cx
+rcl cx, 7
+rcl cx, cl
+rcl si, 1 => rcl si
+rcl si, 7
+rcl si, cl
+rcl r9w, 1 => rcl r9w
+rcl r9w, 7
+rcl r9w, cl
+rcl word ptr [rsp + 8], 1 => rcl word ptr [rsp + 8]
+rcl word ptr [rsp + 8], 7
+rcl word ptr [rsp + 8], cl
+rcl word ptr [r13 + 4*r9 - 300], 1 => rcl word ptr [r13 + 4*r9 - 300]
+rcl word ptr [r13 + 4*r9 - 300], 7
+rcl word ptr [r13 + 4*r9 - 300], cl
+rcl ecx, 1 => rcl ecx
+rcl ecx, 7
+rcl ecx, cl
+rcl esi, 1 => rcl esi
+rcl esi, 7
+rcl esi, cl
+rcl r9d, 1 => rcl r9d
+rcl r9d, 7
+rcl r9d, cl
+rcl dword ptr [rsp + 8], 1 => rcl dword ptr [rsp + 8]
+rcl dword ptr [rsp + 8], 7
+rcl dword ptr [rsp + 8], cl
+rcl dword ptr [r13 + 4*r9 - 300], 1 => rcl dword ptr [r13 + 4*r9 - 300]
+rcl dword ptr [r13 + 4*r9 - 300], 7
+rcl dword ptr [r13 + 4*r9 - 300], cl
+rcl rcx, 1 => rcl rcx
+rcl rcx, 7
+rcl rcx, cl
+rcl rsi, 1 => rcl rsi
+rcl rsi, 7
+rcl rsi, cl
+rcl r9, 1 => rcl r9
+rcl r9, 7
+rcl r9, cl
+rcl r12, 1 => rcl r12
+rcl r12, 7
+rcl r12, cl
+rcl qword ptr [rsp + 8], 1 => rcl qword ptr [rsp + 8]
+rcl qword ptr [rsp + 8], 7
+rcl qword ptr [rsp + 8], cl
+rcl qword ptr [r13 + 4*r9 - 300], 1 => rcl qword ptr [r13 + 4*r9 - 300]
+rcl qword ptr [r13 + 4*r9 - 300], 7
+rcl qword ptr [r13 + 4*r9 - 300], cl
+rcr cl, 1 => rcr cl
+rcr cl, 7
+rcr cl, cl
+rcr sil, 1 => rcr sil
+rcr sil, 7
+rcr sil, cl
+rcr r9b, 1 => rcr r9b
+rcr r9b, 7
+rcr r9b, cl
+rcr ah, 1 => rcr ah
+rcr ah, 7
+rcr ah, cl
+rcr byte ptr [rsp + 8], 1 => rcr byte ptr [rsp + 8]
+rcr byte ptr [rsp + 8], 7
+rcr byte ptr [rsp + 8], cl
+rcr byte ptr [r13 + 4*r9 - 300], 1 => rcr byte ptr [r13 + 4*r9 - 300]
+rcr byte ptr [r13 + 4*r9 - 300], 7
+rcr byte ptr [r13 + 4*r9 - 300], cl
+rcr cx, 1 => rcr cx
+rcr cx, 7
+rcr cx, cl
+rcr si, 1 => rcr si
+rcr si, 7
+rcr si, cl
+rcr r9w, 1 => rcr r9w
+rcr r9w, 7
+rcr r9w, cl
+rcr word ptr [rsp + 8], 1 => rcr word ptr [rsp + 8]
+rcr word ptr [rsp + 8], 7
+rcr word ptr [rsp + 8], cl
+rcr word ptr [r13 + 4*r9 - 300], 1 => rcr word ptr [r13 + 4*r9 - 300]
+rcr word ptr [r13 + 4*r9 - 300], 7
+rcr word ptr [r13 + 4*r9 - 300], cl
+rcr ecx, 1 => rcr ecx
+rcr ecx, 7
+rcr ecx, cl
+rcr esi, 1 => rcr esi
+rcr esi, 7
+rcr esi, cl
+rcr r9d, 1 => rcr r9d
+rcr r9d, 7
+rcr r9d, cl
+rcr dword ptr [rsp + 8], 1 => rcr dword ptr [rsp + 8]
+rcr dword ptr [rsp + 8], 7
+rcr dword ptr [rsp + 8], cl
+rcr dword ptr [r13 + 4*r9 - 300], 1 => rcr dword ptr [r13 + 4*r9 - 300]
+rcr dword ptr [r13 + 4*r9 - 300], 7
+rcr dword ptr [r13 + 4*r9 - 300], cl
+rcr rcx, 1 => rcr rcx
+rcr rcx, 7
+rcr rcx, cl
+rcr rsi, 1 => rcr rsi
+rcr rsi, 7
+rcr rsi, cl
+rcr r9, 1 => rcr r9
+rcr r9, 7
+rcr r9, cl
+rcr r12, 1 => rcr r12
+rcr r12, 7
+rcr r12, cl
+rcr qword ptr [rsp + 8], 1 => rcr qword ptr [rsp + 8]
+rcr qword ptr [rsp + 8], 7
+rcr qword ptr [rsp + 8], cl
+rcr qword ptr [r13 + 4*r9 - 300], 1 => rcr qword ptr [r13 + 4*r9 - 300]
+rcr qword ptr [r13 + 4*r9 - 300], 7
+rcr qword ptr [r13 + 4*r9 - 300], cl
+shl cl, 1 => shl cl
+shl cl, 7
+shl cl, cl
+shl sil, 1 => shl sil
+shl sil, 7
+shl sil, cl
+shl r9b, 1 => shl r9b
+shl r9b, 7
+shl r9b, cl
+shl ah, 1 => shl ah
+shl ah, 7
+shl ah, cl
+shl byte ptr [rsp + 8], 1 => shl byte ptr [rsp + 8]
+shl byte ptr [rsp + 8], 7
+shl byte ptr [rsp + 8], cl
+shl byte ptr [r13 + 4*r9 - 300], 1 => shl byte ptr [r13 + 4*r9 - 300]
+shl byte ptr [r13 + 4*r9 - 300], 7
+shl byte ptr [r13 + 4*r9 - 300], cl
+shl cx, 1 => shl cx
+shl cx, 7
+shl cx, cl
+shl si, 1 => shl si
+shl si, 7
+shl si, cl
+shl r9w, 1 => shl r9w
+shl r9w, 7
+shl r9w, cl
+shl word ptr [rsp + 8], 1 => shl word ptr [rsp + 8]
+shl word ptr [rsp + 8], 7
+shl word ptr [rsp + 8], cl
+shl word ptr [r13 + 4*r9 - 300], 1 => shl word ptr [r13 + 4*r9 - 300]
+shl word ptr [r13 + 4*r9 - 300], 7
+shl word ptr [r13 + 4*r9 - 300], cl
+shl ecx, 1 => shl ecx
+shl ecx, 7
+shl ecx, cl
+shl esi, 1 => shl esi
+shl esi, 7
+shl esi, cl
+shl r9d, 1 => shl r9d
+shl r9d, 7
+shl r9d, cl
+shl dword ptr [rsp + 8], 1 => shl dword ptr [rsp + 8]
+shl dword ptr [rsp + 8], 7
+shl dword ptr [rsp + 8], cl
+shl dword ptr [r13 + 4*r9 - 300], 1 => shl dword ptr [r13 + 4*r9 - 300]
+shl dword ptr [r13 + 4*r9 - 300], 7
+shl dword ptr [r13 + 4*r9 - 300], cl
+shl rcx, 1 => shl rcx
+shl rcx, 7
+shl rcx, cl
+shl rsi, 1 => shl rsi
+shl rsi, 7
+shl rsi, cl
+shl r9, 1 => shl r9
+shl r9, 7
+shl r9, cl
+shl r12, 1 => shl r12
+shl r12, 7
+shl r12, cl
+shl qword ptr [rsp + 8], 1 => shl qword ptr [rsp + 8]
+shl qword ptr [rsp + 8], 7
+shl qword ptr [rsp + 8], cl
+shl qword ptr [r13 + 4*r9 - 300], 1 => shl qword ptr [r13 + 4*r9 - 300]
+shl qword ptr [r13 + 4*r9 - 300], 7
+shl qword ptr [r13 + 4*r9 - 300], cl
+sal cl, 1 => shl cl
+sal cl, 7 => shl cl, 7
+sal cl, cl => shl cl, cl
+sal sil, 1 => shl sil
+sal sil, 7 => shl sil, 7
+sal sil, cl => shl sil, cl
+sal r9b, 1 => shl r9b
+sal r9b, 7 => shl r9b, 7
+sal r9b, cl => shl r9b, cl
+sal ah, 1 => shl ah
+sal ah, 7 => shl ah, 7
+sal ah, cl => shl ah, cl
+sal byte ptr [rsp + 8], 1 => shl byte ptr [rsp + 8]
+sal byte ptr [rsp + 8], 7 => shl byte ptr [rsp + 8], 7
+sal byte ptr [rsp + 8], cl => shl byte ptr [rsp + 8], cl
+sal byte ptr [r13 + 4*r9 - 300], 1 => shl byte ptr [r13 + 4*r9 - 300]
+sal byte ptr [r13 + 4*r9 - 300], 7 => shl byte ptr [r13 + 4*r9 - 300], 7
+sal byte ptr [r13 + 4*r9 - 300], cl => shl byte ptr [r13 + 4*r9 - 300], cl
+sal cx, 1 => shl cx
+sal cx, 7 => shl cx, 7
+sal cx, cl => shl cx, cl
+sal si, 1 => shl si
+sal si, 7 => shl si, 7
+sal si, cl => shl si, cl
+sal r9w, 1 => shl r9w
+sal r9w, 7 => shl r9w, 7
+sal r9w, cl => shl r9w, cl
+sal word ptr [rsp + 8], 1 => shl word ptr [rsp + 8]
+sal word ptr [rsp + 8], 7 => shl word ptr [rsp + 8], 7
+sal word ptr [rsp + 8], cl => shl word ptr [rsp + 8], cl
+sal word ptr [r13 + 4*r9 - 300], 1 => shl word ptr [r13 + 4*r9 - 300]
+sal word ptr [r13 + 4*r9 - 300], 7 => shl word ptr [r13 + 4*r9 - 300], 7
+sal word ptr [r13 + 4*r9 - 300], cl => shl word ptr [r13 + 4*r9 - 300], cl
+sal ecx, 1 => shl ecx
+sal ecx, 7 => shl ecx, 7
+sal ecx, cl => shl ecx, cl
+sal esi, 1 => shl esi
+sal esi, 7 => shl esi, 7
+sal esi, cl => shl esi, cl
+sal r9d, 1 => shl r9d
+sal r9d, 7 => shl r9d, 7
+sal r9d, cl => shl r9d, cl
+sal dword ptr [rsp + 8], 1 => shl dword ptr [rsp + 8]
+sal dword ptr [rsp + 8], 7 => shl dword ptr [rsp + 8], 7
+sal dword ptr [rsp + 8], cl => shl dword ptr [rsp + 8], cl
+sal dword ptr [r13 + 4*r9 - 300], 1 => shl dword ptr [r13 + 4*r9 - 300]
+sal dword ptr [r13 + 4*r9 - 300], 7 => shl dword ptr [r13 + 4*r9 - 300], 7
+sal dword ptr [r13 + 4*r9 - 300], cl => shl dword ptr [r13 + 4*r9 - 300], cl
+sal rcx, 1 => shl rcx
+sal rcx, 7 => shl rcx, 7
+sal rcx, cl => shl rcx, cl
+sal rsi, 1 => shl rsi
+sal rsi, 7 => shl rsi, 7
+sal rsi, cl => shl rsi, cl
+sal r9, 1 => shl r9
+sal r9, 7 => shl r9, 7
+sal r9, cl => shl r9, cl
+sal r12, 1 => shl r12
+sal r12, 7 => shl r12, 7
+sal r12, cl => shl r12, cl
+sal qword ptr [rsp + 8], 1 => shl qword ptr [rsp + 8]
+sal qword ptr [rsp + 8], 7 => shl qword ptr [rsp + 8], 7
+sal qword ptr [rsp + 8], cl => shl qword ptr [rsp + 8], cl
+sal qword ptr [r13 + 4*r9 - 300], 1 => shl qword ptr [r13 + 4*r9 - 300]
+sal qword ptr [r13 + 4*r9 - 300], 7 => shl qword ptr [r13 + 4*r9 - 300], 7
+sal qword ptr [r13 + 4*r9 - 300], cl => shl qword ptr [r13 + 4*r9 - 300], cl
+shr cl, 1 => shr cl
+shr cl, 7
+shr cl, cl
+shr sil, 1 => shr sil
+shr sil, 7
+shr sil, cl
+shr r9b, 1 => shr r9b
+shr r9b, 7
+shr r9b, cl
+shr ah, 1 => shr ah
+shr ah, 7
+shr ah, cl
+shr byte ptr [rsp + 8], 1 => shr byte ptr [rsp + 8]
+shr byte ptr [rsp + 8], 7
+shr byte ptr [rsp + 8], cl
+shr byte ptr [r13 + 4*r9 - 300], 1 => shr byte ptr [r13 + 4*r9 - 300]
+shr byte ptr [r13 + 4*r9 - 300], 7
+shr byte ptr [r13 + 4*r9 - 300], cl
+shr cx, 1 => shr cx
+shr cx, 7
+shr cx, cl
+shr si, 1 => shr si
+shr si, 7
+shr si, cl
+shr r9w, 1 => shr r9w
+shr r9w, 7
+shr r9w, cl
+shr word ptr [rsp + 8], 1 => shr word ptr [rsp + 8]
+shr word ptr [rsp + 8], 7
+shr word ptr [rsp + 8], cl
+shr word ptr [r13 + 4*r9 - 300], 1 => shr word ptr [r13 + 4*r9 - 300]
+shr word ptr [r13 + 4*r9 - 300], 7
+shr word ptr [r13 + 4*r9 - 300], cl
+shr ecx, 1 => shr ecx
+shr ecx, 7
+shr ecx, cl
+shr esi, 1 => shr esi
+shr esi, 7
+shr esi, cl
+shr r9d, 1 => shr r9d
+shr r9d, 7
+shr r9d, cl
+shr dword ptr [rsp + 8], 1 => shr dword ptr [rsp + 8]
+shr dword ptr [rsp + 8], 7
+shr dword ptr [rsp + 8], cl
+shr dword ptr [r13 + 4*r9 - 300], 1 => shr dword ptr [r13 + 4*r9 - 300]
+shr dword ptr [r13 + 4*r9 - 300], 7
+shr dword ptr [r13 + 4*r9 - 300], cl
+shr rcx, 1 => shr rcx
+shr rcx, 7
+shr rcx, cl
+shr rsi, 1 => shr rsi
+shr rsi, 7
+shr rsi, cl
+shr r9, 1 => shr r9
+shr r9, 7
+shr r9, cl
+shr r12, 1 => shr r12
+shr r12, 7
+shr r12, cl
+shr qword ptr [rsp + 8], 1 => shr qword ptr [rsp + 8]
+shr qword ptr [rsp + 8], 7
+shr qword ptr [rsp + 8], cl
+shr qword ptr [r13 + 4*r9 - 300], 1 => shr qword ptr [r13 + 4*r9 - 300]
+shr qword ptr [r13 + 4*r9 - 300], 7
+shr qword ptr [r13 + 4*r9 - 300], cl
+sar cl, 1 => sar cl
+sar cl, 7
+sar cl, cl
+sar sil, 1 => sar sil
+sar sil, 7
+sar sil, cl
+sar r9b, 1 => sar r9b
+sar r9b, 7
+sar r9b, cl
+sar ah, 1 => sar ah
+sar ah, 7
+sar ah, cl
+sar byte ptr [rsp + 8], 1 => sar byte ptr [rsp + 8]
+sar byte ptr [rsp + 8], 7
+sar byte ptr [rsp + 8], cl
+sar byte ptr [r13 + 4*r9 - 300], 1 => sar byte ptr [r13 + 4*r9 - 300]
+sar byte ptr [r13 + 4*r9 - 300], 7
+sar byte ptr [r13 + 4*r9 - 300], cl
+sar cx, 1 => sar cx
+sar cx, 7
+sar cx, cl
+sar si, 1 => sar si
+sar si, 7
+sar si, cl
+sar r9w, 1 => sar r9w
+sar r9w, 7
+sar r9w, cl
+sar word ptr [rsp + 8], 1 => sar word ptr [rsp + 8]
+sar word ptr [rsp + 8], 7
+sar word ptr [rsp + 8], cl
+sar word ptr [r13 + 4*r9 - 300], 1 => sar word ptr [r13 + 4*r9 - 300]
+sar word ptr [r13 + 4*r9 - 300], 7
+sar word ptr [r13 + 4*r9 - 300], cl
+sar ecx, 1 => sar ecx
+sar ecx, 7
+sar ecx, cl
+sar esi, 1 => sar esi
+sar esi, 7
+sar esi, cl
+sar r9d, 1 => sar r9d
+sar r9d, 7
+sar r9d, cl
+sar dword ptr [rsp + 8], 1 => sar dword ptr [rsp + 8]
+sar dword ptr [rsp + 8], 7
+sar dword ptr [rsp + 8], cl
+sar dword ptr [r13 + 4*r9 - 300], 1 => sar dword ptr [r13 + 4*r9 - 300]
+sar dword ptr [r13 + 4*r9 - 300], 7
+sar dword ptr [r13 + 4*r9 - 300], cl
+sar rcx, 1 => sar rcx
+sar rcx, 7
+sar rcx, cl
+sar rsi, 1 => sar rsi
+sar rsi, 7
+sar rsi, cl
+sar r9, 1 => sar r9
+sar r9, 7
+sar r9, cl
+sar r12, 1 => sar r12
+sar r12, 7
+sar r12, cl
+sar qword ptr [rsp + 8], 1 => sar qword ptr [rsp + 8]
+sar qword ptr [rsp + 8], 7
+sar qword ptr [rsp + 8], cl
+sar qword ptr [r13 + 4*r9 - 300], 1 => sar qword ptr [r13 + 4*r9 - 300]
+sar qword ptr [r13 + 4*r9 - 300], 7
+sar qword ptr [r13 + 4*r9 - 300], cl
+shld r9w, cx, 3
+shld r9w, cx, cl
+shld word ptr [r13 + 4*r9 - 300], cx, 3
+shld word ptr [r13 + 4*r9 - 300], cx, cl
+shld r9d, ecx, 3
+shld r9d, ecx, cl
+shld dword ptr [r13 + 4*r9 - 300], ecx, 3
+shld dword ptr [r13 + 4*r9 - 300], ecx, cl
+shld r9, rcx, 3
+shld r9, rcx, cl
+shld qword ptr [r13 + 4*r9 - 300], rcx, 3
+shld qword ptr [r13 + 4*r9 - 300], rcx, cl
+shrd r9w, cx, 3
+shrd r9w, cx, cl
+shrd word ptr [r13 + 4*r9 - 300], cx, 3
+shrd word ptr [r13 + 4*r9 - 300], cx, cl
+shrd r9d, ecx, 3
+shrd r9d, ecx, cl
+shrd dword ptr [r13 + 4*r9 - 300], ecx, 3
+shrd dword ptr [r13 + 4*r9 - 300], ecx, cl
+shrd r9, rcx, 3
+shrd r9, rcx, cl
+shrd qword ptr [r13 + 4*r9 - 300], rcx, 3
+shrd qword ptr [r13 + 4*r9 - 300], rcx, cl
+bt r9w, 3
+bt r9w, cx
+bt word ptr [r13 + 4*r9 - 300], 3
+bt word ptr [r13 + 4*r9 - 300], cx
+bt r9d, 3
+bt r9d, ecx
+bt dword ptr [r13 + 4*r9 - 300], 3
+bt dword ptr [r13 + 4*r9 - 300], ecx
+bt r9, 3
+bt r9, rcx
+bt qword ptr [r13 + 4*r9 - 300], 3
+bt qword ptr [r13 + 4*r9 - 300], rcx
+bts r9w, 3
+bts r9w, cx
+bts word ptr [r13 + 4*r9 - 300], 3
+bts word ptr [r13 + 4*r9 - 300], cx
+bts r9d, 3
+bts r9d, ecx
+bts dword ptr [r13 + 4*r9 - 300], 3
+bts dword ptr [r13 + 4*r9 - 300], ecx
+bts r9, 3
+bts r9, rcx
+bts qword ptr [r13 + 4*r9 - 300], 3
+bts qword ptr [r13 + 4*r9 - 300], rcx
+btr r9w, 3
+btr r9w, cx
+btr word ptr [r13 + 4*r9 - 300], 3
+btr word ptr [r13 + 4*r9 - 300], cx
+btr r9d, 3
+btr r9d, ecx
+btr dword ptr [r13 + 4*r9 - 300], 3
+btr dword ptr [r13 + 4*r9 - 300], ecx
+btr r9, 3
+btr r9, rcx
+btr qword ptr [r13 + 4*r9 - 300], 3
+btr qword ptr [r13 + 4*r9 - 300], rcx
+btc r9w, 3
+btc r9w, cx
+btc word ptr [r13 + 4*r9 - 300], 3
+btc word ptr [r13 + 4*r9 - 300], cx
+btc r9d, 3
+btc r9d, ecx
+btc dword ptr [r13 + 4*r9 - 300], 3
+btc dword ptr [r13 + 4*r9 - 300], ecx
+btc r9, 3
+btc r9, rcx
+btc qword ptr [r13 + 4*r9 - 300], 3
+btc qword ptr [r13 + 4*r9 - 300], rcx
+bsf si, r9w
+bsf si, word ptr [r13 + 4*r9 - 300]
+bsf esi, r9d
+bsf esi, dword ptr [r13 + 4*r9 - 300]
+bsf rsi, r9
+bsf rsi, qword ptr [r13 + 4*r9 - 300]
+bsr si, r9w
+bsr si, word ptr [r13 + 4*r9 - 300]
+bsr esi, r9d
+bsr esi, dword ptr [r13 + 4*r9 - 300]
+bsr rsi, r9
+bsr rsi, qword ptr [r13 + 4*r9 - 300]
+popcnt si, r9w
+popcnt si, word ptr [r13 + 4*r9 - 300]
+popcnt esi, r9d
+popcnt esi, dword ptr [r13 + 4*r9 - 300]
+popcnt rsi, r9
+popcnt rsi, qword ptr [r13 + 4*r9 - 300]
+lzcnt si, r9w
+lzcnt si, word ptr [r13 + 4*r9 - 300]
+lzcnt esi, r9d
+lzcnt esi, dword ptr [r13 + 4*r9 - 300]
+lzcnt rsi, r9
+lzcnt rsi, qword ptr [r13 + 4*r9 - 300]
+tzcnt si, r9w
+tzcnt si, word ptr [r13 + 4*r9 - 300]
+tzcnt esi, r9d
+tzcnt esi, dword ptr [r13 + 4*r9 - 300]
+tzcnt rsi, r9
+tzcnt rsi, qword ptr [r13 + 4*r9 - 300]
+adcx esi, r9d
+adcx esi, dword ptr [r13 + 4*r9 - 300]
+adcx rsi, r9
+adcx rsi, qword ptr [r13 + 4*r9 - 300]
+adox esi, r9d
+adox esi, dword ptr [r13 + 4*r9 - 300]
+adox rsi, r9
+adox rsi, qword ptr [r13 + 4*r9 - 300]
+crc32 ecx, sil
+crc32 ecx, byte ptr [r13 + 4*r9 - 300]
+crc32 ecx, si
+crc32 ecx, word ptr [r13 + 4*r9 - 300]
+crc32 ecx, esi
+crc32 ecx, dword ptr [r13 + 4*r9 - 300]
+crc32 r9, rsi
+crc32 r9, sil
+movzx r9w, sil
+movzx si, byte ptr [r13 + 4*r9 - 300]
+movzx r9d, sil
+movzx esi, byte ptr [r13 + 4*r9 - 300]
+movzx r9, sil
+movzx rsi, byte ptr [r13 + 4*r9 - 300]
+movzx r9d, si
+movzx esi, word ptr [r13 + 4*r9 - 300]
+movzx r9, si
+movzx rsi, word ptr [r13 + 4*r9 - 300]
+movzx ecx, ah
+movsx r9w, sil
+movsx si, byte ptr [r13 + 4*r9 - 300]
+movsx r9d, sil
+movsx esi, byte ptr [r13 + 4*r9 - 300]
+movsx r9, sil
+movsx rsi, byte ptr [r13 + 4*r9 - 300]
+movsx r9d, si
+movsx esi, word ptr [r13 + 4*r9 - 300]
+movsx r9, si
+movsx rsi, word ptr [r13 + 4*r9 - 300]
+movsx ecx, ah
+movsxd r9, esi
+movsxd rcx, dword ptr [rsp + 8]
+lea r9w, [rsp + 8]
+lea r9w, [r13 + 4*r9 - 300]
+lea r9w, [rax + rcx]
+lea r9w, [2*rcx + 4]
+lea r9d, [rsp + 8]
+lea r9d, [r13 + 4*r9 - 300]
+lea r9d, [rax + rcx]
+lea r9d, [2*rcx + 4]
+lea r9, [rsp + 8]
+lea r9, [r13 + 4*r9 - 300]
+lea r9, [rax + rcx]
+lea r9, [2*rcx + 4]
+lea eax, [ecx + edx]
+bswap ecx
+bswap r9
+bswap r9d
+push rcx
+push r9
+push cx
+push r9w
+push fs
+push gs
+push qword ptr [rsp + 8]
+push word ptr [r13]
+push 5
+push 1000
+push -4
+pop rcx
+pop r9
+pop cx
+pop r9w
+pop fs
+pop gs
+pop qword ptr [rsp + 8]
+pop word ptr [r13]
+rdrand cx
+rdrand si
+rdrand r9w
+rdrand ecx
+rdrand esi
+rdrand r9d
+rdrand rcx
+rdrand rsi
+rdrand r9
+rdrand r12
+rdseed cx
+rdseed si
+rdseed r9w
+rdseed ecx
+rdseed esi
+rdseed r9d
+rdseed rcx
+rdseed rsi
+rdseed r9
+rdseed r12
+jmp rax
+jmp r9
+jmp qword ptr [r13 + 4*r9 - 300]
+call rax
+call r9
+call qword ptr [r13 + 4*r9 - 300]
+int 41
+ret
+ret 16
+in al, dx
+in al, 7
+in ax, dx
+in ax, 7
+in eax, dx
+in eax, 7
+out dx, al
+out 7, al
+out dx, ax
+out 7, ax
+out dx, eax
+out 7, eax
+prefetchnta [rsp + 8] => prefetchnta byte ptr [rsp + 8]
+prefetchnta [r13 + 4*r9 - 300] => prefetchnta byte ptr [r13 + 4*r9 - 300]
+prefetcht0 [rsp + 8] => prefetcht0 byte ptr [rsp + 8]
+prefetcht0 [r13 + 4*r9 - 300] => prefetcht0 byte ptr [r13 + 4*r9 - 300]
+prefetcht1 [rsp + 8] => prefetcht1 byte ptr [rsp + 8]
+prefetcht1 [r13 + 4*r9 - 300] => prefetcht1 byte ptr [r13 + 4*r9 - 300]
+prefetcht2 [rsp + 8] => prefetcht2 byte ptr [rsp + 8]
+prefetcht2 [r13 + 4*r9 - 300] => prefetcht2 byte ptr [r13 + 4*r9 - 300]
+prefetch [rsp + 8] => prefetch byte ptr [rsp + 8]
+prefetch [r13 + 4*r9 - 300] => prefetch byte ptr [r13 + 4*r9 - 300]
+prefetchw [rsp + 8] => prefetchw byte ptr [rsp + 8]
+prefetchw [r13 + 4*r9 - 300] => prefetchw byte ptr [r13 + 4*r9 - 300]
+clflush [rsp + 8] => clflush byte ptr [rsp + 8]
+clflush [r13 + 4*r9 - 300] => clflush byte ptr [r13 + 4*r9 - 300]
+clflushopt [rsp + 8] => clflushopt byte ptr [rsp + 8]
+clflushopt [r13 + 4*r9 - 300] => clflushopt byte ptr [r13 + 4*r9 - 300]
+clwb [rsp + 8] => clwb byte ptr [rsp + 8]
+clwb [r13 + 4*r9 - 300] => clwb byte ptr [r13 + 4*r9 - 300]
+fxsave [rsp + 8]
+fxsave [r13 + 4*r9 - 300]
+fxrstor [rsp + 8]
+fxrstor [r13 + 4*r9 - 300]
+fxsave64 [rsp + 8]
+fxsave64 [r13 + 4*r9 - 300]
+fxrstor64 [rsp + 8]
+fxrstor64 [r13 + 4*r9 - 300]
+ldmxcsr [rsp + 8] => ldmxcsr dword ptr [rsp + 8]
+ldmxcsr [r13 + 4*r9 - 300] => ldmxcsr dword ptr [r13 + 4*r9 - 300]
+stmxcsr [rsp + 8] => stmxcsr dword ptr [rsp + 8]
+stmxcsr [r13 + 4*r9 - 300] => stmxcsr dword ptr [r13 + 4*r9 - 300]
+xsave [rsp + 8]
+xsave [r13 + 4*r9 - 300]
+xrstor [rsp + 8]
+xrstor [r13 + 4*r9 - 300]
+xsaveopt [rsp + 8]
+xsaveopt [r13 + 4*r9 - 300]
+xsave64 [rsp + 8]
+xsave64 [r13 + 4*r9 - 300]
+xrstor64 [rsp + 8]
+xrstor64 [r13 + 4*r9 - 300]
+invlpg [rsp + 8] => invlpg byte ptr [rsp + 8]
+invlpg [r13 + 4*r9 - 300] => invlpg byte ptr [r13 + 4*r9 - 300]
+sgdt [rsp + 8]
+sgdt [r13 + 4*r9 - 300]
+sidt [rsp + 8]
+sidt [r13 + 4*r9 - 300]
+lgdt [rsp + 8]
+lgdt [r13 + 4*r9 - 300]
+lidt [rsp + 8]
+lidt [r13 + 4*r9 - 300]
+movnti dword ptr [rsp + 8], esi
+movnti dword ptr [r13 + 4*r9 - 300], esi
+movnti qword ptr [rsp + 8], rsi
+movnti qword ptr [r13 + 4*r9 - 300], rsi
+movbe word ptr [rsp + 8], si
+movbe word ptr [r13 + 4*r9 - 300], si
+movbe r9w, word ptr [r13 + 4*r9 - 300]
+movbe r9w, word ptr gs:[88]
+movbe r9w, word ptr [rax]
+movbe dword ptr [rsp + 8], esi
+movbe dword ptr [r13 + 4*r9 - 300], esi
+movbe r9d, dword ptr [r13 + 4*r9 - 300]
+movbe r9d, dword ptr gs:[88]
+movbe r9d, dword ptr [rax]
+movbe qword ptr [rsp + 8], rsi
+movbe qword ptr [r13 + 4*r9 - 300], rsi
+movbe r9, qword ptr [r13 + 4*r9 - 300]
+movbe r9, qword ptr gs:[88]
+movbe r9, qword ptr [rax]
+rdfsbase rcx
+rdfsbase r9
+rdgsbase rcx
+rdgsbase r9
+wrfsbase rcx
+wrfsbase r9
+wrgsbase rcx
+wrgsbase r9
+umonitor rcx
+umonitor r9
+umwait ecx
+umwait r9d
+tpause ecx
+tpause r9d
+movaps xmm9, xmm2
+movaps xmm9, xmmword ptr [r13 + 4*r9 - 300]
+movaps xmmword ptr [r13 + 4*r9 - 300], xmm9
+movapd xmm9, xmm2
+movapd xmm9, xmmword ptr [r13 + 4*r9 - 300]
+movapd xmmword ptr [r13 + 4*r9 - 300], xmm9
+movups xmm9, xmm2
+movups xmm9, xmmword ptr [r13 + 4*r9 - 300]
+movups xmmword ptr [r13 + 4*r9 - 300], xmm9
+movupd xmm9, xmm2
+movupd xmm9, xmmword ptr [r13 + 4*r9 - 300]
+movupd xmmword ptr [r13 + 4*r9 - 300], xmm9
+movdqa xmm9, xmm2
+movdqa xmm9, xmmword ptr [r13 + 4*r9 - 300]
+movdqa xmmword ptr [r13 + 4*r9 - 300], xmm9
+movdqu xmm9, xmm2
+movdqu xmm9, xmmword ptr [r13 + 4*r9 - 300]
+movdqu xmmword ptr [r13 + 4*r9 - 300], xmm9
+movss xmm9, xmm2
+movss xmm9, dword ptr [r13 + 4*r9 - 300]
+movss dword ptr [r13 + 4*r9 - 300], xmm9
+movsd xmm9, xmm2
+movsd xmm9, qword ptr [r13 + 4*r9 - 300]
+movsd qword ptr [r13 + 4*r9 - 300], xmm9
+movlps xmm9, qword ptr [r13 + 4*r9 - 300]
+movlps qword ptr [r13 + 4*r9 - 300], xmm9
+movhps xmm9, qword ptr [r13 + 4*r9 - 300]
+movhps qword ptr [r13 + 4*r9 - 300], xmm9
+movlpd xmm9, qword ptr [r13 + 4*r9 - 300]
+movlpd qword ptr [r13 + 4*r9 - 300], xmm9
+movhpd xmm9, qword ptr [r13 + 4*r9 - 300]
+movhpd qword ptr [r13 + 4*r9 - 300], xmm9
+movhlps xmm9, xmm2
+movlhps xmm9, xmm2
+lddqu xmm9, xmmword ptr [r13 + 4*r9 - 300]
+movntdqa xmm9, xmmword ptr [r13 + 4*r9 - 300]
+movntps xmmword ptr [r13 + 4*r9 - 300], xmm9
+movntpd xmmword ptr [r13 + 4*r9 - 300], xmm9
+movntdq xmmword ptr [r13 + 4*r9 - 300], xmm9
+movd xmm9, ecx
+movd ecx, xmm9
+movd xmm9, dword ptr [rsp + 8]
+movd dword ptr [rsp + 8], xmm9
+movmskps ecx, xmm9
+movmskps r9d, xmm1
+movmskpd ecx, xmm9
+movmskpd r9d, xmm1
+pmovmskb ecx, xmm9
+pmovmskb r9d, xmm1
+movddup xmm9, xmm1
+movddup xmm9, xmm12
+movddup xmm9, qword ptr [rsp + 8]
+movddup xmm9, qword ptr [r13 + 4*r9 - 300]
+movshdup xmm9, xmm1
+movshdup xmm9, xmm12
+movshdup xmm9, xmmword ptr [rsp + 8]
+movshdup xmm9, xmmword ptr [r13 + 4*r9 - 300]
+movsldup xmm9, xmm1
+movsldup xmm9, xmm12
+movsldup xmm9, xmmword ptr [rsp + 8]
+movsldup xmm9, xmmword ptr [r13 + 4*r9 - 300]
+rsqrtps xmm9, xmm1
+rsqrtps xmm9, xmm12
+rsqrtps xmm9, xmmword ptr [rsp + 8]
+rsqrtps xmm9, xmmword ptr [r13 + 4*r9 - 300]
+rsqrtss xmm9, xmm1
+rsqrtss xmm9, xmm12
+rsqrtss xmm9, dword ptr [rsp + 8]
+rsqrtss xmm9, dword ptr [r13 + 4*r9 - 300]
+rcpps xmm9, xmm1
+rcpps xmm9, xmm12
+rcpps xmm9, xmmword ptr [rsp + 8]
+rcpps xmm9, xmmword ptr [r13 + 4*r9 - 300]
+rcpss xmm9, xmm1
+rcpss xmm9, xmm12
+rcpss xmm9, dword ptr [rsp + 8]
+rcpss xmm9, dword ptr [r13 + 4*r9 - 300]
+andps xmm9, xmm1
+andps xmm9, xmm12
+andps xmm9, xmmword ptr [rsp + 8]
+andps xmm9, xmmword ptr [r13 + 4*r9 - 300]
+andnps xmm9, xmm1
+andnps xmm9, xmm12
+andnps xmm9, xmmword ptr [rsp + 8]
+andnps xmm9, xmmword ptr [r13 + 4*r9 - 300]
+orps xmm9, xmm1
+orps xmm9, xmm12
+orps xmm9, xmmword ptr [rsp + 8]
+orps xmm9, xmmword ptr [r13 + 4*r9 - 300]
+xorps xmm9, xmm1
+xorps xmm9, xmm12
+xorps xmm9, xmmword ptr [rsp + 8]
+xorps xmm9, xmmword ptr [r13 + 4*r9 - 300]
+andpd xmm9, xmm1
+andpd xmm9, xmm12
+andpd xmm9, xmmword ptr [rsp + 8]
+andpd xmm9, xmmword ptr [r13 + 4*r9 - 300]
+andnpd xmm9, xmm1
+andnpd xmm9, xmm12
+andnpd xmm9, xmmword ptr [rsp + 8]
+andnpd xmm9, xmmword ptr [r13 + 4*r9 - 300]
+orpd xmm9, xmm1
+orpd xmm9, xmm12
+orpd xmm9, xmmword ptr [rsp + 8]
+orpd xmm9, xmmword ptr [r13 + 4*r9 - 300]
+xorpd xmm9, xmm1
+xorpd xmm9, xmm12
+xorpd xmm9, xmmword ptr [rsp + 8]
+xorpd xmm9, xmmword ptr [r13 + 4*r9 - 300]
+ucomiss xmm9, xmm1
+ucomiss xmm9, xmm12
+ucomiss xmm9, dword ptr [rsp + 8]
+ucomiss xmm9, dword ptr [r13 + 4*r9 - 300]
+ucomisd xmm9, xmm1
+ucomisd xmm9, xmm12
+ucomisd xmm9, qword ptr [rsp + 8]
+ucomisd xmm9, qword ptr [r13 + 4*r9 - 300]
+comiss xmm9, xmm1
+comiss xmm9, xmm12
+comiss xmm9, dword ptr [rsp + 8]
+comiss xmm9, dword ptr [r13 + 4*r9 - 300]
+comisd xmm9, xmm1
+comisd xmm9, xmm12
+comisd xmm9, qword ptr [rsp + 8]
+comisd xmm9, qword ptr [r13 + 4*r9 - 300]
+haddps xmm9, xmm1
+haddps xmm9, xmm12
+haddps xmm9, xmmword ptr [rsp + 8]
+haddps xmm9, xmmword ptr [r13 + 4*r9 - 300]
+haddpd xmm9, xmm1
+haddpd xmm9, xmm12
+haddpd xmm9, xmmword ptr [rsp + 8]
+haddpd xmm9, xmmword ptr [r13 + 4*r9 - 300]
+hsubps xmm9, xmm1
+hsubps xmm9, xmm12
+hsubps xmm9, xmmword ptr [rsp + 8]
+hsubps xmm9, xmmword ptr [r13 + 4*r9 - 300]
+hsubpd xmm9, xmm1
+hsubpd xmm9, xmm12
+hsubpd xmm9, xmmword ptr [rsp + 8]
+hsubpd xmm9, xmmword ptr [r13 + 4*r9 - 300]
+addsubps xmm9, xmm1
+addsubps xmm9, xmm12
+addsubps xmm9, xmmword ptr [rsp + 8]
+addsubps xmm9, xmmword ptr [r13 + 4*r9 - 300]
+addsubpd xmm9, xmm1
+addsubpd xmm9, xmm12
+addsubpd xmm9, xmmword ptr [rsp + 8]
+addsubpd xmm9, xmmword ptr [r13 + 4*r9 - 300]
+unpcklps xmm9, xmm1
+unpcklps xmm9, xmm12
+unpcklps xmm9, xmmword ptr [rsp + 8]
+unpcklps xmm9, xmmword ptr [r13 + 4*r9 - 300]
+unpckhps xmm9, xmm1
+unpckhps xmm9, xmm12
+unpckhps xmm9, xmmword ptr [rsp + 8]
+unpckhps xmm9, xmmword ptr [r13 + 4*r9 - 300]
+unpcklpd xmm9, xmm1
+unpcklpd xmm9, xmm12
+unpcklpd xmm9, xmmword ptr [rsp + 8]
+unpcklpd xmm9, xmmword ptr [r13 + 4*r9 - 300]
+unpckhpd xmm9, xmm1
+unpckhpd xmm9, xmm12
+unpckhpd xmm9, xmmword ptr [rsp + 8]
+unpckhpd xmm9, xmmword ptr [r13 + 4*r9 - 300]
+cvtss2sd xmm9, xmm1
+cvtss2sd xmm9, xmm12
+cvtss2sd xmm9, dword ptr [rsp + 8]
+cvtss2sd xmm9, dword ptr [r13 + 4*r9 - 300]
+cvtsd2ss xmm9, xmm1
+cvtsd2ss xmm9, xmm12
+cvtsd2ss xmm9, qword ptr [rsp + 8]
+cvtsd2ss xmm9, qword ptr [r13 + 4*r9 - 300]
+cvtps2pd xmm9, xmm1
+cvtps2pd xmm9, xmm12
+cvtps2pd xmm9, qword ptr [rsp + 8]
+cvtps2pd xmm9, qword ptr [r13 + 4*r9 - 300]
+cvtpd2ps xmm9, xmm1
+cvtpd2ps xmm9, xmm12
+cvtpd2ps xmm9, xmmword ptr [rsp + 8]
+cvtpd2ps xmm9, xmmword ptr [r13 + 4*r9 - 300]
+cvtdq2ps xmm9, xmm1
+cvtdq2ps xmm9, xmm12
+cvtdq2ps xmm9, xmmword ptr [rsp + 8]
+cvtdq2ps xmm9, xmmword ptr [r13 + 4*r9 - 300]
+cvtps2dq xmm9, xmm1
+cvtps2dq xmm9, xmm12
+cvtps2dq xmm9, xmmword ptr [rsp + 8]
+cvtps2dq xmm9, xmmword ptr [r13 + 4*r9 - 300]
+cvttps2dq xmm9, xmm1
+cvttps2dq xmm9, xmm12
+cvttps2dq xmm9, xmmword ptr [rsp + 8]
+cvttps2dq xmm9, xmmword ptr [r13 + 4*r9 - 300]
+cvtdq2pd xmm9, xmm1
+cvtdq2pd xmm9, xmm12
+cvtdq2pd xmm9, qword ptr [rsp + 8]
+cvtdq2pd xmm9, qword ptr [r13 + 4*r9 - 300]
+cvttpd2dq xmm9, xmm1
+cvttpd2dq xmm9, xmm12
+cvttpd2dq xmm9, xmmword ptr [rsp + 8]
+cvttpd2dq xmm9, xmmword ptr [r13 + 4*r9 - 300]
+cvtpd2dq xmm9, xmm1
+cvtpd2dq xmm9, xmm12
+cvtpd2dq xmm9, xmmword ptr [rsp + 8]
+cvtpd2dq xmm9, xmmword ptr [r13 + 4*r9 - 300]
+cvtsi2ss xmm9, ecx
+cvtsi2ss xmm9, r9
+cvtsi2ss xmm9, dword ptr [rsp + 8]
+cvtsi2ss xmm9, qword ptr [rsp + 8]
+cvtsi2sd xmm9, ecx
+cvtsi2sd xmm9, r9
+cvtsi2sd xmm9, dword ptr [rsp + 8]
+cvtsi2sd xmm9, qword ptr [rsp + 8]
+cvtss2si ecx, xmm3
+cvtss2si ecx, dword ptr [r13 + 4*r9 - 300]
+cvtss2si r9, xmm3
+cvtss2si r9, dword ptr [r13 + 4*r9 - 300]
+cvtsd2si ecx, xmm3
+cvtsd2si ecx, qword ptr [r13 + 4*r9 - 300]
+cvtsd2si r9, xmm3
+cvtsd2si r9, qword ptr [r13 + 4*r9 - 300]
+cvttss2si ecx, xmm3
+cvttss2si ecx, dword ptr [r13 + 4*r9 - 300]
+cvttss2si r9, xmm3
+cvttss2si r9, dword ptr [r13 + 4*r9 - 300]
+cvttsd2si ecx, xmm3
+cvttsd2si ecx, qword ptr [r13 + 4*r9 - 300]
+cvttsd2si r9, xmm3
+cvttsd2si r9, qword ptr [r13 + 4*r9 - 300]
+cmpps xmm9, xmm1, 9
+cmpps xmm9, xmm12, 9
+cmpps xmm9, xmmword ptr [rsp + 8], 9
+cmpps xmm9, xmmword ptr [r13 + 4*r9 - 300], 9
+cmppd xmm9, xmm1, 9
+cmppd xmm9, xmm12, 9
+cmppd xmm9, xmmword ptr [rsp + 8], 9
+cmppd xmm9, xmmword ptr [r13 + 4*r9 - 300], 9
+cmpss xmm9, xmm1, 9
+cmpss xmm9, xmm12, 9
+cmpss xmm9, dword ptr [rsp + 8], 9
+cmpss xmm9, dword ptr [r13 + 4*r9 - 300], 9
+cmpsd xmm9, xmm1, 9
+cmpsd xmm9, xmm12, 9
+cmpsd xmm9, qword ptr [rsp + 8], 9
+cmpsd xmm9, qword ptr [r13 + 4*r9 - 300], 9
+shufps xmm9, xmm1, 9
+shufps xmm9, xmm12, 9
+shufps xmm9, xmmword ptr [rsp + 8], 9
+shufps xmm9, xmmword ptr [r13 + 4*r9 - 300], 9
+shufpd xmm9, xmm1, 9
+shufpd xmm9, xmm12, 9
+shufpd xmm9, xmmword ptr [rsp + 8], 9
+shufpd xmm9, xmmword ptr [r13 + 4*r9 - 300], 9
+roundps xmm9, xmm1, 9
+roundps xmm9, xmm12, 9
+roundps xmm9, xmmword ptr [rsp + 8], 9
+roundps xmm9, xmmword ptr [r13 + 4*r9 - 300], 9
+roundpd xmm9, xmm1, 9
+roundpd xmm9, xmm12, 9
+roundpd xmm9, xmmword ptr [rsp + 8], 9
+roundpd xmm9, xmmword ptr [r13 + 4*r9 - 300], 9
+roundss xmm9, xmm1, 9
+roundss xmm9, xmm12, 9
+roundss xmm9, dword ptr [rsp + 8], 9
+roundss xmm9, dword ptr [r13 + 4*r9 - 300], 9
+roundsd xmm9, xmm1, 9
+roundsd xmm9, xmm12, 9
+roundsd xmm9, qword ptr [rsp + 8], 9
+roundsd xmm9, qword ptr [r13 + 4*r9 - 300], 9
+blendps xmm9, xmm1, 9
+blendps xmm9, xmm12, 9
+blendps xmm9, xmmword ptr [rsp + 8], 9
+blendps xmm9, xmmword ptr [r13 + 4*r9 - 300], 9
+blendpd xmm9, xmm1, 9
+blendpd xmm9, xmm12, 9
+blendpd xmm9, xmmword ptr [rsp + 8], 9
+blendpd xmm9, xmmword ptr [r13 + 4*r9 - 300], 9
+dpps xmm9, xmm1, 9
+dpps xmm9, xmm12, 9
+dpps xmm9, xmmword ptr [rsp + 8], 9
+dpps xmm9, xmmword ptr [r13 + 4*r9 - 300], 9
+dppd xmm9, xmm1, 9
+dppd xmm9, xmm12, 9
+dppd xmm9, xmmword ptr [rsp + 8], 9
+dppd xmm9, xmmword ptr [r13 + 4*r9 - 300], 9
+insertps xmm9, xmm1, 9
+insertps xmm9, xmm12, 9
+insertps xmm9, dword ptr [rsp + 8], 9
+insertps xmm9, dword ptr [r13 + 4*r9 - 300], 9
+extractps ecx, xmm9, 1
+extractps dword ptr [r13 + 4*r9 - 300], xmm9, 1
+blendvps xmm9, xmm2, xmm0
+blendvps xmm9, xmmword ptr [rsp + 8], xmm0
+blendvpd xmm9, xmm2, xmm0
+blendvpd xmm9, xmmword ptr [rsp + 8], xmm0
+pblendvb xmm9, xmm2, xmm0
+pblendvb xmm9, xmmword ptr [rsp + 8], xmm0
+punpcklbw xmm9, xmm1
+punpcklbw xmm9, xmm12
+punpcklbw xmm9, xmmword ptr [rsp + 8]
+punpcklbw xmm9, xmmword ptr [r13 + 4*r9 - 300]
+punpcklwd xmm9, xmm1
+punpcklwd xmm9, xmm12
+punpcklwd xmm9, xmmword ptr [rsp + 8]
+punpcklwd xmm9, xmmword ptr [r13 + 4*r9 - 300]
+punpckldq xmm9, xmm1
+punpckldq xmm9, xmm12
+punpckldq xmm9, xmmword ptr [rsp + 8]
+punpckldq xmm9, xmmword ptr [r13 + 4*r9 - 300]
+punpcklqdq xmm9, xmm1
+punpcklqdq xmm9, xmm12
+punpcklqdq xmm9, xmmword ptr [rsp + 8]
+punpcklqdq xmm9, xmmword ptr [r13 + 4*r9 - 300]
+punpckhbw xmm9, xmm1
+punpckhbw xmm9, xmm12
+punpckhbw xmm9, xmmword ptr [rsp + 8]
+punpckhbw xmm9, xmmword ptr [r13 + 4*r9 - 300]
+punpckhwd xmm9, xmm1
+punpckhwd xmm9, xmm12
+punpckhwd xmm9, xmmword ptr [rsp + 8]
+punpckhwd xmm9, xmmword ptr [r13 + 4*r9 - 300]
+punpckhdq xmm9, xmm1
+punpckhdq xmm9, xmm12
+punpckhdq xmm9, xmmword ptr [rsp + 8]
+punpckhdq xmm9, xmmword ptr [r13 + 4*r9 - 300]
+punpckhqdq xmm9, xmm1
+punpckhqdq xmm9, xmm12
+punpckhqdq xmm9, xmmword ptr [rsp + 8]
+punpckhqdq xmm9, xmmword ptr [r13 + 4*r9 - 300]
+packsswb xmm9, xmm1
+packsswb xmm9, xmm12
+packsswb xmm9, xmmword ptr [rsp + 8]
+packsswb xmm9, xmmword ptr [r13 + 4*r9 - 300]
+packssdw xmm9, xmm1
+packssdw xmm9, xmm12
+packssdw xmm9, xmmword ptr [rsp + 8]
+packssdw xmm9, xmmword ptr [r13 + 4*r9 - 300]
+packuswb xmm9, xmm1
+packuswb xmm9, xmm12
+packuswb xmm9, xmmword ptr [rsp + 8]
+packuswb xmm9, xmmword ptr [r13 + 4*r9 - 300]
+packusdw xmm9, xmm1
+packusdw xmm9, xmm12
+packusdw xmm9, xmmword ptr [rsp + 8]
+packusdw xmm9, xmmword ptr [r13 + 4*r9 - 300]
+paddb xmm9, xmm1
+paddb xmm9, xmm12
+paddb xmm9, xmmword ptr [rsp + 8]
+paddb xmm9, xmmword ptr [r13 + 4*r9 - 300]
+paddw xmm9, xmm1
+paddw xmm9, xmm12
+paddw xmm9, xmmword ptr [rsp + 8]
+paddw xmm9, xmmword ptr [r13 + 4*r9 - 300]
+paddd xmm9, xmm1
+paddd xmm9, xmm12
+paddd xmm9, xmmword ptr [rsp + 8]
+paddd xmm9, xmmword ptr [r13 + 4*r9 - 300]
+paddq xmm9, xmm1
+paddq xmm9, xmm12
+paddq xmm9, xmmword ptr [rsp + 8]
+paddq xmm9, xmmword ptr [r13 + 4*r9 - 300]
+psubb xmm9, xmm1
+psubb xmm9, xmm12
+psubb xmm9, xmmword ptr [rsp + 8]
+psubb xmm9, xmmword ptr [r13 + 4*r9 - 300]
+psubw xmm9, xmm1
+psubw xmm9, xmm12
+psubw xmm9, xmmword ptr [rsp + 8]
+psubw xmm9, xmmword ptr [r13 + 4*r9 - 300]
+psubd xmm9, xmm1
+psubd xmm9, xmm12
+psubd xmm9, xmmword ptr [rsp + 8]
+psubd xmm9, xmmword ptr [r13 + 4*r9 - 300]
+psubq xmm9, xmm1
+psubq xmm9, xmm12
+psubq xmm9, xmmword ptr [rsp + 8]
+psubq xmm9, xmmword ptr [r13 + 4*r9 - 300]
+paddsb xmm9, xmm1
+paddsb xmm9, xmm12
+paddsb xmm9, xmmword ptr [rsp + 8]
+paddsb xmm9, xmmword ptr [r13 + 4*r9 - 300]
+paddsw xmm9, xmm1
+paddsw xmm9, xmm12
+paddsw xmm9, xmmword ptr [rsp + 8]
+paddsw xmm9, xmmword ptr [r13 + 4*r9 - 300]
+paddusb xmm9, xmm1
+paddusb xmm9, xmm12
+paddusb xmm9, xmmword ptr [rsp + 8]
+paddusb xmm9, xmmword ptr [r13 + 4*r9 - 300]
+paddusw xmm9, xmm1
+paddusw xmm9, xmm12
+paddusw xmm9, xmmword ptr [rsp + 8]
+paddusw xmm9, xmmword ptr [r13 + 4*r9 - 300]
+psubsb xmm9, xmm1
+psubsb xmm9, xmm12
+psubsb xmm9, xmmword ptr [rsp + 8]
+psubsb xmm9, xmmword ptr [r13 + 4*r9 - 300]
+psubsw xmm9, xmm1
+psubsw xmm9, xmm12
+psubsw xmm9, xmmword ptr [rsp + 8]
+psubsw xmm9, xmmword ptr [r13 + 4*r9 - 300]
+psubusb xmm9, xmm1
+psubusb xmm9, xmm12
+psubusb xmm9, xmmword ptr [rsp + 8]
+psubusb xmm9, xmmword ptr [r13 + 4*r9 - 300]
+psubusw xmm9, xmm1
+psubusw xmm9, xmm12
+psubusw xmm9, xmmword ptr [rsp + 8]
+psubusw xmm9, xmmword ptr [r13 + 4*r9 - 300]
+pmullw xmm9, xmm1
+pmullw xmm9, xmm12
+pmullw xmm9, xmmword ptr [rsp + 8]
+pmullw xmm9, xmmword ptr [r13 + 4*r9 - 300]
+pmulhw xmm9, xmm1
+pmulhw xmm9, xmm12
+pmulhw xmm9, xmmword ptr [rsp + 8]
+pmulhw xmm9, xmmword ptr [r13 + 4*r9 - 300]
+pmulhuw xmm9, xmm1
+pmulhuw xmm9, xmm12
+pmulhuw xmm9, xmmword ptr [rsp + 8]
+pmulhuw xmm9, xmmword ptr [r13 + 4*r9 - 300]
+pmuludq xmm9, xmm1
+pmuludq xmm9, xmm12
+pmuludq xmm9, xmmword ptr [rsp + 8]
+pmuludq xmm9, xmmword ptr [r13 + 4*r9 - 300]
+pmaddwd xmm9, xmm1
+pmaddwd xmm9, xmm12
+pmaddwd xmm9, xmmword ptr [rsp + 8]
+pmaddwd xmm9, xmmword ptr [r13 + 4*r9 - 300]
+pmulld xmm9, xmm1
+pmulld xmm9, xmm12
+pmulld xmm9, xmmword ptr [rsp + 8]
+pmulld xmm9, xmmword ptr [r13 + 4*r9 - 300]
+pmuldq xmm9, xmm1
+pmuldq xmm9, xmm12
+pmuldq xmm9, xmmword ptr [rsp + 8]
+pmuldq xmm9, xmmword ptr [r13 + 4*r9 - 300]
+psadbw xmm9, xmm1
+psadbw xmm9, xmm12
+psadbw xmm9, xmmword ptr [rsp + 8]
+psadbw xmm9, xmmword ptr [r13 + 4*r9 - 300]
+pavgb xmm9, xmm1
+pavgb xmm9, xmm12
+pavgb xmm9, xmmword ptr [rsp + 8]
+pavgb xmm9, xmmword ptr [r13 + 4*r9 - 300]
+pavgw xmm9, xmm1
+pavgw xmm9, xmm12
+pavgw xmm9, xmmword ptr [rsp + 8]
+pavgw xmm9, xmmword ptr [r13 + 4*r9 - 300]
+pminub xmm9, xmm1
+pminub xmm9, xmm12
+pminub xmm9, xmmword ptr [rsp + 8]
+pminub xmm9, xmmword ptr [r13 + 4*r9 - 300]
+pmaxub xmm9, xmm1
+pmaxub xmm9, xmm12
+pmaxub xmm9, xmmword ptr [rsp + 8]
+pmaxub xmm9, xmmword ptr [r13 + 4*r9 - 300]
+pminsw xmm9, xmm1
+pminsw xmm9, xmm12
+pminsw xmm9, xmmword ptr [rsp + 8]
+pminsw xmm9, xmmword ptr [r13 + 4*r9 - 300]
+pmaxsw xmm9, xmm1
+pmaxsw xmm9, xmm12
+pmaxsw xmm9, xmmword ptr [rsp + 8]
+pmaxsw xmm9, xmmword ptr [r13 + 4*r9 - 300]
+pminsb xmm9, xmm1
+pminsb xmm9, xmm12
+pminsb xmm9, xmmword ptr [rsp + 8]
+pminsb xmm9, xmmword ptr [r13 + 4*r9 - 300]
+pminsd xmm9, xmm1
+pminsd xmm9, xmm12
+pminsd xmm9, xmmword ptr [rsp + 8]
+pminsd xmm9, xmmword ptr [r13 + 4*r9 - 300]
+pminuw xmm9, xmm1
+pminuw xmm9, xmm12
+pminuw xmm9, xmmword ptr [rsp + 8]
+pminuw xmm9, xmmword ptr [r13 + 4*r9 - 300]
+pminud xmm9, xmm1
+pminud xmm9, xmm12
+pminud xmm9, xmmword ptr [rsp + 8]
+pminud xmm9, xmmword ptr [r13 + 4*r9 - 300]
+pmaxsb xmm9, xmm1
+pmaxsb xmm9, xmm12
+pmaxsb xmm9, xmmword ptr [rsp + 8]
+pmaxsb xmm9, xmmword ptr [r13 + 4*r9 - 300]
+pmaxsd xmm9, xmm1
+pmaxsd xmm9, xmm12
+pmaxsd xmm9, xmmword ptr [rsp + 8]
+pmaxsd xmm9, xmmword ptr [r13 + 4*r9 - 300]
+pmaxuw xmm9, xmm1
+pmaxuw xmm9, xmm12
+pmaxuw xmm9, xmmword ptr [rsp + 8]
+pmaxuw xmm9, xmmword ptr [r13 + 4*r9 - 300]
+pmaxud xmm9, xmm1
+pmaxud xmm9, xmm12
+pmaxud xmm9, xmmword ptr [rsp + 8]
+pmaxud xmm9, xmmword ptr [r13 + 4*r9 - 300]
+pand xmm9, xmm1
+pand xmm9, xmm12
+pand xmm9, xmmword ptr [rsp + 8]
+pand xmm9, xmmword ptr [r13 + 4*r9 - 300]
+pandn xmm9, xmm1
+pandn xmm9, xmm12
+pandn xmm9, xmmword ptr [rsp + 8]
+pandn xmm9, xmmword ptr [r13 + 4*r9 - 300]
+por xmm9, xmm1
+por xmm9, xmm12
+por xmm9, xmmword ptr [rsp + 8]
+por xmm9, xmmword ptr [r13 + 4*r9 - 300]
+pxor xmm9, xmm1
+pxor xmm9, xmm12
+pxor xmm9, xmmword ptr [rsp + 8]
+pxor xmm9, xmmword ptr [r13 + 4*r9 - 300]
+pcmpeqb xmm9, xmm1
+pcmpeqb xmm9, xmm12
+pcmpeqb xmm9, xmmword ptr [rsp + 8]
+pcmpeqb xmm9, xmmword ptr [r13 + 4*r9 - 300]
+pcmpeqw xmm9, xmm1
+pcmpeqw xmm9, xmm12
+pcmpeqw xmm9, xmmword ptr [rsp + 8]
+pcmpeqw xmm9, xmmword ptr [r13 + 4*r9 - 300]
+pcmpeqd xmm9, xmm1
+pcmpeqd xmm9, xmm12
+pcmpeqd xmm9, xmmword ptr [rsp + 8]
+pcmpeqd xmm9, xmmword ptr [r13 + 4*r9 - 300]
+pcmpeqq xmm9, xmm1
+pcmpeqq xmm9, xmm12
+pcmpeqq xmm9, xmmword ptr [rsp + 8]
+pcmpeqq xmm9, xmmword ptr [r13 + 4*r9 - 300]
+pcmpgtb xmm9, xmm1
+pcmpgtb xmm9, xmm12
+pcmpgtb xmm9, xmmword ptr [rsp + 8]
+pcmpgtb xmm9, xmmword ptr [r13 + 4*r9 - 300]
+pcmpgtw xmm9, xmm1
+pcmpgtw xmm9, xmm12
+pcmpgtw xmm9, xmmword ptr [rsp + 8]
+pcmpgtw xmm9, xmmword ptr [r13 + 4*r9 - 300]
+pcmpgtd xmm9, xmm1
+pcmpgtd xmm9, xmm12
+pcmpgtd xmm9, xmmword ptr [rsp + 8]
+pcmpgtd xmm9, xmmword ptr [r13 + 4*r9 - 300]
+pcmpgtq xmm9, xmm1
+pcmpgtq xmm9, xmm12
+pcmpgtq xmm9, xmmword ptr [rsp + 8]
+pcmpgtq xmm9, xmmword ptr [r13 + 4*r9 - 300]
+ptest xmm9, xmm1
+ptest xmm9, xmm12
+ptest xmm9, xmmword ptr [rsp + 8]
+ptest xmm9, xmmword ptr [r13 + 4*r9 - 300]
+pshufb xmm9, xmm1
+pshufb xmm9, xmm12
+pshufb xmm9, xmmword ptr [rsp + 8]
+pshufb xmm9, xmmword ptr [r13 + 4*r9 - 300]
+phaddw xmm9, xmm1
+phaddw xmm9, xmm12
+phaddw xmm9, xmmword ptr [rsp + 8]
+phaddw xmm9, xmmword ptr [r13 + 4*r9 - 300]
+phaddd xmm9, xmm1
+phaddd xmm9, xmm12
+phaddd xmm9, xmmword ptr [rsp + 8]
+phaddd xmm9, xmmword ptr [r13 + 4*r9 - 300]
+phaddsw xmm9, xmm1
+phaddsw xmm9, xmm12
+phaddsw xmm9, xmmword ptr [rsp + 8]
+phaddsw xmm9, xmmword ptr [r13 + 4*r9 - 300]
+pmaddubsw xmm9, xmm1
+pmaddubsw xmm9, xmm12
+pmaddubsw xmm9, xmmword ptr [rsp + 8]
+pmaddubsw xmm9, xmmword ptr [r13 + 4*r9 - 300]
+phsubw xmm9, xmm1
+phsubw xmm9, xmm12
+phsubw xmm9, xmmword ptr [rsp + 8]
+phsubw xmm9, xmmword ptr [r13 + 4*r9 - 300]
+phsubd xmm9, xmm1
+phsubd xmm9, xmm12
+phsubd xmm9, xmmword ptr [rsp + 8]
+phsubd xmm9, xmmword ptr [r13 + 4*r9 - 300]
+phsubsw xmm9, xmm1
+phsubsw xmm9, xmm12
+phsubsw xmm9, xmmword ptr [rsp + 8]
+phsubsw xmm9, xmmword ptr [r13 + 4*r9 - 300]
+psignb xmm9, xmm1
+psignb xmm9, xmm12
+psignb xmm9, xmmword ptr [rsp + 8]
+psignb xmm9, xmmword ptr [r13 + 4*r9 - 300]
+psignw xmm9, xmm1
+psignw xmm9, xmm12
+psignw xmm9, xmmword ptr [rsp + 8]
+psignw xmm9, xmmword ptr [r13 + 4*r9 - 300]
+psignd xmm9, xmm1
+psignd xmm9, xmm12
+psignd xmm9, xmmword ptr [rsp + 8]
+psignd xmm9, xmmword ptr [r13 + 4*r9 - 300]
+pmulhrsw xmm9, xmm1
+pmulhrsw xmm9, xmm12
+pmulhrsw xmm9, xmmword ptr [rsp + 8]
+pmulhrsw xmm9, xmmword ptr [r13 + 4*r9 - 300]
+pabsb xmm9, xmm1
+pabsb xmm9, xmm12
+pabsb xmm9, xmmword ptr [rsp + 8]
+pabsb xmm9, xmmword ptr [r13 + 4*r9 - 300]
+pabsw xmm9, xmm1
+pabsw xmm9, xmm12
+pabsw xmm9, xmmword ptr [rsp + 8]
+pabsw xmm9, xmmword ptr [r13 + 4*r9 - 300]
+pabsd xmm9, xmm1
+pabsd xmm9, xmm12
+pabsd xmm9, xmmword ptr [rsp + 8]
+pabsd xmm9, xmmword ptr [r13 + 4*r9 - 300]
+phminposuw xmm9, xmm1
+phminposuw xmm9, xmm12
+phminposuw xmm9, xmmword ptr [rsp + 8]
+phminposuw xmm9, xmmword ptr [r13 + 4*r9 - 300]
+pmovsxbw xmm9, xmm1
+pmovsxbw xmm9, xmm12
+pmovsxbw xmm9, qword ptr [rsp + 8]
+pmovsxbw xmm9, qword ptr [r13 + 4*r9 - 300]
+pmovsxbd xmm9, xmm1
+pmovsxbd xmm9, xmm12
+pmovsxbd xmm9, dword ptr [rsp + 8]
+pmovsxbd xmm9, dword ptr [r13 + 4*r9 - 300]
+pmovsxbq xmm9, xmm1
+pmovsxbq xmm9, xmm12
+pmovsxbq xmm9, word ptr [rsp + 8]
+pmovsxbq xmm9, word ptr [r13 + 4*r9 - 300]
+pmovsxwd xmm9, xmm1
+pmovsxwd xmm9, xmm12
+pmovsxwd xmm9, qword ptr [rsp + 8]
+pmovsxwd xmm9, qword ptr [r13 + 4*r9 - 300]
+pmovsxwq xmm9, xmm1
+pmovsxwq xmm9, xmm12
+pmovsxwq xmm9, dword ptr [rsp + 8]
+pmovsxwq xmm9, dword ptr [r13 + 4*r9 - 300]
+pmovsxdq xmm9, xmm1
+pmovsxdq xmm9, xmm12
+pmovsxdq xmm9, qword ptr [rsp + 8]
+pmovsxdq xmm9, qword ptr [r13 + 4*r9 - 300]
+pmovzxbw xmm9, xmm1
+pmovzxbw xmm9, xmm12
+pmovzxbw xmm9, qword ptr [rsp + 8]
+pmovzxbw xmm9, qword ptr [r13 + 4*r9 - 300]
+pmovzxbd xmm9, xmm1
+pmovzxbd xmm9, xmm12
+pmovzxbd xmm9, dword ptr [rsp + 8]
+pmovzxbd xmm9, dword ptr [r13 + 4*r9 - 300]
+pmovzxbq xmm9, xmm1
+pmovzxbq xmm9, xmm12
+pmovzxbq xmm9, word ptr [rsp + 8]
+pmovzxbq xmm9, word ptr [r13 + 4*r9 - 300]
+pmovzxwd xmm9, xmm1
+pmovzxwd xmm9, xmm12
+pmovzxwd xmm9, qword ptr [rsp + 8]
+pmovzxwd xmm9, qword ptr [r13 + 4*r9 - 300]
+pmovzxwq xmm9, xmm1
+pmovzxwq xmm9, xmm12
+pmovzxwq xmm9, dword ptr [rsp + 8]
+pmovzxwq xmm9, dword ptr [r13 + 4*r9 - 300]
+pmovzxdq xmm9, xmm1
+pmovzxdq xmm9, xmm12
+pmovzxdq xmm9, qword ptr [rsp + 8]
+pmovzxdq xmm9, qword ptr [r13 + 4*r9 - 300]
+pshufd xmm9, xmm1, 9
+pshufd xmm9, xmm12, 9
+pshufd xmm9, xmmword ptr [rsp + 8], 9
+pshufd xmm9, xmmword ptr [r13 + 4*r9 - 300], 9
+pshufhw xmm9, xmm1, 9
+pshufhw xmm9, xmm12, 9
+pshufhw xmm9, xmmword ptr [rsp + 8], 9
+pshufhw xmm9, xmmword ptr [r13 + 4*r9 - 300], 9
+pshuflw xmm9, xmm1, 9
+pshuflw xmm9, xmm12, 9
+pshuflw xmm9, xmmword ptr [rsp + 8], 9
+pshuflw xmm9, xmmword ptr [r13 + 4*r9 - 300], 9
+palignr xmm9, xmm1, 9
+palignr xmm9, xmm12, 9
+palignr xmm9, xmmword ptr [rsp + 8], 9
+palignr xmm9, xmmword ptr [r13 + 4*r9 - 300], 9
+pblendw xmm9, xmm1, 9
+pblendw xmm9, xmm12, 9
+pblendw xmm9, xmmword ptr [rsp + 8], 9
+pblendw xmm9, xmmword ptr [r13 + 4*r9 - 300], 9
+mpsadbw xmm9, xmm1, 9
+mpsadbw xmm9, xmm12, 9
+mpsadbw xmm9, xmmword ptr [rsp + 8], 9
+mpsadbw xmm9, xmmword ptr [r13 + 4*r9 - 300], 9
+pcmpestrm xmm9, xmm1, 9
+pcmpestrm xmm9, xmm12, 9
+pcmpestrm xmm9, xmmword ptr [rsp + 8], 9
+pcmpestrm xmm9, xmmword ptr [r13 + 4*r9 - 300], 9
+pcmpestri xmm9, xmm1, 9
+pcmpestri xmm9, xmm12, 9
+pcmpestri xmm9, xmmword ptr [rsp + 8], 9
+pcmpestri xmm9, xmmword ptr [r13 + 4*r9 - 300], 9
+pcmpistrm xmm9, xmm1, 9
+pcmpistrm xmm9, xmm12, 9
+pcmpistrm xmm9, xmmword ptr [rsp + 8], 9
+pcmpistrm xmm9, xmmword ptr [r13 + 4*r9 - 300], 9
+pcmpistri xmm9, xmm1, 9
+pcmpistri xmm9, xmm12, 9
+pcmpistri xmm9, xmmword ptr [rsp + 8], 9
+pcmpistri xmm9, xmmword ptr [r13 + 4*r9 - 300], 9
+pinsrw xmm9, r9d, 1
+pinsrw xmm9, word ptr [r13 + 4*r9 - 300], 1
+pinsrb xmm9, ecx, 1
+pinsrb xmm9, byte ptr [r13 + 4*r9 - 300], 1
+pinsrd xmm9, ecx, 1
+pinsrd xmm9, dword ptr [r13 + 4*r9 - 300], 1
+pinsrq xmm9, r9, 1
+pinsrq xmm9, qword ptr [r13 + 4*r9 - 300], 1
+pextrw r9d, xmm9, 1
+pextrw word ptr [r13 + 4*r9 - 300], xmm9, 1
+pextrb ecx, xmm9, 1
+pextrb byte ptr [r13 + 4*r9 - 300], xmm9, 1
+pextrd ecx, xmm9, 1
+pextrd dword ptr [r13 + 4*r9 - 300], xmm9, 1
+pextrq r9, xmm9, 1
+pextrq qword ptr [r13 + 4*r9 - 300], xmm9, 1
+psrlw xmm9, xmm2
+psrlw xmm9, xmmword ptr [rsp + 8]
+psrlw xmm9, 7
+psraw xmm9, xmm2
+psraw xmm9, xmmword ptr [rsp + 8]
+psraw xmm9, 7
+psllw xmm9, xmm2
+psllw xmm9, xmmword ptr [rsp + 8]
+psllw xmm9, 7
+psrld xmm9, xmm2
+psrld xmm9, xmmword ptr [rsp + 8]
+psrld xmm9, 7
+psrad xmm9, xmm2
+psrad xmm9, xmmword ptr [rsp + 8]
+psrad xmm9, 7
+pslld xmm9, xmm2
+pslld xmm9, xmmword ptr [rsp + 8]
+pslld xmm9, 7
+psrlq xmm9, xmm2
+psrlq xmm9, xmmword ptr [rsp + 8]
+psrlq xmm9, 7
+psllq xmm9, xmm2
+psllq xmm9, xmmword ptr [rsp + 8]
+psllq xmm9, 7
+psrldq xmm9, 7
+pslldq xmm9, 7
+aesenc xmm9, xmm1
+aesenc xmm9, xmm12
+aesenc xmm9, xmmword ptr [rsp + 8]
+aesenc xmm9, xmmword ptr [r13 + 4*r9 - 300]
+aesenclast xmm9, xmm1
+aesenclast xmm9, xmm12
+aesenclast xmm9, xmmword ptr [rsp + 8]
+aesenclast xmm9, xmmword ptr [r13 + 4*r9 - 300]
+aesdec xmm9, xmm1
+aesdec xmm9, xmm12
+aesdec xmm9, xmmword ptr [rsp + 8]
+aesdec xmm9, xmmword ptr [r13 + 4*r9 - 300]
+aesdeclast xmm9, xmm1
+aesdeclast xmm9, xmm12
+aesdeclast xmm9, xmmword ptr [rsp + 8]
+aesdeclast xmm9, xmmword ptr [r13 + 4*r9 - 300]
+aesimc xmm9, xmm1
+aesimc xmm9, xmm12
+aesimc xmm9, xmmword ptr [rsp + 8]
+aesimc xmm9, xmmword ptr [r13 + 4*r9 - 300]
+aeskeygenassist xmm9, xmm1, 9
+aeskeygenassist xmm9, xmm12, 9
+aeskeygenassist xmm9, xmmword ptr [rsp + 8], 9
+aeskeygenassist xmm9, xmmword ptr [r13 + 4*r9 - 300], 9
+pclmulqdq xmm9, xmm1, 9
+pclmulqdq xmm9, xmm12, 9
+pclmulqdq xmm9, xmmword ptr [rsp + 8], 9
+pclmulqdq xmm9, xmmword ptr [r13 + 4*r9 - 300], 9
+sha1rnds4 xmm9, xmm1, 9
+sha1rnds4 xmm9, xmm12, 9
+sha1rnds4 xmm9, xmmword ptr [rsp + 8], 9
+sha1rnds4 xmm9, xmmword ptr [r13 + 4*r9 - 300], 9
+sha1nexte xmm9, xmm1
+sha1nexte xmm9, xmm12
+sha1nexte xmm9, xmmword ptr [rsp + 8]
+sha1nexte xmm9, xmmword ptr [r13 + 4*r9 - 300]
+sha1msg1 xmm9, xmm1
+sha1msg1 xmm9, xmm12
+sha1msg1 xmm9, xmmword ptr [rsp + 8]
+sha1msg1 xmm9, xmmword ptr [r13 + 4*r9 - 300]
+sha1msg2 xmm9, xmm1
+sha1msg2 xmm9, xmm12
+sha1msg2 xmm9, xmmword ptr [rsp + 8]
+sha1msg2 xmm9, xmmword ptr [r13 + 4*r9 - 300]
+sha256rnds2 xmm9, xmm2, xmm0
+sha256rnds2 xmm9, xmmword ptr [rsp + 8], xmm0
+sha256msg1 xmm9, xmm1
+sha256msg1 xmm9, xmm12
+sha256msg1 xmm9, xmmword ptr [rsp + 8]
+sha256msg1 xmm9, xmmword ptr [r13 + 4*r9 - 300]
+sha256msg2 xmm9, xmm1
+sha256msg2 xmm9, xmm12
+sha256msg2 xmm9, xmmword ptr [rsp + 8]
+sha256msg2 xmm9, xmmword ptr [r13 + 4*r9 - 300]
+fld1
+fldl2t
+fldl2e
+fldpi
+fldlg2
+fldln2
+fldz
+fchs
+fabs
+ftst
+fxam
+f2xm1
+fyl2x
+fptan
+fpatan
+fxtract
+fprem1
+fdecstp
+fincstp
+fprem
+fyl2xp1
+fsqrt
+fsincos
+frndint
+fscale
+fsin
+fcos
+fnop
+fcompp
+fucompp
+fninit
+fnclex
+fwait => wait
+wait
+fld dword ptr [rsp + 8]
+fld qword ptr [r13 + 4*r9 - 300]
+fld st(3)
+fld tbyte ptr [rsp + 8]
+fst dword ptr [rsp + 8]
+fst qword ptr [r13 + 4*r9 - 300]
+fst st(3)
+fstp dword ptr [rsp + 8]
+fstp qword ptr [r13 + 4*r9 - 300]
+fstp st(3)
+fstp tbyte ptr [rsp + 8]
+fild word ptr [rsp + 8]
+fild dword ptr [rsp + 8]
+fild qword ptr [rsp + 8]
+fisttp word ptr [rsp + 8]
+fisttp dword ptr [rsp + 8]
+fisttp qword ptr [rsp + 8]
+fist word ptr [rsp + 8]
+fist dword ptr [rsp + 8]
+fistp word ptr [rsp + 8]
+fistp dword ptr [rsp + 8]
+fistp qword ptr [rsp + 8]
+fadd dword ptr [rsp + 8]
+fadd qword ptr [r13]
+fadd st(3) => fadd st, st(3)
+fadd st(3), st
+fmul dword ptr [rsp + 8]
+fmul qword ptr [r13]
+fmul st(3) => fmul st, st(3)
+fmul st(3), st
+fcom dword ptr [rsp + 8]
+fcom qword ptr [r13]
+fcom st(3)
+fcomp dword ptr [rsp + 8]
+fcomp qword ptr [r13]
+fcomp st(3)
+fsub dword ptr [rsp + 8]
+fsub qword ptr [r13]
+fsub st(3) => fsub st, st(3)
+fsub st(3), st
+fsubr dword ptr [rsp + 8]
+fsubr qword ptr [r13]
+fsubr st(3) => fsubr st, st(3)
+fsubr st(3), st
+fdiv dword ptr [rsp + 8]
+fdiv qword ptr [r13]
+fdiv st(3) => fdiv st, st(3)
+fdiv st(3), st
+fdivr dword ptr [rsp + 8]
+fdivr qword ptr [r13]
+fdivr st(3) => fdivr st, st(3)
+fdivr st(3), st
+faddp st(1), st
+faddp st(4), st
+fmulp st(1), st
+fmulp st(4), st
+fsubp st(1), st
+fsubp st(4), st
+fsubrp st(1), st
+fsubrp st(4), st
+fdivp st(1), st
+fdivp st(4), st
+fdivrp st(1), st
+fdivrp st(4), st
+fxch st(1)
+fxch st(4)
+fucom st(1)
+fucom st(4)
+fucomp st(1)
+fucomp st(4)
+fucomi st(1) => fucomi st, st(1)
+fucomi st(4) => fucomi st, st(4)
+fucompi st(1) => fucompi st, st(1)
+fucompi st(4) => fucompi st, st(4)
+fucomip st(1) => fucompi st, st(1)
+fucomip st(4) => fucompi st, st(4)
+fcomi st(1) => fcomi st, st(1)
+fcomi st(4) => fcomi st, st(4)
+fcompi st(1) => fcompi st, st(1)
+fcompi st(4) => fcompi st, st(4)
+fcomip st(1) => fcompi st, st(1)
+fcomip st(4) => fcompi st, st(4)
+ffree st(1)
+ffree st(4)
+fldcw [rsp + 8] => fldcw word ptr [rsp + 8]
+fldcw [r13 + 4*r9 - 300] => fldcw word ptr [r13 + 4*r9 - 300]
+fnstcw [rsp + 8] => fnstcw word ptr [rsp + 8]
+fnstcw [r13 + 4*r9 - 300] => fnstcw word ptr [r13 + 4*r9 - 300]
+fldenv [rsp + 8]
+fldenv [r13 + 4*r9 - 300]
+fnstenv [rsp + 8]
+fnstenv [r13 + 4*r9 - 300]
+fnsave [rsp + 8]
+fnsave [r13 + 4*r9 - 300]
+frstor [rsp + 8]
+frstor [r13 + 4*r9 - 300]
+fnstsw ax
+fnstsw word ptr [rsp + 8]
+addps xmm9, xmm1
+addps xmm9, xmm12
+addps xmm9, xmmword ptr [rsp + 8]
+addps xmm9, xmmword ptr [r13 + 4*r9 - 300]
+addpd xmm9, xmm1
+addpd xmm9, xmm12
+addpd xmm9, xmmword ptr [rsp + 8]
+addpd xmm9, xmmword ptr [r13 + 4*r9 - 300]
+addss xmm9, xmm1
+addss xmm9, xmm12
+addss xmm9, dword ptr [rsp + 8]
+addss xmm9, dword ptr [r13 + 4*r9 - 300]
+addsd xmm9, xmm1
+addsd xmm9, xmm12
+addsd xmm9, qword ptr [rsp + 8]
+addsd xmm9, qword ptr [r13 + 4*r9 - 300]
+mulps xmm9, xmm1
+mulps xmm9, xmm12
+mulps xmm9, xmmword ptr [rsp + 8]
+mulps xmm9, xmmword ptr [r13 + 4*r9 - 300]
+mulpd xmm9, xmm1
+mulpd xmm9, xmm12
+mulpd xmm9, xmmword ptr [rsp + 8]
+mulpd xmm9, xmmword ptr [r13 + 4*r9 - 300]
+mulss xmm9, xmm1
+mulss xmm9, xmm12
+mulss xmm9, dword ptr [rsp + 8]
+mulss xmm9, dword ptr [r13 + 4*r9 - 300]
+mulsd xmm9, xmm1
+mulsd xmm9, xmm12
+mulsd xmm9, qword ptr [rsp + 8]
+mulsd xmm9, qword ptr [r13 + 4*r9 - 300]
+subps xmm9, xmm1
+subps xmm9, xmm12
+subps xmm9, xmmword ptr [rsp + 8]
+subps xmm9, xmmword ptr [r13 + 4*r9 - 300]
+subpd xmm9, xmm1
+subpd xmm9, xmm12
+subpd xmm9, xmmword ptr [rsp + 8]
+subpd xmm9, xmmword ptr [r13 + 4*r9 - 300]
+subss xmm9, xmm1
+subss xmm9, xmm12
+subss xmm9, dword ptr [rsp + 8]
+subss xmm9, dword ptr [r13 + 4*r9 - 300]
+subsd xmm9, xmm1
+subsd xmm9, xmm12
+subsd xmm9, qword ptr [rsp + 8]
+subsd xmm9, qword ptr [r13 + 4*r9 - 300]
+minps xmm9, xmm1
+minps xmm9, xmm12
+minps xmm9, xmmword ptr [rsp + 8]
+minps xmm9, xmmword ptr [r13 + 4*r9 - 300]
+minpd xmm9, xmm1
+minpd xmm9, xmm12
+minpd xmm9, xmmword ptr [rsp + 8]
+minpd xmm9, xmmword ptr [r13 + 4*r9 - 300]
+minss xmm9, xmm1
+minss xmm9, xmm12
+minss xmm9, dword ptr [rsp + 8]
+minss xmm9, dword ptr [r13 + 4*r9 - 300]
+minsd xmm9, xmm1
+minsd xmm9, xmm12
+minsd xmm9, qword ptr [rsp + 8]
+minsd xmm9, qword ptr [r13 + 4*r9 - 300]
+divps xmm9, xmm1
+divps xmm9, xmm12
+divps xmm9, xmmword ptr [rsp + 8]
+divps xmm9, xmmword ptr [r13 + 4*r9 - 300]
+divpd xmm9, xmm1
+divpd xmm9, xmm12
+divpd xmm9, xmmword ptr [rsp + 8]
+divpd xmm9, xmmword ptr [r13 + 4*r9 - 300]
+divss xmm9, xmm1
+divss xmm9, xmm12
+divss xmm9, dword ptr [rsp + 8]
+divss xmm9, dword ptr [r13 + 4*r9 - 300]
+divsd xmm9, xmm1
+divsd xmm9, xmm12
+divsd xmm9, qword ptr [rsp + 8]
+divsd xmm9, qword ptr [r13 + 4*r9 - 300]
+maxps xmm9, xmm1
+maxps xmm9, xmm12
+maxps xmm9, xmmword ptr [rsp + 8]
+maxps xmm9, xmmword ptr [r13 + 4*r9 - 300]
+maxpd xmm9, xmm1
+maxpd xmm9, xmm12
+maxpd xmm9, xmmword ptr [rsp + 8]
+maxpd xmm9, xmmword ptr [r13 + 4*r9 - 300]
+maxss xmm9, xmm1
+maxss xmm9, xmm12
+maxss xmm9, dword ptr [rsp + 8]
+maxss xmm9, dword ptr [r13 + 4*r9 - 300]
+maxsd xmm9, xmm1
+maxsd xmm9, xmm12
+maxsd xmm9, qword ptr [rsp + 8]
+maxsd xmm9, qword ptr [r13 + 4*r9 - 300]
+sqrtps xmm9, xmm1
+sqrtps xmm9, xmm12
+sqrtps xmm9, xmmword ptr [rsp + 8]
+sqrtps xmm9, xmmword ptr [r13 + 4*r9 - 300]
+sqrtpd xmm9, xmm1
+sqrtpd xmm9, xmm12
+sqrtpd xmm9, xmmword ptr [rsp + 8]
+sqrtpd xmm9, xmmword ptr [r13 + 4*r9 - 300]
+sqrtss xmm9, xmm1
+sqrtss xmm9, xmm12
+sqrtss xmm9, dword ptr [rsp + 8]
+sqrtss xmm9, dword ptr [r13 + 4*r9 - 300]
+sqrtsd xmm9, xmm1
+sqrtsd xmm9, xmm12
+sqrtsd xmm9, qword ptr [rsp + 8]
+sqrtsd xmm9, qword ptr [r13 + 4*r9 - 300]
+seto sil
+seto byte ptr [rsp + 8]
+cmovo si, r9w
+cmovo si, word ptr [r13 + 4*r9 - 300]
+cmovo esi, r9d
+cmovo esi, dword ptr [r13 + 4*r9 - 300]
+cmovo rsi, r9
+cmovo rsi, qword ptr [r13 + 4*r9 - 300]
+setno sil
+setno byte ptr [rsp + 8]
+cmovno si, r9w
+cmovno si, word ptr [r13 + 4*r9 - 300]
+cmovno esi, r9d
+cmovno esi, dword ptr [r13 + 4*r9 - 300]
+cmovno rsi, r9
+cmovno rsi, qword ptr [r13 + 4*r9 - 300]
+setb sil
+setb byte ptr [rsp + 8]
+cmovb si, r9w
+cmovb si, word ptr [r13 + 4*r9 - 300]
+cmovb esi, r9d
+cmovb esi, dword ptr [r13 + 4*r9 - 300]
+cmovb rsi, r9
+cmovb rsi, qword ptr [r13 + 4*r9 - 300]
+setae sil
+setae byte ptr [rsp + 8]
+cmovae si, r9w
+cmovae si, word ptr [r13 + 4*r9 - 300]
+cmovae esi, r9d
+cmovae esi, dword ptr [r13 + 4*r9 - 300]
+cmovae rsi, r9
+cmovae rsi, qword ptr [r13 + 4*r9 - 300]
+sete sil
+sete byte ptr [rsp + 8]
+cmove si, r9w
+cmove si, word ptr [r13 + 4*r9 - 300]
+cmove esi, r9d
+cmove esi, dword ptr [r13 + 4*r9 - 300]
+cmove rsi, r9
+cmove rsi, qword ptr [r13 + 4*r9 - 300]
+setne sil
+setne byte ptr [rsp + 8]
+cmovne si, r9w
+cmovne si, word ptr [r13 + 4*r9 - 300]
+cmovne esi, r9d
+cmovne esi, dword ptr [r13 + 4*r9 - 300]
+cmovne rsi, r9
+cmovne rsi, qword ptr [r13 + 4*r9 - 300]
+setbe sil
+setbe byte ptr [rsp + 8]
+cmovbe si, r9w
+cmovbe si, word ptr [r13 + 4*r9 - 300]
+cmovbe esi, r9d
+cmovbe esi, dword ptr [r13 + 4*r9 - 300]
+cmovbe rsi, r9
+cmovbe rsi, qword ptr [r13 + 4*r9 - 300]
+seta sil
+seta byte ptr [rsp + 8]
+cmova si, r9w
+cmova si, word ptr [r13 + 4*r9 - 300]
+cmova esi, r9d
+cmova esi, dword ptr [r13 + 4*r9 - 300]
+cmova rsi, r9
+cmova rsi, qword ptr [r13 + 4*r9 - 300]
+sets sil
+sets byte ptr [rsp + 8]
+cmovs si, r9w
+cmovs si, word ptr [r13 + 4*r9 - 300]
+cmovs esi, r9d
+cmovs esi, dword ptr [r13 + 4*r9 - 300]
+cmovs rsi, r9
+cmovs rsi, qword ptr [r13 + 4*r9 - 300]
+setns sil
+setns byte ptr [rsp + 8]
+cmovns si, r9w
+cmovns si, word ptr [r13 + 4*r9 - 300]
+cmovns esi, r9d
+cmovns esi, dword ptr [r13 + 4*r9 - 300]
+cmovns rsi, r9
+cmovns rsi, qword ptr [r13 + 4*r9 - 300]
+setp sil
+setp byte ptr [rsp + 8]
+cmovp si, r9w
+cmovp si, word ptr [r13 + 4*r9 - 300]
+cmovp esi, r9d
+cmovp esi, dword ptr [r13 + 4*r9 - 300]
+cmovp rsi, r9
+cmovp rsi, qword ptr [r13 + 4*r9 - 300]
+setnp sil
+setnp byte ptr [rsp + 8]
+cmovnp si, r9w
+cmovnp si, word ptr [r13 + 4*r9 - 300]
+cmovnp esi, r9d
+cmovnp esi, dword ptr [r13 + 4*r9 - 300]
+cmovnp rsi, r9
+cmovnp rsi, qword ptr [r13 + 4*r9 - 300]
+setl sil
+setl byte ptr [rsp + 8]
+cmovl si, r9w
+cmovl si, word ptr [r13 + 4*r9 - 300]
+cmovl esi, r9d
+cmovl esi, dword ptr [r13 + 4*r9 - 300]
+cmovl rsi, r9
+cmovl rsi, qword ptr [r13 + 4*r9 - 300]
+setge sil
+setge byte ptr [rsp + 8]
+cmovge si, r9w
+cmovge si, word ptr [r13 + 4*r9 - 300]
+cmovge esi, r9d
+cmovge esi, dword ptr [r13 + 4*r9 - 300]
+cmovge rsi, r9
+cmovge rsi, qword ptr [r13 + 4*r9 - 300]
+setle sil
+setle byte ptr [rsp + 8]
+cmovle si, r9w
+cmovle si, word ptr [r13 + 4*r9 - 300]
+cmovle esi, r9d
+cmovle esi, dword ptr [r13 + 4*r9 - 300]
+cmovle rsi, r9
+cmovle rsi, qword ptr [r13 + 4*r9 - 300]
+setg sil
+setg byte ptr [rsp + 8]
+cmovg si, r9w
+cmovg si, word ptr [r13 + 4*r9 - 300]
+cmovg esi, r9d
+cmovg esi, dword ptr [r13 + 4*r9 - 300]
+cmovg rsi, r9
+cmovg rsi, qword ptr [r13 + 4*r9 - 300]
+cmpeqps xmm9, xmmword ptr [rsp + 8]
+cmpeqpd xmm9, xmmword ptr [rsp + 8]
+cmpeqss xmm9, dword ptr [rsp + 8]
+cmpeqsd xmm9, qword ptr [rsp + 8]
+cmpltps xmm9, xmmword ptr [rsp + 8]
+cmpltpd xmm9, xmmword ptr [rsp + 8]
+cmpltss xmm9, dword ptr [rsp + 8]
+cmpltsd xmm9, qword ptr [rsp + 8]
+cmpleps xmm9, xmmword ptr [rsp + 8]
+cmplepd xmm9, xmmword ptr [rsp + 8]
+cmpless xmm9, dword ptr [rsp + 8]
+cmplesd xmm9, qword ptr [rsp + 8]
+cmpunordps xmm9, xmmword ptr [rsp + 8]
+cmpunordpd xmm9, xmmword ptr [rsp + 8]
+cmpunordss xmm9, dword ptr [rsp + 8]
+cmpunordsd xmm9, qword ptr [rsp + 8]
+cmpneqps xmm9, xmmword ptr [rsp + 8]
+cmpneqpd xmm9, xmmword ptr [rsp + 8]
+cmpneqss xmm9, dword ptr [rsp + 8]
+cmpneqsd xmm9, qword ptr [rsp + 8]
+cmpnltps xmm9, xmmword ptr [rsp + 8]
+cmpnltpd xmm9, xmmword ptr [rsp + 8]
+cmpnltss xmm9, dword ptr [rsp + 8]
+cmpnltsd xmm9, qword ptr [rsp + 8]
+cmpnleps xmm9, xmmword ptr [rsp + 8]
+cmpnlepd xmm9, xmmword ptr [rsp + 8]
+cmpnless xmm9, dword ptr [rsp + 8]
+cmpnlesd xmm9, qword ptr [rsp + 8]
+cmpordps xmm9, xmmword ptr [rsp + 8]
+cmpordpd xmm9, xmmword ptr [rsp + 8]
+cmpordss xmm9, dword ptr [rsp + 8]
+cmpordsd xmm9, qword ptr [rsp + 8]
+lock add dword ptr [rsp + 8], 5
+lock xadd byte ptr [r13], sil
+lock cmpxchg8b qword ptr [r13]
+lock cmpxchg16b xmmword ptr [rsi]
+lock inc qword ptr [rax]
+lock xchg word ptr [rax], cx
+mov es, word ptr [rsp + 8]
+mov word ptr [rsp + 8], es
+mov ecx, es
+mov es, ecx
+mov cs, word ptr [rsp + 8]
+mov word ptr [rsp + 8], cs
+mov ecx, cs
+mov ss, word ptr [rsp + 8]
+mov word ptr [rsp + 8], ss
+mov ecx, ss
+mov ss, ecx
+mov ds, word ptr [rsp + 8]
+mov word ptr [rsp + 8], ds
+mov ecx, ds
+mov ds, ecx
+mov fs, word ptr [rsp + 8]
+mov word ptr [rsp + 8], fs
+mov ecx, fs
+mov fs, ecx
+mov gs, word ptr [rsp + 8]
+mov word ptr [rsp + 8], gs
+mov ecx, gs
+mov gs, ecx
+mov cr0, rcx
+mov r9, cr0
+mov cr2, rcx
+mov r9, cr2
+mov cr3, rcx
+mov r9, cr3
+mov cr4, rcx
+mov r9, cr4
+mov cr8, rcx
+mov r9, cr8
+mov dr0, rcx
+mov r9, dr0
+mov dr3, rcx
+mov r9, dr3
+mov dr6, rcx
+mov r9, dr6
+mov dr7, rcx
+mov r9, dr7
+mov eax, dword ptr fs:[0]
+mov rcx, qword ptr gs:[rax + 48]
+mov eax, dword ptr [ecx + 4*edx]
+add eax, dword ptr es:[rcx]
+# AT&T's syntax.
+att movl %ecx, %eax => mov eax, ecx
+att movb $$5, 8(%rsp) => mov byte ptr [rsp + 8], 5
+att movw %cx, -4(%rbp,%rax,2) => mov word ptr [rbp + 2*rax - 4], cx
+att movq %fs:0, %rax => mov rax, qword ptr fs:[0]
+att movq %rax, (%rcx) => mov qword ptr [rcx], rax
+att movq $$-1, %r9 => mov r9, -1
+att movq $$81985529216486895, %r9 => movabs r9, 81985529216486895
+att movq %xmm3, %rax => movq rax, xmm3
+att movabsq $$81985529216486895, %rax => movabs rax, 81985529216486895
+att addq $$8, %rsp => add rsp, 8
+att subl (%rax), %ecx => sub ecx, dword ptr [rax]
+att cmpb $$0x7f, 1(%rdx) => cmp byte ptr [rdx + 1], 127
+att testl %eax, %eax => test eax, eax
+att testb $$1, %al => test al, 1
+att leaq (%rax,%rax,4), %rdx => lea rdx, [rax + 4*rax]
+att leal 1(%ecx), %eax => lea eax, [ecx + 1]
+att leaq 16(,%rcx,8), %rax => lea rax, [8*rcx + 16]
+att xchgq %rbx, %rsi => xchg rbx, rsi
+att lock xaddq %rax, (%rcx) => lock xadd qword ptr [rcx], rax
+att lock cmpxchgl %ecx, (%rdx) => lock cmpxchg dword ptr [rdx], ecx
+att lock btsl $$0, (%rcx) => lock bts dword ptr [rcx], 0
+att lock cmpxchg16b (%rdi) => lock cmpxchg16b xmmword ptr [rdi]
+att lock incl (%rax) => lock inc dword ptr [rax]
+att rep stosb => rep stosb byte ptr es:[rdi], al
+att rep movsq => rep movsq qword ptr es:[rdi], qword ptr [rsi]
+att repne scasb => repne scasb al, byte ptr es:[rdi]
+att cmpsl => cmpsd dword ptr [rsi], dword ptr es:[rdi]
+att imull $$100, %ecx, %eax => imul eax, ecx, 100
+att imulq %rcx, %rax => imul rax, rcx
+att imull $$5, %eax => imul eax, eax, 5
+att shll %cl, %eax => shl eax, cl
+att shll $$3, %eax => shl eax, 3
+att shll %eax => shl eax
+att sarq $$63, %rdx => sar rdx, 63
+att shrdq $$4, %rax, %rcx => shrd rcx, rax, 4
+att shldl %cl, %eax, (%rcx) => shld dword ptr [rcx], eax, cl
+att movzbl %al, %eax => movzx eax, al
+att movzwl (%rcx), %eax => movzx eax, word ptr [rcx]
+att movsbq (%rcx), %rax => movsx rax, byte ptr [rcx]
+att movswl %cx, %ecx => movsx ecx, cx
+att movslq %eax, %rcx => movsxd rcx, eax
+att movzbw %ah, %cx => movzx cx, ah
+att cltq => cdqe
+att cltd => cdq
+att cqto => cqo
+att bswapl %eax => bswap eax
+att bswapq %r8 => bswap r8
+att popcntl %ecx, %eax => popcnt eax, ecx
+att popcntw %cx, %ax => popcnt ax, cx
+att tzcntq (%rax), %rcx => tzcnt rcx, qword ptr [rax]
+att bsrl %ecx, %eax => bsr eax, ecx
+att crc32b %cl, %eax => crc32 eax, cl
+att crc32q %rcx, %rax => crc32 rax, rcx
+att setne %al => setne al
+att setb (%rax) => setb byte ptr [rax]
+att cmovneq %rcx, %rax => cmovne rax, rcx
+att cmovll (%rcx), %eax => cmovl eax, dword ptr [rcx]
+att pushq %rbx => push rbx
+att popq %rbx => pop rbx
+att pushq $$4 => push 4
+att pushfq
+att inb %dx, %al => in al, dx
+att inl $$64, %eax => in eax, 64
+att outl %eax, %dx => out dx, eax
+att outb %al, $$128 => out 128, al
+att int $$41 => int 41
+att cvtsi2sdl %eax, %xmm0 => cvtsi2sd xmm0, eax
+att cvtsi2sdq (%rcx), %xmm0 => cvtsi2sd xmm0, qword ptr [rcx]
+att cvttsd2si %xmm0, %rax => cvttsd2si rax, xmm0
+att cvttsd2sil %xmm0, %eax => cvttsd2si eax, xmm0
+att movss (%rax), %xmm1 => movss xmm1, dword ptr [rax]
+att movsd %xmm1, 8(%rax) => movsd qword ptr [rax + 8], xmm1
+att pshufd $$27, %xmm1, %xmm2 => pshufd xmm2, xmm1, 27
+att cmpltps %xmm1, %xmm2 => cmpltps xmm2, xmm1
+att cmpps $$1, %xmm1, %xmm2 => cmpltps xmm2, xmm1
+att pinsrw $$3, %eax, %xmm1 => pinsrw xmm1, eax, 3
+att pextrd $$2, %xmm1, (%rax) => pextrd dword ptr [rax], xmm1, 2
+att psrldq $$4, %xmm1 => psrldq xmm1, 4
+att blendvps %xmm0, %xmm3, %xmm4 => blendvps xmm4, xmm3, xmm0
+att fldl (%rax) => fld qword ptr [rax]
+att flds (%rax) => fld dword ptr [rax]
+att fldt (%rax) => fld tbyte ptr [rax]
+att fstpl 8(%rsp) => fstp qword ptr [rsp + 8]
+att fildl (%rax) => fild dword ptr [rax]
+att fildll (%rax) => fild qword ptr [rax]
+att filds (%rax) => fild word ptr [rax]
+att fistpll (%rax) => fistp qword ptr [rax]
+att fisttpll (%rax) => fisttp qword ptr [rax]
+att faddp %st, %st(1) => faddp st(1), st
+att fsubp %st, %st(1) => fsubrp st(1), st
+att fsubrp %st, %st(1) => fsubp st(1), st
+att fdivp => fdivrp st(1), st
+att fsub %st(2), %st => fsub st, st(2)
+att fsub %st, %st(2) => fsubr st(2), st
+att fdivr %st, %st(3) => fdiv st(3), st
+att fxch => fxch st(1)
+att fxch %st(2) => fxch st(2)
+att fnstcw 4(%rsp) => fnstcw word ptr [rsp + 4]
+att fldcw 4(%rsp) => fldcw word ptr [rsp + 4]
+att fnstsw %ax => fnstsw ax
+att movw %ds, %ax => mov ax, ds
+att movl %gs:16, %eax => mov eax, dword ptr gs:[16]
+att movq %cr3, %rax => mov rax, cr3
+att jmp *%rax => jmp rax
+att call *8(%rax) => call qword ptr [rax + 8]
+att callq *%r9 => call r9
+att retq => ret
+att prefetchnta (%rcx) => prefetchnta byte ptr [rcx]
+att movntiq %rax, (%rcx) => movnti qword ptr [rcx], rax
+att xaddb %sil, (%rcx) => xadd byte ptr [rcx], sil
+att xorl %eax,%eax # a comment => xor eax, eax
+att orq $$0x100, (%rsp) => or qword ptr [rsp], 256
+att andl $$~3, %eax => and eax, -4
+att addl $$(1<<4)+2*3, %eax => add eax, 22
+att movl $$'a', %eax => mov eax, 97
+att movb %ah, %cl => mov cl, ah
+att movb %bpl, %al => mov al, bpl
+att movl %eax, %ds:(%rcx) => mov dword ptr ds:[rcx], eax
+# Operands, their modifiers, expressions and data.
+att addl $1, $0 => add ecx, 7
+att addl $1, $2 => add dword ptr [rsi + 16], 7
+att movl $0, $2 => mov dword ptr [rsi + 16], ecx
+att movl 4+$2, $0 => mov ecx, dword ptr [rsi + 20]
+att movb ${0:b}, %al => mov al, cl
+att movb ${0:h}, %al => mov al, ch
+att movw ${0:w}, %ax => mov ax, cx
+att movq ${0:q}, %rax => mov rax, rcx
+att movl ${0:k}, %eax => mov eax, ecx
+att leal 1($0), %eax => lea eax, [ecx + 1]
+att leaq 1(${0:q}), %rax => lea rax, [rcx + 1]
+att leaq ${1:c}(${0:q}), %rax => lea rax, [rcx + 7]
+att movl %gs:${1:c}, %eax => mov eax, dword ptr gs:[7]
+att addl $$${1:c}, %eax => add eax, 7
+att subl $$${1:n}, %eax => sub eax, -7
+att movq ${2:H}, %rax => mov rax, qword ptr [rsi + 24]
+att movl $3, %eax => mov eax, dword ptr [rip]
+att xchgq  %rbx,${0:q} => xchg rbx, rcx
+att $(movl %ecx, %eax$|mov eax, edx$) => mov eax, ecx
+$(movl %ecx, %eax$|mov eax, edx$) => mov eax, edx
+att jmp *${0:q} => jmp rcx
+att call ${0:A} => call rcx
+att add${2:z} $1, $0 => add ecx, 7
+att .byte 0x0f, 0xa2 => cpuid
+mov eax, $0 => mov eax, ecx
+mov $0, $$5 => mov ecx, 5
+mov dword ptr $2, eax => mov dword ptr [rsi + 16], eax
+mov $2, eax => mov dword ptr [rsi + 16], eax
+mov eax, dword ptr $2[4] => mov eax, dword ptr [rsi + 20]
+mov eax, $2[rcx*4] => mov eax, dword ptr [rsi + 4*rcx + 16]
+mov eax, [rax][rcx*4 + 8] => mov eax, dword ptr [rax + 4*rcx + 8]
+mov eax, 8[rax] => mov eax, dword ptr [rax + 8]
+MOV EAX, DWORD PTR FS:[$$0] => mov eax, dword ptr fs:[0]
+mov eax, 0ffh => mov eax, 255
+mov eax, 0x10 => mov eax, 16
+add eax, 1 + 2 * 3 => add eax, 7
+.byte 0fh, 0a2h => cpuid

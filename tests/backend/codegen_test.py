@@ -4,7 +4,8 @@
     codegen_test.py <ucc-backend> <ucc-objrun> <work folder>
 
 Every tests/backend/codegen/*.ll is a program that returns 0 when all is well. It is run by the
-interpreter first, which must agree that it is right, then compiled and run.
+interpreter first, which must agree that it is right, then compiled and run. (A module whose first
+line is "; not interpreted: <why>" has something the interpreter does not do.)
 
 Then every module of tests/ir/cases is compiled, for the checks a debug or sanitizer build has in it:
 what is not generated yet is an error, but nothing may stop the program.
@@ -29,7 +30,11 @@ def main():
     for module in modules:
         name = os.path.basename(module)
         obj = os.path.join(work, name[:-3] + ".obj")
-        for what, command in (("the interpreter", [objrun, module]), ("compiling", [backend, "compile", module, "-o", obj]), ("the object", [objrun, obj])):
+        steps = [("the interpreter", [objrun, module]), ("compiling", [backend, "compile", module, "-o", obj]), ("the object", [objrun, obj])]
+        with open(module, encoding="utf-8") as f:
+            if f.readline().startswith("; not interpreted: "):
+                steps = steps[1:]
+        for what, command in steps:
             r = subprocess.run(command, capture_output=True, encoding="utf-8", errors="replace", timeout=60)
             if r.returncode != 0:
                 print(f"{name}: {what}: exit status {r.returncode}\n{r.stdout}{r.stderr}")

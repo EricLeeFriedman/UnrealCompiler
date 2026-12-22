@@ -1,6 +1,6 @@
 // Inside the code generator: the state of the function being generated, and what its files
 // (codegen.cpp, cg_analyze.cpp, cg_scalar.cpp, cg_memory.cpp, cg_call.cpp, cg_intrinsic.cpp,
-// cg_vector.cpp, cg_wide.cpp, cg_lane.cpp, cg_x86.cpp) call in each other. The design is described at the top of codegen.cpp.
+// cg_vector.cpp, cg_wide.cpp, cg_lane.cpp, cg_x86.cpp, cg_asm.cpp) call in each other. The design is described at the top of codegen.cpp.
 #pragma once
 
 #include "backend/codegen.h"
@@ -334,7 +334,7 @@ enum LaneKind : u8 {
     LN_BSWAP, LN_BITREVERSE, LN_FSHL, LN_FSHR, LN_UADD_O, LN_SADD_O, LN_USUB_O, LN_SSUB_O, LN_UMUL_O, LN_SMUL_O,
     // Floating point.
     LN_FP, LN_FABS = LN_FP, LN_COPYSIGN, LN_SQRT, LN_FMULADD, LN_FMA, LN_TRUNC, LN_FLOOR, LN_CEIL, LN_ROUND, LN_ROUNDEVEN, LN_RINT, LN_NEARBYINT,
-    LN_MAXNUM, LN_MINNUM, LN_POW, LN_EXP, LN_EXP2, LN_EXP10, LN_LOG, LN_LOG2, LN_LOG10, LN_SIN, LN_COS, LN_TAN, LN_ASIN, LN_ACOS, LN_ATAN,
+    LN_CANONICALIZE, LN_MAXIMUM, LN_MINIMUM, LN_MAXNUM, LN_MINNUM, LN_POW, LN_EXP, LN_EXP2, LN_EXP10, LN_LOG, LN_LOG2, LN_LOG10, LN_SIN, LN_COS, LN_TAN, LN_ASIN, LN_ACOS, LN_ATAN,
     LN_SINH, LN_COSH, LN_TANH, LN_ATAN2, LN_LDEXP, LN_POWI,
 };
 // x in rax, y in rcx, z in rdx (whatever is above their width); the result in rax, and an overflow
@@ -379,6 +379,10 @@ void gen_arguments(FnCg* c);  // the function's own, at its start
 // Calls a function of the C runtime. Arguments have been put in their registers by the caller
 // (which claimed them) after spill_volatile.
 void call_runtime(FnCg* c, const char* name);
+bool has_f16c(const FnCg* c);  // the function may use the instructions between half and float
+// Between a half and a float, in xmm0: a call like any other of a runtime function, or an instruction.
+void extend_half(FnCg* c);
+void round_to_half(FnCg* c);
 // A slot of the function's own arguments, as its caller stored them.
 Mem incoming_mem(FnCg* c, u32 slot);
 // Bytes the arguments of the function's calls take, its own home space included (0: it makes none).
@@ -396,11 +400,23 @@ inline u32 called_intrinsic(const FnCg* c, const CallWords* call) {
 void gen_intrinsic(FnCg* c, u32 i, const Inst& inst, const CallWords* call, const CallArg* args, u32 which);
 bool gen_x86_intrinsic(FnCg* c, u32 i, const Inst& inst, const CallWords* call, const CallArg* args, u32 entry);
 u32 find_x86_intrinsic(Str name);  // `name` is what comes after "llvm.x86."; ~0: not one we generate
-void gen_inline_asm(FnCg* c, u32 i, const Inst& inst, const CallWords* call, const CallArg* args, Str text);
 // True for an intrinsic that turns into a call of a library function, or may.
 bool intrinsic_calls(u32 which);
 // True for one that does nothing with its arguments, which are then not uses.
 bool intrinsic_ignores_arguments(u32 which);
+
+// ---- inline assembly (cg_asm.cpp) -----------------------------------------------------------------
+
+// `text`: the assembly and its constraints, as LLVM writes them.
+void gen_inline_asm(FnCg* c, u32 i, const Inst& inst, const CallWords* call, const CallArg* args, Str text);
+// Before anything is generated: which callee-saved registers it changes.
+void scan_inline_asm(FnCg* c, const Inst& inst, const CallWords* call, const CallArg* args, Str text);
+bool inline_asm_calls(Str text);  // it may call something, which needs a frame
+// The assembly a call "calls", or null.
+inline const Str* called_asm(const FnCg* c, const CallWords* call) {
+    if (op_kind(call->callee) != OPK_CONST || c->m->consts[op_payload(call->callee)].kind != CK_ASM) return nullptr;
+    return &c->m->asms[static_cast<u32>(c->m->consts[op_payload(call->callee)].bits)];
+}
 
 // ---- the function (codegen.cpp) -------------------------------------------------------------------
 

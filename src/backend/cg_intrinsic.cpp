@@ -23,6 +23,7 @@ enum Special : u8 {
     IN_SJLJ_SETJMP, IN_SJLJ_LONGJMP,
     IN_TRAP, IN_DEBUGTRAP,
     IN_IS_FPCLASS, IN_OBJECTSIZE, IN_PTRMASK, IN_LROUND, IN_LLROUND, IN_LRINT, IN_READCYCLES,
+    IN_FREXP, IN_GET_ROUNDING, IN_SET_ROUNDING, IN_UNWIND_INIT,
 };
 
 struct Entry {
@@ -43,7 +44,9 @@ constexpr Entry ENTRIES[] = {
     {"launder.invariant.group", IN_SAME, 0}, {"strip.invariant.group", IN_SAME, 0}, {"ssa.copy", IN_SAME, 0}, {"annotation", IN_SAME, 0},
     {"ptr.annotation", IN_SAME, 0}, {"arithmetic.fence", IN_SAME, 0}, {"is.fpclass", IN_IS_FPCLASS, 0}, {"objectsize", IN_OBJECTSIZE, 0},
     {"ptrmask", IN_PTRMASK, 0}, {"lround", IN_LROUND, 0}, {"llround", IN_LLROUND, 0}, {"lrint", IN_LRINT, 0}, {"llrint", IN_LRINT, 0},
-    {"readcyclecounter", IN_READCYCLES, 0},
+    {"readcyclecounter", IN_READCYCLES, 0}, {"frexp", IN_FREXP, 0}, {"eh.unwind.init", IN_UNWIND_INIT, 0}, {"get.rounding", IN_GET_ROUNDING, 0}, {"set.rounding", IN_SET_ROUNDING, 0},
+    // (The caches of data and of code agree on this processor.)
+    {"clear_cache", IN_NOTHING, 0},
     {"abs", IN_LANE, LN_ABS}, {"smax", IN_LANE, LN_SMAX}, {"smin", IN_LANE, LN_SMIN}, {"umax", IN_LANE, LN_UMAX}, {"umin", IN_LANE, LN_UMIN},
     {"uadd.sat", IN_LANE, LN_UADD_SAT}, {"sadd.sat", IN_LANE, LN_SADD_SAT}, {"usub.sat", IN_LANE, LN_USUB_SAT}, {"ssub.sat", IN_LANE, LN_SSUB_SAT},
     {"ctpop", IN_LANE, LN_CTPOP}, {"ctlz", IN_LANE, LN_CTLZ}, {"cttz", IN_LANE, LN_CTTZ}, {"bswap", IN_LANE, LN_BSWAP},
@@ -52,7 +55,7 @@ constexpr Entry ENTRIES[] = {
     {"ssub.with.overflow", IN_LANE, LN_SSUB_O}, {"umul.with.overflow", IN_LANE, LN_UMUL_O}, {"smul.with.overflow", IN_LANE, LN_SMUL_O},
     {"fabs", IN_LANE, LN_FABS}, {"copysign", IN_LANE, LN_COPYSIGN}, {"sqrt", IN_LANE, LN_SQRT}, {"fmuladd", IN_LANE, LN_FMULADD}, {"fma", IN_LANE, LN_FMA},
     {"trunc", IN_LANE, LN_TRUNC}, {"floor", IN_LANE, LN_FLOOR}, {"ceil", IN_LANE, LN_CEIL}, {"round", IN_LANE, LN_ROUND}, {"roundeven", IN_LANE, LN_ROUNDEVEN},
-    {"rint", IN_LANE, LN_RINT}, {"nearbyint", IN_LANE, LN_NEARBYINT}, {"maxnum", IN_LANE, LN_MAXNUM}, {"minnum", IN_LANE, LN_MINNUM},
+    {"rint", IN_LANE, LN_RINT}, {"nearbyint", IN_LANE, LN_NEARBYINT}, {"canonicalize", IN_LANE, LN_CANONICALIZE}, {"maximum", IN_LANE, LN_MAXIMUM}, {"minimum", IN_LANE, LN_MINIMUM}, {"maxnum", IN_LANE, LN_MAXNUM}, {"minnum", IN_LANE, LN_MINNUM},
     {"maximumnum", IN_LANE, LN_MAXNUM}, {"minimumnum", IN_LANE, LN_MINNUM}, {"pow", IN_LANE, LN_POW}, {"powi", IN_LANE, LN_POWI},
     {"exp", IN_LANE, LN_EXP}, {"exp2", IN_LANE, LN_EXP2}, {"exp10", IN_LANE, LN_EXP10}, {"log", IN_LANE, LN_LOG}, {"log2", IN_LANE, LN_LOG2},
     {"log10", IN_LANE, LN_LOG10}, {"sin", IN_LANE, LN_SIN}, {"cos", IN_LANE, LN_COS}, {"tan", IN_LANE, LN_TAN}, {"asin", IN_LANE, LN_ASIN},
@@ -61,6 +64,8 @@ constexpr Entry ENTRIES[] = {
     {"vector.reduce.add", IN_REDUCE, OP_ADD}, {"vector.reduce.mul", IN_REDUCE, OP_MUL}, {"vector.reduce.and", IN_REDUCE, OP_AND},
     {"vector.reduce.or", IN_REDUCE, OP_OR}, {"vector.reduce.xor", IN_REDUCE, OP_XOR}, {"vector.reduce.smax", IN_REDUCE, LN_SMAX},
     {"vector.reduce.smin", IN_REDUCE, LN_SMIN}, {"vector.reduce.umax", IN_REDUCE, LN_UMAX}, {"vector.reduce.umin", IN_REDUCE, LN_UMIN},
+    {"vector.reduce.fmax", IN_REDUCE, LN_MAXNUM}, {"vector.reduce.fmin", IN_REDUCE, LN_MINNUM}, {"vector.reduce.fmaximum", IN_REDUCE, LN_MAXIMUM},
+    {"vector.reduce.fminimum", IN_REDUCE, LN_MINIMUM}, {"vector.reduce.fadd", IN_REDUCE, OP_FADD}, {"vector.reduce.fmul", IN_REDUCE, OP_FMUL},
 };
 
 // A value of Codegen::intrinsics: 0 (not an intrinsic), one more than an entry of ENTRIES, X86_FIRST
@@ -198,42 +203,41 @@ void gen_lane_call(FnCg* c, u32 i, const Inst& inst, u32 op, const CallWords* ca
     def_from(c, i, RAX, ti.bits == 32 ? VF_ZX : u8{0});
 }
 
-void gen_reduce(FnCg* c, u32 i, const Inst& inst, u32 op, const CallArg* args) {
-    const VecInfo v = vec_info(c, args[0].type);
-    if (type_info(c, v.elem).cls != C_GPR) {
+void gen_reduce(FnCg* c, u32 i, u32 op, const CallArg* args) {
+    // (Those of fadd and fmul have a first operand to begin with.)
+    bool start = op == OP_FADD || op == OP_FMUL;
+    const CallArg& vector = args[start];
+    const VecInfo v = vec_info(c, vector.type);
+    bool fp = type_info(c, v.elem).cls == C_XMM;
+    if (!fp && type_info(c, v.elem).cls != C_GPR) {
         cg_fail(c, "a reduction of this type");
         return;
     }
-    Mem in = use_any_mem(c, args[0].value, args[0].type);
-    consume(c, args[0].value);
+    Mem in = use_any_mem(c, vector.value, vector.type), first = in;
+    if (start) first = use_any_mem(c, args[0].value, args[0].type);
+    for (u32 k = 0; k <= u32{start}; k++) consume(c, args[k].value);
     spill_volatile(c);
-    load_scalar(c, RAX, in, v.elem);
-    for (u32 lane = 1; lane < v.count; lane++) {
-        load_scalar(c, RCX, mem_plus(in, static_cast<i32>(lane * v.stride)), v.elem);
-        lane_int(c, op, 0, v.bits);
+    load_scalar(c, fp ? XMM0 : RAX, first, v.elem);
+    for (u32 lane = start ? 0 : 1; lane < v.count; lane++) {
+        load_scalar(c, fp ? XMM1 : RCX, mem_plus(in, static_cast<i32>(lane * v.stride)), v.elem);
+        if (fp) lane_fp(c, op, 0, v.kind);
+        else lane_int(c, op, 0, v.bits);
     }
-    (void)inst;
-    c->taken = c->locked = reg_bit(RAX);
-    def_from(c, i, RAX);
+    c->taken = c->locked = reg_bit(fp ? XMM0 : RAX);
+    def_from(c, i, fp ? XMM0 : RAX);
 }
 
-void gen_is_fpclass(FnCg* c, u32 i, const CallArg* args) {
-    // Each class is one or two ranges of the number's bits, read as an integer without a sign.
-    Asm* a = &c->a;
-    const TyInfo ti = type_info(c, args[0].type);
-    i64 mask = 0;
-    if ((ti.kind != TY_FLOAT && ti.kind != TY_DOUBLE) || !const_int(c, args[1].value, args[1].type, &mask)) {
-        cg_fail(c, "llvm.is.fpclass of this type");
-        return;
-    }
-    bool wide = ti.kind == TY_DOUBLE;
-    u64 sign = wide ? u64{1} << 63 : u64{1} << 31, inf = wide ? 0x7FF0000000000000 : 0x7F800000, quiet = wide ? 0x7FF8000000000000 : 0x7FC00000;
-    u64 normal = wide ? 0x0010000000000000 : 0x00800000;
-    struct Range { u64 first, last; };
-    Range ranges[12] = {};
+// The numbers of each class are one or two ranges of the bits, read as an integer without a sign.
+struct Range { u64 first, last; };
+u32 fpclass_ranges(u8 kind, i64 mask, Range* ranges) {
+    bool wide = kind == TY_DOUBLE, half = kind == TY_HALF;
+    u64 sign = wide ? u64{1} << 63 : half ? 0x8000 : u64{1} << 31, inf = wide ? 0x7FF0000000000000 : half ? 0x7C00 : 0x7F800000;
+    u64 quiet = wide ? 0x7FF8000000000000 : half ? 0x7E00 : 0x7FC00000, normal = wide ? 0x0010000000000000 : half ? 0x0400 : 0x00800000;
     u32 count = 0;
     auto add = [&](u32 bit, u64 first, u64 last) {
-        if (mask >> bit & 1) ranges[count++] = Range{first, last};
+        if (!(mask >> bit & 1)) return;
+        if (count && ranges[count - 1].last + 1 == first) ranges[count - 1].last = last;
+        else ranges[count++] = Range{first, last};
     };
     add(6, 0, 0);
     add(7, 1, normal - 1);
@@ -247,29 +251,126 @@ void gen_is_fpclass(FnCg* c, u32 i, const CallArg* args) {
     add(2, sign + inf, sign + inf);
     add(0, sign + inf + 1, sign + quiet - 1);
     add(1, sign + quiet, sign + sign - 1);
-    u32 merged = 0;
-    for (u32 k = 0; k < count; k++) {
-        if (merged && ranges[merged - 1].last + 1 == ranges[k].first) ranges[merged - 1].last = ranges[k].last;
-        else ranges[merged++] = ranges[k];
+    return count;
+}
+
+void gen_is_fpclass(FnCg* c, u32 i, const CallArg* args) {
+    Asm* a = &c->a;
+    bool vector = is_vector(c, args[0].type);
+    const TypeId t = vector ? vec_info(c, args[0].type).elem : args[0].type;
+    const TyInfo ti = type_info(c, t);
+    i64 mask = 0;
+    if ((ti.kind != TY_FLOAT && ti.kind != TY_DOUBLE && ti.kind != TY_HALF) || !const_int(c, args[1].value, args[1].type, &mask)) {
+        cg_fail(c, "llvm.is.fpclass of this type");
+        return;
     }
-    if (!wide) {
-        for (u32 k = 0; k < merged; k++) ranges[k].last &= 0xFFFFFFFF;
-    }
+    Range ranges[12] = {};
+    u32 count = fpclass_ranges(ti.kind, mask, ranges);
     u32 size = ti.size;
     Reg bits = take_g(c), sum = take_g(c), with = take_g(c);
-    x_rr(a, wide ? X_MOVD_FROM_XMM | E_W : X_MOVD_FROM_XMM, use_reg(c, args[0].value, args[0].type), bits);
-    alu_rr(a, ALU_XOR, 4, sum, sum);
-    for (u32 k = 0; k < merged; k++) {
-        mov_rr(a, size, SCRATCH, bits);
-        mov_ri(a, with, ranges[k].first);
-        alu_rr(a, ALU_SUB, size, SCRATCH, with);
-        mov_ri(a, with, ranges[k].last - ranges[k].first);
-        alu_rr(a, ALU_CMP, size, SCRATCH, with);
-        setcc(a, CC_BE, SCRATCH);
-        alu_rr(a, ALU_OR, 1, sum, SCRATCH);
+    auto test = [&]() {
+        alu_rr(a, ALU_XOR, 4, sum, sum);
+        for (u32 k = 0; k < count; k++) {
+            mov_rr(a, size, SCRATCH, bits);
+            mov_ri(a, with, ranges[k].first);
+            alu_rr(a, ALU_SUB, size, SCRATCH, with);
+            mov_ri(a, with, ranges[k].last - ranges[k].first);
+            alu_rr(a, ALU_CMP, size, SCRATCH, with);
+            setcc(a, CC_BE, SCRATCH);
+            alu_rr(a, ALU_OR, 1, sum, SCRATCH);
+        }
+    };
+    if (vector) {
+        const VecInfo v = vec_info(c, args[0].type);
+        Mem in = use_any_mem(c, args[0].value, args[0].type), to = def_mem(c, i);
+        for (u32 lane = 0; lane < v.count; lane++) {
+            Mem at = mem_plus(in, static_cast<i32>(lane * v.stride));
+            if (ti.store == 2) x_rm(a, X_MOVZX16, bits, at);
+            else mov_rm(a, ti.store, bits, at);
+            test();
+            mov_mr(a, 1, mem_plus(to, static_cast<i32>(lane)), sum);
+        }
+        consume(c, args[0].value);
+        return;
     }
+    x_rr(a, size == 8 ? X_MOVD_FROM_XMM | E_W : X_MOVD_FROM_XMM, use_reg(c, args[0].value, args[0].type), bits);
+    if (ti.kind == TY_HALF) x_rr(a, X_MOVZX16, bits, bits);
+    test();
     consume(c, args[0].value);
     def_from(c, i, sum, VF_ZX);
+}
+
+// The number between 0.5 and 1, and the exponent, by the C library's function for a double: it is
+// exact for every smaller type, and Windows has no other.
+void gen_frexp(FnCg* c, u32 i, const Inst& inst, const CallArg* args) {
+    Asm* a = &c->a;
+    bool vector = is_vector(c, args[0].type);
+    const VecInfo v = vector ? vec_info(c, args[0].type) : VecInfo{};
+    TypeId t = vector ? v.elem : args[0].type, exponent = type_member(c->m, inst.type, 1);
+    if (vector) exponent = c->m->types[exponent].elem;
+    const TyInfo ti = type_info(c, t);
+    if (ti.cls != C_XMM || type_info(c, exponent).cls != C_GPR) {
+        cg_fail(c, "llvm.frexp of this type");
+        return;
+    }
+    Mem in = use_any_mem(c, args[0].value, args[0].type), to = def_mem(c, i), slot = frame_mem(c, temp_slot(c, 8));
+    Mem exponents = mem_plus(to, static_cast<i32>(type_member_offset(c->m, inst.type, 1)));
+    consume(c, args[0].value);
+    spill_volatile(c);
+    for (u32 lane = 0; lane < (vector ? v.count : 1); lane++) {
+        load_scalar(c, XMM0, mem_plus(in, static_cast<i32>(lane * v.stride)), t);
+        if (t != T_DOUBLE) lane_cast(c, OP_FPEXT, t, T_DOUBLE);
+        lea(a, RDX, slot);
+        call_runtime(c, "frexp");
+        if (t != T_DOUBLE) lane_cast(c, OP_FPTRUNC, T_DOUBLE, t);
+        store_scalar(c, mem_plus(to, static_cast<i32>(lane * v.stride)), XMM0, t);
+        mov_rm(a, 4, RAX, slot);
+        store_scalar(c, mem_plus(exponents, static_cast<i32>(lane * type_info(c, exponent).store)), RAX, exponent);
+    }
+}
+
+// The rounding mode, as C numbers it (0: to zero, 1: to nearest, 2: up, 3: down), of the SSE unit's
+// control register, which numbers it otherwise: each table has two bits for each number.
+void gen_get_rounding(FnCg* c, u32 i) {
+    Asm* a = &c->a;
+    Mem slot = frame_mem(c, temp_slot(c, 8));
+    claim(c, RCX);
+    Reg to = take_g(c);
+    x_rm(a, E_0F | 0xAE, 3, slot);  // stmxcsr
+    mov_rm(a, 4, RCX, slot);
+    shift_ri(a, SH_SHR, 4, RCX, 12);
+    alu_ri(a, ALU_AND, 4, RCX, 6);
+    mov_ri(a, to, 0x2D);
+    shift_rcl(a, SH_SHR, 4, to);
+    alu_ri(a, ALU_AND, 4, to, 3);
+    def_from(c, i, to, VF_ZX);
+}
+void gen_set_rounding(FnCg* c, const CallArg* args) {
+    Asm* a = &c->a;
+    Mem slot = frame_mem(c, temp_slot(c, 8));
+    load_fixed(c, RCX, args[0].value, args[0].type);
+    Reg mode = take_g(c);
+    alu_rr(a, ALU_ADD, 4, RCX, RCX);
+    alu_ri(a, ALU_AND, 4, RCX, 6);
+    mov_ri(a, mode, 0x63);
+    shift_rcl(a, SH_SHR, 4, mode);
+    alu_ri(a, ALU_AND, 4, mode, 3);
+    // Both units: bits 10 and 11 of the x87 one's word, 13 and 14 of the SSE one's.
+    shift_ri(a, SH_SHL, 4, mode, 10);
+    x_rm(a, 0xD9, 7, slot);  // fnstcw
+    x_rm(a, X_MOVZX16, RCX, slot);
+    alu_ri(a, ALU_AND, 4, RCX, ~0xC00);
+    alu_rr(a, ALU_OR, 4, RCX, mode);
+    mov_mr(a, 2, slot, RCX);
+    x_rm(a, 0xD9, 5, slot);  // fldcw
+    shift_ri(a, SH_SHL, 4, mode, 3);
+    x_rm(a, E_0F | 0xAE, 3, slot);  // stmxcsr
+    mov_rm(a, 4, RCX, slot);
+    alu_ri(a, ALU_AND, 4, RCX, ~0x6000);
+    alu_rr(a, ALU_OR, 4, RCX, mode);
+    mov_mr(a, 4, slot, RCX);
+    x_rm(a, E_0F | 0xAE, 2, slot);  // ldmxcsr
+    consume(c, args[0].value);
 }
 
 void gen_sjlj_setjmp(FnCg* c, u32 i, const CallArg* args) {
@@ -319,7 +420,8 @@ bool intrinsic_calls(u32 which) {
     const Entry e = entry_of(which);
     switch (e.special) {
         case IN_LANE: return e.op > LN_FABS;
-        case IN_MEMCPY: case IN_MEMMOVE: case IN_MEMSET: case IN_LROUND: case IN_LLROUND: case IN_LRINT: return true;
+        case IN_REDUCE: return e.op >= LN_FP || (e.op >= OP_FADD && e.op <= OP_FREM);
+        case IN_FREXP: case IN_MEMCPY: case IN_MEMMOVE: case IN_MEMSET: case IN_LROUND: case IN_LLROUND: case IN_LRINT: return true;
         default: return false;
     }
 }
@@ -334,7 +436,7 @@ void gen_intrinsic(FnCg* c, u32 i, const Inst& inst, const CallWords* call, cons
     const Entry e = entry_of(which);
     switch (e.special) {
         case IN_LANE: gen_lane_call(c, i, inst, e.op, call, args); break;
-        case IN_REDUCE: gen_reduce(c, i, inst, e.op, args); break;
+        case IN_REDUCE: gen_reduce(c, i, e.op, args); break;
         case IN_NOTHING: break;
         case IN_ZERO: case IN_OBJECTSIZE: {
             i64 smallest = 1;
@@ -442,85 +544,12 @@ void gen_intrinsic(FnCg* c, u32 i, const Inst& inst, const CallWords* call, cons
             def_done(c, i);
             break;
         }
+        case IN_FREXP: gen_frexp(c, i, inst, args); break;
+        case IN_UNWIND_INIT: break;  // (scan_calls had every register saved)
+        case IN_GET_ROUNDING: gen_get_rounding(c, i); break;
+        case IN_SET_ROUNDING: gen_set_rounding(c, args); break;
         case IN_READCYCLES: gen_x86_intrinsic(c, i, inst, call, args, find_x86_intrinsic(str_lit("rdtsc"))); break;
         default: cg_fail(c, "%.*s", static_cast<int>(name.len), name.data); break;
-    }
-    if (inst.op == OP_INVOKE) {
-        gen_edge(c, call->normal);
-        jump_to_block(c, call->normal);
-    }
-}
-
-void gen_inline_asm(FnCg* c, u32 i, const Inst& inst, const CallWords* call, const CallArg* args, Str text) {
-    // Assembly without text is how a program hides a value from the optimiser: an output tied to an
-    // input is that input, and any other output is whatever is there.
-    u64 open = 0;
-    while (open < text.len && text.data[open] != '"') open++;
-    u64 close = open + 1;
-    while (close < text.len && text.data[close] != '"') close++;
-    if (close >= text.len) {
-        cg_fail(c, "inline assembly");
-        return;
-    }
-    Str body = {text.data + open + 1, close - open - 1};
-    if (body.len && !name_is(body, "nop")) {
-        cg_fail(c, "inline assembly: %.*s", static_cast<int>(min_of<u64>(body.len, 100)), body.data);
-        return;
-    }
-    if (body.len) nops(&c->a, 1);
-    u64 at = close + 1;
-    while (at < text.len && text.data[at] != '"') at++;
-    at++;
-    u32 outputs = 0, arg = 0;
-    Operand tied = 0;
-    TypeId tied_type = 0;
-    while (at < text.len && text.data[at] != '"') {
-        u64 end = at;
-        while (end < text.len && text.data[end] != ',' && text.data[end] != '"') end++;
-        bool output = text.data[at] == '=' && !(at + 1 < end && text.data[at + 1] == '*');
-        if (output) {
-            outputs++;
-        } else if (text.data[at] != '~') {
-            if (end == at + 1 && text.data[at] == '0' && arg < call->arg_count) {
-                tied = args[arg].value;
-                tied_type = args[arg].type;
-            } else if (end == at + 1 && text.data[at] >= '1' && text.data[at] <= '9') {
-                cg_fail(c, "inline assembly with several outputs");
-                return;
-            }
-            arg++;
-        }
-        at = end + (end < text.len && text.data[end] == ',' ? 1 : 0);
-    }
-    if (inst.type != T_VOID) {
-        if (outputs > 1 && tied) {
-            cg_fail(c, "inline assembly with several outputs");
-            return;
-        }
-        Inst same = {};
-        same.op = OP_FREEZE;
-        same.type = inst.type;
-        same.a = tied ? tied : op_const(C_ZERO);
-        // (The types may differ in name: an integer tied to an output of another width is not.)
-        if (tied && type_info(c, tied_type).cls != type_info(c, inst.type).cls) {
-            cg_fail(c, "inline assembly that changes a value's type");
-            return;
-        }
-        gen_freeze(c, i, same);
-        if (tied) {
-            for (u32 k = 0; k < call->arg_count; k++) {
-                if (args[k].value == tied) {
-                    // (gen_freeze used one of them)
-                    tied = 0;
-                    continue;
-                }
-                consume(c, args[k].value);
-            }
-        } else {
-            consume_args(c, call, args);
-        }
-    } else {
-        consume_args(c, call, args);
     }
     if (inst.op == OP_INVOKE) {
         gen_edge(c, call->normal);

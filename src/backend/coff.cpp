@@ -249,7 +249,14 @@ Str plain_name(Writer* w, u32 symbol) {
         return join(w->scratch, str_lit("__unnamed_"), Str{digits, len});
     }
     if (name.len && name.data[0] == 1) return Str{name.data + 1, name.len - 1};
-    return name;
+    if (!(s.flags & SF_VECTORCALL) || (name.len && name.data[0] == '?')) return name;
+    // __vectorcall: "@@" and how many bytes of arguments there are, eight at least for each.
+    const Type type = w->m->types.data[s.type];
+    u64 bytes = 0;
+    for (u64 k = 1; k < type.count; k++) bytes += align_up(type_size(w->m, w->m->type_members.data[type.elem + k]), 8);
+    char suffix[24] = {'@', '@'};
+    u32 len = 2 + format_u64(suffix + 2, bytes - 8 * u64{s.tls});
+    return join(w->scratch, name, Str{suffix, len});
 }
 
 const ConstAddr& alias_target(const Writer* w, u32 alias) {
@@ -306,10 +313,9 @@ u32 section_shared(Writer* w, u32 name, u32 flags, u8 selection, u32 key) {
 
 u32 section_plain(Writer* w, Str name, u32 flags) { return section_shared(w, name_id(w, name), flags, SEL_NONE, 0); }
 
-// The section of a defined function or variable. `name` and `flags` are those of its kind.
+// The section of a defined function or variable, called `name`.
 u32 section_of(Writer* w, u32 symbol, Str name, u32 flags) {
     const Symbol& s = w->m->symbols.data[symbol];
-    if (s.section) name = strtab_get(&w->m->strings, s.section);
     if (!s.comdat) return section_plain(w, name, flags);
     u32 key = w->comdat_keys[s.comdat];
     flags |= SCN_COMDAT;
@@ -390,7 +396,7 @@ void place_functions(Writer* w) {
         u32 symbol = m->functions.data[f.function].symbol;
         const Symbol& s = m->symbols.data[symbol];
         if (!is_emitted(s)) continue;
-        u32 section = s.section || s.comdat ? section_of(w, symbol, str_lit(".text"), FLAGS_TEXT) : u32{S_TEXT};
+        u32 section = s.section || s.comdat ? section_of(w, symbol, s.section ? strtab_get(&m->strings, s.section) : str_lit(".text"), FLAGS_TEXT) : u32{S_TEXT};
         u32 align = s.align_log2_plus1 ? s.align_log2_plus1 - 1u : FUNCTION_ALIGN_LOG2;
         // (In a section of its own choosing a function gets exactly what it asks for, as variables do.)
         if (!s.section) align = max_of(align, FUNCTION_ALIGN_LOG2);
@@ -531,6 +537,23 @@ bool place_special(Writer* w, const Variable& v, const Symbol& s) {
     return true;
 }
 
+// The section `#pragma clang section` gives variables of the kind that `attribute` names, or none.
+// `group`: the variable's attributes, "#n".
+Str pragma_section(const Module* m, Str group, const char* attribute) {
+    u32 number = 0;
+    for (u64 i = 1; i < group.len; i++) number = number * 10 + static_cast<u32>(group.data[i] - '0');
+    if (number >= m->attr_groups.count) return Str{};
+    Str text = m->attr_groups.data[number];
+    u64 len = strlen(attribute);
+    for (u64 i = 0; i + len <= text.len; i++) {
+        if (memcmp(text.data + i, attribute, len) != 0) continue;
+        u64 end = i + len;
+        while (end < text.len && text.data[end] != '"') end++;
+        return Str{text.data + i + len, end - i - len};
+    }
+    return Str{};
+}
+
 void place_variables(Writer* w) {
     Module* m = w->m;
     for (u32 i = 1; i < m->variables.count && !w->failed; i++) {
@@ -550,13 +573,20 @@ void place_variables(Writer* w) {
         }
         bool constant = (s.flags & SF_CONSTANT) != 0;
         bool in_bss = !constant && !s.tls && !s.section && all_zero(m, v);
-        if (in_bss && !s.comdat) {
+        Str chosen = {};
+        if (s.attrs && !s.tls) [[unlikely]] {
+            const char* attribute = in_bss ? "\"bss-section\"=\"" : !constant ? "\"data-section\"=\"" : v.reloc_count ? "\"relro-section\"=\"" : "\"rodata-section\"=\"";
+            chosen = pragma_section(m, strtab_get(&m->strings, StrId{s.attrs}), attribute);
+        }
+        if (chosen.len) [[unlikely]] {
+            place->section = section_of(w, v.symbol, chosen, in_bss ? FLAGS_BSS : constant ? FLAGS_RDATA : FLAGS_DATA);
+        } else if (in_bss && !s.comdat) {
             place->section = S_BSS;
             if (is_local(s.linkage) && !size) size = 1;
         } else if (!constant && !s.tls && !s.section && !s.comdat) {
             place->section = S_DATA;
         } else {
-            Str name = in_bss ? str_lit(".bss") : s.tls ? str_lit(".tls$") : constant ? str_lit(".rdata") : str_lit(".data");
+            Str name = s.section ? strtab_get(&m->strings, s.section) : in_bss ? str_lit(".bss") : s.tls ? str_lit(".tls$") : constant ? str_lit(".rdata") : str_lit(".data");
             place->section = section_of(w, v.symbol, name, in_bss ? FLAGS_BSS : constant && !s.tls ? FLAGS_RDATA : FLAGS_DATA);
         }
         place->value = section_take(w, place->section, align, size);
@@ -669,7 +699,7 @@ void directive_options(Writer* w, Str list) {
 void read_module_lines(Writer* w) {
     const Module* m = w->m;
     for (const Str& group : m->attr_groups) {
-        if (contains(group, str_lit("-section\"=")) || contains(group, str_lit("\"implicit-section-name\""))) fail(w, "sections by #pragma clang section");
+        if (contains(group, str_lit("\"implicit-section-name\""))) fail(w, "the section of a function by an attribute");
     }
     for (const Str& line : m->passthrough) {
         if (starts_with(line, str_lit("module asm"))) {

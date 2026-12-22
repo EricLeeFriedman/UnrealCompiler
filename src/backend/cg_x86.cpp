@@ -228,11 +228,9 @@ bool gen_x86_intrinsic(FnCg* c, u32 i, const Inst& inst, const CallWords* call, 
             return true;
         }
         case XI_PS2PH: {
-            // vcvtps2ph xmm0, xmm1, byte: only the VEX form exists.
-            const u8 bytes[] = {0xC4, 0xE3, 0x79, 0x1D, 0xC8, byte_of(1)};
             load_fixed(c, XMM1, args[0].value, args[0].type);
             claim(c, XMM0);
-            x_bytes(a, bytes, 6);
+            vcvtps2ph(a, XMM0, XMM1, byte_of(1));
             consume_all();
             def_from(c, i, XMM0);
             return true;

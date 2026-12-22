@@ -10504,7 +10504,7 @@ static bool base_subobjects(Sema* s, Entity base, Entity derived, u32* count, bo
         *count += 1;
         return true;
     }
-    if (depth > 32) return false;
+    if (depth > 1000) return false;
     Why why = Why::None;
     u32 def = 0;
     u32 env = 0;

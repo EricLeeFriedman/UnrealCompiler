@@ -2146,7 +2146,9 @@ cpp23/auto-fncast14.C
 cpp23/auto-fncast16.C
 cpp23/auto-fncast17.C
 cpp23/auto-fncast18.C
+cpp23/auto-fncast2.C
 cpp23/auto-fncast4.C
+cpp23/auto-fncast8.C
 cpp23/auto-fncast9.C
 cpp23/consteval-if11.C
 cpp23/consteval-if13.C
@@ -2166,6 +2168,7 @@ cpp23/explicit-obj-basic7.C
 cpp23/explicit-obj-conv-op.C
 cpp23/explicit-obj-cxx-dialect-A.C
 cpp23/explicit-obj-lambda1.C
+cpp23/explicit-obj-ops-mem-arrow.C
 cpp23/explicit-obj-ops-mem-assignment.C
 cpp23/explicit-obj-ops-mem-call.C
 cpp23/explicit-obj-ops-mem-subscript.C

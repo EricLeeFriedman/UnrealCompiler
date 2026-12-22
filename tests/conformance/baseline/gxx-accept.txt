@@ -4000,7 +4000,9 @@ template/memclass5.C
 template/memfriend1.C
 template/memfriend12.C
 template/memfriend18.C
+template/memfriend2.C
 template/memfriend3.C
+template/memfriend4.C
 template/memfriend5.C
 template/memfriend9.C
 template/meminit3.C

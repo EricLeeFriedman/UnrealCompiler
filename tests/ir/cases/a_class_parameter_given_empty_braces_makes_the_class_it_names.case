@@ -1,0 +1,9 @@
+// "template <A V>" given "{}": the object "A{}" makes, of the class A names with its parameters' defaults, as "A<>{}" is.
+template <class...> struct A {
+    int value;
+};
+template <A V> int get() { return V.value + 3; }
+template <A V> using type = int;
+template <A V> type<V> get2() { return 4; }
+
+int run() { return get<{}>() + get<A<>{}>() + get2<{}>(); }

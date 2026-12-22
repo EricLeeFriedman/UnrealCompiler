@@ -691,6 +691,7 @@ struct Deduction {
     bool collapse;           // "T&&" takes an lvalue reference, T being that reference: from the
                              //   type a function's address is given to, as reference collapsing
                              //   makes "T&&" of an lvalue reference
+    bool ambiguous_base;     // a class argument has two bases that are specializations of the parameter's template and give different arguments
     bool class_params;       // the parameters are a class template's, deduced from its constructors:
                              //   "T&&" of one is not a forwarding reference, [temp.deduct.call]/3
     u64 written_packs;       // the packs (by slot) whose first elements are written, "f<int>(t)":
@@ -1617,6 +1618,8 @@ bool deduce_from_argument(Deduction* d, QualType param, const Expr& arg) {
         // ("C<T>" with C a template template parameter: a base that is a specialization of any
         // class template.)
         bool any_template = pct.d != 0 && s->p->decls.data[s->insts.data[pct.d].tmpl].kind == DeclKind::TemplateTemplateParam;
+        TArg first[kMaxParams];  // plain-data-ok: copied from the slots when a base gives a deduction
+        bool found = false;
         Entity stack[64] = {};
         u32 count = 0;
         stack[count++] = Entity{fct.a, fct.d};
@@ -1631,11 +1634,25 @@ bool deduce_from_argument(Deduction* d, QualType param, const Expr& arg) {
             for (u32 i = 0; i < base_count; ++i) {
                 if (bases[i].decl == pct.a || (any_template && bases[i].inst != 0)) {
                     QualType base = type_record(s, bases[i].decl, bases[i].inst) | quals;
-                    if (deduce_type(d, pattern, pointers ? type_pointer(s, base) | qt_quals(from) : base, 0)) return true;
+                    if (deduce_type(d, pattern, pointers ? type_pointer(s, base) | qt_quals(from) : base, 0)) {
+                        // (Two bases that give different arguments: no deduction, [temp.deduct.call]/4.3.)
+                        if (!found) {
+                            std::memcpy(static_cast<void*>(first), d->slots, sizeof(first));
+                            found = true;
+                        } else if (std::memcmp(first, d->slots, sizeof(first)) != 0) {
+                            std::memcpy(static_cast<void*>(d->slots), saved, sizeof(saved));
+                            d->ambiguous_base = true;
+                            return false;
+                        }
+                    }
                     std::memcpy(static_cast<void*>(d->slots), saved, sizeof(saved));
                 }
                 if (count < 64) stack[count++] = Entity{bases[i].decl, bases[i].inst};
             }
+        }
+        if (found) {
+            std::memcpy(static_cast<void*>(d->slots), first, sizeof(first));
+            return true;
         }
     }
     return false;
@@ -4047,6 +4064,7 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
             }
         }
         if (deduce_from_argument(&d, param, args[i])) continue;
+        if (d.ambiguous_base) return 0;
         // Not matched, where nothing is deduced: the argument is converted to the parameter's
         // type once the other arguments have said what that is.
         if (!names_deducible(s, param, 0)) continue;

@@ -5658,6 +5658,25 @@ bool read_template_args(Sema* s, u32 less, Env env, Array<TArg>* out, Why* why) 
                 out->push(one);
             }
         } else {
+            // Packs with elements of their own that are not as many: the expansion is ill-formed, a substitution failure,
+            // [temp.variadic]/7 ("void_t<pair<Ts, Us>...>" with three Ts and two Us).
+            if (found >= 2 && found <= 8) {
+                bool known = true;
+                u32 length = 0;
+                bool differ = false;
+                for (u32 i = 0; i < found && known; ++i) {
+                    TArg bound = {};
+                    known = find_binding(s, env.inst, packs[i], &bound) && bound.kind == ArgKind::Pack;
+                    for (u32 k = 0; k < (known ? pack_count(bound) : 0); ++k) known = known && s->targs.data[pack_first(bound) + k].kind != ArgKind::Expansion;
+                    if (!known) break;
+                    if (i != 0 && pack_count(bound) != length) differ = true;
+                    length = pack_count(bound);
+                }
+                if (known && differ) {
+                    *why = Why::Substitution;
+                    return false;
+                }
+            }
             // The packs have no arguments yet: the pattern is kept, for deduction. A pack that
             // is bound to another's expansion ("Seq..." given to an alias's "V...") is read as
             // that pattern, so the expansion names the other's parameters and not this one's.

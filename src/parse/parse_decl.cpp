@@ -2947,6 +2947,16 @@ bool parse_translation_unit(Parser* p, Pp* pp) {
 }
 
 bool parse_translation_unit_tokens(Parser* p) {
+    // "__uptr" and "__sptr" where no pointer can follow them are names, as clang has them: glibc's
+    // "union wait" has members of these names ("union wait *__uptr;").
+    for (u32 i = 0; i + 1 < p->toks.count; ++i) {
+        PpToken& t = p->toks.data[i];
+        if (t.kind != Tok::Identifier || t.reserved == 0) continue;
+        Kw k = kw_of(t);
+        if (k != Kw::uptr && k != Kw::sptr) continue;
+        Tok next = p->toks.data[i + 1].kind;
+        if (next == Tok::Semi || next == Tok::Comma || next == Tok::RParen || next == Tok::Equal || next == Tok::Colon) t.reserved = 0;
+    }
     u32 top_scope = p->scope;
     u32 recoveries = 0;
     while (!at(p, Tok::Eof)) {

@@ -298,6 +298,7 @@ Sema/local-class-friend.cpp
 Sema/logical-op-parentheses.c
 Sema/mingw-macro-qualified-type.c
 Sema/mms-bitfields.c
+Sema/ms-keyword-system-header.c
 Sema/negative-shift-wrapv.c
 Sema/no-warn-missing-prototype.c
 Sema/no-warn-unused-const-variables.c

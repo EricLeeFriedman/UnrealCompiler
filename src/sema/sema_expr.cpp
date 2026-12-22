@@ -10795,16 +10795,17 @@ Expr new_expr(Typer* t, u32 node, u32 depth) {
             OverloadResult r = resolve_call(s, t->function, 0, allocation, 0, nullptr, args, argc, true, nullptr, 0);
             if (r.kind == Overload::Chosen) note_callee(s, node_key(t, node), r.decl, r.inst);
         }
-    } else if (placement == 0 && !array) {
+    } else if (placement == 0) {
         // "new T" of a class with an operator new of its own (or a base's): that one, given
-        // the size alone.
+        // the size alone. (And "new T[n]" the operator new[].)
+        const u32 allocation = array ? kNameOperatorNewArray : kNameOperatorNew;
         const Type made = canonical_type(s, type);
         u32 own = 0;
         u32 own_inst = 0;
         Why why = Why::None;
-        if (made.kind == TypeKind::Record && lookup_in_class(s, made.a, made.d, kNameOperatorNew, &own, &own_inst, &why, 0) == Found::Yes) {
+        if (made.kind == TypeKind::Record && lookup_in_class(s, made.a, made.d, allocation, &own, &own_inst, &why, 0) == Found::Yes) {
             Expr size = prvalue(type_builtin(s, Builtin::ULongLong));
-            OverloadResult r = resolve_call(s, t->function, own, kNameOperatorNew, own_inst, nullptr, &size, 1, false, nullptr, 0);
+            OverloadResult r = resolve_call(s, t->function, own, allocation, own_inst, nullptr, &size, 1, false, nullptr, 0);
             if (r.kind == Overload::Chosen) note_callee(s, node_key(t, node), r.decl, r.inst);
         }
     }

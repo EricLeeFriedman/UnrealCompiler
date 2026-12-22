@@ -11234,7 +11234,13 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
                     }
                 }
             }
-            if (index_node == 0 || p->nodes.data[index_node].next != 0) {
+            // ("s[args...]" of a class: the indices are the elements of the pack, as many as it has.)
+            bool packed_index = false;
+            if (index_node != 0 && p->nodes.data[index_node].next == 0 && p->nodes.data[index_node].kind == NodeKind::Pack) {
+                Expr whole = type_expr(t, n.first, depth + 1);
+                packed_index = whole.type != 0 && !is_unresolved(s, whole.type) && canonical_type(s, whole.type).kind == TypeKind::Record;
+            }
+            if (index_node == 0 || p->nodes.data[index_node].next != 0 || packed_index) {
                 // "m[i, j]" and "m[]": an operator[] of the object's class that takes as many
                 // (C++23), mdspan's.
                 Expr object = type_expr(t, n.first, depth + 1);
@@ -13090,6 +13096,65 @@ static int expression_throws(Typer* t, u32 node, u32 depth) {
                 }
             }
             child(operand);
+            return result;
+        }
+        case NodeKind::New: {
+            // "new T(a, b)", "new (p) T(a)": the allocation function, the constructor and each
+            // argument. (An array's: not told.)
+            Type made = canonical_type(s, typed.type);
+            if (made.kind != TypeKind::Pointer) return -1;
+            u32 written = 0;
+            u32 placement = 0;
+            u32 paren = 0;
+            for (u32 c = n.first; c != 0; c = p->nodes.data[c].next) {
+                NodeKind ck = p->nodes.data[c].kind;
+                if (ck == NodeKind::Type && written == 0) written = c;
+                else if (ck == NodeKind::NewPlacement) placement = c;
+                else if (ck == NodeKind::ParenInit) paren = c;
+                else if (ck == NodeKind::InitList) return -1;
+            }
+            if (written == 0 || p->nodes.data[written].kind != NodeKind::Type) return -1;
+            for (u32 c = p->nodes.data[written].next; c != 0; c = p->nodes.data[c].next) {
+                if (p->nodes.data[c].kind != NodeKind::NewPlacement && p->nodes.data[c].kind != NodeKind::ParenInit) return -1;
+            }
+            QualType object = made.a;
+            if (canonical_type(s, object).kind == TypeKind::Array) return -1;
+            // The allocation function: the class's own or the program's one that was chosen; else the
+            // global "operator new(size_t, void*)" a pointer is given to, which does not throw.
+            u32 fn = 0;
+            u32 inst = 0;
+            const u64* chosen = s->callees.find(node_key(t, node));
+            if (chosen != nullptr) {
+                u32 high = static_cast<u32>(*chosen >> 32);
+                if (high >= 0xFFFFFFF0u) return -1;
+                fn = static_cast<u32>(*chosen);
+                inst = high;
+                int r = function_throws(s, fn, inst, depth);
+                if (r == 1) return 1;
+                if (r < 0) result = -1;
+            } else if (placement != 0 && p->nodes.data[placement].first != 0 && p->nodes.data[p->nodes.data[placement].first].next == 0) {
+                Expr where = type_expr(t, p->nodes.data[placement].first, 0);
+                if (where.type == 0 || canonical_type(s, where.type).kind != TypeKind::Pointer) return -1;
+            } else {
+                return placement == 0 ? 1 : -1;
+            }
+            for (u32 a = placement != 0 ? p->nodes.data[placement].first : 0; a != 0; a = p->nodes.data[a].next) child(a);
+            QualType types[9] = {canonical(s, object) & ~kQualMask};
+            u32 count = 1;
+            for (u32 a = paren != 0 ? p->nodes.data[paren].first : 0; a != 0; a = p->nodes.data[a].next) {
+                if (count == 9 || p->nodes.data[a].kind == NodeKind::Pack || p->nodes.data[a].kind == NodeKind::InitList) return -1;
+                Expr e = type_expr(t, a, 0);
+                if (e.type == 0 || is_unresolved(s, e.type)) return -1;
+                Type ec = canonical_type(s, e.type);
+                QualType bare = ec.kind == TypeKind::LValueRef || ec.kind == TypeKind::RValueRef ? ec.a : e.type;
+                types[count++] = e.category == kPrvalue ? bare : type_reference(s, bare, e.category == kXvalue);
+                child(a);
+            }
+            if (canonical_type(s, object).kind == TypeKind::Record) {
+                int r = constructing_throws(s, types, count);
+                if (r == 1) return 1;
+                if (r < 0) result = -1;
+            }
             return result;
         }
         case NodeKind::Call: {

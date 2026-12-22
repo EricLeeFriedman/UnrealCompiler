@@ -7,6 +7,7 @@
     UnrealCompiler/
       ucc-package.txt                 format, version, commit, LLVM version; UBT checks the format
       README.md                       how to install, use, update and remove it
+      LICENSE.md                      UnrealCompiler's license (PolyForm Noncommercial 1.0.0)
       Win64/ucc-build.exe             the build scheduler UBT hands each build to
       Win64/ucc-server.exe            the compile server (optional, UCC_BUILD_ARGS=--server ...)
       Win64/toolchain/                Compiler=Ucc: laid out as an LLVM install, as UBT expects
@@ -136,6 +137,7 @@ def build_package(out: Path, build_dir: Path, config: str, version: str, llvm: P
     for name in ENGINE_FILES:
         shutil.copy2(REPO / name, out / "Engine")
     shutil.copy2(REPO / "tools/package/README-package.md", out / "README.md")
+    shutil.copy2(REPO / "LICENSE.md", out / "LICENSE.md")
     built = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     manifest = [
         "# UnrealCompiler package (docs/packaging.md). UBT reads format and version.",

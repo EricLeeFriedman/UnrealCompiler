@@ -1,0 +1,8 @@
+// From TextureGraph on UE 5.9 (the cti continuable library's rebind_container): "template <class> class Base" deduced from Vec<int, Al<int>> as P0522 lets it, beside "template <class, class> class Base", which partial ordering prefers.
+template <class T> struct Al { };
+template <class T, class A = Al<T>> struct Vec { A get_allocator() const { return A(); } Vec() {} explicit Vec(const A&) {} int tag() const { return 2; } };
+template <class N, template <class> class Base, class O>
+auto rebind(Base<O> const&) -> Base<N> { return Base<N>(); }
+template <class N, template <class, class> class Base, class O, class OA, class NA = Al<N>>
+auto rebind(Base<O, OA> const& c) -> Base<N, NA> { return Base<N, NA>(NA()); }
+int run() { Vec<int> v; return rebind<long>(v).tag(); }

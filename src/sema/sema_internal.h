@@ -604,9 +604,6 @@ bool body_pack_use(Typer* t, u32 pack_node, PackUse* out);
 // Whether the parameter type `pattern` certainly cannot be made the type `given`, whatever its
 // template parameters are (see its definition).
 bool certainly_differs(Sema* s, QualType pattern, QualType given, u32 depth);
-// std::common_type_t<A, B>: the type of "false ? a : b" for values of the two types, decayed.
-// 0 if they have none, or it is not worked out.
-QualType common_type_of(Sema* s, QualType a, QualType b);
 // Whether an object of type `callable` (std::declval of it) can be called with arguments that
 // are std::declval of each of `args`: 1 with what the call gives in *result (as decltype has
 // it), 0, or -1 if that is not decided. A function, a pointer or reference to one, a lambda's
@@ -1148,6 +1145,7 @@ u32 class_number_function(Sema* s, QualType cls, bool explicit_too, u32* inst);
 // `explicit_too`, as direct-initialization takes it) that gives an object of class `to`, with
 // the instance it is in; 0 if there is none.
 u32 class_conversion_to(Sema* s, QualType from, QualType to, u32* inst, bool explicit_too);
+bool class_conversion_ambiguous(Sema* s, QualType from, QualType to);
 u32 class_conversion_to_base(Sema* s, QualType from, QualType to, bool from_const, u32* inst);
 u32 class_conversion_to_derived_value(Sema* s, QualType from, QualType to, bool from_const, u32* inst);
 // "template <class T> operator Box<T>() const;": conversion function template `tmpl`, a member

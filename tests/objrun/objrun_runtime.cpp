@@ -793,6 +793,59 @@ __int128 load128(const void* p) {
     return v;
 }
 __m128i result128(__int128 v) { return _mm_loadu_si128(reinterpret_cast<const __m128i*>(&v)); }
+// A half is the low 16 bits of xmm0, coming and going.
+UC_MS float rt_extendhfsf2(float x) {
+    u32 half = 0;
+    memcpy(&half, &x, 4);
+    u32 sign = (half & 0x8000) << 16, rest = half & 0x7FFF;
+    float r = 0;
+    if (rest >= 0x7C00) {
+        u32 bits = sign | 0x7F800000 | (rest & 0x3FF) << 13 | (rest > 0x7C00 ? 0x400000 : 0);
+        memcpy(&r, &bits, 4);
+        return r;
+    }
+    // (Exact for a denormal half as well: its value is a multiple of 2^-24.)
+    r = rest < 0x400 ? static_cast<float>(rest) * 0x1p-24f : static_cast<float>((rest & 0x3FF) | 0x400) * ldexpf(1.0f, static_cast<int>(rest >> 10) - 25);
+    return sign ? -r : r;
+}
+UC_MS float rt_truncdfhf2(double x) {
+    u32 bits = 0;
+    double magnitude = fabs(x);
+    if (x != x) {
+        u64 all = 0;
+        memcpy(&all, &x, 8);
+        bits = 0x7E00 | (static_cast<u32>(all >> 42) & 0x3FF);
+    } else if (magnitude >= 65520.0) {
+        bits = 0x7C00;
+    } else if (magnitude < 0x1p-14) {
+        bits = static_cast<u32>(nearbyint(magnitude * 0x1p24));  // (0x400 is the smallest normal one, as it should be)
+    } else {
+        int exponent = 0;
+        double fraction = frexp(magnitude, &exponent);  // 0.5 <= fraction < 1
+        bits = static_cast<u32>(exponent + 13) * 0x400 + static_cast<u32>(nearbyint(fraction * 0x1p11));
+    }
+    if (std::signbit(x)) bits |= 0x8000;
+    float r = 0;
+    memcpy(&r, &bits, 4);
+    return r;
+}
+UC_MS float rt_truncsfhf2(float x) { return rt_truncdfhf2(static_cast<double>(x)); }
+UC_MS double rt_powidf2(double x, int n) {
+    double r = 1;
+    for (u32 left = n < 0 ? 0u - static_cast<u32>(n) : static_cast<u32>(n); left; left >>= 1, x *= x) {
+        if (left & 1) r *= x;
+    }
+    return n < 0 ? 1 / r : r;
+}
+UC_MS float rt_powisf2(float x, int n) {
+    float r = 1;
+    for (u32 left = n < 0 ? 0u - static_cast<u32>(n) : static_cast<u32>(n); left; left >>= 1, x *= x) {
+        if (left & 1) r *= x;
+    }
+    return n < 0 ? 1 / r : r;
+}
+UC_MS double rt_roundeven(double x) { return x - remainder(x, 1.0); }
+UC_MS float rt_roundevenf(float x) { return x - remainderf(x, 1.0f); }
 UC_MS __m128i rt_divti3(const void* a, const void* b) { return result128(load128(a) / load128(b)); }
 UC_MS __m128i rt_modti3(const void* a, const void* b) { return result128(load128(a) % load128(b)); }
 UC_MS __m128i rt_udivti3(const void* a, const void* b) {
@@ -922,6 +975,8 @@ const RtSymbol g_symbols[] = {
     UC_F("__udivti3", rt_udivti3), UC_F("__umodti3", rt_umodti3), UC_F("__multi3", rt_multi3), UC_F("__floattidf", rt_floattidf),
     UC_F("__floattisf", rt_floattisf), UC_F("__floatuntidf", rt_floatuntidf), UC_F("__floatuntisf", rt_floatuntisf), UC_F("__fixdfti", rt_fixdfti),
     UC_F("__fixsfti", rt_fixsfti), UC_F("__mulsc3", rt_mulsc3),
+    UC_F("__extendhfsf2", rt_extendhfsf2), UC_F("__truncsfhf2", rt_truncsfhf2), UC_F("__truncdfhf2", rt_truncdfhf2),
+    UC_F("__powidf2", rt_powidf2), UC_F("__powisf2", rt_powisf2), UC_F("roundeven", rt_roundeven), UC_F("roundevenf", rt_roundevenf),
     UC_F("__divsc3", rt_divsc3), UC_F("__muldc3", rt_muldc3), UC_F("__divdc3", rt_divdc3), UC_F("__fixunsdfti", rt_fixunsdfti), UC_F("__fixunssfti", rt_fixunssfti),
     {"_fltused", &g_zero32, RT_DATA, 4, nullptr}, {"_tls_index", &g_zero32, RT_DATA, 4, nullptr},
     {"__security_cookie", &g_cookie, RT_DATA, 8, nullptr}, UC_F("__security_check_cookie", rt_security_check_cookie),

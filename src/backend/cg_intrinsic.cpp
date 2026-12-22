@@ -1,0 +1,531 @@
+// Calls of the functions LLVM defines (llvm.*), but for those of one instruction set
+// (cg_x86.cpp), and inline assembly that has no text.
+#include "backend/cg.h"
+
+#include <bit>
+
+namespace uc::be {
+
+namespace {
+
+// What gen_intrinsic does for a name, beside the LaneKinds.
+enum Special : u8 {
+    IN_NONE = 0,
+    IN_LANE,        // `op` says which
+    IN_REDUCE,      // of a vector's elements, with `op`
+    IN_NOTHING,
+    IN_ZERO,        // a value of 0
+    IN_SAME,        // the first argument
+    IN_MEMCPY, IN_MEMMOVE, IN_MEMSET,
+    IN_VA_START, IN_VA_COPY,
+    IN_STACKSAVE, IN_STACKRESTORE,
+    IN_RETURNADDRESS, IN_ADDRESSOFRETURNADDRESS, IN_FRAMEADDRESS,
+    IN_SJLJ_SETJMP, IN_SJLJ_LONGJMP,
+    IN_TRAP, IN_DEBUGTRAP,
+    IN_IS_FPCLASS, IN_OBJECTSIZE, IN_PTRMASK, IN_LROUND, IN_LLROUND, IN_LRINT, IN_READCYCLES,
+};
+
+struct Entry {
+    const char* name;  // after "llvm.": the whole name, or up to a '.'
+    u8 special;
+    u8 op;
+};
+
+constexpr Entry ENTRIES[] = {
+    {"dbg", IN_NOTHING, 0}, {"lifetime", IN_NOTHING, 0}, {"prefetch", IN_NOTHING, 0}, {"assume", IN_NOTHING, 0}, {"donothing", IN_NOTHING, 0},
+    {"experimental.noalias.scope.decl", IN_NOTHING, 0}, {"sideeffect", IN_NOTHING, 0}, {"invariant.end", IN_NOTHING, 0},
+    {"var.annotation", IN_NOTHING, 0}, {"pseudoprobe", IN_NOTHING, 0}, {"va_end", IN_NOTHING, 0}, {"invariant.start", IN_ZERO, 0},
+    {"is.constant", IN_ZERO, 0}, {"memcpy", IN_MEMCPY, 0}, {"memmove", IN_MEMMOVE, 0}, {"memset", IN_MEMSET, 0},
+    {"va_start", IN_VA_START, 0}, {"va_copy", IN_VA_COPY, 0}, {"stacksave", IN_STACKSAVE, 0}, {"stackrestore", IN_STACKRESTORE, 0},
+    {"returnaddress", IN_RETURNADDRESS, 0}, {"addressofreturnaddress", IN_ADDRESSOFRETURNADDRESS, 0}, {"frameaddress", IN_FRAMEADDRESS, 0},
+    {"sponentry", IN_FRAMEADDRESS, 0}, {"eh.sjlj.setjmp", IN_SJLJ_SETJMP, 0}, {"eh.sjlj.longjmp", IN_SJLJ_LONGJMP, 0},
+    {"trap", IN_TRAP, 0}, {"ubsantrap", IN_TRAP, 0}, {"debugtrap", IN_DEBUGTRAP, 0}, {"threadlocal.address", IN_SAME, 0}, {"expect", IN_SAME, 0},
+    {"launder.invariant.group", IN_SAME, 0}, {"strip.invariant.group", IN_SAME, 0}, {"ssa.copy", IN_SAME, 0}, {"annotation", IN_SAME, 0},
+    {"ptr.annotation", IN_SAME, 0}, {"arithmetic.fence", IN_SAME, 0}, {"is.fpclass", IN_IS_FPCLASS, 0}, {"objectsize", IN_OBJECTSIZE, 0},
+    {"ptrmask", IN_PTRMASK, 0}, {"lround", IN_LROUND, 0}, {"llround", IN_LLROUND, 0}, {"lrint", IN_LRINT, 0}, {"llrint", IN_LRINT, 0},
+    {"readcyclecounter", IN_READCYCLES, 0},
+    {"abs", IN_LANE, LN_ABS}, {"smax", IN_LANE, LN_SMAX}, {"smin", IN_LANE, LN_SMIN}, {"umax", IN_LANE, LN_UMAX}, {"umin", IN_LANE, LN_UMIN},
+    {"uadd.sat", IN_LANE, LN_UADD_SAT}, {"sadd.sat", IN_LANE, LN_SADD_SAT}, {"usub.sat", IN_LANE, LN_USUB_SAT}, {"ssub.sat", IN_LANE, LN_SSUB_SAT},
+    {"ctpop", IN_LANE, LN_CTPOP}, {"ctlz", IN_LANE, LN_CTLZ}, {"cttz", IN_LANE, LN_CTTZ}, {"bswap", IN_LANE, LN_BSWAP},
+    {"bitreverse", IN_LANE, LN_BITREVERSE}, {"fshl", IN_LANE, LN_FSHL}, {"fshr", IN_LANE, LN_FSHR},
+    {"uadd.with.overflow", IN_LANE, LN_UADD_O}, {"sadd.with.overflow", IN_LANE, LN_SADD_O}, {"usub.with.overflow", IN_LANE, LN_USUB_O},
+    {"ssub.with.overflow", IN_LANE, LN_SSUB_O}, {"umul.with.overflow", IN_LANE, LN_UMUL_O}, {"smul.with.overflow", IN_LANE, LN_SMUL_O},
+    {"fabs", IN_LANE, LN_FABS}, {"copysign", IN_LANE, LN_COPYSIGN}, {"sqrt", IN_LANE, LN_SQRT}, {"fmuladd", IN_LANE, LN_FMULADD}, {"fma", IN_LANE, LN_FMA},
+    {"trunc", IN_LANE, LN_TRUNC}, {"floor", IN_LANE, LN_FLOOR}, {"ceil", IN_LANE, LN_CEIL}, {"round", IN_LANE, LN_ROUND}, {"roundeven", IN_LANE, LN_ROUNDEVEN},
+    {"rint", IN_LANE, LN_RINT}, {"nearbyint", IN_LANE, LN_NEARBYINT}, {"maxnum", IN_LANE, LN_MAXNUM}, {"minnum", IN_LANE, LN_MINNUM},
+    {"maximumnum", IN_LANE, LN_MAXNUM}, {"minimumnum", IN_LANE, LN_MINNUM}, {"pow", IN_LANE, LN_POW}, {"powi", IN_LANE, LN_POWI},
+    {"exp", IN_LANE, LN_EXP}, {"exp2", IN_LANE, LN_EXP2}, {"exp10", IN_LANE, LN_EXP10}, {"log", IN_LANE, LN_LOG}, {"log2", IN_LANE, LN_LOG2},
+    {"log10", IN_LANE, LN_LOG10}, {"sin", IN_LANE, LN_SIN}, {"cos", IN_LANE, LN_COS}, {"tan", IN_LANE, LN_TAN}, {"asin", IN_LANE, LN_ASIN},
+    {"acos", IN_LANE, LN_ACOS}, {"atan", IN_LANE, LN_ATAN}, {"sinh", IN_LANE, LN_SINH}, {"cosh", IN_LANE, LN_COSH}, {"tanh", IN_LANE, LN_TANH},
+    {"atan2", IN_LANE, LN_ATAN2}, {"ldexp", IN_LANE, LN_LDEXP},
+    {"vector.reduce.add", IN_REDUCE, OP_ADD}, {"vector.reduce.mul", IN_REDUCE, OP_MUL}, {"vector.reduce.and", IN_REDUCE, OP_AND},
+    {"vector.reduce.or", IN_REDUCE, OP_OR}, {"vector.reduce.xor", IN_REDUCE, OP_XOR}, {"vector.reduce.smax", IN_REDUCE, LN_SMAX},
+    {"vector.reduce.smin", IN_REDUCE, LN_SMIN}, {"vector.reduce.umax", IN_REDUCE, LN_UMAX}, {"vector.reduce.umin", IN_REDUCE, LN_UMIN},
+};
+
+// A value of Codegen::intrinsics: 0 (not an intrinsic), one more than an entry of ENTRIES, X86_FIRST
+// plus an entry of cg_x86.cpp's table, or NOT_KNOWN.
+constexpr u32 X86_FIRST = 0x1000, NOT_KNOWN = 0xFFFF;
+
+// (The longest name that fits: "round" is not "roundeven", but "va_start.p0" is "va_start".)
+u32 find_entry(Str name) {
+    u32 found = NOT_KNOWN;
+    u64 found_len = 0;
+    for (u32 k = 0; k < sizeof(ENTRIES) / sizeof(ENTRIES[0]); k++) {
+        u64 len = strlen(ENTRIES[k].name);
+        if (name.len < len || memcmp(name.data, ENTRIES[k].name, len) != 0) continue;
+        if (name.len != len && name.data[len] != '.') continue;
+        if (len > found_len) {
+            found = k + 1;
+            found_len = len;
+        }
+    }
+    return found;
+}
+
+Entry entry_of(u32 which) { return which && which < X86_FIRST ? ENTRIES[which - 1] : Entry{}; }
+
+// A call of a C function with arguments that each fit a general register.
+void call_library(FnCg* c, const char* name, const CallArg* args, u32 count) {
+    static constexpr Reg registers[] = {RCX, RDX, R8, R9};
+    for (u32 k = 0; k < count; k++) load_fixed(c, registers[k], args[k].value, args[k].type);
+    for (u32 k = 0; k < count; k++) consume(c, args[k].value);
+    spill_volatile(c);
+    call_runtime(c, name);
+}
+
+void consume_args(FnCg* c, const CallWords* call, const CallArg* args) {
+    for (u32 k = 0; k < call->arg_count; k++) consume(c, args[k].value);
+}
+
+constexpr i64 INLINE_COPY = 128;  // bytes: a longer copy is a call
+
+void gen_memcpy(FnCg* c, const CallArg* args) {
+    i64 size = 0;
+    if (const_int(c, args[2].value, args[2].type, &size) && size >= 0 && size <= INLINE_COPY) {
+        if (size) {
+            Mem to = use_address(c, args[0].value), from = use_address(c, args[1].value);
+            copy_mem(c, to, from, static_cast<u32>(size));
+        }
+        for (u32 k = 0; k < 3; k++) consume(c, args[k].value);
+        return;
+    }
+    call_library(c, "memcpy", args, 3);
+}
+
+void gen_memset(FnCg* c, const CallArg* args) {
+    Asm* a = &c->a;
+    i64 size = 0, value = 0;
+    if (!const_int(c, args[2].value, args[2].type, &size) || size < 0 || size > INLINE_COPY || !const_int(c, args[1].value, T_I8, &value)) {
+        call_library(c, "memset", args, 3);
+        return;
+    }
+    if (size) {
+        Mem to = use_address(c, args[0].value);
+        u32 at = 0, n = static_cast<u32>(size);
+        if ((value & 0xFF) == 0) {
+            zero_mem(c, to, n);
+        } else {
+            mov_ri(a, SCRATCH, 0x0101010101010101u * static_cast<u64>(value & 0xFF));
+            for (u32 step = 8; step; step /= 2) {
+                for (; n - at >= step; at += step) mov_mr(a, step, mem_plus(to, static_cast<i32>(at)), SCRATCH);
+            }
+        }
+    }
+    for (u32 k = 0; k < 3; k++) consume(c, args[k].value);
+}
+
+void gen_lane_call(FnCg* c, u32 i, const Inst& inst, u32 op, const CallWords* call, const CallArg* args) {
+    Asm* a = &c->a;
+    // (Flags like "zero is poison" change nothing: what is done is right either way.)
+    u32 count = op == LN_FSHL || op == LN_FSHR || op == LN_FMA || op == LN_FMULADD ? 3 : 2;
+    if (op == LN_ABS || op == LN_CTLZ || op == LN_CTTZ || call->arg_count < 2) count = 1;
+    bool overflow = op >= LN_UADD_O && op <= LN_SMUL_O;
+    if (is_vector(c, args[0].type)) {
+        if (overflow) {
+            cg_fail(c, "overflow arithmetic on vectors");
+            return;
+        }
+        Operand operands[3] = {};
+        TypeId types[3] = {};
+        for (u32 k = 0; k < count; k++) {
+            operands[k] = args[k].value;
+            types[k] = args[k].type;
+        }
+        gen_lanes(c, i, op, 0, operands, types, count);
+        return;
+    }
+    const TyInfo ti = type_info(c, args[0].type);
+    if (ti.cls == C_XMM) {
+        static constexpr Reg registers[] = {XMM0, XMM1, XMM2};
+        for (u32 k = 0; k < count; k++) load_fixed(c, type_info(c, args[k].type).cls == C_XMM ? registers[k] : RDX, args[k].value, args[k].type);
+        for (u32 k = 0; k < count; k++) consume(c, args[k].value);
+        bool in_place = ti.kind != TY_HALF && (op == LN_FABS || op == LN_COPYSIGN || op == LN_SQRT || op == LN_FMULADD);
+        if (ti.kind == TY_HALF) claim(c, RAX);
+        if (!in_place) spill_volatile(c);
+        lane_fp(c, op, 0, ti.kind);
+        c->taken = c->locked = reg_bit(XMM0);
+        def_from(c, i, XMM0);
+        return;
+    }
+    if (ti.cls == C_MEM) {
+        if (!gen_wide_intrinsic(c, i, inst, op, args)) cg_fail(c, "an operation on an integer of %u bits", ti.bits);
+        return;
+    }
+    i64 by = 0;
+    if ((op == LN_FSHL || op == LN_FSHR) && args[0].value == args[1].value && (ti.bits == 32 || ti.bits == 64) && const_int(c, args[2].value, args[2].type, &by)) {
+        // A rotation.
+        Reg x = use_reg(c, args[0].value, args[0].type);
+        consume_args(c, call, args);
+        Reg to = def_reg(c, i, x);
+        if (to != x) mov_rr(a, ti.size, to, x);
+        shift_ri(a, op == LN_FSHL ? SH_ROL : SH_ROR, ti.size, to, static_cast<u8>(by & (ti.bits - 1)));
+        def_done(c, i, ti.bits == 32 ? VF_ZX : u8{0});
+        return;
+    }
+    static constexpr Reg registers[] = {RAX, RCX, RDX};
+    for (u32 k = 0; k < count; k++) load_fixed(c, registers[k], args[k].value, args[k].type);
+    for (u32 k = count; k < 3; k++) claim(c, registers[k]);
+    claim(c, R8);
+    consume_args(c, call, args);
+    lane_int(c, op, 0, ti.bits);
+    if (overflow) {
+        Mem to = def_mem(c, i);
+        store_scalar(c, to, RAX, args[0].type);
+        mov_mr(a, 1, mem_plus(to, static_cast<i32>(type_member_offset(c->m, inst.type, 1))), RCX);
+        return;
+    }
+    def_from(c, i, RAX, ti.bits == 32 ? VF_ZX : u8{0});
+}
+
+void gen_reduce(FnCg* c, u32 i, const Inst& inst, u32 op, const CallArg* args) {
+    const VecInfo v = vec_info(c, args[0].type);
+    if (type_info(c, v.elem).cls != C_GPR) {
+        cg_fail(c, "a reduction of this type");
+        return;
+    }
+    Mem in = use_any_mem(c, args[0].value, args[0].type);
+    consume(c, args[0].value);
+    spill_volatile(c);
+    load_scalar(c, RAX, in, v.elem);
+    for (u32 lane = 1; lane < v.count; lane++) {
+        load_scalar(c, RCX, mem_plus(in, static_cast<i32>(lane * v.stride)), v.elem);
+        lane_int(c, op, 0, v.bits);
+    }
+    (void)inst;
+    c->taken = c->locked = reg_bit(RAX);
+    def_from(c, i, RAX);
+}
+
+void gen_is_fpclass(FnCg* c, u32 i, const CallArg* args) {
+    // Each class is one or two ranges of the number's bits, read as an integer without a sign.
+    Asm* a = &c->a;
+    const TyInfo ti = type_info(c, args[0].type);
+    i64 mask = 0;
+    if ((ti.kind != TY_FLOAT && ti.kind != TY_DOUBLE) || !const_int(c, args[1].value, args[1].type, &mask)) {
+        cg_fail(c, "llvm.is.fpclass of this type");
+        return;
+    }
+    bool wide = ti.kind == TY_DOUBLE;
+    u64 sign = wide ? u64{1} << 63 : u64{1} << 31, inf = wide ? 0x7FF0000000000000 : 0x7F800000, quiet = wide ? 0x7FF8000000000000 : 0x7FC00000;
+    u64 normal = wide ? 0x0010000000000000 : 0x00800000;
+    struct Range { u64 first, last; };
+    Range ranges[12] = {};
+    u32 count = 0;
+    auto add = [&](u32 bit, u64 first, u64 last) {
+        if (mask >> bit & 1) ranges[count++] = Range{first, last};
+    };
+    add(6, 0, 0);
+    add(7, 1, normal - 1);
+    add(8, normal, inf - 1);
+    add(9, inf, inf);
+    add(0, inf + 1, quiet - 1);
+    add(1, quiet, sign - 1);
+    add(5, sign, sign);
+    add(4, sign + 1, sign + normal - 1);
+    add(3, sign + normal, sign + inf - 1);
+    add(2, sign + inf, sign + inf);
+    add(0, sign + inf + 1, sign + quiet - 1);
+    add(1, sign + quiet, sign + sign - 1);
+    u32 merged = 0;
+    for (u32 k = 0; k < count; k++) {
+        if (merged && ranges[merged - 1].last + 1 == ranges[k].first) ranges[merged - 1].last = ranges[k].last;
+        else ranges[merged++] = ranges[k];
+    }
+    if (!wide) {
+        for (u32 k = 0; k < merged; k++) ranges[k].last &= 0xFFFFFFFF;
+    }
+    u32 size = ti.size;
+    Reg bits = take_g(c), sum = take_g(c), with = take_g(c);
+    x_rr(a, wide ? X_MOVD_FROM_XMM | E_W : X_MOVD_FROM_XMM, use_reg(c, args[0].value, args[0].type), bits);
+    alu_rr(a, ALU_XOR, 4, sum, sum);
+    for (u32 k = 0; k < merged; k++) {
+        mov_rr(a, size, SCRATCH, bits);
+        mov_ri(a, with, ranges[k].first);
+        alu_rr(a, ALU_SUB, size, SCRATCH, with);
+        mov_ri(a, with, ranges[k].last - ranges[k].first);
+        alu_rr(a, ALU_CMP, size, SCRATCH, with);
+        setcc(a, CC_BE, SCRATCH);
+        alu_rr(a, ALU_OR, 1, sum, SCRATCH);
+    }
+    consume(c, args[0].value);
+    def_from(c, i, sum, VF_ZX);
+}
+
+void gen_sjlj_setjmp(FnCg* c, u32 i, const CallArg* args) {
+    // The frontend has stored the frame and the stack pointer; the second word is where to go on.
+    // A longjmp comes back with those two registers alone, and everything here is in the frame.
+    Asm* a = &c->a;
+    load_fixed(c, RAX, args[0].value, args[0].type);
+    consume(c, args[0].value);
+    spill_volatile(c);
+    u32 again = asm_label(a), done = asm_label(a);
+    lea(a, SCRATCH, Mem{MEM_BLOCK, NO_REG, NO_REG, 0, 0, {}, 0, again});
+    mov_mr(a, 8, mem_base(RAX, 8), SCRATCH);
+    mov_ri(a, RAX, 0);
+    jmp_to(a, done);
+    asm_bind(a, again);
+    mov_ri(a, RAX, 1);
+    asm_bind(a, done);
+    c->taken = c->locked = reg_bit(RAX);
+    def_from(c, i, RAX);
+}
+
+}  // namespace
+
+void find_intrinsics(const Module* m, Codegen* cg) {
+    for (u32 k = 0; k < m->symbols.count; k++) {
+        const Symbol& s = m->symbols.data[k];
+        u32 which = 0;
+        if (s.kind == SYM_FUNCTION && !(s.flags & SF_DEFINED)) {
+            Str name = symbol_name(m, k);
+            if (name_starts(name, "llvm.x86.")) {
+                u32 entry = find_x86_intrinsic(Str{name.data + 9, name.len - 9});
+                which = entry == ~0u ? NOT_KNOWN : X86_FIRST + entry;
+            } else if (name_starts(name, "llvm.")) {
+                which = find_entry(Str{name.data + 5, name.len - 5});
+            }
+        }
+        cg->intrinsics.push(static_cast<u16>(which));
+    }
+}
+
+bool intrinsic_ignores_arguments(u32 which) {
+    u8 special = entry_of(which).special;
+    return special == IN_NOTHING || special == IN_ZERO;
+}
+
+bool intrinsic_calls(u32 which) {
+    const Entry e = entry_of(which);
+    switch (e.special) {
+        case IN_LANE: return e.op > LN_FABS;
+        case IN_MEMCPY: case IN_MEMMOVE: case IN_MEMSET: case IN_LROUND: case IN_LLROUND: case IN_LRINT: return true;
+        default: return false;
+    }
+}
+
+void gen_intrinsic(FnCg* c, u32 i, const Inst& inst, const CallWords* call, const CallArg* args, u32 which) {
+    Asm* a = &c->a;
+    const Str name = symbol_name(c->m, op_payload(call->callee));
+    if (which >= X86_FIRST) {
+        if (which == NOT_KNOWN || !gen_x86_intrinsic(c, i, inst, call, args, which - X86_FIRST)) cg_fail(c, "%.*s", static_cast<int>(name.len), name.data);
+        return;
+    }
+    const Entry e = entry_of(which);
+    switch (e.special) {
+        case IN_LANE: gen_lane_call(c, i, inst, e.op, call, args); break;
+        case IN_REDUCE: gen_reduce(c, i, inst, e.op, args); break;
+        case IN_NOTHING: break;
+        case IN_ZERO: case IN_OBJECTSIZE: {
+            i64 smallest = 1;
+            if (e.special == IN_OBJECTSIZE) {
+                const_int(c, args[1].value, args[1].type, &smallest);
+                consume_args(c, call, args);
+            }
+            Reg to = def_reg(c, i);
+            // (A size that is not known is -1, or 0 when the smallest possible is asked for.)
+            mov_ri(a, to, smallest & 1 ? 0 : ~u64{0});
+            def_done(c, i);
+            break;
+        }
+        case IN_SAME: {
+            Inst same = {};
+            same.op = OP_FREEZE;
+            same.type = args[0].type;
+            same.a = args[0].value;
+            gen_freeze(c, i, same);
+            for (u32 k = 1; k < call->arg_count; k++) consume(c, args[k].value);
+            break;
+        }
+        case IN_MEMCPY: gen_memcpy(c, args); break;
+        case IN_MEMMOVE: {
+            i64 size = 0;
+            if (const_int(c, args[2].value, args[2].type, &size) && (size == 0 || size == 1 || size == 2 || size == 4 || size == 8 || size == 16)) gen_memcpy(c, args);
+            else call_library(c, "memmove", args, 3);
+            break;
+        }
+        case IN_MEMSET: gen_memset(c, args); break;
+        case IN_VA_START: {
+            Mem list = use_address(c, args[0].value);
+            lea(a, SCRATCH, incoming_mem(c, c->arg_slots));
+            mov_mr(a, 8, list, SCRATCH);
+            consume(c, args[0].value);
+            break;
+        }
+        case IN_VA_COPY:
+            copy_mem(c, use_address(c, args[0].value), use_address(c, args[1].value), 8);
+            consume_args(c, call, args);
+            break;
+        case IN_STACKSAVE: {
+            Reg to = def_reg(c, i);
+            mov_rr(a, 8, to, RSP);
+            def_done(c, i);
+            break;
+        }
+        case IN_STACKRESTORE:
+            mov_rr(a, 8, RSP, use_last(c, args[0].value, args[0].type));
+            break;
+        case IN_RETURNADDRESS: case IN_ADDRESSOFRETURNADDRESS: case IN_FRAMEADDRESS: {
+            i64 level = 0;
+            if (call->arg_count) const_int(c, args[0].value, args[0].type, &level);
+            Reg to = def_reg(c, i);
+            Mem at = mem_plus(incoming_mem(c, 0), -8);
+            // (What an outer level is only its own function knows: no return address, and the end of this frame.)
+            if (level && e.special == IN_RETURNADDRESS) mov_ri(a, to, 0);
+            else if (level) lea(a, to, incoming_mem(c, 0));
+            else if (e.special == IN_RETURNADDRESS) mov_rm(a, 8, to, at);
+            else if (e.special == IN_ADDRESSOFRETURNADDRESS) lea(a, to, at);
+            // (The address the unwinder knows the frame by: what the stack pointer is after the prologue.)
+            else lea(a, to, frame_mem(c, 0));
+            def_done(c, i);
+            break;
+        }
+        case IN_SJLJ_SETJMP: gen_sjlj_setjmp(c, i, args); break;
+        case IN_SJLJ_LONGJMP: {
+            Reg buffer = use_reg(c, args[0].value, args[0].type);
+            mov_rr(a, 8, SCRATCH, buffer);
+            mov_rm(a, 8, RAX, mem_base(SCRATCH, 8));
+            mov_rm(a, 8, RBP, mem_base(SCRATCH, 0));
+            mov_rm(a, 8, RSP, mem_base(SCRATCH, 16));
+            jmp_r(a, RAX);
+            break;
+        }
+        case IN_TRAP: ud2(a); break;
+        case IN_DEBUGTRAP: int3(a); break;
+        case IN_IS_FPCLASS: gen_is_fpclass(c, i, args); break;
+        case IN_PTRMASK: {
+            Inst both = {};
+            both.op = OP_AND;
+            both.type = T_I64;
+            both.a = args[0].value;
+            both.b = args[1].value;
+            gen_binary(c, i, both);
+            break;
+        }
+        case IN_LROUND: case IN_LLROUND: {
+            const TyInfo ti = type_info(c, args[0].type);
+            load_fixed(c, XMM0, args[0].value, args[0].type);
+            consume(c, args[0].value);
+            spill_volatile(c);
+            bool wide = ti.kind == TY_DOUBLE;
+            call_runtime(c, e.special == IN_LROUND ? (wide ? "lround" : "lroundf") : (wide ? "llround" : "llroundf"));
+            c->taken = c->locked = reg_bit(RAX);
+            def_from(c, i, RAX);
+            break;
+        }
+        case IN_LRINT: {
+            const TyInfo ti = type_info(c, args[0].type);
+            Reg x = use_last(c, args[0].value, args[0].type);
+            Reg to = def_reg(c, i);
+            Enc convert = ti.kind == TY_DOUBLE ? X_CVTSD2SI : X_CVTSS2SI;
+            x_rr(a, c->values[i].size == 8 ? convert | E_W : convert, to, x);
+            def_done(c, i);
+            break;
+        }
+        case IN_READCYCLES: gen_x86_intrinsic(c, i, inst, call, args, find_x86_intrinsic(str_lit("rdtsc"))); break;
+        default: cg_fail(c, "%.*s", static_cast<int>(name.len), name.data); break;
+    }
+    if (inst.op == OP_INVOKE) {
+        gen_edge(c, call->normal);
+        jump_to_block(c, call->normal);
+    }
+}
+
+void gen_inline_asm(FnCg* c, u32 i, const Inst& inst, const CallWords* call, const CallArg* args, Str text) {
+    // Assembly without text is how a program hides a value from the optimiser: an output tied to an
+    // input is that input, and any other output is whatever is there.
+    u64 open = 0;
+    while (open < text.len && text.data[open] != '"') open++;
+    u64 close = open + 1;
+    while (close < text.len && text.data[close] != '"') close++;
+    if (close >= text.len) {
+        cg_fail(c, "inline assembly");
+        return;
+    }
+    Str body = {text.data + open + 1, close - open - 1};
+    if (body.len && !name_is(body, "nop")) {
+        cg_fail(c, "inline assembly: %.*s", static_cast<int>(min_of<u64>(body.len, 100)), body.data);
+        return;
+    }
+    if (body.len) nops(&c->a, 1);
+    u64 at = close + 1;
+    while (at < text.len && text.data[at] != '"') at++;
+    at++;
+    u32 outputs = 0, arg = 0;
+    Operand tied = 0;
+    TypeId tied_type = 0;
+    while (at < text.len && text.data[at] != '"') {
+        u64 end = at;
+        while (end < text.len && text.data[end] != ',' && text.data[end] != '"') end++;
+        bool output = text.data[at] == '=' && !(at + 1 < end && text.data[at + 1] == '*');
+        if (output) {
+            outputs++;
+        } else if (text.data[at] != '~') {
+            if (end == at + 1 && text.data[at] == '0' && arg < call->arg_count) {
+                tied = args[arg].value;
+                tied_type = args[arg].type;
+            } else if (end == at + 1 && text.data[at] >= '1' && text.data[at] <= '9') {
+                cg_fail(c, "inline assembly with several outputs");
+                return;
+            }
+            arg++;
+        }
+        at = end + (end < text.len && text.data[end] == ',' ? 1 : 0);
+    }
+    if (inst.type != T_VOID) {
+        if (outputs > 1 && tied) {
+            cg_fail(c, "inline assembly with several outputs");
+            return;
+        }
+        Inst same = {};
+        same.op = OP_FREEZE;
+        same.type = inst.type;
+        same.a = tied ? tied : op_const(C_ZERO);
+        // (The types may differ in name: an integer tied to an output of another width is not.)
+        if (tied && type_info(c, tied_type).cls != type_info(c, inst.type).cls) {
+            cg_fail(c, "inline assembly that changes a value's type");
+            return;
+        }
+        gen_freeze(c, i, same);
+        if (tied) {
+            for (u32 k = 0; k < call->arg_count; k++) {
+                if (args[k].value == tied) {
+                    // (gen_freeze used one of them)
+                    tied = 0;
+                    continue;
+                }
+                consume(c, args[k].value);
+            }
+        } else {
+            consume_args(c, call, args);
+        }
+    } else {
+        consume_args(c, call, args);
+    }
+    if (inst.op == OP_INVOKE) {
+        gen_edge(c, call->normal);
+        jump_to_block(c, call->normal);
+    }
+}
+
+}  // namespace uc::be

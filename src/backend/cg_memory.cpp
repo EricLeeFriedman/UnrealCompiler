@@ -1,0 +1,896 @@
+// Addresses, constants in memory, loads and stores, and what works on memory: allocas, atomics,
+// the members of aggregates.
+#include "backend/cg.h"
+
+#include "base/hash.h"
+
+namespace uc::be {
+
+// ---- symbols --------------------------------------------------------------------------------------
+
+namespace {
+
+bool symbol_is_tls(const Symbol& s) { return s.kind == SYM_VARIABLE && s.tls != TLS_NONE; }
+// (An undefined weak symbol is at address 0, which is out of reach of the code.)
+bool symbol_may_be_null(const Symbol& s) { return s.linkage == L_EXTERN_WEAK && !(s.flags & SF_DSO_LOCAL); }
+
+}  // namespace
+
+bool symbol_is_plain(FnCg* c, u32 symbol) {
+    const Symbol& s = c->m->symbols[symbol];
+    return !symbol_is_tls(s) && s.dll != DLL_IMPORT && !symbol_may_be_null(s);
+}
+
+void load_symbol(FnCg* c, Reg to, u32 symbol, i64 addend) {
+    Asm* a = &c->a;
+    const Symbol& s = c->m->symbols[symbol];
+    i32 near = static_cast<i32>(addend);
+    if (symbol_is_plain(c, symbol) && near == addend) {
+        lea(a, to, mem_ref(ref_make(REF_SYMBOL, symbol), near));
+        return;
+    }
+    if (symbol_is_tls(s)) {
+        // The thread's block for this module, from the array at gs:[58h], and the variable's place in it.
+        Reg index = to == SCRATCH ? RAX : SCRATCH;
+        if (to == SCRATCH) push_r(a, RAX);
+        mov_rm(a, 4, index, mem_ref(extern_ref(c, str_lit("_tls_index")), 0));
+        Mem array = mem_base(NO_REG, 0x58);
+        array.segment = 0x65;
+        mov_rm(a, 8, to, array);
+        mov_rm(a, 8, to, mem_index(to, index, 3, 0));
+        lea(a, to, mem_base(to, 0x7FFFFF00));
+        memset(a->p - 4, 0, 4);
+        a->relocs.push(CodeReloc{asm_at(a) - 4, ref_make(REF_SYMBOL, symbol), 0, CR_SECREL, {}});
+        if (to == SCRATCH) pop_r(a, RAX);
+    } else if (s.dll == DLL_IMPORT) {
+        mov_rm(a, 8, to, mem_ref(ref_make(REF_IMPORT, symbol), 0));
+    } else if (symbol_may_be_null(s)) {
+        mov_rm(a, 8, to, pool_mem(pool_operand(c, op_global(symbol), T_PTR)));
+    } else {
+        lea(a, to, mem_ref(ref_make(REF_SYMBOL, symbol), 0));
+    }
+    if (addend == 0) return;
+    if (near == addend) {
+        lea(a, to, mem_base(to, near));
+    } else if (to != SCRATCH) {
+        mov_ri(a, SCRATCH, static_cast<u64>(addend));
+        lea(a, to, mem_index(to, SCRATCH, 0, 0));
+    } else {
+        cg_fail(c, "an address far from its symbol");
+    }
+}
+
+void load_address_const(FnCg* c, Reg to, const ConstAddr& addr) {
+    Asm* a = &c->a;
+    auto place = [&](Reg r, u32 symbol, u32 block) {
+        if (!block) {
+            load_symbol(c, r, symbol, 0);
+        } else if (symbol != c->f->symbol) {
+            cg_fail(c, "the address of a block of another function");
+        } else {
+            lea(a, r, Mem{MEM_BLOCK, NO_REG, NO_REG, 0, 0, {}, 0, block - 1});
+        }
+    };
+    if (!addr.minus) {
+        if (addr.symbol && !addr.block) {
+            load_symbol(c, to, addr.symbol, addr.addend);
+            return;
+        }
+        if (addr.symbol) place(to, addr.symbol, addr.block);
+        else mov_ri(a, to, 0);
+    } else {
+        if (to == SCRATCH) {
+            cg_fail(c, "the difference of two addresses given to a phi");
+            return;
+        }
+        if (addr.symbol) place(to, addr.symbol, addr.block);
+        else mov_ri(a, to, 0);
+        place(SCRATCH, addr.minus, addr.minus_block);
+        alu_rr(a, ALU_SUB, 8, to, SCRATCH);
+    }
+    if (addr.addend == static_cast<i32>(addr.addend)) {
+        if (addr.addend) alu_ri(a, ALU_ADD, 8, to, static_cast<i32>(addr.addend));
+    } else {
+        cg_fail(c, "a large number added to an address");
+    }
+}
+
+u32 extern_ref(FnCg* c, Str name) {
+    Array<Str>& externs = c->cg->externs;
+    for (u32 i = 0; i < externs.count; i++) {
+        if (str_eq(externs[i], name)) return ref_make(REF_EXTERN, i);
+    }
+    return ref_make(REF_EXTERN, externs.push(push_str(&c->cg->misc, name)));
+}
+
+// ---- constants in memory --------------------------------------------------------------------------
+
+namespace {
+
+u32 pool_add(FnCg* c, const u8* bytes, u32 size, u32 align, const Reloc* relocs, u32 reloc_count) {
+    Codegen* cg = c->cg;
+    u64 hash = hash_u64(hash_bytes(bytes, size) ^ size);
+    for (u32 k = 0; k < reloc_count; k++) hash = hash_u64(hash ^ relocs[k].symbol ^ u64{relocs[k].offset} << 32 ^ static_cast<u64>(relocs[k].addend));
+    u8 align_log2 = 0;
+    while (1u << align_log2 < align) align_log2++;
+    u32 found = cg->pool_index.find(hash, [&](u32 id) {
+        const PoolConst& p = cg->pool[id];
+        if (p.size != size || p.reloc_count != reloc_count || memcmp(cg->pool_data.data + p.data, bytes, size) != 0) return false;
+        for (u32 k = 0; k < reloc_count; k++) {
+            const Reloc& x = cg->pool_relocs[p.first_reloc + k];
+            if (x.offset != relocs[k].offset || x.symbol != relocs[k].symbol || x.addend != relocs[k].addend) return false;
+        }
+        return true;
+    });
+    if (found != HashIndex::kNone) {
+        PoolConst* p = &cg->pool[found];
+        p->align_log2 = max_of(p->align_log2, align_log2);
+        return found;
+    }
+    PoolConst p = {};
+    p.data = cg->pool_data.count;
+    p.size = size;
+    p.first_reloc = cg->pool_relocs.count;
+    p.reloc_count = reloc_count;
+    p.align_log2 = align_log2;
+    cg->pool_data.append(bytes, size);
+    cg->pool_relocs.append(relocs, reloc_count);
+    u32 id = cg->pool.push(p);
+    cg->pool_index.add(hash, id);
+    return id;
+}
+
+// Writes a constant as a store would, into zeroed bytes at `at` in `bytes`.
+void write_const(FnCg* c, u8* bytes, u64 at, Operand o, TypeId t, Array<Reloc>* relocs) {
+    Module* m = c->m;
+    const TyInfo ti = type_info(c, t);
+    if (op_kind(o) == OPK_IMM) {
+        i64 v = op_imm_value(o);
+        for (u32 k = 0; k < ti.store; k++) bytes[at + k] = static_cast<u8>(k < 8 ? v >> (8 * k) : v >> 63);
+        if (ti.kind == TY_INT && (ti.bits & 7)) bytes[at + ti.store - 1] &= static_cast<u8>((1u << (ti.bits & 7)) - 1);
+        return;
+    }
+    if (op_kind(o) == OPK_GLOBAL) {
+        if (!symbol_is_plain(c, op_payload(o)) && !symbol_may_be_null(m->symbols[op_payload(o)])) cg_fail(c, "the address of an imported or thread-local variable in a constant");
+        relocs->push(Reloc{static_cast<u32>(at), op_payload(o), 0});
+        return;
+    }
+    if (op_kind(o) == OPK_VALUE) {
+        cg_fail(c, "a constant that names an instruction");
+        return;
+    }
+    const Const k = m->consts[op_payload(o)];
+    switch (k.kind) {
+        case CK_INT: case CK_FP: memcpy(bytes + at, &k.bits, min_of<u32>(ti.store, 8)); break;
+        case CK_BIGINT: memcpy(bytes + at, &m->words[static_cast<u32>(k.bits)], ti.store); break;
+        case CK_BYTES: memcpy(bytes + at, m->data.data + k.bits, type_size(m, t)); break;
+        case CK_ADDR: {
+            const ConstAddr& addr = m->addrs[static_cast<u32>(k.bits)];
+            if (addr.minus || addr.block || !addr.symbol || ti.store != 8 || !symbol_is_plain(c, addr.symbol)) cg_fail(c, "an address of this kind in a constant");
+            relocs->push(Reloc{static_cast<u32>(at), addr.symbol, addr.addend});
+            break;
+        }
+        case CK_AGG: {
+            const Operand* elems = m->const_elems.data + k.bits;
+            const Type type = m->types[t];
+            if (type.kind == TY_STRUCT) {
+                for (u64 i = 0; i < type.count; i++) write_const(c, bytes, at + type_member_offset(m, t, i), elems[i], type_member(m, t, i), relocs);
+            } else if (type.kind == TY_VECTOR && type_info(c, type.elem).bits == 1) {
+                for (u64 i = 0; i < type.count; i++) {
+                    i64 v = 0;
+                    if (const_int(c, elems[i], type.elem, &v) && (v & 1)) bytes[at + i / 8] |= static_cast<u8>(1u << (i & 7));
+                }
+            } else {
+                u64 stride = type.kind == TY_VECTOR ? max_of<u64>(type_store_size(m, type.elem), 1) : type_size(m, type.elem);
+                for (u64 i = 0; i < type.count; i++) write_const(c, bytes, at + i * stride, elems[i], type.elem, relocs);
+            }
+            break;
+        }
+        default: break;  // zero, undef, poison
+    }
+}
+
+}  // namespace
+
+u32 pool_bytes(FnCg* c, const void* bytes, u32 size, u32 align) { return pool_add(c, static_cast<const u8*>(bytes), size, align, nullptr, 0); }
+
+u32 pool_operand(FnCg* c, Operand o, TypeId t) {
+    const TyInfo ti = type_info(c, t);
+    Temp temp = temp_begin(c->scratch);
+    u32 size = max_of<u32>(ti.cell, 1);
+    u8* bytes = push_array_zero<u8>(c->scratch, u64{size} + 8);
+    Array<Reloc> relocs = {};
+    relocs.init(c->scratch);
+    const Type type = c->m->types[t];
+    if (type.kind == TY_VECTOR && type_info(c, type.elem).bits == 1) {
+        // (A byte for each element, as such a vector is in the frame.)
+        const Const k = op_kind(o) == OPK_CONST ? c->m->consts[op_payload(o)] : Const{};
+        for (u64 i = 0; k.kind == CK_AGG && i < type.count; i++) {
+            i64 v = 0;
+            if (const_int(c, c->m->const_elems[static_cast<u32>(k.bits + i)], type.elem, &v)) bytes[i] = v & 1;
+        }
+    } else {
+        write_const(c, bytes, 0, o, t, &relocs);
+    }
+    u32 id = pool_add(c, bytes, size, size >= 16 ? 16 : size >= 8 ? 8 : size >= 4 ? 4 : 1, relocs.data, relocs.count);
+    temp_end(temp);
+    return id;
+}
+
+// ---- operands in memory ---------------------------------------------------------------------------
+
+namespace {
+
+// `m` moved by `disp`, and by an index: in a register of its own when the parts do not go together.
+Mem address_add(FnCg* c, Mem m, i32 disp, Reg index, u8 scale) {
+    i64 sum = i64{m.disp} + disp;
+    if (sum != static_cast<i32>(sum)) {
+        Reg r = take_g(c);
+        lea(&c->a, r, m);
+        m = mem_base(r, disp);
+    } else {
+        m.disp = static_cast<i32>(sum);
+    }
+    if (index == NO_REG) return m;
+    if (m.kind == MEM_BASE && m.index == NO_REG) {
+        m.index = index;
+        m.scale = scale;
+        return m;
+    }
+    // (A register this instruction took for the address so far is done with once it is read.)
+    Reg r = m.base != NO_REG && (c->taken & reg_bit(m.base)) && !c->owner[m.base] ? m.base : take_g(c);
+    lea(&c->a, r, m);
+    return mem_index(r, index, scale, 0);
+}
+
+}  // namespace
+
+Mem use_address(FnCg* c, Operand o) {
+    if (is_value(o)) {
+        Value* v = value_of(c, o);
+        if (v->flags & (VF_LAZY | VF_FOLDED)) {
+            if (!v->var) return frame_mem(c, v->slot);
+            const Fold fold = c->folds[v->var];
+            Mem m = use_address(c, fold.base);
+            Reg index = fold.index ? use_reg(c, fold.index, T_I64) : NO_REG;
+            return address_add(c, m, fold.disp, index, fold.scale);
+        }
+        return mem_base(use_reg(c, o, T_PTR), 0);
+    }
+    if (op_kind(o) == OPK_GLOBAL && symbol_is_plain(c, op_payload(o))) return mem_ref(ref_make(REF_SYMBOL, op_payload(o)), 0);
+    if (op_kind(o) == OPK_CONST && c->m->consts[op_payload(o)].kind == CK_ADDR) {
+        const ConstAddr& addr = c->m->addrs[static_cast<u32>(c->m->consts[op_payload(o)].bits)];
+        if (addr.symbol && !addr.minus && !addr.block && symbol_is_plain(c, addr.symbol) && addr.addend == static_cast<i32>(addr.addend)) {
+            return mem_ref(ref_make(REF_SYMBOL, addr.symbol), static_cast<i32>(addr.addend));
+        }
+    }
+    return mem_base(use_reg(c, o, T_PTR), 0);
+}
+
+void consume_address(FnCg* c, Operand o) {
+    if (!is_value(o)) return;
+    Value* v = value_of(c, o);
+    if (v->flags & VF_FOLDED) {
+        if (v->uses) v->uses--;
+        const Fold fold = c->folds[v->var];
+        consume_address(c, fold.base);
+        consume(c, fold.index);
+        return;
+    }
+    consume(c, o);
+}
+
+Mem use_mem(FnCg* c, Operand o, TypeId t) {
+    if (!is_value(o)) return pool_mem(pool_operand(c, o, t));
+    Value* v = value_of(c, o);
+    if (v->cls != C_MEM) return use_any_mem(c, o, t);
+    if (v->slot == NO_SLOT) {
+        cg_fail(c, "a value that is used before it is made (instruction %u)", op_payload(o) - 1);
+        return frame_mem(c, 0);
+    }
+    return frame_mem(c, v->slot);
+}
+
+Mem use_any_mem(FnCg* c, Operand o, TypeId t) {
+    if (!is_value(o)) return pool_mem(pool_operand(c, o, t));
+    Value* v = value_of(c, o);
+    if (v->cls == C_MEM || (v->flags & VF_IN_MEM && v->slot != NO_SLOT && !(v->var && c->vars[v->var].reg != NO_REG))) return frame_mem(c, v->slot);
+    Mem m = frame_mem(c, temp_slot(c, v->size));
+    x_store(&c->a, v->size, m, use_reg(c, o, t));
+    return m;
+}
+
+void copy_mem(FnCg* c, const Mem& to, const Mem& from, u32 size) {
+    Asm* a = &c->a;
+    u32 at = 0;
+    if (size > 256 && to.kind == MEM_BASE && from.kind == MEM_BASE && to.index == NO_REG && from.index == NO_REG) {
+        // SCRATCH counts up to zero, so that one addition moves both addresses and ends the loop.
+        u32 whole = size & ~15u;
+        mov_ri(a, SCRATCH, static_cast<u64>(-static_cast<i64>(whole)));
+        u32 again = asm_label(a);
+        asm_bind(a, again);
+        i32 end = static_cast<i32>(whole);
+        x_rm(a, X_MOVUPS, XSCRATCH, mem_index(from.base, SCRATCH, 0, from.disp + end));
+        x_rm(a, X_MOVUPS_ST, XSCRATCH, mem_index(to.base, SCRATCH, 0, to.disp + end));
+        alu_ri(a, ALU_ADD, 8, SCRATCH, 16);
+        jcc_to(a, CC_NE, again);
+        at = whole;
+    }
+    for (; size - at >= 16; at += 16) {
+        x_rm(a, X_MOVUPS, XSCRATCH, mem_plus(from, static_cast<i32>(at)));
+        x_rm(a, X_MOVUPS_ST, XSCRATCH, mem_plus(to, static_cast<i32>(at)));
+    }
+    for (u32 step = 8; step; step /= 2) {
+        for (; size - at >= step; at += step) {
+            mov_rm(a, step, SCRATCH, mem_plus(from, static_cast<i32>(at)));
+            mov_mr(a, step, mem_plus(to, static_cast<i32>(at)), SCRATCH);
+        }
+    }
+}
+
+void zero_mem(FnCg* c, const Mem& to, u32 size) {
+    Asm* a = &c->a;
+    u32 at = 0;
+    if (size >= 16) x_rr(a, X_XORPS, XSCRATCH, XSCRATCH);
+    if (size > 256 && to.kind == MEM_BASE && to.index == NO_REG) {
+        u32 whole = size & ~15u;
+        mov_ri(a, SCRATCH, static_cast<u64>(-static_cast<i64>(whole)));
+        u32 again = asm_label(a);
+        asm_bind(a, again);
+        x_rm(a, X_MOVUPS_ST, XSCRATCH, mem_index(to.base, SCRATCH, 0, to.disp + static_cast<i32>(whole)));
+        alu_ri(a, ALU_ADD, 8, SCRATCH, 16);
+        jcc_to(a, CC_NE, again);
+        at = whole;
+    }
+    for (; size - at >= 16; at += 16) x_rm(a, X_MOVUPS_ST, XSCRATCH, mem_plus(to, static_cast<i32>(at)));
+    for (u32 step = 8; step; step /= 2) {
+        for (; size - at >= step; at += step) mov_mi(a, step, mem_plus(to, static_cast<i32>(at)), 0);
+    }
+}
+
+// ---- loads and stores -----------------------------------------------------------------------------
+
+void load_scalar(FnCg* c, Reg to, const Mem& m, TypeId t) {
+    Asm* a = &c->a;
+    const TyInfo ti = type_info(c, t);
+    if (ti.cls == C_XMM) {
+        if (ti.kind == TY_HALF) {
+            x_rm(a, X_MOVZX16, SCRATCH, m);
+            x_rr(a, X_MOVD_TO_XMM, to, SCRATCH);
+        } else {
+            x_load(a, ti.size, to, m);
+        }
+        return;
+    }
+    switch (ti.store) {
+        case 1: x_rm(a, X_MOVZX8 & ~static_cast<Enc>(E_BRM), to, m); break;
+        case 2: x_rm(a, X_MOVZX16, to, m); break;
+        case 4: mov_rm(a, 4, to, m); break;
+        case 8: mov_rm(a, 8, to, m); break;
+        case 3:
+            x_rm(a, X_MOVZX8, SCRATCH, mem_plus(m, 2));
+            x_rm(a, X_MOVZX16, to, m);
+            shift_ri(a, SH_SHL, 4, SCRATCH, 16);
+            alu_rr(a, ALU_OR, 4, to, SCRATCH);
+            break;
+        default: {
+            // 5, 6 or 7 bytes: the first four, and the last four of them moved up over the first ones.
+            u32 over = ti.store - 4;
+            mov_rm(a, 4, SCRATCH, mem_plus(m, static_cast<i32>(over)));
+            mov_rm(a, 4, to, m);
+            shift_ri(a, SH_SHL, 8, SCRATCH, static_cast<u8>(8 * over));
+            alu_rr(a, ALU_OR, 8, to, SCRATCH);
+            break;
+        }
+    }
+}
+
+void store_scalar(FnCg* c, const Mem& m, Reg from, TypeId t) {
+    Asm* a = &c->a;
+    const TyInfo ti = type_info(c, t);
+    if (ti.cls == C_XMM) {
+        if (ti.kind == TY_HALF) {
+            x_rr(a, X_MOVD_FROM_XMM, from, SCRATCH);
+            mov_mr(a, 2, m, SCRATCH);
+        } else {
+            x_store(a, ti.size, m, from);
+        }
+        return;
+    }
+    if (ti.bits & 7) {
+        // (What is above the value's width in its last byte is zero in memory.)
+        extend_reg(c, SCRATCH, from, ti.bits, false, ti.size);
+        from = SCRATCH;
+    }
+    if (ti.store == 1 || ti.store == 2 || ti.store == 4 || ti.store == 8) {
+        mov_mr(a, ti.store, m, from);
+        return;
+    }
+    if (from != SCRATCH) mov_rr(a, ti.size, SCRATCH, from);
+    u32 at = 0;
+    for (u32 step = 4; step; step /= 2) {
+        if (!(ti.store & step)) continue;
+        mov_mr(a, step, mem_plus(m, static_cast<i32>(at)), SCRATCH);
+        at += step;
+        if (at < ti.store) shift_ri(a, SH_SHR, ti.size, SCRATCH, static_cast<u8>(8 * step));
+    }
+}
+
+void break_aliases(FnCg* c, u32 var) {
+    for (u32 i : c->aliases) {
+        Value* v = &c->values[i];
+        if (!(v->flags & VF_ALIAS) || v->var != var || v->uses == 0) continue;
+        Reg r = take_reg(c, v->cls);
+        if (v->cls == C_XMM) x_rr(&c->a, X_MOVAPS, r, c->vars[var].reg);
+        else mov_rr(&c->a, v->size, r, c->vars[var].reg);
+        c->taken &= ~reg_bit(r);
+        v->flags = static_cast<u8>(v->flags & ~VF_ALIAS);
+        v->var = 0;
+        v->reg = r;
+        c->owner[r] = i + 1;
+    }
+}
+
+namespace {
+
+// The variable an address operand is, when it is an alloca that became one; else 0.
+u32 promoted(FnCg* c, Operand address) {
+    if (!is_value(address)) return 0;
+    const Value& v = *value_of(c, address);
+    return c->insts[op_payload(address) - 1].op == OP_ALLOCA && v.var && c->vars[v.var].is_alloca ? v.var : 0;
+}
+
+Mem data_address(FnCg* c, Operand o, u16 flags) {
+    Mem m = use_address(c, o);
+    if (flags & (MEM_GS | MEM_FS)) {
+        if (m.kind != MEM_BASE) {
+            Reg r = take_g(c);
+            lea(&c->a, r, m);
+            m = mem_base(r, 0);
+        }
+        m.segment = flags & MEM_GS ? 0x65 : 0x64;
+    }
+    return m;
+}
+
+bool is_bool_vector(FnCg* c, TypeId t) { return is_vector(c, t) && vec_info(c, t).bits == 1; }
+
+}  // namespace
+
+void gen_load(FnCg* c, u32 i, const Inst& inst) {
+    Value* v = &c->values[i];
+    if (u32 n = promoted(c, inst.a)) {
+        const Var var = c->vars[n];
+        if (var.reg == NO_REG) {
+            Reg to = def_reg(c, i);
+            x_load(&c->a, var.size, to, frame_mem(c, var.slot));
+            def_done(c, i);
+        } else if (v->flags & VF_CROSS) {
+            Reg to = def_reg(c, i);
+            if (var.cls == C_XMM) x_rr(&c->a, X_MOVAPS, to, var.reg);
+            else mov_rr(&c->a, var.size, to, var.reg);
+            def_done(c, i);
+        } else {
+            v->flags |= VF_ALIAS;
+            v->var = n;
+            c->aliases.push(i);
+        }
+        consume(c, inst.a);
+        return;
+    }
+    if (is_bool_vector(c, inst.type)) {
+        gen_bool_vector_load(c, i, inst);
+        return;
+    }
+    Mem m = data_address(c, inst.a, inst.flags);
+    if (v->cls == C_MEM) {
+        copy_mem(c, def_mem(c, i), m, type_info(c, inst.type).store);
+        consume_address(c, inst.a);
+        return;
+    }
+    consume_address(c, inst.a);
+    // (The address's own register will do for what is read through it, once nothing else needs it.)
+    Reg to = def_reg(c, i, m.kind == MEM_BASE && m.index == NO_REG ? m.base : NO_REG);
+    load_scalar(c, to, m, inst.type);
+    def_done(c, i, v->cls == C_GPR ? VF_ZX : u8{0});
+}
+
+void gen_store(FnCg* c, u32 i, const Inst& inst) {
+    (void)i;
+    Asm* a = &c->a;
+    const TyInfo ti = type_info(c, inst.type);
+    if (u32 n = promoted(c, inst.b)) {
+        const Var var = c->vars[n];
+        if (is_undef(c, inst.a)) return;
+        if (var.reg == NO_REG) {
+            x_store(a, var.size, frame_mem(c, var.slot), use_last(c, inst.a, inst.type));
+            return;
+        }
+        if (is_value(inst.a)) {
+            Reg from = use_last(c, inst.a, inst.type);
+            if (from == var.reg) return;  // (x = x)
+            break_aliases(c, n);
+            if (var.cls == C_XMM) x_rr(a, X_MOVAPS, var.reg, from);
+            else mov_rr(a, var.size, var.reg, from);
+        } else {
+            break_aliases(c, n);
+            load_to(c, var.reg, inst.a, inst.type);
+        }
+        return;
+    }
+    if (is_undef(c, inst.a) && !(inst.flags & MEM_VOLATILE)) {
+        consume_address(c, inst.b);
+        return;
+    }
+    if (is_bool_vector(c, inst.type)) {
+        gen_bool_vector_store(c, inst);
+        return;
+    }
+    Mem m = data_address(c, inst.b, inst.flags);
+    bool sequential = ((inst.flags & MEM_ORDER) >> MEM_ORDER_SHIFT) == AO_SEQ_CST;
+    if (ti.cls == C_MEM) {
+        copy_mem(c, m, use_mem(c, inst.a, inst.type), ti.store);
+        if (ti.kind == TY_INT && (ti.bits & 7)) alu_mi(a, ALU_AND, 1, mem_plus(m, static_cast<i32>(ti.store - 1)), static_cast<i32>((1u << (ti.bits & 7)) - 1));
+        consume(c, inst.a);
+        consume_address(c, inst.b);
+        return;
+    }
+    i32 imm = 0;
+    if (!sequential && ti.cls == C_GPR && (ti.store == 1 || ti.store == 2 || ti.store == 4 || ti.store == 8) && (ti.bits < 32 || !(ti.bits & 7)) && const_i32(c, inst.a, inst.type, &imm)) {
+        if (ti.bits & 7) imm &= static_cast<i32>((1u << ti.bits) - 1);
+        mov_mi(a, ti.store, m, imm);
+        consume_address(c, inst.b);
+        return;
+    }
+    if (ti.cls == C_XMM && ti.size <= 8 && op_kind(inst.a) == OPK_CONST) {
+        const Const k = c->m->consts[op_payload(inst.a)];
+        if (k.kind == CK_FP || k.kind == CK_ZERO) {
+            u64 bits = k.kind == CK_FP ? k.bits : 0;
+            i64 wide = static_cast<i64>(bits);
+            if (ti.store < 8 || wide == static_cast<i32>(wide)) {
+                mov_mi(a, ti.store, m, static_cast<i32>(bits));
+            } else {
+                mov_ri(a, SCRATCH, bits);
+                mov_mr(a, 8, m, SCRATCH);
+            }
+            consume_address(c, inst.b);
+            return;
+        }
+    }
+    Reg from = use_reg(c, inst.a, inst.type);
+    if (sequential) {
+        // (An exchange: a store that nothing after it can pass.)
+        if (ti.cls != C_GPR || (ti.store != 1 && ti.store != 2 && ti.store != 4 && ti.store != 8)) {
+            store_scalar(c, m, from, inst.type);
+            static constexpr u8 mfence[] = {0x0F, 0xAE, 0xF0};
+            x_bytes(a, mfence, 3);
+        } else {
+            if (ti.bits & 7) extend_reg(c, SCRATCH, from, ti.bits, false, ti.size);
+            else mov_rr(a, ti.size, SCRATCH, from);
+            xchg_mr(a, ti.store, m, SCRATCH);
+        }
+    } else {
+        store_scalar(c, m, from, inst.type);
+    }
+    consume(c, inst.a);
+    consume_address(c, inst.b);
+}
+
+// ---- addresses ------------------------------------------------------------------------------------
+
+void gen_alloca(FnCg* c, u32 i, const Inst& inst) {
+    Asm* a = &c->a;
+    if (c->values[i].var && c->vars[c->values[i].var].is_alloca) return;
+    for (const Overaligned& o : c->overaligned) {
+        if (o.inst != i) continue;
+        Reg to = def_reg(c, i);
+        lea(a, to, frame_mem(c, o.area + static_cast<i32>(o.align) - 1));
+        alu_ri(a, ALU_AND, 8, to, -static_cast<i32>(o.align));
+        def_done(c, i);
+        return;
+    }
+    // A size only known now, or an alloca that may run more than once.
+    u64 size = type_size(c->m, inst.type);
+    u32 align = (inst.flags & MEM_ALIGN) ? 1u << ((inst.flags & MEM_ALIGN) - 1) : static_cast<u32>(type_align(c->m, inst.type));
+    u32 more = align > 16 ? align : 16;  // rounded up to 16, with room to align in
+    claim(c, R10);  // (__chkstk may change it)
+    i64 n = 1;
+    if (!inst.a || const_int(c, inst.a, inst.b, &n)) {
+        claim(c, RAX);
+        mov_ri(a, RAX, align_up(size * static_cast<u64>(n), 16) + (align > 16 ? align : 0));
+    } else {
+        load_fixed(c, RAX, inst.a, inst.b);
+        consume(c, inst.a);
+        extend_reg(c, RAX, RAX, type_info(c, inst.b).bits, false, 8);
+        if (size == static_cast<u64>(static_cast<i32>(size))) {
+            if (size != 1) imul_rri(a, 8, RAX, RAX, static_cast<i32>(size));
+        } else {
+            mov_ri(a, SCRATCH, size);
+            x_rr(a, X_IMUL | E_W, RAX, SCRATCH);
+        }
+        alu_ri(a, ALU_ADD, 8, RAX, static_cast<i32>(align > 16 ? more + 15 : 15));
+        alu_ri(a, ALU_AND, 8, RAX, -16);
+    }
+    call_ref(a, extern_ref(c, str_lit("__chkstk")));
+    alu_rr(a, ALU_SUB, 8, RSP, RAX);
+    Reg to = def_reg(c, i, RAX);
+    lea(a, to, mem_base(RSP, static_cast<i32>(c->outgoing + (align > 16 ? align - 1 : 0))));
+    if (align > 16) alu_ri(a, ALU_AND, 8, to, -static_cast<i32>(align));
+    def_done(c, i);
+}
+
+void gen_ptradd(FnCg* c, u32 i, const Inst& inst) {
+    Asm* a = &c->a;
+    i64 by = 0;
+    if (const_int(c, inst.b, inst.type, &by) && by == static_cast<i32>(by)) {
+        Mem m = use_address(c, inst.a);
+        consume_address(c, inst.a);
+        Reg to = def_reg(c, i, m.kind == MEM_BASE && m.index == NO_REG ? m.base : NO_REG);
+        if (m.kind == MEM_BASE && m.index == NO_REG && m.disp == 0) {
+            if (by == 0) { if (to != m.base) mov_rr(a, 8, to, m.base); }
+            else if (to == m.base) alu_ri(a, ALU_ADD, 8, to, static_cast<i32>(by));
+            else lea(a, to, mem_base(m.base, static_cast<i32>(by)));
+        } else if (i64{m.disp} + by == static_cast<i32>(m.disp + by)) {
+            lea(a, to, mem_plus(m, static_cast<i32>(by)));
+        } else {
+            lea(a, to, m);
+            alu_ri(a, ALU_ADD, 8, to, static_cast<i32>(by));
+        }
+        def_done(c, i);
+        return;
+    }
+    Reg base = use_reg(c, inst.a, T_PTR);
+    Reg index = type_info(c, inst.type).bits == 64 ? use_reg(c, inst.b, inst.type) : NO_REG;
+    if (index == NO_REG) {
+        Reg narrow = use_reg(c, inst.b, inst.type);
+        index = take_g(c);
+        extend_reg(c, index, narrow, type_info(c, inst.type).bits, true, 8);
+    }
+    consume(c, inst.a);
+    consume(c, inst.b);
+    Reg to = def_reg(c, i, base);
+    lea(a, to, mem_index(base, index, 0, 0));
+    def_done(c, i);
+}
+
+void gen_gep(FnCg* c, u32 i, const Inst& inst) {
+    Asm* a = &c->a;
+    const u32* x = c->extra + inst.a;
+    if (c->values[i].cls != C_GPR || is_vector(c, x[1])) {
+        cg_fail(c, "a getelementptr of vectors");
+        return;
+    }
+    Reg sum = take_g(c);
+    Reg base = use_reg(c, x[0], T_PTR);
+    mov_rr(a, 8, sum, base);
+    i64 disp = 0;
+    TypeId t = inst.type;
+    for (u32 k = 0; k < inst.b; k++) {
+        TypeId index_type = x[1 + 2 * k];
+        Operand o = x[2 + 2 * k];
+        i64 v = 0;
+        bool constant = const_int(c, o, index_type, &v);
+        if (k > 0 && c->m->types[t].kind == TY_STRUCT) {
+            disp += static_cast<i64>(type_member_offset(c->m, t, static_cast<u64>(v)));
+            t = type_member(c->m, t, static_cast<u64>(v));
+            continue;
+        }
+        if (k > 0) {
+            if (c->m->types[t].kind == TY_VECTOR) cg_fail(c, "a getelementptr into a vector");
+            t = c->m->types[t].elem;
+        }
+        u64 step = type_size(c->m, t);
+        if (constant) {
+            disp += v * static_cast<i64>(step);
+            continue;
+        }
+        Reg r = use_reg(c, o, index_type);
+        u32 bits = type_info(c, index_type).bits;
+        if ((step == 1 || step == 2 || step == 4 || step == 8) && bits == 64) {
+            lea(a, sum, mem_index(sum, r, step == 8 ? 3 : step == 4 ? 2 : step == 2 ? 1 : 0, 0));
+            continue;
+        }
+        extend_reg(c, SCRATCH, r, min_of<u32>(bits, 64), true, 8);
+        if (step == static_cast<u64>(static_cast<i32>(step))) {
+            imul_rri(a, 8, SCRATCH, SCRATCH, static_cast<i32>(step));
+            alu_rr(a, ALU_ADD, 8, sum, SCRATCH);
+        } else {
+            Reg by = take_g(c);
+            mov_ri(a, by, step);
+            x_rr(a, X_IMUL | E_W, SCRATCH, by);
+            alu_rr(a, ALU_ADD, 8, sum, SCRATCH);
+        }
+    }
+    if (disp == static_cast<i32>(disp)) {
+        if (disp) alu_ri(a, ALU_ADD, 8, sum, static_cast<i32>(disp));
+    } else {
+        mov_ri(a, SCRATCH, static_cast<u64>(disp));
+        alu_rr(a, ALU_ADD, 8, sum, SCRATCH);
+    }
+    consume(c, x[0]);
+    for (u32 k = 0; k < inst.b; k++) consume(c, x[2 + 2 * k]);
+    def_from(c, i, sum);
+}
+
+// ---- atomics --------------------------------------------------------------------------------------
+
+void gen_atomicrmw(FnCg* c, u32 i, const Inst& inst) {
+    Asm* a = &c->a;
+    const TyInfo ti = type_info(c, inst.type);
+    bool fp = ti.cls == C_XMM;
+    u32 size = ti.store;
+    if (ti.cls == C_MEM || ti.size == 16 || ti.kind == TY_HALF || (size != 1 && size != 2 && size != 4 && size != 8)) {
+        cg_fail(c, "atomicrmw on this type");
+        return;
+    }
+    if (inst.sub == RMW_XCHG || inst.sub == RMW_ADD || inst.sub == RMW_SUB) {
+        Mem m = use_address(c, inst.a);
+        Reg r = take_g(c);
+        if (fp) x_rr(a, size == 8 ? X_MOVD_FROM_XMM | E_W : X_MOVD_FROM_XMM, use_reg(c, inst.b, inst.type), r);
+        else load_to(c, r, inst.b, inst.type);
+        if (inst.sub == RMW_SUB) unary_r(a, UN_NEG, ti.size, r);
+        if (inst.sub == RMW_XCHG) xchg_mr(a, size, m, r);
+        else lock_xadd(a, size, m, r);
+        consume_address(c, inst.a);
+        consume(c, inst.b);
+        if (fp) {
+            Reg to = def_reg(c, i);
+            x_rr(a, size == 8 ? X_MOVD_TO_XMM | E_W : X_MOVD_TO_XMM, to, r);
+            def_done(c, i);
+        } else {
+            def_from(c, i, r);
+        }
+        return;
+    }
+    // Read, change, and write if nobody else has written in between; else again.
+    claim(c, RAX);
+    Mem m = use_address(c, inst.a);
+    Reg with = use_reg(c, inst.b, inst.type), next = take_g(c);
+    bool wide = size >= 4;
+    bool sign = inst.sub == RMW_MAX || inst.sub == RMW_MIN;
+    bool ordered = sign || inst.sub == RMW_UMAX || inst.sub == RMW_UMIN;
+    if (ordered && !wide) {
+        Reg extended = take_g(c);
+        extend_reg(c, extended, with, 8 * size, sign, 4);
+        with = extended;
+    }
+    u32 again = asm_label(a);
+    mov_rm(a, size, RAX, m);
+    asm_bind(a, again);
+    if (fp) {
+        Enc scalar = size == 8 ? E_F2 : E_F3;
+        x_rr(a, size == 8 ? X_MOVD_TO_XMM | E_W : X_MOVD_TO_XMM, XSCRATCH, RAX);
+        Enc op = inst.sub == RMW_FADD ? X_ADDPS : inst.sub == RMW_FSUB ? X_SUBPS : inst.sub == RMW_FMAX ? X_MAXPS : X_MINPS;
+        x_rr(a, op | scalar, XSCRATCH, with);
+        x_rr(a, size == 8 ? X_MOVD_FROM_XMM | E_W : X_MOVD_FROM_XMM, XSCRATCH, next);
+    } else if (ordered) {
+        if (wide) mov_rr(a, size, next, RAX);
+        else extend_reg(c, next, RAX, 8 * size, sign, 4);
+        alu_rr(a, ALU_CMP, wide ? size : 4, next, with);
+        Cond keep_with = inst.sub == RMW_MAX ? CC_L : inst.sub == RMW_MIN ? CC_G : inst.sub == RMW_UMAX ? CC_B : CC_A;
+        cmov_rr(a, keep_with, ti.size, next, with);
+    } else {
+        mov_rr(a, ti.size, next, RAX);
+        alu_rr(a, inst.sub == RMW_OR ? ALU_OR : inst.sub == RMW_XOR ? ALU_XOR : ALU_AND, ti.size, next, with);
+        if (inst.sub == RMW_NAND) unary_r(a, UN_NOT, ti.size, next);
+    }
+    lock_cmpxchg(a, size, m, next);
+    jcc_to(a, CC_NE, again);
+    consume_address(c, inst.a);
+    consume(c, inst.b);
+    if (fp) {
+        Reg to = def_reg(c, i);
+        x_rr(a, size == 8 ? X_MOVD_TO_XMM | E_W : X_MOVD_TO_XMM, to, RAX);
+        def_done(c, i);
+    } else {
+        def_from(c, i, RAX);
+    }
+}
+
+void gen_cmpxchg(FnCg* c, u32 i, const Inst& inst) {
+    Asm* a = &c->a;
+    const u32* x = c->extra + inst.a;
+    const TyInfo ti = type_info(c, inst.type);
+    TypeId result = x[3];
+    i32 flag_at = static_cast<i32>(type_member_offset(c->m, result, 1));
+    if (ti.cls == C_MEM && ti.cell == 16 && ti.kind == TY_INT) {
+        claim(c, RAX);
+        claim(c, RDX);
+        claim(c, RCX);
+        Reg address = take_g(c);
+        lea(a, address, use_address(c, x[0]));
+        Mem expected = use_mem(c, x[1], inst.type), next = use_mem(c, x[2], inst.type);
+        mov_rm(a, 8, RAX, expected);
+        mov_rm(a, 8, RDX, mem_plus(expected, 8));
+        mov_rm(a, 8, RCX, mem_plus(next, 8));
+        mov_rr(a, 8, SCRATCH, RBX);  // (rbx may be some variable's)
+        mov_rm(a, 8, RBX, next);
+        lock_cmpxchg16b(a, mem_base(address, 0));
+        mov_rr(a, 8, RBX, SCRATCH);
+        Mem to = def_mem(c, i);
+        x_rm(a, E_0F | 0x94, 0, mem_plus(to, flag_at));
+        mov_mr(a, 8, to, RAX);
+        mov_mr(a, 8, mem_plus(to, 8), RDX);
+        for (u32 k = 0; k < 3; k++) k ? consume(c, x[k]) : consume_address(c, x[k]);
+        return;
+    }
+    if (ti.cls != C_GPR || (ti.store != 1 && ti.store != 2 && ti.store != 4 && ti.store != 8)) {
+        cg_fail(c, "cmpxchg on this type");
+        return;
+    }
+    load_fixed(c, RAX, x[1], inst.type);
+    Mem m = use_address(c, x[0]);
+    Reg next = use_reg(c, x[2], inst.type);
+    lock_cmpxchg(a, ti.store, m, next);
+    Mem to = def_mem(c, i);
+    x_rm(a, E_0F | 0x94, 0, mem_plus(to, flag_at));  // sete
+    mov_mr(a, ti.store, to, RAX);
+    consume_address(c, x[0]);
+    consume(c, x[1]);
+    consume(c, x[2]);
+}
+
+// ---- the rest -------------------------------------------------------------------------------------
+
+void gen_va_arg(FnCg* c, u32 i, const Inst& inst) {
+    Asm* a = &c->a;
+    Mem list = use_address(c, inst.a);
+    Reg slot = take_g(c);
+    mov_rm(a, 8, slot, list);
+    alu_mi(a, ALU_ADD, 8, list, 8);
+    consume_address(c, inst.a);
+    const TyInfo ti = type_info(c, inst.type);
+    if (ti.cls == C_MEM || ti.size == 16) mov_rm(a, 8, slot, mem_base(slot, 0));  // (passed by its address)
+    if (ti.cls == C_MEM) {
+        copy_mem(c, def_mem(c, i), mem_base(slot, 0), ti.cell);
+        return;
+    }
+    Reg to = def_reg(c, i);
+    load_scalar(c, to, mem_base(slot, 0), inst.type);
+    def_done(c, i, ti.cls == C_GPR ? VF_ZX : u8{0});
+}
+
+namespace {
+
+// Where the member that `indices` name is in an aggregate, and its type.
+u64 member_at(FnCg* c, TypeId* t, const u32* indices, u32 n) {
+    u64 at = 0;
+    for (u32 k = 0; k < n; k++) {
+        at += type_member_offset(c->m, *t, indices[k]);
+        *t = type_member(c->m, *t, indices[k]);
+    }
+    return at;
+}
+
+}  // namespace
+
+void gen_extractvalue(FnCg* c, u32 i, const Inst& inst) {
+    const u32* x = c->extra + inst.b;
+    TypeId t = x[0];
+    Mem from = use_mem(c, inst.a, t);
+    from = mem_plus(from, static_cast<i32>(member_at(c, &t, x + 2, x[1])));
+    if (c->values[i].cls == C_MEM) {
+        copy_mem(c, def_mem(c, i), from, type_info(c, t).store);
+        consume(c, inst.a);
+        return;
+    }
+    Reg to = def_reg(c, i);
+    load_scalar(c, to, from, t);
+    def_done(c, i, c->values[i].cls == C_GPR ? VF_ZX : u8{0});
+    consume(c, inst.a);
+}
+
+void gen_insertvalue(FnCg* c, u32 i, const Inst& inst) {
+    const u32* x = c->extra + inst.a;
+    TypeId t = inst.type;
+    u32 at = static_cast<u32>(member_at(c, &t, x + 4, x[3]));
+    Mem to = def_mem(c, i);
+    if (!is_undef(c, x[0])) copy_mem(c, to, use_mem(c, x[0], inst.type), type_info(c, inst.type).cell);
+    Mem member = mem_plus(to, static_cast<i32>(at));
+    if (type_info(c, t).cls == C_MEM) copy_mem(c, member, use_mem(c, x[1], t), type_info(c, t).store);
+    else store_scalar(c, member, use_reg(c, x[1], t), t);
+    consume(c, x[0]);
+    consume(c, x[1]);
+}
+
+}  // namespace uc::be

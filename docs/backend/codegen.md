@@ -1,0 +1,59 @@
+# The baseline code generator
+
+`ucc-backend compile module.ll -o module.obj` turns a module of [our IR](ir.md) into a Windows x64
+object, with no LLVM in it. It is the fast, unoptimised half of our own backend: one pass over
+each function that chooses instructions, assigns registers and writes bytes together. The design
+is described where it is written, at the top of `src/backend/codegen.cpp`; this page says what the
+parts are, what is not generated yet, and how it is tested.
+
+| File in `src/backend` | What it does |
+|---|---|
+| `cg_analyze.cpp` | Before the pass: block order, use counts, and which variables get a callee-saved register |
+| `codegen.cpp`, `cg.h` | The pass itself: registers, frame slots, prologue, epilogue and unwind codes |
+| `cg_scalar.cpp`, `cg_memory.cpp`, `cg_call.cpp` | Integers and floats; loads, stores, atomics and block copies; calls, returns and variable arguments |
+| `cg_vector.cpp`, `cg_wide.cpp`, `cg_lane.cpp` | Vectors of 128 bits; integers over 64 bits and aggregates; everything else, a lane at a time |
+| `cg_intrinsic.cpp`, `cg_x86.cpp` | `llvm.*` and `llvm.x86.*` |
+| `x64.h`, `x64.cpp` | The encoder: a function for each shape of instruction |
+| `coff.h`, `coff.cpp` | The object writer: sections, COMDATs, symbols, relocations, `.pdata` and `.xdata` |
+| `compile.cpp` | The command: many modules in one run, each `module.ll -o object.obj` |
+
+## What is not generated yet
+
+A function with one of these is an error that names the function and the reason, and no object is
+written.
+
+- **Exception handlers.** A function with a personality is refused, unless `--no-handlers` is
+  given: then its normal path is generated and its handlers are not. That is for the tests on
+  Linux, where nothing unwinds; such an object must not be used on Windows. Unwind tables, which let
+  an exception pass through a function, are always written.
+- **`llvm.eh.recoverfp` and `llvm.localescape`**, which `__except` filters use.
+- **Coroutines** (`llvm.coro.*`).
+- **Inline assembly with text in it.** An empty one, used as a barrier, is accepted.
+- **`__vectorcall` with floating-point or vector arguments**, which Unreal's vector math uses, and calling
+  conventions that are not Windows ones (`swiftcall`, `preserve_none`).
+- **Rare forms:** `inalloca` arguments, atomic operations on 128-bit integers other than compare
+  and exchange, `llvm.frexp` and some types of `llvm.is.fpclass`.
+
+## How it is tested
+
+[backend-testing.md](../backend-testing.md) has the suites and the numbers. The backend is `ours` to
+the harness:
+
+```sh
+python3 tests/conformance/conformance.py run backend-torture --candidate ours --reference llvm-O2 \
+    --cache ~/conformance-cache --out ours.json          # and with --mixed
+python3 tests/backend/encoder_test.py build/release/bin/encoder_forms
+python3 tools/backend/compare_objects.py --command "compile --no-handlers" \
+    --backend build/release/bin/ucc-backend --clang ~/llvm20/bin/clang tests/ir/cases/lambda*.ll
+python3 tools/backend/fuzz.py run --tools ~/fuzz-tools --work /tmp/fuzz --good llvm-O2 --bad ours \
+    --ucc-frontend build/release/bin/ucc-frontend --seconds 300
+```
+
+- **The encoder.** `tests/backend/encoder_forms.cpp` writes every instruction form the generator
+  uses, with every register where one can stand and every way to name memory: 137,580 instructions,
+  each beside the text it should be. `encoder_test.py` has LLVM's `llvm-mc` disassemble the bytes and
+  compares. **An instruction added to the generator is added there too.**
+- **Objects.** `compare_objects.py` compares everything in the object that does not follow from the
+  code with LLVM's object: data bytes, relocations, sections, COMDATs, symbols.
+- **`tests/backend/codegen`** has a small program for each thing found that no suite has in it.
+- **CI** runs all of it in the job "Backend code generator".

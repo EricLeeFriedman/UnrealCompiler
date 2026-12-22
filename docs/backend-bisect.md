@@ -53,8 +53,8 @@ is split, and the bisector then reports the module and says so.
 ## Bisecting
 
 ```sh
-python3 tools/backend/bisect_backends.py --work /tmp/bisect --good llvm-O2 --bad "<our backend> {in} -o {out}" \
-    --link "clang -no-pie {objects} -o {exe}"  a.ll b.ll c.ll
+python3 tools/backend/bisect_backends.py --work /tmp/bisect --good llvm-O2 --bad ours \
+    --runner "build/release/bin/ucc-objrun {objects}"  a.ll b.ll c.ll
 ```
 
 A build with every module from the reference backend (`--good`) works, and one with every module
@@ -101,8 +101,8 @@ Each program is compiled once to a module for `x86_64-pc-windows-msvc`, by clang
 passes off, and with `--ucc-frontend` by our frontend as well, so a backend fault is not confused
 with a frontend one. Each module is built by both backends, both programs run, and they must
 print the same. Off Windows the modules are retargeted to the host and linked there, as the
-conformance suites do; with `--runner` the objects are made for Windows and run by the object
-runner.
+conformance suites do; with `--runner`, or when one of the backends is `ours`, the objects are
+made for Windows and run by the object runner.
 
 | Outcome | Meaning |
 |---|---|

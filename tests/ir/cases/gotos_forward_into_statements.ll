@@ -98,13 +98,13 @@ L0:
   %v23 = alloca [1 x i8], align 1
   %v24 = alloca i32, align 4
   store i32 %a0, ptr %v21, align 4
+  store i32 0, ptr %v24, align 4
   %t0 = load i32, ptr %v21, align 4
   %t1 = icmp ne i32 %t0, 0
   br i1 %t1, label %L1, label %L2
 L1:
   br label %L3
 L2:
-  store i32 0, ptr %v24, align 4
   br label %L4
 L4:
   %t2 = load i32, ptr %v24, align 4

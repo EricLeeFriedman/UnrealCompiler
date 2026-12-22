@@ -7,10 +7,10 @@ r"""The two steps every backend test is made of: a module to an object, and obje
 A backend is "llvm-O0", "llvm-O1" or "llvm-O2" (clang compiling the module for
 x86_64-pc-windows-msvc at that level: the reference), "printed-O0" or "printed-O2" (the same after
 our reader and printer), "interp" (no object: ucc-objrun runs the module itself with the backend's
-interpreter, once ucc-backend has checked it), or a command with {in} and {out} in it, which is
-how our own backend is named until it has a name here:
+interpreter, once ucc-backend has checked it), "ours" (our own backend), or a command with {in}
+and {out} in it:
 
-    "build/release/bin/ucc-backend {in} -o {out}"
+    "build/release/bin/ucc-backend compile {in} -o {out}"
 
 Objects are run by ucc-objrun (tests/objrun), which loads Windows x64 objects on Linux x86-64: no
 Windows and no linker. The exit status is the program's; negative when a signal ended it; None
@@ -37,6 +37,9 @@ LLVM_BACKENDS = {"llvm-O0": "-O0", "llvm-O1": "-O1", "llvm-O2": "-O2"}
 PRINTED_BACKENDS = {"printed-O0": "llvm-O0", "printed-O2": "llvm-O2"}
 # Our interpreter (src/backend/interp.cpp): the "object" is the module itself, which ucc-objrun runs.
 INTERP_BACKEND = "interp"
+# Our own backend (src/backend/codegen.cpp), by `ucc-backend compile`. Nothing unwinds in
+# ucc-objrun, so functions that would handle an exception are made without their handlers.
+OUR_BACKEND = "ours"
 REFUSED, UNSUPPORTED = 120, 121
 
 _clang_major = {}
@@ -106,10 +109,12 @@ def compile_module(backend, ll_path, obj_path, clang="clang", timeout=600):
                 with open(source, "w", encoding="utf-8") as f:
                     f.write(adapted)
         command = [clang, f"--target={TRIPLE}", "-c", LLVM_BACKENDS[backend], "-w", "-x", "ir", source, "-o", obj_path]
+    elif backend == OUR_BACKEND:
+        command = [default_ucc_backend(), "compile", "--no-handlers", ll_path, "-o", obj_path]
     else:
         command = [part.replace("{in}", ll_path).replace("{out}", obj_path) for part in shlex.split(backend, posix=os.name != "nt")]
         if not any("{in}" in part for part in shlex.split(backend, posix=os.name != "nt")):
-            return False, f"not a backend: {backend!r} (llvm-O0, llvm-O1, llvm-O2, or a command with {{in}} and {{out}})"
+            return False, f"not a backend: {backend!r} (llvm-O0, llvm-O1, llvm-O2, ours, or a command with {{in}} and {{out}})"
     try:
         r = subprocess.run(command, capture_output=True, stdin=subprocess.DEVNULL, encoding="utf-8", errors="replace", timeout=timeout)
     except subprocess.TimeoutExpired:

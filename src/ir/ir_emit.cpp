@@ -20934,8 +20934,19 @@ void statement_inner(Emit* e, u32 node) {
     const Parser* p = s->p;
     const Node& n = p->nodes.data[node];
     switch (n.kind) {
-        case NodeKind::None:
-        case NodeKind::Null: return;
+        case NodeKind::None: return;
+        case NodeKind::Null:
+            if (kw_at(s, n.tok) == Kw::label) {
+                // GNU's "__label__ l;" declares a label of this block: one of that name met before, in
+                // a block beside this one, is another label, and a goto from here on means this one.
+                for (u32 t = n.tok + 1; t < s->p->toks.count && tok_at(s, t).kind != Tok::Semi; ++t) {
+                    if (tok_at(s, t).kind != Tok::Identifier) continue;
+                    for (u32 at = 0; at < e->goto_count; ++at) {
+                        if (e->goto_names[at] == tok_at(s, t).ident && e->goto_placed[at]) e->goto_names[at] = ~0u;
+                    }
+                }
+            }
+            return;
         case NodeKind::Compound:
             for (u32 child = n.first; child != 0; child = p->nodes.data[child].next) statement(e, child);
             return;

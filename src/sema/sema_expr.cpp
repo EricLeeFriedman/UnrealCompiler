@@ -7954,6 +7954,18 @@ Expr operator_expr(Typer* t, Tok op, u32 name, const Expr* operands, u32 count, 
             if (pc.kind == TypeKind::Pointer && canonical_type(s, pc.a).kind == TypeKind::Function) t->invalid = true;
         }
     }
+    if (!any_class && !any_enum && t->judging && count == 2 && op == Tok::Minus) {
+        // (Judged, two pointers to different types: no difference, [expr.add]/2 wants similar types and no derived-to-base
+        // conversion is made, "base* - derived*" keeps "sized_sentinel_for<base*, derived*>" false.)
+        const Type c0 = canonical_type(s, operands[0].type);
+        const Type c1 = canonical_type(s, operands[1].type);
+        if (c0.kind == TypeKind::Pointer && c1.kind == TypeKind::Pointer && !is_unresolved(s, c0.a) && !is_unresolved(s, c1.a)) {
+            const Type e0 = canonical_type(s, c0.a);
+            const Type e1 = canonical_type(s, c1.a);
+            const bool is_void = (e0.kind == TypeKind::Builtin && e0.builtin == Builtin::Void) || (e1.kind == TypeKind::Builtin && e1.builtin == Builtin::Void);
+            if (!is_void && (canonical(s, c0.a) & ~kQualMask) != (canonical(s, c1.a) & ~kQualMask)) t->invalid = true;
+        }
+    }
     if (!any_class && !any_enum && t->judging && count == 2 && (op == Tok::Plus || op == Tok::Minus)) {
         // (Judged, a pointer to a class that is never defined: no arithmetic on it, "decltype(p + n)" of a "T*" with T incomplete.)
         for (u32 side = 0; side < 2; ++side) {

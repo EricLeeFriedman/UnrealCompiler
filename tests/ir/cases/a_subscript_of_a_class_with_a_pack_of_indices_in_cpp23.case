@@ -1,0 +1,18 @@
+struct S {
+    constexpr S() : a{} {}
+    constexpr int& operator[]() { return a[0]; }
+    constexpr int& operator[](int x) { return a[x]; }
+    constexpr int& operator[](int x, long y) { return a[x + y * 8]; }
+    int a[64];
+};
+template <class... Ts>
+auto& at(S& s, Ts... args) {
+    return s[args...];
+}
+int run() {
+    S s;
+    at(s, 5, 4L) = 7;
+    at(s) = 3;
+    at(s, 9) = 4;
+    return s.a[37] * 100 + s.a[0] * 10 + s.a[9];
+}

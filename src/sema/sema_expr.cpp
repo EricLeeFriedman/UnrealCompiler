@@ -11133,7 +11133,13 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
                     }
                 }
             }
-            if (index_node == 0 || p->nodes.data[index_node].next != 0) {
+            // ("s[args...]" of a class: the indices are the elements of the pack, as many as it has.)
+            bool packed_index = false;
+            if (index_node != 0 && p->nodes.data[index_node].next == 0 && p->nodes.data[index_node].kind == NodeKind::Pack) {
+                Expr whole = type_expr(t, n.first, depth + 1);
+                packed_index = whole.type != 0 && !is_unresolved(s, whole.type) && canonical_type(s, whole.type).kind == TypeKind::Record;
+            }
+            if (index_node == 0 || p->nodes.data[index_node].next != 0 || packed_index) {
                 // "m[i, j]" and "m[]": an operator[] of the object's class that takes as many
                 // (C++23), mdspan's.
                 Expr object = type_expr(t, n.first, depth + 1);

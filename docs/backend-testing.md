@@ -293,6 +293,10 @@ at `-O2`:
 `tools/backend/compare_objects.py` compares the same objects with LLVM's: data bytes, relocations,
 sections and symbols are the same in every recorded module and C program that compiles.
 
+An hour of fuzzing (4,367 programs from Csmith and YARPGen, most of them as clang's module and as
+our frontend's) found no difference: 7,889 modules did the same, 5 were too slow to tell, and 840 were not
+counted, because LLVM's build did not end in time or our frontend did not generate the module.
+
 ## The list our backend has to pass
 
 This is the backend's scoreboard, as [conformance.md](conformance.md) is the frontend's. Every
@@ -312,7 +316,7 @@ each suite has a baseline in `tests/conformance/baseline`, and CI fails if a tes
 | The interpreter on all of the above | that our IR means what LLVM IR means ([backend/interp.md](backend/interp.md)) | Linux | 5,066 | 5,066 | stage 2 |
 | Mixed objects: each program above with half its functions from each backend | calls, returns, struct passing across the two | Linux | 5,057 (what LLVM `-O0` mixed with LLVM `-O2` passes, of 5,068, when set; 5,359 now) | 5,349 | stage 3; 8 of the others in stage 4 |
 | Encoder: every instruction form we emit, disassembled by LLVM | the bytes of each instruction | Linux | 137,580 | 137,580 | stage 3 |
-| Fuzzing: Csmith and YARPGen programs | code no test suite has | Linux | 1 hour with no difference | FUZZRESULT | stage 3 |
+| Fuzzing: Csmith and YARPGen programs | code no test suite has | Linux | 1 hour with no difference | 1 hour, 7,889 modules the same | stage 3 |
 | llvm-test-suite `SingleSource`, C++ | exceptions, the C++ run time, the STL in use | Windows | 102 | 0 | stage 4 |
 | MSVC STL `tests/std` | the standard library Unreal builds against: Windows ABI, unwinding, threads, atomics | Windows | the tests the LLVM route passes (730 on 2026-12-16) | 0 | stage 4 |
 

@@ -8052,6 +8052,18 @@ Expr operator_expr(Typer* t, Tok op, u32 name, const Expr* operands, u32 count, 
             if (pc.kind == TypeKind::Pointer && canonical_type(s, pc.a).kind == TypeKind::Function) t->invalid = true;
         }
     }
+    if (!any_class && !any_enum && t->judging && count == 2 && op == Tok::Minus) {
+        // (Judged, two pointers to different types: no difference, [expr.add]/2 wants similar types and no derived-to-base
+        // conversion is made, "base* - derived*" keeps "sized_sentinel_for<base*, derived*>" false.)
+        const Type c0 = canonical_type(s, operands[0].type);
+        const Type c1 = canonical_type(s, operands[1].type);
+        if (c0.kind == TypeKind::Pointer && c1.kind == TypeKind::Pointer && !is_unresolved(s, c0.a) && !is_unresolved(s, c1.a)) {
+            const Type e0 = canonical_type(s, c0.a);
+            const Type e1 = canonical_type(s, c1.a);
+            const bool is_void = (e0.kind == TypeKind::Builtin && e0.builtin == Builtin::Void) || (e1.kind == TypeKind::Builtin && e1.builtin == Builtin::Void);
+            if (!is_void && (canonical(s, c0.a) & ~kQualMask) != (canonical(s, c1.a) & ~kQualMask)) t->invalid = true;
+        }
+    }
     if (!any_class && !any_enum && t->judging && count == 2 && (op == Tok::Plus || op == Tok::Minus)) {
         // (Judged, a pointer to a class that is never defined: no arithmetic on it, "decltype(p + n)" of a "T*" with T incomplete.)
         for (u32 side = 0; side < 2; ++side) {
@@ -17486,6 +17498,35 @@ bool body_function_for(Typer* t, u32 node, QualType target, u32* decl, u32* inst
             ++matched;
             *decl = fns[i];
             *inst = insts[i];
+        }
+        if (matched == 0 && count == 0) {
+            // ("&f<1>" given to a pointer to a function: what the arguments written do not say, the pointer's type does, [over.over].)
+            Temp temp = temp_begin(&s->scratch);
+            Array<TArg> written = {};
+            written.init(&s->scratch, 8);
+            Why why = Why::None;
+            bool ok = read_body_template_args(t, n.tok + 1, &written, &why);
+            Expr to = {};
+            to.type = wanted;
+            const Decl& fd = p->decls.data[found];
+            const u32* latest = p->names.find((u64{fd.scope} << 32) | fd.name);
+            u32 steps = 0;
+            for (u32 x = latest != nullptr ? *latest : found; ok && x != 0; x = latest != nullptr ? p->decls.data[x].prev_named : 0) {
+                if (p->decls.data[x].scope != fd.scope || p->decls.data[x].kind == DeclKind::Function) continue;
+                if (p->decls.data[x].kind != DeclKind::FunctionTemplate || ++steps > 16) {
+                    ok = false;
+                    break;
+                }
+                u32 one = 0;
+                if (deduce_call(s, x, found_inst, written.data, written.count, &to, kDeduceAddress, &one) != 1 || p->decls.data[x].target == 0) continue;
+                QualType type = expr_decl_type(s, p->decls.data[x].target, one);
+                if (type == 0 || is_unresolved(s, type) || type_without_noexcept(s, canonical(s, type) & ~kQualMask) != type_without_noexcept(s, wanted)) continue;
+                ++matched;
+                *decl = p->decls.data[x].target;
+                *inst = one;
+            }
+            temp_end(temp);
+            return ok && matched == 1;
         }
         return matched == 1;
     }

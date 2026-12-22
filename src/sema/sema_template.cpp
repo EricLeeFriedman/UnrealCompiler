@@ -3817,7 +3817,11 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
     if (mid_pack) {
         // ([temp.deduct.type]/10: a pack that is not last takes no part in deduction, and is empty
         // unless it is written: each argument is then for the parameter it stands in line with.)
-        if (written_count != 0 || from_target || ft.c != declared + 1 || pack_at >= declared) return -1;
+        // (Template arguments written for the parameters before its packs are no matter, "fk<int>(0)"
+        // of "template <class S, class... Es> void fk(Es..., int)": Es is empty.)
+        bool pack_written = false;
+        for (u32 k = 0; k < written_count && k < d.count; ++k) pack_written |= (p->decls.data[d.params[k]].flags & kDeclPack) != 0;
+        if (pack_written || from_target || ft.c != declared + 1 || pack_at >= declared) return -1;
         if (type_of(s, canonical(s, s->type_lists.data[ft.b + pack_at])).kind != TypeKind::PackExpansion) return -1;
         has_pack = false;
     } else if (has_pack && ft.c >= declared &&

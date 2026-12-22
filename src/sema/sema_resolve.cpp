@@ -2124,6 +2124,11 @@ QualType read_declarator(Reader* r, QualType base, bool* has_name) {
                 base = type_unresolved(s, Why::Substitution, one.open);
                 continue;
             }
+            // (An unsigned bound past what an address space holds, "T[sizeof(T) - 5]": too large, as a negative one is.)
+            if (v.is_unsigned && v.bits >= (u64{1} << 62) && !s->p->lang_c) {
+                base = type_unresolved(s, Why::Substitution, one.open);
+                continue;
+            }
             base = type_array(s, base, v.bits, false);
         } else {
             QualType ret = one.trailing != 0 ? one.trailing : base;

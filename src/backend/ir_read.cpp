@@ -2915,6 +2915,7 @@ void parse_function(Reader* r, bool define) {
     r->fn.cconv = h.cconv;
 
     bool vararg = false;
+    u8 sret_count = 0;
     skip(r);
     while (*r->p != ')' && !r->failed) {
         if (r->p[0] == '.' && r->p[1] == '.' && r->p[2] == '.') {
@@ -2926,6 +2927,7 @@ void parse_function(Reader* r, bool define) {
         TypeId type = parse_type(r);
         members.push(type);
         u32 attrs = parse_param_attrs(r);
+        if (attrs && (m->param_attrs.data[attrs].flags & PA_SRET)) sret_count++;
         skip_inline(r);
         if (define) {
             Inst arg = {};
@@ -2976,6 +2978,10 @@ void parse_function(Reader* r, bool define) {
         s->dll = h.dll;
         s->flags = h.flags;
         s->intrinsic = intrinsic_of(strtab_get(&m->strings, s->name));
+        if (h.cconv == 80) {
+            s->flags |= SF_VECTORCALL;
+            s->tls = sret_count;
+        }
     }
 
     // After the parameters: unnamed_addr, the attributes, then section, comdat, align, personality.

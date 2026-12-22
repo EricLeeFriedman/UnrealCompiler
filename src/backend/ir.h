@@ -305,6 +305,7 @@ enum : u8 {
     SF_CONSTANT = 16,      // a variable that is `constant`
     SF_EXTERNALLY_INITIALIZED = 32,
     SF_NUMBERED = 64,      // named by a number (@0) in the text
+    SF_VECTORCALL = 128,   // a function called by __vectorcall, which its name in the object says too
 };
 
 // A named thing with an address: a function, a variable or an alias.
@@ -315,7 +316,7 @@ struct Symbol {
     u8 visibility;
     u8 dll;
     u8 flags;
-    u8 tls;
+    u8 tls;               // a variable's TlsModel; of an SF_VECTORCALL function: how many parameters are sret
     u8 align_log2_plus1;  // 0: not given
     u8 intrinsic;         // an Intrinsic, for a function LLVM itself defines
     TypeId type;          // a function's type, a variable's value type, an alias's value type

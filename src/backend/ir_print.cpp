@@ -1038,6 +1038,8 @@ void put_function(Writer* w, u32 symbol) {
     if (f) {
         put_cconv(w, f->cconv);
         put_param_attrs(w, f->ret_attrs);
+    } else if (s.flags & SF_VECTORCALL) {
+        put_cconv(w, 80);
     }
     put_type(w, m->type_members[type.elem]);
     put_char(w, ' ');

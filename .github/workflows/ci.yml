@@ -759,6 +759,9 @@ jobs:
       - name: "The encoder, disassembled by LLVM"
         if: always()
         run: UCC_LLVM_MC="$PWD/llvm/bin/llvm-mc" python3 tests/backend/encoder_test.py build/bin/encoder_forms
+      - name: "__vectorcall between our code and LLVM's"
+        if: always()
+        run: UCC_LLVM_CLANG="$PWD/llvm/bin/clang" python3 tests/backend/vectorcall_test.py build/bin/ucc-backend build/bin/ucc-objrun vectorcall-work 1 40
       - name: "GCC torture, clang's modules"
         if: always()
         run: |

@@ -29,8 +29,7 @@ written.
 - **`llvm.eh.recoverfp` and `llvm.localescape`**, which `__except` filters use.
 - **Coroutines** (`llvm.coro.*`).
 - **Inline assembly with text in it.** An empty one, used as a barrier, is accepted.
-- **`__vectorcall` with floating-point or vector arguments**, which Unreal's vector math uses, and calling
-  conventions that are not Windows ones (`swiftcall`, `preserve_none`).
+- **Calling conventions that are not Windows ones** (`swiftcall`, `preserve_none`, `sysv_abi`, `__regcall`).
 - **Rare forms:** `inalloca` arguments, atomic operations on 128-bit integers other than compare
   and exchange, `llvm.frexp` and some types of `llvm.is.fpclass`.
 
@@ -55,5 +54,7 @@ python3 tools/backend/fuzz.py run --tools ~/fuzz-tools --work /tmp/fuzz --good l
   compares. **An instruction added to the generator is added there too.**
 - **Objects.** `compare_objects.py` compares everything in the object that does not follow from the
   code with LLVM's object: data bytes, relocations, sections, COMDATs, symbols.
+- **`__vectorcall`.** `vectorcall_test.py` makes C functions with random parameters and results, and
+  has our objects call LLVM's and LLVM's call ours.
 - **`tests/backend/codegen`** has a small program for each thing found that no suite has in it.
 - **CI** runs all of it in the job "Backend code generator".

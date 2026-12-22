@@ -249,7 +249,14 @@ Str plain_name(Writer* w, u32 symbol) {
         return join(w->scratch, str_lit("__unnamed_"), Str{digits, len});
     }
     if (name.len && name.data[0] == 1) return Str{name.data + 1, name.len - 1};
-    return name;
+    if (!(s.flags & SF_VECTORCALL) || (name.len && name.data[0] == '?')) return name;
+    // __vectorcall: "@@" and how many bytes of arguments there are, eight at least for each.
+    const Type type = w->m->types.data[s.type];
+    u64 bytes = 0;
+    for (u64 k = 1; k < type.count; k++) bytes += align_up(type_size(w->m, w->m->type_members.data[type.elem + k]), 8);
+    char suffix[24] = {'@', '@'};
+    u32 len = 2 + format_u64(suffix + 2, bytes - 8 * u64{s.tls});
+    return join(w->scratch, name, Str{suffix, len});
 }
 
 const ConstAddr& alias_target(const Writer* w, u32 alias) {

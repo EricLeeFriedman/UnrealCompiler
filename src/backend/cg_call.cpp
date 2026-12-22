@@ -4,6 +4,10 @@
 // xmm0 to xmm3 for a float or double, by position), the rest on the stack above 32 bytes the
 // callee may use. What does not fit a slot is passed as the address of a copy. LLVM flattens an
 // argument that is a struct or an array into its members, each with a slot; so does this.
+//
+// __vectorcall is the same but for its vectors: the first six arguments may be in xmm0 to xmm5, a
+// vector is passed there as itself, and the members of a homogeneous vector aggregate (a struct
+// marked inreg) then take the xmm registers that are left, whatever their position.
 #include "backend/cg.h"
 
 #include <bit>
@@ -15,16 +19,31 @@ namespace {
 constexpr Reg ARG_GPR[4] = {RCX, RDX, R8, R9};
 constexpr Reg ARG_XMM[4] = {XMM0, XMM1, XMM2, XMM3};
 
+constexpr u32 CC_VECTORCALL = 80;
+
 // What one slot (or, for a return value, one register) holds: a part of an argument.
 struct Part {
     u32 arg;
     u32 offset;   // of the part in the argument's cell, when it is not the whole
     TypeId type;  // of the part
-    u32 size;     // of what is passed by address: bytes of it
+    u32 size;     // of a vector or what is passed by address: bytes of it
+    u32 slot;     // on the stack, when it has no register: its place in units of 8 bytes
+    Reg reg;      // the register it is passed in, or NO_REG
     bool whole;   // the argument is this one register value
     bool fp;      // goes in an xmm register
     bool address; // the slot holds the address of `size` bytes
+    bool vector;  // up to 16 bytes, which __vectorcall passes in an xmm register while there is one
+    u8 hva;       // a member of a homogeneous vector aggregate; 2: the first
 };
+constexpr u32 IN_MEMORY = ~0u;  // Part::arg of the pointer to a result returned in memory
+
+// Bytes of a vector or i128: its whole cell when it is a value of its own, and as a member no more than
+// what lies in the aggregate.
+u32 part_bytes(FnCg* c, TypeId t, bool whole) {
+    const TyInfo ti = type_info(c, t);
+    if (whole || (ti.kind == TY_VECTOR && vec_info(c, t).bits == 1)) return ti.cell;
+    return min_of(ti.cell, static_cast<u32>(type_size(c->m, t)));
+}
 
 // Appends the parts of an argument of type `t` (or of its member at `offset`).
 void add_parts(FnCg* c, u32 arg, u32 offset, TypeId t, bool whole, Array<Part>* out) {
@@ -47,10 +66,12 @@ void add_parts(FnCg* c, u32 arg, u32 offset, TypeId t, bool whole, Array<Part>* 
     if (ti.kind == TY_VECTOR || (ti.kind == TY_INT && ti.bits == 128)) {
         // (A vector of more than 16 bytes is several; a smaller one is passed as if it had 16.)
         p.address = true;
+        p.vector = ti.kind == TY_VECTOR;
         p.whole = whole && ti.cls == C_XMM;
-        for (u32 at = 0; at < ti.cell; at += 16) {
+        u32 bytes = part_bytes(c, t, whole);
+        for (u32 at = 0; at < bytes; at += 16) {
             p.offset = offset + at;
-            p.size = min_of(ti.cell - at, 16u);
+            p.size = min_of(bytes - at, 16u);
             out->push(p);
         }
         return;
@@ -66,6 +87,77 @@ void add_parts(FnCg* c, u32 arg, u32 offset, TypeId t, bool whole, Array<Part>* 
     }
     p.fp = ti.cls == C_XMM;
     out->push(p);
+}
+
+// Gives each part its register or its place on the stack. Returns how many slots of the stack the
+// arguments take, the four of the registers included.
+u32 place_parts(u32 cconv, Array<Part>* parts) {
+    if (cconv != CC_VECTORCALL) {
+        for (u32 n = 0; n < parts->count; n++) {
+            Part* p = &(*parts)[n];
+            p->slot = n;
+            p->reg = n >= 4 ? NO_REG : p->fp ? ARG_XMM[n] : ARG_GPR[n];
+        }
+        return parts->count;
+    }
+    // (As LLVM does it: `taken` are the xmm registers used, or passed over because an argument at
+    // their position is elsewhere; `full` are those that do hold one.)
+    u32 gprs = 0, taken = 0, full = 0, slots = 4;
+    for (Part& p : *parts) {
+        p.reg = NO_REG;
+        bool vector = p.fp || p.vector;
+        u32 next = static_cast<u32>(std::countr_one(taken));
+        if (vector) {
+            if (p.hva != 1) {
+                if (gprs < 4) gprs++;
+                if (next < 6) {
+                    taken |= 1u << next;
+                    if (next >= 4) slots++;
+                    if (!p.hva) {
+                        full |= 1u << next;
+                        p.reg = static_cast<Reg>(XMM0 + next);
+                        p.fp = true;
+                        p.address = false;
+                        continue;
+                    }
+                }
+            }
+            if (p.hva) continue;
+        } else if (gprs == 4 && next < 6) {
+            taken |= 1u << next;
+        }
+        if (!p.fp && gprs < 4) {
+            taken |= 1u << gprs;
+            p.reg = ARG_GPR[gprs++];
+        } else {
+            p.slot = slots++;
+        }
+    }
+    for (Part& p : *parts) {
+        if (!p.hva) continue;
+        u32 next = static_cast<u32>(std::countr_one(full));
+        full |= 1u << next;
+        p.reg = static_cast<Reg>(XMM0 + next);
+        p.fp = true;
+        p.address = false;
+    }
+    return slots;
+}
+
+// An argument that is a homogeneous vector aggregate, which only __vectorcall knows.
+bool is_hva(FnCg* c, u32 cconv, TypeId t, u32 attrs) {
+    return cconv == CC_VECTORCALL && attrs && (c->m->param_attrs[attrs].flags & PA_INREG) && type_info(c, t).kind == TY_STRUCT;
+}
+// The parts of one: false when they are not that, or are more than there are registers.
+bool mark_hva(Array<Part>* parts, u32 first) {
+    for (u32 n = first; n < parts->count; n++) {
+        Part* p = &(*parts)[n];
+        if (!p->fp && !p->vector) return false;
+        p->hva = n == first ? 2 : 1;
+    }
+    u32 all = 0;
+    for (const Part& p : *parts) all += p.hva != 0;
+    return all <= 6;
 }
 
 // Which registers a value is returned in. False: through memory the caller names.
@@ -89,9 +181,10 @@ bool return_parts(FnCg* c, TypeId t, u32 offset, u32* gprs, u32* xmms, Array<Ret
     }
     if (ti.kind == TY_VECTOR && c->m->types[t].count == 1) return return_parts(c, c->m->types[t].elem, offset, gprs, xmms, out);
     if (ti.kind == TY_VECTOR || (ti.kind == TY_INT && ti.bits == 128)) {
-        for (u32 at = 0; at < ti.cell; at += 16) {
+        u32 bytes = part_bytes(c, t, offset == 0);
+        for (u32 at = 0; at < bytes; at += 16) {
             if (*xmms == 4) return false;
-            out->push(ReturnPart{offset + at, t, min_of(ti.cell - at, 16u), vector[(*xmms)++]});
+            out->push(ReturnPart{offset + at, t, min_of(bytes - at, 16u), vector[(*xmms)++]});
         }
         return true;
     }
@@ -112,23 +205,27 @@ bool return_parts(FnCg* c, TypeId t, u32 offset, u32* gprs, u32* xmms, Array<Ret
     return true;
 }
 
+// A vector of `size` bytes (a power of two), at the bottom of an xmm register.
 void load_part16(FnCg* c, Reg to, const Mem& m, u32 size) {
-    // (All 16 bytes are there: a cell is at least that, but for an i128 in the middle of nothing.)
-    if (size == 8) x_rm(&c->a, X_MOVSD, to, m);
-    else x_rm(&c->a, X_MOVUPS, to, m);
+    if (size >= 4) {
+        x_load(&c->a, size, to, m);
+        return;
+    }
+    x_rm(&c->a, size == 1 ? X_MOVZX8 & ~static_cast<Enc>(E_BRM) : X_MOVZX16, SCRATCH, m);
+    x_rr(&c->a, X_MOVD_TO_XMM, to, SCRATCH);
+}
+void store_part16(FnCg* c, const Mem& m, Reg from, u32 size) {
+    if (size >= 4) {
+        x_store(&c->a, size, m, from);
+        return;
+    }
+    x_rr(&c->a, X_MOVD_FROM_XMM, from, SCRATCH);
+    mov_mr(&c->a, size, m, SCRATCH);
 }
 
-const char* convention_not_done(FnCg* c, u32 cconv, TypeId fn_type) {
-    if (cconv == 80) {
-        const Type& type = c->m->types[fn_type];
-        for (u64 k = 0; k < type.count; k++) {
-            u8 cls = type_info(c, c->m->type_members[static_cast<u32>(type.elem + k)]).cls;
-            if (cls == C_XMM || cls == C_MEM) return "__vectorcall with vector or floating-point arguments";
-        }
-        return nullptr;
-    }
-    // C, fast, cold, tail, win64, and the C++ and stdcall ones of x86, which mean nothing here.
-    if (cconv == 0 || cconv == 8 || cconv == 9 || cconv == 18 || cconv == 64 || cconv == 65 || cconv == 70 || cconv == 79) return nullptr;
+const char* convention_not_done(u32 cconv) {
+    // C, fast, cold, tail, vectorcall, win64, and the C++ and stdcall ones of x86, which mean nothing here.
+    if (cconv == CC_VECTORCALL || cconv == 0 || cconv == 8 || cconv == 9 || cconv == 18 || cconv == 64 || cconv == 65 || cconv == 70 || cconv == 79) return nullptr;
     return "a calling convention other than the usual ones";
 }
 
@@ -170,8 +267,13 @@ u32 outgoing_size(FnCg* c) {
                 }
                 calls = true;
                 parts.clear();
-                for (u32 k = 0; k < call->arg_count; k++) add_parts(c, k, 0, args[k].type, true, &parts);
-                most = max_of(most, parts.count + returns_in_memory(c, inst.type));
+                if (returns_in_memory(c, inst.type)) parts.push(Part{});
+                for (u32 k = 0; k < call->arg_count; k++) {
+                    u32 first = parts.count;
+                    add_parts(c, k, 0, args[k].type, true, &parts);
+                    if (is_hva(c, call->cconv, args[k].type, args[k].attrs) && !mark_hva(&parts, first)) cg_fail(c, "an aggregate of vectors that has no registers");
+                }
+                most = max_of(most, place_parts(call->cconv, &parts));
                 break;
             }
             case OP_FREM: calls = true; break;
@@ -209,7 +311,7 @@ void gen_call(FnCg* c, u32 i, const Inst& inst) {
         gen_intrinsic(c, i, inst, call, args, which);
         return;
     }
-    if (const char* why = convention_not_done(c, call->cconv, call->fn_type)) {
+    if (const char* why = convention_not_done(call->cconv)) {
         cg_fail(c, "%s", why);
         return;
     }
@@ -219,13 +321,16 @@ void gen_call(FnCg* c, u32 i, const Inst& inst) {
     parts.init(c->scratch);
     if (hidden) {
         Part p = {};
-        p.arg = ~0u;
+        p.arg = IN_MEMORY;
         parts.push(p);
     }
     for (u32 k = 0; k < call->arg_count; k++) {
         if (args[k].attrs && (m->param_attrs[args[k].attrs].flags & (PA_INALLOCA | PA_PREALLOCATED | PA_NEST))) cg_fail(c, "an inalloca, preallocated or nest argument");
+        u32 first = parts.count;
         add_parts(c, k, 0, args[k].type, true, &parts);
+        if (is_hva(c, call->cconv, args[k].type, args[k].attrs)) mark_hva(&parts, first);
     }
+    place_parts(call->cconv, &parts);
 
     // What is passed by address is copied first (the callee may change it); then where each part is.
     enum : u8 { AT_REG, AT_MEM, AT_OPERAND, AT_ADDRESS };
@@ -251,7 +356,7 @@ void gen_call(FnCg* c, u32 i, const Inst& inst) {
     };
     for (u32 n = 0; n < parts.count; n++) {
         const Part& p = parts[n];
-        if (p.arg == ~0u) {
+        if (p.arg == IN_MEMORY) {
             hidden_mem = def_mem(c, i);
             sources[n].kind = AT_ADDRESS;
             sources[n].mem = hidden_mem;
@@ -284,10 +389,11 @@ void gen_call(FnCg* c, u32 i, const Inst& inst) {
     };
 
     // The stack arguments, one at a time.
-    for (u32 n = 4; n < parts.count; n++) {
+    for (u32 n = 0; n < parts.count; n++) {
         const Part& p = parts[n];
-        Mem to = must_tail ? incoming_mem(c, n) : mem_base(RSP, static_cast<i32>(8 * n));
-        const TyInfo ti = p.arg == ~0u ? type_info(c, T_PTR) : type_info(c, p.type);
+        if (p.reg != NO_REG) continue;
+        Mem to = must_tail ? incoming_mem(c, p.slot) : mem_base(RSP, static_cast<i32>(8 * p.slot));
+        const TyInfo ti = p.arg == IN_MEMORY ? type_info(c, T_PTR) : type_info(c, p.type);
         if (sources[n].kind == AT_ADDRESS) {
             lea(a, SCRATCH, sources[n].mem);
             mov_mr(a, 8, to, SCRATCH);
@@ -313,9 +419,8 @@ void gen_call(FnCg* c, u32 i, const Inst& inst) {
     // The callee, when it is an address that is computed: in rax, which passes nothing.
     u32 callee_symbol = op_kind(call->callee) == OPK_GLOBAL ? op_payload(call->callee) : 0;
     bool direct = callee_symbol && (symbol_is_plain(c, callee_symbol) || m->symbols[callee_symbol].dll == DLL_IMPORT);
-    u32 in_registers = min_of(parts.count, 4u);
-    for (u32 n = 0; n < in_registers; n++) {
-        if (parts[n].arg != ~0u && sources[n].kind == AT_REG) sources[n] = source_of(args[parts[n].arg].value, parts[n].type);
+    for (u32 n = 0; n < parts.count; n++) {
+        if (parts[n].reg != NO_REG && parts[n].arg != IN_MEMORY && sources[n].kind == AT_REG) sources[n] = source_of(args[parts[n].arg].value, parts[n].type);
     }
     Source callee = {};
     callee.kind = AT_OPERAND;
@@ -329,13 +434,16 @@ void gen_call(FnCg* c, u32 i, const Inst& inst) {
 
     // From register to register, all at once.
     struct Move { Reg to, from; };
-    Move moves[5] = {};
+    Move moves[8] = {};
     u32 move_count = 0;
     auto add_move = [&](Reg to, Reg from) {
         if (to != from) moves[move_count++] = Move{to, from};
     };
-    for (u32 n = 0; n < in_registers; n++) {
-        if (sources[n].kind == AT_REG) add_move(parts[n].fp ? ARG_XMM[n] : ARG_GPR[n], sources[n].reg);
+    bool uses_xscratch = false;
+    for (u32 n = 0; n < parts.count; n++) {
+        if (parts[n].reg == NO_REG) continue;
+        if (sources[n].kind == AT_REG) add_move(parts[n].reg, sources[n].reg);
+        uses_xscratch |= parts[n].reg == XSCRATCH;
     }
     if (!direct && callee.kind == AT_REG) add_move(RAX, callee.reg);
     auto move = [&](Reg to, Reg from) {
@@ -355,6 +463,20 @@ void gen_call(FnCg* c, u32 i, const Inst& inst) {
         }
         if (found) continue;
         // A ring: one of them steps aside.
+        if (is_xmm(moves[0].from) && uses_xscratch) {
+            // (Where there may be no room for it, two change places: what was in `to` is now in `from`.)
+            Reg to = moves[0].to, from = moves[0].from;
+            x_rr(a, X_XORPS, to, from);
+            x_rr(a, X_XORPS, from, to);
+            x_rr(a, X_XORPS, to, from);
+            moves[0] = moves[--move_count];
+            for (u32 k = 0; k < move_count; k++) moves[k].from = moves[k].from == to ? from : moves[k].from == from ? to : moves[k].from;
+            for (u32 k = 0; k < move_count;) {
+                if (moves[k].from == moves[k].to) moves[k] = moves[--move_count];
+                else k++;
+            }
+            continue;
+        }
         Reg aside = is_xmm(moves[0].from) ? XSCRATCH : SCRATCH;
         move(aside, moves[0].from);
         Reg was = moves[0].from;
@@ -363,12 +485,14 @@ void gen_call(FnCg* c, u32 i, const Inst& inst) {
         }
     }
     // Then what comes from memory or is made here, which needs no register but its own.
-    for (u32 n = 0; n < in_registers; n++) {
+    for (u32 n = 0; n < parts.count; n++) {
         const Part& p = parts[n];
-        Reg to = p.fp ? ARG_XMM[n] : ARG_GPR[n];
+        if (p.reg == NO_REG) continue;
+        Reg to = p.reg;
         c->locked = c->taken = ~0u & ~reg_bit(to);
         if (sources[n].kind == AT_ADDRESS) lea(a, to, sources[n].mem);
         else if (sources[n].kind == AT_MEM && p.whole) x_load(a, type_info(c, p.type).size, to, sources[n].mem);
+        else if (sources[n].kind == AT_MEM && p.vector) load_part16(c, to, sources[n].mem, p.size);
         else if (sources[n].kind == AT_MEM) load_scalar(c, to, sources[n].mem, p.type);
         else if (sources[n].kind == AT_OPERAND) load_to(c, to, args[p.arg].value, p.type);
         if (u32 extend = extension(p)) extend_reg(c, to, to, type_info(c, p.type).bits, extend == PA_SIGNEXT, 4);
@@ -377,7 +501,7 @@ void gen_call(FnCg* c, u32 i, const Inst& inst) {
     if (!direct && callee.kind == AT_OPERAND) load_to(c, RAX, call->callee, T_PTR);
     if (m->types[call->fn_type].flags & TYF_VARARG) {
         // (The callee does not know which arguments are floating point, so it looks in the general ones.)
-        for (u32 n = 0; n < in_registers; n++) {
+        for (u32 n = 0; n < min_of(parts.count, 4u); n++) {
             if (parts[n].fp) x_rr(a, X_MOVD_FROM_XMM | E_W, ARG_XMM[n], ARG_GPR[n]);
         }
     }
@@ -417,7 +541,7 @@ void gen_call(FnCg* c, u32 i, const Inst& inst) {
         Mem to = def_mem(c, i);
         for (const ReturnPart& p : returned) {
             Mem at = mem_plus(to, static_cast<i32>(p.offset));
-            if (p.size) x_store(a, p.size, at, p.reg);
+            if (p.size) store_part16(c, at, p.reg, p.size);
             else store_scalar(c, at, p.reg, p.type);
         }
     }
@@ -468,7 +592,7 @@ void gen_arguments(FnCg* c) {
     Asm* a = &c->a;
     Module* m = c->m;
     const Symbol& symbol = m->symbols[c->f->symbol];
-    if (const char* why = convention_not_done(c, c->f->cconv, symbol.type)) {
+    if (const char* why = convention_not_done(c->f->cconv)) {
         cg_fail(c, "%s", why);
         return;
     }
@@ -480,7 +604,7 @@ void gen_arguments(FnCg* c) {
     c->sret_hidden = returns_in_memory(c, returned);
     if (c->sret_hidden) {
         Part p = {};
-        p.arg = ~0u;
+        p.arg = IN_MEMORY;
         parts.push(p);
     }
     for (u32 k = 0; k < c->f->arg_count; k++) {
@@ -491,8 +615,11 @@ void gen_arguments(FnCg* c) {
             c->sret_slot = frame_alloc(c, 8, 8);
             mov_mr(a, 8, frame_mem(c, c->sret_slot), ARG_GPR[parts.count]);
         }
+        u32 first = parts.count;
         add_parts(c, k, 0, arg.type, true, &parts);
+        if (is_hva(c, c->f->cconv, arg.type, arg.a) && !mark_hva(&parts, first)) cg_fail(c, "an aggregate of vectors that has no registers");
     }
+    place_parts(c->f->cconv, &parts);
     c->arg_slots = parts.count;
     if (c->sret_hidden) {
         c->sret_slot = frame_alloc(c, 8, 8);
@@ -505,19 +632,20 @@ void gen_arguments(FnCg* c) {
             x_rm(a, X_MOVUPS_ST, ARG_XMM[n], frame_mem(c, c->forward_slot + static_cast<i32>(32 + 16 * n)));
         }
     }
-    u32 in_registers = min_of(parts.count, 4u);
     // First what is in registers and stays there or goes to a home of its own: that needs no other register.
-    u32 pending = 0;
-    for (u32 n = 0; n < in_registers; n++) {
+    u32 pending = 0, in_xscratch = ~0u;
+    for (u32 n = 0; n < parts.count; n++) {
         const Part& p = parts[n];
-        if (p.arg == ~0u || c->values[p.arg].uses == 0) continue;
-        Reg from = p.fp ? ARG_XMM[n] : ARG_GPR[n];
+        if (p.reg == NO_REG || p.arg == IN_MEMORY || c->values[p.arg].uses == 0) continue;
+        Reg from = p.reg;
         if (p.address) {
             pending |= reg_bit(from);
             continue;
         }
         if (!p.whole) {
-            store_scalar(c, mem_plus(def_mem(c, p.arg), static_cast<i32>(p.offset)), from, p.type);
+            Mem to = mem_plus(def_mem(c, p.arg), static_cast<i32>(p.offset));
+            if (p.vector) store_part16(c, to, from, p.size);
+            else store_scalar(c, to, from, p.type);
             continue;
         }
         Value* v = &c->values[p.arg];
@@ -527,18 +655,28 @@ void gen_arguments(FnCg* c) {
             else mov_rr(a, v->size, home, from);
             continue;
         }
+        if (from == XSCRATCH) {
+            in_xscratch = p.arg;
+            continue;
+        }
         c->owner[from] = p.arg + 1;
         v->reg = from;
         def_done(c, p.arg);
     }
+    if (in_xscratch != ~0u) {
+        // (No value may stay there; one of those before it moves to the frame if it must.)
+        c->locked = c->taken = pending;
+        x_rr(a, X_MOVAPS, def_reg(c, in_xscratch), XSCRATCH);
+        def_done(c, in_xscratch);
+    }
     for (u32 n = 0; n < parts.count; n++) {
         const Part& p = parts[n];
-        if (p.arg == ~0u || c->values[p.arg].uses == 0 || (n < 4 && !p.address)) continue;
+        if (p.arg == IN_MEMORY || c->values[p.arg].uses == 0 || (p.reg != NO_REG && !p.address)) continue;
         c->locked = c->taken = pending;
         Value* v = &c->values[p.arg];
         if (p.address) {
-            Reg from = n < 4 ? ARG_GPR[n] : take_g(c);
-            if (n >= 4) mov_rm(a, 8, from, incoming_mem(c, n));
+            Reg from = p.reg != NO_REG ? p.reg : take_g(c);
+            if (p.reg == NO_REG) mov_rm(a, 8, from, incoming_mem(c, p.slot));
             if (p.whole) {
                 Reg to = def_reg(c, p.arg);
                 x_rm(a, X_MOVUPS, to, mem_base(from, 0));
@@ -546,14 +684,14 @@ void gen_arguments(FnCg* c) {
             } else {
                 copy_mem(c, mem_plus(def_mem(c, p.arg), static_cast<i32>(p.offset)), mem_base(from, 0), p.size);
             }
-            if (n < 4) pending &= ~reg_bit(from);
+            pending &= ~reg_bit(from);
         } else if (p.whole) {
             Reg to = def_reg(c, p.arg);
-            x_load(a, v->size, to, incoming_mem(c, n));
+            x_load(a, v->size, to, incoming_mem(c, p.slot));
             def_done(c, p.arg);
         } else {
             Reg via = p.fp ? XSCRATCH : take_g(c);
-            x_load(a, type_info(c, p.type).size, via, incoming_mem(c, n));
+            x_load(a, type_info(c, p.type).size, via, incoming_mem(c, p.slot));
             store_scalar(c, mem_plus(def_mem(c, p.arg), static_cast<i32>(p.offset)), via, p.type);
         }
     }

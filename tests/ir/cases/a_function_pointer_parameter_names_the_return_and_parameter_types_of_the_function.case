@@ -1,0 +1,15 @@
+// "template <auto> class X;" with a partial specialization "template <class R, class... A,
+// R (*F)(A...)> class X<F>" takes R and A from the type of the function given.
+template <auto>
+class X;
+
+template <typename R, typename... A, R (*F)(A...)>
+class X<F> {
+public:
+    static R call(A... args) { return (*F)(args...); }
+};
+
+int add(int a, int b) { return a + b; }
+double scale(double v) { return v * 2; }
+
+int run() { return X<&add>::call(3, 4) * 100 + static_cast<int>(X<&scale>::call(1.5)); }

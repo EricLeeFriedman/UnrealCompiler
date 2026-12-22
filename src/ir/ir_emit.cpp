@@ -13352,7 +13352,39 @@ Val delete_expr(Emit* e, u32 node) {
     bool by_table = false;
     u32 table_slot = 0;
     u64 table_at = 0;
-    if (canonical_type(s, held).kind == TypeKind::Builtin && canonical_type(s, held).builtin == Builtin::Void) return fail(e, "delete of a pointer to void");
+    // (A pointer to void, or to a class that is only declared: what clang warns of and then gives to
+    // the global operator delete, with no size and no destructor.)
+    bool unknown_type = canonical_type(s, held).kind == TypeKind::Builtin && canonical_type(s, held).builtin == Builtin::Void;
+    if (is_class && !unknown_type) {
+        Why incomplete = Why::None;
+        u64 ignored_size = 0;
+        u32 ignored_align = 0;
+        unknown_type = !sema_size_align(s, held, &ignored_size, &ignored_align, &incomplete) && incomplete == Why::Incomplete;
+    }
+    if (unknown_type) {
+        Val pointer = through ? converted : rvalue(e, n.first);
+        if (e->why != nullptr) return Val{};
+        ensure_block(e);
+        Str there = temp_name(e);
+        u32 yes = e->labels++;
+        u32 end = e->labels++;
+        putf(e->out, "  %.*s = icmp ne ptr %.*s, null\n", S(there), S(pointer.text));
+        branch_if(e, there, yes, end);
+        begin_block(e, yes);
+        if (is_array) {
+            putf(e->out, "  call void @\"??_V@YAXPEAX@Z\"(ptr %.*s)\n", S(pointer.text));
+            e->m->uses_delete_array = true;
+        } else {
+            putf(e->out, "  call void @\"??3@YAXPEAX@Z\"(ptr %.*s)\n", S(pointer.text));
+            e->m->uses_delete_plain = true;
+        }
+        branch(e, end);
+        begin_block(e, end);
+        Val v = {};
+        v.type = type_builtin(s, Builtin::Void);
+        v.scalar = Scalar{kVoid, 0, false};
+        return v;
+    }
     // (A pointer to an array, "delete[] p" of "int (*)[4]": an array of arrays of numbers, which
     // nothing ends.)
     // ("delete[]" of a pointer to arrays of a class, "X const (*)[4]": the objects of the class

@@ -68,6 +68,12 @@ class PlanTests(unittest.TestCase):
             self.assertEqual(listing.read_text().split("\t")[1].strip() + ".ll", front["ProducedItems"][0])
             json.dumps(out)
 
+    def test_llvm_step_takes_the_compile_s_instruction_sets(self):
+        sets = full_build.instruction_set_flags
+        self.assertEqual(sets(["-msse4.2", "-mwaitpkg", "-Xclang", "-mno-constructor-aliases", "-mllvm", "-x", "/arch:AVX2", "-mwaitpkg"]),
+                         ["-mwaitpkg", "-march=haswell"])
+        self.assertEqual(sets(["/c", "/O2", "/arch:SSE2"]), [])
+
     def test_frontend_pass_keeps_generated_headers_not_pchs(self):
         actions = [
             action(1, "Compile", CLANG_CL, "/c /YcSharedPCH.h Core.cpp", ["X/SharedPCH.h.obj"]),

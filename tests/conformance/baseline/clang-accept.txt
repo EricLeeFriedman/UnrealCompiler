@@ -417,6 +417,7 @@ SemaCXX/err-missing-noreturn-2.cpp
 SemaCXX/format-strings-0x-nopedantic.cpp
 SemaCXX/friend-out-of-line.cpp
 SemaCXX/funcdname.cpp
+SemaCXX/gh53815.cpp
 SemaCXX/gh84473.cpp
 SemaCXX/gnu-case-ranges.cpp
 SemaCXX/gnu-flags.cpp

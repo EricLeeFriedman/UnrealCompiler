@@ -12320,6 +12320,11 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
             QualType target = node_type(t, n.first);
             // (To void, "decltype(AppendChar(Char), (void)0)": any value, discarded.)
             if (is_static && target != 0 && !is_unresolved(s, target) && canonical_type(s, target).kind == TypeKind::Builtin && canonical_type(s, target).builtin == Builtin::Void) return 1;
+            // (Not from an object whose explicit and implicit conversion functions to it are found alike: ambiguous.)
+            if (is_static && target != 0 && !is_unresolved(s, target) && canonical_type(s, from.type).kind == TypeKind::Record &&
+                canonical_type(s, target).kind != TypeKind::Record && class_conversion_ambiguous(s, from.type, target)) {
+                return 0;
+            }
             if (is_static && target != 0 && !is_unresolved(s, target) && canonical_type(s, target).kind != TypeKind::Record && expr_converts(s, from, target) == 1) return 1;
             // (A number or a pointer from an object of a class, by a conversion function to it,
             // an explicit one too: "static_cast<uint64_t>(n)" of _Signed128.)

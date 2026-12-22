@@ -1631,6 +1631,7 @@ CodeGenCXX/mangle-alignof.cpp
 CodeGenCXX/mangle-class-nttp.cpp
 CodeGenCXX/mangle-cxx2a.cpp
 CodeGenCXX/mangle-exception-spec.cpp
+CodeGenCXX/mangle-exprs.cpp
 CodeGenCXX/mangle-extern-local.cpp
 CodeGenCXX/mangle-extreme.cpp
 CodeGenCXX/mangle-lambdas-cxx14.cpp

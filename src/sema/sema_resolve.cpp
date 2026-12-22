@@ -1669,7 +1669,10 @@ bool is_grouping(Reader* r) {
     if (t.kind == Tok::LSquare && n + 1 < r->end && tok_is(s, n + 1, Tok::LSquare)) return true;
     u32 close = skip_group(s, r->pos, r->end);
     if (r->name_tok > r->pos && r->name_tok < close) return true;
-    if (t.kind == Tok::Identifier && t.reserved == 0 && close == n + 2 && close <= r->end && s->p->tok_ref.data[n] == 0 && !is_unresolved_name_ahead(s, close, r->end)) {
+    // (Or one that names a variable, "int f(int (a))" in a function with a variable "a": no type.)
+    u32 found = t.kind == Tok::Identifier && n < s->p->tok_ref.count ? s->p->tok_ref.data[n] : 0;
+    bool variable = found != 0 && (s->p->decls.data[found].kind == DeclKind::Var || s->p->decls.data[found].kind == DeclKind::Param);
+    if (t.kind == Tok::Identifier && t.reserved == 0 && close == n + 2 && close <= r->end && (s->p->tok_ref.data[n] == 0 || variable) && !is_unresolved_name_ahead(s, close, r->end)) {
         // "void f(auto (x))": a name that no declaration is found for, where a parameter's type
         // would be one: it is the declaration's own name, in parentheses.
         return true;

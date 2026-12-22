@@ -38,6 +38,7 @@ abi/empty30.C
 abi/guard2.C
 abi/guard3.C
 abi/lambda-capture1.C
+abi/lambda-tpl1-18.C
 abi/local1-a.cc
 abi/mangle21.C
 abi/no_unique_address2.C
@@ -656,6 +657,7 @@ cpp0x/fntmpdefarg4.C
 cpp0x/fntmpdefarg4a.C
 cpp0x/fntmpdefarg6.C
 cpp0x/fntmpdefarg7.C
+cpp0x/fntmpdefarg8.C
 cpp0x/fntmpdefarg9.C
 cpp0x/forw_enum1.C
 cpp0x/forw_enum11.C
@@ -1373,6 +1375,7 @@ cpp0x/variadic-ttp2.C
 cpp0x/variadic-ttp4.C
 cpp0x/variadic-ttp5.C
 cpp0x/variadic-ttp6.C
+cpp0x/variadic-ttp7.C
 cpp0x/variadic-ttp8.C
 cpp0x/variadic-ttp9.C
 cpp0x/variadic-unify-2.C
@@ -1501,6 +1504,7 @@ cpp0x/vt-59361.C
 cpp0x/vt-59978.C
 cpp0x/vt-59988.C
 cpp0x/vt-62276.C
+cpp0x/vt-65071.C
 cpp0x/vt-65790.C
 cpp0x/warn_cxx0x2.C
 cpp0x/warn_cxx0x3.C
@@ -2447,6 +2451,7 @@ cpp2a/is-constant-evaluated6.C
 cpp2a/is-constant-evaluated7.C
 cpp2a/is-constant-evaluated9.C
 cpp2a/lambda-generic-ttp1.C
+cpp2a/lambda-generic-ttp2.C
 cpp2a/lambda-generic-variadic20.C
 cpp2a/lambda-generic11.C
 cpp2a/lambda-generic5.C
@@ -2516,6 +2521,7 @@ cpp2a/nontype-class47.C
 cpp2a/nontype-class48.C
 cpp2a/nontype-class5.C
 cpp2a/nontype-class50.C
+cpp2a/nontype-class52.C
 cpp2a/nontype-class52a.C
 cpp2a/nontype-class53.C
 cpp2a/nontype-class54.C
@@ -2932,8 +2938,11 @@ ext/vector27.C
 ext/vector29.C
 ext/vector3.C
 ext/vector31.C
+ext/vector32.C
+ext/vector32a.C
 ext/vector33.C
 ext/vector4.C
+ext/vector40.C
 ext/vector42.C
 ext/vector5.C
 ext/vector7.C
@@ -3552,6 +3561,7 @@ rtti/pr109042.C
 rtti/typeid13.C
 sso-1.C
 sso-2.C
+tc1/dr101.C
 tc1/dr135.C
 tc1/dr159.C
 tc1/dr161.C
@@ -4930,6 +4940,7 @@ warn/Wsequence-point-1.C
 warn/Wsequence-point-2.C
 warn/Wsequence-point-3.C
 warn/Wsequence-point-4.C
+warn/Wsequence-point-5.C
 warn/Wsequence-point-pr18050.C
 warn/Wshadow-10.C
 warn/Wshadow-11.C
@@ -5120,6 +5131,7 @@ warn/Wuse-after-free5.C
 warn/Wuseless-cast.C
 warn/Wuseless-cast2.C
 warn/Wuseless-cast3.C
+warn/Wvexing-parse.C
 warn/Wvexing-parse2.C
 warn/Wvexing-parse5.C
 warn/Wvexing-parse7.C

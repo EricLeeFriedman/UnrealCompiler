@@ -1620,6 +1620,9 @@ bool deduce_from_argument(Deduction* d, QualType param, const Expr& arg) {
         Entity stack[64] = {};
         u32 count = 0;
         stack[count++] = Entity{fct.a, fct.d};
+        // (More than one base that deduces differently: no deduction, [temp.deduct.call]/4.3.)
+        TArg first_found[kMaxParams];  // plain-data-ok: copied from the slots when a base deduces
+        bool found = false;
         for (u32 next = 0; next < count; ++next) {
             u32 def = 0;
             u32 env = 0;
@@ -1627,16 +1630,28 @@ bool deduce_from_argument(Deduction* d, QualType param, const Expr& arg) {
             if (!class_pattern(s, stack[next].decl, stack[next].inst, &def, &env, &why)) continue;
             const BaseSpec* bases = nullptr;
             u32 base_count = 0;
-            if (!class_bases(s, def, env, &bases, &base_count, &why)) return false;
+            if (!class_bases(s, def, env, &bases, &base_count, &why)) {
+                if (found) std::memcpy(static_cast<void*>(d->slots), first_found, sizeof(first_found));
+                return found;
+            }
             for (u32 i = 0; i < base_count; ++i) {
                 if (bases[i].decl == pct.a || (any_template && bases[i].inst != 0)) {
                     QualType base = type_record(s, bases[i].decl, bases[i].inst) | quals;
-                    if (deduce_type(d, pattern, pointers ? type_pointer(s, base) | qt_quals(from) : base, 0)) return true;
+                    bool ok = deduce_type(d, pattern, pointers ? type_pointer(s, base) | qt_quals(from) : base, 0);
+                    if (ok && !found) {
+                        found = true;
+                        std::memcpy(static_cast<void*>(first_found), d->slots, sizeof(first_found));
+                    } else if (ok && std::memcmp(first_found, d->slots, sizeof(first_found)) != 0) {
+                        std::memcpy(static_cast<void*>(d->slots), saved, sizeof(saved));
+                        return false;
+                    }
                     std::memcpy(static_cast<void*>(d->slots), saved, sizeof(saved));
                 }
                 if (count < 64) stack[count++] = Entity{bases[i].decl, bases[i].inst};
             }
         }
+        if (found) std::memcpy(static_cast<void*>(d->slots), first_found, sizeof(first_found));
+        return found;
     }
     return false;
 }

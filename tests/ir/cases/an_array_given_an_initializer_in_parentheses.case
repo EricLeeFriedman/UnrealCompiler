@@ -1,0 +1,13 @@
+// C++20 initializes an array from a parenthesized list as it would from a braced one
+// (P0960): "int a[3](1, 2)" is {1, 2, 0}, and each element of "A g[1]({{1, 1}})" is made from its item.
+struct pair_of { int i, j; };
+struct holder {
+    pair_of s;
+    constexpr holder(pair_of e) : s(e) {}
+};
+
+int run() {
+    int a[3](1, 2);
+    holder g[2]({{3, 4}}, {{5, 6}});
+    return a[0] + a[1] * 10 + a[2] * 100 + g[0].s.i * 1000 + g[1].s.j * 10000;
+}

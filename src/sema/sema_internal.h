@@ -1158,6 +1158,8 @@ bool template_function_for(Sema* s, u32 found, u32 found_inst, QualType wanted, 
 // __is_enum(T) and the like: the TypeTrait node's value.
 bool eval_type_trait(Sema* s, u32 node, Env env, Value* out, Why* why);
 bool class_copy_deleted_by_members(Sema* s, u32 decl, u32 inst);
+// Whether the function chosen takes a by-value parameter of a class that the lvalue given cannot be copied to.
+bool by_value_copy_impossible(Sema* s, const OverloadResult& r, const Expr* args, u32 argc);
 bool class_implicit_copy_deleted(Sema* s, u32 decl, u32 inst);
 // Whether a value of type `source` can be assigned to `target` (a reference type for an lvalue),
 // as __is_assignable says: 1, 0, or -1 where that is not decided.
@@ -1200,6 +1202,8 @@ bool same_inst_args(Sema* s, u32 x, u32 y);
 // Attributes at `tok` ([[...]], __declspec, __attribute__, alignas): the token after them.
 u32 skip_attribute(const Sema* s, u32 tok, u32 end);
 Str ident_text(const Sema* s, u32 ident);
+// The lanes of an ext_vector_type vector that "v.xy" or "v.s01" names (up to 16): false if the name is neither.
+bool vector_swizzle_lanes(Str name, u32 lanes, u32* picked, u32* count);
 // The number a Number token spells, if it is a plain integer.
 bool token_integer(const Sema* s, u32 tok, u64* out);
 

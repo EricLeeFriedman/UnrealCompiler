@@ -14288,6 +14288,30 @@ void end_static_member_temporary(Emit* e, Str place, QualType type) {
 
 void array_into(Emit* e, u32 list, Str to, QualType type) { array_items_into(e, e->s->p->nodes.data[list].first, to, type, false); }
 
+// A vector of `type` at `object` from the list `list`: zeros, then each element in its place.
+void vector_list_into(Emit* e, u32 list, Str object, QualType type) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    Scalar vsc = scalar_of(s, type);
+    QualType element_type = canonical_type(s, type).a;
+    Scalar esc = scalar_of(s, element_type);
+    if (vsc.kind != kVector || (esc.kind != kInt && esc.kind != kFloat)) {
+        fail(e, "a vector of this type");
+        return;
+    }
+    ensure_block(e);
+    putf(e->out, "  store %s zeroinitializer, ptr %.*s, align %u\n", reg_type(vsc), S(object), scalar_align(vsc));
+    u32 index = 0;
+    for (u32 item = p->nodes.data[list].first; item != 0 && e->why == nullptr; item = p->nodes.data[item].next, ++index) {
+        if (index >= vsc.lanes) {
+            fail(e, "a vector with more initializers than elements");
+            return;
+        }
+        Val value = convert(e, rvalue(e, item), element_type & ~kQualMask, false);
+        store(e, value, offset_address(e, object, u64{index} * (esc.bits / 8u)));
+    }
+}
+
 bool takes_elided(Emit* e, u32 item, QualType type);
 u32 list_items_into(Emit* e, u32 first_item, Str to, QualType type, bool elided);
 
@@ -14769,6 +14793,10 @@ u32 list_items_into(Emit* e, u32 first_item, Str to, QualType type, bool elided)
                     return false;
                 }
                 next = array_items_into(e, from, address, field_type, true);
+                return true;
+            }
+            if (canonical_type(s, field_type).kind == TypeKind::Vector && p->nodes.data[from].kind == NodeKind::InitList) {
+                vector_list_into(e, from, address, field_type);
                 return true;
             }
             if (canonical_type(s, field_type).kind == TypeKind::Closure) {
@@ -19330,27 +19358,9 @@ void declare_local_inner(Emit* e, u32 decl, bool made_now) {
     }
     if (canonical_type(s, type).kind == TypeKind::Vector && p->nodes.data[d.init].kind == NodeKind::InitList) {
         // A vector from a list: zeros, then each element in its place.
-        Scalar vsc = scalar_of(s, type);
-        QualType element_type = canonical_type(s, type).a;
-        Scalar esc = scalar_of(s, element_type);
-        if (vsc.kind != kVector || (esc.kind != kInt && esc.kind != kFloat)) {
-            fail(e, "a vector of this type");
-            return;
-        }
         char* vslot = static_cast<char*>(arena_push(e->scratch, 16, 1));
         int vlen = std::snprintf(vslot, 16, "%%v%u", decl);
-        Str object = Str{vslot, static_cast<u64>(vlen)};
-        ensure_block(e);
-        putf(e->out, "  store %s zeroinitializer, ptr %.*s, align %u\n", reg_type(vsc), S(object), scalar_align(vsc));
-        u32 index = 0;
-        for (u32 item = p->nodes.data[d.init].first; item != 0 && e->why == nullptr; item = p->nodes.data[item].next, ++index) {
-            if (index >= vsc.lanes) {
-                fail(e, "a vector with more initializers than elements");
-                return;
-            }
-            Val value = convert(e, rvalue(e, item), element_type & ~kQualMask, false);
-            store(e, value, offset_address(e, object, u64{index} * (esc.bits / 8u)));
-        }
+        vector_list_into(e, d.init, Str{vslot, static_cast<u64>(vlen)}, type);
         return;
     }
     // "T x = a", "T x(a)" and "T x{a}" are the same for these types; "T x{}" is zero.

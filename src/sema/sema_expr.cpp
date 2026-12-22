@@ -10840,12 +10840,19 @@ Expr new_expr(Typer* t, u32 node, u32 depth) {
         // ("new T" with no initializer, judged: void has no object, and a const number, enumeration or
         // pointer is default-initialized, which is ill-formed for it. default_initializable's "::new T".)
         bool initialized = false;
+        bool several = false;
         for (u32 child = s->p->nodes.data[type_node].next; child != 0; child = s->p->nodes.data[child].next) {
             NodeKind ck = s->p->nodes.data[child].kind;
             initialized = initialized || ck == NodeKind::ParenInit || ck == NodeKind::InitList;
+            // ("new int(1, 2)": a number, enumeration or pointer takes one value at most.)
+            several = several || (ck == NodeKind::ParenInit && s->p->nodes.data[child].first != 0 && s->p->nodes.data[s->p->nodes.data[child].first].next != 0);
         }
         const Type made = canonical_type(s, type);
         bool scalar = made.kind == TypeKind::Builtin || made.kind == TypeKind::Pointer || made.kind == TypeKind::Enum;
+        if (scalar && several) {
+            t->invalid = true;
+            return unknown();
+        }
         if ((made.kind == TypeKind::Builtin && made.builtin == Builtin::Void) || (!initialized && scalar && (qt_quals(canonical(s, type)) & kQualConst))) {
             t->invalid = true;
             return unknown();

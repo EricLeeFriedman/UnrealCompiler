@@ -1737,6 +1737,24 @@ QualType read_parameter(Reader* r, u32 start, u32 stop, bool* expands) {
     if (spec == 0) return type_unresolved(s, Why::Syntax, start);
     bool named = false;
     QualType type = read_declarator(&sub, spec, &named);
+    // (GNU's "float __attribute__((vector_size(16))) v": a vector of the number type.)
+    // (Of a type not known, "T __attribute__((vector_size(2 * sizeof(T)))) v": not the type itself.)
+    {
+        u32 size = 0;
+        bool elements = false;
+        bool plain = !is_unresolved(s, type) && canonical_type(s, type).kind == TypeKind::Builtin && canonical_type(s, type).builtin != Builtin::Void;
+        if (read_vector_attribute(s, start, stop, r->env, &size, &elements) && !plain) return type_unresolved(s, Why::Syntax, start);
+        if (plain && read_vector_attribute(s, start, stop, r->env, &size, &elements)) {
+            u32 bytes = size;
+            if (elements) {
+                u64 element = 0;
+                u32 element_align = 0;
+                Why why = Why::None;
+                bytes = sema_size_align(s, type, &element, &element_align, &why) ? static_cast<u32>(element * size) : 0;
+            }
+            type = bytes != 0 ? type_vector(s, type, bytes) : type_unresolved(s, Why::Syntax, start);
+        }
+    }
     if (sub.pos < stop && tok_is(s, sub.pos, Tok::Ellipsis) && sub.pos + 1 == stop) {
         // "int..." is a C variadic function written without a comma; "Ts..." a pack.
         *expands = true;

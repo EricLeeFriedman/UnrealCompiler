@@ -12,7 +12,10 @@
 // as the sysroot's headers lay them out.
 //
 // The loaded program's heap is the host's malloc: it is the program under test that allocates,
-// not this tool (whose own memory is objrun.cpp's arena).
+// not this tool (whose own memory is objrun.cpp's arena). What the program is given is zero: a
+// program that reads memory before writing it (GCC's 941014-2.c prints such a value) then does
+// the same from one run to the next and under every backend, where the host's malloc would hand
+// it whatever was freed last.
 #include "objrun.h"
 
 #if UC_OBJRUN_SUPPORTED
@@ -26,6 +29,7 @@
 #include <cstring>
 #include <ctime>
 #include <emmintrin.h>
+#include <malloc.h>
 #include <sys/time.h>
 #include <unistd.h>
 
@@ -579,17 +583,31 @@ UC_MS int rt_atexit(MsCallback f) {
     return 0;
 }
 
-UC_MS void* rt_malloc(u64 n) { return malloc(n); }
+void* aligned_zeroed(u64 n, u64 align) {
+    u64 size = align_up(n ? n : 1, align);
+    void* p = aligned_alloc(align, size);
+    if (p) memset(p, 0, size);
+    return p;
+}
+
+UC_MS void* rt_malloc(u64 n) { return calloc(1, n); }
 UC_MS void* rt_calloc(u64 n, u64 size) { return calloc(n, size); }
-UC_MS void* rt_realloc(void* p, u64 n) { return realloc(p, n); }
+UC_MS void* rt_realloc(void* p, u64 n) {
+    // (What is added is zero too. The block's whole size counts, not what was asked for.)
+    u64 had = p ? malloc_usable_size(p) : 0;
+    void* q = realloc(p, n);
+    u64 has = q ? malloc_usable_size(q) : 0;
+    if (has > had) memset(static_cast<char*>(q) + had, 0, has - had);
+    return q;
+}
 UC_MS void rt_free(void* p) { free(p); }
-UC_MS void* rt_new(u64 n) { return malloc(n ? n : 1); }
+UC_MS void* rt_new(u64 n) { return calloc(1, n ? n : 1); }
 UC_MS void rt_delete(void* p) { free(p); }
 UC_MS void rt_delete_sized(void* p, u64) { free(p); }
-UC_MS void* rt_new_aligned(u64 n, u64 align) { return aligned_alloc(align, align_up(n ? n : 1, align)); }
+UC_MS void* rt_new_aligned(u64 n, u64 align) { return aligned_zeroed(n, align); }
 UC_MS void rt_delete_aligned(void* p, u64) { free(p); }
 UC_MS void rt_delete_sized_aligned(void* p, u64, u64) { free(p); }
-UC_MS void* rt_aligned_malloc(u64 n, u64 align) { return aligned_alloc(align, align_up(n ? n : 1, align)); }
+UC_MS void* rt_aligned_malloc(u64 n, u64 align) { return aligned_zeroed(n, align); }
 
 UC_MS int rt_abs(int v) { return v < 0 ? -v : v; }
 UC_MS i32 rt_labs(i32 v) { return v < 0 ? -v : v; }
@@ -657,6 +675,7 @@ UC_MS void* rt_bsearch(const void* key, const void* base, u64 count, u64 size, M
 
 UC_MS void* rt_memcpy(void* d, const void* s, u64 n) { return memcpy(d, s, n); }
 UC_MS void* rt_memmove(void* d, const void* s, u64 n) { return memmove(d, s, n); }
+UC_MS void* rt_mempcpy(void* d, const void* s, u64 n) { return static_cast<char*>(memmove(d, s, n)) + n; }
 UC_MS void* rt_memset(void* d, int c, u64 n) { return memset(d, c, n); }
 UC_MS int rt_memcmp(const void* a, const void* b, u64 n) { return memcmp(a, b, n); }
 UC_MS void* rt_memchr(const void* p, int c, u64 n) { return const_cast<void*>(memchr(p, c, n)); }
@@ -877,7 +896,7 @@ const RtSymbol g_symbols[] = {
     UC_SAME(strtoll), UC_SAME(strtoull), UC_F("_strtoi64", rt_strtoll), UC_F("_strtoui64", rt_strtoull), UC_SAME(strtod), UC_SAME(strtof),
     UC_SAME(getenv), UC_SAME(rand), UC_SAME(srand), UC_SAME(qsort), UC_SAME(bsearch),
     // <string.h>, <ctype.h>
-    UC_SAME(memcpy), UC_SAME(memmove), UC_SAME(memset), UC_SAME(memcmp), UC_SAME(memchr), UC_SAME(strlen), UC_SAME(strnlen), UC_SAME(strcpy),
+    UC_SAME(memcpy), UC_SAME(memmove), UC_SAME(mempcpy), UC_SAME(memset), UC_SAME(memcmp), UC_SAME(memchr), UC_SAME(strlen), UC_SAME(strnlen), UC_SAME(strcpy),
     UC_SAME(strncpy), UC_SAME(strcat), UC_SAME(strncat), UC_SAME(strcmp), UC_SAME(strncmp), UC_SAME(strchr), UC_SAME(strrchr), UC_SAME(strstr),
     UC_SAME(strdup), UC_F("_strdup", rt_strdup), UC_SAME(strspn), UC_SAME(strcspn), UC_SAME(strpbrk), UC_SAME(strtok), UC_SAME(strerror),
     UC_F("_errno", rt_errno), UC_SAME(isalpha), UC_SAME(isdigit), UC_SAME(isalnum), UC_SAME(isspace), UC_SAME(isupper), UC_SAME(islower),

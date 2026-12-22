@@ -330,6 +330,7 @@
 20060110-2.c
 20060127-1.c
 20060412-1.c
+20060420-1.c
 20060905-1.c
 20060910-1.c
 20060929-1.c
@@ -1414,6 +1415,7 @@ strct-pack-4.c
 strct-stdarg-1.c
 strct-varg-1.c
 string-opt-17.c
+string-opt-18.c
 string-opt-5.c
 strlen-1.c
 strlen-2.c

@@ -7,7 +7,7 @@
 //
 // How a program sees it:
 //   - Memory is the machine's: a pointer in the program is a real address. Variables are placed in
-//     the loader's image, stack slots (alloca) in the interpreter's own stack.
+//     the loader's image, stack slots (alloca) in a stack of the interpreter's that grows downward.
 //   - Every function of a module has a small piece of machine code, its thunk, whose address is the
 //     function's address. Code that is not interpreted (the runtime's qsort, an object LLVM made)
 //     calls an interpreted function through its thunk, with the Windows x64 calling convention; the
@@ -16,7 +16,7 @@
 //   - A call from interpreted code to interpreted code does not go through machine code.
 //
 // What it does not do: C++ exceptions and SEH (nothing unwinds in ucc-objrun either), threads,
-// inline assembly, integers wider than 128 bits, x86_fp80 and half arithmetic.
+// inline assembly with text, x86_fp80 and half arithmetic.
 //
 // Runs on Linux x86-64 only, where ucc-objrun does.
 #pragma once
@@ -61,6 +61,7 @@ struct InterpModule {
     u32* frame_size;      // by function: bytes of frame, plus one (0: not worked out yet)
     u32* sret_param;      // by function: the parameter (plus one) that is the address of the result
     u8** const_bytes;     // by constant: its bytes, for a constant that is not a scalar
+    const Inst** insts;   // by function: its instructions as they are run, when not the module's own (0)
     InterpType* types;    // by type
     u32 type_capacity;
     u32 first_thunk;      // function f of the module has thunk first_thunk + f - 1
@@ -80,6 +81,7 @@ struct InterpJump {
     u64 activation;  // which activation of which function made it
     void* host;      // that activation's own jump buffer
     u64 stack;       // the interpreter's stack then
+    u64 slots;       // and the program's stack slots
     u32 ip;
     u32 block;
     u32 prev;
@@ -93,8 +95,13 @@ struct Interp {
     u32 thunk_count;
     InterpThunk* thunks;
     u64 thunk_base;
-    Arena stack;   // frames, stack slots and what a call passes
+    Arena stack;   // frames and what a call passes
     Arena memory;  // the tables above, and constants' bytes
+    // The program's stack slots (alloca). They are given out downward, as a machine's stack is: a
+    // program may compare the addresses of two of them (GCC's pr36321.c does).
+    u64 slot_top;        // the lowest slot in use: the next one ends here
+    u64 slot_committed;  // memory is there from here up
+    u64 slot_low;        // and reserved from here
     // The address of a symbol the module does not define. Does not return when there is none.
     u64 (*resolve)(InterpModule* im, u32 symbol);
     u64 gs_base;   // what gs points at: `ptr addrspace(256)` is relative to it

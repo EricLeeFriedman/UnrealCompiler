@@ -46,8 +46,10 @@ stack, anything that is not a scalar by the address of a copy.
 Every instruction of a function has a fixed place for its result in the function's frame, worked
 out the first time the function is called. A scalar of 64 bits or fewer is one 8-byte cell, kept
 with the bits above its width zero. Anything else (a 128-bit integer, a vector, a struct) is kept
-as the bytes it has in memory. Frames, `alloca` memory and the argument copies of a call all come
-from one arena that grows like a stack; nothing is allocated per instruction, block or call.
+as the bytes it has in memory. Frames and the argument copies of a call come from one arena that
+grows like a stack; nothing is allocated per instruction, block or call. `alloca` memory comes
+from a second stack that grows downward, as a machine's does: a later slot has a lower address,
+and a called function's slots are below its caller's, which a few programs look at.
 The interpreter's own code recurses with the program, on the thread's stack, so `ucc-objrun` gives
 itself a 1 GB stack limit before it runs a module.
 
@@ -61,7 +63,8 @@ loop the interpreter does about 190 million instructions a second (EPYC-class se
 ## What it covers
 
 Everything the counted test programs use ([backend-testing.md](../backend-testing.md) has the
-numbers): integers of any width up to 128 bits, `half`, `float` and `double`, vectors, structs
+numbers): integers of any width (those over 128 bits a word at a time, slowly: clang makes an
+`i129` to check a 128-bit multiplication for overflow), `half`, `float` and `double`, vectors, structs
 and arrays as values, the memory and atomic instructions, `switch` and `indirectbr` with block
 addresses, variable arguments, `byval` and `sret` arguments, `musttail` thunks that pass their
 arguments on, `setjmp` and `longjmp`, thread-local variables, `ptr addrspace(256)` (relative to
@@ -69,7 +72,11 @@ arguments on, `setjmp` and `longjmp`, thread-local variables, `ptr addrspace(256
 
 - memory and arithmetic: `memcpy`, `memmove`, `memset`, the overflow and saturating families, bit
   counting and swapping, `fshl` and `fshr`, min and max, `abs`, `fmuladd`, `fma`, rounding, the math
-  functions, `is.fpclass`, `objectsize`, `stacksave` and `stackrestore`, `va_start`, `va_copy`;
+  functions, `is.fpclass`, `objectsize`, `stacksave` and `stackrestore`, `va_start`, `va_copy`,
+  the integer `vector.reduce` family;
+- `llvm.is.constant`, which is false, as LLVM makes it at every level. LLVM then removes what was
+  computed only to ask it, so the interpreter does not run those instructions either:
+  `__builtin_constant_p(p[123456])` reads nothing;
 - `llvm.x86.*`: each is one instruction of the machine the interpreter runs on, so that
   instruction is what runs. A table gives each intrinsic's instruction bytes; the interpreter
   writes them to a page between loads of the arguments and a store of the result, and calls it.
@@ -84,15 +91,19 @@ report it as `unsupported`:
 
 - **Exceptions.** An `invoke` runs as a call. Nothing is unwound, so a `throw` ends the program as
   it does for compiled objects under `ucc-objrun`.
-- **Inline assembly with text**, other than the forms above.
-- **Integers wider than 128 bits**, other than copying them.
+- **Inline assembly with text**, other than the forms above. The text is the machine's, and no
+  reading of the IR gives it a meaning. The conformance suites give a function that holds such
+  assembly to the reference backend and the rest of the program to the interpreter, which calls
+  it like any other compiled code.
+- **Integers wider than 4,032 bits**, other than copying them, and conversions between an
+  integer wider than 128 bits and a floating-point number.
 - **Structured exception handling** (`llvm.localescape`, `llvm.localrecover`).
 - **An intrinsic it has no code for.** The message names it.
 
 It also cannot give the answer the compiled program gives where that answer is not the IR's to
-give: a program that reads memory it never wrote, that depends on how the machine's stack is laid
-out, or that returns `poison`. `tests/conformance/baseline/backend-*.interp.txt` list what
-passes; the programs that do not are named in [backend-testing.md](../backend-testing.md).
+give, as when a function returns `poison`. LLVM's own two levels differ on such a program too,
+and the suites do not count it ([backend-testing.md](../backend-testing.md)).
+`tests/conformance/baseline/backend-*.interp.txt` list what passes.
 
 ## Tests
 

@@ -263,6 +263,377 @@ int depth(int n, volatile int* sink) { *sink = n; return n == 0 ? 0 : 1 + depth(
 int main(void) { volatile int sink = 0; printf("%d\n", depth(10000, &sink)); return 0; }
 """, stdout="10000\n")
 
+case("integers_wider_than_128_bits", r"""
+#include <stdio.h>
+typedef unsigned _BitInt(200) U;
+typedef _BitInt(200) S;
+static void show(const char* what, U v) {
+    printf("%s %02x%016llx%016llx%016llx\n", what, (unsigned)(v >> 192), (unsigned long long)(v >> 128), (unsigned long long)(v >> 64), (unsigned long long)v);
+}
+__attribute__((noinline)) U u_add(U x, U y) { return x + y; }
+__attribute__((noinline)) U u_sub(U x, U y) { return x - y; }
+__attribute__((noinline)) U u_mul(U x, U y) { return x * y; }
+__attribute__((noinline)) U u_div(U x, U y) { return x / y; }
+__attribute__((noinline)) U u_rem(U x, U y) { return x % y; }
+__attribute__((noinline)) S s_div(S x, S y) { return x / y; }
+__attribute__((noinline)) S s_rem(S x, S y) { return x % y; }
+__attribute__((noinline)) U u_shl(U x, int by) { return x << by; }
+__attribute__((noinline)) U u_shr(U x, int by) { return x >> by; }
+__attribute__((noinline)) S s_shr(S x, int by) { return x >> by; }
+__attribute__((noinline)) U u_bits(U x, U y) { return (x & y) | (x ^ ~y); }
+__attribute__((noinline)) int compare(S x, S y) { return (x < y) + 2 * ((U)x < (U)y) + 4 * (x == y) + 8 * (x >= y); }
+__attribute__((noinline)) int mul_overflows(unsigned __int128 x, __int128 y, __int128* r) { return __builtin_mul_overflow(x, y, r); }
+__attribute__((noinline)) int add_overflows(S x, S y, S* r) { return __builtin_add_overflow(x, y, r); }
+__attribute__((noinline)) U rotate_left(U x, int by) { return (x << by) | (x >> (200 - by)); }
+__attribute__((noinline)) U rotate_right(U x, int by) { return (x >> by) | (x << (200 - by)); }
+__attribute__((noinline)) S largest(S x, S y) { return x > y ? x : y; }
+__attribute__((noinline)) U smallest(U x, U y) { return x < y ? x : y; }
+__attribute__((noinline)) S magnitude(S x) { return x < 0 ? -x : x; }
+__attribute__((noinline)) int ones(U x) { int n = 0; for (; x; x &= x - 1) n++; return n; }
+int main(void) {
+    volatile unsigned long long seed = 0x9E3779B97F4A7C15ull;
+    U a = seed, b = 3;
+    for (int i = 0; i < 5; i++) {
+        a = a * 0xD1B54A32D192ED03ull + (a >> 7) + i;
+        b = b * 0x2545F4914F6CDD1Dull + 1;
+    }
+    show("a", a);
+    show("b", b);
+    show("add", u_add(a, b));
+    show("sub", u_sub(b, a));
+    show("mul", u_mul(a, b));
+    show("div", u_div(a, b >> 90));
+    show("rem", u_rem(a, b >> 90));
+    show("sdiv", (U)s_div(-(S)(a >> 3), (S)(b >> 100)));
+    show("srem", (U)s_rem(-(S)(a >> 3), (S)(b >> 100)));
+    show("shl", u_shl(a, 77));
+    show("shr", u_shr(a, 131));
+    show("sar", (U)s_shr(-(S)(a >> 1), 67));
+    show("bits", u_bits(a, b));
+    show("rol", rotate_left(a, 71));
+    show("ror", rotate_right(a, 133));
+    show("max", (U)largest(-(S)(a >> 1), (S)(b >> 1)));
+    show("min", smallest(a, b));
+    show("abs", (U)magnitude(-(S)(a >> 2)));
+    printf("ones %d\n", ones(a));
+    printf("compare %d %d %d\n", compare((S)a, (S)b), compare(-(S)(a >> 1), (S)(b >> 1)), compare((S)a, (S)a));
+    __int128 r = 0;
+    S sum = 0;
+    printf("overflow %d", mul_overflows((unsigned __int128)1 << 100, -16, &r));
+    printf(" %d", mul_overflows((unsigned __int128)1 << 127, -1, &r));
+    printf(" %d", mul_overflows((unsigned __int128)1 << 127, -2, &r));
+    printf(" %d", add_overflows((S)((U)1 << 198), (S)((U)1 << 198), &sum));
+    printf(" %d\n", add_overflows((S)((U)1 << 197), (S)((U)1 << 197), &sum));
+    return 0;
+}
+""", stdout="""a 6319d317a6b67cbb811fc2ef21ace33bba753476299dd4fcec
+b d98039d2be9f5aac39d9becf718309938f2079b1fae645bf84
+add 3c9a0cea6555d767baf981be932feccf4995ae2824841abc70
+sub 766666bb17e8ddf0b8b9fbe04fd62657d4ab453bd14870c298
+mul cbd6d9cf862d3d69b9b4624aea351ed2c540a50a537e227db0
+div 0000000000000000000000000001d291d0e6c036cb99942cb6
+rem 0000000000000000000000205b22d2ea9b3fc4bff28295d0ac
+sdiv ffffffffffffffffffffffffff16b7178c9fe49a3335e9a4b4
+srem fffffffffffffffffffffffffda6d975eb3bf38889470586b7
+shl f85de4359c67774ea68ec533ba9f9d80000000000000000000
+shr 000000000000000000000000000000000c633a62f4d6cf9770
+sar fffffffffffffffff9ce62ce8594983447ee03d10de531cc44
+bits 4566153ae7d6d9e8473983dfafd01557caaab2382c846ebc97
+rol 8fe17790d6719ddd3a9a3b14ceea7e76318ce98bd35b3e5dc0
+ror 08fe17790d6719ddd3a9a3b14ceea7e76318ce98bd35b3e5dc
+max 6cc01ce95f4fad561cecdf67b8c184c9c7903cd8fd7322dfc2
+min 6319d317a6b67cbb811fc2ef21ace33bba753476299dd4fcec
+abs 18c674c5e9ad9f2ee047f0bbc86b38ceee9d4d1d8a67753f3b
+ones 110
+compare 10 1 12
+overflow 0 0 1 1 0
+""")
+
+case("intrinsics_on_integers_of_192_bits", {"main.c": r"""
+#include <stdio.h>
+typedef struct { unsigned long long w[3]; } W;
+void w_ctpop(W* r, const W* x, const W* y, const W* z);
+void w_ctlz(W* r, const W* x, const W* y, const W* z);
+void w_cttz(W* r, const W* x, const W* y, const W* z);
+void w_bswap(W* r, const W* x, const W* y, const W* z);
+void w_bitreverse(W* r, const W* x, const W* y, const W* z);
+void w_fshl(W* r, const W* x, const W* y, const W* z);
+void w_fshr(W* r, const W* x, const W* y, const W* z);
+void w_uadd_sat(W* r, const W* x, const W* y, const W* z);
+void w_usub_sat(W* r, const W* x, const W* y, const W* z);
+void w_sadd_sat(W* r, const W* x, const W* y, const W* z);
+void w_ssub_sat(W* r, const W* x, const W* y, const W* z);
+void w_smin(W* r, const W* x, const W* y, const W* z);
+void w_umax(W* r, const W* x, const W* y, const W* z);
+static const struct { const char* name; void (*f)(W*, const W*, const W*, const W*); } OPS[] = { {"ctpop", w_ctpop}, {"ctlz", w_ctlz}, {"cttz", w_cttz}, {"bswap", w_bswap}, {"bitreverse", w_bitreverse}, {"fshl", w_fshl}, {"fshr", w_fshr}, {"uadd.sat", w_uadd_sat}, {"usub.sat", w_usub_sat}, {"sadd.sat", w_sadd_sat}, {"ssub.sat", w_ssub_sat}, {"smin", w_smin}, {"umax", w_umax} };
+int main(void) {
+    static const W values[] = {
+        {{0x0123456789ABCDEFull, 0xFEDCBA9876543210ull, 0x0F1E2D3C4B5A6978ull}},
+        {{0x8000000000000001ull, 0, 0x8000000000000000ull}},
+        {{~0ull, ~0ull, 0x7FFFFFFFFFFFFFFFull}},
+        {{0, 0x10000, 0}},
+        {{0, 0, 0}},
+    };
+    static const W shifts[] = {{{0, 0, 0}}, {{1, 0, 0}}, {{67, 0, 0}}, {{191, 0, 0}}, {{192 + 130, 0, 0}}};
+    for (unsigned op = 0; op < sizeof(OPS) / sizeof(OPS[0]); op++) {
+        unsigned long long h = 1469598103934665603ull;
+        for (int i = 0; i < 5; i++) {
+            for (int j = 0; j < 5; j++) {
+                for (int k = 0; k < 5; k++) {
+                    W r = {{0, 0, 0}};
+                    OPS[op].f(&r, &values[i], &values[j], &shifts[k]);
+                    for (int w = 0; w < 3; w++) h = (h ^ r.w[w]) * 1099511628211ull;
+                }
+            }
+        }
+        W r = {{0, 0, 0}};
+        OPS[op].f(&r, &values[0], &values[1], &shifts[2]);
+        printf("%s %016llx%016llx%016llx %016llx\n", OPS[op].name, r.w[2], r.w[1], r.w[0], h);
+    }
+    return 0;
+}
+""", "ops.ll": r"""target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+target triple = "x86_64-pc-windows-msvc"
+
+define void @w_ctpop(ptr %r, ptr %x, ptr %y, ptr %z) {
+  %a = load i192, ptr %x
+  %v = call i192 @llvm.ctpop.i192(i192 %a)
+  store i192 %v, ptr %r
+  ret void
+}
+declare i192 @llvm.ctpop.i192(i192)
+
+define void @w_ctlz(ptr %r, ptr %x, ptr %y, ptr %z) {
+  %a = load i192, ptr %x
+  %v = call i192 @llvm.ctlz.i192(i192 %a, i1 false)
+  store i192 %v, ptr %r
+  ret void
+}
+declare i192 @llvm.ctlz.i192(i192, i1)
+
+define void @w_cttz(ptr %r, ptr %x, ptr %y, ptr %z) {
+  %a = load i192, ptr %x
+  %v = call i192 @llvm.cttz.i192(i192 %a, i1 false)
+  store i192 %v, ptr %r
+  ret void
+}
+declare i192 @llvm.cttz.i192(i192, i1)
+
+define void @w_bswap(ptr %r, ptr %x, ptr %y, ptr %z) {
+  %a = load i192, ptr %x
+  %v = call i192 @llvm.bswap.i192(i192 %a)
+  store i192 %v, ptr %r
+  ret void
+}
+declare i192 @llvm.bswap.i192(i192)
+
+define void @w_bitreverse(ptr %r, ptr %x, ptr %y, ptr %z) {
+  %a = load i192, ptr %x
+  %v = call i192 @llvm.bitreverse.i192(i192 %a)
+  store i192 %v, ptr %r
+  ret void
+}
+declare i192 @llvm.bitreverse.i192(i192)
+
+define void @w_fshl(ptr %r, ptr %x, ptr %y, ptr %z) {
+  %a = load i192, ptr %x
+  %b = load i192, ptr %y
+  %v = call i192 @llvm.fshl.i192(i192 %a, i192 %b, i192 259)
+  store i192 %v, ptr %r
+  ret void
+}
+declare i192 @llvm.fshl.i192(i192, i192, i192)
+
+define void @w_fshr(ptr %r, ptr %x, ptr %y, ptr %z) {
+  %a = load i192, ptr %x
+  %b = load i192, ptr %y
+  %v = call i192 @llvm.fshr.i192(i192 %a, i192 %b, i192 259)
+  store i192 %v, ptr %r
+  ret void
+}
+declare i192 @llvm.fshr.i192(i192, i192, i192)
+
+define void @w_uadd_sat(ptr %r, ptr %x, ptr %y, ptr %z) {
+  %a = load i192, ptr %x
+  %b = load i192, ptr %y
+  %v = call i192 @llvm.uadd.sat.i192(i192 %a, i192 %b)
+  store i192 %v, ptr %r
+  ret void
+}
+declare i192 @llvm.uadd.sat.i192(i192, i192)
+
+define void @w_usub_sat(ptr %r, ptr %x, ptr %y, ptr %z) {
+  %a = load i192, ptr %x
+  %b = load i192, ptr %y
+  %v = call i192 @llvm.usub.sat.i192(i192 %a, i192 %b)
+  store i192 %v, ptr %r
+  ret void
+}
+declare i192 @llvm.usub.sat.i192(i192, i192)
+
+define void @w_sadd_sat(ptr %r, ptr %x, ptr %y, ptr %z) {
+  %a = load i192, ptr %x
+  %b = load i192, ptr %y
+  %v = call i192 @llvm.sadd.sat.i192(i192 %a, i192 %b)
+  store i192 %v, ptr %r
+  ret void
+}
+declare i192 @llvm.sadd.sat.i192(i192, i192)
+
+define void @w_ssub_sat(ptr %r, ptr %x, ptr %y, ptr %z) {
+  %a = load i192, ptr %x
+  %b = load i192, ptr %y
+  %v = call i192 @llvm.ssub.sat.i192(i192 %a, i192 %b)
+  store i192 %v, ptr %r
+  ret void
+}
+declare i192 @llvm.ssub.sat.i192(i192, i192)
+
+define void @w_smin(ptr %r, ptr %x, ptr %y, ptr %z) {
+  %a = load i192, ptr %x
+  %b = load i192, ptr %y
+  %v = call i192 @llvm.smin.i192(i192 %a, i192 %b)
+  store i192 %v, ptr %r
+  ret void
+}
+declare i192 @llvm.smin.i192(i192, i192)
+
+define void @w_umax(ptr %r, ptr %x, ptr %y, ptr %z) {
+  %a = load i192, ptr %x
+  %b = load i192, ptr %y
+  %v = call i192 @llvm.umax.i192(i192 %a, i192 %b)
+  store i192 %v, ptr %r
+  ret void
+}
+declare i192 @llvm.umax.i192(i192, i192)
+
+"""}, stdout="""ctpop 000000000000000000000000000000000000000000000060 9b81f87149cc0eba
+ctlz 000000000000000000000000000000000000000000000004 2a0326fa9eb6345d
+cttz 000000000000000000000000000000000000000000000000 9068437f9e128941
+bswap efcdab89674523011032547698badcfe78695a4b3c2d1e0f 53d0ce664dd5cf5e
+bitreverse f7b3d591e6a2c480084c2a6e195d3b7f1e965ad23cb478f0 9628c36ed0688d1a
+fshl f6e5d4c3b2a19080091a2b3c4d5e6f7c0000000000000000 18d2e2b9453e6acf
+fshr 002468acf13579bdf0000000000000000000000000000000 4877928695188670
+uadd.sat 8f1e2d3c4b5a6978fedcba98765432108123456789abcdf0 88987abc1ba1972f
+usub.sat 000000000000000000000000000000000000000000000000 06e943c9a80b67fb
+sadd.sat 8f1e2d3c4b5a6978fedcba98765432108123456789abcdf0 a8cd08cf3408cfbb
+ssub.sat 7fffffffffffffffffffffffffffffffffffffffffffffff 2b7242a351fa350f
+smin 800000000000000000000000000000008000000000000001 7e1935cd35853940
+umax 800000000000000000000000000000008000000000000001 ce068d77c5b5a9f8
+""")
+
+case("what_only_builtin_constant_p_asks_about_is_not_read", r"""
+#include <stdio.h>
+__attribute__((noinline)) int far_away(const char* text) { return __builtin_constant_p(text[123456789]); }
+__attribute__((noinline)) int through_null(int* p, int i) { return __builtin_constant_p(p[i] * 3 + 1) ? 7 : i; }
+int (*volatile first)(const char*) = far_away;
+int (*volatile second)(int*, int) = through_null;
+int main(void) { printf("%d %d\n", first("hi"), second(0, 5)); return 0; }
+""", stdout="0 5\n")
+
+case("stack_slots_are_given_out_downward", r"""
+#include <stdio.h>
+#include <stdlib.h>
+__attribute__((noinline)) long apart(int n) {
+    char* first = (char*)__builtin_alloca(0);
+    char* second = (char*)__builtin_alloca(n);
+    second[0] = 1;
+    return first - second;
+}
+__attribute__((noinline)) int deeper(volatile char* outer) { volatile char inner = 0; return &inner < outer; }
+int (*volatile call_deeper)(volatile char*) = deeper;
+__attribute__((noinline)) int sum_of_a_variable_array(int n) {
+    int total = 0;
+    for (int round = 0; round < 3000; round++) {
+        int values[n];
+        for (int i = 0; i < n; i++) values[i] = i + round;
+        total += values[n - 1];
+    }
+    return total;
+}
+int main(void) {
+    volatile char here = 0;
+    printf("%d %d %d\n", apart(27) >= 27, call_deeper(&here), sum_of_a_variable_array(500) != 0);
+    return 0;
+}
+""", stdout="1 1 1\n")
+
+case("memory_from_malloc_is_zero", r"""
+#include <stdio.h>
+#include <stdlib.h>
+int main(void) {
+    int dirty = 0;
+    for (int round = 0; round < 200; round++) {
+        unsigned size = 16 + round * 37;
+        unsigned char* p = (unsigned char*)malloc(size);
+        for (unsigned i = 0; i < size; i++) dirty += p[i];
+        for (unsigned i = 0; i < size; i++) p[i] = 0xAB;
+        p = (unsigned char*)realloc(p, size * 3);
+        for (unsigned i = size; i < size * 3; i++) dirty += p[i];
+        for (unsigned i = 0; i < size * 3; i++) p[i] = 0xCD;
+        free(p);
+    }
+    printf("%d\n", dirty);
+    return 0;
+}
+""", stdout="0\n")
+
+case("loops_the_optimizer_folds_a_vector_at_a_time", r"""
+#include <stdio.h>
+#define N 1003
+int values[N];
+unsigned char bytes[N];
+__attribute__((noinline)) void fold(long long* out) {
+    int sum = 0, product = 1, highest = -2147483647 - 1, lowest = 2147483647;
+    unsigned all = ~0u, any = 0, parity = 0, most = 0, least = ~0u;
+    for (int i = 0; i < N; i++) {
+        int v = values[i];
+        sum += v; product *= v | 1; all &= (unsigned)v | 0xFF00; any |= (unsigned)v & 0xFF0; parity ^= (unsigned)v;
+        if (v > highest) highest = v;
+        if (v < lowest) lowest = v;
+        if (bytes[i] > most) most = bytes[i];
+        if (bytes[i] < least) least = bytes[i];
+    }
+    out[0] = sum; out[1] = product; out[2] = all; out[3] = any; out[4] = parity; out[5] = highest; out[6] = lowest; out[7] = most; out[8] = least;
+}
+int main(void) {
+    unsigned state = 12345;
+    for (int i = 0; i < N; i++) {
+        state = state * 1103515245u + 12345u;
+        values[i] = (int)(state >> 4) - 100000000;
+        bytes[i] = (unsigned char)(3 + (state >> 20) % 200);
+    }
+    long long out[9];
+    fold(out);
+    for (int i = 0; i < 9; i++) printf("%lld%c", out[i], i == 8 ? '\n' : ' ');
+    return 0;
+}
+""", stdout="-975183588 727958901 65280 4080 4238213468 168354043 -99920952 202 3\n")
+
+case("a_number_minus_an_address_as_a_constant", {"main.c": r"""
+#include <stdio.h>
+extern char buffer[64];
+long long negated_low_half(void);
+long long ten_minus(void);
+int main(void) {
+    printf("%d %d\n", negated_low_half() == (long long)-(int)(long long)buffer, ten_minus() + (long long)buffer == 10);
+    return 0;
+}
+""", "constants.ll": r"""target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+target triple = "x86_64-pc-windows-msvc"
+
+@buffer = dso_local global [64 x i8] zeroinitializer, align 16
+
+define dso_local i64 @negated_low_half() {
+  %wide = sext i32 sub (i32 0, i32 ptrtoint (ptr @buffer to i32)) to i64
+  ret i64 %wide
+}
+
+define dso_local i64 @ten_minus() {
+  ret i64 sub (i64 10, i64 ptrtoint (ptr @buffer to i64))
+}
+"""}, stdout="1 1\n")
+
 case("abort_ends_by_its_signal", "#include <stdlib.h>\n#include <stdio.h>\nint main(void) { printf(\"flushed\\n\"); abort(); }\n", status=-6, stdout="flushed\n")
 
 case("an_undefined_symbol_is_refused", "int missing_function(int);\nint main(void) { return missing_function(1); }\n", status=120, stderr="ucc-objrun: undefined symbol: missing_function")
@@ -288,8 +659,11 @@ def run_case(objrun, clang, name, level, folder, interpreted=False):
     for file in sources:
         if file.endswith(".h"):
             continue
+        if file.endswith(".ll") and interpreted:
+            objects.append(os.path.join(folder, file))  # (a module as written: the interpreter runs it as it is)
+            continue
         obj = os.path.join(folder, file + (".ll" if interpreted else ".obj"))
-        language = ["-x", "c", "-std=gnu17"] if file.endswith(".c") else ["-x", "c++", "-std=c++20", "-fexceptions", "-fcxx-exceptions"]
+        language = ["-x", "c", "-std=gnu17"] if file.endswith(".c") else ["-x", "ir"] if file.endswith(".ll") else ["-x", "c++", "-std=c++20", "-fexceptions", "-fcxx-exceptions"]
         built = subprocess.run([clang, "--target=x86_64-pc-windows-msvc", "-nostdinc", "-isystem", SYSROOT, "-w", level, "-fno-builtin", *(["-S", "-emit-llvm"] if interpreted else ["-c"]),
                                 *language, file, "-o", obj], cwd=folder, capture_output=True, text=True)
         if built.returncode != 0:

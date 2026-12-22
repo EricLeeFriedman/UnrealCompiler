@@ -669,8 +669,63 @@ def mixed_pieces(args, folder, modules):
     return pieces, None, None
 
 
+# `asm "text", "constraints"` in a call, with the words that may stand before the text.
+ASSEMBLY = re.compile(r'\basm\s+(?:(?:sideeffect|alignstack|inteldialect|unwind)\s+)*"([^"]*)"')
+# The assembly the interpreter does itself: none (clang's way to hide a value from the optimiser) and `nop`.
+ASSEMBLY_INTERPRETED = ("", "nop")
+
+
+def assembly_pieces(args, folder, modules):
+    """[(module path, backend)] for the interpreter: what it runs is IR, and the text of inline
+    assembly is the machine's own, which no reading of the IR gives a meaning to. So a function
+    that holds assembly with text is compiled by the reference backend, in a module of its own
+    (tools/backend/split_module.py), and the interpreter runs everything else of the program and
+    calls it. A module with no such function, or whose function cannot move, stays whole."""
+    pieces = []
+    for i, path in enumerate(modules):
+        text = open(path, encoding="utf-8", errors="surrogateescape", newline="").read()
+        chosen = []
+        if " asm " in text:
+            try:
+                module = split_module.Module(text)
+                movable = set(module.movable())
+                for function in module.functions():
+                    body = module.lines[function.first:function.last]
+                    if any(m.group(1) not in ASSEMBLY_INTERPRETED for line in body for m in ASSEMBLY.finditer(line)) and function.plain in movable:
+                        chosen.append(function.plain)
+                rest_text, chosen_text = module.split(chosen) if chosen else (text, "")
+            except Exception:  # (text the splitter does not follow: the interpreter is given all of it)
+                chosen = []
+        if not chosen:
+            pieces.append((path, args.candidate))
+            continue
+        for name, piece, backend in (("rest", rest_text, args.candidate), ("assembly", chosen_text, args.reference)):
+            piece_path = os.path.join(folder, f"interp{i}.{name}.ll")
+            with open(piece_path, "w", encoding="utf-8", errors="surrogateescape", newline="") as f:
+                f.write(piece)
+            pieces.append((piece_path, backend))
+    return pieces
+
+
 def differential(args, folder, modules, entry=None, extra_objects=()):
     """(status, detail) for the modules (paths in `folder`) built by both backends and run."""
+    status, detail = compare_backends(args, folder, modules, entry, extra_objects)
+    other = {"llvm-O2": "llvm-O0", "llvm-O0": "llvm-O2"}.get(args.reference)
+    if status in ("pass", "not-counted") or args.candidate != backends.INTERP_BACKEND or not other:
+        return status, detail
+    # The interpreter did something else than the reference. Before that counts against it, LLVM is
+    # asked again at its other level: a program LLVM's own two levels run differently (it relies
+    # on undefined behaviour, or on what an optimizer removes) has no one right answer to miss.
+    second = argparse.Namespace(**vars(args))
+    second.candidate, second.mixed = other, False
+    second_status, second_detail = compare_backends(second, folder, modules, entry, extra_objects, tag="level.")
+    if second_status not in ("pass", "not-counted"):
+        return "not-counted", (f"LLVM's own levels disagree on this program: {other} against {args.reference} gives {second_status} ({second_detail.strip()[:200]}). "
+                               f"The interpreter gives {status} ({detail.strip()[:300]})")
+    return status, detail
+
+
+def compare_backends(args, folder, modules, entry=None, extra_objects=(), tag=""):
     built = {}
     for side, backend in (("ref", args.reference), ("cand", args.candidate)):
         objects = []
@@ -681,8 +736,10 @@ def differential(args, folder, modules, entry=None, extra_objects=()):
             pieces, status, detail = mixed_pieces(args, folder, modules)
             if status:
                 return status, detail
+        elif side == "cand" and args.candidate == backends.INTERP_BACKEND:
+            pieces = assembly_pieces(args, folder, modules)
         for i, (module, piece_backend) in enumerate(pieces):
-            obj = os.path.join(folder, f"{side}{i}.obj")
+            obj = os.path.join(folder, f"{tag}{side}{i}.obj")
             ok, log = backends.compile_module(piece_backend, module, obj, args.clang)
             if not ok:
                 if side == "ref" or piece_backend != args.candidate:

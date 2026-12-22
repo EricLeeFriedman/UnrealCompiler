@@ -245,10 +245,17 @@ void put_addr(Writer* w, TypeId type, const ConstAddr& a) {
     }
     // A difference: sub (i64 ptrtoint a, i64 ptrtoint b), plus the addend.
     auto difference = [&]() {
-        if (a.addend) put(w, "add (i64 ");
-        put(w, "sub (i64 ptrtoint (ptr ");
-        base();
-        put(w, " to i64), i64 ptrtoint (ptr ");
+        bool negated = !a.symbol && !a.block;  // integer - address: the addend is what it is taken from
+        if (a.addend && !negated) put(w, "add (i64 ");
+        if (negated) {
+            put(w, "sub (i64 ");
+            put_i64(w, a.addend);
+            put(w, ", i64 ptrtoint (ptr ");
+        } else {
+            put(w, "sub (i64 ptrtoint (ptr ");
+            base();
+            put(w, " to i64), i64 ptrtoint (ptr ");
+        }
         if (a.minus_block) {
             put(w, "blockaddress(");
             put_symbol(w, a.minus);
@@ -259,7 +266,7 @@ void put_addr(Writer* w, TypeId type, const ConstAddr& a) {
             put_symbol(w, a.minus);
         }
         put(w, " to i64))");
-        if (a.addend) {
+        if (a.addend && !negated) {
             put(w, ", i64 ");
             put_i64(w, a.addend);
             put_char(w, ')');

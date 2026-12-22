@@ -23887,7 +23887,9 @@ Val closure_call(Emit* e, u32 node, u32 object_node, const TArg* explicit_types,
         // reads the same here.)
         // (Generated where it is called: a default is typed in the lambda, for its template's
         // arguments, "[]<typename T>(TSubclassOf<T> C = T::StaticClass())".)
-        if (info->remote && !default_reads_alike(p, p->decls.data[param].init)) any_unalike = true;
+        // (Or where it is called from another instance than the one it is written in, "lam<int>()" of
+        // "template <class T> auto lam = [](int = fn<T>()) {};".)
+        if ((info->remote || info->inst != (e->typer.body_inst != 0 ? e->typer.env.inst : 0u)) && !default_reads_alike(p, p->decls.data[param].init)) any_unalike = true;
         args[argc++] = p->decls.data[param].init;
         ++defaults;
     }

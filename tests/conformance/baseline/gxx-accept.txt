@@ -1174,6 +1174,7 @@ cpp0x/pr87476-2.C
 cpp0x/pr87750.C
 cpp0x/pr88120.C
 cpp0x/pr88410.C
+cpp0x/pr89900-2.C
 cpp0x/pr89900-4.C
 cpp0x/pr90598.C
 cpp0x/pr91545.C
@@ -3828,6 +3829,7 @@ template/explicit-instantiation3.C
 template/explicit-instantiation4.C
 template/explicit-instantiation5.C
 template/explicit2.C
+template/explicit3.C
 template/explicit4.C
 template/explicit5.C
 template/explicit7.C

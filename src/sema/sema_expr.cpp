@@ -7945,6 +7945,15 @@ Expr operator_expr(Typer* t, Tok op, u32 name, const Expr* operands, u32 count, 
         const Type c1 = canonical_type(s, operands[1].type);
         if (c0.kind == TypeKind::Builtin && c0.builtin == Builtin::NullPtr && c1.kind == TypeKind::Builtin && c1.builtin == Builtin::NullPtr) t->invalid = true;
     }
+    if (!any_class && !any_enum && t->judging &&
+        (op == Tok::Plus || op == Tok::Minus || op == Tok::PlusEqual || op == Tok::MinusEqual || op == Tok::PlusPlus || op == Tok::MinusMinus)) {
+        // (Judged, a pointer to a function: no arithmetic on it, [expr.add] wants an object type; "++p" of an "int (*)(int)"
+        // keeps it out of "_Cpp17_iterator".)
+        for (u32 side = 0; side < count && side < 2; ++side) {
+            const Type pc = canonical_type(s, operands[side].type);
+            if (pc.kind == TypeKind::Pointer && canonical_type(s, pc.a).kind == TypeKind::Function) t->invalid = true;
+        }
+    }
     if (!any_class && !any_enum && t->judging && count == 2 && (op == Tok::Plus || op == Tok::Minus)) {
         // (Judged, a pointer to a class that is never defined: no arithmetic on it, "decltype(p + n)" of a "T*" with T incomplete.)
         for (u32 side = 0; side < 2; ++side) {

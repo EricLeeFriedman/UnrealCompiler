@@ -1042,12 +1042,13 @@ bool deduce_type(Deduction* d, QualType pattern, QualType arg, u32 depth) {
                                                    type_record(s, s->p->decls.data[ain.tmpl].target, at.d), depth + 1);
             }
             bool template_param = s->p->decls.data[pin.tmpl].kind == DeclKind::TemplateTemplateParam;
+            bool given_param = false;
             if (template_param) {
                 // (Ordering two partial specializations, the other's template template parameter
                 // is a template of its own: "_List1<_List2<_Items...>>" beside
                 // "_List1<_List2<_Items...>, _Lists...>".)
                 const Decl& given = s->p->decls.data[ain.tmpl];
-                bool given_param = d->ordering && given.kind == DeclKind::TemplateTemplateParam;
+                given_param = d->ordering && given.kind == DeclKind::TemplateTemplateParam;
                 if (!given_param && (given.kind != DeclKind::ClassTemplate || given.target != at.a)) return false;
                 int slot = slot_of(d, pin.tmpl);
                 if (slot >= 0) {
@@ -1095,6 +1096,11 @@ bool deduce_type(Deduction* d, QualType pattern, QualType arg, u32 depth) {
                         defaulted = def != 0 && !is_unresolved(s, def) && canonical(s, def) == canonical(s, flat.data[k].type);
                     }
                     if (defaulted) matched = pin.arg_count;
+                    // (Ordering two templates, the other's own template template parameter of more
+                    // parameters, "template <class, class> class Base" for "Base<O, A>": deduced as
+                    // if its last were defaulted, so "template <class> class Base" taking "Base<O>"
+                    // is the more general of the two, as clang has it (P0522, CWG2398).)
+                    if (pack_free && given_param && own_count == flat.count) matched = pin.arg_count;
                 }
                 bool ok = deduce_list(d, s->targs.data + pin.first_arg, pin.arg_count, flat.data, matched);
                 temp_end(temp);

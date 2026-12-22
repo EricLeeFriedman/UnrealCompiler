@@ -1,0 +1,18 @@
+// From MetasoundFrontend on UE 5.9: TFunction's constructor requires std::is_invocable_r_v of
+// its argument, here a TUniquePtr, whose one conversion is "explicit operator bool()" and whose
+// private deleter base has "operator()(T*)". Neither makes a call with an int&: no surrogate call
+// function comes from a conversion to bool, so the constructor taking the TUniquePtr is chosen.
+template <class T> T&& declval();
+template <class T> struct Del { void operator()(T* p) const { delete p; } };
+template <class T, class D = Del<T>> struct UP : private D { T* p; explicit operator bool() const { return p != nullptr; } };
+struct Flag { explicit operator bool() const { return true; } };
+template <class G, class = decltype(declval<G>()(declval<int&>()))> char f(int);
+template <class G> long f(...);
+template <class F> struct Fn { template <class G, class = decltype(declval<G>()(declval<int&>()))> Fn(G&&) {} };
+struct S { int v; };
+struct Q { int how; Q(Fn<void(int&)>&&) : how(1) {} Q(UP<S>&&) : how(2) {} };
+int run() {
+    UP<S> u = {};
+    Q q(static_cast<UP<S>&&>(u));
+    return q.how + (int)sizeof(f<UP<S>>(0)) * 10 + (int)sizeof(f<Flag>(0)) * 100;
+}

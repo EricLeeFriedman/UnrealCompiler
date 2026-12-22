@@ -45,6 +45,12 @@ u32 part_bytes(FnCg* c, TypeId t, bool whole) {
     return min_of(ti.cell, static_cast<u32>(type_size(c->m, t)));
 }
 
+// A vector over 16 bytes is several here, as LLVM has it without AVX. With AVX it is one, in a ymm
+// register or behind one address, which the generator has no instructions for.
+void check_no_ymm(FnCg* c) {
+    if (c->m->fn_attrs[c->m->symbols[c->f->symbol].attrs].flags & FA_AVX) cg_fail(c, "a vector over 128 bits, passed or returned with AVX");
+}
+
 // Appends the parts of an argument of type `t` (or of its member at `offset`).
 void add_parts(FnCg* c, u32 arg, u32 offset, TypeId t, bool whole, Array<Part>* out) {
     const TyInfo ti = type_info(c, t);
@@ -69,6 +75,7 @@ void add_parts(FnCg* c, u32 arg, u32 offset, TypeId t, bool whole, Array<Part>* 
         p.vector = ti.kind == TY_VECTOR;
         p.whole = whole && ti.cls == C_XMM;
         u32 bytes = part_bytes(c, t, whole);
+        if (bytes > 16) check_no_ymm(c);
         for (u32 at = 0; at < bytes; at += 16) {
             p.offset = offset + at;
             p.size = min_of(bytes - at, 16u);
@@ -182,6 +189,7 @@ bool return_parts(FnCg* c, TypeId t, u32 offset, u32* gprs, u32* xmms, Array<Ret
     if (ti.kind == TY_VECTOR && c->m->types[t].count == 1) return return_parts(c, c->m->types[t].elem, offset, gprs, xmms, out);
     if (ti.kind == TY_VECTOR || (ti.kind == TY_INT && ti.bits == 128)) {
         u32 bytes = part_bytes(c, t, offset == 0);
+        if (bytes > 16) check_no_ymm(c);
         for (u32 at = 0; at < bytes; at += 16) {
             if (*xmms == 4) return false;
             out->push(ReturnPart{offset + at, t, min_of(bytes - at, 16u), vector[(*xmms)++]});
@@ -280,6 +288,7 @@ u32 outgoing_size(FnCg* c) {
                 break;
             }
             case OP_FREM: calls = true; break;
+            case OP_ATOMICRMW: calls |= inst.sub == RMW_FMAX || inst.sub == RMW_FMIN || type_info(c, inst.type).kind == TY_HALF; break;
             case OP_FADD: case OP_FSUB: case OP_FMUL: case OP_FDIV: case OP_FCMP: case OP_FPEXT: case OP_FPTRUNC: case OP_FPTOSI: case OP_FPTOUI:
             case OP_SITOFP: case OP_UITOFP: case OP_UDIV: case OP_SDIV: case OP_UREM: case OP_SREM: {
                 auto may_call = [&](TypeId t) {
@@ -298,6 +307,18 @@ u32 outgoing_size(FnCg* c) {
 }
 
 void call_runtime(FnCg* c, const char* name) { call_ref(&c->a, extern_ref(c, str_from_cstr(name))); }
+
+bool has_f16c(const FnCg* c) { return c->m->fn_attrs[c->m->symbols[c->f->symbol].attrs].flags & FA_F16C; }
+
+void extend_half(FnCg* c) {
+    if (has_f16c(c)) vcvtph2ps(&c->a, XMM0, XMM0);
+    else call_runtime(c, "__extendhfsf2");
+}
+
+void round_to_half(FnCg* c) {
+    if (has_f16c(c)) vcvtps2ph(&c->a, XMM0, XMM0, 4);  // (4: as mxcsr says to round)
+    else call_runtime(c, "__truncsfhf2");
+}
 
 // ---- calls ----------------------------------------------------------------------------------------
 

@@ -334,7 +334,7 @@ enum LaneKind : u8 {
     LN_BSWAP, LN_BITREVERSE, LN_FSHL, LN_FSHR, LN_UADD_O, LN_SADD_O, LN_USUB_O, LN_SSUB_O, LN_UMUL_O, LN_SMUL_O,
     // Floating point.
     LN_FP, LN_FABS = LN_FP, LN_COPYSIGN, LN_SQRT, LN_FMULADD, LN_FMA, LN_TRUNC, LN_FLOOR, LN_CEIL, LN_ROUND, LN_ROUNDEVEN, LN_RINT, LN_NEARBYINT,
-    LN_MAXNUM, LN_MINNUM, LN_POW, LN_EXP, LN_EXP2, LN_EXP10, LN_LOG, LN_LOG2, LN_LOG10, LN_SIN, LN_COS, LN_TAN, LN_ASIN, LN_ACOS, LN_ATAN,
+    LN_CANONICALIZE, LN_MAXIMUM, LN_MINIMUM, LN_MAXNUM, LN_MINNUM, LN_POW, LN_EXP, LN_EXP2, LN_EXP10, LN_LOG, LN_LOG2, LN_LOG10, LN_SIN, LN_COS, LN_TAN, LN_ASIN, LN_ACOS, LN_ATAN,
     LN_SINH, LN_COSH, LN_TANH, LN_ATAN2, LN_LDEXP, LN_POWI,
 };
 // x in rax, y in rcx, z in rdx (whatever is above their width); the result in rax, and an overflow
@@ -379,6 +379,10 @@ void gen_arguments(FnCg* c);  // the function's own, at its start
 // Calls a function of the C runtime. Arguments have been put in their registers by the caller
 // (which claimed them) after spill_volatile.
 void call_runtime(FnCg* c, const char* name);
+bool has_f16c(const FnCg* c);  // the function may use the instructions between half and float
+// Between a half and a float, in xmm0: a call like any other of a runtime function, or an instruction.
+void extend_half(FnCg* c);
+void round_to_half(FnCg* c);
 // A slot of the function's own arguments, as its caller stored them.
 Mem incoming_mem(FnCg* c, u32 slot);
 // Bytes the arguments of the function's calls take, its own home space included (0: it makes none).

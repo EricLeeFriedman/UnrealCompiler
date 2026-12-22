@@ -166,7 +166,7 @@ void write_const(FnCg* c, u8* bytes, u64 at, Operand o, TypeId t, Array<Reloc>* 
         case CK_BYTES: memcpy(bytes + at, m->data.data + k.bits, type_size(m, t)); break;
         case CK_ADDR: {
             const ConstAddr& addr = m->addrs[static_cast<u32>(k.bits)];
-            if (addr.minus || addr.block || !addr.symbol || ti.store != 8 || !symbol_is_plain(c, addr.symbol)) cg_fail(c, "an address of this kind in a constant");
+            if (addr.minus || addr.block || !addr.symbol || ti.store < 8 || !symbol_is_plain(c, addr.symbol)) cg_fail(c, "an address of this kind in a constant");
             relocs->push(Reloc{static_cast<u32>(at), addr.symbol, addr.addend});
             break;
         }
@@ -440,6 +440,12 @@ u32 promoted(FnCg* c, Operand address) {
     return c->insts[op_payload(address) - 1].op == OP_ALLOCA && v.var && c->vars[v.var].is_alloca ? v.var : 0;
 }
 
+// `m` relative to gs or fs, when the instruction's address is.
+Mem segment_of(Mem m, u16 flags) {
+    if (flags & (MEM_GS | MEM_FS)) m.segment = flags & MEM_GS ? 0x65 : 0x64;
+    return m;
+}
+
 Mem data_address(FnCg* c, Operand o, u16 flags) {
     Mem m = use_address(c, o);
     if (flags & (MEM_GS | MEM_FS)) {
@@ -448,7 +454,7 @@ Mem data_address(FnCg* c, Operand o, u16 flags) {
             lea(&c->a, r, m);
             m = mem_base(r, 0);
         }
-        m.segment = flags & MEM_GS ? 0x65 : 0x64;
+        m = segment_of(m, flags);
     }
     return m;
 }
@@ -714,17 +720,111 @@ void gen_gep(FnCg* c, u32 i, const Inst& inst) {
 
 // ---- atomics --------------------------------------------------------------------------------------
 
+namespace {
+
+// On 128 bits: old in rdx:rax, new in rcx:rbx, as cmpxchg16b has them.
+void gen_wide_atomicrmw(FnCg* c, u32 i, const Inst& inst) {
+    Asm* a = &c->a;
+    claim(c, RAX);
+    claim(c, RCX);
+    claim(c, RDX);
+    Reg address = take_g(c);
+    Mem m = use_address(c, inst.a);
+    lea(a, address, m);
+    m = segment_of(mem_base(address, 0), inst.flags);
+    Mem with = use_mem(c, inst.b, inst.type), with_high = mem_plus(with, 8);
+    mov_rr(a, 8, SCRATCH, RBX);  // (rbx may be some variable's)
+    mov_rm(a, 8, RAX, m);
+    mov_rm(a, 8, RDX, mem_plus(m, 8));
+    u32 again = asm_label(a);
+    asm_bind(a, again);
+    if (inst.sub == RMW_XCHG) {
+        mov_rm(a, 8, RBX, with);
+        mov_rm(a, 8, RCX, with_high);
+    } else {
+        mov_rr(a, 8, RBX, RAX);
+        mov_rr(a, 8, RCX, RDX);
+        switch (inst.sub) {
+            case RMW_ADD: alu_rm(a, ALU_ADD, 8, RBX, with); alu_rm(a, ALU_ADC, 8, RCX, with_high); break;
+            case RMW_SUB: alu_rm(a, ALU_SUB, 8, RBX, with); alu_rm(a, ALU_SBB, 8, RCX, with_high); break;
+            case RMW_OR: alu_rm(a, ALU_OR, 8, RBX, with); alu_rm(a, ALU_OR, 8, RCX, with_high); break;
+            case RMW_XOR: alu_rm(a, ALU_XOR, 8, RBX, with); alu_rm(a, ALU_XOR, 8, RCX, with_high); break;
+            case RMW_AND: case RMW_NAND:
+                alu_rm(a, ALU_AND, 8, RBX, with);
+                alu_rm(a, ALU_AND, 8, RCX, with_high);
+                if (inst.sub == RMW_AND) break;
+                unary_r(a, UN_NOT, 8, RBX);
+                unary_r(a, UN_NOT, 8, RCX);
+                break;
+            default: {
+                // The flags of old - with, whose high half is then put back.
+                alu_rm(a, ALU_CMP, 8, RBX, with);
+                alu_rm(a, ALU_SBB, 8, RCX, with_high);
+                mov_rr(a, 8, RCX, RDX);
+                Cond take = inst.sub == RMW_MAX ? CC_L : inst.sub == RMW_MIN ? CC_GE : inst.sub == RMW_UMAX ? CC_B : CC_AE;
+                x_rm(a, x_size(X_CMOV + u32{take}, 8), RBX, with);
+                x_rm(a, x_size(X_CMOV + u32{take}, 8), RCX, with_high);
+                break;
+            }
+        }
+    }
+    lock_cmpxchg16b(a, m);
+    jcc_to(a, CC_NE, again);
+    mov_rr(a, 8, RBX, SCRATCH);
+    Mem to = def_mem(c, i);
+    mov_mr(a, 8, to, RAX);
+    mov_mr(a, 8, mem_plus(to, 8), RDX);
+    consume_address(c, inst.a);
+    consume(c, inst.b);
+}
+
+// An operation on floating point that may be a call: everything is in the frame around it.
+void gen_calling_atomicrmw(FnCg* c, u32 i, const Inst& inst) {
+    Asm* a = &c->a;
+    const TyInfo ti = type_info(c, inst.type);
+    u32 op = inst.sub == RMW_FADD ? u32{OP_FADD} : inst.sub == RMW_FSUB ? u32{OP_FSUB} : inst.sub == RMW_FMAX ? u32{LN_MAXNUM} : u32{LN_MINNUM};
+    Reg pointer = take_g(c);
+    lea(a, pointer, use_address(c, inst.a));
+    Mem address = frame_mem(c, temp_slot(c, 8)), old = frame_mem(c, temp_slot(c, 8));
+    mov_mr(a, 8, address, pointer);
+    Mem with = use_any_mem(c, inst.b, inst.type);
+    consume_address(c, inst.a);
+    consume(c, inst.b);
+    spill_volatile(c);
+    u32 again = asm_label(a);
+    asm_bind(a, again);
+    mov_rm(a, 8, RAX, address);
+    mov_rm(a, ti.store, RAX, segment_of(mem_base(RAX, 0), inst.flags));
+    mov_mr(a, ti.store, old, RAX);
+    load_scalar(c, XMM0, old, inst.type);
+    x_load(a, ti.size, XMM1, with);
+    lane_fp(c, op, 0, ti.kind);
+    x_rr(a, ti.size == 8 ? X_MOVD_FROM_XMM | E_W : X_MOVD_FROM_XMM, XMM0, RCX);
+    mov_rm(a, 8, RDX, address);
+    mov_rm(a, ti.store, RAX, old);
+    lock_cmpxchg(a, ti.store, segment_of(mem_base(RDX, 0), inst.flags), RCX);
+    jcc_to(a, CC_NE, again);
+    c->locked = c->taken = 0;
+    Reg to = def_reg(c, i);
+    load_scalar(c, to, old, inst.type);
+    def_done(c, i);
+}
+
+}  // namespace
+
 void gen_atomicrmw(FnCg* c, u32 i, const Inst& inst) {
     Asm* a = &c->a;
     const TyInfo ti = type_info(c, inst.type);
     bool fp = ti.cls == C_XMM;
     u32 size = ti.store;
-    if (ti.cls == C_MEM || ti.size == 16 || ti.kind == TY_HALF || (size != 1 && size != 2 && size != 4 && size != 8)) {
+    if (ti.cls == C_MEM && ti.kind == TY_INT && ti.store == 16) return gen_wide_atomicrmw(c, i, inst);
+    if (ti.cls == C_XMM && ti.size <= 8 && inst.sub != RMW_XCHG && (ti.kind == TY_HALF || inst.sub == RMW_FMAX || inst.sub == RMW_FMIN)) return gen_calling_atomicrmw(c, i, inst);
+    if (ti.cls == C_MEM || ti.size == 16 || (size != 1 && size != 2 && size != 4 && size != 8)) {
         cg_fail(c, "atomicrmw on this type");
         return;
     }
     if (inst.sub == RMW_XCHG || inst.sub == RMW_ADD || inst.sub == RMW_SUB) {
-        Mem m = use_address(c, inst.a);
+        Mem m = data_address(c, inst.a, inst.flags);
         Reg r = take_g(c);
         if (fp) x_rr(a, size == 8 ? X_MOVD_FROM_XMM | E_W : X_MOVD_FROM_XMM, use_reg(c, inst.b, inst.type), r);
         else load_to(c, r, inst.b, inst.type);
@@ -744,7 +844,7 @@ void gen_atomicrmw(FnCg* c, u32 i, const Inst& inst) {
     }
     // Read, change, and write if nobody else has written in between; else again.
     claim(c, RAX);
-    Mem m = use_address(c, inst.a);
+    Mem m = data_address(c, inst.a, inst.flags);
     Reg with = use_reg(c, inst.b, inst.type), next = take_g(c);
     bool wide = size >= 4;
     bool sign = inst.sub == RMW_MAX || inst.sub == RMW_MIN;
@@ -760,8 +860,7 @@ void gen_atomicrmw(FnCg* c, u32 i, const Inst& inst) {
     if (fp) {
         Enc scalar = size == 8 ? E_F2 : E_F3;
         x_rr(a, size == 8 ? X_MOVD_TO_XMM | E_W : X_MOVD_TO_XMM, XSCRATCH, RAX);
-        Enc op = inst.sub == RMW_FADD ? X_ADDPS : inst.sub == RMW_FSUB ? X_SUBPS : inst.sub == RMW_FMAX ? X_MAXPS : X_MINPS;
-        x_rr(a, op | scalar, XSCRATCH, with);
+        x_rr(a, (inst.sub == RMW_FADD ? X_ADDPS : X_SUBPS) | scalar, XSCRATCH, with);
         x_rr(a, size == 8 ? X_MOVD_FROM_XMM | E_W : X_MOVD_FROM_XMM, XSCRATCH, next);
     } else if (ordered) {
         if (wide) mov_rr(a, size, next, RAX);
@@ -805,7 +904,7 @@ void gen_cmpxchg(FnCg* c, u32 i, const Inst& inst) {
         mov_rm(a, 8, RCX, mem_plus(next, 8));
         mov_rr(a, 8, SCRATCH, RBX);  // (rbx may be some variable's)
         mov_rm(a, 8, RBX, next);
-        lock_cmpxchg16b(a, mem_base(address, 0));
+        lock_cmpxchg16b(a, segment_of(mem_base(address, 0), inst.flags));
         mov_rr(a, 8, RBX, SCRATCH);
         Mem to = def_mem(c, i);
         x_rm(a, E_0F | 0x94, 0, mem_plus(to, flag_at));
@@ -819,7 +918,7 @@ void gen_cmpxchg(FnCg* c, u32 i, const Inst& inst) {
         return;
     }
     load_fixed(c, RAX, x[1], inst.type);
-    Mem m = use_address(c, x[0]);
+    Mem m = data_address(c, x[0], inst.flags);
     Reg next = use_reg(c, x[2], inst.type);
     lock_cmpxchg(a, ti.store, m, next);
     Mem to = def_mem(c, i);

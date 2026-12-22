@@ -397,8 +397,26 @@ void write_integer() {
         x_rr(a, E_66 | E_0F | 0xAE, 6, r);
         line("tpause %s", NAMES[2][x]);
     }
+    for (u32 x = 0; x < 16; x++) {
+        for (u32 y = 0; y < 16; y++) {
+            vcvtph2ps(a, reg_of('x', x), reg_of('x', y));
+            line("vcvtph2ps %s, %s", NAMES[4][x], NAMES[4][y]);
+            vcvtps2ph(a, reg_of('x', x), reg_of('x', y), 4);
+            line("vcvtps2ph %s, %s, 4", NAMES[4][x], NAMES[4][y]);
+        }
+    }
     for (u32 n = 0; n < g_some_count; n++) {
         const Mem& m = g_some[n];
+        x_rm(a, 0xD9, 7, m);
+        line("fnstcw %s", mem_text(m, 2).s);
+        x_rm(a, 0xD9, 5, m);
+        line("fldcw %s", mem_text(m, 2).s);
+        for (u32 cc = 0; cc < 16; cc++) {
+            x_rm(a, X_CMOV + cc, R9, m);
+            line("cmov%s r9d, %s", conditions[cc], mem_text(m, 4).s);
+            x_rm(a, (X_CMOV + cc) | E_W, RBX, m);
+            line("cmov%s rbx, %s", conditions[cc], mem_text(m, 8).s);
+        }
         test_mi8(a, m, 1);
         line("test %s, 1", mem_text(m, 1).s);
         jmp_m(a, m);
@@ -445,7 +463,7 @@ void write_integer() {
     // What cg_x86.cpp and cg_memory.cpp write as bytes.
     static constexpr struct { u8 bytes[6]; u8 n; const char* text; } whole[] = {
         {{0x0F, 0x31}, 2, "rdtsc"}, {{0x0F, 0xAE, 0xF8}, 3, "sfence"}, {{0x0F, 0xAE, 0xE8}, 3, "lfence"}, {{0x0F, 0xAE, 0xF0}, 3, "mfence"},
-        {{0xF3, 0x90}, 2, "pause"}, {{0xC4, 0xE3, 0x79, 0x1D, 0xC8, 4}, 6, "vcvtps2ph xmm0, xmm1, 4"}};
+        {{0xF3, 0x90}, 2, "pause"}};
     for (const auto& w : whole) {
         x_bytes(a, w.bytes, w.n);
         line("%s", w.text);

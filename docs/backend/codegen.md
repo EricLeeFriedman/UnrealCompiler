@@ -34,8 +34,18 @@ written.
   error names the one that is missing. Not there: VEX and EVEX forms, MMX, the address of a symbol
   as a 32-bit constant or beside a register, and `asm goto`.
 - **Calling conventions that are not Windows ones** (`swiftcall`, `preserve_none`, `sysv_abi`, `__regcall`).
-- **Rare forms:** `inalloca` arguments, atomic operations on 128-bit integers other than compare
-  and exchange, `llvm.frexp` and some types of `llvm.is.fpclass`.
+- **Rare forms:** `inalloca`, `preallocated` and `nest` arguments, `getelementptr` with a vector of
+  pointers or indices, assembly at the top of a module, the difference of two blocks' addresses
+  outside a variable, more than 4 GB of initialized data. No module of our frontend or of clang's
+  tests for x64 Windows has the `getelementptr`.
+
+**Wider vectors.** The census of Unreal's modules ([ir-census.md](ir-census.md)) has no vector over
+128 bits and no function with AVX, AVX2, FMA or BMI among its target features, so the generator
+writes none of those instructions; a vector over 128 bits is generated in 128-bit or smaller pieces
+and passed as LLVM passes it without AVX. (A function with AVX that passes or returns one is refused:
+there it goes in a `ymm` register.) The one VEX feature the census has is F16C: a function
+with `+f16c` converts between half and float with `vcvtph2ps` and `vcvtps2ph`, and any other calls
+`__extendhfsf2` and `__truncsfhf2`, as LLVM does.
 
 ## How it is tested
 
@@ -53,7 +63,7 @@ python3 tools/backend/fuzz.py run --tools ~/fuzz-tools --work /tmp/fuzz --good l
 ```
 
 - **The encoder.** `tests/backend/encoder_forms.cpp` writes every instruction form the generator
-  uses, with every register where one can stand and every way to name memory: 137,580 instructions,
+  uses, with every register where one can stand and every way to name memory: 138,465 instructions,
   each beside the text it should be. `asm_forms.txt` has 3,061 more, which the assembler of inline
   assembly reads. `encoder_test.py` has LLVM's `llvm-mc` disassemble the bytes and
   compares. **An instruction added to the generator is added there too.**

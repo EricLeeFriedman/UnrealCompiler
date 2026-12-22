@@ -280,6 +280,7 @@ UC_ASSERT_PLAIN_DATA(ParamAttr);
 enum : u32 {
     FA_NORETURN = 1, FA_RETURNS_TWICE = 2, FA_NAKED = 4, FA_NOINLINE = 8, FA_ALWAYSINLINE = 16, FA_NOUNWIND = 32,
     FA_OPTNONE = 64, FA_NOBUILTIN = 128, FA_STRICTFP = 256,
+    FA_F16C = 512, FA_AVX = 1024,  // the target features have +f16c, +avx or any later one
 };
 struct FnAttr {
     StrId text;  // the keywords and "#n" as written (a group's text is Module::attr_groups[n])

@@ -1094,7 +1094,8 @@ void scan_calls(FnCg* c) {
         if (call->fn_attrs && (m->fn_attrs[call->fn_attrs].flags & FA_RETURNS_TWICE)) c->returns_twice = true;
         if (inst.flags & CALL_FORWARDS_VARARGS) c->forwards_arguments = true;
         // (llvm.eh.sjlj.longjmp brings back rsp and rbp alone, so the function restores all the others.)
-        if (op_kind(call->callee) == OPK_GLOBAL && name_is(symbol_name(m, op_payload(call->callee)), "llvm.eh.sjlj.setjmp")) {
+        Str name = op_kind(call->callee) == OPK_GLOBAL ? symbol_name(m, op_payload(call->callee)) : Str{};
+        if (name_starts(name, "llvm.eh.") && (name_is(name, "llvm.eh.sjlj.setjmp") || name_is(name, "llvm.eh.unwind.init"))) {
             for (Reg r : PUSH_ORDER) c->saved |= reg_bit(r);
             for (u32 r = XMM6; r <= XMM15; r++) c->saved |= reg_bit(static_cast<Reg>(r));
         }

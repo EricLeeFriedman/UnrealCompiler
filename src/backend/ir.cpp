@@ -422,12 +422,12 @@ void inst_operands(Module* m, const Function* f, const Inst* inst, Array<TypedOp
             break;
         }
         case OP_ATOMICRMW:
-            add(inst->a, T_PTR);
+            add(inst->a, memory_pointer_type(m, inst->flags));
             add(inst->b, inst->type);
             break;
         case OP_CMPXCHG: {
             const u32* x = extra + inst->a;
-            add(x[0], T_PTR);
+            add(x[0], memory_pointer_type(m, inst->flags));
             add(x[1], inst->type);
             add(x[2], inst->type);
             break;

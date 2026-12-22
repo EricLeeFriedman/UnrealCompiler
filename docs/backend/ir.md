@@ -85,12 +85,24 @@ to text that reads to the same print. In the UE sample the tables take 25.9 byte
 
 What the reader refuses, each with the line and column and a reason:
 
-- scalable vectors, `landingpad`, `resume`, `callbr`, `addrspacecast`
+- scalable vectors, `landingpad`, `resume`, `callbr`
 - operand bundles other than `"funclet"`, `ifunc`, `gc`, `prefix`, `prologue`
 - constant expressions that are not an address plus or minus a number, a number minus an
   address, or the difference of two addresses.
 
 Our frontend writes none of these.
+
+What the reader turns into something simpler, so that nothing after it has to know:
+
+- **32-bit pointers.** `ptr addrspace(270)` (`__ptr32 __sptr`) and `ptr addrspace(271)` (`__uptr`)
+  are read as `i32`. An `addrspacecast`, a load or a store through one is an `inttoptr` of the
+  sign- or zero-extended number. `ptr addrspace(272)` is a plain pointer. Address spaces 256 and 257
+  stay, as a flag of the memory instruction: relative to `gs` and `fs`.
+- **Strict floating point.** `llvm.experimental.constrained.fadd` and its kin are read as `fadd` and
+  its kin, and the others as the intrinsic without `experimental.constrained`: nothing here moves or
+  removes floating point, which is all the strict forms ask.
+- **Notes to an optimiser.** The bundles of `llvm.assume`, `llvm.experimental.noalias.scope.decl` and
+  `llvm.codeview.annotation` are dropped. `llvm.allow.runtime.check` is true.
 
 ## Verifier
 

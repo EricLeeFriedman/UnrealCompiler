@@ -225,6 +225,9 @@ void call_r(Asm* a, Reg r);
 void call_m(Asm* a, const Mem& m);
 void call_ref(Asm* a, u32 ref);
 void nops(Asm* a, u32 count);
+// Between four halves and four floats, in xmm registers (F16C; only VEX forms exist).
+void vcvtph2ps(Asm* a, Reg to, Reg from);
+void vcvtps2ph(Asm* a, Reg to, Reg from, u8 rounding);
 void x_bytes(Asm* a, const u8* bytes, u32 count);  // an instruction with no operands: cpuid, mfence, pause
 
 // A register and memory that are the same width whatever they hold: spills, copies.

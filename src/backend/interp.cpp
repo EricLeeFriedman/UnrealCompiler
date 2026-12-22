@@ -2196,7 +2196,7 @@ enter_block:
             }
             case OP_ATOMICRMW: {
                 const InterpType& ti = type_info(im, inst.type);
-                if (ti.cls != VC_SCALAR) unsupported("atomicrmw on this type");
+                if (ti.cls != VC_SCALAR || (inst.flags & (MEM_GS | MEM_FS))) unsupported("atomicrmw on this type");
                 u8* address = reinterpret_cast<u8*>(pointer(a, inst.a));
                 u64 old = load_scalar(address, ti), v = scalar(a, inst.b, ti), r = 0;
                 switch (inst.sub) {
@@ -2223,6 +2223,7 @@ enter_block:
             case OP_CMPXCHG: {
                 const u32* x = extra + inst.a;
                 const InterpType& ti = type_info(im, inst.type);
+                if (inst.flags & (MEM_GS | MEM_FS)) unsupported("cmpxchg relative to gs or fs");
                 u8* address = reinterpret_cast<u8*>(pointer(a, x[0]));
                 if (ti.cls != VC_SCALAR) {
                     // (A wider value, as 128 bits: by its bytes.)

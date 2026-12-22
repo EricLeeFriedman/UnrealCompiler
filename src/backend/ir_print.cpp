@@ -891,6 +891,7 @@ void put_inst(Writer* w, const Inst& inst, u32 value) {
             if (inst.flags & MEM_VOLATILE) put(w, "volatile ");
             put_word(w, RMW_WORDS[inst.sub]);
             put(w, " ptr ");
+            put_segment(w, inst.flags);
             put_operand(w, T_PTR, inst.a);
             put(w, ", ");
             put_typed(w, inst.type, inst.b);
@@ -904,6 +905,7 @@ void put_inst(Writer* w, const Inst& inst, u32 value) {
             if (inst.flags & MEM_WEAK) put(w, "weak ");
             if (inst.flags & MEM_VOLATILE) put(w, "volatile ");
             put(w, "ptr ");
+            put_segment(w, inst.flags);
             put_operand(w, T_PTR, x[0]);
             put(w, ", ");
             put_typed(w, inst.type, x[1]);

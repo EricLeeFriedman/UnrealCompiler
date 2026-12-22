@@ -975,6 +975,7 @@ cpp0x/noexcept22.C
 cpp0x/noexcept23.C
 cpp0x/noexcept24.C
 cpp0x/noexcept25.C
+cpp0x/noexcept26.C
 cpp0x/noexcept27.C
 cpp0x/noexcept31.C
 cpp0x/noexcept32.C
@@ -1270,6 +1271,7 @@ cpp0x/sfinae38.C
 cpp0x/sfinae39.C
 cpp0x/sfinae4.C
 cpp0x/sfinae40.C
+cpp0x/sfinae41.C
 cpp0x/sfinae42.C
 cpp0x/sfinae43.C
 cpp0x/sfinae44.C
@@ -2534,6 +2536,7 @@ cpp2a/nontype-class58.C
 cpp2a/nontype-class59.C
 cpp2a/nontype-class6.C
 cpp2a/nontype-class60.C
+cpp2a/nontype-class61.C
 cpp2a/nontype-class62.C
 cpp2a/nontype-class63.C
 cpp2a/nontype-class63a.C
@@ -4010,6 +4013,9 @@ template/non-dependent11.C
 template/non-dependent12.C
 template/non-dependent14.C
 template/non-dependent15.C
+template/non-dependent16.C
+template/non-dependent16a.C
+template/non-dependent16b.C
 template/non-dependent17.C
 template/non-dependent19.C
 template/non-dependent19a.C

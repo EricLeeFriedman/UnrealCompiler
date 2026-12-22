@@ -2788,6 +2788,7 @@ ext/complit9.C
 ext/cond1.C
 ext/construct1.C
 ext/desig1.C
+ext/desig11.C
 ext/desig5.C
 ext/desig6.C
 ext/dllexport2a.cc
@@ -2857,6 +2858,7 @@ ext/is_trivially_constructible6.C
 ext/is_trivially_constructible7.C
 ext/is_trivially_copyable.C
 ext/ivdep-1.C
+ext/label12.C
 ext/label8.C
 ext/offsetof2.C
 ext/offsetof3.C
@@ -2897,6 +2899,7 @@ ext/stmtexpr20.C
 ext/stmtexpr22.C
 ext/stmtexpr3.C
 ext/stmtexpr5.C
+ext/stmtexpr7.C
 ext/stmtexpr9.C
 ext/sync-3.C
 ext/tmplattr2.C

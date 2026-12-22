@@ -1791,6 +1791,33 @@ static QualType array_from_list(Sema* s, u32 init, Env env, QualType type) {
                 return type_array(s, canonical(s, c.a) | qt_quals(canonical(s, type)), (clauses + slots - 1) / slots, false);
             }
         }
+        // (A list of "[index] = value" clauses, clang's extension in C++: the bound is one past the
+        // last element written, "const int x[] = { [e] = 0 };", the index known once the
+        // instance it is in is.)
+        {
+            bool indexed = n.first != 0;
+            u64 next = 0;
+            u64 highest = 0;
+            for (u32 child = n.first; indexed && child != 0; child = p->nodes.data[child].next) {
+                const Node& cn = p->nodes.data[child];
+                if (cn.kind == NodeKind::Designator && tok_is(s, cn.tok, Tok::LSquare) && cn.first != 0 && cn.first != cn.last && p->nodes.data[cn.first].next == cn.last) {
+                    Value v = {};
+                    Why why = Why::None;
+                    if (!eval_node(s, cn.first, env, &v, &why) || (!v.is_unsigned && value_signed(v) < 0)) {
+                        indexed = false;
+                        break;
+                    }
+                    next = v.bits + 1;
+                } else if (cn.kind != NodeKind::Designator && cn.kind != NodeKind::Pack) {
+                    ++next;
+                } else {
+                    indexed = false;
+                    break;
+                }
+                if (next > highest) highest = next;
+            }
+            if (indexed && highest != 0) return type_array(s, canonical(s, c.a) | qt_quals(canonical(s, type)), highest, false);
+        }
         for (u32 child = n.first; child != 0; child = p->nodes.data[child].next) {
             NodeKind k = p->nodes.data[child].kind;
             if (k == NodeKind::Pack) {

@@ -1,7 +1,7 @@
 target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
 target triple = "x86_64-pc-windows-msvc"
 
-define internal zeroext i1 @"lambda.2"(ptr %closure, ptr %a0) {
+define internal zeroext i1 @"lambda.3"(ptr %closure, ptr %a0) {
 L0:
   %v14 = alloca ptr, align 8
   store ptr %a0, ptr %v14, align 8
@@ -42,14 +42,14 @@ L0:
   %t14 = call i32 @"??$count@V<lambda_1>@?$less_than@$04@@@@YAHPEBH0V<lambda_1>@?$less_than@$04@@@Z"(ptr %v23, ptr %t12, i8 %t13)
   %t15 = add nsw i32 %t9, %t14
   store i32 1, ptr %m2, align 4
-  %t16 = call zeroext i1 @"lambda.2"(ptr @"??$less_than@$01@@3V<lambda_1>@?$less_than@$01@@B", ptr %m2)
+  %t16 = call zeroext i1 @"lambda.3"(ptr @"??$less_than@$01@@3V<lambda_1>@?$less_than@$01@@B", ptr %m2)
   %t17 = zext i1 %t16 to i32
   %t18 = mul nsw i32 %t17, 100
   %t19 = add nsw i32 %t15, %t18
   ret i32 %t19
 }
 
-define internal zeroext i1 @"lambda.3"(ptr %closure, ptr %a0) {
+define internal zeroext i1 @"lambda.4"(ptr %closure, ptr %a0) {
 L0:
   %v14 = alloca ptr, align 8
   store ptr %a0, ptr %v14, align 8
@@ -77,7 +77,7 @@ L1:
   br i1 %t2, label %L2, label %L4
 L2:
   %t3 = load ptr, ptr %v16, align 8
-  %t4 = call zeroext i1 @"lambda.3"(ptr %v18, ptr %t3)
+  %t4 = call zeroext i1 @"lambda.4"(ptr %v18, ptr %t3)
   br i1 %t4, label %L5, label %L6
 L5:
   %t5 = load i32, ptr %v21, align 4

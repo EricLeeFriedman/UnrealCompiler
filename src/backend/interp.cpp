@@ -1212,9 +1212,9 @@ void arg_vector(const Act* a, const Call& c, u32 i, u8* out) {
         memcpy(p, condition, sizeof(condition));
         p += sizeof(condition);
     } else if (x.shape == X_VVI_RCX) {
-        const u8 index[] = {0x89, 0xC8};  // mov eax, ecx
-        memcpy(p, index, sizeof(index));
-        p += sizeof(index);
+        const u8 move_index[] = {0x89, 0xC8};  // mov eax, ecx
+        memcpy(p, move_index, sizeof(move_index));
+        p += sizeof(move_index);
     }
     const u8 store[] = {0x41, 0x0F, 0x11, static_cast<u8>(result_xmm1 ? 0x08 : 0x00), 0xC3};  // movups [r8], xmm0 or xmm1; ret
     memcpy(p, store, sizeof(store));

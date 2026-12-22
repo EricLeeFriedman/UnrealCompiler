@@ -31,6 +31,20 @@ source_filename = "folder/a source file with a long name.cpp"
 '''
 
 MODULES = {
+    # `#pragma clang section`: a section for each kind of variable, also for one that names another.
+    "pragma_sections": '''
+@zero = global i32 0, align 4 #0
+@data = global i32 1, align 4 #0
+@constant = constant i32 2, align 4 #0
+@address = constant ptr @data, align 8 #0
+@named = global i32 0, section "named", align 4 #0
+@only_data = global i32 0, align 4 #1
+@any = linkonce_odr global i32 3, comdat, align 4 #1
+$any = comdat any
+@to_all = global [2 x ptr] [ptr @zero, ptr @constant], align 16
+attributes #0 = { "bss-section"="chosen.b" "data-section"="chosen.d" "relro-section"="chosen.q" "rodata-section"="chosen.r" }
+attributes #1 = { "data-section"="chosen.d" }
+''',
     # Every linkage; what stands in for a weak symbol; aliases of each kind.
     "linkage": '''
 @internal_zero = internal global i32 0

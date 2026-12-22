@@ -24,12 +24,12 @@ namespace {
 enum KwCat : u8 { KC_OP = 1, KC_FLAG, KC_PRED, KC_ORDER, KC_RMW, KC_PATTR, KC_FATTR, KC_LINK, KC_VIS, KC_DLL, KC_CCONV, KC_CONST, KC_TLS };
 
 // Opcode words that are not instructions of ours.
-enum : u16 { KOP_TAIL = 200, KOP_MUSTTAIL, KOP_NOTAIL, KOP_UNSUPPORTED };
+enum : u16 { KOP_TAIL = 200, KOP_MUSTTAIL, KOP_NOTAIL, KOP_ADDRSPACECAST, KOP_UNSUPPORTED };
 enum : u16 { KF_NUW = 1, KF_NSW, KF_EXACT, KF_DISJOINT, KF_NNEG, KF_SAMESIGN, KF_FAST, KF_NNAN, KF_NINF, KF_NSZ, KF_ARCP, KF_CONTRACT, KF_AFN, KF_REASSOC, KF_INBOUNDS, KF_NUSW };
 // Parameter attributes by what follows the word.
 enum : u16 { PF_PLAIN = 0, PF_TYPE, PF_PARENS, PF_ALIGN };
 enum : u16 { KK_TRUE = 1, KK_FALSE, KK_NULL, KK_UNDEF, KK_POISON, KK_ZERO, KK_NONE, KK_GEP, KK_PTRTOINT, KK_INTTOPTR, KK_BITCAST, KK_TRUNC, KK_ADD, KK_SUB,
-              KK_BLOCKADDRESS, KK_SPLAT, KK_ASM, KK_OTHER_EXPR };
+              KK_BLOCKADDRESS, KK_SPLAT, KK_ASM, KK_ADDRSPACECAST, KK_SAME, KK_OTHER_EXPR };
 
 struct KwDef {
     const char* text;
@@ -56,7 +56,7 @@ constexpr KwDef KEYWORDS[] = {
     {"cleanupret", KC_OP, OP_CLEANUPRET, 0}, {"catchpad", KC_OP, OP_CATCHPAD, 0}, {"cleanuppad", KC_OP, OP_CLEANUPPAD, 0},
     {"tail", KC_OP, KOP_TAIL, 0}, {"musttail", KC_OP, KOP_MUSTTAIL, 0}, {"notail", KC_OP, KOP_NOTAIL, 0},
     {"landingpad", KC_OP, KOP_UNSUPPORTED, 0}, {"resume", KC_OP, KOP_UNSUPPORTED, 0}, {"callbr", KC_OP, KOP_UNSUPPORTED, 0},
-    {"addrspacecast", KC_OP, KOP_UNSUPPORTED, 0},
+    {"addrspacecast", KC_OP, KOP_ADDRSPACECAST, 0},
 
     {"nuw", KC_FLAG, KF_NUW, 0}, {"nsw", KC_FLAG, KF_NSW, 0}, {"exact", KC_FLAG, KF_EXACT, 0}, {"disjoint", KC_FLAG, KF_DISJOINT, 0},
     {"nneg", KC_FLAG, KF_NNEG, 0}, {"samesign", KC_FLAG, KF_SAMESIGN, 0}, {"fast", KC_FLAG, KF_FAST, 0}, {"nnan", KC_FLAG, KF_NNAN, 0},
@@ -115,7 +115,8 @@ constexpr KwDef KEYWORDS[] = {
     {"ccc", KC_CCONV, 0, 0}, {"fastcc", KC_CCONV, 8, 0}, {"coldcc", KC_CCONV, 9, 0}, {"x86_stdcallcc", KC_CCONV, 64, 0},
     {"x86_fastcallcc", KC_CCONV, 65, 0}, {"x86_thiscallcc", KC_CCONV, 70, 0}, {"x86_64_sysvcc", KC_CCONV, 78, 0}, {"win64cc", KC_CCONV, 79, 0},
     {"x86_vectorcallcc", KC_CCONV, 80, 0}, {"preserve_mostcc", KC_CCONV, 14, 0}, {"preserve_allcc", KC_CCONV, 15, 0}, {"swiftcc", KC_CCONV, 16, 0},
-    {"tailcc", KC_CCONV, 18, 0}, {"x86_regcallcc", KC_CCONV, 92, 0}, {"cc", KC_CCONV, 0xFFFF, 0},
+    {"tailcc", KC_CCONV, 18, 0}, {"swifttailcc", KC_CCONV, 20, 0}, {"preserve_nonecc", KC_CCONV, 21, 0}, {"x86_intrcc", KC_CCONV, 83, 0},
+    {"intel_ocl_bicc", KC_CCONV, 77, 0}, {"x86_regcallcc", KC_CCONV, 92, 0}, {"cc", KC_CCONV, 0xFFFF, 0},
     {"localdynamic", KC_TLS, TLS_LOCALDYNAMIC, 0}, {"initialexec", KC_TLS, TLS_INITIALEXEC, 0}, {"localexec", KC_TLS, TLS_LOCALEXEC, 0},
 
     {"true", KC_CONST, KK_TRUE, 0}, {"false", KC_CONST, KK_FALSE, 0}, {"null", KC_CONST, KK_NULL, 0}, {"undef", KC_CONST, KK_UNDEF, 0},
@@ -125,9 +126,9 @@ constexpr KwDef KEYWORDS[] = {
     {"blockaddress", KC_CONST, KK_BLOCKADDRESS, 0}, {"splat", KC_CONST, KK_SPLAT, 0}, {"asm", KC_CONST, KK_ASM, 0},
     {"icmp", KC_CONST, KK_OTHER_EXPR, 0}, {"fcmp", KC_CONST, KK_OTHER_EXPR, 0}, {"select", KC_CONST, KK_OTHER_EXPR, 0},
     {"mul", KC_CONST, KK_OTHER_EXPR, 0}, {"shl", KC_CONST, KK_OTHER_EXPR, 0}, {"xor", KC_CONST, KK_OTHER_EXPR, 0},
-    {"zext", KC_CONST, KK_OTHER_EXPR, 0}, {"sext", KC_CONST, KK_OTHER_EXPR, 0}, {"addrspacecast", KC_CONST, KK_OTHER_EXPR, 0},
+    {"zext", KC_CONST, KK_OTHER_EXPR, 0}, {"sext", KC_CONST, KK_OTHER_EXPR, 0}, {"addrspacecast", KC_CONST, KK_ADDRSPACECAST, 0},
     {"extractelement", KC_CONST, KK_OTHER_EXPR, 0}, {"insertelement", KC_CONST, KK_OTHER_EXPR, 0}, {"shufflevector", KC_CONST, KK_OTHER_EXPR, 0},
-    {"dso_local_equivalent", KC_CONST, KK_OTHER_EXPR, 0}, {"no_cfi", KC_CONST, KK_OTHER_EXPR, 0}, {"ptrauth", KC_CONST, KK_OTHER_EXPR, 0},
+    {"dso_local_equivalent", KC_CONST, KK_SAME, 0}, {"no_cfi", KC_CONST, KK_SAME, 0}, {"ptrauth", KC_CONST, KK_OTHER_EXPR, 0},
 };
 constexpr u32 KEYWORD_COUNT = sizeof(KEYWORDS) / sizeof(KEYWORDS[0]);
 constexpr u32 KW_SLOTS = 1024;
@@ -248,9 +249,11 @@ struct Reader {
     Local* locals;
     u32 local_capacity;
     u32 local_count;
+    u32 locals_defined;
     u32 generation;
     u32 unnamed_args;
     bool block_open;
+    u32 space;  // the address space of the last pointer type that named one (parse_type)
 
     // Numbered metadata lines, sorted by number when the module has been read.
     Array<MdNode> md_nodes;
@@ -389,6 +392,8 @@ Str parse_name(Reader* r) {
 
 // ---- types ----------------------------------------------------------------------------------------
 
+inline bool narrow_space(u32 space) { return space == 270 || space == 271; }
+
 TypeId parse_type(Reader* r);
 
 TypeId parse_type_suffix(Reader* r, TypeId t) {
@@ -463,8 +468,11 @@ TypeId parse_type(Reader* r) {
                 if (AT_WORD(r, "addrspace")) [[unlikely]] {
                     r->p += 9;
                     expect(r, '(');
-                    t = type_ptr(r->m, static_cast<u32>(parse_u64(r)));
+                    r->space = static_cast<u32>(parse_u64(r));
                     expect(r, ')');
+                    // __ptr32 (270 is __sptr, 271 is __uptr) is an i32 to everything but the few
+                    // places that turn it into an address; 256 and 257 are relative to gs and fs; all others are plain addresses.
+                    t = narrow_space(r->space) ? TypeId{T_I32} : r->space == 256 || r->space == 257 ? type_ptr(r->m, r->space) : TypeId{T_PTR};
                 }
                 break;
             }
@@ -715,6 +723,7 @@ void local_define(Reader* r, Local* l, u32 id) {
         return;
     }
     l->id = id;
+    r->locals_defined++;
     for (u32 loc = l->chain; loc != CHAIN_END;) {
         u32* slot = slot_at(r, loc);
         loc = *slot;
@@ -1028,6 +1037,44 @@ bool parse_rel(Reader* r, TypeId type, Rel* out) {
             }
             return true;
         }
+        case KK_ADDRSPACECAST: {
+            r->p += len;
+            expect(r, '(');
+            r->space = 0;
+            TypeId from_type = parse_type(r);
+            u32 from = r->space;
+            skip(r);
+            if (!parse_rel(r, from_type, out)) {
+                fail(r, "a constant expression we do not read");
+                return false;
+            }
+            skip(r);
+            if (!AT_WORD(r, "to")) {
+                fail(r, "expected 'to'");
+                return false;
+            }
+            r->p += 2;
+            r->space = 0;
+            parse_type(r);
+            expect(r, ')');
+            if (!out->symbol && !out->block_fn) {
+                if (from == 270) out->addend = static_cast<i32>(out->addend);
+                if (from == 271 || narrow_space(r->space)) out->addend = static_cast<u32>(out->addend);
+            } else if (narrow_space(from)) {
+                fail(r, "a symbol's address cut to 32 bits and extended");
+                return false;
+            }
+            return true;
+        }
+        case KK_SAME:
+            r->p += len;
+            skip(r);
+            if (*r->p != '@') {
+                fail(r, "expected a function");
+                return false;
+            }
+            out->symbol = parse_symbol(r);
+            return true;
         case KK_ADD:
         case KK_SUB: {
             r->p += len;
@@ -1682,7 +1729,10 @@ u32 fn_attr_flags(Module* m, Str text, u32 depth) {
             if (depth == 0 && group < m->attr_groups.count && m->attr_groups.data[group].data) flags |= fn_attr_flags(m, m->attr_groups.data[group], 1);
         } else if (*p == '"') {
             p++;
-            while (p < end && *p != '"') p++;
+            for (; p < end && *p != '"'; p++) {
+                if (*p == '+' && end - p >= 5 && memcmp(p, "+f16c", 5) == 0) flags |= FA_F16C;
+                if (*p == '+' && end - p >= 4 && memcmp(p, "+avx", 4) == 0) flags |= FA_AVX;
+            }
             p++;
         } else if (is_ident(*p)) {
             u32 len = 0;
@@ -1832,6 +1882,71 @@ u16 parse_flags(Reader* r, u8 op) {
     }
 }
 
+// At `!"text"`, the value of a metadata argument: the text.
+Str parse_metadata_string(Reader* r) {
+    skip(r);
+    if (r->p[0] != '!' || r->p[1] != '"') {
+        fail(r, "a call with a metadata argument");
+        return Str{};
+    }
+    r->p++;
+    return parse_quoted_raw(r);
+}
+
+TypeId parse_pointer_type(Reader* r);
+Operand parse_address(Reader* r, u32 loc);
+
+// The arguments of llvm.experimental.constrained.<name>. True: it was one with an instruction, which
+// `inst` now is. False: it is a function, and `callee` the plain one.
+bool parse_constrained(Reader* r, Inst* inst, Str name, Operand* callee) {
+    static constexpr struct { const char* name; u8 op; } ops[] = {
+        {"fadd", OP_FADD}, {"fsub", OP_FSUB}, {"fmul", OP_FMUL}, {"fdiv", OP_FDIV}, {"frem", OP_FREM}, {"fcmp", OP_FCMP}, {"fcmps", OP_FCMP}, {"fptosi", OP_FPTOSI},
+        {"fptoui", OP_FPTOUI}, {"sitofp", OP_SITOFP}, {"uitofp", OP_UITOFP}, {"fpext", OP_FPEXT}, {"fptrunc", OP_FPTRUNC}};
+    u64 dot = 0;
+    while (dot < name.len && name.data[dot] != '.') dot++;
+    u8 op = 0;
+    for (const auto& known : ops) {
+        if (strlen(known.name) == dot && memcmp(known.name, name.data, dot) == 0) op = known.op;
+    }
+    if (!op) {
+        // (Calls other intrinsics by their plain names.)
+        char* plain = push_array<char>(r->scratch, name.len + 5);
+        memcpy(plain, "llvm.", 5);
+        memcpy(plain + 5, name.data, name.len);
+        *callee = op_global(symbol_for(r, Str{plain, name.len + 5}));
+        return false;
+    }
+    inst->op = op;
+    inst->a = 0;
+    expect(r, '(');
+    skip(r);
+    TypeId type = parse_type(r);
+    parse_param_attrs(r);
+    inst->a = parse_operand(r, type, next_inst_loc(r, FIELD_A));
+    if (op <= OP_FREM || op == OP_FCMP) {
+        inst->type = type;
+        expect(r, ',');
+        skip(r);
+        parse_type(r);
+        parse_param_attrs(r);
+        inst->b = parse_operand(r, type, next_inst_loc(r, FIELD_B));
+    } else {
+        inst->b = type;
+    }
+    while (accept(r, ',') && !r->failed) {
+        skip(r);
+        parse_type(r);
+        Str text = parse_metadata_string(r);
+        const KwDef* predicate = op == OP_FCMP && text.len && text.data[0] != 'f' ? kw_find(text.data, static_cast<u32>(text.len), KC_PRED) : nullptr;
+        if (!predicate) continue;
+        inst->sub = static_cast<u8>(predicate->id);
+        if (inst->sub >= P_UGT && inst->sub <= P_ULE) inst->sub = static_cast<u8>(inst->sub - P_UGT + P_FUGT);
+    }
+    expect(r, ')');
+    parse_fn_attrs(r);
+    return true;
+}
+
 // A call or invoke after its word (and after any `tail`): the instruction is filled, its extra words pushed.
 // False when the call is one the module does not keep (a debug intrinsic's).
 bool parse_call(Reader* r, Inst* inst) {
@@ -1866,13 +1981,27 @@ bool parse_call(Reader* r, Inst* inst) {
     m->extra.push_n(CALL_WORDS);
     skip_inline(r);
     Operand callee = 0;
-    bool debug_call = false;
+    bool debug_call = false, intrinsic = false, constrained = false, runtime_check = false;
     if (*r->p == '@') [[likely]] {
         u32 symbol = parse_symbol(r);
         callee = op_global(symbol);
         // (llvm.dbg.declare and its kin: named by their text here, as the symbol may be declared later.)
         Str name = strtab_get(&m->strings, m->symbols.data[symbol].name);
-        debug_call = name.len > 9 && memcmp(name.data, "llvm.dbg.", 9) == 0;
+        if (name.len > 9 && memcmp(name.data, "llvm.", 5) == 0) {
+            intrinsic = true;
+            debug_call = memcmp(name.data, "llvm.dbg.", 9) == 0 || str_eq(name, str_lit("llvm.experimental.noalias.scope.decl")) || str_eq(name, str_lit("llvm.codeview.annotation"));
+            runtime_check = str_eq(name, str_lit("llvm.allow.runtime.check"));
+            constexpr u32 CONSTRAINED = 30;
+            if (name.len > CONSTRAINED && memcmp(name.data, "llvm.experimental.constrained.", CONSTRAINED) == 0) {
+                // The strict forms of floating point: the same operation, with arguments that say what an
+                // optimiser may not do to it. Nothing here moves or removes floating point.
+                if (parse_constrained(r, inst, Str{name.data + CONSTRAINED, name.len - CONSTRAINED}, &callee)) {
+                    m->extra.truncate(header_at);
+                    return !r->failed;
+                }
+                constrained = true;
+            }
+        }
     } else {
         callee = parse_operand(r, T_PTR, header_loc);  // (CallWords::callee is the header's first word)
     }
@@ -1880,6 +2009,15 @@ bool parse_call(Reader* r, Inst* inst) {
     if (*r->p != '(') {
         fail(r, "expected '(' after a call's callee");
         return false;
+    }
+    if (runtime_check) {
+        // (Whether to make a check that a build may leave out: always.)
+        skip_parens(r);
+        parse_fn_attrs(r);
+        m->extra.truncate(header_at);
+        inst->op = OP_FREEZE;
+        inst->a = op_imm(1);
+        return !r->failed;
     }
     if (debug_call) {
         skip_parens(r);
@@ -1897,8 +2035,15 @@ bool parse_call(Reader* r, Inst* inst) {
             skip(r);
             continue;
         }
-        TypeId arg_type = parse_type(r);
+        TypeId arg_type = parse_pointer_type(r);
         if (arg_type == T_METADATA) {
+            if (constrained) {
+                parse_metadata_string(r);
+                skip(r);
+                if (*r->p == ',') r->p++;
+                skip(r);
+                continue;
+            }
             fail(r, "a call with a metadata argument");
             return false;
         }
@@ -1906,7 +2051,14 @@ bool parse_call(Reader* r, Inst* inst) {
         u32 loc = next_extra_loc(r);
         u32* words = m->extra.push_n(CALL_ARG_WORDS);
         u32 at = static_cast<u32>(words - m->extra.data);
-        Operand value = parse_operand(r, arg_type, loc);
+        Operand value = 0;
+        if (intrinsic && narrow_space(r->space)) {
+            // (llvm.memcpy.p0.p270 and the like take an address like any other here.)
+            value = parse_address(r, loc);
+            arg_type = T_PTR;
+        } else {
+            value = parse_operand(r, arg_type, loc);
+        }
         CallArg arg = {value, arg_type, attrs};
         memcpy(m->extra.data + at, &arg, sizeof(arg));
         arg_count++;
@@ -1915,6 +2067,19 @@ bool parse_call(Reader* r, Inst* inst) {
         skip(r);
     }
     expect(r, ')');
+    if (constrained && !m->symbols.data[op_payload(callee)].kind) {
+        // The plain function it now calls, which the module may not declare.
+        Scratch scratch = scratch_begin(r->scratch);
+        TypeId* members = push_array<TypeId>(scratch.arena, arg_count + 1);
+        members[0] = type;
+        for (u32 k = 0; k < arg_count; k++) members[k + 1] = m->extra.data[header_at + CALL_WORDS + k * CALL_ARG_WORDS + 1];
+        Symbol* symbol = &m->symbols.data[op_payload(callee)];
+        symbol->kind = SYM_FUNCTION;
+        symbol->linkage = L_EXTERNAL;
+        symbol->intrinsic = I_OTHER;
+        symbol->type = type_function(m, members, arg_count + 1, false);
+        scratch_end(scratch);
+    }
     CallWords words = {};
     words.callee = callee;
     words.fn_type = fn_type;
@@ -1925,10 +2090,25 @@ bool parse_call(Reader* r, Inst* inst) {
     words.normal = words.unwind = NO_BLOCK;
     skip_inline(r);
     if (*r->p == '[') {
-        // Operand bundles: only "funclet"(token %pad) means something to us.
+        // Operand bundles: only "funclet"(token %pad) means something to us. Those of llvm.assume say what
+        // an optimiser may believe.
         r->p++;
         skip(r);
         Str tag = parse_quoted_raw(r);
+        if (intrinsic && str_eq(symbol_name(m, op_payload(callee)), str_lit("llvm.assume"))) {
+            for (;;) {
+                skip(r);
+                skip_parens(r);
+                skip(r);
+                if (*r->p != ',' || r->failed) break;
+                r->p++;
+                skip(r);
+                parse_quoted_raw(r);
+            }
+            expect(r, ']');
+            memcpy(m->extra.data + header_at, &words, sizeof(words));
+            return !r->failed;
+        }
         if (!(tag.len == 7 && memcmp(tag.data, "funclet", 7) == 0)) {
             fail(r, "an operand bundle we do not read", tag);
             return false;
@@ -1990,11 +2170,54 @@ void parse_pad_args(Reader* r) {
 // The flag of a load or store for the type of its address.
 u16 segment_flag(Reader* r, TypeId pointer) {
     const Type& t = r->m->types[pointer];
-    if (t.kind != TY_PTR || (t.count != 0 && t.count != 256 && t.count != 257)) {
+    if (t.kind != TY_PTR && !narrow_space(r->space)) {
         fail(r, "a load or store through something that is not a pointer we know");
         return 0;
     }
-    return t.count == 256 ? u16{MEM_GS} : t.count == 257 ? u16{MEM_FS} : u16{0};
+    return t.kind != TY_PTR ? u16{0} : t.count == 256 ? u16{MEM_GS} : t.count == 257 ? u16{MEM_FS} : u16{0};
+}
+
+// The indices of an OP_GEP whose base is pushed already.
+void parse_gep_indices(Reader* r, Inst* inst) {
+    u32 count = 0;
+    skip_inline(r);
+    while (*r->p == ',') {
+        r->p++;
+        TypeId index_type = parse_type(r);
+        if (r->m->types.data[index_type].kind != TY_INT) {
+            fail(r, "a getelementptr with a vector index");
+            return;
+        }
+        xpush(r, index_type);
+        xpush_operand(r, index_type);
+        count++;
+        skip_inline(r);
+    }
+    inst->b = count;
+}
+
+// Of a pointer that is an address in this instruction: `ptr addrspace(270)` and the like say so in Reader::space.
+TypeId parse_pointer_type(Reader* r) {
+    r->space = 0;
+    return parse_type(r);
+}
+
+// The operand after parse_pointer_type: an address of 64 bits, which a 32-bit one is made into first.
+Operand parse_address(Reader* r, u32 loc) {
+    if (!narrow_space(r->space)) [[likely]] return parse_operand(r, T_PTR, loc);
+    Inst wide = {};
+    wide.op = r->space == 270 ? OP_SEXT : OP_ZEXT;
+    wide.type = T_I64;
+    wide.b = T_I32;
+    wide.a = parse_operand(r, T_I32, next_inst_loc(r, FIELD_A));
+    push_inst(r, wide);
+    Inst pointer = {};
+    pointer.op = OP_INTTOPTR;
+    pointer.type = T_PTR;
+    pointer.b = T_I64;
+    pointer.a = op_value(r->m->insts.count - r->fn.first_inst);
+    push_inst(r, pointer);
+    return op_value(r->m->insts.count - r->fn.first_inst);
 }
 
 // One instruction, at its opcode word. `result` is the name it defines, or null.
@@ -2029,10 +2252,11 @@ void parse_inst(Reader* r, Local* result) {
             skip_inline(r);
             if (memcmp(r->p, "ptr ", 4) == 0 && r->p[4] != 'a') [[likely]] {
                 r->p += 4;
+                r->space = 0;
             } else {
-                inst.flags |= segment_flag(r, parse_type(r));
+                inst.flags |= segment_flag(r, parse_pointer_type(r));
             }
-            inst.a = parse_operand(r, T_PTR, next_inst_loc(r, FIELD_A));
+            inst.a = parse_address(r, next_inst_loc(r, FIELD_A));
             if (inst.sub) {
                 skip_syncscope(r);
                 inst.flags |= static_cast<u16>(parse_ordering(r) << MEM_ORDER_SHIFT);
@@ -2055,15 +2279,27 @@ void parse_inst(Reader* r, Local* result) {
                 inst.flags |= MEM_VOLATILE;
             }
             inst.type = parse_type(r);
+            skip_inline(r);
+            const char* stored = r->p;
             inst.a = parse_operand(r, inst.type, next_inst_loc(r, FIELD_A));
             expect(r, ',');
             skip_inline(r);
             if (memcmp(r->p, "ptr ", 4) == 0 && r->p[4] != 'a') [[likely]] {
                 r->p += 4;
+                r->space = 0;
             } else {
-                inst.flags |= segment_flag(r, parse_type(r));
+                inst.flags |= segment_flag(r, parse_pointer_type(r));
+                if (narrow_space(r->space) && *stored == '%') {
+                    // (The address takes instructions of its own, so what is stored must not be waiting for this one's place.)
+                    const char* p = r->p;
+                    r->p = stored + 1;
+                    u32 name_len = 0;
+                    const char* name = local_name(r, &name_len);
+                    if (!local_find(r, name, name_len, false)->id) fail(r, "a store through a 32-bit pointer of a value that comes later");
+                    if (!r->failed) r->p = p;
+                }
             }
-            inst.b = parse_operand(r, T_PTR, next_inst_loc(r, FIELD_B));
+            inst.b = parse_address(r, next_inst_loc(r, FIELD_B));
             if (atomic) {
                 skip_syncscope(r);
                 inst.flags |= static_cast<u16>(parse_ordering(r) << MEM_ORDER_SHIFT);
@@ -2104,10 +2340,36 @@ void parse_inst(Reader* r, Local* result) {
             inst.flags = parse_flags(r, OP_GEP);
             TypeId elem = parse_type(r);
             expect(r, ',');
-            TypeId base_type = parse_type(r);
-            if (base_type != T_PTR) {
+            TypeId base_type = parse_pointer_type(r);
+            if (m->types.data[base_type].kind != TY_PTR && !narrow_space(r->space)) {
                 fail(r, "a getelementptr on a vector of pointers");
                 return;
+            }
+            if (r->space) [[unlikely]] {
+                bool narrow = narrow_space(r->space);
+                Operand base = parse_address(r, next_inst_loc(r, FIELD_A));
+                if (!narrow) {
+                    // (Named by an instruction of its own, so that what follows is the same for all.)
+                    Inst same = {};
+                    same.op = OP_BITCAST;
+                    same.type = T_PTR;
+                    same.b = base_type;
+                    same.a = base;
+                    push_inst(r, same);
+                    base = op_value(m->insts.count - r->fn.first_inst);
+                }
+                inst.type = elem;
+                inst.a = extra_here(r);
+                xpush(r, base);
+                parse_gep_indices(r, &inst);
+                push_inst(r, inst);
+                Inst back = {};
+                back.op = narrow ? OP_PTRTOINT : OP_BITCAST;
+                back.type = narrow ? TypeId{T_I32} : base_type;
+                back.b = T_PTR;
+                back.a = op_value(m->insts.count - r->fn.first_inst);
+                inst = back;
+                break;
             }
             // The usual shape, a byte offset, needs no extra words.
             if (elem == T_I8) {
@@ -2132,21 +2394,7 @@ void parse_inst(Reader* r, Local* result) {
             inst.type = elem;
             inst.a = extra_here(r);
             xpush_operand(r, T_PTR);
-            u32 count = 0;
-            skip_inline(r);
-            while (*r->p == ',') {
-                r->p++;
-                TypeId index_type = parse_type(r);
-                if (m->types.data[index_type].kind != TY_INT) {
-                    fail(r, "a getelementptr with a vector index");
-                    return;
-                }
-                xpush(r, index_type);
-                xpush_operand(r, index_type);
-                count++;
-                skip_inline(r);
-            }
-            inst.b = count;
+            parse_gep_indices(r, &inst);
             break;
         }
         case OP_ADD: case OP_SUB: case OP_MUL: case OP_UDIV: case OP_SDIV: case OP_UREM: case OP_SREM: case OP_SHL: case OP_LSHR:
@@ -2195,6 +2443,41 @@ void parse_inst(Reader* r, Local* result) {
             }
             r->p += 2;
             inst.type = parse_type(r);
+            // (A 32-bit pointer is an integer already.)
+            if ((inst.op == OP_PTRTOINT && inst.b == T_I32) || (inst.op == OP_INTTOPTR && inst.type == T_I32)) {
+                u64 from = m->types.data[inst.b].count, to = m->types.data[inst.type].count;
+                inst.op = from < to ? OP_ZEXT : from > to ? OP_TRUNC : OP_BITCAST;
+            }
+            break;
+        }
+        case KOP_ADDRSPACECAST: {
+            inst.b = parse_pointer_type(r);
+            u32 from = r->space;
+            if (narrow_space(from)) {
+                inst.op = OP_SEXT;
+                if (from == 271) inst.op = OP_ZEXT;
+                inst.type = T_I64;
+            }
+            inst.a = parse_operand(r, inst.b, next_inst_loc(r, FIELD_A));
+            skip_inline(r);
+            if (!AT_WORD(r, "to")) {
+                fail(r, "expected 'to' in a cast");
+                return;
+            }
+            r->p += 2;
+            TypeId to = parse_pointer_type(r);
+            if (narrow_space(from) && narrow_space(r->space)) {
+                inst.op = OP_BITCAST;
+            } else if (narrow_space(from)) {
+                push_inst(r, inst);
+                inst = Inst{};
+                inst.op = OP_INTTOPTR;
+                inst.b = T_I64;
+                inst.a = op_value(m->insts.count - r->fn.first_inst);
+            } else {
+                inst.op = narrow_space(r->space) ? OP_PTRTOINT : OP_BITCAST;
+            }
+            inst.type = to;
             break;
         }
         case OP_BR: {
@@ -2499,8 +2782,8 @@ void parse_inst(Reader* r, Local* result) {
             }
             r->p += op_len;
             inst.sub = static_cast<u8>(rmw->id);
-            parse_type(r);
-            inst.a = parse_operand(r, T_PTR, next_inst_loc(r, FIELD_A));
+            inst.flags |= segment_flag(r, parse_pointer_type(r));
+            inst.a = parse_address(r, next_inst_loc(r, FIELD_A));
             expect(r, ',');
             inst.type = parse_type(r);
             inst.b = parse_operand(r, inst.type, next_inst_loc(r, FIELD_B));
@@ -2520,9 +2803,10 @@ void parse_inst(Reader* r, Local* result) {
                 r->p += 8;
                 inst.flags |= MEM_VOLATILE;
             }
-            parse_type(r);
+            inst.flags |= segment_flag(r, parse_pointer_type(r));
             inst.a = extra_here(r);
-            xpush_operand(r, T_PTR);
+            if (narrow_space(r->space)) xpush(r, parse_address(r, 0));
+            else xpush_operand(r, T_PTR);
             expect(r, ',');
             inst.type = parse_type(r);
             xpush_operand(r, inst.type);
@@ -2887,6 +3171,15 @@ void parse_body(Reader* r) {
 void parse_function(Reader* r, bool define) {
     Module* m = r->m;
     Header h = {};
+    skip_inline(r);
+    while (!define && *r->p == '!') {
+        // (Metadata on a declaration comes before everything else.)
+        for (u32 k = 0; k < 2 && *r->p == '!'; k++) {
+            r->p++;
+            r->p += word_len(r->p);
+            skip_inline(r);
+        }
+    }
     parse_header_words(r, &h, true);
     u32 ret_attrs = parse_param_attrs(r);
     Scratch scratch = scratch_begin(r->scratch);
@@ -2905,6 +3198,7 @@ void parse_function(Reader* r, bool define) {
     // A new function begins: its names, and (for a definition) its ranges.
     r->generation++;
     r->local_count = 0;
+    r->locals_defined = 0;
     r->unnamed_args = 0;
     r->fn = Function{};
     r->fn.symbol = symbol;
@@ -2915,6 +3209,7 @@ void parse_function(Reader* r, bool define) {
     r->fn.cconv = h.cconv;
 
     bool vararg = false;
+    u8 sret_count = 0;
     skip(r);
     while (*r->p != ')' && !r->failed) {
         if (r->p[0] == '.' && r->p[1] == '.' && r->p[2] == '.') {
@@ -2926,6 +3221,7 @@ void parse_function(Reader* r, bool define) {
         TypeId type = parse_type(r);
         members.push(type);
         u32 attrs = parse_param_attrs(r);
+        if (attrs && (m->param_attrs.data[attrs].flags & PA_SRET)) sret_count++;
         skip_inline(r);
         if (define) {
             Inst arg = {};
@@ -2976,6 +3272,10 @@ void parse_function(Reader* r, bool define) {
         s->dll = h.dll;
         s->flags = h.flags;
         s->intrinsic = intrinsic_of(strtab_get(&m->strings, s->name));
+        if (h.cconv == 80) {
+            s->flags |= SF_VECTORCALL;
+            s->tls = sret_count;
+        }
     }
 
     // After the parameters: unnamed_addr, the attributes, then section, comdat, align, personality.
@@ -3032,8 +3332,9 @@ void parse_function(Reader* r, bool define) {
     r->body_text.data[m->functions.count] = r->p;
     parse_body(r);
     if (r->failed) return;
-    // Every name used must have been defined.
-    for (u32 i = 0; i < r->local_capacity; i++) {
+    // Every name used must have been defined. (The table is only read to name one that is not: it stays as
+    // large as the largest function so far needed, and most functions are small.)
+    for (u32 i = 0; r->locals_defined != r->local_count && i < r->local_capacity; i++) {
         const Local* l = &r->locals[i];
         if (l->generation == r->generation && l->id == 0) {
             fail(r, l->is_block ? "a block that is used and never defined" : "a value that is used and never defined", Str{l->name, l->len});

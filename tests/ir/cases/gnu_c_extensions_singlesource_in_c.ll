@@ -186,5 +186,5 @@ declare i1 @llvm.is.fpclass.f64(double, i32)
 
 declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)
 
-declare extern_weak dso_local i32 @"never_defined"()
+declare extern_weak i32 @"never_defined"()
 

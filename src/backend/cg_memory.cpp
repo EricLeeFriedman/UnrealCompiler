@@ -11,8 +11,8 @@ namespace uc::be {
 namespace {
 
 bool symbol_is_tls(const Symbol& s) { return s.kind == SYM_VARIABLE && s.tls != TLS_NONE; }
-// (An undefined weak symbol is at address 0, which is out of reach of the code.)
-bool symbol_may_be_null(const Symbol& s) { return s.linkage == L_EXTERN_WEAK && !(s.flags & SF_DSO_LOCAL); }
+// (An undefined weak symbol is at address 0, which is out of reach of the code, whatever the module says.)
+bool symbol_may_be_null(const Symbol& s) { return s.linkage == L_EXTERN_WEAK; }
 
 }  // namespace
 
@@ -140,8 +140,17 @@ u32 pool_add(FnCg* c, const u8* bytes, u32 size, u32 align, const Reloc* relocs,
     return id;
 }
 
-// Writes a constant as a store would, into zeroed bytes at `at` in `bytes`.
-void write_const(FnCg* c, u8* bytes, u64 at, Operand o, TypeId t, Array<Reloc>* relocs) {
+// An address in a constant that only code can work out: of an imported or thread-local symbol, or
+// of a block.
+struct LateAddress {
+    u64 at;
+    Operand o;
+};
+UC_ASSERT_PLAIN_DATA(LateAddress);
+
+// Writes a constant as a store would, into zeroed bytes at `at` in `bytes`. Addresses that only
+// code can work out stay zero, and are added to `late`.
+void write_const(FnCg* c, u8* bytes, u64 at, Operand o, TypeId t, Array<Reloc>* relocs, Array<LateAddress>* late) {
     Module* m = c->m;
     const TyInfo ti = type_info(c, t);
     if (op_kind(o) == OPK_IMM) {
@@ -151,8 +160,11 @@ void write_const(FnCg* c, u8* bytes, u64 at, Operand o, TypeId t, Array<Reloc>* 
         return;
     }
     if (op_kind(o) == OPK_GLOBAL) {
-        if (!symbol_is_plain(c, op_payload(o)) && !symbol_may_be_null(m->symbols[op_payload(o)])) cg_fail(c, "the address of an imported or thread-local variable in a constant");
-        relocs->push(Reloc{static_cast<u32>(at), op_payload(o), 0});
+        if (symbol_is_plain(c, op_payload(o)) || symbol_may_be_null(m->symbols[op_payload(o)])) {
+            relocs->push(Reloc{static_cast<u32>(at), op_payload(o), 0});
+        } else {
+            late->push(LateAddress{at, o});
+        }
         return;
     }
     if (op_kind(o) == OPK_VALUE) {
@@ -166,15 +178,20 @@ void write_const(FnCg* c, u8* bytes, u64 at, Operand o, TypeId t, Array<Reloc>* 
         case CK_BYTES: memcpy(bytes + at, m->data.data + k.bits, type_size(m, t)); break;
         case CK_ADDR: {
             const ConstAddr& addr = m->addrs[static_cast<u32>(k.bits)];
-            if (addr.minus || addr.block || !addr.symbol || ti.store != 8 || !symbol_is_plain(c, addr.symbol)) cg_fail(c, "an address of this kind in a constant");
-            relocs->push(Reloc{static_cast<u32>(at), addr.symbol, addr.addend});
+            if (addr.minus || !addr.symbol || ti.store < 8) {
+                cg_fail(c, "an address of this kind in a constant");
+            } else if (addr.block || !symbol_is_plain(c, addr.symbol)) {
+                late->push(LateAddress{at, o});
+            } else {
+                relocs->push(Reloc{static_cast<u32>(at), addr.symbol, addr.addend});
+            }
             break;
         }
         case CK_AGG: {
             const Operand* elems = m->const_elems.data + k.bits;
             const Type type = m->types[t];
             if (type.kind == TY_STRUCT) {
-                for (u64 i = 0; i < type.count; i++) write_const(c, bytes, at + type_member_offset(m, t, i), elems[i], type_member(m, t, i), relocs);
+                for (u64 i = 0; i < type.count; i++) write_const(c, bytes, at + type_member_offset(m, t, i), elems[i], type_member(m, t, i), relocs, late);
             } else if (type.kind == TY_VECTOR && type_info(c, type.elem).bits == 1) {
                 for (u64 i = 0; i < type.count; i++) {
                     i64 v = 0;
@@ -182,7 +199,7 @@ void write_const(FnCg* c, u8* bytes, u64 at, Operand o, TypeId t, Array<Reloc>* 
                 }
             } else {
                 u64 stride = type.kind == TY_VECTOR ? max_of<u64>(type_store_size(m, type.elem), 1) : type_size(m, type.elem);
-                for (u64 i = 0; i < type.count; i++) write_const(c, bytes, at + i * stride, elems[i], type.elem, relocs);
+                for (u64 i = 0; i < type.count; i++) write_const(c, bytes, at + i * stride, elems[i], type.elem, relocs, late);
             }
             break;
         }
@@ -190,13 +207,8 @@ void write_const(FnCg* c, u8* bytes, u64 at, Operand o, TypeId t, Array<Reloc>* 
     }
 }
 
-}  // namespace
-
-u32 pool_bytes(FnCg* c, const void* bytes, u32 size, u32 align) { return pool_add(c, static_cast<const u8*>(bytes), size, align, nullptr, 0); }
-
-u32 pool_operand(FnCg* c, Operand o, TypeId t) {
+u32 pool_const(FnCg* c, Operand o, TypeId t, Array<LateAddress>* late) {
     const TyInfo ti = type_info(c, t);
-    Temp temp = temp_begin(c->scratch);
     u32 size = max_of<u32>(ti.cell, 1);
     u8* bytes = push_array_zero<u8>(c->scratch, u64{size} + 8);
     Array<Reloc> relocs = {};
@@ -210,9 +222,45 @@ u32 pool_operand(FnCg* c, Operand o, TypeId t) {
             if (const_int(c, c->m->const_elems[static_cast<u32>(k.bits + i)], type.elem, &v)) bytes[i] = v & 1;
         }
     } else {
-        write_const(c, bytes, 0, o, t, &relocs);
+        write_const(c, bytes, 0, o, t, &relocs, late);
     }
-    u32 id = pool_add(c, bytes, size, size >= 16 ? 16 : size >= 8 ? 8 : size >= 4 ? 4 : 1, relocs.data, relocs.count);
+    return pool_add(c, bytes, size, size >= 16 ? 16 : size >= 8 ? 8 : size >= 4 ? 4 : 1, relocs.data, relocs.count);
+}
+
+}  // namespace
+
+Mem const_mem(FnCg* c, Operand o, TypeId t) {
+    Temp temp = temp_begin(c->scratch);
+    Array<LateAddress> late = {};
+    late.init(c->scratch);
+    Mem m = pool_mem(pool_const(c, o, t, &late));
+    if (!late.count) {
+        temp_end(temp);
+        return m;
+    }
+    // (The code written below may grow arrays of this arena, so what is in it now stays.)
+    const u32 size = max_of<u32>(type_info(c, t).cell, 1);
+    Mem to = frame_mem(c, temp_slot(c, size));
+    copy_mem(c, to, m, size);
+    for (u32 i = 0; i < late.count; i++) {
+        if (op_kind(late[i].o) == OPK_GLOBAL) {
+            load_symbol(c, SCRATCH, op_payload(late[i].o), 0);
+        } else {
+            load_address_const(c, SCRATCH, c->m->addrs[static_cast<u32>(c->m->consts[op_payload(late[i].o)].bits)]);
+        }
+        mov_mr(&c->a, 8, mem_plus(to, static_cast<i32>(late[i].at)), SCRATCH);
+    }
+    return to;
+}
+
+u32 pool_bytes(FnCg* c, const void* bytes, u32 size, u32 align) { return pool_add(c, static_cast<const u8*>(bytes), size, align, nullptr, 0); }
+
+u32 pool_operand(FnCg* c, Operand o, TypeId t) {
+    Temp temp = temp_begin(c->scratch);
+    Array<LateAddress> late = {};
+    late.init(c->scratch);
+    u32 id = pool_const(c, o, t, &late);
+    if (late.count) cg_fail(c, "an address that code works out, in a constant of the pool");
     temp_end(temp);
     return id;
 }
@@ -281,7 +329,7 @@ void consume_address(FnCg* c, Operand o) {
 }
 
 Mem use_mem(FnCg* c, Operand o, TypeId t) {
-    if (!is_value(o)) return pool_mem(pool_operand(c, o, t));
+    if (!is_value(o)) return const_mem(c, o, t);
     Value* v = value_of(c, o);
     if (v->cls != C_MEM) return use_any_mem(c, o, t);
     if (v->slot == NO_SLOT) {
@@ -292,7 +340,7 @@ Mem use_mem(FnCg* c, Operand o, TypeId t) {
 }
 
 Mem use_any_mem(FnCg* c, Operand o, TypeId t) {
-    if (!is_value(o)) return pool_mem(pool_operand(c, o, t));
+    if (!is_value(o)) return const_mem(c, o, t);
     Value* v = value_of(c, o);
     if (v->cls == C_MEM || (v->flags & VF_IN_MEM && v->slot != NO_SLOT && !(v->var && c->vars[v->var].reg != NO_REG))) return frame_mem(c, v->slot);
     Mem m = frame_mem(c, temp_slot(c, v->size));
@@ -440,6 +488,12 @@ u32 promoted(FnCg* c, Operand address) {
     return c->insts[op_payload(address) - 1].op == OP_ALLOCA && v.var && c->vars[v.var].is_alloca ? v.var : 0;
 }
 
+// `m` relative to gs or fs, when the instruction's address is.
+Mem segment_of(Mem m, u16 flags) {
+    if (flags & (MEM_GS | MEM_FS)) m.segment = flags & MEM_GS ? 0x65 : 0x64;
+    return m;
+}
+
 Mem data_address(FnCg* c, Operand o, u16 flags) {
     Mem m = use_address(c, o);
     if (flags & (MEM_GS | MEM_FS)) {
@@ -448,7 +502,7 @@ Mem data_address(FnCg* c, Operand o, u16 flags) {
             lea(&c->a, r, m);
             m = mem_base(r, 0);
         }
-        m.segment = flags & MEM_GS ? 0x65 : 0x64;
+        m = segment_of(m, flags);
     }
     return m;
 }
@@ -590,6 +644,7 @@ void gen_alloca(FnCg* c, u32 i, const Inst& inst) {
         return;
     }
     // A size only known now, or an alloca that may run more than once.
+    if (c->part) return cg_fail(c, "an alloca of a size not known here, in an exception handler");
     u64 size = type_size(c->m, inst.type);
     u32 align = (inst.flags & MEM_ALIGN) ? 1u << ((inst.flags & MEM_ALIGN) - 1) : static_cast<u32>(type_align(c->m, inst.type));
     u32 more = align > 16 ? align : 16;  // rounded up to 16, with room to align in
@@ -714,17 +769,111 @@ void gen_gep(FnCg* c, u32 i, const Inst& inst) {
 
 // ---- atomics --------------------------------------------------------------------------------------
 
+namespace {
+
+// On 128 bits: old in rdx:rax, new in rcx:rbx, as cmpxchg16b has them.
+void gen_wide_atomicrmw(FnCg* c, u32 i, const Inst& inst) {
+    Asm* a = &c->a;
+    claim(c, RAX);
+    claim(c, RCX);
+    claim(c, RDX);
+    Reg address = take_g(c);
+    Mem m = use_address(c, inst.a);
+    lea(a, address, m);
+    m = segment_of(mem_base(address, 0), inst.flags);
+    Mem with = use_mem(c, inst.b, inst.type), with_high = mem_plus(with, 8);
+    mov_rr(a, 8, SCRATCH, RBX);  // (rbx may be some variable's)
+    mov_rm(a, 8, RAX, m);
+    mov_rm(a, 8, RDX, mem_plus(m, 8));
+    u32 again = asm_label(a);
+    asm_bind(a, again);
+    if (inst.sub == RMW_XCHG) {
+        mov_rm(a, 8, RBX, with);
+        mov_rm(a, 8, RCX, with_high);
+    } else {
+        mov_rr(a, 8, RBX, RAX);
+        mov_rr(a, 8, RCX, RDX);
+        switch (inst.sub) {
+            case RMW_ADD: alu_rm(a, ALU_ADD, 8, RBX, with); alu_rm(a, ALU_ADC, 8, RCX, with_high); break;
+            case RMW_SUB: alu_rm(a, ALU_SUB, 8, RBX, with); alu_rm(a, ALU_SBB, 8, RCX, with_high); break;
+            case RMW_OR: alu_rm(a, ALU_OR, 8, RBX, with); alu_rm(a, ALU_OR, 8, RCX, with_high); break;
+            case RMW_XOR: alu_rm(a, ALU_XOR, 8, RBX, with); alu_rm(a, ALU_XOR, 8, RCX, with_high); break;
+            case RMW_AND: case RMW_NAND:
+                alu_rm(a, ALU_AND, 8, RBX, with);
+                alu_rm(a, ALU_AND, 8, RCX, with_high);
+                if (inst.sub == RMW_AND) break;
+                unary_r(a, UN_NOT, 8, RBX);
+                unary_r(a, UN_NOT, 8, RCX);
+                break;
+            default: {
+                // The flags of old - with, whose high half is then put back.
+                alu_rm(a, ALU_CMP, 8, RBX, with);
+                alu_rm(a, ALU_SBB, 8, RCX, with_high);
+                mov_rr(a, 8, RCX, RDX);
+                Cond take = inst.sub == RMW_MAX ? CC_L : inst.sub == RMW_MIN ? CC_GE : inst.sub == RMW_UMAX ? CC_B : CC_AE;
+                x_rm(a, x_size(X_CMOV + u32{take}, 8), RBX, with);
+                x_rm(a, x_size(X_CMOV + u32{take}, 8), RCX, with_high);
+                break;
+            }
+        }
+    }
+    lock_cmpxchg16b(a, m);
+    jcc_to(a, CC_NE, again);
+    mov_rr(a, 8, RBX, SCRATCH);
+    Mem to = def_mem(c, i);
+    mov_mr(a, 8, to, RAX);
+    mov_mr(a, 8, mem_plus(to, 8), RDX);
+    consume_address(c, inst.a);
+    consume(c, inst.b);
+}
+
+// An operation on floating point that may be a call: everything is in the frame around it.
+void gen_calling_atomicrmw(FnCg* c, u32 i, const Inst& inst) {
+    Asm* a = &c->a;
+    const TyInfo ti = type_info(c, inst.type);
+    u32 op = inst.sub == RMW_FADD ? u32{OP_FADD} : inst.sub == RMW_FSUB ? u32{OP_FSUB} : inst.sub == RMW_FMAX ? u32{LN_MAXNUM} : u32{LN_MINNUM};
+    Reg pointer = take_g(c);
+    lea(a, pointer, use_address(c, inst.a));
+    Mem address = frame_mem(c, temp_slot(c, 8)), old = frame_mem(c, temp_slot(c, 8));
+    mov_mr(a, 8, address, pointer);
+    Mem with = use_any_mem(c, inst.b, inst.type);
+    consume_address(c, inst.a);
+    consume(c, inst.b);
+    spill_volatile(c);
+    u32 again = asm_label(a);
+    asm_bind(a, again);
+    mov_rm(a, 8, RAX, address);
+    mov_rm(a, ti.store, RAX, segment_of(mem_base(RAX, 0), inst.flags));
+    mov_mr(a, ti.store, old, RAX);
+    load_scalar(c, XMM0, old, inst.type);
+    x_load(a, ti.size, XMM1, with);
+    lane_fp(c, op, 0, ti.kind);
+    x_rr(a, ti.size == 8 ? X_MOVD_FROM_XMM | E_W : X_MOVD_FROM_XMM, XMM0, RCX);
+    mov_rm(a, 8, RDX, address);
+    mov_rm(a, ti.store, RAX, old);
+    lock_cmpxchg(a, ti.store, segment_of(mem_base(RDX, 0), inst.flags), RCX);
+    jcc_to(a, CC_NE, again);
+    c->locked = c->taken = 0;
+    Reg to = def_reg(c, i);
+    load_scalar(c, to, old, inst.type);
+    def_done(c, i);
+}
+
+}  // namespace
+
 void gen_atomicrmw(FnCg* c, u32 i, const Inst& inst) {
     Asm* a = &c->a;
     const TyInfo ti = type_info(c, inst.type);
     bool fp = ti.cls == C_XMM;
     u32 size = ti.store;
-    if (ti.cls == C_MEM || ti.size == 16 || ti.kind == TY_HALF || (size != 1 && size != 2 && size != 4 && size != 8)) {
+    if (ti.cls == C_MEM && ti.kind == TY_INT && ti.store == 16) return gen_wide_atomicrmw(c, i, inst);
+    if (ti.cls == C_XMM && ti.size <= 8 && inst.sub != RMW_XCHG && (ti.kind == TY_HALF || inst.sub == RMW_FMAX || inst.sub == RMW_FMIN)) return gen_calling_atomicrmw(c, i, inst);
+    if (ti.cls == C_MEM || ti.size == 16 || (size != 1 && size != 2 && size != 4 && size != 8)) {
         cg_fail(c, "atomicrmw on this type");
         return;
     }
     if (inst.sub == RMW_XCHG || inst.sub == RMW_ADD || inst.sub == RMW_SUB) {
-        Mem m = use_address(c, inst.a);
+        Mem m = data_address(c, inst.a, inst.flags);
         Reg r = take_g(c);
         if (fp) x_rr(a, size == 8 ? X_MOVD_FROM_XMM | E_W : X_MOVD_FROM_XMM, use_reg(c, inst.b, inst.type), r);
         else load_to(c, r, inst.b, inst.type);
@@ -744,7 +893,7 @@ void gen_atomicrmw(FnCg* c, u32 i, const Inst& inst) {
     }
     // Read, change, and write if nobody else has written in between; else again.
     claim(c, RAX);
-    Mem m = use_address(c, inst.a);
+    Mem m = data_address(c, inst.a, inst.flags);
     Reg with = use_reg(c, inst.b, inst.type), next = take_g(c);
     bool wide = size >= 4;
     bool sign = inst.sub == RMW_MAX || inst.sub == RMW_MIN;
@@ -760,8 +909,7 @@ void gen_atomicrmw(FnCg* c, u32 i, const Inst& inst) {
     if (fp) {
         Enc scalar = size == 8 ? E_F2 : E_F3;
         x_rr(a, size == 8 ? X_MOVD_TO_XMM | E_W : X_MOVD_TO_XMM, XSCRATCH, RAX);
-        Enc op = inst.sub == RMW_FADD ? X_ADDPS : inst.sub == RMW_FSUB ? X_SUBPS : inst.sub == RMW_FMAX ? X_MAXPS : X_MINPS;
-        x_rr(a, op | scalar, XSCRATCH, with);
+        x_rr(a, (inst.sub == RMW_FADD ? X_ADDPS : X_SUBPS) | scalar, XSCRATCH, with);
         x_rr(a, size == 8 ? X_MOVD_FROM_XMM | E_W : X_MOVD_FROM_XMM, XSCRATCH, next);
     } else if (ordered) {
         if (wide) mov_rr(a, size, next, RAX);
@@ -805,7 +953,7 @@ void gen_cmpxchg(FnCg* c, u32 i, const Inst& inst) {
         mov_rm(a, 8, RCX, mem_plus(next, 8));
         mov_rr(a, 8, SCRATCH, RBX);  // (rbx may be some variable's)
         mov_rm(a, 8, RBX, next);
-        lock_cmpxchg16b(a, mem_base(address, 0));
+        lock_cmpxchg16b(a, segment_of(mem_base(address, 0), inst.flags));
         mov_rr(a, 8, RBX, SCRATCH);
         Mem to = def_mem(c, i);
         x_rm(a, E_0F | 0x94, 0, mem_plus(to, flag_at));
@@ -819,7 +967,7 @@ void gen_cmpxchg(FnCg* c, u32 i, const Inst& inst) {
         return;
     }
     load_fixed(c, RAX, x[1], inst.type);
-    Mem m = use_address(c, x[0]);
+    Mem m = data_address(c, x[0], inst.flags);
     Reg next = use_reg(c, x[2], inst.type);
     lock_cmpxchg(a, ti.store, m, next);
     Mem to = def_mem(c, i);

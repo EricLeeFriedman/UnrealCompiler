@@ -1,7 +1,9 @@
 #include "server/cc_compile.h"
 
+#include "backend/compile.h"
 #include "base/array.h"
 #include "base/hash.h"
+#include "base/thread_arenas.h"
 #include "ir/ir.h"
 #include "parse/parse.h"
 #include "parse/pch.h"
@@ -29,9 +31,12 @@ const char* cc_exit_reason(i32 code) {
         case kCcIncomplete: return "our module is incomplete";
         case kCcLlvmFailed: return "LLVM did not make the object";
         case kCcWriteFailed: return "the module or the dependency file could not be written";
+        case kCcBackendRefused: return "our backend does not compile the module";
         default: return "the frontend crashed";
     }
 }
+
+bool cc_exit_crashed(i32 code) { return code != 0 && (code < kCcNotOurs || code > kCcBackendRefused); }
 
 static Bytes bytes_of(Str s) { return {reinterpret_cast<const u8*>(s.data), s.len}; }
 static Str str_of(Bytes b) { return {reinterpret_cast<const char*>(b.data), b.size}; }
@@ -297,6 +302,13 @@ static void frontend_destroy(Frontend* f) {
     *f = {};
 }
 
+// Deletes what the LLVM step read, once the object is made.
+static void forget_module(Arena* arena, const CcSettings& settings, const CcCompile& cc, Str ll) {
+    if (settings.keep_ir) return;
+    os_delete_file(os_of(arena, ll));
+    os_delete_file(os_of(arena, concat(arena, cc.object, str_lit(".ucc.share"))));
+}
+
 // The LLVM step: clang compiles the module `ll` to the compile's object. True if it made it.
 static bool run_llvm(Arena* arena, const CcSettings& settings, const CcCompile& cc, Str ll) {
     Array<Str> backend = {};
@@ -333,10 +345,7 @@ static bool run_llvm(Arena* arena, const CcSettings& settings, const CcCompile& 
         quiet.stderr_path = quiet.stdout_path;
     }
     RunResult llvm = os_run(arena, settings.clang, os_args_from_list(arena, {backend.data, backend.count}), quiet);
-    if (!settings.keep_ir) {
-        os_delete_file(os_of(arena, ll));
-        os_delete_file(os_of(arena, concat(arena, cc.object, str_lit(".ucc.share"))));
-    }
+    forget_module(arena, settings, cc, ll);
     return llvm.spawned && llvm.exit_code == 0 && os_file_exists(os_of(arena, cc.object));
 }
 
@@ -355,6 +364,8 @@ struct CcProfile {
     u64 write_ns;        // the module, the share index and the dependency file
     u64 share_apply_ns;  // the second half of a split compile: the share step's decisions
     u64 llvm_ns;
+    u64 backend_read_ns, backend_codegen_ns, backend_object_ns;  // our backend (CcSettings::backend)
+    u64 object_bytes;                                            // which it wrote; 0 when LLVM did
     u64 module_bytes;
     u32 functions;
     u32 generated;
@@ -369,20 +380,72 @@ static u64 since(u64* mark) {
     return took;
 }
 
+// Our own backend in place of the LLVM step: the module's text to the compile's object, in this
+// process. `text` is followed by 16 zero bytes. Returns 0 when it made the object; kCcBackendRefused,
+// with the reason in `report` and nothing written, when it does not compile the module; or
+// kCcWriteFailed. The object replaces an older one only once it is whole, as clang does it.
+static i32 run_ours(Arena* arena, const CcSettings& settings, const CcCompile& cc, Str text, CcProfile* prof, CcBackendReport* report) {
+    u64 mark = os_now_ns();
+    report->asked = true;
+    be::Backend* backend = push_struct_zero<be::Backend>(arena);
+    be::BackendError error = {};
+    bool ok = thread_arenas_init() && be::backend_init(backend);
+    if (!ok) snprintf(error.message, sizeof(error.message), "no memory for it");
+    ok = ok && be::backend_read(backend, text, &error);
+    prof->backend_read_ns = since(&mark);
+    if (ok) {
+        ok = be::backend_generate(backend, &error);
+        prof->backend_codegen_ns = since(&mark);
+    }
+    Str object = ok ? be::backend_object(backend, &error) : Str{};
+    i32 code = 0;
+    if (object.data != nullptr) {
+        Str tmp = concat(arena, cc.object, str_lit(".ucc.tmp"));
+        if (!os_write_file(os_of(arena, tmp), bytes_of(object)) || !os_replace_file(os_of(arena, tmp), os_of(arena, cc.object))) {
+            os_delete_file(os_of(arena, tmp));
+            code = kCcWriteFailed;
+        }
+        prof->object_bytes = object.len;
+        report->ours = code == 0;
+        report->no_debug_info = settings.debug_info;
+    } else {
+        code = kCcBackendRefused;
+        static_assert(sizeof(report->why) == sizeof(error.message));
+        memcpy(report->why, error.message, sizeof(report->why));
+        u64 n = error.function.len < sizeof(report->function) - 1 ? error.function.len : sizeof(report->function) - 1;
+        if (n) memcpy(report->function, error.function.data, n);
+        report->function[n] = 0;
+        if (settings.verbose || settings.backend == kCcBackendOursOnly)
+            errf("ucc: %s: our backend does not compile the module%s: %s%s%s\n", cc.source.data,
+                 settings.backend == kCcBackendOursOnly ? ", and UCC_BACKEND=ours-only does not let LLVM" : "; LLVM does", report->why,
+                 n ? ", in " : "", report->function);
+    }
+    prof->backend_object_ns = since(&mark);
+    // (LLVM is the next process to want memory, if ours did not do. Else this process is about to end.)
+    if (code == kCcBackendRefused) be::backend_destroy(backend);
+    return code;
+}
+
 // Appends the compile's phase record to <object>.ucc.prof: one line of JSON, the format
 // docs/profiling.md describes. A split compile's two halves each add a line.
 static void write_profile(Arena* arena, const CcSettings& settings, const CcProfile& p, i32 code) {
     static const char* const kStages[] = {"whole", "ir", "llvm"};
     auto us = [](u64 ns) { return static_cast<unsigned long long>(ns / 1000); };
+    // (Only a compile our backend was asked for has its fields.)
+    char ours[256] = {};
+    if (settings.backend != kCcBackendLlvm)
+        snprintf(ours, sizeof(ours), "\"backend\":\"%s\",\"backend_us\":%llu,\"backend_read_us\":%llu,\"backend_codegen_us\":%llu,\"backend_object_us\":%llu,\"object_bytes\":%llu,",
+                 p.object_bytes ? "ours" : "llvm", us(p.backend_read_ns + p.backend_codegen_ns + p.backend_object_ns), us(p.backend_read_ns), us(p.backend_codegen_ns),
+                 us(p.backend_object_ns), static_cast<unsigned long long>(p.object_bytes));
     char line[1024];  // plain-data-ok: snprintf fills it
     int n = snprintf(line, sizeof(line),
                      "{\"v\":1,\"stage\":\"%s\",\"exit\":%d,\"total_us\":%llu,\"predefines_us\":%llu,\"pch_image_us\":%llu,"
                      "\"init_us\":%llu,\"preprocess_us\":%llu,\"parse_us\":%llu,\"sema_ir_us\":%llu,\"write_us\":%llu,"
-                     "\"share_apply_us\":%llu,\"llvm_us\":%llu,\"module_bytes\":%llu,\"functions\":%u,\"generated\":%u,"
+                     "\"share_apply_us\":%llu,\"llvm_us\":%llu,%s\"module_bytes\":%llu,\"functions\":%u,\"generated\":%u,"
                      "\"from_image\":%d}\n",
                      kStages[settings.stage <= kCcStageLlvm ? settings.stage : 0], code, us(os_now_ns() - p.started_ns),
                      us(p.predefines_ns), us(p.pch_image_ns), us(p.init_ns), us(p.preprocess_ns), us(p.parse_ns), us(p.sema_ir_ns),
-                     us(p.write_ns), us(p.share_apply_ns), us(p.llvm_ns), static_cast<unsigned long long>(p.module_bytes), p.functions,
+                     us(p.write_ns), us(p.share_apply_ns), us(p.llvm_ns), ours, static_cast<unsigned long long>(p.module_bytes), p.functions,
                      p.generated, p.from_image ? 1 : 0);
     if (n <= 0 || n >= static_cast<int>(sizeof(line))) return;
     os_append_file(os_of(arena, concat(arena, p.object, str_from_cstr(kCcProfileSuffix))), {reinterpret_cast<const u8*>(line), static_cast<u64>(n)});
@@ -510,7 +573,7 @@ CcImageState cc_refresh_pch_image(Arena* arena, const CcSettings& settings, Str 
     return refresh_image(arena, settings, pch, concat(arena, pch, str_from_cstr(kCcPchImageSuffix)), stamp);
 }
 
-static i32 compile(Arena* arena, const CcSettings& settings, Slice<Str> raw, CcProfile* prof) {
+static i32 compile(Arena* arena, const CcSettings& settings, Slice<Str> raw, CcProfile* prof, CcBackendReport* report) {
     u64 started = prof->started_ns;
     u64 mark = started;
     Slice<Str> args = {};
@@ -535,6 +598,24 @@ static i32 compile(Arena* arena, const CcSettings& settings, Slice<Str> raw, CcP
             // whether verbose or not, so an undefined symbol at the link has its cause beside it.
             errf("ucc: %s: the share step's decisions were not applied (%s); compiled unshared%s\n", cc.source.data, kWhy[shared.status],
                  shared.owned != 0 ? ", so the link may miss functions this module was to keep for it" : "");
+        }
+        if (settings.backend != kCcBackendLlvm) {
+            Arena* module = push_struct_zero<Arena>(arena);
+            Bytes read = {};
+            if (!arena_init(module, {.reserve_size = gigabytes(4), .name = "ucc module"}) || !os_read_file(module, os_of(arena, ll), &read, gigabytes(3)))
+                return kCcSetupFailed;
+            // (os_read_file leaves one byte after the text, which our backend wants 16 zeros after.)
+            memset(const_cast<u8*>(read.data) + read.size, 0, 1);
+            push_array_zero<u8>(module, 16);
+            i32 code = run_ours(arena, settings, cc, str_of(read), prof, report);
+            arena_destroy(module);
+            mark = os_now_ns();
+            if (code == 0) {
+                forget_module(arena, settings, cc, ll);
+                if (settings.verbose) errf("ucc: %s by our frontend: our backend %.1f ms\n", cc.source.data, (mark - started) / 1e6);
+                return 0;
+            }
+            if (code != kCcBackendRefused || settings.backend == kCcBackendOursOnly) return code;
         }
         bool made = run_llvm(arena, settings, cc, ll);
         prof->llvm_ns = since(&mark);
@@ -725,7 +806,9 @@ static i32 compile(Arena* arena, const CcSettings& settings, Slice<Str> raw, CcP
     // temporary files to itself: the LLVM step, another process, would not find it there.
     Str ll = concat(arena, cc.object, str_lit(".ucc.ll"));
     OsStr ll_path = os_of(arena, ll);
-    if (!os_write_file(ll_path, bytes_of(module))) return kCcWriteFailed;
+    // (Our own backend reads the module in memory: a file only if LLVM needs one after all.)
+    bool ours = settings.backend != kCcBackendLlvm && share_index == nullptr;
+    if ((!ours || settings.keep_ir) && !os_write_file(ll_path, bytes_of(module))) return kCcWriteFailed;
     Str depfile_text = cc.depfile.len ? dependency_rule(arena, cc.object, &session->tree) : Str{};
     if (share_index != nullptr) {
         // The first half ends here: the module and its index, for the share step and the second.
@@ -745,10 +828,24 @@ static i32 compile(Arena* arena, const CcSettings& settings, Slice<Str> raw, CcP
     sema_destroy(sema);
     frontend_destroy(&front);
     arena_destroy(scratch);
+    bool made = false;
+    if (ours) {
+        // (The module is the last thing in its arena: the zeros its reader wants go after it.)
+        const char* zeros = push_array_zero<char>(out_arena, 16);
+        UC_CHECK(zeros == module.data + module.len);
+        prof->write_ns = since(&mark);
+        i32 code = run_ours(arena, settings, cc, module, prof, report);
+        mark = os_now_ns();
+        made = code == 0;
+        if (!made && (code != kCcBackendRefused || settings.backend == kCcBackendOursOnly)) return code;
+        if (!made && !settings.keep_ir && !os_write_file(ll_path, bytes_of(module))) return kCcWriteFailed;
+    }
     arena_destroy(out_arena);
-    prof->write_ns = since(&mark);
-    bool made = run_llvm(arena, settings, cc, ll);
-    prof->llvm_ns = since(&mark);
+    if (!made) {
+        prof->write_ns += since(&mark);
+        made = run_llvm(arena, settings, cc, ll);
+        prof->llvm_ns = since(&mark);
+    }
     if (!made) return kCcLlvmFailed;
     u64 done = mark;
 
@@ -766,16 +863,16 @@ static i32 compile(Arena* arena, const CcSettings& settings, Slice<Str> raw, CcP
         if (!os_write_file(os_of(arena, cc.pch), bytes_of(text))) return kCcWriteFailed;
     }
     if (settings.verbose)
-        errf("ucc: %s by our frontend: predefines%s %.1f ms, preprocess and parse%s %.1f ms, sema and IR %.1f ms, LLVM %.1f ms\n", cc.source.data,
+        errf("ucc: %s by our frontend: predefines%s %.1f ms, preprocess and parse%s %.1f ms, sema and IR %.1f ms, %s %.1f ms\n", cc.source.data,
              image_written ? " and image" : "", (predefined - started) / 1e6, from_image ? " from the image" : "", (parsed_at - predefined) / 1e6,
-             (emitted - parsed_at) / 1e6, (done - emitted) / 1e6);
+             (emitted - parsed_at) / 1e6, prof->object_bytes ? "our backend" : "LLVM", (done - emitted) / 1e6);
     return 0;
 }
 
-i32 cc_compile(Arena* arena, const CcSettings& settings, Slice<Str> raw) {
+i32 cc_compile(Arena* arena, const CcSettings& settings, Slice<Str> raw, CcBackendReport* report) {
     CcProfile prof = {};
     prof.started_ns = os_now_ns();
-    i32 code = compile(arena, settings, raw, &prof);
+    i32 code = compile(arena, settings, raw, &prof, report);
     if (settings.profile && prof.object.len != 0) write_profile(arena, settings, prof, code);
     return code;
 }

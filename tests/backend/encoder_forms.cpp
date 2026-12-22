@@ -5,6 +5,7 @@
 // Every form is written with every register in each place it can have one, and with a set of
 // memory operands; the memory operands themselves, every base, index, scale and size of
 // displacement, are written with a few instructions of each kind.
+#include "backend/asm_text.h"
 #include "backend/x64.h"
 #include "base/thread_arenas.h"
 
@@ -396,8 +397,26 @@ void write_integer() {
         x_rr(a, E_66 | E_0F | 0xAE, 6, r);
         line("tpause %s", NAMES[2][x]);
     }
+    for (u32 x = 0; x < 16; x++) {
+        for (u32 y = 0; y < 16; y++) {
+            vcvtph2ps(a, reg_of('x', x), reg_of('x', y));
+            line("vcvtph2ps %s, %s", NAMES[4][x], NAMES[4][y]);
+            vcvtps2ph(a, reg_of('x', x), reg_of('x', y), 4);
+            line("vcvtps2ph %s, %s, 4", NAMES[4][x], NAMES[4][y]);
+        }
+    }
     for (u32 n = 0; n < g_some_count; n++) {
         const Mem& m = g_some[n];
+        x_rm(a, 0xD9, 7, m);
+        line("fnstcw %s", mem_text(m, 2).s);
+        x_rm(a, 0xD9, 5, m);
+        line("fldcw %s", mem_text(m, 2).s);
+        for (u32 cc = 0; cc < 16; cc++) {
+            x_rm(a, X_CMOV + cc, R9, m);
+            line("cmov%s r9d, %s", conditions[cc], mem_text(m, 4).s);
+            x_rm(a, (X_CMOV + cc) | E_W, RBX, m);
+            line("cmov%s rbx, %s", conditions[cc], mem_text(m, 8).s);
+        }
         test_mi8(a, m, 1);
         line("test %s, 1", mem_text(m, 1).s);
         jmp_m(a, m);
@@ -444,7 +463,7 @@ void write_integer() {
     // What cg_x86.cpp and cg_memory.cpp write as bytes.
     static constexpr struct { u8 bytes[6]; u8 n; const char* text; } whole[] = {
         {{0x0F, 0x31}, 2, "rdtsc"}, {{0x0F, 0xAE, 0xF8}, 3, "sfence"}, {{0x0F, 0xAE, 0xE8}, 3, "lfence"}, {{0x0F, 0xAE, 0xF0}, 3, "mfence"},
-        {{0xF3, 0x90}, 2, "pause"}, {{0xC4, 0xE3, 0x79, 0x1D, 0xC8, 4}, 6, "vcvtps2ph xmm0, xmm1, 4"}};
+        {{0xF3, 0x90}, 2, "pause"}};
     for (const auto& w : whole) {
         x_bytes(a, w.bytes, w.n);
         line("%s", w.text);
@@ -481,13 +500,68 @@ void write_vector() {
     }
 }
 
+// The assembler of inline assembly: each line of asm_forms.txt is an instruction in Intel's syntax,
+// or in AT&T's after "att ", then " => " and LLVM's text for it when that is another. `$0` to `$3` are
+// ecx, a constant 7, [rsi + 16] and an address relative to the instruction.
+int write_assembled(const char* path) {
+    Asm* a = &g_asm;
+    FILE* f = fopen(path, "rb");
+    if (!f) {
+        fprintf(stderr, "cannot read %s\n", path);
+        return 1;
+    }
+    Arena scratch = {};
+    if (!arena_init(&scratch, {.reserve_size = megabytes(16), .name = "assembler"})) return 1;
+    AsmOperand operands[4] = {};
+    operands[0].kind = ASM_REG;
+    operands[0].size = 4;
+    operands[0].reg = RCX;
+    operands[1].kind = ASM_IMM;
+    operands[1].imm = 7;
+    operands[2].kind = ASM_MEM;
+    operands[2].size = 4;
+    operands[2].mem = mem_base(RSI, 16);
+    operands[3].kind = ASM_MEM;
+    operands[3].size = 4;
+    operands[3].mem = mem_ref(ref_make(REF_SYMBOL, 1), 0);
+    int wrong = 0;
+    char text[400] = {};
+    while (fgets(text, sizeof(text), f)) {
+        u64 len = strlen(text);
+        while (len && (text[len - 1] == '\n' || text[len - 1] == '\r')) text[--len] = 0;
+        if (!len || text[0] == '#') continue;
+        bool att = strncmp(text, "att ", 4) == 0;
+        char* input = text + (att ? 4 : 0);
+        char* arrow = strstr(input, " => ");
+        const char* meant = arrow ? arrow + 4 : input;
+        if (arrow) *arrow = 0;
+        AsmText in = {};
+        in.text = Str{input, strlen(input)};
+        in.intel = !att;
+        in.operands = Slice<const AsmOperand>{operands, 4};
+        in.scratch = &scratch;
+        char error[200] = {};
+        if (assemble(a, in, error, sizeof(error))) {
+            line("%s", meant);
+        } else {
+            a->p = a->start;
+            fprintf(stderr, "%s: %s\n", input, error);
+            wrong++;
+        }
+        arena_reset(&scratch);
+    }
+    fclose(f);
+    return wrong ? 1 : 0;
+}
+
 }  // namespace
 
-int main() {
+int main(int argc, char** argv) {
     thread_arenas_init();
     Arena code = {}, tables = {};
     if (!arena_init(&code, {.reserve_size = megabytes(16), .name = "code"}) || !arena_init(&tables, {.reserve_size = megabytes(64), .name = "tables"})) return 1;
     asm_begin(&g_asm, &code, &tables);
+    if (argc > 1) return write_assembled(argv[1]);
     make_memory_operands();
     for (const Form& f : FORMS) write_form(f);
     write_memory();

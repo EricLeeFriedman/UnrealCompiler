@@ -243,6 +243,18 @@ void nops(Asm* a, u32 count) {
         put8(a, 0x90);
     }
 }
+void vcvtph2ps(Asm* a, Reg to, Reg from) {
+    u32 r = to - XMM0, m = from - XMM0;
+    const u8 bytes[] = {0xC4, static_cast<u8>((r < 8 ? 0x80 : 0) | 0x40 | (m < 8 ? 0x20 : 0) | 2), 0x79, 0x13, static_cast<u8>(0xC0 | (r & 7) << 3 | (m & 7))};
+    x_bytes(a, bytes, sizeof(bytes));
+}
+
+void vcvtps2ph(Asm* a, Reg to, Reg from, u8 rounding) {
+    u32 r = from - XMM0, m = to - XMM0;
+    const u8 bytes[] = {0xC4, static_cast<u8>((r < 8 ? 0x80 : 0) | 0x40 | (m < 8 ? 0x20 : 0) | 3), 0x79, 0x1D, static_cast<u8>(0xC0 | (r & 7) << 3 | (m & 7)), rounding};
+    x_bytes(a, bytes, sizeof(bytes));
+}
+
 void x_bytes(Asm* a, const u8* bytes, u32 count) {
     asm_room(a);
     for (u32 i = 0; i < count; i++) put8(a, bytes[i]);

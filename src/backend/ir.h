@@ -280,6 +280,7 @@ UC_ASSERT_PLAIN_DATA(ParamAttr);
 enum : u32 {
     FA_NORETURN = 1, FA_RETURNS_TWICE = 2, FA_NAKED = 4, FA_NOINLINE = 8, FA_ALWAYSINLINE = 16, FA_NOUNWIND = 32,
     FA_OPTNONE = 64, FA_NOBUILTIN = 128, FA_STRICTFP = 256,
+    FA_F16C = 512, FA_AVX = 1024,  // the target features have +f16c, +avx or any later one
 };
 struct FnAttr {
     StrId text;  // the keywords and "#n" as written (a group's text is Module::attr_groups[n])
@@ -305,6 +306,7 @@ enum : u8 {
     SF_CONSTANT = 16,      // a variable that is `constant`
     SF_EXTERNALLY_INITIALIZED = 32,
     SF_NUMBERED = 64,      // named by a number (@0) in the text
+    SF_VECTORCALL = 128,   // a function called by __vectorcall, which its name in the object says too
 };
 
 // A named thing with an address: a function, a variable or an alias.
@@ -315,7 +317,7 @@ struct Symbol {
     u8 visibility;
     u8 dll;
     u8 flags;
-    u8 tls;
+    u8 tls;               // a variable's TlsModel; of an SF_VECTORCALL function: how many parameters are sret
     u8 align_log2_plus1;  // 0: not given
     u8 intrinsic;         // an Intrinsic, for a function LLVM itself defines
     TypeId type;          // a function's type, a variable's value type, an alias's value type
@@ -485,6 +487,13 @@ UC_ASSERT_PLAIN_DATA(TypedOperand);
 void inst_operands(Module* m, const Function* f, const Inst* inst, Array<TypedOperand>* out);
 // Appends the blocks an instruction can pass control to. An invoke's are its normal block, then its unwind block.
 void inst_successors(const Module* m, const Function* f, const Inst* inst, Array<u32>* out);
+
+// The same as places to write, for a pass that copies an instruction and gives the copy other operands: `extra`
+// is the function's extra words, `inst` an instruction whose extra words are in it.
+void inst_operand_slots(Module* m, u32* extra, Inst* inst, Array<Operand*>* out);
+void inst_successor_slots(u32* extra, Inst* inst, Array<u32*>* out);
+// The field of `inst` that says where its extra words start, and how many it has; null when it has none.
+u32* inst_extra_field(const Module* m, const u32* extra, Inst* inst, u32* count);
 
 inline Str symbol_name(const Module* m, u32 symbol) { return strtab_get(&m->strings, m->symbols.data[symbol].name); }
 

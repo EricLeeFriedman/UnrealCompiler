@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 r"""Tests ucc-objrun, the loader that runs Windows x64 objects on Linux x86-64.
 
-    python3 tests/objrun/objrun_test.py <ucc-objrun> [--clang clang] [NAME ...]
+    python3 tests/objrun/objrun_test.py <ucc-objrun> [--clang clang] [--backend ucc-backend] [NAME ...]
 
 Each case is a small program with the output it must give. clang compiles it for
 x86_64-pc-windows-msvc, without optimization and with (-O2), against the small C library headers
@@ -9,7 +9,8 @@ the conformance suites use, and ucc-objrun runs the objects. The expected text i
 here, not taken from another run: it is what the program prints on Windows.
 
 Each case is then run twice more with no object at all: clang writes the module as LLVM IR text,
-and ucc-objrun runs that with the backend's interpreter (src/backend/interp.cpp).
+and ucc-objrun runs that with the backend's interpreter (src/backend/interp.cpp). With --backend, our
+own backend makes the objects of the same modules as well.
 
 Prints "SKIPPED: ..." where there is nothing to test with (another host, or no clang).
 """
@@ -24,10 +25,25 @@ SYSROOT = os.path.join(os.path.dirname(HERE), "conformance", "sysroot", "include
 
 # name: (sources {file: text}, expected exit status, expected stdout, text stderr must have, objrun arguments)
 CASES = {}
+# Cases the interpreter gives another answer for, and why.
+NOT_INTERPRETED = {}
+# Cases our backend does not compile, and why.
+NOT_OURS = {
+    "intrinsics_on_integers_of_192_bits": "llvm.fshl of 192 bits, which no frontend here writes",
+    "chained_unwind_information_and_what_it_restores": "written in assembly, for the loader",
+}
+# Cases that need an instruction this machine may not have, as /proc/cpuinfo names it.
+NEEDS = {"instructions_of_sha": "sha_ni"}
+# Cases only our backend is given, as clang writes them before any pass (-O0), and why.
+ONLY_OURS = {
+    "throwing_out_of_coroutines": "LLVM moves a caught object into the coroutine's frame, where the runtime cannot copy it",
+}
 
 
-def case(name, sources, status=0, stdout="", stderr="", entry=None, arguments=()):
+def case(name, sources, status=0, stdout="", stderr="", entry=None, arguments=(), unwinds=False):
     CASES[name] = (sources if isinstance(sources, dict) else {"main.c": sources}, status, stdout, stderr, entry, arguments)
+    if unwinds:
+        NOT_INTERPRETED[name] = "the interpreter does not unwind"
 
 
 case("printf_sizes_as_windows_has_them", r"""
@@ -634,6 +650,82 @@ define dso_local i64 @ten_minus() {
 }
 """}, stdout="1 1\n")
 
+case("instructions_of_sse4", {"main.c": r"""
+#include <stdio.h>
+#include <string.h>
+typedef float F __attribute__((vector_size(16)));
+typedef long long L __attribute__((vector_size(16)));
+typedef char B __attribute__((vector_size(16)));
+#define ON __attribute__((target("sse4.2"), noinline))
+static void show(const char* name, const void* p) { const unsigned* u = p; printf("%s %08x %08x %08x %08x\n", name, u[0], u[1], u[2], u[3]); }
+ON static void floats(F x, F y) {
+    F a = __builtin_ia32_insertps128(x, y, 0x90), b = __builtin_ia32_insertps128(x, y, 0x6A), c = __builtin_ia32_insertps128(y, x, 0x0C);
+    show("insertps", &a); show("insertps", &b); show("insertps", &c);
+}
+ON static void tests(L x, L y) {
+    printf("ptest %d %d %d\n", __builtin_ia32_ptestz128(x, y), __builtin_ia32_ptestc128(x, y), __builtin_ia32_ptestnzc128(x, y));
+}
+ON static void strings(B x, B y) {
+    B m = __builtin_ia32_pcmpistrm128(x, y, 0x40), n = __builtin_ia32_pcmpistrm128(y, x, 0x00);
+    printf("pcmpistri %d %d", __builtin_ia32_pcmpistri128(x, y, 0x00), __builtin_ia32_pcmpistri128(x, y, 0x4C));
+    printf(" a%d c%d o%d s%d z%d\n", __builtin_ia32_pcmpistria128(x, y, 0x00), __builtin_ia32_pcmpistric128(x, y, 0x00), __builtin_ia32_pcmpistrio128(x, y, 0x00),
+           __builtin_ia32_pcmpistris128(x, y, 0x00), __builtin_ia32_pcmpistriz128(x, y, 0x00));
+    show("pcmpistrm", &m); show("pcmpistrm", &n);
+}
+int main(void) {
+    F x = {1, 2, 3, 4}, y = {5, 6, 7, 8};
+    floats(x, y);
+    L p = {5, 0}, q = {4, 0}, r = {2, 8}, all = {-1, -1};
+    tests(p, q); tests(q, p); tests(p, r); tests(all, p);
+    static const char texts[4][17] = {"aeiou", "the quick brown", "nothing to find.", "xyz"};
+    B s, t, u, v;
+    memcpy(&s, texts[0], 16); memcpy(&t, texts[1], 16); memcpy(&u, texts[2], 16); memcpy(&v, texts[3], 16);
+    strings(s, t); strings(s, u); strings(v, s);
+    return 0;
+}
+"""}, stdout="""insertps 3f800000 40e00000 40400000 40800000
+insertps 3f800000 00000000 40c00000 00000000
+insertps 3f800000 40c00000 00000000 00000000
+ptest 0 1 0
+ptest 0 0 1
+ptest 1 0 0
+ptest 0 1 0
+pcmpistri 2 16 a0 c1 o0 s1 z1
+pcmpistrm 00ff0000 00ffff00 00000000 000000ff
+pcmpistrm 0000001e 00000000 00000000 00000000
+pcmpistri 1 16 a0 c1 o0 s1 z0
+pcmpistrm 0000ff00 000000ff 0000ff00 000000ff
+pcmpistrm 0000000c 00000000 00000000 00000000
+pcmpistri 16 16 a0 c0 o0 s1 z1
+pcmpistrm 00000000 00000000 00000000 00000000
+pcmpistrm 00000000 00000000 00000000 00000000
+""")
+
+case("instructions_of_sha", {"main.c": r"""
+#include <stdio.h>
+typedef int I __attribute__((vector_size(16)));
+#define ON __attribute__((target("sha,sse4.2"), noinline))
+static void show(const char* name, const void* p) { const unsigned* u = p; printf("%s %08x %08x %08x %08x\n", name, u[0], u[1], u[2], u[3]); }
+ON static void sha(I x, I y, I z) {
+    I a = __builtin_ia32_sha1nexte(x, y), b = __builtin_ia32_sha1msg1(x, y), c = __builtin_ia32_sha1msg2(x, y), d = __builtin_ia32_sha1rnds4(x, y, 2);
+    I e = __builtin_ia32_sha256rnds2(x, y, z), f = __builtin_ia32_sha256msg1(x, y), g = __builtin_ia32_sha256msg2(x, y);
+    show("sha1nexte", &a); show("sha1msg1", &b); show("sha1msg2", &c); show("sha1rnds4", &d);
+    show("sha256rnds2", &e); show("sha256msg1", &f); show("sha256msg2", &g);
+}
+int main(void) {
+    I i = {0x01234567, 0x89ABCDEF, 0xFEDCBA98, 0x76543210}, j = {3, 1, 4, 1}, k = {0x428A2F98, 0x71374491, 0, 0};
+    sha(i, j, k);
+    return 0;
+}
+"""}, stdout="""sha1nexte 00000003 00000001 00000004 1d950c85
+sha1msg1 01234563 89abcdee ffffffff ffffffff
+sha1msg2 db16429f 13579bd9 fdb97533 eca86428
+sha1rnds4 b8d37336 4e6bf312 8e562079 d32e46ba
+sha256rnds2 d055fe06 629ba2c0 1181476e a654d64b
+sha256msg1 3e8111b3 8a2bdf80 217eee4b 7c54f210
+sha256msg2 0125c567 89ac6def 58fbe45f 31bc9108
+""")
+
 case("abort_ends_by_its_signal", "#include <stdlib.h>\n#include <stdio.h>\nint main(void) { printf(\"flushed\\n\"); abort(); }\n", status=-6, stdout="flushed\n")
 
 case("an_undefined_symbol_is_refused", "int missing_function(int);\nint main(void) { return missing_function(1); }\n", status=120, stderr="ucc-objrun: undefined symbol: missing_function")
@@ -641,16 +733,967 @@ case("an_undefined_symbol_is_refused", "int missing_function(int);\nint main(voi
 case("a_symbol_defined_twice_is_refused", {"main.c": "int twice = 1;\nint main(void) { return 0; }\n", "other.c": "int twice = 2;\n"}, status=120,
      stderr="ucc-objrun: defined twice: twice")
 
-case("a_throw_is_not_supported", {"main.cpp": "int main() { try { throw 1; } catch (int) { return 0; } return 1; }\n"}, status=121,
-     stderr="ucc-objrun: not supported: a C++ exception was thrown")
+# ---- exceptions ----
 
-
-# Cases the interpreter gives another answer for, and why.
-NOT_INTERPRETED = {
+case("a_throw_unwinds_to_its_catch", {"main.cpp": r"""
+#include <stdio.h>
+struct Noisy { int id; Noisy(int i) : id(i) {} ~Noisy() { printf("~%d\n", id); } };
+__attribute__((noinline)) void descend(int n) { Noisy noisy(n); if (n == 0) throw 42; descend(n - 1); }
+int main() {
+    try { Noisy outer(9); descend(2); } catch (int& value) { printf("caught %d\n", value); }
+    return 0;
 }
+"""}, stdout="~0\n~1\n~2\n~9\ncaught 42\n", unwinds=True)
+
+case("an_uncaught_exception_is_reported", {"main.cpp": "namespace app { struct Error { int code; }; }\nint main() { throw app::Error{3}; }\n"}, status=121,
+     stderr="ucc-objrun: an uncaught C++ exception ended the program: struct app::Error")
+
+case("catches_choose_by_type", {"main.cpp": r"""
+#include <stdio.h>
+struct Base { int b = 1; virtual ~Base() {} };
+struct Other { int o = 2; };
+struct Derived : Other, Base { int d = 3; };
+struct Hidden : private Base {};
+struct Unrelated {};
+template <class F> const char* kind(F f) {
+    static char text[64];
+    try { f(); }
+    catch (int v) { snprintf(text, 64, "int %d", v); }
+    catch (const char* s) { snprintf(text, 64, "text %s", s); }
+    catch (Base& b) { snprintf(text, 64, "Base& %d", b.b); }
+    catch (Base* b) { snprintf(text, 64, "Base* %d", b->b); }
+    catch (const Other* o) { snprintf(text, 64, "Other* %d", o->o); }
+    catch (void* p) { snprintf(text, 64, "void* %d", p != nullptr); }
+    catch (...) { snprintf(text, 64, "something else"); }
+    return text;
+}
+int main() {
+    static Derived derived;
+    static Unrelated unrelated;
+    static Base* none = nullptr;
+    puts(kind([] { throw 7; }));
+    puts(kind([] { throw "abc"; }));
+    puts(kind([] { throw Derived(); }));
+    puts(kind([] { throw &derived; }));
+    puts(kind([] { throw (const Derived*)&derived; }));
+    puts(kind([] { throw &unrelated; }));
+    puts(kind([] { throw 7L; }));
+    puts(kind([] { throw 1.5; }));
+    puts(kind([] { throw Hidden(); }));
+    try { throw &derived; } catch (Other* o) { printf("%d\n", o == &derived); }
+    try { throw none; } catch (Base* b) { printf("%d\n", b == nullptr); }
+    return 0;
+}
+"""}, stdout="""int 7
+text abc
+Base& 1
+Base* 1
+Other* 2
+void* 1
+something else
+something else
+something else
+1
+1
+""", unwinds=True)
+
+case("the_exception_object_is_copied_and_destroyed", {"main.cpp": r"""
+#include <stdio.h>
+struct Top { int top; Top(int t) : top(t) {} };
+struct Tracked : virtual Top {
+    int id;
+    static int made;
+    Tracked() : Top(70), id(++made) { printf("make %d\n", id); }
+    Tracked(const Tracked& from) : Top(from), id(++made) { printf("copy %d to %d, top %d\n", from.id, id, top); }
+    ~Tracked() { printf("destroy %d\n", id); }
+};
+int Tracked::made;
+struct Local { const char* name; ~Local() { printf("leave %s\n", name); } };
+__attribute__((noinline)) void raise() { Local l{"raise"}; throw Tracked(); }
+int main() {
+    try { Local l{"try"}; raise(); } catch (Tracked t) { Local l{"handler"}; printf("by value %d top %d\n", t.id, t.top); }
+    puts("--");
+    try { raise(); } catch (const Tracked& t) { printf("by reference %d\n", t.id); }
+    puts("--");
+    try { raise(); } catch (Top& t) { printf("its virtual base %d\n", t.top); }
+    puts("--");
+    try { raise(); } catch (Top t) { printf("a copy of the base %d\n", t.top); }
+    puts("--");
+    try { raise(); } catch (...) { puts("anything"); }
+    puts("end");
+    return 0;
+}
+"""}, stdout="""make 1
+copy 1 to 2, top 70
+leave raise
+leave try
+by value 2 top 70
+leave handler
+destroy 2
+destroy 1
+--
+make 3
+leave raise
+by reference 3
+destroy 3
+--
+make 4
+leave raise
+its virtual base 70
+destroy 4
+--
+make 5
+leave raise
+a copy of the base 70
+destroy 5
+--
+make 6
+leave raise
+anything
+destroy 6
+end
+""", unwinds=True)
+
+case("throwing_again_and_nested_try_blocks", {"main.cpp": r"""
+#include <stdio.h>
+struct E { int id; E(int i) : id(i) {} E(const E& e) : id(e.id + 100) {} ~E() { printf("~E%d\n", id); } };
+struct L { int id; ~L() { printf("~L%d\n", id); } };
+extern "C" int __uncaught_exceptions();
+__attribute__((noinline)) void raise(int i) { throw E(i); }
+__attribute__((noinline)) void pass_on() { L l{1}; try { raise(1); } catch (E& e) { L m{2}; e.id = 5; throw; } }
+__attribute__((noinline)) void replace() { L l{3}; try { raise(2); } catch (E&) { L m{4}; raise(3); } }
+__attribute__((noinline)) void in_handler() {
+    try { raise(6); }
+    catch (E& a) {
+        L l{5};
+        try { L m{6}; raise(7); } catch (E& b) { printf("inner %d %d\n", a.id, b.id); }
+        printf("outer still %d\n", a.id);
+        try { throw; } catch (E& c) { printf("same %d\n", &c == &a); }
+        printf("alive %d\n", a.id);
+    }
+}
+__attribute__((noinline)) void deep() {
+    try {
+        L l{7};
+        try { raise(8); }
+        catch (int) { puts("no"); }
+        catch (E& a) {
+            try { L m{8}; raise(9); }
+            catch (E& b) { L n{9}; try { raise(a.id + b.id); } catch (int) { puts("no"); } }
+        }
+    } catch (E& e) { printf("from three deep %d\n", e.id); }
+}
+struct Guard { ~Guard() { printf("in flight %d\n", __uncaught_exceptions()); try { raise(20); } catch (E&) { printf("inside %d\n", __uncaught_exceptions()); } printf("again %d\n", __uncaught_exceptions()); } };
+int main() {
+    try { pass_on(); } catch (E& e) { printf("main %d\n", e.id); }
+    puts("--");
+    try { replace(); } catch (E& e) { printf("main %d\n", e.id); }
+    puts("--");
+    in_handler();
+    puts("--");
+    deep();
+    puts("--");
+    try { Guard g; raise(10); } catch (E& e) { printf("main %d %d\n", e.id, __uncaught_exceptions()); }
+    int sum = 0;
+    for (int i = 0; i < 2000; i++) { try { try { throw i; } catch (int v) { if (v % 2) throw (long)v; sum++; } } catch (long v) { sum += 2; } }
+    printf("%d %d\n", sum, __uncaught_exceptions());
+    return 0;
+}
+"""}, stdout="""~L2
+~L1
+main 5
+~E5
+--
+~L4
+~E2
+~L3
+main 3
+~E3
+--
+~L6
+inner 6 7
+~E7
+outer still 6
+same 1
+alive 6
+~L5
+~E6
+--
+~L8
+~L9
+~E9
+~E8
+~L7
+from three deep 17
+~E17
+--
+in flight 1
+inside 1
+~E20
+again 1
+main 10 0
+~E10
+3000 0
+""", unwinds=True)
+
+case("a_long_unwind_restores_every_register", {"main.cpp": r"""
+#include <stdio.h>
+struct Undo { double* at; double v; ~Undo() { *at += v; } };
+volatile int zero;
+__attribute__((noinline)) double mix(double a, double b) { return a * 1.5 + b; }
+__attribute__((noinline)) double small_frame(int n, double x) {
+    if (n == 0) throw x;
+    double a = mix(x, 1), b = mix(a, 2), c = mix(b, 3), d = mix(c, 4), e = mix(d, 5), f = mix(e, 6);
+    double r = small_frame(n - 1, x + 1);
+    return a + b + c + d + e + f + r;
+}
+__attribute__((noinline)) double big_frame(int n, double x) {
+    volatile char space[70000];
+    space[0] = (char)n; space[69999] = 1;
+    double a = mix(x, space[0]);
+    double r = small_frame(n, x) + a;
+    return r + space[69999];
+}
+__attribute__((noinline)) double huge_frame(int n, double x) {
+    volatile char space[700000];
+    space[0] = (char)n; space[699999] = 1;
+    return big_frame(n, x) + space[0] + space[699999];
+}
+struct alignas(64) Wide { double v[8]; };
+__attribute__((noinline)) double aligned_frame(int n, double x) {
+    Wide w = {{x, 1, 2, 3, 4, 5, 6, 7}};
+    volatile Wide* p = &w;
+    double undone = 0;
+    if (((unsigned long long)&w & 63) != 0) return -1;
+    try { Undo u{&undone, p->v[7]}; return huge_frame(n, p->v[0]); } catch (long) { return 0; } catch (double d) { if (d < 100) throw d + undone + p->v[6]; return d + undone; }
+}
+__attribute__((noinline)) double moving_frame(int n, double x) {
+    char* space = (char*)_alloca(n * 1000 + 16);
+    for (int i = 0; i < n * 1000 + 16; i++) space[i] = (char)i;
+    double sum = 0;
+    try { char* more = (char*)_alloca(n * 77 + 16); more[0] = 1; sum = aligned_frame(n, x) + more[0]; }
+    catch (double d) { sum = d; }
+    for (int i = 0; i < n * 1000 + 16; i++) sum += space[i] != (char)i;
+    char* after = (char*)_alloca(n * 10 + 16);
+    after[5] = 3;
+    return sum + after[5];
+}
+int main() {
+    double total = 0;
+    long long a = 1, b = 2, c = 3, d = 4, e = 5, f = 6, g = 7, h = 8;
+    double p = 1.25, q = 2.25, r = 3.25, s = 4.25, t = 5.25, u = 6.25, v = 7.25, w = 8.25, x = 9.25, y = 10.25;
+    for (int i = 1; i < 6; i++) {
+        a += i; b ^= a; c += b; d ^= c; e += d; f ^= e; g += f; h ^= g;
+        p += i; q += p; r += q; s += r; t += s; u += t; v += u; w += v; x += w; y += x;
+        total += moving_frame(i, i * 10);
+        a += zero; p += zero;
+    }
+    printf("%g\n", total);
+    printf("%lld %lld %lld %lld %lld %lld %lld %lld\n", a, b, c, d, e, f, g, h);
+    printf("%g %g %g %g %g %g %g %g %g %g\n", p, q, r, s, t, u, v, w, x, y);
+    return 0;
+}
+"""}, stdout="""245
+16 24 42 50 96 94 195 143
+16.25 43.5 103.25 224 451.5 855 1534.5 2629 4325.75 6870.5
+""", unwinds=True)
+
+case("noexcept_calls_terminate", {"main.cpp": r"""
+#include <stdio.h>
+#include <stdlib.h>
+#include <exception>
+struct L { ~L() { puts("~L"); } };
+__attribute__((noinline)) void raise() { throw 1; }
+__attribute__((noinline)) void promises() noexcept { L l; raise(); }
+int main() {
+    set_terminate([] { puts("terminated"); exit(9); });
+    try { promises(); } catch (int) { puts("caught?"); }
+    return 0;
+}
+"""}, status=9, stdout="terminated\n", unwinds=True)
+
+case("a_destructor_that_throws_while_unwinding_ends_the_program", {"main.cpp": r"""
+#include <stdio.h>
+volatile bool ready = true;
+__attribute__((noinline)) void raise(int v = 1) { if (ready) throw v; }
+struct Bad { ~Bad() noexcept(false) { raise(2); } };
+int main() {
+    puts("start");
+    try { try { Bad b; } catch (int v) { printf("alone it is caught: %d\n", v); } Bad b; raise(); } catch (...) { puts("caught?"); }
+    return 0;
+}
+"""}, status=-6, stdout="start\nalone it is caught: 2\n", stderr="ucc-objrun: std::terminate was called", unwinds=True)
+
+case("nothing_to_throw_again", {"main.cpp": "#include <stdio.h>\nint main() { puts(\"a\"); try { throw; } catch (...) { puts(\"b\"); } }\n"}, status=-6, stdout="a\n", stderr="std::terminate", unwinds=True)
+
+case("constructors_and_arrays_that_fail_half_way", {"main.cpp": r"""
+#include <stdio.h>
+struct Part { static int count; int id; Part() : id(++count) { if (id == 4 || id == 9) throw id; printf("+%d ", id); } ~Part() { printf("-%d ", id); } };
+int Part::count;
+struct Whole { Part a, b; Part many[3]; Whole() { puts("whole"); } ~Whole() { puts("~whole"); } };
+int main() {
+    try { Whole w; } catch (int v) { printf("failed at %d\n", v); }
+    try { Part* p = new Part[5]; delete[] p; puts("made"); } catch (int v) { printf("failed at %d\n", v); }
+    { Whole w; }
+    return 0;
+}
+"""}, stdout="""+1 +2 +3 -3 -2 -1 failed at 4
++5 +6 +7 +8 -8 -7 -6 -5 failed at 9
++10 +11 +12 +13 +14 whole
+~whole
+-14 -13 -12 -11 -10 """, unwinds=True)
+
+case("the_runtime_helpers_that_build_arrays", {"main.cpp": r"""
+#include <stdio.h>
+extern "C" void __ehvec_ctor(void*, unsigned long long, unsigned long long, void (*)(void*), void (*)(void*));
+extern "C" void __ehvec_dtor(void*, unsigned long long, unsigned long long, void (*)(void*));
+static int made;
+void make(void* p) { if (++made == 4) throw 4; *(int*)p = made; }
+void unmake(void* p) { printf("-%d ", *(int*)p); }
+int main() {
+    int values[6];
+    try { __ehvec_ctor(values, sizeof(int), 6, make, unmake); } catch (int v) { printf("failed at %d\n", v); }
+    __ehvec_ctor(values, sizeof(int), 3, make, unmake);
+    __ehvec_dtor(values, sizeof(int), 3, unmake);
+    try { __ehvec_dtor(values, sizeof(int), 3, [](void* p) { if (*(int*)p == 6) throw 6; unmake(p); }); } catch (int v) { printf("failed at %d\n", v); }
+    return 0;
+}
+"""}, stdout="-3 -2 -1 failed at 4\n-7 -6 -5 -7 -5 failed at 6\n", unwinds=True)
+
+case("throwing_through_qsort_and_bsearch", {"main.cpp": r"""
+#include <stdio.h>
+#include <stdlib.h>
+struct L { const char* n; ~L() { printf("~%s\n", n); } };
+static int calls;
+static int fussy(const void* a, const void* b) { L l{"compare"}; if (++calls == 3) throw calls; return *(const int*)a - *(const int*)b; }
+static int nested(const void* a, const void* b) {
+    int inner[3] = {3, 1, 2};
+    if (++calls == 2) { try { calls = 0; qsort(inner, 3, 4, fussy); calls = 100; qsort(inner, 3, 4, fussy); } catch (int v) { printf("inner %d\n", v); throw 1.5; } }
+    return *(const int*)a - *(const int*)b;
+}
+int main() {
+    int numbers[8] = {5, 3, 9, 1, 7, 2, 8, 6}, key = 3;
+    try { L l{"main"}; qsort(numbers, 8, sizeof(int), fussy); } catch (int v) { printf("caught %d\n", v); }
+    calls = 2;
+    try { bsearch(&key, numbers, 8, sizeof(int), fussy); } catch (int v) { printf("caught %d\n", v); }
+    calls = 0;
+    try { qsort(numbers, 8, sizeof(int), nested); } catch (double v) { printf("caught %g\n", v); }
+    calls = 1000;
+    qsort(numbers, 8, sizeof(int), nested);
+    printf("%d %d\n", numbers[0], numbers[7]);
+    return 0;
+}
+"""}, stdout="""~compare
+~compare
+~compare
+~main
+caught 3
+~compare
+caught 3
+~compare
+~compare
+~compare
+inner 3
+caught 1.5
+1 9
+""", unwinds=True)
+
+case("run_time_type_information", {"main.cpp": r"""
+#include <stdio.h>
+#include <typeinfo>
+struct A { virtual ~A() {} int a = 1; };
+struct B : A { int b = 2; };
+struct C : A { int c = 3; };
+struct D : B, C { int d = 4; };
+struct V { virtual ~V() {} int v = 5; };
+struct W : virtual V { int w = 6; };
+struct X : virtual V { int x = 7; };
+struct Y : W, X, private A { int y = 8; };
+namespace n { class Q {}; enum E {}; }
+template <class T> struct Box {};
+struct Watch { V* self; bool ok; Watch(V* s) : self(s), ok(typeid(*s) == typeid(X)) {} };
+int main() {
+    D d; Y y;
+    A* by_b = static_cast<B*>(&d); A* by_c = static_cast<C*>(&d);
+    printf("%d %d %d\n", dynamic_cast<D*>(by_b) == &d, dynamic_cast<D*>(by_c) == &d, dynamic_cast<void*>(by_c) == &d);
+    printf("%d %d\n", dynamic_cast<C*>(by_b) == static_cast<C*>(&d), dynamic_cast<W*>(by_b) == nullptr);
+    V* v = &y;
+    printf("%d %d %d\n", dynamic_cast<W*>(v) == static_cast<W*>(&y), dynamic_cast<X*>(static_cast<W*>(&y)) == static_cast<X*>(&y), dynamic_cast<A*>(v) == nullptr);
+    C c; A* only = &c;
+    printf("%d %d\n", dynamic_cast<B*>(only) == nullptr, dynamic_cast<C*>(only) == &c);
+    try { dynamic_cast<B&>(*only); } catch (std::bad_cast& e) { printf("%s\n", e.what()); }
+    try { A* none = nullptr; typeid(*none); } catch (std::exception& e) { printf("%s\n", e.what()); }
+    printf("%s %s %s %s\n", typeid(*by_c).name(), typeid(n::Q).name(), typeid(n::E).name(), typeid(int).name());
+    printf("%s %s %s\n", typeid(const char*).name(), typeid(unsigned long long).name(), typeid(*v).name());
+    printf("%s\n", typeid(Box<int>).raw_name());
+    printf("%d %d %d\n", typeid(*by_b) == typeid(D), typeid(int) == typeid(long), typeid(int).hash_code() == typeid(const int).hash_code());
+    return 0;
+}
+"""}, stdout="""1 1 1
+1 1
+1 1 1
+1 1
+Bad dynamic_cast!
+Attempted a typeid of nullptr pointer!
+struct D class n::Q enum n::E int
+char const * __ptr64 unsigned __int64 struct Y
+.?AU?$Box@H@@
+1 0 1
+""", unwinds=True)
+
+case("type_info_declared_without_its_bodies", {"main.cpp": r"""
+#include <stdio.h>
+class type_info { public: virtual ~type_info(); bool operator==(const type_info&) const; bool before(const type_info&) const; const char* name() const; const char* raw_name() const; unsigned long long hash_code() const; };
+struct S { virtual ~S() {} };
+struct T : S {};
+int main() {
+    T t; S& s = t;
+    printf("%d %d %s %s %d\n", typeid(s) == typeid(T), typeid(s) == typeid(S), typeid(s).name(), typeid(s).raw_name(), typeid(s).hash_code() == typeid(T).hash_code());
+    return 0;
+}
+"""}, stdout="1 0 struct T .?AUT@@ 1\n")
+
+case("the_standard_exceptions", {"main.cpp": r"""
+#include <stdio.h>
+#include <new>
+#include <exception>
+#include <stdexcept>
+struct Mine : std::exception { const char* what() const noexcept override { return "mine"; } };
+volatile unsigned long long too_many = 1ull << 60;
+int main() {
+    try { throw Mine(); } catch (const std::exception& e) { puts(e.what()); }
+    try { throw std::runtime_error("run time"); } catch (const std::logic_error&) { puts("no"); } catch (const std::exception& e) { puts(e.what()); }
+    try { try { throw std::out_of_range("range"); } catch (std::logic_error& e) { printf("%s\n", e.what()); throw; } } catch (std::out_of_range e) { puts(e.what()); }
+    try { char* p = new char[too_many]; p[0] = 1; } catch (std::bad_alloc& e) { puts(e.what()); }
+    try { throw std::bad_alloc(); } catch (std::bad_alloc e) { puts(e.what()); }
+    printf("%d\n", new (std::nothrow) char[too_many] == nullptr);
+    return 0;
+}
+"""}, stdout="mine\nrun time\nrange\nrange\nbad allocation\nbad allocation\n1\n", unwinds=True)
+
+case("structured_exceptions", {"main.c": r"""
+#include <stdio.h>
+typedef unsigned long DWORD;
+typedef struct Record { DWORD code, flags; struct Record* nested; void* address; DWORD count; unsigned long long info[15]; } Record;
+typedef struct { Record* record; void* context; } Pointers;
+void RaiseException(DWORD, DWORD, DWORD, const unsigned long long*);
+#define GetExceptionCode _exception_code
+#define GetExceptionInformation() ((Pointers*)_exception_info())
+unsigned long _exception_code(void); void* _exception_info(void); int _abnormal_termination(void);
+int trace(const char* text, int result) { puts(text); return result; }
+int look(Pointers* p, int* seen) { *seen = (int)p->record->info[1]; return p->record->code == 0xE0000001 && p->record->count == 2; }
+__attribute__((noinline)) void raise(DWORD code) { unsigned long long info[2] = {5, 77}; RaiseException(code, 0, 2, info); puts("went on"); }
+__attribute__((noinline)) int filters(void) {
+    int seen = 0;
+    __try {
+        __try { raise(0xE0000001); }
+        __except (trace("inner filter", 0)) { puts("no"); }
+        puts("not here");
+    } __except (look(GetExceptionInformation(), &seen)) { printf("handler %lx seen %d\n", GetExceptionCode(), seen); }
+    return seen;
+}
+__attribute__((noinline)) void finallys(int how) {
+    __try {
+        __try {
+            __try { if (how == 1) raise(0xE0000002); if (how == 2) __leave; if (how == 3) return; puts("body"); }
+            __finally { printf("first finally %d\n", _abnormal_termination() != 0); }
+            puts("between");
+        } __finally { printf("second finally %d\n", _abnormal_termination() != 0); if (how == 4) raise(0xE0000004); }
+    } __except (1) { printf("taken %lx\n", GetExceptionCode()); }
+    puts("done");
+}
+__attribute__((noinline)) void collide(void) {
+    __try {
+        __try {
+            __try { __try { raise(0xE0000005); } __except (trace("asked once", 0)) {} }
+            __finally { puts("raise another"); raise(0xE0000006); }
+        } __finally { puts("outer finally"); }
+    } __except (trace("filter", GetExceptionCode() == 0xE0000006 ? 1 : 1)) { printf("taken %lx\n", GetExceptionCode()); }
+}
+__attribute__((noinline)) void in_a_filter(void) {
+    int n = 0;
+    __try { __try { raise(0xE0000007); } __except (n++ == 0 ? (raise(0xE0000008), 0) : 0) {} }
+    __except (GetExceptionCode() == 0xE0000008) { printf("from the filter %lx\n", GetExceptionCode()); }
+}
+int main(void) {
+    printf("%d\n", filters());
+    for (int how = 0; how < 5; how++) { printf("- %d\n", how); finallys(how); }
+    collide();
+    in_a_filter();
+    __try { raise(0xE0000009); } __except (-1) { puts("no"); }
+    return 0;
+}
+"""}, stdout="""inner filter
+handler e0000001 seen 77
+77
+- 0
+body
+first finally 0
+between
+second finally 0
+done
+- 1
+first finally 1
+second finally 1
+taken e0000002
+done
+- 2
+first finally 0
+between
+second finally 0
+done
+- 3
+first finally 1
+second finally 1
+- 4
+body
+first finally 0
+between
+second finally 0
+taken e0000004
+done
+asked once
+filter
+raise another
+filter
+outer finally
+taken e0000006
+from the filter e0000008
+went on
+""", unwinds=True)
+
+case("faults_become_structured_exceptions", {"main.c": r"""
+#include <stdio.h>
+#include <string.h>
+unsigned long _exception_code(void); void* _exception_info(void);
+typedef struct { struct { unsigned long code, flags; void* nested; char* address; unsigned long count; unsigned long long info[15]; }* record; char* context; } Pointers;
+static unsigned long long info0, info1;
+static int keep(Pointers* p) { info0 = p->record->info[0]; info1 = p->record->info[1]; return 1; }
+static int skip_int3(Pointers* p) { if (*(unsigned char*)p->record->address != 0xCC) return 1; *(char**)(p->context + 0xF8) += 1; return -1; }
+static int repair(Pointers* p, int** where, int* good) { *where = good; *(unsigned long long*)(p->context + 0x90) = 0; return 0; }
+#define TRY(what, ...) __try { __VA_ARGS__; puts("not reached"); } __except (keep(_exception_info())) { printf("%s %lx\n", what, _exception_code()); }
+volatile int zero, one = 1;
+int* volatile null;
+__attribute__((noinline)) int read(int* p) { return *p; }
+__attribute__((noinline)) double leaf(double x, volatile int* p) { double y = x * 3; *p = 1; return y; }
+__attribute__((noinline)) void divide(void) { zero = one / zero; }
+__attribute__((noinline)) void trap(void) { __builtin_trap(); }
+__attribute__((noinline)) void breakpoint(void) { __debugbreak(); puts("next"); }
+typedef void (*Function)(void);
+Function volatile nowhere;
+int main(void) {
+    volatile double kept = 1.5;
+    TRY("read", read(null));
+    printf("%llu %llx\n", info0, info1);
+    TRY("write", leaf(2, (int*)0x1230));
+    printf("%llu %llx\n", info0, info1);
+    TRY("divide", divide());
+    TRY("trap", trap());
+    TRY("call", nowhere());
+    printf("%llu %llx\n", info0, info1);
+    TRY("in the runtime", strlen((char*)null));
+    char buffer[8] = "x";
+    TRY("copy", strcpy((char*)null, buffer));
+    __try { breakpoint(); puts("past the breakpoint"); } __except (skip_int3(_exception_info())) { puts("no"); }
+    printf("%g\n", kept);
+    return 0;
+}
+"""}, stdout="""read c0000005
+0 0
+write c0000005
+1 1230
+divide c0000094
+trap c000001d
+call c0000005
+8 0
+in the runtime c0000005
+copy c0000005
+next
+past the breakpoint
+1.5
+""", unwinds=True)
+
+case("a_fault_in_a_callback", {"main.c": r"""
+#include <stdio.h>
+#include <stdlib.h>
+unsigned long _exception_code(void);
+int* volatile null;
+__attribute__((noinline)) static int read(const int* p) { return *(*p == 9 ? null : p); }
+static int compare(const void* a, const void* b) { int r = 0; __try { r = *(int*)a - read(b); } __finally { puts("finally"); } return r; }
+int main(void) {
+    int v[4] = {4, 9, 2, 1};
+    __try { qsort(v, 4, 4, compare); } __except (_exception_code() == 0xC0000005) { puts("taken"); }
+    __try { qsort((void*)8, 4, 4, compare); } __except (_exception_code() == 0xC0000005) { puts("taken again"); }
+    return 0;
+}
+"""}, stdout="finally\ntaken\ntaken again\n", unwinds=True)
+
+case("structured_exceptions_pass_cxx_frames", {"seh.cpp": r"""
+#include <stdio.h>
+extern "C" void RaiseException(unsigned long, unsigned long, unsigned long, const unsigned long long*);
+extern "C" unsigned long _exception_code();
+struct L { int i; ~L() { printf("~L%d\n", i); } };
+__attribute__((noinline)) void raise(int how) { if (how) throw 5; RaiseException(0xE0000001, 0, 0, 0); }
+__attribute__((noinline)) void cxx(int how) { try { L l{how}; raise(how); } catch (long) { puts("no"); } catch (...) { puts("caught all"); throw; } }
+__attribute__((noinline)) void seh(int how) { __try { cxx(how); } __finally { puts("finally"); } }
+__attribute__((noinline)) unsigned long guard(int how) { __try { seh(how); } __except (_exception_code() != 1) { return _exception_code(); } return 0; }
+int main() {
+    printf("%lx\n", guard(0));
+    printf("%lx\n", guard(1));
+    try { seh(1); } catch (int v) { printf("int %d\n", v); }
+    return 0;
+}
+"""}, stdout="""finally
+e0000001
+~L1
+caught all
+finally
+e06d7363
+~L1
+caught all
+finally
+int 5
+""", unwinds=True)
+
+case("longjmp_runs_the_clean_up_it_passes", {"main.cpp": r"""
+#include <stdio.h>
+#include <setjmp.h>
+#include <stdlib.h>
+struct L { int i; ~L() { printf("~L%d\n", i); } };
+static jmp_buf buffer;
+__attribute__((noinline)) void jump(int v) { longjmp(buffer, v); }
+__attribute__((noinline)) void through(int v) { L l{v}; jump(v); }
+__attribute__((noinline)) void finally_too(int v) { __try { through(v); } __finally { puts("finally"); } }
+static int compare(const void*, const void*) { jump(4); return 0; }
+int main() {
+    volatile int round = 0;
+    int came = setjmp(buffer);
+    round = round + 1;
+    printf("round %d came %d\n", round, came);
+    if (round == 1) through(1);
+    if (round == 2) finally_too(2);
+    if (round == 3) { try { throw 1; } catch (int) { jump(3); } }
+    int v[3] = {3, 2, 1};
+    if (round == 4) qsort(v, 3, 4, compare);
+    try { throw 2; } catch (int e) { printf("still works %d\n", e); }
+    return 0;
+}
+"""}, stdout="""round 1 came 0
+~L1
+round 2 came 1
+~L2
+finally
+round 3 came 2
+round 4 came 3
+round 5 came 4
+still works 2
+""", unwinds=True)
+
+case("an_uncaught_structured_exception_is_reported", {"main.c": "void RaiseException(unsigned long, unsigned long, unsigned long, void*);\nint main(void) { RaiseException(0xE0001234, 0, 0, 0); return 0; }\n"}, status=121,
+     stderr="ucc-objrun: an uncaught structured exception 0xE0001234 ended the program, raised in main+0x", unwinds=True)
+
+case("local_unwind_runs_the_finally_blocks_it_leaves", {"main.c": r"""
+#include <stdio.h>
+void _local_unwind(void* frame, void* target);
+int _abnormal_termination(void);
+volatile int yes = 1;
+__attribute__((noinline)) void leave(void* frame, void* target) { if (yes) _local_unwind(frame, target); puts("no"); }
+__attribute__((noinline)) void inner(void* frame, void* target) { __try { leave(frame, target); } __finally { printf("callee's %d\n", _abnormal_termination() != 0); } }
+__attribute__((noinline)) int function(void) {
+    void* frame;
+    void* volatile target = &&out;
+    __asm__("movq %%rsp, %0" : "=r"(frame));  // (which is the frame's name to an unwinder, where nothing moves rsp)
+    if (!yes) goto *target;
+    // (The store keeps the call's return address out of the next guarded range, which clang's tables would count it in.)
+    __try { __try { inner(frame, target); yes = 1; } __finally { printf("inner %d\n", _abnormal_termination() != 0); } }
+    __finally { puts("outer"); }
+    puts("not here");
+out:
+    puts("arrived");
+    return 5;
+}
+int main(void) { printf("%d\n", function()); return 0; }
+"""}, stdout="callee's 1\ninner 1\nouter\narrived\n5\n", unwinds=True)
+
+case("containers_clean_up_when_an_element_throws", {"main.cpp": r"""
+#include <stdio.h>
+#include <string>
+#include <vector>
+#include <stdexcept>
+struct Element { std::string name; int* live; Element(const char* n, int* l) : name(n), live(l) { ++*live; } Element(const Element& e) : name(e.name), live(e.live) { if (*live > 9) throw std::length_error("too many " + name); ++*live; } ~Element() { --*live; } };
+int main() {
+    int live = 0;
+    try {
+        std::vector<Element> all;
+        for (int i = 0; i < 100; i++) all.push_back(Element("element", &live));
+    } catch (const std::exception& e) { printf("%s, %d left\n", e.what(), live); }
+    return 0;
+}
+"""}, stdout="too many element, 0 left\n", unwinds=True)
+
+case("chained_unwind_information_and_what_it_restores", {"main.cpp": r"""
+#include <stdio.h>
+// `clobber` keeps rsi in a chained part of its unwind information, rbx and xmm6 in the first, and calls
+// raise() with all three changed. `check` has known values in them around a call of a function that
+// catches: they are right after it only if the unwinder brought them back.
+__asm__(R"(
+    .text
+    .globl clobber
+    .def clobber; .scl 2; .type 32; .endef
+    .seh_proc clobber
+clobber:
+    pushq %rbx
+    .seh_pushreg %rbx
+    subq $0x60, %rsp
+    .seh_stackalloc 0x60
+    movaps %xmm6, 0x20(%rsp)
+    .seh_savexmm %xmm6, 0x20
+    .seh_endprologue
+    xorl %ebx, %ebx
+    .seh_startchained
+    movq %rsi, 0x40(%rsp)
+    .seh_savereg %rsi, 0x40
+    .seh_endprologue
+    movq $-1, %rsi
+    pxor %xmm6, %xmm6
+    callq raise
+    nop
+    movq 0x40(%rsp), %rsi
+    .seh_endchained
+    movaps 0x20(%rsp), %xmm6
+    addq $0x60, %rsp
+    popq %rbx
+    retq
+    .seh_endproc
+
+    .globl check
+    .def check; .scl 2; .type 32; .endef
+    .seh_proc check
+check:
+    pushq %rbx
+    .seh_pushreg %rbx
+    pushq %rsi
+    .seh_pushreg %rsi
+    subq $0x38, %rsp
+    .seh_stackalloc 0x38
+    movaps %xmm6, 0x20(%rsp)
+    .seh_savexmm %xmm6, 0x20
+    .seh_endprologue
+    movl $1111, %ebx
+    movl $2222, %esi
+    movl $3333, %eax
+    movd %eax, %xmm6
+    callq catches
+    movd %xmm6, %eax
+    addl %ebx, %eax
+    addl %esi, %eax
+    movaps 0x20(%rsp), %xmm6
+    addq $0x38, %rsp
+    popq %rsi
+    popq %rbx
+    retq
+    .seh_endproc
+)");
+extern "C" void clobber();
+extern "C" int check();
+extern "C" void raise() { throw 5; }
+extern "C" void catches() { try { clobber(); } catch (int v) { printf("caught %d\n", v); } }
+int main() { printf("%d\n", check()); return 0; }
+"""}, stdout="caught 5\n6666\n", unwinds=True)
+
+case("an_exception_from_one_object_caught_in_another", {
+    "error.h": "struct Error { int code; Error(int c); Error(const Error&); ~Error(); };\nvoid fail(int);\n",
+    "main.cpp": "#include <stdio.h>\n#include \"error.h\"\nint main() { try { fail(12); } catch (const Error& e) { printf(\"%d\\n\", e.code); } return 0; }\n",
+    "other.cpp": "#include <stdio.h>\n#include \"error.h\"\nError::Error(int c) : code(c) {}\nError::Error(const Error& e) : code(e.code) {}\nError::~Error() { puts(\"~Error\"); }\nvoid fail(int c) { throw Error(c); }\n"},
+    stdout="12\n~Error\n", unwinds=True)
 
 
-def run_case(objrun, clang, name, level, folder, interpreted=False):
+case("imported_and_thread_local_addresses_in_constants", {
+    "main.cpp": r"""
+#include <stdio.h>
+struct __declspec(dllimport) Widget { int n; int twice(int v); int thrice(int v); };
+struct Bound { int (Widget::*call)(int); int extra; };
+extern __declspec(dllimport) int imported_value;
+__declspec(dllimport) int imported_function(int);
+struct Addresses { int* a; int (*f)(int); int n; int* b[9]; };
+__declspec(noinline) int use(Widget* w, Bound b) { return (w->*b.call)(4) + b.extra; }
+__declspec(noinline) int sum(const Addresses& t) { return *t.a + t.f(3) + t.n + *t.b[7]; }
+__declspec(noinline) Bound pick(bool other) { Bound one = {&Widget::twice, 1}, two = {&Widget::thrice, 2}; return other ? two : one; }
+extern "C" int read_them();
+int main() {
+    printf("%d\n", read_them());
+    Widget w = {5};
+    printf("%d %d\n", use(&w, pick(false)), use(&w, pick(true)));
+    Addresses t = {&imported_value, imported_function, 1000, {0, 0, 0, 0, 0, 0, 0, &imported_value, 0}};
+    printf("%d\n", sum(t));
+    return 0;
+}
+""",
+    "other.cpp": r"""
+struct Widget { int n; int twice(int v); int thrice(int v); };
+int Widget::twice(int v) { return n + 2 * v; }
+int Widget::thrice(int v) { return n + 3 * v; }
+int imported_value = 77;
+extern "C" int imported = 5;
+int imported_function(int v) { return v * v; }
+""",
+    "tls.ll": r"""
+target triple = "x86_64-pc-windows-msvc"
+@mine = thread_local global [2 x i32] [i32 7, i32 8]
+@imported = external dllimport global i32
+define internal void @fill(ptr %p) noinline {
+  store <2 x ptr> <ptr @mine, ptr @imported>, ptr %p
+  %q = getelementptr i8, ptr %p, i64 16
+  store { [2 x ptr], i32 } { [2 x ptr] [ptr getelementptr (i8, ptr @mine, i64 4), ptr null], i32 9 }, ptr %q
+  ret void
+}
+define i32 @read_them() {
+  %p = alloca [5 x ptr], align 16
+  call void @fill(ptr %p)
+  %a = load ptr, ptr %p
+  %q = getelementptr i8, ptr %p, i64 16
+  %b = load ptr, ptr %q
+  %x = load i32, ptr %a
+  %y = load i32, ptr %b
+  %z = mul i32 %x, 10
+  %r = add i32 %z, %y
+  ret i32 %r
+}
+"""""}, stdout="78\n14 19\n1163\n")
+
+case("values_chosen_where_an_exception_passes_handlers", {"main.cpp": r"""
+#include <stdio.h>
+struct Big { long long a[5]; Big(int x) { for (int i = 0; i < 5; i++) a[i] = x + i; } ~Big() { printf("~%d ", (int)a[2]); } };
+struct A { int v; };
+__declspec(noinline) int thrower(int k) { if (k % 5 == 0) throw k; if (k % 7 == 0) throw A{k}; return k + 1; }
+// A variable assigned between two calls that throw past two lists of handlers.
+__declspec(noinline) int two_lists(int a, int b) {
+    int c = a ^ b;
+    try {
+        try { try { a = thrower(b + 9); int v = a; v = thrower(b + 2); } catch (Big&) {} } catch (Big&) {}
+        Big o(thrower(c + 4));
+    } catch (...) {}
+    return a + b;
+}
+// A handler that goes on in a loop, where its value lives across calls.
+__declspec(noinline) int in_a_loop(int a, int b) {
+    int c = a ^ b;
+    for (int i = 0; i < 4; i++) {
+        if (b % 3) continue;
+        try {
+            try { c = thrower(c + 3); Big o(thrower(c)); } catch (...) { if (c % 3 == 0) break; }
+            b = thrower(c + a);
+        } catch (A&) {}
+    }
+    return a * 100 + b * 10 + c;
+}
+// A clean-up between the call and the handlers it passes.
+__declspec(noinline) int through_a_clean_up(int a, int b) {
+    int c = a ^ b;
+    for (int i = 0; i < 2; i++) {
+        try {
+            try { Big o(b); int v = thrower(a + 10); b = 1; } catch (const char*) { if (c % 3 == 0) break; }
+            a = thrower(c + 18);
+        } catch (...) {}
+    }
+    return a * 10 + b;
+}
+int main() {
+    int (*tests[])(int, int) = {two_lists, in_a_loop, through_a_clean_up};
+    for (auto test : tests) {
+        for (int i = 0; i < 12; i++) {
+            try { printf("%d ", test(i, 7 - i)); } catch (int e) { printf("int %d ", e); } catch (A& e) { printf("A %d ", e.v); }
+        }
+        puts("");
+    }
+    return 0;
+}
+"""}, stdout="~14 24 7 7 ~14 18 16 ~14 14 7 ~14 10 8 7 4 7 \n"
+           "77 197 257 347 527 527 617 707 781 871 int 5 1051 \n"
+           "~9 ~9 7 ~8 ~3 11 ~7 ~3 21 ~6 ~3 31 ~5 ~5 43 ~4 ~4 52 ~3 ~3 61 ~2 ~3 71 ~1 ~3 101 ~0 ~3 101 ~-1 ~-1 97 ~-2 ~-2 106 \n", unwinds=True)
+
+case("throwing_out_of_coroutines", {"main.cpp": r"""
+#include <stdio.h>
+#include <stdlib.h>
+namespace std {
+template <class R, class...> struct coroutine_traits { using promise_type = typename R::promise_type; };
+template <class P = void> struct coroutine_handle;
+template <> struct coroutine_handle<void> {
+    void* at;
+    static coroutine_handle from_address(void* p) { return {p}; }
+    void resume() { __builtin_coro_resume(at); }
+    void destroy() { __builtin_coro_destroy(at); }
+    bool done() { return __builtin_coro_done(at); }
+};
+template <class P> struct coroutine_handle : coroutine_handle<void> {
+    static coroutine_handle from_address(void* p) { coroutine_handle h; h.at = p; return h; }
+    static coroutine_handle from_promise(P& p) { return from_address(__builtin_coro_promise(&p, alignof(P), true)); }
+    P& promise() { return *(P*)__builtin_coro_promise(at, alignof(P), false); }
+};
+struct suspend_always { bool await_ready() noexcept { return false; } void await_suspend(coroutine_handle<>) noexcept {} void await_resume() noexcept {} };
+struct suspend_never { bool await_ready() noexcept { return true; } void await_suspend(coroutine_handle<>) noexcept {} void await_resume() noexcept {} };
+}
+struct Noisy { int id; Noisy(int i) : id(i) { printf("+%d ", id); } Noisy(const Noisy& o) : id(o.id + 100) { printf("c%d ", id); } ~Noisy() { printf("-%d ", id); } };
+struct Numbers {
+    struct promise_type {
+        int value; int caught;
+        Numbers get_return_object() { return {std::coroutine_handle<promise_type>::from_promise(*this)}; }
+        std::suspend_always initial_suspend() { return {}; }
+        std::suspend_always final_suspend() noexcept { return {}; }
+        std::suspend_always yield_value(int v) { value = v; return {}; }
+        void return_void() {}
+        void unhandled_exception() { try { throw; } catch (int e) { caught = e; } catch (const char*) { throw; } }
+    };
+    std::coroutine_handle<promise_type> h;
+};
+__declspec(noinline) int risky(int v) { if (v == 3) throw 30; if (v == 5) throw "five"; return v * 2; }
+Numbers count(int from, Noisy kept) {
+    Noisy outer(from);
+    for (int i = from;; i++) {
+        Noisy inner(i * 10);
+        try {
+            co_yield risky(i);
+        } catch (int e) {
+            Noisy handler(e + 1);
+            printf("[%d %d] ", e, kept.id);
+            if (from == 3) throw e + kept.id;
+        }
+        co_yield -i;
+    }
+}
+int drive(int from, int steps) {
+    Numbers n = count(from, Noisy(7));
+    n.h.promise().caught = 0;
+    int sum = 0;
+    try {
+        for (int i = 0; i < steps && !n.h.done(); i++) {
+            n.h.resume();
+            if (!n.h.done()) printf("= %d\n", n.h.promise().value), sum += n.h.promise().value;
+        }
+    } catch (const char* s) {
+        printf("out %s ", s);
+    }
+    printf("done %d caught %d ", n.h.done(), n.h.promise().caught);
+    n.h.destroy();
+    printf("sum %d\n", sum);
+    return sum;
+}
+int main() { drive(1, 3); drive(2, 9); drive(3, 4); return 0; }
+"""}, stdout="""+7 c107 -7 +1 +10 = 2
+= -1
+-10 +20 = 4
+done 0 caught 0 -20 -1 -107 sum 5
++7 c107 -7 +2 +20 = 4
+= -2
+-20 +30 +31 [30 107] -31 = -3
+-30 +40 = 8
+= -4
+-40 +50 -50 -2 out five done 1 caught 0 -107 sum 3
++7 c107 -7 +3 +30 +31 [30 107] -31 -30 -3 done 1 caught 137 -107 sum 0
+""", unwinds=True)
+
+
+def run_case(objrun, clang, name, level, folder, interpreted=False, backend=None):
     sources, status, stdout, stderr, entry, arguments = CASES[name]
     objects = []
     for file, text in sources.items():
@@ -662,12 +1705,17 @@ def run_case(objrun, clang, name, level, folder, interpreted=False):
         if file.endswith(".ll") and interpreted:
             objects.append(os.path.join(folder, file))  # (a module as written: the interpreter runs it as it is)
             continue
-        obj = os.path.join(folder, file + (".ll" if interpreted else ".obj"))
-        language = ["-x", "c", "-std=gnu17"] if file.endswith(".c") else ["-x", "ir"] if file.endswith(".ll") else ["-x", "c++", "-std=c++20", "-fexceptions", "-fcxx-exceptions"]
-        built = subprocess.run([clang, "--target=x86_64-pc-windows-msvc", "-nostdinc", "-isystem", SYSROOT, "-w", level, "-fno-builtin", *(["-S", "-emit-llvm"] if interpreted else ["-c"]),
+        obj = os.path.join(folder, file + (".ll" if interpreted else ".ir.ll" if backend else ".obj"))
+        language = ["-x", "c", "-std=gnu17"] if file.endswith(".c") else ["-x", "ir"] if file.endswith(".ll") else ["-x", "c++", "-std=c++20", "-fexceptions", "-fcxx-exceptions", "-fms-extensions"]
+        built = subprocess.run([clang, "--target=x86_64-pc-windows-msvc", "-nostdinc", "-isystem", SYSROOT, "-isystem", SYSROOT + "_cxx", "-w", level, "-fno-builtin", *(["-Xclang", "-disable-llvm-passes"] if backend and level == "-O0" else []), *(["-S", "-emit-llvm"] if interpreted or backend else ["-c"]),
                                 *language, file, "-o", obj], cwd=folder, capture_output=True, text=True)
         if built.returncode != 0:
             return f"clang: {built.stderr}"
+        if backend:
+            module, obj = obj, os.path.join(folder, file + ".obj")
+            built = subprocess.run([backend, "compile", module, "-o", obj], cwd=folder, capture_output=True, text=True)
+            if built.returncode != 0:
+                return f"ucc-backend: {built.stderr}"
         objects.append(obj)
     command = [objrun] + (["--entry", entry] if entry else []) + objects + (["--", *arguments] if arguments else [])
     try:
@@ -690,6 +1738,11 @@ def main():
         at = arguments.index("--clang")
         clang = arguments[at + 1]
         del arguments[at:at + 2]
+    backend = None
+    if "--backend" in arguments:
+        at = arguments.index("--backend")
+        backend = os.path.abspath(arguments[at + 1])
+        del arguments[at:at + 2]
     if not arguments:
         sys.exit(__doc__)
     objrun, only = os.path.abspath(arguments[0]), arguments[1:]
@@ -700,18 +1753,26 @@ def main():
         print(f"SKIPPED: no {clang} to make Windows objects with")
         return 0
     failed = 0
+    with open("/proc/cpuinfo", encoding="utf-8") as f:
+        cpu = f.read()
     for name in CASES:
         if only and not any(o in name for o in only):
             continue
-        for level, interpreted in (("-O0", False), ("-O2", False), ("-O0", True), ("-O2", True)):
-            if interpreted and name in NOT_INTERPRETED:
+        if name in NEEDS and NEEDS[name] not in cpu:
+            print(f"skip {name}: this machine has no {NEEDS[name]}")
+            continue
+        runs = [("-O0", False, None), ("-O2", False, None), ("-O0", True, None), ("-O2", True, None)]
+        if backend:
+            runs += [("-O0", False, backend), ("-O2", False, backend)]
+        for level, interpreted, ours in runs:
+            if (interpreted and name in NOT_INTERPRETED) or (ours and name in NOT_OURS) or (name in ONLY_OURS and not (ours and level == "-O0")):
                 continue
             folder = tempfile.mkdtemp(prefix="uc-objrun-")
             try:
-                why = run_case(objrun, clang, name, level, folder, interpreted)
+                why = run_case(objrun, clang, name, level, folder, interpreted, ours)
             finally:
                 shutil.rmtree(folder, ignore_errors=True)
-            print(f"{'ok  ' if why is None else 'FAIL'} {name} {level}{' interpreted' if interpreted else ''}")
+            print(f"{'ok  ' if why is None else 'FAIL'} {name} {level}{' interpreted' if interpreted else ' our backend' if ours else ''}")
             if why is not None:
                 failed += 1
                 print("    " + why.replace("\n", "\n    "))

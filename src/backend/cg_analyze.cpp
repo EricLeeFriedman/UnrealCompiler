@@ -83,6 +83,9 @@ void visit_uses(FnCg* c, const Inst& inst, Visit visit) {
         case OP_CONDBR:
             visit(inst.a, USE_CONDITION);
             break;
+        case OP_CATCHPAD: case OP_CLEANUPPAD:
+            for (u32 k = 0; k < x[inst.b]; k++) visit(x[inst.b + 2 + 2 * k], USE_PLAIN);
+            break;
         default:
             break;
     }
@@ -99,29 +102,6 @@ bool removable(const Inst& inst) {
         default: return false;
     }
 }
-
-template <class Visit>
-void visit_successors(FnCg* c, const Inst& t, Visit visit) {
-    const u32* x = c->extra;
-    switch (t.op) {
-        case OP_BR: visit(t.a); break;
-        case OP_CONDBR:
-            visit(t.b);
-            if (t.type != t.b) visit(t.type);
-            break;
-        case OP_SWITCH:
-            visit(x[t.b]);
-            for (u32 k = 0; k < x[t.b + 1]; k++) visit(x[t.b + 3 + 2 * k]);
-            break;
-        case OP_INDIRECTBR:
-            for (u32 k = 0; k < x[t.b]; k++) visit(x[t.b + 1 + k]);
-            break;
-        case OP_INVOKE: visit(reinterpret_cast<const CallWords*>(x + t.a)->normal); break;
-        default: break;
-    }
-}
-
-const Inst& terminator(const FnCg* c, u32 block) { return c->insts[c->blocks[block].first_inst + c->blocks[block].inst_count - 1]; }
 
 // Reverse postorder: every block after what leads to it, but for the edges that close loops.
 void order_blocks(FnCg* c) {
@@ -147,7 +127,8 @@ void order_blocks(FnCg* c) {
         visit_successors(c, t, [&](u32 to) {
             c->pred_count[to]++;
             successors.push(to);
-            if (t.op == OP_INDIRECTBR) c->block_flags[to] |= BF_SHADOW;
+            // (A pad's phis are given their values before the call that may end there is made.)
+            if (t.op == OP_INDIRECTBR || t.op == OP_CATCHSWITCH || t.op == OP_CLEANUPRET || (t.op == OP_INVOKE && successors.count > first + 1)) c->block_flags[to] |= BF_SHADOW;
         });
         stack[depth++] = Visit{block, successors.count - first, first, successors.count - first};
     };
@@ -183,7 +164,6 @@ struct Analysis {
 void find_loops(Analysis* an) {
     FnCg* c = an->c;
     an->loops.init(c->scratch);
-    c->loop_depth = push_array_zero<u32>(c->scratch, u64{c->order_count} + 1);
     for (u32 k = 0; k < c->order_count; k++) {
         visit_successors(c, terminator(c, c->order[k]), [&](u32 to) {
             u32 head = c->position[to];
@@ -197,6 +177,39 @@ void find_loops(Analysis* an) {
             an->loops.push(Loop{head, k});
         });
     }
+}
+
+// Puts the blocks of each funclet together. A loop is then the blocks it had of the part its head is
+// in: what is only used in one part is not touched while another runs.
+void separate_parts(Analysis* an) {
+    FnCg* c = an->c;
+    Temp temp = temp_begin(c->scratch);
+    u32* before = push_array<u32>(c->scratch, c->order_count);
+    memcpy(before, c->order, u64{c->order_count} * 4);
+    u32 at = 0;
+    for (u32 p = 0; p < c->parts.count; p++) c->parts[p].last = 0;
+    for (u32 k = 0; k < c->order_count; k++) c->parts[c->part_of[before[k]]].last++;
+    for (FnPart& part : c->parts) {
+        part.first = at;
+        at += part.last;
+        part.last = part.first;
+    }
+    for (u32 k = 0; k < c->order_count; k++) {
+        u32 to = c->parts[c->part_of[before[k]]].last++;
+        c->order[to] = before[k];
+        c->position[before[k]] = to;
+    }
+    for (Loop& loop : an->loops) {
+        u32 head = before[loop.first], last = loop.last;
+        while (c->part_of[before[last]] != c->part_of[head]) last--;
+        loop = Loop{c->position[head], c->position[before[last]]};
+    }
+    temp_end(temp);
+}
+
+void find_loop_depths(Analysis* an) {
+    FnCg* c = an->c;
+    c->loop_depth = push_array_zero<u32>(c->scratch, u64{c->order_count} + 1);
     for (const Loop& loop : an->loops) {
         c->loop_depth[loop.first]++;
         c->loop_depth[loop.last + 1]--;
@@ -387,7 +400,9 @@ void place_allocas(Analysis* an) {
             Value* v = &c->values[i];
             if (inst.op != OP_ALLOCA || (v->flags & VF_DEAD)) continue;
             i64 n = 1;
-            if (!constant_alloca(c, inst) || (inst.a && (const_int(c, inst.a, inst.b, &n), k != 0))) {
+            // (What a funclet allocates is gone when it returns: a place in the frame does, outside loops.)
+            bool once = k == 0 || (c->part_of && c->part_of[c->order[k]] && c->loop_depth[k] == 0);
+            if (!constant_alloca(c, inst) || (inst.a && (const_int(c, inst.a, inst.b, &n), !once))) {
                 c->dynamic_stack = true;
                 continue;
             }
@@ -406,6 +421,7 @@ void place_allocas(Analysis* an) {
                     var.slot = NO_SLOT;
                     var.first = ~0u;
                     var.type = access;
+                    var.part = NO_PART;
                     v->var = c->vars.push(var);
                     continue;
                 }
@@ -430,11 +446,15 @@ void place_allocas(Analysis* an) {
 // A variable for every value with a home, and the blocks and weight of each variable.
 void find_live_ranges(Analysis* an) {
     FnCg* c = an->c;
+    bool passed = false;  // a use where unwinding passes a catchswitch: in any funclet that ends there
     auto touch = [&](u32 var, u32 position) {
         Var* v = &c->vars[var];
         v->first = min_of(v->first, position);
         v->last = max_of(v->last, position);
         v->weight += 1u << (3 * min_of(c->loop_depth[position], 6u));
+        u32 part = c->part_of ? c->part_of[c->order[position]] : 0;
+        v->part = v->part == NO_PART || v->part == part ? part : SEVERAL_PARTS;
+        if (passed) v->part = SEVERAL_PARTS;
     };
     for (u32 k = 0; k < c->order_count; k++) {
         const Block& b = c->blocks[c->order[k]];
@@ -449,6 +469,7 @@ void find_live_ranges(Analysis* an) {
             var.slot = NO_SLOT;
             var.first = var.last = k;
             var.type = inst_result_type(c->m, c->f, &inst_at(c, i));
+            var.part = NO_PART;
             v->var = c->vars.push(var);
         }
     }
@@ -477,9 +498,14 @@ void find_live_ranges(Analysis* an) {
                     u32 from = c->position[x[2 * e + 1]];
                     if (from == ~0u) continue;
                     if (v.var) touch(v.var, from);  // (written at the end of each block it comes from)
+                    const Block& source = c->blocks[x[2 * e + 1]];
+                    passed = c->part_of && inst_at(c, source.first_inst + source.inst_count - 1).op == OP_CATCHSWITCH;
                     use(use, x[2 * e], from);
+                    passed = false;
                 }
                 if (v.var) touch(v.var, k);
+                // (A catchswitch has no code: the funclets reached through it write what its phis are.)
+                if (v.var && c->part_of && inst_at(c, b.first_inst + b.inst_count - 1).op == OP_CATCHSWITCH) c->vars[v.var].part = SEVERAL_PARTS;
                 continue;
             }
             // (A folded address is not an instruction any more; what uses it counts.)
@@ -532,12 +558,17 @@ void choose_registers(FnCg* c) {
         // (Past the few hundred that matter most, a variable is looked for a register no longer.)
         for (u32 k = 0; k < count && k < 512; k++) {
             Var* v = &c->vars[ranked[k].var];
+            // What more than one part uses is in the frame, where each finds it. So is a variable of the
+            // program that only a funclet uses: it may expect what it was when the funclet last ran.
+            u32 part = v->part == NO_PART ? 0 : v->part;
+            if (part == SEVERAL_PARTS || (part && v->is_alloca)) continue;
+            u32* saved = saved_registers(c, part);
             bool xmm = v->cls == C_XMM;
             Slice<const Reg> set = xmm ? Slice<const Reg>{vector, 10} : Slice<const Reg>{general, 8};
             for (Reg r : set) {
-                if (r == RBP && c->dynamic_stack) continue;
+                if (r == RBP && (c->dynamic_stack || part)) continue;
                 // A register not used yet costs a save and a restore.
-                if (!(c->saved & reg_bit(r)) && v->weight < 4) continue;
+                if (!(*saved & reg_bit(r)) && v->weight < 4) continue;
                 bool free = true;
                 for (u32 s = heads[r]; s; s = stretches[s].next) {
                     if (stretches[s].first <= v->last && v->first <= stretches[s].last) {
@@ -548,7 +579,7 @@ void choose_registers(FnCg* c) {
                 if (!free) continue;
                 heads[r] = stretches.push(Stretch{v->first, v->last, heads[r]});
                 v->reg = r;
-                c->saved |= reg_bit(r);
+                *saved |= reg_bit(r);
                 break;
             }
         }
@@ -593,6 +624,10 @@ void analyze(FnCg* c) {
     }
     order_blocks(c);
     find_loops(&an);
+    if (c->f->personality) find_parts(c);
+    if (c->failed) return;
+    if (c->parts.count) separate_parts(&an);
+    find_loop_depths(&an);
     count_uses(&an);
     fold_addresses(&an);
     place_allocas(&an);

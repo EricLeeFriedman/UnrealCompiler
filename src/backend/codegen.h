@@ -52,18 +52,43 @@ UC_ASSERT_PLAIN_DATA(PoolConst);
 struct FunctionCode {
     u32 function;  // in Module::functions
     u32 code, code_size;  // in Codegen::code; jump tables that follow the instructions included
-    u32 body_size;        // the instructions alone: what the unwind entry covers
     u32 first_reloc, reloc_count;    // in Codegen::relocs, by offset
-    // UNWIND_INFO, as Windows defines it. The codes are in the order the format wants (last
-    // prologue instruction first), ready to be copied. No codes and no frame register: a function
-    // that moves neither the stack pointer nor a saved register, which needs no unwind entry.
+    u32 first_part, part_count;      // in Codegen::parts; none: a function that moves neither the stack
+                                     // pointer nor a saved register, which needs no unwind entry
+    // What the exception handler is told (cg_eh.cpp), in Codegen::eh_words and eh_relocs. It goes
+    // after the unwind information of the function's parts, which is written last part first.
+    u32 first_eh_word, eh_word_count;
+    u32 first_eh_reloc, eh_reloc_count;
+    u32 personality;                 // the handler's symbol, when a part has one
+};
+UC_ASSERT_PLAIN_DATA(FunctionCode);
+
+enum PartHandler : u8 {
+    PART_PLAIN = 0,   // no handler
+    PART_WORDS,       // the handler, then the function's words (structured exceptions; the first part only)
+    PART_TABLE,       // the handler, then the image-relative address of the words (C++)
+};
+
+// A stretch of a function's instructions with an unwind entry of its own: the function itself, then
+// each of its funclets. UNWIND_INFO is as Windows defines it: the codes are in the order the format
+// wants (last prologue instruction first), ready to be copied.
+struct CodePart {
+    u32 start, end;      // from the start of the function's code
     u32 first_unwind;
     u8 unwind_count;     // 16-bit slots in Codegen::unwind (without padding to an even number)
     u8 prologue_size;
-    u8 frame_register;   // 0: none
-    u8 frame_offset;     // in units of 16 bytes
+    u8 frame_register;   // 0: none. It holds what the stack pointer is after the prologue.
+    u8 handler;          // PartHandler
 };
-UC_ASSERT_PLAIN_DATA(FunctionCode);
+UC_ASSERT_PLAIN_DATA(CodePart);
+
+// A word of the exception tables that is an image-relative address: of `base` plus what the word holds.
+struct EhReloc {
+    u32 word;  // from the function's first
+    u32 base;  // EH_CODE: the function's code; EH_WORDS: its words; else a symbol of the module
+};
+UC_ASSERT_PLAIN_DATA(EhReloc);
+constexpr u32 EH_CODE = 0xFFFFFFFF, EH_WORDS = 0xFFFFFFFE;
 
 // Where a block whose address the module takes is in its function's code.
 struct BlockLabel {
@@ -73,14 +98,24 @@ struct BlockLabel {
 };
 UC_ASSERT_PLAIN_DATA(BlockLabel);
 
+// A stack slot that a function lets others find (llvm.localescape), and code that asks where one is
+// (llvm.localrecover), which is filled in when every function's frame is known.
+struct EscapedSlot {
+    u32 symbol;  // the function
+    u32 index;
+    u32 at;      // the slot: its distance from the function's frame; the code: where its four bytes are in Codegen::code
+};
+UC_ASSERT_PLAIN_DATA(EscapedSlot);
+
 struct Codegen {
-    bool no_handlers;  // set by the caller: a function that handles exceptions is generated without its
-                       // handlers, for a place where nothing unwinds. Else it is not generated.
-    Arena arenas[9];  // one for each table, so each grows in place
+    Arena arenas[12];  // one for each table, so each grows in place
     Array<u8> code;
     Array<CodeReloc> relocs;
     Array<u16> unwind;
     Array<FunctionCode> functions;
+    Array<CodePart> parts;
+    Array<u32> eh_words;
+    Array<EhReloc> eh_relocs;
     Array<PoolConst> pool;
     Array<u8> pool_data;
     Array<Reloc> pool_relocs;
@@ -91,6 +126,7 @@ struct Codegen {
     Arena scratch;         // what one function needs; empty between functions
     Arena body_code, prologue_code;  // the function being generated, before its parts are joined
     Array<u16> intrinsics;           // by symbol: the intrinsic it is (cg_intrinsic.cpp), or 0
+    Array<EscapedSlot> escaped, recovers;
     Array<BlockLabel> taken_blocks;  // whose address something in the module is (offset: not used)
 };
 UC_ASSERT_PLAIN_DATA(Codegen);

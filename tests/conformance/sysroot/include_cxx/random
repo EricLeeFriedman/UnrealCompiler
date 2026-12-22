@@ -1,0 +1,54 @@
+#pragma once
+#include <stdint.h>
+#include <cmath>
+#include <limits>
+#include <type_traits>
+namespace std {
+// The 32-bit Mersenne Twister, whose numbers the standard fixes. (Those of a distribution are any library's own.)
+class mt19937 {
+public:
+    using result_type = uint32_t;
+    explicit mt19937(uint32_t seed = 5489) : at_(624) {
+        state_[0] = seed;
+        for (uint32_t i = 1; i < 624; i++) state_[i] = 1812433253u * (state_[i - 1] ^ (state_[i - 1] >> 30)) + i;
+    }
+    static constexpr uint32_t min() { return 0; }
+    static constexpr uint32_t max() { return 0xFFFFFFFFu; }
+    uint32_t operator()() {
+        if (at_ == 624) {
+            for (int i = 0; i < 624; i++) {
+                uint32_t y = (state_[i] & 0x80000000u) | (state_[(i + 1) % 624] & 0x7FFFFFFFu);
+                state_[i] = state_[(i + 397) % 624] ^ (y >> 1) ^ (y & 1 ? 0x9908B0DFu : 0);
+            }
+            at_ = 0;
+        }
+        uint32_t y = state_[at_++];
+        y ^= y >> 11;
+        y ^= (y << 7) & 0x9D2C5680u;
+        y ^= (y << 15) & 0xEFC60000u;
+        return y ^ (y >> 18);
+    }
+private:
+    uint32_t state_[624];
+    int at_;
+};
+template <class T = int> class uniform_int_distribution {
+public:
+    explicit uniform_int_distribution(T low = 0, T high = numeric_limits<T>::max()) : low_(low), range_(static_cast<uint64_t>(high) - static_cast<uint64_t>(low) + 1) {}
+    template <class G> T operator()(G& g) {
+        uint64_t v = static_cast<uint64_t>(g()) << 32;
+        v |= g();
+        return static_cast<T>(static_cast<uint64_t>(low_) + (range_ ? v % range_ : v));
+    }
+private:
+    T low_;
+    uint64_t range_;
+};
+template <class T = double> class uniform_real_distribution {
+public:
+    explicit uniform_real_distribution(T low = 0, T high = 1) : low_(low), high_(high) {}
+    template <class G> T operator()(G& g) { return static_cast<T>(low_ + (high_ - low_) * (static_cast<double>(g()) / 4294967296.0)); }
+private:
+    T low_, high_;
+};
+}

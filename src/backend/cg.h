@@ -1,6 +1,6 @@
 // Inside the code generator: the state of the function being generated, and what its files
 // (codegen.cpp, cg_analyze.cpp, cg_scalar.cpp, cg_memory.cpp, cg_call.cpp, cg_intrinsic.cpp,
-// cg_vector.cpp, cg_wide.cpp, cg_lane.cpp, cg_x86.cpp) call in each other. The design is described at the top of codegen.cpp.
+// cg_vector.cpp, cg_wide.cpp, cg_lane.cpp, cg_x86.cpp, cg_asm.cpp) call in each other. The design is described at the top of codegen.cpp.
 #pragma once
 
 #include "backend/codegen.h"
@@ -76,8 +76,10 @@ struct Var {
     u32 first, last;   // the blocks (by position) between which it is live
     u32 weight;        // accesses, eight times as many for each loop they are in
     TypeId type;
+    u32 part;          // the only part of the function it is used in, or SEVERAL_PARTS
 };
 UC_ASSERT_PLAIN_DATA(Var);
+constexpr u32 NO_PART = 0xFFFFFFFF, SEVERAL_PARTS = 0xFFFFFFFE;
 
 // An alloca aligned to more than the frame is: somewhere in `area` is an address that will do.
 struct Overaligned {
@@ -93,6 +95,32 @@ struct EpilogueField {
     u32 what;  // 0: the size; n: where the nth saved xmm register is
 };
 UC_ASSERT_PLAIN_DATA(EpilogueField);
+
+// The function itself (0), or one of its funclets: code the unwinder calls to clean up or to catch
+// (cg_eh.cpp). Each is generated whole, one after another.
+struct FnPart {
+    u32 pad;            // the block it starts with
+    u32 first, last;    // its blocks: positions, `last` not one of them
+    u32 saved;          // (of a funclet) callee-saved registers it uses
+    u32 start, end;     // its code, from the start of the body
+    u32 first_unwind;   // (of a funclet) as CodePart's
+    u8 unwind_count, prologue_size;
+    u8 is_catch;        // of a C++ exception: the unwinder looks for handlers of what it throws
+    u8 pad_;
+    u32 frame;          // from the stack pointer after its prologue to where it was before the call
+};
+UC_ASSERT_PLAIN_DATA(FnPart);
+
+// A call that may throw.
+struct EhCall {
+    u32 start, end;     // in the body: the call, and where it returns to
+    i32 state;
+};
+UC_ASSERT_PLAIN_DATA(EhCall);
+
+struct EhTables;        // what cg_eh.cpp knows of the function's pads
+
+enum EhKind : u8 { EH_NONE = 0, EH_CXX /* __CxxFrameHandler3 */, EH_SEH /* __C_specific_handler */ };
 
 struct FnCg {
     Codegen* cg;
@@ -151,6 +179,20 @@ struct FnCg {
     u32 arg_slots;           // that the function's named arguments take
     i32 sret_slot;           // where the pointer to return in rax is kept, or NO_SLOT
     i32 forward_slot;        // forwards_arguments: rcx, rdx, r8, r9, xmm0-3 as they came
+    // Exceptions.
+    EhKind eh;               // EH_NONE: nothing here handles any, and there is one part
+    u32 part;                // the one being generated
+    u32 part_end;            // position of its last block plus one
+    Array<FnPart> parts;       // (empty when there is one)
+    u32* part_of;            // by block; null when there is one
+    EhTables* eh_tables;
+    Array<EhCall> eh_calls;
+    Array<EscapedSlot> recovers;  // `at`: in the body
+    Array<u32> passed;       // while the edges of a call that unwinds are generated: the blocks before
+                             // `block`, which are catchswitches but for the first
+    u32 last_call;           // where the last call returns to
+    i32 unwind_help;         // eight bytes the C++ handler keeps in the frame
+
     u32 epilogue;            // the label of the code that returns
     bool epilogue_used;
     Array<EpilogueField> epilogue_fields;
@@ -199,7 +241,9 @@ enum UseKind : u8 { USE_PLAIN = 0, USE_ADDRESS /* of a load or store */, USE_STO
 // ---- frame ----------------------------------------------------------------------------------------
 
 i32 frame_alloc(FnCg* c, u32 size, u32 align);
-inline Mem frame_mem(const FnCg* c, i32 offset) { return mem_base(c->dynamic_stack ? RBP : RSP, offset); }
+// (A funclet has a frame of its own for its calls, and rbp points at the function's.)
+inline Reg frame_base(const FnCg* c) { return c->dynamic_stack || c->part ? RBP : RSP; }
+inline Mem frame_mem(const FnCg* c, i32 offset) { return mem_base(frame_base(c), offset); }
 // A place of 8 or 16 bytes (or `size`, rounded up) until the end of this instruction.
 i32 temp_slot(FnCg* c, u32 size);
 
@@ -272,6 +316,9 @@ void load_address_const(FnCg* c, Reg to, const ConstAddr& a);
 // Constants in memory.
 u32 pool_bytes(FnCg* c, const void* bytes, u32 size, u32 align);
 u32 pool_operand(FnCg* c, Operand o, TypeId t);
+// A constant in memory: in the pool, or in the frame when it holds addresses that only code can work
+// out, such as an imported one. Uses SCRATCH and XSCRATCH for those.
+Mem const_mem(FnCg* c, Operand o, TypeId t);
 inline Mem pool_mem(u32 entry) { return mem_ref(ref_make(REF_POOL, entry), 0); }
 u32 extern_ref(FnCg* c, Str name);
 // Copies between places that do not overlap (or are the same). Uses SCRATCH and XSCRATCH.
@@ -334,7 +381,7 @@ enum LaneKind : u8 {
     LN_BSWAP, LN_BITREVERSE, LN_FSHL, LN_FSHR, LN_UADD_O, LN_SADD_O, LN_USUB_O, LN_SSUB_O, LN_UMUL_O, LN_SMUL_O,
     // Floating point.
     LN_FP, LN_FABS = LN_FP, LN_COPYSIGN, LN_SQRT, LN_FMULADD, LN_FMA, LN_TRUNC, LN_FLOOR, LN_CEIL, LN_ROUND, LN_ROUNDEVEN, LN_RINT, LN_NEARBYINT,
-    LN_MAXNUM, LN_MINNUM, LN_POW, LN_EXP, LN_EXP2, LN_EXP10, LN_LOG, LN_LOG2, LN_LOG10, LN_SIN, LN_COS, LN_TAN, LN_ASIN, LN_ACOS, LN_ATAN,
+    LN_CANONICALIZE, LN_MAXIMUM, LN_MINIMUM, LN_MAXNUM, LN_MINNUM, LN_POW, LN_EXP, LN_EXP2, LN_EXP10, LN_LOG, LN_LOG2, LN_LOG10, LN_SIN, LN_COS, LN_TAN, LN_ASIN, LN_ACOS, LN_ATAN,
     LN_SINH, LN_COSH, LN_TANH, LN_ATAN2, LN_LDEXP, LN_POWI,
 };
 // x in rax, y in rcx, z in rdx (whatever is above their width); the result in rax, and an overflow
@@ -379,6 +426,10 @@ void gen_arguments(FnCg* c);  // the function's own, at its start
 // Calls a function of the C runtime. Arguments have been put in their registers by the caller
 // (which claimed them) after spill_volatile.
 void call_runtime(FnCg* c, const char* name);
+bool has_f16c(const FnCg* c);  // the function may use the instructions between half and float
+// Between a half and a float, in xmm0: a call like any other of a runtime function, or an instruction.
+void extend_half(FnCg* c);
+void round_to_half(FnCg* c);
 // A slot of the function's own arguments, as its caller stored them.
 Mem incoming_mem(FnCg* c, u32 slot);
 // Bytes the arguments of the function's calls take, its own home space included (0: it makes none).
@@ -396,11 +447,23 @@ inline u32 called_intrinsic(const FnCg* c, const CallWords* call) {
 void gen_intrinsic(FnCg* c, u32 i, const Inst& inst, const CallWords* call, const CallArg* args, u32 which);
 bool gen_x86_intrinsic(FnCg* c, u32 i, const Inst& inst, const CallWords* call, const CallArg* args, u32 entry);
 u32 find_x86_intrinsic(Str name);  // `name` is what comes after "llvm.x86."; ~0: not one we generate
-void gen_inline_asm(FnCg* c, u32 i, const Inst& inst, const CallWords* call, const CallArg* args, Str text);
 // True for an intrinsic that turns into a call of a library function, or may.
 bool intrinsic_calls(u32 which);
 // True for one that does nothing with its arguments, which are then not uses.
 bool intrinsic_ignores_arguments(u32 which);
+
+// ---- inline assembly (cg_asm.cpp) -----------------------------------------------------------------
+
+// `text`: the assembly and its constraints, as LLVM writes them.
+void gen_inline_asm(FnCg* c, u32 i, const Inst& inst, const CallWords* call, const CallArg* args, Str text);
+// Before anything is generated: which callee-saved registers it changes.
+void scan_inline_asm(FnCg* c, const Inst& inst, const CallWords* call, const CallArg* args, Str text);
+bool inline_asm_calls(Str text);  // it may call something, which needs a frame
+// The assembly a call "calls", or null.
+inline const Str* called_asm(const FnCg* c, const CallWords* call) {
+    if (op_kind(call->callee) != OPK_CONST || c->m->consts[op_payload(call->callee)].kind != CK_ASM) return nullptr;
+    return &c->m->asms[static_cast<u32>(c->m->consts[op_payload(call->callee)].bits)];
+}
 
 // ---- the function (codegen.cpp) -------------------------------------------------------------------
 
@@ -408,6 +471,76 @@ void gen_edge(FnCg* c, u32 to);  // what the phis of block `to` get when control
 bool edge_has_moves(FnCg* c, u32 to);
 void jump_to_block(FnCg* c, u32 to);  // nothing when it is generated next
 void emit_epilogue(FnCg* c);  // up to the return, without it
+
+// Unwind codes are written as the prologue goes, and stored last first.
+struct Unwind {
+    u16 codes[64];
+    u32 count;
+};
+UC_ASSERT_PLAIN_DATA(Unwind);
+struct Prologue {
+    u32 start;          // where the function or funclet starts
+    u32 saved;          // callee-saved registers
+    u32 stack_bytes;    // what it takes from the stack pointer after the pushes
+    u32 xmm_saves;      // where the first xmm register goes
+    bool saves_arguments, frame_pointer;
+};
+UC_ASSERT_PLAIN_DATA(Prologue);
+void write_prologue(FnCg* c, Asm* a, const Prologue& p, Unwind* u);
+u32 store_unwind(Codegen* cg, const Unwind& u);  // returns where they start in Codegen::unwind
+u32 pushed_bytes(u32 saved);
+void pop_saved(Asm* a, u32 saved);
+
+// ---- exceptions (cg_eh.cpp) -----------------------------------------------------------------------
+
+template <class Visit>
+void visit_successors(const FnCg* c, const Inst& t, Visit visit) {
+    const u32* x = c->extra;
+    switch (t.op) {
+        case OP_BR: visit(t.a); break;
+        case OP_CONDBR:
+            visit(t.b);
+            if (t.type != t.b) visit(t.type);
+            break;
+        case OP_SWITCH:
+            visit(x[t.b]);
+            for (u32 k = 0; k < x[t.b + 1]; k++) visit(x[t.b + 3 + 2 * k]);
+            break;
+        case OP_INDIRECTBR:
+            for (u32 k = 0; k < x[t.b]; k++) visit(x[t.b + 1 + k]);
+            break;
+        case OP_INVOKE: {
+            const CallWords* call = reinterpret_cast<const CallWords*>(x + t.a);
+            visit(call->normal);
+            visit(call->unwind);
+            break;
+        }
+        case OP_CATCHSWITCH:
+            for (u32 k = 0; k < x[t.a + 2]; k++) visit(x[t.a + 3 + k]);
+            if (x[t.a + 1] != NO_BLOCK) visit(x[t.a + 1]);
+            break;
+        case OP_CATCHRET: visit(t.b); break;
+        case OP_CLEANUPRET:
+            if (t.b != NO_BLOCK) visit(t.b);
+            break;
+        default: break;
+    }
+}
+inline const Inst& terminator(const FnCg* c, u32 block) { return c->insts[c->blocks[block].first_inst + c->blocks[block].inst_count - 1]; }
+
+// After the blocks are ordered: finds the function's funclets and puts the blocks of each together,
+// those of the function itself first. Nothing when no exception is handled.
+void find_parts(FnCg* c);
+void gen_phis_shadow(FnCg* c, u32 block);  // (codegen.cpp) the phis of a block that is reached without a branch
+inline u32* saved_registers(FnCg* c, u32 part) { return part ? &c->parts[part].saved : &c->saved; }
+void number_states(FnCg* c);  // after find_parts
+void begin_funclet(FnCg* c);  // at the start of its first block
+void gen_unwind_edge(FnCg* c, u32 to);  // what the phis of the pad `to` get, before a call that may end there
+void note_call(FnCg* c, const Inst& inst, const CallWords* call, u32 start);  // the call was just written
+void gen_eh_inst(FnCg* c, u32 i, const Inst& inst);
+void enter_pad(FnCg* c);      // at the start of any block of such a function
+// The words of the tables, once all code has its place; `shift`: how far the body moves.
+void write_eh_tables(FnCg* c, u32 shift, FunctionCode* out);
 
 inline bool name_is(Str s, const char* text) { return s.len == strlen(text) && memcmp(s.data, text, s.len) == 0; }
 inline bool name_starts(Str s, const char* text) { u64 n = strlen(text); return s.len >= n && memcmp(s.data, text, n) == 0; }

@@ -194,3 +194,20 @@ Expected ones, none built yet: each unique function compiled once per build, mac
 with the shared PCH image, cold code compiled without optimization, a fast path for UHT-generated
 files, per-module optimization tiers from UBT's settings, and functions of one module compiled on
 several threads.
+
+### Our own backend in place of LLVM
+- **What it does:** our backend ([backend/codegen.md](backend/codegen.md)) makes the object from our
+  frontend's module, in the same process and without writing the module to disk. LLVM makes the
+  whole object when our backend does not compile the module.
+- **When it is on:** only with `UCC_BACKEND=ours` or `ours-only` in the environment. Off by default.
+- **Turn it off:** unset `UCC_BACKEND`, and rebuild: Unreal Build Tool does not see that it changed.
+- **Effect on the output:** changes the objects (other code, unoptimised whatever `/O` says, and no
+  debug info).
+- **Risks:** correctness: any miscompile of ours; one link holds objects of both backends, which
+  must agree on calls, unwinding and COMDATs. Behaviour: the program runs slower and uses more stack; a debugger
+  has no line numbers or types for these objects. The fallback hides what our backend does not compile
+  unless `frontend.log` is read (`ours-only` makes it an error). Binary size: the code is about twice LLVM
+  `-O2`'s.
+- **Measured:** `tools/backend/compare_cost.py` on the ten largest recorded modules that compile (0.5 MB of
+  text): 4 ms, against 152 ms for clang `-O0` and 391 ms for `-O2`, or 47 and 273 ms without clang's start. Not
+  measured on a real build yet.

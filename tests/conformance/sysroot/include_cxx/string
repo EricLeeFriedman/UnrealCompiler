@@ -1,0 +1,45 @@
+#pragma once
+#include <string.h>
+#include <vector>
+namespace std {
+class string {
+public:
+    using value_type = char;
+    using size_type = size_t;
+    using iterator = char*;
+    using const_iterator = const char*;
+    static constexpr size_t npos = static_cast<size_t>(-1);
+    string() { text_.push_back(0); }
+    string(const char* s) : text_(s, s + strlen(s) + 1) {}
+    string(const char* s, size_t n) : text_(s, s + n) { text_.push_back(0); }
+    string(size_t n, char c) : text_(n, c) { text_.push_back(0); }
+    size_t size() const { return text_.size() - 1; }
+    size_t length() const { return size(); }
+    size_t capacity() const { return text_.capacity() - 1; }
+    bool empty() const { return size() == 0; }
+    void reserve(size_t n) { text_.reserve(n + 1); }
+    void clear() { *this = string(); }
+    const char* c_str() const { return text_.data(); }
+    const char* data() const { return text_.data(); }
+    char& operator[](size_t i) { return text_[i]; }
+    const char& operator[](size_t i) const { return text_[i]; }
+    iterator begin() { return text_.begin(); }
+    iterator end() { return text_.end() - 1; }
+    const_iterator begin() const { return text_.begin(); }
+    const_iterator end() const { return text_.end() - 1; }
+    void push_back(char c) { text_.back() = c; text_.push_back(0); }
+    string& append(const char* s, size_t n) { text_.pop_back(); text_.reserve(text_.size() + n + 1); while (n--) text_.push_back(*s++); text_.push_back(0); return *this; }
+    string& operator+=(const string& s) { return append(string(s).c_str(), s.size()); }
+    string& operator+=(const char* s) { return append(s, strlen(s)); }
+    string& operator+=(char c) { push_back(c); return *this; }
+    size_t find(char c, size_t from = 0) const { for (size_t i = from; i < size(); i++) if (text_[i] == c) return i; return npos; }
+    string substr(size_t from, size_t n = npos) const { return string(c_str() + from, min(n, size() - from)); }
+    int compare(const string& o) const { return strcmp(c_str(), o.c_str()); }
+private:
+    vector<char> text_;
+};
+inline string operator+(string a, const string& b) { a += b; return a; }
+inline bool operator==(const string& a, const string& b) { return a.compare(b) == 0; }
+inline bool operator!=(const string& a, const string& b) { return a.compare(b) != 0; }
+inline bool operator<(const string& a, const string& b) { return a.compare(b) < 0; }
+}

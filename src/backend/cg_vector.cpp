@@ -163,7 +163,21 @@ void gen_vector_cmp(FnCg* c, u32 i, const Inst& inst) {
     gen_lanes(c, i, inst.op, inst.sub, operands, types, 2);
 }
 
-void gen_vector_cast(FnCg* c, u32 i, const Inst& inst) { gen_lanes(c, i, inst.op, 0, &inst.a, &inst.b, 1); }
+void gen_vector_cast(FnCg* c, u32 i, const Inst& inst) {
+    if (inst.op == OP_FPEXT && type_info(c, inst.type).cls == C_XMM && has_f16c(c)) {
+        const VecInfo from = vec_info(c, inst.b), to = vec_info(c, inst.type);
+        if (from.kind == TY_HALF && to.kind == TY_FLOAT && to.count == 4) {
+            Mem halves = use_any_mem(c, inst.a, inst.b);
+            Reg x = def_reg(c, i);
+            x_load(&c->a, 8, x, halves);
+            vcvtph2ps(&c->a, x, x);
+            consume(c, inst.a);
+            def_done(c, i);
+            return;
+        }
+    }
+    gen_lanes(c, i, inst.op, 0, &inst.a, &inst.b, 1);
+}
 
 void gen_bitcast(FnCg* c, u32 i, const Inst& inst) {
     const TyInfo to_type = type_info(c, inst.type);

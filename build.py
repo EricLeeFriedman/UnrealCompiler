@@ -29,6 +29,9 @@ Options:
     --real-clang-cl P with --compiler ucc: the clang-cl it hands the LLVM step and anything it
                       cannot compile to (default: clang-cl on PATH)
     --strict          with --compiler ucc: fail unless our frontend compiled every file
+    --backend B       with --compiler ucc, and for stages 2 and 3 of selfhost: who makes the objects
+                      from our frontend's modules: llvm (default), ours (our own backend, and LLVM for
+                      a module it does not compile; the files are listed) or ours-only (that fails)
 
 The programs land in <out>/bin. <out>/compile_commands.json lists every compile, for editors.
 """
@@ -70,11 +73,11 @@ COMPONENTS = {
     "ir": (["src/ir/ir_emit.cpp"], ["sema"]),
     "server_core": (["src/server/" + f for f in ("args.cpp", "cc_args.cpp", "client.cpp", "config.cpp", "os_posix.cpp",
                                                  "os_win32.cpp", "protocol.cpp")], ["base"]),
-    "cc": (["src/server/cc_compile.cpp", "src/server/cc_share.cpp"], ["server_core", "sema", "ir"]),
+    "cc": (["src/server/cc_compile.cpp", "src/server/cc_share.cpp"], ["server_core", "sema", "ir", "backend"]),
     # Our own backend (docs/backend.md): the IR, its reader, printer and verifier.
-    "backend": (["src/backend/" + f for f in ("ir.cpp", "ir_print.cpp", "ir_read.cpp", "ir_verify.cpp", "interp.cpp", "coff.cpp",
-                                              "compile.cpp", "x64.cpp", "codegen.cpp", "cg_analyze.cpp", "cg_call.cpp", "cg_intrinsic.cpp",
-                                              "cg_lane.cpp", "cg_memory.cpp", "cg_scalar.cpp", "cg_vector.cpp", "cg_wide.cpp", "cg_x86.cpp")], ["base"]),
+    "backend": (["src/backend/" + f for f in ("ir.cpp", "ir_print.cpp", "ir_read.cpp", "ir_verify.cpp", "interp.cpp", "coff.cpp", "coro.cpp",
+                                              "compile.cpp", "x64.cpp", "codegen.cpp", "cg_analyze.cpp", "cg_asm.cpp", "cg_call.cpp", "cg_eh.cpp", "cg_intrinsic.cpp",
+                                              "asm_text.cpp", "cg_lane.cpp", "cg_memory.cpp", "cg_scalar.cpp", "cg_vector.cpp", "cg_wide.cpp", "cg_x86.cpp")], ["base"]),
     "exec_core": (["src/exec/" + f for f in ("cmdline.cpp", "graph.cpp", "history.cpp", "json.cpp", "pch_images.cpp",
                                              "report.cpp", "run.cpp", "sys_posix.cpp", "sys_win32.cpp", "uba.cpp")],
                   ["server_core", "base"]),
@@ -147,7 +150,8 @@ PROGRAMS = [
     Program("data_bench", ["tests/bench/data_bench.cpp"], [], tool=True),
     # Loads Windows x64 objects on Linux x86-64 and runs them, for the backend's tests (elsewhere it only says so).
     # (At a fixed low address, so that the heap the loaded program allocates from is below 4 GB: objrun.cpp.)
-    Program("ucc-objrun", ["tests/objrun/objrun.cpp", "tests/objrun/objrun_runtime.cpp"], ["backend"], fixed_base=True),
+    Program("ucc-objrun", ["tests/objrun/objrun.cpp", "tests/objrun/objrun_runtime.cpp",
+                           "tests/objrun/objrun_unwind.cpp", "tests/objrun/objrun_cxx.cpp"], ["backend"], fixed_base=True),
 ]
 
 # ---- the compiler -------------------------------------------------------------------------------
@@ -451,6 +455,7 @@ def ucc_environment(tc, args, out):
         log.unlink()
     env = {"UCC_REAL_COMPILER": real, "UCC_CLANG": str(Path(real).with_name("clang" + EXE)),
            "UCC_FRONTEND_LOG": str(log), "UCC_CACHE_DIR": str(out / "ucc-cache"), "UCC_DISABLE": "1"}
+    env["UCC_BACKEND"] = args.backend
     if args.keep_ir:
         env["UCC_KEEP_IR"] = "1"
     return env
@@ -464,6 +469,18 @@ def check_frontend_log(args, out, compiles):
     print("build.py: our frontend compiled %d of %d files" % (len(ours), compiles))
     for l in other:
         print("  not ours: " + l)
+    if args.backend != "llvm":
+        by_llvm = {}
+        for fields in (l.split("\t") for l in ours):
+            if len(fields) < 4 or not fields[3].startswith("backend: ours"):
+                reason = fields[3].removeprefix("backend: LLVM: ") if len(fields) > 3 and fields[3] else "the log does not say"
+                by_llvm.setdefault(reason, []).append(" ".join([fields[2]] + ["(%s)" % f for f in fields[4:] if f]))
+        count = sum(len(files) for files in by_llvm.values())
+        print("build.py: our backend made %d of the %d objects, LLVM %d" % (len(ours) - count, len(ours), count))
+        for reason, files in sorted(by_llvm.items(), key=lambda x: (-len(x[1]), x[0])):
+            print("  LLVM, %d files: %s" % (len(files), reason))
+            for f in sorted(files):
+                print("    " + f)
     if args.strict and (other or len(ours) != compiles):
         sys.exit("build.py: --strict: clang-cl compiled %d file(s)" % (compiles - len(ours)))
 
@@ -495,11 +512,13 @@ def tests(bin_dir, info, out):
     t["exec.unit"] = ([b("uc_exec_test")], {})
     t["exec.end_to_end"] = ([py, str(REPO / "tests/exec/end_to_end_test.py"), "--ucc-build", b("ucc-build"),
                              "--ucc-server", b("ucc-server")], {})
-    t["objrun"] = ([py, str(REPO / "tests/objrun/objrun_test.py"), b("ucc-objrun")], {"skip": "SKIPPED:"})
+    t["objrun"] = ([py, str(REPO / "tests/objrun/objrun_test.py"), b("ucc-objrun"), "--backend", b("ucc-backend")], {"skip": "SKIPPED:"})
     t["bench.data"] = ([py, str(REPO / "tests/bench/data_bench_test.py"), b("data_bench"), "--objrun", b("ucc-objrun")], {"timeout": 600})
     t["ucc_protocol"] = ([b("ucc_protocol_test")], {})
     t["ucc_end_to_end"] = ([py, str(REPO / "tests/server/end_to_end_test.py"), "--server", b("ucc-server"),
                             "--shim", b("ucc-shim"), "--compiler", b("ucc_fake_compiler")], {})
+    t["ucc_backend_switch"] = ([py, str(REPO / "tests/server/backend_switch_test.py"), "--server", b("ucc-server"), "--shim", b("ucc-shim"),
+                                "--compiler", b("ucc_fake_compiler"), "--objrun", b("ucc-objrun")], {})
     t["ucc_passthrough_check"] = ([py, "-m", "unittest", "discover", "-s", str(REPO / "tools/ubt"), "-v"],
                                   {"env": {"UCC_TEST_SERVER": b("ucc-server"), "UCC_TEST_SHIM": b("ucc-shim"),
                                            "UCC_TEST_COMPILER": b("ucc_fake_compiler"),
@@ -509,11 +528,13 @@ def tests(bin_dir, info, out):
     t["package.layout"] = ([py, "-m", "unittest", "discover", "-s", str(REPO / "tools/package"), "-v"], {})
     t["backend.unit"] = ([b("uc_backend_tests")], {})
     t["backend.roundtrip"] = ([py, str(REPO / "tests/backend/roundtrip_test.py"), b("ucc-backend"), str(out / "tests" / "backend_roundtrip")], {})
-    t["backend.tools"] = ([py, "-m", "unittest", "discover", "-s", str(REPO / "tools/backend"), "-p", "test_*.py", "-v"], {})
+    t["backend.tools"] = ([py, "-m", "unittest", "discover", "-s", str(REPO / "tools/backend"), "-p", "test_*.py", "-v"], {"env": {"UCC_BACKEND_EXE": b("ucc-backend")}})
     t["engine.install"] = ([py, "-m", "unittest", "discover", "-s", str(REPO / "tools/engine"), "-p", "test_*.py", "-v"], {})
     t["backend.bisect"] = ([py, str(REPO / "tests/backend/bisect_test.py"), str(out / "tests" / "backend_bisect")],
                            {"skip": "SKIPPED:", "timeout": 300})
     t["backend.encoder"] = ([py, str(REPO / "tests/backend/encoder_test.py"), b("encoder_forms")], {"skip": "SKIPPED:"})
+    t["backend.vectorcall"] = ([py, str(REPO / "tests/backend/vectorcall_test.py"), b("ucc-backend"), b("ucc-objrun"), str(out / "tests" / "backend_vectorcall")],
+                               {"skip": "SKIPPED:"})
     t["backend.codegen"] = ([py, str(REPO / "tests/backend/codegen_test.py"), b("ucc-backend"), b("ucc-objrun"), str(out / "tests" / "backend_codegen")],
                             {"skip": "SKIPPED:"})
     t["backend.objects"] = ([py, str(REPO / "tests/backend/objects_test.py"), b("ucc-backend"), str(out / "tests" / "backend_objects")],
@@ -570,11 +591,11 @@ def run_tests(args):
         sys.exit("build.py: failed: " + ", ".join(bad))
 
 
-def compare_ir(a, b):
-    """The modules two builds' frontends wrote (<object>.ucc.ll) must be the same, file for file,
-    but for the build folder's own name."""
+def compare_files(a, b, pattern, what, keep):
+    """The files two builds made (their objects' modules, or the objects) must be the same, file for
+    file, but for the build folder's own name. Pairs that differ are copied to `keep`."""
     differ, missing = [], []
-    files = sorted((a / "obj").glob("*.ucc.ll"))
+    files = sorted((a / "obj").glob(pattern))
     for fa in files:
         fb = b / "obj" / fa.name
         if not fb.is_file():
@@ -584,7 +605,10 @@ def compare_ir(a, b):
         tb = fb.read_bytes().replace(str(b).encode(), b"<build>")
         if ta != tb:
             differ.append(fa.name)
-    print("build.py: %d modules compared: %d differ, %d missing" % (len(files), len(differ), len(missing)))
+            for side, f in ((a, fa), (b, fb)):
+                (keep / side.name).mkdir(parents=True, exist_ok=True)
+                shutil.copy2(f, keep / side.name / f.name)
+    print("build.py: %d %s compared: %d differ, %d missing" % (len(files), what, len(differ), len(missing)))
     for name in differ:
         print("  differs: " + name)
     for name in missing:
@@ -597,7 +621,8 @@ def selfhost(args):
     by default, or a release of ours), stage 2 by stage 1's ucc.exe and stage 3 by stage 2's, each
     with every file through our frontend (--strict). Stage 2's tests must pass, and stage 2 and
     stage 3 must have made the same module of every file: a compiler that miscompiled itself
-    would not, as a rule, make the same output as a correct one."""
+    would not, as a rule, make the same output as a correct one. With --backend ours, stages 2 and
+    3 get their objects from our own backend, and the objects must be the same too."""
     root = args.out
     real = args.real_clang_cl or shutil.which("clang-cl")
     if not real:
@@ -614,12 +639,16 @@ def selfhost(args):
         build(a)
         return a
 
-    stage(1, compiler=args.compiler or real, ucc=None, strict=False, keep_ir=False)
+    shutil.rmtree(root / "differ", ignore_errors=True)
+    stage(1, compiler=args.compiler or real, ucc=None, strict=False, keep_ir=False, backend="llvm")
     shim = lambda n: str(stages[n - 1] / "bin" / ("ucc-shim" + EXE))
     s2 = stage(2, compiler="ucc", ucc=shim(1), real_clang_cl=real, strict=True, keep_ir=True)
     run_tests(s2)
     stage(3, compiler="ucc", ucc=shim(2), real_clang_cl=real, strict=True, keep_ir=True)
-    if not compare_ir(stages[1], stages[2]):
+    same = compare_files(stages[1], stages[2], "*.ucc.ll", "modules", root / "differ")
+    if args.backend != "llvm":
+        same = compare_files(stages[1], stages[2], "*.obj", "objects", root / "differ") and same
+    if not same:
         sys.exit("build.py selfhost: stage 2 and stage 3 differ: stage 1 or stage 2 was miscompiled")
     print("build.py selfhost: stages 2 and 3 agree, stage 2 passed its tests (%.0f s)" % (time.monotonic() - started))
 
@@ -660,6 +689,7 @@ def main():
     ap.add_argument("--ucc")
     ap.add_argument("--real-clang-cl")
     ap.add_argument("--strict", action="store_true")
+    ap.add_argument("--backend", choices=["llvm", "ours", "ours-only"], default="llvm")
     ap.add_argument("--keep-ir", action="store_true", help="with --compiler ucc: keep each module beside its object")
     ap.add_argument("--verbose", "-v", action="store_true")
     ap.add_argument("filters", nargs="*", help="test: only tests whose names match one of these")

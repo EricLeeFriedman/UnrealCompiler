@@ -19,12 +19,13 @@
 //
 // Exit status 120: the objects could not be loaded (a malformed object, an undefined or twice
 // defined symbol, a relocation we do not apply); 121: the program needed what the stand-in runtime
-// does not have (a C++ throw). Our own messages go to stderr and start with "ucc-objrun:". A
+// does not have, or threw an exception nothing caught. Our own messages go to stderr and start with "ucc-objrun:". A
 // program that faults has the function it was in named there, and then dies by the same signal.
 //
-// What is not here: .pdata and .xdata are loaded but nothing unwinds through them, so no C++ or
-// structured exception is caught; there is one thread; imports from DLLs resolve to the stand-in
-// runtime or to another object given on the command line.
+// C++ and structured exceptions unwind through the objects' .pdata and .xdata (objrun_unwind.cpp).
+//
+// What is not here: there is one thread; the interpreter's functions are not unwound; imports from
+// DLLs resolve to the stand-in runtime or to another object given on the command line.
 #include "objrun.h"
 
 #include <cstdio>
@@ -38,6 +39,7 @@ int main() {
 
 #else
 
+#include "backend/coro.h"
 #include "backend/interp.h"
 #include "backend/ir_read.h"
 #include "backend/ir_verify.h"
@@ -70,6 +72,7 @@ uc_objrun_sigreturn:
     .popsection
 )");
 extern "C" void uc_objrun_sigreturn();
+extern "C" void uc_rt_enter();
 
 namespace {
 
@@ -412,6 +415,20 @@ const RtSymbol* runtime_find(Str name) {
 
 u64 symbol_address(const Object* o, u32 index, bool* ok, u32 depth = 0);
 
+// The way into a function of the runtime. It is far from the image, so a call's 32 bits reach this stub instead,
+// which goes there by way of uc_rt_enter, with r11 where that finds the address.
+u64 runtime_stub(const RtSymbol* rt) {
+    u64 address = image_push(32, 16);
+    u8* stub = reinterpret_cast<u8*>(address);
+    const u8 enter[13] = {0x4C, 0x8D, 0x1D, 9, 0, 0, 0, 0xFF, 0x25, 11, 0, 0, 0};  // lea r11, [rip+9]; jmp [rip+11]
+    const u8 raw[6] = {0xFF, 0x25, 10, 0, 0, 0};                                   // jmp [rip+10]
+    void (*enter_function)() = uc_rt_enter;
+    if (rt->kind == RT_RAW) memcpy(stub, raw, sizeof(raw)); else memcpy(stub, enter, sizeof(enter));
+    memcpy(stub + 16, &rt->host, 8);
+    memcpy(stub + 24, &enter_function, 8);
+    return address;
+}
+
 // Where a name with external linkage is, or 0 with *ok cleared.
 u64 global_address(u32 index, bool* ok, u32 depth = 0) {
     Global* global = &g.globals[index];
@@ -426,13 +443,8 @@ u64 global_address(u32 index, bool* ok, u32 depth = 0) {
     if (global->kind == GLOBAL_COMMON) {
         address = image_push(global->value, 16);
     } else if (const RtSymbol* rt = runtime_find(global->name); rt && rt->kind != RT_TLS) {
-        if (rt->kind == RT_FUNCTION) {
-            // The function is far from the image: "jmp [rip+0]" and its address, which a call's 32 bits reach.
-            address = image_push(16, 16);
-            u8* stub = reinterpret_cast<u8*>(address);
-            const u8 jump[6] = {0xFF, 0x25, 0, 0, 0, 0};
-            memcpy(stub, jump, 6);
-            memcpy(stub + 6, &rt->host, 8);
+        if (rt->kind == RT_FUNCTION || rt->kind == RT_RAW) {
+            address = runtime_stub(rt);
         } else {
             address = image_push(rt->size, 16);
             memcpy(reinterpret_cast<void*>(address), rt->host, rt->size);
@@ -447,8 +459,8 @@ u64 global_address(u32 index, bool* ok, u32 depth = 0) {
         u64 pointee = 0;
         if (target != ~0u) {
             pointee = global_address(target, &found, depth + 1);
-        } else if (const RtSymbol* imported = runtime_find(Str{global->name.data + 6, global->name.len - 6}); imported && imported->kind == RT_FUNCTION) {
-            pointee = reinterpret_cast<u64>(imported->host);
+        } else if (const RtSymbol* imported = runtime_find(Str{global->name.data + 6, global->name.len - 6}); imported && (imported->kind == RT_FUNCTION || imported->kind == RT_RAW)) {
+            pointee = runtime_stub(imported);
         } else {
             found = false;
         }
@@ -566,6 +578,8 @@ u64 ir_read_modules() {
         }
         be::VerifyError verify_error = {};
         if (!be::ir_verify(&ir->module, &g.arena, &verify_error)) REFUSE("%s: not a valid module: %s", ir->path, verify_error.message);
+        be::CoroError coro_error = {};
+        if (!be::coro_lower(&ir->module, &g.arena, &coro_error)) REFUSE("%s: a coroutine that is not split: %s", ir->path, coro_error.message);
         symbols += ir->module.symbols.count;
         thunks += ir->module.functions.count - 1;
     }
@@ -795,16 +809,14 @@ void describe(u64 address, char* out, u64 out_size) {
     }
 }
 
-void on_fault(int signal_number, siginfo_t* info, void* context) {
-    const ucontext_t* uc_context = static_cast<const ucontext_t*>(context);
-    u64 rip = static_cast<u64>(uc_context->uc_mcontext.gregs[REG_RIP]);
+// Reports a fault nothing took and ends the program by its signal.
+void fault_unhandled(int signal_number, u64 rip, u64 address) {
     char where[600] = {};
     describe(rip, where, sizeof(where));
     char line[800] = {};
     const char* name = signal_number == SIGSEGV ? "SIGSEGV" : signal_number == SIGILL ? "SIGILL" : signal_number == SIGFPE ? "SIGFPE" : signal_number == SIGBUS ? "SIGBUS" : "SIGTRAP";
     int n = 0;
     if (signal_number == SIGSEGV || signal_number == SIGBUS) {
-        u64 address = reinterpret_cast<u64>(info->si_addr);
         u64 image = reinterpret_cast<u64>(g.image);
         if (address >= image && address < image + g.image_size) {
             n = snprintf(line, sizeof(line), "ucc-objrun: %s in %s, touching the image at +0x%llx\n", name, where, static_cast<unsigned long long>(address - image));
@@ -816,7 +828,72 @@ void on_fault(int signal_number, siginfo_t* info, void* context) {
     }
     fflush(stdout);
     if (n > 0 && write(2, line, static_cast<u64>(n)) < 0) n = 0;
-    // (Installed for one delivery: returning faults again, and the program ends by this signal.)
+    // (Asked for with the default action. In the signal handler it is held until the handler returns.)
+    KernelAction action = {};
+    syscall(SYS_rt_sigaction, signal_number, &action, nullptr, sizeof(action.mask));
+    raise(signal_number);
+}
+
+u64 g_stack_top;       // about where the main thread's stack begins
+u64 g_stack_size;      // the most it may take
+u32 g_function_count;  // entries of .pdata
+
+// A fault becomes the exception Windows would raise: its registers are put on the program's own stack and
+// the program goes on in rt_fault. Not when the stack itself is what ran out, or when no code could take it.
+void on_fault(int signal_number, siginfo_t* info, void* context) {
+    ucontext_t* uc_context = static_cast<ucontext_t*>(context);
+    greg_t* registers = uc_context->uc_mcontext.gregs;
+    u64 rip = static_cast<u64>(registers[REG_RIP]), rsp = static_cast<u64>(registers[REG_RSP]);
+    bool memory = signal_number == SIGSEGV || signal_number == SIGBUS;
+    u64 address = memory ? reinterpret_cast<u64>(info->si_addr) : 0;
+    bool overflow = memory && address < g_stack_top && g_stack_top - address < g_stack_size + megabytes(16);
+    if (!g_function_count || overflow || rsp >= g_stack_top || g_stack_top - rsp > gigabytes(2)) {
+        fault_unhandled(signal_number, rip, address);
+        return;
+    }
+    // (128 bytes below rsp belong to the runner's own functions, where the fault may be.)
+    u64 at = (rsp - 128 - sizeof(RtFault)) & ~u64{63};
+    RtFault* fault = reinterpret_cast<RtFault*>(at);
+    memset(fault, 0, sizeof(*fault));
+    fault->signal_number = signal_number;
+    fault->integer = info->si_code == FPE_INTDIV || info->si_code == FPE_INTOVF;
+    u64 error = static_cast<u64>(registers[REG_ERR]);
+    fault->access = error & 16 ? 8 : error & 2 ? 1 : 0;
+    // (An address that is not canonical gives no address: Windows then says all ones.)
+    fault->address = memory && info->si_code == SI_KERNEL ? ~u64{0} : address;
+    WinContext* c = &fault->context;
+    const int order[16] = {REG_RAX, REG_RCX, REG_RDX, REG_RBX, REG_RSP, REG_RBP, REG_RSI, REG_RDI, REG_R8, REG_R9, REG_R10, REG_R11, REG_R12, REG_R13, REG_R14, REG_R15};
+    for (u32 i = 0; i < 16; i++) c->gpr[i] = static_cast<u64>(registers[order[i]]);
+    c->rip = rip;
+    c->flags = 0x10000F;
+    c->eflags = static_cast<u32>(registers[REG_EFL]);
+    c->mxcsr = uc_context->uc_mcontext.fpregs->mxcsr;
+    memcpy(c->xmm, uc_context->uc_mcontext.fpregs->_xmm, sizeof(c->xmm));
+    registers[REG_RDI] = static_cast<greg_t>(at);
+    registers[REG_RSP] = static_cast<greg_t>(at - 8);  // (as after a call)
+    registers[REG_RIP] = reinterpret_cast<greg_t>(rt_fault);
+    registers[REG_EFL] &= ~static_cast<greg_t>(0x400);
+}
+
+// The entries of every live .pdata section, sorted by address.
+RuntimeFunction* function_table(u32* count) {
+    u64 size = 0;
+    for (u32 i = 0; i < g.section_count; i++) {
+        const Section* s = &g.sections[i];
+        if (s->live && s->suffix_at == 6 && memcmp(s->name.data, ".pdata", 6) == 0) size += s->size;
+    }
+    RuntimeFunction* table = push_array<RuntimeFunction>(&g.arena, size / sizeof(RuntimeFunction) + 1);
+    u32 n = 0;
+    for (u32 i = 0; i < g.section_count; i++) {
+        const Section* s = &g.sections[i];
+        if (!s->live || s->suffix_at != 6 || memcmp(s->name.data, ".pdata", 6) != 0) continue;
+        u32 here = s->size / static_cast<u32>(sizeof(RuntimeFunction));
+        memcpy(&table[n], reinterpret_cast<const void*>(s->address), u64{here} * sizeof(RuntimeFunction));
+        n += here;
+    }
+    std::sort(table, table + n, [](const RuntimeFunction& x, const RuntimeFunction& y) { return x.begin < y.begin; });
+    *count = n;
+    return table;
 }
 
 u8 g_fault_stack[64 * 1024];
@@ -904,8 +981,8 @@ int main(int argc, char** argv, char** envp) {
     u32 rt_count = 0;
     const RtSymbol* rt_table = rt_symbols(&rt_count);
     for (u32 i = 0; i < rt_count; i++) need += u64{rt_table[i].size} + 32;
-    for (u32 i = 0; i < g.global_count; i++) need += 32 + (g.globals[i].kind == GLOBAL_COMMON ? u64{g.globals[i].value} + 16 : 0);
-    need += ir_image_need();
+    for (u32 i = 0; i < g.global_count; i++) need += 64 + (g.globals[i].kind == GLOBAL_COMMON ? u64{g.globals[i].value} + 16 : 0);
+    need += ir_image_need() + CXX_DATA_SIZE;
     g.image_size = align_up(need, 65536);
     if (g.image_size > gigabytes(1)) REFUSE("the objects are too large to place within reach of 32-bit relocations");
     // Below 4 GB when that is free (as the tool's own heap is: build.py links it at a fixed low address): old C
@@ -1001,6 +1078,18 @@ int main(int argc, char** argv, char** envp) {
     start.argv = program_argv;
     start.envp = envp;
 
+    start.cxx_data = reinterpret_cast<u8*>(image_push(CXX_DATA_SIZE, 16));
+    start.image = reinterpret_cast<u64>(g.image);
+    start.image_end = start.image + g.image_used;
+    start.functions = function_table(&start.function_count);
+    start.describe = describe;
+    start.fault_unhandled = fault_unhandled;
+    g_function_count = start.function_count;
+    g_stack_top = reinterpret_cast<u64>(argv);
+    rlimit stack_limit = {};
+    bool limited = getrlimit(RLIMIT_STACK, &stack_limit) == 0 && stack_limit.rlim_cur != RLIM_INFINITY;
+    g_stack_size = limited ? stack_limit.rlim_cur : megabytes(8);
+
     // Windows code finds its thread-local block through gs: the block's address is in the array
     // at gs:[0x58], at _tls_index (0 here).
     g_tls_slots[0] = g.tls_begin;
@@ -1020,7 +1109,7 @@ int main(int argc, char** argv, char** envp) {
     // happens again without end. (So the kernel is also told how to return from it: uc_objrun_sigreturn.)
     KernelAction action = {};
     action.handler = on_fault;
-    action.flags = SA_SIGINFO | SA_ONSTACK | SA_RESETHAND | KERNEL_SA_RESTORER;
+    action.flags = SA_SIGINFO | SA_ONSTACK | KERNEL_SA_RESTORER;
     action.restorer = uc_objrun_sigreturn;
     for (int signal_number : {SIGSEGV, SIGILL, SIGFPE, SIGBUS, SIGTRAP}) syscall(SYS_rt_sigaction, signal_number, &action, nullptr, sizeof(action.mask));
 

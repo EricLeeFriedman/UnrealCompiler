@@ -180,7 +180,7 @@ void half_to_float(FnCg* c, Operand o) {
     load_fixed(c, XMM0, o, T_HALF);
     consume(c, o);
     spill_volatile(c);
-    call_runtime(c, "__extendhfsf2");
+    extend_half(c);
 }
 
 bool fp_constant(FnCg* c, Operand o) { return op_kind(o) == OPK_CONST && c->m->consts[op_payload(o)].kind == CK_FP; }
@@ -202,7 +202,7 @@ void gen_fp_binary(FnCg* c, u32 i, const Inst& inst) {
         x_load(a, 4, XMM0, frame_mem(c, slot));
         if (inst.op == OP_FREM) call_runtime(c, "fmodf");
         else x_rr(a, op | E_F3, XMM0, XMM1);
-        call_runtime(c, "__truncsfhf2");
+        round_to_half(c);
         c->taken = c->locked = reg_bit(XMM0);
         def_from(c, i, XMM0);
         return;
@@ -552,10 +552,11 @@ void gen_cast(FnCg* c, u32 i, const Inst& inst) {
                 consume(c, inst.a);
                 spill_volatile(c);
                 if (from_type.kind == TY_HALF) {
-                    call_runtime(c, "__extendhfsf2");
+                    extend_half(c);
                     if (to_type.size == 8) x_rr(a, X_CVTSS2SD, XMM0, XMM0);
                 } else {
-                    call_runtime(c, from_type.size == 8 ? "__truncdfhf2" : "__truncsfhf2");
+                    if (from_type.size == 8) call_runtime(c, "__truncdfhf2");
+                    else round_to_half(c);
                 }
                 c->taken = c->locked = reg_bit(XMM0);
                 def_from(c, i, XMM0);
@@ -621,7 +622,7 @@ void gen_cast(FnCg* c, u32 i, const Inst& inst) {
             }
             if (half) {
                 spill_volatile(c);
-                call_runtime(c, "__truncsfhf2");
+                round_to_half(c);
                 c->taken = c->locked = reg_bit(XMM0);
                 def_from(c, i, XMM0);
                 return;

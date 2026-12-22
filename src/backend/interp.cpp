@@ -1184,7 +1184,7 @@ void arg_vector(const Act* a, const Call& c, u32 i, u8* out) {
     if (!g.code) {
         void* page = mmap(nullptr, 4096, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
         if (page == MAP_FAILED) unsupported("llvm.x86.%s: no page to write the instruction to", x.name);
-        g.code = static_cast<u8*>(page);
+        g.code = static_cast<u8*>(page) + 16;   // (UBSan reads the 8 bytes before a function it calls)
     }
     // (rdi, rsi, rdx: what xmm0, xmm1 and xmm2 are loaded from; rcx: where the result goes.)
     const u8* in[3] = {v[0], v[1], v[2]};

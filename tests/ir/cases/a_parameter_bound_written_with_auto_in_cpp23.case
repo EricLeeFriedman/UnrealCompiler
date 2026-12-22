@@ -1,0 +1,11 @@
+// "auto(x)" and "auto{x}" in the bound of an array parameter, with sizeof, and "__extension__ alignof", of C++23.
+template <class T> int deduced(T[auto(10)]) { return static_cast<int>(sizeof(T)); }
+template <class T> int deduced_ref(T (&)[auto{4}]) { return static_cast<int>(sizeof(T)); }
+template <class T> int sized(T (&)[sizeof(auto{10})]) { return 1; }
+template <class T> int aligned(T (&)[__extension__ alignof(auto(10))]) { return 2; }
+
+int run() {
+    int a[4] = {1, 2, 3, 4};
+    char c[4] = {};
+    return deduced(&a[0]) + deduced_ref(c) + sized(a) + aligned(a);
+}

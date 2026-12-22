@@ -481,6 +481,7 @@ struct Named {
     QualType type;  // Type: the type. None: an Unresolved type that says why.
     u32 decl;       // Template: its key. Namespace, Value: the declaration.
     u32 inst;       // Template: the instance it is a member of. Value: the instance it is in.
+    u32 ttp;        // Template: the template template parameter it stands for here, 0 if none
 };
 
 Named named_none(Sema* s, Why why, u32 tok) {
@@ -748,7 +749,11 @@ Named resolve_decl(Sema* s, u32 decl, u32 inst, u32 tok, bool with_args) {
             case DeclKind::TemplateTemplateParam: {
                 TArg arg = {};
                 if (find_binding(s, inst, decl, &arg)) {
-                    if (arg.kind == ArgKind::Template) return named_template(static_cast<u32>(arg.value), static_cast<u32>(arg.value >> 32));
+                    if (arg.kind == ArgKind::Template) {
+                        Named bound = named_template(static_cast<u32>(arg.value), static_cast<u32>(arg.value >> 32));
+                        bound.ttp = decl;
+                        return bound;
+                    }
                     return named_none(s, Why::Dependent, tok);
                 }
                 return named_template(decl, 0);
@@ -1040,6 +1045,16 @@ Named read_name(Reader* r, bool* single_param) {
                 Why why = Why::None;
                 if (read_template_args(s, less, r->env, &args, &why)) {
                     QualType type = apply_template(s, cur.decl, cur.inst, args.data, args.count, name_tok);
+                    if (cur.ttp != 0 && is_unresolved(s, type)) {
+                        // (Fewer arguments than the template template parameter declares: its defaults
+                        // are given, "IntervalMap<int>" of "template<class T, class Traits = int> class IntervalMap".)
+                        Array<TArg> filled = {};
+                        filled.init(&s->scratch, 8);
+                        if (ttp_default_args(s, cur.ttp, r->env.inst, args.data, args.count, &filled)) {
+                            QualType again = apply_template(s, cur.decl, cur.inst, filled.data, filled.count, name_tok);
+                            if (!is_unresolved(s, again)) type = again;
+                        }
+                    }
                     cur = named_type(s, type, first);
                 } else {
                     cur = named_none(s, why, first);

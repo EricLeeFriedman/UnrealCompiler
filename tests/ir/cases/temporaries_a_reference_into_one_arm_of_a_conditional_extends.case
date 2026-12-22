@@ -1,0 +1,12 @@
+template<typename T> using id = T;
+struct S { S () : s (false) { ++c; } S (bool x) : s (x) { ++c; } ~S () { --c; }; bool s; static int c; };
+int S::c = 0;
+int foo (int i) {
+  const bool&& a = id<S[3]>{false, true, false}[i].s ? id<S[2]>{true, false}[i].s : id<S[4]>{true, false, true, false}[i].s;
+  return S::c;
+}
+int baz (int i) {
+  const bool&& a = id<S[3]>{false, true, false}[i].s ? : id<S[4]>{true, false, true, false}[i].s;
+  return S::c;
+}
+int run() { int r = foo(0) * 1000 + foo(1) * 100 + baz(0) * 10 + baz(1); return r + S::c; }

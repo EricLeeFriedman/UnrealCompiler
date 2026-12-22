@@ -4697,7 +4697,7 @@ static int scalar_conversion(Sema* s, QualType object, bool explicit_too, u8 onl
             // (An explicit "operator bool" and one that is not, alike in what they bind: direct-initialization from
             // the object finds both, [over.match.conv], and neither is better.)
             if (plain == bool_type && to_bool != 0 && to_bool_level == next && to_bool_const == ((ft.flags & kTypeConst) != 0) &&
-                to_bool_ref == (ft.flags & (kTypeRefLValue | kTypeRefRValue)) && to_bool_explicit != is_explicit) {
+                to_bool_ref == static_cast<u32>(ft.flags & (kTypeRefLValue | kTypeRefRValue)) && to_bool_explicit != is_explicit) {
                 to_bool_ambiguous = true;
             }
             if (plain == bool_type && (to_bool == 0 || (to_bool_level == next && to_bool_const && !is_const && !(ft.flags & kTypeConst)))) {
@@ -4706,7 +4706,7 @@ static int scalar_conversion(Sema* s, QualType object, bool explicit_too, u8 onl
                 to_bool_level = next;
                 to_bool_const = (ft.flags & kTypeConst) != 0;
                 to_bool_explicit = is_explicit;
-                to_bool_ref = ft.flags & (kTypeRefLValue | kTypeRefRValue);
+                to_bool_ref = static_cast<u32>(ft.flags & (kTypeRefLValue | kTypeRefRValue));
             }
             // (Of the object's own constness only, for an object that is not const: those bind
             // the object better than any "const" one, "operator T*()" before "operator const T*()

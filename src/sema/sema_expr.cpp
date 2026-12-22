@@ -8094,6 +8094,11 @@ Expr operator_expr(Typer* t, Tok op, u32 name, const Expr* operands, u32 count, 
                        (op == Tok::Minus && c0.kind != TypeKind::Pointer);
         if (mixed && no_pair) t->invalid = true;
     }
+    if (!any_class && !any_enum && t->judging && count == 1 && op != Tok::Amp) {
+        // (Judged, an operand of type void: no operator takes it, "!f()" of a function that returns void is no expression.)
+        const Type c0 = canonical_type(s, operands[0].type);
+        if (c0.kind == TypeKind::Builtin && c0.builtin == Builtin::Void) t->invalid = true;
+    }
     if (!any_class && !any_enum && t->judging && count == 2 && (op == Tok::Less || op == Tok::Greater || op == Tok::LessEqual || op == Tok::GreaterEqual)) {
         // (Judged, std::nullptr_t against itself with an ordering: no such operator, "totally_ordered<std::nullptr_t>" is false.)
         const Type c0 = canonical_type(s, operands[0].type);
@@ -10261,7 +10266,13 @@ Expr conditional_of(Sema* s, const Expr& a, const Expr& b, bool* invalid) {
         // qualifiers of the more qualified of the two.
         u32 qa = qt_quals(ta);
         u32 qb = qt_quals(tb);
-        if ((ta & ~kQualMask) == (tb & ~kQualMask) && ((qa | qb) == qa || (qa | qb) == qb)) return prvalue(ta | tb);
+        if ((ta & ~kQualMask) == (tb & ~kQualMask) && ((qa | qb) == qa || (qa | qb) == qb)) {
+            // (Each operand that is not a value is copied or moved into it: ill-formed where the constructor
+            // that does is deleted, "c ? const_lvalue : move_only_value", [expr.cond]/7, [dcl.fct.def.delete].)
+            QualType made = ta | tb;
+            if (expr_copy_deleted(s, a, made) || expr_copy_deleted(s, b, made)) *invalid = true;
+            return prvalue(made);
+        }
         // A class and something that is not one ("p ? p->name() : kNone", "c ? nullptr : x"):
         // a value of the class, if a constructor of it that is not explicit takes the other
         // and the class has no conversion function that could turn it into the other instead.
@@ -10364,6 +10375,8 @@ Expr conditional_of(Sema* s, const Expr& a, const Expr& b, bool* invalid) {
                 if (a.category == kLvalue && b.category == kLvalue) return lvalue(base);
                 Expr out = prvalue(base);
                 if (a.category == kXvalue && b.category == kXvalue) out.category = kXvalue;
+                // (A value of the base: the operand of the base itself is copied into it, ill-formed where that copy is deleted.)
+                else if (expr_copy_deleted(s, a_derived ? b : a, base)) *invalid = true;
                 return out;
             }
             // An operand a conversion function gives an lvalue of the other's class (at most as
@@ -10390,8 +10403,15 @@ Expr conditional_of(Sema* s, const Expr& a, const Expr& b, bool* invalid) {
             OverloadResult to_b = resolve_constructor(s, tb & ~kQualMask, &a, 1, true, false);
             bool not_a = to_a.kind == Overload::None || (to_a.kind == Overload::Unknown && to_a.why == kWhyNoCandidate);
             bool not_b = to_b.kind == Overload::None || (to_b.kind == Overload::Unknown && to_b.why == kWhyNoCandidate);
-            if (to_a.kind == Overload::Chosen && not_b) return prvalue(ta);
-            if (to_b.kind == Overload::Chosen && not_a) return prvalue(tb);
+            // (The operand of the class itself is copied into the value: ill-formed where that copy is deleted.)
+            if (to_a.kind == Overload::Chosen && not_b) {
+                if (expr_copy_deleted(s, a, ta)) *invalid = true;
+                return prvalue(ta);
+            }
+            if (to_b.kind == Overload::Chosen && not_a) {
+                if (expr_copy_deleted(s, b, tb)) *invalid = true;
+                return prvalue(tb);
+            }
             // (Each made from the other, "c ? tuple<const int&>{} : tuple<int>{}": ill-formed,
             // [expr.cond]/4.)
             if (to_a.kind == Overload::Chosen && to_b.kind == Overload::Chosen) *invalid = true;
@@ -10845,6 +10865,22 @@ Expr new_expr(Typer* t, u32 node, u32 depth) {
         if ((made.kind == TypeKind::Builtin && made.builtin == Builtin::Void) || (!initialized && scalar && (qt_quals(canonical(s, type)) & kQualConst))) {
             t->invalid = true;
             return unknown();
+        }
+        // ("new T(a, b)" of a class that no constructor takes the arguments of, "::new (p) T(args...)" of construct_at.)
+        for (u32 child = s->p->nodes.data[type_node].next; child != 0 && made.kind == TypeKind::Record; child = s->p->nodes.data[child].next) {
+            if (s->p->nodes.data[child].kind != NodeKind::ParenInit) continue;
+            Expr given[kMaxCallArgs] = {};
+            u32 count = 0;
+            bool typed = true;
+            for (u32 arg = s->p->nodes.data[child].first; arg != 0 && typed; arg = s->p->nodes.data[arg].next) {
+                if (s->p->nodes.data[arg].kind == NodeKind::InitList || s->p->nodes.data[arg].kind == NodeKind::Designator) typed = false;
+                else typed = typed_arguments(t, arg, given, &count, depth);
+            }
+            for (u32 i = 0; i < count && typed; ++i) typed = given[i].type != 0 && !is_unresolved(s, given[i].type);
+            if (typed && count > 1 && constructors_for(s, canonical(s, type) & ~kQualMask, given, count, false, false, true).kind == Overload::None) {
+                t->invalid = true;
+                return unknown();
+            }
         }
     }
     if (array) {

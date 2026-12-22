@@ -1,0 +1,19 @@
+// A pack expansion over two packs of different lengths is ill-formed: in the arguments of a
+// partial specialization that is a substitution failure, and the specialization does not match,
+// [temp.variadic]/7 (MSVC STL common_reference of two tuple-likes of different sizes).
+template <class...> using void_t = void;
+template <class...> struct L {};
+template <class, class> struct pair2 {};
+template <class, class, class> struct H {};
+template <class... Ts, class... Us>
+struct H<void_t<pair2<Ts, Us>...>, L<Ts...>, L<Us...>> { using type = int; };
+template <class T, class = void> struct has_type { static constexpr bool value = false; };
+template <class T> struct has_type<T, void_t<typename T::type>> { static constexpr bool value = true; };
+int run() {
+  int r = 0;
+  r += has_type<H<void, L<int>, L<int>>>::value ? 1 : 0;
+  r += has_type<H<void, L<short>, L<int, short>>>::value ? 2 : 0;
+  r += has_type<H<void, L<int, short>, L<int, short>>>::value ? 4 : 0;
+  r += has_type<H<void, L<>, L<int>>>::value ? 8 : 0;
+  return r;
+}

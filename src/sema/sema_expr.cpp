@@ -12104,6 +12104,26 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
                     canonical_type(s, canonical_type(s, e.type).b).kind == TypeKind::Closure) {
                     return 1;
                 }
+                if (e.type == 0 || is_unresolved(s, e.type)) {
+                    // (Of a generic lambda's, a template: no one function to take the address of.)
+                    const Node operand = p->nodes.data[n.first];
+                    QualType qualifier = 0;
+                    bool is_namespace = false;
+                    Why why = Why::None;
+                    if (operand.extra != 0 && operand.tok >= operand.extra + 2 && tok_is(s, operand.tok - 1, Tok::ColonColon) &&
+                        read_qualifier(s, operand.extra, operand.tok - 1, t->env, &qualifier, &is_namespace, &why) && !is_namespace && qualifier != 0 &&
+                        !is_unresolved(s, qualifier) && canonical_type(s, qualifier).kind == TypeKind::Closure) {
+                        const Node& lambda = p->nodes.data[canonical_type(s, qualifier).a];
+                        bool generic = false;
+                        for (u32 param = lambda.ref, i = 0; param != 0 && i < lambda.op; param = p->decls.data[param].next, ++i) {
+                            QualType type = expr_decl_type(s, param, t->body_inst != 0 ? t->env.inst : 0);
+                            if (type == 0 || is_unresolved(s, type)) generic = true;
+                        }
+                        u32 after = skip_group(s, lambda.tok, p->toks.count);
+                        if (after < p->toks.count && tok_is(s, after, Tok::Less)) generic = true;
+                        if (generic) return 0;
+                    }
+                }
             }
             int all = 1;
             for (u32 child = n.first; child != 0; child = p->nodes.data[child].next) {
@@ -12286,6 +12306,11 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
                 // (One argument that is a pack, "T(as...)", is as many as its elements: a
                 // constructor call, not a cast.)
                 bool several = operand != 0 && (p->nodes.data[operand].next != 0 || p->nodes.data[operand].kind == NodeKind::Pack);
+                if (target != 0 && !is_unresolved(s, target) && operand == 0 && !listed && canonical_type(s, target).kind == TypeKind::Closure) {
+                    // "Fn()" of a lambda's closure: made where it captures nothing (C++20).
+                    const Type closure = canonical_type(s, target);
+                    return !p->lang_c && lambda_captures_nothing(s, closure.a) ? 1 : -1;
+                }
                 if (target != 0 && !is_unresolved(s, target) && canonical_type(s, target).kind == TypeKind::Record && !listed &&
                     (operand == 0 || several)) {
                     int all = 1;

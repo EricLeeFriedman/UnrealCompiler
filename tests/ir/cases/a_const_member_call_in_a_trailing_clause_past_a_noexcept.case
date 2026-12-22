@@ -14,7 +14,15 @@ struct Pl {
     template <class T> decltype(auto) operator()(T&& v) & noexcept(noexcept(r(l(fwd<T>(v))))) requires requires { r(l(fwd<T>(v))); } { return r(l(fwd<T>(v))); }
     template <class T> decltype(auto) operator()(T&& v) const& noexcept(noexcept(r(l(fwd<T>(v))))) requires requires { r(l(fwd<T>(v))); } { return r(l(fwd<T>(v))); }
 };
+template <class X> struct Bare { using type = X; };
+template <class X> struct Bare<X&> { using type = X; };
+template <class X> constexpr typename Bare<X>::type&& mv(X&& x) noexcept { return static_cast<typename Bare<X>::type&&>(x); }
+template <class L> struct Pm {
+    L l;
+    template <class T> int operator()(T&& v) const&& requires requires { mv(l)(fwd<T>(v)); } { return 1; }
+};
+constexpr bool callable_moved_const() { const Pm<L2> cm{}; return requires { static_cast<const Pm<L2>&&>(cm)(1); }; }
 constexpr bool callable_on_const() { const Pl cw{}; return requires { cw(1); }; }
 int run() {
-    return callable_on_const() * 1 + 6;
+    return callable_on_const() * 1 + callable_moved_const() * 10 + 6;
 }

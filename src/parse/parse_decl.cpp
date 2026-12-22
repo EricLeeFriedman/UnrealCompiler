@@ -1040,7 +1040,8 @@ bool parameter_clause(Parser* p, Declarator* d, bool strict, u32* proto_out) {
             break;
         }
         skip_attributes(p);
-        if (ds.is_auto) d->auto_params = true;
+        // ("auto (*p)() -> R" is a pointer to a function that returns R: its "auto" is no placeholder for a parameter.)
+        if (ds.is_auto && !pd.has_trailing_return) d->auto_params = true;
         u32 param = declare(p, DeclKind::Param, pd.has_name ? pd.name : 0, pd.has_name ? pd.name_tok : ds.first_tok, proto,
                             pd.is_pack ? kDeclPack : 0);
         adopt(p, &ds.orphans, param);

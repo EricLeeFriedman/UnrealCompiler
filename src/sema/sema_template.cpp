@@ -1056,7 +1056,30 @@ bool deduce_type(Deduction* d, QualType pattern, QualType arg, u32 depth) {
                 Array<TArg> flat = {};
                 flat.init(&s->scratch, 8);
                 flatten_args(s, s->targs.data + ain.first_arg, ain.arg_count, &flat);
-                bool ok = deduce_list(d, s->targs.data + pin.first_arg, pin.arg_count, flat.data, flat.count);
+                u32 matched = flat.count;
+                if (template_param && pin.arg_count < flat.count) {
+                    // ("C<V>" for a template template parameter of "typename..." given "set<int>" of
+                    // "template <class T, class U = void> struct set": the arguments after those
+                    // written are the template's defaults, which C<V> then has as well.)
+                    bool pack_free = true;
+                    for (u32 k = 0; k < pin.arg_count; ++k) pack_free = pack_free && s->targs.data[pin.first_arg + k].kind != ArgKind::Expansion;
+                    u32 own[kMaxParams] = {};
+                    u32 own_count = pack_free ? template_params(s, ain.tmpl, own, kMaxParams) : 0;
+                    bool defaulted = own_count == flat.count;
+                    for (u32 k = pin.arg_count; k < own_count && defaulted; ++k) {
+                        const Decl& od = s->p->decls.data[own[k]];
+                        const DeclSyntax* osx = syntax_or_null(s, own[k]);
+                        // (Type parameters only, and the default is what the argument is: a "set<int, char>" is not what "C<int>" makes.)
+                        defaulted = od.kind == DeclKind::TemplateTypeParam && !(od.flags & kDeclPack) && osx != nullptr && osx->spec_first != 0 &&
+                                    flat.data[k].kind == ArgKind::Type && flat.data[k].type != 0 && !is_unresolved(s, flat.data[k].type);
+                        if (!defaulted) break;
+                        u32 temp_owner = temp_inst(s, ain.tmpl, ain.parent, flat.data, k);
+                        QualType def = read_type_id(s, osx->spec_first, osx->spec_end, Env{temp_owner, own[k]});
+                        defaulted = def != 0 && !is_unresolved(s, def) && canonical(s, def) == canonical(s, flat.data[k].type);
+                    }
+                    if (defaulted) matched = pin.arg_count;
+                }
+                bool ok = deduce_list(d, s->targs.data + pin.first_arg, pin.arg_count, flat.data, matched);
                 temp_end(temp);
                 return ok;
             }
@@ -1077,7 +1100,17 @@ bool deduce_arg(Deduction* d, const TArg& pattern, const TArg& arg) {
             // (Ordering two partial specializations, an expression of the other's parameters,
             // "H<-N>" against "H<M>": M stands for it, as a value of its own.)
             if (arg.kind != ArgKind::Value && arg.kind != ArgKind::ValueParam && !(d->ordering && arg.kind == ArgKind::Dependent)) return false;
-            return bind_slot(d, slot, arg);
+            if (!bind_slot(d, slot, arg)) return false;
+            if (arg.kind == ArgKind::Value && arg.reserved == kArgObject && arg.type != 0 && !is_unresolved(s, arg.type)) {
+                // (The type of a parameter of class type that names others, "template <class T, A<T> V>"
+                // given an object of "A<int>": T is int, [temp.deduct.type]/9.)
+                const DeclSyntax* sx = syntax_or_null(s, static_cast<u32>(pattern.value));
+                QualType declared = sx != nullptr && sx->spec_first != 0 ? read_type_id(s, sx->spec_first, sx->spec_end, Env{0, static_cast<u32>(pattern.value)}) : 0;
+                if (declared != 0 && is_unresolved(s, declared) && canonical_type(s, declared).kind == TypeKind::Record) {
+                    return deduce_type(d, declared, canonical(s, arg.type) & ~kQualMask, 0);
+                }
+            }
+            return true;
         }
         case ArgKind::Template: {
             u32 tmpl = static_cast<u32>(pattern.value);
@@ -3570,6 +3603,8 @@ static bool class_certainly_unrelated(Sema* s, QualType wanted, QualType given_t
     if ((given.kind == TypeKind::Builtin || given.kind == TypeKind::Enum || given.kind == TypeKind::Pointer) && is_unresolved(s, canonical(s, wanted))) return true;
     if (given.kind != TypeKind::Record) return false;
     u32 tmpl_wanted = s->insts.data[w.d].tmpl;
+    // (A template template parameter's "T<N>": any template's instance is one it may be.)
+    if (s->p->decls.data[tmpl_wanted].kind == DeclKind::TemplateTemplateParam) return false;
     Entity stack[32] = {};
     u32 count = 0;
     stack[count++] = Entity{given.a, given.d};

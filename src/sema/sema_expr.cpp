@@ -4028,6 +4028,12 @@ bool resolve_name(Typer* t, const Node& n, u32* decl, u32* inst) {
                         sema_report(s, n.tok, DiagSeverity::Error, DiagCode::NoMember);
                     }
                 }
+                if (found == Found::Yes && !conversion && name.kind == Tok::Identifier && member_in_unrelated_bases(s, c.a, c.d, ident)) {
+                    // A member two unrelated bases declare, "T::ID" of a class with several bases that each have
+                    // "static ... ID": the name is ambiguous, so a substitution that writes it fails.
+                    t->invalid = true;
+                    return false;
+                }
                 if (found == Found::Yes && conversion) {
                     // (Of several conversion functions, which one the type names is not told here.)
                     const Decl& cd = s->p->decls.data[*decl];
@@ -5506,6 +5512,9 @@ Expr call_object(Typer* t, u64 call, u32 callee, u32 argc, u32 depth, u32 object
             // surrogate call function, [over.call.object]; it returns what that function does.)
             const Type target = by_conversion == 1 && converted.type != 0 && !is_unresolved(s, converted.type) ? canonical_type(s, converted.type) : Type{};
             const Type pointee = target.kind == TypeKind::Pointer ? canonical_type(s, target.a) : Type{};
+            // (Its one conversion is to something else, "explicit operator bool()" of TUniquePtr:
+            // no surrogate, so no call, as std::is_invocable_r_v<void, TUniquePtr<T>, int&> asks.)
+            if (target.kind != TypeKind::None && pointee.kind != TypeKind::Function && target.kind != TypeKind::Function) t->invalid = true;
             if (pointee.kind == TypeKind::Function && quick.type == 0) {
                 if (argc < pointee.c || (argc > pointee.c && !(pointee.flags & (kTypeVariadic | kTypeNoProto)))) {
                     t->invalid = true;
@@ -5532,7 +5541,12 @@ Expr call_object(Typer* t, u64 call, u32 callee, u32 argc, u32 depth, u32 object
             // (No operator() takes the arguments, their constraints not holding, nor is there a
             // conversion to a pointer to a function: "requires { ranges::begin(i); }" of an int.)
             Expr converted = {};
-            if (class_scalar_conversion(s, object, true, &converted) == 0) t->invalid = true;
+            int by_conversion = class_scalar_conversion(s, object, true, &converted);
+            const Type target = by_conversion == 1 && converted.type != 0 && !is_unresolved(s, converted.type) ? canonical_type(s, converted.type) : Type{};
+            const Type pointee = target.kind == TypeKind::Pointer ? canonical_type(s, target.a) : Type{};
+            // (Or one to something else, TUniquePtr's "explicit operator bool()" beside its
+            // deleter base's "operator()(T*)": no surrogate either.)
+            if (by_conversion == 0 || (target.kind != TypeKind::None && pointee.kind != TypeKind::Function && target.kind != TypeKind::Function)) t->invalid = true;
         }
         if (r.kind == Overload::Chosen && any_list && !lists_make_parameters(t, r, args, list_nodes, at, depth)) return quick;
         if (call != 0) {

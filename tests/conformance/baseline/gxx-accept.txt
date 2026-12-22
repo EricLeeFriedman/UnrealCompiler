@@ -2471,6 +2471,8 @@ cpp2a/lambda-targ5.C
 cpp2a/lambda-this1.C
 cpp2a/lambda-this2.C
 cpp2a/lambda-uneval10.C
+cpp2a/lambda-uneval11.C
+cpp2a/lambda-uneval13.C
 cpp2a/lambda-uneval15.C
 cpp2a/lambda-uneval4.C
 cpp2a/lambda-uneval7.C
@@ -2550,6 +2552,7 @@ cpp2a/paren-init16.C
 cpp2a/paren-init17.C
 cpp2a/paren-init18.C
 cpp2a/paren-init21.C
+cpp2a/paren-init22.C
 cpp2a/paren-init25.C
 cpp2a/paren-init3.C
 cpp2a/paren-init35.C

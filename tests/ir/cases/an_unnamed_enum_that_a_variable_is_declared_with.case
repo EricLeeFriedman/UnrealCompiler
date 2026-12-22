@@ -1,0 +1,3 @@
+static enum { } u1;
+struct S { enum { B1 } member; };
+int run() { S s = {}; return static_cast<int>(u1) + s.member; }

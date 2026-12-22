@@ -1,0 +1,19 @@
+template <class A, class B> struct Pair { A a; B b; };
+template <class T, class U = T*, class V = U const> struct Triple { T t; U u; V v; };
+
+template <class T, class Trt, template <class _T, class Traits = int> class Map>
+int sizes(Map<T, Trt>*) {
+    Map<char> m = {};
+    return static_cast<int>(sizeof(m));
+}
+
+template <class Z, template <class T, class U = T*, class V = U const> class TT>
+struct Holder {
+    typedef TT<Z> type;
+};
+
+int run() {
+    Pair<char, int> p = {};
+    Holder<int, Triple>::type t = {};
+    return sizes(&p) + static_cast<int>(sizeof(t));
+}

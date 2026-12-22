@@ -145,6 +145,7 @@ cpp1z/init-statement7.C
 cpp1z/lambda-this2.C
 cpp23/charlit-encoding1.C
 cpp23/consteval-if3.C
+cpp23/explicit-obj-basic2.C
 cpp23/explicit-obj-basic5.C
 cpp23/explicit-obj-by-value1.C
 cpp23/explicit-obj-by-value2.C
@@ -152,6 +153,8 @@ cpp23/explicit-obj-by-value3.C
 cpp23/explicit-obj-default2.C
 cpp23/explicit-obj-lambda14.C
 cpp23/explicit-obj-lambda2.C
+cpp23/explicit-obj-lambda3.C
+cpp23/explicit-obj-lambda4.C
 cpp23/explicit-obj-lambda5.C
 cpp23/static-operator-call4.C
 cpp23/subscript1.C
@@ -161,6 +164,7 @@ cpp23/subscript13.C
 cpp23/subscript3.C
 cpp23/subscript4.C
 cpp23/subscript9.C
+cpp2a/aggr2.C
 cpp2a/bitfield1.C
 cpp2a/concepts-fn2.C
 cpp2a/concepts-pr84140.C

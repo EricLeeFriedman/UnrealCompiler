@@ -1,0 +1,32 @@
+// "this->Base::operator=(x)" with "Base" a typedef of the class and of its base too: the class's own
+// (Eigen's Quaternion, whose QuaternionBase names its RotationBase "Base").
+template <class D> struct rotation {};
+template <class D> struct part : rotation<D> {
+    typedef rotation<D> Base;
+    int from;
+    part &operator=(const part &) { from = 1; return *this; }
+    template <class O> D &operator=(const part<O> &o) { from = o.from + 10; return static_cast<D &>(*this); }
+};
+template <int O> struct quaternion : part<quaternion<O>> {
+    typedef part<quaternion<O>> Base;
+    quaternion() {}
+    template <class D> quaternion(const part<D> &o) { this->Base::operator=(o); }
+};
+struct plain_root {};
+struct plain_part : plain_root {
+    typedef plain_root Base;
+    int from;
+    plain_part &operator=(int i) { from = i; return *this; }
+};
+struct plain : plain_part {
+    typedef plain_part Base;
+    void set(int i) { this->Base::operator=(i); }
+};
+int run() {
+    quaternion<0> a;
+    a.from = 5;
+    const quaternion<2> b = a;
+    plain c;
+    c.set(20);
+    return b.from + c.from;
+}

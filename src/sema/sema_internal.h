@@ -132,6 +132,8 @@ bool read_template_args(Sema* s, u32 less, Env env, Array<TArg>* out, Why* why);
 // The type "template<arguments>" names: a class template's specialization, or what an alias
 // template stands for. `parent` is the instance the template is a member of.
 QualType apply_template(Sema* s, u32 tmpl, u32 parent, const TArg* args, u32 count, u32 tok);
+// The arguments written for a template template parameter's template, then the defaults its own parameters declare for the ones left out.
+bool ttp_default_args(Sema* s, u32 ttp, u32 inst, const TArg* args, u32 count, Array<TArg>* out);
 // Chooses the definition of a class template's specialization: the template's or one of its
 // specializations'. False with *why if there is none or it cannot be told.
 bool inst_complete(Sema* s, u32 inst, Why* why);
@@ -602,9 +604,6 @@ bool body_pack_use(Typer* t, u32 pack_node, PackUse* out);
 // Whether the parameter type `pattern` certainly cannot be made the type `given`, whatever its
 // template parameters are (see its definition).
 bool certainly_differs(Sema* s, QualType pattern, QualType given, u32 depth);
-// std::common_type_t<A, B>: the type of "false ? a : b" for values of the two types, decayed.
-// 0 if they have none, or it is not worked out.
-QualType common_type_of(Sema* s, QualType a, QualType b);
 // A lambda's object of type `closure`, called with arguments of these types: the function its
 // body is for that call, its result and its parameters. For a lambda with "auto" parameters
 // each call with other types is another function. 0 if that is not known.
@@ -1141,6 +1140,7 @@ u32 class_number_function(Sema* s, QualType cls, bool explicit_too, u32* inst);
 // `explicit_too`, as direct-initialization takes it) that gives an object of class `to`, with
 // the instance it is in; 0 if there is none.
 u32 class_conversion_to(Sema* s, QualType from, QualType to, u32* inst, bool explicit_too);
+bool class_conversion_ambiguous(Sema* s, QualType from, QualType to);
 u32 class_conversion_to_base(Sema* s, QualType from, QualType to, bool from_const, u32* inst);
 u32 class_conversion_to_derived_value(Sema* s, QualType from, QualType to, bool from_const, u32* inst);
 // "template <class T> operator Box<T>() const;": conversion function template `tmpl`, a member

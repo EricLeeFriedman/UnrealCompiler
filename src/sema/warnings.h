@@ -26,8 +26,10 @@ enum : u32 {
     kWarnNarrowingOff = 1u << 10,  // -Wno-c++11-narrowing (the only one of these that is on without a flag): a list's narrowing is not an error
     kWarnUnusedValue = 1u << 8,  // -Wunused-value: an expression statement whose value is not used
     kWarnFormat = 1u << 6,  // -Wformat: printf-like calls
-    kWarnAll = kWarnUnusedVariable | kWarnFormat,  // (-Wall, -Wextra)
-    kWarnEverything = kWarnUnusedVariable | kWarnImplicitFallthrough | kWarnDeprecated | kWarnFormat | kWarnIgnoredAttributes | kWarnUnusedValue | kWarnReturnType | kWarnUnusedLabel | kWarnUnusedParameter,
+    kWarnTautologicalCompare = 1u << 15,  // -Wtautological-compare (on in clang, so in -Wall and the harness): a comparison of an object with itself
+    kWarnSignCompare = 1u << 14,  // -Wsign-compare: comparing a signed integer that may be negative with an unsigned one (-Wextra; -Wall in C++)
+    kWarnAll = kWarnUnusedVariable | kWarnFormat | kWarnTautologicalCompare,  // (-Wall, -Wextra)
+    kWarnEverything = kWarnUnusedVariable | kWarnImplicitFallthrough | kWarnDeprecated | kWarnFormat | kWarnIgnoredAttributes | kWarnUnusedValue | kWarnReturnType | kWarnUnusedLabel | kWarnUnusedParameter | kWarnSignCompare | kWarnTautologicalCompare,
 };
 
 // `flag` is one command-line argument ("-Wunused-variable", "-Wno-unused"); returns `warnings` with it applied.
@@ -38,7 +40,7 @@ inline u32 sema_apply_warning_flag(u32 warnings, Str flag) {
     };
     static const Named kNamed[] = {
         {"unused-variable", kWarnUnusedVariable}, {"unused", kWarnUnusedVariable | kWarnUnusedValue | kWarnUnusedLabel}, {"unused-label", kWarnUnusedLabel}, {"unused-parameter", kWarnUnusedParameter}, {"unused-value", kWarnUnusedValue}, {"return-type", kWarnReturnType}, {"format", kWarnFormat}, {"format-insufficient-args", kWarnFormat},
-        {"format-extra-args", kWarnFormat}, {"all", kWarnAll | kWarnUnusedLabel}, {"extra", kWarnAll | kWarnUnusedLabel | kWarnUnusedParameter}, {"everything", kWarnEverything},
+        {"format-extra-args", kWarnFormat}, {"sign-compare", kWarnSignCompare}, {"tautological-compare", kWarnTautologicalCompare}, {"self-compare", kWarnTautologicalCompare}, {"all", kWarnAll | kWarnUnusedLabel}, {"extra", kWarnAll | kWarnUnusedLabel | kWarnUnusedParameter | kWarnSignCompare}, {"everything", kWarnEverything},
         {"implicit-fallthrough", kWarnImplicitFallthrough}, {"ignored-attributes", kWarnIgnoredAttributes},
         {"deprecated", kWarnDeprecated}, {"deprecated-declarations", kWarnDeprecatedDeclarations}, {"deprecated-copy", kWarnDeprecatedCopyDeclared | kWarnDeprecatedCopyProvided},
         {"deprecated-copy-with-user-provided-copy", kWarnDeprecatedCopyProvided},

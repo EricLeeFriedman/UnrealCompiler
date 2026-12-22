@@ -36,6 +36,7 @@ struct Mangler {
     Str thunk_access;
     u32 thunk_sig;
     u32 thunk_sig_inst;
+    u32 closure_home;    // the function whose name is being written for a lambda in its own signature (0: none)
 };
 
 void put(Mangler* m, char c) { *static_cast<char*>(arena_push(m->out, 1, 1)) = c; }
@@ -123,6 +124,33 @@ Str unnamed_type_name(Sema* s, u32 cls) {
     char* text = static_cast<char*>(arena_push(&s->arena, 32, 1));
     int len = std::snprintf(text, 32, "<unnamed-type-$S%u>", number);
     return Str{text, static_cast<u64>(len)};
+}
+
+// The name cl.exe gives an enum with no name that a variable or a member is declared with after it,
+// "enum { A } g;" at namespace scope or in a class: "<unnamed-type-g>" (not the first
+// enumerator's). Empty if there is none.
+Str unnamed_enum_variable_name(Sema* s, u32 cls) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[cls];
+    if (d.name != 0 || d.kind != DeclKind::Enum || (d.flags & (kDeclTemplated | kDeclLocal))) return Str{};
+    for (u32 x = d.next, steps = 0; x != 0 && steps < 64; x = p->decls.data[x].next, ++steps) {
+        const Decl& xd = p->decls.data[x];
+        if (xd.kind != DeclKind::Field && xd.kind != DeclKind::Var) continue;
+        if (xd.name == 0 || xd.name >= kNameSpecial) continue;
+        QualType type = decl_type(s, x, 0);
+        if (type == 0 || is_unresolved(s, type)) continue;
+        Type tc = canonical_type(s, type);
+        while (tc.kind == TypeKind::Array || tc.kind == TypeKind::Pointer) tc = canonical_type(s, tc.a);
+        if (tc.kind != TypeKind::Enum || tc.a != cls || tc.d != 0) continue;
+        Str var = ident_text(s, xd.name);
+        u64 length = 14 + var.len + 1;
+        char* text = static_cast<char*>(arena_push(&s->arena, length, 1));
+        std::memcpy(text, "<unnamed-type-", 14);
+        std::memcpy(text + 14, var.data, var.len);
+        text[14 + var.len] = '>';
+        return Str{text, length};
+    }
+    return Str{};
 }
 
 // The names of scope `sc` and those around it, innermost first, and the "@" that ends them.
@@ -280,7 +308,11 @@ bool put_scopes(Mangler* m, u32 sc, u32 inst) {
             sc = owner.scope;
             continue;
         }
-        if (owner.name == 0 && scope.kind == ScopeKind::Class) {
+        // (A class with no name that a typedef names, "typedef struct { void f(); } F;", by that name.)
+        const bool by_typedef = owner.name == 0 && scope.kind == ScopeKind::Class && (owner.flags & kDeclTypedefName) != 0 && owner.target != 0 && owner.target < kNameSpecial &&
+                                !(owner.flags & (kDeclTemplated | kDeclSpecialization));
+        const u32 own_name = by_typedef ? owner.target : owner.name;
+        if (own_name == 0 && scope.kind == ScopeKind::Class) {
             // A class with no name, named by what is declared with it.
             Str unnamed = unnamed_type_name(s, scope.owner);
             if (unnamed.len == 0) return false;
@@ -294,10 +326,10 @@ bool put_scopes(Mangler* m, u32 sc, u32 inst) {
             sc = owner.scope;
             continue;
         }
-        if (owner.name == 0 || owner.name >= kNameSpecial) return false;
+        if (own_name == 0 || own_name >= kNameSpecial) return false;
         if (scope.kind == ScopeKind::Class && (owner.flags & kDeclLocal) && p->scopes.data[owner.scope].kind != ScopeKind::Class) {
             // A class declared in a function: its name, then the function's, which ends the scopes.
-            put_name(m, ident_text(s, owner.name));
+            put_name(m, ident_text(s, own_name));
             if (!put_local_home(m, tag_key(s, scope.owner), inst)) return false;
             put(m, '@');
             return true;
@@ -315,7 +347,7 @@ bool put_scopes(Mangler* m, u32 sc, u32 inst) {
             if (!put_template_name(m, owner.name, cls_inst, false)) return false;
             inst = in.parent;
         } else {
-            put_name(m, ident_text(s, owner.name));
+            put_name(m, ident_text(s, own_name));
         }
         sc = owner.scope;
     }
@@ -1547,7 +1579,7 @@ bool put_type(Mangler* m, QualType type, bool is_parameter) {
         case TypeKind::Enum: {
             const Decl& d = p->decls.data[c.a];
             // "typedef struct { ... } X;", "typedef enum { ... } E;": it goes by the typedef's name.
-            bool by_typedef = d.name == 0 && (d.flags & kDeclTypedefName) != 0 && d.target != 0 && (c.d == 0 || (d.flags & kDeclLocal));
+            bool by_typedef = d.name == 0 && (d.flags & kDeclTypedefName) != 0 && d.target != 0;
             u32 own_name = by_typedef ? d.target : d.name;
             Str unnamed = {};
             if (own_name == 0 && c.kind == TypeKind::Enum && !by_typedef) {
@@ -1558,6 +1590,12 @@ bool put_type(Mangler* m, QualType type, bool is_parameter) {
                 u32 first = 0;
                 for (u32 e = def != 0 ? p->decls.data[def].first_child : 0; e != 0 && first == 0; e = p->decls.data[e].next) {
                     if (p->decls.data[e].kind == DeclKind::Enumerator && p->decls.data[e].name != 0 && p->decls.data[e].name < kNameSpecial) first = e;
+                }
+                Str by_variable = unnamed_enum_variable_name(s, c.a);
+                if (by_variable.len != 0) {
+                    put(m, str_lit("W4"));
+                    put_name(m, by_variable);
+                    return put_scope(m, c.a, c.d);
                 }
                 if (first == 0) return false;
                 Str enumerator = ident_text(s, p->decls.data[first].name);
@@ -1674,11 +1712,21 @@ bool put_type(Mangler* m, QualType type, bool is_parameter) {
                     put(m, '@');
                     return true;
                 }
+                // (A lambda in the function's own parameter type cannot be named by that
+                // function, whose name writes the parameter type: it is named as at namespace
+                // scope, "<lambda_N_>@@".)
+                if (m->closure_home == function) {
+                    put(m, '@');
+                    return true;
+                }
                 put(m, str_lit("?1?"));
                 u32 outer = m->inst;
+                u32 outer_home = m->closure_home;
                 m->inst = c.d;
+                m->closure_home = function;
                 bool ok = mangle_function(m, function);
                 m->inst = outer;
+                m->closure_home = outer_home;
                 if (!ok) return false;
                 put(m, '@');
                 return true;

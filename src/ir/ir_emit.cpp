@@ -6267,7 +6267,8 @@ Val rvalue_for(Emit* e, u32 node, QualType target) {
     if (e->why != nullptr || typed.type != 0 || !body_function_for(&e->typer, node, target, &decl, &inst)) return rvalue(e, node);
     // (A function declared in a block, "extern int f();", is the namespace's.)
     if (home_scope(p, decl).kind == ScopeKind::Class) {
-        bool is_static = has_specifier(s, member_declaration(s, decl, 0), Kw::static_);
+        // (A function that takes the object as its first parameter, "f(this S&)", is called as a plain one.)
+        bool is_static = has_specifier(s, member_declaration(s, decl, 0), Kw::static_) || has_explicit_object_param(p, decl);
         if (!is_static) return fail(e, "a member function's name as a value");
     }
     return function_address(e, decl, inst, canonical(s, canonical_type(s, target).a) & ~kQualMask);
@@ -6898,7 +6899,7 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
         // (A function declared in a block, "extern int f();", is the namespace's.)
         if (home_scope(p, decl).kind == ScopeKind::Class) {
             u32 named = 0;
-            bool is_static = has_specifier(s, member_declaration(s, decl, 0), Kw::static_);
+            bool is_static = has_specifier(s, member_declaration(s, decl, 0), Kw::static_) || has_explicit_object_param(p, decl);
             // (Or named through an object, "p->F": the class's.)
             bool found = p->nodes.data[node].kind == NodeKind::Name ? body_name(&e->typer, node, &named, &fn_inst)
                          : p->nodes.data[node].kind == NodeKind::Member && body_member(&e->typer, node, &named, &fn_inst);
@@ -14635,19 +14636,19 @@ u32 array_items_into(Emit* e, u32 first_item, Str to, QualType type, bool elided
             if (p->nodes.data[literal_node].kind == NodeKind::String) {
                 // "const char T[][64] = {"a", "b"}": each literal's characters in its row, the
                 // zeros after them already there.
-                Val literal = string_literal(e, literal_node);
+                Val row_literal = string_literal(e, literal_node);
                 if (e->why != nullptr) return;
                 u64 literal_size = 0;
                 u32 literal_align = 0;
                 Why literal_why = Why::None;
-                if (!sema_size_align(s, literal.type, &literal_size, &literal_align, &literal_why)) {
+                if (!sema_size_align(s, row_literal.type, &literal_size, &literal_align, &literal_why)) {
                     fail(e, "an array in an array without its own list");
                     return;
                 }
                 ensure_block(e);
                 e->m->uses_memcpy = true;
                 putf(e->out, "  call void @llvm.memcpy.p0.p0.i64(ptr align %u %.*s, ptr align %u %.*s, i64 %llu, i1 false)\n", literal_align, S(address), literal_align,
-                     S(literal.text), static_cast<unsigned long long>(literal_size < element_size ? literal_size : element_size));
+                     S(row_literal.text), static_cast<unsigned long long>(literal_size < element_size ? literal_size : element_size));
                 ++index;
                 return;
             }
@@ -24051,6 +24052,7 @@ Val closure_call(Emit* e, u32 node, u32 object_node, const TArg* explicit_types,
         object.scalar = scalar_of(s, pointee);
         object.is_lvalue = true;
     }
+    Val derived = object;  // (what a class derived from closures is, for a function that takes the object)
     if (object_node == 0 && canonical_type(s, object.type).kind == TypeKind::Record) {
         // (Of a class derived from closures: the base whose function the call chose.)
         QualType chosen = body_called_closure(&e->typer, node);
@@ -24153,7 +24155,7 @@ Val closure_call(Emit* e, u32 node, u32 object_node, const TArg* explicit_types,
         args[argc++] = object_arg;
         ++passed;
         e->held_node = object_arg;
-        e->held_val = object;
+        e->held_val = object_node == 0 ? derived : object;
     }
     for (u32 arg = p->nodes.data[n.first].next; arg != 0; arg = p->nodes.data[arg].next) {
         if (argc == kMaxCallArgs) return fail(e, "a call with this many arguments");

@@ -1127,6 +1127,14 @@ bool deduce_arg(Deduction* d, const TArg& pattern, const TArg& arg) {
                     return deduce_type(d, declared, canonical(s, arg.type) & ~kQualMask, 0);
                 }
             }
+            if (arg.kind == ArgKind::Value && arg.reserved == kArgFunction && arg.type != 0 && !is_unresolved(s, arg.type)) {
+                // (A function's address given to "R (*F)(A...)": R and A are those of the function's type,
+                // [temp.deduct.type]/9.)
+                QualType declared = decl_type_written(s, static_cast<u32>(pattern.value));
+                if (declared != 0 && is_unresolved(s, declared) && canonical_type(s, declared).kind == TypeKind::Pointer) {
+                    return deduce_type(d, declared, canonical(s, arg.type) & ~kQualMask, 0);
+                }
+            }
             return true;
         }
         case ArgKind::Template: {
@@ -2352,19 +2360,73 @@ static QualType deduce_class_with(Sema* s, u32 tmpl, u32 parent, const Expr* arg
         result_type = ft;
     }
     if (result == 0 && argc != 0 && steps == 0) {
-        // No constructor declared: an aggregate's guide takes its fields in order, "TRangeTuple{
-        // TTuple<...>(...) }", [over.match.class.deduct]/1.5 (of a class with no bases here).
+        // No constructor declared: an aggregate's guide takes its bases and then its fields in
+        // order, "TRangeTuple{ TTuple<...>(...) }", [over.match.class.deduct]/1.5. (A base that is
+        // a pack, "overload{ f, g }" of "struct overload : Ts... {}", takes the arguments left,
+        // which no field follows.)
         u32 aggregate = defined != 0 ? defined : cls;
-        const BaseSpec* bases = nullptr;
-        u32 base_count = 0;
-        Why base_why = Why::None;
-        if (!class_bases(s, aggregate, 0, &bases, &base_count, &base_why) || base_count != 0) return 0;
         Deduction deduction = {};
         deduction_begin(s, &deduction, guide_params);
         if (deduction.count == 0 || deduction.count >= kMaxParams) return 0;
         deduction.class_params = true;
         u32 i = 0;
         bool fits = true;
+        bool packed = false;
+        if (const DeclSyntax* sx = syntax_or_null(s, aggregate); sx != nullptr && sx->spec_end != 0) {
+            // (The bases as written: up to the ":" that begins them, then each separated by ",".)
+            u32 end = sx->spec_end;
+            u32 t = sx->spec_first + 1;
+            while (t < end && !tok_is(s, t, Tok::Colon) && !tok_is(s, t, Tok::LBrace)) {
+                if (tok_is(s, t, Tok::Less)) {
+                    u32 after = skip_template_args(s, t);
+                    t = after != 0 ? after : t + 1;
+                } else if (tok_is(s, t, Tok::LSquare) && t + 1 < end && tok_is(s, t + 1, Tok::LSquare)) {
+                    t = skip_attribute(s, t, end);
+                } else {
+                    ++t;
+                }
+            }
+            if (t < end && tok_is(s, t, Tok::Colon)) {
+                ++t;
+                while (t < end && fits && !packed) {
+                    Kw k = kw_at(s, t);
+                    while (k == Kw::public_ || k == Kw::protected_ || k == Kw::private_) k = kw_at(s, ++t);
+                    if (k == Kw::virtual_ || k == Kw::decltype_ || args[i < argc ? i : 0].is_list) return 0;
+                    u32 first = t;
+                    QualType base = read_type_name_at(s, &t, end, Env{0, aggregate});
+                    if (base == 0 || t == first) return 0;
+                    if (t < end && tok_is(s, t, Tok::Ellipsis)) {
+                        // ("Ts...": one for each argument left.)
+                        ++t;
+                        const Type bt = type_of(s, canonical(s, base));
+                        if (bt.kind != TypeKind::Param || slot_of(&deduction, bt.a) < 0) return 0;
+                        Temp temp = temp_begin(&s->scratch);
+                        TArg* list = push_array_zero<TArg>(&s->scratch, u64{argc - i} + 1);
+                        for (u32 m = i; m < argc; ++m) {
+                            if (args[m].type == 0 || args[m].is_list) {
+                                temp_end(temp);
+                                return 0;
+                            }
+                            QualType from = canonical(s, args[m].type);
+                            const Type at = type_of(s, from);
+                            if (at.kind == TypeKind::Array) from = type_pointer(s, at.a);
+                            if (at.kind == TypeKind::Function) from = type_pointer(s, from & ~kQualMask);
+                            list[m - i] = type_arg(from & ~kQualMask);
+                        }
+                        fits = deduce_expansion(&deduction, type_arg(canonical(s, base) & ~kQualMask), list, argc - i);
+                        temp_end(temp);
+                        i = argc;
+                        packed = true;
+                    } else {
+                        if (i >= argc || args[i].type == 0) return 0;
+                        if (is_unresolved(s, base)) fits = deduce_from_argument(&deduction, base, args[i]);
+                        ++i;
+                    }
+                    if (t < end && tok_is(s, t, Tok::Comma)) ++t;
+                    else break;
+                }
+            }
+        }
         for (u32 c = p->decls.data[aggregate].first_child; c != 0 && i < argc && fits; c = p->decls.data[c].next) {
             const Decl& fd = p->decls.data[c];
             if (fd.kind == DeclKind::Class && fd.reserved == kClassAnonymousMember) return 0;
@@ -2380,7 +2442,12 @@ static QualType deduce_class_with(Sema* s, u32 tmpl, u32 parent, const Expr* arg
         for (u32 k = 0; k < deduction.count; ++k) {
             if (deduction.slots[k].kind == ArgKind::None) return 0;
         }
-        result = apply_template(s, tmpl, parent, deduction.slots, deduction.count, tok);
+        Temp temp = temp_begin(&s->scratch);
+        Array<TArg> flat = {};
+        flat.init(&s->scratch, 8);
+        flatten_args(s, deduction.slots, deduction.count, &flat);
+        result = apply_template(s, tmpl, parent, flat.data, flat.count, tok);
+        temp_end(temp);
         if (result == 0 || is_unresolved(s, result)) return 0;
         return result;
     }
@@ -5721,35 +5788,6 @@ bool read_template_args(Sema* s, u32 less, Env env, Array<TArg>* out, Why* why) 
     return true;
 }
 
-// The standard library's std::common_type_t<A, B>, which its headers work out through the
-// type of a conditional expression inside several templates: answered directly for two types
-// that are known. 0 if `tmpl` is not that alias, or the two have no common type found here.
-static QualType common_type_alias(Sema* s, u32 tmpl, const TArg* args, u32 count) {
-    const Parser* p = s->p;
-    const Decl& d = p->decls.data[tmpl];
-    if (d.name == 0 || d.name >= kNameSpecial || count == 0) return 0;
-    const Scope& scope = p->scopes.data[d.scope];
-    if (scope.kind != ScopeKind::Namespace || scope.owner == 0 || p->scopes.data[scope.parent].parent != 0) return 0;
-    const Decl& ns = p->decls.data[scope.owner];
-    if (ns.name == 0 || ns.name >= kNameSpecial || !str_eq(ident_text(s, ns.name), str_lit("std"))) return 0;
-    if (!str_eq(ident_text(s, d.name), str_lit("common_type_t"))) return 0;
-    QualType types[2] = {};
-    u32 n = 0;
-    for (u32 i = 0; i < count; ++i) {
-        const TArg* list = &args[i];
-        u32 many = 1;
-        if (args[i].kind == ArgKind::Pack) {
-            list = s->targs.data + pack_first(args[i]);
-            many = pack_count(args[i]);
-        }
-        for (u32 k = 0; k < many; ++k) {
-            if (list[k].kind != ArgKind::Type || n == 2) return 0;
-            types[n++] = list[k].type;
-        }
-    }
-    return n == 2 ? common_type_of(s, types[0], types[1]) : 0;
-}
-
 // Whether the requires-clause of alias template `tmpl` is known not to hold for instance `inst`
 // (one with known arguments). Checked once for each instance.
 static bool alias_clause_fails(Sema* s, u32 tmpl, u32 inst) {
@@ -5799,12 +5837,44 @@ static bool class_clause_fails(Sema* s, u32 tmpl, u32 inst) {
     return (s->insts.data[inst].flags & kInstClauseFails) != 0;
 }
 
+// The arguments written for a template template parameter's template, then the defaults its own
+// parameters declare for the ones left out: false where one has none, or is not a type that
+// names no parameter.
+bool ttp_default_args(Sema* s, u32 ttp, u32 inst, const TArg* args, u32 count, Array<TArg>* out) {
+    const Parser* p = s->p;
+    u32 params[kMaxParams];  // plain-data-ok: template_params fills `n`
+    u32 n = template_params(s, ttp, params, kMaxParams);
+    if (n <= count) return false;
+    for (u32 i = 0; i < n; ++i) {
+        if (i < count) {
+            out->push(args[i]);
+            continue;
+        }
+        const Decl& pd = p->decls.data[params[i]];
+        const DeclSyntax* sx = syntax_or_null(s, params[i]);
+        if ((pd.kind != DeclKind::TemplateTypeParam && pd.kind != DeclKind::TemplateTemplateParam) || (pd.flags & kDeclPack) || sx == nullptr || sx->spec_first == 0) return false;
+        // (Read with the earlier parameters bound to what they were given: "class = T *".)
+        Env env = {temp_inst(s, ttp, inst, out->data, out->count), params[i]};
+        if (pd.kind == DeclKind::TemplateTemplateParam) {
+            u32 tmpl = 0;
+            u32 tmpl_parent = 0;
+            if (!read_template_name(s, sx->spec_first, sx->spec_end, env, &tmpl, &tmpl_parent)) return false;
+            TArg made = {};
+            made.kind = ArgKind::Template;
+            made.value = (u64{tmpl_parent} << 32) | tmpl;
+            out->push(made);
+            continue;
+        }
+        QualType type = read_type_id(s, sx->spec_first, sx->spec_end, env);
+        if (type == 0 || is_unresolved(s, type)) return false;
+        out->push(type_arg(canonical(s, type)));
+    }
+    return true;
+}
+
 QualType apply_template(Sema* s, u32 tmpl, u32 parent, const TArg* args, u32 count, u32 tok) {
     const Parser* p = s->p;
     DeclKind kind = p->decls.data[tmpl].kind;
-    if (kind == DeclKind::AliasTemplate) {
-        if (QualType common = common_type_alias(s, tmpl, args, count)) return common;
-    }
     if (kind == DeclKind::ClassTemplate && (p->decls.data[tmpl].flags & kDeclHidden)) return builtin_template(s, tmpl, args, count, tok);
     if (kind == DeclKind::TemplateTemplateParam) {
         // A template parameter with no argument: only a name for deduction to match.

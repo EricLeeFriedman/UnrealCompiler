@@ -727,6 +727,18 @@ bool put_template_arg(Mangler* m, const TArg& arg, u32 depth) {
                 for (int i = 0; i < len; ++i) put(m, text[i]);
                 return true;
             }
+            if (arg.reserved == kArgParamObject && vt.kind == TypeKind::Record) {
+                // The template parameter object of a class, by reference or by address: "$1", its special name "?__N"
+                // (as a name "?" begins), its value as a template argument of the class is, and "@" to end the name.
+                u32 length = 0;
+                const Value* slots = constant_object_slots(s, static_cast<u32>(arg.value), &length);
+                if (slots == nullptr) return false;
+                u32 at = 0;
+                put(m, str_lit("$1??__N"));
+                if (!put_object_value(m, arg.type, slots, length, &at, true, 0)) return false;
+                put(m, '@');
+                return true;
+            }
             if (arg.reserved == kArgVariable) {
                 // A variable, or its address: "$1" and the variable's whole name. (For a pointer
                 // declared "auto", "$M" and its type first.)

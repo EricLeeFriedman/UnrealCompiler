@@ -11971,6 +11971,43 @@ bool no_such_member(Sema* s, const Type& oc, u32 tok) {
     return lookup_in_class(s, oc.a, oc.d, name.ident, &found, &inst, &why, 0) == Found::No;
 }
 
+// Where a class template's arguments are deduced for "C{a, b}" or "C(a, b)" and the class is made: 0 if every constructor of the
+// instance was seen and none takes the arguments ("extents{i, ConvertibleToInt<int, no>, i}", whose constructor needs them to
+// convert without throwing), -1 if not told. `first` is the first argument.
+static int deduced_class_made(Typer* t, u32 node, u32 first, bool braces) {
+    Sema* s = t->s;
+    const Parser* p = s->p;
+    const Expr made = type_expr(t, node, 0);
+    if (made.type == 0 || is_unresolved(s, made.type) || made.category != kPrvalue) return -1;
+    const QualType cls = canonical(s, made.type) & ~kQualMask;
+    if (canonical_type(s, cls).kind != TypeKind::Record) return -1;
+    Expr given[8] = {};
+    u32 count = 0;
+    auto add = [&](u32 arg) -> bool {
+        if (count == 8 || p->nodes.data[arg].kind == NodeKind::InitList || p->nodes.data[arg].kind == NodeKind::Designator) return false;
+        Expr e = type_expr(t, arg, 0);
+        if (e.type == 0 || is_unresolved(s, e.type)) return false;
+        given[count++] = e;
+        return true;
+    };
+    for (u32 arg = first; arg != 0; arg = p->nodes.data[arg].next) {
+        if (p->nodes.data[arg].kind != NodeKind::Pack) {
+            if (!add(arg)) return -1;
+            continue;
+        }
+        PackUse use = {};
+        if (!body_pack_use(t, arg, &use)) return -1;
+        for (u32 k = 0; k < use.count; ++k) {
+            u32 before = body_pack_begin(t, use, k);
+            bool typed = add(p->nodes.data[arg].first);
+            body_pack_end(t, use, before);
+            if (!typed) return -1;
+        }
+    }
+    if (count == 0) return -1;
+    return constructors_for(s, cls, given, count, false, braces, true).kind == Overload::None ? 0 : -1;
+}
+
 int expr_valid(Typer* t, u32 node, u32 depth) {
     Sema* s = t->s;
     const Parser* p = s->p;
@@ -12340,7 +12377,7 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
                         if (one < 0) all = -1;
                     }
                     if (all <= 0) return all;
-                    if (type_expr(t, node, 0).type != 0) return 1;
+                    if (type_expr(t, node, 0).type != 0) return deduced_class_made(t, node, operand, false) == 0 ? 0 : 1;
                     return deduced_class_fails(t, n.first, operand) ? 0 : -1;
                 }
                 if (target == 0 && operand != 0 && p->nodes.data[operand].next == 0 && p->nodes.data[operand].kind == NodeKind::InitList &&
@@ -12356,7 +12393,7 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
                         if (one < 0) all = -1;
                     }
                     if (all <= 0) return all;
-                    if (type_expr(t, node, 0).type != 0) return 1;
+                    if (type_expr(t, node, 0).type != 0) return deduced_class_made(t, node, p->nodes.data[operand].first, true) == 0 ? 0 : 1;
                     // (No guide nor constructor takes them: "ref_view{std::move(v)}" of an
                     // rvalue, which ref_view's guide takes only as an lvalue.)
                     return deduced_class_fails(t, n.first, p->nodes.data[operand].first) ? 0 : -1;

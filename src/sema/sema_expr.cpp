@@ -10846,6 +10846,22 @@ Expr new_expr(Typer* t, u32 node, u32 depth) {
             t->invalid = true;
             return unknown();
         }
+        // ("new T(a, b)" of a class that no constructor takes the arguments of, "::new (p) T(args...)" of construct_at.)
+        for (u32 child = s->p->nodes.data[type_node].next; child != 0 && made.kind == TypeKind::Record; child = s->p->nodes.data[child].next) {
+            if (s->p->nodes.data[child].kind != NodeKind::ParenInit) continue;
+            Expr given[kMaxCallArgs] = {};
+            u32 count = 0;
+            bool typed = true;
+            for (u32 arg = s->p->nodes.data[child].first; arg != 0 && typed; arg = s->p->nodes.data[arg].next) {
+                if (s->p->nodes.data[arg].kind == NodeKind::InitList || s->p->nodes.data[arg].kind == NodeKind::Designator) typed = false;
+                else typed = typed_arguments(t, arg, given, &count, depth);
+            }
+            for (u32 i = 0; i < count && typed; ++i) typed = given[i].type != 0 && !is_unresolved(s, given[i].type);
+            if (typed && count > 1 && constructors_for(s, canonical(s, type) & ~kQualMask, given, count, false, false, true).kind == Overload::None) {
+                t->invalid = true;
+                return unknown();
+            }
+        }
     }
     if (array) {
         // Further bounds, "new T[n][3]", make the element an array of them, constants each, the

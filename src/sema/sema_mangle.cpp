@@ -36,6 +36,7 @@ struct Mangler {
     Str thunk_access;
     u32 thunk_sig;
     u32 thunk_sig_inst;
+    u32 closure_home;    // the function whose name is being written for a lambda in its own signature (0: none)
 };
 
 void put(Mangler* m, char c) { *static_cast<char*>(arena_push(m->out, 1, 1)) = c; }
@@ -418,6 +419,32 @@ bool lambda_ordinal(const Parser* p, u32 node, u32 lambda, u32* count, u32 depth
         if (depth == 0) break;  // (the tree at `node`, not what follows it)
     }
     return false;
+}
+
+// The ordinal cl.exe numbers a lambda written in "decltype(...)" with: counted through the whole file
+// in the order the decltype operators are written, from 1. (Of a lambda in no decltype, false.)
+static bool decltype_lambda_ordinal(const Parser* p, u32 lambda, u32* number) {
+    u32 own_tok = 0;
+    u32 own_root = 0;
+    p->decltypes.for_each([&](u32 tok, u32 root) {
+        u32 count = 0;
+        if (own_root == 0 && lambda_ordinal(p, root, lambda, &count, 0)) {
+            own_tok = tok;
+            own_root = root;
+        }
+    });
+    if (own_root == 0) return false;
+    u32 before = 0;
+    p->decltypes.for_each([&](u32 tok, u32 root) {
+        if (tok >= own_tok) return;
+        u32 count = 0;
+        lambda_ordinal(p, root, 0xFFFFFFFFu, &count, 0);
+        before += count;
+    });
+    u32 within = 0;
+    lambda_ordinal(p, own_root, lambda, &within, 0);
+    *number = before + within;
+    return true;
 }
 
 // The scope number cl.exe writes after "<lambda_N>@?" for the lambda at `lambda`: counted in the
@@ -1633,6 +1660,40 @@ bool put_type(Mangler* m, QualType type, bool is_parameter) {
             if (fn == nullptr || *fn == 0) return false;
             u32 function = static_cast<u32>(*fn & 0xFFFFFFFFu);
             const Decl& fd = p->decls.data[function];
+            u32 in_decltype = 0;
+            if ((fd.kind == DeclKind::Function || fd.kind == DeclKind::Typedef) && decltype_lambda_ordinal(p, c.a, &in_decltype)) {
+                // Written in "decltype(...)": "<lambda_N_>" in a function (N counted through the
+                // file, as cl.exe does), "<lambda_N>" where a type is named at namespace scope.
+                char text[32] = {};
+                bool in_function = fd.kind == DeclKind::Function;
+                int len = std::snprintf(text, sizeof(text), in_function ? "<lambda_%u_>" : "<lambda_%u>", in_decltype);
+                char* kept = static_cast<char*>(arena_push(&s->arena, static_cast<u64>(len), 1));
+                std::memcpy(kept, text, static_cast<u64>(len));
+                put(m, 'V');
+                put_name(m, Str{kept, static_cast<u64>(len)});
+                if (!in_function) {
+                    put(m, '@');
+                    return true;
+                }
+                // (A lambda in the function's own parameter type cannot be named by that
+                // function, whose name writes the parameter type: it is named as at namespace
+                // scope, "<lambda_N_>@@".)
+                if (m->closure_home == function) {
+                    put(m, '@');
+                    return true;
+                }
+                put(m, str_lit("?1?"));
+                u32 outer = m->inst;
+                u32 outer_home = m->closure_home;
+                m->inst = c.d;
+                m->closure_home = function;
+                bool ok = mangle_function(m, function);
+                m->inst = outer;
+                m->closure_home = outer_home;
+                if (!ok) return false;
+                put(m, '@');
+                return true;
+            }
             if (fd.kind == DeclKind::Var && fd.init != 0) {
                 // In a variable of a namespace's initializer: "<lambda_N>" counted in that
                 // initializer, then the variable's name and where it is.

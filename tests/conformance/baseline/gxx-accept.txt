@@ -975,6 +975,7 @@ cpp0x/noexcept22.C
 cpp0x/noexcept23.C
 cpp0x/noexcept24.C
 cpp0x/noexcept25.C
+cpp0x/noexcept26.C
 cpp0x/noexcept27.C
 cpp0x/noexcept31.C
 cpp0x/noexcept32.C
@@ -1270,6 +1271,7 @@ cpp0x/sfinae38.C
 cpp0x/sfinae39.C
 cpp0x/sfinae4.C
 cpp0x/sfinae40.C
+cpp0x/sfinae41.C
 cpp0x/sfinae42.C
 cpp0x/sfinae43.C
 cpp0x/sfinae44.C
@@ -2182,6 +2184,7 @@ cpp23/static-operator-call3.C
 cpp23/static-operator-call6.C
 cpp23/subscript15.C
 cpp26/name-independent-decl3.C
+cpp2a/array-conv1.C
 cpp2a/array-conv11.C
 cpp2a/array-conv12.C
 cpp2a/array-conv13.C
@@ -2433,7 +2436,6 @@ cpp2a/fn-template13.C
 cpp2a/fn-template14.C
 cpp2a/fn-template15.C
 cpp2a/fn-template19.C
-cpp2a/fn-template20.C
 cpp2a/fn-template21.C
 cpp2a/fn-template23.C
 cpp2a/fn-template24.C
@@ -2469,10 +2471,13 @@ cpp2a/lambda-targ5.C
 cpp2a/lambda-this1.C
 cpp2a/lambda-this2.C
 cpp2a/lambda-uneval10.C
+cpp2a/lambda-uneval11.C
+cpp2a/lambda-uneval13.C
 cpp2a/lambda-uneval15.C
 cpp2a/lambda-uneval4.C
 cpp2a/lambda-uneval7.C
 cpp2a/lambda-uneval8.C
+cpp2a/lambda-uneval9.cc
 cpp2a/nested-inline-ns1.C
 cpp2a/no_unique_address10.C
 cpp2a/no_unique_address11.C
@@ -2534,6 +2539,7 @@ cpp2a/nontype-class58.C
 cpp2a/nontype-class59.C
 cpp2a/nontype-class6.C
 cpp2a/nontype-class60.C
+cpp2a/nontype-class61.C
 cpp2a/nontype-class62.C
 cpp2a/nontype-class63.C
 cpp2a/nontype-class63a.C
@@ -2547,6 +2553,7 @@ cpp2a/paren-init16.C
 cpp2a/paren-init17.C
 cpp2a/paren-init18.C
 cpp2a/paren-init21.C
+cpp2a/paren-init22.C
 cpp2a/paren-init25.C
 cpp2a/paren-init3.C
 cpp2a/paren-init35.C
@@ -4010,6 +4017,9 @@ template/non-dependent11.C
 template/non-dependent12.C
 template/non-dependent14.C
 template/non-dependent15.C
+template/non-dependent16.C
+template/non-dependent16a.C
+template/non-dependent16b.C
 template/non-dependent17.C
 template/non-dependent19.C
 template/non-dependent19a.C

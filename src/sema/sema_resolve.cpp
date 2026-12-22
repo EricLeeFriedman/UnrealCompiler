@@ -48,6 +48,29 @@ u32 skip_attribute(const Sema* s, u32 tok, u32 end) {
 
 Str ident_text(const Sema* s, u32 ident) { return strtab_get(&s->p->pp->session->idents, StrId{ident}); }
 
+// The lanes "v.xyzw", "v.rgba" or "v.s0f" (hex digits) name of an ext_vector_type vector of `lanes` lanes:
+// how many, and which, up to 16. False where the name is not one of those forms.
+bool vector_swizzle_lanes(Str name, u32 lanes, u32* picked, u32* count) {
+    *count = 0;
+    if (name.len == 0 || name.len > 16) return false;
+    u64 at = 0;
+    bool hex = name.data[0] == 's' || name.data[0] == 'S';
+    if (hex) ++at;
+    if (at >= name.len) return false;
+    for (; at < name.len; ++at) {
+        char ch = name.data[at];
+        u32 lane = 99;
+        if (hex) {
+            lane = ch >= '0' && ch <= '9' ? static_cast<u32>(ch - '0') : ch >= 'a' && ch <= 'f' ? static_cast<u32>(ch - 'a' + 10) : ch >= 'A' && ch <= 'F' ? static_cast<u32>(ch - 'A' + 10) : 99;
+        } else {
+            lane = ch == 'x' || ch == 'r' ? 0 : ch == 'y' || ch == 'g' ? 1 : ch == 'z' || ch == 'b' ? 2 : ch == 'w' || ch == 'a' ? 3 : 99;
+        }
+        if (lane >= lanes) return false;
+        picked[(*count)++] = lane;
+    }
+    return *count != 0;
+}
+
 bool token_integer(const Sema* s, u32 tok, u64* out) {
     const PpToken& t = tok_at(s, tok);
     if (t.kind != Tok::Number) return false;
@@ -481,6 +504,7 @@ struct Named {
     QualType type;  // Type: the type. None: an Unresolved type that says why.
     u32 decl;       // Template: its key. Namespace, Value: the declaration.
     u32 inst;       // Template: the instance it is a member of. Value: the instance it is in.
+    u32 ttp;        // Template: the template template parameter it stands for here, 0 if none
 };
 
 Named named_none(Sema* s, Why why, u32 tok) {
@@ -748,7 +772,11 @@ Named resolve_decl(Sema* s, u32 decl, u32 inst, u32 tok, bool with_args) {
             case DeclKind::TemplateTemplateParam: {
                 TArg arg = {};
                 if (find_binding(s, inst, decl, &arg)) {
-                    if (arg.kind == ArgKind::Template) return named_template(static_cast<u32>(arg.value), static_cast<u32>(arg.value >> 32));
+                    if (arg.kind == ArgKind::Template) {
+                        Named bound = named_template(static_cast<u32>(arg.value), static_cast<u32>(arg.value >> 32));
+                        bound.ttp = decl;
+                        return bound;
+                    }
                     return named_none(s, Why::Dependent, tok);
                 }
                 return named_template(decl, 0);
@@ -1040,6 +1068,16 @@ Named read_name(Reader* r, bool* single_param) {
                 Why why = Why::None;
                 if (read_template_args(s, less, r->env, &args, &why)) {
                     QualType type = apply_template(s, cur.decl, cur.inst, args.data, args.count, name_tok);
+                    if (cur.ttp != 0 && is_unresolved(s, type)) {
+                        // (Fewer arguments than the template template parameter declares: its defaults
+                        // are given, "IntervalMap<int>" of "template<class T, class Traits = int> class IntervalMap".)
+                        Array<TArg> filled = {};
+                        filled.init(&s->scratch, 8);
+                        if (ttp_default_args(s, cur.ttp, r->env.inst, args.data, args.count, &filled)) {
+                            QualType again = apply_template(s, cur.decl, cur.inst, filled.data, filled.count, name_tok);
+                            if (!is_unresolved(s, again)) type = again;
+                        }
+                    }
                     cur = named_type(s, type, first);
                 } else {
                     cur = named_none(s, why, first);

@@ -4379,6 +4379,34 @@ Val member_expr(Emit* e, u32 node) {
     const Node& n = p->nodes.data[node];
     Expr typed = body_expr(&e->typer, node);
     if (typed.type == 0) return fail(e, "a member with no type");
+    if (p->lang_c && n.first != 0 && n.op == static_cast<u16>(Tok::Period) && tok_at(s, n.tok).kind == Tok::Identifier) {
+        // "v.xy", "v.s01": some lanes of an ext_vector_type vector, read.
+        Expr object = body_expr(&e->typer, n.first);
+        const Type vc = object.type != 0 && !is_unresolved(s, object.type) ? canonical_type(s, object.type) : Type{};
+        u64 element_size = 0;
+        u32 element_align = 0;
+        Why size_why = Why::None;
+        u32 picked[16] = {};
+        u32 count = 0;
+        if (vc.kind == TypeKind::Vector && sema_size_align(s, vc.a, &element_size, &element_align, &size_why) && element_size != 0 &&
+            vector_swizzle_lanes(ident_text(s, tok_at(s, n.tok).ident), static_cast<u32>(vc.b / element_size), picked, &count)) {
+            Val a = rvalue(e, n.first);
+            if (e->why != nullptr) return Val{};
+            Val v = {};
+            v.type = typed.type;
+            v.scalar = scalar_of(s, typed.type);
+            ensure_block(e);
+            v.text = temp_name(e);
+            if (count == 1) {
+                putf(e->out, "  %.*s = extractelement %s %.*s, i64 %u\n", S(v.text), reg_type(a.scalar), S(a.text), picked[0]);
+                return v;
+            }
+            putf(e->out, "  %.*s = shufflevector %s %.*s, %s poison, <%u x i32> <", S(v.text), reg_type(a.scalar), S(a.text), reg_type(a.scalar), count);
+            for (u32 i = 0; i < count; ++i) putf(e->out, "%si32 %u", i != 0 ? ", " : "", picked[i]);
+            put(e->out, str_lit(">\n"));
+            return v;
+        }
+    }
     u32 decl = 0;
     u32 inst = 0;
     if (!body_member(&e->typer, node, &decl, &inst)) return fail(e, "a member that is not decided");
@@ -14281,8 +14309,9 @@ Val operator_call(Emit* e, u32 node) {
                           (relation == Tok::EqualEqual || relation == Tok::ExclaimEqual);
     if (d.kind != DeclKind::Function || (d.name != written && !negated && !three_way && !implicit_equal)) return fail(e, "an operator decided by another operator's function");
     u32 index_node = n.kind == NodeKind::Subscript ? p->nodes.data[n.first].next : 0;
-    if (n.kind == NodeKind::Subscript && (index_node == 0 || p->nodes.data[index_node].next != 0)) {
+    if (n.kind == NodeKind::Subscript && (index_node == 0 || p->nodes.data[index_node].next != 0 || p->nodes.data[index_node].kind == NodeKind::Pack)) {
         // "m[i, j]" and "m[]" (C++23): the object's operator[] called with the indices.
+        // ("m[args...]" too: emit_call gives a pack an argument for each element.)
         u32 args[kMaxCallArgs] = {};
         u32 argc = 0;
         for (u32 arg = index_node; arg != 0; arg = p->nodes.data[arg].next) {
@@ -19612,10 +19641,7 @@ void declare_local_inner(Emit* e, u32 decl, bool made_now) {
     }
     if (in->kind == NodeKind::ParenInit || in->kind == NodeKind::InitList) {
         if (canonical_type(s, type).kind == TypeKind::Array) {
-            if (in->kind != NodeKind::InitList) {
-                fail(e, "an array with an initializer in parentheses");
-                return;
-            }
+            // ("T a[2](x, y)": as "T a[2]{x, y}", C++20's parenthesized initialization of an aggregate.)
             char* array_slot = static_cast<char*>(arena_push(e->scratch, 16, 1));
             int array_len = std::snprintf(array_slot, 16, "%%v%u", decl);
             array_into(e, init, Str{array_slot, static_cast<u64>(array_len)}, type);
@@ -23025,8 +23051,29 @@ void member_initializers(Emit* e, u32 fn) {
                 QualType meant = read_type_id(s, mi.tok, mi.extra, e->typer.env);
                 if (meant != 0 && !is_unresolved(s, meant) && canonical(s, meant) == canonical(s, base.inst)) init = child;
             }
-            if (init != 0) ++used;
+            // "Fs(fs)..." for the closures a pack is: the initializer, with the pack's element
+            // that names this closure.
+            PackUse each = {};
+            u32 element = 0;
+            bool of_pack = false;
+            for (u32 child = p->nodes.data[body].first; child != 0 && init == 0; child = p->nodes.data[child].next) {
+                const Node& mi = p->nodes.data[child];
+                if (mi.kind != NodeKind::MemInit || (mi.ref != 0 && p->decls.data[mi.ref].kind == DeclKind::Field) || mi.extra != mi.tok + 1) continue;
+                if (!body_initializer_packs(&e->typer, child, &each) || each.count == 0) continue;
+                for (u32 k = 0; k < each.count && init == 0; ++k) {
+                    u32 before = body_pack_begin(&e->typer, each, k);
+                    QualType meant = read_type_id(s, mi.tok, mi.extra, e->typer.env);
+                    body_pack_end(&e->typer, each, before);
+                    if (meant != 0 && !is_unresolved(s, meant) && canonical(s, meant) == canonical(s, base.inst)) {
+                        init = child;
+                        element = k;
+                        of_pack = true;
+                    }
+                }
+            }
+            if (init != 0 && element == 0) ++used;  // (one for all of a pack's)
             bool empty = closure_is_empty(s, base.inst);
+            u32 pack_before = of_pack ? body_pack_begin(&e->typer, each, element) : 0;
             if (init != 0 && p->nodes.data[init].first != 0) {
                 e->part = true;
                 if (empty) {
@@ -23035,7 +23082,9 @@ void member_initializers(Emit* e, u32 fn) {
                     closure_into(e, init, offset_address(e, self, base.offset), base.inst);
                 }
                 flush_temps(e);
+                if (of_pack) body_pack_end(&e->typer, each, pack_before);
             } else if (!empty) {
+                if (of_pack) body_pack_end(&e->typer, each, pack_before);
                 fail(e, "a lambda's closure base made from nothing");
                 return;
             }

@@ -229,7 +229,7 @@ def compile_flags(tc, args, program):
         return f
     f = ["-c", "-std=c++20", "-fno-exceptions", "-fno-rtti"]
     if not program.tool:
-        f += ["-Wall", "-Wextra", "-Wno-missing-field-initializers"]
+        f += ["-Wall", "-Wextra", "-Wshadow", "-Wno-missing-field-initializers"]
         if tc.id == "gcc":
             f += program.gcc_flags
         if not args.no_werror:

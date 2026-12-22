@@ -14635,19 +14635,19 @@ u32 array_items_into(Emit* e, u32 first_item, Str to, QualType type, bool elided
             if (p->nodes.data[literal_node].kind == NodeKind::String) {
                 // "const char T[][64] = {"a", "b"}": each literal's characters in its row, the
                 // zeros after them already there.
-                Val literal = string_literal(e, literal_node);
+                Val row_literal = string_literal(e, literal_node);
                 if (e->why != nullptr) return;
                 u64 literal_size = 0;
                 u32 literal_align = 0;
                 Why literal_why = Why::None;
-                if (!sema_size_align(s, literal.type, &literal_size, &literal_align, &literal_why)) {
+                if (!sema_size_align(s, row_literal.type, &literal_size, &literal_align, &literal_why)) {
                     fail(e, "an array in an array without its own list");
                     return;
                 }
                 ensure_block(e);
                 e->m->uses_memcpy = true;
                 putf(e->out, "  call void @llvm.memcpy.p0.p0.i64(ptr align %u %.*s, ptr align %u %.*s, i64 %llu, i1 false)\n", literal_align, S(address), literal_align,
-                     S(literal.text), static_cast<unsigned long long>(literal_size < element_size ? literal_size : element_size));
+                     S(row_literal.text), static_cast<unsigned long long>(literal_size < element_size ? literal_size : element_size));
                 ++index;
                 return;
             }

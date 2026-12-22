@@ -563,6 +563,7 @@
 940115-1.c
 940122-1.c
 941014-1.c
+941014-2.c
 941015-1.c
 941021-1.c
 941025-1.c
@@ -1003,6 +1004,7 @@ pr36034-2.c
 pr36038.c
 pr36077.c
 pr36093.c
+pr36321.c
 pr36343.c
 pr36691.c
 pr36765.c
@@ -1415,6 +1417,7 @@ strct-pack-4.c
 strct-stdarg-1.c
 strct-varg-1.c
 string-opt-17.c
+string-opt-18.c
 string-opt-5.c
 strlen-1.c
 strlen-2.c

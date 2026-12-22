@@ -11,6 +11,8 @@
 // va_start walks, and what the machine code of a function that is not interpreted expects.
 #include "backend/interp.h"
 
+#include "base/os.h"
+
 namespace uc::be {
 
 namespace {
@@ -96,7 +98,8 @@ enum CalleeKind : u16 {
     IX_SSUB_O, IX_UMUL_O, IX_SMUL_O, IX_UADD_SAT, IX_SADD_SAT, IX_USUB_SAT, IX_SSUB_SAT, IX_TRAP, IX_BSWAP, IX_BITREVERSE,
     IX_ZERO, IX_FSHL, IX_FSHR, IX_SMAX, IX_SMIN, IX_UMAX, IX_UMIN, IX_SQRT, IX_TRUNC, IX_ROUND, IX_FLOOR, IX_CEIL, IX_RINT,
     IX_ROUNDEVEN, IX_MAXNUM, IX_MINNUM, IX_POW, IX_POWI, IX_EXP, IX_EXP2, IX_LOG, IX_LOG2, IX_LOG10, IX_SIN, IX_COS,
-    IX_PTRMASK, IX_FPTOSI_SAT, IX_FPTOUI_SAT, IX_LROUND, IX_LRINT,
+    IX_PTRMASK, IX_FPTOSI_SAT, IX_FPTOUI_SAT, IX_LROUND, IX_LRINT, IX_IS_CONSTANT,
+    IX_REDUCE_ADD, IX_REDUCE_MUL, IX_REDUCE_AND, IX_REDUCE_OR, IX_REDUCE_XOR, IX_REDUCE_SMAX, IX_REDUCE_SMIN, IX_REDUCE_UMAX, IX_REDUCE_UMIN,
 };
 
 const u16 IX_X86 = 0x1000;  // a CalleeKind from here on is IX_X86 plus an entry of X86_INTRINSICS
@@ -110,7 +113,7 @@ UC_ASSERT_PLAIN_DATA(CalleeName);
 const CalleeName CALLEES[] = {
     {"llvm.dbg", IX_NOP}, {"llvm.lifetime", IX_NOP}, {"llvm.prefetch", IX_NOP}, {"llvm.assume", IX_NOP}, {"llvm.donothing", IX_NOP},
     {"llvm.experimental.noalias.scope.decl", IX_NOP}, {"llvm.sideeffect", IX_NOP}, {"llvm.invariant.end", IX_NOP},
-    {"llvm.var.annotation", IX_NOP}, {"llvm.pseudoprobe", IX_NOP}, {"llvm.invariant.start", IX_ZERO}, {"llvm.is.constant", IX_ZERO},
+    {"llvm.var.annotation", IX_NOP}, {"llvm.pseudoprobe", IX_NOP}, {"llvm.invariant.start", IX_ZERO}, {"llvm.is.constant", IX_IS_CONSTANT},
     {"llvm.memcpy", IX_MEMCPY}, {"llvm.memmove", IX_MEMMOVE}, {"llvm.memset", IX_MEMSET},
     {"llvm.va_start", IX_VA_START}, {"llvm.va_end", IX_VA_END}, {"llvm.va_copy", IX_VA_COPY},
     {"llvm.is.fpclass", IX_IS_FPCLASS}, {"llvm.fmuladd", IX_FMULADD}, {"llvm.fma", IX_FMA}, {"llvm.objectsize", IX_OBJECTSIZE},
@@ -135,6 +138,9 @@ const CalleeName CALLEES[] = {
     {"llvm.log10", IX_LOG10}, {"llvm.sin", IX_SIN}, {"llvm.cos", IX_COS}, {"llvm.ptrmask", IX_PTRMASK},
     {"llvm.fptosi.sat", IX_FPTOSI_SAT}, {"llvm.fptoui.sat", IX_FPTOUI_SAT}, {"llvm.lround", IX_LROUND}, {"llvm.llround", IX_LROUND},
     {"llvm.lrint", IX_LRINT}, {"llvm.llrint", IX_LRINT},
+    {"llvm.vector.reduce.add", IX_REDUCE_ADD}, {"llvm.vector.reduce.mul", IX_REDUCE_MUL}, {"llvm.vector.reduce.and", IX_REDUCE_AND},
+    {"llvm.vector.reduce.or", IX_REDUCE_OR}, {"llvm.vector.reduce.xor", IX_REDUCE_XOR}, {"llvm.vector.reduce.smax", IX_REDUCE_SMAX},
+    {"llvm.vector.reduce.smin", IX_REDUCE_SMIN}, {"llvm.vector.reduce.umax", IX_REDUCE_UMAX}, {"llvm.vector.reduce.umin", IX_REDUCE_UMIN},
 };
 
 u16 x86_kind_of(Str name);
@@ -378,6 +384,7 @@ struct Act {
     u64* slots;        // the arguments, as they were passed
     u8* result;
     u64 mark;          // the stack when it was entered
+    u64 slot_mark;     // and the program's stack slots
     u64 activation;
 };
 UC_ASSERT_PLAIN_DATA(Act);
@@ -660,6 +667,217 @@ inline u64 wide_compare(u8 predicate, u128 x, u128 y, u32 bits) {
         case P_SGE: return sext_wide(x, bits) >= sext_wide(y, bits);
         case P_SLT: return sext_wide(x, bits) < sext_wide(y, bits);
         default: return sext_wide(x, bits) <= sext_wide(y, bits);
+    }
+}
+
+// ---- integers wider than 128 bits -----------------------------------------------------------------
+//
+// Rare (clang makes an i129 to check a 128-bit multiplication for overflow), so not fast: a value is
+// BIG_WORDS words, the low one first, and every operation works on all of them. A frame keeps such a
+// value as it keeps an aggregate, in whole words.
+
+constexpr u32 BIG_WORDS = 64;
+constexpr u32 BIG_BITS = BIG_WORDS * 64;
+
+// Makes every bit from `bits` up a copy of the top bit (`sign`) or zero.
+void big_extend(u64* w, u32 bits, bool sign) {
+    if (bits >= BIG_BITS) return;
+    u32 word = bits / 64, bit = bits % 64;
+    bool negative = sign && bits && ((w[(bits - 1) / 64] >> ((bits - 1) % 64)) & 1);
+    u64 fill = negative ? ~u64{0} : 0;
+    if (bit) {
+        u64 low = (u64{1} << bit) - 1;
+        w[word] = (w[word] & low) | (fill & ~low);
+        word++;
+    }
+    for (; word < BIG_WORDS; word++) w[word] = fill;
+}
+
+// An integer operand of any width, extended to all the words.
+void big_read(const Act* a, Operand o, const InterpType& ti, TypeId t, u64* w, bool sign) {
+    // (A word is kept spare, so that no step of a division or a negation runs out of bits.)
+    if (ti.bits > BIG_BITS - 64) unsupported("arithmetic on an integer of more than %u bits", BIG_BITS - 64);
+    memset(w, 0, BIG_WORDS * 8);
+    if (ti.cls == VC_SCALAR) {
+        w[0] = scalar(a, o, ti);
+    } else if (op_kind(o) == OPK_IMM) {
+        i64 v = op_imm_value(o);
+        for (u32 i = 0; i < BIG_WORDS; i++) w[i] = v < 0 ? ~u64{0} : 0;
+        w[0] = static_cast<u64>(v);
+    } else {
+        memcpy(w, operand_bytes(a, o, t), min_of<u64>(ti.store, BIG_WORDS * 8));
+    }
+    big_extend(w, ti.bits, sign);
+}
+
+// To a frame's cell (or a member of a struct in one), cut to the type's bits.
+void big_write(u8* dst, const InterpType& ti, u64* w, u64 bytes) {
+    big_extend(w, ti.bits, false);
+    memcpy(dst, w, min_of<u64>(bytes, BIG_WORDS * 8));
+}
+
+bool big_is_zero(const u64* w) {
+    for (u32 i = 0; i < BIG_WORDS; i++) {
+        if (w[i]) return false;
+    }
+    return true;
+}
+bool big_equal(const u64* x, const u64* y) { return memcmp(x, y, BIG_WORDS * 8) == 0; }
+bool big_less(const u64* x, const u64* y) {  // unsigned
+    for (u32 i = BIG_WORDS; i-- > 0;) {
+        if (x[i] != y[i]) return x[i] < y[i];
+    }
+    return false;
+}
+void big_add(u64* r, const u64* x, const u64* y) {
+    u64 carry = 0;
+    for (u32 i = 0; i < BIG_WORDS; i++) {
+        u128 sum = static_cast<u128>(x[i]) + y[i] + carry;
+        r[i] = static_cast<u64>(sum);
+        carry = static_cast<u64>(sum >> 64);
+    }
+}
+void big_sub(u64* r, const u64* x, const u64* y) {
+    u64 borrow = 0;
+    for (u32 i = 0; i < BIG_WORDS; i++) {
+        u128 difference = static_cast<u128>(x[i]) - y[i] - borrow;
+        r[i] = static_cast<u64>(difference);
+        borrow = static_cast<u64>(difference >> 64) & 1;
+    }
+}
+void big_negate(u64* w) {
+    u64 zero[BIG_WORDS] = {};
+    u64 x[BIG_WORDS];  // plain-data-ok: copied from w below
+    memcpy(x, w, sizeof(x));
+    big_sub(w, zero, x);
+}
+void big_mul(u64* r, const u64* x, const u64* y) {  // the low BIG_WORDS words of the product
+    u64 out[BIG_WORDS] = {};
+    for (u32 i = 0; i < BIG_WORDS; i++) {
+        if (!x[i]) continue;
+        u64 carry = 0;
+        for (u32 j = 0; i + j < BIG_WORDS; j++) {
+            u128 t = static_cast<u128>(x[i]) * y[j] + out[i + j] + carry;
+            out[i + j] = static_cast<u64>(t);
+            carry = static_cast<u64>(t >> 64);
+        }
+    }
+    memcpy(r, out, sizeof(out));
+}
+void big_shift_left(u64* w, u32 by) {
+    u32 words = by / 64, bits = by % 64;
+    for (u32 i = BIG_WORDS; i-- > 0;) {
+        u64 v = i >= words ? w[i - words] << bits : 0;
+        if (bits && i > words) v |= w[i - words - 1] >> (64 - bits);
+        w[i] = v;
+    }
+}
+void big_shift_right(u64* w, u32 by) {  // what comes in at the top is zero
+    u32 words = by / 64, bits = by % 64;
+    for (u32 i = 0; i < BIG_WORDS; i++) {
+        u64 v = i + words < BIG_WORDS ? w[i + words] >> bits : 0;
+        if (bits && i + words + 1 < BIG_WORDS) v |= w[i + words + 1] << (64 - bits);
+        w[i] = v;
+    }
+}
+// x / y and x % y, unsigned, a bit at a time.
+void big_divide(u64* quotient, u64* remainder, const u64* x, const u64* y) {
+    u64 q[BIG_WORDS] = {}, rem[BIG_WORDS] = {};
+    for (u32 i = BIG_BITS; i-- > 0;) {
+        big_shift_left(rem, 1);
+        rem[0] |= (x[i / 64] >> (i % 64)) & 1;
+        if (!big_less(rem, y)) {
+            big_sub(rem, rem, y);
+            q[i / 64] |= u64{1} << (i % 64);
+        }
+    }
+    memcpy(quotient, q, sizeof(q));
+    memcpy(remainder, rem, sizeof(rem));
+}
+
+// x op y for an integer type of `bits` bits. The operands were read extended (by sign for the
+// operations that need it: see big_needs_sign).
+inline bool big_needs_sign(u8 op) { return op == OP_SDIV || op == OP_SREM || op == OP_ASHR; }
+void big_binary(u8 op, u64* r, const u64* x, const u64* y, u32 bits) {
+    switch (op) {
+        case OP_ADD: big_add(r, x, y); return;
+        case OP_SUB: big_sub(r, x, y); return;
+        case OP_MUL: big_mul(r, x, y); return;
+        case OP_UDIV: case OP_UREM: case OP_SDIV: case OP_SREM: {
+            if (big_is_zero(y)) {
+                fflush(stdout);
+                raise(SIGFPE);
+                _exit(136);
+            }
+            u64 p[BIG_WORDS], q[BIG_WORDS], quotient[BIG_WORDS], remainder[BIG_WORDS];  // plain-data-ok: all four filled below
+            memcpy(p, x, sizeof(p));
+            memcpy(q, y, sizeof(q));
+            bool negative_x = false, negative_y = false;
+            if (op == OP_SDIV || op == OP_SREM) {
+                negative_x = p[BIG_WORDS - 1] >> 63;
+                negative_y = q[BIG_WORDS - 1] >> 63;
+                if (negative_x) big_negate(p);
+                if (negative_y) big_negate(q);
+            }
+            big_divide(quotient, remainder, p, q);
+            if (op == OP_UDIV || op == OP_SDIV) {
+                if (negative_x != negative_y) big_negate(quotient);
+                memcpy(r, quotient, sizeof(quotient));
+            } else {
+                if (negative_x) big_negate(remainder);
+                memcpy(r, remainder, sizeof(remainder));
+            }
+            return;
+        }
+        case OP_SHL: case OP_LSHR: case OP_ASHR: {
+            // (The amount is unsigned, and one of `bits` or more gives poison: zero here, or the sign.)
+            u64 amount[BIG_WORDS];  // plain-data-ok: copied from y below
+            memcpy(amount, y, sizeof(amount));
+            big_extend(amount, bits, false);
+            bool over = amount[0] >= bits;
+            for (u32 i = 1; i < BIG_WORDS; i++) over = over || amount[i];
+            u32 by = over ? (op == OP_ASHR ? bits - 1 : BIG_BITS - 1) : static_cast<u32>(amount[0]);
+            memcpy(r, x, BIG_WORDS * 8);
+            if (op == OP_SHL) {
+                big_shift_left(r, by);
+                if (over) big_shift_left(r, 1);
+            } else {
+                bool negative = op == OP_ASHR && (r[BIG_WORDS - 1] >> 63);
+                big_shift_right(r, by);
+                if (over && op == OP_LSHR) big_shift_right(r, 1);
+                if (negative && by) {
+                    // (What came in at the top was zero: make it ones.)
+                    u64 ones[BIG_WORDS];  // plain-data-ok: filled by the memset
+                    memset(ones, 0xFF, sizeof(ones));
+                    big_shift_left(ones, BIG_BITS - by);
+                    for (u32 i = 0; i < BIG_WORDS; i++) r[i] |= ones[i];
+                }
+            }
+            return;
+        }
+        case OP_AND: for (u32 i = 0; i < BIG_WORDS; i++) r[i] = x[i] & y[i]; return;
+        case OP_OR: for (u32 i = 0; i < BIG_WORDS; i++) r[i] = x[i] | y[i]; return;
+        default: for (u32 i = 0; i < BIG_WORDS; i++) r[i] = x[i] ^ y[i]; return;
+    }
+}
+
+inline bool big_predicate_signed(u8 predicate) { return predicate == P_SGT || predicate == P_SGE || predicate == P_SLT || predicate == P_SLE; }
+// (Operands read extended by sign for a signed predicate.)
+u64 big_compare(u8 predicate, const u64* x, const u64* y) {
+    bool less = false, equal = big_equal(x, y);
+    if (big_predicate_signed(predicate)) {
+        bool nx = x[BIG_WORDS - 1] >> 63, ny = y[BIG_WORDS - 1] >> 63;
+        less = nx != ny ? nx : big_less(x, y);
+    } else {
+        less = big_less(x, y);
+    }
+    switch (predicate) {
+        case P_EQ: return equal;
+        case P_NE: return !equal;
+        case P_UGT: case P_SGT: return !less && !equal;
+        case P_UGE: case P_SGE: return !less;
+        case P_ULT: case P_SLT: return less;
+        default: return less || equal;
     }
 }
 
@@ -1004,6 +1222,96 @@ void arg_vector(const Act* a, const Call& c, u32 i, u8* out) {
     }
 }
 
+// The integer intrinsics on an integer of more than 64 bits. False for one that is not done.
+bool big_intrinsic(const Act* a, const Call& c, u16 kind, const InterpType& ti) {
+    u32 bits = ti.bits;
+    bool is_signed = kind == IX_ABS || kind == IX_SMAX || kind == IX_SMIN || kind == IX_SADD_SAT || kind == IX_SSUB_SAT;
+    bool one = kind == IX_ABS || kind == IX_CTTZ || kind == IX_CTLZ || kind == IX_CTPOP || kind == IX_BSWAP || kind == IX_BITREVERSE;
+    u64 x[BIG_WORDS], y[BIG_WORDS] = {}, r[BIG_WORDS] = {};  // plain-data-ok: x is filled by big_read
+    big_read(a, c.args[0].value, ti, c.args[0].type, x, is_signed);
+    if (!one) big_read(a, c.args[1].value, ti, c.args[1].type, y, is_signed);
+    auto bit = [](const u64* w, u32 i) { return (w[i / 64] >> (i % 64)) & 1; };
+    switch (kind) {
+        case IX_ABS:
+            memcpy(r, x, sizeof(r));
+            if (x[BIG_WORDS - 1] >> 63) big_negate(r);
+            break;
+        case IX_SMAX: case IX_SMIN: case IX_UMAX: case IX_UMIN: {
+            bool x_less = big_compare(is_signed ? P_SLT : P_ULT, x, y);
+            bool take_x = (kind == IX_SMIN || kind == IX_UMIN) ? x_less : !x_less;
+            memcpy(r, take_x ? x : y, sizeof(r));
+            break;
+        }
+        case IX_CTPOP:
+            for (u32 i = 0; i < BIG_WORDS; i++) r[0] += static_cast<u64>(__builtin_popcountll(x[i]));
+            break;
+        case IX_CTTZ:
+            while (r[0] < bits && !bit(x, static_cast<u32>(r[0]))) r[0]++;
+            break;
+        case IX_CTLZ:
+            while (r[0] < bits && !bit(x, bits - 1 - static_cast<u32>(r[0]))) r[0]++;
+            break;
+        case IX_BSWAP: {
+            u32 bytes = bits / 8;
+            for (u32 i = 0; i < bytes; i++) {
+                u32 from = bytes - 1 - i;
+                r[i / 8] |= ((x[from / 8] >> (from % 8 * 8)) & 0xFF) << (i % 8 * 8);
+            }
+            break;
+        }
+        case IX_BITREVERSE:
+            for (u32 i = 0; i < bits; i++) r[i / 64] |= bit(x, bits - 1 - i) << (i % 64);
+            break;
+        case IX_FSHL: case IX_FSHR: {
+            // fshl(x, y, s) is the top half of x:y shifted left by s: x << s | y >> (bits - s).
+            // fshr(x, y, s) is the low half of it shifted right by s: the same with bits - s for s.
+            u64 amount[BIG_WORDS], modulus[BIG_WORDS] = {}, quotient[BIG_WORDS];  // plain-data-ok: filled by big_read and big_divide
+            big_read(a, c.args[2].value, ti, c.args[2].type, amount, false);
+            modulus[0] = bits;
+            big_divide(quotient, amount, amount, modulus);
+            u32 shift = static_cast<u32>(amount[0]);
+            if (shift == 0) {
+                memcpy(r, kind == IX_FSHL ? x : y, sizeof(r));
+                break;
+            }
+            if (kind == IX_FSHR) shift = bits - shift;
+            memcpy(r, x, sizeof(r));
+            big_shift_left(r, shift);
+            big_shift_right(y, bits - shift);
+            for (u32 i = 0; i < BIG_WORDS; i++) r[i] |= y[i];
+            break;
+        }
+        case IX_UADD_SAT: case IX_USUB_SAT: case IX_SADD_SAT: case IX_SSUB_SAT: {
+            // The exact answer, and when the type does not hold it, the nearest it does.
+            bool add = kind == IX_UADD_SAT || kind == IX_SADD_SAT;
+            if (add) {
+                big_add(r, x, y);
+            } else {
+                big_sub(r, x, y);
+            }
+            u64 cut[BIG_WORDS];  // plain-data-ok: copied from r below
+            memcpy(cut, r, sizeof(cut));
+            big_extend(cut, bits, is_signed);
+            if (!big_equal(cut, r)) {
+                bool negative = r[BIG_WORDS - 1] >> 63;
+                memset(r, 0, sizeof(r));
+                if (is_signed && negative) {
+                    r[(bits - 1) / 64] = u64{1} << ((bits - 1) % 64);  // the most negative
+                } else if (is_signed) {
+                    memset(r, 0xFF, sizeof(r));
+                    big_extend(r, bits - 1, false);  // the most positive
+                } else if (add) {
+                    memset(r, 0xFF, sizeof(r));
+                }
+            }
+            break;
+        }
+        default: return false;
+    }
+    big_write(c.dst, ti, r, ti.cell);
+    return true;
+}
+
 // Every intrinsic but the ones that leave or re-enter a function (setjmp, longjmp), which the loop does.
 [[gnu::noinline]] void intrinsic(Act* a, u16 kind, const Call& c) {
     InterpModule* im = a->im;
@@ -1015,7 +1323,7 @@ void arg_vector(const Act* a, const Call& c, u32 i, u8* out) {
     const InterpType& rti = type_info(im, c.type);
     switch (kind) {
         case IX_NOP: case IX_VA_END: return;
-        case IX_ZERO:
+        case IX_ZERO: case IX_IS_CONSTANT:
             store_u64(c.dst, 0);
             return;
         case IX_MEMCPY: case IX_MEMMOVE:
@@ -1046,10 +1354,10 @@ void arg_vector(const Act* a, const Call& c, u32 i, u8* out) {
             operand_to_cell(a, c.dst, c.args[0].value, c.args[0].type);
             return;
         case IX_STACKSAVE:
-            store_u64(c.dst, g.stack.pos);
+            store_u64(c.dst, g.slot_top);
             return;
         case IX_STACKRESTORE:
-            arena_reset_to(&g.stack, arg_scalar(a, c, 0));
+            g.slot_top = arg_scalar(a, c, 0);
             return;
         case IX_RETURNADDRESS:
             store_u64(c.dst, g.thunk_base);
@@ -1097,6 +1405,18 @@ void arg_vector(const Act* a, const Call& c, u32 i, u8* out) {
                 }
                 r = mask_wide(r, ti.bits);
                 memcpy(c.dst, &r, min_of<u64>(ti.store, 16));
+            } else if (ti.kind == TY_INT) {
+                // The exact result, in more bits than the type has, against the result cut to the type.
+                bool is_mul = kind == IX_UMUL_O || kind == IX_SMUL_O;
+                if (ti.bits * (is_mul ? 2 : 1) + 1 > BIG_BITS) unsupported("overflow arithmetic on an integer of %u bits", ti.bits);
+                u64 x[BIG_WORDS], y[BIG_WORDS], exact[BIG_WORDS], cut[BIG_WORDS];  // plain-data-ok: filled below
+                big_read(a, c.args[0].value, ti, c.args[0].type, x, is_signed);
+                big_read(a, c.args[1].value, ti, c.args[1].type, y, is_signed);
+                big_binary(kind == IX_UADD_O || kind == IX_SADD_O ? OP_ADD : is_mul ? OP_MUL : OP_SUB, exact, x, y, ti.bits);
+                memcpy(cut, exact, sizeof(cut));
+                big_extend(cut, ti.bits, is_signed);
+                overflow = !big_equal(cut, exact);
+                big_write(c.dst, ti, cut, ti.store);
             } else {
                 unsupported("overflow arithmetic on this type");
             }
@@ -1123,6 +1443,23 @@ void arg_vector(const Act* a, const Call& c, u32 i, u8* out) {
             const InterpType& from = type_info(im, c.args[0].type);
             double v = fp_of(arg_scalar(a, c, 0), from.bits);
             store_u64(c.dst, mask_bits(static_cast<u64>(kind == IX_LROUND ? llround(v) : llrint(v)), rti.bits));
+            return;
+        }
+        case IX_REDUCE_ADD: case IX_REDUCE_MUL: case IX_REDUCE_AND: case IX_REDUCE_OR: case IX_REDUCE_XOR: case IX_REDUCE_SMAX:
+        case IX_REDUCE_SMIN: case IX_REDUCE_UMAX: case IX_REDUCE_UMIN: {
+            // The elements of a vector of integers, folded into one.
+            const InterpType& vector = type_info(im, c.args[0].type);
+            if (vector.cls != VC_VECTOR || rti.cls != VC_SCALAR) unsupported("a reduction of this type");
+            Elements e = elements_of(im, vector);
+            const u8* in = operand_bytes(a, c.args[0].value, c.args[0].type);
+            static const u8 BINARY[] = {OP_ADD, OP_MUL, OP_AND, OP_OR, OP_XOR};
+            static const u16 PICK[] = {IX_SMAX, IX_SMIN, IX_UMAX, IX_UMIN};
+            u64 v[3] = {load_element(in, e, 0), 0, 0};
+            for (u32 k = 1; k < e.count; k++) {
+                v[1] = load_element(in, e, k);
+                v[0] = kind < IX_REDUCE_SMAX ? int_binary(BINARY[kind - IX_REDUCE_ADD], v[0], v[1], e.ti->bits) : math_scalar(PICK[kind - IX_REDUCE_SMAX], v, *e.ti, 0);
+            }
+            store_u64(c.dst, mask_bits(v[0], rti.bits));
             return;
         }
         case IX_UNKNOWN: {
@@ -1159,11 +1496,103 @@ void arg_vector(const Act* a, const Call& c, u32 i, u8* out) {
         }
         return;
     }
+    if (rti.kind == TY_INT && big_intrinsic(a, c, kind, rti)) return;
     Str name = symbol_name(m, op_payload(c.words->callee));
     unsupported("%.*s on this type", static_cast<int>(name.len), name.data);
 }
 
+constexpr u64 SLOT_STACK_SIZE = u64{8} << 30;
+constexpr u64 SLOT_COMMIT_CHUNK = u64{1} << 20;
+
+// A stack slot of `size` bytes, below the ones in use.
+inline u64 push_slot(u64 size, u64 align) {
+    u64 top = g.slot_top;
+    if (size > top - g.slot_low) [[unlikely]] {
+        fflush(stdout);
+        fprintf(stderr, "ucc-objrun: the interpreted program's stack slots take more than %llu GB\n", static_cast<unsigned long long>(SLOT_STACK_SIZE >> 30));
+        _exit(121);
+    }
+    top = (top - size) & ~(align - 1);
+    if (top < g.slot_committed) [[unlikely]] {
+        u64 from = max_of(top & ~(SLOT_COMMIT_CHUNK - 1), g.slot_low);
+        if (top < g.slot_low || !os_commit(reinterpret_cast<void*>(from), g.slot_committed - from)) {
+            fflush(stdout);
+            fprintf(stderr, "ucc-objrun: no memory for the interpreted program's stack slots\n");
+            _exit(121);
+        }
+        g.slot_committed = from;
+    }
+    g.slot_top = top;
+    return top;
+}
+
 // ---- a function's frame ---------------------------------------------------------------------------
+
+// llvm.is.constant answers false here. LLVM lowers it to false at every level too, and then removes
+// what was computed only to ask the question: `__builtin_constant_p(p[123456])` reads nothing. So
+// the instructions whose values nothing else uses are not run: the function gets its own copy of
+// its instructions with those made into ones that do nothing.
+bool removable_when_unused(const Inst& inst) {
+    switch (inst.op) {
+        case OP_LOAD: return !(inst.flags & (MEM_VOLATILE | MEM_ORDER));
+        case OP_PTRADD: case OP_GEP: case OP_SELECT: case OP_FNEG: case OP_FREEZE: case OP_ICMP: case OP_FCMP:
+        case OP_EXTRACTVALUE: case OP_INSERTVALUE: case OP_EXTRACTELEMENT: case OP_INSERTELEMENT: case OP_SHUFFLEVECTOR:
+            return true;
+        default: return (inst.op >= OP_ADD && inst.op <= OP_FREM) || (inst.op >= OP_TRUNC && inst.op <= OP_BITCAST);
+    }
+}
+
+[[gnu::noinline]] void drop_what_only_is_constant_uses(InterpModule* im, u32 function) {
+    Module* m = im->m;
+    const Function* f = &m->functions[function];
+    const Inst* insts = m->insts.data + f->first_inst;
+    u64 mark = g.stack.pos;
+    u32* uses = push_array_zero<u32>(&g.stack, f->inst_count);
+    u32* pending = push_array<u32>(&g.stack, f->inst_count);
+    u8* dead = push_array_zero<u8>(&g.stack, f->inst_count);
+    Array<TypedOperand> operands = {};
+    operands.init(&g.stack, 16);
+    for (u32 i = 0; i < f->inst_count; i++) {
+        operands.count = 0;
+        inst_operands(m, f, &insts[i], &operands);
+        for (u32 k = 0; k < operands.count; k++) {
+            if (op_kind(operands[k].value) == OPK_VALUE) uses[op_payload(operands[k].value) - 1]++;
+        }
+    }
+    // What a removed instruction used has one use fewer, and may go too.
+    u32 pending_count = 0, dead_count = 0;
+    auto release = [&](u32 i) {
+        operands.count = 0;
+        inst_operands(m, f, &insts[i], &operands);
+        for (u32 k = 0; k < operands.count; k++) {
+            if (op_kind(operands[k].value) != OPK_VALUE) continue;
+            u32 used = op_payload(operands[k].value) - 1;
+            if (--uses[used] == 0 && !dead[used] && removable_when_unused(insts[used])) {
+                dead[used] = 1;
+                dead_count++;
+                pending[pending_count++] = used;
+            }
+        }
+    };
+    for (u32 i = 0; i < f->inst_count; i++) {
+        if (insts[i].op != OP_CALL) continue;
+        Operand callee = reinterpret_cast<const CallWords*>(function_extra(m, f) + insts[i].a)->callee;
+        if (op_kind(callee) == OPK_GLOBAL && im->callee_kind[op_payload(callee)] == IX_IS_CONSTANT) release(i);
+    }
+    while (pending_count) release(pending[--pending_count]);
+    if (dead_count) {
+        Inst* own = push_array<Inst>(&g.memory, f->inst_count);
+        memcpy(own, insts, u64{f->inst_count} * sizeof(Inst));
+        for (u32 i = 0; i < f->inst_count; i++) {
+            if (!dead[i]) continue;
+            Inst nothing = {};
+            nothing.op = OP_FENCE;
+            own[i] = nothing;
+        }
+        im->insts[function] = own;
+    }
+    arena_reset_to(&g.stack, mark);
+}
 
 [[gnu::noinline]] void prepare_function(InterpModule* im, u32 function) {
     Module* m = im->m;
@@ -1179,6 +1608,15 @@ void arg_vector(const Act* a, const Call& c, u32 i, u8* out) {
         if (at > 0x7FFFFFF0) unsupported("a function whose values take more than 2 GB");
     }
     im->frame_size[function] = static_cast<u32>(at) + 1;
+    for (u32 i = 0; i < f->inst_count; i++) {
+        const Inst* inst = &m->insts[f->first_inst + i];
+        if (inst->op != OP_CALL) continue;
+        Operand callee = reinterpret_cast<const CallWords*>(function_extra(m, f) + inst->a)->callee;
+        if (op_kind(callee) == OPK_GLOBAL && im->callee_kind[op_payload(callee)] == IX_IS_CONSTANT) {
+            drop_what_only_is_constant_uses(im, function);
+            break;
+        }
+    }
 }
 
 void run_function(InterpModule* im, u32 function, u64* slots, u8* result);
@@ -1266,12 +1704,13 @@ void run_function(InterpModule* im, u32 function, u64* slots, u8* result) {
     Act* a = &act;
     a->im = im;
     a->f = &m->functions[function];
-    a->insts = m->insts.data + a->f->first_inst;
+    a->insts = im->insts[function] ? im->insts[function] : m->insts.data + a->f->first_inst;
     a->off = im->value_offset + a->f->first_inst;
     a->extra = m->extra.data + a->f->first_extra;
     a->slots = slots;
     a->result = result;
     a->mark = g.stack.pos;
+    a->slot_mark = g.slot_top;
     a->activation = ++g.next_activation;
     const u32 caller_module = g.running_module, caller_function = g.running_function;
     g.running_module = im->index + 1;
@@ -1383,6 +1822,12 @@ enter_block:
                     const u8* x = operand_bytes(a, inst.a, inst.type);
                     const u8* y = operand_bytes(a, inst.b, inst.type);
                     for (u32 k = 0; k < e.count; k++) store_element(dst, e, k, int_binary(inst.op, load_element(x, e, k), load_element(y, e, k), e.ti->bits));
+                } else if (ti.kind == TY_INT) {
+                    u64 x[BIG_WORDS], y[BIG_WORDS], r[BIG_WORDS];  // plain-data-ok: filled by big_read and big_binary
+                    big_read(a, inst.a, ti, inst.type, x, big_needs_sign(inst.op));
+                    big_read(a, inst.b, ti, inst.type, y, big_needs_sign(inst.op));
+                    big_binary(inst.op, r, x, y, ti.bits);
+                    big_write(dst, ti, r, ti.cell);
                 } else {
                     unsupported("arithmetic on this type");
                 }
@@ -1436,6 +1881,11 @@ enter_block:
                         u64 p = load_element(x, e, k), q = load_element(y, e, k);
                         dst[k] = static_cast<u8>(fp ? fp_compare(inst.sub, p, q, e.ti->bits) : int_compare(inst.sub, p, q, e.ti->bits));
                     }
+                } else if (ti.kind == TY_INT && !fp) {
+                    u64 x[BIG_WORDS], y[BIG_WORDS];  // plain-data-ok: filled by big_read
+                    big_read(a, inst.a, ti, inst.type, x, big_predicate_signed(inst.sub));
+                    big_read(a, inst.b, ti, inst.type, y, big_predicate_signed(inst.sub));
+                    store_u64(dst, big_compare(inst.sub, x, y));
                 } else {
                     unsupported("a comparison of this type");
                 }
@@ -1499,6 +1949,11 @@ enter_block:
                 } else if (to.cls == VC_WIDE && from.cls == VC_WIDE) {
                     u128 v = wide(a, inst.a, from, inst.b);
                     store_wide(dst, inst.op == OP_SEXT ? static_cast<u128>(sext_wide(v, from.bits)) : v, to.bits);
+                } else if (to.kind == TY_INT && from.kind == TY_INT && (inst.op == OP_TRUNC || inst.op == OP_ZEXT || inst.op == OP_SEXT)) {
+                    u64 v[BIG_WORDS];  // plain-data-ok: filled by big_read
+                    if (to.bits > BIG_BITS - 64) unsupported("arithmetic on an integer of more than %u bits", BIG_BITS - 64);
+                    big_read(a, inst.a, from, inst.b, v, inst.op == OP_SEXT);
+                    big_write(dst, to, v, to.cell);
                 } else {
                     unsupported("a cast between these types");
                 }
@@ -1508,7 +1963,7 @@ enter_block:
                 const InterpType& ti = type_info(im, inst.type);
                 u64 count = inst.a ? scalar(a, inst.a, inst.b) : 1;
                 u64 align = (inst.flags & MEM_ALIGN) ? u64{1} << ((inst.flags & MEM_ALIGN) - 1) : type_align(m, inst.type);
-                store_u64(dst, reinterpret_cast<u64>(arena_push(&g.stack, max_of<u64>(ti.size * count, 1), max_of<u64>(align, 16))));
+                store_u64(dst, push_slot(max_of<u64>(ti.size * count, 1), max_of<u64>(align, 16)));
                 break;
             }
             case OP_LOAD: L_load: {
@@ -1643,6 +2098,7 @@ enter_block:
                     jump->activation = a->activation;
                     jump->host = host_jump;
                     jump->stack = g.stack.pos;
+                    jump->slots = g.slot_top;
                     jump->ip = ip;
                     jump->block = block;
                     jump->prev = prev;
@@ -1656,6 +2112,7 @@ enter_block:
                         prev = target_jump->prev;
                         end = blocks[block].first_inst + blocks[block].inst_count;
                         arena_reset_to(&g.stack, target_jump->stack);
+                        g.slot_top = target_jump->slots;
                         store_u64(cells + off[ip], g.jump_value);
                         if (insts[ip].op == OP_INVOKE) {
                             prev = block;
@@ -1809,6 +2266,7 @@ enter_block:
                     memcpy(result, cells + off[sret - 1], 8);
                 }
                 arena_reset_to(&g.stack, a->mark);
+                g.slot_top = a->slot_mark;
                 g.running_module = caller_module;
                 g.running_function = caller_function;
                 return;
@@ -1893,6 +2351,10 @@ bool interp_init(u32 module_count, u32 thunk_count) {
         !arena_init(&g.memory, {.reserve_size = gigabytes(64), .commit_chunk = megabytes(1), .name = "interpreter tables"})) {
         return false;
     }
+    void* slots = os_reserve(SLOT_STACK_SIZE);
+    if (!slots) return false;
+    g.slot_low = reinterpret_cast<u64>(slots);
+    g.slot_top = g.slot_committed = g.slot_low + SLOT_STACK_SIZE;
     g.modules = push_array_zero<InterpModule>(&g.memory, module_count);
     g.module_count = module_count;
     g.thunks = push_array_zero<InterpThunk>(&g.memory, max_of<u32>(thunk_count, 1));
@@ -1912,6 +2374,7 @@ InterpModule* interp_module_init(u32 index, Module* m, const char* path, u32 fir
     im->frame_size = push_array_zero<u32>(&g.memory, m->functions.count);
     im->sret_param = push_array_zero<u32>(&g.memory, m->functions.count);
     im->const_bytes = push_array_zero<u8*>(&g.memory, m->consts.count);
+    im->insts = push_array_zero<const Inst*>(&g.memory, m->functions.count);
     im->type_capacity = m->types.count + 64;
     im->types = push_array_zero<InterpType>(&g.memory, im->type_capacity);
     for (u32 s = 1; s < m->symbols.count; s++) {

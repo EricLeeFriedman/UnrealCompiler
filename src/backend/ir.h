@@ -130,6 +130,7 @@ enum : u32 { C_NONE = 0, C_ZERO, C_UNDEF, C_POISON, C_NONE_TOKEN, C_FIXED_COUNT 
 
 // symbol + addend - minus, kept to the width of the constant's type. With `block`, the address of
 // that block (index plus one) of the function `symbol`; with `minus_block`, of the function `minus`.
+// `symbol` is 0 when no address is added (an integer minus an address).
 struct ConstAddr {
     u32 symbol;
     u32 minus;

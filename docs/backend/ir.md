@@ -87,9 +87,8 @@ What the reader refuses, each with the line and column and a reason:
 
 - scalable vectors, `landingpad`, `resume`, `callbr`, `addrspacecast`
 - operand bundles other than `"funclet"`, `ifunc`, `gc`, `prefix`, `prologue`
-- constant expressions that are not an address plus or minus a number, or the difference of two
-  addresses. One program of the suites has one (GCC torture `20060420-1.c` negates an address that
-  was cut to 32 bits).
+- constant expressions that are not an address plus or minus a number, a number minus an
+  address, or the difference of two addresses.
 
 Our frontend writes none of these.
 

@@ -136,13 +136,13 @@ interpreted.
 
 ## Where the suites stand
 
-On 2026-12-17, LLVM `-O0` against LLVM `-O2`, with clang 20.1.8 from LLVM's own release (the
+On 2026-12-22, LLVM `-O0` against LLVM `-O2`, with clang 20.1.8 from LLVM's own release (the
 version our modules are written for and the one CI fetches, so the reference does not change with
 the runner's image):
 
 | Suite | Modules from | Tests | Counted | Pass |
 |---|---|---|---|---|
-| GCC torture | clang | 1,708 | 1,484 | 1,481 |
+| GCC torture | clang | 1,708 | 1,485 | 1,482 |
 | GCC torture | our frontend | 1,708 | 1,489 | 1,484 |
 | llvm-test-suite C | clang | 391 | 228 | 228 |
 | llvm-test-suite C | our frontend | 391 | 247 | 244 |
@@ -176,19 +176,18 @@ handing the module to LLVM was run over GCC torture: 146 of the 1,483 counted te
 
 The candidates `printed-O0` and `printed-O2` read each module into the backend's own IR
 ([backend/ir.md](backend/ir.md)), verify it, print it back as LLVM IR and hand that to LLVM. Against
-LLVM `-O2` on the module itself (clang 20.1.8, 2026-12-17):
+LLVM `-O2` on the module itself (clang 20.1.8, 2026-12-22):
 
 | Suite | Counted | Pass |
 |---|---|---|
-| `backend-torture`, clang's IR | 1,484 | 1,483 |
+| `backend-torture`, clang's IR | 1,485 | 1,485 |
 | `backend-torture`, our IR | 1,489 | 1,489 |
 | `backend-singlesource`, clang's IR | 228 | 228 |
 | `backend-singlesource`, our IR | 247 | 247 |
 | `backend-cases` | 1,622 | 1,622 |
 
-The one miss, `20060420-1.c`, has a constant the reader refuses: an address cut to 32 bits and
-negated. More programs are counted here than in the `-O0` runs above, because the reference and the
-candidate are both `-O2` and the differences listed above do not arise.
+Every counted program passes. More programs are counted here than in the `-O0` runs above, because
+the reference and the candidate are both `-O2` and the differences listed above do not arise.
 
 ## The interpreter
 
@@ -207,28 +206,30 @@ job runs all five suites, leaving out `SingleSource/Benchmarks` and `UnitTests/V
 (`--skip`): those programs are written to run for seconds compiled, and take over an hour between
 them interpreted. The baselines hold them too, from a full run; `salsa20.c` from our frontend's
 module needs `--candidate-timeout 3600` there, as it runs for over half an hour.
-Against LLVM `-O2` (clang 20.1.8, 2026-12-17):
+Against LLVM `-O2` (clang 20.1.8, 2026-12-22):
 
 | Suite | Counted | Pass |
 |---|---|---|
-| `backend-torture`, clang's IR | 1,484 | 1,477 |
-| `backend-torture`, our IR | 1,489 | 1,484 |
+| `backend-torture`, clang's IR | 1,484 | 1,484 |
+| `backend-torture`, our IR | 1,487 | 1,487 |
 | `backend-singlesource`, clang's IR | 228 | 228 |
-| `backend-singlesource`, our IR | 247 | 245 |
-| `backend-cases` | 1,622 | 1,620 |
+| `backend-singlesource`, our IR | 245 | 245 |
+| `backend-cases` | 1,622 | 1,622 |
 
-That is 5,054 of 5,070. The 16 that do not pass:
+That is all 5,066. Two things in how the suites run the interpreter make that an honest number:
 
-- **Not the IR's to answer (11).** `20031003-1.c` (both IRs) returns `poison`, `941014-2.c` (both)
-  reads memory it never wrote, `pr36321.c` (both) compares the addresses of two `alloca`s, and
-  `bcp-1.c` loads far outside a string and only asks whether the result is a constant. With our
-  frontend's modules, `20021127-1.c`, `string-opt-18.c`, `2008-07-13-InlineSetjmp.c` and `mandel.c`
-  are the differences between LLVM's own levels listed above: the interpreter does what `-O0`
-  does (for `InlineSetjmp`, the right answer).
-- **Inline assembly with text (3).** `990413-2.c` (`fsqrt`), `gnu_inline_assembly` and
+- **A function that holds inline assembly with text is compiled, not interpreted.** The harness
+  splits such functions off with `tools/backend/split_module.py` and gives them to the reference
+  backend; everything else in the module is interpreted, and the two halves run as one program.
+  Three programs have one: `990413-2.c` (`fsqrt`), `gnu_inline_assembly` and
   `assembly_with_several_outputs_and_named_registers`.
-- **An integer of 129 bits (1).** `pr84169.c` multiplies two with an overflow check.
-- **The reader (1).** `20060420-1.c`, as above.
+- **A program on which LLVM's own levels disagree is not counted.** When the interpreter does not
+  do what the `-O2` object does, the harness also runs LLVM's `-O0` object. If that differs from
+  `-O2` too, the module does not have one meaning and no backend can be judged by it. That removes
+  five results: `20031003-1.c` (both IRs) returns `poison`, and with our frontend's modules
+  `20021127-1.c`, `2008-07-13-InlineSetjmp.c` and `mandel.c` are the differences between the
+  levels listed above. A program the interpreter gets wrong while LLVM's levels agree is still a
+  failure.
 
 No program here throws, so these suites say nothing about exceptions under the interpreter, which
 does not unwind.
@@ -250,11 +251,11 @@ python3 tests/conformance/conformance.py run backend-torture --mixed --candidate
 
 The baselines are `tests/conformance/baseline/backend-*.mixed.<candidate>.txt`, and CI's "Backend
 mixed objects" job runs all five. With LLVM `-O0` as the candidate and LLVM `-O2` as the reference
-(clang 20.1.8, 2026-12-17):
+(clang 20.1.8, 2026-12-22):
 
 | Suite | Counted | Pass |
 |---|---|---|
-| `backend-torture`, clang's IR | 1,484 | 1,481 |
+| `backend-torture`, clang's IR | 1,485 | 1,482 |
 | `backend-torture`, our IR | 1,489 | 1,485 |
 | `backend-singlesource`, clang's IR | 227 | 227 |
 | `backend-singlesource`, our IR | 246 | 243 |
@@ -275,19 +276,19 @@ that into a trap. None is a fault of mixing.
 
 This is the backend's scoreboard, as [conformance.md](conformance.md) is the frontend's. Every
 suite compares our backend with LLVM on the same module, so "counted" is the set where the
-reference itself behaves (LLVM `-O0` against LLVM `-O2`, measured on 2026-12-17 with LLVM 20.1.8), and the target is
+reference itself behaves (LLVM `-O0` against LLVM `-O2`, measured on 2026-12-22 with LLVM 20.1.8), and the target is
 all of it. Our backend's column starts at zero and is updated by the pull request that moves it;
 each suite has a baseline in `tests/conformance/baseline`, and CI fails if a test in it stops passing.
 
 | Suite | What it checks | Runs on | Counted | Ours | Due by |
 |---|---|---|---|---|---|
 | `backend-cases`: the modules recorded in `tests/ir/cases` | C++ as our frontend writes it: classes, virtual calls, lambdas, statics | Linux | 1,622 | 0 | stage 3 |
-| `backend-torture`, clang's IR | C code generation, with the frontend ruled out | Linux | 1,484 | 0 | stage 3 |
+| `backend-torture`, clang's IR | C code generation, with the frontend ruled out | Linux | 1,485 | 0 | stage 3 |
 | `backend-torture`, our IR | the same, on the IR of a real build | Linux | 1,489 | 0 | stage 3 |
 | `backend-singlesource`, clang's IR | larger C programs and benchmarks, output compared | Linux | 228 | 0 | stage 3 |
 | `backend-singlesource`, our IR | the same, on our IR | Linux | 247 | 0 | stage 3 |
-| Through our IR: each program above read, verified and printed by us, then compiled by LLVM `-O2` | that our reader and printer lose nothing ([backend/ir.md](backend/ir.md)) | Linux | 5,070 | 5,069 | stage 2 |
-| The interpreter on all of the above | that our IR means what LLVM IR means ([backend/interp.md](backend/interp.md)) | Linux | 5,070 | 5,054 | stage 2 |
+| Through our IR: each program above read, verified and printed by us, then compiled by LLVM `-O2` | that our reader and printer lose nothing ([backend/ir.md](backend/ir.md)) | Linux | 5,071 | 5,071 | stage 2 |
+| The interpreter on all of the above | that our IR means what LLVM IR means ([backend/interp.md](backend/interp.md)) | Linux | 5,066 | 5,066 | stage 2 |
 | Mixed objects: each program above with half its functions from each backend | calls, returns, struct passing across the two | Linux | 5,057 (what LLVM `-O0` mixed with LLVM `-O2` passes, of 5,068) | 0 | stage 3 |
 | Encoder: every instruction form we emit, disassembled by LLVM | the bytes of each instruction | Linux | set by the encoder's tables | 0 | stage 3 |
 | Fuzzing: Csmith and YARPGen programs | code no test suite has | Linux | 1 hour with no difference | 0 | stage 3 |

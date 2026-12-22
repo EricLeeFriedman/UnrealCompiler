@@ -1050,14 +1050,11 @@ bool parse_rel(Reader* r, TypeId type, Rel* out) {
                 fail(r, "the sum of two addresses");
                 return false;
             }
-            if (plain(a)) {
-                fail(r, "an integer minus an address");
-                return false;
-            }
             if (a.minus || a.minus_block_fn || b.minus || b.minus_block_fn) {
                 fail(r, "arithmetic on a difference of addresses");
                 return false;
             }
+            // (integer - address leaves `symbol` 0: nothing is added, one address is subtracted)
             out->symbol = a.symbol;
             out->block_fn = a.block_fn;
             out->block_name = a.block_name;
@@ -1151,7 +1148,7 @@ u32 push_addr(Reader* r, const Rel& rel) {
 
 Operand rel_operand(Reader* r, TypeId type, const Rel& rel) {
     const Type& t = r->m->types.data[type];
-    if (!rel.symbol && !rel.block_fn && !rel.minus_block_fn) {
+    if (!rel.symbol && !rel.minus && !rel.block_fn && !rel.minus_block_fn) {
         if (t.kind == TY_PTR) {
             if (rel.addend == 0) return op_imm(0);
             Const c = {};

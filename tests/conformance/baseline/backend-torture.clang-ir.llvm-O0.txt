@@ -1412,6 +1412,7 @@ strct-pack-4.c
 strct-stdarg-1.c
 strct-varg-1.c
 string-opt-17.c
+string-opt-18.c
 string-opt-5.c
 strlen-1.c
 strlen-2.c

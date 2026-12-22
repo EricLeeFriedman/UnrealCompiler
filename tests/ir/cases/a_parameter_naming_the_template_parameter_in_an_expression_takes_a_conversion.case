@@ -1,0 +1,12 @@
+// "const Spec<Conv<A>()>&" (as absl::FormatSpec is) names A in an expression only: nothing is
+// deduced from its argument, a string literal that converts to Spec<1> once A is known from the
+// other argument.
+template <class T> constexpr int Conv() { return 1; }
+template <int C> struct Spec {
+    const char *text;
+    Spec(const char *s) : text(s) {}
+};
+template <class A> int fmt(const Spec<Conv<A>()> &f, const A &a) { return f.text[1] + static_cast<int>(a); }
+template <class A> int swapped(const A &a, const Spec<Conv<A>()> &f) { return f.text[0] * static_cast<int>(a); }
+
+int run() { return fmt("%d", 1u) + swapped(2u, "%d"); }

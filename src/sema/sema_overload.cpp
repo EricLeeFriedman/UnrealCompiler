@@ -2120,6 +2120,9 @@ bool arg_names_deducible(Sema* s, TArg arg, u32 depth) {
         return false;
     }
     if (arg.kind == ArgKind::Value || arg.kind == ArgKind::Template) return false;  // nothing of the template's in it
+    // (An expression of the parameters, "Spec<Conv<A>()>", "Spec<N + 1>": a context nothing is deduced from,
+    // [temp.deduct.type]/5. A bare value parameter, "Spec<N>", is deduced.)
+    if (arg.kind == ArgKind::Dependent) return false;
     if (arg.kind != ArgKind::Type) return true;
     return is_unresolved(s, arg.type) && type_names_deducible(s, arg.type, depth + 1);
 }

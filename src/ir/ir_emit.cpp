@@ -12901,10 +12901,17 @@ bool own_allocation(Sema* s, QualType type, u32 name) {
     return lookup_in_class(s, c.a, c.d, name, &found, &inst, &why, 0) != Found::No;
 }
 
-// The class's own "operator delete[]" an array of its objects is freed by: the one that takes the
-// memory's size too where it has that, else the one that takes the pointer alone. (The forms that
-// are told an alignment are not looked for.) False if it has neither.
-bool own_array_deleter(Sema* s, QualType type, u32* fn, u32* fn_inst, bool* sized) {
+// The class's own "operator delete[]" an array of its objects is freed by: for a type aligned more
+// than the allocator aligns, one that is told the alignment (std::align_val_t) if the class has
+// one; else one that is not. Of those, the one that takes the memory's size too where the class
+// has that, else the one that takes the pointer alone. False if it has none of those.
+struct OwnDeleter {
+    u32 fn;
+    u32 inst;
+    bool sized;
+    QualType align_type;  // the type of the alignment it is told, 0 if it is not
+};
+bool own_array_deleter(Sema* s, QualType type, bool over_aligned, OwnDeleter* out) {
     const Parser* p = s->p;
     const Type c = canonical_type(s, type);
     if (c.kind != TypeKind::Record) return false;
@@ -12914,24 +12921,39 @@ bool own_array_deleter(Sema* s, QualType type, u32* fn, u32* fn_inst, bool* size
     if (lookup_in_class(s, c.a, c.d, kNameOperatorDeleteArray, &found, &inst, &why, 0) != Found::Yes) return false;
     const Decl& fd = p->decls.data[found];
     const u32* latest = p->names.find((u64{fd.scope} << 32) | fd.name);
-    u32 plain = 0;
-    u32 with_size = 0;
+    OwnDeleter best[2][2] = {};  // [told the alignment][takes the size]
     for (u32 x = latest != nullptr ? *latest : found, steps = 0; x != 0 && steps < 32; x = p->decls.data[x].prev_named, ++steps) {
         if (p->decls.data[x].scope != fd.scope || p->decls.data[x].kind != DeclKind::Function) continue;
         QualType xt = decl_type(s, x, inst);
         const Type xf = xt != 0 && !is_unresolved(s, xt) ? canonical_type(s, xt) : Type{};
-        if (xf.kind != TypeKind::Function || xf.c == 0 || canonical_type(s, s->type_lists.data[xf.b]).kind != TypeKind::Pointer) continue;
-        if (xf.c == 1) plain = x;
-        if (xf.c == 2) {
-            const Type second = canonical_type(s, s->type_lists.data[xf.b + 1]);
-            if (second.kind == TypeKind::Builtin && builtin_is_integer(second.builtin)) with_size = x;
+        if (xf.kind != TypeKind::Function || xf.c == 0 || xf.c > 3 || canonical_type(s, s->type_lists.data[xf.b]).kind != TypeKind::Pointer) continue;
+        bool sized = false;
+        QualType align_type = 0;
+        bool shape = true;
+        for (u32 k = 1; k < xf.c && shape; ++k) {
+            QualType pt = s->type_lists.data[xf.b + k];
+            const Type param = canonical_type(s, pt);
+            if (param.kind == TypeKind::Builtin && builtin_is_integer(param.builtin) && k == 1 && !sized) {
+                sized = true;
+            } else if (param.kind == TypeKind::Enum && k == xf.c - 1 && align_type == 0) {
+                align_type = pt;
+            } else {
+                shape = false;
+            }
+        }
+        if (!shape) continue;
+        OwnDeleter& slot = best[align_type != 0][sized];
+        slot = OwnDeleter{x, inst, sized, align_type};
+    }
+    // (The forms told an alignment only for a type aligned more than the allocator aligns.)
+    for (int told = over_aligned ? 1 : 0; told >= 0; --told) {
+        for (int sized = 1; sized >= 0; --sized) {
+            if (best[told][sized].fn == 0) continue;
+            *out = best[told][sized];
+            return true;
         }
     }
-    if (with_size == 0 && plain == 0) return false;
-    *fn = with_size != 0 ? with_size : plain;
-    *fn_inst = inst;
-    *sized = with_size != 0;
-    return true;
+    return false;
 }
 
 // "new T", "new T(args)", "new T{args}", "new T[n]" and "new (p) T(args)". The memory is the
@@ -13277,10 +13299,40 @@ Val new_expr(Emit* e, u32 node) {
             Str memory = temp_name(e);
             if (is_class && own_allocation(s, made, kNameOperatorNewArray)) {
                 // The class's own "operator new[](size_t)": given the size (and the cookie).
-                if (align > 16 || !body_callee(&e->typer, node, &allocator, &allocator_inst) || home_scope(p, allocator).kind != ScopeKind::Class) {
-                    return fail(e, "new of an array of a class with its own operator new[]");
+                Val alignment = {};
+                if (align > 16) {
+                    // A type aligned more than the allocator aligns: the class's form told the
+                    // alignment, "operator new[](size_t, std::align_val_t)", where it declares one.
+                    u32 found = 0;
+                    u32 found_inst = 0;
+                    Why found_why = Why::None;
+                    if (lookup_in_class(s, canonical_type(s, made).a, canonical_type(s, made).d, kNameOperatorNewArray, &found, &found_inst, &found_why, 0) == Found::Yes) {
+                        const Decl& ad = p->decls.data[found];
+                        const u32* latest = p->names.find((u64{ad.scope} << 32) | ad.name);
+                        for (u32 x = latest != nullptr ? *latest : 0, steps = 0; x != 0 && steps < 32; x = p->decls.data[x].prev_named, ++steps) {
+                            if (p->decls.data[x].scope != ad.scope || p->decls.data[x].kind != DeclKind::Function) continue;
+                            QualType xt = decl_type(s, x, found_inst);
+                            const Type xf = xt != 0 && !is_unresolved(s, xt) ? canonical_type(s, xt) : Type{};
+                            if (xf.kind == TypeKind::Function && xf.c == 2 && canonical_type(s, s->type_lists.data[xf.b + 1]).kind == TypeKind::Enum) {
+                                allocator = x;
+                                allocator_inst = found_inst;
+                                alignment.type = s->type_lists.data[xf.b + 1];
+                            }
+                        }
+                    }
+                    if (allocator != 0) {
+                        alignment.text = number_text(e, align);
+                        alignment.scalar = scalar_of(s, alignment.type);
+                    }
                 }
+                if (allocator == 0 && !body_callee(&e->typer, node, &allocator, &allocator_inst)) return fail(e, "new of an array of a class with its own operator new[]");
+                if (home_scope(p, allocator).kind != ScopeKind::Class) return fail(e, "new of an array of a class with its own operator new[]");
                 e->leading = asked;
+                if (alignment.text.len != 0) {
+                    e->call_given = &alignment;
+                    e->call_given_count = 1;
+                    e->call_type = canonical_type(s, decl_type(s, allocator, allocator_inst)).a;
+                }
                 Val made_memory = emit_call(e, node, allocator, allocator_inst, 0, false, nullptr, 0, false);
                 if (e->why != nullptr) return Val{};
                 if (made_memory.scalar.kind != kPointer) return fail(e, "new of an array of a class with its own operator new[]");
@@ -13421,6 +13473,31 @@ Str deleter_name(Module* m, QualType type) {
     return Str{reinterpret_cast<const char*>(m->scratch->base) + start, arena_pos(m->scratch) - start};
 }
 
+// The call of a class's own "operator delete[]" `d` on `memory`, given the size `bytes` and the alignment where it takes them.
+void call_own_array_delete(Emit* e, u32 node, const OwnDeleter& d, Str memory, Str bytes, u32 align) {
+    Sema* s = e->s;
+    Val given[3] = {};
+    u32 count = 0;
+    given[count].text = memory;
+    given[count].type = type_pointer(s, type_builtin(s, Builtin::Void));
+    given[count].scalar = Scalar{kPointer, 64, false};
+    ++count;
+    if (d.sized) {
+        given[count].text = bytes;
+        given[count].type = type_builtin(s, Builtin::ULongLong);
+        given[count].scalar = scalar_of(s, given[count].type);
+        ++count;
+    }
+    if (d.align_type != 0) {
+        given[count].text = number_text(e, align);
+        given[count].type = d.align_type;
+        given[count].scalar = scalar_of(s, d.align_type);
+        ++count;
+    }
+    call_given(e, node, d.fn, d.inst, type_builtin(s, Builtin::Void), given, count, Str{});
+    if (e->why == nullptr) ensure_block(e);
+}
+
 // "delete p" and "delete[] p": nothing for a null pointer; else the object is ended and its
 // memory given to the global operator delete, with the object's size for the first form.
 Val delete_expr(Emit* e, u32 node) {
@@ -13553,11 +13630,9 @@ Val delete_expr(Emit* e, u32 node) {
         }
     }
     // (An array of a class with its own operator delete[]: freed by that.)
-    u32 deleter_fn = 0;
-    u32 deleter_inst = 0;
-    bool deleter_sized = false;
+    OwnDeleter own_deleter = {};
     bool own_array = is_array && is_class && own_allocation(s, held, kNameOperatorDeleteArray);
-    if (own_array && (align > 16 || !own_array_deleter(s, held, &deleter_fn, &deleter_inst, &deleter_sized))) return fail(e, "delete of an array of a class with its own operator delete");
+    if (own_array && !own_array_deleter(s, held, align > 16, &own_deleter)) return fail(e, "delete of an array of a class with its own operator delete");
     Val pointer = through ? converted : rvalue(e, n.first);
     if (e->why != nullptr) return Val{};
     ensure_block(e);
@@ -13604,16 +13679,8 @@ Val delete_expr(Emit* e, u32 node) {
         putf(e->out, "  %.*s = mul i64 %.*s, %llu\n", S(bytes), S(length), static_cast<unsigned long long>(size));
         putf(e->out, "  %.*s = add i64 %.*s, %u\n", S(total), S(bytes), cookie);
         if (own_array) {
-            Val given[2] = {};
-            given[0].text = memory;
-            given[0].type = type_pointer(s, type_builtin(s, Builtin::Void));
-            given[0].scalar = Scalar{kPointer, 64, false};
-            given[1].text = total;
-            given[1].type = type_builtin(s, Builtin::ULongLong);
-            given[1].scalar = scalar_of(s, given[1].type);
-            call_given(e, node, deleter_fn, deleter_inst, type_builtin(s, Builtin::Void), given, deleter_sized ? 2 : 1, Str{});
+            call_own_array_delete(e, node, own_deleter, memory, total, align);
             if (e->why != nullptr) return Val{};
-            ensure_block(e);
         } else if (align > 16) {
             putf(e->out, "  call void @\"??_V@YAXPEAX_KW4align_val_t@std@@@Z\"(ptr %.*s, i64 %.*s, i64 %u)\n", S(memory), S(total), align);
             e->m->uses_delete_array_sized_aligned = true;
@@ -13622,16 +13689,8 @@ Val delete_expr(Emit* e, u32 node) {
             e->m->uses_delete_array_sized = true;
         }
     } else if (is_array && own_array) {
-        Val given[2] = {};
-        given[0].text = pointer.text;
-        given[0].type = type_pointer(s, type_builtin(s, Builtin::Void));
-        given[0].scalar = Scalar{kPointer, 64, false};
-        given[1].text = number_text(e, size);
-        given[1].type = type_builtin(s, Builtin::ULongLong);
-        given[1].scalar = scalar_of(s, given[1].type);
-        call_given(e, node, deleter_fn, deleter_inst, type_builtin(s, Builtin::Void), given, deleter_sized ? 2 : 1, Str{});
+        call_own_array_delete(e, node, own_deleter, pointer.text, number_text(e, size), align);
         if (e->why != nullptr) return Val{};
-        ensure_block(e);
     } else if (is_array) {
         if (align > 16) {
             putf(e->out, "  call void @\"??_V@YAXPEAXW4align_val_t@std@@@Z\"(ptr %.*s, i64 %u)\n", S(pointer.text), align);

@@ -4379,6 +4379,34 @@ Val member_expr(Emit* e, u32 node) {
     const Node& n = p->nodes.data[node];
     Expr typed = body_expr(&e->typer, node);
     if (typed.type == 0) return fail(e, "a member with no type");
+    if (p->lang_c && n.first != 0 && n.op == static_cast<u16>(Tok::Period) && tok_at(s, n.tok).kind == Tok::Identifier) {
+        // "v.xy", "v.s01": some lanes of an ext_vector_type vector, read.
+        Expr object = body_expr(&e->typer, n.first);
+        const Type vc = object.type != 0 && !is_unresolved(s, object.type) ? canonical_type(s, object.type) : Type{};
+        u64 element_size = 0;
+        u32 element_align = 0;
+        Why size_why = Why::None;
+        u32 picked[16] = {};
+        u32 count = 0;
+        if (vc.kind == TypeKind::Vector && sema_size_align(s, vc.a, &element_size, &element_align, &size_why) && element_size != 0 &&
+            vector_swizzle_lanes(ident_text(s, tok_at(s, n.tok).ident), static_cast<u32>(vc.b / element_size), picked, &count)) {
+            Val a = rvalue(e, n.first);
+            if (e->why != nullptr) return Val{};
+            Val v = {};
+            v.type = typed.type;
+            v.scalar = scalar_of(s, typed.type);
+            ensure_block(e);
+            v.text = temp_name(e);
+            if (count == 1) {
+                putf(e->out, "  %.*s = extractelement %s %.*s, i64 %u\n", S(v.text), reg_type(a.scalar), S(a.text), picked[0]);
+                return v;
+            }
+            putf(e->out, "  %.*s = shufflevector %s %.*s, %s poison, <%u x i32> <", S(v.text), reg_type(a.scalar), S(a.text), reg_type(a.scalar), count);
+            for (u32 i = 0; i < count; ++i) putf(e->out, "%si32 %u", i != 0 ? ", " : "", picked[i]);
+            put(e->out, str_lit(">\n"));
+            return v;
+        }
+    }
     u32 decl = 0;
     u32 inst = 0;
     if (!body_member(&e->typer, node, &decl, &inst)) return fail(e, "a member that is not decided");
@@ -19565,10 +19593,7 @@ void declare_local_inner(Emit* e, u32 decl, bool made_now) {
     }
     if (in->kind == NodeKind::ParenInit || in->kind == NodeKind::InitList) {
         if (canonical_type(s, type).kind == TypeKind::Array) {
-            if (in->kind != NodeKind::InitList) {
-                fail(e, "an array with an initializer in parentheses");
-                return;
-            }
+            // ("T a[2](x, y)": as "T a[2]{x, y}", C++20's parenthesized initialization of an aggregate.)
             char* array_slot = static_cast<char*>(arena_push(e->scratch, 16, 1));
             int array_len = std::snprintf(array_slot, 16, "%%v%u", decl);
             array_into(e, init, Str{array_slot, static_cast<u64>(array_len)}, type);

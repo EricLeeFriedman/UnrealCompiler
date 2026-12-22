@@ -48,6 +48,29 @@ u32 skip_attribute(const Sema* s, u32 tok, u32 end) {
 
 Str ident_text(const Sema* s, u32 ident) { return strtab_get(&s->p->pp->session->idents, StrId{ident}); }
 
+// The lanes "v.xyzw", "v.rgba" or "v.s0f" (hex digits) name of an ext_vector_type vector of `lanes` lanes:
+// how many, and which, up to 16. False where the name is not one of those forms.
+bool vector_swizzle_lanes(Str name, u32 lanes, u32* picked, u32* count) {
+    *count = 0;
+    if (name.len == 0 || name.len > 16) return false;
+    u64 at = 0;
+    bool hex = name.data[0] == 's' || name.data[0] == 'S';
+    if (hex) ++at;
+    if (at >= name.len) return false;
+    for (; at < name.len; ++at) {
+        char ch = name.data[at];
+        u32 lane = 99;
+        if (hex) {
+            lane = ch >= '0' && ch <= '9' ? static_cast<u32>(ch - '0') : ch >= 'a' && ch <= 'f' ? static_cast<u32>(ch - 'a' + 10) : ch >= 'A' && ch <= 'F' ? static_cast<u32>(ch - 'A' + 10) : 99;
+        } else {
+            lane = ch == 'x' || ch == 'r' ? 0 : ch == 'y' || ch == 'g' ? 1 : ch == 'z' || ch == 'b' ? 2 : ch == 'w' || ch == 'a' ? 3 : 99;
+        }
+        if (lane >= lanes) return false;
+        picked[(*count)++] = lane;
+    }
+    return *count != 0;
+}
+
 bool token_integer(const Sema* s, u32 tok, u64* out) {
     const PpToken& t = tok_at(s, tok);
     if (t.kind != Tok::Number) return false;

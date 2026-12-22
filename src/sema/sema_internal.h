@@ -1205,6 +1205,8 @@ bool same_inst_args(Sema* s, u32 x, u32 y);
 // Attributes at `tok` ([[...]], __declspec, __attribute__, alignas): the token after them.
 u32 skip_attribute(const Sema* s, u32 tok, u32 end);
 Str ident_text(const Sema* s, u32 ident);
+// The lanes of an ext_vector_type vector that "v.xy" or "v.s01" names (up to 16): false if the name is neither.
+bool vector_swizzle_lanes(Str name, u32 lanes, u32* picked, u32* count);
 // The number a Number token spells, if it is a plain integer.
 bool token_integer(const Sema* s, u32 tok, u64* out);
 

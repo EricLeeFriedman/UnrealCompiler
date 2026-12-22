@@ -1,0 +1,7 @@
+struct M { M() = default; M(M&&) = default; M(const M&) = delete; M& operator=(M&&) = default; };
+struct C { C() = default; C(const C&) = default; };
+template <class T> T declv();
+template <class A, class B> constexpr int ok() { return requires { false ? declv<A>() : declv<B>(); } ? 1 : 0; }
+int run() {
+  return ok<const M&, M>() * 100000 + ok<M&, M>() * 10000 + ok<M&&, M>() * 1000 + ok<M, M>() * 100 + ok<const C&, C>() * 10 + ok<C&, const C>();
+}

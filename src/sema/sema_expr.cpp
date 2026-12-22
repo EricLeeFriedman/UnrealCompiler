@@ -5089,6 +5089,29 @@ bool member_decl(Typer* t, const Node& n, u32* decl, u32* inst, u32* quals, u8* 
 }
 
 Expr member_expr(Typer* t, const Node& n, u32 depth) {
+    {
+        // "v.xy", "v.s01": some lanes of an ext_vector_type vector (a single one is its element).
+        Sema* sw = t->s;
+        const Parser* pw = sw->p;
+        if (!pw->lang_c || n.first == 0 || n.op != static_cast<u16>(Tok::Period)) goto not_swizzle;
+        {
+            Expr object = type_expr(t, n.first, 0);
+            if (object.type == 0 || is_unresolved(sw, object.type)) goto not_swizzle;
+            const Type vc = canonical_type(sw, object.type);
+            if (vc.kind != TypeKind::Vector || tok_at(sw, n.tok).kind != Tok::Identifier) goto not_swizzle;
+            u64 element_size = 0;
+            u32 element_align = 0;
+            Why size_why = Why::None;
+            if (!sema_size_align(sw, vc.a, &element_size, &element_align, &size_why) || element_size == 0) goto not_swizzle;
+            u32 picked[16] = {};
+            u32 count = 0;
+            if (!vector_swizzle_lanes(ident_text(sw, tok_at(sw, n.tok).ident), static_cast<u32>(vc.b / element_size), picked, &count)) goto not_swizzle;
+            if (count == 1) return prvalue(vc.a);
+            return prvalue(type_vector(sw, vc.a, static_cast<u32>(count * element_size)));
+        }
+    }
+not_swizzle:
+
     Sema* s = t->s;
     u32 decl = 0;
     u32 inst = 0;
@@ -6182,11 +6205,17 @@ static Expr list_argument(Typer* t, u32 node, u32 depth) {
             list.list_lists = 0;
             PackUse use = {};
             if (!body_pack_use(t, item, &use)) return Expr{};
-            for (u32 k = 0; k < use.count && (items + k == 0 || (uniform && k < 16)); ++k) {
+            for (u32 k = 0; k < use.count && (items + k == 0 || (uniform && k < 16) || (recorded == items + k && recorded < 8)); ++k) {
                 u32 before = body_pack_begin(t, use, k);
                 Expr one = type_expr(t, p->nodes.data[item].first, depth + 1);
                 body_pack_end(t, use, before);
                 QualType type = one.type != 0 && !is_unresolved(s, one.type) ? canonical(s, one.type) & ~kQualMask : 0;
+                // (Each element's type, as for an initializer written out: the list's class is judged by them, "chk<T>({std::forward<A>(a)...})".)
+                if (recorded == items + k && recorded < 8 && type != 0 && !one.is_list && one.bit_width == 0 && canonical_type(s, type).builtin != Builtin::Void) {
+                    QualType held = canonical(s, one.type);
+                    if (one.is_null) nulls = static_cast<u8>(nulls | (1u << recorded));
+                    elems[recorded++] = one.category != kPrvalue ? type_reference(s, held, one.category == kXvalue) : held;
+                }
                 if (items + k == 0) {
                     if (type != 0) list.type = type;
                 } else if (type == 0 || type != list.type) {
@@ -12081,6 +12110,26 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
                     canonical_type(s, canonical_type(s, e.type).b).kind == TypeKind::Closure) {
                     return 1;
                 }
+                if (e.type == 0 || is_unresolved(s, e.type)) {
+                    // (Of a generic lambda's, a template: no one function to take the address of.)
+                    const Node operand = p->nodes.data[n.first];
+                    QualType qualifier = 0;
+                    bool is_namespace = false;
+                    Why why = Why::None;
+                    if (operand.extra != 0 && operand.tok >= operand.extra + 2 && tok_is(s, operand.tok - 1, Tok::ColonColon) &&
+                        read_qualifier(s, operand.extra, operand.tok - 1, t->env, &qualifier, &is_namespace, &why) && !is_namespace && qualifier != 0 &&
+                        !is_unresolved(s, qualifier) && canonical_type(s, qualifier).kind == TypeKind::Closure) {
+                        const Node& lambda = p->nodes.data[canonical_type(s, qualifier).a];
+                        bool generic = false;
+                        for (u32 param = lambda.ref, i = 0; param != 0 && i < lambda.op; param = p->decls.data[param].next, ++i) {
+                            QualType type = expr_decl_type(s, param, t->body_inst != 0 ? t->env.inst : 0);
+                            if (type == 0 || is_unresolved(s, type)) generic = true;
+                        }
+                        u32 after = skip_group(s, lambda.tok, p->toks.count);
+                        if (after < p->toks.count && tok_is(s, after, Tok::Less)) generic = true;
+                        if (generic) return 0;
+                    }
+                }
             }
             int all = 1;
             for (u32 child = n.first; child != 0; child = p->nodes.data[child].next) {
@@ -12263,6 +12312,11 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
                 // (One argument that is a pack, "T(as...)", is as many as its elements: a
                 // constructor call, not a cast.)
                 bool several = operand != 0 && (p->nodes.data[operand].next != 0 || p->nodes.data[operand].kind == NodeKind::Pack);
+                if (target != 0 && !is_unresolved(s, target) && operand == 0 && !listed && canonical_type(s, target).kind == TypeKind::Closure) {
+                    // "Fn()" of a lambda's closure: made where it captures nothing (C++20).
+                    const Type closure = canonical_type(s, target);
+                    return !p->lang_c && lambda_captures_nothing(s, closure.a) ? 1 : -1;
+                }
                 if (target != 0 && !is_unresolved(s, target) && canonical_type(s, target).kind == TypeKind::Record && !listed &&
                     (operand == 0 || several)) {
                     int all = 1;
@@ -12550,7 +12604,9 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
                     return 0;
                 }
             }
-            if (type_expr(t, node, 0).type != 0) return 1;
+            Expr whole = type_expr(t, node, 0);
+            if (t->invalid) return 0;
+            if (whole.type != 0) return 1;
             u32 yes = p->nodes.data[n.first].next;
             u32 no = yes != 0 ? p->nodes.data[yes].next : 0;
             if (no == 0) return -1;

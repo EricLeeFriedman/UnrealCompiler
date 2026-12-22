@@ -4654,6 +4654,11 @@ static u32 pick_arrow(Sema* s, u32 found, u32* inst, u32 quals, bool* certain) {
     for (u32 x = d.prev_named; x != 0; x = p->decls.data[x].prev_named) {
         if (p->decls.data[x].scope == d.scope) return 0;  // (more than one)
     }
+    // "S* operator->(this S& self)": the only one, taking the object as its parameter.
+    if (d.kind == DeclKind::Function && has_explicit_object_param(p, found)) {
+        *certain = true;
+        return found;
+    }
     if (d.kind != DeclKind::FunctionTemplate || d.target == 0 || p->decls.data[d.target].kind != DeclKind::Function) return 0;
     u32 made = 0;
     if (deduce_call(s, found, *inst, nullptr, 0, nullptr, 0, &made) != 1) return 0;
@@ -11281,6 +11286,13 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
                     !(site_scope.flags & kScopeTemplated) && t->body_inst == 0) {
                     function = t->function;
                 }
+                if (function == 0 && inside == 0 && site.kind == DeclKind::Typedef && site_scope.kind == ScopeKind::Namespace && !(site.flags & kDeclLocal) &&
+                    (site.flags & kDeclTemplated) && !(site_scope.flags & kScopeTemplated)) {
+                    // (Or an alias template's, "template <class T> using L = decltype([] { ... });": each
+                    // instance's lambda is a class of its own, which cl.exe numbers by when it first needs
+                    // it. Ours is told apart by the instance and is this object file's alone.)
+                    function = t->function;
+                }
                 if (function == 0 && inside != 0) {
                     // (A lambda in the body of one in such an initializer: named, as that one is,
                     // with the variable, counted through its whole initializer.)
@@ -12335,6 +12347,8 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
                         const Type pointee = canonical_type(s, lc.a);
                         if (pointee.kind == TypeKind::Builtin && pointee.builtin == Builtin::Void) return 0;
                     }
+                    // ("++b", "b++" and "--b" of a bool in a requirement: ill-formed since C++17, "weakly_incrementable<bool>".)
+                    if (!two && lc.kind == TypeKind::Builtin && lc.builtin == Builtin::Bool && (op == Tok::PlusPlus || op == Tok::MinusMinus)) return 0;
                 }
             }
             if (e.type == 0 && n.kind == NodeKind::Subscript) {
@@ -12589,6 +12603,7 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
                 // (A class with no constructor of its own, one value: its first member made from it, C++20; not where it
                 // has none or the value does not convert: "X(1)" of an empty class.)
                 if (made == Overload::Chosen && made_result.implicit == kImplicitAggregate && class_constructible_from(s, canonical(s, written) & ~kQualMask, from) == 0) return 0;
+                if (made == Overload::Chosen && by_value_copy_impossible(s, made_result, &from, 1)) return 0;
                 if (made == Overload::Chosen) return 1;
                 if (made == Overload::None) return 0;
             }

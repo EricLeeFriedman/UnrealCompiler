@@ -450,6 +450,7 @@ Sema/pragma-pack-6.c
 Sema/redefinition-same-header.c
 Sema/return-non-void.c
 Sema/return-silent.c
+Sema/self-comparison.c
 Sema/source_location.c
 Sema/struct-cast.c
 Sema/suppress-deprecated.c

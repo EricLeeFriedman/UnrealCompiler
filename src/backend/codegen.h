@@ -74,6 +74,8 @@ struct BlockLabel {
 UC_ASSERT_PLAIN_DATA(BlockLabel);
 
 struct Codegen {
+    bool no_handlers;  // set by the caller: a function that handles exceptions is generated without its
+                       // handlers, for a place where nothing unwinds. Else it is not generated.
     Arena arenas[9];  // one for each table, so each grows in place
     Array<u8> code;
     Array<CodeReloc> relocs;
@@ -88,6 +90,7 @@ struct Codegen {
     Arena misc;
     Arena scratch;         // what one function needs; empty between functions
     Arena body_code, prologue_code;  // the function being generated, before its parts are joined
+    Array<u16> intrinsics;           // by symbol: the intrinsic it is (cg_intrinsic.cpp), or 0
     Array<BlockLabel> taken_blocks;  // whose address something in the module is (offset: not used)
 };
 UC_ASSERT_PLAIN_DATA(Codegen);

@@ -52,6 +52,7 @@ void visit_uses(FnCg* c, const Inst& inst, Visit visit) {
         case OP_CALL: case OP_INVOKE: {
             const CallWords* call = reinterpret_cast<const CallWords*>(x + inst.a);
             const CallArg* args = reinterpret_cast<const CallArg*>(x + inst.a + CALL_WORDS);
+            if (intrinsic_ignores_arguments(called_intrinsic(c, call))) break;
             visit(call->callee, USE_PLAIN);
             for (u32 k = 0; k < call->arg_count; k++) visit(args[k].value, USE_PLAIN);
             break;
@@ -175,6 +176,7 @@ struct Analysis {
     Array<Loop> loops;
     u32* address_uses;  // by instruction: how many of its uses are as the address of a load or store
     u32* only_user;     // by instruction: the last instruction seen to use it (its only one when uses is 1)
+    u8* index_depth;    // by instruction: how many registers the addresses it is folded into take for their indexes
     u32* access_type;   // by alloca: the type it is loaded and stored as; ~0: not only loaded and stored whole
 };
 
@@ -328,6 +330,11 @@ void fold_addresses(Analysis* an) {
             if (!is_value(base) && op_kind(base) != OPK_GLOBAL) continue;
             if (!in_use && is_value(base)) continue;  // (lazy_addresses looks again, with the allocas known)
             if (op_kind(base) == OPK_GLOBAL && !symbol_is_plain(c, op_payload(base))) continue;
+            // (An address made of many would want more registers at once than there are.)
+            constexpr u32 MOST_INDEXES = 2;
+            u32 indexes = an->index_depth[i] + (index != 0);
+            if (indexes > MOST_INDEXES) continue;
+            if (in_use && is_value(base)) an->index_depth[op_payload(base) - 1] = max_of(an->index_depth[op_payload(base) - 1], static_cast<u8>(indexes));
             v->flags |= in_use ? VF_FOLDED : VF_LAZY;
             u8 log2 = scale == 8 ? 3 : scale == 4 ? 2 : scale == 2 ? 1 : 0;
             v->var = c->folds.push(Fold{base, index, static_cast<i32>(disp), index ? log2 : u8{0}, {}});
@@ -565,6 +572,7 @@ void analyze(FnCg* c) {
     c->block_of = push_array<u32>(c->scratch, n);
     an.address_uses = push_array_zero<u32>(c->scratch, n);
     an.only_user = push_array_zero<u32>(c->scratch, n);
+    an.index_depth = push_array_zero<u8>(c->scratch, n);
     an.access_type = push_array_zero<u32>(c->scratch, n);
     c->folds.init(c->scratch);
     c->folds.push(Fold{});

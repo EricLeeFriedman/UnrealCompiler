@@ -387,12 +387,20 @@ bool returns_in_memory(FnCg* c, TypeId t);
 
 // ---- intrinsics (cg_intrinsic.cpp, cg_x86.cpp) ----------------------------------------------------
 
-// Calls of functions named llvm.*
-void gen_intrinsic(FnCg* c, u32 i, const Inst& inst, const CallWords* call, const CallArg* args, Str name);
-bool gen_x86_intrinsic(FnCg* c, u32 i, const Inst& inst, const CallWords* call, const CallArg* args, Str name);
+// Fills Codegen::intrinsics: which symbols are functions named llvm.*, and which each one is.
+void find_intrinsics(const Module* m, Codegen* cg);
+// Of a call: the intrinsic it calls, or 0.
+inline u32 called_intrinsic(const FnCg* c, const CallWords* call) {
+    return op_kind(call->callee) == OPK_GLOBAL ? c->cg->intrinsics.data[op_payload(call->callee)] : 0;
+}
+void gen_intrinsic(FnCg* c, u32 i, const Inst& inst, const CallWords* call, const CallArg* args, u32 which);
+bool gen_x86_intrinsic(FnCg* c, u32 i, const Inst& inst, const CallWords* call, const CallArg* args, u32 entry);
+u32 find_x86_intrinsic(Str name);  // `name` is what comes after "llvm.x86."; ~0: not one we generate
 void gen_inline_asm(FnCg* c, u32 i, const Inst& inst, const CallWords* call, const CallArg* args, Str text);
 // True for an intrinsic that turns into a call of a library function, or may.
-bool intrinsic_calls(Str name);
+bool intrinsic_calls(u32 which);
+// True for one that does nothing with its arguments, which are then not uses.
+bool intrinsic_ignores_arguments(u32 which);
 
 // ---- the function (codegen.cpp) -------------------------------------------------------------------
 

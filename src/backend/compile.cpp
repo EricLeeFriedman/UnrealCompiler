@@ -81,10 +81,15 @@ int compile_main(bool stubs, int argc, char** argv, Module* m, Arena* files, Are
         fprintf(stderr, "ucc-backend: cannot reserve memory\n");
         return 1;
     }
+    if (!stubs && argc > 0 && strcmp(argv[0], "--no-handlers") == 0) {
+        cg->no_handlers = true;
+        argc--;
+        argv++;
+    }
     int status = 0;
     for (int i = 0; i < argc; i += 3) {
         if (i + 2 >= argc || strcmp(argv[i + 1], "-o") != 0) {
-            fprintf(stderr, "usage: ucc-backend %s <module.ll> -o <out.obj> [<module.ll> -o <out.obj> ...]\n", stubs ? "object-stubs" : "compile");
+            fprintf(stderr, "usage: ucc-backend %s%s <module.ll> -o <out.obj> [<module.ll> -o <out.obj> ...]\n", stubs ? "object-stubs" : "compile", stubs ? "" : " [--no-handlers]");
             status = 1;
             break;
         }

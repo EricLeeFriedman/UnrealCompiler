@@ -25,7 +25,8 @@ enum X86Shape : u8 {
     XI_CRC,
     XI_PS2PH,
     XI_BYTES,  // an instruction without operands: its bytes, first one highest
-    XI_ZERO,   // waiting instructions, which need not wait
+    XI_UMONITOR,
+    XI_WAIT,   // tpause, umwait: (what to do, the deadline's high half, its low half), and whether it passed
 };
 
 struct X86Entry {
@@ -81,7 +82,7 @@ constexpr X86Entry X86_ENTRIES[] = {
     {"sse2.ucomilt.sd", XI_COMPARE_DOUBLE, P_OLT}, {"sse2.ucomile.sd", XI_COMPARE_DOUBLE, P_OLE}, {"sse2.ucomigt.sd", XI_COMPARE_DOUBLE, P_OGT},
     {"sse2.ucomige.sd", XI_COMPARE_DOUBLE, P_OGE}, {"sse2.ucomineq.sd", XI_COMPARE_DOUBLE, P_UNE}, {"sse41.ptestz", XI_PTESTZ, 0},
     {"addcarry.32", XI_ADDCARRY, 0}, {"addcarry.64", XI_ADDCARRY, 0}, {"subborrow.32", XI_SUBBORROW, 0}, {"subborrow.64", XI_SUBBORROW, 0},
-    {"rdtsc", XI_RDTSC, 0}, {"sse.stmxcsr", XI_STMXCSR, 0}, {"sse.ldmxcsr", XI_LDMXCSR, 0}, {"tpause", XI_ZERO, 0}, {"umwait", XI_ZERO, 0},
+    {"rdtsc", XI_RDTSC, 0}, {"sse.stmxcsr", XI_STMXCSR, 0}, {"sse.ldmxcsr", XI_LDMXCSR, 0}, {"umonitor", XI_UMONITOR, 0}, {"tpause", XI_WAIT, E_66 | E_0F | 0xAE}, {"umwait", XI_WAIT, E_F2 | E_0F | 0xAE},
     {"sse42.crc32.32.8", XI_CRC, E_F2 | E_0F38 | 0xF0 | E_BRM}, {"sse42.crc32.32.32", XI_CRC, E_F2 | E_0F38 | 0xF1},
     {"sse42.crc32.64.64", XI_CRC, E_F2 | E_0F38 | 0xF1 | E_W}, {"sse.sfence", XI_BYTES, 0x0FAEF8}, {"sse2.lfence", XI_BYTES, 0x0FAEE8},
     {"sse2.mfence", XI_BYTES, 0x0FAEF0}, {"sse2.pause", XI_BYTES, 0xF390}, {"sse2.clflush", XI_CLFLUSH, 0}, {"vcvtps2ph.128", XI_PS2PH, 0},
@@ -89,16 +90,16 @@ constexpr X86Entry X86_ENTRIES[] = {
 
 }  // namespace
 
-bool gen_x86_intrinsic(FnCg* c, u32 i, const Inst& inst, const CallWords* call, const CallArg* args, Str name) {
-    Asm* a = &c->a;
-    const X86Entry* e = nullptr;
-    for (const X86Entry& entry : X86_ENTRIES) {
-        if (name_is(name, entry.name)) {
-            e = &entry;
-            break;
-        }
+u32 find_x86_intrinsic(Str name) {
+    for (u32 k = 0; k < sizeof(X86_ENTRIES) / sizeof(X86_ENTRIES[0]); k++) {
+        if (name_is(name, X86_ENTRIES[k].name)) return k;
     }
-    if (!e) return false;
+    return ~0u;
+}
+
+bool gen_x86_intrinsic(FnCg* c, u32 i, const Inst& inst, const CallWords* call, const CallArg* args, u32 entry) {
+    Asm* a = &c->a;
+    const X86Entry* e = &X86_ENTRIES[entry];
     auto consume_all = [&]() {
         for (u32 k = 0; k < call->arg_count; k++) consume(c, args[k].value);
     };
@@ -245,14 +246,27 @@ bool gen_x86_intrinsic(FnCg* c, u32 i, const Inst& inst, const CallWords* call, 
             x_bytes(a, bytes, n);
             return true;
         }
-        default: {
+        case XI_UMONITOR:
+            x_rr(a, E_F3 | E_0F | 0xAE, 6, use_reg(c, args[0].value, args[0].type));
             consume_all();
-            if (inst.type == T_VOID) return true;
+            return true;
+        case XI_WAIT: {
+            Reg how = use_reg(c, args[0].value, args[0].type);
+            if (how == RAX || how == RDX) {
+                mov_rr(a, 4, SCRATCH, how);
+                how = SCRATCH;
+            }
+            load_fixed(c, RDX, args[1].value, args[1].type);
+            load_fixed(c, RAX, args[2].value, args[2].type);
+            x_rr(a, e->code, 6, how);
+            consume_all();
             Reg to = def_reg(c, i);
-            mov_ri(a, to, 0);
-            def_done(c, i);
+            setcc(a, CC_B, to);
+            x_rr(a, X_MOVZX8, to, to);
+            def_done(c, i, VF_ZX);
             return true;
         }
+        default: return false;
     }
 }
 

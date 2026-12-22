@@ -37,7 +37,8 @@ LLVM_BACKENDS = {"llvm-O0": "-O0", "llvm-O1": "-O1", "llvm-O2": "-O2"}
 PRINTED_BACKENDS = {"printed-O0": "llvm-O0", "printed-O2": "llvm-O2"}
 # Our interpreter (src/backend/interp.cpp): the "object" is the module itself, which ucc-objrun runs.
 INTERP_BACKEND = "interp"
-# Our own backend (src/backend/codegen.cpp), by `ucc-backend compile`.
+# Our own backend (src/backend/codegen.cpp), by `ucc-backend compile`. Nothing unwinds in
+# ucc-objrun, so functions that would handle an exception are made without their handlers.
 OUR_BACKEND = "ours"
 REFUSED, UNSUPPORTED = 120, 121
 
@@ -109,7 +110,7 @@ def compile_module(backend, ll_path, obj_path, clang="clang", timeout=600):
                     f.write(adapted)
         command = [clang, f"--target={TRIPLE}", "-c", LLVM_BACKENDS[backend], "-w", "-x", "ir", source, "-o", obj_path]
     elif backend == OUR_BACKEND:
-        command = [default_ucc_backend(), "compile", ll_path, "-o", obj_path]
+        command = [default_ucc_backend(), "compile", "--no-handlers", ll_path, "-o", obj_path]
     else:
         command = [part.replace("{in}", ll_path).replace("{out}", obj_path) for part in shlex.split(backend, posix=os.name != "nt")]
         if not any("{in}" in part for part in shlex.split(backend, posix=os.name != "nt")):

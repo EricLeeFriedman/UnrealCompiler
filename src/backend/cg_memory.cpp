@@ -237,7 +237,8 @@ Mem address_add(FnCg* c, Mem m, i32 disp, Reg index, u8 scale) {
         m.scale = scale;
         return m;
     }
-    Reg r = take_g(c);
+    // (A register this instruction took for the address so far is done with once it is read.)
+    Reg r = m.base != NO_REG && (c->taken & reg_bit(m.base)) && !c->owner[m.base] ? m.base : take_g(c);
     lea(&c->a, r, m);
     return mem_index(r, index, scale, 0);
 }

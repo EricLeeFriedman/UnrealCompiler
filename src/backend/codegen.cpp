@@ -1224,11 +1224,13 @@ void codegen_reset(Codegen* cg) {
     cg->externs.init(&cg->arenas[7]);
     cg->labels.init(&cg->arenas[8]);
     cg->taken_blocks.init(&cg->misc);
+    cg->intrinsics.init(&cg->misc);
     cg->pool_index.init(&cg->misc);
 }
 
 bool codegen_module(Codegen* cg, Module* m, CodegenError* error) {
     find_address_taken_blocks(m, cg);
+    find_intrinsics(m, cg);
     FnCg keep = {};
     for (u32 i = 1; i < m->functions.count; i++) {
         if (!gen_function(cg, m, i, &keep, error)) return false;

@@ -249,7 +249,8 @@ void gen_fp_binary(FnCg* c, u32 i, const Inst& inst) {
 
 void gen_fneg(FnCg* c, u32 i, const Inst& inst) {
     Asm* a = &c->a;
-    const TyInfo ti = type_info(c, inst.type);
+    // (Of a vector in a register as well.)
+    const TyInfo ti = type_info(c, is_vector(c, inst.type) ? c->m->types[inst.type].elem : inst.type);
     u64 signs[2] = {};
     signs[0] = signs[1] = ti.kind == TY_DOUBLE ? 0x8000000000000000 : ti.kind == TY_FLOAT ? 0x8000000080000000 : 0x8000800080008000;
     Reg x = use_reg(c, inst.a, inst.type);

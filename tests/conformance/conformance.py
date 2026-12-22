@@ -1192,17 +1192,18 @@ def mixed_pieces(args, folder, modules):
 
 
 # `asm "text", "constraints"` in a call, with the words that may stand before the text.
+# The backends that are ours: neither has a reader of assembly text.
+OUR_OWN = (backends.INTERP_BACKEND, backends.OUR_BACKEND)
 ASSEMBLY = re.compile(r'\basm\s+(?:(?:sideeffect|alignstack|inteldialect|unwind)\s+)*"([^"]*)"')
 # The assembly the interpreter does itself: none (clang's way to hide a value from the optimiser) and `nop`.
 ASSEMBLY_INTERPRETED = ("", "nop")
 
 
 def assembly_pieces(args, folder, modules):
-    """[(module path, backend)] for the interpreter: what it runs is IR, and the text of inline
-    assembly is the machine's own, which no reading of the IR gives a meaning to. So a function
+    """[(module path, backend)] for the interpreter and our code generator: they work on IR, and the
+    text of inline assembly is the machine's own, which no reading of the IR gives a meaning to. So a function
     that holds assembly with text is compiled by the reference backend, in a module of its own
-    (tools/backend/split_module.py), and the interpreter runs everything else of the program and
-    calls it. A module with no such function, or whose function cannot move, stays whole."""
+    (tools/backend/split_module.py), and ours does everything else of the program and calls it. A module with no such function, or whose function cannot move, stays whole."""
     pieces = []
     for i, path in enumerate(modules):
         text = open(path, encoding="utf-8", errors="surrogateescape", newline="").read()
@@ -1233,9 +1234,9 @@ def differential(args, folder, modules, entry=None, extra_objects=()):
     """(status, detail) for the modules (paths in `folder`) built by both backends and run."""
     status, detail = compare_backends(args, folder, modules, entry, extra_objects)
     other = {"llvm-O2": "llvm-O0", "llvm-O0": "llvm-O2"}.get(args.reference)
-    if status in ("pass", "not-counted") or args.candidate != backends.INTERP_BACKEND or not other:
+    if status in ("pass", "not-counted") or args.candidate not in OUR_OWN or not other:
         return status, detail
-    # The interpreter did something else than the reference. Before that counts against it, LLVM is
+    # Our backend did something else than the reference. Before that counts against it, LLVM is
     # asked again at its other level: a program LLVM's own two levels run differently (it relies
     # on undefined behaviour, or on what an optimizer removes) has no one right answer to miss.
     second = argparse.Namespace(**vars(args))
@@ -1258,7 +1259,7 @@ def compare_backends(args, folder, modules, entry=None, extra_objects=(), tag=""
             pieces, status, detail = mixed_pieces(args, folder, modules)
             if status:
                 return status, detail
-        elif side == "cand" and args.candidate == backends.INTERP_BACKEND:
+        elif side == "cand" and args.candidate in OUR_OWN:
             pieces = assembly_pieces(args, folder, modules)
         for i, (module, piece_backend) in enumerate(pieces):
             obj = os.path.join(folder, f"{tag}{side}{i}.obj")
@@ -1572,7 +1573,7 @@ def run_program_test(args, relative):
 
 def backend_candidate_name(args):
     mixed = "mixed." if args.mixed else ""
-    if args.candidate in backends.LLVM_BACKENDS or args.candidate in backends.PRINTED_BACKENDS or args.candidate == backends.INTERP_BACKEND:
+    if args.candidate in backends.LLVM_BACKENDS or args.candidate in backends.PRINTED_BACKENDS or args.candidate in OUR_OWN:
         return mixed + args.candidate
     if not args.candidate_name:
         sys.exit("conformance.py: a --candidate that is a command needs --candidate-name (its baseline's name)")

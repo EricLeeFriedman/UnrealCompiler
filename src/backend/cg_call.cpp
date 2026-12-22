@@ -159,8 +159,8 @@ u32 outgoing_size(FnCg* c) {
                 const CallWords* call = reinterpret_cast<const CallWords*>(c->extra + inst.a);
                 const CallArg* args = reinterpret_cast<const CallArg*>(c->extra + inst.a + CALL_WORDS);
                 if (op_kind(call->callee) == OPK_CONST && m->consts[op_payload(call->callee)].kind == CK_ASM) break;
-                if (op_kind(call->callee) == OPK_GLOBAL && name_starts(symbol_name(m, op_payload(call->callee)), "llvm.")) {
-                    calls |= intrinsic_calls(symbol_name(m, op_payload(call->callee)));
+                if (u32 which = called_intrinsic(c, call)) {
+                    calls |= intrinsic_calls(which);
                     break;
                 }
                 calls = true;
@@ -200,8 +200,8 @@ void gen_call(FnCg* c, u32 i, const Inst& inst) {
         gen_inline_asm(c, i, inst, call, args, m->asms[static_cast<u32>(m->consts[op_payload(call->callee)].bits)]);
         return;
     }
-    if (op_kind(call->callee) == OPK_GLOBAL && name_starts(symbol_name(m, op_payload(call->callee)), "llvm.")) {
-        gen_intrinsic(c, i, inst, call, args, symbol_name(m, op_payload(call->callee)));
+    if (u32 which = called_intrinsic(c, call)) {
+        gen_intrinsic(c, i, inst, call, args, which);
         return;
     }
     if (const char* why = convention_not_done(c, call->cconv, call->fn_type)) {
@@ -467,7 +467,7 @@ void gen_arguments(FnCg* c) {
         cg_fail(c, "%s", why);
         return;
     }
-    if (c->f->personality) cg_fail(c, "a function with an exception handler");
+    if (c->f->personality && !c->cg->no_handlers) cg_fail(c, "a function with an exception handler");
     c->saves_arguments = m->types[symbol.type].flags & TYF_VARARG;
     Array<Part> parts = {};
     parts.init(c->scratch);

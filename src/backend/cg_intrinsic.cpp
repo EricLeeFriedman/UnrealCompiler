@@ -63,21 +63,27 @@ constexpr Entry ENTRIES[] = {
     {"vector.reduce.smin", IN_REDUCE, LN_SMIN}, {"vector.reduce.umax", IN_REDUCE, LN_UMAX}, {"vector.reduce.umin", IN_REDUCE, LN_UMIN},
 };
 
+// A value of Codegen::intrinsics: 0 (not an intrinsic), one more than an entry of ENTRIES, X86_FIRST
+// plus an entry of cg_x86.cpp's table, or NOT_KNOWN.
+constexpr u32 X86_FIRST = 0x1000, NOT_KNOWN = 0xFFFF;
+
 // (The longest name that fits: "round" is not "roundeven", but "va_start.p0" is "va_start".)
-Entry find_entry(Str name) {
-    Entry found = {};
+u32 find_entry(Str name) {
+    u32 found = NOT_KNOWN;
     u64 found_len = 0;
-    for (const Entry& e : ENTRIES) {
-        u64 len = strlen(e.name);
-        if (name.len - 5 < len || memcmp(name.data + 5, e.name, len) != 0) continue;
-        if (name.len - 5 != len && name.data[5 + len] != '.') continue;
+    for (u32 k = 0; k < sizeof(ENTRIES) / sizeof(ENTRIES[0]); k++) {
+        u64 len = strlen(ENTRIES[k].name);
+        if (name.len < len || memcmp(name.data, ENTRIES[k].name, len) != 0) continue;
+        if (name.len != len && name.data[len] != '.') continue;
         if (len > found_len) {
-            found = e;
+            found = k + 1;
             found_len = len;
         }
     }
     return found;
 }
+
+Entry entry_of(u32 which) { return which && which < X86_FIRST ? ENTRIES[which - 1] : Entry{}; }
 
 // A call of a C function with arguments that each fit a general register.
 void call_library(FnCg* c, const char* name, const CallArg* args, u32 count) {
@@ -287,9 +293,30 @@ void gen_sjlj_setjmp(FnCg* c, u32 i, const CallArg* args) {
 
 }  // namespace
 
-bool intrinsic_calls(Str name) {
-    if (name_starts(name, "llvm.x86.")) return false;
-    const Entry e = find_entry(name);
+void find_intrinsics(const Module* m, Codegen* cg) {
+    for (u32 k = 0; k < m->symbols.count; k++) {
+        const Symbol& s = m->symbols.data[k];
+        u32 which = 0;
+        if (s.kind == SYM_FUNCTION && !(s.flags & SF_DEFINED)) {
+            Str name = symbol_name(m, k);
+            if (name_starts(name, "llvm.x86.")) {
+                u32 entry = find_x86_intrinsic(Str{name.data + 9, name.len - 9});
+                which = entry == ~0u ? NOT_KNOWN : X86_FIRST + entry;
+            } else if (name_starts(name, "llvm.")) {
+                which = find_entry(Str{name.data + 5, name.len - 5});
+            }
+        }
+        cg->intrinsics.push(static_cast<u16>(which));
+    }
+}
+
+bool intrinsic_ignores_arguments(u32 which) {
+    u8 special = entry_of(which).special;
+    return special == IN_NOTHING || special == IN_ZERO;
+}
+
+bool intrinsic_calls(u32 which) {
+    const Entry e = entry_of(which);
     switch (e.special) {
         case IN_LANE: return e.op > LN_FABS;
         case IN_MEMCPY: case IN_MEMMOVE: case IN_MEMSET: case IN_LROUND: case IN_LLROUND: case IN_LRINT: return true;
@@ -297,21 +324,24 @@ bool intrinsic_calls(Str name) {
     }
 }
 
-void gen_intrinsic(FnCg* c, u32 i, const Inst& inst, const CallWords* call, const CallArg* args, Str name) {
+void gen_intrinsic(FnCg* c, u32 i, const Inst& inst, const CallWords* call, const CallArg* args, u32 which) {
     Asm* a = &c->a;
-    if (name_starts(name, "llvm.x86.")) {
-        if (!gen_x86_intrinsic(c, i, inst, call, args, Str{name.data + 9, name.len - 9})) cg_fail(c, "%.*s", static_cast<int>(name.len), name.data);
+    const Str name = symbol_name(c->m, op_payload(call->callee));
+    if (which >= X86_FIRST) {
+        if (which == NOT_KNOWN || !gen_x86_intrinsic(c, i, inst, call, args, which - X86_FIRST)) cg_fail(c, "%.*s", static_cast<int>(name.len), name.data);
         return;
     }
-    const Entry e = find_entry(name);
+    const Entry e = entry_of(which);
     switch (e.special) {
         case IN_LANE: gen_lane_call(c, i, inst, e.op, call, args); break;
         case IN_REDUCE: gen_reduce(c, i, inst, e.op, args); break;
-        case IN_NOTHING: consume_args(c, call, args); break;
+        case IN_NOTHING: break;
         case IN_ZERO: case IN_OBJECTSIZE: {
             i64 smallest = 1;
-            if (e.special == IN_OBJECTSIZE) const_int(c, args[1].value, args[1].type, &smallest);
-            consume_args(c, call, args);
+            if (e.special == IN_OBJECTSIZE) {
+                const_int(c, args[1].value, args[1].type, &smallest);
+                consume_args(c, call, args);
+            }
             Reg to = def_reg(c, i);
             // (A size that is not known is -1, or 0 when the smallest possible is asked for.)
             mov_ri(a, to, smallest & 1 ? 0 : ~u64{0});
@@ -360,7 +390,9 @@ void gen_intrinsic(FnCg* c, u32 i, const Inst& inst, const CallWords* call, cons
             if (call->arg_count) const_int(c, args[0].value, args[0].type, &level);
             Reg to = def_reg(c, i);
             Mem at = mem_plus(incoming_mem(c, 0), -8);
-            if (level) mov_ri(a, to, 0);
+            // (What an outer level is only its own function knows: no return address, and the end of this frame.)
+            if (level && e.special == IN_RETURNADDRESS) mov_ri(a, to, 0);
+            else if (level) lea(a, to, incoming_mem(c, 0));
             else if (e.special == IN_RETURNADDRESS) mov_rm(a, 8, to, at);
             else if (e.special == IN_ADDRESSOFRETURNADDRESS) lea(a, to, at);
             // (The address the unwinder knows the frame by: what the stack pointer is after the prologue.)
@@ -410,11 +442,7 @@ void gen_intrinsic(FnCg* c, u32 i, const Inst& inst, const CallWords* call, cons
             def_done(c, i);
             break;
         }
-        case IN_READCYCLES: {
-            Str rdtsc = str_lit("rdtsc");
-            gen_x86_intrinsic(c, i, inst, call, args, rdtsc);
-            break;
-        }
+        case IN_READCYCLES: gen_x86_intrinsic(c, i, inst, call, args, find_x86_intrinsic(str_lit("rdtsc"))); break;
         default: cg_fail(c, "%.*s", static_cast<int>(name.len), name.data); break;
     }
     if (inst.op == OP_INVOKE) {

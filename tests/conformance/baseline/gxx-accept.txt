@@ -2166,6 +2166,7 @@ cpp23/explicit-obj-basic7.C
 cpp23/explicit-obj-conv-op.C
 cpp23/explicit-obj-cxx-dialect-A.C
 cpp23/explicit-obj-lambda1.C
+cpp23/explicit-obj-ops-mem-arrow.C
 cpp23/explicit-obj-ops-mem-assignment.C
 cpp23/explicit-obj-ops-mem-call.C
 cpp23/explicit-obj-ops-mem-subscript.C

@@ -4605,6 +4605,9 @@ static int scalar_conversion(Sema* s, QualType object, bool explicit_too, u8 onl
     u32 to_bool_inst = 0;
     u32 to_bool_level = 0;
     bool to_bool_const = false;
+    bool to_bool_explicit = false;
+    u32 to_bool_ref = 0;
+    bool to_bool_ambiguous = false;  // an explicit and an implicit "operator bool" the object binds alike
     bool several = false;
     bool templates = false;
     bool closure = false;  // a base is a lambda's closure that may convert
@@ -4691,11 +4694,19 @@ static int scalar_conversion(Sema* s, QualType object, bool explicit_too, u8 onl
             QualType plain = canonical(s, value.type) & ~kQualMask;
             // (Of "operator bool()" and "operator bool() const" of one class, the first for an
             // object that is not const: it binds the object better.)
+            // (An explicit "operator bool" and one that is not, alike in what they bind: direct-initialization from
+            // the object finds both, [over.match.conv], and neither is better.)
+            if (plain == bool_type && to_bool != 0 && to_bool_level == next && to_bool_const == ((ft.flags & kTypeConst) != 0) &&
+                to_bool_ref == (ft.flags & (kTypeRefLValue | kTypeRefRValue)) && to_bool_explicit != is_explicit) {
+                to_bool_ambiguous = true;
+            }
             if (plain == bool_type && (to_bool == 0 || (to_bool_level == next && to_bool_const && !is_const && !(ft.flags & kTypeConst)))) {
                 to_bool = fn_decl;
                 to_bool_inst = fn_env;
                 to_bool_level = next;
                 to_bool_const = (ft.flags & kTypeConst) != 0;
+                to_bool_explicit = is_explicit;
+                to_bool_ref = ft.flags & (kTypeRefLValue | kTypeRefRValue);
             }
             // (Of the object's own constness only, for an object that is not const: those bind
             // the object better than any "const" one, "operator T*()" before "operator const T*()
@@ -4747,6 +4758,7 @@ static int scalar_conversion(Sema* s, QualType object, bool explicit_too, u8 onl
         return -1;
     }
     if (explicit_too && to_bool != 0) {
+        if (to_bool_ambiguous) return 0;
         *fn = to_bool;
         *inst = to_bool_inst;
         return 1;
@@ -4811,7 +4823,7 @@ u32 class_pointer_function(Sema* s, QualType cls, u32* inst) {
 // The type a conversion function converts to: what is written after "operator".
 // (`from` a reference to the class: the object is an rvalue or an lvalue, as for
 // scalar_conversion.)
-u32 class_conversion_to(Sema* s, QualType from, QualType to, u32* inst, bool explicit_too) {
+static u32 conversion_search(Sema* s, QualType from, QualType to, u32* inst, bool explicit_too, bool* ambiguous_out) {
     const Parser* p = s->p;
     TypeKind category = canonical_type(s, from).kind;
     bool rvalue = category == TypeKind::RValueRef;
@@ -4829,6 +4841,9 @@ u32 class_conversion_to(Sema* s, QualType from, QualType to, u32* inst, bool exp
     u32 chosen = 0;
     u32 deleted = 0;
     bool chosen_rvalue = false;
+    bool chosen_explicit = false;
+    bool ambiguous = false;
+    u32 chosen_flags = 0;
     for (u32 x = found != nullptr ? *found : 0, steps = 0; x != 0 && steps < 128; x = p->decls.data[x].prev_named, ++steps) {
         const Decl& d = p->decls.data[x];
         if (d.scope != scope) continue;
@@ -4877,13 +4892,24 @@ u32 class_conversion_to(Sema* s, QualType from, QualType to, u32* inst, bool exp
             if (deleted == 0) deleted = x;
             continue;
         }
+        // (An explicit one and one that is not, alike in what they bind: both are found and neither is better.)
+        const bool x_explicit = explicit_in(s, x, env) != 0;
+        if (chosen != 0 && explicit_too && chosen_flags == (flags & (kTypeConst | kTypeVolatile | kTypeRefLValue | kTypeRefRValue)) && chosen_explicit != x_explicit) {
+            ambiguous = true;
+        }
         // (Declared again, in the class and where it is defined: the latest stands for it.)
         if (chosen == 0 || (rvalue && !chosen_rvalue && by_rvalue)) {
             chosen = x;
             chosen_rvalue = by_rvalue;
+            chosen_explicit = x_explicit;
+            chosen_flags = flags & (kTypeConst | kTypeVolatile | kTypeRefLValue | kTypeRefRValue);
         }
     }
     *inst = env;
+    if (ambiguous) {
+        *ambiguous_out = true;
+        return 0;
+    }
     if (chosen == 0) chosen = deleted;
     if (chosen != 0) return chosen;
     // (Or a base's: "struct TAuto : TID<T> {}" converts as TID<T> does.)
@@ -4894,7 +4920,7 @@ u32 class_conversion_to(Sema* s, QualType from, QualType to, u32* inst, bool exp
         if (bases[i].decl == def || bases[i].decl == 0) continue;  // (a lambda's closure: to a pointer to a function only)
         u32 base_inst = 0;
         QualType base = type_record(s, tag_key(s, bases[i].decl), bases[i].inst);
-        u32 found_in_base = class_conversion_to(s, rvalue || lvalue ? type_reference(s, base, rvalue) : base, to, &base_inst, explicit_too);
+        u32 found_in_base = conversion_search(s, rvalue || lvalue ? type_reference(s, base, rvalue) : base, to, &base_inst, explicit_too, ambiguous_out);
         if (found_in_base != 0) {
             *inst = base_inst;
             return found_in_base;
@@ -4956,6 +4982,20 @@ static u32 conversion_to_base(Sema* s, QualType from, QualType to, bool from_con
         }
     }
     return 0;
+}
+
+u32 class_conversion_to(Sema* s, QualType from, QualType to, u32* inst, bool explicit_too) {
+    bool ambiguous = false;
+    return conversion_search(s, from, to, inst, explicit_too, &ambiguous);
+}
+
+// Whether a class has an explicit and an implicit conversion function to `to` that its object binds alike, so that
+// converting it to `to` directly finds both and neither is better.
+bool class_conversion_ambiguous(Sema* s, QualType from, QualType to) {
+    u32 inst = 0;
+    bool ambiguous = false;
+    conversion_search(s, from, to, &inst, true, &ambiguous);
+    return ambiguous;
 }
 
 u32 class_conversion_to_base(Sema* s, QualType from, QualType to, bool from_const, u32* inst) { return conversion_to_base(s, from, to, from_const, false, inst); }

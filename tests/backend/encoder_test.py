@@ -64,6 +64,9 @@ def same(meant, got):
 
 def main():
     llvm_mc = find_llvm_mc()
+    if not llvm_mc and os.environ.get("UCC_LLVM_MC"):
+        print("$UCC_LLVM_MC is not an llvm-mc of LLVM 20 or later")
+        return 1
     if not llvm_mc:
         print("SKIPPED: no llvm-mc of LLVM 20 or later")
         return 0

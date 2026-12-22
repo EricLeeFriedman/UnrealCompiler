@@ -8,6 +8,7 @@
 #include "backend/x64.h"
 #include "base/thread_arenas.h"
 
+#include <cstdarg>
 #include <cstdio>
 
 using namespace uc;
@@ -66,12 +67,14 @@ Text mem_text(const Mem& m, u32 bytes) {
 Asm g_asm;  // (of a program that does one thing)
 
 // Prints what was just written, and starts over.
-template <class... Args>
-void line(const char* format, Args... args) {
+void line(const char* format, ...) {
     Asm* a = &g_asm;
     for (const u8* p = a->start; p < a->p; p++) printf("%s0x%02x", p == a->start ? "" : " ", *p);
     putchar('\t');
-    printf(format, args...);
+    va_list args;
+    va_start(args, format);
+    vprintf(format, args);
+    va_end(args);
     putchar('\n');
     a->p = a->start;
     a->relocs.clear();

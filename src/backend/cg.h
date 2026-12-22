@@ -31,7 +31,7 @@ UC_ASSERT_PLAIN_DATA(TyInfo);
 
 // ---- values ---------------------------------------------------------------------------------------
 
-enum : u8 {
+constexpr u8
     VF_CROSS = 1,    // used outside the block that makes it, or a phi: it has a home (`var`, or `slot`)
     VF_IN_MEM = 2,   // `slot` holds it now
     VF_ZX = 4,       // the bits above its width are zero
@@ -39,8 +39,8 @@ enum : u8 {
     VF_FOLDED = 16,  // an address only used as one, in its own block: part of the using instruction
     VF_DEFERRED = 32,  // a compare whose one use is the branch or select that consumes the flags
     VF_ALIAS = 64,   // read from a promoted variable's register, which still holds it
-    VF_DEAD = 128,   // not used by anything, and nothing is lost without it
-};
+    VF_DEAD = 128;   // not used by anything, and nothing is lost without it
+
 struct Value {
     u8 cls;
     Reg reg;      // the temporary register that holds it now, or NO_REG

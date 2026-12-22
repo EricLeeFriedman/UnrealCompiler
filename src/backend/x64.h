@@ -13,11 +13,12 @@ namespace uc::be {
 // ---- operands -------------------------------------------------------------------------------------
 
 using Reg = u8;
-enum : Reg {
-    RAX = 0, RCX, RDX, RBX, RSP, RBP, RSI, RDI, R8, R9, R10, R11, R12, R13, R14, R15,
-    XMM0 = 16, XMM1, XMM2, XMM3, XMM4, XMM5, XMM6, XMM7, XMM8, XMM9, XMM10, XMM11, XMM12, XMM13, XMM14, XMM15,
-    NO_REG = 0xFF,
-};
+constexpr Reg
+    RAX = 0, RCX = 1, RDX = 2, RBX = 3, RSP = 4, RBP = 5, RSI = 6, RDI = 7,
+    R8 = 8, R9 = 9, R10 = 10, R11 = 11, R12 = 12, R13 = 13, R14 = 14, R15 = 15,
+    XMM0 = 16, XMM1 = 17, XMM2 = 18, XMM3 = 19, XMM4 = 20, XMM5 = 21, XMM6 = 22, XMM7 = 23,
+    XMM8 = 24, XMM9 = 25, XMM10 = 26, XMM11 = 27, XMM12 = 28, XMM13 = 29, XMM14 = 30, XMM15 = 31,
+    NO_REG = 0xFF;
 constexpr bool is_xmm(Reg r) { return r >= XMM0 && r <= XMM15; }
 constexpr u32 reg_bit(Reg r) { return 1u << r; }
 
@@ -61,7 +62,7 @@ enum Shift : u8 { SH_ROL = 0, SH_ROR, SH_SHL = 4, SH_SHR, SH_SAR = 7 };
 enum Unary : u8 { UN_NOT = 2, UN_NEG, UN_MUL, UN_IMUL, UN_DIV, UN_IDIV };  // the last four: rdx:rax
 
 // Integer instructions with a register destination, for x_rr and x_rm. size() adds the operand size.
-enum : Enc {
+constexpr Enc
     X_IMUL = E_0F | 0xAF,
     X_BSF = E_0F | 0xBC, X_BSR = E_0F | 0xBD,
     X_POPCNT = E_F3 | E_0F | 0xB8, X_LZCNT = E_F3 | E_0F | 0xBD, X_TZCNT = E_F3 | E_0F | 0xBC,
@@ -69,11 +70,10 @@ enum : Enc {
     X_MOVSX8 = E_0F | 0xBE | E_BRM, X_MOVSX16 = E_0F | 0xBF, X_MOVSXD = 0x63 | E_W,
     X_CMOV = E_0F | 0x40,  // + the condition
     X_LEA = 0x8D | E_W,
-    X_CRC32_8 = E_F2 | E_0F38 | 0xF0 | E_BRM, X_CRC32 = E_F2 | E_0F38 | 0xF1,
-};
+    X_CRC32_8 = E_F2 | E_0F38 | 0xF0 | E_BRM, X_CRC32 = E_F2 | E_0F38 | 0xF1;
 
 // SSE instructions `op xmm, xmm/mem` (or as said).
-enum : Enc {
+constexpr Enc
     X_MOVSS = E_F3 | E_0F | 0x10, X_MOVSD = E_F2 | E_0F | 0x10,  // from memory: the rest of the register is zeroed
     X_MOVSS_ST = E_F3 | E_0F | 0x11, X_MOVSD_ST = E_F2 | E_0F | 0x11,  // to memory
     X_MOVUPS = E_0F | 0x10, X_MOVUPS_ST = E_0F | 0x11, X_MOVAPS = E_0F | 0x28, X_MOVAPS_ST = E_0F | 0x29,
@@ -110,15 +110,13 @@ enum : Enc {
     X_PCMPGTB = E_66 | E_0F | 0x64, X_PCMPGTW = E_66 | E_0F | 0x65, X_PCMPGTD = E_66 | E_0F | 0x66,
     X_PSLLW = E_66 | E_0F | 0xF1, X_PSLLD = E_66 | E_0F | 0xF2, X_PSLLQ = E_66 | E_0F | 0xF3,  // by the low 64 bits of the second
     X_PSRLW = E_66 | E_0F | 0xD1, X_PSRLD = E_66 | E_0F | 0xD2, X_PSRLQ = E_66 | E_0F | 0xD3,
-    X_PSRAW = E_66 | E_0F | 0xE1, X_PSRAD = E_66 | E_0F | 0xE2,
-};
+    X_PSRAW = E_66 | E_0F | 0xE1, X_PSRAD = E_66 | E_0F | 0xE2;
 // SSE instructions with a byte after them (x_rri, x_rmi).
-enum : Enc {
+constexpr Enc
     X_CMPPS = E_0F | 0xC2,  // (CMPSS, CMPSD, CMPPD: with E_F3, E_F2, E_66)
     X_SHUFPS = E_0F | 0xC6, X_SHUFPD = E_66 | E_0F | 0xC6,
     X_PSHUFD = E_66 | E_0F | 0x70, X_PSHUFHW = E_F3 | E_0F | 0x70, X_PSHUFLW = E_F2 | E_0F | 0x70,
-    X_PINSRW = E_66 | E_0F | 0xC4, X_PEXTRW = E_66 | E_0F | 0xC5,  // (rm: general for the first; reg: general for the second)
-};
+    X_PINSRW = E_66 | E_0F | 0xC4, X_PEXTRW = E_66 | E_0F | 0xC5;  // (rm: general for the first; reg: general for the second)
 // Shifts of a vector by a constant: x_vshift(which, xmm, by).
 enum VShift : u16 {
     VS_PSRLW = 0x7102, VS_PSRAW = 0x7104, VS_PSLLW = 0x7106, VS_PSRLD = 0x7202, VS_PSRAD = 0x7204, VS_PSLLD = 0x7206,

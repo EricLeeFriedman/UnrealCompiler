@@ -173,9 +173,10 @@ inline void move_reg(FnCg* c, u8 cls, u32 size, Reg to, Reg from) {
     else mov_rr(&c->a, size, to, from);
 }
 
-// A value with a register of its own is found there, whatever else holds a copy.
+// A value with a register of its own is found there, whatever else holds a copy. (`var` of an
+// address that is not computed says where its parts are, not which variable it is.)
 inline Reg home_reg(const FnCg* c, const Value* v) {
-    return v->var ? c->vars[v->var].reg : NO_REG;
+    return v->var && !(v->flags & (VF_LAZY | VF_FOLDED)) ? c->vars[v->var].reg : NO_REG;
 }
 
 }  // namespace

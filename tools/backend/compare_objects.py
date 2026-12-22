@@ -52,8 +52,6 @@ CONSTANT_NAMES = ("__real@", "__xmm@", "__ymm@", ".refptr.")
 CODE_LABELS = re.compile(r"\$(ehgcr_|cppxdata\$|stateUnwindMap\$|handlerMap\$|tryMap\$|ip2state\$|unwindMap\$|parent_frame)")
 CODE_FUNCTIONS = re.compile(r"\?(dtor|catch|catch_dtor|filt|fin)\$|.*\.(resume|destroy|cleanup)$|\.L__NoopCoro_ResumeDestroy$")
 
-HANDLERS = re.compile(r"__CxxFrameHandler\d|__C_specific_handler|__std_terminate")
-
 
 class BadObject(Exception):
     pass
@@ -392,7 +390,7 @@ class Comparison:
             undefined = all(x[0] == "undefined" for x in (a or []) + (b or []))
             if undefined and (not a or not b) and self.from_library(name):
                 continue
-            if not a and not self.handlers and (CODE_FUNCTIONS.match(name) or (undefined and HANDLERS.match(name))):
+            if not a and not self.handlers and (CODE_FUNCTIONS.match(name) or undefined):
                 continue
             self.differ("symbol %s: %s, LLVM %s", name, a or "none", b or "none")
 

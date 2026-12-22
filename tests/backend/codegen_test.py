@@ -5,6 +5,9 @@
 
 Every tests/backend/codegen/*.ll is a program that returns 0 when all is well. It is run by the
 interpreter first, which must agree that it is right, then compiled and run.
+
+Then every module of tests/ir/cases is compiled, for the checks a debug or sanitizer build has in it:
+what is not generated yet is an error, but nothing may stop the program.
 """
 import glob
 import os
@@ -33,6 +36,22 @@ def main():
                 failed += 1
                 break
     print(f"{len(modules) - failed} of {len(modules)} programs work")
+    cases = sorted(glob.glob(os.path.join(HERE, "..", "ir", "cases", "*.ll")))
+    obj = os.path.join(work, "case.obj")
+
+    def stopped(batch):
+        command = [backend, "compile", "--no-handlers"] + [a for module in batch for a in (module, "-o", obj)]
+        r = subprocess.run(command, capture_output=True, encoding="utf-8", errors="replace", timeout=600)
+        if r.returncode in (0, 1) and "runtime error" not in r.stderr:
+            return []
+        if len(batch) == 1:
+            return [(batch[0], r.returncode, r.stderr)]
+        return stopped(batch[:len(batch) // 2]) + stopped(batch[len(batch) // 2:])
+
+    for start in range(0, len(cases), 100):
+        for module, status, text in stopped(cases[start:start + 100]):
+            print(f"{os.path.basename(module)}: compiling stopped: exit status {status}\n{text[:2000]}")
+            failed += 1
     return 1 if failed or not modules else 0
 
 

@@ -1,0 +1,5 @@
+// "fk<int>(0)" of "template <class S, class... Es> void fk(Es..., int)": Es is not deduced
+// and is empty, the argument is the int.
+template <class S, class... Es> int fk(Es..., int a) { return sizeof(S) * 100 + sizeof...(Es) * 10 + a; }
+
+int run() { return fk<short>(3) + fk<char>(1); }

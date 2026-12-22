@@ -297,6 +297,54 @@ An hour of fuzzing (4,367 programs from Csmith and YARPGen, most of them as clan
 our frontend's) found no difference: 7,889 modules did the same, 5 were too slow to tell, and 840 were not
 counted, because LLVM's build did not end in time or our frontend did not generate the module.
 
+## On Windows
+
+The suites above run objects on Linux, where nothing unwinds. On Windows the programs are linked with the
+real C++ library and run as any other, through `ucc.exe` with
+[`UCC_BACKEND=ours`](self-host.md#the-switch):
+
+```
+python tests/conformance/conformance.py run singlesource-cxx --backend ours --cache <dir> --ucc build\bin\ucc-shim.exe --clang-cl <clang-cl.exe> --out r.json
+python tests/conformance/conformance.py check r.json
+```
+
+| CI job | What runs | Baseline |
+|---|---|---|
+| Backend C++ programs (Windows) | `singlesource-cxx` | `singlesource-cxx.backend-ours.txt` |
+| Backend MSVC STL tests (0/2, 1/2) | `msvc-stl` | `msvc-stl.backend-ours.txt` |
+| Backend C programs (Windows) | `torture` and `singlesource`, their modules compiled by `ucc-backend` | `torture.backend-ours.txt`, `singlesource.backend-ours.txt` |
+| Backend self-host | [`build.py selfhost --backend ours`](self-host.md#through-our-own-backend) | none: stage 2 passes its tests, stages 2 and 3 have the same objects |
+
+- **A test passes only if our backend made every object of it.** A program that does what it should,
+  but with an object from LLVM because our backend does not compile the module, has the status
+  `llvm`, with the reason and the function. One that goes wrong has the status of what went wrong,
+  whoever made its objects. `fallback` is, as ever, a file clang-cl compiled because our frontend
+  (or our backend, by crashing) did not get through it.
+- **The reasons are counted.** `run` and `check` end with each reason and how many programs have it.
+- **A suite with no baseline file does not fail.** The first runs are only reported. To start one, get
+  the results file from the job's artifact and run `check <results> --update`; from then on a test that
+  is lost fails the job. (For `msvc-stl`, once for each half.)
+
+## What it costs
+
+```sh
+python3 tools/backend/compare_cost.py --clang ~/llvm20/bin/clang tests/ir/cases/lambda*.ll
+```
+
+compiles each module with our backend and with clang at `-O0` and `-O2`, and reports:
+
+- **CPU time**, ours by step (reading and verifying the text, generating code, laying out the object,
+  writing the file) and LLVM's as the clang process `ucc.exe` would start, with and without what clang
+  takes to start. `--min-speedup 10` exits with 1 when ours is not ten times quicker than both levels
+  with that start left out: the gate for stage 4's "ten times less CPU than LLVM".
+- **Object, code and unwind data sizes.**
+- **Stack frames:** for every function that both objects have, the stack its prologue takes, read
+  from `.xdata`: the distribution of ours over LLVM's and the functions where ours is largest.
+
+Use large modules: on a small one, creating the object file is most of our time and the start of the process
+most of clang's. `UCC_KEEP_IR=1` leaves the modules of a real build beside its objects. In a real build, `ucc-build --profile` with `UCC_BACKEND=ours`
+gives the same steps for every compile ([profiling.md](profiling.md#the-phase-record)).
+
 ## The list our backend has to pass
 
 This is the backend's scoreboard, as [conformance.md](conformance.md) is the frontend's. Every

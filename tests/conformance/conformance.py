@@ -1789,6 +1789,9 @@ def check(args):
     baseline_path = os.path.join(HERE, "baseline", results["suite"] + ".txt")
     passing = sorted(t for t, r in results["tests"].items() if r["status"] == "pass")
     if args.update:
+        if results.get("shard") and os.path.exists(baseline_path):
+            # (A shard says nothing about the tests it did not run: they stay as they are.)
+            passing = sorted(set(passing) | set(open(baseline_path, encoding="utf-8").read().split()) - set(results["tests"]))
         with open(baseline_path, "w", encoding="utf-8", newline="\n") as f:
             f.write("".join(t + "\n" for t in passing))
         summarize(results)

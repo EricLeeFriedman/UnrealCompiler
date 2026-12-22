@@ -605,11 +605,6 @@ bool certainly_differs(Sema* s, QualType pattern, QualType given, u32 depth);
 // std::common_type_t<A, B>: the type of "false ? a : b" for values of the two types, decayed.
 // 0 if they have none, or it is not worked out.
 QualType common_type_of(Sema* s, QualType a, QualType b);
-// Whether an object of type `callable` (std::declval of it) can be called with arguments that
-// are std::declval of each of `args`: 1 with what the call gives in *result (as decltype has
-// it), 0, or -1 if that is not decided. A function, a pointer or reference to one, a lambda's
-// object, or an object of a class with operator().
-int invocable_with(Sema* s, QualType callable, const QualType* args, u32 argc, QualType* result);
 // A lambda's object of type `closure`, called with arguments of these types: the function its
 // body is for that call, its result and its parameters. For a lambda with "auto" parameters
 // each call with other types is another function. 0 if that is not known.

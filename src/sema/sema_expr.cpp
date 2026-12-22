@@ -6593,6 +6593,24 @@ static void judge_by_value_copies(Typer* t, const OverloadResult& r, const Expr*
     if (by_value_copy_impossible(t->s, r, args, argc)) t->invalid = true;
 }
 
+// Whether the class (`decl`, `inst`) has the class (`target`, `target_inst`) as a base, direct or further up; with
+// `public_only`, by a path of public bases only.
+static bool class_reaches_base(Sema* s, u32 decl, u32 inst, u32 target, u32 target_inst, bool public_only, u32 depth) {
+    if (depth > 16) return false;
+    u32 def = 0;
+    u32 env = 0;
+    Why why = Why::None;
+    const BaseSpec* bases = nullptr;
+    u32 base_count = 0;
+    if (!class_pattern(s, decl, inst, &def, &env, &why) || !class_bases(s, def, env, &bases, &base_count, &why)) return false;
+    for (u32 b = 0; b < base_count; ++b) {
+        if (bases[b].decl == 0 || (public_only && bases[b].access != kBaseSpecPublic)) continue;
+        if (tag_key(s, bases[b].decl) == tag_key(s, target) && bases[b].inst == target_inst) return true;
+        if (class_reaches_base(s, bases[b].decl, bases[b].inst, target, target_inst, public_only, depth + 1)) return true;
+    }
+    return false;
+}
+
 // Where validity is judged: an argument of a class bound to a parameter of one of its direct bases (by value or by
 // reference) that the class derives from privately or protectedly, from code outside that class: the conversion is made
 // ([over.best.ics] ranks it) and then found inaccessible, so the call is ill-formed. Only the sure case: a direct base
@@ -6612,17 +6630,9 @@ static void judge_base_access(Typer* t, const OverloadResult& r, const Expr* arg
         Type ac = canonical_type(s, args[i].type);
         if (ac.kind == TypeKind::LValueRef || ac.kind == TypeKind::RValueRef) ac = canonical_type(s, ac.a);
         if (pc.kind != TypeKind::Record || ac.kind != TypeKind::Record || (pc.a == ac.a && pc.d == ac.d)) continue;
-        u32 def = 0;
-        u32 env = 0;
-        Why why = Why::None;
-        const BaseSpec* bases = nullptr;
-        u32 base_count = 0;
-        if (!class_pattern(s, ac.a, ac.d, &def, &env, &why) || !class_bases(s, def, env, &bases, &base_count, &why)) continue;
-        bool hidden = false;
-        for (u32 b = 0; b < base_count; ++b) {
-            if (bases[b].decl == 0 || bases[b].access == kBaseSpecPublic) continue;
-            if (tag_key(s, bases[b].decl) == tag_key(s, pc.a) && bases[b].inst == pc.d) hidden = true;
-        }
+        // (A base reached only through a private or protected one, however far up: "class D : private R<D>" where R<D>
+        // derives publicly from the base the parameter takes.)
+        bool hidden = class_reaches_base(s, ac.a, ac.d, pc.a, pc.d, false, 0) && !class_reaches_base(s, ac.a, ac.d, pc.a, pc.d, true, 0);
         if (!hidden) continue;
         // (Not from inside the class, nor with a friend declared in it.)
         const u32 key = tag_key(s, ac.a);

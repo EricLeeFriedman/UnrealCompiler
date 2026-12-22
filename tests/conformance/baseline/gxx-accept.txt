@@ -649,6 +649,7 @@ cpp0x/extern_template-5.C
 cpp0x/fallthrough2.C
 cpp0x/fntmpdefarg-partial1.C
 cpp0x/fntmpdefarg1.C
+cpp0x/fntmpdefarg10.C
 cpp0x/fntmpdefarg11.C
 cpp0x/fntmpdefarg4.C
 cpp0x/fntmpdefarg4a.C
@@ -2022,6 +2023,7 @@ cpp1z/fallthrough1.C
 cpp1z/fallthrough2.C
 cpp1z/fold-ice1.C
 cpp1z/fold-lambda2.C
+cpp1z/fold-lambda3.C
 cpp1z/fold10.C
 cpp1z/fold11.C
 cpp1z/fold4.C
@@ -2447,6 +2449,9 @@ cpp2a/lambda-generic5.C
 cpp2a/lambda-generic6.C
 cpp2a/lambda-generic8.C
 cpp2a/lambda-generic9.C
+cpp2a/lambda-pack-init1.C
+cpp2a/lambda-pack-init3.C
+cpp2a/lambda-pack-init6.C
 cpp2a/lambda-requires1.C
 cpp2a/lambda-targ2a.C
 cpp2a/lambda-targ5.C

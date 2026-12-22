@@ -2394,16 +2394,16 @@ static QualType deduce_class_with(Sema* s, u32 tmpl, u32 parent, const Expr* arg
                         if (bt.kind != TypeKind::Param || slot_of(&deduction, bt.a) < 0) return 0;
                         Temp temp = temp_begin(&s->scratch);
                         TArg* list = push_array_zero<TArg>(&s->scratch, u64{argc - i} + 1);
-                        for (u32 k = i; k < argc; ++k) {
-                            if (args[k].type == 0 || args[k].is_list) {
+                        for (u32 m = i; m < argc; ++m) {
+                            if (args[m].type == 0 || args[m].is_list) {
                                 temp_end(temp);
                                 return 0;
                             }
-                            QualType from = canonical(s, args[k].type);
+                            QualType from = canonical(s, args[m].type);
                             const Type at = type_of(s, from);
                             if (at.kind == TypeKind::Array) from = type_pointer(s, at.a);
                             if (at.kind == TypeKind::Function) from = type_pointer(s, from & ~kQualMask);
-                            list[k - i] = type_arg(from & ~kQualMask);
+                            list[m - i] = type_arg(from & ~kQualMask);
                         }
                         fits = deduce_expansion(&deduction, type_arg(canonical(s, base) & ~kQualMask), list, argc - i);
                         temp_end(temp);

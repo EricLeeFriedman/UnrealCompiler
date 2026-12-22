@@ -14246,6 +14246,14 @@ Val call_expr(Emit* e, u32 node) {
         Value value = {};
         Why why = Why::None;
         if ((scalar.kind == kInt || scalar.kind == kBool) && eval_node(s, node, e->typer.env, &value, &why)) return constant_of(e, type, value);
+        if (scalar.kind == kVoid) {
+            // (Returning nothing, it has no effect a program can see: the call is judged where it
+            // is written, "static_assert"s in it included, and leaves no code.)
+            Val nothing = {};
+            nothing.type = type;
+            nothing.scalar = Scalar{kVoid, 0, false};
+            return nothing;
+        }
     }
     u32 args[kMaxCallArgs] = {};
     u32 argc = 0;

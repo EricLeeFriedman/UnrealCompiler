@@ -2331,6 +2331,7 @@ cpp2a/cond-triv3.C
 cpp2a/consteval-defarg1.C
 cpp2a/consteval-defarg2.C
 cpp2a/consteval-expinst1.C
+cpp2a/consteval-memfn2.C
 cpp2a/consteval-prop12.C
 cpp2a/consteval-prop13.C
 cpp2a/consteval-prop21.C

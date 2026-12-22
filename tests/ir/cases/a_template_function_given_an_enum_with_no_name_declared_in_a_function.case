@@ -1,0 +1,9 @@
+template <class T>
+int f(T v) {
+    return int(v);
+}
+int run() {
+    enum { A = 1, B = 2 };
+    enum Named { C = 3 };
+    return f(A) + f(B) + f(C);
+}

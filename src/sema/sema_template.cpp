@@ -439,6 +439,21 @@ static bool variable_arg(Sema* s, u32 tmpl, u32 parent, u32 param, const TArg* b
     return convert_arg(s, tmpl, parent, param, bound, count, value, out, why);
 }
 
+// The object that a parameter of class type is, given to a reference or a pointer parameter of type `type` that is
+// to a const of that class: the template parameter object, a kArgParamObject. False if `type` is not that.
+static bool parameter_object_arg(Sema* s, const TArg& in, QualType type, TArg* out) {
+    if (in.reserved != kArgObject || type == 0 || is_unresolved(s, type) || in.type == 0 || is_unresolved(s, in.type)) return false;
+    const Type pt = canonical_type(s, type);
+    if ((pt.kind != TypeKind::LValueRef && pt.kind != TypeKind::Pointer) || (canonical(s, pt.a) & ~kQualMask) != (canonical(s, in.type) & ~kQualMask) ||
+        (qt_quals(canonical(s, pt.a)) & kQualConst) == 0) {
+        return false;
+    }
+    *out = in;
+    out->reserved = kArgParamObject;
+    out->reserved2 = pt.kind == TypeKind::Pointer ? 1 : 0;
+    return true;
+}
+
 // How one argument fills one parameter. False with *why if it cannot.
 bool convert_arg(Sema* s, u32 tmpl, u32 parent, u32 param, const TArg* bound, u32 count, const TArg& in, TArg* out, Why* why) {
     *out = in;
@@ -484,6 +499,7 @@ bool convert_arg(Sema* s, u32 tmpl, u32 parent, u32 param, const TArg* bound, u3
                 *out = braced_object_arg(s, type, in, &made) ? made : dependent_arg(Why::Constant);
                 return true;
             }
+            if (in.reserved == kArgObject && parameter_object_arg(s, in, type, out)) return true;
             if (in.reserved == kArgObject && object_arg_converted(s, in, type, out)) return true;
             if (in.reserved == kArgObject) {
                 // An object for a parameter of class type: the class's object made from it.
@@ -691,6 +707,7 @@ struct Deduction {
     bool collapse;           // "T&&" takes an lvalue reference, T being that reference: from the
                              //   type a function's address is given to, as reference collapsing
                              //   makes "T&&" of an lvalue reference
+    bool ambiguous_base;     // a class argument has two bases that are specializations of the parameter's template and give different arguments
     bool class_params;       // the parameters are a class template's, deduced from its constructors:
                              //   "T&&" of one is not a forwarding reference, [temp.deduct.call]/3
     u64 written_packs;       // the packs (by slot) whose first elements are written, "f<int>(t)":
@@ -1617,6 +1634,9 @@ bool deduce_from_argument(Deduction* d, QualType param, const Expr& arg) {
         // ("C<T>" with C a template template parameter: a base that is a specialization of any
         // class template.)
         bool any_template = pct.d != 0 && s->p->decls.data[s->insts.data[pct.d].tmpl].kind == DeclKind::TemplateTemplateParam;
+        TArg first[kMaxParams];  // plain-data-ok: copied from the slots when a base gives a deduction
+        bool found = false;
+        Entity first_base = {};
         Entity stack[64] = {};
         u32 count = 0;
         stack[count++] = Entity{fct.a, fct.d};
@@ -1631,11 +1651,37 @@ bool deduce_from_argument(Deduction* d, QualType param, const Expr& arg) {
             for (u32 i = 0; i < base_count; ++i) {
                 if (bases[i].decl == pct.a || (any_template && bases[i].inst != 0)) {
                     QualType base = type_record(s, bases[i].decl, bases[i].inst) | quals;
-                    if (deduce_type(d, pattern, pointers ? type_pointer(s, base) | qt_quals(from) : base, 0)) return true;
+                    if (deduce_type(d, pattern, pointers ? type_pointer(s, base) | qt_quals(from) : base, 0)) {
+                        // (Two bases that give different arguments: no deduction, [temp.deduct.call]/4.3.)
+                        if (!found) {
+                            std::memcpy(static_cast<void*>(first), d->slots, sizeof(first));
+                            first_base = Entity{bases[i].decl, bases[i].inst};
+                            found = true;
+                        } else if (std::memcmp(first, d->slots, sizeof(first)) != 0) {
+                            // (Of two that are bases of one another the more derived one is deduced from, [temp.deduct.call]/4.3, CWG 2303.)
+                            bool is_base = false;
+                            Why base_why = Why::None;
+                            const Entity here = Entity{bases[i].decl, bases[i].inst};
+                            if (is_base_of(s, here, first_base, &is_base, &base_why, 0) && is_base) {
+                                // (the one kept is the more derived: nothing to change)
+                            } else if (is_base_of(s, first_base, here, &is_base, &base_why, 0) && is_base) {
+                                std::memcpy(static_cast<void*>(first), d->slots, sizeof(first));
+                                first_base = here;
+                            } else {
+                                std::memcpy(static_cast<void*>(d->slots), saved, sizeof(saved));
+                                d->ambiguous_base = true;
+                                return false;
+                            }
+                        }
+                    }
                     std::memcpy(static_cast<void*>(d->slots), saved, sizeof(saved));
                 }
                 if (count < 64) stack[count++] = Entity{bases[i].decl, bases[i].inst};
             }
+        }
+        if (found) {
+            std::memcpy(static_cast<void*>(d->slots), first, sizeof(first));
+            return true;
         }
     }
     return false;
@@ -3743,6 +3789,10 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
             }
         }
         if (written[i].reserved == kArgObject && param_kind == DeclKind::TemplateValueParam &&
+            parameter_object_arg(s, written[i], value_param_type(s, tmpl, parent, d.params[i], d.slots, i), &d.slots[i])) {
+            continue;
+        }
+        if (written[i].reserved == kArgObject && param_kind == DeclKind::TemplateValueParam &&
             !object_arg_converted(s, written[i], value_param_type(s, tmpl, parent, d.params[i], d.slots, i), &d.slots[i])) {
             // An object for a parameter of class type: the class's object made from it.
             QualType record = class_param_type(s, d.params[i], value_param_type(s, tmpl, parent, d.params[i], d.slots, i), written[i], parent);
@@ -4051,6 +4101,7 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
             }
         }
         if (deduce_from_argument(&d, param, args[i])) continue;
+        if (d.ambiguous_base) return 0;
         // Not matched, where nothing is deduced: the argument is converted to the parameter's
         // type once the other arguments have said what that is.
         if (!names_deducible(s, param, 0)) continue;
@@ -5329,6 +5380,17 @@ bool read_one_arg(Sema* s, u32 first, u32 end, Env env, TArg* out, Why* why) {
                 return true;
             }
         }
+        {
+            // "&X" of a parameter of class type: the object itself here, for a pointer parameter (convert_arg).
+            const Node& address = p->nodes.data[*node];
+            const Node& operand = address.kind == NodeKind::Unary && static_cast<Tok>(address.op) == Tok::Amp && address.first != 0 ? p->nodes.data[address.first] : address;
+            TArg given = {};
+            if (&operand != &address && operand.kind == NodeKind::Name && operand.ref != 0 && p->decls.data[operand.ref].kind == DeclKind::TemplateValueParam &&
+                operand.extra == operand.tok && find_binding(s, env.inst, operand.ref, &given) && given.kind == ArgKind::Value && given.reserved == kArgObject) {
+                *out = given;
+                return true;
+            }
+        }
         // "Tester::template Apply", a template the qualifier's class has: given where a template is wanted.
         if (end - first >= 3 && kw_at(s, end - 2) == Kw::template_) {
             u32 tmpl = 0;
@@ -5828,7 +5890,7 @@ bool inst_complete(Sema* s, u32 inst, Why* why) {
         }
         in->flags |= kInstBusy;
     }
-    if (s->depth > 100) return fail_inst(s, inst, Why::Cycle, why);
+    if (s->depth > 1000) return fail_inst(s, inst, Why::Cycle, why);
     const Inst copy = s->insts.data[inst];
     const TemplateInfo* ti = info_or_null(s, copy.tmpl);
     if (ti == nullptr) return fail_inst(s, inst, Why::Template, why);
@@ -6176,7 +6238,7 @@ bool variable_template_instance(Sema* s, u32 tmpl, u32 parent, const TArg* args,
         Match chosen = {};
         Why reason = Why::None;
         ++s->depth;
-        Found found = s->depth > 100 ? Found::Unknown : choose_spec(s, ti, parent, s->targs.data + copy.first_arg, copy.arg_count, DeclKind::Var, &chosen, &reason);
+        Found found = s->depth > 1000 ? Found::Unknown : choose_spec(s, ti, parent, s->targs.data + copy.first_arg, copy.arg_count, DeclKind::Var, &chosen, &reason);
         --s->depth;
         if (found != Found::Yes) return fail_inst(s, inst, reason == Why::None ? Why::Template : reason, why);
         Inst* in = &s->insts.data[inst];
@@ -6227,7 +6289,7 @@ static u32 lookup_anonymous(const Parser* p, u32 def, u32 name, u32 depth) {
 
 Found lookup_in_class(Sema* s, u32 class_decl, u32 inst, u32 name, u32* decl, u32* member_inst, Why* why, u32 depth) {
     const Parser* p = s->p;
-    if (depth > 64) {
+    if (depth > 1000) {
         *why = Why::Cycle;
         return Found::Unknown;
     }

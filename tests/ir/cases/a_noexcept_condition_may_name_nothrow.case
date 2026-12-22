@@ -1,0 +1,10 @@
+enum class nothrow { no, yes };
+template <nothrow N> struct A {
+  void m() noexcept(N == nothrow::yes);
+  void n() noexcept(N == nothrow::yes) {}
+};
+int run() {
+  A<nothrow::no> a;
+  A<nothrow::yes> b;
+  return noexcept(a.m()) * 1000 + noexcept(b.m()) * 100 + noexcept(a.n()) * 10 + noexcept(b.n());
+}

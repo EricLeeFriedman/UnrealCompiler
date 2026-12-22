@@ -439,6 +439,21 @@ static bool variable_arg(Sema* s, u32 tmpl, u32 parent, u32 param, const TArg* b
     return convert_arg(s, tmpl, parent, param, bound, count, value, out, why);
 }
 
+// The object that a parameter of class type is, given to a reference or a pointer parameter of type `type` that is
+// to a const of that class: the template parameter object, a kArgParamObject. False if `type` is not that.
+static bool parameter_object_arg(Sema* s, const TArg& in, QualType type, TArg* out) {
+    if (in.reserved != kArgObject || type == 0 || is_unresolved(s, type) || in.type == 0 || is_unresolved(s, in.type)) return false;
+    const Type pt = canonical_type(s, type);
+    if ((pt.kind != TypeKind::LValueRef && pt.kind != TypeKind::Pointer) || (canonical(s, pt.a) & ~kQualMask) != (canonical(s, in.type) & ~kQualMask) ||
+        (qt_quals(canonical(s, pt.a)) & kQualConst) == 0) {
+        return false;
+    }
+    *out = in;
+    out->reserved = kArgParamObject;
+    out->reserved2 = pt.kind == TypeKind::Pointer ? 1 : 0;
+    return true;
+}
+
 // How one argument fills one parameter. False with *why if it cannot.
 bool convert_arg(Sema* s, u32 tmpl, u32 parent, u32 param, const TArg* bound, u32 count, const TArg& in, TArg* out, Why* why) {
     *out = in;
@@ -484,6 +499,7 @@ bool convert_arg(Sema* s, u32 tmpl, u32 parent, u32 param, const TArg* bound, u3
                 *out = braced_object_arg(s, type, in, &made) ? made : dependent_arg(Why::Constant);
                 return true;
             }
+            if (in.reserved == kArgObject && parameter_object_arg(s, in, type, out)) return true;
             if (in.reserved == kArgObject && object_arg_converted(s, in, type, out)) return true;
             if (in.reserved == kArgObject) {
                 // An object for a parameter of class type: the class's object made from it.
@@ -3743,6 +3759,10 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
             }
         }
         if (written[i].reserved == kArgObject && param_kind == DeclKind::TemplateValueParam &&
+            parameter_object_arg(s, written[i], value_param_type(s, tmpl, parent, d.params[i], d.slots, i), &d.slots[i])) {
+            continue;
+        }
+        if (written[i].reserved == kArgObject && param_kind == DeclKind::TemplateValueParam &&
             !object_arg_converted(s, written[i], value_param_type(s, tmpl, parent, d.params[i], d.slots, i), &d.slots[i])) {
             // An object for a parameter of class type: the class's object made from it.
             QualType record = class_param_type(s, d.params[i], value_param_type(s, tmpl, parent, d.params[i], d.slots, i), written[i], parent);
@@ -5321,6 +5341,17 @@ bool read_one_arg(Sema* s, u32 first, u32 end, Env env, TArg* out, Why* why) {
             TArg given = {};
             if (passed.kind == NodeKind::Name && passed.ref != 0 && p->decls.data[passed.ref].kind == DeclKind::TemplateValueParam && passed.extra == passed.tok &&
                 find_binding(s, env.inst, passed.ref, &given) && given.kind == ArgKind::Value && (given.reserved == kArgFunction || given.reserved == kArgMember || given.reserved == kArgVariable || given.reserved == kArgUuid)) {
+                *out = given;
+                return true;
+            }
+        }
+        {
+            // "&X" of a parameter of class type: the object itself here, for a pointer parameter (convert_arg).
+            const Node& address = p->nodes.data[*node];
+            const Node& operand = address.kind == NodeKind::Unary && static_cast<Tok>(address.op) == Tok::Amp && address.first != 0 ? p->nodes.data[address.first] : address;
+            TArg given = {};
+            if (&operand != &address && operand.kind == NodeKind::Name && operand.ref != 0 && p->decls.data[operand.ref].kind == DeclKind::TemplateValueParam &&
+                operand.extra == operand.tok && find_binding(s, env.inst, operand.ref, &given) && given.kind == ArgKind::Value && given.reserved == kArgObject) {
                 *out = given;
                 return true;
             }

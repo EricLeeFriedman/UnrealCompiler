@@ -6598,6 +6598,21 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
             return offset;
         }
     }
+    if (d.kind == DeclKind::TemplateValueParam && typed.type != 0 && canonical_type(s, typed.type).kind == TypeKind::Pointer) {
+        // The address of the object of a class a parameter of the template around it is, "template <const W* P>" given "&X": the
+        // constant that holds its bytes.
+        TArg object = {};
+        const Type pointee = canonical_type(s, canonical_type(s, typed.type).a);
+        if (pointee.kind == TypeKind::Record && find_binding(s, e->typer.env.inst, decl, &object) && object.kind == ArgKind::Value && object.reserved == kArgParamObject) {
+            Val whole = constant_object(e, node, canonical(s, canonical_type(s, typed.type).a));
+            if (whole.text.len == 0 && e->why == nullptr) return fail(e, "a template's object parameter whose value is not known");
+            if (e->why != nullptr) return whole;
+            whole.is_lvalue = false;
+            whole.type = canonical(s, typed.type) & ~kQualMask;
+            whole.scalar = scalar_of(s, whole.type);
+            return whole;
+        }
+    }
     if (d.kind == DeclKind::TemplateValueParam && typed.type != 0 && canonical_type(s, typed.type).kind == TypeKind::Record) {
         // An object of a class, "template <TStaticArray A>": a constant with its bytes.
         Val object = constant_object(e, node, typed.type);

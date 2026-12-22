@@ -583,7 +583,7 @@ Value convert_to(const Sema* s, Value v, QualType t, bool* ok) {
 
 // A template argument that is a value, as a Value.
 Value value_of_arg(const Sema* s, const TArg& arg) {
-    if (arg.reserved == kArgObject) {
+    if (arg.reserved == kArgObject || arg.reserved == kArgParamObject) {
         // An object in Sema::const_cells; an array is a pointer to its first element.
         Value v = make_value(0, 64, true);
         v.object = static_cast<u32>(arg.value);
@@ -644,7 +644,7 @@ QualType expression_type(Eval* e, u32 node, u32 depth) {
                 // "Fmt.Size".)
                 TArg arg = {};
                 if (!find_binding(s, e->env.inst, n.ref, &arg) || arg.kind != ArgKind::Value) return 0;
-                if (arg.reserved == kArgObject) return arg.type;
+                if (arg.reserved == kArgObject || (arg.reserved == kArgParamObject && arg.reserved2 == 0)) return arg.type;
                 if (arg.reserved != kArgVariable) return 0;
                 return canonical_type(s, arg.type).kind == TypeKind::Pointer ? 0 : arg.type;
             }

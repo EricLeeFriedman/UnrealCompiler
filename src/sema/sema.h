@@ -166,6 +166,9 @@ enum : u8 {
                        // (for a reference) or the pointer's
     kArgUuid = 8,      // ... the address of the GUID a class is declared with, "&__uuidof(C)": `value` the
                        // class's declaration, and `type` a pointer to "const _GUID"
+    kArgParamObject = 9,  // ... the object of a class that a parameter of class type is, as another template's reference or
+                          // pointer parameter has it ("template <const W& X>" given the "W X" of the template around it):
+                          // `value` is where it is in Sema::const_cells, `type` its class, `reserved2` 1 for a pointer
     kArgBraced = 7,    // ... a list in braces, "X<{1, 2}>", for a parameter of class type: `value` its node |
                        // its instance << 32; the object its constructor makes of the elements, once the
                        // parameter's type is known, is a kArgObject

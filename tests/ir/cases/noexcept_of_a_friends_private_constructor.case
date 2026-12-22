@@ -1,0 +1,25 @@
+template <class V> struct Z {
+    template <bool C> class It {
+        friend Z;
+        explicit It(int) noexcept {}
+        explicit It(long) {}
+    public:
+        It() = default;
+    };
+    static constexpr bool nothrow_int() { return noexcept(It<true>{1}); }
+    static constexpr bool throwing_long() { return noexcept(It<true>{1L}); }
+    auto begin() const noexcept(noexcept(It<true>{1})) { return 1; }
+};
+struct Y {
+    class It {
+        friend Y;
+        explicit It(int) noexcept {}
+    public:
+        It() = default;
+    };
+    static constexpr bool nothrow_int() { return noexcept(It{1}); }
+};
+int run() {
+    Z<int> z;
+    return Z<int>::nothrow_int() * 1 + Z<int>::throwing_long() * 10 + noexcept(z.begin()) * 100 + Y::nothrow_int() * 1000;
+}

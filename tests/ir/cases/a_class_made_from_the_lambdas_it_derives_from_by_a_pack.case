@@ -1,0 +1,17 @@
+// "overloader(Fs... fs) : Fs(fs)... {}" makes each closure base from its own argument; the
+// call then picks the closure whose parameter fits. One of the closures holds a capture.
+template <typename... Fs>
+struct overloader : Fs... {
+    overloader(Fs... fs) : Fs(fs)... {}
+    using Fs::operator()...;
+};
+template <typename... Fs> overloader(Fs...) -> overloader<Fs...>;
+
+int run() {
+    int bias = 5;
+    overloader both{
+        [bias](int x) { return x + bias; },
+        [](double x) { return static_cast<int>(x * 2); },
+    };
+    return both(1) * 100 + both(3.0);
+}

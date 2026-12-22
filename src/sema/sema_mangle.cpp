@@ -36,6 +36,7 @@ struct Mangler {
     Str thunk_access;
     u32 thunk_sig;
     u32 thunk_sig_inst;
+    u32 closure_home;    // the function whose name is being written for a lambda in its own signature (0: none)
 };
 
 void put(Mangler* m, char c) { *static_cast<char*>(arena_push(m->out, 1, 1)) = c; }
@@ -1674,11 +1675,21 @@ bool put_type(Mangler* m, QualType type, bool is_parameter) {
                     put(m, '@');
                     return true;
                 }
+                // (A lambda in the function's own parameter type cannot be named by that
+                // function, whose name writes the parameter type: it is named as at namespace
+                // scope, "<lambda_N_>@@".)
+                if (m->closure_home == function) {
+                    put(m, '@');
+                    return true;
+                }
                 put(m, str_lit("?1?"));
                 u32 outer = m->inst;
+                u32 outer_home = m->closure_home;
                 m->inst = c.d;
+                m->closure_home = function;
                 bool ok = mangle_function(m, function);
                 m->inst = outer;
+                m->closure_home = outer_home;
                 if (!ok) return false;
                 put(m, '@');
                 return true;

@@ -656,6 +656,9 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::UsingNamespaceDeclaration: return "a using-declaration that names a namespace";
         case DiagCode::MemberNotAccessible: return "a private or protected member used where it is not accessible";
         case DiagCode::StaticMemberReinitialized: return "a static data member defined with an initializer outside its class, which has one inside";
+        case DiagCode::SelfComparison: return "an object compared with itself";
+        case DiagCode::ArrayComparison: return "two arrays compared by their addresses";
+        case DiagCode::SignCompare: return "a comparison of a signed integer that may be negative with an unsigned one";
         case DiagCode::UnusedExpressionResult: return "the result of this expression is not used";
         case DiagCode::VoidParameterNamed: return "a parameter that has a name and the type void";
         case DiagCode::CDefaultArgument: return "a default argument in C";

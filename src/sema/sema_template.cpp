@@ -5858,6 +5858,41 @@ static bool class_clause_fails(Sema* s, u32 tmpl, u32 inst) {
     return (s->insts.data[inst].flags & kInstClauseFails) != 0;
 }
 
+// The arguments written for a template template parameter's template, then the defaults its own
+// parameters declare for the ones left out: false where one has none, or is not a type that
+// names no parameter.
+bool ttp_default_args(Sema* s, u32 ttp, u32 inst, const TArg* args, u32 count, Array<TArg>* out) {
+    const Parser* p = s->p;
+    u32 params[kMaxParams];  // plain-data-ok: template_params fills `n`
+    u32 n = template_params(s, ttp, params, kMaxParams);
+    if (n <= count) return false;
+    for (u32 i = 0; i < n; ++i) {
+        if (i < count) {
+            out->push(args[i]);
+            continue;
+        }
+        const Decl& pd = p->decls.data[params[i]];
+        const DeclSyntax* sx = syntax_or_null(s, params[i]);
+        if ((pd.kind != DeclKind::TemplateTypeParam && pd.kind != DeclKind::TemplateTemplateParam) || (pd.flags & kDeclPack) || sx == nullptr || sx->spec_first == 0) return false;
+        // (Read with the earlier parameters bound to what they were given: "class = T *".)
+        Env env = {temp_inst(s, ttp, inst, out->data, out->count), params[i]};
+        if (pd.kind == DeclKind::TemplateTemplateParam) {
+            u32 tmpl = 0;
+            u32 tmpl_parent = 0;
+            if (!read_template_name(s, sx->spec_first, sx->spec_end, env, &tmpl, &tmpl_parent)) return false;
+            TArg made = {};
+            made.kind = ArgKind::Template;
+            made.value = (u64{tmpl_parent} << 32) | tmpl;
+            out->push(made);
+            continue;
+        }
+        QualType type = read_type_id(s, sx->spec_first, sx->spec_end, env);
+        if (type == 0 || is_unresolved(s, type)) return false;
+        out->push(type_arg(canonical(s, type)));
+    }
+    return true;
+}
+
 QualType apply_template(Sema* s, u32 tmpl, u32 parent, const TArg* args, u32 count, u32 tok) {
     const Parser* p = s->p;
     DeclKind kind = p->decls.data[tmpl].kind;

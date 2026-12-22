@@ -1908,7 +1908,7 @@ static Answer chosen_constructor(Sema* s, const OverloadResult& r, bool outside)
     const DeclSyntax* fx = syntax_or_null(s, r.decl);
     if (fx != nullptr && (fx->extra & kSyntaxDeleted)) return Answer::No;
     u8 access = s->p->decls.data[r.decl].reserved & kDeclAccessMask;
-    if (access == kDeclPrivate || access == kDeclProtected) return outside ? Answer::No : Answer::Unknown;
+    if (access == kDeclPrivate || access == kDeclProtected) return outside ? Answer::No : s->access_inside != 0 ? Answer::Yes : Answer::Unknown;
     return Answer::Yes;
 }
 
@@ -2313,6 +2313,26 @@ bool class_copy_deleted_by_members(Sema* s, u32 decl, u32 inst) {
     return (facts & kClassDeletedCopy) && !(facts & kClassUnknown) && implicit_copy_members(s, decl, inst) == Answer::No;
 }
 
+// Whether the constructor or function `r` chose takes, by value, an object of its own class that
+// the class's copy cannot make: an lvalue of a move-only class given to a parameter of that class.
+bool by_value_copy_impossible(Sema* s, const OverloadResult& r, const Expr* args, u32 argc) {
+    if (r.kind != Overload::Chosen || r.decl == 0 || r.implicit != kImplicitNone) return false;
+    QualType chosen_type = decl_type(s, r.decl, r.inst);
+    if (chosen_type == 0 || is_unresolved(s, chosen_type)) return false;
+    const Type ft = canonical_type(s, chosen_type);
+    if (ft.kind != TypeKind::Function) return false;
+    for (u32 i = 0; i < argc && i < ft.c; ++i) {
+        if (args[i].type == 0 || is_unresolved(s, args[i].type) || args[i].is_list || args[i].category == kPrvalue) continue;
+        const QualType param = canonical(s, s->type_lists.data[ft.b + i]);
+        const Type pc = type_of(s, param);
+        const Type ac = canonical_type(s, args[i].type);
+        if (pc.kind != TypeKind::Record || ac.kind != TypeKind::Record || pc.a != ac.a || pc.d != ac.d) continue;
+        // (An xvalue is moved, not copied: the class's constructors say.)
+        if ((args[i].category != kXvalue && class_copy_deleted_by_members(s, pc.a, pc.d)) || class_constructible_from(s, param & ~kQualMask, args[i]) == 0) return true;
+    }
+    return false;
+}
+
 // Whether the copy constructor a class does not declare is certainly deleted (it declares a move and no copy, or
 // something it holds cannot be copied).
 bool class_implicit_copy_deleted(Sema* s, u32 decl, u32 inst) { return implicit_copy_deleted(s, decl, inst); }
@@ -2396,7 +2416,12 @@ int assignable_types(Sema* s, QualType target, QualType source) {
 int constructing_throws(Sema* s, const QualType* types, u32 count) {
     Value v = {};
     Why why = Why::None;
-    if (!trait_value(s, Trait::IsNothrowConstructible, types, count, &v, &why)) return -1;
+    // (A noexcept operand is written where its constructor may be reachable, a class's own or a friend's: "noexcept(It{t})"
+    // of a private constructor that zip_view befriends. Not told, then, of one that is not public.)
+    ++s->access_inside;
+    bool known = trait_value(s, Trait::IsNothrowConstructible, types, count, &v, &why);
+    --s->access_inside;
+    if (!known) return -1;
     return v.bits != 0 ? 0 : 1;
 }
 
@@ -2815,9 +2840,10 @@ bool trait_value(Sema* s, Trait trait, const QualType* types, u32 count, Value* 
                 OverloadResult chosen = typed ? constructors_for(s, t0 & ~kQualMask, given, count - 1, false, false, true) : OverloadResult{};
                 // (None where every constructor was seen and none takes them, or the one chosen
                 // is deleted or not public: no.)
-                Answer usable = chosen.kind == Overload::Chosen && chosen.implicit != kImplicitNone ? Answer::Yes : chosen_constructor(s, chosen, true);
+                Answer usable = chosen.kind == Overload::Chosen && chosen.implicit != kImplicitNone ? Answer::Yes : chosen_constructor(s, chosen, s->access_inside == 0);
                 // (Two constructors that take them alike, surely: none is chosen.)
                 if (chosen.kind == Overload::Unknown && chosen.why == kWhyAmbiguous && chosen.surely_ambiguous) usable = Answer::No;
+                if (usable == Answer::Yes && by_value_copy_impossible(s, chosen, given, count - 1)) usable = Answer::No;
                 if (usable == Answer::No) result = Answer::No;
                 if (usable == Answer::Yes && trait == Trait::IsConstructible) result = Answer::Yes;
                 if (usable != Answer::Yes) break;
@@ -2854,7 +2880,7 @@ bool trait_value(Sema* s, Trait trait, const QualType* types, u32 count, Value* 
                     OverloadResult chosen = given.type != 0 ? constructors_for(s, t0 & ~kQualMask, &given, 1, false, false, true) : OverloadResult{};
                     // (None where every constructor was seen and none takes it, or the one chosen
                     // is deleted or not public: no.)
-                    Answer usable = chosen.kind == Overload::Chosen && chosen.implicit != kImplicitNone ? Answer::Yes : chosen_constructor(s, chosen, true);
+                    Answer usable = chosen.kind == Overload::Chosen && chosen.implicit != kImplicitNone ? Answer::Yes : chosen_constructor(s, chosen, s->access_inside == 0);
                     // (Two constructors that take it alike, surely: none is chosen.)
                     if (chosen.kind == Overload::Unknown && chosen.why == kWhyAmbiguous && chosen.surely_ambiguous) usable = Answer::No;
                     // (An object of another class whose conversion function makes one, an explicit one
@@ -2876,6 +2902,8 @@ bool trait_value(Sema* s, Trait trait, const QualType* types, u32 count, Value* 
                         plain.a == c0.a && plain.d == c0.d && implicit_copy_deleted(s, c0.a, c0.d)) {
                         usable = Answer::No;
                     }
+                    // (A by-value parameter of a class given an lvalue of it: the copy the class cannot make.)
+                    if (usable == Answer::Yes && by_value_copy_impossible(s, chosen, &given, 1)) usable = Answer::No;
                     // (A copy constructor it defaults, "T(const T&) = default", is deleted as the
                     // implicit one is where a base or field cannot be copied: a class with a
                     // reference to an rvalue, libc++'s tuple<T&&>.)

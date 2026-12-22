@@ -655,7 +655,7 @@ def run_verify_test(args, relative):
             embeds = [os.path.normpath(os.path.join(os.path.dirname(path), e.replace("%S", ".").replace("%p", ".")))
                       for e in re.findall(r"\s--embed-dir=(\S+)", run)]
             write_job(folder, path, "c++" if cxx else "c", extra, includes, embeds)
-            warn_flags = ["-Wformat", "-Wignored-attributes", "-Wunused-value", "-Wdeprecated-declarations"] + re.findall(r"\s(-W[\w+-]+)", run)  # (-Wformat is on in clang unless a flag turns it off)
+            warn_flags = ["-Wformat", "-Wignored-attributes", "-Wunused-value", "-Wdeprecated-declarations", "-Wtautological-compare"] + re.findall(r"\s(-W[\w+-]+)", run)  # (-Wformat is on in clang unless a flag turns it off)
             rc, out = run_frontend(args.ucc_frontend, folder, ir=False, check=True, warn_flags=warn_flags)
             if rc is None:
                 return "crash", out[-800:]
@@ -825,7 +825,12 @@ GXX_DEFAULT_STD = 17  # (what GCC 14 compiles as without -std=)
 GXX_OPTION = re.compile(r"^(-std=(?:gnu|c)\+\+(\w+)|-O\w?|-g\w*|-w|-W(?!error)[\w+=-]*|-fno-(?:diagnostics-show-caret|show-column))$")
 
 
-def gxx_plan(text, want):
+# The level g++.dg's own runner compiles a directory's tests at (cpp2a.exp, cpp23.exp, ...) where
+# they say none: the level its name stands for, not the default one.
+GXX_DIR_STD = {"cpp2a": 20, "cpp23": 23, "cpp26": 26}
+
+
+def gxx_plan(text, want, relative=""):
     """(std, reason): the C++ level to compile a g++.dg test at, or (None, why it is not counted).
     want: "run" or "compile"."""
     kind, std, need = None, None, 0
@@ -874,7 +879,7 @@ def gxx_plan(text, want):
         return None, "dg-do " + kind
     if want == "compile" and kind not in ("compile", "assemble", "link"):
         return None, "dg-do " + kind
-    std = max(std or GXX_DEFAULT_STD, need)
+    std = max(std or GXX_DIR_STD.get(relative.split("/")[0], GXX_DEFAULT_STD), need)
     if std < 11:
         return None, "C++98"
     return std, ""
@@ -939,7 +944,7 @@ def gxx_compile(args, folder, path, std, run):
 
 def run_gxx_test(args, relative, run):
     path = os.path.join(args.cache, GXX_TEST, relative)
-    std, why = gxx_plan(open(path, encoding="utf-8", errors="replace").read(), "run" if run else "compile")
+    std, why = gxx_plan(open(path, encoding="utf-8", errors="replace").read(), "run" if run else "compile", relative)
     if std is None:
         return "not-counted", why
     folder = tempfile.mkdtemp(prefix="uc-conf-")

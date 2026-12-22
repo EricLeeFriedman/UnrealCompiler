@@ -132,6 +132,8 @@ bool read_template_args(Sema* s, u32 less, Env env, Array<TArg>* out, Why* why);
 // The type "template<arguments>" names: a class template's specialization, or what an alias
 // template stands for. `parent` is the instance the template is a member of.
 QualType apply_template(Sema* s, u32 tmpl, u32 parent, const TArg* args, u32 count, u32 tok);
+// The arguments written for a template template parameter's template, then the defaults its own parameters declare for the ones left out.
+bool ttp_default_args(Sema* s, u32 ttp, u32 inst, const TArg* args, u32 count, Array<TArg>* out);
 // Chooses the definition of a class template's specialization: the template's or one of its
 // specializations'. False with *why if there is none or it cannot be told.
 bool inst_complete(Sema* s, u32 inst, Why* why);
@@ -1161,6 +1163,8 @@ bool template_function_for(Sema* s, u32 found, u32 found_inst, QualType wanted, 
 // __is_enum(T) and the like: the TypeTrait node's value.
 bool eval_type_trait(Sema* s, u32 node, Env env, Value* out, Why* why);
 bool class_copy_deleted_by_members(Sema* s, u32 decl, u32 inst);
+// Whether the function chosen takes a by-value parameter of a class that the lvalue given cannot be copied to.
+bool by_value_copy_impossible(Sema* s, const OverloadResult& r, const Expr* args, u32 argc);
 bool class_implicit_copy_deleted(Sema* s, u32 decl, u32 inst);
 // Whether a value of type `source` can be assigned to `target` (a reference type for an lvalue),
 // as __is_assignable says: 1, 0, or -1 where that is not decided.

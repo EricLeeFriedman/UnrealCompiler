@@ -11788,6 +11788,20 @@ static bool qualifier_after_parameters(Sema* s, u32 first, u32 end, Kw which) {
 
 static bool const_after_parameters(Sema* s, u32 first, u32 end) { return qualifier_after_parameters(s, first, end, Kw::const_); }
 
+// Whether the member function declared from `first` to `end` is const, read as const_after_parameters
+// does but with a trailing return type left out: its parentheses ("-> decltype(this)") would end the
+// scan back from `end` before it reaches the qualifier.
+static bool const_before_trailing_return(Sema* s, u32 first, u32 end) {
+    int depth = 0;
+    for (u32 tok = first; tok < end; ++tok) {
+        Tok k = tok_at(s, tok).kind;
+        if (k == Tok::LParen || k == Tok::LBrace) ++depth;
+        if (k == Tok::RParen || k == Tok::RBrace) --depth;
+        if (k == Tok::Arrow && depth == 0 && !(tok > first && kw_at(s, tok - 1) == Kw::operator_)) return const_after_parameters(s, first, tok);
+    }
+    return const_after_parameters(s, first, end);
+}
+
 bool same_parameters(Sema* s, u32 function, u32 member, u32 inst, bool compare) {
     // ("const" after its parameters, read from what is written: its type may depend on a
     // member template's parameters, TStringView<C>::PrivateEquals(const OtherCharType*, ...).)
@@ -12862,7 +12876,7 @@ static bool head_typer(Sema* s, u32 tok, u32 fn, Env env, Typer* out) {
         // (Read from the end of the declarator, not from `tok`: that may be inside the clause or the
         // trailing return type, and a group there ends the scan back: "move(l)(v)", "noexcept(true)".)
         if (sx != nullptr) {
-            t.is_const = const_after_parameters(s, sx->decl_first, sx->decl_end);
+            t.is_const = const_before_trailing_return(s, sx->decl_first, sx->decl_end);
         } else {
             for (u32 k = tok; k > d.tok && !tok_is(s, k, Tok::RParen); --k) {
                 if (kw_at(s, k) == Kw::const_) t.is_const = true;

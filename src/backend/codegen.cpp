@@ -265,6 +265,33 @@ bool const_int(FnCg* c, Operand o, TypeId t, i64* out) {
     return true;
 }
 
+bool known_branch(FnCg* c, const Inst& t, u32* to) {
+    i64 holds = 0;
+    if (!const_int(c, t.a, T_I1, &holds)) {
+        if (!is_value(t.a)) return false;
+        const Inst& test = c->insts[op_payload(t.a) - 1];
+        i64 a = 0, b = 0;
+        if (test.op != OP_ICMP || !const_int(c, test.a, test.type, &a) || !const_int(c, test.b, test.type, &b)) return false;
+        // (Sign-extended, both keep their order as unsigned numbers too.)
+        u64 ua = static_cast<u64>(a), ub = static_cast<u64>(b);
+        switch (test.sub) {
+            case P_EQ: holds = a == b; break;
+            case P_NE: holds = a != b; break;
+            case P_UGT: holds = ua > ub; break;
+            case P_UGE: holds = ua >= ub; break;
+            case P_ULT: holds = ua < ub; break;
+            case P_ULE: holds = ua <= ub; break;
+            case P_SGT: holds = a > b; break;
+            case P_SGE: holds = a >= b; break;
+            case P_SLT: holds = a < b; break;
+            case P_SLE: holds = a <= b; break;
+            default: return false;
+        }
+    }
+    *to = holds & 1 ? t.b : t.type;
+    return true;
+}
+
 bool is_undef(FnCg* c, Operand o) {
     if (op_kind(o) != OPK_CONST) return false;
     u8 kind = c->m->consts[op_payload(o)].kind;
@@ -633,8 +660,8 @@ void enter_block(FnCg* c) {
         // (Its one predecessor must be the block just generated.)
         u32 before = c->order[c->at - 1];
         const Inst& t = c->insts[c->blocks[before].first_inst + c->blocks[before].inst_count - 1];
-        follows = (t.op == OP_BR && t.a == c->block) || (t.op == OP_CONDBR && (t.b == c->block || t.type == c->block)) ||
-                  (t.op == OP_INVOKE && reinterpret_cast<const CallWords*>(c->extra + t.a)->normal == c->block);
+        follows = (t.op == OP_BR && t.a == c->block) || (t.op == OP_INVOKE && reinterpret_cast<const CallWords*>(c->extra + t.a)->normal == c->block);
+        if (t.op == OP_CONDBR) visit_successors(c, t, [&](u32 to) { follows |= to == c->block; });
     }
     for (u32 left = TEMP_GPRS | TEMP_XMMS; left; left &= left - 1) {
         u32 r = static_cast<u32>(std::countr_zero(left));
@@ -677,10 +704,8 @@ void gen_condbr(FnCg* c, const Inst& inst) {
         jump_to_block(c, yes);
         return;
     }
-    i64 known = 0;
-    if (const_int(c, inst.a, T_I1, &known)) {
-        // (The other block may still be reached from elsewhere, so it is generated all the same.)
-        u32 to = known & 1 ? yes : no;
+    if (u32 to = 0; known_branch(c, inst, &to)) {
+        consume(c, inst.a);
         gen_edge(c, to);
         jump_to_block(c, to);
         return;

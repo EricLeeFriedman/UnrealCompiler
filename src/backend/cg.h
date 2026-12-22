@@ -493,12 +493,21 @@ void pop_saved(Asm* a, u32 saved);
 
 // ---- exceptions (cg_eh.cpp) -----------------------------------------------------------------------
 
+// Whether a conditional branch always goes one way, as "if (0 != 0)" does, and where. The other
+// block is not reached from here, and is not generated when nothing else leads to it: it may hold
+// what this processor has no instruction for (another's inline assembly).
+bool known_branch(FnCg* c, const Inst& t, u32* to);
+
 template <class Visit>
-void visit_successors(const FnCg* c, const Inst& t, Visit visit) {
+void visit_successors(FnCg* c, const Inst& t, Visit visit) {
     const u32* x = c->extra;
     switch (t.op) {
         case OP_BR: visit(t.a); break;
         case OP_CONDBR:
+            if (u32 to = 0; known_branch(c, t, &to)) {
+                visit(to);
+                break;
+            }
             visit(t.b);
             if (t.type != t.b) visit(t.type);
             break;

@@ -1164,6 +1164,14 @@ def first_difference(got, expected):
 MIXED_SEED = 1
 
 
+def functions_with_assembly(module):
+    """The functions of a split_module.Module that hold inline assembly with text, which our own
+    backends do not read, and that can move to another module."""
+    movable = set(module.movable())
+    return [f.plain for f in module.functions() if f.plain in movable and
+            any(m.group(1) not in ASSEMBLY_INTERPRETED for line in module.lines[f.first:f.last] for m in ASSEMBLY.finditer(line))]
+
+
 def mixed_pieces(args, folder, modules):
     """([(module path, backend)], None, None): every module as two (tools/backend/split_module.py), a
     random half of its functions for the candidate and everything else for the reference. Or
@@ -1174,6 +1182,9 @@ def mixed_pieces(args, folder, modules):
         try:
             module = split_module.Module(text)
             chosen = split_module.half(module, MIXED_SEED)
+            if args.candidate in OUR_OWN and " asm " in text:
+                held = set(functions_with_assembly(module))
+                chosen = [name for name in chosen if name not in held]
             rest_text, chosen_text = module.split(chosen) if chosen else (text, "")
         except Exception as e:  # (text the splitter does not follow: the program is not mixed)
             return [], "not-counted", f"the module was not split: {e}"
@@ -1211,11 +1222,7 @@ def assembly_pieces(args, folder, modules):
         if " asm " in text:
             try:
                 module = split_module.Module(text)
-                movable = set(module.movable())
-                for function in module.functions():
-                    body = module.lines[function.first:function.last]
-                    if any(m.group(1) not in ASSEMBLY_INTERPRETED for line in body for m in ASSEMBLY.finditer(line)) and function.plain in movable:
-                        chosen.append(function.plain)
+                chosen = functions_with_assembly(module)
                 rest_text, chosen_text = module.split(chosen) if chosen else (text, "")
             except Exception:  # (text the splitter does not follow: the interpreter is given all of it)
                 chosen = []

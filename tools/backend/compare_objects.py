@@ -5,7 +5,7 @@
     compare_objects.py [options] --backend UCC_BACKEND --clang CLANG [--work DIR] MODULE.ll ...
 
 The second form makes both objects first: ours with `ucc-backend COMMAND module.ll -o out.obj`
-(--command, default object-stubs), theirs with `clang -c -O0`. An argument @file stands for the paths
+(--command, default object-stubs; it may have options in it), theirs with `clang -c -O0`. An argument @file stands for the paths
 in that file, one per line. LLVM's objects are kept in the work folder and used again.
 
 What must be the same: the sections (name, flags, alignment, how the linker merges them, which
@@ -14,7 +14,8 @@ class, type, section, and value where it is an offset in data), the linker direc
 
 What is not compared, as it follows from the code: the bytes and relocations of code, unwind
 tables (.pdata, .xdata) and the labels for them, functions that are always inlined, the constants code reads (__real@..., what stands before the variables in
-.rdata, or what is thrown in .xdata), .llvm_addrsig, debug sections, the order of sections and symbols, the time stamp.
+.rdata, or what is thrown in .xdata), the functions of the runtime library code calls without the module naming them (memset), .llvm_addrsig, debug sections,
+the order of sections and symbols, the time stamp. With --no-handlers in --command, nor what only exception handlers have or call.
 
 Options:
     --stubs          ours has no real code (object-stubs): do not count undefined symbols that only
@@ -50,6 +51,8 @@ CONSTANT_NAMES = ("__real@", "__xmm@", "__ymm@", ".refptr.")
 # the functions it splits handlers, filters and coroutines into.
 CODE_LABELS = re.compile(r"\$(ehgcr_|cppxdata\$|stateUnwindMap\$|handlerMap\$|tryMap\$|ip2state\$|unwindMap\$|parent_frame)")
 CODE_FUNCTIONS = re.compile(r"\?(dtor|catch|catch_dtor|filt|fin)\$|.*\.(resume|destroy|cleanup)$|\.L__NoopCoro_ResumeDestroy$")
+
+HANDLERS = re.compile(r"__CxxFrameHandler\d|__C_specific_handler|__std_terminate")
 
 
 class BadObject(Exception):
@@ -214,7 +217,9 @@ def symbol_name(name):
 
 
 class Comparison:
-    def __init__(self, ours, theirs, stubs, optional=(), from_code=()):
+    def __init__(self, ours, theirs, stubs, optional=(), from_code=(), text=None, handlers=True):
+        self.text = text
+        self.handlers = handlers
         self.from_code = from_code
         self.optional = optional
         self.ours, self.theirs, self.stubs = ours, theirs, stubs
@@ -236,9 +241,9 @@ class Comparison:
             a, b = ours.get(identity, []), theirs.get(identity, [])
             if len(a) != len(b):
                 extra = b[len(a):]
-                if not a and all(code_constants(s) for s in b) or (not a and self.only_code_constants(b)):
+                if not a and all(code_constants(s) for s in b) or (not a and self.only_code_constants(b, self.theirs)):
                     continue
-                if not b and all(s.leader in self.optional for s in a):
+                if not b and (all(s.leader in self.optional for s in a) or self.only_code_constants(a, self.ours)):
                     continue
                 self.differ("section %s: %d, LLVM %d%s", identity, len(a), len(b),
                             " (%d bytes)" % sum(s.size for s in extra) if extra else "")
@@ -249,11 +254,12 @@ class Comparison:
             self.compare_section(a, b)
         self.compare_symbols()
 
-    def only_code_constants(self, sections):
-        """The main .rdata, when LLVM has one for what code reads and the module has no variable for it."""
+    @staticmethod
+    def only_code_constants(sections, obj):
+        """The main .rdata, when one object has it for what code reads and the module has no variable for it."""
         return all(s.name == ".rdata" and not s.selection and not s.symbols for s in sections) and not any(
-            self.theirs.symbols[r[1]].is_section and self.theirs.symbols[r[1]].section in [s.number for s in sections]
-            for t in self.theirs.sections[1:] if not t.flags & CODE and t not in sections for r in t.relocs)
+            obj.symbols[r[1]].is_section and obj.symbols[r[1]].section in [s.number for s in sections]
+            for t in obj.sections[1:] if not t.flags & CODE and t not in sections for r in t.relocs)
 
     @staticmethod
     def by_identity(obj):
@@ -369,6 +375,10 @@ class Comparison:
             if ra[:common] != rb[:common] or (not common and da[:min(size, 8)] != db[:min(size, 8)]):
                 self.differ("section %s: the contents of %s", a.identity, name)
 
+    def from_library(self, name):
+        """A function the module does not name: code calls it for an instruction or an intrinsic."""
+        return self.text is not None and not re.search(r'@"?(\\01)?%s(?![\w.$-])' % re.escape(name), self.text)
+
     def compare_symbols(self):
         ours, theirs = self.symbol_table(self.ours, None), self.symbol_table(self.theirs, self.shift)
         for name in sorted(set(ours) | set(theirs)):
@@ -378,6 +388,11 @@ class Comparison:
             if not a and self.stubs and (CODE_FUNCTIONS.match(name) or all(x[0] == "undefined" for x in b)):
                 continue
             if not b and name in self.optional:
+                continue
+            undefined = all(x[0] == "undefined" for x in (a or []) + (b or []))
+            if undefined and (not a or not b) and self.from_library(name):
+                continue
+            if not a and not self.handlers and (CODE_FUNCTIONS.match(name) or (undefined and HANDLERS.match(name))):
                 continue
             self.differ("symbol %s: %s, LLVM %s", name, a or "none", b or "none")
 
@@ -405,10 +420,11 @@ class Comparison:
         return dict(table)
 
 
-def compare(ours, theirs, stubs=False, optional=(), from_code=()):
+def compare(ours, theirs, stubs=False, optional=(), from_code=(), text=None, handlers=True):
     """(differences, number of data sections compared) of two objects, given as bytes. `optional`:
-    functions that only ours may have; `from_code`: variables whose bytes depend on where code is."""
-    result = Comparison(Object(ours), Object(theirs), stubs, optional, from_code)
+    functions that only ours may have; `from_code`: variables whose bytes depend on where code is;
+    `text`: the module; `handlers`: false if ours has no exception handlers."""
+    result = Comparison(Object(ours), Object(theirs), stubs, optional, from_code, text, handlers)
     return result.differences, result.data_sections
 
 
@@ -472,7 +488,7 @@ def compare_modules(modules, backend, clang, work, command="object-stubs", jobs=
             if os.path.exists(ours_path(i)):
                 os.remove(ours_path(i))
             arguments += [modules[i], "-o", ours_path(i)]
-        done = subprocess.run([backend, command] + arguments, capture_output=True, text=True, errors="replace")
+        done = subprocess.run([backend, *command.split()] + arguments, capture_output=True, text=True, errors="replace")
         for i in chunk:
             if not os.path.exists(ours_path(i)):
                 messages[i] = next((line[len(modules[i]) + 1:].strip() for line in done.stderr.splitlines() if line.startswith(modules[i] + ":")),
@@ -495,7 +511,8 @@ def compare_modules(modules, backend, clang, work, command="object-stubs", jobs=
                     text = f.read()
                 with open(ours_path(i), "rb") as a, open(path, "rb") as b:
                     try:
-                        differences, _ = compare(a.read(), b.read(), stubs, always_inlined(text), distances_in_code(text) if stubs else ())
+                        differences, _ = compare(a.read(), b.read(), stubs, always_inlined(text), distances_in_code(text),
+                                                 text, "--no-handlers" not in command)
                     except BadObject as error:
                         differences = [str(error)]
                 results.append((modules[i], "differs" if differences else "same", differences))

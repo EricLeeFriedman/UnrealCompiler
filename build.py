@@ -136,6 +136,7 @@ PROGRAMS = [
     Program("uc_sema_tests", TEST_MAIN + ["tests/sema/test_sema.cpp"], ["sema", "ir", "heap_guard"],
             includes=["tests/base", "<gen>"], stack=BIG_STACK, gcc_flags=NO_CLOBBERED,
             defines=['UC_IR_CASES_DIR="%s"' % (REPO / "tests/ir/cases").as_posix()]),
+    Program("encoder_forms", ["tests/backend/encoder_forms.cpp"], ["backend"]),
     Program("uc_backend_tests", TEST_MAIN + ["tests/backend/test_ir.cpp"], ["backend", "heap_guard"],
             includes=["tests/base"], gcc_flags=NO_CLOBBERED),
     Program("uc_exec_test", ["tests/exec/exec_test.cpp"], ["exec_core", "heap_guard"]),
@@ -512,6 +513,7 @@ def tests(bin_dir, info, out):
     t["engine.install"] = ([py, "-m", "unittest", "discover", "-s", str(REPO / "tools/engine"), "-p", "test_*.py", "-v"], {})
     t["backend.bisect"] = ([py, str(REPO / "tests/backend/bisect_test.py"), str(out / "tests" / "backend_bisect")],
                            {"skip": "SKIPPED:", "timeout": 300})
+    t["backend.encoder"] = ([py, str(REPO / "tests/backend/encoder_test.py"), b("encoder_forms")], {})
     t["backend.objects"] = ([py, str(REPO / "tests/backend/objects_test.py"), b("ucc-backend"), str(out / "tests" / "backend_objects")],
                             {"skip": "SKIPPED:", "timeout": 300})
     t["lint.no_heap"] = ([py, str(REPO / "tools/lint/check_no_heap.py"), str(REPO / "src")], {})

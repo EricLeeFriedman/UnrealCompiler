@@ -40,6 +40,10 @@ void add_parts(FnCg* c, u32 arg, u32 offset, TypeId t, bool whole, Array<Part>* 
         for (u64 k = 0; k < n; k++) add_parts(c, arg, offset + static_cast<u32>(type_member_offset(c->m, t, k)), type_member(c->m, t, k), false, out);
         return;
     }
+    if (ti.kind == TY_VECTOR && c->m->types[t].count == 1) {  // (as LLVM has it: its one element)
+        add_parts(c, arg, offset, c->m->types[t].elem, false, out);
+        return;
+    }
     if (ti.kind == TY_VECTOR || (ti.kind == TY_INT && ti.bits == 128)) {
         // (A vector of more than 16 bytes is several; a smaller one is passed as if it had 16.)
         p.address = true;
@@ -83,6 +87,7 @@ bool return_parts(FnCg* c, TypeId t, u32 offset, u32* gprs, u32* xmms, Array<Ret
         }
         return true;
     }
+    if (ti.kind == TY_VECTOR && c->m->types[t].count == 1) return return_parts(c, c->m->types[t].elem, offset, gprs, xmms, out);
     if (ti.kind == TY_VECTOR || (ti.kind == TY_INT && ti.bits == 128)) {
         for (u32 at = 0; at < ti.cell; at += 16) {
             if (*xmms == 4) return false;

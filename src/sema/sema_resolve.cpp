@@ -1433,7 +1433,8 @@ QualType read_specifiers(Reader* r) {
                 case Kw::typeof_:
                 case Kw::atomic_:
                     if (k == Kw::atomic_ && !(t + 1 < r->end && tok_is(s, t + 1, Tok::LParen))) {
-                        // "_Atomic T": the type it qualifies, which is laid out the same here.
+                        // "_Atomic T": T, atomic.
+                        quals |= kQualAtomic;
                         r->pos = t + 1;
                         continue;
                     }
@@ -1470,6 +1471,8 @@ QualType read_specifiers(Reader* r) {
                             operand = read_type_id(s, t + 2, r->pos - 1, r->env);
                         }
                         named = operand != 0 && !invalid ? operand : type_unresolved(s, invalid ? Why::Substitution : Why::Decltype, t);
+                        // ("_Atomic(T)": T, atomic.)
+                        if (k == Kw::atomic_) quals |= kQualAtomic;
                         continue;
                     }
                     named = type_unresolved(s, Why::Decltype, t);
@@ -1697,6 +1700,8 @@ u32 read_pointer_quals(Reader* r) {
             quals |= kQualVolatile;
         } else if (k == Kw::restrict_) {
             quals |= kQualRestrict;
+        } else if (k == Kw::atomic_ && !tok_is(s, r->pos + 1, Tok::LParen)) {
+            quals |= kQualAtomic;  // ("int* _Atomic p")
         } else if (k == Kw::ptr32 || k == Kw::ptr64 || k == Kw::unaligned || k == Kw::sptr || k == Kw::uptr || is_calling_convention(k)) {
         } else if (k == Kw::declspec || k == Kw::attribute ||
                    (tok_is(s, r->pos, Tok::LSquare) && r->pos + 1 < r->end && tok_is(s, r->pos + 1, Tok::LSquare))) {
@@ -2040,20 +2045,22 @@ QualType read_declarator(Reader* r, QualType base, bool* has_name) {
                     // result is not looked at, "auto f(typename enable_if<(I>=0)>::type* = 0) -> typename
                     // count<I>::type" for I = -1 would otherwise instantiate count<-1>, count<-2>...)
                     QualType probe = read_function(r, one.open, one.close - 1, type_builtin(s, Builtin::Void), one.flags);
-                    const Type pt = !is_unresolved(s, probe) ? canonical_type(s, probe) : Type{};
+                    // (A function with a parameter that is unresolved is itself marked so: its kind is still its own.)
+                    const Type pt = canonical_type(s, probe);
                     // (Not where a pack is written: "auto (Args...) -> R" is unresolved only until its pack has elements.)
                     bool has_pack = false;
                     for (u32 tk = one.open; tk < one.close && !has_pack; ++tk) has_pack = tok_is(s, tk, Tok::Ellipsis);
-                    bool failed = !has_pack && is_unresolved(s, probe) && (static_cast<Why>(type_of(s, probe).a) == Why::Substitution || static_cast<Why>(type_of(s, probe).a) == Why::Incomplete);
+                    bool failed = !has_pack && pt.kind == TypeKind::Unresolved && (static_cast<Why>(pt.a) == Why::Substitution || static_cast<Why>(pt.a) == Why::Incomplete);
                     for (u32 pi = 0; !has_pack && pt.kind == TypeKind::Function && pi < pt.c && !failed; ++pi) {
                         QualType param = s->type_lists.data[pt.b + pi];
                         // (Under pointers, references and arrays: "typename enable_if<false>::type *".)
-                        for (u32 peel = 0; peel < 8 && param != 0 && !is_unresolved(s, param); ++peel) {
+                        for (u32 peel = 0; peel < 8 && param != 0; ++peel) {
                             const Type inner = canonical_type(s, param);
                             if (inner.kind != TypeKind::Pointer && inner.kind != TypeKind::LValueRef && inner.kind != TypeKind::RValueRef && inner.kind != TypeKind::Array) break;
                             param = inner.a;
                         }
-                        failed = param != 0 && is_unresolved(s, param) && (static_cast<Why>(type_of(s, param).a) == Why::Substitution || static_cast<Why>(type_of(s, param).a) == Why::Incomplete);
+                        const Type last = param != 0 ? canonical_type(s, param) : Type{};
+                        failed = last.kind == TypeKind::Unresolved && (static_cast<Why>(last.a) == Why::Substitution || static_cast<Why>(last.a) == Why::Incomplete);
                     }
                     if (failed) {
                         one.trailing = type_unresolved(s, Why::Substitution, q);

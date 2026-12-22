@@ -1939,6 +1939,30 @@ bool parse_initializer_clause(Parser* p) {
     return parse_assignment_expression(p);
 }
 
+// Whether the designators ahead, ".a.b", ".a[1]", "[2].x", are a chain of more than one followed
+// by '='.
+static bool designator_chain_ahead(Parser* p) {
+    Mark mark = look_begin(p);
+    u32 count = 0;
+    bool ok = true;
+    while (ok && (at(p, Tok::LSquare) || (at(p, Tok::Period) && is_ident(peek(p))))) {
+        if (at(p, Tok::Period)) {
+            bump(p);
+            bump(p);
+        } else {
+            bump(p);
+            ok = parse_constant_expression(p);
+            // (GNU's range, "[1 ... 4]".)
+            if (ok && eat(p, Tok::Ellipsis)) ok = parse_constant_expression(p);
+            ok = ok && eat(p, Tok::RSquare);
+        }
+        ++count;
+    }
+    bool chain = ok && count > 1 && at(p, Tok::Equal);
+    look_end(p, mark);
+    return chain;
+}
+
 bool parse_braced_init_list(Parser* p) {
     u32 made = node_new(p, NodeKind::InitList, p->pos);
     if (!expect(p, Tok::LBrace, "expected '{'")) return false;
@@ -1947,7 +1971,11 @@ bool parse_braced_init_list(Parser* p) {
     while (ok && !at(p, Tok::RBrace)) {
         // Designators: .name = value, .name{value}, [index] = value.
         u32 designator = 0;
-        if (p->lang_c && (at(p, Tok::LSquare) || (at(p, Tok::Period) && is_ident(peek(p))))) {
+        // (C++ has no chain of designators, but clang takes one as an extension, ".a.b = 1" and
+        // "[2].x = 3", which is read as C reads it.)
+        bool chained = !p->lang_c && (at(p, Tok::LSquare) || (at(p, Tok::Period) && is_ident(peek(p)))) && designator_chain_ahead(p);
+        if (chained) p->cxx_designator_chains = true;
+        if ((p->lang_c || chained) && (at(p, Tok::LSquare) || (at(p, Tok::Period) && is_ident(peek(p))))) {
             // C's designations: a chain of them, ".a.b[2] = value", and GNU's ranges,
             // "[first ... last] = value". Each designator after the first is the last child of
             // the one before it, and the value the last child of the last (see c_init.cpp).

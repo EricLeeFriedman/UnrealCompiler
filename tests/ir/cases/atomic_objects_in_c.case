@@ -1,0 +1,28 @@
+_Atomic(int) counter;
+_Atomic(long long) wide;
+_Atomic(float) level;
+int _Atomic * _Atomic cursor;
+static _Atomic _Bool flag;
+int slots[4];
+int run(void) {
+    _Atomic int local = 3;
+    int r = 0;
+    counter = 5;
+    counter++;
+    ++counter;
+    counter -= 2;
+    counter |= 8;
+    counter *= 2;
+    wide += 2;
+    level += 1.5f;
+    cursor = slots;
+    flag = 1;
+    r += counter;
+    r += local;
+    r += (int)wide;
+    r += (int)level;
+    r += flag;
+    r += cursor != 0;
+    r += counter++;
+    return r;
+}

@@ -22,10 +22,11 @@ namespace uc {
 
 // ---- types ----------------------------------------------------------------------------------
 
-// A type with its cv-qualifiers: the index of the Type << 3 | the qualifiers. 0 is no type.
+// A type with its qualifiers (const, volatile, restrict and C11's _Atomic): the index of the Type << 4 | the
+// qualifiers. 0 is no type.
 using QualType = u32;
-enum : u32 { kQualConst = 1, kQualVolatile = 2, kQualRestrict = 4, kQualMask = 7 };
-inline u32 qt_index(QualType t) { return t >> 3; }
+enum : u32 { kQualConst = 1, kQualVolatile = 2, kQualRestrict = 4, kQualAtomic = 8, kQualMask = 15 };
+inline u32 qt_index(QualType t) { return t >> 4; }
 inline u32 qt_quals(QualType t) { return t & kQualMask; }
 
 enum class TypeKind : u8 {
@@ -163,6 +164,8 @@ enum : u8 {
                        // pointer ("template <auto& E>" given "perm4", "template <int* P>" given "&x"):
                        // `value` its declaration | its instance << 32, and `type` the variable's type
                        // (for a reference) or the pointer's
+    kArgUuid = 8,      // ... the address of the GUID a class is declared with, "&__uuidof(C)": `value` the
+                       // class's declaration, and `type` a pointer to "const _GUID"
     kArgBraced = 7,    // ... a list in braces, "X<{1, 2}>", for a parameter of class type: `value` its node |
                        // its instance << 32; the object its constructor makes of the elements, once the
                        // parameter's type is known, is a kArgObject

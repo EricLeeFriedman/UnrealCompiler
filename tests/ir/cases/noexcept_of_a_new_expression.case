@@ -1,0 +1,26 @@
+// "noexcept(new ...)": false for an allocation that may throw or a constructor that may, true
+// for a placement form of a class whose operator new and constructor do not (PR c++/55443).
+struct plain {
+    plain() noexcept {}
+    void *operator new(unsigned long long, void *where) noexcept { return where; }
+    void *operator new(unsigned long long size);
+};
+struct careless {
+    careless() {}
+    void *operator new(unsigned long long, void *where) noexcept { return where; }
+};
+struct own {
+    own() noexcept {}
+    void *operator new(unsigned long long, void *where) noexcept { return where; }
+};
+
+int run() {
+    char storage[16];
+    void *where = storage;
+    int bits = 0;
+    if (noexcept(new plain)) bits |= 1;
+    if (noexcept(new (where) plain)) bits |= 2;
+    if (noexcept(new (where) careless)) bits |= 4;
+    if (noexcept(new (where) own)) bits |= 8;
+    return bits;
+}

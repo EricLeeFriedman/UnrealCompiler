@@ -800,6 +800,8 @@ Conv convert_value(Sema* s, const Expr& arg, QualType to, bool user_ok, bool con
             OverloadResult made = resolve_constructor(s, to, &arg, 1, false, false);
             const DeclSyntax* chosen = made.kind == Overload::Chosen ? syntax_or_null(s, made.decl) : nullptr;
             if ((chosen != nullptr && (chosen->extra & kSyntaxDeleted)) || (made.kind == Overload::None && made.surely_none)) c.deleted_copy = true;
+            // (A copy the class does not declare, deleted by the move it does: taken for an lvalue or a const object.)
+            if (!c.deleted_copy && (arg.category == kLvalue || (qt_quals(canonical(s, arg.type)) & kQualConst)) && class_implicit_copy_deleted(s, f.a, f.d)) c.deleted_copy = true;
             --s->copy_probe;
         }
         return c;

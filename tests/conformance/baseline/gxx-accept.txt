@@ -656,6 +656,7 @@ cpp0x/fntmpdefarg4.C
 cpp0x/fntmpdefarg4a.C
 cpp0x/fntmpdefarg6.C
 cpp0x/fntmpdefarg7.C
+cpp0x/fntmpdefarg8.C
 cpp0x/fntmpdefarg9.C
 cpp0x/forw_enum1.C
 cpp0x/forw_enum11.C
@@ -2895,6 +2896,7 @@ ext/stmtexpr20.C
 ext/stmtexpr22.C
 ext/stmtexpr3.C
 ext/stmtexpr5.C
+ext/stmtexpr7.C
 ext/stmtexpr9.C
 ext/sync-3.C
 ext/tmplattr2.C
@@ -2938,6 +2940,7 @@ ext/vector3.C
 ext/vector31.C
 ext/vector33.C
 ext/vector4.C
+ext/vector40.C
 ext/vector42.C
 ext/vector5.C
 ext/vector7.C
@@ -3556,6 +3559,7 @@ rtti/pr109042.C
 rtti/typeid13.C
 sso-1.C
 sso-2.C
+tc1/dr101.C
 tc1/dr135.C
 tc1/dr159.C
 tc1/dr161.C

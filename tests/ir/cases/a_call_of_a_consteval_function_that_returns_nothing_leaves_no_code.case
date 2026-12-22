@@ -1,0 +1,14 @@
+template <unsigned N>
+struct fixed {
+    constexpr fixed(const char (&s)[N]) { for (unsigned i = 0; i < N; i++) str[i] = s[i]; }
+    consteval unsigned size() const { return N - 1; }
+    char str[N];
+};
+template <unsigned expected, fixed... s>
+consteval void verify() { ([](auto x) { static_assert(decltype(x){s}.size() == expected); }(s), ...); }
+consteval void nothing(int) {}
+int run() {
+    verify<5, "khaki", "plums">();
+    nothing(3);
+    return 7;
+}

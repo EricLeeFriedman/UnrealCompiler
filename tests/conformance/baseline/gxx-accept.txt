@@ -2550,6 +2550,7 @@ cpp2a/paren-init16.C
 cpp2a/paren-init17.C
 cpp2a/paren-init18.C
 cpp2a/paren-init21.C
+cpp2a/paren-init22.C
 cpp2a/paren-init25.C
 cpp2a/paren-init3.C
 cpp2a/paren-init35.C

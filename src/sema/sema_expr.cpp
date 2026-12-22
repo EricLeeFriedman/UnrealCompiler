@@ -8530,11 +8530,82 @@ Expr unary_expr(Typer* t, const Node& n, u32 depth) {
     return made;
 }
 
+// -Wsign-compare: whether the signed operand of a comparison (`node`, typed `e`) cannot be negative: a constant that is
+// not, a value that began as an unsigned number, a bool or an enumeration of no negative enumerator, or a mask, a remainder or a
+// quotient or shift of such.
+static bool cannot_be_negative(Typer* t, u32 node, const Expr& e, u32 depth) {
+    Sema* s = t->s;
+    const Parser* p = s->p;
+    if (depth > 8 || node == 0) return false;
+    Value v = {};
+    Why why = Why::None;
+    if (eval_node(s, node, t->env, &v, &why)) return v.is_unsigned || value_signed(v) >= 0;
+    const Node& n = p->nodes.data[node];
+    if (n.kind == NodeKind::Paren) return cannot_be_negative(t, n.first, e, depth + 1);
+    Type c = canonical_type(s, e.type);
+    if (c.kind == TypeKind::Builtin && (c.builtin == Builtin::Bool || !builtin_is_signed(c.builtin))) return true;
+    if (c.kind == TypeKind::Enum && p->lang_c) {
+        // (In C an enumeration may take any value of its underlying type.)
+        Builtin under = promoted(s, e);
+        return under != Builtin::None && !builtin_is_signed(under);
+    }
+    if (c.kind == TypeKind::Enum) {
+        u32 def = tag_definition(s, c.a);
+        for (u32 x = def != 0 ? p->decls.data[def].first_child : 0; x != 0; x = p->decls.data[x].next) {
+            if (p->decls.data[x].kind != DeclKind::Enumerator) continue;
+            Value ev = {};
+            if (!decl_value(s, x, c.d, &ev, &why) || (!ev.is_unsigned && value_signed(ev) < 0)) return false;
+        }
+        return def != 0;
+    }
+    if (e.bit_width != 0 && c.kind == TypeKind::Builtin && !builtin_is_signed(c.builtin)) return true;
+    if (n.kind == NodeKind::Binary && n.first != 0) {
+        Tok op = static_cast<Tok>(n.op);
+        u32 left = n.first;
+        u32 right = p->nodes.data[left].next;
+        Expr le = type_expr(t, left, depth + 1);
+        Expr re = right != 0 ? type_expr(t, right, depth + 1) : Expr{};
+        if (le.type == 0 || re.type == 0) return false;
+        if (op == Tok::Amp) return cannot_be_negative(t, left, le, depth + 1) || cannot_be_negative(t, right, re, depth + 1);
+        if (op == Tok::Percent || op == Tok::Slash || op == Tok::GreaterGreater) return cannot_be_negative(t, left, le, depth + 1);
+    }
+    return false;
+}
+
+// -Wsign-compare: `a < b` of two integers where the usual conversions make the signed one unsigned and it may be negative.
+static void check_sign_compare(Typer* t, const Node& n, const Expr* operands) {
+    Sema* s = t->s;
+    Tok op = static_cast<Tok>(n.op);
+    if (op != Tok::Less && op != Tok::Greater && op != Tok::LessEqual && op != Tok::GreaterEqual && op != Tok::EqualEqual && op != Tok::ExclaimEqual) return;
+    if (operands[0].type == 0 || operands[1].type == 0 || is_unresolved(s, operands[0].type) || is_unresolved(s, operands[1].type)) return;
+    Builtin pa = promoted(s, operands[0]);
+    Builtin pb = promoted(s, operands[1]);
+    if (pa == Builtin::None || pb == Builtin::None || is_floating(pa) || is_floating(pb) || !builtin_is_integer(pa) || !builtin_is_integer(pb)) return;
+    if (builtin_is_signed(pa) == builtin_is_signed(pb)) return;
+    bool left_signed = builtin_is_signed(pa);
+    Builtin signed_type = left_signed ? pa : pb;
+    Builtin unsigned_type = left_signed ? pb : pa;
+    // (A signed operand wider than the unsigned one holds all its values: the usual conversions make both the signed type.)
+    if (builtin_size(signed_type) > builtin_size(unsigned_type)) return;
+    u32 signed_node = left_signed ? n.first : s->p->nodes.data[n.first].next;
+    u32 unsigned_node = left_signed ? s->p->nodes.data[n.first].next : n.first;
+    const Expr& signed_expr = operands[left_signed ? 0 : 1];
+    if (cannot_be_negative(t, signed_node, signed_expr, 0)) return;
+    // (An equality with an unsigned constant that no negative number can collide with.)
+    if (op == Tok::EqualEqual || op == Tok::ExclaimEqual) {
+        Value v = {};
+        Why why = Why::None;
+        if (eval_node(s, unsigned_node, t->env, &v, &why) && v.bits < (u64{1} << (builtin_size(signed_type) * 8 - 1))) return;
+    }
+    sema_report(s, n.tok, DiagSeverity::Warning, DiagCode::SignCompare);
+}
+
 Expr binary_expr(Typer* t, const Node& n, u32 depth) {
     Sema* s = t->s;
     Tok op = static_cast<Tok>(n.op);
     u32 right_node = s->p->nodes.data[n.first].next;
     Expr operands[2] = {type_expr(t, n.first, depth + 1), type_expr(t, right_node, depth + 1)};
+    if ((s->options.warnings & kWarnSignCompare) && !t->judging && !t->in_template && t->body_inst == 0 && s->unevaluated == 0) check_sign_compare(t, n, operands);
     if (operands[0].type != 0 && operands[1].type == 0 && op != Tok::ArrowStar && op != Tok::PeriodStar && canonical_type(s, operands[0].type).kind == TypeKind::Record) {
         // "os << std::endl": function templates named with no arguments, which have no type of
         // their own; the parameter of the operator function they are given to deduces one.
@@ -18076,6 +18147,61 @@ static bool value_unused_plainly(Sema* s, u32 node, u32 depth) {
     }
 }
 
+// -Wtautological-compare: `x == x` of a variable or parameter, and `a == b` of two different local arrays, in the expressions of a
+// function's body (not in sizeof, alignof, typeid or noexcept, which do not run, nor where a macro wrote an operand). Not of
+// floating point, where `x != x` tells NaN.
+static void check_self_comparisons(Sema* s, u32 node, u32 depth) {
+    const Parser* p = s->p;
+    if (depth > 200) return;
+    for (u32 at = node; at != 0; at = p->nodes.data[at].next) {
+        const Node& n = p->nodes.data[at];
+        if (n.kind == NodeKind::Sizeof || n.kind == NodeKind::Alignof || n.kind == NodeKind::Typeid || n.kind == NodeKind::Noexcept || n.kind == NodeKind::Lambda ||
+            n.kind == NodeKind::Type) {
+            continue;
+        }
+        if (n.kind == NodeKind::DeclStmt) {
+            for (u32 decl = n.ref; decl < n.extra; ++decl) {
+                const Decl& vd = p->decls.data[decl];
+                if (vd.kind == DeclKind::Var && vd.parent == n.last && vd.init != 0) check_self_comparisons(s, vd.init, depth + 1);
+            }
+        }
+        if (n.kind == NodeKind::Binary && n.first != 0) {
+            Tok op = static_cast<Tok>(n.op);
+            if (op == Tok::Less || op == Tok::Greater || op == Tok::LessEqual || op == Tok::GreaterEqual || op == Tok::EqualEqual || op == Tok::ExclaimEqual) {
+                u32 left = n.first;
+                u32 right = p->nodes.data[left].next;
+                while (p->nodes.data[left].kind == NodeKind::Paren && p->nodes.data[left].first != 0) left = p->nodes.data[left].first;
+                while (right != 0 && p->nodes.data[right].kind == NodeKind::Paren && p->nodes.data[right].first != 0) right = p->nodes.data[right].first;
+                const Node& ln = p->nodes.data[left];
+                const Node& rn = p->nodes.data[right];
+                bool names = right != 0 && ln.kind == NodeKind::Name && rn.kind == NodeKind::Name && ln.ref != 0 && rn.ref != 0 && ln.extra == ln.tok && rn.extra == rn.tok;
+                // (A macro wrote an operand where the tokens are not in the order the source has them.)
+                bool in_source = names && tok_at(s, ln.tok).loc < tok_at(s, n.tok).loc && tok_at(s, n.tok).loc < tok_at(s, rn.tok).loc;
+                if (in_source) {
+                    const Decl& ld = p->decls.data[ln.ref];
+                    const Decl& rd = p->decls.data[rn.ref];
+                    bool vars = (ld.kind == DeclKind::Var || ld.kind == DeclKind::Param) && (rd.kind == DeclKind::Var || rd.kind == DeclKind::Param);
+                    QualType lt = vars ? decl_type(s, ln.ref, 0) : 0;
+                    QualType rt = vars ? decl_type(s, rn.ref, 0) : 0;
+                    if (lt != 0 && rt != 0 && !is_unresolved(s, lt) && !is_unresolved(s, rt)) {
+                        const Type lc = canonical_type(s, lt);
+                        const Type rc = canonical_type(s, rt);
+                        bool weak_or_volatile = (canonical(s, lt) & kQualVolatile) != 0;
+                        if (ln.ref == rn.ref) {
+                            bool plain = lc.kind == TypeKind::Pointer || lc.kind == TypeKind::Array || lc.kind == TypeKind::Enum ||
+                                         (lc.kind == TypeKind::Builtin && builtin_is_integer(lc.builtin));
+                            if (plain && !weak_or_volatile) sema_report(s, n.tok, DiagSeverity::Warning, DiagCode::SelfComparison);
+                        } else if (lc.kind == TypeKind::Array && rc.kind == TypeKind::Array && (ld.flags & kDeclLocal) && (rd.flags & kDeclLocal)) {
+                            sema_report(s, n.tok, DiagSeverity::Warning, DiagCode::ArrayComparison);
+                        }
+                    }
+                }
+            }
+        }
+        if (n.first != 0) check_self_comparisons(s, n.first, depth + 1);
+    }
+}
+
 static void check_function_statements(Sema* s, u32 decl) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
@@ -18083,6 +18209,7 @@ static void check_function_statements(Sema* s, u32 decl) {
     StatementCheck c = {};
     c.s = s;
     check_statements(&c, d.init, 0, 0, 0);
+    if ((s->options.warnings & kWarnTautologicalCompare) && !(d.flags & kDeclTemplated) && !decl_is_dependent(s, decl)) check_self_comparisons(s, p->nodes.data[d.init].first, 0);
     if (c.overflow) return;
     if (!c.local_labels) {
         for (u32 k = 0; k < c.repeated_count; ++k) sema_report(s, c.repeated[k], DiagSeverity::Error, DiagCode::LabelRedefined);

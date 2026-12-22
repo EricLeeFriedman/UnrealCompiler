@@ -3570,6 +3570,8 @@ static bool class_certainly_unrelated(Sema* s, QualType wanted, QualType given_t
     if ((given.kind == TypeKind::Builtin || given.kind == TypeKind::Enum || given.kind == TypeKind::Pointer) && is_unresolved(s, canonical(s, wanted))) return true;
     if (given.kind != TypeKind::Record) return false;
     u32 tmpl_wanted = s->insts.data[w.d].tmpl;
+    // (A template template parameter's "T<N>": any template's instance is one it may be.)
+    if (s->p->decls.data[tmpl_wanted].kind == DeclKind::TemplateTemplateParam) return false;
     Entity stack[32] = {};
     u32 count = 0;
     stack[count++] = Entity{given.a, given.d};

@@ -1508,7 +1508,7 @@ bool put_type(Mangler* m, QualType type, bool is_parameter) {
             bool by_typedef = d.name == 0 && (d.flags & kDeclTypedefName) != 0 && d.target != 0 && c.d == 0;
             u32 own_name = by_typedef ? d.target : d.name;
             Str unnamed = {};
-            if (own_name == 0 && c.kind == TypeKind::Enum && !by_typedef && !(d.flags & kDeclLocal)) {
+            if (own_name == 0 && c.kind == TypeKind::Enum && !by_typedef) {
                 // An enum with no name, "enum { INDEX_NONE = -1 };": "<unnamed-enum-" and its
                 // first enumerator's name, as clang names it. (In a class template's instance,
                 // "Traits<T>::GameThreadOnly", that instance is its scope.)
@@ -1527,6 +1527,12 @@ bool put_type(Mangler* m, QualType type, bool is_parameter) {
                 unnamed = Str{text, 15 + enumerator.len};
                 put(m, str_lit("W4"));
                 put_name(m, unnamed);
+                if ((d.flags & kDeclLocal) && p->scopes.data[d.scope].kind != ScopeKind::Class) {
+                    // (Declared in a function: its home, as a named one's: "W4<unnamed-enum-A>@?1??one@@YAHXZ@".)
+                    if (!put_local_home(m, c.a, c.d)) return false;
+                    put(m, '@');
+                    return true;
+                }
                 return put_scope(m, c.a, c.d);
             }
             if (own_name == 0 && c.kind == TypeKind::Record && c.d == 0) {

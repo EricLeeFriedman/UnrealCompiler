@@ -4820,6 +4820,7 @@ warn/Wmemset-transposed-args-1.C
 warn/Wmismatched-new-delete-4.C
 warn/Wmismatched-new-delete-6.C
 warn/Wmismatched-new-delete-7.C
+warn/Wmismatched-new-delete-8.C
 warn/Wmismatched-new-delete.C
 warn/Wmismatched-tags-10.C
 warn/Wmismatched-tags-11.C

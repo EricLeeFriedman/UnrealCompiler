@@ -1237,6 +1237,7 @@ bool eval_name(Eval* e, const Node& n, Value* out, u32 depth) {
                 // An argument that could not be evaluated: for the reason it could not.
                 if (arg.kind == ArgKind::Dependent && static_cast<Why>(arg.value) != Why::None) return fail(e, static_cast<Why>(arg.value));
                 if (arg.kind != ArgKind::Value) return fail(e, Why::Dependent);
+                if (arg.reserved == kArgUuid) return fail(e, Why::Constant);  // (an address: not held)
                 if (arg.reserved == kArgVariable) {
                     // A variable it refers to: that variable. (Its address: not held.)
                     if (canonical_type(s, arg.type).kind == TypeKind::Pointer) return fail(e, Why::Constant);

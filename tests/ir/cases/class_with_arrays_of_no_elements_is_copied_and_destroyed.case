@@ -1,0 +1,19 @@
+struct Foo {
+  int v;
+  Foo(int x) : v(x) {}
+  Foo(const Foo& o) : v(o.v) {}
+  ~Foo() {}
+};
+struct Bar {
+  int n;
+  Foo none[0];
+  Foo none_of_two[0][2];
+  Foo two_of_none[2][0];
+  Bar() : n(3) {}
+};
+int run() {
+  Bar b;
+  Bar c(b);
+  b = c;
+  return c.n;
+}

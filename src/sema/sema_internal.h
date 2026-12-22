@@ -424,6 +424,9 @@ u32 builtin_size(Builtin b);
 enum : u8 { kPrvalue = 0, kLvalue = 1, kXvalue = 2 };
 
 // What is known about an expression. `type` is 0 if it is not known.
+// address_set of an argument that names overloaded functions not settled yet: it deduces nothing, and takes the parameter it is given to.
+constexpr u32 kUnsettledSet = 0xFFFFFFFFu;
+
 struct Expr {
     QualType type;
     u8 category;
@@ -631,6 +634,8 @@ bool body_literal_operator(Typer* t, u32 node, u32* fn, u32* inst, QualType* arr
 bool body_number_literal_operator(Typer* t, u32 node, u32* fn, u32* inst, bool* raw);
 u64 number_user_suffix(Str text, bool* floating);
 bool body_uuidof(Typer* t, u32 node, u8* guid);
+bool class_uuid(Sema* s, u32 cls, u8* guid);
+QualType guid_type(Sema* s);
 // A constructor's initializer "Base<Ts>(args)...", which is one for each element of the packs
 // it names, each for the base that element makes: the packs, as body_pack_use gives them.
 // False if the initializer is not followed by "...", or its packs have no arguments here.

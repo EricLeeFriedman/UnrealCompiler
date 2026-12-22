@@ -716,6 +716,17 @@ bool put_template_arg(Mangler* m, const TArg& arg, u32 depth) {
                 put_number(m, static_cast<i64>(arg.value));
                 return true;
             }
+            if (arg.reserved == kArgUuid) {
+                // The GUID of a class, "&__uuidof(C)": "$1" and the name of the constant clang-cl makes of it.
+                u8 g[16] = {};
+                if (!class_uuid(s, static_cast<u32>(arg.value), g)) return false;
+                put(m, str_lit("$1?"));
+                char text[96] = {};
+                int len = std::snprintf(text, sizeof text, "_GUID_%02x%02x%02x%02x_%02x%02x_%02x%02x_%02x%02x_%02x%02x%02x%02x%02x%02x@@3U__s_GUID@@B", g[0], g[1], g[2], g[3], g[4], g[5],
+                                        g[6], g[7], g[8], g[9], g[10], g[11], g[12], g[13], g[14], g[15]);
+                for (int i = 0; i < len; ++i) put(m, text[i]);
+                return true;
+            }
             if (arg.reserved == kArgVariable) {
                 // A variable, or its address: "$1" and the variable's whole name. (For a pointer
                 // declared "auto", "$M" and its type first.)

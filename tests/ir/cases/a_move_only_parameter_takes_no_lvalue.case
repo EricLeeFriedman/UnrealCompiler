@@ -1,0 +1,8 @@
+struct MO { MO() = default; MO(MO&&) = default; MO& operator=(MO&&) = default; };
+struct W { void seek(MO) {} };
+template <class A> constexpr int ok() { return requires(W w, A&& a) { w.seek(static_cast<A&&>(a)); } ? 1 : 0; }
+void take(MO);
+template <class A> constexpr int ok_free() { return requires(A&& a) { take(static_cast<A&&>(a)); } ? 1 : 0; }
+int run() {
+  return ok<MO>() * 10000 + ok<MO&>() * 1000 + ok<const MO&>() * 100 + ok_free<MO>() * 10 + ok_free<MO&>();
+}

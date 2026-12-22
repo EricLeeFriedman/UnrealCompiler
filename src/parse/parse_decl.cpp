@@ -27,7 +27,8 @@ bool is_qualifier(Kw k) {
 void skip_qualifiers(Parser* p) {
     for (;;) {
         if (skip_attributes(p)) continue;
-        if (!is_qualifier(kw(p))) return;
+        // ("int* _Atomic p": the qualifier; "_Atomic(T)" is a type.)
+        if (!is_qualifier(kw(p)) && !(at_kw(p, Kw::atomic_) && peek(p).kind != Tok::LParen)) return;
         bump(p);
     }
 }
@@ -1545,7 +1546,7 @@ bool constructor_follows(Parser* p, u32 open) {
     if (next.kind == Tok::Identifier && next.reserved != 0) {
         Kw k = kw_of(next);
         return is_builtin_type(k) || at_decl_specifier_keyword(k) || k == Kw::typename_ || k == Kw::decltype_ || k == Kw::auto_ ||
-               k == Kw::declspec || k == Kw::attribute || k == Kw::this_;
+               k == Kw::declspec || k == Kw::attribute || k == Kw::this_ || k == Kw::atomic_;
     }
     Mark mark = look_begin(p);
     p->pos = open + 1;
@@ -2010,6 +2011,15 @@ bool parse_decl_specifiers(Parser* p, DeclSpec* ds, DeclCtx ctx) {
                     if (ds->has_type) {
                         done = true;
                         break;
+                    }
+                    if (p->lang_c) {
+                        // ("auto int x;" is the storage class of C before C23, which has no effect on
+                        // a local; "auto x = 1;" is C23's deduced type.)
+                        Kw after = kw_of(peek(p));
+                        if (is_builtin_type(after) || after == Kw::struct_ || after == Kw::union_ || after == Kw::enum_) {
+                            bump(p);
+                            continue;
+                        }
                     }
                     ds->has_type = true;
                     ds->is_auto = true;

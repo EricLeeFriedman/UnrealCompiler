@@ -1,0 +1,15 @@
+template <class T> struct A {
+  template <class U> struct B {
+    int f() { return 1; }
+  };
+};
+template <> template <class U> struct A<int>::B {
+  int f() { return 20; }
+  template <class V> int g(V v) { return static_cast<int>(sizeof(U)) + static_cast<int>(sizeof(V)) + v; }
+};
+int run() {
+  A<int>::B<char> a;
+  A<int>::B<long> b;
+  A<long>::B<char> c;
+  return a.f() + a.g(1) + b.f() + b.g(1) + c.f();
+}

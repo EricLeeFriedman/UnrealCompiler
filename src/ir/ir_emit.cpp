@@ -915,6 +915,8 @@ bool is_reference(Sema* s, QualType type) {
     return kind == TypeKind::LValueRef || kind == TypeKind::RValueRef;
 }
 
+// How deep a chain of base classes or of members that are classes may be walked (a recursion on the stack: about 100 bytes a level).
+constexpr u32 kClassDepth = 1000;
 bool plain_class(Sema* s, const RecordLayout* layout, u32 depth);
 bool base_layout_place(Sema* s, const RecordLayout* layout, const RecordLayout* target, u64* offset, u32 depth);
 bool base_layout_at(Sema* s, const RecordLayout* layout, const RecordLayout* target, u64 offset, u32 depth);
@@ -926,7 +928,7 @@ u32 slot_vtordisp(Sema* s, const RecordLayout* layout, u64 offset, const VSlot& 
 
 // Whether objects of this type are plain bytes: a scalar, or an array or a plain class of them.
 bool plain_type(Sema* s, QualType type, u32 depth) {
-    if (type == 0 || is_unresolved(s, type) || depth > 32) return false;
+    if (type == 0 || is_unresolved(s, type) || depth > kClassDepth) return false;
     const Type c = canonical_type(s, type);
     if (c.kind == TypeKind::Array) return !(c.flags & kTypeIncomplete) && plain_type(s, c.a, depth + 1);
     if (c.kind == TypeKind::Record) {
@@ -968,7 +970,7 @@ bool plain_class(Sema* s, const RecordLayout* layout, u32 depth) {
     // its members may be laid out since.)
     u64 key = (u64{layout->inst} << 32) | layout->decl;
     if (s->plain_classes.find(key) != nullptr) return true;
-    if (depth > 32) return false;
+    if (depth > kClassDepth) return false;
     if (layout->flags & kLayoutPolymorphic) {
         // Its tables known; and each function in a table that is not at the object's start
         // taking "this" where that table is (one that takes it elsewhere, an override of
@@ -1075,7 +1077,7 @@ bool bytes_class(Sema* s, const RecordLayout* layout, u32 depth);
 
 // Whether objects of this type are copied by copying their bytes and ended by doing nothing.
 bool bytes_type(Sema* s, QualType type, u32 depth) {
-    if (type == 0 || is_unresolved(s, type) || depth > 32) return false;
+    if (type == 0 || is_unresolved(s, type) || depth > kClassDepth) return false;
     const Type c = canonical_type(s, type);
     if (c.kind == TypeKind::Array) return bytes_type(s, c.a, depth + 1);
     if (c.kind == TypeKind::Closure) {
@@ -1092,7 +1094,7 @@ bool bytes_type(Sema* s, QualType type, u32 depth) {
 // that is "= default" is none), in it or in its bases and members.
 bool bytes_class(Sema* s, const RecordLayout* layout, u32 depth) {
     const Parser* p = s->p;
-    if (depth > 32) return false;
+    if (depth > kClassDepth) return false;
     // (One with virtual bases is made and copied by its special members, which find them.)
     if (layout->vbase_count != 0) return false;
     const RecordLayout copy = *layout;
@@ -1160,7 +1162,7 @@ static bool has_forwarding_constructor_template(Sema* s, const RecordLayout* lay
 // (A destructor does not count: a class of 8 bytes or less with one goes in a register too.)
 bool copy_trivial_class(Sema* s, const RecordLayout* layout, u32 depth) {
     const Parser* p = s->p;
-    if (depth > 32 || (layout->flags & (kLayoutPolymorphic | kLayoutVbptr)) || layout->vbase_count != 0) return false;
+    if (depth > kClassDepth || (layout->flags & (kLayoutPolymorphic | kLayoutVbptr)) || layout->vbase_count != 0) return false;
     const RecordLayout copy = *layout;
     QualType self = type_record(s, tag_key(s, copy.name_decl != 0 ? copy.name_decl : copy.decl), copy.inst);
     bool copy_declared = false;
@@ -1225,7 +1227,7 @@ bool copy_trivial_class(Sema* s, const RecordLayout* layout, u32 depth) {
 // The same of a member's type: a number, a pointer or a reference to an object is copied
 // trivially; a reference to something about to end deletes the copy.
 bool copy_trivial(Sema* s, QualType type, u32 depth) {
-    if (type == 0 || is_unresolved(s, type) || depth > 32) return false;
+    if (type == 0 || is_unresolved(s, type) || depth > kClassDepth) return false;
     const Type c = canonical_type(s, type);
     if (c.kind == TypeKind::Array) return copy_trivial(s, c.a, depth + 1);
     if (c.kind == TypeKind::RValueRef) return false;
@@ -1240,7 +1242,7 @@ bool copy_trivial(Sema* s, QualType type, u32 depth) {
 // a base's.
 bool needs_destruction(Sema* s, QualType type, u32 depth) {
     const Parser* p = s->p;
-    if (type == 0 || is_unresolved(s, type) || depth > 32) return false;
+    if (type == 0 || is_unresolved(s, type) || depth > kClassDepth) return false;
     const Type c = canonical_type(s, type);
     if (c.kind == TypeKind::Array) return needs_destruction(s, c.a, depth + 1);
     if (c.kind == TypeKind::Closure) {
@@ -1367,7 +1369,7 @@ bool base_place(Sema* s, const RecordLayout* layout, u32 cls, u64* offset, u32 d
         *offset = 0;
         return true;
     }
-    if (depth > 32) return false;
+    if (depth > kClassDepth) return false;
     for (u32 i = 0; i + layout->vbase_count < layout->base_count; ++i) {
         const BasePlace& base = s->bases.data[layout->first_base + i];
         Why why = Why::None;
@@ -1385,7 +1387,7 @@ bool base_place(Sema* s, const RecordLayout* layout, u32 cls, u64* offset, u32 d
 // for each direct base, its own virtual bases, then the base itself if it is virtual. Each
 // class once, as its layout. False if the bases are not known or there are more than `cap`.
 bool collect_vbases(Sema* s, const RecordLayout* layout, const RecordLayout** out, u32* count, u32 cap, u32 depth) {
-    if (depth > 32) return false;
+    if (depth > kClassDepth) return false;
     u32 def = 0;
     u32 env = 0;
     Why why = Why::None;
@@ -1419,7 +1421,7 @@ bool collect_vbases(Sema* s, const RecordLayout* layout, const RecordLayout** ou
 // numbers them: 0 is the vbptr's own place, then those of the base the vbptr is shared with,
 // then the rest in vbases() order. False if that cannot be told.
 bool vbtable_index(Sema* s, const RecordLayout* layout, const RecordLayout* vbase, u32* index, u32 depth) {
-    if (depth > 32) return false;
+    if (depth > kClassDepth) return false;
     const RecordLayout* order[32] = {};
     u32 count = 0;
     if (layout->shared_vbptr_base.decl != 0) {
@@ -1471,7 +1473,7 @@ bool vbase_place(Sema* s, const RecordLayout* layout, u32 cls, const RecordLayou
 // `offset` bytes in.
 bool base_layout_at(Sema* s, const RecordLayout* layout, const RecordLayout* target, u64 offset, u32 depth) {
     if (layout == target && offset == 0) return true;
-    if (depth > 32) return false;
+    if (depth > kClassDepth) return false;
     for (u32 i = 0; i + layout->vbase_count < layout->base_count; ++i) {
         const BasePlace& base = s->bases.data[layout->first_base + i];
         if (base.offset > offset) continue;
@@ -1487,7 +1489,7 @@ bool base_layout_place(Sema* s, const RecordLayout* layout, const RecordLayout* 
         *offset = 0;
         return true;
     }
-    if (depth > 32) return false;
+    if (depth > kClassDepth) return false;
     for (u32 i = 0; i + layout->vbase_count < layout->base_count; ++i) {
         const BasePlace& base = s->bases.data[layout->first_base + i];
         Why why = Why::None;
@@ -2650,7 +2652,7 @@ Passing result_passing(const Module* m, Sema* s, QualType type, bool with_this) 
 // not taken away by a move, and whose bases and members are such.
 bool copy_assignment_simple(Sema* s, QualType type, u32 depth) {
     const Parser* p = s->p;
-    if (type == 0 || is_unresolved(s, type) || depth > 32) return false;
+    if (type == 0 || is_unresolved(s, type) || depth > kClassDepth) return false;
     if (qt_quals(canonical(s, type)) & kQualConst) return false;
     const Type c = canonical_type(s, type);
     if (c.kind == TypeKind::Array) return copy_assignment_simple(s, c.a, depth + 1);
@@ -2938,7 +2940,7 @@ struct VbptrAt {
 UC_ASSERT_PLAIN_DATA(VbptrAt);
 
 static bool collect_vbptrs(Sema* s, const RecordLayout* layout, u64 at, Entity named, VbptrAt* out, u32* count, u32 depth) {
-    if (depth > 32) return false;
+    if (depth > kClassDepth) return false;
     Entity self = Entity{layout->name_decl != 0 ? layout->name_decl : layout->decl, layout->inst};
     if (layout->flags & kLayoutVbptr) {
         u64 place = at + layout->vbptr_offset;
@@ -14289,6 +14291,30 @@ void end_static_member_temporary(Emit* e, Str place, QualType type) {
 
 void array_into(Emit* e, u32 list, Str to, QualType type) { array_items_into(e, e->s->p->nodes.data[list].first, to, type, false); }
 
+// A vector of `type` at `object` from the list `list`: zeros, then each element in its place.
+void vector_list_into(Emit* e, u32 list, Str object, QualType type) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    Scalar vsc = scalar_of(s, type);
+    QualType element_type = canonical_type(s, type).a;
+    Scalar esc = scalar_of(s, element_type);
+    if (vsc.kind != kVector || (esc.kind != kInt && esc.kind != kFloat)) {
+        fail(e, "a vector of this type");
+        return;
+    }
+    ensure_block(e);
+    putf(e->out, "  store %s zeroinitializer, ptr %.*s, align %u\n", reg_type(vsc), S(object), scalar_align(vsc));
+    u32 index = 0;
+    for (u32 item = p->nodes.data[list].first; item != 0 && e->why == nullptr; item = p->nodes.data[item].next, ++index) {
+        if (index >= vsc.lanes) {
+            fail(e, "a vector with more initializers than elements");
+            return;
+        }
+        Val value = convert(e, rvalue(e, item), element_type & ~kQualMask, false);
+        store(e, value, offset_address(e, object, u64{index} * (esc.bits / 8u)));
+    }
+}
+
 bool takes_elided(Emit* e, u32 item, QualType type);
 u32 list_items_into(Emit* e, u32 first_item, Str to, QualType type, bool elided);
 
@@ -14770,6 +14796,10 @@ u32 list_items_into(Emit* e, u32 first_item, Str to, QualType type, bool elided)
                     return false;
                 }
                 next = array_items_into(e, from, address, field_type, true);
+                return true;
+            }
+            if (canonical_type(s, field_type).kind == TypeKind::Vector && p->nodes.data[from].kind == NodeKind::InitList) {
+                vector_list_into(e, from, address, field_type);
                 return true;
             }
             if (canonical_type(s, field_type).kind == TypeKind::Closure) {
@@ -19333,27 +19363,9 @@ void declare_local_inner(Emit* e, u32 decl, bool made_now) {
     }
     if (canonical_type(s, type).kind == TypeKind::Vector && p->nodes.data[d.init].kind == NodeKind::InitList) {
         // A vector from a list: zeros, then each element in its place.
-        Scalar vsc = scalar_of(s, type);
-        QualType element_type = canonical_type(s, type).a;
-        Scalar esc = scalar_of(s, element_type);
-        if (vsc.kind != kVector || (esc.kind != kInt && esc.kind != kFloat)) {
-            fail(e, "a vector of this type");
-            return;
-        }
         char* vslot = static_cast<char*>(arena_push(e->scratch, 16, 1));
         int vlen = std::snprintf(vslot, 16, "%%v%u", decl);
-        Str object = Str{vslot, static_cast<u64>(vlen)};
-        ensure_block(e);
-        putf(e->out, "  store %s zeroinitializer, ptr %.*s, align %u\n", reg_type(vsc), S(object), scalar_align(vsc));
-        u32 index = 0;
-        for (u32 item = p->nodes.data[d.init].first; item != 0 && e->why == nullptr; item = p->nodes.data[item].next, ++index) {
-            if (index >= vsc.lanes) {
-                fail(e, "a vector with more initializers than elements");
-                return;
-            }
-            Val value = convert(e, rvalue(e, item), element_type & ~kQualMask, false);
-            store(e, value, offset_address(e, object, u64{index} * (esc.bits / 8u)));
-        }
+        vector_list_into(e, d.init, Str{vslot, static_cast<u64>(vlen)}, type);
         return;
     }
     // "T x = a", "T x(a)" and "T x{a}" are the same for these types; "T x{}" is zero.

@@ -251,7 +251,7 @@ int base_distance(Sema* s, Entity derived, Entity base, u32 depth) {
         p->decls.data[derived.decl].scope == p->decls.data[base.decl].scope && tag_key(s, derived.decl) == tag_key(s, base.decl)) {
         return 0;
     }
-    if (depth > 32) return -2;
+    if (depth > 1000) return -2;
     u32 def = 0;
     u32 env = 0;
     Why why = Why::None;

@@ -2657,7 +2657,7 @@ u32 lambda_own_params(Sema* s, u32 lambda, u32* out, u32 cap) {
             u32 named = tok_at(s, tok).kind == Tok::Identifier ? p->tok_ref.data[tok] : 0;
             if (named == 0) continue;
             DeclKind kind = p->decls.data[named].kind;
-            if (kind != DeclKind::TemplateValueParam && (kind != DeclKind::TemplateTypeParam || ((p->decls.data[named].flags & kDeclPack) && own_pack))) continue;
+            if (kind != DeclKind::TemplateValueParam && kind != DeclKind::TemplateTemplateParam && (kind != DeclKind::TemplateTypeParam || ((p->decls.data[named].flags & kDeclPack) && own_pack))) continue;
             // (Declared between the "[" and the parameters: the lambda's own.)
             u32 at = p->decls.data[named].tok;
             if (at <= n.tok || at >= p->decls.data[n.ref].tok) continue;
@@ -2940,6 +2940,48 @@ void bind_auto_params(Typer* inner, u32 lambda, const QualType* bound, u64 varia
             inner->own_value_args[inner->own_value_count++] = inner->own_value_args[at];
         }
         s->explicit_own_count = 0;
+    }
+    // A value of its own left to its default, "[]<typename T, T v = T(0)>(T a)": the default,
+    // read with what was deduced before it.
+    {
+        u32 written[8] = {};
+        u32 written_count = lambda_template_params(s, lambda, written, 8);
+        for (u32 k = 0; k < written_count && inner->own_value_count < 4; ++k) {
+            const Decl& d = p->decls.data[written[k]];
+            if (d.kind != DeclKind::TemplateValueParam || d.init == 0 || (d.flags & kDeclPack) || p->nodes.data[d.init].kind == NodeKind::Name) continue;
+            bool have = false;
+            for (u32 j = 0; j < inner->own_value_count && !have; ++j) have = inner->own_values[j] == written[k];
+            if (have) continue;
+            u32 pushed = 0;
+            for (u32 j = 0; j < inner->auto_count; ++j) {
+                PackSub sub = {};
+                sub.param = inner->auto_params[j];
+                sub.arg.kind = ArgKind::Type;
+                sub.arg.type = inner->auto_types[j];
+                s->pack_subs.push(sub);
+                ++pushed;
+            }
+            for (u32 j = 0; j < inner->own_value_count; ++j) {
+                PackSub sub = {};
+                sub.param = inner->own_values[j];
+                sub.arg = inner->own_value_args[j];
+                s->pack_subs.push(sub);
+                ++pushed;
+            }
+            const DeclSyntax* sx = syntax_or_null(s, written[k]);
+            QualType declared = sx != nullptr && sx->spec_end > sx->spec_first ? read_type_id(s, sx->spec_first, sx->spec_end, Env{inner->env.inst, written[k]}) : 0;
+            Value v = {};
+            Why why = Why::None;
+            bool ok = declared != 0 && !is_unresolved(s, declared) && eval_node(s, d.init, Env{inner->env.inst, written[k]}, &v, &why) && v.object == 0;
+            s->pack_subs.truncate(s->pack_subs.count - pushed);
+            if (!ok || canonical_type(s, declared).kind != TypeKind::Builtin || !builtin_is_integer(canonical_type(s, declared).builtin)) continue;
+            TArg arg = {};
+            arg.kind = ArgKind::Value;
+            arg.value = v.bits;
+            arg.type = canonical(s, declared) & ~kQualMask;
+            inner->own_values[inner->own_value_count] = written[k];
+            inner->own_value_args[inner->own_value_count++] = arg;
+        }
     }
     inner->variant = inner->variant != 0 ? hash_u64(inner->variant ^ variant) : variant;
     for (u32 k = first; k < inner->auto_count; ++k) inner->auto_variants[k] = inner->variant;
@@ -10501,7 +10543,7 @@ static bool base_subobjects(Sema* s, Entity base, Entity derived, u32* count, bo
         *count += 1;
         return true;
     }
-    if (depth > 32) return false;
+    if (depth > 1000) return false;
     Why why = Why::None;
     u32 def = 0;
     u32 env = 0;

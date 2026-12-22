@@ -1,0 +1,10 @@
+struct E5 { template <class I> constexpr explicit(true) E5(float*, I) {} };
+struct E7 { constexpr explicit E7(float*, int) {} };
+struct E8 { template <class I> constexpr explicit(sizeof(I) != 4) E8(float*, I) {} };
+struct Ok { template <class I> constexpr explicit(sizeof(I) != 4) Ok(float*, I) {} };
+template <class T> void chk(T);
+template <class T, class... A> constexpr int implicit_from() { return requires(A&&... a) { chk<T>({static_cast<A&&>(a)...}); } ? 1 : 0; }
+int run() {
+  return implicit_from<E5, float*, int>() * 100000 + implicit_from<E7, float*, int>() * 10000 + implicit_from<E8, float*, char>() * 1000 +
+         implicit_from<Ok, float*, int>() * 100 + implicit_from<E8, float*, int>() * 10 + implicit_from<E7, float*, long>();
+}

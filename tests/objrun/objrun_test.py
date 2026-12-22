@@ -641,12 +641,25 @@ case("an_undefined_symbol_is_refused", "int missing_function(int);\nint main(voi
 case("a_symbol_defined_twice_is_refused", {"main.c": "int twice = 1;\nint main(void) { return 0; }\n", "other.c": "int twice = 2;\n"}, status=120,
      stderr="ucc-objrun: defined twice: twice")
 
-case("a_throw_is_not_supported", {"main.cpp": "int main() { try { throw 1; } catch (int) { return 0; } return 1; }\n"}, status=121,
-     stderr="ucc-objrun: not supported: a C++ exception was thrown")
+# ---- exceptions ----
+
+case("a_throw_unwinds_to_its_catch", {"main.cpp": r"""
+#include <stdio.h>
+struct Noisy { int id; Noisy(int i) : id(i) {} ~Noisy() { printf("~%d\n", id); } };
+__attribute__((noinline)) void descend(int n) { Noisy noisy(n); if (n == 0) throw 42; descend(n - 1); }
+int main() {
+    try { Noisy outer(9); descend(2); } catch (int& value) { printf("caught %d\n", value); }
+    return 0;
+}
+"""}, stdout="~0\n~1\n~2\n~9\ncaught 42\n")
+
+case("an_uncaught_exception_is_reported", {"main.cpp": "namespace app { struct Error { int code; }; }\nint main() { throw app::Error{3}; }\n"}, status=121,
+     stderr="ucc-objrun: an uncaught C++ exception ended the program: struct app::Error")
 
 
 # Cases the interpreter gives another answer for, and why.
 NOT_INTERPRETED = {
+    "a_throw_unwinds_to_its_catch": "the interpreter does not unwind",
 }
 
 
@@ -663,7 +676,7 @@ def run_case(objrun, clang, name, level, folder, interpreted=False):
             objects.append(os.path.join(folder, file))  # (a module as written: the interpreter runs it as it is)
             continue
         obj = os.path.join(folder, file + (".ll" if interpreted else ".obj"))
-        language = ["-x", "c", "-std=gnu17"] if file.endswith(".c") else ["-x", "ir"] if file.endswith(".ll") else ["-x", "c++", "-std=c++20", "-fexceptions", "-fcxx-exceptions"]
+        language = ["-x", "c", "-std=gnu17"] if file.endswith(".c") else ["-x", "ir"] if file.endswith(".ll") else ["-x", "c++", "-std=c++20", "-fexceptions", "-fcxx-exceptions", "-fms-extensions"]
         built = subprocess.run([clang, "--target=x86_64-pc-windows-msvc", "-nostdinc", "-isystem", SYSROOT, "-w", level, "-fno-builtin", *(["-S", "-emit-llvm"] if interpreted else ["-c"]),
                                 *language, file, "-o", obj], cwd=folder, capture_output=True, text=True)
         if built.returncode != 0:

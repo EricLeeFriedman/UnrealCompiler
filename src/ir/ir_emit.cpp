@@ -6267,7 +6267,8 @@ Val rvalue_for(Emit* e, u32 node, QualType target) {
     if (e->why != nullptr || typed.type != 0 || !body_function_for(&e->typer, node, target, &decl, &inst)) return rvalue(e, node);
     // (A function declared in a block, "extern int f();", is the namespace's.)
     if (home_scope(p, decl).kind == ScopeKind::Class) {
-        bool is_static = has_specifier(s, member_declaration(s, decl, 0), Kw::static_);
+        // (A function that takes the object as its first parameter, "f(this S&)", is called as a plain one.)
+        bool is_static = has_specifier(s, member_declaration(s, decl, 0), Kw::static_) || has_explicit_object_param(p, decl);
         if (!is_static) return fail(e, "a member function's name as a value");
     }
     return function_address(e, decl, inst, canonical(s, canonical_type(s, target).a) & ~kQualMask);
@@ -6898,7 +6899,7 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
         // (A function declared in a block, "extern int f();", is the namespace's.)
         if (home_scope(p, decl).kind == ScopeKind::Class) {
             u32 named = 0;
-            bool is_static = has_specifier(s, member_declaration(s, decl, 0), Kw::static_);
+            bool is_static = has_specifier(s, member_declaration(s, decl, 0), Kw::static_) || has_explicit_object_param(p, decl);
             // (Or named through an object, "p->F": the class's.)
             bool found = p->nodes.data[node].kind == NodeKind::Name ? body_name(&e->typer, node, &named, &fn_inst)
                          : p->nodes.data[node].kind == NodeKind::Member && body_member(&e->typer, node, &named, &fn_inst);

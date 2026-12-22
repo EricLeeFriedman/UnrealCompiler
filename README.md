@@ -117,5 +117,5 @@ and `tools/engine/fetch-engine.ps1` checks it out and runs `Setup.bat`.
 
 ## License
 
-There is no license file: all rights reserved. LLVM, which the package redistributes, keeps its
+Proprietary, all rights reserved. See [LICENSE](LICENSE). LLVM, which the package redistributes, keeps its
 own license ([docs/packaging.md](docs/packaging.md#licensing)).

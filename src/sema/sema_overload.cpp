@@ -2664,9 +2664,13 @@ void add_scope_candidates(Set* set, u32 first, u32 inst, const Expr* object, con
             // that, below, rather than being taken for a redeclaration of it.)
             QualType type = expr_decl_type(s, x, inst);
             bool again = false;
-            for (u32 i = from; i < set->list.count && type != 0 && !is_unresolved(s, type); ++i) {
+            // (An extern "C" function is one function whatever namespace declares it, [dcl.link]/6: "f" of two
+            // namespaces a using-directive brings together.)
+            bool c_function = (d.reserved & kDeclCLinkage) != 0;
+            for (u32 i = c_function ? 0 : from; i < set->list.count && type != 0 && !is_unresolved(s, type); ++i) {
                 const Candidate& have = set->list.data[i];
                 if (have.inherited || have.is_template || p->decls.data[have.decl].kind != DeclKind::Function) continue;
+                if (i < from && (!c_function || (p->decls.data[have.decl].reserved & kDeclCLinkage) == 0)) continue;
                 QualType other = expr_decl_type(s, have.decl, have.inst);
                 // (Not one with another requires-clause: another function, "B& operator=(const B&)
                 // requires copyable<T> && trivial<T> = default;" beside one that copies by hand.)
